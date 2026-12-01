@@ -13,8 +13,10 @@ public enum Wars {
         while cursor < queue.count {
             let end = queue.count
             while cursor < end {
-                for id in byId[queue[cursor]]!.neighbors.asArray.map(\.asString) {
-                    let next = byId[id]!
+                guard let cur = byId[queue[cursor]] else { cursor += 1; continue }
+                for nb in cur.neighbors.asArray {
+                    let id = nb.asString
+                    guard let next = byId[id] else { continue }
                     if next.controller.asString != state || visited.contains(id) { continue }
                     result[id] = (depth + 1, true); queue.append(id); visited.insert(id)
                 }
@@ -67,7 +69,7 @@ public enum Wars {
     // MARK: Registry (war46-wars, war46-coalition)
     static func revise(_ s: JS) { s.revision = JS(s.revision.asNumber + 1) }
     public static func stateNumber(_ r: JS, _ id: String) -> Int { r.people.nations[id].id.asInt }
-    static func nationOf(_ s: JS, _ stateId: Int) -> String { s.nationIds.asArray.first { $0[0].asInt == stateId }![1].asString }
+    static func nationOf(_ s: JS, _ stateId: Int) -> String { s.nationIds.asArray.first { $0[0].asInt == stateId }?[1].asString ?? "" }
     static func relationIdentity(_ a: String, _ b: String, _ since: Int) -> String { a < b ? "\(a)/\(b)/\(since)" : "\(b)/\(a)/\(since)" }
     static func provinceNumber(_ s: JS, _ id: String) -> Int { (s.provinceIds.asArray.firstIndex { $0.asString == id } ?? -1) + 1 }
     /// orderedWar28Provinces: acquisition order, newly conquered land appended.
@@ -77,7 +79,7 @@ public enum Wars {
         var seen = Set<String>(), ordered = [String]()
         let order = r.upperCombat.nations[nation].provinceOrder
         for id in (order.isNull ? [] : order.asArray.map(\.asString)) where owned[id] != nil && seen.insert(id).inserted { ordered.append(id) }
-        return (ordered + keys.filter { !seen.contains($0) }).map { owned[$0]! }
+        return (ordered + keys.filter { !seen.contains($0) }).compactMap { owned[$0] }
     }
     static func members(_ c: JS, current: Bool) -> [JS] { current ? c.participants.asArray : c.participants.asArray + c.destroyedParticipants.asArray }
     static func activeCampaignCount(_ r: JS, for nation: String) -> Int {
@@ -119,28 +121,29 @@ public enum Wars {
     /// registerWar46.
     @discardableResult
     public static func register(_ r: JS, attacker: String, defender: String, goals: JS, history: String = "complete", internalWar: JS? = nil, members: JS? = nil) -> JS {
-        let s = r.nativeWars, rel = relation(r, attacker, defender)!
+        guard let rel = relation(r, attacker, defender) else { return JS.object() }
+        let s = r.nativeWars
         let relationId = relationIdentity(attacker, defender, rel.sinceDay.asInt)
         if let existing = s.campaigns.asArray.first(where: { $0.relationId.asString == relationId && $0.endedTick.isNull }) { return existing }
         let ids = [stateNumber(r, attacker), stateNumber(r, defender)], complete = history == "complete"
         let c = JS.object()
         if let internalWar { c.internal = internalWar.clone() }
-        if let members { let co = JS.object(); co.version = JS(1); co.members = members.clone(); co.departures = .array(); c.coalition = co }
+        if let members { let co = JS.object(); co.version = JS.int(1); co.members = members.clone(); co.departures = .array(); c.coalition = co }
         c.id = s.nextId.clone(); c.relationId = JS(relationId); c.nations = .array([rel.a.clone(), rel.b.clone()])
         c.attacker = complete ? JS(attacker) : .null; c.defender = complete ? JS(defender) : .null
-        c.startTime = complete ? JS(f(r.life.gameTime.asNumber)) : .null; c.openedTick = r.clock.tick.clone(); c.endedTick = .null; c.history = JS(history)
+        c.startTime = complete ? JS.num(f(r.life.gameTime.asNumber)) : .null; c.openedTick = r.clock.tick.clone(); c.endedTick = .null; c.history = JS(history)
         if let members { c.participants = .array(members.asArray.map { m in let o = JS.object(); o.stateId = m.stateId.clone(); o.side = m.side.clone(); return o }) }
-        else { c.participants = .array(ids.enumerated().map { i, id in let o = JS.object(); o.stateId = JS(id); o.side = JS(i); return o }) }
+        else { c.participants = .array(ids.enumerated().map { i, id in let o = JS.object(); o.stateId = JS.int(id); o.side = JS.int(i); return o }) }
         c.destroyedParticipants = .array(); c.initialOwners = .array(); c.initialProvinceCounts = .array(); c.initialCapitals = .array()
         c.goals = goals.clone(); c.kills = .array(); c.deaths = .array(); c.settlement = .null
         if complete {
-            for nation in c.participants.asArray.map({ nationOf(s, $0.stateId.asInt) }) {
+            for nation in c.participants.asArray.map({ nationOf(s, $0.stateId.asInt) }) where !nation.isEmpty {
                 let stateId = stateNumber(r, nation), owned = orderedProvinces(r, nation)
-                c.initialProvinceCounts.push(.array([JS(stateId), JS(owned.count)]))
-                for p in owned { c.initialOwners.push(.array([JS(provinceNumber(s, p.id.asString)), JS(stateId)])) }
-                let capitalId = r.world.nations.asArray.first { $0.id.asString == nation }!.capitalId.optionalString
-                if let capital = r.world.cities.asArray.first(where: { $0.id.optionalString == capitalId }) {
-                    c.initialCapitals.push(.array([JS(stateId), JS(provinceNumber(s, capital.provinceId.asString))]))
+                c.initialProvinceCounts.push(.array([JS.int(stateId), JS.int(owned.count)]))
+                for p in owned { c.initialOwners.push(.array([JS.int(provinceNumber(s, p.id.asString)), JS.int(stateId)])) }
+                let capitalId = r.world.nations.asArray.first { $0.id.asString == nation }?.capitalId.optionalString
+                if let capitalId, let capital = r.world.cities.asArray.first(where: { $0.id.optionalString == capitalId }) {
+                    c.initialCapitals.push(.array([JS.int(stateId), JS.int(provinceNumber(s, capital.provinceId.asString))]))
                 }
             }
         }
@@ -191,7 +194,7 @@ public enum Wars {
             guard c.endedTick.isNull, let a = c.participants.asArray.first(where: { $0.stateId.asInt == k }), let b = c.participants.asArray.first(where: { $0.stateId.asInt == v }) else { return false }
             return a.side.asInt != b.side.asInt
         }
-        guard let c = s.campaigns.asArray.first(where: { (warId == nil || $0.id.asInt == warId!) && opposite($0) }) else { return }
+        guard let c = s.campaigns.asArray.first(where: { (warId == nil || $0.id.asInt == warId) && opposite($0) }) else { return }
         let kills = c.kills.asArray.first { $0[0].asInt == k }, deaths = c.deaths.asArray.first { $0[0].asInt == v }
         let nextKills = f((kills?[1].asNumber ?? 0) + amount), nextDeaths = f((deaths?[1].asNumber ?? 0) + amount)
         revise(s)

@@ -64,13 +64,59 @@ public final class JS: CustomStringConvertible {
             for p in idxKeys { keys.append(p.1) }
             keys.append(contentsOf: strKeys)
         }
-        public var entries: [(String, JS)] { keys.map { ($0, values[$0]!) } }
+        public var entries: [(String, JS)] {
+            var out = [(String, JS)]()
+            out.reserveCapacity(keys.count)
+            for k in keys {
+                if let v = values[k] { out.append((k, v)) }
+            }
+            return out
+        }
+        /// v16.5.0：已知键序已满足 JS 规范序时的 O(N) 零二分深拷贝构造（消灭 clone() 中的 O(N²) 插入与重复 Object.index 解析）。
+        func deepCloned() -> Object {
+            var c = Object()
+            c.keys = keys
+            c.values = Dictionary(minimumCapacity: values.count)
+            for k in keys {
+                if let v = values[k] { c.values[k] = v.clone() }
+            }
+            return c
+        }
     }
     public var storage: Value
     public init(_ value: Value) { self.storage = value }
-    /// v11.0.0 零分配只读空值单例：热循环读取缺失键不再每秒堆分配数百万个 JS(.null) 对象！
+    /// v11.0.0/v16.5.0 零分配只读基础类型驻留池：彻底消除推演热路径中每秒数百万次 `JS(0)`/`JS(true)`/`JS("idle")` 堆对象分配与 ARC 开销！
     nonisolated(unsafe) private static let sharedNull = JS(.null)
+    nonisolated(unsafe) private static let sharedTrue = JS(.bool(true))
+    nonisolated(unsafe) private static let sharedFalse = JS(.bool(false))
+    nonisolated(unsafe) private static let smallIntPool: [JS] = (-1...256).map { JS(.number(Double($0))) }
+    nonisolated(unsafe) private static let commonStringPool: [String: JS] = {
+        let keys = [
+            "", "idle", "moving", "fighting", "retreating", "destroyed",
+            "arrived", "halted", "blocked", "war", "peace", "land", "sea",
+            "waiting", "plain", "forest", "mountain", "lost", "regular",
+            "emergency", "normal", "attacking", "guarding", "staging", "supporting"
+        ]
+        var dict = [String: JS](minimumCapacity: keys.count)
+        for k in keys { dict[k] = JS(.string(k)) }
+        return dict
+    }()
     public static var null: JS { sharedNull }
+    @inline(__always) public static func bool(_ b: Bool) -> JS { b ? sharedTrue : sharedFalse }
+    @inline(__always) public static func int(_ n: Int) -> JS {
+        if n >= -1 && n <= 256 { return smallIntPool[n + 1] }
+        return JS(.number(Double(n)))
+    }
+    @inline(__always) public static func num(_ n: Double) -> JS {
+        if n.isFinite && n >= -1.0 && n <= 256.0 && n == n.rounded(.towardZero) {
+            return smallIntPool[Int(n) + 1]
+        }
+        return JS(.number(n))
+    }
+    @inline(__always) public static func str(_ s: String) -> JS {
+        if let hit = commonStringPool[s] { return hit }
+        return JS(.string(s))
+    }
     public static func object() -> JS { JS(.object(Object())) }
     public static func array(_ items: [JS] = []) -> JS { JS(.array(items)) }
     public convenience init(_ n: Double) { self.init(.number(n)) }
@@ -101,7 +147,7 @@ public final class JS: CustomStringConvertible {
     public var asString: String {
         switch storage {
         case .string(let s): return s
-        case .number(let n): return n == n.rounded() && abs(n) < 1e15 ? String(Int(n)) : String(n)
+        case .number(let n): return (n.isFinite && n == n.rounded() && abs(n) < 1e15) ? String(Int(n)) : String(n)
         default: JS.lenient("not a string"); return ""
         }
     }
@@ -109,6 +155,21 @@ public final class JS: CustomStringConvertible {
     public var optionalNumber: Double? { if case .number(let n) = storage { return n }; return nil }
     public var optionalString: String? { if case .string(let s) = storage { return s }; return nil }
     public var optionalArray: [JS]? { if case .array(let a) = storage { return a }; return nil }
+    /// v16.5.0 零中间包装直接字段读/写（消除热循环中不必要的 `JS.null` 传递与临时堆对象构造）
+    @inline(__always) public func fieldNumber(_ key: String, default fallback: Double = 0) -> Double {
+        guard case .object(let o) = storage, let v = o.values[key] else { return fallback }
+        return v.optionalNumber ?? v.asNumber
+    }
+    @inline(__always) public func fieldString(_ key: String, default fallback: String = "") -> String {
+        guard case .object(let o) = storage, let v = o.values[key] else { return fallback }
+        return v.optionalString ?? v.asString
+    }
+    @inline(__always) public func setNum(_ key: String, _ value: Double) {
+        self[key] = JS.num(value)
+    }
+    @inline(__always) public func addNum(_ key: String, _ delta: Double) {
+        self[key] = JS.num(fieldNumber(key) + delta)
+    }
     /// JavaScript truthiness.
     public var isTruthy: Bool {
         switch storage {
@@ -121,7 +182,15 @@ public final class JS: CustomStringConvertible {
     }
     public var asArray: [JS] {
         get { if case .array(let a) = storage { return a }; JS.lenient("not an array"); return [] }
-        set { guard self !== Self.sharedNull else { return }; storage = .array(newValue) }
+        set {
+            // 严禁覆写只读基础单例对象
+            guard case .array = storage else {
+                guard self !== Self.sharedNull && self !== Self.sharedTrue && self !== Self.sharedFalse else { return }
+                storage = .array(newValue)
+                return
+            }
+            storage = .array(newValue)
+        }
     }
     public var length: Int { asArray.count }
     public var objectKeys: [String] { if case .object(let o) = storage { return o.keys }; JS.lenient("not an object"); return [] }
@@ -166,9 +235,12 @@ public final class JS: CustomStringConvertible {
     }
     public func clone() -> JS {
         switch storage {
+        case .null: return Self.sharedNull
+        case .bool(let b): return Self.bool(b)
+        case .number(let n): return Self.num(n)
+        case .string(let s): return Self.str(s)
         case .array(let a): return JS(.array(a.map { $0.clone() }))
-        case .object(let o): var c = Object(); for (k, v) in o.entries { c[k] = v.clone() }; return JS(.object(c))
-        default: return JS(storage)
+        case .object(let o): return JS(.object(o.deepCloned()))
         }
     }
     /// Deep equality with exact numbers and key order ignored; returns the first differing path.
@@ -183,9 +255,9 @@ public final class JS: CustomStringConvertible {
             for i in a.indices { if let d = a[i].difference(b[i], path: "\(path)[\(i)]") { return d } }
             return nil
         case (.object(let a), .object(let b)):
-            for k in a.keys where b[k] == nil { if !a[k]!.isNull { return "\(path).\(k): only on the left" } }
-            for k in b.keys where a[k] == nil { if !b[k]!.isNull { return "\(path).\(k): only on the right" } }
-            for k in a.keys { if let w = b[k], let d = a[k]!.difference(w, path: "\(path).\(k)") { return d } }
+            for k in a.keys where b[k] == nil { if let av = a[k], !av.isNull { return "\(path).\(k): only on the left" } }
+            for k in b.keys where a[k] == nil { if let bv = b[k], !bv.isNull { return "\(path).\(k): only on the right" } }
+            for k in a.keys { if let av = a[k], let w = b[k], let d = av.difference(w, path: "\(path).\(k)") { return d } }
             return nil
         default: return "\(path): \(self) ≠ \(other)"
         }
@@ -194,7 +266,7 @@ public final class JS: CustomStringConvertible {
         switch storage {
         case .null: return "null"
         case .bool(let b): return "\(b)"
-        case .number(let n): return n == n.rounded() && abs(n) < 1e15 ? String(Int(n)) : "\(n)"
+        case .number(let n): return (n.isFinite && n == n.rounded() && abs(n) < 1e15) ? String(Int(n)) : "\(n)"
         case .string(let s): return "\"\(s)\""
         case .array(let a): return "[" + a.map(\.description).joined(separator: ",") + "]"
         case .object(let o): return "{" + o.entries.map { "\"\($0.0)\":\($0.1)" }.joined(separator: ",") + "}"

@@ -36,6 +36,7 @@ public enum RunWindow {
     private static var areaCache: (list: ObjectIdentifier, count: Int, areas: [Double], total: Double)?
     static func area(_ p: JS) -> Double {
         let poly = p.polygon.asArray
+        guard poly.count >= 3 else { return 0 }
         var s = 0.0
         for (i, a) in poly.enumerated() { let b = poly[(i + 1) % poly.count]; s = s + a.x.asNumber * b.y.asNumber - b.x.asNumber * a.y.asNumber }
         return abs(s) / 2
@@ -47,7 +48,7 @@ public enum RunWindow {
             let total = areas.reduce(0.0, +)
             areaCache = (ObjectIdentifier(list), all.count, areas, total)
         }
-        let c = areaCache!
+        guard let c = areaCache else { return max(1, 400 * area(p)) }
         let a = idx.flatMap { c.areas.indices.contains($0) ? c.areas[$0] : nil } ?? area(p)
         return max(1, 400 * a * Double(c.count) / max(1, c.total))
     }
@@ -55,10 +56,13 @@ public enum RunWindow {
     // MARK: Attack clock
     static func reschedule(_ r: JS, _ k: String, now: Double) {
         let c = r.forceClock
-        let rng = UInt32(c.rng.asNumber) &* 1664525 &+ 1013904223
-        c.rng = JS(Double(rng)); c.draws = JS(c.draws.asNumber + 1)
+        let rawRng = c.rng.asNumber
+        let safeRng: UInt32 = rawRng.isFinite ? UInt32(truncatingIfNeeded: Int64(max(-9.0e18, min(9.0e18, rawRng)))) : 0
+        let rng = safeRng &* 1664525 &+ 1013904223
+        c.rng = JS.num(Double(rng)); c.draws = JS.num(c.draws.asNumber + 1)
         let range = f(f(1) + f(f(2) * f(Double(rng) / 4294967296)))
-        c.deadlines[k] = JS(Daily.align(now + f(f(2) * range) / c.secondsPerTick.asNumber, Daily.frameTicks(r)))
+        let secPerTick = max(1e-4, c.secondsPerTick.asNumber)
+        c.deadlines[k] = JS.num(Daily.align(now + f(f(2) * range) / secPerTick, Daily.frameTicks(r)))
     }
 
     // MARK: Occupation (war47-occupation advanceOwnedTacticsOccupation47)
@@ -70,48 +74,44 @@ public enum RunWindow {
     /// the due armies, then the ownership callbacks. Returns whether the pass ran.
     @discardableResult
     static func occupy(_ r: JS, now: Double, due: Set<String>) -> Bool {
-        guard Armies.bridge != nil else { return false }
-        // War status per state pair, read once per call (relations do not change while occupying).
-        var wars = [String: Bool]()
-        func war(_ a: String, _ b: String) -> Bool {
-            let k = a + "|" + b
-            if let v = wars[k] { return v }
-            let v = atWar(r, a, b); wars[k] = v; return v
-        }
+        guard let bridge = Armies.bridge else { return false }
+        // v16.5.0：WorldSoA 位图交战矩阵替代逐对 `"a|b"` 字符串拼接字典
+        let soa = WorldSoA(r)
+        @inline(__always) func war(_ a: String, _ b: String) -> Bool { soa.isAtWar(a, b) }
         let space = Profile.measure("o.space") { Armies.space(r) }
         if r.occupation.sieges.length == 0 && !space.contains(where: { $0.province != nil && $0.army.status.asString != "retreating" && war($0.army.nationId.asString, $0.province!.controller.asString) }) { return false }
         var previous: [String]? = nil
         var anyCaptured = false
         let armyDue = Set(space.filter { due.contains(key("army", $0.army.id.asString)) }.map(\.army.id.asString))
         let w = r.world, tick = now.rounded(.down)
-        let provinces = w.provinces.asArray, provinceIds = provinceIndexById(r)
+        let provinces = w.provinces.asArray, provinceIds = soa.provIndex
         // reconcileOccupation.
         r.occupation.sieges = .array(r.occupation.sieges.asArray.filter { s in
-            guard let i = provinceIds[s.provinceId.asString] else { return false }
+            guard let i = provinceIds[s.provinceId.asString], i < provinces.count else { return false }
             let p = provinces[i]
             return p.controller.asString == s.controller.asString && war(s.attacker.asString, s.controller.asString)
         })
         // The first siege of each province (kept current as sieges start and end below).
         var siegeOf = [String: JS]()
         for sg in r.occupation.sieges.asArray where siegeOf[sg.provinceId.asString] == nil { siegeOf[sg.provinceId.asString] = sg }
-        // 只有正在围城、或有与守方交战之军的州才会结算（其余在下面直接跳过）：只为这些州里的军队判断是否抵近城池，
-        // 不再对全图每支军队都算一遍几何（结果与原先逐军计算相同）。
         var contested = Set(siegeOf.keys)
         for v in space { if let p = v.province, war(v.army.nationId.asString, p.controller.asString) { contested.insert(p.id.asString) } }
         var local = [String: [JS]]()
-        for v in space where v.province != nil && contested.contains(v.province!.id.asString) && (!r.regimes.enabled.isTruthy || atCity(r, v, bridge: Armies.bridge!)) { local[v.province!.id.asString, default: []].append(v.army) }
-        // Only provinces with armies in them or a siege can change here (any other is skipped below):
-        // visit those, in province order, instead of the whole map twenty times a day.
+        for v in space {
+            guard let p = v.province else { continue }
+            let pid = p.id.asString
+            if contested.contains(pid) && (!r.regimes.enabled.isTruthy || atCity(r, v, bridge: bridge)) {
+                local[pid, default: []].append(v.army)
+            }
+        }
         let candidates = Set(local.keys).union(siegeOf.keys).compactMap { provinceIds[$0] }.sorted()
-        // v14.0.0：整轮占领结算共享单份全图 835 州 SupplyContext，彻底消灭每军重复 BFS（w.occupy 提速 ~8×）！
-        var sharedSupplyCtx: ArmyTactics.SupplyContext? = nil
-        for index in candidates {
+        // v14.0.0/v16.5.0：整轮占领共享单份 WorldSoA SupplyContext，易主时自动重构保持 100% 精确一致
+        var sharedSupplyCtx: ArmyTactics.SupplyContext? = ArmyTactics.SupplyContext(r, soa: soa, space: space)
+        for index in candidates where index >= 0 && index < provinces.count {
             let p = provinces[index], pid = p.id.asString
             let group = (local[pid] ?? []).filter { $0.status.asString != "retreating" }
             var siege = siegeOf[pid]
             if siege == nil && !group.contains(where: { war($0.nationId.asString, p.controller.asString) }) { continue }
-            // Each army's combat inputs here, read once for the siege strength and the damage below
-            // (nothing they depend on changes inside one province's pass).
             var memo = [String: (efficiency: Double, damageToProvince: Double, multiplier: Int)]()
             func combat(_ a: JS) -> (efficiency: Double, damageToProvince: Double, multiplier: Int) {
                 if let c = memo[a.id.asString] { return c }
@@ -123,10 +123,13 @@ public enum RunWindow {
                 let c = combat(a), e = c.efficiency * Double(c.multiplier), n = a.nationId.asString
                 if n != p.controller.asString && war(n, p.controller.asString) { if powers[n] == nil { order.append(n) }; powers[n, default: 0] += e }
             }
-            let attacker = order.sorted { x, y in powers[x]! != powers[y]! ? powers[x]! > powers[y]! : Collate.less(x, y) }.first
+            let attacker = order.sorted { x, y in
+                let px = powers[x] ?? 0, py = powers[y] ?? 0
+                return px != py ? px > py : Collate.less(x, y)
+            }.first
             if attacker == nil && siege == nil { continue }
             let attackers = group.filter { $0.nationId.asString == attacker }
-            let defenders = group.filter { attacker != nil && $0.nationId.asString != attacker! && war($0.nationId.asString, attacker!) }
+            let defenders = group.filter { if let att = attacker { return $0.nationId.asString != att && war($0.nationId.asString, att) }; return false }
             let immediate = r.tactics.unopposed.asString == "takeover" && !attackers.isEmpty && defenders.isEmpty
             if siege == nil, let attacker {
                 let m = capacity(r, p, index: index)
@@ -391,14 +394,15 @@ public enum RunWindow {
         let nationOf = Dictionary(uniqueKeysWithValues: forces.map { ($0.key, r.world.nations[$0.nation].id.asString) })
         var attackers = [String: [String]]()
         for h in hits {
-            let a = nationOf[h.attacker]!, b = nationOf[h.victim]!
+            guard let a = nationOf[h.attacker], let b = nationOf[h.victim] else { continue }
             if armyKeys[h.attacker] != nil && armyKeys[h.victim] != nil { Wars.recordDamage(r, killer: a, victim: b, amount: h.damage) }
             if h.damage > 0 && !(attackers[h.victim] ?? []).contains(a) { attackers[h.victim, default: []].append(a) }
         }
         for c in casualties {
+            guard let nat = nationOf[c.key] else { continue }
             let enemies = (carryBefore[c.key] ?? 0) > 0 ? [] : attackers[c.key] ?? []
-            Wars.recordLoss(r, nationOf[c.key]!, c.fleet ? "hull" : "combat", c.strength, enemies: enemies)
-            Wars.recordLoss(r, nationOf[c.key]!, "crew", c.crew, enemies: enemies); Wars.recordLoss(r, nationOf[c.key]!, "ships", c.ships, enemies: enemies)
+            Wars.recordLoss(r, nat, c.fleet ? "hull" : "combat", c.strength, enemies: enemies)
+            Wars.recordLoss(r, nat, "crew", c.crew, enemies: enemies); Wars.recordLoss(r, nat, "ships", c.ships, enemies: enemies)
         }
         if !r.nobility.isNull {
             for h in hits { if let id = armyKeys[h.attacker], armyKeys[h.victim] != nil { Nobility.battleMerit(r, id, h.damage) } }
@@ -418,42 +422,45 @@ public enum RunWindow {
         return index
     }
     static func motion(_ r: JS, seconds: Double) -> ContactMotion.Result {
-        let bridge = Armies.bridge!, g = bridge.graph
-        var armies = [String: JS](); for a in r.world.armies.asArray { armies[a.id.asString] = a }
+        guard let bridge = Armies.bridge else { return ContactMotion.Result(contacts: [], held: [], elapsed: 0, unused: seconds, positions: nil) }
+        let g = bridge.graph
         let anchors = r.originalArmy47.isNull ? false : r.originalArmy47.paths.optionalNumber == 1
-        let index = provinceIndexById(r)
         let seconds0 = r.forceClock.secondsPerTick.asNumber
         let homeward = r.regimes.enabled.isTruthy
-        // Controllers, access and war do not change during one motion call: read each once.
-        let controllers = r.world.provinces.asArray.map(\.controller.asString)
-        var pairs = [String: (access: Bool, war: Bool)]()
-        func relation(_ n: String, _ c: String) -> (access: Bool, war: Bool) {
-            let k = n + "|" + c
-            if let v = pairs[k] { return v }
-            let v = (access(r, n, c), atWar(r, n, c)); pairs[k] = v; return v
-        }
+        // v16.5.0：采用 WorldSoA 整数编号 + UInt64 位图（零字符串拼接、零联盟/附庸数组扫描！）
+        let soa = WorldSoA(r)
         let tEntry = Profile.mark()
         let eraMechPace: Double = (UnitKinds.enabled && homeward && HistoricalEra.current(r).isModernAirEra) ? 1.24 : 1.0
-        var entry = [String: (nation: String, anchor: String?, retreating: Bool, sea: Bool, base: Double, unit: Double)]()
+        var entry = [String: (nationIdx: Int, anchorIdx: Int, retreating: Bool, sea: Bool, base: Double, unit: Double)]()
+        entry.reserveCapacity(r.world.armies.length)
         for a in r.world.armies.asArray {
             let id = a.id.asString
-            entry[id] = (a.nationId.asString, anchors ? index[a.provinceId.asString].map { controllers[$0] } : nil, a.status.asString == "retreating",
+            let nStr = a.nationId.asString
+            let nIdx = soa.nationIndex[nStr] ?? -1
+            let anchorIdx: Int = {
+                guard anchors, let pIdx = soa.provIndex[a.provinceId.asString], pIdx >= 0 && pIdx < soa.provinceCount else { return -1 }
+                return Int(soa.provController[pIdx])
+            }()
+            let unitKey = r.units[id].optionalString ?? ""
+            entry[id] = (nIdx, anchorIdx, a.status.asString == "retreating",
                          r.reorganization.active[id].isNull, r.forceSpeed.armies[id].base.optionalNumber ?? 0,
-                         CombatReader.unitSpeed(r.units[id].optionalString ?? "") * Regimes.unitSpeed(r, a.nationId.asString, r.units[id].optionalString ?? "") * Regimes.armySpeed(r, id, nation: a.nationId.asString) * (UnitKinds.enabled ? (1 + (Regimes.bonus(r, a.nationId.asString, "speed") ?? 0) / 100) * Regimes.rule(r, "march") * ForceMotion.appMarch * eraMechPace * MilitaryDoctrines.marchSpeedMultiplier(r, nationId: a.nationId.asString) : 1))
+                         CombatReader.unitSpeed(unitKey) * Regimes.unitSpeed(r, nStr, unitKey) * Regimes.armySpeed(r, id, nation: nStr) * (UnitKinds.enabled ? (1 + (Regimes.bonus(r, nStr, "speed") ?? 0) / 100) * Regimes.rule(r, "march") * ForceMotion.appMarch * eraMechPace * MilitaryDoctrines.marchSpeedMultiplier(r, nationId: nStr) : 1))
         }
-        _ = armies
         Profile.since("m.entry", tEntry)
         let rules = bridge.rules(r, canEnter: { force, cell in
+            guard g.provinces.indices.contains(cell) else { return false }
             let q = Int(g.provinces[cell])
             if force.kind == .fleet { return q < 0 }
-            let a = entry[force.id]!
+            guard let a = entry[force.id] else { return false }
             if q < 0 { return a.sea }
-            let c = controllers[q], v = relation(a.nation, c)
-            // App worlds (归国通行): a force marching home crosses land it is not at war with.
-            return v.access || c == a.anchor || !a.retreating && v.war || a.retreating && homeward && !v.war
+            guard q < soa.provinceCount else { return false }
+            let cIdx = Int(soa.provController[q])
+            let acc = soa.hasAccess(a.nationIdx, cIdx)
+            let isW = soa.isAtWar(a.nationIdx, cIdx)
+            return acc || (a.anchorIdx >= 0 && cIdx == a.anchorIdx) || (!a.retreating && isW) || (a.retreating && homeward && !isW)
         }, speed: { force, cell in
             if force.kind == .fleet { return f(2.2) * ForceMotion.mapUnitsPerNativeUnit * seconds0 }
-            let a = entry[force.id]!
+            guard let a = entry[force.id] else { return 0 }
             return ForceMotion.armySpeed(base: a.base, unitSpeed: a.unit, cell: cell, graph: g, secondsPerTick: seconds0)
         })
         var moving = Profile.measure("m.forces") { bridge.forces(r) }
@@ -463,7 +470,8 @@ public enum RunWindow {
         let out = Profile.measure("m.advance") { ContactMotion(graph: g).advance(&moving, previous: previous, seconds: seconds, rules: rules, stopAtEvent: true, known: Daily.knownFrame(r, moving.count)) }
         Profile.measure("m.write") { for m in moving where before[m.id + (m.kind == .army ? "|a" : "|f")] != m.travel {
             let book = m.kind == .army ? r.armyPositions : r.fleetPositions
-            let key = m.id + (m.kind == .army ? "|a" : "|f"), was = before[key]!
+            let key = m.id + (m.kind == .army ? "|a" : "|f")
+            guard let was = before[key] else { continue }
             let t = book.records[m.id].shallowClone()
             // 行军只会改动段号、段内位置、是否过门与状态：起点、路径与终点不变时只写这四项（整条路径每次重建是多余的分配）。
             if was.origin == m.travel.origin && was.nodes == m.travel.nodes && was.destination == m.travel.destination { bridge.writeProgress(m.travel, to: t) }
@@ -478,17 +486,20 @@ public enum RunWindow {
         let tPost = Profile.mark()
         var safe = Set<String>()
         // The states standing (not retreating) in each province, read once for the retreaters' check.
-        var standing = [String: Set<String>]()
-        for v in space where v.army.status.asString != "retreating" { if let pid = v.province?.id.asString { standing[pid, default: []].insert(v.army.nationId.asString) } }
+        var standing = [String: Set<Int>]()
+        for v in space where v.army.status.asString != "retreating" {
+            if let pid = v.province?.id.asString, let ni = soa.nationIndex[v.army.nationId.asString] { standing[pid, default: []].insert(ni) }
+        }
         for v in space where v.army.status.asString == "retreating" && ["arrived", "halted"].contains(v.travel.status.asString) {
-            guard let p = v.province, access(r, v.army.nationId.asString, p.controller.asString) else { continue }
-            let mine = v.army.nationId.asString
-            if !(standing[p.id.asString] ?? []).contains(where: { atWar(r, mine, $0) }) { safe.insert(v.army.id.asString) }
+            guard let p = v.province else { continue }
+            let mineStr = v.army.nationId.asString
+            guard let mine = soa.nationIndex[mineStr], let ctrl = soa.nationIndex[p.controller.asString], soa.hasAccess(mine, ctrl) else { continue }
+            if !(standing[p.id.asString] ?? []).contains(where: { soa.isAtWar(mine, $0) }) { safe.insert(v.army.id.asString) }
         }
         for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
             let id = a.id.asString
             let was = a.status.asString
-            a.status = JS(safe.contains(id) ? "idle" : was == "retreating" ? "retreating" : out.held.contains(key("army", id)) ? "fighting" : "idle")
+            a.status = JS.str(safe.contains(id) ? "idle" : was == "retreating" ? "retreating" : out.held.contains(key("army", id)) ? "fighting" : "idle")
             if ArmyLedger.on && was != "fighting" && a.status.asString == "fighting" { ArmyLedger.battle(r, id) }
         }
         if ArmyLedger.on { ArmyLedger.campaigns(r, space) }
@@ -499,22 +510,35 @@ public enum RunWindow {
     }
 
     // MARK: The window
-    /// advanceMilitaryWindowCore47 for `ticks` within the current day. Returns the volleys and whether
-    /// the day boundary was reached (the run then needs its daily settlement).
-    static var occupyStamp = ""
+    /// v16.5.0：零堆分配值类型占领跳过印记（消除每 20 帧构建 String 与遍历 relations 数组的分配开销）
+    struct OccupyStamp: Equatable {
+        let aRev: Double
+        let sieges: Int
+        let armies: Int
+        let nations: Int
+        let wars: Int
+    }
+    static var occupyStamp: OccupyStamp? = nil
     @discardableResult
     public static func advance(_ r: JS, ticks: Int) -> (volleys: [Salvo], dailyPending: Bool) {
         let F = Daily.frameTicks(r), start = r.clock.tick.asInt, end = start + ticks, untilDay = (r.world.day.asInt + 1) * 120
         var now = Double(F.map { start / $0 * $0 } ?? start), volleys = [Salvo](), events = 0, stalled = 0
         if ticks < 1 || end > untilDay { return ([], false) }
         for tick in start + 1...end {
-            let boundary = F == nil || tick % F! == 0
+            let boundary: Bool
+            if let fTicks = F, fTicks > 0 { boundary = tick % fTicks == 0 } else { boundary = true }
             if boundary {
                 while true {
                     events += 1; if events > 100_000 { break }
                     // App worlds: with no one moved and no volley since the last pass, occupation has nothing new to do.
-                    let stamp = UnitKinds.enabled ? "\(r.armyPositions.revision.asNumber)|\(r.occupation.sieges.length)|\(r.world.armies.length)|\(r.world.nations.length)|\(r.world.statecraft.relations.asArray.reduce(0) { $1.status.asString == "war" ? $0 + 1 : $0 })" : ""
-                    if stamp.isEmpty || stamp != occupyStamp { Profile.measure("w.occupy") { occupy(r, now: now, due: []) }; occupyStamp = stamp }
+                    let curStamp: OccupyStamp? = UnitKinds.enabled ? OccupyStamp(
+                        aRev: r.armyPositions.revision.asNumber,
+                        sieges: r.occupation.sieges.length,
+                        armies: r.world.armies.length,
+                        nations: r.world.nations.length,
+                        wars: r.world.statecraft.relations.asArray.reduce(0) { $1.status.asString == "war" ? $0 + 1 : $0 }
+                    ) : nil
+                    if curStamp == nil || curStamp != occupyStamp { Profile.measure("w.occupy") { occupy(r, now: now, due: []) }; occupyStamp = curStamp }
                     Profile.measure("w.frame") { Daily.reconcileAttackClock(r, Daily.frame(r).eligible, now: now) }
                     let due = r.forceClock.deadlines.objectEntries.filter { $0.1.asNumber <= now }.map(\.0).sorted { $0.utf16.lexicographicallyPrecedes($1.utf16) }
                     if !due.isEmpty {
@@ -542,7 +566,7 @@ public enum RunWindow {
                 }
                 for id in expired { r.maritime.retreating.delete(id) }
             }
-            r.clock.tick = JS(tick); r.forceClock.now = JS(tick)
+            r.clock.tick = JS.num(Double(tick)); r.forceClock.now = JS.num(Double(tick))
             Profile.measure("w.afterTick") { afterTick?(r, tick == untilDay, boundary) }
             if !boundary { continue }
             Profile.measure("w.frame") { Daily.reconcileAttackClock(r, Daily.frame(r).eligible, now: Double(tick)) }

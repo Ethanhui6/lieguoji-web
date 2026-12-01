@@ -70,7 +70,7 @@ extension CombatWorld {
             },
             speed: { f, cell in
                 if f.kind == .fleet { return Native.fr(2.2) * ForceMotion.mapUnitsPerNativeUnit * seconds }
-                let a = byKey[f.key]!
+                guard let a = byKey[f.key] else { return 0 }
                 return ForceMotion.armySpeed(base: a.base, unitSpeed: a.unitSpeed, cell: cell, graph: g, secondsPerTick: seconds)
             },
             seaRegion: { regions[$0] ?? -1 },
@@ -123,8 +123,14 @@ extension CombatWorld {
         let byKey = Dictionary(uniqueKeysWithValues: forces.map { ($0.key, $0) })
         let hits = Volley.hits(forces: moving, contacts: contactList(g), due: due, enemy: { atWar($0, $1) },
                                onLand: { g.provinces[g.location($0.travel).cell] >= 0 }, elite: { byKey[$0.key]?.elite ?? false },
-                               army: { let a = armyIn[$0.key]!; return Volley.ArmyInput(efficiency: a.efficiency, damageToArmy: a.damageToArmy, multiplier: a.multiplier) },
-                               navy: { let n = fleetIn[$0.key]!; return Volley.NavalInput(destiny: n.destiny, maritime: n.maritime, leader: n.leader) })
+                               army: {
+                                   guard let a = armyIn[$0.key] else { return Volley.ArmyInput(efficiency: 0, damageToArmy: 0, multiplier: 1) }
+                                   return Volley.ArmyInput(efficiency: a.efficiency, damageToArmy: a.damageToArmy, multiplier: a.multiplier)
+                               },
+                               navy: {
+                                   guard let n = fleetIn[$0.key] else { return Volley.NavalInput(destiny: 50, maritime: false, leader: nil) }
+                                   return Volley.NavalInput(destiny: n.destiny, maritime: n.maritime, leader: n.leader)
+                               })
         var incoming = [String: Double]()
         for h in hits { incoming[h.victim, default: 0] += h.damage }
         var alive = Set(forces.indices)

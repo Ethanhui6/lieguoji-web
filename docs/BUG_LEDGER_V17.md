@@ -201,8 +201,72 @@
 
 ---
 
-## 后续批次规划（v16.5.0 → v17.0.0 持续追加 350+ 项）
-- **v16.5.0**: Native SoA 推演内核 + 真实后勤补给线（目标 50+ 项）
+## 第四批：v16.5.0 (Build 206) — 核心模拟引擎 / JSValue / 确定性 / 后勤补给 / 战斗求解（55 项，累计 220 项）
+
+### A. 核心模拟防崩、确定性与除零缺陷（20 项）
+- [x] `BUG-166` `Armies.swift`: `consolidateCorps` 遍历 Swift 字典 `for (_, group) in buckets` 未排序键，导致同州合编顺序与退役顺序随进程哈希种子漂移（破坏确定性重放！）
+- [x] `BUG-167` `Armies.swift`: `create(_:)` 中 `(t.nextArmyId.asInt - 2) % Muster.units.count` 在 `nextArmyId < 2` 时产生负数下标触发数组越界崩溃
+- [x] `BUG-168` `Armies.swift`: `space(_:)` 读取 `bridge.graph.provinces[cell]` 与 `provinces[q]` 缺少边界索引检查
+- [x] `BUG-169` `Armies.swift`: `muster(_:)` 应急动员 RNG 种子 `Int64(t(r).seed.asNumber)` 缺少 `.isFinite` 保护，NaN 种子导致崩溃
+- [x] `BUG-170` `Armies.swift`: `muster(_:)` 内层 40 国循环重复调用 `space(r)` 与 `landHolders` 全军扫描导致 O(N·P·A) 巨额性能尖峰与应急军总兵额统计漂移
+- [x] `BUG-171` `RunWindow.swift`: `area(_:)` 对少于 3 顶点的退化/空多边形执行 `(i + 1) % poly.count` 触发除零/越界陷阱
+- [x] `BUG-172` `RunWindow.swift`: `reschedule(_:)` 中 `UInt32(c.rng.asNumber)` 与 `/ c.secondsPerTick.asNumber` 在非有限或零 tick 时崩溃
+- [x] `BUG-173` `RunWindow.swift`: `capacity(_:)` 中 `areaCache!` 强制解包改为安全 `guard let`
+- [x] `BUG-174` `RunWindow.swift`: `occupy(_:)` 中 `Armies.bridge!`、`powers[x]!`、`powers[y]!`、`attacker!` 4 处强制解包隐患消除
+- [x] `BUG-175` `RunWindow.swift`: `occupy(_:)` 校验 `provinceIds[...]` 索引落在 `provinces.indices` 内防止存档州序错位越界
+- [x] `BUG-176` `RunWindow.swift`: `volley(_:)` 中 `nationOf[h.attacker]!`、`nationOf[h.victim]!`、`nationOf[c.key]!` 3 处强制解包改为安全 `guard let`
+- [x] `BUG-177` `RunWindow.swift`: `motion(_:)` 中 `Armies.bridge!`、`entry[force.id]!`（2 处）、`before[key]!` 4 处强制解包隐患消除
+- [x] `BUG-178` `RunWindow.swift`: `motion(_:)` 访问 `g.provinces[cell]` 与 `soa.provController[q]` 增补索引边界防护
+- [x] `BUG-179` `RunWindow.swift`: `advance(_:)` 中 `tick % F!` 缺少 `fTicks > 0` 防除零保护，并将每 20 帧堆分配字符串 `occupyStamp` 升级为零分配值类型
+- [x] `BUG-180` `Daily.swift`: `frameTicks` 与 `align` 未防 `frame <= 0` 除零陷阱
+- [x] `BUG-181` `Daily.swift`: `reconcileAttackClock` 中 `2 / c.secondsPerTick.asNumber` 未防零步长除零
+- [x] `BUG-182` `Daily.swift`: `originalArmyDay` 重组工期 `duration = 20 - 10 * pop / 25000` 缺少下界保护
+- [x] `BUG-183` `Daily.swift`: `fiscalMonth` 使用 `goldProduction[u.polity.asString]!` 强制解包，遇自定义/拓展政体直接闪退
+- [x] `BUG-184` `Daily.swift`: `destinyMonth` 中 `Int64(v.seed.asNumber)` 与 `Int(gold)` 缺少非有限浮点与范围夹紧保护
+- [x] `BUG-185` `Daily.swift`: `computeWholeFrame` 读取 `bridge.graph.provinces[cell]` 缺少 `indices.contains(cell)` 保护
+
+### B. `JSValue` / `Wars` / `TacticalSystems` 数据与逻辑缺陷（17 项）
+- [x] `BUG-186` `JSValue.swift`: `Object.entries` 使用 `values[$0]!` 强制解包，键表与值表偶发不同步时崩溃
+- [x] `BUG-187` `JSValue.swift`: `clone()` 逐键调用 `c[k] = ...` 触发 O(N²) 二分插入与重复 `Object.index` 解析（改用 `deepCloned()` O(N) 直拷）
+- [x] `BUG-188` `JSValue.swift`: `difference(_:)` 中 `a[k]!`（2 处）与 `b[k]!` 强制解包隐患消除
+- [x] `BUG-189` `JSValue.swift`: `asString` 与 `description` 对数字转 `Int(n)` 增补显式 `n.isFinite` 防护
+- [x] `BUG-190` `JSValue.swift`: `asArray` setter 增补对 `sharedTrue`/`sharedFalse` 等驻留只读单例的写保护
+- [x] `BUG-191` `Wars.swift`: `coreDistances` 中 `byId[queue[cursor]]!` 与 `byId[id]!` 强制解包在残缺邻接数据时崩溃
+- [x] `BUG-192` `Wars.swift`: `nationOf` 中 `first { ... }![1]` 强制解包在已覆灭/缺失国家编号时崩溃
+- [x] `BUG-193` `Wars.swift`: `orderedProvinces` 中 `owned[$0]!` 强制解包改为安全 `compactMap`
+- [x] `BUG-194` `Wars.swift`: `register` 中 `relation(r, attacker, defender)!` 与 `nations.first { ... }!` 强制解包改为安全卫语句
+- [x] `BUG-195` `Wars.swift`: `recordDamage` 中 `$0.id.asInt == warId!` 强制解包消除
+- [x] `BUG-196` `TacticalSystems.swift`: 原 `supplyStatus` 仅检测 1–2 跳邻居，长纵深走廊被误判为孤军且无法区分 3–5 跳补给衰减（升级为全图多源 CSR BFS `SupplyField`）
+- [x] `BUG-197` `TacticalSystems.swift`: 严冬/荒漠围城缺乏真实后勤饥疫衰减，长期越冬围城与平地春季无异（新增恶劣气候围城粮耗与非战斗减员）
+- [x] `BUG-198` `TacticalSystems.swift`: `dailyTick` 焦土判定每军调用 `Wars.relation` 查表，已改为 `WorldSoA` O(1) 位图
+- [x] `BUG-199` `TacticalSystems.swift`: `SeaDominion.AdmiralSkill.pick` 中 `abs(Int(military) + seed) % all.count` 在 `military` 为 NaN 或 `Int.min` 时崩溃
+- [x] `BUG-200` `WorldSoA.swift`: 军事通行位图自动排除已宣战双方的旧同盟/宗藩残留条目，避免战时错误通行
+- [x] `BUG-201` `WorldSoA.swift`: `supplyField` 对海港中继先验证母港未封锁且目标登陆港未封锁，杜绝被封锁海港仍凭空输粮
+- [x] `BUG-202` `WorldSoA.swift`: `isAtWar`/`hasAccess`/`isProvinceEncircled` 全面校验双端下标在 `[0, count)` 内防止越界读位图
+
+### C. `Combat` / `ForceBridge` / `CombatWorld` 战斗与行军底层防崩缺陷（18 项）
+- [x] `BUG-203` `ForceBridge.swift`: `parse(_:)` 中 `t.nodes.asArray.map { index[$0.asInt]! }` 在旧档/自定义格号缺失时直接崩溃（改为 `compactMap`）
+- [x] `BUG-204` `ForceBridge.swift`: `parse(_:)` 中 `Self.statuses[t.status.asString]!` 在未知状态字符串时崩溃（回退 `.halted`）
+- [x] `BUG-205` `ForceBridge.swift`: `rules(_:)` 中 `staticRegions!` 强制解包改为 `?? [:]`
+- [x] `BUG-206` `ForceBridge.swift`: `rules(_:)` 中 `regions[f]!` 强制解包在未映射海域面片时崩溃（安全回退 `-1`）
+- [x] `BUG-207` `ForceBridge.swift`: `rules(_:)` 中 `provinceID: { provinceIds[$0] }` 缺少索引越界保护
+- [x] `BUG-208` `Combat.swift`: `Collate.less` 中 `x.unicodeScalars.first!` / `y.unicodeScalars.first!` 强制解包改为安全 `?.value ?? 0`
+- [x] `Combat.swift` `BUG-209`: `pair(_:)` 中 `p[a]!`、`p[b]!` 强制解包及 `graph.ids[cell]` 越界隐患消除
+- [x] `BUG-210` `Combat.swift`: `contacts(_:)` 中 `p[f.key]!` 强制解包改为缺失时按 `graph.location` 实时回退
+- [x] `BUG-211` `Combat.swift`: `contacts(_:)` 中 `groups[ar]!` 强制解包改为 `guard let`
+- [x] `BUG-212` `Combat.swift`: `contacts(_:)` 中 `name!` 强制解包改为不可变 `resolvedArea`
+- [x] `BUG-213` `Combat.swift`: `contacts(_:)` 中 `pairs[pk]!` 强制解包改为 `guard let`
+- [x] `BUG-214` `Combat.swift`: `advance(_:)` 中 `initial.positions[$0.key]!` 强制解包改为安全回退 `graph.location`
+- [x] `BUG-215` `Combat.swift`: `advance(_:)` 热区相遇求解中 `positions[key]!` 强制解包改为安全回退
+- [x] `BUG-216` `Combat.swift`: `advance(_:)` 内部快速结束判定中 `end[$0.key]!` 强制解包改为可选链 `?.cell`
+- [x] `BUG-217` `CombatWorld.swift`: `rules` 中 `speed` 闭包 `byKey[f.key]!` 强制解包改为 `guard let`
+- [x] `BUG-218` `CombatWorld.swift`: `volley` 中 `armyIn[$0.key]!` 强制解包在缺失军团输入时崩溃
+- [x] `BUG-219` `CombatWorld.swift`: `volley` 中 `fleetIn[$0.key]!` 强制解包在缺失舰队输入时崩溃
+- [x] `BUG-220` `Daily.swift`: `Daily.settle` 单日内原需重复构建 5 次 `"a|b"` 交战哈希集（易在半途状态不同步），现统一复用单份 `WorldSoA` 原子快照
+
+---
+
+## 后续批次规划（v16.6.0 → v17.0.0 持续追加 300+ 项）
 - **v16.6.0**: HPA*/流场寻路 + 制海权两栖（目标 50+ 项）
 - **v16.7.0**: 多核并行清零全局静态状态 + 大战略 AI（目标 50+ 项）
 - **v16.8.0**: `LGB3` 零 JSON 协议 + 云服 v20 无锁双缓冲（目标 50+ 项）

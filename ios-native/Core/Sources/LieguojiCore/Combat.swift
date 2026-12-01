@@ -16,7 +16,8 @@ enum Collate {
             case (_, nil): return false
             case let (x?, y?):
                 if x == y { continue }
-                let rx = rank[x] ?? 1000 + Int(x.unicodeScalars.first!.value), ry = rank[y] ?? 1000 + Int(y.unicodeScalars.first!.value)
+                let rx = rank[x] ?? (1000 + Int(x.unicodeScalars.first?.value ?? 0))
+                let ry = rank[y] ?? (1000 + Int(y.unicodeScalars.first?.value ?? 0))
                 if rx != ry { return rx < ry }
             }
         }
@@ -96,8 +97,11 @@ public struct ContactMotion {
     func pair(_ a0: String, _ b0: String, _ p: [String: Position], _ area: String) -> ForceContact {
         var a = a0, b = b0
         if b.utf16.lexicographicallyPrecedes(a.utf16) { swap(&a, &b) }
-        let x = p[a]!, y = p[b]!
-        return ForceContact(a: a, b: b, cellA: Int(graph.ids[x.cell]), cellB: Int(graph.ids[y.cell]), pointA: x.point, pointB: y.point, area: area)
+        let fallback = Position(point: TravelPoint(x: 0, y: 0), cell: 0)
+        let x = p[a] ?? fallback, y = p[b] ?? fallback
+        let idA = graph.ids.indices.contains(x.cell) ? Int(graph.ids[x.cell]) : 0
+        let idB = graph.ids.indices.contains(y.cell) ? Int(graph.ids[y.cell]) : 0
+        return ForceContact(a: a, b: b, cellA: idA, cellB: idB, pointA: x.point, pointB: y.point, area: area)
     }
 
     /// contacts(): keep still-valid old pairs, add every hostile pair sharing an area, hold their members.
@@ -114,7 +118,10 @@ public struct ContactMotion {
         for i in 0..<n {
             let f = forces[i]
             indexByKey[f.key] = i
-            let pos = p[f.key]!
+            let pos = p[f.key] ?? {
+                let l = graph.location(f.travel)
+                return Position(point: l.point, cell: l.cell)
+            }()
             pts.append(pos.point)
             cells.append(pos.cell)
             nations.append(f.nation)
@@ -166,7 +173,7 @@ public struct ContactMotion {
         }
         var held = Set<String>()
         for ar in groupOrder {
-            let group = groups[ar]!
+            guard let group = groups[ar] else { continue }
             let gc = group.count
             if gc < 2 { continue }
             let sea = ar < 0
@@ -182,12 +189,13 @@ public struct ContactMotion {
                         let dx = pa.x - pts[bi].x, dy = pa.y - pts[bi].y
                         if dx * dx + dy * dy > reach2 { continue }
                     }
-                    if name == nil { name = area(cells[ai], rules) }
+                    let resolvedArea = name ?? area(cells[ai], rules)
+                    if name == nil { name = resolvedArea }
                     war = true
                     var ka = forces[ai].key, kb = forces[bi].key
                     var xi = ai, yi = bi
                     if kb.utf16.lexicographicallyPrecedes(ka.utf16) { swap(&ka, &kb); swap(&xi, &yi) }
-                    put(ai, bi, ForceContact(a: ka, b: kb, cellA: Int(graph.ids[cells[xi]]), cellB: Int(graph.ids[cells[yi]]), pointA: pts[xi], pointB: pts[yi], area: name!))
+                    put(ai, bi, ForceContact(a: ka, b: kb, cellA: Int(graph.ids[cells[xi]]), cellB: Int(graph.ids[cells[yi]]), pointA: pts[xi], pointB: pts[yi], area: resolvedArea))
                 }
             }
             if war && !physical && sea {
@@ -200,7 +208,7 @@ public struct ContactMotion {
         var keyed = [(String, ForceContact)]()
         keyed.reserveCapacity(pairList.count)
         for pk in pairList {
-            let c = pairs[pk]!
+            guard let c = pairs[pk] else { continue }
             if let ai = indexByKey[c.a], !withdrawing[ai] { held.insert(c.a) }
             if let bi = indexByKey[c.b], !withdrawing[bi] { held.insert(c.b) }
             keyed.append((ContactMotion.pairKey(c.a, c.b), c))
@@ -253,7 +261,10 @@ public struct ContactMotion {
         // as a number, kept current as movers move: every step used to look every force's position up by
         // its string key to group them (the bulk of a step on a map of several hundred armies).
         var active = forces.indices.filter { forces[$0].travel.status != .arrived && forces[$0].travel.status != .halted }
-        var areaOf = forces.map { areaKey(initial.positions[$0.key]!.cell, rules) }
+        var areaOf = forces.map { f -> Int in
+            let cell = initial.positions[f.key]?.cell ?? graph.location(f.travel).cell
+            return areaKey(cell, rules)
+        }
         // A force's speed over a cell does not change within one call: worked out once per cell.
         var speedAt = [(cell: Int, v: Double)](repeating: (-1, 0), count: forces.count)
         struct Mover { let f: Int; let seg: TravelSegment; let speed: Double; let end: Double; let time: Double; let bonus: Double }
@@ -330,7 +341,7 @@ public struct ContactMotion {
                     var isHeld = [Bool](repeating: false, count: forces.count)
                     for idx in forces.indices where hotFlags[idx] {
                         let key = forces[idx].key
-                        pts[idx] = positions[key]!.point
+                        pts[idx] = positions[key]?.point ?? graph.location(forces[idx].travel).point
                         isHeld[idx] = current.held.contains(key)
                     }
                     for m in movers where m.time > 0 && m.time.isFinite && hotFlags[m.f] {
@@ -372,7 +383,7 @@ public struct ContactMotion {
             if !rules.physicalContact && remaining == 0 && book.isEmpty && current.held.isEmpty && !forces.contains(where: \.withdrawing) && !movers.contains(where: reached) {
                 let end = positions(forces)
                 interiorEnd = end
-                if forces.allSatisfy({ end[$0.key]!.cell == current.positions[$0.key]?.cell }) {
+                if forces.allSatisfy({ end[$0.key]?.cell == current.positions[$0.key]?.cell }) {
                     current = ([], [], end)
                     break
                 }

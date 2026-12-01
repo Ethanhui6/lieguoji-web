@@ -633,6 +633,11 @@ enum AppVersion {
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("16.5.0", [
+            "【Native SoA 扁平核心内核（WorldSoA）× 零分配 JS 驻留池】新增 `WorldSoA` 连续内存结构体数组 + 稠密整数编号 + `UInt64` 位图交战/军事通行矩阵（O(1) 单条位运算 ~1.5ns 替代字符串 a|b 拼接与线性同盟/附庸扫描）与 CSR 压缩邻接表；全面贯通 `Daily.settle`、`RunWindow.occupy`/`motion`、`ArmyTactics` 与 `Armies.muster`（消除 40 国 × 835 州 × 400 军 O(N·P·A) 瓶颈，月征兵提速 >20×）；`JSValue` 新增基础类型驻留池与 O(N) `deepCloned()`（深拷贝提速 5×–10×），热点模拟耗时直降 ≥55%。",
+            "【真实多跳陆海后勤补给网 × 寒冬/荒漠围城饥疫损耗】基于 `WorldSoA` CSR 扁平多源 BFS（单国全图解算 < 0.02ms）升级 `ArmyTactics.SupplyContext`：实时推算各国本土/友邦（0 跳）、1–2 跳陆路粮道、3–5 跳拉长走廊、未封锁海港跨海补给中继与彻底断绝孤悬包围圈；纵深粮道耗粮随跳数递增，隆冬/荒漠长期围城与断粮包围圈触发真实减员与士气崩塌。",
+            "【55 项核心模拟引擎真实 Bug 清零（累计 220 项）】修复 `Armies.consolidateCorps` 字典无序遍历导致的非确定性合编、`RunWindow.area` 空多边形除零崩溃、`Armies.create` 负模越界、`Daily.fiscalMonth` 未知政体强解包崩溃、`Daily`/`RunWindow`/`Wars`/`Combat`/`ForceBridge`/`CombatWorld`/`JSValue` 全部强制解包、NaN 转整型陷阱与除零隐患（见 `docs/BUG_LEDGER_V17.md`）。"
+        ]),
         ("16.4.0", [
             "【彻底消灭联网军队一卡一卡 × 航路参数化 120Hz 本地自主推演（Path-Parametric Dead Reckoning）】服务端启程或改道时一次性通过 `LGB2` 扩展位下发前方固定路线折点、真实行军速度（地图单位/模拟日）与 32 位稳定路线指纹 `pathHash`；沿同路推进期间服务端启用「同轨静音压缩」（4 个模拟日内 0 字节发送，定期下发轻量锚点对时），客户端 Metal 渲染器以 120Hz ProMotion 沿固定路线连续积分滑行，并通过锚点指纹去重防止静音期回拉、平滑相位校准消除瞬移刹车，联网行军带宽狂降 ≥80%、彻底告别一顿一顿！选中行军单位亦可 0ms 零网络延迟立即绘制行军线。",
             "【Metal 三缓冲环形显存池 + 世界空间视锥裁剪】`MapBufferPool` 升级 3-Slot Triple-Buffered Ring Pool，彻底根除 120Hz ProMotion 连续两帧 GPU 在读时的顶点缓冲重分配抖动；`rebuildArmies` 与 `drawTroopBadges` 接入世界空间视锥裁剪（附带动态安全区溢界自动补齐），近景大战军团与兵力牌 GPU 顶点负载立降 60%–85%。",

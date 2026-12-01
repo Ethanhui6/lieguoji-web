@@ -171,57 +171,50 @@ public enum ArmyTactics {
         return (idx, labels[idx], bonuses[idx], battles)
     }
 
-    /// 单步/单日共享补给判定上下文：将 O(军团数 × 州数) 的重复字典构建与海港扫描降至 O(1) 摊销，280 州大图提速 50 倍以上。
+    /// v16.5.0 基于 `WorldSoA` 的单步/单日共享补给与多跳粮道上下文：
+    /// O(1) `UInt64` 位图交战/通行判定 + CSR 扁平多源 BFS 全图补给线解算（单国 < 0.02ms，零 JS 嵌套查表）。
     public struct SupplyContext {
+        public let soa: WorldSoA
         let provinces: [JS]
-        let pidToIndex: [String: Int]
+        var pidToIndex: [String: Int] { soa.provIndex }
         let controllers: [String]
-        let portPids: Set<String>
-        var unblockedByNation: [String: Set<Int>] = [:]
-        var blockadedByPid: [String: Bool] = [:]
-        var accessCache: [String: Bool] = [:]
+        var friendlyArmyMaskByNation: [Int: ContiguousArray<UInt8>] = [:]
 
-        public init(_ r: JS) {
-            let provs = r.world.provinces.asArray
-            self.provinces = provs
-            var p2i = [String: Int](minimumCapacity: provs.count)
+        public init(_ r: JS, soa existing: WorldSoA? = nil, space: [Armies.Located]? = nil) {
+            let built = existing ?? WorldSoA(r)
+            self.soa = built
+            self.provinces = r.world.provinces.asArray
             var ctrls = [String]()
-            ctrls.reserveCapacity(provs.count)
-            for (i, p) in provs.enumerated() {
-                p2i[p.id.asString] = i
-                ctrls.append(p.controller.asString)
+            ctrls.reserveCapacity(built.provinceCount)
+            for p in 0..<built.provinceCount {
+                let ci = Int(built.provController[p])
+                ctrls.append((ci >= 0 && ci < built.nationIds.count) ? built.nationIds[ci] : "")
             }
-            self.pidToIndex = p2i
             self.controllers = ctrls
-            var ports = Set<String>()
-            if let sea = Naval.sea {
-                ports.reserveCapacity(sea.ports.count)
-                for pt in sea.ports { ports.insert(pt.provinceId) }
+            if let space {
+                var masks = [Int: ContiguousArray<UInt8>]()
+                for v in space where v.army.troops.asNumber > 0 && v.army.status.asString != "destroyed" && v.army.status.asString != "retreating" {
+                    guard let pid = v.province?.id.asString, let pIdx = built.provIndex[pid],
+                          let nIdx = built.nationIndex[v.army.nationId.asString] else { continue }
+                    var m = masks[nIdx] ?? ContiguousArray<UInt8>(repeating: 0, count: built.provinceCount)
+                    if pIdx >= 0 && pIdx < m.count { m[pIdx] = 1 }
+                    masks[nIdx] = m
+                }
+                self.friendlyArmyMaskByNation = masks
             }
-            self.portPids = ports
         }
 
         mutating func hasAccess(_ r: JS, nation: String, controller: String) -> Bool {
-            if nation == controller { return true }
-            let k = nation + "|" + controller
-            if let v = accessCache[k] { return v }
-            let v = RunWindow.access(r, nation, controller)
-            accessCache[k] = v
-            return v
+            soa.hasAccess(nation, controller)
         }
 
-        mutating func unblockedPorts(_ r: JS, nation: String) -> Set<Int> {
-            if let v = unblockedByNation[nation] { return v }
-            let v = MaritimeWarfare.unblockedFriendlyPortIndices(r, nation: nation)
-            unblockedByNation[nation] = v
-            return v
+        mutating func isAtWar(_ a: String, _ b: String) -> Bool {
+            soa.isAtWar(a, b)
         }
 
-        mutating func isPortBlockaded(_ r: JS, pid: String) -> Bool {
-            if let v = blockadedByPid[pid] { return v }
-            let v = MaritimeWarfare.isPortBlockaded(r, provinceId: pid)
-            blockadedByPid[pid] = v
-            return v
+        mutating func supplyField(_ r: JS, nation: String) -> WorldSoA.SupplyField? {
+            guard let nIdx = soa.nationIndex[nation] else { return nil }
+            return soa.supplyField(r, nationIdx: nIdx, friendlyOccupiedMask: friendlyArmyMaskByNation[nIdx])
         }
     }
 
@@ -235,44 +228,43 @@ public enum ArmyTactics {
         let id = army.id.asString
         let nation = army.nationId.asString
         let supplies = army.supplies.optionalNumber ?? 100
-        let provinces = ctx.provinces
+        let soa = ctx.soa
 
         if !r.regimes.isNull, !r.regimes.seaSupplyCut.isNull, r.regimes.seaSupplyCut[id].isTruthy {
             return (.cut, nil, "本国海港全遭封锁，海外补给中断（攻防 −16%）")
         }
-        guard let q = provinceIndex, provinces.indices.contains(q) else {
+        guard let q = provinceIndex, q >= 0, q < soa.provinceCount else {
             return (supplies < 25 ? .cut : supplies < 55 ? .strained : .full, nil, "渡海航行中，依赖随船口粮")
         }
-        if ctx.hasAccess(r, nation: nation, controller: ctx.controllers[q]) {
+        guard let field = ctx.supplyField(r, nation: nation), q < field.hops.count else {
+            return (supplies < 25 ? .cut : .strained, nil, "补给信息待核定")
+        }
+        let hops = field.hops[q]
+        let orig = Int(field.origin[q])
+        let origOpt: Int? = (orig >= 0 && orig < soa.provinceCount) ? orig : nil
+        let viaSea = field.viaSea[q] == 1
+
+        if hops == 0 {
             return (supplies < 22 ? .strained : .full, q, "驻于本国或友邦境，粮道通畅")
         }
-        let here = provinces[q]
-        let pidToIndex = ctx.pidToIndex
-        let hereNeighbors = here.neighbors.asArray
-        for nb in hereNeighbors {
-            if let ni = pidToIndex[nb.asString], ctx.hasAccess(r, nation: nation, controller: ctx.controllers[ni]) {
-                return (supplies < 20 ? .cut : supplies < 55 ? .strained : .full, ni, "由邻州\(provinces[ni].name.asString)陆路输粮")
-            }
+        if viaSea && hops <= 3 {
+            let hubName = origOpt.map { soa.provNames[$0] } ?? "母港"
+            return (supplies < 22 ? .cut : (hops <= 2 && supplies >= 50 ? .full : .strained), origOpt, "经\(hubName)海上补给线接济前线")
         }
-        // 二跳陆路连通
-        for nb in hereNeighbors {
-            if let ni = pidToIndex[nb.asString] {
-                for nb2 in provinces[ni].neighbors.asArray {
-                    if let n2 = pidToIndex[nb2.asString], ctx.hasAccess(r, nation: nation, controller: ctx.controllers[n2]) {
-                        return (supplies < 25 ? .cut : .strained, n2, "粮道拉长，经\(provinces[n2].name.asString)转运补给")
-                    }
-                }
-            }
+        if hops == 1 {
+            let hubName = origOpt.map { soa.provNames[$0] } ?? "邻州"
+            return (supplies < 20 ? .cut : supplies < 52 ? .strained : .full, origOpt, "由邻州\(hubName)陆路输粮（1 跳粮道）")
         }
-        // 海路补给：沿海且本国有未封锁海港
-        if ctx.portPids.contains(here.id.asString) {
-            let unblocked = ctx.unblockedPorts(r, nation: nation)
-            if let src = unblocked.min() {
-                return (supplies < 22 ? .cut : .strained, src, "经海上补给线接济前线")
-            }
+        if hops <= 3 {
+            let hubName = origOpt.map { soa.provNames[$0] } ?? "后方"
+            return (supplies < 26 ? .cut : .strained, origOpt, "粮道延展 \(hops) 跳，经\(hubName)转运补给")
         }
-        // 无陆海连通：孤军深入敌后，断粮风险极高
-        if supplies < 38 {
+        if hops <= 5 {
+            let hubName = origOpt.map { soa.provNames[$0] } ?? "后方"
+            return (supplies < 35 ? .cut : .strained, origOpt, "深纵粮道拉长至 \(hops) 跳（源\(hubName)），补给吃紧")
+        }
+        // 无陆海连通：孤军深入敌后，断粮围困
+        if supplies < 42 {
             return (.cut, nil, "深入敌后且无陆海粮道连通，陷入断粮围困（攻防 −16%）")
         }
         return (.strained, nil, "深入敌后，仅凭随军辎重维持")
@@ -285,40 +277,36 @@ public enum ArmyTactics {
     }
 
     public static func isEncircled(_ r: JS, army: JS, provinceIndex: Int?, ctx: inout SupplyContext) -> Bool {
-        guard let q = provinceIndex, ctx.provinces.indices.contains(q) else { return false }
-        let nation = army.nationId.asString
-        if ctx.hasAccess(r, nation: nation, controller: ctx.controllers[q]) { return false }
-        let here = ctx.provinces[q]
-        for nb in here.neighbors.asArray {
-            if let ni = ctx.pidToIndex[nb.asString], ctx.hasAccess(r, nation: nation, controller: ctx.controllers[ni]) {
-                return false
-            }
-        }
-        let pid = here.id.asString
-        if ctx.portPids.contains(pid) {
-            let unblocked = ctx.unblockedPorts(r, nation: nation)
-            if !unblocked.isEmpty && !ctx.isPortBlockaded(r, pid: pid) {
-                return false
-            }
-        }
-        return true
+        guard let q = provinceIndex, let nIdx = ctx.soa.nationIndex[army.nationId.asString] else { return false }
+        return ctx.soa.isProvinceEncircled(r, nationIdx: nIdx, provIdx: q)
     }
 
-    /// 每日结算：战场军令（急行军士气/粮耗、扎营休整回复、焦土坚壁消耗同州敌军）与断粮孤军消耗。
-    public static func dailyTick(_ r: JS) {
+    /// 每日结算：战场军令（急行军士气/粮耗、扎营休整回复、焦土坚壁消耗同州敌军）、多跳粮道消耗、隆冬/荒漠围城补给衰减与断粮孤军消耗。
+    public static func dailyTick(_ r: JS, soa existingSoA: WorldSoA? = nil) {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
         guard let bridge = Armies.bridge else { return }
         let space = Armies.space(r)
-        var supplyCtx = SupplyContext(r)
-        let pidToIndex = supplyCtx.pidToIndex
+        let soa = existingSoA ?? WorldSoA(r)
+        var supplyCtx = SupplyContext(r, soa: soa, space: space)
+        let pidToIndex = soa.provIndex
         var grainHoldingsByNation = [String: Int]()
+        let season = WorldSeason.of(month: r.life.currentDate.month.asInt)
+        let g = bridge.graph
+
+        // 统计正在围城的州索引（用于在恶劣天气/断粮时结算真实围城损耗）
+        var siegedProvIdx = Set<Int>()
+        for sg in r.occupation.sieges.asArray where sg.resistance.asNumber < sg.maximum.asNumber {
+            if let pi = pidToIndex[sg.provinceId.asString] { siegedProvIdx.insert(pi) }
+        }
 
         // 统计执行「焦土坚壁」的驻军所在州
-        var scorchedProvinces = [String: Set<String>]() // provinceId -> nations scorching
+        var scorchedProvinces = [Int: Set<Int>]() // provIdx -> nationIdx set
         for v in space where v.army.troops.asNumber > 0 && v.army.status.asString != "destroyed" {
             let aid = v.army.id.asString
-            if fieldOrder(r, armyId: aid) == .scorched, let pid = v.province?.id.asString {
-                scorchedProvinces[pid, default: []].insert(v.army.nationId.asString)
+            if fieldOrder(r, armyId: aid) == .scorched,
+               let pid = v.province?.id.asString, let pIdx = pidToIndex[pid],
+               let nIdx = soa.nationIndex[v.army.nationId.asString] {
+                scorchedProvinces[pIdx, default: []].insert(nIdx)
             }
         }
 
@@ -327,6 +315,7 @@ public enum ArmyTactics {
             guard a.troops.asNumber > 0 && a.status.asString != "destroyed" else { continue }
             let aid = a.id.asString
             let nation = a.nationId.asString
+            let nIdx = soa.nationIndex[nation] ?? -1
             let form = formation(r, armyId: aid)
             let order = fieldOrder(r, armyId: aid)
             let pIdx = v.province.flatMap { pidToIndex[$0.id.asString] }
@@ -360,11 +349,41 @@ public enum ArmyTactics {
                 break
             }
 
-            // 遭敌军「焦土清野」消耗
-            if let pid = v.province?.id.asString, let scorchers = scorchedProvinces[pid] {
-                if scorchers.contains(where: { $0 != nation && Wars.relation(r, nation, $0)?.status.asString == "war" }) {
+            // 遭敌军「焦土清野」消耗（O(1) 位图交战判定）
+            if let pIdx, let scorchers = scorchedProvinces[pIdx], nIdx >= 0 {
+                if scorchers.contains(where: { soa.isAtWar(nIdx, $0) }) {
                     supplies = max(0, supplies - 12.0)
                     morale = max(12, morale - 4.0)
+                }
+            }
+
+            // v16.5.0 真实多跳粮道消耗 + 寒冬/荒漠围城饥疫损耗
+            if let pIdx, nIdx >= 0, let field = supplyCtx.supplyField(r, nation: nation), pIdx < field.hops.count {
+                let hops = field.hops[pIdx]
+                if hops == Int16.max {
+                    // 彻底切断补给线：额外断粮加速
+                    supplies = max(0, supplies - (season == .winter ? 7.5 : 5.0))
+                } else if hops >= 3 {
+                    // 3–5 跳拉长粮道：补给运输损耗随距离递增
+                    supplies = max(0, supplies - Double(hops - 2) * (season == .winter ? 1.8 : 1.1))
+                }
+                if siegedProvIdx.contains(pIdx) && hops >= 1 && a.status.asString != "retreating" {
+                    let faceIdx = g.faces.indices.contains(v.cell) ? Int(g.faces[v.cell]) : -1
+                    let bi = (faceIdx >= 0 && g.faceBiomes.indices.contains(faceIdx)) ? Int(g.faceBiomes[faceIdx]) : 4
+                    let isHarsh = (season == .winter) || bi == 1 || bi == 2 || bi == 10 || bi == 11
+                    if isHarsh {
+                        supplies = max(0, supplies - (season == .winter ? 2.4 : 1.6))
+                        if supplies < 35 {
+                            let cur = a.troops.asNumber
+                            let full = max(cur, r.tactics.forces[aid].fullStrength.optionalNumber ?? cur)
+                            let floorT = max(80.0, (full * 0.25).rounded(.down))
+                            if cur > floorT {
+                                let drop = max(1.0, (cur * 0.008).rounded(.down))
+                                a.troops = JS.num(max(floorT, cur - drop))
+                            }
+                            morale = max(15, morale - 1.4)
+                        }
+                    }
                 }
             }
 
@@ -382,13 +401,13 @@ public enum ArmyTactics {
                 let floorTroops = max(80.0, (full * (encircled ? 0.15 : 0.25)).rounded(.down))
                 if cur > floorTroops {
                     let drop = max(1.0, (cur * (encircled ? 0.028 : 0.015)).rounded(.down))
-                    a.troops = JS(max(floorTroops, cur - drop))
+                    a.troops = JS.num(max(floorTroops, cur - drop))
                 }
                 morale = max(10, morale - 3.5)
             }
 
             // 特产「粮食」提升全军在己境补给恢复（按国缓存避免重复全图扫描）
-            if let q = pIdx, supplyCtx.controllers[q] == nation {
+            if let q = pIdx, q >= 0, q < soa.provinceCount, Int(soa.provController[q]) == nIdx {
                 let grain = grainHoldingsByNation[nation] ?? {
                     let g = Trade.holdings(r, nation)[0, default: 0]
                     grainHoldingsByNation[nation] = g
@@ -397,9 +416,8 @@ public enum ArmyTactics {
                 if grain > 0 { supplies = min(100, supplies + 2.5) }
             }
 
-            a.supplies = JS(supplies)
-            a.morale = JS(morale)
-            _ = bridge
+            a.supplies = JS.num(supplies)
+            a.morale = JS.num(morale)
         }
     }
 
@@ -456,7 +474,9 @@ public enum SeaDominion {
             if traits.contains("Cruel") || traits.contains("Ambitious") { return .commerceRaider }
             if traits.contains("Patient") || traits.contains("Stubborn") { return .ironChain }
             let all = AdmiralSkill.allCases
-            return all[abs(Int(military) + seed) % all.count]
+            let safeMil = military.isFinite ? Int(max(-1e9, min(1e9, military))) : 0
+            let idx = ((safeMil &+ seed) % all.count + all.count) % all.count
+            return all[idx]
         }
     }
 

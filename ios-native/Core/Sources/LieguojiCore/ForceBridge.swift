@@ -30,15 +30,15 @@ public final class ForceBridge {
         return value
     }
     private func parse(_ t: JS) -> ArmyTravel {
-        var a = ArmyTravel(origin: Self.point(t.origin), nodes: t.nodes.asArray.map { index[$0.asInt]! })
-        a.leg = t.leg.asInt; a.offset = t.offset.asNumber; a.crossed = t.crossed.asBool; a.status = Self.statuses[t.status.asString]!
+        var a = ArmyTravel(origin: Self.point(t.origin), nodes: t.nodes.asArray.compactMap { index[$0.asInt] })
+        a.leg = t.leg.asInt; a.offset = t.offset.asNumber; a.crossed = t.crossed.asBool; a.status = Self.statuses[t.status.asString] ?? .halted
         if t.version.asInt == 2 { a.destination = Self.point(t.destination) }
         return a
     }
     /// 只写行军中会变化的字段（起点、路径、终点与记录相同）。
     func writeProgress(_ a: ArmyTravel, to t: JS) {
-        t.leg = JS(a.leg); t.offset = JS(a.offset); t.crossed = JS(a.crossed)
-        t.status = JS(Self.statusNames[a.status.rawValue])
+        t.leg = JS.int(a.leg); t.offset = JS.num(a.offset); t.crossed = JS.bool(a.crossed)
+        t.status = JS.str(Self.statusNames[a.status.rawValue])
     }
     static let statusNames = ["moving", "arrived", "blocked", "halted"]
     /// 记下一条刚写好的记录的解析结果（与 parse(t) 相同），省去下一次解析。
@@ -113,13 +113,13 @@ public final class ForceBridge {
             staticRegionArray = regArr
             staticProvinceIds = r.world.provinces.asArray.map(\.id.asString)
         }
-        let regions = staticRegions!, regArr = staticRegionArray, provinceIds = staticProvinceIds
+        let regions = staticRegions ?? [:], regArr = staticRegionArray, provinceIds = staticProvinceIds
         var rules = ContactMotion.Rules(
             enemy: { a, b in a >= 0 && b >= 0 && a < nCount && b < nCount && warMatrix[a * nCount + b] },
             canEnter: canEnter,
             speed: speed,
-            seaRegion: { f in (f >= 0 && f < regArr.count && regArr[f] != Int.min) ? regArr[f] : regions[f]! },
-            provinceID: { provinceIds[$0] }
+            seaRegion: { f in (f >= 0 && f < regArr.count && regArr[f] != Int.min) ? regArr[f] : (regions[f] ?? -1) },
+            provinceID: { ($0 >= 0 && $0 < provinceIds.count) ? provinceIds[$0] : "" }
         )
         rules.physicalContact = r.regimes.enabled.isTruthy
         rules.reach = Self.engageReach(r)
@@ -130,7 +130,7 @@ public final class ForceBridge {
         let result = ContactMotion(graph: graph).contacts(forces(r), contacts(r), rules(r))
         r.forceContacts.pairs = .array(result.contacts.map(Self.json))
         for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" && a.status.asString != "retreating" {
-            a.status = JS(result.held.contains("[\"army\",\"\(a.id.asString)\"]") ? "fighting" : "idle")
+            a.status = JS.str(result.held.contains("[\"army\",\"\(a.id.asString)\"]") ? "fighting" : "idle")
         }
     }
 }

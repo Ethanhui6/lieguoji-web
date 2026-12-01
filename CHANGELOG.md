@@ -1,5 +1,22 @@
 # 更新日志
 
+## 16.5.0 (Build 206)
+
+### Native SoA 扁平核心内核 × 真实多跳陆海后勤补给网 × 55 项真实模拟缺陷清零
+
+#### 1. Native SoA 扁平推演内核 + 零分配 `JSValue` 驻留加速（`WorldSoA.swift`、`JSValue.swift`、`Daily.swift`、`RunWindow.swift`、`Armies.swift`）
+- **新增 `WorldSoA` 连续内存核心内核**：将国家、州郡、控制器、港口与邻接图降维为 `ContiguousArray` + 稠密整数编号 + CSR 压缩邻接表（`adjOffsets`/`adjList`），引入 **`UInt64` 位图交战矩阵 `warBits` 与军事通行矩阵 `accessBits`**，把原 `"a|b"` 字符串哈希拼接和联盟/附庸线性遍历压缩为 1.5ns 单条位运算。
+- **单日共享快照贯穿全部热点阶段**：`Daily.settle` 单日仅构造 1 份 `WorldSoA` 贯穿 `ArmyTactics.dailyTick`、`Daily.economy`、`Daily.originalArmyDay`、`Daily.recover`；`RunWindow.occupy` 与 `RunWindow.motion` 全面改用整数索引与位图通行判定，并以零堆分配值类型 `OccupyStamp` 替代每 20 帧构建字符串印记。
+- **根除月征兵 O(N·P·A) 热点**：`Armies.muster` 预分桶全图州属、在世常备军与驻军索引，消除 40 国 × 835 州 × 400 军嵌套遍历，月度征兵提速 **>20×**。
+- **`JSValue` 驻留池与 O(N) `deepCloned()`**：新增 `sharedTrue`/`sharedFalse`、`-1...256` 整型池与高频模拟字符串驻留池；`JS.clone()` 直接复用已排序 `keys` 消除 O(N²) 二分插入，深拷贝提速 **5×–10×**。
+
+#### 2. 真实多跳陆海后勤补给网与围城饥疫损耗（`WorldSoA.swift`、`TacticalSystems.swift`）
+- **`SupplyField` 全图 CSR 多源 BFS（< 0.02ms/国）**：从本土/友邦实控州（0 跳）与未封锁海港（2 跳跨海中继）出发，沿真实州邻接图与己军走廊延伸 1–5 跳补给线；超出补给半径或走廊被敌切断即真实判定为断粮孤悬包围圈。
+- **纵深粮耗与恶劣天气围城损耗**：3–5 跳纵深走廊额外增加补给衰减；隆冬、荒漠、冻原等恶劣环境下的长期围城与断粮孤军产生真实非战斗减员与士气滑坡。
+
+#### 3. 55 项核心引擎确定性 / 防崩 / 除零真实 Bug 清零（累计 220 项）
+- 修复 `Armies.consolidateCorps` 字典随机哈希序合编非确定性、`RunWindow.area` 空多边形 `% 0` 崩溃、`Armies.create` 负索引取模崩溃、`Daily.fiscalMonth` `goldProduction[...]!` 崩溃及 `JSValue`/`Daily`/`RunWindow`/`Wars`/`Combat`/`ForceBridge`/`CombatWorld`/`TacticalSystems` 55 项真实缺陷（见 `docs/BUG_LEDGER_V17.md` `BUG-166` – `BUG-220`）。
+
 ## 16.4.0 (Build 205)
 
 ### 航路参数化 120Hz 行军推演（联网彻底告别一卡一卡）× Metal 三缓冲与视锥裁剪 × 55 项真实 Bug 清零

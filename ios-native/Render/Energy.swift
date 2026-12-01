@@ -67,6 +67,23 @@ enum Energy {
         return p.isLowPowerModeEnabled ? max(t, 2) : t
     }
     static var hot: Bool { level >= 2 }
+    /// v16.10.0 纯 GPU 天气/氛围特效强度温控缩放（nominal=1.0，fair=0.65，serious/critical/低电量=0.0 彻底省电）。
+    static var weatherIntensityScale: Float {
+        switch level {
+        case 0: return 1.0
+        case 1: return 0.65
+        default: return 0.0
+        }
+    }
+    /// 当前温控中文状态标签（用于帧率/功耗诊断悬浮条）。
+    static var thermalLabel: String {
+        switch level {
+        case 0: return "清凉"
+        case 1: return "温和"
+        case 2: return "发热降频"
+        default: return "过热保护"
+        }
+    }
     /// The share of real time the simulation may keep a core busy (the rest it sleeps).
     static var duty: Double {
         let safeLoad = load.isFinite ? load : 0.8

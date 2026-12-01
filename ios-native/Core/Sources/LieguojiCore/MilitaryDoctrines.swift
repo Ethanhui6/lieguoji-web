@@ -159,8 +159,23 @@ public enum MilitaryDoctrines {
         ),
     ]
 
+    private static let fallbackSpec = Spec(
+        id: .classicalManeuver,
+        name: "古典兵法 · 铁骑奇正阵法",
+        shortTag: "奇正阵法",
+        summary: "冷兵器与火器时代名将机动奇袭（铁骑突击、鹤翼包抄、背水一战）：行军 +20%、野战 +18%、防御 +12%。",
+        marchSpeedMult: 1.20,
+        attackBonusPct: 18.0,
+        defenseBonusPct: 12.0,
+        siegeBonusPct: 14.0,
+        navalBonusPct: 12.0,
+        winterAttritionMult: 0.90,
+        enemySupplyDrainMult: 1.0,
+        modernOnly: false
+    )
+
     public static func spec(_ id: DoctrineId) -> Spec {
-        catalog[id] ?? catalog[.classicalManeuver]!
+        catalog[id] ?? catalog[.classicalManeuver] ?? fallbackSpec
     }
 
     public static func allSpecs(for era: HistoricalEra) -> [Spec] {
@@ -253,14 +268,14 @@ public enum MilitaryDoctrines {
     ) {
         guard !r.regimes.isNull else { return }
         if r.regimes.campaignBuffs.isNull { r.regimes.campaignBuffs = .object() }
-        let nowDay = r.world.day.optionalNumber.map(Int.init) ?? 0
+        let nowDay = r.world.day.safeOptionalInt ?? 0
         let untilDay = nowDay + max(15, durationDays)
         let b = JS.object()
         b.label = JS(label)
-        b.attackPct = JS(attackPct)
-        b.defensePct = JS(defensePct)
-        b.speedMult = JS(speedMult)
-        b.navalPct = JS(navalPct)
+        b.attackPct = JS(attackPct.isFinite ? attackPct : 0)
+        b.defensePct = JS(defensePct.isFinite ? defensePct : 0)
+        b.speedMult = JS((speedMult.isFinite && speedMult > 0) ? speedMult : 1.0)
+        b.navalPct = JS(navalPct.isFinite ? navalPct : 0)
         b.untilDay = JS(untilDay)
 
         let existing = r.regimes.campaignBuffs[nationId]
@@ -281,18 +296,17 @@ public enum MilitaryDoctrines {
         guard !r.regimes.isNull, !r.regimes.campaignBuffs.isNull else { return nil }
         let entry = r.regimes.campaignBuffs[nationId]
         guard !entry.isNull else { return nil }
-        let nowDay = r.world.day.optionalNumber.map(Int.init) ?? 0
+        let nowDay = r.world.day.safeOptionalInt ?? 0
         let items: [JS] = entry.isArray ? entry.asArray : [entry]
         var labels = [String]()
         var atk = 0.0, def = 0.0, spd = 1.0, nav = 0.0
         for b in items {
             guard nowDay <= b.untilDay.asInt else { continue }
             labels.append(b.label.optionalString ?? "战役突击")
-            atk += b.attackPct.optionalNumber ?? 0
-            def += b.defensePct.optionalNumber ?? 0
-            let sm = b.speedMult.optionalNumber ?? 1.0
-            if sm > 0 { spd *= sm }
-            nav += b.navalPct.optionalNumber ?? 0
+            if let v = b.attackPct.optionalNumber, v.isFinite { atk += v }
+            if let v = b.defensePct.optionalNumber, v.isFinite { def += v }
+            if let sm = b.speedMult.optionalNumber, sm.isFinite, sm > 0 { spd *= sm }
+            if let v = b.navalPct.optionalNumber, v.isFinite { nav += v }
         }
         guard !labels.isEmpty else { return nil }
         // 公平软上限：多 Buff 叠加不超过 +45% 攻防/海战与 1.45× 行军，杜绝数值爆炸
@@ -376,8 +390,10 @@ public enum MilitaryDoctrines {
                 let histA = (a.isHistoricallyImportant.isTruthy ? 1 : 0)
                 let histB = (b.isHistoricallyImportant.isTruthy ? 1 : 0)
                 if histA != histB { return histA > histB }
-                let milA = a.base.military.optionalNumber ?? 50
-                let milB = b.base.military.optionalNumber ?? 50
+                let rawA = a.base.military.optionalNumber ?? 50
+                let rawB = b.base.military.optionalNumber ?? 50
+                let milA = rawA.isFinite ? rawA : 50
+                let milB = rawB.isFinite ? rawB : 50
                 if milA != milB { return milA > milB }
                 return a.id.asInt < b.id.asInt
             }
@@ -413,7 +429,8 @@ public enum MilitaryDoctrines {
             usedPersonIds.insert(pid)
             let fullName = NativeEngine.displayPersonName(gen)
             let title = gen.historicalTitle.optionalString ?? "前线司令"
-            let mil = Int((gen.base.military.optionalNumber ?? 70).rounded())
+            let rawMil = gen.base.military.optionalNumber ?? 70
+            let mil = max(10, min(100, rawMil.isFinite ? Int(rawMil.rounded()) : 70))
             let traits = gen.traits.isArray ? gen.traits.asArray.compactMap(\.optionalString) : []
             let doc = doctrine(r, nationId: nid)
             let tactic = signatureTactic(name: fullName, traits: traits, doctrine: doc)

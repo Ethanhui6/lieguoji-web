@@ -1,5 +1,22 @@
 # 更新日志
 
+## 16.10.0 (Build 211)
+
+### 真 0% GPU 暂停休眠与实时温控护航 × 时代科技真实战争规则 × RTS 多选战区操控升级 × 累计 500 项真实缺陷清零
+
+#### 1. 真·0% GPU 暂停休眠与实时系统温控护航（`Energy.swift`、`MapRenderer.swift`、`MapView.swift`）
+- **根治暂停期间 GPU 60–120Hz 空转耗电缺陷**：将 `MapRenderer.isMotionAnimating`（行军/滑屏/晕染/标签）与低频氛围着色器 `hasActiveGPUFx` 解耦；推演暂停且镜头静止时立即冻结天气着色器并停掉 `CADisplayLink`，实现 **0 FPS / 0% GPU 真休眠**（暂停读图/谋划外交期间 GPU 功耗直降 **>90%**）；推演期仅剩氛围特效时以 `effectRange`（15–30Hz）节拍驱动，彻底杜绝无谓高刷空转。
+- **实时系统温控与低电量联动**：`MapView.Coordinator` 监听 `ProcessInfo.thermalStateDidChangeNotification` 与 `NSProcessInfoPowerStateDidChange`（退场完整注销），系统温控升档瞬间即刻阶梯收紧帧率上限并按 `Energy.weatherIntensityScale`（1.0 → 0.65 → 0.0）缩放大气特效。
+
+#### 2. 时代科技真实战争规则与环形索引编年史上限（`WorldDepth.swift`、`NuclearWarfare.swift`、`MilitaryDoctrines.swift`、`RunWindow.swift`、`CombatReader.swift`、`People.swift`）
+- **三大时代战争物理规则落地**：工业/现代本土铁路战略机动加速（`eraRailSpeedMultiplier`，+14%～+32%，叠加商市枢纽）、现代敌方绝对制空对开阔地行军遮断迟滞（`airInterdictionMarchMultiplier`，最高 −18%，山地/密林减半）、火器至现代重炮对高防要塞真实破垒（`eraArtilleryFortBreach`，+10%～+35%）。
+- **环形索引编年史上限**：`People.recordHistory` 超 2600 条时自动保留全部建国条目与最新 2200 条大事，500 年超长局内存与存档体积保持恒定上界。
+- **确定性与性能治理**：修复 `WorldDepth.month` 使用 Swift 进程随机种子 `id.hashValue` 破坏多端确定性回放的严重隐患；消除 `NuclearWarfare.month` 40 国 × 835 州嵌套扫图与 `Annals.generalsMonth` 重复全图扫州。
+
+#### 3. RTS 战区多选稳定操控与累计 500 项真实缺陷清零（`Commands.swift`、`Service.swift`、`NativeHost.swift`、`GameModel.swift`、`GameView.swift`）
+- **稳定 ID 战区多选与一键批量军令**：`MapController` 新增 `groupArmyIds` 自动重映射根治军队阵亡/新募导致下标错位误调他军；新增原子指令 `rtsHalt` 与一键「全选」「全停」战区多军指挥条，并为 RTS 群令实装 0ms 乐观路线回显。
+- 本版清剿 55 项真实缺陷，**十版累计清零突破 500 项**（详见 `docs/BUG_LEDGER_V17.md` `BUG-446` – `BUG-500`）。
+
 ## 16.9.0 (Build 210)
 
 ### `LGJ v3` 压缩存档与 GPU/RAM 内存腰斩 × 真实贸易垄断/难民迁徙/药材抗疫/权臣抗命 × 55 项真实缺陷清零

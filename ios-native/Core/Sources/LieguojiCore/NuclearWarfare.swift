@@ -145,19 +145,18 @@ public enum NuclearWarfare {
         return techMil >= 5 && techEco >= 5 && ic(r, nationId: nationId) >= 175.0
     }
 
-    private static func computeBaseNationMetrics(_ r: JS, nationId nid: String, era: HistoricalEra) -> (ic: Double, ws: Double, air: Double, mob: String, reactors: Int, nukeProgress: Double, nukes: Int) {
+    private static func computeBaseNationMetrics(_ r: JS, nationId nid: String, era: HistoricalEra, provCountOverride: Int? = nil, atWarOverride: Bool? = nil) -> (ic: Double, ws: Double, air: Double, mob: String, reactors: Int, nukeProgress: Double, nukes: Int) {
         let hp = (!r.regimes.isNull && !r.regimes.historicalPower.isNull) ? r.regimes.historicalPower[nid] : .null
         let legacyHoi = (!r.regimes.isNull && !r.regimes.hoi4.isNull) ? r.regimes.hoi4[nid] : .null
         let techEco = WorldDepth.techLevel(r, nation: nid, branch: .economy)
         let techMil = WorldDepth.techLevel(r, nation: nid, branch: .military)
-        let goldPerMonth = (!r.finance.isNull && !r.finance.nations[nid].isNull)
-            ? max(0.0, r.finance.nations[nid].goldPerMonth.optionalNumber ?? 35.0)
-            : 35.0
-        let provCount = r.world.isNull ? 0 : r.world.provinces.asArray.reduce(0) { $0 + ($1.controller.optionalString == nid ? 1 : 0) }
+        let rawGpm = (!r.finance.isNull && !r.finance.nations[nid].isNull) ? (r.finance.nations[nid].goldPerMonth.optionalNumber ?? 35.0) : 35.0
+        let goldPerMonth = max(0.0, rawGpm.isFinite ? rawGpm : 35.0)
+        let provCount = provCountOverride ?? (r.world.isNull ? 0 : r.world.provinces.asArray.reduce(0) { $0 + ($1.controller.optionalString == nid ? 1 : 0) })
         let effectiveProvs = provCount <= 16 ? Double(provCount) : 16.0 + Double(provCount - 16) * 0.35
         let indIdx = industryIndex(r, nationId: nid)
-        let atWar = !r.world.isNull && !r.world.statecraft.isNull && !r.world.statecraft.relations.isNull
-            && r.world.statecraft.relations.asArray.contains { ($0.a.optionalString == nid || $0.b.optionalString == nid) && $0.status.optionalString == "war" }
+        let atWar = atWarOverride ?? (!r.world.isNull && !r.world.statecraft.isNull && !r.world.statecraft.relations.isNull
+            && r.world.statecraft.relations.asArray.contains { ($0.a.optionalString == nid || $0.b.optionalString == nid) && $0.status.optionalString == "war" })
 
         let eraICMult: Double = {
             switch era {
@@ -202,7 +201,7 @@ public enum NuclearWarfare {
             ?? hp.nuclearReactors.optionalNumber
             ?? legacyHoi.reactors.optionalNumber
             ?? 0.0
-        let reactors = nuclearYearAllowed ? max(0, min(5, Int(rawReactors.rounded()))) : 0
+        let reactors = (nuclearYearAllowed && rawReactors.isFinite) ? max(0, min(5, Int(rawReactors.rounded()))) : 0
         let rawProg = hp.nuclearProgress.optionalNumber
             ?? legacyHoi.nuclearProgress.optionalNumber
             ?? 0.0
@@ -211,7 +210,7 @@ public enum NuclearWarfare {
             ?? hp.nukes.optionalNumber
             ?? legacyHoi.nukes.optionalNumber
             ?? 0.0
-        let nukes = nuclearYearAllowed ? max(0, min(99, Int(rawNukes.rounded()))) : 0
+        let nukes = (nuclearYearAllowed && rawNukes.isFinite) ? max(0, min(99, Int(rawNukes.rounded()))) : 0
         let mobRaw = hp.mobilization.optionalString ?? (atWar ? "war_economy" : "early")
         let mob = MobilizationLaw(rawValue: mobRaw)?.rawValue ?? "early"
 
@@ -245,21 +244,21 @@ public enum NuclearWarfare {
 
     /// v14.0.0：永久增加/削减历史事件带来的工业产能修正（纳入月度 targetIC 基线，绝不再被 18%/月平滑抹除！）。
     public static func addEventIC(_ r: JS, nationId nid: String, delta: Double) {
-        guard delta != 0 else { return }
+        guard delta.isFinite && delta != 0 else { return }
         ensureInitialized(r)
         let row = ensureNation(r, nationId: nid)
-        let prevBonus = row.eventICBonus.optionalNumber ?? 0.0
+        let prevBonus = row.eventICBonus.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 0.0
         row.eventICBonus = JS(clamp(prevBonus + delta, -120.0, 220.0))
-        let cur = row.ic.optionalNumber ?? 50.0
+        let cur = row.ic.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 50.0
         row.ic = JS((clamp(cur + delta, 10.0, 500.0) * 10).rounded() / 10)
     }
 
     /// v14.0.0：直接调节某国战争支持度（用于历史事件宣战振奋、战败受挫或战时演说）。
     public static func adjustWarSupport(_ r: JS, nationId nid: String, delta: Double) {
-        guard delta != 0 else { return }
+        guard delta.isFinite && delta != 0 else { return }
         ensureInitialized(r)
         let row = ensureNation(r, nationId: nid)
-        let cur = row.warSupport.optionalNumber ?? 50.0
+        let cur = row.warSupport.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 50.0
         row.warSupport = JS((clamp(cur + delta, 0.0, 100.0) * 10).rounded() / 10)
     }
 
@@ -388,6 +387,25 @@ public enum NuclearWarfare {
         return 1.0
     }
 
+    /// v16.10.0 现代制空权行军遮断迟滞：敌对强权掌握 ≥25 制空差时，开阔地行军遭受最高 −18% 空袭迟滞（山地/密林减半）。
+    public static func airInterdictionMarchMultiplier(_ r: JS, nationId: String, enemies: [String], isMountain: Bool = false, isForest: Bool = false) -> Double {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy, !enemies.isEmpty else { return 1.0 }
+        let era = HistoricalEra.current(r)
+        guard era == .ww1 || era == .ww2 || era == .modern else { return 1.0 }
+        let myAir = airPower(r, nationId: nationId)
+        var maxEnemyAir = 0.0
+        for e in enemies {
+            let ea = airPower(r, nationId: e)
+            if ea > maxEnemyAir { maxEnemyAir = ea }
+        }
+        let deficit = maxEnemyAir - myAir
+        guard deficit >= 25.0 else { return 1.0 }
+        let terrainCover = isMountain ? 0.45 : (isForest ? 0.65 : 1.0)
+        let eraCap = era == .ww1 ? 0.09 : 0.18
+        let pen = min(eraCap, ((deficit - 20.0) / 80.0) * eraCap) * terrainCover
+        return max(0.80, 1.0 - pen)
+    }
+
     /// 工业与装备质量对抗倍率（v7.0 真实近现代降维打击：一战/二战/现代重炮机械化火力代差高达 0.55…1.92 倍，古代保持温和 0.82…1.25）。
     public static func industrialCombatRatio(_ r: JS, attacker: String, victim: String) -> Double {
         let icA = ic(r, nationId: attacker)
@@ -455,7 +473,11 @@ public enum NuclearWarfare {
             }
         }
 
-        // 3. 逐国更新 IC、战争支持度、制空权、动员税负与核反应堆进度
+        // 3. 逐国更新 IC、战争支持度、制空权、动员税负与核反应堆进度（预建州郡计数表消除 O(N×P) 嵌套扫图）
+        var provCountByNation = [String: Int]()
+        for p in r.world.provinces.asArray {
+            if let c = p.controller.optionalString, !c.isEmpty { provCountByNation[c, default: 0] += 1 }
+        }
         for n in r.world.nations.asArray {
             let nid = n.id.asString
             guard Vassals.alive(r, nid), !Regimes.isBlank(r, nid) else { continue }
@@ -465,38 +487,39 @@ public enum NuclearWarfare {
             let law = mobilization(r, nationId: nid)
             let atWar = warringNations.contains(nid)
             let fin = r.finance.nations[nid]
-            let goldPerMonth = fin.isNull ? 30.0 : max(0.0, fin.goldPerMonth.optionalNumber ?? 30.0)
+            let rawGpm = fin.isNull ? 30.0 : (fin.goldPerMonth.optionalNumber ?? 30.0)
+            let goldPerMonth = max(0.0, rawGpm.isFinite ? rawGpm : 30.0)
 
             // 3a. 动员法案税收与安定实效
             if !fin.isNull && law.taxBonus != 0 && goldPerMonth > 0 {
-                let curGold = fin.gold.optionalNumber ?? 0.0
+                let curGold = fin.gold.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 0.0
                 fin.gold = JS(max(0.0, curGold + goldPerMonth * law.taxBonus))
             }
             if law == .total, !r.destiny.isNull, !r.destiny.nations[nid].isNull {
                 let drag = atWar ? 0.12 : 0.35
-                let curD = r.destiny.nations[nid].destiny.optionalNumber ?? 50.0
+                let curD = r.destiny.nations[nid].destiny.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 50.0
                 r.destiny.nations[nid].destiny = JS(max(0.0, curD - drag))
             }
 
             // 3b. 工业产能 IC 平滑演进（v14.0.0：永久累加历史事件带来的 eventICBonus，彻底修复事件 +IC 被月度平滑以 18%/月侵蚀回原值的缺陷！）
-            let baseMetrics = computeBaseNationMetrics(r, nationId: nid, era: era)
+            let baseMetrics = computeBaseNationMetrics(r, nationId: nid, era: era, provCountOverride: provCountByNation[nid, default: 0], atWarOverride: atWar)
             let acadPts = Double(WorldDepth.nationAcademyPoints(r, nation: nid))
-            let eventBonus = row.eventICBonus.optionalNumber ?? 0.0
+            let eventBonus = row.eventICBonus.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 0.0
             let targetIC = clamp((baseMetrics.ic + acadPts * 0.45 + eventBonus) * law.icFactor, 10.0, 500.0)
-            let curIC = row.ic.optionalNumber ?? baseMetrics.ic
+            let curIC = row.ic.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? baseMetrics.ic
             let nextIC = clamp(curIC + (targetIC - curIC) * 0.18, 10.0, 500.0)
             row.ic = JS((nextIC * 10).rounded() / 10)
 
             // 3c. 战争支持度演进
             let destinyVal = (!r.destiny.isNull && !r.destiny.nations[nid].isNull)
-                ? (r.destiny.nations[nid].destiny.optionalNumber ?? 50.0) : 50.0
+                ? (r.destiny.nations[nid].destiny.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 50.0) : 50.0
             let hits = row.nukesHit.asInt
             let lawWSBonus: Double = (law == .total) ? 8.0 : (law == .warEconomy ? 4.0 : (law == .civilian ? -6.0 : 0.0))
             let targetWS = clamp(
                 (atWar ? 56.0 : 38.0) + tension * 0.24 + (destinyVal - 50.0) * 0.22 + lawWSBonus - Double(hits) * 16.0,
                 5.0, 100.0
             )
-            let curWS = row.warSupport.optionalNumber ?? 50.0
+            let curWS = row.warSupport.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 50.0
             let wsDelta = max(-3.0, min(3.0, (targetWS - curWS) * 0.20))
             row.warSupport = JS((clamp(curWS + wsDelta, 0.0, 100.0) * 10).rounded() / 10)
 
@@ -511,19 +534,21 @@ public enum NuclearWarfare {
                 }
                 return 0.0
             }()
-            let curAir = row.airPower.optionalNumber ?? targetAir
+            let curAir = row.airPower.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? targetAir
             let airDelta = max(-4.0, min(4.0, (targetAir - curAir) * 0.22))
             row.airPower = JS((clamp(curAir + airDelta, 0.0, 100.0) * 10).rounded() / 10)
 
-            // 3e. 核反应堆推进战略核武器装填（史实节律：单座反应堆约 18-24 月完成一枚核弹头装填）
+            // 3e. 核反应堆推进战略核武器装填（史实节律：单座反应堆约 18-24 月完成一枚核弹头装填；限定单月铸弹循环防损坏档死循环）
             let rCount = max(0, min(5, row.reactors.asInt))
             if rCount > 0 && isNuclearEra(r, nationId: nid) {
-                var prog = (row.nukeProgress.optionalNumber ?? 0.0) + Double(rCount) * (2.6 + Double(techEco) * 0.45)
+                let prevProg = clamp(row.nukeProgress.optionalNumber ?? 0.0, 0.0, 999.0)
+                var prog = prevProg + Double(rCount) * (2.6 + Double(techEco) * 0.45)
                 var minted = 0
-                while prog >= 100.0 {
+                while prog >= 100.0 && minted < 10 {
                     prog -= 100.0
                     minted += 1
                 }
+                if prog >= 100.0 { prog = 99.9 }
                 if minted > 0 {
                     let nextNukes = row.nukes.asInt + minted
                     row.nukes = JS(nextNukes)
@@ -635,9 +660,10 @@ public enum NuclearWarfare {
         var totalKilled = 0
         for a in locatedArmies where a.nationId.optionalString != attackerId {
             let before = a.troops.asNumber
-            guard before > 0 else { continue }
-            let killed = Int((before * 0.72).rounded(.up))
-            let left = max(0, Int(before) - killed)
+            guard before.isFinite && before > 0 else { continue }
+            let clampedBefore = min(Double(Int.max / 2), before)
+            let killed = Int((clampedBefore * 0.72).rounded(.up))
+            let left = max(0, Int(clampedBefore) - killed)
             totalKilled += killed
             a.troops = JS(left)
             a.morale = JS(max(0.0, (a.morale.optionalNumber ?? 50.0) - 45.0))
@@ -675,9 +701,11 @@ public enum NuclearWarfare {
         p.supply = JS(5)
         if !r.world.statecraft.isNull && !r.world.statecraft.provinces.isNull,
            let stock = r.world.statecraft.provinces.asArray.first(where: { $0.provinceId.optionalString == pid }) {
-            let pop = stock.population.optionalNumber ?? 0
+            let rawPop = stock.population.optionalNumber ?? 0
+            let pop = rawPop.isFinite ? max(0, rawPop) : 0
             stock.population = JS(max(100.0, (pop * 0.72).rounded()))
-            let grain = stock.grain.optionalNumber ?? 0
+            let rawGrain = stock.grain.optionalNumber ?? 0
+            let grain = rawGrain.isFinite ? max(0, rawGrain) : 0
             stock.grain = JS((grain * 0.40).rounded())
         }
 
@@ -799,8 +827,8 @@ public enum NuclearWarfare {
             nukeCount = max(0, row.nukes.asInt)
             nukesHitCount = max(0, row.nukesHit.asInt)
             nukesDroppedCount = max(0, row.nukesDropped.asInt)
-            lastNukeProv = h.lastNukeProvince.optionalNumber.map(Int.init) ?? -1
-            lastNukeDay = h.lastNukeDay.optionalNumber.map(Int.init) ?? 0
+            lastNukeProv = h.lastNukeProvince.safeOptionalInt ?? -1
+            lastNukeDay = h.lastNukeDay.safeOptionalInt ?? 0
         } else {
             let m = computeBaseNationMetrics(r, nationId: nationId, era: era)
             tension = (!r.regimes.isNull && !r.regimes.hoi4.isNull) ? clamp(r.regimes.hoi4.worldTension.optionalNumber ?? 0, 0, 100) : 0.0

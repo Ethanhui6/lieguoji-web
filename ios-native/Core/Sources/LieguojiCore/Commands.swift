@@ -233,7 +233,8 @@ extension NativeEngine {
         let r = run
         let t = !r.armyPositions.records[armyId].isNull ? r.armyPositions.records[armyId] : r.fleetPositions.records[armyId]
         guard !t.isNull, let bridge = Armies.bridge else { return [] }
-        let g = bridge.graph, travel = bridge.travel(t), sc = r.scale.asNumber
+        let g = bridge.graph, travel = bridge.travel(t), rawSc = r.scale.asNumber
+        let sc = (rawSc.isFinite && rawSc > 1e-6) ? rawSc : 1.0
         var points = [g.location(travel).point]
         if travel.status == .moving {
             func add(_ p: TravelPoint) { if let l = points.last, l.x == p.x && l.y == p.y { return }; points.append(p) }
@@ -309,6 +310,28 @@ extension NativeEngine {
         if moved == 0 { return (false, "选中的军团都无法前往该行省。") }
         Vassals.bump(r.armyAutonomy)
         return (true, "\(moved) 支军团\(defend ? "以防御模式撤往" : "以进攻模式前往")\(r.world.provinces[province].name.asString)。")
+    }
+
+    /// v16.10.0 即时战略批量驻停：一次性下令框选/战区全部军团就地停止行军并保留玩家手控。
+    public func rtsHalt(armyIds: [String], nation: Int) -> (ok: Bool, reason: String) {
+        let r = run, nations = r.world.nations.asArray
+        guard nations.indices.contains(nation) else { return (false, "即时战略命令无效。") }
+        let state = nations[nation].id.asString
+        var halted = 0
+        for id in armyIds {
+            guard let a = r.world.armies.asArray.first(where: { $0.id.asString == id }), a.nationId.asString == state,
+                  a.troops.asNumber > 0, a.status.asString != "destroyed" else { continue }
+            ArmyOrders.issue(r, id, .halt, player: true)
+            let row = r.armyAutonomy.armies[id]
+            if !row.isNull {
+                row.decision = JS("manual"); row.targetId = .null; row.garrisonId = .null; row.campaignId = .null
+                row.issuedTick = r.clock.tick.clone(); row.nextTick = r.clock.tick.clone(); row.reason = JS("即时战略模式：玩家批量止步驻防。")
+            }
+            halted += 1
+        }
+        if halted == 0 { return (false, "选中的军团均无需驻停或已失联。") }
+        Vassals.bump(r.armyAutonomy)
+        return (true, "已令 \(halted) 支军团就地止步驻防。")
     }
 
     /// The state's own history: chronicle entries naming it, newest first (with province index for map locate).

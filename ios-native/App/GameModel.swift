@@ -3209,10 +3209,27 @@ import LieguojiCore
 
     func refreshArmies() {
         guard let state else { controller.armies = []; return }
+        // v16.10.0：按稳定军团 ID 自动重映射 RTS 多选下标，彻底修复军队阵亡/新募后误调他军的错位 Bug！
+        if !controller.groupArmyIds.isEmpty {
+            let idSet = Set(controller.groupArmyIds)
+            var remapped = [Int]()
+            var aliveIds = [String]()
+            remapped.reserveCapacity(idSet.count)
+            aliveIds.reserveCapacity(idSet.count)
+            for (i, a) in state.armies.enumerated() where a.troops > 0 && a.status != "destroyed" && idSet.contains(a.id) {
+                remapped.append(i)
+                aliveIds.append(a.id)
+            }
+            if remapped != controller.groupArmies {
+                controller.groupArmyIds = aliveIds
+                controller.groupArmies = remapped
+            }
+        }
+        let groupSet = Set(controller.groupArmies)
         let selected = controller.marchingArmy ?? controller.selectedArmy
         var sprites: [MapRenderer.ArmySprite] = state.armies.enumerated().compactMap { i, a in
             guard a.troops > 0, a.status != "destroyed", a.x.isFinite && a.y.isFinite else { return nil }
-            let isSel = i == selected || (controller.selectedArmyId != nil && a.id == controller.selectedArmyId) || controller.groupArmies.contains(i)
+            let isSel = i == selected || (controller.selectedArmyId != nil && a.id == controller.selectedArmyId) || groupSet.contains(i)
             let cult = state.nations.indices.contains(a.nation) ? (state.nations[a.nation].culture ?? "") : ""
             return MapRenderer.ArmySprite(army: i, x: a.x, y: a.y, unit: a.unit, nation: a.nation, selected: isSel, key: a.id,
                                           tier: a.troops < 2000 ? 1 : a.troops < 6000 ? 2 : 3,
@@ -3583,7 +3600,8 @@ import LieguojiCore
     func extraUnits(_ n: Int) async -> [ExtraUnit] { await list([ExtraUnit].self, "extraUnits", ["n": n]) ?? [] }
     func addRiver(_ points: [Double]) async -> String? { let e = await finish(native.edit("addMapRiver", ["points": points])); await refreshCustom(); return e }
     func setMapImage(id: Int, name: String, data: String?, x: Double, y: Double, width: Double, angle: Double, alpha: Double, front: Bool, visible: Bool) async -> String? {
-        let body: [String: Any] = ["id": id, "name": name, "data": data.map { $0 as Any } ?? NSNull(), "x": Int(x), "y": Int(y), "width": Int(width), "angle": Int(angle * 1000), "alpha": Int(alpha * 1000), "front": front ? 1 : 0, "visible": visible ? 1 : 0]
+        let safeI: (Double) -> Int = { v in v.isFinite ? Int(max(-1_000_000, min(1_000_000, v.rounded()))) : 0 }
+        let body: [String: Any] = ["id": id, "name": name, "data": data.map { $0 as Any } ?? NSNull(), "x": safeI(x), "y": safeI(y), "width": max(1, safeI(width)), "angle": safeI(angle * 1000), "alpha": safeI(alpha * 1000), "front": front ? 1 : 0, "visible": visible ? 1 : 0]
         let e = await finish(native.edit("setMapImage", body)); await refreshCustom(); return e
     }
     /// 档案包 to a file for sharing.
@@ -3658,7 +3676,11 @@ import LieguojiCore
     func provinceDisaster(_ province: Int, kind: String?) async -> String? { await finish(native.provinceDisaster(province, kind: kind)) }
     func clearArmies(_ province: Int) async -> String? { await finish(native.clearArmies(province)) }
     func setProvinceFaith(_ province: Int, religion: String) async -> String? { await finish(native.setProvinceFaith(province, religion: religion)) }
-    func setProvinceGrain(_ province: Int, grain: Double) async -> String? { await finish(native.setProvinceGrain(province, grain: Int(grain))) }
+    func setProvinceGrain(_ province: Int, grain: Double) async -> String? {
+        guard grain.isFinite else { return "存粮数值无效。" }
+        let clamped = Int(max(0, min(50_000_000, grain.rounded())))
+        return await finish(native.setProvinceGrain(province, grain: clamped))
+    }
     func setReform(_ n: Int, reform: String, on: Bool) async -> String? { await finish(native.setReform(n, reform: reform, on: on)) }
     func addArmy(_ n: Int, province: Int, count: Int = 1) async -> String? { await finish(native.addArmy(n, province: province, count: count)) }
     func editArmy(_ id: String, troops: Int?, unit: String?, morale: Double?) async -> String? { await finish(native.editArmy(id, troops: troops, unit: unit, morale: morale)) }
@@ -3668,13 +3690,46 @@ import LieguojiCore
         if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
         return (out.ok, out.reason)
     }
-    /// 即时战略模式: the box-selected armies of one state to a province; nil reason on success.
+    /// 即时战略模式: the box-selected armies of one state to a province; nil reason on success (v16.10.0 带 0ms 乐观多军路线回显).
     func rts(armies: [Int], to province: Int, defend: Bool) async -> (ok: Bool, reason: String) {
         let rows = armies.compactMap { army($0) }
         guard let nation = rows.first?.nation else { return (false, "没有选中军队。") }
+        let prevRoute = controller.route
+        if let first = rows.first, let prov = map?.meta.provinces, prov.indices.contains(province) {
+            let dst = prov[province]
+            if first.x.isFinite && first.y.isFinite && dst.x.isFinite && dst.y.isFinite {
+                controller.route = [SIMD2(first.x, first.y), SIMD2(dst.x, dst.y)]
+            }
+        }
         let out = await native.rts(rows.map(\.id), nation: nation, province: province, defend: defend)
         if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
+        if !out.ok { controller.route = prevRoute }
         return (out.ok, out.reason)
+    }
+    /// v16.10.0 即时战略批量驻停：一次性令框选/战区全部军团原地止步。
+    func rtsHalt(armies: [Int]) async -> (ok: Bool, reason: String) {
+        let rows = armies.compactMap { army($0) }
+        guard let nation = rows.first?.nation else { return (false, "没有选中军队。") }
+        let out = await native.rtsHalt(rows.map(\.id), nation: nation)
+        if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
+        return (out.ok, out.reason)
+    }
+    /// v16.10.0 即时战略一键全选本国现役主力军团（无需反复拉框，一键总指挥整个战区！）。
+    func selectAllNationArmiesForRTS() -> Int {
+        guard let state else { return 0 }
+        let targetNation: Int? = controller.groupArmies.compactMap { army($0)?.nation }.first
+            ?? controller.selectedArmy.flatMap { army($0)?.nation }
+        guard let nation = targetNation else { return 0 }
+        var idxs = [Int]()
+        var ids = [String]()
+        for (i, a) in state.armies.enumerated() where a.nation == nation && a.troops > 0 && a.status != "destroyed" {
+            idxs.append(i)
+            ids.append(a.id)
+        }
+        controller.groupArmyIds = ids
+        controller.groupArmies = idxs
+        refreshArmies()
+        return idxs.count
     }
     /// 全军交 AI: these armies (every player-commanded army and fleet when empty) back to the war council.
     func releaseToAI(armies: [Int]) async -> (ok: Bool, reason: String) {

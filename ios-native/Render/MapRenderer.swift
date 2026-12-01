@@ -727,9 +727,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
     }
 
-    /// v16.3.0：配置纯 Metal GPU 全屏程序化四季大气参数（0 CAEmitterLayer，0 离屏合成，自动响应低功耗与温控）。
-    func setGPUWeather(seasonPhase phase: Float, zones: [WeatherOverlayView.Zone], active: Bool, reduceMotion: Bool = false) {
-        let enabled = active && EffectsView.particles && !Energy.hot && !reduceMotion && phase.isFinite && phase >= 0
+    /// v16.3.0 / v16.10.0：配置纯 Metal GPU 全屏程序化四季大气参数（0 CAEmitterLayer，自动响应暂停 0-GPU 休眠、低功耗与温控阶梯降强度）。
+    func setGPUWeather(seasonPhase phase: Float, zones: [WeatherOverlayView.Zone], active: Bool, reduceMotion: Bool = false, simPaused: Bool = false) {
+        let thermalScale = Energy.weatherIntensityScale
+        let enabled = active && !simPaused && thermalScale > 0.01 && EffectsView.particles && !Energy.hot && !reduceMotion && phase.isFinite && phase >= 0
         gpuWeatherActive = enabled
         guard enabled else {
             gpuWeatherMode = 0
@@ -744,21 +745,21 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
         if hasBlizzard {
             gpuWeatherMode = 6
-            gpuWeatherIntensity = 1.0
+            gpuWeatherIntensity = 1.0 * thermalScale
         } else if hasFlood {
             gpuWeatherMode = 7
-            gpuWeatherIntensity = 0.95
+            gpuWeatherIntensity = 0.95 * thermalScale
         } else {
             let p = phase - floor(phase)
             if p < 0.16 || p >= 0.88 {
-                gpuWeatherMode = 5; gpuWeatherIntensity = 0.72 // 隆冬飞雪
+                gpuWeatherMode = 5; gpuWeatherIntensity = 0.72 * thermalScale // 隆冬飞雪
             } else if p < 0.42 {
-                gpuWeatherMode = 1; gpuWeatherIntensity = 0.58 // 仲春花瓣
+                gpuWeatherMode = 1; gpuWeatherIntensity = 0.58 * thermalScale // 仲春花瓣
             } else if p < 0.67 {
                 gpuWeatherMode = hasDrought ? 3 : 2
-                gpuWeatherIntensity = hasDrought ? 0.76 : 0.44 // 盛夏/大旱
+                gpuWeatherIntensity = (hasDrought ? 0.76 : 0.44) * thermalScale // 盛夏/大旱
             } else {
-                gpuWeatherMode = 4; gpuWeatherIntensity = 0.62 // 金秋丹枫
+                gpuWeatherMode = 4; gpuWeatherIntensity = 0.62 * thermalScale // 金秋丹枫
             }
         }
     }
@@ -1292,7 +1293,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var chasing = false
     var tweenDuration: CFTimeInterval = 0.3
     var tweenEase = true
-    var isAnimating: Bool { chasing || hasActivePathMotions || fading || washesAnimating || hasActiveGPUFx || (metalLabels?.isAnimating == true) }
+    /// v16.10.0：将高频运动动画（行军/漂移/淡隐/晕染/标签）与低频氛围着色器（天气/战场火花）分离，
+    /// 使仅剩纯大气特效时自动降至 15–30Hz，暂停且画面静止时彻底归零 0% GPU 休眠！
+    var isMotionAnimating: Bool { chasing || hasActivePathMotions || fading || washesAnimating || (metalLabels?.isAnimating == true) }
+    var isAnimating: Bool { isMotionAnimating || hasActiveGPUFx }
 
     private var cachedPlacedSprites: [(sprite: ArmySprite, x: Float, y: Float)] = []
     private var cachedPlacedSpritesTime: CFTimeInterval = -1

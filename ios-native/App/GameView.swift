@@ -177,7 +177,7 @@ struct GameView: View {
             placeArmy: { n in
                 controller.marchingArmy = nil
                 controller.marchingFleet = nil
-                controller.groupArmies = []
+                controller.clearGroupSelection()
                 controller.placingArmy = true
                 controller.paintNation = n
                 panel = nil
@@ -955,7 +955,7 @@ private struct GameTopBar: View {
                 GameTopToolButton(glyph: rtsActive ? .close : .command, active: rtsActive, landscape: landscape, width: toolW, height: h) {
                     if rtsActive {
                         controller.boxSelecting = false
-                        controller.groupArmies = []
+                        controller.clearGroupSelection()
                         model.refreshArmies()
                     } else {
                         controller.boxSelecting = true
@@ -1919,36 +1919,51 @@ private struct GameRtsBanner: View {
     @Binding var rtsDefend: Bool
     let say: (String) -> Void
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             Text("已选\(controller.groupArmies.count)军").font(Theme.kai(13)).foregroundStyle(Theme.ink).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+            Button("全选") {
+                GameFeel.shared.tap()
+                let total = model.selectAllNationArmiesForRTS()
+                if total > 0 { say("已全选本国全部 \(total) 支主力军团，点击州郡即刻协同进军") }
+            }
+            .font(Theme.kai(12.5)).foregroundStyle(Theme.ink).fixedSize()
             HStack(spacing: 0) {
                 ForEach([false, true], id: \.self) { defend in
                     Button { withAnimation(Motion.tap) { rtsDefend = defend } } label: {
                         Text(defend ? "防御" : "进攻")
                             .font(Theme.caption)
                             .foregroundStyle(rtsDefend == defend ? Theme.paper2 : Theme.ink)
-                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .padding(.horizontal, 7).padding(.vertical, 4)
                             .background(rtsDefend == defend ? Theme.seal : Color.clear, in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
             }
             .background(Theme.wash, in: Capsule())
+            Button("全停") {
+                let armies = controller.groupArmies
+                Task {
+                    let out = await model.rtsHalt(armies: armies)
+                    say(out.reason)
+                    model.refreshArmies()
+                }
+            }
+            .font(Theme.kai(12.5)).foregroundStyle(Theme.ink).fixedSize()
             Button("交AI") {
                 let armies = controller.groupArmies
                 Task {
                     let out = await model.releaseToAI(armies: armies)
                     say(out.reason)
-                    if out.ok { controller.groupArmies = [] }
+                    if out.ok { controller.clearGroupSelection() }
                     model.refreshArmies()
                 }
             }
-            .font(Theme.kai(13)).foregroundStyle(Theme.jade).fixedSize()
+            .font(Theme.kai(12.5)).foregroundStyle(Theme.jade).fixedSize()
             Button("取消") {
-                controller.groupArmies = []
+                controller.clearGroupSelection()
                 model.refreshArmies()
             }
-            .font(Theme.kai(13)).foregroundStyle(Theme.seal).fixedSize()
+            .font(Theme.kai(12.5)).foregroundStyle(Theme.seal).fixedSize()
         }
         .padding(.horizontal, 12).frame(height: barHeight).glass(Capsule())
     }
@@ -2717,7 +2732,7 @@ private struct GameLifecycleModifier: ViewModifier {
             Task {
                 let out = await model.rts(armies: armies, to: province, defend: defend)
                 say(out.reason)
-                if out.ok { controller.groupArmies = [] }
+                if out.ok { controller.clearGroupSelection() }
                 model.refreshArmies()
             }
         }

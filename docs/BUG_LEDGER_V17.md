@@ -539,6 +539,70 @@
 
 ---
 
-## 后续批次规划（v16.10.0 → v17.0.0 持续追加 110+ 项）
-- **v16.10.0**: 时代代差 + RTS 多选操控 + 低发热护航（目标 50+ 项）
-- **v17.0.0**: `.metallib` 预编译/二进制管线缓存 + LTO + 全仓缺陷终极清零与 CI 绿灯验收（目标 50+ 项）
+## v16.10.0 (Build 211) — 第九批清零（55 项，累计 500 项里程碑！）
+
+### A. 时代科技真实战争规则与 `WorldDepth`/`NuclearWarfare`/`MilitaryDoctrines`/`RunWindow`/`CombatReader` 修复（28 项）
+- [x] `BUG-446` `WorldDepth.swift`: **修复严重非确定性回放缺陷**——`month()` 中 `id.hashValue` 随 Swift 进程随机哈希种子漂移，全面改用 FNV-1a 确定性 `Regimes.draw`
+- [x] `BUG-447` `WorldDepth.swift`: 实装工业/现代本土铁路战略机动加速 `eraRailSpeedMultiplier`（+14%～+32%，叠加商市枢纽）
+- [x] `BUG-448` `WorldDepth.swift`: 实装时代重炮/机械化攻坚破防 `eraArtilleryFortBreach`（对城防 ≥ 2 要塞享 +10%～+35% 破垒加成）
+- [x] `BUG-449` `WorldDepth.swift`: `infraLevel` 替换 `optionalNumber.map(Int.init)` 为 `.safeOptionalInt` 消除 NaN 崩溃
+- [x] `BUG-450` `WorldDepth.swift`: `techLevel` 替换 `optionalNumber.map(Int.init)` 为 `.safeOptionalInt`
+- [x] `BUG-451` `WorldDepth.swift`: `techProgress` 替换 `optionalNumber.map(Int.init)` 为 `.safeOptionalInt`
+- [x] `BUG-452` `WorldDepth.swift`: `reputation` 补齐 `v.isFinite` 校验防止非有限值转 `Int` 崩溃
+- [x] `BUG-453` `WorldDepth.swift`: `month()` 二阶段因果回响 `repDelta`/`techPts` 改用 `.safeOptionalInt`，`goldDelta`/`destDelta`/`fin.gold`/`dest.destiny` 补齐 `.isFinite`
+- [x] `BUG-454` `WorldDepth.swift`: `month()` 科技成长 `gov`、降腐化 `c` 与海贸岁入 `gpm`/`extra` 补齐 `.isFinite`
+- [x] `BUG-455` `WorldDepth.swift`: `addTechProgress` 两处 `optionalNumber.map(Int.init)` 改用 `.safeOptionalInt`
+- [x] `BUG-456` `WorldDepth.swift`: `applyEventChain` 中 `curGold`/`addGold`/`addDest` 补齐 `.isFinite` 防护
+- [x] `BUG-457` `WorldDepth.swift`: `applyEventChain` 中 `harborBoom` 的 `seaTransportBonus` 改用 `.safeOptionalInt`
+- [x] `BUG-458` `WorldDepth.swift`: `buildProvinceInfra` 筑城 `storedDefense` 与水利 `maxPopulation` 补齐 `.isFinite` 与安全范围
+- [x] `BUG-459` `WorldDepth.swift`: `provinceBreakdown` 地形分布 `biomes` 比较前过滤 `NaN` 防止严格弱序排序崩溃
+- [x] `BUG-460` `NuclearWarfare.swift`: 实装现代制空权行军遮断迟滞 `airInterdictionMarchMultiplier`（敌方 ≥25 制空差开阔地最高 −18%，山地/密林减半）
+- [x] `BUG-461` `NuclearWarfare.swift`: `month()` 预建 `provCountByNation` 与传入 `atWarOverride`，消除 `computeBaseNationMetrics` O(N×P)+O(N×R) 嵌套扫图
+- [x] `BUG-462` `NuclearWarfare.swift`: `computeBaseNationMetrics` 中 `rawGpm`/`rawReactors`/`rawNukes` 补齐 `.isFinite` 校验防止 `Int(rounded())` 崩溃
+- [x] `BUG-463` `NuclearWarfare.swift`: `addEventIC` 与 `adjustWarSupport` 补齐 `delta.isFinite` 与原值有限保护
+- [x] `BUG-464` `NuclearWarfare.swift`: `month()` 中 `goldPerMonth`/`curGold`/`curD`/`eventBonus`/`curIC`/`destinyVal`/`curWS`/`curAir` 全面补齐 `.isFinite`
+- [x] `BUG-465` `NuclearWarfare.swift`: `month()` 核弹装填 `while prog >= 100.0` 增加 `minted < 10` 与 `prevProg` 上界夹紧，防止坏档死循环
+- [x] `BUG-466` `NuclearWarfare.swift`: `nuclearStrike` 补齐 `before.isFinite`、`Int.max/2` 夹紧与受击州 `pop`/`grain` `.isFinite` 校验
+- [x] `BUG-467` `NuclearWarfare.swift`: `statusJS` 中 `lastNukeProvince`/`lastNukeDay` 替换 `optionalNumber.map(Int.init)` 为 `.safeOptionalInt`
+- [x] `BUG-468` `MilitaryDoctrines.swift`: 移除 `spec(_:)` 中 `catalog[.classicalManeuver]!` 强制解包改用 `fallbackSpec`
+- [x] `BUG-469` `MilitaryDoctrines.swift`: `grantCampaignBuff`/`activeCampaignBuff` 替换 2 处 `day.optionalNumber.map(Int.init)` 为 `.safeOptionalInt` 并补齐参数 `.isFinite`
+- [x] `BUG-470` `MilitaryDoctrines.swift`: `assignHistoricalCommanders` 名将排序清洗 `milA`/`milB` `NaN` 防止严格弱序崩溃并夹紧 `Int(rawMil.rounded())`
+- [x] `BUG-471` `RunWindow.swift`: 接入时代铁路战略机动与现代制空遮断迟滞（基于 `WorldSoA.warBits` 单次预建敌对表）
+- [x] `BUG-472` `RunWindow.swift`: 补齐 `forceSpeed.base`/`bonusSpd`/`unitMul` 的 `.isFinite` 与安全下限防护
+- [x] `BUG-473` `CombatReader.swift`: 接入 `WorldDepth.eraArtilleryFortBreach` 使火器/现代重炮真实穿透要塞防线
+
+### B. 环形索引编年史容量上限与 `People`/`Annals`/`Commands` 修复（11 项）
+- [x] `BUG-474` `People.swift`: **根治 500 年超长局内存/存档无限膨胀**——`recordHistory` 实装环形容量上限（保留全部建国条目 + 最新 2200 条大事）
+- [x] `BUG-475` `People.swift`: 修复 `regnalLabel` 零/负序数越界崩溃并移除 `names[unit]!` 强制解包
+- [x] `BUG-476` `Annals.swift`: `generalsMonth` 改用 O(1) `monthLandCount` 消除每月每国全图扫州
+- [x] `BUG-477` `Annals.swift`: `generalsMonth` `landSeen` 替换 `.optionalNumber.map { Int($0) }` 为 `.safeOptionalInt`
+- [x] `BUG-478` `Annals.swift`: `generalsMonth` 战功 `before`/`after` 补齐 `.isFinite` 与安全上界防止 `Int(after.rounded())` 崩溃
+- [x] `BUG-479` `Annals.swift`: `generalsRoll` 移除 `generalTier(merit)!` 与 `person!.traits` 两处强制解包
+- [x] `BUG-480` `Annals.swift`: `generalsRoll` 排序比较器改用 `finiteMerit` 清洗 `NaN` 防止严格弱序崩溃
+- [x] `BUG-481` `Annals.swift`: `rebuildArmyGroups` 军团兵力转 `Int` 补齐 `.isFinite` 与范围夹紧
+- [x] `BUG-482` `Annals.swift`: `leagueMonth` 合纵冷却 `leagueKey` 改用 `.safeOptionalInt`
+- [x] `BUG-483` `Commands.swift`: 修复 `route(armyId:)` 在 `scale <= 0` 或非有限时除零输出 `NaN`/`Inf` 路径点
+- [x] `BUG-484` `Commands.swift` / `Service.swift`: 新增原子命令 `rtsHalt` 支持多军团一键批量驻停
+
+### C. 低发热 0% GPU 暂停休眠、实时温控响应与 RTS 稳定 ID 多选操控（16 项）
+- [x] `BUG-485` `MapRenderer.swift`: **修复暂停态 GPU 仍 60–120Hz 空转狂耗电的严重发热 Bug**——拆分 `isMotionAnimating` 与 `hasActiveGPUFx`
+- [x] `BUG-486` `MapRenderer.swift`: `setGPUWeather` 接入 `simPaused` 与 `Energy.weatherIntensityScale` 实现暂停冻结与温控阶梯降强
+- [x] `BUG-487` `MapView.swift`: `step()` 仅余氛围特效时降频至 `effect` 15–30Hz，暂停且镜头静止时停掉 `CADisplayLink` 实现 **0 FPS / 0% GPU 真休眠**
+- [x] `BUG-488` `MapView.swift`: `sync()` 监听 `simDaysPerSecond` 暂停/续推边沿切换，暂停瞬间即刻停用天气着色器
+- [x] `BUG-489` `MapView.swift`: 挂载 `ProcessInfo.thermalStateDidChangeNotification` 实时监听，温控升档瞬间即刻降频与关特效
+- [x] `BUG-490` `MapView.swift`: 挂载 `NSProcessInfoPowerStateDidChange` 实时监听，低电量切换瞬间同步温控档位
+- [x] `BUG-491` `MapView.swift`: `Coordinator.stop()` 完整注销所有 `thermalObservers` 杜绝通知监听泄漏
+- [x] `BUG-492` `Energy.swift`: 新增 `weatherIntensityScale` 与 `thermalLabel` 温控分级接口
+- [x] `BUG-493` `MapView.swift` / `GameModel.swift`: **修复 RTS 多选数组下标漂移错调他军 Bug**——引入稳定 `groupArmyIds` 自动重映射与 `clearGroupSelection()`
+- [x] `BUG-494` `GameModel.swift`: `refreshArmies()` 改用 `Set(controller.groupArmies)` O(1) 判定多选高亮
+- [x] `BUG-495` `GameModel.swift`: `rts(armies:to:defend:)` 实装 0ms 乐观多军路线回显（驳回自动回滚）
+- [x] `BUG-496` `GameModel.swift`: 新增 `rtsHalt(armies:)` 与 `selectAllNationArmiesForRTS()` 一键全选本国主力军团
+- [x] `BUG-497` `GameModel.swift`: 修复 `setProvinceGrain` 中 `Int(grain)` 缺 `.isFinite` 校验闪退
+- [x] `BUG-498` `GameModel.swift`: 修复 `setMapImage` 中 5 处 `Int(...)` 缺 `.isFinite` 校验闪退
+- [x] `BUG-499` `GameView.swift`: 升级 `GameRtsBanner` 指挥条，新增「全选」与「全停」战区多军一键批量操作
+- [x] `BUG-500` `GameView.swift` / `NativeHost.swift`: 全量接入 `clearGroupSelection()` 与 `rtsHalt` RPC
+
+---
+
+## 最终里程碑（v17.0.0）
+- **v17.0.0 (Build 212)**: Metal 二进制管线缓存 (`MTLBinaryArchive`) + Swift Whole-Module LTO 编译加速 + 12 史实剧本终极审计与 55+ 项终局缺陷清零 + 全量 Linux Swift 单测 & macOS Xcode IPA 100% CI 绿灯验收！

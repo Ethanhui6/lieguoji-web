@@ -51,7 +51,49 @@ public enum WorldDepth {
 
     public static func infraLevel(_ r: JS, provinceId: String, slot: InfraSlot) -> Int {
         guard !r.regimes.isNull, !r.regimes.infra.isNull, !r.regimes.infra[provinceId].isNull else { return 0 }
-        return max(0, min(3, r.regimes.infra[provinceId][slot.rawValue].optionalNumber.map(Int.init) ?? 0))
+        return max(0, min(3, r.regimes.infra[provinceId][slot.rawValue].safeOptionalInt ?? 0))
+    }
+
+    /// v16.10.0 工业/现代铁路战略机动加速：一战/二战/现代或农商科技 ≥ 4 阶时，在己方控制且后勤通畅的本土州郡行军享 +14%～+32% 铁路网机动加成。
+    public static func eraRailSpeedMultiplier(_ r: JS, nation: String, provinceIndex: Int, soa: WorldSoA) -> Double {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return 1.0 }
+        let era = HistoricalEra.current(r)
+        let ecoLvl = techLevel(r, nation: nation, branch: .economy)
+        guard era == .ww1 || era == .ww2 || era == .modern || ecoLvl >= 4 else { return 1.0 }
+        guard provinceIndex >= 0, provinceIndex < soa.provinceCount,
+              let nIdx = soa.nationIndex[nation], Int(soa.provController[provinceIndex]) == nIdx else { return 1.0 }
+        let pid = r.world.provinces[provinceIndex].id.asString
+        let mktLvl = infraLevel(r, provinceId: pid, slot: .market)
+        let eraBase: Double = {
+            switch era {
+            case .modern: return 1.24
+            case .ww2:    return 1.20
+            case .ww1:    return 1.15
+            default:      return 1.12
+            }
+        }()
+        let techBonus = Double(max(0, ecoLvl - 3)) * 0.025
+        let hubBonus = Double(mktLvl) * 0.025
+        return min(1.34, eraBase + techBonus + hubBonus)
+    }
+
+    /// v16.10.0 时代重炮与机械化攻坚破防倍率：火器/一战/二战/现代（或军备科技 ≥ 3 阶）攻打高防要塞（城防 ≥ 2）享真实重炮破垒加成（+10%～+35%）。
+    public static func eraArtilleryFortBreach(_ r: JS, attacker: String, provinceDefense: Double) -> Double {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy, provinceDefense >= 2.0 else { return 1.0 }
+        let era = HistoricalEra.current(r)
+        let milLvl = techLevel(r, nation: attacker, branch: .military)
+        let eraBase: Double = {
+            switch era {
+            case .modern:    return 1.24
+            case .ww2:       return 1.20
+            case .ww1:       return 1.15
+            case .gunpowder: return 1.10
+            default:         return milLvl >= 3 ? 1.06 : 1.0
+            }
+        }()
+        guard eraBase > 1.0 else { return 1.0 }
+        let techExtra = Double(max(0, milLvl - 2)) * 0.03
+        return min(1.35, eraBase + techExtra)
     }
 
     public static func provinceTaxMultiplier(_ r: JS, provinceId: String) -> Double {
@@ -171,19 +213,19 @@ public enum WorldDepth {
 
     public static func techLevel(_ r: JS, nation: String, branch: TechBranch) -> Int {
         guard !r.regimes.isNull, !r.regimes.tech.isNull, !r.regimes.tech[nation].isNull else { return 1 }
-        return max(1, min(6, r.regimes.tech[nation][branch.rawValue].level.optionalNumber.map(Int.init) ?? 1))
+        return max(1, min(6, r.regimes.tech[nation][branch.rawValue].level.safeOptionalInt ?? 1))
     }
 
     public static func techProgress(_ r: JS, nation: String, branch: TechBranch) -> Int {
         guard !r.regimes.isNull, !r.regimes.tech.isNull, !r.regimes.tech[nation].isNull else { return 0 }
-        return max(0, min(100, r.regimes.tech[nation][branch.rawValue].progress.optionalNumber.map(Int.init) ?? 0))
+        return max(0, min(100, r.regimes.tech[nation][branch.rawValue].progress.safeOptionalInt ?? 0))
     }
 
     // MARK: - 3. 外交国际信誉度（0…100）
 
     public static func reputation(_ r: JS, nation: String) -> Int {
         guard !r.regimes.isNull, !r.regimes.reputation.isNull,
-              let v = r.regimes.reputation[nation].optionalNumber else { return 70 }
+              let v = r.regimes.reputation[nation].optionalNumber, v.isFinite else { return 70 }
         return max(0, min(100, Int(v.rounded())))
     }
 
@@ -351,13 +393,21 @@ public enum WorldDepth {
             let fin = r.finance.nations[nid]
             let dest = r.destiny.nations[nid]
             let nName = Vassals.name(r, nid)
-            let goldDelta = echo.gold.optionalNumber ?? 0
-            let destDelta = echo.destiny.optionalNumber ?? 0
-            let repDelta = echo.rep.optionalNumber.map(Int.init) ?? 0
+            let rawGoldDelta = echo.gold.optionalNumber ?? 0
+            let goldDelta = rawGoldDelta.isFinite ? rawGoldDelta : 0
+            let rawDestDelta = echo.destiny.optionalNumber ?? 0
+            let destDelta = rawDestDelta.isFinite ? rawDestDelta : 0
+            let repDelta = echo.rep.safeOptionalInt ?? 0
             let techBranch = echo.techBranch.optionalString
-            let techPts = echo.techPts.optionalNumber.map(Int.init) ?? 0
-            if !fin.isNull && goldDelta != 0 { fin.gold = JS(max(0, (fin.gold.optionalNumber ?? 0) + goldDelta)) }
-            if !dest.isNull && destDelta != 0 { dest.destiny = JS(max(5, min(100, (dest.destiny.optionalNumber ?? 50) + destDelta))) }
+            let techPts = echo.techPts.safeOptionalInt ?? 0
+            if !fin.isNull && goldDelta != 0 {
+                let curG = fin.gold.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 0
+                fin.gold = JS(max(0, curG + goldDelta))
+            }
+            if !dest.isNull && destDelta != 0 {
+                let curD = dest.destiny.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 50
+                dest.destiny = JS(max(5, min(100, curD + destDelta)))
+            }
             if repDelta != 0 { adjustReputation(r, nation: nid, delta: repDelta) }
             if let tb = techBranch, let b = TechBranch(rawValue: tb), techPts > 0 {
                 addTechProgress(r, nation: nid, branch: b, points: techPts)
@@ -374,11 +424,13 @@ public enum WorldDepth {
             let id = n.id.asString
             guard Regimes.monthLandCount(r, id) > 0, !Regimes.isBlank(r, id) else { continue }
 
-            // 科技自然成长（v16.1.0 合理化阶梯节奏：基础 1–3 点 + 学院点数 + 治政效率，高阶递减，杜绝开局 3–4 年全员直冲满级 T6）
+            // 科技自然成长（v16.1.0 合理化阶梯节奏：基础 1–3 点 + 学院点数 + 治政效率，高阶递减；v16.10.0 修复 hashValue 非确定性改用 FNV-1a 确定性哈希）
             let acadPts = nationAcademyPoints(r, nation: id)
-            let gov = Offices.governance(r, id)
+            let rawGov = Offices.governance(r, id)
+            let gov = rawGov.isFinite ? rawGov : 0.5
             let basePts = max(1, Int((1.1 + Double(acadPts) * 0.22 + gov * 1.1).rounded()))
-            let focusBranch = TechBranch.allCases[abs(key + id.hashValue) % TechBranch.allCases.count]
+            let focusIdx = Int(Regimes.draw("\(id)|\(key)|techFocus") % UInt32(TechBranch.allCases.count))
+            let focusBranch = TechBranch.allCases[focusIdx]
             for b in TechBranch.allCases {
                 let curL = techLevel(r, nation: id, branch: b)
                 let rawGain = b == focusBranch ? basePts + 1 : max(1, basePts / 2)
@@ -390,15 +442,19 @@ public enum WorldDepth {
             let stLvl = techLevel(r, nation: id, branch: .statecraft)
             if stLvl > 1 && key % 3 == 0 {
                 let c = Finance.corruption(r, id)
-                if c > 6 { Finance.setCorruption(r, id, max(0, c - Double(stLvl - 1) * 0.8)) }
+                if c.isFinite && c > 6 { Finance.setCorruption(r, id, max(0, c - Double(stLvl - 1) * 0.8)) }
             }
             let ecLvl = techLevel(r, nation: id, branch: .economy)
             let seaCtrl = SeaDominion.seaControl(r, nation: id)
             let bonusPct = Double(ecLvl - 1) * 0.06 + Double(seaCtrl.tradeBonusPct) * 0.004
             let fin = r.finance.nations[id]
             if !fin.isNull && bonusPct > 0.01 {
-                let extra = ((fin.goldPerMonth.optionalNumber ?? 0) * bonusPct).rounded()
-                if extra >= 4 { fin.gold = JS((fin.gold.optionalNumber ?? 0) + extra) }
+                let gpm = fin.goldPerMonth.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 0
+                let extra = (gpm * bonusPct).rounded()
+                if extra.isFinite && extra >= 4 {
+                    let curG = fin.gold.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 0
+                    fin.gold = JS(max(0, curG + extra))
+                }
             }
 
             // 履约同盟每年缓慢提升国际信誉
@@ -434,9 +490,9 @@ public enum WorldDepth {
     public static func addTechProgress(_ r: JS, nation: String, branch: TechBranch, points: Int) {
         let tb = techBook(r, nation: nation)
         let row = tb[branch.rawValue]
-        let lvl = max(1, min(6, row.level.optionalNumber.map(Int.init) ?? 1))
+        let lvl = max(1, min(6, row.level.safeOptionalInt ?? 1))
         guard lvl < 6 else { row.progress = JS(100); return }
-        let nextP = (row.progress.optionalNumber.map(Int.init) ?? 0) + points
+        let nextP = (row.progress.safeOptionalInt ?? 0) + points
         if nextP >= 100 {
             let nextLvl = lvl + 1
             row.level = JS(nextLvl)
@@ -502,7 +558,7 @@ public enum WorldDepth {
         let nowM = max(1, r.regimes.month.asInt)
         let optA = (choice == "a")
         let reqCost = optA ? chainOptACost(tmpl.id) : 0
-        let curGold = fin.isNull ? 0 : (fin.gold.optionalNumber ?? 0)
+        let curGold = fin.isNull ? 0 : (fin.gold.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 0)
         if reqCost > 0 && curGold < reqCost {
             return (false, "国库不足 \(Int(reqCost)) 金，难以施行甲案，可改选乙案。")
         }
@@ -511,8 +567,16 @@ public enum WorldDepth {
         r.regimes.eventChains.delete(id)
         if r.regimes.pendingEchoes.isNull { r.regimes.pendingEchoes = .array() }
 
-        func addGold(_ d: Double) { if !fin.isNull { fin.gold = JS(max(0, (fin.gold.optionalNumber ?? 0) + d)) } }
-        func addDest(_ d: Double) { if !dest.isNull { dest.destiny = JS(max(5, min(100, (dest.destiny.optionalNumber ?? 50) + d))) } }
+        func addGold(_ d: Double) {
+            guard d.isFinite, !fin.isNull else { return }
+            let cur = fin.gold.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 0
+            fin.gold = JS(max(0, cur + d))
+        }
+        func addDest(_ d: Double) {
+            guard d.isFinite, !dest.isNull else { return }
+            let cur = dest.destiny.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 50
+            dest.destiny = JS(max(5, min(100, cur + d)))
+        }
         func scheduleEcho(title: String, reason: String, kind: String = "event", gold: Double = 0, destiny: Double = 0, rep: Int = 0, branch: TechBranch? = nil, pts: Int = 0) {
             let e = JS.object()
             e.nation = JS(id); e.dueMonth = JS(nowM + 6)
@@ -696,7 +760,7 @@ public enum WorldDepth {
             if optA {
                 addGold(-200); addTechProgress(r, nation: id, branch: .naval, points: 30)
                 let nb = Regimes.book(r, id)
-                nb.seaTransportBonus = JS(min(14, (nb.seaTransportBonus.optionalNumber.map(Int.init) ?? 0) + 1))
+                nb.seaTransportBonus = JS(min(14, (nb.seaTransportBonus.safeOptionalInt ?? 0) + 1))
                 scheduleEcho(title: "深水巨港吞吐翻番", reason: "官督扩建深水船坞落成，远洋商舶蜂拥而至（国库 +340 金、航海 +20）。", kind: "voyage", gold: 340, branch: .naval, pts: 20)
                 summary = "已官督修建深水船坞：耗 200 金，航海 +30、海运 +1，半年后港口吞吐翻番。"
             } else {
@@ -753,14 +817,16 @@ extension NativeEngine {
         case .fortress:
             let d = r.upperCombat.provinces[pid]
             if !d.isNull {
-                let sd = Int((d.storedDefense.optionalNumber ?? 1).rounded())
-                d.storedDefense = JS(min(10, sd + 1))
+                let rawSD = d.storedDefense.optionalNumber ?? 1
+                let sd = rawSD.isFinite ? Int(rawSD.rounded()) : 1
+                d.storedDefense = JS(min(10, max(1, sd + 1)))
                 if sd + 1 >= 3 { d.manualSet = JS(true); d.manualFortress = JS(true) }
             }
         case .irrigation:
             let fp = r.finance.provinces[pid]
             if !fp.isNull {
-                let cap = fp.maxPopulation.optionalNumber ?? 10_000
+                let rawCap = fp.maxPopulation.optionalNumber ?? 10_000
+                let cap = rawCap.isFinite ? max(100, rawCap) : 10_000
                 fp.maxPopulation = JS((cap * 1.10).rounded())
             }
         case .academy:
@@ -953,7 +1019,7 @@ extension NativeEngine {
         guard provinces.indices.contains(index) else { return nil }
         let p = provinces[index], pid = p.id.asString
         let land = r.terrainContext.provinces[pid]
-        let ratios = land.isNull || land.biomes.isNull ? [] : land.biomes.asArray.map(\.asNumber)
+        let ratios = land.isNull || land.biomes.isNull ? [] : land.biomes.asArray.map { let v = $0.asNumber; return v.isFinite ? v : -1.0 }
         let main = ratios.indices.max { ratios[$0] < ratios[$1] } ?? 4
         let prof = ForceMotion.terrainProfile(biome: main, mountain: land.mountain.isTruthy)
         let spIdx = Trade.of(r, pid)

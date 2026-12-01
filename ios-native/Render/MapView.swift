@@ -119,6 +119,12 @@ import LieguojiCore
     @Published var boxSelecting = false
     /// The armies chosen by the box (indices into armies); a tap then picks their destination.
     @Published var groupArmies: [Int] = []
+    /// v16.10.0 稳定军团 ID 集合：随推演自动重映射 `groupArmies`，彻底根治军队阵亡/新募引起下标错位乱调兵的 Bug！
+    var groupArmyIds: [String] = []
+    func clearGroupSelection() {
+        groupArmyIds = []
+        if !groupArmies.isEmpty { groupArmies = [] }
+    }
     var onGroupTarget: ((Int) -> Void)?
     /// Battles, sieges and capture flashes over the map.
     var effects = MapEffects() { didSet { scheduleSync() } }
@@ -557,19 +563,43 @@ struct MapView: UIViewRepresentable {
         private let weather = WeatherOverlayView()
         private var shownWeatherRevision = -1
         private var shownWeatherSeasonBucket = -999
+        private var thermalObservers: [NSObjectProtocol] = []
+        private var lastSimPaused = false
+        private func installThermalObservers() {
+            guard thermalObservers.isEmpty else { return }
+            let handleThermal: @Sendable (Notification) -> Void = { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.appliedFrameRange = nil
+                    self.syncWaves()
+                    self.syncWeather()
+                    if let l = self.link {
+                        self.pace(l, to: self.linkPace)
+                    }
+                    self.requestAsyncMetalRedraw()
+                }
+            }
+            thermalObservers.append(NotificationCenter.default.addObserver(
+                forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main, using: handleThermal
+            ))
+            thermalObservers.append(NotificationCenter.default.addObserver(
+                forName: Notification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main, using: handleThermal
+            ))
+        }
         private func syncWeather(purePan: Bool = false) {
+            let simPaused = controller.simDaysPerSecond <= 0.001
             if panning || pinching || controller.highSpeed || controller.modalOpen {
                 weather.setPaused(true)
-                renderer?.setGPUWeather(seasonPhase: controller.seasonPhase, zones: controller.weatherZones, active: false, reduceMotion: UIAccessibility.isReduceMotionEnabled)
+                renderer?.setGPUWeather(seasonPhase: controller.seasonPhase, zones: controller.weatherZones, active: false, reduceMotion: UIAccessibility.isReduceMotionEnabled, simPaused: simPaused)
                 return
             }
             guard let renderer, let mtk else { return }
             let active = !controller.drifting && !controller.sheetOpen && !mapFrozenForSheet && controller.reveal >= 1
-            renderer.setGPUWeather(seasonPhase: controller.seasonPhase, zones: controller.weatherZones, active: active, reduceMotion: UIAccessibility.isReduceMotionEnabled)
-            if active && renderer.hasActiveGPUFx { startLink() }
+            renderer.setGPUWeather(seasonPhase: controller.seasonPhase, zones: controller.weatherZones, active: active, reduceMotion: UIAccessibility.isReduceMotionEnabled, simPaused: simPaused)
+            if active && !simPaused && renderer.hasActiveGPUFx { startLink() }
             if purePan && controller.weatherZones.isEmpty && weather.isZonesEmpty { return }
-            weather.setPaused(!active)
-            weather.update(seasonPhase: controller.seasonPhase, zones: controller.weatherZones, camera: renderer.camera, viewport: mtk.bounds.size, active: active, purePan: purePan)
+            weather.setPaused(!active || simPaused)
+            weather.update(seasonPhase: controller.seasonPhase, zones: controller.weatherZones, camera: renderer.camera, viewport: mtk.bounds.size, active: active && !simPaused, purePan: purePan)
         }
         private var stats = FrameStatistics()
         private var lastFrame: CFTimeInterval = 0
@@ -864,6 +894,7 @@ struct MapView: UIViewRepresentable {
             containerView.onLayout = { [weak self] in self?.layoutChanged() }
             containerView.onWindowChange = { [weak self] attached in self?.windowAttachmentChanged(attached) }
             installGestures()
+            installThermalObservers()
             return containerView
         }
 
@@ -1399,7 +1430,9 @@ struct MapView: UIViewRepresentable {
                 let inside = armies.filter { a in guard a.army >= 0 else { return false }; let q = camera.toScreen(x: Double(a.x), y: Double(a.y), viewport: viewport); return q.x.isFinite && q.y.isFinite && rect.contains(CGPoint(x: q.x, y: q.y)) }
                 var count = [Int: Int](); for a in inside { count[a.nation, default: 0] += 1 }
                 let nation = count.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key
-                controller.groupArmies = inside.filter { $0.nation == nation }.map(\.army)
+                let picked = inside.filter { $0.nation == nation }
+                controller.groupArmyIds = picked.map(\.key)
+                controller.groupArmies = picked.map(\.army)
                 controller.boxSelecting = false
                 boxStart = nil
                 if !controller.groupArmies.isEmpty { selection.selectionChanged() }
@@ -1733,8 +1766,14 @@ struct MapView: UIViewRepresentable {
             }
             return Self.range(Energy.glideFPS(preferred: controller.play.marchFPS), interactive: false)
         }
+        private var effectRange: CAFrameRateRange {
+            if controller.sheetOpen && animation == nil && controller.revealClock == nil {
+                return Self.halfSheetRange
+            }
+            return Self.range(min(30, Energy.effectFPS(preferred: controller.play.effectFPS)), interactive: false)
+        }
         private var ambientRange: CAFrameRateRange { Self.range(24, interactive: false) }
-        private enum LinkPace: Equatable { case full, glide, ambient, sheetHalf }
+        private enum LinkPace: Equatable { case full, glide, effect, ambient, sheetHalf }
         private var linkPace: LinkPace = .full
         private var appliedFrameRange: CAFrameRateRange?
         private var shownWashes = WashFrame.empty
@@ -1746,6 +1785,7 @@ struct MapView: UIViewRepresentable {
             switch next {
             case .full: target = frameRange
             case .glide: target = glideRange
+            case .effect: target = effectRange
             case .ambient: target = ambientRange
             case .sheetHalf: target = Self.halfSheetRange
             }
@@ -1872,7 +1912,7 @@ struct MapView: UIViewRepresentable {
                         CATransaction.commit()
                     }
                 }
-            } else if renderer?.isAnimating == true {
+            } else if renderer?.isMotionAnimating == true {
                 pace(l, to: controller.sheetOpen ? .sheetHalf : .glide)
                 velocity = .zero
                 if let mtk {
@@ -1882,6 +1922,15 @@ struct MapView: UIViewRepresentable {
                 if !controller.sheetOpen && (renderer?.reveal ?? 0) >= 0.99 {
                     if mtk?.window != nil { renderer?.pinnedFrameTime = CACurrentMediaTime() }
                     updateTroops(fastPan: false)
+                }
+                requestAsyncMetalRedraw()
+            } else if renderer?.hasActiveGPUFx == true && controller.simDaysPerSecond > 0.001 {
+                // v16.10.0 低发热节拍：仅余纯大气/战场特效时降频至 15–30Hz（而非 120Hz 空转）；暂停后彻底休眠 0% GPU！
+                pace(l, to: controller.sheetOpen ? .sheetHalf : .effect)
+                velocity = .zero
+                if let mtk {
+                    if !mtk.enableSetNeedsDisplay { mtk.enableSetNeedsDisplay = true }
+                    if mtk.presentsWithTransaction { mtk.presentsWithTransaction = false }
                 }
                 requestAsyncMetalRedraw()
             } else if revealing {
@@ -2273,7 +2322,12 @@ struct MapView: UIViewRepresentable {
                 animate(to: camera.zoomed(by: z.factor, anchorX: viewport.width / 2, anchorY: viewport.height / 2, viewport: viewport, bounds: bounds), duration: 0.3)
             }
             applyFramingRequests()
-            if (renderer?.reveal ?? 0) >= 0.99, renderer?.isAnimating == true, link == nil {
+            let nowPaused = controller.simDaysPerSecond <= 0.001
+            if nowPaused != lastSimPaused {
+                lastSimPaused = nowPaused
+                syncWeather()
+            }
+            if (renderer?.reveal ?? 0) >= 0.99, (renderer?.isMotionAnimating == true || (renderer?.hasActiveGPUFx == true && controller.simDaysPerSecond > 0.001)), link == nil {
                 startLink()
             }
             if dirty { requestAsyncMetalRedraw() }
@@ -2310,6 +2364,8 @@ struct MapView: UIViewRepresentable {
         }
 
         func stop() {
+            for obs in thermalObservers { NotificationCenter.default.removeObserver(obs) }
+            thermalObservers.removeAll()
             sheetSettleWork?.cancel(); sheetSettleWork = nil
             link?.invalidate(); link = nil; appliedFrameRange = nil
             drift?.invalidate(); drift = nil

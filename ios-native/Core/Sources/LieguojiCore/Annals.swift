@@ -153,8 +153,8 @@ extension Regimes {
     static func generalsMonth(_ r: JS, _ n: JS, _ id: String, _ key: Int) {
         if r.regimes.generals.isNull { r.regimes.generals = .object() }
         let roll = r.regimes.generals, b = book(r, id)
-        let land = r.world.provinces.asArray.reduce(0) { $1.controller.optionalString == id ? $0 + 1 : $0 }
-        let gained = max(0, land - (b.landSeen.optionalNumber.map { Int($0) } ?? land))
+        let land = monthLandCount(r, id)
+        let gained = max(0, land - (b.landSeen.safeOptionalInt ?? land))
         b.landSeen = JS(land)
         for p in commanders(r, id) where p.isAlive.asBool {
             let k = p.id.asInt.description
@@ -163,11 +163,14 @@ extension Regimes {
                 e.id = p.id.clone(); e.name = JS(personName(p)); e.nation = JS(id); e.merit = JS(0); e.months = JS(0); e.gained = JS(0); e.sinceDay = r.world.day.clone(); e.fallen = JS(false)
                 roll[k] = e
             }
-            let e = roll[k], before = e.merit.optionalNumber ?? 0, after = before + 5 + Double(gained) * 14
+            let e = roll[k]
+            let rawBefore = e.merit.optionalNumber ?? 0
+            let before = rawBefore.isFinite ? max(0, rawBefore) : 0
+            let after = min(1_000_000, before + 5 + Double(gained) * 14)
             e.merit = JS(after); e.months = JS(e.months.asInt + 1); e.gained = JS(e.gained.asInt + gained); e.nation = JS(id); e.name = JS(personName(p))
             let was = generalRank(before), nowTier = generalTier(after), now = nowTier?.title
             if let now, let tier = nowTier, now != was, now == "名将" || now == "上将军" || now == "军神" {
-                _ = People.announce(r, kind: "event", text: "\(n.name.asString)\(personName(p))晋封\(now)（登战神谱）", reason: "统兵 \(e.months.asInt) 月，为国拓地 \(e.gained.asInt) 州，战功积至 \(Int(after))；全军实时加持：\(tier.buffText)。", nations: [id], province: nil)
+                _ = People.announce(r, kind: "event", text: "\(n.name.asString)\(personName(p))晋封\(now)（登战神谱）", reason: "统兵 \(e.months.asInt) 月，为国拓地 \(e.gained.asInt) 州，战功积至 \(Int(after.rounded()))；全军实时加持：\(tier.buffText)。", nations: [id], province: nil)
             }
         }
         // 将星陨落: one of the roll who served this state has died.
@@ -189,18 +192,22 @@ extension Regimes {
             for p in commanders(r, nid) where p.isAlive.asBool { activeCommanders.insert(p.id.asInt) }
             if let m = Offices.holder(r, nid, "Marshal", Offices.stateId(r, nid)), m.isAlive.asBool { activeCommanders.insert(m.id.asInt) }
         }
-        let ranked = r.regimes.generals.objectEntries.filter { generalTier($0.1.merit.optionalNumber ?? 0) != nil }
+        let finiteMerit: (JS) -> Double = { e in
+            let v = e.merit.optionalNumber ?? 0
+            return v.isFinite ? v : 0
+        }
+        let ranked = r.regimes.generals.objectEntries.filter { generalTier(finiteMerit($0.1)) != nil }
             .sorted { a, b in
-                let ma = a.1.merit.optionalNumber ?? 0, mb = b.1.merit.optionalNumber ?? 0
+                let ma = finiteMerit(a.1), mb = finiteMerit(b.1)
                 return ma != mb ? ma > mb : a.0 < b.0
             }
-        return .array(ranked.prefix(30).map { key, e in
-            let merit = e.merit.optionalNumber ?? 0
-            let tier = generalTier(merit)!
+        return .array(ranked.prefix(30).compactMap { key, e -> JS? in
+            let merit = finiteMerit(e)
+            guard let tier = generalTier(merit) else { return nil }
             let fallen = e.fallen.isTruthy
             let pid = Int(key) ?? e.id.asInt
             let person = People.person(r, pid)
-            let traits = Set(person?.traits.isArray == true ? person!.traits.asArray.compactMap(\.optionalString) : [])
+            let traits = Set((person?.traits.isArray == true ? person?.traits.asArray.compactMap(\.optionalString) : nil) ?? [])
             let skill = warGodSkill(merit: merit, gained: e.gained.asInt, months: e.months.asInt, traits: traits)
             let o = JS.object()
             o.id = e.id.clone(); o.name = e.name.clone(); o.nation = JS(index[e.nation.optionalString ?? ""] ?? -1)
@@ -508,7 +515,9 @@ extension Regimes {
             }
             let unitKey = r.units[aid].optionalString ?? "Infantry"
             let br = armyBranch(r, armyId: aid, unitKey: unitKey)
-            buckets[BucketKey(nation: nid, theatre: theatre), default: []].append((aid, Int(a.troops.asNumber.rounded()), br))
+            let rawTroops = a.troops.asNumber
+            let safeTroops = rawTroops.isFinite ? max(0, min(1_000_000_000, Int(rawTroops.rounded()))) : 0
+            buckets[BucketKey(nation: nid, theatre: theatre), default: []].append((aid, safeTroops, br))
         }
         for (key, members) in buckets where members.count >= 2 {
             let totalTroops = members.reduce(0) { $0 + $1.troops }
@@ -557,7 +566,7 @@ extension Regimes {
         for p in provinces { if let c = p.controller.optionalString { held[c, default: 0] += 1; total += 1 } }
         guard total > 0, held.count >= 5, Double(held[id] ?? 0) / Double(total) >= 0.3 else { return }
         let b = book(r, id)
-        if let last = b.leagueKey.optionalNumber, key - Int(last) < 24 { return }
+        if let last = b.leagueKey.safeOptionalInt, key - last < 24 { return }
         guard chance("\(id)|\(key)|league") < 0.12 else { return }
         // The hegemon's neighbours.
         var owner = [String: String]()

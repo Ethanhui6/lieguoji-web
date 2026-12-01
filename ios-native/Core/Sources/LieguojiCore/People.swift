@@ -63,6 +63,20 @@ public enum People {
         e.people = .array(people.map { p in let o = JS.object(); for k in ["id", "name", "order", "regnalName", "regnalOrdinal"] { o[k] = p[k].clone() }; return o })
         e.sourceEventId = source.map { JS($0) } ?? .null
         c.entries.push(e)
+        // v16.10.0 环形索引编年史容量上限：App 模式下 500 年超长局不再无限膨胀（保留全部开局建国条目 + 最新 2200 条大事，杜绝存档与扫描退化）。
+        if UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy, c.entries.length > 2600 {
+            let arr = c.entries.asArray
+            let keepTail = 2200
+            let split = max(0, arr.count - keepTail)
+            var trimmed = [JS]()
+            trimmed.reserveCapacity(keepTail + 64)
+            for i in 0..<split {
+                let k = arr[i].kind.optionalString ?? ""
+                if k == "founding" { trimmed.append(arr[i]) }
+            }
+            trimmed.append(contentsOf: arr[split...])
+            c.entries = .array(trimmed)
+        }
         return e
     }
     @discardableResult
@@ -100,14 +114,15 @@ public enum People {
         return gender == 1 ? "女王" : "国王"
     }
     static func regnalLabel(_ name: String, _ ordinal: Int) -> String {
+        let safeOrd = max(1, min(99999, ordinal))
         let digits = Array("零一二三四五六七八九")
         func chinese(_ n: Int, _ leading: Bool = true) -> String {
-            if n < 10 { return String(digits[n]) }
+            if n < 10 { return String(digits[max(0, n)]) }
             let unit = n >= 10000 ? 10000 : n >= 1000 ? 1000 : n >= 100 ? 100 : 10, high = n / unit, low = n % unit
             let names = [10: "十", 100: "百", 1000: "千", 10000: "万"]
-            return (unit == 10 && high == 1 && leading ? "" : chinese(high)) + names[unit]! + (low > 0 ? (low < unit / 10 ? "零" : "") + chinese(low, false) : "")
+            return (unit == 10 && high == 1 && leading ? "" : chinese(high)) + (names[unit] ?? "") + (low > 0 ? (low < unit / 10 ? "零" : "") + chinese(low, false) : "")
         }
-        return name + chinese(ordinal) + "世"
+        return name + chinese(safeOrd) + "世"
     }
     static let numberedMonarchies: Set<String> = ["english", "french", "german", "slavic", "norse", "greek", "persian"]
     static func rulerDisplayName(culture: String, polity: String, name: String, regnalName: String, ordinal: Int, given: String, title: String) -> String {

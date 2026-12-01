@@ -231,6 +231,11 @@ public enum CombatReader {
                 polDef = f(polDef * tf)
                 dmgProv = f(dmgProv * f(1.0 + Double(milLvl - 1) * 0.06))
             }
+            // v16.10.0 时代重炮与机械化要塞破防加成（火器/一战/二战/现代攻打高防要塞享真实炮火破垒增效）
+            if attacking && provinceDefense >= 2.0 {
+                let fortBreach = WorldDepth.eraArtilleryFortBreach(r, attacker: nation, provinceDefense: provinceDefense)
+                if fortBreach > 1.001 { dmgProv = f(dmgProv * f(fortBreach)) }
+            }
             // 战略特产「良马」(索引 3) 额外强化骑兵系进攻 +15%
             if (role == .cavalry || role == .heavy || role == .horseArcher), Trade.holdings(r, nation)[3, default: 0] > 0 {
                 polAtk = f(polAtk * f(1.15))

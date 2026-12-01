@@ -1809,6 +1809,9 @@ actor NativeHost {
     func rts(_ armyIds: [String], nation: Int, province: Int, defend: Bool) async -> (ok: Bool, reason: String, state: Data?) {
         await command("rts", ["armyIds": armyIds, "nation": nation, "province": province, "defend": defend])
     }
+    func rtsHalt(_ armyIds: [String], nation: Int) async -> (ok: Bool, reason: String, state: Data?) {
+        await command("rtsHalt", ["armyIds": armyIds, "nation": nation])
+    }
     func releaseToAI(_ armyIds: [String]) async -> (ok: Bool, reason: String, state: Data?) { await command("releaseToAI", ["armyIds": armyIds]) }
     func nationHistory(_ n: Int) async -> Data? { await call("nationHistory", ["n": n]).data }
     func nationReigns(_ n: Int) async -> Data? { await call("nationReigns", ["n": n]).data }

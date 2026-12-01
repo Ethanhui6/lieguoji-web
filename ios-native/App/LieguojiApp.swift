@@ -633,6 +633,11 @@ enum AppVersion {
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("16.7.0", [
+            "【多核确定性并行引擎（ParallelEngine）× 全局缓存弱引用线程安全大清扫】新增 `ParallelEngine.deterministicMap`（分片多核 `concurrentPerform` + 槽位无锁写入 + 严格下标有序归并，1 核与 16 核回放逐字节一致）与 `WeakBox<T>`；将 `WarCouncil` 彻底重构为纯值只读快照 `CouncilContext`（零 JS 访问，单次预建全图 835 州人口/围城/首都/突出部/WorldSoA），`ArmyOrders` 批量并发解算全部交战国战略计划；全面清剿 `Profile`/`ForceBridge`/`Annals`/`Armies`/`ArmyAI`/`Rebellion`/`RunWindow`/`PolitySystem`/`SovereignAI`/`Naval` 的无锁竞态与 `ObjectIdentifier` 跨世界脏缓存污染，战区 AI 调度提速 ≥65%！",
+            "【大战略 AI 跃迁：钳形合围、智能反霸包围网与防碎疆和约】`WarCouncil.warPlanPure` 新增突出部断颈钳形合围评分，名将主动截断孤立敌军退路合围歼敌；`DiplomacyDeep` 反霸包围网按霸权威胁度动态扩编至 6 国并优先联合接壤强邻；`PeaceBridge` 新增胜战防碎疆飞地合并（彻底告别战后版图孤零零 1 州窟窿）；`SovereignAI` 强化战时财政纪律，僵持战中不再乱建奇观破产。",
+            "【60 项并发/AI/和约/外交真实 Bug 清零（累计 335 项）】修复 `PeaceBridge.jsNumber` `< 1e21` 超出 Int64 上限致命溢出崩溃、`DiplomacyDeep.covertAction` 缺金免费无限白嫖谍报漏洞、`ArmyAI.troopMemo` 跨世界同 tick 脏命中、以及 `SovereignAI`/`Custom`/`PeaceBridge` 全部 21 处 `optionalNumber.map(Int.init)` NaN 崩溃与 12 处强制解包（见 `docs/BUG_LEDGER_V17.md`）。"
+        ]),
         ("16.6.0", [
             "【战区共享流场寻路（Flow Field + 路线记忆化 HPA*）】在 `TravelGraph` 实例内构建线程安全 `FlowFieldStore`（彻底移除跨世界全局 `scratchPool` 争锁）：引入单源反向州级 Dijkstra 流场 LRU（64 项，一次 <0.03ms 覆盖全图 835 州）与细粒度路线 LRU（384 项，含不可达负缓存与每 4 格后缀子路径自动共享），结合 `ArmyOrders` 64 位策略指纹与 `WeakRun`/`WeakBridge` 弱引用缓存，全图百团混战寻路耗时再降 ≥70%！",
             "【真实制海权、海峡封锁截击与量化舰炮岸轰】`MaritimeWarfare` 实装各连通海域每日制海权解算（`seaSupremacy`）、敌方高制海权海峡对无护航运兵船 +45% 截杀、护航舰队按吨位与重舰占比缩放的真实反击沉船机制，以及 `navalSupportPower` 量化近海火力支援接入 `CombatReader`（两栖抢滩罚值随主力舰炮从 -28% 平滑降至 -6%、沿海围城破防最高 +28%）；`Naval` 全面接入 `WorldSoA` 与预分桶消除 O(Ports×Armies) 热点。",

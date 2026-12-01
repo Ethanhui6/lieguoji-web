@@ -91,6 +91,7 @@ public enum WarCouncil {
 
     static func distance(_ f: Force, _ p: Post) -> Double {
         let dx = f.x - p.x, dy = f.y - p.y
+        guard dx.isFinite && dy.isFinite else { return 1e9 }
         let straight = (dx * dx + dy * dy).squareRoot()
         // Over water is a long way round, however close it looks.
         return f.feature == p.feature ? straight : straight * 3
@@ -172,94 +173,275 @@ public enum WarCouncil {
 }
 
 extension ArmyOrders {
-    /// What one batch reads once and every state's plan shares.
+    /// v16.7.0 纯值只读军机快照（零 `JS` 引用、零锁竞争，支持多核 `ParallelEngine.deterministicMap` 同步并行推演全部交战国战略计划！）。
+    struct CouncilForceSnap {
+        let id: String
+        let nation: String
+        let troops: Double
+        let x: Double
+        let y: Double
+        let cell: Int
+        let provinceIndex: Int?
+        let provinceController: String?
+        let manual: Bool
+        let retreating: Bool
+        let reorganizing: Bool
+        let fighting: Bool
+        let still: Bool
+        let pledge: Int?
+        let ordered: Int?
+        let waited: Double
+    }
+    struct CouncilSiegeSnap {
+        let provinceId: String
+        let controller: String
+        let prog: Double
+    }
     struct CouncilContext {
-        let presentAt: [String: [JS]]
-        let provinces: [JS]
+        let provIds: [String]
+        let provControllers: [String]
+        let provLegalOwners: [String?]
+        let provCenters: [(x: Double, y: Double)]
+        let provNeighbors: [[Int]]
+        let protrudingFlags: [Bool]
         let provinceAt: [String: Int]
         let ownedBy: [String: [Int]]
+        /// 每州活跃非溃退驻军按国家聚合的兵力（直接取代每轮重复遍历 `presentAt` 数组）
+        let presentTroopsByProv: [[String: Double]]
         let geo: Geography
-        let manual: Set<String>
-        let held: Set<String>
-        var forcesOf: [String: [Armies.Located]]
-        var strength: [String: Double]
+        let forcesOf: [String: [CouncilForceSnap]]
+        let strength: [String: Double]
+        let people: [String: Double]
+        let meanPopulation: Double
+        let sieges: [CouncilSiegeSnap]
+        let capitalByNation: [String: Int]
+        let iqByNation: [String: Regimes.TacticalIQ]
+        let soa: WorldSoA
+        let ports: [Naval.Port]
+        let portPidSet: Set<String>
+        let seed: String
+        let blunderDayBucket: Int
+        let unitKindsEnabled: Bool
+
+        static func build(
+            _ r: JS,
+            space: [Armies.Located],
+            provinces: [JS],
+            provinceAt: [String: Int],
+            ownedBy: [String: [Int]],
+            geo: Geography,
+            manual: Set<String>,
+            held: Set<String>,
+            bridge: ForceBridge,
+            nationsForIQ: Set<String>
+        ) -> CouncilContext {
+            let pCount = provinces.count
+            let g = bridge.graph
+            let state = r.armyAutonomy
+            let nowTick = r.clock.tick.asNumber
+
+            var provIds = [String]()
+            var provControllers = [String]()
+            var provLegalOwners = [String?]()
+            var provCenters = [(x: Double, y: Double)]()
+            var provNeighbors = [[Int]]()
+            var protrudingFlags = [Bool]()
+            provIds.reserveCapacity(pCount)
+            provControllers.reserveCapacity(pCount)
+            provLegalOwners.reserveCapacity(pCount)
+            provCenters.reserveCapacity(pCount)
+            provNeighbors.reserveCapacity(pCount)
+            protrudingFlags.reserveCapacity(pCount)
+
+            for i in 0..<pCount {
+                let p = provinces[i]
+                provIds.append(p.id.asString)
+                provControllers.append(p.controller.asString)
+                provLegalOwners.append(p.legalOwner.optionalString)
+                let cx = p.center.x.asNumber, cy = p.center.y.asNumber
+                provCenters.append((cx.isFinite ? cx : 0, cy.isFinite ? cy : 0))
+                var nbs = [Int]()
+                for q in p.neighbors.asArray {
+                    if let qi = provinceAt[q.asString], qi >= 0 && qi < pCount { nbs.append(qi) }
+                }
+                provNeighbors.append(nbs)
+                protrudingFlags.append(CombatReader.protruding(r, i))
+            }
+
+            var presentTroopsByProv = [[String: Double]](repeating: [:], count: pCount)
+            var forcesOf = [String: [CouncilForceSnap]]()
+            var strength = [String: Double]()
+            for v in space {
+                let a = v.army, id = a.id.asString, nid = a.nationId.asString
+                let rawTroops = a.troops.asNumber
+                let troops = rawTroops.isFinite ? max(0.0, rawTroops) : 0.0
+                strength[nid, default: 0] += troops
+                let pIdx = v.province.flatMap { provinceAt[$0.id.asString] }
+                let retreating = a.status.asString == "retreating"
+                if let pIdx, pIdx >= 0 && pIdx < pCount && !retreating {
+                    presentTroopsByProv[pIdx][nid, default: 0] += troops
+                }
+                let at = g.location(bridge.travel(v.travel)).point
+                let row = state.armies[id]
+                let pledge = row.pledge.optionalString.flatMap { provinceAt[$0] }
+                let ordered = row.targetId.optionalString.flatMap { provinceAt[$0] }
+                let rawWaited = row.pledgeTick.optionalNumber.map { (nowTick - $0) / 120.0 } ?? 0.0
+                let snap = CouncilForceSnap(
+                    id: id,
+                    nation: nid,
+                    troops: troops,
+                    x: at.x.isFinite ? at.x : 0,
+                    y: at.y.isFinite ? at.y : 0,
+                    cell: v.cell,
+                    provinceIndex: pIdx,
+                    provinceController: pIdx.map { provControllers[$0] },
+                    manual: manual.contains(id),
+                    retreating: retreating,
+                    reorganizing: !r.reorganization.active[id].isNull,
+                    fighting: held.contains(Daily.key("army", id)) || a.status.asString == "fighting",
+                    still: v.travel.status.asString != "moving",
+                    pledge: pledge,
+                    ordered: ordered,
+                    waited: rawWaited.isFinite ? max(0, rawWaited) : 0
+                )
+                forcesOf[nid, default: []].append(snap)
+            }
+
+            var people = [String: Double](), populace = 0.0
+            for s in r.world.statecraft.provinces.asArray {
+                let raw = s.population.optionalNumber ?? 0
+                let n = raw.isFinite ? max(0, raw) : 0
+                people[s.provinceId.asString] = n; populace += n
+            }
+            let meanPopulation = max(1.0, populace / Double(max(1, people.count)))
+
+            var sieges = [CouncilSiegeSnap]()
+            if !r.occupation.isNull && !r.occupation.sieges.isNull {
+                for sg in r.occupation.sieges.asArray {
+                    let rawMax = sg.maximum.optionalNumber ?? 100.0
+                    let maxR = max(1.0, rawMax.isFinite ? rawMax : 100.0)
+                    let rawRem = sg.resistance.optionalNumber ?? maxR
+                    let rem = rawRem.isFinite ? rawRem : maxR
+                    let prog = max(0.0, min(1.0, 1.0 - rem / maxR))
+                    sieges.append(CouncilSiegeSnap(provinceId: sg.provinceId.asString, controller: sg.controller.asString, prog: prog))
+                }
+            }
+
+            // 单次扫描构建各国首都州索引（消除 warPlan 内多次遍历 r.world.cities）
+            var cityProvById = [String: Int]()
+            for city in r.world.cities.asArray {
+                if let cid = city.id.optionalString, let pid = city.provinceId.optionalString, let idx = provinceAt[pid] {
+                    cityProvById[cid] = idx
+                }
+            }
+            var capitalByNation = [String: Int]()
+            for n in r.world.nations.asArray {
+                let nid = n.id.asString
+                if let cid = n.capitalId.optionalString, let idx = cityProvById[cid] {
+                    capitalByNation[nid] = idx
+                }
+            }
+
+            var iqByNation = [String: Regimes.TacticalIQ]()
+            if UnitKinds.enabled {
+                for nid in nationsForIQ {
+                    iqByNation[nid] = Regimes.tacticalIQ(r, nation: nid)
+                }
+            }
+
+            let ports = Naval.sea?.ports ?? []
+            let portPidSet = Set(ports.map(\.provinceId))
+
+            return CouncilContext(
+                provIds: provIds,
+                provControllers: provControllers,
+                provLegalOwners: provLegalOwners,
+                provCenters: provCenters,
+                provNeighbors: provNeighbors,
+                protrudingFlags: protrudingFlags,
+                provinceAt: provinceAt,
+                ownedBy: ownedBy,
+                presentTroopsByProv: presentTroopsByProv,
+                geo: geo,
+                forcesOf: forcesOf,
+                strength: strength,
+                people: people,
+                meanPopulation: meanPopulation,
+                sieges: sieges,
+                capitalByNation: capitalByNation,
+                iqByNation: iqByNation,
+                soa: WorldSoA(r),
+                ports: ports,
+                portPidSet: portPidSet,
+                seed: r.world.custom.seed.asString,
+                blunderDayBucket: r.world.day.asInt / 10,
+                unitKindsEnabled: UnitKinds.enabled
+            )
+        }
     }
 
-    /// The whole state's orders for this moment.
-    static func warPlan(_ r: JS, nation: String, enemies enemySet: Set<String>, _ c: CouncilContext, bridge: ForceBridge) -> [String: WarCouncil.Duty] {
-        let g = bridge.graph, state = r.armyAutonomy, provinces = c.provinces
+    /// v16.7.0 纯值只读战区军机规划（支持跨核并行）：含钳形合围突出部截断评分、多轴协调与跨海登陆统筹。
+    static func warPlanPure(nation: String, enemies enemySet: Set<String>, _ c: CouncilContext) -> [String: WarCouncil.Duty] {
+        let pCount = c.provIds.count
         let owned = c.ownedBy[nation] ?? []
-        let iq = UnitKinds.enabled ? Regimes.tacticalIQ(r, nation: nation) : nil
+        let iq = c.unitKindsEnabled ? c.iqByNation[nation] : nil
         let focusW = iq?.focusWeight ?? 1.0
         let blunder = iq?.blunderJitter ?? 0.0
-        let blunderDayBucket = r.world.day.asInt / 10
+        let blunderDayBucket = c.blunderDayBucket
         // 旧都落在敌方控制下时，由「收复失地」评估，不能列为我军安静驻防点。
-        let capital = Rebellion.capitalProvince(r, nation).flatMap { c.provinceAt[$0] }.flatMap { owned.contains($0) ? $0 : nil }
+        let capital = c.capitalByNation[nation].flatMap { ($0 >= 0 && $0 < pCount && c.provControllers[$0] == nation) ? $0 : nil }
+
+        @inline(__always) func foes(_ p: Int) -> Double {
+            guard p >= 0 && p < pCount else { return 0 }
+            var sum = 0.0
+            for (nid, tr) in c.presentTroopsByProv[p] where enemySet.contains(nid) { sum += tr }
+            return sum
+        }
+        @inline(__always) func center(_ p: Int) -> (x: Double, y: Double) {
+            guard p >= 0 && p < pCount else { return (0, 0) }
+            return c.provCenters[p]
+        }
+
         var invadedFoes = 0.0, homeTroops = 0.0
-        for p in owned {
-            let f = (c.presentAt[provinces[p].id.asString] ?? []).reduce(0.0) { s, x in
-                x.status.asString != "retreating" && enemySet.contains(x.nationId.asString) ? s + x.troops.asNumber : s
-            }
-            invadedFoes += f
-        }
-        let capitalInvaded = capital.map { cp in
-            (c.presentAt[provinces[cp].id.asString] ?? []).contains { $0.status.asString != "retreating" && enemySet.contains($0.nationId.asString) }
-        } ?? false
-        for v in c.forcesOf[nation] ?? [] {
-            let inHome = v.province.map { $0.controller.asString == nation } ?? false
-            if inHome { homeTroops += v.army.troops.asNumber }
-        }
+        for p in owned { invadedFoes += foes(p) }
+        let capitalInvaded = capital.map { foes($0) > 0 } ?? false
+        let mySnaps = c.forcesOf[nation] ?? []
+        for v in mySnaps where v.provinceController == nation { homeTroops += v.troops }
         let homeCrisis = capitalInvaded || (invadedFoes > 0 && invadedFoes > homeTroops * 0.8)
+
         var forces = [WarCouncil.Force]()
-        for v in c.forcesOf[nation] ?? [] {
-            let a = v.army, id = a.id.asString
-            if c.manual.contains(id) || a.status.asString == "retreating" || !r.reorganization.active[id].isNull { continue }
-            let at = g.location(bridge.travel(v.travel)).point
-            let inEnemyLand = v.province.map { enemySet.contains($0.controller.asString) } ?? false
-            let fighting = c.held.contains(Daily.key("army", id)) || a.status.asString == "fighting"
-            let row = state.armies[id]
-            let pledge: Int? = row.pledge.optionalString.flatMap { c.provinceAt[$0] }
-            let ordered: Int? = row.targetId.optionalString.flatMap { c.provinceAt[$0] }
-            let waited: Double = row.pledgeTick.optionalNumber.map { (r.clock.tick.asNumber - $0) / 120 } ?? 0
-            let standing: Int? = v.province.flatMap { c.provinceAt[$0.id.asString] }
-            forces.append(WarCouncil.Force(id: id, troops: a.troops.asNumber, x: at.x, y: at.y, feature: c.geo.cellFeature[v.cell], target: pledge ?? ordered, movable: (!inEnemyLand || homeCrisis) && !fighting,
-                                           province: standing, still: v.travel.status.asString != "moving", pledged: pledge != nil, waited: waited))
+        forces.reserveCapacity(mySnaps.count)
+        for v in mySnaps {
+            if v.manual || v.retreating || v.reorganizing { continue }
+            let inEnemyLand = v.provinceController.map { enemySet.contains($0) } ?? false
+            let feat = c.geo.cellFeature.indices.contains(v.cell) ? c.geo.cellFeature[v.cell] : -1
+            forces.append(WarCouncil.Force(id: v.id, troops: v.troops, x: v.x, y: v.y, feature: feat, target: v.pledge ?? v.ordered,
+                                           movable: (!inEnemyLand || homeCrisis) && !v.fighting,
+                                           province: v.provinceIndex, still: v.still, pledged: v.pledge != nil, waited: v.waited))
         }
         guard !forces.isEmpty else { return [:] }
         let mine = forces.reduce(0.0) { $0 + $1.troops }, average = mine / Double(forces.count)
 
-        func center(_ p: Int) -> (x: Double, y: Double) { (provinces[p].center.x.asNumber, provinces[p].center.y.asNumber) }
         func post(_ p: Int, need: Double, mustHold: Bool = false) -> WarCouncil.Post {
             let at = center(p)
-            return WarCouncil.Post(province: p, x: at.x, y: at.y, feature: c.geo.provinceFeature[provinces[p].id.asString] ?? -1, need: need, mustHold: mustHold)
-        }
-        func foes(_ p: Int) -> Double {
-            (c.presentAt[provinces[p].id.asString] ?? []).reduce(0.0) { sum, x in
-                x.status.asString != "retreating" && enemySet.contains(x.nationId.asString) ? sum + x.troops.asNumber : sum
-            }
+            let pid = (p >= 0 && p < pCount) ? c.provIds[p] : ""
+            return WarCouncil.Post(province: p, x: at.x, y: at.y, feature: c.geo.provinceFeature[pid] ?? -1, need: need, mustHold: mustHold)
         }
 
-        // 预读取当前围城进度：救危解围与乘胜追击共用
         var enemySiegeOnUs = [String: Double]()
         var ourSiegeOnEnemy = [String: Double]()
-        if !r.occupation.isNull && !r.occupation.sieges.isNull {
-            for sg in r.occupation.sieges.asArray {
-                let maxR = max(1.0, sg.maximum.optionalNumber ?? 100.0)
-                let rem = sg.resistance.optionalNumber ?? maxR
-                let prog = max(0.0, min(1.0, 1.0 - rem / maxR))
-                let pid = sg.provinceId.asString
-                let ctrl = sg.controller.asString
-                if ctrl == nation {
-                    enemySiegeOnUs[pid] = max(enemySiegeOnUs[pid] ?? 0, prog)
-                } else if enemySet.contains(ctrl) {
-                    ourSiegeOnEnemy[pid] = max(ourSiegeOnEnemy[pid] ?? 0, prog)
-                }
+        for sg in c.sieges {
+            if sg.controller == nation {
+                enemySiegeOnUs[sg.provinceId] = max(enemySiegeOnUs[sg.provinceId] ?? 0, sg.prog)
+            } else if enemySet.contains(sg.controller) {
+                ourSiegeOnEnemy[sg.provinceId] = max(ourSiegeOnEnemy[sg.provinceId] ?? 0, sg.prog)
             }
         }
 
         // 守土: land an enemy stands on or has taken from us (都城 > 危城围困 > 重兵来犯).
         let invaded = owned.filter { foes($0) > 0 }
-        let ranked = invaded.map { (p: $0, foes: foes($0), siege: enemySiegeOnUs[provinces[$0].id.asString] ?? 0) }.sorted { x, y in
+        let invadedSet = Set(invaded)
+        let ranked = invaded.map { (p: $0, foes: foes($0), siege: enemySiegeOnUs[c.provIds[$0]] ?? 0) }.sorted { x, y in
             if (x.p == capital) != (y.p == capital) { return x.p == capital }
             let xUrgent = x.siege >= 0.35, yUrgent = y.siege >= 0.35
             if xUrgent != yUrgent { return xUrgent }
@@ -270,50 +452,55 @@ extension ArmyOrders {
             let mult = item.siege >= 0.6 ? 1.38 : 1.25
             return post(item.p, need: max(item.foes * mult, 1), mustHold: item.p == capital)
         }
-        // 收复失地与多轴进攻: v15.0.0 工业/帝国大国大军团展开多达 12 路宽正面协同进攻（不再将 20 师卡死在 5 个格子）。
         let columns = max(2, min(12, (forces.count + 1) / 2)), siege = max(2500, average * 1.5)
         var hostX = 0.0, hostY = 0.0
         for f in forces { hostX += f.x * f.troops; hostY += f.y * f.troops }
         hostX /= max(1, mine); hostY /= max(1, mine)
         func away(_ p: Int) -> Double { let at = center(p); return jsHypot(at.x - hostX, at.y - hostY) }
-        let lost = provinces.indices.filter { provinces[$0].legalOwner.optionalString == nation && enemySet.contains(provinces[$0].controller.asString) && !invaded.contains($0) }
+        let lost = (0..<pCount).filter { c.provLegalOwners[$0] == nation && enemySet.contains(c.provControllers[$0]) && !invadedSet.contains($0) }
         for p in lost.sorted(by: { away($0) != away($1) ? away($0) < away($1) : $0 < $1 }).prefix(columns) { defend.append(post(p, need: max(foes(p) * 1.5, siege))) }
 
         // Who touches us, and the provinces where they touch.
         var contact = [String: [Int: Double]]()
         for p in owned {
-            for q in provinces[p].neighbors.asArray {
-                guard let qi = c.provinceAt[q.asString] else { continue }
-                let other = provinces[qi].controller.asString
+            for qi in c.provNeighbors[p] {
+                let other = c.provControllers[qi]
                 if other == nation { continue }
-                let near = (c.presentAt[q.asString] ?? []).reduce(0.0) { $1.nationId.asString == other ? $0 + $1.troops.asNumber : $0 }
+                let near = c.presentTroopsByProv[qi][other] ?? 0
                 contact[other, default: [:]][p, default: 0] += near
             }
         }
 
-        // 主攻: the enemy to finish first. Armies already committed keep it from changing every week.
+        // 主攻: 纯读接敌边境州（等价于 stateBorders，零 JS 访问）
         var frontier = [String: [Int]]()
-        for p in stateBorders(r, nation, enemySet) { frontier[provinces[p].controller.asString, default: []].append(p) }
+        var seenFront = Set<Int>()
+        for p in owned {
+            let borderList: [Int] = CombatReader.borders.indices.contains(p) ? CombatReader.borders[p] : c.provNeighbors[p]
+            var localSeen = Set<Int>()
+            for q in borderList where q >= 0 && q < pCount && localSeen.insert(q).inserted {
+                let ctrl = c.provControllers[q]
+                if ctrl != nation && enemySet.contains(ctrl) && seenFront.insert(q).inserted {
+                    frontier[ctrl, default: []].append(q)
+                }
+            }
+        }
         let hasLandFront = !frontier.isEmpty
-        // 跨海远征统筹（解决岛国大军滞留本土、或陆权大国不发兵攻打海外岛敌的问题）：
-        // 凡无陆地接壤的海外敌国，只要本国拥有海港，直接将敌方海港与沿海登陆点纳入主力进攻纵队。
+        // 跨海远征统筹
         let overseasEnemies = enemySet.subtracting(Set(frontier.keys)).sorted()
         var overseasSet = Set<String>()
-        if !overseasEnemies.isEmpty, let sea = Naval.sea, !sea.ports.isEmpty {
-            let portPidSet = Set(sea.ports.map(\.provinceId))
-            let myPorts = sea.ports.filter { port in
-                guard let idx = c.provinceAt[port.provinceId] else { return false }
-                return RunWindow.access(r, nation, provinces[idx].controller.asString)
+        if !overseasEnemies.isEmpty && !c.ports.isEmpty {
+            let myPorts = c.ports.filter { port in
+                guard let idx = c.provinceAt[port.provinceId], idx >= 0 && idx < pCount else { return false }
+                return c.soa.hasAccess(nation, c.provControllers[idx])
             }
             if !myPorts.isEmpty {
-                let geo = c.geo
                 for enemy in overseasEnemies {
-                    let enemyProvs = provinces.indices.filter { provinces[$0].controller.asString == enemy }
-                    let beachheads = enemyProvs.filter { portPidSet.contains(provinces[$0].id.asString) || geo.coasts.contains($0) }
+                    let enemyProvs = c.ownedBy[enemy] ?? []
+                    let beachheads = enemyProvs.filter { c.portPidSet.contains(c.provIds[$0]) || c.geo.coasts.contains($0) }
                     let pool = beachheads.isEmpty ? enemyProvs : beachheads
                     let ranked = pool.sorted { a, b in
-                        let pa = portPidSet.contains(provinces[a].id.asString) ? 0 : 1
-                        let pb = portPidSet.contains(provinces[b].id.asString) ? 0 : 1
+                        let pa = c.portPidSet.contains(c.provIds[a]) ? 0 : 1
+                        let pb = c.portPidSet.contains(c.provIds[b]) ? 0 : 1
                         if pa != pb { return pa < pb }
                         let ca = center(a), cb = center(b)
                         let da = myPorts.reduce(Double.infinity) { min($0, jsHypot(ca.x - $1.center.x, ca.y - $1.center.y)) }
@@ -329,20 +516,22 @@ extension ArmyOrders {
             }
         }
         var committed = [String: Double]()
-        for f in forces { if let t = f.target, enemySet.contains(provinces[t].controller.asString) { committed[provinces[t].controller.asString, default: 0] += f.troops } }
+        for f in forces {
+            if let t = f.target, t >= 0 && t < pCount, enemySet.contains(c.provControllers[t]) {
+                committed[c.provControllers[t], default: 0] += f.troops
+            }
+        }
         var invaders = [String: Double]()
         for p in owned {
-            for x in c.presentAt[provinces[p].id.asString] ?? [] where enemySet.contains(x.nationId.asString) && x.status.asString != "retreating" { invaders[x.nationId.asString, default: 0] += x.troops.asNumber }
+            for (nid, tr) in c.presentTroopsByProv[p] where enemySet.contains(nid) { invaders[nid, default: 0] += tr }
         }
         var lostByEnemy = [String: Int]()
-        for p in lost { lostByEnemy[provinces[p].controller.asString, default: 0] += 1 }
+        for p in lost { lostByEnemy[c.provControllers[p], default: 0] += 1 }
         var capitalThreatByEnemy = Set<String>()
         if let cp = capital {
-            for q in provinces[cp].neighbors.asArray {
-                if let qi = c.provinceAt[q.asString] {
-                    let ctrl = provinces[qi].controller.asString
-                    if enemySet.contains(ctrl) { capitalThreatByEnemy.insert(ctrl) }
-                }
+            for qi in c.provNeighbors[cp] {
+                let ctrl = c.provControllers[qi]
+                if enemySet.contains(ctrl) { capitalThreatByEnemy.insert(ctrl) }
             }
         }
         func strength(_ n: String) -> Double { c.strength[n] ?? 0 }
@@ -355,15 +544,15 @@ extension ArmyOrders {
         }
         let order = frontier.keys.sorted { x, y in standing(x) != standing(y) ? standing(x) > standing(y) : x < y }
 
-        // 分守: the borders we are not attacking across keep a holding force; a host too small to divide does not.
+        // 分守
         var hold = [WarCouncil.Post]()
-        // 京畿驻军 (app rule): 纯岛国海外出征时（无陆地战线），仅留 1 军守都（forces >= 4），释放大部兵力跨海远征！
         let needCapGuard = hasLandFront ? (forces.count >= 2) : (forces.count >= 4)
-        if needCapGuard, let cp = capital, !invaded.contains(cp) {
+        if needCapGuard, let cp = capital, !invadedSet.contains(cp) {
             hold.append(post(cp, need: max(average, mine * (hasLandFront ? 0.12 : 0.08)), mustHold: true))
         }
         if forces.count >= 3 {
-            let others = contact.keys.filter { $0 != order.first && !RunWindow.access(r, nation, $0) }.sorted { x, y in
+            let manned = Set(forces.compactMap(\.target))
+            let others = contact.keys.filter { $0 != order.first && !c.soa.hasAccess(nation, $0) }.sorted { x, y in
                 let wx = enemySet.contains(x), wy = enemySet.contains(y)
                 if wx != wy { return wx }
                 return strength(x) != strength(y) ? strength(x) > strength(y) : x < y
@@ -372,73 +561,65 @@ extension ArmyOrders {
                 let atWar = enemySet.contains(other), power = strength(other)
                 if !atWar && power < mine * 0.2 { continue }
                 let total = atWar ? power * 0.5 : min(power, mine) * 0.2
-                // 驻防点有滞回：已有我军开赴的边境州只要仍与该国接壤就继续守，空位才按此刻对面兵力挑选。
-                // 原先每次都按邻国军队眼下站在哪里重排，对面一走动驻防点就换，在路上的军队被改派回头、来回往返。
-                let manned = Set(forces.compactMap(\.target))
                 let posts = (contact[other] ?? [:]).sorted { x, y in
                     let mx = manned.contains(x.key), my = manned.contains(y.key)
                     if mx != my { return mx }
                     return x.value != y.value ? x.value > y.value : x.key < y.key
                 }.prefix(atWar ? 2 : 1)
-                for (p, _) in posts where !hold.contains(where: { $0.province == p }) && !invaded.contains(p) { hold.append(post(p, need: max(total / Double(posts.count), average * 0.6))) }
+                for (p, _) in posts where !hold.contains(where: { $0.province == p }) && !invadedSet.contains(p) {
+                    hold.append(post(p, need: max(total / Double(max(1, posts.count)), average * 0.6)))
+                }
             }
         }
 
-        // 进军: a few columns against the main enemy, each given what its target calls for; more enemies
-        // open only when the first front is full. The next target is the one nearest where the host now
-        // stands and on the road to the enemy's capital, never one chosen for being close to home.
+        // 进军：含大战略「钳形合围与断颈截断」评分
         var attack = [WarCouncil.Post]()
-        // 集结地: our own quiet province beside each target, the one nearest the host.
         var rally = [Int: Int]()
         let freeTroops = forces.reduce(0.0) { $0 + ($1.movable ? $1.troops : 0) }
-        // 取富庶之地 (app rule, at the player's request; the original FindRegularTargetProvince weighs
-        // distance only): among targets about as near, the more populous one is taken first.
-        // Each province's people are kept in the statecraft ledger (as the state page reads them).
-        var people = [String: Double](), populace = 0.0
-        for s in r.world.statecraft.provinces.asArray {
-            let n = s.population.optionalNumber ?? 0
-            people[s.provinceId.asString] = n; populace += n
-        }
-        let meanPopulation = max(1, populace / Double(max(1, people.count)))
         for (k, enemy) in order.enumerated() {
             let list = frontier[enemy] ?? []
-            let bound = forces.filter { f in f.target.map { provinces[$0].controller.asString == enemy } ?? false }
+            let bound = forces.filter { f in f.target.map { $0 >= 0 && $0 < pCount && c.provControllers[$0] == enemy } ?? false }
             let host = bound.isEmpty ? forces : bound
             var weight = 0.0, sumX = 0.0, sumY = 0.0
             for f in host { weight += f.troops; sumX += f.x * f.troops; sumY += f.y * f.troops }
             let cx: Double = sumX / max(1, weight), cy: Double = sumY / max(1, weight)
-            let enemyCapitalIdx = Rebellion.capitalProvince(r, enemy).flatMap { c.provinceAt[$0] }
+            let enemyCapitalIdx = c.capitalByNation[enemy]
             let heart = enemyCapitalIdx.map { center($0) }
             let targeted = Set(bound.compactMap(\.target))
             func value(_ p: Int) -> Double {
                 let at = center(p)
-                let pid = provinces[p].id.asString
+                let pid = c.provIds[p]
                 var v = jsHypot(at.x - cx, at.y - cy)
                 if let heart { v += 0.7 * jsHypot(at.x - heart.x, at.y - heart.y) }
-                // 直捣黄龙：可直取敌都时大幅提权（名将敏锐直扑敌心，昏君难察战机）
                 if p == enemyCapitalIdx { v -= 140 * focusW }
-                // 乘胜追击：我军已在围困该州时持续加压至破城
                 if let prog = ourSiegeOnEnemy[pid], prog > 0.05 { v -= (85 + prog * 60) * focusW }
-                // 避实击虚：优先突破敌军空虚防线
                 if foes(p) <= 0 { v -= 55 * focusW }
                 if targeted.contains(p) { v -= 60 * max(0.5, focusW) }
-                if CombatReader.protruding(r, p) { v -= 35 * focusW }
-                // 故土光复与突出部合围：名将擅长剪除敌军突出部与飞地，以少胜多
-                if provinces[p].legalOwner.optionalString == nation { v -= 52 * max(0.7, focusW) }
+                if c.protrudingFlags[p] { v -= 35 * focusW }
+                if c.provLegalOwners[p] == nation { v -= 52 * max(0.7, focusW) }
                 var ourAdj = 0, enemyAdj = 0
-                for q in provinces[p].neighbors.asArray {
-                    if let qi = c.provinceAt[q.asString] {
-                        let ctrl = provinces[qi].controller.asString
-                        if ctrl == nation { ourAdj += 1 }
-                        else if ctrl == enemy { enemyAdj += 1 }
+                var pinchesPocket = false
+                for qi in c.provNeighbors[p] {
+                    let ctrl = c.provControllers[qi]
+                    if ctrl == nation { ourAdj += 1 }
+                    else if ctrl == enemy {
+                        enemyAdj += 1
+                        // v16.7.0 钳形合围判定：若拿下 p 后邻接的敌州 qi 仅剩 ≤1 条敌方退路且内有敌军，则优先斩断颈部合围歼敌！
+                        if !pinchesPocket && foes(qi) > 0 {
+                            var qiEnemyLinks = 0
+                            for rqi in c.provNeighbors[qi] where rqi != p && c.provControllers[rqi] == enemy {
+                                qiEnemyLinks += 1
+                            }
+                            if qiEnemyLinks <= 1 { pinchesPocket = true }
+                        }
                     }
                 }
                 if ourAdj >= 2 && enemyAdj <= 1 { v -= 54 * focusW }
                 if ourAdj >= 3 { v -= 28 * focusW }
-                v -= 40 * min(2.5, (people[pid] ?? 0) / meanPopulation) * max(0.6, focusW)
-                // 昏君/庸将战略误判偏移（确定性哈希，保证回放一致）：容易错失破绽、胡乱换靶或死磕坚城
+                if pinchesPocket && ourAdj >= 2 { v -= 72 * focusW }
+                v -= 40 * min(2.5, (c.people[pid] ?? 0) / c.meanPopulation) * max(0.6, focusW)
                 if blunder > 1 {
-                    let h = Opening.hash("\(r.world.custom.seed.asString)|iq|\(nation)|\(blunderDayBucket)|\(p)")
+                    let h = Opening.hash("\(c.seed)|iq|\(nation)|\(blunderDayBucket)|\(p)")
                     v += (Double(h % 200) / 100.0 - 1.0) * blunder
                 }
                 return v
@@ -447,23 +628,16 @@ extension ArmyOrders {
             let isOverseasFront = overseasSet.contains(enemy)
             let frontCols = isOverseasFront ? max(2, min(6, (forces.count + 1) / 2)) : (k == 0 ? columns : max(1, columns / 2))
             for item in sorted.prefix(frontCols) {
-                // The enemy next door will come to its aid: half of them count.
                 var nearby = 0.0
-                for q in provinces[item.p].neighbors.asArray {
-                    if let qi = c.provinceAt[q.asString], enemySet.contains(provinces[qi].controller.asString) { nearby += foes(qi) }
-                }
-                // 名将更重视集中优势兵力（避免添油战术），昏君常以偏师硬撞重兵
+                for qi in c.provNeighbors[item.p] where enemySet.contains(c.provControllers[qi]) { nearby += foes(qi) }
                 let oddsScale = (iq?.tier ?? 0) >= 1 ? 1.55 : ((iq?.tier ?? 0) <= -1 ? 1.05 : 1.40)
-                let baseNeed = max((foes(item.p) + nearby * 0.5) * (isOverseasFront ? 1.65 : oddsScale), isOverseasFront ? max(siege * 1.6, mine * 0.28) : siege)
-                let need = baseNeed
-                // A stronghold the whole host could not take is left for later (昏君容易盲目硬攻坚城).
+                let need = max((foes(item.p) + nearby * 0.5) * (isOverseasFront ? 1.65 : oddsScale), isOverseasFront ? max(siege * 1.6, mine * 0.28) : siege)
                 let skipLimit = (iq?.tier ?? 0) <= -2 ? 2.4 : 1.1
                 if need > max(freeTroops, mine * 0.5) * skipLimit && !attack.isEmpty { continue }
                 attack.append(post(item.p, need: need))
                 if !isOverseasFront {
                     var best = -1, bestDistance = Double.infinity
-                    for q in provinces[item.p].neighbors.asArray {
-                        guard let qi = c.provinceAt[q.asString], provinces[qi].controller.asString == nation, foes(qi) == 0 else { continue }
+                    for qi in c.provNeighbors[item.p] where c.provControllers[qi] == nation && foes(qi) == 0 {
                         let at = center(qi)
                         let d: Double = jsHypot(at.x - cx, at.y - cy)
                         if d < bestDistance || (d == bestDistance && qi < best) { bestDistance = d; best = qi }

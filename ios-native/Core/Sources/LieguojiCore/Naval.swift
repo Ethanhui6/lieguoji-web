@@ -583,8 +583,8 @@ public enum Naval {
         for leg in t.leg..<(t.nodes.count - 1) { s.leg = leg; guard let part = g.segment(s) else { break }; if leg != t.leg || !t.crossed { add(part.gate) }; add(part.end) }
         return points
     }
-    /// v13.0.0：缓存同一 tick 内 preview() 已算出的海上 A* 路径，避免刚 preview 完转手 issue() 又跑一遍全海 A*！
-    private static var lastFleetPathCache: (tick: Double, fleetId: String, portId: String, nodes: [Int], distance: Double)?
+    /// v13.0.0/v16.7.0：附带 WeakBox<JS> 缓存同一世界同一 tick 内 preview() 已算出的海上 A* 路径，避免刚 preview 完转手 issue() 又跑一遍全海 A*！
+    private static var lastFleetPathCache: (world: WeakBox<JS>, tick: Double, fleetId: String, portId: String, nodes: [Int], distance: Double)?
     private static func pathDistance(_ g: TravelGraph, startPoint: TravelPoint, destination: TravelPoint, nodes: [Int]) -> Double {
         if nodes.count <= 1 { return jsHypot(startPoint.x - destination.x, startPoint.y - destination.y) }
         var d = 0.0
@@ -627,7 +627,7 @@ public enum Naval {
             let useAStar = !r.regimes.isNull && r.regimes.enabled.isTruthy
             let nowTick = r.clock.tick.asNumber
             let pathNodes: [Int]
-            if useAStar, let cached = lastFleetPathCache, cached.tick == nowTick, cached.fleetId == id, cached.portId == portId {
+            if useAStar, let cached = lastFleetPathCache, cached.world.ref === r, cached.tick == nowTick, cached.fleetId == id, cached.portId == portId {
                 pathNodes = cached.nodes
             } else if useAStar {
                 guard let cachedNodes = cachedSeaPath(bridge, from: at.cell, to: cell) else { return .failure(.init(reason: "当前海域与目标之间没有相连的水路。")) }
@@ -663,7 +663,7 @@ public enum Naval {
             if (current.status == .arrived || current.status == .halted) && at.cell == cell && at.point == destination { return (false, 0) }
             guard let pathNodes = cachedSeaPath(bridge, from: at.cell, to: cell) else { return (false, 0) }
             let dist = pathDistance(g, startPoint: at.point, destination: destination, nodes: pathNodes)
-            lastFleetPathCache = (r.clock.tick.asNumber, id, portId, pathNodes, dist)
+            lastFleetPathCache = (WeakBox(r), r.clock.tick.asNumber, id, portId, pathNodes, dist)
             return (true, dist)
         }
         guard case .success(let v) = resolve(r, id, action, heldOverride: heldOverride, landById: landById) else { return (false, 0) }

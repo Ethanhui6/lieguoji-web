@@ -96,7 +96,7 @@ public enum Trade {
     /// Trading partners: states at peace that border this one, its allies, and active trade-treaty partners.
     static func partners(_ r: JS, _ id: String) -> [String] {
         var out = Set<String>()
-        if let idx = Regimes.currentMonthIndex, idx.world == ObjectIdentifier(r) {
+        if let idx = Regimes.currentMonthIndex, idx.matches(r) {
             for p in idx.provincesByNation[id] ?? [] {
                 for q in p.neighbors.asArray { if let o = idx.ownerByPid[q.asString], o != id, !o.isEmpty { out.insert(o) } }
             }

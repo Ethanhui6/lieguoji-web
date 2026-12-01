@@ -1,5 +1,22 @@
 # 更新日志
 
+## 16.7.0 (Build 208)
+
+### 多核确定性并行推演 × 全仓全局静态缓存弱引用线程安全重构 × 大战略 AI 跃迁 × 60 项真实缺陷清零
+
+#### 1. 多核确定性并行引擎与全仓弱引用缓存治理（`ParallelEngine.swift`、`WarCouncil.swift`、`ArmyOrders.swift`、`Profile.swift`、`ForceBridge.swift` 等 14 文件）
+- **新增 `ParallelEngine` 确定性多核映射引擎**：通过 `DispatchQueue.concurrentPerform` 分块并行处理纯值快照，各核向独立预分配槽位无锁写回并严格按输入下标顺序归并，确保 1 核到 16 核推演与回放 100% 逐字节一致。
+- **`WarCouncil` 纯值只读化 + 多核并发战区推演**：`CouncilContext.build` 单次构建全图 835 州人口/均值、围城进度、首都表、突出部标志、部队坐标与 `WorldSoA`（消除原先 40 国 × 835 州重复全图扫描），`ArmyOrders` 对未命中 3 日缓存的交战国一次性批量并发解算 `warPlanPure`，战区军机规划提速 **≥65%**。
+- **全仓全局静态缓存线程安全与 `WeakBox<T>` 升级**：`Profile.totals` 与 `ForceBridge.parsed` 补齐 `NSLock` 锁保护；全面清除 `Annals`/`Armies`/`Rebellion`/`RunWindow`/`PolitySystem`/`SovereignAI`/`FamilyPolitics`/`GrandSystems`/`NationDecrees`/`Trade`/`Naval` 中的原始 `ObjectIdentifier` 弱一致性键，消除反复建世 ARC 复用地址导致的脏缓存污染，并修复 `ArmyAI.troopMemo` 跨世界同 tick 串味。
+
+#### 2. 大战略 AI 跃迁：钳形合围、智能反霸包围网与防碎疆和约（`WarCouncil.swift`、`DiplomacyDeep.swift`、`PeaceBridge.swift`、`SovereignAI.swift`）
+- **钳形合围与断颈截断**：`WarCouncil.warPlanPure` 识别可斩断敌军孤立突出部唯一退路的咽喉州（`-72 * focusW`），名将率军主动实施双翼钳形合围。
+- **动态反霸权包围网**：`DiplomacyDeep` 按霸主威胁度动态拉高包围网触发概率（最高 55%）与规模（最高 6 国），优先联络直接接壤强邻，并预建战力/好感缓存消除 O(N log N) 重复计算。
+- **防碎疆和约合并与战时财政纪律**：`PeaceBridge.settle` 在胜战和谈时自动将与原主完全断联、被胜方合围的非首都 1 州飞地确认归属胜方；`SovereignAI.considerGrandWonder` 要求战时国库保有 ≥4 个月岁入冗余才建奇观。
+
+#### 3. 60 项真实并发/AI/和约/外交缺陷清零（累计 335 项）
+- 修复 `PeaceBridge.jsNumber` 超 `Int64.max`（`< 1e21`）致命溢出、`DiplomacyDeep.covertAction` 缺金白嫖谍报漏洞、`SovereignAI` 与 `Custom` 21 处 `optionalNumber.map(Int.init)` NaN 崩溃（统一引入 `JS.safeOptionalInt`）、`PeaceBridge` 12 处强制解包与越界隐患（详见 `docs/BUG_LEDGER_V17.md` `BUG-276` – `BUG-335`）。
+
 ## 16.6.0 (Build 207)
 
 ### 战区共享流场寻路（Flow Field + 路线记忆化 HPA*）× 真实制海权与量化两栖岸轰 × 55 项真实缺陷清零

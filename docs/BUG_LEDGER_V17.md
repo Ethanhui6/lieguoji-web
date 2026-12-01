@@ -333,8 +333,79 @@
 
 ---
 
-## 后续批次规划（v16.7.0 → v17.0.0 持续追加 225+ 项）
-- **v16.7.0**: 多核并行清零全局静态状态 + 大战略 AI（目标 50+ 项）
+## Batch 6 — `v16.7.0` (Build 208)：多核确定性并行引擎 × 全局静态缓存治理 × 大战略 AI（60 项，累计 335 项）
+
+### A. 多核并行基础设施与全仓弱引用线程安全缓存（19 项）
+- [x] `BUG-276` `ParallelEngine.swift`: 新建 `WeakBox<T>` 与 `ParallelEngine.deterministicMap`，分片多核无锁写槽并严格按确定性下标顺序归并结果
+- [x] `BUG-277` `Profile.swift`: 修复 `Profile.totals` 无锁全局字典在并发 `Profile.measure` 下的内存竞态崩溃，全面以 `NSLock` 保护
+- [x] `BUG-278` `ForceBridge.swift`: 修复 `parsed` 路径解析字典无锁隐患，增补 `parseLock` 保证并发读取行军记录安全
+- [x] `BUG-279` `Annals.swift`: `warGodCacheWorld` 由 `ObjectIdentifier?` 升级 `WeakBox<JS>?` + `warGodLock`
+- [x] `BUG-280` `Annals.swift`: 消除 `warGodAura` 中 `best!`、`person!` 强制解包并增补 `merit.isFinite` 及同功勋 `pid` 确定性决胜
+- [x] `BUG-281` `Annals.swift`: `groupCacheWorld` 由 `ObjectIdentifier?` 升级 `WeakBox<JS>?` + `groupLock`，根除跨世界集团军缓存串味
+- [x] `BUG-282` `Armies.swift`: `spaceWorld` 由 `ObjectIdentifier?` 升级为 `WeakBox<JS>?`
+- [x] `BUG-283` `ArmyAI.swift`: 修复 `troopMemo` 仅校验 `m.tick == w.tick` 导致多世界/测试同 tick 错读旧世界兵力表的严重漏洞
+- [x] `BUG-284` `Rebellion.swift`: `provLookupCache` 由 `ObjectIdentifier` 升级为 `WeakBox<JS>`
+- [x] `BUG-285` `RunWindow.swift`: `areaCache` 由 `ObjectIdentifier` 升级为 `WeakBox<JS>`
+- [x] `BUG-286` `RunWindow.swift`: `provinceIndexCache` 由 `ObjectIdentifier` 升级为 `WeakBox<JS>`
+- [x] `BUG-287` `PolitySystem.swift`: `MonthIndex` 新增 `weakWorld: WeakBox<JS>` 与 `matches(_:)`，修复 5 处 `month*` 接口 ARC 地址复用风险
+- [x] `BUG-288` `Naval.swift`: `lastFleetPathCache` 增补 `WeakBox<JS>` 校验，杜绝不同世界在同 tick 误用旧舰队路径
+- [x] `BUG-289` `FamilyPolitics.swift`: `currentMonthIndex` 切换至 `idx.matches(r)` 弱引用世界校验
+- [x] `BUG-290` `GrandSystems.swift`: 2 处 `currentMonthIndex` 切换至 `idx.matches(r)` 弱引用校验
+- [x] `BUG-291` `NationDecrees.swift`: `currentMonthIndex` 切换至 `idx.matches(r)` 弱引用校验
+- [x] `BUG-292` `Trade.swift`: `currentMonthIndex` 切换至 `idx.matches(r)` 弱引用校验
+- [x] `BUG-293` `SovereignAI.swift`: `MonthCache.world` 与 `activeCache` 由 `ObjectIdentifier` 升级为 `WeakBox<JS>` 并复用 `idx.matches(r)`
+- [x] `BUG-294` `JSValue.swift`: 新增 `safeOptionalInt` 统一封杀 `optionalNumber.map(Int.init)` 在 `NaN`/`Inf`/大数时的 Fatal Error
+
+### B. `WarCouncil.swift` 与 `ArmyOrders.swift` 多核军机调度与大战略钳形 AI（11 项）
+- [x] `BUG-295` `WarCouncil.swift`: 将 `people`/`meanPopulation` 从逐国 `warPlan` 提升至单次构建的 `CouncilContext`，消除 N × 835 州重复扫描
+- [x] `BUG-296` `WarCouncil.swift`: 将 `sieges` 与 `capitalByNation` 提升至 `CouncilContext` 单次构建，消除逐国线性扫描城池与围城表
+- [x] `BUG-297` `WarCouncil.swift`: 重构 `CouncilContext` 为纯值只读快照（零 `JS` 访问），全面支持多核安全并行
+- [x] `BUG-298` `ArmyOrders.swift`: 批量筛选未缓存交战国并以 `ParallelEngine.deterministicMap` 多核并发解算 `warPlanPure`（按国别有序落盘）
+- [x] `BUG-299` `WarCouncil.swift`: 实装钳形合围与突出部断颈评分（`-72 * focusW`），名将主动截断孤军退路完成包围歼灭
+- [x] `BUG-300` `WarCouncil.swift`: `WarCouncil.distance` 增补 `dx`/`dy` 有限性校验，防止异常坐标返回 `NaN` 破坏选军比较
+- [x] `BUG-301` `WarCouncil.swift`: `warPlanPure` 对 `v.cell`/`f.target`/`p` 全量增补越界防护
+- [x] `BUG-302` `WarCouncil.swift`: `warPlanPure` 驻防除零保护 `max(1, posts.count)` 与围城/兵力/等待天数 `.isFinite` 防护
+- [x] `BUG-303` `WarCouncil.swift`: `warPlanPure` 全面改用 `c.soa.hasAccess` O(1) 位图判定军事通行与借港渡海
+- [x] `BUG-304` `ArmyOrders.swift`: `stateBorders` 增补 `CombatReader.borders.indices.contains(p)` 与 `q < provs.count` 越界防护
+- [x] `BUG-305` `ArmyOrders.swift`: 消除 `plan` 闭包中 `councilContext!` 强制解包
+
+### C. `PeaceBridge.swift` 崩溃溢出清零与防碎疆和约（12 项）
+- [x] `BUG-306` `PeaceBridge.swift`: 修复 `jsNumber(_:)` 严重 Fatal Overflow——原 `abs(d) < 1e21` 大于 `Int64.max`，在 `1e19...1e21` 调用 `Int64(d)` 崩溃（收紧为 `d.isFinite && abs(d) < 9e18`）
+- [x] `BUG-307` `PeaceBridge.swift`: 修复 `war(_:)` 中 `primary` 强制解包 `all.first { ... }!` 及 `g.id`/`requiredCount` 非有限转整型崩溃
+- [x] `BUG-308` `PeaceBridge.swift`: 修复 `world(_:)` 中 `lossThreshold[...]!` 在未知政体名时崩溃（安全回退 `0.5`）及 `index[$0]!` 强解包
+- [x] `BUG-309` `PeaceBridge.swift`: 修复 `transferEconomy` 中 `s.provinces...first!`、`s.nations...first!` 强解包及 `grain.isFinite` 缺失
+- [x] `BUG-310` `PeaceBridge.swift`: 修复 `historyDetails` 中 `provinceIds[id - 1]` 缺少边界校验及 `requiredCount` 非有限转整型
+- [x] `BUG-311` `PeaceBridge.swift`: 修复 `executeCompleteSettlement` 中 `applied` 与 `initialOwners` 强解包与 `pid - 1` 越界，并预建 `provById` 消除 O(T × P) 扫描
+- [x] `BUG-312` `PeaceBridge.swift`: 修复 `settle` 中 `Wars.relation(r, a, b)!` 强制解包
+- [x] `BUG-313` `PeaceBridge.swift`: 修复 `settle` 中 `names` 强解包及 `names[0]`/`names[1]` 少于 2 国时的越界崩溃
+- [x] `BUG-314` `PeaceBridge.swift`: 修复 `settle` 战事月数 `Int(...)` 在非有限值时的崩溃
+- [x] `BUG-315` `PeaceBridge.swift`: 修复 `advance` 中 `s.campaigns.asArray.first { ... }!` 强制解包
+- [x] `BUG-316` `PeaceBridge.swift`: 新增胜战防碎疆飞地合并（非白和胜战后被胜方 ≥2 邻州合围且与原主 0 接壤的非首都孤悬单州直接确认割让）
+- [x] `BUG-317` `PeaceBridge.swift`: 确认割让清理总督官职前校验 `pid > 0`
+
+### D. `DiplomacyDeep.swift`、`SovereignAI.swift` 与 `Custom.swift` 真实漏洞与 NaN 清剿（18 项）
+- [x] `BUG-318` `DiplomacyDeep.swift`: 修复 `covertAction` 缺金免费无限白嫖谍报行动的严重漏洞（改为强制校验国库黄金充足后扣款）
+- [x] `BUG-319` `DiplomacyDeep.swift`: 修复 `covertAction` 未败露离间分支漏调 `afterGlobalOrder()` 导致客户端界面不同步
+- [x] `BUG-320` `DiplomacyDeep.swift`: `opinion` 中 `rel.warCount` 改用有限校验 `safeInt` 防 NaN 转整型崩溃
+- [x] `BUG-321` `DiplomacyDeep.swift`: `adjustOpinionMod` 与月度通商/岁币划转全字段增补 `.isFinite` 防护
+- [x] `BUG-322` `DiplomacyDeep.swift`: 通商月度增收改为 `tradeCount.keys.sorted()` 确定性顺序入账
+- [x] `BUG-323` `DiplomacyDeep.swift`: 反霸权包围网按威胁度动态提频扩编（至 6 国）并优先联络接壤邻强，预建战力缓存消除 O(N log N) 重复评估与随机平局
+- [x] `BUG-324` `DiplomacyDeep.swift`: `formCoalition` 预计算候选好感度并补齐确定性 `$0.id < $1.id` 决胜
+- [x] `BUG-325` `SovereignAI.swift`: 修复 `profile` 中 `gender`/`rulerId` 2 处 `optionalNumber.map(Int.init)` NaN 崩溃
+- [x] `BUG-326` `SovereignAI.swift`: 修复 `resolveEventChainIfDue` 中 `spawnedM` 非有限转整型崩溃
+- [x] `BUG-327` `SovereignAI.swift`: 修复 `resolveCourtAgendaIfDue` 中 `cdUntil` 非有限转整型崩溃
+- [x] `BUG-328` `SovereignAI.swift`: 修复 `developProvinces` 中 `aiInfraQKey`/`aiInfraQUsed` 2 处非有限转整型崩溃
+- [x] `BUG-329` `SovereignAI.swift`: 修复 `advanceStrategyAndTech` 中 5 处冷却/锁定字段非有限转整型崩溃
+- [x] `BUG-330` `SovereignAI.swift`: 修复 `enactAutonomousDecree` 中 4 处政令冷却与季度计数非有限转整型崩溃
+- [x] `BUG-331` `SovereignAI.swift`: 修复 `handleWartimeAndExpeditions` 中 `mercCooldown` 非有限转整型崩溃
+- [x] `BUG-332` `SovereignAI.swift`: 修复 `manageNuclearAndIndustry` 中 3 处动员/反应堆/核冷却非有限转整型崩溃
+- [x] `BUG-333` `SovereignAI.swift`: `makeContext` 中 `gold`/`income`/`destiny`/`avgMorale` 全量增补 `.isFinite` 防护
+- [x] `BUG-334` `SovereignAI.swift`: `considerGrandWonder` 补齐战时 ≥4 个月岁入冗余财政红线，防止 AI 僵持战中自毁式大兴土木
+- [x] `BUG-335` `Custom.swift`: 修复幼主加冠亲政 `wasMinorLeader`/`cameOfAgeLeader` 2 处非有限转整型崩溃
+
+---
+
+## 后续批次规划（v16.8.0 → v17.0.0 持续追加 165+ 项）
 - **v16.8.0**: `LGB3` 零 JSON 协议 + 云服 v20 无锁双缓冲（目标 50+ 项）
 - **v16.9.0**: 真实经济贸易/人口难民/派系 + `LGJ v3` 内存腰斩（目标 50+ 项）
 - **v16.10.0**: 时代代差 + RTS 多选操控 + 低发热护航（目标 50+ 项）

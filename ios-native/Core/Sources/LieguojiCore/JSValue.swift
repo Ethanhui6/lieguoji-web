@@ -153,6 +153,11 @@ public final class JS: CustomStringConvertible {
     }
     public var asBool: Bool { if case .bool(let b) = storage { return b }; JS.lenient("not a bool"); return isTruthy }
     public var optionalNumber: Double? { if case .number(let n) = storage { return n }; return nil }
+    /// v16.7.0：防 NaN/Inf/Int64 溢出的安全可选整型读取（彻底取代危险的 `optionalNumber.map(Int.init)`）
+    @inline(__always) public var safeOptionalInt: Int? {
+        guard case .number(let n) = storage, n.isFinite else { return nil }
+        return Int(max(-1e12, min(1e12, n)))
+    }
     public var optionalString: String? { if case .string(let s) = storage { return s }; return nil }
     public var optionalArray: [JS]? { if case .array(let a) = storage { return a }; return nil }
     /// v16.5.0 零中间包装直接字段读/写（消除热循环中不必要的 `JS.null` 传递与临时堆对象构造）

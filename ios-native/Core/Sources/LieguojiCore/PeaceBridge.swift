@@ -1,7 +1,8 @@
 import Foundation
 
 /// JavaScript Number → string for the integral and ordinary values the chronicle prints.
-func jsNumber(_ d: Double) -> String { d == d.rounded() && abs(d) < 1e21 ? String(Int64(d)) : "\(d)" }
+/// v16.7.0：收紧至 Int64 安全上界 `abs(d) < 9e18` 并校验 `d.isFinite`，修复原 `< 1e21` 在 `1e19...1e21` 区间触发 `Int64(d)` Fatal Overflow 崩溃。
+func jsNumber(_ d: Double) -> String { d.isFinite && d == d.rounded() && abs(d) < 9e18 ? String(Int64(d)) : "\(d)" }
 
 /// War settlement on the run state (civilization47-war-settlement settleWar47 / advancePeace47): the
 /// peace AI and treaty execution are the typed ports (PeaceAI, Settlement) fed from the run; their
@@ -26,11 +27,16 @@ public enum PeaceBridge {
     /// nativeWar46 as the typed peace war.
     static func war(_ c: JS) -> PeaceWar {
         let all = c.coalition.isNull ? c.participants.asArray + c.destroyedParticipants.asArray : c.coalition.members.asArray
-        func primary(_ side: Int) -> Int { all.first { $0.side.asInt == side && (!$0.has("isPrimary") || $0.isPrimary.asBool) }!.stateId.asInt }
+        func primary(_ side: Int) -> Int {
+            (all.first { $0.side.asInt == side && (!$0.has("isPrimary") || $0.isPrimary.asBool) }
+                ?? all.first { $0.side.asInt == side })?.stateId.asInt ?? 0
+        }
         func members(_ l: JS) -> [PeaceWar.Participant] { l.asArray.map { PeaceWar.Participant(stateId: $0.stateId.asInt, side: $0.side.asInt) } }
         let goals = c.goals.asArray.map { g in
-            PeaceWar.Goal(id: g.id.optionalNumber.map { Int($0) } ?? 0, type: g.type.asInt, addedBy: g.addedBy.asInt, target: g.target.asInt, beneficiary: g.beneficiary.asInt,
-                          provinceIds: g.scope.isNull || g.scope.provinceIds.isNull ? nil : g.scope.provinceIds.asArray.map(\.asInt), requiredCount: g.scope.isNull ? 0 : g.scope.requiredCount.optionalNumber.map { Int($0) } ?? 0, hasScope: !g.scope.isNull)
+            let gid = g.id.optionalNumber.flatMap { $0.isFinite ? Int($0) : nil } ?? 0
+            let req = g.scope.isNull ? 0 : (g.scope.requiredCount.optionalNumber.flatMap { $0.isFinite ? Int($0) : nil } ?? 0)
+            return PeaceWar.Goal(id: gid, type: g.type.asInt, addedBy: g.addedBy.asInt, target: g.target.asInt, beneficiary: g.beneficiary.asInt,
+                          provinceIds: g.scope.isNull || g.scope.provinceIds.isNull ? nil : g.scope.provinceIds.asArray.map(\.asInt), requiredCount: req, hasScope: !g.scope.isNull)
         }
         return PeaceWar(id: c.id.asInt, internal: !c.internal.isNull, legacyWarType: c.internal.isNull ? 0 : c.internal.legacyType.asInt, primaryAttackerId: primary(0), primaryDefenderId: primary(1),
                         startTime: c.startTime.asNumber, participants: members(c.participants), destroyedParticipants: members(c.destroyedParticipants), goals: goals,
@@ -76,12 +82,12 @@ public enum PeaceBridge {
                               var seen = Set<String>(), ordered = [String]()
                               let order = r.upperCombat.nations[id].provinceOrder
                               for pid in (order.isNull ? [] : order.asArray.map(\.asString)) where owned[pid] != nil && seen.insert(pid).inserted { ordered.append(pid) }
-                              let orderedIndices = (ordered + keys.filter { !seen.contains($0) }).map { index[$0]! }
+                              let orderedIndices = (ordered + keys.filter { !seen.contains($0) }).compactMap { index[$0] }
                               let army = armyByNation[id] ?? 0, navy = navyByNation[id] ?? 0, land = Double(keys.count)
                               let str = f(f(f(f(navy + navy) + f(army + army)) + f(f(land) * f(5))) + f(1))
                               return PeaceWorld.State(id: Wars.stateNumber(r, id), dead: keys.isEmpty,
                                                       provinces: orderedIndices, gold: fin.gold.asNumber, goldPerMonth: fin.goldPerMonth.asNumber,
-                                                      armyCostGold: fin.armyCostGold.asNumber, strength: str, lossThreshold: f(lossThreshold[r.civilization.nations[id].polity.asString]!),
+                                                      armyCostGold: fin.armyCostGold.asNumber, strength: str, lossThreshold: f(lossThreshold[r.civilization.nations[id].polity.asString] ?? 0.5),
                                                       autonomous: r.diplomacy.nations[id].optionalBool == true,
                                                       fightToEnd: UnitKinds.enabled && Armies.stateTraits(r, id).contains("FightToTheEnd") ? true : nil)
                           })
@@ -90,9 +96,12 @@ public enum PeaceBridge {
     static func transferEconomy(_ r: JS, _ province: String, _ from: String, _ to: String) {
         let s = r.world.statecraft
         if s.isNull { return }
-        let grain = s.provinces.asArray.first { $0.provinceId.asString == province }!.grain.asNumber
+        guard let provRow = s.provinces.asArray.first(where: { $0.provinceId.asString == province }) else { return }
+        let rawGrain = provRow.grain.asNumber
+        let grain = rawGrain.isFinite ? rawGrain : 0
         for (id, sign) in [(from, -1.0), (to, 1.0)] {
-            let ledger = s.nations.asArray.first { $0.nationId.asString == id }!.lastLedger
+            guard let natRow = s.nations.asArray.first(where: { $0.nationId.asString == id }) else { continue }
+            let ledger = natRow.lastLedger
             if !ledger.isNull && ledger.day.optionalNumber == r.world.day.asNumber {
                 ledger.territoryTransfer = JS(ledger.territoryTransfer.asNumber + sign * grain); ledger.closingGrain = JS(ledger.closingGrain.asNumber + sign * grain)
             }
@@ -145,11 +154,15 @@ public enum PeaceBridge {
         let groups = sides.enumerated().map { i, ids in "\(sideName(i))阵营（\(ids.count)国）：\(ids.prefix(4).map(name).joined(separator: "、"))\(ids.count > 4 ? "等" : "")" }.joined(separator: "；")
         let targets = !complete ? "开战理由和原始目标未记录。" : c.goals.asArray.map { g -> String in
             let ids = g.scope.isNull || g.scope.provinceIds.isNull ? [] : g.scope.provinceIds.asArray.map(\.asInt)
-            let places = ids.prefix(3).map { id in r.world.provinces.asArray.first { $0.id.asString == r.nativeWars.provinceIds[id - 1].asString }?.name.asString ?? "未记录地区" }.joined(separator: "、")
+            let places = ids.prefix(3).map { id -> String in
+                guard id > 0 && id <= r.nativeWars.provinceIds.length else { return "未记录地区" }
+                let pidStr = r.nativeWars.provinceIds[id - 1].asString
+                return r.world.provinces.asArray.first { $0.id.asString == pidStr }?.name.asString ?? "未记录地区"
+            }.joined(separator: "、")
             let scope = "\(places)\(ids.count > 3 ? "等" : "")\(ids.count)处地区"
             switch g.type.asInt {
             case 1: return "割让\(scope)"
-            case 2: return "在\(scope)中控制\(g.scope.isNull ? 0 : g.scope.requiredCount.optionalNumber.map { Int($0) } ?? 0)处"
+            case 2: return "在\(scope)中控制\(g.scope.isNull ? 0 : (g.scope.requiredCount.optionalNumber.flatMap { $0.isFinite ? Int($0) : nil } ?? 0))处"
             case 3: return "吞并\(name(g.target.asInt))"
             case 6: return "由\(name(g.target.asInt))向\(name(g.beneficiary.asInt))支付战争赔款"
             default: return "目标\(g.id.optionalNumber.map { jsNumber($0) } ?? "undefined")（类型\(g.type.asInt)）"
@@ -209,8 +222,12 @@ public enum PeaceBridge {
             return (nil, [])
         }
         var confirmed = [JS]()
+        var provById = [String: JS](minimumCapacity: r.world.provinces.length)
+        for p in r.world.provinces.asArray { provById[p.id.asString] = p }
         for t in res.applied {
-            let p = r.world.provinces.asArray.first { $0.id.asString == s.provinceIds[t.provinceId - 1].asString }!, owner = nation(r, t.to)
+            guard t.provinceId > 0 && t.provinceId <= s.provinceIds.length,
+                  let p = provById[s.provinceIds[t.provinceId - 1].asString] else { continue }
+            let owner = nation(r, t.to)
             if p.controller.asString != owner { transferEconomy(r, p.id.asString, p.controller.asString, owner) }
             p.controller = JS(owner)
             if participants.contains(p.legalOwner.asString) { p.legalOwner = JS(owner) }
@@ -255,7 +272,9 @@ public enum PeaceBridge {
         } else {
             for pair in c.initialOwners.asArray {
                 let pid = pair[0].asInt, original = pair[1].asInt
-                let p = r.world.provinces.asArray.first { $0.id.asString == s.provinceIds[pid - 1].asString }!, owner = Wars.stateNumber(r, p.controller.asString)
+                guard pid > 0 && pid <= s.provinceIds.length,
+                      let p = provById[s.provinceIds[pid - 1].asString] else { continue }
+                let owner = Wars.stateNumber(r, p.controller.asString)
                 if owner != original && participants.contains(p.controller.asString) && participants.contains(p.legalOwner.asString) {
                     if p.legalOwner.asString != p.controller.asString { p.legalOwner = p.controller.clone(); stripOffice(r, pid) }
                     confirmed.append(.array([JS(pid), JS(owner)]))
@@ -322,7 +341,7 @@ public enum PeaceBridge {
         let truceDays: Double = (UnitKinds.enabled && r.regimes.enabled.isTruthy) ? 180 : 10
         for (a, b) in Wars.opposedPairs(s, c) {
             if s.campaigns.asArray.contains(where: { $0 !== c && $0.endedTick.isNull && Wars.coversPair($0, s, a, b) }) { continue }
-            let rel = Wars.relation(r, a, b)!
+            guard let rel = Wars.relation(r, a, b) else { continue }
             rel.status = JS("peace"); rel.sinceDay = r.world.day.clone(); rel.truceUntilDay = JS(r.world.day.asNumber + truceDays)
             if restoreOccupations {
                 endedEnemies[a, default: []].insert(b)
@@ -334,8 +353,17 @@ public enum PeaceBridge {
         if !endedEnemies.isEmpty {
             let livingRegistry = Set(r.world.nations.asArray.map(\.id.asString))
             var ctrlCount = [String: Int]()
+            var provById = [String: JS](minimumCapacity: r.world.provinces.length)
+            var victorsSet = Set<String>()
             if UnitKinds.enabled {
-                for p in r.world.provinces.asArray { ctrlCount[p.controller.asString, default: 0] += 1 }
+                for p in r.world.provinces.asArray {
+                    ctrlCount[p.controller.asString, default: 0] += 1
+                    provById[p.id.asString] = p
+                }
+                if let winSide = resultBox?.value.winnerSide, complete {
+                    let pw = war(c)
+                    for sid in Settlement.sideIDs(pw, winSide) { victorsSet.insert(nation(r, sid)) }
+                }
             }
             for p in r.world.provinces.asArray {
                 let controller = p.controller.asString
@@ -349,6 +377,23 @@ public enum PeaceBridge {
                         p.legalOwner = p.controller.clone()
                         stripOffice(r, Wars.provinceNumber(s, id))
                         continue
+                    }
+                    // v16.7.0 防飞地碎疆合并：胜战后若被占领的非首都单州已与原主完全断联（0 邻州属原主或归还原主）且 ≥2 邻州为胜方实控，则确认归属胜方，避免战后版图留窟窿！
+                    if victorsSet.contains(controller), Rebellion.capitalProvince(r, owner) != id {
+                        var ownerAdj = 0, victorAdj = 0
+                        for nb in p.neighbors.asArray {
+                            guard let np = provById[nb.asString] else { continue }
+                            let nCtrl = np.controller.asString
+                            let nLegal = np.legalOwner.optionalString ?? nCtrl
+                            if nCtrl == owner || (nLegal == owner && endedEnemies[nCtrl]?.contains(owner) == true) { ownerAdj += 1 }
+                            if nCtrl == controller { victorAdj += 1 }
+                        }
+                        if ownerAdj == 0 && victorAdj >= 2 {
+                            p.legalOwner = p.controller.clone()
+                            let pid = Wars.provinceNumber(s, id)
+                            if pid > 0 { stripOffice(r, pid) }
+                            continue
+                        }
                     }
                 }
                 // 正式割让已改法理归属。停战双方其余仍属军事占领的州恢复原主。
@@ -381,12 +426,14 @@ public enum PeaceBridge {
             annexed = false
         }
         if restoreOccupations && (restored > 0 || appliedCount > 0) { Naval.reconcileLandOwners(r) }
-        let names = c.nations.asArray.map { id in r.world.nations.asArray.first { $0.id.asString == id.asString }!.name.asString }
+        let names = c.nations.asArray.map { id in r.world.nations.asArray.first { $0.id.asString == id.asString }?.name.asString ?? "未知国家" }
         func nameOf(_ id: JS, _ fallback: String) -> String { r.world.nations.asArray.first { $0.id.optionalString == id.optionalString }?.name.asString ?? fallback }
         let declaration = r.nativeDiplomacy.declarations.asArray.first { $0.warId.asInt == c.id.asInt }
         let goal = declaration.flatMap { d in d.goals.asArray.first { $0.primary.isTruthy } ?? d.goals.asArray.first }
-        let text = settledText(aggressor: nameOf(c.attacker, names[0]), defender: nameOf(c.defender, names[1]), winnerSide: winSide == 0 || winSide == 1 ? winSide : nil,
-                               annexed: annexed, reason: reason, goal: goal, ceded: appliedCount, months: Int(((c.endedTick.asNumber - c.openedTick.asNumber) / 120 / 30).rounded(.down)))
+        let rawMonths = ((c.endedTick.asNumber - c.openedTick.asNumber) / 120 / 30).rounded(.down)
+        let warMonths = rawMonths.isFinite ? max(0, Int(min(1e9, rawMonths))) : 0
+        let text = settledText(aggressor: nameOf(c.attacker, names.first ?? "进攻方"), defender: nameOf(c.defender, names.count > 1 ? names[1] : "防守方"), winnerSide: winSide == 0 || winSide == 1 ? winSide : nil,
+                               annexed: annexed, reason: reason, goal: goal, ceded: appliedCount, months: warMonths)
         let prefix = reason == 11 ? "玩家干预停战，不执行割地和赔款。" : resultBox != nil ? "按原作和约规则执行：\(appliedCount)项转地。" : "开局缺少宣战史，只结束已失去参战条件的战争，不编造条款。"
         let returned = restored > 0 ? "归还\(restored)处军事占领地。" : ""
         People.announce(r, kind: "diplomacy", text: text, reason: prefix + returned + historyDetails(r, c) + "其他仍在进行的战争保留。", nations: participants, province: nil)
@@ -421,8 +468,7 @@ public enum PeaceBridge {
             if let c = complete().first(where: { $0.id.asInt == id }) { settle(r, c, reason: 4) }
         }
         for id in complete().map(\.id.asInt) {
-            let c = s.campaigns.asArray.first { $0.id.asInt == id }!
-            if !c.endedTick.isNull { continue }
+            guard let c = s.campaigns.asArray.first(where: { $0.id.asInt == id }), c.endedTick.isNull else { continue }
             let ai = PeaceAI(war: war(c), world: world(r))
             PeaceAI.odds = { a, b in Regimes.odds(r, nation(r, a), nation(r, b)) }
             if !ai.hasAutonomousParticipant() { continue }

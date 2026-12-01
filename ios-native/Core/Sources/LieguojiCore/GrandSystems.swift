@@ -226,7 +226,7 @@ public enum GrandSystems {
     public static func controlledWonders(_ r: JS, nationId: String) -> [WonderSpec] {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy, !r.regimes.wonders.isNull else { return [] }
         let controllerByPid: [String: String]
-        if let idx = Regimes.currentMonthIndex, idx.world == ObjectIdentifier(r) {
+        if let idx = Regimes.currentMonthIndex, idx.matches(r) {
             controllerByPid = idx.ownerByPid
         } else {
             var map = [String: String]()
@@ -442,7 +442,7 @@ public enum GrandSystems {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
         ensureStore(r)
         let provinces = r.world.provinces.asArray
-        let ownerByPid = (Regimes.currentMonthIndex?.world == ObjectIdentifier(r)) ? Regimes.currentMonthIndex?.ownerByPid : nil
+        let ownerByPid = (Regimes.currentMonthIndex?.matches(r) == true) ? Regimes.currentMonthIndex?.ownerByPid : nil
         func findProvince(_ pid: String) -> JS? {
             if let list = Regimes.currentMonthIndex?.provincesByNation[ownerByPid?[pid] ?? ""] {
                 if let hit = list.first(where: { $0.id.asString == pid }) { return hit }

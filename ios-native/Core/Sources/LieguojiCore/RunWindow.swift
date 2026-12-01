@@ -32,8 +32,8 @@ public enum RunWindow {
         return EncounterGeometry.touching(bridge.graph.location(bridge.travel(force.travel)).point, bridge.graph.targets[index], reach: ForceBridge.engageReach(r))
     }
 
-    // MARK: Resistance capacity (occupation resistanceCapacity — v13.0.0 按世界缓存全图州面积，杜绝每次开围重算 835 多边形！)
-    private static var areaCache: (list: ObjectIdentifier, count: Int, areas: [Double], total: Double)?
+    // MARK: Resistance capacity (occupation resistanceCapacity — v13.0.0/v16.7.0 WeakBox 按世界缓存全图州面积，杜绝每次开围重算 835 多边形！)
+    private static var areaCache: (list: WeakBox<JS>, count: Int, areas: [Double], total: Double)?
     static func area(_ p: JS) -> Double {
         let poly = p.polygon.asArray
         guard poly.count >= 3 else { return 0 }
@@ -43,10 +43,10 @@ public enum RunWindow {
     }
     static func capacity(_ r: JS, _ p: JS, index idx: Int? = nil) -> Double {
         let list = r.world.provinces, all = list.asArray
-        if areaCache == nil || areaCache!.list != ObjectIdentifier(list) || areaCache!.count != all.count {
+        if areaCache?.list.ref !== list || areaCache?.count != all.count {
             let areas = all.map { area($0) }
             let total = areas.reduce(0.0, +)
-            areaCache = (ObjectIdentifier(list), all.count, areas, total)
+            areaCache = (WeakBox(list), all.count, areas, total)
         }
         guard let c = areaCache else { return max(1, 400 * area(p)) }
         let a = idx.flatMap { c.areas.indices.contains($0) ? c.areas[$0] : nil } ?? area(p)
@@ -412,13 +412,13 @@ public enum RunWindow {
     static func atWarIndex(_ r: JS, _ a: Int, _ b: Int) -> Bool { atWar(r, r.world.nations[a].id.asString, r.world.nations[b].id.asString) }
 
     // MARK: Motion (force-runtime47 advanceOwnedActualForces47)
-    /// Province id → index; the province list never reorders, so it is built once per list.
-    private static var provinceIndexCache: (list: ObjectIdentifier, count: Int, last: String, index: [String: Int])?
+    /// Province id → index; the province list never reorders, so it is built once per list (WeakBox 防 ARC 地址复用).
+    private static var provinceIndexCache: (list: WeakBox<JS>, count: Int, last: String, index: [String: Int])?
     static func provinceIndexById(_ r: JS) -> [String: Int] {
         let list = r.world.provinces, items = list.asArray
-        if let c = provinceIndexCache, c.list == ObjectIdentifier(list), c.count == items.count, c.last == items.last?.id.asString ?? "", c.index[items.first?.id.asString ?? ""] == 0 { return c.index }
+        if let c = provinceIndexCache, c.list.ref === list, c.count == items.count, c.last == items.last?.id.asString ?? "", c.index[items.first?.id.asString ?? ""] == 0 { return c.index }
         let index = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($0.element.id.asString, $0.offset) })
-        provinceIndexCache = (ObjectIdentifier(list), items.count, items.last?.id.asString ?? "", index)
+        provinceIndexCache = (WeakBox(list), items.count, items.last?.id.asString ?? "", index)
         return index
     }
     static func motion(_ r: JS, seconds: Double) -> ContactMotion.Result {

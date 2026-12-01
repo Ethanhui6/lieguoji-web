@@ -589,6 +589,7 @@ extension Regimes {
 
     final class MonthIndex {
         let world: ObjectIdentifier
+        let weakWorld: WeakBox<JS>
         let key: Int
         var provincesByNation = [String: [JS]]()
         var lostByNation = [String: Int]()
@@ -598,8 +599,11 @@ extension Regimes {
         var familiesByNation = [String: [String]]()
         var ownerByPid = [String: String]()
 
+        @inline(__always) func matches(_ r: JS) -> Bool { weakWorld.ref === r }
+
         init(_ r: JS, key: Int) {
             self.world = ObjectIdentifier(r)
+            self.weakWorld = WeakBox(r)
             self.key = key
             for p in r.world.provinces.asArray {
                 let pid = p.id.asString
@@ -640,7 +644,7 @@ extension Regimes {
     }
 
     static func monthLand(_ r: JS, _ id: String) -> [JS] {
-        if let idx = currentMonthIndex, idx.world == ObjectIdentifier(r) {
+        if let idx = currentMonthIndex, idx.matches(r) {
             return idx.provincesByNation[id] ?? []
         }
         return r.world.provinces.asArray.filter { $0.controller.optionalString == id }
@@ -651,7 +655,7 @@ extension Regimes {
     }
 
     static func monthLostCount(_ r: JS, _ id: String) -> Int {
-        if let idx = currentMonthIndex, idx.world == ObjectIdentifier(r) {
+        if let idx = currentMonthIndex, idx.matches(r) {
             return idx.lostByNation[id] ?? 0
         }
         return r.world.provinces.asArray.reduce(0) { acc, p in
@@ -662,7 +666,7 @@ extension Regimes {
     }
 
     static func isAtWar(_ r: JS, _ id: String) -> Bool {
-        if let idx = currentMonthIndex, idx.world == ObjectIdentifier(r) {
+        if let idx = currentMonthIndex, idx.matches(r) {
             return idx.atWar.contains(id)
         }
         return r.world.statecraft.relations.asArray.contains {
@@ -671,14 +675,14 @@ extension Regimes {
     }
 
     static func monthArmies(_ r: JS, _ id: String) -> [JS] {
-        if let idx = currentMonthIndex, idx.world == ObjectIdentifier(r) {
+        if let idx = currentMonthIndex, idx.matches(r) {
             return idx.armiesByNation[id] ?? []
         }
         return r.world.armies.asArray.filter { $0.nationId.asString == id && $0.troops.asNumber > 0 && $0.status.asString != "destroyed" }
     }
 
     static func monthStock(_ r: JS, _ pid: String) -> JS? {
-        if let idx = currentMonthIndex, idx.world == ObjectIdentifier(r) {
+        if let idx = currentMonthIndex, idx.matches(r) {
             return idx.stockByPid[pid]
         }
         return r.world.statecraft.provinces.asArray.first { $0.provinceId.asString == pid }

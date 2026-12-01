@@ -379,11 +379,13 @@ public enum ArmyOrders {
     }
     static func stateBorders(_ r: JS, _ nation: String, _ regular: Set<String>) -> [Int] {
         var out = [Int](), seen = Set<Int>()
-        for (p, province) in r.world.provinces.asArray.enumerated() where province.controller.asString == nation {
+        let provs = r.world.provinces.asArray
+        for (p, province) in provs.enumerated() where province.controller.asString == nation {
+            guard CombatReader.borders.indices.contains(p) else { continue }
             var unique = [Int](), u = Set<Int>()
-            for q in CombatReader.borders[p] where q >= 0 && u.insert(q).inserted { unique.append(q) }
+            for q in CombatReader.borders[p] where q >= 0 && q < provs.count && u.insert(q).inserted { unique.append(q) }
             for q in unique {
-                let c = r.world.provinces[q].controller.asString
+                let c = provs[q].controller.asString
                 if c != nation && regular.contains(c) && seen.insert(q).inserted { out.append(q) }
             }
         }
@@ -582,12 +584,50 @@ public enum ArmyOrders {
         var bordersOf = [String: [Int]](), lostOf = [String: [Int]]()
         // App worlds: troops each state already has marching on each province (pre-indexed once per batch).
         var headingOf = batchHeadingOf
-        // 军机调度 (WarCouncil.swift): each state's plan, read once a batch and cached across 3 days while territory/wars/army counts are unchanged.
+        // v16.7.0 军机调度（多核确定性并行）：一次性批量筛出未命中 3 日缓存的交战国，单次构建纯值只读 CouncilContext 后通过 ParallelEngine 跨核并发解算！
         var plans = [String: [String: WarCouncil.Duty]]()
         var councilContext: CouncilContext?
         let dayBucket = r.world.day.asInt / 3
         if Self.warPlanCache?.weakRun.ref !== r || Self.warPlanCache?.dayBucket != dayBucket {
             Self.warPlanCache = (WeakRun(r), dayBucket, [:])
+        }
+        if r.regimes.enabled.isTruthy {
+            var missingJobs = [(nation: String, enemySet: Set<String>, sig: String)]()
+            var seenBatchNations = Set<String>()
+            for id in ids {
+                guard let a = armyById[id] else { continue }
+                let nation = a.nationId.asString
+                guard seenBatchNations.insert(nation).inserted else { continue }
+                let en = enemiesOf(nation)
+                guard !en.isEmpty else { continue }
+                let enemySet = Set(en.map(\.nation))
+                let ownCnt = ownedBy[nation]?.count ?? 0
+                let sig = "\(nation)|\(enemySet.count)|\(ownCnt)|\(Int(batchNationTroops[nation] ?? 0) / 500)"
+                if UnitKinds.enabled, let cached = Self.warPlanCache?.byNation[nation], cached.sig == sig {
+                    plans[nation] = cached.plan
+                } else {
+                    missingJobs.append((nation, enemySet, sig))
+                }
+            }
+            if !missingJobs.isEmpty {
+                missingJobs.sort { $0.nation < $1.nation }
+                let nationSet = Set(missingJobs.map(\.nation))
+                let ctx = CouncilContext.build(
+                    r, space: space, provinces: provinceList, provinceAt: provinceAt, ownedBy: ownedBy,
+                    geo: geo, manual: manual, held: held, bridge: bridge, nationsForIQ: nationSet
+                )
+                councilContext = ctx
+                let computed = Profile.measure("o.plan") {
+                    ParallelEngine.deterministicMap(missingJobs, minItems: 2) { _, job in
+                        warPlanPure(nation: job.nation, enemies: job.enemySet, ctx)
+                    }
+                }
+                for (i, job) in missingJobs.enumerated() {
+                    let v = computed[i]
+                    plans[job.nation] = v
+                    if UnitKinds.enabled { Self.warPlanCache?.byNation[job.nation] = (job.sig, v) }
+                }
+            }
         }
         func plan(_ nation: String, _ enemySet: Set<String>) -> [String: WarCouncil.Duty] {
             if let v = plans[nation] { return v }
@@ -598,11 +638,13 @@ public enum ArmyOrders {
                 return cached.plan
             }
             if councilContext == nil {
-                var forcesOf = [String: [Armies.Located]](), strength = [String: Double]()
-                for v in space { forcesOf[v.army.nationId.asString, default: []].append(v); strength[v.army.nationId.asString, default: 0] += v.army.troops.asNumber }
-                councilContext = CouncilContext(presentAt: presentAt, provinces: provinceList, provinceAt: provinceAt, ownedBy: ownedBy, geo: geo, manual: manual, held: held, forcesOf: forcesOf, strength: strength)
+                councilContext = CouncilContext.build(
+                    r, space: space, provinces: provinceList, provinceAt: provinceAt, ownedBy: ownedBy,
+                    geo: geo, manual: manual, held: held, bridge: bridge, nationsForIQ: [nation]
+                )
             }
-            let v = Profile.measure("o.plan") { warPlan(r, nation: nation, enemies: enemySet, councilContext!, bridge: bridge) }
+            guard let ctx = councilContext else { return [:] }
+            let v = Profile.measure("o.plan") { warPlanPure(nation: nation, enemies: enemySet, ctx) }
             plans[nation] = v
             if UnitKinds.enabled { Self.warPlanCache?.byNation[nation] = (sig, v) }
             return v

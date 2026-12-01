@@ -70,14 +70,18 @@ public struct ArmyAutonomy: Sendable {
     /// A cautious state's armies first clear its own invaded provinces; a warlike state's armies push
     /// into enemy land before supporting allies. nil keeps the original choice.
     public static var temper: ((Int) -> Double)?
-    static var troopMemo: (tick: Int, by: [Int: Int])?
+    static var troopMemo: (tick: Int, count: Int, firstN: Int, firstT: Int, lastT: Int, by: [Int: Int])?
     /// 协助盟友占领土地 turned off.
     static var noAllySupport = false
-    /// Each state's troops, counted once a tick.
+    /// Each state's troops, counted once a tick (v16.7.0: 附带军团签名防止跨世界同 tick 脏命中).
     static func troopsBy(_ w: ArmyAIWorld) -> [Int: Int] {
-        if let m = troopMemo, m.tick == w.tick { return m.by }
+        let cnt = w.armies.count
+        let fN = w.armies.first?.nation ?? -1
+        let fT = w.armies.first?.troops ?? -1
+        let lT = w.armies.last?.troops ?? -1
+        if let m = troopMemo, m.tick == w.tick, m.count == cnt, m.firstN == fN, m.firstT == fT, m.lastT == lT { return m.by }
         var by = [Int: Int](); for a in w.armies where a.troops > 0 { by[a.nation, default: 0] += a.troops }
-        troopMemo = (w.tick, by)
+        troopMemo = (w.tick, cnt, fN, fT, lT, by)
         return by
     }
     /// `regular` is the standing army and uses FindRegularTargetProvince.

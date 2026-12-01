@@ -144,7 +144,7 @@ extension Regimes {
 
         case "fortifyBorder":
             let ownerByPid: [String: String]
-            if let idx = Regimes.currentMonthIndex, idx.world == ObjectIdentifier(r) {
+            if let idx = Regimes.currentMonthIndex, idx.matches(r) {
                 ownerByPid = idx.ownerByPid
             } else {
                 var map = [String: String]()

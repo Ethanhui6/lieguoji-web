@@ -602,7 +602,7 @@ public enum Regimes {
             let b = book(r, id)
             if age < 16 {
                 b.wasMinorLeader = JS(lid)
-            } else if age >= 16 && age < 18 && b.wasMinorLeader.optionalNumber.map(Int.init) == lid && b.cameOfAgeLeader.optionalNumber.map(Int.init) != lid {
+            } else if age >= 16 && age < 18 && b.wasMinorLeader.safeOptionalInt == lid && b.cameOfAgeLeader.safeOptionalInt != lid {
                 b.cameOfAgeLeader = JS(lid)
                 addDestiny(5)
                 let rName = NativeEngine.displayPersonName(ldr)

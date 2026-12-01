@@ -59,12 +59,18 @@ public enum DiplomacyDeep {
         }
     }
 
+    @inline(__always) private static func safeInt(_ n: Double?, fallback: Int = 0) -> Int {
+        guard let n, n.isFinite else { return fallback }
+        return Int(max(-1e12, min(1e12, n)))
+    }
+
     /// 调整两国持久化外交好感记忆（赠金、资敌、通牒、调停、背盟等），范围 -60…+60。
     public static func adjustOpinionMod(_ r: JS, _ a: String, _ b: String, delta: Double) {
-        guard a != b, !r.regimes.isNull else { return }
+        guard a != b, !r.regimes.isNull, delta.isFinite else { return }
         if r.regimes.opinionMod.isNull { r.regimes.opinionMod = .object() }
         let key = pairKey(a, b)
-        let cur = r.regimes.opinionMod[key].optionalNumber ?? 0
+        let rawCur = r.regimes.opinionMod[key].optionalNumber ?? 0
+        let cur = rawCur.isFinite ? rawCur : 0
         let next = max(-60, min(60, (cur + delta).rounded()))
         r.regimes.opinionMod[key] = JS(next)
     }
@@ -235,7 +241,7 @@ public enum DiplomacyDeep {
         // 历史战争宿怨
         if !r.nativeDiplomacy.isNull, !r.nativeDiplomacy.relations.isNull {
             if let rel = r.nativeDiplomacy.relations.asArray.first(where: { ($0.a.asString == a && $0.b.asString == b) || ($0.a.asString == b && $0.b.asString == a) }) {
-                let wars = rel.warCount.optionalNumber.map(Int.init) ?? 0
+                let wars = max(0, safeInt(rel.warCount.optionalNumber))
                 if wars > 0 { add("历次战火宿怨（\(wars)战）", -min(30, wars * 10)) }
             }
         }
@@ -353,19 +359,24 @@ public enum DiplomacyDeep {
                     let payer = p.payer.optionalString ?? a
                     let receiver = payer == a ? b : a
                     let finP = r.finance.nations[payer], finR = r.finance.nations[receiver]
-                    let gain = max(0, finP.goldPerMonth.optionalNumber ?? 0)
+                    let rawGain = finP.goldPerMonth.optionalNumber ?? 0
+                    let gain = rawGain.isFinite ? max(0, rawGain) : 0
                     let cut = (gain * 0.08).rounded()
-                    if cut > 0 && !finP.isNull && !finR.isNull {
-                        finP.gold = JS((finP.gold.optionalNumber ?? 0) - cut)
-                        finR.gold = JS((finR.gold.optionalNumber ?? 0) + cut)
+                    let curP = finP.gold.optionalNumber ?? 0, curR = finR.gold.optionalNumber ?? 0
+                    if cut > 0 && !finP.isNull && !finR.isNull && curP.isFinite && curR.isFinite {
+                        finP.gold = JS(curP - cut)
+                        finR.gold = JS(curR + cut)
                     }
                 }
             }
-            for (nid, cnt) in tradeCount {
+            for nid in tradeCount.keys.sorted() {
+                let cnt = tradeCount[nid] ?? 0
                 let fin = r.finance.nations[nid]
-                let gain = max(0, fin.goldPerMonth.optionalNumber ?? 0)
+                let rawGain = fin.goldPerMonth.optionalNumber ?? 0
+                let gain = rawGain.isFinite ? max(0, rawGain) : 0
                 let bonus = gain * min(0.18, Double(cnt) * 0.06)
-                if bonus > 0 && !fin.isNull { fin.gold = JS((fin.gold.optionalNumber ?? 0) + bonus) }
+                let curGold = fin.gold.optionalNumber ?? 0
+                if bonus > 0 && !fin.isNull && curGold.isFinite { fin.gold = JS(curGold + bonus) }
             }
         }
 
@@ -379,17 +390,36 @@ public enum DiplomacyDeep {
         }
         guard liveIds.count >= 2 else { return }
 
-        // A. 检测是否出现超级霸主 → 每半年最多触发一次反霸包围网组建
-        if key % 6 == 0, let top = liveIds.max(by: { Regimes.monthLandCount(r, $0) < Regimes.monthLandCount(r, $1) }) {
+        // A. 检测是否出现超级霸主 → 每半年最多触发一次反霸包围网组建（v16.7.0：按霸权威胁度动态扩编并优先联合接壤邻强）
+        if key % 6 == 0, let top = liveIds.max(by: {
+            let la = Regimes.monthLandCount(r, $0), lb = Regimes.monthLandCount(r, $1)
+            return la != lb ? la < lb : $0 > $1
+        }) {
             let threat = hegemonThreat(r, of: top)
-            if threat >= 32, Regimes.chance("\(seed)|coalition|\(top)|\(key)") < 0.28 {
-                let opponents = liveIds.filter { nid in
+            let coalitionChance = threat >= 48 ? 0.55 : (threat >= 38 ? 0.40 : 0.28)
+            if threat >= 30, Regimes.chance("\(seed)|coalition|\(top)|\(key)") < coalitionChance {
+                var hegemonNeighbors = Set<String>()
+                for p in Regimes.monthLand(r, top) {
+                    for nb in p.neighbors.asArray {
+                        if let o = Regimes.currentMonthIndex?.ownerByPid[nb.asString], !o.isEmpty, o != top { hegemonNeighbors.insert(o) }
+                    }
+                }
+                let rawOpponents = liveIds.filter { nid in
                     nid != top && r.diplomacy.nations[nid].optionalBool == true
                         && Vassals.overlord(r, nid) == nil
                         && !(Vassals.allianceOf(r, top)?.members.asArray.contains { $0.asString == nid } ?? false)
-                        && opinion(r, nid, top).score <= -15
-                }.sorted { War26.strength(r, $0) > War26.strength(r, $1) }
-                let picked = Array(opponents.prefix(4))
+                        && opinion(r, nid, top).score <= (threat >= 48 ? -8 : -15)
+                }
+                var strCache = [String: Double](minimumCapacity: rawOpponents.count)
+                for nid in rawOpponents { strCache[nid] = War26.strength(r, nid) }
+                let opponents = rawOpponents.sorted { a, b in
+                    let na = hegemonNeighbors.contains(a), nb = hegemonNeighbors.contains(b)
+                    if na != nb { return na }
+                    let sa = strCache[a] ?? 0, sb = strCache[b] ?? 0
+                    return sa != sb ? sa > sb : a < b
+                }
+                let maxCoalition = threat >= 48 ? 6 : 4
+                let picked = Array(opponents.prefix(maxCoalition))
                 if picked.count >= 2 {
                     var newlySigned = 0
                     for i in 0..<picked.count {
@@ -554,14 +584,15 @@ extension NativeEngine {
         guard Vassals.alive(r, a), Vassals.alive(r, t) else { return (false, "国家已灭亡。") }
         Regimes.enable(r)
         var members = [a]
-        let others = nations.map(\.id.asString).filter { nid in
-            nid != a && nid != t && Vassals.alive(r, nid) && !Regimes.isBlank(r, nid)
+        let candidateScores: [(id: String, score: Int)] = nations.map(\.id.asString).compactMap { nid in
+            guard nid != a && nid != t && Vassals.alive(r, nid) && !Regimes.isBlank(r, nid)
                 && Vassals.overlord(r, nid) != t
                 && !Regimes.atWar(r, a, nid)
-                && !(Vassals.allianceOf(r, t)?.members.asArray.contains { $0.asString == nid } ?? false)
-                && DiplomacyDeep.opinion(r, nid, t).score <= 5
-        }.sorted { DiplomacyDeep.opinion(r, $0, t).score < DiplomacyDeep.opinion(r, $1, t).score }
-        members.append(contentsOf: others.prefix(3))
+                && !(Vassals.allianceOf(r, t)?.members.asArray.contains { $0.asString == nid } ?? false) else { return nil }
+            let sc = DiplomacyDeep.opinion(r, nid, t).score
+            return sc <= 5 ? (nid, sc) : nil
+        }.sorted { $0.score != $1.score ? $0.score < $1.score : $0.id < $1.id }
+        members.append(contentsOf: candidateScores.prefix(3).map(\.id))
         guard members.count >= 2 else { return (false, "天下诸邦尚无愿意响应共抗\(nations[target].name.asString)的国家。") }
         for i in 0..<members.count {
             for j in (i + 1)..<members.count {
@@ -591,8 +622,12 @@ extension NativeEngine {
         Regimes.enable(r)
         let finA = r.finance.nations[a]
         let cost = kind == "fundRebels" ? 120.0 : 80.0
-        let goldA = finA.isNull ? 0 : (finA.gold.optionalNumber ?? 0)
-        if goldA >= cost { finA.gold = JS(goldA - cost) }
+        let rawGoldA = finA.isNull ? 0 : (finA.gold.optionalNumber ?? 0)
+        let goldA = rawGoldA.isFinite ? rawGoldA : 0
+        guard !finA.isNull, goldA >= cost else {
+            return (false, "国库黄金不足 \(Int(cost))（当前 \(Int(goldA))），无法开展谍报行动。")
+        }
+        finA.gold = JS(goldA - cost)
         let nameA = nations[from].name.asString, nameB = nations[target].name.asString
         let exposed = Regimes.chance("\(a)|\(b)|\(r.clock.tick.asInt)|covert") < 0.35
 
@@ -643,6 +678,7 @@ extension NativeEngine {
                 afterGlobalOrder()
                 return (true, "离间\(nameB)\(hitHouse ?? "朝堂")生效（关系 −25），但细作行迹败露！")
             }
+            afterGlobalOrder()
             return (true, "反间计成功：\(nameB)\(hitHouse ?? "权臣世家")与宗室情谊 −25，朝堂生隙。")
         }
     }

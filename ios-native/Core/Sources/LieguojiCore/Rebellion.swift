@@ -90,13 +90,13 @@ public enum Rebellion {
         if interval > Double(monthsSince(r, s.lastRebel[id].optionalNumber ?? 0)) { return false }
         return monthsSince(r, bornTime(r, id)) >= 15
     }
-    private static var provLookupCache: (world: ObjectIdentifier, count: Int, map: [String: JS])?
+    private static var provLookupCache: (world: WeakBox<JS>, count: Int, map: [String: JS])?
     private static func provinceById(_ r: JS, _ pid: String) -> JS? {
-        let list = r.world.provinces.asArray, wid = ObjectIdentifier(r)
-        if provLookupCache?.world != wid || provLookupCache?.count != list.count {
+        let list = r.world.provinces.asArray
+        if provLookupCache?.world.ref !== r || provLookupCache?.count != list.count {
             var m = [String: JS](); m.reserveCapacity(list.count)
             for p in list { m[p.id.asString] = p }
-            provLookupCache = (wid, list.count, m)
+            provLookupCache = (WeakBox(r), list.count, m)
         }
         return provLookupCache?.map[pid]
     }

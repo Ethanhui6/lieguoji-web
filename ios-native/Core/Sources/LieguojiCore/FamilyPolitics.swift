@@ -154,7 +154,7 @@ public enum FamilyPolitics {
             let nid = n.id.asString
             guard Regimes.monthLandCount(r, nid) > 0, !Regimes.isBlank(r, nid) else { continue }
             let rawHouses: [String]
-            if let idx = Regimes.currentMonthIndex, idx.world == ObjectIdentifier(r) {
+            if let idx = Regimes.currentMonthIndex, idx.matches(r) {
                 rawHouses = idx.familiesByNation[nid] ?? []
             } else {
                 rawHouses = r.nobility.families.objectEntries

@@ -20,13 +20,23 @@ public final class ForceBridge {
     /// Parsed travel records. Records are replaced (never edited) when a force moves or gets an order,
     /// so a record object parses once; the cache keeps the object alive (its identity cannot be reused)
     /// and re-checks the fields that change with movement.
+    private let parseLock = NSLock()
     private var parsed = [ObjectIdentifier: (record: JS, travel: ArmyTravel, nodes: Int, status: String)]()
     public func travel(_ t: JS) -> ArmyTravel {
         let id = ObjectIdentifier(t)
-        if let c = parsed[id], c.record === t, c.travel.leg == t.leg.asInt, c.travel.offset == t.offset.asNumber, c.nodes == t.nodes.length, c.status == t.status.asString { return c.travel }
+        let leg = t.leg.asInt, offset = t.offset.asNumber, nodeLen = t.nodes.length, statusStr = t.status.asString
+        parseLock.lock()
+        if let c = parsed[id], c.record === t, c.travel.leg == leg, c.travel.offset == offset, c.nodes == nodeLen, c.status == statusStr {
+            let hit = c.travel
+            parseLock.unlock()
+            return hit
+        }
+        parseLock.unlock()
         let value = parse(t)
+        parseLock.lock()
         if parsed.count > 8192 { parsed.removeAll(keepingCapacity: true) }
-        parsed[id] = (t, value, t.nodes.length, t.status.asString)
+        parsed[id] = (t, value, nodeLen, statusStr)
+        parseLock.unlock()
         return value
     }
     private func parse(_ t: JS) -> ArmyTravel {

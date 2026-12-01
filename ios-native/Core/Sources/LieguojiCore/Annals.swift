@@ -90,18 +90,20 @@ extension Regimes {
         return parts.joined(separator: " · ")
     }
 
+    private static let warGodLock = NSLock()
     private static var warGodCacheTick: Int = -1
-    private static var warGodCacheWorld: ObjectIdentifier?
+    private static var warGodCacheWorld: WeakBox<JS>?
     private static var warGodCacheMap: [String: (name: String, rank: String, epithet: String, tier: WarGodTier, skill: WarGodSkill, buffSummary: String)] = [:]
 
     /// 读取某国当前在任战神谱主将提供的真实战场加持（含阶位光环 + 专属兵法特技；每 Tick 缓存一次，O(1) 查询）。
     public static func warGodAura(_ r: JS, nationId: String) -> (name: String, rank: String, epithet: String, tier: WarGodTier, skill: WarGodSkill, buffSummary: String)? {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy, !r.regimes.generals.isNull else { return nil }
         let tick = r.clock.tick.asInt
-        let wid = ObjectIdentifier(r)
-        if warGodCacheTick != tick || warGodCacheWorld != wid {
+        warGodLock.lock()
+        defer { warGodLock.unlock() }
+        if warGodCacheTick != tick || warGodCacheWorld?.ref !== r {
             warGodCacheTick = tick
-            warGodCacheWorld = wid
+            warGodCacheWorld = WeakBox(r)
             warGodCacheMap.removeAll(keepingCapacity: true)
             let roll = r.regimes.generals
             for n in r.world.nations.asArray {
@@ -114,14 +116,18 @@ extension Regimes {
                     let e = roll[String(pid)]
                     guard !e.isNull, !e.fallen.isTruthy else { continue }
                     let merit = e.merit.optionalNumber ?? 0
-                    guard let tier = generalTier(merit) else { continue }
-                    if best == nil || merit > best!.merit {
+                    guard merit.isFinite, let tier = generalTier(merit) else { continue }
+                    if let prev = best {
+                        if merit > prev.merit || (merit == prev.merit && pid < prev.pid) {
+                            best = (pid, e.name.optionalString ?? "名将", merit, e.gained.asInt, e.months.asInt, tier)
+                        }
+                    } else {
                         best = (pid, e.name.optionalString ?? "名将", merit, e.gained.asInt, e.months.asInt, tier)
                     }
                 }
                 if let b = best {
                     let person = People.person(r, b.pid)
-                    let traits = Set(person?.traits.isArray == true ? person!.traits.asArray.compactMap(\.optionalString) : [])
+                    let traits = Set((person?.traits.isArray == true ? person?.traits.asArray.compactMap(\.optionalString) : nil) ?? [])
                     let skill = warGodSkill(merit: b.merit, gained: b.gained, months: b.months, traits: traits)
                     let summary = combinedBuffText(tier: b.tier, skill: skill)
                     warGodCacheMap[nid] = (b.name, b.tier.title, generalEpithet(merit: b.merit, gained: b.gained, months: b.months), b.tier, skill, summary)
@@ -449,18 +455,20 @@ extension Regimes {
         public let composition: String
         public let synergyLabel: String
     }
+    private static let groupLock = NSLock()
     private static var groupCacheTick: Int = -1
-    private static var groupCacheWorld: ObjectIdentifier?
+    private static var groupCacheWorld: WeakBox<JS>?
     private static var groupCacheMap: [String: ArmyGroupInfo] = [:]
 
     public static func armyGroup(_ r: JS, armyId: String) -> ArmyGroupInfo? {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return nil }
         let tick = r.clock.tick.asInt
-        let wid = ObjectIdentifier(r)
-        if groupCacheTick != tick || groupCacheWorld != wid {
+        groupLock.lock()
+        defer { groupLock.unlock() }
+        if groupCacheTick != tick || groupCacheWorld?.ref !== r {
             rebuildArmyGroups(r)
             groupCacheTick = tick
-            groupCacheWorld = wid
+            groupCacheWorld = WeakBox(r)
         }
         return groupCacheMap[armyId]
     }

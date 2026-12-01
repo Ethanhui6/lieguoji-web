@@ -18,7 +18,7 @@ public enum Armies {
         // never edited in place), so a record seen before stands where it stood. The record is held, so
         // its identity cannot be reused. The world is read several times a tick; decoding every army's
         // path each time was the largest share of a day on maps of a few hundred armies.
-        if spaceWorld != ObjectIdentifier(r) { spaceCache = [:]; spaceWorld = ObjectIdentifier(r) }
+        if spaceWorld?.ref !== r { spaceCache = [:]; spaceWorld = WeakBox(r) }
         let provinces = r.world.provinces
         for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
             let id = a.id.asString, t = r.armyPositions.records[id]
@@ -35,7 +35,7 @@ public enum Armies {
         return out
     }
     static var spaceCache = [String: (record: JS, cell: Int)]()
-    static var spaceWorld: ObjectIdentifier?
+    static var spaceWorld: WeakBox<JS>?
     /// landHolders47: armies standing on the province's land, retreaters excluded.
     public static func landHolders(_ space: [Located], _ province: String) -> [JS] {
         space.filter { $0.province?.id.asString == province && $0.army.status.asString != "retreating" }.map(\.army)

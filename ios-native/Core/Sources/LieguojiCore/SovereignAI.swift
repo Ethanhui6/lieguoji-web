@@ -152,7 +152,7 @@ public enum SovereignAI {
     // MARK: - 3. 月度 O(1) 预索引缓存（每月构建一次，避免任何逐国全图遍历）
 
     final class MonthCache {
-        let world: ObjectIdentifier
+        let world: WeakBox<JS>
         let key: Int
         var portPids = Set<String>()
         var portsByNation = [String: [JS]]()
@@ -174,7 +174,7 @@ public enum SovereignAI {
         var handledInfraMonth = Set<String>()
 
         init(_ r: JS, key: Int) {
-            self.world = ObjectIdentifier(r)
+            self.world = WeakBox(r)
             self.key = key
 
             if let ports = Naval.sea?.ports {
@@ -194,7 +194,7 @@ public enum SovereignAI {
 
             // 2. 州郡归属、港口、边境、敌境预索引（直接复用 Regimes.currentMonthIndex 或单次遍历）
             let ownerByPid: [String: String]
-            if let idx = Regimes.currentMonthIndex, idx.world == ObjectIdentifier(r) {
+            if let idx = Regimes.currentMonthIndex, idx.matches(r) {
                 ownerByPid = idx.ownerByPid
                 for (nid, list) in idx.provincesByNation {
                     provinceCountByNation[nid] = list.count
@@ -311,7 +311,7 @@ public enum SovereignAI {
     }
 
     static func activeCache(_ r: JS) -> MonthCache? {
-        guard let c = currentMonthCache, c.world == ObjectIdentifier(r) else { return nil }
+        guard let c = currentMonthCache, c.world.ref === r else { return nil }
         return c
     }
 
@@ -398,7 +398,7 @@ public enum SovereignAI {
                 }
                 return pTitle
             }
-            let gender = person?.gender.optionalNumber.map(Int.init) ?? 0
+            let gender = person?.gender.safeOptionalInt ?? 0
             var t = People.rulerTitle(culture: culture, polity: polity, religion: religion, gender: gender)
             if let stTitle = st.title, !stTitle.isEmpty { t = stTitle }
             if let headSeat = seat.head, !headSeat.isEmpty { t = headSeat }
@@ -425,7 +425,7 @@ public enum SovereignAI {
             return NativeEngine.displayPersonName(p)
         }()
 
-        let rulerId = person?.id.optionalNumber.map(Int.init) ?? -1
+        let rulerId = person?.id.safeOptionalInt ?? -1
         func readStat(_ key: String) -> Int {
             guard let p = person, !p.base.isNull else { return 50 }
             let raw = p.base[key].optionalNumber ?? 50
@@ -746,10 +746,13 @@ public enum SovereignAI {
         let prof = profile(r, nationId: id)
         let styleProf = Regimes.styleProfile(r, id)
         let fin = r.finance.nations[id]
-        let gold = fin.isNull ? 0 : (fin.gold.optionalNumber ?? 0)
-        let income = max(1, fin.isNull ? 1 : (fin.goldPerMonth.optionalNumber ?? 1))
+        let rawGold = fin.isNull ? 0 : (fin.gold.optionalNumber ?? 0)
+        let gold = rawGold.isFinite ? rawGold : 0
+        let rawInc = fin.isNull ? 1 : (fin.goldPerMonth.optionalNumber ?? 1)
+        let income = max(1, rawInc.isFinite ? rawInc : 1)
         let corrupt = Finance.corruption(r, id)
-        let destiny = r.destiny.nations[id].destiny.optionalNumber ?? 50
+        let rawDest = r.destiny.nations[id].destiny.optionalNumber ?? 50
+        let destiny = rawDest.isFinite ? rawDest : 50
         let outlook = Regimes.coupOutlook(r, id)
         let shock = Regimes.defeatPenalty(r, id)
         let atWar = Regimes.isAtWar(r, id)
@@ -764,7 +767,10 @@ public enum SovereignAI {
         let isIsland = portCount > 0 && (cache.map { ($0.borderPidsByNation[id]?.isEmpty ?? true) } ?? false)
         let armies = Regimes.monthArmies(r, id)
         let myTroops = cache?.troopsByNation[id] ?? armies.reduce(0) { $0 + $1.troops.asInt }
-        let avgMorale = armies.isEmpty ? 85.0 : (armies.reduce(0.0) { $0 + ($1.morale.optionalNumber ?? 70) } / Double(armies.count))
+        let avgMorale = armies.isEmpty ? 85.0 : (armies.reduce(0.0) { acc, a in
+            let m = a.morale.optionalNumber ?? 70
+            return acc + (m.isFinite ? m : 70)
+        } / Double(armies.count))
 
         var enemyTroops = 0
         if atWar {
@@ -883,7 +889,7 @@ public enum SovereignAI {
         let id = ctx.id
         guard !r.regimes.eventChains.isNull, !r.regimes.eventChains[id].isNull,
               let cid = r.regimes.eventChains[id].id.optionalString else { return }
-        let spawnedM = r.regimes.eventChains[id].month.optionalNumber.map(Int.init) ?? ctx.key
+        let spawnedM = r.regimes.eventChains[id].month.safeOptionalInt ?? ctx.key
         let elapsed = max(0, ctx.key - spawnedM)
         let autoDec = isAutoDecisionEnabled(r, nationId: id)
         // 自动裁决开启时满 1 个月即由执政者果断拍板；手动模式下搁置满 6 个月则由中枢兜底决断防永久卡死
@@ -1187,7 +1193,7 @@ public enum SovereignAI {
     private static func resolveCourtAgendaIfDue(_ r: JS, ctx: NationContext, addDestiny: (Double) -> Void) {
         let id = ctx.id
         let b = Regimes.book(r, id)
-        let cdUntil = b.agendaCooldownUntil.optionalNumber.map(Int.init) ?? 0
+        let cdUntil = b.agendaCooldownUntil.safeOptionalInt ?? 0
         guard ctx.day >= cdUntil else { return }
 
         let civ = r.civilization.nations[id]
@@ -1445,8 +1451,8 @@ public enum SovereignAI {
         let b = Regimes.book(r, id)
         let qKey = ctx.key / 3
         let maxPerQuarter = ctx.provinceCount >= 14 ? 3 : (ctx.provinceCount >= 6 ? 2 : 1)
-        let usedInQuarter = (b.aiInfraQKey.optionalNumber.map(Int.init) == qKey)
-            ? (b.aiInfraQUsed.optionalNumber.map(Int.init) ?? 0) : 0
+        let usedInQuarter = (b.aiInfraQKey.safeOptionalInt == qKey)
+            ? (b.aiInfraQUsed.safeOptionalInt ?? 0) : 0
         guard usedInQuarter < maxPerQuarter else { return }
 
         let land = Regimes.monthLand(r, id)
@@ -1646,7 +1652,7 @@ public enum SovereignAI {
         let tags = ctx.traitsNormalized
 
         // 1. 四线科技拨款加速（每季评估，国库充裕时积极推进；优先执政者专长与实时短板）
-        let techCd = b.aiTechCooldownUntil.optionalNumber.map(Int.init) ?? 0
+        let techCd = b.aiTechCooldownUntil.safeOptionalInt ?? 0
         if !fin.isNull && ctx.day >= techCd {
             let gold = fin.gold.optionalNumber ?? 0
             let reserve = max(200.0, ctx.monthlyIncome * 3.0)
@@ -1717,8 +1723,8 @@ public enum SovereignAI {
 
         // 2. 治国大战略预设与长期国策自动演进（遵守 180–360 日转轨冷却 + 独立制度槽位上限）
         let stratLock = max(
-            b.strategyCooldownUntil.optionalNumber.map(Int.init) ?? 0,
-            b.aiStrategyLockUntil.optionalNumber.map(Int.init) ?? 0
+            b.strategyCooldownUntil.safeOptionalInt ?? 0,
+            b.aiStrategyLockUntil.safeOptionalInt ?? 0
         )
         if ctx.day >= stratLock {
             let desiredPreset: String = {
@@ -1792,7 +1798,7 @@ public enum SovereignAI {
         }
 
         // 3. 税制（轻徭薄赋 / 常税 / 重税）动态调配（180 日冷却）
-        let taxCd = b.aiTaxCooldownUntil.optionalNumber.map(Int.init) ?? 0
+        let taxCd = b.aiTaxCooldownUntil.safeOptionalInt ?? 0
         if ctx.day >= taxCd {
             let curTax = Finance.policy(r, id).key
             let desiredTax: String = {
@@ -1823,7 +1829,7 @@ public enum SovereignAI {
         }
 
         // 4. 央地集权三档（高度集权 / 郡县均衡 / 藩镇自治）动态调配（180 日冷却）
-        let centCd = b.centralCooldownUntil.optionalNumber.map(Int.init) ?? 0
+        let centCd = b.centralCooldownUntil.safeOptionalInt ?? 0
         if ctx.day >= centCd && ctx.key % 6 == 0 {
             let curCent = b.centralization.optionalString ?? "balanced"
             let desiredCent: String = {
@@ -1857,13 +1863,13 @@ public enum SovereignAI {
     private static func enactAutonomousDecree(_ r: JS, ctx: NationContext) {
         let id = ctx.id
         let b = Regimes.book(r, id)
-        let aiCd = b.aiDecreeCooldownUntil.optionalNumber.map(Int.init) ?? 0
+        let aiCd = b.aiDecreeCooldownUntil.safeOptionalInt ?? 0
         guard ctx.day >= aiCd else { return }
 
         // 检查本季 2 道诏令额度
         let qKey = ctx.day / 90
-        let used = (b.edictQuarterKey.optionalNumber.map(Int.init) == qKey)
-            ? (b.edictQuarterUsed.optionalNumber.map(Int.init) ?? 0) : 0
+        let used = (b.edictQuarterKey.safeOptionalInt == qKey)
+            ? (b.edictQuarterUsed.safeOptionalInt ?? 0) : 0
         guard used < 2 else { return }
 
         let fin = r.finance.nations[id]
@@ -1873,7 +1879,7 @@ public enum SovereignAI {
 
         func canAffordAndReady(_ kind: String, cost: Double, reserveMult: Double = 1.2) -> Bool {
             if cost > 0 && gold < cost + ctx.monthlyIncome * reserveMult { return false }
-            let until = b.decreeCooldowns.isNull ? 0 : (b.decreeCooldowns[kind].optionalNumber.map(Int.init) ?? 0)
+            let until = b.decreeCooldowns.isNull ? 0 : (b.decreeCooldowns[kind].safeOptionalInt ?? 0)
             return ctx.day >= until
         }
 
@@ -1995,7 +2001,7 @@ public enum SovereignAI {
         }
         // 每季检查一次（或国库丰厚时每月检查）
         guard ctx.key % 3 == 0 || ctx.gold >= 900 else { return }
-        guard ctx.warStatus != .losing, ctx.provinceCount >= 2 else { return }
+        guard ctx.warStatus != .losing, (!ctx.atWar || ctx.gold >= ctx.monthlyIncome * 4), ctx.provinceCount >= 2 else { return }
         if r.regimes.wonders.isNull { r.regimes.wonders = JS.object() }
 
         let cache = activeCache(r)
@@ -2213,7 +2219,7 @@ public enum SovereignAI {
             for m in GrandSystems.mercenaries {
                 guard gold >= m.cost + 80 else { continue }
                 let cdUntil = (!r.regimes.mercCooldown.isNull && !r.regimes.mercCooldown[id].isNull)
-                    ? (r.regimes.mercCooldown[id][m.id].optionalNumber.map(Int.init) ?? 0) : 0
+                    ? (r.regimes.mercCooldown[id][m.id].safeOptionalInt ?? 0) : 0
                 guard nowDay >= cdUntil else { continue }
                 var sc = Double(m.xp) + Double(m.troops) / 200.0
                 switch m.id {
@@ -2310,7 +2316,7 @@ public enum SovereignAI {
         let curLaw = NuclearWarfare.mobilization(r, nationId: id)
 
         // 1. 战时自动上调工业动员法案，和平时期自动回调民用/早期动员以养民息兵
-        let mobCd = b.aiMobCooldownUntil.optionalNumber.map(Int.init) ?? 0
+        let mobCd = b.aiMobCooldownUntil.safeOptionalInt ?? 0
         if ctx.day >= mobCd {
             let desiredLaw: NuclearWarfare.MobilizationLaw = {
                 if ctx.atWar {
@@ -2346,7 +2352,7 @@ public enum SovereignAI {
         // 2. 核时代（1943 年后/现代）超级工业大国才具备自主核反应堆建设计划，杜绝 1941 或中小农业国泛滥拥核
         guard NuclearWarfare.isNuclearCapable(r, nationId: id) else { return }
         let curReactors = NuclearWarfare.reactors(r, nationId: id)
-        let reactorCd = b.aiReactorCooldownUntil.optionalNumber.map(Int.init) ?? 0
+        let reactorCd = b.aiReactorCooldownUntil.safeOptionalInt ?? 0
         let icVal = NuclearWarfare.ic(r, nationId: id)
         guard icVal >= 175.0 else { return }
         let desiredReactors = icVal >= 280.0 ? 3 : (icVal >= 210.0 ? 2 : 1)
@@ -2372,7 +2378,7 @@ public enum SovereignAI {
         // 3. 存亡危局或高紧张度全面战争下的战略核威慑打击
         let nukeCount = NuclearWarfare.nukes(r, nationId: id)
         guard nukeCount >= 1 && ctx.atWar else { return }
-        let nukeCd = b.aiNukeCooldownUntil.optionalNumber.map(Int.init) ?? 0
+        let nukeCd = b.aiNukeCooldownUntil.safeOptionalInt ?? 0
         guard ctx.day >= nukeCd else { return }
 
         let capitalLost: Bool = {

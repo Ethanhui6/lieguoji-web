@@ -150,7 +150,7 @@ public enum RunWindow {
                     if appActive && defenders.isEmpty {
                         let doc = MilitaryDoctrines.doctrine(r, nationId: n)
                         let milT = WorldDepth.techLevel(r, nation: n, branch: .military)
-                        let docBoost: Double = (doc == .blitzkrieg || doc == .deepBattle) ? 1.35 : 1.12
+                        let docBoost: Double = (doc.id == .blitzkrieg || doc.id == .deepBattle) ? 1.35 : 1.12
                         let techBoost: Double = milT >= 6 ? 1.35 : (milT >= 4 ? 1.18 : 1.05)
                         unopposedBreakthrough = min(2.25, 1.35 * docBoost * techBoost)
                     } else {

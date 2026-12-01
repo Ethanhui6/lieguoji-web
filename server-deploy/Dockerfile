@@ -1,4 +1,4 @@
-# 列国纪在线计算服务器 v18（LGC2 + LGST v2 + RAM DecodedStatics LRU + HPA* 走廊寻路 + LGB2 1/16 双差量推流）
+# 列国纪在线计算服务器 v19（单遍融合 Daily + 增量国名缓存 + 战时快车道 AI + LGC2/LGST v2 + --bench 压测）
 FROM swift:5.10-jammy AS builder
 WORKDIR /src
 COPY ios-native/Core ./ios-native/Core

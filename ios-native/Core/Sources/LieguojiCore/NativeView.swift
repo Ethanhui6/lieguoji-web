@@ -52,8 +52,9 @@ extension NativeEngine {
                 }
             }
         }
+        let nationsRef = self.run.world.nations
         let resolveName: (Int) -> String = { k in
-            name?(k) ?? (k >= 0 && k < run.world.nations.length ? (run.world.nations[k].name.optionalString ?? "") : "")
+            name?(k) ?? (k >= 0 && k < nationsRef.length ? (nationsRef[k].name.optionalString ?? "") : "")
         }
         // v15.0.0：国家层增量国名框缓存——仅重算疆域/国名/都城发生变动的 1–2 个国家（单步 s.labels 25ms → < 0.8ms！）
         if name == nil {

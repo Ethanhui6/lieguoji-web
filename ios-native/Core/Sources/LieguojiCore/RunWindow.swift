@@ -143,9 +143,20 @@ public enum RunWindow {
                 for a in group.filter({ armyDue.contains($0.id.asString) }).sorted(by: { Collate.less($0.id.asString, $1.id.asString) }) {
                     let c = combat(a), base = f(c.damageToProvince * c.efficiency), damage = c.multiplier == 2 ? f(f(base) * 2) : base
                     let n = a.nationId.asString
-                    // App worlds: a siege falls in a third of the time; if enemy coastal port is blockaded by sea, siege collapses 35% faster!
-                    let blockadeCollapse: Double = (UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy && MaritimeWarfare.isPortBlockaded(r, provinceId: pid, landOwner: p.controller.asString)) ? 1.35 : 1.0
-                    let assault = UnitKinds.enabled ? damage * Tuning.current.siege * Regimes.siegeOdds(r, n, p.controller.asString) * blockadeCollapse : damage
+                    // App worlds: a siege falls faster; coastal port blockade collapses 35% faster; unopposed armored/tech breakthrough sweeps rapidly like HOI4!
+                    let appActive = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+                    let blockadeCollapse: Double = (appActive && MaritimeWarfare.isPortBlockaded(r, provinceId: pid, landOwner: p.controller.asString)) ? 1.35 : 1.0
+                    let unopposedBreakthrough: Double
+                    if appActive && defenders.isEmpty {
+                        let doc = MilitaryDoctrines.doctrine(r, nationId: n)
+                        let milT = WorldDepth.techLevel(r, nation: n, branch: .military)
+                        let docBoost: Double = (doc == .blitzkrieg || doc == .deepBattle) ? 1.35 : 1.12
+                        let techBoost: Double = milT >= 6 ? 1.35 : (milT >= 4 ? 1.18 : 1.05)
+                        unopposedBreakthrough = min(2.25, 1.35 * docBoost * techBoost)
+                    } else {
+                        unopposedBreakthrough = 1.0
+                    }
+                    let assault = UnitKinds.enabled ? damage * Tuning.current.siege * Regimes.siegeOdds(r, n, p.controller.asString) * blockadeCollapse * unopposedBreakthrough : damage
                     if n == p.controller.asString { s.resistance = JS(min(s.maximum.asNumber, s.resistance.asNumber + damage)) }
                     else if war(n, p.controller.asString) { s.attacker = JS(n); s.resistance = JS(max(0, s.resistance.asNumber - assault)) }
                     s.pulse = JS(tick)
@@ -268,6 +279,7 @@ public enum RunWindow {
         if ArmyLedger.on { for h in hits { if let a = armyKeys[h.attacker], let v = armyKeys[h.victim] { ArmyLedger.hit(r, attacker: a, victim: v, troops: h.damage * 10) } } }
         let state = r.forceDamage, carryBefore = Dictionary(uniqueKeysWithValues: state.carry.objectEntries.map { ($0.0, $0.1.asNumber) })
         var casualties = [(key: String, strength: Int, crew: Int, ships: Int, fleet: Bool)]()
+        var anyForceRemovedOrMoved = false
         let navyCountToHull = r.combatPersonnel.hullPerNativeCount.optionalNumber ?? 1
         for force in forces {
             let k = force.key
@@ -283,6 +295,7 @@ public enum RunWindow {
                 if hull == 0 {
                     fl.status = JS("lost"); fl.patrol = JS(false); r.maritime.retreating.delete(id); lostShips = fl.ships.asInt
                     let t = r.fleetPositions.records[id].clone(); t.status = JS("halted"); r.fleetPositions.records[id] = t
+                    anyForceRemovedOrMoved = true
                 }
                 state.losses[k] = JS((state.losses[k].optionalNumber ?? 0) + strength)
                 casualties.append((k, Int(strength), oldCrew - fl.crew.asInt, lostShips, true))
@@ -334,18 +347,24 @@ public enum RunWindow {
                     }
                 }
             }
-            if a.troops.asInt == 0 && !reorganize(r, a) {
-                a.status = JS("destroyed"); a.morale = JS(0); a.route = .array(); a.progress = JS(0)
-                let t = r.armyPositions.records[force.id].clone(); t.status = JS("halted"); r.armyPositions.records[force.id] = t
-                r.battles.plans.delete(force.id)
+            if a.troops.asInt == 0 {
+                anyForceRemovedOrMoved = true
+                if !reorganize(r, a) {
+                    a.status = JS("destroyed"); a.morale = JS(0); a.route = .array(); a.progress = JS(0)
+                    let t = r.armyPositions.records[force.id].clone(); t.status = JS("halted"); r.armyPositions.records[force.id] = t
+                    r.battles.plans.delete(force.id)
+                }
             }
             state.losses[k] = JS((state.losses[k].optionalNumber ?? 0) + Double(strength))
             casualties.append((k, strength, 0, 0, false))
         }
         // reconcileForceContactsOwned47 among the living, then fighting without contact → idle.
-        let clean = ContactMotion(graph: bridge.graph).contacts(bridge.forces(r), bridge.contacts(r), bridge.rules(r))
-        r.forceContacts.pairs = .array(clean.contacts.map(ForceBridge.json))
-        for a in r.world.armies.asArray where a.status.asString == "fighting" && !clean.held.contains(key("army", a.id.asString)) { a.status = JS("idle") }
+        // v15.0.0：若本轮齐射无人全灭或回乡重组，则所有活军位置与接战对均未改变，直接跳过 O(A²) 重建！
+        if anyForceRemovedOrMoved || !UnitKinds.enabled {
+            let clean = ContactMotion(graph: bridge.graph).contacts(bridge.forces(r), bridge.contacts(r), bridge.rules(r))
+            r.forceContacts.pairs = .array(clean.contacts.map(ForceBridge.json))
+            for a in r.world.armies.asArray where a.status.asString == "fighting" && !clean.held.contains(key("army", a.id.asString)) { a.status = JS("idle") }
+        }
         // Ledgers: raw war damage, losses by enemy, then family battle merit.
         Wars.reconcileLosses(r)
         let nationOf = Dictionary(uniqueKeysWithValues: forces.map { ($0.key, r.world.nations[$0.nation].id.asString) })
@@ -393,12 +412,13 @@ public enum RunWindow {
             let v = (access(r, n, c), atWar(r, n, c)); pairs[k] = v; return v
         }
         let tEntry = Profile.mark()
+        let eraMechPace: Double = (UnitKinds.enabled && homeward && HistoricalEra.current(r).isModernAirEra) ? 1.24 : 1.0
         var entry = [String: (nation: String, anchor: String?, retreating: Bool, sea: Bool, base: Double, unit: Double)]()
         for a in r.world.armies.asArray {
             let id = a.id.asString
             entry[id] = (a.nationId.asString, anchors ? index[a.provinceId.asString].map { controllers[$0] } : nil, a.status.asString == "retreating",
                          r.reorganization.active[id].isNull, r.forceSpeed.armies[id].base.optionalNumber ?? 0,
-                         CombatReader.unitSpeed(r.units[id].optionalString ?? "") * Regimes.unitSpeed(r, a.nationId.asString, r.units[id].optionalString ?? "") * Regimes.armySpeed(r, id, nation: a.nationId.asString) * (UnitKinds.enabled ? (1 + (Regimes.bonus(r, a.nationId.asString, "speed") ?? 0) / 100) * Regimes.rule(r, "march") * ForceMotion.appMarch * MilitaryDoctrines.marchSpeedMultiplier(r, nationId: a.nationId.asString) : 1))
+                         CombatReader.unitSpeed(r.units[id].optionalString ?? "") * Regimes.unitSpeed(r, a.nationId.asString, r.units[id].optionalString ?? "") * Regimes.armySpeed(r, id, nation: a.nationId.asString) * (UnitKinds.enabled ? (1 + (Regimes.bonus(r, a.nationId.asString, "speed") ?? 0) / 100) * Regimes.rule(r, "march") * ForceMotion.appMarch * eraMechPace * MilitaryDoctrines.marchSpeedMultiplier(r, nationId: a.nationId.asString) : 1))
         }
         _ = armies
         Profile.since("m.entry", tEntry)

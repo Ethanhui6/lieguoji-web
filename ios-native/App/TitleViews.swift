@@ -15,30 +15,62 @@ struct SplashView: View {
     @State private var soaked = false
     @State private var contours = false
     @State private var hills = false
+    @State private var compassSpin = false
     @State private var brushed = 0
     @State private var stamped = false
     @State private var stampRing = false
     @State private var motto = false
+    @State private var canSkipHint = false
     @State private var dried = false
+    @State private var finished = false
     static let title = ["列", "國", "紀"]
     static let night = Color(red: 0.035, green: 0.09, blue: 0.11)
     static let gold = Color(red: 0.86, green: 0.74, blue: 0.5)
     static let sea = Color(red: 0.07, green: 0.2, blue: 0.24)
+
+    private func finishNow() {
+        guard !finished else { return }
+        finished = true
+        withAnimation(.easeOut(duration: 0.22)) { dried = true }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 210_000_000)
+            done()
+        }
+    }
+
     var body: some View {
         ZStack {
             MemorialPaper(rules: false).ignoresSafeArea()
+            // 舆图鎏金经纬仪环：纯矢量轻旋，零离屏模糊，营造大战略舆图开卷仪式感
+            ZStack {
+                Circle()
+                    .stroke(Self.gold.opacity(0.24), style: StrokeStyle(lineWidth: 0.9, dash: [3, 6]))
+                    .frame(width: 310, height: 310)
+                    .rotationEffect(.degrees(compassSpin ? 28 : 0))
+                Circle()
+                    .stroke(Self.gold.opacity(0.16), lineWidth: 0.7)
+                    .frame(width: 244, height: 244)
+                Circle()
+                    .stroke(Theme.seal.opacity(0.11), style: StrokeStyle(lineWidth: 0.8, dash: [8, 8]))
+                    .frame(width: 376, height: 376)
+                    .rotationEffect(.degrees(compassSpin ? -20 : 0))
+            }
+            .offset(y: -40)
+            .scaleEffect(soaked ? 1.0 : 0.76)
+            .opacity(soaked && !dried ? 1 : 0)
+
             // 舆图金墨等高线：在宣纸上轻轻铺展，不耗离屏渲染。
             InkContours()
                 .trim(from: 0, to: contours ? 1 : 0)
-                .stroke(Self.gold.opacity(0.32), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+                .stroke(Self.gold.opacity(0.36), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
                 .ignoresSafeArea()
                 .opacity(dried ? 0 : 1)
             // The ink drop: two soft rings spreading behind the title.
             ZStack {
-                Circle().fill(RadialGradient(colors: [Theme.ink.opacity(0.13), Theme.ink.opacity(0.05), .clear], center: .center, startRadius: 0, endRadius: 190))
+                Circle().fill(RadialGradient(colors: [Theme.ink.opacity(0.14), Theme.ink.opacity(0.05), .clear], center: .center, startRadius: 0, endRadius: 190))
                     .frame(width: 380, height: 380).scaleEffect(soaked ? 1 : 0.15)
-                Circle().fill(RadialGradient(colors: [Theme.seal.opacity(0.08), .clear], center: .center, startRadius: 0, endRadius: 120))
-                    .frame(width: 240, height: 240).offset(x: 40, y: -30).scaleEffect(soaked ? 1 : 0.3)
+                Circle().fill(RadialGradient(colors: [Self.gold.opacity(0.14), Theme.seal.opacity(0.07), .clear], center: .center, startRadius: 0, endRadius: 130))
+                    .frame(width: 260, height: 260).offset(x: 34, y: -24).scaleEffect(soaked ? 1 : 0.3)
             }
             .opacity(soaked && !dried ? 1 : 0).offset(y: -40)
             // 远近两重水墨远山：底部采用竖向柔化墨韵渐变，彻底消除椭圆白块与横线断层。
@@ -81,30 +113,47 @@ struct SplashView: View {
             }
             .offset(y: -40)
             .opacity(dried ? 0 : 1).scaleEffect(dried ? 1.03 : 1)
+
+            // 轻触跳过提示（0.55s 后柔淡浮现，绝不阻塞急于入局的玩家）
+            VStack {
+                Spacer()
+                Text("轻触屏幕直接开卷")
+                    .font(Theme.sans(11.5, weight: .medium))
+                    .foregroundStyle(Theme.ink2.opacity(0.68))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .background(Theme.paperLight.opacity(0.55), in: Capsule())
+                    .opacity(canSkipHint && !dried ? 1 : 0)
+                    .padding(.bottom, 34)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            GameFeel.shared.tap()
+            finishNow()
         }
         .task {
-            withAnimation(.easeOut(duration: 1.1)) { soaked = true }
-            withAnimation(.easeOut(duration: 1.4)) { contours = true }
-            withAnimation(.easeOut(duration: 1.3).delay(0.15)) { hills = true }
-            try? await Task.sleep(nanoseconds: 280_000_000)
-            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 1.0)) { soaked = true }
+            withAnimation(.easeOut(duration: 1.3)) { contours = true }
+            withAnimation(.linear(duration: 4.5)) { compassSpin = true }
+            withAnimation(.easeOut(duration: 1.15).delay(0.12)) { hills = true }
+            withAnimation(.easeOut(duration: 0.4).delay(0.55)) { canSkipHint = true }
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            guard !Task.isCancelled && !finished else { return }
             for i in 1...3 {
                 withAnimation(Motion.reveal) { brushed = i }
-                try? await Task.sleep(nanoseconds: 260_000_000)
-                guard !Task.isCancelled else { return }
+                try? await Task.sleep(nanoseconds: 220_000_000)
+                guard !Task.isCancelled && !finished else { return }
             }
-            try? await Task.sleep(nanoseconds: 140_000_000)
-            guard !Task.isCancelled else { return }
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled && !finished else { return }
             withAnimation(Motion.stamp) { stamped = true }
-            withAnimation(.easeOut(duration: 0.6)) { stampRing = true }
+            withAnimation(.easeOut(duration: 0.55)) { stampRing = true }
             GameFeel.shared.tap()
-            withAnimation(Motion.reveal.delay(0.15)) { motto = true }
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            guard !Task.isCancelled else { return }
-            withAnimation(Motion.reveal) { dried = true }
-            try? await Task.sleep(nanoseconds: 420_000_000)
-            guard !Task.isCancelled else { return }
-            done()
+            withAnimation(Motion.reveal.delay(0.12)) { motto = true }
+            try? await Task.sleep(nanoseconds: 780_000_000)
+            guard !Task.isCancelled && !finished else { return }
+            finishNow()
         }
     }
 }
@@ -1347,7 +1396,8 @@ struct FoundingView: View {
     @State private var started = Date()
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
+        // v15.0.0：30Hz 节流刷新（零抢占主线程 Metal 纹理上传），鎏金双框御卷质感
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
             let reveal = liveReveal
             let elapsed = max(0, context.date.timeIntervalSince(started))
             let inPrepPhase = (controller.revealClock == nil && reveal < 0.05)
@@ -1458,14 +1508,21 @@ struct FoundingView: View {
                 .padding(.horizontal, 18).padding(.vertical, 15)
                 .frame(maxWidth: 368, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Theme.paperLight.opacity(0.96))
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .fill(Theme.paperLight.opacity(0.97))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(Theme.hairline, lineWidth: 0.9)
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .stroke(SplashView.gold.opacity(0.55), lineWidth: 1.1)
                         .allowsHitTesting(false)
                 )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12.5, style: .continuous)
+                        .stroke(Theme.seal.opacity(0.20), lineWidth: 0.6)
+                        .padding(3)
+                        .allowsHitTesting(false)
+                )
+                .shadow(color: Color.black.opacity(0.18), radius: 12, y: 5)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 34)
             }

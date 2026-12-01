@@ -59,7 +59,7 @@ public enum WarCouncil {
     /// A column that has waited past its patience goes with what it has. A column too small for its
     /// target waits twice as long, but never for ever: two hosts facing each other across a border
     /// each found the other too strong and neither crossed (1.11.0), so a declared war was never fought.
-    public static func muster(_ duties: [String: Duty], forces: [Force], attack: [Post], rally: [Int: Int], patience: Double = 15) -> [String: Duty] {
+    public static func muster(_ duties: [String: Duty], forces: [Force], attack: [Post], rally: [Int: Int], patience: Double = 15, bypassDominant: Bool = false) -> [String: Duty] {
         var out = duties
         var columns = [Int: [Force]]()
         for f in forces {
@@ -75,6 +75,8 @@ public enum WarCouncil {
                 if marching || gathered { ready += f.troops }
                 if f.pledged { waited = max(waited, f.waited) }
             }
+            // v15.0.0：强军面对空虚防线或压倒性兵力优势（≥1.40× 需求）直接纵深突进，不再在国境原地苦等半月！
+            if bypassDominant && total >= post.need * 1.40 { continue }
             // Too few for this target even all together: the column waits longer for reinforcements,
             // then goes in with what it has.
             let outmatched = total < 0.7 * post.need
@@ -268,8 +270,8 @@ extension ArmyOrders {
             let mult = item.siege >= 0.6 ? 1.38 : 1.25
             return post(item.p, need: max(item.foes * mult, 1), mustHold: item.p == capital)
         }
-        // 收复失地: a few coordinated columns in strength, starting with what is nearest the host.
-        let columns = max(1, min(5, (forces.count + 2) / 3)), siege = max(2500, average * 1.5)
+        // 收复失地与多轴进攻: v15.0.0 工业/帝国大国大军团展开多达 12 路宽正面协同进攻（不再将 20 师卡死在 5 个格子）。
+        let columns = max(2, min(12, (forces.count + 1) / 2)), siege = max(2500, average * 1.5)
         var hostX = 0.0, hostY = 0.0
         for f in forces { hostX += f.x * f.troops; hostY += f.y * f.troops }
         hostX /= max(1, mine); hostY /= max(1, mine)
@@ -470,8 +472,8 @@ extension ArmyOrders {
                 }
             }
         }
-        let holdBudget = hasLandFront ? (mine * ((iq?.tier ?? 0) >= 1 ? 0.32 : 0.38)) : (mine * 0.14)
+        let holdBudget = hasLandFront ? (mine * ((iq?.tier ?? 0) >= 1 ? 0.28 : 0.34)) : (mine * 0.14)
         let duties = WarCouncil.assign(forces: forces, defend: defend, hold: hold, holdBudget: holdBudget, attack: attack)
-        return WarCouncil.muster(duties, forces: forces, attack: attack, rally: rally, patience: iq?.musterPatience ?? 15)
+        return WarCouncil.muster(duties, forces: forces, attack: attack, rally: rally, patience: min(5.0, iq?.musterPatience ?? 5.0), bypassDominant: true)
     }
 }

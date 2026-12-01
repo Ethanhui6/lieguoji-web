@@ -437,8 +437,8 @@ public enum Regimes {
             scaled *= strategicMult
             let qualityScale = max(0.22, min(5.5, (1 + customAtk / 100) / max(0.22, 1 + customDef / 100) * strategicMult))
             let effOdds = rawOdds * qualityScale
-            // v12.0.0：若存在显著装备/科技代差（≥2阶或综合压制≥1.55×），不再被小国坚韧反杀机制抹平代差！
-            let bypassGrit = effOdds >= 5.0 || (milA - milB) >= 2 || strategicMult >= 1.55
+            // v15.0.0：强国压倒性优势（有效兵力 ≥ 2.6×、科技领先 ≥ 1 阶或综合压制 ≥ 1.30×）直接击穿小国坚韧，符合历史真实推进速度！
+            let bypassGrit = effOdds >= 2.6 || (milA - milB) >= 1 || strategicMult >= 1.30
             return scaled * overwhelm(effOdds) / (bypassGrit ? 1 : grit(r, victim))
         }
         return scaled * overwhelm(rawOdds) / (rawOdds >= 4 ? 1 : grit(r, victim))
@@ -455,7 +455,7 @@ public enum Regimes {
         }
         let n = gritCache?.counts[id] ?? 0
         guard n > 0, n < 8 else { return 1 }
-        let baseGrit = (UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy) ? max(Tuning.current.smallStateGrit, 0.45) : Tuning.current.smallStateGrit
+        let baseGrit = (UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy) ? max(Tuning.current.smallStateGrit, 0.22) : Tuning.current.smallStateGrit
         return 1 + baseGrit * Double(8 - n) / 7
     }
     static var gritCache: (world: ObjectIdentifier, day: Double, counts: [String: Int])?
@@ -1052,7 +1052,11 @@ extension NativeEngine {
             guard UnitKinds.enabled else { return 1.0 }
             let ids = DeclarationEngine.nationIds
             guard ids.indices.contains(a), ids.indices.contains(b) else { return 1.0 }
-            return DiplomacyDeep.warTemperBias(r, attacker: ids[a], defender: ids[b])
+            let base = DiplomacyDeep.warTemperBias(r, attacker: ids[a], defender: ids[b])
+            // v15.0.0：意识形态外交阵营实效（同阵营温和克制、法西斯/共产主义/民主宿敌阵营冲突意愿真实放大）
+            let aff = Regimes.ideologyAffinity(r, ids[a], ids[b])
+            let ideoMult = aff < 0 ? min(1.30, 1.0 + (-aff) * 0.015) : max(0.72, 1.0 - aff * 0.018)
+            return base * ideoMult
         }
         DeclarationEngine.stance = { id in Armies.stateTraits(r, id) }
         ArmyAutonomy.temper = { index in

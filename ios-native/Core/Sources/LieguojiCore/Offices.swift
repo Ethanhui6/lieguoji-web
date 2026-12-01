@@ -98,7 +98,7 @@ public enum Offices {
     static func fnvStart(_ v: UInt32) -> UInt32 { (v ^ 0x811c9dc5) &* 0x1000193 }
     static func clamp(_ v: Double, _ lo: Double, _ hi: Double) -> Double { lo > v ? lo : v > hi ? hi : v }
 
-    struct Ctx { let r: JS; let nationId: String; let stateId: Int; let governance: Double; let leaderId: Int; let rulingFamily: String?; var relations = [String: Double]() }
+    struct Ctx { let r: JS; let nationId: String; let stateId: Int; let governance: Double; let leaderId: Int; let rulingFamily: String?; var relations = [String: Double](); var eligiblePersons: [JS] = [] }
     static func stateId(_ r: JS, _ nation: String) -> Int { r.people.nations[nation].id.optionalNumber.map { Int($0) } ?? 0 }
     static func book(_ r: JS, _ nation: String) -> JS {
         if r.offices47.nations[nation].isNull { let b = JS.object(); b.assignments = .array(); b.reviewYear = JS(-1); r.offices47.nations[nation] = b }
@@ -131,8 +131,13 @@ public enum Offices {
     static func context(_ r: JS, _ nation: String) -> Ctx {
         let ruling = r.nobility.rulingFamilies[nation].optionalNumber.map { Int($0) } ?? 0
         let leader = r.people.nations[nation].leaderId
-        return Ctx(r: r, nationId: nation, stateId: stateId(r, nation), governance: governance(r, nation), leaderId: leader.isNull ? 0 : leader.asInt,
-                   rulingFamily: ruling > 0 && r.nobility.families.has(String(ruling)) ? String(ruling) : nil)
+        let sid = stateId(r, nation)
+        // v15.0.0：单次筛选本国适龄活口，消除每次填补官职遍历全图数千亡故/外国人物的瓶颈！
+        let eligible = r.kin.persons.objectValues.filter { p in
+            p.stateId.asInt == sid && p.isAlive.asBool && p.age.asInt >= 18 && p.age.asInt <= 75
+        }
+        return Ctx(r: r, nationId: nation, stateId: sid, governance: governance(r, nation), leaderId: leader.isNull ? 0 : leader.asInt,
+                   rulingFamily: ruling > 0 && r.nobility.families.has(String(ruling)) ? String(ruling) : nil, eligiblePersons: eligible)
     }
     public static func holder(_ r: JS, _ nation: String, _ office: String, _ scopeId: Int) -> JS? {
         guard let a = r.offices47.nations[nation].assignments.isNull ? nil : r.offices47.nations[nation].assignments.asArray.first(where: { $0.officeId.asString == office && $0.scopeId.asInt == scopeId }) else { return nil }
@@ -149,15 +154,15 @@ public enum Offices {
         let id = stateId(r, nation), c = f(suitability(r, nation, "Chancellor", id) * defs["Chancellor"]!.economic), s = f(suitability(r, nation, "Steward", id) * defs["Steward"]!.economic)
         return f(clamp(f(s + c), -0.12, 0.12) + 1)
     }
-    /// localIncome47.
+    /// localIncome47 (v15.0.0: O(1) provinceIndexById lookup, eliminating O(P²) 700K-iteration fiscal month bottleneck!).
     public static func localIncome(_ r: JS, _ province: String) -> Double {
-        guard let index = r.world.provinces.asArray.firstIndex(where: { $0.id.asString == province }) else { return 1 }
+        guard let index = RunWindow.provinceIndexById(r)[province] else { return 1 }
         let p = r.world.provinces[index], g = f(f(suitability(r, p.controller.asString, "Governor", index + 1) * defs["Governor"]!.economic) + 1)
         return f(clamp(f(g - 1), -0.12, 0.12) + 1)
     }
-    /// localRebellion47.
+    /// localRebellion47 (v15.0.0: O(1) provinceIndexById lookup).
     public static func localRebellion(_ r: JS, _ province: String) -> Double {
-        guard let index = r.world.provinces.asArray.firstIndex(where: { $0.id.asString == province }) else { return 1 }
+        guard let index = RunWindow.provinceIndexById(r)[province] else { return 1 }
         return f(1 - f(suitability(r, r.world.provinces[index].controller.asString, "Governor", index + 1) * defs["Governor"]!.rebellion))
     }
 
@@ -261,7 +266,7 @@ public enum Offices {
     }
     static func candidates(_ ctx: inout Ctx, _ office: String, _ scopeId: Int, exclude: Int = -1) -> [(p: JS, score: Double)] {
         var list = [(p: JS, score: Double)]()
-        for p in ctx.r.kin.persons.objectValues where p.id.asInt != exclude && p.stateId.asInt == ctx.stateId && canHold(ctx, p, office, scopeId) {
+        for p in ctx.eligiblePersons where p.id.asInt != exclude && canHold(ctx, p, office, scopeId) {
             list.append((p, score(&ctx, p, office, scopeId)))
         }
         return list.sorted { $0.score != $1.score ? $0.score > $1.score : $0.p.id.asInt < $1.p.id.asInt }

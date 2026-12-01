@@ -26,25 +26,58 @@ public enum NamingCatalog {
         }
     }
 
+    /// 清洗重复中点、首尾中点与重字姓名（杜绝「·亚历山大」「威廉··温莎」「赵赵」「威廉·威廉」）。
+    public static func sanitizePersonName(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.contains("··") { s = s.replacingOccurrences(of: "··", with: "·") }
+        while s.hasPrefix("·") { s.removeFirst() }
+        while s.hasSuffix("·") { s.removeLast() }
+        let parts = s.split(separator: "·", omittingEmptySubsequences: true)
+        if parts.count == 2 && parts[0] == parts[1] { s = String(parts[0]) }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// 统一的人物姓名格式化（供朝堂、君主、人物表、族谱、史册共用）。
     public static func formatPerson(culture: String, given: String, house: String, gender: Int) -> String {
-        let g = given.trimmingCharacters(in: .whitespacesAndNewlines)
-        let h = cleanSurname(house)
-        if h.isEmpty { return g.isEmpty ? "无名" : g }
+        let g = sanitizePersonName(given)
+        let h = sanitizePersonName(cleanSurname(house))
+        if h.isEmpty {
+            if !g.isEmpty { return g }
+            return cultureFallbackPerson(culture: culture, gender: gender)
+        }
         if g.isEmpty { return h }
+        if g == h { return h }
+        let joined: String
         switch nameOrder(for: culture) {
         case .familyFirstTight:
-            return g.hasPrefix(h) ? g : h + g
+            joined = g.hasPrefix(h) ? g : h + g
         case .familyFirstDot:
-            return g.hasPrefix(h + "·") ? g : h + "·" + g
+            joined = g.hasPrefix(h + "·") ? g : h + "·" + g
         case .roman:
             if gender == 1 {
                 let fem = romanFemaleHouse(h)
-                return g.hasPrefix(fem + "·") ? g : fem + "·" + g
+                joined = g.hasPrefix(fem + "·") ? g : fem + "·" + g
+            } else {
+                joined = g.hasSuffix("·" + h) ? g : g + "·" + h
             }
-            return g.hasSuffix("·" + h) ? g : g + "·" + h
         case .givenFirstDot:
-            return g.hasSuffix("·" + h) ? g : g + "·" + h
+            joined = g.hasSuffix("·" + h) ? g : g + "·" + h
+        }
+        return sanitizePersonName(joined)
+    }
+
+    /// 兜底文化姓名（仅在存档丢失人物名时触发，彻底消除界面出现「无名」）。
+    private static func cultureFallbackPerson(culture: String, gender: Int) -> String {
+        switch culture {
+        case "chinese": return gender == 1 ? "李清昭" : "李文彦"
+        case "japanese": return gender == 1 ? "藤原雅子" : "藤原正信"
+        case "english": return gender == 1 ? "伊丽莎白·兰开斯特" : "爱德华·霍华德"
+        case "german": return gender == 1 ? "夏洛特·冯·克莱斯特" : "弗里德里希·冯·克莱斯特"
+        case "french": return gender == 1 ? "玛丽·德·瓦卢瓦" : "亨利·德·瓦卢瓦"
+        case "slavic": return gender == 1 ? "叶卡捷琳娜·沃尔科娃" : "亚历山大·沃尔科夫"
+        case "italian": return gender == 1 ? "比阿特丽斯·维斯孔蒂" : "洛伦佐·维斯孔蒂"
+        case "spanish": return gender == 1 ? "伊莎贝尔·门多萨" : "卡洛斯·门多萨"
+        default: return gender == 1 ? "阿丽亚娜" : "亚历山大"
         }
     }
 

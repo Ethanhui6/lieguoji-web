@@ -46,32 +46,57 @@ public enum Daily {
         var whole = ""
         let tKey = Profile.mark()
         if UnitKinds.enabled {
+            // v15.0.0：单遍融合统计活军、撤军、舰队、交战数与 forceStamp 哈希，消除每帧 5 次全表重复扫描！
             var alive = 0, back = 0
-            for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" { alive += 1; if a.status.asString == "retreating" { back += 1 } }
+            var fHash: UInt64 = 1469598103934665603
+            @inline(__always) func mixStr(_ h: inout UInt64, _ s: String) {
+                for u in s.utf8 { h = (h ^ UInt64(u)) &* 1099511628211 }
+                h = (h ^ 0x2c) &* 1099511628211
+            }
+            for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
+                alive += 1
+                if a.status.asString == "retreating" { back += 1 }
+                mixStr(&fHash, a.id.asString)
+            }
             var ships = 0, away = 0
             let tick = r.clock.tick.asNumber
-            for f in (r.navy.fleets.isNull ? [] : r.navy.fleets.asArray) where f.status.asString != "lost" && r.maritime.hulls[f.id.asString].asNumber > 0 {
-                ships += 1; if (r.maritime.retreating[f.id.asString].optionalNumber ?? 0) > tick { away += 1 }
+            if !r.navy.fleets.isNull {
+                for f in r.navy.fleets.asArray where f.status.asString != "lost" {
+                    let fid = f.id.asString
+                    mixStr(&fHash, fid)
+                    if r.maritime.hulls[fid].asNumber > 0 {
+                        ships += 1
+                        if (r.maritime.retreating[fid].optionalNumber ?? 0) > tick { away += 1 }
+                    }
+                }
             }
             var h: UInt64 = 1469598103934665603
-            for p in r.world.provinces.asArray { for u in p.controller.asString.utf8 { h = (h ^ UInt64(u)) &* 1099511628211 }; h = (h ^ 0x2c) &* 1099511628211 }
+            for p in r.world.provinces.asArray { mixStr(&h, p.controller.asString) }
             for sg in r.occupation.sieges.asArray where sg.resistance.asNumber < sg.maximum.asNumber {
-                for u in (sg.provinceId.asString + "|" + sg.controller.asString + ";").utf8 { h = (h ^ UInt64(u)) &* 1099511628211 }
+                mixStr(&h, sg.provinceId.asString)
+                mixStr(&h, sg.controller.asString)
             }
-            let wars = r.world.statecraft.relations.asArray.reduce(0) { $1.status.asString == "war" ? $0 + 1 : $0 }
-            func key() -> String { "\(ObjectIdentifier(r).hashValue)|\(r.armyPositions.revision.asNumber)|\(r.fleetPositions.revision.asNumber)|\(r.forceContacts.pairs.length)|\(wars)|\(alive)|\(back)|\(ships)|\(away)|\(h)|\(forceStamp(r))" }
-            whole = key()
+            var wars = 0
+            for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" { wars += 1 }
+            let oid = ObjectIdentifier(r).hashValue
+            let aRev = r.armyPositions.revision.asNumber
+            let fRev = r.fleetPositions.revision.asNumber
+            let pairs0 = r.forceContacts.pairs.length
+            let basePrefix = "\(oid)|\(aRev)|\(fRev)|"
+            let baseSuffix = "|\(wars)|\(alive)|\(back)|\(ships)|\(away)|\(h)|\(fHash)"
+            whole = "\(basePrefix)\(pairs0)\(baseSuffix)"
             Profile.since("f.key", tKey)
             if let c = wholeCache, c.key == whole { return c.value }
-            let out = computeWholeFrame(r, bridge)
-            // Keyed as the world stands after this frame wrote its contacts.
-            wholeCache = (key(), out)
+            let preFrameKey = "\(oid)|\(aRev)|\(fRev)|\(pairs0)|\(wars)|\(back)|\(alive + ships)|\(fHash)"
+            let out = computeWholeFrame(r, bridge, preFrameKey: preFrameKey, preBasePrefix: basePrefix, preWars: wars, preBack: back, preForceHash: fHash)
+            // Keyed as the world stands after this frame wrote its contacts (only pairs.length can change inside computeWholeFrame).
+            wholeCache = ("\(basePrefix)\(r.forceContacts.pairs.length)\(baseSuffix)", out)
             return out
         }
         return computeWholeFrame(r, bridge)
     }
     static var wholeCache: (key: String, value: (eligible: Set<String>, held: Set<String>))?
-    static func computeWholeFrame(_ r: JS, _ bridge: ForceBridge) -> (eligible: Set<String>, held: Set<String>) {
+    static func computeWholeFrame(_ r: JS, _ bridge: ForceBridge, preFrameKey: String? = nil, preBasePrefix: String? = nil, preWars: Int = 0, preBack: Int = 0, preForceHash: UInt64 = 0) -> (eligible: Set<String>, held: Set<String>) {
         let forces = Profile.measure("f.forces") { bridge.forces(r) }
         func computeFrame() -> (contacts: [ForceContact], held: Set<String>, positions: [String: ContactMotion.Position]) {
             let motion = ContactMotion(graph: bridge.graph), rules = bridge.rules(r), old = bridge.contacts(r)
@@ -85,7 +110,12 @@ public enum Daily {
         }
         // App worlds: frames between two marches see the same positions, contacts and wars — the last
         // result stands (two frames in three used to recompute it unchanged).
-        let key = UnitKinds.enabled ? frameKey(r, forces.count) : ""
+        let key: String
+        if UnitKinds.enabled {
+            key = preFrameKey ?? frameKey(r, forces.count)
+        } else {
+            key = ""
+        }
         let result = Profile.measure("f.contacts") { () -> (contacts: [ForceContact], held: Set<String>, positions: [String: ContactMotion.Position]) in
             if !key.isEmpty, let c = frameCache, c.key == key { return c.value }
             let v = computeFrame()
@@ -94,7 +124,13 @@ public enum Daily {
         }
         Profile.measure("f.write") { r.forceContacts.pairs = .array(result.contacts.map(ForceBridge.json)) }
         // Keyed as the world stands now it has written its contacts, so the march that follows can start from it.
-        if !key.isEmpty { frameCache = (frameKey(r, forces.count), result) }
+        if !key.isEmpty {
+            if let bp = preBasePrefix {
+                frameCache = ("\(bp)\(r.forceContacts.pairs.length)|\(preWars)|\(preBack)|\(forces.count)|\(preForceHash)", result)
+            } else {
+                frameCache = (frameKey(r, forces.count), result)
+            }
+        }
         var eligible = Set<String>()
         let nations = r.world.nations.asArray.map(\.id.asString)
         // Read once per frame: active sieges (province|besieger) and each state pair's war status.
@@ -136,12 +172,25 @@ public enum Daily {
         let held = f.held
         for a in r.world.armies.asArray where a.status.asString == "fighting" && !held.contains(key("army", a.id.asString)) { a.status = JS("idle") }
         reconcileAttackClock(r, f.eligible, now: r.clock.tick.asNumber)
-        for (id, m) in r.voyages.missions.objectEntries {
-            let fleetAlive = r.navy.fleets.asArray.contains { $0.id.optionalString == m.fleetId.optionalString && $0.status.asString != "lost" }
-            let armyAlive = r.world.armies.asArray.contains { $0.id.optionalString == m.armyId.optionalString && $0.troops.asNumber > 0 && $0.status.asString != "destroyed" }
-            if fleetAlive && armyAlive { continue }
-            r.voyages.missions.delete(id); r.voyages.nextCheck[id] = JS(r.clock.tick.asNumber + 1200)
-            let d = JS.object(); d.atTick = r.clock.tick.clone(); d.text = JS("远征部队已损失，保留历史，等待重新评估。"); r.voyages.decisions[id] = d; Vassals.bump(r.voyages)
+        let missionEntries = r.voyages.missions.objectEntries
+        if !missionEntries.isEmpty {
+            var liveFleetIds = Set<String>()
+            if !r.navy.fleets.isNull {
+                for fl in r.navy.fleets.asArray where fl.status.asString != "lost" {
+                    if let fid = fl.id.optionalString { liveFleetIds.insert(fid) }
+                }
+            }
+            var liveArmyIds = Set<String>()
+            for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
+                if let aid = a.id.optionalString { liveArmyIds.insert(aid) }
+            }
+            for (id, m) in missionEntries {
+                let fleetAlive = m.fleetId.optionalString.map { liveFleetIds.contains($0) } ?? false
+                let armyAlive = m.armyId.optionalString.map { liveArmyIds.contains($0) } ?? false
+                if fleetAlive && armyAlive { continue }
+                r.voyages.missions.delete(id); r.voyages.nextCheck[id] = JS(r.clock.tick.asNumber + 1200)
+                let d = JS.object(); d.atTick = r.clock.tick.clone(); d.text = JS("远征部队已损失，保留历史，等待重新评估。"); r.voyages.decisions[id] = d; Vassals.bump(r.voyages)
+            }
         }
         if commit { Vassals.bump(r.armyPositions); Vassals.bump(r.fleetPositions) }
     }
@@ -227,35 +276,49 @@ public enum Daily {
     static func originalArmyDay(_ r: JS) -> Bool {
         if r.originalArmy47.isNull { return false }
         let spd = r.life.secondsPerDay.asNumber
-        for (id, state) in r.reorganization.active.objectEntries {
-            let a = r.world.armies.asArray.first { $0.id.asString == id }, force = r.tactics.forces[id]
-            guard let a, a.troops.asNumber > 0, a.status.asString != "destroyed", !force.isNull else { r.reorganization.active.delete(id); continue }
-            let stock = r.world.statecraft.provinces.asArray.first { $0.provinceId.asString == force.homeId.asString }
-            let pop = max(0, min(25000, stock?.population.asNumber ?? 0))
-            let full = Double(Armies.strength(r, force.homeId.asString)), duration = 20 - 10 * pop / 25000
-            let amount = full * spd / duration + state.fraction.asNumber, whole = amount.rounded(.down)
-            state.fraction = JS(amount - whole); a.troops = JS(min(full, a.troops.asNumber + whole)); force.fullStrength = JS(full)
-            if a.troops.asNumber >= full { r.reorganization.active.delete(id); r.reorganization.completed[id] = JS((r.reorganization.completed[id].optionalNumber ?? 0) + 1) }
+        let reorgEntries = r.reorganization.active.objectEntries
+        if !reorgEntries.isEmpty {
+            var armyById = [String: JS](minimumCapacity: r.world.armies.length)
+            for a in r.world.armies.asArray { armyById[a.id.asString] = a }
+            var stockById = [String: JS](minimumCapacity: r.world.statecraft.provinces.length)
+            for sp in r.world.statecraft.provinces.asArray { stockById[sp.provinceId.asString] = sp }
+            for (id, state) in reorgEntries {
+                let a = armyById[id], force = r.tactics.forces[id]
+                guard let a, a.troops.asNumber > 0, a.status.asString != "destroyed", !force.isNull else { r.reorganization.active.delete(id); continue }
+                let homeId = force.homeId.asString
+                let stock = stockById[homeId]
+                let pop = max(0, min(25000, stock?.population.asNumber ?? 0))
+                let full = Double(Armies.strength(r, homeId)), duration = 20 - 10 * pop / 25000
+                let amount = full * spd / duration + state.fraction.asNumber, whole = amount.rounded(.down)
+                state.fraction = JS(amount - whole); a.troops = JS(min(full, a.troops.asNumber + whole)); force.fullStrength = JS(full)
+                if a.troops.asNumber >= full { r.reorganization.active.delete(id); r.reorganization.completed[id] = JS((r.reorganization.completed[id].optionalNumber ?? 0) + 1) }
+            }
         }
         let appTerrain = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
         if appTerrain, let bridge = Armies.bridge {
+            // v15.0.0：直接复用 Armies.space(r) 缓存格位 + O(1) 交战哈希集，彻底消除每日 548 次全路径解码与 O(R) 扫描！
             let g = bridge.graph, provinces = r.world.provinces.asArray
             let season = WorldSeason.of(month: r.life.currentDate.month.asInt)
-            for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
-                let id = a.id.asString, rec = r.armyPositions.records[id]
+            var warPairs = Set<String>()
+            for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" {
+                let ra = rel.a.asString, rb = rel.b.asString
+                warPairs.insert(ra + "|" + rb); warPairs.insert(rb + "|" + ra)
+            }
+            for v in Armies.space(r) {
+                let a = v.army, id = a.id.asString
                 var supplies = a.supplies.optionalNumber ?? 100
                 var morale = a.morale.optionalNumber ?? 100
-                if !rec.isNull, rec.nodes.length > 0 {
-                    let loc = g.location(bridge.travel(rec))
-                    let q = g.provinces.indices.contains(loc.cell) ? Int(g.provinces[loc.cell]) : -1
+                if !v.travel.isNull, v.travel.nodes.length > 0 {
+                    let cell = v.cell
+                    let q = g.provinces.indices.contains(cell) ? Int(g.provinces[cell]) : -1
                     if q >= 0 && q < provinces.count {
                         let controller = provinces[q].controller.asString
                         let nation = a.nationId.asString
-                        let faceIdx = g.faces.indices.contains(loc.cell) ? Int(g.faces[loc.cell]) : -1
+                        let faceIdx = g.faces.indices.contains(cell) ? Int(g.faces[cell]) : -1
                         let bi = (faceIdx >= 0 && g.faceBiomes.indices.contains(faceIdx)) ? Int(g.faceBiomes[faceIdx]) : 4
                         let isMtn = g.mountain.indices.contains(q) && g.mountain[q]
                         let prof = ForceMotion.terrainProfile(biome: bi, mountain: isMtn)
-                        let hostile = controller != nation && Wars.relation(r, nation, controller)?.status.asString == "war"
+                        let hostile = controller != nation && warPairs.contains(nation + "|" + controller)
                         if hostile {
                             // 深入敌境：地形 × 节气联动消耗随军粮秣；隆冬苦寒与荒漠断粮将触发真实非战斗减员与士气滑坡。
                             supplies = max(0, supplies - prof.supplyDrain * season.supplyDrainMultiplier)
@@ -346,7 +409,10 @@ public enum Daily {
             if missing == 0 { continue }
             guard let resource = stock[pid], let ledger = ledgerByNation[nation] else { continue }
             let available = max(0, resource.grain.asNumber - resource.population.asNumber * 10)
-            let limit = max(40, min(120, (formation.fullStrength.asNumber * 0.06).rounded(.up)))
+            let appRecover = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+            let maxDailyRecruits: Double = appRecover ? 1800 : 120
+            let minDailyRecruits: Double = appRecover ? 80 : 40
+            let limit = max(minDailyRecruits, min(maxDailyRecruits, (formation.fullStrength.asNumber * 0.06).rounded(.up)))
             let recruits = min(missing, limit, resource.population.asNumber * 10, available)
             if recruits < 1 { continue }
             resource.population = JS(resource.population.asNumber - (recruits / 10).rounded(.up)); resource.grain = JS(resource.grain.asNumber - recruits)

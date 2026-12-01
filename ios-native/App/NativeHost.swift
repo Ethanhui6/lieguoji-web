@@ -16,9 +16,9 @@ struct ComputeRouteInfo: Identifiable, Equatable, Sendable {
     var active: Bool
 
     static let builtInRoutes: [ComputeRouteInfo] = [
-        ComputeRouteInfo(id: "tencent-8765", name: "九州云服 v18 · 8765 原生直连主线", address: "111.230.153.235:8765", tag: "推荐主线 · LGC2 极速直连", rttMs: nil, active: false),
-        ComputeRouteInfo(id: "tencent-8443", name: "九州云服 v18 · 8443 高速容灾专线", address: "111.230.153.235:8443", tag: "高速容灾 · LGC2 极速直连", rttMs: nil, active: false),
-        ComputeRouteInfo(id: "tencent-443", name: "九州云服 v18 · 443 备用穿透专线", address: "111.230.153.235:443", tag: "企业网/校园网穿透备用", rttMs: nil, active: false),
+        ComputeRouteInfo(id: "tencent-8765", name: "九州云服 v19 · 8765 原生直连主线", address: "111.230.153.235:8765", tag: "推荐主线 · LGC2 极速直连", rttMs: nil, active: false),
+        ComputeRouteInfo(id: "tencent-8443", name: "九州云服 v19 · 8443 高速容灾专线", address: "111.230.153.235:8443", tag: "高速容灾 · LGC2 极速直连", rttMs: nil, active: false),
+        ComputeRouteInfo(id: "tencent-443", name: "九州云服 v19 · 443 备用穿透专线", address: "111.230.153.235:443", tag: "企业网/校园网穿透备用", rttMs: nil, active: false),
         ComputeRouteInfo(id: "lan-udp", name: "同 Wi-Fi 电脑端直连（可选）", address: "lan", tag: "仅在电脑运行服务端时可用", rttMs: nil, active: false),
     ]
 
@@ -373,6 +373,13 @@ final class StreamFrameBuffer: @unchecked Sendable {
             self.lastCompressedBytes = compSize
             self.lastRawBytes = raw.count
             self.framesReceived += 1
+            // v15.0.0 重连时间倒退防线：基线已更新完毕后，若重连瞬间收到比已显示日序更早的迟到/旧档推流帧，直接 ACK 并静默吸收，严禁界面日期倒跳！
+            if self.latestDecodedDay > 0 && decoded.day < self.latestDecodedDay {
+                let ackCb = self.onFrameConsumed
+                self.lock.unlock()
+                ackCb?(tag)
+                return
+            }
             if decoded.day > self.latestDecodedDay { self.latestDecodedDay = decoded.day }
             let ackCb = self.onFrameConsumed
             if let w = self.waiter {

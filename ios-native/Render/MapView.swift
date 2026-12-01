@@ -1996,10 +1996,10 @@ struct MapView: UIViewRepresentable {
             }
             if controller.armiesRevision != shownArmiesRevision, let armies = controller.armies {
                 shownArmiesRevision = controller.armiesRevision
-                // Playing: glide linearly over one step so marching does not pulse; a single move eases.
+                // v15.0.0：持续推演期间始终线性连续滑行（取消 0.3s 阈值乒乓切换 ease 造成的行军一顿一顿感！），仅手动单步轻缓
                 let snapped = controller.snapArmies
                 renderer?.tweenDuration = controller.tween
-                renderer?.tweenEase = controller.tween <= 0.3
+                renderer?.tweenEase = false
                 renderer?.deathDelays = controller.deathDelays
                 renderer?.setArmies(armies, route: controller.route, snap: snapped)
                 controller.snapArmies = false
@@ -2441,6 +2441,13 @@ final class MapLabelsView: UIView {
     /// 4.2.6 零字符串分配快速签名比对：普通疆域易主跳过全城字符串拼接与 MapLayers.cityMarks 扫描。
     private var citySignature: (count: Int, nameHash: Int, capitals: [Int])?
     func setCities(map: WorldMap) {
+        if metalBackendActive {
+            if !cities.isEmpty {
+                for l in cities { l.view.removeFromSuperview() }
+                cities = []; capitalCityLabels = []; otherCityLabels = []
+            }
+            return
+        }
         var hasher = Hasher()
         for c in map.meta.cities { hasher.combine(c.name) }
         let sig = (count: map.meta.cities.count, nameHash: hasher.finalize(), capitals: map.meta.nations.map(\.capital))
@@ -2491,6 +2498,10 @@ final class MapLabelsView: UIView {
     /// Ownership changed: replace the state names, keep every city label and its rendered image.
     /// A colour view names its groups (culture, family, religion) where the state names were.
     func setGroups(_ groups: [GroupLabel], animated: Bool = true) {
+        if metalBackendActive {
+            if !nations.isEmpty { for l in nations { l.view.removeFromSuperview() }; nations = [] }
+            return
+        }
         let unit = Double(MapLayers.fontUnit)
         let fresh = groups.map { g -> Label in
             let measured = Self.measureEm(g.name)
@@ -2504,6 +2515,10 @@ final class MapLabelsView: UIView {
         fadeIn(nations, animated)
     }
     func setNations(map: WorldMap, animated: Bool = true) {
+        if metalBackendActive {
+            if !nations.isEmpty { for l in nations { l.view.removeFromSuperview() }; nations = [] }
+            return
+        }
         let fresh = Self.nationLabels(map, unit: Double(MapLayers.fontUnit), full: fullNames)
         guard animated else { continueNames(fresh); return }
         fadeOut(nations, animated)
@@ -2578,7 +2593,9 @@ final class MapLabelsView: UIView {
     var metalBackendActive = false {
         didSet {
             if metalBackendActive {
-                for l in nations + cities { l.view.isHidden = true }
+                for l in nations { l.view.removeFromSuperview() }
+                for l in cities { l.view.removeFromSuperview() }
+                nations = []; cities = []; capitalCityLabels = []; otherCityLabels = []
             }
         }
     }
@@ -2877,18 +2894,24 @@ final class MapLabelsView: UIView {
             p.view.isHidden = false
             visiblePictures.append(p)
         }
-        if !showCities { for l in cities { l.view.isHidden = true } }
-        // The capitals' rings are kept clear first (with a little margin), and the capitals' names are
-        // placed before the state names: a state's name gives way instead of covering its capital.
-        let ring = Double(MapLayers.cityUnit) * 1.5 * MapLayers.capitalOuter * camera.scale
-        if showCities {
-            for c in capitals {
-                let p = camera.toScreen(x: c.x, y: c.y, viewport: vp)
-                guard p.x > -40, p.y > -40, p.x < vp.width + 40, p.y < vp.height + 40 else { continue }
-                let half = CGFloat(max(ring, 3) + 3)
-                place(Box(x: CGFloat(p.x), y: CGFloat(p.y), halfW: half, halfH: half, cosine: 1, sine: 0, nation: false, text: ""))
+        if !metalBackendActive {
+            if !showCities { for l in cities { l.view.isHidden = true } }
+            // The capitals' rings are kept clear first (with a little margin), and the capitals' names are
+            // placed before the state names: a state's name gives way instead of covering its capital.
+            let ring = Double(MapLayers.cityUnit) * 1.5 * MapLayers.capitalOuter * camera.scale
+            if showCities {
+                for c in capitals {
+                    let p = camera.toScreen(x: c.x, y: c.y, viewport: vp)
+                    guard p.x > -40, p.y > -40, p.x < vp.width + 40, p.y < vp.height + 40 else { continue }
+                    let half = CGFloat(max(ring, 3) + 3)
+                    place(Box(x: CGFloat(p.x), y: CGFloat(p.y), halfW: half, halfH: half, cosine: 1, sine: 0, nation: false, text: ""))
+                }
             }
+        } else if custom.isEmpty {
+            visibleCacheValid = true
+            return
         }
+        let ring = Double(MapLayers.cityUnit) * 1.5 * MapLayers.capitalOuter * camera.scale
         let capitalNames = showCities ? capitalCityLabels : []
         let otherCities = showCities ? otherCityLabels : []
         // 大图性能优化：预计算世界坐标可视视锥，屏外标签零投影直接 O(1) 隐藏；且免除每帧合并 4 个大数组的内存分配。

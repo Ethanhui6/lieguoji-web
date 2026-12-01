@@ -130,6 +130,8 @@ import LieguojiCore
     @Published var expressEventToast: HistoricalEvents.PendingModal? = nil
     private var expressEventTask: Task<Void, Never>?
     private var wasPlayingBeforeModal = false
+    /// v15.0.0：已决议事件去重守卫（6 秒内阻断云端在途旧帧把刚刚点完的事件重新弹出导致卡死或重复暂停）。
+    private var recentlyResolvedEventIds: [String: Date] = [:]
     /// v8.0.0 当前对局的历史剧本推演路线（`"historical"` 史实路线 / `"sandbox"` 架空路线）
     @Published var activeHistoricalRoute: String = "historical"
     /// A one-line notice for the game screen (e.g. the computer's link broke).
@@ -808,7 +810,7 @@ import LieguojiCore
         defer { cloudConnectInFlight = false }
         remoteOfflineManual = false
         UserDefaults.standard.set(false, forKey: "remote.offlineManual")
-        remoteConnectionDetail = "正在并发竞速连接九州云服 v18"
+        remoteConnectionDetail = "正在并发竞速连接九州云服 v19"
         guard let found = await native.connectAuto() else {
             if !reconnecting {
                 remoteConnectionDetail = "云服待命 · 可随时重连"
@@ -838,7 +840,7 @@ import LieguojiCore
             }
         }
         let msText = found.rttMs.map { " · \($0)ms" } ?? ""
-        notice = "已接入九州云服 v18（\(found.transport)\(msText)）"
+        notice = "已接入九州云服 v19（\(found.transport)\(msText)）"
         if playing {
             restartPlayForRemoteHandoff()
         } else if shouldResume && phase == .playing && !appInBackground && pendingHistoricalModal == nil {
@@ -1014,7 +1016,7 @@ import LieguojiCore
             UserDefaults.standard.set(true, forKey: "remote.autoAll")
         }
         remoteOfflineManual = UserDefaults.standard.object(forKey: "remote.offlineManual") as? Bool ?? false
-        remoteConnectionDetail = remoteOfflineManual ? "本机 Apple Silicon 0ms" : "准备接入九州云服 v18"
+        remoteConnectionDetail = remoteOfflineManual ? "本机 Apple Silicon 0ms" : "准备接入九州云服 v19"
         controller.onInteractionEnded = { [weak self] in
             self?.flushDeferredGesturePublish()
         }
@@ -1995,17 +1997,24 @@ import LieguojiCore
         }
         var openedModalThisFrame = false
         if let modal = next.pendingHistoricalEvent {
-            if pendingHistoricalModal?.id != modal.id {
+            // v15.0.0：若该事件刚刚被玩家点完（云端在途缓冲帧尚未冲刷完），直接忽略，绝不反复重弹！
+            let justResolved = recentlyResolvedEventIds[modal.id].map { Date().timeIntervalSince($0) < 6.5 } ?? false
+            if !justResolved && pendingHistoricalModal?.id != modal.id {
                 let isResolvedNews = (modal.resolved == true) || (modal.choices.count <= 1)
                 let expressMode = UserDefaults.standard.bool(forKey: "events.expressBanner")
                     || (playing && speed >= 16 && activeHistoricalRoute == "historical")
                 // v14.0.0 铁律：仅已生效的史实号外快讯允许折入顶部横幅；未决议的玩家/架空重大抉择绝不静默代选！
                 if expressMode && isResolvedNews && !ShotTour.on {
+                    recentlyResolvedEventIds[modal.id] = Date()
                     expressEventToast = modal
                     expressEventTask?.cancel()
                     expressEventTask = Task { @MainActor [weak self] in
                         guard let self else { return }
                         let res = await self.native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: 0)
+                        if !res.ok {
+                            try? await Task.sleep(nanoseconds: 280_000_000)
+                            _ = await self.native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: 0)
+                        }
                         if let data = res.state, let resolved = await Self.decode(GameState.self, from: data), !self.playing {
                             self.apply(resolved)
                         }
@@ -2024,7 +2033,12 @@ import LieguojiCore
                 }
             }
         } else if next.pendingHistoricalEvent == nil && pendingHistoricalModal != nil {
-            // 仅在事件已被外部解决时保持 UI 同步
+            // 若云端或引擎已自动收起该号外事件，同步解除本地弹窗遮罩，绝不遗留死模态
+            if pendingHistoricalModal?.resolved == true {
+                pendingHistoricalModal = nil
+                eventModalMinimized = false
+                controller.modalOpen = false
+            }
         }
         state = next
         // v12.0.0 根治事件弹出卡顿：事件模态刚弹出的这一帧直接让出主线程预算给弹窗动效，跳过同帧全图 WorldMap 深拷贝与 flushSync()！
@@ -3483,7 +3497,7 @@ extension GameModel {
         return o
     }
 
-    /// v14.0.0 决议历史大事件选项（德奥合并 / 九一八 / 闪击波兰 / 瓜分波兰等），立即关闭弹窗解冻 Metal 并无缝恢复推演。
+    /// v15.0.0 零失误历史事件决议：记录去重守卫、核验 RPC 返回、弱网自动退避重试 1 次，并始终解冻地图无缝恢复推演！
     func resolveHistoricalEvent(choiceIndex: Int) async {
         guard let modal = pendingHistoricalModal else { return }
         let shouldResume = wasPlayingBeforeModal
@@ -3491,7 +3505,17 @@ extension GameModel {
         eventModalMinimized = false
         pendingHistoricalModal = nil
         controller.modalOpen = false
-        let res = await native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: choiceIndex)
+        recentlyResolvedEventIds[modal.id] = Date()
+        if recentlyResolvedEventIds.count > 32 {
+            let cutoff = Date().addingTimeInterval(-30)
+            recentlyResolvedEventIds = recentlyResolvedEventIds.filter { $0.value > cutoff }
+        }
+        var res = await native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: choiceIndex)
+        if !res.ok {
+            // 云端瞬断保护：等待 260ms 自动重送一次，确保服务端 pendingEvent 100% 落地不卡死后续推演！
+            try? await Task.sleep(nanoseconds: 260_000_000)
+            res = await native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: choiceIndex)
+        }
         if let data = res.state, let next = await Self.decode(GameState.self, from: data) {
             apply(next)
         }

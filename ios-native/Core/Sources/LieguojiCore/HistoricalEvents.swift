@@ -178,15 +178,29 @@ public enum HistoricalEvents {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
         guard let scId = r.regimes.historicalScenarioId.optionalString, !scId.isEmpty else { return }
         let curDay = r.world.day.optionalNumber.map(Int.init) ?? 0
-        // 仅当存在「尚未拍板」的交互决策事件时暂缓下一条；已自动结算的历史号外满 6 日自动收起，绝不阻塞后续历史大事件与 64× 看海
+        // v15.0.0：永不卡死的事件守护与排队推进——
+        // 1) 已自动结算的历史号外满 6 日自动收起；
+        // 2) 未批阅的交互抉择若因断线/无头看海滞留超 45 游戏日（或非玩家涉事且切回史实路线），自动按史实默认项落地，绝不阻塞后续历史进程！
         if !r.regimes.pendingEvent.isNull {
-            if !r.regimes.pendingEvent.resolved.isTruthy {
-                return
-            }
             let firedDay = r.regimes.pendingEvent.firedDay.asInt
-            if curDay - firedDay >= 6 {
+            if !r.regimes.pendingEvent.resolved.isTruthy {
+                if curDay - firedDay >= 45 {
+                    let stuckId = r.regimes.pendingEvent.id.optionalString ?? ""
+                    let histIdx = r.regimes.pendingEvent.choices.asArray.firstIndex(where: { $0.isHistorical.isTruthy }) ?? 0
+                    _ = resolveChoice(r, eventId: stuckId, choiceIndex: histIdx)
+                } else {
+                    return
+                }
+            } else if curDay - firedDay >= 6 {
                 r.regimes.pendingEvent = .null
             }
+        }
+        // 若事件队列中有同月并发触发的待批事件，优先出队呈现
+        if r.regimes.pendingEvent.isNull, !r.regimes.eventQueue.isNull, r.regimes.eventQueue.length > 0 {
+            let queued = r.regimes.eventQueue.asArray
+            r.regimes.pendingEvent = queued[0]
+            r.regimes.eventQueue = .array(Array(queued.dropFirst()))
+            if !r.regimes.pendingEvent.resolved.isTruthy { return }
         }
         let curYear = HistoricalEra.displayYear(r)
         let curMonth: Int = {
@@ -412,6 +426,12 @@ public enum HistoricalEvents {
         r.regimes.pendingEvent = .null
         if !alreadyResolved && code != "ack", let ev = allEvents.first(where: { $0.id == (cur.id.optionalString ?? "") }) {
             applyEffectCode(r, code: code, ev: ev, chosenTitle: title)
+        }
+        // 若同月队列中仍有待批历史事件，自动无缝出队衔接下一条
+        if r.regimes.pendingEvent.isNull, !r.regimes.eventQueue.isNull, r.regimes.eventQueue.length > 0 {
+            let queued = r.regimes.eventQueue.asArray
+            r.regimes.pendingEvent = queued[0]
+            r.regimes.eventQueue = .array(Array(queued.dropFirst()))
         }
         return (true, "已批阅历史事件")
     }
@@ -766,7 +786,12 @@ public enum HistoricalEvents {
         if Wars.relation(r, attacker, defender)?.status.asString == "war" { return }
         DiplomacyDeep.breakTreatiesOnWar(r, attacker, defender)
         DiplomacyDeep.adjustOpinionMod(r, attacker, defender, delta: -60)
-        // v14.0.0 修复：严格传递 callAllies 与 isOpening: false，彻底消灭苏联攻波兰误拖英法对苏开战 & 九一八一日全国同盟宣战缺陷！
+        // v15.0.0 修复：先确保 statecraft.relations 存在关系条目，避免 registerHistoricalWarDirectly 因 relation==nil 静默失败导致「无战役幽灵战争（军队永不出兵）」！
+        if Wars.relation(r, attacker, defender) == nil {
+            let rel = JS.object()
+            rel.a = JS(attacker); rel.b = JS(defender); rel.status = JS("peace"); rel.sinceDay = r.world.day.clone()
+            r.world.statecraft.relations.push(rel)
+        }
         if let scId = r.regimes.historicalScenarioId.optionalString,
            let sc = HistoricalScenarios.scenario(id: scId),
            HistoricalScenarios.registerHistoricalWarDirectly(r, attacker: attacker, defender: defender, casusBelli: reason, scenario: sc, callAllies: callAllies, isOpening: false) {
@@ -775,13 +800,16 @@ public enum HistoricalEvents {
             DiplomacyBridge.reconcile(r)
             return
         }
+        // 兜底路径：同样注册完整 nativeWars.campaigns 战役，确保 ArmyOrders.enemies() 立即识别并发兵进攻！
         if let rel = Wars.relation(r, attacker, defender) {
             rel.status = JS("war")
             rel.sinceDay = r.world.day.clone()
-        } else {
-            let rel = JS.object()
-            rel.a = JS(attacker); rel.b = JS(defender); rel.status = JS("war"); rel.sinceDay = r.world.day.clone()
-            r.world.statecraft.relations.push(rel)
+        }
+        let aSid = Wars.stateNumber(r, attacker), dSid = Wars.stateNumber(r, defender)
+        if aSid > 0 && dSid > 0 {
+            let p0 = JS.object(); p0.stateId = JS(aSid); p0.side = JS(0); p0.isLeader = JS(true)
+            let p1 = JS.object(); p1.stateId = JS(dSid); p1.side = JS(1); p1.isLeader = JS(true)
+            _ = Wars.register(r, attacker: attacker, defender: defender, goals: .array(), members: .array([p0, p1]))
         }
         if callAllies, let defAl = Vassals.allianceOf(r, defender) {
             for m in defAl.members.asArray.map(\.asString) where m != defender && m != attacker && Vassals.alive(r, m) {
@@ -790,6 +818,7 @@ public enum HistoricalEvents {
                 }
             }
         }
+        War26.reconcileForces(r, [])
         DiplomacyBridge.reconcile(r)
     }
 

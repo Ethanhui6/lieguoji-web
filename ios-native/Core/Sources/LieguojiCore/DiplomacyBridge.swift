@@ -30,18 +30,29 @@ public enum DiplomacyBridge {
         s.relations.push(p); Vassals.bump(s)
         return p
     }
-    /// reconcileNativeDiplomacy46: each ended war counts once for its pairs.
+    /// reconcileNativeDiplomacy46: each ended war counts once for its pairs (v15.0.0: O(1) fast-path skips already-reconciled ended wars!).
+    private static var reconciledCache: (run: ObjectIdentifier, endedCount: Int, doneIds: Set<Int>)?
     public static func reconcile(_ r: JS) {
         let s = r.nativeDiplomacy
-        for w in r.nativeWars.campaigns.asArray where !w.endedTick.isNull {
+        let campaigns = r.nativeWars.campaigns.asArray
+        let rid = ObjectIdentifier(r)
+        var endedCount = 0
+        for w in campaigns where !w.endedTick.isNull { endedCount += 1 }
+        if let c = reconciledCache, c.run == rid, c.endedCount == endedCount { return }
+        var done = (reconciledCache?.run == rid ? reconciledCache!.doneIds : Set<Int>())
+        for w in campaigns where !w.endedTick.isNull {
+            let wid = w.id.asInt
+            if done.contains(wid) { continue }
             for (a, b) in Wars.diplomaticEndPairs(r.nativeWars, w) {
                 let p = relation(r, a, b)
-                if p.endedWarIds.asArray.contains(where: { $0.asInt == w.id.asInt }) { continue }
+                if p.endedWarIds.asArray.contains(where: { $0.asInt == wid }) { continue }
                 p.endedWarIds.push(w.id.clone())
                 if !p.warCount.isNull { p.warCount = JS(p.warCount.asNumber + 1) }
                 p.lastWar = JS(f(r.life.gameTime.asNumber)); Vassals.bump(s)
             }
+            done.insert(wid)
         }
+        reconciledCache = (rid, endedCount, done)
     }
     /// advanceDiplomaticSchedule46.
     public static func schedule(_ r: JS, update: (String) -> Void) {

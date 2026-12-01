@@ -835,12 +835,14 @@ extension Regimes {
             b.powerBias = JS(atWar ? "military" : "council")
         }
 
-        // 4. 共和与立宪议会四年定期换届大选（议席随战局、国库与清廉度真实摆动）
+        // 4. 共和与立宪议会四年定期换届大选（v15.0.0：严格总和=100且每党≥1席，大选后降序排位确保 list[0] 恒为执政党！）
         let st = style(r, id)
         if key > 0 && key % 48 == 0 && st.parties && st.single == nil {
             if b.parties.isNull { b.parties = parties(r, id, st, seed: key) }
-            let list = b.parties.asArray
+            var list = b.parties.asArray
             if list.count >= 2 {
+                // 先按现席位降序确认真实执政党，避免 incumbentSwing 错打反对党
+                list.sort { $0.seats.asInt != $1.seats.asInt ? $0.seats.asInt > $1.seats.asInt : $0.name.asString < $1.name.asString }
                 let defeat = defeatPenalty(r, id)
                 let incumbentSwing: Double = (defeat > 0.05 || corrupt > 40 || outlook.stability < 45) ? -14.0 : 8.0
                 var raw = [Double]()
@@ -850,29 +852,32 @@ extension Regimes {
                     raw.append(max(4.0, cur + (i == 0 ? incumbentSwing : -incumbentSwing / Double(list.count - 1)) + jitter))
                 }
                 let total = max(1.0, raw.reduce(0, +))
-                var rem = 100
-                for i in list.indices {
-                    let s = i == list.count - 1 ? rem : max(3, min(rem, Int((raw[i] / total * 100.0).rounded())))
-                    list[i].seats = JS(s)
-                    rem -= s
+                var seatsArr = raw.map { max(1, Int(($0 / total * 100.0).rounded())) }
+                let diff = 100 - seatsArr.reduce(0, +)
+                if let topIdx = seatsArr.indices.max(by: { seatsArr[$0] < seatsArr[$1] }) {
+                    seatsArr[topIdx] = max(1, seatsArr[topIdx] + diff)
                 }
+                for i in list.indices { list[i].seats = JS(seatsArr[i]) }
+                list.sort { $0.seats.asInt != $1.seats.asInt ? $0.seats.asInt > $1.seats.asInt : $0.name.asString < $1.name.asString }
                 b.parties = .array(list)
-                let winner = list.max { $0.seats.asInt < $1.seats.asInt }?.name.asString ?? "执政联盟"
+                let winner = list[0].name.asString
+                let coalition = list[0].seats.asInt < 50
                 if seats(r, id).elected { _ = seat(r, id) }
                 ensurePremier(r, id)
+                let winDesc = coalition ? "\(winner)牵头组建联合内阁" : "\(winner)赢得多数单独执政"
                 _ = People.announce(r, kind: "politics",
-                                    text: "\(n.name.asString)举行换届大选，\(winner)胜出执政",
-                                    reason: "四年一届常规议会改选落幕，\(winner)赢得最多议席并主导新一届\(lex.courtSectionTitle)。",
+                                    text: "\(n.name.asString)举行换届大选，\(winDesc)",
+                                    reason: "四年一届常规议会改选落幕，\(winner)以 \(list[0].seats.asInt) 席位居第一大党并主导新一届\(lex.courtSectionTitle)。",
                                     nations: [id], province: Rebellion.capitalProvince(r, id))
             }
         }
     }
 
-    /// v5.2.0 真实历史君主与执政更迭引擎（仅 App 模式）：
-    /// 1) 战时亲征阵亡/殉国（打仗或失地时君主显著更易变更）；
-    /// 2) 战败兵变废立 / 逼宫禅让（失地、昏君或重败引发政权换主）；
-    /// 3) 共和/联邦四年任期轮替（8 年连任上限）；
-    /// 4) 历史平均在位年限校准（约 12–18 年，不再动辄在位四五十载）。
+    /// v5.2.0 / v15.0.0 真实历史君主与执政更迭引擎（仅 App 模式）：
+    /// 1) 战时亲征阵亡/殉国（历史名君/现代战时元首仅在国家濒临亡国时才可能殉国，杜绝二战开局三个月随机阵亡！）；
+    /// 2) 战败兵变废立 / 逼宫禅让；
+    /// 3) 共和/联邦四年任期轮替（尊重史实终身领袖保护）；
+    /// 4) 历史平均在位年限校准。
     static func rulerTurnoverMonth(_ r: JS, _ n: JS, _ id: String, _ key: Int) {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
         guard !isBlank(r, id), monthLandCount(r, id) > 0 else { return }
@@ -885,17 +890,22 @@ extension Regimes {
         let age = ldr.age.asInt
         let atWar = isAtWar(r, id)
         let lost = monthLostCount(r, id)
+        let landNow = monthLandCount(r, id)
         let polity = r.civilization.nations[id].polity.optionalString ?? "Kingdom"
         let eval = rulerAssessment(r, id)
+        let isModernHead = HistoricalEra.current(r).isModernAirEra
+        let isHistImportant = ldr.isHistoricallyImportant.isTruthy
+        let isLifetimeProtected = !r.regimes.historicalTermPolicy.isNull && r.regimes.historicalTermPolicy[id].isLifetimeRuler.isTruthy
+        let collapsing = landNow <= 2 || (lost >= 4 && Double(lost) >= Double(landNow + lost) * 0.55)
 
-        // 1. 战时御驾亲征阵亡 / 城破殉国
-        if atWar && age >= 16 {
+        // 1. 战时御驾亲征阵亡 / 城破殉国（现代元首不亲自冲阵，史实核心领袖非国家濒亡不随机暴毙）
+        if atWar && age >= 16 && (!isModernHead || collapsing) && (!isHistImportant || collapsing || reignYears >= 10.0) {
             let mil = People.skills(ldr).military
             let martialRuler = mil >= 62 || rulerHas(r, id, { $0.id.optionalString == "Brave" || $0.id.optionalString == "Conqueror" })
-            var kiaRisk = 0.011
+            var kiaRisk = isHistImportant ? 0.004 : 0.011
             if lost >= 1 { kiaRisk += 0.014 }
             if lost >= 3 { kiaRisk += 0.016 }
-            if martialRuler { kiaRisk += 0.008 }
+            if martialRuler && !isModernHead { kiaRisk += 0.008 }
             if chance("\(id)|\(key)|war_kia") < kiaRisk {
                 People.die(r, ldr, cause: "battle")
                 Government.refreshLeaderCombat(r)
@@ -903,10 +913,11 @@ extension Regimes {
             }
         }
 
-        // 2. 战败兵变废立 / 逼宫禅让（战争年代失地重败或昏君当政时高频变动）
+        // 2. 战败兵变废立 / 逼宫禅让（史实终身领袖仅在国家剧烈崩溃/失地过半时才会遭政变废立）
         let shock = defeatPenalty(r, id)
         let outlook = coupOutlook(r, id)
-        if reignYears >= 0.75 && (shock >= 0.18 || (atWar && lost >= 2) || (eval.tier <= -1 && (atWar || outlook.stability < 46))) {
+        let canMutiny = (!isLifetimeProtected && !isHistImportant) || collapsing || (shock >= 0.35 && outlook.stability < 32)
+        if canMutiny && reignYears >= 0.75 && (shock >= 0.18 || (atWar && lost >= 2) || (eval.tier <= -1 && (atWar || outlook.stability < 46))) {
             var mutinyRisk = 0.022
             if lost >= 2 { mutinyRisk += 0.024 }
             if shock >= 0.25 { mutinyRisk += 0.022 }
@@ -945,8 +956,8 @@ extension Regimes {
             }
         }
 
-        // 3. 共和与联邦四年定期换届（严格执行 8 年两届上限；战败失势满 4 年必换人）
-        if (polity == "Republic" || polity == "Federation") && reignYears >= 4.0 && key % 12 == 0 {
+        // 3. 共和与联邦四年定期换届（严格执行 8 年两届上限；尊重史实终身元首保护）
+        if !isLifetimeProtected && (polity == "Republic" || polity == "Federation") && reignYears >= 4.0 && key % 12 == 0 {
             let mustRotate = reignYears >= 8.0 || shock >= 0.1 || outlook.stability < 50 || chance("\(id)|\(key)|rep_rot") < 0.58
             if mustRotate {
                 let stateId = r.people.nations[id].id.asInt
@@ -1067,7 +1078,7 @@ extension NativeEngine {
             let st = Regimes.style(r, id)
             guard st.parties && st.single == nil else { return (false, "该国当前体制不设多党议会选举。") }
             if b.parties.isNull { b.parties = Regimes.parties(r, id, st, seed: max(1, r.regimes.month.asInt)) }
-            let parties = b.parties.asArray
+            var parties = b.parties.asArray
             guard parties.count >= 2 else { return (false, "该国当前体制不设多党议会选举。") }
             let seed = "\(r.world.custom.seed.asString)|snap|\(id)|\(r.clock.tick.asInt)"
             var weights = [Double]()
@@ -1075,15 +1086,15 @@ extension NativeEngine {
                 weights.append(Double(Opening.hash("\(seed)|\(i)") % 80) + 12.0)
             }
             let sum = max(1, weights.reduce(0, +))
-            var rem = 100
-            for i in parties.indices {
-                let s = i == parties.count - 1 ? rem : max(5, Int((weights[i] / sum * 100).rounded()))
-                let actual = min(rem, s)
-                parties[i].seats = JS(actual)
-                rem -= actual
+            var seatsArr = weights.map { max(1, Int(($0 / sum * 100.0).rounded())) }
+            let diff = 100 - seatsArr.reduce(0, +)
+            if let topIdx = seatsArr.indices.max(by: { seatsArr[$0] < seatsArr[$1] }) {
+                seatsArr[topIdx] = max(1, seatsArr[topIdx] + diff)
             }
+            for i in parties.indices { parties[i].seats = JS(seatsArr[i]) }
+            parties.sort { $0.seats.asInt != $1.seats.asInt ? $0.seats.asInt > $1.seats.asInt : $0.name.asString < $1.name.asString }
             b.parties = .array(parties)
-            let winner = parties.max { $0.seats.asInt < $1.seats.asInt }?.name.asString ?? "新内阁"
+            let winner = parties[0].name.asString
             if Regimes.seats(r, id).elected { _ = Regimes.seat(r, id) }
             Regimes.ensurePremier(r, id)
             let text = "\(n.name.asString)提前举行大选，\(winner)胜出组阁"
@@ -1140,9 +1151,11 @@ extension NativeEngine {
             }
             guard gained > 0 else { return (false, "该党已几乎独占全部议席。") }
             list[partyIndex].seats = JS(list[partyIndex].seats.asInt + gained)
-            b.parties = .array(list)
             let pName = list[partyIndex].name.asString
-            return (true, "已扶持\(pName)增席 +\(gained)（现占 \(list[partyIndex].seats.asInt) 席）。")
+            let newSeats = list[partyIndex].seats.asInt
+            list.sort { $0.seats.asInt != $1.seats.asInt ? $0.seats.asInt > $1.seats.asInt : $0.name.asString < $1.name.asString }
+            b.parties = .array(list)
+            return (true, "已扶持\(pName)增席 +\(gained)（现占 \(newSeats) 席）。")
 
         case "appoint":
             guard list.indices.contains(partyIndex) else { return (false, "所选党派无效。") }
@@ -1158,8 +1171,9 @@ extension NativeEngine {
                     if take > 0 { list[i].seats = JS(s - take); pulled += take }
                 }
                 list[partyIndex].seats = JS(cur + pulled)
-                b.parties = .array(list)
             }
+            list.sort { $0.seats.asInt != $1.seats.asInt ? $0.seats.asInt > $1.seats.asInt : $0.name.asString < $1.name.asString }
+            b.parties = .array(list)
             Regimes.ensurePremier(r, id)
             let line = Regimes.platform(pName)
             let text = "\(stateName)任命\(pName)组阁执政"

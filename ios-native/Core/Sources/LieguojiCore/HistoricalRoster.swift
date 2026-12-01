@@ -716,12 +716,15 @@ public enum HistoricalRoster {
         polity: String
     ) -> JS {
         let pid = allocatePersonId(r)
-        let name = specJS.name.optionalString ?? "无名"
-        let surname = specJS.surname.optionalString ?? ""
-        let given = specJS.given.optionalString ?? name
+        let rawSurname = specJS.surname.optionalString ?? ""
+        let rawGiven = specJS.given.optionalString ?? ""
+        let rawName = specJS.name.optionalString ?? ""
+        let gender = specJS.gender.optionalNumber.map(Int.init) ?? 0
+        let name = !rawName.isEmpty ? rawName : NamingCatalog.formatPerson(culture: culture, given: rawGiven, house: rawSurname, gender: gender)
+        let surname = rawSurname
+        let given = !rawGiven.isEmpty ? rawGiven : name
         let title = specJS.title.optionalString ?? ""
         let age = max(18, min(68, specJS.age.optionalNumber.map(Int.init) ?? 35))
-        let gender = specJS.gender.optionalNumber.map(Int.init) ?? 0
         let mil = max(10, min(100, specJS.military.optionalNumber.map(Int.init) ?? 65))
         let adm = max(10, min(100, specJS.administrative.optionalNumber.map(Int.init) ?? 65))
         let dip = max(10, min(100, specJS.diplomatic.optionalNumber.map(Int.init) ?? 65))
@@ -1529,8 +1532,8 @@ public enum HistoricalRoster {
               f("蒙", "蒙氏将门", 58, 70),
           ],
           parties: [pt("法家变法派", 54), pt("宗室勋贵派", 28), pt("客卿纵横派", 18)],
-          power: pw(ind: 2.2, mp: 1.85, mil: 5, eco: 4, sta: 5, nav: 1, fleets: 0, ships: 2, navBonus: 0.0,
-                    traits: ["WellTrained", "FieldCombatElite", "Conqueror", "SiegeCapture"], lifetime: true, term: 40, warSupport: 86)
+          power: pw(ind: 2.95, mp: 2.25, mil: 6, eco: 5, sta: 5, nav: 1, fleets: 0, ships: 2, navBonus: 0.0,
+                    traits: ["WellTrained", "FieldCombatElite", "Conqueror", "SiegeCapture"], lifetime: true, term: 40, warSupport: 90, startArmies: 10, maxArmies: 18)
         ),
         // 1 赵
         n(1,
@@ -1548,7 +1551,7 @@ public enum HistoricalRoster {
           ],
           families: [
               f("赵", "赵氏宗室", 86, 80, ruling: true),
-              f("赵", "平原君赵胜府", 72, 66),
+              f("平原", "平原君赵胜府", 72, 66),
               f("廉", "廉氏将门", 64, 68),
               f("李", "李氏边将", 60, 72),
           ],
@@ -1570,7 +1573,7 @@ public enum HistoricalRoster {
           ],
           families: [
               f("田", "田氏宗室", 84, 80, ruling: true),
-              f("田", "靖郭孟尝旧族", 62, 54),
+              f("孟尝", "靖郭孟尝旧族", 62, 54),
               f("后", "后氏外戚", 56, 62),
           ],
           parties: [pt("重商渔盐派", 44), pt("田氏宗族派", 34), pt("稷下清议派", 22)],
@@ -1746,8 +1749,8 @@ public enum HistoricalRoster {
               f("陈", "颍川陈氏", 64, 66),
           ],
           parties: [pt("唯才是举派", 46), pt("颍川士族派", 30), pt("谯沛将门派", 24)],
-          power: pw(ind: 2.35, mp: 1.95, mil: 5, eco: 5, sta: 5, nav: 2, fleets: 2, ships: 5, navBonus: 0.08,
-                    traits: ["WellTrained", "FieldCombatElite", "Conqueror", "StrengthenCore"], lifetime: true, term: 40, warSupport: 84)
+          power: pw(ind: 3.05, mp: 2.35, mil: 6, eco: 5, sta: 5, nav: 2, fleets: 2, ships: 5, navBonus: 0.08,
+                    traits: ["WellTrained", "FieldCombatElite", "Conqueror", "StrengthenCore"], lifetime: true, term: 40, warSupport: 88, startArmies: 10, maxArmies: 18)
         ),
         // 1 孙吴
         n(1,
@@ -1949,8 +1952,8 @@ public enum HistoricalRoster {
               f("郑", "荥阳郑氏", 64, 64),
           ],
           parties: [pt("关陇将门派", 42), pt("山东士族派", 32), pt("科举新进派", 26)],
-          power: pw(ind: 2.85, mp: 2.15, mil: 5, eco: 5, sta: 5, nav: 3, fleets: 2, ships: 5, navBonus: 0.14,
-                    traits: ["StrengthenCore", "WellTrained", "HomelandDefense", "ManifestDestiny"], lifetime: true, term: 40, warSupport: 74)
+          power: pw(ind: 3.55, mp: 2.55, mil: 6, eco: 6, sta: 5, nav: 3, fleets: 2, ships: 5, navBonus: 0.14,
+                    traits: ["StrengthenCore", "WellTrained", "HomelandDefense", "ManifestDestiny"], lifetime: true, term: 40, warSupport: 80, startArmies: 12, maxArmies: 22)
         ),
         // 1 吐蕃
         n(1,
@@ -2265,8 +2268,8 @@ public enum HistoricalRoster {
               f("丹羽", "丹羽家", 68, 78),
           ],
           parties: [pt("尾张革新派", 56), pt("谱代家臣派", 44)],
-          power: pw(ind: 1.95, mp: 1.35, mil: 5, eco: 5, sta: 5, nav: 3, fleets: 1, ships: 5, navBonus: 0.14,
-                    traits: ["FieldCombatElite", "Conqueror", "WellTrained", "SiegeCapture"], lifetime: true, term: 40, warSupport: 86, startArmies: 4, maxArmies: 10)
+          power: pw(ind: 2.45, mp: 1.55, mil: 6, eco: 5, sta: 5, nav: 3, fleets: 1, ships: 5, navBonus: 0.14,
+                    traits: ["FieldCombatElite", "Conqueror", "WellTrained", "SiegeCapture"], lifetime: true, term: 40, warSupport: 90, startArmies: 6, maxArmies: 14)
         ))
         // 1 今川
         out.append(n(1,
@@ -2732,8 +2735,8 @@ public enum HistoricalRoster {
               f("波旁", "波旁保王派", 60, 38),
           ],
           parties: [pt("波拿巴皇室", 46), pt("帝国元帅团", 26), pt("共和派", 16), pt("保王派", 12)],
-          power: pw(ind: 2.90, mp: 1.85, mil: 6, eco: 5, sta: 5, nav: 4, fleets: 3, ships: 6, navBonus: 0.20,
-                    traits: ["Conqueror", "FieldCombatElite", "WellTrained", "SiegeCapture"], lifetime: true, term: 40, warSupport: 86)
+          power: pw(ind: 3.85, mp: 2.35, mil: 7, eco: 6, sta: 5, nav: 4, fleets: 3, ships: 6, navBonus: 0.20,
+                    traits: ["Conqueror", "FieldCombatElite", "WellTrained", "SiegeCapture"], lifetime: true, term: 40, warSupport: 92, startArmies: 16, maxArmies: 28)
         ),
         // 1 俄罗斯帝国
         n(1,
@@ -2941,8 +2944,8 @@ public enum HistoricalRoster {
               f("兴登堡", "普鲁士容克将门", 74, 78),
           ],
           parties: [pt("社会民主党", 35), pt("中央党", 28), pt("德意志保守党", 22), pt("国家自由党", 15)],
-          power: pw(ind: 3.30, mp: 1.75, mil: 6, eco: 6, sta: 5, nav: 5, fleets: 4, ships: 8, navBonus: 0.32,
-                    traits: ["WellTrained", "FieldCombatElite", "SiegeCapture", "Conqueror"], lifetime: true, term: 40, warSupport: 88)
+          power: pw(ind: 4.15, mp: 2.15, mil: 7, eco: 6, sta: 6, nav: 5, fleets: 4, ships: 8, navBonus: 0.34,
+                    traits: ["WellTrained", "FieldCombatElite", "SiegeCapture", "Conqueror"], lifetime: true, term: 40, warSupport: 92, startArmies: 18, maxArmies: 32)
         ),
         // 1 奥匈帝国
         n(1,
@@ -3006,8 +3009,8 @@ public enum HistoricalRoster {
               f("格雷", "英国政治世家", 68, 74),
           ],
           parties: [pt("保守党", 42), pt("自由党", 40), pt("工党", 18)],
-          power: pw(ind: 3.40, mp: 1.70, mil: 5, eco: 6, sta: 6, nav: 6, fleets: 6, ships: 10, navBonus: 0.45,
-                    traits: ["WellTrained", "StrengthenCore", "HomelandDefense"], lifetime: true, term: 40, warSupport: 84)
+          power: pw(ind: 3.75, mp: 1.85, mil: 6, eco: 6, sta: 6, nav: 6, fleets: 6, ships: 10, navBonus: 0.45,
+                    traits: ["WellTrained", "StrengthenCore", "HomelandDefense"], lifetime: true, term: 40, warSupport: 86, startArmies: 12, maxArmies: 22)
         ),
         // 4 法国
         n(4,
@@ -3027,8 +3030,8 @@ public enum HistoricalRoster {
               f("施耐德", "克勒佐军工世家", 72, 76),
           ],
           parties: [pt("激进党", 40), pt("社会党", 32), pt("共和联盟", 28)],
-          power: pw(ind: 2.55, mp: 1.45, mil: 5, eco: 5, sta: 5, nav: 5, fleets: 4, ships: 7, navBonus: 0.26,
-                    traits: ["HomelandDefense", "FightToTheEnd", "WellTrained"], lifetime: false, term: 5, warSupport: 86)
+          power: pw(ind: 2.90, mp: 1.65, mil: 5, eco: 5, sta: 5, nav: 5, fleets: 4, ships: 7, navBonus: 0.26,
+                    traits: ["HomelandDefense", "FightToTheEnd", "WellTrained"], lifetime: false, term: 5, warSupport: 88, startArmies: 14, maxArmies: 24)
         ),
         // 5 俄罗斯帝国
         n(5,
@@ -3048,8 +3051,8 @@ public enum HistoricalRoster {
               f("尤苏波夫", "俄罗斯大贵族", 68, 66),
           ],
           parties: [pt("立宪民主党", 32), pt("十月党", 26), pt("社会革命党", 24), pt("布尔什维克", 18)],
-          power: pw(ind: 1.15, mp: 2.15, mil: 3, eco: 3, sta: 3, nav: 3, fleets: 3, ships: 5, navBonus: 0.14,
-                    traits: ["HomelandDefense", "CoreDefense"], lifetime: true, term: 40, warSupport: 70)
+          power: pw(ind: 1.85, mp: 2.65, mil: 4, eco: 4, sta: 3, nav: 3, fleets: 3, ships: 5, navBonus: 0.14,
+                    traits: ["HomelandDefense", "CoreDefense"], lifetime: true, term: 40, warSupport: 74, startArmies: 15, maxArmies: 28)
         ),
         // 6 意大利（一战欧洲 20 国细化）
         n(6,
@@ -3423,15 +3426,15 @@ public enum HistoricalRoster {
             }
             return copy
         }
-        // 0 德国 1936 莱茵兰扩军初期：11 支精锐师，战时上限 28
+        // 0 德国 1936 莱茵兰扩军初期：15 支精锐师，战时上限 34
         if let idx = list.firstIndex(where: { $0.nationIndex == 0 }) {
-            list[idx].power.startingArmies = 11
-            list[idx].power.maxArmies = 28
+            list[idx].power.startingArmies = 15
+            list[idx].power.maxArmies = 34
         }
-        // 1 苏联 1936：12 支常备军（战时动员上限 30）
+        // 1 苏联 1936：15 支常备军（战时动员上限 36）
         if let idx = list.firstIndex(where: { $0.nationIndex == 1 }) {
-            list[idx].power.startingArmies = 12
-            list[idx].power.maxArmies = 30
+            list[idx].power.startingArmies = 15
+            list[idx].power.maxArmies = 36
         }
         // 替换 2 大英帝国 1936 真实内阁（斯坦利·鲍德温任首相，张伯伦任财相，丘吉尔为在野主战派警示者）
         if let idx = list.firstIndex(where: { $0.nationIndex == 2 }) {
@@ -3527,9 +3530,9 @@ public enum HistoricalRoster {
               f("施佩尔", "帝国军备官僚系", 72, 80),
           ],
           parties: [pt("国家社会主义德意志工人党", 100)],
-          power: pw(ind: 3.40, mp: 1.75, mil: 6, eco: 6, sta: 5, nav: 4, fleets: 3, ships: 7, navBonus: 0.28,
+          power: pw(ind: 4.25, mp: 2.05, mil: 7, eco: 6, sta: 6, nav: 4, fleets: 3, ships: 7, navBonus: 0.28,
                     traits: ["FieldCombatElite", "Conqueror", "WellTrained", "SiegeCapture", "CavalryTradition"],
-                    lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 92, startArmies: 16, maxArmies: 28)
+                    lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 95, startArmies: 22, maxArmies: 34)
         ),
         // 1 苏联（1939.9 尚未全面转入卫国战争，仅于西线与核心枢纽常备 14 师，严禁在西伯利亚/远东无脑铺兵；开战后可动员至 30 师）
         n(1,
@@ -3553,9 +3556,9 @@ public enum HistoricalRoster {
               f("莫洛托夫", "苏联国家计划委员会", 74, 80),
           ],
           parties: [pt("苏联共产党", 100)],
-          power: pw(ind: 2.30, mp: 2.20, mil: 4, eco: 5, sta: 5, nav: 3, fleets: 3, ships: 6, navBonus: 0.16,
+          power: pw(ind: 2.85, mp: 2.65, mil: 5, eco: 5, sta: 5, nav: 3, fleets: 3, ships: 6, navBonus: 0.16,
                     traits: ["HomelandDefense", "FightToTheEnd", "CoreDefense"],
-                    lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 85, startArmies: 14, maxArmies: 30)
+                    lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 88, startArmies: 18, maxArmies: 36)
         ),
         // 2 大英帝国（1939年9月双首脑：乔治六世为国王，张伯伦任首相，丘吉尔任第一海军大臣兼战时接班人）
         n(2,
@@ -3579,9 +3582,9 @@ public enum HistoricalRoster {
               f("蒙巴顿", "皇家海军勋贵", 74, 80),
           ],
           parties: [pt("保守党", 58), pt("工党", 32), pt("自由党", 10)],
-          power: pw(ind: 3.10, mp: 1.55, mil: 5, eco: 6, sta: 6, nav: 6, fleets: 6, ships: 11, navBonus: 0.45,
+          power: pw(ind: 3.45, mp: 1.70, mil: 5, eco: 6, sta: 6, nav: 6, fleets: 6, ships: 11, navBonus: 0.45,
                     traits: ["WellTrained", "FightToTheEnd", "HomelandDefense", "StrengthenCore"],
-                    lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 86, startArmies: 9, maxArmies: 18),
+                    lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 88, startArmies: 12, maxArmies: 22),
           familyRelations: [fr("丘吉尔", "张伯伦", -28)]
         ),
         // 3 法国
@@ -3621,8 +3624,8 @@ public enum HistoricalRoster {
               f("西科尔斯基", "波兰宪政抵抗派", 72, 72),
           ],
           parties: [pt("萨纳齐亚阵营", 48), pt("波兰人民党", 28), pt("波兰国家党", 24)],
-          power: pw(ind: 1.40, mp: 1.20, mil: 3, eco: 4, sta: 4, nav: 2, fleets: 1, ships: 4, navBonus: 0.10,
-                    traits: ["FightToTheEnd", "HomelandDefense", "CavalryTradition"], lifetime: false, term: 5, warSupport: 88, startArmies: 7, maxArmies: 11)
+          power: pw(ind: 1.15, mp: 1.10, mil: 3, eco: 4, sta: 4, nav: 2, fleets: 1, ships: 4, navBonus: 0.10,
+                    traits: ["FightToTheEnd", "HomelandDefense", "CavalryTradition"], lifetime: false, term: 5, warSupport: 86, startArmies: 6, maxArmies: 10)
         ),
         // 5 意大利王国（双首脑：维托里奥·埃马努埃莱三世为国王，墨索里尼为国家领袖兼首相掌实权）
         n(5,
@@ -4034,9 +4037,9 @@ public enum HistoricalRoster {
               f("三井", "三井物产财阀", 74, 74),
           ],
           parties: [pt("大政翼赞会", 100)],
-          power: pw(ind: 3.85, mp: 1.55, mil: 6, eco: 6, sta: 5, nav: 6, fleets: 6, ships: 12, navBonus: 0.55,
+          power: pw(ind: 4.40, mp: 1.85, mil: 7, eco: 6, sta: 6, nav: 6, fleets: 6, ships: 12, navBonus: 0.55,
                     traits: ["FieldCombatElite", "WellTrained", "Conqueror", "SiegeCapture", "FightToTheEnd"],
-                    lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 94, startArmies: 14, maxArmies: 24),
+                    lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 96, startArmies: 18, maxArmies: 28),
           familyRelations: [
               fr("东条", "山本", -48),
               fr("东条", "近卫", -26),
@@ -4111,7 +4114,7 @@ public enum HistoricalRoster {
           ],
           notables: [
               p("欧仁·莫尔当", "莫尔当", "欧仁", "印支驻军司令", 56, 76, 74, 70, 72, ["Veteran", "Patient"], "WarCommander", "河内驻军总指挥"),
-              p("胡志明", "阮", "胡志明", "越盟领袖", 51, 82, 88, 90, 94, ["Visionary", "Charismatic", "Patient", "NaturalLeader"], "Diplomat", "越南民族独立领袖"),
+              p("胡志明", "胡", "志明", "越盟领袖", 51, 82, 88, 90, 94, ["Visionary", "Charismatic", "Patient", "NaturalLeader"], "Diplomat", "越南民族独立领袖"),
           ],
           families: [
               f("德古", "河内殖民总督府", 78, 80, ruling: true),
@@ -4201,8 +4204,8 @@ public enum HistoricalRoster {
           ],
           families: [f("尼米兹", "美军太平洋司令部", 90, 86, ruling: true)],
           parties: [pt("美军太平洋战区司令部", 100)],
-          power: pw(ind: 3.60, mp: 1.45, mil: 6, eco: 6, sta: 6, nav: 6, fleets: 6, ships: 12, navBonus: 0.52,
-                    traits: ["WellTrained", "FieldCombatElite", "StrengthenCore"], lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 94)
+          power: pw(ind: 4.50, mp: 1.90, mil: 7, eco: 6, sta: 6, nav: 6, fleets: 6, ships: 12, navBonus: 0.52,
+                    traits: ["WellTrained", "FieldCombatElite", "StrengthenCore"], lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 94, startArmies: 12, maxArmies: 24)
         ),
     ]
 
@@ -4231,9 +4234,9 @@ public enum HistoricalRoster {
               f("杜勒斯", "华盛顿外交战略世家", 74, 78),
           ],
           parties: [pt("民主党", 54), pt("共和党", 46)],
-          power: pw(ind: 4.00, mp: 1.90, mil: 6, eco: 6, sta: 6, nav: 6, fleets: 6, ships: 12, navBonus: 0.48,
+          power: pw(ind: 4.80, mp: 2.20, mil: 7, eco: 6, sta: 6, nav: 6, fleets: 6, ships: 12, navBonus: 0.48,
                     traits: ["WellTrained", "StrengthenCore", "ManifestDestiny", "FieldCombatElite"],
-                    lifetime: false, term: 4, nukes: 4, nucProg: 40.0, reactors: 3, warSupport: 80, startArmies: 14, maxArmies: 28)
+                    lifetime: false, term: 4, nukes: 4, nucProg: 40.0, reactors: 3, warSupport: 84, startArmies: 18, maxArmies: 34)
         ),
         // 1 苏联
         n(1,
@@ -4256,9 +4259,9 @@ public enum HistoricalRoster {
               f("库尔恰托夫", "苏联核科研与军工系", 76, 82),
           ],
           parties: [pt("苏联共产党", 100)],
-          power: pw(ind: 2.85, mp: 2.10, mil: 6, eco: 5, sta: 5, nav: 5, fleets: 4, ships: 8, navBonus: 0.28,
+          power: pw(ind: 3.80, mp: 2.55, mil: 7, eco: 5, sta: 6, nav: 5, fleets: 4, ships: 8, navBonus: 0.28,
                     traits: ["HomelandDefense", "FightToTheEnd", "WellTrained", "Conqueror"],
-                    lifetime: true, term: 40, nukes: 2, nucProg: 30.0, reactors: 2, warSupport: 86, startArmies: 16, maxArmies: 30)
+                    lifetime: true, term: 40, nukes: 2, nucProg: 30.0, reactors: 2, warSupport: 88, startArmies: 18, maxArmies: 34)
         ),
         // 2 中华人民共和国
         n(2,

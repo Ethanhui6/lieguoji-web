@@ -635,9 +635,15 @@ extension NativeEngine {
         o.reforms = .array(eraReforms.map { f in let x = JS.object(); x.id = JS(f.id); x.name = JS(f.name); x.text = JS(f.text); x.on = JS(held.contains(f.id)); return x })
         o.faiths = faithShares(id)
         let book = r.regimes.isNull ? JS.null : r.regimes.nations[id]
-        // Each party with its line and what that line does in government.
-        o.parties = book.isNull || book.parties.isNull ? .array() : .array(book.parties.asArray.map { p in
-            let x = p.clone(), line = Regimes.platform(p.name.asString); x.line = JS(line.name); x.effect = JS(line.text); x.policies = .array(line.policies.map { JS($0) }); return x
+        // Each party with its line, ruling status, ideological axis, and coalition indicator (sorted descending by seats).
+        let sortedParties: [JS] = (book.isNull || book.parties.isNull) ? [] : book.parties.asArray.sorted { $0.seats.asInt != $1.seats.asInt ? $0.seats.asInt > $1.seats.asInt : $0.name.asString < $1.name.asString }
+        o.parties = .array(sortedParties.enumerated().map { idx, p in
+            let x = p.clone(), line = Regimes.platform(p.name.asString)
+            x.line = JS(line.name); x.effect = JS(line.text); x.policies = .array(line.policies.map { JS($0) })
+            x.ruling = JS(idx == 0)
+            x.coalition = JS(idx == 0 && p.seats.asInt < 50 && sortedParties.count >= 2)
+            x.axis = JS(line.axis)
+            return x
         })
         // 国家加成 (自定义) in percent, unset ones as 0.
         let bonus = JS.object()
@@ -654,8 +660,9 @@ extension NativeEngine {
         } else { o.alliance = .null }
         o.overlord = JS(nationIndex(Vassals.overlord(r, id)))
         o.vassals = .array(r.vassals.records.asArray.filter { $0.endedTick.isNull && $0.overlordId.asString == id }.map { JS(nationIndex($0.vassalId.asString)) })
-        // Wars (campaign-card47): sides, goals, losses, duration.
-        let stateNation = Dictionary(uniqueKeysWithValues: r.nativeWars.nationIds.asArray.map { ($0[0].asInt, $0[1].asString) })
+        // Wars (campaign-card47): sides, goals, losses, duration. (v15.0.0: guard duplicate stateIds against fatalError!)
+        let stateNation = Dictionary(r.nativeWars.nationIds.asArray.map { ($0[0].asInt, $0[1].asString) },
+                                     uniquingKeysWith: { first, _ in first })
         // Truces still blocking a declaration (truce46), years left; for the 外交 section.
         let dw = DiplomacyBridge.world(r)
         o.truces = .array(nations.indices.compactMap { j -> JS? in
@@ -717,11 +724,17 @@ extension NativeEngine {
         v.skills = .array(["charisma", "military", "diplomatic", "administrative"].map { k in let s = b[k].optionalNumber ?? 0; return JS(s.isFinite ? s.rounded() : 0) })
         return v
     }
-    /// The 人物 section: monarch, heir of the ruling family, office holders (offices47 assignments).
+    /// The 人物 section: ruler (localized title for republics/federations/monarchies!), heir of the ruling family, office holders.
     func people(_ id: String) -> JS {
         let r = run, out = JS.array()
+        let civ = r.civilization.nations[id]
+        let styleId = r.regimes.isNull ? nil : Regimes.style(r, id).id
+        let lex = LocalizationEngine.lexicon(culture: civ.cultureId.optionalString, polity: civ.polity.optionalString, style: styleId)
         let leaderId = r.people.nations[id].leaderId
-        if !leaderId.isNull, let p = People.person(r, leaderId.asInt) { out.push(personView(p, role: "君主")) }
+        if !leaderId.isNull, let p = People.person(r, leaderId.asInt) {
+            let roleTitle = (p.historicalTitle.optionalString.flatMap { $0.isEmpty ? nil : $0 }) ?? (lex.isRepublican ? "国家元首" : "君主")
+            out.push(personView(p, role: roleTitle))
+        }
         let ruling = r.nobility.rulingFamilies[id].optionalNumber.map { String(Int($0)) } ?? r.people.nations[id].id.optionalNumber.map { String(Int($0)) }
         if let ruling, let heir = r.kin.families[ruling].heirId.optionalNumber, heir > 0, let p = People.person(r, Int(heir)), p.isAlive.asBool { out.push(personView(p, role: "继承人")) }
         let book = r.offices47.nations[id]

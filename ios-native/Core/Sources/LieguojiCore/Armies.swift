@@ -123,7 +123,8 @@ public enum Armies {
         let indIdx = NuclearWarfare.industryIndex(r, nationId: id)
         let mpScale = NuclearWarfare.manpowerScale(r, nationId: id)
         let mobMult = NuclearWarfare.mobilization(r, nationId: id).milProdMult
-        let powerFactor = max(0.45, min(2.40, (0.55 + 0.45 * indIdx) * mpScale * mobMult))
+        let greatPowerBoost = indIdx >= 1.8 ? 1.25 : (indIdx >= 1.35 ? 1.12 : 1.0)
+        let powerFactor = max(0.45, min(2.85, (0.55 + 0.45 * indIdx) * mpScale * mobMult * greatPowerBoost))
         let scale = min(1, (80 / Double(max(80, r.world.provinces.length))).squareRoot())
         return max(1, Int((dampedLand * f(Tuning.current.armiesPerProvince * scale) * powerFactor).rounded(.down)))
     }
@@ -220,8 +221,12 @@ public enum Armies {
             // App worlds raise more: up to three a province at home and 2.2 a province in all (900 in the world).
             let app = UnitKinds.enabled
             let bigAppMap = app && !r.regimes.isNull && r.regimes.enabled.isTruthy && allProvinces.count >= 240
-            let perHome = bigAppMap ? 1 : (app ? Tuning.current.armiesAtHome : 1)
-            let globalCap = bigAppMap ? min(Tuning.current.armyCap, 260) : (app ? Tuning.current.armyCap : 500)
+            let warNow = r.world.statecraft.relations.asArray.contains { ($0.a.asString == id || $0.b.asString == id) && $0.status.asString == "war" }
+            let isIndPower = bigAppMap && NuclearWarfare.industryIndex(r, nationId: id) >= 1.65
+            let perHome = bigAppMap ? ((warNow && isIndPower) ? 2 : 1) : (app ? Tuning.current.armiesAtHome : 1)
+            // v15.0.0：大国战时预留扩军配额，防止中立小国填满 260 全局上限后导致交战强国无法征兵！
+            let baseGlobalCap = bigAppMap ? min(Tuning.current.armyCap, 320) : (app ? Tuning.current.armyCap : 500)
+            let globalCap = (bigAppMap && warNow) ? min(Tuning.current.armyCap, baseGlobalCap + 90) : baseGlobalCap
             let cap: Int
             if app && !r.regimes.isNull && r.regimes.enabled.isTruthy {
                 cap = maxArmiesCap(r, nationId: id)

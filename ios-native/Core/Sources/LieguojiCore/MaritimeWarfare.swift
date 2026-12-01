@@ -345,11 +345,13 @@ public enum MaritimeWarfare {
                 let owner = r.portControl.ports[victimPort.provinceId].landOwnerId.asString
                 let raidBoost = rf.meta.admiralSkill == .commerceRaider ? 1.40 : 1.0
                 let loot = (14.0 + Double(rf.ships) * 4.2) * (1.0 + 0.30 * rf.meta.lightShare) * raidBoost
-                if let atkNat = nationById[rf.nation], let defNat = nationById[owner] {
-                    let taken = min(max(0, defNat.gold.asNumber * 0.025), loot)
+                let atkFin = r.finance.nations[rf.nation], defFin = r.finance.nations[owner]
+                if !atkFin.isNull && !defFin.isNull {
+                    let defGold = max(0, defFin.gold.optionalNumber ?? 0)
+                    let taken = min(defGold * 0.025, loot)
                     if taken >= 4 {
-                        defNat.gold = JS(max(0, defNat.gold.asNumber - taken))
-                        atkNat.gold = JS(atkNat.gold.asNumber + taken)
+                        defFin.gold = JS(max(0, defGold - taken))
+                        atkFin.gold = JS((atkFin.gold.optionalNumber ?? 0) + taken)
                         let curXp = r.regimes.fleetMeta[rf.id].xp.optionalNumber ?? 0
                         r.regimes.fleetMeta[rf.id].xp = JS(curXp + 2)
                     }
@@ -388,11 +390,13 @@ public enum MaritimeWarfare {
                             r.regimes.fleetMeta[hf.id].xp = JS(curXp + 2)
                             let chainMult = hf.meta.admiralSkill == .ironChain ? 1.40 : 1.0
                             let spoil = (16.0 + Double(hf.ships) * 4.5) * (1.0 + 0.35 * hf.meta.gunboatShare) * chainMult
-                            if let atkNat = nationById[hf.nation], let defNat = nationById[owner] {
-                                let taken = min(max(0, defNat.gold.asNumber * 0.03), spoil)
+                            let atkFin = r.finance.nations[hf.nation], defFin = r.finance.nations[owner]
+                            if !atkFin.isNull && !defFin.isNull {
+                                let defGold = max(0, defFin.gold.optionalNumber ?? 0)
+                                let taken = min(defGold * 0.03, spoil)
                                 if taken >= 5 {
-                                    defNat.gold = JS(max(0, defNat.gold.asNumber - taken))
-                                    atkNat.gold = JS(atkNat.gold.asNumber + taken)
+                                    defFin.gold = JS(max(0, defGold - taken))
+                                    atkFin.gold = JS((atkFin.gold.optionalNumber ?? 0) + taken)
                                 }
                                 let defDest = r.destiny.nations[owner]
                                 if !defDest.isNull {

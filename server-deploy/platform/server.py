@@ -99,16 +99,16 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "14.0.0"
-DEFAULT_LATEST_BUILD = 199
+DEFAULT_LATEST_VERSION = "15.0.0"
+DEFAULT_LATEST_BUILD = 200
 DEFAULT_RELEASE_NOTES: list[str] = [
-    "【纯 Metal GPU 世界空间国名/地名 + 零跳动 60/120Hz 丝滑行军】全面废除 UIKit 地图地名层，改由 Metal 2048×2048 硬件 mipmap 双通道图集在世界空间直绘国名、都城与兵牌（拖拽/缩放 0 延迟、0 变位、0 模糊）；重写军队 4 点时间轨迹环与 Fritsch-Carlson 单调三次样条 Render-Behind 平滑插值，修复随机帧种子抖动与 0.1 坐标截断，行军过渡如丝顺滑。",
-    "【九州云服 v18 弹性优先接入 · 断线零时间回退】恢复默认 Cloud-First 多端口（8765 → 8443 → 443）容灾接入，断链/切网时彻底禁止静默回落本机旧档引发时间倒跳，锁定屏幕当前日序并指数退避 + resumeWorld 秒续，随时可自由浏览地图或手动切回本机。",
-    "【深度引擎极限压榨 × 钢铁雄心级历史事件公平重构与弹窗重制】实装零分配 ASCII JSON 解析、LGST v2 二进制 labelGrid 与服务端 RAM DecodedStatics LRU（热开局毫秒级）、2 级省域走廊 HPA* 寻路、全轮共享 SupplyContext 与月结上下文；修复 5 大事件机制缺陷（跨年月份门控、独宣隔盟、永久事件 IC、多槽战役 Buff、法案联动动员），新增维希法国/九一八三向抉择/珍珠港真南进北进分叉，并全面重制 HOI4 羊皮纸事件弹窗（实时双方兵力/疆域/IC 对比条、暂隐看战区、全量 20+ 效果徽章、顶栏世界紧张度与 64× 五格控速条）。",
+    "【HOI4/文明时代级弯曲世界空间国名与 0.00ms 滑动零卡顿地名】全新二次贝塞尔脊线国名解算器 + 静态 GPU 顶点缓冲直绘（滑动/缩放 0.00ms CPU 开销、0 变位、fwidth() 锐利抗锯齿），升级 4096×2048 双通道图集、O(C) 空间哈希城市 LOD 与每帧 24 字惰性光栅化，彻底静默冗余 UIKit 文字层。",
+    "【极限引擎提速 × 九州云服 v19 × 36 项高危 Bug 集中修复】单遍融合 Daily.frame / ArmyOrders 批量预索引 / 增量国名缓存（s.labels 提速 25×–40×）/ 惰性 SupplyContext / 战时 AI 快车道消除 18 天断档；九州云服升级 v19（mux-v19 + 重连时间倒退防线），并一次性根除 36 项引擎/渲染/网络/事件/政治/命名缺陷。",
+    "【政治党派意识形态真实化 × 零错乱零卡死 HOI4 事件弹窗 × 强国战力与推进重塑 × 鎏金星盘入场动画】全 12 剧本 100+ 党派/朝堂派系语义意识形态归类与阵营外交亲和、历史元首非正常暴毙保护、人名防重字防无名；彻底重写事件弹窗（竖屏通栏无裁切 + 横屏双栏指挥室 + WrapLayout 零吞触 + 45 日防卡死 + 幽灵战争修复）；强国军力与闪击推进全面拉齐史实，全新鎏金星盘开卷动画支持轻触跳过。",
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
-    "version": 29,
+    "version": 30,
     "notice": "",
     "computeHost": COMPUTE_HOST,
     "pace": {"1": 1, "2": 1, "4": 2, "8": 4, "16": 8, "32": 16, "64": 32},
@@ -159,8 +159,18 @@ CHANGELOG_HISTORY: list[dict[str, Any]] = [
     {
         "version": DEFAULT_LATEST_VERSION,
         "build": DEFAULT_LATEST_BUILD,
-        "date": "2026-11-28",
+        "date": "2026-12-01",
         "lines": list(DEFAULT_RELEASE_NOTES),
+    },
+    {
+        "version": "14.0.0",
+        "build": 199,
+        "date": "2026-11-28",
+        "lines": [
+            "【纯 Metal GPU 世界空间国名/地名 + 零跳动 60/120Hz 丝滑行军】全面废除 UIKit 地图地名层，改由 Metal 硬件 mipmap 双通道图集在世界空间直绘国名、都城与兵牌；重写军队 4 点轨迹环与单调三次样条 Render-Behind 平滑插值。",
+            "【九州云服 v18 弹性优先接入 · 断线零时间回退】恢复默认 Cloud-First 多端口容灾接入，断链锁定当前日序并指数退避 + resumeWorld 秒续。",
+            "【深度引擎极限压榨 × HOI4 级历史事件公平重构与弹窗重制】实装零分配 JSON、LGST v2、HPA* 走廊寻路与全量 20+ 事件效果徽章。",
+        ],
     },
     {
         "version": "13.0.0",
@@ -334,18 +344,18 @@ DEFAULT_RELEASE: dict[str, Any] = {
     "forceUpdate": False,
     "maintenance": False,
     "maintenanceMessage": "九州云服正在例行修缮，稍候片刻即可重登。",
-    "releaseDate": "2026-11-28",
-    "ipaSizeMB": 44.91,
-    "ipaSha256": "89119894b9990e5ac38d4d190d5a9023e348acb8c2cfcd6e8d0d7a5a84325f44",
+    "releaseDate": "2026-12-01",
+    "ipaSizeMB": 44.95,
+    "ipaSha256": "",
     "downloadUrl": f"https://github.com/Ethanhui6/lieguoji-web/releases/tag/v{DEFAULT_LATEST_VERSION}",
     "directIpaUrl": build_default_ipa_mirrors(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD)[0],
     "ipaMirrors": build_default_ipa_mirrors(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD),
     "webDownloadUrl": f"http://{PUBLIC_HOST}/download",
     "releaseNotes": list(DEFAULT_RELEASE_NOTES),
     "hotpatch": {
-        "patchVersion": 29,
+        "patchVersion": 30,
         "updatedAt": int(time.time() * 1000),
-        "summary": "v14.0.0 纯 Metal GPU 世界空间地名国名 · 60/120Hz 样条丝滑行军 · 九州云服 v18 零时间回退弹性续连 · 835 州压测 244.7ms/日 & 548ms 热载入 · HOI4 级事件公平性重构与羊皮纸弹窗重制",
+        "summary": "v15.0.0 HOI4 级弯曲世界空间国名（0.00ms 滑动 CPU）· 引擎与云服 v19 深度提速 · 36 项高危 Bug 修复 · 政治意识形态/人名真实化 · 零错乱事件弹窗与幽灵战争修复 · 鎏金星盘入场动画",
         "sha256": compute_hotpatch_sha(DEFAULT_HOTPATCH_CONFIG),
         "config": DEFAULT_HOTPATCH_CONFIG,
     },

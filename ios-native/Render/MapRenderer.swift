@@ -1721,10 +1721,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
 
-            // 5.5. v14.0.0 纯 Metal 世界空间国名大字（位于羊皮纸正片叠底之前，与地图肌理/主光天然贴合，滑屏 0.00px 漂移！）
+            // 5.5. v15.0.0 HOI4/AoH3 纯 Metal 世界空间曲线国名（位于羊皮纸之前，随展卷渐隐绽放，0.00ms 滑屏 CPU！）
             if let ml = metalLabels {
-                let lblAlpha = Float(max(0, min(1, (Double(stage) - 0.80) / 0.20)))
-                ml.revealAlpha = lblAlpha
+                let lblRaw = Float(max(0, min(1, (Double(stage) - 0.72) / 0.26)))
+                ml.revealAlpha = lblRaw * lblRaw * (3.0 - 2.0 * lblRaw)
                 ml.drawNations(encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size, now: frameTime)
             }
 
@@ -1986,20 +1986,23 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
     fragment float4 revealFragment(RevealOut in [[stage_in]], constant float4& r [[buffer(0)]]) {
         float2 q = in.world;
-        float rise = clamp((r.w - 0.14) / 0.30, 0.0, 1.0);
-        float e = rise * 1.25 - 0.1 - (in.field.x * 0.8 + fbm2(q * 0.02) * 0.25);
+        float rise = clamp((r.w - 0.12) / 0.30, 0.0, 1.0);
+        float e = rise * 1.28 - 0.08 - (in.field.x * 0.8 + fbm2(q * 0.02) * 0.25);
         float shown = smoothstep(-0.03, 0.05, e);
-        float spread = clamp((r.w - 0.5) / 0.25, 0.0, 1.0);
-        float ew = spread * 1.3 - 0.1 - (clamp(in.field.y, 0.0, 1.0) * 0.85 + fbm2(q * 0.015 + float2(31.7, 11.3)) * 0.3);
+        float spread = clamp((r.w - 0.44) / 0.28, 0.0, 1.0);
+        float ew = spread * 1.32 - 0.08 - (clamp(in.field.y, 0.0, 1.0) * 0.85 + fbm2(q * 0.015 + float2(31.7, 11.3)) * 0.28);
         float washed = smoothstep(-0.02, 0.07, ew);
         float light = dot(in.terrain.rgb, float3(0.3, 0.59, 0.11));
-        float3 sepia = mix(float3(0.42, 0.34, 0.24), r.rgb, smoothstep(0.15, 0.85, light) * 0.8);
-        float3 ground = mix(mix(sepia, in.terrain.rgb, 0.32), in.color.rgb, washed);
-        ground *= 1.0 - 0.12 * clamp(1.0 - e * 4.0, 0.0, 1.0) * shown;
+        float3 sepia = mix(float3(0.45, 0.36, 0.24), r.rgb, smoothstep(0.15, 0.85, light) * 0.82);
+        float3 ground = mix(mix(sepia, in.terrain.rgb, 0.38), in.color.rgb, washed);
+        ground *= 1.0 - 0.10 * clamp(1.0 - e * 4.0, 0.0, 1.0) * shown;
         float3 c = mix(r.rgb, ground, shown);
         float rim = shown * (1.0 - shown) * 4.0, front = washed * (1.0 - washed) * 4.0;
-        c = mix(c, float3(0.14, 0.11, 0.08), rim * 0.5);
-        c = mix(c, c * 0.72, front * 0.5);
+        // v15.0.0：鎏金水墨展卷锋线——陆域初现勾描古墨金边，政区晕染铺开时闪现温润金箔锋芒！
+        float3 inkRim = float3(0.24, 0.18, 0.11);
+        float3 goldShimmer = float3(0.88, 0.74, 0.42);
+        c = mix(c, inkRim, rim * 0.42);
+        c = mix(c, goldShimmer, front * 0.34);
         return float4(c, 1.0);
     }
     fragment float4 veilFragment(QuadOut in [[stage_in]], constant float4& r [[buffer(0)]], constant float4& water [[buffer(1)]], constant float4& extent [[buffer(2)]]) {
@@ -2013,8 +2016,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         float prog = clamp(r.w / 0.18, 0.0, 1.0);
         float wet = smoothstep(-0.06, 0.08, prog * 1.32 - 0.08 - flood);
         float rim = wet * (1.0 - wet) * 4.0;
-        float3 col = mix(r.rgb, water.rgb * 0.68, wet);
-        col = mix(col, float3(0.26, 0.36, 0.42), rim * 0.32);
+        float3 col = mix(r.rgb, water.rgb * 0.72, wet);
+        col = mix(col, float3(0.76, 0.65, 0.42), rim * 0.28);
         return float4(col, 1.0 - wet);
     }
 

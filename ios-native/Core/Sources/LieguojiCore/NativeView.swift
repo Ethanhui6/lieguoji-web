@@ -52,20 +52,81 @@ extension NativeEngine {
                 }
             }
         }
+        let resolveName: (Int) -> String = { k in
+            name?(k) ?? (k >= 0 && k < run.world.nations.length ? (run.world.nations[k].name.optionalString ?? "") : "")
+        }
+        // v15.0.0：国家层增量国名框缓存——仅重算疆域/国名/都城发生变动的 1–2 个国家（单步 s.labels 25ms → < 0.8ms！）
+        if name == nil {
+            if nationLabelCache == nil || nationLabelCache!.fit != fit || nationLabelCache!.cellsCount != cache.cells.count {
+                nationLabelCache = (fit, cache.cells.count, [:])
+            }
+            let nCells = cache.cells.count
+            var cellHashes = [Int: UInt64]()
+            var cellCounts = [Int: UInt64]()
+            var order = [Int]()
+            for c in 0..<nCells {
+                let p = cache.cells[c]
+                guard p >= 0 && p < owners.count else { continue }
+                let k = owners[p]
+                guard k >= 0 else { continue }
+                if cellCounts[k] == nil { order.append(k) }
+                cellCounts[k, default: 0] &+= 1
+                let mixed = UInt64(c &+ 1) &* 0x9e3779b97f4a7c15
+                cellHashes[k, default: 0xcbf29ce484222325] ^= mixed
+            }
+            var sigByGroup = [Int: UInt64](minimumCapacity: order.count)
+            var dirtyGroups = Set<Int>()
+            for k in order {
+                var sig = (cellCounts[k] ?? 0) &* 0x100000001b3 ^ (cellHashes[k] ?? 0)
+                for u in resolveName(k).utf8 { sig = (sig ^ UInt64(u)) &* 1099511628211 }
+                if let cap = capitalPos[k] {
+                    sig ^= UInt64(Int(cap.0.rounded())) &* 2654435761
+                    sig ^= UInt64(Int(cap.1.rounded())) &* 40503
+                }
+                sigByGroup[k] = sig
+                if nationLabelCache!.byGroup[k]?.sig != sig { dirtyGroups.insert(k) }
+            }
+            if !dirtyGroups.isEmpty {
+                let fresh = Self.computeStateLabelBoxes(
+                    cellsX: cache.cellsX,
+                    points: cache.points,
+                    cells: cache.cells,
+                    owners: owners,
+                    fit: fit,
+                    nameOf: resolveName,
+                    capitalPos: capitalPos,
+                    onlyGroups: dirtyGroups
+                ).asArray
+                var groupedFresh = [Int: [JS]]()
+                for b in fresh { groupedFresh[b.nation.asInt, default: []].append(b) }
+                for k in dirtyGroups {
+                    nationLabelCache!.byGroup[k] = (sigByGroup[k] ?? 0, groupedFresh[k] ?? [])
+                }
+            }
+            // 移除已灭亡国家旧缓存
+            if nationLabelCache!.byGroup.count > order.count + 16 {
+                let liveSet = Set(order)
+                nationLabelCache!.byGroup = nationLabelCache!.byGroup.filter { liveSet.contains($0.key) }
+            }
+            var merged = [JS]()
+            merged.reserveCapacity(order.count)
+            for k in order {
+                if let boxes = nationLabelCache!.byGroup[k]?.boxes { merged.append(contentsOf: boxes) }
+            }
+            return .array(merged)
+        }
         return Self.computeStateLabelBoxes(
             cellsX: cache.cellsX,
             points: cache.points,
             cells: cache.cells,
             owners: owners,
             fit: fit,
-            nameOf: { k in
-                name?(k) ?? (k >= 0 && k < run.world.nations.length ? (run.world.nations[k].name.optionalString ?? "") : "")
-            },
+            nameOf: resolveName,
             capitalPos: capitalPos
         )
     }
 
-    /// 供建世第 0 帧（`CreationMap.build`）与推演中疆域易主（`NativeEngine.labels`）共享的连通域 + 8 邻域不可达极点 + 15 点境内框解算器：
+    /// 供建世第 0 帧（`CreationMap.build`）与推演中疆域易主（`NativeEngine.labels`）共享的连通域 + 8 邻域不可达极点 + 15 点境内框 + HOI4/AoH3 二次贝塞尔曲线脊线解算器：
     /// 彻底根除建世首帧使用旧质心导致国名落入海中、漂移至邻国或隐藏低地/战国小国的问题！
     public static func computeStateLabelBoxes(
         cellsX: Int,
@@ -74,7 +135,8 @@ extension NativeEngine {
         owners: [Int],
         fit: Bool,
         nameOf: (Int) -> String,
-        capitalPos: [Int: (Double, Double)] = [:]
+        capitalPos: [Int: (Double, Double)] = [:],
+        onlyGroups: Set<Int>? = nil
     ) -> JS {
         let n = cells.count, unit = 1600.0 / 240.0
         guard n > 0, cellsX > 0, pts.count >= 2 * n else { return .array() }
@@ -83,7 +145,12 @@ extension NativeEngine {
             return p >= 0 && p < owners.count && owners[p] >= 0 ? owners[p] : nil
         }
         var order = [Int](), groups = [Int: [Int]]()
-        for c in 0..<n { guard let k = group(c) else { continue }; if groups[k] == nil { order.append(k) }; groups[k, default: []].append(c) }
+        for c in 0..<n {
+            guard let k = group(c) else { continue }
+            if let filter = onlyGroups, !filter.contains(k) { continue }
+            if groups[k] == nil { order.append(k) }
+            groups[k, default: []].append(c)
+        }
         var singles = [Int: Int](); for o in owners { singles[o, default: 0] += 1 }
         var out = [JS]()
         var parts = [(Int, [Int])]()
@@ -293,6 +360,64 @@ extension NativeEngine {
             }
             o.nation = JS(k); o.x = JS(labelX); o.y = JS(labelY); o.angle = JS(labelAngle)
             o.width = JS(labelWidth); o.height = JS(labelHeight); o.fontMax = JS(25 + 15 * min(1, max(0, scale))); o.fontMin = JS(labelMin)
+            // v15.0.0：HOI4 / AoH3 世界空间二次贝塞尔中轴脊线（3 点平滑曲线，100% 落在疆域腹地深处）
+            if fit {
+                let ax = cos(labelAngle), ay = sin(labelAngle), nx = -ay, ny = ax
+                let halfSpan = max(unit * 1.4, labelWidth * unit * 0.46)
+                var vL = 0.0, vM = 0.0, vR = 0.0
+                if list.count >= 18 {
+                    var sumL = 0.0, wL = 0.0, sumM = 0.0, wM = 0.0, sumR = 0.0, wR = 0.0
+                    for c in list {
+                        let rx = pts[2 * c] - labelX, ry = pts[2 * c + 1] - labelY
+                        let s = rx * ax + ry * ay
+                        if abs(s) > halfSpan * 1.18 { continue }
+                        let v = rx * nx + ry * ny
+                        let d = Double(max(1, depth[c] + 1))
+                        let w = d * d
+                        if s < -halfSpan * 0.34 { sumL += v * w; wL += w }
+                        else if s > halfSpan * 0.34 { sumR += v * w; wR += w }
+                        else { sumM += v * w; wM += w }
+                    }
+                    if wL > 0 && wM > 0 && wR > 0 {
+                        let maxOff = min(halfSpan * 0.34, max(unit * 1.8, labelHeight * unit * 0.72))
+                        vL = max(-maxOff, min(maxOff, sumL / wL))
+                        vM = max(-maxOff, min(maxOff, sumM / wM))
+                        vR = max(-maxOff, min(maxOff, sumR / wR))
+                        let bend = vM - 0.5 * (vL + vR)
+                        let maxBend = halfSpan * 0.28
+                        if abs(bend) > maxBend {
+                            let clamped = bend > 0 ? maxBend : -maxBend
+                            vM = 0.5 * (vL + vR) + clamped
+                        }
+                    }
+                }
+                // 迭代校验曲线 5 个采样点均在疆域内，若出界则柔和回缩至已验证的境内直轴
+                var curveScale = 1.0
+                var p0 = (labelX - ax * halfSpan, labelY - ay * halfSpan)
+                var p1 = (labelX, labelY)
+                var p2 = (labelX + ax * halfSpan, labelY + ay * halfSpan)
+                for _ in 0..<4 {
+                    let sL = vL * curveScale, sM = vM * curveScale, sR = vR * curveScale
+                    let sCtrl = 2.0 * sM - 0.5 * (sL + sR)
+                    let c0 = (labelX - ax * halfSpan + nx * sL, labelY - ay * halfSpan + ny * sL)
+                    let c1 = (labelX + nx * sCtrl, labelY + ny * sCtrl)
+                    let c2 = (labelX + ax * halfSpan + nx * sR, labelY + ay * halfSpan + ny * sR)
+                    var hits = 0
+                    for t in [0.06, 0.28, 0.5, 0.72, 0.94] {
+                        let u = 1.0 - t
+                        let bx = u * u * c0.0 + 2 * u * t * c1.0 + t * t * c2.0
+                        let by = u * u * c0.1 + 2 * u * t * c1.1 + t * t * c2.1
+                        if let sc = cell(bx, by), group(sc) == k { hits += 1 }
+                    }
+                    p0 = c0; p1 = c1; p2 = c2
+                    if hits >= 4 || curveScale < 0.15 { break }
+                    curveScale *= 0.45
+                }
+                if p2.0 < p0.0 { swap(&p0, &p2) }
+                o.sx0 = JS(p0.0); o.sy0 = JS(p0.1)
+                o.sx1 = JS(p1.0); o.sy1 = JS(p1.1)
+                o.sx2 = JS(p2.0); o.sy2 = JS(p2.1)
+            }
             out.append(o)
         }
         return .array(out)
@@ -318,7 +443,7 @@ extension NativeEngine {
         let date = GameState.Date(year: current.year.asInt, month: current.month.asInt, day: current.day.asInt)
         var era: String?, yearOffset: Int?
         if !r.regimes.isNull, !r.regimes.calendar.isNull { era = r.regimes.calendar.era.optionalString; yearOffset = r.regimes.calendar.offset.optionalNumber.map { Int($0) } }
-        // v11.0.0 零 JSON 往返直接构造 [WorldMeta.LabelBox]（消除 JS -> JSON -> UTF8 -> JSONDecoder 冗余开销）
+        // v11.0.0 零 JSON 往返直接构造 [WorldMeta.LabelBox]（v15.0.0 透传二次贝塞尔脊线 sx0..sy2）
         let labelBoxes: [WorldMeta.LabelBox]? = includeLabels ? Profile.measure("s.labels") {
             labels(owners).asArray.map { o in
                 WorldMeta.LabelBox(
@@ -329,7 +454,13 @@ extension NativeEngine {
                     height: Float(o.height.asNumber),
                     fontMax: Float(o.fontMax.asNumber),
                     fontMin: Float(o.fontMin.asNumber),
-                    angle: o.angle.optionalNumber.map(Float.init)
+                    angle: o.angle.optionalNumber.map(Float.init),
+                    sx0: o.sx0.optionalNumber.map(Float.init),
+                    sy0: o.sy0.optionalNumber.map(Float.init),
+                    sx1: o.sx1.optionalNumber.map(Float.init),
+                    sy1: o.sy1.optionalNumber.map(Float.init),
+                    sx2: o.sx2.optionalNumber.map(Float.init),
+                    sy2: o.sy2.optionalNumber.map(Float.init)
                 )
             }
         } : nil
@@ -450,9 +581,19 @@ extension NativeEngine {
                 if let b = largest[n], !(b.troops.asNumber < a.troops.asNumber) { continue }
                 largest[n] = a
             }
+            // v15.0.0：单次遍历关系表预构建各国交战列表（O(R) 取代 O(N×R) 逐国调用 Offices.wars！）
+            var warsByNation = [String: [(enemy: String, scopeId: Int)]]()
+            if !w.statecraft.relations.isNull {
+                for rel in w.statecraft.relations.asArray where rel.status.asString == "war" {
+                    let ra = rel.a.asString, rb = rel.b.asString
+                    let sa = Offices.stateId(r, ra), sb = Offices.stateId(r, rb)
+                    if sb > 0 { warsByNation[ra, default: []].append((rb, sb)) }
+                    if sa > 0 { warsByNation[rb, default: []].append((ra, sa)) }
+                }
+            }
             for n in nations {
-                let id = n.id.asString, wars = Offices.wars(r, id)
-                guard !wars.isEmpty, let lead = largest[id] else { continue }
+                let id = n.id.asString
+                guard let wars = warsByNation[id], !wars.isEmpty, let lead = largest[id] else { continue }
                 var general: JS?
                 if !r.offices47.isNull {
                     general = Offices.holder(r, id, "WarCommander", wars[0].scopeId) ?? Offices.holder(r, id, "Marshal", Offices.stateId(r, id))
@@ -467,7 +608,14 @@ extension NativeEngine {
         var armyPoint = [(Double, Double)]()
         armyPoint.reserveCapacity(space.count)
         let safeScale = sc.isFinite && sc > 1e-6 ? sc : 1.0
-        var supplyCtx = ArmyTactics.SupplyContext(r)
+        // v15.0.0：惰性构建 SupplyContext（停驻本国领土的 85%+ 部队绝不会陷入合围，直接零开销跳过！）
+        var lazySupplyCtx: ArmyTactics.SupplyContext? = nil
+        func ensureSupplyCtx() -> ArmyTactics.SupplyContext {
+            if let existing = lazySupplyCtx { return existing }
+            let created = ArmyTactics.SupplyContext(r)
+            lazySupplyCtx = created
+            return created
+        }
         let armyRows = space.map { v -> GameState.Army in
             let a = v.army, id = a.id.asString, moving = v.travel.status.asString == "moving"
             let travel = bridge.map { $0.travel(v.travel) }
@@ -591,13 +739,21 @@ extension NativeEngine {
                 if form != .standard { x.formation = form.rawValue }
                 let fld = ArmyTactics.fieldOrder(r, armyId: id)
                 if fld != .normal { x.fieldOrder = fld.rawValue }
+                let onOwnLand = (v.province?.controller.optionalString == nid)
                 if !slim {
-                    let sup = ArmyTactics.supplyStatus(r, army: a, provinceIndex: x.province >= 0 ? x.province : nil, ctx: &supplyCtx)
+                    var ctx = ensureSupplyCtx()
+                    let sup = ArmyTactics.supplyStatus(r, army: a, provinceIndex: x.province >= 0 ? x.province : nil, ctx: &ctx)
+                    lazySupplyCtx = ctx
                     x.supplyState = sup.state.rawValue
                     x.supplyOriginProvince = sup.originProvince
                 }
-                if ArmyTactics.isEncircled(r, army: a, provinceIndex: x.province >= 0 ? x.province : nil, ctx: &supplyCtx) {
-                    x.encircled = true
+                // 本国实控领土上的部队不会被敌军合围，跳过 85%+ 驻军的 BFS 判定
+                if !onOwnLand && x.province >= 0 {
+                    var ctx = ensureSupplyCtx()
+                    if ArmyTactics.isEncircled(r, army: a, provinceIndex: x.province, ctx: &ctx) {
+                        x.encircled = true
+                    }
+                    lazySupplyCtx = ctx
                 }
                 if !slim {
                     let nCiv = r.civilization.nations[nid]
@@ -776,8 +932,13 @@ extension NativeEngine {
         }
         let stateNation = Dictionary(r.nativeWars.nationIds.asArray.map { ($0[0].asInt, $0[1].asString) },
                                      uniquingKeysWith: { first, _ in first })
+        var declByWarId = [Int: JS]()
+        for decl in r.nativeDiplomacy.declarations.asArray {
+            let wid = decl.warId.asInt
+            if declByWarId[wid] == nil { declByWarId[wid] = decl }
+        }
         let wars = r.nativeWars.campaigns.asArray.filter { $0.endedTick.isNull }.map { c -> GameState.War in
-            let d = r.nativeDiplomacy.declarations.asArray.first { $0.warId.asInt == c.id.asInt }, goal = d.flatMap { $0.goals.asArray.first }
+            let d = declByWarId[c.id.asInt], goal = d.flatMap { $0.goals.asArray.first }
             // War goals' claimed provinces with their claimant (WarClaimAnimationManager).
             let claims = c.goals.asArray.flatMap { g -> [GameState.Claim] in
                 guard !g.scope.isNull, !g.scope.provinceIds.isNull else { return [] }

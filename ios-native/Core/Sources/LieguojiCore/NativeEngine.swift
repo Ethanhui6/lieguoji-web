@@ -27,6 +27,8 @@ public final class NativeEngine {
     var nationTechCache: (key: Int, rows: [String: (milTech: Int, navTech: Int, ic: Int, airPower: Int, doctrine: String, compositePower: Double, quality: Double)])?
     /// The statics' label grid as arrays (NativeView.labels; v14.0.0 同时保存 cellsX 以支持 LGST v2 二进制 labelGrid).
     var labelGridCache: (cellsX: Int, points: [Double], cells: [Int])?
+    /// v15.0.0：按国家增量缓存国名框与曲线中轴线（疆域易主时仅重算发生边界变化的 1–2 国，消除 60 国全图 BFS 重算！）。
+    var nationLabelCache: (fit: Bool, cellsCount: Int, byGroup: [Int: (sig: UInt64, boxes: [JS])])?
     /// 同盟图：每个同盟用过的墨色序号（只供显示，不入存档）。同一局里同盟颜色不因别的同盟解散或成立而改变。
     var allianceInk = [String: Int]()
 
@@ -298,6 +300,7 @@ public final class NativeEngine {
             self.run = o.run
         }
         self.nationTechCache = nil
+        self.nationLabelCache = nil
         ArmyOrders.cache = nil
         Naval.cellsCache = nil
         Armies.spaceCache = [:]

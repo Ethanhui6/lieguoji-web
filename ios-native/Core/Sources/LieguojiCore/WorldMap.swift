@@ -105,11 +105,18 @@ public struct WorldMeta: Codable, Sendable {
         }
     }
     /// LabelUtility name box of a nation, map units; font size between fontMin and fontMax.
+    /// v15.0.0: Optional 3-point Quadratic Bezier spine (`sx0, sy0, sx1, sy1, sx2, sy2`) along the state's
+    /// medial distance-field ridge for true HOI4 / AoH3 curved world-space nation typography (backward-compatible).
     public struct LabelBox: Codable, Sendable, Equatable { public let nation: Int; public let x: Float; public let y: Float; public let width: Float; public let height: Float; public let fontMax: Float; public let fontMin: Float
         /// Tilt in radians along the land (absent in older worlds: level).
         public var angle: Float? = nil
-        public init(nation: Int, x: Float, y: Float, width: Float, height: Float, fontMax: Float, fontMin: Float, angle: Float? = nil) {
+        public var sx0: Float? = nil; public var sy0: Float? = nil
+        public var sx1: Float? = nil; public var sy1: Float? = nil
+        public var sx2: Float? = nil; public var sy2: Float? = nil
+        public init(nation: Int, x: Float, y: Float, width: Float, height: Float, fontMax: Float, fontMin: Float, angle: Float? = nil,
+                    sx0: Float? = nil, sy0: Float? = nil, sx1: Float? = nil, sy1: Float? = nil, sx2: Float? = nil, sy2: Float? = nil) {
             self.nation = nation; self.x = x; self.y = y; self.width = width; self.height = height; self.fontMax = fontMax; self.fontMin = fontMin; self.angle = angle
+            self.sx0 = sx0; self.sy0 = sy0; self.sx1 = sx1; self.sy1 = sy1; self.sx2 = sx2; self.sy2 = sy2
         }
     }
     public struct Event: Codable, Sendable { public let day: Int; public let text: String; public let reason: String }

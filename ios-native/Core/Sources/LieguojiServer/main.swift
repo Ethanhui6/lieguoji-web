@@ -25,8 +25,10 @@ import Darwin
 //    以及服务端每 60 秒自动双写热备（`autosave.lgj` + 最多 10 份 `world-<id>.lgj`）与 SIGTERM/SIGINT 优雅落盘退出。
 
 setvbuf(stdout, nil, _IONBF, 0)
-let serverVersionTag = "lieguoji-server/v18"
+let serverVersionTag = "lieguoji-server/v19"
 let env = ProcessInfo.processInfo.environment
+let enableProfile = (env["LGJ_PROFILE"] == "1" || env["LGJ_PROFILE"]?.lowercased() == "true")
+if enableProfile { Profile.enabled = true }
 let enableUDPPush = (env["LGJ_ENABLE_UDP"] == "1" || env["LGJ_ENABLE_UDP"]?.lowercased() == "true")
 let udpPushPort: UInt16 = enableUDPPush ? (UInt16(env["LGJ_UDP_PORT"] ?? "") ?? 8767) : 0
 /// 出向带宽整形上限（默认 2480 kbps = 310 KB/s，专为 3 Mbps 腾讯云轻量云服留出 17% 防拥塞余量，杜绝 policer 丢包抖动；高带宽服可通过 `LGJ_MAX_KBPS` 调高）。
@@ -968,7 +970,7 @@ final class SimStreamer {
                 let perDay = stepMs / Double(max(1, sliceDays))
                 self.cond.lock()
                 self.avgStepMs = self.avgStepMs == 0 ? stepMs : (self.avgStepMs * 0.65 + stepMs * 0.35)
-                self.avgDayMs = self.avgDayMs * 0.70 + min(120.0, max(2.0, perDay)) * 0.30
+                self.avgDayMs = self.avgDayMs * 0.70 + min(600.0, max(1.0, perDay)) * 0.30
                 self.dirtySinceSave = true
                 self.cachedProvinces = pCount
                 self.cachedDay = curDay
@@ -1120,6 +1122,44 @@ func preloadBootAtlas() {
 }
 preloadBootCatalogs()
 preloadBootAtlas()
+
+// v15.0.0：内置真实存档压测模式（`--bench <save.lgj> [days]`），输出逐阶段 Profile 热点与精确 ms/日，零侵入正式监听！
+if let benchIdx = cliArgs.firstIndex(of: "--bench"), benchIdx + 1 < cliArgs.count {
+    let savePath = cliArgs[benchIdx + 1]
+    let benchDays = (benchIdx + 2 < cliArgs.count ? Int(cliArgs[benchIdx + 2]) : nil) ?? 30
+    Profile.enabled = true
+    Profile.reset()
+    let tOpen0 = Date()
+    guard let raw = try? Data(contentsOf: URL(fileURLWithPath: savePath)) else {
+        print("BENCH_ERR: cannot read \(savePath)")
+        exit(1)
+    }
+    let openReply = service.handle("open", [:], payload: raw)
+    let openMs = Date().timeIntervalSince(tOpen0) * 1000.0
+    guard openReply.ok, let eng = service.engine else {
+        print("BENCH_ERR: open failed: \(openReply.reason)")
+        exit(1)
+    }
+    let provs = eng.run.world.provinces.length
+    let armies0 = eng.run.world.armies.asArray.filter { $0.troops.asNumber > 0 && $0.status.asString != "destroyed" }.count
+    // Warm up 2 days
+    _ = service.handle("stepBinary", ["days": 2, "fleetDelta": true], payload: nil)
+    Profile.reset()
+    let t0 = Date()
+    var totalWireBytes = 0
+    for _ in 0..<benchDays {
+        let rep = service.handle("stepBinary", ["days": 1, "fleetDelta": true], payload: nil)
+        if let d = rep.data { totalWireBytes += WireCodec.compress(d).count }
+    }
+    let simMs = Date().timeIntervalSince(t0) * 1000.0
+    let armies1 = eng.run.world.armies.asArray.filter { $0.troops.asNumber > 0 && $0.status.asString != "destroyed" }.count
+    print(String(format: "BENCH_OK: version=%@ file=%@ sizeMB=%.2f openMs=%.1f provinces=%d armies=%d->%d days=%d totalMs=%.1f msPerDay=%.2f avgLZ4KB=%.2f",
+                 serverVersionTag, URL(fileURLWithPath: savePath).lastPathComponent, Double(raw.count) / 1_048_576.0, openMs, provs, armies0, armies1, benchDays, simMs, simMs / Double(max(1, benchDays)), Double(totalWireBytes) / Double(max(1, benchDays)) / 1024.0))
+    print("PROFILE_TOP:")
+    print(Profile.report.split(separator: "\n").prefix(20).joined(separator: "\n"))
+    exit(0)
+}
+
 streamer.start()
 if !disableRelay {
     relayPusher.start { streamer.stopForIdle() }
@@ -1188,7 +1228,7 @@ func serve(_ call: String, _ args: [String: Any], _ payload: Data?) -> EngineSer
         return service.handle("park", args, payload: nil)
     }
     if call == "enableMux" {
-        var r = EngineService.Reply(ok: true, reason: "mux-v18")
+        var r = EngineService.Reply(ok: true, reason: "mux-v19")
         if enableUDPPush {
             let tok = udpGateway.issueToken()
             let uPort = udpGateway.boundPort

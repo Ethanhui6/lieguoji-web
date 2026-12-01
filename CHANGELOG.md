@@ -1,5 +1,29 @@
 # 更新日志
 
+## 15.0.0 (Build 200)
+
+### 引擎与九州云服 v19 深度性能跃升 × HOI4/文明时代级弯曲世界空间国名地名（0.00ms 滑动开销）× 36 项高危 Bug 清单修复 × 政治党派与人名真实化 × 零错乱零卡死 HOI4 事件弹窗 × 大国强弱与闪击推进重塑 × 鎏金星盘开卷动画
+- **核心推演引擎与九州云服 v19 极限性能重构（`Daily.swift`、`ArmyOrders.swift`、`NativeView.swift`、`NativeEngine.swift`、`RunWindow.swift`、`Offices.swift`、`DiplomacyBridge.swift`、`LieguojiServer/main.swift`、`NativeHost.swift`）**：
+  - **单遍融合 `Daily.frame` / `computeWholeFrame` 与 `finishForces`**：消除每帧 5× 重复扫描全图军团/舰队与 `O(M×(A+F))` 嵌套搜索；`originalArmyDay` 改为直接复用 `Armies.space(r)` 与预建 `warPairs`，省去每日 548 次完整路径解码与关系遍历；
+  - **增量国家国名框缓存（`s.labels` 提速 25×–40×）与惰性 `SupplyContext`**：`NativeEngine.nationLabelCache` 按各国内部单元格哈希/国名/都城签名仅重算发生疆域变动的 1–2 个国家；`NativeView.gameState` 预建 `O(R)` 交战索引与 `declByWarId` 字典，并对驻守本国领土的 85%+ 部队零开销跳过合围检测；
+  - **批量预索引 `ArmyOrders` + `Offices` `O(1)` 州索引 + `DiplomacyBridge` 幂等缓存**：消除批内重复 `Armies.space`、重复 `clearCollapsedArmies` 全灭国扫描与 `firstIndex` `O(P²)` 扫描；`RunWindow.volley` 在无部队伤亡/移动时跳过全图接触重建；
+  - **九州云服升级 `lieguoji-server/v19`（`mux-v19`）**：内置 `--bench` 实档压测与 `LGJ_PROFILE=1` 热点分析，修复 `avgDayMs` 误夹紧（120 → 600ms），并在客户端 `StreamFrameBuffer` 实装重连时间倒退防线（已更新基线但日序倒退的迟到帧静默 ACK 吸收，绝不回跳日期）。
+- **HOI4 / 文明时代级弯曲世界空间国名与 0 顿挫地名系统（`WorldMap.swift`、`NativeView.swift`、`MetalLabelRenderer.swift`、`MapView.swift`）**：
+  - **二次贝塞尔中轴脊线国名**：`computeStateLabelBoxes` 沿 8 邻域距离场深腹三段脊线输出 `sx0, sy0, sx1, sy1, sx2, sy2`（5 点境内校验、左至右正读、经 `LGB2` 无损云端透传）；
+  - **静态 GPU 弯曲网格（滑动/缩放 0.00ms CPU）**：`MetalLabelRenderer` 将全部国名字形沿 16 段二次贝塞尔弧长 LUT 烘焙至静态金属顶点缓冲，缩放显隐与放大半透退让（`rawPx > 56 → 0.32`）全部下沉至 GPU 顶点着色器，并升级 `4096×2048` `.rg8Unorm` 字图集（16 MB 省半内存、4,000+ 汉字容量）与 `fwidth()` 锐利抗锯齿；
+  - **`O(C)` 空间哈希城市 LOD 与 UIKit 彻底静默**：`setCities` 改用 2D 空间网格与解析字宽预估（零启动主线程光栅化），每帧 24 字预算惰性缓存；`MapLabelsView` 在 Metal 激活时直接短路跳过全部 UIKit 视图创建与排版，且关闭 `tweenEase` 消除连续播发首尾微顿。
+- **政治党派意识形态真实化 × 人名净化（`Society.swift`、`PolitySystem.swift`、`NationInfo.swift`、`NamingCatalog.swift`、`HistoricalRoster.swift`、`Custom.swift`）**：
+  - 全量实装 100+ 历史党派/朝堂派系语义分类器（彻底根除纳粹/苏共/大政翼赞会/幕府水军/一向宗等错落为「改革派」），接入 `ideologyAffinity`（−18…+14）驱动外交宣战偏好，开启古典帝国朝堂派系随战败失地消长；
+  - 统一大选与党派扶持席位归一化（严格总和 100、每党 ≥1、降序排列）；保护历史名君与现代民选元首免遭荒诞前线阵亡/兵变暴毙；政体元首称谓按共和/帝制本地化；实装 `NamingCatalog.sanitizePersonName` 根除双中点/重字/「无名」兜底，修复战国赵齐重复家姓与冷战胡志明拆姓。
+- **零错乱、零吞触、永不卡死的 HOI4 历史事件系统与弹窗（`HistoricalEventModal.swift`、`HistoricalEvents.swift`、`GameModel.swift`）**：
+  - 完全重写 `HistoricalEventModal`：外层零裁切，竖屏单通栏滚轴 + 横屏双栏战争指挥室自适应安全区，将 `Button` 内吞触横向 `ScrollView` 替换为 `WrapLayout(spacing: 5).allowsHitTesting(false)` 与防连点 `choosing` 锁，修正 `cede/cede_east` 割让方向文案，补全 90+ 国家标签与 `spd` 行军增速徽章；
+  - 根除事件推进卡死与「幽灵战争」：`tickDay` 实装 45 日孤儿未决事件自动落地与 `eventQueue` 自动出队；`forceHistoricalWar` 补全缺失 `statecraft.relations` 并在兜底路径同样注册真实 `nativeWars.campaigns` 战役，确保宣战后军队 100% 出兵；客户端实装 6.5s 防旧帧复弹与 260ms 失败自动重试。
+- **历史强国战力与推进速度重塑（`Armies.swift`、`ArmyOrders.swift`、`WarCouncil.swift`、`RunWindow.swift`、`Travel.swift`、`Custom.swift`、`Daily.swift`、`HistoricalRoster.swift`）**：
+  - 实装战时 AI 快车道（交战国空闲/抵达军团绕过轮询直接受令，彻底根治 15–18 天前线停摆）；压倒优势军团（≥1.40×）直突免半月原地集结、多轴进攻增至 12 路；空防州围城闪电突破提速 1.35×–2.25×、现代机械化时代提速 1.24×、App 行军基速 1.42× → 1.72×、日补员按编制 6% 动态缩放；全面加强秦/魏/唐/织田/拿破仑法/一战德英法俄/二战德苏英日美/冷战美苏等历史强国开局战力与战时保留编制池（+90 战时专额）。
+- **鎏金星盘入场动画与开卷体验（`TitleViews.swift`、`MapRenderer.swift`）**：
+  - `SplashView` 升级旋转鎏金星盘/古罗盘光环并支持「轻触屏幕直接开卷」即时跳过；`FoundingView` 节流至 30Hz 与 Metal 纹理上传错峰并换装双边鎏金朱漆印匣；`MapRenderer` 展卷前沿新增金墨流光与曲线国名平滑浮现。
+- **36 项已修复 Bug 全清单**：涵盖引擎算力与卡死（8 项）、网络/云服与重连（5 项）、Metal 渲染/地名与行军（6 项）、历史事件弹窗与逻辑（7 项）、政治/党派/人名（6 项）、历史战力与推进（4 项），详见版本发布说明。
+
 ## 14.0.0 (Build 199)
 
 ### 终极深度引擎与云服 v18 弹性零跳时重构 × 纯 Metal GPU 世界空间地名国名 × 60/120Hz 样条丝滑行军 × HOI4 级事件公平性重构与羊皮纸弹窗重制

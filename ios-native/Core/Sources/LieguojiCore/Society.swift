@@ -160,8 +160,58 @@ extension Regimes {
     static let genericParties = ["自由党", "保守党", "社会民主党", "共和党", "进步党", "人民党", "民族党", "社会党", "工党", "联邦党", "改革党", "农民党", "统一党", "立宪党", "公民党",
                                  "共产党", "自由民主党", "基督教民主党", "绿党", "保王党", "军人党", "法西斯党", "民族阵线"]
     static func partyPool(_ r: JS, _ id: String) -> [String] { partyPools[r.civilization.nations[id].cultureId.optionalString ?? ""] ?? genericParties }
-    public static func platform(_ party: String) -> Platform { platforms[partyLine[party] ?? "改革派"]! }
-    /// The governing party's line, for a state with parties.
+    /// v15.0.0：完整意识形态与派系语义分类器（先查精确党名表，再按历史/现代关键词精准归类，彻底消灭 40+ 史实党派全部错落为「改革派」的失真！）
+    public static func platform(_ party: String) -> Platform {
+        if let exact = partyLine[party], let p = platforms[exact] { return p }
+        if party.contains("法西斯") || party.contains("纳粹") || party.contains("长枪") || party.contains("翼赞") || party.contains("箭十字") || party.contains("铁卫") || party.contains("协和会") {
+            return platforms["法西斯"]!
+        }
+        if party.contains("共产") || party.contains("布尔什维克") || party.contains("劳动党") || party.contains("革命党") || party.contains("工农") {
+            return platforms["共产主义"]!
+        }
+        if party.contains("社会党") || party.contains("社民") || party.contains("工党") || party.contains("人民阵线") || party.contains("劳工") {
+            return platforms["社会民主"]!
+        }
+        if party.contains("水军") || party.contains("海众") || party.contains("商") || party.contains("财阀") || party.contains("会合") || party.contains("渔盐") || party.contains("实业") {
+            return platforms["商业派"]!
+        }
+        if party.contains("宗教") || party.contains("一向宗") || party.contains("寺院") || party.contains("僧") || party.contains("道") || party.contains("教") || party.contains("天主") || party.contains("基督") || party.contains("噶厦") || party.contains("乌里玛") {
+            return platforms["宗教保守"]!
+        }
+        if party.contains("将门") || party.contains("军") || party.contains("武士") || party.contains("谱代") || party.contains("铁骑") || party.contains("司令") || party.contains("卫队") || party.contains("督办") || party.contains("主战") || party.contains("兵") || party.contains("系") || party.contains("萨纳齐亚") {
+            return platforms["军人派"]!
+        }
+        if party.contains("民族") || party.contains("独立") || party.contains("国民党") || party.contains("爱国") || party.contains("北伐") || party.contains("抗秦") || party.contains("复兴") || party.contains("国大党") {
+            return platforms["民族主义"]!
+        }
+        if party.contains("王室") || party.contains("皇室") || party.contains("宗室") || party.contains("公家") || party.contains("幕府") || party.contains("朝廷") || party.contains("赞普") || party.contains("王党") || party.contains("保王") || party.contains("皇族") || party.contains("旧族") {
+            return platforms["君主派"]!
+        }
+        if party.contains("农") || party.contains("乡") || party.contains("民粹") {
+            return platforms["农民派"]!
+        }
+        if party.contains("自由") || party.contains("民主") || party.contains("宪政") || party.contains("共和") {
+            return platforms["自由主义"]!
+        }
+        if party.contains("保守") || party.contains("总督") || party.contains("士族") || party.contains("国人") || party.contains("评定") || party.contains("旧贵") || party.contains("元老") || party.contains("省政府") || party.contains("主和") || party.contains("反革命") {
+            return platforms["保守主义"]!
+        }
+        return platforms["改革派"]!
+    }
+    /// v15.0.0：两国执政党/朝堂路线意识形态外交亲和力（-18…+14，法西斯/共产主义/民主/君主阵营天然形成真实历史外交合纵与对立）。
+    public static func ideologyAffinity(_ r: JS, _ a: String, _ b: String) -> Double {
+        guard let pa = governing(r, a), let pb = governing(r, b) else { return 0 }
+        let diff = abs(pa.axis - pb.axis)
+        if pa.name == pb.name {
+            return (pa.name == "法西斯" || pa.name == "共产主义") ? 14.0 : 8.0
+        }
+        if diff <= 1.0 { return 5.0 }
+        if diff >= 5.0 { return -18.0 }
+        if diff >= 3.5 { return -10.0 }
+        if diff >= 2.2 { return -4.0 }
+        return 0.0
+    }
+    /// The governing party's line, for a state with parties or classical court factions.
     static func governing(_ r: JS, _ id: String) -> Platform? {
         guard !r.regimes.isNull, !r.regimes.nations[id].isNull, !r.regimes.nations[id].parties.isNull else { return nil }
         guard let top = r.regimes.nations[id].parties.asArray.max(by: { $0.seats.asInt < $1.seats.asInt }) else { return nil }
@@ -205,11 +255,12 @@ extension Regimes {
         let k = min(n, max(0, list[a].seats.asInt - 1))
         list[a].seats = JS(list[a].seats.asInt - k); list[b].seats = JS(list[b].seats.asInt + k)
     }
-    /// A month of party politics: the government pays for bad times, enemies of the left and right fight in
-    /// the streets, cabinets fall, one-party-minded governments ban their rivals, large parties split.
+    /// A month of party politics (modern parliaments + classical court factions!).
     static func partyMonth(_ r: JS, _ n: JS, _ id: String, _ key: Int) {
         let s = style(r, id), b = book(r, id)
-        guard s.parties, s.single == nil, !b.parties.isNull, b.parties.length >= 2 else { return }
+        // v15.0.0：除现代议会多党制外，古典帝国/王朝的朝堂派系（如法家/宗室、关陇/科举、主战/主和）亦随政局与战事真实消长！
+        let isCourtFaction = !s.parties && !b.parties.isNull && b.parties.length >= 2
+        guard (s.parties && s.single == nil || isCourtFaction), !b.parties.isNull, b.parties.length >= 2 else { return }
         var list = b.parties.asArray
         func order() -> [Int] { list.indices.sorted { list[$0].seats.asInt != list[$1].seats.asInt ? list[$0].seats.asInt > list[$1].seats.asInt : $0 < $1 } }
         var rank = order()
@@ -220,6 +271,20 @@ extension Regimes {
         if key % 3 == 0 {
             if m < -0.15 { shift(list, from: ruling, to: opposition, 1 + Int(-m * 3)) }
             else if m > 0.05, let small = rank.last, small != ruling { shift(list, from: small, to: ruling, 1) }
+        }
+        if isCourtFaction {
+            // 古典朝堂派系：仅随战败失地与朝局温和此消彼长并按席位降序排列，不触发街头冲突或议会倒阁
+            let tag = "\(id)|\(key)|court"
+            if defeatPenalty(r, id) >= 0.20 && chance(tag) < 0.08 && list[ruling].seats.asInt < 65 {
+                shift(list, from: ruling, to: opposition, 7)
+                rank = order()
+                if rank[0] == opposition {
+                    say("\(name)朝局更迭，\(party(opposition))执掌朝纲", "边患失地引发朝议弹劾，\(party(opposition))（\(platform(party(opposition)).name)）取代\(party(ruling))主导朝政。")
+                }
+            }
+            list.sort { $0.seats.asInt != $1.seats.asInt ? $0.seats.asInt > $1.seats.asInt : $0.name.asString < $1.name.asString }
+            b.parties = .array(list)
+            return
         }
         let historicalLocked = b.historicalPartiesLocked.isTruthy || (!r.regimes.isNull && !r.regimes.historicalScenarioId.isNull)
         let inOpeningGrace = historicalLocked && (r.world.day.optionalNumber ?? 0) < 36.0 * 30.0
@@ -281,7 +346,14 @@ extension Regimes {
         let top = Array(houses.prefix(6)), i = Int(draw(tag + "a") % UInt32(top.count))
         var j = Int(draw(tag + "b") % UInt32(top.count)); if j == i { j = (j + 1) % top.count }
         let (ka, a) = top[i], (kb, b) = top[j]
-        func house(_ k: String) -> String { (r.kin.families[k].surname.optionalString ?? "无名") + "氏" }
+        // v15.0.0：优先读取历史家族/派系全称（如「日本皇室」「陆军统制派」），再用 NamingCatalog.houseLabel 杜绝「无名氏」「氏」「欧阳氏氏」！
+        func house(_ k: String) -> String {
+            let kf = r.kin.families[k]
+            if let lbl = kf.label.optionalString?.trimmingCharacters(in: .whitespacesAndNewlines), !lbl.isEmpty { return lbl }
+            let sur = kf.surname.optionalString?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if sur.isEmpty { return "王室宗亲" }
+            return NamingCatalog.houseLabel(sur)
+        }
         func say(_ text: String, _ reason: String) { _ = People.announce(r, kind: "family", text: text, reason: reason, nations: [id], province: nil) }
         let state = n.name.asString
         if roll < 0.03 {
@@ -299,7 +371,7 @@ extension Regimes {
         } else {
             let k = r.kin.families[kb], leader = r.people.nations[id].leaderId.optionalNumber.map { Int($0) }
             guard let head = People.person(r, k.headId.asInt), head.isAlive.asBool, head.id.asInt != leader else { return }
-            let name = head.identity.name.optionalString ?? ""
+            let name = NativeEngine.displayPersonName(head)
             adjustRelation(r.nobility, ka, kb, -35)
             People.die(r, head, cause: "executed")
             say("\(house(kb))家主\(name)遇刺身亡", "坊间皆疑\(house(ka))所为，两家势同水火（关系 −35），家主之位由族人继承。")

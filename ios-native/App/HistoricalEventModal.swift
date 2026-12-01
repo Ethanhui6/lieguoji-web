@@ -34,7 +34,6 @@ enum EventScrollImageCache {
         guard !key.isEmpty else { return nil }
         if let hit = cache.object(forKey: key as NSString) { return hit }
 
-        // 1) 本地磁盘快速命中（已安装的 2GB 热更 PNG 或之前自动缓存的 JPG）
         let localHit: UIImage? = await Task.detached(priority: .userInitiated) {
             for ext in ["jpg", "png", "webp"] {
                 guard let url = HotPackManager.resourceURL(name: key, ext: ext, subdirectory: "EventScrolls") else { continue }
@@ -49,7 +48,6 @@ enum EventScrollImageCache {
             return localHit
         }
 
-        // 2) 联网自动从广州行宫 / CDN 按需下载并永久缓存到本地磁盘（~18KB JPG 秒出图）
         var fetchedURL = await HotPackManager.fetchOnDemand(path: "EventScrolls/\(key).jpg")
         if fetchedURL == nil {
             fetchedURL = await HotPackManager.fetchOnDemand(path: "EventScrolls/\(key).png")
@@ -80,34 +78,48 @@ enum EventScrollImageCache {
     }
 }
 
-/// v14.0.0 全量 HOI4 效果码解析器：同时兼容 `|` 与 `;` 分隔符，精确解码全部 20+ 种真实机械效果与具体涉事国名、红绿有符号数值！
+/// v15.0.0 全量 HOI4 效果码解析器：
+/// - 修复旧版 `cede` 割地方/受让方颠倒显示（BUG-20）；
+/// - 完整补全全部 12 剧本 90+ 国别标签、补齐 `buff` 行军速度加成 `spd` 显示；
+/// - 与 `WrapLayout` 配合折行排布，零截断零吞触控！
 private struct EventEffectChip: Identifiable {
     let id: String
     let label: String
     let color: Color
 
     private static let tagNames: [String: String] = [
-        "germany": "德国", "ussr": "苏联", "uk": "英国", "france": "法国", "poland": "波兰",
-        "italy": "意大利", "austria": "奥地利", "czechoslovakia": "捷克斯洛伐克", "romania": "罗马尼亚",
-        "hungary": "匈牙利", "finland": "芬兰", "spain": "西班牙", "yugoslavia": "南斯拉夫",
-        "greece": "希腊", "turkey": "土耳其", "sweden": "瑞典", "norway": "挪威",
-        "usa": "美国", "usa_pacific": "美国", "japan": "日本", "roc": "国民政府", "cpc": "抗日根据地",
-        "northeast": "东北军", "manchukuo": "伪满洲国", "india": "英属印度", "australia": "澳大利亚",
-        "tang": "大唐", "yan": "大燕", "tibet": "吐蕃", "uighur": "回纥",
-        "song": "大宋", "jin": "大金", "liao": "大辽", "xia": "西夏", "mongol": "蒙古",
-        "ming": "大明", "qing": "后金/清", "shun": "大顺",
-        "oda": "织田", "takeda": "武田", "tokugawa": "德川", "uesugi": "上杉",
+        "germany": "德国", "germany_ww1": "德意志帝国", "west_germany": "联邦德国", "east_bloc": "华约阵营",
+        "ussr": "苏联", "uk": "英国", "britain": "不列颠", "france": "法国", "poland": "波兰",
+        "italy": "意大利", "austria": "奥地利", "austria_hungary": "奥匈帝国", "czechoslovakia": "捷克斯洛伐克",
+        "slovakia": "斯洛伐克", "romania": "罗马尼亚", "hungary": "匈牙利", "finland": "芬兰",
+        "spain": "西班牙", "portugal": "葡萄牙", "switzerland": "瑞士", "ireland": "爱尔兰",
+        "belgium": "比利时", "netherlands": "荷兰", "denmark": "丹麦", "luxembourg": "卢森堡",
+        "yugoslavia": "南斯拉夫", "serbia": "塞尔维亚", "bulgaria": "保加利亚", "greece": "希腊",
+        "turkey": "土耳其", "ottoman": "奥斯曼", "sweden": "瑞典", "norway": "挪威",
+        "estonia": "爱沙尼亚", "latvia": "拉脱维亚", "lithuania": "立陶宛",
+        "usa": "美国", "usa_pacific": "美军太平洋战区", "us_pacific": "美军太平洋战区",
+        "canada": "加拿大", "mexico": "墨西哥", "brazil": "巴西", "argentina": "阿根廷",
+        "japan": "日本", "roc": "国民政府", "cpc": "抗日根据地", "prc": "中华人民共和国",
+        "northeast": "东北军", "manchukuo": "伪满洲国", "kwantung": "关东军",
+        "india": "英属印度", "burma": "英属缅甸", "indochina": "法属印支", "philippines": "菲律宾",
+        "thailand": "泰国", "malaya": "英属马来亚", "dutch_east_indies": "荷属东印度",
+        "australia": "澳大利亚", "new_zealand": "新西兰", "south_africa": "南非",
+        "korea": "朝鲜", "vietnam": "越南", "iran": "伊朗", "egypt": "埃及",
+        "tang": "大唐", "yan": "大燕", "tibet": "吐蕃", "uighur": "回纥", "abbasid": "大食",
+        "song": "大宋", "song_south": "南宋", "jin": "大金", "jin_1142": "大金", "liao": "大辽",
+        "xia": "西夏", "mongol": "蒙古", "yuan": "大元",
+        "ming": "大明", "qing": "后金/大清", "shun": "大顺",
+        "oda": "织田", "takeda": "武田", "tokugawa": "德川", "uesugi": "上杉", "imagawa": "今川",
         "mori": "毛利", "hojo": "北条", "shimazu": "岛津", "akechi": "明智", "hashiba": "羽柴",
-        "wei": "曹魏", "shu": "蜀汉", "wu": "东吴", "qin": "大秦", "chu": "大楚",
+        "wei": "曹魏", "shu": "蜀汉", "wu": "东吴", "qin": "大秦", "chu": "大楚", "zhao": "赵国", "qi": "齐国",
         "han": "大汉", "xiongnu": "匈奴", "rome": "罗马", "carthage": "迦太基", "parthia": "帕提亚",
-        "prussia": "普鲁士", "russia": "沙俄", "ottoman": "奥斯曼", "britain": "不列颠",
-        "union": "联邦", "confederacy": "邦联"
+        "prussia": "普鲁士", "russia": "沙俄", "union": "联邦", "confederacy": "邦联"
     ]
 
     private static let lawNames: [String: String] = [
         "econ_total": "总体战体制",
         "econ_war": "战时经济",
-        "econ_partial": "早期/部分动员",
+        "econ_partial": "部分动员",
         "econ_civilian": "民用经济",
         "total_mobilization": "总体战体制",
         "war_economy": "战时经济",
@@ -161,21 +173,24 @@ private struct EventEffectChip: Identifiable {
                 let title = (!a.isEmpty && !b.isEmpty) ? "\(a) 吞并 \(b)" : "直接吞并疆域"
                 out.append(EventEffectChip(id: "\(i)-annex", label: title, color: negativeColor))
             case "cede", "cede_west", "annex_half", "partition":
-                let a = parts.count >= 2 ? tagLabel(parts[1]) : ""
-                let b = parts.count >= 3 ? tagLabel(parts[2]) : ""
+                // 引擎格式严格为 cede:from:to:pct（parts[1]=割地方, parts[2]=受让方）
+                let from = parts.count >= 2 ? tagLabel(parts[1]) : ""
+                let to = parts.count >= 3 ? tagLabel(parts[2]) : ""
                 let pct = parts.count >= 4 ? (Int(parts[3]) ?? 25) : 25
-                let title = (!a.isEmpty && !b.isEmpty) ? "\(b) 割让 \(pct)% 州郡予 \(a)" : "割让核心州郡"
+                let title = (!from.isEmpty && !to.isEmpty) ? "\(from) 割让 \(pct)% 州郡予 \(to)" : "割让核心州郡"
                 out.append(EventEffectChip(id: "\(i)-cede", label: title, color: warnColor))
             case "cede_east":
-                let a = parts.count >= 2 ? tagLabel(parts[1]) : ""
-                let b = parts.count >= 3 ? tagLabel(parts[2]) : ""
+                let from = parts.count >= 2 ? tagLabel(parts[1]) : ""
+                let to = parts.count >= 3 ? tagLabel(parts[2]) : ""
                 let pct = parts.count >= 4 ? (Int(parts[3]) ?? 45) : 45
-                let title = (!a.isEmpty && !b.isEmpty) ? "\(a) 接管 \(b) 东部 \(pct)% 州郡" : "东部疆域瓜分"
+                let title = (!from.isEmpty && !to.isEmpty) ? "\(from) 东部 \(pct)% 划归 \(to)" : "东部疆域瓜分"
                 out.append(EventEffectChip(id: "\(i)-ceast", label: title, color: warnColor))
             case "puppet_split":
+                let victor = parts.count >= 2 ? tagLabel(parts[1]) : ""
+                let victim = parts.count >= 3 ? tagLabel(parts[2]) : ""
                 let pct = parts.count >= 4 ? (Int(parts[3]) ?? 55) : 55
-                let pname = parts.count >= 5 ? parts[4] : "傀儡政权"
-                out.append(EventEffectChip(id: "\(i)-psplit", label: "割占 \(pct)% 并建立\(pname)", color: negativeColor))
+                let title = (!victor.isEmpty && !victim.isEmpty) ? "\(victor) 占 \(victim) \(pct)% 并立傀儡" : "割占 \(pct)% 并立傀儡"
+                out.append(EventEffectChip(id: "\(i)-psplit", label: title, color: negativeColor))
             case "vassal", "puppet":
                 let a = parts.count >= 2 ? tagLabel(parts[1]) : ""
                 let b = parts.count >= 3 ? tagLabel(parts[2]) : ""
@@ -203,46 +218,46 @@ private struct EventEffectChip: Identifiable {
                 let label = parts.count >= 3 ? parts[2] : ""
                 let atk = parts.count >= 4 ? (Double(parts[3]) ?? 0) : 0
                 let def = parts.count >= 5 ? (Double(parts[4]) ?? 0) : 0
+                let spd = parts.count >= 6 ? (Double(parts[5]) ?? 0) : 0
                 let nav = parts.count >= 7 ? (Double(parts[6]) ?? 0) : 0
                 let days = parts.count >= 8 ? parts[7] : (parts.count >= 3 ? parts[2] : "90")
                 let isDebuff = (atk < 0 || (atk == 0 && def < 0))
                 var detail: [String] = []
                 if atk != 0 { detail.append("攻\(atk > 0 ? "+" : "")\(Int(atk.rounded()))%") }
                 if def != 0 { detail.append("防\(def > 0 ? "+" : "")\(Int(def.rounded()))%") }
+                if spd != 0 { detail.append("速\(spd > 0 ? "+" : "")\(Int(spd.rounded()))%") }
                 if nav != 0 { detail.append("海\(nav > 0 ? "+" : "")\(Int(nav.rounded()))%") }
-                let metric = detail.isEmpty ? "\(days)日战局加成" : "\(detail.joined(separator: "/")) · \(days)日"
+                let metric = detail.isEmpty ? "\(days)日加成" : "\(detail.joined(separator: "/")) · \(days)日"
                 let text = (!label.isEmpty && Int(label) == nil) ? "\(who)「\(label)」\(metric)" : "\(who) \(metric)"
                 out.append(EventEffectChip(id: "\(i)-buff", label: text.trimmingCharacters(in: .whitespaces), color: isDebuff ? negativeColor : warnColor))
             case "ic":
                 let who = parts.count >= 2 ? tagLabel(parts[1]) : ""
                 let s = signedInt(parts.count >= 3 ? parts[2] : nil)
-                out.append(EventEffectChip(id: "\(i)-ic", label: "\(who) 军工产力 \(s.text)%", color: s.value >= 0 ? positiveColor : negativeColor))
+                out.append(EventEffectChip(id: "\(i)-ic", label: "\(who) 军工 \(s.text)%", color: s.value >= 0 ? positiveColor : negativeColor))
             case "tension":
                 let s = signedInt(parts.count >= 2 ? parts[1] : "10")
-                out.append(EventEffectChip(id: "\(i)-ten", label: "全球紧张度 \(s.text)%", color: s.value > 0 ? Theme.seal : positiveColor))
+                out.append(EventEffectChip(id: "\(i)-ten", label: "紧张度 \(s.text)%", color: s.value > 0 ? Theme.seal : positiveColor))
             case "nuke", "tech":
                 let who = parts.count >= 2 ? tagLabel(parts[1]) : ""
                 let cnt = max(1, Int(parts.count >= 3 ? parts[2] : "1") ?? 1)
-                out.append(EventEffectChip(id: "\(i)-nuke", label: "\(who) 战略核武 +\(cnt)", color: indigoColor))
+                out.append(EventEffectChip(id: "\(i)-nuke", label: "\(who) 核武 +\(cnt)", color: indigoColor))
             case "gold":
                 let who = parts.count >= 2 ? tagLabel(parts[1]) : ""
                 let s = signedInt(parts.count >= 3 ? parts[2] : "0")
-                out.append(EventEffectChip(id: "\(i)-gold", label: "\(who) 国库军费 \(s.text)", color: s.value >= 0 ? warnColor : negativeColor))
+                out.append(EventEffectChip(id: "\(i)-gold", label: "\(who) 军费 \(s.text)", color: s.value >= 0 ? warnColor : negativeColor))
             case "gold_months":
                 let who = parts.count >= 2 ? tagLabel(parts[1]) : ""
                 let m = Double(parts.count >= 3 ? parts[2] : "0") ?? 0
                 let mText = m == floor(m) ? "\(m >= 0 ? "+" : "")\(Int(m))" : String(format: "%+.1f", m)
-                out.append(EventEffectChip(id: "\(i)-gm", label: "\(who) 财政 \(mText) 月岁入", color: m >= 0 ? positiveColor : negativeColor))
+                out.append(EventEffectChip(id: "\(i)-gm", label: "\(who) \(mText)月岁入", color: m >= 0 ? positiveColor : negativeColor))
             case "lend_lease", "aid", "lendlease":
-                // 格式：lend_lease:donorSpec:recipSpec:icDelta:goldMonths
                 let from = parts.count >= 2 ? tagLabel(parts[1]) : ""
                 let to = parts.count >= 3 ? tagLabel(parts[2]) : ""
                 let icD = parts.count >= 4 ? (Int(Double(parts[3]) ?? 0)) : 0
-                let icTag = icD > 0 ? "（IC+\(icD)）" : ""
+                let icTag = icD > 0 ? "(IC+\(icD))" : ""
                 let title = (!from.isEmpty && !to.isEmpty) ? "\(from) 军援 \(to)\(icTag)" : "跨洋战略军援"
                 out.append(EventEffectChip(id: "\(i)-ll", label: title, color: positiveColor))
             case "spawn_army", "army", "levy", "mobilize":
-                // 格式：spawn_army:specId:troops:label
                 let who = parts.count >= 2 ? tagLabel(parts[1]) : ""
                 let troops = parts.count >= 3 ? (Int(parts[2]) ?? 10000) : 10000
                 let unitName = parts.count >= 4 && !parts[3].isEmpty ? "「\(parts[3])」" : "精锐军团"
@@ -250,11 +265,11 @@ private struct EventEffectChip: Identifiable {
             case "stability":
                 let who = parts.count >= 2 ? tagLabel(parts[1]) : ""
                 let s = signedInt(parts.count >= 3 ? parts[2] : "0")
-                out.append(EventEffectChip(id: "\(i)-stab", label: "\(who) 稳定度 \(s.text)%", color: s.value >= 0 ? positiveColor : negativeColor))
+                out.append(EventEffectChip(id: "\(i)-stab", label: "\(who) 稳定 \(s.text)%", color: s.value >= 0 ? positiveColor : negativeColor))
             case "war_support":
                 let who = parts.count >= 2 ? tagLabel(parts[1]) : ""
                 let s = signedInt(parts.count >= 3 ? parts[2] : "0")
-                out.append(EventEffectChip(id: "\(i)-ws", label: "\(who) 战争支持 \(s.text)%", color: s.value >= 0 ? warnColor : negativeColor))
+                out.append(EventEffectChip(id: "\(i)-ws", label: "\(who) 战意 \(s.text)%", color: s.value >= 0 ? warnColor : negativeColor))
             case "morale", "destiny":
                 let who = parts.count >= 2 ? tagLabel(parts[1]) : ""
                 let s = signedInt(parts.count >= 3 ? parts[2] : "0")
@@ -272,12 +287,10 @@ private struct EventEffectChip: Identifiable {
     }
 }
 
-/// v14.0.0 钢铁雄心级羊皮纸历史大事件弹窗（双布局：重大抉择卷轴 / 史实号外快报）：
-/// - `GeometryReader` 全设备安全区自适应（零 `UIScreen.main.bounds` 硬编码）；
-/// - 实时「双方兵力 / 疆域 / 工业实力对比条」（直观反映国力差距与局势公平性）；
-/// - 真·可用「暂隐看图 / 定位战区」按钮：收起遮罩并解冻地图镜头，看完地形再点顶部续阅条回卷抉择；
-/// - 等权宣纸选项卡片（摒弃旧版主红副灰的偏颇引导），全量解析 `|` 机械后果徽章；
-/// - 精美矢量舆图纹样无图降级画卷 + 联网 18KB 高清战史画卷自动缓存。
+/// v15.0.0 钢铁雄心级零错乱响应历史大事件弹窗（彻底重写布局根治裁剪/挤出/吞触控）：
+/// 1. 竖屏采用「顶栏固定 + 统一垂直滚卷（画卷 + 国力对比 + 史实正文 + 抉择选项）」架构，无论 1 项还是 5 项抉择、SE 小屏还是灵动岛永不溢出裁剪；
+/// 2. 横屏自动切换「HOI4 战时指挥室双栏布局」（左栏：画卷 + 双方实力对比 + 史实正文；右栏：抉择卡列表），单屏一览无余；
+/// 3. 彻底移除 `Button` 内嵌套横向 `ScrollView`（改用 `WrapLayout(spacing: 5).allowsHitTesting(false)`），点击选项 100% 一触即发，并加防双击锁防重复决议！
 struct HistoricalEventModalOverlay: View {
     let modal: HistoricalEvents.PendingModal
     let route: String
@@ -289,6 +302,7 @@ struct HistoricalEventModalOverlay: View {
     @State private var decodedImage: UIImage?
     @State private var loadingImage: Bool = false
     @State private var appeared: Bool = false
+    @State private var choosing: Bool = false
 
     private var isResolvedNotice: Bool {
         modal.resolved == true || (modal.choices.count == 1 && modal.choices[0].effectCode == "ack")
@@ -299,40 +313,55 @@ struct HistoricalEventModalOverlay: View {
             || (modal.actorProvinces ?? 0) > 0 || (modal.targetProvinces ?? 0) > 0
     }
 
+    private func triggerChoice(_ idx: Int) {
+        guard !choosing else { return }
+        choosing = true
+        GameFeel.shared.tap()
+        onChoose(idx)
+    }
+
     var body: some View {
         GeometryReader { geo in
-            let isLandscape = geo.size.width > geo.size.height
-            let cardMaxWidth: CGFloat = isLandscape
-                ? min(576, max(360, geo.size.width - 72))
-                : min(428, max(300, geo.size.width - 26))
-            let cardMaxHeight: CGFloat = max(320, geo.size.height - (isLandscape ? 28 : 76))
-            let bannerHeight: CGFloat = isLandscape ? 108 : (isResolvedNotice ? 142 : 154)
+            let safeW = geo.size.width
+            let safeH = geo.size.height
+            let isLandscape = safeW > safeH && safeW >= 540
+            let cardWidth: CGFloat = isLandscape
+                ? min(720, max(480, safeW - 48))
+                : min(432, max(296, safeW - 24))
+            let cardMaxHeight: CGFloat = max(280, safeH - (isLandscape ? 24 : 52))
 
             ZStack {
-                Color.black.opacity(appeared ? 0.50 : 0.0)
+                Color.black.opacity(appeared ? 0.52 : 0.0)
                     .ignoresSafeArea()
                     .onTapGesture {
                         if isResolvedNotice {
-                            onChoose(0)
+                            triggerChoice(0)
                         }
                     }
 
                 VStack(alignment: .leading, spacing: 0) {
                     editorialMasthead(isLandscape: isLandscape)
-                    bannerSection(height: bannerHeight, isLandscape: isLandscape)
-                    if modal.actorName != nil || modal.focusProvince != nil {
-                        strategicCompareStrip
+                    Divider2()
+
+                    if isLandscape {
+                        landscapeBody
+                    } else {
+                        portraitBody
                     }
-                    narrativeSection(cardMaxHeight: cardMaxHeight)
-                    Divider2().padding(.horizontal, 16)
-                    choicesFooter
+
+                    // 史实号外快报底部常驻单一主按钮，随时一键合卷继续推演
+                    if isResolvedNotice {
+                        Divider2()
+                        resolvedContinueBar
+                    }
                 }
-                .frame(maxWidth: cardMaxWidth)
+                .frame(width: cardWidth)
                 .frame(maxHeight: cardMaxHeight)
                 .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 15, style: .continuous)
-                        .stroke(Theme.seal.opacity(0.46), lineWidth: 1.15)
+                        .stroke(Theme.seal.opacity(0.48), lineWidth: 1.15)
+                        .allowsHitTesting(false)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 12.5, style: .continuous)
@@ -340,17 +369,21 @@ struct HistoricalEventModalOverlay: View {
                         .padding(3)
                         .allowsHitTesting(false)
                 )
-                .compositingGroup()
-                .shadow(color: Color.black.opacity(0.28), radius: 14, y: 6)
+                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .shadow(color: Color.black.opacity(0.30), radius: 16, y: 7)
                 .scaleEffect(appeared ? 1.0 : 0.94)
                 .opacity(appeared ? 1.0 : 0.0)
             }
-            .frame(width: geo.size.width, height: geo.size.height)
+            .frame(width: safeW, height: safeH)
         }
         .onAppear {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+            choosing = false
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
                 appeared = true
             }
+        }
+        .onChange(of: modal.id) { _ in
+            choosing = false
         }
         .task(id: modal.illustration) {
             if let hit = EventScrollImageCache.cached(modal.illustration) {
@@ -361,6 +394,65 @@ struct HistoricalEventModalOverlay: View {
                 loadingImage = !modal.illustration.isEmpty
                 decodedImage = await EventScrollImageCache.loadAsync(modal.illustration)
                 loadingImage = false
+            }
+        }
+    }
+
+    // MARK: - 竖屏统一卷轴（零裁剪、零嵌套按钮冲突）
+
+    private var portraitBody: some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 0) {
+                bannerSection(height: isResolvedNotice ? 132 : 122, isLandscape: false)
+                if modal.actorName != nil || modal.focusProvince != nil {
+                    strategicCompareStrip
+                }
+                narrativeContent
+                if !isResolvedNotice {
+                    Divider2().padding(.horizontal, 14)
+                    choicesStack
+                        .padding(.horizontal, 14)
+                        .padding(.top, 10)
+                        .padding(.bottom, 14)
+                }
+            }
+        }
+    }
+
+    // MARK: - 横屏 HOI4 双栏战时指挥布局（左：画卷与叙事；右：抉择卡）
+
+    private var landscapeBody: some View {
+        HStack(alignment: .top, spacing: 0) {
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 0) {
+                    bannerSection(height: 102, isLandscape: true)
+                    if modal.actorName != nil || modal.focusProvince != nil {
+                        strategicCompareStrip
+                    }
+                    narrativeContent
+                }
+            }
+            .frame(maxWidth: .infinity)
+
+            if !isResolvedNotice {
+                Rectangle()
+                    .fill(Theme.hairline)
+                    .frame(width: 0.8)
+
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 5) {
+                            InkIcon(glyph: .chronicle, size: 11.5).foregroundStyle(Theme.seal)
+                            Text("抉择方案（\(modal.choices.count) 项）")
+                                .font(Theme.sans(11.5, weight: .semibold))
+                                .foregroundStyle(Theme.ink2)
+                        }
+                        choicesStack
+                    }
+                    .padding(12)
+                }
+                .frame(width: 292)
+                .background(Theme.paper2.opacity(0.45))
             }
         }
     }
@@ -392,7 +484,7 @@ struct HistoricalEventModalOverlay: View {
                     HStack(spacing: 3.5) {
                         InkIcon(glyph: modal.focusProvince != nil ? .locate : .eye, size: 11)
                             .foregroundStyle(Theme.seal)
-                        Text(modal.focusProvince != nil ? "暂隐看战区" : "暂隐看图")
+                        Text(modal.focusProvince != nil ? "看战区" : "暂隐")
                             .font(Theme.sans(11, weight: .semibold))
                             .foregroundStyle(Theme.seal)
                     }
@@ -400,7 +492,7 @@ struct HistoricalEventModalOverlay: View {
                     .padding(.vertical, 5)
                     .background(Theme.seal.opacity(0.11), in: Capsule())
                     .overlay(Capsule().stroke(Theme.seal.opacity(0.28), lineWidth: 0.65))
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 34)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -415,7 +507,7 @@ struct HistoricalEventModalOverlay: View {
                     }
                     .padding(.horizontal, 9).padding(.vertical, 5)
                     .background(Theme.seal.opacity(0.11), in: Capsule())
-                    .frame(minHeight: 36).contentShape(Rectangle())
+                    .frame(minHeight: 34).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -435,18 +527,18 @@ struct HistoricalEventModalOverlay: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(expressBanner ? Theme.seal : Theme.wash, in: Capsule())
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 34)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, isLandscape ? 5 : 7)
-        .background(Theme.paper2.opacity(0.92))
+        .padding(.horizontal, 13)
+        .padding(.vertical, isLandscape ? 5 : 6)
+        .background(Theme.paper2.opacity(0.95))
     }
 
-    // MARK: - 2. 战史画卷（支持云端高清图 + 舆图水墨矢量降级底纹）
+    // MARK: - 2. 战史画卷
 
     private func bannerSection(height: CGFloat, isLandscape: Bool) -> some View {
         ZStack(alignment: .bottomLeading) {
@@ -462,28 +554,28 @@ struct HistoricalEventModalOverlay: View {
             }
 
             LinearGradient(
-                colors: [.clear, Color.black.opacity(decodedImage != nil ? 0.80 : 0.62)],
+                colors: [.clear, Color.black.opacity(decodedImage != nil ? 0.82 : 0.64)],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: height * 0.72)
+            .frame(height: height * 0.74)
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2.5) {
                 Text(modal.title)
-                    .font(Theme.kai(isLandscape ? 20 : 23))
+                    .font(Theme.kai(isLandscape ? 19 : 21.5))
                     .foregroundStyle(Color(red: 0.99, green: 0.97, blue: 0.92))
                     .shadow(color: .black.opacity(0.70), radius: 2.5, y: 1)
                     .lineLimit(2)
                 if !modal.headline.isEmpty {
                     Text(modal.headline)
-                        .font(Theme.sans(12, weight: .medium))
+                        .font(Theme.sans(11.5, weight: .medium))
                         .foregroundStyle(Color(red: 0.97, green: 0.88, blue: 0.69))
                         .lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 9)
         }
         .frame(height: height)
         .clipped()
@@ -503,18 +595,17 @@ struct HistoricalEventModalOverlay: View {
                 endPoint: .bottomTrailing
             )
             HStack(spacing: 0) {
-                actorCol.opacity(0.22)
-                targetCol.opacity(0.18)
+                actorCol.opacity(0.24)
+                targetCol.opacity(0.20)
             }
-            .blur(radius: 24)
+            .blur(radius: 22)
 
-            // 精致舆图罗盘同心环与十字经纬线
             ZStack {
                 Circle()
-                    .stroke(Color(red: 0.95, green: 0.89, blue: 0.76).opacity(0.14), lineWidth: 1)
+                    .stroke(Color(red: 0.95, green: 0.89, blue: 0.76).opacity(0.16), lineWidth: 1)
                     .frame(width: height * 1.15, height: height * 1.15)
                 Circle()
-                    .stroke(Color(red: 0.95, green: 0.89, blue: 0.76).opacity(0.10), style: StrokeStyle(lineWidth: 0.8, dash: [4, 4]))
+                    .stroke(Color(red: 0.95, green: 0.89, blue: 0.76).opacity(0.11), style: StrokeStyle(lineWidth: 0.8, dash: [4, 4]))
                     .frame(width: height * 0.76, height: height * 0.76)
                 Rectangle()
                     .fill(Color(red: 0.95, green: 0.89, blue: 0.76).opacity(0.08))
@@ -523,20 +614,20 @@ struct HistoricalEventModalOverlay: View {
                     .fill(Color(red: 0.95, green: 0.89, blue: 0.76).opacity(0.08))
                     .frame(width: 0.75)
             }
-            .offset(x: 78, y: -14)
+            .offset(x: 72, y: -12)
 
             HStack(spacing: 6) {
-                InkIcon(glyph: .chronicle, size: 15)
+                InkIcon(glyph: .chronicle, size: 14)
                     .foregroundStyle(Color(red: 0.95, green: 0.89, blue: 0.76).opacity(0.55))
                 if loadingImage {
-                    Text("正在拉取战史画卷…")
-                        .font(Theme.sans(11))
+                    Text("拉取战史画卷…")
+                        .font(Theme.sans(10.5))
                         .foregroundStyle(Color(red: 0.95, green: 0.89, blue: 0.76).opacity(0.68))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            .padding(.top, 10)
-            .padding(.trailing, 14)
+            .padding(.top, 9)
+            .padding(.trailing, 12)
         }
         .frame(maxWidth: .infinity)
         .frame(height: height)
@@ -557,8 +648,8 @@ struct HistoricalEventModalOverlay: View {
         let actorPower = Double(aTroops) + Double(aIC) * 180.0 + Double(aProv) * 350.0
         let actorShare = min(0.88, max(0.12, actorPower / totalPower))
 
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .center, spacing: 6) {
                 if let actor = modal.actorName, !actor.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
@@ -624,8 +715,8 @@ struct HistoricalEventModalOverlay: View {
                 .frame(height: 5)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
         .background(Theme.wash.opacity(0.45))
         .overlay(alignment: .bottom) { Divider2() }
     }
@@ -640,163 +731,165 @@ struct HistoricalEventModalOverlay: View {
 
     // MARK: - 4. 史实叙事与已生效后果区
 
-    private func narrativeSection(cardMaxHeight: CGFloat) -> some View {
+    private var narrativeContent: some View {
         let appliedChips = isResolvedNotice
             ? EventEffectChip.parse(modal.appliedEffectCode ?? "")
             : []
-        return ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(modal.body)
-                    .font(Theme.sans(13.6))
-                    .foregroundStyle(Theme.ink.opacity(0.92))
-                    .lineSpacing(4.2)
-                    .fixedSize(horizontal: false, vertical: true)
+        return VStack(alignment: .leading, spacing: 9) {
+            Text(modal.body)
+                .font(Theme.sans(13.5))
+                .foregroundStyle(Theme.ink.opacity(0.92))
+                .lineSpacing(4.0)
+                .fixedSize(horizontal: false, vertical: true)
 
-                if isResolvedNotice, let chosen = modal.chosenTitle, !chosen.isEmpty {
-                    HStack(spacing: 6) {
-                        Text("历史走向")
-                            .font(Theme.sans(10.5, weight: .semibold))
-                            .foregroundStyle(Theme.paperLight)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(Theme.seal.opacity(0.88), in: Capsule())
-                        Text(chosen)
-                            .font(Theme.serif(13))
-                            .foregroundStyle(Theme.ink)
-                            .lineLimit(2)
-                    }
-                }
-
-                if !modal.effectSummary.isEmpty || !appliedChips.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 5) {
-                            InkIcon(glyph: .military, size: 12)
-                                .foregroundStyle(Theme.seal)
-                            Text(isResolvedNotice ? "对当前战局的实际影响" : "战略局势参考")
-                                .font(Theme.sans(12, weight: .semibold))
-                                .foregroundStyle(Theme.seal)
-                        }
-                        if !modal.effectSummary.isEmpty {
-                            Text(modal.effectSummary)
-                                .font(Theme.sans(12.2))
-                                .foregroundStyle(Theme.ink.opacity(0.86))
-                                .lineSpacing(3)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if !appliedChips.isEmpty {
-                            effectChipsGrid(appliedChips)
-                        }
-                    }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 9)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .stroke(Theme.seal.opacity(0.22), lineWidth: 0.75)
-                    )
+            if isResolvedNotice, let chosen = modal.chosenTitle, !chosen.isEmpty {
+                HStack(spacing: 6) {
+                    Text("历史走向")
+                        .font(Theme.sans(10.5, weight: .semibold))
+                        .foregroundStyle(Theme.paperLight)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Theme.seal.opacity(0.88), in: Capsule())
+                    Text(chosen)
+                        .font(Theme.serif(13))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(2)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 11)
+
+            if !modal.effectSummary.isEmpty || !appliedChips.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 5) {
+                        InkIcon(glyph: .military, size: 12)
+                            .foregroundStyle(Theme.seal)
+                        Text(isResolvedNotice ? "对当前战局的实际影响" : "战略局势参考")
+                            .font(Theme.sans(12, weight: .semibold))
+                            .foregroundStyle(Theme.seal)
+                    }
+                    if !modal.effectSummary.isEmpty {
+                        Text(modal.effectSummary)
+                            .font(Theme.sans(12.2))
+                            .foregroundStyle(Theme.ink.opacity(0.86))
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !appliedChips.isEmpty {
+                        effectChipsWrap(appliedChips)
+                    }
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8.5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(Theme.seal.opacity(0.22), lineWidth: 0.75)
+                )
+            }
         }
-        .frame(minHeight: 78, maxHeight: max(112, cardMaxHeight * 0.42))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 
-    // MARK: - 5. 等权宣纸抉择卡 / 合卷按钮
+    // MARK: - 5. 选项列表（WrapLayout 自动折行 + 零嵌套 ScrollView 吞触控 + 防双击锁）
 
-    private var choicesFooter: some View {
+    private var choicesStack: some View {
         VStack(spacing: 8) {
-            if isResolvedNotice {
+            ForEach(Array(modal.choices.enumerated()), id: \.offset) { idx, ch in
+                let chips = EventEffectChip.parse(ch.effectCode)
+                let accent: Color = ch.isHistorical ? Theme.seal : Color(red: 0.22, green: 0.44, blue: 0.56)
                 Button {
-                    onChoose(0)
+                    triggerChoice(idx)
                 } label: {
-                    HStack(spacing: 8) {
-                        InkIcon(glyph: .play, size: 13)
-                            .foregroundStyle(Theme.paperLight)
-                        Text("合卷继续推演")
-                            .font(Theme.serif(15))
-                            .foregroundStyle(Theme.paperLight)
+                    HStack(spacing: 0) {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(accent)
+                            .frame(width: 4)
+                            .padding(.vertical, 8)
+                            .padding(.leading, 8)
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .center, spacing: 6) {
+                                Text(ch.title)
+                                    .font(Theme.serif(14.5))
+                                    .foregroundStyle(Theme.ink)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 4)
+                                Text(ch.isHistorical ? "史实路线" : "架空分支")
+                                    .font(Theme.sans(10, weight: .semibold))
+                                    .foregroundStyle(accent)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2.5)
+                                    .background(accent.opacity(0.12), in: Capsule())
+                                    .fixedSize()
+                            }
+                            if !ch.subtitle.isEmpty {
+                                Text(ch.subtitle)
+                                    .font(Theme.sans(12))
+                                    .foregroundStyle(Theme.ink2)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            if !chips.isEmpty {
+                                effectChipsWrap(chips)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 9)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .background(Theme.seal, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                    .background(Theme.paper2.opacity(0.94), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(accent.opacity(0.34), lineWidth: 0.9)
+                    )
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle())
-            } else {
-                ForEach(Array(modal.choices.enumerated()), id: \.offset) { idx, ch in
-                    let chips = EventEffectChip.parse(ch.effectCode)
-                    let accent: Color = ch.isHistorical ? Theme.seal : Color(red: 0.22, green: 0.44, blue: 0.56)
-                    Button {
-                        onChoose(idx)
-                    } label: {
-                        HStack(spacing: 0) {
-                            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                .fill(accent)
-                                .frame(width: 4)
-                                .padding(.vertical, 8)
-                                .padding(.leading, 8)
-
-                            VStack(alignment: .leading, spacing: 5) {
-                                HStack(alignment: .center, spacing: 6) {
-                                    Text(ch.title)
-                                        .font(Theme.serif(14.5))
-                                        .foregroundStyle(Theme.ink)
-                                        .lineLimit(2)
-                                        .multilineTextAlignment(.leading)
-                                    Spacer(minLength: 4)
-                                    Text(ch.isHistorical ? "史实路线" : "架空分支")
-                                        .font(Theme.sans(10, weight: .semibold))
-                                        .foregroundStyle(accent)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2.5)
-                                        .background(accent.opacity(0.12), in: Capsule())
-                                }
-                                if !ch.subtitle.isEmpty {
-                                    Text(ch.subtitle)
-                                        .font(Theme.sans(12))
-                                        .foregroundStyle(Theme.ink2)
-                                        .lineLimit(3)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                if !chips.isEmpty {
-                                    effectChipsGrid(chips)
-                                }
-                            }
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 9)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-                        .background(Theme.paper2.opacity(0.92), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(accent.opacity(0.32), lineWidth: 0.85)
-                        )
-                    }
-                    .buttonStyle(PressStyle())
-                }
+                .disabled(choosing)
+                .opacity(choosing ? 0.65 : 1.0)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 13)
-        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var resolvedContinueBar: some View {
+        Button {
+            triggerChoice(0)
+        } label: {
+            HStack(spacing: 8) {
+                InkIcon(glyph: .play, size: 13)
+                    .foregroundStyle(Theme.paperLight)
+                Text("合卷继续推演")
+                    .font(Theme.serif(15))
+                    .foregroundStyle(Theme.paperLight)
+            }
+            .frame(maxWidth: .infinity, minHeight: 45)
+            .background(Theme.seal, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .disabled(choosing)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Theme.paperLight)
     }
 
     @ViewBuilder
-    private func effectChipsGrid(_ chips: [EventEffectChip]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 5) {
-                ForEach(chips) { chip in
-                    Text(chip.label)
-                        .font(Theme.sans(10.5, weight: .semibold))
-                        .foregroundStyle(chip.color)
-                        .padding(.horizontal, 7.5)
-                        .padding(.vertical, 3)
-                        .background(chip.color.opacity(0.12), in: Capsule())
-                        .overlay(Capsule().stroke(chip.color.opacity(0.24), lineWidth: 0.5))
-                }
+    private func effectChipsWrap(_ chips: [EventEffectChip]) -> some View {
+        WrapLayout(spacing: 5) {
+            ForEach(chips) { chip in
+                Text(chip.label)
+                    .font(Theme.sans(10.5, weight: .semibold))
+                    .foregroundStyle(chip.color)
+                    .padding(.horizontal, 7.5)
+                    .padding(.vertical, 3)
+                    .background(chip.color.opacity(0.12), in: Capsule())
+                    .overlay(Capsule().stroke(chip.color.opacity(0.24), lineWidth: 0.5))
+                    .lineLimit(1)
             }
         }
+        .allowsHitTesting(false)
     }
 }
 

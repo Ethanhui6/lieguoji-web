@@ -816,6 +816,7 @@ import LieguojiCore
         startResilientCloudReconnect(detail: "云服链路波动，正在自动重连", resumePlay: wasPlaying)
     }
     func findComputerNow() async -> Bool {
+        guard !ShotTour.on else { return false }
         guard remoteAddress == nil, !cloudConnectInFlight else { return remoteAddress != nil }
         cloudConnectInFlight = true
         defer { cloudConnectInFlight = false }
@@ -862,9 +863,10 @@ import LieguojiCore
     /// v10.0.0：仅当玩家主动开启云端托管（`autoRemote == true`）时发起单次并发竞速连接，
     /// 彻底根除旧版同时启动 `autoConnect()` 与 `findComputerNow()` 引发的双连接竞态！
     func ensureCloudConnectedNow() {
-        guard autoRemote, !remoteOfflineManual, !appInBackground, !reconnecting, !cloudConnectInFlight, remoteAddress == nil else { return }
+        // CI 离线实机巡览（ShotTour.on）严格保持本机封闭环境，避免连入线上正式云服干扰本地冻结校验。
+        guard !ShotTour.on, autoRemote, !remoteOfflineManual, !appInBackground, !reconnecting, !cloudConnectInFlight, remoteAddress == nil else { return }
         Task { @MainActor [weak self] in
-            guard let self, self.phase == .playing, self.autoRemote, !self.remoteOfflineManual, self.remoteAddress == nil else { return }
+            guard let self, !ShotTour.on, self.phase == .playing, self.autoRemote, !self.remoteOfflineManual, self.remoteAddress == nil else { return }
             _ = await self.findComputerNow()
         }
     }

@@ -152,7 +152,7 @@ final class V16OverhaulTests: XCTestCase {
             XCTAssertEqual(minAcross, -1.0, accuracy: 0.001)
             XCTAssertEqual(maxAcross, 1.0, accuracy: 0.001)
             XCTAssertGreaterThanOrEqual(minAlong, 0.0)
-            XCTAssertLessThanOrEqual(maxAlong, 1.001)
+            XCTAssertGreaterThan(maxAlong, 10.0, "stylizedRiverMesh 沿程坐标应按世界河长累积递增，供下游波纹流光着色器驱动")
         }
     }
 

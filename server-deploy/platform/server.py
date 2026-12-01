@@ -28,6 +28,7 @@ import struct
 import threading
 import time
 import urllib.parse
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -749,6 +750,7 @@ def init_db() -> None:
                     stored["latestBuild"] = DEFAULT_LATEST_BUILD
                     stored["releaseDate"] = DEFAULT_RELEASE["releaseDate"]
                     stored["ipaSizeMB"] = DEFAULT_RELEASE["ipaSizeMB"]
+                    stored["ipaSha256"] = DEFAULT_RELEASE["ipaSha256"]
                     stored["downloadUrl"] = DEFAULT_RELEASE["downloadUrl"]
                     stored["ipaMirrors"] = list(DEFAULT_RELEASE["ipaMirrors"])
                     stored["directIpaUrl"] = DEFAULT_RELEASE["directIpaUrl"]
@@ -3306,6 +3308,8 @@ class PlatformHandler(BaseHTTPRequestHandler):
             cur["ipaMirrors"] = build_default_ipa_mirrors(new_ver, new_build)
             if "directIpaUrl" not in body:
                 cur["directIpaUrl"] = cur["ipaMirrors"][0]
+        if (new_ver != prev_ver or new_build != prev_build) and "ipaSha256" not in body:
+            cur["ipaSha256"] = ""
         if "hotpatch" in body and isinstance(body["hotpatch"], dict):
             hp = cur.get("hotpatch", {})
             hp.update(body["hotpatch"])
@@ -3360,11 +3364,90 @@ class PlatformHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
+def sync_github_release_once() -> None:
+    """每 5 分钟自动从 GitHub Latest Release 同步最新正式版 IPA（版本、构建号、体积、SHA256 与镜像），
+    彻底解决发新版后因未手动重启平台容器导致手机端收不到自动更新推送的问题。"""
+    api_url = os.environ.get(
+        "LGJ_GITHUB_RELEASE_API",
+        "https://api.github.com/repos/Ethanhui6/lieguoji-web/releases/latest",
+    )
+    try:
+        req = urllib.request.Request(
+            api_url,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "LieguojiPlatform/6.5",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            if resp.status != 200:
+                return
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+        if not isinstance(payload, dict):
+            return
+        assets = payload.get("assets") or []
+        matched = None
+        for a in assets:
+            if not isinstance(a, dict):
+                continue
+            name = str(a.get("name") or "")
+            m = re.match(r"^lieguoji-(\d+\.\d+\.\d+)-build(\d+)-unsigned\.ipa$", name)
+            if m:
+                matched = (m.group(1), int(m.group(2)), a)
+                break
+        if not matched:
+            return
+        gh_ver, gh_build, asset = matched
+        cur = get_release_config()
+        cur_build = int(cur.get("latestBuild") or 0)
+        if gh_build <= cur_build:
+            return
+        size_bytes = int(asset.get("size") or 0)
+        digest = str(asset.get("digest") or "").strip()
+        sha256 = digest[7:].strip() if digest.lower().startswith("sha256:") else ""
+        published = str(payload.get("published_at") or "")[:10] or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        body_text = str(payload.get("body") or "").strip()
+        parsed_notes: list[str] = []
+        for raw_line in body_text.splitlines():
+            s = raw_line.strip()
+            if s.startswith("- "):
+                item = s[2:].strip()
+                if item and len(item) >= 6:
+                    parsed_notes.append(item)
+            if len(parsed_notes) >= 6:
+                break
+        mirrors = build_default_ipa_mirrors(gh_ver, gh_build)
+        cur["latestVersion"] = gh_ver
+        cur["latestBuild"] = gh_build
+        cur["releaseDate"] = published
+        if size_bytes > 1_000_000:
+            cur["ipaSizeMB"] = round(size_bytes / (1024 * 1024), 2)
+        cur["ipaSha256"] = sha256
+        cur["downloadUrl"] = f"https://github.com/Ethanhui6/lieguoji-web/releases/tag/v{gh_ver}"
+        cur["ipaMirrors"] = mirrors
+        cur["directIpaUrl"] = mirrors[0]
+        if parsed_notes:
+            cur["releaseNotes"] = parsed_notes
+        save_release_config(cur)
+        print(f"[AutoSync] 已自动同步 GitHub 最新正式版 v{gh_ver} (Build {gh_build}, {cur.get('ipaSizeMB')}MB)", flush=True)
+    except Exception as exc:
+        print(f"[AutoSync] 同步 GitHub Release 跳过: {exc}", flush=True)
+
+
+def start_github_release_sync_thread() -> None:
+    def _loop() -> None:
+        sync_github_release_once()
+        while not _shutdown_event.wait(300):
+            sync_github_release_once()
+    threading.Thread(target=_loop, name="github-release-sync", daemon=True).start()
+
+
 def main() -> None:
     init_db()
     rebuild_hotpack_manifest(bump_version=False)
     probe_compute_once()
     start_probe_thread()
+    start_github_release_sync_thread()
     server = PlatformHTTPServer(("0.0.0.0", PORT), PlatformHandler)
     shutdown_started = threading.Event()
 

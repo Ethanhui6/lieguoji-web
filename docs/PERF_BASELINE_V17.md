@@ -1,0 +1,21 @@
+# 列国纪 v16.2.0 → v17.0.0 全栈性能演进基线账本
+
+基线起点：`v16.1.0` (Build 202, commit `051f3fb2`)
+
+## 1. 基线定量指标（v16.1.0 实测/源码审计实锤）
+
+| 维度 | v16.1.0 基线 | 瓶颈根因 | v17.0.0 目标 |
+| :--- | :--- | :--- | :--- |
+| CI 日常小版本出包耗时 | `archive` 16m36s / 全套 32m–42m | 每次冷装 `xcodegen` + 无 DerivedData / SwiftPM 缓存 | **4–6m**（降 ≥65%） |
+| SwiftUI 主线程广播源 | 88 视图观察单体 `GameModel`（76 `@Published`），全 App 154 `@Published` | 每次 RTT/FrameKB/加载进度/状态微变触发全树 `objectWillChange` | `@Observable` 细粒度隔离，高频广播降 **≥80%** |
+| 开局剧本加载页 UI | 400px 缩略图无裁剪 `scaledToFill()` 放大 11× + 30Hz `TimelineView` | 糊屏 + `ZStack` 被撑宽至 ~1500pt 致右上角错乱 + 建世期空转重绘 | 高清宣纸典籍画心 + 0 错乱 + 0 30Hz 空转 |
+| 剧本真实载入时间 | 10–25s 串行冷建世 + 10MB 冷上传云服 | 重复生成地形/4200城匹配/路网/全图矢量 + 冷上传 `LGC2` | **≤1.5–3s**（预烘焙静态缓存 + 渐进上屏 + 0MB 握手） |
+| 联网军队行军流畅度 | 逐帧 `(x, y)` 坐标推送 + 撞尾急刹车 | 服务端算日 ~244ms 抖动触发 `evalT >= last.t` 减速急停→猛蹿 | **航路参数化 120Hz 本地自主推进**，行军流量降 **≥80%** |
+| 战火/天气渲染层 | 64 处 `CAShapeLayer`/`CAEmitterLayer`/`CAGradientLayer` 叠在 Metal 上 | CoreAnimation 离屏合成与 `CGPath` 主线程重建打断 120Hz | **100% 纯 Metal GPU Instanced Shader** |
+| Metal 场景绘制 | CPU 逐帧顶点拼接 + 单缓冲同步 | 缺少三缓冲环状显存、全要素 GPU Instancing 与 3 级 LOD | 三缓冲 + 48B Instance 单 Draw Call + 视锥剔除 |
+| 核心推演引擎（835 州/日） | 244–315 ms/日（4C4G VPS），3,955 处 `JS` 动态查表 | `class JS` 字符串字典查表 + ARC 堆分配 + 逐团 A* + 91 处全局静态态阻碍并行 | **`WorldSoA` + 流场寻路 + 多核并行 ≤10ms/日（25×+）** |
+| JSON 序列化热点 | 63 处 `JSONDecoder` 调用 | 详情面板与指令仍走大 JSON + 云服单锁 `engineLock` | **`LGB3` 全二进制直传 + 云服 v20 无锁双缓冲** |
+
+## 2. 逐版本实绩记录
+
+- **v16.2.0 (Build 203)**：CI 增量缓存落地（DerivedData/SwiftPM/xcodegen）；引入 iOS 17 `@Observable` 4 大隔离 Store，斩断 RTT/FrameKB/开局加载进度触发的全屏 88 视图 `objectWillChange` 风暴；彻底重做高清剧本开卷屏（缩略图 400→720px，像素 3.24×，彻底根除右上角布局撑爆与 30Hz 加载空转）；清剿 56 项 UI/安全区/除零/生命周期真实 Bug。

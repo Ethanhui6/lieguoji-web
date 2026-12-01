@@ -1628,9 +1628,10 @@ struct ScrollPowerPlacard: View {
 
                 // 前三强可点击快捷题签
                 HStack(spacing: 8) {
+                    let safeTotal = max(1, total)
                     ForEach(standing.powers.prefix(3), id: \.self) { n in
                         let meta = nations[n]
-                        let pct = Int((Double(min(total, state.nations[n].provinces)) / Double(total) * 100).rounded())
+                        let pct = Int((Double(min(safeTotal, state.nations[n].provinces)) / Double(safeTotal) * 100).rounded())
                         let capital = map.meta.cities.indices.contains(meta.capital) ? map.meta.cities[meta.capital] : nil
                         Button {
                             GameFeel.shared.tap()
@@ -1665,13 +1666,9 @@ struct ScrollPowerPlacard: View {
 struct SheetTopSafeClearance: View {
     @State private var extraTop: CGFloat = 0
 
+    @MainActor
     private static var hardwareTopInset: CGFloat {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? scenes.flatMap(\.windows).first
-        let raw = window?.safeAreaInsets.top ?? 0
-        if raw >= 20 { return raw }
-        let size = window?.screen.bounds.size ?? UIScreen.main.bounds.size
-        return max(size.width, size.height) >= 812 ? 54 : 20
+        DisplayScreenMetrics.safeAreaTop
     }
 
     var body: some View {

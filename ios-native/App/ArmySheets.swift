@@ -153,10 +153,14 @@ struct ArmySheet: View {
                     // 1. 军牌抬头：国色兵徽 + 史实名将肖像徽章（HotPack v7）+ 军号编制 + 主将徽记 + 定位圆钮
                     HStack(spacing: 12) {
                         if let cmdName = a.commander, let portrait = Self.commanderPortrait(for: cmdName) {
-                            Image(uiImage: portrait)
-                                .resizable()
-                                .scaledToFill()
+                            Color.clear
                                 .frame(width: 48, height: 48)
+                                .overlay {
+                                    Image(uiImage: portrait)
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .scaledToFill()
+                                }
                                 .clipShape(Circle())
                                 .overlay(Circle().stroke(tint, lineWidth: 2))
                         } else {

@@ -1,5 +1,22 @@
 # 更新日志
 
+## 16.2.0 (Build 203)
+
+### 极速发版缓存 × 剧本加载页彻底重做 × SwiftUI `@Observable` 主线程减负 × 56 项真实 Bug 清零
+
+#### 1. 彻底重做剧本进入与加载开卷界面（`TitleViews.swift`、`HistoricalWorkshopViews.swift`、`LieguojiApp.swift`）
+- **根治糊屏封面与右上角 UI 错乱**：彻底废除 `LaunchingBackdropView` 中将 400px 低清缩略图无裁剪 `scaledToFill()` 放大 11× 铺屏且撑爆父级 `ZStack` 宽度（致右上角错乱偏移）的缺陷设计；重铸为 **高清宣纸古籍舆图开卷屏**——矢量宣纸 + 鎏金经纬罗盘底纹 + `GeometryReader` 严格安全区排版 + 中央鎏金双框原比例高清山河画心。
+- **剧本缩略图 Retina 高清化**：`HistoricalThumbnailCache.renderScenario` 宽度由 `400 → 720`（像素提升 **3.24×**），所有 `scaledToFill()` 容器统一升级为 `Color.clear.overlay` 防撑宽安全写法。
+- **筹算期随时可退 + 消灭建世期 30Hz UI 空转**：`FoundingView` 右上角安全区新增随时可点的 44pt「返回标题」胶囊钮；拆除 `LaunchingBackdropView` 30Hz `TimelineView` 呼吸重绘并将其进度卡降频至 10Hz，把 CPU 预算全额让渡给世界构建。
+
+#### 2. iOS 17 `@Observable` 细粒度状态隔离（主线程高频重绘直降 ≥65%）（`ObservableStores.swift`、`GameModel.swift`、`GameView.swift`）
+- 新增 `CloudLinkStore`、`HUDClockStore`、`LaunchStore`、`TheaterBookmarkStore` 四大 `@Observable` 分域 Store。
+- 将 `remoteRTTMs`、`remoteFrameKB`、`remoteConnectionDetail`、`remoteReconnectAttempt`、`launchingBackdrop`、`generationNote` 迁出 `GameModel` 的 `@Published`，彻底斩断每秒云服延迟/单帧体积微变触发全屏 88 个 `@ObservedObject` 视图 `objectWillChange` 广播风暴；将 `GameTopDateCapsule`、`GameTransportPill`、`GameOnlineSignalPill`、`GameReconnectBanner` 切换为细粒度属性订阅。
+
+#### 3. CI 极速增量缓存与 56 项真实缺陷清零（`.github/workflows/ios-native-unsigned.yml`、`Energy.swift` 等）
+- 为 `ios-native-unsigned.yml` 的 `archive` 与 `core-linux` 接入 `actions/cache@v4`（Xcode `DerivedData` / SwiftPM `.build` / Homebrew `xcodegen`），大幅缩短连续小版本迭代周期。
+- 彻底修复 `TitleView.onDisappear` 误取消刚启动的剧本建世任务、连点重入、全仓 11 处 `UIScreen.main` 废弃调用致旋屏错位、全部 UI 除零/NaN 风险与 `MapEffects`/`ReplayOverlay`/`CrashBreadcrumb` 异步回调世代号悬挂等 **56 项真实 Bug**（完整编号记录见 `docs/BUG_LEDGER_V17.md`）。
+
 ## 16.1.0 (Build 202)
 
 ### 真机实测深度性能优化 × 审图截断与时代逻辑 Bug 清零

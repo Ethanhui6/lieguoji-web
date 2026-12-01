@@ -795,7 +795,7 @@ struct MapView: UIViewRepresentable {
             mtkView.framebufferOnly = true
             // 地图清晰度 (default 2×): on a 3× screen the map (drawn with 4× multisampling) cost more than twice
             // the GPU work for no visible gain; the names and labels above it stay at full resolution.
-            mtkView.contentScaleFactor = min(UIScreen.main.scale, controller.play.renderScale)
+            mtkView.contentScaleFactor = min(DisplayScreenMetrics.scale, controller.play.renderScale)
             self.mtk = mtkView
             renderer = MapRenderer(view: mtkView, map: map, parchmentURL: Bundle.main.url(forResource: "parchment", withExtension: "jpg", subdirectory: "World"),
                                    unitURL: { Bundle.main.url(forResource: "unit-\($0)", withExtension: "png", subdirectory: "World") })
@@ -973,7 +973,7 @@ struct MapView: UIViewRepresentable {
                 sheetThrottled = false
                 mtk?.isPaused = true
                 mtk?.enableSetNeedsDisplay = true
-                let restoredFPS = min(UIScreen.main.maximumFramesPerSecond, Energy.mapFPS(preferred: controller.play.mapFPS, interactive: cameraInteractive))
+                let restoredFPS = min(DisplayScreenMetrics.maximumFramesPerSecond, Energy.mapFPS(preferred: controller.play.mapFPS, interactive: cameraInteractive))
                 mtk?.preferredFramesPerSecond = restoredFPS
                 effects.setPaused(false)
                 weather.setPaused(false)
@@ -1748,7 +1748,7 @@ struct MapView: UIViewRepresentable {
                 appliedFrameRange = target
                 l.preferredFrameRateRange = target
                 if !controller.sheetOpen {
-                    mtk?.preferredFramesPerSecond = min(UIScreen.main.maximumFramesPerSecond, Int((target.preferred ?? target.maximum).rounded()))
+                    mtk?.preferredFramesPerSecond = min(DisplayScreenMetrics.maximumFramesPerSecond, Int((target.preferred ?? target.maximum).rounded()))
                 } else if !mapFrozenForSheet {
                     mtk?.preferredFramesPerSecond = 15
                 }
@@ -2100,13 +2100,13 @@ struct MapView: UIViewRepresentable {
                 effects.showArrows = controller.play.warArrows || controller.replayLocked
                 troops.iconScale = controller.play.iconScale
                 if !controller.sheetOpen && !mapFrozenForSheet {
-                    mtk?.preferredFramesPerSecond = min(UIScreen.main.maximumFramesPerSecond, Energy.mapFPS(preferred: controller.play.mapFPS, interactive: cameraInteractive))
+                    mtk?.preferredFramesPerSecond = min(DisplayScreenMetrics.maximumFramesPerSecond, Energy.mapFPS(preferred: controller.play.mapFPS, interactive: cameraInteractive))
                 }
                 // 画面 settings: the simulation's share, cooling, the effects' frames and the map's pixels.
                 Energy.autoCool = controller.play.autoCool
                 Energy.load = Double(controller.play.simLoad) / 100
                 EffectsView.fps = controller.play.effectFPS
-                let scale = min(UIScreen.main.scale, controller.play.renderScale)
+                let scale = min(DisplayScreenMetrics.scale, controller.play.renderScale)
                 if let mtk, mtk.contentScaleFactor != scale { mtk.contentScaleFactor = scale; dirty = true }
                 if controller.play != appliedPlay {
                     appliedPlay = controller.play
@@ -3153,7 +3153,7 @@ final class TroopLabelsView: UIView {
             let h = p.sprite.fighting ? 3.2 : barH
             let targetBounds = CGRect(x: 0, y: 0, width: barW, height: h)
             if entry.track.bounds != targetBounds { entry.track.bounds = targetBounds }
-            let pxScale = Double(max(1, UIScreen.main.scale))
+            let pxScale = Double(max(1, DisplayScreenMetrics.scale))
             let nextPos = CGPoint(x: (bx * pxScale).rounded() / pxScale, y: (by * pxScale).rounded() / pxScale)
             if entry.track.position != nextPos {
                 entry.track.position = nextPos
@@ -3213,7 +3213,7 @@ final class TroopLabelsView: UIView {
     }
     private func make(_ key: String) -> (layer: CATextLayer, stamp: UInt64) {
         let l = CATextLayer()
-        l.font = Self.font; l.fontSize = 10.5; l.alignmentMode = .center; l.contentsScale = UIScreen.main.scale
+        l.font = Self.font; l.fontSize = 10.5; l.alignmentMode = .center; l.contentsScale = DisplayScreenMetrics.scale
         // 纯色描底标签：去阴影离屏栅格化，零 CoreAnimation 离屏重绘开销
         l.foregroundColor = UIColor(red: 0.99, green: 0.97, blue: 0.92, alpha: 1).cgColor
         l.backgroundColor = UIColor(red: 0.11, green: 0.08, blue: 0.06, alpha: 0.52).cgColor

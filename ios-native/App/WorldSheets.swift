@@ -972,8 +972,9 @@ struct WorldSummary: View {
                 GeometryReader { g in
                     HStack(spacing: 1) {
                         ForEach(Array(powers), id: \.self) { n in
+                            let safeTotal = max(1, total)
                             Rectangle().fill(Names.color(map.meta.nations[n].color))
-                                .frame(width: max(2, g.size.width * CGFloat(state.nations[n].provinces) / CGFloat(total)))
+                                .frame(width: max(2, g.size.width * CGFloat(state.nations[n].provinces) / CGFloat(safeTotal)))
                         }
                         Rectangle().fill(Theme.ink.opacity(0.1))
                     }
@@ -986,7 +987,7 @@ struct WorldSummary: View {
                         RoundedRectangle(cornerRadius: 2).fill(Names.color(map.meta.nations[n].color)).frame(width: 10, height: 10)
                         Text(map.meta.nations[n].name).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
                         Spacer()
-                        Text("\(Int((Double(state.nations[n].provinces) / Double(total) * 100).rounded()))%").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
+                        Text("\(Int((Double(state.nations[n].provinces) / Double(max(1, total)) * 100).rounded()))%").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
                     }
                 }
             }

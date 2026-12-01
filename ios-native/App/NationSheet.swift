@@ -2107,7 +2107,8 @@ struct NationSheet: View {
                             let om = map.meta.nations[other]
                             let isEnemy = info.enemies.contains(other)
                             let isAlly = (info.alliance?.members.contains(other) == true)
-                            let ratio = Double(ot.troops) / Double(myTroops)
+                            let safeMyTroops = max(1, myTroops)
+                            let ratio = myTroops > 0 ? (Double(ot.troops) / Double(safeMyTroops)) : (ot.troops > 0 ? 2.0 : 1.0)
                             let cmpText = ratio >= 1.35 ? "强于我" : ratio <= 0.72 ? "弱于我" : "势均"
                             let cmpColor: Color = ratio >= 1.35 ? Theme.seal : ratio <= 0.72 ? Theme.jade : Theme.ink2
                             Button {

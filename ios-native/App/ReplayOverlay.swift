@@ -813,7 +813,9 @@ struct ReplayOverlay: View {
                         model.seekReplay(to: i, focusEvent: true, animated: true, scrubbing: false)
                     }, onRollback: { cp in
                         showNodes = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 250_000_000)
+                            guard model.replayActive else { return }
                             withAnimation(Motion.panel) { confirmRollback = cp }
                         }
                     })
@@ -1301,7 +1303,8 @@ struct ReplayOverlay: View {
                     }()
                     let startCount = model.cachedReplayStartCounts[n] ?? 0
                     let delta = count - startCount
-                    let share = Int((Double(count) / Double(totalProvinces) * 100).rounded())
+                    let safeTotalProvs = max(1, totalProvinces)
+                    let share = Int((Double(count) / Double(safeTotalProvs) * 100).rounded())
 
                     Button {
                         GameFeel.shared.tap()
@@ -1330,7 +1333,7 @@ struct ReplayOverlay: View {
                                 Text("\(count)州 · \(share)%")
                                     .font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit().fixedSize()
                             }
-                            InkBar(fraction: Double(count) / Double(maxCount), color: color.opacity(0.84), height: 3.5)
+                            InkBar(fraction: Double(count) / Double(max(1, maxCount)), color: color.opacity(0.84), height: 3.5)
                         }
                         .contentShape(Rectangle())
                     }
@@ -1339,7 +1342,7 @@ struct ReplayOverlay: View {
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(width: min(324, UIScreen.main.bounds.width - Theme.Control.screenInset * 2))
+        .frame(width: min(324, max(240, DisplayScreenMetrics.bounds.width - Theme.Control.screenInset * 2)))
         .glass(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
     }
 

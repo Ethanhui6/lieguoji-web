@@ -188,9 +188,14 @@ final class EffectsView: UIView {
     override init(frame: CGRect) { super.init(frame: frame); isUserInteractionEnabled = false }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    private var effectEpoch: UInt64 = 0
+
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
-        if newWindow == nil { stopWaves() }
+        if newWindow == nil {
+            effectEpoch &+= 1
+            stopWaves()
+        }
     }
 
     nonisolated private static func image(_ name: String) -> CGImage? {
@@ -235,7 +240,7 @@ final class EffectsView: UIView {
         let l = CATextLayer()
         // Filled and outlined in paper, readable over land, sea and borders without a shadow pass.
         l.string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: fill, .strokeColor: UIColor(red: 0.99, green: 0.97, blue: 0.92, alpha: 1), .strokeWidth: -5])
-        l.alignmentMode = .center; l.contentsScale = UIScreen.main.scale
+        l.alignmentMode = .center; l.contentsScale = DisplayScreenMetrics.scale
         l.bounds = CGRect(x: 0, y: 0, width: 108, height: 22); l.position = CGPoint(x: 0, y: -18)
         host.addSublayer(l)
         (floatHost ?? layer).addSublayer(host)
@@ -378,7 +383,7 @@ final class EffectsView: UIView {
 
         let badge = CATextLayer(); badge.name = "gapBadge"
         badge.font = UIFont.systemFont(ofSize: 8.5, weight: .bold)
-        badge.fontSize = 8.5; badge.alignmentMode = .center; badge.contentsScale = UIScreen.main.scale
+        badge.fontSize = 8.5; badge.alignmentMode = .center; badge.contentsScale = DisplayScreenMetrics.scale
         badge.foregroundColor = UIColor(red: 1.0, green: 0.95, blue: 0.80, alpha: 1).cgColor
         badge.backgroundColor = UIColor(red: 0.62, green: 0.14, blue: 0.10, alpha: 0.88).cgColor
         badge.cornerRadius = 3; badge.masksToBounds = true
@@ -912,17 +917,25 @@ final class EffectsView: UIView {
 
     /// 退场：0.3 秒淡出再移除（不是一下子消失）。
     private static func retire(_ l: CALayer) {
+        guard l.superlayer != nil else { l.removeAllAnimations(); return }
         let fade = CABasicAnimation(keyPath: "opacity"); fade.fromValue = l.presentation()?.opacity ?? l.opacity; fade.toValue = 0; fade.duration = 0.3
         fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
         l.opacity = 0; l.add(fade, forKey: "retire")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { [weak l] in l?.removeFromSuperlayer() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { [weak l] in
+            l?.removeAllAnimations()
+            l?.removeFromSuperlayer()
+        }
     }
     private func once(_ id: String, after seconds: Double, remove: @escaping () -> Void) {
         if seen.insert(id).inserted { seenOrder.append(id) }
         if seenOrder.count > 2048 {
             seen.remove(seenOrder.removeFirst())
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { remove() }
+        let epoch = effectEpoch
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, seconds)) { [weak self] in
+            guard let self, self.effectEpoch == epoch else { return }
+            remove()
+        }
     }
 
     func set(_ incoming: MapEffects) {

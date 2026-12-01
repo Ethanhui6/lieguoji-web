@@ -275,9 +275,10 @@ struct GameView: View {
             syncSheetFocusInsets: syncSheetFocusInsets
         ))
         .task(id: toastSerial) {
-            guard toastSerial > 0, toast != nil else { return }
+            let currentSerial = toastSerial
+            guard currentSerial > 0, toast != nil else { return }
             try? await Task.sleep(nanoseconds: 2_400_000_000)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, toastSerial == currentSerial else { return }
             toast = nil
         }
         .onDisappear {
@@ -417,12 +418,14 @@ struct GameView: View {
 
     /// The camera to where the army is drawn now.
     private func locate(army: Int) {
-        guard let a = model.resolveArmy(id: controller.selectedArmyId, fallback: army)?.army else { return }
+        guard let map = model.map, let a = model.resolveArmy(id: controller.selectedArmyId, fallback: army)?.army else { return }
         let drawn = controller.placed?(a.id)
         let x = drawn?.0 ?? Double(a.x)
         let y = drawn?.1 ?? Double(a.y)
         guard x.isFinite && y.isFinite else { return }
-        controller.fly(x: x, y: y)
+        let cx = min(Double(max(1, map.width)), max(0, x))
+        let cy = min(Double(max(1, map.height)), max(0, y))
+        controller.fly(x: cx, y: cy)
     }
 
     private func say(_ text: String) {
@@ -979,7 +982,8 @@ private struct GameTopBar: View {
 }
 
 private struct GameTopDateCapsule: View {
-    @ObservedObject var model: GameModel
+    /// v16.2.0：取消对单体 GameModel 的 @ObservedObject 全树订阅，改为精准追踪 @Observable HUDClockStore 字段。
+    let model: GameModel
     let compactDateText: String
     let tightLandscape: Bool
     let tightPortrait: Bool
@@ -988,6 +992,8 @@ private struct GameTopDateCapsule: View {
     let show: (Panel) -> Void
 
     var body: some View {
+        let clock = model.hudClock
+        let dateShown = clock.dateText.isEmpty ? compactDateText : clock.dateText
         let cramped = tightLandscape || tightPortrait
         HStack(alignment: .center, spacing: cramped ? 3.5 : 6) {
             Button {
@@ -996,19 +1002,19 @@ private struct GameTopDateCapsule: View {
             } label: {
                 HStack(alignment: .center, spacing: cramped ? 3.5 : 5) {
                     Circle()
-                        .fill(model.playing ? Theme.seal : Theme.ink2.opacity(0.42))
+                        .fill(clock.playing ? Theme.seal : Theme.ink2.opacity(0.42))
                         .frame(width: 5.5, height: 5.5)
-                        .animation(Motion.panel, value: model.playing)
+                        .animation(Motion.panel, value: clock.playing)
                     // v16.1.0：移除贪婪的 maxWidth: 162（消除横屏巨幅空白），并赋予最高排版优先级+适度缩放，彻底根治竖屏日期被挤压成「1…」「4年…」！
-                    Text(compactDateText)
+                    Text(dateShown)
                         .font(cramped ? Theme.sans(12.0) : Theme.sans(13.5))
                         .foregroundStyle(Theme.ink)
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.74)
                         .fixedSize(horizontal: true, vertical: false)
-                    if let m = model.state?.date.month {
-                        GameSeasonBadge(month: m, tight: cramped)
+                    if !dateShown.isEmpty {
+                        GameSeasonBadge(month: clock.month, tight: cramped)
                     }
                 }
                 .frame(height: height)
@@ -1017,14 +1023,14 @@ private struct GameTopDateCapsule: View {
             .buttonStyle(PressStyle())
             .layoutPriority(2)
 
-            if let wars = model.state?.wars.count, wars > 0 {
+            if clock.warCount > 0 {
                 Rectangle().fill(Theme.ink.opacity(0.15)).frame(width: 0.75, height: 13)
                 Button {
                     GameFeel.shared.tap()
                     MilitarySheet.openOn = "wars"
                     show(.military)
                 } label: {
-                    WarCount(count: wars, compact: true)
+                    WarCount(count: clock.warCount, compact: true)
                         .fixedSize(horizontal: true, vertical: false)
                         .frame(height: height)
                         .contentShape(Rectangle())
@@ -1033,7 +1039,8 @@ private struct GameTopDateCapsule: View {
                 .transition(.scale(scale: 0.86).combined(with: .opacity))
             }
 
-            if let wt = model.state?.worldTension, wt > 0 {
+            if clock.worldTension > 0 {
+                let wt = clock.worldTension
                 let wtColor: Color = wt >= 60 ? Theme.seal : (wt >= 25 ? Theme.gold : Theme.ink2)
                 Rectangle().fill(Theme.ink.opacity(0.15)).frame(width: 0.75, height: 13)
                 Button {
@@ -1061,8 +1068,8 @@ private struct GameTopDateCapsule: View {
         .padding(.horizontal, cramped ? 7.5 : 10)
         .frame(height: height)
         .glass(Capsule())
-        .animation(Motion.panel, value: (model.state?.wars.count ?? 0) > 0)
-        .animation(Motion.panel, value: (model.state?.worldTension ?? 0) > 0)
+        .animation(Motion.panel, value: clock.warCount > 0)
+        .animation(Motion.panel, value: clock.worldTension > 0)
     }
 }
 
@@ -1146,17 +1153,20 @@ private struct GameEventControlPill: View {
 /// - 在线态显示实时 `云服 XXms`，点按打开「云服推流线路与延迟」面板；
 /// - 重连态显示 `重连中…`，离线/未连接态显示 `本机 0ms`。
 private struct GameOnlineSignalPill: View {
-    @ObservedObject var model: GameModel
+    /// v16.2.0：仅订阅 @Observable CloudLinkStore 细粒度字段，彻底免受游戏推演广播影响。
+    let model: GameModel
     let say: (String) -> Void
     @State private var routeSheetOpen = false
 
+    private var cloud: CloudLinkStore { model.cloudLink }
+
     private var signalStrength: (bars: Int, color: Color) {
-        guard model.remoteAddress != nil else {
-            if model.remoteReconnecting { return (1, Theme.seal) }
-            if !model.remoteOfflineManual { return (1, Theme.gold) }
+        guard cloud.address != nil else {
+            if cloud.reconnecting { return (1, Theme.seal) }
+            if !cloud.offlineManual { return (1, Theme.gold) }
             return (3, Theme.jade)
         }
-        guard let rtt = model.remoteRTTMs else { return (3, Theme.jade) }
+        guard let rtt = cloud.rttMs else { return (3, Theme.jade) }
         if rtt < 120 { return (3, Theme.jade) }
         if rtt < 320 { return (2, Theme.jade) }
         if rtt < 650 { return (2, Theme.gold) }
@@ -1164,22 +1174,22 @@ private struct GameOnlineSignalPill: View {
     }
 
     private var pillLabel: String {
-        if model.remoteAddress != nil {
-            if model.probingRoutes { return "测速…" }
-            if let rtt = model.remoteRTTMs { return "云服 \(rtt)ms" }
+        if cloud.address != nil {
+            if cloud.probingRoutes { return "测速…" }
+            if let rtt = cloud.rttMs { return "云服 \(rtt)ms" }
             return "云服在线"
         }
-        if model.remoteReconnecting {
+        if cloud.reconnecting {
             return "重连中…"
         }
-        if !model.remoteOfflineManual {
+        if !cloud.offlineManual {
             return "云服待命"
         }
         return "本机 0ms"
     }
 
     var body: some View {
-        let connected = model.remoteAddress != nil
+        let connected = cloud.address != nil
         let sig = signalStrength
         Button {
             GameFeel.shared.tap()
@@ -1500,14 +1510,15 @@ private struct ComputeRouteSheet: View {
 
 /// 真·网游非阻塞浮动自动重连横幅（4.3 宋版双线宣纸卡片 + 脉动朱砂印点 + 立即重连 / 离线单机）。
 private struct GameReconnectBanner: View {
-    @ObservedObject var model: GameModel
+    /// v16.2.0：改用 @Observable CloudLinkStore + HUDClockStore 细粒度订阅，免受全屏广播拖累。
+    let model: GameModel
     let leadInset: CGFloat
     let trailInset: CGFloat
     let say: (String) -> Void
     @State private var pulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var attemptNumber: Int { max(1, model.remoteReconnectAttempt) }
+    private var attemptNumber: Int { max(1, model.cloudLink.reconnectAttempt) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -1574,7 +1585,7 @@ private struct GameReconnectBanner: View {
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.84)
-                Text("已锁定第 \(model.state?.day ?? 0) 日进度不回退 · 可自由浏览地图")
+                Text("已锁定第 \(model.hudClock.day) 日进度不回退 · 可自由浏览地图")
                     .font(Theme.sans(11))
                     .foregroundStyle(Theme.ink2)
                     .monospacedDigit()
@@ -2009,12 +2020,13 @@ private struct GameCleanMapChip: View {
 }
 
 private struct GameTransportPill: View {
-    @ObservedObject var model: GameModel
+    /// v16.2.0：仅订阅 @Observable HUDClockStore 的 playing/speed，免受网络延迟与事件广播重绘。
+    let model: GameModel
     let landscape: Bool
     private static let speedSteps = [1, 2, 4, 8, 16, 32, 64]
 
     private var speedPipCount: Int {
-        switch model.speed {
+        switch model.hudClock.speed {
         case ..<2: return 1
         case 2..<4: return 2
         case 4..<8: return 3
@@ -2024,8 +2036,9 @@ private struct GameTransportPill: View {
     }
 
     var body: some View {
+        let clock = model.hudClock
         let sealSize: CGFloat = landscape ? 28 : Theme.Control.sealButtonSize
-        let isUltra = model.speed >= 32
+        let isUltra = clock.speed >= 32
         let pips = speedPipCount
         HStack(spacing: 4) {
             Button {
@@ -2033,9 +2046,9 @@ private struct GameTransportPill: View {
                 model.cycleSpeed()
             } label: {
                 VStack(spacing: 1.5) {
-                    Text("\(model.speed)×")
+                    Text("\(clock.speed)×")
                         .font(landscape ? Theme.kai(12) : Theme.kai(13))
-                        .foregroundStyle(isUltra ? Theme.paperLight : (model.speed > 1 ? Theme.seal : Theme.ink))
+                        .foregroundStyle(isUltra ? Theme.paperLight : (clock.speed > 1 ? Theme.seal : Theme.ink))
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -2047,7 +2060,7 @@ private struct GameTransportPill: View {
                                 .fill(
                                     isUltra
                                         ? (lit ? Theme.paperLight : Theme.paperLight.opacity(0.30))
-                                        : (lit ? (model.playing ? Theme.seal : Theme.ink2.opacity(0.68)) : Theme.ink.opacity(0.16))
+                                        : (lit ? (clock.playing ? Theme.seal : Theme.ink2.opacity(0.68)) : Theme.ink.opacity(0.16))
                                 )
                                 .frame(width: 4.0, height: 2.0)
                         }
@@ -2055,11 +2068,11 @@ private struct GameTransportPill: View {
                 }
                 .frame(width: landscape ? 38 : 44, height: sealSize)
                 .background(
-                    isUltra ? Theme.seal : (model.speed > 1 ? Theme.seal.opacity(0.11) : Color.clear),
+                    isUltra ? Theme.seal : (clock.speed > 1 ? Theme.seal.opacity(0.11) : Color.clear),
                     in: Capsule()
                 )
                 .contentShape(Capsule())
-                .animation(Motion.tap, value: model.speed)
+                .animation(Motion.tap, value: clock.speed)
             }
             .buttonStyle(PressStyle())
             .contextMenu {
@@ -2072,8 +2085,8 @@ private struct GameTransportPill: View {
                     }
                 }
             }
-            PlaySealButton(playing: model.playing, size: sealSize) { model.togglePlay() }
-                .sensoryFeedback(.impact(weight: .light), trigger: model.playing)
+            PlaySealButton(playing: clock.playing, size: sealSize) { model.togglePlay() }
+                .sensoryFeedback(.impact(weight: .light), trigger: clock.playing)
         }
     }
 }

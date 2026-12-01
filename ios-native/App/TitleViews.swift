@@ -23,6 +23,7 @@ struct SplashView: View {
     @State private var canSkipHint = false
     @State private var dried = false
     @State private var finished = false
+    @State private var finishTask: Task<Void, Never>?
     static let title = ["列", "國", "紀"]
     static let night = Color(red: 0.035, green: 0.09, blue: 0.11)
     static let gold = Color(red: 0.86, green: 0.74, blue: 0.5)
@@ -32,8 +33,10 @@ struct SplashView: View {
         guard !finished else { return }
         finished = true
         withAnimation(.easeOut(duration: 0.22)) { dried = true }
-        Task { @MainActor in
+        finishTask?.cancel()
+        finishTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 210_000_000)
+            guard !Task.isCancelled else { return }
             done()
         }
     }
@@ -154,6 +157,10 @@ struct SplashView: View {
             try? await Task.sleep(nanoseconds: 780_000_000)
             guard !Task.isCancelled && !finished else { return }
             finishNow()
+        }
+        .onDisappear {
+            finishTask?.cancel()
+            finishTask = nil
         }
     }
 }
@@ -373,13 +380,11 @@ struct TitleView: View {
         .sheet(isPresented: $creating) {
             NewWorldSheet(
                 start: { options in
-                    // v16.0.0：在关闭创建弹窗之前同步切至 .founding 并锁入所选模板底图，彻底消除 230ms 闪回随机标题地图的割裂感！
-                    model.prepareLaunch(for: options)
+                    // v16.2.0：由 GameModel 托管开局协程 + 防连点锁，彻底修复 TitleView.onDisappear 误杀刚触发的建世任务！
                     creating = false
                     pendingLaunchTask?.cancel()
-                    pendingLaunchTask = Task { @MainActor in
-                        await model.generate(options)
-                    }
+                    pendingLaunchTask = nil
+                    model.launchNewWorld(options)
                 },
                 draw: { options in
                     creating = false
@@ -394,12 +399,10 @@ struct TitleView: View {
                     let customHash = scenario.customHeightsBase64?.count ?? 0
                     let cacheKey = "\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(customHash)"
                     let cachedPreview = HistoricalThumbnailCache.shared.image(for: cacheKey)
-                    model.prepareLaunch(forScenario: scenario, preview: cachedPreview)
                     creating = false
                     pendingLaunchTask?.cancel()
-                    pendingLaunchTask = Task { @MainActor in
-                        await model.generateHistorical(scenario, preview: cachedPreview)
-                    }
+                    pendingLaunchTask = nil
+                    model.launchHistoricalScenario(scenario, preview: cachedPreview)
                 },
                 drawScenario: { scenario in
                     creating = false
@@ -942,16 +945,24 @@ struct NewWorldSheet: View {
                 ZStack {
                     Theme.paper2
                     if let previousTerrain {
-                        Image(uiImage: previousTerrain)
-                            .resizable()
-                            .interpolation(.high)
-                            .scaledToFill()
+                        Color.clear
+                            .overlay {
+                                Image(uiImage: previousTerrain)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .scaledToFill()
+                            }
+                            .clipped()
                     }
                     if let terrain {
-                        Image(uiImage: terrain)
-                            .resizable()
-                            .interpolation(.high)
-                            .scaledToFill()
+                        Color.clear
+                            .overlay {
+                                Image(uiImage: terrain)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .scaledToFill()
+                            }
+                            .clipped()
                             .id(terrainSerial)
                             .transition(.opacity.combined(with: .scale(scale: 1.022)))
                     }
@@ -1302,111 +1313,170 @@ private struct TerrainSilhouette: View {
     }
 }
 
-/// v16.0.0 模板一致加载底图层：
-/// 在点击「生成地图 / 开始剧本」瞬间即呈现所选模板/历史剧本的真实山河预览图 + 舆图铭牌，
-/// 待新世界 Metal 丹青展卷启动后（reveal 0.04→0.26）以丝滑溶叠退场，全程 0ms 绝不露出旧的随机标题地图！
+/// v16.2.0 高清宣纸古籍舆图开卷屏（彻底根治旧版低清 400px 缩略图硬拉伸糊屏 + scaledToFill 撑爆 ZStack 导致右上角错乱 + 30Hz TimelineView 空转）：
+/// - 全屏铺设高清矢量宣纸与淡金经纬罗盘暗纹，严格按安全区排版，零模糊、零溢出、零右上角碰撞；
+/// - 地图预览图以原生清晰比例镶嵌于中央鎏金双框画心之中，绝不放大拉糊；
+/// - 待新世界 Metal 丹青展卷启动（reveal > 0.04）即刻平滑淡出，建世期 0 额外高帧率重绘负担。
 struct LaunchingBackdropView: View {
-    let backdrop: GameModel.LaunchingBackdrop
+    let launchStore: LaunchStore
     @ObservedObject var controller: MapController
     let ocean: String
-    @State private var breathe = false
+
+    private var backdropOpacity: Double {
+        let reveal = controller.revealNow ?? controller.reveal
+        if ShotTour.on && reveal >= 0.025 { return 0 }
+        if reveal <= 0.04 { return 1.0 }
+        if reveal >= 0.28 { return 0.0 }
+        return Double(1.0 - (reveal - 0.04) / 0.24)
+    }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
-            let reveal = controller.revealNow ?? controller.reveal
-            // ShotTour 截 02-founding..02e-borders 时保证展示纯 Metal 展卷各阶段
-            let opacity: Double = {
-                if ShotTour.on && reveal >= 0.025 { return 0 }
-                if reveal <= 0.04 { return 1.0 }
-                if reveal >= 0.28 { return 0.0 }
-                return Double(1.0 - (reveal - 0.04) / 0.24)
-            }()
+        if let backdrop = launchStore.backdrop {
+            GeometryReader { geo in
+                let isCompactH = geo.size.height < 520
+                let cardMaxW = min(geo.size.width - 36, isCompactH ? 420 : 380)
+                let plateH = isCompactH ? min(132, geo.size.height * 0.30) : min(216, geo.size.height * 0.27)
 
-            ZStack {
-                Theme.seaColor(ocean)
-                if let img = backdrop.image {
-                    Image(uiImage: img)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFill()
-                        .scaleEffect(breathe ? 1.045 : 1.01)
-                        .animation(.easeInOut(duration: 5.5).repeatForever(autoreverses: true), value: breathe)
-                } else {
-                    LinearGradient(
+                ZStack {
+                    MemorialPaper(rules: false)
+                        .ignoresSafeArea()
+
+                    // 宣纸四周轻暖墨韵与矢量古罗盘经纬环（纯矢量 Retina 锐利，零像素拉伸）
+                    RadialGradient(
                         colors: [
-                            Theme.seaColor(ocean),
-                            Theme.seaColor(ocean).opacity(0.84),
-                            Color(red: 0.14, green: 0.17, blue: 0.21)
+                            Theme.paperLight.opacity(0.45),
+                            Theme.paper.opacity(0.10),
+                            Theme.ink.opacity(0.14)
                         ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                        center: .center,
+                        startRadius: 40,
+                        endRadius: max(geo.size.width, geo.size.height) * 0.68
                     )
-                }
+                    .ignoresSafeArea()
 
-                // 宣纸暖光与四边暗角，让顶铭牌与底开卷卡极清可读同时完整展示所选模板版图轮廓
-                LinearGradient(
-                    stops: [
-                        .init(color: Color.black.opacity(0.46), location: 0.0),
-                        .init(color: Color.black.opacity(0.10), location: 0.28),
-                        .init(color: Color.black.opacity(0.12), location: 0.68),
-                        .init(color: Color.black.opacity(0.52), location: 1.0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-
-                VStack(spacing: 0) {
-                    // 顶部模板/剧本宣纸御铭卡
-                    HStack(spacing: 11) {
-                        SealFace(text: backdrop.seal, size: 32)
-                        VStack(alignment: .leading, spacing: 2.5) {
-                            Text(backdrop.title)
-                                .font(Theme.kai(19))
-                                .foregroundStyle(Theme.ink)
-                                .lineLimit(1)
-                            Text(backdrop.subtitle)
-                                .font(Theme.caption)
-                                .foregroundStyle(Theme.ink2)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 6)
-                        Text(backdrop.badge)
-                            .font(Theme.sans(10.5, weight: .semibold))
-                            .foregroundStyle(Theme.seal)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Theme.seal.opacity(0.11), in: Capsule())
-                            .fixedSize()
+                    ZStack {
+                        Circle()
+                            .stroke(SplashView.gold.opacity(0.24), style: StrokeStyle(lineWidth: 0.9, dash: [4, 6]))
+                            .frame(width: min(geo.size.width, geo.size.height) * 0.78, height: min(geo.size.width, geo.size.height) * 0.78)
+                        Circle()
+                            .stroke(Theme.seal.opacity(0.10), lineWidth: 0.8)
+                            .frame(width: min(geo.size.width, geo.size.height) * 0.62, height: min(geo.size.width, geo.size.height) * 0.62)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: 368)
-                    .background(Theme.paperLight.opacity(0.95), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .stroke(SplashView.gold.opacity(0.55), lineWidth: 1.0)
-                    )
-                    .shadow(color: Color.black.opacity(0.22), radius: 10, y: 4)
-                    .padding(.top, 58)
-                    .padding(.horizontal, 18)
+                    .allowsHitTesting(false)
 
-                    Spacer()
+                    VStack(spacing: isCompactH ? 10 : 18) {
+                        // 顶部为右上角「返回标题」安全区留白，绝不碰撞
+                        Spacer().frame(height: max(isCompactH ? 38 : 66, geo.safeAreaInsets.top + (isCompactH ? 24 : 44)))
+
+                        // 居中典雅宋版古籍剧本题签
+                        VStack(spacing: isCompactH ? 6 : 10) {
+                            HStack(spacing: 11) {
+                                SealFace(text: backdrop.seal, size: isCompactH ? 32 : 38)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(backdrop.title)
+                                        .font(Theme.kai(isCompactH ? 19 : 23))
+                                        .foregroundStyle(Theme.ink)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.76)
+                                    Text(backdrop.subtitle)
+                                        .font(Theme.caption)
+                                        .foregroundStyle(Theme.ink2)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.78)
+                                }
+                                Spacer(minLength: 4)
+                            }
+
+                            HStack(spacing: 6) {
+                                Text(backdrop.badge)
+                                    .font(Theme.sans(11, weight: .semibold))
+                                    .foregroundStyle(Theme.seal)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Theme.seal.opacity(0.10), in: Capsule())
+                                Spacer(minLength: 4)
+                                Text("古籍舆图 · 正在展卷")
+                                    .font(Theme.caption)
+                                    .foregroundStyle(Theme.ink2)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, isCompactH ? 10 : 14)
+                        .frame(width: cardMaxW)
+                        .background(Theme.paperLight.opacity(0.96), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(SplashView.gold.opacity(0.55), lineWidth: 1.0)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11.5, style: .continuous)
+                                .stroke(Theme.seal.opacity(0.18), lineWidth: 0.6)
+                                .padding(3)
+                        )
+                        .shadow(color: Theme.ink.opacity(0.10), radius: 10, y: 4)
+
+                        // 中央高清原比例舆图画心卡片（清晰锐利，拒绝全屏拉伸马赛克）
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Theme.seaColor(ocean).opacity(0.92))
+                            if let img = backdrop.image {
+                                Color.clear
+                                    .overlay {
+                                        Image(uiImage: img)
+                                            .resizable()
+                                            .interpolation(.high)
+                                            .aspectRatio(contentMode: .fill)
+                                    }
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .padding(4)
+                            } else {
+                                VStack(spacing: 8) {
+                                    InkIcon(glyph: .region, size: 28, weight: 1.4)
+                                        .foregroundStyle(SplashView.gold.opacity(0.82))
+                                    Text("山川地理勘测就绪")
+                                        .font(Theme.kai(14))
+                                        .foregroundStyle(Theme.paperLight.opacity(0.86))
+                                }
+                            }
+                        }
+                        .frame(width: cardMaxW, height: plateH)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(SplashView.gold.opacity(0.65), lineWidth: 1.2)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .stroke(Theme.paperLight.opacity(0.35), lineWidth: 0.6)
+                                .padding(3)
+                        )
+                        .shadow(color: Theme.ink.opacity(0.16), radius: 14, y: 6)
+
+                        Spacer(minLength: isCompactH ? 110 : 176)
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
                 }
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()
+                .opacity(backdropOpacity)
+                .animation(.easeOut(duration: 0.28), value: backdropOpacity)
             }
-            .opacity(opacity)
+            .ignoresSafeArea()
         }
-        .onAppear { breathe = true }
     }
 }
 
 // 引擎建世铺卷过场：宣纸暖光水墨晕圈 + 鎏金经纬微环 + 书法朱印「开卷」，零离屏模糊。
 struct GeneratingView: View {
-    let note: String
-    var hasBackdrop: Bool = false
+    let launchStore: LaunchStore
     @State private var pulse = false
     @State private var spin = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
+        let note = launchStore.note
+        let hasBackdrop = launchStore.backdrop?.image != nil
         ZStack {
             if hasBackdrop {
                 Theme.paper.opacity(0.52).ignoresSafeArea()
@@ -1470,7 +1540,7 @@ struct GeneratingView: View {
 /// - 第二阶段「丹青展卷 (32%→100%)」：以 4.8 秒柔和节奏逐笔呈现八重山河画卷，右侧提供 44pt 高对比「跳过动画 ›」按钮随时秒进！
 struct FoundingView: View {
     @ObservedObject var controller: MapController
-    var note: String = ""
+    let launchStore: LaunchStore
     let cancel: () -> Void
     private var liveReveal: Float { controller.revealNow ?? controller.reveal }
 
@@ -1502,8 +1572,9 @@ struct FoundingView: View {
     @State private var started = Date()
 
     var body: some View {
-        // v15.0.0：30Hz 节流刷新（零抢占主线程 Metal 纹理上传），鎏金双框御卷质感
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+        // v16.2.0：10Hz 节流刷新（较旧版 30Hz 降 67% 建世期主线程占用），右上角安全区新增随时可点的干净「返回标题」按钮。
+        TimelineView(.animation(minimumInterval: 1.0 / 10.0)) { context in
+            let note = launchStore.note
             let reveal = liveReveal
             let elapsed = max(0, context.date.timeIntervalSince(started))
             let inPrepPhase = (controller.revealClock == nil && reveal < 0.05)
@@ -1536,6 +1607,33 @@ struct FoundingView: View {
             let prevTitle: String? = (!inPrepPhase && revealStageIdx > 0) ? Self.stages[revealStageIdx - 1].title : nil
 
             VStack {
+                if inPrepPhase && !ShotTour.on {
+                    HStack {
+                        Spacer()
+                        Button {
+                            GameFeel.shared.tap()
+                            cancel()
+                        } label: {
+                            HStack(spacing: 4) {
+                                InkIcon(glyph: .close, size: 11.5, weight: 1.8)
+                                    .foregroundStyle(Theme.ink2)
+                                Text("返回标题")
+                                    .font(Theme.sans(12, weight: .medium))
+                                    .foregroundStyle(Theme.ink)
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 34)
+                            .background(Theme.paperLight.opacity(0.95), in: Capsule())
+                            .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.75))
+                            .shadow(color: Theme.ink.opacity(0.08), radius: 5, y: 2)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                }
                 Spacer()
                 VStack(alignment: .leading, spacing: 11) {
                     FoundingCartoucheHeader(

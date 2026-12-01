@@ -37,11 +37,11 @@ final class HistoricalThumbnailCache {
                 let pt = HistoricalBasemaps.project(lon: n.capitalLon, lat: n.capitalLat, region: scenario.region, width: w, height: h)
                 return (Float(pt.x), Float(pt.y))
             }
-            let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: 400, nations: scenario.nations.count, seed: scenario.id, ownerMask: gis.ownerMask.map(Int.init), nationColors: colors, capitals: caps)
+            let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: 720, nations: scenario.nations.count, seed: scenario.id, ownerMask: gis.ownerMask.map(Int.init), nationColors: colors, capitals: caps)
             return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
         }
         let nationCount = max(2, min(100, scenario.nations.count))
-        let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: 400, nations: nationCount, seed: scenario.id)
+        let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: 720, nations: nationCount, seed: scenario.id)
         return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
     }
 
@@ -89,10 +89,14 @@ private struct HistoricalScenarioThumb: View {
         ZStack {
             Theme.paper2
             if let img = image ?? HistoricalThumbnailCache.shared.image(for: cacheKey) {
-                Image(uiImage: img)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
+                Color.clear
+                    .overlay {
+                        Image(uiImage: img)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFill()
+                    }
+                    .clipped()
             } else {
                 VStack(spacing: 6) {
                     InkIcon(glyph: .region, size: 20, weight: 1.5).foregroundStyle(Theme.ink2.opacity(0.6))
@@ -437,6 +441,8 @@ private struct HistoricalScenarioCard: View {
                     Text(scenario.yearDisplayText)
                         .font(Theme.caption)
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .foregroundStyle(Theme.paperLight)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
@@ -445,6 +451,8 @@ private struct HistoricalScenarioCard: View {
                     if !scenario.eraName.isEmpty {
                         Text(scenario.eraName)
                             .font(Theme.caption)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
                             .foregroundStyle(Theme.ink)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
@@ -457,11 +465,14 @@ private struct HistoricalScenarioCard: View {
                             Text("开局 \(scenario.openingWars.count) 战")
                                 .font(Theme.caption)
                                 .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                                 .foregroundStyle(Theme.paperLight)
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(Theme.ink.opacity(0.76), in: Capsule())
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                 }
                 .padding(10)
@@ -471,12 +482,15 @@ private struct HistoricalScenarioCard: View {
                     Text(scenario.region.badge)
                         .font(Theme.caption)
                         .foregroundStyle(Theme.seal)
+                        .lineLimit(1)
                     Text("·")
                         .font(Theme.caption)
                         .foregroundStyle(Theme.ink2)
                     Text(scenario.region.title)
                         .font(Theme.caption)
                         .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
@@ -1762,7 +1776,7 @@ struct HistoricalScenarioPublishSheet: View {
         } else {
             let targetCount = max(2, min(12, editor.nations))
             for i in 0..<targetCount {
-                let angle = Double(i) / Double(targetCount) * Double.pi * 2.0
+                let angle = Double(i) / Double(max(1, targetCount)) * Double.pi * 2.0
                 let cx = w * (0.5 + cos(angle) * 0.28)
                 let cy = h * (0.5 + sin(angle) * 0.26)
                 let geo = HistoricalBasemaps.unproject(x: cx, y: cy, region: region, width: w, height: h)

@@ -100,6 +100,7 @@ enum CrashBreadcrumb {
 struct DiagnosticsSettingsRow: View {
     @State private var expanded = false
     @State private var copied = false
+    @State private var copyResetTask: Task<Void, Never>?
 
     var body: some View {
         DisclosureGroup("运行诊断与内存", isExpanded: $expanded) {
@@ -114,7 +115,12 @@ struct DiagnosticsSettingsRow: View {
                     UIPasteboard.general.string = CrashBreadcrumb.summary(version: AppVersion.text)
                     copied = true
                     GameFeel.shared.tap()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                    copyResetTask?.cancel()
+                    copyResetTask = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        guard !Task.isCancelled else { return }
+                        copied = false
+                    }
                 } label: {
                     Text(copied ? "已复制诊断摘要" : "复制诊断摘要")
                         .font(Theme.label)
@@ -128,5 +134,9 @@ struct DiagnosticsSettingsRow: View {
         }
         .font(Theme.section).tint(Theme.seal)
         .padding(.horizontal, 16).padding(.vertical, 12)
+        .onDisappear {
+            copyResetTask?.cancel()
+            copyResetTask = nil
+        }
     }
 }

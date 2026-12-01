@@ -1,4 +1,48 @@
 import Foundation
+import UIKit
+
+/// v16.2.0 现代化窗口屏幕参数读取器（取代全仓 11 处已废弃的 `UIScreen.main`）：
+/// 从当前活跃 `UIWindowScene` 实时获取像素密度、方向自适应边界、硬件最高刷新率与顶部安全区，
+/// 彻底解决横竖屏旋转、iPad 分屏与外接显示下的宽度滞后与帧率上限误判。
+enum DisplayScreenMetrics {
+    @MainActor
+    static var activeWindow: UIWindow? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let active = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
+        return active?.windows.first(where: \.isKeyWindow) ?? active?.windows.first
+    }
+
+    @MainActor
+    static var activeScreen: UIScreen? {
+        activeWindow?.windowScene?.screen
+            ?? UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }.first
+    }
+
+    @MainActor
+    static var scale: CGFloat {
+        max(1, activeScreen?.scale ?? 2)
+    }
+
+    @MainActor
+    static var bounds: CGRect {
+        if let w = activeWindow, w.bounds.width > 0, w.bounds.height > 0 { return w.bounds }
+        if let s = activeScreen, s.bounds.width > 0, s.bounds.height > 0 { return s.bounds }
+        return CGRect(x: 0, y: 0, width: 393, height: 852)
+    }
+
+    @MainActor
+    static var maximumFramesPerSecond: Int {
+        max(60, activeScreen?.maximumFramesPerSecond ?? 60)
+    }
+
+    @MainActor
+    static var safeAreaTop: CGFloat {
+        let raw = activeWindow?.safeAreaInsets.top ?? 0
+        if raw >= 20 { return raw }
+        let sz = bounds.size
+        return max(sz.width, sz.height) >= 812 ? 54 : 20
+    }
+}
 
 /// How hard the phone may work: the thermal state and Low Power Mode. When the phone runs warm the
 /// map draws at fewer frames, the simulation leaves the processor idle for longer between steps and

@@ -29,7 +29,20 @@ import LieguojiCore
         cityByProvCache.reserveCapacity(cities.count)
         for c in cities where cityByProvCache[c.province] == nil { cityByProvCache[c.province] = c }
     }
-    private(set) var state: GameState? { didSet { publishState() } }
+    /// v16.2.0 iOS 17 @Observable 细粒度隔离状态域（高频遥测/时钟/加载进度/书签不再触发 GameModel 全屏 88 视图广播）
+    let cloudLink = CloudLinkStore()
+    let hudClock = HUDClockStore()
+    let launchStore = LaunchStore()
+    let bookmarks = TheaterBookmarkStore()
+    private var launchTask: Task<Void, Never>?
+    private var publishGeneration: UInt64 = 0
+
+    private(set) var state: GameState? {
+        didSet {
+            hudClock.sync(from: state)
+            publishState()
+        }
+    }
     /// A page is open over the map: its numbers refresh twice a second instead of with every step.
     /// 打开任意页面/抽屉时立即停止并清空后台传报队列，杜绝背景事件继续弹报与视频解码拖卡！
     var pageOpen = false {
@@ -52,19 +65,20 @@ import LieguojiCore
             publishDeferredByGesture = true
             return
         }
-        let now = Date().timeIntervalSinceReferenceDate, gap = pageOpen ? 1.85 : (playing ? 0.28 : 0.08)
+        let now = Date().timeIntervalSinceReferenceDate, gap = pageOpen ? 1.85 : (playing ? 0.34 : 0.08)
         if now - lastPublish >= gap || state == nil { lastPublish = now; objectWillChange.send(); return }
         guard !publishPending else { return }
         publishPending = true
+        let gen = publishGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + gap) { [weak self] in
-            guard let self else { return }
-            publishPending = false
+            guard let self, self.publishGeneration == gen else { return }
+            self.publishPending = false
             if self.controller.isInteracting && self.state != nil {
                 self.publishDeferredByGesture = true
                 return
             }
-            lastPublish = Date().timeIntervalSinceReferenceDate
-            objectWillChange.send()
+            self.lastPublish = Date().timeIntervalSinceReferenceDate
+            self.objectWillChange.send()
         }
     }
     /// 手势与惯性滑行完全静稳后立即把期间暂缓的 HUD 数值补齐上屏。
@@ -81,38 +95,68 @@ import LieguojiCore
         lastPublish = Date().timeIntervalSinceReferenceDate
         objectWillChange.send()
     }
-    @Published private(set) var playing = false
+    @Published private(set) var playing = false {
+        didSet { if hudClock.playing != playing { hudClock.playing = playing } }
+    }
     @Published var speed = 1 {
         didSet {
+            if hudClock.speed != speed { hudClock.speed = speed }
             if oldValue != speed, remoteAddress != nil, playing {
                 Task { [weak self] in await self?.syncRemoteStream(resetEpoch: false) }
             }
         }
     }
     /// 远程计算: the computer simulating this world (nil: the phone does).
-    @Published private(set) var remoteAddress: String?
+    @Published private(set) var remoteAddress: String? {
+        didSet { if cloudLink.address != remoteAddress { cloudLink.address = remoteAddress } }
+    }
     /// 当前远程链路形态（局域网直连推流 / 专属云服推流 / 云端推流 / 云端中转）。
-    @Published private(set) var remoteTransport: String = ""
-    /// 实测平滑往返延迟（毫秒）。
-    @Published private(set) var remoteRTTMs: Int?
-    /// 实时推流单帧 LZ4 压缩体积（KB）。
-    @Published private(set) var remoteFrameKB: Double?
+    @Published private(set) var remoteTransport: String = "" {
+        didSet { if cloudLink.transport != remoteTransport { cloudLink.transport = remoteTransport } }
+    }
+    /// 实测平滑往返延迟（毫秒）—— v16.2.0 迁入 @Observable CloudLinkStore，消除每秒全屏 88 视图广播！
+    var remoteRTTMs: Int? {
+        get { cloudLink.rttMs }
+        set { if cloudLink.rttMs != newValue { cloudLink.rttMs = newValue } }
+    }
+    /// 实时推流单帧 LZ4 压缩体积（KB）—— v16.2.0 迁入 @Observable CloudLinkStore，零 objectWillChange 广播！
+    var remoteFrameKB: Double? {
+        get { cloudLink.frameKB }
+        set {
+            let clean = newValue.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+            if cloudLink.frameKB != clean { cloudLink.frameKB = clean }
+        }
+    }
     /// 当前是否正处于服务器主动推流模式（零问答停顿）。
-    @Published private(set) var remotePushActive = false
+    @Published private(set) var remotePushActive = false {
+        didSet { if cloudLink.pushActive != remotePushActive { cloudLink.pushActive = remotePushActive } }
+    }
     /// 正在静默/自动重连服务器（界面展示重连态，不惊动用户）。
-    @Published private(set) var remoteReconnecting = false
+    @Published private(set) var remoteReconnecting = false {
+        didSet { if cloudLink.reconnecting != remoteReconnecting { cloudLink.reconnecting = remoteReconnecting } }
+    }
     /// 自动重连累计尝试次数（供在线 HUD 展示）。
-    @Published private(set) var remoteReconnectAttempt: Int = 0
+    var remoteReconnectAttempt: Int {
+        get { cloudLink.reconnectAttempt }
+        set { if cloudLink.reconnectAttempt != newValue { cloudLink.reconnectAttempt = newValue } }
+    }
     /// 是否由玩家手动切至本地离线模式（绝不因断线自动置真）。
-    @Published private(set) var remoteOfflineManual: Bool = false
-    /// 简短在线链路状态说明（如「九州云服直连」/「网络切换重连中」/「已手动切至离线」）。
-    @Published private(set) var remoteConnectionDetail: String = ""
+    @Published private(set) var remoteOfflineManual: Bool = false {
+        didSet { if cloudLink.offlineManual != remoteOfflineManual { cloudLink.offlineManual = remoteOfflineManual } }
+    }
+    /// 简短在线链路状态说明（迁入 CloudLinkStore 零广播）。
+    var remoteConnectionDetail: String {
+        get { cloudLink.connectionDetail }
+        set { if cloudLink.connectionDetail != newValue { cloudLink.connectionDetail = newValue } }
+    }
     /// 5 条内置推流专线实时测速与活跃状态（443 运营商防限速 / 8765 原生主线 / 8443 容灾专线 / 局域网 / Cloudflare 边缘）。
     @Published var computeRoutes: [ComputeRouteInfo] = ComputeRouteInfo.builtInRoutes
     /// 是否正在并发竞速探测全 5 条推流专线延迟。
-    @Published var probingRoutes = false
-    /// 最近一次已触发地图核爆闪光的模拟天数与目标州（世界切换时重置为 -1）。
-    @Published var lastHandledNukeDay: Int = -1
+    @Published var probingRoutes = false {
+        didSet { if cloudLink.probingRoutes != probingRoutes { cloudLink.probingRoutes = probingRoutes } }
+    }
+    /// 最近一次已触发地图核爆闪光的模拟天数与目标州（世界切换时重置为 -1，非 UI 观察态）。
+    var lastHandledNukeDay: Int = -1
     private var lastHandledNukeProvince: Int = -1
     private var routeProbeTask: Task<Void, Never>? { didSet { lifecycle.setRouteProbeTask(routeProbeTask) } }
     private var wasPlayingBeforeBackground = false
@@ -135,8 +179,10 @@ import LieguojiCore
     /// v8.0.0 当前对局的历史剧本推演路线（`"historical"` 史实路线 / `"sandbox"` 架空路线）
     @Published var activeHistoricalRoute: String = "historical"
     /// v16.0.0 钢铁雄心级事件主导权（`"decide"` 亲手抉择 / `"historical"` 史实自动 / `"random"` 自由演义）
-    @Published var activeEventControl: String = "decide"
-    /// v16.0.0 无缝模板匹配加载底图：点击开局瞬间即以当前所选模板/历史剧本真实预览图无缝覆盖随机标题底图，直至新世界 Metal 丹青展卷平滑接管。
+    @Published var activeEventControl: String = "decide" {
+        didSet { if hudClock.activeEventControl != activeEventControl { hudClock.activeEventControl = activeEventControl } }
+    }
+    /// v16.2.0 无缝模板匹配开卷信息（迁入 @Observable LaunchStore，彻底隔离建世期状态广播）
     struct LaunchingBackdrop {
         let image: UIImage?
         let title: String
@@ -144,7 +190,10 @@ import LieguojiCore
         let seal: String
         let badge: String
     }
-    @Published var launchingBackdrop: LaunchingBackdrop? = nil
+    var launchingBackdrop: LaunchingBackdrop? {
+        get { launchStore.backdrop }
+        set { launchStore.backdrop = newValue }
+    }
     /// A one-line notice for the game screen (e.g. the computer's link broke).
     @Published var notice: String?
 
@@ -875,7 +924,10 @@ import LieguojiCore
         ensureCloudConnectedNow()
     }
     @Published var failure: String?
-    @Published var generationNote = ""
+    var generationNote: String {
+        get { launchStore.note }
+        set { if launchStore.note != newValue { launchStore.note = newValue } }
+    }
     /// A war declared, a peace made, a royal marriage, house coup, regime shift, treaty, ultimatum, or seasonal weather event: shown as a banner for a moment.
     struct Herald: Equatable, Identifiable {
         let id = UUID()
@@ -1180,15 +1232,44 @@ import LieguojiCore
     private func checkWorld(_ epoch: Int) throws {
         guard epoch == worldEpoch else { throw CancellationError() }
     }
+    /// v16.2.0 由 GameModel 统一托管开局协程，彻底修复 TitleView.onDisappear 误杀刚触发的剧本加载任务，并防快速连点重入。
+    func launchNewWorld(_ options: NewWorld) {
+        guard !launchStore.launchInFlight else { return }
+        launchStore.launchInFlight = true
+        prepareLaunch(for: options)
+        launchTask?.cancel()
+        launchTask = Task { @MainActor [weak self] in
+            defer { self?.launchStore.launchInFlight = false }
+            await self?.generate(options)
+        }
+    }
+
+    func launchHistoricalScenario(_ scenario: HistoricalScenario, preview: UIImage?) {
+        guard !launchStore.launchInFlight else { return }
+        launchStore.launchInFlight = true
+        prepareLaunch(forScenario: scenario, preview: preview)
+        launchTask?.cancel()
+        launchTask = Task { @MainActor [weak self] in
+            defer { self?.launchStore.launchInFlight = false }
+            await self?.generateHistorical(scenario, preview: preview)
+        }
+    }
+
     /// 放弃: the founding is abandoned, the busy engine replaced, and the title comes back.
     func cancelGeneration() {
         worldEpoch &+= 1
+        publishGeneration &+= 1
+        publishPending = false
+        launchTask?.cancel()
+        launchTask = nil
+        launchStore.reset()
+        hudClock.reset()
         legacyEngine?.reset(EngineError.message("已放弃这次开创。"))
         controller.endReveal()
         toTitle()
     }
     private func toTitle() {
-        launchingBackdrop = nil
+        launchStore.reset()
         controller.interactive = false; controller.drifting = true; controller.reveal = 1
         phase = .title
     }
@@ -1795,7 +1876,7 @@ import LieguojiCore
                         guard self.owns(ticket) else { continue }
                         let stats = self.native.streamBuffer.stats()
                         let telemetryNow = CACurrentMediaTime()
-                        if stats.frameKB > 0 && !self.controller.isInteracting && (telemetryNow - self.lastTelemetryPublishAt >= 1.0) {
+                        if stats.frameKB.isFinite && stats.frameKB > 0 && !self.controller.isInteracting && (telemetryNow - self.lastTelemetryPublishAt >= 1.0) {
                             self.lastTelemetryPublishAt = telemetryNow
                             if abs((self.remoteFrameKB ?? 0) - stats.frameKB) >= 0.05 { self.remoteFrameKB = stats.frameKB }
                             if let live = self.native.liveRTTMs, self.remoteRTTMs != live { self.remoteRTTMs = live }
@@ -1982,7 +2063,10 @@ import LieguojiCore
         }
         if playing, let last = lastApplied {
             let dt = now - last
-            if dt > 0.005 && dt < 0.85 { stepInterval = stepInterval * 0.78 + dt * 0.22 }
+            if dt.isFinite && dt > 0.005 && dt < 0.85 {
+                let nextStep = stepInterval * 0.78 + dt * 0.22
+                if nextStep.isFinite { stepInterval = nextStep }
+            }
         }
         lastApplied = playing ? now : nil
         controller.highSpeed = playing && speed >= 4
@@ -2010,7 +2094,7 @@ import LieguojiCore
         guard controller.onHits != nil, controller.reveal >= 1, controller.play.showArmies else { return }
         var before = [String: Int](); for x in a.armies { before[x.id] = x.troops }
         var byProvince = [Int: (x: Float, y: Float, n: Int, loss: Int)]()
-        for x in b.armies where x.province >= 0 {
+        for x in b.armies where x.province >= 0 && x.x.isFinite && x.y.isFinite {
             guard let t = before[x.id], t > x.troops, x.status == "fighting" || x.status == "retreating" else { continue }
             var e = byProvince[x.province] ?? (0, 0, 0, 0)
             e.x += x.x; e.y += x.y; e.n += 1; e.loss += t - x.troops
@@ -2020,9 +2104,11 @@ import LieguojiCore
             .map { (x: $0.x / Float($0.n), y: $0.y / Float($0.n), text: "−" + Names.wan($0.loss), naval: false) }
         var hull = [String: (hull: Double, crew: Int, ships: Int)]()
         for f in a.fleets ?? [] { hull[f.id] = (f.hull, f.crew, f.ships) }
-        for f in (b.fleets ?? []) {
+        for f in (b.fleets ?? []) where f.x.isFinite && f.y.isFinite {
             guard let old = hull[f.id] else { continue }
-            guard let hullDrop = Int(exactly: ((old.hull - f.hull) * 100).rounded()) else { continue }
+            let rawDrop = (old.hull - f.hull) * 100
+            guard rawDrop.isFinite else { continue }
+            let hullDrop = Int(min(100, max(-100, rawDrop.rounded())))
             let crewDrop = old.crew - f.crew
             guard hullDrop >= 2 || crewDrop >= 15 else { continue }
             if hits.count >= 10 { break }
@@ -2149,7 +2235,7 @@ import LieguojiCore
             controller.nukeFlash = (id: UUID(), province: nukeProv)
             GameFeel.shared.cannon()
         }
-        let dayOfYear = ((max(1, min(12, next.date.month)) - 1) * 30 + max(1, min(30, next.date.day)) - 1) % 360
+        let dayOfYear = max(0, min(359, ((max(1, min(12, next.date.month)) - 1) * 30 + max(1, min(30, next.date.day)) - 1) % 360))
         controller.seasonPhase = Float(dayOfYear) / 360.0
         if let eraId = next.historicalEra, !eraId.isEmpty {
             if controller.activeHistoricalEra != eraId {
@@ -2638,11 +2724,11 @@ import LieguojiCore
                         battle.gapBadge = String(format: "装备×%.1f", ratio)
                     } else if isModernFirepower && aDiff >= 30 {
                         battle.gapBadge = "制空压制"
-                    } else if battle.leftTroops > 0 && battle.rightTroops > 0 && battle.leftPower > 0 && battle.rightPower > 0 {
+                    } else if battle.leftTroops > 0 && battle.rightTroops > 0 && battle.leftPower.isFinite && battle.rightPower.isFinite && battle.leftPower > 0 && battle.rightPower > 0 {
                         let qL = battle.leftPower / Double(battle.leftTroops)
                         let qR = battle.rightPower / Double(battle.rightTroops)
                         let qRatio = max(qL, qR) / max(0.01, min(qL, qR))
-                        if qRatio >= 1.45 {
+                        if qRatio.isFinite && qRatio >= 1.45 {
                             battle.gapBadge = String(format: "代差×%.1f", min(3.5, qRatio))
                         }
                     }

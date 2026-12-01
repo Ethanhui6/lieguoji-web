@@ -1880,8 +1880,10 @@ private final class TokenBox: @unchecked Sendable {
 
                             let routeLabel = pool.routeSummaryLabel()
                             self.activeDownloadNode = routeLabel
-                            self.downloadSpeedMBs = smoothMBs
-                            self.downloadProgress = min(0.99, Double(bytesDone) / Double(totalBytes))
+                            let safeTotalBytes = max(1, totalBytes)
+                            let safeProgress = Double(bytesDone) / Double(safeTotalBytes)
+                            self.downloadSpeedMBs = smoothMBs.isFinite ? max(0, smoothMBs) : 0
+                            self.downloadProgress = safeProgress.isFinite ? min(0.99, max(0, safeProgress)) : 0
                             self.downloadDetail = String(
                                 format: "%@ · %.1f / %.1f MB · %.1f MB/s",
                                 routeLabel,

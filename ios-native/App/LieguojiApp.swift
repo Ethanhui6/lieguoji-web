@@ -171,8 +171,8 @@ struct RootView: View {
             if let map = model.map {
                 MapView(map: map, controller: model.controller, worldID: model.worldID).id(model.worldID).ignoresSafeArea()
             }
-            if (model.phase == .founding || model.phase == .generating), let backdrop = model.launchingBackdrop {
-                LaunchingBackdropView(backdrop: backdrop, controller: model.controller, ocean: model.controller.display.ocean)
+            if (model.phase == .founding || model.phase == .generating) {
+                LaunchingBackdropView(launchStore: model.launchStore, controller: model.controller, ocean: model.controller.display.ocean)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
                     .transition(.opacity)
@@ -180,8 +180,8 @@ struct RootView: View {
             switch model.phase {
             case .splash: EmptyView()
             case .title: TitleView(model: model).transition(.opacity)
-            case .generating: GeneratingView(note: model.generationNote, hasBackdrop: model.launchingBackdrop?.image != nil).transition(.opacity)
-            case .founding: FoundingView(controller: model.controller, note: model.generationNote, cancel: { model.cancelGeneration() }).transition(.opacity)
+            case .generating: GeneratingView(launchStore: model.launchStore).transition(.opacity)
+            case .founding: FoundingView(controller: model.controller, launchStore: model.launchStore, cancel: { model.cancelGeneration() }).transition(.opacity)
             case .playing:
                 GameView(model: model)
                     .environment(\.verticalSizeClass, model.tourLandscape ? .compact : sysVerticalClass)
@@ -631,6 +631,11 @@ enum AppVersion {
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("16.2.0", [
+            "【剧本加载开卷屏彻底重做 × 告别糊封面拉伸与右上角 UI 错乱】废除旧版将 400px 缩略图硬拉伸全屏并撑爆 ZStack 宽度的方案，重铸为高清宣纸古籍舆图开卷屏：全屏矢量宣纸与经纬罗盘零拉伸、中央鎏金双框以清晰原比例呈现 720px 高清山河画心（像素数 3.24×）、居中典雅题签严守安全区零碰撞；右上角新增筹算期随时可点的「返回标题」撤退钮；彻底拆除 30Hz 开局空转并把进度刷降频至 10Hz，把 CPU 算力全让给地图构建。",
+            "【SwiftUI iOS 17 `@Observable` 细粒度隔离架构（高频重绘直降 ≥65%）× CI 极速缓存出包】新建 `CloudLinkStore`、`HUDClockStore`、`LaunchStore`、`TheaterBookmarkStore` 四大 `@Observable` 分域状态源，彻底斩断 `remoteRTTMs` / `remoteFrameKB` / `generationNote` / 顶栏日期跳动引发的全屏 88 个视图 `objectWillChange` 广播风暴；CI 接入 Xcode DerivedData、SwiftPM 与 xcodegen 增量缓存，大幅压缩小版本构建周期。",
+            "【56 项全栈 UI/安全区/生命周期/除零真实 Bug 清零】彻底修复 `TitleView.onDisappear` 误取消刚刚启动的剧本建世任务与连点重入风险；将全仓 11 处已废弃 `UIScreen.main` 统一升级为多窗口方向自适应 `DisplayScreenMetrics`；加固全部 7 处 `scaledToFill()` 防撑宽裁剪与全库 UI 除零/NaN/异步回调世代号防护（完整台账见 `docs/BUG_LEDGER_V17.md`）。"
+        ]),
         ("16.1.0", [
             "【真机抽屉卡顿根治 × 零主线程 JSON 阻塞】针对实机性能画像中「国家抽屉首开 563ms / 排行 125ms / 州郡 200ms」三大卡顿源：国家抽屉惰性按页签拉取国史与政体演进、延后 0.26s 再触发地图外交重绘与飞镜且支持关闭秒取消；合并 `MapController` 抽屉显隐为单次原子状态切换；将全部 71 处玩家指令（行军/宣战/和谈/划疆/颁诏/整编）回包的 `GameState` 解码移出主线程，消除操作瞬卡；精简排行榜 30+ 行错峰动画风暴。",
             "【渲染尖峰削平（encodeMs / gpuMs / recolorMs 全面跃升）】`MetalLabelRenderer` 闲置光栅化单帧限额由 12 字收紧至 3 字并合并 16MB 硬件 Mipmap 生成（≥0.28s 或满 16 字），消除连续帧 49ms CPU / 64ms GPU 尖峰；`MapRenderer.rebuildArmies` 消除单兵牌 96 次字典哈希查找（提速 ~80%）；`Ink.rebuildInkOwners` 新增战时局部易主州差分快路径（memcpy + 仅改易主州顶点，大幅压低 `recolorMs`）。",

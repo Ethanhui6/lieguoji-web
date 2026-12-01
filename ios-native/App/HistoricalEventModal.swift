@@ -665,12 +665,15 @@ struct HistoricalEventModalOverlay: View {
         let img = displayImage
         return ZStack(alignment: .bottomLeading) {
             if let img {
-                Image(uiImage: img)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFill()
+                Color.clear
                     .frame(maxWidth: .infinity)
                     .frame(height: height)
+                    .overlay {
+                        Image(uiImage: img)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFill()
+                    }
                     .clipped()
             } else {
                 cartographicFallbackArt(height: height)

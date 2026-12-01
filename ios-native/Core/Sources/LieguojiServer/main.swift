@@ -1127,7 +1127,7 @@ preloadBootAtlas()
 if let benchIdx = cliArgs.firstIndex(of: "--bench"), benchIdx + 1 < cliArgs.count {
     let savePath = cliArgs[benchIdx + 1]
     let benchDays = (benchIdx + 2 < cliArgs.count ? Int(cliArgs[benchIdx + 2]) : nil) ?? 30
-    Profile.enabled = true
+    Profile.enabled = (env["LGJ_PROFILE"] == "1")
     Profile.reset()
     let tOpen0 = Date()
     guard let raw = try? Data(contentsOf: URL(fileURLWithPath: savePath)) else {

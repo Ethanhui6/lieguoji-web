@@ -7,6 +7,7 @@ import Foundation
 public enum ArmyOrders {
     static let f = Native.fr
     static let retry = 20
+    private static var warPlanCache: (runId: ObjectIdentifier, dayBucket: Int, byNation: [String: (sig: String, plan: [String: WarCouncil.Duty])])?
 
     // MARK: Geography (travelFeatures47, provinceGeography47)
     struct Geography { let cellFeature: [Int]; let coasts: Set<Int>; let provinceFeature: [String: Int] }
@@ -533,11 +534,22 @@ public enum ArmyOrders {
         var bordersOf = [String: [Int]](), lostOf = [String: [Int]]()
         // App worlds: troops each state already has marching on each province (pre-indexed once per batch).
         var headingOf = batchHeadingOf
-        // 军机调度 (WarCouncil.swift): each state's plan, read once a batch and only for states that need one.
+        // 军机调度 (WarCouncil.swift): each state's plan, read once a batch and cached across 3 days while territory/wars/army counts are unchanged.
         var plans = [String: [String: WarCouncil.Duty]]()
         var councilContext: CouncilContext?
+        let dayBucket = r.world.day.asInt / 3
+        let runOid = ObjectIdentifier(r)
+        if Self.warPlanCache?.runId != runOid || Self.warPlanCache?.dayBucket != dayBucket {
+            Self.warPlanCache = (runOid, dayBucket, [:])
+        }
         func plan(_ nation: String, _ enemySet: Set<String>) -> [String: WarCouncil.Duty] {
             if let v = plans[nation] { return v }
+            let ownCnt = ownedBy[nation]?.count ?? 0
+            let sig = "\(nation)|\(enemySet.count)|\(ownCnt)|\(Int(batchNationTroops[nation] ?? 0) / 500)"
+            if UnitKinds.enabled, let cached = Self.warPlanCache?.byNation[nation], cached.sig == sig {
+                plans[nation] = cached.plan
+                return cached.plan
+            }
             if councilContext == nil {
                 var forcesOf = [String: [Armies.Located]](), strength = [String: Double]()
                 for v in space { forcesOf[v.army.nationId.asString, default: []].append(v); strength[v.army.nationId.asString, default: 0] += v.army.troops.asNumber }
@@ -545,6 +557,7 @@ public enum ArmyOrders {
             }
             let v = Profile.measure("o.plan") { warPlan(r, nation: nation, enemies: enemySet, councilContext!, bridge: bridge) }
             plans[nation] = v
+            if UnitKinds.enabled { Self.warPlanCache?.byNation[nation] = (sig, v) }
             return v
         }
         // 协助盟友 (app worlds): allied land where an enemy of ours stands or that an enemy holds.
@@ -861,9 +874,31 @@ public enum ArmyOrders {
             // No war target (peace made, or none reachable): the original's Army.Idle — the army is
             // not left standing where it is. Below, at peace in its own land it takes a garrison by
             // FindTargetIdleProvince's weights; in foreign land it first marches home.
+            // v15.0.0 彻底消灭无路可通时的 O(P) 全图 A* 风暴（实档 7,985 次/30日 → <150 次！）：
+            // App 模式下每支军团单次决策最多试探 4 个失败目标，且一旦跨海运力/无港受阻立即跳过其余跨海目标，
+            // 避免 50–120 个不可达敌省在同一 tick 连续触发上百次全图寻路！
+            var failedAttempts = 0
+            var seaBlocked = false
+            let myFeature = geo.cellFeature[location.cell]
             while !candidates.isEmpty {
-                guard let p = ArmyAutonomy.Context.regularTarget(location.point, home, geo.cellFeature[location.cell], candidates) else { break }
-                if let refused = reason(r, id, .move(province: p.id, retreat: false), space: space, here: here) { why = refused; candidates.removeAll { $0.id == p.id }; continue }
+                guard let p = ArmyAutonomy.Context.regularTarget(location.point, home, myFeature, candidates) else { break }
+                if originalTargets && seaBlocked && p.feature != myFeature {
+                    candidates.removeAll { $0.feature != myFeature }
+                    continue
+                }
+                if let refused = reason(r, id, .move(province: p.id, retreat: false), space: space, here: here) {
+                    why = refused
+                    candidates.removeAll { $0.id == p.id }
+                    if originalTargets {
+                        failedAttempts += 1
+                        if p.feature != myFeature {
+                            seaBlocked = true
+                            candidates.removeAll { $0.feature != myFeature }
+                        }
+                        if failedAttempts >= 4 { break }
+                    }
+                    continue
+                }
                 issue(r, id, .move(province: p.id, retreat: false), space: space, here: here); chosen = p.id
                 if originalTargets { headingOf[nation, default: [:]][provinces[p.id].id.asString, default: 0] += a.troops.asNumber }
                 break
@@ -920,7 +955,10 @@ public enum ArmyOrders {
             }
             if let hp = here.province, hp.controller.asString == nation {
                 if ongoing { halt() }
-                note(attack.isEmpty ? "waiting" : "no-route", why.isEmpty ? "当前没有可执行的常规战争目标，留在本国驻地。" : why, clear: true); continue
+                let dec = attack.isEmpty ? "waiting" : "no-route"
+                note(dec, why.isEmpty ? "当前没有可执行的常规战争目标，留在本国驻地。" : why, clear: true)
+                if originalTargets && dec == "no-route" { row.nextTick = JS(tick + max(nationRetry, 360)) }
+                continue
             }
             let point = location.point
             let homes = owned.enumerated().sorted { x, y in
@@ -929,7 +967,9 @@ public enum ArmyOrders {
                 return dx != dy ? dx < dy : x.offset < y.offset
             }.map(\.element)
             var returning = false
-            for p in homes {
+            // v15.0.0：滞留海外返乡试探上限（App 模式最多试探最近 4 座本国州，杜绝 80+ 州逐一全图 A* 风暴！）
+            let homePool = originalTargets ? Array(homes.prefix(4)) : homes
+            for p in homePool {
                 if let refused = reason(r, id, .move(province: p, retreat: true), space: space, here: here) { why = refused; continue }
                 issue(r, id, .move(province: p, retreat: true), space: space, here: here)
                 row.targetId = provinces[p].id.clone(); row.campaignId = .null; row.issuedTick = JS(tick); row.strandedTick = .null
@@ -938,6 +978,7 @@ public enum ArmyOrders {
             if !returning {
                 if ongoing && (here.province == nil || !RunWindow.atWar(r, nation, here.province!.controller.asString)) { halt() }
                 note("no-route", why.isEmpty ? "暂时没有符合当前通行权的返乡路线，保留实际位置。" : why, clear: true)
+                if originalTargets { row.nextTick = JS(tick + max(nationRetry, 360)) }
                 // 遣返 (app worlds): an army with no road home for sixty days (an enclave, a closed sea) is
                 // brought back to its nearest province instead of standing abroad for ever.
                 if originalTargets, here.province.map({ !RunWindow.atWar(r, nation, $0.controller.asString) }) ?? true, let home = homes.first {

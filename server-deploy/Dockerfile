@@ -1,12 +1,15 @@
-# 列国纪在线计算服务器 v19（单遍融合 Daily + 增量国名缓存 + 战时快车道 AI + LGC2/LGST v2 + --bench 压测）
+# syntax=docker/dockerfile:1.6
+# 列国纪在线计算服务器 v19（单遍融合 Daily + 增量国名缓存 + 战时快车道 AI + 零风暴寻路 + LGC2/LGST v2 + --bench 压测）
 FROM swift:5.10-jammy AS builder
 WORKDIR /src
 COPY ios-native/Core ./ios-native/Core
-RUN swift build -c release --jobs 2 -Xswiftc -num-threads -Xswiftc 2 --product LieguojiServer --package-path ios-native/Core
+RUN --mount=type=cache,id=lgj-swift-build,target=/src/ios-native/Core/.build \
+    swift build -c release --jobs 2 -Xswiftc -num-threads -Xswiftc 2 --product LieguojiServer --package-path ios-native/Core && \
+    cp ios-native/Core/.build/release/LieguojiServer /src/LieguojiServer
 
 FROM swift:5.10-jammy-slim
 WORKDIR /app
-COPY --from=builder /src/ios-native/Core/.build/release/LieguojiServer /app/LieguojiServer
+COPY --from=builder /src/LieguojiServer /app/LieguojiServer
 COPY ios-native/Resources/HistoricalAtlas /app/HistoricalAtlas
 COPY ios-native/Resources/Catalog /app/Catalog
 COPY ios-native/Resources/World/cultures.json /app/World/cultures.json

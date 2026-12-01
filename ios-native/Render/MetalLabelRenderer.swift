@@ -141,6 +141,8 @@ final class MetalLabelRenderer {
     private var shelfH = 0
     private var glyphs: [Character: GlyphEntry] = [:]
     private var atlasDirtyMipmaps = false
+    private var dirtyGlyphCount = 0
+    private var lastMipmapFlushAt: CFTimeInterval = 0
     private let atlasFont: UIFont
     private let graySpace = CGColorSpaceCreateDeviceGray()
     private var scratchInk = [UInt8]()
@@ -629,6 +631,7 @@ final class MetalLabelRenderer {
             }
         }
         atlasDirtyMipmaps = true
+        dirtyGlyphCount += 1
 
         let invW = 1.0 / Float(atlasWidth)
         let invH = 1.0 / Float(atlasHeight)
@@ -648,14 +651,25 @@ final class MetalLabelRenderer {
         return entry
     }
 
-    /// 若本帧有新汉字入图集且不在交互拖拽中，在开始 RenderPass 之前由 BlitEncoder 生成硬件 Mipmap（拖屏期间严格延后，杜绝每帧 16MB GPU 停顿）。
-    func flushMipmapsIfNeeded(commandBuffer: MTLCommandBuffer) {
+    /// 若本帧有新汉字入图集且不在交互拖拽中，在开始 RenderPass 之前由 BlitEncoder 合并生成硬件 Mipmap（v16.1.0 合并限频 ≥0.28s 或满 16 字，彻底消除连续帧 16MB GPU 停顿）。
+    func flushMipmapsIfNeeded(commandBuffer: MTLCommandBuffer, now: CFTimeInterval = CACurrentMediaTime()) {
         guard atlasDirtyMipmaps, !isInteracting else { return }
+        let elapsed = now - lastMipmapFlushAt
+        guard lastMipmapFlushAt == 0 || dirtyGlyphCount >= 16 || elapsed >= 0.28 else { return }
         atlasDirtyMipmaps = false
+        dirtyGlyphCount = 0
+        lastMipmapFlushAt = now
         if let blit = commandBuffer.makeBlitCommandEncoder() {
             blit.generateMipmaps(for: atlasTexture)
             blit.endEncoding()
         }
+    }
+
+    /// 距离下一次合并 Mipmap 刷新所需的等待时间（0 表示下一帧即可立即刷）。
+    func mipmapFlushDelay(now: CFTimeInterval = CACurrentMediaTime()) -> CFTimeInterval {
+        guard atlasDirtyMipmaps, !isInteracting else { return 0 }
+        if lastMipmapFlushAt == 0 || dirtyGlyphCount >= 16 { return 0 }
+        return max(0, 0.28 - (now - lastMipmapFlushAt))
     }
 
     // MARK: - Curved World-Space Bezier Emission (HOI4 / AoH3 Spine Typography)
@@ -968,8 +982,8 @@ final class MetalLabelRenderer {
         let areaFactor = max(0.68, min(2.1, (vpW * vpH) / (390.0 * 844.0)))
         let baseBudget: Int = scale < 1.15 ? 11 : (scale < 1.85 ? 19 : (scale < 2.8 ? 30 : 44))
         let maxVisibleCities = max(8, Int((Float(baseBudget) * areaFactor).rounded()))
-        // 拖屏/双指缩放期间严格 0 次 CoreText 光栅化，仅绘制已缓存字形（松手后补齐）
-        var newGlyphBudget = isInteracting ? 0 : 12
+        // 拖屏/双指缩放期间严格 0 次 CoreText 光栅化；闲置期单帧限额 3 字（v16.1.0 较 12 字降 4×，彻底消除 49ms encodeMs 尖峰！）
+        var newGlyphBudget = isInteracting ? 0 : 3
         var shownCount = 0
 
         @inline(__always)

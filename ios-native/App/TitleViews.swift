@@ -295,8 +295,8 @@ struct TitleView: View {
                             .buttonStyle(PressStyle())
                         }
                     }
-                    .frame(maxWidth: 196, alignment: .trailing)
-                    .padding(.trailing, 18)
+                    .frame(maxWidth: 256, alignment: .trailing)
+                    .padding(.trailing, 14)
                     .padding(.top, 8)
                     .opacity(shown ? 1 : 0)
                     .animation(Motion.reveal.delay(0.24), value: shown)

@@ -175,4 +175,40 @@ final class V16OverhaulTests: XCTestCase {
             XCTAssertTrue(ArmyOrders.engaged(r, a), "交战中军团必须被 O(1) engaged 缓存精准识别")
         }
     }
+
+    // MARK: - 5. v16.1.0 时代科技命名纯净度与科研节奏回归校验
+
+    func testEraAuthenticTechTierNamesAndPacing() throws {
+        // 1. 先秦/中古时代 1–6 阶军备与水师名称绝不得出现「机械化」「航母」「核动力」等现代穿越词
+        let forbidden = ["机械化", "航母", "核动力", "坦克", "喷气", "导弹"]
+        for era in [HistoricalEra.antiquity, .medieval] {
+            for branch in WorldDepth.TechBranch.allCases {
+                for lvl in 1...6 {
+                    let title = branch.tierName(lvl, era: era)
+                    XCTAssertFalse(title.isEmpty)
+                    for bad in forbidden {
+                        XCTAssertFalse(title.contains(bad), "\(era.rawValue) \(branch.rawValue) T\(lvl) 出现时代穿越词「\(title)」")
+                    }
+                }
+            }
+        }
+        // 2. 二战与现代专属科技名保持完整
+        XCTAssertEqual(WorldDepth.TechBranch.military.tierName(6, era: .ww2), "喷气空地协同")
+        XCTAssertEqual(WorldDepth.TechBranch.naval.tierName(6, era: .modern), "核动力特混编队")
+
+        // 3. 中古/先秦剧本内 NationInfo 导出的 tech.tierName 严格遵循当前时代且不出现穿越词
+        defer { cleanup() }
+        let eng = try launchScenario("three_kingdoms_208", seed: "v161-era", route: "historical", eventControl: "historical")
+        let data = try XCTUnwrap(eng.nationInfo(0))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let techRows = try XCTUnwrap(json["tech"] as? [[String: Any]])
+        XCTAssertEqual(techRows.count, 4)
+        for row in techRows {
+            let tn = (row["tierName"] as? String) ?? ""
+            XCTAssertFalse(tn.isEmpty)
+            for bad in forbidden {
+                XCTAssertFalse(tn.contains(bad), "三国剧本 NationInfo 科技名出现现代穿越词：\(tn)")
+            }
+        }
+    }
 }

@@ -857,7 +857,7 @@ struct NationDepthSection: View {
                                     PaperTag(text: "\(row.short) \(row.level)阶", color: row.level >= 4 ? Theme.gold : Theme.jade, size: 11)
                                     Text(row.tierName).font(Theme.body).foregroundStyle(Theme.ink)
                                     Spacer()
-                                    if row.level < 5 && info.alive {
+                                    if row.level < 6 && info.alive {
                                         Button {
                                             guard !busy else { return }
                                             busy = true
@@ -875,7 +875,7 @@ struct NationDepthSection: View {
                                                 .overlay(Capsule().stroke(Theme.seal.opacity(0.30), lineWidth: 0.75))
                                         }
                                         .buttonStyle(PressStyle()).disabled(busy)
-                                    } else if row.level >= 5 {
+                                    } else if row.level >= 6 {
                                         PaperTag(text: "臻极", color: Theme.gold, size: 10)
                                     }
                                 }

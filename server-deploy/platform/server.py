@@ -99,12 +99,12 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "16.0.0"
-DEFAULT_LATEST_BUILD = 201
+DEFAULT_LATEST_VERSION = "16.1.0"
+DEFAULT_LATEST_BUILD = 202
 DEFAULT_RELEASE_NOTES: list[str] = [
-    "【60/120Hz 丝滑拖图革命 × 呼吸感零重叠地名】彻底拆除拖动与惯性滑行期间的 `presentsWithTransaction` + 同步 `mtk.draw()` 主线程 GPU 阻塞，全面升级三缓冲异步 ProMotion 渲染，并在滑屏期封禁 CoreText 光栅化与 16MB 字图集 Mipmap 重建；地名系统新增「实时屏幕空间占格剔除 + 避让国名优先排版 + 缩放自适应视口上限（11/19/30/44 城）」，告别密密麻麻糊脸地名。",
-    "【52 幅真实高清历史实景与名画 × 紧致零留白 HOI4 抉择弹窗 × 161 场全事件双分支操控】内置 52 幅公共领域真实二战/一战/拿破仑/冷战高清历史实景照片与博物馆古典名画（0ms 秒显、告别重复假图）；以 `ViewThatFits` 重铸紧致零留白弹窗；全部 161 场历史事件 100% 升级为「史实路线 + 架空分支」双抉择，默认开启《钢铁雄心》式「亲手抉择」，局内顶栏与弹窗均支持一键秒切「亲手抉择 ↔ 史实自动 ↔ 自由演义」。",
-    "【自然弯曲地理大河 × 模板一致无缝加载背景 × 抗弱网稳连云服 v20 × 105 项全仓 Bug 清零】河流全面升级 Catmull-Rom 河谷曲线、水文源头细线渐变、河口喇叭口与 Metal `riverPipeline` 水深渐变/凹岸阴影视差/水波流光；点击开局 0ms 同步锁入所选模板/历史剧本预览底图并溶叠接管 Metal 展卷，绝不闪回随机标题地图；云服与客户端实装入站活体时间戳心跳免杀、弱网旧帧智能淘汰不踢断与 4.5s 蜂窝宽限；引擎实装零分配值类型 `Daily.frame`、`O(1)` 交锋集与 105 项真实崩溃/渲染/网络/事件/UI 缺陷修复。",
+    "【真机实测深度调优 · 根治抽屉与指令卡顿】国家抽屉按页签惰性加载国史/政体并延后地图外交着色，消除首开 563ms 掉帧；原子合并抽屉显隐回调；全部 71 处玩家指令回包的 `GameState` 解码移出主线程；简化排行榜 30+ 行错峰动画风暴。",
+    "【Metal 渲染尖峰全面削平】字图集闲置光栅化限额 12→3 字 + 16MB Mipmap 合并限频（消除 49ms CPU / 64ms GPU 尖峰）；`rebuildArmies` 消除每棋子 96 次字典哈希查找（CPU 降 ~80%）；`rebuildInkOwners` 实装战时局部易主州差分快路径（大幅压低 `recolorMs`）。",
+    "【实机审图缺陷与时代逻辑 Bug 修复】彻底修复竖屏左上角日期截断成「1…」「4年…」与横屏大片留白、修复标题页「九州一区 4…」截断；重做先秦/中古 1–6 阶科技名并校准 AI 科研节拍，杜绝中古出现「T6·机械化合成军 / 工业产能 IC / 制空权 0% / 闪电战」穿越；修复 `BattleBoard` 强解包与 `NationSheet.warCard` 数组越界崩溃。",
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
@@ -363,9 +363,9 @@ DEFAULT_RELEASE: dict[str, Any] = {
     "webDownloadUrl": f"http://{PUBLIC_HOST}/download",
     "releaseNotes": list(DEFAULT_RELEASE_NOTES),
     "hotpatch": {
-        "patchVersion": 31,
+        "patchVersion": 32,
         "updatedAt": int(time.time() * 1000),
-        "summary": "v16.0.0 60/120Hz 丝滑拖图 × 呼吸感零重叠地名 · 52张真高清历史实拍/名画 · 161/161 钢铁雄心双抉择与史实路线控制 · 自然弯曲渐变河流 · 无缝模版加载背景 · 云服弱网保活重构 · 105项逻辑与崩溃修复",
+        "summary": "v16.1.0 真机实测深度调优 · 根治国家抽屉 563ms 掉帧与 71 处指令主线程解码 · 削平 49ms/64ms 渲染尖峰 · 修复日期胶囊/云服徽章截断与中古 T6 机械化穿越 Bug",
         "sha256": compute_hotpatch_sha(DEFAULT_HOTPATCH_CONFIG),
         "config": DEFAULT_HOTPATCH_CONFIG,
     },

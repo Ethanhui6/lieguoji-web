@@ -124,6 +124,7 @@ struct TitleOnlineHeader: View {
                             .foregroundStyle(Theme.ink2)
                             .monospacedDigit()
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     .padding(.horizontal, 9)
                     .frame(height: 26)

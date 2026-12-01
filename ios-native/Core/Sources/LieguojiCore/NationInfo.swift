@@ -394,7 +394,8 @@ extension NativeEngine {
             repObj.label = JS(WorldDepth.reputationLabel(repVal))
             repObj.opinionMod = JS(WorldDepth.reputationOpinionModifier(r, of: id))
             o.reputation = repObj
-            // v4.2.2 四线时代科技演进
+            // v4.2.2 四线时代科技演进（v16.1.0 严格传入当前时代 era，杜绝中古/先秦出现「机械化合成军」穿越词条）
+            let curEraForTech = HistoricalEra.current(r)
             o.tech = .array(WorldDepth.TechBranch.allCases.map { b in
                 let lvl = WorldDepth.techLevel(r, nation: id, branch: b)
                 let prog = WorldDepth.techProgress(r, nation: id, branch: b)
@@ -404,7 +405,7 @@ extension NativeEngine {
                 row.short = JS(b.short)
                 row.level = JS(lvl)
                 row.progress = JS(prog)
-                row.tierName = JS(b.tierName(lvl))
+                row.tierName = JS(b.tierName(lvl, era: curEraForTech))
                 row.effect = JS(b.perLevelEffect)
                 row.investCost = JS(150 + lvl * 70)
                 return row

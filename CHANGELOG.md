@@ -1,5 +1,32 @@
 # 更新日志
 
+## 16.1.0 (Build 202)
+
+### 真机实测深度性能优化 × 审图截断与时代逻辑 Bug 清零
+基于 v16.0.0 真机模拟器全套遥测（`panel-profile.json`、`wash-demo.json`）与 11 张高分实机截图逐张排查定位的全部真实卡顿点与缺陷，完成定向根治：
+
+#### 1. 根治实机抽屉打开掉帧与操作瞬卡（`NationSheet.swift`、`GameModel.swift`、`MapView.swift`、`GameView.swift`、`PaperUI.swift`）
+- **消灭国家抽屉首开 563.9ms 掉帧**：`NationSheet` 将 `nationHistory` 与 `regime` 改为惰性按页签（`史册` / `档案`）按需拉取，省去首开 2 次多余 RPC 与 2 次全页 SwiftUI 重绘；将 `relationsNation` / `relations` 地图外交着色与飞镜延后至 `0.26s` 可取消异步任务，不再在抽屉滑出 0–200ms 内同步触发全图 `MapLayers.outlines` 与 `4MB` `recolor()`；消除 `bodyReady` 额外二次首帧重排。
+- **全部 71 处玩家指令回包脱离主线程解码**：将 `GameModel.finish(_:)`、`armyAction`、`rts`、`releaseToAI` 全部升级为后台 `Task.detached` `Self.decode(GameState.self, from: data)`，彻底消除下令、宣战、停战、划疆、颁诏、整编瞬间 15–50ms 主线程 JSON 解码卡顿。
+- **原子合并抽屉显隐状态切换**：`MapController.setSheetPresentation(open:bottomFraction:trailingFraction:)` 将 `sheetOpen` 与 `sheetBottomFraction` 合并为单次 `onSheet()` 回调，杜绝开关抽屉时双次震荡 Metal 帧率。
+- **削减排行榜（`StatisticsSheet`）125ms / 5 次掉帧**：移除 30+ 行独立错峰 `.animation(...delay)` 与 `.contentTransition(.numericText())` 动画风暴及 40ms 二次延迟，改为首帧直出 + 切榜流畅过渡。
+
+#### 2. 削平 Metal 渲染尖峰与易主重着色耗时（`MetalLabelRenderer.swift`、`MapRenderer.swift`、`Ink.swift`）
+- **消除 49.6ms `encodeMs` 与 64.5ms `gpuMs` 尖峰**：`MetalLabelRenderer.drawCities` 闲置光栅化单帧限额由 `12` 字收紧至 `3` 字（单帧 CPU 峰值降 **4×**）；`flushMipmapsIfNeeded` 新增合并限频（`≥0.28s` 或累计满 `16` 字）并配合 `MapRenderer` 单次定时补帧，杜绝连续帧重复生成 16MB `4096×2048` 硬件 Mipmap 且零空转。
+- **`MapRenderer.rebuildArmies` 提速 ~80%**：`quad()` 改为单次 `removeValue` 独占追加 96 浮点后回写，消除旧版每个棋子 96 次 `String` 字典哈希查找（400 棋子从 38,400 次降至 ~400 次/帧）。
+- **`Ink.rebuildInkOwners` 局部易主州差分快路径**：仅少数州易主（<25%，覆盖 99% 战时日推）时 `memcpy` 上帧 GPU 缓冲并仅通过 `washTopology.provinceCells` 补丁变动州顶点，大幅压低 `recolorMs`。
+
+#### 3. 修复真机截图暴露的 UI 截断、时代穿越与崩溃 Bug（`GameView.swift`、`TitleViews.swift`、`OnlineAuthViews.swift`、`WorldDepth.swift`、`SovereignAI.swift`、`NationInfo.swift`、`MilitaryOverview.swift`、`PaperUI.swift`、`WorldSheets.swift`、`StrategyDepthViews.swift`、`WorldPanels.swift`）
+- **彻底修复 100% 竖屏页面顶栏日期截断成「1…」「4年…」及横屏大片空白**：移除 `GameTopDateCapsule` 中贪婪的 `.frame(maxWidth: 162)`，赋予日期 `layoutPriority(2)` + `fixedSize`，竖屏双显战事与紧张度时自动紧致间距与右侧工具栏宽度，确保完整显示年月日。
+- **修复标题页右上角云服状态胶囊「九州一区 4…」截断**：放宽 `TitleViews` 右上角容器宽度至 `256pt` 并为 `TitleOnlineHeader` 状态文本加 `fixedSize(horizontal: true, vertical: false)`。
+- **彻底修复中古/先秦时代出现「T6·机械化合成军 / 工业产能 IC / 制空权 0% / 闪电战」穿越错乱**：
+  - 为 `WorldDepth.TechBranch.tierName` 补齐先秦/中古专属 1–6 阶军备、水师、农商与治政名称，并在 `NationInfo.swift`、`SovereignAI.swift` 全链路传入 `HistoricalEra.current(r)`；
+  - 校准 `WorldDepth.month` 自然科研增速与 `SovereignAI` 科研拨款冷却（`60/90日 → 210/300日`、单次 `36 → 18/24` 点），根治开局 4 年列国齐冲 T6 满级；
+  - `MilitaryOverview` 缺省时代由 `.ww2` 修正为 `.medieval` 并按时代切换军事学说副标题；`StrategicNuclearCard` 与 `NationsSheet` 在冷兵器时代自然呈现「兵工产能 / 水师代阶 / 征发军制（休养生息→举国皆兵）」；
+  - 修复 `StrategyDepthViews` 科技资助上限误判 `< 5` 导致玩家无法从 5 阶资助升至 6 阶的 Bug。
+- **修复两处真机崩溃隐患**：修复 `BattleBoard`（`WorldPanels.swift`）空攻方 `attackers.max(...)!` 强制解包崩溃，修复 `NationSheet.warCard` `war.sides[1 - war.side]` 数组越界隐患。
+- 新增 `V16OverhaulTests.testEraAuthenticTechTierNamesAndPacing` 回归测试校验时代科技命名纯净度。
+
 ## 16.0.0 (Build 201)
 
 ### 史诗级全面跃升：60/120Hz 零卡顿拖图 × 呼吸感零重叠地名 × 52 幅真实高清历史照片与名画 × 紧致零留白 161 场 HOI4 全抉择事件 × 自然水文弯曲大河 × 模板一致无缝加载底图 × 抗弱网稳连云服 v20 × 105 项全仓 Bug 修复

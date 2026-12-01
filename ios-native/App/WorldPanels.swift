@@ -110,9 +110,10 @@ struct BattleBoard: View {
     }
     @ViewBuilder private func card(_ c: Clash) -> some View {
         let attackers = c.attack, defenders = c.defend
+        if let topAttacker = attackers.max(by: { $0.element.troops < $1.element.troops }) {
         let a = attackers.reduce(0) { $0 + $1.element.troops }, d = defenders.reduce(0) { $0 + $1.element.troops }
         let fighting = (attackers + defenders).contains { $0.element.status == "fighting" }
-        let attackerNation = attackers.max { $0.element.troops < $1.element.troops }!.element.nation
+        let attackerNation = topAttacker.element.nation
         let allies = Set(defenders.map(\.element.nation)).subtracting([c.anchor]).count
         VStack(spacing: 10) {
             HStack(spacing: 8) {
@@ -154,6 +155,7 @@ struct BattleBoard: View {
         .paperCard(tint: Theme.seal)
         .padding(.horizontal, 16)
         .transition(.scale(scale: 0.96).combined(with: .opacity))
+        }
     }
     private func column(_ list: [EnumeratedSequence<[GameState.Army]>.Element], empty: String) -> some View {
         VStack(alignment: .leading, spacing: 7) {

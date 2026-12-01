@@ -29,7 +29,8 @@ struct NationsSheet: View {
             }
             ScrollView {
                 LazyVStack(spacing: 16) {
-                    SheetHeader(title: "列国", subtitle: "\(state.nations.filter(\.alive).count) 国并立 · 含军备代阶与工业国力", seal: "龙")
+                    let worldEra = HistoricalEra(rawValue: state.historicalEra ?? "") ?? .medieval
+                    SheetHeader(title: "列国", subtitle: "\(state.nations.filter(\.alive).count) 国并立 · \(worldEra.isColdWeaponEra ? "含军备代阶与综合国力" : "含军备代阶与工业国力")", seal: "龙")
                     VStack(spacing: 10) {
                         HStack(spacing: 8) {
                             PhosphorIcon(glyph: .search, size: 15, weight: .light).foregroundStyle(Theme.ink2)
@@ -82,8 +83,8 @@ struct NationsSheet: View {
                                             let techPart: String = {
                                                 guard s.alive else { return "" }
                                                 var bits: [String] = []
-                                                if let ic = s.ic, ic > 0 { bits.append("IC \(ic)") }
-                                                if let air = s.airPower, air > 0 { bits.append("空优 \(air)%") }
+                                                if let ic = s.ic, ic > 0 { bits.append(worldEra.isColdWeaponEra ? "兵工 \(ic)" : "IC \(ic)") }
+                                                if worldEra.isModernAirEra, let air = s.airPower, air > 0 { bits.append("空优 \(air)%") }
                                                 return bits.isEmpty ? "" : " · " + bits.joined(separator: " · ")
                                             }()
                                             Text("\(Names.polity[n.polity] ?? n.polity) · \(Names.culture[n.culture] ?? n.culture)\(techPart)")

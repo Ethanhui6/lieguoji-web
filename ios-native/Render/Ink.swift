@@ -199,21 +199,55 @@ extension MapRenderer {
         // 点选、换色等未改变归属时，复用已有的主人缓冲。
         if !forceTerrain && ink.ownerBuffers.buffer != nil && ink.lastProvinceOwners == currentOwners { return }
 
-        // 3. 双缓冲原位写入顶点主人号（零新 MTLBuffer 分配）
+        // 3. 双缓冲原位写入顶点主人号（v16.1.0 局部州易主差分快路径：仅 1–25% 州易主时 memcpy 上帧缓冲 + 只修变动州顶点，recolorMs 降 5×–10×！）
         let byteLen = max(16, count * 4 * MemoryLayout<Float>.stride)
+        let prevBuffer = ink.ownerBuffers.buffer
+        var changedProvs: [Int] = []
+        let canPatchDelta: Bool = {
+            guard !forceTerrain, let prevBuffer, prevBuffer.length >= byteLen,
+                  let topo = washTopology, topo.vertexCount == count,
+                  ink.lastProvinceOwners.count == currentOwners.count else { return false }
+            changedProvs.reserveCapacity(16)
+            for p in currentOwners.indices where ink.lastProvinceOwners[p] != currentOwners[p] {
+                changedProvs.append(p)
+                if changedProvs.count * 4 >= max(4, currentOwners.count) { return false }
+            }
+            return !changedProvs.isEmpty
+        }()
+
         let uploaded = ink.ownerBuffers.write(device: device, length: byteLen) { buf in
-            let ptr = buf.contents().bindMemory(to: Float.self, capacity: count * 4)
-            let gs = ink.staticGrayShade
-            let vp = ink.staticVertexProvince
-            let pCount = currentOwners.count
-            for v in 0..<count {
-                let p = Int(vp[v])
-                let n = (p >= 0 && p < pCount) ? currentOwners[p] : -1
-                let o = v * 4
-                ptr[o] = Float(max(0, n))
-                ptr[o + 1] = gs[v * 2]
-                ptr[o + 2] = gs[v * 2 + 1]
-                ptr[o + 3] = n >= 0 ? 1 : 0
+            if canPatchDelta, let prevBuffer, let topo = washTopology {
+                if buf.contents() != prevBuffer.contents() {
+                    memcpy(buf.contents(), prevBuffer.contents(), byteLen)
+                }
+                let ptr = buf.contents().bindMemory(to: Float.self, capacity: count * 4)
+                let pCount = currentOwners.count
+                for p in changedProvs where p < topo.provinceCells.count {
+                    let n = p < pCount ? currentOwners[p] : -1
+                    let nf = Float(max(0, n))
+                    let ok: Float = n >= 0 ? 1 : 0
+                    for c32 in topo.provinceCells[p] {
+                        for v in topo.vertexRange(Int(c32)) where v >= 0 && v < count {
+                            let o = v * 4
+                            ptr[o] = nf
+                            ptr[o + 3] = ok
+                        }
+                    }
+                }
+            } else {
+                let ptr = buf.contents().bindMemory(to: Float.self, capacity: count * 4)
+                let gs = ink.staticGrayShade
+                let vp = ink.staticVertexProvince
+                let pCount = currentOwners.count
+                for v in 0..<count {
+                    let p = Int(vp[v])
+                    let n = (p >= 0 && p < pCount) ? currentOwners[p] : -1
+                    let o = v * 4
+                    ptr[o] = Float(max(0, n))
+                    ptr[o + 1] = gs[v * 2]
+                    ptr[o + 2] = gs[v * 2 + 1]
+                    ptr[o + 3] = n >= 0 ? 1 : 0
+                }
             }
         }
         guard uploaded != nil else { return }

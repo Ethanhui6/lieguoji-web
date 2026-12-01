@@ -476,9 +476,21 @@ private struct MilitaryDoctrineQuickCard: View {
     @State private var busy = false
     @State private var selectedId: String = ""
 
+    private var resolvedEra: HistoricalEra {
+        HistoricalEra(rawValue: eraRaw ?? "") ?? .medieval
+    }
+
     private var specs: [MilitaryDoctrines.Spec] {
-        let era = HistoricalEra(rawValue: eraRaw ?? "") ?? .ww2
-        return MilitaryDoctrines.allSpecs(for: era)
+        MilitaryDoctrines.allSpecs(for: resolvedEra)
+    }
+
+    private var eraSubtitle: String {
+        switch resolvedEra {
+        case .antiquity, .medieval: return "奇正·坚壁·游击·舟师"
+        case .gunpowder: return "线列·炮群·奇袭·帆舰"
+        case .ww1: return "堑壕·炮幕·风暴·潜艇"
+        case .ww2, .modern: return "闪电战·大纵深·游击·海空"
+        }
     }
 
     private func syncActiveDoctrine() {
@@ -499,7 +511,7 @@ private struct MilitaryDoctrineQuickCard: View {
                 InkIcon(glyph: .military, size: 14, weight: 1.8).foregroundStyle(Theme.seal)
                 Text("军事学说 · 战场战术切换").font(Theme.serif(14.5)).foregroundStyle(Theme.ink)
                 Spacer()
-                Text("闪电战·大纵深·游击·海空").font(Theme.caption).foregroundStyle(Theme.ink2)
+                Text(eraSubtitle).font(Theme.caption).foregroundStyle(Theme.ink2)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {

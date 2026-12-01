@@ -107,6 +107,10 @@ public enum WorldDepth {
         public func tierName(_ lvl: Int, era: HistoricalEra? = nil) -> String {
             let names: [String]
             switch (self, era) {
+            case (.military, .antiquity):
+                names = ["青铜戈戟", "车阵方旅", "强弩锐士", "百炼铁兵", "虎贲精骑", "天子六军"]
+            case (.military, .medieval):
+                names = ["府兵长枪", "陌刀劲卒", "具装铁骑", "神臂劲弩", "震天火器", "禁军神机"]
             case (.military, .ww2):
                 names = ["拉栓步兵师", "反坦野炮师", "中型坦克群", "重坦合成军", "机械化闪击", "喷气空地协同"]
             case (.military, .modern):
@@ -115,12 +119,20 @@ public enum WorldDepth {
                 names = ["老式步枪师", "重机枪堑壕", "重炮弹幕群", "突击风暴队", "早期装甲坦", "空地联合攻势"]
             case (.military, .gunpowder):
                 names = ["火绳步兵团", "燧发线列阵", "滑膛野战炮", "胸甲突击骑", "拿破仑炮兵群", "近卫军团体系"]
+            case (.naval, .antiquity):
+                names = ["艨艟快舟", "戈船水卒", "楼船斗舰", "撞角战舰", "连舫大舰", "沧海王师"]
+            case (.naval, .medieval):
+                names = ["近岸桨帆", "拍竿斗舰", "车轮战船", "沙船福船", "广船宝舰", "沧溟水师"]
             case (.naval, .ww2), (.naval, .modern):
                 names = ["近海炮艇队", "驱逐护航队", "重巡洋舰队", "无畏战列舰", "舰队航母群", "核动力特混编队"]
             case (.naval, .ww1):
                 names = ["鱼雷快艇队", "防护巡洋舰", "前无畏舰队", "无畏战列舰", "超无畏主力", "潜艇航空协同"]
+            case (.economy, .antiquity), (.economy, .medieval):
+                names = ["井田农耕", "水利垦荒", "盐铁官营", "商帮市舶", "工坊行会", "盛世府库"]
             case (.economy, .ww2), (.economy, .modern):
                 names = ["手工作坊", "轻工纺织", "基础铁路网", "重工兵工厂", "全国战时总产", "超级军工复合体"]
+            case (.statecraft, .antiquity), (.statecraft, .medieval):
+                names = ["宗法旧制", "郡县考课", "三省六部", "度支预算", "文官常任", "大一统典章"]
             case (.military, _):
                 names = ["冷兵方阵", "精钢甲胄", "火绳燧发", "线列野炮", "近代总参", "机械化合成军"]
             case (.naval, _):
@@ -362,14 +374,16 @@ public enum WorldDepth {
             let id = n.id.asString
             guard Regimes.monthLandCount(r, id) > 0, !Regimes.isBlank(r, id) else { continue }
 
-            // 科技自然成长（基础 2 点 + 学院点数 + 治政效率）
+            // 科技自然成长（v16.1.0 合理化阶梯节奏：基础 1–3 点 + 学院点数 + 治政效率，高阶递减，杜绝开局 3–4 年全员直冲满级 T6）
             let acadPts = nationAcademyPoints(r, nation: id)
             let gov = Offices.governance(r, id)
-            let basePts = max(2, Int((2.0 + Double(acadPts) * 0.45 + gov * 2.5).rounded()))
+            let basePts = max(1, Int((1.1 + Double(acadPts) * 0.22 + gov * 1.1).rounded()))
             let focusBranch = TechBranch.allCases[abs(key + id.hashValue) % TechBranch.allCases.count]
             for b in TechBranch.allCases {
-                let gain = b == focusBranch ? basePts + 2 : max(1, basePts / 2)
-                addTechProgress(r, nation: id, branch: b, points: gain)
+                let curL = techLevel(r, nation: id, branch: b)
+                let rawGain = b == focusBranch ? basePts + 1 : max(1, basePts / 2)
+                let scaledGain = curL >= 4 ? max(1, rawGain / 2) : rawGain
+                addTechProgress(r, nation: id, branch: b, points: scaledGain)
             }
 
             // 治政科技降低腐化压力，农商科技与制海权带来月度海贸额外岁入

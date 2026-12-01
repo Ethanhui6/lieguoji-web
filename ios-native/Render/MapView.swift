@@ -203,7 +203,12 @@ import LieguojiCore
     @Published var pickPrompt: String?
     var onPick: ((Int) -> Void)?
     /// A sheet covers the map: immediately pauses decorative effects and freezes Metal when covering ≥62% of the map.
-    var sheetOpen = false { didSet { onSheet?() } }
+    private var suppressSheetNotify = false
+    var sheetOpen = false {
+        didSet {
+            if !suppressSheetNotify && oldValue != sheetOpen { onSheet?() }
+        }
+    }
     /// v9.0.0：历史事件全屏模态弹出时彻底冻结 Metal/Weather/Effects（0% GPU 争抢，UI 零卡顿）。
     var modalOpen = false { didSet { if oldValue != modalOpen { onSheet?() } } }
     /// v9.0.0：高速推演（≥4×）时静默装饰性天气粒子与海浪，将全部帧预算留给底图与行军。
@@ -211,11 +216,21 @@ import LieguojiCore
     /// 当前竖屏底部抽屉占据屏幕高度的比例（如高档 0.89、半屏 0.50、低档 0.38、收起 0），用于镜头聚焦自动上移至可视安全区正中央及后台零帧率冻结。
     var sheetBottomFraction: Double = 0 {
         didSet {
-            if abs(sheetBottomFraction - oldValue) > 1e-4 { onSheet?() }
+            if !suppressSheetNotify && abs(sheetBottomFraction - oldValue) > 1e-4 { onSheet?() }
         }
     }
     /// 当前横屏右侧边栏占据屏幕宽度的比例（如 0.44），用于横屏镜头聚焦自动左移至可视安全区正中央。
     var sheetTrailingFraction: Double = 0
+    /// v16.1.0：原子更新抽屉显隐与占屏比例，合并为至多 1 次 `onSheet()` 回调，彻底杜绝开关抽屉时双次震荡 Metal 帧率。
+    func setSheetPresentation(open: Bool, bottomFraction: Double, trailingFraction: Double) {
+        let changed = (sheetOpen != open) || abs(sheetBottomFraction - bottomFraction) > 1e-4
+        suppressSheetNotify = true
+        sheetOpen = open
+        sheetBottomFraction = bottomFraction
+        sheetTrailingFraction = trailingFraction
+        suppressSheetNotify = false
+        if changed { onSheet?() }
+    }
     /// 二级菜单/高抽屉或事件模态覆盖主画面（底部弹窗 ≥62% 或全屏模态）时彻底冻结后台 Metal 与粒子渲染，省电防发烫并把 100% 帧率留给列表与弹窗交互。
     public var sheetCoversMap: Bool { modalOpen || (sheetOpen && sheetBottomFraction >= 0.62) }
     var onSheet: (() -> Void)?

@@ -1693,13 +1693,16 @@ public enum SovereignAI {
             if let pick = bestBranch {
                 let beforeLvl = WorldDepth.techLevel(r, nation: id, branch: pick.branch)
                 fin.gold = JS(max(0, gold - pick.cost))
-                WorldDepth.addTechProgress(r, nation: id, branch: pick.branch, points: 36)
+                let aiPts = beforeLvl >= 4 ? 18 : 24
+                WorldDepth.addTechProgress(r, nation: id, branch: pick.branch, points: aiPts)
                 let afterLvl = WorldDepth.techLevel(r, nation: id, branch: pick.branch)
                 let afterProg = WorldDepth.techProgress(r, nation: id, branch: pick.branch)
-                b.aiTechCooldownUntil = JS(ctx.day + (gold >= reserve + 900 ? 60 : 90))
+                // v16.1.0 合理化 AI 科研拨款节拍（210–300 日冷却，杜绝中古第 4 年列国齐刷刷 T6 满级）
+                b.aiTechCooldownUntil = JS(ctx.day + (gold >= reserve + 1200 ? 210 : 300))
                 let maker = p.fullDecisionMaker
+                let eraNow = HistoricalEra.current(r)
                 let outcome = afterLvl > beforeLvl
-                    ? "成功突破至 \(afterLvl) 阶「\(pick.branch.tierName(afterLvl))」！"
+                    ? "成功突破至 \(afterLvl) 阶「\(pick.branch.tierName(afterLvl, era: eraNow))」！"
                     : "研发进度推进至 \(afterProg)%。"
                 recordCourtDecision(
                     r,

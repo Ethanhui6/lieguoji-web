@@ -489,10 +489,8 @@ struct StatisticsSheet: View {
                                                     .monospacedDigit()
                                                     .lineLimit(1)
                                                     .minimumScaleFactor(0.8)
-                                                    .contentTransition(.numericText())
                                             }
                                             InkBar(fraction: frac, color: row.color.map { Names.color($0) } ?? Theme.seal, height: 5, gradient: true)
-                                                .animation(reduceMotion ? nil : Motion.drift.delay(min(0.22, Double(offset) * 0.022)), value: frac)
                                         }
                                     }
                                     .padding(.horizontal, 14).padding(.vertical, 11).contentShape(Rectangle())
@@ -510,19 +508,20 @@ struct StatisticsSheet: View {
                         }
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
-                    .animation(reduceMotion ? nil : Motion.panel, value: switchTick)
                 }
                 .padding(.bottom, 28)
             }
             .task(id: "\(category)-\((model.state?.day ?? 0) / 30)") {
             let next = category == "wars" ? Self.currentWars(model.state, model.map) : await model.statistics(category)
-            withAnimation(reduceMotion ? nil : Motion.panel) {
+            if reduceMotion || !entered {
                 rows = next
+                entered = true
                 switchTick &+= 1
-            }
-            if !entered {
-                try? await Task.sleep(nanoseconds: 40_000_000)
-                withAnimation(reduceMotion ? nil : Motion.drift) { entered = true }
+            } else {
+                withAnimation(Motion.panel) {
+                    rows = next
+                    switchTick &+= 1
+                }
             }
         }
     }
@@ -1901,12 +1900,20 @@ struct StrategicNuclearCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let data = info {
-                SectionLabel("时代军制 · 工业与战略核威慑")
+                let natState = state.nations.indices.contains(nation) ? state.nations[nation] : nil
+                let eraObj = HistoricalEra(rawValue: data.eraId) ?? .medieval
+                let isCold = eraObj.isColdWeaponEra
+                let isAir = eraObj.isModernAirEra
+                let eraMobLevels: [MobLevel] = isCold ? [
+                    MobLevel(id: "civilian", label: "休养生息"),
+                    MobLevel(id: "early", label: "郡国征召"),
+                    MobLevel(id: "war_economy", label: "战时厉兵"),
+                    MobLevel(id: "total", label: "举国皆兵"),
+                ] : Self.mobLevels
+                SectionLabel(data.nuclearUnlocked ? "时代军制 · 工业与战略核威慑" : (isCold ? "时代军制 · 兵工与总动员" : "时代军制 · 工业与战时动员"))
                 Group2 {
                     VStack(alignment: .leading, spacing: 12) {
                         // 1. 时代抬头与本国真实主力装备谱系（v12.0.0 按本国科技/工业/空优分列，告别全员同款航母原子弹）
-                        let natState = state.nations.indices.contains(nation) ? state.nations[nation] : nil
-                        let eraObj = HistoricalEra(rawValue: data.eraId) ?? .ww2
                         let milTier = natState?.milTech ?? 2
                         let navTier = natState?.navTech ?? 2
                         let nationWeapons = UnitKinds.nationEquipmentSummary(
@@ -1942,13 +1949,17 @@ struct StrategicNuclearCard: View {
                             }
                         }
 
-                        // 2. 四列严格对齐战略 KPI（工业产能 IC / 战争支持 / 制空权 / 世界紧张度）
+                        // 2. 四列严格对齐战略 KPI（按历史时代呈现真实口径，中古时代不再硬塞「工业产能 IC / 制空权 0%」）
                         HStack(spacing: 0) {
-                            kpiCell(label: "工业产能 IC", value: "\(data.ic)", warn: false)
+                            kpiCell(label: isCold ? "兵工产能" : "工业产能 IC", value: "\(data.ic)", warn: false)
                             Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 30)
                             kpiCell(label: "战争支持", value: "\(data.warSupport)%", warn: data.warSupport < 35)
                             Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 30)
-                            kpiCell(label: "制空权", value: "\(data.airPower)%", warn: false)
+                            if isAir {
+                                kpiCell(label: "制空权", value: "\(data.airPower)%", warn: false)
+                            } else {
+                                kpiCell(label: isCold ? "水师代阶" : "海军代阶", value: "T\(navTier)", warn: false)
+                            }
                             Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 30)
                             kpiCell(label: "世界紧张度", value: "\(data.worldTension)%", warn: data.worldTension >= 60)
                         }
@@ -1964,17 +1975,17 @@ struct StrategicNuclearCard: View {
                                 InkIcon(glyph: .edict, size: 14, weight: 1.7)
                                     .foregroundStyle(Theme.seal)
                                     .frame(width: Theme.Layout.iconGutter, alignment: .center)
-                                Text("动员法令")
+                                Text(isCold ? "征发军制" : "动员法令")
                                     .font(Theme.body)
                                     .foregroundStyle(Theme.ink)
                                 Spacer()
-                                Text(Self.mobLevels.first(where: { $0.id == data.normalizedMobilization })?.label ?? data.mobilization)
+                                Text(eraMobLevels.first(where: { $0.id == data.normalizedMobilization })?.label ?? data.mobilization)
                                     .font(Theme.caption)
                                     .foregroundStyle(Theme.seal)
                                     .lineLimit(1)
                             }
                             HStack(spacing: 4) {
-                                ForEach(Self.mobLevels) { lv in
+                                ForEach(eraMobLevels) { lv in
                                     let on = data.normalizedMobilization == lv.id
                                     Button {
                                         guard alive, !busy, !on else { return }

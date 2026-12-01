@@ -307,9 +307,7 @@ struct GameView: View {
         trail = []
         sheetDetent = Self.midDetent
         if panel == nil {
-            controller.sheetOpen = false
-            controller.sheetBottomFraction = 0
-            controller.sheetTrailingFraction = 0
+            controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
             controller.selectedProvince = nil
             controller.selectedFleet = nil
             controller.selectedFleetId = nil
@@ -343,26 +341,23 @@ struct GameView: View {
 
     private func syncSheetFocusInsets(for p: Panel?) {
         guard let p else {
-            controller.sheetOpen = false
-            controller.sheetBottomFraction = 0
-            controller.sheetTrailingFraction = 0
+            controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
             return
         }
-        controller.sheetOpen = true
         if landscape {
-            controller.sheetBottomFraction = 0
-            controller.sheetTrailingFraction = 0.44
+            controller.setSheetPresentation(open: true, bottomFraction: 0, trailingFraction: 0.44)
         } else {
-            controller.sheetTrailingFraction = 0
+            let bottom: Double
             if Self.isModalFullTab(p) {
-                controller.sheetBottomFraction = (sheetDetent == Self.lowDetent) ? 0.38 : 0.89
+                bottom = (sheetDetent == Self.lowDetent) ? 0.38 : 0.89
             } else if sheetDetent == Self.highDetent {
-                controller.sheetBottomFraction = 0.89
+                bottom = 0.89
             } else if sheetDetent == Self.lowDetent {
-                controller.sheetBottomFraction = 0.38
+                bottom = 0.38
             } else {
-                controller.sheetBottomFraction = 0.48
+                bottom = 0.48
             }
+            controller.setSheetPresentation(open: true, bottomFraction: bottom, trailingFraction: 0)
         }
     }
 
@@ -922,18 +917,23 @@ private struct GameTopBar: View {
     var body: some View {
         let h = barHeight
         let tightLandscape = landscape && panel != nil
-        let toolW: CGFloat = tightLandscape ? 30 : (landscape ? 34 : 36)
+        let hasWars = (model.state?.wars.count ?? 0) > 0
+        let hasWT = (model.state?.worldTension ?? 0) > 0
+        let tightPortrait = !landscape && hasWars && hasWT
+        let toolW: CGFloat = tightLandscape ? 30 : (tightPortrait ? 32 : (landscape ? 34 : 35))
         let rtsActive = controller.boxSelecting || !controller.groupArmies.isEmpty
 
-        HStack(spacing: tightLandscape ? 5 : 7) {
+        HStack(spacing: (tightLandscape || tightPortrait) ? 5 : 7) {
             GameTopDateCapsule(
                 model: model,
                 compactDateText: compactDateText,
                 tightLandscape: tightLandscape,
+                tightPortrait: tightPortrait,
                 landscape: landscape,
                 height: h,
                 show: show
             )
+            .layoutPriority(2)
 
             if landscape {
                 GameTransportPill(model: model, landscape: true)
@@ -982,40 +982,43 @@ private struct GameTopDateCapsule: View {
     @ObservedObject var model: GameModel
     let compactDateText: String
     let tightLandscape: Bool
+    let tightPortrait: Bool
     let landscape: Bool
     let height: CGFloat
     let show: (Panel) -> Void
 
     var body: some View {
-        HStack(alignment: .center, spacing: tightLandscape ? 4 : 6) {
+        let cramped = tightLandscape || tightPortrait
+        HStack(alignment: .center, spacing: cramped ? 3.5 : 6) {
             Button {
                 GameFeel.shared.tap()
                 show(.chronicle)
             } label: {
-                HStack(alignment: .center, spacing: tightLandscape ? 4 : 5) {
+                HStack(alignment: .center, spacing: cramped ? 3.5 : 5) {
                     Circle()
                         .fill(model.playing ? Theme.seal : Theme.ink2.opacity(0.42))
-                        .frame(width: 6, height: 6)
+                        .frame(width: 5.5, height: 5.5)
                         .animation(Motion.panel, value: model.playing)
+                    // v16.1.0：移除贪婪的 maxWidth: 162（消除横屏巨幅空白），并赋予最高排版优先级+适度缩放，彻底根治竖屏日期被挤压成「1…」「4年…」！
                     Text(compactDateText)
-                        .font(tightLandscape ? Theme.sans(12.5) : Theme.sans(13.5))
+                        .font(cramped ? Theme.sans(12.0) : Theme.sans(13.5))
                         .foregroundStyle(Theme.ink)
                         .monospacedDigit()
                         .lineLimit(1)
-                        .minimumScaleFactor(0.76)
-                        .frame(maxWidth: tightLandscape ? 118 : 162, alignment: .leading)
-                        .layoutPriority(1)
+                        .minimumScaleFactor(0.74)
+                        .fixedSize(horizontal: true, vertical: false)
                     if let m = model.state?.date.month {
-                        GameSeasonBadge(month: m, tight: tightLandscape)
+                        GameSeasonBadge(month: m, tight: cramped)
                     }
                 }
                 .frame(height: height)
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
+            .layoutPriority(2)
 
             if let wars = model.state?.wars.count, wars > 0 {
-                Rectangle().fill(Theme.ink.opacity(0.15)).frame(width: 0.75, height: 14)
+                Rectangle().fill(Theme.ink.opacity(0.15)).frame(width: 0.75, height: 13)
                 Button {
                     GameFeel.shared.tap()
                     MilitarySheet.openOn = "wars"
@@ -1032,19 +1035,19 @@ private struct GameTopDateCapsule: View {
 
             if let wt = model.state?.worldTension, wt > 0 {
                 let wtColor: Color = wt >= 60 ? Theme.seal : (wt >= 25 ? Theme.gold : Theme.ink2)
-                Rectangle().fill(Theme.ink.opacity(0.15)).frame(width: 0.75, height: 14)
+                Rectangle().fill(Theme.ink.opacity(0.15)).frame(width: 0.75, height: 13)
                 Button {
                     GameFeel.shared.tap()
                     show(.diplomacy)
                 } label: {
-                    HStack(spacing: 2.5) {
-                        Circle().fill(wtColor).frame(width: 5, height: 5)
-                        Text(tightLandscape ? "\(wt)%" : "危\(wt)%")
-                            .font(Theme.sans(10.5, weight: .semibold))
+                    HStack(spacing: 2) {
+                        Circle().fill(wtColor).frame(width: 4.5, height: 4.5)
+                        Text(cramped ? "\(wt)%" : "危\(wt)%")
+                            .font(Theme.sans(cramped ? 10.0 : 10.5, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(wtColor)
                     }
-                    .padding(.horizontal, 5.5)
+                    .padding(.horizontal, cramped ? 4.5 : 5.5)
                     .padding(.vertical, 2)
                     .background(wtColor.opacity(0.11), in: Capsule())
                     .fixedSize(horizontal: true, vertical: false)
@@ -1055,7 +1058,7 @@ private struct GameTopDateCapsule: View {
                 .transition(.scale(scale: 0.86).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, tightLandscape ? 8 : 10)
+        .padding(.horizontal, cramped ? 7.5 : 10)
         .frame(height: height)
         .glass(Capsule())
         .animation(Motion.panel, value: (model.state?.wars.count ?? 0) > 0)
@@ -2660,9 +2663,7 @@ private struct GameLifecycleModifier: ViewModifier {
     private func teardownMapHandlers() {
         rippleTask?.cancel()
         rippleTask = nil
-        controller.sheetOpen = false
-        controller.sheetBottomFraction = 0
-        controller.sheetTrailingFraction = 0
+        controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
         controller.onMapTap = nil
         controller.onGroupTarget = nil
         controller.onLongPress = nil
@@ -2676,7 +2677,6 @@ private struct GameLifecycleModifier: ViewModifier {
         if let p { lastPanel = p }
         // 打开任意页面立即同步标记 pageOpen（即时止停后台传报与视频解码），不再等下一轮视图刷新。
         model.pageOpen = (p != nil)
-        controller.sheetOpen = p != nil
         syncSheetFocusInsets(p)
         if controller.play.pauseOnSheet {
             if p != nil, model.playing { pausedByPanel = true; model.pause(saving: false) }

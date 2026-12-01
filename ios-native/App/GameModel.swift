@@ -3130,18 +3130,19 @@ import LieguojiCore
     /// A player march to a province, or a halt (province nil).
     func order(army index: Int, to province: Int?) async -> String? {
         guard let a = army(index) else { return "这支军队不存在或已失去战斗力。" }
-        return finish(await native.order(armyId: a.id, province: province ?? -1))
+        return await finish(native.order(armyId: a.id, province: province ?? -1))
     }
     func fleetOrder(id: String, province: Int?) async -> String? {
-        finish(await native.fleetOrder(id: id, province: province))
+        await finish(native.fleetOrder(id: id, province: province))
     }
-    func declareWar(_ a: Int, on b: Int) async -> String? { finish(await native.politics(declare: true, a, b)) }
-    func makePeace(_ a: Int, _ b: Int) async -> String? { finish(await native.politics(declare: false, a, b)) }
+    func declareWar(_ a: Int, on b: Int) async -> String? { await finish(native.politics(declare: true, a, b)) }
+    func makePeace(_ a: Int, _ b: Int) async -> String? { await finish(native.politics(declare: false, a, b)) }
 
     /// Returns nil on success, or the engine's reason.
-    private func finish(_ result: (ok: Bool, reason: String, state: Data?)) -> String? {
+    /// v16.1.0：将全部 71 处玩家指令回包的大体积 GameState JSON 解码移出 @MainActor 后台线程，彻底消除下令/宣战/划疆/颁诏瞬间的 15–50ms 主线程卡顿！
+    private func finish(_ result: (ok: Bool, reason: String, state: Data?)) async -> String? {
         nationInfoCache.removeAll(keepingCapacity: true)
-        if let data = result.state, let next = try? JSONDecoder().decode(GameState.self, from: data) {
+        if let data = result.state, let next = await Self.decode(GameState.self, from: data) {
             apply(next)
             if pageOpen { forcePublishForAction() }
         }
@@ -3232,31 +3233,31 @@ import LieguojiCore
             guard result.ok else { throw EngineError.message(result.reason) }
         }
     }
-    func editFleet(_ id: String, ships: Int?, name: String?) async -> String? { finish(await native.editFleet(id, ships: ships, name: name)) }
+    func editFleet(_ id: String, ships: Int?, name: String?) async -> String? { await finish(native.editFleet(id, ships: ships, name: name)) }
     func worldSettings() async -> WorldSettings? {
         guard let data = await native.worldSettings() else { return nil }
         return await Self.decode(WorldSettings.self, from: data)
     }
-    func setWorld(_ key: String, _ value: Int) async -> String? { finish(await native.setWorld(key, value)) }
-    func triggerCivilWar(_ n: Int) async -> String? { finish(await native.triggerCivilWar(n)) }
+    func setWorld(_ key: String, _ value: Int) async -> String? { await finish(native.setWorld(key, value)) }
+    func triggerCivilWar(_ n: Int) async -> String? { await finish(native.triggerCivilWar(n)) }
     func regime(_ n: Int) async -> (history: [String], trait: String) { await native.regime(n) }
-    func editPerson(_ id: Int, skills: [Double], traits: [String]) async -> String? { finish(await native.editPerson(id, skills: skills, traits: traits)) }
-    func editNation(_ n: Int, gold: Double?, destiny: Double?, polity: String?, culture: String? = nil, religion: String? = nil) async -> String? { finish(await native.editNation(n, gold: gold, destiny: destiny, polity: polity, culture: culture, religion: religion)) }
+    func editPerson(_ id: Int, skills: [Double], traits: [String]) async -> String? { await finish(native.editPerson(id, skills: skills, traits: traits)) }
+    func editNation(_ n: Int, gold: Double?, destiny: Double?, polity: String?, culture: String? = nil, religion: String? = nil) async -> String? { await finish(native.editNation(n, gold: gold, destiny: destiny, polity: polity, culture: culture, religion: religion)) }
     func officeCandidates(_ n: Int, office: String) async -> [NationInfo.Person] {
         guard let d = await native.officeCandidates(n, office: office) else { return [] }
         return (await Self.decode([NationInfo.Person].self, from: d)) ?? []
     }
-    func setBonus(_ n: Int, key: String, value: Double?) async -> String? { finish(await native.setBonus(n, key: key, value: value)) }
-    func scaleTotal(_ n: Int, key: String, value: Double) async -> String? { finish(await native.scaleTotal(n, key: key, value: value)) }
-    func editParty(_ n: Int, party: Int, name: String?, seats: Int?) async -> String? { finish(await native.editParty(n, party: party, name: name, seats: seats)) }
-    func editIdentity(_ n: Int, name: String?, color: String?) async -> String? { finish(await native.editIdentity(n, name: name, color: color)) }
-    func setCapital(_ n: Int, province: Int) async -> String? { finish(await native.setCapital(n, province: province)) }
-    func editProvince(_ index: Int, population: Double?, fortress: Bool?) async -> String? { finish(await native.editProvince(index, population: population, fortress: fortress)) }
-    func setTemper(_ n: Int, _ value: Double?) async -> String? { finish(await native.setTemper(n, value)) }
-    func renamePerson(_ id: Int, first: String?, last: String?, age: Int?) async -> String? { finish(await native.renamePerson(id, first: first, last: last, age: age)) }
-    func setStyle(_ n: Int, style: String) async -> String? { finish(await native.setStyle(n, style: style)) }
-    func treaty(_ a: Int, _ b: Int, years: Int, kind: String) async -> String? { finish(await native.treaty(a, b, years: years, kind: kind)) }
-    func gift(_ from: Int, to: Int, gold: Double) async -> String? { finish(await native.gift(from, to: to, gold: gold)) }
+    func setBonus(_ n: Int, key: String, value: Double?) async -> String? { await finish(native.setBonus(n, key: key, value: value)) }
+    func scaleTotal(_ n: Int, key: String, value: Double) async -> String? { await finish(native.scaleTotal(n, key: key, value: value)) }
+    func editParty(_ n: Int, party: Int, name: String?, seats: Int?) async -> String? { await finish(native.editParty(n, party: party, name: name, seats: seats)) }
+    func editIdentity(_ n: Int, name: String?, color: String?) async -> String? { await finish(native.editIdentity(n, name: name, color: color)) }
+    func setCapital(_ n: Int, province: Int) async -> String? { await finish(native.setCapital(n, province: province)) }
+    func editProvince(_ index: Int, population: Double?, fortress: Bool?) async -> String? { await finish(native.editProvince(index, population: population, fortress: fortress)) }
+    func setTemper(_ n: Int, _ value: Double?) async -> String? { await finish(native.setTemper(n, value)) }
+    func renamePerson(_ id: Int, first: String?, last: String?, age: Int?) async -> String? { await finish(native.renamePerson(id, first: first, last: last, age: age)) }
+    func setStyle(_ n: Int, style: String) async -> String? { await finish(native.setStyle(n, style: style)) }
+    func treaty(_ a: Int, _ b: Int, years: Int, kind: String) async -> String? { await finish(native.treaty(a, b, years: years, kind: kind)) }
+    func gift(_ from: Int, to: Int, gold: Double) async -> String? { await finish(native.gift(from, to: to, gold: gold)) }
     struct PostInfo: Decodable, Identifiable { let id: String; let title: String; let effect: String; let skill: Int; let holder: NationInfo.Person?; let value: Double? }
     func posts(_ n: Int) async -> [PostInfo] {
         guard let d = await native.posts(n) else { return [] }
@@ -3266,11 +3267,11 @@ import LieguojiCore
         guard let d = await native.postCandidates(n, post: post) else { return [] }
         return (await Self.decode([NationInfo.Person].self, from: d)) ?? []
     }
-    func appointPost(_ n: Int, post: String, person: Int) async -> String? { finish(await native.appointPost(n, post: post, person: person)) }
-    func editCourt(_ n: Int, key: String, value: Double) async -> String? { finish(await native.editCourt(n, key: key, value: value)) }
-    func appointOffice(_ n: Int, office: String, person: Int) async -> String? { finish(await native.appointOffice(n, office: office, person: person)) }
-    func setCourtManual(_ n: Int, manual: Bool) async -> String? { finish(await native.setCourtManual(n, manual: manual)) }
-    func edit(_ name: String, _ args: [String: Any]) async -> String? { finish(await native.edit(name, args)) }
+    func appointPost(_ n: Int, post: String, person: Int) async -> String? { await finish(native.appointPost(n, post: post, person: person)) }
+    func editCourt(_ n: Int, key: String, value: Double) async -> String? { await finish(native.editCourt(n, key: key, value: value)) }
+    func appointOffice(_ n: Int, office: String, person: Int) async -> String? { await finish(native.appointOffice(n, office: office, person: person)) }
+    func setCourtManual(_ n: Int, manual: Bool) async -> String? { await finish(native.setCourtManual(n, manual: manual)) }
+    func edit(_ name: String, _ args: [String: Any]) async -> String? { await finish(native.edit(name, args)) }
     struct DistrictRow: Decodable, Identifiable { let id: Int; let name: String; let provinces: Int }
     struct FamilyRow: Decodable, Identifiable { let id: String; let name: String; let provinces: Int; let influence: Double }
     struct AllianceRow: Decodable, Identifiable { let id: Int; let name: String; let color: String; let unbreakable: Bool; let members: [Int] }
@@ -3288,10 +3289,10 @@ import LieguojiCore
     func allianceList() async -> [AllianceRow] { await list([AllianceRow].self, "allianceList") ?? [] }
     func mapExtras() async -> MapExtras { await list(MapExtras.self, "mapExtras") ?? MapExtras() }
     func extraUnits(_ n: Int) async -> [ExtraUnit] { await list([ExtraUnit].self, "extraUnits", ["n": n]) ?? [] }
-    func addRiver(_ points: [Double]) async -> String? { let e = finish(await native.edit("addMapRiver", ["points": points])); await refreshCustom(); return e }
+    func addRiver(_ points: [Double]) async -> String? { let e = await finish(native.edit("addMapRiver", ["points": points])); await refreshCustom(); return e }
     func setMapImage(id: Int, name: String, data: String?, x: Double, y: Double, width: Double, angle: Double, alpha: Double, front: Bool, visible: Bool) async -> String? {
         let body: [String: Any] = ["id": id, "name": name, "data": data.map { $0 as Any } ?? NSNull(), "x": Int(x), "y": Int(y), "width": Int(width), "angle": Int(angle * 1000), "alpha": Int(alpha * 1000), "front": front ? 1 : 0, "visible": visible ? 1 : 0]
-        let e = finish(await native.edit("setMapImage", body)); await refreshCustom(); return e
+        let e = await finish(native.edit("setMapImage", body)); await refreshCustom(); return e
     }
     /// 档案包 to a file for sharing.
     func exportPackage(_ n: Int, name: String) async -> URL? {
@@ -3303,7 +3304,7 @@ import LieguojiCore
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return "读取文件失败" }
-        let e = finish(await native.edit("importPackage", ["n": n, "text": text])); await refreshCustom(); return e
+        let e = await finish(native.edit("importPackage", ["n": n, "text": text])); await refreshCustom(); return e
     }
     /// Renamed places reach the map.
     private func refreshPlaceNames() async {
@@ -3335,21 +3336,21 @@ import LieguojiCore
             for (k, e) in c.faiths { if let n = e.name { Names.religion[k] = n } }
         }
     }
-    func setStateTrait(_ n: Int, trait: String?, on: Bool) async -> String? { finish(await native.setStateTrait(n, trait: trait, on: on)) }
-    func setOfficeTitle(_ n: Int, office: String, title: String?) async -> String? { finish(await native.setOfficeTitle(n, office: office, title: title)) }
+    func setStateTrait(_ n: Int, trait: String?, on: Bool) async -> String? { await finish(native.setStateTrait(n, trait: trait, on: on)) }
+    func setOfficeTitle(_ n: Int, office: String, title: String?) async -> String? { await finish(native.setOfficeTitle(n, office: office, title: title)) }
     func unitProfile(_ n: Int) async -> [UnitRow] {
         guard let d = await native.unitProfile(n) else { return [] }
         return await Self.decode([UnitRow].self, from: d) ?? []
     }
-    func setUnitProfile(_ n: Int, unit: String, name: String?, power: Double?, speed: Double?, weight: Double?) async -> String? { finish(await native.setUnitProfile(n, unit: unit, name: name, power: power.map { Int($0) }, speed: speed.map { Int($0) }, weight: weight.map { Int($0) })) }
-    func leaveAlliance(_ n: Int) async -> String? { finish(await native.leaveAlliance(n)) }
-    func setCultureEdit(_ k: String, name: String?, text: String?, male: [String], female: [String]) async -> String? { let e = finish(await native.setCultureEdit(k, name: name, text: text, male: male, female: female)); await refreshCustom(); return e }
-    func setFaithEdit(_ k: String, name: String?, text: String?) async -> String? { let e = finish(await native.setFaithEdit(k, name: name, text: text)); await refreshCustom(); return e }
+    func setUnitProfile(_ n: Int, unit: String, name: String?, power: Double?, speed: Double?, weight: Double?) async -> String? { await finish(native.setUnitProfile(n, unit: unit, name: name, power: power.map { Int($0) }, speed: speed.map { Int($0) }, weight: weight.map { Int($0) })) }
+    func leaveAlliance(_ n: Int) async -> String? { await finish(native.leaveAlliance(n)) }
+    func setCultureEdit(_ k: String, name: String?, text: String?, male: [String], female: [String]) async -> String? { let e = await finish(native.setCultureEdit(k, name: name, text: text, male: male, female: female)); await refreshCustom(); return e }
+    func setFaithEdit(_ k: String, name: String?, text: String?) async -> String? { let e = await finish(native.setFaithEdit(k, name: name, text: text)); await refreshCustom(); return e }
     func setMapLabel(id: Int, text: String, x: Double, y: Double, size: Double, color: String, angle: Double) async -> String? {
-        let e = finish(await native.setMapLabel(id: id, text: text, x: Int(x), y: Int(y), size: Int(size), color: color, angle: Int(angle * 1000)))
+        let e = await finish(native.setMapLabel(id: id, text: text, x: Int(x), y: Int(y), size: Int(size), color: color, angle: Int(angle * 1000)))
         await refreshCustom(); return e
     }
-    func removeMapLabel(_ id: Int) async -> String? { let e = finish(await native.removeMapLabel(id: id)); await refreshCustom(); return e }
+    func removeMapLabel(_ id: Int) async -> String? { let e = await finish(native.removeMapLabel(id: id)); await refreshCustom(); return e }
     /// 导出大事记: the whole chronicle as a text file.
     func exportChronicle() async -> URL? {
         let all = await chronicle("all"), land = await chronicle("territory")
@@ -3359,20 +3360,20 @@ import LieguojiCore
         let text = rows.map { "第\($0.day)日　\($0.text)" + ($0.reason.isEmpty ? "" : "（\($0.reason)）") }.joined(separator: "\n")
         return (try? text.write(to: url, atomically: true, encoding: .utf8)) == nil ? nil : url
     }
-    func grantRegion(_ province: Int, size: Int, to nation: Int) async -> String? { finish(await native.grantRegion(province, size: size, to: nation)) }
-    func greatRebellion(_ province: Int, size: Int, kind: String?) async -> String? { finish(await native.greatRebellion(province, size: size, kind: kind)) }
-    func restoreNation(_ province: Int, nation: Int, size: Int) async -> String? { finish(await native.restoreNation(province, nation: nation, size: size)) }
-    func provinceDisaster(_ province: Int, kind: String?) async -> String? { finish(await native.provinceDisaster(province, kind: kind)) }
-    func clearArmies(_ province: Int) async -> String? { finish(await native.clearArmies(province)) }
-    func setProvinceFaith(_ province: Int, religion: String) async -> String? { finish(await native.setProvinceFaith(province, religion: religion)) }
-    func setProvinceGrain(_ province: Int, grain: Double) async -> String? { finish(await native.setProvinceGrain(province, grain: Int(grain))) }
-    func setReform(_ n: Int, reform: String, on: Bool) async -> String? { finish(await native.setReform(n, reform: reform, on: on)) }
-    func addArmy(_ n: Int, province: Int, count: Int = 1) async -> String? { finish(await native.addArmy(n, province: province, count: count)) }
-    func editArmy(_ id: String, troops: Int?, unit: String?, morale: Double?) async -> String? { finish(await native.editArmy(id, troops: troops, unit: unit, morale: morale)) }
+    func grantRegion(_ province: Int, size: Int, to nation: Int) async -> String? { await finish(native.grantRegion(province, size: size, to: nation)) }
+    func greatRebellion(_ province: Int, size: Int, kind: String?) async -> String? { await finish(native.greatRebellion(province, size: size, kind: kind)) }
+    func restoreNation(_ province: Int, nation: Int, size: Int) async -> String? { await finish(native.restoreNation(province, nation: nation, size: size)) }
+    func provinceDisaster(_ province: Int, kind: String?) async -> String? { await finish(native.provinceDisaster(province, kind: kind)) }
+    func clearArmies(_ province: Int) async -> String? { await finish(native.clearArmies(province)) }
+    func setProvinceFaith(_ province: Int, religion: String) async -> String? { await finish(native.setProvinceFaith(province, religion: religion)) }
+    func setProvinceGrain(_ province: Int, grain: Double) async -> String? { await finish(native.setProvinceGrain(province, grain: Int(grain))) }
+    func setReform(_ n: Int, reform: String, on: Bool) async -> String? { await finish(native.setReform(n, reform: reform, on: on)) }
+    func addArmy(_ n: Int, province: Int, count: Int = 1) async -> String? { await finish(native.addArmy(n, province: province, count: count)) }
+    func editArmy(_ id: String, troops: Int?, unit: String?, morale: Double?) async -> String? { await finish(native.editArmy(id, troops: troops, unit: unit, morale: morale)) }
     /// One army order: whether it took, and the engine's message either way.
     func armyAction(_ action: String, armyId: String, text: String = "", flag: Bool = false) async -> (ok: Bool, message: String) {
         let out = await native.armyAction(action, armyId: armyId, text: text, flag: flag)
-        if let data = out.state, let next = try? JSONDecoder().decode(GameState.self, from: data) { apply(next) }
+        if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
         return (out.ok, out.reason)
     }
     /// 即时战略模式: the box-selected armies of one state to a province; nil reason on success.
@@ -3380,23 +3381,23 @@ import LieguojiCore
         let rows = armies.compactMap { army($0) }
         guard let nation = rows.first?.nation else { return (false, "没有选中军队。") }
         let out = await native.rts(rows.map(\.id), nation: nation, province: province, defend: defend)
-        if let data = out.state, let next = try? JSONDecoder().decode(GameState.self, from: data) { apply(next) }
+        if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
         return (out.ok, out.reason)
     }
     /// 全军交 AI: these armies (every player-commanded army and fleet when empty) back to the war council.
     func releaseToAI(armies: [Int]) async -> (ok: Bool, reason: String) {
         let out = await native.releaseToAI(armies.compactMap { army($0)?.id })
-        if let data = out.state, let next = try? JSONDecoder().decode(GameState.self, from: data) { apply(next) }
+        if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
         return (out.ok, out.reason)
     }
     func nationHistory(_ n: Int) async -> [GameState.Event] {
         guard let data = await native.nationHistory(n) else { return [] }
         return (await Self.decode([GameState.Event].self, from: data)) ?? []
     }
-    func grant(province: Int, to nation: Int) async -> String? { finish(await native.territory([province], to: nation)) }
+    func grant(province: Int, to nation: Int) async -> String? { await finish(native.territory([province], to: nation)) }
     func retreat(army index: Int, to province: Int) async -> String? {
         guard let a = army(index) else { return "这支军队不存在或已失去战斗力。" }
-        return finish(await native.retreat(armyId: a.id, province: province))
+        return await finish(native.retreat(armyId: a.id, province: province))
     }
     func statistics(_ category: String) async -> [StatisticsRow] {
         guard let data = await native.statistics(category) else { return [] }
@@ -3406,18 +3407,18 @@ import LieguojiCore
     func financeInfo(_ index: Int) async -> FinanceOverview? {
         await query(FinanceOverview.self) { await native.financeInfo(index) }
     }
-    func changeDebt(_ n: Int, borrow: Bool) async -> String? { finish(await native.changeDebt(n, borrow: borrow)) }
-    func changeCorruption(_ n: Int, lower: Bool) async -> String? { finish(await native.changeCorruption(n, lower: lower)) }
-    func inciteRebellion(_ n: Int) async -> String? { finish(await native.inciteRebellion(n)) }
-    func setHolyProvince(_ province: Int) async -> String? { finish(await native.setHolyProvince(province)) }
-    func foundNation(_ province: Int, war: Bool) async -> String? { finish(await native.foundNation(province, war: war)) }
-    func familyAction(_ id: Int, action: String) async -> String? { finish(await native.familyAction(id, action: action)) }
-    func setTax(_ n: Int, _ value: String) async -> String? { finish(await native.setTax(n, value)) }
+    func changeDebt(_ n: Int, borrow: Bool) async -> String? { await finish(native.changeDebt(n, borrow: borrow)) }
+    func changeCorruption(_ n: Int, lower: Bool) async -> String? { await finish(native.changeCorruption(n, lower: lower)) }
+    func inciteRebellion(_ n: Int) async -> String? { await finish(native.inciteRebellion(n)) }
+    func setHolyProvince(_ province: Int) async -> String? { await finish(native.setHolyProvince(province)) }
+    func foundNation(_ province: Int, war: Bool) async -> String? { await finish(native.foundNation(province, war: war)) }
+    func familyAction(_ id: Int, action: String) async -> String? { await finish(native.familyAction(id, action: action)) }
+    func setTax(_ n: Int, _ value: String) async -> String? { await finish(native.setTax(n, value)) }
     func regionInfo(_ province: Int) async -> RegionInfo? {
         await query(RegionInfo.self) { await native.regionInfo(province) }
     }
-    func renameRegion(_ province: Int, _ name: String) async -> String? { finish(await native.renameRegion(province, name)) }
-    func setRegionCenter(_ province: Int) async -> String? { finish(await native.setRegionCenter(province)) }
+    func renameRegion(_ province: Int, _ name: String) async -> String? { await finish(native.renameRegion(province, name)) }
+    func setRegionCenter(_ province: Int) async -> String? { await finish(native.setRegionCenter(province)) }
     /// 大事记 by category, newest first.
     /// 名将谱: the commanders who earned a rank, the most merit first.
     func generals() async -> [GeneralEntry] {
@@ -3426,16 +3427,16 @@ import LieguojiCore
     func chronicle(_ category: String) async -> [ChronicleEntry] {
         await query([ChronicleEntry].self) { await native.chronicle(category) } ?? []
     }
-    func setCalendar(era: String, year: Int?) async -> String? { finish(await native.setCalendar(era: era, year: year)) }
-    func setCityCulture(_ province: Int, _ culture: String) async -> String? { finish(await native.setCityCulture(province, culture)) }
+    func setCalendar(era: String, year: Int?) async -> String? { await finish(native.setCalendar(era: era, year: year)) }
+    func setCityCulture(_ province: Int, _ culture: String) async -> String? { await finish(native.setCityCulture(province, culture)) }
     func tradeInfo(_ index: Int) async -> TradeOverview? {
         await query(TradeOverview.self) { await native.tradeInfo(index) }
     }
     func familyTree(_ family: String) async -> FamilyTree? {
         await query(FamilyTree.self) { await native.familyTree(family) }
     }
-    func setLivelihood(_ n: Int, _ value: String) async -> String? { finish(await native.setLivelihood(n, value)) }
-    func setSpecialty(_ province: Int, _ good: Int?) async -> String? { finish(await native.setSpecialty(province, good)) }
+    func setLivelihood(_ n: Int, _ value: String) async -> String? { await finish(native.setLivelihood(n, value)) }
+    func setSpecialty(_ province: Int, _ good: Int?) async -> String? { await finish(native.setSpecialty(province, good)) }
     func armyRecord(_ id: String) async -> ArmyService? {
         await query(ArmyService.self) { await native.armyRecord(id) }
     }
@@ -3491,14 +3492,14 @@ import LieguojiCore
         await query([NationInfo.Person].self) { await native.throneCandidates(index) } ?? []
     }
     func enthronePerson(_ index: Int, person: Int) async -> String? {
-        finish(await native.enthronePerson(index, person: person))
+        await finish(native.enthronePerson(index, person: person))
     }
     /// Alliance with another state, or leaving the current one (b < 0).
-    func alliance(_ a: Int, with b: Int) async -> String? { finish(await native.alliance(a, with: b)) }
-    func releaseVassal(_ n: Int) async -> String? { finish(await native.releaseVassal(n)) }
-    func makeVassal(_ vassal: Int, of overlord: Int) async -> String? { finish(await native.makeVassal(vassal, of: overlord)) }
-    func annex(_ target: Int, by annexer: Int) async -> String? { finish(await native.annex(target, by: annexer)) }
-    func setAutoDiplomacy(_ n: Int, _ enabled: Bool) async -> String? { finish(await native.setAutoDiplomacy(n, enabled)) }
+    func alliance(_ a: Int, with b: Int) async -> String? { await finish(native.alliance(a, with: b)) }
+    func releaseVassal(_ n: Int) async -> String? { await finish(native.releaseVassal(n)) }
+    func makeVassal(_ vassal: Int, of overlord: Int) async -> String? { await finish(native.makeVassal(vassal, of: overlord)) }
+    func annex(_ target: Int, by annexer: Int) async -> String? { await finish(native.annex(target, by: annexer)) }
+    func setAutoDiplomacy(_ n: Int, _ enabled: Bool) async -> String? { await finish(native.setAutoDiplomacy(n, enabled)) }
     func regimeTransition(_ n: Int, action: String) async -> String? { await edit("regimeTransition", ["n": n, "action": action]) }
     func partyAction(_ n: Int, party: Int, action: String) async -> String? { await edit("partyAction", ["n": n, "party": party, "action": action]) }
     func nationDecree(_ n: Int, kind: String) async -> String? { await edit("nationDecree", ["n": n, "kind": kind]) }
@@ -3522,11 +3523,11 @@ import LieguojiCore
         await native.nuclearInfo(nation)
     }
     func buildReactor(nation: Int) async -> String? {
-        finish(await native.buildReactor(nation))
+        await finish(native.buildReactor(nation))
     }
     func nuclearStrike(attacker: Int, province: Int) async -> String? {
         let beforeFlashID = controller.nukeFlash?.id
-        let err = finish(await native.nuclearStrike(attacker: attacker, province: province))
+        let err = await finish(native.nuclearStrike(attacker: attacker, province: province))
         if err == nil && controller.nukeFlash?.id == beforeFlashID {
             lastHandledNukeDay = state?.lastNukeDay ?? lastHandledNukeDay
             lastHandledNukeProvince = province
@@ -3535,10 +3536,10 @@ import LieguojiCore
         return err
     }
     func mobilizeIndustry(nation: Int, level: String) async -> String? {
-        finish(await native.mobilizeIndustry(nation, level: level))
+        await finish(native.mobilizeIndustry(nation, level: level))
     }
     func setRebelMode(_ mode: String) async -> String? {
-        finish(await native.setRebelMode(mode))
+        await finish(native.setRebelMode(mode))
     }
     func eraMilitaryInfo(nation: Int) async -> Data? {
         await native.eraMilitaryInfo(nation)

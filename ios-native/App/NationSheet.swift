@@ -345,6 +345,8 @@ struct NationSheet: View {
     @State private var showingBreakdown = false
     @State private var refreshNonce = 0
     @State private var showAllCourtLogs = false
+    @State private var historyLoadedNation: Int = -1
+    @State private var appearWorkTask: Task<Void, Never>? = nil
     enum Pick: String, Identifiable {
         case war = "宣战", alliance = "缔结盟约", vassal = "收为附庸", annex = "吞并"
         case pact = "互不侵犯条约", marriage = "王室联姻", trade = "通商协定", defense = "共同防御条约"
@@ -422,6 +424,12 @@ struct NationSheet: View {
             .task(id: tab) {
                 if tab != .overview { overviewSub = nil }
                 if tab == .court, postList.isEmpty { postList = await model.posts(nation) }
+                if tab == .govern && governSub == "history" { await ensureHistoryAndRegimeLoaded() }
+            }
+            .task(id: "\(overviewSub?.rawValue ?? "")-\(governSub)") {
+                if overviewSub == .profile || (tab == .govern && governSub == "history") {
+                    await ensureHistoryAndRegimeLoaded()
+                }
             }
             .onAppear {
                 if info == nil, let cached = model.cachedNationInfo(nation) {
@@ -438,10 +446,18 @@ struct NationSheet: View {
                     tab = .military
                     confirmNukeProvince = pending.province
                 }
-                if !bodyReady { Task { await Task.yield(); bodyReady = true } }
-                model.controller.relationsNation = nation
-                if focus == nil {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                if !bodyReady { bodyReady = true }
+                // v16.1.0：延后 0.26s 再触发地图外交着色/加粗边线与飞镜（可随关闭自动取消），彻底消除打开国家抽屉首帧 563ms 掉帧！
+                appearWorkTask?.cancel()
+                appearWorkTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 260_000_000)
+                    guard !Task.isCancelled else { return }
+                    model.controller.relationsNation = nation
+                    let nextRel = relationColors()
+                    if !nextRel.isEmpty && model.controller.relations != nextRel {
+                        model.controller.relations = nextRel
+                    }
+                    if focus == nil {
                         if let flyNation {
                             flyNation(nation)
                         } else if map.meta.nations.indices.contains(nation) {
@@ -452,7 +468,11 @@ struct NationSheet: View {
                 }
             }
             // Pages slide: the next state's page may already show its colours, so only clear our own.
-            .onDisappear { if model.controller.relationsNation == nation { model.controller.relationsNation = nil; model.controller.relations = [:] } }
+            .onDisappear {
+                appearWorkTask?.cancel()
+                appearWorkTask = nil
+                if model.controller.relationsNation == nation { model.controller.relationsNation = nil; model.controller.relations = [:] }
+            }
             .sheet(item: $appointing) { target in
                 AppointSheet(model: model, nation: nation, office: target.office, post: target.post, who: info) { person, name in
                     appointing = nil
@@ -2577,19 +2597,27 @@ struct NationSheet: View {
         }
     }
 
+    private func ensureHistoryAndRegimeLoaded(force: Bool = false) async {
+        guard force || historyLoadedNation != nation else { return }
+        async let historyTask = model.nationHistory(nation)
+        async let regimeTask = model.regime(nation)
+        let (loadedHistory, loadedRegime) = await (historyTask, regimeTask)
+        history = loadedHistory
+        regime = loadedRegime
+        historyLoadedNation = nation
+    }
+
     private func reload() async {
-        // 优先秒开核心 NationInfo（彻底根治 1073ms 国家页首开卡顿），史册与政体演进随后异步补载不阻塞首帧。
+        // v16.1.0：仅按需拉取核心 NationInfo；史册与政体演进惰性按页签加载，彻底省去首开 2 次多余 RPC 与 2 次全页重绘！
         let loadedInfo = await model.nationInfo(nation)
         info = loadedInfo; failed = loadedInfo == nil
         let nextRel = relationColors()
         if model.controller.relationsNation == nation && model.controller.relations != nextRel {
             model.controller.relations = nextRel
         }
-        async let historyTask = model.nationHistory(nation)
-        async let regimeTask = model.regime(nation)
-        let (loadedHistory, loadedRegime) = await (historyTask, regimeTask)
-        history = loadedHistory
-        regime = loadedRegime
+        if overviewSub == .profile || (tab == .govern && governSub == "history") {
+            await ensureHistoryAndRegimeLoaded(force: true)
+        }
         if tab == .court { postList = await model.posts(nation) }
     }
     /// StateRelationsHighlighter colours.
@@ -2626,7 +2654,8 @@ struct NationSheet: View {
             HStack {
                 Text("持续 \(Int(war.months) / 12) 年 \(Int(war.months) % 12) 月").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
                 Spacer()
-                if war.side >= 0, let enemy = war.sides[1 - war.side].nations.first(where: { $0 >= 0 }) {
+                let oppSide = 1 - war.side
+                if war.side >= 0, war.sides.indices.contains(oppSide), let enemy = war.sides[oppSide].nations.first(where: { $0 >= 0 }) {
                     Button("停战") { Task { await run { await model.makePeace(nation, enemy) } } }
                         .font(Theme.body).padding(.horizontal, 12).padding(.vertical, 5)
                         .background(Theme.jade.opacity(0.12), in: Capsule()).foregroundStyle(Theme.jade).buttonStyle(.plain)

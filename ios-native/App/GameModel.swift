@@ -1081,7 +1081,18 @@ import LieguojiCore
             UserDefaults.standard.set(true, forKey: "remote.autoAll")
         }
         remoteOfflineManual = UserDefaults.standard.object(forKey: "remote.offlineManual") as? Bool ?? false
-        remoteConnectionDetail = remoteOfflineManual ? "本机 Apple Silicon 0ms" : "准备接入九州云服 v19"
+        remoteConnectionDetail = remoteOfflineManual ? "本机 Apple Silicon 0ms" : "准备接入九州云服 v20"
+        // v16.9.0：全局统一内存预警清理中枢（一键释放非必需详情缓存、瓦片纹理、字图与兵模缓存，防 4GB/6GB 机 Jetsam 闪退）
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.nationInfoCache.removeAll(keepingCapacity: false)
+                MapTileStreamer.shared.clearGPUCache()
+                UnitArt.clearCache()
+                MapLabelsView.clearImages()
+                BundleArt.clearCache()
+                InkPlayerHostView.clearCache()
+            }
+        }
         controller.onInteractionEnded = { [weak self] in
             self?.flushDeferredGesturePublish()
         }

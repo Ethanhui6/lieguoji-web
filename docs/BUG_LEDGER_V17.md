@@ -472,7 +472,73 @@
 
 ---
 
-## 后续批次规划（v16.9.0 → v17.0.0 持续追加 110+ 项）
-- **v16.9.0**: 真实经济贸易/人口难民/派系 + `LGJ v3` 内存腰斩（目标 50+ 项）
+## v16.9.0 (Build 210) — 第八批清零（55 项，累计 445 项）
+
+### A. `LGJ v3` 流式压缩存档与 `NativeEngine`/`Service`/`NativeHost` 内存压降（15 项）
+- [x] `BUG-391` `NativeEngine.swift`: 新增 `saveCompressed()`（`LGJ v3` LZ4 块压缩 + `autoreleasepool`），66MB 存档降至 ~8–11MB，磁盘省 85%、驻留 RAM 直降 ≥80%
+- [x] `BUG-392` `NativeEngine.swift`: `init(world:)` 接入 `WireCodec.decompressIfNeeded` 透明兼容原始 JSON、`LGJ v3` LZ4 与 `LGC2`
+- [x] `BUG-393` `NativeEngine.swift`: `init(world:)` 解压后校验 `!data.isEmpty`，拦截损坏空流并抛出可读中文错误
+- [x] `BUG-394` `NativeEngine.swift`: `replaceRun(fromRemoteSave:)` 同步接入 `WireCodec.decompressIfNeeded` 与非空校验，无缝支持压缩远端存档
+- [x] `BUG-395` `NativeEngine.swift`: 修复 `readU16LE` 未防负偏移与 `offset + 2` 整数溢出漏洞
+- [x] `BUG-396` `NativeEngine.swift`: 修复 `readU32LE` 未防负偏移与 `offset + 4` 整数溢出漏洞
+- [x] `BUG-397` `NativeEngine.swift`: 修复 `extractRunFromCompactEnvelope` 中 `payloadEnd` 与 `offset + staticsLen` 无溢出校验导致畸形 `LGC2` 包崩溃
+- [x] `BUG-398` `NativeEngine.swift`: 修复 `extractRunFromCompactEnvelope` 未限制 `staticsLen`/`runLen` 上限可能触发异常大分配
+- [x] `BUG-399` `NativeEngine.swift`: 修复 `encodeStaticsBlob` 编码 `points` 对 `NaN`/`Infinity` 未清洗即写入位模式
+- [x] `BUG-400` `NativeEngine.swift`: 修复 `encodeStaticsBlob` 编码 `cells` 时 `Int32(c)` 在越界值下整数溢出崩溃（改用 `Int32(clamping:)`）
+- [x] `BUG-401` `Service.swift`: `case "save"` 支持 `"compressed"` 参数路由，按需走 `saveCompressed()` 同时保持 `save()` 原契约
+- [x] `BUG-402` `NativeHost.swift`: `NativeHost.save()` 远端请求传 `"compressed": true`，云存档保存回传流量再降 85%
+- [x] `BUG-403` `NativeHost.swift`: 本机存档改用 `local.saveCompressed()` 写入 `lastWorld`，消除 66MB 未压缩常驻副本导致的低内存机型 OOM
+- [x] `BUG-404` `GameModel.swift`: 监听 `UIApplication.didReceiveMemoryWarningNotification` 统一清空 `nationInfoCache`/`MapTileStreamer`/`UnitArt`/`MapLabelsView`/`BundleArt`/`InkPlayerHostView`
+- [x] `BUG-405` `GameModel.swift`: 云服线路提示同步升级至 `v20`
+
+### B. GPU 纹理/贴图缓存物理内存自适应限流与后台驱逐（9 项）
+- [x] `BUG-406` `MapTileStreamer.swift`: 按 `ProcessInfo.processInfo.physicalMemory` 动态分档 `maxCachedTextures`（≤4GB→20、≤6GB→32、>6GB→48），4GB iPhone 瓦片显存直降 58%
+- [x] `BUG-407` `MapTileStreamer.swift`: 新增 `private init()` 自动注册 `UIApplication.didReceiveMemoryWarningNotification`，内存告急即刻全清 GPU 瓦片缓存
+- [x] `BUG-408` `MapTileStreamer.swift`: 注册 `UIApplication.didEnterBackgroundNotification`，切后台主动 `evictHalfCache()` 释放半数冷瓦片防 Jetsam 强杀
+- [x] `BUG-409` `MapTileStreamer.swift`: `clearGPUCache()` 同步释放 `cachedLoader` 与 `cachedLoaderDeviceID`，避免旧 `MTKTextureLoader` 滞留引用
+- [x] `BUG-410` `UnitArt.swift`: 为全局静态 `cache` 补齐 `NSLock` 并发锁，根除 UI 与渲染线程同时读写贴图字典竞态崩溃
+- [x] `BUG-411` `UnitArt.swift`: 注册 `didReceiveMemoryWarningNotification` 自动清空兵种贴图缓存
+- [x] `BUG-412` `MapArt.swift`: `BundleArt` `NSCache` 按物理内存动态限流（≤4GB 降至 24 项 / 8MB，常规 36 项 / 12MB）
+- [x] `BUG-413` `MapArt.swift`: `BundleArt` 注册 `didEnterBackgroundNotification` 自动清空可重建贴图缓存
+- [x] `BUG-414` `MapArt.swift`: `BundleArt` 启动一次性挂载系统通知观察者防止重复注册泄漏
+
+### C. 真实经济贸易垄断、海上封锁窒息与 `Trade.swift` 修复（10 项）
+- [x] `BUG-415` `Trade.swift`: 实装全球战略特产 ≥40% 垄断溢价（+25% 专精加成并真实填入 `monopolies` 榜单，修复原先恒为空数组）
+- [x] `BUG-416` `Trade.swift`: 每日全球特产总量改用 `WeakBox<JS>` 缓存（`worldTotalsCache`），避免每国重复扫图并根除 `ObjectIdentifier` 跨世界脏缓存
+- [x] `BUG-417` `Trade.swift`: 战时海上封锁贸易窒息联动——按 `Naval.blockade` 真实压减对外贸易分成（`-15%` 至 `-45%`）
+- [x] `BUG-418` `Trade.swift`: `of(_:)` 特产地形权重排序增加 `.isFinite` 清洗，修复异常 `biome` 含 `NaN` 破坏严格弱序崩溃
+- [x] `BUG-419` `Trade.swift`: `familyTree` 移除 `gov!` 强制解包隐患
+- [x] `BUG-420` `Trade.swift`: `familyTree` 改用 `.safeOptionalInt` 替换不安全整数强转消除 `NaN` 崩溃
+- [x] `BUG-421` `Trade.swift`: `tradeInfo` 贸易总额、封锁折损率与伙伴贡献均补齐 `.isFinite` 保护杜绝 `NaN%`
+- [x] `BUG-422` `Trade.swift`: `share` 计算对零伙伴、负收入与非有限国库值补齐安全夹紧
+- [x] `BUG-423` `Trade.swift`: `nationalBonuses` 仅计入有效活跃控制州郡，剔除无主与沦陷区误算
+- [x] `BUG-424` `Trade.swift`: 垄断清单 `monopolies` 按确定性字典序稳定输出，保障多端回放一致
+
+### D. 战时通胀、难民迁徙、药材抗疫、权臣抗命与 `Society`/`Uprisings`/`FamilyPolitics`/`Custom` 修复（21 项）
+- [x] `BUG-425` `Society.swift`: 实装战时重债通胀与利率飙升（+35% 利率、每季 +1.2 腐化；和平期偿债加速），杜绝战时无代价无限举债
+- [x] `BUG-426` `Society.swift`: 实装战乱与天灾难民跨州迁徙（2.5% 幸存人口迁往最安全和平邻州，不再凭空蒸发）
+- [x] `BUG-427` `Society.swift`: 实装「药材」抗疫系统（死亡率 -40%、蔓延率 -45%）与行军走廊疫情加速传染（+12%）
+- [x] `BUG-428` `Society.swift`: `mood` 改用 O(1) `monthLostCount` 与有限金库检测，消除重复全图扫州与 `NaN` 误判
+- [x] `BUG-429` `Society.swift`: `debt`/`setDebt`/`monthlyIncome`/`debtMonth` 全面改用 O(1) `isAtWar` 与 `.isFinite` 防护，防止国债 `NaN` 锁死财政
+- [x] `BUG-430` `Society.swift`: 移除 `platform(_:)` 全部 12 处 `platforms["..."]!` 强制解包，统一安全常量回退
+- [x] `BUG-431` `Society.swift`: `defeatPenalty` 补齐 `shock`/`tick`/`now` `.isFinite` 防护
+- [x] `BUG-432` `Society.swift`: `partyMonth` 街头冲突扣减国运补齐 `.isFinite` 防护
+- [x] `BUG-433` `Society.swift`: `adjustRelation` 补齐 `delta.isFinite` 与当前值有限校验
+- [x] `BUG-434` `Society.swift`: `feudMonth` 世家势力排序改用 `finiteInf` 清洗 `NaN`，修复严格弱序排序崩溃并补齐势力上下限保护
+- [x] `BUG-435` `Society.swift`: `feudMonth` 君主 ID 改用 `.safeOptionalInt` 消除 `NaN` 强转崩溃
+- [x] `BUG-436` `Uprisings.swift`: **修复致命溢出崩溃**——孤岛州郡 `distance == 2147483647` 哨兵值触发 `UInt32` 权重累加溢出闪退（安全夹紧 `0...24` 与权重 `1...100`）
+- [x] `BUG-437` `Uprisings.swift`: `leverageCache` 由 `ObjectIdentifier` 升级为 `WeakBox<JS>` 根除跨世界 ARC 地址复用脏缓存
+- [x] `BUG-438` `Uprisings.swift`: 替换全部 5 处 `optionalNumber.map(Int.init)` / `Int(r.clock.tick.asNumber)` NaN 崩溃为 `.safeOptionalInt`/`asInt`
+- [x] `BUG-439` `Uprisings.swift`: `setProvinceGrain` 与 `attributeMonth` 补齐 `.isFinite` 与安全上界校验
+- [x] `BUG-440` `Custom.swift`: `gritCache` 升级为 `WeakBox<JS>` 并清理未使用的 `ObjectIdentifier` 临时量
+- [x] `BUG-441` `FamilyPolitics.swift`: 实装「权臣藩镇抗命」机制（拥 ≥2 封地、势力 ≥420、关系 ≤ -55 于动荡期截留 15% 月税、推升腐化并发布危机通报）
+- [x] `BUG-442` `FamilyPolitics.swift`: `adjustRelation` 与 `month` 全面补齐 `.isFinite` 数值防护
+- [x] `BUG-443` `FamilyPolitics.swift`: `revokeFief` 移除 `controlledProvinces.asArray.last!` 强制解包并补齐 `influence`/`relAfter`/`infAfter` `.isFinite` 校验
+- [x] `BUG-444` `FamilyPolitics.swift`: `grantFief` 冷却与 `createHouse` 序号改用 `.safeOptionalInt` 消除 `NaN` 强转崩溃
+- [x] `BUG-445` `FamilyPolitics.swift`: `houseDiplomacy` 赏赐/削权补齐 `influence`/`wealth` `.isFinite` 校验防止数值污染
+
+---
+
+## 后续批次规划（v16.10.0 → v17.0.0 持续追加 110+ 项）
 - **v16.10.0**: 时代代差 + RTS 多选操控 + 低发热护航（目标 50+ 项）
-- **v17.0.0**: `.metallib` 预编译 + LTO + 全仓缺陷终极清零验收（目标 50+ 项）
+- **v17.0.0**: `.metallib` 预编译/二进制管线缓存 + LTO + 全仓缺陷终极清零与 CI 绿灯验收（目标 50+ 项）

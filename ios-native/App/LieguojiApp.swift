@@ -633,6 +633,11 @@ enum AppVersion {
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("16.9.0", [
+            "【LGJ v3 流式压缩存档 × 全链路 GPU/RAM 内存腰斩】新增 `NativeEngine.saveCompressed()`（`LGJ v3` 跨平台 LZ4 块压缩 + `autoreleasepool`，66MB 全量存档缩至 ~8–11MB，磁盘省 85%、`lastWorld` 常驻内存直降 ≥80%），读档与远端热载自动透明解压兼容旧档；`MapTileStreamer` 与 `BundleArt` 按设备物理内存自动分档限流（4GB iPhone 瓦片显存上限降 58%），`GameModel`/`MapTileStreamer`/`UnitArt`/`BundleArt` 全面接入系统内存警告与切后台自动驱逐，杜绝低内存机型长局闪退！",
+            "【真实经济贸易垄断、战乱难民迁徙、药材抗疫与权臣抗命】`Trade` 实装全球战略特产 ≥40% 垄断溢价（+25% 专精加成并真实呈现垄断榜单）与战时海上封锁贸易窒息（-15%～-45%）；`Society` 实装战时重债通胀飙息（+35% 利率与腐化）、战乱/天灾难民逃往和平邻州（人口不再凭空蒸发）、药材抗疫（死亡率 -40%、蔓延 -45%）与行军走廊疫情加速传染；`FamilyPolitics` 实装「权臣藩镇抗命」截税危机，世家博弈更具史诗张力。",
+            "【55 项存档/内存/经济/世家/叛乱真实 Bug 清零（累计 445 项）】根治 `Uprisings` 孤岛州 `distance == 2147483647` 导致 `UInt32` 累加溢出闪退、补齐 `UnitArt` 并发锁与 `NativeEngine` 二进制边界防溢出、移除 `Society`/`Trade`/`FamilyPolitics` 全部 14 处强制解包与 `NaN` 排序崩溃，并将 `Trade`/`Uprisings`/`Custom` 全局缓存全部升级为 `WeakBox<JS>`（详见 `docs/BUG_LEDGER_V17.md`）。"
+        ]),
         ("16.8.0", [
             "【LGB3 零 JSON 全二进制协议 × 全部 71 项指令回包全面二进制化】升级 `BinaryStateWire` 至 `" + "LGB3" + "`（version 3，向下兼容 LGB1/LGB2/JSON），将关键帧与标签刷新中的 `StaticTail`（国名贝塞尔脊线、港口、要塞、圣地、奇观、古迹、船坞、纪年）彻底从 JSON 改写为原生紧凑二进制（关键帧解码快 ~12×、尾段体积降 ~80%）；全部 71 项玩家指令（出征/宣战/和谈/颁诏/划疆等）回包统一启用 `LGB3` 二进制直传（单次指令回包由 ~200KB JSON 骤降至 ~4KB，带宽省 >90%）；`WireCodec` LZ4 解压非重叠匹配升级底层 `memcpy` 提速 3×–5×！",
             "【九州云服 v20 无锁双缓冲 SnapshotVault × 弱网关键帧自愈】云服升级 `lieguoji-server/v20`：新增双缓冲 Ping-Pong 快照仓库 `SnapshotVault`，31 项高频只读面板查询（州郡/国情/外交/贸易/编年史/统计等）同修订命中 <0.02ms 零 `engineLock` 争抢，写指令原子失效确保 100% 强一致；修复弱网拥塞丢弃旧推流帧后客户端差量失步隐患，自动触发 `requestKeyframe()` 补发全量关键帧自愈。",

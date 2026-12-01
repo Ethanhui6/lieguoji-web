@@ -447,18 +447,18 @@ public enum Regimes {
     /// take less damage the fewer provinces it holds (none at eight or more), so a great power cannot
     /// swallow a small neighbour in one season.
     static func grit(_ r: JS, _ id: String) -> Double {
-        let day = r.world.day.optionalNumber ?? 0, world = ObjectIdentifier(r)
-        if gritCache?.world != world || gritCache?.day != day {
+        let day = r.world.day.optionalNumber ?? 0
+        if gritCache?.world.ref !== r || gritCache?.day != day {
             var counts = [String: Int]()
             for p in (r.world.provinces.isNull ? [] : r.world.provinces.asArray) { if let c = p.controller.optionalString { counts[c, default: 0] += 1 } }
-            gritCache = (world, day, counts)
+            gritCache = (WeakBox(r), day, counts)
         }
         let n = gritCache?.counts[id] ?? 0
         guard n > 0, n < 8 else { return 1 }
         let baseGrit = (UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy) ? max(Tuning.current.smallStateGrit, 0.22) : Tuning.current.smallStateGrit
         return 1 + baseGrit * Double(8 - n) / 7
     }
-    static var gritCache: (world: ObjectIdentifier, day: Double, counts: [String: Int])?
+    static var gritCache: (world: WeakBox<JS>, day: Double, counts: [String: Int])?
 
     /// 天下规则 (自定义): world-wide rates in percent of normal — war frequency, combat intensity, march
     /// speed, levy size, shipbuilding speed, navy scale and sea transport capacity. 100 (or unset) is normal.

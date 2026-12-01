@@ -50,9 +50,13 @@ enum CultureStyle: String, CaseIterable {
 enum BundleArt {
     private static let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
-        c.countLimit = 40
-        c.totalCostLimit = 14 << 20
+        let memGB = ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 1024)
+        c.countLimit = memGB <= 4 ? 24 : 36
+        c.totalCostLimit = (memGB <= 4 ? 8 : 12) << 20
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+            c.removeAllObjects()
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             c.removeAllObjects()
         }
         return c

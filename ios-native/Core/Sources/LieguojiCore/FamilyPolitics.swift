@@ -8,11 +8,12 @@ import Foundation
 public enum FamilyPolitics {
     /// 双向调整两个世家的关系偏移量（-100…100）。
     public static func adjustRelation(_ r: JS, _ a: String, _ b: String, delta: Double) {
-        guard a != b, !r.nobility.isNull, r.nobility.families.has(a), r.nobility.families.has(b) else { return }
+        guard a != b, delta.isFinite, !r.nobility.isNull, r.nobility.families.has(a), r.nobility.families.has(b) else { return }
         if r.nobility.relations.isNull { r.nobility.relations = .object() }
         for (x, y) in [(a, b), (b, a)] {
             if r.nobility.relations[x].isNull { r.nobility.relations[x] = .object() }
-            let cur = r.nobility.relations[x][y].optionalNumber ?? 0
+            let rawCur = r.nobility.relations[x][y].optionalNumber ?? 0
+            let cur = rawCur.isFinite ? rawCur : 0
             r.nobility.relations[x][y] = JS(max(-100, min(100, (cur + delta).rounded())))
         }
     }
@@ -138,12 +139,13 @@ public enum FamilyPolitics {
             for (fid, fam) in r.nobility.families.objectEntries {
                 let nid = fam.nationId.optionalString ?? ""
                 guard Regimes.monthLandCount(r, nid) > 0 else { continue }
-                let inf = (fam.influence.optionalNumber ?? 0).rounded()
+                let rawInf = fam.influence.optionalNumber ?? 0
+                let inf = rawInf.isFinite ? rawInf.rounded() : 0
                 var arr = r.regimes.houseHistory[fid].isNull ? [JS]() : r.regimes.houseHistory[fid].asArray
                 arr.append(JS(inf))
                 if arr.count > 12 { arr = Array(arr.suffix(12)) }
                 r.regimes.houseHistory[fid] = .array(arr)
-                if let cd = r.regimes.fiefCooldown[fid].optionalNumber, cd > 0 {
+                if let cd = r.regimes.fiefCooldown[fid].optionalNumber, cd.isFinite, cd > 0 {
                     if cd <= 1 { r.regimes.fiefCooldown.delete(fid) } else { r.regimes.fiefCooldown[fid] = JS(cd - 1) }
                 }
             }
@@ -163,6 +165,35 @@ public enum FamilyPolitics {
             }
             let houses = rawHouses.sorted { (Int($0) ?? 0) < (Int($1) ?? 0) }
             guard houses.count >= 2 else { continue }
+            // v16.9.0 门阀/藩镇强宗效忠危机：实封 ≥2 州且势力 ≥420 的非宗室强族若与宗室交恶（≤-55）且朝政失稳，将抗税拒诏甚至举兵割据！
+            let rulingId = String(People.rulingFamilyId(r, nid))
+            if r.nobility.families.has(rulingId) && key % 3 == 0 {
+                let stab = Regimes.leverage(r, nid).stability
+                if stab < 48 || Regimes.defeatPenalty(r, nid) >= 0.18 {
+                    for hid in houses where hid != rulingId {
+                        let hFam = r.nobility.families[hid]
+                        let infVal = hFam.influence.optionalNumber ?? 0
+                        let fiefs = hFam.controlledProvinces.isArray ? hFam.controlledProvinces.length : 0
+                        guard infVal.isFinite && infVal >= 420 && fiefs >= 2 else { continue }
+                        let relToCrown = relationScore(r, hid, rulingId)
+                        if relToCrown <= -55 && roll("\(seed)|loyalty|\(nid)|\(hid)|\(key)") < 0.22 {
+                            let hName = houseDisplayName(r, familyId: hid)
+                            let fin = r.finance.nations[nid]
+                            let cut = max(20.0, Regimes.monthlyIncome(r, nid) * 0.15)
+                            if !fin.isNull {
+                                let g = fin.gold.optionalNumber ?? 0
+                                if g.isFinite { fin.gold = JS(max(0, g - cut)) }
+                            }
+                            hFam.wealth = JS(max(0, (hFam.wealth.optionalNumber ?? 0) + cut))
+                            Finance.setCorruption(r, nid, Finance.corruption(r, nid) + 2.5)
+                            _ = People.announce(r, kind: "family", text: "\(n.name.asString)\(hName)尾大不掉，截留封邑税赋",
+                                                reason: "\(hName)坐拥 \(fiefs) 州封邑且与宗室积怨颇深（关系 \(Int(relToCrown))），趁朝局动荡抗命截税 \(Int(cut)) 金。",
+                                                nations: [nid], province: nil)
+                            break
+                        }
+                    }
+                }
+            }
             // 每国每月约 8% 概率触发一件世家互动事件（约一年一件，有戏不吵）。
             let trigger = roll("\(seed)|fam-pol|\(nid)|\(key)")
             guard trigger < 0.08 else { continue }
@@ -393,8 +424,8 @@ extension NativeEngine {
         guard Regimes.allowsFiefs(r, nid) else { return (false, "当前政体（\(Regimes.style(r, nid).label)）不设封建封地。") }
         let fam = r.nobility.families[familyId]
         guard !fam.isNull, fam.nationId.optionalString == nid, r.kin.families.has(familyId) else { return (false, "所选世家不属于本国。") }
-        if !r.regimes.fiefCooldown.isNull, let cd = r.regimes.fiefCooldown[familyId].optionalNumber, cd > 0 {
-            return (false, "该世家刚刚受封／削藩，须待 \(Int(cd)) 个月后再议封赏。")
+        if !r.regimes.fiefCooldown.isNull, let cd = r.regimes.fiefCooldown[familyId].safeOptionalInt, cd > 0 {
+            return (false, "该世家刚刚受封／削藩，须待 \(cd) 个月后再议封赏。")
         }
         let provinces = r.world.provinces.asArray
         let capPid = Rebellion.capitalProvince(r, nid)
@@ -445,24 +476,24 @@ extension NativeEngine {
         guard !fam.isNull, fam.nationId.optionalString == nid, r.kin.families.has(familyId) else { return (false, "所选世家不属于本国。") }
         let ruling = String(People.rulingFamilyId(r, nid))
         guard familyId != ruling else { return (false, "不能对宗室自身削藩。") }
-        guard !fam.controlledProvinces.isNull, fam.controlledProvinces.length > 0 else { return (false, "该世家名下已无封地可削。") }
-        let removedPid = fam.controlledProvinces.asArray.last!.asString
+        guard !fam.controlledProvinces.isNull, let removedPid = fam.controlledProvinces.asArray.last?.asString else { return (false, "该世家名下已无封地可削。") }
         fam.controlledProvinces.asArray.removeLast()
         let provName = r.world.provinces.asArray.first(where: { $0.id.asString == removedPid })?.name.optionalString ?? "封地"
-        fam.influence = JS(max(0, (fam.influence.optionalNumber ?? 50) - 35))
+        let baseInf = fam.influence.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 50
+        fam.influence = JS(max(0, baseInf - 35))
         if r.nobility.families.has(ruling) { FamilyPolitics.adjustRelation(r, familyId, ruling, delta: -30) }
         if r.regimes.fiefCooldown.isNull { r.regimes.fiefCooldown = .object() }
         r.regimes.fiefCooldown[familyId] = JS(12)
         let label = NamingCatalog.houseLabel(r.kin.families[familyId].surname.optionalString ?? "")
         let relAfter = r.nobility.families.has(ruling) ? FamilyPolitics.relationScore(r, familyId, ruling) : 0
-        let infAfter = fam.influence.optionalNumber ?? 0
+        let infAfter = fam.influence.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 0
 
         // 削藩激变检定：关系 <= -50 且势力 >= 200 且仍有地可起事 → 当场起兵谋逆！
         if relAfter <= -50 && infAfter >= 200,
            let seedPid = fam.controlledProvinces.asArray.first?.optionalString ?? (removedPid != Rebellion.capitalProvince(r, nid) ? removedPid : nil),
            let raised = Regimes.raise(r, owner: nid, seed: seedPid, size: max(2, min(6, fam.controlledProvinces.length + 1)), kind: "secession") {
             _ = People.announce(r, kind: "uprising", text: "\(n.name.asString)削藩激变！\(label)于\(provName)举兵反叛",
-                                reason: "强行收回\(provName)激怒\(label)（关系 \(Int(relAfter))、势力 \(Int(infAfter))），世家揭竿而起！",
+                                reason: "强行收回\(provName)激怒\(label)（关系 \(relAfter.isFinite ? Int(relAfter) : -50)、势力 \(infAfter.isFinite ? Int(infAfter) : 200)），世家揭竿而起！",
                                 nations: [nid, raised.rebel], province: seedPid)
             afterGlobalOrder()
             return (true, "削藩激怒\(label)，竟于\(provName)举兵反叛！")
@@ -482,8 +513,10 @@ extension NativeEngine {
         let na = NamingCatalog.houseLabel(r.kin.families[familyA].surname.optionalString ?? "")
         switch kind {
         case "favor":
-            famA.influence = JS(min(1000, (famA.influence.optionalNumber ?? 50) + 40))
-            famA.wealth = JS((famA.wealth.optionalNumber ?? 100) + 150)
+            let curInf = famA.influence.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 50
+            let curWealth = famA.wealth.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 100
+            famA.influence = JS(min(1000, curInf + 40))
+            famA.wealth = JS(curWealth + 150)
             let ruling = String(People.rulingFamilyId(r, nid))
             if ruling != familyA && r.nobility.families.has(ruling) { FamilyPolitics.adjustRelation(r, familyA, ruling, delta: 20) }
             let stateLabel = r.world.nations.asArray.first(where: { $0.id.asString == nid })?.name.optionalString ?? ""
@@ -491,7 +524,8 @@ extension NativeEngine {
             return (true, "已赏赐\(na)（势力 +40，关系 +20）")
         case "suppress":
             guard !famA.ruling.isTruthy else { return (false, "不能削夺宗室自身权柄。") }
-            famA.influence = JS(max(0, (famA.influence.optionalNumber ?? 50) - 60))
+            let curInf = famA.influence.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 50
+            famA.influence = JS(max(0, curInf - 60))
             let ruling = String(People.rulingFamilyId(r, nid))
             if ruling != familyA && r.nobility.families.has(ruling) { FamilyPolitics.adjustRelation(r, familyA, ruling, delta: -25) }
             let stateLabel = r.world.nations.asArray.first(where: { $0.id.asString == nid })?.name.optionalString ?? ""
@@ -528,7 +562,7 @@ extension NativeEngine {
         if let req = requested.map(NamingCatalog.cleanSurname), !req.isEmpty {
             surname = String(req.prefix(10))
         } else {
-            let nonce = (r.regimes.isNull ? 0 : (r.regimes.nameDrawNonce.optionalNumber.map { Int($0) } ?? 0)) + 1
+            let nonce = (r.regimes.isNull ? 0 : (r.regimes.nameDrawNonce.safeOptionalInt ?? 0)) + 1
             if !r.regimes.isNull { r.regimes.nameDrawNonce = JS(nonce) }
             let start = Int(Opening.hash("\(r.world.custom.seed.optionalString ?? "")/new-house/\(nid)/\(nonce)") % UInt32(max(1, housePool.count)))
             surname = (0..<housePool.count).lazy.map { housePool[(start + $0) % housePool.count] }.first { !usedSurnames.contains($0) } ?? (housePool.first ?? "李")

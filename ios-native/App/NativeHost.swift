@@ -1827,10 +1827,10 @@ actor NativeHost {
     func setAutoDiplomacy(_ n: Int, _ enabled: Bool) async -> (ok: Bool, reason: String, state: Data?) { await command("setAutoDiplomacy", ["n": n, "enabled": enabled]) }
     func route(armyId: String) async -> [[Double]] { await call("route", ["armyId": armyId]).points ?? [] }
     func save() async -> Data? {
-        let d = await call("save").data
+        let d = await call("save", ["compressed": true]).data
         if remote != nil, let d {
             if let local = service.engine, local.mapJSON != nil, (try? local.replaceRun(fromRemoteSave: d)) != nil {
-                let full = local.save()
+                let full = local.saveCompressed()
                 lastWorld = full
                 return full
             }

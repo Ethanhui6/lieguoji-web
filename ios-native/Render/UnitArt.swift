@@ -7,14 +7,24 @@ import LieguojiCore
 /// 配合地图上国色漆盾军牌（`0plate`）与战舰水浪底纹（`0fleetwake`），在任意缩放倍率下皆清晰可辨。
 enum UnitArt {
     static let size = 256
-    private static var cache = [String: CGImage]()
+    private static let lock = NSLock()
+    private static var cache: [String: CGImage] = {
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { _ in
+            UnitArt.clearCache()
+        }
+        return [:]
+    }()
     /// 热更目录 `EraUnits/{era}/{role}.png`（按时代切换真实二战坦克/零战/航母、一战无畏舰、拿破仑线列炮、古代战车棋子）。
     static var hotPackEraUnitsRoot: URL?
     static var activeEra: String = "medieval" {
-        didSet { if oldValue != activeEra { cache.removeAll() } }
+        didSet { if oldValue != activeEra { clearCache() } }
     }
 
-    static func clearCache() { cache.removeAll() }
+    static func clearCache() {
+        lock.lock()
+        cache.removeAll()
+        lock.unlock()
+    }
 
     static func role(_ unit: String) -> String {
         if ["Fleet", "Transport", "Port", "Merchant"].contains(unit) { return unit }
@@ -25,7 +35,9 @@ enum UnitArt {
         let key = role(unit)
         let eraKey = era ?? activeEra
         let cacheKey = "\(eraKey)|\(key)"
-        if let c = cache[cacheKey] { return c }
+        lock.lock()
+        if let c = cache[cacheKey] { lock.unlock(); return c }
+        lock.unlock()
         // 优先加载 HotPack v6 时代高清兵模贴图（下载即生效，支持任意 6 时代兵种视觉换装）
         if let root = hotPackEraUnitsRoot {
             let candidates = [
@@ -34,7 +46,7 @@ enum UnitArt {
             ]
             for url in candidates where FileManager.default.fileExists(atPath: url.path) {
                 if let ui = UIImage(contentsOfFile: url.path), let cg = ui.cgImage {
-                    cache[cacheKey] = cg
+                    lock.lock(); cache[cacheKey] = cg; lock.unlock()
                     return cg
                 }
             }
@@ -45,7 +57,7 @@ enum UnitArt {
         g.setLineCap(.round); g.setLineJoin(.round)
         draw(key, g)
         guard let cg = g.makeImage() else { return nil }
-        cache[cacheKey] = cg
+        lock.lock(); cache[cacheKey] = cg; lock.unlock()
         return cg
     }
 

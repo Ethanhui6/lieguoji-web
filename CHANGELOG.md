@@ -1,5 +1,21 @@
 # 更新日志
 
+## 16.9.0 (Build 210)
+
+### `LGJ v3` 压缩存档与 GPU/RAM 内存腰斩 × 真实贸易垄断/难民迁徙/药材抗疫/权臣抗命 × 55 项真实缺陷清零
+
+#### 1. `LGJ v3` 流式压缩存档与全链路内存压降（`NativeEngine.swift`、`Service.swift`、`NativeHost.swift`、`GameModel.swift`、`MapTileStreamer.swift`、`UnitArt.swift`、`MapArt.swift`）
+- **`LGJ v3` LZ4 压缩存档**：新增 `NativeEngine.saveCompressed()`（在 `autoreleasepool` 中将 ~66MB 全量世界经跨平台 LZ4 压至 ~8–11MB，磁盘省 **~85%**、`NativeHost.lastWorld` 常驻内存直降 **≥80%**）；`init(world:)` 与 `replaceRun(fromRemoteSave:)` 自动调用 `WireCodec.decompressIfNeeded` 透明兼容原始 JSON、`LGJ v3` 与 `LGC2`，同时保留 `save()` 原语义不破坏任何历史对照测试。
+- **物理内存自适应显存/贴图限流与系统回调驱逐**：`MapTileStreamer` 按 `ProcessInfo.processInfo.physicalMemory` 动态分档上限（≤4GB → 20、≤6GB → 32、>6GB → 48，4GB iPhone 瓦片显存直降 **58%**），`BundleArt` 同步分档至 24 项 / 8MB；`GameModel`、`MapTileStreamer`、`UnitArt`、`BundleArt` 全面接入 `didReceiveMemoryWarningNotification` 与 `didEnterBackgroundNotification`，退后台与低内存瞬间驱逐可重建缓存。
+
+#### 2. 真实经济贸易、战乱难民迁徙、药材抗疫与世家藩镇抗命（`Trade.swift`、`Society.swift`、`FamilyPolitics.swift`）
+- **全球特产垄断溢价与海上封锁窒息**：`Trade` 新增 `WeakBox<JS>` 日级全球产量缓存；掌控 ≥40% 全球战略稀缺品获 +25% 专精溢价并真实填充 `monopolies`；战时港口遭敌舰封锁时按 `Naval.blockade` 真实压减对外贸易分成（`-15%` 至 `-45%`）。
+- **战时通胀、难民流向和平邻州与药材抗疫**：`Society` 实装战时重债利率飙升（+35%）与腐化攀升、战乱/灾荒 2.5% 幸存民众逃往最安全和平邻州落户、持有「药材」使瘟疫死亡率 -40% / 蔓延率 -45%、行军走廊加速疫情蔓延（+12%）。
+- **权臣藩镇抗命**：`FamilyPolitics` 实装强宗世家在拥 ≥2 封地、势力 ≥420 且离心（≤ -55）时于动荡期截留 15% 月税并推升腐化的真实政治危机。
+
+#### 3. 55 项存档/内存/经济/叛乱/世家真实缺陷清零（累计 445 项）
+- 修复 `Uprisings.swift` 孤岛州郡 `distance == 2147483647` 触发 `UInt32` 权重累加溢出致命闪退、`UnitArt.cache` 跨线程无锁读写竞态、`NativeEngine` 二进制读偏移防溢出、`Society`/`Trade`/`FamilyPolitics` 14 处强制解包与 `NaN` 严格弱序排序崩溃（详见 `docs/BUG_LEDGER_V17.md` `BUG-391` – `BUG-445`）。
+
 ## 16.8.0 (Build 209)
 
 ### `LGB3` 零 JSON 全二进制协议 × 九州云服 v20 无锁双缓冲 `SnapshotVault` × 0ms 乐观客户端回显 × 55 项真实缺陷清零

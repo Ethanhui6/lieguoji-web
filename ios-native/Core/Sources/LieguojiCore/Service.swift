@@ -717,7 +717,7 @@ public final class EngineService {
         case "setAutoDiplomacy": return command(engine?.setAutoDiplomacy(int("n"), enabled: bool("enabled")))
         case "route":
             var r = Reply(); r.points = engine?.route(armyId: str("armyId")) ?? []; return r
-        case "save": return data(engine?.save())
+        case "save": return data(bool("compressed") ? engine?.saveCompressed() : engine?.save())
         case "enableAppRules": engine?.enableAppRules(); return Reply()
         // Where a day goes (Profile.swift): switched on, then read back as text.
         case "profile": Profile.reset(); Profile.enabled = bool("on"); return Reply()

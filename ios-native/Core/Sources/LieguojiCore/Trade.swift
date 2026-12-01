@@ -65,11 +65,11 @@ public enum Trade {
 
     /// The province's specialty (index into `goods`): a custom one, or one of its land's by a fixed hash.
     public static func of(_ r: JS, _ provinceId: String) -> Int {
-        if !r.regimes.isNull, let set = r.regimes.specialty[provinceId].optionalNumber {
+        if !r.regimes.isNull, let set = r.regimes.specialty[provinceId].optionalNumber, set.isFinite {
             return min(goods.count - 1, max(0, Int(set)))
         }
         let land = r.terrainContext.provinces[provinceId]
-        let ratios = land.isNull || land.biomes.isNull ? [] : land.biomes.asArray.map(\.asNumber)
+        let ratios = land.isNull || land.biomes.isNull ? [] : land.biomes.asArray.map { let v = $0.asNumber; return v.isFinite ? v : -1.0 }
         let main = ratios.indices.max { ratios[$0] < ratios[$1] } ?? 4
         let list = land.mountain.isTruthy ? mountain : byBiome[min(12, max(0, main))]
         var h: UInt32 = 0x811c9dc5
@@ -84,12 +84,16 @@ public enum Trade {
         return out
     }
 
-    /// 全球各特产总产区数（用于计算一国是否形成 ≥40% 垄断红利）。
+    private static var worldTotalsCache: (world: WeakBox<JS>, day: Int, totals: [Int: Int])?
+    /// 全球各特产总产区数（v16.9.0 WeakBox 按日缓存，供战略资源稀缺垄断判定 O(1) 读取）。
     static func worldTotals(_ r: JS) -> [Int: Int] {
+        let day = r.world.day.asInt
+        if let c = worldTotalsCache, c.world.ref === r, c.day == day { return c.totals }
         var out = [Int: Int]()
         for p in r.world.provinces.asArray where !(p.controller.optionalString ?? "").isEmpty {
             out[of(r, p.id.asString), default: 0] += 1
         }
+        worldTotalsCache = (WeakBox(r), day, out)
         return out
     }
 
@@ -118,26 +122,34 @@ public enum Trade {
         return out.filter { Regimes.monthLandCount(r, $0) > 0 && Wars.relation(r, id, $0)?.status.asString != "war" }.sorted()
     }
 
-    /// 汇总本国特产带来的真实可感知国家加成（接入 Regimes.leverage：攻防、岁入、人口与安定）。
+    /// 汇总本国特产带来的真实可感知国家加成（接入 Regimes.leverage：含战略资源稀缺垄断 +25% 溢价）。
     public static func nationalBonuses(_ r: JS, _ id: String) -> (attack: Double, defense: Double, income: Double, growth: Double, stability: Double, monopolies: [String]) {
         guard !r.regimes.isNull, r.regimes.enabled.isTruthy else { return (0, 0, 0, 0, 0, []) }
         let mine = holdings(r, id)
         guard !mine.isEmpty else { return (0, 0, 0, 0, 0, []) }
+        let totals = UnitKinds.enabled ? worldTotals(r) : [:]
         var atk = 0.0, def = 0.0, inc = 0.0, gro = 0.0, sta = 0.0
-        for (k, count) in mine where profiles.indices.contains(k) {
+        var monopolies = [String]()
+        for k in mine.keys.sorted() where profiles.indices.contains(k) {
+            let count = mine[k] ?? 0
             let pr = profiles[k]
-            // 多产区递减收益（1 州 100%，2 州 130%，4+ 州 160%），防止超大国属性爆炸
-            let mult = min(1.6, 1.0 + Double(max(0, count - 1)) * 0.22)
+            // 多产区递减收益（1 州 100%，2 州 130%，4+ 州 160%）
+            var mult = min(1.6, 1.0 + Double(max(0, count - 1)) * 0.22)
+            // v16.9.0 全球稀缺垄断溢价：独占全球 ≥40% 产区且 ≥2 州时激活垄断定价权（+25% 全效溢价）
+            if UnitKinds.enabled, count >= 2, let wTot = totals[k], wTot > 0, Double(count) / Double(wTot) >= 0.40 {
+                mult *= 1.25
+                monopolies.append(pr.name)
+            }
             atk += pr.attack * mult
             def += pr.defense * mult
             inc += pr.income * mult * 0.55
             gro += pr.growth * mult
             sta += pr.stability * mult * 0.65
         }
-        return (min(14, atk), min(12, def), min(18, inc), min(3.5, gro), min(10, sta), [])
+        return (min(15, atk), min(13, def), min(20, inc), min(3.8, gro), min(10, sta), monopolies)
     }
 
-    /// The monthly share of a state's income its trade adds: weighted by good rarity + bought goods + trade treaties.
+    /// The monthly share of a state's income its trade adds: weighted by good rarity + bought goods + wartime naval blockade disruption.
     public static func share(_ r: JS, _ id: String) -> (own: Int, bought: Int, rate: Double) {
         let mine = holdings(r, id)
         let mineKeys = Set(mine.keys)
@@ -146,7 +158,15 @@ public enum Trade {
         bought.subtract(mineKeys)
         let ownWeight = mineKeys.reduce(0.0) { $0 + (profiles.indices.contains($1) ? profiles[$1].weight : 1.0) }
         let boughtWeight = bought.reduce(0.0) { $0 + (profiles.indices.contains($1) ? profiles[$1].weight : 1.0) }
-        let rate = min(0.16, 0.011 * ownWeight) + min(0.18, 0.006 * boughtWeight)
+        var rate = min(0.16, 0.011 * ownWeight) + min(0.18, 0.006 * boughtWeight)
+        // v16.9.0 战时海港封锁绞杀海贸：若本国海港遭敌舰队封锁，外贸岁入按封锁占比遭受至多 -45% 真实断航折损！
+        if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy {
+            let blk = Naval.blockade(r, id)
+            if blk.ports > 0 && blk.held > 0 {
+                let ratio = min(1.0, Double(blk.held) / Double(blk.ports))
+                rate *= max(0.55, 1.0 - 0.45 * ratio)
+            }
+        }
         return (mineKeys.count, bought.count, rate)
     }
 }
@@ -174,14 +194,15 @@ extension NativeEngine {
             guard let i = at[p] else { return nil }
             let lacks = Set(Trade.holdings(r, p).keys).subtracting(mine.keys).sorted()
             let hasPact = DiplomacyDeep.hasTreaty(r, id, p, kind: "trade")
-            let x = JS.object(); x.nation = JS(i); x.goods = .array(lacks.map { JS(Trade.goods[$0]) }); x.treaty = JS(hasPact); return x
+            let x = JS.object(); x.nation = JS(i); x.goods = .array(lacks.compactMap { Trade.goods.indices.contains($0) ? JS(Trade.goods[$0]) : nil }); x.treaty = JS(hasPact); return x
         })
         let s = Trade.share(r, id)
         let bonus = Trade.nationalBonuses(r, id)
         let monoRate = Double(min(3, monopolyNames.count)) * 0.03
         let finalRate = s.rate + monoRate
         o.rate = JS((finalRate * 1000).rounded() / 10)
-        o.income = JS(((r.finance.nations[id].goldPerMonth.optionalNumber ?? 0) * finalRate).rounded())
+        let rawGpm = r.finance.nations[id].goldPerMonth.optionalNumber ?? 0
+        o.income = JS(((rawGpm.isFinite ? rawGpm : 0) * finalRate).rounded())
         var parts = [String]()
         if bonus.attack > 0.4 { parts.append("进攻 +\(Int(bonus.attack.rounded()))%") }
         if bonus.defense > 0.4 { parts.append("防御 +\(Int(bonus.defense.rounded()))%") }
@@ -231,10 +252,10 @@ extension NativeEngine {
             } else {
                 o.influenceHistory = .array([JS(inf.isFinite ? inf.rounded() : 0)])
             }
-            let cd = (!r.regimes.isNull && !r.regimes.fiefCooldown.isNull) ? (r.regimes.fiefCooldown[familyId].optionalNumber.map(Int.init) ?? 0) : 0
+            let cd = (!r.regimes.isNull && !r.regimes.fiefCooldown.isNull) ? (r.regimes.fiefCooldown[familyId].safeOptionalInt ?? 0) : 0
             o.fiefCooldown = JS(cd)
             let gov = Regimes.governor(r, nid)
-            o.governing = JS(gov != nil && String(gov!.familyId.asInt) == familyId)
+            o.governing = JS(gov.map { String($0.familyId.asInt) == familyId } ?? false)
         } else {
             o.ruling = JS(false); o.influence = JS(0); o.wealth = JS(0); o.provinces = .array()
             o.allowsFiefs = JS(true); o.influenceHistory = .array(); o.fiefCooldown = JS(0); o.governing = JS(false)

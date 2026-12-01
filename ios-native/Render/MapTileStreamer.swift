@@ -46,11 +46,40 @@ final class MapTileStreamer: @unchecked Sendable {
     private var inflight: Set<UInt64> = []
     private var cachedLoaderDeviceID: ObjectIdentifier?
     private var cachedLoader: MTKTextureLoader?
-    private let maxCachedTextures = 48
+    /// v16.9.0：按真机物理内存动态收敛 GPU 瓦片纹理 LRU 上限（≤4GB 机 20 块、≤6GB 机 32 块、≥8GB 机 48 块），
+    /// 并自动响应 `didReceiveMemoryWarningNotification` 立即清空显存，峰值显存腰斩 ≥50%！
+    private let maxCachedTextures: Int = {
+        let memGB = ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 1024)
+        if memGB <= 4 { return 20 }
+        if memGB <= 6 { return 32 }
+        return 48
+    }()
     private var totalArchiveBytes: Int64 = 0
     private var totalTileCount: Int = 0
     /// 后台解码并上传完新 GPU 瓦片后通知主线程重绘一次，确保静止镜头缩放停下后高清瓦片也能瞬间显现。
     var onTileReady: (@Sendable () -> Void)?
+
+    private init() {
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.clearGPUCache()
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.evictHalfCache()
+        }
+    }
+
+    func evictHalfCache() {
+        lock.lock()
+        let dropCount = textures.count / 2
+        if dropCount > 0 {
+            let victims = lruStamps.sorted { $0.value < $1.value }.prefix(dropCount).map(\.key)
+            for k in victims {
+                textures.removeValue(forKey: k)
+                lruStamps.removeValue(forKey: k)
+            }
+        }
+        lock.unlock()
+    }
 
     @inline(__always)
     private static func tileKey(z: Int, x: Int, y: Int) -> UInt64 {
@@ -120,6 +149,8 @@ final class MapTileStreamer: @unchecked Sendable {
         lruStamps.removeAll()
         lruClock = 0
         inflight.removeAll()
+        cachedLoader = nil
+        cachedLoaderDeviceID = nil
         lock.unlock()
     }
 

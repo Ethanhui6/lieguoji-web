@@ -7,11 +7,11 @@ extension Regimes {
     // MARK: 属性的分量
 
     public struct Leverage: Sendable { public var attack = 0.0, defense = 0.0, income = 0.0, growth = 0.0, stability = 0.0, corruption = 0.0 }
-    static var leverageCache: (world: ObjectIdentifier, day: Double, values: [String: Leverage])?
+    static var leverageCache: (world: WeakBox<JS>, day: Double, values: [String: Leverage])?
     /// What the ruler's abilities, the state's fortune, its corruption, debts and institutions add up to.
     public static func leverage(_ r: JS, _ id: String) -> Leverage {
-        let day = r.world.day.optionalNumber ?? 0, world = ObjectIdentifier(r)
-        if leverageCache?.world != world || leverageCache?.day != day { leverageCache = (world, day, [:]) }
+        let day = r.world.day.optionalNumber ?? 0
+        if leverageCache?.world.ref !== r || leverageCache?.day != day { leverageCache = (WeakBox(r), day, [:]) }
         if let v = leverageCache?.values[id] { return v }
         let v = computeLeverage(r, id)
         leverageCache?.values[id] = v
@@ -36,8 +36,7 @@ extension Regimes {
         guard !r.regimes.isNull, r.regimes.enabled.isTruthy else {
             return RulerAssessment(tier: 0, label: "常主", attack: 0, defense: 0, income: 0, stability: 0, corruption: 0, summary: "")
         }
-        let leaderId = r.people.nations[id].leaderId.optionalNumber
-        let leaderPerson = leaderId.flatMap { People.person(r, Int($0)) }
+        let leaderPerson = r.people.nations[id].leaderId.safeOptionalInt.flatMap { People.person(r, $0) }
         guard let p = governor(r, id) ?? leaderPerson, !p.base.isNull, p.isAlive.isTruthy else {
             return RulerAssessment(tier: -1, label: "虚位无主", attack: -10, defense: -8, income: -12, stability: -12, corruption: 8, summary: "朝廷无主 · 攻−10% · 税−12% · 安定−12")
         }
@@ -276,14 +275,14 @@ extension Regimes {
     private static func computeLeverage(_ r: JS, _ id: String) -> Leverage {
         guard !r.regimes.isNull, r.regimes.enabled.isTruthy else { return Leverage() }
         var mil = 50.0, adm = 50.0, cha = 50.0
-        if let leader = r.people.nations[id].leaderId.optionalNumber, let p = People.person(r, Int(leader)), !p.base.isNull, p.isAlive.isTruthy {
+        if let leader = r.people.nations[id].leaderId.safeOptionalInt, let p = People.person(r, leader), !p.base.isNull, p.isAlive.isTruthy {
             let s = People.skills(p)
             mil = s.military; adm = s.administrative; cha = s.charisma
         }
         // 实际掌权者: where the head of government rules, the state is run by his abilities; the head of
         // state's charisma still counts for stability (legitimacy).
         let crown = cha
-        let leaderPerson = r.people.nations[id].leaderId.optionalNumber.flatMap { People.person(r, Int($0)) }
+        let leaderPerson = r.people.nations[id].leaderId.safeOptionalInt.flatMap { People.person(r, $0) }
         let activePerson = governor(r, id) ?? leaderPerson
         if let g = governor(r, id) { let s = People.skills(g); mil = s.military; adm = s.administrative; cha = s.charisma }
         let fortune = r.destiny.nations[id].destiny.optionalNumber ?? 50, graft = Finance.corruption(r, id), sum = reformSum(r, id)
@@ -320,7 +319,10 @@ extension Regimes {
         guard l.growth != 0 else { return }
         for p in monthLand(r, id) {
             if let s = monthStock(r, p.id.asString) {
-                s.population = JS(max(100, (s.population.asNumber * (1 + l.growth / 1200)).rounded()))
+                let curPop = s.population.asNumber
+                if curPop.isFinite {
+                    s.population = JS(max(100, (curPop * (1 + l.growth / 1200)).rounded()))
+                }
             }
         }
     }
@@ -644,7 +646,7 @@ extension Regimes {
         guard !isBlank(r, owner), let p = byId[seed], p.controller.asString == owner, Rebellion.capitalProvince(r, owner) != seed,
               let city = r.world.cities.asArray.first(where: { $0.provinceId.asString == seed }) else { return nil }
         let land = region(r, owner, seed, max(1, size), byId), s = r.foundings, c = r.civilization
-        let tag = "\(owner)|\(seed)|\(Int(r.clock.tick.asNumber))|rise", cityCulture = c.cities[city.id.asString].cultureId.optionalString ?? ""
+        let tag = "\(owner)|\(seed)|\(r.clock.tick.asInt)|rise", cityCulture = c.cities[city.id.asString].cultureId.optionalString ?? ""
         // 潜在复国民族：严格要求在该州有真实历史法理（coreMonths > 18）、复国次数 < 2 且亡国已满 3 年（1080 天），
         // 绝不再凭同文化随机复活任意亡国，彻底根治“占领一州就无限复国”。
         var heirs = [String]()
@@ -797,8 +799,9 @@ extension Regimes {
                     if !r.regimes.provRebelCD.isNull, let cd = r.regimes.provRebelCD[pid].optionalNumber, Double(nowDay) < cd { continue }
                     if Rebellion.provinceAtWar(r, pid) { continue }
                 }
-                let distance = r.upperCombat.provinces[pid].distance.optionalNumber ?? 1
-                weighted.append((pid, UInt32(max(1, distance + 2 + Double(faithUnrest(r, p))))))
+                let rawDist = r.upperCombat.provinces[pid].distance.optionalNumber ?? 1
+                let distance = (rawDist.isFinite && rawDist < 10_000) ? min(24.0, max(0.0, rawDist)) : 12.0
+                weighted.append((pid, UInt32(max(1, min(100, Int((distance + 2 + Double(faithUnrest(r, p))).rounded()))))))
             }
             guard !weighted.isEmpty else { continue }
             var roll = draw(tag + "|seed") % weighted.reduce(0) { $0 + $1.1 }, seed = weighted[0].0
@@ -917,7 +920,7 @@ extension NativeEngine {
         return (true, "\(p.name.asString)的信仰已更改。")
     }
     public func setProvinceGrain(_ index: Int, grain: Double) -> (ok: Bool, reason: String) {
-        guard let p = provinceAt(index), let s = run.world.statecraft.provinces.asArray.first(where: { $0.provinceId.asString == p.id.asString }) else { return (false, "州郡不存在。") }
+        guard grain.isFinite, let p = provinceAt(index), let s = run.world.statecraft.provinces.asArray.first(where: { $0.provinceId.asString == p.id.asString }) else { return (false, "州郡不存在或数值无效。") }
         s.grain = JS(max(0, min(50_000_000, grain.rounded())))
         return (true, "\(p.name.asString)存粮已修改。")
     }
@@ -940,7 +943,7 @@ extension NativeEngine {
         if on && held.contains(f.id) { return (false, "\(f.name)已在施行之中，无需重复颁行。") }
         if !on && !held.contains(f.id) { return (false, "\(f.name)尚未施行。") }
         if UnitKinds.enabled {
-            let refUntil = nb.reformCooldownUntil.optionalNumber.map(Int.init) ?? 0
+            let refUntil = nb.reformCooldownUntil.safeOptionalInt ?? 0
             if nowDay < refUntil {
                 return (false, "变法更制尚在朝野磨合期，请待 \(refUntil - nowDay) 日后再动国制。")
             }

@@ -160,43 +160,45 @@ extension Regimes {
     static let genericParties = ["自由党", "保守党", "社会民主党", "共和党", "进步党", "人民党", "民族党", "社会党", "工党", "联邦党", "改革党", "农民党", "统一党", "立宪党", "公民党",
                                  "共产党", "自由民主党", "基督教民主党", "绿党", "保王党", "军人党", "法西斯党", "民族阵线"]
     static func partyPool(_ r: JS, _ id: String) -> [String] { partyPools[r.civilization.nations[id].cultureId.optionalString ?? ""] ?? genericParties }
+    private static let defaultReformPlatform = Platform(name: "改革派", axis: -0.5, policies: ["整顿吏治", "革新法度", "兴办学堂"], temper: 1.05, income: 3, corruption: -8)
     /// v15.0.0：完整意识形态与派系语义分类器（先查精确党名表，再按历史/现代关键词精准归类，彻底消灭 40+ 史实党派全部错落为「改革派」的失真！）
     public static func platform(_ party: String) -> Platform {
         if let exact = partyLine[party], let p = platforms[exact] { return p }
+        let pick: (String) -> Platform = { key in platforms[key] ?? defaultReformPlatform }
         if party.contains("法西斯") || party.contains("纳粹") || party.contains("长枪") || party.contains("翼赞") || party.contains("箭十字") || party.contains("铁卫") || party.contains("协和会") {
-            return platforms["法西斯"]!
+            return pick("法西斯")
         }
         if party.contains("共产") || party.contains("布尔什维克") || party.contains("劳动党") || party.contains("革命党") || party.contains("工农") {
-            return platforms["共产主义"]!
+            return pick("共产主义")
         }
         if party.contains("社会党") || party.contains("社民") || party.contains("工党") || party.contains("人民阵线") || party.contains("劳工") {
-            return platforms["社会民主"]!
+            return pick("社会民主")
         }
         if party.contains("水军") || party.contains("海众") || party.contains("商") || party.contains("财阀") || party.contains("会合") || party.contains("渔盐") || party.contains("实业") {
-            return platforms["商业派"]!
+            return pick("商业派")
         }
         if party.contains("宗教") || party.contains("一向宗") || party.contains("寺院") || party.contains("僧") || party.contains("道") || party.contains("教") || party.contains("天主") || party.contains("基督") || party.contains("噶厦") || party.contains("乌里玛") {
-            return platforms["宗教保守"]!
+            return pick("宗教保守")
         }
         if party.contains("将门") || party.contains("军") || party.contains("武士") || party.contains("谱代") || party.contains("铁骑") || party.contains("司令") || party.contains("卫队") || party.contains("督办") || party.contains("主战") || party.contains("兵") || party.contains("系") || party.contains("萨纳齐亚") {
-            return platforms["军人派"]!
+            return pick("军人派")
         }
         if party.contains("民族") || party.contains("独立") || party.contains("国民党") || party.contains("爱国") || party.contains("北伐") || party.contains("抗秦") || party.contains("复兴") || party.contains("国大党") {
-            return platforms["民族主义"]!
+            return pick("民族主义")
         }
         if party.contains("王室") || party.contains("皇室") || party.contains("宗室") || party.contains("公家") || party.contains("幕府") || party.contains("朝廷") || party.contains("赞普") || party.contains("王党") || party.contains("保王") || party.contains("皇族") || party.contains("旧族") {
-            return platforms["君主派"]!
+            return pick("君主派")
         }
         if party.contains("农") || party.contains("乡") || party.contains("民粹") {
-            return platforms["农民派"]!
+            return pick("农民派")
         }
         if party.contains("自由") || party.contains("民主") || party.contains("宪政") || party.contains("共和") {
-            return platforms["自由主义"]!
+            return pick("自由主义")
         }
         if party.contains("保守") || party.contains("总督") || party.contains("士族") || party.contains("国人") || party.contains("评定") || party.contains("旧贵") || party.contains("元老") || party.contains("省政府") || party.contains("主和") || party.contains("反革命") {
-            return platforms["保守主义"]!
+            return pick("保守主义")
         }
-        return platforms["改革派"]!
+        return pick("改革派")
     }
     /// v15.0.0：两国执政党/朝堂路线意识形态外交亲和力（-18…+14，法西斯/共产主义/民主/君主阵营天然形成真实历史外交合纵与对立）。
     public static func ideologyAffinity(_ r: JS, _ a: String, _ b: String) -> Double {
@@ -231,9 +233,11 @@ extension Regimes {
     static func defeatPenalty(_ r: JS, _ id: String) -> Double {
         guard !r.regimes.isNull, !r.regimes.nations[id].isNull else { return 0 }
         let b = r.regimes.nations[id]
-        guard let shock = b.defeatShock.optionalNumber, shock > 0 else { return 0 }
-        let tick = b.defeatTick.optionalNumber ?? 0
-        let now = r.clock.tick.optionalNumber ?? tick
+        guard let shock = b.defeatShock.optionalNumber, shock.isFinite, shock > 0 else { return 0 }
+        let rawTick = b.defeatTick.optionalNumber ?? 0
+        let tick = rawTick.isFinite ? rawTick : 0
+        let rawNow = r.clock.tick.optionalNumber ?? tick
+        let now = rawNow.isFinite ? rawNow : tick
         let span = 36.0 * 30.0 * 120.0
         let rem = max(0.0, 1.0 - max(0.0, now - tick) / span)
         return shock * rem
@@ -241,12 +245,13 @@ extension Regimes {
     /// How the country feels about its government, −1…1: lost land, recent war defeat, an empty treasury, corruption, debt.
     static func mood(_ r: JS, _ id: String) -> Double {
         var m = 0.1
-        let lost = r.world.provinces.asArray.reduce(0) { $1.legalOwner.optionalString == id && $1.controller.optionalString != id ? $0 + 1 : $0 }
+        let lost = monthLostCount(r, id)
         m -= min(0.8, Double(lost) / 6)
         m -= defeatPenalty(r, id)
         let corruption = Finance.corruption(r, id)
         if corruption >= 40 { m -= 0.25 }
-        if (r.finance.nations[id].gold.optionalNumber ?? 0) <= 0 { m -= 0.3 }
+        let g = r.finance.nations[id].gold.optionalNumber ?? 0
+        if !g.isFinite || g <= 0 { m -= 0.3 }
         if debtLevel(r, id) >= 2 { m -= 0.2 }
         return max(-1, min(1, m))
     }
@@ -296,7 +301,10 @@ extension Regimes {
             let winner = draw(tag + "w") % 2 == 0 ? a : c, loser = winner == a ? c : a
             shift(list, from: loser, to: winner, 3)
             let d = r.destiny.nations[id]
-            if !d.isNull { d.destiny = JS(max(0, (d.destiny.optionalNumber ?? 0) - 1.5)) }
+            if !d.isNull {
+                let curD = d.destiny.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 0
+                d.destiny = JS(max(0, curD - 1.5))
+            }
             say("\(name)\(party(a))与\(party(c))爆发街头冲突", "\(platform(party(a)).name)与\(platform(party(c)).name)势不两立，流血冲突后\(party(winner))声势大涨（议席 +3），国运 −1.5。")
         } else if roll < (defeatPenalty(r, id) >= 0.22 ? 0.16 : 0.05), list[ruling].seats.asInt < 55, m < -0.1 {
             // 倒阁（战败割地后问责更剧，反对党上台改换执政路线）
@@ -330,16 +338,25 @@ extension Regimes {
     // MARK: 家族对抗
 
     static func adjustRelation(_ n: JS, _ a: String, _ b: String, _ delta: Double) {
+        guard delta.isFinite else { return }
         for (x, y) in [(a, b), (b, a)] {
             if n.relations[x].isNull { n.relations[x] = .object() }
-            n.relations[x][y] = JS(max(-100, min(100, (n.relations[x][y].optionalNumber ?? 0) + delta)))
+            let cur = n.relations[x][y].optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 0
+            n.relations[x][y] = JS(max(-100, min(100, cur + delta)))
         }
     }
     /// A month among the state's great houses: feuds, marriages, struggles for power, assassinations.
     static func feudMonth(_ r: JS, _ n: JS, _ id: String, _ key: Int) {
         guard !r.nobility.isNull, !r.nobility.families.isNull else { return }
+        let finiteInf: (JS) -> Double = { f in
+            let v = f.influence.optionalNumber ?? 0
+            return v.isFinite ? v : 0
+        }
         let houses = r.nobility.families.objectEntries.filter { $0.1.nationId.optionalString == id && !r.kin.families[$0.0].isNull }
-            .sorted { ($0.1.influence.optionalNumber ?? 0) != ($1.1.influence.optionalNumber ?? 0) ? ($0.1.influence.optionalNumber ?? 0) > ($1.1.influence.optionalNumber ?? 0) : $0.0 < $1.0 }
+            .sorted {
+                let ia = finiteInf($0.1), ib = finiteInf($1.1)
+                return ia != ib ? ia > ib : $0.0 < $1.0
+            }
         guard houses.count >= 2 else { return }
         let tag = "\(id)|\(key)|feud", roll = chance(tag)
         guard roll < 0.07 else { return }
@@ -358,18 +375,19 @@ extension Regimes {
         let state = n.name.asString
         if roll < 0.03 {
             adjustRelation(r.nobility, ka, kb, -22)
-            b.influence = JS((b.influence.optionalNumber ?? 0) * 0.93)
+            b.influence = JS(max(0, finiteInf(b) * 0.93))
             say("\(state)\(house(ka))与\(house(kb))结下世仇", "两家为封地与官位反目，彼此关系 −22，\(house(kb))势力受挫。")
         } else if roll < 0.05 {
             adjustRelation(r.nobility, ka, kb, 22)
             say("\(state)\(house(ka))与\(house(kb))联姻修好", "两家结为姻亲，彼此关系 +22。")
         } else if roll < 0.065 {
-            let taken = (b.influence.optionalNumber ?? 0) * 0.08
-            b.influence = JS((b.influence.optionalNumber ?? 0) - taken); a.influence = JS((a.influence.optionalNumber ?? 0) + taken)
+            let infB = finiteInf(b), infA = finiteInf(a)
+            let taken = infB * 0.08
+            b.influence = JS(max(0, infB - taken)); a.influence = JS(min(1000, infA + taken))
             adjustRelation(r.nobility, ka, kb, -10)
             say("\(state)\(house(ka))排挤\(house(kb))", "朝堂争权，\(house(kb))失势，势力转入\(house(ka))之手。")
         } else {
-            let k = r.kin.families[kb], leader = r.people.nations[id].leaderId.optionalNumber.map { Int($0) }
+            let k = r.kin.families[kb], leader = r.people.nations[id].leaderId.safeOptionalInt
             guard let head = People.person(r, k.headId.asInt), head.isAlive.asBool, head.id.asInt != leader else { return }
             let name = NativeEngine.displayPersonName(head)
             adjustRelation(r.nobility, ka, kb, -35)
@@ -380,12 +398,19 @@ extension Regimes {
 
     // MARK: 国债
 
-    static func debt(_ r: JS, _ id: String) -> Double { r.regimes.isNull || r.regimes.debt.isNull ? 0 : r.regimes.debt[id].optionalNumber ?? 0 }
+    static func debt(_ r: JS, _ id: String) -> Double {
+        guard !r.regimes.isNull, !r.regimes.debt.isNull, let v = r.regimes.debt[id].optionalNumber, v.isFinite else { return 0 }
+        return max(0, v)
+    }
     static func setDebt(_ r: JS, _ id: String, _ v: Double) {
         if r.regimes.debt.isNull { r.regimes.debt = JS.object() }
-        r.regimes.debt[id] = JS(max(0, v).rounded())
+        let safeV = v.isFinite ? max(0, min(1e12, v)).rounded() : 0
+        r.regimes.debt[id] = JS(safeV)
     }
-    static func monthlyIncome(_ r: JS, _ id: String) -> Double { max(1, r.finance.nations[id].goldPerMonth.optionalNumber ?? 1) }
+    static func monthlyIncome(_ r: JS, _ id: String) -> Double {
+        let raw = r.finance.nations[id].goldPerMonth.optionalNumber ?? 1
+        return max(1, raw.isFinite ? raw : 1)
+    }
     /// Months of income owed → 0 sound, 1 strained, 2 heavy, 3 on the brink.
     static func debtLevel(_ r: JS, _ id: String) -> Int {
         let months = debt(r, id) / monthlyIncome(r, id)
@@ -393,25 +418,32 @@ extension Regimes {
     }
     /// The monthly rate: dearer the deeper the state is in debt.
     static func interestRate(_ r: JS, _ id: String) -> Double { min(0.03, 0.006 + debt(r, id) / monthlyIncome(r, id) * 0.0004) }
-    /// A month of the debt: interest falls due, a state short of money at war borrows, a rich one repays,
-    /// and one too deep goes bankrupt.
+    /// A month of the debt: interest falls due, wartime war-bonds & inflation pressure, peacetime repayment, and bankruptcy.
     static func debtMonth(_ r: JS, _ n: JS, _ id: String) {
         let fin = r.finance.nations[id]
         guard !fin.isNull else { return }
         let income = monthlyIncome(r, id)
-        var owed = debt(r, id), gold = fin.gold.optionalNumber ?? 0
-        let atWar = r.world.statecraft.relations.asArray.contains { ($0.a.asString == id || $0.b.asString == id) && $0.status.asString == "war" }
+        var owed = debt(r, id)
+        let rawGold = fin.gold.optionalNumber ?? 0
+        var gold = rawGold.isFinite ? rawGold : 0
+        let atWar = isAtWar(r, id)
         if atWar && gold < income && owed < income * 24 {
             let first = owed < income
             owed += income * 6; gold += income * 6
-            if first { _ = People.announce(r, kind: "event", text: "\(n.name.asString)举债充军费", reason: "战事吃紧，国库告罄，向商贾借银 \(Int(income * 6)) 金。", nations: [id], province: nil) }
+            if first { _ = People.announce(r, kind: "event", text: "\(n.name.asString)发行战时公债筹措军费", reason: "战事吃紧，国库告罄，发行战时公债筹银 \(Int(min(1e9, income * 6))) 金。", nations: [id], province: nil) }
         } else if gold > income * 15 && owed > 0 {
-            let pay = min(owed, income * 3)
+            let pay = min(owed, income * (atWar ? 3 : 4))
             owed -= pay; gold -= pay
         }
         if owed > 0 {
-            let interest = owed * interestRate(r, id), paid = min(max(0, gold), interest)
+            // v16.9.0 战时通胀与公债利差：长期高负债打仗推高利率（+35%）并引发季度通胀腐化压力
+            let warBondMult: Double = (UnitKinds.enabled && atWar && owed > income * 12) ? 1.35 : 1.0
+            let interest = owed * min(0.045, interestRate(r, id) * warBondMult)
+            let paid = min(max(0, gold), interest)
             gold -= paid; owed += interest - paid
+            if UnitKinds.enabled && atWar && owed > income * 18 && r.regimes.month.asInt % 3 == 0 {
+                Finance.setCorruption(r, id, Finance.corruption(r, id) + 1.2)
+            }
         }
         // A treasury in the red is money borrowed: the deficit joins the debt instead of running on for ever.
         if gold < 0 { owed -= gold; gold = 0 }
@@ -423,7 +455,7 @@ extension Regimes {
             Finance.setCorruption(r, id, Finance.corruption(r, id) + 10)
             _ = People.announce(r, kind: "politics", text: "\(n.name.asString)国家破产", reason: "债台高筑，无力偿付：赖掉大半国债，国库清零，国运 −10，腐化 +10。", nations: [id], province: nil)
         }
-        fin.gold = JS(gold.rounded()); setDebt(r, id, owed)
+        fin.gold = JS(gold.isFinite ? gold.rounded() : 0); setDebt(r, id, owed)
     }
 
     // MARK: 持续性天灾
@@ -453,6 +485,24 @@ extension Regimes {
         r.regimes.disasterMonth = JS(key)
         var stock = [String: JS](); for s in r.world.statecraft.provinces.asArray { stock[s.provinceId.asString] = s }
         var byId = [String: JS](); for p in r.world.provinces.asArray { byId[p.id.asString] = p }
+        // v16.9.0 活史人口难民迁徙与药材抗疫/行军传疫：统计活跃驻军州与拥药材国
+        var activeArmyProvs = Set<String>()
+        var hasMedicine = [String: Bool]()
+        if UnitKinds.enabled {
+            for v in Armies.space(r) where v.army.troops.asNumber > 0 {
+                if let pid = v.province?.id.asString { activeArmyProvs.insert(pid) }
+            }
+        }
+        func nationHasMedicine(_ nid: String) -> Bool {
+            if let cached = hasMedicine[nid] { return cached }
+            let ok = Trade.holdings(r, nid)[16, default: 0] > 0
+            hasMedicine[nid] = ok
+            return ok
+        }
+        var activeDisasterSet = Set<String>()
+        for d in r.regimes.disasters.asArray where d.kind.asString != "harvest" {
+            for p in d.provinces.asArray { activeDisasterSet.insert(p.asString) }
+        }
         var left = [JS]()
         for (i, d) in r.regimes.disasters.asArray.enumerated() {
             let kind = d.kind.asString
@@ -461,25 +511,54 @@ extension Regimes {
             var places = d.provinces.asArray.map(\.asString)
             for p in places {
                 guard let s = stock[p] else { continue }
+                let rawPop = s.population.asNumber, curPop = rawPop.isFinite ? max(100, rawPop) : 100
+                let rawGrain = s.grain.asNumber, curGrain = rawGrain.isFinite ? max(0, rawGrain) : 0
                 if harvest {
-                    s.population = JS((s.population.asNumber * 1.003).rounded())
-                    s.grain = JS((s.grain.asNumber * 1.16 + 40).rounded())
+                    s.population = JS((curPop * 1.003).rounded())
+                    s.grain = JS((curGrain * 1.16 + 40).rounded())
                 } else {
-                    let popMul: Double = plague ? 0.988 : (kind == "flood" ? 0.993 : kind == "drought" ? 0.994 : 0.996)
-                    s.population = JS(max(100, (s.population.asNumber * popMul).rounded()))
+                    let ctrl = byId[p]?.controller.optionalString ?? ""
+                    let medRelief = (UnitKinds.enabled && plague && !ctrl.isEmpty && nationHasMedicine(ctrl))
+                    let popMul: Double = plague ? (medRelief ? 0.993 : 0.988) : (kind == "flood" ? 0.993 : kind == "drought" ? 0.994 : 0.996)
+                    var nextPop = max(100, (curPop * popMul).rounded())
+                    // 灾荒/疫病/兵燹难民外逃：2.5% 幸存人口流亡至最安稳无灾的相邻州郡（真实驱动人口重心迁移！）
+                    if UnitKinds.enabled && curPop > 1500 && (plague || kind == "famine" || kind == "drought" || kind == "flood"),
+                       let provObj = byId[p] {
+                        let refugeePool = (curPop * 0.025).rounded()
+                        if refugeePool >= 40, nextPop - refugeePool >= 500 {
+                            let safeNb = provObj.neighbors.asArray.map(\.asString).first { nb in
+                                !activeDisasterSet.contains(nb) && stock[nb] != nil && byId[nb]?.controller.optionalString == ctrl
+                            } ?? provObj.neighbors.asArray.map(\.asString).first { nb in
+                                !activeDisasterSet.contains(nb) && stock[nb] != nil
+                            }
+                            if let safeNb, let nbStock = stock[safeNb] {
+                                let nbPop = nbStock.population.asNumber
+                                if nbPop.isFinite {
+                                    nextPop -= refugeePool
+                                    nbStock.population = JS((nbPop + refugeePool).rounded())
+                                }
+                            }
+                        }
+                    }
+                    s.population = JS(nextPop)
                     if !plague {
                         let grainMul: Double = kind == "drought" ? 0.70 : kind == "snow" ? 0.80 : 0.75
-                        s.grain = JS((s.grain.asNumber * grainMul).rounded())
+                        s.grain = JS((curGrain * grainMul).rounded())
                     }
                 }
             }
             let spreadCap = plague ? 12 : (kind == "snow" || kind == "drought" || kind == "flood" || harvest ? 4 : 1)
-            let spreadRate = plague ? 0.20 : 0.28
+            let baseSpreadRate = plague ? 0.20 : 0.28
             if places.count < spreadCap {
                 for p in places {
                     guard let at = byId[p] else { continue }
-                    for q in at.neighbors.asArray.map(\.asString) where !places.contains(q) && places.count < spreadCap && chance("\(key)|\(i)|\(p)|\(q)") < spreadRate {
-                        places.append(q)
+                    let armyBoost = (UnitKinds.enabled && plague && activeArmyProvs.contains(p)) ? 0.12 : 0.0
+                    for q in at.neighbors.asArray.map(\.asString) where !places.contains(q) && places.count < spreadCap {
+                        let qCtrl = byId[q]?.controller.optionalString ?? ""
+                        let medShield = (UnitKinds.enabled && plague && !qCtrl.isEmpty && nationHasMedicine(qCtrl)) ? 0.55 : 1.0
+                        if chance("\(key)|\(i)|\(p)|\(q)") < (baseSpreadRate + armyBoost) * medShield {
+                            places.append(q)
+                        }
                     }
                 }
             }

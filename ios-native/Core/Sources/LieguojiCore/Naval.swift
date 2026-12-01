@@ -660,11 +660,11 @@ public enum Naval {
         return (true, d)
     }
 
-    /// v15.0.0：纯静态海洋航道缓存（公海网格永恒不变，两海格间最优海路首次 A* 后直接 0.0001ms 命中，消除 90%+ 海军寻路开销！）
-    private static var seaPathCache: (bridgeId: ObjectIdentifier, map: [UInt64: [Int]])?
+    /// v15.0.0：纯静态海洋航道缓存（公海网格永恒不变，两海格间最优海路首次 A* 后直接 0.0001ms 命中，weak 引用防 ARC 地址复用！）
+    private final class WeakBridge { weak var ref: ForceBridge?; init(_ b: ForceBridge) { self.ref = b } }
+    private static var seaPathCache: (weakBridge: WeakBridge, map: [UInt64: [Int]])?
     private static func cachedSeaPath(_ bridge: ForceBridge, from start: Int, to end: Int) -> [Int]? {
-        let bid = ObjectIdentifier(bridge)
-        if seaPathCache?.bridgeId != bid { seaPathCache = (bid, [:]) }
+        if seaPathCache?.weakBridge.ref !== bridge { seaPathCache = (WeakBridge(bridge), [:]) }
         let key = (UInt64(UInt32(bitPattern: Int32(start))) << 32) | UInt64(UInt32(bitPattern: Int32(end)))
         if let hit = seaPathCache!.map[key] { return hit.isEmpty ? nil : hit }
         let found = bridge.graph.path(from: start, to: end, allowSea: true, canEnterProvince: { _ in false }, aStar: true)?.nodes ?? []

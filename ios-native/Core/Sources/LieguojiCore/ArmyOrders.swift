@@ -7,7 +7,8 @@ import Foundation
 public enum ArmyOrders {
     static let f = Native.fr
     static let retry = 20
-    private static var warPlanCache: (runId: ObjectIdentifier, dayBucket: Int, byNation: [String: (sig: String, plan: [String: WarCouncil.Duty])])?
+    private final class WeakRun { weak var ref: JS?; init(_ r: JS) { self.ref = r } }
+    private static var warPlanCache: (weakRun: WeakRun, dayBucket: Int, byNation: [String: (sig: String, plan: [String: WarCouncil.Duty])])?
 
     // MARK: Geography (travelFeatures47, provinceGeography47)
     struct Geography { let cellFeature: [Int]; let coasts: Set<Int>; let provinceFeature: [String: Int] }
@@ -538,9 +539,8 @@ public enum ArmyOrders {
         var plans = [String: [String: WarCouncil.Duty]]()
         var councilContext: CouncilContext?
         let dayBucket = r.world.day.asInt / 3
-        let runOid = ObjectIdentifier(r)
-        if Self.warPlanCache?.runId != runOid || Self.warPlanCache?.dayBucket != dayBucket {
-            Self.warPlanCache = (runOid, dayBucket, [:])
+        if Self.warPlanCache?.weakRun.ref !== r || Self.warPlanCache?.dayBucket != dayBucket {
+            Self.warPlanCache = (WeakRun(r), dayBucket, [:])
         }
         func plan(_ nation: String, _ enemySet: Set<String>) -> [String: WarCouncil.Duty] {
             if let v = plans[nation] { return v }

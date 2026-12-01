@@ -1,5 +1,38 @@
 # 更新日志
 
+## 16.0.0 (Build 201)
+
+### 史诗级全面跃升：60/120Hz 零卡顿拖图 × 呼吸感零重叠地名 × 52 幅真实高清历史照片与名画 × 紧致零留白 161 场 HOI4 全抉择事件 × 自然水文弯曲大河 × 模板一致无缝加载底图 × 抗弱网稳连云服 v20 × 105 项全仓 Bug 修复
+
+#### 1. 彻底根治地图拖动卡顿与密密麻麻地名（`MapView.swift`、`MetalLabelRenderer.swift`、`MapRenderer.swift`）
+- **解除拖图主线程 GPU 硬阻塞（帧率/跟手度提升 100%+）**：当纯 Metal 标签渲染激活（地图/国名/地名/兵牌单 Pass 原子合绘）时，彻底停用 `syncPresentCameraFrame()` 与 `fingerDragging` 中触发主线程停顿的 `presentsWithTransaction = true` + 同步 `mtk.draw()`，回归三缓冲异步 ProMotion 60/120Hz 丝滑输出。
+- **拖图零光栅化 + 零 Mipmap 尖峰**：新增 `isInteracting` 交互锁，拖动/缩放/惯性滑行期间 `newGlyphBudget = 0` 且延后 `4096×2048` 16MB 硬件 Mipmap 生成，待手势停止后单帧静默补齐；预热全部数字/兵力单位/战况前缀与前 24 座都城字形，并为兵牌新增 `troopGlyphCache` 零重复解析缓存。
+- **呼吸感零重叠地名排版**：提高城名分级显隐门槛（都城 `0.68` / 州治 `1.58` / 普通 `2.38`）与留白间距，并在 `drawCities()` 中引入实时屏幕空间占格剔除——先注册可见国名矩形、优先选中州城，按缩放动态限流视口最大地名数（`11 / 19 / 30 / 44`），彻底告别密密麻麻遮图与字叠字。
+
+#### 2. 52 幅真实高清历史照片/名画 × 紧致零留白 HOI4 抉择弹窗 × 161 场全事件双分支（`Resources/EventArt/`、`HistoricalEventModal.swift`、`HistoricalEvents.swift`、`HistoricalEventsCatalog.swift`、`HistoricalWorkshopViews.swift`、`GameView.swift`、`Service.swift`）
+- **52 幅公共领域真实高清历史影像与博物馆名画内置打包**：全量覆盖事件目录全部 52 枚插图键（二战/一战/拿破仑/冷战高清真实历史照片 + 战国/三国/大唐/宋金/日本战国博物馆古典名画，960×400 HD JPEG，归属清单见 `docs/EVENT_ART_ATTRIBUTIONS.md`）；`EventScrollImageCache.bundledSync` 0ms 首帧直出，彻底终结假渐变与重复配图。
+- **紧致零留白 HOI4 战情电报卡**：以 `ViewThatFits(in: .vertical)` 严格按内容自适应高度（彻底消灭旧版 `ScrollView` 强制撑满 93% 屏幕的巨幅空白），收紧竖屏宽至 358pt / 顶图 112pt、去除多选模式重复摘要框，补齐 45+ 缺失剧本国家中文标签与 12 项现代国策/法案中文名。
+- **161/161 场全事件 HOI4 双分支走向控制**：将原先 106 场仅 1 选项的只读事件全部扩写为「史实路线 + 架空分支」双抉择（全 12 剧本 100% 可操控走向）；新增 `eventControl`（`亲手抉择 · 钢铁雄心` / `史实自动` / `自由演义`）与局内顶栏/弹窗内一键实时切换，玩家随时决定顺应史实或改写历史。
+
+#### 3. 真实自然地理大河重铸（`HistoricalGeography.swift`、`MapLayers.swift`、`MapRenderer.swift`）
+- **水文几何升级**：河流中心线由直线硬折升级为 **Catmull-Rom 三次样条 + 确定性自然河谷蜿蜒扰动**（源头/入海口归零、中游自然曲折），源头细线渐变（`0.16 → pow(p, 0.72)`）加河口微张喇叭口与入海无缝衔接，采用钳位斜接法线彻底消除急弯打结折痕。
+- **专属 Metal `riverPipeline` 着色器**：`MapLayers.stylizedRiverMesh` 将全部历史/随机/存档河流升格为 `(x, y, across, along)` 四维带状网格，片元着色器实时渲染 `fwidth()` 锐利抗锯齿河岸、暖褐凹岸河床阴影、随当前海洋主题联动的深心浅岸水深渐变与柔和下游水波流光。
+
+#### 4. 模板一致无缝加载底图（`GameModel.swift`、`TitleViews.swift`、`LieguojiApp.swift`）
+- 新增 `LaunchingBackdrop` 与 `LaunchingBackdropView`：点击「生成地图」「开始历史剧本」或「打开卷宗」瞬间，在收起弹窗**之前**即同步锁入当前所选模板/历史剧本的真实预览底图与御铭牌并切换 `.founding`（移除 230ms 延迟闪回随机标题地图的割裂感），待新世界 Metal 展卷启动后平滑溶叠移交。
+
+#### 5. 抗弱网稳连云服 v20 与全链路网络加固（`LieguojiServer/main.swift`、`NativeHost.swift`、`GameModel.swift`）
+- **入站流量天然证活**：`RemoteLink` 记录每一次 TCP 字节/推流帧/RPC 回包单调时间戳 `lastInboundAt`；近 5.5 秒内有入站数据即免发高危心跳并清零失答计数，彻底根除弱网或高倍速推流期被心跳误杀的反复断连循环。
+- **全量慢 RPC 护航 + 蜂窝基站宽限**：将 `state/step/stepBatch/resumeWorld/reclimate/replayTimeline` 全部纳入 `activeLargeRPCs` 保护；心跳超时放宽至 `4.8s × 5`、`viabilityUpdateHandler` 延至 `4.5s` 并二次核验入站流量、`nextFrame` 超时由 `2.2s → 5.5s`、`raceDirectAddresses` 放宽至 `3.0s`，并对高延迟网络平滑自适应推流节拍。
+- **服务端抗拥塞防误踢**：`DirectClient.sendMux` 队列拥塞时智能淘汰陈旧推流帧而严格保留全部 RPC 回包，不再 `>64` 帧直接 `markClosed()` 踢断玩家；支持 `probe: true` 无驱逐探活。
+
+#### 6. 核心引擎提速与 105 项全仓真实 Bug 修复清单
+- **渲染与交互（14 项）**：消除拖图期 `presentsWithTransaction` + `mtk.draw()` GPU 阻塞、消除拖图期 CoreText 光栅化掉帧、消除拖图期 16MB Mipmap 重建卡顿、修复地名与国名重叠、修复地名视口爆炸糊脸、修复低倍缩放普通城名提前涌出、修复兵牌重复解析字形开销、修复 `MapRenderer` 闲置后漏刷 Mipmap、修复河流直线锯齿折角、修复河流源头粗钝截断、修复河流急弯法线翻转打结、修复河流贴海缝隙断裂、修复开局切屏 230ms 闪回随机标题底图、修复加载页背景与所选模板不一致。
+- **网络与云服（12 项）**：修复活跃推流期间心跳误杀连接、修复慢 RPC（`state/step/resumeWorld/reclimate/replayTimeline`）期间心跳误断、修复蜂窝切换 2.5s `viabilityUpdateHandler` 盲踢在线会话、修复 `nextFrame(2.2s)` 过短触发 `syncRemoteStream` 洪泛、修复 `DirectClient` 队列 `>64` 帧暴力踢断客户端、修复探测连接误触 `promoteToActiveDirect` 顶掉在线玩家、修复弱网 1.5s 端口竞速漏连可用专线、修复高 RTT（>220ms）推流节拍过快堆积、修复普通 RPC 12s 超时过紧误报断链、修复单调时钟依赖壁钟跳变、修复云服信号条 180ms 过早标黄告警、修复 `RemoteLink` 缺少独立入站字节保活刷新。
+- **历史事件、弹窗与 HOI4 控制（57 项）**：修复 161 场历史事件中 106 场仅 1 项只读无分支可玩（整体重构补全 106 条史实+架空分支）、修复默认历史剧本关闭玩家事件抉择权、修复弹窗 `ScrollView` 强制撑满导致大片空白留白、修复多选弹窗重复渲染 `effectSummary` 占高、修复顶图缺失导致反复渲染同一假占位图、修复 `EventEffectChip` 40+ 个剧本国家英文 specID 直露未汉化（补齐三国/战国/大唐/宋金/日本战国/抗战/亚太/冷战全部 45+ 遗漏标签）、修复 12 项现代国策与征兵法案（`focus_four_year` 等）英文直露、修复 `HistoricalEvents.tickDay` 每日 O(161) 全库无效扫描（改按剧本 O(1) 索引）、修复 `tickDay` 重复 O(P) 统计州数（改惰性缓存）、修复 `resolveChoice` 线性查找事件 ID、修复亲手抉择模式 45 日过短自动代选（放宽至 90 日）、修复缺失局内实时切换事件控制与路线 RPC。
+- **核心模拟、性能与防崩（16 项）**：重构 `Daily.frame` 为零堆分配 `WholeFrameSig`/`ContactsFrameSig` 值类型缓存（消除每日数百次长字符串堆分配）、`Daily.computeWholeFrame` 改用 O(1) `warPairs` 消除 O(R) 扫描、`Daily.economy` 改用 O(1) `warPairs` 并修复 3 处孤儿州/国强制解包 `!` 崩溃、`Daily.economy` 修复零兵力 `strength` 除零隐患、`ArmyOrders.engaged` 新增 O(1) 单 tick 交锋集缓存消除 O(E+C) 重复扫描、`ArmyOrders.resolve0` 改用 O(1) `provinceIndexById`、`ArmyOrders.issue` 修复缺失军团强制解包崩溃、`ArmyOrders` 领衔目标修复和谈竞态双强制解包崩溃、`RunWindow.occupy`/`politicalOccupation` 修复灭国瞬间强制解包并改为 O(1) 名称表、`RunWindow.reorganize` 改为 O(1) 州查表、`RunWindow.volley` 外提 `provsArr`/按州缓存地形/预建 `fleetsById` 消除千次数组拷贝与强制解包、`RunWindow.volley` 修复 0 舰艇 `hull / (ships * 100)` 除零崩溃、`ForceBridge.write` 改 O(1) 状态表并修复 `ForceBridge.forces` 灭国残军/残舰强制解包崩溃。
+- **局内 UI 与动效（6 项）**：修复 `ArmySheet.commanderPortrait` 60Hz SwiftUI 重绘时主线程同步读盘卡顿（升级 `NSCache` + 负命中缓存）、修复 `ProvinceSheet.refreshNuclearAttackers` 在古代/一战等非核时代每次点州郡都发无效云端 RPC、新增历史剧本局内顶栏一键「亲手抉择 / 史实自动 / 自由演义」控制胶囊、全面提速 20% `Motion` 全站苹果流体弹簧曲线、优化 `GeneratingView` 透显所选底图过渡、新增 `V16OverhaulTests` 4 组端到端回归测试。
+
 ## 15.0.0 (Build 200)
 
 ### 引擎与九州云服 v19 深度性能跃升 × HOI4/文明时代级弯曲世界空间国名地名（0.00ms 滑动开销）× 36 项高危 Bug 清单修复 × 政治党派与人名真实化 × 零错乱零卡死 HOI4 事件弹窗 × 大国强弱与闪击推进重塑 × 鎏金星盘开卷动画

@@ -22,31 +22,63 @@ public enum Daily {
         for f in (r.navy.fleets.isNull ? [] : r.navy.fleets.asArray) where f.status.asString != "lost" { mix(f.id.asString) }
         return h
     }
+    final class WeakRun { weak var ref: JS?; init(_ r: JS) { self.ref = r } }
+    /// v16.0.0 零堆分配值类型帧指纹（配 WeakRun 防 Linux ARC ObjectIdentifier 地址复用，同时彻底消除字符串堆分配）。
+    struct WholeFrameSig: Equatable {
+        let aRev: Double
+        let fRev: Double
+        let pairs: Int
+        let wars: Int
+        let alive: Int
+        let back: Int
+        let ships: Int
+        let away: Int
+        let provHash: UInt64
+        let forceHash: UInt64
+    }
+    struct ContactsFrameSig: Equatable {
+        let aRev: Double
+        let fRev: Double
+        let pairs: Int
+        let wars: Int
+        let back: Int
+        let forces: Int
+        let forceHash: UInt64
+    }
     /// What a frame's contacts depend on: the forces' places and number, the contacts, the wars, who is retreating.
-    static func frameKey(_ r: JS, _ forces: Int) -> String {
-        let wars = r.world.statecraft.relations.asArray.reduce(0) { $1.status.asString == "war" ? $0 + 1 : $0 }
-        let back = r.world.armies.asArray.reduce(0) { $1.status.asString == "retreating" ? $0 + 1 : $0 }
-        return "\(ObjectIdentifier(r).hashValue)|\(r.armyPositions.revision.asNumber)|\(r.fleetPositions.revision.asNumber)|\(r.forceContacts.pairs.length)|\(wars)|\(back)|\(forces)|\(forceStamp(r))"
+    static func contactsSig(_ r: JS, _ forces: Int) -> ContactsFrameSig {
+        var wars = 0
+        for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" { wars += 1 }
+        var back = 0
+        for a in r.world.armies.asArray where a.status.asString == "retreating" { back += 1 }
+        return ContactsFrameSig(
+            aRev: r.armyPositions.revision.asNumber,
+            fRev: r.fleetPositions.revision.asNumber,
+            pairs: r.forceContacts.pairs.length,
+            wars: wars,
+            back: back,
+            forces: forces,
+            forceHash: forceStamp(r)
+        )
     }
     typealias FrameValue = (contacts: [ForceContact], held: Set<String>, positions: [String: ContactMotion.Position])
     /// The frame already worked out for this very state of the world, if there is one.
     static func knownFrame(_ r: JS, _ forces: Int) -> FrameValue? {
-        guard UnitKinds.enabled, let c = frameCache, c.key == frameKey(r, forces) else { return nil }
+        guard UnitKinds.enabled, let c = frameCache, c.weakRun.ref === r, c.key == contactsSig(r, forces) else { return nil }
         return c.value
     }
     /// A march ends knowing the contacts and places the next frame would otherwise rebuild.
-    static func seedFrame(_ r: JS, _ forces: Int, _ value: FrameValue) { if UnitKinds.enabled { frameCache = (frameKey(r, forces), value) } }
-    static var frameCache: (key: String, value: (contacts: [ForceContact], held: Set<String>, positions: [String: ContactMotion.Position]))?
+    static func seedFrame(_ r: JS, _ forces: Int, _ value: FrameValue) { if UnitKinds.enabled { frameCache = (WeakRun(r), contactsSig(r, forces), value) } }
+    static var frameCache: (weakRun: WeakRun, key: ContactsFrameSig, value: (contacts: [ForceContact], held: Set<String>, positions: [String: ContactMotion.Position]))?
     @discardableResult
     public static func frame(_ r: JS) -> (eligible: Set<String>, held: Set<String>) {
         guard let bridge = Armies.bridge else { return ([], []) }
         // App worlds: the whole frame (contacts written, eligible forces) stands while nothing it reads has
         // changed — positions, contacts, wars, the forces and who is withdrawing, province holders and the
         // sieges. A day ran it about twenty times over the same world on large maps.
-        var whole = ""
         let tKey = Profile.mark()
         if UnitKinds.enabled {
-            // v15.0.0：单遍融合统计活军、撤军、舰队、交战数与 forceStamp 哈希，消除每帧 5 次全表重复扫描！
+            // v16.0.0：单遍融合统计 + 零分配值类型 WholeFrameSig + WeakRun 防地址复用，消除全部帧键字符串堆分配！
             var alive = 0, back = 0
             var fHash: UInt64 = 1469598103934665603
             @inline(__always) func mixStr(_ h: inout UInt64, _ s: String) {
@@ -78,25 +110,22 @@ public enum Daily {
             }
             var wars = 0
             for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" { wars += 1 }
-            let oid = ObjectIdentifier(r).hashValue
             let aRev = r.armyPositions.revision.asNumber
             let fRev = r.fleetPositions.revision.asNumber
             let pairs0 = r.forceContacts.pairs.length
-            let basePrefix = "\(oid)|\(aRev)|\(fRev)|"
-            let baseSuffix = "|\(wars)|\(alive)|\(back)|\(ships)|\(away)|\(h)|\(fHash)"
-            whole = "\(basePrefix)\(pairs0)\(baseSuffix)"
+            let whole = WholeFrameSig(aRev: aRev, fRev: fRev, pairs: pairs0, wars: wars, alive: alive, back: back, ships: ships, away: away, provHash: h, forceHash: fHash)
             Profile.since("f.key", tKey)
-            if let c = wholeCache, c.key == whole { return c.value }
-            let preFrameKey = "\(oid)|\(aRev)|\(fRev)|\(pairs0)|\(wars)|\(back)|\(alive + ships)|\(fHash)"
-            let out = computeWholeFrame(r, bridge, preFrameKey: preFrameKey, preBasePrefix: basePrefix, preWars: wars, preBack: back, preForceHash: fHash)
-            // Keyed as the world stands after this frame wrote its contacts (only pairs.length can change inside computeWholeFrame).
-            wholeCache = ("\(basePrefix)\(r.forceContacts.pairs.length)\(baseSuffix)", out)
+            if let c = wholeCache, c.weakRun.ref === r, c.key == whole { return c.value }
+            let preSig = ContactsFrameSig(aRev: aRev, fRev: fRev, pairs: pairs0, wars: wars, back: back, forces: alive + ships, forceHash: fHash)
+            let out = computeWholeFrame(r, bridge, preSig: preSig)
+            let postWhole = WholeFrameSig(aRev: aRev, fRev: fRev, pairs: r.forceContacts.pairs.length, wars: wars, alive: alive, back: back, ships: ships, away: away, provHash: h, forceHash: fHash)
+            wholeCache = (WeakRun(r), postWhole, out)
             return out
         }
         return computeWholeFrame(r, bridge)
     }
-    static var wholeCache: (key: String, value: (eligible: Set<String>, held: Set<String>))?
-    static func computeWholeFrame(_ r: JS, _ bridge: ForceBridge, preFrameKey: String? = nil, preBasePrefix: String? = nil, preWars: Int = 0, preBack: Int = 0, preForceHash: UInt64 = 0) -> (eligible: Set<String>, held: Set<String>) {
+    static var wholeCache: (weakRun: WeakRun, key: WholeFrameSig, value: (eligible: Set<String>, held: Set<String>))?
+    static func computeWholeFrame(_ r: JS, _ bridge: ForceBridge, preSig: ContactsFrameSig? = nil) -> (eligible: Set<String>, held: Set<String>) {
         let forces = Profile.measure("f.forces") { bridge.forces(r) }
         func computeFrame() -> (contacts: [ForceContact], held: Set<String>, positions: [String: ContactMotion.Position]) {
             let motion = ContactMotion(graph: bridge.graph), rules = bridge.rules(r), old = bridge.contacts(r)
@@ -108,49 +137,38 @@ public enum Daily {
             }
             return motion.contacts(forces, old, rules)
         }
-        // App worlds: frames between two marches see the same positions, contacts and wars — the last
-        // result stands (two frames in three used to recompute it unchanged).
-        let key: String
-        if UnitKinds.enabled {
-            key = preFrameKey ?? frameKey(r, forces.count)
-        } else {
-            key = ""
-        }
+        let sig: ContactsFrameSig? = UnitKinds.enabled ? (preSig ?? contactsSig(r, forces.count)) : nil
         let result = Profile.measure("f.contacts") { () -> (contacts: [ForceContact], held: Set<String>, positions: [String: ContactMotion.Position]) in
-            if !key.isEmpty, let c = frameCache, c.key == key { return c.value }
+            if let sig, let c = frameCache, c.weakRun.ref === r, c.key == sig { return c.value }
             let v = computeFrame()
-            if !key.isEmpty { frameCache = (key, v) }
+            if let sig { frameCache = (WeakRun(r), sig, v) }
             return v
         }
         Profile.measure("f.write") { r.forceContacts.pairs = .array(result.contacts.map(ForceBridge.json)) }
-        // Keyed as the world stands now it has written its contacts, so the march that follows can start from it.
-        if !key.isEmpty {
-            if let bp = preBasePrefix {
-                frameCache = ("\(bp)\(r.forceContacts.pairs.length)|\(preWars)|\(preBack)|\(forces.count)|\(preForceHash)", result)
-            } else {
-                frameCache = (frameKey(r, forces.count), result)
-            }
+        if let sig {
+            let postSig = ContactsFrameSig(aRev: sig.aRev, fRev: sig.fRev, pairs: r.forceContacts.pairs.length, wars: sig.wars, back: sig.back, forces: forces.count, forceHash: sig.forceHash)
+            frameCache = (WeakRun(r), postSig, result)
         }
         var eligible = Set<String>()
         let nations = r.world.nations.asArray.map(\.id.asString)
-        // Read once per frame: active sieges (province|besieger) and each state pair's war status.
+        let provsArr = r.world.provinces.asArray
+        // Read once per frame: active sieges (province|besieger) and O(1) active war pair set.
         var sieging = Set<String>()
         for sg in r.occupation.sieges.asArray where sg.resistance.asNumber < sg.maximum.asNumber { sieging.insert(sg.provinceId.asString + "|" + sg.controller.asString) }
-        var warWith = [String: Bool]()
-        func war(_ a: String, _ b: String) -> Bool {
-            let k = a + "|" + b
-            if let v = warWith[k] { return v }
-            let v = Wars.relation(r, a, b)?.status.asString == "war"; warWith[k] = v; return v
+        var warPairs = Set<String>()
+        for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" {
+            let a = rel.a.asString, b = rel.b.asString
+            warPairs.insert(a + "|" + b); warPairs.insert(b + "|" + a)
         }
         for force in forces where !force.withdrawing {
             let k = force.key
             if result.held.contains(k) { eligible.insert(k); continue }
             guard force.kind == .army else { continue }
             let cell = bridge.graph.location(force.travel).cell, q = Int(bridge.graph.provinces[cell])
-            guard q >= 0 else { continue }
-            let p = r.world.provinces[q], nation = nations[force.nation]
+            guard q >= 0 && q < provsArr.count && nations.indices.contains(force.nation) else { continue }
+            let p = provsArr[q], nation = nations[force.nation]
             let controller = p.controller.asString
-            if nation != controller && war(nation, controller) || sieging.contains(p.id.asString + "|" + nation) {
+            if (nation != controller && warPairs.contains(nation + "|" + controller)) || sieging.contains(p.id.asString + "|" + nation) {
                 eligible.insert(k)
             }
         }
@@ -205,9 +223,14 @@ public enum Daily {
     static func canRefill(_ v: Armies.Located) -> Bool { v.province != nil && v.army.status.asString == "idle" && ["arrived", "halted"].contains(v.travel.status.asString) }
     public static func economy(_ r: JS) {
         let w = r.world, space = Armies.space(r), management = w.statecraft
-        var policies = [String: JS](); for p in management.nations.asArray { policies[p.nationId.asString] = p }
-        var provinces = [String: JS](); for p in w.provinces.asArray { provinces[p.id.asString] = p }
-        func atWar(_ a: String, _ b: String) -> Bool { a != b && Wars.relation(r, a, b)?.status.asString == "war" }
+        var policies = [String: JS](minimumCapacity: management.nations.length); for p in management.nations.asArray { policies[p.nationId.asString] = p }
+        var provinces = [String: JS](minimumCapacity: w.provinces.length); for p in w.provinces.asArray { provinces[p.id.asString] = p }
+        var warPairs = Set<String>()
+        for rel in w.statecraft.relations.asArray where rel.status.asString == "war" {
+            let ra = rel.a.asString, rb = rel.b.asString
+            warPairs.insert(ra + "|" + rb); warPairs.insert(rb + "|" + ra)
+        }
+        func atWar(_ a: String, _ b: String) -> Bool { a != b && warPairs.contains(a + "|" + b) }
         // The armies in each province, read once (each province used to filter every army twice).
         var located = [String: [Armies.Located]]()
         for v in space { if let pid = v.province?.id.asString { located[pid, default: []].append(v) } }
@@ -226,7 +249,8 @@ public enum Daily {
         }
         func add(_ l: JS, _ k: String, _ v: Double) { l[k] = JS(l[k].asNumber + v) }
         for economy in management.provinces.asArray {
-            let province = provinces[economy.provinceId.asString]!, policy = policies[province.controller.asString]!, ledger = policy.lastLedger
+            guard let province = provinces[economy.provinceId.asString], let policy = policies[province.controller.asString] else { continue }
+            let ledger = policy.lastLedger
             let population = economy.population.asNumber, occupied = contested(province)
             add(ledger, "openingGrain", economy.grain.asNumber)
             let produced = min(1_000_000_000_000 - economy.grain.asNumber, production(province, population, occupied))
@@ -235,7 +259,7 @@ public enum Daily {
                 if occupied { return }
                 let local = (located[province.id.asString] ?? []).filter { canRefill($0) && $0.army.nationId.asString == province.controller.asString }
                 for v in local.sorted(by: { Collate.less($0.army.id.asString, $1.army.id.asString) }) {
-                    let army = v.army, strength = army.troops.asNumber / 10
+                    let army = v.army, strength = max(0.1, army.troops.asNumber / 10)
                     let points = max(0, min(province.supply.asNumber, 100 - army.supplies.asNumber, max(0, economy.grain.asNumber - reserve) * 6 / strength).rounded(.down))
                     let consumed = (points * strength / 6).rounded(.up)
                     economy.grain = JS(economy.grain.asNumber - consumed); add(ledger, "militaryConsumed", consumed); army.supplies = JS(army.supplies.asNumber + points)
@@ -252,10 +276,11 @@ public enum Daily {
             if priority != "military" { refill(population * (priority == "civilian" ? 3 : 1)) }
             add(ledger, "closingGrain", economy.grain.asNumber)
         }
-        var nationById = [String: JS]()
+        var nationById = [String: JS](minimumCapacity: w.nations.length)
         for n in w.nations.asArray { nationById[n.id.asString] = n }
         for policy in management.nations.asArray {
-            let l = policy.lastLedger, nation = nationById[policy.nationId.asString]!
+            guard let nation = nationById[policy.nationId.asString] else { continue }
+            let l = policy.lastLedger
             let deaths = l.starvationDeaths.asNumber
             if deaths != 0 || w.day.asInt % 7 == 0 {
                 event(r, "economy", "\(nation.name.asString)日粮结算\(deaths != 0 ? "：饥荒死亡 \(jsNumber(deaths))" : "")",

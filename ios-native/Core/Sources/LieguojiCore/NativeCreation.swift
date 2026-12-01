@@ -20,6 +20,8 @@ public enum NativeCreation {
         public var historicalScenario: HistoricalScenario? = nil
         /// v8.0.0 历史剧本推演路线：`"historical"`（严格史实路线与锁盟，默认）或 `"sandbox"`（多分支架空路线）。
         public var historicalRoute: String = "historical"
+        /// v16.0.0 钢铁雄心级历史事件抉择控制：`nil` 按路线兼容旧行为，`"decide"` 全部多分支事件由玩家亲手抉择，`"historical"` 按史实自动结算，`"random"` AI 自由分支。
+        public var eventControl: String? = nil
         public init(seed: String, template: String, count: Int, cityCount: Int, relations: String = "peace", naming: String = "historical-names", cultures: [String] = []) {
             self.seed = seed; self.template = template; self.count = count; self.cityCount = cityCount; self.relations = relations; self.naming = naming; self.cultures = cultures
         }
@@ -140,8 +142,13 @@ public enum NativeCreation {
             }
             HistoricalScenarios.applyDiplomacy(run: r, scenario: sc, engine: warEngine, route: o.historicalRoute)
             if !r.regimes.isNull {
-                // v11.0.0：架空/多分支路线自动启用玩家历史节点抉择弹窗；史实路线保持事件按真实史实自动推演
-                r.regimes.playerInteractiveEvents = JS(o.historicalRoute == "sandbox")
+                // v16.0.0：支持 HOI4 独立事件主导权（decide 亲手抉择 / historical 史实自动 / random 自由演义），未显式传入时保持旧测试兼容。
+                if let ec = o.eventControl, ["decide", "historical", "random"].contains(ec) {
+                    r.regimes.eventControl = JS(ec)
+                    r.regimes.playerInteractiveEvents = JS(ec == "decide")
+                } else {
+                    r.regimes.playerInteractiveEvents = JS(o.historicalRoute == "sandbox")
+                }
             }
             if o.relations == "war" && sc.openingWars.isEmpty, let engine = warEngine {
                 CreationPolitics.openingWars(r, engine: engine)

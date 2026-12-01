@@ -114,14 +114,24 @@ struct ArmySheet: View {
         ("李靖", "lijing"), ("岳飞", "yuefei"), ("织田信长", "oda"), ("武田信玄", "takeda"),
         ("上杉谦信", "uesugi"), ("拿破仑", "napoleon"), ("威灵顿", "wellington"), ("库图佐夫", "kutuzov"),
     ]
+    /// v16.0.0 内存缓存将领肖像 + 负命中缓存，彻底消除 SwiftUI 60Hz 重绘时主线程同步读盘卡顿！
+    private static let portraitCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 48
+        return c
+    }()
+    private static var portraitMisses = Set<String>()
     private static func commanderPortrait(for name: String) -> UIImage? {
+        if let hit = portraitCache.object(forKey: name as NSString) { return hit }
+        if portraitMisses.contains(name) { return nil }
         for item in portraitKeys where name.contains(item.match) {
             if let url = HotPackManager.resourceURL(name: "gen_\(item.file)", ext: "png", subdirectory: "GeneralPortraits"),
-               let data = try? Data(contentsOf: url),
-               let img = UIImage(data: data) {
+               let img = UIImage(contentsOfFile: url.path) {
+                portraitCache.setObject(img, forKey: name as NSString)
                 return img
             }
         }
+        portraitMisses.insert(name)
         return nil
     }
 

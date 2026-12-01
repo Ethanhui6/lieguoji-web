@@ -172,7 +172,7 @@ public enum RunWindow {
                 sharedSupplyCtx = nil
                 if let captor, !r.nobility.isNull { Nobility.conquestMerit(r, captor) }
                 Wars.reconcileCore(r)
-                let name = w.nations.asArray.first { $0.id.asString == next }!.name.asString
+                let name = w.nations.asArray.first { $0.id.asString == next }?.name.optionalString ?? next
                 log(r, "occupation", "\(name)\(immediate ? "接管" : "攻下")\(p.name.asString)",
                     immediate ? "驻军已实际抵达，本地区没有敌军，按空城接管规则立即换旗；只改变本地区实控，不吞并全国。" : "实际军队攻击耗尽地区抵抗；只改变本地区实控，法理归属和其他领土保留。")
                 r.occupation.sieges = .array(r.occupation.sieges.asArray.filter { $0 !== s })
@@ -193,10 +193,13 @@ public enum RunWindow {
     /// recordPoliticalOccupation47.
     static func politicalOccupation(_ r: JS, _ previous: [String]) {
         var changed = false
-        for (i, p) in r.world.provinces.asArray.enumerated() where previous[i] != p.controller.asString {
+        var nationNames = [String: String](minimumCapacity: r.world.nations.length)
+        for n in r.world.nations.asArray { nationNames[n.id.asString] = n.name.asString }
+        for (i, p) in r.world.provinces.asArray.enumerated() where i < previous.count && previous[i] != p.controller.asString {
             changed = true
-            let names = [previous[i], p.controller.asString].map { id in r.world.nations.asArray.first { $0.id.asString == id }!.name.asString }
-            People.recordHistory(r, kind: "occupation", text: "\(p.name.asString)被\(names[1])占领", reason: "实际控制从\(names[0])转移至\(names[1])；城市、地形与法理归属分别保留。",
+            let oldName = nationNames[previous[i]] ?? previous[i]
+            let newName = nationNames[p.controller.asString] ?? p.controller.asString
+            People.recordHistory(r, kind: "occupation", text: "\(p.name.asString)被\(newName)占领", reason: "实际控制从\(oldName)转移至\(newName)；城市、地形与法理归属分别保留。",
                                  nations: [previous[i], p.controller.asString], province: p.id.asString)
         }
         if changed { Government.reconcileContinuity(r) }
@@ -208,7 +211,11 @@ public enum RunWindow {
         if r.originalArmy47.isNull || r.originalArmy47.kills.isNull { return false }
         let force = r.tactics.forces[a.id.asString]
         if force.isNull || force.kind.asString == "emergency" { return false }
-        guard let home = r.world.provinces.asArray.first(where: { $0.id.asString == force.homeId.asString }), home.controller.asString == a.nationId.asString else { return false }
+        let provIdxMap = provinceIndexById(r)
+        let provs = r.world.provinces.asArray
+        guard let hIdx = provIdxMap[force.homeId.asString], provs.indices.contains(hIdx) else { return false }
+        let home = provs[hIdx]
+        guard home.controller.asString == a.nationId.asString else { return false }
         if r.world.armies.asArray.contains(where: { $0.id.asString != a.id.asString && $0.troops.asNumber > 0 && $0.status.asString != "destroyed" && r.tactics.forces[$0.id.asString].homeId.optionalString == home.id.asString && $0.nationId.asString == a.nationId.asString }) { return false }
         guard let cell = Armies.homeCells[home.id.asString] else { return false }
         let full = Armies.strength(r, home.id.asString)
@@ -238,33 +245,45 @@ public enum RunWindow {
                 warMat[b * nCount + a] = true
             }
         }
-        // v14.0.0：全轮齐射共享单份 SupplyContext + 扁平交战矩阵，消除每军齐射重复 835 州 BFS！
+        // v16.0.0：全轮齐射预提 provinces / nations / fleetsById 并按州缓存地形，彻底消除每次命中反复深拷贝全图数组与除零风险！
+        let provsArr = r.world.provinces.asArray
+        var terrainMemo = [Int: String]()
+        var fleetsById = [String: JS]()
+        if !r.navy.fleets.isNull {
+            for fl in r.navy.fleets.asArray { fleetsById[fl.id.asString] = fl }
+        }
         var volleySupplyCtx: ArmyTactics.SupplyContext? = nil
         let hits = Volley.hits(forces: forces, contacts: bridge.contacts(r), due: due, enemy: { a, b in a >= 0 && b >= 0 && a < nCount && b < nCount && warMat[a * nCount + b] },
                                       onLand: { provinceIndex(bridge, $0.travel) != nil }, elite: { $0.kind == .army && r.units[$0.id].optionalString == "Elite" },
                                       army: { force in
-                                          let c = CombatReader.inputs(r, armies[force.id]!, provinceIndex(bridge, force.travel), supplyCtx: &volleySupplyCtx)
+                                          guard let armyObj = armies[force.id] else {
+                                              return Volley.ArmyInput(efficiency: 0, damageToArmy: 0, multiplier: 1)
+                                          }
+                                          let c = CombatReader.inputs(r, armyObj, provinceIndex(bridge, force.travel), supplyCtx: &volleySupplyCtx)
                                           return Volley.ArmyInput(efficiency: Efficiency.compute(c.input), damageToArmy: c.damageToArmy, multiplier: Double(c.multiplier))
                                       },
-                                      navy: { force in Naval.combatInput(r, r.world.nations[force.nation].id.asString) },
-                                      // App rules: arms counter one another (spears break horse, horse rides down archers…).
+                                      navy: { force in Naval.combatInput(r, nationsArr.indices.contains(force.nation) ? nationsArr[force.nation].id.asString : "") },
                                       // App rules: arms counter one another, and each state's attack and defence bonuses (自定义).
                                       counter: UnitKinds.enabled ? { a, b in
-                                          let ids = r.world.nations.asArray
                                           let battleTerrain: String? = {
-                                              let provs = r.world.provinces.asArray
                                               guard let pidx = provinceIndex(bridge, b.travel) ?? provinceIndex(bridge, a.travel),
-                                                    provs.indices.contains(pidx) else { return nil }
-                                              let land = r.terrainContext.provinces[provs[pidx].id.asString]
-                                              if land.mountain.isTruthy { return "mountain" }
-                                              let ratios = land.isNull || land.biomes.isNull ? [] : land.biomes.asArray.map(\.asNumber)
-                                              let main = ratios.indices.max { ratios[$0] < ratios[$1] } ?? 4
-                                              if [5, 6, 7, 8, 9].contains(main) { return "forest" }
-                                              if [1, 2].contains(main) { return "desert" }
-                                              return "plain"
+                                                    provsArr.indices.contains(pidx) else { return nil }
+                                              if let hit = terrainMemo[pidx] { return hit }
+                                              let land = r.terrainContext.provinces[provsArr[pidx].id.asString]
+                                              let resolved: String
+                                              if land.mountain.isTruthy { resolved = "mountain" }
+                                              else {
+                                                  let ratios = land.isNull || land.biomes.isNull ? [] : land.biomes.asArray.map(\.asNumber)
+                                                  let main = ratios.indices.max { ratios[$0] < ratios[$1] } ?? 4
+                                                  if [5, 6, 7, 8, 9].contains(main) { resolved = "forest" }
+                                                  else if [1, 2].contains(main) { resolved = "desert" }
+                                                  else { resolved = "plain" }
+                                              }
+                                              terrainMemo[pidx] = resolved
+                                              return resolved
                                           }()
-                                          let bonus = ids.indices.contains(a.nation) && ids.indices.contains(b.nation) ? Regimes.combatBonus(r, attacker: ids[a.nation].id.asString, victim: ids[b.nation].id.asString, terrain: battleTerrain) : 1
-                                          let power: Double = ids.indices.contains(a.nation) ? Regimes.unitPower(r, ids[a.nation].id.asString, r.units[a.id].optionalString ?? "") * Regimes.armyPower(r, a.id) : 1
+                                          let bonus = nationsArr.indices.contains(a.nation) && nationsArr.indices.contains(b.nation) ? Regimes.combatBonus(r, attacker: nationsArr[a.nation].id.asString, victim: nationsArr[b.nation].id.asString, terrain: battleTerrain) : 1
+                                          let power: Double = nationsArr.indices.contains(a.nation) ? Regimes.unitPower(r, nationsArr[a.nation].id.asString, r.units[a.id].optionalString ?? "") * Regimes.armyPower(r, a.id) : 1
                                           return UnitKinds.counter(r.units[a.id].optionalString ?? "", r.units[b.id].optionalString ?? "") * bonus * ArmyLedger.veterancy(r, attacker: a.id, victim: b.id) * power
                                       } : nil)
         let armyKeys = Dictionary(uniqueKeysWithValues: forces.filter { $0.kind == .army }.map { ($0.key, $0.id) })
@@ -287,9 +306,10 @@ public enum RunWindow {
             let total = raw * (force.kind == .army ? 10 : navyCountToHull) + (state.carry[k].optionalNumber ?? 0), whole = total.rounded(.down)
             state.carry[k] = JS(total - whole)
             if force.kind == .fleet {
-                let fl = r.navy.fleets.asArray.first { $0.id.asString == force.id }!, id = force.id, before = r.maritime.hulls[id].asNumber, oldCrew = fl.crew.asInt
+                guard let fl = fleetsById[force.id] else { continue }
+                let id = force.id, before = r.maritime.hulls[id].asNumber, oldCrew = fl.crew.asInt
                 let strength = min(before, whole), hull = before - strength; r.maritime.hulls[id] = JS(hull)
-                let ships = fl.ships.asNumber
+                let ships = max(1.0, fl.ships.asNumber)
                 fl.crew = JS(min(oldCrew, Int((hull / (ships * 100) * ships * 40).rounded(.up))))
                 var lostShips = 0
                 if hull == 0 {
@@ -301,7 +321,8 @@ public enum RunWindow {
                 casualties.append((k, Int(strength), oldCrew - fl.crew.asInt, lostShips, true))
                 continue
             }
-            let a = armies[force.id]!, before = a.troops.asInt
+            guard let a = armies[force.id] else { continue }
+            let before = a.troops.asInt
             var strength = min(before, Int(whole))
             a.troops = JS(before - strength)
             if strength > 0 { a.morale = JS(max(0, a.morale.asNumber - max(0.2, Double(strength) / Double(max(1, before)) * 46))) }

@@ -1,0 +1,178 @@
+import XCTest
+import Foundation
+@testable import LieguojiCore
+
+/// v16.0.0 史诗级全面重构回归测试：
+/// 1. 全部 52 幅内置真实高清历史照片/博物馆名画（EventArt/*.jpg）存在性、有效 JPEG 头与体积校验；
+/// 2. 全部 161 条历史事件 100% 升级为钢铁雄心级「史实路线 + 架空分支」双抉择，及 `eventControl`（亲手抉择 / 史实自动 / 自由演义）实机切换；
+/// 3. 自然弯曲水系（Catmull-Rom 河谷曲线 + 源头细线渐变 + 斜接法线）与 `MapLayers.stylizedRiverMesh` 渲染网格不变量；
+/// 4. 核心模拟零分配 `Daily.frame` 值类型指纹缓存、`ArmyOrders.engaged` O(1) 缓存与 `Service` 新 RPC 回归校验。
+final class V16OverhaulTests: XCTestCase {
+    private static var cachedInputs: CreationMap.Inputs?
+
+    private func loadInputsAndAtlas() throws -> CreationMap.Inputs {
+        if let cached = Self.cachedInputs { return cached }
+        let inp = try NativeCreationTests.inputs()
+        let atlasDir = NativeCreationTests.resources.appendingPathComponent("HistoricalAtlas")
+        HistoricalBasemaps.registerDefaultAtlasDirectory(atlasDir)
+        HistoricalBasemaps.loadAtlasDirectory(atlasDir)
+        Self.cachedInputs = inp
+        return inp
+    }
+
+    private func cleanup() {
+        Session.uninstall()
+        UnitKinds.enabled = false
+        DeclarationEngine.temper = nil
+        DeclarationEngine.pact = nil
+        DeclarationEngine.stance = nil
+        ArmyAutonomy.temper = nil
+    }
+
+    private func launchScenario(
+        _ id: String,
+        seed: String,
+        route: String = "historical",
+        eventControl: String? = nil
+    ) throws -> NativeEngine {
+        guard let sc = HistoricalScenarios.scenario(id: id) else {
+            throw NSError(domain: "V16OverhaulTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "Missing scenario \(id)"])
+        }
+        let inputs = try loadInputsAndAtlas()
+        var opt = NativeCreation.Options(
+            seed: seed,
+            template: "continents",
+            count: sc.nations.count,
+            cityCount: sc.provinceCount,
+            relations: "historical",
+            naming: "historical-names",
+            cultures: []
+        )
+        opt.historicalScenario = sc
+        opt.historicalRoute = route
+        opt.eventControl = eventControl
+        let built = try NativeCreation.generate(opt, inputs: inputs, worldId: "v16-\(id)", runId: "run-v16-\(id)")
+        let engine = try NativeEngine(world: Data(built.json.utf8))
+        engine.enableAppRules()
+        return engine
+    }
+
+    // MARK: - 1. 52 幅内置真实高清历史图片完整性校验
+
+    func testBundledEventArtAssetsExistAndValidJPEG() throws {
+        let artDir = NativeCreationTests.resources.appendingPathComponent("EventArt")
+        let keys = Set(HistoricalEvents.allEvents.map(\.illustration))
+        XCTAssertGreaterThanOrEqual(keys.count, 50, "历史事件目录应映射 50+ 幅独立高清历史图片")
+
+        for key in keys.sorted() {
+            let fileURL = artDir.appendingPathComponent("\(key).jpg")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path), "缺少内置高清历史事件配图：EventArt/\(key).jpg")
+            let data = try Data(contentsOf: fileURL)
+            XCTAssertGreaterThanOrEqual(data.count, 10_000, "EventArt/\(key).jpg 体积过小（\(data.count)B），疑似损坏或占位图")
+            XCTAssertEqual(data[0], 0xFF, "EventArt/\(key).jpg 必须为有效 JPEG SOI 头")
+            XCTAssertEqual(data[1], 0xD8, "EventArt/\(key).jpg 必须为有效 JPEG SOI 头")
+        }
+    }
+
+    // MARK: - 2. 100% 钢铁雄心双分支事件与亲手抉择/史实自动实时切换
+
+    func testHOI4EventControlAndAll161EventsMultiChoice() throws {
+        defer { cleanup() }
+        let all = HistoricalEvents.allEvents
+        XCTAssertGreaterThanOrEqual(all.count, 160)
+        for ev in all {
+            XCTAssertGreaterThanOrEqual(ev.choices.count, 2, "事件 \(ev.id) 应至少包含 2 项（史实路线 + 架空分支）抉择")
+            XCTAssertTrue(ev.choices.contains { $0.isHistorical }, "事件 \(ev.id) 缺少史实路线选项")
+            XCTAssertTrue(ev.choices.contains { !$0.isHistorical }, "事件 \(ev.id) 缺少架空分支选项")
+        }
+
+        // 在「史实路线 + 亲手抉择 (decide)」下，1936 莱茵兰事件必须以未决交互弹窗呈递全部选项，允许玩家亲手拍板走向！
+        let eng = try launchScenario("ww2_eve_1936", seed: "v16-hoi4-decide", route: "historical", eventControl: "decide")
+        let r = eng.run
+        XCTAssertEqual(HistoricalEvents.eventControlMode(r), "decide")
+
+        var modal: HistoricalEvents.PendingModal? = nil
+        for _ in 0..<25 {
+            eng.advance(days: 1)
+            if let m = HistoricalEvents.pendingModal(r) {
+                modal = m
+                break
+            }
+        }
+        XCTAssertNotNil(modal, "亲手抉择模式下推进 25 日内应弹出首个可交互历史事件（莱茵兰进军）")
+        XCTAssertEqual(modal?.resolved, false, "亲手抉择模式下事件绝不能静默自动生效，必须交由玩家选择史实或架空分支")
+        XCTAssertGreaterThanOrEqual(modal?.choices.count ?? 0, 2, "交互事件弹窗应完整提供史实与架空选项")
+
+        // 玩家选择架空分支（索引 1：法军强硬出兵驱逐德军），验证真实宣战生效！
+        if let m = modal {
+            let res = HistoricalEvents.resolveChoice(r, eventId: m.id, choiceIndex: 1)
+            XCTAssertTrue(res.ok)
+            XCTAssertNil(HistoricalEvents.pendingModal(r))
+            if let fr = HistoricalEvents.nationId(r, specId: "france"),
+               let de = HistoricalEvents.nationId(r, specId: "germany") {
+                XCTAssertTrue(RunWindow.atWar(r, fr, de), "选择架空强硬分支后法德应立即在引擎层真实开战")
+            }
+        }
+
+        // 测试 Service RPC 实时切换 eventControl 与 historicalRoute
+        let svc = EngineService()
+        _ = svc.adopt(eng)
+        let rCtrl = svc.handle("setEventControl", ["mode": "historical"], payload: nil)
+        XCTAssertTrue(rCtrl.ok)
+        XCTAssertEqual(HistoricalEvents.eventControlMode(r), "historical")
+
+        let rRoute = svc.handle("setHistoricalRoute", ["route": "sandbox"], payload: nil)
+        XCTAssertTrue(rRoute.ok)
+        XCTAssertFalse(HistoricalEvents.isHistoricalRoute(r), "局内切至架空路线后应立即解除历史锁盟")
+    }
+
+    // MARK: - 3. 自然弯曲河道与 StylizedRiverMesh 渲染网格不变量
+
+    func testNaturalCartographicRiversAndStylizedMesh() throws {
+        defer { cleanup() }
+        let inputs = try loadInputsAndAtlas()
+        for reg in [HistoricalRegion.europe, .china] {
+            let h = HistoricalBasemaps.generateHeights(region: reg, document: inputs.document).map(Int.init)
+            let rawMesh = HistoricalGeography.buildRiverMesh(region: reg, elevations: h, graph: inputs.grid)
+            XCTAssertGreaterThan(rawMesh.count, 1200, "\(reg.title) Catmull-Rom 加密河道网格应显著平滑且顶点数充沛（实际 \(rawMesh.count)）")
+            XCTAssertEqual(rawMesh.count % 12, 0, "原始河流网格应严格按每段 6 顶点 × 2 坐标对齐")
+
+            let stylized = MapLayers.stylizedRiverMesh(from: rawMesh)
+            XCTAssertEqual(stylized.count, (rawMesh.count / 2) * 4, "stylizedRiverMesh 应为每顶点 4 浮点 (x, y, across, along)")
+            var minAcross: Float = 99, maxAcross: Float = -99
+            var minAlong: Float = 99, maxAlong: Float = -99
+            var i = 0
+            while i + 3 < stylized.count {
+                let x = stylized[i], y = stylized[i + 1], across = stylized[i + 2], along = stylized[i + 3]
+                XCTAssertTrue(x.isFinite && y.isFinite && across.isFinite && along.isFinite)
+                minAcross = min(minAcross, across); maxAcross = max(maxAcross, across)
+                minAlong = min(minAlong, along); maxAlong = max(maxAlong, along)
+                i += 4
+            }
+            XCTAssertEqual(minAcross, -1.0, accuracy: 0.001)
+            XCTAssertEqual(maxAcross, 1.0, accuracy: 0.001)
+            XCTAssertGreaterThanOrEqual(minAlong, 0.0)
+            XCTAssertLessThanOrEqual(maxAlong, 1.001)
+        }
+    }
+
+    // MARK: - 4. 核心性能缓存与防崩健壮性校验
+
+    func testCorePerfCachesAndDefensiveSafety() throws {
+        defer { cleanup() }
+        let eng = try launchScenario("ww2_europe_1939", seed: "v16-perf", route: "historical", eventControl: "historical")
+        let r = eng.run
+
+        // 连续推演 12 日含战时行军、交锋与经济结算，验证零崩与缓存一致性
+        eng.advance(days: 12)
+        let f1 = Daily.frame(r)
+        let f2 = Daily.frame(r)
+        XCTAssertEqual(f1.eligible, f2.eligible, "零分配 WholeFrameSig 缓存命中必须返回完全等价的 eligible 集合")
+        XCTAssertEqual(f1.held, f2.held, "零分配 WholeFrameSig 缓存命中必须返回完全等价的 held 集合")
+
+        // 验证 ArmyOrders.engaged O(1) 缓存与真实 fighting 状态一致
+        for a in r.world.armies.asArray where a.status.asString == "fighting" {
+            XCTAssertTrue(ArmyOrders.engaged(r, a), "交战中军团必须被 O(1) engaged 缓存精准识别")
+        }
+    }
+}

@@ -53,10 +53,16 @@ struct ProvinceSheet: View {
         await refreshNuclearAttackers()
     }
 
-    /// 核时代查询可向当前州郡实施核打击的敌国/有核大国（非核时代首探即停，零多余开销）。
+    /// 核时代查询可向当前州郡实施核打击的敌国/有核大国（v16.0.0：古典/中世纪/火药/一战时代零 RPC 直接返回！）。
     private func refreshNuclearAttackers() async {
         guard let state = model.state, let map = model.map else {
             nukeAttackers = []
+            return
+        }
+        let era = model.controller.activeHistoricalEra
+        let yr = state.displayYear ?? state.date.year
+        guard era == "ww2" || era == "modern" || yr >= 1938 else {
+            if !nukeAttackers.isEmpty { nukeAttackers = [] }
             return
         }
         let owner = state.owners.indices.contains(province) ? state.owners[province] : -1

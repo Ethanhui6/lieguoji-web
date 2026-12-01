@@ -43,22 +43,22 @@ struct MemorialPaper: View {
     }
 }
 
-/// 全作统一的苹果流体物理动效（iOS 17+ 原生 `.snappy` / `.smooth` / `.bouncy` 弹簧曲线：利落跟手、克制回弹、落印有质感）：
+/// 全作统一的苹果流体物理动效（v16.0.0 120Hz 疾速跟手调校：零拖尾、零粘滞、落印有质感）：
 enum Motion {
-    /// 点按、开关、滑块与分段控件反馈（苹果原生 snappy 流体弹簧）。
-    static let tap = Animation.snappy(duration: 0.24, extraBounce: 0.06)
+    /// 点按、开关、滑块与分段控件反馈（苹果原生 snappy 流体弹簧，响应提速 20%）。
+    static let tap = Animation.snappy(duration: 0.20, extraBounce: 0.05)
     /// 面板切换、展开收起、布局变化（跟手顺滑无拖尾）。
-    static let panel = Animation.snappy(duration: 0.34, extraBounce: 0.03)
-    /// 抽屉高度与页签无缝切换（iOS 经典流体三次贝塞尔曲线 cubic-bezier(0.32, 0.72, 0, 1)，280ms 零硬切零闪烁）。
-    static let sheetSwap = Animation.timingCurve(0.32, 0.72, 0, 1, duration: 0.28)
+    static let panel = Animation.snappy(duration: 0.28, extraBounce: 0.03)
+    /// 抽屉高度与页签无缝切换（iOS 经典流体三次贝塞尔曲线 cubic-bezier(0.32, 0.72, 0, 1)，240ms 零硬切零闪烁）。
+    static let sheetSwap = Animation.timingCurve(0.32, 0.72, 0, 1, duration: 0.24)
     /// 较大的位移（整页滑入、数据条生长、镜头与浮印吸附）。
-    static let drift = Animation.smooth(duration: 0.44)
+    static let drift = Animation.smooth(duration: 0.38)
     /// 纯透明度与颜色淡入淡出。
-    static let fade = Animation.easeOut(duration: 0.18)
+    static let fade = Animation.easeOut(duration: 0.15)
     /// 墨迹显现、细线展开与图表绘制。
-    static let reveal = Animation.easeOut(duration: 0.42)
+    static let reveal = Animation.easeOut(duration: 0.36)
     /// 落印确认（标题印、宣战印、警报跃动）：饱满弹性，如朱印压纸。
-    static let stamp = Animation.bouncy(duration: 0.36, extraBounce: 0.20)
+    static let stamp = Animation.bouncy(duration: 0.30, extraBounce: 0.18)
 }
 
 /// 印面：兜底朱文细刻方印（与 7 枚真朱砂篆章保持一致的透底红框白文风格，彻底淘汰旧版实心红块）。

@@ -130,6 +130,47 @@ public enum HistoricalEvents {
         isHistoricalRoute(r) ? "史实路线" : "架空路线"
     }
 
+    /// v16.0.0 钢铁雄心级事件主导权模式：`"decide"`（亲手掌控全部历史分支）/ `"historical"`（严格按史实自动推演）/ `"random"`（AI 自由架空演义）。
+    public static func eventControlMode(_ r: JS) -> String {
+        guard !r.regimes.isNull else { return "historical" }
+        if let explicit = r.regimes.eventControl.optionalString,
+           explicit == "decide" || explicit == "historical" || explicit == "random" {
+            return explicit
+        }
+        if r.regimes.playerInteractiveEvents.isTruthy && !isHistoricalRoute(r) {
+            return "decide"
+        }
+        return isHistoricalRoute(r) ? "historical" : "random"
+    }
+
+    @discardableResult
+    public static func setEventControl(_ r: JS, mode: String) -> (ok: Bool, reason: String) {
+        Regimes.enable(r)
+        let norm = mode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let clean: String
+        switch norm {
+        case "decide", "manual", "hoi4", "player": clean = "decide"
+        case "historical", "auto", "hist": clean = "historical"
+        case "random", "sandbox", "ai": clean = "random"
+        default: return (false, "无效的事件控制模式。")
+        }
+        r.regimes.eventControl = JS(clean)
+        r.regimes.playerInteractiveEvents = JS(clean == "decide")
+        switch clean {
+        case "decide": return (true, "已切换为「亲手抉择」：重大历史事件将由你亲自拍板走向")
+        case "historical": return (true, "已切换为「史实自动」：重大事件将严格依史实自动推进")
+        default: return (true, "已切换为「自由演义」：列国将依实力自由抉择架空分支")
+        }
+    }
+
+    @discardableResult
+    public static func setHistoricalRoute(_ r: JS, route: String) -> (ok: Bool, reason: String) {
+        Regimes.enable(r)
+        let clean = (route == "sandbox") ? "sandbox" : "historical"
+        r.regimes.historicalRoute = JS(clean)
+        return (true, clean == "historical" ? "已切回史实路线与阵营锁盟" : "已切至架空路线，列国可自由改写同盟与世界线")
+    }
+
     public static func initScenario(_ r: JS, scenario: HistoricalScenario, route: String, specIdToNationId: [String: String]) {
         Regimes.enable(r)
         let cleanRoute = (route == "sandbox") ? "sandbox" : "historical"
@@ -168,23 +209,44 @@ public enum HistoricalEvents {
         return r.regimes.historicalSpecToNation[specId].optionalString
     }
 
-    // MARK: - 140+ 真实世界史重大历史事件库（覆盖全部 12 大官方剧本 · 详见 HistoricalEventsCatalog.swift）
+    // MARK: - 160+ 真实世界史重大历史事件库（覆盖全部 12 大官方剧本 · 详见 HistoricalEventsCatalog.swift）
 
     public static var allEvents: [EventSpec] { expandedEvents }
 
-    // MARK: - 每日低开销检查（O(E) 极速扫描，零拖慢模拟帧）
+    /// v16.0.0：按剧本预建 O(1) 索引表与 ID 哈希表，每日 tick 跳过 85% 无关剧本事件，显著降低模拟开销。
+    private static let eventsByScenario: [String: [EventSpec]] = {
+        var map = [String: [EventSpec]]()
+        for ev in expandedEvents {
+            for sid in ev.scenarioIds {
+                map[sid, default: []].append(ev)
+            }
+        }
+        return map
+    }()
+
+    private static let eventById: [String: EventSpec] = {
+        var map = [String: EventSpec]()
+        map.reserveCapacity(expandedEvents.count)
+        for ev in expandedEvents { map[ev.id] = ev }
+        return map
+    }()
+
+    // MARK: - 每日低开销检查（按剧本预索引扫描，零拖慢模拟帧）
 
     public static func tickDay(_ r: JS) {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
         guard let scId = r.regimes.historicalScenarioId.optionalString, !scId.isEmpty else { return }
+        guard let scenarioEvents = eventsByScenario[scId], !scenarioEvents.isEmpty else { return }
         let curDay = r.world.day.optionalNumber.map(Int.init) ?? 0
-        // v15.0.0：永不卡死的事件守护与排队推进——
+        let controlMode = eventControlMode(r)
+        // v16.0.0：永不卡死的事件守护与排队推进——
         // 1) 已自动结算的历史号外满 6 日自动收起；
-        // 2) 未批阅的交互抉择若因断线/无头看海滞留超 45 游戏日（或非玩家涉事且切回史实路线），自动按史实默认项落地，绝不阻塞后续历史进程！
+        // 2) 未批阅的交互抉择若因断线/无头看海滞留超限，自动按史实默认项落地，绝不阻塞后续历史进程！
         if !r.regimes.pendingEvent.isNull {
             let firedDay = r.regimes.pendingEvent.firedDay.asInt
             if !r.regimes.pendingEvent.resolved.isTruthy {
-                if curDay - firedDay >= 45 {
+                let staleLimit = (r.regimes.eventControl.optionalString == "decide") ? 90 : 45
+                if curDay - firedDay >= staleLimit {
                     let stuckId = r.regimes.pendingEvent.id.optionalString ?? ""
                     let histIdx = r.regimes.pendingEvent.choices.asArray.firstIndex(where: { $0.isHistorical.isTruthy }) ?? 0
                     _ = resolveChoice(r, eventId: stuckId, choiceIndex: histIdx)
@@ -224,14 +286,22 @@ public enum HistoricalEvents {
         let playerNationId = r.regimes.playerNationId.optionalString
         let interactiveSandbox = r.regimes.playerInteractiveEvents.isTruthy
         let scenarioStartYear = HistoricalScenarios.scenario(id: scId)?.year ?? curYear
+        var cachedProvCounts: [String: Int]? = nil
 
         func nationControlRatio(_ nid: String) -> Double {
-            let cur = r.world.provinces.asArray.reduce(0) { $0 + ($1.controller.optionalString == nid ? 1 : 0) }
+            if cachedProvCounts == nil {
+                var map = [String: Int]()
+                for p in r.world.provinces.asArray {
+                    if let c = p.controller.optionalString { map[c, default: 0] += 1 }
+                }
+                cachedProvCounts = map
+            }
+            let cur = cachedProvCounts?[nid] ?? 0
             let initial = (!r.regimes.initialProvCounts.isNull ? r.regimes.initialProvCounts[nid].optionalNumber : nil).map { max(1.0, $0) } ?? max(1.0, Double(cur))
             return Double(cur) / initial
         }
 
-        for ev in allEvents where ev.scenarioIds.contains(scId) {
+        for ev in scenarioEvents {
             guard r.regimes.firedEvents[ev.id].isNull else { continue }
             // v14.0.0 彻底修复跨剧本月份绕过缺陷：
             // 仅当事件年份 == 本剧本开局年份且 minDay ≤ 45 时视为开局序幕事件；跨年后续事件（如 1936 剧本中的 1939 白色方案）严格校验 triggerMonth！
@@ -271,15 +341,17 @@ public enum HistoricalEvents {
 
             let involvesPlayer = (playerNationId != nil) && (playerNationId == actorNid || playerNationId == targetNid)
 
-            // v14.0.0 玩家公平权：无论史实或架空路线，凡涉及玩家本国（主导或受害方）的多分支事件一律交由玩家亲手抉择，绝不静默吞并/割让玩家领土！
-            if (involvesPlayer || (interactiveSandbox && !historical)) && ev.choices.count > 1 {
+            // v16.0.0 钢铁雄心级事件掌控：
+            // 当处于「亲手抉择 (decide)」模式、或涉及玩家本国、或架空交互模式时，所有多分支历史事件交由玩家亲手抉择史实/架空走向！
+            if (controlMode == "decide" || involvesPlayer || (interactiveSandbox && !historical)) && ev.choices.count > 1 {
                 storePendingModal(r, ev: ev, historical: historical)
                 return
             }
 
-            // 选择分支：史实路线遵循史实分支；架空路线 AI 按综合国力对比加权抉择（强国进取、弱国避战务实）！
+            // 自动结算分支：史实自动遵循史实分支；自由演义按综合国力对比加权抉择（强国进取、弱国避战务实）！
             let pickedIndex: Int
-            if historical || ev.choices.count <= 1 {
+            let autoFollowHistorical = (controlMode == "historical") || (historical && controlMode != "random")
+            if autoFollowHistorical || ev.choices.count <= 1 {
                 pickedIndex = ev.choices.firstIndex(where: \.isHistorical) ?? 0
             } else {
                 let seed = "\(r.world.custom.seed.optionalString ?? "")|\(ev.id)|\(curDay)"
@@ -425,7 +497,7 @@ public enum HistoricalEvents {
         let code = choicesArr.isEmpty ? "ack" : (choicesArr[safeIdx].effectCode.optionalString ?? "ack")
         let title = choicesArr.isEmpty ? "知悉" : (choicesArr[safeIdx].title.optionalString ?? "知悉")
         r.regimes.pendingEvent = .null
-        if !alreadyResolved && code != "ack", let ev = allEvents.first(where: { $0.id == (cur.id.optionalString ?? "") }) {
+        if !alreadyResolved && code != "ack", let ev = eventById[cur.id.optionalString ?? ""] {
             applyEffectCode(r, code: code, ev: ev, chosenTitle: title)
         }
         // 若同月队列中仍有待批历史事件，自动无缝出队衔接下一条

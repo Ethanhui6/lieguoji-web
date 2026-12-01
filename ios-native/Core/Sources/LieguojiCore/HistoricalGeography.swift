@@ -362,17 +362,42 @@ public enum HistoricalGeography {
             }
             guard touchesRegion, river.points.count >= 2 else { continue }
 
-            // v11.0.0 先以 ≤ 0.25° 细步长细分整条河道并保留全河进度 t∈[0,1]，实现精确海岸线截断与下游入图自然河宽！
+            // v16.0.0：向心 Catmull-Rom 样条 + 确定性自然河谷微曲折（彻底根除直线折角与生硬人工感）
             var densePts = [(lon: Double, lat: Double, t: Double)]()
             let totalVerts = river.points.count
+            var seedHash: UInt64 = 1469598103934665603
+            for b in river.name.utf8 { seedHash = (seedHash ^ UInt64(b)) &* 1099511628211 }
+            let phaseA = Double(seedHash & 0xFFFF) / 65535.0 * Double.pi * 2.0
+            let phaseB = Double((seedHash >> 16) & 0xFFFF) / 65535.0 * Double.pi * 2.0
+
             for i in 0..<(totalVerts - 1) {
-                let a = river.points[i], b = river.points[i + 1]
-                let segDeg = hypot(b.lon - a.lon, b.lat - a.lat)
-                let steps = max(1, Int((segDeg / 0.25).rounded(.up)))
+                let p0 = river.points[max(0, i - 1)]
+                let p1 = river.points[i]
+                let p2 = river.points[i + 1]
+                let p3 = river.points[min(totalVerts - 1, i + 2)]
+                let segDeg = hypot(p2.lon - p1.lon, p2.lat - p1.lat)
+                let steps = max(3, Int((segDeg / 0.16).rounded(.up)))
+                let dx = p2.lon - p1.lon, dy = p2.lat - p1.lat
+                let dLen = max(1e-6, segDeg)
+                let nx = -dy / dLen, ny = dx / dLen
+                // 河谷微曲折幅度：中下游平原较婉转，源头与入海口收敛归顺
+                let meanderAmp = min(0.11, segDeg * 0.055)
                 for s in 0..<steps {
                     let u = Double(s) / Double(steps)
+                    let u2 = u * u, u3 = u2 * u
+                    // Catmull-Rom cubic interpolation
+                    let lonCR = 0.5 * ((2.0 * p1.lon) + (-p0.lon + p2.lon) * u
+                        + (2.0 * p0.lon - 5.0 * p1.lon + 4.0 * p2.lon - p3.lon) * u2
+                        + (-p0.lon + 3.0 * p1.lon - 3.0 * p2.lon + p3.lon) * u3)
+                    let latCR = 0.5 * ((2.0 * p1.lat) + (-p0.lat + p2.lat) * u
+                        + (2.0 * p0.lat - 5.0 * p1.lat + 4.0 * p2.lat - p3.lat) * u2
+                        + (-p0.lat + 3.0 * p1.lat - 3.0 * p2.lat + p3.lat) * u3)
                     let tGlobal = (Double(i) + u) / Double(max(1, totalVerts - 1))
-                    densePts.append((a.lon + (b.lon - a.lon) * u, a.lat + (b.lat - a.lat) * u, tGlobal))
+                    let env = sin(tGlobal * Double.pi) // 0 at source and mouth, 1 in mid-valley
+                    let w1 = sin(tGlobal * Double(totalVerts) * 2.4 + phaseA)
+                    let w2 = sin(tGlobal * Double(totalVerts) * 5.7 + phaseB) * 0.42
+                    let offset = (w1 + w2) * meanderAmp * env
+                    densePts.append((lonCR + nx * offset, latCR + ny * offset, tGlobal))
                 }
             }
             let lastPt = river.points[totalVerts - 1]
@@ -385,16 +410,16 @@ public enum HistoricalGeography {
                 let inFrame = xy.x >= minX && xy.x <= maxX && xy.y >= minY && xy.y <= maxY
                 if inFrame && isLandAt(xy.x, xy.y) {
                     if let prev = current.last {
-                        if hypot(xy.x - prev.x, xy.y - prev.y) > 2.2 { current.append((xy.x, xy.y, pt.t)) }
+                        if hypot(xy.x - prev.x, xy.y - prev.y) > 1.6 { current.append((xy.x, xy.y, pt.t)) }
                     } else {
                         current.append((xy.x, xy.y, pt.t))
                     }
                 } else {
                     if inFrame && !current.isEmpty {
-                        // 在真实海岸线精确收尾（极短 0.15 贴岸，绝不穿海伸入公海！）
+                        // 自然延伸至海岸水线处优雅入海（避免半途突兀截断，同时绝不穿海伸入公海）
                         let prev = current[current.count - 1]
-                        let ex = prev.x + (xy.x - prev.x) * 0.15
-                        let ey = prev.y + (xy.y - prev.y) * 0.15
+                        let ex = prev.x + (xy.x - prev.x) * 0.42
+                        let ey = prev.y + (xy.y - prev.y) * 0.42
                         current.append((ex, ey, pt.t))
                     }
                     if current.count >= 2 { segments.append(current) }
@@ -403,7 +428,7 @@ public enum HistoricalGeography {
             }
             if current.count >= 2 { segments.append(current) }
 
-            let tierScale: Double = river.tier >= 3 ? 1.32 : (river.tier == 2 ? 0.96 : 0.68)
+            let tierScale: Double = river.tier >= 3 ? 1.24 : (river.tier == 2 ? 0.90 : 0.62)
             for seg in segments {
                 let rawXY = seg.map { ($0.x, $0.y) }
                 let smooth = CreationMap.riverPath(rawXY)
@@ -419,22 +444,39 @@ public enum HistoricalGeography {
         let n = path.count
         guard n >= 2 else { return }
         let baseWidth = (Native.fr(0.125) / CreationMap.worldPerMap) * widthScale
+        var segNormals = [(Double, Double)]()
+        segNormals.reserveCapacity(n - 1)
+        for i in 0..<(n - 1) {
+            let dx = path[i + 1].0 - path[i].0
+            let dy = path[i + 1].1 - path[i].1
+            let d = max(1e-6, hypot(dx, dy))
+            segNormals.append((-dy / d, dx / d))
+        }
         var left = [(Double, Double)]()
         var right = [(Double, Double)]()
         left.reserveCapacity(n)
         right.reserveCapacity(n)
         for i in 0..<n {
-            let a = path[max(0, i - 1)]
-            let b = path[min(n - 1, i + 1)]
-            let d = hypot(b.0 - a.0, b.1 - a.1)
+            let nPrev = segNormals[max(0, i - 1)]
+            let nNext = segNormals[min(n - 2, i)]
+            let sx = nPrev.0 + nNext.0, sy = nPrev.1 + nNext.1
+            let sLen = hypot(sx, sy)
+            let ux: Double, uy: Double, miterMult: Double
+            if sLen < 1e-4 {
+                ux = nNext.0; uy = nNext.1; miterMult = 1.0
+            } else {
+                ux = sx / sLen; uy = sy / sLen
+                let dot = max(0.48, abs(ux * nNext.0 + uy * nNext.1))
+                miterMult = min(1.45, 1.0 / dot)
+            }
             let localFrac = Double(i) / Double(max(1, n - 1))
             let progress = max(0.0, min(1.0, tStart + (tEnd - tStart) * localFrac))
-            let thickness = (0.58 + progress * 0.92) * 1.42
-            let r = thickness * baseWidth * 0.5
-            let nx = d > 1e-6 ? -(b.1 - a.1) / d * r : 0
-            let ny = d > 1e-6 ? (b.0 - a.0) / d * r : 0
-            left.append((path[i].0 + nx, path[i].1 + ny))
-            right.append((path[i].0 - nx, path[i].1 - ny))
+            // v16.0.0 真实水文渐宽曲线：0.16 纤细发源溪流 → 顺滑幂律汇聚 → 入海口优雅喇叭微张
+            let estuaryFlare = progress > 0.86 ? pow((progress - 0.86) / 0.14, 1.6) * 0.34 : 0.0
+            let thickness = (0.16 + pow(progress, 0.72) * 1.18 + estuaryFlare) * 1.32
+            let r = thickness * baseWidth * 0.5 * miterMult
+            left.append((path[i].0 + ux * r, path[i].1 + uy * r))
+            right.append((path[i].0 - ux * r, path[i].1 - uy * r))
         }
         for i in 0..<(n - 1) {
             for p in [left[i], right[i], left[i + 1], right[i], right[i + 1], left[i + 1]] {

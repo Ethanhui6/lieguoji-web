@@ -200,6 +200,73 @@ public enum Triangulation {
 public enum MapLayers {
     /// Reference-paper river colour (original-play-renderer: ORIGINAL_PRESETS[7] rivers [.38, .69, .74]).
     public static let river = RGB(0.38, 0.69, 0.74)
+
+    /// v16.0.0：将 `world.bin` / `HistoricalGeography` 的标准 6 顶点双三角河带 `[x, y]` 升级为 4 浮点每顶点
+    /// `(x, y, across ∈ [-1, 1], along)` 解析河道网格（100% 向下兼容旧存档）：
+    /// - 沿横截面扩展 1.42× 供 GPU 河岸柔影、fwidth 抗锯齿与水深明暗过渡；
+    /// - 自动检测河源起笔处并对前 3 段作平滑收尖，彻底告别钝头贴片感！
+    public static func stylizedRiverMesh(from raw: [Float]) -> [Float] {
+        let quadCount = raw.count / 12 // 6 vertices × 2 floats per quad
+        guard quadCount > 0 else { return [] }
+        var out = [Float]()
+        out.reserveCapacity(quadCount * 24) // 6 vertices × 4 floats
+
+        var along: Float = 0
+        var prevL1 = SIMD2<Float>(.nan, .nan)
+        var prevR1 = SIMD2<Float>(.nan, .nan)
+        var segInRun = 0
+        let bankExpand: Float = 1.42
+
+        for q in 0..<quadCount {
+            let base = q * 12
+            let l0 = SIMD2<Float>(raw[base + 0], raw[base + 1])
+            let r0 = SIMD2<Float>(raw[base + 2], raw[base + 3])
+            let l1 = SIMD2<Float>(raw[base + 4], raw[base + 5])
+            let r1 = SIMD2<Float>(raw[base + 8], raw[base + 9])
+
+            let connected: Bool
+            if prevL1.x.isFinite {
+                let dL = hypot(l0.x - prevL1.x, l0.y - prevL1.y)
+                let dR = hypot(r0.x - prevR1.x, r0.y - prevR1.y)
+                connected = dL < 0.15 && dR < 0.15
+            } else {
+                connected = false
+            }
+            if !connected {
+                along = 0
+                segInRun = 0
+            }
+            let c0 = (l0 + r0) * 0.5
+            let c1 = (l1 + r1) * 0.5
+            let segLen = hypot(c1.x - c0.x, c1.y - c0.y)
+            let along0 = along
+            let along1 = along + segLen
+
+            // 河源自然收尖（前 3 节从 0.36 平滑过渡至 1.0）
+            let t0: Float = segInRun < 3 ? (0.36 + 0.64 * Float(segInRun) / 3.0) : 1.0
+            let t1: Float = (segInRun + 1) < 3 ? (0.36 + 0.64 * Float(segInRun + 1) / 3.0) : 1.0
+
+            let el0 = c0 + (l0 - c0) * (bankExpand * t0)
+            let er0 = c0 + (r0 - c0) * (bankExpand * t0)
+            let el1 = c1 + (l1 - c1) * (bankExpand * t1)
+            let er1 = c1 + (r1 - c1) * (bankExpand * t1)
+
+            // Emit 6 vertices: (el0, -1, along0), (er0, +1, along0), (el1, -1, along1),
+            //                  (er0, +1, along0), (er1, +1, along1), (el1, -1, along1)
+            out.append(el0.x); out.append(el0.y); out.append(-1.0); out.append(along0)
+            out.append(er0.x); out.append(er0.y); out.append(1.0);  out.append(along0)
+            out.append(el1.x); out.append(el1.y); out.append(-1.0); out.append(along1)
+            out.append(er0.x); out.append(er0.y); out.append(1.0);  out.append(along0)
+            out.append(er1.x); out.append(er1.y); out.append(1.0);  out.append(along1)
+            out.append(el1.x); out.append(el1.y); out.append(-1.0); out.append(along1)
+
+            prevL1 = l1
+            prevR1 = r1
+            along = along1
+            segInRun += 1
+        }
+        return out
+    }
     /// FMS_STATE_LINE_WIDTH and FMS_COAST_LINE_WIDTH: 0.25 world units of the original → map units.
     public static let lineWidth: Float = 0.25 / (240.0 / 1600.0)
     public static let coastColor = RGB(hex: 0x5F5F5F)

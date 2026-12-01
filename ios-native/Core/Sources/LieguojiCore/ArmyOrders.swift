@@ -38,10 +38,33 @@ public enum ArmyOrders {
     // MARK: Commands (army-commands47)
     enum Action: Equatable { case halt; case move(province: Int, retreat: Bool) }
     struct Refused: Error { let reason: String }
+    /// v16.0.0 单 tick O(1) 交锋部队哈希集缓存（WeakRun 防 Linux ARC ObjectIdentifier 复用），消除每支军令重复 O(E+C) 线性扫描 engagements 与 forceContacts。
+    private static var engagedCache: (weakRun: WeakRun, tick: Double, engCount: Int, pairCount: Int, aRev: Double, ids: Set<String>)?
     static func engaged(_ r: JS, _ a: JS) -> Bool {
-        let id = a.id.asString, k = Daily.key("army", id)
-        return a.status.asString == "fighting" || r.battles.engagements.asArray.contains { $0.armies.asArray.contains { $0.asString == id } }
-            || r.forceContacts.pairs.asArray.contains { $0.a.asString == k || $0.b.asString == k }
+        if a.status.asString == "fighting" { return true }
+        let id = a.id.asString
+        let tick = r.clock.tick.asNumber
+        let engs = r.battles.engagements.asArray
+        let pairs = r.forceContacts.pairs.asArray
+        let aRev = r.armyPositions.revision.asNumber
+        if engagedCache == nil || engagedCache!.weakRun.ref !== r || engagedCache!.tick != tick
+            || engagedCache!.engCount != engs.count || engagedCache!.pairCount != pairs.count || engagedCache!.aRev != aRev {
+            var set = Set<String>()
+            for e in engs {
+                for aid in e.armies.asArray { set.insert(aid.asString) }
+            }
+            for p in pairs {
+                let pa = p.a.asString, pb = p.b.asString
+                if pa.hasPrefix("[\"army\",\"") && pa.hasSuffix("\"]") {
+                    set.insert(String(pa.dropFirst(9).dropLast(2)))
+                }
+                if pb.hasPrefix("[\"army\",\"") && pb.hasSuffix("\"]") {
+                    set.insert(String(pb.dropFirst(9).dropLast(2)))
+                }
+            }
+            engagedCache = (WeakRun(r), tick, engs.count, pairs.count, aRev, set)
+        }
+        return engagedCache!.ids.contains(id)
     }
     static func safeRetreatEnd(_ r: JS, _ here: Armies.Located, _ space: [Armies.Located]) -> Bool {
         guard let p = here.province, !engaged(r, here.army), RunWindow.access(r, here.army.nationId.asString, p.controller.asString) else { return false }
@@ -171,7 +194,14 @@ public enum ArmyOrders {
             guard let target = g.targetCell(province: province) else { return .failure(Refused(reason: "目标不在当前地图的实际海陆网格中。")) }
             if target == travel.nodes.last && travel.status == .moving { return .failure(Refused(reason: "军队正在前往这个目标。")) }
             let original = !r.originalArmy47.isNull && r.originalArmy47.paths.optionalNumber == 1
-            let anchor = original ? r.world.provinces.asArray.first { $0.id.asString == a.provinceId.asString }?.controller.asString : nil
+            let anchor: String? = {
+                guard original else { return nil }
+                let idxById = RunWindow.provinceIndexById(r)
+                if let idx = idxById[a.provinceId.asString], idx < r.world.provinces.length {
+                    return r.world.provinces[idx].controller.asString
+                }
+                return nil
+            }()
             let allowSea = r.reorganization.active[id].isNull
             let strictMaritime = UnitKinds.enabled && r.regimes.enabled.isTruthy && allowSea && (Naval.sea?.ports.isEmpty == false)
             let allowedEmbarkPorts: Set<Int> = strictMaritime ? cachedEmbarkPorts(r, nation: nation) : []
@@ -254,7 +284,7 @@ public enum ArmyOrders {
     @discardableResult
     static func issue(_ r: JS, _ id: String, _ action: Action, player: Bool = false, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil) -> Bool {
         guard case .success(let value) = resolve(r, id, action, space: preSpace, here: preHere) else { return false }
-        let a = preHere?.army ?? r.world.armies.asArray.first { $0.id.asString == id }!
+        guard let a = preHere?.army ?? r.world.armies.asArray.first(where: { $0.id.asString == id }) else { return false }
         r.armyPositions.records[id] = value.travel
         a.route = .array(); a.progress = JS(0)
         var retreat = a.status.asString == "retreating"
@@ -904,8 +934,13 @@ public enum ArmyOrders {
                 break
             }
             if let p = chosen {
-                let c = provinces[p].controller.asString, enemy = enemySet.contains(c) ? c : enemyAt(provinces[p].id.asString)!
-                row.targetId = provinces[p].id.clone(); row.campaignId = JS(en.first { $0.nation == enemy }!.campaign); row.issuedTick = JS(tick)
+                let c = provinces[p].controller.asString
+                let enemy = enemySet.contains(c) ? c : (enemyAt(provinces[p].id.asString) ?? en.first?.nation ?? c)
+                row.targetId = provinces[p].id.clone()
+                if let camp = en.first(where: { $0.nation == enemy })?.campaign ?? en.first?.campaign {
+                    row.campaignId = JS(camp)
+                }
+                row.issuedTick = JS(tick)
                 note(c == nation || RunWindow.access(r, nation, c) ? "supporting" : "attacking", "按原目标优先级选定真实陆地，并通过当前外交通行和海陆路径校验。")
                 continue
             }

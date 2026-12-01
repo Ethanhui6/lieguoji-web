@@ -373,13 +373,11 @@ struct TitleView: View {
         .sheet(isPresented: $creating) {
             NewWorldSheet(
                 start: { options in
+                    // v16.0.0：在关闭创建弹窗之前同步切至 .founding 并锁入所选模板底图，彻底消除 230ms 闪回随机标题地图的割裂感！
+                    model.prepareLaunch(for: options)
                     creating = false
                     pendingLaunchTask?.cancel()
                     pendingLaunchTask = Task { @MainActor in
-                        if !ShotTour.on {
-                            try? await Task.sleep(nanoseconds: 230_000_000)
-                        }
-                        guard !Task.isCancelled else { return }
                         await model.generate(options)
                     }
                 },
@@ -387,20 +385,20 @@ struct TitleView: View {
                     creating = false
                     pendingLaunchTask?.cancel()
                     pendingLaunchTask = Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 210_000_000)
+                        try? await Task.sleep(nanoseconds: 180_000_000)
                         guard !Task.isCancelled else { return }
                         model.openEditor(options)
                     }
                 },
                 startScenario: { scenario in
+                    let customHash = scenario.customHeightsBase64?.count ?? 0
+                    let cacheKey = "\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(customHash)"
+                    let cachedPreview = HistoricalThumbnailCache.shared.image(for: cacheKey)
+                    model.prepareLaunch(forScenario: scenario, preview: cachedPreview)
                     creating = false
                     pendingLaunchTask?.cancel()
                     pendingLaunchTask = Task { @MainActor in
-                        if !ShotTour.on {
-                            try? await Task.sleep(nanoseconds: 230_000_000)
-                        }
-                        guard !Task.isCancelled else { return }
-                        await model.generateHistorical(scenario)
+                        await model.generateHistorical(scenario, preview: cachedPreview)
                     }
                 },
                 drawScenario: { scenario in
@@ -424,11 +422,17 @@ struct TitleView: View {
         }
         .sheet(isPresented: $archive) {
             WorldArchiveSheet(model: model, open: { world in
+                model.prepareLaunch(
+                    title: world.title,
+                    subtitle: "\(world.date) · \(world.nations) 国",
+                    seal: "续",
+                    badge: "世界卷宗",
+                    preview: nil,
+                    phase: .generating
+                )
                 archive = false
                 pendingLaunchTask?.cancel()
                 pendingLaunchTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 220_000_000)
-                    guard !Task.isCancelled else { return }
                     await model.openArchived(world)
                 }
             }, onCloudOpened: { archive = false })
@@ -613,7 +617,7 @@ struct NewWorldSheet: View {
     @State private var seedCopySerial = 0
     @State private var selectedPreset: String? = nil
     private var seed: String { options.seed.isEmpty ? rolled : options.seed }
-    private var chosen: GameModel.NewWorld { var o = options; o.seed = seed; return o }
+    private var chosen: GameModel.NewWorld { var o = options; o.seed = seed; o.launchPreview = terrain; return o }
     struct ScenarioPreset: Identifiable {
         let id: String; let title: String; let note: String; let seal: String; let symbol: String
         let template: String; let nations: Int; let provinces: Int; let relations: String; let cultures: Set<String>
@@ -1298,15 +1302,117 @@ private struct TerrainSilhouette: View {
     }
 }
 
+/// v16.0.0 模板一致加载底图层：
+/// 在点击「生成地图 / 开始剧本」瞬间即呈现所选模板/历史剧本的真实山河预览图 + 舆图铭牌，
+/// 待新世界 Metal 丹青展卷启动后（reveal 0.04→0.26）以丝滑溶叠退场，全程 0ms 绝不露出旧的随机标题地图！
+struct LaunchingBackdropView: View {
+    let backdrop: GameModel.LaunchingBackdrop
+    @ObservedObject var controller: MapController
+    let ocean: String
+    @State private var breathe = false
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { _ in
+            let reveal = controller.revealNow ?? controller.reveal
+            // ShotTour 截 02-founding..02e-borders 时保证展示纯 Metal 展卷各阶段
+            let opacity: Double = {
+                if ShotTour.on && reveal >= 0.025 { return 0 }
+                if reveal <= 0.04 { return 1.0 }
+                if reveal >= 0.28 { return 0.0 }
+                return Double(1.0 - (reveal - 0.04) / 0.24)
+            }()
+
+            ZStack {
+                Theme.seaColor(ocean)
+                if let img = backdrop.image {
+                    Image(uiImage: img)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                        .scaleEffect(breathe ? 1.045 : 1.01)
+                        .animation(.easeInOut(duration: 5.5).repeatForever(autoreverses: true), value: breathe)
+                } else {
+                    LinearGradient(
+                        colors: [
+                            Theme.seaColor(ocean),
+                            Theme.seaColor(ocean).opacity(0.84),
+                            Color(red: 0.14, green: 0.17, blue: 0.21)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                }
+
+                // 宣纸暖光与四边暗角，让顶铭牌与底开卷卡极清可读同时完整展示所选模板版图轮廓
+                LinearGradient(
+                    stops: [
+                        .init(color: Color.black.opacity(0.46), location: 0.0),
+                        .init(color: Color.black.opacity(0.10), location: 0.28),
+                        .init(color: Color.black.opacity(0.12), location: 0.68),
+                        .init(color: Color.black.opacity(0.52), location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+
+                VStack(spacing: 0) {
+                    // 顶部模板/剧本宣纸御铭卡
+                    HStack(spacing: 11) {
+                        SealFace(text: backdrop.seal, size: 32)
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            Text(backdrop.title)
+                                .font(Theme.kai(19))
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                            Text(backdrop.subtitle)
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.ink2)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        Text(backdrop.badge)
+                            .font(Theme.sans(10.5, weight: .semibold))
+                            .foregroundStyle(Theme.seal)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Theme.seal.opacity(0.11), in: Capsule())
+                            .fixedSize()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: 368)
+                    .background(Theme.paperLight.opacity(0.95), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .stroke(SplashView.gold.opacity(0.55), lineWidth: 1.0)
+                    )
+                    .shadow(color: Color.black.opacity(0.22), radius: 10, y: 4)
+                    .padding(.top, 58)
+                    .padding(.horizontal, 18)
+
+                    Spacer()
+                }
+            }
+            .opacity(opacity)
+        }
+        .onAppear { breathe = true }
+    }
+}
+
 // 引擎建世铺卷过场：宣纸暖光水墨晕圈 + 鎏金经纬微环 + 书法朱印「开卷」，零离屏模糊。
 struct GeneratingView: View {
     let note: String
+    var hasBackdrop: Bool = false
     @State private var pulse = false
     @State private var spin = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         ZStack {
-            MemorialPaper(rules: false).ignoresSafeArea()
+            if hasBackdrop {
+                Theme.paper.opacity(0.52).ignoresSafeArea()
+            } else {
+                MemorialPaper(rules: false).ignoresSafeArea()
+            }
             VStack(spacing: 18) {
                 ZStack {
                     // 宣纸微暖水墨晕环（纯渐变，零离屏开销）

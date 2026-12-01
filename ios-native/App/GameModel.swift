@@ -134,6 +134,17 @@ import LieguojiCore
     private var recentlyResolvedEventIds: [String: Date] = [:]
     /// v8.0.0 当前对局的历史剧本推演路线（`"historical"` 史实路线 / `"sandbox"` 架空路线）
     @Published var activeHistoricalRoute: String = "historical"
+    /// v16.0.0 钢铁雄心级事件主导权（`"decide"` 亲手抉择 / `"historical"` 史实自动 / `"random"` 自由演义）
+    @Published var activeEventControl: String = "decide"
+    /// v16.0.0 无缝模板匹配加载底图：点击开局瞬间即以当前所选模板/历史剧本真实预览图无缝覆盖随机标题底图，直至新世界 Metal 丹青展卷平滑接管。
+    struct LaunchingBackdrop {
+        let image: UIImage?
+        let title: String
+        let subtitle: String
+        let seal: String
+        let badge: String
+    }
+    @Published var launchingBackdrop: LaunchingBackdrop? = nil
     /// A one-line notice for the game screen (e.g. the computer's link broke).
     @Published var notice: String?
 
@@ -608,8 +619,8 @@ import LieguojiCore
             default: base = (32, 44)
             }
         }
-        if let rtt = remoteRTTMs, rtt > 300 {
-            let factor = rtt > 600 ? 1.45 : 1.25
+        if let rtt = remoteRTTMs, rtt > 220 {
+            let factor = rtt > 700 ? 1.75 : (rtt > 450 ? 1.45 : 1.22)
             let adapted = min(850, Int((Double(base.intervalMs) * factor).rounded()))
             return (base.days, adapted)
         }
@@ -1175,6 +1186,7 @@ import LieguojiCore
         toTitle()
     }
     private func toTitle() {
+        launchingBackdrop = nil
         controller.interactive = false; controller.drifting = true; controller.reveal = 1
         phase = .title
     }
@@ -1248,6 +1260,8 @@ import LieguojiCore
         var rebelMode: String = "historical"
         /// 真实历史剧本或创意工坊自定义地图（非空时跳过随机模板并直接按剧本山河/列国开局）。
         var historicalScenario: HistoricalScenario? = nil
+        /// v16.0.0 建世前预览缩略图（同步带入加载页背景，杜绝切屏闪回随机标题地图）。
+        var launchPreview: UIImage? = nil
         /// One city per province; dynamically scales with selected mesh tier (20K=480, 60K=1200, 120K=2400).
         var provinceCount: Int {
             let cap = NativeHost.selectedResolutionTier.maxProvinces
@@ -1255,11 +1269,84 @@ import LieguojiCore
         }
     }
 
+    /// v16.0.0 同步预热并锁定与所选模板/剧本完全一致的加载底图，在弹窗收起之前切换 `.founding`，0ms 彻底消除标题页旧图闪现！
+    func prepareLaunch(title: String, subtitle: String, seal: String, badge: String, preview: UIImage?, phase targetPhase: Phase = .founding) {
+        launchingBackdrop = LaunchingBackdrop(image: preview, title: title, subtitle: subtitle, seal: seal, badge: badge)
+        controller.drifting = false
+        if targetPhase == .founding {
+            controller.foundingStage = 0
+            controller.reveal = 0
+            generationNote = "正在勘测所选山河模板"
+        } else {
+            generationNote = "正在展开历史卷宗"
+        }
+        phase = targetPhase
+    }
+
+    func prepareLaunch(for options: NewWorld) {
+        if let sc = options.historicalScenario {
+            prepareLaunch(forScenario: sc, preview: options.launchPreview)
+            return
+        }
+        let tplName = Names.templates.first(where: { $0.id == options.template })?.name ?? options.template
+        let badge = "\(options.nations) 国 · \(options.provinceCount) 州"
+        prepareLaunch(
+            title: "\(tplName) · 架空新世",
+            subtitle: options.relations == "war" ? "群雄混战 · 四方争霸" : "列国并立 · 渐起争端",
+            seal: "新",
+            badge: badge,
+            preview: options.launchPreview,
+            phase: .founding
+        )
+        if options.launchPreview == nil, let inputs = previewInputs {
+            let seed = options.seed.isEmpty ? String(UInt32.random(in: 0...UInt32.max)) : options.seed
+            let tpl = options.template
+            let n = options.nations
+            Task { @MainActor [weak self] in
+                let res = await Task.detached(priority: .userInitiated) {
+                    terrainThumbnail(inputs, seed: seed, template: tpl, previewNations: n)
+                }.value
+                guard let self, self.phase == .founding, let img = res?.image else { return }
+                if let cur = self.launchingBackdrop, cur.image == nil {
+                    self.launchingBackdrop = LaunchingBackdrop(image: img, title: cur.title, subtitle: cur.subtitle, seal: cur.seal, badge: cur.badge)
+                }
+            }
+        }
+    }
+
+    func prepareLaunch(forScenario sc: HistoricalScenario, preview: UIImage? = nil) {
+        let customHash = sc.customHeightsBase64?.count ?? 0
+        let cacheKey = "\(sc.id)|\(sc.region.rawValue)|\(sc.nations.count)|\(customHash)"
+        let resolvedPreview = preview ?? HistoricalThumbnailCache.shared.image(for: cacheKey)
+        let routeTag = (sc.eventControl == "decide") ? "亲手抉择" : ((sc.historicalRoute == "sandbox") ? "架空演义" : "史实路线")
+        prepareLaunch(
+            title: sc.title,
+            subtitle: "\(sc.yearDisplayText) · \(sc.eraName) · \(routeTag)",
+            seal: "史",
+            badge: "\(sc.nations.count) 势力 · \(sc.region.title)",
+            preview: resolvedPreview,
+            phase: .founding
+        )
+        if resolvedPreview == nil, let inputs = previewInputs {
+            Task { @MainActor [weak self] in
+                let img = await Task.detached(priority: .userInitiated) {
+                    HistoricalThumbnailCache.renderScenario(sc, inputs: inputs)
+                }.value
+                guard let self, let img else { return }
+                HistoricalThumbnailCache.shared.store(img, for: cacheKey)
+                if self.phase == .founding, let cur = self.launchingBackdrop, cur.image == nil {
+                    self.launchingBackdrop = LaunchingBackdrop(image: img, title: cur.title, subtitle: cur.subtitle, seal: cur.seal, badge: cur.badge)
+                }
+            }
+        }
+    }
+
     /// 一键开局历史剧本或创意工坊地图（支持 100 国与 20K/60K/120K 高精州郡）。
-    func generateHistorical(_ scenario: HistoricalScenario) async {
+    func generateHistorical(_ scenario: HistoricalScenario, preview: UIImage? = nil) async {
         let cap = NativeHost.selectedResolutionTier.maxProvinces
         var nw = NewWorld()
         nw.historicalScenario = scenario
+        nw.launchPreview = preview
         nw.rebelMode = scenario.rebelMode ?? "historical"
         nw.nations = max(2, min(100, scenario.nations.count))
         nw.provinces = String(max(nw.nations, min(cap, scenario.provinceCount)))
@@ -1292,6 +1379,11 @@ import LieguojiCore
         controller.troopBarColors = [:]
         controller.effects = MapEffects()
         controller.activeHistoricalRegion = options.historicalScenario?.region.rawValue ?? ""
+        activeHistoricalRoute = options.historicalScenario?.historicalRoute ?? "historical"
+        activeEventControl = options.historicalScenario?.eventControl ?? (options.historicalScenario != nil ? "decide" : "historical")
+        if launchingBackdrop == nil {
+            prepareLaunch(for: options)
+        }
         if let eraOverride = options.historicalScenario?.eraOverride, !eraOverride.isEmpty {
             controller.activeHistoricalEra = eraOverride
             GameFeel.shared.setHistoricalEra(eraOverride)
@@ -1362,6 +1454,7 @@ import LieguojiCore
             guard epoch == worldEpoch else { return }
             CrashBreadcrumb.mark("play.enter")
             generationNote = ""
+            launchingBackdrop = nil
             phase = .playing; controller.interactive = true
             ensureCloudConnectedNow()
             // A coast too broken for the provinces asked for: the engine took more.
@@ -1465,11 +1558,12 @@ import LieguojiCore
             }
             try checkWorld(epoch)
             generationNote = ""
+            launchingBackdrop = nil
             await reveal(world, mountBefore: mountBefore)
             try checkWorld(epoch)
             CrashBreadcrumb.mark("cont.playing")
             ensureCloudConnectedNow()
-        } catch { if epoch == worldEpoch { CrashBreadcrumb.mark("cont.error"); failure = "存档无法读取：\(error.localizedDescription)"; phase = .title } }
+        } catch { if epoch == worldEpoch { CrashBreadcrumb.mark("cont.error"); launchingBackdrop = nil; failure = "存档无法读取：\(error.localizedDescription)"; phase = .title } }
     }
 
     private func open(_ text: String) async throws -> WorldMap {
@@ -1694,7 +1788,7 @@ import LieguojiCore
                     }
                     let p = self.streamParams()
                     self.lastDays = p.days
-                    if let pushed = await self.native.streamBuffer.nextFrame(timeoutSeconds: 2.2) {
+                    if let pushed = await self.native.streamBuffer.nextFrame(timeoutSeconds: 5.5) {
                         nilRetries = 0
                         guard self.owns(ticket) else { continue }
                         let stats = self.native.streamBuffer.stats()
@@ -3494,7 +3588,24 @@ extension GameModel {
         o.organicBorders = true
         o.historicalScenario = historicalScenario
         o.historicalRoute = historicalScenario?.historicalRoute ?? "historical"
+        o.eventControl = historicalScenario?.eventControl ?? (historicalScenario != nil ? "decide" : nil)
         return o
+    }
+
+    /// v16.0.0 局内实时切换钢铁雄心级历史事件掌控模式（亲手抉择 ↔ 史实自动 ↔ 自由演义）
+    func setEventControl(_ mode: String) async {
+        let clean = (mode == "historical" || mode == "random") ? mode : "decide"
+        activeEventControl = clean
+        let res = await native.setEventControl(clean)
+        if !res.reason.isEmpty { notice = res.reason }
+    }
+
+    /// v16.0.0 局内实时切换历史推演路线（史实锁盟 ↔ 架空自由）
+    func setHistoricalRoute(_ route: String) async {
+        let clean = (route == "sandbox") ? "sandbox" : "historical"
+        activeHistoricalRoute = clean
+        let res = await native.setHistoricalRoute(clean)
+        if !res.reason.isEmpty { notice = res.reason }
     }
 
     /// v15.0.0 零失误历史事件决议：记录去重守卫、核验 RPC 返回、弱网自动退避重试 1 次，并始终解冻地图无缝恢复推演！

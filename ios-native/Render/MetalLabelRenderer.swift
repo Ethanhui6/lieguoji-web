@@ -211,6 +211,8 @@ final class MetalLabelRenderer {
     private var cityItems: [CityItem] = []
     private var mapWidth: Float = 1600
     private var mapHeight: Float = 900
+    private var troopGlyphCache: [String: (entries: [GlyphEntry], widthEm: Float)] = [:]
+    private var occupiedScratch: [(minX: Float, maxX: Float, minY: Float, maxY: Float)] = []
 
     var nameScale: Float = 1.0 {
         didSet {
@@ -221,6 +223,9 @@ final class MetalLabelRenderer {
     var showCities: Bool = true
     var selectedProvince: Int? = nil
     var revealAlpha: Float = 1.0
+    /// v16.0.0：手势拖屏/双指缩放/惯性滑行期间严格禁止 CoreText 光栅化与 16MB Mipmap 全图重建，锁定满帧丝滑手感！
+    var isInteracting: Bool = false
+    var hasDirtyMipmaps: Bool { atlasDirtyMipmaps }
 
     var isAnimating: Bool {
         let now = CACurrentMediaTime()
@@ -270,8 +275,9 @@ final class MetalLabelRenderer {
         scratchInk.reserveCapacity(144 * 144)
         scratchHalo.reserveCapacity(144 * 144)
         scratchRG.reserveCapacity(144 * 144 * 2)
-        // 预热常用数字与兵力符号字形，保证首帧 Blit 生成 Mipmap 后军牌数字立即清晰
-        for ch in "0123456789.万千亿+-· " { _ = ensureGlyph(ch) }
+        occupiedScratch.reserveCapacity(96)
+        // v16.0.0：预热数字、兵力/舰队军情前缀字形，运行中零 CoreText 阻塞与零图集重建
+        for ch in "0123456789.万千亿+-· 艘战退集守援征行海夺补巡航粮港★" { _ = ensureGlyph(ch) }
     }
 
     // MARK: - World Setup (Viewport-Independent!)
@@ -416,6 +422,7 @@ final class MetalLabelRenderer {
             let x: Float
             let y: Float
             let isCapital: Bool
+            let isSeat: Bool
             let province: Int
             let halfWPx: Float
             let halfHPx: Float
@@ -428,18 +435,19 @@ final class MetalLabelRenderer {
             guard c.x.isFinite, c.y.isFinite, !c.name.isEmpty else { continue }
             let isCap = marks[i] == .capital
             let isSeat = marks[i] == .provinceSeat
-            let fontSize: Float = isCap ? 11.2 : 9.4
+            let fontSize: Float = isCap ? 11.4 : 9.6
             let emW = Self.estimateTextEmWidth(c.name)
-            let halfW = max(14, emW * fontSize * 0.5 + 5)
-            let halfH: Float = isCap ? 9.5 : 8.0
+            // v16.0.0：大幅放宽地名留白间距（根治旧版密密麻麻扎堆叠字）
+            let halfW = max(26, emW * fontSize * 0.72 + 16)
+            let halfH: Float = isCap ? 15.5 : 13.0
             let orderRank = Double(max(0, map.meta.cities.count - i))
             let prio = (isCap ? 1_000_000_000.0 : 0.0) + (isSeat ? 500_000.0 : 0.0) + orderRank
-            cands.append(Candidate(text: c.name, x: c.x, y: c.y, isCapital: isCap, province: c.province, halfWPx: halfW, halfHPx: halfH, priority: prio))
+            cands.append(Candidate(text: c.name, x: c.x, y: c.y, isCapital: isCap, isSeat: isSeat, province: c.province, halfWPx: halfW, halfHPx: halfH, priority: prio))
         }
         cands.sort { $0.priority != $1.priority ? $0.priority > $1.priority : $0.text < $1.text }
 
-        // 二维空间网格哈希（格宽 90 世界单位；两城相距 > 260 单位时在 minScale 0.42 下亦绝无重叠）
-        let cellSize: Float = 90.0
+        // 二维空间网格哈希（格宽 110 世界单位，确保大地图全局留白呼吸感）
+        let cellSize: Float = 110.0
         let invCell: Float = 1.0 / cellSize
         var placed: [(x: Float, y: Float, hw: Float, hh: Float)] = []
         placed.reserveCapacity(cands.count)
@@ -453,7 +461,8 @@ final class MetalLabelRenderer {
         var result: [CityItem] = []
         result.reserveCapacity(cands.count)
         for c in cands {
-            var reqScale: Float = c.isCapital ? 0.42 : 1.05
+            // v16.0.0 分级显隐倍率：全图远景仅优雅呈现稀疏主要都城，拉近至战区再渐次绽放州治与小城，绝不密密麻麻压屏！
+            var reqScale: Float = c.isCapital ? 0.68 : (c.isSeat ? 1.58 : 2.38)
             let gx = Int32(floor(c.x * invCell))
             let gy = Int32(floor(c.y * invCell))
             let radius: Int32 = c.isCapital ? 3 : 2
@@ -473,11 +482,28 @@ final class MetalLabelRenderer {
                     }
                 }
             }
-            if c.isCapital { reqScale = min(reqScale, 2.2) }
+            if c.isCapital { reqScale = min(reqScale, 5.2) }
             let idx = placed.count
             placed.append((c.x, c.y, c.halfWPx, c.halfHPx))
             grid[cellKey(gx, gy), default: []].append(idx)
             result.append(CityItem(text: c.text, chars: Array(c.text), x: c.x, y: c.y, isCapital: c.isCapital, province: c.province, revealScale: reqScale, priority: c.priority))
+        }
+        // 预热前 24 座优先都城的字形（开局一次完成，拖屏时零光栅化、零卡顿）
+        for i in 0..<min(24, result.count) where result[i].isCapital {
+            var built: [GlyphEntry] = []
+            built.reserveCapacity(result[i].chars.count)
+            var adv: Float = 0
+            for ch in result[i].chars {
+                if let g = ensureGlyph(ch) {
+                    built.append(g)
+                    adv += g.advanceEm
+                }
+            }
+            if !built.isEmpty {
+                if built.count > 1 { adv += 0.06 * Float(built.count - 1) }
+                result[i].cachedGlyphs = built
+                result[i].cachedTotalAdv = adv
+            }
         }
         cityItems = result
     }
@@ -524,8 +550,9 @@ final class MetalLabelRenderer {
             shelfH = 0
         }
         if shelfY + gh + 2 > atlasHeight {
-            // 4096×2048 可容纳 4,000+ 不同汉字；极端情况重置时同时标记重烘焙国名缓冲并清空城市字形缓存
+            // 4096×2048 可容纳 4,000+ 不同汉字；极端情况重置时同时标记重烘焙国名缓冲并清空城市与兵牌字形缓存
             glyphs.removeAll(keepingCapacity: true)
+            troopGlyphCache.removeAll(keepingCapacity: true)
             for i in cityItems.indices { cityItems[i].cachedGlyphs = nil }
             bakedNationDirty = true
             shelfX = 2; shelfY = 2; shelfH = 0
@@ -621,9 +648,9 @@ final class MetalLabelRenderer {
         return entry
     }
 
-    /// 若本帧有新汉字入图集，在开始 RenderPass 之前由 BlitEncoder 生成硬件 Mipmap（每局仅首几帧触发，零后续开销）。
+    /// 若本帧有新汉字入图集且不在交互拖拽中，在开始 RenderPass 之前由 BlitEncoder 生成硬件 Mipmap（拖屏期间严格延后，杜绝每帧 16MB GPU 停顿）。
     func flushMipmapsIfNeeded(commandBuffer: MTLCommandBuffer) {
-        guard atlasDirtyMipmaps else { return }
+        guard atlasDirtyMipmaps, !isInteracting else { return }
         atlasDirtyMipmaps = false
         if let blit = commandBuffer.makeBlitCommandEncoder() {
             blit.generateMipmaps(for: atlasTexture)
@@ -903,7 +930,7 @@ final class MetalLabelRenderer {
         submit(pool: nationPool, encoder: encoder, commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
     }
 
-    // MARK: - Render Pass 2: Capitals & Cities (Post-Parchment, Lazy Per-Frame Glyph Budget!)
+    // MARK: - Render Pass 2: Capitals & Cities (v16.0.0 Zero-Overlap Screen-Space Decluttering + Zero-Stall Drag!)
 
     func drawCities(
         encoder: MTLRenderCommandEncoder,
@@ -914,25 +941,76 @@ final class MetalLabelRenderer {
     ) {
         guard showCities, revealAlpha > 0.01, !cityItems.isEmpty else { return }
         scratchVerts.removeAll(keepingCapacity: true)
+        occupiedScratch.removeAll(keepingCapacity: true)
+
         let scale = Float(camera.scale)
-        let halfW = Float(viewport.width) * 0.5 / max(0.001, scale) + 80
-        let halfH = Float(viewport.height) * 0.5 / max(0.001, scale) + 80
+        let vpW = Float(viewport.width)
+        let vpH = Float(viewport.height)
+        let halfScreenW = vpW * 0.5
+        let halfScreenH = vpH * 0.5
+        let halfW = halfScreenW / max(0.001, scale) + 56
+        let halfH = halfScreenH / max(0.001, scale) + 56
         let cx = Float(camera.centerX), cy = Float(camera.centerY)
-        var newGlyphBudget = 24
 
-        for idx in cityItems.indices {
-            let isSelected = (selectedProvince != nil && cityItems[idx].province == selectedProvince)
-            let effReveal = isSelected ? 0.0 : cityItems[idx].revealScale
-            if !isSelected && scale < effReveal * 0.88 { continue }
-            if abs(cityItems[idx].x - cx) > halfW || abs(cityItems[idx].y - cy) > halfH { continue }
+        // 1) 注册当前屏内可见「国名」的屏幕占用盒，彻底杜绝城池名压盖大国国名！
+        for n in nationItems where n.alpha > 0.05 {
+            let rawPx = n.targetEm * scale * nameScale
+            if rawPx < n.minPoints || rawPx > 78.0 { continue }
+            let sx = (n.targetX - cx) * scale + halfScreenW
+            let sy = (n.targetY - cy) * scale + halfScreenH
+            let estW = Self.estimateTextEmWidth(n.text) * rawPx * 0.56 + 10.0
+            let estH = rawPx * 0.52 + 6.0
+            if sx + estW < -20 || sx - estW > vpW + 20 || sy + estH < -20 || sy - estH > vpH + 20 { continue }
+            occupiedScratch.append((sx - estW, sx + estW, sy - estH, sy + estH))
+        }
 
-            let spacing: Float = cityItems[idx].isCapital ? 0.06 : 0.02
+        // 2) 按缩放层级与视口面积自适应地名上限，保持大战略地图清爽舒朗、绝不密密麻麻！
+        let areaFactor = max(0.68, min(2.1, (vpW * vpH) / (390.0 * 844.0)))
+        let baseBudget: Int = scale < 1.15 ? 11 : (scale < 1.85 ? 19 : (scale < 2.8 ? 30 : 44))
+        let maxVisibleCities = max(8, Int((Float(baseBudget) * areaFactor).rounded()))
+        // 拖屏/双指缩放期间严格 0 次 CoreText 光栅化，仅绘制已缓存字形（松手后补齐）
+        var newGlyphBudget = isInteracting ? 0 : 12
+        var shownCount = 0
+
+        @inline(__always)
+        func overlapsAny(_ minX: Float, _ maxX: Float, _ minY: Float, _ maxY: Float) -> Bool {
+            for r in occupiedScratch {
+                if minX < r.maxX && maxX > r.minX && minY < r.maxY && maxY > r.minY {
+                    return true
+                }
+            }
+            return false
+        }
+
+        @inline(__always)
+        func tryEmitCity(at idx: Int, forceSelected: Bool) {
+            let c = cityItems[idx]
+            let effReveal = forceSelected ? 0.0 : c.revealScale
+            if !forceSelected && scale < effReveal * 0.92 { return }
+            if abs(c.x - cx) > halfW || abs(c.y - cy) > halfH { return }
+
+            let sx = (c.x - cx) * scale + halfScreenW
+            let sy = (c.y - cy) * scale + halfScreenH
+            if !forceSelected && (sx < -28 || sx > vpW + 28 || sy < -18 || sy > vpH + 18) { return }
+
+            let fontPx: Float = c.isCapital
+                ? min(13.2, max(10.4, 9.6 + scale * 0.80))
+                : min(11.2, max(8.8, 8.2 + scale * 0.50))
+            let yLift: Float = c.isCapital ? -12.5 : -10.0
+            let estAdv: Float = c.cachedGlyphs != nil ? c.cachedTotalAdv : Self.estimateTextEmWidth(c.text)
+            let boxHalfW = estAdv * fontPx * 0.5 + (c.isCapital ? 13.0 : 10.5)
+            let boxHalfH = fontPx * 0.55 + (c.isCapital ? 8.5 : 7.0)
+            let minX = sx - boxHalfW, maxX = sx + boxHalfW
+            let minY = sy + yLift - boxHalfH, maxY = sy + yLift + boxHalfH
+            if !forceSelected && overlapsAny(minX, maxX, minY, maxY) { return }
+
+            let spacing: Float = c.isCapital ? 0.06 : 0.02
             if cityItems[idx].cachedGlyphs == nil {
                 var built: [GlyphEntry] = []
-                built.reserveCapacity(cityItems[idx].chars.count)
+                built.reserveCapacity(c.chars.count)
                 var adv: Float = 0
                 var incomplete = false
-                for ch in cityItems[idx].chars {
+                for ch in c.chars {
                     if let hit = glyphs[ch] {
                         built.append(hit)
                         adv += hit.advanceEm
@@ -947,31 +1025,42 @@ final class MetalLabelRenderer {
                         break
                     }
                 }
-                if incomplete { continue }
+                if incomplete { return }
                 if built.count > 1 { adv += spacing * Float(built.count - 1) }
                 cityItems[idx].cachedGlyphs = built
                 cityItems[idx].cachedTotalAdv = adv
             }
-            guard let entries = cityItems[idx].cachedGlyphs, !entries.isEmpty else { continue }
+            guard let entries = cityItems[idx].cachedGlyphs, !entries.isEmpty else { return }
 
-            let c = cityItems[idx]
-            let fade: Float = isSelected ? 1.0 : min(1.0, max(0.0, (scale - effReveal * 0.88) / max(0.15, effReveal * 0.26)))
-            let fontPx: Float = c.isCapital ? min(13.5, max(10.5, 9.8 + scale * 0.85)) : min(11.5, max(8.8, 8.2 + scale * 0.55))
-            let yLift: Float = c.isCapital ? -12.5 : -10.0
-            let r: Float = c.isCapital ? 0.620 : 0.212
-            let g: Float = c.isCapital ? 0.102 : 0.169
-            let b: Float = c.isCapital ? 0.071 : 0.133
+            occupiedScratch.append((minX, maxX, minY, maxY))
+            shownCount += 1
+
+            let fade: Float = forceSelected ? 1.0 : min(1.0, max(0.0, (scale - effReveal * 0.92) / max(0.16, effReveal * 0.28)))
+            let r: Float = c.isCapital ? 0.655 : 0.195
+            let g: Float = c.isCapital ? 0.118 : 0.155
+            let b: Float = c.isCapital ? 0.082 : 0.120
             emitGlyphEntries(
                 entries,
-                totalAdv: c.cachedTotalAdv,
+                totalAdv: cityItems[idx].cachedTotalAdv,
                 worldX: c.x, worldY: c.y,
                 pxOffsetX: 0, pxOffsetY: yLift,
                 fontSizePx: fontPx,
                 letterSpacingEm: spacing,
                 fillR: r, fillG: g, fillB: b,
                 alpha: fade * revealAlpha,
-                haloStrength: 0.94
+                haloStrength: 0.95
             )
+        }
+
+        // 先绘制玩家当前选中州郡之城池，保证点选必清晰可见且先占屏幕空间
+        if let sel = selectedProvince, let selIdx = cityItems.firstIndex(where: { $0.province == sel }) {
+            tryEmitCity(at: selIdx, forceSelected: true)
+        }
+
+        for idx in cityItems.indices {
+            if shownCount >= maxVisibleCities { break }
+            if let sel = selectedProvince, cityItems[idx].province == sel { continue }
+            tryEmitCity(at: idx, forceSelected: false)
         }
         var params = PassParams(revealAlpha: revealAlpha, nameScale: 1.0)
         submit(pool: cityPool, encoder: encoder, commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)
@@ -1013,7 +1102,33 @@ final class MetalLabelRenderer {
             if abs(it.worldX - cx) > halfW || abs(it.worldY - cy) > halfH { continue }
             guard !it.text.isEmpty else { continue }
             let fontPx: Float = 9.0
-            let textW = measureTextEmWidth(it.text) * fontPx
+            let cached: (entries: [GlyphEntry], widthEm: Float)
+            if let hit = troopGlyphCache[it.text] {
+                cached = hit
+            } else {
+                var entries: [GlyphEntry] = []
+                entries.reserveCapacity(it.text.count)
+                var wEm: Float = 0
+                var allReady = true
+                for ch in it.text {
+                    if let g = glyphs[ch] {
+                        entries.append(g)
+                        wEm += g.advanceEm
+                    } else if !isInteracting, let g = ensureGlyph(ch) {
+                        entries.append(g)
+                        wEm += g.advanceEm
+                    } else {
+                        allReady = false
+                        wEm += 0.55
+                    }
+                }
+                if allReady && !entries.isEmpty {
+                    if troopGlyphCache.count > 512 { troopGlyphCache.removeAll(keepingCapacity: true) }
+                    troopGlyphCache[it.text] = (entries, max(0.5, wEm))
+                }
+                cached = (entries, max(0.5, wEm))
+            }
+            let textW = cached.widthEm * fontPx
             let pillW = max(26.0, textW + 8.0)
             let pillH: Float = 12.5
             let pxX = it.spreadPxX
@@ -1026,17 +1141,20 @@ final class MetalLabelRenderer {
             let barW = (pillW - 4.0) * frac
             let barX = pxX - (pillW - 4.0) * 0.5 + barW * 0.5
             emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: barX, cyPx: pxY + pillH * 0.5 - 1.5, wPx: barW, hPx: 2.2, r: it.barR, g: it.barG, b: it.barB, a: 0.95 * revealAlpha)
-            // 清晰宣白兵力数字
-            emitText(
-                it.text,
-                worldX: it.worldX, worldY: it.worldY,
-                pxOffsetX: pxX, pxOffsetY: pxY - 0.8,
-                fontSizePx: fontPx,
-                letterSpacingEm: 0.0,
-                fillR: 0.97, fillG: 0.95, fillB: 0.90,
-                alpha: 0.96 * revealAlpha,
-                haloStrength: 0.0
-            )
+            // 清晰宣白兵力数字（直接复用缓存字形数组，零重复字符串遍历！）
+            if !cached.entries.isEmpty {
+                emitGlyphEntries(
+                    cached.entries,
+                    totalAdv: cached.widthEm,
+                    worldX: it.worldX, worldY: it.worldY,
+                    pxOffsetX: pxX, pxOffsetY: pxY - 0.8,
+                    fontSizePx: fontPx,
+                    letterSpacingEm: 0.0,
+                    fillR: 0.97, fillG: 0.95, fillB: 0.90,
+                    alpha: 0.96 * revealAlpha,
+                    haloStrength: 0.0
+                )
+            }
         }
         var params = PassParams(revealAlpha: revealAlpha, nameScale: 1.0)
         submit(pool: troopPool, encoder: encoder, commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)

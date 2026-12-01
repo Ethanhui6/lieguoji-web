@@ -81,6 +81,7 @@ extension HistoricalEvents {
             actorSpecId: "ussr", targetSpecId: nil,
             choices: [
                 Choice(title: "全力优先重工业与坦克工厂（史实）", subtitle: "苏联工业产能大幅攀升", isHistorical: true, effectCode: "ic:ussr:32|gold:ussr:400|law:ussr:focus_five_year"),
+                Choice(title: "优先民生轻工与红军大纵深改革（架空）", subtitle: "缓解集体化阵痛，提升国内稳定度与红军机动战术", isHistorical: false, effectCode: "gold:ussr:600|stability:ussr:14|buff:ussr:大纵深机动演训:16:12:1.12:0:200"),
             ]
         ))
         out.append(EventSpec(
@@ -96,6 +97,7 @@ extension HistoricalEvents {
             actorSpecId: "uk", targetSpecId: nil,
             choices: [
                 Choice(title: "优先建成雷达防空网与战斗机产线（史实）", subtitle: "不列颠本土防空与防御显著提升", isHistorical: true, effectCode: "ic:uk:22|law:uk:focus_radar_airdef|buff:uk:本土雷达预警网:6:18:1.0:12:240"),
+                Choice(title: "扩建皇家海军与远征装甲军团（架空）", subtitle: "强化远洋决战与欧陆登陆干涉能力，主动威慑柏林", isHistorical: false, effectCode: "ic:uk:18|buff:uk:大洋舰队远征军:18:10:1.08:26:240|war_support:uk:10"),
             ]
         ))
         out.append(EventSpec(
@@ -163,6 +165,7 @@ extension HistoricalEvents {
             actorSpecId: "hungary", targetSpecId: "czechoslovakia",
             choices: [
                 Choice(title: "执行维也纳仲裁（史实）", subtitle: "匈牙利获领土补偿并靠拢德意", isHistorical: true, effectCode: "cede:czechoslovakia:hungary:15|ic:hungary:12|gold:hungary:200|tension:6"),
+                Choice(title: "捷克拒绝仲裁并紧急动员抵抗（架空）", subtitle: "拒绝割地屈服，匈捷边境骤燃战火", isHistorical: false, effectCode: "war:hungary:czechoslovakia:0|buff:czechoslovakia:喀尔巴阡死守防线:10:26:1.0:0:150|tension:14"),
             ]
         ))
         out.append(EventSpec(
@@ -213,6 +216,7 @@ extension HistoricalEvents {
             actorSpecId: "italy", targetSpecId: "germany",
             choices: [
                 Choice(title: "签署钢铁条约·锁定德意轴心（史实）", subtitle: "轴心国军事一体化加速", isHistorical: true, effectCode: "ally:germany:italy|law:germany:econ_war|morale:italy:12|tension:8"),
+                Choice(title: "意大利保持武装中立、静观欧陆风云（架空）", subtitle: "罗马拒签进攻性盟约，蓄力扩军等待最佳时机", isHistorical: false, effectCode: "gold:italy:450|ic:italy:14|buff:italy:亚平宁武装中立:4:20:1.0:14:240|tension:-4"),
             ]
         ))
         out.append(EventSpec(
@@ -244,6 +248,7 @@ extension HistoricalEvents {
             actorSpecId: "spain", targetSpecId: nil,
             choices: [
                 Choice(title: "宣布武装中立·休养生息（史实）", subtitle: "西班牙避免卷入欧陆全面大战", isHistorical: true, effectCode: "gold:spain:250|buff:spain:伊比利亚中立休养:0:12:1.0:0:240"),
+                Choice(title: "西班牙倾力扩军、准备介入西欧博弈（架空）", subtitle: "伊比利亚老兵整编为常备突击军团，不再甘居中立", isHistorical: false, effectCode: "ic:spain:14|war_support:spain:14|buff:spain:伊比利亚百战精锐:20:14:1.10:0:240|tension:6"),
             ]
         ))
 
@@ -294,6 +299,7 @@ extension HistoricalEvents {
             actorSpecId: "uk", targetSpecId: "germany",
             choices: [
                 Choice(title: "皇家海军封锁北海 vs 德军狼群破交（史实）", subtitle: "双方围绕北大西洋航道展开持久拉锯", isHistorical: true, effectCode: "buff:uk:大西洋护航编队:6:12:1.0:22:180|buff:germany:大西洋狼群破交:8:0:1.0:18:180|tension:6"),
+                Choice(title: "英法趁德军深陷东线大举突袭萨尔（架空）", subtitle: "放弃「静坐战」，西线法军猛攻齐格菲防线", isHistorical: false, effectCode: "buff:france:萨尔主动攻势:24:10:1.14:0:150|buff:uk:远征军协同推进:18:10:1.10:12:150|tension:12"),
             ]
         ))
         out.append(EventSpec(
@@ -357,6 +363,7 @@ extension HistoricalEvents {
             actorSpecId: "uk", targetSpecId: "germany",
             choices: [
                 Choice(title: "热血与汗水 · 誓死抗战到底（史实）", subtitle: "英国全面转入总动员，本土士气空前高昂", isHistorical: true, effectCode: "morale:uk:25|ic:uk:24|law:uk:econ_war|law:uk:draft_extensive|buff:uk:决不投降誓言:14:24:1.05:15:240"),
+                Choice(title: "哈利法克斯内阁试探体面停战（架空）", subtitle: "英国暂时保留帝国元气转入孤立防卫，欧陆局势剧变", isHistorical: false, effectCode: "peace:uk:germany|gold:uk:500|stability:uk:-10|buff:uk:帝国本土戒备:0:22:1.0:18:180|tension:-10"),
             ]
         ))
         out.append(EventSpec(
@@ -388,6 +395,7 @@ extension HistoricalEvents {
             actorSpecId: "uk", targetSpecId: "germany",
             choices: [
                 Choice(title: "全力执行发电机行动撤回本土（史实）", subtitle: "保全远征军骨干力量，确保英国不倒", isHistorical: true, effectCode: "morale:uk:20|gold:uk:320|buff:uk:敦刻尔克精神:10:25:1.05:15:120"),
+                Choice(title: "英法联军死守加来与阿拉斯反击（架空）", subtitle: "放弃撤离，依托重装甲向德军装甲长矛腰部反突击", isHistorical: false, effectCode: "buff:uk:阿拉斯装甲反突击:26:16:1.14:0:120|buff:france:北部集团军死战:20:22:1.08:0:120|gold_months:uk:-1"),
             ]
         ))
         out.append(EventSpec(
@@ -472,6 +480,7 @@ extension HistoricalEvents {
             actorSpecId: "uk", targetSpecId: "germany",
             choices: [
                 Choice(title: "喷火战机迎击 · 守卫不列颠长空（史实）", subtitle: "皇家空军挫败海狮计划，保住反攻基地", isHistorical: true, effectCode: "buff:uk:不列颠空战胜利:14:32:1.05:25:180|morale:uk:20|law:uk:focus_radar_airdef"),
+                Choice(title: "德军改以重兵突击雷达站并发动海狮登陆（架空）", subtitle: "德国空海协同强渡英吉利海峡，不列颠本土陷入血战", isHistorical: false, effectCode: "buff:germany:海狮行动强渡海峡:24:8:1.15:28:150|buff:uk:本土国民自卫军:10:28:1.0:10:150|tension:10"),
             ]
         ))
         out.append(EventSpec(
@@ -503,6 +512,7 @@ extension HistoricalEvents {
             actorSpecId: "uk", targetSpecId: nil,
             choices: [
                 Choice(title: "接收租借法案战略物资（史实）", subtitle: "英国工业、国库与海上补给大幅增强", isHistorical: true, effectCode: "ic:uk:35|gold:uk:600|law:uk:focus_lend_lease|morale:uk:12"),
+                Choice(title: "分流重型装备同时开辟北极援苏航线（架空）", subtitle: "美英物资双线输血东线与西线，全面强化反法西斯阵营", isHistorical: false, effectCode: "ic:uk:20|ic:ussr:22|gold:uk:300|gold:ussr:350|morale:ussr:12"),
             ]
         ))
         out.append(EventSpec(
@@ -550,6 +560,7 @@ extension HistoricalEvents {
             actorSpecId: "ussr", targetSpecId: "germany",
             choices: [
                 Choice(title: "完成工业大东迁 · 量产 T-34（史实）", subtitle: "乌拉尔兵工厂爆发惊人产能", isHistorical: true, effectCode: "ic:ussr:45|gold:ussr:500|morale:ussr:14"),
+                Choice(title: "就地动员西线工人军团死守工业重镇（架空）", subtitle: "牺牲部分长期产能，立即在前线编成钢铁民兵挡住德军", isHistorical: false, effectCode: "spawn_army:ussr:28000:工农近卫志愿军|buff:ussr:血战保卫工厂:18:30:1.05:0:160|ic:ussr:16"),
             ]
         ))
         out.append(EventSpec(
@@ -599,6 +610,7 @@ extension HistoricalEvents {
             actorSpecId: "uk", targetSpecId: "italy",
             choices: [
                 Choice(title: "蒙哥马利发动阿拉曼反攻（史实）", subtitle: "盟军重夺地中海与南欧战略主动权", isHistorical: true, effectCode: "buff:uk:阿拉曼胜利反攻:22:12:1.12:18:180|gold_months:uk:2|morale:uk:15"),
+                Choice(title: "隆美尔「沙漠之狐」奇袭开罗夺取运河（架空）", subtitle: "轴心非洲军团抢先突破防线，动摇地中海补给命脉", isHistorical: false, effectCode: "buff:germany:沙漠之狐奇袭运河:26:10:1.22:12:160|buff:italy:北非轴心反击:18:14:1.10:14:160|morale:uk:-10"),
             ],
             requireAtWar: ("uk", "italy")
         ))
@@ -615,6 +627,7 @@ extension HistoricalEvents {
             actorSpecId: "ussr", targetSpecId: "germany",
             choices: [
                 Choice(title: "发动天王星双钳合围（史实）", subtitle: "苏军全力反击夺回东线战略主动权", isHistorical: true, effectCode: "buff:ussr:斯大林格勒·天王星反击:28:20:1.18:0:160|ic:ussr:22|gold_months:ussr:-1|morale:ussr:20"),
+                Choice(title: "曼施坦因「冬季风暴」打通走廊救出第6集团军（架空）", subtitle: "德军放弃死守伏尔加废墟并成功合流重整南翼防线", isHistorical: false, effectCode: "buff:germany:冬季风暴机动反击:24:22:1.16:0:150|morale:germany:16|buff:ussr:伏尔加拉锯消耗:14:16:1.05:0:120"),
             ],
             requireAtWar: ("germany", "ussr")
         ))
@@ -648,6 +661,7 @@ extension HistoricalEvents {
             actorSpecId: "ussr", targetSpecId: "germany",
             choices: [
                 Choice(title: "纵深消耗后全线装甲反击（史实）", subtitle: "苏军粉碎德军东线最后一次战略进攻", isHistorical: true, effectCode: "buff:ussr:库尔斯克装甲反攻:24:24:1.15:0:160|morale:ussr:16"),
+                Choice(title: "德军「堡垒行动」装甲矛头突破普罗霍罗夫卡（架空）", subtitle: "虎豹坦克集群抢占战术先手，东线陷入残酷拉锯", isHistorical: false, effectCode: "buff:germany:堡垒装甲突破:28:12:1.18:0:150|morale:germany:18|buff:ussr:库尔斯克顽强反击:16:20:1.05:0:120"),
             ],
             requireAtWar: ("germany", "ussr"),
             minPowerRatio: 0.65
@@ -665,6 +679,7 @@ extension HistoricalEvents {
             actorSpecId: "uk", targetSpecId: "italy",
             choices: [
                 Choice(title: "盟军强攻亚平宁软肋（史实）", subtitle: "轴心南线动摇，盟军牵制大批德军", isHistorical: true, effectCode: "buff:uk:亚平宁两栖推进:20:10:1.12:20:150|morale:uk:15|morale:italy:-16"),
+                Choice(title: "轴心重兵抢占亚平宁防线、粉碎西西里登陆（架空）", subtitle: "墨索里尼稳住国内局势，德意联军固守地中海防线", isHistorical: false, effectCode: "buff:italy:亚平宁钢铁防线:12:28:1.05:18:160|buff:germany:凯塞林南翼增援:16:22:1.08:0:150|morale:italy:16"),
             ],
             requireAtWar: ("uk", "italy"),
             maxTargetControlRatio: 0.88
@@ -682,6 +697,7 @@ extension HistoricalEvents {
             actorSpecId: "uk", targetSpecId: "germany",
             choices: [
                 Choice(title: "发动霸王行动 · 登陆诺曼底（史实）", subtitle: "开辟欧洲西线第二战场，直指莱茵河", isHistorical: true, effectCode: "buff:uk:霸王行动·诺曼底登陆:28:12:1.20:24:180|buff:france:自由法国解放本土:24:14:1.18:0:180|gold_months:uk:-2|morale:uk:20"),
+                Choice(title: "盟军改由地中海—巴尔干方向发起主攻（架空）", subtitle: "采纳丘吉尔「欧洲软腹部」方案，抢先挺进中南欧", isHistorical: false, effectCode: "buff:uk:巴尔干战略登陆:26:14:1.18:22:180|buff:greece:解放巴尔干同盟:20:18:1.14:0:150|morale:uk:16"),
             ],
             requireAtWar: ("uk", "germany")
         ))
@@ -698,6 +714,7 @@ extension HistoricalEvents {
             actorSpecId: "ussr", targetSpecId: "germany",
             choices: [
                 Choice(title: "启动巴格拉季昂大纵深攻势（史实）", subtitle: "红军摧枯拉朽横扫东线直逼柏林", isHistorical: true, effectCode: "buff:ussr:巴格拉季昂大纵深:30:14:1.24:0:180|ic:ussr:22|morale:ussr:20"),
+                Choice(title: "苏军改向巴尔干与中欧南翼实施战略大迂回（架空）", subtitle: "红军抢占多瑙河流域工业与油田，截断轴心能源命脉", isHistorical: false, effectCode: "buff:ussr:多瑙河闪电迂回:28:12:1.26:0:180|gold_months:ussr:2|morale:ussr:18"),
             ],
             requireAtWar: ("germany", "ussr"),
             minPowerRatio: 0.75
@@ -715,6 +732,7 @@ extension HistoricalEvents {
             actorSpecId: "ussr", targetSpecId: "germany",
             choices: [
                 Choice(title: "总攻柏林 · 解放欧洲（史实）", subtitle: "东西联军齐头并进终结轴心霸权", isHistorical: true, effectCode: "buff:ussr:柏林终局总攻:30:16:1.20:0:160|buff:uk:莱茵河大推进:26:14:1.18:0:160|morale:ussr:22|morale:uk:18"),
+                Choice(title: "德军收缩阿尔卑斯要塞、顽抗到底（架空）", subtitle: "欧陆终战延宕为惨烈的要塞争夺战，东西阵营加速博弈", isHistorical: false, effectCode: "buff:germany:阿尔卑斯终局顽抗:18:34:1.05:0:150|buff:ussr:易北河决战推进:24:14:1.15:0:150|morale:germany:14"),
             ],
             requireAtWar: ("germany", "ussr"),
             maxTargetControlRatio: 0.85
@@ -734,6 +752,7 @@ extension HistoricalEvents {
             actorSpecId: "switzerland", targetSpecId: nil,
             choices: [
                 Choice(title: "启动阿尔卑斯武装中立堡垒（史实）", subtitle: "以险峻雪山威慑一切入侵企图", isHistorical: true, effectCode: "buff:switzerland:阿尔卑斯国家堡垒:0:45:1.0:0:360|morale:switzerland:20"),
+                Choice(title: "瑞士开放阿尔卑斯金融与军工贸易（架空）", subtitle: "以雄厚财力武装现代化山地军团，兼顾商贸与边防", isHistorical: false, effectCode: "gold:switzerland:600|ic:switzerland:14|buff:switzerland:山地机动精锐:14:26:1.08:0:240"),
             ]
         ))
         out.append(EventSpec(
@@ -765,6 +784,7 @@ extension HistoricalEvents {
             actorSpecId: "turkey", targetSpecId: nil,
             choices: [
                 Choice(title: "严守海峡中立·左右逢源（史实）", subtitle: "保全安纳托利亚免于战火", isHistorical: true, effectCode: "buff:turkey:海峡武装中立:6:28:1.0:18:240|gold:turkey:300"),
+                Choice(title: "土耳其倒向同盟国并开放海峡补给线（架空）", subtitle: "安卡拉提前参战，巴尔干与黑海格局骤变", isHistorical: false, effectCode: "ally:uk:turkey|ic:turkey:16|gold:turkey:450|buff:turkey:博斯普鲁斯协防:16:22:1.08:20:200|tension:10"),
             ]
         ))
         out.append(EventSpec(
@@ -823,6 +843,7 @@ extension HistoricalEvents {
             actorSpecId: "northeast", targetSpecId: "japan",
             choices: [
                 Choice(title: "马占山誓死扼守嫩江桥（史实）", subtitle: "东北抗日义勇军士气大振", isHistorical: true, effectCode: "buff:northeast:江桥抗战义旗:14:28:1.05:0:120|morale:northeast:25|gold:roc:260"),
+                Choice(title: "全国紧急驰援嫩江、组建东北抗日联防（架空）", subtitle: "国民政府打破观望，立即调拨军费与援军支援东北抗战", isHistorical: false, effectCode: "war:roc:japan:0|gold:northeast:500|buff:northeast:嫩江誓死抗敌:22:30:1.10:0:160|morale:roc:18"),
             ]
         ))
         out.append(EventSpec(
@@ -870,6 +891,7 @@ extension HistoricalEvents {
             actorSpecId: "roc", targetSpecId: "japan",
             choices: [
                 Choice(title: "长城各口死战御敌（史实）", subtitle: "大刀队威震全国，延缓日军入关", isHistorical: true, effectCode: "buff:roc:喜峰口大刀队:20:22:1.06:0:120|morale:roc:18|morale:northeast:16"),
+                Choice(title: "华北各系联手出关反攻热河（架空）", subtitle: "摒弃内耗，中央军与晋绥东北军协同北进收复热河", isHistorical: false, effectCode: "ally:roc:shanxi|buff:roc:长城反攻热河:24:18:1.14:0:150|buff:shanxi:晋绥出关驰援:20:20:1.12:0:150"),
             ]
         ))
         out.append(EventSpec(
@@ -885,6 +907,7 @@ extension HistoricalEvents {
             actorSpecId: "cpc", targetSpecId: "roc",
             choices: [
                 Choice(title: "北上抗日 · 淬炼铁血红军（史实）", subtitle: "红军行军机动与顽强意志大幅跃升", isHistorical: true, effectCode: "law:cpc:focus_people_war|buff:cpc:长征铁军意志:22:32:1.25:0:240|morale:cpc:28"),
+                Choice(title: "就地转入江南山地游击与统一战线（架空）", subtitle: "提前推动停战抗日倡议，保留南方根据地主力实力", isHistorical: false, effectCode: "peace:cpc:roc|gold:cpc:360|buff:cpc:江南敌后游击网:18:30:1.18:0:200|morale:cpc:20"),
             ]
         ))
         out.append(EventSpec(
@@ -900,6 +923,7 @@ extension HistoricalEvents {
             actorSpecId: "roc", targetSpecId: nil,
             choices: [
                 Choice(title: "整训德械调整师与兵工扩产（史实）", subtitle: "中央军精锐火力与防御显著增强", isHistorical: true, effectCode: "ic:roc:22|gold:roc:240|buff:roc:德械调整师:16:18:1.05:0:180"),
+                Choice(title: "同步扩建西南重工与自主炮兵学院（架空）", subtitle: "立足持久抗战，提前把军工核心迁往大后方巴蜀", isHistorical: false, effectCode: "ic:roc:18|ic:sichuan:16|gold:sichuan:350|buff:roc:后方重工整编:12:24:1.04:0:200"),
             ]
         ))
         out.append(EventSpec(
@@ -915,6 +939,7 @@ extension HistoricalEvents {
             actorSpecId: "shanxi", targetSpecId: "japan",
             choices: [
                 Choice(title: "傅作义寒夜奇袭收复百灵庙（史实）", subtitle: "晋绥防线士气如虹", isHistorical: true, effectCode: "buff:shanxi:百灵庙大捷:24:24:1.15:0:150|morale:shanxi:25|gold:shanxi:200"),
+                Choice(title: "晋绥与红军趁势东进收复察北（架空）", subtitle: "借百灵庙大捷余威主动出击，打通塞北抗战防线", isHistorical: false, effectCode: "ally:shanxi:cpc|buff:shanxi:收复察北奇袭:28:20:1.18:0:160|buff:cpc:塞北游击协同:22:22:1.15:0:160"),
             ]
         ))
         out.append(EventSpec(
@@ -962,6 +987,7 @@ extension HistoricalEvents {
             actorSpecId: "roc", targetSpecId: "japan",
             choices: [
                 Choice(title: "寸土不让 · 掩护工业大内迁（史实）", subtitle: "粉碎三月亡华妄想，筑牢西南大后方", isHistorical: true, effectCode: "ic:roc:20|morale:roc:20|morale:sichuan:18|morale:guangxi:18|buff:roc:四行仓库壮志:12:28:1.0:0:150"),
+                Choice(title: "依托京沪纵深逐次节节抵抗（架空）", subtitle: "保存德械精锐主力，在太湖—南京沿线构筑持久防线", isHistorical: false, effectCode: "buff:roc:江南纵深节节抗击:18:32:1.10:0:180|gold:roc:420|morale:roc:16"),
             ]
         ))
         out.append(EventSpec(
@@ -977,6 +1003,7 @@ extension HistoricalEvents {
             actorSpecId: "cpc", targetSpecId: "japan",
             choices: [
                 Choice(title: "乔沟设伏 · 痛歼坂垣师团（史实）", subtitle: "八路军与晋绥军协同大捷", isHistorical: true, effectCode: "buff:cpc:平型关大捷:28:26:1.18:0:150|buff:shanxi:忻口太原协同:16:22:1.05:0:120|morale:cpc:25"),
+                Choice(title: "晋绥与八路军趁势合围大同反击日军（架空）", subtitle: "乘胜扩大战果，在晋北高原主动发动反包围战役", isHistorical: false, effectCode: "buff:cpc:晋北机动穿插:32:20:1.22:0:160|buff:shanxi:反攻大同锐师:24:18:1.14:0:160|morale:shanxi:22"),
             ]
         ))
         out.append(EventSpec(
@@ -992,6 +1019,7 @@ extension HistoricalEvents {
             actorSpecId: "guangxi", targetSpecId: "japan",
             choices: [
                 Choice(title: "运河血战 · 合围歼灭日军精锐（史实）", subtitle: "打破日军不可战胜迷信，全国斗志沸腾", isHistorical: true, effectCode: "buff:guangxi:台儿庄大捷:28:24:1.15:0:180|buff:roc:徐州会战振奋:20:20:1.05:0:150|gold:roc:300|morale:guangxi:28"),
+                Choice(title: "桂军与中央军扩大战果、反攻津浦北段（架空）", subtitle: "趁日军两翼受创抢先发动战役反攻，动摇华北占领区", isHistorical: false, effectCode: "buff:guangxi:津浦北进奇兵:32:18:1.22:0:160|buff:roc:徐州乘胜反攻:26:16:1.15:0:160|morale:roc:22"),
             ]
         ))
         out.append(EventSpec(
@@ -1007,6 +1035,7 @@ extension HistoricalEvents {
             actorSpecId: "roc", targetSpecId: "ussr_fe",
             choices: [
                 Choice(title: "接受苏联军援 · 坚持空间换时间（史实）", subtitle: "持久战格局彻底确立", isHistorical: true, effectCode: "gold:roc:450|ic:roc:22|buff:roc:武汉持久消耗:14:30:1.0:0:180"),
+                Choice(title: "重金扩建西南航空与滇川兵工基地（架空）", subtitle: "把援华物资重点投入大后方工业与川军新锐整编", isHistorical: false, effectCode: "ic:roc:18|ic:sichuan:18|gold:sichuan:320|buff:sichuan:川军铁血出川:24:24:1.10:0:180"),
             ]
         ))
         out.append(EventSpec(
@@ -1038,6 +1067,7 @@ extension HistoricalEvents {
             actorSpecId: "roc", targetSpecId: "japan",
             choices: [
                 Choice(title: "施展天炉战法 · 死守长沙（史实）", subtitle: "正面战场稳如磐石", isHistorical: true, effectCode: "buff:roc:长沙天炉战法:20:34:1.08:0:180|morale:roc:20"),
+                Choice(title: "湘赣粤桂四省联手主动反攻南昌（架空）", subtitle: "化被动守城为主动外线反击，牵制华中日军主力", isHistorical: false, effectCode: "buff:roc:赣北主动反攻:28:22:1.16:0:180|buff:guangxi:两广驰援湘赣:22:20:1.12:0:160|morale:roc:22"),
             ]
         ))
         out.append(EventSpec(
@@ -1053,6 +1083,7 @@ extension HistoricalEvents {
             actorSpecId: "cpc", targetSpecId: "japan",
             choices: [
                 Choice(title: "一百零五团全线大破袭（史实）", subtitle: "华北日军交通线瘫痪，抗战信心倍增", isHistorical: true, effectCode: "buff:cpc:百团大战破袭:34:22:1.25:0:180|morale:cpc:25|morale:japan:-12"),
+                Choice(title: "全华北敌后转入长期交通绞杀与麻雀战（架空）", subtitle: "避免硬碰硬消耗，以灵活游击持续瓦解日军补给线", isHistorical: false, effectCode: "buff:cpc:华北敌后持久破交:24:34:1.22:0:240|ic:cpc:16|gold:cpc:300|morale:cpc:22"),
             ]
         ))
         out.append(EventSpec(
@@ -1068,6 +1099,7 @@ extension HistoricalEvents {
             actorSpecId: "yunnan", targetSpecId: "uk_india",
             choices: [
                 Choice(title: "全线贯通滇缅国际大动脉（史实）", subtitle: "西南大后方补给与工业显著增强", isHistorical: true, effectCode: "ic:roc:18|ic:yunnan:14|gold:roc:360|gold:yunnan:220|ally:roc:uk_india"),
+                Choice(title: "同步开辟西北国际公路引入苏联重装备（架空）", subtitle: "打通南北两条国际补给大动脉，西北西南全面增产", isHistorical: false, effectCode: "ic:roc:20|ic:xinjiang:14|gold:roc:380|ally:roc:ussr_fe|morale:roc:16"),
             ]
         ))
         return out
@@ -1107,6 +1139,7 @@ extension HistoricalEvents {
             actorSpecId: "japan", targetSpecId: "uk_malaya",
             choices: [
                 Choice(title: "泰国借道 · 日军闪击马来与香港（史实）", subtitle: "轴心掌控南海与马来半岛主动权", isHistorical: true, effectCode: "ally:japan:thailand|buff:japan:银轮闪击南洋:20:0:1.20:18:90|tension:8"),
+                Choice(title: "英联邦抢先增援新加坡与香港防线（架空）", subtitle: "远东英军放弃轻敌，全面固守马来半岛与香港要塞", isHistorical: false, effectCode: "buff:uk_malaya:马来固守要塞:14:32:1.05:20:150|gold:uk_malaya:350|morale:uk_malaya:20"),
             ],
             requireAtWar: ("japan", "uk_malaya")
         ))
@@ -1123,6 +1156,7 @@ extension HistoricalEvents {
             actorSpecId: "roc", targetSpecId: "japan",
             choices: [
                 Choice(title: "湘北大捷 · 振奋全球盟军（史实）", subtitle: "中国正面战场稳如磐石，赢得国际赞誉", isHistorical: true, effectCode: "buff:roc:第三次长沙大捷:22:30:1.10:0:180|morale:roc:24|gold:roc:350"),
+                Choice(title: "中国战区乘胜发起华中夏季总反攻（架空）", subtitle: "抓住日军精锐南调太平洋的空窗期猛攻武汉外围", isHistorical: false, effectCode: "buff:roc:华中乘胜反攻:30:20:1.18:0:180|morale:roc:26|gold_months:roc:-1"),
             ]
         ))
         out.append(EventSpec(
@@ -1138,6 +1172,7 @@ extension HistoricalEvents {
             actorSpecId: "japan", targetSpecId: "dutch_ei",
             choices: [
                 Choice(title: "夺取南洋战略资源区（史实）", subtitle: "日本战时燃油与军工短暂缓解", isHistorical: true, effectCode: "ic:japan:26|gold:japan:400|buff:dutch_ei:焦土炸毁油井:8:22:1.0:10:120"),
+                Choice(title: "盟军联合舰队死守爪哇海与巨港油田（架空）", subtitle: "美英荷澳舰队协同反击，延迟日军夺取南洋能源", isHistorical: false, effectCode: "buff:dutch_ei:爪哇海联合抗击:16:30:1.06:26:150|buff:uk_malaya:南洋反攻决心:16:22:1.08:18:150|gold:dutch_ei:300"),
             ]
         ))
         out.append(EventSpec(
@@ -1153,6 +1188,7 @@ extension HistoricalEvents {
             actorSpecId: "roc", targetSpecId: "usa_pacific",
             choices: [
                 Choice(title: "开通驼峰航线 · 飞虎队护航（史实）", subtitle: "中国大后方战略补给源源不断", isHistorical: true, effectCode: "ic:roc:26|gold:roc:420|buff:roc:飞虎队与驼峰航线:18:18:1.08:0:180"),
+                Choice(title: "美军直接派出重轰炸机群进驻西南轰炸日军后勤（架空）", subtitle: "强化中美联合战略轰炸，压制日军东亚补给枢纽", isHistorical: false, effectCode: "buff:usa_pacific:远东重轰压制:22:10:1.12:18:160|buff:roc:中美联合制空:24:16:1.10:0:180|ic:roc:18"),
             ]
         ))
         out.append(EventSpec(
@@ -1168,6 +1204,7 @@ extension HistoricalEvents {
             actorSpecId: "usa_pacific", targetSpecId: "japan",
             choices: [
                 Choice(title: "实施杜立特东京空袭（史实）", subtitle: "极大振奋盟军士气，打乱日本战略节奏", isHistorical: true, effectCode: "morale:usa_pacific:20|buff:usa_pacific:杜立特奇袭士气:14:8:1.10:18:100|morale:japan:-8"),
+                Choice(title: "美军航母编队改袭马绍尔群岛日军前进基地（架空）", subtitle: "务实削弱日军中太平洋海空补给，稳步推进跳岛准备", isHistorical: false, effectCode: "buff:usa_pacific:中太平洋破袭:18:16:1.10:26:140|ic:usa_pacific:16|morale:usa_pacific:14"),
             ],
             requireAtWar: ("japan", "usa_pacific")
         ))
@@ -1184,6 +1221,7 @@ extension HistoricalEvents {
             actorSpecId: "usa_pacific", targetSpecId: "japan",
             choices: [
                 Choice(title: "截击日军登陆编队 · 守住巴布亚（史实）", subtitle: "阻断日军南进澳新航道", isHistorical: true, effectCode: "buff:usa_pacific:珊瑚海航母决战:14:20:1.05:20:120|morale:usa_pacific:12"),
+                Choice(title: "日军机动部队强攻莫尔兹比港、切断美澳航线（架空）", subtitle: "帝国海军孤注一掷夺取南太平洋门户，战局骤紧", isHistorical: false, effectCode: "buff:japan:南太平洋制海突破:20:12:1.14:28:140|morale:japan:16|buff:usa_pacific:美澳紧急协防:12:20:1.04:16:120"),
             ],
             requireAtWar: ("japan", "usa_pacific")
         ))
@@ -1217,6 +1255,7 @@ extension HistoricalEvents {
             actorSpecId: "usa_pacific", targetSpecId: "japan",
             choices: [
                 Choice(title: "血战铁底湾 · 夺取所罗门制空权（史实）", subtitle: "美军彻底转入战略反攻", isHistorical: true, effectCode: "buff:usa_pacific:瓜岛两栖反攻:18:12:1.12:18:140|morale:usa_pacific:14"),
+                Choice(title: "日军「东京快车」倾力增援夺回亨德森机场（架空）", subtitle: "联合舰队赌上国运与美军在所罗门展开决战", isHistorical: false, effectCode: "buff:japan:所罗门夜战突击:24:16:1.12:24:140|buff:usa_pacific:陆战队死守瓜岛:16:22:1.05:16:140"),
             ],
             requireAtWar: ("japan", "usa_pacific")
         ))
@@ -1234,6 +1273,7 @@ extension HistoricalEvents {
             actorSpecId: "japan", targetSpecId: "usa_pacific",
             choices: [
                 Choice(title: "机动部队西出印度洋 · 巩固制海权（架空势能）", subtitle: "以海空优势压制英美补给线", isHistorical: true, effectCode: "buff:japan:印度洋制海霸权:18:12:1.14:26:160|ic:japan:18|gold_months:japan:2"),
+                Choice(title: "日军收缩兵力固守「绝对国防圈」要塞（架空）", subtitle: "放弃盲目西进印度洋，将资源全部用于要塞化太平洋防线", isHistorical: false, effectCode: "buff:japan:绝对国防圈要塞:12:34:1.02:20:200|ic:japan:24|gold:japan:350"),
             ],
             requireAtWar: ("japan", "usa_pacific"),
             minPowerRatio: 1.15
@@ -1251,6 +1291,7 @@ extension HistoricalEvents {
             actorSpecId: "yanan", targetSpecId: "japan",
             choices: [
                 Choice(title: "大生产自救 · 敌后游击反扫荡（史实）", subtitle: "延安根据地越战越强，牢牢牵制华北日军", isHistorical: true, effectCode: "ic:yanan:24|gold:yanan:320|law:yanan:focus_people_war|buff:yanan:敌后反扫荡游击:20:38:1.20:0:240|morale:yanan:24"),
+                Choice(title: "敌后根据地全面转入外线攻势、开辟华东新战区（架空）", subtitle: "主动出击夺取日伪城镇，大幅扩展敌后战略空间", isHistorical: false, effectCode: "buff:yanan:华北华东外线猛攻:32:24:1.25:0:200|ic:yanan:18|morale:yanan:24"),
             ]
         ))
         out.append(EventSpec(
@@ -1266,6 +1307,7 @@ extension HistoricalEvents {
             actorSpecId: "roc", targetSpecId: "japan",
             choices: [
                 Choice(title: "东西对进 · 打通史迪威公路（史实）", subtitle: "精锐美械师横扫缅北日军", isHistorical: true, effectCode: "buff:roc:远征军缅北大反攻:28:18:1.18:0:180|buff:uk_burma:英帕尔缅北协同:24:22:1.12:0:180|gold:roc:400"),
+                Choice(title: "远征军与英印军抢先两栖登陆仰光断敌退路（架空）", subtitle: "避开缅北险峻野人山，直接海空突袭截断缅甸日军补给", isHistorical: false, effectCode: "buff:uk_burma:仰光两栖奇袭:28:16:1.18:24:160|buff:roc:远征军立体协同:26:16:1.18:0:160|gold:uk_burma:320"),
             ]
         ))
         out.append(EventSpec(
@@ -1281,6 +1323,7 @@ extension HistoricalEvents {
             actorSpecId: "uk_burma", targetSpecId: "japan",
             choices: [
                 Choice(title: "空投固守英帕尔 · 追击崩溃日军（史实）", subtitle: "彻底扭转东南亚陆战态势", isHistorical: true, effectCode: "buff:uk_burma:英帕尔大捷反攻:26:32:1.15:0:180|ic:uk_burma:22|morale:uk_burma:24"),
+                Choice(title: "日军「乌号作战」奇袭攻破英帕尔防线（架空）", subtitle: "缅甸日军孤注一掷突入印缅边境，震动英属印度后方", isHistorical: false, effectCode: "buff:japan:乌号作战奇袭印缅:26:10:1.18:0:150|buff:uk_burma:阿萨姆紧急反击:18:26:1.08:0:150"),
             ]
         ))
         out.append(EventSpec(
@@ -1296,6 +1339,7 @@ extension HistoricalEvents {
             actorSpecId: "japan", targetSpecId: "roc",
             choices: [
                 Choice(title: "发动一号作战 · 孤注一掷打通华南（史实）", subtitle: "日军回光返照，敌后战线愈发空虚", isHistorical: true, effectCode: "buff:japan:一号作战强攻:22:0:1.15:0:90|buff:roc:衡阳四十七日血战:12:30:1.0:0:150|buff:yanan:华北局部大反攻:26:20:1.18:0:180"),
+                Choice(title: "中国战区全线坚壁清野并在湘桂设伏反歼（架空）", subtitle: "提前识破日军打通大陆交通线意图，重创日军疲惫之师", isHistorical: false, effectCode: "buff:roc:湘桂大纵深设伏:26:32:1.14:0:180|buff:yanan:华北全面破袭策应:28:20:1.20:0:180|morale:japan:-12"),
             ]
         ))
         out.append(EventSpec(
@@ -1311,6 +1355,7 @@ extension HistoricalEvents {
             actorSpecId: "usa_pacific", targetSpecId: "japan",
             choices: [
                 Choice(title: "决战马里亚纳 · 夺取西太平洋制空权（史实）", subtitle: "西太平洋海空控制权彻底易手", isHistorical: true, effectCode: "ic:usa_pacific:32|buff:usa_pacific:马里亚纳制空霸权:22:14:1.16:30:160|morale:japan:-14"),
+                Choice(title: "日军机动部队凭远程舰载机抢先重创美军特混舰队（架空）", subtitle: "「阿号作战」意外得手，推迟盟军逼近西太平洋的步伐", isHistorical: false, effectCode: "buff:japan:阿号决战反击:22:18:1.12:30:150|morale:japan:18|ic:usa_pacific:24"),
             ],
             requireAtWar: ("japan", "usa_pacific"),
             minPowerRatio: 0.75
@@ -1328,6 +1373,7 @@ extension HistoricalEvents {
             actorSpecId: "usa_pacific", targetSpecId: "japan",
             choices: [
                 Choice(title: "决战莱特湾 · 解放菲律宾（史实）", subtitle: "联合舰队彻底瓦解，日本海运断绝", isHistorical: true, effectCode: "buff:usa_pacific:莱特湾决胜:26:14:1.20:32:160|buff:philippines:菲律宾游击光复:22:20:1.12:0:160|morale:usa_pacific:18"),
+                Choice(title: "盟军跳过菲律宾直取台湾与冲绳（架空）", subtitle: "采纳尼米兹跳岛方案，直接掐断日本本土南洋航道", isHistorical: false, effectCode: "buff:usa_pacific:中太平洋直捣核心:30:12:1.22:34:160|ic:usa_pacific:20|morale:usa_pacific:16"),
             ],
             requireAtWar: ("japan", "usa_pacific"),
             minPowerRatio: 0.80
@@ -1345,6 +1391,7 @@ extension HistoricalEvents {
             actorSpecId: "usa_pacific", targetSpecId: "japan",
             choices: [
                 Choice(title: "攻克冲绳门户 · 湘西雪峰山大捷（史实）", subtitle: "盟军兵临日本本土与华南门户", isHistorical: true, effectCode: "buff:usa_pacific:冲绳海空压制:26:14:1.16:28:150|buff:roc:湘西雪峰山大捷:24:20:1.12:0:150"),
+                Choice(title: "盟军改以全面海空封锁逼降日本（架空）", subtitle: "减少惨烈两栖强攻，以战略封锁与轰炸耗尽日军战争潜力", isHistorical: false, effectCode: "buff:usa_pacific:饥饿封锁战略压制:18:22:1.10:36:180|gold:usa_pacific:500|morale:japan:-16"),
             ],
             requireAtWar: ("japan", "usa_pacific")
         ))
@@ -1377,6 +1424,7 @@ extension HistoricalEvents {
             actorSpecId: "roc", targetSpecId: "japan",
             choices: [
                 Choice(title: "全线大反攻 · 光复锦绣河山（史实）", subtitle: "十四年血战终迎胜利曙光", isHistorical: true, effectCode: "buff:roc:抗战胜利大反攻:38:20:1.25:0:180|buff:yanan:大反攻收复失地:38:22:1.28:0:180|morale:roc:30|morale:yanan:30"),
+                Choice(title: "全中国军民跨海追击并光复半岛与台湾（架空）", subtitle: "抗战凯歌高奏，海陆协同彻底清扫东亚残余侵略势力", isHistorical: false, effectCode: "buff:roc:海陆协同全面光复:36:18:1.24:22:180|buff:yanan:东北华北迅猛挺进:38:20:1.28:0:180|gold:roc:400"),
             ]
         ))
         return out
@@ -1416,6 +1464,7 @@ extension HistoricalEvents {
             actorSpecId: "germany", targetSpecId: "russia",
             choices: [
                 Choice(title: "铁路内线合围 · 决胜坦能堡（史实）", subtitle: "东普鲁士防线转危为安", isHistorical: true, effectCode: "buff:germany:坦能堡合围:24:18:1.15:0:120|morale:germany:18|morale:russia:-12"),
+                Choice(title: "沙俄两集团军成功合流、强攻柯尼斯堡（架空）", subtitle: "俄军电台保密并协同夹击，东普鲁士德军陷入危局", isHistorical: false, effectCode: "buff:russia:东普鲁士蒸汽压路机:28:16:1.16:0:150|morale:russia:20|morale:germany:-10"),
             ]
         ))
         out.append(EventSpec(
@@ -1431,6 +1480,7 @@ extension HistoricalEvents {
             actorSpecId: "france", targetSpecId: "germany",
             choices: [
                 Choice(title: "出租车抢运援军 · 奇迹守住巴黎（史实）", subtitle: "粉碎施里芬速胜计划，西线转入堑壕持久战", isHistorical: true, effectCode: "buff:france:马恩河奇迹防线:14:32:1.05:0:180|buff:britain:远征军坚守西线:10:26:1.0:0:180|morale:france:22"),
+                Choice(title: "施里芬右翼强渡马恩河、兵临巴黎城下（架空）", subtitle: "德军坚持右翼重锤未抽调东线，西线骤现崩盘危机", isHistorical: false, effectCode: "buff:germany:施里芬右翼奇袭:30:12:1.22:0:150|buff:france:巴黎保卫战死志:14:28:1.05:0:150"),
             ]
         ))
         out.append(EventSpec(
@@ -1446,6 +1496,7 @@ extension HistoricalEvents {
             actorSpecId: "ottoman", targetSpecId: "russia",
             choices: [
                 Choice(title: "封锁海峡 · 同盟国南线开火（史实）", subtitle: "切断黑海援俄航道，开辟高加索与近东战线", isHistorical: true, effectCode: "war:ottoman:russia:1|war:ottoman:britain:1|war:ottoman:france:1|buff:ottoman:达达尼尔炮台:8:28:1.0:18:150|tension:12"),
+                Choice(title: "奥斯曼帝国恪守武装中立、重整安纳托利亚（架空）", subtitle: "伊斯坦布尔拒绝卷入欧陆绞肉机，坐收海峡商贸红利", isHistorical: false, effectCode: "gold:ottoman:520|ic:ottoman:16|buff:ottoman:海峡武装中立:4:26:1.0:20:240|tension:-6"),
             ]
         ))
         out.append(EventSpec(
@@ -1461,6 +1512,7 @@ extension HistoricalEvents {
             actorSpecId: "ottoman", targetSpecId: "britain",
             choices: [
                 Choice(title: "凯末尔死守加里波利峭壁（史实）", subtitle: "挫败协约国海峡登陆计划", isHistorical: true, effectCode: "buff:ottoman:加里波利奇迹防卫:12:34:1.0:15:150|morale:ottoman:24"),
+                Choice(title: "协约国舰队强穿达达尼尔海峡、直抵君士坦丁堡（架空）", subtitle: "英法提前投入陆海总攻打通黑海补给线，大幅驰援沙俄", isHistorical: false, effectCode: "buff:britain:达达尼尔破峡登陆:24:12:1.15:26:150|gold:russia:450|ic:russia:18"),
             ]
         ))
         out.append(EventSpec(
@@ -1492,6 +1544,7 @@ extension HistoricalEvents {
             actorSpecId: "germany", targetSpecId: "russia",
             choices: [
                 Choice(title: "马肯森重炮突破东线（史实）", subtitle: "德奥联军高歌猛进占领波兰与立陶宛", isHistorical: true, effectCode: "buff:germany:东线大突破:28:8:1.18:0:150|buff:austria_hungary:加利西亚反击:20:10:1.12:0:120"),
+                Choice(title: "沙俄依托加利西亚防线组织反突击（架空）", subtitle: "俄军及时补充炮弹并反制德奥中央突破，东线趋稳", isHistorical: false, effectCode: "buff:russia:喀尔巴阡反突击:22:26:1.10:0:150|gold:russia:360|morale:russia:16"),
             ]
         ))
         out.append(EventSpec(
@@ -1507,6 +1560,7 @@ extension HistoricalEvents {
             actorSpecId: "bulgaria", targetSpecId: "serbia",
             choices: [
                 Choice(title: "保加利亚加入同盟国进攻塞尔维亚（史实）", subtitle: "打通中欧至奥斯曼陆上走廊", isHistorical: true, effectCode: "ally:germany:bulgaria|war:bulgaria:serbia:1|gold:ottoman:280|buff:bulgaria:马其顿突击:22:10:1.15:0:120"),
+                Choice(title: "保加利亚受协约国利诱加入协约阵营（架空）", subtitle: "巴尔干局势彻底逆转，奥斯曼帝国陷入腹背受敌", isHistorical: false, effectCode: "ally:britain:bulgaria|war:bulgaria:ottoman:1|buff:bulgaria:巴尔干协约突击:22:14:1.15:0:140"),
             ]
         ))
         out.append(EventSpec(
@@ -1522,6 +1576,7 @@ extension HistoricalEvents {
             actorSpecId: "france", targetSpecId: "germany",
             choices: [
                 Choice(title: "死守圣路 · 绝不放弃凡尔登（史实）", subtitle: "法军钢铁意志粉碎德军消耗阴谋", isHistorical: true, effectCode: "buff:france:凡尔登钢铁防线:12:38:1.0:0:200|morale:france:20|buff:germany:凡尔登重炮轰击:22:12:1.0:0:150"),
+                Choice(title: "德军改以渗透风暴步兵奇袭南翼防线（架空）", subtitle: "放弃纯粹放血消耗，以高机动战术寻求西线决胜", isHistorical: false, effectCode: "buff:germany:风暴步兵渗透突击:30:12:1.18:0:160|buff:france:凡尔登机动反击:18:26:1.08:0:160"),
             ]
         ))
         out.append(EventSpec(
@@ -1537,6 +1592,7 @@ extension HistoricalEvents {
             actorSpecId: "britain", targetSpecId: "germany",
             choices: [
                 Choice(title: "锁死北海 · 逼退公海舰队（史实）", subtitle: "协约国彻底掌握全球海洋贸易命脉", isHistorical: true, effectCode: "buff:britain:大舰队北海封锁:10:14:1.0:35:240|gold:britain:350"),
+                Choice(title: "德国公海舰队冒险决战、打破北海封锁（架空）", subtitle: "舍尔海军上将孤注一掷重创大舰队，德国获得海上喘息", isHistorical: false, effectCode: "buff:germany:公海舰队破封而出:12:14:1.05:36:200|gold:germany:420|morale:germany:18"),
             ]
         ))
         out.append(EventSpec(
@@ -1552,6 +1608,7 @@ extension HistoricalEvents {
             actorSpecId: "russia", targetSpecId: "austria_hungary",
             choices: [
                 Choice(title: "发动勃鲁西洛夫大攻势（史实）", subtitle: "重创奥匈主力并吸引罗马尼亚参战", isHistorical: true, effectCode: "buff:russia:勃鲁西洛夫渗透:32:12:1.20:0:150|ally:britain:romania|war:romania:austria_hungary:1"),
+                Choice(title: "罗马尼亚保持观望、俄军独自稳扎稳打（架空）", subtitle: "勃鲁西洛夫专注整固战果而非盲目扩大战线，保存沙俄国力", isHistorical: false, effectCode: "buff:russia:稳步渗透精锐:26:22:1.14:0:180|stability:russia:12|gold:russia:350"),
             ]
         ))
         out.append(EventSpec(
@@ -1567,6 +1624,7 @@ extension HistoricalEvents {
             actorSpecId: "britain", targetSpecId: "germany",
             choices: [
                 Choice(title: "投入马克 I 型坦克破阵（史实）", subtitle: "协约国开启装甲机械化先河", isHistorical: true, effectCode: "buff:britain:马克I型坦克突击:24:14:1.10:0:180|ic:britain:22|ic:france:16"),
+                Choice(title: "协约国推迟进攻、集中数千辆成熟坦克再发动总攻（架空）", subtitle: "减少索姆河无谓伤亡，以完整装甲集群震撼西线", isHistorical: false, effectCode: "ic:britain:28|ic:france:22|buff:britain:钢铁坦克洪流:30:18:1.16:0:180|morale:britain:16"),
             ]
         ))
         out.append(EventSpec(
@@ -1582,6 +1640,7 @@ extension HistoricalEvents {
             actorSpecId: "greece", targetSpecId: "bulgaria",
             choices: [
                 Choice(title: "希腊加入协约国出兵马其顿（史实）", subtitle: "巴尔干协约阵营再度壮大", isHistorical: true, effectCode: "ally:britain:greece|war:greece:bulgaria:1|war:greece:ottoman:1|buff:greece:萨洛尼卡进军:20:16:1.10:15:150"),
+                Choice(title: "希腊国王坚持中立、保境安民（架空）", subtitle: "爱琴海免于全面战火，希腊以海运贸易积累财富", isHistorical: false, effectCode: "gold:greece:420|buff:greece:爱琴海中立商贸:4:24:1.0:20:200|stability:greece:12"),
             ]
         ))
         out.append(EventSpec(
@@ -1613,6 +1672,7 @@ extension HistoricalEvents {
             actorSpecId: "france", targetSpecId: "germany",
             choices: [
                 Choice(title: "发动百日总攻 · 突破兴登堡防线（史实）", subtitle: "协约国锁定一战最终胜局", isHistorical: true, effectCode: "buff:france:百日大总攻:38:16:1.25:0:180|buff:britain:亚眠装甲破防:36:16:1.25:20:180|gold:france:500|ic:britain:35"),
+                Choice(title: "德军「皇帝会战」集结最后精锐孤注一掷（架空）", subtitle: "鲁登道夫赶在协约国总攻前孤注一掷突击亚眠", isHistorical: false, effectCode: "buff:germany:皇帝会战终极突击:34:14:1.22:0:160|buff:france:协约死守巴黎:20:28:1.08:0:160"),
             ]
         ))
         out.append(EventSpec(
@@ -1628,6 +1688,7 @@ extension HistoricalEvents {
             actorSpecId: "britain", targetSpecId: nil,
             choices: [
                 Choice(title: "铭记停战时刻 · 重塑欧陆新秩序（史实）", subtitle: "协约阵营士气与威望攀升", isHistorical: true, effectCode: "morale:britain:25|morale:france:25|gold:britain:400|gold:france:400"),
+                Choice(title: "德意志帝国改组立宪并寻求体面和谈（架空）", subtitle: "各交战国筋疲力尽，以温和和约重塑欧陆均势", isHistorical: false, effectCode: "peace:germany:france|peace:germany:britain|gold:germany:350|gold:britain:350|stability:germany:14"),
             ]
         ))
         return out
@@ -1651,6 +1712,7 @@ extension HistoricalEvents {
             actorSpecId: "france", targetSpecId: "russia",
             choices: [
                 Choice(title: "挥师东征 · 直指斯摩棱斯克与莫斯科（史实）", subtitle: "帝国铁骑势不可挡", isHistorical: true, effectCode: "buff:france:大军团东征:30:8:1.25:0:120|morale:france:20"),
+                Choice(title: "拿破仑先在波兰休整建立前进基地再东进（架空）", subtitle: "放弃盲目急行军，稳扎稳打解决补给隐患以图持久征服", isHistorical: false, effectCode: "gold:france:480|buff:france:大军团稳步推进:22:22:1.12:0:200|morale:france:16"),
             ]
         ))
         out.append(EventSpec(
@@ -1666,6 +1728,7 @@ extension HistoricalEvents {
             actorSpecId: "britain", targetSpecId: "france",
             choices: [
                 Choice(title: "威灵顿铁拳反攻伊比利亚（史实）", subtitle: "半岛战线死死钉住法军数十万精锐", isHistorical: true, effectCode: "buff:britain:萨拉曼卡大捷:24:18:1.15:18:180|buff:spain:伊比利亚游击抗法:18:24:1.12:0:180|buff:portugal:英葡联军推进:18:18:1.10:0:180"),
+                Choice(title: "法军收缩伊比利亚精锐反击威灵顿（架空）", subtitle: "苏尔特与马尔蒙协同反扑，稳住西班牙后方战线", isHistorical: false, effectCode: "buff:france:半岛老兵反击:24:18:1.14:0:160|buff:britain:威灵顿坚阵周旋:16:24:1.08:16:160"),
             ]
         ))
         out.append(EventSpec(
@@ -1681,6 +1744,7 @@ extension HistoricalEvents {
             actorSpecId: "russia", targetSpecId: "france",
             choices: [
                 Choice(title: "博罗季诺死战后坚壁清野（史实）", subtitle: "保全俄军主力，诱敌陷入莫斯科空城", isHistorical: true, effectCode: "buff:russia:博罗季诺坚忍:16:28:1.05:0:120|morale:russia:16"),
+                Choice(title: "拿破仑投入帝国老近卫军决战莫斯科门户（架空）", subtitle: "孤注一掷击溃俄军主力，试图一战迫使沙皇屈服", isHistorical: false, effectCode: "buff:france:老近卫军决战冲锋:34:14:1.18:0:120|buff:russia:莫斯科焦土死战:14:26:1.04:0:120"),
             ]
         ))
         out.append(EventSpec(
@@ -1728,6 +1792,7 @@ extension HistoricalEvents {
             actorSpecId: "sweden", targetSpecId: "denmark",
             choices: [
                 Choice(title: "瑞典加入反法同盟 · 进军北欧与德意志（史实）", subtitle: "北翼牵制法丹联军", isHistorical: true, effectCode: "ally:britain:sweden|war:sweden:france:1|war:sweden:denmark:1|buff:sweden:特拉亨堡战法:22:16:1.15:18:150"),
+                Choice(title: "瑞典保持北欧中立、与丹麦和平通商（架空）", subtitle: "波罗的海避开兵燹，瑞典专注发展本土军工与商队", isHistorical: false, effectCode: "gold:sweden:420|pact:sweden:denmark:5|buff:sweden:波罗的海中立贸易:8:22:1.05:20:200"),
             ]
         ))
         out.append(EventSpec(
@@ -1759,6 +1824,7 @@ extension HistoricalEvents {
             actorSpecId: "france", targetSpecId: "austria",
             choices: [
                 Choice(title: "诸国大会战 · 决定欧洲百年格局（史实）", subtitle: "俄普奥联军乘胜西渡莱茵河", isHistorical: true, effectCode: "buff:austria:诸国大会战胜利:26:16:1.15:0:150|buff:prussia:渡过莱茵河:28:14:1.18:0:150|buff:france:老近卫军死战:22:22:1.10:0:120"),
+                Choice(title: "拿破仑依托易北河各个击破反法同盟（架空）", subtitle: "以辉煌的中央位置机动战法先破普奥联军，续写帝国神话", isHistorical: false, effectCode: "buff:france:易北河机动杰作:34:18:1.22:0:150|morale:france:24|buff:prussia:解放战争死志:18:18:1.10:0:120"),
             ]
         ))
         out.append(EventSpec(
@@ -1790,6 +1856,7 @@ extension HistoricalEvents {
             actorSpecId: "france", targetSpecId: "britain",
             choices: [
                 Choice(title: "百日王朝 · 决战滑铁卢（史实）", subtitle: "法兰西与反法联军展开世纪谢幕大战", isHistorical: true, effectCode: "buff:france:百日王朝老近卫军:36:18:1.22:0:120|buff:britain:滑铁卢红衫方阵:24:34:1.10:0:120|morale:france:30|morale:britain:24"),
+                Choice(title: "格鲁希及时回师合围滑铁卢、法兰西帝国复兴（架空）", subtitle: "普鲁士援军遭阻截，拿破仑在滑铁卢逆天改命", isHistorical: false, effectCode: "buff:france:滑铁卢逆转天命:38:20:1.24:0:160|morale:france:30|buff:britain:大英帝国海峡死守:14:26:1.04:24:150"),
             ]
         ))
         return out
@@ -1813,6 +1880,7 @@ extension HistoricalEvents {
             actorSpecId: "prc", targetSpecId: "ussr",
             choices: [
                 Choice(title: "缔结中苏同盟 · 启动 156 项工程（史实）", subtitle: "新中国重工业与国防建设腾飞", isHistorical: true, effectCode: "ally:ussr:prc|ic:prc:35|gold:prc:450|law:prc:focus_five_year|tension:8"),
+                Choice(title: "坚持独立自主建设、发展多边外交经贸（架空）", subtitle: "不完全绑定单一阵营，自力更生推进本土工业化", isHistorical: false, effectCode: "ic:prc:26|gold:prc:520|stability:prc:16|buff:prc:自力更生建设浪潮:16:24:1.08:0:240|tension:-4"),
             ]
         ))
         out.append(EventSpec(
@@ -1844,6 +1912,7 @@ extension HistoricalEvents {
             actorSpecId: "usa", targetSpecId: "west_europe",
             choices: [
                 Choice(title: "全面推进马歇尔重建计划（史实）", subtitle: "西欧北约工业与财政大幅跃升", isHistorical: true, effectCode: "ic:west_europe:36|ic:france:22|gold:west_europe:500|gold:usa:350"),
+                Choice(title: "西欧加快防务一体化、打造独立欧洲军（架空）", subtitle: "西欧与法国联手扩建自主军工，成为冷战独立一极", isHistorical: false, effectCode: "ally:france:west_europe|ic:france:30|ic:west_europe:28|buff:west_europe:欧洲联军防务:18:24:1.10:12:240"),
             ]
         ))
         out.append(EventSpec(
@@ -1859,6 +1928,7 @@ extension HistoricalEvents {
             actorSpecId: "japan", targetSpecId: "usa",
             choices: [
                 Choice(title: "缔结安保条约 · 全力经济腾飞（史实）", subtitle: "日本工业产能迅速恢复", isHistorical: true, effectCode: "ally:usa:japan|ic:japan:32|gold:japan:420"),
+                Choice(title: "日本推行和平贸易立国、广交亚太商路（架空）", subtitle: "以庞大民用制造与海运贸易积累雄厚国库与稳定性", isHistorical: false, effectCode: "gold:japan:650|ic:japan:24|stability:japan:14|tension:-4"),
             ]
         ))
         out.append(EventSpec(
@@ -1874,6 +1944,7 @@ extension HistoricalEvents {
             actorSpecId: "uk", targetSpecId: nil,
             choices: [
                 Choice(title: "宣布飓风核试成功（史实）", subtitle: "大英帝国核武库 +2 枚", isHistorical: true, effectCode: "nuke:uk:2|law:uk:focus_atomic_proj|tension:10"),
+                Choice(title: "将巨额核武预算转为重振大英舰队与民用工业（架空）", subtitle: "放弃昂贵核计划，重塑全球贸易与常规海空威慑", isHistorical: false, effectCode: "ic:uk:30|gold:uk:550|buff:uk:皇家常规海空劲旅:16:20:1.08:28:240|tension:-6"),
             ]
         ))
         out.append(EventSpec(
@@ -1889,6 +1960,7 @@ extension HistoricalEvents {
             actorSpecId: "ussr", targetSpecId: "usa",
             choices: [
                 Choice(title: "迈入热核威慑平衡时代（史实）", subtitle: "美苏核武库双双扩容", isHistorical: true, effectCode: "nuke:usa:2|nuke:ussr:2|ic:usa:24|ic:ussr:24|tension:14"),
+                Choice(title: "美苏签署《核军控早期协定》、转向常规与经济竞赛（架空）", subtitle: "悬崖勒马遏制核竞赛，全球紧张度显著回落", isHistorical: false, effectCode: "ic:usa:30|ic:ussr:30|gold:usa:400|gold:ussr:400|tension:-12"),
             ]
         ))
         out.append(EventSpec(
@@ -1904,6 +1976,7 @@ extension HistoricalEvents {
             actorSpecId: "india", targetSpecId: "yugo_mideast",
             choices: [
                 Choice(title: "高举求同存异与不结盟旗帜（史实）", subtitle: "亚非拉新兴世界加速自主建设", isHistorical: true, effectCode: "ic:india:24|ic:yugo_mideast:22|ic:latam:20|gold:india:350|gold:yugo_mideast:350|tension:-6"),
+                Choice(title: "不结盟大国缔结南南互助安全协定（架空）", subtitle: "印度、南斯拉夫—中东与拉美携手构建第三世界防务协作", isHistorical: false, effectCode: "ally:india:yugo_mideast|ic:india:20|ic:yugo_mideast:20|buff:india:第三世界联合自强:16:22:1.08:0:220"),
             ]
         ))
         out.append(EventSpec(
@@ -1919,6 +1992,7 @@ extension HistoricalEvents {
             actorSpecId: "ussr", targetSpecId: "warsaw_east",
             choices: [
                 Choice(title: "组建华沙条约联合司令部（史实）", subtitle: "欧陆两大军事集团武装对峙", isHistorical: true, effectCode: "ally:ussr:warsaw_east|buff:ussr:华约钢铁洪流:20:20:1.10:0:240|buff:warsaw_east:华约防线:16:26:1.05:0:240|buff:west_europe:北约中欧防线:16:26:1.05:0:240|tension:14"),
+                Choice(title: "莫斯科推行「新路线」缓和中欧军事对峙（架空）", subtitle: "东西方在中欧裁减前线兵力，将精力投入经济改革", isHistorical: false, effectCode: "ic:ussr:26|ic:warsaw_east:24|gold:west_europe:400|stability:warsaw_east:14|tension:-10"),
             ]
         ))
         out.append(EventSpec(
@@ -1950,6 +2024,7 @@ extension HistoricalEvents {
             actorSpecId: "ussr", targetSpecId: "usa",
             choices: [
                 Choice(title: "迈向星辰大海 · 太空竞赛加速（史实）", subtitle: "两大超级大国科研与重工再上新阶", isHistorical: true, effectCode: "ic:ussr:32|ic:usa:32|morale:ussr:18|tension:8"),
+                Choice(title: "美苏开启「国际地球物理年」联合航天合作（架空）", subtitle: "太空竞赛转化为科技交流，两大强权工业与稳定双赢", isHistorical: false, effectCode: "ic:ussr:28|ic:usa:28|stability:usa:10|stability:ussr:10|tension:-8"),
             ]
         ))
         out.append(EventSpec(
@@ -1981,6 +2056,7 @@ extension HistoricalEvents {
             actorSpecId: "prc", targetSpecId: nil,
             choices: [
                 Choice(title: "宣布两弹成功 · 打破大国核垄断（史实）", subtitle: "新中国战略威慑力历史性跃升", isHistorical: true, effectCode: "nuke:prc:2|law:prc:focus_atomic_proj|ic:prc:35|morale:prc:30|tension:10"),
+                Choice(title: "加速全套现代国防工业与常规精锐集群建设（架空）", subtitle: "常规军工与战略威慑齐头并进，大幅提升国土防卫与产能", isHistorical: false, effectCode: "nuke:prc:1|ic:prc:42|buff:prc:现代国防劲旅:24:28:1.12:14:240|morale:prc:26"),
             ]
         ))
         return out
@@ -2021,6 +2097,7 @@ extension HistoricalEvents {
             actorSpecId: "wei", targetSpecId: "qin",
             choices: [
                 Choice(title: "信陵君窃符救赵 · 楚魏来援（史实）", subtitle: "合纵义师解邯郸之围，延缓秦灭六国", isHistorical: true, effectCode: "ally:zhao:wei|ally:zhao:chu|war:wei:qin:1|war:chu:qin:1|buff:wei:信陵君救赵:24:22:1.20:0:150|buff:zhao:邯郸解围士气:20:30:1.10:0:150"),
+                Choice(title: "魏王犹豫观望、赵国独自背水血战邯郸（架空）", subtitle: "三晋失和未成合纵，秦军趁势猛攻河北腹地", isHistorical: false, effectCode: "buff:qin:长平余威猛攻邯郸:28:14:1.18:0:150|buff:zhao:邯郸孤城死守:16:32:1.04:0:150"),
             ]
         ))
         out.append(EventSpec(
@@ -2036,6 +2113,7 @@ extension HistoricalEvents {
             actorSpecId: "qin", targetSpecId: "han",
             choices: [
                 Choice(title: "贯通郑国渠 · 富强关中（史实）", subtitle: "关中化作天下第一粮仓", isHistorical: true, effectCode: "gold:qin:550|morale:qin:18|buff:qin:关中沃野粮足:16:12:1.08:0:200"),
+                Choice(title: "秦国识破疲秦之计、立转全军东出伐韩（架空）", subtitle: "怒惩韩国谋划，秦军提前发动灭韩之战", isHistorical: false, effectCode: "war:qin:han:0|buff:qin:暴怒东出灭韩:30:12:1.20:0:150|morale:qin:20"),
             ]
         ))
         out.append(EventSpec(
@@ -2051,6 +2129,7 @@ extension HistoricalEvents {
             actorSpecId: "wei", targetSpecId: "qin",
             choices: [
                 Choice(title: "五国合纵 · 剑指函谷关（史实）", subtitle: "关东列强联手遏制暴秦", isHistorical: true, effectCode: "ally:wei:han|ally:wei:yan|buff:wei:五国合纵军威:26:20:1.15:0:120|buff:chu:合纵北伐:20:16:1.10:0:120"),
+                Choice(title: "秦国以重金连横离间、分化关东诸侯（架空）", subtitle: "范雎远交近攻奏效，瓦解五国合纵并孤立近邻", isHistorical: false, effectCode: "gold:qin:420|pact:qin:qi:5|buff:qin:远交近攻连横:24:18:1.14:0:160"),
             ]
         ))
         out.append(EventSpec(
@@ -2066,6 +2145,7 @@ extension HistoricalEvents {
             actorSpecId: "zhao", targetSpecId: "xiongnu",
             choices: [
                 Choice(title: "李牧诱敌合围大破匈奴（史实）", subtitle: "赵国北疆安如磐石", isHistorical: true, effectCode: "buff:zhao:李牧雁门大捷:28:32:1.18:0:180|morale:zhao:25|morale:xiongnu:-18"),
+                Choice(title: "赵王与匈奴和亲互市、调李牧精锐南下抗秦（架空）", subtitle: "稳住漠北边患，将名将李牧十万边军全部投入中原争霸", isHistorical: false, effectCode: "pact:zhao:xiongnu:5|buff:zhao:李牧精锐南下抗秦:32:28:1.20:0:200|gold:zhao:320"),
             ]
         ))
         out.append(EventSpec(
@@ -2097,6 +2177,7 @@ extension HistoricalEvents {
             actorSpecId: "qin", targetSpecId: "yan",
             choices: [
                 Choice(title: "图穷匕见 · 秦军怒伐燕赵（史实）", subtitle: "大秦一统车轮不可阻挡", isHistorical: true, effectCode: "war:qin:yan:1|buff:qin:横扫六合天威:36:14:1.25:0:150|morale:qin:24"),
+                Choice(title: "荆轲险些得手、秦廷骤乱六国趁势合纵（架空）", subtitle: "咸阳震动军心微澜，燕赵齐楚趁机联手反攻关中", isHistorical: false, effectCode: "ally:yan:zhao|ally:yan:chu|buff:yan:易水壮士鼓舞:24:24:1.15:0:160|morale:qin:-12"),
             ]
         ))
         out.append(EventSpec(
@@ -2112,6 +2193,7 @@ extension HistoricalEvents {
             actorSpecId: "qin", targetSpecId: "chu",
             choices: [
                 Choice(title: "王翦南征 · 决战大楚江淮（史实）", subtitle: "战国七雄迎来最后决胜时刻", isHistorical: true, effectCode: "war:qin:chu:1|buff:qin:王翦伐楚大军:32:18:1.18:0:180|buff:chu:江淮楚军死志:18:28:1.05:0:150"),
+                Choice(title: "楚将项燕奇袭秦军粮道、大破秦师于淮水（架空）", subtitle: "楚虽三户能抗虎狼之秦，江淮战局惊天逆转", isHistorical: false, effectCode: "war:qin:chu:1|buff:chu:项燕奇袭淮水:32:26:1.20:0:180|morale:chu:28|morale:qin:-12"),
             ]
         ))
 
@@ -2145,6 +2227,7 @@ extension HistoricalEvents {
             actorSpecId: "caowei", targetSpecId: "sunwu",
             choices: [
                 Choice(title: "八百死士破敌 · 稳固合肥（史实）", subtitle: "曹魏重振江淮防线军威", isHistorical: true, effectCode: "buff:caowei:张辽威震逍遥津:24:32:1.16:0:150|morale:caowei:22"),
+                Choice(title: "孙权稳扎稳打构筑江淮攻城营寨合围合肥（架空）", subtitle: "东吴不再轻进冒失，水陆并进稳步压迫淮南", isHistorical: false, effectCode: "buff:sunwu:江淮水陆合围:26:20:1.12:24:160|morale:sunwu:22|gold:sunwu:280"),
             ]
         ))
         out.append(EventSpec(
@@ -2160,6 +2243,7 @@ extension HistoricalEvents {
             actorSpecId: "caowei", targetSpecId: "mateng",
             choices: [
                 Choice(title: "西征关中 · 潼关大决战（史实）", subtitle: "曹操挥师西进平定凉州隐患", isHistorical: true, effectCode: "war:caowei:mateng:1|buff:caowei:贾诩离间破敌:26:16:1.18:0:150|buff:mateng:西凉铁骑冲锋:30:10:1.25:0:120"),
+                Choice(title: "马超强渡渭水奇袭许昌、关西诸侯联兵东进（架空）", subtitle: "识破贾诩离间计，西凉铁骑纵横中原震动曹魏", isHistorical: false, effectCode: "war:caowei:mateng:1|buff:mateng:西凉锦马超破曹:36:18:1.26:0:160|morale:mateng:26"),
             ]
         ))
         out.append(EventSpec(
@@ -2191,6 +2275,7 @@ extension HistoricalEvents {
             actorSpecId: "caowei", targetSpecId: "zhanglu",
             choices: [
                 Choice(title: "争夺汉中咽喉 · 群雄会战秦岭（史实）", subtitle: "汉中成为魏蜀必争之地", isHistorical: true, effectCode: "war:caowei:zhanglu:1|buff:liubei:定军山汉中王:28:24:1.15:0:150|buff:caowei:秦岭南征:22:18:1.10:0:150"),
+                Choice(title: "曹操亲率虎豹骑固守阳平关、压制蜀军（架空）", subtitle: "曹魏牢牢扼守秦岭门户，切断益州北伐通道", isHistorical: false, effectCode: "war:caowei:zhanglu:1|buff:caowei:阳平关虎豹铁骑:30:26:1.16:0:160|morale:caowei:22"),
             ]
         ))
         out.append(EventSpec(
@@ -2206,6 +2291,7 @@ extension HistoricalEvents {
             actorSpecId: "liubei", targetSpecId: "caowei",
             choices: [
                 Choice(title: "北伐襄樊 · 水淹七军威震华夏（史实）", subtitle: "荆州铁骑锋芒毕露直逼许昌", isHistorical: true, effectCode: "buff:liubei:水淹七军威震华夏:36:14:1.22:0:120|morale:liubei:28|buff:caowei:徐晃长驱解围:22:24:1.12:0:120"),
+                Choice(title: "孙刘谨守盟约、东吴出兵合肥策应关羽北伐（架空）", subtitle: "荆州免遭背刺，孙刘两路夹击曹魏震动中原", isHistorical: false, effectCode: "ally:liubei:sunwu|buff:liubei:威震华夏北伐中原:34:22:1.22:0:160|buff:sunwu:江东协同北进:22:18:1.14:16:150"),
             ]
         ))
         out.append(EventSpec(
@@ -2221,6 +2307,7 @@ extension HistoricalEvents {
             actorSpecId: "shixie", targetSpecId: "sunwu",
             choices: [
                 Choice(title: "保境安民 · 兴南海通商（史实）", subtitle: "交州财赋丰厚、边海稳固", isHistorical: true, effectCode: "gold:shixie:420|buff:shixie:交州安境通商:8:22:1.0:18:240|pact:shixie:sunwu:3"),
+                Choice(title: "士燮借交州水师北进荆南争衡天下（架空）", subtitle: "岭南不再偏安，挥师北上介入江南群雄逐鹿", isHistorical: false, effectCode: "buff:shixie:岭南劲旅北进:24:18:1.14:22:180|morale:shixie:22|gold:shixie:260"),
             ]
         ))
         out.append(EventSpec(
@@ -2236,6 +2323,7 @@ extension HistoricalEvents {
             actorSpecId: "caowei", targetSpecId: nil,
             choices: [
                 Choice(title: "大兴屯田 · 充实中原粮仓（史实）", subtitle: "曹魏财赋兵粮冠绝天下", isHistorical: true, effectCode: "gold:caowei:520|morale:caowei:16|buff:caowei:许下屯田丰盈:14:16:1.05:0:200"),
+                Choice(title: "曹魏大力轻徭薄赋、广招海内名士归心（架空）", subtitle: "以仁政休养生息，显著提升中原民心与长期稳定", isHistorical: false, effectCode: "stability:caowei:18|gold:caowei:360|morale:caowei:22"),
             ]
         ))
 
@@ -2269,6 +2357,7 @@ extension HistoricalEvents {
             actorSpecId: "tang", targetSpecId: nil,
             choices: [
                 Choice(title: "守住江淮财源 · 诏赏忠烈（史实）", subtitle: "大唐国库与军心大振", isHistorical: true, effectCode: "gold:tang:480|morale:tang:24|buff:tang:睢阳铁壁:14:30:1.0:0:150"),
+                Choice(title: "江淮各镇急调援军合围叛军、解睢阳之围（架空）", subtitle: "打破贺兰进明观望，内外夹击大破叛军主力", isHistorical: false, effectCode: "buff:tang:江淮驰援破敌:28:24:1.18:0:160|morale:tang:28|gold:tang:260"),
             ]
         ))
         out.append(EventSpec(
@@ -2284,6 +2373,7 @@ extension HistoricalEvents {
             actorSpecId: "uyghur", targetSpecId: "tang",
             choices: [
                 Choice(title: "回纥铁骑南援 · 绢马互市（史实）", subtitle: "唐回双赢，共保丝路通畅", isHistorical: true, effectCode: "ally:tang:uyghur|gold:uyghur:380|buff:uyghur:漠北铁骑驰援:28:12:1.22:0:150|buff:tang:收复两京锐气:24:18:1.12:0:150"),
+                Choice(title: "大唐拒借蕃兵、独自整编朔方精锐收复两京（架空）", subtitle: "免去岁币与城池掠夺之患，重振大唐自主军威", isHistorical: false, effectCode: "gold:tang:520|buff:tang:朔方铁骑独自平叛:30:22:1.18:0:180|stability:tang:14"),
             ]
         ))
         out.append(EventSpec(
@@ -2299,6 +2389,7 @@ extension HistoricalEvents {
             actorSpecId: "tibet", targetSpecId: "tang",
             choices: [
                 Choice(title: "吐蕃精锐东出争锋河陇（史实）", subtitle: "青藏高原霸主展现巅峰军力", isHistorical: true, effectCode: "war:tibet:tang:1|buff:tibet:雪域赞普雄师:30:18:1.20:0:180|morale:tibet:22"),
+                Choice(title: "唐蕃重修清水盟约、共保丝路商贸繁荣（架空）", subtitle: "甥舅暂息干戈，长安与逻些通商互市共享太平", isHistorical: false, effectCode: "pact:tibet:tang:5|gold:tibet:380|gold:tang:380|stability:tang:10"),
             ]
         ))
         out.append(EventSpec(
@@ -2330,6 +2421,7 @@ extension HistoricalEvents {
             actorSpecId: "bohai", targetSpecId: "tang",
             choices: [
                 Choice(title: "兴建上京龙泉府 · 朝贡通商（史实）", subtitle: "渤海国财赋与国力蒸蒸日上", isHistorical: true, effectCode: "gold:bohai:420|buff:bohai:海东盛国兴盛:16:22:1.08:18:180|pact:bohai:tang:3"),
+                Choice(title: "渤海国整军经略辽东、角逐东北霸权（架空）", subtitle: "海东盛国乘唐廷内乱厉兵秣马，锐意开拓疆土", isHistorical: false, effectCode: "buff:bohai:靺鞨铁骑开拓:28:18:1.18:16:180|morale:bohai:22|gold:bohai:240"),
             ]
         ))
         out.append(EventSpec(
@@ -2345,6 +2437,7 @@ extension HistoricalEvents {
             actorSpecId: "abbasid", targetSpecId: "tang",
             choices: [
                 Choice(title: "通商丝路 · 兴盛河中（史实）", subtitle: "大食财赋殷实，骑兵精锐", isHistorical: true, effectCode: "gold:abbasid:460|morale:abbasid:16|buff:abbasid:阿拔斯丝路铁骑:22:18:1.15:0:180"),
+                Choice(title: "大唐与黑衣大食缔结丝路通好盟约（架空）", subtitle: "东西两大帝国化干戈为玉帛，丝绸之路空前鼎盛", isHistorical: false, effectCode: "pact:abbasid:tang:5|gold:abbasid:520|gold:tang:450|stability:abbasid:12"),
             ]
         ))
 
@@ -2378,6 +2471,7 @@ extension HistoricalEvents {
             actorSpecId: "jin", targetSpecId: "nsong",
             choices: [
                 Choice(title: "定鼎燕京 · 扩编铁浮屠重骑（史实）", subtitle: "金军南下实力大增，然迁都耗资颇巨", isHistorical: true, effectCode: "gold_months:jin:-1|buff:jin:燕京铁浮屠:26:14:1.16:0:180|morale:jin:18"),
+                Choice(title: "大金坚守上京故土、整肃猛安谋克骑兵本色（架空）", subtitle: "避免奢靡腐化，以强悍女真铁骑稳控北方大局", isHistorical: false, effectCode: "gold:jin:420|buff:jin:猛安谋克铁骑本色:22:26:1.18:0:200|stability:jin:14"),
             ]
         ))
         out.append(EventSpec(
@@ -2393,6 +2487,7 @@ extension HistoricalEvents {
             actorSpecId: "mongol", targetSpecId: "jin",
             choices: [
                 Choice(title: "草原铁骑南掠金边（史实）", subtitle: "蒙古骑兵机动与锐气冠绝塞北", isHistorical: true, effectCode: "war:mongol:jin:1|buff:mongol:漠北苍狼铁骑:34:14:1.28:0:200|morale:mongol:25"),
+                Choice(title: "大金以重赏封爵羁縻漠北诸部（架空）", subtitle: "金蒙暂通马市和好，大金得以集中兵力经营中原", isHistorical: false, effectCode: "pact:mongol:jin:5|gold:mongol:380|gold:jin:320|buff:jin:北方稳固专力中原:16:20:1.08:0:160"),
             ]
         ))
         out.append(EventSpec(
@@ -2408,6 +2503,7 @@ extension HistoricalEvents {
             actorSpecId: "nsong", targetSpecId: "jin",
             choices: [
                 Choice(title: "霹雳炮轰沉金军渡船 · 大捷采石矶（史实）", subtitle: "大宋长江天堑固若金汤", isHistorical: true, effectCode: "war:jin:nsong:1|buff:nsong:采石矶霹雳水师:20:28:1.08:38:180|morale:nsong:24"),
+                Choice(title: "完颜亮亲督水陆大军强渡长江、直逼临安（架空）", subtitle: "大金孤注一掷渡江攻宋，江南陷入生死存亡之战", isHistorical: false, effectCode: "war:jin:nsong:1|buff:jin:大金强渡长江:30:14:1.18:16:160|buff:nsong:江南勤王死战:16:28:1.06:24:160"),
             ]
         ))
         out.append(EventSpec(
@@ -2423,6 +2519,7 @@ extension HistoricalEvents {
             actorSpecId: "xixia", targetSpecId: nil,
             choices: [
                 Choice(title: "颁行天盛律令 · 整编铁鹞子（史实）", subtitle: "西夏河西霸业鼎盛", isHistorical: true, effectCode: "gold:xixia:380|buff:xixia:铁鹞子河西劲旅:22:28:1.12:0:180"),
+                Choice(title: "西夏大练泼喜军与铁鹞子、伺机东进关中（架空）", subtitle: "党项厉兵秣马，准备打破宋金西夏三足鼎立格局", isHistorical: false, effectCode: "buff:xixia:铁鹞子东进锋芒:30:18:1.20:0:180|morale:xixia:24|gold:xixia:200"),
             ]
         ))
         out.append(EventSpec(
@@ -2438,6 +2535,7 @@ extension HistoricalEvents {
             actorSpecId: "goryeo", targetSpecId: "nsong",
             choices: [
                 Choice(title: "广通明州海贸（史实）", subtitle: "宋丽海上航路繁荣富庶", isHistorical: true, effectCode: "gold:goryeo:320|gold:nsong:320|pact:goryeo:nsong:3"),
+                Choice(title: "高丽扩建龟船水师、称雄黄海航道（架空）", subtitle: "强化近海制海权，以雄师水军护航海外商队", isHistorical: false, effectCode: "gold:goryeo:260|buff:goryeo:高丽黄海劲旅:16:22:1.08:30:200|morale:goryeo:18"),
             ]
         ))
         out.append(EventSpec(
@@ -2453,6 +2551,7 @@ extension HistoricalEvents {
             actorSpecId: "dali", targetSpecId: "nsong",
             choices: [
                 Choice(title: "繁荣茶马古道互市（史实）", subtitle: "宋理睦邻互惠，西南安泰", isHistorical: true, effectCode: "gold:dali:300|gold:nsong:300|buff:dali:大理茶马富庶:12:24:1.05:0:180"),
+                Choice(title: "大理精练滇中象骑劲旅、固守西南天险（架空）", subtitle: "以茶马厚利养兵自重，雄踞云贵高原不动如山", isHistorical: false, effectCode: "gold:dali:380|buff:dali:大理铁骑固守西南:22:28:1.12:0:200|morale:dali:18"),
             ]
         ))
 
@@ -2486,6 +2585,7 @@ extension HistoricalEvents {
             actorSpecId: "takeda", targetSpecId: "uesugi",
             choices: [
                 Choice(title: "龙虎血战八幡原（史实）", subtitle: "风林火山与车悬之阵名震天下", isHistorical: true, effectCode: "war:takeda:uesugi:1|buff:takeda:风林火山赤备:30:22:1.22:0:180|buff:uesugi:越后之龙车悬阵:34:18:1.25:0:180|morale:takeda:22|morale:uesugi:22"),
+                Choice(title: "甲越暂息干戈、各自蓄力谋划上洛（架空）", subtitle: "武田与上杉避免两败俱伤，保留精锐争霸天下", isHistorical: false, effectCode: "pact:takeda:uesugi:4|gold:takeda:340|gold:uesugi:340|buff:takeda:甲斐赤备蓄锐:22:18:1.16:0:180"),
             ]
         ))
         out.append(EventSpec(
@@ -2501,6 +2601,7 @@ extension HistoricalEvents {
             actorSpecId: "oda", targetSpecId: "saito",
             choices: [
                 Choice(title: "攻略美浓 · 推行乐市乐座（史实）", subtitle: "织田开启上洛统一天下之路", isHistorical: true, effectCode: "war:oda:saito:0|gold:oda:360|buff:oda:天下布武·乐市乐座:28:16:1.20:0:180"),
+                Choice(title: "织田与斋藤暂结美浓和亲、先平定东海（架空）", subtitle: "稳住北翼，优先集中兵力拓展尾张伊势商贸财力", isHistorical: false, effectCode: "pact:oda:saito:4|gold:oda:520|buff:oda:尾张乐市富国:16:22:1.10:0:180"),
             ]
         ))
         out.append(EventSpec(
@@ -2516,6 +2617,7 @@ extension HistoricalEvents {
             actorSpecId: "mori", targetSpecId: nil,
             choices: [
                 Choice(title: "三箭同心 · 雄踞中国十国（史实）", subtitle: "毛利陆海兼备，声威大振", isHistorical: true, effectCode: "gold:mori:320|buff:mori:毛利三箭水军:22:24:1.12:35:180|morale:mori:20"),
+                Choice(title: "毛利水军借濑户内海霸权大举东进畿内（架空）", subtitle: "趁京畿群雄混战，毛利抢先向近畿展开攻势", isHistorical: false, effectCode: "buff:mori:毛利东进上洛军:30:16:1.18:28:180|morale:mori:24|gold:mori:180"),
             ]
         ))
         out.append(EventSpec(
@@ -2531,6 +2633,7 @@ extension HistoricalEvents {
             actorSpecId: "hojo", targetSpecId: nil,
             choices: [
                 Choice(title: "固守关东善政与小田原巨城（史实）", subtitle: "相模狮子根基稳固如山", isHistorical: true, effectCode: "gold:hojo:340|buff:hojo:小田原难攻不落:16:36:1.05:0:200|morale:hojo:20"),
+                Choice(title: "北条氏康挥师西进骏河、图谋东海霸业（架空）", subtitle: "相模狮子不再满足固守关东，率关东雄师西出函岭", isHistorical: false, effectCode: "buff:hojo:关东五色备西进:28:22:1.16:0:180|morale:hojo:24|gold:hojo:220"),
             ]
         ))
         out.append(EventSpec(
@@ -2546,6 +2649,7 @@ extension HistoricalEvents {
             actorSpecId: "shimazu", targetSpecId: "otomo",
             choices: [
                 Choice(title: "岛津北上 · 决战大友与龙造寺（史实）", subtitle: "萨摩精兵横扫九州南疆", isHistorical: true, effectCode: "war:shimazu:otomo:0|buff:shimazu:萨摩钓野伏:34:20:1.18:0:180|morale:shimazu:24"),
+                Choice(title: "岛津先兴琉球南蛮海贸、富国强兵再图九州（架空）", subtitle: "广购南蛮铁炮火药积累巨富，以绝对装备优势横扫西国", isHistorical: false, effectCode: "gold:shimazu:540|pact:shimazu:otomo:3|buff:shimazu:南蛮铁炮精锐:26:22:1.12:20:200"),
             ]
         ))
         out.append(EventSpec(
@@ -2561,6 +2665,7 @@ extension HistoricalEvents {
             actorSpecId: "oda", targetSpecId: nil,
             choices: [
                 Choice(title: "倾力列装铁炮三段击（史实）", subtitle: "织田军火力与机动大幅跃升，军费支出增加", isHistorical: true, effectCode: "buff:oda:铁炮三段击:28:12:1.18:0:180|gold_months:oda:-1"),
+                Choice(title: "织田重金建造九鬼铁甲船、制霸日本近海（架空）", subtitle: "陆海并举，以无敌铁甲水军掌控全列岛海运与商路", isHistorical: false, effectCode: "buff:oda:九鬼铁甲大舰队:18:20:1.10:40:200|gold:oda:300|morale:oda:18"),
             ]
         ))
         out.append(EventSpec(
@@ -2592,6 +2697,7 @@ extension HistoricalEvents {
             actorSpecId: "date", targetSpecId: nil,
             choices: [
                 Choice(title: "整编骑马铁炮队 · 经略奥羽（史实）", subtitle: "伊达家成为北日本霸主", isHistorical: true, effectCode: "gold:date:320|buff:date:独眼龙骑马铁炮:30:14:1.24:0:180|morale:date:22"),
+                Choice(title: "伊达政宗广结奥羽豪族、兴修仙台商港（架空）", subtitle: "积蓄粮饷招揽南蛮商船，为南下关东打牢后勤基础", isHistorical: false, effectCode: "gold:date:520|stability:date:14|buff:date:奥羽精兵稳步图强:20:24:1.14:16:200"),
             ]
         ))
         return out

@@ -341,16 +341,16 @@ func receiveExactly(_ s: Socket, _ count: Int) -> Data? {
 
 func readU32(_ s: Socket) -> Int? { receiveExactly(s, 4).map { EngineWire.readU32($0, at: 0) } }
 
-/// v15 非阻塞优先级异步发送通道：
+/// v16 非阻塞优先级异步发送通道（防拥塞淘汰旧推流帧 + 永不误踢弱网客户端）：
 /// - 独立后台写线程按 `highQueue`（MUX_PONG 心跳优先插队）→ `normalQueue`（RPC 回包 / 有序 LGB2 推流帧）顺序写 socket；
-/// - TCP 读线程永不阻塞在 `send()` / `writeLock` 上，大回包期间 `MUX_PING` 依然 0ms 入高优队列并在 32KB 分片间隙即时发出！
+/// - 弱网出现发送积压时，智能淘汰队列中的陈旧推流帧（严格保留全部 RPC 回包与最新 4 帧推流），彻底消除旧版 >64 帧直接 `markClosed()` 暴力踢断玩家！
 final class DirectClient: @unchecked Sendable {
     let socket: Socket
     let gen: UInt64
     let writeLock = NSLock()
     private let sendCond = NSCondition()
     private var highQueue: [Data] = []
-    private var normalQueue: [Data] = []
+    private var normalQueue: [(type: UInt8, frame: Data)] = []
     private var writerStarted = false
     private var writerFinished = false
     var mux = false
@@ -397,7 +397,7 @@ final class DirectClient: @unchecked Sendable {
                 if !self.highQueue.isEmpty {
                     nextFrame = self.highQueue.removeFirst()
                 } else {
-                    nextFrame = self.normalQueue.removeFirst()
+                    nextFrame = self.normalQueue.removeFirst().frame
                 }
                 self.sendCond.unlock()
 
@@ -417,8 +417,17 @@ final class DirectClient: @unchecked Sendable {
             return false
         }
         if writerStarted {
-            // 防止异常慢消费导致内存无限膨胀（>64 帧直接主动断链触发客户端快速重连）
-            if normalQueue.count > 64 && !highPriority {
+            let isPush = (type == EngineWire.muxPush || type == EngineWire.muxBinaryPush)
+            if isPush && normalQueue.count >= 12 {
+                // v16.0.0：弱网拥塞保护——淘汰队列里陈旧推流帧，严禁丢弃 RPC 回包，更严禁直接暴力踢断连接！
+                var dropped = 0
+                normalQueue.removeAll { item in
+                    let removable = (item.type == EngineWire.muxPush || item.type == EngineWire.muxBinaryPush) && dropped < 8
+                    if removable { dropped += 1 }
+                    return removable
+                }
+            }
+            if normalQueue.count > 256 && !highPriority {
                 sendCond.unlock()
                 markClosed()
                 return false
@@ -426,7 +435,7 @@ final class DirectClient: @unchecked Sendable {
             if highPriority || type == EngineWire.muxPong {
                 highQueue.append(frame)
             } else {
-                normalQueue.append(frame)
+                normalQueue.append((type: type, frame: frame))
             }
             sendCond.signal()
             sendCond.unlock()
@@ -1833,7 +1842,8 @@ func handleLANClient(_ conn: DirectClient) {
             if v >= 6 { conn.compress = true }
         }
         let reply = serve(call, args, payload.isEmpty ? nil : payload)
-        if call != "health" && call != "ping" && call != "worldInfo" && call != "hasStatics" && reply.ok && !promoted {
+        let isProbeOnly = ((args["probe"] as? NSNumber)?.boolValue ?? (args["probe"] as? Bool) ?? false)
+        if !isProbeOnly && call != "health" && call != "ping" && call != "worldInfo" && call != "hasStatics" && reply.ok && !promoted {
             promoted = true
             setSocketTimeouts(client, seconds: 180)
             promoteToActiveDirect(conn)

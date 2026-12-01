@@ -646,6 +646,7 @@ private struct GameHudCanvas: View {
                     HistoricalEventModalOverlay(
                         modal: modal,
                         route: model.activeHistoricalRoute,
+                        eventControl: model.activeEventControl,
                         onChoose: { idx in
                             GameFeel.shared.tap()
                             Task { await model.resolveHistoricalEvent(choiceIndex: idx) }
@@ -655,6 +656,9 @@ private struct GameHudCanvas: View {
                         },
                         onMinimize: { pIdx in
                             model.minimizeHistoricalEventModal(focusProvince: pIdx)
+                        },
+                        onSwitchEventControl: { nextMode in
+                            Task { await model.setEventControl(nextMode) }
                         }
                     )
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
@@ -811,7 +815,7 @@ private struct GameTopChrome: View {
             }
 
             if (hudVisible && hasWeather) || showOnlineSignalPill {
-                HStack(alignment: .top, spacing: 8) {
+                HStack(alignment: .top, spacing: 6) {
                     if hudVisible && hasWeather {
                         GameWeatherOverflowBar(
                             model: model,
@@ -822,6 +826,10 @@ private struct GameTopChrome: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                     }
                     Spacer(minLength: 4)
+                    if showOnlineSignalPill && !controller.activeHistoricalRegion.isEmpty {
+                        GameEventControlPill(model: model, say: say)
+                            .transition(.scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity))
+                    }
                     if showOnlineSignalPill {
                         GameOnlineSignalPill(model: model, say: say)
                             .transition(.scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity))
@@ -1074,9 +1082,66 @@ private struct OnlineSignalBars: View {
     }
 }
 
+/// v16.0.0 钢铁雄心级历史走向一键切换胶囊（仅历史剧本可见，局内随时秒切「亲手抉择 ↔ 史实自动 ↔ 自由演义」）。
+private struct GameEventControlPill: View {
+    @ObservedObject var model: GameModel
+    let say: (String) -> Void
+
+    private var label: String {
+        switch model.activeEventControl {
+        case "decide": return "亲手抉择"
+        case "random": return "自由演义"
+        default: return "史实自动"
+        }
+    }
+
+    private var dotColor: Color {
+        switch model.activeEventControl {
+        case "decide": return Theme.seal
+        case "random": return Theme.gold
+        default: return Theme.ink2
+        }
+    }
+
+    var body: some View {
+        Button {
+            GameFeel.shared.tap()
+            let next: String = {
+                switch model.activeEventControl {
+                case "decide": return "historical"
+                case "historical": return "random"
+                default: return "decide"
+                }
+            }()
+            Task {
+                await model.setEventControl(next)
+                say(next == "decide" ? "历史事件：亲手抉择（钢铁雄心模式）" : (next == "historical" ? "历史事件：按史实自动推进" : "历史事件：列国自由演义"))
+            }
+        } label: {
+            HStack(spacing: 4.5) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 5.5, height: 5.5)
+                Text(label)
+                    .font(Theme.sans(11))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 28)
+            .background(Theme.paperLight.opacity(0.95), in: Capsule())
+            .overlay(Capsule().strokeBorder(dotColor.opacity(0.36), lineWidth: 0.75))
+            .frame(minHeight: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
 /// 战局内常驻云服信号与延迟胶囊：
-/// - 在线态显示实时 `云服 XXms`，点按即刻全线路测速并打开「云服推流线路与延迟」面板；
-/// - 重连态显示 `重连中…`，离线/未连接态显示 `未连接 · 点此秒连`，点按立即自动竞速重连最优线路并展开 5 线切换表。
+/// - 在线态显示实时 `云服 XXms`，点按打开「云服推流线路与延迟」面板；
+/// - 重连态显示 `重连中…`，离线/未连接态显示 `本机 0ms`。
 private struct GameOnlineSignalPill: View {
     @ObservedObject var model: GameModel
     let say: (String) -> Void
@@ -1089,8 +1154,9 @@ private struct GameOnlineSignalPill: View {
             return (3, Theme.jade)
         }
         guard let rtt = model.remoteRTTMs else { return (3, Theme.jade) }
-        if rtt < 85 { return (3, Theme.jade) }
-        if rtt < 180 { return (2, Theme.jade) }
+        if rtt < 120 { return (3, Theme.jade) }
+        if rtt < 320 { return (2, Theme.jade) }
+        if rtt < 650 { return (2, Theme.gold) }
         return (1, Theme.gold)
     }
 

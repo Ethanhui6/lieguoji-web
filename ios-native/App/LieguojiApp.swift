@@ -171,10 +171,16 @@ struct RootView: View {
             if let map = model.map {
                 MapView(map: map, controller: model.controller, worldID: model.worldID).id(model.worldID).ignoresSafeArea()
             }
+            if (model.phase == .founding || model.phase == .generating), let backdrop = model.launchingBackdrop {
+                LaunchingBackdropView(backdrop: backdrop, controller: model.controller, ocean: model.controller.display.ocean)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
             switch model.phase {
             case .splash: EmptyView()
             case .title: TitleView(model: model).transition(.opacity)
-            case .generating: GeneratingView(note: model.generationNote).transition(.opacity)
+            case .generating: GeneratingView(note: model.generationNote, hasBackdrop: model.launchingBackdrop?.image != nil).transition(.opacity)
             case .founding: FoundingView(controller: model.controller, note: model.generationNote, cancel: { model.cancelGeneration() }).transition(.opacity)
             case .playing:
                 GameView(model: model)
@@ -625,6 +631,14 @@ enum AppVersion {
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("16.0.0", [
+            "【60/120Hz 丝滑拖图革命 × 呼吸感零重叠地名】彻底拆除拖动与惯性滑行期的 `presentsWithTransaction` + 同步 `mtk.draw()` GPU 主线程卡死，升级异步三缓冲 ProMotion 渲染并封禁拖图期 CoreText 字图集光栅化与 16MB Mipmap 重建；地名系统新增「实时屏幕空间避让国名与城名占格剔除 + 缩放分级视口上限（11/19/30/44 城）」，告别密密麻麻堆叠糊脸地名。",
+            "【52 幅真实高清历史实景照片与古典名画 × 紧致零留白 HOI4 抉择弹窗 × 161 场全事件双分支掌控】内置 52 幅公共领域真实高清历史照片与博物馆名画（0ms 瞬显、告别千篇一律重复顶图）；改用 `ViewThatFits` 自适应内容高度，彻底消除大片空白；全部 161 场历史事件 100% 升级为「史实路线 + 架空分支」双抉择，支持像《钢铁雄心》一样随时在顶栏与弹窗一键切换「亲手抉择 ↔ 史实自动 ↔ 自由演义」。",
+            "【自然弯曲地理大河 × 模板一致无缝加载底图 × 抗弱网稳连云服 × 105 项全仓 Bug 清零】重铸河流系统：Catmull-Rom 自然河谷曲线 + 源头细线渐变 + 河口微张 + 专属 Metal `riverPipeline`（水深渐变 + 凹岸暗影 + 下游波光）；点开局 0ms 同步锁入所选模板/历史剧本真实预览底图并溶叠接管展卷，绝不闪回随机标题地图；彻底根治云服弱网断链（入站流量证活免误杀、弱网智能淘汰旧帧不踢断、4.5s 基站切换宽限），核心引擎零分配指纹缓存提速并集中修复 105 项真实 Bug。"
+        ]),
+        ("15.0.0", [
+            "【HOI4/文明时代级弯曲世界空间国名 × 极限引擎提速 × 九州云服 v19】二次贝塞尔脊线国名 + 4096×2048 双通道图集；单遍融合 Daily.frame、增量国名缓存与战时 AI 快车道；100+ 政治党派意识形态归类、强国开局战力重塑与鎏金星盘入场动画。"
+        ]),
         ("7.0.0", [
             "【HOI4 / 历史时代3 级超精舆图革命 × 60K/120K 网格 × 20K 卫星地貌 GPU 瓦片】彻底突破 20K 细胞 / 480 州 / 24 国限制：全新支持 6 万（1,200 州）与 12 万（2,400 州）高精 Voronoi 网格、7 大历史地理分区 20K 真实山川与海深 Metal GPU 流式瓦片金字塔（0 闪烁 LRU 显存池），自绘地图工坊 3.0 升级 1 格微观画笔、64 国与 2,400 州上限，五千年 45 纪元全球真实疆界均可一键开局。",
             "【极致丝滑零延迟 × 本机 0ms 64× 看海 + 广州 4C4G 3Mbps 云服 v13 二进制+UDP】默认切换为「本机极致流畅 0ms 直演（最高 64× 推进，账号/云档/热更/工坊全天候在线）」；云服升级至 v13，引入 LGB1 紧凑二进制增量帧（<1 KB/帧、<0.05 ms 解码）、Linux 每包 TCP_QUICKACK、UDP 8767 零队头阻塞推流通道及 2480 kbps 精准限速（适配广州 3 Mbps 带宽 + Ubuntu 24.04 BBR），彻底根治联机抖动与卡顿。",

@@ -147,6 +147,8 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
     public var eraOverride: String?
     /// v8.0.0 历史剧本推演路线：`"historical"`（严格史实事件+锁盟，默认）或 `"sandbox"`（多分支架空推演）。
     public var historicalRoute: String?
+    /// v16.0.0 钢铁雄心级历史事件主导权：`"decide"`（亲手抉择全部历史分支）/ `"historical"`（史实自动推演）/ `"random"`（AI 自由演义）。
+    public var eventControl: String?
 
     public init(
         id: String,
@@ -168,7 +170,8 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
         tags: [String] = [],
         rebelMode: String? = nil,
         eraOverride: String? = nil,
-        historicalRoute: String? = nil
+        historicalRoute: String? = nil,
+        eventControl: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -190,6 +193,7 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
         self.rebelMode = rebelMode
         self.eraOverride = eraOverride
         self.historicalRoute = historicalRoute
+        self.eventControl = eventControl
     }
 
     public var yearDisplayText: String {

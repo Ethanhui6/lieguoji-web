@@ -87,6 +87,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var washOld: [Float] = []
 
     private let flatPipeline: MTLRenderPipelineState
+    private let riverPipeline: MTLRenderPipelineState
     private let coloredPipeline: MTLRenderPipelineState
     private let deskPipeline: MTLRenderPipelineState
     private let seaPipeline: MTLRenderPipelineState
@@ -192,6 +193,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let veilPipeline: MTLRenderPipelineState
         let fadePipeline: MTLRenderPipelineState
         let flatPipeline: MTLRenderPipelineState
+        let riverPipeline: MTLRenderPipelineState
         let coloredPipeline: MTLRenderPipelineState
         let deskPipeline: MTLRenderPipelineState
         let seaPipeline: MTLRenderPipelineState
@@ -392,6 +394,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     veilPipeline: try pipeline("quadVertex", "veilFragment", .alpha),
                     fadePipeline: try pipeline("fadeVertex", "landFragment", .none),
                     flatPipeline: try pipeline("flatVertex", "flatFragment", .alpha),
+                    riverPipeline: try pipeline("riverVertex", "riverFragment", .alpha),
                     coloredPipeline: try pipeline("coloredVertex", "colorFragment", .alpha),
                     deskPipeline: try pipeline("deskVertex", "deskFragment", .none),
                     seaPipeline: try pipeline("seaVertex", "seaFragment", .none),
@@ -421,6 +424,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         veilPipeline = assets.veilPipeline
         fadePipeline = assets.fadePipeline
         flatPipeline = assets.flatPipeline
+        riverPipeline = assets.riverPipeline
         coloredPipeline = assets.coloredPipeline
         deskPipeline = assets.deskPipeline
         seaPipeline = assets.seaPipeline
@@ -467,7 +471,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         Self.prepared = nil
         revealFieldData = ready?.reveal
         provinceLines = buffer(ready?.provinceLines ?? MapLayers.provinceLines(map).vertices, stride: 6)
-        if !map.rivers.isEmpty { rivers = buffer(map.rivers, stride: 2) }
+        if !map.rivers.isEmpty { rivers = buffer(MapLayers.stylizedRiverMesh(from: map.rivers), stride: 4) }
         relief = buffer(ready?.relief ?? MapLayers.relief(map).vertices, stride: 6)
         outlines = buffer(ready?.outlines ?? MapLayers.outlines(map).vertices, stride: 6)
         icons = buffer(ready?.icons ?? MapLayers.cityIcons(map).vertices, stride: 6)
@@ -590,7 +594,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         if !mesh.indices.isEmpty, let i = device.makeBuffer(bytes: mesh.indices, length: mesh.indices.count * 4, options: .storageModeShared) { indices = i; indexCount = mesh.indices.count }
         else if mesh.indices.isEmpty { indexCount = 0 }
         provinceLines = buffer(MapLayers.provinceLines(next).vertices, stride: 6)
-        rivers = next.rivers.isEmpty ? nil : buffer(next.rivers, stride: 2)
+        rivers = next.rivers.isEmpty ? nil : buffer(MapLayers.stylizedRiverMesh(from: next.rivers), stride: 4)
         relief = buffer(MapLayers.relief(next).vertices, stride: 6)
         outlines = buffer(MapLayers.outlines(next, wide: borderWide).vertices, stride: 6)
         icons = buffer(MapLayers.cityIcons(next).vertices, stride: 6)
@@ -1680,12 +1684,35 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             } else if coastInk != nil { coastInk = nil }
             if display.provinceLines { colored(provinceLines, alpha: ramp(0.5)) }
             if let rivers, rivers.count > 0, stage > 0.42 {
-                var color = SIMD4<Float>(MapLayers.river.r, MapLayers.river.g, MapLayers.river.b, ramp(0.42))
-                encoder.setRenderPipelineState(flatPipeline)
+                // v16.0.0 解析古舆图真水文着色器：随当前海面色调动态联动深心/浅岸水色 + 下凹暖褐河岸柔影 + fwidth 抗锯齿 + 活水微澜！
+                struct RiverParams {
+                    var deepColor: SIMD4<Float>
+                    var shallowColor: SIMD4<Float>
+                    var bankColor: SIMD4<Float>
+                }
+                let pal = MapPalette.ocean(display.ocean)
+                let deep = SIMD4<Float>(
+                    min(1, pal.deep.r * 0.78 + MapLayers.river.r * 0.24),
+                    min(1, pal.deep.g * 0.80 + MapLayers.river.g * 0.22),
+                    min(1, pal.deep.b * 0.84 + MapLayers.river.b * 0.20),
+                    1
+                )
+                let shallow = SIMD4<Float>(
+                    min(1, pal.shallow.r * 0.56 + MapLayers.river.r * 0.44),
+                    min(1, pal.shallow.g * 0.58 + MapLayers.river.g * 0.42),
+                    min(1, pal.shallow.b * 0.60 + MapLayers.river.b * 0.40),
+                    1
+                )
+                let bank = SIMD4<Float>(0.34, 0.27, 0.19, 1)
+                var rp = RiverParams(deepColor: deep, shallowColor: shallow, bankColor: bank)
+                u.alpha = ramp(0.42)
+                encoder.setRenderPipelineState(riverPipeline)
                 encoder.setVertexBuffer(rivers.buffer, offset: 0, index: 0)
                 encoder.setVertexBytes(&u, length: uniformLength, index: 2)
-                encoder.setFragmentBytes(&color, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
+                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                encoder.setFragmentBytes(&rp, length: MemoryLayout<RiverParams>.stride, index: 3)
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: rivers.count)
+                u.alpha = 1
             }
             if stage > 0.42 { colored(extraRivers, alpha: ramp(0.42)) }
             if display.seaRoutes { colored(seaLanes, alpha: ramp(0.7)) }
@@ -1821,6 +1848,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             buffer.present(drawable)
             buffer.commit()
         }
+        // v16.0.0：若本帧闲时新光栅化了城池字形，立即补排 1 帧刷新硬件 Mipmap（拖屏期间不触发）
+        if let ml = metalLabels, ml.hasDirtyMipmaps && !ml.isInteracting {
+            DispatchQueue.main.async { [weak view] in
+                view?.setNeedsDisplay()
+            }
+        }
         onDraw?(CACurrentMediaTime())
     }
 
@@ -1891,6 +1924,38 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         ColorOut o; o.position = clip(float2(v[id].position), u, float2(0.0)); o.color = float4(v[id].color); o.color.a *= u.alpha; return o;
     }
     fragment float4 colorFragment(ColorOut in [[stage_in]]) { return in.color; }
+
+    // v16.0.0 博物馆级解析水文河流着色器：下凹暖褐河岸柔影 + fwidth 丝滑抗锯齿 + 随海面色板联动的深心浅岸渐变 + 顺流微光波纹
+    struct RiverVertex { packed_float2 position; packed_float2 uv; };
+    struct RiverParams { float4 deepColor; float4 shallowColor; float4 bankColor; };
+    struct RiverOut { float4 position [[position]]; float2 uv; float scale; float alpha; };
+    vertex RiverOut riverVertex(uint id [[vertex_id]], const device RiverVertex* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
+        RiverVertex rv = v[id];
+        RiverOut o;
+        o.position = clip(float2(rv.position), u, float2(0.0));
+        o.uv = float2(rv.uv);
+        o.scale = u.scale;
+        o.alpha = u.alpha;
+        return o;
+    }
+    fragment float4 riverFragment(RiverOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], constant RiverParams& rp [[buffer(3)]]) {
+        float a = abs(in.uv.x);
+        float fw = max(0.032, fwidth(a) * 1.15);
+        float outerEdge = 1.0 - smoothstep(0.95 - fw, 0.96 + fw, a);
+        if (outerEdge <= 0.004) discard_fragment();
+        float waterMask = 1.0 - smoothstep(0.68 - fw, 0.72 + fw, a);
+        float centerDepth = 1.0 - smoothstep(0.04, 0.68, a);
+        float3 waterRGB = mix(rp.shallowColor.rgb, rp.deepColor.rgb, centerDepth * 0.86);
+        float detail = clamp((in.scale - 0.52) / 1.80, 0.0, 1.0);
+        float flow1 = sin(in.uv.y * 0.42 - u.time * 1.35 + sin(in.uv.x * 3.1) * 0.55);
+        float flow2 = sin(in.uv.y * 0.86 - u.time * 2.05 + in.uv.x * 2.1);
+        float shimmer = (flow1 * 0.5 + flow2 * 0.5) * 0.052 * centerDepth * (0.30 + 0.70 * detail) * u.lighting;
+        waterRGB = clamp(waterRGB + float3(0.76, 0.92, 0.98) * shimmer, 0.0, 1.0);
+        float bankRing = clamp(outerEdge - waterMask, 0.0, 1.0);
+        float3 finalRGB = mix(rp.bankColor.rgb, waterRGB, clamp(waterMask / max(0.001, outerEdge), 0.0, 1.0));
+        float finalAlpha = (waterMask * 0.94 + bankRing * 0.44) * in.alpha;
+        return float4(finalRGB, finalAlpha);
+    }
     // 陆地浮雕光影、鲜明四季地域风貌、流云投影与局部天时灾异地貌着染（纯解析零噪声：极低 GPU 发热同时呈现分明四季与实景天象）
     fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], constant float4* weather [[buffer(3)]]) {
         float3 rgb = in.color.rgb * u.landTint.rgb;

@@ -39,14 +39,18 @@ targets:
       - path: Resources/HistoricalAtlas
         type: folder
         buildPhase: resources
+      # v16.0.0 52 幅公共领域真实高清历史实景照片与博物馆古典名画（离线 0ms 秒开，彻底取代程序化假图）
+      - path: Resources/EventArt
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: LieguojiCore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lieguoji.native
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        MARKETING_VERSION: "15.0.0"
-        CURRENT_PROJECT_VERSION: "200"
+        MARKETING_VERSION: "16.0.0"
+        CURRENT_PROJECT_VERSION: "201"
     info:
       path: App/Info.plist
       properties:

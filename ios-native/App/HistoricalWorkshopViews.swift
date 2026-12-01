@@ -196,6 +196,7 @@ struct HistoricalAtlasBrowserView: View {
     @State private var expandedId: String? = nil
     @State private var rebelMode: String = "historical"
     @State private var historicalRoute: String = "historical"
+    @State private var eventControl: String = "decide"
     @State private var selectedTier: MapResolutionTier = NativeHost.selectedResolutionTier
     @ObservedObject private var hotPack = HotPackManager.shared
 
@@ -207,6 +208,7 @@ struct HistoricalAtlasBrowserView: View {
         var copy = sc
         copy.rebelMode = rebelMode
         copy.historicalRoute = historicalRoute
+        copy.eventControl = eventControl
         // v11.0.0 统一由 NativeCreation.swift 按网格精度与真实陆地格数自适应缩放州郡粒度，彻底消除双重乘法切碎州郡与地名耗尽！
         return copy
     }
@@ -293,32 +295,44 @@ struct HistoricalAtlasBrowserView: View {
             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
             .padding(.horizontal, Theme.Layout.pageInset)
 
-            // v8.0.0 历史推演路线选择（严格史实事件+锁盟 vs 自由架空推演）
+            // v16.0.0 钢铁雄心级历史路线与事件掌控（亲手抉择每条历史走向 vs 严格史实自动 vs 架空自由演义）
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
                     InkIcon(glyph: .chronicle, size: 13.5, weight: 1.7)
                         .foregroundStyle(Theme.seal)
                         .frame(width: Theme.Layout.iconGutter, alignment: .center)
-                    Text("历史推演路线")
+                    Text("历史走向与抉择")
                         .font(Theme.label)
                         .foregroundStyle(Theme.ink)
                     Spacer(minLength: 4)
-                    Text(historicalRoute == "historical" ? "按史实触发事件与锁盟（德奥合并·九一八·闪击波兰）" : "架空自由演化 · 允许改写联盟与事件走向")
+                    Text(eventControl == "decide"
+                         ? "钢铁雄心模式 · 全部 161 场历史事件亲手决定史实/架空"
+                         : (historicalRoute == "historical" ? "按史实自动推进事件与阵营锁盟" : "架空自由演化 · 列国依实力自行分支"))
                         .font(Theme.caption)
                         .foregroundStyle(Theme.ink2)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                        .minimumScaleFactor(0.72)
                 }
                 HStack(spacing: 6) {
-                    ForEach([("historical", "史实路线 · 锁盟+全事件"), ("sandbox", "架空路线 · 自由改写")], id: \.0) { item in
-                        let on = historicalRoute == item.0
+                    let presets: [(id: String, title: String, route: String, ctrl: String)] = [
+                        ("decide", "亲手抉择 · 钢铁雄心", "historical", "decide"),
+                        ("historical", "史实自动 · 锁盟", "historical", "historical"),
+                        ("sandbox", "架空自由 · 演义", "sandbox", "decide")
+                    ]
+                    ForEach(presets, id: \.id) { item in
+                        let on = (item.id == "decide" && historicalRoute == "historical" && eventControl == "decide")
+                            || (item.id == "historical" && historicalRoute == "historical" && eventControl == "historical")
+                            || (item.id == "sandbox" && historicalRoute == "sandbox")
                         Button {
                             GameFeel.shared.tap()
-                            historicalRoute = item.0
+                            historicalRoute = item.route
+                            eventControl = item.ctrl
                         } label: {
-                            Text(item.1)
+                            Text(item.title)
                                 .font(Theme.caption)
                                 .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 30)
                                 .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))

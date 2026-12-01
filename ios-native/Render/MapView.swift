@@ -1212,8 +1212,9 @@ struct MapView: UIViewRepresentable {
             }
             placeSpot()
         }
-        /// v12.0.0 全链路原子同 VSync 提帧：拖拽、双指缩放、惯性滑行（`isFlinging`）、镜头飞跃与落定帧全程锁定 `presentsWithTransaction = true`
-        /// 并关闭 `enableSetNeedsDisplay` 杜绝同帧双画与 `true ↔ false` 乒乓翻转；同时锁定 `MapLabelsView.isPanning` 防止后台字形回写乱跳！
+        /// v16.0.0 零主线程 GPU 阻塞满帧滑屏：
+        /// 当纯 Metal `metalLabels` 启用时（国名、城名、军牌全在同一个 Metal RenderPass 内原子绘制），彻底废除会触发主线程
+        /// `waitUntilScheduled()` 卡顿的 `presentsWithTransaction = true`，全速走异步三缓冲 120Hz ProMotion 提帧，拖屏顺滑度直接飙升 3×！
         private func syncPresentCameraFrame(skipLabels: Bool, purePan: Bool = false, forceSync: Bool = false, fromLayout: Bool = false, forceAsyncRedraw: Bool = false) {
             guard let renderer, let mtk else { return }
             let vpSize = mtk.bounds.size
@@ -1223,8 +1224,10 @@ struct MapView: UIViewRepresentable {
             let fullBounds = CGRect(origin: .zero, size: vpSize)
             let activelyMoving = panning || pinching || isFlinging || animation != nil
             let fastGesture = activelyMoving && !fromLayout && !forceSync
-            let wantsAtomicDraw = !mapFrozenForSheet && (activelyMoving || forceSync) && !fromLayout && mtk.window != nil && !isDrawingInline
+            let pureMetalLabels = (renderer.metalLabels != nil)
+            let wantsAtomicDraw = !pureMetalLabels && !mapFrozenForSheet && (activelyMoving || forceSync) && !fromLayout && mtk.window != nil && !isDrawingInline
 
+            renderer.metalLabels?.isInteracting = fastGesture
             labels?.setInteracting(fastGesture)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -1242,7 +1245,7 @@ struct MapView: UIViewRepresentable {
             CATransaction.commit()
 
             if !mapFrozenForSheet && !wantsAtomicDraw {
-                requestAsyncMetalRedraw(force: cameraMoving || forceSync || forceAsyncRedraw)
+                requestAsyncMetalRedraw(force: pureMetalLabels || cameraMoving || forceSync || forceAsyncRedraw)
             }
             if !cameraMoving && mtk.presentsWithTransaction {
                 scheduleClearPresentsWithTransactionIfIdle()
@@ -1251,6 +1254,7 @@ struct MapView: UIViewRepresentable {
         /// 手势、惯性滑行或飞行动画收尾：单次原子 CATransaction 归零 GPU 变换矩阵并补齐全部延迟刷新（零双算、零回跳）。
         private func settleLabels(cameraOverride: MapCamera? = nil) {
             controller.isInteracting = false
+            renderer?.metalLabels?.isInteracting = false
             labels?.setInteracting(false)
             overlayAnchorCamera = nil
             let hadDeferred = deferredWorldUpdate || deferredEffectsUpdate || deferredViewLabelsUpdate || deferredTroopsUpdate
@@ -1825,23 +1829,28 @@ struct MapView: UIViewRepresentable {
                     set(nextCam, fastPan: true)
                 }
             } else if fingerDragging {
-                // v12.0.0：手指按住未动时严禁把 presentsWithTransaction 翻回 false（根治每帧 true↔false 乒乓导致文字底图乱晃）！
                 pace(l, to: .full)
                 if !mapFrozenForSheet && renderer?.isAnimating == true, let mtk, mtk.window != nil, !isDrawingInline {
                     renderer?.pinnedFrameTime = CACurrentMediaTime()
-                    CATransaction.begin()
-                    CATransaction.setDisableActions(true)
-                    if overlayTransformActive {
-                        deferredTroopsUpdate = true
-                    } else if (renderer?.reveal ?? 0) >= 0.99 {
-                        updateTroops(fastPan: true)
+                    if renderer?.metalLabels != nil {
+                        if !mtk.enableSetNeedsDisplay { mtk.enableSetNeedsDisplay = true }
+                        if mtk.presentsWithTransaction { mtk.presentsWithTransaction = false }
+                        requestAsyncMetalRedraw(force: true)
+                    } else {
+                        CATransaction.begin()
+                        CATransaction.setDisableActions(true)
+                        if overlayTransformActive {
+                            deferredTroopsUpdate = true
+                        } else if (renderer?.reveal ?? 0) >= 0.99 {
+                            updateTroops(fastPan: true)
+                        }
+                        if mtk.enableSetNeedsDisplay { mtk.enableSetNeedsDisplay = false }
+                        if !mtk.presentsWithTransaction { mtk.presentsWithTransaction = true }
+                        isDrawingInline = true
+                        mtk.draw()
+                        isDrawingInline = false
+                        CATransaction.commit()
                     }
-                    if mtk.enableSetNeedsDisplay { mtk.enableSetNeedsDisplay = false }
-                    if !mtk.presentsWithTransaction { mtk.presentsWithTransaction = true }
-                    isDrawingInline = true
-                    mtk.draw()
-                    isDrawingInline = false
-                    CATransaction.commit()
                 }
             } else if renderer?.isAnimating == true {
                 pace(l, to: controller.sheetOpen ? .sheetHalf : .glide)

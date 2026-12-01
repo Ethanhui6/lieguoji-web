@@ -48,18 +48,21 @@ public final class ForceBridge {
     }
     public func write(_ a: ArmyTravel, to t: JS) {
         t.origin = Self.json(a.origin); t.nodes = .array(a.nodes.map { JS(Int(graph.ids[$0])) }); t.leg = JS(a.leg); t.offset = JS(a.offset); t.crossed = JS(a.crossed)
-        t.status = JS(Self.statuses.first { $0.value == a.status }!.key)
+        t.status = JS(Self.statusNames[a.status.rawValue])
         if let d = a.destination { t.destination = Self.json(d) }
     }
     /// actualForces47: live armies, then fleets with hulls.
     public func forces(_ r: JS) -> [MovingForce] {
-        var nation = [String: Int](); for (i, n) in r.world.nations.asArray.enumerated() { nation[n.id.asString] = i }
+        var nation = [String: Int](minimumCapacity: r.world.nations.length); for (i, n) in r.world.nations.asArray.enumerated() { nation[n.id.asString] = i }
         var out = [MovingForce]()
+        out.reserveCapacity(r.world.armies.length + (r.navy.fleets.isNull ? 0 : r.navy.fleets.length))
         for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
-            out.append(MovingForce(kind: .army, id: a.id.asString, nation: nation[a.nationId.asString]!, withdrawing: a.status.asString == "retreating", travel: travel(r.armyPositions.records[a.id.asString])))
+            guard let ni = nation[a.nationId.asString] else { continue }
+            out.append(MovingForce(kind: .army, id: a.id.asString, nation: ni, withdrawing: a.status.asString == "retreating", travel: travel(r.armyPositions.records[a.id.asString])))
         }
         for f in (r.navy.fleets.isNull ? [] : r.navy.fleets.asArray) where f.status.asString != "lost" && r.maritime.hulls[f.id.asString].asNumber > 0 {
-            out.append(MovingForce(kind: .fleet, id: f.id.asString, nation: nation[f.nationId.asString]!, withdrawing: (r.maritime.retreating[f.id.asString].optionalNumber ?? 0) > r.clock.tick.asNumber,
+            guard let ni = nation[f.nationId.asString] else { continue }
+            out.append(MovingForce(kind: .fleet, id: f.id.asString, nation: ni, withdrawing: (r.maritime.retreating[f.id.asString].optionalNumber ?? 0) > r.clock.tick.asNumber,
                                    travel: travel(r.fleetPositions.records[f.id.asString])))
         }
         return out

@@ -606,7 +606,7 @@ actor NativeHost {
     }
 
     /// 轻量级非驱逐直连 TCP 探针（硬截止 + 取消立即销毁 socket，绝不在黑洞端口挂死 `withTaskGroup`），返回真实往返 RTT（毫秒）。
-    nonisolated static func probeDirectTCP(_ address: String, timeout: Double = 2.2) async -> Int? {
+    nonisolated static func probeDirectTCP(_ address: String, timeout: Double = 3.2) async -> Int? {
         let clean = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return nil }
         var host = clean
@@ -648,8 +648,8 @@ actor NativeHost {
         return rtt
     }
 
-    /// 并行竞速多个直连端口（如 443 / 8765 / 8443）：首个健康节点 <50ms 胜出并立即取消其余探测。
-    nonisolated static func raceDirectAddresses(_ addresses: [String], timeout: Double = 1.5) async -> (address: String, rttMs: Int)? {
+    /// 并行竞速多个直连端口（如 443 / 8765 / 8443）：首个健康节点胜出并立即取消其余探测（v16.0.0 放宽至 3.0s 抗蜂窝弱网握手抖动）。
+    nonisolated static func raceDirectAddresses(_ addresses: [String], timeout: Double = 3.0) async -> (address: String, rttMs: Int)? {
         var unique: [String] = []
         var seen = Set<String>()
         for raw in addresses {
@@ -1853,6 +1853,12 @@ actor NativeHost {
     func resolveHistoricalEvent(eventId: String, choiceIndex: Int) async -> (ok: Bool, reason: String, state: Data?) {
         await command("resolveHistoricalEvent", ["eventId": eventId, "choiceIndex": choiceIndex])
     }
+    func setEventControl(_ mode: String) async -> (ok: Bool, reason: String, state: Data?) {
+        await command("setEventControl", ["mode": mode])
+    }
+    func setHistoricalRoute(_ route: String) async -> (ok: Bool, reason: String, state: Data?) {
+        await command("setHistoricalRoute", ["route": route])
+    }
     func setDoctrine(nation: Int, doctrineId: String) async -> (ok: Bool, reason: String, state: Data?) {
         await command("setDoctrine", ["n": nation, "doctrineId": doctrineId])
     }
@@ -2187,8 +2193,10 @@ final class RelayLink: EngineLink, @unchecked Sendable {
 }
 
 /// 全双工多路复用直连 TCP 通道（局域网 2–6ms / 国内专属云服务器 15–35ms）：
-/// 握手后自动升级 `enableMux`，同时接收服务器 `MUX_PUSH` 主动压缩推流帧与并发指令回包；
-/// 内置请求 12s / 心跳 2.5s（连续 3 次失答判定断链，抗单次抖动、~7.5s 精准识别真断联）。
+/// v16.0.0 抗弱网/抗抖动重构：
+/// - 每次收到任意入站 TCP 字节/推流帧/RPC 回包即刷新 `lastInboundAt`，活跃推流期间免发冗余心跳，彻底根除弱网下自杀式重连循环；
+/// - 全量追踪慢 RPC（open/save/catalogs/state/step/resumeWorld/reclimate/replayTimeline），杜绝大回包期间心跳误判；
+/// - `viabilityUpdateHandler` 改用 4.5s 静默宽限 + 实时流量核验，抗住 4G/5G 基站切换零掉线！
 final class RemoteLink: EngineLink, @unchecked Sendable {
     private let hostString: String
     private let connection: NWConnection
@@ -2198,6 +2206,7 @@ final class RemoteLink: EngineLink, @unchecked Sendable {
     private var closed = false
     private var userCancelled = false
     private var activeLargeRPCs = 0
+    private var lastInboundAt: TimeInterval = ProcessInfo.processInfo.systemUptime
     private var nextId: UInt32 = 1
     private var pending: [UInt32: (cont: CheckedContinuation<Data, Error>, watchdog: DispatchWorkItem)] = [:]
     private var heartbeatTask: Task<Void, Never>?
@@ -2224,6 +2233,17 @@ final class RemoteLink: EngineLink, @unchecked Sendable {
     private var hasActiveLargeRPC: Bool {
         lock.lock(); defer { lock.unlock() }
         return activeLargeRPCs > 0
+    }
+
+    private func markInboundActivity() {
+        lock.lock()
+        lastInboundAt = ProcessInfo.processInfo.systemUptime
+        lock.unlock()
+    }
+
+    private var secondsSinceLastInbound: Double {
+        lock.lock(); defer { lock.unlock() }
+        return max(0, ProcessInfo.processInfo.systemUptime - lastInboundAt)
     }
 
     /// 非阻塞回传 9 字节 `MUX_ACK` 滑动窗口确认帧，告诉服务器已消费一帧，准许推下一帧。
@@ -2261,8 +2281,11 @@ final class RemoteLink: EngineLink, @unchecked Sendable {
                         }
                         self?.connection.viabilityUpdateHandler = { [weak self] viable in
                             guard let self, !viable else { return }
-                            self.queue.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-                                guard let self, self.isMuxActive, self.connection.state != .ready || !self.isViableNow() else { return }
+                            self.queue.asyncAfter(deadline: .now() + 4.5) { [weak self] in
+                                guard let self, self.isMuxActive else { return }
+                                // v16.0.0：若 4.5 秒内仍在正常收包或网络已恢复，绝不误杀正常连接（完美抗过 4G/5G 切换抖动）
+                                if self.secondsSinceLastInbound < 4.2 { return }
+                                if self.connection.state == .ready && self.isViableNow() { return }
                                 self.failAll(EngineError.message("网络链路中断，正在自动重连云服"))
                                 self.connection.cancel()
                             }
@@ -2421,24 +2444,37 @@ final class RemoteLink: EngineLink, @unchecked Sendable {
     private func startMuxHeartbeat() {
         heartbeatTask = Task.detached(priority: .utility) { [weak self] in
             var missedPings = 0
+            var idleCycles = 0
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
                 guard let self, self.isMuxActive else { return }
-                // v10.1.0 关键修复：正在上传大世界存档（open / save / catalogs）时，服务器接收线程正忙于读完大包体，
-                // 此时跳过心跳探针且清零失答计数，彻底根除 5.4s 心跳误杀自己刚发出的开局上传！
+                // v16.0.0：大包/慢计算 RPC 在途，或近 5.5 秒内刚刚收到服务器实时推流/回包，链路已天然证活！
                 if self.hasActiveLargeRPC {
                     missedPings = 0
                     continue
                 }
-                if let ms = await self.muxPingRTT(timeoutSeconds: 2.5) {
+                if self.secondsSinceLastInbound < 5.5 {
+                    missedPings = 0
+                    idleCycles += 1
+                    // 持续推流期间每 15 秒仅做 1 次轻量 RTT 采样（超时也不计失答），绝不在忙时抢占带宽或误杀连接
+                    if idleCycles >= 3 {
+                        idleCycles = 0
+                        if let ms = await self.muxPingRTT(timeoutSeconds: 4.5) {
+                            self.onRTTMeasured?(ms)
+                        }
+                    }
+                    continue
+                }
+                idleCycles = 0
+                if let ms = await self.muxPingRTT(timeoutSeconds: 4.8) {
                     missedPings = 0
                     self.onRTTMeasured?(ms)
-                } else if self.hasActiveLargeRPC {
+                } else if self.hasActiveLargeRPC || self.secondsSinceLastInbound < 5.0 {
                     missedPings = 0
                 } else {
                     missedPings += 1
-                    // 连续 4 次 2.5s 失答（~16s）才判定真实断链并触发无感回落，彻底杜绝蜂窝/弱网单次抖动掉线！
-                    if missedPings >= 4 {
+                    // 连续 5 次 4.8s 失答（且期间零入站字节，约 40s 彻底失联）才判定真实断链，彻底根治弱网假掉线！
+                    if missedPings >= 5 {
                         self.failAll(EngineError.message("心跳超时，直连链路已断开"))
                         self.connection.cancel()
                         return
@@ -2461,6 +2497,7 @@ final class RemoteLink: EngineLink, @unchecked Sendable {
                         throw EngineError.message("服务器帧长异常")
                     }
                     let body = try await self.receive(bodyLen)
+                    self.markInboundActivity()
                     if type == EngineWire.muxPush || type == EngineWire.muxBinaryPush {
                         self.onPushFrame?(frameId, body)
                     } else if type == EngineWire.muxReply || type == EngineWire.muxPong {
@@ -2505,9 +2542,12 @@ final class RemoteLink: EngineLink, @unchecked Sendable {
         while out.count < count {
             let want = count - out.count
             let chunk: Data = try await withCheckedThrowingContinuation { c in
-                connection.receive(minimumIncompleteLength: 1, maximumLength: want) { data, _, complete, e in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: want) { [weak self] data, _, complete, e in
                     if let e { c.resume(throwing: e) }
-                    else if let data, !data.isEmpty { c.resume(returning: data) }
+                    else if let data, !data.isEmpty {
+                        self?.markInboundActivity()
+                        c.resume(returning: data)
+                    }
                     else if complete { c.resume(throwing: EngineError.message("服务器断开了连接")) }
                     else { c.resume(returning: Data()) }
                 }
@@ -2568,13 +2608,13 @@ final class RemoteLink: EngineLink, @unchecked Sendable {
     }
 
     func call(_ name: String, _ args: [String: Any], payload: Data?) async throws -> EngineService.Reply {
-        let isLarge = (name == "open" || name == "save" || name == "catalogs")
-        let isSlowStep = (name == "step" || name == "stepBatch" || name == "resumeWorld")
-        if isLarge {
+        let isLarge = (name == "open" || name == "save" || name == "catalogs" || name == "reclimate" || name == "replayTimeline")
+        let isSlowStep = (name == "step" || name == "stepBatch" || name == "resumeWorld" || name == "state")
+        if isLarge || isSlowStep {
             lock.lock(); activeLargeRPCs += 1; lock.unlock()
         }
         defer {
-            if isLarge {
+            if isLarge || isSlowStep {
                 lock.lock(); activeLargeRPCs = max(0, activeLargeRPCs - 1); lock.unlock()
             }
         }
@@ -2582,7 +2622,7 @@ final class RemoteLink: EngineLink, @unchecked Sendable {
             let reqId = allocId()
             let inner = EngineWire.request(name, args, payload: payload, compressPayload: true)
             let frame = EngineWire.muxFrame(type: EngineWire.muxRequest, id: reqId, body: inner)
-            let rpcTimeout: Double = isLarge ? 60.0 : (isSlowStep ? 30.0 : 12.0)
+            let rpcTimeout: Double = isLarge ? 75.0 : (isSlowStep ? 45.0 : 18.0)
             let replyBody = try await sendMuxAndWait(id: reqId, frame: frame, timeoutSeconds: rpcTimeout)
             return try decodeWireReply(replyBody)
         }

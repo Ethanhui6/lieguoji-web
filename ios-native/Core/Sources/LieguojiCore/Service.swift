@@ -798,6 +798,12 @@ public final class EngineService {
             let res = HistoricalEvents.resolveChoice(e.run, eventId: str("eventId"), choiceIndex: choiceIdx)
             lastOwners = []
             return command(res)
+        case "setEventControl":
+            guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
+            return command(HistoricalEvents.setEventControl(e.run, mode: str("mode")))
+        case "setHistoricalRoute":
+            guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
+            return command(HistoricalEvents.setHistoricalRoute(e.run, route: str("route")))
         case "setDoctrine":
             guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
             let idx = int("n")

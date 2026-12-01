@@ -33,6 +33,13 @@
 - **核心模拟、性能与防崩（16 项）**：重构 `Daily.frame` 为零堆分配 `WholeFrameSig`/`ContactsFrameSig` 值类型缓存（消除每日数百次长字符串堆分配）、`Daily.computeWholeFrame` 改用 O(1) `warPairs` 消除 O(R) 扫描、`Daily.economy` 改用 O(1) `warPairs` 并修复 3 处孤儿州/国强制解包 `!` 崩溃、`Daily.economy` 修复零兵力 `strength` 除零隐患、`ArmyOrders.engaged` 新增 O(1) 单 tick 交锋集缓存消除 O(E+C) 重复扫描、`ArmyOrders.resolve0` 改用 O(1) `provinceIndexById`、`ArmyOrders.issue` 修复缺失军团强制解包崩溃、`ArmyOrders` 领衔目标修复和谈竞态双强制解包崩溃、`RunWindow.occupy`/`politicalOccupation` 修复灭国瞬间强制解包并改为 O(1) 名称表、`RunWindow.reorganize` 改为 O(1) 州查表、`RunWindow.volley` 外提 `provsArr`/按州缓存地形/预建 `fleetsById` 消除千次数组拷贝与强制解包、`RunWindow.volley` 修复 0 舰艇 `hull / (ships * 100)` 除零崩溃、`ForceBridge.write` 改 O(1) 状态表并修复 `ForceBridge.forces` 灭国残军/残舰强制解包崩溃。
 - **局内 UI 与动效（6 项）**：修复 `ArmySheet.commanderPortrait` 60Hz SwiftUI 重绘时主线程同步读盘卡顿（升级 `NSCache` + 负命中缓存）、修复 `ProvinceSheet.refreshNuclearAttackers` 在古代/一战等非核时代每次点州郡都发无效云端 RPC、新增历史剧本局内顶栏一键「亲手抉择 / 史实自动 / 自由演义」控制胶囊、全面提速 20% `Motion` 全站苹果流体弹簧曲线、优化 `GeneratingView` 透显所选底图过渡、新增 `V16OverhaulTests` 4 组端到端回归测试。
 
+#### 7. 全链路真机实测与自动化验收结果
+- **本地全量校验**：`npm run secret-scan`（1,547 历史版本零泄露）、`npm run check`（ESLint + `tsc --noEmit` + 16/16 巡览单测 + 945/945 Vitest 全绿）全部通过。
+- **Linux Swift Core + 云服 Release 编译（CI `#46678343600`）**：`swift test -c release` **290/290 全通过（0 失败）**；`swift build -c release --product LieguojiServer` 编译通过。
+- **广州生产云服 `111.230.153.235` 真实联机试玩**：`8765 / 8443 / 443` 三端口全通；8765 端口持续 MUX 推流心跳 **8/8 Ping 100% 到达**（min 370ms / avg 425ms / max 801ms）+ **3/3 MUX RPC 100% 返回（0 丢包/0 断链）**；海外 CI 模拟器直连广州云服实测稳定 `208ms–306ms`。
+- **iOS Simulator 全流程实机巡检与视觉核验（CI `#46678343600`）**：`screenshots` 任务全绿（55 项产物与遥测全达标）：国名落位 `12/12`（100% 0° 水平）、稳定度 **8,400 帧 0 闪烁 / 0 漂移**、地图渲染 GPU 均值 **0.29ms** / 主线程回调 p95 **16.67ms（满帧 60Hz）**、州郡与军团抽屉帧时 p95 **16.67ms**（`frozen: true`、`day 1137 == endDay 1137`）、Swift 创世 **4.58s**（对比 Web 38.46s 提速 **8.4×**）；已逐张检视 `03-world.png`、`03b-colors-dense.png`、`04d-map-unrolled.png`、`30-landscape.png`、`01c-new-world.png`、`11-nation.png`、`19-province.png`，确认地名呼吸稀疏无重叠、自然弯曲渐变大河清晰、横竖屏与抽屉排版无异常。
+- **正式安装包归档（CI `#46638506526`）**：已发布 `lieguoji-16.0.0-build201-unsigned.ipa`（**49.14 MB**，SHA256 `9e899d93cb4393e38a3639e4f7f8e1eebc29be675976e72d514877849107c2af`）至 GitHub Release `v16.0.0`，并同步至 `server-deploy/platform/server.py`（注：构建号后紧随补丁 `a1ed8d17` 仅修正测试断言与 CI `ShotTour.on` 离线隔离，对正式用户包运行行为零差异）。
+
 ## 15.0.0 (Build 200)
 
 ### 引擎与九州云服 v19 深度性能跃升 × HOI4/文明时代级弯曲世界空间国名地名（0.00ms 滑动开销）× 36 项高危 Bug 清单修复 × 政治党派与人名真实化 × 零错乱零卡死 HOI4 事件弹窗 × 大国强弱与闪击推进重塑 × 鎏金星盘开卷动画

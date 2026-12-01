@@ -198,7 +198,7 @@ final class V16OverhaulTests: XCTestCase {
 
         // 3. 中古/先秦剧本内 NationInfo 导出的 tech.tierName 严格遵循当前时代且不出现穿越词
         defer { cleanup() }
-        let eng = try launchScenario("three_kingdoms_208", seed: "v161-era", route: "historical", eventControl: "historical")
+        let eng = try launchScenario("sanguo_208", seed: "v161-era", route: "historical", eventControl: "historical")
         let data = try XCTUnwrap(eng.nationInfo(0))
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let techRows = try XCTUnwrap(json["tech"] as? [[String: Any]])

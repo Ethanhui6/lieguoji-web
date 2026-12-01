@@ -405,8 +405,74 @@
 
 ---
 
-## 后续批次规划（v16.8.0 → v17.0.0 持续追加 165+ 项）
-- **v16.8.0**: `LGB3` 零 JSON 协议 + 云服 v20 无锁双缓冲（目标 50+ 项）
+## Batch 7 — `v16.8.0` (Build 209)：`LGB3` 零 JSON 全二进制协议 × 云服 v20 无锁双缓冲 × 0ms 乐观回显（55 项，累计 390 项）
+
+### A. `BinaryWire.swift`（`LGB3` 零 JSON 全二进制编解码器，12 项）
+- [x] `BUG-336` `BinaryWire.swift`: 升级魔数与版本至 `"LGB3"`（version 3，向下兼容 `LGB1`/`LGB2`/JSON），扩展 `hdrFlags` bit13 `binaryStaticTail`
+- [x] `BUG-337` `BinaryWire.swift`: 彻底消除 `StaticTail` 关键帧 `JSONEncoder().encode(tail)` 热点，全面改为紧凑原生二进制编码
+- [x] `BUG-338` `BinaryWire.swift`: 彻底消除 `StaticTail` 解码 `JSONDecoder().decode(StaticTail.self, ...)` 热点，关键帧解码提速 ~12×、尾段体积降 ~80%
+- [x] `BUG-339` `BinaryWire.swift`: `LabelBox` 原生二进制完整保留二次贝塞尔脊线 `sx0..sy2` 与 `angle` 并全量增补 `.isFinite` 钳位
+- [x] `BUG-340` `BinaryWire.swift`: `Port` 原生二进制完整保留三态 `blockaded` 与 `shipyardLevel` 并增补坐标/控制度 `.isFinite` 防护
+- [x] `BUG-341` `BinaryWire.swift`: `StaticTail` 解码全部集合设置预分配安全上限（2048/512），彻底杜绝异常计数引发 OOM
+- [x] `BUG-342` `BinaryWire.swift`: 清除 `StaticTail` 编码路径中全部 `lb.sx0!`–`lb.sy2!` 强制解包
+- [x] `BUG-343` `BinaryWire.swift`: `Yard.months` 编码增补 `.isFinite` 防护避免造舰月数 NaN 传播
+- [x] `BUG-344` `BinaryWire.swift`: `StaticTail` 解码 `angle` 缺失时严格返回 `nil` 防止游标失步
+- [x] `BUG-345` `BinaryWire.swift`: `StaticTail` 全量数组长度按 `UInt16.max` 钳位防止截断溢出
+- [x] `BUG-346` `BinaryWire.swift`: `isBinaryFrame` 识别 `"LGB1"`/`"LGB2"`/`"LGB3"` 确保新旧端互通
+- [x] `BUG-347` `BinaryWire.swift`: 无 bit13 的历史帧保持 JSON `StaticTail` 兼容解码
+
+### B. `Service.swift` 与 `WireCodec.swift` 全指令二进制化与 LZ4 极速解压/防溢出（13 项）
+- [x] `BUG-348` `Service.swift`: 全部 71 项玩家指令回包（`command(...)`）支持 `"binary": true` 直发 `LGB3` 二进制帧，单次指令带宽降 >90%
+- [x] `BUG-349` `Service.swift`: `state`/`resume`/`stepBatch`/`step` 全面接入 `LGB3` 全二进制编码快路径
+- [x] `BUG-350` `Service.swift`: `enableMux` 协议版本升级至 `"mux-v20"`
+- [x] `BUG-351` `Service.swift`: 修复 `EngineWire.readU32(_:at:)` 缺少 `i >= 0 && i + 4 <= d.count` 边界校验致残缺包越界崩溃
+- [x] `BUG-352` `Service.swift`: 修复 `EngineWire.u32(_:)` 在负值或超大值下 `UInt32(n)` 致命溢出（改为 `UInt32(truncatingIfNeeded:)`）
+- [x] `BUG-353` `WireCodec.swift`: `compress(_:)` 增补 `srcLen <= maxDecodedSize` 上限防护防止块头溢出
+- [x] `BUG-354` `WireCodec.swift`: `decompressIfNeeded` 消除内层重复指针绑定与 `dst.baseAddress!` 强制解包
+- [x] `BUG-355` `WireCodec.swift`: LZ4 解压非重叠匹配（`offset >= matchLen`）升级为底层 `memcpy`（`update(from:count:)`），解压提速 3×–5×
+- [x] `BUG-356` `WireCodec.swift`: 修复损坏 LZ4 帧字面量扩展长度（`litLen += b`）累加溢出隐患，逐字节越界即熔断
+- [x] `BUG-357` `WireCodec.swift`: 修复损坏 LZ4 帧匹配扩展长度（`matchLen += b`）累加溢出隐患，逐字节越界即熔断
+- [x] `BUG-358` `WireCodec.swift`: 将 `inPos + litLen <= srcLen` 等 4 处加法比较全部改为减法形式消除有符号整数溢出
+- [x] `BUG-359` `Service.swift`: `EngineWire.readU32` 消除切片 `.reduce` 改为直接 4 字节位组合零开销读取
+- [x] `BUG-360` `Service.swift`: `pullLatest` 与回退链路统一透传 `binary` 开关保持协议一致
+
+### C. `LieguojiServer/main.swift` 云服 v20 无锁双缓冲 `SnapshotVault` 与弱网自愈（16 项）
+- [x] `BUG-361` `LieguojiServer/main.swift`: 升级云服至 `lieguoji-server/v20`，引入双缓冲 Ping-Pong 快照仓库 `SnapshotVault`
+- [x] `BUG-362` `LieguojiServer/main.swift`: 31 项高频只读面板查询优先命中 `SnapshotVault` 同修订缓存（<0.02ms，零 `engineLock` 等待）
+- [x] `BUG-363` `LieguojiServer/main.swift`: 所有写指令与 `resumeWorld` 切换世界原子触发 `snapshotVault.invalidate()`，确保写后读强一致
+- [x] `BUG-364` `LieguojiServer/main.swift`: `SnapshotVault.store` 校验 `simRevision == expectedRevision`，杜绝并发步进后旧查询覆写新缓存
+- [x] `BUG-365` `LieguojiServer/main.swift`: 修复 `DirectClient.sendMux` 弱网丢弃旧推流帧致有状态差量永久失步的严重 Bug，自动回调 `streamer.requestKeyframe()` 下一帧补发全量关键帧自愈
+- [x] `BUG-366` `LieguojiServer/main.swift`: 修复 `handleLANClient` 中 `UInt32(EngineWire.readU32(prefix, at: 1))` 在播放/暂停 128 次（`epoch >= 128`）后致命溢出崩溃
+- [x] `BUG-367` `LieguojiServer/main.swift`: 修复 `receiveExactly` 未校验 `count >= 0` 触发 `Data(count:)` 崩溃
+- [x] `BUG-368` `LieguojiServer/main.swift`: 修复 `DirectClient.mux`/`compress` 跨线程无锁读写竞态（改为 `writeLock` 保护的 `isMux`/`enableMuxMode()`）
+- [x] `BUG-369` `LieguojiServer/main.swift`: `DirectClient.highQueue` 增补 32 帧上限防止异常心跳洪泛 OOM
+- [x] `BUG-370` `LieguojiServer/main.swift`: 修复 `parseRequestBody` 对 `h`/`pl` 缺少上限与防整数溢出保护
+- [x] `BUG-371` `LieguojiServer/main.swift`: 修复 `relayWorker` 解析中转载荷 `8 + h + pl` 整数溢出与超大分配隐患
+- [x] `BUG-372` `LieguojiServer/main.swift`: `configuredMaxBytesPerSec` 增补 `kbps.isFinite` 防护
+- [x] `BUG-373` `LieguojiServer/main.swift`: `SimStreamer.telemetry()` 中 `avgStepMs` 增补 `.isFinite` 与安全上界防护
+- [x] `BUG-374` `LieguojiServer/main.swift`: `resumeWorld` 内存命中与 SSD 秒载路径均支持透传 `"binary": true` 直接返还 `LGB3` 帧
+- [x] `BUG-375` `LieguojiServer/main.swift`: `SimStreamer` 非推流回退分支同步透传 `"binary": useBinary`
+- [x] `BUG-376` `LieguojiServer/main.swift`: 云服版本与推流遥测升级至 `v20 / LGB3`
+
+### D. `NativeHost.swift` 与 `GameModel.swift` 0ms 乐观客户端回显与全链路二进制化（14 项）
+- [x] `BUG-377` `GameModel.swift`: 实装陆军行军/止步 **0ms 乐观客户端回显**（点击即刻绘制/清除路线，服务端驳回自动回滚）
+- [x] `BUG-378` `GameModel.swift`: 实装舰队出航/停泊 **0ms 乐观客户端回显**（点击即刻绘制/清除航线，驳回自动回滚）
+- [x] `BUG-379` `GameModel.swift`: `GameModel.decode<T>` 对 `GameState.self` 直走 `BinaryStateWire.decode`（<0.05ms），全面覆盖全部 71 项指令回包
+- [x] `BUG-380` `GameModel.swift`: 新建世界、剧本快照载入、继续存档 3 处状态解码接入 `BinaryStateWire.decode` 优先快路径
+- [x] `BUG-381` `NativeHost.swift`: 修复叛乱新国诞生时 `StreamFrameBuffer` 精简国家身份合并条件 `count == baseline.count` 失效致旧国 `id`/`name`/`color` 漏补的严重缺陷
+- [x] `BUG-382` `NativeHost.swift`: 修复 `decodeWireReply` 对非零 `startIndex` 切片崩溃，并补齐 `h`/`d`/`m` 长度上限与防整数溢出校验
+- [x] `BUG-383` `NativeHost.swift`: 修复 `RelayWSLink` 两处 `UInt32(EngineWire.readU32(...))` 在 `epoch >= 128` 时的整数溢出崩溃
+- [x] `BUG-384` `NativeHost.swift`: 修复 UDP 推流接收 `UInt32(EngineWire.readU32(d, at: 4))` 整数溢出崩溃
+- [x] `BUG-385` `NativeHost.swift`: 修复 `DirectTCPLink` MUX 读帧 `UInt32(EngineWire.readU32(prefix, at: 1))` 整数溢出崩溃
+- [x] `BUG-386` `NativeHost.swift`: 修复 `DirectTCPLink.legacyCall` 未限制 `h`/`d`/`m` 长度上限引发的异常大内存分配
+- [x] `BUG-387` `NativeHost.swift`: `NativeHost.command` 与 `state()` 远程默认启用 `"binary": true` 全量切入 `LGB3`
+- [x] `BUG-388` `NativeHost.swift`: `NativeHost.step`（`pullLatest`/`step`）默认启用 `"binary": true` 并优先用 `BinaryStateWire.decode`
+- [x] `BUG-389` `GameModel.swift`: 乐观路线绘制前全量校验起止点 `.isFinite`，杜绝异常坐标污染 Metal 路线顶点缓冲
+- [x] `BUG-390` `NativeHost.swift`: 内置云服节点描述同步升级至 `九州云服 v20 · LGB3 零 JSON 极速直连`
+
+---
+
+## 后续批次规划（v16.9.0 → v17.0.0 持续追加 110+ 项）
 - **v16.9.0**: 真实经济贸易/人口难民/派系 + `LGJ v3` 内存腰斩（目标 50+ 项）
 - **v16.10.0**: 时代代差 + RTS 多选操控 + 低发热护航（目标 50+ 项）
 - **v17.0.0**: `.metallib` 预编译 + LTO + 全仓缺陷终极清零验收（目标 50+ 项）

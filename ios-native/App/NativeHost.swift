@@ -16,9 +16,9 @@ struct ComputeRouteInfo: Identifiable, Equatable, Sendable {
     var active: Bool
 
     static let builtInRoutes: [ComputeRouteInfo] = [
-        ComputeRouteInfo(id: "tencent-8765", name: "九州云服 v19 · 8765 原生直连主线", address: "111.230.153.235:8765", tag: "推荐主线 · LGC2 极速直连", rttMs: nil, active: false),
-        ComputeRouteInfo(id: "tencent-8443", name: "九州云服 v19 · 8443 高速容灾专线", address: "111.230.153.235:8443", tag: "高速容灾 · LGC2 极速直连", rttMs: nil, active: false),
-        ComputeRouteInfo(id: "tencent-443", name: "九州云服 v19 · 443 备用穿透专线", address: "111.230.153.235:443", tag: "企业网/校园网穿透备用", rttMs: nil, active: false),
+        ComputeRouteInfo(id: "tencent-8765", name: "九州云服 v20 · 8765 原生直连主线", address: "111.230.153.235:8765", tag: "推荐主线 · LGB3 零 JSON 极速直连", rttMs: nil, active: false),
+        ComputeRouteInfo(id: "tencent-8443", name: "九州云服 v20 · 8443 高速容灾专线", address: "111.230.153.235:8443", tag: "高速容灾 · LGB3 零 JSON 极速直连", rttMs: nil, active: false),
+        ComputeRouteInfo(id: "tencent-443", name: "九州云服 v20 · 443 备用穿透专线", address: "111.230.153.235:443", tag: "企业网/校园网穿透备用", rttMs: nil, active: false),
         ComputeRouteInfo(id: "lan-udp", name: "同 Wi-Fi 电脑端直连（可选）", address: "lan", tag: "仅在电脑运行服务端时可用", rttMs: nil, active: false),
     ]
 
@@ -329,10 +329,11 @@ final class StreamFrameBuffer: @unchecked Sendable {
                 }
                 decoded.armies = mergedFull
             }
-            // v12.0.0 合并精简国家身份字符串（服务端中间帧剥离重复 UTF-8 名称/国色/宗教字符串，此处自动从基线补全！）
+            // v12.0.0/v16.8.0 合并精简国家身份字符串（按 minCount 补全，修复叛乱新国诞生时 nations.count 增长导致全图旧国 id 漏补的缺陷！）
             if !decoded.nations.isEmpty {
-                if decoded.nations.count == self.baselineNations.count {
-                    for i in decoded.nations.indices {
+                let mergeCount = min(decoded.nations.count, self.baselineNations.count)
+                if mergeCount > 0 {
+                    for i in 0..<mergeCount {
                         if decoded.nations[i].id == nil {
                             let prev = self.baselineNations[i]
                             decoded.nations[i].id = prev.id
@@ -1702,12 +1703,17 @@ actor NativeHost {
             return StepPacket(result: .success(s), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil)
         }
         let op = serverSupportsStream ? "pullLatest" : "step"
-        let data = await call(op, ["days": days, "slim": serverSupportsLZ4]).data ?? Data()
+        let data = await call(op, ["days": days, "slim": serverSupportsLZ4, "binary": serverSupportsLZ4]).data ?? Data()
         guard !data.isEmpty else {
             return StepPacket(result: .failure(EngineError.message("推演没有返回有效世界状态")), lost: lost, isRemote: remote != nil, serverSupportsLZ4: serverSupportsLZ4, rttMs: liveRTTMs ?? lastRTTMs)
         }
         let res: Result<GameState, Error> = Result {
-            var decoded = try JSONDecoder().decode(GameState.self, from: data)
+            var decoded: GameState
+            if let binState = BinaryStateWire.decode(data) {
+                decoded = binState
+            } else {
+                decoded = try JSONDecoder().decode(GameState.self, from: data)
+            }
             if !decoded.owners.isEmpty {
                 baselineOwners = decoded.owners
                 streamBuffer.seedBaselineOwners(decoded.owners)
@@ -1736,7 +1742,12 @@ actor NativeHost {
         guard remote == nil else { return nil }
         return service.currentGameState(slim: false)
     }
-    func state() async -> Data? { await call("state").data }
+    func state() async -> Data? {
+        if remote != nil && serverSupportsLZ4 {
+            return await call("state", ["binary": true]).data
+        }
+        return await call("state").data
+    }
     func localDayForTour() -> Int? {
         guard ShotTour.on, remote == nil, let engine = service.engine else { return nil }
         return engine.run.world.day.asInt
@@ -1745,6 +1756,7 @@ actor NativeHost {
         var reqArgs = args
         if remote != nil && serverSupportsLZ4 && reqArgs["slim"] == nil && reqArgs["withoutState"] == nil {
             reqArgs["slim"] = true
+            reqArgs["binary"] = true
         }
         let r = await call(name, reqArgs)
         return (r.ok, r.reason, r.data)
@@ -1913,15 +1925,16 @@ protocol EngineLink: AnyObject, Sendable {
 
 private func decodeWireReply(_ data: Data) throws -> EngineService.Reply {
     guard data.count >= 12 else { throw EngineError.message("服务器返回的数据不完整") }
+    let base = data.startIndex
     let h = EngineWire.readU32(data, at: 0)
-    guard h >= 0, data.count >= 12 + h else { throw EngineError.message("服务器帧头损坏") }
-    let header = data.subdata(in: 4..<4 + h)
+    guard h >= 0, h < 16 << 20, data.count - 12 >= h else { throw EngineError.message("服务器帧头损坏") }
+    let header = data.subdata(in: (base + 4)..<(base + 4 + h))
     let d = EngineWire.readU32(data, at: 4 + h)
-    guard d >= 0, data.count >= 12 + h + d else { throw EngineError.message("服务器载荷不完整") }
-    let body = data.subdata(in: 8 + h..<8 + h + d)
+    guard d >= 0, d < 256 << 20, data.count - 12 - h >= d else { throw EngineError.message("服务器载荷不完整") }
+    let body = data.subdata(in: (base + 8 + h)..<(base + 8 + h + d))
     let m = EngineWire.readU32(data, at: 8 + h + d)
-    guard m >= 0, data.count >= 12 + h + d + m else { throw EngineError.message("服务器地图数据不完整") }
-    let map = data.subdata(in: 12 + h + d..<12 + h + d + m)
+    guard m >= 0, m < 256 << 20, data.count - 12 - h - d >= m else { throw EngineError.message("服务器地图数据不完整") }
+    let map = data.subdata(in: (base + 12 + h + d)..<(base + 12 + h + d + m))
     return EngineService.Reply.decode(header: header, data: body, map: map)
 }
 
@@ -2032,14 +2045,14 @@ final class RelayWSLink: EngineLink, @unchecked Sendable {
                 if case .data(let raw) = message, raw.count >= 5 {
                     let type = raw[raw.startIndex]
                     if type == 2 { // MSG_REPLY
-                        let id = UInt32(EngineWire.readU32(raw, at: 1))
+                        let id = UInt32(truncatingIfNeeded: EngineWire.readU32(raw, at: 1))
                         let payload = raw.subdata(in: (raw.startIndex + 5)..<raw.endIndex)
                         self.lock.lock()
                         let cont = self.pending.removeValue(forKey: id)
                         self.lock.unlock()
                         cont?.resume(returning: payload)
                     } else if type == 3 { // MSG_PUSH (服务器单向主动推流帧)
-                        let tag = UInt32(EngineWire.readU32(raw, at: 1))
+                        let tag = UInt32(truncatingIfNeeded: EngineWire.readU32(raw, at: 1))
                         let payload = raw.subdata(in: (raw.startIndex + 5)..<raw.endIndex)
                         self.onPushFrame?(tag, payload)
                     }
@@ -2381,7 +2394,7 @@ final class RemoteLink: EngineLink, @unchecked Sendable {
                 if let d = data, d.count >= 8 {
                     let s = d.startIndex
                     if d[s] == 0x4C && d[s + 1] == 0x47 && d[s + 2] == 0x55 && d[s + 3] == 0x46 { // "LGUF"
-                        let tag = UInt32(EngineWire.readU32(d, at: 4))
+                        let tag = UInt32(truncatingIfNeeded: EngineWire.readU32(d, at: 4))
                         let payload = d.subdata(in: (s + 8)..<d.endIndex)
                         self.onPushFrame?(tag, payload)
                     }
@@ -2528,7 +2541,7 @@ final class RemoteLink: EngineLink, @unchecked Sendable {
                 while self.isMuxActive {
                     let prefix = try await self.receive(9)
                     let type = prefix[prefix.startIndex]
-                    let frameId = UInt32(EngineWire.readU32(prefix, at: 1))
+                    let frameId = UInt32(truncatingIfNeeded: EngineWire.readU32(prefix, at: 1))
                     let bodyLen = EngineWire.readU32(prefix, at: 5)
                     guard bodyLen >= 0, bodyLen < 256 << 20 else {
                         throw EngineError.message("服务器帧长异常")
@@ -2635,9 +2648,15 @@ final class RemoteLink: EngineLink, @unchecked Sendable {
         defer { deadlineTimer.cancel() }
         return try await withTaskCancellationHandler {
             try await send(EngineWire.request(name, args, payload: payload))
-            let h = EngineWire.readU32(try await receive(4), at: 0), header = try await receive(h)
-            let d = EngineWire.readU32(try await receive(4), at: 0), data = try await receive(d)
-            let m = EngineWire.readU32(try await receive(4), at: 0), map = try await receive(m)
+            let h = EngineWire.readU32(try await receive(4), at: 0)
+            guard h >= 0 && h < 16 << 20 else { throw EngineError.message("服务器帧头长度异常") }
+            let header = try await receive(h)
+            let d = EngineWire.readU32(try await receive(4), at: 0)
+            guard d >= 0 && d < 256 << 20 else { throw EngineError.message("服务器载荷长度异常") }
+            let data = try await receive(d)
+            let m = EngineWire.readU32(try await receive(4), at: 0)
+            guard m >= 0 && m < 256 << 20 else { throw EngineError.message("服务器地图长度异常") }
+            let map = try await receive(m)
             return EngineService.Reply.decode(header: header, data: data, map: map)
         } onCancel: { [weak self] in
             self?.connection.cancel()

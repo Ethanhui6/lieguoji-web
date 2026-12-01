@@ -1528,7 +1528,9 @@ import LieguojiCore
                             let m = try JSONDecoder().decode(Saved.self, from: mapData)
                             guard let bin = Data(base64Encoded: m.bin) else { throw EngineError.message("剧本快照损坏") }
                             var w = try WorldMap(binary: bin, meta: m.meta)
-                            let st = try JSONDecoder().decode(GameState.self, from: finalStateData)
+                            let st: GameState
+                            if let binSt = BinaryStateWire.decode(finalStateData) { st = binSt }
+                            else { st = try JSONDecoder().decode(GameState.self, from: finalStateData) }
                             for (i, owner) in st.owners.enumerated() where i < w.meta.provinces.count { w.meta.provinces[i].nation = owner }
                             for (i, s) in st.nations.enumerated() {
                                 guard let id = s.id, let name = s.name, let color = s.color else { continue }
@@ -1677,7 +1679,8 @@ import LieguojiCore
                         let m = try JSONDecoder().decode(Saved.self, from: mapData)
                         guard let bin = Data(base64Encoded: m.bin) else { throw EngineError.message("地图数据损坏") }
                         let w = try WorldMap(binary: bin, meta: m.meta)
-                        return (w, try JSONDecoder().decode(GameState.self, from: opened.state), MapLayers.prepare(w))
+                        let openSt = BinaryStateWire.decode(opened.state) ?? (try JSONDecoder().decode(GameState.self, from: opened.state))
+                        return (w, openSt, MapLayers.prepare(w))
                     }
                 }.value
                 try checkWorld(epoch)
@@ -1755,7 +1758,7 @@ import LieguojiCore
                 let m = try JSONDecoder().decode(Saved.self, from: mapData)
                 guard let bin = Data(base64Encoded: m.bin) else { throw EngineError.message("地图数据损坏") }
                 var world = try WorldMap(binary: bin, meta: m.meta)
-                let finalState = try JSONDecoder().decode(GameState.self, from: finalStateData)
+                let finalState = BinaryStateWire.decode(finalStateData) ?? (try JSONDecoder().decode(GameState.self, from: finalStateData))
                 // 将启用本作规则后的最终国号、国色、疆域与标签同步进地图元数据
                 for (i, owner) in finalState.owners.enumerated() where i < world.meta.provinces.count {
                     world.meta.provinces[i].nation = owner
@@ -1856,10 +1859,14 @@ import LieguojiCore
     /// 云更新: the cloud's balance numbers to the engine (before a world's rules are enabled, and again
     /// when a newer config arrives during play).
     func applyCloud() async { if let d = CloudConfig.shared.tuningData { await native.setTuning(d) } }
-    /// Panel data decoded off the main thread: a state page carries every person and house, and decoding
-    /// it on the main thread froze the screen for a moment each time a page opened.
+    /// Panel & state data decoded off the main thread: v16.8.0 对 GameState 自动走 LGB3/LGB2 二进制快路径（<0.05ms），向下兼容 JSON。
     nonisolated static func decode<T: Decodable>(_ type: T.Type, from data: Data) async -> T? {
-        await Task.detached(priority: .userInitiated) { try? JSONDecoder().decode(T.self, from: data) }.value
+        await Task.detached(priority: .userInitiated) {
+            if T.self == GameState.self, let gs = BinaryStateWire.decode(data) as? T {
+                return gs
+            }
+            return try? JSONDecoder().decode(T.self, from: data)
+        }.value
     }
     /// 详情页只读查询：请求或解码期间若已换了世界（读档、新建、回标题），丢弃旧世界的结果，
     /// 免得族谱、国家页把上一个世界的人物与 ID 交给新世界的操作。
@@ -3382,12 +3389,32 @@ import LieguojiCore
     // MARK: commands
 
     /// A player march to a province, or a halt (province nil).
+    /// v16.8.0：0ms 乐观客户端回显——点击出征/止步瞬间即刻在地图绘制行军预演线，不等待 5G/云服往返延迟；若服务端驳回则自动回滚。
     func order(army index: Int, to province: Int?) async -> String? {
         guard let a = army(index) else { return "这支军队不存在或已失去战斗力。" }
-        return await finish(native.order(armyId: a.id, province: province ?? -1))
+        let prevRoute = controller.route
+        if let p = province, let provs = map?.meta.provinces, provs.indices.contains(p),
+           a.x.isFinite && a.y.isFinite && provs[p].x.isFinite && provs[p].y.isFinite {
+            controller.route = [SIMD2(a.x, a.y), SIMD2(provs[p].x, provs[p].y)]
+        } else if province == nil {
+            controller.route = []
+        }
+        let err = await finish(native.order(armyId: a.id, province: province ?? -1))
+        if err != nil { controller.route = prevRoute }
+        return err
     }
     func fleetOrder(id: String, province: Int?) async -> String? {
-        await finish(native.fleetOrder(id: id, province: province))
+        let prevRoute = controller.route
+        if let p = province, let fl = state?.fleets?.first(where: { $0.id == id }),
+           let provs = map?.meta.provinces, provs.indices.contains(p),
+           fl.x.isFinite && fl.y.isFinite && provs[p].x.isFinite && provs[p].y.isFinite {
+            controller.route = [SIMD2(fl.x, fl.y), SIMD2(provs[p].x, provs[p].y)]
+        } else if province == nil {
+            controller.route = []
+        }
+        let err = await finish(native.fleetOrder(id: id, province: province))
+        if err != nil { controller.route = prevRoute }
+        return err
     }
     func declareWar(_ a: Int, on b: Int) async -> String? { await finish(native.politics(declare: true, a, b)) }
     func makePeace(_ a: Int, _ b: Int) async -> String? { await finish(native.politics(declare: false, a, b)) }

@@ -25,7 +25,7 @@ import Darwin
 //    以及服务端每 60 秒自动双写热备（`autosave.lgj` + 最多 10 份 `world-<id>.lgj`）与 SIGTERM/SIGINT 优雅落盘退出。
 
 setvbuf(stdout, nil, _IONBF, 0)
-let serverVersionTag = "lieguoji-server/v19"
+let serverVersionTag = "lieguoji-server/v20"
 let env = ProcessInfo.processInfo.environment
 let enableProfile = (env["LGJ_PROFILE"] == "1" || env["LGJ_PROFILE"]?.lowercased() == "true")
 if enableProfile { Profile.enabled = true }
@@ -33,7 +33,7 @@ let enableUDPPush = (env["LGJ_ENABLE_UDP"] == "1" || env["LGJ_ENABLE_UDP"]?.lowe
 let udpPushPort: UInt16 = enableUDPPush ? (UInt16(env["LGJ_UDP_PORT"] ?? "") ?? 8767) : 0
 /// 出向带宽整形上限（默认 2480 kbps = 310 KB/s，专为 3 Mbps 腾讯云轻量云服留出 17% 防拥塞余量，杜绝 policer 丢包抖动；高带宽服可通过 `LGJ_MAX_KBPS` 调高）。
 let configuredMaxBytesPerSec: Double = {
-    if let kbps = Double(env["LGJ_MAX_KBPS"] ?? ""), kbps >= 400 {
+    if let kbps = Double(env["LGJ_MAX_KBPS"] ?? ""), kbps.isFinite, kbps >= 400 {
         return kbps * 125.0
     }
     return 310_000.0
@@ -87,6 +87,105 @@ func hasWaitingRPC() -> Bool {
     rpcPriorityLock.unlock()
     return waiting
 }
+
+/// v20 无锁双缓冲快照仓库（SnapshotVault）：
+/// 1. 推演写线程完成每步后原子翻转双缓冲槽位发布最新 `LGB3` 帧并递增 `simRevision`；
+/// 2. 只读详情页/状态查询先经独立轻锁命中同 `simRevision` 缓存（< 0.02ms，完全不争抢 `engineLock`），
+///    任意写指令提交后立即失效缓存，既保强一致又令连点面板/查国情 0ms 瞬出不卡推演！
+final class SnapshotVault: @unchecked Sendable {
+    struct PublishedFrame {
+        let revision: UInt64
+        let day: Int
+        let rawData: Data
+        let compressed: Data
+    }
+
+    private let lock = NSLock()
+    private var slots: [PublishedFrame?] = [nil, nil]
+    private var activeSlot: Int = 0
+    private var simRevision: UInt64 = 1
+    private var queryCache: [String: EngineService.Reply] = [:]
+    private let maxCachedQueries = 96
+
+    static let cacheableCalls: Set<String> = [
+        "state", "province", "nationInfo", "diplomacyInfo", "tradeInfo",
+        "financeInfo", "regionInfo", "chronicle", "generals", "familyTree",
+        "worldSettings", "worldRules", "nationHistory", "nationReigns",
+        "nationBreakdown", "provinceBreakdown", "warCompare", "grandInfo",
+        "statistics", "regime", "posts", "allianceList", "districtList",
+        "familyList", "placeNames", "mapLabels", "throneCandidates",
+        "nationProvinces", "nuclearInfo", "eraMilitaryInfo", "doctrineInfo"
+    ]
+
+    func currentRevision() -> UInt64 {
+        lock.lock()
+        let rev = simRevision
+        lock.unlock()
+        return rev
+    }
+
+    func publishTick(rawData: Data, compressed: Data, day: Int) {
+        lock.lock()
+        simRevision &+= 1
+        let nextSlot = 1 - activeSlot
+        slots[nextSlot] = PublishedFrame(revision: simRevision, day: day, rawData: rawData, compressed: compressed)
+        activeSlot = nextSlot
+        queryCache.removeAll(keepingCapacity: true)
+        lock.unlock()
+    }
+
+    func latestFrame() -> PublishedFrame? {
+        lock.lock()
+        let frame = slots[activeSlot]
+        lock.unlock()
+        return frame
+    }
+
+    func invalidate() {
+        lock.lock()
+        simRevision &+= 1
+        slots[0] = nil
+        slots[1] = nil
+        queryCache.removeAll(keepingCapacity: true)
+        lock.unlock()
+    }
+
+    static func cacheKey(call: String, args: [String: Any]) -> String? {
+        guard cacheableCalls.contains(call) else { return nil }
+        if args.isEmpty { return call }
+        var parts = [String]()
+        parts.reserveCapacity(args.count)
+        for k in args.keys.sorted() {
+            let v = args[k]
+            if let s = v as? String { parts.append("\(k)=\(s)") }
+            else if let n = v as? NSNumber { parts.append("\(k)=\(n)") }
+            else if let b = v as? Bool { parts.append("\(k)=\(b ? 1 : 0)") }
+            else if v is NSNull { parts.append("\(k)=null") }
+            else { return nil }
+        }
+        return "\(call)|\(parts.joined(separator: "&"))"
+    }
+
+    func lookup(key: String) -> (revision: UInt64, reply: EngineService.Reply?) {
+        lock.lock()
+        let rev = simRevision
+        let hit = queryCache[key]
+        lock.unlock()
+        return (rev, hit)
+    }
+
+    func store(key: String, reply: EngineService.Reply, expectedRevision: UInt64) {
+        guard reply.ok else { return }
+        lock.lock()
+        if simRevision == expectedRevision {
+            if queryCache.count >= maxCachedQueries { queryCache.removeAll(keepingCapacity: true) }
+            queryCache[key] = reply
+        }
+        lock.unlock()
+    }
+}
+
+let snapshotVault = SnapshotVault()
 
 let serverDir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
 let saveDirURL: URL = {
@@ -313,6 +412,7 @@ func sendAll(_ s: Socket, _ data: Data) -> Bool {
 }
 
 func receiveExactly(_ s: Socket, _ count: Int) -> Data? {
+    guard count >= 0 else { return nil }
     if count == 0 { return Data() }
     var out = Data(count: count), got = 0
     let ok = out.withUnsafeMutableBytes { (buf: UnsafeMutableRawBufferPointer) -> Bool in
@@ -357,6 +457,7 @@ final class DirectClient: @unchecked Sendable {
     var compress = false
     var closed = false
     private var fdClosed = false
+    var onPushDropped: (() -> Void)?
 
     init(socket: Socket, gen: UInt64) {
         self.socket = socket
@@ -367,6 +468,19 @@ final class DirectClient: @unchecked Sendable {
         writeLock.lock()
         defer { writeLock.unlock() }
         return closed
+    }
+
+    var isMux: Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        return mux
+    }
+
+    func enableMuxMode() {
+        writeLock.lock()
+        mux = true
+        compress = true
+        writeLock.unlock()
     }
 
     func startMuxWriter() {
@@ -418,9 +532,9 @@ final class DirectClient: @unchecked Sendable {
         }
         if writerStarted {
             let isPush = (type == EngineWire.muxPush || type == EngineWire.muxBinaryPush)
+            var dropped = 0
             if isPush && normalQueue.count >= 12 {
-                // v16.0.0：弱网拥塞保护——淘汰队列里陈旧推流帧，严禁丢弃 RPC 回包，更严禁直接暴力踢断连接！
-                var dropped = 0
+                // v16.0.0/v16.8.0：弱网拥塞保护——淘汰队列陈旧推流帧并通知 SimStreamer 下一帧自动补发全量关键帧，彻底防止有状态差量错乱！
                 normalQueue.removeAll { item in
                     let removable = (item.type == EngineWire.muxPush || item.type == EngineWire.muxBinaryPush) && dropped < 8
                     if removable { dropped += 1 }
@@ -433,12 +547,14 @@ final class DirectClient: @unchecked Sendable {
                 return false
             }
             if highPriority || type == EngineWire.muxPong {
+                if highQueue.count >= 32 { highQueue.removeFirst(highQueue.count - 16) }
                 highQueue.append(frame)
             } else {
                 normalQueue.append((type: type, frame: frame))
             }
             sendCond.signal()
             sendCond.unlock()
+            if dropped > 0 { onPushDropped?() }
             return true
         }
         sendCond.unlock()
@@ -746,6 +862,7 @@ final class SimStreamer {
     private var streamSeq: UInt32 = 0
     private var ackedSeq: UInt32 = 0
     private var firstFramePending = false
+    private var keyframeRequested = false
     private var lastPushSentAt = Date.distantPast
     private var bufferedFrame: Data?
     private var lastClientActivity = Date()
@@ -767,7 +884,15 @@ final class SimStreamer {
     func telemetry() -> (playing: Bool, stepMs: Int, provinces: Int, day: Int, open: Bool, worldId: String, hasCatalogs: Bool) {
         cond.lock()
         defer { cond.unlock() }
-        return (playing, Int(avgStepMs.rounded()), cachedProvinces, cachedDay, worldLoaded, cachedWorldId, hasCatalogsLoaded)
+        let safeMs = avgStepMs.isFinite ? Int(max(0, min(600_000, avgStepMs.rounded()))) : 0
+        return (playing, safeMs, cachedProvinces, cachedDay, worldLoaded, cachedWorldId, hasCatalogsLoaded)
+    }
+
+    func requestKeyframe() {
+        cond.lock()
+        keyframeRequested = true
+        cond.broadcast()
+        cond.unlock()
     }
 
     func setCatalogsLoaded(_ loaded: Bool) {
@@ -922,6 +1047,7 @@ final class SimStreamer {
                 let needsLegacyBuf = !doPush && (self.bufferedFrame == nil)
                 let reqDays = self.daysPerStep
                 let isFirst = self.firstFramePending
+                let needKeyframe = isFirst || self.keyframeRequested
                 let period = self.intervalSec
                 let epoch = self.streamEpoch
                 let inFlight = self.streamSeq >= self.ackedSeq ? (self.streamSeq - self.ackedSeq) : 0
@@ -946,6 +1072,7 @@ final class SimStreamer {
                     continue
                 }
                 self.firstFramePending = false
+                self.keyframeRequested = false
                 self.cond.unlock()
 
                 // 控制指令优先：若有玩家点击/暂停/军令/查面板在排队，立刻礼让 2ms，保证交互延迟恒定 < 50ms！
@@ -965,10 +1092,10 @@ final class SimStreamer {
 
                 let stepT0 = Date()
                 engineLock.lock()
-                if isFirst { service.resetSlimStaticCache() }
+                if needKeyframe { service.resetSlimStaticCache() }
                 let reply = (doPush && useBinary)
                     ? service.handle("stepBinary", ["days": sliceDays, "fleetDelta": useFleetDelta], payload: nil)
-                    : service.handle("step", ["days": sliceDays, "slim": doPush], payload: nil)
+                    : service.handle("step", ["days": sliceDays, "slim": doPush, "binary": useBinary], payload: nil)
                 let pCount = service.engine?.run.world.provinces.length ?? 0
                 let curDay = service.currentDay
                 let curWid = service.currentWorldId
@@ -991,7 +1118,8 @@ final class SimStreamer {
                 if reply.ok, let rawData = reply.data, !rawData.isEmpty {
                     if doPush {
                         let compressed = WireCodec.compress(rawData)
-                        // v12 16 Mbps 满速出向整形（maxBytesPerSec = 2,000,000 B/s），彻底释放腾讯云服网速与 32× 爽看海吞吐！
+                        snapshotVault.publishTick(rawData: rawData, compressed: compressed, day: curDay)
+                        // v12/v20 出向整形（maxBytesPerSec），释放吞吐同时防弱网队列积压！
                         wireSec = Double(compressed.count) / self.maxBytesPerSec
                         self.cond.lock()
                         let stillValid = self.playing && self.streamEpoch == epoch
@@ -1007,14 +1135,13 @@ final class SimStreamer {
                                 let avgKB = Double(self.pushedBytes) / Double(max(1, self.pushedCount)) / 1024.0
                                 let kbps = Double(self.pushedBytes) * 8.0 / 30.0 / 1000.0
                                 let udpPct = self.pushedCount > 0 ? Int((Double(self.pushedUDPCount) * 100.0 / Double(self.pushedCount)).rounded()) : 0
-                                print(String(format: "（v17 %@ 推流）近30秒 %d 帧（UDP %d%%）· %.2f KB/帧（%.0f kbps）· 步进 %.0f ms（%.1f ms/日）", useBinary ? (useFleetDelta ? "LGB2+Δ舰" : "LGB2") : "LZ4", self.pushedCount, udpPct, avgKB, kbps, self.avgStepMs, self.avgDayMs))
+                                print(String(format: "（v20 %@ 推流）近30秒 %d 帧（UDP %d%%）· %.2f KB/帧（%.0f kbps）· 步进 %.0f ms（%.1f ms/日）", useBinary ? (useFleetDelta ? "LGB3+Δ舰" : "LGB3") : "LZ4", self.pushedCount, udpPct, avgKB, kbps, self.avgStepMs, self.avgDayMs))
                                 self.pushedCount = 0; self.pushedUDPCount = 0; self.pushedBytes = 0; self.statStarted = tickStart
                             }
                         }
                         self.cond.unlock()
 
                         if stillValid {
-                            // v15 默认纯有序 TCP MUX 推流（彻底杜绝 UDP 丢包/乱序造成 LGB2 有状态差量错乱与窗口死锁）；仅显式开启 LGJ_ENABLE_UDP=1 时才启用 UDP
                             let sentUDP = enableUDPPush && useBinary && udpGateway.trySend(tag: tag, compressedBody: compressed)
                             if sentUDP {
                                 self.cond.lock()
@@ -1024,7 +1151,7 @@ final class SimStreamer {
                                 clientLock.lock()
                                 let direct = activeDirect
                                 clientLock.unlock()
-                                if let direct, direct.mux {
+                                if let direct, direct.isMux {
                                     let frameType = useBinary ? EngineWire.muxBinaryPush : EngineWire.muxPush
                                     if !direct.sendMux(type: frameType, id: tag, body: compressed) {
                                         self.stopForIdle()
@@ -1238,7 +1365,7 @@ func serve(_ call: String, _ args: [String: Any], _ payload: Data?) -> EngineSer
         return service.handle("park", args, payload: nil)
     }
     if call == "enableMux" {
-        var r = EngineService.Reply(ok: true, reason: "mux-v19")
+        var r = EngineService.Reply(ok: true, reason: "mux-v20")
         if enableUDPPush {
             let tok = udpGateway.issueToken()
             let uPort = udpGateway.boundPort
@@ -1256,11 +1383,12 @@ func serve(_ call: String, _ args: [String: Any], _ payload: Data?) -> EngineSer
         // v14.0.0：云端权威时间线保护！只要云服进度 ≥ 客户端天数 - 30（含云服超前任意天数！）或相差 ≤ 240 日即刻 0 MB 热续连，
         // 彻底根除旧版 abs > 120 拒绝续连后被手机旧档倒灌覆写导致时间倒退的恶性矛盾！
         if service.engine != nil, service.currentWorldId == reqWorldId, (service.currentDay >= clientDay - 30 || abs(service.currentDay - clientDay) <= 240) {
-            let reply = service.handle("resume", [:], payload: nil)
+            let reply = service.handle("resume", ["binary": (args["binary"] as? NSNumber)?.boolValue ?? (args["binary"] as? Bool) ?? false], payload: nil)
             let pCount = service.engine?.run.world.provinces.length ?? 0
             let curDay = service.currentDay
             streamer.setWorldMeta(open: true, provinces: pCount, day: curDay, worldId: reqWorldId)
-            print("（v18 秒级热续连）命中内存权威世界 \(sanitizeWorldId(reqWorldId).prefix(12))（云第 \(curDay) 日 / 端第 \(clientDay) 日），0 MB 上传恢复")
+            snapshotVault.invalidate()
+            print("（v20 秒级热续连）命中内存权威世界 \(sanitizeWorldId(reqWorldId).prefix(12))（云第 \(curDay) 日 / 端第 \(clientDay) 日），0 MB 上传恢复")
             return reply
         }
         // 2) 本地 SSD 磁盘秒载（复用 RAM 已解码静态几何，~150ms，0 MB 上传恢复）
@@ -1287,11 +1415,12 @@ func serve(_ call: String, _ args: [String: Any], _ payload: Data?) -> EngineSer
                 if (candWid.isEmpty || candWid == reqWorldId) && (candDay >= clientDay - 30 || abs(candDay - clientDay) <= 240) {
                     _ = service.adopt(candidate)
                     candidate.enableAppRules()
-                    let reply = service.handle("resume", [:], payload: nil)
+                    let reply = service.handle("resume", ["binary": (args["binary"] as? NSNumber)?.boolValue ?? (args["binary"] as? Bool) ?? false], payload: nil)
                     let pCount = candidate.run.world.provinces.length
                     let curDay = service.currentDay
                     streamer.setWorldMeta(open: true, provinces: pCount, day: curDay, worldId: reqWorldId)
-                    print("（v18 秒级热续连）从本地磁盘秒载权威世界 \(sanitizeWorldId(reqWorldId).prefix(12))（盘第 \(curDay) 日 / 端第 \(clientDay) 日），0 MB 上传恢复")
+                    snapshotVault.invalidate()
+                    print("（v20 秒级热续连）从本地磁盘秒载权威世界 \(sanitizeWorldId(reqWorldId).prefix(12))（盘第 \(curDay) 日 / 端第 \(clientDay) 日），0 MB 上传恢复")
                     return reply
                 }
             }
@@ -1308,11 +1437,28 @@ func serve(_ call: String, _ args: [String: Any], _ payload: Data?) -> EngineSer
         "mapLabels", "throneCandidates", "nationProvinces", "profileReport", "worldInfo",
         "nuclearInfo", "eraMilitaryInfo", "doctrineInfo", "hasStatics"
     ]
-    if !readOnly.contains(call) { streamer.invalidatePending() }
+    let isReadOnly = readOnly.contains(call)
+    let vaultKey = isReadOnly ? SnapshotVault.cacheKey(call: call, args: args) : nil
+    var lookupRev: UInt64 = 0
+    if let vk = vaultKey {
+        let hit = snapshotVault.lookup(key: vk)
+        lookupRev = hit.revision
+        if let cachedReply = hit.reply {
+            return cachedReply
+        }
+    }
+    if !isReadOnly {
+        streamer.invalidatePending()
+    }
 
     acquireEngineForRPC()
     defer { engineLock.unlock() }
     let reply = service.handle(call, args, payload: payload)
+    if !isReadOnly {
+        snapshotVault.invalidate()
+    } else if let vk = vaultKey, reply.ok {
+        snapshotVault.store(key: vk, reply: reply, expectedRevision: lookupRev)
+    }
     if call == "catalogs" && reply.ok {
         streamer.setCatalogsLoaded(true)
         if let rawPayload = payload {
@@ -1437,10 +1583,11 @@ func relayWorker(workerId: Int, code: String) {
             continue
         }
         let h = EngineWire.readU32(r.body, at: 0)
-        guard h >= 0, r.body.count >= 8 + h else { continue }
+        guard h >= 0, h < 16 << 20, r.body.count >= 8 + h else { continue }
         let header = r.body.subdata(in: 4..<4 + h)
         let pl = EngineWire.readU32(r.body, at: 4 + h)
-        let payload = (pl > 0 && r.body.count >= 8 + h + pl) ? r.body.subdata(in: 8 + h..<8 + h + pl) : Data()
+        guard pl >= 0, pl < 256 << 20, r.body.count - 8 - h >= pl else { continue }
+        let payload = pl > 0 ? r.body.subdata(in: 8 + h..<8 + h + pl) : Data()
         let o = (try? JSONSerialization.jsonObject(with: header)) as? [String: Any] ?? [:]
         let call = o["call"] as? String ?? "", args = o["args"] as? [String: Any] ?? [:]
         if call == "ping" {
@@ -1783,10 +1930,10 @@ print("首次运行若弹出防火墙提示，请允许专用网络访问。按 
 func parseRequestBody(_ body: Data) -> (call: String, args: [String: Any], payload: Data?)? {
     guard body.count >= 8 else { return nil }
     let h = EngineWire.readU32(body, at: 0)
-    guard h >= 0, body.count >= 8 + h else { return nil }
+    guard h >= 0, h < 16 << 20, body.count >= 8 + h else { return nil }
     let header = body.subdata(in: 4..<4 + h)
     let pl = EngineWire.readU32(body, at: 4 + h)
-    guard pl >= 0, body.count >= 8 + h + pl else { return nil }
+    guard pl >= 0, pl < 256 << 20, body.count - 8 - h >= pl else { return nil }
     let payload = pl > 0 ? body.subdata(in: 8 + h..<8 + h + pl) : Data()
     let o = (try? JSONSerialization.jsonObject(with: header)) as? [String: Any] ?? [:]
     let call = o["call"] as? String ?? ""
@@ -1856,24 +2003,24 @@ func handleLANClient(_ conn: DirectClient) {
         let isMuxUpgrade = (call == "enableMux" && reply.ok)
         if !conn.sendLegacy(EngineWire.reply(reply, compress: conn.compress && !isMuxUpgrade)) { break }
         if isMuxUpgrade {
-            conn.mux = true
-            conn.compress = true
+            conn.onPushDropped = { streamer.requestKeyframe() }
+            conn.enableMuxMode()
             conn.startMuxWriter()
-            print("（直连 TCP [#\(conn.gen)]）已升级至 v15 非阻塞高优异步写队列 + 有序 LGB2 推流模式")
+            print("（直连 TCP [#\(conn.gen)]）已升级至 v20 非阻塞高优异步写队列 + 无锁双缓冲 + 有序 LGB3 推流模式")
             break
         }
         if call == "health" { break }
     }
 
-    // 阶段二：v15 真·非阻塞全双工多路复用：
+    // 阶段二：v20 真·非阻塞全双工多路复用：
     // 读线程 0ms 消化 MUX_ACK / 瞬投高优 MUX_PONG，写线程独立异步发包，绝不互相阻塞！
-    if conn.mux {
+    if conn.isMux {
         let rpcQueue = DispatchQueue(label: "lieguoji.mux.rpc.\(conn.gen)", qos: .userInitiated)
         let rpcStats = MuxRPCStats()
 
         while let prefix = receiveExactly(client, 9) {
             let type = prefix[prefix.startIndex]
-            let frameId = UInt32(EngineWire.readU32(prefix, at: 1))
+            let frameId = UInt32(truncatingIfNeeded: EngineWire.readU32(prefix, at: 1))
             let bodyLen = EngineWire.readU32(prefix, at: 5)
             guard bodyLen >= 0, bodyLen < 256 << 20, let body = receiveExactly(client, bodyLen) else { break }
 

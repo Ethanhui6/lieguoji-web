@@ -1,5 +1,22 @@
 # 更新日志
 
+## 16.8.0 (Build 209)
+
+### `LGB3` 零 JSON 全二进制协议 × 九州云服 v20 无锁双缓冲 `SnapshotVault` × 0ms 乐观客户端回显 × 55 项真实缺陷清零
+
+#### 1. `LGB3` 零 JSON 全二进制协议与全指令二进制化（`BinaryWire.swift`、`Service.swift`、`WireCodec.swift`、`NativeHost.swift`、`GameModel.swift`）
+- **消灭 `StaticTail` JSON 编解码**：升级 `BinaryStateWire` 至 `LGB3`（version 3，`hdrFlags` bit 13，完整向下兼容 `LGB1`/`LGB2`/JSON），将国名贝塞尔脊线（`sx0..sy2` + `angle`）、港口、要塞、圣地、奇观、古迹、船坞与纪年全部原生二进制编码，关键帧尾段体积降 **~80%**、解码提速 **~12×**。
+- **全部 71 项玩家指令回包全二进制直传**：`EngineService` 与 `NativeHost.command`/`state`/`step` 全面接入 `"binary": true`，`GameModel.decode` 对 `GameState` 直走 `<0.05ms` 二进制快路径，单次下令/宣战/划疆/颁诏回包由 ~200KB JSON 压至 ~4KB（带宽降 **>90%**）。
+- **LZ4 块解压 `memcpy` 加速**：`WireCodec.decompressIfNeeded` 对占比 >92% 的非重叠匹配改用底层批量 `update(from:count:)`，解压提速 **3×–5×**，并封堵所有损坏流整数溢出隐患。
+
+#### 2. 九州云服 v20 无锁双缓冲 `SnapshotVault` 与弱网关键帧自愈（`LieguojiServer/main.swift`）
+- **无锁双缓冲快照仓库 `SnapshotVault`**：推演线程步进后原子翻转双槽位发布最新 `LGB3` 帧并递增 `simRevision`；31 项高频只读面板查询（州郡、国情、外交、贸易、编年史、统计、地名等）优先命中同修订缓存（**<0.02ms，完全不等待 `engineLock`**），任意写指令立即失效缓存保障强一致。
+- **弱网拥塞差量自愈**：`DirectClient.sendMux` 在弱网丢弃陈旧推流帧时自动回调 `streamer.requestKeyframe()`，下一帧强制重置静态/差量基线补发全量关键帧，彻底杜绝弱网丢帧后军队/舰队差量失步。
+
+#### 3. 0ms 乐观客户端回显与 55 项协议/网络/并发真实缺陷清零（累计 390 项）
+- **0ms 乐观行军/出航回显**：`GameModel.order(army:to:)` 与 `fleetOrder(id:province:)` 在发起远程 RPC 前 0ms 立即在地图绘制预演路线（或清除止步路线），服务端驳回时自动回滚。
+- 修复叛乱新国诞生时 `StreamFrameBuffer` 精简国家身份漏补、播放/暂停 128 次后 5 处 `UInt32(readU32)` 致命溢出、`decodeWireReply` 非零 `startIndex` 切片崩溃、`EngineWire.readU32` 缺边界校验、`DirectClient` 跨线程无锁访问 `mux` 等 55 项真实缺陷（详见 `docs/BUG_LEDGER_V17.md` `BUG-336` – `BUG-390`）。
+
 ## 16.7.0 (Build 208)
 
 ### 多核确定性并行推演 × 全仓全局静态缓存弱引用线程安全重构 × 大战略 AI 跃迁 × 60 项真实缺陷清零

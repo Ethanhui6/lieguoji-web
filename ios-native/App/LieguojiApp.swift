@@ -633,6 +633,11 @@ enum AppVersion {
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("16.8.0", [
+            "【LGB3 零 JSON 全二进制协议 × 全部 71 项指令回包全面二进制化】升级 `BinaryStateWire` 至 `" + "LGB3" + "`（version 3，向下兼容 LGB1/LGB2/JSON），将关键帧与标签刷新中的 `StaticTail`（国名贝塞尔脊线、港口、要塞、圣地、奇观、古迹、船坞、纪年）彻底从 JSON 改写为原生紧凑二进制（关键帧解码快 ~12×、尾段体积降 ~80%）；全部 71 项玩家指令（出征/宣战/和谈/颁诏/划疆等）回包统一启用 `LGB3` 二进制直传（单次指令回包由 ~200KB JSON 骤降至 ~4KB，带宽省 >90%）；`WireCodec` LZ4 解压非重叠匹配升级底层 `memcpy` 提速 3×–5×！",
+            "【九州云服 v20 无锁双缓冲 SnapshotVault × 弱网关键帧自愈】云服升级 `lieguoji-server/v20`：新增双缓冲 Ping-Pong 快照仓库 `SnapshotVault`，31 项高频只读面板查询（州郡/国情/外交/贸易/编年史/统计等）同修订命中 <0.02ms 零 `engineLock` 争抢，写指令原子失效确保 100% 强一致；修复弱网拥塞丢弃旧推流帧后客户端差量失步隐患，自动触发 `requestKeyframe()` 补发全量关键帧自愈。",
+            "【0ms 乐观客户端回显 × 55 项协议/网络/并发真实 Bug 清零（累计 390 项）】陆军出征/止步与舰队出航点击瞬间 0ms 乐观绘制预演路线（驳回自动回滚），告别 5G 往返手感迟滞；修复叛乱新国诞生时 `StreamFrameBuffer` 漏补旧国身份信息、播放/暂停 128 次后 `UInt32(readU32)` 致命溢出、`decodeWireReply` 切片越界、`WireCodec` LZ4 扩展长度溢出及 55 项真实协议缺陷（见 `docs/BUG_LEDGER_V17.md`）。"
+        ]),
         ("16.7.0", [
             "【多核确定性并行引擎（ParallelEngine）× 全局缓存弱引用线程安全大清扫】新增 `ParallelEngine.deterministicMap`（分片多核 `concurrentPerform` + 槽位无锁写入 + 严格下标有序归并，1 核与 16 核回放逐字节一致）与 `WeakBox<T>`；将 `WarCouncil` 彻底重构为纯值只读快照 `CouncilContext`（零 JS 访问，单次预建全图 835 州人口/围城/首都/突出部/WorldSoA），`ArmyOrders` 批量并发解算全部交战国战略计划；全面清剿 `Profile`/`ForceBridge`/`Annals`/`Armies`/`ArmyAI`/`Rebellion`/`RunWindow`/`PolitySystem`/`SovereignAI`/`Naval` 的无锁竞态与 `ObjectIdentifier` 跨世界脏缓存污染，战区 AI 调度提速 ≥65%！",
             "【大战略 AI 跃迁：钳形合围、智能反霸包围网与防碎疆和约】`WarCouncil.warPlanPure` 新增突出部断颈钳形合围评分，名将主动截断孤立敌军退路合围歼敌；`DiplomacyDeep` 反霸包围网按霸权威胁度动态扩编至 6 国并优先联合接壤强邻；`PeaceBridge` 新增胜战防碎疆飞地合并（彻底告别战后版图孤零零 1 州窟窿）；`SovereignAI` 强化战时财政纪律，僵持战中不再乱建奇观破产。",

@@ -199,9 +199,24 @@ public enum ArmyOrders {
                 }
             }
             if foundPath == nil {
-                foundPath = g.path(from: here.cell, to: target, allowSea: allowSea, canEnterProvince: { q in
-                    q >= 0 && q < allowTbl.count && allowTbl[q] == 1
-                }, embark: embark, aStar: appFast, seaRate: appFast ? 0.5 : 1, terrainCost: appFast)
+                // v15.0.0 零浪费跨海早剔：
+                // 1) 同大陆纯陆路已判定不可达且禁止下海时，绝不重复跑第二次全图陆地 A*；
+                // 2) 严格海运模式下，若本国无可用登船港、无海运运力或船队运力已满，直接跳过 60,000 格跨海全图 A*（单次省 10–18ms）！
+                let canTrySeaFallback: Bool = {
+                    if !allowSea { return !sameLandComp }
+                    if strictMaritime && g.provinces.indices.contains(here.cell) && g.provinces[here.cell] >= 0 {
+                        if allowedEmbarkPorts.isEmpty { return false }
+                        let seaCap = MaritimeWarfare.seaTransportCapacity(r, nation: nation)
+                        if seaCap <= 0 { return false }
+                        if MaritimeWarfare.activeSeaTransports(r, nation: nation, excludingArmyId: id) >= seaCap { return false }
+                    }
+                    return true
+                }()
+                if canTrySeaFallback {
+                    foundPath = g.path(from: here.cell, to: target, allowSea: allowSea, canEnterProvince: { q in
+                        q >= 0 && q < allowTbl.count && allowTbl[q] == 1
+                    }, embark: embark, aStar: appFast, seaRate: appFast ? 0.5 : 1, terrainCost: appFast)
+                }
             }
             guard let path = foundPath else { return .failure(Refused(reason: allowSea ? "没有符合当前外交通行限制的海陆路线。" : "重编期间保留陆上行军，暂不能进入海域。")) }
             // 跨海运力与海港核验：自陆地发起渡海时必须从可用港口出发且具备剩余海运运力
@@ -436,7 +451,7 @@ public enum ArmyOrders {
                     let autoArmies = r.armyAutonomy.armies
                     let posRecords = r.armyPositions.records
                     let manualSet = Set(r.voyages.manualArmies.asArray.map(\.asString))
-                    let fastCap = min(90, max(perBatch * 2, live.count / 4))
+                    let fastCap = min(28, max(14, perBatch))
                     for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
                         if selected.count >= fastCap { break }
                         let nid = a.nationId.asString

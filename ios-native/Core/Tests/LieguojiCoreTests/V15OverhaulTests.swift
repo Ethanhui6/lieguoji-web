@@ -244,7 +244,7 @@ final class V15OverhaulTests: XCTestCase {
     func testGreatPowerBalanceAndBlitzkriegMusterBypass() throws {
         defer { cleanup() }
         // 5A. WarCouncil.muster bypassDominant 对比：经典模式仍会集结，App 压倒优势直突
-        let f1 = WarCouncil.Force(id: "a1", troops: 20000, x: 0, y: 0, feature: 1, target: nil, movable: true, province: 1, still: true, pledged: false, waited: 0)
+        let f1 = WarCouncil.Force(id: "a1", troops: 20000, x: 0, y: 0, feature: 1, target: nil, movable: true, province: 0, still: true, pledged: false, waited: 0)
         let f2 = WarCouncil.Force(id: "a2", troops: 20000, x: 10, y: 0, feature: 1, target: nil, movable: true, province: 2, still: true, pledged: false, waited: 0)
         let post = WarCouncil.Post(province: 3, x: 20, y: 0, feature: 1, need: 15000, mustHold: false)
         let duties: [String: WarCouncil.Duty] = ["a1": .attack(3), "a2": .attack(3)]

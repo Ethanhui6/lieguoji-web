@@ -679,9 +679,11 @@ public enum Naval {
         guard !s.isNull else { return }
         let now = r.clock.tick.asNumber
         if now == s.lastTick.asNumber { return }
-        // App worlds: fleets take their orders three times a day, not at every frame (a fifth of a day's
-        // work went on reading every port and fleet six times a day for orders that seldom change).
-        if !r.regimes.isNull && r.regimes.enabled.isTruthy && now > s.lastTick.asNumber && now - s.lastTick.asNumber < 40 { return }
+        // App worlds: fleets take their orders once a day on large maps (>=240 provinces) and three times a day on small maps.
+        if !r.regimes.isNull && r.regimes.enabled.isTruthy && now > s.lastTick.asNumber {
+            let minGap: Double = r.world.provinces.length >= 240 ? 120 : 40
+            if now - s.lastTick.asNumber < minGap { return }
+        }
         guard let sea, Armies.bridge != nil, !fleets(r).isEmpty else { s.lastTick = JS(now); s.revision = JS(s.revision.asNumber + 1); return }
         let tN = Profile.mark()
         Profile.measure("n.reconcile") { reconcileLandOwners(r) }
@@ -738,9 +740,18 @@ public enum Naval {
                 }
             }
         }
+        // v15.0.0：单遍预索引现存舰队、手操舰队与各交战国攻城港，消除 116 舰队 × 全量扫描！
+        var actualById = [String: Present](minimumCapacity: view.fleets.count)
+        for v in view.fleets { actualById[v.fleet.id.asString] = v }
+        let manualFleetsSet = Set(r.voyages.manualFleets.asArray.map(\.asString))
+        let attackFleetSet = Set(r.portControl.attackFleetIds.asArray.map(\.asString))
+        var activeSiegeByNation = [String: Set<String>]()
+        for sg in r.occupation.sieges.asArray {
+            if let att = sg.attacker.optionalString { activeSiegeByNation[att, default: []].insert(sg.provinceId.asString) }
+        }
         for fl in all {
             let id = fl.id.asString, nation = fl.nationId.asString, row = s.fleets[id], order = r.portControl.fleets[id]
-            let enemy = { (x: String) in atWar(r, nation, x) }, atWarNow = war(nation), actual = view.fleets.first { $0.fleet.id.asString == id }
+            let enemy = { (x: String) in atWar(r, nation, x) }, atWarNow = war(nation), actual = actualById[id]
             func note(_ d: String, _ reason: String) { row.decision = JS(d); row.reason = JS(reason) }
             func setOrderBool(_ k: String, _ v: Bool) {
                 if order[k].isNull || order[k].asBool != v { order[k] = JS(v); portControlDirty = true }
@@ -756,7 +767,7 @@ public enum Naval {
             if order.lastWar.asBool && !atWarNow { setOrderBool("active", false); clearOrderField("targetId"); clearOrderField("forwardBaseId"); row.nextTick = JS(now) }
             setOrderBool("lastWar", atWarNow)
             guard let actual else { note("lost", "舰队已经损失，保留部署历史。"); row.assignedPortId = .null; setOrderBool("active", false); clearOrderField("targetId"); continue }
-            if r.voyages.manualFleets.asArray.contains(where: { $0.asString == id }) || !fl.patrol.asBool {
+            if manualFleetsSet.contains(id) || !fl.patrol.asBool {
                 row.assignedPortId = .null; setOrderBool("active", false); clearOrderField("targetId"); note("manual", "保留玩家军令；恢复自主指挥后再重新评估。"); continue
             }
             if view.held.contains(fleetKey(id)) || (r.maritime.retreating[id].optionalNumber ?? -.infinity) > now { note("busy", "实际海战或撤离尚未结束，保留当前航向。"); continue }
@@ -794,23 +805,26 @@ public enum Naval {
             let rationNow = Double(ration(fl.crew.asInt)), food = fl.food.asNumber
             func days(_ d: Double) -> Double { (d / speed / 120).rounded(.up) }
             let missionActive = appNaval && (activeMission == .blockade || activeMission == .raid || activeMission == .escort)
-            if !low && atWarNow && (r.portControl.attackFleetIds.asArray.contains { $0.asString == id } || homeLost || goalAttack || missionActive || (UnitKinds.enabled && (seaArmiesByComp[component]?.contains { enemy($0.nation) } ?? false))) {
+            if !low && atWarNow && (attackFleetSet.contains(id) || homeLost || goalAttack || missionActive || (UnitKinds.enabled && (seaArmiesByComp[component]?.contains { enemy($0.nation) } ?? false))) {
                 func tryIntercept() -> Bool {
                     guard UnitKinds.enabled, let threats = seaArmiesByComp[component]?.filter({ enemy($0.nation) }), !threats.isEmpty else { return false }
-                    var intercept: (port: Port, distToFoe: Double, sailDist: Double)?
+                    // v15.0.0：先按欧氏距离预排候选港，仅对最近的 3 座港口跑海路 A*（单舰队 40× A* → 1–3×！）
+                    var ranked = [(port: Port, df: Double)]()
                     for port in candidates {
                         let landCtrl = landById[port.provinceId]?.controller.asString ?? ""
                         guard landCtrl == nation || enemy(landCtrl) else { continue }
                         let df = threats.reduce(Double.infinity) { min($0, jsHypot(port.center.x - $1.point.x, port.center.y - $1.point.y)) }
-                        let sailD: Double
-                        if atAnchor(port) { sailD = 0 }
-                        else {
-                            if let cur = intercept, df >= cur.distToFoe { continue }
-                            let p = preview(r, id, .sail(port: port.id), heldOverride: view.held, landById: landById)
-                            guard p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood else { continue }
-                            sailD = p.distance
+                        ranked.append((port, df))
+                    }
+                    ranked.sort { $0.df < $1.df }
+                    var intercept: (port: Port, distToFoe: Double, sailDist: Double)?
+                    for cand in ranked.prefix(3) {
+                        if atAnchor(cand.port) { intercept = (cand.port, cand.df, 0); break }
+                        let p = preview(r, id, .sail(port: cand.port.id), heldOverride: view.held, landById: landById)
+                        if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood {
+                            intercept = (cand.port, cand.df, p.distance)
+                            break
                         }
-                        if intercept == nil || df < intercept!.distToFoe { intercept = (port, df, sailD) }
                     }
                     guard let intercept else { return false }
                     order.targetId = enemy(landById[intercept.port.provinceId]?.controller.asString ?? "") ? JS(intercept.port.provinceId) : .null; portControlDirty = true
@@ -820,17 +834,19 @@ public enum Naval {
                 }
                 func tryEscort() -> Bool {
                     guard UnitKinds.enabled, let convoys = seaArmiesByComp[component]?.filter({ $0.nation == nation }), !convoys.isEmpty else { return false }
-                    var escortPick: (port: Port, distToConvoy: Double)?
+                    var ranked = [(port: Port, df: Double)]()
                     for port in candidates {
                         let df = convoys.reduce(Double.infinity) { min($0, jsHypot(port.center.x - $1.point.x, port.center.y - $1.point.y)) }
-                        if let cur = escortPick, df >= cur.distToConvoy { continue }
-                        if atAnchor(port) {
-                            escortPick = (port, df)
-                        } else {
-                            let p = preview(r, id, .sail(port: port.id), heldOverride: view.held, landById: landById)
-                            if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood {
-                                escortPick = (port, df)
-                            }
+                        ranked.append((port, df))
+                    }
+                    ranked.sort { $0.df < $1.df }
+                    var escortPick: (port: Port, distToConvoy: Double)?
+                    for cand in ranked.prefix(3) {
+                        if atAnchor(cand.port) { escortPick = (cand.port, cand.df); break }
+                        let p = preview(r, id, .sail(port: cand.port.id), heldOverride: view.held, landById: landById)
+                        if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood {
+                            escortPick = (cand.port, cand.df)
+                            break
                         }
                     }
                     guard let escortPick else { return false }
@@ -846,12 +862,13 @@ public enum Naval {
                         let isBlockedHome = appNaval && control.landOwnerId.asString == nation && MaritimeWarfare.isPortBlockaded(r, provinceId: port.provinceId, landOwner: nation)
                         return isBlockedHome || portTarget(control, nation, enemy)
                     }
-                    if rankedPorts.count > 12 {
+                    let portCap = appNaval ? 5 : 12
+                    if rankedPorts.count > portCap {
                         let px = actual.point.x, py = actual.point.y
                         rankedPorts.sort {
                             jsHypot($0.center.x - px, $0.center.y - py) < jsHypot($1.center.x - px, $1.center.y - py)
                         }
-                        rankedPorts = Array(rankedPorts.prefix(12))
+                        rankedPorts = Array(rankedPorts.prefix(portCap))
                     }
                     for port in rankedPorts {
                         let control = r.portControl.ports[port.provinceId]
@@ -883,20 +900,22 @@ public enum Naval {
                         $0.fleet.id.asString != id && enemy($0.fleet.nationId.asString) && sea.component($0.face) == component
                     }
                     guard !enemyFleets.isEmpty else { return false }
-                    var bestPick: (port: Port, distToEnemy: Double)?
+                    var ranked = [(port: Port, de: Double)]()
                     for port in candidates {
                         let landCtrl = landById[port.provinceId]?.controller.asString ?? ""
                         guard landCtrl == nation || enemy(landCtrl) || RunWindow.access(r, nation, landCtrl) else { continue }
                         let de = enemyFleets.reduce(Double.infinity) { min($0, jsHypot(port.center.x - $1.point.x, port.center.y - $1.point.y)) }
                         guard de <= 130 else { continue }
-                        if let cur = bestPick, de >= cur.distToEnemy { continue }
-                        if atAnchor(port) {
-                            bestPick = (port, de)
-                        } else {
-                            let p = preview(r, id, .sail(port: port.id), heldOverride: view.held, landById: landById)
-                            if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood {
-                                bestPick = (port, de)
-                            }
+                        ranked.append((port, de))
+                    }
+                    ranked.sort { $0.de < $1.de }
+                    var bestPick: (port: Port, distToEnemy: Double)?
+                    for cand in ranked.prefix(3) {
+                        if atAnchor(cand.port) { bestPick = (cand.port, cand.de); break }
+                        let p = preview(r, id, .sail(port: cand.port.id), heldOverride: view.held, landById: landById)
+                        if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood {
+                            bestPick = (cand.port, cand.de)
+                            break
                         }
                     }
                     guard let bestPick else { return false }
@@ -906,9 +925,7 @@ public enum Naval {
                     return true
                 }
                 func tryShoreSupport() -> Bool {
-                    guard appNaval else { return false }
-                    let activeSiegePids = Set(r.occupation.sieges.asArray.filter { $0.attacker.asString == nation }.map(\.provinceId.asString))
-                    guard !activeSiegePids.isEmpty else { return false }
+                    guard appNaval, let activeSiegePids = activeSiegeByNation[nation], !activeSiegePids.isEmpty else { return false }
                     var bestPort: (port: Port, dist: Double)?
                     for port in candidates where activeSiegePids.contains(port.provinceId) {
                         if atAnchor(port) { bestPort = (port, 0); break }
@@ -934,7 +951,7 @@ public enum Naval {
             }
             var available = [(port: Port, distance: Double)]()
             let safePool: [Port]
-            let safeCap = low ? 8 : 12
+            let safeCap = appNaval ? (low ? 4 : 5) : (low ? 8 : 12)
             if safe.count > safeCap {
                 let px = actual.point.x, py = actual.point.y
                 safePool = Array(safe.sorted {

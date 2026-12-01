@@ -1615,7 +1615,7 @@ public enum HistoricalRoster {
           ],
           families: [
               f("魏", "魏氏宗室", 84, 80, ruling: true),
-              f("魏", "信陵君魏无忌府", 74, 58),
+              f("信陵", "信陵君魏无忌府", 74, 58),
               f("晋", "晋氏勋贵", 56, 64),
           ],
           parties: [pt("信陵义士派", 44), pt("魏宗室保守派", 36), pt("合纵连横派", 20)],
@@ -3532,7 +3532,7 @@ public enum HistoricalRoster {
           parties: [pt("国家社会主义德意志工人党", 100)],
           power: pw(ind: 4.25, mp: 2.05, mil: 7, eco: 6, sta: 6, nav: 4, fleets: 3, ships: 7, navBonus: 0.28,
                     traits: ["FieldCombatElite", "Conqueror", "WellTrained", "SiegeCapture", "CavalryTradition"],
-                    lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 95, startArmies: 22, maxArmies: 34)
+                    lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 95, startArmies: 18, maxArmies: 34)
         ),
         // 1 苏联（1939.9 尚未全面转入卫国战争，仅于西线与核心枢纽常备 14 师，严禁在西伯利亚/远东无脑铺兵；开战后可动员至 30 师）
         n(1,
@@ -3558,7 +3558,7 @@ public enum HistoricalRoster {
           parties: [pt("苏联共产党", 100)],
           power: pw(ind: 2.85, mp: 2.65, mil: 5, eco: 5, sta: 5, nav: 3, fleets: 3, ships: 6, navBonus: 0.16,
                     traits: ["HomelandDefense", "FightToTheEnd", "CoreDefense"],
-                    lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 88, startArmies: 18, maxArmies: 36)
+                    lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 88, startArmies: 16, maxArmies: 36)
         ),
         // 2 大英帝国（1939年9月双首脑：乔治六世为国王，张伯伦任首相，丘吉尔任第一海军大臣兼战时接班人）
         n(2,
@@ -4236,7 +4236,7 @@ public enum HistoricalRoster {
           parties: [pt("民主党", 54), pt("共和党", 46)],
           power: pw(ind: 4.80, mp: 2.20, mil: 7, eco: 6, sta: 6, nav: 6, fleets: 6, ships: 12, navBonus: 0.48,
                     traits: ["WellTrained", "StrengthenCore", "ManifestDestiny", "FieldCombatElite"],
-                    lifetime: false, term: 4, nukes: 4, nucProg: 40.0, reactors: 3, warSupport: 84, startArmies: 18, maxArmies: 34)
+                    lifetime: false, term: 4, nukes: 4, nucProg: 40.0, reactors: 3, warSupport: 84, startArmies: 16, maxArmies: 34)
         ),
         // 1 苏联
         n(1,

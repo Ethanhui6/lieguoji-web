@@ -1140,6 +1140,7 @@ if let benchIdx = cliArgs.firstIndex(of: "--bench"), benchIdx + 1 < cliArgs.coun
         print("BENCH_ERR: open failed: \(openReply.reason)")
         exit(1)
     }
+    eng.enableAppRules()
     let provs = eng.run.world.provinces.length
     let armies0 = eng.run.world.armies.asArray.filter { $0.troops.asNumber > 0 && $0.status.asString != "destroyed" }.count
     // Warm up 2 days

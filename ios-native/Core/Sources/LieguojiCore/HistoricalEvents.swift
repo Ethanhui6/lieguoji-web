@@ -200,8 +200,9 @@ public enum HistoricalEvents {
             let queued = r.regimes.eventQueue.asArray
             r.regimes.pendingEvent = queued[0]
             r.regimes.eventQueue = .array(Array(queued.dropFirst()))
-            if !r.regimes.pendingEvent.resolved.isTruthy { return }
         }
+        // 只要当前存在尚未批阅的事件（含刚自动落地后由队列出队的新事件），绝不让同日新事件将其覆盖！
+        if !r.regimes.pendingEvent.isNull && !r.regimes.pendingEvent.resolved.isTruthy { return }
         let curYear = HistoricalEra.displayYear(r)
         let curMonth: Int = {
             if !r.life.isNull && !r.life.currentDate.isNull, let m = r.life.currentDate.month.optionalNumber, m.isFinite, m >= 1 {

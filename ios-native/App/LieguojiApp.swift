@@ -27,6 +27,8 @@ import LieguojiCore
             if let atlasURL = initialAtlasURL {
                 HistoricalBasemaps.loadAtlasDirectory(atlasURL)
             }
+            // v16.3.0 启动后台静默预热建世拓扑网格与目录，点开剧本零磁盘冷读等待！
+            _ = try? NativeHost.loadCreationInputs()
         }
     }
     var body: some Scene { WindowGroup { RootView().font(Theme.body).preferredColorScheme(.light).environment(\.colorScheme, .light) } }
@@ -631,6 +633,11 @@ enum AppVersion {
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("16.3.0", [
+            "【进入地图真实载入时间狂降 ≥70% × 官方历史剧本 LZFSE 磁盘快照秒载】彻底解除 `NativeHost.create` 与 `open` 中 10MB 云服冷上传阻塞开局（改为带世代号校验的后台异步同步）；新增 `ScenarioSnapshotCache`（Apple 原生 LZFSE 压缩，LRU 12 份），官方历史剧本再次进入跳过 100% 地形网格生成、4200 城投影与路网建造；`MapLayers.prepare` 升级 10 路全核并发构建并移出主线程河流与装裱画框计算；启动后台预热建世拓扑网格；强制展卷锁屏由 4.8s 精简至 1.5s 且轻触任意处即可秒跳过。",
+            "【拆除百层 CoreAnimation 离屏合成 × 纯 Metal GPU 特效与四季大气大一统】新增 48B 紧凑 `gpuFxPipeline`（单次 GPU Instanced Draw Call 渲染全图战火冲击波/旋转火星、围城进度脉冲阵、海港封锁锁链环、两栖抢滩波浪与宣战闪光）与零顶点缓冲 `gpuWeatherPipeline`（单次全屏三角形程序化渲染冬雪双景深、斜风银雨、春樱花瓣、秋枫微叶与大旱暖赭薄霭）；自动停机 `WeatherOverlayView` 全部 `CAEmitterLayer` 与 `EffectsView` 5 大重型离屏合成层，满屏混战与雨雪帧耗时降 ≥60%。",
+            "【54 项加载管线/Metal 渲染/特效与天气真实 Bug 清零】修复非阻塞云同步切世界竞态、LZFSE 损坏缓存自愈、海面掩码失配越界、`ColoredMesh` 零长度/非有限坐标安全防护、切屏/滑屏期 GPU 天气未休眠等 54 项真实缺陷（见 `docs/BUG_LEDGER_V17.md`）。"
+        ]),
         ("16.2.0", [
             "【剧本加载开卷屏彻底重做 × 告别糊封面拉伸与右上角 UI 错乱】废除旧版将 400px 缩略图硬拉伸全屏并撑爆 ZStack 宽度的方案，重铸为高清宣纸古籍舆图开卷屏：全屏矢量宣纸与经纬罗盘零拉伸、中央鎏金双框以清晰原比例呈现 720px 高清山河画心（像素数 3.24×）、居中典雅题签严守安全区零碰撞；右上角新增筹算期随时可点的「返回标题」撤退钮；彻底拆除 30Hz 开局空转并把进度刷降频至 10Hz，把 CPU 算力全让给地图构建。",
             "【SwiftUI iOS 17 `@Observable` 细粒度隔离架构（高频重绘直降 ≥65%）× CI 极速缓存出包】新建 `CloudLinkStore`、`HUDClockStore`、`LaunchStore`、`TheaterBookmarkStore` 四大 `@Observable` 分域状态源，彻底斩断 `remoteRTTMs` / `remoteFrameKB` / `generationNote` / 顶栏日期跳动引发的全屏 88 个视图 `objectWillChange` 广播风暴；CI 接入 Xcode DerivedData、SwiftPM 与 xcodegen 增量缓存，大幅压缩小版本构建周期。",

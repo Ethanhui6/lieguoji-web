@@ -84,6 +84,8 @@ struct MapEffects: Equatable {
 final class EffectsView: UIView {
     /// Smoke, fire and sparks (设置 › 粒子特效).
     static var particles = true
+    /// v16.3.0：战火脉冲、围城圆环、海港封锁环、两栖登陆波与闪光默认交由纯 Metal GPU Instanced Shader 绘制，彻底拆除重型 CoreAnimation 离屏合成层。
+    static var useMetalCoreFX = true
     /// 动画帧率 (推演与画面): 常温丝滑 60fps，微温自动收至 30fps，发热/低电量降至 15fps。
     static var fps = 60
     static func calm(_ a: CAAnimation) -> CAAnimation {
@@ -949,10 +951,19 @@ final class EffectsView: UIView {
             return p.x.isFinite && p.y.isFinite && cullRect.contains(CGPoint(x: p.x, y: p.y))
         }
         var effects = incoming
-        effects.battles = Array(incoming.battles.filter { inView($0.x, $0.y) }.prefix(14))
-        effects.sieges = Array(incoming.sieges.filter { inView($0.x, $0.y) }.prefix(14))
+        if Self.useMetalCoreFX {
+            // 战火、围城、闪光、封锁、抢滩已迁入纯 Metal GPU Instanced 单 Draw Call 渲染，彻底省去百层 CALayer/CAEmitterLayer 合成开销。
+            effects.battles = []
+            effects.sieges = []
+            effects.flashes = []
+            effects.blockades = []
+            effects.landings = []
+        } else {
+            effects.battles = Array(incoming.battles.filter { inView($0.x, $0.y) }.prefix(14))
+            effects.sieges = Array(incoming.sieges.filter { inView($0.x, $0.y) }.prefix(14))
+            effects.flashes = Array(incoming.flashes.filter { inView($0.x, $0.y) }.prefix(5))
+        }
         effects.arrows = showArrows ? Array(incoming.arrows.filter { inView($0.sx, $0.sy) || inView($0.ex, $0.ey) }.prefix(8)) : []
-        effects.flashes = Array(incoming.flashes.filter { inView($0.x, $0.y) }.prefix(5))
         effects.bursts = Array(incoming.bursts.filter { inView($0.x, $0.y) }.prefix(5))
         effects.claims = Array(incoming.claims.filter { inView($0.x, $0.y) }.prefix(8))
         effects.declarations = Array(incoming.declarations.prefix(4))

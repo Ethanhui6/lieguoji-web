@@ -94,6 +94,30 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private let reliefTilePipeline: MTLRenderPipelineState
     private let multiplyPipeline: MTLRenderPipelineState
     private let spritePipeline: MTLRenderPipelineState
+    /// v16.3.0：纯 Metal GPU Instanced 战火/围城/封锁/登陆特效管线与零缓冲全屏四季大气管线（彻底取代百层 CoreAnimation 离屏合成）
+    private let gpuFxPipeline: MTLRenderPipelineState
+    private let gpuWeatherPipeline: MTLRenderPipelineState
+    struct GPUFxInstance {
+        var worldPos: SIMD2<Float>
+        var extra: SIMD2<Float>
+        var color: SIMD4<Float>
+        var params: SIMD4<Float> // x=kind, y=radiusPx, z=phase, w=intensity
+    }
+    struct GPUWeatherUniforms {
+        var mode: Float
+        var intensity: Float
+        var time: Float
+        var scale: Float
+        var viewport: SIMD2<Float>
+        var wind: SIMD2<Float>
+    }
+    private let gpuFxPool = MapBufferPool()
+    private var gpuFxBuffer: MTLBuffer?
+    private var gpuFxCount: Int = 0
+    private var gpuWeatherMode: Float = 0
+    private var gpuWeatherIntensity: Float = 0
+    private var gpuWeatherActive: Bool = false
+    var hasActiveGPUFx: Bool { gpuFxCount > 0 || (gpuWeatherActive && gpuWeatherMode > 0.5 && gpuWeatherIntensity > 0.01) }
     /// v14.0.0：纯 Metal 世界空间国名/城名/军牌渲染器（零滑屏飘移、与羊皮纸光照原生融合、120Hz 锁死军队）
     let metalLabels: MetalLabelRenderer?
     var troopBadgeTexts: [String: String] = [:]
@@ -200,6 +224,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let reliefTilePipeline: MTLRenderPipelineState
         let multiplyPipeline: MTLRenderPipelineState
         let spritePipeline: MTLRenderPipelineState
+        let gpuFxPipeline: MTLRenderPipelineState
+        let gpuWeatherPipeline: MTLRenderPipelineState
         let sweepPipeline: MTLRenderPipelineState
         let inkPipes: InkPipelines
         let landDepthState: MTLDepthStencilState?
@@ -401,6 +427,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     reliefTilePipeline: try pipeline("seaVertex", "reliefTileFragment", .alpha),
                     multiplyPipeline: try pipeline("seaVertex", "parchmentFragment", .multiply),
                     spritePipeline: try pipeline("spriteVertex", "spriteFragment", .alpha),
+                    gpuFxPipeline: try pipeline("gpuFxVertex", "gpuFxFragment", .alpha),
+                    gpuWeatherPipeline: try pipeline("gpuWeatherVertex", "gpuWeatherFragment", .alpha),
                     sweepPipeline: try pipeline("sweepVertex", "sweepFragment", .alpha),
                     inkPipes: try InkPipelines.make(device: device, library: library, mainFormat: view.colorPixelFormat, depthFormat: view.depthStencilPixelFormat, sampleCount: view.sampleCount),
                     landDepthState: landDS,
@@ -431,6 +459,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         reliefTilePipeline = assets.reliefTilePipeline
         multiplyPipeline = assets.multiplyPipeline
         spritePipeline = assets.spritePipeline
+        gpuFxPipeline = assets.gpuFxPipeline
+        gpuWeatherPipeline = assets.gpuWeatherPipeline
         metalLabels = MetalLabelRenderer(
             device: device,
             library: assets.library,
@@ -471,14 +501,22 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         Self.prepared = nil
         revealFieldData = ready?.reveal
         provinceLines = buffer(ready?.provinceLines ?? MapLayers.provinceLines(map).vertices, stride: 6)
-        if !map.rivers.isEmpty { rivers = buffer(MapLayers.stylizedRiverMesh(from: map.rivers), stride: 4) }
+        if let readyRivers = ready?.rivers, !readyRivers.isEmpty {
+            rivers = buffer(readyRivers, stride: 4)
+        } else if !map.rivers.isEmpty {
+            rivers = buffer(MapLayers.stylizedRiverMesh(from: map.rivers), stride: 4)
+        }
         relief = buffer(ready?.relief ?? MapLayers.relief(map).vertices, stride: 6)
         outlines = buffer(ready?.outlines ?? MapLayers.outlines(map).vertices, stride: 6)
         icons = buffer(ready?.icons ?? MapLayers.cityIcons(map).vertices, stride: 6)
         ornaments = buffer(ready?.ornaments ?? MapLayers.ornaments(map).vertices, stride: 6)
         fineDetail = buffer(ready?.fine ?? MapLayers.fineDetail(map).vertices, stride: 6)
         seaMask = ready?.sea ?? MapLayers.waterlines(map)
-        scrollFrameMesh = buffer(MapLayers.scrollFrame(width: map.width, height: map.height).vertices, stride: 6)
+        if let readyFrame = ready?.scrollFrame, !readyFrame.isEmpty {
+            scrollFrameMesh = buffer(readyFrame, stride: 6)
+        } else {
+            scrollFrameMesh = buffer(MapLayers.scrollFrame(width: map.width, height: map.height).vertices, stride: 6)
+        }
         uploadSea()
         if let start = map.meta.economy {
             setArmies(start.armies.filter { $0.troops > 0 }.enumerated().map { ArmySprite(army: $0.offset, x: $0.element.x, y: $0.element.y, unit: $0.element.unit, nation: $0.element.nation, selected: false) }, route: [])
@@ -581,6 +619,122 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         prevColorBufferPool.reset()
         sweepVertexPool.reset()
         sweepIndexPool.reset()
+        gpuFxPool.reset()
+        gpuFxBuffer = nil
+        gpuFxCount = 0
+        gpuWeatherActive = false
+        gpuWeatherMode = 0
+        gpuWeatherIntensity = 0
+    }
+
+    /// v16.3.0：将交战火光、围城脉冲阵、海港封锁链、两栖抢滩波与宣战闪光全部打包进单个 48B GPU Instance Buffer（彻底替代 UIKit CALayer 离屏合成）。
+    func setGPUEffects(_ effects: MapEffects) {
+        var instances: [GPUFxInstance] = []
+        let cap = min(192, effects.battles.count + effects.sieges.count + effects.blockades.count + effects.landings.count + effects.flashes.count)
+        instances.reserveCapacity(cap)
+
+        func stablePhase(_ key: String) -> Float {
+            var h: UInt32 = 2166136261
+            for b in key.utf8 { h = (h ^ UInt32(b)) &* 16777619 }
+            return Float(h & 0xFFFF) / 65536.0 * Float.pi * 2.0
+        }
+
+        for b in effects.battles.prefix(48) {
+            guard b.x.isFinite, b.y.isFinite else { continue }
+            let c: SIMD4<Float> = b.left.map { SIMD4(Float($0.r), Float($0.g), Float($0.b), 1.0) } ?? SIMD4(0.92, 0.34, 0.16, 1.0)
+            let isNaval: Float = b.key.hasPrefix("s") ? 1.0 : 0.0
+            instances.append(GPUFxInstance(
+                worldPos: SIMD2(Float(b.x), Float(b.y)),
+                extra: SIMD2(isNaval, Float(min(1.0, max(0.35, Double(b.leftTroops + b.rightTroops) / 30_000.0)))),
+                color: c,
+                params: SIMD4(0, 26.0, stablePhase(b.key), 1.0)
+            ))
+        }
+        for s in effects.sieges.prefix(48) {
+            guard s.x.isFinite, s.y.isFinite else { continue }
+            let prog = Float(max(0.05, min(1.0, s.progress.isFinite ? s.progress : 0.25)))
+            instances.append(GPUFxInstance(
+                worldPos: SIMD2(Float(s.x), Float(s.y)),
+                extra: SIMD2(prog, 0),
+                color: SIMD4(Float(s.r), Float(s.g), Float(s.b), 1.0),
+                params: SIMD4(1, 22.0, stablePhase(s.key), 0.95)
+            ))
+        }
+        for bk in effects.blockades.prefix(32) {
+            guard bk.x.isFinite, bk.y.isFinite else { continue }
+            instances.append(GPUFxInstance(
+                worldPos: SIMD2(Float(bk.x), Float(bk.y)),
+                extra: SIMD2(0, 0),
+                color: SIMD4(Float(bk.r), Float(bk.g), Float(bk.b), 1.0),
+                params: SIMD4(2, 23.0, stablePhase(bk.key), 0.90)
+            ))
+        }
+        for ld in effects.landings.prefix(24) {
+            guard ld.x.isFinite, ld.y.isFinite else { continue }
+            instances.append(GPUFxInstance(
+                worldPos: SIMD2(Float(ld.x), Float(ld.y)),
+                extra: SIMD2(ld.hasFire ? 1.0 : 0.0, 0),
+                color: SIMD4(Float(ld.r), Float(ld.g), Float(ld.b), 1.0),
+                params: SIMD4(3, 25.0, stablePhase(ld.key), 0.95)
+            ))
+        }
+        for fl in effects.flashes.prefix(24) {
+            guard fl.x.isFinite, fl.y.isFinite else { continue }
+            instances.append(GPUFxInstance(
+                worldPos: SIMD2(Float(fl.x), Float(fl.y)),
+                extra: SIMD2(fl.atlasStyle ? 1.0 : 0.0, 0),
+                color: SIMD4(Float(fl.r), Float(fl.g), Float(fl.b), 1.0),
+                params: SIMD4(4, 30.0, stablePhase(fl.id), 0.85)
+            ))
+        }
+
+        gpuFxCount = instances.count
+        guard !instances.isEmpty else {
+            gpuFxBuffer = nil
+            return
+        }
+        let bytes = instances.count * MemoryLayout<GPUFxInstance>.stride
+        gpuFxBuffer = gpuFxPool.write(device: device, length: bytes, capacity: max(bytes, 48 * 64)) { buf in
+            instances.withUnsafeBytes { raw in
+                if let base = raw.baseAddress { memcpy(buf.contents(), base, bytes) }
+            }
+        }
+    }
+
+    /// v16.3.0：配置纯 Metal GPU 全屏程序化四季大气参数（0 CAEmitterLayer，0 离屏合成，自动响应低功耗与温控）。
+    func setGPUWeather(seasonPhase phase: Float, zones: [WeatherOverlayView.Zone], active: Bool, reduceMotion: Bool = false) {
+        let enabled = active && EffectsView.particles && !Energy.hot && !reduceMotion && phase.isFinite && phase >= 0
+        gpuWeatherActive = enabled
+        guard enabled else {
+            gpuWeatherMode = 0
+            gpuWeatherIntensity = 0
+            return
+        }
+        var hasBlizzard = false, hasDrought = false, hasFlood = false
+        for z in zones {
+            if z.kind == 1 { hasBlizzard = true }
+            else if z.kind == 2 { hasDrought = true }
+            else if z.kind == 3 { hasFlood = true }
+        }
+        if hasBlizzard {
+            gpuWeatherMode = 6
+            gpuWeatherIntensity = 1.0
+        } else if hasFlood {
+            gpuWeatherMode = 7
+            gpuWeatherIntensity = 0.95
+        } else {
+            let p = phase - floor(phase)
+            if p < 0.16 || p >= 0.88 {
+                gpuWeatherMode = 5; gpuWeatherIntensity = 0.72 // 隆冬飞雪
+            } else if p < 0.42 {
+                gpuWeatherMode = 1; gpuWeatherIntensity = 0.58 // 仲春花瓣
+            } else if p < 0.67 {
+                gpuWeatherMode = hasDrought ? 3 : 2
+                gpuWeatherIntensity = hasDrought ? 0.76 : 0.44 // 盛夏/大旱
+            } else {
+                gpuWeatherMode = 4; gpuWeatherIntensity = 0.62 // 金秋丹枫
+            }
+        }
     }
 
     func setTerrain(_ next: WorldMap, refreshSea: Bool) {
@@ -710,9 +864,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
               sea.width == map.seaWidth, sea.height == map.seaHeight,
               seaSource.count == map.seaWidth * map.seaHeight * 4 else { return }
         var bytes = MapPalette.recolorSea(seaSource, from: .warmPaper, to: MapPalette.ocean(display.ocean))
+        guard bytes.count == map.seaWidth * map.seaHeight * 4 else { return }
         if display.mapDetail ?? true {
             MapLayers.applySeaWash(width: map.seaWidth, height: map.seaHeight, to: &bytes)
-            MapLayers.applyWaterlines(seaMask, to: &bytes)
+            if seaMask.count == map.seaWidth * map.seaHeight {
+                MapLayers.applyWaterlines(seaMask, to: &bytes)
+            }
         }
         bytes.withUnsafeBytes { raw in
             if let base = raw.baseAddress {
@@ -963,7 +1120,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var chasing = false
     var tweenDuration: CFTimeInterval = 0.3
     var tweenEase = true
-    var isAnimating: Bool { chasing || fading || washesAnimating || (metalLabels?.isAnimating == true) }
+    var isAnimating: Bool { chasing || fading || washesAnimating || hasActiveGPUFx || (metalLabels?.isAnimating == true) }
 
     private var cachedPlacedSprites: [(sprite: ArmySprite, x: Float, y: Float)] = []
     private var cachedPlacedSpritesTime: CFTimeInterval = -1
@@ -1750,6 +1907,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
 
+            // 5.2. v16.3.0 纯 Metal GPU Instanced 战火/围城/海港封锁/两栖登陆/闪光渲染（单次 Draw Call，零 CoreAnimation 离屏合成）
+            if stage >= 0.96, let fxBuf = gpuFxBuffer, gpuFxCount > 0 {
+                encoder.setRenderPipelineState(gpuFxPipeline)
+                encoder.setVertexBuffer(fxBuf, offset: 0, index: 0)
+                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gpuFxCount)
+                gpuFxPool.recordRead(in: buffer)
+            }
+
             // 5.5. v15.0.0 HOI4/AoH3 纯 Metal 世界空间曲线国名（位于羊皮纸之前，随展卷渐隐绽放，0.00ms 滑屏 CPU！）
             if let ml = metalLabels {
                 let lblRaw = Float(max(0, min(1, (Double(stage) - 0.72) / 0.26)))
@@ -1807,6 +1974,20 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         }
                     }
                 }
+            }
+            // 6.8. v16.3.0 纯 Metal 零顶点缓冲全屏程序化四季大气与天象渲染（彻底取代 CAEmitterLayer / CAGradientLayer）
+            if stage >= 0.98 && gpuWeatherActive && gpuWeatherMode > 0.5 && gpuWeatherIntensity > 0.01 {
+                var wu = GPUWeatherUniforms(
+                    mode: gpuWeatherMode,
+                    intensity: gpuWeatherIntensity,
+                    time: Float(frameTime.truncatingRemainder(dividingBy: 3600)),
+                    scale: Float(camera.scale),
+                    viewport: SIMD2(Float(size.width), Float(size.height)),
+                    wind: SIMD2(gpuWeatherMode == 7 ? -0.32 : (gpuWeatherMode == 6 ? -0.45 : -0.18), 1.0)
+                )
+                encoder.setRenderPipelineState(gpuWeatherPipeline)
+                encoder.setFragmentBytes(&wu, length: MemoryLayout<GPUWeatherUniforms>.stride, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             }
         }
 
@@ -2401,6 +2582,216 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         float3 rim = mix(float3(0.11, 0.09, 0.07), in.tint.rgb, 0.24);
         float3 c = mix(rim, fill, smoothstep(0.42, 0.94, lum));
         return float4(c, p.a * in.tint.a);
+    }
+
+    // MARK: - v16.3.0 纯 Metal GPU Instanced 战场/围城/海港封锁/两栖登陆特效管线（单次 Draw Call，零 UIKit CALayer 离屏开销）
+    struct GPUFxInstance {
+        packed_float2 worldPos;
+        packed_float2 extra;
+        packed_float4 color;
+        packed_float4 params; // x=kind(0 battle,1 siege,2 blockade,3 landing,4 flash), y=radiusPx, z=phase, w=intensity
+    };
+    struct GPUFxOut {
+        float4 position [[position]];
+        float2 uv;
+        float2 extra;
+        float4 color;
+        float4 params;
+    };
+    vertex GPUFxOut gpuFxVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                                const device GPUFxInstance* inst [[buffer(0)]],
+                                constant Uniforms& u [[buffer(2)]]) {
+        const float2 kQuad[6] = {
+            float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0),
+            float2(1.0, -1.0),  float2(1.0, 1.0),  float2(-1.0, 1.0)
+        };
+        GPUFxInstance fx = inst[iid];
+        float2 corner = kQuad[vid % 6];
+        float radiusPx = fx.params.y * max(0.70, min(1.45, u.iconZoom));
+        GPUFxOut o;
+        o.position = clip(float2(fx.worldPos), u, corner * radiusPx);
+        o.uv = corner;
+        o.extra = float2(fx.extra);
+        o.color = float4(fx.color);
+        o.params = float4(fx.params);
+        return o;
+    }
+    fragment float4 gpuFxFragment(GPUFxOut in [[stage_in]], constant Uniforms& u [[buffer(2)]]) {
+        float2 p = in.uv;
+        float r = length(p);
+        if (r > 1.0) discard_fragment();
+        int kind = int(in.params.x + 0.5);
+        float phase = in.params.z;
+        float intensity = clamp(in.params.w, 0.0, 1.0);
+        float tm = u.time;
+        float ang = atan2(p.y, p.x);
+
+        if (kind == 0) {
+            // 战火脉冲环 + 6 簇旋转飞溅火星 + 炽热内核（海战偏青白水花炮火，陆战偏朱砂金焰）
+            float isNaval = in.extra.x;
+            float pulse = fract(tm * 0.95 + phase * 0.15915);
+            float ring = exp(-pow((r - (0.28 + pulse * 0.66)) / 0.065, 2.0)) * (1.0 - pulse) * 0.65;
+            float core = exp(-r * r * 12.0) * (0.72 + 0.28 * sin(tm * 9.5 + phase));
+            float sparkAng = ang * 6.0 - tm * 4.2 + phase;
+            float sparkRad = 0.26 + fract(tm * 1.45 + phase * 0.37) * 0.62;
+            float sparks = pow(max(0.0, cos(sparkAng)), 10.0) * exp(-pow((r - sparkRad) / 0.11, 2.0)) * (1.0 - r * 0.7);
+            float3 hotCol = mix(float3(1.0, 0.78, 0.30), float3(0.86, 0.95, 1.0), isNaval * 0.65);
+            float3 outerCol = mix(float3(0.86, 0.24, 0.14), in.color.rgb, 0.38);
+            float3 rgb = mix(outerCol, hotCol, clamp(core + sparks * 0.85, 0.0, 1.0));
+            float alpha = clamp((core * 0.62 + ring * 0.72 + sparks * 0.80) * intensity, 0.0, 0.92);
+            if (alpha < 0.015) discard_fragment();
+            return float4(rgb, alpha);
+        }
+        if (kind == 1) {
+            // 围城脉冲阵环：外圈进度弧 + 内圈缓慢旋转虚线围城光圈
+            float progress = clamp(in.extra.x, 0.05, 1.0);
+            float normAng = fract((ang + 1.5707963) / 6.2831853);
+            float track = exp(-pow((r - 0.76) / 0.065, 2.0));
+            float arcMask = smoothstep(progress + 0.02, progress - 0.02, normAng);
+            float dash = smoothstep(0.15, 0.55, sin(ang * 10.0 + tm * 2.4 + phase));
+            float innerRing = exp(-pow((r - 0.50) / 0.05, 2.0)) * (0.35 + 0.45 * dash);
+            float glow = exp(-r * r * 6.0) * (0.16 + 0.08 * sin(tm * 3.8 + phase));
+            float3 rgb = mix(float3(0.18, 0.14, 0.10), in.color.rgb, clamp(arcMask * 0.92 + 0.25, 0.0, 1.0));
+            float alpha = clamp((track * (0.24 + 0.72 * arcMask) + innerRing * 0.42 + glow) * intensity, 0.0, 0.90);
+            if (alpha < 0.015) discard_fragment();
+            return float4(rgb, alpha);
+        }
+        if (kind == 2) {
+            // 海港封锁朱墨警戒锁链环
+            float teeth = smoothstep(-0.1, 0.35, sin(ang * 12.0 - tm * 2.2 + phase));
+            float ring = exp(-pow((r - 0.72) / 0.075, 2.0)) * (0.35 + 0.65 * teeth);
+            float wave = exp(-pow((r - (0.35 + fract(tm * 0.55 + phase) * 0.58)) / 0.05, 2.0)) * 0.38;
+            float3 rgb = mix(float3(0.74, 0.18, 0.14), in.color.rgb, 0.35);
+            float alpha = clamp((ring * 0.82 + wave) * intensity, 0.0, 0.88);
+            if (alpha < 0.015) discard_fragment();
+            return float4(rgb, alpha);
+        }
+        if (kind == 3) {
+            // 两栖抢滩登陆扩浪环 + 舰炮火力点亮
+            float w1 = fract(tm * 0.85 + phase * 0.2);
+            float w2 = fract(w1 + 0.5);
+            float r1 = exp(-pow((r - (0.20 + w1 * 0.72)) / 0.055, 2.0)) * (1.0 - w1);
+            float r2 = exp(-pow((r - (0.20 + w2 * 0.72)) / 0.055, 2.0)) * (1.0 - w2);
+            float fireFlash = in.extra.x * exp(-r * r * 14.0) * (0.55 + 0.45 * sin(tm * 12.0 + phase));
+            float3 rgb = mix(float3(0.92, 0.96, 1.0), float3(1.0, 0.66, 0.26), clamp(fireFlash, 0.0, 1.0));
+            float alpha = clamp(((r1 + r2) * 0.72 + fireFlash * 0.75) * intensity, 0.0, 0.90);
+            if (alpha < 0.015) discard_fragment();
+            return float4(rgb, alpha);
+        }
+        // kind == 4: 战区光爆/易主晕环
+        float beat = 0.55 + 0.45 * sin(tm * 4.0 + phase);
+        float halo = exp(-pow((r - 0.64) / 0.12, 2.0)) * 0.65 + exp(-r * r * 4.5) * 0.35;
+        float alpha = clamp(halo * beat * intensity, 0.0, 0.75);
+        if (alpha < 0.015) discard_fragment();
+        return float4(in.color.rgb, alpha);
+    }
+
+    // MARK: - v16.3.0 纯 Metal 零缓冲全屏程序化四季大气与天象着色器（彻底告别 CAEmitterLayer 与离屏合成！）
+    struct GPUWeatherUniforms {
+        float mode;        // 1=spring, 2=summer, 3=drought, 4=autumn, 5=winter, 6=blizzard, 7=rain
+        float intensity;
+        float time;
+        float scale;
+        float2 viewport;
+        float2 wind;
+    };
+    struct GPUWeatherOut {
+        float4 position [[position]];
+        float2 uv;
+    };
+    static float weatherHash21(float2 p) {
+        p = fract(p * float2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+    }
+    vertex GPUWeatherOut gpuWeatherVertex(uint vid [[vertex_id]]) {
+        const float2 kTri[3] = { float2(-1.0, -1.0), float2(3.0, -1.0), float2(-1.0, 3.0) };
+        GPUWeatherOut o;
+        float2 pos = kTri[vid % 3];
+        o.position = float4(pos, 0.0, 1.0);
+        o.uv = pos * 0.5 + 0.5;
+        o.uv.y = 1.0 - o.uv.y;
+        return o;
+    }
+    fragment float4 gpuWeatherFragment(GPUWeatherOut in [[stage_in]], constant GPUWeatherUniforms& w [[buffer(0)]]) {
+        int m = int(w.mode + 0.5);
+        if (m <= 0 || w.intensity <= 0.005) discard_fragment();
+        float2 px = in.uv * max(float2(64.0), w.viewport);
+        float tm = w.time;
+        float edgeDist = min(min(in.uv.x, 1.0 - in.uv.x), min(in.uv.y, 1.0 - in.uv.y));
+        float edgeVignette = smoothstep(0.32, 0.0, edgeDist);
+        float3 col = float3(1.0);
+        float alpha = 0.0;
+
+        if (m == 7) {
+            // 霖雨/洪涝：双景深斜风银雨丝 + 水汽微纱
+            float rainAcc = 0.0;
+            for (int layer = 0; layer < 2; layer++) {
+                float fl = float(layer);
+                float cellW = (layer == 0) ? 26.0 : 40.0;
+                float cellH = (layer == 0) ? 74.0 : 108.0;
+                float2 q = float2(px.x + px.y * 0.24 - tm * (140.0 + fl * 70.0), px.y - tm * (560.0 + fl * 260.0));
+                float2 cid = floor(q / float2(cellW, cellH));
+                float2 f = fract(q / float2(cellW, cellH));
+                float h = weatherHash21(cid + fl * 37.1);
+                if (h > 0.42) {
+                    float cx = 0.2 + fract(h * 13.7) * 0.6;
+                    float dx = abs(f.x - cx) * cellW;
+                    float streak = smoothstep(1.35, 0.2, dx) * smoothstep(0.05, 0.35, f.y) * smoothstep(0.95, 0.60, f.y);
+                    rainAcc += streak * (layer == 0 ? 0.36 : 0.22);
+                }
+            }
+            col = float3(0.84, 0.90, 0.95);
+            alpha = (rainAcc + edgeVignette * 0.06) * w.intensity;
+        } else if (m == 5 || m == 6) {
+            // 隆冬/暴雪：双景深柔光飘雪 + 四边轻寒霜
+            float snowAcc = 0.0;
+            float density = (m == 6) ? 0.32 : 0.56;
+            float speedMul = (m == 6) ? 1.55 : 0.85;
+            for (int layer = 0; layer < 2; layer++) {
+                float fl = float(layer);
+                float sz = (layer == 0) ? 56.0 : 88.0;
+                float2 q = float2(px.x + sin(px.y * 0.012 + tm * 1.4 + fl) * 16.0 - tm * (32.0 + fl * 24.0) * speedMul,
+                                  px.y - tm * (48.0 + fl * 34.0) * speedMul);
+                float2 cid = floor(q / sz);
+                float2 f = fract(q / sz) - 0.5;
+                float h = weatherHash21(cid + fl * 91.3);
+                if (h > density) {
+                    float2 off = float2(fract(h * 19.3) - 0.5, fract(h * 41.7) - 0.5) * 0.52;
+                    float d = length((f - off) * sz);
+                    float rad = (layer == 0) ? (1.8 + fract(h * 7.1) * 1.6) : (2.6 + fract(h * 11.3) * 2.1);
+                    snowAcc += smoothstep(rad, rad * 0.25, d) * (layer == 0 ? 0.45 : 0.65);
+                }
+            }
+            col = float3(0.95, 0.98, 1.0);
+            alpha = (snowAcc + edgeVignette * (m == 6 ? 0.14 : 0.07)) * w.intensity;
+        } else {
+            // 仲春(1)/盛夏(2)/大旱(3)/金秋(4)：轻盈飘浮微尘、花瓣与枫叶
+            float moteAcc = 0.0;
+            float sz = (m == 3) ? 72.0 : 96.0;
+            float driftX = (m == 3) ? 62.0 : 24.0;
+            float driftY = (m == 1 || m == 4) ? 28.0 : 12.0;
+            float2 q = float2(px.x - tm * driftX + sin(px.y * 0.01 + tm) * 18.0, px.y - tm * driftY);
+            float2 cid = floor(q / sz);
+            float2 f = fract(q / sz) - 0.5;
+            float h = weatherHash21(cid + float(m) * 17.7);
+            if (h > 0.64) {
+                float2 off = float2(fract(h * 23.1) - 0.5, fract(h * 53.9) - 0.5) * 0.55;
+                float2 dp = (f - off) * sz;
+                float ang = tm * 1.6 + h * 6.283;
+                float ca = cos(ang), sa = sin(ang);
+                float2 rp = float2(dp.x * ca - dp.y * sa, dp.x * sa + dp.y * ca);
+                float d = length(float2(rp.x * 0.65, rp.y * 1.25));
+                moteAcc = smoothstep(3.4, 0.9, d) * 0.58;
+            }
+            if (m == 1) col = float3(0.96, 0.72, 0.76);      // 春樱
+            else if (m == 4) col = float3(0.88, 0.42, 0.20); // 秋枫
+            else if (m == 3) col = float3(0.84, 0.62, 0.34); // 大旱暖赭
+            else col = float3(0.98, 0.90, 0.64);             // 夏曦
+            alpha = (moteAcc + edgeVignette * (m == 3 ? 0.09 : 0.035)) * w.intensity;
+        }
+        if (alpha < 0.008) discard_fragment();
+        return float4(col, clamp(alpha, 0.0, 0.55));
     }
     """
 }

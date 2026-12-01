@@ -558,11 +558,14 @@ struct MapView: UIViewRepresentable {
         private func syncWeather(purePan: Bool = false) {
             if panning || pinching || controller.highSpeed || controller.modalOpen {
                 weather.setPaused(true)
+                renderer?.setGPUWeather(seasonPhase: controller.seasonPhase, zones: controller.weatherZones, active: false, reduceMotion: UIAccessibility.isReduceMotionEnabled)
                 return
             }
-            if purePan && controller.weatherZones.isEmpty && weather.isZonesEmpty { return }
             guard let renderer, let mtk else { return }
-            let active = !controller.drifting && !controller.sheetOpen && controller.reveal >= 1
+            let active = !controller.drifting && !controller.sheetOpen && !mapFrozenForSheet && controller.reveal >= 1
+            renderer.setGPUWeather(seasonPhase: controller.seasonPhase, zones: controller.weatherZones, active: active, reduceMotion: UIAccessibility.isReduceMotionEnabled)
+            if active && renderer.hasActiveGPUFx { startLink() }
+            if purePan && controller.weatherZones.isEmpty && weather.isZonesEmpty { return }
             weather.setPaused(!active)
             weather.update(seasonPhase: controller.seasonPhase, zones: controller.weatherZones, camera: renderer.camera, viewport: mtk.bounds.size, active: active, purePan: purePan)
         }
@@ -2072,8 +2075,10 @@ struct MapView: UIViewRepresentable {
                     deferredEffectsUpdate = true
                 } else {
                     shownEffects = controller.effects
+                    renderer?.setGPUEffects(shownEffects)
                     effects.set(shownEffects)
                     effects.alpha = controller.reveal >= 1 ? 1 : 0
+                    if !controller.sheetOpen && !mapFrozenForSheet && renderer?.hasActiveGPUFx == true { startLink() }
                     dirty = true
                 }
             }

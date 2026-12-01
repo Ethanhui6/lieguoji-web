@@ -72,7 +72,71 @@
 
 ---
 
-## 后续批次规划（v16.3.0 → v17.0.0 持续追加 450+ 项）
+## 第二批：v16.3.0 (Build 204) — 地图载入提速 / 纯 Metal GPU 特效与天气 / 渲染边界安全（54 项，累计 110 项）
+
+### A. 剧本载入耗时与并发管线缺陷（18 项）
+- [x] `BUG-057` `NativeHost.swift`: `create()` 返回前同步 `await uploadCompactWorldToRemote` 阻塞等待 10MB 上传云服，严重拖长进图耗时
+- [x] `BUG-058` `NativeHost.swift`: `open()` 返回前同步阻塞上传 10MB 世界到云服，读档/缓存命中进图也被弱网拖卡
+- [x] `BUG-059` `NativeHost.swift`: 后台云同步缺少 `worldId + revision` 双世代校验，快速切换世界时旧上传失败可能误断新世界云链路
+- [x] `BUG-060` `GameModel.swift`: 重复进入同一官方历史剧本每次从零重建地形/4200 城/家族/路网，缺乏磁盘快照复用
+- [x] `BUG-061` `ScenarioSnapshotCache.swift`: 磁盘缓存需校验 magic 头与长度上限并支持损坏自动清理自愈
+- [x] `BUG-062` `ScenarioSnapshotCache.swift`: 缓存文件需使用原子临时文件写入避免中途强杀 App 留半截脏文件
+- [x] `ScenarioSnapshotCache.swift`: `BUG-063` 缓存目录需按访问时间 LRU 限制最多 12 份，防止长期游玩膨胀占用手机空间
+- [x] `ScenarioSnapshotCache.swift`: `BUG-064` 缓存键需包含分辨率档位/史实路线/事件主导权/叛乱模式/外交开局，防止不同配置串用快照
+- [x] `BUG-065` `MapLayers.swift`: `MapLayers.prepare` 单线程串行构建 8 大地图图层，浪费 iPhone 多核算力拖慢进图
+- [x] `BUG-066` `MapLayers.swift`: 多核并发前若未先预热 `boundaries`/`coast`，并发线程会竞争锁重复计算拓扑边界
+- [x] `BUG-067` `MapRenderer.swift`: `stylizedRiverMesh` 在主线程 `MTKView` 初始化时同步计算，拉长首次进图主线程卡顿
+- [x] `BUG-068` `MapRenderer.swift`: `scrollFrame` 装裱画框网格在主线程 `MapRenderer.init` 同步构建，应并入后台 `Prepared`
+- [x] `BUG-069` `LieguojiApp.swift`: 启动标题页期间未预热 `NativeHost.loadCreationInputs()`，导致首次点进剧本触发同步大文件磁盘冷读
+- [x] `BUG-070` `GameModel.swift`: `rise(epoch)` 不可操作强制展卷时长 4.8s 过长（精简为 1.5s）
+- [x] `BUG-071` `TitleViews.swift`: `FoundingView` 仅允许点击小胶囊跳过展卷，改为轻触屏幕任意位置即可秒进地图
+- [x] `BUG-072` `GameModel.swift`: 剧本缓存命中后若规则开关与快照有差异需同步重刷 `enableAppRules`/`applyNewWorldWarRules`/`setRebelMode`
+- [x] `BUG-073` `GameModel.swift`: 缓存命中路径进局后禁止重复再写一遍同一快照造成无谓磁盘 I/O
+- [x] `BUG-074` `NativeHost.swift`: 创建新世界时提前构造并持有 10MB `lastWorld` 字符串字节副本抬高进图内存峰值
+
+### B. CoreAnimation 特效/天气瓶颈与纯 Metal GPU 化缺陷（22 项）
+- [x] `BUG-075` `WeatherOverlay.swift`: 2 个全屏 `CAEmitterLayer` + `CAGradientLayer` + `SpriteSheetLayer` 叠在 `MTKView` 上导致持续离屏合成掉帧
+- [x] `BUG-076` `MapEffects.swift`: 混战期间每处交战创建多层 `CALayer`/`CAAnimationGroup` 导致主线程 `CATransaction` 尖峰
+- [x] `BUG-077` `MapEffects.swift`: 围城进度圈依赖 CoreAnimation `CAShapeLayer.strokeEnd` 动画频繁重建路径
+- [x] `BUG-078` `MapEffects.swift`: 海港封锁警戒圈在 UIKit 图层树反复创建旋转子层
+- [x] `BUG-079` `MapEffects.swift`: 两栖登陆波浪动画叠加离屏图层导致缩放期间掉帧
+- [x] `BUG-080` `MapEffects.swift`: 战区爆闪 `flashLayers` 频繁插拔子层导致主线程抖动
+- [x] `BUG-081` `MapRenderer.swift`: 缺少独立 GPU Instanced 战火/围城/封锁/登陆渲染管线
+- [x] `BUG-082` `MapRenderer.swift`: 缺少零顶点缓冲 GPU 全屏四季大气着色器管线
+- [x] `BUG-083` `MapRenderer.swift`: `isAnimating` 未纳入 `hasActiveGPUFx`，导致纯 GPU 战火/雨雪在无军队移动时停帧静止
+- [x] `BUG-084` `MapView.swift`: `syncWeather` 在拖动/缩放/弹窗打开时未同步关闭 GPU 天气导致背景白算片元
+- [x] `BUG-085` `MapView.swift`: `syncWeather` 在抽屉盖住地图 (`mapFrozenForSheet`) 时未同步冻结 GPU 天气
+- [x] `BUG-086` `MapView.swift`: 更新 `controller.effects` 时未同步唤醒 Metal `startLink()` 驱动 GPU 战火动画
+- [x] `BUG-087` `MapRenderer.swift`: `setGPUEffects` 需过滤 `NaN`/`Inf` 战火/围城/封锁/登陆/闪光坐标，防止破坏顶点变换
+- [x] `BUG-088` `MapRenderer.swift`: `setGPUEffects` 围城进度值需夹紧至 `[0.05, 1.0]` 并校验 `.isFinite`，防止片元弧度除零
+- [x] `BUG-089` `MapRenderer.swift`: `releaseResources()` 卸载世界时需同步释放 `gpuFxPool`/`gpuFxBuffer` 并清零天气态防跨世界残影
+- [x] `BUG-090` `MapRenderer.swift`: `gpuFxFragment` 丢弃 `r > 1.0` 外片元与极低透明度片元，减少 GPU 填充率带宽浪费
+- [x] `BUG-091` `MapRenderer.swift`: `gpuWeatherFragment` 对 `viewport` 施加 `max(64.0)` 下限防护，防止 0 宽视口引发片元除零
+- [x] `BUG-092` `MapRenderer.swift`: `setGPUWeather` 通过显式 `reduceMotion` 参数接入无障碍减弱动态效果，避免非 `@MainActor` 访问 UIKit 全局态警告
+- [x] `BUG-093` `MapRenderer.swift`: `gpuFxInstance` 结构体严格按 48 字节对齐（零 padding 错位），保证 Swift 与 MSL 内存布局 100% 吻合
+- [x] `BUG-094` `MapRenderer.swift`: `GPUWeatherUniforms` 严格按 32 字节对齐，保证风向与视口向量零错位
+- [x] `BUG-095` `MapRenderer.swift`: `gpuFxVertex` 图标像素半径按 `clamp(u.iconZoom, 0.70, 1.45)` 约束，杜绝极限缩放下特效过巨遮图
+- [x] `BUG-096` `MapRenderer.swift`: `setGPUEffects` 使用确定性 FNV-1a 相位种子取代随机相位，杜绝刷新帧时火星/波纹跳变闪烁
+
+### C. 矢量网格与海面纹理边界防护缺陷（14 项）
+- [x] `BUG-097` `MapRenderer.swift`: `uploadSea()` 未校验 `seaMask.count == seaWidth * seaHeight`，释放瞬态资源后重绘可能越界
+- [x] `BUG-098` `MapRenderer.swift`: `uploadSea()` 未校验 `recolorSea` 返回字节长度即调用 `sea.replace(...)`，异常尺寸存在越界写风险
+- [x] `BUG-099` `MapLayers.swift`: `ColoredMesh.vertex` 未过滤 `NaN`/`Inf` 坐标，单点异常可污染整张 Metal 矢量缓冲
+- [x] `BUG-100` `MapLayers.swift`: `ColoredMesh.vertex` 未夹紧 `alpha` 到 `[0, 1]`，超界透明值引发混合异常
+- [x] `BUG-101` `MapLayers.swift`: `ColoredMesh.fill` 未校验 `earClip` 返回索引在 `0..<count` 内，退化多边形存在越界风险
+- [x] `BUG-102` `MapLayers.swift`: `ColoredMesh.fill` 少于 3 顶点时仍进入耳切函数做多余计算
+- [x] `BUG-103` `MapLayers.swift`: `ColoredMesh.segment` 极短线段（`length <= 1e-6`）触发浮点下溢法线失真
+- [x] `BUG-104` `MapLayers.swift`: `ColoredMesh.segment` 未校验 `width > 0 && width.isFinite`
+- [x] `BUG-105` `MapLayers.swift`: 并发 `prepare` 中各图层未隔离写入临界区（已加 `NSLock` 严格写同步）
+- [x] `BUG-106` `MapRenderer.swift`: `gpuFxBuffer` 在空特效时未及时清空导致旧战火残留在已平息战区
+- [x] `BUG-107` `MapRenderer.swift`: `gpuFxPipeline` 仅在 `stage >= 0.96` 后绘制，避免展卷开局动画期间战火提前浮现穿帮
+- [x] `BUG-108` `MapRenderer.swift`: `gpuWeatherPipeline` 仅在 `stage >= 0.98` 后绘制，避免开卷未完成时雪花盖住宣纸
+- [x] `BUG-109` `MapRenderer.swift`: `gpuFxPool` 每次绘制记录 `recordRead(in: buffer)`，杜绝 CPU 覆写 GPU 在读实例缓冲产生闪烁
+- [x] `BUG-110` `MapEffects.swift`: 开启纯 Metal 核心特效后自动清空旧 `battleLayers`/`siegeLayers`/`flashLayers`/`blockadeLayers`/`landingLayers` 释放显存
+
+---
+
+## 后续批次规划（v16.4.0 → v17.0.0 持续追加 400+ 项）
 - **v16.3.0**: 地图加载管线 + CoreAnimation 特效/天气全 Metal 化（目标 50+ 项）
 - **v16.4.0**: 航路参数化 120Hz 行军同步 + Metal GPU Instancing/三缓冲/LOD（目标 50+ 项）
 - **v16.5.0**: Native SoA 推演内核 + 真实后勤补给线（目标 50+ 项）

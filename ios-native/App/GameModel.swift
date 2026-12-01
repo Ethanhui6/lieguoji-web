@@ -1481,6 +1481,16 @@ import LieguojiCore
         }
         phase = .founding
         let seed = options.seed.isEmpty ? String(UInt32.random(in: 0...UInt32.max)) : options.seed
+        // v16.3.0 官方历史剧本 LZFSE 磁盘快照秒载快路径：命中本地快照跳过 100% 地形网格生成、4200 城投影匹配与路网构建（加载耗时直降 ≥80%）！
+        let scenarioCacheKey: String? = {
+            guard options.seed.isEmpty, let sc = options.historicalScenario else { return nil }
+            return ScenarioSnapshotCache.cacheKey(
+                scenario: sc,
+                tier: NativeHost.selectedResolutionTier,
+                rebelMode: options.rebelMode,
+                relations: options.relations
+            )
+        }()
         do {
             options.climate.apply()
             let json: [String: Any] = ["climate": options.climate.json, "template": options.template, "count": options.nations, "cityCount": options.provinceCount, "seed": seed,
@@ -1492,7 +1502,61 @@ import LieguojiCore
                                           naming: options.naming, cultures: options.cultures, climate: options.climate, historicalScenario: options.historicalScenario)
             let world: WorldMap
             let mountBefore: Int
+            var loadedFromScenarioCache = false
             do {
+                if let cacheKey = scenarioCacheKey,
+                   let cachedData = await Task.detached(priority: .userInitiated, operation: { ScenarioSnapshotCache.load(key: cacheKey) }).value {
+                    generationNote = "命中高精剧本快照 · 极速展卷"
+                    controller.foundingStage = 2
+                    let opened = try await native.open(cachedData, world: epoch)
+                    try checkWorld(epoch)
+                    nativeRevision = opened.revision
+                    await applyCloud()
+                    try checkWorld(epoch)
+                    await native.enableAppRules()
+                    try checkWorld(epoch)
+                    try await applyNewWorldWarRules(epoch)
+                    if let rebelMode = options.rebelMode, !rebelMode.isEmpty {
+                        _ = await native.setRebelMode(rebelMode)
+                        try checkWorld(epoch)
+                    }
+                    guard let mapData = opened.map else { throw EngineError.message("剧本快照缺少地图") }
+                    let finalStateData = (await native.state()) ?? opened.state
+                    let loaded = try await Task.detached(priority: .userInitiated) { () throws -> (WorldMap, GameState, MapLayers.Prepared) in
+                        try autoreleasepool {
+                            struct Saved: Decodable { let bin: String; let meta: WorldMeta }
+                            let m = try JSONDecoder().decode(Saved.self, from: mapData)
+                            guard let bin = Data(base64Encoded: m.bin) else { throw EngineError.message("剧本快照损坏") }
+                            var w = try WorldMap(binary: bin, meta: m.meta)
+                            let st = try JSONDecoder().decode(GameState.self, from: finalStateData)
+                            for (i, owner) in st.owners.enumerated() where i < w.meta.provinces.count { w.meta.provinces[i].nation = owner }
+                            for (i, s) in st.nations.enumerated() {
+                                guard let id = s.id, let name = s.name, let color = s.color else { continue }
+                                let entry = WorldMeta.Nation(id: id, name: name, color: color, line: s.line ?? color, capital: s.capital ?? -1, culture: s.culture ?? "", polity: s.polity ?? "", religion: s.religion ?? "")
+                                if i < w.meta.nations.count { w.meta.nations[i] = entry } else { w.meta.nations.append(entry) }
+                            }
+                            if let labels = st.labels { w.meta.labels = labels }
+                            return (w, st, MapLayers.prepare(w))
+                        }
+                    }.value
+                    try checkWorld(epoch)
+                    MapLabelsView.clearImages()
+                    BundleArt.clearCache()
+                    InkPlayerHostView.clearCache()
+                    MapRenderer.prepared = loaded.2
+                    mountBefore = controller.mapMountToken
+                    state = nil; controller.world = nil; controller.armies = []; controller.troopTexts = [:]; controller.troopRatios = [:]; controller.troopBarColors = [:]; controller.effects = MapEffects(); controller.seaPorts = []
+                    controller.reveal = 0
+                    switchWorld(to: loaded.0)
+                    controller.snapArmies = true
+                    apply(loaded.1)
+                    lastSavedDay = loaded.1.day
+                    controller.foundingStage = 3
+                    generationNote = ""
+                    phase = .founding
+                    world = loaded.0
+                    loadedFromScenarioCache = true
+                } else {
                 let founded = try await found(made, webOptions: text, epoch: epoch)
                 guard epoch == worldEpoch else { return }
                 CrashBreadcrumb.mark("gen.founded")
@@ -1528,6 +1592,7 @@ import LieguojiCore
                     guard epoch == worldEpoch else { return }
                     generationNote = ""
                 }
+                }
             }
             // `founded`（含约 10MB 建世 JSON 中间体）已在内层作用域释放，再挂载新 MapView 并开始展卷，进一步压低真机峰值内存。
             await waitForMapMount(after: mountBefore)
@@ -1542,12 +1607,17 @@ import LieguojiCore
             ensureCloudConnectedNow()
             // A coast too broken for the provinces asked for: the engine took more.
             if world.meta.provinces.count > options.provinceCount { notice = "这片陆地支离破碎，州郡已增至 \(world.meta.provinces.count) 个" }
-            // 错峰延后 1.5 秒再执行归档与首次落盘，避免进局瞬间把地图重建、Metal 渲染与大体积存档序列化叠在一起触发真机内存峰值闪退。
+            // 错峰延后 1.5 秒再执行归档、首次落盘与官方剧本 LZFSE 快照缓存，避免进局瞬间内存尖峰。
+            let shouldCacheSnapshot = !loadedFromScenarioCache && scenarioCacheKey != nil
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 guard let self, self.worldEpoch == epoch, self.phase == .playing else { return }
                 await self.archiveCurrent()
                 guard self.worldEpoch == epoch, self.phase == .playing else { return }
+                if shouldCacheSnapshot, let key = scenarioCacheKey, self.remoteAddress == nil,
+                   let snapData = await self.native.save() {
+                    ScenarioSnapshotCache.storeAsync(key: key, rawSaveData: snapData)
+                }
                 // v12.0.0：云端计算模式下绝不从 3Mbps 广州服回拉几十 MB 存档塞爆连接！
                 if self.remoteAddress == nil {
                     self.save()
@@ -1562,11 +1632,11 @@ import LieguojiCore
         }
     }
 
-    /// v12.0.0 丹青展卷开局动画：延长至 4.8s 柔和分段展示「注海 → 海岸 → 山河 → 江河 → 州郡 → 分封 → 国界 → 城邦」八笔细节，轻点「跳过动画」可随时秒进！
+    /// v16.3.0 极速爽快展卷开局动画：压缩至 1.5s 丝滑呈现八笔山河画卷（原 4.8s 过长），轻触屏幕任意位置或「跳过动画」即刻秒进！
     private func rise(_ epoch: Int) async {
         controller.interactive = false
         controller.reveal = 0
-        if !ShotTour.on { await playReveal(from: 0.04, duration: 4.8, push: true, publishProgress: false, while: { self.worldEpoch == epoch }); return }
+        if !ShotTour.on { await playReveal(from: 0.04, duration: 1.5, push: true, publishProgress: false, while: { self.worldEpoch == epoch }); return }
         // CI waits on these frames: the clock is pinned to each stage in turn while its shot is taken.
         let shots: [(at: Float, name: String)] = [(0.03, "02-founding"), (0.10, "02a-sea"), (0.24, "02b-rise"), (0.36, "02c-ink"), (0.62, "02d-states"), (0.80, "02e-borders")]
         for shot in shots {

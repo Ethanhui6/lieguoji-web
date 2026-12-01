@@ -1511,14 +1511,12 @@ actor NativeHost {
         currentWorldId = service.currentWorldId
         currentKnownDay = service.currentDay
         displayedDayBox.reset(currentKnownDay)
-        // 若此前已连着远程云服，以紧凑 LGC2 / run-only 安全同步新世界到云服；同步失败则标记失联等待重连
-        if let link = remote, let localEngine = service.engine {
-            do {
-                try await uploadCompactWorldToRemote(engine: localEngine, link: link)
-            } catch {
-                link.cancel(); remote = nil; remoteAddress = nil; remoteTransport = ""
-                activeRouteId = ""; activeDirectAddress = ""
-                serverSupportsStream = false; serverSupportsPush = false; serverSupportsLZ4 = false
+        // v16.3.0 打开存档/命中官方剧本缓存时同样不阻塞主路径上传云服，进图零等待，后台异步同步！
+        if remote != nil {
+            let syncWorldId = currentWorldId
+            let syncRevision = revision
+            Task { [weak self] in
+                await self?.syncCreatedWorldToRemoteInBackground(expectedWorldId: syncWorldId, expectedRevision: syncRevision)
             }
         }
         return (localReply.map, localReply.data ?? Data(), revision)
@@ -1606,17 +1604,28 @@ actor NativeHost {
         currentWorldId = runId
         currentKnownDay = 0
         displayedDayBox.reset(0)
-        if let link = remote, let localEngine = service.engine {
-            lastWorld = autoreleasepool { Data(built.json.utf8) }
-            do {
-                try await uploadCompactWorldToRemote(engine: localEngine, link: link)
-            } catch {
-                link.cancel(); remote = nil; remoteAddress = nil; remoteTransport = ""
-                activeRouteId = ""; activeDirectAddress = ""
-                serverSupportsStream = false; serverSupportsPush = false; serverSupportsLZ4 = false
+        // v16.3.0 彻底解除云服 10MB 冷上传阻塞开局：本机 0ms 立即返回进图，后台静默异步同步云服并带世代号校验！
+        if remote != nil {
+            let syncWorldId = runId
+            let syncRevision = revision
+            Task { [weak self] in
+                await self?.syncCreatedWorldToRemoteInBackground(expectedWorldId: syncWorldId, expectedRevision: syncRevision)
             }
         }
         return (r.map, r.data ?? Data(), revision, built.cityCount)
+    }
+
+    private func syncCreatedWorldToRemoteInBackground(expectedWorldId: String, expectedRevision: UInt64) async {
+        guard currentWorldId == expectedWorldId, advances.revision == expectedRevision,
+              let link = remote, let localEngine = service.engine else { return }
+        do {
+            try await uploadCompactWorldToRemote(engine: localEngine, link: link)
+        } catch {
+            guard currentWorldId == expectedWorldId, advances.revision == expectedRevision else { return }
+            link.cancel(); remote = nil; remoteAddress = nil; remoteTransport = ""
+            activeRouteId = ""; activeDirectAddress = ""
+            serverSupportsStream = false; serverSupportsPush = false; serverSupportsLZ4 = false
+        }
     }
 
     func reclimate(precipitation: Double, temperatureOffset: Double, north: Double, south: Double) async throws -> Data {

@@ -1731,6 +1731,13 @@ struct FoundingView: View {
                 .padding(.bottom, 34)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if canSkip {
+                    GameFeel.shared.tap()
+                    controller.skipReveal()
+                }
+            }
         }
         .onAppear { started = Date() }
     }

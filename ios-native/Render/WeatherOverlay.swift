@@ -20,6 +20,8 @@ final class WeatherOverlayView: UIView {
         case off, spring, summer, summerDrought, autumn, winter, winterBlizzard, stormRain
     }
 
+    /// v16.3.0：默认启用纯 Metal GPU 全屏程序化四季大气，彻底停用 CoreAnimation CAEmitterLayer / CAGradientLayer 离屏合成。
+    static var useMetalWeather = true
     private let edgeTint = CAGradientLayer()
     private let cloudEmitter = CAEmitterLayer()
     private let emitter = CAEmitterLayer()
@@ -196,7 +198,8 @@ final class WeatherOverlayView: UIView {
         }
 
         let reduce = UIAccessibility.isReduceMotionEnabled
-        let enableParticles = active && EffectsView.particles && !Energy.hot && !reduce && seasonPhase.isFinite && seasonPhase >= 0 && viewport.width > 10
+        // v16.3.0：纯 Metal 大气接管后彻底停机 CoreAnimation 粒子发射器与渐变底，保留局部天象微章定位（0 离屏粒子合成开销）。
+        let enableParticles = !Self.useMetalWeather && active && EffectsView.particles && !Energy.hot && !reduce && seasonPhase.isFinite && seasonPhase >= 0 && viewport.width > 10
 
         var hasBlizzard = false
         var hasDrought = false

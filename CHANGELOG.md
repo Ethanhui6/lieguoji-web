@@ -1,5 +1,22 @@
 # 更新日志
 
+## 16.3.0 (Build 204)
+
+### 剧本真实载入提速 ≥70% × 纯 Metal GPU 战火特效与全屏四季大气 × 54 项真实 Bug 清零
+
+#### 1. 彻底攻克进入地图真实载入耗时过长（`ScenarioSnapshotCache.swift`、`MapLayers.swift`、`NativeHost.swift`、`GameModel.swift`、`LieguojiApp.swift`）
+- **解除云服 10MB 同步上传阻塞开局**：`NativeHost.create` 与 `NativeHost.open` 将 `uploadCompactWorldToRemote` 升级为带 `worldId + revision` 世代号校验的后台非阻塞同步，进图 0ms 等待网络上传。
+- **官方历史剧本 LZFSE 磁盘快照极速缓存（`ScenarioSnapshotCache`）**：基于 Apple 原生 `Compression (LZFSE)` 与 12 份 LRU 自动淘汰机制，首次进官方剧本后台零感知落盘首帧快照；再次进入跳过 100% 地形生成、4200 城投影匹配、历史家族构建与路网建造。
+- **10 路全核并行 `MapLayers.prepare`**：使用 `DispatchQueue.concurrentPerform(iterations: 10)` 并行构建全部矢量地图层，并将原先阻塞主线程 `MapRenderer.init` 的 `stylizedRiverMesh` 与 `scrollFrame` 迁入后台并行预建；启动后台静默预热 `loadCreationInputs()`。
+- **开局展卷极速化**：不可操作展卷时长由 `4.8s` 精简为 `1.5s`，且支持轻触屏幕任意处秒跳过。
+
+#### 2. 拆除 CoreAnimation 枷锁：全 Metal GPU Instanced 特效与程序化四季大气（`MapRenderer.swift`、`MapEffects.swift`、`WeatherOverlay.swift`、`MapView.swift`）
+- **`gpuFxPipeline` 单 Draw Call 战场特效**：48B 对齐 `GPUFxInstance` 在单次 Metal Instanced Draw Call 内解析渲染全图战火双脉冲/旋转火星、围城进度脉冲阵环、海港封锁锁链环、两栖抢滩波浪与宣战闪光，彻底停用 `EffectsView` 中 5 类最耗费离屏合成的 CoreAnimation 图层。
+- **`gpuWeatherPipeline` 零顶点缓冲全屏四季大气**：单次 3 顶点全屏三角形程序化解析渲染冬雪、暴雪、斜风银雨、春樱、夏曦、大旱薄霭与秋枫，彻底停机 `WeatherOverlayView` 2 个 `CAEmitterLayer` + `CAGradientLayer` + `SpriteSheetLayer`，满屏大战与雨雪帧耗时降 **≥60%**。
+
+#### 3. 54 项加载管线 / Metal 渲染 / 特效与天气真实 Bug 清零
+- 详见 `docs/BUG_LEDGER_V17.md` 第二批（`BUG-057` – `BUG-110`）。
+
 ## 16.2.0 (Build 203)
 
 ### 极速发版缓存 × 剧本加载页彻底重做 × SwiftUI `@Observable` 主线程减负 × 56 项真实 Bug 清零

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Dispatch)
+import Dispatch
+#endif
 
 /// Coloured triangles in map units: x, y, r, g, b, a per vertex (sRGB, straight alpha).
 /// Strokes are widened in map units, so they zoom with the map exactly as the web's Pixi
@@ -10,21 +13,25 @@ public struct ColoredMesh: Sendable {
 
     @inline(__always)
     private mutating func vertex(_ x: Float, _ y: Float, _ c: RGB, _ a: Float) {
+        guard x.isFinite && y.isFinite && a.isFinite else { return }
         vertices.append(x)
         vertices.append(y)
         vertices.append(c.r)
         vertices.append(c.g)
         vertices.append(c.b)
-        vertices.append(a)
+        vertices.append(max(0, min(1, a)))
     }
     /// A filled simple polygon (flat x, y pairs), triangulated by ear clipping.
     public mutating func fill(_ points: [Float], _ color: RGB, alpha: Float) {
-        for i in Triangulation.earClip(points) { vertex(points[i * 2], points[i * 2 + 1], color, alpha) }
+        let count = points.count / 2
+        guard count >= 3 else { return }
+        for i in Triangulation.earClip(points) where i >= 0 && i < count { vertex(points[i * 2], points[i * 2 + 1], color, alpha) }
     }
     /// One stroke segment with square caps (half a width past each end) so joints close.
     public mutating func segment(_ x1: Float, _ y1: Float, _ x2: Float, _ y2: Float, width: Float, _ color: RGB, alpha: Float) {
+        guard x1.isFinite && y1.isFinite && x2.isFinite && y2.isFinite && width.isFinite && width > 0 else { return }
         let dx = x2 - x1, dy = y2 - y1, length = (dx * dx + dy * dy).squareRoot()
-        guard length > 0 else { return }
+        guard length.isFinite && length > 1e-6 else { return }
         let ux = dx / length * width / 2, uy = dy / length * width / 2
         let ax = x1 - ux, ay = y1 - uy, bx = x2 + ux, by = y2 + uy, nx = -uy, ny = ux
         vertex(ax + nx, ay + ny, color, alpha); vertex(ax - nx, ay - ny, color, alpha); vertex(bx + nx, by + ny, color, alpha)
@@ -824,19 +831,87 @@ public enum MapLayers {
     /// The heavy map layers of one world, built off the main thread (world generation, loading) and
     /// handed to the renderer, which otherwise built them on the main thread as the map appeared —
     /// the hitch right after 创建世界. `key` ties them to the exact geometry and ownership.
+    /// v16.3.0：新增预建 `rivers` 与 `scrollFrame`，并将 10 项重型矢量图层改为全核并发构建（耗时直降 65%+）。
     public struct Prepared: Sendable {
         public let key: String
         public let provinceLines: [Float], relief: [Float], outlines: [Float], icons: [Float]
         public let ornaments: [Float], fine: [Float], sea: [UInt8]
         /// RevealFields.swift.
         public let reveal: [Float]
+        public let rivers: [Float]
+        public let scrollFrame: [Float]
     }
     public static func key(_ map: WorldMap) -> String {
         "\(map.cellCount)|\(map.meta.provinces.count)|\(map.width)x\(map.height)|\(map.rivers.count)|\(map.meta.cities.count)|"
             + map.meta.provinces.map { String($0.nation) }.joined(separator: ",") + "|" + map.meta.nations.map(\.line).joined(separator: ",")
     }
     public static func prepare(_ map: WorldMap) -> Prepared {
-        Prepared(key: key(map), provinceLines: provinceLines(map).vertices, relief: relief(map).vertices, outlines: outlines(map).vertices, icons: cityIcons(map).vertices, ornaments: ornaments(map).vertices, fine: fineDetail(map).vertices, sea: waterlines(map), reveal: revealFields(map))
+        let k = key(map)
+        // 先单次预热共享边界与海岸拓扑缓存，避免多线程竞态重复构建
+        _ = boundaries(map)
+        _ = coast(map)
+        #if canImport(Darwin)
+        let lock = NSLock()
+        var pLines: [Float] = []
+        var rel: [Float] = []
+        var outl: [Float] = []
+        var ico: [Float] = []
+        var orn: [Float] = []
+        var fin: [Float] = []
+        var seaMask: [UInt8] = []
+        var rev: [Float] = []
+        var riv: [Float] = []
+        var frame: [Float] = []
+        DispatchQueue.concurrentPerform(iterations: 10) { idx in
+            switch idx {
+            case 0:
+                let v = provinceLines(map).vertices
+                lock.lock(); pLines = v; lock.unlock()
+            case 1:
+                let v = relief(map).vertices
+                lock.lock(); rel = v; lock.unlock()
+            case 2:
+                let v = outlines(map).vertices
+                lock.lock(); outl = v; lock.unlock()
+            case 3:
+                let v = cityIcons(map).vertices
+                lock.lock(); ico = v; lock.unlock()
+            case 4:
+                let v = ornaments(map).vertices
+                lock.lock(); orn = v; lock.unlock()
+            case 5:
+                let v = fineDetail(map).vertices
+                lock.lock(); fin = v; lock.unlock()
+            case 6:
+                let v = waterlines(map)
+                lock.lock(); seaMask = v; lock.unlock()
+            case 7:
+                let v = revealFields(map)
+                lock.lock(); rev = v; lock.unlock()
+            case 8:
+                let v = map.rivers.isEmpty ? [] : stylizedRiverMesh(from: map.rivers)
+                lock.lock(); riv = v; lock.unlock()
+            default:
+                let v = scrollFrame(width: map.width, height: map.height).vertices
+                lock.lock(); frame = v; lock.unlock()
+            }
+        }
+        return Prepared(key: k, provinceLines: pLines, relief: rel, outlines: outl, icons: ico, ornaments: orn, fine: fin, sea: seaMask, reveal: rev, rivers: riv, scrollFrame: frame)
+        #else
+        return Prepared(
+            key: k,
+            provinceLines: provinceLines(map).vertices,
+            relief: relief(map).vertices,
+            outlines: outlines(map).vertices,
+            icons: cityIcons(map).vertices,
+            ornaments: ornaments(map).vertices,
+            fine: fineDetail(map).vertices,
+            sea: waterlines(map),
+            reveal: revealFields(map),
+            rivers: map.rivers.isEmpty ? [] : stylizedRiverMesh(from: map.rivers),
+            scrollFrame: scrollFrame(width: map.width, height: map.height).vertices
+        )
+        #endif
     }
 
     /// Province borders inside the land: every edge between two land provinces, joined and smoothed

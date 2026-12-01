@@ -39,7 +39,8 @@ public enum Naval {
         func atPort(_ id: String) -> [Present] { let c = cells[id] ?? []; return fleets.filter { c.contains($0.face) } }
     }
     static func presence(_ r: JS) -> Presence {
-        let bridge = Armies.bridge!, g = bridge.graph
+        guard let bridge = Armies.bridge else { return Presence(fleets: [], held: [], cells: [:]) }
+        let g = bridge.graph
         let liveFleets = fleets(r).filter { $0.status.asString != "lost" }
         var held = Set<String>()
         if !liveFleets.isEmpty {
@@ -52,17 +53,22 @@ public enum Naval {
                 let all = bridge.forces(r)
                 if all.contains(where: { $0.kind == .fleet }) {
                     let motion = ContactMotion(graph: g), rules = bridge.rules(r), old = bridge.contacts(r), p = motion.positions(all)
-                    let areas = Set(all.filter { $0.kind == .fleet }.map { motion.areaKey(p[$0.key]!.cell, rules) })
+                    let areas = Set(all.filter { $0.kind == .fleet }.compactMap { p[$0.key].map { motion.areaKey($0.cell, rules) } })
                     var partners = Set<String>()
                     for c in old where fleetKeys.contains(c.a) || fleetKeys.contains(c.b) { partners.insert(c.a); partners.insert(c.b) }
-                    let subset = all.filter { $0.kind == .fleet || partners.contains($0.key) || areas.contains(motion.areaKey(p[$0.key]!.cell, rules)) }
+                    let subset = all.filter { f in
+                        if f.kind == .fleet || partners.contains(f.key) { return true }
+                        guard let pos = p[f.key] else { return false }
+                        return areas.contains(motion.areaKey(pos.cell, rules))
+                    }
                     held = motion.contacts(subset, old, rules, p).held.intersection(fleetKeys)
                 }
             }
         }
         let list = liveFleets.map { fl -> Present in
             let loc = g.location(bridge.travel(r.fleetPositions.records[fl.id.asString]))
-            return Present(fleet: fl, point: loc.point, cell: loc.cell, face: Int(g.faces[loc.cell]))
+            let face = g.faces.indices.contains(loc.cell) ? Int(g.faces[loc.cell]) : -1
+            return Present(fleet: fl, point: loc.point, cell: loc.cell, face: face)
         }
         return Presence(fleets: list, held: held, cells: harborCells(r))
     }
@@ -135,7 +141,9 @@ public enum Naval {
     }
     static func idleDelay(_ war: Bool, _ draw: () -> Double) -> Double { let lo = war ? 12.0 : 18, hi = war ? 20.0 : 32; return f(lo + f(f(draw()) * (hi - lo))) }
     static func draw(_ s: JS) -> Double {
-        var x = UInt32(s.rng.asNumber); x ^= x << 13; x ^= x >> 17; x ^= x << 5; s.rng = JS(Double(x)); return Double(x) / 4294967296
+        let raw = s.rng.asNumber
+        var x: UInt32 = raw.isFinite ? UInt32(truncatingIfNeeded: Int64(max(-9.0e18, min(9.0e18, raw)))) : 1
+        x ^= x << 13; x ^= x >> 17; x ^= x << 5; s.rng = JS.num(Double(x)); return Double(x) / 4294967296
     }
     static func ration(_ crew: Int) -> Int { Int((Double(crew) * (1.0 / 30)).rounded(.up)) }
     static func speed(_ r: JS) -> Double { f(2.2) * ForceMotion.mapUnitsPerNativeUnit * r.forceClock.secondsPerTick.asNumber }
@@ -225,20 +233,20 @@ public enum Naval {
     }
 
     // MARK: Naval Shore Bombardment (+18% coastal battle support)
-    private static var shoreCache: (world: ObjectIdentifier, tick: Int, map: [String: Bool])?
+    private final class WeakRun { weak var ref: JS?; init(_ r: JS) { self.ref = r } }
+    private static var shoreCache: (weakRun: WeakRun, tick: Int, map: [String: Bool])?
 
     /// 判断 `attacker` 的友军舰队是否控制与当前对 `victim` 沿海激战州相邻的海域，从而提供 +18% 舰炮岸轰火力支援。
     public static func hasShoreBombardment(_ r: JS, attacker: String, against victim: String) -> Bool {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy,
               let sea, let bridge = Armies.bridge, !r.navy.isNull, !r.navy.fleets.isNull else { return false }
         let tick = r.clock.tick.asInt
-        let wid = ObjectIdentifier(r)
         let pairKey = "\(attacker)|\(victim)"
-        if shoreCache?.world == wid && shoreCache?.tick == tick, let cached = shoreCache?.map[pairKey] {
+        if shoreCache?.weakRun.ref === r && shoreCache?.tick == tick, let cached = shoreCache?.map[pairKey] {
             return cached
         }
-        if shoreCache?.world != wid || shoreCache?.tick != tick {
-            shoreCache = (wid, tick, [:])
+        if shoreCache?.weakRun.ref !== r || shoreCache?.tick != tick {
+            shoreCache = (WeakRun(r), tick, [:])
         }
         let g = bridge.graph
         let provinces = r.world.provinces.asArray
@@ -395,8 +403,10 @@ public enum Naval {
             guard Vassals.alive(r, nid), let myPorts = portsByNation[nid], !myPorts.isEmpty else { continue }
             let hf = hasFleetTable ? r.regimes.historicalFleets[nid] : .null
             let hp = hasPowerTable ? r.regimes.historicalPower[nid] : .null
-            let targetFleets = max(0, min(10, Int((hf.fleetCount.optionalNumber ?? hp.fleetCount.optionalNumber ?? 0).rounded())))
-            let shipsPerFleet = max(0, min(12, Int((hf.shipsPerFleet.optionalNumber ?? hp.shipsPerFleet.optionalNumber ?? 0).rounded())))
+            let rawTargetFleets = hf.fleetCount.optionalNumber ?? hp.fleetCount.optionalNumber ?? 0
+            let rawShipsPerFleet = hf.shipsPerFleet.optionalNumber ?? hp.shipsPerFleet.optionalNumber ?? 0
+            let targetFleets = rawTargetFleets.isFinite ? max(0, min(10, Int(rawTargetFleets.rounded()))) : 0
+            let shipsPerFleet = rawShipsPerFleet.isFinite ? max(0, min(12, Int(rawShipsPerFleet.rounded()))) : 0
             let navBonus = max(0.0, hf.navalPowerBonus.optionalNumber ?? hp.navalPowerBonus.optionalNumber ?? 0.0)
             guard targetFleets > 0 || shipsPerFleet > 0 else { continue }
 
@@ -567,7 +577,7 @@ public enum Naval {
     static func remainingPoints(_ t: ArmyTravel, _ g: TravelGraph) -> [TravelPoint] {
         var points = [g.location(t).point]
         if t.status == .arrived || t.status == .halted { return points }
-        func add(_ p: TravelPoint) { if points.last! != p { points.append(p) } }
+        func add(_ p: TravelPoint) { if points.last != p { points.append(p) } }
         if let d = t.destination, t.nodes.count == 1 { add(d); return points }
         var s = t
         for leg in t.leg..<(t.nodes.count - 1) { s.leg = leg; guard let part = g.segment(s) else { break }; if leg != t.leg || !t.crossed { add(part.gate) }; add(part.end) }
@@ -593,7 +603,8 @@ public enum Naval {
         return d
     }
     static func resolve(_ r: JS, _ id: String, _ action: Command, heldOverride: Set<String>? = nil, landById: [String: JS]? = nil) -> Result<Resolved, ArmyOrders.Refused> {
-        let bridge = Armies.bridge!, g = bridge.graph
+        guard let bridge = Armies.bridge else { return .failure(.init(reason: "海陆路网尚未就绪。")) }
+        let g = bridge.graph
         guard let fl = fleets(r).first(where: { $0.id.asString == id && $0.status.asString != "lost" }), fl.crew.asNumber > 0 else { return .failure(.init(reason: "舰队不存在或已经失去战斗力。")) }
         let held = heldOverride ?? ContactMotion(graph: g).contacts(bridge.forces(r), bridge.contacts(r), bridge.rules(r)).held
         if held.contains(fleetKey(id)) || (r.maritime.retreating[id].optionalNumber ?? -.infinity) > r.clock.tick.asNumber { return .failure(.init(reason: "舰队正在交锋或脱离战场，普通改令不能取消这段过程。")) }
@@ -710,29 +721,43 @@ public enum Naval {
         for p in r.world.provinces.asArray where landById[p.id.asString] == nil { landById[p.id.asString] = p }
         for p in r.world.statecraft.provinces.asArray where stockById[p.provinceId.asString] == nil { stockById[p.provinceId.asString] = p }
         for p in sea.ports where portById[p.id] == nil { portById[p.id] = p }
+        // v16.6.0：单遍预构建各州驻军国别索引 + WorldSoA 位图，消除 safeIn / frontline 中 O(Ports × Armies) 嵌套扫描与强解包！
+        let soa = WorldSoA(r)
+        var holdersByProv = [String: [Int]]()
+        for v in space where v.army.status.asString != "retreating" {
+            if let pid = v.province?.id.asString, let ni = soa.nationIndex[v.army.nationId.asString] {
+                holdersByProv[pid, default: []].append(ni)
+            }
+        }
+        @inline(__always) func hasHostileHolder(_ pid: String, nation: String) -> Bool {
+            guard let ni = soa.nationIndex[nation], soa.hasAnyWar[ni] != 0, let present = holdersByProv[pid] else { return false }
+            return present.contains { soa.isAtWar(ni, $0) }
+        }
         let nations = r.world.nations.asArray.map(\.id.asString)
-        var wars = [String: Bool]()
-        func war(_ id: String) -> Bool { if let v = wars[id] { return v }; let v = nations.contains { atWar(r, id, $0) }; wars[id] = v; return v }
+        @inline(__always) func war(_ id: String) -> Bool { soa.isNationAtWar(id) }
         var byComponent = [Int: [Port]](), safeCache = [String: [Port]]()
         func candidatesIn(_ c: Int) -> [Port] { if let v = byComponent[c] { return v }; let v = sea.ports.filter { sea.component($0.node) == c }; byComponent[c] = v; return v }
         func safeIn(_ nation: String, _ c: Int, _ low: Bool) -> [Port] {
             let key = "\(nation)|\(c)|\(low)"; if let v = safeCache[key] { return v }
             let v = candidatesIn(c).filter { p in
-                let land = landById[p.provinceId]!, stock = stockById[p.provinceId]!
+                guard let land = landById[p.provinceId], let stock = stockById[p.provinceId] else { return false }
                 return land.controller.asString == nation && land.legalOwner.asString == nation && r.portControl.ports[p.provinceId].occupierId.asString == nation
-                    && !landHolders(space, p.provinceId).contains { atWar(r, nation, $0.nationId.asString) } && (!low || stock.grain.asNumber > stock.population.asNumber * 10)
+                    && !hasHostileHolder(p.provinceId, nation: nation) && (!low || stock.grain.asNumber > stock.population.asNumber * 10)
             }
             safeCache[key] = v; return v
         }
         let all = fleets(r)
+        var fleetOrdinal = [String: Int](minimumCapacity: all.count)
+        for (idx, fl) in all.enumerated() where fleetOrdinal[fl.id.asString] == nil { fleetOrdinal[fl.id.asString] = idx }
         if now >= s.nextRoleTick.asNumber {
             var ids = [JS]()
             for n in nations where war(n) {
                 let c = view.fleets.filter { $0.fleet.nationId.asString == n }.map { v -> Candidate in
                     let fl = v.fleet, fid = fl.id.asString
                     let home = s.fleets[fid].homePortId.optionalString.flatMap { portById[$0] }, p = home.flatMap { landById[$0.provinceId] }
-                    let frontline = p.map { p in landHolders(space, p.id.asString).contains { atWar(r, n, $0.nationId.asString) } || p.neighbors.asArray.contains { atWar(r, n, landById[$0.asString]!.controller.asString) } } ?? false
-                    return Candidate(id: fid, ordinal: all.firstIndex { $0.id.asString == fid }!, frontline: frontline, strength: f(r.maritime.hulls[fid].asNumber / (fl.ships.asNumber * 100)))
+                    let frontline = p.map { p in hasHostileHolder(p.id.asString, nation: n) || p.neighbors.asArray.contains { nb in guard let nbLand = landById[nb.asString] else { return false }; return soa.isAtWar(n, nbLand.controller.asString) } } ?? false
+                    let shipsDenom = max(1.0, fl.ships.asNumber) * 100.0
+                    return Candidate(id: fid, ordinal: fleetOrdinal[fid] ?? 0, frontline: frontline, strength: f(r.maritime.hulls[fid].asNumber / shipsDenom))
                 }
                 ids += attackFleets(c).map { JS($0) }
             }
@@ -810,7 +835,7 @@ public enum Naval {
             if now < row.nextTick.asNumber { continue }
             row.nextTick = JS(now + Double(scheduleTicks))
             if moving && (goalHome || goalAttack && !low || assigned == nil && !low) { continue }
-            if !moving && goalAttack && !low && view.atPort(goal!.id).contains(where: { $0.fleet.id.asString == id }) { note("attacking", "已在目标港湾，按实际存在时间争夺海港。"); continue }
+            if let goal, !moving, goalAttack, !low, view.atPort(goal.id).contains(where: { $0.fleet.id.asString == id }) { note("attacking", "已在目标港湾，按实际存在时间争夺海港。"); continue }
             if moving { issue(r, id, .halt); row.assignedPortId = .null; clearOrderField("targetId") }
             func atAnchor(_ p: Port) -> Bool { p.node == actual.face && jsHypot(actual.point.x - p.center.x, actual.point.y - p.center.y) <= 1e-8 }
             func start(_ pid: String, _ d: String, _ reason: String) { issue(r, id, .sail(port: pid)); row.assignedPortId = JS(pid); row.issuedTick = JS(now); note(d, reason) }
@@ -819,7 +844,8 @@ public enum Naval {
             let home = candidates.first { $0.id == row.homePortId.optionalString }
             let homeLost = home.map { r.portControl.ports[$0.provinceId].occupierId.asString != nation } ?? false
             let rationNow = Double(ration(fl.crew.asInt)), food = fl.food.asNumber
-            func days(_ d: Double) -> Double { (d / speed / 120).rounded(.up) }
+            let safeSpeed = max(1e-6, speed.isFinite ? speed : 0.08)
+            func days(_ d: Double) -> Double { d.isFinite && d >= 0 ? (d / safeSpeed / 120).rounded(.up) : 1e9 }
             let missionActive = appNaval && (activeMission == .blockade || activeMission == .raid || activeMission == .escort)
             if !low && atWarNow && (attackFleetSet.contains(id) || homeLost || goalAttack || missionActive || (UnitKinds.enabled && (seaArmiesByComp[component]?.contains { enemy($0.nation) } ?? false))) {
                 func tryIntercept() -> Bool {
@@ -902,7 +928,11 @@ public enum Naval {
                             return UnitKinds.enabled ? 2 : 1
                         }
                         let rank = rankOf(c), bestRank = best.map(rankOf) ?? 3
-                        if best == nil || rank < bestRank || rank == bestRank && c.distance < best!.distance { best = c }
+                        if let prev = best {
+                            if rank < bestRank || (rank == bestRank && c.distance < prev.distance) { best = c }
+                        } else {
+                            best = c
+                        }
                     }
                     guard let best else { return false }
                     setOrderStr("targetId", best.port.provinceId)
@@ -947,7 +977,8 @@ public enum Naval {
                         if atAnchor(port) { bestPort = (port, 0); break }
                         let p = preview(r, id, .sail(port: port.id), heldOverride: view.held, landById: landById)
                         if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood {
-                            if bestPort == nil || p.distance < bestPort!.dist { bestPort = (port, p.distance) }
+                            if let prev = bestPort { if p.distance < prev.dist { bestPort = (port, p.distance) } }
+                            else { bestPort = (port, p.distance) }
                         }
                     }
                     guard let bestPort else { return false }
@@ -988,7 +1019,7 @@ public enum Naval {
                     IdleRow(id: v.port.id, present: view.atPort(v.port.id).filter { $0.fleet.nationId.asString == nation }.count,
                             assigned: view.fleets.filter { o in
                                 let other = o.fleet, oid = other.id.asString
-                                return other.nationId.asString == nation && other.patrol.asBool && !r.voyages.manualFleets.asArray.contains { $0.asString == oid } && !view.held.contains(fleetKey(oid))
+                                return other.nationId.asString == nation && other.patrol.asBool && !manualFleetsSet.contains(oid) && !view.held.contains(fleetKey(oid))
                                     && !((r.maritime.retreating[oid].optionalNumber ?? -.infinity) > now) && s.fleets[oid].decision.asString == "guarding" && s.fleets[oid].assignedPortId.optionalString == v.port.id
                             }.count)
                 }, war: atWarNow, preferred: assigned, current: here?.id, home: row.homePortId.optionalString)
@@ -1044,14 +1075,25 @@ public enum Naval {
                 }
             }
             if let port, let stock = stockById[port.provinceId] {
-                let amount = max(0, min(fl.crew.asNumber * 60 - fl.food.asNumber, stock.grain.asNumber - stock.population.asNumber * 10))
-                stock.grain = JS(stock.grain.asNumber - amount); fl.food = JS(fl.food.asNumber + amount)
+                let crewNum = fl.crew.asNumber, foodNum = fl.food.asNumber
+                let grainNum = stock.grain.asNumber, popNum = stock.population.asNumber
+                if crewNum.isFinite && foodNum.isFinite && grainNum.isFinite && popNum.isFinite {
+                    let amount = max(0, min(crewNum * 60 - foodNum, grainNum - popNum * 10))
+                    if amount.isFinite && amount > 0 {
+                        stock.grain = JS(grainNum - amount); fl.food = JS(foodNum + amount)
+                    }
+                }
             }
-            let rr = Double(ration(fl.crew.asInt)), starving = fl.food.asNumber < rr
-            fl.food = JS(max(0, fl.food.asNumber - rr)); if !starving { continue }
-            let crew = fl.crew.asInt, lost = min(crew, max(1, Int((Double(crew) * 0.05).rounded(.down))))
-            fl.crew = JS(crew - lost); Wars.recordLoss(r, nation, "crew", lost)
-            Daily.event(r, "supply", "\(fl.name.asString)断粮损失\(lost)名船员", "只有实际停在安全本国港口锚点才能补粮；不足一日粮按当前船员5%向下取整、至少1人减员。")
+            let crewRaw = max(0, fl.crew.asInt)
+            let rr = Double(ration(crewRaw))
+            let curFood = fl.food.asNumber.isFinite ? fl.food.asNumber : 0
+            let starving = curFood < rr
+            fl.food = JS(max(0, curFood - rr)); if !starving { continue }
+            let lost = crewRaw > 0 ? min(crewRaw, max(1, Int((Double(crewRaw) * 0.05).rounded(.down)))) : 0
+            fl.crew = JS(max(0, crewRaw - lost)); if lost > 0 { Wars.recordLoss(r, nation, "crew", lost) }
+            if lost > 0 {
+                Daily.event(r, "supply", "\(fl.name.asString)断粮损失\(lost)名船员", "只有实际停在安全本国港口锚点才能补粮；不足一日粮按当前船员5%向下取整、至少1人减员。")
+            }
             if fl.crew.asInt > 0 { continue }
             Wars.recordLoss(r, nation, "hull", value: r.maritime.hulls[id].asNumber); Wars.recordLoss(r, nation, "ships", fl.ships.asInt); r.maritime.hulls[id] = JS(0)
             fl.status = JS("lost"); fl.patrol = JS(false); fl.dockId = .null; fl.targetId = .null; fl.route = .array(); fl.progress = JS(0)

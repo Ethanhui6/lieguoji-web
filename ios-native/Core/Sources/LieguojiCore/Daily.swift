@@ -622,8 +622,8 @@ public enum Daily {
         r.world.day = JS.num(r.world.day.asNumber + 1)
         if Profile.measure("d.people", { People.month(r) }) || r.world.day.asInt % 30 == 0 { Government.refreshLeaderCombat(r) }
         Profile.measure("d.fleets") { Naval.settleFleetFood(r) }
-        Profile.measure("d.maritime") { MaritimeWarfare.dailyTick(r) }
         let daySoA = WorldSoA(r)
+        Profile.measure("d.maritime") { MaritimeWarfare.dailyTick(r, soa: daySoA) }
         Profile.measure("d.tactics") { ArmyTactics.dailyTick(r, soa: daySoA) }
         Profile.measure("d.economy") { economy(r, soa: daySoA) }
         _ = Profile.measure("d.armyDay") { originalArmyDay(r, soa: daySoA) }

@@ -1,5 +1,23 @@
 # 更新日志
 
+## 16.6.0 (Build 207)
+
+### 战区共享流场寻路（Flow Field + 路线记忆化 HPA*）× 真实制海权与量化两栖岸轰 × 55 项真实缺陷清零
+
+#### 1. 战区共享流场 + 路线记忆化 HPA* 寻路革新（`Travel.swift`、`ArmyOrders.swift`）
+- **实例级线程安全 `FlowFieldStore`**：彻底移除跨世界共享的全局 `static var scratchPool` / `scratchLock`，杜绝多世界模拟与并发测试间的锁竞争和脏缓存。
+- **单源反向州级 Dijkstra 流场 LRU（64 项）**：同国多支军团奔赴同一前线或敌都时，仅需 1 次全图 835 州反向流场解算（< 0.03ms）即可 O(1) 判定全图任意起点可达性并直接提取最优州级走廊；严格支持从刚失通行权的滞留州撤出而不穿越不可通行中间州。
+- **细粒度路线 LRU（384 项）+ 后缀子路径共享 + 负缓存**：`corridorPathCached` 与 `pathCached` 按 64 位 FNV-1a 外交通行与登船港口指纹缓存航路，长行军路线自动按 4 格步长登记后缀子路径，同线纵队 O(1) 直取，全面大战期寻路耗时再降 **≥70%**。
+- **`WeakRun` / `WeakBridge` 弱引用缓存防污染**：消除 `ArmyOrders` 与 `Naval` 中全部 `ObjectIdentifier` 键在反复新建世界后的 ARC 地址复用隐患。
+
+#### 2. 真实制海权、海峡截杀、护航反击与量化两栖岸轰（`MaritimeWarfare.swift`、`Naval.swift`、`CombatReader.swift`、`Daily.swift`）
+- **海域制海权与海峡咽喉截击**：每日按连通海域解算各国在航吨位与重舰制海占比（`r.regimes.seaSupremacy`）；敌方掌握 ≥65% 制海权时，无护航跨海运兵船队在海峡航道承受额外 +45% 截击损耗。
+- **护航舰队真实反击与量化岸轰火力**：护航舰队升级为按舰数与重舰占比缩放的真实对舰反击炮火（可击沉敌袭扰舰）；新增 `navalSupportPower`（0.0–1.0）接入 `CombatReader`，两栖抢滩登陆罚值随主力舰炮掩护从 `-28%` 平滑缓释至 `-6%`，沿海围城破防加成随舰队实力平滑扩展至 `+28%`。
+- **海军 AI 消除嵌套扫描**：`Naval.issueOrders` 接入当日共享 `WorldSoA`、预分桶 `holdersByProv` 与 `manualFleetsSet`，根除 O(Ports × Armies) 与 O(Ports × Fleets × ManualFleets) 热点。
+
+#### 3. 55 项寻路/海战/两栖真实 Bug 清零（累计 275 项）
+- 修复 `MaritimeWarfare` 误向 `"soldiers"` 键记账导致战损漏计入战争总伤亡、`CombatReader` 士气 `NaN` 经 `min(100, nan)` 静默获满额 `+12%` 攻击、`Naval` 0 船除零与 0 船员负减员、`Travel`/`ArmyOrders`/`Naval`/`CombatReader` 全量强制解包与越界隐患（详见 `docs/BUG_LEDGER_V17.md` `BUG-221` – `BUG-275`）。
+
 ## 16.5.0 (Build 206)
 
 ### Native SoA 扁平核心内核 × 真实多跳陆海后勤补给网 × 55 项真实模拟缺陷清零

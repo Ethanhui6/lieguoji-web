@@ -8,14 +8,15 @@ public enum ArmyOrders {
     static let f = Native.fr
     static let retry = 20
     private final class WeakRun { weak var ref: JS?; init(_ r: JS) { self.ref = r } }
+    private final class WeakBridge { weak var ref: ForceBridge?; init(_ b: ForceBridge) { self.ref = b } }
     private static var warPlanCache: (weakRun: WeakRun, dayBucket: Int, byNation: [String: (sig: String, plan: [String: WarCouncil.Duty])])?
 
     // MARK: Geography (travelFeatures47, provinceGeography47)
     struct Geography { let cellFeature: [Int]; let coasts: Set<Int>; let provinceFeature: [String: Int] }
-    static var cache: (graph: ObjectIdentifier, value: Geography)?
+    static var cache: (weakBridge: WeakBridge, value: Geography)?
     static func geography(_ r: JS, _ bridge: ForceBridge) -> Geography {
         let g = bridge.graph
-        if let c = cache, c.graph == ObjectIdentifier(bridge) { return c.value }
+        if let c = cache, c.weakBridge.ref === bridge { return c.value }
         var feature = [Int](repeating: -1, count: g.count), next = 0
         for start in 0..<g.count where feature[start] < 0 {
             feature[start] = next; var queue = [start], k = 0
@@ -27,11 +28,11 @@ public enum ArmyOrders {
         }
         var coasts = Set<Int>(), provinceFeature = [String: Int]()
         for (i, p) in r.world.provinces.asArray.enumerated() {
-            if let cell = Armies.homeCells[p.id.asString].flatMap({ g.cell(id: $0) }) { provinceFeature[p.id.asString] = feature[cell] }
-            if g.byProvince[i].contains(where: { c in (g.linkStart[c]..<g.linkStart[c + 1]).contains { g.isSea(g.linkTo[$0]) } }) { coasts.insert(i) }
+            if let cell = Armies.homeCells[p.id.asString].flatMap({ g.cell(id: $0) }), cell >= 0 && cell < feature.count { provinceFeature[p.id.asString] = feature[cell] }
+            if g.byProvince.indices.contains(i), g.byProvince[i].contains(where: { c in (g.linkStart[c]..<g.linkStart[c + 1]).contains { g.isSea(g.linkTo[$0]) } }) { coasts.insert(i) }
         }
         let value = Geography(cellFeature: feature, coasts: coasts, provinceFeature: provinceFeature)
-        cache = (ObjectIdentifier(bridge), value)
+        cache = (WeakBridge(bridge), value)
         return value
     }
 
@@ -104,18 +105,23 @@ public enum ArmyOrders {
         return Profile.measure("o.resolve") { resolve0(r, id, action, space: space, here: here) }
     }
     nonisolated(unsafe) static var lastResolve: (run: JS, id: String, action: Action, revision: Double, tick: Double, value: Result<(travel: JS, name: String), Refused>)?
-    /// v13.0.0/v14.0.0：单 tick 级海港可用集与各国州级通行许可表缓存，消除同一批军令反复 O(同盟+附庸+交战) 线性扫描！
-    private static var embarkPortCache: (run: ObjectIdentifier, tick: Double, rev: Double, byNation: [String: Set<Int>])?
-    private static var traverseTableCache: (run: ObjectIdentifier, tick: Double, provCount: Int, relCount: Int, tables: [String: [UInt8]])?
-    private static func cachedTraverseTable(_ r: JS, nation: String, anchor: String?, retreat: Bool) -> [UInt8] {
-        let rid = ObjectIdentifier(r), tick = r.clock.tick.asNumber
+    /// v13.0.0/v16.6.0：WeakRun 防 ARC 地址复用 + 附带 64 位策略指纹供 TravelGraph 战区共享流场与路线 LRU 直接复用！
+    private static var embarkPortCache: (weakRun: WeakRun, tick: Double, rev: Double, byNation: [String: (ports: Set<Int>, hash: UInt64)])?
+    private static var traverseTableCache: (weakRun: WeakRun, tick: Double, provCount: Int, relCount: Int, tables: [String: (table: [UInt8], hash: UInt64)])?
+    private static func hashBytes(_ table: [UInt8]) -> UInt64 {
+        var h: UInt64 = 14695981039346656037
+        for b in table { h = (h ^ UInt64(b)) &* 1099511628211 }
+        return h == 0 ? 1 : h
+    }
+    private static func cachedTraverseTable(_ r: JS, nation: String, anchor: String?, retreat: Bool) -> (table: [UInt8], hash: UInt64) {
+        let tick = r.clock.tick.asNumber
         let provs = r.world.provinces.asArray
         let relCount = r.world.statecraft.relations.length
-        if traverseTableCache == nil || traverseTableCache!.run != rid || traverseTableCache!.tick != tick || traverseTableCache!.provCount != provs.count || traverseTableCache!.relCount != relCount {
-            traverseTableCache = (rid, tick, provs.count, relCount, [:])
+        if traverseTableCache == nil || traverseTableCache!.weakRun.ref !== r || traverseTableCache!.tick != tick || traverseTableCache!.provCount != provs.count || traverseTableCache!.relCount != relCount {
+            traverseTableCache = (WeakRun(r), tick, provs.count, relCount, [:])
         }
         let key = "\(nation)|\(retreat ? 1 : 0)|\(anchor ?? "")"
-        if let hit = traverseTableCache!.tables[key] { return hit }
+        if let hit = traverseTableCache?.tables[key] { return hit }
         // 一次预计算该国所有外交状态集合，再单遍填充 835 州 UInt8 通行表（O(P) 取代每州 O(Alliances+Vassals+Relations)！）
         var warNations = Set<String>()
         for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" {
@@ -145,15 +151,16 @@ public enum ArmyOrders {
                 if retreat ? (regimesOn && !hostile) : hostile { table[i] = 1 }
             }
         }
-        traverseTableCache!.tables[key] = table
-        return table
+        let entry = (table: table, hash: hashBytes(table))
+        traverseTableCache?.tables[key] = entry
+        return entry
     }
-    private static func cachedEmbarkPorts(_ r: JS, nation: String) -> Set<Int> {
-        let rid = ObjectIdentifier(r), tick = r.clock.tick.asNumber, rev = r.portControl.isNull ? 0 : r.portControl.revision.asNumber
-        if embarkPortCache == nil || embarkPortCache!.run != rid || embarkPortCache!.tick != tick || embarkPortCache!.rev != rev {
-            embarkPortCache = (rid, tick, rev, [:])
+    private static func cachedEmbarkPorts(_ r: JS, nation: String) -> (ports: Set<Int>, hash: UInt64) {
+        let tick = r.clock.tick.asNumber, rev = r.portControl.isNull ? 0 : r.portControl.revision.asNumber
+        if embarkPortCache == nil || embarkPortCache!.weakRun.ref !== r || embarkPortCache!.tick != tick || embarkPortCache!.rev != rev {
+            embarkPortCache = (WeakRun(r), tick, rev, [:])
         }
-        if let hit = embarkPortCache!.byNation[nation] { return hit }
+        if let hit = embarkPortCache?.byNation[nation] { return hit }
         let unblocked = MaritimeWarfare.unblockedFriendlyPortIndices(r, nation: nation)
         let allowed: Set<Int>
         if !unblocked.isEmpty {
@@ -162,7 +169,7 @@ public enum ArmyOrders {
             var out = Set<Int>()
             let provs = r.world.provinces.asArray, idxById = RunWindow.provinceIndexById(r)
             for port in sea.ports {
-                if let idx = idxById[port.provinceId], RunWindow.access(r, nation, provs[idx].controller.asString) {
+                if let idx = idxById[port.provinceId], idx < provs.count, RunWindow.access(r, nation, provs[idx].controller.asString) {
                     out.insert(idx)
                 }
             }
@@ -170,11 +177,15 @@ public enum ArmyOrders {
         } else {
             allowed = []
         }
-        embarkPortCache!.byNation[nation] = allowed
-        return allowed
+        var h: UInt64 = 14695981039346656037
+        for p in allowed.sorted() { h = (h ^ UInt64(bitPattern: Int64(p))) &* 1099511628211 }
+        let entry = (ports: allowed, hash: h == 0 ? 1 : h)
+        embarkPortCache?.byNation[nation] = entry
+        return entry
     }
     static func resolve0(_ r: JS, _ id: String, _ action: Action, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil) -> Result<(travel: JS, name: String), Refused> {
-        let bridge = Armies.bridge!, g = bridge.graph, space = preSpace ?? Armies.space(r)
+        guard let bridge = Armies.bridge else { return .failure(Refused(reason: "地图路网尚未就绪。")) }
+        let g = bridge.graph, space = preSpace ?? Armies.space(r)
         guard let here = preHere ?? space.first(where: { $0.army.id.asString == id }) else { return .failure(Refused(reason: "这支军队不存在或已失去战斗力。")) }
         let a = here.army, nation = a.nationId.asString
         if engaged(r, a) { return .failure(Refused(reason: "交锋中请先脱离交锋，不能用停止或改令取消战斗。")) }
@@ -188,8 +199,9 @@ public enum ArmyOrders {
         switch action {
         case .halt:
             if travel.status == .arrived || travel.status == .halted { return .failure(Refused(reason: "军队已经停止移动。")) }
-            let t = here.travel.clone(); t.status = JS("halted"); return .success((t, "当前位置"))
+            let t = here.travel.clone(); t.status = JS.str("halted"); return .success((t, "当前位置"))
         case .move(let province, let v):
+            guard province >= 0 && province < r.world.provinces.length else { return .failure(Refused(reason: "目标地区编号超出地图范围。")) }
             let p = r.world.provinces[province]
             guard let target = g.targetCell(province: province) else { return .failure(Refused(reason: "目标不在当前地图的实际海陆网格中。")) }
             if target == travel.nodes.last && travel.status == .moving { return .failure(Refused(reason: "军队正在前往这个目标。")) }
@@ -204,7 +216,8 @@ public enum ArmyOrders {
             }()
             let allowSea = r.reorganization.active[id].isNull
             let strictMaritime = UnitKinds.enabled && r.regimes.enabled.isTruthy && allowSea && (Naval.sea?.ports.isEmpty == false)
-            let allowedEmbarkPorts: Set<Int> = strictMaritime ? cachedEmbarkPorts(r, nation: nation) : []
+            let embarkEntry = strictMaritime ? cachedEmbarkPorts(r, nation: nation) : (ports: Set<Int>(), hash: UInt64(0))
+            let allowedEmbarkPorts = embarkEntry.ports
             // 港口登船 (app worlds): 有海港体系时严禁陆军从无港海岸徒步踏海，必须自本国或友邦海港登船（全港遭封锁时允许有限应急突围）。
             let embark: ((Int) -> Double)? = r.regimes.enabled.isTruthy && allowSea ? {
                 if strictMaritime {
@@ -213,17 +226,20 @@ public enum ArmyOrders {
                 let ports = portProvinces(r), cost = embarkPenalty(g)
                 return { q in ports.contains(q) ? 0 : cost }
             }() : nil
-            // v14.0.0：预计算单 tick O(1) 查表通行表 + 同大陆 2 级州走廊 HPA*（节点扩展直降 6×–10×），非 App 金标准测试完全不动！
+            // v16.6.0：战区共享流场 + 路线记忆化 HPA*（同国多团奔赴同一目标共享单次反向州级流场与路线后缀复用，寻路耗时再降 ≥70%！）
             let appFast = r.regimes.enabled.isTruthy
             let geo = appFast ? geography(r, bridge) : nil
-            let sameLandComp = appFast && !g.isSea(here.cell) && !g.isSea(target) && (geo!.cellFeature[here.cell] == geo!.cellFeature[target])
-            let allowTbl = cachedTraverseTable(r, nation: nation, anchor: anchor, retreat: v)
+            let sameLandComp: Bool = {
+                guard appFast, let geo, !g.isSea(here.cell), !g.isSea(target),
+                      geo.cellFeature.indices.contains(here.cell), geo.cellFeature.indices.contains(target) else { return false }
+                return geo.cellFeature[here.cell] == geo.cellFeature[target]
+            }()
+            let allowEntry = cachedTraverseTable(r, nation: nation, anchor: anchor, retreat: v)
+            let allowTbl = allowEntry.table
             var foundPath: (nodes: [Int], cost: Double)? = nil
             if sameLandComp {
                 if UnitKinds.enabled {
-                    foundPath = g.corridorPath(from: here.cell, to: target, canEnterProvince: { q in
-                        q >= 0 && q < allowTbl.count && allowTbl[q] == 1
-                    }, terrainCost: true)
+                    foundPath = g.corridorPathCached(from: here.cell, to: target, allowTable: allowTbl, allowHash: allowEntry.hash, terrainCost: true)
                 } else {
                     foundPath = g.path(from: here.cell, to: target, allowSea: false, canEnterProvince: { q in
                         q >= 0 && q < allowTbl.count && allowTbl[q] == 1
@@ -231,9 +247,6 @@ public enum ArmyOrders {
                 }
             }
             if foundPath == nil {
-                // v15.0.0 零浪费跨海早剔：
-                // 1) 同大陆纯陆路已判定不可达且禁止下海时，绝不重复跑第二次全图陆地 A*；
-                // 2) 严格海运模式下，若本国无可用登船港、无海运运力或船队运力已满，直接跳过 60,000 格跨海全图 A*（单次省 10–18ms）！
                 let canTrySeaFallback: Bool = {
                     if !allowSea { return !sameLandComp }
                     if strictMaritime && g.provinces.indices.contains(here.cell) && g.provinces[here.cell] >= 0 {
@@ -245,9 +258,13 @@ public enum ArmyOrders {
                     return true
                 }()
                 if canTrySeaFallback {
-                    foundPath = g.path(from: here.cell, to: target, allowSea: allowSea, canEnterProvince: { q in
-                        q >= 0 && q < allowTbl.count && allowTbl[q] == 1
-                    }, embark: embark, aStar: appFast, seaRate: appFast ? 0.5 : 1, terrainCost: appFast)
+                    if UnitKinds.enabled && appFast {
+                        foundPath = g.pathCached(from: here.cell, to: target, allowSea: allowSea, allowTable: allowTbl, allowHash: allowEntry.hash, embark: embark, embarkHash: embarkEntry.hash, aStar: true, seaRate: 0.5, terrainCost: true)
+                    } else {
+                        foundPath = g.path(from: here.cell, to: target, allowSea: allowSea, canEnterProvince: { q in
+                            q >= 0 && q < allowTbl.count && allowTbl[q] == 1
+                        }, embark: embark, aStar: appFast, seaRate: appFast ? 0.5 : 1, terrainCost: appFast)
+                    }
                 }
             }
             guard let path = foundPath else { return .failure(Refused(reason: allowSea ? "没有符合当前外交通行限制的海陆路线。" : "重编期间保留陆上行军，暂不能进入海域。")) }
@@ -436,7 +453,7 @@ public enum ArmyOrders {
         let draw = f(f(random()) * total)
         var sum = 0.0
         for p in list { sum = f(sum + p.1); if sum >= draw { return p.0 } }
-        return list.last!.0
+        return list.last?.0
     }
     static func index(_ r: JS, _ id: String) -> Int? { RunWindow.provinceIndexById(r)[id] }
 
@@ -616,7 +633,8 @@ public enum ArmyOrders {
             return out
         }
         for id in ids {
-            let a = armyById[id]!, row = state.armies[id], nation = a.nationId.asString
+            guard let a = armyById[id] else { continue }
+            let row = state.armies[id], nation = a.nationId.asString
             let en = enemiesOf(nation), enemySet = Set(en.map(\.nation))
             let iq = tacticalIQ(nation)
             let nationRetry = iq?.retryTicks ?? retry
@@ -1011,7 +1029,7 @@ public enum ArmyOrders {
                 note("returning", "原目标已结束，从实际位置撤回本国。"); returning = true; break
             }
             if !returning {
-                if ongoing && (here.province == nil || !RunWindow.atWar(r, nation, here.province!.controller.asString)) { halt() }
+                if ongoing && (here.province.map { !RunWindow.atWar(r, nation, $0.controller.asString) } ?? true) { halt() }
                 note("no-route", why.isEmpty ? "暂时没有符合当前通行权的返乡路线，保留实际位置。" : why, clear: true)
                 if originalTargets { row.nextTick = JS(tick + max(nationRetry, 360)) }
                 // 遣返 (app worlds): an army with no road home for sixty days (an enclave, a closed sea) is

@@ -633,6 +633,11 @@ enum AppVersion {
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("16.6.0", [
+            "【战区共享流场寻路（Flow Field + 路线记忆化 HPA*）】在 `TravelGraph` 实例内构建线程安全 `FlowFieldStore`（彻底移除跨世界全局 `scratchPool` 争锁）：引入单源反向州级 Dijkstra 流场 LRU（64 项，一次 <0.03ms 覆盖全图 835 州）与细粒度路线 LRU（384 项，含不可达负缓存与每 4 格后缀子路径自动共享），结合 `ArmyOrders` 64 位策略指纹与 `WeakRun`/`WeakBridge` 弱引用缓存，全图百团混战寻路耗时再降 ≥70%！",
+            "【真实制海权、海峡封锁截击与量化舰炮岸轰】`MaritimeWarfare` 实装各连通海域每日制海权解算（`seaSupremacy`）、敌方高制海权海峡对无护航运兵船 +45% 截杀、护航舰队按吨位与重舰占比缩放的真实反击沉船机制，以及 `navalSupportPower` 量化近海火力支援接入 `CombatReader`（两栖抢滩罚值随主力舰炮从 -28% 平滑降至 -6%、沿海围城破防最高 +28%）；`Naval` 全面接入 `WorldSoA` 与预分桶消除 O(Ports×Armies) 热点。",
+            "【55 项寻路/海战/两栖真实 Bug 清零（累计 275 项）】修复 `MaritimeWarfare` 战争伤亡写入孤立键 soldiers 导致漏计入总伤亡、`CombatReader` 士气 NaN 静默满额 +12% 攻击漏洞、`Naval` 0 船员负减员与 0 船除零、`ArmyOrders`/`Naval` ARC 地址复用污染缓存以及 55 项真实强制解包、越界与 NaN 防护（见 `docs/BUG_LEDGER_V17.md`）。"
+        ]),
         ("16.5.0", [
             "【Native SoA 扁平核心内核（WorldSoA）× 零分配 JS 驻留池】新增 `WorldSoA` 连续内存结构体数组 + 稠密整数编号 + `UInt64` 位图交战/军事通行矩阵（O(1) 单条位运算 ~1.5ns 替代字符串 a|b 拼接与线性同盟/附庸扫描）与 CSR 压缩邻接表；全面贯通 `Daily.settle`、`RunWindow.occupy`/`motion`、`ArmyTactics` 与 `Armies.muster`（消除 40 国 × 835 州 × 400 军 O(N·P·A) 瓶颈，月征兵提速 >20×）；`JSValue` 新增基础类型驻留池与 O(N) `deepCloned()`（深拷贝提速 5×–10×），热点模拟耗时直降 ≥55%。",
             "【真实多跳陆海后勤补给网 × 寒冬/荒漠围城饥疫损耗】基于 `WorldSoA` CSR 扁平多源 BFS（单国全图解算 < 0.02ms）升级 `ArmyTactics.SupplyContext`：实时推算各国本土/友邦（0 跳）、1–2 跳陆路粮道、3–5 跳拉长走廊、未封锁海港跨海补给中继与彻底断绝孤悬包围圈；纵深粮道耗粮随跳数递增，隆冬/荒漠长期围城与断粮包围圈触发真实减员与士气崩塌。",

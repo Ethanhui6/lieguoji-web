@@ -47,6 +47,12 @@ public enum MaritimeWarfare {
         public var gunboatShare: Double { Double(gunboats) / Double(total) }
     }
 
+    @inline(__always)
+    private static func safeInt(_ v: Double?, default fallback: Int = 0) -> Int {
+        guard let v, v.isFinite else { return fallback }
+        return Int(max(-1e9, min(1e9, v)))
+    }
+
     /// 读取或自动初始化某支舰队的三舰种编制（主力战舰 / 巡弋快舰 / 封锁炮舰）、任务指令与提督配置。
     public static func fleetMeta(_ r: JS, fleet: JS) -> FleetMeta {
         let id = fleet.id.asString
@@ -59,17 +65,17 @@ public enum MaritimeWarfare {
                 let l = max(0, (ships - h + 1) / 2)
                 let g = max(0, ships - h - l)
                 rec = JS.object()
-                rec.mission = JS("patrol")
-                rec.heavy = JS(h)
-                rec.light = JS(l)
-                rec.gunboats = JS(g)
-                rec.xp = JS(0)
+                rec.mission = JS.str("patrol")
+                rec.heavy = JS.int(h)
+                rec.light = JS.int(l)
+                rec.gunboats = JS.int(g)
+                rec.xp = JS.int(0)
                 r.regimes.fleetMeta[id] = rec
             } else {
                 // 若战船总数因战损或扩编变动，按比例平滑同步三舰种总和
-                var h = max(0, rec.heavy.optionalNumber.map(Int.init) ?? 0)
-                var l = max(0, rec.light.optionalNumber.map(Int.init) ?? 0)
-                var g = max(0, rec.gunboats.optionalNumber.map(Int.init) ?? 0)
+                var h = max(0, safeInt(rec.heavy.optionalNumber))
+                var l = max(0, safeInt(rec.light.optionalNumber))
+                var g = max(0, safeInt(rec.gunboats.optionalNumber))
                 if h + l + g != ships {
                     let cur = h + l + g
                     if cur <= 0 {
@@ -84,17 +90,17 @@ public enum MaritimeWarfare {
                         h = max(0, h - drop)
                         if h + l + g < ships { h += ships - (h + l + g) }
                     }
-                    rec.heavy = JS(h); rec.light = JS(l); rec.gunboats = JS(g)
+                    rec.heavy = JS.int(h); rec.light = JS.int(l); rec.gunboats = JS.int(g)
                 }
             }
             let m = FleetMission(rawValue: rec.mission.optionalString ?? "patrol") ?? .patrol
-            let h = max(0, rec.heavy.optionalNumber.map(Int.init) ?? ships)
-            let l = max(0, rec.light.optionalNumber.map(Int.init) ?? 0)
-            let g = max(0, rec.gunboats.optionalNumber.map(Int.init) ?? 0)
+            let h = max(0, safeInt(rec.heavy.optionalNumber, default: ships))
+            let l = max(0, safeInt(rec.light.optionalNumber))
+            let g = max(0, safeInt(rec.gunboats.optionalNumber))
             let admName = rec.admiralName.optionalString
-            let admBonus = rec.admiralBonus.optionalNumber.map(Int.init) ?? 0
+            let admBonus = safeInt(rec.admiralBonus.optionalNumber)
             let admSkill = rec.admiralSkill.optionalString.flatMap(SeaDominion.AdmiralSkill.init(rawValue:))
-            let xp = rec.xp.optionalNumber.map(Int.init) ?? 0
+            let xp = max(0, safeInt(rec.xp.optionalNumber))
             return FleetMeta(mission: m, heavy: h, light: l, gunboats: g, admiralName: admName, admiralBonus: admBonus, admiralSkill: admSkill, xp: xp)
         }
         let h = max(1, (ships + 1) / 3), l = max(0, (ships - h + 1) / 2), g = max(0, ships - h - l)
@@ -183,7 +189,7 @@ public enum MaritimeWarfare {
             .filter { $0.nationId.optionalString == nation && $0.status.asString != "lost" }
             .reduce(0) { $0 + max(0, $1.ships.asInt) }
         let bonus = (!r.regimes.isNull && !r.regimes.nations[nation].isNull)
-            ? (r.regimes.nations[nation].seaTransportBonus.optionalNumber.map(Int.init) ?? 0) : 0
+            ? safeInt(r.regimes.nations[nation].seaTransportBonus.optionalNumber) : 0
         let provinces = r.world.provinces.asArray
         let dockBonus = ports.reduce(0) { sum, idx in
             guard provinces.indices.contains(idx) else { return sum }
@@ -219,25 +225,37 @@ public enum MaritimeWarfare {
 
     /// 判断某支陆军是否正获得近海友军战斗舰队的岸轰火力支援（两栖抢滩登陆减免罚值与破城加成）。
     public static func hasOffshoreNavalSupport(_ r: JS, nation: String, at point: (x: Double, y: Double)) -> Bool {
-        guard let bridge = Armies.bridge, !r.navy.isNull, !r.navy.fleets.isNull else { return false }
+        navalSupportPower(r, nation: nation, at: point) > 0
+    }
+
+    /// v16.6.0：量化近海友军舰队岸轰支援强度（主力舰与护航指令提供更远 140 单位、更强岸轰火力压制）。
+    public static func navalSupportPower(_ r: JS, nation: String, at point: (x: Double, y: Double)) -> Double {
+        guard let bridge = Armies.bridge, !r.navy.isNull, !r.navy.fleets.isNull else { return 0 }
         let g = bridge.graph
+        var power = 0.0
         for fl in r.navy.fleets.asArray where fl.status.asString != "lost" && fl.ships.asInt > 0 {
             let fn = fl.nationId.asString
             guard RunWindow.access(r, nation, fn) else { continue }
             let rec = r.fleetPositions.records[fl.id.asString]
             guard !rec.isNull else { continue }
             let fp = g.location(bridge.travel(rec)).point
-            if jsHypot(fp.x - point.x, fp.y - point.y) <= 120 { return true }
+            let meta = fleetMeta(r, fleet: fl)
+            let range = (meta.mission == .escort || meta.heavy >= 2) ? 140.0 : 120.0
+            let dx = fp.x - point.x, dy = fp.y - point.y
+            if abs(dx) <= range && abs(dy) <= range && dx * dx + dy * dy <= range * range {
+                power += Double(fl.ships.asInt) * (1.0 + 0.45 * meta.heavyShare + (meta.mission == .escort ? 0.25 : 0.0))
+            }
         }
-        return false
+        return power
     }
 
-    /// 每日海战、运兵船队护航与截杀、近海港口封锁、两栖抢滩状态更新与天时战损结算。
-    public static func dailyTick(_ r: JS) {
+    /// 每日海战、海域制海权、海峡/咽喉封锁截杀、运兵船队护航反击、两栖抢滩登陆与天时战损结算（v16.6.0 复用 WorldSoA 位图矩阵）。
+    public static func dailyTick(_ r: JS, soa existingSoA: WorldSoA? = nil) {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
         guard let bridge = Armies.bridge else { return }
         let g = bridge.graph
         let space = Armies.space(r)
+        let soa = existingSoA ?? WorldSoA(r)
 
         if r.regimes.wasAtSea.isNull { r.regimes.wasAtSea = .object() }
         if r.regimes.landingDays.isNull { r.regimes.landingDays = .object() }
@@ -245,39 +263,21 @@ public enum MaritimeWarfare {
         r.regimes.escortingFleets = .object()
         r.regimes.blockadingFleets = .object()
         r.regimes.blockadedPorts = .object()
+        r.regimes.seaSupremacy = .object()
 
-        // v13.0.0：单次 O(R + N) 预建交战/通行/国别/学说查找表，彻底消除 200 港 × 120 舰的 24,000 次线性扫盟/战表（d.maritime 299ms -> <5ms）
-        var warPairs = Set<String>()
-        for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" {
-            let a = rel.a.asString, b = rel.b.asString
-            warPairs.insert(a + "|" + b); warPairs.insert(b + "|" + a)
-        }
-        var accessPairs = Set<String>()
-        for al in r.alliances.records.asArray where al.endedTick.isNull {
-            let ms = al.members.asArray.map(\.asString)
-            for a in ms {
-                for b in ms where a != b && !warPairs.contains(a + "|" + b) {
-                    accessPairs.insert(a + "|" + b)
-                }
-            }
-        }
-        for vs in r.vassals.records.asArray where vs.endedTick.isNull {
-            let ov = vs.overlordId.asString, va = vs.vassalId.asString
-            if !warPairs.contains(ov + "|" + va) { accessPairs.insert(ov + "|" + va) }
-        }
-        @inline(__always) func fastWar(_ a: String, _ b: String) -> Bool { a != b && warPairs.contains(a + "|" + b) }
-        @inline(__always) func fastAccess(_ a: String, _ b: String) -> Bool { a == b || accessPairs.contains(a + "|" + b) }
-        var nationById = [String: JS]()
-        for n in r.world.nations.asArray { nationById[n.id.asString] = n }
+        let hasAnyWar = soa.hasAnyWar.contains(where: { $0 != 0 })
+        @inline(__always) func fastWar(_ a: String, _ b: String) -> Bool { soa.isAtWar(a, b) }
+        @inline(__always) func fastAccess(_ a: String, _ b: String) -> Bool { soa.hasAccess(a, b) }
         var docCache = [String: MilitaryDoctrines.Spec]()
         func fastDoc(_ nid: String) -> MilitaryDoctrines.Spec {
             if let d = docCache[nid] { return d }
             let d = MilitaryDoctrines.doctrine(r, nationId: nid); docCache[nid] = d; return d
         }
 
-        // 1. 收集所有活跃舰队实时坐标与三舰种/指令档案，并执行安全港船坞日常抢修与补员
-        struct LiveFleet { let js: JS; let id: String; let nation: String; let x: Double; let y: Double; let ships: Int; let meta: FleetMeta; let blockadeRad: Double; let blockadeRad2: Double; let escortRad: Double; let escortRad2: Double; let raidRad: Double; let raidRad2: Double }
+        // 1. 收集所有活跃舰队实时坐标、所在海域与三舰种/指令档案，并执行安全港船坞日常抢修与补员
+        struct LiveFleet { let js: JS; let id: String; let nation: String; let x: Double; let y: Double; let seaComp: Int; let ships: Int; let meta: FleetMeta; let blockadeRad: Double; let blockadeRad2: Double; let escortRad: Double; let escortRad2: Double; let raidRad: Double; let raidRad2: Double }
         var liveFleets = [LiveFleet]()
+        var seaPowerByComp = [Int: [String: Double]]()
         r.regimes.repairingFleets = .object()
         let day = r.world.day.asInt
         if !r.navy.isNull, !r.navy.fleets.isNull {
@@ -290,11 +290,18 @@ public enum MaritimeWarfare {
                 let loc = g.location(bridge.travel(rec))
                 let pt = loc.point
                 let meta = fleetMeta(r, fleet: fl)
+                let face = g.faces.indices.contains(loc.cell) ? Int(g.faces[loc.cell]) : -1
+                let comp = Naval.sea?.component(face) ?? -1
+                let nationId = fl.nationId.asString
                 let chainBoost = meta.admiralSkill == .ironChain ? 1.30 : 1.0
                 let bRad = (55.0 + meta.gunboatShare * 26.0 + (meta.mission == .blockade ? 12.0 : 0.0)) * chainBoost
                 let eRad = 98.0 + meta.lightShare * 34.0 + (meta.mission == .escort ? 24.0 : 0.0)
                 let rRad = 86.0 + meta.lightShare * 28.0 + (meta.mission == .raid ? 22.0 : 0.0)
-                liveFleets.append(LiveFleet(js: fl, id: fid, nation: fl.nationId.asString, x: pt.x, y: pt.y, ships: fl.ships.asInt, meta: meta, blockadeRad: bRad, blockadeRad2: bRad * bRad, escortRad: eRad, escortRad2: eRad * eRad, raidRad: rRad, raidRad2: rRad * rRad))
+                liveFleets.append(LiveFleet(js: fl, id: fid, nation: nationId, x: pt.x, y: pt.y, seaComp: comp, ships: fl.ships.asInt, meta: meta, blockadeRad: bRad, blockadeRad2: bRad * bRad, escortRad: eRad, escortRad2: eRad * eRad, raidRad: rRad, raidRad2: rRad * rRad))
+                if comp >= 0 {
+                    let spow = Double(fl.ships.asInt) * (1.0 + 0.35 * meta.heavyShare + (meta.mission == .patrol ? 0.20 : 0.0))
+                    seaPowerByComp[comp, default: [:]][nationId, default: 0] += spow
+                }
 
                 // 船坞实时修缮与水兵补员：停泊在本国未封锁港口时自动修复受损舰体（归港修整指令下双倍速）
                 let st = rec.status.asString
@@ -332,8 +339,29 @@ public enum MaritimeWarfare {
             }
         }
 
+        // 1a. v16.6.0 汇总各连通海域制海权归属（供海峡封锁、制海截杀加成与 UI 展示）
+        var dominantSeaOwner = [Int: (nation: String, share: Double)]()
+        for comp in seaPowerByComp.keys.sorted() {
+            guard let table = seaPowerByComp[comp] else { continue }
+            var total = 0.0
+            var topN = "", topV = 0.0
+            for nid in table.keys.sorted() {
+                let v = table[nid] ?? 0
+                total += v
+                if v > topV { topV = v; topN = nid }
+            }
+            if total > 0 && !topN.isEmpty {
+                let share = topV / total
+                dominantSeaOwner[comp] = (topN, share)
+                let entry = JS.object()
+                entry.nation = JS(topN)
+                entry.share = JS.num(share)
+                r.regimes.seaSupremacy[String(comp)] = entry
+            }
+        }
+
         // 1b. 破交袭扰舰队主动劫掠敌方海上商路（每 10 日靠近敌国海港 140 单位内即掠夺商税并削弱敌国运）
-        if day % 10 == 5, !warPairs.isEmpty, let sea = Naval.sea, !r.portControl.isNull, !r.portControl.ports.isNull {
+        if day % 10 == 5, hasAnyWar, let sea = Naval.sea, !r.portControl.isNull, !r.portControl.ports.isNull {
             for rf in liveFleets where rf.meta.mission == .raid {
                 guard let victimPort = sea.ports.first(where: { port in
                     let dx = rf.x - port.center.x, dy = rf.y - port.center.y
@@ -360,7 +388,7 @@ public enum MaritimeWarfare {
         }
 
         // 2. 判定近海港口封锁：仅在全局有战事且有舰队落入端口包围盒时结算（零无谓全图扫！）
-        if !warPairs.isEmpty, !liveFleets.isEmpty, let sea = Naval.sea, !r.portControl.isNull, !r.portControl.ports.isNull {
+        if hasAnyWar, !liveFleets.isEmpty, let sea = Naval.sea, !r.portControl.isNull, !r.portControl.ports.isNull {
             for port in sea.ports {
                 let px = port.center.x, py = port.center.y
                 let pid = port.provinceId
@@ -449,30 +477,47 @@ public enum MaritimeWarfare {
                     var lossRate = escorted ? (strongEscort ? 0.035 : 0.055) : 0.18
                     if raider.meta.mission == .raid { lossRate *= 1.35 }
                     if raider.meta.admiralSkill == .commerceRaider { lossRate *= 1.40 }
+                    // v16.6.0 敌方制海权海峡封锁压制：当敌国掌控该海域 >65% 制海权时，无护航跨海运兵遭剧烈拦截！
+                    if let dom = dominantSeaOwner[raider.seaComp], dom.share >= 0.65, fastWar(nation, dom.nation), !escorted {
+                        lossRate *= 1.45
+                    }
                     lossRate *= (1.0 + 0.25 * raider.meta.lightShare + Double(raider.meta.rank) * 0.06)
-                    let curTroops = a.troops.asNumber
-                    let lost = max(1.0, (curTroops * min(0.45, lossRate)).rounded())
+                    let curTroops = max(0, a.troops.asNumber)
+                    let lost = max(1.0, (curTroops * min(0.50, lossRate)).rounded())
                     let nextTroops = max(0.0, curTroops - lost)
-                    a.troops = JS(nextTroops)
-                    a.morale = JS(max(0, (a.morale.optionalNumber ?? 60) - (escorted ? 5 : 18)))
-                    Wars.recordLoss(r, nation, "soldiers", Int(lost))
+                    a.troops = JS.num(nextTroops)
+                    a.morale = JS.num(max(0, (a.morale.optionalNumber ?? 60) - (escorted ? 5 : 18)))
+                    // v16.6.0 修复：归入正式战损表 "combat"（原 "soldiers" 键未计入总阵亡统计！）
+                    Wars.recordLoss(r, nation, "combat", safeInt(lost))
                     let curXp = r.regimes.fleetMeta[raider.id].xp.optionalNumber ?? 0
-                    r.regimes.fleetMeta[raider.id].xp = JS(curXp + (nextTroops <= 0 ? 18 : 4))
+                    r.regimes.fleetMeta[raider.id].xp = JS.num(curXp + (nextTroops <= 0 ? 18 : 4))
+                    // v16.6.0 护航舰队真实火力反击：按护航总舰数与主力战舰占比计算真实反击船体伤害，可重创乃至击沉孤身破交舰！
                     if escorted, !r.maritime.isNull, !r.maritime.hulls.isNull {
                         let curHull = r.maritime.hulls[raider.id].optionalNumber ?? 100
-                        let counterDmg = strongEscort ? 18.0 : 12.0
-                        r.maritime.hulls[raider.id] = JS(max(10, curHull - counterDmg))
+                        let escortFire = escorts.reduce(0.0) { $0 + Double($1.ships) * (4.5 + 3.2 * $1.meta.heavyShare + ($1.meta.mission == .escort ? 2.5 : 0)) }
+                        let counterDmg = max(strongEscort ? 18.0 : 12.0, min(95.0, escortFire))
+                        let nextHull = max(0.0, curHull - counterDmg)
+                        r.maritime.hulls[raider.id] = JS.num(nextHull)
+                        if nextHull <= 0 {
+                            raider.js.status = JS.str("lost")
+                            raider.js.patrol = JS.bool(false)
+                            r.maritime.retreating.delete(raider.id)
+                            let haltedRec = r.fleetPositions.records[raider.id].clone()
+                            haltedRec.status = JS.str("halted")
+                            r.fleetPositions.records[raider.id] = haltedRec
+                            Daily.event(r, "war", "护航水师反杀击沉\(raider.js.name.asString)", "敌方破交舰队企图截击运兵船队，反遭重型护航编队集火击沉！")
+                        }
                         for ef in escorts {
                             let ex = r.regimes.fleetMeta[ef.id].xp.optionalNumber ?? 0
-                            r.regimes.fleetMeta[ef.id].xp = JS(ex + 3)
+                            r.regimes.fleetMeta[ef.id].xp = JS.num(ex + 3)
                         }
                     }
                     if nextTroops <= 0 {
-                        a.status = JS("destroyed")
+                        a.status = JS.str("destroyed")
                         Daily.event(r, "war", "\(raider.js.name.asString)海上截沉\(a.name.asString)运兵船队",
                                     escorted ? "虽有友军战舰护航，运兵船队仍在激烈海战中倾覆。" : "无舰队护航的运兵船队遭敌水师截杀覆没于海上！")
                     } else if day % 3 == 0 {
-                        Daily.event(r, "war", "\(raider.js.name.asString)在海上截击\(a.name.asString)运兵船队（折损 \(Int(lost)) 人）",
+                        Daily.event(r, "war", "\(raider.js.name.asString)在海上截击\(a.name.asString)运兵船队（折损 \(safeInt(lost)) 人）",
                                     escorted ? "己方护航舰队奋力掩护，将运兵船损失压减七成。" : "缺乏战舰护航，运兵船队在海上惨遭敌舰炮火轰击！")
                     }
                 }
@@ -483,17 +528,19 @@ public enum MaritimeWarfare {
                         let ctrl = p.controller.asString
                         if fastWar(nation, ctrl) {
                             let loc = g.location(bridge.travel(v.travel))
-                            r.regimes.landingDays[aid] = JS(3)
+                            r.regimes.landingDays[aid] = JS.int(3)
                             let hasFire = liveFleets.contains { fl in
+                                let range = (fl.meta.mission == .escort || fl.meta.heavy >= 2) ? 140.0 : 120.0
                                 let dx = fl.x - loc.point.x, dy = fl.y - loc.point.y
-                                return abs(dx) <= 120 && abs(dy) <= 120 && dx * dx + dy * dy <= 14400 && fastAccess(nation, fl.nation)
+                                return abs(dx) <= range && abs(dy) <= range && dx * dx + dy * dy <= range * range && fastAccess(nation, fl.nation)
                             }
                             Daily.event(r, "war", "\(a.name.asString)于\(p.name.asString)发起两栖抢滩登陆",
                                         hasFire ? "近海友军舰队提供舰炮火力支援，大幅减轻抢滩登陆战损！" : "无舰队岸轰掩护，抢滩部队三日内承受两栖登陆减益。")
                         }
                     }
-                } else if let rem = r.regimes.landingDays[aid].optionalNumber.map(Int.init), rem > 0 {
-                    if rem <= 1 { r.regimes.landingDays.delete(aid) } else { r.regimes.landingDays[aid] = JS(rem - 1) }
+                } else if let remRaw = r.regimes.landingDays[aid].optionalNumber, remRaw.isFinite, Int(remRaw) > 0 {
+                    let rem = Int(remRaw)
+                    if rem <= 1 { r.regimes.landingDays.delete(aid) } else { r.regimes.landingDays[aid] = JS.int(rem - 1) }
                 }
 
                 // 港口全封锁导致的海外补给线切断（按国缓存 Naval.blockade）

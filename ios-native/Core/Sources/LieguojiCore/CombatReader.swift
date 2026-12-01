@@ -34,8 +34,9 @@ public enum CombatReader {
     static func blockaded(_ r: JS, _ p: JS) -> Bool {
         let port = r.portControl.ports[p.id.asString]
         if port.isNull { return false }
-        let land = port.landOwnerId.optionalString, occupier = port.occupierId.optionalString
-        return land == p.controller.asString && land != occupier && r.world.nations.asArray.contains { $0.id.optionalString == land } && r.world.nations.asArray.contains { $0.id.optionalString == occupier }
+        guard let land = port.landOwnerId.optionalString, let occupier = port.occupierId.optionalString,
+              land == p.controller.asString, land != occupier else { return false }
+        return r.world.nations.asArray.contains { $0.id.optionalString == land } && r.world.nations.asArray.contains { $0.id.optionalString == occupier }
     }
     /// inputsAt: the army as if standing in province `index` (nil: at sea).
     public static func inputs(_ r: JS, _ a: JS, _ index: Int?) -> MilitaryState.Combat {
@@ -45,21 +46,24 @@ public enum CombatReader {
     /// v14.0.0：支持调用方（`RunWindow.occupy` / `RunWindow.volley`）在同一轮结算内复用同一份全图 835 州 `SupplyContext`，消除每军重复 BFS 建图！
     public static func inputs(_ r: JS, _ a: JS, _ index: Int?, supplyCtx sharedSupply: inout ArmyTactics.SupplyContext?) -> MilitaryState.Combat {
         let nation = a.nationId.asString, state = r.upperCombat.nations[nation], snapshot = r.combatPersonnel.armies[a.id.asString], base = r.upperCombat.armies[a.id.asString]
-        let p: JS? = index.map { r.world.provinces[$0] }
+        let p: JS? = index.flatMap { ($0 >= 0 && $0 < r.world.provinces.length) ? r.world.provinces[$0] : nil }
         let owner = p.map { r.upperCombat.nations[$0.controller.asString] }, defense = p.map { r.upperCombat.provinces[$0.id.asString] }
-        let attacking = p == nil || p!.controller.asString != nation
+        let attacking = p.map { $0.controller.asString != nation } ?? true
         let traits = Set(state.traits.asArray.map(\.asString)), politics = polityCombat[state.polity.asString] ?? (1, 1)
         let land = p.map { r.terrainContext.provinces[$0.id.asString] }
         let leaderId = r.people.nations[nation].leaderId
         let leader = Regimes.governor(r, nation) ?? (leaderId.isNull ? nil : People.person(r, leaderId.asInt))
         let wars = Offices.wars(r, nation)
-        let enemy: String? = p != nil && attacking ? p!.controller.asString : wars.count == 1 ? wars[0].enemy : nil
+        let enemy: String? = (attacking ? p?.controller.asString : nil) ?? (wars.count == 1 ? wars[0].enemy : nil)
         let official = militaryLeaderSkill(r, nation, enemy: enemy) ?? leader.map { People.skills($0).military } ?? 50
         var provinceDefense = 1.0
-        if let d = defense { provinceDefense = !d.locked.isTruthy && d.manualSet.isTruthy && d.manualFortress.isTruthy ? 3 : min(10, max(1, f(d.storedDefense.asNumber))) }
+        if let d = defense {
+            let stored = d.storedDefense.asNumber
+            provinceDefense = !d.locked.isTruthy && d.manualSet.isTruthy && d.manualFortress.isTruthy ? 3 : min(10, max(1, f(stored.isFinite ? stored : 1.0)))
+        }
         // 本作规则：天然地形守险（山地/沼泽/深林）为守军提供温和而真实的城防与据险修正，平畴则更利于攻防展开。
         if UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy, let land {
-            let ratios = land.biomes.isNull ? [] : land.biomes.asArray.map(\.asNumber)
+            let ratios = land.biomes.isNull ? [] : land.biomes.asArray.map { let v = $0.asNumber; return v.isFinite ? v : -1.0 }
             let main = ratios.indices.max { ratios[$0] < ratios[$1] } ?? 4
             let bonus = ForceMotion.terrainProfile(biome: main, mountain: land.mountain.isTruthy).defenseBonus
             // 仅将天然地利温和叠加到防御修正（最大 ±20%），与兵种地形表协同发挥战略纵深
@@ -148,22 +152,27 @@ public enum CombatReader {
             if let cultDoc = CultureDoctrines.forNation(r, nation), cultDoc.siegeBonus != 0 {
                 dmgProv = f(dmgProv * f(1.0 + cultDoc.siegeBonus / 100.0))
             }
-            // 两栖抢滩登陆罚值（-28%）与近海友军舰队持久舰炮岸轰支援（不仅限于抢滩三日，沿海围城/进攻全程享 +22% 破城与 +10% 进攻火力！）
-            var offshoreFire = false
+            // v16.6.0 两栖抢滩登陆罚值与量化舰炮岸轰火力支援（按主力舰队规模/重舰占比与海域制海权平滑缩放，0~1.0）
+            var offshorePower = 0.0
             if attacking, let bridge = Armies.bridge {
                 let rec = r.armyPositions.records[aid]
-                if !rec.isNull {
-                    let pt = bridge.graph.location(bridge.travel(rec)).point
-                    offshoreFire = MaritimeWarfare.hasOffshoreNavalSupport(r, nation: nation, at: (pt.x, pt.y))
+                if !rec.isNull, rec.nodes.length > 0 {
+                    let tr = bridge.travel(rec)
+                    if !tr.nodes.isEmpty {
+                        let pt = bridge.graph.location(tr).point
+                        offshorePower = MaritimeWarfare.navalSupportPower(r, nation: nation, at: (pt.x, pt.y))
+                    }
                 }
             }
             if !r.regimes.landingDays.isNull, (r.regimes.landingDays[aid].optionalNumber ?? 0) > 0, attacking {
-                polAtk = f(polAtk * f(offshoreFire ? 0.92 : 0.72))
-                if offshoreFire { dmgProv = f(dmgProv * f(1.25)) }
-            } else if offshoreFire, attacking, let pObj = p, let sea = Naval.sea,
+                // 无舰炮支援时抢滩罚值 -28%（0.72）；满编主力舰队掩护可压降至 -6%（0.94）并附加 +28% 破城轰击
+                let landingMul = 0.72 + offshorePower * 0.22
+                polAtk = f(polAtk * f(landingMul))
+                if offshorePower > 0.05 { dmgProv = f(dmgProv * f(1.0 + offshorePower * 0.28)) }
+            } else if offshorePower > 0.05, attacking, let pObj = p, let sea = Naval.sea,
                       sea.ports.contains(where: { $0.provinceId == pObj.id.asString }) {
-                polAtk = f(polAtk * f(1.10))
-                dmgProv = f(dmgProv * f(1.22))
+                polAtk = f(polAtk * f(1.0 + offshorePower * 0.14))
+                dmgProv = f(dmgProv * f(1.0 + offshorePower * 0.28))
             }
             // 海外补给线遭敌舰封锁切断：攻防各降 12%
             if !r.regimes.seaSupplyCut.isNull, r.regimes.seaSupplyCut[aid].isTruthy {
@@ -171,14 +180,16 @@ public enum CombatReader {
                 polDef = f(polDef * f(0.88))
             }
             // v14.0.0 跨军团复用单次 SupplyContext（占领/齐射全轮共享同一 835 州补给图，彻底消除重复 BFS！）
-            if sharedSupply == nil { sharedSupply = ArmyTactics.SupplyContext(r) }
+            var supply = sharedSupply ?? ArmyTactics.SupplyContext(r)
+            defer { sharedSupply = supply }
             // 合围断道战力重挫（−22%）：孤军被敌包围且无海路接济时陷入绝境
-            if ArmyTactics.isEncircled(r, army: a, provinceIndex: index, ctx: &sharedSupply!) {
+            if ArmyTactics.isEncircled(r, army: a, provinceIndex: index, ctx: &supply) {
                 polAtk = f(polAtk * f(0.78))
                 polDef = f(polDef * f(0.78))
             }
             // 真实士气杠杆：高昂士气（≥80）激发至高 +12% 突击锐气；士气崩塌（<35）导致至多 −25% 战力溃散
-            let moraleVal = max(0.0, min(100.0, a.morale.optionalNumber ?? 80.0))
+            let rawMorale = a.morale.optionalNumber ?? 80.0
+            let moraleVal = max(0.0, min(100.0, rawMorale.isFinite ? rawMorale : 80.0))
             if moraleVal >= 80.0 {
                 let mf = f(1.0 + ((moraleVal - 80.0) / 20.0) * 0.12)
                 polAtk = f(polAtk * mf)
@@ -196,7 +207,7 @@ public enum CombatReader {
             let form = ArmyTactics.formation(r, armyId: aid)
             let fldOrder = ArmyTactics.fieldOrder(r, armyId: aid)
             let vet = ArmyTactics.veterancyInfo(r, armyId: aid, nationId: nation)
-            let sup = ArmyTactics.supplyStatus(r, army: a, provinceIndex: index, ctx: &sharedSupply!)
+            let sup = ArmyTactics.supplyStatus(r, army: a, provinceIndex: index, ctx: &supply)
             let role = UnitKinds.byKey[unitKey]?.role
             var formAtk = form.attackFactor
             if form == .wedge && (role == .cavalry || role == .heavy || role == .horseArcher) { formAtk += 0.06 }
@@ -232,8 +243,9 @@ public enum CombatReader {
             if let armyCmd = MilitaryDoctrines.commander(r, armyId: aid) {
                 let milDelta = Double(armyCmd.military - 72) * 0.0085
                 let cmdMul = f(max(0.85, min(1.38, 1.0 + milDelta)))
-                polAtk = f(polAtk * (attacking ? cmdMul : f(1.0 + milDelta * 0.7)))
-                polDef = f(polDef * (attacking ? f(1.0 + milDelta * 0.7) : cmdMul))
+                let offMul = f(max(0.88, min(1.28, 1.0 + milDelta * 0.7)))
+                polAtk = f(polAtk * (attacking ? cmdMul : offMul))
+                polDef = f(polDef * (attacking ? offMul : cmdMul))
                 if armyCmd.tacticTag.contains("闪电") || armyCmd.tacticTag.contains("突破") {
                     if attacking { polAtk = f(polAtk * f(1.08)); dmgProv = f(dmgProv * f(1.12)) }
                 } else if armyCmd.tacticTag.contains("防") || armyCmd.tacticTag.contains("天炉") || armyCmd.tacticTag.contains("坚守") {

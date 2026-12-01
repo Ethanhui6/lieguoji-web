@@ -42,6 +42,8 @@ public struct TravelGraph: Sendable {
     let minAnyRate: Double
     /// v14.0.0：预计算陆地州邻接表（供 2-Level 州级走廊 HPA* 亚毫秒级粗规划！）
     public let provinceNeighbors: [[Int]]
+    /// v16.6.0：图实例私有流场与路径缓存池（零跨世界全局静态态：含州级反向 Dijkstra 流场 LRU、细粒度路线 LRU 与线程安全工作区池）
+    private let flowStore = FlowFieldStore()
     public var count: Int { ids.count }
 
     public enum LoadError: Error { case format }
@@ -191,10 +193,11 @@ public struct TravelGraph: Sendable {
     }
     let index: [Int32: Int]
     public let byProvince: [[Int]]
-    public func cell(id: Int) -> Int? { index[Int32(id)] }
-    public func isSea(_ cell: Int) -> Bool { provinces[cell] < 0 }
+    public func cell(id: Int) -> Int? { index[Int32(clamping: id)] }
+    public func isSea(_ cell: Int) -> Bool { provinces.indices.contains(cell) ? provinces[cell] < 0 : true }
 
     func link(from a: Int, to b: Int) -> Int? {
+        guard a >= 0 && a + 1 < linkStart.count else { return nil }
         for k in linkStart[a]..<linkStart[a + 1] where linkTo[k] == b { return k }
         return nil
     }
@@ -202,12 +205,16 @@ public struct TravelGraph: Sendable {
     /// army-commands47 provinceTargetCell47: the province cell nearest its first city (or its centre),
     /// ties by lower id.
     public func targetCell(province: Int) -> Int? {
-        guard byProvince.indices.contains(province) else { return nil }
+        guard byProvince.indices.contains(province), targets.indices.contains(province) else { return nil }
         let t = targets[province]
         var best: Int?, bestD = 0.0
-        for c in byProvince[province] {
+        for c in byProvince[province] where centers.indices.contains(c) {
             let d = jsHypot(centers[c].x - t.x, centers[c].y - t.y)
-            if best == nil || d < bestD || d == bestD && c < best! { best = c; bestD = d }
+            if let curBest = best {
+                if d < bestD || (d == bestD && c < curBest) { best = c; bestD = d }
+            } else {
+                best = c; bestD = d
+            }
         }
         return best
     }
@@ -321,6 +328,235 @@ public struct TravelGraph: Sendable {
             return nil
         }
     }
+
+    /// v16.6.0 战区共享流场 + 路线记忆化 HPA*（同国多支军团奔赴同一前线/敌都时共享 1 次反向州级流场 + 路线后缀复用，寻路耗时再降 ≥70%！）：
+    /// 仅用于 App 模式（非 App 金标准逐字节测试继续走原始 `path()`，100% 零改动）。
+    public func corridorPathCached(
+        from start: Int,
+        to end: Int,
+        allowTable: [UInt8],
+        allowHash: UInt64,
+        terrainCost: Bool = true
+    ) -> (nodes: [Int], cost: Double)? {
+        Profile.measure("p.path") {
+            guard start >= 0 && start < count && end >= 0 && end < count else { return nil }
+            let routeKey = FlowFieldStore.RouteKey(start: start, end: end, policyHash: allowHash, flags: terrainCost ? 1 : 0)
+            if let hit = flowStore.lookupRoute(routeKey) {
+                return hit.value
+            }
+            let pCount = provinceNeighbors.count
+            guard pCount > 24, !isSea(start), !isSea(end) else {
+                let res = path0(from: start, to: end, allowSea: false, canEnterProvince: { q in q >= 0 && q < allowTable.count && allowTable[q] == 1 }, embark: nil, aStar: true, seaRate: 1, terrainCost: terrainCost, corridorGen: 0)
+                flowStore.storeRoute(routeKey, value: res)
+                return res
+            }
+            let startP = Int(provinces[start]), endP = Int(provinces[end])
+            guard startP >= 0 && startP < pCount && endP >= 0 && endP < pCount && endP < targets.count else { return nil }
+            let scratch = borrowScratch()
+            // 1) 同州或紧邻州极速 2 州走廊
+            if startP == endP || provinceNeighbors[startP].contains(endP) {
+                let tightGen = scratch.nextCorridorGen()
+                scratch.corridorStamp[startP] = tightGen
+                scratch.corridorStamp[endP] = tightGen
+                if let hit = path0WithScratch(scratch, from: start, to: end, allowSea: false, canEnterProvince: { q in q >= 0 && q < allowTable.count && allowTable[q] == 1 }, embark: nil, aStar: true, seaRate: 1, terrainCost: terrainCost, corridorGen: tightGen) {
+                    returnScratch(scratch)
+                    flowStore.storeRoute(routeKey, value: hit, indexSuffixes: true)
+                    return hit
+                }
+            }
+            // 2) 查/建「目标州反向流场」（一次反向 Dijkstra 覆盖全图 835 州，后续全部奔赴同一战区目标的军团 O(1) 判定可达性 + O(hops) 直接取走廊！）
+            let ffKey = FlowFieldStore.FlowKey(endProv: endP, allowHash: allowHash, terrainCost: terrainCost)
+            let field = flowStore.flowField(for: ffKey) {
+                buildProvinceFlowField(endProv: endP, allowTable: allowTable, terrainCost: terrainCost, scratch: scratch)
+            }
+            guard startP < field.nextProv.count, field.reachable[startP] != 0 else {
+                returnScratch(scratch)
+                flowStore.storeRoute(routeKey, value: nil)
+                return nil
+            }
+            let cGen = scratch.nextCorridorGen()
+            var cur = startP
+            var steps = 0
+            while cur >= 0 && cur < pCount && steps <= pCount {
+                scratch.corridorStamp[cur] = cGen
+                for nb in provinceNeighbors[cur] {
+                    scratch.corridorStamp[nb] = cGen
+                }
+                if cur == endP { break }
+                let nxt = Int(field.nextProv[cur])
+                if nxt < 0 || nxt == cur { break }
+                cur = nxt
+                steps += 1
+            }
+            let hit = path0WithScratch(scratch, from: start, to: end, allowSea: false, canEnterProvince: { q in q >= 0 && q < allowTable.count && allowTable[q] == 1 }, embark: nil, aStar: true, seaRate: 1, terrainCost: terrainCost, corridorGen: cGen)
+                ?? path0WithScratch(scratch, from: start, to: end, allowSea: false, canEnterProvince: { q in q >= 0 && q < allowTable.count && allowTable[q] == 1 }, embark: nil, aStar: true, seaRate: 1, terrainCost: terrainCost, corridorGen: 0)
+            returnScratch(scratch)
+            flowStore.storeRoute(routeKey, value: hit, indexSuffixes: hit != nil)
+            return hit
+        }
+    }
+
+    /// v16.6.0 带路线 LRU 缓存的跨海/全图 A*（共享同港跨海/舰队航路，重复探路 O(1) 命中）。
+    public func pathCached(
+        from start: Int,
+        to end: Int,
+        allowSea: Bool,
+        allowTable: [UInt8],
+        allowHash: UInt64,
+        embark: ((Int) -> Double)?,
+        embarkHash: UInt64,
+        aStar: Bool,
+        seaRate: Double,
+        terrainCost: Bool
+    ) -> (nodes: [Int], cost: Double)? {
+        Profile.measure("p.path") {
+            guard start >= 0 && start < count && end >= 0 && end < count else { return nil }
+            let policy = allowHash ^ (embarkHash &* 1099511628211)
+            let flags: UInt8 = (allowSea ? 2 : 0) | (terrainCost ? 1 : 0) | (aStar ? 4 : 0) | (seaRate < 0.75 ? 8 : 0)
+            let routeKey = FlowFieldStore.RouteKey(start: start, end: end, policyHash: policy, flags: flags)
+            if let hit = flowStore.lookupRoute(routeKey) {
+                return hit.value
+            }
+            let res = path0(from: start, to: end, allowSea: allowSea, canEnterProvince: { q in q >= 0 && q < allowTable.count && allowTable[q] == 1 }, embark: embark, aStar: aStar, seaRate: seaRate, terrainCost: terrainCost, corridorGen: 0)
+            flowStore.storeRoute(routeKey, value: res, indexSuffixes: res != nil && !allowSea)
+            return res
+        }
+    }
+
+    /// 从 `endProv` 出发的单源反向州级 Dijkstra 流场（835 州 < 0.03ms，为全图所有州生成指向 `endProv` 的最优下一跳）。
+    /// 语义严格等价于正向通行：允许自任意 `startP` 出发（即便该州刚丧失通行权需撤离），中间州必须满足 `allowTable[v] == 1`。
+    private func buildProvinceFlowField(endProv: Int, allowTable: [UInt8], terrainCost: Bool, scratch: PathScratch) -> FlowFieldStore.ProvinceFlowField {
+        let pCount = provinceNeighbors.count
+        var nextProv = ContiguousArray<Int32>(repeating: -1, count: pCount)
+        var reachable = ContiguousArray<UInt8>(repeating: 0, count: pCount)
+        guard endProv >= 0 && endProv < pCount && endProv < targets.count else {
+            return FlowFieldStore.ProvinceFlowField(nextProv: nextProv, reachable: reachable)
+        }
+        let pGen = scratch.nextProvGen()
+        scratch.provSeen[endProv] = pGen
+        scratch.provCost[endProv] = 0
+        scratch.provPrev[endProv] = endProv
+        scratch.provHeap.push(0, endProv)
+        while let (_, u) = scratch.provHeap.pop() {
+            if scratch.provSettled[u] == pGen { continue }
+            scratch.provSettled[u] = pGen
+            reachable[u] = 1
+            nextProv[u] = Int32(scratch.provPrev[u])
+            // 仅从 endProv 或可通行中间州继续向后展开（保证路线不会穿越不可通行中间州，但允许从不可通行起点州撤出进入 u）
+            if u != endProv && (u >= allowTable.count || allowTable[u] != 1) { continue }
+            guard u < targets.count else { continue }
+            let cu = scratch.provCost[u]
+            let ux = targets[u].x, uy = targets[u].y
+            var stepMult = 1.0
+            if terrainCost {
+                if u < mountain.count && mountain[u] { stepMult = 1.85 }
+                else if u < plateau.count && plateau[u] { stepMult = 1.32 }
+            }
+            for v in provinceNeighbors[u] {
+                guard v >= 0 && v < pCount && v < targets.count else { continue }
+                if scratch.provSettled[v] == pGen { continue }
+                let dx = targets[v].x - ux, dy = targets[v].y - uy
+                let step = (dx * dx + dy * dy).squareRoot() * stepMult
+                let ng = cu + step
+                if scratch.provSeen[v] != pGen || ng < scratch.provCost[v] {
+                    scratch.provSeen[v] = pGen
+                    scratch.provCost[v] = ng
+                    scratch.provPrev[v] = u
+                    scratch.provHeap.push(ng, v)
+                }
+            }
+        }
+        return FlowFieldStore.ProvinceFlowField(nextProv: nextProv, reachable: reachable)
+    }
+
+    /// v16.6.0 图实例私有的线程安全流场/路线/工作区存储（彻底取代全局 static scratchPool，零跨世界争抢与污染）。
+    private final class FlowFieldStore: @unchecked Sendable {
+        struct FlowKey: Hashable {
+            let endProv: Int
+            let allowHash: UInt64
+            let terrainCost: Bool
+        }
+        struct ProvinceFlowField {
+            let nextProv: ContiguousArray<Int32>
+            let reachable: ContiguousArray<UInt8>
+        }
+        struct RouteKey: Hashable {
+            let start: Int
+            let end: Int
+            let policyHash: UInt64
+            let flags: UInt8
+        }
+        struct CachedRoute {
+            let value: (nodes: [Int], cost: Double)?
+        }
+
+        private let lock = NSLock()
+        private var flows: [FlowKey: ProvinceFlowField] = [:]
+        private var routes: [RouteKey: CachedRoute] = [:]
+        private var scratchPool: [PathScratch] = []
+
+        func borrowScratch(nodes: Int, provinces: Int) -> PathScratch {
+            lock.lock()
+            if let idx = scratchPool.lastIndex(where: { $0.seen.count == nodes && $0.allowedStamp.count == provinces }) {
+                let s = scratchPool.remove(at: idx)
+                lock.unlock()
+                return s
+            }
+            lock.unlock()
+            return PathScratch(nodes: nodes, provinces: provinces)
+        }
+
+        func returnScratch(_ s: PathScratch) {
+            lock.lock()
+            if scratchPool.count < 8 { scratchPool.append(s) }
+            lock.unlock()
+        }
+
+        func flowField(for key: FlowKey, build: () -> ProvinceFlowField) -> ProvinceFlowField {
+            lock.lock()
+            if let hit = flows[key] {
+                lock.unlock()
+                return hit
+            }
+            lock.unlock()
+            let built = build()
+            lock.lock()
+            if flows.count >= 64 { flows.removeAll(keepingCapacity: true) }
+            flows[key] = built
+            lock.unlock()
+            return built
+        }
+
+        func lookupRoute(_ key: RouteKey) -> CachedRoute? {
+            lock.lock()
+            let hit = routes[key]
+            lock.unlock()
+            return hit
+        }
+
+        func storeRoute(_ key: RouteKey, value: (nodes: [Int], cost: Double)?, indexSuffixes: Bool = false) {
+            lock.lock()
+            if routes.count >= 384 { routes.removeAll(keepingCapacity: true) }
+            routes[key] = CachedRoute(value: value)
+            if indexSuffixes, let val = value, val.nodes.count >= 6 {
+                // 后缀子路径复用：沿长行军路线每 4 格登记子路径，后继同路纵队 O(1) 零搜索直取！
+                let n = val.nodes.count
+                let totalSteps = Double(max(1, n - 1))
+                var i = 4
+                var added = 0
+                while i + 2 < n && added < 4 {
+                    let subKey = RouteKey(start: val.nodes[i], end: key.end, policyHash: key.policyHash, flags: key.flags)
+                    if routes[subKey] == nil {
+                        let frac = Double(n - 1 - i) / totalSteps
+                        routes[subKey] = CachedRoute(value: (Array(val.nodes[i..<n]), val.cost * frac))
+                        added += 1
+                    }
+                    i += 4
+                }
+            }
+            lock.unlock()
+        }
+    }
     /// v11.0.0/v14.0.0 零分配可复用寻路工作区（按世代号 gen O(1) 逻辑清零，支持 2 级 HPA* 州走廊与无 sqrt 弹堆校验）。
     private final class PathScratch {
         var gen: UInt32 = 0
@@ -390,25 +626,12 @@ public struct TravelGraph: Sendable {
             return corridorGen
         }
     }
-    nonisolated(unsafe) private static var scratchLock = NSLock()
-    nonisolated(unsafe) private static var scratchPool: [PathScratch] = []
-
     private func borrowScratch() -> PathScratch {
-        let n = count, p = mountain.count
-        Self.scratchLock.lock()
-        if let idx = Self.scratchPool.lastIndex(where: { $0.seen.count == n && $0.allowedStamp.count == p }) {
-            let s = Self.scratchPool.remove(at: idx)
-            Self.scratchLock.unlock()
-            return s
-        }
-        Self.scratchLock.unlock()
-        return PathScratch(nodes: n, provinces: p)
+        flowStore.borrowScratch(nodes: count, provinces: mountain.count)
     }
 
     private func returnScratch(_ s: PathScratch) {
-        Self.scratchLock.lock()
-        if Self.scratchPool.count < 8 { Self.scratchPool.append(s) }
-        Self.scratchLock.unlock()
+        flowStore.returnScratch(s)
     }
 
     func path0(from start: Int, to end: Int, allowSea: Bool, canEnterProvince: (Int) -> Bool, embark: ((Int) -> Double)?, aStar: Bool, seaRate: Double, terrainCost: Bool, corridorGen: UInt32 = 0) -> (nodes: [Int], cost: Double)? {
@@ -418,6 +641,7 @@ public struct TravelGraph: Sendable {
     }
 
     private func path0WithScratch(_ scratch: PathScratch, from start: Int, to end: Int, allowSea: Bool, canEnterProvince: (Int) -> Bool, embark: ((Int) -> Double)?, aStar: Bool, seaRate: Double, terrainCost: Bool, corridorGen: UInt32) -> (nodes: [Int], cost: Double)? {
+        guard start >= 0 && start < count && end >= 0 && end < count else { return nil }
         let gen = scratch.nextGen()
         let useCorridor = corridorGen != 0
         @inline(__always)

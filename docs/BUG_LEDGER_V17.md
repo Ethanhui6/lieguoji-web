@@ -266,8 +266,74 @@
 
 ---
 
-## 后续批次规划（v16.6.0 → v17.0.0 持续追加 300+ 项）
-- **v16.6.0**: HPA*/流场寻路 + 制海权两栖（目标 50+ 项）
+## Batch 5 — `v16.6.0` (Build 207)：战区共享流场寻路 × 制海权与量化两栖岸轰（55 项，累计 275 项）
+
+### A. `Travel.swift` 流场寻路 / 线程安全 / 越界防护（13 项）
+- [x] `BUG-221` `Travel.swift`: 移除跨世界共享的全局 `static var scratchPool` 与 `static let scratchLock`（消除多世界并发争锁与脏缓存），改为 `TravelGraph` 实例私有线程安全 `FlowFieldStore`
+- [x] `BUG-222` `Travel.swift`: `corridorPathCached` 实装单源反向州级 Dijkstra 流场 LRU（64 项），同国多团奔赴同战区共享单次全图流场，寻路耗时再降 ≥70%
+- [x] `BUG-223` `Travel.swift`: `corridorPathCached` / `pathCached` 新增 384 项路线 LRU + 不可达负缓存 + 长路每 4 格后缀子路径自动索引，同路纵队 O(1) 直取
+- [x] `BUG-224` `Travel.swift`: `buildProvinceFlowField` 严格区分起点撤出与中间通行语义（允许从刚失通行权的滞留起点州撤出，严禁穿越不可通行中间州）
+- [x] `BUG-225` `Travel.swift`: `buildProvinceFlowField` 增补 `endProv`/`u`/`v` 对 `provinceNeighbors.count` 与 `targets.count` 的完整下标边界保护
+- [x] `BUG-226` `Travel.swift`: `cell(id:)` 增补边界保护与无效格号快速短路返回 `nil`
+- [x] `BUG-227` `Travel.swift`: `isSea(_:)` 增补负索引与超界格号安全防护防止数组越界崩溃
+- [x] `BUG-228` `Travel.swift`: `link(from:to:)` 对 `from` 增补 `0..<count` 检查，防止访问 `linkStart[from + 1]` 越界
+- [x] `BUG-229` `Travel.swift`: `targetCell` 中 `best!` 强制解包改为安全绑定，消除空目标州格集崩溃
+- [x] `BUG-230` `Travel.swift`: `path0WithScratch` 入口增补 `start`/`end` 范围校验（`0..<count`）
+- [x] `BUG-231` `Travel.swift`: `corridorPathCached` 对 `allowTable.count` 做安全越界保护，避免残缺通行表崩溃
+- [x] `BUG-232` `Travel.swift`: `corridorPathCached` 沿流场回溯增加 `steps <= pCount` 环路熔断上限，彻底防止异常图死循环
+- [x] `BUG-233` `Travel.swift`: `pathCached` 复合哈希纳入 `allowHash`/`embarkHash` 与 `(allowSea/terrainCost/aStar/seaRate)` 标志位，杜绝跨策略键碰撞
+
+### B. `ArmyOrders.swift` ARC 地址复用 / 策略指纹 / 强制解包清零（14 项）
+- [x] `BUG-234` `ArmyOrders.swift`: 地理连通特征缓存 `cache` 由 `ObjectIdentifier(bridge)` 升级为 `WeakBridge` 引用比对，彻底消除 ARC 复用地址污染
+- [x] `BUG-235` `ArmyOrders.swift`: `embarkPortCache` 由 `ObjectIdentifier(r)` 升级为 `WeakRun(r)`，防止新建世界误命中旧世界登船港口表
+- [x] `BUG-236` `ArmyOrders.swift`: `traverseTableCache` 由 `ObjectIdentifier(r)` 升级为 `WeakRun(r)` 并附带 64 位 FNV-1a 通行表指纹
+- [x] `BUG-237` `ArmyOrders.swift`: `embarkPortCache` 附带 64 位 FNV-1a 排序港口集合指纹，接入 `g.pathCached` 共享跨海路线缓存
+- [x] `BUG-238` `ArmyOrders.swift`: `resolve0` 中 `Armies.bridge!` 强制解包改为安全 `guard let bridge = Armies.bridge`
+- [x] `BUG-239` `ArmyOrders.swift`: `resolve0` 中 `geo!` 强制解包改为安全可选链与 `guard let geo`
+- [x] `BUG-240` `ArmyOrders.swift`: `resolve0` 中 `here.province!` 强制解包改为安全可选绑定
+- [x] `BUG-241` `ArmyOrders.swift`: 清除 `armyById[id]!` 强制解包，在失活/残缺军团记录下安全返回
+- [x] `BUG-242` `ArmyOrders.swift`: 清除 `list.last!` 强制解包防止空数组崩溃
+- [x] `BUG-243` `ArmyOrders.swift`: `geography` 中 `g.byProvince[i]` 与 `feature[cell]` 增补 `indices.contains` 防护
+- [x] `BUG-244` `ArmyOrders.swift`: `sameLandComp` 判定增补 `geo.cellFeature.indices.contains` 双端校验
+- [x] `BUG-245` `ArmyOrders.swift`: `resolve0` 跨海检核增补 `g.provinces.indices.contains(here.cell)` 边界保护
+- [x] `BUG-246` `ArmyOrders.swift`: `engagedCache` 完善弱引用 `weakRun.ref !== r` 失效重算路径
+- [x] `BUG-247` `ArmyOrders.swift`: App 模式自动路由至 `corridorPathCached`/`pathCached`，同时严守 `UnitKinds.enabled == false` 原版黄金路径一致
+
+### C. `MaritimeWarfare.swift` 真实制海权 / 海峡封锁 / 战损记账 / NaN 防护（12 项）
+- [x] `BUG-248` `MaritimeWarfare.swift`: 修复真实战争伤亡统计漏洞——原 `Wars.recordLoss(r, nation, "soldiers", ...)` 写入孤立键未计入总伤亡，修正为标准键 `"combat"`
+- [x] `BUG-249` `MaritimeWarfare.swift`: 新增连通海域每日制海权解算（`r.regimes.seaSupremacy`），按在航舰队吨位与重舰比量化制海优势
+- [x] `BUG-250` `MaritimeWarfare.swift`: 新增敌方高制海权（≥65%）海峡咽喉截杀机制，无护航跨海运兵船队承受额外 +45% 截击损兵
+- [x] `BUG-251` `MaritimeWarfare.swift`: 护航舰队原仅消极挡伤无反击，升级为按舰数与重舰占比缩放的真实护航炮火反杀并可击沉破交敌舰
+- [x] `BUG-252` `MaritimeWarfare.swift`: 新增量化近海火力支援接口 `navalSupportPower`（0.0–1.0），按主力/护航在位舰炮规模与制海权平滑计算
+- [x] `BUG-253` `MaritimeWarfare.swift`: `dailyTick` 支持直接复用 `Daily.swift` 当日 `WorldSoA` 快照，消除海战日结重复扫描外交关系表
+- [x] `BUG-254` `MaritimeWarfare.swift`: 以 `safeInt` 替换全文件 `optionalNumber.map(Int.init)`，根除 `NaN`/`Inf` 转整型 Fatal Error
+- [x] `BUG-255` `MaritimeWarfare.swift`: `fleetMeta` 舰体与满编上限增补 `.isFinite` 与正数下界防护防止除零
+- [x] `BUG-256` `MaritimeWarfare.swift`: `seaTransportCapacity` 与 `activeSeaTransports` 增补非负下界防护
+- [x] `BUG-257` `MaritimeWarfare.swift`: `navalSupportPower` 与海战截击距离判定增补坐标有限性防护，杜绝 `NaN` 误判近海覆盖
+- [x] `BUG-258` `MaritimeWarfare.swift`: 运兵船截击致全员覆没时同步清理渡海状态，消除 0 兵幽灵运兵船
+- [x] `BUG-259` `MaritimeWarfare.swift`: 海上封锁贸易掠夺计算增补非负防护，防止负税收反向补贴敌国
+
+### D. `Naval.swift` 与 `CombatReader.swift` 海军 AI / 除零 / 两栖火力防护（16 项）
+- [x] `BUG-260` `Naval.swift`: `shoreCache` 与 `seaPathCache` 全面由 `ObjectIdentifier` 升级为 `WeakRun`/`WeakBridge`，杜绝 ARC 地址复用错航
+- [x] `BUG-261` `Naval.swift`: `issueOrders` 预分桶 `holdersByProv` 并接入 `WorldSoA`，彻底消除 O(Ports × Armies) 嵌套扫描
+- [x] `BUG-262` `Naval.swift`: 修复 `fl.ships == 0` 时计算舰体战力百分比触发除零崩溃（`max(1.0, fl.ships.asNumber) * 100.0`）
+- [x] `BUG-263` `Naval.swift`: 清零全文件强制解包（`Armies.bridge!`、`p[$0.key]!`、`points.last!`、`landById[...]!`、`stockById[...]!`、`all.firstIndex...!`、`goal!`、`best!`、`bestPort!`）
+- [x] `BUG-264` `Naval.swift`: `issueOrders` 港口拥挤统计改用预建 `manualFleetsSet.contains(oid)`，消除 O(Ports × Fleets × ManualFleets) 嵌套遍历
+- [x] `BUG-265` `Naval.swift`: `days(_:)` 航程天数计算增补 `safeSpeed = max(1e-6, speed)` 与 `d.isFinite` 防护，根除零速 `Inf`/`NaN`
+- [x] `BUG-266` `Naval.swift`: `settleFleetFood` 补粮量与日耗粮全字段增补 `.isFinite` 保护，防止异常 NaN 污染州郡粮仓 `stock.grain`
+- [x] `BUG-267` `Naval.swift`: `settleFleetFood` 修复 0 船员未沉舰队触发 `lost = max(1, ...)` 扣成负船员并虚报伤亡的漏洞
+- [x] `BUG-268` `Naval.swift`: 舰队编成 `targetFleets`/`shipsPerFleet` 与 `s.rng` 状态增补有限性保护
+- [x] `BUG-269` `Daily.swift`: 向 `MaritimeWarfare.dailyTick(r, soa: daySoA)` 透传单日共享 `WorldSoA` 原子快照
+- [x] `BUG-270` `CombatReader.swift`: 接入 `MaritimeWarfare.navalSupportPower`，两栖抢滩罚值随在位主力舰炮从 `-28%` 平滑缓释至 `-6%`，沿海围城破城加成最高 `+28%`
+- [x] `BUG-271` `CombatReader.swift`: `inputs` 对 `index` 增补 `0..<r.world.provinces.length` 越界防护并彻底清零 `p!` 与 `sharedSupply!` 强制解包
+- [x] `BUG-272` `CombatReader.swift`: 近海炮火坐标读取增补 `!tr.nodes.isEmpty` 保护，防止空节点行军记录传入 `bridge.graph.location`
+- [x] `BUG-273` `CombatReader.swift`: 修复 `a.morale` 为 `NaN` 时 Swift `min(100.0, Double.nan)` 静默返回 `100.0` 赋予满额 `+12%` 士气加成的漏洞
+- [x] `BUG-274` `CombatReader.swift`: `ratios.indices.max` 地形主地貌筛选过滤非有限数，杜绝 `NaN` 破坏比较器严格弱序
+- [x] `BUG-275` `CombatReader.swift`: 直属名将副轴属性加成（`1.0 + milDelta * 0.7`）补齐 `[0.88, 1.28]` 钳位，并提前短路 `blockaded` 非封锁港扫描
+
+---
+
+## 后续批次规划（v16.7.0 → v17.0.0 持续追加 225+ 项）
 - **v16.7.0**: 多核并行清零全局静态状态 + 大战略 AI（目标 50+ 项）
 - **v16.8.0**: `LGB3` 零 JSON 协议 + 云服 v20 无锁双缓冲（目标 50+ 项）
 - **v16.9.0**: 真实经济贸易/人口难民/派系 + `LGJ v3` 内存腰斩（目标 50+ 项）

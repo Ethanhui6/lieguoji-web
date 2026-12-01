@@ -465,8 +465,8 @@ final class MetalLabelRenderer {
         for c in cands {
             // v16.0.0 分级显隐倍率：全图远景仅优雅呈现稀疏主要都城，拉近至战区再渐次绽放州治与小城，绝不密密麻麻压屏！
             var reqScale: Float = c.isCapital ? 0.68 : (c.isSeat ? 1.58 : 2.38)
-            let gx = Int32(floor(c.x * invCell))
-            let gy = Int32(floor(c.y * invCell))
+            let gx = Int32(max(-1_000_000, min(1_000_000, floor(c.x * invCell))))
+            let gy = Int32(max(-1_000_000, min(1_000_000, floor(c.y * invCell))))
             let radius: Int32 = c.isCapital ? 3 : 2
             for ox in -radius...radius {
                 for oy in -radius...radius {
@@ -543,8 +543,10 @@ final class MetalLabelRenderer {
         let attr: [NSAttributedString.Key: Any] = [.font: atlasFont]
         let ns = s as NSString
         let rawSize = ns.size(withAttributes: attr)
-        let gw = max(4, min(140, Int(ceil(rawSize.width)) + glyphPad * 2))
-        let gh = max(4, min(140, Int(ceil(rawSize.height)) + glyphPad * 2))
+        let safeW = rawSize.width.isFinite ? max(1, min(126, ceil(rawSize.width))) : 12
+        let safeH = rawSize.height.isFinite ? max(1, min(126, ceil(rawSize.height))) : 12
+        let gw = max(4, min(140, Int(safeW) + glyphPad * 2))
+        let gh = max(4, min(140, Int(safeH) + glyphPad * 2))
 
         if shelfX + gw + 2 > atlasWidth {
             shelfX = 2
@@ -552,11 +554,13 @@ final class MetalLabelRenderer {
             shelfH = 0
         }
         if shelfY + gh + 2 > atlasHeight {
-            // 4096×2048 可容纳 4,000+ 不同汉字；极端情况重置时同时标记重烘焙国名缓冲并清空城市与兵牌字形缓存
+            // 4096×2048 可容纳 4,000+ 不同汉字；极端情况重置时同时清空图集残留像素，避免旧字形残影渗边
             glyphs.removeAll(keepingCapacity: true)
             troopGlyphCache.removeAll(keepingCapacity: true)
             for i in cityItems.indices { cityItems[i].cachedGlyphs = nil }
             bakedNationDirty = true
+            let zeros = [UInt8](repeating: 0, count: atlasWidth * atlasHeight * 2)
+            atlasTexture.replace(region: MTLRegionMake2D(0, 0, atlasWidth, atlasHeight), mipmapLevel: 0, withBytes: zeros, bytesPerRow: atlasWidth * 2)
             shelfX = 2; shelfY = 2; shelfH = 0
         }
         let px = shelfX

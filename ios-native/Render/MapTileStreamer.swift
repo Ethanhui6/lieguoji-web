@@ -142,26 +142,31 @@ final class MapTileStreamer: @unchecked Sendable {
 
         let mw = Double(mapWidth), mh = Double(mapHeight)
         let vw = Double(viewport.width), vh = Double(viewport.height)
+        guard camera.scale.isFinite, camera.scale > 1e-4, mw.isFinite, mh.isFinite, vw.isFinite, vh.isFinite else { return [] }
         let tl = camera.toWorld(x: 0, y: 0, viewport: (vw, vh))
         let br = camera.toWorld(x: vw, y: vh, viewport: (vw, vh))
+        guard tl.x.isFinite, tl.y.isFinite, br.x.isFinite, br.y.isFinite else { return [] }
         let minX = max(0, min(mw, tl.x))
         let maxX = max(0, min(mw, br.x))
         let minY = max(0, min(mh, tl.y))
         let maxY = max(0, min(mh, br.y))
         guard maxX > minX, maxY > minY else { return [] }
 
-        // 按屏幕像素覆盖率选择最优金字塔层级 z = 0...archive.maxZoom
+        // 按屏幕像素覆盖率选择最优金字塔层级 z = 0...min(10, archive.maxZoom)
         let mapPxWidth = mw * camera.scale
-        let desiredGrid = max(1.0, mapPxWidth / Double(max(128, archive.tileSize)))
-        let z = max(0, min(archive.maxZoom, Int(ceil(log2(desiredGrid)))))
+        let desiredGrid = max(1.0, min(1024.0, mapPxWidth / Double(max(128, archive.tileSize))))
+        let safeMaxZoom = max(0, min(10, archive.maxZoom))
+        let z = max(0, min(safeMaxZoom, Int(ceil(log2(desiredGrid)))))
         let grid = 1 << z
         let tileW = mw / Double(grid)
         let tileH = mh / Double(grid)
+        guard tileW > 1e-6, tileH > 1e-6 else { return [] }
 
         let tx0 = max(0, min(grid - 1, Int(floor(minX / tileW))))
         let tx1 = max(0, min(grid - 1, Int(floor(max(0, maxX - 1e-4) / tileW))))
         let ty0 = max(0, min(grid - 1, Int(floor(minY / tileH))))
         let ty1 = max(0, min(grid - 1, Int(floor(max(0, maxY - 1e-4) / tileH))))
+        guard tx0 <= tx1, ty0 <= ty1 else { return [] }
 
         var out = [VisibleTile]()
         out.reserveCapacity((tx1 - tx0 + 1) * (ty1 - ty0 + 1))
@@ -238,6 +243,10 @@ final class MapTileStreamer: @unchecked Sendable {
                         continue
                     }
                     do {
+                        guard item.record.length > 0 && item.record.length <= 16 * 1024 * 1024 else {
+                            self.clearInflight([item.cacheKey])
+                            continue
+                        }
                         try fh.seek(toOffset: item.record.offset)
                         guard let data = try fh.read(upToCount: Int(item.record.length)), !data.isEmpty else {
                             self.clearInflight([item.cacheKey])
@@ -296,8 +305,8 @@ final class MapTileStreamer: @unchecked Sendable {
         guard hb[0] == 0x4C, hb[1] == 0x47, hb[2] == 0x54, hb[3] == 0x52 else { return nil } // "LGTR"
         let version = UInt32(hb[4]) | (UInt32(hb[5]) << 8) | (UInt32(hb[6]) << 16) | (UInt32(hb[7]) << 24)
         guard version == 1 else { return nil }
-        let maxZoom = Int(UInt16(hb[8]) | (UInt16(hb[9]) << 8))
-        let tileSize = Int(UInt16(hb[10]) | (UInt16(hb[11]) << 8))
+        let maxZoom = max(0, min(10, Int(UInt16(hb[8]) | (UInt16(hb[9]) << 8))))
+        let tileSize = max(64, min(4096, Int(UInt16(hb[10]) | (UInt16(hb[11]) << 8))))
         let rLen = Int(hb[12])
         guard rLen > 0, 13 + rLen + 4 <= hb.count else { return nil }
         let region = String(decoding: hb[13..<(13 + rLen)], as: UTF8.self)

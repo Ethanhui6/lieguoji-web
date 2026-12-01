@@ -771,7 +771,7 @@ public enum MapLayers {
             groups[Int64(lo) << 32 | Int64(hi & 0xFFFF_FFFF), default: []].append(.init(edge.x1, edge.y1, edge.x2, edge.y2))
         }
         let value = groups.keys.sorted().map { k -> (a: Int, b: Int, lines: [[Float]]) in
-            (Int(Int32(truncatingIfNeeded: k >> 32)), Int(Int32(truncatingIfNeeded: k & 0xFFFF_FFFF)), BorderCurve.smooth(BorderCurve.chain(groups[k]!)))
+            (Int(Int32(truncatingIfNeeded: k >> 32)), Int(Int32(truncatingIfNeeded: k & 0xFFFF_FFFF)), BorderCurve.smooth(BorderCurve.chain(groups[k] ?? [])))
         }
         boundaryLock.lock(); boundaryCache = (key, value); boundaryLock.unlock()
         return value
@@ -849,7 +849,7 @@ public enum MapLayers {
         let k = key(map)
         // 先单次预热共享边界与海岸拓扑缓存，避免多线程竞态重复构建
         _ = boundaries(map)
-        _ = coast(map)
+        _ = cachedCoasts(map)
         #if canImport(Darwin)
         let lock = NSLock()
         var pLines: [Float] = []

@@ -755,14 +755,19 @@ final class EffectsView: UIView {
         var left = [CGPoint](), right = [CGPoint]()
         left.reserveCapacity(samples); right.reserveCapacity(samples)
         for (i, p) in points.enumerated() {
-            let q = points[min(i + 1, samples - 1)], o = points[max(i - 1, 0)], dx = q.x - o.x, dy = q.y - o.y, len = max(0.001, hypot(dx, dy))
+            let q = points[min(i + 1, samples - 1)], o = points[max(i - 1, 0)], dx = q.x - o.x, dy = q.y - o.y
+            let rawLen = hypot(dx, dy)
+            let len = (rawLen.isFinite && rawLen > 0.001) ? rawLen : 0.001
             let w = width(CGFloat(i) / CGFloat(samples - 1)) / 2
             left.append(CGPoint(x: p.x - dy / len * w, y: p.y + dx / len * w)); right.append(CGPoint(x: p.x + dy / len * w, y: p.y - dx / len * w))
         }
         guard left.count == samples, right.count == samples else { return }
         let body = UIBezierPath(); body.move(to: left[0]); for p in left.dropFirst() { body.addLine(to: p) }; for p in right.reversed() { body.addLine(to: p) }; body.close()
         v.fill.path = body.cgPath
-        let tip = points[samples - 1], before = points[samples - 2], dx = tip.x - before.x, dy = tip.y - before.y, len = max(0.001, hypot(dx, dy)), ux = dx / len, uy = dy / len
+        let tip = points[samples - 1], before = points[samples - 2], dx = tip.x - before.x, dy = tip.y - before.y
+        let tipLenRaw = hypot(dx, dy)
+        let len = (tipLenRaw.isFinite && tipLenRaw > 0.001) ? tipLenRaw : 0.001
+        let ux = dx / len, uy = dy / len
         let h: CGFloat = 5.5, l: CGFloat = 10
         let head = UIBezierPath(); head.move(to: CGPoint(x: tip.x - uy * h, y: tip.y + ux * h)); head.addLine(to: CGPoint(x: tip.x + ux * l, y: tip.y + uy * l)); head.addLine(to: CGPoint(x: tip.x + uy * h, y: tip.y - ux * h)); head.close()
         v.head.path = head.cgPath

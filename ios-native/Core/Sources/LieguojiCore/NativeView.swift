@@ -718,6 +718,24 @@ extension NativeEngine {
             x.routeNote = routeNote
             let rawFull = r.tactics.forces[id].fullStrength.optionalNumber ?? Double(safeTroops)
             x.full = max(safeTroops, Int(exactly: rawFull.rounded()) ?? safeTroops)
+            // v16.4.0 航路参数化同步合同：行军且未交锋时提取前方固定折点、真实速度（地图单位/模拟日）与稳定路线指纹，供客户端 120Hz 自主沿路丝滑推演！
+            if moving, a.status.asString != "fighting", let bridge, let tr = travel, tr.nodes.count > 1 {
+                let g = bridge.graph
+                let unitKey = r.units[id].optionalString ?? "Infantry"
+                let baseSp = r.forceSpeed.armies[id].base.optionalNumber ?? 0
+                let unitSp = CombatReader.unitSpeed(unitKey) * Regimes.unitSpeed(r, a.nationId.asString, unitKey) * Regimes.armySpeed(r, id, nation: a.nationId.asString) * (UnitKinds.enabled ? (1 + (Regimes.bonus(r, a.nationId.asString, "speed") ?? 0) / 100) * Regimes.rule(r, "march") * ForceMotion.appMarch * MilitaryDoctrines.marchSpeedMultiplier(r, nationId: a.nationId.asString) : 1)
+                let secPerTick = r.forceClock.secondsPerTick.optionalNumber ?? 0.05
+                let curLeg = max(0, min(tr.nodes.count - 1, tr.leg))
+                let curCell = tr.nodes[curLeg]
+                let tickSpd = ForceMotion.armySpeed(base: baseSp, unitSpeed: unitSp, cell: curCell, graph: g, secondsPerTick: secPerTick)
+                let unitsPerDay = Float((tickSpd * 120.0) / safeScale)
+                if unitsPerDay.isFinite && unitsPerDay > 0.02 {
+                    let contract = Self.extractPathContract(travel: tr, graph: g, safeScale: safeScale, unitsPerDay: unitsPerDay)
+                    x.pathHash = contract.hash
+                    x.pathSpeed = contract.speed
+                    x.pathPoints = contract.points
+                }
+            }
             if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy {
                 let unitKey = r.units[id].optionalString ?? "Infantry"
                 let br = Regimes.armyBranch(r, armyId: id, unitKey: unitKey)
@@ -808,8 +826,9 @@ extension NativeEngine {
                 }
                 let rawFx = (at.0 / safeScale).isFinite ? at.0 / safeScale : 0.0
                 let rawFy = (at.1 / safeScale).isFinite ? at.1 / safeScale : 0.0
-                let fx = slim ? (rawFx * 10.0).rounded() / 10.0 : rawFx
-                let fy = slim ? (rawFy * 10.0).rounded() / 10.0 : rawFy
+                // v16.4.0：取消舰队推流 0.1 阶梯粗量化（与陆军一致保留亚像素精度）+ 注入舰队航路参数化合同！
+                let fx = rawFx
+                let fy = rawFy
                 fleetPoint.append((fx, fy))
                 let rawDecision = row.isNull ? "" : row.decision.optionalString ?? ""
                 let decision = fleetClash != nil ? "busy" : rawDecision
@@ -818,6 +837,20 @@ extension NativeEngine {
                                             status: fl.status.asString, travel: rec.status.asString, x: Float(fx), y: Float(fy),
                                             decision: decision, reason: slim ? "" : (row.isNull ? "" : row.reason.optionalString ?? ""),
                                             port: port.flatMap { pi[$0.provinceId] } ?? -1, manual: manualFleets.contains(id), patrol: fl.patrol.optionalBool ?? false)
+                if rec.status.asString == "moving" && fleetClash == nil {
+                    let fTravel = bridge.travel(rec)
+                    if fTravel.nodes.count > 1 {
+                        let baseSp = r.forceSpeed.fleets[id].base.optionalNumber ?? 24.0
+                        let secPerTick = r.forceClock.secondsPerTick.optionalNumber ?? 0.05
+                        let fleetUnitsPerDay = Float((max(0.2, baseSp * secPerTick * ForceMotion.appMarch) * 120.0) / safeScale)
+                        if fleetUnitsPerDay.isFinite && fleetUnitsPerDay > 0.02 {
+                            let contract = Self.extractPathContract(travel: fTravel, graph: bridge.graph, safeScale: safeScale, unitsPerDay: fleetUnitsPerDay)
+                            flRow.pathHash = contract.hash
+                            flRow.pathSpeed = contract.speed
+                            flRow.pathPoints = contract.points
+                        }
+                    }
+                }
                 if UnitKinds.enabled && !r.regimes.isNull {
                     if !r.regimes.escortingFleets.isNull && r.regimes.escortingFleets[id].isTruthy { flRow.escorting = true }
                     if !r.regimes.blockadingFleets.isNull && r.regimes.blockadingFleets[id].isTruthy { flRow.blockading = true }
@@ -1004,5 +1037,67 @@ extension NativeEngine {
             }
         }
         return out
+    }
+
+    /// v16.4.0 航路参数化同步合同提取器：
+    /// 从当前 `leg` 沿固定折线 `travel.nodes` 抽取前方最多 10 个关键拐点（始终保留下一格与最终目的地），
+    /// 并基于路线终点与骨架节点生成稳定 32 位 `pathHash`（行军沿同路推进期间指纹永恒不变，供服务端实现同轨静音压缩！）。
+    private static func extractPathContract(
+        travel: ArmyTravel,
+        graph: TravelGraph,
+        safeScale: Double,
+        unitsPerDay: Float
+    ) -> (hash: UInt32, speed: Float, points: [Float]) {
+        let nodes = travel.nodes
+        let count = nodes.count
+        let startIdx = max(0, min(count - 1, travel.leg + 1))
+        let lastNode = nodes[count - 1]
+        let midNode = nodes[count / 2]
+        // 稳定指纹：只锚定终点节点、中点骨架、总格数及最终目的地量化坐标，不随 leg 递增而变！
+        var h: UInt32 = 2166136261
+        @inline(__always) func mix(_ v: UInt32) { h = (h ^ v) &* 16777619 }
+        mix(UInt32(bitPattern: Int32(clamping: lastNode)))
+        mix(UInt32(bitPattern: Int32(clamping: midNode)))
+        mix(UInt32(clamping: count))
+        if let dst = travel.destination, dst.x.isFinite, dst.y.isFinite {
+            let qx = max(Double(Int32.min), min(Double(Int32.max), (dst.x / safeScale * 4.0).rounded()))
+            let qy = max(Double(Int32.min), min(Double(Int32.max), (dst.y / safeScale * 4.0).rounded()))
+            mix(UInt32(bitPattern: Int32(qx)))
+            mix(UInt32(bitPattern: Int32(qy)))
+        }
+        if h == 0 { h = 1 }
+
+        var pts = [Float]()
+        let remain = count - startIdx
+        let maxWaypoints = 10
+        pts.reserveCapacity(min(maxWaypoints, remain + 1) * 2)
+        if remain > 0 {
+            let strideStep = max(1, (remain + maxWaypoints - 2) / max(1, maxWaypoints - 1))
+            var idx = startIdx
+            while idx < count - 1 && (pts.count / 2) < (maxWaypoints - 1) {
+                let c = nodes[idx]
+                if graph.centers.indices.contains(c) {
+                    let pt = graph.centers[c]
+                    let mx = Float(pt.x / safeScale), my = Float(pt.y / safeScale)
+                    if mx.isFinite && my.isFinite {
+                        pts.append(mx); pts.append(my)
+                    }
+                }
+                idx += strideStep
+            }
+        }
+        // 始终精确落位最终目的地坐标
+        let finalPt = travel.destination ?? (graph.centers.indices.contains(lastNode) ? graph.centers[lastNode] : nil)
+        if let finalPt {
+            let mx = Float(finalPt.x / safeScale), my = Float(finalPt.y / safeScale)
+            if mx.isFinite && my.isFinite {
+                let n = pts.count
+                if n < 2 || abs(pts[n - 2] - mx) > 0.05 || abs(pts[n - 1] - my) > 0.05 {
+                    pts.append(mx); pts.append(my)
+                }
+            }
+        }
+        let safeSpeed = unitsPerDay.isFinite ? max(0.02, min(400.0, unitsPerDay)) : 1.0
+        return (h, safeSpeed, pts)
     }
 }

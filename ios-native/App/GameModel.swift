@@ -1894,6 +1894,8 @@ import LieguojiCore
                     self.loopToken = nil
                     self.loop = nil
                     self.playing = false
+                    self.controller.highSpeed = false
+                    self.controller.simDaysPerSecond = 0
                 }
             }
             // A cancelled play waiting for a manual step never became a producer. Keep that step's
@@ -2038,6 +2040,7 @@ import LieguojiCore
     func pause(saving: Bool = true, fetchFullState: Bool = true) {
         let was = playing; loopToken = nil; loop?.cancel(); loop = nil; playing = false
         controller.highSpeed = false
+        controller.simDaysPerSecond = 0
         let wasRemote = remoteAddress != nil
         if wasRemote && !appInBackground {
             Task { [weak self] in
@@ -2141,6 +2144,8 @@ import LieguojiCore
         lastApplied = playing ? now : nil
         controller.highSpeed = playing && speed >= 4
         controller.tween = playing ? min(0.45, max(0.055, stepInterval * 1.12)) : 0.22
+        let dayRate = playing ? Double(max(1, lastDays)) / max(0.025, stepInterval) : 0.0
+        controller.simDaysPerSecond = dayRate.isFinite ? min(180.0, max(0.0, dayRate)) : 0.0
         let applying = CACurrentMediaTime()
         apply(next, fromSlimStream: isRemote && (remotePushActive || lz4Slim))
         onAdvanceApplied?(next.day)
@@ -2223,8 +2228,15 @@ import LieguojiCore
             if next.armyDeltaMode == true {
                 var order = previous.armies.map(\.id)
                 var merged = Dictionary(uniqueKeysWithValues: previous.armies.map { ($0.id, $0) })
-                for a in next.armies {
-                    if merged[a.id] == nil { order.append(a.id) }
+                for var a in next.armies {
+                    if let prev = merged[a.id] {
+                        if let ph = a.pathHash, ph != 0, a.pathPoints == nil, prev.pathHash == ph {
+                            a.pathPoints = prev.pathPoints
+                            if a.pathSpeed == nil { a.pathSpeed = prev.pathSpeed }
+                        }
+                    } else {
+                        order.append(a.id)
+                    }
                     merged[a.id] = a
                 }
                 if let rem = next.removedArmyIds, !rem.isEmpty {
@@ -2235,6 +2247,50 @@ import LieguojiCore
                 next.armies = order.compactMap { merged[$0] }
                 next.armyDeltaMode = false
                 next.removedArmyIds = nil
+            } else if !previous.armies.isEmpty {
+                let prevById = Dictionary(previous.armies.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                for i in next.armies.indices {
+                    if let ph = next.armies[i].pathHash, ph != 0, next.armies[i].pathPoints == nil,
+                       let prev = prevById[next.armies[i].id], prev.pathHash == ph {
+                        next.armies[i].pathPoints = prev.pathPoints
+                        if next.armies[i].pathSpeed == nil { next.armies[i].pathSpeed = prev.pathSpeed }
+                    }
+                }
+            }
+            if next.fleetDeltaMode == true, let prevFleets = previous.fleets {
+                var order = prevFleets.map(\.id)
+                var merged = Dictionary(uniqueKeysWithValues: prevFleets.map { ($0.id, $0) })
+                for var f in next.fleets ?? [] {
+                    if let prev = merged[f.id] {
+                        if let ph = f.pathHash, ph != 0, f.pathPoints == nil, prev.pathHash == ph {
+                            f.pathPoints = prev.pathPoints
+                            if f.pathSpeed == nil { f.pathSpeed = prev.pathSpeed }
+                        }
+                    } else {
+                        order.append(f.id)
+                    }
+                    merged[f.id] = f
+                }
+                if let rem = next.removedFleetIds, !rem.isEmpty {
+                    let remSet = Set(rem)
+                    for rid in rem { merged.removeValue(forKey: rid) }
+                    order.removeAll { remSet.contains($0) }
+                }
+                next.fleets = order.compactMap { merged[$0] }
+                next.fleetDeltaMode = false
+                next.removedFleetIds = nil
+            } else if var fl = next.fleets, let prevFleets = previous.fleets, !prevFleets.isEmpty {
+                let prevById = Dictionary(prevFleets.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                var patched = false
+                for i in fl.indices {
+                    if let ph = fl[i].pathHash, ph != 0, fl[i].pathPoints == nil,
+                       let prev = prevById[fl[i].id], prev.pathHash == ph {
+                        fl[i].pathPoints = prev.pathPoints
+                        if fl[i].pathSpeed == nil { fl[i].pathSpeed = prev.pathSpeed }
+                        patched = true
+                    }
+                }
+                if patched { next.fleets = fl }
             }
         }
         // v11.0.0：本机推演完全跳过 streamBuffer 基线拷贝；远程主动推流时严禁反向覆写后台解码队列基线！
@@ -3120,6 +3176,19 @@ import LieguojiCore
         controller.washes = frame
     }
 
+    private static func unpackPathPoints(_ flat: [Float]?) -> [SIMD2<Float>] {
+        guard let flat, flat.count >= 2 else { return [] }
+        var out = [SIMD2<Float>]()
+        out.reserveCapacity(flat.count / 2)
+        var i = 0
+        while i + 1 < flat.count {
+            let x = flat[i], y = flat[i + 1]
+            if x.isFinite && y.isFinite { out.append(SIMD2(x, y)) }
+            i += 2
+        }
+        return out
+    }
+
     func refreshArmies() {
         guard let state else { controller.armies = []; return }
         let selected = controller.marchingArmy ?? controller.selectedArmy
@@ -3134,7 +3203,10 @@ import LieguojiCore
                                           fighting: a.status == "fighting",
                                           retreating: a.status == "retreating",
                                           culture: cult,
-                                          embarked: a.embarked ?? false)
+                                          embarked: a.embarked ?? false,
+                                          pathHash: a.pathHash ?? 0,
+                                          pathSpeed: a.pathSpeed ?? 0,
+                                          pathPoints: Self.unpackPathPoints(a.pathPoints))
         }
         // Harbour anchors in the occupier's colour (not tappable; the province panel lists them), then fleets.
         let choosing = controller.marchingFleet ?? controller.selectedFleet
@@ -3148,7 +3220,10 @@ import LieguojiCore
                                                   tier: f.ships >= 4 ? 3 : f.ships >= 2 ? 2 : 1,
                                                   banner: (f.ships >= 4 || f.decision == "busy") ? 1 : 0,
                                                   fighting: f.decision == "busy",
-                                                  culture: cult))
+                                                  culture: cult,
+                                                  pathHash: f.pathHash ?? 0,
+                                                  pathSpeed: f.pathSpeed ?? 0,
+                                                  pathPoints: Self.unpackPathPoints(f.pathPoints)))
         }
         // 商船: merchant ships ply the sea lanes between harbours whose holders are at peace, back and
         // forth, in the colour of the harbour they sailed from (the original's merchant ships carrying
@@ -3209,6 +3284,20 @@ import LieguojiCore
         if let id = activeRouteId {
             let nowRoute = CACurrentMediaTime()
             let targetChanged = (id != lastRouteQueryTargetId)
+            // v16.4.0：选中行军单位时立即用本地路径契约 0ms 绘制路线，不等远程 RPC 往返！
+            if targetChanged || controller.route.isEmpty {
+                if let selected, state.armies.indices.contains(selected), state.armies[selected].id == id {
+                    let pts = Self.unpackPathPoints(state.armies[selected].pathPoints)
+                    if !pts.isEmpty {
+                        controller.route = [SIMD2(state.armies[selected].x, state.armies[selected].y)] + pts
+                    }
+                } else if let choosing, let fleets = state.fleets, fleets.indices.contains(choosing), fleets[choosing].id == id {
+                    let pts = Self.unpackPathPoints(fleets[choosing].pathPoints)
+                    if !pts.isEmpty {
+                        controller.route = [SIMD2(fleets[choosing].x, fleets[choosing].y)] + pts
+                    }
+                }
+            }
             let queryKey = "\(worldEpoch):\(id):\(state.day)"
             // v11.0.0：推演期间把行军路线查询节流至 ≥0.9s，切换选中单位或暂停时立即刷新（根除 25 RPC/s 网络与寻路风暴）
             if queryKey != lastRouteQueryKey && (targetChanged || !playing || nowRoute - lastRouteQueryAt >= 0.9) {
@@ -3221,10 +3310,12 @@ import LieguojiCore
                     guard let self else { return }
                     let points = await self.native.route(armyId: id)
                     guard !Task.isCancelled, self.worldEpoch == expectedEpoch, self.lastRouteQueryKey == queryKey else { return }
-                    self.controller.route = points.compactMap { pt in
+                    let unpacked: [SIMD2<Float>] = points.compactMap { pt in
                         guard pt.count >= 2 else { return nil }
-                        return SIMD2(Float(pt[0]), Float(pt[1]))
+                        let x = Float(pt[0]), y = Float(pt[1])
+                        return (x.isFinite && y.isFinite) ? SIMD2(x, y) : nil
                     }
+                    if !unpacked.isEmpty { self.controller.route = unpacked }
                 }
             }
         } else {
@@ -3254,7 +3345,14 @@ import LieguojiCore
             var h: UInt32 = 2166136261
             for u in sprites[i].key.utf8 { h = (h ^ UInt32(u)) &* 16777619 }
             let angle = Float(h % 360) * .pi / 180, r = Float(1.6 + Double(h >> 9 % 100) / 100 * 1.6)
-            sprites[i].x += cos(angle) * r; sprites[i].y += sin(angle) * r
+            let ox = cos(angle) * r, oy = sin(angle) * r
+            sprites[i].x += ox; sprites[i].y += oy
+            if !sprites[i].pathPoints.isEmpty {
+                let shift = SIMD2<Float>(ox, oy)
+                for j in sprites[i].pathPoints.indices {
+                    sprites[i].pathPoints[j] += shift
+                }
+            }
         }
     }
 

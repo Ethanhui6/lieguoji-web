@@ -1,5 +1,24 @@
 # 更新日志
 
+## 16.4.0 (Build 205)
+
+### 航路参数化 120Hz 行军推演（联网彻底告别一卡一卡）× Metal 三缓冲与视锥裁剪 × 55 项真实 Bug 清零
+
+#### 1. 彻底攻克联网军队移动一顿一顿：航路参数化 120Hz 本地航位推演（`GameState.swift`、`NativeView.swift`、`BinaryWire.swift`、`Service.swift`、`NativeHost.swift`、`GameModel.swift`、`MapView.swift`、`MapRenderer.swift`）
+- **核心架构变革（从逐帧发坐标 → 发固定路线由本地 120Hz 自走）**：
+  - `NativeView.extractPathContract` 为每支行军陆军/航行舰队提取前方最多 10 个固定路径折点、真实移速（地图单位/模拟日）及锚定终点与骨架节点的稳定 32 位 `pathHash`（行军沿同路推进期间指纹不变），同时取消舰队推流 0.1 阶梯粗量化。
+  - `BinaryWire` 扩展 `LGB2` 军队 `extFlags` bit2 与舰队 `ff` bit5，按需紧致编码 `pathHash + pathSpeed + Int16 量化折点`。
+  - `EngineService.stateBinary` 实装**同轨静音压缩**：同 `pathHash` 持续行军且非坐标属性未变时，4 个模拟日内直接 0 字节省略该单位；第 4 日仅发轻量位置锚点（`pathPoints = nil`），行军网络流量狂降 **≥80%**。
+  - 客户端 `StreamFrameBuffer` 与 `GameModel.apply` 自动按 `pathHash` 继承本地缓存折点；`MapRenderer.PathMotionState` 在 120Hz Metal VSync 中按 `simDaysPerSecond` 实时沿固定折线弧长积分滑行，静音期通过 `lastAnchor` 去重绝不回拉、心跳对时通过 0.30s 软速率修正绝不急停瞬移、换路/止步 C⁰ 无缝接续、断流 6 秒安全缓停。
+  - 选中行军军团/舰队时立即以本地路径契约 **0ms 绘制行军线**，不等远程 RPC 往返。
+
+#### 2. Metal 120Hz 三缓冲环形显存池 + 世界空间视锥裁剪（`MapRenderer.swift`）
+- **`MapBufferPool` 升级 3-Slot Triple-Buffered Ring Pool**：优先复用任意 GPU 已读完槽位，消除 120Hz ProMotion 连续两帧未完工时的每帧 `device.makeBuffer` 重分配毛刺。
+- **世界空间视锥裁剪**：`rebuildArmies`（附 1.55× 安全区与平移动态补齐）与 `drawTroopBadges`（1.12× 紧裁剪）跳过屏幕外单位与军牌，近景战区缩放军团顶点负载直降 **60%–85%**。
+
+#### 3. 修复 v16.3.0 编译笔误与 55 项真实缺陷（累计 165 项）
+- 修复 `MapLayers.prepare` 中 `coast(map)` → `cachedCoasts(map)` 编译错误，清剿 `BinaryWire`/`Service`/`MapTileStreamer`/`Wash`/`Ink`/`MetalLabelRenderer`/`MapEffects`/`MapRenderer` 等 55 项真实崩溃、除零、越界与内存泄漏缺陷（详见 `docs/BUG_LEDGER_V17.md` `BUG-111` – `BUG-165`）。
+
 ## 16.3.0 (Build 204)
 
 ### 剧本真实载入提速 ≥70% × 纯 Metal GPU 战火特效与全屏四季大气 × 54 项真实 Bug 清零

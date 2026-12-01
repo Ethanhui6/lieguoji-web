@@ -286,10 +286,15 @@ final class StreamFrameBuffer: @unchecked Sendable {
                 decoded.owners = rebuilt
                 self.baselineOwners = rebuilt
             }
-            // v12.0.0 保序军队实体差量合并（根治 Array(dict.values) 哈希乱序打乱 contacts 交锋坐标与强制每帧重建渲染！）
+            // v12.0.0 保序军队实体差量合并 + v16.4.0 路径参数化缓存继承（服务端同路径静音期/轻量锚点帧不重传路径点，本地无损续沿原路！）
             if decoded.armyDeltaMode == true {
-                for a in decoded.armies {
-                    if self.baselineArmies[a.id] == nil {
+                for var a in decoded.armies {
+                    if let prev = self.baselineArmies[a.id] {
+                        if let ph = a.pathHash, ph != 0, a.pathPoints == nil, prev.pathHash == ph {
+                            a.pathPoints = prev.pathPoints
+                            if a.pathSpeed == nil { a.pathSpeed = prev.pathSpeed }
+                        }
+                    } else {
                         self.baselineArmyOrder.append(a.id)
                     }
                     self.baselineArmies[a.id] = a
@@ -308,12 +313,21 @@ final class StreamFrameBuffer: @unchecked Sendable {
                 decoded.armyDeltaMode = false
                 decoded.removedArmyIds = nil
             } else {
+                let prevArmies = self.baselineArmies
                 self.baselineArmies.removeAll(keepingCapacity: true)
                 self.baselineArmyOrder.removeAll(keepingCapacity: true)
-                for a in decoded.armies {
+                var mergedFull = [GameState.Army]()
+                mergedFull.reserveCapacity(decoded.armies.count)
+                for var a in decoded.armies {
+                    if let ph = a.pathHash, ph != 0, a.pathPoints == nil, let prev = prevArmies[a.id], prev.pathHash == ph {
+                        a.pathPoints = prev.pathPoints
+                        if a.pathSpeed == nil { a.pathSpeed = prev.pathSpeed }
+                    }
                     self.baselineArmies[a.id] = a
                     self.baselineArmyOrder.append(a.id)
+                    mergedFull.append(a)
                 }
+                decoded.armies = mergedFull
             }
             // v12.0.0 合并精简国家身份字符串（服务端中间帧剥离重复 UTF-8 名称/国色/宗教字符串，此处自动从基线补全！）
             if !decoded.nations.isEmpty {
@@ -338,8 +352,13 @@ final class StreamFrameBuffer: @unchecked Sendable {
             }
             if decoded.fleetDeltaMode == true {
                 if let fl = decoded.fleets {
-                    for f in fl {
-                        if self.baselineFleetsMap[f.id] == nil {
+                    for var f in fl {
+                        if let prev = self.baselineFleetsMap[f.id] {
+                            if let ph = f.pathHash, ph != 0, f.pathPoints == nil, prev.pathHash == ph {
+                                f.pathPoints = prev.pathPoints
+                                if f.pathSpeed == nil { f.pathSpeed = prev.pathSpeed }
+                            }
+                        } else {
                             self.baselineFleetOrder.append(f.id)
                         }
                         self.baselineFleetsMap[f.id] = f
@@ -360,13 +379,22 @@ final class StreamFrameBuffer: @unchecked Sendable {
                 decoded.removedFleetIds = nil
                 self.baselineFleets = orderedFleets
             } else if let fl = decoded.fleets {
-                self.baselineFleets = fl
+                let prevFleets = self.baselineFleetsMap
                 self.baselineFleetsMap.removeAll(keepingCapacity: true)
                 self.baselineFleetOrder.removeAll(keepingCapacity: true)
-                for f in fl {
+                var mergedFl = [GameState.Fleet]()
+                mergedFl.reserveCapacity(fl.count)
+                for var f in fl {
+                    if let ph = f.pathHash, ph != 0, f.pathPoints == nil, let prev = prevFleets[f.id], prev.pathHash == ph {
+                        f.pathPoints = prev.pathPoints
+                        if f.pathSpeed == nil { f.pathSpeed = prev.pathSpeed }
+                    }
                     self.baselineFleetsMap[f.id] = f
                     self.baselineFleetOrder.append(f.id)
+                    mergedFl.append(f)
                 }
+                decoded.fleets = mergedFl
+                self.baselineFleets = mergedFl
             } else if let prevFl = self.baselineFleets {
                 decoded.fleets = prevFl
             }

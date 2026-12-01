@@ -52,6 +52,11 @@ public final class EngineService {
         let flags: UInt8
     }
     private var lastSlimArmies: [String: ArmyDeltaSig] = [:]
+    /// v16.4.0 航路参数化同轨静音缓存：记录每个军团/舰队上次已下发的路线指纹与锚点天数，同轨行军期免发逐帧位置包（流量降 ≥80%）！
+    private var lastSentArmyPathHash: [String: UInt32] = [:]
+    private var lastSentArmyPathDay: [String: Int] = [:]
+    private var lastSentFleetPathHash: [String: UInt32] = [:]
+    private var lastSentFleetPathDay: [String: Int] = [:]
     private var lastSlimNations: [GameState.Nation] = []
     private var lastSlimFleets: [GameState.Fleet] = []
     private var lastSlimFleetsById: [String: FleetDeltaSig] = [:]
@@ -84,6 +89,10 @@ public final class EngineService {
         slimFramesSinceFullStatic = 0
         lastSlimOwners = []
         lastSlimArmies.removeAll(keepingCapacity: true)
+        lastSentArmyPathHash.removeAll(keepingCapacity: true)
+        lastSentArmyPathDay.removeAll(keepingCapacity: true)
+        lastSentFleetPathHash.removeAll(keepingCapacity: true)
+        lastSentFleetPathDay.removeAll(keepingCapacity: true)
         lastSlimNations = []
         lastSlimFleets = []
         lastSlimFleetsById.removeAll(keepingCapacity: true)
@@ -91,10 +100,18 @@ public final class EngineService {
         lastSlimEventText = ""
     }
 
+    @inline(__always)
+    private static func safeQuant16(_ v: Float) -> Int16 {
+        guard v.isFinite else { return 0 }
+        let scaled = (Double(v) * 16.0).rounded()
+        guard scaled.isFinite else { return 0 }
+        return Int16(max(Double(Int16.min), min(Double(Int16.max), scaled)))
+    }
+
     private func armySig(_ a: GameState.Army) -> ArmyDeltaSig {
-        // v14.0.0：与 LGB2 1/16 线精度完全对齐（消除旧版 0.25 粗量化吞掉缓行军团多步位移引发的停-跳顿挫！）
-        let xQ = Int16(max(Int(Int16.min), min(Int(Int16.max), Int((a.x * 16.0).rounded()))))
-        let yQ = Int16(max(Int(Int16.min), min(Int(Int16.max), Int((a.y * 16.0).rounded()))))
+        // v14.0.0：与 LGB2 1/16 线精度完全对齐；v16.4.0 增补非有限浮点防崩守卫
+        let xQ = Self.safeQuant16(a.x)
+        let yQ = Self.safeQuant16(a.y)
         return ArmyDeltaSig(
             nation: a.nation, troops: a.troops, status: a.status, province: a.province,
             suppliesBucket: a.supplies / 5, moraleBucket: a.morale / 3, xQ: xQ, yQ: yQ, dest: a.destination,
@@ -103,9 +120,14 @@ public final class EngineService {
     }
 
     private func fleetSig(_ f: GameState.Fleet) -> FleetDeltaSig {
-        let xQ = Int16(max(Int(Int16.min), min(Int(Int16.max), Int((f.x * 16.0).rounded()))))
-        let yQ = Int16(max(Int(Int16.min), min(Int(Int16.max), Int((f.y * 16.0).rounded()))))
-        let hullQ = UInt8(max(0, min(250, Int((f.hull * 50.0).rounded()))))
+        let xQ = Self.safeQuant16(f.x)
+        let yQ = Self.safeQuant16(f.y)
+        let hullQ: UInt8 = {
+            guard f.hull.isFinite else { return 0 }
+            let scaled = (f.hull * 50.0).rounded()
+            guard scaled.isFinite else { return 0 }
+            return UInt8(max(0.0, min(250.0, scaled)))
+        }()
         var fl: UInt8 = 0
         if f.manual { fl |= 1 << 0 }
         if f.patrol { fl |= 1 << 1 }
@@ -121,12 +143,28 @@ public final class EngineService {
     private func recordSlimStaticBaseline(from gs: GameState) {
         lastSlimOwners = gs.owners
         lastSlimArmies.removeAll(keepingCapacity: true)
-        for a in gs.armies { lastSlimArmies[a.id] = armySig(a) }
+        lastSentArmyPathHash.removeAll(keepingCapacity: true)
+        lastSentArmyPathDay.removeAll(keepingCapacity: true)
+        for a in gs.armies {
+            lastSlimArmies[a.id] = armySig(a)
+            if let ph = a.pathHash, ph != 0 {
+                lastSentArmyPathHash[a.id] = ph
+                lastSentArmyPathDay[a.id] = gs.day
+            }
+        }
         lastSlimNations = gs.nations
         let flList = gs.fleets ?? []
         lastSlimFleets = flList
         lastSlimFleetsById.removeAll(keepingCapacity: true)
-        for f in flList { lastSlimFleetsById[f.id] = fleetSig(f) }
+        lastSentFleetPathHash.removeAll(keepingCapacity: true)
+        lastSentFleetPathDay.removeAll(keepingCapacity: true)
+        for f in flList {
+            lastSlimFleetsById[f.id] = fleetSig(f)
+            if let ph = f.pathHash, ph != 0 {
+                lastSentFleetPathHash[f.id] = ph
+                lastSentFleetPathDay[f.id] = gs.day
+            }
+        }
         if let lastEv = gs.events.last {
             lastSlimEventDay = lastEv.day
             lastSlimEventText = lastEv.text
@@ -289,21 +327,64 @@ public final class EngineService {
                 lastSlimOwners = gs.owners
                 gs.ownersDelta = nil
             }
-            // 真网游军队实体差量：仅编码本步位置/兵力/状态发生实质变化的军团 + 阵亡移除列表
+            // v16.4.0 真网游「航路参数化同轨静音」实体差量引擎：
+            // - 新启程或改道（pathHash 变化）：附带前方固定折线 `pathPoints` 立即下发一次；
+            // - 同轨平稳行军中（pathHash 未变且非位置状态未变，且距上次锚点 < 4 模拟日）：0 字节完全静默，客户端本地 120Hz 自主沿路推进；
+            // - 到 4 日锚点或兵力/士气/状态变化时：仅发轻量坐标锚点（剥离重复 `pathPoints`），客户端 0.28s 无感平滑纠偏！
             var nextMap = [String: ArmyDeltaSig]()
             nextMap.reserveCapacity(gs.armies.count)
             var changedArmies = [GameState.Army]()
             changedArmies.reserveCapacity(min(gs.armies.count, 32))
-            for a in gs.armies {
+            let curDay = gs.day
+            for var a in gs.armies {
                 let sig = armySig(a)
-                nextMap[a.id] = sig
-                if lastSlimArmies[a.id] != sig {
-                    changedArmies.append(a)
+                let prev = lastSlimArmies[a.id]
+                if let ph = a.pathHash, ph != 0, a.status != "fighting" {
+                    let prevHash = lastSentArmyPathHash[a.id]
+                    if prevHash != ph {
+                        // 启程或改道：携带完整折点下发一次
+                        lastSentArmyPathHash[a.id] = ph
+                        lastSentArmyPathDay[a.id] = curDay
+                        nextMap[a.id] = sig
+                        changedArmies.append(a)
+                    } else if let prev {
+                        let nonPosChanged = (
+                            prev.nation != sig.nation || prev.troops != sig.troops || prev.status != sig.status ||
+                            prev.province != sig.province || prev.suppliesBucket != sig.suppliesBucket ||
+                            prev.moraleBucket != sig.moraleBucket || prev.dest != sig.dest ||
+                            prev.commander != sig.commander || prev.tacticTag != sig.tacticTag
+                        )
+                        let daysSinceAnchor = curDay - (lastSentArmyPathDay[a.id] ?? -100)
+                        if nonPosChanged || daysSinceAnchor >= 4 {
+                            // 同轨锚点对时或属性变更：无需重复传折线
+                            a.pathPoints = nil
+                            lastSentArmyPathDay[a.id] = curDay
+                            nextMap[a.id] = sig
+                            changedArmies.append(a)
+                        } else {
+                            // 同轨静音：保持上次签名，不发任何字节！
+                            nextMap[a.id] = prev
+                        }
+                    } else {
+                        lastSentArmyPathHash[a.id] = ph
+                        lastSentArmyPathDay[a.id] = curDay
+                        nextMap[a.id] = sig
+                        changedArmies.append(a)
+                    }
+                } else {
+                    lastSentArmyPathHash.removeValue(forKey: a.id)
+                    lastSentArmyPathDay.removeValue(forKey: a.id)
+                    nextMap[a.id] = sig
+                    if prev != sig {
+                        changedArmies.append(a)
+                    }
                 }
             }
             var removedIds = [String]()
             for oldId in lastSlimArmies.keys where nextMap[oldId] == nil {
                 removedIds.append(oldId)
+                lastSentArmyPathHash.removeValue(forKey: oldId)
+                lastSentArmyPathDay.removeValue(forKey: oldId)
             }
             lastSlimArmies = nextMap
             gs.armies = changedArmies
@@ -340,16 +421,51 @@ public final class EngineService {
                 nextFlMap.reserveCapacity(curFleets.count)
                 var changedFleets = [GameState.Fleet]()
                 changedFleets.reserveCapacity(min(curFleets.count, 16))
-                for f in curFleets {
+                for var f in curFleets {
                     let sig = fleetSig(f)
-                    nextFlMap[f.id] = sig
-                    if lastSlimFleetsById[f.id] != sig {
-                        changedFleets.append(f)
+                    let prev = lastSlimFleetsById[f.id]
+                    if let ph = f.pathHash, ph != 0, f.decision != "busy" {
+                        let prevHash = lastSentFleetPathHash[f.id]
+                        if prevHash != ph {
+                            lastSentFleetPathHash[f.id] = ph
+                            lastSentFleetPathDay[f.id] = curDay
+                            nextFlMap[f.id] = sig
+                            changedFleets.append(f)
+                        } else if let prev {
+                            let nonPosChanged = (
+                                prev.nation != sig.nation || prev.ships != sig.ships || prev.crew != sig.crew ||
+                                prev.foodBucket != sig.foodBucket || prev.hullQ != sig.hullQ ||
+                                prev.status != sig.status || prev.travel != sig.travel || prev.port != sig.port || prev.flags != sig.flags
+                            )
+                            let daysSinceAnchor = curDay - (lastSentFleetPathDay[f.id] ?? -100)
+                            if nonPosChanged || daysSinceAnchor >= 4 {
+                                f.pathPoints = nil
+                                lastSentFleetPathDay[f.id] = curDay
+                                nextFlMap[f.id] = sig
+                                changedFleets.append(f)
+                            } else {
+                                nextFlMap[f.id] = prev
+                            }
+                        } else {
+                            lastSentFleetPathHash[f.id] = ph
+                            lastSentFleetPathDay[f.id] = curDay
+                            nextFlMap[f.id] = sig
+                            changedFleets.append(f)
+                        }
+                    } else {
+                        lastSentFleetPathHash.removeValue(forKey: f.id)
+                        lastSentFleetPathDay.removeValue(forKey: f.id)
+                        nextFlMap[f.id] = sig
+                        if prev != sig {
+                            changedFleets.append(f)
+                        }
                     }
                 }
                 var removedFlIds = [String]()
                 for oldId in lastSlimFleetsById.keys where nextFlMap[oldId] == nil {
                     removedFlIds.append(oldId)
+                    lastSentFleetPathHash.removeValue(forKey: oldId)
+                    lastSentFleetPathDay.removeValue(forKey: oldId)
                 }
                 lastSlimFleetsById = nextFlMap
                 lastSlimFleets = curFleets

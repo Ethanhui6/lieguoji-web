@@ -76,6 +76,8 @@ import LieguojiCore
     @Published var showMetrics = false
     /// The next army update places every icon at once (a world just opened), with no walk or fade.
     var snapArmies = false
+    /// v16.4.0：当前实时模拟速度（模拟日/秒，暂停时为 0），驱动 Metal 端 120Hz 路径参数化航位推演（Path Dead Reckoning）。
+    var simDaysPerSecond: Double = 0 { didSet { if oldValue != simDaysPerSecond { scheduleSync() } } }
     /// The simulation's own costs for the metrics overlay (set by the game each step; not published).
     var simText = ""
     /// v10.0.0：手势拖屏/双指缩放/惯性滑行期间为真（非 @Published），供 GameModel 暂缓 SwiftUI 全树刷新，彻底消除滑屏闪动与卡顿。
@@ -2021,10 +2023,17 @@ struct MapView: UIViewRepresentable {
                 }
                 dirty = true
             }
+            if let renderer, renderer.simDaysPerSecond != controller.simDaysPerSecond {
+                renderer.simDaysPerSecond = controller.simDaysPerSecond
+                if controller.simDaysPerSecond > 0 && !mapFrozenForSheet && !controller.sheetOpen && renderer.hasActivePathMotions {
+                    startLink()
+                }
+            }
             if controller.armiesRevision != shownArmiesRevision, let armies = controller.armies {
                 shownArmiesRevision = controller.armiesRevision
                 // v15.0.0：持续推演期间始终线性连续滑行（取消 0.3s 阈值乒乓切换 ease 造成的行军一顿一顿感！），仅手动单步轻缓
                 let snapped = controller.snapArmies
+                renderer?.simDaysPerSecond = controller.simDaysPerSecond
                 renderer?.tweenDuration = controller.tween
                 renderer?.tweenEase = false
                 renderer?.deathDelays = controller.deathDelays

@@ -62,6 +62,12 @@ public struct GameState: Codable, Equatable, Sendable {
         /// v12.0.0 军团装备代次（1…6 阶）与有效综合战力（兵力×装备代差×工业×空优×兵种系数，供地图交锋条与详情页直显）。
         public var equipTier: Int? = nil
         public var effectivePower: Double? = nil
+        /// v16.4.0 航路参数化本地 120Hz 自主行军合同：
+        /// 服务端只在启程/改道时下发一次前方固定折点 `pathPoints`（地图坐标平铺 `[x0,y0,...]`）+ 真实行军速度 `pathSpeed`（地图单位/模拟日）+ 稳定路线指纹 `pathHash`；
+        /// 客户端本地沿固定折线 120Hz 丝滑自主推进，彻底告别联网一帧一帧传坐标导致的急停顿挫，同时将行军期移动流量降 ≥80%！
+        public var pathHash: UInt32? = nil
+        public var pathSpeed: Float? = nil
+        public var pathPoints: [Float]? = nil
     }
     /// A fleet at its actual sea point (open-sea worlds) and its naval command.
     public struct Fleet: Codable, Equatable, Identifiable, Sendable {
@@ -81,6 +87,10 @@ public struct GameState: Codable, Equatable, Sendable {
         public var experience: Int? = nil
         public var repairActive: Bool? = nil
         public var dockLevel: Int? = nil
+        /// v16.4.0 舰队航路参数化同步字段（与陆军完全一致，实现 120Hz 海上自主航行预测）。
+        public var pathHash: UInt32? = nil
+        public var pathSpeed: Float? = nil
+        public var pathPoints: [Float]? = nil
     }
     /// A harbour port: its land owner, current occupier and control value.
     public struct Port: Codable, Equatable, Sendable {

@@ -41,8 +41,8 @@ struct InkPipelines {
         float4 w = owners[id]; o.owner = w.w > 0.5 ? int(w.x + 0.5) : -1; o.gray = w.y; o.shade = w.z; o.terrain = terrain[id].rgb;
         float4 k = ink[id]; o.nation = k.x > -0.5 ? int(k.x + 0.5) : -1;
         // 先算顶点的墨量再插值，让持续留墨的顶点和正在退墨的顶点平滑相接。
-        o.show = clamp((min(look.now, k.z) - k.y) / look.reveal, 0.0, 1.0);
-        float fade = 1.0 - clamp((look.now - k.z) / look.fade, 0.0, 1.0);
+        o.show = clamp((min(look.now, k.z) - k.y) / max(look.reveal, 1e-4), 0.0, 1.0);
+        float fade = 1.0 - clamp((look.now - k.z) / max(look.fade, 1e-4), 0.0, 1.0);
         o.fade = fade;
         o.amount = k.w * o.show * fade;
         return o;
@@ -123,9 +123,14 @@ final class InkField {
 
     /// 有新数据就拷进另一块缓冲（推演每步一次，约两百万字节的内存拷贝）。
     private func upload(_ device: MTLDevice, _ data: [Float]) -> Bool {
-        let length = max(16, data.count * MemoryLayout<Float>.stride)
+        let byteCount = data.count * MemoryLayout<Float>.stride
+        let length = max(16, byteCount)
         let uploaded = vertexBuffers.write(device: device, length: length) { buffer in
-            data.withUnsafeBytes { if let address = $0.baseAddress { memcpy(buffer.contents(), address, $0.count) } }
+            if byteCount == 0 {
+                memset(buffer.contents(), 0, length)
+            } else {
+                data.withUnsafeBytes { if let address = $0.baseAddress { memcpy(buffer.contents(), address, byteCount) } }
+            }
         }
         return uploaded != nil
     }
@@ -140,7 +145,7 @@ final class InkField {
             guard revision != cells.revision else { return }
             let snapshot = cells.renderSnapshot()
             DispatchQueue.main.async {
-                guard let self, let renderer, renderer.ink === self, self.cells === cells,
+                guard let self, let renderer, !renderer.isReleased, renderer.ink === self, self.cells === cells,
                       self.generation == generation, self.upload(renderer.device, snapshot.vertices) else { return }
                 self.snapshot = snapshot
                 renderer.onOutlines?()
@@ -174,10 +179,13 @@ extension MapRenderer {
             var vp = [Int32](repeating: -1, count: count)
             var ground = [Float](repeating: 0, count: count * 4)
             let terrain = terrainBase, shades = shade
-            for c in 0..<map.cellCount where map.isLand(c) {
-                let p = map.province[c]
-                let gray = MapPalette.heightGray(map.elevation[c])
-                for v in Int(map.offsets[c])..<Int(map.offsets[c + 1]) {
+            for c in 0..<map.cellCount where map.isLand(c) && c + 1 < map.offsets.count {
+                let p = c < map.province.count ? map.province[c] : -1
+                let gray = c < map.elevation.count ? MapPalette.heightGray(map.elevation[c]) : 0.5
+                let lo = max(0, Int(map.offsets[c]))
+                let hi = min(count, Int(map.offsets[c + 1]))
+                guard lo < hi else { continue }
+                for v in lo..<hi {
                     vp[v] = p
                     gs[v * 2] = gray
                     gs[v * 2 + 1] = shades.count == count ? shades[v] : 1
@@ -239,7 +247,8 @@ extension MapRenderer {
                 let gs = ink.staticGrayShade
                 let vp = ink.staticVertexProvince
                 let pCount = currentOwners.count
-                for v in 0..<count {
+                let safeCount = min(count, vp.count, gs.count / 2)
+                for v in 0..<safeCount {
                     let p = Int(vp[v])
                     let n = (p >= 0 && p < pCount) ? currentOwners[p] : -1
                     let o = v * 4
@@ -287,7 +296,7 @@ extension MapRenderer {
               let owners = ink.ownerBuffers.buffer, let terrain = ink.terrain, let colours = ink.colours,
               positions.length >= vCount * 8, data.length >= vCount * 16, owners.length >= vCount * 16, terrain.length >= vCount * 16,
               indexCount > 0, reveal >= 1, display.battleGround ?? true else { return }
-        let scale = washTopology?.scale ?? 30
+        let scale = max(Float(0.05), washTopology?.scale ?? 30)
         let density = mode == .political ? Float(max(0, min(1, display.colorDensity))) : 1
         var look = InkField.Look(now: now, reveal: InkCells.revealSeconds, fade: InkCells.fadeSeconds, visible: 0.38, soft: 0.062, noise: 0.265,
                                  freq: 1 / (scale * 1.92), stateAlpha: MapPalette.stateAlpha, density: density, nations: Float(ink.colourValues.count))

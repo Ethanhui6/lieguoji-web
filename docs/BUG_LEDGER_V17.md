@@ -136,9 +136,72 @@
 
 ---
 
-## 后续批次规划（v16.4.0 → v17.0.0 持续追加 400+ 项）
-- **v16.3.0**: 地图加载管线 + CoreAnimation 特效/天气全 Metal 化（目标 50+ 项）
-- **v16.4.0**: 航路参数化 120Hz 行军同步 + Metal GPU Instancing/三缓冲/LOD（目标 50+ 项）
+## 第三批：v16.4.0 (Build 205) — 航路推演同步 / 二进制协议 / Metal 渲染 / 瓦片流 / 战争墨迹（55 项，累计 165 项）
+
+### A. 联网军队行军同步与客户端状态合并缺陷（15 项）
+- [x] `BUG-111` `GameModel.swift`: `apply(_:fromSlimStream:)` 缺失 `fleetDeltaMode == true` 增量合并分支，直通精简帧会丢失未变动舰队
+- [x] `BUG-112` `NativeView.swift`: 精简推流模式下舰队坐标按 `0.1` 阶梯粗量化导致海上巡航明显锯齿顿挫（已统一恢复亚像素精度）
+- [x] `BUG-113` `GameModel.swift`: `Self.offset(&sprites)` 仅偏移棋子起点 `(x, y)` 未同步偏移 `pathPoints`，导致本地路径推演起步偏轴横移
+- [x] `BUG-114` `GameModel.swift`: `play()` 的 `defer` 退出路径未重置 `controller.highSpeed = false` 与 `controller.simDaysPerSecond = 0`
+- [x] `BUG-115` `GameModel.swift`: `pause()` 未归零 `controller.simDaysPerSecond`，本地航位推演可能在暂停后惯性滑行
+- [x] `BUG-116` `NativeHost.swift`: `StreamFrameBuffer` 增量合并未继承同 `pathHash` 缓存折点，服务端轻量锚点帧会擦除客户端本地路径
+- [x] `BUG-117` `NativeHost.swift`: `StreamFrameBuffer` 全量帧覆写 `baselineArmies`/`baselineFleetsMap` 时未保留匹配 `pathHash` 的折点缓存
+- [x] `BUG-118` `GameModel.swift`: `apply(_:fromSlimStream:)` 合并军团与舰队时未按 `pathHash` 继承折点与航速
+- [x] `BUG-119` `MapRenderer.swift`: 服务端同轨静音期客户端基线重发旧锚点若直接投影校准会导致军团向后回拉（已引入 `lastAnchor` 锚点变动判定彻底杜绝）
+- [x] `BUG-120` `MapRenderer.swift`: `advanceChase(at:)` 与 `isAnimating` 未覆盖活跃 `PathMotionState`，同轨静音期 `CADisplayLink` 会提前休眠造成画面停顿
+- [x] `BUG-121` `MapRenderer.swift`: 断流后 `PathMotionState` 若无超时保护可能让军团漂移至终点外（已设 6s 安全停驻与 `localDist <= totalDist` 硬封顶）
+- [x] `BUG-122` `MapRenderer.swift`: 军团沿路径滑行中途突然止步/开战切回 Hermite 时未以当前路径视觉点衔接，导致末段瞬跳
+- [x] `BUG-123` `MapRenderer.swift`: 军团在路径滑行中被消灭生成亡灵残影时未取 `pathMotions` 实时视觉坐标，残影错位出现在旧锚点
+- [x] `BUG-124` `GameModel.swift`: 选中行军军团时必须等待异步 `native.route()` RPC 返回才能画行军线，弱网下明显迟滞（已优先 0ms 使用本地 `pathPoints`）
+- [x] `BUG-125` `GameModel.swift`: `native.route()` 返回点坐标未校验 `.isFinite`，异常值可能污染行军线网格
+
+### B. `BinaryWire` 与 `EngineService` 协议安全与防崩缺陷（15 项）
+- [x] `BUG-126` `BinaryWire.swift`: `Writer.quantCoord` 直接 `Int((v * 16.0).rounded())`，遇到 `NaN`/`Inf` 坐标触发 Swift Fatal Trap 闪退
+- [x] `BUG-127` `BinaryWire.swift`: 编码舰队 `hull` 直接 `Int((f.hull * 200.0).rounded())`，非有限值触发崩溃（改用 `clampU8Float`）
+- [x] `BUG-128` `BinaryWire.swift`: 编码围城 `progress` 直接 `Int((s.progress * 10000.0).rounded())`，非有限值触发崩溃（改用 `clampU16Float`）
+- [x] `BUG-129` `BinaryWire.swift`: `gs.day`/`gs.date.year`/`yearOffset`/`lastNukeDay`/`war.id`/`war.startDay`/`ev.day` 未经 `clampI32` 直接转 `Int32`，极端值溢出崩溃
+- [x] `BUG-130` `BinaryWire.swift`: 舰队 `f.crew` 仅做 `max(0, ...)` 未做 `Int32.max` 上界夹紧
+- [x] `BUG-131` `BinaryWire.swift`: `gs.owners`/`ownersDelta`/`nations`/`armies`/`removedArmyIds`/`fleets`/`removedFleetIds`/`wars`/`sieges`/`contacts`/`arrows`/`seaBattles`/`events`/`weatherZones` 头部写入 `u16` 夹紧长度而循环未加 `.prefix()`，超 65535 时导致二进制流彻底错位
+- [x] `BUG-132` `BinaryWire.swift`: `unitPool` 构建未限制 `< UInt16.max`，极端自定义兵种下 `UInt16(unitPool.count)` 溢出
+- [x] `BUG-133` `BinaryWire.swift`: `Reader.f32()` 未过滤 `NaN`/`Inf` 浮点，损坏报文可污染整个客户端状态与 Metal 缓冲
+- [x] `BUG-134` `BinaryWire.swift`: `Reader.data32()` 无单块上限校验，畸形长度字段可诱发单次巨额内存分配 OOM
+- [x] `BUG-135` `BinaryWire.swift`: `grain`/`gold`/`destiny`/`arrows`/`seaBattles` 编码浮点前未校验 `.isFinite`
+- [x] `BUG-136` `Service.swift`: `armySig` 坐标量化 `Int((a.x * 16.0).rounded())` 在非有限坐标下直接崩服（改用 `safeQuant16`）
+- [x] `BUG-137` `Service.swift`: `fleetSig` 坐标与 `hull` 量化缺少非有限浮点保护
+- [x] `BUG-138` `NativeView.swift`: `extractPathContract` 哈希混合 `Int32(lastNode)` 与量化目的地坐标未夹紧，极端坐标存在整数溢出陷阱
+- [x] `BUG-139` `MapLayers.swift`: 修复 `v16.3.0` `prepare(_:)` 调用不存在函数 `coast(map)` 导致的编译失败（改为 `cachedCoasts(map)`）
+- [x] `BUG-140` `MapLayers.swift`: `boundaries(_:)` 中 `groups[k]!` 强制解包改为安全 `groups[k] ?? []`
+
+### C. Metal 渲染器 / 瓦片流 / 墨场 / 扫色 / 字形图集真实缺陷（25 项）
+- [x] `BUG-141` `MapRenderer.swift`: `MapBufferPool` 仅双缓冲，120Hz ProMotion 连续两帧 GPU 在读时每帧退化为 `device.makeBuffer` 重分配（升级 3-Slot 三缓冲环）
+- [x] `BUG-142` `MapRenderer.swift`: `releaseResources()` 未清空 `pathMotions`/`gpuFxBuffer`/`gpuFxPool`/`lastEvaluatedSprites`/`troopBadge*`/`stableSeeds`/`armyRoleBuffers`/`unitBufferPool`，多次切世界累积显存与内存泄漏
+- [x] `BUG-143` `MapRenderer.swift`: `releaseHeavyTransientResources()` 未及时释放 `gpuFxBuffer`/`gpuFxPool` 与复位 `gpuWeatherActive`
+- [x] `BUG-144` `MapRenderer.swift`: `drawTroopBadges` 对全图所有军团构建军牌顶点，缩放大战区时屏幕外军团白耗 60%–85% 顶点预算
+- [x] `BUG-145` `MapRenderer.swift`: `rebuildArmies` 对屏幕外军团照常生成 96-float 顶点（现已接入世界空间视锥裁剪与平移越界自动补齐）
+- [x] `BUG-146` `MapTileStreamer.swift`: `visibleTiles` 未校验 `camera.scale`、`tl`/`br` 有限性，`NaN` 缩放时 `Int(ceil(log2(...)))` 崩溃
+- [x] `BUG-147` `MapTileStreamer.swift`: `1 << z` 未对 `archive.maxZoom` 设上界 `0...10`，损坏 `.lgtr` 头部触发位移溢出闪退
+- [x] `BUG-148` `MapTileStreamer.swift`: `tx0...tx1` 与 `ty0...ty1` 未校验 `tx0 <= tx1 && ty0 <= ty1`，边界舍入异常可触发 `ClosedRange` 崩溃
+- [x] `BUG-149` `MapTileStreamer.swift`: `tileW`/`tileH` 除数未校验 `> 1e-6`
+- [x] `BUG-150` `MapTileStreamer.swift`: 后台解码单块 `.lgtr` 瓦片未设最大长度（`<= 16MB`），损坏索引可致 OOM
+- [x] `BUG-151` `MapTileStreamer.swift`: `parseHeader` 未夹紧 `maxZoom` 与 `tileSize` 合法区间
+- [x] `BUG-152` `Wash.swift`: `readyTopology()` 后台回调未检查 `!self.isReleased`，切世界后向已销毁渲染器写入拓扑与触发回调
+- [x] `BUG-153` `Wash.swift`: `washHandover` 使用 `byOwner[n]!` 强制解包
+- [x] `BUG-154` `Wash.swift`: `washHandover` 访问 `t.provinceCells[p]`、`inkSnapshot.nation[c]`、`t.province[nb]` 缺少越界防护
+- [x] `BUG-155` `Wash.swift`: `washHandover` 读取 `prevSweepModes[v]` 与 `prevSweepArrive[v]` 缺少索引上界校验
+- [x] `BUG-156` `Wash.swift`: `washHandover` 将 `inkSnapshot.vertices[v * 4]` 直接转 `Int` 未检验 `.isFinite`
+- [x] `BUG-157` `Wash.swift`: `sweepMesh` 写入 `data[o...o+6]` 及读取 `sweep.arrive[v]`/`mode[v]` 缺少数组边界校验
+- [x] `BUG-158` `Wash.swift`: `drawWashes` 计算 `1 / (scale * 1.92)` 未防 `scale <= 0` 除零；Metal 着色器 `sweepFragment` 中 `/ k.edge` 与 `/ k.after` 未防除零
+- [x] `BUG-159` `Ink.swift`: `inkCompositeVertex` 着色器中 `/ look.reveal` 与 `/ look.fade` 未防除零产生 NaN 顶点
+- [x] `BUG-160` `Ink.swift`: `InkField.upload` 在空数组时未清零 16B Metal 缓冲，顶点着色器可能读入未初始化脏内存
+- [x] `BUG-161` `Ink.swift`: `InkField.update` 主线程回调未检查 `!renderer.isReleased`
+- [x] `BUG-162` `Ink.swift`: `rebuildInkOwners` 遍历 `map.offsets[c]..<map.offsets[c+1]` 及 `vp[v]`/`gs[v*2]` 缺少数组越界防护
+- [x] `BUG-163` `Ink.swift`: `drawInk` 计算 `1 / (scale * 1.92)` 未防 `scale <= 0` 除零
+- [x] `BUG-164` `MetalLabelRenderer.swift`: `setCities` 网格哈希坐标 `Int32(floor(...))` 与 `ensureGlyph` `rawSize` 缺少有限性及溢出夹紧，图集满绕回未清零旧像素致残影渗边
+- [x] `BUG-165` `MapEffects.swift`: `layoutArrow` 贝塞尔切线长度 `hypot(dx, dy)` 未防非有限值导致除零 NaN 路径
+
+---
+
+## 后续批次规划（v16.5.0 → v17.0.0 持续追加 350+ 项）
 - **v16.5.0**: Native SoA 推演内核 + 真实后勤补给线（目标 50+ 项）
 - **v16.6.0**: HPA*/流场寻路 + 制海权两栖（目标 50+ 项）
 - **v16.7.0**: 多核并行清零全局静态状态 + 大战略 AI（目标 50+ 项）

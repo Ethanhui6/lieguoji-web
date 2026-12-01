@@ -79,9 +79,29 @@ public enum BinaryStateWire {
         mutating func clampU16(_ v: Int) -> UInt16 {
             UInt16(max(0, min(Int(UInt16.max), v)))
         }
+        mutating func clampI32(_ v: Int) -> Int32 {
+            Int32(max(Int(Int32.min), min(Int(Int32.max), v)))
+        }
+        mutating func clampU8Float(_ v: Double, scale: Double, maxVal: Int = 255) -> UInt8 {
+            guard v.isFinite, scale.isFinite else { return 0 }
+            let scaled = (v * scale).rounded()
+            guard scaled.isFinite else { return 0 }
+            let clamped = max(0.0, min(Double(maxVal), scaled))
+            return UInt8(clamped)
+        }
+        mutating func clampU16Float(_ v: Double, scale: Double) -> UInt16 {
+            guard v.isFinite, scale.isFinite else { return 0 }
+            let scaled = (v * scale).rounded()
+            guard scaled.isFinite else { return 0 }
+            let clamped = max(0.0, min(65535.0, scaled))
+            return UInt16(clamped)
+        }
         mutating func quantCoord(_ v: Float) -> Int16 {
-            let q = Int((v * 16.0).rounded())
-            return Int16(max(Int(Int16.min), min(Int(Int16.max), q)))
+            guard v.isFinite else { return 0 }
+            let scaled = (Double(v) * 16.0).rounded()
+            guard scaled.isFinite else { return 0 }
+            let clamped = max(Double(Int16.min), min(Double(Int16.max), scaled))
+            return Int16(clamped)
         }
     }
 
@@ -112,7 +132,12 @@ public enum BinaryStateWire {
             pos += 4; return v
         }
         mutating func i32() -> Int32? { u32().map { Int32(bitPattern: $0) } }
-        mutating func f32() -> Float? { u32().map { Float(bitPattern: $0) } }
+        mutating func f32() -> Float? {
+            u32().map {
+                let v = Float(bitPattern: $0)
+                return v.isFinite ? v : 0
+            }
+        }
         mutating func str8() -> String? {
             guard let len = u8() else { return nil }
             let n = Int(len)
@@ -130,7 +155,7 @@ public enum BinaryStateWire {
         mutating func data32() -> Data? {
             guard let len = u32() else { return nil }
             let n = Int(len)
-            guard n >= 0, pos + n <= bytes.count else { return nil }
+            guard n >= 0, n <= 64 * 1024 * 1024, pos + n <= bytes.count else { return nil }
             let d = n == 0 ? Data() : Data(bytes[pos..<(pos + n)])
             pos += n; return d
         }
@@ -162,15 +187,15 @@ public enum BinaryStateWire {
         w.u16(hdrFlags)
 
         // Core header scalars
-        w.i32(Int32(gs.day))
-        w.i32(Int32(gs.date.year))
+        w.i32(w.clampI32(gs.day))
+        w.i32(w.clampI32(gs.date.year))
         w.u8(UInt8(max(0, min(255, gs.date.month))))
         w.u8(UInt8(max(0, min(255, gs.date.day))))
-        if let yo = gs.yearOffset { w.i32(Int32(yo)) }
+        if let yo = gs.yearOffset { w.i32(w.clampI32(yo)) }
         if let wt = gs.worldTension { w.i16(w.clampI16(wt)) }
         if (hdrFlags & (1 << 2)) != 0 {
             w.i16(w.clampI16(gs.lastNukeProvince ?? -1))
-            w.i32(Int32(gs.lastNukeDay ?? -1))
+            w.i32(w.clampI32(gs.lastNukeDay ?? -1))
         }
         w.str8(gs.historicalEra ?? "")
 
@@ -178,7 +203,7 @@ public enum BinaryStateWire {
         var unitPool = [String]()
         var unitIndex = [String: UInt16]()
         for a in gs.armies {
-            if unitIndex[a.unit] == nil {
+            if unitIndex[a.unit] == nil, unitPool.count < Int(UInt16.max) {
                 unitIndex[a.unit] = UInt16(unitPool.count)
                 unitPool.append(a.unit)
             }
@@ -189,12 +214,13 @@ public enum BinaryStateWire {
         // Owners: 0 = empty, 1 = full i16[], 2 = delta pairs i16[]
         if !gs.owners.isEmpty {
             w.u8(1)
-            w.u16(w.clampU16(gs.owners.count))
-            for o in gs.owners { w.i16(w.clampI16(o)) }
+            let ownerCount = min(Int(UInt16.max), gs.owners.count)
+            w.u16(UInt16(ownerCount))
+            for o in gs.owners.prefix(ownerCount) { w.i16(w.clampI16(o)) }
         } else if let delta = gs.ownersDelta {
             w.u8(2)
-            let pairs = delta.count / 2
-            w.u16(w.clampU16(pairs))
+            let pairs = min(Int(UInt16.max), delta.count / 2)
+            w.u16(UInt16(pairs))
             for i in 0..<pairs {
                 w.i16(w.clampI16(delta[i * 2]))
                 w.i16(w.clampI16(delta[i * 2 + 1]))
@@ -204,8 +230,9 @@ public enum BinaryStateWire {
         }
 
         // Nations
-        w.u16(w.clampU16(gs.nations.count))
-        for n in gs.nations {
+        let nationCount = min(Int(UInt16.max), gs.nations.count)
+        w.u16(UInt16(nationCount))
+        for n in gs.nations.prefix(nationCount) {
             let hasIdent = (n.id != nil || n.name != nil || n.color != nil)
             let hasTech = (n.milTech != nil || n.ic != nil || n.airPower != nil || n.doctrine != nil)
             var nf: UInt8 = n.alive ? 1 : 0
@@ -214,11 +241,11 @@ public enum BinaryStateWire {
             w.u8(nf)
             w.u16(w.clampU16(n.provinces))
             w.u16(w.clampU16(n.cities))
-            w.i32(Int32(max(Int(Int32.min), min(Int(Int32.max), n.population))))
-            w.f32(Float(n.grain))
-            w.i32(Int32(max(Int(Int32.min), min(Int(Int32.max), n.troops))))
-            w.f32(Float(n.gold))
-            w.f32(Float(n.destiny))
+            w.i32(w.clampI32(n.population))
+            w.f32(n.grain.isFinite ? Float(n.grain) : 0)
+            w.i32(w.clampI32(n.troops))
+            w.f32(n.gold.isFinite ? Float(n.gold) : 0)
+            w.f32(n.destiny.isFinite ? Float(n.destiny) : 0)
             let ec = min(255, n.enemies.count)
             w.u8(UInt8(ec))
             for k in 0..<ec { w.i16(w.clampI16(n.enemies[k])) }
@@ -243,8 +270,9 @@ public enum BinaryStateWire {
         }
 
         // Armies
-        w.u16(w.clampU16(gs.armies.count))
-        for a in gs.armies {
+        let armyCount = min(Int(UInt16.max), gs.armies.count)
+        w.u16(UInt16(armyCount))
+        for a in gs.armies.prefix(armyCount) {
             w.str8(a.id)
             w.i16(w.clampI16(a.nation))
             w.i32(Int32(max(Int(Int32.min), min(Int(Int32.max), a.troops))))
@@ -275,12 +303,14 @@ public enum BinaryStateWire {
             if let b = a.banner {
                 w.u8(b == "ruler" ? 2 : (b == "general" ? 1 : 0))
             }
-            // v2 可选将领、战术标签与装备代次/有效战力（位标志按需附带，零冗余字节）
+            // v2/v3 可选将领、战术标签、装备代次与 v16.4.0 航路参数化同步合同（位标志按需附带，同轨 0 折点冗余）
             let hasCmd = (a.commander != nil && !(a.commander?.isEmpty ?? true)) || (a.tacticTag != nil && !(a.tacticTag?.isEmpty ?? true))
             let hasEquip = (a.equipTier != nil || a.effectivePower != nil)
+            let hasPath = (a.pathHash != nil && (a.pathHash ?? 0) != 0)
             var extFlags: UInt8 = 0
             if hasCmd { extFlags |= 1 }
             if hasEquip { extFlags |= 2 }
+            if hasPath { extFlags |= 4 }
             w.u8(extFlags)
             if hasCmd {
                 w.str8(a.commander ?? "")
@@ -290,24 +320,37 @@ public enum BinaryStateWire {
                 w.u8(UInt8(max(0, min(15, a.equipTier ?? 1))))
                 w.f32(Float(a.effectivePower ?? Double(a.troops)))
             }
+            if hasPath {
+                w.u32(a.pathHash ?? 0)
+                w.f32(a.pathSpeed ?? 0)
+                let pts = a.pathPoints ?? []
+                let pairCount = min(16, pts.count / 2)
+                w.u8(UInt8(pairCount))
+                for k in 0..<pairCount {
+                    w.i16(w.quantCoord(pts[k * 2]))
+                    w.i16(w.quantCoord(pts[k * 2 + 1]))
+                }
+            }
         }
         // v2 差量移除军团 ID 列表
         if isArmyDelta {
             let removed = gs.removedArmyIds ?? []
-            w.u16(w.clampU16(removed.count))
-            for rid in removed { w.str8(rid) }
+            let remCount = min(Int(UInt16.max), removed.count)
+            w.u16(UInt16(remCount))
+            for rid in removed.prefix(remCount) { w.str8(rid) }
         }
 
         // Fleets
         if let fleets = gs.fleets {
-            w.u16(w.clampU16(fleets.count))
-            for f in fleets {
+            let flCount = min(Int(UInt16.max), fleets.count)
+            w.u16(UInt16(flCount))
+            for f in fleets.prefix(flCount) {
                 w.str8(f.id)
                 w.i16(w.clampI16(f.nation))
                 w.u16(w.clampU16(f.ships))
-                w.i32(Int32(max(0, f.crew)))
+                w.i32(w.clampI32(max(0, f.crew)))
                 w.i16(w.clampI16(f.food))
-                w.u8(UInt8(max(0, min(250, Int((f.hull * 200.0).rounded())))))
+                w.u8(w.clampU8Float(f.hull, scale: 200.0, maxVal: 250))
                 let stIdx = fleetStatusTable.firstIndex(of: f.status) ?? 255
                 w.u8(UInt8(stIdx))
                 if stIdx == 255 { w.str8(f.status) }
@@ -323,22 +366,37 @@ public enum BinaryStateWire {
                 if f.escorting == true { ff |= 1 << 2 }
                 if f.blockading == true { ff |= 1 << 3 }
                 if f.repairActive == true { ff |= 1 << 4 }
+                let hasFlPath = (f.pathHash != nil && (f.pathHash ?? 0) != 0)
+                if hasFlPath { ff |= 1 << 5 }
                 w.u8(ff)
+                if hasFlPath {
+                    w.u32(f.pathHash ?? 0)
+                    w.f32(f.pathSpeed ?? 0)
+                    let pts = f.pathPoints ?? []
+                    let pairCount = min(16, pts.count / 2)
+                    w.u8(UInt8(pairCount))
+                    for k in 0..<pairCount {
+                        w.i16(w.quantCoord(pts[k * 2]))
+                        w.i16(w.quantCoord(pts[k * 2 + 1]))
+                    }
+                }
             }
         }
         if isFleetDelta {
             let removedFl = gs.removedFleetIds ?? []
-            w.u16(w.clampU16(removedFl.count))
-            for rid in removedFl { w.str8(rid) }
+            let remFlCount = min(Int(UInt16.max), removedFl.count)
+            w.u16(UInt16(remFlCount))
+            for rid in removedFl.prefix(remFlCount) { w.str8(rid) }
         }
 
         // Wars
-        w.u16(w.clampU16(gs.wars.count))
-        for war in gs.wars {
-            w.i32(Int32(war.id))
+        let warCount = min(Int(UInt16.max), gs.wars.count)
+        w.u16(UInt16(warCount))
+        for war in gs.wars.prefix(warCount) {
+            w.i32(w.clampI32(war.id))
             w.i16(w.clampI16(war.attacker))
             w.i16(w.clampI16(war.defender))
-            w.i32(Int32(war.startDay))
+            w.i32(w.clampI32(war.startDay))
             w.str8(war.casusBelli)
             w.str8(war.goal)
             let pc = min(255, war.participants.count)
@@ -350,17 +408,19 @@ public enum BinaryStateWire {
         }
 
         // Sieges
-        w.u16(w.clampU16(gs.sieges.count))
-        for s in gs.sieges {
+        let siegeCount = min(Int(UInt16.max), gs.sieges.count)
+        w.u16(UInt16(siegeCount))
+        for s in gs.sieges.prefix(siegeCount) {
             w.i16(w.clampI16(s.province))
             w.i16(w.clampI16(s.nation))
-            w.u16(UInt16(max(0, min(65535, Int((s.progress * 10000.0).rounded())))))
+            w.u16(w.clampU16Float(s.progress, scale: 10000.0))
         }
 
         // Contacts
         if let contacts = gs.contacts {
-            w.u16(w.clampU16(contacts.count))
-            for pair in contacts {
+            let contactCount = min(Int(UInt16.max), contacts.count)
+            w.u16(UInt16(contactCount))
+            for pair in contacts.prefix(contactCount) {
                 w.i16(w.clampI16(pair.count > 0 ? pair[0] : -1))
                 w.i16(w.clampI16(pair.count > 1 ? pair[1] : -1))
             }
@@ -368,28 +428,31 @@ public enum BinaryStateWire {
 
         // Arrows
         if let arrows = gs.arrows {
-            w.u16(w.clampU16(arrows.count))
-            for a in arrows {
+            let arrowCount = min(Int(UInt16.max), arrows.count)
+            w.u16(UInt16(arrowCount))
+            for a in arrows.prefix(arrowCount) {
                 let c = min(16, a.count)
                 w.u8(UInt8(c))
-                for k in 0..<c { w.f32(Float(a[k])) }
+                for k in 0..<c { w.f32(a[k].isFinite ? Float(a[k]) : 0) }
             }
         }
 
         // Sea battles
         if let sb = gs.seaBattles {
-            w.u16(w.clampU16(sb.count))
-            for row in sb {
+            let sbCount = min(Int(UInt16.max), sb.count)
+            w.u16(UInt16(sbCount))
+            for row in sb.prefix(sbCount) {
                 let c = min(16, row.count)
                 w.u8(UInt8(c))
-                for k in 0..<c { w.f32(Float(row[k])) }
+                for k in 0..<c { w.f32(row[k].isFinite ? Float(row[k]) : 0) }
             }
         }
 
         // Events
-        w.u16(w.clampU16(gs.events.count))
-        for ev in gs.events {
-            w.i32(Int32(ev.day))
+        let eventCount = min(Int(UInt16.max), gs.events.count)
+        w.u16(UInt16(eventCount))
+        for ev in gs.events.prefix(eventCount) {
+            w.i32(w.clampI32(ev.day))
             w.str8(ev.kind)
             w.i16(w.clampI16(ev.province ?? -1))
             w.str16(ev.text)
@@ -397,8 +460,9 @@ public enum BinaryStateWire {
 
         // Weather zones
         if let wz = gs.weatherZones {
-            w.u16(w.clampU16(wz.count))
-            for z in wz {
+            let wzCount = min(Int(UInt16.max), wz.count)
+            w.u16(UInt16(wzCount))
+            for z in wz.prefix(wzCount) {
                 w.i16(w.clampI16(z.province))
                 let ki = weatherKindTable.firstIndex(of: z.kind) ?? 255
                 w.u8(UInt8(ki))
@@ -612,6 +676,21 @@ public enum BinaryStateWire {
                     army.equipTier = Int(eqT)
                     army.effectivePower = Double(effP)
                 }
+                if (extFlags & 4) != 0 {
+                    guard let ph = r.u32(), let ps = r.f32(), let pCnt = r.u8() else { return nil }
+                    army.pathHash = ph
+                    army.pathSpeed = ps.isFinite && ps >= 0 ? ps : 0
+                    if pCnt > 0 {
+                        var pts = [Float]()
+                        pts.reserveCapacity(Int(pCnt) * 2)
+                        for _ in 0..<pCnt {
+                            guard let px = r.i16(), let py = r.i16() else { return nil }
+                            pts.append(Float(px) / 16.0)
+                            pts.append(Float(py) / 16.0)
+                        }
+                        army.pathPoints = pts
+                    }
+                }
             }
             armies.append(army)
         }
@@ -667,6 +746,21 @@ public enum BinaryStateWire {
                 if (ff & (1 << 2)) != 0 { fleet.escorting = true }
                 if (ff & (1 << 3)) != 0 { fleet.blockading = true }
                 if (ff & (1 << 4)) != 0 { fleet.repairActive = true }
+                if version >= 2 && (ff & (1 << 5)) != 0 {
+                    guard let ph = r.u32(), let ps = r.f32(), let pCnt = r.u8() else { return nil }
+                    fleet.pathHash = ph
+                    fleet.pathSpeed = ps.isFinite && ps >= 0 ? ps : 0
+                    if pCnt > 0 {
+                        var pts = [Float]()
+                        pts.reserveCapacity(Int(pCnt) * 2)
+                        for _ in 0..<pCnt {
+                            guard let px = r.i16(), let py = r.i16() else { return nil }
+                            pts.append(Float(px) / 16.0)
+                            pts.append(Float(py) / 16.0)
+                        }
+                        fleet.pathPoints = pts
+                    }
+                }
                 list.append(fleet)
             }
             fleets = list

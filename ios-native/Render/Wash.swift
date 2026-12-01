@@ -36,7 +36,7 @@ extension MapRenderer {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let topology = WashTopology(map: source)
             DispatchQueue.main.async {
-                guard let self, WashTopology.key(of: self.map) == topology.key else { return }
+                guard let self, !self.isReleased, WashTopology.key(of: self.map) == topology.key else { return }
                 self.washBuilding = 0
                 self.washTopology = topology
                 self.sweep = FlipSweep(topology: topology)
@@ -102,18 +102,21 @@ extension MapRenderer {
         var groups = captured
         let inkSnapshot = ink?.snapshot
         for n in byOwner.keys.sorted() {
-            let list = byOwner[n]!
+            guard let list = byOwner[n] else { continue }
             var frontSeeds = [SIMD2<Float>]()
             if let inkSnapshot, t.cellCount == inkSnapshot.nation.count {
                 let targetSet = Set(list)
-                for p in list {
+                for p in list where p >= 0 && p < t.provinceCells.count {
                     for c32 in t.provinceCells[p] {
                         let c = Int(c32)
+                        guard c >= 0 && c < inkSnapshot.nation.count else { continue }
                         if inkSnapshot.nation[c] == Int32(n) {
                             frontSeeds.append(t.site[c]); continue
                         }
                         for nb32 in t.neighbors(c) {
-                            let nb = Int(nb32), np = Int(t.province[nb])
+                            let nb = Int(nb32)
+                            guard nb >= 0 && nb < t.province.count && nb < inkSnapshot.nation.count else { continue }
+                            let np = Int(t.province[nb])
                             guard np >= 0 else { continue }
                             if !targetSet.contains(np), (owner(np) == n || (inkSnapshot.nation[nb] == Int32(n) && inkSnapshot.leave[nb] >= InkCells.never)) {
                                 frontSeeds.append(t.site[c]); break
@@ -132,23 +135,24 @@ extension MapRenderer {
         let prevSweepModes = sweep.mode, prevSweepArrive = sweep.arrive, prevOld = washOld
         let taken = sweep.start(groups, recolour: true, now: now)
         if washOld.count != t.vertexCount * 3 { washOld = [Float](repeating: 0, count: t.vertexCount * 3) }
-        for p in taken {
+        for p in taken where p >= 0 && p < t.provinceCells.count {
             washCaptures[p] = nil
             let newOwner = owner(p)
             for c in t.provinceCells[p] {
-                for v in t.vertexRange(Int(c)) {
+                for v in t.vertexRange(Int(c)) where v >= 0 && v * 3 + 2 < washOld.count {
                     var col = landFade.shown(v, at: now)
-                    if prevSweepModes[v] > 0.5, prevOld.count >= v * 3 + 3 {
-                        let x = min(Float(1), max(0, ((now - prevSweepArrive[v]) / FlipSweep.edge + 1) / 2))
+                    if v < prevSweepModes.count, v < prevSweepArrive.count, prevSweepModes[v] > 0.5, prevOld.count >= v * 3 + 3 {
+                        let edgeDenom = max(Float(1e-4), FlipSweep.edge)
+                        let x = min(Float(1), max(0, ((now - prevSweepArrive[v]) / edgeDenom + 1) / 2))
                         let r = x * x * (3 - 2 * x)
                         let oldC = SIMD3(prevOld[v * 3], prevOld[v * 3 + 1], prevOld[v * 3 + 2])
                         col = oldC + (col - oldC) * r
                     }
                     // 若该顶点在易主/正式割让前已被新主人的战时墨迹覆盖，从当前墨色无缝衔接新主底色，杜绝闪回旧国底色 1 帧。
                     if let inkSnapshot, newOwner >= 0, v * 4 + 3 < inkSnapshot.vertices.count,
-                       inkSnapshot.vertices[v * 4] >= 0, Int(inkSnapshot.vertices[v * 4] + 0.5) == newOwner, v * 4 + 2 < next.count {
+                       inkSnapshot.vertices[v * 4].isFinite, inkSnapshot.vertices[v * 4] >= 0, Int(inkSnapshot.vertices[v * 4] + 0.5) == newOwner, v * 4 + 2 < next.count {
                         let inkAmt = inkSnapshot.level(v, at: now)
-                        if inkAmt > 0.01 {
+                        if inkAmt.isFinite && inkAmt > 0.01 {
                             let nextC = SIMD3(next[v * 4], next[v * 4 + 1], next[v * 4 + 2])
                             col = col + (nextC - col) * inkAmt
                         }
@@ -182,8 +186,11 @@ extension MapRenderer {
             let base = UInt32(vertexCount)
             for v in range {
                 let p = t.position(v), o = vertexCount * 8
-                data[o] = p.x; data[o + 1] = p.y; data[o + 2] = sweep.arrive[v]; data[o + 3] = sweep.mode[v]
-                if old.count >= v * 3 + 3 { data[o + 4] = old[v * 3]; data[o + 5] = old[v * 3 + 1]; data[o + 6] = old[v * 3 + 2] }
+                guard o + 6 < data.count else { break }
+                data[o] = p.x; data[o + 1] = p.y
+                data[o + 2] = (v >= 0 && v < sweep.arrive.count) ? sweep.arrive[v] : 0
+                data[o + 3] = (v >= 0 && v < sweep.mode.count) ? sweep.mode[v] : -1
+                if v >= 0 && old.count >= v * 3 + 3 { data[o + 4] = old[v * 3]; data[o + 5] = old[v * 3 + 1]; data[o + 6] = old[v * 3 + 2] }
                 vertexCount += 1
             }
             for j in 1..<(range.count - 1) {
@@ -210,7 +217,7 @@ extension MapRenderer {
             sweep.tick(now)
             if !sweep.isEmpty, let mesh = sweepMesh(sweep) {
                 let detail = Float(min(1, max(0, (camera.scale - 0.7) / 0.6)))
-                let scale = sweep.topology.scale
+                let scale = max(Float(0.05), sweep.topology.scale)
                 let w: [Float] = [now, FlipSweep.edge, FlipSweep.after, 0.5, 0.38, 1 / (scale * 1.92), detail, 0]
                 encoder.setRenderPipelineState(sweepPipeline)
                 encoder.setVertexBuffer(mesh.vertices, offset: 0, index: 0)
@@ -242,11 +249,11 @@ extension MapRenderer {
         float nMain = fbm2(q * k.freq + float2(31.7, 11.3));
         float nFine = vnoise(q * (k.freq * 3.1) + float2(3.7, 5.1));
         float rough = (nMain - 0.5) * 2.0 * k.noise + (nFine - 0.5) * (k.noise * 0.26);
-        float s = (k.now - in.arrive) / k.edge + rough;
+        float s = (k.now - in.arrive) / max(k.edge, 1e-4) + rough;
         float reached = smoothstep(-0.32, 0.72, s);
         float a = 0.0;
         if (in.mode > 0.5) {
-            float fade = (1.0 - k.tint) * clamp(1.0 - (k.now - in.arrive) / k.after, 0.0, 1.0);
+            float fade = (1.0 - k.tint) * clamp(1.0 - (k.now - in.arrive) / max(k.after, 1e-4), 0.0, 1.0);
             a = mix(1.0, fade, reached);
         }
         // 开卷同款湿墨蓄色前沿（front = reached * (1 - reached) * 4.0）

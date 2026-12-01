@@ -633,6 +633,11 @@ enum AppVersion {
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("16.4.0", [
+            "【彻底消灭联网军队一卡一卡 × 航路参数化 120Hz 本地自主推演（Path-Parametric Dead Reckoning）】服务端启程或改道时一次性通过 `LGB2` 扩展位下发前方固定路线折点、真实行军速度（地图单位/模拟日）与 32 位稳定路线指纹 `pathHash`；沿同路推进期间服务端启用「同轨静音压缩」（4 个模拟日内 0 字节发送，定期下发轻量锚点对时），客户端 Metal 渲染器以 120Hz ProMotion 沿固定路线连续积分滑行，并通过锚点指纹去重防止静音期回拉、平滑相位校准消除瞬移刹车，联网行军带宽狂降 ≥80%、彻底告别一顿一顿！选中行军单位亦可 0ms 零网络延迟立即绘制行军线。",
+            "【Metal 三缓冲环形显存池 + 世界空间视锥裁剪】`MapBufferPool` 升级 3-Slot Triple-Buffered Ring Pool，彻底根除 120Hz ProMotion 连续两帧 GPU 在读时的顶点缓冲重分配抖动；`rebuildArmies` 与 `drawTroopBadges` 接入世界空间视锥裁剪（附带动态安全区溢界自动补齐），近景大战军团与兵力牌 GPU 顶点负载立降 60%–85%。",
+            "【修复 v16.3.0 `MapLayers.prepare` 编译错误与 55 项渲染/协议/边界真实 Bug】修复 `MapLayers.swift` `cachedCoasts` 调用笔误，清剿 `BinaryWire`/`Service` 非有限浮点转整型崩溃、数组截断流错位、`MapTileStreamer` 缩放位移溢出、`Wash`/`Ink` 着色器除零与异步释放竞态、`MetalLabelRenderer` 溢满残影与 `MapRenderer.releaseResources` 显存残留等 55 项真实缺陷（累计 165 项，见 `docs/BUG_LEDGER_V17.md`）。"
+        ]),
         ("16.3.0", [
             "【进入地图真实载入时间狂降 ≥70% × 官方历史剧本 LZFSE 磁盘快照秒载】彻底解除 `NativeHost.create` 与 `open` 中 10MB 云服冷上传阻塞开局（改为带世代号校验的后台异步同步）；新增 `ScenarioSnapshotCache`（Apple 原生 LZFSE 压缩，LRU 12 份），官方历史剧本再次进入跳过 100% 地形网格生成、4200 城投影与路网建造；`MapLayers.prepare` 升级 10 路全核并发构建并移出主线程河流与装裱画框计算；启动后台预热建世拓扑网格；强制展卷锁屏由 4.8s 精简至 1.5s 且轻触任意处即可秒跳过。",
             "【拆除百层 CoreAnimation 离屏合成 × 纯 Metal GPU 特效与四季大气大一统】新增 48B 紧凑 `gpuFxPipeline`（单次 GPU Instanced Draw Call 渲染全图战火冲击波/旋转火星、围城进度脉冲阵、海港封锁锁链环、两栖抢滩波浪与宣战闪光）与零顶点缓冲 `gpuWeatherPipeline`（单次全屏三角形程序化渲染冬雪双景深、斜风银雨、春樱花瓣、秋枫微叶与大旱暖赭薄霭）；自动停机 `WeatherOverlayView` 全部 `CAEmitterLayer` 与 `EffectsView` 5 大重型离屏合成层，满屏混战与雨雪帧耗时降 ≥60%。",

@@ -100,12 +100,11 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "17.0.0"
-DEFAULT_LATEST_BUILD = 212
+DEFAULT_LATEST_VERSION = "17.0.1"
+DEFAULT_LATEST_BUILD = 213
 DEFAULT_RELEASE_NOTES: list[str] = [
-    "【列国纪 · 万邦大典 17.0 十版终极总成（v16.2 → v17.0，累计清剿 569 项真实缺陷）】高清重做剧本入场界面与四仓 @Observable 隔离；新增 LZFSE 秒载快照、10 路并行图层与 17 条 Metal 管线 MTLBinaryArchive 磁盘缓存（二次冷启 <10ms），进图速度成倍跃升。",
-    "【120Hz 路径航位推演 × LGB3 零 JSON 全二进制 × 九州云服 v20 无锁双缓冲】军队行军端到端升级为路径参数化本地 120Hz 航位推演，彻底告别联网一顿一顿；全 71 项指令回包全面二进制化（带宽降 >90%），云服升级 lieguoji-server/v20（无锁 SnapshotVault 毫秒只读 + 弱网关键帧自愈）与客户端 0ms 乐观路线回显。",
-    "【WorldSoA 多核并行内核 × LGJ v3 压缩存档 × 真 0% GPU 暂停休眠】新增 Native SoA 64 位位图内核、战区反向流场 HPA* 寻路、ParallelEngine 多核确定性推演与 Release ThinLTO；存档压至 ~9MB（内存/磁盘降 >80%）；新增暂停 0 FPS 真休眠与系统温控实时降频、RTS 战区一键全选/全停、铁路/制空/重炮时代规则及贸易垄断/难民/药材抗疫。",
+    "【全界面同步「九州云服 v20」显示】修复云端行宫链路卡、选路切服按钮、进图提示、设置页算力面板与管理员机枢监控仍显示旧版「v19 / v15 / v13 / v16」及「LGB1 / LGB2 / LGC2」的文案遗留，全端统一同步为线上实装的「九州云服 v20（LGB3 全二进制 · 无锁双缓冲 SnapshotVault · 120Hz 路径推演）」。",
+    "【包含 v17.0.0 万邦大典全部核心升级（569 项缺陷清零）】高清重做剧本入场界面、LZFSE 秒载快照 + 17 条 Metal 管线 MTLBinaryArchive 缓存（冷启 <10ms）、120Hz 本地路径航位推演、LGB3 全二进制协议、WorldSoA 多核并行内核、LGJ v3 压缩存档与真 0% GPU 暂停休眠。",
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
@@ -162,6 +161,16 @@ CHANGELOG_HISTORY: list[dict[str, Any]] = [
         "build": DEFAULT_LATEST_BUILD,
         "date": "2026-12-02",
         "lines": list(DEFAULT_RELEASE_NOTES),
+    },
+    {
+        "version": "17.0.0",
+        "build": 212,
+        "date": "2026-12-02",
+        "lines": [
+            "【列国纪 · 万邦大典 17.0 十版终极总成（v16.2 → v17.0，累计清剿 569 项真实缺陷）】高清重做剧本入场界面与四仓 @Observable 隔离；新增 LZFSE 秒载快照、10 路并行图层与 17 条 Metal 管线 MTLBinaryArchive 磁盘缓存（二次冷启 <10ms），进图速度成倍跃升。",
+            "【120Hz 路径航位推演 × LGB3 零 JSON 全二进制 × 九州云服 v20 无锁双缓冲】军队行军端到端升级为路径参数化本地 120Hz 航位推演，彻底告别联网一顿一顿；全 71 项指令回包全面二进制化（带宽降 >90%），云服升级 lieguoji-server/v20（无锁 SnapshotVault 毫秒只读 + 弱网关键帧自愈）与客户端 0ms 乐观路线回显。",
+            "【WorldSoA 多核并行内核 × LGJ v3 压缩存档 × 真 0% GPU 暂停休眠】新增 Native SoA 64 位位图内核、战区反向流场 HPA* 寻路、ParallelEngine 多核确定性推演与 Release ThinLTO；存档压至 ~9MB（内存/磁盘降 >80%）；新增暂停 0 FPS 真休眠与系统温控实时降频、RTS 战区一键全选/全停、铁路/制空/重炮时代规则及贸易垄断/难民/药材抗疫。",
+        ],
     },
     {
         "version": "16.1.0",
@@ -367,7 +376,7 @@ DEFAULT_RELEASE: dict[str, Any] = {
     "maintenanceMessage": "九州云服正在例行修缮，稍候片刻即可重登。",
     "releaseDate": "2026-12-02",
     "ipaSizeMB": 49.30,
-    "ipaSha256": "d976b849700815b04cd5baf6170ee0b2927f37649785e082b6a78d548037e4d3",
+    "ipaSha256": "8d267e13d066f24c284416b36bd78a00aaa57184f9a8c435cb5d2bd592cb04ef",
     "downloadUrl": f"https://github.com/Ethanhui6/lieguoji-web/releases/tag/v{DEFAULT_LATEST_VERSION}",
     "directIpaUrl": build_default_ipa_mirrors(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD)[0],
     "ipaMirrors": build_default_ipa_mirrors(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD),

@@ -79,7 +79,7 @@ public enum Regimes {
         Style(id: "absolute", base: "Kingdom", label: "君主专制", suffix: "王国", title: nil, parties: false, single: nil),
         Style(id: "constitutional", base: "Kingdom", label: "君主立宪", suffix: "王国", title: nil, parties: true, single: nil),
         Style(id: "empire", base: "Empire", label: "帝制", suffix: "帝国", title: nil, parties: false, single: nil),
-        Style(id: "junta", base: "Empire", label: "军政府", suffix: "国", title: "最高统帅", parties: false, single: nil),
+        Style(id: "junta", base: "Republic", label: "军政府", suffix: "国", title: "最高统帅", parties: false, single: nil),
         Style(id: "democratic", base: "Republic", label: "民主共和", suffix: "共和国", title: "总统", parties: true, single: nil),
         Style(id: "communist", base: "Republic", label: "人民共和（共产主义）", suffix: "人民共和国", title: "主席", parties: true, single: "共产党"),
         Style(id: "oligarchic", base: "Republic", label: "寡头共和", suffix: "共和国", title: "执政官", parties: true, single: nil),

@@ -52,7 +52,7 @@ extension NativeEngine {
         c.commanders = .array(assignments.filter { $0.officeId.optionalString == "WarCommander" }.compactMap { a -> JS? in
             guard let holder = a.holderId.optionalNumber, let p = People.person(r, Int(holder)) else { return nil }
             let e = JS.object(); e.name = JS(name(p)); e.age = JS(p.age.optionalNumber ?? 0)
-            let enemy = r.people.nations.objectEntries.first { $0.1.id.optionalNumber.map { Int($0) } == a.scopeId.optionalNumber.map { Int($0) } }?.0
+            let enemy = r.people.nations.objectEntries.first { $0.1.id.safeOptionalInt == a.scopeId.safeOptionalInt }?.0
             e.enemy = JS(nationIndex(enemy)); e.person = JS(p.id.asInt); return e
         })
         // Noble houses of this state, by influence (0…1000).
@@ -86,7 +86,7 @@ extension NativeEngine {
             }
         }
         let isJPImperialRuler: Bool = {
-            let lid = r.people.nations[id].leaderId.optionalNumber.map(Int.init) ?? -1
+            let lid = r.people.nations[id].leaderId.safeOptionalInt ?? -1
             let pol = r.civilization.nations[id].polity.optionalString ?? ""
             let cult = r.civilization.nations[id].cultureId.optionalString ?? ""
             let stTitle = r.regimes.isNull ? "" : (Regimes.seats(r, id).head ?? Regimes.style(r, id).title ?? "")
@@ -137,7 +137,7 @@ extension NativeEngine {
             } else {
                 e.history = .array([JS((fam.influence.optionalNumber ?? 0).rounded())])
             }
-            let cd = (!r.regimes.isNull && !r.regimes.fiefCooldown.isNull) ? (r.regimes.fiefCooldown[key].optionalNumber.map(Int.init) ?? 0) : 0
+            let cd = (!r.regimes.isNull && !r.regimes.fiefCooldown.isNull) ? (r.regimes.fiefCooldown[key].safeOptionalInt ?? 0) : 0
             e.fiefCooldown = JS(cd)
             // 派系: loyal (≥ 20), neutral, estranged (< −20), plotting (≤ −50 with 200+ influence and land:
             // the original's family-rebellion threshold).
@@ -197,7 +197,7 @@ extension NativeEngine {
         if !leaderId.isNull, let p = People.person(r, leaderId.asInt) {
             let ruler = JS.object()
             ruler.name = JS(Self.displayPersonName(p))
-            ruler.title = JS(People.rulerTitle(culture: civ.cultureId.optionalString ?? "", polity: civ.polity.optionalString ?? "", religion: civ.religionId.optionalString ?? "", gender: p.gender.optionalNumber.map { Int($0) } ?? 0))
+            ruler.title = JS(People.rulerTitle(culture: civ.cultureId.optionalString ?? "", polity: civ.polity.optionalString ?? "", religion: civ.religionId.optionalString ?? "", gender: p.gender.safeOptionalInt ?? 0))
             ruler.age = JS(p.age.optionalNumber ?? 0)
             ruler.female = JS(p.gender.optionalNumber == 1)
             // For the editor (tap the ruler): id, traits and base skills.
@@ -214,7 +214,7 @@ extension NativeEngine {
                 ruler.traits = p.traits.isNull ? .array() : .array(p.traits.asArray.map { JS(Self.traitLabels[$0.asString] ?? $0.asString) })
                 let latestReign = (r.chronicle.isNull || r.chronicle.leaders.isNull || r.chronicle.leaders[id].isNull) ? nil : r.chronicle.leaders[id].asArray.last
                 let rid = latestReign?.id.optionalString ?? "ruler-\(id)-\(leaderId.asInt)"
-                let order = latestReign?.order.optionalNumber.map(Int.init) ?? 1
+                let order = latestReign?.order.safeOptionalInt ?? 1
                 let startDay = latestReign?.ascendedDay.optionalNumber ?? r.world.day.asNumber
                 let reignYears = max(0, (r.world.day.asNumber - startDay) / 365.25)
                 let sk = People.skills(p)
@@ -222,7 +222,7 @@ extension NativeEngine {
                 let row47 = r.reigns47.isNull ? JS.null : r.reigns47[rid]
                 let curProvs = r.world.provinces.asArray.reduce(0) { $1.controller.optionalString == id ? $0 + 1 : $0 }
                 let startArr = row47.isNull || row47.start.isNull ? [] : row47.start.asArray
-                let startProvs = startArr.first?.optionalNumber.map(Int.init) ?? curProvs
+                let startProvs = startArr.first?.safeOptionalInt ?? curProvs
                 let honor = MonarchLore.honor(
                     r, nationId: id, reignId: rid, order: order,
                     culture: civ.cultureId.optionalString ?? "", polity: civ.polity.optionalString ?? "",
@@ -321,17 +321,17 @@ extension NativeEngine {
             o.autoStrategy = JS(Regimes.isAutoGoverned(r, id))
             o.globalAutoGovern = JS(Regimes.globalAutoGovern(r))
             let nowDayInfo = r.world.day.asInt
-            let stratUntil = (!nb.isNull ? nb.strategyCooldownUntil.optionalNumber.map(Int.init) : nil) ?? 0
+            let stratUntil = (!nb.isNull ? nb.strategyCooldownUntil.safeOptionalInt : nil) ?? 0
             o.strategyCooldown = JS(max(0, stratUntil - nowDayInfo))
             let qKeyInfo = nowDayInfo / 90
-            let qUsedInfo = (!nb.isNull && nb.edictQuarterKey.optionalNumber.map(Int.init) == qKeyInfo)
-                ? (nb.edictQuarterUsed.optionalNumber.map(Int.init) ?? 0) : 0
+            let qUsedInfo = (!nb.isNull && nb.edictQuarterKey.safeOptionalInt == qKeyInfo)
+                ? (nb.edictQuarterUsed.safeOptionalInt ?? 0) : 0
             o.edictQuotaUsed = JS(qUsedInfo)
             o.edictQuotaMax = JS(2)
             o.centralization = JS((!nb.isNull ? nb.centralization.optionalString : nil) ?? "balanced")
-            let centUntil = (!nb.isNull ? nb.centralCooldownUntil.optionalNumber.map(Int.init) : nil) ?? 0
+            let centUntil = (!nb.isNull ? nb.centralCooldownUntil.safeOptionalInt : nil) ?? 0
             o.centralCooldown = JS(max(0, centUntil - nowDayInfo))
-            let refUntil = (!nb.isNull ? nb.reformCooldownUntil.optionalNumber.map(Int.init) : nil) ?? 0
+            let refUntil = (!nb.isNull ? nb.reformCooldownUntil.safeOptionalInt : nil) ?? 0
             o.reformCooldown = JS(max(0, refUntil - nowDayInfo))
             o.autoDecide = JS((!nb.isNull && nb.autoDecideSet.isTruthy) ? nb.autoDecide.isTruthy : Regimes.isAutoGoverned(r, id))
             let cdMap = JS.object()
@@ -489,7 +489,7 @@ extension NativeEngine {
             // ② 当期多分支政治议案（严格 180 日议期冷却防无限点击 + 按政体/战况/财税动态生成 4 条差异路线）
             let ag = JS.object()
             let nowDay = r.world.day.asInt
-            let cdUntil = r.regimes.nations[id].agendaCooldownUntil.optionalNumber.map(Int.init) ?? 0
+            let cdUntil = r.regimes.nations[id].agendaCooldownUntil.safeOptionalInt ?? 0
             let remDays = max(0, cdUntil - nowDay)
             let shockPct = Int((Regimes.defeatPenalty(r, id) * 100).rounded())
             let curGold = r.finance.nations[id].gold.optionalNumber ?? 0

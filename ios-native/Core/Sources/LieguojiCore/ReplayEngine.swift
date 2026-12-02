@@ -53,7 +53,7 @@ public enum ReplayEngine {
     /// 格式化当前日期文本（永远只返回纯净历史纪年，绝不混入地图标题，且公元前无错位）。
     private static func dateLabel(_ r: JS) -> (year: Int, text: String) {
         let d = r.life.currentDate
-        let offset = (!r.regimes.isNull && !r.regimes.calendar.isNull) ? (r.regimes.calendar.offset.optionalNumber.map(Int.init) ?? 0) : 0
+        let offset = (!r.regimes.isNull && !r.regimes.calendar.isNull) ? (r.regimes.calendar.offset.safeOptionalInt ?? 0) : 0
         let y = d.year.asInt + offset
         if y <= 0 {
             let bce = y < 0 ? -y : 1
@@ -75,7 +75,7 @@ public enum ReplayEngine {
         }
         let box = r.regimes.replay
         let frames = box.frames.asArray
-        let lastDay = box.lastDay.optionalNumber.map(Int.init) ?? -9999
+        let lastDay = box.lastDay.safeOptionalInt ?? -9999
         let elapsed = day - lastDay
         if !force && !frames.isEmpty {
             // 性能优化：未到最小采样间隔（5 日）直接零分配返回，省去每日全图映射与 RLE 校验开销。
@@ -89,7 +89,7 @@ public enum ReplayEngine {
 
         // 先轻量检查是否触发周期采样、重大史册事件或版图变动，无事则避免构造字典与 RLE 编码。
         let entries = r.chronicle.entries.asArray
-        let prevEntryCount = box.lastEntryCount.optionalNumber.map(Int.init) ?? 0
+        let prevEntryCount = box.lastEntryCount.safeOptionalInt ?? 0
         let majorKinds: Set<String> = ["extinction", "restoration", "uprising", "politics", "war", "peace", "capital"]
         var majorEvent: JS?
         if prevEntryCount < entries.count {
@@ -280,7 +280,7 @@ extension NativeEngine {
         } else {
             // 若最新一天有变化但尚未记录，补记一帧“当下”
             let curDay = Int(r.world.day.optionalNumber ?? 0)
-            let lastDay = r.regimes.replay.lastDay.optionalNumber.map(Int.init) ?? -1
+            let lastDay = r.regimes.replay.lastDay.safeOptionalInt ?? -1
             if curDay > lastDay { ReplayEngine.capture(r, force: true) }
         }
         let box = r.regimes.replay

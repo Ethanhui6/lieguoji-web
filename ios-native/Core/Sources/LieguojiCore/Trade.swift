@@ -69,7 +69,7 @@ public enum Trade {
             return min(goods.count - 1, max(0, Int(set)))
         }
         let land = r.terrainContext.provinces[provinceId]
-        let ratios = land.isNull || land.biomes.isNull ? [] : land.biomes.asArray.map { let v = $0.asNumber; return v.isFinite ? v : -1.0 }
+        let ratios: [Double] = land.isNull || land.biomes.isNull ? [] : land.biomes.asArray.map { let v = $0.asNumber; return v.isFinite ? v : -1.0 }
         let main = ratios.indices.max { ratios[$0] < ratios[$1] } ?? 4
         let list = land.mountain.isTruthy ? mountain : byBiome[min(12, max(0, main))]
         var h: UInt32 = 0x811c9dc5

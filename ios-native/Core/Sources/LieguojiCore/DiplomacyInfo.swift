@@ -26,12 +26,12 @@ extension NativeEngine {
         }
         o.pacts = .array(pacts)
 
-        let day = r.world.day.optionalNumber.map { Int($0) } ?? 0
+        let day = r.world.day.safeOptionalInt ?? 0
         var truces = [JS](), enemies = [Int]()
         for rel in (r.world.statecraft.isNull ? [] : r.world.statecraft.relations.asArray) where rel.a.asString == id || rel.b.asString == id {
             guard let other = at[rel.a.asString == id ? rel.b.asString : rel.a.asString], Vassals.alive(r, nations[other].id.asString) else { continue }
             if rel.status.asString == "war" { enemies.append(other); continue }
-            let until = rel.truceUntilDay.optionalNumber.map { Int($0) } ?? 0
+            let until = rel.truceUntilDay.safeOptionalInt ?? 0
             if until > day { let x = JS.object(); x.nation = JS(other); x.days = JS(until - day); truces.append(x) }
         }
         o.truces = .array(truces)

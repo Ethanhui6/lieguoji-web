@@ -1272,7 +1272,7 @@ public enum HistoricalScenarios {
             } else {
                 let fallbackEst = 3.5 + indIdx * 4.5 + mpScale * 3.0 + Double(techMil) * 0.7
                 let fallbackCap = max(3, min(28, Int(fallbackEst.rounded())))
-                let maxCap = hp.maxArmies.optionalNumber.map { Int($0.rounded()) } ?? fallbackCap
+                let maxCap = hp.maxArmies.optionalNumber.flatMap { $0.isFinite ? Int($0.rounded()) : nil } ?? fallbackCap
                 let ratio = max(0.32, min(0.68, 0.44 + (warSupport - 55.0) / 220.0))
                 let raw = max(1, Int((Double(maxCap) * ratio).rounded()))
                 let ownedLimit = max(2, owned.count * 2)

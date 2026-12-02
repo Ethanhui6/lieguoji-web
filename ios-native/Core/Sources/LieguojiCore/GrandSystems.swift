@@ -248,8 +248,8 @@ public enum GrandSystems {
         guard UnitKinds.enabled, !r.regimes.isNull, !r.regimes.goldenAge.isNull else { return 0 }
         let row = r.regimes.goldenAge[nationId]
         guard !row.isNull else { return 0 }
-        let untilM = row.untilMonth.optionalNumber.map(Int.init) ?? 0
-        let nowM = r.regimes.month.optionalNumber.map(Int.init) ?? 0
+        let untilM = row.untilMonth.safeOptionalInt ?? 0
+        let nowM = r.regimes.month.safeOptionalInt ?? 0
         return max(0, untilM - nowM)
     }
 
@@ -257,8 +257,8 @@ public enum GrandSystems {
         guard UnitKinds.enabled, !r.regimes.isNull, !r.regimes.goldenAge.isNull else { return 0 }
         let row = r.regimes.goldenAge[nationId]
         guard !row.isNull else { return 0 }
-        let cdM = row.cooldownUntilMonth.optionalNumber.map(Int.init) ?? 0
-        let nowM = r.regimes.month.optionalNumber.map(Int.init) ?? 0
+        let cdM = row.cooldownUntilMonth.safeOptionalInt ?? 0
+        let nowM = r.regimes.month.safeOptionalInt ?? 0
         return max(0, cdM - nowM)
     }
 
@@ -401,7 +401,7 @@ public enum GrandSystems {
             for (wid, row) in r.regimes.wonders.objectEntries {
                 if row.status.optionalString == "building", row.builderId.optionalString == nationId, let spec = wonderById[wid] {
                     buildingName = spec.name
-                    buildingLeft = max(1, (row.totalMonths.optionalNumber.map(Int.init) ?? spec.months) - (row.progress.optionalNumber.map(Int.init) ?? 0))
+                    buildingLeft = max(1, (row.totalMonths.safeOptionalInt ?? spec.months) - (row.progress.safeOptionalInt ?? 0))
                     break
                 }
             }
@@ -464,8 +464,8 @@ public enum GrandSystems {
                 }
                 continue
             }
-            let prog = (row.progress.optionalNumber.map(Int.init) ?? 0) + 1
-            let total = row.totalMonths.optionalNumber.map(Int.init) ?? (wonderById[wid]?.months ?? 12)
+            let prog = (row.progress.safeOptionalInt ?? 0) + 1
+            let total = row.totalMonths.safeOptionalInt ?? (wonderById[wid]?.months ?? 12)
             row.progress = JS(prog)
             if prog >= total, let spec = wonderById[wid] {
                 row.status = JS("done")
@@ -499,8 +499,8 @@ public enum GrandSystems {
         // 4. 推进该国正在进行的「四海探索与古迹远征」（AI 新派远征统一由 SovereignAI.month 驱动）
         for (sid, row) in r.regimes.expeditions.objectEntries {
             guard row.status.optionalString == "exploring", row.explorerId.optionalString == id else { continue }
-            let prog = (row.progress.optionalNumber.map(Int.init) ?? 0) + 1
-            let total = row.totalMonths.optionalNumber.map(Int.init) ?? (expeditionById[sid]?.months ?? 4)
+            let prog = (row.progress.safeOptionalInt ?? 0) + 1
+            let total = row.totalMonths.safeOptionalInt ?? (expeditionById[sid]?.months ?? 4)
             row.progress = JS(prog)
             if prog >= total, let spec = expeditionById[sid] {
                 row.status = JS("done")
@@ -578,7 +578,7 @@ public enum GrandSystems {
         case "seaDominion":
             giveGold(800)
             let nb = Regimes.book(r, id)
-            nb.seaTransportBonus = JS(min(14, (nb.seaTransportBonus.optionalNumber.map(Int.init) ?? 0) + 3))
+            nb.seaTransportBonus = JS(min(14, (nb.seaTransportBonus.safeOptionalInt ?? 0) + 3))
             WorldDepth.adjustReputation(r, nation: id, delta: 10)
         case "cleanCourt":
             giveGold(500)
@@ -596,7 +596,7 @@ public enum GrandSystems {
         case "worldHegemon":
             giveGold(1500); giveDestiny(15)
             if r.regimes.goldenAge.isNull { r.regimes.goldenAge = JS.object() }
-            let nowM = r.regimes.month.optionalNumber.map(Int.init) ?? 0
+            let nowM = r.regimes.month.safeOptionalInt ?? 0
             let row = JS.object()
             row.untilMonth = JS(nowM + 60); row.cooldownUntilMonth = JS(nowM + 360)
             r.regimes.goldenAge[id] = row
@@ -627,7 +627,7 @@ public enum GrandSystems {
         guard destiny >= 68 || claimed >= 2 || wonders >= 1 else {
             return (false, "尚未达到盛世门槛：需国运 ≥ 68、完成 2 项霸业或实控 1 座天下奇观。")
         }
-        let nowM = r.regimes.month.optionalNumber.map(Int.init) ?? 0
+        let nowM = r.regimes.month.safeOptionalInt ?? 0
         let row = JS.object()
         row.untilMonth = JS(nowM + 60)
         row.cooldownUntilMonth = JS(nowM + 360)
@@ -649,7 +649,7 @@ public enum GrandSystems {
         if r.regimes.mercCooldown.isNull { r.regimes.mercCooldown = JS.object() }
         if r.regimes.mercCooldown[id].isNull { r.regimes.mercCooldown[id] = JS.object() }
         let nowDay = r.world.day.asInt
-        let cdUntil = r.regimes.mercCooldown[id][mercId].optionalNumber.map(Int.init) ?? 0
+        let cdUntil = r.regimes.mercCooldown[id][mercId].safeOptionalInt ?? 0
         if nowDay < cdUntil { return (false, "「\(spec.name)」正在休整补员，需待 \(cdUntil - nowDay) 日后方可再雇。") }
         let fin = r.finance.nations[id]
         let gold = fin.isNull ? 0 : (fin.gold.optionalNumber ?? 0)
@@ -801,7 +801,7 @@ extension NativeEngine {
                 row.holderName = JS(nationNameById[holderId] ?? "他国")
                 row.provinceName = JS(pInfo?.name ?? "")
                 row.provinceIndex = JS(pInfo?.idx ?? -1)
-                row.progress = JS(stateObj.progress.optionalNumber.map(Int.init) ?? 0)
+                row.progress = JS(stateObj.progress.safeOptionalInt ?? 0)
             } else {
                 row.status = JS("available")
                 row.mine = JS(false)
@@ -831,7 +831,7 @@ extension NativeEngine {
             row.id = JS(m.id); row.name = JS(m.name); row.unit = JS(m.unit)
             row.troops = JS(m.troops); row.xp = JS(m.xp); row.cost = JS(Int(m.cost)); row.note = JS(m.note)
             let cdUntil = (!r.regimes.isNull && !r.regimes.mercCooldown.isNull && !r.regimes.mercCooldown[id].isNull)
-                ? (r.regimes.mercCooldown[id][m.id].optionalNumber.map(Int.init) ?? 0) : 0
+                ? (r.regimes.mercCooldown[id][m.id].safeOptionalInt ?? 0) : 0
             row.cooldownDays = JS(max(0, cdUntil - nowDay))
             mercRows.push(row)
         }
@@ -853,7 +853,7 @@ extension NativeEngine {
                 row.status = JS(st)
                 row.mine = JS(holder == id)
                 row.holderName = JS(nationNameById[holder] ?? "他国")
-                row.progress = JS(stObj.progress.optionalNumber.map(Int.init) ?? 0)
+                row.progress = JS(stObj.progress.safeOptionalInt ?? 0)
             } else {
                 row.status = JS("available")
                 row.mine = JS(false)

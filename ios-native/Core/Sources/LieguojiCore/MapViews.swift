@@ -83,7 +83,7 @@ extension NativeEngine {
             switch mode {
             case "region":
                 // 区域: each region in its own colour, named after its centre.
-                let rid = regionBook.of[p.id.asString].optionalNumber.map { Int($0) }
+                let rid = regionBook.of[p.id.asString].safeOptionalInt
                 let name = rid.flatMap { i in i < regionBook.list.length ? regionBook.list[i].name.optionalString : nil } ?? ""
                 fills.append(add(rid.map { "region:\($0)" }, name, Self.familyPalette[(rid ?? 0) % Self.familyPalette.count]))
             case "alliance":

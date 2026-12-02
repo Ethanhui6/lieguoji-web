@@ -99,7 +99,7 @@ public enum Offices {
     static func clamp(_ v: Double, _ lo: Double, _ hi: Double) -> Double { lo > v ? lo : v > hi ? hi : v }
 
     struct Ctx { let r: JS; let nationId: String; let stateId: Int; let governance: Double; let leaderId: Int; let rulingFamily: String?; var relations = [String: Double](); var eligiblePersons: [JS] = [] }
-    static func stateId(_ r: JS, _ nation: String) -> Int { r.people.nations[nation].id.optionalNumber.map { Int($0) } ?? 0 }
+    static func stateId(_ r: JS, _ nation: String) -> Int { r.people.nations[nation].id.safeOptionalInt ?? 0 }
     static func book(_ r: JS, _ nation: String) -> JS {
         if r.offices47.nations[nation].isNull { let b = JS.object(); b.assignments = .array(); b.reviewYear = JS(-1); r.offices47.nations[nation] = b }
         return r.offices47.nations[nation]
@@ -129,7 +129,7 @@ public enum Offices {
         return value
     }
     static func context(_ r: JS, _ nation: String) -> Ctx {
-        let ruling = r.nobility.rulingFamilies[nation].optionalNumber.map { Int($0) } ?? 0
+        let ruling = r.nobility.rulingFamilies[nation].safeOptionalInt ?? 0
         let leader = r.people.nations[nation].leaderId
         let sid = stateId(r, nation)
         // v15.0.0：单次筛选本国适龄活口，消除每次填补官职遍历全图数千亡故/外国人物的瓶颈！

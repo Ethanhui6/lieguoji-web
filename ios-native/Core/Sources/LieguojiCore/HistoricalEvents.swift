@@ -237,7 +237,7 @@ public enum HistoricalEvents {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
         guard let scId = r.regimes.historicalScenarioId.optionalString, !scId.isEmpty else { return }
         guard let scenarioEvents = eventsByScenario[scId], !scenarioEvents.isEmpty else { return }
-        let curDay = r.world.day.optionalNumber.map(Int.init) ?? 0
+        let curDay = r.world.day.safeOptionalInt ?? 0
         let controlMode = eventControlMode(r)
         // v16.0.0：永不卡死的事件守护与排队推进——
         // 1) 已自动结算的历史号外满 6 日自动收起；
@@ -398,7 +398,7 @@ public enum HistoricalEvents {
         obj.effectSummary = JS(ev.effectSummary)
         obj.illustration = JS(ev.illustration)
         obj.isHistoricalRoute = JS(historical)
-        obj.firedDay = JS(r.world.day.optionalNumber.map(Int.init) ?? 0)
+        obj.firedDay = JS(r.world.day.safeOptionalInt ?? 0)
         // v12.0.0/v14.0.0：写入涉事国家双边信息、国色、实时军力/IC/疆域对比与事发州索引
         let nationsArr = r.world.nations.asArray
         let provsArr = r.world.provinces.asArray
@@ -473,15 +473,15 @@ public enum HistoricalEvents {
         m.actorColor = e.actorColor.optionalString
         m.targetName = e.targetName.optionalString
         m.targetColor = e.targetColor.optionalString
-        m.focusProvince = e.focusProvince.optionalNumber.map(Int.init)
+        m.focusProvince = e.focusProvince.safeOptionalInt
         m.resolved = e.resolved.isTruthy
         m.appliedEffectCode = e.appliedEffectCode.optionalString
-        m.actorTroops = e.actorTroops.optionalNumber.map(Int.init)
-        m.actorIC = e.actorIC.optionalNumber.map(Int.init)
-        m.actorProvinces = e.actorProvinces.optionalNumber.map(Int.init)
-        m.targetTroops = e.targetTroops.optionalNumber.map(Int.init)
-        m.targetIC = e.targetIC.optionalNumber.map(Int.init)
-        m.targetProvinces = e.targetProvinces.optionalNumber.map(Int.init)
+        m.actorTroops = e.actorTroops.safeOptionalInt
+        m.actorIC = e.actorIC.safeOptionalInt
+        m.actorProvinces = e.actorProvinces.safeOptionalInt
+        m.targetTroops = e.targetTroops.safeOptionalInt
+        m.targetIC = e.targetIC.safeOptionalInt
+        m.targetProvinces = e.targetProvinces.safeOptionalInt
         m.chosenTitle = e.chosenTitle.optionalString
         return m
     }

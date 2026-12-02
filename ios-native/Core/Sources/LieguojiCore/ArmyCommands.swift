@@ -72,7 +72,7 @@ extension NativeEngine {
         let r = run
         guard let a = liveArmy(id) else { return (false, "这支军队不存在或已覆灭。") }
         guard a.status.asString != "fighting" else { return (false, "交战中无法补员。") }
-        let force = r.tactics.forces[id], full = force.fullStrength.optionalNumber.map { Int($0) } ?? a.troops.asInt
+        let force = r.tactics.forces[id], full = force.fullStrength.safeOptionalInt ?? a.troops.asInt
         let missing = full - a.troops.asInt
         guard missing > 0 else { return (false, "兵员已满。") }
         let fin = r.finance.nations[a.nationId.asString]

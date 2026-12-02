@@ -211,7 +211,7 @@ public enum Government {
                     }
                 } else {
                     if app && reign.endedDay.isNull {
-                        let prevPeak = row.peak.optionalNumber.map(Int.init) ?? (row.start[0].optionalNumber.map(Int.init) ?? 0)
+                        let prevPeak = row.peak.safeOptionalInt ?? (row.start[0].safeOptionalInt ?? 0)
                         if curLand > prevPeak { row.peak = JS(curLand) }
                         if row.capital.isNull, let cp = capitalByNation[nationId] { row.capital = JS(cp) }
                         if row.stateName.isNull, let sn = nameByNation[nationId], !sn.isEmpty { row.stateName = JS(sn) }

@@ -232,7 +232,7 @@ public enum HistoricalRoster {
             let p = r.regimes.historicalTermPolicy[nationId]
             if !p.isNull {
                 let life = p.isLifetimeRuler.optionalBool ?? false
-                let yrs = max(4, p.termYears.optionalNumber.map(Int.init) ?? 4)
+                let yrs = max(4, p.termYears.safeOptionalInt ?? 4)
                 return (life, yrs)
             }
         }
@@ -240,7 +240,7 @@ public enum HistoricalRoster {
             let p = r.regimes.historicalPower[nationId]
             if !p.isNull {
                 let life = p.isLifetimeRuler.optionalBool ?? false
-                let yrs = max(4, p.termYears.optionalNumber.map(Int.init) ?? 4)
+                let yrs = max(4, p.termYears.safeOptionalInt ?? 4)
                 return (life, yrs)
             }
         }
@@ -268,7 +268,7 @@ public enum HistoricalRoster {
         guard !r.regimes.isNull else { return false }
         let isHistorical = !r.regimes.historicalScenarioId.isNull || termPolicy(r, nationId: nationId) != nil
         guard isHistorical else { return false }
-        let lid = r.people.isNull ? 0 : (r.people.nations[nationId].leaderId.optionalNumber.map(Int.init) ?? 0)
+        let lid = r.people.isNull ? 0 : (r.people.nations[nationId].leaderId.safeOptionalInt ?? 0)
         guard lid > 0, let leader = People.person(r, lid), leader.isAlive.asBool else { return false }
         let day = r.world.day.optionalNumber ?? 0
         if let pol = termPolicy(r, nationId: nationId) {
@@ -306,7 +306,7 @@ public enum HistoricalRoster {
         let head = queue[0]
         let pid = person.id.asInt
         let pname = person.identity.name.optionalString ?? ""
-        let hPid = head.personId.optionalNumber.map(Int.init) ?? 0
+        let hPid = head.personId.safeOptionalInt ?? 0
         let hName = head.name.optionalString ?? ""
         if (hPid > 0 && hPid == pid) || (!hName.isEmpty && hName == pname) {
             var arr = queue.asArray
@@ -321,7 +321,7 @@ public enum HistoricalRoster {
         let queue = r.regimes.historicalSuccessors[nationId]
         guard queue.isArray, queue.length > 0 else { return false }
         let head = queue[0]
-        let hPid = head.personId.optionalNumber.map(Int.init) ?? 0
+        let hPid = head.personId.safeOptionalInt ?? 0
         let hName = head.name.optionalString ?? ""
         let pname = person.identity.name.optionalString ?? ""
         return (hPid > 0 && hPid == person.id.asInt) || (!hName.isEmpty && hName == pname)
@@ -332,7 +332,7 @@ public enum HistoricalRoster {
         let queue = r.regimes.historicalSuccessors[nationId]
         guard queue.isArray, queue.length > 0 else { return nil }
 
-        let stateId = r.people.isNull ? 0 : (r.people.nations[nationId].id.optionalNumber.map(Int.init) ?? 0)
+        let stateId = r.people.isNull ? 0 : (r.people.nations[nationId].id.safeOptionalInt ?? 0)
         guard stateId > 0 else { return nil }
         let civN = r.civilization.isNull ? JS.null : r.civilization.nations[nationId]
         let culture = civN.cultureId.optionalString ?? "chinese"
@@ -343,7 +343,7 @@ public enum HistoricalRoster {
         while !arr.isEmpty {
             let entry = arr[0]
             let targetName = entry.name.optionalString ?? ""
-            let linkedId = entry.personId.optionalNumber.map(Int.init) ?? 0
+            let linkedId = entry.personId.safeOptionalInt ?? 0
 
             // 1. 若已预置为宗室储君或朝中名将（例如司马懿、羽柴秀吉、德川家康、艾森豪威尔、戴高乐、邓尼茨、周恩来），直接复用本人！
             if linkedId > 0, let existing = People.person(r, linkedId) {
@@ -441,7 +441,7 @@ public enum HistoricalRoster {
             guard entry.nationIndex >= 0 && entry.nationIndex < nations.count else { continue }
             let nation = nations[entry.nationIndex]
             guard let nid = nation.id.optionalString, !nid.isEmpty else { continue }
-            let stateId = r.people.isNull ? 0 : (r.people.nations[nid].id.optionalNumber.map(Int.init) ?? 0)
+            let stateId = r.people.isNull ? 0 : (r.people.nations[nid].id.safeOptionalInt ?? 0)
             guard stateId > 0 else { continue }
 
             let civN = r.civilization.isNull ? JS.null : r.civilization.nations[nid]
@@ -719,16 +719,16 @@ public enum HistoricalRoster {
         let rawSurname = specJS.surname.optionalString ?? ""
         let rawGiven = specJS.given.optionalString ?? ""
         let rawName = specJS.name.optionalString ?? ""
-        let gender = specJS.gender.optionalNumber.map(Int.init) ?? 0
+        let gender = specJS.gender.safeOptionalInt ?? 0
         let name = !rawName.isEmpty ? rawName : NamingCatalog.formatPerson(culture: culture, given: rawGiven, house: rawSurname, gender: gender)
         let surname = rawSurname
         let given = !rawGiven.isEmpty ? rawGiven : name
         let title = specJS.title.optionalString ?? ""
-        let age = max(18, min(68, specJS.age.optionalNumber.map(Int.init) ?? 35))
-        let mil = max(10, min(100, specJS.military.optionalNumber.map(Int.init) ?? 65))
-        let adm = max(10, min(100, specJS.administrative.optionalNumber.map(Int.init) ?? 65))
-        let dip = max(10, min(100, specJS.diplomatic.optionalNumber.map(Int.init) ?? 65))
-        let cha = max(10, min(100, specJS.charisma.optionalNumber.map(Int.init) ?? 65))
+        let age = max(18, min(68, specJS.age.safeOptionalInt ?? 35))
+        let mil = max(10, min(100, specJS.military.safeOptionalInt ?? 65))
+        let adm = max(10, min(100, specJS.administrative.safeOptionalInt ?? 65))
+        let dip = max(10, min(100, specJS.diplomatic.safeOptionalInt ?? 65))
+        let cha = max(10, min(100, specJS.charisma.safeOptionalInt ?? 65))
         let traitsArr = specJS.traits.isArray ? specJS.traits.asArray.compactMap(\.optionalString) : []
         let relNote = specJS.relationNote.optionalString ?? ""
 
@@ -824,7 +824,7 @@ public enum HistoricalRoster {
         nowDay: Double,
         fixedEraName: String? = nil
     ) -> Int {
-        let lid = r.people.isNull ? 0 : (r.people.nations[nationId].leaderId.optionalNumber.map(Int.init) ?? 0)
+        let lid = r.people.isNull ? 0 : (r.people.nations[nationId].leaderId.safeOptionalInt ?? 0)
         var person = lid > 0 ? People.person(r, lid) : nil
         if person == nil {
             let created = materializePerson(
@@ -1148,7 +1148,7 @@ public enum HistoricalRoster {
         // 彻底清除多余的随机生成家族及其孤立成员，并把封地归还宗室（根治历史大国凭空冒出陌生异族家族的问题）
         if nonRulingSpecs.count < existingNonRuling.count {
             let rulingNoble = r.nobility.families[rulingKey]
-            let leaderPid = r.people.isNull ? -1 : (r.people.nations[nationId].leaderId.optionalNumber.map(Int.init) ?? -1)
+            let leaderPid = r.people.isNull ? -1 : (r.people.nations[nationId].leaderId.safeOptionalInt ?? -1)
             for extraKey in existingNonRuling[nonRulingSpecs.count...] {
                 if let nf = r.nobility.families[extraKey].isNull ? nil : r.nobility.families[extraKey], !rulingNoble.isNull {
                     for prov in nf.controlledProvinces.asArray {

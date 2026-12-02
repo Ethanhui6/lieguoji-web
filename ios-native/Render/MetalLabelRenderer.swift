@@ -236,23 +236,27 @@ final class MetalLabelRenderer {
 
     // MARK: - Init
 
-    init?(device: MTLDevice, library: MTLLibrary, colorPixelFormat: MTLPixelFormat, depthPixelFormat: MTLPixelFormat, sampleCount: Int) {
+    init?(device: MTLDevice, library: MTLLibrary, colorPixelFormat: MTLPixelFormat, depthPixelFormat: MTLPixelFormat, sampleCount: Int, prebuiltPipeline: MTLRenderPipelineState? = nil) {
         self.device = device
         self.atlasFont = MapLabelsView.font(glyphFontSize)
 
-        let desc = MTLRenderPipelineDescriptor()
-        desc.vertexFunction = library.makeFunction(name: "labelVertex")
-        desc.fragmentFunction = library.makeFunction(name: "labelFragment")
-        desc.colorAttachments[0].pixelFormat = colorPixelFormat
-        desc.colorAttachments[0].isBlendingEnabled = true
-        desc.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
-        desc.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
-        desc.colorAttachments[0].sourceAlphaBlendFactor = .one
-        desc.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        desc.depthAttachmentPixelFormat = depthPixelFormat
-        desc.rasterSampleCount = sampleCount
-        guard let pso = try? device.makeRenderPipelineState(descriptor: desc) else { return nil }
-        self.pipeline = pso
+        if let prebuiltPipeline {
+            self.pipeline = prebuiltPipeline
+        } else {
+            let desc = MTLRenderPipelineDescriptor()
+            desc.vertexFunction = library.makeFunction(name: "labelVertex")
+            desc.fragmentFunction = library.makeFunction(name: "labelFragment")
+            desc.colorAttachments[0].pixelFormat = colorPixelFormat
+            desc.colorAttachments[0].isBlendingEnabled = true
+            desc.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+            desc.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+            desc.colorAttachments[0].sourceAlphaBlendFactor = .one
+            desc.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            desc.depthAttachmentPixelFormat = depthPixelFormat
+            desc.rasterSampleCount = sampleCount
+            guard let pso = try? device.makeRenderPipelineState(descriptor: desc) else { return nil }
+            self.pipeline = pso
+        }
 
         let sDesc = MTLSamplerDescriptor()
         sDesc.minFilter = .linear

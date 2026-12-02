@@ -487,9 +487,9 @@ public enum SeaDominion {
     public static func shipyardLevel(_ r: JS, provinceId: String) -> Int {
         guard !r.regimes.isNull else { return 1 }
         let infraLvl = (!r.regimes.infra.isNull && !r.regimes.infra[provinceId].isNull)
-            ? (r.regimes.infra[provinceId].shipyard.optionalNumber.map(Int.init) ?? 0) : 0
+            ? (r.regimes.infra[provinceId].shipyard.safeOptionalInt ?? 0) : 0
         let dockLvl = (!r.regimes.shipyard.isNull && !r.regimes.shipyard.levels.isNull)
-            ? (r.regimes.shipyard.levels[provinceId].optionalNumber.map(Int.init) ?? 1) : 1
+            ? (r.regimes.shipyard.levels[provinceId].safeOptionalInt ?? 1) : 1
         return max(1, min(3, max(dockLvl, infraLvl + 1)))
     }
 

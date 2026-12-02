@@ -137,15 +137,26 @@ public enum DiplomacyBridge {
                                          troops: troopsByNation[id] ?? [],
                                          ships: shipsByNation[id] ?? [])
         }
+        let safeRngRaw = s.rng.asNumber
+        let safeRng: UInt32 = (safeRngRaw.isFinite && safeRngRaw >= Double(Int64.min) && safeRngRaw <= Double(Int64.max)) ? UInt32(truncatingIfNeeded: Int64(safeRngRaw)) : 0
         return DiplomacyWorld(gameTime: r.life.gameTime.asNumber, originTime: s.originTime.asNumber, secondsPerDay: r.life.secondsPerDay.asNumber,
                               start: DiplomacyWorld.Start(year: start.year.asInt, month: start.month.asInt, day: start.day.asInt), day: w.day.asInt, worldAuto: r.diplomacy.worldAuto.isTruthy,
-                              rng: UInt32(truncatingIfNeeded: Int64(s.rng.asNumber)), draws: s.draws.asInt, nations: nations,
+                              rng: safeRng, draws: s.draws.asInt, nations: nations,
                               cultures: w.provinces.asArray.map { (cultures.firstIndex(of: r.sovereignty.provinces[$0.id.asString].mapCultureId.asString) ?? -1) + 1 },
                               connected: w.provinces.asArray.map { r.upperCombat.provinces[$0.id.asString].connected.optionalBool == true },
-                              relations: s.relations.asArray.map { DiplomacyWorld.Relation(a: index[$0.a.asString]!, b: index[$0.b.asString]!, lastWar: $0.lastWar.optionalNumber, warCount: $0.warCount.optionalNumber.map { Int($0) }) },
-                              statecraft: w.statecraft.relations.asArray.map { DiplomacyWorld.Statecraft(a: index[$0.a.asString]!, b: index[$0.b.asString]!, war: $0.status.asString == "war", truceUntilDay: $0.truceUntilDay.optionalNumber.map { Int($0) } ?? 0) },
-                              alliances: alliances.map { DiplomacyWorld.Alliance(ended: !$0.endedTick.isNull, members: $0.members.asArray.map { index[$0.asString]! }) },
-                              vassals: r.vassals.records.asArray.filter { $0.endedTick.isNull }.map { [index[$0.overlordId.asString]!, index[$0.vassalId.asString]!] })
+                              relations: s.relations.asArray.compactMap { rel -> DiplomacyWorld.Relation? in
+                                  guard let ia = index[rel.a.asString], let ib = index[rel.b.asString] else { return nil }
+                                  return DiplomacyWorld.Relation(a: ia, b: ib, lastWar: rel.lastWar.optionalNumber, warCount: rel.warCount.safeOptionalInt)
+                              },
+                              statecraft: w.statecraft.relations.asArray.compactMap { rel -> DiplomacyWorld.Statecraft? in
+                                  guard let ia = index[rel.a.asString], let ib = index[rel.b.asString] else { return nil }
+                                  return DiplomacyWorld.Statecraft(a: ia, b: ib, war: rel.status.asString == "war", truceUntilDay: rel.truceUntilDay.safeOptionalInt ?? 0)
+                              },
+                              alliances: alliances.map { DiplomacyWorld.Alliance(ended: !$0.endedTick.isNull, members: $0.members.asArray.compactMap { index[$0.asString] }) },
+                              vassals: r.vassals.records.asArray.filter { $0.endedTick.isNull }.compactMap { v -> [Int]? in
+                                  guard let io = index[v.overlordId.asString], let iv = index[v.vassalId.asString] else { return nil }
+                                  return [io, iv]
+                              })
     }
     /// Pairs the typed evaluation touched for the first time become relation rows, in that order.
     static func mirrorRelations(_ r: JS, _ w: DiplomacyWorld, from known: Int) {

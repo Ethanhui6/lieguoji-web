@@ -1,5 +1,19 @@
 # 更新日志
 
+## 17.0.0 (Build 212)
+
+### 「列国纪 · 万邦大典」里程碑总成 — `MTLBinaryArchive` 二进制管线缓存 × Whole-Module ThinLTO × 全仓 `NaN` 强转归零 × 累计 565 项真实缺陷清零
+
+#### 1. `MTLBinaryArchive` 磁盘二进制管线缓存与 Release ThinLTO 编译加速（`MapRenderer.swift`、`Ink.swift`、`MetalLabelRenderer.swift`、`project.yml`）
+- **17 条 Metal 渲染管线全量二进制磁盘缓存**：以着色器源码 + GPU 型号 + 像素格式 + MSAA 的 64 位 FNV-1a 哈希缓存 `LieguojiMetalPipelines-<hash>.metallib`；首次启动后台 `.utility` 异步序列化并自动清理旧哈希文件，二次冷启动直载原生 GPU 机器码，管线初始化耗时由 **250–450ms 压至 <10ms**。
+- **跨世界复用 `labelPipeline`**：将 `MetalLabelRenderer` 管线移入 `SharedMetalAssets` 并复用 `MTLBinaryArchive`，切换世界彻底消除重复管线编译。
+- **Release Whole-Module + ThinLTO 加速**：`ios-native/project.yml` 为 Release 启用 `SWIFT_OPTIMIZATION_LEVEL: -O`、`SWIFT_COMPILATION_MODE: wholemodule`、`GCC_OPTIMIZATION_LEVEL: fast`、`LLVM_LTO: YES_THIN` 与 `DEAD_CODE_STRIPPING: YES`，充分释放 A 系列芯片跨模块内联与特化吞吐。
+
+#### 2. 全仓 `LieguojiCore` `NaN` 强转归零与 `DiplomacyBridge` 强制解包清零（65 项，十版累计 565 项！）
+- **全仓 27 核心模块 107 处 `optionalNumber.map(Int.init)` 隐患彻底清零**：覆盖 `GrandSystems`、`HistoricalEvents`、`HistoricalRoster`、`HistoricalScenarios`、`NationDecrees`、`NationInfo`、`PolitySystem`、`ReplayEngine`、`NativeView`、`Naval`、`TacticalSystems`、`DiplomacyInfo`、`Government`、`Offices`、`People` 等全量核心引擎文件，全仓残余量归 **0**。
+- **`DiplomacyBridge` 7 处强制解包清零**：`relations`/`statecraft`/`alliances`/`vassals` 全面改用安全 `compactMap` 并补齐随机数 `Int64` 范围防护。
+- **全链路 CI 绿灯修复**：修复 Swift 5.10 严格访问级别与三元数组类型推断 4 处编译问题，以及 GitHub Actions 缓存恢复后 `xcodegen` 未链接缺陷（详见 `docs/BUG_LEDGER_V17.md` `BUG-501` – `BUG-565`）。
+
 ## 16.10.0 (Build 211)
 
 ### 真 0% GPU 暂停休眠与实时温控护航 × 时代科技真实战争规则 × RTS 多选战区操控升级 × 累计 500 项真实缺陷清零

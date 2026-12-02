@@ -232,7 +232,7 @@ public enum Regimes {
             return false
         }
         guard !empty.isEmpty, !r.offices47.nations[id].manual.isTruthy else { return }
-        var taken = Set(b.posts.objectValues.compactMap { $0.optionalNumber.map { Int($0) } })
+        var taken = Set(b.posts.objectValues.compactMap { $0.safeOptionalInt })
         let pool = adults(r, id)
         for p in empty {
             guard let best = pool.filter({ !taken.contains($0.id.asInt) }).max(by: { skill($0, p.skill) < skill($1, p.skill) }) else { break }

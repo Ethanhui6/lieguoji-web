@@ -140,7 +140,7 @@ extension Regimes {
     static func watchPremier(_ r: JS, _ n: JS, _ id: String) {
         let seat = seats(r, id), b = book(r, id)
         guard let title = seat.premier else { b.premierSeen = .null; return }
-        let now = premier(r, id), seen = b.premierSeen.optionalNumber.map { Int($0) }
+        let now = premier(r, id), seen = b.premierSeen.safeOptionalInt
         guard now?.id.asInt != seen else { return }
         b.premierSeen = now.map { $0.id.clone() } ?? .null
         // The first month under this form only records who sits.

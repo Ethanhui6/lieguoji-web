@@ -443,7 +443,7 @@ extension NativeEngine {
         let current = r.life.currentDate
         let date = GameState.Date(year: current.year.asInt, month: current.month.asInt, day: current.day.asInt)
         var era: String?, yearOffset: Int?
-        if !r.regimes.isNull, !r.regimes.calendar.isNull { era = r.regimes.calendar.era.optionalString; yearOffset = r.regimes.calendar.offset.optionalNumber.map { Int($0) } }
+        if !r.regimes.isNull, !r.regimes.calendar.isNull { era = r.regimes.calendar.era.optionalString; yearOffset = r.regimes.calendar.offset.safeOptionalInt }
         // v11.0.0 零 JSON 往返直接构造 [WorldMeta.LabelBox]（v15.0.0 透传二次贝塞尔脊线 sx0..sy2）
         let labelBoxes: [WorldMeta.LabelBox]? = includeLabels ? Profile.measure("s.labels") {
             labels(owners).asArray.map { o in
@@ -748,7 +748,7 @@ extension NativeEngine {
                 x.effectivePower = (Double(safeTroops) * unitPow * nq.quality * morScale).rounded()
                 // 跨海登船状态、两栖抢滩与海外断补标记（地图直接渲染，推流精简帧必须保留）
                 x.embarked = (v.province == nil)
-                if !r.regimes.landingDays.isNull, let ld = r.regimes.landingDays[id].optionalNumber.map(Int.init), ld > 0 {
+                if !r.regimes.landingDays.isNull, let ld = r.regimes.landingDays[id].safeOptionalInt, ld > 0 {
                     x.landingDays = ld
                 }
                 if !r.regimes.seaSupplyCut.isNull, r.regimes.seaSupplyCut[id].isTruthy {
@@ -976,7 +976,7 @@ extension NativeEngine {
             // War goals' claimed provinces with their claimant (WarClaimAnimationManager).
             let claims = c.goals.asArray.flatMap { g -> [GameState.Claim] in
                 guard !g.scope.isNull, !g.scope.provinceIds.isNull else { return [] }
-                let claimant = stateNation[g.beneficiary.optionalNumber.map { Int($0) } ?? -1].flatMap { ni[$0] } ?? -1
+                let claimant = stateNation[g.beneficiary.safeOptionalInt ?? -1].flatMap { ni[$0] } ?? -1
                 return g.scope.provinceIds.asArray.compactMap { n -> GameState.Claim? in
                     let index = n.asInt - 1
                     guard provinces.indices.contains(index) else { return nil }

@@ -1019,7 +1019,7 @@ extension NativeEngine {
         guard provinces.indices.contains(index) else { return nil }
         let p = provinces[index], pid = p.id.asString
         let land = r.terrainContext.provinces[pid]
-        let ratios = land.isNull || land.biomes.isNull ? [] : land.biomes.asArray.map { let v = $0.asNumber; return v.isFinite ? v : -1.0 }
+        let ratios: [Double] = land.isNull || land.biomes.isNull ? [] : land.biomes.asArray.map { let v = $0.asNumber; return v.isFinite ? v : -1.0 }
         let main = ratios.indices.max { ratios[$0] < ratios[$1] } ?? 4
         let prof = ForceMotion.terrainProfile(biome: main, mountain: land.mountain.isTruthy)
         let spIdx = Trade.of(r, pid)

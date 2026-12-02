@@ -360,7 +360,7 @@ public enum RunWindow {
                         if before >= 2200 && (a.troops.asInt == 0 || extra >= 600),
                            let leadId = hitterIds.first, let victor = armies[leadId] {
                             let dayNow = r.world.day.asInt
-                            let lastDay = r.regimes.lastPursuitDay.optionalNumber.map(Int.init) ?? -999
+                            let lastDay = r.regimes.lastPursuitDay.safeOptionalInt ?? -999
                             if dayNow - lastDay >= 45 {
                                 r.regimes.lastPursuitDay = JS(dayNow)
                                 let tag = isEnc ? "合围全歼" : (cavPursuit ? "铁骑追亡" : "乘胜追击")

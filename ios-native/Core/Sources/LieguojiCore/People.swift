@@ -413,7 +413,7 @@ public enum People {
         // 历史剧本双重任期守护：严禁定期选举提前替换终身制领袖或任期未满的在世民选领袖！
         if cause == "election", let old, old.endedDay.isNull, HistoricalRoster.isTermProtected(r, nationId: nationId) {
             let oldRid = old.id.asString
-            let oldPid = (!r.sovereignty.isNull && !r.sovereignty.reigns.isNull) ? (r.sovereignty.reigns[oldRid].optionalNumber.map(Int.init) ?? 0) : 0
+            let oldPid = (!r.sovereignty.isNull && !r.sovereignty.reigns.isNull) ? (r.sovereignty.reigns[oldRid].safeOptionalInt ?? 0) : 0
             let oldPolity = r.civilization.rulers[oldRid].polityAtAccession.optionalString ?? nation.polity.optionalString ?? ""
             if oldPid > 0, let oldPerson = person(r, oldPid), oldPerson.isAlive.asBool, oldPolity == (nation.polity.optionalString ?? oldPolity) {
                 if oldPerson.roles.isNull { oldPerson.roles = .array() }
@@ -429,7 +429,7 @@ public enum People {
         // 合法换届选举时，若历史继任队列尚有真实接班人，优先以真实历史接班人当选
         var chosenHeir = heir
         if cause == "election" && !HistoricalRoster.matchesQueueHead(r, nationId: nationId, person: heir) {
-            let prevId = old.flatMap { r.sovereignty.reigns[$0.id.asString].optionalNumber.map(Int.init) } ?? 0
+            let prevId = old.flatMap { r.sovereignty.reigns[$0.id.asString].safeOptionalInt } ?? 0
             if let queued = HistoricalRoster.popNextSuccessor(r, nationId: nationId, excludingPersonId: prevId) {
                 chosenHeir = queued
             }

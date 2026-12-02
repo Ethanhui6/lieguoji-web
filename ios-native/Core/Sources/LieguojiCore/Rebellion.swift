@@ -42,7 +42,7 @@ public enum Rebellion {
         return r.world.cities.asArray.first { $0.id.optionalString == capitalId }?.provinceId.asString
     }
     static func isCore(_ r: JS, _ province: String, _ owner: String) -> Bool { r.upperCombat.provinces[province].distance.asNumber <= r.upperCombat.nations[owner].coreThreshold.asNumber }
-    static func manifest(_ r: JS, _ id: String) -> Int { r.destiny.nations[id].manifestCount.optionalNumber.map { Int($0) } ?? 0 }
+    static func manifest(_ r: JS, _ id: String) -> Int { r.destiny.nations[id].manifestCount.safeOptionalInt ?? 0 }
     static func destiny(_ r: JS, _ id: String) -> Double { r.destiny.nations[id].destiny.asNumber }
     static func bornTime(_ r: JS, _ id: String) -> Double { r.foundings.records.asArray.first { $0.nationId.asString == id }?.gameTime.asNumber ?? 0 }
     static func roundHalfEven(_ v: Double) -> Int {

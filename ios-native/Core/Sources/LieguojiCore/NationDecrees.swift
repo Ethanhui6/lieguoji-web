@@ -37,14 +37,14 @@ extension Regimes {
         let nowDayCd = r.world.day.asInt
         let edictQuarterKey = nowDayCd / 90
         let edictQuotaMax = 2
-        let edictQuotaUsed = (nbCd.edictQuarterKey.optionalNumber.map(Int.init) == edictQuarterKey)
-            ? (nbCd.edictQuarterUsed.optionalNumber.map(Int.init) ?? 0) : 0
+        let edictQuotaUsed = (nbCd.edictQuarterKey.safeOptionalInt == edictQuarterKey)
+            ? (nbCd.edictQuarterUsed.safeOptionalInt ?? 0) : 0
         if decreeCooldownDays > 0 {
             if edictQuotaUsed >= edictQuotaMax {
                 let leftDays = max(1, 90 - (nowDayCd % 90))
                 return (false, "本季\(lex.decreePrefix)施政额度已满（\(edictQuotaUsed)/\(edictQuotaMax)），请待 \(leftDays) 日后下季再颁新政。")
             }
-            let until = nbCd.decreeCooldowns.isNull ? 0 : (nbCd.decreeCooldowns[kind].optionalNumber.map(Int.init) ?? 0)
+            let until = nbCd.decreeCooldowns.isNull ? 0 : (nbCd.decreeCooldowns[kind].safeOptionalInt ?? 0)
             if nowDayCd < until {
                 let left = until - nowDayCd
                 return (false, "该项\(lex.decreePrefix)政令尚在休养期，需待 \(left) 日后方可再行\(lex.enactVerb)。")
@@ -341,7 +341,7 @@ extension Regimes {
             let cost = 240.0
             guard spendGold(cost) else { return (false, "国库不足 \(Int(cost)) 金，难以扩建水师船坞。") }
             let nb = Regimes.book(r, id)
-            let curCap = nb.seaTransportBonus.optionalNumber.map(Int.init) ?? 0
+            let curCap = nb.seaTransportBonus.safeOptionalInt ?? 0
             nb.seaTransportBonus = JS(min(12, curCap + 2))
             var repaired = 0
             for fl in Naval.fleets(r) where fl.nationId.optionalString == id && fl.status.asString != "lost" {
@@ -552,14 +552,14 @@ extension NativeEngine {
         let nowDayCd = r.world.day.asInt
         let edictQuarterKey = nowDayCd / 90
         let edictQuotaMax = 2
-        let edictQuotaUsed = (nbCd.edictQuarterKey.optionalNumber.map(Int.init) == edictQuarterKey)
-            ? (nbCd.edictQuarterUsed.optionalNumber.map(Int.init) ?? 0) : 0
+        let edictQuotaUsed = (nbCd.edictQuarterKey.safeOptionalInt == edictQuarterKey)
+            ? (nbCd.edictQuarterUsed.safeOptionalInt ?? 0) : 0
         if decreeCooldownDays > 0 {
             if edictQuotaUsed >= edictQuotaMax {
                 let leftDays = max(1, 90 - (nowDayCd % 90))
                 return (false, "本季\(lex.decreePrefix)施政额度已满（\(edictQuotaUsed)/\(edictQuotaMax)），请待 \(leftDays) 日后下季再颁新政。")
             }
-            let until = nbCd.decreeCooldowns.isNull ? 0 : (nbCd.decreeCooldowns[kind].optionalNumber.map(Int.init) ?? 0)
+            let until = nbCd.decreeCooldowns.isNull ? 0 : (nbCd.decreeCooldowns[kind].safeOptionalInt ?? 0)
             if nowDayCd < until {
                 let left = until - nowDayCd
                 return (false, "该项\(lex.decreePrefix)政令尚在休养期，需待 \(left) 日后方可再行\(lex.enactVerb)。")
@@ -588,9 +588,9 @@ extension NativeEngine {
                 return (false, "现任执政乃「\(eval.label)」，尚无失道之过，朝野不附废立。")
             }
             let sid = Offices.stateId(r, id)
-            let curLeader = r.people.nations[id].leaderId.optionalNumber.map(Int.init) ?? -1
+            let curLeader = r.people.nations[id].leaderId.safeOptionalInt ?? -1
             let rulingFam = People.rulingFamilyId(r, id)
-            let heirId = rulingFam > 0 ? (r.kin.families[String(rulingFam)].heirId.optionalNumber.map(Int.init) ?? -1) : -1
+            let heirId = rulingFam > 0 ? (r.kin.families[String(rulingFam)].heirId.safeOptionalInt ?? -1) : -1
             var bestCandidate: JS? = nil
             var bestScore = -1.0
             for p in r.kin.persons.objectValues {
@@ -654,7 +654,7 @@ extension NativeEngine {
             if nb.strategy.optionalString == preset {
                 return (false, "本国当前正奉行「\(spec.title)」大战略，无需重复施行。")
             }
-            let stratUntil = nb.strategyCooldownUntil.optionalNumber.map(Int.init) ?? 0
+            let stratUntil = nb.strategyCooldownUntil.safeOptionalInt ?? 0
             if nowDayCd < stratUntil {
                 return (false, "国家大战略尚在转轨稳固期，请待 \(stratUntil - nowDayCd) 日后再议改弦更张。")
             }
@@ -721,7 +721,7 @@ extension NativeEngine {
             let nb = Regimes.book(r, id)
             let curMode = nb.centralization.optionalString ?? "balanced"
             if curMode == mode { return (false, "本国当前已处于该中央集权体制。") }
-            let cUntil = nb.centralCooldownUntil.optionalNumber.map(Int.init) ?? 0
+            let cUntil = nb.centralCooldownUntil.safeOptionalInt ?? 0
             if nowDayCd < cUntil {
                 return (false, "央地集权体制尚在磨合期，需待 \(cUntil - nowDayCd) 日后方可再行调整。")
             }
@@ -737,7 +737,7 @@ extension NativeEngine {
             // 防无限点击漏洞：全部政治议案严格执行 180 日（搁置休会 90 日）议期冷却 + 付费路线真实国库校验！
             let nb = Regimes.book(r, id)
             let nowDay = r.world.day.asInt
-            let cdUntil = nb.agendaCooldownUntil.optionalNumber.map(Int.init) ?? 0
+            let cdUntil = nb.agendaCooldownUntil.safeOptionalInt ?? 0
             let civ = r.civilization.nations[id]
             let lex = LocalizationEngine.lexicon(culture: civ.cultureId.optionalString, polity: civ.polity.optionalString, style: Regimes.style(r, id).id)
             if nowDay < cdUntil {
@@ -940,7 +940,7 @@ extension NativeEngine {
 
         case "miracle:ruler":
             // 天命神迹：天降雄主（君主四维全满 96+、国运 95、清除战败震荡）
-            let lid = r.people.nations[id].leaderId.optionalNumber.map(Int.init) ?? -1
+            let lid = r.people.nations[id].leaderId.safeOptionalInt ?? -1
             if lid > 0, let p = People.person(r, lid) {
                 p.base.charisma = JS(96); p.base.military = JS(98); p.base.diplomatic = JS(95); p.base.administrative = JS(98)
                 if p.age.optionalNumber ?? 30 < 18 { p.age = JS(24) }
@@ -1197,9 +1197,9 @@ extension NativeEngine {
         guard nations.indices.contains(index) else { return nil }
         let id = nations[index].id.asString
         let sid = Offices.stateId(r, id)
-        let currentLeader = r.people.nations[id].leaderId.optionalNumber.map { Int($0) } ?? -1
+        let currentLeader = r.people.nations[id].leaderId.safeOptionalInt ?? -1
         let rulingFam = People.rulingFamilyId(r, id)
-        let heirId = rulingFam > 0 ? (r.kin.families[String(rulingFam)].heirId.optionalNumber.map { Int($0) } ?? -1) : -1
+        let heirId = rulingFam > 0 ? (r.kin.families[String(rulingFam)].heirId.safeOptionalInt ?? -1) : -1
 
         var rows = [(p: JS, priority: Int, score: Double, tag: String)]()
         for p in r.kin.persons.objectValues {
@@ -1244,7 +1244,7 @@ extension NativeEngine {
         guard let target = People.person(r, personId), target.isAlive.optionalBool == true else { return (false, "所选人物不存在或已故。") }
         guard target.stateId.asInt == sid else { return (false, "只能拥立本国人物登基。") }
         guard (target.age.optionalNumber ?? 0) >= 16 else { return (false, "未满十六岁，暂不能登基。") }
-        let curLeader = r.people.nations[id].leaderId.optionalNumber.map { Int($0) } ?? -1
+        let curLeader = r.people.nations[id].leaderId.safeOptionalInt ?? -1
         guard curLeader != personId else { return (false, "此人已是本国君主。") }
 
         // 安全关闭旧君主的 leader 角色（容错空 roles）。

@@ -64,7 +64,7 @@ extension NativeEngine {
         let rid = Int(rawId)
         guard rid >= 0 && rid < book.list.length else { return nil }
         let g = book.list[rid]
-        let members = provinces.indices.filter { book.of[provinces[$0].id.asString].optionalNumber.map { Int($0) } == rid }
+        let members = provinces.indices.filter { book.of[provinces[$0].id.asString].safeOptionalInt == rid }
         var stock = [String: Double](); for s in r.world.statecraft.provinces.asArray { stock[s.provinceId.asString] = s.population.optionalNumber ?? 0 }
         let population = members.reduce(0.0) { $0 + (stock[provinces[$1].id.asString] ?? 0) }
         let o = JS.object()

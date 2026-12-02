@@ -276,7 +276,7 @@ extension NativeEngine {
     }
     private func nextNameNonce() -> Int {
         if !run.regimes.isNull {
-            let n = (run.regimes.nameDrawNonce.optionalNumber.map { Int($0) } ?? 0) + 1
+            let n = (run.regimes.nameDrawNonce.safeOptionalInt ?? 0) + 1
             run.regimes.nameDrawNonce = JS(n)
             return n
         }

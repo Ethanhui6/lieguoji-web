@@ -27,7 +27,7 @@ extension Nobility {
     public static func stateMonth(_ r: JS, _ nation: String) {
         let n = r.nobility
         if n.isNull || !stateAlive(r, nation) { return }
-        var months = n.redistribution[nation].optionalNumber.map { Int($0) } ?? -1
+        var months = n.redistribution[nation].safeOptionalInt ?? -1
         if months < 0 { months = Random(n: n).intRange(1, 25) }
         months -= 1
         if months <= 0 { redistribute(r, n, nation); months = 24 }

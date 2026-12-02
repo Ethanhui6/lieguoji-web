@@ -426,7 +426,7 @@ public enum Naval {
                     if let s = entry.optionalString, !s.isEmpty {
                         out.append(AdmiralSpec(name: s, bonus: nil, skill: nil))
                     } else if let s = entry.name.optionalString, !s.isEmpty {
-                        let b = entry.bonus.optionalNumber.map { Int($0.rounded()) }
+                        let b = entry.bonus.optionalNumber.flatMap { $0.isFinite ? Int($0.rounded()) : nil }
                         let sk = entry.skill.optionalString
                         out.append(AdmiralSpec(name: s, bonus: b, skill: sk))
                     }
@@ -440,7 +440,7 @@ public enum Naval {
             // 升级母港船坞等级，确保历史主力舰队停泊扩编上限匹配
             let dockTier = desiredShips >= 9 ? 3 : (desiredShips >= 6 ? 2 : 1)
             for pt in myPorts {
-                let curTier = dockBook.levels[pt.provinceId].optionalNumber.map(Int.init) ?? 1
+                let curTier = dockBook.levels[pt.provinceId].safeOptionalInt ?? 1
                 if dockTier > curTier { dockBook.levels[pt.provinceId] = JS(dockTier) }
             }
 

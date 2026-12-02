@@ -63,7 +63,7 @@ public enum CombatReader {
         }
         // 本作规则：天然地形守险（山地/沼泽/深林）为守军提供温和而真实的城防与据险修正，平畴则更利于攻防展开。
         if UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy, let land {
-            let ratios = land.biomes.isNull ? [] : land.biomes.asArray.map { let v = $0.asNumber; return v.isFinite ? v : -1.0 }
+            let ratios: [Double] = land.biomes.isNull ? [] : land.biomes.asArray.map { let v = $0.asNumber; return v.isFinite ? v : -1.0 }
             let main = ratios.indices.max { ratios[$0] < ratios[$1] } ?? 4
             let bonus = ForceMotion.terrainProfile(biome: main, mountain: land.mountain.isTruthy).defenseBonus
             // 仅将天然地利温和叠加到防御修正（最大 ±20%），与兵种地形表协同发挥战略纵深

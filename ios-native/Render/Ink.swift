@@ -12,7 +12,7 @@ import LieguojiCore
 struct InkPipelines {
     let composite: MTLRenderPipelineState
 
-    static func make(device: MTLDevice, library: MTLLibrary, mainFormat: MTLPixelFormat, depthFormat: MTLPixelFormat, sampleCount: Int) throws -> InkPipelines {
+    static func make(device: MTLDevice, library: MTLLibrary, mainFormat: MTLPixelFormat, depthFormat: MTLPixelFormat, sampleCount: Int, binaryArchive: MTLBinaryArchive? = nil, recordDescriptor: ((MTLRenderPipelineDescriptor) -> Void)? = nil) throws -> InkPipelines {
         let c = MTLRenderPipelineDescriptor()
         c.vertexFunction = library.makeFunction(name: "inkCompositeVertex")
         c.fragmentFunction = library.makeFunction(name: "inkCompositeFragment")
@@ -22,6 +22,8 @@ struct InkPipelines {
         c.colorAttachments[0].isBlendingEnabled = true
         c.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha; c.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
         c.colorAttachments[0].sourceAlphaBlendFactor = .one; c.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        if let binaryArchive { c.binaryArchives = [binaryArchive] }
+        recordDescriptor?(c)
         return InkPipelines(composite: try device.makeRenderPipelineState(descriptor: c))
     }
 

@@ -739,7 +739,7 @@ extension Regimes {
 
         // 1. 长期国策与战略自动适配（加入 360 日防抖锁，避免短促战和来回折腾互斥制度；同时尊重玩家已选战略预设）
         if autoEnabled {
-            let lockUntil = b.aiStrategyLockUntil.optionalNumber.map(Int.init) ?? 0
+            let lockUntil = b.aiStrategyLockUntil.safeOptionalInt ?? 0
             let playerPickedPreset = !(b.strategy.optionalString ?? "").isEmpty && !b.autoStrategy.isTruthy
             if nowDay >= lockUntil && !playerPickedPreset {
                 let desired: [String]
@@ -767,7 +767,7 @@ extension Regimes {
             }
 
             // 2. 季度危机政令自动施政（消耗真实国库与 180 日冷却，绝不白嫖）
-            let aiCd = b.aiDecreeCooldownUntil.optionalNumber.map(Int.init) ?? 0
+            let aiCd = b.aiDecreeCooldownUntil.safeOptionalInt ?? 0
             if nowDay >= aiCd {
                 if corrupt >= 46 && gold >= 180 {
                     if !fin.isNull { fin.gold = JS(max(0, gold - 160)) }
@@ -794,7 +794,7 @@ extension Regimes {
 
             // 2b. 自动裁决当期朝议法案（避免议案长期无人过问，平衡温和推进且严守 180 日议期冷却）
             let autoDecide = b.autoDecideSet.isTruthy ? b.autoDecide.isTruthy : autoEnabled
-            let agendaCd = b.agendaCooldownUntil.optionalNumber.map(Int.init) ?? 0
+            let agendaCd = b.agendaCooldownUntil.safeOptionalInt ?? 0
             if autoDecide && nowDay >= agendaCd {
                 b.agendaCooldownUntil = JS(nowDay + 180)
                 let shock = defeatPenalty(r, id)
@@ -930,7 +930,7 @@ extension Regimes {
                 let sid = Offices.stateId(r, id)
                 let curId = ldr.id.asInt
                 let rulingFam = People.rulingFamilyId(r, id)
-                let heirId = rulingFam > 0 ? (r.kin.families[String(rulingFam)].heirId.optionalNumber.map(Int.init) ?? -1) : -1
+                let heirId = rulingFam > 0 ? (r.kin.families[String(rulingFam)].heirId.safeOptionalInt ?? -1) : -1
                 var best: JS? = nil
                 var bestScore = -1.0
                 for p in r.kin.persons.objectValues {

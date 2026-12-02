@@ -185,7 +185,7 @@ public enum MonarchLore {
         let stored = (!r.regimes.isNull && !r.regimes.reignLore.isNull) ? r.regimes.reignLore[loreKey] : .null
 
         var era = stored.era.optionalString ?? ""
-        var ordinal = stored.ordinal.optionalNumber.map(Int.init) ?? 0
+        var ordinal = stored.ordinal.safeOptionalInt ?? 0
         let numberedTheocracy = isTheocracy && (title == "教宗" || title == "牧首" || title == "哈里发" || title == "伊玛目")
 
         if era.isEmpty && !isTheocracy && (isJPImperial || sinosphereCultures.contains(culture)) {

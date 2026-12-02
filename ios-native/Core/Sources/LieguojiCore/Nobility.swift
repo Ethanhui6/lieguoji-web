@@ -412,7 +412,7 @@ public enum Nobility {
                     if !myCulture.isEmpty && !cc.isEmpty && cc != myCulture { return false }
                 }
                 if !head { return true }
-                let headId: Int? = r.kin.families[c.familyId.asInt.description].headId.optionalNumber.map { Int($0) }
+                let headId: Int? = r.kin.families[c.familyId.asInt.description].headId.safeOptionalInt
                 return headId != c.id.asInt
             }
             var scored = [(Int, JS, Double)]()

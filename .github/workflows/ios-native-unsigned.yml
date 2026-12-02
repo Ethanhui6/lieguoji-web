@@ -101,7 +101,11 @@ jobs:
           HOMEBREW_NO_ENV_HINTS: "1"
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen || brew link --overwrite xcodegen
+            if [ -d /opt/homebrew/Cellar/xcodegen ]; then
+              brew link --overwrite xcodegen || brew install xcodegen
+            else
+              brew install xcodegen
+            fi
           fi
           cd ios-native
           xcodegen generate

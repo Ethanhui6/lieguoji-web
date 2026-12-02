@@ -7,8 +7,8 @@ import Foundation
 public enum ArmyOrders {
     static let f = Native.fr
     static let retry = 20
-    private final class WeakRun { weak var ref: JS?; init(_ r: JS) { self.ref = r } }
-    private final class WeakBridge { weak var ref: ForceBridge?; init(_ b: ForceBridge) { self.ref = b } }
+    final class WeakRun { weak var ref: JS?; init(_ r: JS) { self.ref = r } }
+    final class WeakBridge { weak var ref: ForceBridge?; init(_ b: ForceBridge) { self.ref = b } }
     private static var warPlanCache: (weakRun: WeakRun, dayBucket: Int, byNation: [String: (sig: String, plan: [String: WarCouncil.Duty])])?
 
     // MARK: Geography (travelFeatures47, provinceGeography47)
@@ -1009,7 +1009,7 @@ public enum ArmyOrders {
                 // 和平巡边换防（App 模式）：久驻一地满 40–74 日后按确定性错峰重新抽选边境/海港/都城防区，避免承平时全图军队彻底静止。
                 if originalTargets, owned.count >= 2, let curGid = gid, provinces[curGid].id.asString == hp.id.asString {
                     let rotateDays = 40 + Int(CreationForces.fnv(id) % 35)
-                    let since = row.issuedTick.optionalNumber.map(Int.init) ?? tick
+                    let since = row.issuedTick.safeOptionalInt ?? tick
                     if tick - since >= rotateDays * 120 {
                         var rotated = chooseIdle(r, a, owned: owned, home: homeIndex, geo: geo, garrisonCount: batchGarrisonCount, nationTroops: batchNationTroops)
                         if rotated == nil || provinces[rotated!].id.asString == hp.id.asString {

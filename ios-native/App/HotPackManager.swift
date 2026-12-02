@@ -257,7 +257,8 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             let cfg = URLSessionConfiguration.default
             cfg.httpMaximumConnectionsPerHost = 12
             cfg.timeoutIntervalForRequest = 14
-            cfg.timeoutIntervalForResource = 120
+            // v17.1.1：收紧单分片总资源超时（120s -> 35s），防止末尾单个 1MB 分片在慢节点长时间挂死在 99%！
+            cfg.timeoutIntervalForResource = 35
             return URLSession(configuration: cfg)
         }()
 

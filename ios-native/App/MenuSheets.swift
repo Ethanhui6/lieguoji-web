@@ -195,9 +195,9 @@ struct MenuSheet: View {
         }
         .sheet(isPresented: $creating) {
             NewWorldSheet(
-                start: { options in creating = false; close(); Task { await model.generate(options) } },
+                start: { options in creating = false; close(); model.launchNewWorld(options) },
                 draw: { options in creating = false; close(); model.openEditor(options) },
-                startScenario: { scenario in creating = false; close(); Task { await model.generateHistorical(scenario) } },
+                startScenario: { scenario in creating = false; close(); model.launchHistoricalScenario(scenario) },
                 drawScenario: { scenario in
                     creating = false; close()
                     var opts = GameModel.NewWorld()
@@ -208,7 +208,9 @@ struct MenuSheet: View {
                     model.openEditor(opts)
                     model.editor?.applyHistoricalScenario(scenario)
                 },
-                inputs: model.previewInputs
+                inputs: model.previewInputs,
+                previewRevision: model.previewInputsRevision,
+                onTierChanged: { model.refreshPreviewInputsForActiveTier() }
             )
             .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
         }

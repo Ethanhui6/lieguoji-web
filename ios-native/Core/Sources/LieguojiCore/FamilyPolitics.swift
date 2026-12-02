@@ -165,9 +165,10 @@ public enum FamilyPolitics {
             }
             let houses = rawHouses.sorted { (Int($0) ?? 0) < (Int($1) ?? 0) }
             guard houses.count >= 2 else { continue }
-            // v16.9.0 门阀/藩镇强宗效忠危机：实封 ≥2 州且势力 ≥420 的非宗室强族若与宗室交恶（≤-55）且朝政失稳，将抗税拒诏甚至举兵割据！
+            let isModernEra = HistoricalEra.current(r).isModernEra
+            // v16.9.0 门阀/藩镇强宗效忠危机：近现代剧本无封建封邑与古代宗室，仅古典/火器时代触发！
             let rulingId = String(People.rulingFamilyId(r, nid))
-            if r.nobility.families.has(rulingId) && key % 3 == 0 {
+            if !isModernEra && r.nobility.families.has(rulingId) && key % 3 == 0 {
                 let stab = Regimes.leverage(r, nid).stability
                 if stab < 48 || Regimes.defeatPenalty(r, nid) >= 0.18 {
                     for hid in houses where hid != rulingId {
@@ -194,7 +195,7 @@ public enum FamilyPolitics {
                     }
                 }
             }
-            // 每国每月约 8% 概率触发一件世家互动事件（约一年一件，有戏不吵）。
+            // 每国每月约 8% 概率触发一件世家/派系互动事件（约一年一件，有戏不吵）。
             let trigger = roll("\(seed)|fam-pol|\(nid)|\(key)")
             guard trigger < 0.08 else { continue }
             let i = Int(Opening.hash("\(seed)|fam-a|\(nid)|\(key)") % UInt32(houses.count))
@@ -206,7 +207,7 @@ public enum FamilyPolitics {
             let nb = houseDisplayName(r, familyId: b)
             let stateName = n.name.asString
             let score = relationScore(r, a, b)
-            let married = hasMarriageTie(r, a, b)
+            let married = !isModernEra && hasMarriageTie(r, a, b)
             let kindRoll = roll("\(seed)|fam-kind|\(nid)|\(key)")
 
             if married && kindRoll < 0.55 {
@@ -216,26 +217,38 @@ public enum FamilyPolitics {
                 fb.influence = JS(min(1000, (fb.influence.optionalNumber ?? 50) + 12))
                 People.recordHistory(r, kind: "family", text: "\(stateName)\(na)与\(nb)凭姻亲之谊彼此援手", reason: "两家结有姻亲，朝堂声望与关系同步提升。", nations: [nid], province: nil)
             } else if score >= 20 && kindRoll < 0.45 {
-                // 世家结盟共进。
+                // 世家/派系结盟共进。
                 adjustRelation(r, a, b, delta: 12)
                 fa.wealth = JS((fa.wealth.optionalNumber ?? 100) + 40)
                 fb.wealth = JS((fb.wealth.optionalNumber ?? 100) + 40)
-                People.recordHistory(r, kind: "family", text: "\(stateName)\(na)与\(nb)通好结盟，共商田产商利", reason: "两家素来交好，合资兴业，家族财富与关系俱增。", nations: [nid], province: nil)
+                if isModernEra {
+                    People.recordHistory(r, kind: "family", text: "\(stateName)\(na)与\(nb)达成政经合作协议", reason: "双方协调国防预算与实业投资，派系实力与合作度同步提升。", nations: [nid], province: nil)
+                } else {
+                    People.recordHistory(r, kind: "family", text: "\(stateName)\(na)与\(nb)通好结盟，共商田产商利", reason: "两家素来交好，合资兴业，家族财富与关系俱增。", nations: [nid], province: nil)
+                }
             } else if score <= -20 && kindRoll < 0.35 {
-                // 世仇和解：化干戈为玉帛。
+                // 世仇/派系和解。
                 adjustRelation(r, a, b, delta: 24)
-                People.recordHistory(r, kind: "family", text: "\(stateName)\(na)与\(nb)宴饮释嫌，言归于好", reason: "经朝中斡旋，两家旧怨缓和。", nations: [nid], province: nil)
+                if isModernEra {
+                    People.recordHistory(r, kind: "family", text: "\(stateName)\(na)与\(nb)达成政治妥协", reason: "经中央协调，双方在人事与预算分歧上达成阶段性妥协。", nations: [nid], province: nil)
+                } else {
+                    People.recordHistory(r, kind: "family", text: "\(stateName)\(na)与\(nb)宴饮释嫌，言归于好", reason: "经朝中斡旋，两家旧怨缓和。", nations: [nid], province: nil)
+                }
             } else if kindRoll < 0.72 {
-                // 门阀倾轧 / 朝堂争权：制造真实宿敌与派系张力。
+                // 门阀倾轧 / 派系路线博弈。
                 adjustRelation(r, a, b, delta: -18)
                 let infA = fa.influence.optionalNumber ?? 50, infB = fb.influence.optionalNumber ?? 50
                 let winner = infA >= infB ? (a, na, fa) : (b, nb, fb)
                 let loser = infA >= infB ? (b, nb, fb) : (a, na, fa)
                 winner.2.influence = JS(min(1000, (winner.2.influence.optionalNumber ?? 50) + 18))
                 loser.2.influence = JS(max(0, (loser.2.influence.optionalNumber ?? 50) - 14))
-                People.recordHistory(r, kind: "family", text: "\(stateName)\(na)与\(nb)在朝堂争权倾轧，\(winner.1)占得上风", reason: "两家为官职与封地生隙，彼此关系恶化，势力此消彼长。", nations: [nid], province: nil)
+                if isModernEra {
+                    People.recordHistory(r, kind: "family", text: "\(stateName)\(na)与\(nb)就路线与军政预算激烈博弈，\(winner.1)占得上风", reason: "两派在防务拨款与要职任命上产生分歧，影响力此消彼长。", nations: [nid], province: nil)
+                } else {
+                    People.recordHistory(r, kind: "family", text: "\(stateName)\(na)与\(nb)在朝堂争权倾轧，\(winner.1)占得上风", reason: "两家为官职与封地生隙，彼此关系恶化，势力此消彼长。", nations: [nid], province: nil)
+                }
             } else {
-                // 世家输财助国（若对宗室关系尚可）。
+                // 输财助国 / 实业认购公债。
                 let ruling = String(People.rulingFamilyId(r, nid))
                 let donor = a == ruling ? (b, nb, fb) : (a, na, fa)
                 let relRuling = r.nobility.families.has(ruling) ? relationScore(r, donor.0, ruling) : 0
@@ -246,7 +259,11 @@ public enum FamilyPolitics {
                     if !r.finance.nations[nid].isNull {
                         r.finance.nations[nid].gold = JS((r.finance.nations[nid].gold.optionalNumber ?? 0) + 60)
                     }
-                    People.recordHistory(r, kind: "family", text: "\(stateName)\(donor.1)输财助国，获朝廷嘉奖", reason: "世家捐输国库 60 金，声望与宗室信任上升。", nations: [nid], province: nil)
+                    if isModernEra {
+                        People.recordHistory(r, kind: "family", text: "\(stateName)\(donor.1)认购国防公债支持财政", reason: "向国库注入 60 金军政资金，威望与中枢互信提升。", nations: [nid], province: nil)
+                    } else {
+                        People.recordHistory(r, kind: "family", text: "\(stateName)\(donor.1)输财助国，获朝廷嘉奖", reason: "世家捐输国库 60 金，声望与宗室信任上升。", nations: [nid], province: nil)
+                    }
                 }
             }
         }

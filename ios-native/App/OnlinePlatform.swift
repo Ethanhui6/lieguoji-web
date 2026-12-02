@@ -1805,8 +1805,9 @@ private final class TokenBox: @unchecked Sendable {
 
                 let dlCfg = URLSessionConfiguration.ephemeral
                 dlCfg.httpMaximumConnectionsPerHost = 12
-                dlCfg.timeoutIntervalForRequest = 16
-                dlCfg.timeoutIntervalForResource = 300
+                // v17.1.1：收紧单分片超时（12s 无字节 / 28s 单块上限，原 300s 会导致末块被慢节点拖住卡死在 99% 长达 5 分钟！）
+                dlCfg.timeoutIntervalForRequest = 12
+                dlCfg.timeoutIntervalForResource = 28
                 dlCfg.waitsForConnectivity = false
                 let dlSession = URLSession(configuration: dlCfg)
                 self.lifecycleBox.replaceIPASession(dlSession)
@@ -1884,13 +1885,24 @@ private final class TokenBox: @unchecked Sendable {
                             let safeProgress = Double(bytesDone) / Double(safeTotalBytes)
                             self.downloadSpeedMBs = smoothMBs.isFinite ? max(0, smoothMBs) : 0
                             self.downloadProgress = safeProgress.isFinite ? min(0.99, max(0, safeProgress)) : 0
-                            self.downloadDetail = String(
-                                format: "%@ · %.1f / %.1f MB · %.1f MB/s",
-                                routeLabel,
-                                Double(bytesDone) / 1_048_576.0,
-                                totalMB,
-                                smoothMBs
-                            )
+                            if bytesDone >= totalBytes {
+                                self.downloadDetail = "分片已全部拉齐，正在校验安装包完整性…"
+                            } else if safeProgress >= 0.96 {
+                                self.downloadDetail = String(
+                                    format: "%@ · 正在收尾最后分片（%.1f / %.1f MB）",
+                                    routeLabel,
+                                    Double(bytesDone) / 1_048_576.0,
+                                    totalMB
+                                )
+                            } else {
+                                self.downloadDetail = String(
+                                    format: "%@ · %.1f / %.1f MB · %.1f MB/s",
+                                    routeLabel,
+                                    Double(bytesDone) / 1_048_576.0,
+                                    totalMB,
+                                    smoothMBs
+                                )
+                            }
                         } else {
                             // v10.1.0 单块失败自动回队列跨镜像重试（最多 2 轮额外机会），绝不因单块网络抖动直接废弃已下完的 90% 数据！
                             let used = chunkRetries[res.chunk.index] ?? 0
@@ -1932,8 +1944,24 @@ private final class TokenBox: @unchecked Sendable {
                             let actualSha = await Task.detached(priority: .userInitiated) {
                                 Self.sha256OfFile(at: partDest)
                             }.value
-                            guard actualSha == expectedSha256 else {
-                                throw NSError(domain: "OnlinePlatform.Download", code: 5, userInfo: [NSLocalizedDescriptionKey: "安装包 SHA256 校验不一致，已自动拦截损坏文件"])
+                            if actualSha != expectedSha256 {
+                                // 若加速镜像存在旧缓存导致哈希不一致，自动转单流直连 GitHub 官方源重下，绝不卡死在 99%！
+                                try? fm.removeItem(at: partDest)
+                                let directFirst = fallbackList.sorted { a, b in
+                                    let ga = a.url.contains("github.com/") && !a.url.contains("gh-proxy") && !a.url.contains("ghfast")
+                                    let gb = b.url.contains("github.com/") && !b.url.contains("gh-proxy") && !b.url.contains("ghfast")
+                                    return ga && !gb
+                                }
+                                self.downloadProgress = 0
+                                self.downloadDetail = "镜像校验不一致，正自动切换官方直链重下…"
+                                self.startSingleStreamIPADownload(
+                                    candidates: directFirst,
+                                    index: 0,
+                                    dest: dest,
+                                    fallbackSizeMB: fallbackSizeMB,
+                                    expectedSha256: expectedSha256
+                                )
+                                return
                             }
                         }
                         if fm.fileExists(atPath: dest.path) {

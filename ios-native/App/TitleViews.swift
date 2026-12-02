@@ -419,7 +419,9 @@ struct TitleView: View {
                         model.editor?.applyHistoricalScenario(scenario)
                     }
                 },
-                inputs: model.previewInputs
+                inputs: model.previewInputs,
+                previewRevision: model.previewInputsRevision,
+                onTierChanged: { model.refreshPreviewInputsForActiveTier() }
             )
             .presentationDetents([.medium, .fraction(0.89)], selection: $createDetent).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
         }
@@ -517,9 +519,24 @@ struct TitleView: View {
     }
 }
 
-/// 山河预览 off the main thread: the template's heights for this seed, drawn small.
-func terrainThumbnail(_ inputs: PreviewWorld.Inputs, seed: String, template: String, previewNations: Int = 0) -> (image: UIImage, stats: PreviewWorld.ThumbnailStats)? {
-    let t = PreviewWorld.thumbnail(inputs, heights: TerrainGenerator.generate(graph: inputs.grid, seed: seed, template: template), width: 440, nations: previewNations, seed: seed)
+/// 山河预览 off the main thread：使用与进局完全一致的活跃精图网格、小岛清理、州郡划分与列国开局落位，确保所见即所得！
+func terrainThumbnail(
+    _ inputs: PreviewWorld.Inputs,
+    seed: String,
+    template: String,
+    previewNations: Int = 0,
+    cities: Int = 140,
+    showNations: Bool = true
+) -> (image: UIImage, stats: PreviewWorld.ThumbnailStats)? {
+    let t = PreviewWorld.exactStandardThumbnail(
+        inputs,
+        seed: seed,
+        template: template,
+        nations: previewNations,
+        cities: cities,
+        showNations: showNations,
+        width: 480
+    )
     guard let provider = CGDataProvider(data: Data(t.rgba) as CFData),
           let image = CGImage(width: t.width, height: t.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: t.width * 4, space: CGColorSpaceCreateDeviceRGB(),
                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
@@ -603,9 +620,12 @@ struct NewWorldSheet: View {
     var drawScenario: ((HistoricalScenario) -> Void)? = nil
     /// The original grid, for the picture of the land this seed makes.
     var inputs: PreviewWorld.Inputs? = nil
+    var previewRevision: Int = 0
+    var onTierChanged: (() -> Void)? = nil
     @Environment(\.verticalSizeClass) private var verticalClass
     @State private var launchMode: LaunchMode = .standard
     @State private var options = GameModel.NewWorld()
+    @State private var selectedTier: MapResolutionTier = NativeHost.selectedResolutionTier
     /// The seed used while the field is left blank, so the land shown is the land founded.
     @State private var rolled = String(UInt32.random(in: 0...UInt32.max))
     @State private var terrain: UIImage?
@@ -619,8 +639,18 @@ struct NewWorldSheet: View {
     @State private var seedCopied = false
     @State private var seedCopySerial = 0
     @State private var selectedPreset: String? = nil
-    private var seed: String { options.seed.isEmpty ? rolled : options.seed }
-    private var chosen: GameModel.NewWorld { var o = options; o.seed = seed; o.launchPreview = terrain; return o }
+    private var seed: String {
+        let trimmed = options.seed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? rolled : trimmed
+    }
+    private var chosen: GameModel.NewWorld {
+        var o = options
+        o.seed = seed
+        let cap = selectedTier.maxProvinces
+        o.provinces = String(max(o.nations, min(cap, o.provinceCount)))
+        o.launchPreview = terrain
+        return o
+    }
     struct ScenarioPreset: Identifiable {
         let id: String; let title: String; let note: String; let seal: String; let symbol: String
         let template: String; let nations: Int; let provinces: Int; let relations: String; let cultures: Set<String>
@@ -710,7 +740,11 @@ struct NewWorldSheet: View {
                 HistoricalAtlasBrowserView(
                     inputs: inputs,
                     onPlayScenario: { sc in startScenario?(sc) },
-                    onEditScenario: drawScenario
+                    onEditScenario: drawScenario,
+                    onTierChanged: {
+                        selectedTier = NativeHost.selectedResolutionTier
+                        onTierChanged?()
+                    }
                 )
             case .workshop:
                 PlayerWorkshopBrowserView(
@@ -724,7 +758,16 @@ struct NewWorldSheet: View {
         .padding(.vertical, 18)
         }
         .scrollIndicators(.hidden)
-        .task(id: "\(launchMode.rawValue)|\(seed)|\(options.template)|\(previewShowNations ? options.nations : 0)") {
+        .onAppear {
+            selectedTier = NativeHost.selectedResolutionTier
+            onTierChanged?()
+        }
+        .onChange(of: options.nations) { _, newVal in
+            if options.provinceCount < newVal {
+                options.provinces = String(newVal)
+            }
+        }
+        .task(id: "\(launchMode.rawValue)|\(previewRevision)|\(selectedTier.rawValue)|\(seed)|\(options.template)|\(options.provinceCount)|\(previewShowNations ? options.nations : 0)") {
             guard launchMode == .standard else { return }
             await drawTerrain()
         }
@@ -851,16 +894,91 @@ struct NewWorldSheet: View {
                 }
                 Group2 {
                     VStack(spacing: 10) {
+                        // v17.1.1：标准架空同步提供 20K/60K/120K 精图档位切换，与预览网格 100% 同步
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                InkIcon(glyph: .region, size: 15, weight: 1.7).foregroundStyle(Theme.seal).frame(width: Theme.Layout.iconGutter)
+                                Text("地图精度").font(Theme.body).foregroundStyle(Theme.ink2)
+                                Spacer()
+                                Text(selectedTier.subtitle).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.78)
+                            }
+                            HStack(spacing: 6) {
+                                ForEach(MapResolutionTier.allCases) { tier in
+                                    let installed = MeshCatalog.isAvailable(tier, hotPackRoot: HotPackManager.rootURL)
+                                    let on = selectedTier == tier
+                                    Button {
+                                        GameFeel.shared.tap()
+                                        if installed {
+                                            selectedTier = tier
+                                            NativeHost.selectedResolutionTier = tier
+                                            if options.provinceCount > tier.maxProvinces {
+                                                options.provinces = String(tier.maxProvinces)
+                                            }
+                                            immediateRoll = true
+                                            onTierChanged?()
+                                        } else {
+                                            hotPack.showHotUpdateSheet = true
+                                        }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Text(tier == .standard20K ? "20K 标准" : (tier == .high60K ? "60K 高精" : "120K 史诗"))
+                                                .font(Theme.caption)
+                                                .foregroundStyle(on ? Theme.paperLight : (installed ? Theme.ink : Theme.ink2))
+                                            if !installed {
+                                                Text("热更").font(Theme.sans(10)).foregroundStyle(Theme.seal)
+                                                    .padding(.horizontal, 4).padding(.vertical, 1)
+                                                    .background(Theme.seal.opacity(0.10), in: Capsule())
+                                            }
+                                        }
+                                        .frame(maxWidth: .infinity).frame(height: 30)
+                                        .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
+                                    }
+                                    .buttonStyle(PressStyle())
+                                }
+                            }
+                        }
+                        Divider2()
                         PaperStepper(title: "国家数", value: $options.nations, range: 2...24, unit: "国")
                         Divider2()
-                        PaperStepper(title: "州郡数", value: Binding(get: { options.provinceCount }, set: { options.provinces = String($0) }), range: options.nations...480, unit: "州")
+                        PaperStepper(
+                            title: "州郡数",
+                            value: Binding(
+                                get: { max(options.nations, min(selectedTier.maxProvinces, options.provinceCount)) },
+                                set: { options.provinces = String(max(options.nations, min(selectedTier.maxProvinces, $0))) }
+                            ),
+                            range: options.nations...selectedTier.maxProvinces,
+                            unit: "州"
+                        )
                         Divider2()
-                        HStack(spacing: 10) {
+                        HStack(spacing: 8) {
                             InkIcon(glyph: .refresh, size: 16, weight: 1.7).foregroundStyle(Theme.seal).frame(width: Theme.Layout.iconGutter)
                             Text("山河种子").font(Theme.body).foregroundStyle(Theme.ink2)
                             Spacer()
                             TextField("", text: $options.seed, prompt: Text("随机 · \(rolled.prefix(6))").foregroundColor(Theme.ink2.opacity(0.6)))
-                                .paperField(width: 156).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                                .paperField(width: 146).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                                .toolbar {
+                                    ToolbarItemGroup(placement: .keyboard) {
+                                        Spacer()
+                                        Button("完成") {
+                                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                                        }
+                                        .foregroundStyle(Theme.seal)
+                                    }
+                                }
+                            if !options.seed.isEmpty {
+                                Button {
+                                    GameFeel.shared.tap()
+                                    immediateRoll = true
+                                    options.seed = ""
+                                } label: {
+                                    InkIcon(glyph: .close, size: 12, weight: 1.8)
+                                        .foregroundStyle(Theme.ink2)
+                                        .frame(width: 26, height: 26)
+                                        .background(Theme.wash.opacity(0.7), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
                     .padding(12)
@@ -937,38 +1055,45 @@ struct NewWorldSheet: View {
             }
             .padding(.horizontal, Theme.Layout.pageInset).padding(.top, 4)
     }
-    /// 高清山河预览卡：双缓冲水墨溶叠过渡（彻底移除丑陋的全宽横线进度条）、宣纸胶囊浮标、战略地势评语与顺滑换图旋钮。
+    /// 高清山河预览卡：1:1 原比例无裁切完整呈现活跃网格真实山河与列国疆域（彻底消除旧版 scaledToFill 切边与 20K/60K 错图）。
     private var terrainCard: some View {
-        let compactH = verticalClass == .compact
+        let mapAspect: CGFloat = {
+            if let m = inputs?.base, m.width > 10, m.height > 10 {
+                return max(1.25, min(2.05, CGFloat(m.width / m.height)))
+            }
+            return 1.66
+        }()
         return VStack(spacing: 0) {
             ZStack(alignment: .bottomTrailing) {
                 ZStack {
-                    Theme.paper2
+                    Color(red: 0.24, green: 0.39, blue: 0.45)
                     if let previousTerrain {
-                        Color.clear
-                            .overlay {
-                                Image(uiImage: previousTerrain)
-                                    .resizable()
-                                    .interpolation(.high)
-                                    .scaledToFill()
-                            }
-                            .clipped()
+                        Image(uiImage: previousTerrain)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     if let terrain {
-                        Color.clear
-                            .overlay {
-                                Image(uiImage: terrain)
-                                    .resizable()
-                                    .interpolation(.high)
-                                    .scaledToFill()
-                            }
-                            .clipped()
+                        Image(uiImage: terrain)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .id(terrainSerial)
-                            .transition(.opacity.combined(with: .scale(scale: 1.022)))
+                            .transition(.opacity)
+                    }
+                    if renderingTerrain {
+                        HStack(spacing: 5) {
+                            ProgressView().controlSize(.mini).tint(Theme.paperLight)
+                            Text("勘绘真实山河…").font(Theme.sans(11.5)).foregroundStyle(Theme.paperLight)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Color.black.opacity(0.45), in: Capsule())
                     }
                 }
+                .aspectRatio(mapAspect, contentMode: .fit)
                 .frame(maxWidth: .infinity)
-                .frame(height: compactH ? 168 : 204)
                 .clipped()
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -1099,8 +1224,14 @@ struct NewWorldSheet: View {
             guard !Task.isCancelled else { return }
         }
         renderingTerrain = true
-        let seed = self.seed, template = options.template, n = previewShowNations ? options.nations : 0
-        let res = await Task.detached(priority: .userInitiated) { terrainThumbnail(inputs, seed: seed, template: template, previewNations: n) }.value
+        let seed = self.seed
+        let template = options.template
+        let n = options.nations
+        let cities = max(n, min(selectedTier.maxProvinces, options.provinceCount))
+        let showNations = previewShowNations
+        let res = await Task.detached(priority: .userInitiated) {
+            terrainThumbnail(inputs, seed: seed, template: template, previewNations: n, cities: cities, showNations: showNations)
+        }.value
         guard !Task.isCancelled else { return }
         if let nextImage = res?.image {
             previousTerrain = terrain

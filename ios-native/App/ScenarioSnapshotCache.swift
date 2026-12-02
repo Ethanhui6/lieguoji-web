@@ -7,9 +7,26 @@ import LieguojiCore
 /// - 再次进入同一剧本（含冷重启 App 后）直接零重算秒载，跳过 100% 地形网格生成、4200 城投影匹配、历史家族构建与路网寻路图建造；
 /// - 内置版本 schema 隔离与损坏自动自愈清理，LRU 最多保留 12 份于 `Library/Caches/ScenarioSnapshots/`（永不占 iCloud 备份）。
 enum ScenarioSnapshotCache {
-    private static let schemaVersion = "v16_3_0"
+    /// v17.1.1：自动绑定当前 App 版本号与构建号（不再写死 v16_3_0），发新版本后自动失效并清理旧版剧本磁盘快照，
+    /// 彻底杜绝升级新版本后重开九一八/二战剧本仍秒载旧版本古代政体与旧事件缓存！
+    private static let schemaVersion: String = {
+        let info = Bundle.main.infoDictionary
+        let short = (info?["CFBundleShortVersionString"] as? String) ?? "17.1.1"
+        let build = (info?["CFBundleVersion"] as? String) ?? "215"
+        let safe = "v\(short)_b\(build)".unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : "_" }.joined()
+        return safe
+    }()
     private static let maxEntries = 12
     private static let magic: [UInt8] = [0x4C, 0x47, 0x53, 0x31] // "LGS1"
+    private static let purgeOnce: Void = {
+        guard let dir = directoryURL else { return }
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else { return }
+        let prefix = "\(schemaVersion)_"
+        for u in urls where !u.lastPathComponent.hasPrefix(prefix) {
+            try? fm.removeItem(at: u)
+        }
+    }()
 
     private static var directoryURL: URL? {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
@@ -38,7 +55,8 @@ enum ScenarioSnapshotCache {
         var h: UInt64 = 14695981039346656037
         for b in raw.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
         let safeId = scenario.id.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-" }.map(String.init).joined()
-        return "\(safeId.prefix(24))_\(String(h, radix: 16)).lgs"
+        _ = purgeOnce
+        return "\(schemaVersion)_\(safeId.prefix(24))_\(String(h, radix: 16)).lgs"
     }
 
     static func load(key: String) -> Data? {

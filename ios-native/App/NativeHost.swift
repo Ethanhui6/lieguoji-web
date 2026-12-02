@@ -1026,7 +1026,13 @@ actor NativeHost {
                     guard let self, let dropped = directLinkRef else { return }
                     Task { await self.handleUnexpectedLinkDrop(dropped) }
                 }
-                if (try? await directLinkRef.upgradeToMux()) == true {
+                let muxUpgrade = try? await directLinkRef.upgradeToMux()
+                if let muxUpgrade, muxUpgrade.ok {
+                    // v17.1.1：拦截版本落后于 Build 215 的旧版云服务器，避免新安装客户端静默连入旧云服导致规则回退！
+                    if muxUpgrade.engineBuild < 215 {
+                        link.cancel()
+                        throw EngineError.message("云服务器尚未升级至 v17.1.1（构建 215），本局已自动切换本机新版引擎直演。")
+                    }
                     pushCapable = true
                     buf.onFrameConsumed = { [weak directLinkRef] tag in directLinkRef?.sendMuxAck(tag: tag) }
                 }
@@ -2416,14 +2422,21 @@ final class RemoteLink: EngineLink, @unchecked Sendable {
         connection.currentPath?.status == .satisfied
     }
 
-    /// 协商升级为 v15 非阻塞全双工多路复用 + 纯有序 TCP MUX LGB2 差量推流模式（彻底禁用不可靠 UDP 丢包错乱）。
-    func upgradeToMux() async throws -> Bool {
+    /// 协商升级为 v21 非阻塞全双工多路复用 + 纯有序 TCP MUX LGB3 差量推流模式，并返回云端引擎构建号用于版本对齐门控。
+    func upgradeToMux() async throws -> (ok: Bool, engineBuild: Int) {
         let r = try await legacyCall("enableMux", [:], payload: nil)
-        guard r.ok else { return false }
+        guard r.ok else { return (false, 0) }
+        var engBuild = 0
+        if let txt = r.text {
+            for part in txt.split(separator: "|") where part.hasPrefix("eng:") {
+                if let v = Int(part.dropFirst(4)) { engBuild = v }
+            }
+        }
+        guard engBuild >= 215 else { return (true, engBuild) }
         lock.lock(); mux = true; lock.unlock()
         startMuxReader()
         startMuxHeartbeat()
-        return true
+        return (true, engBuild)
     }
 
     private func startUDPPushChannel(port: UInt16, token: UInt64) {

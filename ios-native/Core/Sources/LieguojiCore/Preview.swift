@@ -493,6 +493,76 @@ public enum PreviewWorld {
         return (out, w, h, ThumbnailStats(landPercent: landPct, mountainPercent: mtnPct, forestPercent: forPct, coastKind: coastKind))
     }
 
+    /// v17.1.1 标准架空 1:1 真实开局预览图：
+    /// 使用与 `NativeCreation` 完全一致的活跃精度网格（20K / 60K / 120K）、`TerrainGenerator`、`Regions.cleanTinyIslets`、
+    /// `Regions.partition`、`Opening.layout` 与 `NationColors.assign`，确保预览图中的大陆轮廓、海岛、国界、配色与首都位置
+    /// 和点击进入游戏后完全一致！
+    public static func exactStandardThumbnail(
+        _ input: Inputs,
+        seed: String,
+        template: String,
+        nations: Int,
+        cities: Int,
+        showNations: Bool,
+        width: Int = 480
+    ) -> (rgba: [UInt8], width: Int, height: Int, stats: ThumbnailStats) {
+        let rawHeights = TerrainGenerator.generate(graph: input.grid, seed: seed, template: template)
+        let cleaned = Regions.cleanTinyIslets(input.document, elevations: rawHeights.map(Int.init), cities: max(2, cities))
+        let effHeights = cleaned.map { UInt8(max(0, min(100, $0))) }
+        let nCells = min(input.base.cellCount, effHeights.count)
+
+        if showNations && nations > 0 {
+            let surface = Climate.surface(input.document, elevations: cleaned)
+            let provCap = NativeCreation.maxProvinces(for: input.document.points.count)
+            var target = max(nations, min(provCap, cities))
+            var found = Regions.partition(input.document, elevations: cleaned, cities: target, surface: surface, balanceAreas: true)
+            while found == nil && target < provCap {
+                target = NativeCreation.raised(target, cap: provCap)
+                found = Regions.partition(input.document, elevations: cleaned, cities: target, surface: surface, balanceAreas: true)
+            }
+            if let part = found, !part.regions.isEmpty {
+                let count = max(2, min(nations, part.regions.count))
+                let layout = Opening.layout(part.regions, count: count)
+                var ownerMask = [Int](repeating: -1, count: nCells)
+                var adjacency = [Set<Int>](repeating: [], count: count)
+                for (rIdx, region) in part.regions.enumerated() {
+                    let owner = rIdx < layout.owners.count ? layout.owners[rIdx] : 0
+                    if owner >= 0 && owner < count {
+                        for nb in region.neighbors where nb >= 0 && nb < layout.owners.count {
+                            let other = layout.owners[nb]
+                            if other >= 0 && other < count && other != owner {
+                                adjacency[owner].insert(other)
+                                adjacency[other].insert(owner)
+                            }
+                        }
+                    }
+                    for f in region.members {
+                        for s in part.faces[f].source where s < nCells && effHeights[s] >= 20 && ownerMask[s] < 0 {
+                            ownerMask[s] = owner
+                        }
+                    }
+                }
+                for c in 0..<nCells where effHeights[c] >= 20 && ownerMask[c] < 0 {
+                    ownerMask[c] = 0
+                }
+                let capsDouble = layout.seeds.map { (x: part.regions[$0].center.0, y: part.regions[$0].center.1) }
+                let colors = NationColors.assignGraph(adjacency: adjacency, capitals: capsDouble)
+                let capsFloat = capsDouble.map { (x: Float($0.x), y: Float($0.y)) }
+                return thumbnail(
+                    input,
+                    heights: effHeights,
+                    width: width,
+                    nations: 0,
+                    seed: seed,
+                    ownerMask: ownerMask,
+                    nationColors: colors,
+                    capitals: capsFloat
+                )
+            }
+        }
+        return thumbnail(input, heights: effHeights, width: width, nations: 0, seed: seed)
+    }
+
     /// A sea texture shaded by depth, authored in the warm-paper pair (deep 0x527c86 → shallow 0x8eafb1).
     /// The renderer recolours this onto the selected preset, so the coastal gradient stays put.
     static func sea(_ m: WorldMap) -> [UInt8] {

@@ -1144,6 +1144,26 @@ import LieguojiCore
     /// The bundled world, used as the title backdrop before a game exists.
     /// The original grid geometry and the ported generators, for worlds built on the device.
     private(set) var previewInputs: PreviewWorld.Inputs?
+    @Published private(set) var previewInputsRevision: Int = 0
+    private var previewInputsTier: MapResolutionTier = .standard20K
+
+    /// v17.1.1：使「标准架空」预览网格始终与 `NativeHost.selectedResolutionTier`（20K / 60K / 120K）100% 一致，
+    /// 彻底修复已装热更包（默认 60K）时预览图用 20K 生成导致进图大陆完全不符的严重错位！
+    func refreshPreviewInputsForActiveTier() {
+        guard let url = Bundle.main.url(forResource: "World", withExtension: nil) else { return }
+        let wanted = NativeHost.selectedResolutionTier
+        if previewInputs != nil && previewInputsTier == wanted { return }
+        let hotRoot = HotPackManager.rootURL
+        Task { [weak self] in
+            let loaded = try? await Task.detached(priority: .userInitiated) {
+                try MeshCatalog.loadPreviewInputs(tier: wanted, hotPackRoot: hotRoot, bundleWorldURL: url)
+            }.value
+            guard let self, let loaded else { return }
+            self.previewInputs = loaded.inputs
+            self.previewInputsTier = loaded.actualTier
+            self.previewInputsRevision &+= 1
+        }
+    }
     /// 自绘地图: the open map editor and the world options chosen for it.
     @Published private(set) var editor: MapEditor?
     private var editorOptions = NewWorld()
@@ -1318,8 +1338,12 @@ import LieguojiCore
         }.value
         if let built {
             previewInputs = built.0
+            previewInputsTier = .standard20K
+            previewInputsRevision &+= 1
             NativeHost.seedSharedInputs(base: built.0.base, grid: built.0.grid, document: built.0.document)
             switchWorld(to: built.1)
+            // 若已安装 60K/120K 热更精图，后台立即将标准架空预览网格对齐到当前活跃精图档位，保证所见即所得！
+            refreshPreviewInputsForActiveTier()
         } else if let world = try? WorldMap.load(directory: url) {
             switchWorld(to: world)
         }
@@ -1417,9 +1441,10 @@ import LieguojiCore
             let seed = options.seed.isEmpty ? String(UInt32.random(in: 0...UInt32.max)) : options.seed
             let tpl = options.template
             let n = options.nations
+            let cities = options.provinceCount
             Task { @MainActor [weak self] in
                 let res = await Task.detached(priority: .userInitiated) {
-                    terrainThumbnail(inputs, seed: seed, template: tpl, previewNations: n)
+                    terrainThumbnail(inputs, seed: seed, template: tpl, previewNations: n, cities: cities, showNations: true)
                 }.value
                 guard let self, self.phase == .founding, let img = res?.image else { return }
                 if let cur = self.launchingBackdrop, cur.image == nil {
@@ -1870,7 +1895,9 @@ import LieguojiCore
         controller.reveal = start
         controller.animateReveal(from: start, to: 1, duration: duration, push: push)
         let sleepNs: UInt64 = publishProgress ? 180_000_000 : 120_000_000
-        while !controller.revealDone && keep() {
+        // v17.1.1：硬截止壁钟兜底，即便展卷中途切后台或 CADisplayLink 暂停也绝不会永久卡死在 99%！
+        let deadline = CACurrentMediaTime() + max(0.5, duration) + 1.25
+        while !controller.revealDone && keep() && CACurrentMediaTime() < deadline {
             try? await Task.sleep(nanoseconds: sleepNs)
             if publishProgress {
                 controller.reveal = controller.revealNow ?? 1
@@ -3314,26 +3341,34 @@ import LieguojiCore
                                                   pathSpeed: f.pathSpeed ?? 0,
                                                   pathPoints: Self.unpackPathPoints(f.pathPoints)))
         }
-        // v17.1.0 商船航速与抗闪烁重构：按匀速真实时钟缓慢巡航（~12 图格/秒，完全不受 64× 高倍速狂飙导致瞬移折返），固定母港国色杜绝往返变色频闪。
+        // v17.1.1 商船航速与零闪烁终极修复：
+        // 1) 真实缓慢远洋航速（2.8 图格/秒，完全独立于 64× 倍速）；
+        // 2) 过滤 < 42 图格的近邻微型抖动航线；
+        // 3) 靠港余弦缓入缓出平滑调头，绝不突兀急刹反弹；
+        // 4) 使用稳定港口对 ID（merchant-pA-pB）做键，新港建成或易手绝不瞬移跳线。
         if let ports = state.ports {
             let nowWall = CACurrentMediaTime()
             if playing {
-                let dt = lastMerchantWallTime > 0 ? Float(min(0.25, max(0, nowWall - lastMerchantWallTime))) : 0.04
-                merchantClock += dt * 12.0
+                let dt = lastMerchantWallTime > 0 ? Float(min(0.15, max(0, nowWall - lastMerchantWallTime))) : 0.03
+                merchantClock += dt * 2.8
             }
             lastMerchantWallTime = nowWall
-            for (i, lane) in lanes.prefix(24).enumerated() {
-                guard ports.indices.contains(lane.from), ports.indices.contains(lane.to), let total = lane.cumulative.last, total > 20 else { continue }
+            for (i, lane) in lanes.prefix(20).enumerated() {
+                guard ports.indices.contains(lane.from), ports.indices.contains(lane.to), let total = lane.cumulative.last, total >= 42 else { continue }
                 let a = ports[lane.from].occupier, b = ports[lane.to].occupier
                 guard state.nations.indices.contains(a), state.nations.indices.contains(b), !state.nations[a].enemies.contains(b) else { continue }
-                let travel = merchantClock + Float(i * 43)
-                var d = travel.truncatingRemainder(dividingBy: 2 * total)
-                if d < 0 { d += 2 * total }
-                if d > total { d = 2 * total - d }
+                let pA = ports[lane.from].province, pB = ports[lane.to].province
+                let stableKey = "merchant-\(min(pA, pB))-\(max(pA, pB))"
+                let phaseOffset = Float((min(pA, pB) &* 73 &+ max(pA, pB) &* 31) % 360)
+                let period = max(84.0, 2.0 * total)
+                let rawPhase = (merchantClock + phaseOffset).truncatingRemainder(dividingBy: period)
+                let norm = (rawPhase < 0 ? rawPhase + period : rawPhase) / period // 0..1 往返周期
+                let eased = 0.5 - 0.5 * cos(norm * Float.pi * 2.0) // 0 -> 1 -> 0 靠港柔和减速起航
+                let d = eased * total
                 let k = lane.cumulative.firstIndex { $0 >= d } ?? lane.cumulative.count - 1
                 let p0 = lane.points[max(0, k - 1)], p1 = lane.points[k], c0 = lane.cumulative[max(0, k - 1)], c1 = lane.cumulative[k]
                 let f = c1 > c0 ? (d - c0) / (c1 - c0) : 0, at = p0 + (p1 - p0) * f
-                sprites.append(MapRenderer.ArmySprite(army: -300_000 - i, x: at.x, y: at.y, unit: "Merchant", nation: a, selected: false, key: "merchant-\(i)"))
+                sprites.append(MapRenderer.ArmySprite(army: -300_000 - i, x: at.x, y: at.y, unit: "Merchant", nation: a, selected: false, key: stableKey))
             }
         }
         // Icons never sit on one another: armies (and fleets) closer than an icon are eased apart, the

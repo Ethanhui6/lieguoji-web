@@ -474,6 +474,114 @@ public enum MonarchLore {
             }
         }
 
+        let isModern = HistoricalEra.current(r).isModernEra
+        if isModern {
+            switch Int(Regimes.draw(tag + "|mw") % 24) {
+            case 0:
+                addGold(2.5); addDestiny(2)
+                say("\(name)工业出口与外贸顺差大增", "\(pname)商埠吞吐创新高、工业制成品热销海外：国库增两月半岁入，国运 +2。", p: place)
+            case 1:
+                corrupt(-5); addDestiny(3)
+                say("\(name)审计署彻查军政贪腐", "财政监察部门严查军需采购回扣、追缴涉案公款：腐化 −5，国运 +3。", kind: "politics")
+            case 2:
+                for a in armies { a.morale = JS(min(100, a.morale.asNumber + 12)) }
+                bumpArmyXP(6)
+                say("\(name)在\(pname)举行陆空联合演习", "步坦炮协同演练实弹突破，官兵战备素质显著提高：全军士气 +12，历练精进。", p: place)
+            case 3:
+                addGold(-1.5); addDestiny(3)
+                say("\(name)推进\(pname)铁路与水电枢纽建设", "新通干线铁路与工业电站改善交通后勤：耗一月半岁入，国运 +3。", p: place)
+            case 4:
+                if let st = Regimes.monthStock(r, place.id.asString) {
+                    st.population = JS((st.population.asNumber * 1.04).rounded())
+                    st.grain = JS((st.grain.asNumber * 1.20).rounded())
+                }
+                say("\(pname)农业机械化与良种推广喜获丰收", "农产增效、粮库充盈：\(pname)人口 +4%、存粮 +20%。", p: place)
+            case 5:
+                addGold(-2); corrupt(4); addDestiny(-2)
+                say("\(name)法币超发引发物价波动", "金融投机与通胀压力抬升、民生承压：损失两月岁入，腐化 +4，国运 −2。")
+            case 6:
+                addDestiny(4)
+                say("\(name)高等理工院校与军校扩招见效", "大批工程技术人员与青年军官充实国防工业：国运 +4。", kind: "culture")
+            case 7:
+                corrupt(5); addDestiny(-2)
+                say("\(name)内阁路线与国防预算陷入僵局", "各派就军费分配与外交路线剧烈博弈：腐化 +5，国运 −2。", kind: "politics")
+            case 8:
+                addGold(3)
+                say("\(pname)探明大型煤炭铁矿与战略矿脉", "重工业原料就地供应、钢产量大幅攀升：国库大增三月岁入。", p: place)
+            case 9:
+                for a in armies { a.supplies = JS(100); a.morale = JS(min(100, a.morale.asNumber + 8)) }
+                say("\(name)建成战区兵站与铁路补给干线", "后勤汽车团与兵站体系高效运转：全军补给满额、士气 +8。")
+            case 10:
+                addGold(1.8); addDestiny(1)
+                say("\(pname)兵工厂与机床流水线技改达产", "标准化量产工艺大幅提升工业产值：国库增近两月岁入，国运 +1。", p: place)
+            case 11:
+                addDestiny(-3)
+                if let st = Regimes.monthStock(r, place.id.asString) { st.grain = JS((st.grain.asNumber * 0.78).rounded()) }
+                say("\(pname)遭遇严重旱涝灾害", "农业歉收、救灾物资吃紧：\(pname)存粮 −22%，国运 −3。", p: place)
+            case 12:
+                corrupt(-4); addDestiny(2); addGold(1.5)
+                say("\(name)颁行战时财税与统一预算改革", "规范中央与地方税制、压缩行政冗余：腐化 −4，国库增收。", kind: "politics")
+            case 13:
+                addDestiny(3); corrupt(-2)
+                say("\(name)全国防疫署推广现代医疗与疫苗", "传染病发病率显著下降、军民健康改善：国运 +3，腐化 −2。", kind: "culture")
+            case 14:
+                if let leader = Regimes.ruler(r, id) {
+                    leader.base.administrative = JS(min(100, (leader.base.administrative.optionalNumber ?? 50) + 3))
+                }
+                addDestiny(2)
+                say("\(name)召开国防与工业经济统筹会议", "高层敲定五年基建与战备动员规划：执政行政才干 +3，国运 +2。", kind: "politics")
+            case 15:
+                addGold(-1.5); addDestiny(-2)
+                say("\(pname)边境走私与战略物资外流", "海关缉私吃紧、关税受损：损失一月半岁入，国运 −2。", p: place)
+            case 16:
+                if let st = Regimes.monthStock(r, place.id.asString) {
+                    st.population = JS((st.population.asNumber * 1.03).rounded())
+                }
+                addGold(1.6)
+                say("\(pname)深水商港扩建与远洋航运升温", "远洋货轮与工业贸易带动口岸繁荣：\(pname)人口 +3%，国库增收。", p: place)
+            case 17:
+                if let d = r.upperCombat.provinces[place.id.asString].isNull ? nil : r.upperCombat.provinces[place.id.asString] {
+                    let cur = Int((d.storedDefense.optionalNumber ?? 1).rounded())
+                    if cur < 10 { d.storedDefense = JS(cur + 1) }
+                }
+                say("\(pname)建成钢筋混凝土永备筑垒防线", "防空阵地、反坦克壕与暗堡群全面竣工：\(pname)城防 +1 级。", p: place)
+            case 18:
+                for a in armies.prefix(2) { a.morale = JS(max(10, a.morale.asNumber - 8)) }
+                say("\(name)前线军饷拨付滞后引发官兵不满", "后勤与财务衔接不畅：前线两军士气 −8。", kind: "politics")
+            case 19:
+                addDestiny(3); WorldDepth.adjustReputation(r, nation: id, delta: 4)
+                say("\(name)多国外交使团来访并签署通商协定", "国际合作拓展、外事威望上升：国运 +3，国际信誉 +4。", kind: "diplomacy")
+            case 20:
+                if let cmd = Regimes.activeCommander(r, nation: id, enemy: nil), let cp = People.person(r, cmd.personId) {
+                    cp.base.military = JS(min(100, (cp.base.military.optionalNumber ?? 50) + 4))
+                    bumpArmyXP(8, maxCount: 4)
+                    say("\(name)主将\(cmd.name)主持参谋部实战推演", "\(cmd.roleTitle)\(cmd.name)修订现代战术条令、强化主力协同：\(cmd.name)武略 +4，主力历练 +8。", kind: "event")
+                } else {
+                    bumpArmyXP(8)
+                    say("\(name)总参谋部修订现代联合作战条令", "各军师强化通信与炮火协同训练：主力历练 +8。", kind: "event")
+                }
+            case 21:
+                bumpArmyXP(10, maxCount: 3)
+                for a in armies { a.morale = JS(min(100, a.morale.asNumber + 10)) }
+                say("\(name)军工研究院新型火炮与装备试射成功", "新式野战重炮与自动武器通过验收定型：主力历练 +10，全军士气 +10。", kind: "event", p: place)
+            case 22:
+                addGold(2.2); addDestiny(2)
+                for fl in Naval.fleets(r) where fl.nationId.optionalString == id && fl.status.asString != "lost" {
+                    fl.food = JS(max(fl.food.asNumber, fl.ships.asNumber * 2600))
+                }
+                say("\(name)海军护航编队保障远洋航线畅通", "近海巡防与补给体系稳固，海贸运费与关税稳定增长：国库增两月余岁入，舰队补给充沛。", kind: "event", p: place)
+            default:
+                for a in armies.prefix(2) {
+                    let cur = a.troops.asNumber
+                    let full = max(cur, r.tactics.forces[a.id.asString].fullStrength.optionalNumber ?? cur)
+                    a.troops = JS(min(full, (cur * 1.08).rounded()))
+                    a.morale = JS(min(100, a.morale.asNumber + 10))
+                }
+                say("\(name)各地爱国青年踊跃从军报国", "兵役动员响应热烈，主力师团迅速满编：前线兵员整补 +8%，士气 +10。", kind: "event", p: place)
+            }
+            return
+        }
+
         switch Int(Regimes.draw(tag + "|w") % 42) {
         case 0:
             addGold(2.5); addDestiny(2)

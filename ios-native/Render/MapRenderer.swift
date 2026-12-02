@@ -1445,6 +1445,22 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         return (safePos, vel, secLen > 0.25)
     }
 
+    /// 商船专用线性轨迹插值：绝对无速度外推、无靠港折返过冲抖动。
+    private func sampleLinear(_ samples: [TrajectorySample], at evalT: CFTimeInterval) -> SIMD2<Float> {
+        guard let first = samples.first, let last = samples.last else { return .zero }
+        if samples.count == 1 || evalT <= first.t { return first.pos }
+        if evalT >= last.t { return last.pos }
+        var idx = samples.count - 2
+        for k in 0..<(samples.count - 1) {
+            if evalT >= samples[k].t && evalT <= samples[k + 1].t { idx = k; break }
+        }
+        let p1 = samples[idx], p2 = samples[idx + 1]
+        let h = max(1e-4, p2.t - p1.t)
+        let u = Float(max(0.0, min(1.0, (evalT - p1.t) / h)))
+        let pos = p1.pos + (p2.pos - p1.pos) * u
+        return (pos.x.isFinite && pos.y.isFinite) ? pos : p2.pos
+    }
+
     private func progress(_ now: CFTimeInterval) -> Float {
         guard now.isFinite, legStart.isFinite, legLength.isFinite, legLength > 1e-6 else { return 1 }
         return Float(max(0.0, min(1.0, (now - legStart) / legLength)))
@@ -1457,6 +1473,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             return pm.sample(atDist: pm.localDist).pos
         }
         if !s.key.isEmpty, let samples = trajectories[s.key] {
+            if s.unit == "Merchant" { return sampleLinear(samples, at: now - renderDelay) }
             return sampleTrajectory(samples, at: now - renderDelay).pos
         }
         return (s.x.isFinite && s.y.isFinite) ? SIMD2(s.x, s.y) : .zero
@@ -1502,7 +1519,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 return (s, p.x, p.y)
             }
             if !s.key.isEmpty, let samples = trajectories[s.key] {
-                let p = sampleTrajectory(samples, at: evalT).pos
+                let p = (s.unit == "Merchant") ? sampleLinear(samples, at: evalT) : sampleTrajectory(samples, at: evalT).pos
                 return (s, p.x, p.y)
             }
             return (s, s.x, s.y)
@@ -1540,8 +1557,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
             for s in sprites where !s.key.isEmpty {
                 let target = SIMD2(s.x, s.y)
+                let isFleet = (s.unit == "Fleet")
+                let clampedSpeed: Float = isFleet ? min(s.pathSpeed, 20.0) : s.pathSpeed
                 // v16.4.0：路径参数化 120Hz 航位推演更新（同一路径静音期间零回拉，服务端心跳锚点平滑相位校准，换路 C⁰ 无缝接续）
-                if !snap && !s.fighting && s.pathHash != 0 && s.pathSpeed > 0.001 && !s.pathPoints.isEmpty {
+                // v17.1.1：客户端同步对舰队 pathSpeed 设安全上限，即便连接旧版云服也绝不狂飙瞬移；商船不走路径超调。
+                if !snap && !s.fighting && s.unit != "Merchant" && s.pathHash != 0 && clampedSpeed > 0.001 && !s.pathPoints.isEmpty {
                     if var existing = pathMotions[s.key], existing.hash == s.pathHash {
                         existing.advance(to: now, simDaysPerSec: simDaysPerSecond)
                         let anchorMoved = hypot(target.x - existing.lastAnchor.x, target.y - existing.lastAnchor.y) > 0.025
@@ -1549,24 +1569,23 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                             guard let newTail = s.pathPoints.last, let oldTail = existing.points.last else { return false }
                             return hypot(newTail.x - oldTail.x, newTail.y - oldTail.y) > 4.0
                         }()
-                        existing.speedPerSimDay = s.pathSpeed
+                        existing.speedPerSimDay = clampedSpeed
                         existing.lastServerTime = now
                         if tailExtended {
                             let curPos = existing.sample(atDist: existing.localDist).pos
-                            if let rebuilt = PathMotionState(hash: s.pathHash, start: curPos, waypoints: s.pathPoints, speedPerSimDay: s.pathSpeed, anchor: target, now: now) {
+                            if let rebuilt = PathMotionState(hash: s.pathHash, start: curPos, waypoints: s.pathPoints, speedPerSimDay: clampedSpeed, anchor: target, now: now) {
                                 existing = rebuilt
                             }
                         } else if anchorMoved {
                             let proj = existing.project(point: target)
                             let phaseErr = proj.dist - existing.localDist
-                            let isFleet = (s.unit == "Fleet")
                             let perpTol: Float = isFleet ? 48 : 28
                             let phaseTol: Float = isFleet ? 72 : 40
                             let blendTol: Float = isFleet ? 64 : 36
                             if proj.perpErr > perpTol || abs(phaseErr) > phaseTol {
                                 let curPos = existing.sample(atDist: existing.localDist).pos
                                 let startPt = hypot(curPos.x - target.x, curPos.y - target.y) < blendTol ? curPos : target
-                                if let rebuilt = PathMotionState(hash: s.pathHash, start: startPt, waypoints: s.pathPoints, speedPerSimDay: s.pathSpeed, anchor: target, now: now) {
+                                if let rebuilt = PathMotionState(hash: s.pathHash, start: startPt, waypoints: s.pathPoints, speedPerSimDay: clampedSpeed, anchor: target, now: now) {
                                     existing = rebuilt
                                 }
                             } else {
@@ -1588,7 +1607,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                             let curVis = sampleTrajectory(ring, at: evalTNow).pos
                             if hypot(curVis.x - target.x, curVis.y - target.y) < 28 { startPt = curVis }
                         }
-                        if let pm = PathMotionState(hash: s.pathHash, start: startPt, waypoints: s.pathPoints, speedPerSimDay: s.pathSpeed, anchor: target, now: now) {
+                        if let pm = PathMotionState(hash: s.pathHash, start: startPt, waypoints: s.pathPoints, speedPerSimDay: clampedSpeed, anchor: target, now: now) {
                             nextPaths[s.key] = pm
                         }
                     }

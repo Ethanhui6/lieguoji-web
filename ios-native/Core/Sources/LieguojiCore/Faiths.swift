@@ -168,17 +168,20 @@ extension Regimes {
             addDestiny(0.25)
             addGold(0.15)
         }
-        // 改宗: a faith almost no one in the realm still holds is given up.
-        if unity < 0.3, let top = count.max(by: { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key })?.key, top != creedId, chance("\(id)|\(key)|apostasy") < 0.08 {
+        let isModernEra = HistoricalEra.current(r).isModernEra
+        // 改宗: a faith almost no one in the realm still holds is given up (classical/pre-modern eras only).
+        if !isModernEra && unity < 0.3, let top = count.max(by: { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key })?.key, top != creedId, chance("\(id)|\(key)|apostasy") < 0.08 {
             r.civilization.nations[id].religionId = JS(top)
             setHouses(r, id, top)
             say("\(name)改奉\(creeds[top]?.name ?? top)", "国中信\(creed?.name ?? "旧教")者已不足三成，朝廷顺从民心，改定国教。")
             return
         }
-        // 教乱: a heretic province may rise.
-        for p in land where (provinceFaith(r, p).flatMap { creeds[$0]?.heresy }) == true && chance("\(p.id.asString)|\(key)|heresy") < 0.012 {
-            let cult = creeds[provinceFaith(r, p)!]?.name ?? "邪教"
-            if rise(r, id, p) { say("\(p.name.asString)\(cult)徒揭竿而起", "教众烧香结社，聚众起事，占据\(p.name.asString)自立。", p); return }
+        // 教乱: a heretic province may rise (classical/pre-modern eras only; modern eras never spawn White Lotus/Manichean cults).
+        if !isModernEra {
+            for p in land where (provinceFaith(r, p).flatMap { creeds[$0]?.heresy }) == true && chance("\(p.id.asString)|\(key)|heresy") < 0.012 {
+                let cult = creeds[provinceFaith(r, p)!]?.name ?? "邪教"
+                if rise(r, id, p) { say("\(p.name.asString)\(cult)徒揭竿而起", "教众烧香结社，聚众起事，占据\(p.name.asString)自立。", p); return }
+            }
         }
     }
 
@@ -263,6 +266,48 @@ extension Regimes {
         func corrupt(_ d: Double) { Finance.setCorruption(r, id, Finance.corruption(r, id) + d) }
         let houses = r.nobility.isNull || r.nobility.families.isNull ? [] : r.nobility.families.objectEntries.filter { $0.1.nationId.optionalString == id }
         let ruling = r.nobility.rulingFamilies[id].optionalNumber.map { String(Int($0)) }
+        let isModernEra = HistoricalEra.current(r).isModernEra
+        if isModernEra {
+            switch which % 14 {
+            case 0: every { $0.grain = JS(($0.grain.asNumber * 0.88).rounded()) }; addGold(-0.5); say("\(name)战时粮价波动", "市场囤积推高粮价，政府紧急平抑物价：全国存粮 −12%，耗半月岁入。")
+            case 1: addGold(2.5); corrupt(4); say("\(name)增发战时债券与纸币", "央行超发筹措经费：国库增两月半岁入，腐化与通胀压力 +4。")
+            case 2: addGold(-1); corrupt(4); say("\(name)军需采购贪墨案发", "审计揭露地方截留拨款：损失一月岁入，腐化 +4。")
+            case 3: addGold(1); corrupt(-5); say("\(name)财政稽核与税制整顿", "清查隐匿税源、严打走私：国库增一月岁入，腐化 −5。")
+            case 4:
+                let f = r.finance.provinces[pid]
+                if !f.isNull { f.maxPopulation = JS((f.maxPopulation.asNumber * 1.06).rounded()) }
+                addGold(-1); say("\(pname)新建水利电站与工业区", "基础设施扩容带动城镇发展：人口上限 +6%，耗一月岁入。", place)
+            case 5: place.supply = JS(min(100, (place.supply.optionalNumber ?? 0) + 6)); addDestiny(1); say("\(pname)铁路公路网扩容", "干线运输畅通：本州补给 +6，国运 +1。", place)
+            case 6:
+                let d = r.upperCombat.provinces[pid]
+                if !d.isNull, let v = d.storedDefense.optionalNumber { d.storedDefense = JS(min(10, v + 1)) }
+                addGold(-1); say("\(pname)加固现代野战筑垒", "扩建钢筋混凝土工事与防空壕：防线等级 +1，耗一月岁入。", place)
+            case 7:
+                stock?.population = JS(max(100, ((stock?.population.asNumber ?? 100) * 0.98).rounded()))
+                say("\(pname)工业区火灾事故", "消防紧急扑救：人口微损 −2%。", place)
+            case 8:
+                guard !r.offices47.isNull, !r.offices47.nations[id].assignments.isNull else { return }
+                for x in r.offices47.nations[id].assignments.asArray where x.officeId.optionalString != "Governor" { if let h = x.holderId.optionalNumber, let p = People.person(r, Int(h)) { p.base.administrative = JS(min(100, p.base.administrative.asNumber + 3)) } }
+                addGold(-0.5); say("\(name)文官考核与高校人才选拔", "现代行政与工程人才充实内阁：官员行政 +3，耗半月岁入。")
+            case 9:
+                every { $0.population = JS(($0.population.asNumber * 1.005).rounded()) }
+                if !r.regimes.disasters.isNull {
+                    r.regimes.disasters = .array(r.regimes.disasters.asArray.filter { d in !d.provinces.asArray.contains { mine.contains($0.asString) } })
+                }
+                say("\(name)全国防疫医疗见效", "现代医疗防疫体系阻断疫病：境内灾疫平息，人口 +0.5%。")
+            case 10: for a in armies { a.morale = JS(min(100, a.morale.asNumber + 10)) }; addGold(-1); say("\(name)慰劳前线将士", "增发战时津贴与补给物资：全军士气 +10，耗一月岁入。")
+            case 11:
+                guard !armies.isEmpty else { return }
+                let a = armies[pick % armies.count]
+                a.troops = JS((a.troops.asNumber * 1.15).rounded()); addGold(-0.5)
+                say("\(a.name.asString)整训扩编", "补充新兵并强化战术演训：该部兵力 +15%，耗半月岁入。")
+            case 12: addGold(1); addDestiny(1); say("\(name)外交访问与贸易签约", "多国代表签署通商互惠协定：国库增一月岁入，国运 +1。")
+            default:
+                guard debtLevel(r, id) >= 2 else { return }
+                every { $0.grain = JS(($0.grain.asNumber * 0.92).rounded()) }; corrupt(3); say("\(name)战时通胀升温", "国债高企带动消费品涨价：存粮 −8%，腐化 +3。")
+            }
+            return
+        }
         switch which {
         case 0: every { $0.grain = JS(($0.grain.asNumber * 0.85).rounded()) }; addGold(-0.5); say("\(name)粮价飞涨", "奸商囤积，米贵如珠：全国存粮 −15%，平抑粮价耗半月岁入。")
         case 1: addGold(3); corrupt(6); say("\(name)铸币贬值", "朝廷滥铸劣币充实国库：国库增三月岁入，腐化 +6。")

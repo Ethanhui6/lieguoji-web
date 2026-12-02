@@ -512,7 +512,10 @@ public enum WorldDepth {
         let hasPorts = !MaritimeWarfare.unblockedFriendlyPortIndices(r, nation: nationId).isEmpty
         let atWar = Wars.activeCampaignCount(r, for: nationId) > 0
         let gold = r.finance.nations[nationId].gold.optionalNumber ?? 200
-        var pool = eventChainTemplates
+        let isModern = HistoricalEra.current(r).isModernEra
+        let ancientOnlyIds: Set<String> = ["maritimeBoom", "frontierTrade", "saltIronMonopoly", "academyDebate", "grandVoyage", "bumperAmnesty"]
+        var pool = isModern ? eventChainTemplates.filter { !ancientOnlyIds.contains($0.id) } : eventChainTemplates
+        if pool.isEmpty { pool = eventChainTemplates }
         if !hasPorts { pool = pool.filter { $0.id != "maritimeBoom" && $0.id != "grandVoyage" && $0.id != "harborBoom" } }
         if atWar && (key % 12 == 0) {
             if let t = pool.first(where: { $0.id == "arsenalTrial" || $0.id == "mightyGeneral" }) { return t }

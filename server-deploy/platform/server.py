@@ -100,13 +100,13 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "17.1.0"
-DEFAULT_LATEST_BUILD = 214
+DEFAULT_LATEST_VERSION = "17.1.1"
+DEFAULT_LATEST_BUILD = 215
 DEFAULT_RELEASE_NOTES: list[str] = [
-    "【历史剧本史实大修（100+ 项史实与因果校正）】二战剧本中瑞士、瑞典、西班牙、葡萄牙、爱尔兰、土耳其等永久中立国不再莫名参战或被盟友拖下水；1939 年德国开局优先执行白色方案闪击波兰，不再无视波兰先打法国；九一八与二战等近现代剧本彻底清除古代王朝政权、江湖门派与白莲教起义，军阀与民国政权名实相符；伪满洲国成立等重大事件现在会在地图上真实建国、划界并确立附庸关系，凡事皆有因果。",
-    "【新增 110+ 项多分支互动历史大事件（总计 271 项）· 绝不超时自动跳过】全新事件御批弹窗重做，配图接入服务器高清历史影像典藏（支持全幅画卷与历史/架空双路抉择效果提示）；事件弹出后自动暂停局势且永不超时，必须由玩家亲自批阅后才会继续推演。",
-    "【军队智能大升级 · 更懂战区先后与绕防包围】全面强化陆军战略指挥：懂得优先集中主力击溃首要敌国、在次要战线据险固守、装甲机动部队会主动避开重堡与高山寻找薄弱防线穿插、补给或士气不足时主动回撤整补，告别盲目送人头。",
-    "【启动动画回归 · 开局流畅起手 · 船只告别鬼畜闪烁】彻底修复开局点开始无反应、需切后台再切回才动的问题；修复地图商船与舰队高速乱窜、瞬间跳变和变色闪烁的问题；重做开局水墨长卷展开动画与界面右上角排版，并全面修复 100+ 项弹窗、数值显示、人口与经济真实性缺陷。",
+    "【彻底清除九一八与现代剧本全部古代地名、古代人名与古代事件】自动清理升级前的旧版剧本缓存；为 1931 九一八与 1941 亚太剧本内置 175+ 座民国真实近现代中国城市志，不再出现姑苏、涿郡、渔阳、邺城、建业、番禺等古代城名；启用独立的近现代中/日人名与姓氏库，彻底告别子龙、云长、信长与轩辕、拓跋等古代姓名；全面替换御史台、白莲教、水师、封邑截税等古代事件为近现代经济、铁路、议会与现代舰队。",
+    "【标准架空预览图与进图 1:1 完全一致 × 选图页全面精修】标准架空预览现自动对齐 20K / 60K / 120K 活跃精图网格并运行与开局完全相同的划州建国与配色流程，预览图改原比例无裁切完整展示，不再切边或与进图不符；新增标准架空页内精度切换、州郡上限自动适配、种子一键清空与键盘完成按钮。",
+    "【根治下载与开局卡 99% × 自动拦截旧版云服务器】收紧分片超时并增加尾片收尾提示与校验异常直链兜底，彻底告别卡 99% 不动；新增云服引擎版本对齐保护，云端未升级时自动无缝改用手机本机新版引擎推演，不再被旧云服拉回旧规则。",
+    "【彻底治好商船狂飙折返与舰队飞驰 × 驿报自动更新】商船大幅降速改为舒缓匀速直线航行与平滑入港掉头，过滤过短抖动航线；太史院驿报现自动置顶呈现最新版本公报，并完整补齐历代更新日志。",
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
@@ -163,6 +163,16 @@ CHANGELOG_HISTORY: list[dict[str, Any]] = [
         "build": DEFAULT_LATEST_BUILD,
         "date": "2026-12-02",
         "lines": list(DEFAULT_RELEASE_NOTES),
+    },
+    {
+        "version": "17.1.0",
+        "build": 214,
+        "date": "2026-12-02",
+        "lines": [
+            "【史实全面大修】二战瑞士等永久中立国严守中立不再参战；1939 德国优先闪击波兰不再先打法国；九一八与二战彻底清除古代政权与邪教起义；伪满洲国成立等重大事件在地图上真实割地建国并确立附庸关系。",
+            "【新增 110+ 项多分支互动历史大事件（总计 271 项）· 绝不超时】全新御批画卷弹窗并接入服务器高清历史影像，事件弹出自动暂停且永不超时跳过。",
+            "【陆军统帅 AI 升级 × 开局响应与启动动画恢复】军队懂得优先击溃首要敌人、绕堡穿插与残军整补；修复开局点开始无反应及水墨展卷启动动画缺失。",
+        ],
     },
     {
         "version": "17.0.1",
@@ -386,17 +396,17 @@ DEFAULT_RELEASE: dict[str, Any] = {
     "maintenance": False,
     "maintenanceMessage": "九州云服正在例行修缮，稍候片刻即可重登。",
     "releaseDate": "2026-12-02",
-    "ipaSizeMB": 49.30,
-    "ipaSha256": "8d267e13d066f24c284416b36bd78a00aaa57184f9a8c435cb5d2bd592cb04ef",
+    "ipaSizeMB": 49.40,
+    "ipaSha256": "",
     "downloadUrl": f"https://github.com/Ethanhui6/lieguoji-web/releases/tag/v{DEFAULT_LATEST_VERSION}",
     "directIpaUrl": build_default_ipa_mirrors(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD)[0],
     "ipaMirrors": build_default_ipa_mirrors(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD),
     "webDownloadUrl": f"http://{PUBLIC_HOST}/download",
     "releaseNotes": list(DEFAULT_RELEASE_NOTES),
     "hotpatch": {
-        "patchVersion": 33,
+        "patchVersion": 34,
         "updatedAt": int(time.time() * 1000),
-        "summary": "v17.0.0 万邦大典 × 九州云服 v20（LGB3 全二进制 + SnapshotVault + 120Hz 路径航位推演 + WorldSoA 多核并行 + 0% GPU 暂停休眠 + 569 项真实缺陷清零）",
+        "summary": "v17.1.1 九一八现代名录净化 × 标准架空 1:1 预览对齐 × 根治 99% 卡顿 × 商船匀速航行 × 云服 v21 对齐保护",
         "sha256": compute_hotpatch_sha(DEFAULT_HOTPATCH_CONFIG),
         "config": DEFAULT_HOTPATCH_CONFIG,
     },
@@ -844,6 +854,8 @@ def init_db() -> None:
                     ),
                 ],
             )
+
+        _ensure_version_announcement_locked(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD, DEFAULT_RELEASE_NOTES)
 
         mcnt = DB.execute("SELECT COUNT(*) AS c FROM mail WHERE user_id = '*'").fetchone()["c"]
         if mcnt == 0:
@@ -3560,9 +3572,36 @@ class PlatformHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
+def _ensure_version_announcement_locked(version: str, build: int, notes: list[str]) -> None:
+    """确保太史院驿报（announcements 表）自动置顶当前最新发版公报，不再长期滞留在旧版本。"""
+    ver = str(version or "").lstrip("v").strip()
+    if not ver:
+        return
+    needle = f"v{ver}"
+    exists = DB.execute(
+        "SELECT id FROM announcements WHERE active = 1 AND (title LIKE ? OR content LIKE ?) LIMIT 1",
+        (f"%{needle}%", f"%{needle}%"),
+    ).fetchone()
+    if exists:
+        return
+    clean_notes = [str(n).strip() for n in (notes or []) if str(n).strip()][:8]
+    body = "\n".join(f"• {ln}" for ln in clean_notes) if clean_notes else f"《列国纪》v{ver}（构建 {build}）现已正式发布，欢迎更新体验。"
+    DB.execute("UPDATE announcements SET pinned = 0 WHERE pinned = 1 AND badge IN ('版本更新', '最新公报', '置顶')")
+    DB.execute(
+        "INSERT INTO announcements(badge, title, content, pinned, active, created_at) VALUES (?, ?, ?, 1, 1, ?)",
+        ("最新公报", f"《列国纪》v{ver} 正式发布（构建 {build}）", body, now_ms()),
+    )
+
+
+def ensure_version_announcement(version: str, build: int, notes: list[str]) -> None:
+    with _db_lock:
+        _ensure_version_announcement_locked(version, build, notes)
+        DB.commit()
+
+
 def sync_github_release_once() -> None:
-    """每 5 分钟自动从 GitHub Latest Release 同步最新正式版 IPA（版本、构建号、体积、SHA256 与镜像），
-    彻底解决发新版后因未手动重启平台容器导致手机端收不到自动更新推送的问题。"""
+    """每 5 分钟自动从 GitHub Latest Release 同步最新正式版 IPA（版本、构建号、体积、SHA256、镜像与驿报公报），
+    彻底解决发新版后因未手动重启平台容器或同构建号替换包导致手机端卡 99% 或收不到更新的问题。"""
     api_url = os.environ.get(
         "LGJ_GITHUB_RELEASE_API",
         "https://api.github.com/repos/Ethanhui6/lieguoji-web/releases/latest",
@@ -3596,11 +3635,15 @@ def sync_github_release_once() -> None:
         gh_ver, gh_build, asset = matched
         cur = get_release_config()
         cur_build = int(cur.get("latestBuild") or 0)
-        if gh_build <= cur_build:
-            return
-        size_bytes = int(asset.get("size") or 0)
         digest = str(asset.get("digest") or "").strip()
         sha256 = digest[7:].strip() if digest.lower().startswith("sha256:") else ""
+        cur_sha = str(cur.get("ipaSha256") or "").strip()
+        if gh_build < cur_build:
+            return
+        if gh_build == cur_build and (not sha256 or sha256 == cur_sha):
+            ensure_version_announcement(gh_ver, gh_build, cur.get("releaseNotes") or [])
+            return
+        size_bytes = int(asset.get("size") or 0)
         published = str(payload.get("published_at") or "")[:10] or datetime.now(timezone.utc).strftime("%Y-%m-%d")
         body_text = str(payload.get("body") or "").strip()
         parsed_notes: list[str] = []
@@ -3610,7 +3653,7 @@ def sync_github_release_once() -> None:
                 item = s[2:].strip()
                 if item and len(item) >= 6:
                     parsed_notes.append(item)
-            if len(parsed_notes) >= 6:
+            if len(parsed_notes) >= 20:
                 break
         mirrors = build_default_ipa_mirrors(gh_ver, gh_build)
         cur["latestVersion"] = gh_ver
@@ -3625,7 +3668,8 @@ def sync_github_release_once() -> None:
         if parsed_notes:
             cur["releaseNotes"] = parsed_notes
         save_release_config(cur)
-        print(f"[AutoSync] 已自动同步 GitHub 最新正式版 v{gh_ver} (Build {gh_build}, {cur.get('ipaSizeMB')}MB)", flush=True)
+        ensure_version_announcement(gh_ver, gh_build, cur.get("releaseNotes") or [])
+        print(f"[AutoSync] 已自动同步 GitHub 最新正式版 v{gh_ver} (Build {gh_build}, {cur.get('ipaSizeMB')}MB, sha={sha256[:12]})", flush=True)
     except Exception as exc:
         print(f"[AutoSync] 同步 GitHub Release 跳过: {exc}", flush=True)
 

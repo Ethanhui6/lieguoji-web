@@ -969,7 +969,7 @@ public enum HistoricalRoster {
         }
         let gender = m.gender.asInt == 1 ? 1 : 0
         let givenPool = NamingCatalog.givenNames(r, culture: culture, gender: gender)
-        let housePool = NamingCatalog.houseNames(culture: culture)
+        let housePool = NamingCatalog.houseNames(r, culture: culture)
         let h1 = Opening.hash("\(seed)|g|\(mid)")
         let h2 = Opening.hash("\(seed)|h|\(mid)")
         let newGiven: String = {

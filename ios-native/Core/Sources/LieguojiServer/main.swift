@@ -25,7 +25,8 @@ import Darwin
 //    以及服务端每 60 秒自动双写热备（`autosave.lgj` + 最多 10 份 `world-<id>.lgj`）与 SIGTERM/SIGINT 优雅落盘退出。
 
 setvbuf(stdout, nil, _IONBF, 0)
-let serverVersionTag = "lieguoji-server/v20"
+let serverVersionTag = "lieguoji-server/v21"
+let serverEngineBuild = 215
 let env = ProcessInfo.processInfo.environment
 let enableProfile = (env["LGJ_PROFILE"] == "1" || env["LGJ_PROFILE"]?.lowercased() == "true")
 if enableProfile { Profile.enabled = true }
@@ -1383,12 +1384,14 @@ func serve(_ call: String, _ args: [String: Any], _ payload: Data?) -> EngineSer
         return service.handle("park", args, payload: nil)
     }
     if call == "enableMux" {
-        var r = EngineService.Reply(ok: true, reason: "mux-v20")
+        var r = EngineService.Reply(ok: true, reason: "mux-v21")
+        var meta = ["eng:\(serverEngineBuild)"]
         if enableUDPPush {
             let tok = udpGateway.issueToken()
             let uPort = udpGateway.boundPort
-            if uPort > 0 { r.text = "udp:\(uPort)|tok:\(tok)" }
+            if uPort > 0 { meta.insert(contentsOf: ["udp:\(uPort)", "tok:\(tok)"], at: 0) }
         }
+        r.text = meta.joined(separator: "|")
         return r
     }
     if call == "resumeWorld" {

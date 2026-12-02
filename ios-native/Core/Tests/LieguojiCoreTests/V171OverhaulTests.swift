@@ -279,4 +279,82 @@ final class V171OverhaulTests: XCTestCase {
             XCTAssertFalse(finText.contains("nan") || finText.contains("inf") || finText.contains("NaN"), "财政面板 JSON 严禁输出 NaN/Inf")
         }
     }
+
+    // MARK: - 7. v17.1.1 专项：1931 九一八零古代城名/古代英雄人名/古代水师，及标准架空 1:1 预览管线校验
+
+    func testModernChina1931HasZeroAncientCityOrPersonOrWaterFleetNames() throws {
+        defer { cleanup() }
+        let engine = try launchScenario("china_1931", seed: "v1711-china-clean")
+        let r = engine.run
+
+        let forbiddenAncientCities = ["姑苏", "会稽", "涿郡", "渔阳", "邺城", "临淄", "琅琊", "建业", "番禺", "交趾", "晋阳", "陈仓", "虎牢", "广陵", "豫章"]
+        for p in r.world.provinces.asArray {
+            let name = p.name.asString
+            for bad in forbiddenAncientCities {
+                XCTAssertNotEqual(name, bad, "1931 九一八剧本州郡不得再出现古代城名「\(name)」")
+            }
+        }
+
+        // 校验现代人名与现代姓氏库彻底隔离三国/唐宋古名将与古复姓
+        let chineseMale = NamingCatalog.givenNames(r, culture: "chinese", gender: 0)
+        let forbiddenHeroes = ["子龙", "翼德", "云长", "去病", "玄龄", "匡胤", "玄德"]
+        for hero in forbiddenHeroes {
+            XCTAssertFalse(chineseMale.contains(hero), "现代中国男性人名库不得包含古名将名「\(hero)」")
+        }
+        let chineseHouses = NamingCatalog.houseNames(r, culture: "chinese")
+        for oldHouse in ["轩辕", "拓跋", "宇文", "独孤", "诸葛", "司马", "单于"] {
+            XCTAssertFalse(chineseHouses.contains(oldHouse), "现代中国姓氏库不得包含古复姓「\(oldHouse)」")
+        }
+
+        // 校验 1931 开局舰队绝不命名「水师」
+        for f in r.world.fleets.asArray {
+            let fn = f.name.asString
+            XCTAssertFalse(fn.contains("水师"), "1931 现代剧本舰队不得再命名为「\(fn)」")
+        }
+    }
+
+    func testExactStandardThumbnailProducesDeterministicNationPreview() throws {
+        let creationInputs = try loadInputsAndAtlas()
+        let previewInputs = PreviewWorld.Inputs(
+            base: creationInputs.base,
+            grid: creationInputs.grid,
+            document: creationInputs.document
+        )
+        let a = PreviewWorld.exactStandardThumbnail(
+            previewInputs,
+            seed: "1711001",
+            template: "continents",
+            nations: 12,
+            cities: 140,
+            showNations: true,
+            width: 320
+        )
+        let b = PreviewWorld.exactStandardThumbnail(
+            previewInputs,
+            seed: "1711001",
+            template: "continents",
+            nations: 12,
+            cities: 140,
+            showNations: true,
+            width: 320
+        )
+        XCTAssertEqual(a.width, 320)
+        XCTAssertGreaterThan(a.height, 120)
+        XCTAssertEqual(a.rgba.count, a.width * a.height * 4)
+        XCTAssertEqual(a.rgba, b.rgba, "相同种子与参数的 exactStandardThumbnail 必须确定性逐像素一致")
+        XCTAssertGreaterThan(a.stats.landPercent, 10)
+        XCTAssertLessThan(a.stats.landPercent, 95)
+
+        let topo = PreviewWorld.exactStandardThumbnail(
+            previewInputs,
+            seed: "1711001",
+            template: "continents",
+            nations: 12,
+            cities: 140,
+            showNations: false,
+            width: 320
+        )
+        XCTAssertEqual(topo.rgba.count, topo.width * topo.height * 4)
+        XCTAssertEqual(topo.stats.landPercent, a.stats.landPercent)
+    }
 }

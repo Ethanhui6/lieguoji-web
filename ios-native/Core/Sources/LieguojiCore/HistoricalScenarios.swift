@@ -287,6 +287,76 @@ public enum HistoricalScenarios {
 
     // MARK: - 1. 零假名历史地理地名词典（先秦/两汉/三国/隋唐/宋金 240+ 真实州郡 + 日本战国 125+ 令制国城下町 + 全球 4200 真实城市库）
 
+    /// v17.1.1 近现代中国 170+ 座真实地市名库（用于九一八 1931 与二战亚太 1941 精确地名兜底，彻底杜绝出现涿郡、渔阳、邺城、建业、番禺、交趾、姑苏、会稽、临淄等古代穿越地名）
+    private static let modernChinaCities: [(name: String, lon: Double, lat: Double)] = [
+        // 东北与热河察哈尔
+        ("沈阳", 123.43, 41.80), ("长春", 125.32, 43.88), ("哈尔滨", 126.64, 45.75), ("齐齐哈尔", 123.95, 47.34),
+        ("锦州", 121.13, 41.11), ("大连", 121.62, 38.91), ("营口", 122.24, 40.67), ("安东", 124.38, 40.13),
+        ("抚顺", 123.95, 41.88), ("本溪", 123.77, 41.29), ("鞍山", 122.99, 41.11), ("辽阳", 123.17, 41.27),
+        ("铁岭", 123.84, 42.29), ("四平", 124.35, 43.17), ("吉林", 126.55, 43.84), ("通化", 125.94, 41.73),
+        ("延吉", 129.51, 42.89), ("牡丹江", 129.63, 44.55), ("佳木斯", 130.36, 46.80), ("黑河", 127.53, 50.25),
+        ("海拉尔", 119.76, 49.21), ("满洲里", 117.45, 49.59), ("赤峰", 118.96, 42.26), ("通辽", 122.26, 43.62),
+        ("承德", 117.93, 40.97), ("朝阳", 120.45, 41.57), ("阜新", 121.65, 42.02), ("山海关", 119.75, 40.00),
+        ("绥化", 126.98, 46.64), ("白城", 122.84, 45.62), ("漠河", 122.54, 52.97), ("漠南", 115.66, 43.93),
+        // 华北与晋绥
+        ("北平", 116.40, 39.90), ("天津", 117.20, 39.12), ("保定", 115.46, 38.87), ("唐山", 118.18, 39.63),
+        ("石家庄", 114.51, 38.04), ("张家口", 114.88, 40.82), ("邯郸", 114.49, 36.61), ("邢台", 114.50, 37.07),
+        ("沧州", 116.84, 38.30), ("秦皇岛", 119.60, 39.94), ("太原", 112.55, 37.87), ("大同", 113.30, 40.08),
+        ("临汾", 111.52, 36.09), ("运城", 111.01, 35.03), ("长治", 113.12, 36.20), ("阳泉", 113.58, 37.86),
+        ("晋城", 112.85, 35.49), ("忻州", 112.73, 38.42), ("离石", 111.14, 37.52), ("归绥", 111.67, 40.84),
+        ("包头", 109.84, 40.66), ("集宁", 113.11, 41.03), ("临河", 107.42, 40.76), ("东胜", 109.99, 39.82),
+        // 华东与山东江浙皖赣闽台
+        ("济南", 117.00, 36.67), ("青岛", 120.38, 36.07), ("烟台", 121.45, 37.46), ("威海", 122.12, 37.51),
+        ("潍坊", 119.16, 36.71), ("济宁", 116.59, 35.41), ("泰安", 117.09, 36.20), ("临沂", 118.36, 35.10),
+        ("德州", 116.36, 37.44), ("聊城", 115.99, 36.46), ("枣庄", 117.32, 34.81), ("南京", 118.80, 32.06),
+        ("上海", 121.47, 31.23), ("苏州", 120.62, 31.30), ("无锡", 120.31, 31.49), ("常州", 119.97, 31.81),
+        ("镇江", 119.43, 32.19), ("扬州", 119.41, 32.39), ("南通", 120.89, 31.98), ("徐州", 117.18, 34.26),
+        ("连云港", 119.22, 34.60), ("淮阴", 119.02, 33.60), ("盐城", 120.16, 33.35), ("杭州", 120.15, 30.28),
+        ("宁波", 121.55, 29.87), ("温州", 120.70, 27.99), ("嘉兴", 120.75, 30.75), ("湖州", 120.09, 30.89),
+        ("绍兴", 120.58, 30.00), ("金华", 119.65, 29.08), ("衢州", 118.87, 28.94), ("台州", 121.42, 28.66),
+        ("丽水", 119.92, 28.47), ("合肥", 117.28, 31.86), ("芜湖", 118.38, 31.33), ("安庆", 117.06, 30.54),
+        ("蚌埠", 117.39, 32.92), ("阜阳", 115.81, 32.89), ("六安", 116.52, 31.74), ("黄山", 118.34, 29.71),
+        ("南昌", 115.86, 28.68), ("九江", 115.99, 29.71), ("景德镇", 117.18, 29.29), ("上饶", 117.94, 28.45),
+        ("萍乡", 113.85, 27.62), ("抚州", 116.36, 27.95), ("吉安", 114.99, 27.11), ("赣州", 114.93, 25.85),
+        ("瑞金", 116.03, 25.88), ("福州", 119.30, 26.07), ("厦门", 118.09, 24.48), ("泉州", 118.68, 24.87),
+        ("漳州", 117.65, 24.51), ("南平", 118.18, 26.64), ("龙岩", 117.02, 25.08), ("长汀", 116.36, 25.83),
+        ("台北", 121.56, 25.03), ("台中", 120.68, 24.15), ("台南", 120.21, 22.99), ("高雄", 120.30, 22.63),
+        ("花莲", 121.60, 23.99),
+        // 华中与华南
+        ("郑州", 113.65, 34.76), ("开封", 114.31, 34.80), ("洛阳", 112.45, 34.62), ("南阳", 112.53, 32.99),
+        ("新乡", 113.93, 35.30), ("安阳", 114.39, 36.10), ("商丘", 115.65, 34.41), ("信阳", 114.09, 32.15),
+        ("许昌", 113.85, 34.04), ("周口", 114.69, 33.63), ("驻马店", 114.02, 32.98), ("武汉", 114.30, 30.59),
+        ("宜昌", 111.29, 30.69), ("襄樊", 112.12, 32.01), ("荆州", 112.24, 30.33), ("黄石", 115.04, 30.20),
+        ("十堰", 110.79, 32.63), ("恩施", 109.49, 30.27), ("孝感", 113.92, 30.92), ("长沙", 112.94, 28.23),
+        ("岳阳", 113.13, 29.36), ("衡阳", 112.57, 26.89), ("常德", 111.70, 29.03), ("邵阳", 111.47, 27.24),
+        ("郴州", 113.01, 25.77), ("怀化", 110.00, 27.57), ("湘潭", 112.94, 27.83), ("永州", 111.61, 26.42),
+        ("广州", 113.26, 23.13), ("汕头", 116.68, 23.35), ("湛江", 110.36, 21.27), ("韶关", 113.60, 24.81),
+        ("梅州", 116.12, 24.29), ("惠州", 114.42, 23.11), ("江门", 113.08, 22.58), ("佛山", 113.12, 23.02),
+        ("肇庆", 112.47, 23.05), ("茂名", 110.92, 21.66), ("香港", 114.17, 22.32), ("海口", 110.32, 20.04),
+        ("三亚", 109.51, 18.25), ("南宁", 108.37, 22.82), ("桂林", 110.29, 25.27), ("柳州", 109.41, 24.33),
+        ("梧州", 111.28, 23.48), ("北海", 109.12, 21.48), ("百色", 106.62, 23.90), ("玉林", 110.18, 22.65),
+        // 西南与川滇黔藏
+        ("成都", 104.07, 30.67), ("重庆", 106.55, 29.56), ("绵阳", 104.68, 31.47), ("宜宾", 104.64, 28.75),
+        ("泸州", 105.44, 28.87), ("南充", 106.11, 30.84), ("乐山", 103.77, 29.55), ("自贡", 104.78, 29.34),
+        ("万县", 108.41, 30.81), ("达州", 107.47, 31.21), ("雅安", 103.04, 29.98), ("西昌", 102.26, 27.89),
+        ("康定", 101.96, 30.05), ("贵阳", 106.71, 26.57), ("遵义", 106.93, 27.73), ("安顺", 105.95, 26.25),
+        ("毕节", 105.29, 27.30), ("铜仁", 109.19, 27.73), ("凯里", 107.98, 26.57), ("昆明", 102.71, 25.04),
+        ("大理", 100.23, 25.60), ("保山", 99.16, 25.11), ("曲靖", 103.80, 25.49), ("昭通", 103.72, 27.34),
+        ("丽江", 100.23, 26.87), ("蒙自", 103.38, 23.37), ("普洱", 100.97, 22.83), ("拉萨", 91.13, 29.65),
+        ("日喀则", 88.88, 29.27), ("昌都", 97.17, 31.14), ("林芝", 94.36, 29.65), ("那曲", 92.05, 31.48),
+        ("阿里", 80.10, 32.50),
+        // 西北与陕甘宁青新
+        ("西安", 108.94, 34.27), ("宝鸡", 107.24, 34.36), ("延安", 109.49, 36.59), ("榆林", 109.73, 38.29),
+        ("汉中", 107.02, 33.07), ("渭南", 109.51, 34.50), ("安康", 109.03, 32.68), ("兰州", 103.83, 36.06),
+        ("天水", 105.72, 34.58), ("酒泉", 98.49, 39.73), ("张掖", 100.45, 38.93), ("武威", 102.64, 37.93),
+        ("平凉", 106.67, 35.54), ("庆阳", 107.64, 35.71), ("敦煌", 94.66, 40.14), ("银川", 106.27, 38.47),
+        ("固原", 106.24, 36.02), ("中卫", 105.20, 37.50), ("西宁", 101.78, 36.62), ("格尔木", 94.90, 36.40),
+        ("玉树", 97.01, 33.00), ("迪化", 87.62, 43.82), ("喀什", 75.99, 39.47), ("伊犁", 81.33, 43.92),
+        ("哈密", 93.51, 42.82), ("阿克苏", 80.26, 41.17), ("库尔勒", 86.15, 41.76), ("吐鲁番", 89.19, 42.95),
+        ("和田", 79.92, 37.11), ("塔城", 82.98, 46.75), ("阿勒泰", 88.14, 47.85), ("若羌", 88.17, 39.02),
+    ]
+
+    /// 4. 判定时代与区域隔离（古代中国 / 近现代中国 / 日本战国 / 纯正中文全球城市库）
     private static let ancientChinaCities: [(name: String, lon: Double, lat: Double)] = [
         // 关中・秦陇・河西・巴蜀・汉中
         ("咸阳", 108.71, 34.33), ("长安", 108.94, 34.27), ("雍城", 107.39, 34.52), ("栎阳", 109.25, 34.65),
@@ -589,9 +659,12 @@ public enum HistoricalScenarios {
             }
         }
 
-        // 4. 判定时代与区域隔离（古代中国 / 日本战国 / 纯正中文全球城市库）
+        // 4. 判定时代与区域隔离（古代中国 / 近现代中国 / 日本战国 / 纯正中文全球城市库）
         let isAncientChina = ["zhanguo_260bce", "sanguo_208", "tang_755", "song_jin_1142"].contains(scenario.id)
             || (scenario.year < 1800 && (scenario.region == .china || scenario.region == .huaxia))
+        let isModernChina = !isAncientChina && (scenario.id == "china_1931" || scenario.id == "ww2_asia_1941"
+            || (scenario.year >= 1900 && (scenario.region == .china || scenario.region == .eastAsiaJapan)))
+        let isModernScenario = scenario.year >= 1900 || scenario.eraOverride == "ww1" || scenario.eraOverride == "ww2" || scenario.eraOverride == "modern"
         let isSengokuJapan = scenario.id == "sengoku_1560"
             || (scenario.year < 1850 && scenario.region == .japanDetail)
 
@@ -726,6 +799,9 @@ public enum HistoricalScenarios {
 
         if isAncientChina {
             assignClosestPairsFromCurated(ancientChinaCities, maxDeg: 3.8)
+        } else if isModernChina {
+            assignClosestPairsFromCurated(modernChinaCities, maxDeg: 3.2)
+            assignClosestPairsFromGlobal(maxDeg: maxGlobalDeg)
         } else if isSengokuJapan {
             assignClosestPairsFromCurated(sengokuJapanCities, maxDeg: 2.0)
             assignClosestPairsFromGlobal(maxDeg: maxGlobalDeg)
@@ -783,6 +859,8 @@ public enum HistoricalScenarios {
 
             if isAncientChina {
                 picked = pickNearestFromCurated(ancientChinaCities, lon: g.lon, lat: g.lat, maxDeg: 6.5)
+            } else if isModernChina {
+                picked = pickNearestFromCurated(modernChinaCities, lon: g.lon, lat: g.lat, maxDeg: 5.5)
             } else if isSengokuJapan {
                 picked = pickNearestFromCurated(sengokuJapanCities, lon: g.lon, lat: g.lat, maxDeg: 3.8)
             }
@@ -794,10 +872,13 @@ public enum HistoricalScenarios {
             if picked == nil && isAncientChina {
                 picked = pickNearestFromCurated(ancientChinaCities, lon: g.lon, lat: g.lat, maxDeg: Double.infinity)
             }
+            if picked == nil && isModernChina {
+                picked = pickNearestFromCurated(modernChinaCities, lon: g.lon, lat: g.lat, maxDeg: Double.infinity)
+            }
             if picked == nil && isSengokuJapan {
                 picked = pickNearestFromCurated(sengokuJapanCities, lon: g.lon, lat: g.lat, maxDeg: Double.infinity)
             }
-            if picked == nil {
+            if picked == nil && !isModernScenario {
                 let own = owners.indices.contains(ri) ? owners[ri] : 0
                 let culture = isSengokuJapan ? "japanese" : (activeSpecs.indices.contains(own) ? activeSpecs[own].culture : "chinese")
                 if let pool = extraByCulture[culture] {
@@ -809,18 +890,21 @@ public enum HistoricalScenarios {
                     extraCursor[culture] = idx
                 }
             }
-            if picked == nil && !isSengokuJapan && !isAncientChina {
+            if picked == nil && !isSengokuJapan && !isAncientChina && !isModernScenario {
                 while allExtraCursor < allExtra.count {
                     let cand = allExtra[allExtraCursor]; allExtraCursor += 1
                     if !usedNames.contains(cand) { picked = cand; break }
                 }
+            }
+            if picked == nil && isModernScenario {
+                picked = pickNearestGlobal(lon: g.lon, lat: g.lat, maxDeg: Double.infinity, ownerIndex: own)
             }
 
             if let name = picked, usedNames.insert(name).inserted {
                 finalNames[ri] = name
             } else {
                 var n = ri + 1
-                let prefix = isSengokuJapan ? "国" : "郡"
+                let prefix = isSengokuJapan ? "国" : (isModernScenario ? "地区" : "郡")
                 while !usedNames.insert("\(prefix)\(n)").inserted { n += 1 }
                 finalNames[ri] = "\(prefix)\(n)"
             }
@@ -1136,11 +1220,12 @@ public enum HistoricalScenarios {
                     harborProvById[sid] = pid
                 }
             }
+            let fleetModernEra = Regimes.isModernEra(HistoricalEra(rawValue: scenario.eraOverride ?? "") ?? HistoricalEra.from(year: scenario.year))
             for fl in r.navy.fleets.asArray {
                 if let dockId = fl.dockId.optionalString,
                    let pid = harborProvById[dockId],
                    let pname = provinceNameById[pid], !pname.isEmpty {
-                    fl.name = JS("\(pname)港水师")
+                    fl.name = JS(fleetModernEra ? "\(pname)舰队" : "\(pname)港水师")
                 }
             }
         }

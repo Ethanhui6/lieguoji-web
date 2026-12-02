@@ -1,5 +1,28 @@
 # 更新日志
 
+## 17.1.1 (Build 215)
+
+### 九一八与现代剧本古代名录彻底清零 × 标准架空 1:1 真实预览对齐 × 根治 99% 卡顿与旧云服回退 × 商船匀速航行 × 驿报与完整版本志补全
+
+#### 1. 彻底清除九一八与现代剧本全部古代地名、人名、姓氏、舰队名与古代随机事件
+- **历史剧本磁盘快照版本化自动失效（`ScenarioSnapshotCache.swift`）**：将冻结的 `schemaVersion = "v16_3_0"` 升级为绑定应用版本号与构建号（`v17_1_1_b215`），启动时自动清理所有旧版本 `.lgs` 快照，彻底杜绝升级新版后仍从本地缓存加载 v17.0 旧版九一八/二战战局。
+- **175+ 座民国近现代中国城市志（`HistoricalScenarios.swift`）**：新增 `modernChinaCities` 覆盖东北、华北、华东、华中、华南、西南、西北、新疆、西藏与台湾真实近现代城市坐标，在 `china_1931` 与 `ww2_asia_1941` 彻底断绝回落至古代 `CreationNames.extraPlaces["chinese"]`（姑苏/会稽/涿郡/渔阳/邺城/临淄/建业/番禺/交趾）与外域城名；现代开局舰队统一命名为 `XX舰队` 而非 `XX港水师`。
+- **近现代中/日独立人名、姓氏与地域名库（`NamingCatalog.swift`、`HistoricalRoster.swift`）**：为现代中国与日本拆分独立现代人名与常用姓氏库，彻底清除三国/唐宋/日本战国名将名（子龙/翼德/云长/去病/玄龄/信长/家康）与古复姓（轩辕/拓跋/宇文/独孤/诸葛/司马/单于）；净化 `modernRegionStates["chinese"]`（清除东吴/西蜀/幽州/益州/凉州/燕云/关陇等古道州名）。
+- **全面隔离近现代古代随机事件（`MonarchLore.swift`、`Faiths.swift`、`FamilyPolitics.swift`、`WorldDepth.swift`、`Naval.swift`）**：在 1914/1931/1936/1939/1941/1950 剧本中新增 24 条现代国政动态与 14 条现代社会/军政月事件，全面替代御史台、鱼鳞图册、占城良稻、春闱金榜、白莲教/明教、封邑截税、宝船与北洋水师等古代文本，现代中国海军改用第一舰队/东海舰队/江防舰队与陈绍宽/萨镇冰等近代海军将领。
+
+#### 2. 彻底修复「标准架空」预览图与进入游戏地图不一致及选图页多项缺陷
+- **预览网格与开局引擎 1:1 完全一致（`Preview.swift`、`GameModel.swift`、`TitleViews.swift`、`MenuSheets.swift`）**：新增 `PreviewWorld.exactStandardThumbnail` 直接复用与 `NativeCreation` 完全一致的活跃精度网格（20K / 60K / 120K）、`TerrainGenerator`、`Regions.cleanTinyIslets`、`Regions.partition`、`Opening.layout` 与 `NationColors.assignGraph` 接壤着色；`GameModel.refreshPreviewInputsForActiveTier()` 确保已装 60K/120K 热更包时预览图不再错误使用 20K 网格。
+- **选图页视觉与交互全面精修（`TitleViews.swift`、`HistoricalWorkshopViews.swift`）**：预览图由 `scaledToFill` 切边改为原比例 `scaledToFit` 完整呈现并增加「勘绘真实山河…」状态指示；标准架空页直接开放 20K/60K/120K 精度切换、州郡上限自动绑定所选精度且保底 `>= 国家数`、山河种子支持去除空白/一键清空与键盘「完成」收起；修复历史工坊仍硬编码显示「全部 161 场历史事件」为实时总数。
+
+#### 3. 彻底根治卡在 99% 动不了、旧云服务器静默回退与商船狂飙折返
+- **下载、热更与展卷防卡死（`OnlinePlatform.swift`、`HotPackManager.swift`、`GameModel.swift`、`server.py`）**：收紧 IPA 分片超时（`12s / 28s`）与热更超时（`35s`）、明确 96%–100% 尾片收尾与完整性校验状态提示、SHA256 异常时自动回落 GitHub 直链单流兜底；为 `playReveal` 增加硬截止时间防止卡死 99%；修复 `server.py` 同构建号更新包跳过刷新 SHA256 的问题。
+- **云服务器引擎版本对齐门控（`LieguojiServer/main.swift`、`NativeHost.swift`）**：升级 `lieguoji-server/v21` 并在 `enableMux` 握手回传 `eng:215`，客户端自动拒绝低于 Build 215 的旧版云服务器，无缝保留手机本机新版引擎推演。
+- **彻底治好商船狂飙与舰队飞驰（`GameModel.swift`、`MapRenderer.swift`）**：商船速度由 `12.0` 降至舒缓的 `2.8` 地图单位/秒，改用纯线性采样 `sampleLinear` 消除三次样条折返弹跳、固定双向母港键值并过滤 `< 42` 短抖动航线、入港平滑减速掉头；客户端对舰队 `pathSpeed` 施加 `<= 20.0` 安全上限。
+
+#### 4. 驿报公报自动置顶与完整版本更新志补齐
+- **驿报实时置顶最新公报（`OnlineHubViews.swift`、`server-deploy/platform/server.py`）**：客户端 `HubNoticesTabView` 与服务端 `server.py` 双端联动，发版与启动均自动置顶最新版本号公报，不再滞留在旧版公告。
+- **完整补齐历代中文更新志（`LieguojiApp.swift`、`server-deploy/platform/server.py`）**：新增 v17.1.1 玩家易懂版完整说明，并补全此前缺失的 14.0.0 至 8.0.0 全部版本记录。
+
 ## 17.1.0 (Build 214)
 
 ### 史实全面大修 × 因果建国与 271 项零超时互动事件 × 智能战区 AI × 开局响应/船只闪烁/启动动画与百项界面缺陷清零

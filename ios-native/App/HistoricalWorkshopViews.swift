@@ -195,6 +195,7 @@ struct HistoricalAtlasBrowserView: View {
     let inputs: PreviewWorld.Inputs?
     let onPlayScenario: (HistoricalScenario) -> Void
     var onEditScenario: ((HistoricalScenario) -> Void)? = nil
+    var onTierChanged: (() -> Void)? = nil
 
     @State private var filter: AtlasRegionFilter = .all
     @State private var expandedId: String? = nil
@@ -267,6 +268,7 @@ struct HistoricalAtlasBrowserView: View {
                             if installed {
                                 selectedTier = tier
                                 NativeHost.selectedResolutionTier = tier
+                                onTierChanged?()
                             } else {
                                 hotPack.showHotUpdateSheet = true
                             }
@@ -310,7 +312,7 @@ struct HistoricalAtlasBrowserView: View {
                         .foregroundStyle(Theme.ink)
                     Spacer(minLength: 4)
                     Text(eventControl == "decide"
-                         ? "钢铁雄心模式 · 全部 161 场历史事件亲手决定史实/架空"
+                         ? "钢铁雄心模式 · 全部 \(HistoricalEvents.allEvents.count) 场历史事件亲手决定史实/架空"
                          : (historicalRoute == "historical" ? "按史实自动推进事件与阵营锁盟" : "架空自由演化 · 列国依实力自行分支"))
                         .font(Theme.caption)
                         .foregroundStyle(Theme.ink2)

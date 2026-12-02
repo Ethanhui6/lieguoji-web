@@ -1748,6 +1748,42 @@ private struct HubNoticesTabView: View {
     @State private var expandedMailId: Int?
     @State private var refreshing = false
 
+    /// v17.1.1：将当前已安装新版或云端最新发版公告自动置顶并入驿报，确保无论云端数据库是否已刷新，驿报始终第一时间呈现最新公报。
+    private var mergedAnnouncements: [AnnouncementItem] {
+        var list = platform.announcements
+        let curVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "17.1.1"
+        let curBuild = Int((Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "0") ?? 0
+        let upd = platform.updateInfo
+        let useCloud = (upd != nil && (upd?.latestBuild ?? 0) > curBuild && !(upd?.latestVersion.isEmpty ?? true))
+        let targetVer = useCloud ? (upd?.latestVersion ?? curVer) : curVer
+        let alreadyListed = list.contains {
+            $0.title.contains(targetVer) || $0.content.contains(targetVer)
+        }
+        if !alreadyListed {
+            let noteLines: [String]
+            if useCloud, let cloudNotes = upd?.releaseNotes, !cloudNotes.isEmpty {
+                noteLines = cloudNotes
+            } else if let matched = ReleaseNotesSheet.notes.first(where: { $0.version == targetVer }) ?? ReleaseNotesSheet.notes.first {
+                noteLines = matched.lines
+            } else {
+                noteLines = []
+            }
+            if !noteLines.isEmpty {
+                let body = noteLines.prefix(6).map { "• \($0)" }.joined(separator: "\n")
+                let synthetic = AnnouncementItem(
+                    id: -1711,
+                    badge: "最新公报",
+                    title: "《列国纪》v\(targetVer) 正式发布",
+                    content: body,
+                    pinned: true,
+                    createdAt: Date().timeIntervalSince1970 * 1000.0
+                )
+                list.insert(synthetic, at: 0)
+            }
+        }
+        return list
+    }
+
     var body: some View {
         ViewBoundary {
             VStack(alignment: .leading, spacing: 14) {
@@ -1772,10 +1808,10 @@ private struct HubNoticesTabView: View {
                 .padding(.horizontal, Theme.Layout.pageInset)
 
                 Group2 {
-                    if platform.announcements.isEmpty {
+                    if mergedAnnouncements.isEmpty {
                         Text("暂无最新公告").font(Theme.body).foregroundStyle(Theme.ink2).padding(.vertical, 12)
                     } else {
-                        ForEach(Array(platform.announcements.enumerated()), id: \.element.id) { idx, item in
+                        ForEach(Array(mergedAnnouncements.enumerated()), id: \.element.id) { idx, item in
                             if idx > 0 { Divider2() }
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 6) {

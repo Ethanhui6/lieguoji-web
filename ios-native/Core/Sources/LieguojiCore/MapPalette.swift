@@ -26,10 +26,22 @@ public enum MapPalette {
     public struct Ocean: Equatable, Sendable {
         public var shallow: RGB
         public var deep: RGB
-        public static let original = Ocean(shallow: RGB(hex: 0x3C9CFF), deep: RGB(hex: 0x1487FF))
+        public static let original  = Ocean(shallow: RGB(hex: 0x3C9CFF), deep: RGB(hex: 0x1487FF))
         public static let warmPaper = Ocean(shallow: RGB(hex: 0x8EAFB1), deep: RGB(hex: 0x527C86))
+        /// v17.7.0 新增 3 套宋画古籍典雅海色预设（#177）
+        public static let qinglv    = Ocean(shallow: RGB(hex: 0x76A8A0), deep: RGB(hex: 0x3D6F72))
+        public static let parchment = Ocean(shallow: RGB(hex: 0xBEB39B), deep: RGB(hex: 0x8E8068))
+        public static let inkSea    = Ocean(shallow: RGB(hex: 0x6E818B), deep: RGB(hex: 0x394A54))
     }
-    public static func ocean(_ id: String) -> Ocean { id == "warm" ? .warmPaper : .original }
+    public static func ocean(_ id: String) -> Ocean {
+        switch id {
+        case "original":  return .original
+        case "qinglv":    return .qinglv
+        case "parchment": return .parchment
+        case "inkSea":    return .inkSea
+        default:          return .warmPaper
+        }
+    }
     /// Cell fallback uses preset 0. The warm pair stays on `Ocean.warmPaper` for authored textures.
     public static let shallowSea = Ocean.original.shallow
     public static let deepSea = Ocean.original.deep

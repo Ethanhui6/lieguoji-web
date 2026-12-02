@@ -1126,7 +1126,7 @@ extension HistoricalEvents {
             illustration: "event_schlieffen_1914",
             actorSpecId: "germany", targetSpecId: "france",
             choices: [
-                Choice(title: "缔结中欧霸权体系 · 凯旋欧陆（架空终局）", subtitle: "德国吞并边疆要地、工业 +35 并与法国停战称霸", isHistorical: false, effectCode: "unlock_war:germany:france|cede:france:germany:28|ic:germany:35|gold:germany:1200|peace:germany:france|morale:germany:30"),
+                Choice(title: "缔结中欧霸权体系 · 凯旋欧陆（主导路线）", subtitle: "德国吞并边疆要地、工业 +35 并与法国停战称霸", isHistorical: true, effectCode: "unlock_war:germany:france|cede:france:germany:28|ic:germany:35|gold:germany:1200|peace:germany:france|morale:germany:30"),
                 Choice(title: "乘胜跨海压迫英伦彻底终结协约国（架空）", subtitle: "德军全力猛攻大不列颠", isHistorical: false, effectCode: "buff:germany:帝国海陆总决战:28:18:1.18:28:200|ic:germany:20"),
             ],
             conditions: [

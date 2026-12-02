@@ -2259,7 +2259,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             if display.vegetation { colored(relief, alpha: ramp(0.44) * 0.94) }
             if display.borders { colored(outlines, alpha: ramp(0.75)) }
             if display.cityIcons {
-                colored(icons, alpha: ramp(0.85))
+                // v17.7.0 优先使用 MetalLabelRenderer 单 Draw Call 屏幕自适应高清矢量微章替代固定世界半径大圆盘（#183 / #205）
+                if metalLabels == nil {
+                    colored(icons, alpha: ramp(0.85))
+                }
                 colored(forts, alpha: ramp(0.85))
                 colored(portIcons, alpha: ramp(0.85))
             }
@@ -2531,18 +2534,37 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         float finalAlpha = (waterMask * 0.94 + bankRing * 0.44) * in.alpha;
         return float4(finalRGB, finalAlpha);
     }
-    // 陆地浮雕光影、鲜明四季地域风貌、流云投影与局部天时灾异地貌着染（纯解析零噪声：极低 GPU 发热同时呈现分明四季与实景天象）
+    // 陆地浮雕光影、过饱和暖纸柔化、高倍经纬细线、鲜明四季地域风貌与局部天时着染（v17.7.0 #178 / #179 / #182）
     fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], constant float4* weather [[buffer(3)]]) {
         float3 rgb = in.color.rgb * u.landTint.rgb;
-        float lum = dot(in.color.rgb, float3(0.299, 0.587, 0.114));
+        float lum = dot(rgb, float3(0.299, 0.587, 0.114));
+        // v17.7.0 政区色暖宣纸柔化钳位：防止高饱和霓虹色割裂古舆图审美，地形图保持原貌（#178）
+        if (u.pad2 < 0.5) {
+            float sat = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
+            float soften = smoothstep(0.42, 0.85, sat) * 0.18;
+            float3 warmGray = float3(lum * 1.02, lum * 0.99, lum * 0.92);
+            rgb = mix(rgb, warmGray, soften);
+        }
         if (u.lighting > 0.01) {
             float k = u.lighting;
-            float reliefMask = smoothstep(0.22, 0.78, lum);
-            float3 warmSun = float3(1.060, 1.030, 0.970);
-            float3 coolValley = float3(0.924, 0.950, 1.022);
+            float reliefMask = smoothstep(0.20, 0.80, lum);
+            // 强化西北斜照山川立体浮雕（政区图温润浮雕 + 地形图 100% 立体，#179）
+            float3 warmSun = float3(1.078, 1.042, 0.972);
+            float3 coolValley = float3(0.905, 0.938, 1.018);
             rgb *= mix(float3(1.0), mix(coolValley, warmSun, reliefMask), k);
             float2 mapUV = clamp(in.world / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight)), 0.0, 1.0);
             rgb *= studioLight(mapUV, k * 0.94);
+
+            // L3/L4 高倍放大柔和浮现 6% 松烟细经纬网格（#182）
+            float highZoom = smoothstep(1.80, 3.10, in.scale);
+            if (highZoom > 0.01) {
+                float stepW = 64.0;
+                float gx = abs(fract(in.world.x / stepW + 0.5) - 0.5) * stepW;
+                float gy = abs(fract(in.world.y / stepW + 0.5) - 0.5) * stepW;
+                float pxW = max(0.22, 0.75 / max(0.5, in.scale));
+                float ret = max(1.0 - smoothstep(0.0, pxW, gx), 1.0 - smoothstep(0.0, pxW, gy));
+                rgb = mix(rgb, float3(0.141, 0.114, 0.090), ret * 0.06 * highZoom);
+            }
 
             // 解析四季地域风貌（u.pad2 == 1 为地形图全强度，政区图采用克制清透微韵，确保四季轮转绝不遮盖或浑浊列国国色）
             float isTerrain = u.pad2;
@@ -2728,14 +2750,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         float3 rgb = base * mix(deepTint, shallowTint, shallowMask);
         rgb += float3(0.015, 0.048, 0.042) * shallowMask;
 
-        // 缩放无关高清解析「海图等深水线」（基于屏幕导数 fwidth 保持任意缩放均为 1px 锐利古图墨青细线，彻底告别模糊宽边）
+        // 缩放无关高清解析 5 道宋画「海图等深水线」+ 浅水玉带（v17.7.0 #181）
         float fw = max(0.012, fwidth(shallowMask) * 1.45);
-        float iso1 = 1.0 - smoothstep(0.0, fw * 1.25, abs(shallowMask - 0.78));
-        float iso2 = 1.0 - smoothstep(0.0, fw * 1.35, abs(shallowMask - 0.56));
-        float iso3 = 1.0 - smoothstep(0.0, fw * 1.45, abs(shallowMask - 0.34));
-        float iso4 = 1.0 - smoothstep(0.0, fw * 1.55, abs(shallowMask - 0.16));
-        float isoLine = iso1 * 0.36 + iso2 * 0.28 + iso3 * 0.20 + iso4 * 0.12;
-        rgb = mix(rgb, float3(0.84, 0.94, 0.95), clamp(isoLine * (0.55 + 0.45 * detail), 0.0, 0.48));
+        float iso1 = 1.0 - smoothstep(0.0, fw * 1.20, abs(shallowMask - 0.84));
+        float iso2 = 1.0 - smoothstep(0.0, fw * 1.30, abs(shallowMask - 0.66));
+        float iso3 = 1.0 - smoothstep(0.0, fw * 1.38, abs(shallowMask - 0.48));
+        float iso4 = 1.0 - smoothstep(0.0, fw * 1.46, abs(shallowMask - 0.30));
+        float iso5 = 1.0 - smoothstep(0.0, fw * 1.54, abs(shallowMask - 0.14));
+        float isoLine = iso1 * 0.38 + iso2 * 0.30 + iso3 * 0.22 + iso4 * 0.15 + iso5 * 0.10;
+        float jadeBelt = smoothstep(0.76, 0.94, shallowMask) * 0.12;
+        rgb = mix(rgb, float3(0.84, 0.93, 0.91), jadeBelt);
+        rgb = mix(rgb, float3(0.86, 0.94, 0.94), clamp(isoLine * (0.56 + 0.44 * detail), 0.0, 0.50));
 
         // 宋画古海图双频铜版细浪刻纹（纯解析零噪声：中近景呈现清锐鱼鳞细浪与日光波光，绝不发糊）
         float p1 = w.x * 0.20 + w.y * 0.62 - tm * 0.62;

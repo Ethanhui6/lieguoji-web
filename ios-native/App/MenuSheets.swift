@@ -365,7 +365,26 @@ struct MapDisplaySettings: View {
                 Divider2()
                 VStack(alignment: .leading, spacing: 8) {
                     Text("海面色调").font(Theme.body).foregroundStyle(Theme.ink)
-                    ChipPicker(items: [("original", "原作海蓝"), ("warm", "暖纸海色")], selection: $controller.display.ocean)
+                    ChipPicker(items: [
+                        ("warm", "宋韵暖海"),
+                        ("qinglv", "青绿山水"),
+                        ("parchment", "羊皮古卷"),
+                        ("inkSea", "松烟墨海"),
+                        ("original", "原作蔚蓝"),
+                    ], selection: $controller.display.ocean)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                Divider2()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("舆图图例密度").font(Theme.body).foregroundStyle(Theme.ink)
+                    ChipPicker(items: [
+                        ("minimal", "极简赏图"),
+                        ("standard", "标准舆图"),
+                        ("detailed", "详尽战略"),
+                    ], selection: Binding(
+                        get: { controller.display.legendDensity ?? "standard" },
+                        set: { controller.display.legendDensity = $0 }
+                    ))
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
             }

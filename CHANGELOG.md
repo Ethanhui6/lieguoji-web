@@ -1,5 +1,17 @@
 # 更新日志
 
+## 17.7.0 (Build 221)
+
+### 宋韵舆图美学复兴 × 4 级缩放 LOD × 自适应矢量城标 × 8 方位零重叠城名排布
+
+#### 1. 宋韵古籍地图审美与多套海色预设（`MapPalette.swift`, `MapView.swift`, `MapRenderer.swift`, `MapLayers.swift`, `MenuSheets.swift`）
+- **默认回归「宋韵暖海（`warmPaper`）」+ 新增 3 套古图海色**：新增 `qinglv`（青绿山水）、`parchment`（羊皮古卷）、`inkSea`（松烟墨海）预设并默认切换至 `warm`（自动平滑迁移旧版默认海蓝设置）。
+- **陆海地貌与国界精雕**：政区着色加入暖宣纸过饱和柔化钳位，强化西北斜照山川立体浮雕；海图升级为 5 道 fwidth 锐利等深水线 + 浅水玉带；无人区外缘升级为双层柔和羽化边界；L3/L4 高倍特写自动浮现 6% 松烟细经纬网。
+
+#### 2. 屏幕自适应 GPU 矢量城标与 4 级缩放 LOD + 8 方位无重叠城名（`MapLODLayout.swift`, `MetalLabelRenderer.swift`, `MapRenderer.swift`, `MapView.swift`, `V177OverhaulTests.swift`）
+- **告别固定世界半径大圆盘**：在 `MetalLabelRenderer` 解析 SDF 着色器中单 Draw Call 合批绘制屏幕空间自适应矢量城标，半径恒定钳位在 `3pt–9.2pt`，自动区分古代（帝都城阙 / 州治方城 / 郡县墨环）与近现代（国都五芒金星 / 都会双环）体系。
+- **4 级缩放 LOD 与 O(1) 八方位避让**：实装带滞回带的 L1/L2/L3/L4 四级缩放、`MapLODLayout.SpatialGrid` 八方位（4pt 城标间距）零重叠城名排布、L3/L4 大国国名自动降透明至 `18%–28%` 退居底纹，以及「极简赏图 / 标准舆图 / 详尽战略」三档图例密度开关；新增 `V177OverhaulTests` 覆验全部算法与零重叠不变量。
+
 ## 17.6.0 (Build 220)
 
 ### 6 部古典与近代官方剧本全量增量（+66 条事件，总库 409 条）× 州郡多民族治边 × 七阶时代锁 × 六大国家战略 × 42 座历史名城地标

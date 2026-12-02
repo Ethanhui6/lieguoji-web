@@ -948,7 +948,7 @@ public final class EngineService {
             let nations = e.run.world.nations.asArray
             let oIdx = int("overlord"), vIdx = int("vassal")
             guard nations.indices.contains(oIdx), nations.indices.contains(vIdx) else { return Reply(ok: false, reason: "宗主或附庸不存在。") }
-            return command(HistoricalDepthV176.setVassalTribute(e.run, overlordId: nations[oIdx].id.asString, vassalId: nations[vIdx].id.asString, rate: num("rate")))
+            return command(HistoricalDepthV176.setVassalTribute(e.run, overlordId: nations[oIdx].id.asString, vassalId: nations[vIdx].id.asString, rate: dbl("rate") ?? 0.12))
         case "annexVassal":
             guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
             let nations = e.run.world.nations.asArray

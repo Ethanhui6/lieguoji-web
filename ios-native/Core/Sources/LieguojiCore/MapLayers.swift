@@ -728,15 +728,16 @@ public enum MapLayers {
             }
         }
 
-        // 3. 陆地国界与无人之地边界：连续斜接暖白微衬边 + 锐利浓墨主脊线（无重叠竹节黑点，一眼区分相邻列国与战区外框）
+        // 3. 陆地国界与无人之地边界：无人区外缘古籍柔和羽化 + 陆地双层国界（外衬微光 + 纤细松烟墨线，#180 / #203）
         for line in wastelandFrontierLines {
-            m.smoothPolyline(line, width: lineWidth * 0.72, RGB(hex: 0x5B4E3F), alpha: 0.68)
+            m.smoothPolyline(line, width: lineWidth * 1.15, RGB(hex: 0x7A6D5B), alpha: 0.22)
+            m.smoothPolyline(line, width: lineWidth * 0.56, RGB(hex: 0x5B4E3F), alpha: 0.52)
         }
         for line in landFrontierLines {
-            m.smoothPolyline(line, width: lineWidth * 1.26, frontierIvory, alpha: 0.22)
+            m.smoothPolyline(line, width: lineWidth * 1.18, frontierIvory, alpha: 0.24)
         }
         for line in landFrontierLines {
-            m.smoothPolyline(line, width: lineWidth * 0.86, frontierInk, alpha: 0.94)
+            m.smoothPolyline(line, width: lineWidth * 0.78, frontierInk, alpha: 0.92)
         }
 
         // 4. 选中国家国界置于最顶层：宣金亮边 + 深朱红实线，轮廓清晰聚焦

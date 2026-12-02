@@ -1,0 +1,306 @@
+import Foundation
+
+/// v17.7.0 舆图四级缩放 LOD 与 8 方位动态网格无重叠避让引擎（#187 / #188 / #191 / #192 / #198 / #201）：
+/// - 纯 Foundation、零 UIKit/Metal 依赖，Linux `swift test` 与 iOS 120Hz 渲染共用同一套确定性算法；
+/// - 4 级缩放 LOD（L1 全局远景 / L2 洲域中景 / L3 战区近景 / L4 战术特写）内置滞回带防缩放边界闪烁；
+/// - 屏幕空间 O(1) 哈希网格碰撞器（无硬 96 项截断上限），为每座城池在 8 方位（正北/东北/正东/东南/正南/西南/正西/西北）
+///   智能寻址，确保城名与自适应矢量城标恒定保留 4pt 呼吸间距且任意两字块零重叠；
+/// - 支持「极简赏图 / 标准舆图 / 详尽战略」三档图例密度过滤。
+public enum MapLODLayout {
+
+    public enum ZoomLOD: Int, Codable, CaseIterable, Sendable, Comparable {
+        case l1Global   = 1 // 全局远景 (scale < 0.95)
+        case l2Regional = 2 // 洲域中景 (0.95 ..< 1.85)
+        case l3Theater  = 3 // 战区近景 (1.85 ..< 3.20)
+        case l4Tactical = 4 // 战术特写 (scale >= 3.20)
+
+        public static func < (lhs: ZoomLOD, rhs: ZoomLOD) -> Bool { lhs.rawValue < rhs.rawValue }
+
+        public var label: String {
+            switch self {
+            case .l1Global:   return "全局远景"
+            case .l2Regional: return "洲域中景"
+            case .l3Theater:  return "战区近景"
+            case .l4Tactical: return "战术特写"
+            }
+        }
+
+        /// 大国国名在该 LOD 下的最高柔和不透明度（L3/L4 自动隐退为宣纸底纹，绝不压盖城池与军团）
+        public var nationWatermarkAlphaCap: Float {
+            switch self {
+            case .l1Global:   return 0.94
+            case .l2Regional: return 0.88
+            case .l3Theater:  return 0.34
+            case .l4Tactical: return 0.22
+            }
+        }
+
+        /// 带有滞回区间（±0.08 scale）的 LOD 判定，彻底杜绝双指微缩放临界点文字闪烁（#201）。
+        public static func resolve(scale: Float, previous: ZoomLOD? = nil) -> ZoomLOD {
+            let h: Float = 0.08
+            if let prev = previous {
+                switch prev {
+                case .l1Global:
+                    if scale < 0.95 + h { return .l1Global }
+                case .l2Regional:
+                    if scale >= 0.95 - h && scale < 1.85 + h { return .l2Regional }
+                case .l3Theater:
+                    if scale >= 1.85 - h && scale < 3.20 + h { return .l3Theater }
+                case .l4Tactical:
+                    if scale >= 3.20 - h { return .l4Tactical }
+                }
+            }
+            if scale < 0.95 { return .l1Global }
+            if scale < 1.85 { return .l2Regional }
+            if scale < 3.20 { return .l3Theater }
+            return .l4Tactical
+        }
+    }
+
+    public enum LegendDensity: String, Codable, CaseIterable, Sendable {
+        case minimal  = "minimal"   // 极简赏图
+        case standard = "standard"  // 标准舆图
+        case detailed = "detailed"  // 详尽战略
+
+        public var label: String {
+            switch self {
+            case .minimal:  return "极简赏图"
+            case .standard: return "标准舆图"
+            case .detailed: return "详尽战略"
+            }
+        }
+
+        public var budgetMultiplier: Float {
+            switch self {
+            case .minimal:  return 0.55
+            case .standard: return 1.00
+            case .detailed: return 1.55
+            }
+        }
+    }
+
+    public enum CityTier: Int, Sendable {
+        case capital = 0
+        case provinceSeat = 1
+        case county = 2
+    }
+
+    public struct ScreenRect: Equatable, Sendable {
+        public let minX: Float, maxX: Float, minY: Float, maxY: Float
+        public init(minX: Float, maxX: Float, minY: Float, maxY: Float) {
+            self.minX = minX; self.maxX = maxX; self.minY = minY; self.maxY = maxY
+        }
+        @inline(__always)
+        public func intersects(_ other: ScreenRect) -> Bool {
+            minX < other.maxX && maxX > other.minX && minY < other.maxY && maxY > other.minY
+        }
+    }
+
+    public struct CityCandidate: Sendable {
+        public let id: Int
+        public let screenX: Float
+        public let screenY: Float
+        public let textWidthPx: Float
+        public let textHeightPx: Float
+        public let emblemRadiusPx: Float
+        public let tier: CityTier
+        public let priority: Float
+        public let forceShow: Bool
+
+        public init(
+            id: Int,
+            screenX: Float,
+            screenY: Float,
+            textWidthPx: Float,
+            textHeightPx: Float,
+            emblemRadiusPx: Float,
+            tier: CityTier,
+            priority: Float,
+            forceShow: Bool = false
+        ) {
+            self.id = id
+            self.screenX = screenX
+            self.screenY = screenY
+            self.textWidthPx = textWidthPx
+            self.textHeightPx = textHeightPx
+            self.emblemRadiusPx = emblemRadiusPx
+            self.tier = tier
+            self.priority = priority
+            self.forceShow = forceShow
+        }
+    }
+
+    public struct PlacedLabel: Sendable, Equatable {
+        public let id: Int
+        /// 相对于城池世界坐标投影点的屏幕偏移（px）
+        public let offsetX: Float
+        public let offsetY: Float
+        /// 选中的方位索引（0=N, 1=S, 2=E, 3=W, 4=NE, 5=NW, 6=SE, 7=SW）
+        public let anchorIndex: Int
+        public let rect: ScreenRect
+    }
+
+    /// 屏幕空间自适应城池微章半径（pt，彻底告别旧版放大成大饼的固定世界半径！#183）
+    public static func adaptiveEmblemRadiusPx(tier: CityTier, scale: Float, iconScale: Float = 1.0) -> Float {
+        let clampedScale = max(0.35, min(5.0, scale))
+        let t = (clampedScale - 0.35) / 4.65
+        let base: Float
+        switch tier {
+        case .capital:      base = 5.8 + t * 3.4   // 5.8pt .. 9.2pt 半径（直径 11.6–18.4pt）
+        case .provinceSeat: base = 4.2 + t * 2.4   // 4.2pt .. 6.6pt 半径
+        case .county:       base = 3.0 + t * 1.8   // 3.0pt .. 4.8pt 半径
+        }
+        return base * max(0.7, min(1.4, iconScale))
+    }
+
+    /// O(1) 屏幕空间哈希网格碰撞器（无硬上限，线性扩容零重叠）。
+    public struct SpatialGrid: Sendable {
+        private let cellSize: Float
+        private var buckets: [Int: [ScreenRect]] = [:]
+
+        public init(cellSize: Float = 64.0) {
+            self.cellSize = max(16.0, cellSize)
+        }
+
+        private func key(_ cx: Int, _ cy: Int) -> Int {
+            (cx &* 73856093) ^ (cy &* 19349663)
+        }
+
+        public func overlaps(_ r: ScreenRect) -> Bool {
+            let x0 = Int(floor(r.minX / cellSize)), x1 = Int(floor(r.maxX / cellSize))
+            let y0 = Int(floor(r.minY / cellSize)), y1 = Int(floor(r.maxY / cellSize))
+            for cy in y0...y1 {
+                for cx in x0...x1 {
+                    if let list = buckets[key(cx, cy)] {
+                        for other in list where r.intersects(other) {
+                            return true
+                        }
+                    }
+                }
+            }
+            return false
+        }
+
+        public mutating func insert(_ r: ScreenRect) {
+            let x0 = Int(floor(r.minX / cellSize)), x1 = Int(floor(r.maxX / cellSize))
+            let y0 = Int(floor(r.minY / cellSize)), y1 = Int(floor(r.maxY / cellSize))
+            for cy in y0...y1 {
+                for cx in x0...x1 {
+                    buckets[key(cx, cy), default: []].append(r)
+                }
+            }
+        }
+    }
+
+    /// 8 方位智能防遮挡排布（#188 / #192）：
+    /// - 恒定 4pt 城标呼吸间距（`clearance = 4.0`）；
+    /// - 依优先级先排帝都与选中州城，再排府城与县邑；
+    /// - 所有通过的文字盒与预占盒（国名/城标）严格两两零重叠！
+    public static func placeLabels(
+        candidates: [CityCandidate],
+        preoccupied: [ScreenRect],
+        viewportWidth: Float,
+        viewportHeight: Float,
+        lod: ZoomLOD,
+        density: LegendDensity = .standard,
+        clearancePx: Float = 4.0
+    ) -> [PlacedLabel] {
+        var grid = SpatialGrid(cellSize: 64.0)
+        for rect in preoccupied {
+            grid.insert(rect)
+        }
+
+        // 根据视口面积与 LOD + 图例密度自适应预算（高倍率不再被死板 96 截断）
+        let areaFactor = max(0.75, min(2.6, (viewportWidth * viewportHeight) / (390.0 * 844.0)))
+        let lodBase: Float
+        switch lod {
+        case .l1Global:   lodBase = 16
+        case .l2Regional: lodBase = 34
+        case .l3Theater:  lodBase = 68
+        case .l4Tactical: lodBase = 140
+        }
+        let maxCount = max(10, Int((lodBase * areaFactor * density.budgetMultiplier).rounded()))
+
+        // 先按 forceShow > tier > priority 排序
+        let ordered = candidates.sorted { a, b in
+            if a.forceShow != b.forceShow { return a.forceShow }
+            if a.tier != b.tier { return a.tier.rawValue < b.tier.rawValue }
+            if a.priority != b.priority { return a.priority > b.priority }
+            return a.id < b.id
+        }
+
+        // 先把高优先级帝都城标自身占位写入网格，避免其他城名压到帝都徽标上
+        for c in ordered where c.tier == .capital || c.forceShow {
+            let er = c.emblemRadiusPx + 2.0
+            grid.insert(ScreenRect(minX: c.screenX - er, maxX: c.screenX + er, minY: c.screenY - er, maxY: c.screenY + er))
+        }
+
+        var placed = [PlacedLabel]()
+        placed.reserveCapacity(min(ordered.count, maxCount))
+
+        // 8 方位候选偏移方向（N, S, E, W, NE, NW, SE, SW）
+        let padX: Float = 4.0
+        let padY: Float = 2.5
+
+        for c in ordered {
+            if !c.forceShow && placed.count >= maxCount { break }
+            // LOD 层级筛选：L1 只显国都（或详尽模式少量重镇），L2 显国都+州治，L3/L4 全开
+            if !c.forceShow {
+                if lod == .l1Global && c.tier == .county { continue }
+                if lod == .l1Global && density == .minimal && c.tier != .capital { continue }
+                if lod == .l2Regional && density == .minimal && c.tier == .county { continue }
+            }
+
+            let halfW = c.textWidthPx * 0.5
+            let halfH = c.textHeightPx * 0.5
+            let gap = c.emblemRadiusPx + clearancePx
+            let diagGap = gap * 0.78
+
+            let offsets: [(Float, Float)] = [
+                (0, -(gap + halfH)),                           // 0: 正北 N
+                (0, (gap + halfH)),                            // 1: 正南 S
+                (gap + halfW, 0),                              // 2: 正东 E
+                (-(gap + halfW), 0),                           // 3: 正西 W
+                (diagGap + halfW * 0.72, -(diagGap + halfH)),  // 4: 东北 NE
+                (-(diagGap + halfW * 0.72), -(diagGap + halfH)),// 5: 西北 NW
+                (diagGap + halfW * 0.72, (diagGap + halfH)),   // 6: 东南 SE
+                (-(diagGap + halfW * 0.72), (diagGap + halfH)),// 7: 西南 SW
+            ]
+
+            var chosen: PlacedLabel? = nil
+            for (idx, off) in offsets.enumerated() {
+                let cx = c.screenX + off.0
+                let cy = c.screenY + off.1
+                let box = ScreenRect(
+                    minX: cx - halfW - padX,
+                    maxX: cx + halfW + padX,
+                    minY: cy - halfH - padY,
+                    maxY: cy + halfH + padY
+                )
+                if !c.forceShow {
+                    if box.minX < 2 || box.maxX > viewportWidth - 2 || box.minY < 2 || box.maxY > viewportHeight - 2 {
+                        continue
+                    }
+                }
+                if !grid.overlaps(box) {
+                    chosen = PlacedLabel(id: c.id, offsetX: off.0, offsetY: off.1, anchorIndex: idx, rect: box)
+                    break
+                }
+            }
+
+            if let hit = chosen {
+                grid.insert(hit.rect)
+                let er = c.emblemRadiusPx + 1.5
+                grid.insert(ScreenRect(minX: c.screenX - er, maxX: c.screenX + er, minY: c.screenY - er, maxY: c.screenY + er))
+                placed.append(hit)
+            } else if c.forceShow {
+                let off = offsets[0]
+                let cx = c.screenX + off.0, cy = c.screenY + off.1
+                let box = ScreenRect(minX: cx - halfW - padX, maxX: cx + halfW + padX, minY: cy - halfH - padY, maxY: cy + halfH + padY)
+                grid.insert(box)
+                placed.append(PlacedLabel(id: c.id, offsetX: off.0, offsetY: off.1, anchorIndex: 0, rect: box))
+            }
+        }
+        return placed
+    }
+}

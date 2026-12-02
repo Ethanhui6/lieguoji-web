@@ -339,18 +339,29 @@ struct DisplaySettings: Codable, Equatable {
     var nationNameScale = 1.0
     /// Full state titles. Off, a known polity suffix is dropped from the map label.
     var fullNationNames = true
-    /// "original" is preset 0. "warm" keeps the previous paper sea (网页适配).
-    var ocean = "original"
+    /// v17.7.0 默认回归宋韵暖宣碧海（`warm` = `MapPalette.Ocean.warmPaper`），另支持 `qinglv`/`parchment`/`inkSea`/`original`（#177）。
+    var ocean = "warm"
+    /// v17.7.0 三档图例密度：`minimal`（极简赏图）/ `standard`（标准舆图）/ `detailed`（详尽战略）（#198）。
+    var legendDensity: String? = nil
     /// 经纬线 (the original's GridLines). Optional so settings saved before it still load.
     var gridLines: Bool? = nil
     /// 战争晕染：军队在敌境走过、驻留、围城处洇开进攻方颜色（nil：旧设置，默认开）。
     var battleGround: Bool? = nil
     /// 光影氛围：统一西北日照立体明暗、柔和浮云投影、海面波光与军团城池落影（nil：默认开）。
     var lighting: Bool? = nil
-    static let key = "displaySettings.v3"
+    static let key = "displaySettings.v4"
     static func load() -> DisplaySettings {
-        guard let data = UserDefaults.standard.data(forKey: key), let v = try? JSONDecoder().decode(DisplaySettings.self, from: data) else { return DisplaySettings() }
-        return v
+        if let data = UserDefaults.standard.data(forKey: key), let v = try? JSONDecoder().decode(DisplaySettings.self, from: data) {
+            return v
+        }
+        // 平滑迁移旧版 v3 偏好并自动升级刺眼默认海蓝至宋韵暖宣海色
+        if let oldData = UserDefaults.standard.data(forKey: "displaySettings.v3"),
+           var v = try? JSONDecoder().decode(DisplaySettings.self, from: oldData) {
+            if v.ocean == "original" { v.ocean = "warm" }
+            v.save()
+            return v
+        }
+        return DisplaySettings()
     }
     func save() { if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: Self.key) } }
 }
@@ -2192,7 +2203,18 @@ struct MapView: UIViewRepresentable {
             }
             if let renderer, renderer.display != controller.display {
                 renderer.setDisplay(controller.display)
+                renderer.metalLabels?.showIcons = controller.display.cityIcons
+                renderer.metalLabels?.legendDensity = MapLODLayout.LegendDensity(rawValue: controller.display.legendDensity ?? "standard") ?? .standard
                 dirty = true
+            }
+            if let ml = renderer?.metalLabels {
+                let modernEra = (controller.activeHistoricalEra == "ww1" || controller.activeHistoricalEra == "ww2" || controller.activeHistoricalEra == "modern")
+                if ml.isModernEra != modernEra { ml.isModernEra = modernEra; dirty = true }
+                let isc = Float(controller.play.iconScale)
+                if abs(ml.iconScale - isc) > 0.01 { ml.iconScale = isc; dirty = true }
+                if ml.showIcons != controller.display.cityIcons { ml.showIcons = controller.display.cityIcons; dirty = true }
+                let dens = MapLODLayout.LegendDensity(rawValue: controller.display.legendDensity ?? "standard") ?? .standard
+                if ml.legendDensity != dens { ml.legendDensity = dens; dirty = true }
             }
             if renderer?.setSeaPorts(controller.seaPorts) == true { dirty = true }
             if renderer?.setForts(controller.forts, holy: controller.holy, wonders: controller.wonders, ruins: controller.ruins) == true { dirty = true }

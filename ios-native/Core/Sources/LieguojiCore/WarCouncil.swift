@@ -806,7 +806,7 @@ extension ArmyOrders {
             // v17.4.0 两栖登陆战前港口集结（#081）：跨海远征优先以距离滩头最近的己方海港为登船集结区
             let embarkPortIdx: Int? = isOverseasFront ? c.ports.compactMap { port -> (idx: Int, d: Double)? in
                 guard let idx = c.provinceAt[port.provinceId], idx >= 0 && idx < pCount, c.provControllers[idx] == nation, foes(idx) == 0 else { return nil }
-                let targetRef = sorted.first.map { center($0.p) } ?? (cx, cy)
+                let targetRef: (x: Double, y: Double) = sorted.first.map { center($0.p) } ?? (x: cx, y: cy)
                 return (idx, jsHypot(port.center.x - targetRef.x, port.center.y - targetRef.y))
             }.min(by: { $0.d < $1.d })?.idx : nil
             for item in sorted.prefix(frontCols) {

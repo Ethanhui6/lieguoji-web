@@ -871,7 +871,7 @@ import LieguojiCore
         defer { cloudConnectInFlight = false }
         remoteOfflineManual = false
         UserDefaults.standard.set(false, forKey: "remote.offlineManual")
-        remoteConnectionDetail = "正在并发竞速连接九州云服 v19"
+        remoteConnectionDetail = "正在并发竞速连接九州云服 v20"
         guard let found = await native.connectAuto() else {
             if !reconnecting {
                 remoteConnectionDetail = "云服待命 · 可随时重连"
@@ -901,7 +901,7 @@ import LieguojiCore
             }
         }
         let msText = found.rttMs.map { " · \($0)ms" } ?? ""
-        notice = "已接入九州云服 v19（\(found.transport)\(msText)）"
+        notice = "已接入九州云服 v20（\(found.transport)\(msText)）"
         if playing {
             restartPlayForRemoteHandoff()
         } else if shouldResume && phase == .playing && !appInBackground && pendingHistoricalModal == nil {

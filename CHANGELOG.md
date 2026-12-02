@@ -1,5 +1,15 @@
 # 更新日志
 
+## 17.0.1 (Build 213)
+
+### 全界面同步「九州云服 v20（LGB3 全二进制 · 无锁双缓冲 SnapshotVault）」显示
+- 清理客户端 5 处遗留硬编码旧云服版本号与旧协议文案，与线上已实装的 `lieguoji-server/v20` 严格对齐：
+  - `ios-native/App/OnlineHubViews.swift`：行宫状态标题、副标题、切服按钮及提示由 `九州云服 v19 / LGC2` 统一更新为 `九州云服 v20 / LGB3`。
+  - `ios-native/App/GameModel.swift`、`ios-native/App/GameView.swift`：竞速连接提示、入图成功横幅与多端口续连提示由 `v19` 统一更新为 `v20`。
+  - `ios-native/App/Feel.swift`：设置页算力状态、切服弹窗与说明由遗留 `v15 / v13 / LGB1 / LGB2` 统一更新为 `九州云服 v20（LGB3 全二进制 + 无锁双缓冲 + 120Hz 本地路径推演）`。
+  - `ios-native/App/OnlineAdminViews.swift`：机枢监控小节由 `计算引擎 v16 实时态势` 更新为 `计算引擎 v20 实时态势`。
+  - `ios-native/Core/Sources/LieguojiServer/main.swift`：同步计算服启动日志横幅为 `v20 / LGB3 / SnapshotVault`。
+
 ## 17.0.0 (Build 212)
 
 ### 「列国纪 · 万邦大典」里程碑总成 — `MTLBinaryArchive` 二进制管线缓存 × Whole-Module ThinLTO × 全仓 `NaN` 强转归零 × 累计 569 项真实缺陷清零

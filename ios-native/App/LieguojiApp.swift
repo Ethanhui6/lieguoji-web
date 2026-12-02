@@ -633,6 +633,9 @@ enum AppVersion {
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("17.0.1", [
+            "【全界面同步「九州云服 v20」显示】修复云端行宫链路卡、选路切服按钮、进图连接提示、设置页算力面板与管理员机枢监控面板仍硬编码显示旧版「v19 / v15 / v13 / v16」及「LGB1 / LGB2 / LGC2」的显示遗留，现已全端统一同步为真实线上协议与版本「九州云服 v20（LGB3 全二进制 · 无锁双缓冲 SnapshotVault · 120Hz 路径推演）」。"
+        ]),
         ("17.0.0", [
             "【列国纪 · 万邦大典 17.0 里程碑总成】历时十版连续底层重构（v16.2.0 → v17.0.0，构建 203 → 212），从入口清晰度、秒级进图、120Hz 航位推演顺滑行军、Native SoA 与多核并行内核、LGB3 零 JSON 全二进制协议、LGJ v3 压缩存档到真 0% GPU 暂停休眠全面蜕变，累计清剿 569 项真实可追溯代码缺陷！",
             "【MTLBinaryArchive 磁盘二进制管线缓存 × Release Whole-Module LTO 编译加速】`MapRenderer`、`InkPipelines` 与 `MetalLabelRenderer` 全部 17 条渲染管线接入 `MTLBinaryArchive`（按着色器源码+GPU型号+MSAA 64 位哈希落盘缓存 `.metallib`），二次冷启动跳过运行时编译直载原生 GPU 机器码（管线构建 250–450ms → <10ms），切换世界零重复编译；Release 构建全面开启 `-O` + `wholemodule` + `LLVM_LTO: YES_THIN` + `DEAD_CODE_STRIPPING`，释放 A 系列芯片完整算力。",

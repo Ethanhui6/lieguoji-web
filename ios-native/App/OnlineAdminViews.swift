@@ -400,7 +400,7 @@ struct HubAdminTabView: View {
     private var monitorSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let ov = overview {
-                SectionLabel("计算引擎 v16 实时态势")
+                SectionLabel("计算引擎 v20 实时态势")
                 Group2 {
                     Row(label: "计算服链路", value: ov.compute.online ? "在线（\(ov.compute.rttMs ?? 1) ms）" : "离线")
                     Divider2()

@@ -338,17 +338,17 @@ struct RemoteSettings: View {
         if model.remoteAddress != nil {
             let rtt = model.remoteRTTMs.map { " · \($0)ms" } ?? ""
             let kb = (model.remoteFrameKB ?? 0) > 0 ? String(format: " · %.2fKB/帧", model.remoteFrameKB ?? 0) : ""
-            return "九州云服 v15 在线（\(model.remoteTransport.isEmpty ? "TCP MUX" : model.remoteTransport)\(rtt)\(kb)）"
+            return "九州云服 v20 在线（\(model.remoteTransport.isEmpty ? "TCP MUX" : model.remoteTransport)\(rtt)\(kb)）"
         }
-        if model.remoteReconnecting { return "正在后台静默续连九州云服 v15（本机零中断畅玩）" }
-        return model.autoRemote ? "正在待命连接九州云服 v15" : "本机满帧直演 · 0ms 零延迟"
+        if model.remoteReconnecting { return "正在后台静默续连九州云服 v20（本机零中断畅玩）" }
+        return model.autoRemote ? "正在待命连接九州云服 v20" : "本机满帧直演 · 0ms 零延迟"
     }
     private var statusSubtitle: String {
         if let addr = model.remoteAddress {
-            return "\(addr) · v15 纯有序 TCP MUX + LGB2 差量 (<1KB/帧) + 高优心跳防断，断线自动无感回落本机永不卡死"
+            return "\(addr) · v20 纯有序 TCP MUX + LGB3 全二进制 + 无锁双缓冲 SnapshotVault，断线自动无感续连永不跳时"
         }
         if model.remoteReconnecting { return "后台自动重连期间本机照常 0ms 推演与操作，绝无需手动干预" }
-        return model.autoRemote ? "LGB2 有序二进制差量推流 + 秒级免地图直连，畅享 25–40ms 低耗挂机" : "默认本机优先：开局零等待直进地图，随时一键切换至广州九州云服 v15 省电挂机"
+        return model.autoRemote ? "LGB3 全二进制差量推流 + 120Hz 路径推演，畅享 25–40ms 低耗挂机" : "当前为本机单机模式：零等待直进地图，随时一键切换至广州九州云服 v20 省电挂机"
     }
 
     var body: some View {
@@ -370,7 +370,7 @@ struct RemoteSettings: View {
                             let ok = await model.findComputerNow()
                             busy = false
                             messageGood = ok
-                            message = ok ? "已接通在线服务器（九州云服 v13 二进制+UDP 极速推流模式），大地图由服务器全速承担。" : "未发现服务器在线：可填入专属云服务器 IP:8765，或在电脑运行「列国纪远程计算 v13」（配对码 \(NativeHost.activeRoomCode)）。"
+                            message = ok ? "已接通在线服务器（九州云服 v20 LGB3 全二进制极速推流模式），大地图由服务器全速承担。" : "未发现服务器在线：可填入专属云服务器 IP:8765，或在电脑运行「列国纪远程计算 v20」（配对码 \(NativeHost.activeRoomCode)）。"
                             GameFeel.shared.notify(ok ? .success : .warning)
                         }
                     }
@@ -405,11 +405,11 @@ struct RemoteSettings: View {
                 HStack {
                     Text("算力与运行模式").font(Theme.body).foregroundStyle(Theme.ink)
                     Spacer()
-                    Text(model.autoRemote ? "九州云服 v13 · 零发热挂机" : "本机引擎 · 0ms 满帧直演")
+                    Text(model.autoRemote ? "九州云服 v20 · 零发热挂机" : "本机引擎 · 0ms 满帧直演")
                         .font(Theme.caption).foregroundStyle(Theme.ink2)
                 }
                 ChipPicker(
-                    items: [(false, "本机满帧 0ms（推荐）"), (true, "云服 v13（零发热托管）")],
+                    items: [(false, "本机满帧 0ms"), (true, "云服 v20（零发热托管）")],
                     selection: Binding(
                         get: { model.autoRemote },
                         set: { on in
@@ -427,7 +427,7 @@ struct RemoteSettings: View {
                         }
                     )
                 )
-                Text("默认「本机满帧 0ms」发挥手机芯片最高 64× 推演速度且 0 网络延迟；长时间省电看海可一键切至「云服 v13」（LGB1 <1KB/帧 + UDP 零阻塞）。")
+                Text("「云服 v20」采用 LGB3 全二进制 + 无锁双缓冲与 120Hz 本地路径推演，零发热挂机不跳时；需要离线单机可一键切至「本机满帧 0ms」。")
                     .font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 16).padding(.vertical, 11)

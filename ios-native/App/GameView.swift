@@ -1251,12 +1251,12 @@ private struct ComputeRouteSheet: View {
 
     private var statusSubtitle: String {
         if model.remoteAddress != nil {
-            let transport = model.remoteTransport.isEmpty ? "九州云服 v19" : model.remoteTransport
+            let transport = model.remoteTransport.isEmpty ? "九州云服 v20" : model.remoteTransport
             let rttPart = model.remoteRTTMs.map { " · \($0)ms" } ?? ""
             return "当前云端推流：\(transport)\(rttPart) · 断线不跳时间"
         }
         if model.remoteReconnecting {
-            return "正在自动多端口续连云服 v19（进度已锁定不回退）"
+            return "正在自动多端口续连云服 v20（进度已锁定不回退）"
         }
         if !model.remoteOfflineManual {
             return "云服待命中（已锁定当前进度，点下方一键接入最快专线）"

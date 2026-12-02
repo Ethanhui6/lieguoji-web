@@ -1914,7 +1914,7 @@ installShutdownSignals()
 #endif
 
 let allListeningPorts = ([port] + extraListeners.map(\.port)).map(String.init).joined(separator: " / ")
-print("列国纪在线计算服务器 v17（\(serverVersionTag) · LGC2 全二进制极速载入 + statics-cache 免传静态图 + LGB2 军团/舰队双差量 + 3Mbps 防拥塞整形 \(Int(configuredMaxBytesPerSec / 125))kbps + 逐包 TCP_QUICKACK）已启动")
+print("列国纪在线计算服务器 v20（\(serverVersionTag) · LGC2 全二进制极速载入 + statics-cache 免传静态图 + LGB3 零 JSON 全二进制与无锁 SnapshotVault + 3Mbps 防拥塞整形 \(Int(configuredMaxBytesPerSec / 125))kbps + 逐包 TCP_QUICKACK）已启动")
 print("配对码：\(code)\(disableRelay ? "（纯直连专属云服模式）" : "")")
 print("手机打开游戏即自动接入；支持多端口 443/8765/8443 + UDP \(udpGateway.boundPort) 零队头阻塞专线，切后台再返回秒级无感重连。")
 installStartup()

@@ -120,14 +120,25 @@ extension NativeEngine {
         return (true, "\(a.name.asString)分出 \(half) 人，另成一军。")
     }
 
-    /// 合兵: this army joins another of its state in the same province (troops, strength and morale).
+    /// 合兵（v17.8.0 #210–#212）：若两支友军已物理接触则直接并编；若相隔较远则发起真实行军靠拢，接触瞬间平滑合编，彻底告别上帝视角瞬移吸合！
     public func mergeArmy(_ id: String, into target: String) -> (ok: Bool, reason: String) {
         let r = run
         guard id != target, let a = liveArmy(id), let b = liveArmy(target), a.nationId.asString == b.nationId.asString else { return (false, "只能并入本国的另一支军队。") }
         guard a.status.asString != "fighting", b.status.asString != "fighting" else { return (false, "交战中无法合兵。") }
+        let ta = max(0, a.troops.asNumber), tb = max(0, b.troops.asNumber)
+        if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy && Armies.bridge != nil {
+            if !MotionSmoothingV178.canMergePhysically(r, donorId: id, anchorId: target) {
+                if MotionSmoothingV178.startConvergenceMarch(r, donorId: id, anchorId: target) {
+                    return (true, "\(a.name.asString)正向\(b.name.asString)行军靠拢，物理接触后自动合编。")
+                }
+            }
+            if MotionSmoothingV178.executePhysicalMerge(r, donor: a, anchor: b) {
+                Daily.retire(r)
+                return (true, "\(a.name.asString)并入\(b.name.asString)，合兵 \(Int((ta + tb).rounded())) 人。")
+            }
+        }
         guard let here = Armies.space(r).first(where: { $0.army.id.asString == id })?.province?.id.asString,
               Armies.space(r).first(where: { $0.army.id.asString == target })?.province?.id.asString == here else { return (false, "两军须在同一州郡。") }
-        let ta = max(0, a.troops.asNumber), tb = max(0, b.troops.asNumber)
         let mergedTroops = Int((ta + tb).rounded())
         let ma = min(100, max(0, a.morale.asNumber)), mb = min(100, max(0, b.morale.asNumber))
         let sa = min(100, max(0, a.supplies.asNumber)), sb = min(100, max(0, b.supplies.asNumber))

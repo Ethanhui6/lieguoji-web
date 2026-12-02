@@ -1230,14 +1230,23 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let dt = now - lastUpdateTime
             guard dt.isFinite, dt > 0 else { return }
             lastUpdateTime = now
-            let clampedDt = Float(min(0.08, dt))
+            let clampedDt = min(0.08, dt)
             guard simDaysPerSec.isFinite, simDaysPerSec > 0.001 else { return }
-            // 断网/停流安全阈值：若超过 6 秒未收到任何服务端推进帧，自动放缓停驻以防无限飘移
-            if now - lastServerTime > 6.0 { return }
-            let baseVel = speedPerSimDay * Float(simDaysPerSec)
-            let effVel = max(baseVel * 0.25, baseVel + correctionVel)
-            localDist = min(totalDist, max(0, localDist + effVel * clampedDt))
-            correctionVel *= exp(-clampedDt * 3.8)
+            // v17.8.0（#216 根治弱网走过头）：严禁 6.0s 盲目狂奔！
+            // 超过 0.12s 静默即指数减速，超过 0.35s 平滑悬停等待服务端，绝不冲过头再被拉回！
+            let silence = max(0.0, now - lastServerTime)
+            let baseVel = Double(speedPerSimDay) * simDaysPerSec
+            let phaseRate = baseVel > 1e-4 ? max(0.12, min(1.45, 1.0 + Double(correctionVel) / baseVel)) : 1.0
+            let nextDist = MotionSmoothingV178.WeakNetMotion.advanceMonotonic(
+                currentDist: Double(localDist),
+                totalDist: Double(totalDist),
+                baseVel: baseVel,
+                phaseRate: phaseRate,
+                silenceSec: silence,
+                dt: clampedDt
+            )
+            localDist = Float(nextDist)
+            correctionVel *= exp(-Float(clampedDt) * 3.8)
             if abs(correctionVel) < 0.01 { correctionVel = 0 }
         }
 
@@ -1343,7 +1352,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var lastEvalFrameTime: CFTimeInterval = 0
     private var emaStepInterval: Double = 0.085
     private var emaJitter: Double = 0.014
+    private var adaptiveJitter = MotionSmoothingV178.AdaptiveJitterBuffer(initialDelay: 0.085)
     private var lastArrivalTime: CFTimeInterval = 0
+    /// v17.8.0（#220）：远程弱网静默超过 0.85s 标记，供 HUD 轻提示同步中。
+    var isWeakNetworkSyncing: Bool {
+        lastArrivalTime > 0 && (CACurrentMediaTime() - lastArrivalTime) > 0.85 && hasActivePathMotions
+    }
     private var activeUntilTime: CFTimeInterval = 0
     private var lastEvaluatedSprites: [(sprite: ArmySprite, pos: SIMD2<Float>, dir: SIMD2<Float>, moveBlend: Float, spread: SIMD2<Float>, seed: Float, fade: Float)] = []
 
@@ -1365,10 +1379,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var cachedPlacedSpritesRevision: UInt64 = 0
     private var armySpritesRevision: UInt64 = 0
 
-    /// Render-Behind 自适应延迟窗口：平滑吸收云端/本机推演抖动，彻底消除超调回拉与刹车顿挫！
+    /// Render-Behind 自适应延迟窗口（v17.8.0 #219）：融合 `AdaptiveJitterBuffer` 动态抖动平滑，彻底消除弱网超调回拉与刹车顿挫！
     private var renderDelay: Double {
-        let base = min(0.28, max(0.042, emaStepInterval + 1.15 * emaJitter))
-        return tweenDuration.isFinite && tweenDuration > 0 ? min(0.32, max(base, min(0.18, tweenDuration * 0.72))) : base
+        let base = max(adaptiveJitter.renderDelay, min(0.24, max(0.06, emaStepInterval + 1.15 * emaJitter)))
+        return tweenDuration.isFinite && tweenDuration > 0 ? min(0.28, max(base, min(0.18, tweenDuration * 0.72))) : base
     }
 
     private func stableSeed(for key: String) -> Float {
@@ -1543,6 +1557,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     emaJitter = emaJitter * 0.80 + jitter * 0.20
                 }
             }
+            _ = adaptiveJitter.observeArrival(at: now)
             lastArrivalTime = now
             let previousReorg = Dictionary(armySprites.map { ($0.key, $0.reorganizing) }, uniquingKeysWith: { a, _ in a })
             let safeTween = tweenDuration.isFinite ? tweenDuration : 0.3
@@ -1580,18 +1595,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                             let proj = existing.project(point: target)
                             let phaseErr = proj.dist - existing.localDist
                             let perpTol: Float = isFleet ? 48 : 28
-                            let phaseTol: Float = isFleet ? 72 : 40
-                            let blendTol: Float = isFleet ? 64 : 36
-                            if proj.perpErr > perpTol || abs(phaseErr) > phaseTol {
+                            // v17.8.0（#217 根治弱网被拉回）：
+                            // 同路径上若客户端因轻微超前导致 `phaseErr < 0`，严禁瞬间拉回 `target`！
+                            // 仅在真正偏离航路（`perpErr > perpTol`）或严重掉队（`phaseErr > 60`）时平滑重接，且始终从当前视觉点 `curPos` 连续出发。
+                            if proj.perpErr > perpTol || phaseErr > (isFleet ? 96 : 64) {
                                 let curPos = existing.sample(atDist: existing.localDist).pos
-                                let startPt = hypot(curPos.x - target.x, curPos.y - target.y) < blendTol ? curPos : target
+                                let startPt = hypot(curPos.x - target.x, curPos.y - target.y) < (isFleet ? 96 : 56) ? curPos : target
                                 if let rebuilt = PathMotionState(hash: s.pathHash, start: startPt, waypoints: s.pathPoints, speedPerSimDay: clampedSpeed, anchor: target, now: now) {
                                     existing = rebuilt
                                 }
                             } else {
-                                let baseVel = existing.speedPerSimDay * Float(max(0.5, simDaysPerSecond))
-                                let rawCorr = phaseErr / (isFleet ? 0.45 : 0.30)
-                                existing.correctionVel = max(-baseVel * 0.45, min(baseVel * 0.75, rawCorr))
+                                let baseVel = Double(existing.speedPerSimDay) * max(0.5, simDaysPerSecond)
+                                let mult = MotionSmoothingV178.WeakNetMotion.phaseRateMultiplier(phaseErr: Double(phaseErr), baseVel: baseVel)
+                                existing.correctionVel = Float((mult - 1.0) * baseVel)
                                 existing.lastAnchor = target
                             }
                         }

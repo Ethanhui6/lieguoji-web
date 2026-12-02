@@ -412,39 +412,15 @@ public enum Armies {
 
                 let anchor = anchors[idx].army
                 let anchorId = anchor.id.asString
-                let anchorTroops = anchor.troops.asNumber
-                let totalTroops = anchorTroops + donorTroops
-                guard totalTroops > 0 else { continue }
-
-                let anchorMorale = anchor.morale.optionalNumber ?? 80
-                let donorMorale = donor.morale.optionalNumber ?? 80
-                let anchorSup = anchor.supplies.optionalNumber ?? 100
-                let donorSup = donor.supplies.optionalNumber ?? 100
-                anchor.troops = JS(totalTroops)
-                anchor.morale = JS(((anchorMorale * anchorTroops + donorMorale * donorTroops) / totalTroops).rounded())
-                anchor.supplies = JS(((anchorSup * anchorTroops + donorSup * donorTroops) / totalTroops).rounded())
-
-                let aForce = r.tactics.forces[anchorId], dForce = r.tactics.forces[donorId]
-                let aFull = aForce.fullStrength.optionalNumber ?? anchorTroops
-                let dFull = dForce.fullStrength.optionalNumber ?? donorTroops
-                if !aForce.isNull {
-                    aForce.fullStrength = JS(min(maxCorpsTroops * 1.15, max(totalTroops, aFull + dFull)))
+                // v17.8.0（#210）：非强制整编时，若两军尚未物理贴近（dist > mergeContactRadius），
+                // 绝不原地瞬移吸合！改为下达真实行军汇合指令，待物理接触后再并编。
+                if !force && !MotionSmoothingV178.canMergePhysically(r, donorId: donorId, anchorId: anchorId) {
+                    _ = MotionSmoothingV178.startConvergenceMarch(r, donorId: donorId, anchorId: anchorId)
+                    continue
                 }
-                // 保留更高战力的主战兵种（如装甲师吞并步兵团后维持装甲编制）
-                let aUnit = r.units[anchorId].optionalString ?? "Infantry"
-                let dUnit = r.units[donorId].optionalString ?? "Infantry"
-                let aPow = UnitKinds.byKey[aUnit]?.power ?? 1.0
-                let dPow = UnitKinds.byKey[dUnit]?.power ?? 1.0
-                if dPow > aPow {
-                    r.units[anchorId] = JS(dUnit)
+                if MotionSmoothingV178.executePhysicalMerge(r, donor: donor, anchor: anchor, maxCorpsTroops: maxCorpsTroops) {
+                    mergedCount += 1
                 }
-
-                // 退役已并入空壳，由 Daily.retire 清理归档
-                donor.troops = JS(0); donor.status = JS("destroyed"); donor.morale = JS(0); donor.supplies = JS(0)
-                donor.route = .array(); donor.progress = JS(0)
-                let halted = item.travel.clone(); halted.status = JS("halted"); r.armyPositions.records[donorId] = halted
-                r.battles.plans.delete(donorId); r.reorganization.active.delete(donorId); r.tactics.rounds.delete(donorId)
-                mergedCount += 1
             }
         }
         if mergedCount > 0 {

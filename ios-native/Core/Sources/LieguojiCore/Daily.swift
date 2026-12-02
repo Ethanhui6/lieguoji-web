@@ -646,6 +646,9 @@ public enum Daily {
         Profile.measure("d.fiscal") { fiscalMonth(r) }
         dailyOrders?(r)
         Profile.measure("d.muster") { Armies.muster(r) }; Profile.measure("d.destiny") { destinyMonth(r) }
+        if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy {
+            Profile.measure("d.merge") { _ = MotionSmoothingV178.advancePendingMerges(r) }
+        }
         if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy && r.world.day.asInt % 5 == 0 {
             let liveCount = r.world.armies.asArray.reduce(0) { $0 + ($1.troops.asNumber > 0 && $1.status.asString != "destroyed" ? 1 : 0) }
             if liveCount > 260 {

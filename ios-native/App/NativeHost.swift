@@ -153,6 +153,7 @@ final class StreamFrameBuffer: @unchecked Sendable {
     private var baselineFleets: [GameState.Fleet]? = nil
     private var baselineFleetsMap: [String: GameState.Fleet] = [:]
     private var baselineFleetOrder: [String] = []
+    private var seqGuard = MotionSmoothingV178.FrameSequenceGuard()
     private let maxBuffered = 6
     var onFrameConsumed: (@Sendable (UInt32) -> Void)?
 
@@ -166,6 +167,7 @@ final class StreamFrameBuffer: @unchecked Sendable {
         lock.lock()
         latestDecodedDay = 0
         lastAcceptedSeq = 0
+        seqGuard.reset()
         baselineOwners.removeAll(keepingCapacity: true)
         baselineArmies.removeAll(keepingCapacity: true)
         baselineArmyOrder.removeAll(keepingCapacity: true)
@@ -402,8 +404,8 @@ final class StreamFrameBuffer: @unchecked Sendable {
             self.lastCompressedBytes = compSize
             self.lastRawBytes = raw.count
             self.framesReceived += 1
-            // v15.0.0 重连时间倒退防线：基线已更新完毕后，若重连瞬间收到比已显示日序更早的迟到/旧档推流帧，直接 ACK 并静默吸收，严禁界面日期倒跳！
-            if self.latestDecodedDay > 0 && decoded.day < self.latestDecodedDay {
+            // v17.8.0（#218）严格单调序列号 + 权威模拟日守卫：乱序迟到旧包直接 ACK 吸收，杜绝军队被旧包拉回或日期倒跳！
+            if !self.seqGuard.accept(seq: UInt64(tag), simDay: decoded.day) {
                 let ackCb = self.onFrameConsumed
                 self.lock.unlock()
                 ackCb?(tag)

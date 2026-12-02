@@ -1,5 +1,19 @@
 # 更新日志
 
+## 17.8.0 (Build 222)
+
+### 友军物理行军汇合（告别瞬移吸合）× 弱网抗超调零回拉 × 单调帧序守卫 × 战争规则预设
+
+#### 1. 友军行军汇合状态机（`MotionSmoothingV178.swift`, `Armies.swift`, `ArmyCommands.swift`, `Daily.swift`）
+- **告别瞬移吸合**：`consolidateCorps` 与玩家手动 `mergeArmy` 接入物理接触半径校验（`mergeContactRadius`）；两军间距较远时写入 `mergingInto` 并沿真实路网平滑行军靠拢，每日由 `advancePendingMerges` 动态追踪，物理贴近后方才并编，100% 守恒兵力并写入融合微光脉冲时间戳。
+
+#### 2. 弱网抗超调与零回拉同步链路（`MotionSmoothingV178.swift`, `MapRenderer.swift`, `NativeHost.swift`）
+- **根治走过头**：`PathMotionState.advance` 取消 6.0s 盲目狂奔，改为 `0.12s` 后 C¹ 指数减速、`0.35s` 优雅悬停等待服务端确认。
+- **根治被拉回**：同路径迟到包 `phaseErr < 0` 时取消反向重建拉回，改为 `0.12×–0.85×` 平缓降速等服务端追平；接入 `FrameSequenceGuard` 严丢乱序/倒退旧包、`AdaptiveJitterBuffer` 平滑动态调节 `renderDelay`（`0.06s–0.24s`）。
+
+#### 3. 战争规则预设与自动化验证（`WarRuleSettings.swift`, `V178OverhaulTests.swift`）
+- 新增「拟真硬核 / 爽快霸权 / 轻松观海 / 严格史实」四套宣纸风格一键战争规则预设；新增 `V178OverhaulTests` 覆验 3 秒断网零超调、迟到包零回拉、乱序包拦截、抖动缓冲与合兵兵力守恒。
+
 ## 17.7.0 (Build 221)
 
 ### 宋韵舆图美学复兴 × 4 级缩放 LOD × 自适应矢量城标 × 8 方位零重叠城名排布

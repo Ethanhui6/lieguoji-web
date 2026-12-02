@@ -30,6 +30,33 @@ struct WarRuleSettings: View {
                 .font(Theme.caption).foregroundStyle(Theme.ink2)
                 .padding(.horizontal, Theme.Layout.pageInset)
             if let rates {
+                // v17.8.0 一键战争规则预设（拟真硬核 / 爽快霸权 / 轻松观海 / 严格史实，#226）
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(MotionSmoothingV178.WarRulePreset.allCases) { preset in
+                        Button {
+                            GameFeel.shared.tap()
+                            let warPct = Int((preset.warRate * 100.0).rounded())
+                            let dmgPct = Int((preset.damageRate * 100.0).rounded())
+                            change("war", warPct)
+                            change("damage", dmgPct)
+                            if let model {
+                                Task { await model.setHistoricalFreedom(preset.historicalFreedom) }
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(preset.title).font(Theme.serif(14.5)).foregroundStyle(Theme.ink)
+                                Text(preset.summary).font(Theme.sans(11.2)).foregroundStyle(Theme.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12).padding(.vertical, 9)
+                            .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.line, lineWidth: 0.75))
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+                .disabled(writing)
+                .padding(.horizontal, Theme.Layout.pageInset)
                 Group2 {
                     WarRateRows(values: rates, change: change)
                     if model == nil {

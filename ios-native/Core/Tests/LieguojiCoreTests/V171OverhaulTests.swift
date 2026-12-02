@@ -104,9 +104,13 @@ final class V171OverhaulTests: XCTestCase {
         XCTAssertTrue(HistoricalEvents.isPermanentNeutral(r, nationId: swiss), "二战剧本中瑞士必须登记为永久中立国")
 
         // DeclarationEngine.pact 严禁对永久中立国宣战或由永久中立国宣战
-        if let pactHook = DeclarationEngine.pact {
-            XCTAssertTrue(pactHook(r, ger, swiss), "AI 德国不得向永久中立的瑞士宣战")
-            XCTAssertTrue(pactHook(r, swiss, fra), "永久中立的瑞士不得向邻国宣战")
+        let nationIds = r.world.nations.asArray.map(\.id.asString)
+        if let pactHook = DeclarationEngine.pact,
+           let gerIdx = nationIds.firstIndex(of: ger),
+           let swissIdx = nationIds.firstIndex(of: swiss),
+           let fraIdx = nationIds.firstIndex(of: fra) {
+            XCTAssertTrue(pactHook(gerIdx, swissIdx), "AI 德国不得向永久中立的瑞士宣战")
+            XCTAssertTrue(pactHook(swissIdx, fraIdx), "永久中立的瑞士不得向邻国宣战")
         }
 
         // 连续推进 60 天（关闭弹窗拦截以测纯外交/军事 AI），瑞士不得处于任何战争之中
@@ -234,16 +238,19 @@ final class V171OverhaulTests: XCTestCase {
         // 5B. 在现代剧本强行触发起义，核验新生政权绝不使用古代王朝名号（大秦/大汉/大唐/大宋/大明/大清/白莲）
         let forbiddenAncient = ["大秦", "大汉", "大唐", "大宋", "大明", "大清", "大周", "大商", "白莲", "黄巾", "义和团", "弥勒"]
         let beforeNations = Set(r.world.nations.asArray.compactMap(\.id.optionalString))
-        if let roc = HistoricalEvents.nationId(r, specId: "roc"),
-           let prov = r.world.provinces.asArray.first(where: { $0.controller.optionalString == roc })?.id.optionalString {
-            _ = Uprisings.raise(r, owner: roc, seed: prov, size: 3, kind: "holy")
-            for n in r.world.nations.asArray {
-                guard let nid = n.id.optionalString, !beforeNations.contains(nid) else { continue }
-                let nm = n.name.asString
-                for bad in forbiddenAncient {
-                    XCTAssertFalse(nm.contains(bad), "1931 现代剧本叛军不得生成古代王朝/邪教名号「\(nm)」")
+        if let roc = HistoricalEvents.nationId(r, specId: "roc") {
+            let capPid = Rebellion.capitalProvince(r, roc)
+            if let prov = r.world.provinces.asArray.first(where: { $0.controller.optionalString == roc && $0.id.optionalString != capPid })?.id.optionalString {
+                let raised = Regimes.raise(r, owner: roc, seed: prov, size: 3, kind: "holy")
+                XCTAssertNotNil(raised, "应能在非首都州郡触发现代起义")
+                for n in r.world.nations.asArray {
+                    guard let nid = n.id.optionalString, !beforeNations.contains(nid) else { continue }
+                    let nm = n.name.asString
+                    for bad in forbiddenAncient {
+                        XCTAssertFalse(nm.contains(bad), "1931 现代剧本叛军不得生成古代王朝/邪教名号「\(nm)」")
+                    }
+                    XCTAssertEqual(n.polity.asString, "Republic", "现代剧本新生起义政权应为现代共和制，而非古代帝制")
                 }
-                XCTAssertEqual(n.polity.asString, "Republic", "现代剧本新生起义政权应为现代共和制，而非古代帝制")
             }
         }
     }

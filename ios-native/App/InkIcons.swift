@@ -24,6 +24,8 @@ enum InkGlyph: String, CaseIterable {
     case chevronDown, chevronRight, computer
     // 4.2.6 地形工坊 12 枚独立规范矢量图标（深海、丘陵、高原、雪峰独立成符，告别复用雷同）
     case trench, hill, plateau, peak
+    // 17.2.0 专业舆图制图 3 枚新笔刷图标（分支河流笔、地质山脊笔、自然海岸雕琢笔）
+    case river, ridge, coast
 }
 
 struct InkIcon: View {
@@ -94,8 +96,8 @@ struct InkIcon: View {
         case .chevronDown: return .chevronDown
         case .chevronRight: return .chevronRight
         case .computer: return .computer
-        // 地形工坊 12 枚专用几何地貌笔刷保留既有规范矢量路径
-        case .sea, .trench, .lake, .plain, .hill, .plateau, .mountain, .peak, .island, .raise, .lower, .smooth:
+        // 地形工坊 15 枚专用几何地貌笔刷保留既有规范矢量路径
+        case .sea, .trench, .lake, .plain, .hill, .plateau, .mountain, .peak, .island, .raise, .lower, .smooth, .river, .ridge, .coast:
             return nil
         }
     }
@@ -373,6 +375,16 @@ struct InkAccentPath: Shape {
             // 群岛双屿轮廓面
             p.move(to: pt(4.4, 15.2)); p.addQuadCurve(to: pt(12.2, 15.2), control: pt(8.3, 9.2)); p.closeSubpath()
             p.move(to: pt(13.2, 13.6)); p.addQuadCurve(to: pt(19.4, 13.6), control: pt(16.3, 8.8)); p.closeSubpath()
+        case .river:
+            // 河流干支流交汇处浅水润色
+            p.addEllipse(in: CGRect(origin: pt(10.0, 12.0), size: CGSize(width: 4.0 * k, height: 4.0 * k)))
+        case .ridge:
+            // 地质山脊主峰脊影
+            p.move(to: pt(3.8, 18.0)); p.addLine(to: pt(11.6, 5.6)); p.addLine(to: pt(14.8, 13.6)); p.closeSubpath()
+        case .coast:
+            // 海岸半岛轮廓面
+            p.move(to: pt(3.6, 5.6)); p.addLine(to: pt(11.4, 5.6)); p.addQuadCurve(to: pt(13.0, 13.2), control: pt(15.2, 9.2))
+            p.addQuadCurve(to: pt(9.8, 18.6), control: pt(9.2, 16.0)); p.addLine(to: pt(3.6, 18.6)); p.closeSubpath()
         case .trophy:
             p.move(to: pt(7.2, 6.2)); p.addLine(to: pt(16.8, 6.2)); p.addQuadCurve(to: pt(12, 13.8), control: pt(16.2, 12.2))
             p.addQuadCurve(to: pt(7.2, 6.2), control: pt(7.8, 12.2)); p.closeSubpath()
@@ -453,6 +465,23 @@ struct InkPath: Shape {
             p.move(to: pt(3.6, 10.4)); p.addCurve(to: pt(20.4, 10.4), control1: pt(8.6, 5.2), control2: pt(15.4, 15.6))
             p.move(to: pt(3.6, 16.8)); p.addLine(to: pt(20.4, 16.8))
             p.move(to: pt(9.0, 19.4)); p.addLine(to: pt(15.0, 19.4))
+        case .river:
+            // 分支河流笔：婉转干流 + 两侧锐角汇入支流，一眼辨识树状水系。
+            p.move(to: pt(7.0, 4.0)); p.addCurve(to: pt(16.6, 20.0), control1: pt(13.0, 8.8), control2: pt(8.4, 15.2))
+            p.move(to: pt(17.4, 5.2)); p.addQuadCurve(to: pt(11.2, 11.4), control: pt(15.2, 9.8))
+            p.move(to: pt(5.0, 12.6)); p.addQuadCurve(to: pt(12.0, 15.8), control: pt(7.6, 15.2))
+        case .ridge:
+            // 地质山脊笔：斜贯主脊线 + 两侧鱼骨状余脉支脊。
+            p.move(to: pt(4.0, 19.0)); p.addLine(to: pt(10.8, 10.2)); p.addLine(to: pt(19.8, 5.0))
+            p.move(to: pt(8.4, 13.4)); p.addLine(to: pt(5.2, 9.6))
+            p.move(to: pt(10.8, 10.2)); p.addLine(to: pt(14.8, 15.8))
+            p.move(to: pt(15.2, 7.6)); p.addLine(to: pt(19.4, 12.0))
+        case .coast:
+            // 自然海岸雕琢笔：曲折峡湾海岬岸线 + 浪花点缀。
+            p.move(to: pt(6.2, 4.0)); p.addCurve(to: pt(12.2, 11.8), control1: pt(14.0, 6.2), control2: pt(7.2, 9.6))
+            p.addCurve(to: pt(7.6, 20.0), control1: pt(16.2, 14.0), control2: pt(11.6, 17.8))
+            p.move(to: pt(15.6, 8.0)); p.addQuadCurve(to: pt(19.6, 8.0), control: pt(17.6, 6.6))
+            p.move(to: pt(15.0, 16.4)); p.addQuadCurve(to: pt(19.8, 16.4), control: pt(17.4, 15.0))
         case .nation:
             // 重檐城楼：飞檐、殿柱、城台与门拱。
             p.move(to: pt(2.5, 8.6)); p.addQuadCurve(to: pt(12, 3.6), control: pt(8, 7.6)); p.addQuadCurve(to: pt(21.5, 8.6), control: pt(16, 7.6))

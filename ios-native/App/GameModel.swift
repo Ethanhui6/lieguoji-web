@@ -1198,7 +1198,7 @@ import LieguojiCore
         controller.activeHistoricalRegion = ""
         editorOptions = options
         let seed = options.seed.isEmpty ? String(UInt32.random(in: 0...UInt32.max)) : options.seed
-        let heights = TerrainGenerator.generate(graph: activeInputs.grid, seed: seed, template: options.template)
+        let heights = TerrainGenerator.generateRealistic(graph: activeInputs.grid, seed: seed, template: options.template)
         let ed = MapEditor(inputs: activeInputs, heights: heights, seed: seed, template: options.template, controller: controller)
         ed.nations = min(ed.maxNations, options.nations)
         ed.provinces = min(ed.maxProvinces, options.provinceCount)
@@ -4030,6 +4030,7 @@ extension GameModel {
         o.precipitation = Double(climate.rain); o.temperatureOffset = Double(climate.temperature)
         o.north = Double(climate.north) / 100; o.south = Double(min(climate.south, climate.north - 10)) / 100
         o.organicBorders = true
+        o.realisticGeography = true
         o.historicalScenario = historicalScenario
         o.historicalRoute = historicalScenario?.historicalRoute ?? "historical"
         o.eventControl = historicalScenario?.eventControl ?? (historicalScenario != nil ? "decide" : nil)

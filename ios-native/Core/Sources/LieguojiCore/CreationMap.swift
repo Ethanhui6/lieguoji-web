@@ -39,21 +39,33 @@ public enum CreationMap {
 
     /// originalClimate + originalBiomeIds：格网自身的降水、气温与河流，按原作 Biomes.define 定群系。
     /// 历史剧本模式下（`historicalRegion != nil && != .custom`）叠加真实大河流域冲积平原水源，避免尼罗河谷/长江/莱茵河流域误判荒漠。
-    static func biomes(_ x: Inputs, elevations h: [Int], historicalRegion: HistoricalRegion? = nil) -> (ids: [UInt8], paths: [[Int]]) {
+    static func biomes(_ x: Inputs, elevations h: [Int], historicalRegion: HistoricalRegion? = nil, realisticHydrology: Climate.Hydrology? = nil) -> (ids: [UInt8], paths: [[Int]]) {
         let g = x.grid, d = x.document
         let heights = h.map { UInt8(min(100, max(0, $0))) }
         let climate = Climate.grid(heights, g.cellsX, g.cellsY)
         let useRealRivers = (historicalRegion != nil && historicalRegion != .custom)
-        let rivers: Climate.Rivers? = useRealRivers ? nil : Climate.rivers(points: d.points, triangles: d.triangles, neighbors: g.neighbors, h, climate.precipitation)
+        let useHydro = (!useRealRivers && realisticHydrology != nil)
+        let rivers: Climate.Rivers? = (useRealRivers || useHydro) ? nil : Climate.rivers(points: d.points, triangles: d.triangles, neighbors: g.neighbors, h, climate.precipitation)
         let realRiverMask = useRealRivers ? HistoricalGeography.riverNearMask(region: historicalRegion!, points: g.points, width: g.width, height: g.height) : []
         var ids = [UInt8](repeating: 0, count: h.count)
         for cell in h.indices {
             let nearReal = useRealRivers && cell < realRiverMask.count && realRiverMask[cell]
+            let hydroRiver = useHydro && cell < (realisticHydrology?.riverMask.count ?? 0) && (realisticHydrology?.riverMask[cell] ?? false)
             let procRiverId = rivers?.riverIds[cell] ?? 0
-            let riverBoost: Double = nearReal ? 6.5 : (procRiverId != 0 ? max(Double(rivers?.flux[cell] ?? 0) / 10, 2) : 0)
+            let riverBoost: Double
+            if nearReal {
+                riverBoost = 6.5
+            } else if hydroRiver {
+                let q = cell < (realisticHydrology?.flux.count ?? 0) ? (realisticHydrology?.flux[cell] ?? 0) : 0
+                riverBoost = min(14.0, max(3.0, pow(max(1.0, q), 0.35) * 1.4))
+            } else if procRiverId != 0 {
+                riverBoost = max(Double(rivers?.flux[cell] ?? 0) / 10, 2)
+            } else {
+                riverBoost = 0
+            }
             var sum = Double(climate.precipitation[cell]) + riverBoost, n = 1.0
             for j in g.neighbors[cell] where h[j] >= 20 { sum += Double(climate.precipitation[j]); n += 1 }
-            ids[cell] = UInt8(Climate.biome(moisture: jsRound(4 + sum / n), temperature: Int(climate.temperature[cell]), height: Double(h[cell]), hasRiver: nearReal || procRiverId != 0))
+            ids[cell] = UInt8(Climate.biome(moisture: jsRound(4 + sum / n), temperature: Int(climate.temperature[cell]), height: Double(h[cell]), hasRiver: nearReal || hydroRiver || procRiverId != 0))
         }
         return (ids, rivers?.paths ?? [])
     }
@@ -350,6 +362,335 @@ public enum CreationMap {
         return out
     }
 
+    // MARK: v17.2.0 真实树状分支河流网格（幂律河宽、切线汇口、坡度曲流、三角洲与内陆湖泊）
+
+    /// 按流域汇水量与坡度生成带主干—支流—溪流分级、入海三角洲和湖泊的真实河流三角网 `[Float]`。
+    public static func buildRealisticRivers(_ x: Inputs, elevations h: [Int], hydrology: Climate.Hydrology) -> [Float] {
+        let g = x.grid
+        var mids = [Int64: (Double, Double)]()
+        mids.reserveCapacity(x.edges.a.count)
+        for k in x.edges.a.indices {
+            let a = x.edges.a[k], b = x.edges.b[k], s = x.edges.segments[k]
+            mids[Int64(min(a, b)) << 32 | Int64(max(a, b))] = ((s.0 + s.2) / 2, (s.1 + s.3) / 2)
+        }
+        let densityScale = max(0.75, Double(h.count) / 20000.0)
+        let baseUnit = Native.fr(0.125) / worldPerMap
+        var out = [Float]()
+        out.reserveCapacity(hydrology.branches.count * 360 + hydrology.lakes.count * 180)
+
+        func edgeMid(_ a: Int, _ b: Int) -> (Double, Double) {
+            mids[Int64(min(a, b)) << 32 | Int64(max(a, b))] ?? g.points[b]
+        }
+
+        func borderPoint(_ cell: Int) -> (Double, Double) {
+            let (px, py) = g.points[cell]
+            let m = min(py, g.height - py, px, g.width - px)
+            if m == py { return (px, 0) }
+            if m == g.height - py { return (px, g.height) }
+            if m == px { return (0, py) }
+            return (g.width, py)
+        }
+
+        /// 将采样点序列与对应汇水量绘制成防扭转斜接河带。
+        func emitPowerLawRibbon(_ pts: [(Double, Double)], widths: [Double], into out: inout [Float]) {
+            let n = pts.count
+            guard n >= 2, widths.count == n else { return }
+            var segNormals = [(Double, Double)]()
+            segNormals.reserveCapacity(n - 1)
+            for i in 0..<(n - 1) {
+                let dx = pts[i + 1].0 - pts[i].0
+                let dy = pts[i + 1].1 - pts[i].1
+                let d = max(1e-6, hypot(dx, dy))
+                segNormals.append((-dy / d, dx / d))
+            }
+            var left = [(Double, Double)]()
+            var right = [(Double, Double)]()
+            left.reserveCapacity(n)
+            right.reserveCapacity(n)
+            for i in 0..<n {
+                let nPrev = segNormals[max(0, i - 1)]
+                let nNext = segNormals[min(n - 2, i)]
+                let sx = nPrev.0 + nNext.0, sy = nPrev.1 + nNext.1
+                let sLen = hypot(sx, sy)
+                let ux: Double, uy: Double, miterMult: Double
+                if sLen < 1e-4 {
+                    ux = nNext.0; uy = nNext.1; miterMult = 1.0
+                } else {
+                    ux = sx / sLen; uy = sy / sLen
+                    let dot = max(0.52, abs(ux * nNext.0 + uy * nNext.1))
+                    miterMult = min(1.38, 1.0 / dot)
+                }
+                let r = widths[i] * 0.5 * miterMult
+                left.append((pts[i].0 + ux * r, pts[i].1 + uy * r))
+                right.append((pts[i].0 - ux * r, pts[i].1 - uy * r))
+            }
+            for i in 0..<(n - 1) {
+                for p in [left[i], right[i], left[i + 1], right[i], right[i + 1], left[i + 1]] {
+                    out.append(Float(p.0))
+                    out.append(Float(p.1))
+                }
+            }
+        }
+
+        for branch in hydrology.branches {
+            let cells = branch.cells
+            guard cells.count >= 2 else { continue }
+            var rawPts = [(Double, Double)]()
+            var rawFlux = [Double]()
+            var rawElev = [Int]()
+            rawPts.reserveCapacity(cells.count)
+            rawFlux.reserveCapacity(cells.count)
+            rawElev.reserveCapacity(cells.count)
+
+            for (idx, c) in cells.enumerated() {
+                let q = idx < branch.fluxes.count ? branch.fluxes[idx] : (branch.fluxes.last ?? 45.0)
+                if c == -1 {
+                    rawPts.append(borderPoint(cells[max(0, idx - 1)]))
+                    rawFlux.append(q)
+                    rawElev.append(20)
+                } else if c >= 0 && c < h.count {
+                    if h[c] < 20 && idx > 0 && cells[idx - 1] >= 0 {
+                        // 精确止于海岸中点（不冲入深海、不悬空断头）
+                        rawPts.append(edgeMid(cells[idx - 1], c))
+                        rawFlux.append(q)
+                        rawElev.append(19)
+                    } else {
+                        rawPts.append(g.points[c])
+                        rawFlux.append(q)
+                        rawElev.append(h[c])
+                    }
+                }
+            }
+            guard rawPts.count >= 2 else { continue }
+
+            // 坡度自适应曲流（平原柔和 S 弯，山地峡谷直切）+ 支流切线顺流汇入干流
+            var ctrlPts = [(Double, Double)]()
+            var ctrlFlux = [Double]()
+            ctrlPts.reserveCapacity(rawPts.count * 2)
+            ctrlFlux.reserveCapacity(rawPts.count * 2)
+            let lastIdx = rawPts.count - 1
+            for i in 0...lastIdx {
+                ctrlPts.append(rawPts[i])
+                ctrlFlux.append(rawFlux[i])
+                if i == lastIdx { break }
+                let p1 = rawPts[i], p2 = rawPts[i + 1]
+                let q1 = rawFlux[i], q2 = rawFlux[i + 1]
+                let dx = p2.0 - p1.0, dy = p2.1 - p1.1
+                let dist = hypot(dx, dy)
+                guard dist > 2.2 else { continue }
+                let slope = abs(rawElev[i] - rawElev[i + 1])
+
+                // 支流末段：按干流下游切向弯曲顺流汇入（30°–55° 锐角交汇）
+                if branch.isTributary && i == lastIdx - 1, let cdir = branch.confluenceDir {
+                    let guideDist = min(dist * 0.46, 8.0)
+                    let gx = p2.0 - cdir.0 * guideDist * 0.65 - (dx / dist) * guideDist * 0.35
+                    let gy = p2.1 - cdir.1 * guideDist * 0.65 - (dy / dist) * guideDist * 0.35
+                    ctrlPts.append((gx, gy))
+                    ctrlFlux.append((q1 + q2) * 0.5)
+                    continue
+                }
+
+                // 依据地形坡度计算曲流振幅：平原（slope <= 2 && elev < 42）蜿蜒优雅；高山峡谷（slope >= 5）平直切谷
+                let flatness = slope <= 1 ? 1.0 : (slope <= 3 ? 0.65 : (slope <= 5 ? 0.28 : 0.08))
+                let plainBonus = rawElev[i] < 40 ? 1.25 : 0.72
+                let sign: Double = ((branch.id + i) % 2 == 0) ? 1.0 : -1.0
+                let meander = min(dist * 0.24, (0.95 + Double(branch.strahlerOrder) * 0.42) * flatness * plainBonus)
+                let nx = -dy / dist, ny = dx / dist
+                if dist > 8.5 && flatness > 0.5 {
+                    // 长平原河段插入双侧 S 弯控制点
+                    ctrlPts.append(((p1.0 * 2 + p2.0) / 3 + nx * meander * sign, (p1.1 * 2 + p2.1) / 3 + ny * meander * sign))
+                    ctrlFlux.append((q1 * 2 + q2) / 3)
+                    ctrlPts.append(((p1.0 + p2.0 * 2) / 3 - nx * meander * 0.62 * sign, (p1.1 + p2.1 * 2) / 3 - ny * meander * 0.62 * sign))
+                    ctrlFlux.append((q1 + q2 * 2) / 3)
+                } else if meander > 0.35 {
+                    ctrlPts.append(((p1.0 + p2.0) * 0.5 + nx * meander * sign, (p1.1 + p2.1) * 0.5 + ny * meander * sign))
+                    ctrlFlux.append((q1 + q2) * 0.5)
+                }
+            }
+
+            // 三次贝塞尔高密插值，并同步插值每点累积汇水量以驱动幂律河宽
+            var smoothPts = [ctrlPts[0]]
+            var smoothFlux = [ctrlFlux[0]]
+            let cn = ctrlPts.count
+            func handle(_ at: Int, _ sign: Double, _ segLen: Double) -> (Double, Double) {
+                let p = ctrlPts[at]
+                if at == 0 || at == cn - 1 { return p }
+                let before = ctrlPts[at - 1], after = ctrlPts[at + 1]
+                let d = hypot(after.0 - before.0, after.1 - before.1)
+                guard d > 1e-5 else { return p }
+                let k = min(segLen * 0.38, d * 0.25)
+                return (p.0 + sign * (after.0 - before.0) / d * k, p.1 + sign * (after.1 - before.1) / d * k)
+            }
+            for i in 0..<(cn - 1) {
+                let a = ctrlPts[i], b = ctrlPts[i + 1]
+                let qa = ctrlFlux[i], qb = ctrlFlux[i + 1]
+                let segLen = hypot(b.0 - a.0, b.1 - a.1)
+                let c = handle(i, 1, segLen), d = handle(i + 1, -1, segLen)
+                let steps = max(4, min(10, Int((segLen * worldPerMap * 1.1 + 4.0).rounded())))
+                for s in 1...steps {
+                    let t = Double(s) / Double(steps)
+                    if s == steps {
+                        smoothPts.append(b)
+                        smoothFlux.append(qb)
+                    } else {
+                        let u = 1.0 - t
+                        let u2 = u * u, u3 = u2 * u, t2 = t * t, t3 = t2 * t
+                        let px = u3 * a.0 + 3 * u2 * t * c.0 + 3 * u * t2 * d.0 + t3 * b.0
+                        let py = u3 * a.1 + 3 * u2 * t * c.1 + 3 * u * t2 * d.1 + t3 * b.1
+                        smoothPts.append((px, py))
+                        smoothFlux.append(qa + (qb - qa) * t)
+                    }
+                }
+            }
+
+            // 流域面积幂律河宽：w ∝ (Q / densityScale)^0.45，源头纤细、每汇支流真实阶梯增宽、入海口微喇叭展开
+            let totalPts = smoothPts.count
+            let orderBoost = branch.strahlerOrder >= 3 ? 1.15 : (branch.strahlerOrder == 2 ? 0.94 : 0.72)
+            var widths = [Double]()
+            widths.reserveCapacity(totalPts)
+            for i in 0..<totalPts {
+                let normQ = max(12.0, smoothFlux[i] / densityScale)
+                let prog = Double(i) / Double(max(1, totalPts - 1))
+                // 源头前 15% 优雅收尖
+                let headTaper = prog < 0.15 ? (0.32 + 0.68 * (prog / 0.15)) : 1.0
+                // 干流入海口喇叭张开；支流末段平滑收束融入干流
+                let mouthFactor: Double
+                if branch.mouthIsOcean && prog > 0.85 {
+                    mouthFactor = 1.0 + pow((prog - 0.85) / 0.15, 1.5) * 0.42
+                } else if branch.isTributary && prog > 0.90 {
+                    mouthFactor = 0.88
+                } else {
+                    mouthFactor = 1.0
+                }
+                let rawW = (0.28 + pow(normQ / 46.0, 0.45) * 0.78) * orderBoost * headTaper * mouthFactor * baseUnit
+                widths.append(min(baseUnit * 3.8, max(baseUnit * 0.24, rawW)))
+            }
+            emitPowerLawRibbon(smoothPts, widths: widths, into: &out)
+
+            // 大河入海口冲积三角洲分汊（Strahler >= 3 且沿海平坦）
+            if branch.mouthIsOcean && !branch.isTributary && branch.strahlerOrder >= 3 && rawPts.count >= 4 {
+                let preElev = rawElev[max(0, rawElev.count - 2)]
+                if preElev < 38 {
+                    let splitIdx = max(0, smoothPts.count - 10)
+                    let mouthPt = smoothPts[smoothPts.count - 1]
+                    let splitPt = smoothPts[splitIdx]
+                    let dx = mouthPt.0 - splitPt.0, dy = mouthPt.1 - splitPt.1
+                    let dLen = hypot(dx, dy)
+                    if dLen > 3.0 {
+                        let nx = -dy / dLen, ny = dx / dLen
+                        let spread = min(9.5, max(3.6, dLen * 0.42))
+                        let wBase = (widths.last ?? baseUnit) * 0.56
+                        for side in [-1.0, 1.0] {
+                            let midPt = ((splitPt.0 + mouthPt.0) * 0.5 + nx * spread * 0.65 * side,
+                                         (splitPt.1 + mouthPt.1) * 0.5 + ny * spread * 0.65 * side)
+                            let tipPt = (mouthPt.0 + nx * spread * side - dx / dLen * 0.4,
+                                         mouthPt.1 + ny * spread * side - dy / dLen * 0.4)
+                            let arm = riverPath([splitPt, midPt, tipPt])
+                            let armW = arm.indices.map { k in
+                                let t = Double(k) / Double(max(1, arm.count - 1))
+                                return wBase * (0.72 + 0.35 * t)
+                            }
+                            emitPowerLawRibbon(arm, widths: armW, into: &out)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 内陆淡水湖与尾闾咸水湖柔润水带渲染（复用水系着色器自动呈现湖岸柔影）
+        for lake in hydrology.lakes where lake.cells.count >= 4 {
+            let cx = lake.center.0, cy = lake.center.1
+            // 按极角分 16 扇区取外包络半径，生成平滑闭合有机湖面条带
+            let sectors = 16
+            var maxRad = [Double](repeating: max(2.2, lake.radius * 0.45), count: sectors)
+            for c in lake.cells where c >= 0 && c < g.points.count {
+                let dx = g.points[c].0 - cx, dy = g.points[c].1 - cy
+                let ang = atan2(dy, dx)
+                let norm = ang < 0 ? ang + Double.pi * 2.0 : ang
+                let sec = min(sectors - 1, Int(norm / (Double.pi * 2.0) * Double(sectors)))
+                let r = hypot(dx, dy) + 1.8
+                if r > maxRad[sec] { maxRad[sec] = r }
+            }
+            var smoothR = maxRad
+            for s in 0..<sectors {
+                let prev = maxRad[(s + sectors - 1) % sectors]
+                let next = maxRad[(s + 1) % sectors]
+                smoothR[s] = min(22.0, (prev + maxRad[s] * 2.0 + next) * 0.25)
+            }
+            // 用多段径向扇形条带填充湖泊（中心作为内岸、轮廓作为外岸）
+            for s in 0..<sectors {
+                let a0 = Double(s) / Double(sectors) * Double.pi * 2.0
+                let a1 = Double(s + 1) / Double(sectors) * Double.pi * 2.0
+                let r0 = smoothR[s], r1 = smoothR[(s + 1) % sectors]
+                let p0 = (cx + cos(a0) * r0, cy + sin(a0) * r0)
+                let p1 = (cx + cos(a1) * r1, cy + sin(a1) * r1)
+                let m0 = (cx + cos(a0) * 0.12, cy + sin(a0) * 0.12)
+                let m1 = (cx + cos(a1) * 0.12, cy + sin(a1) * 0.12)
+                for p in [p0, m0, p1, m0, m1, p1] {
+                    out.append(Float(p.0))
+                    out.append(Float(p.1))
+                }
+            }
+        }
+        return out
+    }
+
+    /// v17.2.0 文化绑定江河命名：依干流流经主要文化圈确定性生成古雅江河名（供地图注记与州郡渡河防御使用）。
+    public static func nameRealisticRivers(
+        hydrology: Climate.Hydrology,
+        graph: TerrainGraph,
+        provinces: [JS],
+        cultureOfProvince: (String) -> String,
+        scale: Double,
+        seed: String
+    ) -> [Int: String] {
+        let eastPrefixes = ["青", "苍", "白", "碧", "澄", "岷", "洛", "淇", "潇", "湘", "沅", "泾", "渭", "淮", "汾", "辽", "澜", "沧", "玉", "金", "龙", "云", "凤", "赤", "玄", "灵"]
+        let eastSuffixes = ["江", "河", "水", "溪", "川"]
+        let euroRoots = ["莱茵", "多瑙", "易北", "塞纳", "卢瓦", "罗纳", "第聂", "奥得", "维斯", "阿诺", "泰伯", "伊萨", "莫泽", "美因", "萨瓦", "德拉", "奥卡", "卡马", "涅瓦", "艾冯"]
+        let jpRoots = ["信浓", "利根", "木曾", "淀", "北上", "筑后", "石狩", "富士", "最上", "阿武", "天龙", "吉野"]
+        let aridRoots = ["底格", "幼发", "尼罗", "阿姆", "锡尔", "约旦", "奥伦", "塔里", "赫尔", "印度"]
+
+        var usedNames = Set<String>()
+        var result = [Int: String]()
+        let safeScale = max(1e-6, scale)
+
+        for br in hydrology.branches where !br.isTributary || br.strahlerOrder >= 2 {
+            let midCell = br.cells[br.cells.count / 2]
+            guard midCell >= 0 && midCell < graph.points.count else { continue }
+            let mx = graph.points[midCell].0 * safeScale
+            let my = graph.points[midCell].1 * safeScale
+            var bestProvId = ""
+            var bestD2 = Double.infinity
+            for p in provinces {
+                let dx = p.center.x.asNumber - mx, dy = p.center.y.asNumber - my
+                let d2 = dx * dx + dy * dy
+                if d2 < bestD2 { bestD2 = d2; bestProvId = p.id.asString }
+            }
+            let culture = bestProvId.isEmpty ? "chinese" : cultureOfProvince(bestProvId)
+            let h = Opening.hash("\(seed)/river/\(br.id)")
+            var candidate = ""
+            for tries in 0..<8 {
+                let idx = Int((h &+ UInt32(tries) &* 37) % 997)
+                switch culture {
+                case "chinese", "korean", "vietnamese":
+                    let p1 = eastPrefixes[idx % eastPrefixes.count]
+                    let p2 = br.strahlerOrder >= 3 ? "" : eastPrefixes[(idx / 7 + 3) % eastPrefixes.count]
+                    let suf = br.strahlerOrder >= 3 ? (idx % 2 == 0 ? "江" : "河") : eastSuffixes[idx % eastSuffixes.count]
+                    candidate = (p2 == p1 ? p1 : (p1 + p2)) + suf
+                case "japanese":
+                    candidate = jpRoots[idx % jpRoots.count] + (br.strahlerOrder >= 2 ? "川" : "溪")
+                case "arab", "persian", "turkic", "egyptian", "indian", "tibetan":
+                    candidate = aridRoots[idx % aridRoots.count] + (br.strahlerOrder >= 3 ? "大河" : "河")
+                default:
+                    candidate = euroRoots[idx % euroRoots.count] + (br.strahlerOrder >= 3 ? "大河" : "河")
+                }
+                if usedNames.insert(candidate).inserted { break }
+            }
+            if !candidate.isEmpty { result[br.id] = candidate }
+        }
+        return result
+    }
+
     // MARK: 国名框（original-labels47 stateLabelBoxes47）
 
     static func labelBoxes(_ g: TerrainGraph, _ groupOf: (Int) -> String?, hidden: (String, Int) -> Bool) -> [(key: String, x: Double, y: Double, width: Double, height: Double, fontMax: Double, fontMin: Double)] {
@@ -385,10 +726,10 @@ public enum CreationMap {
     }
 
     /// buildWorldMap：`{bin, meta}`（bin 为 base64）与格子所属辖区（labelGrid 用）。
-    public static func build(_ x: Inputs, run r: JS, elevations h: [Int], seed: String, template: String, historicalRegion: HistoricalRegion? = nil, wastelandCells: [Bool]? = nil) -> (map: JS, cells: [Int]) {
+    public static func build(_ x: Inputs, run r: JS, elevations h: [Int], seed: String, template: String, historicalRegion: HistoricalRegion? = nil, wastelandCells: [Bool]? = nil, realisticHydrology: Climate.Hydrology? = nil) -> (map: JS, cells: [Int]) {
         let g = x.grid, w = r.world, sc = r.scale.asNumber
         let province = CreationStatics.cellProvinces(x.document, elevations: h, provinces: w.provinces.asArray, scale: sc, wastelandCells: wastelandCells)
-        let (ids, paths) = biomes(x, elevations: h, historicalRegion: historicalRegion)
+        let (ids, paths) = biomes(x, elevations: h, historicalRegion: historicalRegion, realisticHydrology: realisticHydrology)
         let rgb = biomeRGB(g, ids)
         let coastSegments = coast(x, elevations: h)
         let hiRes = h.count > 25_000
@@ -397,6 +738,8 @@ public enum CreationMap {
         let riverFloats: [Float]
         if let reg = historicalRegion, reg != .custom {
             riverFloats = HistoricalGeography.buildRiverMesh(region: reg, elevations: h, graph: g)
+        } else if let hydro = realisticHydrology {
+            riverFloats = buildRealisticRivers(x, elevations: h, hydrology: hydro)
         } else {
             riverFloats = rivers(x, elevations: h, paths: paths)
         }

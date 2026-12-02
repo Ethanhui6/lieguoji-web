@@ -1,85 +1,113 @@
-# 列国纪 UI / 交互设计规范与开发审查提示词（v2.0.2 起执行）
+# 列国纪 UI / UX 权威设计规范速查总表（V17.2+ 统一标准）
 
-本规范将玩家指定的四项交互与视觉参考原则深度融入《列国纪》宣纸宋代舆图美学体系，作为后续**所有新页面、弹窗、浮层、动画与图标开发**的统一标准。
-
----
-
-## 一、四大核心设计法则（来源融合）
-
-### 1. 物理手势与自然阻尼（Gestures · Emil Kowalski `/gestures`）
-- **半屏/全屏面板手柄（Grabber）**：所有自定义纸张面板顶部统一显示居中暖墨手柄（`SheetGrabber`，`38 × 4pt`，`Theme.ink.opacity(0.24)`），明确暗示可拖拽关闭；严禁在隐藏系统拖拽条后缺失自定义手柄。
-- **1:1 跟手与连续反馈**：拖拽面板或浮层时手指位移 1:1 跟手，遮罩透明度随位移连续插值；超过阈值或轻甩即关闭，反向越界拖拽采用弹性阻尼（rubber-band）。
-- **悬浮胶囊/回放控制条**：底部/顶部悬浮控制板支持一键折叠为紧凑胶囊（或下划收起），不遮挡主舆图视野；地图浮层必须按明确层级隔离（回放浮层 `.zIndex(100)` 严禁被底部/侧边图例或省份弹窗抢占）。
-
-### 2. 视觉对齐（Optical Alignment · 逸风的 UI 咒语）
-- **统一纵轴线（Alignment Rails）**：
-  - 页面卡片外边距 `Theme.Layout.pageInset = 16pt`
-  - 节标题与面板头部水平边距 `Theme.Layout.sectionInset = 20pt`
-  - 卡片内边距 `Theme.Layout.cardPadding = 14pt`
-  - 列表项左侧图标固定通道 `Theme.Layout.iconGutter = 22pt`（无论图标自身宽窄，所有主副标题左侧必须落在同一条垂直基准线上）
-- **非对称图标几何中心校正**：
-  - 播放三角 `.play` 视觉向右偏 `x: +1.2pt`
-  - 倒放双三角 `.rewind` 视觉向左偏 `x: -0.8pt`
-  - 定位准星 `.locate`、皇冠 `.crown` 等上重下轻图标微调 `y: -0.4pt`
-- **对称页头**：弹窗页头与奏折页头居中或左右严格等距，关闭按钮统一 `44 × 44pt` 有效热区。
-
-### 3. 渐进式披露（Progressive Disclosure · WWDC17）
-- **首屏克制**：每个面板首屏只保留最高频、最核心的 3~5 项操作或指标。
-- **最多两层**：低频/进阶参数（如新建世界的气候与纬度微调、国家页详细宗室谱系、诏令高级选项、回放详细统计）收入带摘要的折叠栏（`FoldSection`）或二级子页，**严禁超过两层嵌套**。
-- **空态与单帧可引导**：任何功能在数据尚少（例如刚开局只有 1 帧回放）时，不得让按钮静默失效，必须提供清晰反馈与一键引导动作。
-
-### 4. 临界阻尼弹簧动画（Spring Animation · WWDC23）
-- **位移/展开/面板统一临界阻尼弹簧（默认不回弹）**：
-  - `Motion.tap`：`.spring(response: 0.26, dampingFraction: 0.96)`（按压与选中切换，干脆利落）
-  - `Motion.panel`：`.spring(response: 0.36, dampingFraction: 0.98)`（面板展开、折叠、浮层进出，跟手无拖尾）
-  - `Motion.drift`：`.spring(response: 0.52, dampingFraction: 0.98)`（数值条、进度条、大卡片重排）
-  - `Motion.stamp`：`.spring(response: 0.32, dampingFraction: 0.68)`（仅用于朱砂印章落印等仪式感反馈）
-- **非位移属性（透明度/颜色）保持短促缓出**：
-  - `Motion.fade`：`.easeOut(duration: 0.18)`
-  - `Motion.reveal`：`.easeOut(duration: 0.42)`
-- **性能铁律**：严禁在 60fps `TimelineView` / `Canvas` 中调用离屏 `.blur(radius:)`，严禁对高频动画 `CAShapeLayer` 开启 `shadowRadius`；改用多层低透明径向墨晕替代。
+> **强制适用范围**：本规范是《列国纪》全部新页面、弹窗、抽屉、工具栏、编辑器、地图图层与动效的**唯一视觉真相源**。**任何 AI 模型、任何新会话**在动工设计或编写 UI 前，必须严格对照本文件全部 7 张标准表执行，严禁自创风格或漂移色值。
 
 ---
 
-## 二、视觉 Token 强制标准
+## 一、核心色彩与材质 Token 表（严禁自造色值）
 
-### 字体五阶体系（全局唯一字族：全字库正楷 `TW-Kai`）
-**全局严禁出现 `.font(.system(...))`**，数字/等宽标注使用 `Theme.kai(...).monospacedDigit()`。
+| 语义角色 | Swift Token | 实证 Hex / Alpha | 代码来源 | 允许使用场景 | 严禁误用 |
+|---|---|---|---|---|---|
+| 宣纸主底色 | `Theme.paper` | `#F5F0E6` | `ios-native/App/LieguojiApp.swift:61` | 整页背景、底部抽屉主纸面（配合 `MemorialPaper`） | 严禁纯白 `#FFFFFF` 或灰冷底色 |
+| 亮宣纸卡片面 | `Theme.paperLight` / `Theme.paper2` | `#FAF7F0` | `ios-native/App/LieguojiApp.swift:62-63` | 独立内容卡、未选中芯片、输入底框 | 严禁半透明毛玻璃导致白边 |
+| 浅绢次级底衬 | `Theme.wash` | `#EBE4D8` | `ios-native/App/LieguojiApp.swift:68` | 分段器轨道底色、进度条底槽、折栏收起底衬 | 严禁用于大面积主背景 |
+| 松烟主墨 | `Theme.ink` | `#241D17` | `ios-native/App/LieguojiApp.swift:64` | 标题、正文、高优数据、激活图标 | 严禁纯黑 `#000000` |
+| 辅助灰墨 | `Theme.ink2` | `#5E564E` | `ios-native/App/LieguojiApp.swift:65` | 副标题、注脚、单位字、未选图标 | 严禁低于 WCAG AA 的过浅灰 |
+| 极细淡墨线 | `Theme.hairline` | `#241D17 @ 11%` | `ios-native/App/LieguojiApp.swift:66` | 卡片分割线、`EditorialDivider`（`0.75pt`） | 严禁 `≥1.5pt` 粗黑线 |
+| 柔润纸边线 | `Theme.line` | `#241D17 @ 16%` | `ios-native/App/LieguojiApp.swift:67` | 次级按钮外框、输入框边线 | 严禁嵌套块层层套双框 |
+| 朱砂印红（主强调） | `Theme.seal` / `Theme.danger` | `#A83226` | `ios-native/App/LieguojiApp.swift:69` | 主按钮、选中态、篆刻印章、战事警示 | 严禁大面积铺满整屏 |
+| 沉古金（荣誉/御览） | `Theme.gold` | `#755B2E` | `ios-native/App/LieguojiApp.swift:71` | 典章/爵位/国库/古籍金字（对比度 ≥ 5.5:1） | 严禁刺眼亮黄 |
+| 浅鎏金丝 | `Theme.goldRim` | `#D1B06E` | `ios-native/App/LieguojiApp.swift:72` | 御卷内嵌细丝、都城徽标高光 | 严禁用作浅纸正文色 |
+| 克制青墨（正面/生态） | `Theme.jade` | `#3F5549` | `ios-native/App/LieguojiApp.swift:70` | 增益数值、和平条约、海陆正向状态 | 严禁荧光绿 |
+| 暖宣海洋预设（默认推荐） | `MapPalette.Ocean.warmPaper` | 浅 `#8EAFB1` / 深 `#527C86` | `ios-native/Core/Sources/LieguojiCore/MapPalette.swift:30` | 古舆图默认海域底色与加载背景 | 严禁在古籍风里默认配刺眼荧光蓝 |
 
-| 层级 | Token | 字号 | 用途 |
+---
+
+## 二、字体与排版五阶表（全局唯一字族：`TW-Kai-98_1`）
+
+| 阶梯 | Swift API | 实证字号 | 字距 `tracking` | 使用场景 | 铁律 |
+|---|---|---|---|---|---|
+| 页头大字 | `MemorialHeader` / `Theme.serif(26)`（侧栏 `23`） | `26pt` / `23pt` | `2.2` | 抽屉顶部主标题、奏折国号、历史事件主标题 | 单行 `minimumScaleFactor(0.75)`，配右侧 `Seal` |
+| 页面标题 | `Theme.title`（`serif(23)`） | `23pt` | `1.8` | 二级页大标题、开局大标题 | 严禁 `.font(.system(...))` |
+| 分节标题 | `Theme.section`（`serif(16.5)`） / `EditorialSectionHeader` | `16–16.5pt` | `1.8` | 卡片组标题、条目主名、国家名 | 下附 `0.75pt` `EditorialDivider` |
+| 标准正文 | `Theme.body`（`sans(14.8)`） | `14.8pt` | `0.2–0.5` | 列表主文、事件正文、按钮文案 | 长文行距 `lineSpacing(5)` |
+| 控件标签 | `Theme.label`（`sans(13.2)`） | `13.2pt` | `0.4` | 芯片按钮、表单项名、紧凑按钮 | 单行不换行，必要时精简中文 |
+| 注释副标 | `Theme.caption`（`sans(12.2)`） | `12.2pt` | `0.2` | 副标题、日期、辅助说明 | 全站字号下限原则上 ≥ `11pt` |
+| 数值混排 | `EditorialValueText` + `Theme.numeral(size).monospacedDigit()` | `13–22pt` | `0` | 兵力、国库、年份、百分比、坐标 | 数字与汉字单位按 `firstTextBaseline` 对齐 |
+
+---
+
+## 三、空间尺度、圆角与光学对齐规范表
+
+| 类别 | Token 名称 | 实证数值 | 代码来源 | 设计用途 |
+|---|---|---|---|---|
+| 页边距 | `Theme.Layout.pageInset` | `22pt`（HUD 外屏边 `16pt`） | `LieguojiApp.swift:111-122` | 面板左右留白，保持古籍疏朗呼吸感 |
+| 卡片内边距 | `Theme.Layout.cardPadding` | `18pt`（紧凑卡 `14pt`） | `LieguojiApp.swift:113` | 独立卡片内部四周留白 |
+| 竖向间距 | `stackGap` / `sectionGap` / `rowPadV` | `18pt` / `28pt` / `14pt` | `LieguojiApp.swift:114-116` | 卡片组间距、大节间距、列表行上下内距 |
+| 图标通道 | `Theme.Layout.iconGutter` | `22pt` | `LieguojiApp.swift:117` | 列表左侧固定图标宽，所有主副标题左侧落同一纵轴 |
+| 顶栏/底栏高度 | `topHeight` / `dockHeight` / `sealButtonSize` / `tickerHeight` | `42pt` / `46pt` / `38pt` / `32pt` | `LieguojiApp.swift:123-126` | 战局顶栏、底部操作坞、印章钮、事件走马灯 |
+| 同心圆角 | `cornerSheet` / `cornerCard` / `cornerControl` / `cornerChip` | `26pt` / `10pt` / `8pt` / `6pt` | `LieguojiApp.swift:128-131` | 抽屉外角 → 卡片 → 按钮/控件 → 小芯片严格递减 |
+| 触控热区 | 最小交互热区 | `≥ 44 × 44pt` | `PaperUI.swift` | 关闭钮、步进器、折叠开关、地图悬浮胶囊 |
+| 光学居中校正 | 非对称图标偏移 | `.play` `x:+1.2pt`；`.rewind` `x:-0.8pt`；`.locate/.crown` `y:-0.4pt` | `InkIcons.swift` | 消除几何居中导致的视觉偏歪 |
+
+---
+
+## 四、标准组件选型对照表（禁止重复造轮子）
+
+| 目标 UI 元素 | 必须复用的现成组件 | 所在文件 | 严禁做法 |
 |---|---|---|---|
-| 页头大字 | `SheetHeader` / `MemorialHeader` | `26pt` / `28pt` | 面板主标题、奏折国号 |
-| 标题 | `Theme.title` | `22pt` | 页面次级大标题、开局标题 |
-| 节标题 | `Theme.section` | `17pt` | 卡片主标题、条目名、国名 |
-| 正文 | `Theme.body` | `15pt` | 列表主文、按钮文字、说明 |
-| 标签 | `Theme.label` | `13pt` | 芯片按钮、小节名、数据值 |
-| 注释 | `Theme.caption` | `12pt` | 副标题、时间、辅助注脚（最低字号原则上不低于 `11pt`） |
-
-### 色彩与线框
-- 纸底：`Theme.paper`（`#F2EAD7`）、卡片浮面：`Theme.paperElevated`（`#F9F4E8`）、暖墨主色：`Theme.ink`（`#1E1A16`）、墨灰：`Theme.inkMuted`（`#4D453B`）、淡墨：`Theme.inkFaint`（`#7E7568`）。
-- 强调色：朱砂印红 `Theme.cinnabar`（`#9E2A22`）、御金 `Theme.gold`（`#A67B2B`）、青玉 `Theme.jade`（`#336854`）、石青 `Theme.indigo`（`#345074`）。
-- 圆角：卡片 `Theme.Radius.card = 12pt`、控件 `control = 9pt`、小芯片 `chip = 7pt`。
-- 线宽：`Theme.Border.hairline = 0.75pt`，双边框仅用于核心奏折/国书/按钮强调。
-
-### 图标规范（`InkGlyph` 优先）
-- 高频界面按钮、卡片头、底栏、回放控制、快捷操作统一使用 `InkIcon(glyph:)` 手绘工笔墨线图标（见 `ios-native/App/InkIcons.swift`），保持 `1.45–1.65pt` 统一墨线笔触与圆头收笔（`.round`）。
-- 通过 `GameActionLabel` / `InkGlyph` 映射自动收敛系统 SF Symbols，避免粗细不均、风格割裂。
+| 页面/抽屉宣纸背景 | `MemorialPaper(rules:fullBleed:)` | `ios-native/App/PaperUI.swift:13-44` | 禁止裸色背景或 `.ultraThinMaterial` 白边 |
+| 面板页头 + 手柄 + 印章 | `MemorialHeader(title:subtitle:seal:)` | `ios-native/App/PaperUI.swift:139-170` | 禁止隐藏系统拖拽条后缺失 `SheetGrabber` |
+| 分节标题 + 极细底线 | `EditorialSectionHeader(title:icon:trailing:)` | `ios-native/App/EditorialComponents.swift:79-106` | 禁止黑框或彩色粗条带标题 |
+| 1px 淡墨分割线 | `EditorialDivider(inset:)` | `ios-native/App/EditorialComponents.swift:6-14` | 禁止默认系统 `Divider()` 灰冷线 |
+| 主操作/次操作按钮 | `EditorialTactileButton` / `EditorialInkButton` | `ios-native/App/EditorialComponents.swift:109-160` | 禁止廉价阴影/渐变胶囊钮 |
+| 数值 + 中文单位混排 | `EditorialValueText(_:size:color:)` | `ios-native/App/EditorialComponents.swift:17-48` | 禁止手拼普通 `Text` 导致跳宽 |
+| 单选/步进/开关/指标卡 | `ChipPicker` / `PaperStepper` / `PaperSwitch` / `StatTile` / `StatStrip` | `ios-native/App/PaperControls.swift:6-240` | 禁止裸用系统绿色 `Toggle` / 灰色 `Stepper` |
+| 图标 | `InkIcon(glyph:)`（主）/ `PhosphorIcon(glyph:weight:.light)`（辅） | `InkIcons.swift` / `PhosphorIcons.swift` | 禁止大面积混用粗细不一的 SF Symbols |
+| 篆刻印章 | `Seal(text:size:)`（真篆章优先，回退 `SealFace`） | `ios-native/App/PaperUI.swift:65-136` | 禁止手画纯红实心圆角方块 |
+| 次要参数折叠 | `FoldSection`（带动态摘要，最多 2 层） | `ios-native/App/PaperUI.swift` | 禁止把低频参数全平铺在首屏 |
 
 ---
 
-## 三、列国纪 UI / 交互开发审查提示词（可直接复用）
+## 五、120Hz 物理动效与渲染禁令表
 
-在每次为《列国纪》新增功能、弹窗、HUD 或重构页面前，将以下提示词附在任务上下文中并逐条验收：
+| 动效 Token | 实证定义（`PaperUI.swift:47-62`） | 适用交互 | 性能铁律 |
+|---|---|---|---|
+| `Motion.tap` | `.snappy(duration: 0.20, extraBounce: 0.05)` | 点按、芯片切换、开关、步进 | 严禁在 `60fps Canvas`/`TimelineView` 调用 `.blur(radius:)` |
+| `Motion.panel` | `.snappy(duration: 0.28, extraBounce: 0.03)` | 折叠栏展开、表单局部重排、模式切换 | 严禁对高频动画 `CAShapeLayer` 开启 `shadowRadius` |
+| `Motion.sheetSwap` | `.timingCurve(0.32, 0.72, 0, 1, duration: 0.24)` | 抽屉高度切换、抽屉间切换 | 全屏抽屉顶部封顶 `.fraction(0.89)` 防撞灵动岛 |
+| `Motion.drift` | `.smooth(duration: 0.38)` | 进度条生长、整页滑入、镜头缓动 | 位移与透明度拆分曲线 |
+| `Motion.fade` | `.easeOut(duration: 0.15)` | 纯透明度与颜色轻柔过渡 | 禁止用慢吞吞 `easeInOut` |
+| `Motion.reveal` | `.easeOut(duration: 0.36)` | 墨迹展开、图表绘制、页面切换 | 严禁无取消保护的无限动画循环 |
+| `Motion.stamp` | `.bouncy(duration: 0.30, extraBounce: 0.18)` | 仅用于朱砂落印、宣战确认、警报跃动 | 严禁滥用于普通表单控件 |
+
+---
+
+## 六、舆图视觉与缩放 LOD 规范表
+
+| 图层 | 视觉标准 | 缩放 LOD 行为 |
+|---|---|---|
+| 海洋底色 | 暖宣青碧（浅 `#8EAFB1` → 深 `#527C86`）+ 5 道宋画等深线 + 细航线虚线 | 远景柔和渐变，近景现浅滩与港口航道 |
+| 陆地设色 | 高程暖灰底 × 国色 `0.78` 线性混合 + 定向温和山影浮雕 + 宣纸微粒 | 远景政区清晰，近景地貌肌理凸显 |
+| 水系河流 | Strahler 树状分支（干流/支流/溪流），河宽按汇水面积幂律渐宽 | 远景显大江，中近景逐级展开支流与湖泊 |
+| 国界与省界 | 国界「内侧国色柔晕带 + 外侧松烟细墨线」；省界中近景显现淡墨细线 | 远景突出大国疆域，近景清晰展露州郡 |
+| 城市/要塞/港口 | 屏幕空间自适应矢量微章，按时代切换古代城阙系与近现代都市/星堡系 | 远景仅显都城；中景显州治名城；近景显全城防与港口 |
+| 国名与地名 | `TW-Kai` + 柔和宣纸描边；国名沿领土主轴舒展，L3/L4 降透明退居底纹 | 4 级 LOD + 动态网格避让，任意倍率零文字叠压 |
+
+---
+
+## 七、AI 模型防跑偏强制审查提示词（10 条铁律）
 
 ```markdown
-你正在为 iOS 原生应用《列国纪》（宣纸宋代舆图美学）设计或实现 UI 与交互。所有改动必须严格满足以下 8 项审查准则：
-
-1. 【字体统一】全局只使用 Theme.title(22) / section(17) / body(15) / label(13) / caption(12) 及页头 26/28pt（TW-Kai 全字库正楷），数字用 .monospacedDigit()；严禁出现 .font(.system(...)) 或随意发明中间字号。
-2. 【视觉对齐】外边距统一 Theme.Layout.pageInset(16)，节标题与页头统一 sectionInset(20)，卡片内边距 cardPadding(14)，行内左侧图标统一宽 iconGutter(22) 使文字严格沿同一条垂直轴线左对齐；不对称图标必须通过 InkIcon 光学居中。
-3. 【手绘图标】优先使用 InkIcon(glyph:) / GameActionLabel，新缺口先补充至 InkIcons.swift，保持工笔细墨线风格一致，禁止大面积混用不同粗细的 SF Symbols。
-4. 【物理交互】所有底部面板使用 SheetHeader / MemorialHeader（自带 SheetGrabber 顶部拖拽手柄）与 ≥44pt 热区；悬浮面板支持一键折叠/展开且不遮挡主地图；高优先级模式（如山河回放）必须锁定底层地图点击并置于最高 zIndex。
-5. 【渐进式披露】首屏只展示 3–5 项核心信息/操作；次要设置或长列表收入带摘要的 FoldSection 折叠栏，层级不超过 2 层；数据为空或不足时提供明确反馈与引导按钮，绝不留无响应死按钮。
-6. 【弹簧动效】位移/展开/切换统一使用 Motion.tap / Motion.panel / Motion.drift（WWDC23 临界阻尼，默认不回弹），仪式印章用 Motion.stamp，纯透明度/色变用 Motion.fade / Motion.reveal；禁止手写随意的 .easeInOut 或过度回弹弹簧。
-7. 【地图与渲染性能】禁止在 60fps Canvas 中调用 .blur()，禁止给高频动画 CAShapeLayer 加 shadowRadius；所有 Core 改动仅在 regimes.enabled 时生效，严禁破坏网页对照黄金测试。
-8. 【验收清单】提交前核对：Swift 5 兼容（ForEach 不使用匿名元组）、零 .font(.system)、零未处理死按钮、全量单测与 npm run check 通过。
+你正在为 iOS 原生游戏《列国纪》（新中式极简古籍宣纸舆图美学）开发新功能或重构界面。动工前必须读取 `docs/UI_DESIGN_SPEC.md`，并严格遵守以下 10 条铁律：
+1. 【唯一字体】全局只允许使用 Theme.title/section/body/label/caption/serif/sans/numeral（TW-Kai 全字库正楷），数字强制加 .monospacedDigit() 或使用 EditorialValueText；严禁 .font(.system(...))。
+2. 【严格三色】只允许使用 Theme.paper(#F5F0E6) / paperLight(#FAF7F0) / wash / ink(#241D17) / ink2(#5E564E) / hairline / seal(#A83226) / gold(#755B2E) / jade(#3F5549)；严禁纯黑、纯白、毛玻璃白边、深色卡片或高饱和霓虹色。
+3. 【底面材质】所有页面与面板底层统一使用 MemorialPaper，严禁裸色背景与卡片多层套娃。
+4. 【对齐标尺】遵循 Theme.Layout（pageInset=22, cardPadding=18, stackGap=18, sectionGap=28, iconGutter=22）与 Theme.Control（cornerSheet=26, cornerCard=10, cornerControl=8, cornerChip=6），热区 ≥ 44×44pt。
+5. 【现成组件】优先复用 MemorialHeader / EditorialSectionHeader / EditorialDivider / EditorialTactileButton / EditorialInkButton / ChipPicker / PaperStepper / PaperSwitch / StatTile / FoldSection / Seal。
+6. 【统一图标】高频界面优先使用 InkIcon(glyph:) / PhosphorIcon(weight:.light)，新图标先补入 InkIcons.swift。
+7. 【渐进披露】首屏只保留 3–5 项核心操作/指标，次要选项收入带摘要的 FoldSection，嵌套 ≤ 2 层，绝不留死按钮。
+8. 【标准动效】位移/展开/点按严格使用 Motion.tap / panel / sheetSwap / drift / fade / reveal / stamp；禁止 60fps Canvas 内用 .blur() 或高频 shadowRadius。
+9. 【确定性保护】所有 LieguojiCore 新规则仅在 regimes.enabled 或显式开启项生效，严禁破坏网页对照 Golden Tests。
+10. 【实证验收】交付前核查零 .font(.system)、Swift 5 兼容（ForEach 不用匿名元组）、npm run check 与 swift test 全绿，未测指标如实标 not measured。
 ```

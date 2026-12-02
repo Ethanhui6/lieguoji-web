@@ -31,7 +31,17 @@ public enum PreviewWorld {
         var rgb = [UInt8](repeating: 0, count: m.cellCount * 3)
         for c in 0..<n { let v = biomeColors[Int(min(12, surface.ids[c]))]; rgb[c * 3] = UInt8(v >> 16 & 255); rgb[c * 3 + 1] = UInt8(v >> 8 & 255); rgb[c * 3 + 2] = UInt8(v & 255) }
         m.biomeRGB = rgb
-        m.coast = []; m.rivers = []
+        m.coast = []
+        // v17.2.0 自绘地图实时呈现真实树状分支水系与湖泊（便于使用「河流笔」「山脊笔」即时检验流域走势）
+        let hydro = Climate.realisticHydrology(
+            points: input.grid.points,
+            neighbors: input.grid.neighbors,
+            elevations: elevations,
+            precipitation: surface.precipitation,
+            width: input.grid.width,
+            height: input.grid.height
+        )
+        m.rivers = Self.previewRiverMesh(grid: input.grid, elevations: elevations, hydrology: hydro)
         // The bundled map's armies belong to its own land: on this one they would stand in the open sea.
         m.meta.economy = nil
         m.province = [Int32](repeating: -1, count: m.cellCount)
@@ -464,6 +474,20 @@ public enum PreviewWorld {
                 out[i * 4 + 2] = UInt8(max(0, min(1, (c.2 + grain) * vig)) * 255)
             }
         }
+        // v17.2.0 在预览缩略图上叠加真实树状分支河流与内陆湖泊（即看即所得）
+        if landPixels > 0 && heights.count == input.grid.cellsX * input.grid.cellsY {
+            let elevInt = heights.map(Int.init)
+            let gridClim = Climate.grid(heights, input.grid.cellsX, input.grid.cellsY)
+            let hydro = Climate.realisticHydrology(
+                points: input.grid.points,
+                neighbors: input.grid.neighbors,
+                elevations: elevInt,
+                precipitation: gridClim.precipitation,
+                width: input.grid.width,
+                height: input.grid.height
+            )
+            Self.rasterizeHydrology(hydro, grid: input.grid, field: field, width: w, height: h, into: &out)
+        }
         // 在势力预览模式下点亮各拟建都城朱金星点
         for a in anchors {
             let cx = Int(a.x), cy = Int(a.y)
@@ -506,7 +530,7 @@ public enum PreviewWorld {
         showNations: Bool,
         width: Int = 480
     ) -> (rgba: [UInt8], width: Int, height: Int, stats: ThumbnailStats) {
-        let rawHeights = TerrainGenerator.generate(graph: input.grid, seed: seed, template: template)
+        let rawHeights = TerrainGenerator.generateRealistic(graph: input.grid, seed: seed, template: template)
         let cleaned = Regions.cleanTinyIslets(input.document, elevations: rawHeights.map(Int.init), cities: max(2, cities))
         let effHeights = cleaned.map { UInt8(max(0, min(100, $0))) }
         let nCells = min(input.base.cellCount, effHeights.count)
@@ -575,6 +599,127 @@ public enum PreviewWorld {
             let t = e * e, o = (y * w + x) * 4
             out[o] = UInt8((deep.r + (shallow.r - deep.r) * t) * 255); out[o + 1] = UInt8((deep.g + (shallow.g - deep.g) * t) * 255); out[o + 2] = UInt8((deep.b + (shallow.b - deep.b) * t) * 255)
         } }
+        return out
+    }
+
+    /// 将真实树状流域水系与湖泊光栅化至预览缩略图 RGBA 缓冲（零 GPU 依赖，支流细而干流宽）。
+    private static func rasterizeHydrology(
+        _ hydro: Climate.Hydrology,
+        grid: TerrainGraph,
+        field: [Float],
+        width w: Int,
+        height h: Int,
+        into out: inout [UInt8]
+    ) {
+        let sx = Double(w) / max(1.0, grid.width)
+        let sy = Double(h) / max(1.0, grid.height)
+        let riverR: Float = 0.28, riverG: Float = 0.50, riverB: Float = 0.62
+
+        func blendPixel(_ px: Int, _ py: Int, alpha: Float) {
+            guard px >= 0 && px < w && py >= 0 && py < h else { return }
+            let idx = py * w + px
+            guard field[idx] >= 18.0 else { return }
+            let o = idx * 4
+            let a = max(0, min(1, alpha))
+            out[o]     = UInt8(max(0, min(255, (Float(out[o]) * (1 - a) + riverR * 255 * a))))
+            out[o + 1] = UInt8(max(0, min(255, (Float(out[o + 1]) * (1 - a) + riverG * 255 * a))))
+            out[o + 2] = UInt8(max(0, min(255, (Float(out[o + 2]) * (1 - a) + riverB * 255 * a))))
+        }
+
+        for br in hydro.branches {
+            let cells = br.cells
+            guard cells.count >= 2 else { continue }
+            var pts = [(Double, Double)]()
+            pts.reserveCapacity(cells.count)
+            for c in cells where c >= 0 && c < grid.points.count {
+                pts.append((grid.points[c].0 * sx, grid.points[c].1 * sy))
+            }
+            guard pts.count >= 2 else { continue }
+            let smooth = CreationMap.riverPath(pts)
+            let baseRad: Float = br.strahlerOrder >= 3 ? 1.25 : (br.strahlerOrder == 2 ? 0.90 : 0.60)
+            for i in 0..<(smooth.count - 1) {
+                let a = smooth[i], b = smooth[i + 1]
+                let dist = hypot(b.0 - a.0, b.1 - a.1)
+                let steps = max(1, Int(ceil(dist * 1.4)))
+                let prog = Float(i) / Float(max(1, smooth.count - 1))
+                let rad = baseRad * (0.45 + 0.72 * prog)
+                let iRad = Int(rad.rounded(.up))
+                for s in 0...steps {
+                    let t = Double(s) / Double(steps)
+                    let fx = Float(a.0 + (b.0 - a.0) * t), fy = Float(a.1 + (b.1 - a.1) * t)
+                    let cx = Int(fx.rounded()), cy = Int(fy.rounded())
+                    for dy in -iRad...iRad {
+                        for dx in -iRad...iRad {
+                            let ddx = Float(cx + dx) - fx, ddy = Float(cy + dy) - fy
+                            let d = (ddx * ddx + ddy * ddy).squareRoot()
+                            if d <= rad + 0.45 {
+                                let aa = max(0, min(1, (rad + 0.45 - d) / 0.85)) * (br.isTributary ? 0.72 : 0.86)
+                                blendPixel(cx + dx, cy + dy, alpha: aa)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // 内陆湖泊柔和点染
+        for lake in hydro.lakes {
+            let cx = Float(lake.center.0 * sx), cy = Float(lake.center.1 * sy)
+            let rad = max(1.6, min(6.5, Float(lake.radius * sx * 0.78)))
+            let iRad = Int(rad.rounded(.up))
+            let icx = Int(cx.rounded()), icy = Int(cy.rounded())
+            for dy in -iRad...iRad {
+                for dx in -iRad...iRad {
+                    let ddx = Float(icx + dx) - cx, ddy = Float(icy + dy) - cy
+                    let d = (ddx * ddx + ddy * ddy).squareRoot()
+                    if d <= rad {
+                        blendPixel(icx + dx, icy + dy, alpha: max(0.35, 0.82 * (1 - d / (rad + 0.4))))
+                    }
+                }
+            }
+        }
+    }
+
+    /// 为自绘地图实时预览构建轻量树状水系三角网（无需 GridEdges，直接由 TerrainGraph 驱动）。
+    private static func previewRiverMesh(grid: TerrainGraph, elevations h: [Int], hydrology: Climate.Hydrology) -> [Float] {
+        let densityScale = max(0.75, Double(h.count) / 20000.0)
+        let baseUnit = Native.fr(0.125) / CreationMap.worldPerMap
+        var out = [Float]()
+        out.reserveCapacity(hydrology.branches.count * 240)
+        for br in hydrology.branches {
+            var pts = [(Double, Double)]()
+            pts.reserveCapacity(br.cells.count)
+            for (idx, c) in br.cells.enumerated() where c >= 0 && c < grid.points.count {
+                if h[c] < 20 && idx > 0 && br.cells[idx - 1] >= 0 && br.cells[idx - 1] < grid.points.count {
+                    let prev = grid.points[br.cells[idx - 1]], cur = grid.points[c]
+                    pts.append(((prev.0 + cur.0) * 0.5, (prev.1 + cur.1) * 0.5))
+                } else {
+                    pts.append(grid.points[c])
+                }
+            }
+            guard pts.count >= 2 else { continue }
+            let smooth = CreationMap.riverPath(pts)
+            let n = smooth.count
+            guard n >= 2 else { continue }
+            let orderBoost = br.strahlerOrder >= 3 ? 1.12 : (br.strahlerOrder == 2 ? 0.90 : 0.68)
+            var left = [(Double, Double)](), right = [(Double, Double)]()
+            left.reserveCapacity(n); right.reserveCapacity(n)
+            for i in 0..<n {
+                let a = smooth[max(0, i - 1)], b = smooth[min(n - 1, i + 1)]
+                let d = max(1e-5, hypot(b.0 - a.0, b.1 - a.1))
+                let prog = Double(i) / Double(max(1, n - 1))
+                let q = br.fluxes.isEmpty ? 60.0 : br.fluxes[min(br.fluxes.count - 1, Int(prog * Double(br.fluxes.count - 1)))]
+                let w = min(baseUnit * 3.4, (0.28 + pow(max(12.0, q / densityScale) / 46.0, 0.45) * 0.72) * orderBoost * baseUnit)
+                let r = w * 0.5
+                let nx = -(b.1 - a.1) / d * r, ny = (b.0 - a.0) / d * r
+                left.append((smooth[i].0 + nx, smooth[i].1 + ny))
+                right.append((smooth[i].0 - nx, smooth[i].1 - ny))
+            }
+            for i in 0..<(n - 1) {
+                for p in [left[i], right[i], left[i + 1], right[i], right[i + 1], left[i + 1]] {
+                    out.append(Float(p.0)); out.append(Float(p.1))
+                }
+            }
+        }
         return out
     }
 }

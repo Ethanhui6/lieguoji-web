@@ -16,6 +16,8 @@ public enum NativeCreation {
         public var layout: (seeds: [Int], owners: [Int])? = nil
         /// 有机自然疆界（移动端新世界默认开启，按山脊河谷阻力分疆；核心单测保持 false 以逐位对照网页基准）。
         public var organicBorders: Bool = false
+        /// v17.2.0 真实地质地形与树状流域水系（移动端新世界默认开启；核心黄金单测保持 false 确保逐字节一致）。
+        public var realisticGeography: Bool = false
         /// 真实历史剧本（v5.8.0 历史舆图）：非 nil 时按真实世界底图、历史疆域、政体、君主与开局同盟/战事创建世界。
         public var historicalScenario: HistoricalScenario? = nil
         /// v8.0.0 历史剧本推演路线：`"historical"`（严格史实路线与锁盟，默认）或 `"sandbox"`（多分支架空路线）。
@@ -88,6 +90,8 @@ public enum NativeCreation {
                 heights = HistoricalBasemaps.generateHeights(region: sc.region, document: doc).map(Int.init)
             }
             if heights.filter({ $0 >= 20 }).count < count * 4 { throw CreationError.message("历史底图陆地太少，无法生成该剧本。") }
+        } else if o.realisticGeography {
+            heights = TerrainGenerator.generateRealistic(graph: x.grid, seed: o.seed, template: o.template).map(Int.init)
         } else { heights = TerrainGenerator.generate(graph: x.grid, seed: o.seed, template: o.template).map(Int.init) }
         // v11.0.0 按真实陆地格数自适应上限（确保每州至少 12 格，防止日本战国等海岛图在 60K/120K 下被切碎成 740 州耗尽日文地名出「国354」）
         if o.historicalScenario != nil {
@@ -170,6 +174,7 @@ public enum NativeCreation {
             CreationNames.vary(r, seed: o.seed)
         }
         progress?("map")
+        var procHydrology: Climate.Hydrology? = nil
         if let sc = o.historicalScenario, sc.region != .custom {
             let riverMap = HistoricalGeography.riverProvinces(
                 region: sc.region,
@@ -188,8 +193,91 @@ public enum NativeCreation {
                     r.upperCombat.provinces[pid].storedDefense = JS(min(3.0, cur + 0.35))
                 }
             }
+        } else if o.realisticGeography {
+            // v17.2.0 架空/自绘世界真实树状水系：Priority-Flood + Strahler 支流 + 文化江河命名 + 冲积肥沃度与渡河天险
+            let hU8 = effectiveHeights.map { UInt8(min(100, max(0, $0))) }
+            let gridClimate = Climate.grid(hU8, x.grid.cellsX, x.grid.cellsY)
+            let hydro = Climate.realisticHydrology(
+                points: x.grid.points,
+                neighbors: x.grid.neighbors,
+                elevations: effectiveHeights,
+                precipitation: gridClimate.precipitation,
+                width: x.grid.width,
+                height: x.grid.height
+            )
+            procHydrology = hydro
+            let provs = r.world.provinces.asArray
+            let riverNames = CreationMap.nameRealisticRivers(
+                hydrology: hydro,
+                graph: x.grid,
+                provinces: provs,
+                cultureOfProvince: { pid in
+                    if let p = provs.first(where: { $0.id.asString == pid }),
+                       let cid = r.world.cities.asArray.first(where: { $0.provinceId.asString == p.id.asString })?.id.asString,
+                       let cult = r.civilization.cities[cid].cultureId.optionalString {
+                        return cult
+                    }
+                    return "chinese"
+                },
+                scale: r.scale.asNumber,
+                seed: o.seed
+            )
+            // 记录江河名册至 world.custom.rivers（供地图注记与州郡详情调用）
+            var riverRecords = [JS]()
+            for br in hydro.branches where !br.isTributary || br.strahlerOrder >= 2 {
+                guard let name = riverNames[br.id], !br.cells.isEmpty else { continue }
+                let mid = br.cells[br.cells.count / 2]
+                guard mid >= 0 && mid < x.grid.points.count else { continue }
+                let rec = JS.object()
+                rec.id = JS(br.id)
+                rec.name = JS(name)
+                rec.order = JS(br.strahlerOrder)
+                rec.isTributary = JS(br.isTributary)
+                rec.x = JS(x.grid.points[mid].0)
+                rec.y = JS(x.grid.points[mid].1)
+                riverRecords.append(rec)
+            }
+            r.world.custom.rivers = .array(riverRecords)
+
+            // 识别大河沿线州郡：赋予冲积肥沃度（人口与存粮 +15%～+26%）与渡河天险防御加成
+            let cellProv = CreationStatics.cellProvinces(doc, elevations: effectiveHeights, provinces: provs, scale: r.scale.asNumber, wastelandCells: wastelandCells)
+            var provRiverOrder = [Int: (order: Int, branchId: Int)]()
+            for (c, pidx) in cellProv.enumerated() where pidx >= 0 && pidx < provs.count && c < hydro.strahler.count {
+                let ord = Int(hydro.strahler[c])
+                let bid = c < hydro.riverIdByCell.count ? hydro.riverIdByCell[c] : 0
+                if ord >= 2 && bid > 0 {
+                    if let old = provRiverOrder[pidx] {
+                        if ord > old.order { provRiverOrder[pidx] = (ord, bid) }
+                    } else {
+                        provRiverOrder[pidx] = (ord, bid)
+                    }
+                }
+            }
+            var scProvIndex = [String: JS]()
+            for sp in r.world.statecraft.provinces.asArray { scProvIndex[sp.provinceId.asString] = sp }
+            for (pidx, info) in provRiverOrder {
+                let pid = provs[pidx].id.asString
+                let rName = riverNames[info.branchId] ?? "大川"
+                if !r.terrainContext.isNull && !r.terrainContext.provinces[pid].isNull {
+                    r.terrainContext.provinces[pid].hasMajorRiver = JS(true)
+                    r.terrainContext.provinces[pid].riverName = JS(rName)
+                    r.terrainContext.provinces[pid].riverOrder = JS(info.order)
+                }
+                if !r.upperCombat.isNull && !r.upperCombat.provinces[pid].isNull {
+                    let cur = r.upperCombat.provinces[pid].storedDefense.optionalNumber ?? 1.0
+                    let addDef = info.order >= 3 ? 0.36 : 0.24
+                    r.upperCombat.provinces[pid].storedDefense = JS(min(3.0, cur + addDef))
+                }
+                if let sp = scProvIndex[pid] {
+                    let fertMul = info.order >= 3 ? 1.24 : 1.15
+                    let pop = (sp.population.asNumber * fertMul).rounded(.down)
+                    let grain = (sp.grain.asNumber * (fertMul + 0.06)).rounded(.down)
+                    sp.population = JS(max(100, pop))
+                    sp.grain = JS(max(1000, grain))
+                }
+            }
         }
-        let map = CreationMap.build(x, run: r, elevations: effectiveHeights, seed: o.seed, template: o.template, historicalRegion: o.historicalScenario?.region, wastelandCells: wastelandCells)
+        let map = CreationMap.build(x, run: r, elevations: effectiveHeights, seed: o.seed, template: o.template, historicalRegion: o.historicalScenario?.region, wastelandCells: wastelandCells, realisticHydrology: procHydrology)
         statics.labelGrid = CreationMap.labelGrid(x.grid, elevations: effectiveHeights, cells: map.cells)
         statics.map = map.map
         return World(run: r, statics: statics, cityCount: r.world.provinces.length)

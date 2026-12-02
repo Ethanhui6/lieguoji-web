@@ -2220,19 +2220,25 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     var bankColor: SIMD4<Float>
                 }
                 let pal = MapPalette.ocean(display.ocean)
+                // v17.2.0 四季水文微调：春汛清碧、夏盛深青、秋澄淡蓝、冬寒霜蓝（零片元开销，CPU 预算）
+                let sw = u.seasonWeights
+                let wWinter = sw.x, wSpring = sw.y, wAutumn = sw.w
+                let sr: Float = 1.0 + wWinter * 0.14 - wSpring * 0.04 + wAutumn * 0.02
+                let sg: Float = 1.0 + wWinter * 0.16 + wSpring * 0.06
+                let sb: Float = 1.0 + wWinter * 0.18 + wSpring * 0.02 + wAutumn * 0.04
                 let deep = SIMD4<Float>(
-                    min(1, pal.deep.r * 0.78 + MapLayers.river.r * 0.24),
-                    min(1, pal.deep.g * 0.80 + MapLayers.river.g * 0.22),
-                    min(1, pal.deep.b * 0.84 + MapLayers.river.b * 0.20),
+                    min(1, max(0, (pal.deep.r * 0.78 + MapLayers.river.r * 0.24) * sr)),
+                    min(1, max(0, (pal.deep.g * 0.80 + MapLayers.river.g * 0.22) * sg)),
+                    min(1, max(0, (pal.deep.b * 0.84 + MapLayers.river.b * 0.20) * sb)),
                     1
                 )
                 let shallow = SIMD4<Float>(
-                    min(1, pal.shallow.r * 0.56 + MapLayers.river.r * 0.44),
-                    min(1, pal.shallow.g * 0.58 + MapLayers.river.g * 0.42),
-                    min(1, pal.shallow.b * 0.60 + MapLayers.river.b * 0.40),
+                    min(1, max(0, (pal.shallow.r * 0.56 + MapLayers.river.r * 0.44) * sr + wWinter * 0.06)),
+                    min(1, max(0, (pal.shallow.g * 0.58 + MapLayers.river.g * 0.42) * sg + wWinter * 0.07)),
+                    min(1, max(0, (pal.shallow.b * 0.60 + MapLayers.river.b * 0.40) * sb + wWinter * 0.08)),
                     1
                 )
-                let bank = SIMD4<Float>(0.34, 0.27, 0.19, 1)
+                let bank = SIMD4<Float>(0.34 + wWinter * 0.08, 0.27 + wWinter * 0.07, 0.19 + wWinter * 0.07, 1)
                 var rp = RiverParams(deepColor: deep, shallowColor: shallow, bankColor: bank)
                 u.alpha = ramp(0.42)
                 encoder.setRenderPipelineState(riverPipeline)

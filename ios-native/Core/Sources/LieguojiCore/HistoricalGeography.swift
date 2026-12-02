@@ -296,6 +296,89 @@ public enum HistoricalGeography {
             (148.2, -36.5), (146.9, -36.08), (144.7, -36.12), (142.15, -34.18),
             (139.65, -34.2), (138.9, -35.55)
         ]),
+
+        // ================= v17.2.0 增补高精度干支流树状水系（精准汇入干流） =================
+        // 中国长江/黄河/珠江/东北重要支流
+        RiverSpec("乌江", tier: 1, [
+            (104.8, 26.75), (105.9, 27.15), (107.1, 27.38), (108.2, 28.12), (108.15, 29.18), (107.38, 29.71)
+        ]),
+        RiverSpec("沅江", tier: 1, [
+            (107.5, 26.25), (108.9, 27.05), (109.95, 27.55), (110.5, 28.45), (111.7, 29.02), (112.45, 28.95)
+        ]),
+        RiverSpec("雅砻江", tier: 1, [
+            (97.8, 33.4), (99.4, 31.8), (100.6, 30.2), (101.2, 28.4), (101.8, 26.6)
+        ]),
+        RiverSpec("洛河", tier: 1, [
+            (109.95, 34.08), (110.95, 34.18), (111.8, 34.50), (112.45, 34.62), (113.1, 34.82)
+        ]),
+        RiverSpec("泾河", tier: 1, [
+            (106.35, 35.55), (107.35, 35.25), (108.15, 34.85), (108.94, 34.42)
+        ]),
+        RiverSpec("北江", tier: 1, [
+            (113.6, 25.1), (113.58, 24.8), (113.05, 23.72), (112.82, 23.15)
+        ]),
+        RiverSpec("东江", tier: 1, [
+            (115.65, 24.9), (114.7, 23.75), (114.42, 23.11), (113.75, 23.02), (113.55, 22.92)
+        ]),
+        RiverSpec("牡丹江", tier: 1, [
+            (128.4, 43.35), (129.0, 44.1), (129.6, 44.58), (129.55, 45.65), (129.55, 46.32)
+        ]),
+        RiverSpec("西拉木伦河", tier: 1, [
+            (117.1, 43.0), (118.4, 43.4), (119.8, 43.5), (121.2, 43.45), (122.2, 43.6)
+        ]),
+        // 欧洲莱茵/多瑙/伏尔加/第聂伯/顿河/维斯瓦核心战略支流
+        RiverSpec("摩泽尔河", tier: 1, [
+            (6.85, 47.88), (6.18, 49.12), (6.64, 49.75), (7.15, 50.10), (7.60, 50.35)
+        ]),
+        RiverSpec("美因河", tier: 1, [
+            (11.65, 50.05), (10.90, 49.90), (9.93, 49.79), (9.15, 49.98), (8.68, 50.11), (8.28, 49.99)
+        ]),
+        RiverSpec("因河", tier: 1, [
+            (9.85, 46.50), (11.39, 47.27), (12.12, 47.85), (12.85, 48.25), (13.45, 48.57)
+        ]),
+        RiverSpec("萨瓦河", tier: 2, [
+            (14.50, 46.05), (15.98, 45.80), (17.25, 45.15), (18.70, 44.95), (20.46, 44.82)
+        ]),
+        RiverSpec("蒂萨河", tier: 2, [
+            (24.20, 48.10), (22.20, 48.35), (21.15, 47.95), (20.20, 47.18), (20.15, 46.25), (20.30, 45.15)
+        ]),
+        RiverSpec("德拉瓦河", tier: 1, [
+            (12.25, 46.72), (14.30, 46.58), (15.65, 46.55), (17.30, 45.95), (18.95, 45.55)
+        ]),
+        RiverSpec("奥卡河", tier: 2, [
+            (36.05, 52.95), (36.25, 54.50), (37.45, 54.88), (39.75, 54.63), (41.35, 54.95), (42.05, 55.58), (44.00, 56.32)
+        ]),
+        RiverSpec("卡马河", tier: 2, [
+            (53.50, 58.15), (56.25, 58.01), (54.15, 56.45), (52.35, 55.72), (49.30, 55.35)
+        ]),
+        RiverSpec("普里皮亚季河", tier: 2, [
+            (24.20, 51.45), (26.10, 52.10), (27.95, 52.15), (29.25, 52.05), (30.50, 51.20)
+        ]),
+        RiverSpec("德斯纳河", tier: 1, [
+            (33.25, 54.55), (34.35, 53.25), (33.30, 52.00), (31.30, 51.48), (30.55, 50.55)
+        ]),
+        RiverSpec("北顿涅茨河", tier: 1, [
+            (36.85, 50.90), (36.85, 49.85), (37.65, 49.00), (39.30, 48.68), (40.88, 47.60)
+        ]),
+        RiverSpec("西布格河", tier: 1, [
+            (24.85, 49.82), (23.70, 51.55), (23.68, 52.09), (22.30, 52.45), (20.92, 52.50)
+        ]),
+        // 美洲/南亚/非洲重要支流
+        RiverSpec("亚穆纳河", tier: 2, [
+            (78.45, 31.00), (77.22, 28.65), (78.02, 27.18), (79.95, 26.05), (81.88, 25.43)
+        ]),
+        RiverSpec("青尼罗河", tier: 2, [
+            (37.40, 11.60), (36.20, 10.30), (34.80, 11.30), (33.55, 13.55), (32.53, 15.60)
+        ]),
+        RiverSpec("阿肯色河", tier: 1, [
+            (-106.3, 39.25), (-103.5, 38.05), (-99.9, 37.75), (-97.33, 37.68), (-95.98, 36.15), (-92.28, 34.74), (-91.07, 33.77)
+        ]),
+        RiverSpec("马德拉河", tier: 2, [
+            (-65.35, -10.38), (-63.90, -8.76), (-61.75, -6.50), (-60.35, -4.40), (-58.80, -3.38)
+        ]),
+        RiverSpec("内格罗河", tier: 2, [
+            (-67.10, 1.90), (-65.02, -0.42), (-62.90, -1.00), (-61.00, -2.50), (-60.02, -3.12)
+        ]),
     ]
 
     // MARK: - 实时水系网格投影（替换历史底图的伪随机河流）
@@ -403,24 +486,53 @@ public enum HistoricalGeography {
             let lastPt = river.points[totalVerts - 1]
             densePts.append((lastPt.lon, lastPt.lat, 1.0))
 
+            // v17.2.0 谷底贴合微调：将投影内陆点轻柔吸向邻近更低海拔陆格，避免真实大河爬上高山主峰
+            func valleySnap(_ x: Double, _ y: Double, t: Double) -> (Double, Double) {
+                guard t > 0.04 && t < 0.96 else { return (x, y) }
+                let cx = max(0, min(cols - 1, Int((x / max(1.0, w)) * Double(cols))))
+                let cy = max(0, min(rows - 1, Int((y / max(1.0, hh)) * Double(rows))))
+                let idx = cy * cols + cx
+                guard idx >= 0 && idx < h.count && h[idx] >= 52 else { return (x, y) }
+                var bestH = h[idx]
+                var bestIdx = idx
+                for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                    let nx = cx + dx, ny = cy + dy
+                    if nx >= 0 && nx < cols && ny >= 0 && ny < rows {
+                        let ni = ny * cols + nx
+                        if ni >= 0 && ni < h.count && h[ni] >= 20 && h[ni] < bestH {
+                            bestH = h[ni]
+                            bestIdx = ni
+                        }
+                    }
+                }
+                if bestIdx != idx && bestIdx < g.points.count {
+                    let bx = g.points[bestIdx].0, by = g.points[bestIdx].1
+                    return (x * 0.62 + bx * 0.38, y * 0.62 + by * 0.38)
+                }
+                return (x, y)
+            }
+
             var segments = [[(x: Double, y: Double, t: Double)]]()
             var current = [(x: Double, y: Double, t: Double)]()
+            var endedInSea = false
             for pt in densePts {
-                let xy = HistoricalBasemaps.project(lon: pt.lon, lat: pt.lat, region: region, width: w, height: hh)
-                let inFrame = xy.x >= minX && xy.x <= maxX && xy.y >= minY && xy.y <= maxY
-                if inFrame && isLandAt(xy.x, xy.y) {
+                let rawXY = HistoricalBasemaps.project(lon: pt.lon, lat: pt.lat, region: region, width: w, height: hh)
+                let inFrame = rawXY.x >= minX && rawXY.x <= maxX && rawXY.y >= minY && rawXY.y <= maxY
+                if inFrame && isLandAt(rawXY.x, rawXY.y) {
+                    let xy = valleySnap(rawXY.x, rawXY.y, t: pt.t)
                     if let prev = current.last {
-                        if hypot(xy.x - prev.x, xy.y - prev.y) > 1.6 { current.append((xy.x, xy.y, pt.t)) }
+                        if hypot(xy.0 - prev.x, xy.1 - prev.y) > 1.6 { current.append((xy.0, xy.1, pt.t)) }
                     } else {
-                        current.append((xy.x, xy.y, pt.t))
+                        current.append((xy.0, xy.1, pt.t))
                     }
                 } else {
                     if inFrame && !current.isEmpty {
                         // 自然延伸至海岸水线处优雅入海（避免半途突兀截断，同时绝不穿海伸入公海）
                         let prev = current[current.count - 1]
-                        let ex = prev.x + (xy.x - prev.x) * 0.42
-                        let ey = prev.y + (xy.y - prev.y) * 0.42
+                        let ex = prev.x + (rawXY.x - prev.x) * 0.42
+                        let ey = prev.y + (rawXY.y - prev.y) * 0.42
                         current.append((ex, ey, pt.t))
+                        if pt.t > 0.85 { endedInSea = true }
                     }
                     if current.count >= 2 { segments.append(current) }
                     current.removeAll(keepingCapacity: true)
@@ -429,12 +541,31 @@ public enum HistoricalGeography {
             if current.count >= 2 { segments.append(current) }
 
             let tierScale: Double = river.tier >= 3 ? 1.24 : (river.tier == 2 ? 0.90 : 0.62)
-            for seg in segments {
+            for (segIdx, seg) in segments.enumerated() {
                 let rawXY = seg.map { ($0.x, $0.y) }
                 let smooth = CreationMap.riverPath(rawXY)
                 let tStart = seg.first?.t ?? 0.0
                 let tEnd = seg.last?.t ?? 1.0
                 appendScaledRiverRibbon(smooth, tStart: tStart, tEnd: tEnd, widthScale: tierScale * regionWidthScale, into: &out)
+
+                // Tier-3 大江入海口三角洲双侧分汊（长江/黄河/尼罗河/恒河/密西西比/伏尔加/多瑙等）
+                if river.tier >= 3 && endedInSea && segIdx == segments.count - 1 && smooth.count >= 10 && region != .world {
+                    let split = smooth[smooth.count - 8]
+                    let mouth = smooth[smooth.count - 1]
+                    let dx = mouth.0 - split.0, dy = mouth.1 - split.1
+                    let dLen = hypot(dx, dy)
+                    if dLen > 3.0 {
+                        let nx = -dy / dLen, ny = dx / dLen
+                        let spread = min(8.5, max(3.2, dLen * 0.36))
+                        for side in [-1.0, 1.0] {
+                            let mid = ((split.0 + mouth.0) * 0.5 + nx * spread * 0.62 * side,
+                                       (split.1 + mouth.1) * 0.5 + ny * spread * 0.62 * side)
+                            let tip = (mouth.0 + nx * spread * side, mouth.1 + ny * spread * side)
+                            let arm = CreationMap.riverPath([split, mid, tip])
+                            appendScaledRiverRibbon(arm, tStart: 0.55, tEnd: 0.95, widthScale: 0.52 * regionWidthScale, into: &out)
+                        }
+                    }
+                }
             }
         }
         return out

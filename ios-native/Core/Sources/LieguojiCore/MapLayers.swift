@@ -249,14 +249,27 @@ public enum MapLayers {
             let along0 = along
             let along1 = along + segLen
 
-            // 河源自然收尖（前 3 节从 0.36 平滑过渡至 1.0）
+            // 河源自然收尖（前 3 节从 0.36 平滑过渡至 1.0），并对急弯处作防翻转交叉保护
             let t0: Float = segInRun < 3 ? (0.36 + 0.64 * Float(segInRun) / 3.0) : 1.0
             let t1: Float = (segInRun + 1) < 3 ? (0.36 + 0.64 * Float(segInRun + 1) / 3.0) : 1.0
 
-            let el0 = c0 + (l0 - c0) * (bankExpand * t0)
-            let er0 = c0 + (r0 - c0) * (bankExpand * t0)
-            let el1 = c1 + (l1 - c1) * (bankExpand * t1)
-            let er1 = c1 + (r1 - c1) * (bankExpand * t1)
+            var el0 = c0 + (l0 - c0) * (bankExpand * t0)
+            var er0 = c0 + (r0 - c0) * (bankExpand * t0)
+            var el1 = c1 + (l1 - c1) * (bankExpand * t1)
+            var er1 = c1 + (r1 - c1) * (bankExpand * t1)
+            if segLen > 1e-4 {
+                let dir = (c1 - c0) / segLen
+                let crossL = (el1.x - el0.x) * dir.x + (el1.y - el0.y) * dir.y
+                let crossR = (er1.x - er0.x) * dir.x + (er1.y - er0.y) * dir.y
+                if crossL < 0 {
+                    let midL = (el0 + el1) * 0.5
+                    el0 = midL; el1 = midL
+                }
+                if crossR < 0 {
+                    let midR = (er0 + er1) * 0.5
+                    er0 = midR; er1 = midR
+                }
+            }
 
             // Emit 6 vertices: (el0, -1, along0), (er0, +1, along0), (el1, -1, along1),
             //                  (er0, +1, along0), (er1, +1, along1), (el1, -1, along1)

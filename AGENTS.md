@@ -14,6 +14,7 @@
 4. 不改写已推送的历史，不删除用户数据。
 
 ## 代码约定
+- UI/UX 与美术：凡新增或修改任何页面、弹窗、控件、图标或地图图层，动工前必须先读取 `docs/UI_DESIGN_SPEC.md` 并严格遵守其中的 7 张权威速查总表与 10 条铁律，严禁换模型自创风格。长期版本计划见 `docs/ROADMAP_V17_2_TO_V17_9.md`。
 - Swift：SwiftUI + Metal；推演引擎 `ios-native/Core/LieguojiCore`，对照测试数据在 `Core/Tests/LieguojiCoreTests/Golden`（由 `src/native-export` 生成）。
 - TypeScript：`src` 只保留推演引擎（culture47），`npm run engine` 打包成 `ios-native/Resources/Engine/engine.js`。
 - 模拟必须确定性可重放；改动规则后新建世界即用新规则。

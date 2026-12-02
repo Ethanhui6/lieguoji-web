@@ -69,6 +69,15 @@ public enum CombatReader {
             // 仅将天然地利温和叠加到防御修正（最大 ±20%），与兵种地形表协同发挥战略纵深
             let factor = 1.0 + (bonus - 1.0) * 0.65
             provinceDefense = min(10, max(0.85, f(provinceDefense * f(factor))))
+            // v17.2.0 大河天堑渡河防御修正：强渡大江大河时守军获得真实渡河天险加成（高军科工程架桥可部分抵消）
+            if land.hasMajorRiver.isTruthy {
+                let ord = land.riverOrder.safeOptionalInt ?? 2
+                let rawRiverBonus = ord >= 3 ? 0.20 : 0.13
+                let milTech = WorldDepth.techLevel(r, nation: nation, branch: .military)
+                let bridgeMitigation = attacking ? min(0.08, Double(max(0, milTech - 2)) * 0.02) : 0.0
+                let effBonus = max(0.06, rawRiverBonus - bridgeMitigation)
+                provinceDefense = min(10, f(provinceDefense * f(1.0 + effBonus)))
+            }
         }
         var coreDefense = 1.0
         if let o = owner, let d = defense, d.distance.asNumber != 2147483647, d.distance.asNumber <= o.coreThreshold.asNumber {

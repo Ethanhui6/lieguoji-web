@@ -22,7 +22,7 @@ import LieguojiCore
         var id: String { rawValue }
     }
     enum Tool: String, CaseIterable, Identifiable {
-        case plain, hill, mountain, peak, lake, sea, trench, plateau, island, fill, raise, lower, smooth
+        case plain, hill, mountain, peak, lake, sea, trench, plateau, island, river, ridge, coast, fill, raise, lower, smooth
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -35,13 +35,16 @@ import LieguojiCore
             case .mountain: return "山脉"
             case .peak: return "雪峰"
             case .island: return "群岛"
+            case .river: return "河流笔"
+            case .ridge: return "山脊笔"
+            case .coast: return "雕岸笔"
             case .fill: return "填充笔"
             case .raise: return "抬高"
             case .lower: return "压低"
             case .smooth: return "平滑"
             }
         }
-        /// 塑形笔刷的目标海拔（nil 表示相对增减／滤镜／填充笔刷）。
+        /// 塑形笔刷的目标海拔（nil 表示相对增减／滤镜／填充／专业制图笔刷）。
         var target: Double? {
             switch self {
             case .trench: return 3.0
@@ -52,7 +55,7 @@ import LieguojiCore
             case .plateau: return 55.0
             case .mountain: return 69.0
             case .peak: return 90.0
-            case .island, .fill, .raise, .lower, .smooth: return nil
+            case .island, .river, .ridge, .coast, .fill, .raise, .lower, .smooth: return nil
             }
         }
         var glyph: InkGlyph {
@@ -66,6 +69,9 @@ import LieguojiCore
             case .mountain: return .mountain
             case .peak: return .peak
             case .island: return .island
+            case .river: return .river
+            case .ridge: return .ridge
+            case .coast: return .coast
             case .fill: return .views
             case .raise: return .raise
             case .lower: return .lower
@@ -83,6 +89,9 @@ import LieguojiCore
             case .mountain: return Color(red: 0.56, green: 0.44, blue: 0.28)
             case .peak: return Color(red: 0.86, green: 0.90, blue: 0.92)
             case .island: return Color(red: 0.52, green: 0.72, blue: 0.54)
+            case .river: return Color(red: 0.25, green: 0.55, blue: 0.66)
+            case .ridge: return Color(red: 0.48, green: 0.36, blue: 0.24)
+            case .coast: return Color(red: 0.38, green: 0.58, blue: 0.60)
             case .fill: return Theme.seal
             case .raise, .lower, .smooth: return Theme.ink2
             }
@@ -261,14 +270,109 @@ import LieguojiCore
             floodFillTerrain(x: Float(x), y: Float(y))
             return
         }
-        if strokeStart == nil { strokeStart = heights; strokeSerial &+= 1 }
+        if tool == .river {
+            // 分支河流笔：落笔点作为河源，自动寻最陡谷道流向海洋或顺势汇入已有河道！
+            guard strokeStart == nil else { return }
+            strokeStart = heights
+            strokeSerial &+= 1
+            carveBranchingRiver(x: Float(x), y: Float(y))
+            return
+        }
+        if strokeStart == nil { strokeStart = heights; strokeSerial &+= 1; lastBrushPt = nil }
         var centers: [(Float, Float)] = [(Float(x), Float(y))]
         let mw = map.width, mh = map.height
         if mirror == .horizontal || mirror == .quad { centers.append((mw - Float(x), Float(y))) }
         if mirror == .quad { centers.append((Float(x), mh - Float(y))); centers.append((mw - Float(x), mh - Float(y))) }
         let r = Float(radius)
-        for (px, py) in centers { stampOne(px: px, py: py, r: r) }
+        let dir: (Float, Float)
+        if let prev = lastBrushPt {
+            let dx = Float(x) - prev.0, dy = Float(y) - prev.1
+            let len = hypot(dx, dy)
+            dir = len > 0.5 ? (dx / len, dy / len) : (1, 0)
+        } else {
+            dir = (1, 0)
+        }
+        lastBrushPt = (Float(x), Float(y))
+        for (px, py) in centers { stampOne(px: px, py: py, r: r, dir: dir) }
         if Date().timeIntervalSince(lastFlush) > 0.045 { flushQuick() }
+    }
+
+    private var lastBrushPt: (Float, Float)? = nil
+
+    /// v17.2.0 分支河流笔：从落笔源头起自动向海/湖/低谷寻找顺坡谷道，沿途轻柔下切河谷使真实水系引擎必生分支干流。
+    private func carveBranchingRiver(x px: Float, y py: Float) {
+        guard let startCell = nearestCell(x: px, y: py), startCell < heights.count, heights[startCell] >= 20 else {
+            message = "请在陆地或山坡上落笔以起笔河源"
+            GameFeel.shared.notify(.warning)
+            return
+        }
+        let n = heights.count
+        // 先用 BFS 找到每个陆格到海洋的最短步距，引导河谷自然入海（杜绝陷入死洼）
+        var seaDist = [Int](repeating: Int.max, count: n)
+        var q = [Int]()
+        q.reserveCapacity(n / 4)
+        for i in 0..<n where heights[i] < 20 {
+            seaDist[i] = 0
+            q.append(i)
+        }
+        var head = 0
+        while head < q.count {
+            let u = q[head]; head += 1
+            let nd = seaDist[u] + 1
+            guard u < neighbors.count else { continue }
+            for nb in neighbors[u] where nb < n && seaDist[nb] > nd {
+                seaDist[nb] = nd
+                q.append(nb)
+            }
+        }
+        var cur = startCell
+        var visited = Set<Int>([startCell])
+        var path = [startCell]
+        for step in 0..<260 {
+            if heights[cur] < 20 { break }
+            guard cur < neighbors.count else { break }
+            var bestNb = -1
+            var bestScore = Double.infinity
+            let phase = sin(Double(step) * 0.55 + Double(strokeSerial)) * 1.4
+            for nb in neighbors[cur] where nb < n && !visited.contains(nb) {
+                let dSea = seaDist[nb] == Int.max ? 9999.0 : Double(seaDist[nb])
+                let hScore = Double(heights[nb]) * 0.65 + dSea * 1.55 + phase * (nb % 2 == 0 ? 1.0 : -1.0)
+                if hScore < bestScore {
+                    bestScore = hScore
+                    bestNb = nb
+                }
+            }
+            if bestNb < 0 { break }
+            cur = bestNb
+            visited.insert(cur)
+            path.append(cur)
+        }
+        guard path.count >= 3 else { return }
+        // 沿河谷从源头到河口单调轻柔下切河床（保留陆地属性 h >= 21，河口处顺接海平）
+        let startH = max(28, Int(heights[path[0]]))
+        let total = max(1, path.count - 1)
+        for (idx, c) in path.enumerated() where heights[c] >= 20 {
+            let frac = Double(idx) / Double(total)
+            let targetBed = max(21, Int((Double(startH) * (1.0 - frac * 0.72) + 21.0 * frac * 0.72).rounded()))
+            let carved = UInt8(min(Int(heights[c]), max(21, targetBed - 2)))
+            if carved != heights[c] {
+                heights[c] = carved
+                dirty.insert(c)
+            }
+            // 河谷两侧 1 环轻柔缓坡汇水，保证 Priority-Flood 自动锁定此道并汇集周边支流
+            if c < neighbors.count {
+                for nb in neighbors[c] where nb < n && heights[nb] >= 20 && !visited.contains(nb) {
+                    let bankH = UInt8(min(Int(heights[nb]), max(Int(carved) + 2, Int(heights[nb]) - 4)))
+                    if bankH != heights[nb] {
+                        heights[nb] = bankH
+                        dirty.insert(nb)
+                    }
+                }
+            }
+        }
+        message = "已雕凿自然河谷（共 \(path.count) 节），松手即现真实分支河道"
+        GameFeel.shared.notify(.success)
+        flushQuick()
     }
 
     /// BFS 区域填充笔：点击任意海湾/大陆/内湖/地形区块，一键填满相连同域。
@@ -311,17 +415,17 @@ import LieguojiCore
         flushQuick()
     }
 
-    private func stampOne(px: Float, py: Float, r: Float) {
+    private func stampOne(px: Float, py: Float, r: Float, dir: (Float, Float) = (1, 0)) {
         let x0 = Int64(floor((px - r) / bucket)), x1 = Int64(floor((px + r) / bucket))
         let y0 = Int64(floor((py - r) / bucket)), y1 = Int64(floor((py + r) / bucket))
-        var touched = [(Int, Float)]()
+        var touched = [(Int, Float, Float, Float)]()
         for bx in x0...x1 { for by in y0...y1 {
             for c in buckets[bx << 32 | (by & 0xFFFF_FFFF)] ?? [] {
                 let dx = map.sites[c * 2] - px, dy = map.sites[c * 2 + 1] - py, d2 = dx * dx + dy * dy
-                if d2 <= r * r { touched.append((c, 1 - d2.squareRoot() / r)) }
+                if d2 <= r * r { touched.append((c, 1 - d2.squareRoot() / r, dx, dy)) }
             }
         } }
-        for (c, falloff) in touched {
+        for (c, falloff, dx, dy) in touched {
             let h = Double(heights[c])
             var target: Double? = tool.target == nil ? nil : targetHeight
             var delta = tool == .lower ? -3.5 : 3.5
@@ -332,13 +436,30 @@ import LieguojiCore
                 let cellNoise = Double(hash & 0xFF) / 255.0
                 let cluster = sin(Double(map.sites[c * 2]) * 0.14 + Double(strokeSerial)) * cos(Double(map.sites[c * 2 + 1]) * 0.14 - Double(strokeSerial) * 0.7)
                 delta = (cluster + (cellNoise - 0.5) * 0.55 > 0.12) ? (5.5 + cellNoise * 6.5) : -1.5
-            }
-            if tool == .smooth {
+            } else if tool == .ridge {
+                // v17.2.0 地质山脊笔：沿拖拽方向塑起尖锐主脊与两侧鱼骨状余脉坡面（仅抬升陆地不生硬造海岛）
+                target = nil
+                guard h >= 20 else { continue }
+                let perp = abs(-dx * dir.1 + dy * dir.0) / max(1.0, r)
+                let along = (dx * dir.0 + dy * dir.1) / max(1.0, r)
+                let spine = max(0.0, 1.0 - Double(perp) * 2.15)
+                let spur = max(0.0, sin(Double(along) * 7.5 + Double(strokeSerial)) * (1.0 - Double(perp)))
+                let lift = (spine * spine * 9.5 + spur * 3.8)
+                delta = h < 92 ? lift : 0.4
+            } else if tool == .coast {
+                // v17.2.0 自然海岸雕琢笔：仅对海岸过渡带施加有机峡湾与海岬微雕，不破坏内陆山峰
+                target = nil
+                guard h >= 10 && h <= 38 else { continue }
+                let sx = Double(map.sites[c * 2]), sy = Double(map.sites[c * 2 + 1])
+                let fjord = sin(sx * 0.18 + Double(strokeSerial) * 1.1) * cos(sy * 0.17 - Double(strokeSerial) * 0.8)
+                    + sin((sx + sy) * 0.31) * 0.45
+                delta = fjord * 5.2
+            } else if tool == .smooth {
                 let ns = neighbors.indices.contains(c) ? neighbors[c] : []
                 target = nil
                 delta = ns.isEmpty ? 0 : (ns.reduce(0.0) { $0 + Double(heights[$1]) } / Double(ns.count) - h) * 0.5
             }
-            let protect = (tool == .lake || tool == .trench) ? false : protectCoast
+            let protect = (tool == .lake || tool == .trench || tool == .coast) ? false : protectCoast
             let v = TerrainBrush.height(current: h, target: target, delta: delta, falloff: Double(falloff),
                                         strength: strength, softness: softness, protectCoast: protect)
             if v != heights[c] { heights[c] = v; dirty.insert(c) }
@@ -488,7 +609,7 @@ import LieguojiCore
         pushTerrainUndo(heights)
         historicalRegion = .custom
         activeHistoricalScenario = nil
-        if let template { heights = TerrainGenerator.generate(graph: inputs.grid, seed: seed, template: template) }
+        if let template { heights = TerrainGenerator.generateRealistic(graph: inputs.grid, seed: seed, template: template) }
         else { heights = Self.island(inputs: inputs, map: map) }
         customProvinceCells = nil; message = ""
         GameFeel.shared.tap()
@@ -1690,7 +1811,7 @@ private struct EditorTerrainDeck: View {
             .frame(width: width, height: height)
             .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
             .overlay(alignment: .topTrailing) {
-                if t.target != nil || t == .island {
+                if t.target != nil || t == .island || t == .river || t == .ridge || t == .coast {
                     Circle().fill(on ? Theme.paperLight.opacity(0.85) : t.swatch)
                         .frame(width: 4.5, height: 4.5)
                         .padding(4)

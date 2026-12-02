@@ -490,12 +490,17 @@ public enum NuclearWarfare {
             let rawGpm = fin.isNull ? 30.0 : (fin.goldPerMonth.optionalNumber ?? 30.0)
             let goldPerMonth = max(0.0, rawGpm.isFinite ? rawGpm : 30.0)
 
-            // 3a. 动员法案税收与安定实效
-            if !fin.isNull && law.taxBonus != 0 && goldPerMonth > 0 {
-                let curGold = fin.gold.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 0.0
-                fin.gold = JS(max(0.0, curGold + goldPerMonth * law.taxBonus))
+            let isNeutralAtPeace = !atWar && HistoricalEvents.isPermanentNeutral(r, nationId: nid)
+            if isNeutralAtPeace && (law == .total || law == .warEconomy) {
+                row.mobilization = JS(MobilizationLaw.early.rawValue)
             }
-            if law == .total, !r.destiny.isNull, !r.destiny.nations[nid].isNull {
+            let effectiveLaw = isNeutralAtPeace && (law == .total || law == .warEconomy) ? .early : law
+            // 3a. 动员法案税收与安定实效
+            if !fin.isNull && effectiveLaw.taxBonus != 0 && goldPerMonth > 0 {
+                let curGold = fin.gold.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 0.0
+                fin.gold = JS(max(0.0, curGold + goldPerMonth * effectiveLaw.taxBonus))
+            }
+            if effectiveLaw == .total, !r.destiny.isNull, !r.destiny.nations[nid].isNull {
                 let drag = atWar ? 0.12 : 0.35
                 let curD = r.destiny.nations[nid].destiny.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 50.0
                 r.destiny.nations[nid].destiny = JS(max(0.0, curD - drag))
@@ -505,7 +510,7 @@ public enum NuclearWarfare {
             let baseMetrics = computeBaseNationMetrics(r, nationId: nid, era: era, provCountOverride: provCountByNation[nid, default: 0], atWarOverride: atWar)
             let acadPts = Double(WorldDepth.nationAcademyPoints(r, nation: nid))
             let eventBonus = row.eventICBonus.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 0.0
-            let targetIC = clamp((baseMetrics.ic + acadPts * 0.45 + eventBonus) * law.icFactor, 10.0, 500.0)
+            let targetIC = clamp((baseMetrics.ic + acadPts * 0.45 + eventBonus) * effectiveLaw.icFactor, 10.0, 500.0)
             let curIC = row.ic.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? baseMetrics.ic
             let nextIC = clamp(curIC + (targetIC - curIC) * 0.18, 10.0, 500.0)
             row.ic = JS((nextIC * 10).rounded() / 10)
@@ -514,9 +519,9 @@ public enum NuclearWarfare {
             let destinyVal = (!r.destiny.isNull && !r.destiny.nations[nid].isNull)
                 ? (r.destiny.nations[nid].destiny.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 50.0) : 50.0
             let hits = row.nukesHit.asInt
-            let lawWSBonus: Double = (law == .total) ? 8.0 : (law == .warEconomy ? 4.0 : (law == .civilian ? -6.0 : 0.0))
+            let lawWSBonus: Double = (effectiveLaw == .total) ? 8.0 : (effectiveLaw == .warEconomy ? 4.0 : (effectiveLaw == .civilian ? -6.0 : 0.0))
             let targetWS = clamp(
-                (atWar ? 56.0 : 38.0) + tension * 0.24 + (destinyVal - 50.0) * 0.22 + lawWSBonus - Double(hits) * 16.0,
+                (atWar ? 56.0 : (isNeutralAtPeace ? 28.0 : 38.0)) + tension * (isNeutralAtPeace ? 0.10 : 0.24) + (destinyVal - 50.0) * 0.22 + lawWSBonus - Double(hits) * 16.0,
                 5.0, 100.0
             )
             let curWS = row.warSupport.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 50.0
@@ -527,10 +532,10 @@ public enum NuclearWarfare {
             let indIdx = industryIndex(r, nationId: nid)
             let targetAir: Double = {
                 if era == .ww2 || era == .modern {
-                    return clamp((Double(techMil) * 8.5 + min(300.0, nextIC) * 0.12) * pow(indIdx, 0.85) * law.milProdMult, 4.0, 100.0)
+                    return clamp((Double(techMil) * 8.5 + min(300.0, nextIC) * 0.12) * pow(indIdx, 0.85) * effectiveLaw.milProdMult, 4.0, 100.0)
                 }
                 if era == .ww1 {
-                    return clamp((Double(techMil) * 2.5 + min(260.0, nextIC) * 0.06) * pow(indIdx, 0.70) * law.milProdMult, 0.0, 45.0)
+                    return clamp((Double(techMil) * 2.5 + min(260.0, nextIC) * 0.06) * pow(indIdx, 0.70) * effectiveLaw.milProdMult, 0.0, 45.0)
                 }
                 return 0.0
             }()

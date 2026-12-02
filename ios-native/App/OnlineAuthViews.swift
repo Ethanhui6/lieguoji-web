@@ -73,6 +73,8 @@ struct TitleOnlineHeader: View {
                                 .font(Theme.label)
                                 .foregroundStyle(Theme.ink)
                                 .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: 108, alignment: .leading)
                             if platform.hasPendingBadge || hotPack.hasPendingUpdate {
                                 Circle().fill(Theme.seal).frame(width: 5.5, height: 5.5)
                             }
@@ -82,6 +84,8 @@ struct TitleOnlineHeader: View {
                             Text("登临云端")
                                 .font(Theme.label)
                                 .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                     }
                     .padding(.horizontal, 11)

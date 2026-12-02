@@ -35,7 +35,13 @@ struct ProvinceQuickSheet: View {
     private func report(_ e: String?, _ ok: String) { flash = e ?? ok; GameFeel.shared.notify(e == nil ? .success : .error) }
     private func reload() async {
         info = await model.provinceInfo(province)
-        if let info { population = Double(info.population); grain = info.grain }
+        if let info {
+            population = max(10_000, min(20_000_000, Double(info.population)))
+            grain = max(0, min(20_000_000, info.grain))
+            if let defVal = info.defense, defVal.isFinite {
+                defense = max(1, min(10, Int(defVal.rounded())))
+            }
+        }
     }
     private func act(_ ok: String, _ body: @escaping () async -> String?) {
         Task { report(await body(), ok); await reload() }
@@ -161,13 +167,16 @@ struct ProvinceQuickSheet: View {
                         }
                     }
                     case .revolt:
-                    section("叛乱与复国") {
+                    let isModernEra = ["ww1", "ww2", "modern"].contains(state.historicalEra ?? "")
+                    section(isModernEra ? "起义与独立" : "叛乱与复国") {
                         slider("波及州数", value: Binding(get: { Double(size) }, set: { size = Int($0) }), 1...40, text: "\(size) 州")
                         tiles {
-                            tile("农民起义", "flame", destructive: true) { rise("peasant") }
-                            tile("军阀割据", "person.badge.shield.checkmark", destructive: true) { rise("warlord") }
-                            tile("宗教起义", "moon.stars", destructive: true) { rise("holy") }
-                            tile("藩镇独立", "flag", destructive: true) { rise("secession") }
+                            tile(isModernEra ? "民众抗争" : "农民起义", "flame", destructive: true) { rise("peasant") }
+                            tile(isModernEra ? "军政兵变" : "军阀割据", "person.badge.shield.checkmark", destructive: true) { rise("warlord") }
+                            if !isModernEra {
+                                tile("宗教起义", "moon.stars", destructive: true) { rise("holy") }
+                            }
+                            tile(isModernEra ? "独立运动" : "藩镇独立", "flag", destructive: true) { rise("secession") }
                             tile("旧邦复国", "arrow.uturn.backward.circle") { target = -1; picking = .restore }
                             tile("随机起事", "dice") { rise(nil) }
                             tile("全国煽动", "megaphone", destructive: true) { confirm = Confirm(title: "在\(nation?.name ?? "该国")全国煽动叛乱？", verb: "煽动") { act("叛乱已煽动") { await model.inciteRebellion(owner) } } }
@@ -175,8 +184,8 @@ struct ProvinceQuickSheet: View {
                     }
                     case .people:
                     section("民生") {
-                        slider("人口", value: $population, 100...5_000_000, step: 10_000, text: Names.wan(Int(population)))
-                        slider("存粮", value: $grain, 0...5_000_000, step: 10_000, text: Names.wan(Int(grain)))
+                        slider("人口", value: $population, 10_000...20_000_000, step: 10_000, text: Names.wan(Int(population)))
+                        slider("存粮", value: $grain, 0...20_000_000, step: 10_000, text: Names.wan(Int(grain)))
                         tiles {
                             tile("应用人口存粮", "checkmark.seal") {
                                 let a = population, b = grain
@@ -231,10 +240,16 @@ struct ProvinceQuickSheet: View {
                                 tile("归附他国", "person.2") { target = -1; picking = .vassal }
                                 tile("被他国吞并", "arrow.triangle.merge", destructive: true) { target = -1; picking = .annex }
                                 tile("更改政体", "building.2") {
-                                    choice = Choice(title: "政体", items: Regimes.styles.map { s in option(s.label, "政体改为\(s.label)") { await model.setStyle(owner, style: s.id) } })
+                                    let isModern = ["ww1", "ww2", "modern"].contains(state.historicalEra ?? "")
+                                    let ancientOnly: Set<String> = ["feudal", "shogunate", "khanate", "chiefdom", "tribal", "order", "principality", "citystate", "caliphate", "papacy", "lamaism", "elective", "sultanate"]
+                                    let allowedStyles = isModern ? Regimes.styles.filter { !ancientOnly.contains($0.id) } : Regimes.styles
+                                    choice = Choice(title: "政体", items: allowedStyles.map { s in option(s.label, "政体改为\(s.label)") { await model.setStyle(owner, style: s.id) } })
                                 }
                                 tile("颁行制度", "scroll") {
-                                    choice = Choice(title: "颁行制度", items: Regimes.reforms.map { f in option("\(f.name)（\(f.text)）", "已颁行\(f.name)") { await model.setReform(owner, reform: f.id, on: true) } })
+                                    let isModern = ["ww1", "ww2", "modern"].contains(state.historicalEra ?? "")
+                                    let ancientReforms: Set<String> = ["keju", "fubing", "juntian", "tuntian", "heqin", "fengjian"]
+                                    let allowedReforms = isModern ? Regimes.reforms.filter { !ancientReforms.contains($0.id) } : Regimes.reforms
+                                    choice = Choice(title: "颁行制度", items: allowedReforms.map { f in option("\(f.name)（\(f.text)）", "已颁行\(f.name)") { await model.setReform(owner, reform: f.id, on: true) } })
                                 }
                                 tile("和平主义", "leaf") { act("该国转趋和平") { await model.setTemper(owner, 0.6) } }
                                 tile("穷兵黩武", "bolt", destructive: true) { act("该国转趋好战") { await model.setTemper(owner, 1.6) } }

@@ -840,9 +840,11 @@ extension NativeEngine {
                 if rec.status.asString == "moving" && fleetClash == nil {
                     let fTravel = bridge.travel(rec)
                     if fTravel.nodes.count > 1 {
-                        let baseSp = r.forceSpeed.fleets[id].base.optionalNumber ?? 24.0
+                        // v17.1.0 修复：舰队航路契约速度与 RunWindow.swift:491 真实物理速度精确对齐（2.2 × mapUnitsPerNativeUnit × secPerTick × 120 / scale），
+                        // 彻底终结旧版误读不存在键回退 24.0 导致舰队以 6.55× 超速狂飙并在回拉阈值处高频闪现的恶性 Bug！
                         let secPerTick = r.forceClock.secondsPerTick.optionalNumber ?? 0.05
-                        let fleetUnitsPerDay = Float((max(0.2, baseSp * secPerTick * ForceMotion.appMarch) * 120.0) / safeScale)
+                        let fleetTickSpd = Native.fr(2.2) * ForceMotion.mapUnitsPerNativeUnit * secPerTick
+                        let fleetUnitsPerDay = Float((max(0.05, fleetTickSpd) * 120.0) / safeScale)
                         if fleetUnitsPerDay.isFinite && fleetUnitsPerDay > 0.02 {
                             let contract = Self.extractPathContract(travel: fTravel, graph: bridge.graph, safeScale: safeScale, unitsPerDay: fleetUnitsPerDay)
                             flRow.pathHash = contract.hash

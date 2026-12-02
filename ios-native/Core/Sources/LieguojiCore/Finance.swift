@@ -18,23 +18,52 @@ public enum Finance {
         let p = policy(r, id)
         if p.income != 0 { addGold(p.income) }
         if p.destiny != 0 { addDestiny(p.destiny) }
-        if p.growth != 0 {
-            let owned = Set(r.world.provinces.asArray.filter { $0.controller.optionalString == id }.map(\.id.asString))
+        // v17.1.0 性能与人口真实度修复：优先复用月度预索引避免 O(N×P) 扫描；加入州郡承载上限阻尼与 NaN 防护，杜绝轻税人口无限指数爆炸或重税人口跌穿底线！
+        let landProvs: [JS] = {
+            if let idx = Regimes.currentMonthIndex, idx.matches(r) {
+                return idx.provincesByNation[id] ?? []
+            }
+            return r.world.provinces.asArray.filter { $0.controller.optionalString == id }
+        }()
+        if p.growth != 0 && !landProvs.isEmpty {
+            let owned = Set(landProvs.map(\.id.asString))
             for s in r.world.statecraft.provinces.asArray where owned.contains(s.provinceId.asString) {
-                s.population = JS(max(100, ((s.population.optionalNumber ?? 0) * (1 + p.growth)).rounded()))
+                let rawPop = s.population.optionalNumber ?? 0
+                let curPop = rawPop.isFinite ? max(100.0, rawPop) : 100.0
+                let pid = s.provinceId.asString
+                let rawCap = (!r.finance.isNull && !r.finance.provinces[pid].isNull) ? (r.finance.provinces[pid].maxPopulation.optionalNumber ?? 0) : 0
+                let cap = rawCap.isFinite && rawCap > 1000 ? rawCap * 1.45 : max(500_000.0, curPop * 1.5)
+                var rate = p.growth
+                if rate > 0 {
+                    // 逻辑斯蒂承载力阻尼：越接近生态承载上限，自然增长越趋于平缓
+                    let load = curPop / max(1.0, cap)
+                    if load >= 1.0 { rate = 0 }
+                    else if load > 0.7 { rate *= max(0.1, (1.0 - load) / 0.3) }
+                } else if curPop <= 2_500 {
+                    rate *= 0.25
+                }
+                let nextPop = max(100.0, min(cap, (curPop * (1.0 + rate)).rounded()))
+                s.population = JS(nextPop)
             }
         }
         // 腐化度 (the original's Corruption): drifts each month toward what the state's size, taxes and
         // government make it, eats into the income and, when severe, the state's fortune.
-        let c = corruption(r, id), land = Double(r.world.provinces.asArray.reduce(0) { $1.controller.optionalString == id ? $0 + 1 : $0 })
-        let target = max(0, min(95, 8 + land * 1.1 + (p.key == "heavy" ? 12 : p.key == "light" ? -6 : 0) - Offices.governance(r, id) * 28 + Regimes.reformSum(r, id).corruption + (Regimes.governing(r, id)?.corruption ?? 0) + (Regimes.stateCreed(r, id)?.corruption ?? 0)))
-        setCorruption(r, id, c + (target - c) * 0.06)
+        // v17.1.0：纳入治政科技（statecraft）与近现代官僚承载力，避免现代大疆域国家因州数多被错误锁死在 95% 严重腐败！
+        let c = corruption(r, id), land = Double(landProvs.count)
+        let statecraftTech = WorldDepth.techLevel(r, nation: id, branch: .statecraft)
+        let landScale = HistoricalEra.current(r).isModernEra ? 0.42 : 0.85
+        let techRelief = Double(max(0, statecraftTech - 1)) * 3.5
+        let rawTarget = 8 + land * landScale - techRelief + (p.key == "heavy" ? 12 : p.key == "light" ? -6 : 0) - Offices.governance(r, id) * 28 + Regimes.reformSum(r, id).corruption + (Regimes.governing(r, id)?.corruption ?? 0) + (Regimes.stateCreed(r, id)?.corruption ?? 0)
+        let target = max(0, min(95, rawTarget.isFinite ? rawTarget : 15))
+        let nextCorr = c + (target - c) * 0.06
+        setCorruption(r, id, nextCorr.isFinite ? nextCorr : c)
         let now = corruption(r, id)
         if now > 15 { addGold(-now / 250) }
         if now >= 65 { addDestiny(-(now - 60) / 200) }
         if r.regimes.treasury.isNull { r.regimes.treasury = JS.object() }
         var record = r.regimes.treasury[id].isNull ? [JS]() : r.regimes.treasury[id].asArray
-        record.append(JS((r.finance.nations[id].gold.optionalNumber ?? 0).rounded()))
+        let rawGold = r.finance.nations[id].gold.optionalNumber ?? 0
+        record.append(JS((rawGold.isFinite ? rawGold : 0).rounded()))
         r.regimes.treasury[id] = .array(Array(record.suffix(24)))
     }
 }
@@ -83,9 +112,13 @@ extension NativeEngine {
         o.policy = JS(p.key); o.policyName = JS(p.name)
         let corruption = Finance.corruption(r, id)
         o.corruption = JS(corruption); o.corruptionLevel = JS(Finance.corruptionLevel(corruption))
-        // 国债.
-        let owed = Regimes.debt(r, id), income = Regimes.monthlyIncome(r, id)
-        o.debt = JS(owed); o.interest = JS((owed * Regimes.interestRate(r, id)).rounded()); o.debtLevel = JS(Regimes.debtLevel(r, id)); o.debtMonths = JS((owed / income).rounded())
+        // 国债（防 income ≤ 0 除零产生 Infinity/NaN 污染 JSON）
+        let owedRaw = Regimes.debt(r, id), incomeRaw = Regimes.monthlyIncome(r, id)
+        let owed = owedRaw.isFinite ? max(0, owedRaw) : 0
+        let safeIncome = (incomeRaw.isFinite && incomeRaw > 1.0) ? incomeRaw : 1.0
+        let rateRaw = Regimes.interestRate(r, id)
+        let safeRate = rateRaw.isFinite ? max(0, rateRaw) : 0
+        o.debt = JS(owed); o.interest = JS((owed * safeRate).rounded()); o.debtLevel = JS(Regimes.debtLevel(r, id)); o.debtMonths = JS((owed / safeIncome).rounded())
         o.record = r.regimes.isNull || r.regimes.treasury[id].isNull ? .array() : r.regimes.treasury[id]
         return Data(o.json.utf8)
     }

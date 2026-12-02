@@ -100,11 +100,13 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "17.0.1"
-DEFAULT_LATEST_BUILD = 213
+DEFAULT_LATEST_VERSION = "17.1.0"
+DEFAULT_LATEST_BUILD = 214
 DEFAULT_RELEASE_NOTES: list[str] = [
-    "【全界面同步「九州云服 v20」显示】修复云端行宫链路卡、选路切服按钮、进图提示、设置页算力面板与管理员机枢监控仍显示旧版「v19 / v15 / v13 / v16」及「LGB1 / LGB2 / LGC2」的文案遗留，全端统一同步为线上实装的「九州云服 v20（LGB3 全二进制 · 无锁双缓冲 SnapshotVault · 120Hz 路径推演）」。",
-    "【包含 v17.0.0 万邦大典全部核心升级（569 项缺陷清零）】高清重做剧本入场界面、LZFSE 秒载快照 + 17 条 Metal 管线 MTLBinaryArchive 缓存（冷启 <10ms）、120Hz 本地路径航位推演、LGB3 全二进制协议、WorldSoA 多核并行内核、LGJ v3 压缩存档与真 0% GPU 暂停休眠。",
+    "【历史剧本史实大修（100+ 项史实与因果校正）】二战剧本中瑞士、瑞典、西班牙、葡萄牙、爱尔兰、土耳其等永久中立国不再莫名参战或被盟友拖下水；1939 年德国开局优先执行白色方案闪击波兰，不再无视波兰先打法国；九一八与二战等近现代剧本彻底清除古代王朝政权、江湖门派与白莲教起义，军阀与民国政权名实相符；伪满洲国成立等重大事件现在会在地图上真实建国、划界并确立附庸关系，凡事皆有因果。",
+    "【新增 110+ 项多分支互动历史大事件（总计 271 项）· 绝不超时自动跳过】全新事件御批弹窗重做，配图接入服务器高清历史影像典藏（支持全幅画卷与历史/架空双路抉择效果提示）；事件弹出后自动暂停局势且永不超时，必须由玩家亲自批阅后才会继续推演。",
+    "【军队智能大升级 · 更懂战区先后与绕防包围】全面强化陆军战略指挥：懂得优先集中主力击溃首要敌国、在次要战线据险固守、装甲机动部队会主动避开重堡与高山寻找薄弱防线穿插、补给或士气不足时主动回撤整补，告别盲目送人头。",
+    "【启动动画回归 · 开局流畅起手 · 船只告别鬼畜闪烁】彻底修复开局点开始无反应、需切后台再切回才动的问题；修复地图商船与舰队高速乱窜、瞬间跳变和变色闪烁的问题；重做开局水墨长卷展开动画与界面右上角排版，并全面修复 100+ 项弹窗、数值显示、人口与经济真实性缺陷。",
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
@@ -161,6 +163,15 @@ CHANGELOG_HISTORY: list[dict[str, Any]] = [
         "build": DEFAULT_LATEST_BUILD,
         "date": "2026-12-02",
         "lines": list(DEFAULT_RELEASE_NOTES),
+    },
+    {
+        "version": "17.0.1",
+        "build": 213,
+        "date": "2026-12-02",
+        "lines": [
+            "统一全界面云服版本显示，修正部分入口仍沿用旧版提示文案的问题。",
+            "包含 17.0.0 全部地图加载加速、流畅行军与省电优化升级。",
+        ],
     },
     {
         "version": "17.0.0",
@@ -993,9 +1004,109 @@ HOTPACK_V5_RELEASE_TAG = os.environ.get("LGJ_HOTPACK_V5_RELEASE_TAG", "hotpack-v
 HOTPACK_V7_RELEASE_TAG = os.environ.get("LGJ_HOTPACK_RELEASE_TAG", "hotpack-v7")
 BUNDLED_HOTPACK_V7_MANIFEST = Path(__file__).resolve().parent / "hotpack-v7-manifest.json"
 BUNDLED_HOTPACK_V6_MANIFEST = Path(__file__).resolve().parent / "hotpack-v6-manifest.json"
+EVENT_ART_SOURCES_PATH = Path(__file__).resolve().parent / "event_art_sources.json"
 
 _hotpack_lock = threading.Lock()
 _hotpack_cache: Optional[dict[str, Any]] = None
+
+_event_art_meta_lock = threading.Lock()
+_event_art_meta_cache: tuple[int, dict[str, Any]] = (0, {"version": "17.1.0", "width": 1600, "items": {}})
+_event_art_fetch_locks_guard = threading.Lock()
+_event_art_fetch_locks: dict[str, threading.Lock] = {}
+_event_art_fail_until: dict[str, float] = {}
+
+
+def load_event_art_sources() -> dict[str, Any]:
+    global _event_art_meta_cache
+    try:
+        st = EVENT_ART_SOURCES_PATH.stat()
+    except OSError:
+        return {"version": "17.1.0", "width": 1600, "items": {}}
+    with _event_art_meta_lock:
+        if _event_art_meta_cache[0] == st.st_mtime_ns:
+            return _event_art_meta_cache[1]
+    try:
+        parsed = json.loads(EVENT_ART_SOURCES_PATH.read_text(encoding="utf-8"))
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("items"), dict):
+            parsed = {"version": "17.1.0", "width": 1600, "items": {}}
+    except Exception:
+        parsed = {"version": "17.1.0", "width": 1600, "items": {}}
+    with _event_art_meta_lock:
+        _event_art_meta_cache = (st.st_mtime_ns, parsed)
+    return parsed
+
+
+def _detect_image_content_type(path: Path) -> str:
+    try:
+        head = path.open("rb").read(12)
+    except OSError:
+        return "image/jpeg"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/jpeg"
+
+
+def ensure_cached_hd_event_art(stem: str, target: Path) -> bool:
+    """按需从 Wikimedia Commons 公共领域档案拉取 1600px 高清史图并原子落盘缓存。"""
+    if target.is_file() and target.stat().st_size >= 4096:
+        return True
+    sources = load_event_art_sources()
+    items = sources.get("items") or {}
+    entry = items.get(stem)
+    if not isinstance(entry, dict) or not entry.get("file"):
+        return False
+    now = time.time()
+    with _event_art_fetch_locks_guard:
+        if _event_art_fail_until.get(stem, 0.0) > now:
+            return False
+        key_lock = _event_art_fetch_locks.setdefault(stem, threading.Lock())
+    with key_lock:
+        if target.is_file() and target.stat().st_size >= 4096:
+            return True
+        if _event_art_fail_until.get(stem, 0.0) > time.time():
+            return False
+        width = int(sources.get("width") or 1600)
+        file_name = str(entry["file"])
+        encoded = urllib.parse.quote(file_name, safe="")
+        url = f"https://commons.wikimedia.org/wiki/Special:FilePath/{encoded}?width={width}"
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "LieguojiPlatform/17.1 (+https://github.com/Ethanhui6/lieguoji-web)",
+                "Accept": "image/jpeg,image/png,image/*,*/*;q=0.8",
+            },
+        )
+        tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                if getattr(resp, "status", 200) != 200:
+                    raise OSError(f"HTTP {getattr(resp, 'status', 0)}")
+                data = resp.read(12 * 1024 * 1024)
+            is_valid_img = (
+                len(data) >= 4096
+                and (
+                    data.startswith(b"\xff\xd8")
+                    or data.startswith(b"\x89PNG\r\n\x1a\n")
+                    or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+                )
+            )
+            if not is_valid_img:
+                raise OSError("invalid image payload")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_bytes(data)
+            os.replace(tmp, target)
+            return True
+        except Exception:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+            with _event_art_fetch_locks_guard:
+                _event_art_fail_until[stem] = time.time() + 300.0
+            return False
 
 
 def _get_hotpack_version_meta() -> tuple[int, str, str]:
@@ -1869,6 +1980,10 @@ class PlatformHandler(BaseHTTPRequestHandler):
             rel_path = urllib.parse.unquote(path[len("/api/v1/hotpack/file/"):])
             self.handle_hotpack_file(rel_path, head_only=True)
             return
+        if path.startswith("/api/v1/event-art/"):
+            key = urllib.parse.unquote(path[len("/api/v1/event-art/"):])
+            self.handle_event_art(key, head_only=True)
+            return
         self.send_response(200)
         self._security_headers()
         self.send_header("Content-Length", "0")
@@ -1930,6 +2045,15 @@ class PlatformHandler(BaseHTTPRequestHandler):
         if path.startswith("/api/v1/hotpack/file/"):
             rel_path = urllib.parse.unquote(path[len("/api/v1/hotpack/file/"):])
             self.handle_hotpack_file(rel_path)
+            return
+
+        if path == "/api/v1/event-art/manifest":
+            self.send_json({"ok": True, "art": load_event_art_sources()})
+            return
+
+        if path.startswith("/api/v1/event-art/"):
+            key = urllib.parse.unquote(path[len("/api/v1/event-art/"):])
+            self.handle_event_art(key)
             return
 
         if path == "/api/v1/announcements":
@@ -2292,6 +2416,59 @@ class PlatformHandler(BaseHTTPRequestHandler):
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(size))
         self.send_header("Cache-Control", "public, max-age=86400")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+        if head_only:
+            return
+        try:
+            with target.open("rb") as f:
+                while True:
+                    chunk = f.read(256 * 1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, socket.timeout):
+            self.close_connection = True
+
+    def handle_event_art(self, raw_key: str, head_only: bool = False) -> None:
+        """v17.1.0 高清历史事件配图托管与按需落盘缓存接口（/api/v1/event-art/<key>.jpg）。"""
+        clean = Path(raw_key).name
+        if not clean or clean != raw_key or clean.startswith(".") or ".." in clean:
+            self.send_json({"ok": False, "error": "非法图片标识"}, 400)
+            return
+        stem = clean[:-4] if clean.lower().endswith(".jpg") else (clean[:-5] if clean.lower().endswith(".jpeg") else clean)
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{2,80}", stem):
+            self.send_json({"ok": False, "error": "非法图片标识"}, 400)
+            return
+        art_dir = HOTPACK_DIR / "EventScrolls"
+        art_dir.mkdir(parents=True, exist_ok=True)
+        target = art_dir / f"{stem}.jpg"
+        if not target.is_file() or target.stat().st_size < 4096:
+            ensure_cached_hd_event_art(stem, target)
+        if not target.is_file() or target.stat().st_size < 4096:
+            if head_only:
+                self.send_response(404)
+                self._security_headers()
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            else:
+                self.send_json({"ok": False, "error": "暂未收录该高清史图"}, 404)
+            return
+        size = target.stat().st_size
+        etag = f'"{stem}-{size}-{int(target.stat().st_mtime)}"'
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self._security_headers()
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "public, max-age=604800")
+            self.end_headers()
+            return
+        self.send_response(200)
+        self._security_headers()
+        self.send_header("Content-Type", _detect_image_content_type(target))
+        self.send_header("Content-Length", str(size))
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "public, max-age=604800")
         self.send_header("Connection", "keep-alive")
         self.end_headers()
         if head_only:

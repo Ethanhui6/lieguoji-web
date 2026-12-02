@@ -243,10 +243,15 @@ public enum Daily {
         for economy in management.provinces.asArray {
             guard let province = provinces[economy.provinceId.asString], let policy = policies[province.controller.asString] else { continue }
             let ledger = policy.lastLedger
-            let population = economy.population.asNumber, occupied = contested(province)
-            add(ledger, "openingGrain", economy.grain.asNumber)
-            let produced = min(1_000_000_000_000 - economy.grain.asNumber, production(province, population, occupied))
-            economy.grain = JS.num(economy.grain.asNumber + produced); add(ledger, "production", produced)
+            let rawPop = economy.population.asNumber
+            let population = rawPop.isFinite ? max(0.0, rawPop) : 0.0
+            let occupied = contested(province)
+            let rawGrain0 = economy.grain.asNumber
+            let grain0 = rawGrain0.isFinite ? max(0.0, rawGrain0) : 0.0
+            if !rawGrain0.isFinite || rawGrain0 < 0 { economy.grain = JS.num(grain0) }
+            add(ledger, "openingGrain", grain0)
+            let produced = max(0.0, min(1_000_000_000_000 - grain0, production(province, population, occupied)))
+            economy.grain = JS.num(grain0 + produced); add(ledger, "production", produced)
             func refill(_ reserve: Double) {
                 if occupied { return }
                 let local = (located[province.id.asString] ?? []).filter { canRefill($0) && $0.army.nationId.asString == province.controller.asString }
@@ -254,17 +259,25 @@ public enum Daily {
                     let army = v.army, strength = max(0.1, army.troops.asNumber / 10)
                     let points = max(0, min(province.supply.asNumber, 100 - army.supplies.asNumber, max(0, economy.grain.asNumber - reserve) * 6 / strength).rounded(.down))
                     let consumed = (points * strength / 6).rounded(.up)
-                    economy.grain = JS.num(economy.grain.asNumber - consumed); add(ledger, "militaryConsumed", consumed); army.supplies = JS.num(army.supplies.asNumber + points)
+                    economy.grain = JS.num(max(0.0, economy.grain.asNumber - consumed)); add(ledger, "militaryConsumed", consumed); army.supplies = JS.num(min(100.0, army.supplies.asNumber + points))
                 }
             }
             let priority = policy.priority.asString
             if priority == "military" { refill(0) }
             let consumed = min(economy.grain.asNumber, population)
-            economy.grain = JS.num(economy.grain.asNumber - consumed); add(ledger, "civilianConsumed", consumed)
-            let shortage = population - consumed
-            let deaths = shortage > 0 ? min(population, (shortage * 0.002).rounded(.up)) : 0
-            economy.population = JS.num(economy.population.asNumber - deaths); add(ledger, "starvationDeaths", deaths)
-            if shortage == 0 && population < capacity(province) { economy.population = JS.num(min(capacity(province), population + (population * 0.0001).rounded(.down))) }
+            economy.grain = JS.num(max(0.0, economy.grain.asNumber - consumed)); add(ledger, "civilianConsumed", consumed)
+            let shortage = max(0.0, population - consumed)
+            let rawDeaths = shortage > 0 ? min(population, (shortage * 0.002).rounded(.up)) : 0
+            // v17.1.0 App 人口真实度守护：单日饥荒折损温和封顶，且和平丰粮时期战后受损人口可按合理速率自然恢复，避免短暂战火清空整州人口！
+            let appEconomy = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+            let deaths = appEconomy ? min(rawDeaths, max(1.0, (population * 0.0035).rounded(.up))) : rawDeaths
+            let popAfterDeath = max(appEconomy ? min(population, 100.0) : 0.0, population - deaths)
+            economy.population = JS.num(popAfterDeath); add(ledger, "starvationDeaths", deaths)
+            let capPop = capacity(province)
+            if shortage == 0 && popAfterDeath < capPop {
+                let growthRate = (appEconomy && !occupied) ? 0.00018 : 0.0001
+                economy.population = JS.num(min(capPop, popAfterDeath + (popAfterDeath * growthRate).rounded(.down)))
+            }
             if priority != "military" { refill(population * (priority == "civilian" ? 3 : 1)) }
             add(ledger, "closingGrain", economy.grain.asNumber)
         }
@@ -319,8 +332,10 @@ public enum Daily {
             let season = WorldSeason.of(month: r.life.currentDate.month.asInt)
             for v in Armies.space(r) {
                 let a = v.army, id = a.id.asString
-                var supplies = a.supplies.optionalNumber ?? 100
-                var morale = a.morale.optionalNumber ?? 100
+                let rawSup0 = a.supplies.optionalNumber ?? 100
+                let rawMor0 = a.morale.optionalNumber ?? 100
+                var supplies = rawSup0.isFinite ? max(0, min(100, rawSup0)) : 100
+                var morale = rawMor0.isFinite ? max(0, min(100, rawMor0)) : 100
                 if !v.travel.isNull, v.travel.nodes.length > 0 {
                     let cell = v.cell
                     let q = g.provinces.indices.contains(cell) ? Int(g.provinces[cell]) : -1

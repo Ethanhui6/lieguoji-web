@@ -247,12 +247,25 @@ public enum Founding {
         let profile = cultures.first { $0.id == resolvedBaseCulture } ?? cultures[0]
         let religionId = c.nations[parent].religionId.optionalString ?? profile.suggestedReligion
         var chosenStyle: Regimes.Style?
-        if UnitKinds.enabled, !r.regimes.isNull {
-            chosenStyle = NameVariety.pickStyle(seed: seed, key: "form/\(id)", polity: profile.suggestedPolity, culture: cultureId, religion: religionId)
+        var resolvedPolity = profile.suggestedPolity
+        let isModernFounding = UnitKinds.enabled && !r.regimes.isNull && HistoricalEra.current(r).isModernEra
+        if isModernFounding {
+            // v17.1.0 近现代剧本中新建/独立政权一律采用现代共和/军政府/议会体制，严禁套用古代王朝/封建公国！
+            resolvedPolity = "Republic"
+            let modernStyleIds = ["presidential", "parliamentary", "junta", "council"]
+            let pickIdx = Int(hash("\(seed)/modern-style/\(id)") % UInt32(modernStyleIds.count))
+            chosenStyle = Regimes.styles.first { $0.id == modernStyleIds[pickIdx] }
+        } else if UnitKinds.enabled, !r.regimes.isNull {
+            chosenStyle = NameVariety.pickStyle(seed: seed, key: "form/\(id)", polity: resolvedPolity, culture: cultureId, religion: religionId)
         }
         let used = UnitKinds.enabled ? NamingCatalog.usedStateKeys(r) : Set(c.nations.objectValues.compactMap { $0.name.value.optionalString })
         let fresh: (value: String, sourceKey: String)
-        if UnitKinds.enabled, let pick = NamingCatalog.pickStateBase(culture: cultureId, mode: c.mode.optionalString ?? "historical-names", seed: "\(seed)/rebel-state/\(id)", used: used, styleId: chosenStyle?.id) {
+        if isModernFounding {
+            let basePlace = NamingCatalog.cleanStateBase(firstProv.name.optionalString ?? "新邦\(index)")
+            let suffixPool = (cultureId == "chinese") ? ["自治政府", "临时政府", "军政府", "共和国"] : ["共和国", "自治政府", "临时政府", "自由邦"]
+            let sIdx = Int(hash("\(seed)/modern-name/\(id)") % UInt32(suffixPool.count))
+            fresh = ("\(basePlace)\(suffixPool[sIdx])", "state/\(cultureId)/modern/\(index)")
+        } else if UnitKinds.enabled, let pick = NamingCatalog.pickStateBase(culture: cultureId, mode: c.mode.optionalString ?? "historical-names", seed: "\(seed)/rebel-state/\(id)", used: used, styleId: chosenStyle?.id) {
             fresh = (pick, "state/\(cultureId)/\(c.mode.asString)/app")
         } else if let opened = Opening.freshName(profile, c.mode.asString, "state", "\(seed)/rebel-state/\(id)", used) {
             fresh = opened
@@ -264,19 +277,24 @@ public enum Founding {
             }
         }
         let identity = JS.object()
-        identity.cultureId = JS(rawCultureId.isEmpty ? cultureId : rawCultureId); identity.religionId = JS(religionId); identity.polity = JS(profile.suggestedPolity)
-        let name = JS.object(); name.value = JS(fresh.value); name.mode = c.mode.clone(); name.sourceKey = JS(fresh.sourceKey); name.custom = .null; identity.name = name
+        identity.cultureId = JS(rawCultureId.isEmpty ? cultureId : rawCultureId); identity.religionId = JS(religionId); identity.polity = JS(resolvedPolity)
+        let name = JS.object(); name.value = JS(fresh.value); name.mode = c.mode.clone(); name.sourceKey = JS(fresh.sourceKey); name.custom = isModernFounding ? JS(fresh.value) : .null; identity.name = name
         identity.origin = JS("secession"); identity.parentId = JS(parent)
         c.nations[id] = identity; Vassals.bump(c)
         let nation = JS.object()
         let fullTitle: String
-        if UnitKinds.enabled, !r.regimes.isNull {
+        if isModernFounding {
+            if let st = chosenStyle {
+                let b = Regimes.book(r, id); b.style = JS(st.id); b.parties = .null
+            }
+            fullTitle = fresh.value
+        } else if UnitKinds.enabled, !r.regimes.isNull {
             if let st = chosenStyle {
                 let b = Regimes.book(r, id); b.style = JS(st.id); b.parties = .null
             }
             fullTitle = Regimes.title(r, id, base: fresh.value, style: Regimes.style(r, id))
         } else {
-            fullTitle = Opening.stateTitle(fresh.value, polity: profile.suggestedPolity, religion: religionId)
+            fullTitle = Opening.stateTitle(fresh.value, polity: resolvedPolity, religion: religionId)
         }
         nation.id = JS(id); nation.name = JS(fullTitle); nation.color = JS(color(r, index, provinces: provinces))
         nation.capitalId = capital.id.clone(); nation.regimeId = JS("regime-\(index)"); nation.dynastyId = JS("dynasty-\(index)")

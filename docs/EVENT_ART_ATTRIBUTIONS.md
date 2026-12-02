@@ -56,3 +56,27 @@
 | `scroll_tannenberg_1914` | 1914 坦能堡会战 | File:German Tannenberg AUG 1914.png | CC BY-SA 4.0 | 79 KB |
 | `scroll_verdun_1916` | 1916 凡尔登战役 | File:Barrage fire on Verdun from Barancourt (February 22, 1916).png | Public domain | 66 KB |
 | `scroll_yancheng_1140` | 1140 郾城大捷·岳家军北伐 | File:Sung dynasty imperial procession7.jpg | Public domain | 114 KB |
+
+## v17.1.0 服务器托管 1600px 高清史图与新增专属历史影像
+
+服务端通过 `/api/v1/event-art/<key>.jpg` 按需缓存并托管上述全部 52 幅画卷的 1600px 高清版本（配置文件见 `server-deploy/platform/event_art_sources.json`，同步脚本见 `server-deploy/platform/sync_hd_event_art.py`），并新增以下 17 幅专属单事件历史实景影像（均来自 Wikimedia Commons 公共领域或 CC 授权档案）：
+
+| 事件键 | 主题 | Wikimedia Commons 源档案 | 授权 |
+| --- | --- | --- | --- |
+| `manchukuo_1932` | 1932 长春伪满洲国·爱新觉罗·溥仪 | File:Puyi-Manchukuo.jpg | Public domain |
+| `mukden_1931` | 1931 九一八事变·柳条湖铁路现场 | File:193109 mukden incident railway sabotage.jpg | Public domain |
+| `siegfried_line_1938` | 德意志西墙齐格菲防线 | File:Ww2 allied advance siegfried line.jpg | Public domain |
+| `warsaw_uprising_1944` | 1944 华沙大起义实景 | File:The Warsaw Uprising, August-october 1944 HU86081.jpg | Public domain |
+| `falaise_paris_liberation_1944` | 1944 巴黎解放凯旋游行 | File:The Liberation of Paris, 25 - 26 August 1944 HU66477.jpg | Public domain |
+| `elbe_day_1945` | 1945 易北河会师历史瞬间 | File:ElbeDay1945 (NARA ww2-121).jpg | Public domain |
+| `wuhan_wanjialing_1938` | 1938 武汉会战中国机枪阵地 | File:Wuhan 1938.jpg | Public domain |
+| `wuhan_soviet_aid_1938` | 1938 武汉保卫战 | File:Battle of Wuhan.jpg | Public domain |
+| `burma_road_1941` | 滇缅公路抗战生命线 | File:Aerial view of Burma Road.jpg | Public domain |
+| `burma_myitkyina_1944` | 1944 中印史迪威公路通车 | File:Opening the Burma Road October 1944 - January 1945.jpg | Public domain |
+| `flying_tigers_hump_1942` | 1942 昆明飞虎队 P-40 战机 | File:Flying Tiger P-40 Kunming.jpg | Public domain |
+| `chinese_expedition_burma_1943` | 1943 中国战时军民与远征军 | File:1943 Inside wartime China.jpg | Public domain |
+| `berlin_wall_1961` | 1961 柏林墙矗立历史实拍 | File:Berlin_Wall_1961-11-20.jpg | Public domain |
+| `apollo_space_race_1962` | 冷战太空竞赛·土星五号火箭升空 | File:Apollo 11 launch.jpg | Public domain |
+| `japan_shinkansen_1964` | 东海道新干线驶过富士山麓 | File:Shinkansen passing in front of Mount Fuji.jpg | CC BY-SA 3.0 |
+| `congress_of_vienna_1814` | 1814 维也纳会议古典油画 | File:Vienna Congress.jpg | Public domain |
+| `passchendaele_cambrai_1917` | 1917 康布雷坦克集群突破 | File:Battle of Cambrai 1917.png | Public domain |

@@ -173,14 +173,14 @@ final class V15OverhaulTests: XCTestCase {
         }
     }
 
-    // MARK: - 4. 历史事件 45 日孤儿防卡死、队列出队与幽灵战争修复
+    // MARK: - 4. 历史事件永不超时守卫、批阅出队与幽灵战争修复
 
     func testHistoricalEventsNeverStallAndGhostWarFix() throws {
         defer { cleanup() }
         let engine = try launchScenario("ww2_europe_1939", seed: "v15-events", route: "sandbox")
         let r = engine.run
 
-        // 4A. 注入超 45 天滞留未批事件 + 队列中排队事件，验证 tickDay 自动落地并顺畅出队
+        // 4A. v17.1.0 零超时铁律：挂起未批阅的历史事件即便超过 45 天也绝不自动过期跳过，仅在玩家批阅后才顺畅出队下一条！
         r.world.day = JS(100)
         let stuck = JS.object()
         stuck.id = JS("test_stuck_ev")
@@ -201,7 +201,12 @@ final class V15OverhaulTests: XCTestCase {
         r.regimes.eventQueue = .array([nextEv])
 
         HistoricalEvents.tickDay(r)
-        XCTAssertEqual(r.regimes.pendingEvent.id.optionalString, "test_queued_ev", "超 45 天孤儿事件应自动落地，并自动出队呈现下一条排队事件")
+        XCTAssertEqual(r.regimes.pendingEvent.id.optionalString, "test_stuck_ev", "未批阅事件绝不超时自动跳过，必须等待玩家批阅")
+        XCTAssertEqual(r.regimes.eventQueue.length, 1)
+
+        let res0 = HistoricalEvents.resolveChoice(r, eventId: "test_stuck_ev", choiceIndex: 0)
+        XCTAssertTrue(res0.ok)
+        XCTAssertEqual(r.regimes.pendingEvent.id.optionalString, "test_queued_ev", "批阅当前事件后应自动出队呈现下一条排队事件")
         XCTAssertEqual(r.regimes.eventQueue.length, 0)
 
         let res = HistoricalEvents.resolveChoice(r, eventId: "test_queued_ev", choiceIndex: 0)

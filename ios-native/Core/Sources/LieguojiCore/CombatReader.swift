@@ -267,7 +267,36 @@ public enum CombatReader {
                     dmgProv = f(dmgProv * sf)
                 }
             }
-            dmgArmy = f(dmgArmy)
+            // v17.1.0 真实二战/现代制空权战场密接支援与战争支持度韧性（结合山地/密林隐蔽折减）
+            if let enemyId = enemy, !enemyId.isEmpty {
+                let eraNow = HistoricalEra.current(r)
+                if eraNow.isModernAirEra {
+                    let terrainKey = isMountain ? "mountain" : (p?.terrain.optionalString ?? "plain")
+                    let rawAirMul = NuclearWarfare.airSuperiorityBonus(r, attacker: nation, victim: enemyId, terrain: terrainKey)
+                    let clampedAir = max(0.84, min(1.26, rawAirMul.isFinite ? rawAirMul : 1.0))
+                    if attacking {
+                        polAtk = f(polAtk * f(clampedAir))
+                        if clampedAir > 1.02 {
+                            dmgProv = f(dmgProv * f(min(1.20, 1.0 + (clampedAir - 1.0) * 0.65)))
+                        }
+                    } else if clampedAir < 0.98 {
+                        // 丧失制空权时防线同样受敌机俯冲压制
+                        polDef = f(polDef * f(max(0.88, clampedAir)))
+                    }
+                }
+                let ws = NuclearWarfare.warSupport(r, nationId: nation)
+                if ws >= 78.0 {
+                    polDef = f(polDef * f(1.06))
+                } else if ws <= 22.0 {
+                    polAtk = f(polAtk * f(0.92))
+                    polDef = f(polDef * f(0.92))
+                }
+            }
+            // 数值安全夹紧：杜绝极端多层 Buff 叠加产生 NaN / Inf 或零战力异常
+            polAtk = f(max(0.25, min(6.0, polAtk.isFinite ? polAtk : 1.0)))
+            polDef = f(max(0.25, min(6.0, polDef.isFinite ? polDef : 1.0)))
+            dmgProv = f(max(0.10, min(12.0, dmgProv.isFinite ? dmgProv : 1.0)))
+            dmgArmy = f(max(0.10, min(12.0, dmgArmy.isFinite ? dmgArmy : 1.0)))
         }
         let input = Efficiency.Input(unit: r.units[a.id.asString].asString, command: snapshot.command.asString, official: official, base: base.base.asNumber, destiny: state.destiny.asNumber,
                                      leaderModifier: r.combatPersonnel.nations[nation].leader.modifier.asNumber, provinceDefense: provinceDefense, coreDefense: coreDefense,

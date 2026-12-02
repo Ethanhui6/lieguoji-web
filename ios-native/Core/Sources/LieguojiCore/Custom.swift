@@ -1044,9 +1044,18 @@ extension NativeEngine {
         DeclarationEngine.temper = { id in Regimes.temper(r, id) * Regimes.rule(r, "war") * Tuning.current.warEagerness }
         DeclarationEngine.pact = { a, b in
             let ids = DeclarationEngine.nationIds
-            guard ids.indices.contains(a), ids.indices.contains(b) else { return false }
-            if Regimes.unconquerable(r, ids[a]) || Regimes.unconquerable(r, ids[b]) { return true }
-            return Regimes.treaty(r, ids[a], ids[b]) != nil
+            let nidA: String
+            let nidB: String
+            if ids.indices.contains(a) && ids.indices.contains(b) {
+                nidA = ids[a]; nidB = ids[b]
+            } else if a >= 0 && a < r.world.nations.length && b >= 0 && b < r.world.nations.length {
+                nidA = r.world.nations[a].id.asString; nidB = r.world.nations[b].id.asString
+            } else {
+                return false
+            }
+            if Regimes.unconquerable(r, nidA) || Regimes.unconquerable(r, nidB) { return true }
+            if HistoricalEvents.isPermanentNeutral(r, nationId: nidA) || HistoricalEvents.isPermanentNeutral(r, nationId: nidB) { return true }
+            return Regimes.treaty(r, nidA, nidB) != nil
         }
         DeclarationEngine.opinionBias = { a, b in
             guard UnitKinds.enabled else { return 1.0 }

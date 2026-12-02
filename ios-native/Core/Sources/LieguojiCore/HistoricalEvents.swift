@@ -171,6 +171,44 @@ public enum HistoricalEvents {
         return (true, clean == "historical" ? "已切回史实路线与阵营锁盟" : "已切至架空路线，列国可自由改写同盟与世界线")
     }
 
+    /// v17.1.0：是否存在等待玩家亲自拍板的未决历史事件。
+    /// 用户铁律：未批阅前绝不自动超时、绝不偷偷推进模拟时间！
+    public static func hasBlockingPendingEvent(_ r: JS) -> Bool {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return false }
+        let pe = r.regimes.pendingEvent
+        return !pe.isNull && !pe.resolved.isTruthy
+    }
+
+    /// v17.1.0：永久中立国判定（如二战/一战中的瑞士、瑞典、爱尔兰、葡萄牙、西班牙、土耳其等），
+    /// 阻断反霸包围网、邻邦防御条约与随机宣战把永久中立国拖入世界大战。
+    public static func isPermanentNeutral(_ r: JS, nationId: String) -> Bool {
+        guard UnitKinds.enabled, !r.regimes.isNull else { return false }
+        if !r.regimes.neutralNations.isNull && r.regimes.neutralNations[nationId].isTruthy {
+            return true
+        }
+        if !r.regimes.historicalSpecIds.isNull,
+           let specId = r.regimes.historicalSpecIds[nationId].optionalString {
+            if specId == "switzerland" { return true }
+            if isHistoricalRoute(r),
+               let scId = r.regimes.historicalScenarioId.optionalString,
+               HistoricalScenarios.permanentNeutralSpecs(for: scId).contains(specId) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// 动态开启或解除某国永久中立地位（供历史事件分支如「瑞士武装中立」「西班牙参战」实时改写）。
+    public static func setPermanentNeutral(_ r: JS, nationId: String, neutral: Bool) {
+        Regimes.enable(r)
+        if r.regimes.neutralNations.isNull { r.regimes.neutralNations = .object() }
+        if neutral {
+            r.regimes.neutralNations[nationId] = JS(true)
+        } else {
+            r.regimes.neutralNations.delete(nationId)
+        }
+    }
+
     public static func initScenario(_ r: JS, scenario: HistoricalScenario, route: String, specIdToNationId: [String: String]) {
         Regimes.enable(r)
         let cleanRoute = (route == "sandbox") ? "sandbox" : "historical"
@@ -185,6 +223,17 @@ public enum HistoricalEvents {
         }
         r.regimes.historicalSpecToNation = mapObj
         r.regimes.historicalSpecIds = revObj
+        // v17.1.0：初始化史实永久中立国名录（瑞士在所有现代剧本永久武装中立；史实路线下亦保护瑞典/爱尔兰/葡萄牙/西班牙/土耳其等真实中立国）
+        let neutralObj = JS.object()
+        let neutralSpecs = HistoricalScenarios.permanentNeutralSpecs(for: scenario.id)
+        for specId in neutralSpecs {
+            if let nid = specIdToNationId[specId] {
+                if specId == "switzerland" || cleanRoute == "historical" {
+                    neutralObj[nid] = JS(true)
+                }
+            }
+        }
+        r.regimes.neutralNations = neutralObj
         // v14.0.0：记录开局各国实控州基数，供维希停战/意大利停战/罗马尼亚倒戈等条件触发事件精确判断战损比例！
         let initCounts = JS.object()
         var provCountByNation = [String: Int]()
@@ -239,21 +288,13 @@ public enum HistoricalEvents {
         guard let scenarioEvents = eventsByScenario[scId], !scenarioEvents.isEmpty else { return }
         let curDay = r.world.day.safeOptionalInt ?? 0
         let controlMode = eventControlMode(r)
-        // v16.0.0：永不卡死的事件守护与排队推进——
-        // 1) 已自动结算的历史号外满 6 日自动收起；
-        // 2) 未批阅的交互抉择若因断线/无头看海滞留超限，自动按史实默认项落地，绝不阻塞后续历史进程！
+        // v17.1.0 铁律：未批阅的历史事件绝不自动超时、绝不偷偷自动落地！不点就不能推动历史进程。
+        // 仅在「史实自动」模式下已自动落地的号外简报，满 14 日或被下一条事件替代时才自然收起。
         if !r.regimes.pendingEvent.isNull {
             let firedDay = r.regimes.pendingEvent.firedDay.asInt
             if !r.regimes.pendingEvent.resolved.isTruthy {
-                let staleLimit = (r.regimes.eventControl.optionalString == "decide") ? 90 : 45
-                if curDay - firedDay >= staleLimit {
-                    let stuckId = r.regimes.pendingEvent.id.optionalString ?? ""
-                    let histIdx = r.regimes.pendingEvent.choices.asArray.firstIndex(where: { $0.isHistorical.isTruthy }) ?? 0
-                    _ = resolveChoice(r, eventId: stuckId, choiceIndex: histIdx)
-                } else {
-                    return
-                }
-            } else if curDay - firedDay >= 6 {
+                return
+            } else if curDay - firedDay >= 14 {
                 r.regimes.pendingEvent = .null
             }
         }
@@ -263,7 +304,7 @@ public enum HistoricalEvents {
             r.regimes.pendingEvent = queued[0]
             r.regimes.eventQueue = .array(Array(queued.dropFirst()))
         }
-        // 只要当前存在尚未批阅的事件（含刚自动落地后由队列出队的新事件），绝不让同日新事件将其覆盖！
+        // 只要当前存在尚未批阅的事件，绝不让同日新事件将其覆盖！
         if !r.regimes.pendingEvent.isNull && !r.regimes.pendingEvent.resolved.isTruthy { return }
         let curYear = HistoricalEra.displayYear(r)
         let curMonth: Int = {
@@ -488,17 +529,36 @@ public enum HistoricalEvents {
 
     @discardableResult
     public static func resolveChoice(_ r: JS, eventId: String, choiceIndex: Int) -> (ok: Bool, reason: String) {
-        guard !r.regimes.isNull, !r.regimes.pendingEvent.isNull else { return (true, "已关闭") }
+        guard !r.regimes.isNull, !r.regimes.pendingEvent.isNull else { return (true, "已批阅") }
         let cur = r.regimes.pendingEvent
-        guard cur.id.optionalString == eventId || eventId.isEmpty else { return (false, "事件已过期") }
+        // v17.1.0：绝不因跨帧/重连重复点击而向玩家报错「事件已过期」；仅当 eventId 与当前挂起事件一致（或空串）时批阅，否则幂等同步
+        let curId = cur.id.optionalString ?? ""
+        if !eventId.isEmpty && curId != eventId {
+            return (true, "事件状态已同步")
+        }
         let alreadyResolved = cur.resolved.isTruthy
         let choicesArr = cur.choices.isArray ? cur.choices.asArray : []
         let safeIdx = max(0, min(max(0, choicesArr.count - 1), choiceIndex))
         let code = choicesArr.isEmpty ? "ack" : (choicesArr[safeIdx].effectCode.optionalString ?? "ack")
         let title = choicesArr.isEmpty ? "知悉" : (choicesArr[safeIdx].title.optionalString ?? "知悉")
         r.regimes.pendingEvent = .null
-        if !alreadyResolved && code != "ack", let ev = eventById[cur.id.optionalString ?? ""] {
-            applyEffectCode(r, code: code, ev: ev, chosenTitle: title)
+        if !alreadyResolved && code != "ack" {
+            if let ev = eventById[curId] {
+                applyEffectCode(r, code: code, ev: ev, chosenTitle: title)
+            } else {
+                // 允许测试或自定义动态事件执行真实 effectCode
+                let fallbackEv = EventSpec(
+                    id: curId, scenarioIds: [], triggerYear: 0, triggerMonth: 1, minDay: 0,
+                    title: cur.title.optionalString ?? "历史事件",
+                    headline: cur.headline.optionalString ?? "",
+                    dateLabel: cur.dateLabel.optionalString ?? "",
+                    body: cur.body.optionalString ?? "",
+                    effectSummary: cur.effectSummary.optionalString ?? "",
+                    illustration: cur.illustration.optionalString ?? "event_fall_weiss_1939",
+                    actorSpecId: "", targetSpecId: nil, choices: []
+                )
+                applyEffectCode(r, code: code, ev: fallbackEv, chosenTitle: title)
+            }
         }
         // 若同月队列中仍有待批历史事件，自动无缝出队衔接下一条
         if r.regimes.pendingEvent.isNull, !r.regimes.eventQueue.isNull, r.regimes.eventQueue.length > 0 {
@@ -706,6 +766,92 @@ public enum HistoricalEvents {
                     // v14.0.0 修复：同步切换 NuclearWarfare 真实动员法案，杜绝法令与经济动员脱节！
                     NuclearWarfare.syncMobilizationFromReform(r, nationId: nid, reformId: parts[2])
                 }
+            case "create_puppet":
+                // v17.1.0 因果建国算子：在地图上真实划地成立傀儡政权（如伪满洲国、斯洛伐克、维希法国、克罗地亚独立国等）
+                // 语法：create_puppet:overlordSpec:sourceSpec:newSpec:name:hexColor:capitalHint:pct:rulerName:rulerTitle
+                if parts.count >= 8,
+                   let overlord = nationId(r, specId: parts[1]),
+                   let source = nationId(r, specId: parts[2]),
+                   Vassals.alive(r, overlord) {
+                    let newSpec = parts[3]
+                    let puppetName = parts[4]
+                    let hexColor = parts[5]
+                    let capHint = parts[6]
+                    let pct = max(15, min(85, Int(parts[7]) ?? 55))
+                    let rulerName = parts.count >= 9 ? parts[8] : ""
+                    let rulerTitle = parts.count >= 10 ? parts[9] : "执政"
+                    if let createdId = createHistoricalPuppetState(
+                        r,
+                        overlord: overlord,
+                        source: source,
+                        newSpecId: newSpec,
+                        name: puppetName,
+                        color: hexColor,
+                        capitalHint: capHint,
+                        percent: pct,
+                        rulerName: rulerName,
+                        rulerTitle: rulerTitle,
+                        reason: ev.title
+                    ) {
+                        if !involvedNations.contains(createdId) { involvedNations.append(createdId) }
+                    }
+                }
+            case "cede_region":
+                // v17.1.0 精确区域割让：cede_region:fromSpec:toSpec:cityHint:count
+                if parts.count >= 5,
+                   let from = nationId(r, specId: parts[1]),
+                   let to = nationId(r, specId: parts[2]),
+                   let cnt = Int(parts[4]),
+                   from != to, Vassals.alive(r, from), Vassals.alive(r, to) {
+                    cedeRegionProvinces(r, from: from, to: to, hint: parts[3], count: max(1, cnt))
+                }
+            case "fortify":
+                // v17.1.0 边防/要塞工事修筑：fortify:specId:level（马奇诺防线、齐格菲防线、大西洋壁垒、曼纳海姆防线、长城抗战工事）
+                if parts.count >= 3, let nid = nationId(r, specId: parts[1]), let lvl = Int(parts[2]), Vassals.alive(r, nid) {
+                    fortifyBorderProvinces(r, nationId: nid, level: max(2, min(10, lvl)))
+                }
+            case "neutral":
+                // v17.1.0 永久中立声明/解除：neutral:specId:1|0
+                if parts.count >= 3, let nid = nationId(r, specId: parts[1]) {
+                    let enable = parts[2] != "0" && parts[2].lowercased() != "false"
+                    setPermanentNeutral(r, nationId: nid, neutral: enable)
+                }
+            case "tech":
+                // v17.1.0 军事/经济/海军/治政科研突破：tech:specId:branch:pts
+                if parts.count >= 4, let nid = nationId(r, specId: parts[1]), let pts = Int(parts[3]),
+                   let branch = WorldDepth.TechBranch(rawValue: parts[2]) {
+                    let tb = WorldDepth.techBook(r, nation: nid)
+                    let row = tb[branch.rawValue]
+                    if !row.isNull {
+                        var lv = max(1, min(6, row.level.safeOptionalInt ?? 1))
+                        var pr = (row.progress.safeOptionalInt ?? 0) + max(1, pts)
+                        while pr >= 100 && lv < 6 { pr -= 100; lv += 1 }
+                        row.level = JS(lv)
+                        row.progress = JS(lv >= 6 ? 100 : min(99, max(0, pr)))
+                    }
+                }
+            case "rename":
+                // v17.1.0 政权改名易帜：rename:specId:newName
+                if parts.count >= 3, let nid = nationId(r, specId: parts[1]) {
+                    let newName = parts[2]
+                    if !newName.isEmpty, let nat = r.world.nations.asArray.first(where: { $0.id.asString == nid }) {
+                        nat.name = JS(newName)
+                        if !r.civilization.isNull && !r.civilization.nations[nid].isNull {
+                            r.civilization.nations[nid].name.value = JS(newName)
+                            r.civilization.nations[nid].name.custom = JS(newName)
+                        }
+                    }
+                }
+            case "manpower":
+                // v17.1.0 人口动员/战时迁徙调整：manpower:specId:pctDelta（限幅 -20%..+20%）
+                if parts.count >= 3, let nid = nationId(r, specId: parts[1]), let pct = Double(parts[2]), pct.isFinite {
+                    let factor = max(0.80, min(1.20, 1.0 + pct / 100.0))
+                    let owned = Set(r.world.provinces.asArray.filter { $0.controller.optionalString == nid }.map(\.id.asString))
+                    for sp in r.world.statecraft.provinces.asArray where owned.contains(sp.provinceId.asString) {
+                        let cur = sp.population.optionalNumber ?? 0
+                        if cur > 0 { sp.population = JS(max(200.0, (cur * factor).rounded())) }
+                    }
+                }
             default:
                 break
             }
@@ -885,7 +1031,7 @@ public enum HistoricalEvents {
             _ = Wars.register(r, attacker: attacker, defender: defender, goals: .array(), members: .array([p0, p1]))
         }
         if callAllies, let defAl = Vassals.allianceOf(r, defender) {
-            for m in defAl.members.asArray.map(\.asString) where m != defender && m != attacker && Vassals.alive(r, m) {
+            for m in defAl.members.asArray.map(\.asString) where m != defender && m != attacker && Vassals.alive(r, m) && !isPermanentNeutral(r, nationId: m) {
                 if Wars.relation(r, m, attacker)?.status.asString != "war" {
                     forceHistoricalWar(r, attacker: m, defender: attacker, callAllies: false, reason: "\(reason)·盟约参战")
                 }
@@ -893,6 +1039,241 @@ public enum HistoricalEvents {
         }
         War26.reconcileForces(r, [])
         DiplomacyBridge.reconcile(r)
+    }
+
+    // MARK: - v17.1.0 因果建国、精确割地与边防筑垒算子
+
+    /// 在地图上真实建立历史傀儡国（例如九一八之后在东北划地建立「伪满洲国」，由爱新觉罗·溥仪出任执政、归属日本附庸并立起旗帜与驻军）。
+    @discardableResult
+    private static func createHistoricalPuppetState(
+        _ r: JS,
+        overlord: String,
+        source: String,
+        newSpecId: String,
+        name: String,
+        color: String,
+        capitalHint: String,
+        percent: Int,
+        rulerName: String,
+        rulerTitle: String,
+        reason: String
+    ) -> String? {
+        // 若该傀儡政权已存在且存活，则仅为其补充领土与维持附庸关系，不重复建国
+        if let existingId = nationId(r, specId: newSpecId), Vassals.alive(r, existingId) {
+            if Vassals.alive(r, source) && source != existingId {
+                cedeRegionProvinces(r, from: source, to: existingId, hint: capitalHint, count: 3)
+            }
+            if Vassals.overlord(r, existingId) == nil {
+                makeHistoricalVassal(r, overlord: overlord, vassal: existingId, tributeRate: 0.22)
+            }
+            return existingId
+        }
+
+        // 候选领土来源：优先从 source 实控领土中选取（靠近 capitalHint 或靠近 overlord 边界）；
+        // 若 source 已被 overlord 吞并大半（例如关东军已占领东三省），则从 overlord 在该片区的非都城州郡中划出！
+        let allProvs = r.world.provinces.asArray
+        let sourceProvs = allProvs.filter { $0.controller.optionalString == source }
+        let overlordCapId = r.world.nations.asArray.first(where: { $0.id.asString == overlord })?.capitalId.optionalString
+        let overlordCapProv = overlordCapId.flatMap { cid in r.world.cities.asArray.first(where: { $0.id.asString == cid })?.provinceId.optionalString }
+        let sourceCapId = r.world.nations.asArray.first(where: { $0.id.asString == source })?.capitalId.optionalString
+        let sourceCapProv = sourceCapId.flatMap { cid in r.world.cities.asArray.first(where: { $0.id.asString == cid })?.provinceId.optionalString }
+
+        // 先尝试按 capitalHint 在全图定位地理锚点（如「长春」「沈阳」「布拉迪斯拉发」「维希」「萨格勒布」）
+        let hints = capitalHint.split(separator: "/").map(String.init).filter { !$0.isEmpty }
+        var anchor: JS? = nil
+        for h in hints {
+            if let hit = allProvs.first(where: { p in
+                let ctrl = p.controller.optionalString ?? ""
+                guard ctrl == source || ctrl == overlord else { return false }
+                let pn = p.name.optionalString ?? ""
+                if pn.contains(h) { return true }
+                let pid = p.id.asString
+                return r.world.cities.asArray.contains { $0.provinceId.asString == pid && ($0.name.optionalString ?? "").contains(h) }
+            }) {
+                anchor = hit
+                break
+            }
+        }
+
+        // 汇总可划出的候选池（支持 source 与 overlord 共同拼出完整历史傀儡疆域，保留双方至少 1 座都城州）
+        var pool = [JS]()
+        var parentId = source
+        if sourceProvs.count >= 2 {
+            pool = sourceProvs
+            parentId = source
+        } else {
+            let overNonCap = allProvs.filter { $0.controller.optionalString == overlord && $0.id.optionalString != overlordCapProv }
+            pool = overNonCap
+            parentId = overlord
+        }
+        guard !pool.isEmpty else { return nil }
+
+        // 确定参考中心点：优先锚点城市，其次靠近宗主国（或按东北方向）
+        let refX: Double
+        let refY: Double
+        if let anchor {
+            refX = anchor.center.x.asNumber
+            refY = anchor.center.y.asNumber
+        } else {
+            let overProvs = allProvs.filter { $0.controller.optionalString == overlord }
+            refX = overProvs.isEmpty ? pool[0].center.x.asNumber : overProvs.reduce(0.0) { $0 + $1.center.x.asNumber } / Double(overProvs.count)
+            refY = overProvs.isEmpty ? pool[0].center.y.asNumber : overProvs.reduce(0.0) { $0 + $1.center.y.asNumber } / Double(overProvs.count)
+        }
+
+        // 保证宗主国/源国都城不被掏空（若仅 2 州且含源国都城，仍保留源国至少 1 州；若源国仅 1 州则不夺宗主都城）
+        let eligible = pool.filter { p in
+            let pid = p.id.asString
+            if pid == overlordCapProv { return false }
+            if parentId == source && sourceProvs.count > 1 && pid == sourceCapProv && sourceProvs.count <= 2 { return false }
+            return true
+        }
+        guard !eligible.isEmpty else { return nil }
+
+        let desiredCount = max(2, min(eligible.count, Int((Double(pool.count) * Double(percent) / 100.0).rounded())))
+        let maxTake = (parentId == source && sourceProvs.count > 1) ? max(1, min(desiredCount, sourceProvs.count - 1)) : max(1, min(desiredCount, eligible.count))
+        let sorted = eligible.sorted { a, b in
+            if let anchor {
+                if a.id.asString == anchor.id.asString { return true }
+                if b.id.asString == anchor.id.asString { return false }
+            }
+            let da = hypot(a.center.x.asNumber - refX, a.center.y.asNumber - refY)
+            let db = hypot(b.center.x.asNumber - refX, b.center.y.asNumber - refY)
+            return da < db
+        }
+        let chosenProvs = Array(sorted.prefix(maxTake))
+        let provIds = chosenProvs.map(\.id.asString)
+        guard !provIds.isEmpty else { return nil }
+
+        // 调用标准 Founding.foundState 在引擎中创建完整合法国家实体
+        let created = Founding.foundState(r, parent: parentId, provinces: provIds, reason: reason, family: nil)
+        guard let newNid = created.nationId.optionalString ?? created.id.optionalString, !newNid.isEmpty else { return nil }
+
+        // 写入精准史实国名、国色、政体、现代政权体制与执政官姓名
+        if let nat = r.world.nations.asArray.first(where: { $0.id.asString == newNid }) {
+            nat.name = JS(name)
+            if color.hasPrefix("#") && color.count == 7 { nat.color = JS(color) }
+        }
+        if !r.civilization.isNull && !r.civilization.nations[newNid].isNull {
+            let era = HistoricalEra.current(r)
+            let puppetPolity = era.isModernEra ? (rulerTitle.contains("皇") || rulerTitle.contains("执政") || rulerTitle.contains("王") ? "Kingdom" : "Republic") : "Kingdom"
+            r.civilization.nations[newNid].polity = JS(puppetPolity)
+            r.civilization.nations[newNid].name.value = JS(name)
+            r.civilization.nations[newNid].name.custom = JS(name)
+        }
+        let b = Regimes.book(r, newNid)
+        b.style = JS(HistoricalEra.current(r).isModernEra ? "junta" : "regency")
+        b.parties = .null
+        if !rulerName.isEmpty {
+            let rulerId = r.people.nations[newNid].leaderId.safeOptionalInt ?? 0
+            if rulerId > 0, let person = People.person(r, rulerId) {
+                person.firstName = JS(rulerName)
+                person.lastName = JS("")
+                if !person.identity.isNull {
+                    person.identity.name = JS(rulerName)
+                    person.identity.given = JS(rulerName)
+                    person.identity.house = JS("")
+                }
+                for role in person.roles.asArray where role.roleType.optionalString == "NationalLeader" {
+                    role.title = JS(rulerTitle)
+                }
+            }
+            if let reigns = r.chronicle.leaders[newNid].isArray ? r.chronicle.leaders[newNid].asArray : nil, let last = reigns.last {
+                last.name = JS(rulerName)
+                last.regnalName = JS(rulerName)
+            }
+        }
+
+        // 注册历史剧本 specId 映射，令后续事件链可直接引用新成立的傀儡国
+        if r.regimes.historicalSpecToNation.isNull { r.regimes.historicalSpecToNation = .object() }
+        if r.regimes.historicalSpecIds.isNull { r.regimes.historicalSpecIds = .object() }
+        r.regimes.historicalSpecToNation[newSpecId] = JS(newNid)
+        r.regimes.historicalSpecIds[newNid] = JS(newSpecId)
+
+        // 停火（若宗主与新建傀儡间存在异常交战）并建立宗主附庸 + 锁盟 + 驻防兵团
+        forceHistoricalPeace(r, a: overlord, b: newNid)
+        makeHistoricalVassal(r, overlord: overlord, vassal: newNid, tributeRate: 0.22)
+        joinOrCreateHistoricalAlliance(r, leader: overlord, joiner: newNid, locked: isHistoricalRoute(r))
+        spawnHistoricalArmy(r, nationId: newNid, troops: 14000, customName: "\(name)警备军")
+        if !r.finance.isNull && !r.finance.nations[newNid].isNull {
+            let curG = r.finance.nations[newNid].gold.optionalNumber ?? 0
+            r.finance.nations[newNid].gold = JS(max(curG, 450.0))
+        }
+        War26.reconcileForces(r, [])
+        if Naval.sea != nil { Naval.reconcileLandOwners(r) }
+        DiplomacyBridge.reconcile(r)
+        return newNid
+    }
+
+    /// 按历史地名关键词优先割让指定区域的州郡（例如割让热河/察哈尔、苏台德、阿尔萨斯、卡累利阿、克里米亚等）。
+    private static func cedeRegionProvinces(_ r: JS, from: String, to: String, hint: String, count: Int) {
+        let held = r.world.provinces.asArray.filter { $0.controller.optionalString == from }
+        guard held.count >= 2 else { return }
+        let capId = r.world.nations.asArray.first(where: { $0.id.asString == from })?.capitalId.optionalString
+        let capProvId = capId.flatMap { cid in r.world.cities.asArray.first(where: { $0.id.asString == cid })?.provinceId.optionalString }
+        let nonCap = held.filter { $0.id.optionalString != capProvId }
+        guard !nonCap.isEmpty else { return }
+
+        let hints = hint.split(separator: "/").map(String.init).filter { !$0.isEmpty }
+        var anchor: JS? = nil
+        for h in hints {
+            if let hit = nonCap.first(where: { p in
+                if (p.name.optionalString ?? "").contains(h) { return true }
+                let pid = p.id.asString
+                return r.world.cities.asArray.contains { $0.provinceId.asString == pid && ($0.name.optionalString ?? "").contains(h) }
+            }) {
+                anchor = hit
+                break
+            }
+        }
+        let toProvs = r.world.provinces.asArray.filter { $0.controller.optionalString == to }
+        let refX = anchor?.center.x.asNumber ?? (toProvs.isEmpty ? 0 : toProvs.reduce(0.0) { $0 + $1.center.x.asNumber } / Double(toProvs.count))
+        let refY = anchor?.center.y.asNumber ?? (toProvs.isEmpty ? 0 : toProvs.reduce(0.0) { $0 + $1.center.y.asNumber } / Double(toProvs.count))
+
+        let take = max(1, min(nonCap.count, count))
+        let sorted = nonCap.sorted { a, b in
+            if let anchor {
+                if a.id.asString == anchor.id.asString { return true }
+                if b.id.asString == anchor.id.asString { return false }
+            }
+            return hypot(a.center.x.asNumber - refX, a.center.y.asNumber - refY) < hypot(b.center.x.asNumber - refX, b.center.y.asNumber - refY)
+        }
+        var cededIds = Set<String>()
+        for p in sorted.prefix(take) {
+            p.controller = JS(to)
+            p.legalOwner = JS(to)
+            cededIds.insert(p.id.asString)
+        }
+        if !cededIds.isEmpty {
+            for c in r.world.cities.asArray where cededIds.contains(c.provinceId.asString) {
+                c.nationId = JS(to)
+                c.isCapital = JS(false)
+            }
+            War26.reconcileForces(r, [])
+            if Naval.sea != nil { Naval.reconcileLandOwners(r) }
+            DiplomacyBridge.reconcile(r)
+        }
+    }
+
+    /// 强化指定国家边境与都城的真实防御工事等级（反映马奇诺/齐格菲/大西洋壁垒/曼纳海姆/长城抗战防线）。
+    private static func fortifyBorderProvinces(_ r: JS, nationId nid: String, level: Int) {
+        guard !r.upperCombat.isNull, !r.upperCombat.provinces.isNull else { return }
+        let capPid = Rebellion.capitalProvince(r, nid)
+        let owned = r.world.provinces.asArray.filter { $0.controller.optionalString == nid }
+        let ownerByPid = Dictionary(uniqueKeysWithValues: r.world.provinces.asArray.map { ($0.id.asString, $0.controller.optionalString ?? "") })
+        var fortified = 0
+        for p in owned {
+            let pid = p.id.asString
+            let isBorder = p.neighbors.asArray.contains { (ownerByPid[$0.asString] ?? nid) != nid }
+            if pid == capPid || isBorder {
+                let row = r.upperCombat.provinces[pid]
+                if !row.isNull {
+                    let cur = row.storedDefense.optionalNumber ?? 1.0
+                    row.storedDefense = JS(max(cur, Double(level)))
+                    fortified += 1
+                    if fortified >= 10 { break }
+                }
+            }
+        }
     }
 
     private static func forceHistoricalPeace(_ r: JS, a: String, b: String) {

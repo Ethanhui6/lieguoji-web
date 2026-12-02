@@ -23,21 +23,26 @@ struct ArmyRow: View {
             UnitMark(unit: army.embarked == true ? "Transport" : army.unit, color: tint)
                 .frame(width: 36, height: 36)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(army.name).font(Theme.serif(15.5)).foregroundStyle(Theme.ink).lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(army.name)
+                        .font(Theme.serif(15.5))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.76)
+                        .layoutPriority(2)
                     if let br = army.branchLabel, !br.isEmpty {
-                        PaperTag(text: br, color: Theme.ink2, size: 10.5)
+                        PaperTag(text: br, color: Theme.ink2, size: 10.5).fixedSize()
                     } else {
-                        PaperTag(text: Echelon.name(troops: army.troops, culture: map.meta.nations.indices.contains(army.nation) ? map.meta.nations[army.nation].culture : ""), color: Theme.ink2, size: 10.5)
+                        PaperTag(text: Echelon.name(troops: army.troops, culture: map.meta.nations.indices.contains(army.nation) ? map.meta.nations[army.nation].culture : ""), color: Theme.ink2, size: 10.5).fixedSize()
                     }
                     if let duty = army.duty.flatMap({ Self.duties[$0] }) {
-                        PaperTag(text: duty, color: Theme.seal, size: 10.5)
+                        PaperTag(text: duty, color: Theme.seal, size: 10.5).fixedSize()
                     }
                     if let tier = army.equipTier, tier >= 1 {
-                        PaperTag(text: "T\(tier)", color: tier >= 5 ? Theme.seal : Theme.jade, size: 10.0)
+                        PaperTag(text: "T\(tier)", color: tier >= 5 ? Theme.seal : Theme.jade, size: 10.0).fixedSize()
                     }
                     if let tactic = army.tacticTag, !tactic.isEmpty {
-                        PaperTag(text: tactic, color: Theme.jade, size: 10.0)
+                        PaperTag(text: tactic, color: Theme.jade, size: 10.0).fixedSize()
                     }
                 }
                 let grpPrefix = army.armyGroup.map { "\($0) · " } ?? ""
@@ -216,12 +221,15 @@ struct ArmySheet: View {
                     }
                     .padding(.horizontal, Theme.Layout.sectionInset).padding(.top, inSidePanel && !hasBackBar ? 12 : 2)
 
-                    // 2. 四格核心指标
+                    // 2. 四格核心指标（严格截断至 0...1，且现代剧本称「补给」而非古代「粮草」）
+                    let isModernEra = ["ww1", "ww2", "modern"].contains(model.state?.historicalEra ?? "")
+                    let moraleClamped = max(0, min(100, a.morale))
+                    let supplyClamped = max(0, min(100, a.supplies))
                     StatStrip(tiles: [
                         StatTile(label: "编制", value: Echelon.name(troops: a.troops, culture: nation?.culture ?? "")),
                         StatTile(label: "兵力", value: Names.wan(a.troops)),
-                        StatTile(label: "士气", value: "\(a.morale)", fraction: Double(a.morale) / 100, warn: a.morale < 30),
-                        StatTile(label: "粮草", value: "\(a.supplies)", fraction: Double(min(100, a.supplies)) / 100, warn: a.supplies <= 10),
+                        StatTile(label: "士气", value: "\(moraleClamped)", fraction: Double(moraleClamped) / 100.0, warn: moraleClamped < 30),
+                        StatTile(label: isModernEra ? "补给" : "粮草", value: "\(supplyClamped)", fraction: Double(supplyClamped) / 100.0, warn: supplyClamped <= 10),
                     ])
 
                     // 3. 顶置三页签：军令调度 / 整编队伍（一触直达！） / 履历战绩
@@ -245,7 +253,7 @@ struct ArmySheet: View {
             .onChange(of: a.id) { _, _ in syncEditor(for: a) }
             .onChange(of: tab) { _, next in if next == .reorganize { syncEditor(for: a) } }
             .confirmationDialog("解散\(a.name)？", isPresented: $disbanding, titleVisibility: .visible) {
-                Button("解散（\(a.troops) 人回乡）", role: .destructive) { act("disbandArmy", a) }
+                Button("解散（\(Names.wan(a.troops)) 人复员回乡）", role: .destructive) { act("disbandArmy", a) }
             }
             .sheet(isPresented: $merging) {
                 VStack(alignment: .leading, spacing: 12) {

@@ -152,10 +152,11 @@ struct ProvinceSheet: View {
                                 Text("敌军围城中").font(Theme.body).foregroundStyle(Theme.seal)
                                 Spacer()
                                 NationChip(map: map, nation: siege.nation)
-                                Text("\(Int((siege.progress * 100).rounded()))%").font(Theme.label).foregroundStyle(Theme.seal).monospacedDigit()
+                                let pct = Int((min(1.0, max(0.0, siege.progress)) * 100).rounded())
+                                Text("\(pct)%").font(Theme.label).foregroundStyle(Theme.seal).monospacedDigit()
                             }
                             .padding(.horizontal, 14).padding(.top, 11)
-                            InkBar(fraction: siege.progress, color: Theme.seal, track: Theme.ink.opacity(0.08), height: 6)
+                            InkBar(fraction: min(1.0, max(0.0, siege.progress)), color: Theme.seal, track: Theme.ink.opacity(0.08), height: 6)
                                 .padding(.horizontal, 14).padding(.top, 7).padding(.bottom, 12)
                         }
                         .padding(.horizontal, Theme.Layout.pageInset)
@@ -300,9 +301,9 @@ struct ProvinceSheet: View {
                     SheetHeader(title: "补给与民生调整", subtitle: "\(p.name) · 调整州郡人口与仓廪存粮", seal: "民")
                     Group2 {
                         VStack(spacing: 12) {
-                            PaperSlider(title: "人口", value: $editPopulation, range: 100...5_000_000, step: 10_000) { Names.wan(Int($0)) }
+                            PaperSlider(title: "人口", value: $editPopulation, range: 10_000...20_000_000, step: 10_000) { Names.wan(Int($0)) }
                             Divider2()
-                            PaperSlider(title: "存粮", value: $editGrain, range: 0...5_000_000, step: 10_000) { Names.wan(Int($0)) }
+                            PaperSlider(title: "存粮", value: $editGrain, range: 0...20_000_000, step: 10_000) { Names.wan(Int($0)) }
                         }
                         .padding(14)
                     }

@@ -144,7 +144,7 @@ struct DiplomacyBoard: View {
                                 }
                             }
                             Text(state.wars.isEmpty ? "四海承平 · 接壤 \(info?.neighbors.count ?? 0) 邦" : "天下 \(state.wars.count) 场战事 · 接壤 \(info?.neighbors.count ?? 0) 邦")
-                                .font(Theme.caption).foregroundStyle(Theme.ink2)
+                                .font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.8)
                         }
                         Spacer(minLength: 4)
                         HStack(spacing: 6) {
@@ -172,8 +172,8 @@ struct DiplomacyBoard: View {
                             RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(color(h.nation)).frame(width: 8, height: 34)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
-                                    Text(name(h.nation)).font(Theme.section).foregroundStyle(Theme.ink)
-                                    PaperTag(text: "霸权威胁 \(h.threat)", color: Theme.seal, size: 11)
+                                    Text(name(h.nation)).font(Theme.section).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.78)
+                                    PaperTag(text: "霸权威胁 \(h.threat)", color: Theme.seal, size: 11).fixedSize()
                                 }
                                 Text("疆域炽盛、震慑四邻，可号召诸邦结成共同防御包围网").font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
                             }
@@ -182,6 +182,7 @@ struct DiplomacyBoard: View {
                                 runQuick("已发起反\(name(h.nation))包围网") { await model.formCoalition(nation, against: h.nation) }
                             } label: {
                                 Text("结包围网").font(Theme.label).foregroundStyle(Theme.paper2)
+                                    .lineLimit(1).fixedSize()
                                     .padding(.horizontal, 10).padding(.vertical, 6)
                                     .background(Theme.seal, in: Capsule())
                             }
@@ -208,12 +209,13 @@ struct DiplomacyBoard: View {
                 Group2 {
                     ForEach(Array(wars.prefix(4).enumerated()), id: \.element.id) { idx, w in
                         HStack(spacing: 8) {
-                            Text("\(name(w.a)) ⚔ \(name(w.b))").font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
-                            Spacer()
+                            Text("\(name(w.a)) ⚔ \(name(w.b))").font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.76)
+                            Spacer(minLength: 6)
                             Button {
                                 runQuick("已斡旋\(name(w.a))与\(name(w.b))停火") { await model.mediatePeace(nation, between: w.a, and: w.b) }
                             } label: {
                                 Text("出面调停").font(Theme.label).foregroundStyle(Theme.jade)
+                                    .lineLimit(1).fixedSize()
                                     .padding(.horizontal, 10).padding(.vertical, 5)
                                     .background(Theme.jade.opacity(0.1), in: Capsule())
                                     .overlay(Capsule().stroke(Theme.jade.opacity(0.35), lineWidth: 0.8))

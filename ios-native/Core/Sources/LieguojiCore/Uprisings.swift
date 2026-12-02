@@ -546,6 +546,20 @@ extension Regimes {
         if r.regimes.faith.isNull { r.regimes.faith = .object() }
         func say(_ text: String, _ reason: String, _ p: JS? = nil) { _ = People.announce(r, kind: "religion", text: text, reason: reason, nations: [id], province: p?.id.optionalString) }
         func corrupt(_ d: Double) { Finance.setCorruption(r, id, Finance.corruption(r, id) + d) }
+        // v17.1.0 近现代时代（一战/二战/冷战）严禁刷新古代「大兴寺观/毁寺没产/白莲香会/鬻牒敛财」，改为真实社会思潮与公民动员事件！
+        if isModernEra(HistoricalEra.current(r)) {
+            switch Int(draw(tag + "|which") % 8) {
+            case 0: addGold(-1); addDestiny(3); say("\(name)战时救济募捐", "红十字与民间公益踊跃捐输抚恤军民：耗一月岁入，国运 +3。")
+            case 1: addGold(2); addDestiny(-2); say("\(name)发行爱国公债", "推行强制国债筹措军费与基建：国库增两月岁入，国运 −2。")
+            case 2: addDestiny(2); corrupt(-2); say("\(name)公共医疗防疫", "建立现代防疫与伤兵救护站：国运 +2，腐化 −2。")
+            case 3: addDestiny(-2); say("\(name)工业城工潮罢工", "物价飞涨引发劳资谈判摩擦：国运 −2。")
+            case 4: addDestiny(2); say("\(name)国民凝聚共识", "社会各界跨党派团结共克时艰：国运 +2。")
+            case 5: addGold(-1); addDestiny(2); say("\(name)全国铁路与通讯升级", "电报公路与市政水利齐头并进：耗一月岁入，国运 +2。")
+            case 6: corrupt(3); addGold(1); say("\(name)军需物资走私案", "黑市倒卖军需品引发舆论哗然：国库增一月岁入，腐化 +3。")
+            default: addDestiny(2); corrupt(-1); say("\(name)高校青年动员", "青年学子投身科研与国防宣传：国运 +2，腐化 −1。")
+            }
+            return
+        }
         let others = land.filter { provinceFaith(r, $0) != faith }, pick = Int(draw(tag + "|pick") >> 4)
         switch Int(draw(tag + "|which") % 10) {
         case 0: addGold(-1); addDestiny(3); say("\(name)大兴寺观", "敕建名刹，度僧万众：耗一月岁入，国运 +3。")
@@ -675,10 +689,17 @@ extension Regimes {
         if heir == nil && r.world.nations.length >= 160 { return nil }
         if wanted == "restoration" && heir == nil { return nil }
         let faith = provinceFaith(r, p) ?? "", stateFaith = c.nations[owner].religionId.optionalString ?? "", heretic = faith != stateFaith
+        let isModernNow = isModernEra(HistoricalEra.current(r))
         var kind = wanted ?? "secession"
+        if isModernNow && kind == "holy" { kind = "secession" }
         if wanted == nil {
-            let weights: [(String, UInt32)] = [("peasant", Finance.corruption(r, owner) > 35 ? 4 : 2), ("warlord", 3), ("holy", heretic ? 2 : 0), ("secession", 4)]
-            var roll = draw(tag + "|kind") % weights.reduce(0) { $0 + $1.1 }
+            let weights: [(String, UInt32)] = [
+                ("peasant", Finance.corruption(r, owner) > 35 ? 4 : 2),
+                ("warlord", isModernNow ? 2 : 3),
+                ("holy", (heretic && !isModernNow) ? 2 : 0),
+                ("secession", 4)
+            ]
+            var roll = draw(tag + "|kind") % max(1, weights.reduce(0) { $0 + $1.1 })
             for (k, w) in weights { if roll < w { kind = k; break }; roll -= w }
         }
         if heir != nil { kind = "restoration" }
@@ -695,27 +716,53 @@ extension Regimes {
         } else {
             rebel = Founding.foundState(r, parent: owner, provinces: land, reason: (rebelLabels[kind] ?? "叛乱") + "：\(land.count)州一同举事。").nationId.asString
             dropFoundingNotice(r, Vassals.name(r, rebel))
-            switch kind {
-            case "peasant":
-                if cityCulture == "chinese" {
-                    let dynPick = unusedName(r, NamingCatalog.dynastyPool(culture: "chinese"), tag + "|name")
-                        ?? NamingCatalog.pickStateBase(culture: "chinese", mode: c.mode.optionalString ?? "historical-names", seed: tag + "|peasant", used: NamingCatalog.usedStateKeys(r), styleId: "dynasty")
-                    let cleanPick = dynPick.map { NamingCatalog.cleanStateBase($0) } ?? ""
-                    let validDyn = !cleanPick.isEmpty && (cleanPick.count == 1 || NamingCatalog.chineseCompleteMonarchyTitles.contains(cleanPick))
-                    retitle(r, rebel, base: validDyn ? cleanPick : NamingCatalog.cleanStateBase(p.name.asString), style: validDyn ? "dynasty" : "peasant")
-                } else {
-                    let regPick = unusedName(r, NamingCatalog.modernRegionStates[cityCulture] ?? [], tag + "|peasant-reg") ?? NamingCatalog.cleanStateBase(p.name.asString)
-                    retitle(r, rebel, base: regPick, style: "peasant")
+            // v17.1.0 近现代剧本（一战/九一八/二战/冷战）绝对禁止叛军使用古代王朝号（大秦/大汉/大唐）或白莲教/封建藩镇名号！
+            if isModernEra(HistoricalEra.current(r)) {
+                let modernChinesePool = [
+                    "抗敌救国阵线", "东北义勇纵队", "华北游击总队", "察哈尔同盟军",
+                    "江南救国军", "西北自治政府", "西南护国军", "中原临时政府",
+                    "华南人民阵线", "胶东游击纵队", "江淮自治委员会", "热河义勇军"
+                ]
+                let modernWorldPool = [
+                    "自由抵抗阵线", "民族解放委员会", "临时共和政府", "地方自治委员会",
+                    "人民救国阵线", "共和护国军", "民主自治政府", "自由独立阵线",
+                    "宪政临时政府", "民族自决委员会"
+                ]
+                let pool = (cityCulture == "chinese") ? modernChinesePool : modernWorldPool
+                let provClean = NamingCatalog.cleanStateBase(p.name.asString)
+                let chosenName = unusedName(r, pool, tag + "|modern-rebel") ?? "\(provClean)临时政府"
+                let modernStyle = (kind == "warlord") ? "junta" : (kind == "peasant" ? "council" : "presidential")
+                c.nations[rebel].polity = JS("Republic")
+                c.nations[rebel].name.value = JS(chosenName)
+                c.nations[rebel].name.custom = JS(chosenName)
+                book(r, rebel).style = JS(modernStyle)
+                book(r, rebel).parties = .null
+                if let rn = r.world.nations.asArray.first(where: { $0.id.asString == rebel }) {
+                    rn.name = JS(chosenName)
                 }
-            case "warlord":
-                let regPick = unusedName(r, NamingCatalog.modernRegionStates[cityCulture] ?? [], tag + "|warlord-reg") ?? NamingCatalog.cleanStateBase(p.name.asString)
-                retitle(r, rebel, base: regPick, style: "warlord")
-            case "holy":
-                let creed = heretic ? faith : stateFaith
-                if !creed.isEmpty { c.nations[rebel].religionId = JS(creed) }
-                retitle(r, rebel, base: unusedName(r, holyNames[creed] ?? ["圣火", "天启", "神谕"], tag + "|name") ?? p.name.asString, style: "holy")
-            default:
-                if let extra = unusedName(r, NamingCatalog.historicalExtraStates[cityCulture] ?? [], tag + "|name"), chance(tag + "|extra") < 0.6 { retitle(r, rebel, base: extra, style: nil) }
+            } else {
+                switch kind {
+                case "peasant":
+                    if cityCulture == "chinese" {
+                        let dynPick = unusedName(r, NamingCatalog.dynastyPool(culture: "chinese"), tag + "|name")
+                            ?? NamingCatalog.pickStateBase(culture: "chinese", mode: c.mode.optionalString ?? "historical-names", seed: tag + "|peasant", used: NamingCatalog.usedStateKeys(r), styleId: "dynasty")
+                        let cleanPick = dynPick.map { NamingCatalog.cleanStateBase($0) } ?? ""
+                        let validDyn = !cleanPick.isEmpty && (cleanPick.count == 1 || NamingCatalog.chineseCompleteMonarchyTitles.contains(cleanPick))
+                        retitle(r, rebel, base: validDyn ? cleanPick : NamingCatalog.cleanStateBase(p.name.asString), style: validDyn ? "dynasty" : "peasant")
+                    } else {
+                        let regPick = unusedName(r, NamingCatalog.modernRegionStates[cityCulture] ?? [], tag + "|peasant-reg") ?? NamingCatalog.cleanStateBase(p.name.asString)
+                        retitle(r, rebel, base: regPick, style: "peasant")
+                    }
+                case "warlord":
+                    let regPick = unusedName(r, NamingCatalog.modernRegionStates[cityCulture] ?? [], tag + "|warlord-reg") ?? NamingCatalog.cleanStateBase(p.name.asString)
+                    retitle(r, rebel, base: regPick, style: "warlord")
+                case "holy":
+                    let creed = heretic ? faith : stateFaith
+                    if !creed.isEmpty { c.nations[rebel].religionId = JS(creed) }
+                    retitle(r, rebel, base: unusedName(r, holyNames[creed] ?? ["圣火", "天启", "神谕"], tag + "|name") ?? p.name.asString, style: "holy")
+                default:
+                    if let extra = unusedName(r, NamingCatalog.historicalExtraStates[cityCulture] ?? [], tag + "|name"), chance(tag + "|extra") < 0.6 { retitle(r, rebel, base: extra, style: nil) }
+                }
             }
         }
         let rebelName = Vassals.name(r, rebel), label = rebelLabels[kind] ?? "叛乱"
@@ -816,6 +863,8 @@ extension Regimes {
     /// the peasant leader takes the throne and names a dynasty, the warlord crowns himself, hands power to
     /// a parliament or rules as dictator, the holy kingdom settles into a church state or a crown.
     static func maturityMonth(_ r: JS, _ n: JS, _ id: String, _ key: Int, addDestiny: (Double) -> Void) {
+        // v17.1.0 近现代时代或史实路线严禁出现「大帅黄袍加身，建号开国」变身古代王朝！
+        if isModernEra(HistoricalEra.current(r)) || HistoricalEvents.isHistoricalRoute(r) { return }
         let current = style(r, id).id
         guard ["peasant", "warlord", "holy"].contains(current) else { return }
         let c = r.civilization.nations[id], tag = "\(id)|\(key)|mature", land = monthLandCount(r, id)
@@ -852,6 +901,8 @@ extension Regimes {
     }
     /// 禅让: a failing crown is replaced by a new house under a new dynastic name, with the land unchanged.
     static func dynastyMonth(_ r: JS, _ n: JS, _ id: String, _ key: Int) {
+        // v17.1.0 近现代时代或史实路线严禁触发古代「禅让改朝换代」生成古代王朝政权！
+        if isModernEra(HistoricalEra.current(r)) || HistoricalEvents.isHistoricalRoute(r) { return }
         if !r.foundings.isNull && !r.foundings.enabled.isTruthy { return }
         guard rule(r, "rebel") > 0, rule(r, "event") > 0 else { return }
         let polity = r.civilization.nations[id].polity.optionalString ?? "", culture = r.civilization.nations[id].cultureId.optionalString ?? "", tag = "\(id)|\(key)|mandate"

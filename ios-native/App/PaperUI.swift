@@ -258,10 +258,10 @@ struct MapViewSwitcher: View {
                 InkIcon(glyph: m.glyph, size: compact ? 16 : 17, weight: mode == m ? 1.9 : 1.55, filled: mode == m,
                         accent: mode == m ? Theme.paper2.opacity(0.32) : Theme.seal.opacity(0.28))
                     .scaleEffect(mode == m ? 1.06 : 1)
-                Text(m.title).font(Theme.kai(11.5)).lineLimit(1)
+                Text(m.title).font(Theme.kai(11.5)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(mode == m ? Theme.paper2 : Theme.ink)
-            .frame(width: compact ? 50 : 54, height: compact ? 42 : 44)
+            .frame(width: compact ? 48 : 54, height: compact ? 42 : 44)
             .background {
                 if mode == m {
                     RoundedRectangle(cornerRadius: Theme.Control.cornerCard - 5, style: .continuous)
@@ -326,7 +326,7 @@ struct MapViewLegend: View {
                                 .foregroundStyle(active ? Theme.seal : Theme.ink.opacity(dimmed ? 0.5 : 1))
                                 .lineLimit(1).minimumScaleFactor(0.82)
                             Spacer(minLength: 4)
-                            Text("\(e.count)省").font(Theme.caption).foregroundStyle(Theme.ink2.opacity(dimmed ? 0.5 : 1)).monospacedDigit().lineLimit(1).fixedSize()
+                            Text("\(e.count)州").font(Theme.caption).foregroundStyle(Theme.ink2.opacity(dimmed ? 0.5 : 1)).monospacedDigit().lineLimit(1).fixedSize()
                         }
                         .contentShape(Rectangle())
                     }

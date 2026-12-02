@@ -270,6 +270,21 @@ public enum HistoricalScenarios {
         officialScenarios.filter { $0.region == region }
     }
 
+    /// v17.1.0：各历史剧本的史实永久中立国集合（瑞士在所有近现代欧洲剧本均永久武装中立；
+    /// 史实路线下亦保障瑞典、爱尔兰、葡萄牙、西班牙、土耳其等历史中立国不被反霸包围网或随机外交拖入大战）。
+    public static func permanentNeutralSpecs(for scenarioId: String) -> Set<String> {
+        switch scenarioId {
+        case "ww2_eve_1936", "ww2_europe_1939":
+            return ["switzerland", "sweden", "ireland", "portugal", "spain", "turkey"]
+        case "ww1_1914":
+            return ["switzerland", "netherlands", "spain", "sweden", "norway", "denmark"]
+        case "china_1931":
+            return ["tibet"]
+        default:
+            return []
+        }
+    }
+
     // MARK: - 1. 零假名历史地理地名词典（先秦/两汉/三国/隋唐/宋金 240+ 真实州郡 + 日本战国 125+ 令制国城下町 + 全球 4200 真实城市库）
 
     private static let ancientChinaCities: [(name: String, lon: Double, lat: Double)] = [
@@ -3410,7 +3425,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "northeast", name: "东北边防军", shortName: "奉", color: "#5C7BA6",
-                culture: "chinese", religion: "confucian", polity: "Empire", style: "warlord",
+                culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
                 capitalLon: 123.43, capitalLat: 41.80, capitalName: "沈阳",
                 anchors: [
                     HistoricalAnchor(lon: 125.3, lat: 43.9, provinceName: "长春", weight: 1.15),
@@ -3455,7 +3470,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "shanxi", name: "晋绥军政府", shortName: "晋", color: "#8B6C42",
-                culture: "chinese", religion: "confucian", polity: "Empire", style: "warlord",
+                culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
                 capitalLon: 112.55, capitalLat: 37.87, capitalName: "太原",
                 anchors: [
                     HistoricalAnchor(lon: 113.3, lat: 40.08, provinceName: "大同", weight: 1.0),
@@ -3468,7 +3483,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "guangxi", name: "新桂系军团", shortName: "桂", color: "#2D8A68",
-                culture: "chinese", religion: "confucian", polity: "Empire", style: "warlord",
+                culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
                 capitalLon: 110.29, capitalLat: 25.27, capitalName: "桂林",
                 anchors: [
                     HistoricalAnchor(lon: 108.37, lat: 22.82, provinceName: "南宁", weight: 1.05),
@@ -3480,7 +3495,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "sichuan", name: "川军与西南", shortName: "川", color: "#D4A017",
-                culture: "chinese", religion: "confucian", polity: "Empire", style: "warlord",
+                culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
                 capitalLon: 104.07, capitalLat: 30.67, capitalName: "成都",
                 anchors: [
                     HistoricalAnchor(lon: 106.55, lat: 29.56, provinceName: "重庆", weight: 1.15),
@@ -3493,7 +3508,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "ma_clique", name: "西北马家军", shortName: "马", color: "#A85632",
-                culture: "chinese", religion: "islam", polity: "Empire", style: "warlord",
+                culture: "chinese", religion: "islam", polity: "Republic", style: "junta",
                 capitalLon: 103.83, capitalLat: 36.06, capitalName: "兰州",
                 anchors: [
                     HistoricalAnchor(lon: 101.78, lat: 36.62, provinceName: "西宁", weight: 1.2),
@@ -3506,7 +3521,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "xinjiang", name: "新疆省政府", shortName: "新", color: "#8E5A9E",
-                culture: "chinese", religion: "islam", polity: "Empire", style: "warlord",
+                culture: "chinese", religion: "islam", polity: "Republic", style: "junta",
                 capitalLon: 87.62, capitalLat: 43.82, capitalName: "迪化",
                 anchors: [
                     HistoricalAnchor(lon: 75.99, lat: 39.47, provinceName: "喀什", weight: 1.35),
@@ -3558,7 +3573,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "yunnan", name: "滇军龙云", shortName: "滇", color: "#3D8B6E",
-                culture: "chinese", religion: "confucian", polity: "Empire", style: "warlord",
+                culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
                 capitalLon: 102.71, capitalLat: 25.04, capitalName: "昆明",
                 anchors: [
                     HistoricalAnchor(lon: 100.23, lat: 25.60, provinceName: "大理", weight: 1.1),
@@ -3700,7 +3715,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "italy", name: "意大利王国", shortName: "意", color: "#3C8D40",
-                culture: "italian", religion: "catholic", polity: "Empire", style: "dualMonarchy",
+                culture: "italian", religion: "catholic", polity: "Kingdom", style: "fascist",
                 capitalLon: 12.5, capitalLat: 41.9, capitalName: "罗马",
                 anchors: [
                     HistoricalAnchor(lon: 9.2, lat: 45.5, provinceName: "米兰", weight: 1.05),
@@ -3708,9 +3723,9 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 14.3, lat: 40.8, provinceName: "那不勒斯", weight: 1.1),
                     HistoricalAnchor(lon: 13.4, lat: 38.1, provinceName: "巴勒莫", weight: 1.15),
                 ],
-                rulerName: "维托里奥·埃马努埃莱三世", rulerTitle: "国王",
-                rulerMilitary: 62, rulerAdmin: 72, rulerDiplo: 74, rulerCharisma: 72,
-                rulerTraits: ["Patient", "Stubborn"]
+                rulerName: "贝尼托·墨索里尼", rulerTitle: "领袖首相",
+                rulerMilitary: 68, rulerAdmin: 74, rulerDiplo: 76, rulerCharisma: 82,
+                rulerTraits: ["Ambitious", "Hawkish", "Stubborn"]
             ),
             HistoricalNationSpec(
                 id: "spain", name: "西班牙第二共和国", shortName: "西", color: "#E0A426",
@@ -3815,7 +3830,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "greece", name: "希腊王国", shortName: "希", color: "#4DA6E0",
-                culture: "greek", religion: "orthodox", polity: "Empire", style: "dualMonarchy",
+                culture: "greek", religion: "orthodox", polity: "Kingdom", style: "constitutional",
                 capitalLon: 23.7, capitalLat: 38.0, capitalName: "雅典",
                 anchors: [
                     HistoricalAnchor(lon: 22.9, lat: 40.6, provinceName: "塞萨洛尼基", weight: 0.95),
@@ -3907,7 +3922,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "bulgaria", name: "保加利亚王国", shortName: "保", color: "#4E8B63",
-                culture: "slavic", religion: "orthodox", polity: "Empire", style: "dualMonarchy",
+                culture: "slavic", religion: "orthodox", polity: "Kingdom", style: "constitutional",
                 capitalLon: 23.32, capitalLat: 42.70, capitalName: "索菲亚",
                 anchors: [
                     HistoricalAnchor(lon: 24.75, lat: 42.14, provinceName: "普罗夫迪夫", weight: 0.85),
@@ -4079,7 +4094,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "italy", name: "意大利王国", shortName: "意", color: "#3B8749",
-                culture: "italian", religion: "catholic", polity: "Empire", style: "dualMonarchy",
+                culture: "italian", religion: "catholic", polity: "Kingdom", style: "fascist",
                 capitalLon: 12.5, capitalLat: 41.9, capitalName: "罗马",
                 anchors: [
                     HistoricalAnchor(lon: 9.2, lat: 45.5, provinceName: "米兰", weight: 1.05),
@@ -4090,9 +4105,9 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 19.8, lat: 41.3, provinceName: "地拉那", weight: 0.9),
                     HistoricalAnchor(lon: 13.2, lat: 32.9, provinceName: "的黎波里", weight: 1.45),
                 ],
-                rulerName: "维托里奥·埃马努埃莱三世", rulerTitle: "国王",
-                rulerMilitary: 62, rulerAdmin: 72, rulerDiplo: 74, rulerCharisma: 72,
-                rulerTraits: ["Patient", "Stubborn"]
+                rulerName: "贝尼托·墨索里尼", rulerTitle: "领袖首相",
+                rulerMilitary: 68, rulerAdmin: 74, rulerDiplo: 76, rulerCharisma: 82,
+                rulerTraits: ["Ambitious", "Hawkish", "Stubborn"]
             ),
             HistoricalNationSpec(
                 id: "spain", name: "西班牙", shortName: "西", color: "#D99B26",
@@ -4198,7 +4213,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "greece", name: "希腊王国", shortName: "希", color: "#4DA6E0",
-                culture: "greek", religion: "orthodox", polity: "Empire", style: "dualMonarchy",
+                culture: "greek", religion: "orthodox", polity: "Kingdom", style: "constitutional",
                 capitalLon: 23.7, capitalLat: 38.0, capitalName: "雅典",
                 anchors: [
                     HistoricalAnchor(lon: 22.9, lat: 40.6, provinceName: "塞萨洛尼基", weight: 0.95),
@@ -4291,7 +4306,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "bulgaria", name: "保加利亚王国", shortName: "保", color: "#4E8B63",
-                culture: "slavic", religion: "orthodox", polity: "Empire", style: "dualMonarchy",
+                culture: "slavic", religion: "orthodox", polity: "Kingdom", style: "constitutional",
                 capitalLon: 23.32, capitalLat: 42.70, capitalName: "索菲亚",
                 anchors: [
                     HistoricalAnchor(lon: 24.75, lat: 42.14, provinceName: "普罗夫迪夫", weight: 0.85),
@@ -4498,7 +4513,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "thailand", name: "泰国", shortName: "泰", color: "#2E8B57",
-                culture: "vietnamese", religion: "buddhism", polity: "Empire", style: "junta",
+                culture: "vietnamese", religion: "buddhism", polity: "Kingdom", style: "junta",
                 capitalLon: 100.5, capitalLat: 13.8, capitalName: "曼谷",
                 anchors: [
                     HistoricalAnchor(lon: 99.0, lat: 18.8, provinceName: "清迈", weight: 1.15),

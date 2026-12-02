@@ -59,6 +59,8 @@ import LieguojiCore
     private var lastRouteQueryAt: CFTimeInterval = 0
     private var lastRouteQueryTargetId: String = ""
     private var streamConfigGen: UInt64 = 0
+    private var merchantClock: Float = 0
+    private var lastMerchantWallTime: CFTimeInterval = 0
     private func publishState() {
         // v10.0.0：手势拖屏/双指缩放/惯性滑行期间暂缓 SwiftUI 视图树全量 diff，松手刹那立即补齐一次刷新，彻底杜绝滑屏闪动与卡顿！
         if controller.isInteracting && state != nil {
@@ -1113,6 +1115,25 @@ import LieguojiCore
                     }
                 }
             }
+            await self.native.setOnRemoteWorldSynced { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, self.phase == .playing, self.remoteAddress != nil else { return }
+                    if self.playing {
+                        self.restartPlayForRemoteHandoff()
+                    }
+                }
+            }
+            await self.native.setOnRemoteSyncFallback { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.remoteAddress = nil
+                    self.remoteTransport = ""
+                    self.remoteRTTMs = nil
+                    self.remoteFrameKB = nil
+                    self.remotePushActive = false
+                    self.syncActiveRouteState(activeId: nil)
+                }
+            }
         }
     }
 
@@ -1616,7 +1637,14 @@ import LieguojiCore
             CrashBreadcrumb.mark("play.enter")
             generationNote = ""
             launchingBackdrop = nil
-            phase = .playing; controller.interactive = true
+            merchantClock = 0
+            lastMerchantWallTime = CACurrentMediaTime()
+            pageOpen = false
+            controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
+            controller.modalOpen = false
+            phase = .playing
+            controller.interactive = true
+            controller.wakeForPlay(clearModal: true)
             ensureCloudConnectedNow()
             // A coast too broken for the provinces asked for: the engine took more.
             if world.meta.provinces.count > options.provinceCount { notice = "这片陆地支离破碎，州郡已增至 \(world.meta.provinces.count) 个" }
@@ -1645,11 +1673,11 @@ import LieguojiCore
         }
     }
 
-    /// v16.3.0 极速爽快展卷开局动画：压缩至 1.5s 丝滑呈现八笔山河画卷（原 4.8s 过长），轻触屏幕任意位置或「跳过动画」即刻秒进！
+    /// v17.1.0 恢复完整水墨八笔展卷开局动画：2.4s 柔和逐笔铺陈海陆山川与列国疆界，轻触屏幕任意位置或「跳过动画」即刻秒进！
     private func rise(_ epoch: Int) async {
         controller.interactive = false
         controller.reveal = 0
-        if !ShotTour.on { await playReveal(from: 0.04, duration: 1.5, push: true, publishProgress: false, while: { self.worldEpoch == epoch }); return }
+        if !ShotTour.on { await playReveal(from: 0.04, duration: 2.4, push: true, publishProgress: false, while: { self.worldEpoch == epoch }); return }
         // CI waits on these frames: the clock is pinned to each stage in turn while its shot is taken.
         let shots: [(at: Float, name: String)] = [(0.03, "02-founding"), (0.10, "02a-sea"), (0.24, "02b-rise"), (0.36, "02c-ink"), (0.62, "02d-states"), (0.80, "02e-borders")]
         for shot in shots {
@@ -1730,6 +1758,12 @@ import LieguojiCore
             launchingBackdrop = nil
             await reveal(world, mountBefore: mountBefore)
             try checkWorld(epoch)
+            merchantClock = 0
+            lastMerchantWallTime = CACurrentMediaTime()
+            pageOpen = false
+            controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
+            controller.modalOpen = false
+            controller.wakeForPlay(clearModal: true)
             CrashBreadcrumb.mark("cont.playing")
             ensureCloudConnectedNow()
         } catch { if epoch == worldEpoch { CrashBreadcrumb.mark("cont.error"); launchingBackdrop = nil; failure = "存档无法读取：\(error.localizedDescription)"; phase = .title } }
@@ -1903,7 +1937,16 @@ import LieguojiCore
         }
     }
     func play() {
+        if let pending = pendingHistoricalModal, pending.resolved != true {
+            restoreHistoricalEventModal()
+            notice = "请先批阅当前历史事件后再继续推演"
+            return
+        }
         guard !replayActive, loop == nil, state != nil, phase == .playing else { return }
+        if !pageOpen {
+            controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
+        }
+        controller.wakeForPlay(clearModal: pendingHistoricalModal == nil)
         let epoch = worldEpoch
         let manual = singleStep?.world == worldEpoch ? singleStep?.task : nil
         let token = UUID()
@@ -1924,9 +1967,11 @@ import LieguojiCore
             // ownership until it can display its result, even if play was paused before it finished.
             if let manual { await manual.value }
             guard let self, !Task.isCancelled, self.loopToken == token, self.playing, self.phase == .playing, self.worldEpoch == epoch else { return }
-            if self.remoteAddress != nil {
+            if self.remoteAddress != nil, await self.native.isRemoteStreamReady {
                 self.remotePushActive = await self.native.serverSupportsPush
                 await self.syncRemoteStream(resetEpoch: true)
+            } else {
+                self.remotePushActive = false
             }
             var revision = self.nativeRevision
             var ticket = self.advanceOwnership.begin(world: epoch)
@@ -1943,19 +1988,20 @@ import LieguojiCore
             }
             while !Task.isCancelled {
                 guard self.loopToken == token, self.playing, self.phase == .playing, self.worldEpoch == epoch else { return }
+                if let pending = self.pendingHistoricalModal, pending.resolved != true { return }
                 if !self.owns(ticket) || self.nativeRevision != revision {
                     revision = self.nativeRevision
                     ticket = self.advanceOwnership.begin(world: epoch)
                     ahead = nil
                 }
                 let started = Date()
-                // v9 真·网游级非阻塞全双工主动推流模式（Jitter Buffer 平滑消费）：
-                // 服务器按固定节拍 + 3Mbps 带宽整形单向推送 LZ4 精简帧（5–10 KB/帧），后台并发解码排队，主线程匀速出队插值，
-                // 彻底消除每步等待 RTT 的停顿感，控制指令零延迟并发直达。
+                // v9 / v17.1.0 真·网游级非阻塞全双工主动推流模式：仅当新世界已同步到云服且支持推流时启用，否则 0ms 本机即刻推进！
                 var canPush = false
                 if self.remoteAddress != nil {
-                    // v12.0.0：已进入推流态直接复用缓存标志，消除每帧 1 次串行 actor 跳变开销。
-                    canPush = self.remotePushActive ? true : await self.native.serverSupportsPush
+                    let ready = await self.native.isRemoteStreamReady
+                    if ready {
+                        canPush = self.remotePushActive ? true : await self.native.serverSupportsPush
+                    }
                 }
                 if canPush {
                     ahead = nil
@@ -1965,7 +2011,7 @@ import LieguojiCore
                     }
                     let p = self.streamParams()
                     self.lastDays = p.days
-                    if let pushed = await self.native.streamBuffer.nextFrame(timeoutSeconds: 5.5) {
+                    if let pushed = await self.native.streamBuffer.nextFrame(timeoutSeconds: 3.2) {
                         nilRetries = 0
                         guard self.owns(ticket) else { continue }
                         let stats = self.native.streamBuffer.stats()
@@ -2000,13 +2046,17 @@ import LieguojiCore
                     } else {
                         guard self.loopToken == token, self.playing, !Task.isCancelled else { return }
                         if await self.native.lost { self.remoteLost(); return }
-                        // 推流模式保持单路权威：绝不在 remotePushActive 为真时跌落进 requestStep/ahead 与 MUX_PUSH 双路竞态导致拉回！
+                        // 若服务端因待批阅事件而暂停推流，拉一次最新状态弹出事件并停表
+                        if let snapData = await self.native.state(), let snapState = await Self.decode(GameState.self, from: snapData) {
+                            self.apply(snapState)
+                            if self.pendingHistoricalModal != nil && self.pendingHistoricalModal?.resolved != true { return }
+                        }
                         var stillPush = false
-                        if self.remoteAddress != nil {
+                        if self.remoteAddress != nil, await self.native.isRemoteStreamReady {
                             stillPush = await self.native.serverSupportsPush
                         }
                         if stillPush {
-                            await self.syncRemoteStream(resetEpoch: false)
+                            await self.syncRemoteStream(resetEpoch: true)
                             guard self.loopToken == token, self.playing, !Task.isCancelled else { return }
                             if await self.native.lost { self.remoteLost(); return }
                             try? await Task.sleep(nanoseconds: 25_000_000)
@@ -2330,10 +2380,10 @@ import LieguojiCore
             // v15.0.0：若该事件刚刚被玩家点完（云端在途缓冲帧尚未冲刷完），直接忽略，绝不反复重弹！
             let justResolved = recentlyResolvedEventIds[modal.id].map { Date().timeIntervalSince($0) < 6.5 } ?? false
             if !justResolved && pendingHistoricalModal?.id != modal.id {
-                let isResolvedNews = (modal.resolved == true) || (modal.choices.count <= 1)
+                // v17.1.0 铁律：未批阅的多分支重大抉择永不自动跳过或超时，必须弹窗停表等待玩家亲自批阅！
+                let isResolvedNews = (modal.resolved == true)
                 let expressMode = UserDefaults.standard.bool(forKey: "events.expressBanner")
                     || (playing && speed >= 16 && activeHistoricalRoute == "historical")
-                // v14.0.0 铁律：仅已生效的史实号外快讯允许折入顶部横幅；未决议的玩家/架空重大抉择绝不静默代选！
                 if expressMode && isResolvedNews && !ShotTour.on {
                     recentlyResolvedEventIds[modal.id] = Date()
                     expressEventToast = modal
@@ -3264,21 +3314,26 @@ import LieguojiCore
                                                   pathSpeed: f.pathSpeed ?? 0,
                                                   pathPoints: Self.unpackPathPoints(f.pathPoints)))
         }
-        // 商船: merchant ships ply the sea lanes between harbours whose holders are at peace, back and
-        // forth, in the colour of the harbour they sailed from (the original's merchant ships carrying
-        // specialties). Placed by the day, so they glide with the steps like the armies.
+        // v17.1.0 商船航速与抗闪烁重构：按匀速真实时钟缓慢巡航（~12 图格/秒，完全不受 64× 高倍速狂飙导致瞬移折返），固定母港国色杜绝往返变色频闪。
         if let ports = state.ports {
-            for (i, lane) in lanes.prefix(40).enumerated() {
-                guard ports.indices.contains(lane.from), ports.indices.contains(lane.to), let total = lane.cumulative.last, total > 4 else { continue }
+            let nowWall = CACurrentMediaTime()
+            if playing {
+                let dt = lastMerchantWallTime > 0 ? Float(min(0.25, max(0, nowWall - lastMerchantWallTime))) : 0.04
+                merchantClock += dt * 12.0
+            }
+            lastMerchantWallTime = nowWall
+            for (i, lane) in lanes.prefix(24).enumerated() {
+                guard ports.indices.contains(lane.from), ports.indices.contains(lane.to), let total = lane.cumulative.last, total > 20 else { continue }
                 let a = ports[lane.from].occupier, b = ports[lane.to].occupier
                 guard state.nations.indices.contains(a), state.nations.indices.contains(b), !state.nations[a].enemies.contains(b) else { continue }
-                let travel = Float(state.day) * 3 + Float(i * 37)
+                let travel = merchantClock + Float(i * 43)
                 var d = travel.truncatingRemainder(dividingBy: 2 * total)
-                let back = d > total; if back { d = 2 * total - d }
+                if d < 0 { d += 2 * total }
+                if d > total { d = 2 * total - d }
                 let k = lane.cumulative.firstIndex { $0 >= d } ?? lane.cumulative.count - 1
                 let p0 = lane.points[max(0, k - 1)], p1 = lane.points[k], c0 = lane.cumulative[max(0, k - 1)], c1 = lane.cumulative[k]
                 let f = c1 > c0 ? (d - c0) / (c1 - c0) : 0, at = p0 + (p1 - p0) * f
-                sprites.append(MapRenderer.ArmySprite(army: -300_000 - i, x: at.x, y: at.y, unit: "Merchant", nation: back ? b : a, selected: false, key: "merchant-\(i)"))
+                sprites.append(MapRenderer.ArmySprite(army: -300_000 - i, x: at.x, y: at.y, unit: "Merchant", nation: a, selected: false, key: "merchant-\(i)"))
             }
         }
         // Icons never sit on one another: armies (and fleets) closer than an icon are eased apart, the
@@ -3977,16 +4032,17 @@ extension GameModel {
         }
         var res = await native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: choiceIndex)
         if !res.ok {
-            // 云端瞬断保护：等待 260ms 自动重送一次，确保服务端 pendingEvent 100% 落地不卡死后续推演！
+            // v17.1.0 零超时重送：若玩家长时间思考导致空闲链路休眠，静默退避并重试，绝不向玩家报“事件超时”！
             try? await Task.sleep(nanoseconds: 260_000_000)
             res = await native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: choiceIndex)
         }
         if let data = res.state, let next = await Self.decode(GameState.self, from: data) {
             apply(next)
         }
-        if !res.reason.isEmpty {
+        if !res.reason.isEmpty && !res.reason.contains("过期") && !res.reason.contains("超时") {
             notice = res.reason
         }
+        controller.wakeForPlay(clearModal: true)
         forcePublishForAction()
         if shouldResume && !playing && phase == .playing && pendingHistoricalModal == nil {
             play()

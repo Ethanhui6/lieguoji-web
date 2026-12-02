@@ -167,6 +167,8 @@ public enum DiplomacyBridge {
     public static func evaluateDeclaration(_ r: JS, _ nationId: String, engine: DeclarationEngine) -> JS? {
         // v11.0.0 历史剧本「史实路线」严禁 AI 随机乱宣战（一切重大开战严格由真实历史事件链驱动）
         if UnitKinds.enabled && HistoricalEvents.isHistoricalRoute(r) { return nil }
+        // v17.1.0 永久中立国（瑞士等）绝不主动挑起对外战争
+        if UnitKinds.enabled && HistoricalEvents.isPermanentNeutral(r, nationId: nationId) { return nil }
         guard let i = r.world.nations.asArray.firstIndex(where: { $0.id.asString == nationId }) else { return nil }
         var w = world(r)
         let known = w.relations.count
@@ -176,6 +178,11 @@ public enum DiplomacyBridge {
         s.rng = JS(Double(w.rng)); s.draws = JS(w.draws)
         s.nations[nationId].pools.startWar = JS(w.nations[i].pools.startWar)
         guard let declared else { return nil }
+        // v17.1.0 防误伤守护：AI 随机宣战不得侵犯永久武装中立国（如瑞士）
+        if UnitKinds.enabled, declared.defender >= 0 && declared.defender < r.world.nations.length {
+            let defId = r.world.nations[declared.defender].id.asString
+            if HistoricalEvents.isPermanentNeutral(r, nationId: defId) { return nil }
+        }
         return start(r, declared)
     }
     static func start(_ r: JS, _ d: DeclaredWar) -> JS {
@@ -189,7 +196,7 @@ public enum DiplomacyBridge {
             var existingStates = Set(members.asArray.map(\.stateId.asInt))
             let aAlliance = Vassals.allianceOf(r, a)
             var defenseHelpers = [String]()
-            for partner in DiplomacyDeep.defensePartners(r, of: b) where partner != a && partner != b {
+            for partner in DiplomacyDeep.defensePartners(r, of: b) where partner != a && partner != b && !HistoricalEvents.isPermanentNeutral(r, nationId: partner) {
                 let psid = Wars.stateNumber(r, partner)
                 guard !existingStates.contains(psid), Vassals.overlord(r, partner) != a,
                       !(aAlliance?.members.asArray.contains { $0.asString == partner } ?? false),

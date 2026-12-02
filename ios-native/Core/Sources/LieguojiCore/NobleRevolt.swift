@@ -229,6 +229,8 @@ public enum NobleRevolt {
     static func checkFamilyRebellions(_ r: JS) {
         let n = r.nobility
         if n.isNull || !n.settings.allowFamilyRebellion.isTruthy || r.foundings.isNull || !r.foundings.enabled.isTruthy { return }
+        // v17.1.0 近现代剧本（一战/九一八/二战/冷战）严禁触发封建贵族家族叛乱与王位继承内战！
+        if UnitKinds.enabled && !r.regimes.isNull && HistoricalEra.current(r).isModernEra { return }
         if !r.regimes.isNull && (Rebellion.rebelMode(r) == "off" || Regimes.rule(r, "rebel") <= 0) { return }
         for id in n.families.objectKeys where n.families.has(id) && shouldRebel(r, id) { startFamilyRebellion(r, id) }
     }
@@ -342,6 +344,8 @@ public enum NobleRevolt {
     static func checkCivilWars(_ r: JS) {
         let n = r.nobility
         if n.isNull || !n.settings.allowCivilWar.isTruthy || r.foundings.isNull || !r.foundings.enabled.isTruthy { return }
+        // v17.1.0 近现代剧本（一战/九一八/二战/冷战）严禁触发古代世家王位继承权内战！
+        if UnitKinds.enabled && !r.regimes.isNull && HistoricalEra.current(r).isModernEra { return }
         if !r.regimes.isNull && (Rebellion.rebelMode(r) == "off" || Regimes.rule(r, "rebel") <= 0) { return }
         for v in r.world.nations.asArray.map(\.id.asString) where land(r, v) >= 15 { checkStateForCivilWar(r, v) }
     }

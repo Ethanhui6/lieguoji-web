@@ -1557,16 +1557,20 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         } else if anchorMoved {
                             let proj = existing.project(point: target)
                             let phaseErr = proj.dist - existing.localDist
-                            if proj.perpErr > 28 || abs(phaseErr) > 40 {
+                            let isFleet = (s.unit == "Fleet")
+                            let perpTol: Float = isFleet ? 48 : 28
+                            let phaseTol: Float = isFleet ? 72 : 40
+                            let blendTol: Float = isFleet ? 64 : 36
+                            if proj.perpErr > perpTol || abs(phaseErr) > phaseTol {
                                 let curPos = existing.sample(atDist: existing.localDist).pos
-                                let startPt = hypot(curPos.x - target.x, curPos.y - target.y) < 36 ? curPos : target
+                                let startPt = hypot(curPos.x - target.x, curPos.y - target.y) < blendTol ? curPos : target
                                 if let rebuilt = PathMotionState(hash: s.pathHash, start: startPt, waypoints: s.pathPoints, speedPerSimDay: s.pathSpeed, anchor: target, now: now) {
                                     existing = rebuilt
                                 }
                             } else {
                                 let baseVel = existing.speedPerSimDay * Float(max(0.5, simDaysPerSecond))
-                                let rawCorr = phaseErr / 0.30
-                                existing.correctionVel = max(-baseVel * 0.55, min(baseVel * 0.90, rawCorr))
+                                let rawCorr = phaseErr / (isFleet ? 0.45 : 0.30)
+                                existing.correctionVel = max(-baseVel * 0.45, min(baseVel * 0.75, rawCorr))
                                 existing.lastAnchor = target
                             }
                         }
@@ -1637,7 +1641,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 } else {
                     nextTraj[s.key] = [TrajectorySample(t: now, pos: target)]
                     from[s.key] = target; to[s.key] = target
-                    if !armySprites.isEmpty { fading.insert(s.key) }
+                    // 商船、港口与舰队不触发淡入闪烁，避免航线切换或倍速跳帧时船只频闪
+                    if !armySprites.isEmpty && s.unit != "Merchant" && s.unit != "Port" && s.unit != "Fleet" {
+                        fading.insert(s.key)
+                    }
                 }
             }
 
@@ -1645,7 +1652,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             if !snap {
                 let keys = Set(sprites.map(\.key))
                 let evalT = now - renderDelay
-                for s in armySprites where !s.key.isEmpty && !keys.contains(s.key) && s.army > -100_000 && gone.count < 40 {
+                for s in armySprites where !s.key.isEmpty && !keys.contains(s.key) && s.army > -100_000 && s.unit != "Merchant" && gone.count < 40 {
                     var g = s
                     let p: SIMD2<Float>
                     if var oldPm = pathMotions[s.key] {

@@ -191,6 +191,9 @@ extension ArmyOrders {
         let pledge: Int?
         let ordered: Int?
         let waited: Double
+        let morale: Double
+        let supplies: Double
+        let isFast: Bool
     }
     struct CouncilSiegeSnap {
         let provinceId: String
@@ -204,6 +207,8 @@ extension ArmyOrders {
         let provCenters: [(x: Double, y: Double)]
         let provNeighbors: [[Int]]
         let protrudingFlags: [Bool]
+        let provDefense: [Double]
+        let provMountain: [Bool]
         let provinceAt: [String: Int]
         let ownedBy: [String: [Int]]
         /// 每州活跃非溃退驻军按国家聚合的兵力（直接取代每轮重复遍历 `presentAt` 数组）
@@ -221,6 +226,11 @@ extension ArmyOrders {
         let portPidSet: Set<String>
         let seed: String
         let blunderDayBucket: Int
+        let worldDay: Int
+        let scenarioId: String
+        let isHistoricalRoute: Bool
+        let specByNation: [String: String]
+        let firedEvents: Set<String>
         let unitKindsEnabled: Bool
 
         static func build(
@@ -246,16 +256,21 @@ extension ArmyOrders {
             var provCenters = [(x: Double, y: Double)]()
             var provNeighbors = [[Int]]()
             var protrudingFlags = [Bool]()
+            var provDefense = [Double]()
+            var provMountain = [Bool]()
             provIds.reserveCapacity(pCount)
             provControllers.reserveCapacity(pCount)
             provLegalOwners.reserveCapacity(pCount)
             provCenters.reserveCapacity(pCount)
             provNeighbors.reserveCapacity(pCount)
             protrudingFlags.reserveCapacity(pCount)
+            provDefense.reserveCapacity(pCount)
+            provMountain.reserveCapacity(pCount)
 
             for i in 0..<pCount {
                 let p = provinces[i]
-                provIds.append(p.id.asString)
+                let pid = p.id.asString
+                provIds.append(pid)
                 provControllers.append(p.controller.asString)
                 provLegalOwners.append(p.legalOwner.optionalString)
                 let cx = p.center.x.asNumber, cy = p.center.y.asNumber
@@ -266,6 +281,12 @@ extension ArmyOrders {
                 }
                 provNeighbors.append(nbs)
                 protrudingFlags.append(CombatReader.protruding(r, i))
+                let defRow = r.upperCombat.isNull ? .null : r.upperCombat.provinces[pid]
+                let rawDef = defRow.isNull ? 1.0 : (defRow.storedDefense.optionalNumber ?? 1.0)
+                let isFort = !defRow.isNull && !defRow.locked.isTruthy && defRow.manualSet.isTruthy && defRow.manualFortress.isTruthy
+                provDefense.append(isFort ? max(3.0, rawDef) : (rawDef.isFinite ? max(1.0, min(10.0, rawDef)) : 1.0))
+                let tcRow = r.terrainContext.isNull ? .null : r.terrainContext.provinces[pid]
+                provMountain.append(!tcRow.isNull && tcRow.mountain.isTruthy)
             }
 
             var presentTroopsByProv = [[String: Double]](repeating: [:], count: pCount)
@@ -286,6 +307,11 @@ extension ArmyOrders {
                 let pledge = row.pledge.optionalString.flatMap { provinceAt[$0] }
                 let ordered = row.targetId.optionalString.flatMap { provinceAt[$0] }
                 let rawWaited = row.pledgeTick.optionalNumber.map { (nowTick - $0) / 120.0 } ?? 0.0
+                let rawMorale = a.morale.optionalNumber ?? 80.0
+                let rawSup = a.supplies.optionalNumber ?? 100.0
+                let uKey = r.units[id].optionalString ?? "Infantry"
+                let uRole = UnitKinds.byKey[uKey]?.role
+                let isFast = (uRole == .cavalry || uRole == .horseArcher || uKey.contains("Panzer") || uKey.contains("Tank") || uKey.contains("Mech") || uKey.contains("Cavalry"))
                 let snap = CouncilForceSnap(
                     id: id,
                     nation: nid,
@@ -302,7 +328,10 @@ extension ArmyOrders {
                     still: v.travel.status.asString != "moving",
                     pledge: pledge,
                     ordered: ordered,
-                    waited: rawWaited.isFinite ? max(0, rawWaited) : 0
+                    waited: rawWaited.isFinite ? max(0, rawWaited) : 0,
+                    morale: rawMorale.isFinite ? max(0, min(100, rawMorale)) : 80.0,
+                    supplies: rawSup.isFinite ? max(0, min(100, rawSup)) : 100.0,
+                    isFast: isFast
                 )
                 forcesOf[nid, default: []].append(snap)
             }
@@ -352,6 +381,23 @@ extension ArmyOrders {
             let ports = Naval.sea?.ports ?? []
             let portPidSet = Set(ports.map(\.provinceId))
 
+            var specByNation = [String: String]()
+            var firedEvents = Set<String>()
+            let scenarioId = (!r.regimes.isNull ? r.regimes.historicalScenarioId.optionalString : nil) ?? ""
+            let isHistRoute = HistoricalEvents.isHistoricalRoute(r)
+            if !r.regimes.isNull {
+                if !r.regimes.historicalSpecIds.isNull {
+                    for (nid, sid) in r.regimes.historicalSpecIds.objectEntries {
+                        if let s = sid.optionalString { specByNation[nid] = s }
+                    }
+                }
+                if !r.regimes.firedEvents.isNull {
+                    for (eid, v) in r.regimes.firedEvents.objectEntries where v.isTruthy {
+                        firedEvents.insert(eid)
+                    }
+                }
+            }
+
             return CouncilContext(
                 provIds: provIds,
                 provControllers: provControllers,
@@ -359,6 +405,8 @@ extension ArmyOrders {
                 provCenters: provCenters,
                 provNeighbors: provNeighbors,
                 protrudingFlags: protrudingFlags,
+                provDefense: provDefense,
+                provMountain: provMountain,
                 provinceAt: provinceAt,
                 ownedBy: ownedBy,
                 presentTroopsByProv: presentTroopsByProv,
@@ -375,6 +423,11 @@ extension ArmyOrders {
                 portPidSet: portPidSet,
                 seed: r.world.custom.seed.asString,
                 blunderDayBucket: r.world.day.asInt / 10,
+                worldDay: r.world.day.asInt,
+                scenarioId: scenarioId,
+                isHistoricalRoute: isHistRoute,
+                specByNation: specByNation,
+                firedEvents: firedEvents,
                 unitKindsEnabled: UnitKinds.enabled
             )
         }
@@ -534,49 +587,129 @@ extension ArmyOrders {
                 if enemySet.contains(ctrl) { capitalThreatByEnemy.insert(ctrl) }
             }
         }
+        // v17.1.0 历史战区主次次序与钢铁雄心级「静坐战/逐个击破」指令：
+        // - 二战欧洲：波兰尚存时，德国必须倾力先闪击波兰、西线仅在齐格菲防线据险固守，绝不先打法国！
+        // - 同期法国在波兰战役与静坐战期间依托马奇诺防线重点固守，避免开局盲目孤军冲入莱茵兰打乱历史战局；
+        // - 一战 1914 德国按施里芬计划优先主攻比利时/法国，东普鲁士先取守势；
+        // - 通用多线作战：优先集中优势兵力逐个击破较弱/首要敌国，次要战线改派边防集群稳固战线防空窗！
+        let mySpec = c.specByNation[nation] ?? ""
+        var holdOnlyEnemies = Set<String>()
+        var primaryForcedEnemy: String? = nil
+        if c.unitKindsEnabled && !mySpec.isEmpty {
+            let enemyBySpec: [String: String] = Dictionary(
+                uniqueKeysWithValues: enemySet.compactMap { nid in
+                    guard let sp = c.specByNation[nid] else { return nil }
+                    return (sp, nid)
+                }
+            )
+            if c.scenarioId == "ww2_europe_1939" || c.scenarioId == "ww2_eve_1936" {
+                if mySpec == "germany" {
+                    if let pol = enemyBySpec["poland"], !(c.ownedBy[pol] ?? []).isEmpty {
+                        primaryForcedEnemy = pol
+                        for westSpec in ["france", "belgium", "netherlands", "luxembourg"] {
+                            if let wid = enemyBySpec[westSpec], (invaders[wid] ?? 0) <= 0 {
+                                holdOnlyEnemies.insert(wid)
+                            }
+                        }
+                    } else if let den = enemyBySpec["denmark"], !(c.ownedBy[den] ?? []).isEmpty {
+                        primaryForcedEnemy = den
+                        if let fr = enemyBySpec["france"], !c.firedEvents.contains("fall_gelb_1940"), (invaders[fr] ?? 0) <= 0 {
+                            holdOnlyEnemies.insert(fr)
+                        }
+                    } else if let nor = enemyBySpec["norway"], !(c.ownedBy[nor] ?? []).isEmpty, !c.firedEvents.contains("fall_gelb_1940") {
+                        primaryForcedEnemy = nor
+                        if let fr = enemyBySpec["france"], (invaders[fr] ?? 0) <= 0 {
+                            holdOnlyEnemies.insert(fr)
+                        }
+                    } else if let bel = enemyBySpec["belgium"], !(c.ownedBy[bel] ?? []).isEmpty {
+                        // 黄色方案：优先突破低地三国绕过马奇诺防线
+                        primaryForcedEnemy = bel
+                    } else if let nld = enemyBySpec["netherlands"], !(c.ownedBy[nld] ?? []).isEmpty {
+                        primaryForcedEnemy = nld
+                    } else if c.isHistoricalRoute && !c.firedEvents.contains("fall_gelb_1940") && c.worldDay < 150 {
+                        if let fr = enemyBySpec["france"], (invaders[fr] ?? 0) <= 0 {
+                            holdOnlyEnemies.insert(fr)
+                        }
+                    }
+                } else if mySpec == "france" {
+                    let polAlive = c.specByNation.first(where: { $0.value == "poland" }).map { !(c.ownedBy[$0.key] ?? []).isEmpty } ?? false
+                    let phonyWar = (polAlive || (c.isHistoricalRoute && !c.firedEvents.contains("fall_gelb_1940") && c.worldDay < 165))
+                    if phonyWar, let ger = enemyBySpec["germany"], (invaders[ger] ?? 0) <= 0 && lost.isEmpty {
+                        holdOnlyEnemies.insert(ger)
+                    }
+                }
+            } else if c.scenarioId == "ww1_1914" && mySpec == "germany" {
+                if let bel = enemyBySpec["belgium"], !(c.ownedBy[bel] ?? []).isEmpty {
+                    primaryForcedEnemy = bel
+                    if let rus = enemyBySpec["russia"], (invaders[rus] ?? 0) <= 0 { holdOnlyEnemies.insert(rus) }
+                }
+            } else if (c.scenarioId == "china_1931" || c.scenarioId == "ww2_asia_1941") && mySpec == "japan" {
+                if let ne = enemyBySpec["northeast"], !(c.ownedBy[ne] ?? []).isEmpty {
+                    primaryForcedEnemy = ne
+                }
+            }
+        }
+
         func strength(_ n: String) -> Double { c.strength[n] ?? 0 }
         func standing(_ n: String) -> Double {
+            if n == primaryForcedEnemy { return 1_000_000_000.0 }
+            if holdOnlyEnemies.contains(n) { return -1_000_000_000.0 }
             let commitScore = committed[n] ?? 0
             let invadeScore = (invaders[n] ?? 0) * 1.65
             let lostScore = Double(lostByEnemy[n] ?? 0) * average * 0.55
             let capScore = capitalThreatByEnemy.contains(n) ? average * 1.25 : 0
-            return commitScore + invadeScore + lostScore + capScore - strength(n) * 0.45
+            // 逐个击破偏好：本土未遭重创时，更倾向集中拳头先拔除相对薄弱或州数较少的陆路敌国，快速收拢战线！
+            let provsN = Double(max(1, (c.ownedBy[n] ?? []).count))
+            let knockoutBonus = (!homeCrisis && !overseasSet.contains(n)) ? max(0.0, (24.0 - provsN) * average * 0.22) : 0.0
+            return commitScore + invadeScore + lostScore + capScore + knockoutBonus - strength(n) * 0.48
         }
         let order = frontier.keys.sorted { x, y in standing(x) != standing(y) ? standing(x) > standing(y) : x < y }
 
-        // 分守
+        // 分守：覆盖都城 + 多线次要战线与马奇诺/齐格菲式连续防线（填补防线空窗，不让敌军长驱直入）
         var hold = [WarCouncil.Post]()
         let needCapGuard = hasLandFront ? (forces.count >= 2) : (forces.count >= 4)
         if needCapGuard, let cp = capital, !invadedSet.contains(cp) {
             hold.append(post(cp, need: max(average, mine * (hasLandFront ? 0.12 : 0.08)), mustHold: true))
         }
-        if forces.count >= 3 {
+        if forces.count >= 2 {
             let manned = Set(forces.compactMap(\.target))
-            let others = contact.keys.filter { $0 != order.first && !c.soa.hasAccess(nation, $0) }.sorted { x, y in
+            let others = contact.keys.filter { ($0 != order.first || holdOnlyEnemies.contains($0)) && !c.soa.hasAccess(nation, $0) }.sorted { x, y in
+                let hx = holdOnlyEnemies.contains(x), hy = holdOnlyEnemies.contains(y)
+                if hx != hy { return hx }
                 let wx = enemySet.contains(x), wy = enemySet.contains(y)
                 if wx != wy { return wx }
                 return strength(x) != strength(y) ? strength(x) > strength(y) : x < y
             }
             for other in others {
                 let atWar = enemySet.contains(other), power = strength(other)
-                if !atWar && power < mine * 0.2 { continue }
-                let total = atWar ? power * 0.5 : min(power, mine) * 0.2
+                let forcedHold = holdOnlyEnemies.contains(other)
+                if !atWar && !forcedHold && power < mine * 0.2 { continue }
+                let total = forcedHold ? max(power * 0.65, mine * 0.30) : (atWar ? power * 0.55 : min(power, mine) * 0.22)
+                let holdCap = forcedHold ? 5 : (atWar ? 3 : 1)
                 let posts = (contact[other] ?? [:]).sorted { x, y in
                     let mx = manned.contains(x.key), my = manned.contains(y.key)
                     if mx != my { return mx }
                     return x.value != y.value ? x.value > y.value : x.key < y.key
-                }.prefix(atWar ? 2 : 1)
+                }.prefix(holdCap)
                 for (p, _) in posts where !hold.contains(where: { $0.province == p }) && !invadedSet.contains(p) {
-                    hold.append(post(p, need: max(total / Double(max(1, posts.count)), average * 0.6)))
+                    hold.append(post(p, need: max(total / Double(max(1, posts.count)), average * 0.65), mustHold: forcedHold))
                 }
             }
         }
 
-        // 进军：含大战略「钳形合围与断颈截断」评分
+        // 进军：含大战略「绕堡迂回、钳形合围、断颈截断与逐个击破」评分
         var attack = [WarCouncil.Post]()
         var rally = [Int: Int]()
         let freeTroops = forces.reduce(0.0) { $0 + ($1.movable ? $1.troops : 0) }
-        for (k, enemy) in order.enumerated() {
+        let offensiveOrder = order.filter { !holdOnlyEnemies.contains($0) }
+        for (k, enemy) in offensiveOrder.enumerated() {
+            // 多线作战集中优势：若首要陆路战线正在激战且我军总兵力不足对手总和的 1.5 倍，则次要陆路战线转入防守（由 hold 接管），绝不分兵两线送死！
+            if k >= 1 && !overseasSet.contains(enemy) && primaryForcedEnemy == nil {
+                let primaryStr = offensiveOrder.first.map { strength($0) } ?? 0
+                if mine < (primaryStr + strength(enemy)) * 1.35 && forces.count < 14 {
+                    continue
+                }
+            }
             let list = frontier[enemy] ?? []
             let bound = forces.filter { f in f.target.map { $0 >= 0 && $0 < pCount && c.provControllers[$0] == enemy } ?? false }
             let host = bound.isEmpty ? forces : bound
@@ -586,17 +719,26 @@ extension ArmyOrders {
             let enemyCapitalIdx = c.capitalByNation[enemy]
             let heart = enemyCapitalIdx.map { center($0) }
             let targeted = Set(bound.compactMap(\.target))
+            let fastShare = Double(mySnaps.filter(\.isFast).count) / Double(max(1, mySnaps.count))
             func value(_ p: Int) -> Double {
                 let at = center(p)
                 let pid = c.provIds[p]
                 var v = jsHypot(at.x - cx, at.y - cy)
                 if let heart { v += 0.7 * jsHypot(at.x - heart.x, at.y - heart.y) }
-                if p == enemyCapitalIdx { v -= 140 * focusW }
-                if let prog = ourSiegeOnEnemy[pid], prog > 0.05 { v -= (85 + prog * 60) * focusW }
-                if foes(p) <= 0 { v -= 55 * focusW }
+                if p == enemyCapitalIdx { v -= 155 * focusW }
+                if let prog = ourSiegeOnEnemy[pid], prog > 0.05 { v -= (90 + prog * 65) * focusW }
+                if foes(p) <= 0 { v -= 62 * focusW }
                 if targeted.contains(p) { v -= 60 * max(0.5, focusW) }
-                if c.protrudingFlags[p] { v -= 35 * focusW }
-                if c.provLegalOwners[p] == nation { v -= 52 * max(0.7, focusW) }
+                if c.protrudingFlags[p] { v -= 42 * focusW }
+                if c.provLegalOwners[p] == nation { v -= 55 * max(0.7, focusW) }
+                // v17.1.0 装甲/机动部队优先绕开高防要塞与山地防线（如避开马奇诺防线走平原翼侧），寻机突破薄弱节点！
+                let defLv = c.provDefense.indices.contains(p) ? c.provDefense[p] : 1.0
+                if defLv >= 2.5 && p != enemyCapitalIdx {
+                    v += (defLv - 1.5) * (58.0 + fastShare * 45.0) * max(0.6, focusW)
+                }
+                if c.provMountain.indices.contains(p) && c.provMountain[p] && p != enemyCapitalIdx {
+                    v += (32.0 + fastShare * 40.0) * max(0.6, focusW)
+                }
                 var ourAdj = 0, enemyAdj = 0
                 var pinchesPocket = false
                 for qi in c.provNeighbors[p] {
@@ -614,10 +756,10 @@ extension ArmyOrders {
                         }
                     }
                 }
-                if ourAdj >= 2 && enemyAdj <= 1 { v -= 54 * focusW }
-                if ourAdj >= 3 { v -= 28 * focusW }
-                if pinchesPocket && ourAdj >= 2 { v -= 72 * focusW }
-                v -= 40 * min(2.5, (c.people[pid] ?? 0) / c.meanPopulation) * max(0.6, focusW)
+                if ourAdj >= 2 && enemyAdj <= 1 { v -= 58 * focusW }
+                if ourAdj >= 3 { v -= 32 * focusW }
+                if pinchesPocket && ourAdj >= 2 { v -= 82 * focusW }
+                v -= 42 * min(2.5, (c.people[pid] ?? 0) / c.meanPopulation) * max(0.6, focusW)
                 if blunder > 1 {
                     let h = Opening.hash("\(c.seed)|iq|\(nation)|\(blunderDayBucket)|\(p)")
                     v += (Double(h % 200) / 100.0 - 1.0) * blunder
@@ -626,12 +768,14 @@ extension ArmyOrders {
             }
             let sorted = list.map { (p: $0, v: value($0)) }.sorted { x, y in x.v != y.v ? x.v < y.v : x.p < y.p }
             let isOverseasFront = overseasSet.contains(enemy)
-            let frontCols = isOverseasFront ? max(2, min(6, (forces.count + 1) / 2)) : (k == 0 ? columns : max(1, columns / 2))
+            let frontCols = isOverseasFront ? max(2, min(6, (forces.count + 1) / 2)) : (k == 0 ? columns : max(1, columns / 3))
             for item in sorted.prefix(frontCols) {
                 var nearby = 0.0
                 for qi in c.provNeighbors[item.p] where enemySet.contains(c.provControllers[qi]) { nearby += foes(qi) }
-                let oddsScale = (iq?.tier ?? 0) >= 1 ? 1.55 : ((iq?.tier ?? 0) <= -1 ? 1.05 : 1.40)
-                let need = max((foes(item.p) + nearby * 0.5) * (isOverseasFront ? 1.65 : oddsScale), isOverseasFront ? max(siege * 1.6, mine * 0.28) : siege)
+                let defLv = c.provDefense.indices.contains(item.p) ? c.provDefense[item.p] : 1.0
+                let fortScale = defLv > 1.5 ? (1.0 + min(1.2, (defLv - 1.0) * 0.22)) : 1.0
+                let oddsScale = ((iq?.tier ?? 0) >= 1 ? 1.55 : ((iq?.tier ?? 0) <= -1 ? 1.05 : 1.40)) * fortScale
+                let need = max((foes(item.p) + nearby * 0.5) * (isOverseasFront ? 1.65 : oddsScale), isOverseasFront ? max(siege * 1.6, mine * 0.28) : siege * min(1.8, fortScale))
                 let skipLimit = (iq?.tier ?? 0) <= -2 ? 2.4 : 1.1
                 if need > max(freeTroops, mine * 0.5) * skipLimit && !attack.isEmpty { continue }
                 attack.append(post(item.p, need: need))
@@ -646,8 +790,27 @@ extension ArmyOrders {
                 }
             }
         }
-        let holdBudget = hasLandFront ? (mine * ((iq?.tier ?? 0) >= 1 ? 0.28 : 0.34)) : (mine * 0.14)
-        let duties = WarCouncil.assign(forces: forces, defend: defend, hold: hold, holdBudget: holdBudget, attack: attack)
+        let allHoldMode = attack.isEmpty && !holdOnlyEnemies.isEmpty
+        let holdBudget = allHoldMode ? mine : (hasLandFront ? (mine * ((iq?.tier ?? 0) >= 1 ? 0.28 : 0.34)) : (mine * 0.14))
+        var duties = WarCouncil.assign(forces: forces, defend: defend, hold: hold, holdBudget: holdBudget, attack: attack)
+        // v17.1.0 补给与士气休整意识：断粮（<26）或士气崩低（<26）的非交战主力暂停无脑冲锋，主动退回最近己方安全州休整补给！
+        if c.unitKindsEnabled && !capitalInvaded && !owned.isEmpty {
+            let safeFriendly = owned.filter { foes($0) <= 0 }
+            if !safeFriendly.isEmpty {
+                let snapById = Dictionary(uniqueKeysWithValues: mySnaps.map { ($0.id, $0) })
+                for (aid, duty) in duties {
+                    guard case .attack = duty, let snap = snapById[aid], !snap.fighting else { continue }
+                    if snap.supplies < 26.0 || snap.morale < 26.0 {
+                        if let fallback = safeFriendly.min(by: { a, b in
+                            let ca = center(a), cb = center(b)
+                            return jsHypot(ca.x - snap.x, ca.y - snap.y) < jsHypot(cb.x - snap.x, cb.y - snap.y)
+                        }) {
+                            duties[aid] = .hold(fallback)
+                        }
+                    }
+                }
+            }
+        }
         return WarCouncil.muster(duties, forces: forces, attack: attack, rally: rally, patience: min(5.0, iq?.musterPatience ?? 5.0), bypassDominant: true)
     }
 }

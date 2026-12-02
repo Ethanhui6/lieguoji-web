@@ -390,8 +390,11 @@ public enum DiplomacyDeep {
         }
         guard liveIds.count >= 2 else { return }
 
-        // A. 检测是否出现超级霸主 → 每半年最多触发一次反霸包围网组建（v16.7.0：按霸权威胁度动态扩编并优先联合接壤邻强）
-        if key % 6 == 0, let top = liveIds.max(by: {
+        // A. 检测是否出现超级霸主 → 每半年最多触发一次反霸包围网组建（v17.1.0：史实路线由真实历史事件驱动阵营，
+        //    且永久中立国如瑞士/瑞典/爱尔兰/葡萄牙/西班牙/土耳其绝不加入包围网，彻底杜绝二战瑞士被卷入战争！）
+        let isHistRoute = HistoricalEvents.isHistoricalRoute(r)
+        let modernEra = HistoricalEra.current(r).isModernEra
+        if !isHistRoute, key % 6 == 0, let top = liveIds.max(by: {
             let la = Regimes.monthLandCount(r, $0), lb = Regimes.monthLandCount(r, $1)
             return la != lb ? la < lb : $0 > $1
         }) {
@@ -406,6 +409,7 @@ public enum DiplomacyDeep {
                 }
                 let rawOpponents = liveIds.filter { nid in
                     nid != top && r.diplomacy.nations[nid].optionalBool == true
+                        && !HistoricalEvents.isPermanentNeutral(r, nationId: nid)
                         && Vassals.overlord(r, nid) == nil
                         && !(Vassals.allianceOf(r, top)?.members.asArray.contains { $0.asString == nid } ?? false)
                         && opinion(r, nid, top).score <= (threat >= 48 ? -8 : -15)
@@ -466,8 +470,9 @@ public enum DiplomacyDeep {
                 nb != target && (Regimes.atWar(r, nid, nb) || (War26.strength(r, nb) > myStr * 1.8 && opinion(r, nid, nb).score <= -15))
             }
             let defenseThreshold = underThreat ? 24 : 38
+            let eitherNeutral = HistoricalEvents.isPermanentNeutral(r, nationId: nid) || HistoricalEvents.isPermanentNeutral(r, nationId: target)
 
-            if rep.score >= defenseThreshold && !hasTreaty(r, nid, target, kind: "defense") {
+            if !eitherNeutral && !isHistRoute && rep.score >= defenseThreshold && !hasTreaty(r, nid, target, kind: "defense") {
                 upsertTreaty(r, a: nid, b: target, kind: "defense", years: 10)
                 _ = People.announce(r, kind: "diplomacy", text: "\(nameA)与\(nameB)缔结共同防御条约",
                                     reason: underThreat ? "面对强邻环伺，两国合纵联防（好感 +\(rep.score)），约定一方遇袭则另一方自动出兵协防。" : "两国邦交亲善（好感 +\(rep.score)），约定十年内一方遇袭则另一方自动出兵协防。",
@@ -477,7 +482,7 @@ public enum DiplomacyDeep {
                 _ = People.announce(r, kind: "diplomacy", text: "\(nameA)与\(nameB)签署通商协定",
                                     reason: "两国互开商埠，双方每月岁入各增 6%，为期十年。",
                                     nations: [nid, target], province: nil)
-            } else if rep.score >= 28 && !hasTreaty(r, nid, target, kind: "marriage")
+            } else if !modernEra && rep.score >= 28 && !hasTreaty(r, nid, target, kind: "marriage")
                         && Regimes.styleProfile(r, nid).camp == .monarchy && Regimes.styleProfile(r, target).camp == .monarchy {
                 upsertTreaty(r, a: nid, b: target, kind: "marriage", years: 10)
                 recordThroneClaim(r, claimant: nid, target: target, years: 25)

@@ -813,7 +813,7 @@ private struct GameTopChrome: View {
             }
 
             if (hudVisible && hasWeather) || showOnlineSignalPill {
-                HStack(alignment: .top, spacing: 6) {
+                HStack(alignment: .center, spacing: 6) {
                     if hudVisible && hasWeather {
                         GameWeatherOverflowBar(
                             model: model,
@@ -824,14 +824,17 @@ private struct GameTopChrome: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                     }
                     Spacer(minLength: 4)
-                    if showOnlineSignalPill && !controller.activeHistoricalRegion.isEmpty {
-                        GameEventControlPill(model: model, say: say)
-                            .transition(.scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity))
+                    HStack(spacing: 5) {
+                        if showOnlineSignalPill && !controller.activeHistoricalRegion.isEmpty {
+                            GameEventControlPill(model: model, say: say)
+                                .transition(.scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity))
+                        }
+                        if showOnlineSignalPill {
+                            GameOnlineSignalPill(model: model, say: say)
+                                .transition(.scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity))
+                        }
                     }
-                    if showOnlineSignalPill {
-                        GameOnlineSignalPill(model: model, say: say)
-                            .transition(.scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity))
-                    }
+                    .layoutPriority(2)
                 }
                 .padding(.leading, leadSafe)
                 .padding(.trailing, trailSafe)
@@ -922,8 +925,8 @@ private struct GameTopBar: View {
         let tightLandscape = landscape && panel != nil
         let hasWars = (model.state?.wars.count ?? 0) > 0
         let hasWT = (model.state?.worldTension ?? 0) > 0
-        let tightPortrait = !landscape && hasWars && hasWT
-        let toolW: CGFloat = tightLandscape ? 30 : (tightPortrait ? 32 : (landscape ? 34 : 35))
+        let tightPortrait = !landscape && (hasWars || hasWT)
+        let toolW: CGFloat = tightLandscape ? 29 : (tightPortrait ? 31 : (landscape ? 33 : 34))
         let rtsActive = controller.boxSelecting || !controller.groupArmies.isEmpty
 
         HStack(spacing: (tightLandscape || tightPortrait) ? 5 : 7) {
@@ -936,13 +939,14 @@ private struct GameTopBar: View {
                 height: h,
                 show: show
             )
-            .layoutPriority(2)
+            .layoutPriority(1)
 
             if landscape {
                 GameTransportPill(model: model, landscape: true)
                     .padding(.horizontal, 4)
                     .frame(height: h)
                     .glass(Capsule())
+                    .layoutPriority(2)
             }
 
             Spacer(minLength: 4)
@@ -974,6 +978,8 @@ private struct GameTopBar: View {
             .padding(.horizontal, 4)
             .frame(height: h)
             .glass(Capsule())
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(3)
         }
         .padding(.leading, 12)
         .padding(.trailing, trailInset)
@@ -1128,7 +1134,7 @@ private struct GameEventControlPill: View {
                 say(next == "decide" ? "历史事件：亲手抉择（钢铁雄心模式）" : (next == "historical" ? "历史事件：按史实自动推进" : "历史事件：列国自由演义"))
             }
         } label: {
-            HStack(spacing: 4.5) {
+            HStack(spacing: 4) {
                 Circle()
                     .fill(dotColor)
                     .frame(width: 5.5, height: 5.5)
@@ -1136,14 +1142,13 @@ private struct GameEventControlPill: View {
                     .font(Theme.sans(11))
                     .foregroundStyle(Theme.ink)
                     .lineLimit(1)
-                    .fixedSize()
+                    .minimumScaleFactor(0.78)
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 8.5)
             .frame(height: 28)
             .background(Theme.paperLight.opacity(0.95), in: Capsule())
             .overlay(Capsule().strokeBorder(dotColor.opacity(0.36), lineWidth: 0.75))
-            .frame(minHeight: 40)
-            .contentShape(Rectangle())
+            .contentShape(Capsule())
         }
         .buttonStyle(PressStyle())
     }
@@ -1196,7 +1201,7 @@ private struct GameOnlineSignalPill: View {
             routeSheetOpen = true
             Task { await model.probeAllRoutes() }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4.5) {
                 Circle()
                     .fill(sig.color)
                     .frame(width: 5.5, height: 5.5)
@@ -1204,20 +1209,18 @@ private struct GameOnlineSignalPill: View {
                     OnlineSignalBars(bars: sig.bars, activeColor: sig.color)
                 }
                 Text(pillLabel)
-                    .font(Theme.sans(11.5))
+                    .font(Theme.sans(11))
                     .foregroundStyle(Theme.ink)
                     .monospacedDigit()
                     .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-                    .fixedSize()
+                    .minimumScaleFactor(0.76)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 9)
             .frame(height: 28)
             .background(Theme.paperLight.opacity(0.95), in: Capsule())
             .overlay(Capsule().strokeBorder(sig.color.opacity(0.38), lineWidth: 0.75))
             .overlay(Capsule().inset(by: 2).strokeBorder(Theme.hairline, lineWidth: 0.45))
-            .frame(minHeight: 40)
-            .contentShape(Rectangle())
+            .contentShape(Capsule())
         }
         .buttonStyle(PressStyle())
         .sheet(isPresented: $routeSheetOpen) {

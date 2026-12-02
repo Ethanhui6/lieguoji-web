@@ -137,7 +137,12 @@ public final class NativeEngine {
                 run.frameLoop.ticks = JS(targetTicks)
             }
         }
-        for _ in 0..<count { Session.advance(run, ticks: 120); Regimes.day(run) }
+        for _ in 0..<count {
+            if HistoricalEvents.hasBlockingPendingEvent(run) { break }
+            Session.advance(run, ticks: 120)
+            Regimes.day(run)
+            if HistoricalEvents.hasBlockingPendingEvent(run) { break }
+        }
     }
     public func save() -> Data {
         // 云服 LGC2 实例不含 Base64 statics.travel 与 map，直接输出紧凑 LGC2（~8MB 取代 66MB，秒存秒载）

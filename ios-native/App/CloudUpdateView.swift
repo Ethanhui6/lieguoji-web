@@ -68,12 +68,13 @@ struct HotpatchSyncBanner: View {
                             .foregroundStyle(Theme.jade)
                             .monospacedDigit()
                     }
-                    Text("\(Int(hotPack.progress * 100))%")
+                    let pct = Int((min(1.0, max(0.0, hotPack.progress)) * 100).rounded())
+                    Text("\(pct)%")
                         .font(Theme.caption)
                         .foregroundStyle(Theme.seal)
                         .monospacedDigit()
                 }
-                SongProgressRibbon(progress: hotPack.progress)
+                SongProgressRibbon(progress: min(1.0, max(0.0, hotPack.progress)))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -270,11 +271,12 @@ struct HotUpdateSheet: View {
                         if hotPack.hasPendingUpdate {
                             let targetBytes = hotPack.selectedPendingBytes > 0 ? hotPack.selectedPendingBytes : hotPack.pendingBytes
                             let noSelection = !hotPack.selectedModuleIds.isEmpty && hotPack.selectedPendingFiles.isEmpty
+                            let hpPct = Int((min(1.0, max(0.0, hotPack.progress)) * 100).rounded())
                             SealButton(
                                 title: hotPack.updating
                                     ? (!speedText.isEmpty
-                                       ? "满速更新中（\(Int(hotPack.progress * 100))% · \(speedText)）"
-                                       : "正在测速并下载（\(Int(hotPack.progress * 100))%）…")
+                                       ? "满速更新中（\(hpPct)% · \(speedText)）"
+                                       : "正在测速并下载（\(hpPct)%）…")
                                     : (noSelection ? "请至少勾选 1 个待同步模块" : "立即满速热更新（\(HotPackManager.formatBytes(targetBytes))）"),
                                 busy: hotPack.updating,
                                 disabled: hotPack.updating || noSelection
@@ -323,7 +325,8 @@ struct HotUpdateSheet: View {
                         .foregroundStyle(Theme.seal)
                         .monospacedDigit()
                 } else {
-                    Text(hotPack.progress >= 1 ? "同步完成" : "\(Int(hotPack.progress * 100))%")
+                    let hpPct = Int((min(1.0, max(0.0, hotPack.progress)) * 100).rounded())
+                    Text(hotPack.progress >= 1 ? "同步完成" : "\(hpPct)%")
                         .font(Theme.serif(17))
                         .foregroundStyle(hotPack.progress >= 1 ? Theme.jade : Theme.ink)
                         .monospacedDigit()

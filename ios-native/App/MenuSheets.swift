@@ -105,9 +105,9 @@ struct MenuSheet: View {
                                 PlayerSealBadge(char: u.sealChar, style: u.sealStyle, size: 38, filled: true)
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
-                                        Text(u.nickname).font(Theme.serif(16)).foregroundStyle(Theme.ink).lineLimit(1)
+                                        Text(u.nickname).font(Theme.serif(16)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.78)
                                         Text(u.isAdminAccount ? "司礼监" : "\(u.rank.grade)·\(u.rank.title)")
-                                            .font(Theme.caption).foregroundStyle(Theme.seal)
+                                            .font(Theme.caption).foregroundStyle(Theme.seal).lineLimit(1).fixedSize()
                                     }
                                     Text(u.checkedInToday ? "史官行宫 · 热更新 / 史榜 / 驿报" : "今日尚未签到 · 点此落印领功勋")
                                         .font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
@@ -224,9 +224,11 @@ struct MenuSheet: View {
                     HStack { Text("年号").font(Theme.body).foregroundStyle(Theme.ink2).frame(width: 70, alignment: .leading); TextField("公元", text: $eraText).paperField() }.padding(.horizontal, 22)
                     HStack { Text("今年为").font(Theme.body).foregroundStyle(Theme.ink2).frame(width: 70, alignment: .leading); TextField("\(model.state?.displayYear ?? 1)", text: $yearText).keyboardType(.numbersAndPunctuation).paperField(); Text("年").font(Theme.body).foregroundStyle(Theme.ink2) }.padding(.horizontal, 22)
                     Text("只改纪年的显示（年号与年份），推演的时间不变；留空年号即用「公元」。").font(Theme.caption).foregroundStyle(Theme.ink2).padding(.horizontal, 22)
-                    SealButton(title: "颁行", disabled: false) {
+                    let trimmedYear = yearText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let yearValid = trimmedYear.isEmpty || Int(trimmedYear) != nil
+                    SealButton(title: yearValid ? "颁行" : "请输入有效整数年份", disabled: !yearValid) {
                         calendar = false
-                        Task { if let e = await model.setCalendar(era: eraText, year: Int(yearText)) { say(e) } else { say("纪年已改") } }
+                        Task { if let e = await model.setCalendar(era: eraText, year: Int(trimmedYear)) { say(e) } else { say("纪年已改") } }
                     }
                     .padding(.horizontal, 22)
                 }

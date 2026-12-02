@@ -52,6 +52,11 @@ public enum HistoricalEra: String, Codable, CaseIterable, Sendable {
         self == .antiquity || self == .medieval
     }
 
+    /// 是否为近现代工业化时代（一战 / 二战 / 冷战与现代）——屏蔽古代禅让、黄袍加身、白莲宗教叛乱与封建世家内战
+    public var isModernEra: Bool {
+        self == .ww1 || self == .ww2 || self == .modern
+    }
+
     /// 是否具备现代制空权作战加成
     public var isModernAirEra: Bool {
         self == .ww2 || self == .modern

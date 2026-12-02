@@ -241,6 +241,14 @@ import LieguojiCore
     }
     /// 二级菜单/高抽屉或事件模态覆盖主画面（底部弹窗 ≥62% 或全屏模态）时彻底冻结后台 Metal 与粒子渲染，省电防发烫并把 100% 帧率留给列表与弹窗交互。
     public var sheetCoversMap: Bool { modalOpen || (sheetOpen && sheetBottomFraction >= 0.62) }
+    /// v17.1.0：点击开始推演或进入地图时强制唤醒画布并清除残留抽屉/模态冻结位，彻底根除开局按开始键画面不动、需切后台再切回才动的问题。
+    func wakeForPlay(clearModal: Bool = false) {
+        if clearModal { modalOpen = false }
+        if !sheetOpen && !modalOpen {
+            onSheet?()
+            scheduleSync()
+        }
+    }
     var onSheet: (() -> Void)?
     var onFleetTarget: ((Int) -> Void)?
     /// Generation reveal (title screen), 0…1; labels and markers appear at 1.

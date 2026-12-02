@@ -13,6 +13,7 @@ extension HistoricalEvents {
         + napoleon1812Events
         + coldWar1950Events
         + ancientAndSengokuEvents
+        + expandedEventsV171
 
     // MARK: - 1. 1936 战云密布 & 1939 二战欧洲战场（42 条密集 HOI4 级事件链）
 
@@ -112,7 +113,7 @@ extension HistoricalEvents {
             illustration: "scroll_verdun_1916",
             actorSpecId: "france", targetSpecId: "germany",
             choices: [
-                Choice(title: "依托马奇诺采取守势战略（史实）", subtitle: "法国东线正面坚若磐石，但机动偏弱", isHistorical: true, effectCode: "buff:france:马奇诺要塞防线:0:22:0.96:0:240|morale:france:10"),
+                Choice(title: "依托马奇诺采取守势战略（史实）", subtitle: "法国东线正面修筑 6 级钢铁要塞防线，机动偏弱", isHistorical: true, effectCode: "fortify:france:6|buff:france:马奇诺要塞防线:0:22:0.96:0:240|morale:france:10"),
                 Choice(title: "采纳戴高乐建议组建装甲机动师（架空）", subtitle: "放弃纯守势，强化法国装甲进攻能力", isHistorical: false, effectCode: "buff:france:戴高乐装甲改革:20:8:1.14:0:240|law:france:focus_blitz_armored"),
             ]
         ))
@@ -176,11 +177,11 @@ extension HistoricalEvents {
             headline: "德军开进布拉格，英法绥靖梦碎紧急保障波兰",
             dateLabel: "1939 年 3 月 15 日",
             body: "德国撕毁慕尼黑承诺，全面吞并波希米亚与摩拉维亚并接收斯柯达军工厂；英法绥靖梦碎，紧急向波兰提供正式军事保障。",
-            effectSummary: "德意志吞并捷克斯洛伐克余部并增产 +24 IC；英法波紧急结成同盟；全球紧张度 +16。",
+            effectSummary: "捷克斯洛伐克正式解体：斯洛伐克独立为德国附庸出现在地图上，德国吞并波希米亚并增产 +24 IC；英法波紧急结盟；全球紧张度 +16。",
             illustration: "event_bohemia_1939",
             actorSpecId: "germany", targetSpecId: "czechoslovakia",
             choices: [
-                Choice(title: "吞并波希米亚·接收斯柯达军工（史实）", subtitle: "德国军力大增，英法波紧急结盟", isHistorical: true, effectCode: "annex:germany:czechoslovakia|ic:germany:24|ally:uk:poland|war_support:uk:10|tension:16"),
+                Choice(title: "吞并波希米亚 · 扶持斯洛伐克傀儡国（史实）", subtitle: "地图上独立出斯洛伐克附庸国，德国接收斯柯达军工，英法波结盟", isHistorical: true, effectCode: "create_puppet:germany:czechoslovakia:slovakia:斯洛伐克共和国:#6E88B8:布拉迪斯拉发/科希策:38:约瑟夫·蒂索:总统|annex:germany:czechoslovakia|ic:germany:24|ally:uk:poland|war_support:uk:10|tension:16"),
                 Choice(title: "仅迫使捷克称臣纳贡（架空）", subtitle: "捷克成为德国附庸国，保留自治", isHistorical: false, effectCode: "vassal:germany:czechoslovakia|tension:10"),
             ],
             requiresEvent: "munich_1938",
@@ -265,7 +266,7 @@ extension HistoricalEvents {
             illustration: "event_fall_weiss_1939",
             actorSpecId: "germany", targetSpecId: "poland",
             choices: [
-                Choice(title: "发动白色方案 · 闪击波兰（史实）", subtitle: "德军激活闪电战突击加成，英法自动参战", isHistorical: true, effectCode: "buff:germany:闪电战·白色方案:32:0:1.35:0:120|war:germany:poland:1|war:uk:germany:1|war:france:germany:1|law:germany:econ_war|tension:25"),
+                Choice(title: "发动白色方案 · 闪击波兰（史实）", subtitle: "德军倾力先闪击波兰、西线筑垒对峙，瑞士宣布武装中立，英法自动宣战", isHistorical: true, effectCode: "buff:germany:闪电战·白色方案:32:0:1.35:0:120|fortify:france:5|fortify:germany:4|neutral:switzerland:1|war:germany:poland:1|war:uk:germany:1|war:france:germany:1|law:germany:econ_war|tension:25"),
                 Choice(title: "最后通牒索要但泽走廊（架空）", subtitle: "波兰割让但泽换取短暂和平", isHistorical: false, effectCode: "cede:poland:germany:20|tension:12"),
             ]
         ))
@@ -314,7 +315,7 @@ extension HistoricalEvents {
             illustration: "event_moscow_winter",
             actorSpecId: "ussr", targetSpecId: "finland",
             choices: [
-                Choice(title: "红军进攻卡累利阿（史实）", subtitle: "冬季战争爆发，芬兰展开雪地顽强抵抗", isHistorical: true, effectCode: "war:ussr:finland:0|buff:finland:曼纳海姆雪地防线:12:38:1.12:0:150|morale:finland:20|tension:10"),
+                Choice(title: "红军进攻卡累利阿（史实）", subtitle: "冬季战争爆发，芬兰依托 5 级曼纳海姆防线顽强抵抗", isHistorical: true, effectCode: "war:ussr:finland:0|fortify:finland:5|buff:finland:曼纳海姆雪地防线:12:38:1.12:0:150|morale:finland:20|tension:10"),
                 Choice(title: "芬兰外交妥协割让维堡边境（架空）", subtitle: "割让卡累利阿边缘避免惨烈战争", isHistorical: false, effectCode: "cede:finland:ussr:15|pact:ussr:finland:2|tension:3"),
             ]
         ))
@@ -429,7 +430,7 @@ extension HistoricalEvents {
             illustration: "scroll_dunkirk_1940",
             actorSpecId: "france", targetSpecId: "germany",
             choices: [
-                Choice(title: "签署贡比涅停战 · 设立维希政府（史实）", subtitle: "割让北部与大西洋海岸并停战附庸，德国释放西线主力", isHistorical: true, effectCode: "puppet_split:germany:france:45|ic:germany:18|war_support:france:-18|tension:10"),
+                Choice(title: "签署贡比涅停战 · 设立维希政府（史实）", subtitle: "德占北部与大西洋岸，南部正式更名「维希法国」成为附庸并停战", isHistorical: true, effectCode: "puppet_split:germany:france:48|rename:france:维希法国|ic:germany:18|war_support:france:-18|tension:10"),
                 Choice(title: "戴高乐呼吁绝不投降 · 坚持死战（架空）", subtitle: "紧急编组自由法国纵队依托南方与英军顽抗", isHistorical: false, effectCode: "spawn_army:france:16000:自由法国第一纵队|buff:france:自由法国誓死不屈:18:26:1.08:0:180|war_support:france:16|gold_months:france:-2"),
             ],
             requireAtWar: ("germany", "france"),
@@ -751,7 +752,7 @@ extension HistoricalEvents {
             illustration: "scroll_verdun_1916",
             actorSpecId: "switzerland", targetSpecId: nil,
             choices: [
-                Choice(title: "启动阿尔卑斯武装中立堡垒（史实）", subtitle: "以险峻雪山威慑一切入侵企图", isHistorical: true, effectCode: "buff:switzerland:阿尔卑斯国家堡垒:0:45:1.0:0:360|morale:switzerland:20"),
+                Choice(title: "启动阿尔卑斯武装中立堡垒（史实）", subtitle: "重申永久武装中立、阿尔卑斯全境修筑 7 级雪山要塞", isHistorical: true, effectCode: "neutral:switzerland:1|fortify:switzerland:7|buff:switzerland:阿尔卑斯国家堡垒:0:45:1.0:0:360|morale:switzerland:20"),
                 Choice(title: "瑞士开放阿尔卑斯金融与军工贸易（架空）", subtitle: "以雄厚财力武装现代化山地军团，兼顾商贸与边防", isHistorical: false, effectCode: "gold:switzerland:600|ic:switzerland:14|buff:switzerland:山地机动精锐:14:26:1.08:0:240"),
             ]
         ))
@@ -767,8 +768,8 @@ extension HistoricalEvents {
             illustration: "scroll_silkroad_peace",
             actorSpecId: "sweden", targetSpecId: "germany",
             choices: [
-                Choice(title: "保持武装中立并维持铁矿贸易（史实）", subtitle: "瑞典繁荣自保，德国军工得续", isHistorical: true, effectCode: "gold:sweden:420|ic:sweden:14|ic:germany:12"),
-                Choice(title: "全面禁运铁矿并靠拢同盟国（架空）", subtitle: "激怒柏林，北欧可能再度燃起战火", isHistorical: false, effectCode: "ally:uk:sweden|war:germany:sweden:1|tension:10"),
+                Choice(title: "保持武装中立并维持铁矿贸易（史实）", subtitle: "瑞典重申永久中立繁荣自保，德国军工得续", isHistorical: true, effectCode: "neutral:sweden:1|gold:sweden:420|ic:sweden:14|ic:germany:12"),
+                Choice(title: "全面禁运铁矿并靠拢同盟国（架空）", subtitle: "解除中立、激怒柏林，北欧可能再度燃起战火", isHistorical: false, effectCode: "neutral:sweden:0|ally:uk:sweden|war:germany:sweden:1|tension:10"),
             ]
         ))
         out.append(EventSpec(
@@ -783,8 +784,8 @@ extension HistoricalEvents {
             illustration: "event_munich_1938",
             actorSpecId: "turkey", targetSpecId: nil,
             choices: [
-                Choice(title: "严守海峡中立·左右逢源（史实）", subtitle: "保全安纳托利亚免于战火", isHistorical: true, effectCode: "buff:turkey:海峡武装中立:6:28:1.0:18:240|gold:turkey:300"),
-                Choice(title: "土耳其倒向同盟国并开放海峡补给线（架空）", subtitle: "安卡拉提前参战，巴尔干与黑海格局骤变", isHistorical: false, effectCode: "ally:uk:turkey|ic:turkey:16|gold:turkey:450|buff:turkey:博斯普鲁斯协防:16:22:1.08:20:200|tension:10"),
+                Choice(title: "严守海峡中立·左右逢源（史实）", subtitle: "重申中立并强化海峡要塞，保全安纳托利亚免于战火", isHistorical: true, effectCode: "neutral:turkey:1|fortify:turkey:4|buff:turkey:海峡武装中立:6:28:1.0:18:240|gold:turkey:300"),
+                Choice(title: "土耳其倒向同盟国并开放海峡补给线（架空）", subtitle: "解除中立提前参战，巴尔干与黑海格局骤变", isHistorical: false, effectCode: "neutral:turkey:0|ally:uk:turkey|ic:turkey:16|gold:turkey:450|buff:turkey:博斯普鲁斯协防:16:22:1.08:20:200|tension:10"),
             ]
         ))
         out.append(EventSpec(
@@ -821,11 +822,11 @@ extension HistoricalEvents {
             headline: "炮轰北大营！日本关东军悍然发动九一八事变",
             dateLabel: "1931 年 9 月 18 日",
             body: "日本关东军自行炸毁沈阳北郊柳条湖一段南满铁路并诬陷中国守军，随即连夜炮轰北大营、攻占沈阳，拉开中国人民十四年浴血抗战的序幕！",
-            effectSummary: "史实：关东军单独向东北军开战（不立即卷入全国同盟）；架空：东北军死战或中央挥师出关驰援！",
+            effectSummary: "史实：关东军袭占沈阳/锦州要冲并对东北军开战；架空：东北军誓死守土、中央军提前出关全面抗战！",
             illustration: "event_mukden_1931",
             actorSpecId: "japan", targetSpecId: "northeast",
             choices: [
-                Choice(title: "关东军突袭东北 · 局部事变（史实）", subtitle: "日军向东北军宣战并获奇袭加成，暂未引爆全面中日大战", isHistorical: true, effectCode: "buff:japan:关东军突袭:24:0:1.22:12:110|war:japan:northeast:0|gold_months:japan:-1|tension:18"),
+                Choice(title: "关东军突袭沈阳 · 局部事变（史实）", subtitle: "沈阳与南满要冲沦陷，日军向东北军宣战并获奇袭加成", isHistorical: true, effectCode: "cede_region:northeast:japan:沈阳/锦州:2|buff:japan:关东军突袭:24:0:1.22:12:110|war:japan:northeast:0|gold_months:japan:-1|tension:18"),
                 Choice(title: "东北军全军死战 · 国民政府挥师出关（架空）", subtitle: "张学良誓死守土，全面抗战提前六年打响！", isHistorical: false, effectCode: "buff:northeast:誓死守卫白山黑水:20:30:1.12:0:160|ally:roc:northeast|war:japan:northeast:0|war:roc:japan:0|gold_months:roc:-2|tension:24"),
                 Choice(title: "外交妥协划定南满缓冲区（架空）", subtitle: "东北军忍辱割让辽南换取喘息整军", isHistorical: false, effectCode: "cede:northeast:japan:30|pact:japan:northeast:1|morale:northeast:-15|tension:10"),
             ]
@@ -869,13 +870,13 @@ extension HistoricalEvents {
             title: "长春傀儡政权 · 伪满洲国建立",
             headline: "关东军在长春扶植溥仪成立伪满洲国",
             dateLabel: "1932 年 3 月 1 日",
-            body: "日本关东军强占东北要冲后，在长春扶植废帝爱新觉罗·溥仪出任执政，企图将东北打造为继续鲸吞华北的战争工业基地。",
-            effectSummary: "日本工业产能 +24，东北战线压力剧增，抗日义勇军在白山黑水遍地烽火；全球紧张度 +12。",
+            body: "日本关东军强占东北要冲后，在长春扶植废帝爱新觉罗·溥仪出任执政，正式拼凑出「伪满洲国」傀儡政权，将东三省化作继续鲸吞华北的战争工业基地！",
+            effectSummary: "地图上真实划地成立【伪满洲国】（都长春、溥仪执政、日本附庸并配属警备军）；日本工业产能 +24；全球紧张度 +12。",
             illustration: "event_manchukuo_1932",
             actorSpecId: "japan", targetSpecId: "northeast",
             choices: [
-                Choice(title: "扶植长春伪满傀儡政权（史实）", subtitle: "强化关东军北疆军工补给基地", isHistorical: true, effectCode: "ic:japan:24|gold:japan:300|tension:12"),
-                Choice(title: "直接划为关东军军管直辖区（架空）", subtitle: "强化军事统治，引发更猛烈民众起义", isHistorical: false, effectCode: "ic:japan:16|tension:16"),
+                Choice(title: "在长春扶植成立「伪满洲国」（史实）", subtitle: "东北大片疆土划建伪满洲国傀儡政权并归附日本，强化关东军后勤", isHistorical: true, effectCode: "create_puppet:japan:northeast:manchukuo:伪满洲国:#B7950B:长春/沈阳/哈尔滨:65:爱新觉罗·溥仪:执政|ic:japan:24|gold:japan:300|tension:12"),
+                Choice(title: "放弃扶植溥仪 · 划为关东军军管直辖区（架空）", subtitle: "辽吉要地直归日本军管，东北军民抗日义勇军士气激增", isHistorical: false, effectCode: "cede_region:northeast:japan:长春/哈尔滨:3|ic:japan:16|morale:northeast:18|tension:16"),
             ]
         ))
         out.append(EventSpec(
@@ -890,7 +891,7 @@ extension HistoricalEvents {
             illustration: "event_marco_polo_1937",
             actorSpecId: "roc", targetSpecId: "japan",
             choices: [
-                Choice(title: "长城各口死战御敌（史实）", subtitle: "大刀队威震全国，延缓日军入关", isHistorical: true, effectCode: "buff:roc:喜峰口大刀队:20:22:1.06:0:120|morale:roc:18|morale:northeast:16"),
+                Choice(title: "长城各口死战御敌（史实）", subtitle: "热河陷落后华北筑垒死守，大刀队威震全国", isHistorical: true, effectCode: "cede_region:northeast:japan:承德:1|fortify:roc:4|buff:roc:喜峰口大刀队:20:22:1.06:0:120|morale:roc:18|morale:northeast:16"),
                 Choice(title: "华北各系联手出关反攻热河（架空）", subtitle: "摒弃内耗，中央军与晋绥东北军协同北进收复热河", isHistorical: false, effectCode: "ally:roc:shanxi|buff:roc:长城反攻热河:24:18:1.14:0:150|buff:shanxi:晋绥出关驰援:20:20:1.12:0:150"),
             ]
         ))

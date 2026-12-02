@@ -1093,14 +1093,32 @@ final class SimStreamer {
                 let stepT0 = Date()
                 engineLock.lock()
                 if needKeyframe { service.resetSlimStaticCache() }
-                let reply = (doPush && useBinary)
-                    ? service.handle("stepBinary", ["days": sliceDays, "fleetDelta": useFleetDelta], payload: nil)
-                    : service.handle("step", ["days": sliceDays, "slim": doPush, "binary": useBinary], payload: nil)
+                let blockedByEventBefore = service.engine.map { HistoricalEvents.hasBlockingPendingEvent($0.run) } ?? false
+                let reply: (ok: Bool, data: Data?, error: String?)
+                if blockedByEventBefore && !needKeyframe {
+                    // v17.1.0：存在等待玩家御批的历史事件时彻底静默挂起推流，绝不继续推进天数也不刷重复帧！
+                    engineLock.unlock()
+                    self.cond.lock()
+                    self.playing = false
+                    self.cond.wait(until: Date().addingTimeInterval(0.18))
+                    self.cond.unlock()
+                    continue
+                } else {
+                    reply = (doPush && useBinary)
+                        ? service.handle("stepBinary", ["days": sliceDays, "fleetDelta": useFleetDelta], payload: nil)
+                        : service.handle("step", ["days": sliceDays, "slim": doPush, "binary": useBinary], payload: nil)
+                }
+                let blockedByEventAfter = service.engine.map { HistoricalEvents.hasBlockingPendingEvent($0.run) } ?? false
                 let pCount = service.engine?.run.world.provinces.length ?? 0
                 let curDay = service.currentDay
                 let curWid = service.currentWorldId
                 let isOpen = service.engine != nil
                 engineLock.unlock()
+                if blockedByEventAfter {
+                    self.cond.lock()
+                    self.playing = false
+                    self.cond.unlock()
+                }
 
                 let stepMs = Date().timeIntervalSince(stepT0) * 1000.0
                 let perDay = stepMs / Double(max(1, sliceDays))

@@ -573,7 +573,10 @@ actor NativeHost {
     private var currentKnownDay: Int = 0
     private var baselineOwners: [Int] = []
     private var reattaching = false
+    private var worldSyncedToRemote = true
     private var onLinkLost: (@Sendable () -> Void)?
+    private var onRemoteWorldSynced: (@Sendable () -> Void)?
+    private var onRemoteSyncFallback: (@Sendable () -> Void)?
     private var streamEpoch: UInt8 = 1
     private static var catalogs = false
 
@@ -585,6 +588,19 @@ actor NativeHost {
 
     func setOnLinkLost(_ handler: (@Sendable () -> Void)?) {
         onLinkLost = handler
+    }
+
+    func setOnRemoteWorldSynced(_ handler: (@Sendable () -> Void)?) {
+        onRemoteWorldSynced = handler
+    }
+
+    func setOnRemoteSyncFallback(_ handler: (@Sendable () -> Void)?) {
+        onRemoteSyncFallback = handler
+    }
+
+    /// v17.1.0：仅当远程链路在线且当前新世界已完成 `open` 同步时才允许走云端推流，彻底根除开局按开始键卡在后台上传竞态！
+    var isRemoteStreamReady: Bool {
+        remote != nil && worldSyncedToRemote && !lost && !parked
     }
 
     func updateKnownDay(_ day: Int) {
@@ -850,7 +866,7 @@ actor NativeHost {
 
     /// One request, on the computer when connected, else in process.
     private func call(_ name: String, _ args: [String: Any] = [:], payload: Data? = nil) async -> EngineService.Reply {
-        if let remote {
+        if let remote, worldSyncedToRemote {
             let t0 = Date().timeIntervalSinceReferenceDate
             do {
                 let r = try await remote.call(name, args, payload: payload)
@@ -939,6 +955,7 @@ actor NativeHost {
         serverSupportsLZ4 = supportsLZ4
         lost = false
         parked = false
+        worldSyncedToRemote = true
         lastAddress = address
     }
 
@@ -1174,10 +1191,10 @@ actor NativeHost {
             throw EngineError.message("世界已切换，已取消旧连接")
         }
 
-        // 若后台上传期间本机仍有少量推进，按 ≤25 日小切片平滑追齐（杜绝二次 60MB 重传与 10s step(365) 自杀超时！）
+        // 若后台上传期间本机仍有推进，按 ≤25 日小切片平滑追齐（v17.1.0 放宽上限至 600 日，杜绝高倍速起手被单调日序守卫丢帧卡死）
         if hasEngine {
             let nowDay = service.engine?.run.world.day.asInt ?? startDay
-            var remainDays = max(0, min(120, nowDay - startDay))
+            var remainDays = max(0, min(600, nowDay - startDay))
             while remainDays > 0 {
                 let chunk = min(25, remainDays)
                 try await Task.detached(priority: .userInitiated) {
@@ -1473,7 +1490,7 @@ actor NativeHost {
             streamEpoch &+= 1
             streamBuffer.reset(epoch: streamEpoch)
         }
-        guard let link = remote, serverSupportsStream else { return }
+        guard let link = remote, serverSupportsStream, worldSyncedToRemote else { return }
         let useWindow = (link is RemoteLink) && serverSupportsPush
         _ = await call("streamConfig", [
             "playing": playing,
@@ -1540,13 +1557,16 @@ actor NativeHost {
         currentWorldId = service.currentWorldId
         currentKnownDay = service.currentDay
         displayedDayBox.reset(currentKnownDay)
-        // v16.3.0 打开存档/命中官方剧本缓存时同样不阻塞主路径上传云服，进图零等待，后台异步同步！
+        // v16.3.0 / v17.1.0 打开存档/命中官方剧本缓存时不阻塞主路径上传云服，且在后台上传完成前保持本机 0ms 可随时起手推演！
         if remote != nil {
+            worldSyncedToRemote = false
             let syncWorldId = currentWorldId
             let syncRevision = revision
             Task { [weak self] in
                 await self?.syncCreatedWorldToRemoteInBackground(expectedWorldId: syncWorldId, expectedRevision: syncRevision)
             }
+        } else {
+            worldSyncedToRemote = true
         }
         return (localReply.map, localReply.data ?? Data(), revision)
     }
@@ -1633,13 +1653,16 @@ actor NativeHost {
         currentWorldId = runId
         currentKnownDay = 0
         displayedDayBox.reset(0)
-        // v16.3.0 彻底解除云服 10MB 冷上传阻塞开局：本机 0ms 立即返回进图，后台静默异步同步云服并带世代号校验！
+        // v16.3.0 / v17.1.0 彻底解除云服冷上传阻塞开局：本机 0ms 立即开玩，后台上传完成后再无缝追齐日期并原子切入云端推流！
         if remote != nil {
+            worldSyncedToRemote = false
             let syncWorldId = runId
             let syncRevision = revision
             Task { [weak self] in
                 await self?.syncCreatedWorldToRemoteInBackground(expectedWorldId: syncWorldId, expectedRevision: syncRevision)
             }
+        } else {
+            worldSyncedToRemote = true
         }
         return (r.map, r.data ?? Data(), revision, built.cityCount)
     }
@@ -1647,13 +1670,32 @@ actor NativeHost {
     private func syncCreatedWorldToRemoteInBackground(expectedWorldId: String, expectedRevision: UInt64) async {
         guard currentWorldId == expectedWorldId, advances.revision == expectedRevision,
               let link = remote, let localEngine = service.engine else { return }
+        let startDay = localEngine.run.world.day.asInt
         do {
             try await uploadCompactWorldToRemote(engine: localEngine, link: link)
+            guard currentWorldId == expectedWorldId, advances.revision == expectedRevision else { return }
+            let nowDay = service.engine?.run.world.day.asInt ?? startDay
+            var remainDays = max(0, min(600, nowDay - startDay))
+            while remainDays > 0 {
+                let chunk = min(25, remainDays)
+                let stepReply = try await link.call("step", ["days": chunk, "slim": true], payload: nil)
+                guard stepReply.ok else { throw EngineError.message("服务器同步进度失败：\(stepReply.reason)") }
+                guard currentWorldId == expectedWorldId, advances.revision == expectedRevision else { return }
+                remainDays -= chunk
+            }
+            streamEpoch &+= 1
+            streamBuffer.reset(epoch: streamEpoch)
+            streamBuffer.resetBaseline()
+            baselineOwners.removeAll(keepingCapacity: true)
+            worldSyncedToRemote = true
+            onRemoteWorldSynced?()
         } catch {
             guard currentWorldId == expectedWorldId, advances.revision == expectedRevision else { return }
             link.cancel(); remote = nil; remoteAddress = nil; remoteTransport = ""
             activeRouteId = ""; activeDirectAddress = ""
             serverSupportsStream = false; serverSupportsPush = false; serverSupportsLZ4 = false
+            worldSyncedToRemote = true
+            onRemoteSyncFallback?()
         }
     }
 
@@ -1695,7 +1737,7 @@ actor NativeHost {
 
     func step(days: Int, revision: UInt64, producer: UInt64) async -> Step? {
         guard advances.admit(revision: revision, producer: producer) else { return nil }
-        if remote == nil && !lost && !parked {
+        if (remote == nil || !worldSyncedToRemote) && !lost && !parked {
             guard let s = service.stepState(days: days) else {
                 return StepPacket(result: .failure(EngineError.message("推演没有返回有效世界状态")), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil)
             }
@@ -1903,7 +1945,14 @@ actor NativeHost {
     }
     func eraMilitaryInfo(_ nation: Int) async -> Data? { await call("eraMilitaryInfo", ["n": nation]).data }
     func resolveHistoricalEvent(eventId: String, choiceIndex: Int) async -> (ok: Bool, reason: String, state: Data?) {
-        await command("resolveHistoricalEvent", ["eventId": eventId, "choiceIndex": choiceIndex])
+        let first = await command("resolveHistoricalEvent", ["eventId": eventId, "choiceIndex": choiceIndex])
+        if first.ok { return first }
+        // v17.1.0 零超时历史事件守卫：若玩家阅览事件较久导致云端空闲套接字断开，静默续连重送；仍不可达且本机有引擎时直接本机落地，绝不报超时！
+        if remote == nil && service.engine != nil {
+            let local = service.handle("resolveHistoricalEvent", ["eventId": eventId, "choiceIndex": choiceIndex], payload: nil)
+            if local.ok { return (true, local.reason, local.data) }
+        }
+        return first
     }
     func setEventControl(_ mode: String) async -> (ok: Bool, reason: String, state: Data?) {
         await command("setEventControl", ["mode": mode])

@@ -754,7 +754,7 @@ struct ProvinceSheet: View {
         }
 
         if let slots = info.infra, !slots.isEmpty {
-            SectionLabel("州郡基建（水利 / 商埠 / 关隘 / 船坞 / 学院）")
+            SectionLabel("州郡基建")
             Group2 {
                 VStack(spacing: 0) {
                     ForEach(Array(slots.enumerated()), id: \.element.id) { idx, row in

@@ -164,9 +164,10 @@ final class V171OverhaulTests: XCTestCase {
         })
         for a in r.world.armies.asArray where a.nationId.optionalString == ger && a.status.asString != "destroyed" {
             let aid = a.id.asString
+            let row = r.armyAutonomy.armies[aid]
             let dstIdx: Int? = {
-                if let orderTarget = r.armyAutonomy.orders[aid].targetProvince.safeOptionalInt { return orderTarget }
-                if let destId = a.destinationProvinceId.optionalString { return provIdxById[destId] }
+                if let tid = row.targetId.optionalString, let idx = provIdxById[tid] { return idx }
+                if let pid = a.provinceId.optionalString, let idx = provIdxById[pid], polProvs.contains(idx) || fraProvs.contains(idx) { return idx }
                 return nil
             }()
             guard let dst = dstIdx else { continue }
@@ -215,7 +216,7 @@ final class V171OverhaulTests: XCTestCase {
             let owned = r.world.provinces.asArray.filter { $0.controller.optionalString == mkId }.count
             XCTAssertGreaterThan(owned, 0, "伪满洲国在地图上必须实际控制东北州郡，不能是空壳")
             XCTAssertEqual(Vassals.overlord(r, mkId), jpn, "伪满洲国必须正式登记为日本的附庸傀儡国")
-            let rulerName = r.world.statecraft.rulers[mkId].name.optionalString ?? ""
+            let rulerName = Regimes.ruler(r, mkId).map { NativeEngine.displayPersonName($0) } ?? ""
             XCTAssertTrue(rulerName.contains("溥仪"), "伪满洲国执政应为爱新觉罗·溥仪，实际：\(rulerName)")
         }
     }
@@ -230,9 +231,9 @@ final class V171OverhaulTests: XCTestCase {
         // 5A. 检查九一八剧本所有中国地方派系均不得再挂古代 Empire 政体
         let chineseSpecs = ["roc", "cpc", "northeast", "shanxi", "guangxi", "sichuan", "ma_clique", "xinjiang", "yunnan"]
         for sp in chineseSpecs {
-            guard let nid = HistoricalEvents.nationId(r, specId: sp),
-                  let n = r.world.nations.asArray.first(where: { $0.id.optionalString == nid }) else { continue }
-            XCTAssertNotEqual(n.polity.asString, "Empire", "1931 剧本 \(sp) 不得使用古代 Empire 政体")
+            guard let nid = HistoricalEvents.nationId(r, specId: sp) else { continue }
+            let pol = r.civilization.nations[nid].polity.asString
+            XCTAssertNotEqual(pol, "Empire", "1931 剧本 \(sp) 不得使用古代 Empire 政体")
         }
 
         // 5B. 在现代剧本强行触发起义，核验新生政权绝不使用古代王朝名号（大秦/大汉/大唐/大宋/大明/大清/白莲）
@@ -249,7 +250,8 @@ final class V171OverhaulTests: XCTestCase {
                     for bad in forbiddenAncient {
                         XCTAssertFalse(nm.contains(bad), "1931 现代剧本叛军不得生成古代王朝/邪教名号「\(nm)」")
                     }
-                    XCTAssertEqual(n.polity.asString, "Republic", "现代剧本新生起义政权应为现代共和制，而非古代帝制")
+                    let pol = r.civilization.nations[nid].polity.asString
+                    XCTAssertEqual(pol, "Republic", "现代剧本新生起义政权应为现代共和制，而非古代帝制")
                 }
             }
         }

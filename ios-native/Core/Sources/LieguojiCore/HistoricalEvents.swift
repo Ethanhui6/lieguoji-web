@@ -1168,11 +1168,10 @@ public enum HistoricalEvents {
             if rulerId > 0, let person = People.person(r, rulerId) {
                 person.firstName = JS(rulerName)
                 person.lastName = JS("")
-                if !person.identity.isNull {
-                    person.identity.name = JS(rulerName)
-                    person.identity.given = JS(rulerName)
-                    person.identity.house = JS("")
-                }
+                if person.identity.isNull { person.identity = .object() }
+                person.identity.name = JS(rulerName)
+                person.identity.given = JS(rulerName)
+                person.identity.house = JS("")
                 for role in person.roles.asArray where role.roleType.optionalString == "NationalLeader" {
                     role.title = JS(rulerTitle)
                 }

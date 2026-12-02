@@ -667,7 +667,7 @@ extension ArmyOrders {
 
         // 分守：覆盖都城 + 多线次要战线与马奇诺/齐格菲式连续防线（填补防线空窗，不让敌军长驱直入）
         var hold = [WarCouncil.Post]()
-        let needCapGuard = hasLandFront ? (forces.count >= 2) : (forces.count >= 4)
+        let needCapGuard = (c.unitKindsEnabled && hasLandFront && owned.count > 1) ? (forces.count >= 2) : (forces.count >= 4)
         if needCapGuard, let cp = capital, !invadedSet.contains(cp) {
             hold.append(post(cp, need: max(average, mine * (hasLandFront ? 0.12 : 0.08)), mustHold: true))
         }

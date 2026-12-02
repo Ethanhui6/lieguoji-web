@@ -3363,7 +3363,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "greece", name: "希腊王国", shortName: "希", color: "#4DA6E0",
-                culture: "greek", religion: "orthodox", polity: "Kingdom", style: "constitutional",
+                culture: "greek", religion: "orthodox", polity: "Kingdom", style: "dualMonarchy",
                 capitalLon: 23.7, capitalLat: 38.0, capitalName: "雅典",
                 anchors: [
                     HistoricalAnchor(lon: 22.9, lat: 40.6, provinceName: "塞萨洛尼基", weight: 0.95),
@@ -3715,7 +3715,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "italy", name: "意大利王国", shortName: "意", color: "#3C8D40",
-                culture: "italian", religion: "catholic", polity: "Kingdom", style: "fascist",
+                culture: "italian", religion: "catholic", polity: "Kingdom", style: "dualMonarchy",
                 capitalLon: 12.5, capitalLat: 41.9, capitalName: "罗马",
                 anchors: [
                     HistoricalAnchor(lon: 9.2, lat: 45.5, provinceName: "米兰", weight: 1.05),
@@ -3830,7 +3830,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "greece", name: "希腊王国", shortName: "希", color: "#4DA6E0",
-                culture: "greek", religion: "orthodox", polity: "Kingdom", style: "constitutional",
+                culture: "greek", religion: "orthodox", polity: "Kingdom", style: "dualMonarchy",
                 capitalLon: 23.7, capitalLat: 38.0, capitalName: "雅典",
                 anchors: [
                     HistoricalAnchor(lon: 22.9, lat: 40.6, provinceName: "塞萨洛尼基", weight: 0.95),
@@ -4094,7 +4094,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "italy", name: "意大利王国", shortName: "意", color: "#3B8749",
-                culture: "italian", religion: "catholic", polity: "Kingdom", style: "fascist",
+                culture: "italian", religion: "catholic", polity: "Kingdom", style: "dualMonarchy",
                 capitalLon: 12.5, capitalLat: 41.9, capitalName: "罗马",
                 anchors: [
                     HistoricalAnchor(lon: 9.2, lat: 45.5, provinceName: "米兰", weight: 1.05),
@@ -4213,7 +4213,7 @@ public enum HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "greece", name: "希腊王国", shortName: "希", color: "#4DA6E0",
-                culture: "greek", religion: "orthodox", polity: "Kingdom", style: "constitutional",
+                culture: "greek", religion: "orthodox", polity: "Kingdom", style: "dualMonarchy",
                 capitalLon: 23.7, capitalLat: 38.0, capitalName: "雅典",
                 anchors: [
                     HistoricalAnchor(lon: 22.9, lat: 40.6, provinceName: "塞萨洛尼基", weight: 0.95),

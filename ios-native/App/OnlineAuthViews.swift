@@ -95,44 +95,44 @@ struct TitleOnlineHeader: View {
                 .buttonStyle(PressStyle())
             }
 
-            HStack(spacing: 6) {
-                if hotPack.hasPendingUpdate {
-                    Button {
-                        GameFeel.shared.tap()
-                        onOpenHotUpdate()
-                    } label: {
-                        HStack(spacing: 4) {
-                            PhosphorIcon(glyph: .refresh, size: 11, weight: .light)
-                            Text("热更 \(HotPackManager.formatBytes(hotPack.pendingBytes))")
-                                .font(Theme.caption)
-                                .monospacedDigit()
-                        }
-                        .foregroundStyle(Theme.paperLight)
-                        .padding(.horizontal, 9)
-                        .frame(height: 26)
-                        .background(Theme.seal, in: Capsule())
-                    }
-                    .buttonStyle(PressStyle())
+            Button {
+                GameFeel.shared.tap()
+                onOpenHub("notices")
+            } label: {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(platform.server?.computeOnline == true ? Theme.jade : Theme.ink2.opacity(0.45))
+                        .frame(width: 5.5, height: 5.5)
+                    Text(statusLabel)
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink2)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
                 }
+                .padding(.horizontal, 9)
+                .frame(height: 26)
+                .glass(Capsule())
+            }
+            .buttonStyle(PressStyle())
 
+            if hotPack.hasPendingUpdate {
                 Button {
                     GameFeel.shared.tap()
-                    onOpenHub("notices")
+                    onOpenHotUpdate()
                 } label: {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(platform.server?.computeOnline == true ? Theme.jade : Theme.ink2.opacity(0.45))
-                            .frame(width: 5.5, height: 5.5)
-                        Text(statusLabel)
+                    HStack(spacing: 4) {
+                        PhosphorIcon(glyph: .refresh, size: 11, weight: .light)
+                        Text("热更 \(HotPackManager.formatBytes(hotPack.pendingBytes))")
                             .font(Theme.caption)
-                            .foregroundStyle(Theme.ink2)
                             .monospacedDigit()
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                     }
+                    .foregroundStyle(Theme.paperLight)
                     .padding(.horizontal, 9)
                     .frame(height: 26)
-                    .glass(Capsule())
+                    .background(Theme.seal, in: Capsule())
                 }
                 .buttonStyle(PressStyle())
             }

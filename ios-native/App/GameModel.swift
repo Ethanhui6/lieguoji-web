@@ -1527,8 +1527,8 @@ import LieguojiCore
                     await native.enableAppRules()
                     try checkWorld(epoch)
                     try await applyNewWorldWarRules(epoch)
-                    if let rebelMode = options.rebelMode, !rebelMode.isEmpty {
-                        _ = await native.setRebelMode(rebelMode)
+                    if !options.rebelMode.isEmpty {
+                        _ = await native.setRebelMode(options.rebelMode)
                         try checkWorld(epoch)
                     }
                     guard let mapData = opened.map else { throw EngineError.message("剧本快照缺少地图") }
@@ -1690,7 +1690,9 @@ import LieguojiCore
                         let m = try JSONDecoder().decode(Saved.self, from: mapData)
                         guard let bin = Data(base64Encoded: m.bin) else { throw EngineError.message("地图数据损坏") }
                         let w = try WorldMap(binary: bin, meta: m.meta)
-                        let openSt = BinaryStateWire.decode(opened.state) ?? (try JSONDecoder().decode(GameState.self, from: opened.state))
+                        let openSt: GameState
+                        if let binSt = BinaryStateWire.decode(opened.state) { openSt = binSt }
+                        else { openSt = try JSONDecoder().decode(GameState.self, from: opened.state) }
                         return (w, openSt, MapLayers.prepare(w))
                     }
                 }.value
@@ -1769,7 +1771,9 @@ import LieguojiCore
                 let m = try JSONDecoder().decode(Saved.self, from: mapData)
                 guard let bin = Data(base64Encoded: m.bin) else { throw EngineError.message("地图数据损坏") }
                 var world = try WorldMap(binary: bin, meta: m.meta)
-                let finalState = BinaryStateWire.decode(finalStateData) ?? (try JSONDecoder().decode(GameState.self, from: finalStateData))
+                let finalState: GameState
+                if let binSt = BinaryStateWire.decode(finalStateData) { finalState = binSt }
+                else { finalState = try JSONDecoder().decode(GameState.self, from: finalStateData) }
                 // 将启用本作规则后的最终国号、国色、疆域与标签同步进地图元数据
                 for (i, owner) in finalState.owners.enumerated() where i < world.meta.provinces.count {
                     world.meta.provinces[i].nation = owner

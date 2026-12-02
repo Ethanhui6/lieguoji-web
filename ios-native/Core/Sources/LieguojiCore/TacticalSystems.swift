@@ -277,8 +277,29 @@ public enum ArmyTactics {
     }
 
     public static func isEncircled(_ r: JS, army: JS, provinceIndex: Int?, ctx: inout SupplyContext) -> Bool {
-        guard let q = provinceIndex, let nIdx = ctx.soa.nationIndex[army.nationId.asString] else { return false }
-        return ctx.soa.isProvinceEncircled(r, nationIdx: nIdx, provIdx: q)
+        guard let q = provinceIndex, q >= 0, q < ctx.soa.provinceCount else { return false }
+        let nation = army.nationId.asString
+        if let nIdx = ctx.soa.nationIndex[nation] {
+            return ctx.soa.isProvinceEncircled(r, nationIdx: nIdx, provIdx: q)
+        }
+        // Fallback when `r.world.nations` does not yet contain `nation` (e.g., synthetic fixtures or transient rebels).
+        let provinces = r.world.provinces.asArray
+        guard q < provinces.count else { return false }
+        let curCtrl = provinces[q].controller.optionalString ?? ""
+        if curCtrl == nation { return false }
+        let lo = Int(ctx.soa.adjOffsets[q])
+        let hi = Int(ctx.soa.adjOffsets[q + 1])
+        for e in lo..<hi {
+            let nb = Int(ctx.soa.adjList[e])
+            if nb >= 0 && nb < provinces.count, provinces[nb].controller.optionalString == nation {
+                return false
+            }
+        }
+        if ctx.soa.provIsPort[q] != 0 {
+            let unblocked = MaritimeWarfare.unblockedFriendlyPortIndices(r, nation: nation)
+            if !unblocked.isEmpty && !ctx.soa.isPortBlockaded(r, provIdx: q) { return false }
+        }
+        return true
     }
 
     /// 每日结算：战场军令（急行军士气/粮耗、扎营休整回复、焦土坚壁消耗同州敌军）、多跳粮道消耗、隆冬/荒漠围城补给衰减与断粮孤军消耗。

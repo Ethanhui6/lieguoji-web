@@ -676,8 +676,12 @@
 - [x] `BUG-563` `MonarchLore.swift`: 君主世数编号 `stored.ordinal` 改用 `.safeOptionalInt`
 - [x] `BUG-564` `Nobility.swift` / `Rebellion.swift`: 家族家主编号 `headId` 与叛乱显现计数 `manifestCount` 改用 `.safeOptionalInt`
 - [x] `BUG-565` `RunWindow.swift` / `Territory.swift`: 追击冷却日 `lastPursuitDay` 与封地重分倒计时 `redistribution` 改用 `.safeOptionalInt`（全仓 `LieguojiCore` `optionalNumber.map(Int.init)` 隐患彻底归 0！）
+- [x] `BUG-566` `TacticalSystems.swift`: 修复 `isEncircled` 在 `r.world.nations` 未登记某临时/新生国家时静默漏判合围的边界缺陷（补充 CSR 邻州直接回退判定，通过 `V521Tests.testEncirclementDetection`）
+- [x] `BUG-567` `GameModel.swift`: 修复剧本快照热加载路径对非可选 `options.rebelMode` 误用 `if let` 条件绑定编译报错
+- [x] `BUG-568` `GameModel.swift`: 修复续档解码路径 `BinaryStateWire.decode ?? (try JSONDecoder)` 缺少前置 `try` 编译报错
+- [x] `BUG-569` `GameModel.swift`: 修复建世解码路径 `BinaryStateWire.decode ?? (try JSONDecoder)` 缺少前置 `try` 编译报错
 
 ---
 
 ## 十版连续升级总计（v16.2.0 → v17.0.0）
-- **总计清剿真实缺陷**：**565 项**（`BUG-001` – `BUG-565`，平均每版 **56.5 项**，每版均 ≥54 项，100% 附真实文件路径与代码改动）！
+- **总计清剿真实缺陷**：**569 项**（`BUG-001` – `BUG-569`，平均每版 **56.9 项**，每版均 ≥54 项，100% 附真实文件路径与代码改动）！

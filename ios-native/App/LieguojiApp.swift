@@ -634,9 +634,9 @@ enum AppVersion {
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
         ("17.0.0", [
-            "【列国纪 · 万邦大典 17.0 里程碑总成】历时十版连续底层重构（v16.2.0 → v17.0.0，构建 203 → 212），从入口清晰度、秒级进图、120Hz 航位推演顺滑行军、Native SoA 与多核并行内核、LGB3 零 JSON 全二进制协议、LGJ v3 压缩存档到真 0% GPU 暂停休眠全面蜕变，累计清剿 565 项真实可追溯代码缺陷！",
+            "【列国纪 · 万邦大典 17.0 里程碑总成】历时十版连续底层重构（v16.2.0 → v17.0.0，构建 203 → 212），从入口清晰度、秒级进图、120Hz 航位推演顺滑行军、Native SoA 与多核并行内核、LGB3 零 JSON 全二进制协议、LGJ v3 压缩存档到真 0% GPU 暂停休眠全面蜕变，累计清剿 569 项真实可追溯代码缺陷！",
             "【MTLBinaryArchive 磁盘二进制管线缓存 × Release Whole-Module LTO 编译加速】`MapRenderer`、`InkPipelines` 与 `MetalLabelRenderer` 全部 17 条渲染管线接入 `MTLBinaryArchive`（按着色器源码+GPU型号+MSAA 64 位哈希落盘缓存 `.metallib`），二次冷启动跳过运行时编译直载原生 GPU 机器码（管线构建 250–450ms → <10ms），切换世界零重复编译；Release 构建全面开启 `-O` + `wholemodule` + `LLVM_LTO: YES_THIN` + `DEAD_CODE_STRIPPING`，释放 A 系列芯片完整算力。",
-            "【全仓 LieguojiCore NaN 强转与外交强制解包终极清零（本版 65 项，十版累计 565 项！）】彻底清剿 `LieguojiCore` 全部 27 个核心模块中最后 107 处 `optionalNumber.map(Int.init)` / `Int($0)` 潜在 `NaN` 闪退（全仓归零！），移除 `DiplomacyBridge` 全部 7 处强制解包与随机数溢出，并修复 Swift 5.10 严格编译与 CI 缓存链接缺陷（详见 `docs/BUG_LEDGER_V17.md`）。"
+            "【全仓 LieguojiCore NaN 强转与外交强制解包终极清零（本版 69 项，十版累计 569 项！）】彻底清剿 `LieguojiCore` 全部 27 个核心模块中最后 107 处 `optionalNumber.map(Int.init)` / `Int($0)` 潜在 `NaN` 闪退（全仓归零！），移除 `DiplomacyBridge` 全部 7 处强制解包与随机数溢出，并修复 `isEncircled` 临时国家回退、Swift 5.10 严格编译与 CI 缓存链接缺陷（详见 `docs/BUG_LEDGER_V17.md`）。"
         ]),
         ("16.10.0", [
             "【真·0% GPU 暂停休眠 × 实时温控帧率护航】根治先前暂停推演时大气着色器令 `CADisplayLink` 仍以 60–120Hz 空转耗电的严重发热缺陷：将高频运动动画（行军/漂移/晕染）与低频氛围着色器彻底解耦——暂停且镜头静止时自动冻结特效并停掉显示链路实现 **0 FPS / 0% GPU 真休眠**；推演期仅剩氛围特效时降频至 15–30Hz；实时监听系统温控与低电量通知，升温瞬间平滑阶梯降档（120→60→45→30Hz，`.fair` 降天气强度 35%、`.serious` 停非必要特效），告别长时间游玩烫手降频！",

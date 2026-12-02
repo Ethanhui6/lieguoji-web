@@ -286,8 +286,18 @@ public enum RunWindow {
                                               return resolved
                                           }()
                                           let bonus = nationsArr.indices.contains(a.nation) && nationsArr.indices.contains(b.nation) ? Regimes.combatBonus(r, attacker: nationsArr[a.nation].id.asString, victim: nationsArr[b.nation].id.asString, terrain: battleTerrain) : 1
-                                          let power: Double = nationsArr.indices.contains(a.nation) ? Regimes.unitPower(r, nationsArr[a.nation].id.asString, r.units[a.id].optionalString ?? "") * Regimes.armyPower(r, a.id) : 1
-                                          return UnitKinds.counter(r.units[a.id].optionalString ?? "", r.units[b.id].optionalString ?? "") * bonus * ArmyLedger.veterancy(r, attacker: a.id, victim: b.id) * power
+                                          let atkUnitKey = r.units[a.id].optionalString ?? ""
+                                          let defUnitKey = r.units[b.id].optionalString ?? ""
+                                          let power: Double = nationsArr.indices.contains(a.nation) ? Regimes.unitPower(r, nationsArr[a.nation].id.asString, atkUnitKey) * Regimes.armyPower(r, a.id) : 1
+                                          let terrainFit = HistoricalDepthV176.terrainUnitAdaptation(unitKey: atkUnitKey, terrain: battleTerrain)
+                                          let landmarkDef: Double = {
+                                              guard let pidx = provinceIndex(bridge, b.travel), provsArr.indices.contains(pidx),
+                                                    nationsArr.indices.contains(b.nation),
+                                                    provsArr[pidx].controller.optionalString == nationsArr[b.nation].id.asString,
+                                                    let lm = HistoricalDepthV176.landmark(in: r, province: provsArr[pidx]) else { return 1.0 }
+                                              return 1.0 / (1.0 + lm.defenseBonusPct * 0.008)
+                                          }()
+                                          return UnitKinds.counter(atkUnitKey, defUnitKey) * bonus * ArmyLedger.veterancy(r, attacker: a.id, victim: b.id) * power * terrainFit * landmarkDef
                                       } : nil)
         let armyKeys = Dictionary(uniqueKeysWithValues: forces.filter { $0.kind == .army }.map { ($0.key, $0.id) })
         // creditArmyKills47.

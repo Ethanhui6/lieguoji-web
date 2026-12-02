@@ -221,6 +221,18 @@ extension NativeEngine {
             return row
         })
         if let city = w.cities.asArray.first(where: { $0.provinceId.asString == id }) { o.cityCulture = r.civilization.cities[city.id.asString].cultureId }
+        if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy {
+            o.demographics = Demographics.provinceJS(r, province: p)
+            if let lm = HistoricalDepthV176.landmark(in: r, province: p) {
+                let lmObj = JS.object()
+                lmObj.title = JS(lm.title)
+                lmObj.lore = JS(lm.lore)
+                lmObj.defensePct = JS(Int(lm.defenseBonusPct.rounded()))
+                lmObj.taxPct = JS(Int(lm.taxBonusPct.rounded()))
+                lmObj.supplyPct = JS(Int(lm.supplyBonusPct.rounded()))
+                o.landmark = lmObj
+            }
+        }
         // 地利: what this land does to each of the original's arms in battle (Efficiency's terrain
         // tables, the same numbers the volleys use), attacking into it and defending it.
         o.combat = .array([("Infantry", "步兵"), ("Archer", "弓兵"), ("Shield", "盾兵"), ("Cavalry", "骑兵"), ("Elite", "精锐")].map { key, name in

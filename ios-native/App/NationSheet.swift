@@ -113,6 +113,13 @@ struct NationInfo: Decodable {
     var reformCooldown: Int? = nil
     var autoDecide: Bool? = nil
     var historicalEra: String? = nil
+    var grandStrategy: String? = nil
+    var grandStrategyTitle: String? = nil
+    var grandStrategySummary: String? = nil
+    var eraSevenTier: String? = nil
+    var eraSevenTitle: String? = nil
+    var eraSevenLockNote: String? = nil
+    var dualCalendar: String? = nil
     struct RulerEvalInfo: Decodable { let tier: Int; let label: String; let summary: String }
     struct RealmStrainInfo: Decodable { let level: Int; let label: String; let summary: String }
     struct TacticalIQInfo: Decodable {
@@ -1028,6 +1035,56 @@ struct NationSheet: View {
             )
         case .techCulture:
             VStack(alignment: .leading, spacing: 18) {
+                if let gsTitle = info.grandStrategyTitle, !gsTitle.isEmpty {
+                    SectionLabel("时代分代锁与国家大战略")
+                    Group2 {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(spacing: 8) {
+                                if let era7 = info.eraSevenTitle, !era7.isEmpty {
+                                    PaperTag(text: era7, color: Theme.gold, size: 11)
+                                }
+                                if let cal = info.dualCalendar, !cal.isEmpty {
+                                    Text(cal).font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
+                                }
+                                Spacer()
+                                PaperTag(text: gsTitle, color: Theme.seal, size: 11)
+                            }
+                            if let lockNote = info.eraSevenLockNote, !lockNote.isEmpty {
+                                Text(lockNote).font(Theme.caption).foregroundStyle(Theme.ink2).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                            }
+                            if let gsSum = info.grandStrategySummary, !gsSum.isEmpty {
+                                Text(gsSum).font(Theme.sans(13)).foregroundStyle(Theme.ink).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                            }
+                            EditorialDivider()
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                                ForEach(HistoricalDepthV176.GrandStrategy.allCases) { gs in
+                                    let active = (info.grandStrategy == gs.rawValue)
+                                    Button {
+                                        GameFeel.shared.tap()
+                                        Task {
+                                            let res = await model.setGrandStrategy(nation: nation, strategy: gs.rawValue)
+                                            flash = res.reason
+                                            await reload()
+                                        }
+                                    } label: {
+                                        Text(gs.title)
+                                            .font(Theme.label)
+                                            .foregroundStyle(active ? Theme.paperLight : Theme.ink)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.8)
+                                            .frame(maxWidth: .infinity)
+                                            .frame(height: 36)
+                                            .background(active ? Theme.seal : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(active ? Theme.seal : Theme.line, lineWidth: 0.75))
+                                    }
+                                    .buttonStyle(PressStyle())
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 4).padding(.vertical, 12)
+                    }
+                    .padding(.horizontal, Theme.Layout.pageInset)
+                }
                 NationDepthSection(model: model, nation: nation, info: info, onReload: { await reload() }, onMessage: { flash = $0 })
                 if info.cultureDoctrine != nil || !(info.creedEffect ?? "").isEmpty {
                     SectionLabel("文化学说与国教圣地")

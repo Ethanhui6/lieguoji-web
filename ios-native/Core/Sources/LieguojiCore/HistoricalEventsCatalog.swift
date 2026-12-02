@@ -15,6 +15,7 @@ extension HistoricalEvents {
         + ancientAndSengokuEvents
         + expandedEventsV171
         + expandedEventsV175
+        + expandedEventsV176
     )
 
     /// v17.4.0 全面审计 271+ 历史事件（#078 / #095 / #096 / #097 / #098）：

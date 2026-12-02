@@ -928,6 +928,33 @@ public final class EngineService {
         case "setHistoricalFreedom":
             guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
             return command(HistoricalEvents.setHistoricalFreedom(e.run, mode: str("mode")))
+        case "setEthnicPolicy":
+            guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
+            return command(Demographics.setPolicy(e.run, provinceIndex: int("p"), policy: str("policy")))
+        case "setGrandStrategy":
+            guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
+            let idx = int("n")
+            let nations = e.run.world.nations.asArray
+            guard nations.indices.contains(idx) else { return Reply(ok: false, reason: "目标国家不存在。") }
+            return command(HistoricalDepthV176.setGrandStrategy(e.run, nationId: nations[idx].id.asString, strategy: str("strategy")))
+        case "levyVassalArmy":
+            guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
+            let nations = e.run.world.nations.asArray
+            let oIdx = int("overlord"), vIdx = int("vassal")
+            guard nations.indices.contains(oIdx), nations.indices.contains(vIdx) else { return Reply(ok: false, reason: "宗主或附庸不存在。") }
+            return command(HistoricalDepthV176.levyVassalArmy(e.run, overlordId: nations[oIdx].id.asString, vassalId: nations[vIdx].id.asString))
+        case "setVassalTribute":
+            guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
+            let nations = e.run.world.nations.asArray
+            let oIdx = int("overlord"), vIdx = int("vassal")
+            guard nations.indices.contains(oIdx), nations.indices.contains(vIdx) else { return Reply(ok: false, reason: "宗主或附庸不存在。") }
+            return command(HistoricalDepthV176.setVassalTribute(e.run, overlordId: nations[oIdx].id.asString, vassalId: nations[vIdx].id.asString, rate: num("rate")))
+        case "annexVassal":
+            guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
+            let nations = e.run.world.nations.asArray
+            let oIdx = int("overlord"), vIdx = int("vassal")
+            guard nations.indices.contains(oIdx), nations.indices.contains(vIdx) else { return Reply(ok: false, reason: "宗主或附庸不存在。") }
+            return command(HistoricalDepthV176.annexVassal(e.run, overlordId: nations[oIdx].id.asString, vassalId: nations[vIdx].id.asString))
         case "historicalEventStatuses":
             guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
             struct TrackerPayload: Codable {

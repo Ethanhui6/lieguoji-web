@@ -1969,6 +1969,21 @@ actor NativeHost {
     func setHistoricalFreedom(_ mode: String) async -> (ok: Bool, reason: String, state: Data?) {
         await command("setHistoricalFreedom", ["mode": mode])
     }
+    func setEthnicPolicy(province: Int, policy: String) async -> (ok: Bool, reason: String, state: Data?) {
+        await command("setEthnicPolicy", ["p": province, "policy": policy])
+    }
+    func setGrandStrategy(nation: Int, strategy: String) async -> (ok: Bool, reason: String, state: Data?) {
+        await command("setGrandStrategy", ["n": nation, "strategy": strategy])
+    }
+    func levyVassalArmy(overlord: Int, vassal: Int) async -> (ok: Bool, reason: String, state: Data?) {
+        await command("levyVassalArmy", ["overlord": overlord, "vassal": vassal])
+    }
+    func setVassalTribute(overlord: Int, vassal: Int, rate: Double) async -> (ok: Bool, reason: String, state: Data?) {
+        await command("setVassalTribute", ["overlord": overlord, "vassal": vassal, "rate": rate])
+    }
+    func annexVassal(overlord: Int, vassal: Int) async -> (ok: Bool, reason: String, state: Data?) {
+        await command("annexVassal", ["overlord": overlord, "vassal": vassal])
+    }
     func historicalEventStatuses() async -> Data? {
         await call("historicalEventStatuses", [:]).data
     }

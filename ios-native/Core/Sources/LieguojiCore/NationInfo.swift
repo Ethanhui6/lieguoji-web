@@ -393,6 +393,17 @@ extension NativeEngine {
             repObj.score = JS(repVal)
             repObj.label = JS(WorldDepth.reputationLabel(repVal))
             repObj.opinionMod = JS(WorldDepth.reputationOpinionModifier(r, of: id))
+            // v17.6.0 七阶时代锁、国家六大战略学说与古典双轨纪年
+            let gs = HistoricalDepthV176.grandStrategy(r, nationId: id)
+            o.grandStrategy = JS(gs.rawValue)
+            o.grandStrategyTitle = JS(gs.title)
+            o.grandStrategySummary = JS(gs.summary)
+            let tier7 = HistoricalDepthV176.EraSevenTier.current(r)
+            o.eraSevenTier = JS(tier7.rawValue)
+            o.eraSevenTitle = JS(tier7.title)
+            o.eraSevenLockNote = JS(tier7.eraLockNote)
+            let scId = r.regimes.historicalScenarioId.optionalString
+            o.dualCalendar = JS(HistoricalDepthV176.dualCalendarLabel(year: HistoricalEra.displayYear(r), scenarioId: scId))
             o.reputation = repObj
             // v4.2.2 四线时代科技演进（v16.1.0 严格传入当前时代 era，杜绝中古/先秦出现「机械化合成军」穿越词条）
             let curEraForTech = HistoricalEra.current(r)

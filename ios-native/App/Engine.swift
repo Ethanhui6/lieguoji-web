@@ -190,6 +190,23 @@ struct ProvinceInfo: Decodable {
     var disaster: String? = nil
     /// 信仰: the province's own faith when it is not its holder's.
     var faith: String? = nil; var heresy: Bool? = nil
+    /// v17.6.0 州郡多民族构成与治边政策
+    struct DemographicsInfo: Decodable {
+        struct ShareRow: Decodable, Identifiable {
+            let culture: String; let label: String; let percent: Int; let isRuler: Bool
+            var id: String { culture }
+        }
+        let policy: String; let policyLabel: String; let policySummary: String
+        let rulerSharePct: Int; let taxPct: Int; let manpowerPct: Int; let unrestDelta: Int
+        let shares: [ShareRow]
+    }
+    var demographics: DemographicsInfo? = nil
+    /// v17.6.0 历史名城专属战略地标
+    struct LandmarkInfo: Decodable {
+        let title: String; let lore: String
+        let defensePct: Int; let taxPct: Int; let supplyPct: Int
+    }
+    var landmark: LandmarkInfo? = nil
     /// The kinds of land this is, from what the engine weighs (core, fortress, granary, rich, mountain).
     var kinds: [(String, String)] {
         var out = [(String, String)]()

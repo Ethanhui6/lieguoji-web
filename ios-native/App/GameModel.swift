@@ -4073,6 +4073,48 @@ extension GameModel {
         forcePublishForAction()
     }
 
+    /// v17.6.0 切换州郡治边民族政策（怀柔自治 / 文化融合 / 移民实边）。
+    func setEthnicPolicy(province: Int, policy: String) async -> String? {
+        let res = await native.setEthnicPolicy(province: province, policy: policy)
+        if let data = res.state, let next = await Self.decode(GameState.self, from: data) {
+            apply(next)
+        }
+        forcePublishForAction()
+        return res.ok ? nil : (res.reason.isEmpty ? "调整治边政策失败。" : res.reason)
+    }
+
+    /// v17.6.0 切换国家六大战略学说（大陆霸权 / 海权封锁 / 纵深游击 / 闪击机动 / 商业殖民 / 外交均势）。
+    func setGrandStrategy(nation: Int, strategy: String) async -> (ok: Bool, reason: String) {
+        let res = await native.setGrandStrategy(nation: nation, strategy: strategy)
+        if let data = res.state, let next = await Self.decode(GameState.self, from: data) {
+            apply(next)
+        }
+        forcePublishForAction()
+        return (res.ok, res.reason)
+    }
+
+    /// v17.6.0 宗主附庸深度交互（征召仆从军 / 调整贡率 / 和平兼并）。
+    func levyVassalArmy(overlord: Int, vassal: Int) async -> (ok: Bool, reason: String) {
+        let res = await native.levyVassalArmy(overlord: overlord, vassal: vassal)
+        if let data = res.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
+        forcePublishForAction()
+        return (res.ok, res.reason)
+    }
+
+    func setVassalTribute(overlord: Int, vassal: Int, rate: Double) async -> (ok: Bool, reason: String) {
+        let res = await native.setVassalTribute(overlord: overlord, vassal: vassal, rate: rate)
+        if let data = res.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
+        forcePublishForAction()
+        return (res.ok, res.reason)
+    }
+
+    func annexVassal(overlord: Int, vassal: Int) async -> (ok: Bool, reason: String) {
+        let res = await native.annexVassal(overlord: overlord, vassal: vassal)
+        if let data = res.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
+        forcePublishForAction()
+        return (res.ok, res.reason)
+    }
+
     /// v17.4.0 读取当前剧本全部重大历史事件的形势条件进度快照（供史记·风云推演台展示）。
     func historicalEventStatuses() async -> (freedom: String, items: [HistoricalEvents.EventStatusSnapshot]) {
         struct TrackerPayload: Decodable {

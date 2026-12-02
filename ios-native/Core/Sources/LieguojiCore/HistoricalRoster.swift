@@ -1523,6 +1523,9 @@ public enum HistoricalRoster {
               p("范雎", "范", "雎", "应侯·丞相", 45, 62, 92, 95, 84, ["MasterDiplomat", "Administrator", "Visionary"], "Chancellor", "客卿丞相·远交近攻"),
               p("王龁", "王", "龁", "左庶长", 42, 86, 68, 60, 78, ["Brave", "BattleHardened", "Veteran"], "WarCommander", "长平副帅"),
               p("蒙骜", "蒙", "骜", "上卿", 46, 84, 70, 65, 80, ["BattleHardened", "Diligent", "Tactician"], "WarCommander", "蒙氏将门先祖"),
+              p("王翦", "王", "翦", "武成侯·上将军", 34, 97, 84, 76, 90, ["Genius", "Strategist", "Patient", "Conqueror"], "WarCommander", "战国四大名将·平赵楚主帅"),
+              p("蒙恬", "蒙", "恬", "内史·长城大将", 26, 91, 82, 74, 88, ["Brave", "BattleHardened", "Tactician"], "WarCommander", "北逐匈奴·修筑长城"),
+              p("李斯", "李", "斯", "客卿·廷尉", 28, 56, 95, 88, 82, ["Lawgiver", "Administrator", "Visionary"], "Diplomat", "废分封行郡县·书同文"),
               p("魏冉", "芈", "冉", "穰侯", 54, 78, 84, 76, 80, ["Administrator", "Ambitious", "Financier"], "Treasurer", "宣太后异父弟"),
           ],
           families: [
@@ -1740,6 +1743,11 @@ public enum HistoricalRoster {
               p("曹仁", "曹", "仁", "征南将军", 40, 89, 74, 68, 84, ["BattleHardened", "Patient", "Veteran"], "WarCommander", "宗室第一守将"),
               p("张郃", "张", "郃", "征西车骑将军", 41, 88, 70, 66, 80, ["Tactician", "Veteran", "BattleHardened"], "WarCommander", "巧变善阵名将"),
               p("徐晃", "徐", "晃", "右将军", 39, 87, 72, 66, 80, ["Just", "BattleHardened", "Veteran"], "WarCommander", "周亚夫之风"),
+              p("荀攸", "荀", "攸", "中军师", 51, 84, 92, 88, 84, ["Genius", "Strategist", "Patient"], "Diplomat", "十二奇策谋主"),
+              p("贾诩", "贾", "诩", "太中大夫·谋主", 61, 86, 90, 86, 78, ["Genius", "Strategist", "Patient"], "Chancellor", "毒士算无遗策"),
+              p("许褚", "许", "褚", "虎卫中郎将", 38, 91, 52, 50, 80, ["Brave", "BattleHardened"], "WarCommander", "虎痴亲卫悍将"),
+              p("乐进", "乐", "进", "折冲将军", 42, 86, 66, 60, 80, ["Brave", "BattleHardened", "Veteran"], "WarCommander", "每战先登五子良将"),
+              p("于禁", "于", "禁", "左将军", 44, 85, 76, 64, 78, ["IronFist", "Veteran", "Diligent"], "WarCommander", "治军严整五子良将"),
           ],
           families: [
               f("曹", "沛国曹氏", 92, 80, ruling: true),
@@ -1767,6 +1775,10 @@ public enum HistoricalRoster {
               p("陆逊", "陆", "逊", "海昌屯田都尉", 25, 93, 89, 86, 88, ["Genius", "Strategist", "Patient", "Administrator"], "WarCommander", "江东社稷之臣"),
               p("甘宁", "甘", "宁", "折冲将军", 33, 90, 58, 62, 84, ["Brave", "NavalMastery", "BattleHardened"], "Admiral", "锦帆水师悍将"),
               p("程普", "程", "普", "荡寇将军", 55, 84, 72, 70, 82, ["Veteran", "BattleHardened", "ShipMaster"], "WarCommander", "三世老将"),
+              p("黄盖", "黄", "盖", "武锋中郎将", 54, 86, 68, 66, 84, ["Brave", "Veteran", "NavalMastery"], "Admiral", "赤壁火攻先锋"),
+              p("太史慈", "太史", "慈", "建昌都尉", 42, 92, 68, 66, 88, ["Brave", "BattleHardened", "Just"], "WarCommander", "江东神射第一猛将"),
+              p("周泰", "周", "泰", "平虏将军", 38, 88, 56, 54, 80, ["Brave", "BattleHardened", "Stubborn"], "WarCommander", "十二创护主悍将"),
+              p("凌统", "凌", "统", "承烈都尉", 24, 87, 68, 66, 84, ["Brave", "Tactician"], "WarCommander", "江东少壮名将"),
               p("张昭", "张", "昭", "长史", 52, 54, 91, 84, 82, ["Administrator", "Lawgiver", "Just", "Scholar"], "Chancellor", "内事不决问张昭"),
           ],
           families: [
@@ -1942,6 +1954,10 @@ public enum HistoricalRoster {
               p("封常清", "封", "常清", "范阳平卢节度使", 50, 84, 78, 72, 78, ["Diligent", "Tactician", "Just"], "WarCommander", "高仙芝搭档"),
               p("颜真卿", "颜", "真卿", "平原太守", 46, 76, 88, 84, 92, ["Just", "Scholar", "Brave", "Beloved"], "Diplomat", "义军领袖·书圣"),
               p("张巡", "张", "巡", "真源令·睢阳守将", 46, 90, 78, 70, 90, ["Brave", "Stubborn", "Tactician"], "WarCommander", "铁血守睢阳"),
+              p("李嗣业", "李", "嗣业", "安西陌刀大将", 44, 94, 68, 62, 88, ["Brave", "BattleHardened", "Conqueror"], "WarCommander", "香积寺陌刀第一猛将"),
+              p("仆固怀恩", "仆固", "怀恩", "朔方大将", 42, 91, 70, 66, 82, ["Brave", "BattleHardened", "Tactician"], "WarCommander", "平叛先锋铁骑帅"),
+              p("李晟", "李", "晟", "西平郡王·神策大将", 32, 92, 80, 74, 88, ["Strategist", "BattleHardened", "Just"], "WarCommander", "收复长安中兴名帅"),
+              p("李愬", "李", "愬", "唐邓节度使", 28, 91, 82, 78, 86, ["Genius", "Tactician", "Patient"], "WarCommander", "雪夜入蔡州平淮西"),
               p("杨国忠", "杨", "国忠", "右相", 50, 52, 74, 68, 64, ["Financier", "Greedy", "Ambitious"], "Chancellor", "贵妃从兄·右相"),
           ],
           families: [
@@ -2113,6 +2129,9 @@ public enum HistoricalRoster {
               p("李宝", "李", "宝", "两浙西路马步军副总管", 36, 87, 70, 66, 82, ["NavalMastery", "ShipMaster", "Brave"], "Admiral", "唐岛海战火器水师名将"),
               p("秦桧", "秦", "桧", "尚书左仆射·太师", 52, 46, 82, 80, 68, ["Administrator", "Diplomatic", "Dovish"], "Chancellor", "绍兴宰执"),
               p("辛弃疾", "辛", "弃疾", "稼轩居士·抗金豪杰", 24, 88, 84, 78, 90, ["Brave", "Scholar", "Hawkish", "Charismatic"], "Diplomat", "飞虎军统帅"),
+              p("孟珙", "孟", "珙", "京湖制置大使", 30, 95, 86, 80, 90, ["Genius", "Strategist", "BattleHardened", "Just"], "WarCommander", "联蒙灭金·南宋机动防御大师"),
+              p("余玠", "余", "玠", "四川安抚制置使", 32, 90, 90, 82, 88, ["Strategist", "Administrator", "Visionary"], "WarCommander", "筑钓鱼城山城防御体系"),
+              p("毕再遇", "毕", "再遇", "镇江都统制", 36, 89, 72, 68, 84, ["Brave", "Tactician", "BattleHardened"], "WarCommander", "开禧北伐常胜悍将"),
           ],
           families: [
               f("赵", "天水赵氏", 90, 80, ruling: true),
@@ -2172,6 +2191,9 @@ public enum HistoricalRoster {
           notables: [
               p("忽图剌", "乞颜", "忽图剌", "猛将", 34, 88, 66, 62, 82, ["Brave", "BattleHardened"], "WarCommander", "合不勒之子"),
               p("把儿坛", "乞颜", "把儿坛", "把阿秃儿", 32, 84, 70, 68, 80, ["Brave", "Tactician"], "WarCommander", "也速该之父"),
+              p("速不台", "兀良哈", "速不台", "四狗之首·万户", 28, 98, 84, 74, 90, ["Genius", "Strategist", "Conqueror", "BattleHardened"], "WarCommander", "横扫欧亚一代军神"),
+              p("哲别", "别速惕", "哲别", "先锋万户", 30, 95, 72, 70, 88, ["Brave", "Tactician", "BattleHardened"], "WarCommander", "神箭骑射奇袭大师"),
+              p("木华黎", "札剌亦儿", "木华黎", "太师国王", 32, 94, 88, 84, 90, ["Strategist", "Administrator", "NaturalLeader"], "Chancellor", "经略中原蒙古统帅"),
           ],
           families: [
               f("孛儿只斤", "乞颜孛儿只斤部", 86, 80, ruling: true),
@@ -2260,6 +2282,9 @@ public enum HistoricalRoster {
               p("泷川一益", "泷川", "一益", "左近将监", 35, 86, 76, 78, 78, ["Tactician", "BattleHardened"], "WarCommander", "进退看泷川"),
               p("明智光秀", "明智", "光秀", "日向守", 32, 87, 88, 86, 82, ["Scholar", "Tactician", "Administrator"], "Diplomat", "智将十兵卫"),
               p("前田利家", "前田", "利家", "又左卫门", 22, 88, 80, 78, 86, ["Brave", "BattleHardened", "Charismatic"], "WarCommander", "枪之又左"),
+              p("竹中半兵卫", "竹中", "重治", "今孔明·军师", 18, 92, 88, 84, 86, ["Genius", "Strategist", "Tactician"], "WarCommander", "战国双璧智将"),
+              p("黑田官兵卫", "黑田", "孝高", "如水·军师", 18, 91, 92, 90, 86, ["Genius", "MasterDiplomat", "Strategist"], "Diplomat", "天下调略第一谋主"),
+              p("九鬼嘉隆", "九鬼", "嘉隆", "水军大将", 19, 86, 72, 68, 80, ["NavalMastery", "ShipMaster", "Brave"], "Admiral", "铁甲船水军统帅"),
           ],
           families: [
               f("织田", "织田本家", 90, 80, ruling: true),
@@ -2726,6 +2751,10 @@ public enum HistoricalRoster {
               p("若阿尚·缪拉", "缪拉", "若阿尚", "那不勒斯国王·元帅", 45, 91, 64, 70, 92, ["Brave", "BattleHardened", "Charismatic"], "WarCommander", "第一骑兵元帅"),
               p("米歇尔·内伊", "内伊", "米歇尔", "莫斯科河亲王·元帅", 43, 90, 64, 62, 92, ["Brave", "BattleHardened", "NaturalLeader"], "WarCommander", "勇士中之勇士"),
               p("路易·贝尔蒂埃", "贝尔蒂埃", "路易·亚历山大", "帝国总参谋长", 58, 84, 92, 76, 80, ["Administrator", "Diligent", "Strategist"], "Treasurer", "拿破仑首席参谋长"),
+              p("让-德-迪厄·苏尔特", "苏尔特", "让", "达尔马提亚公爵·元帅", 43, 91, 86, 74, 84, ["Strategist", "Administrator", "BattleHardened"], "WarCommander", "欧陆铁腕军团司令"),
+              p("路易·絮歇", "絮歇", "路易-加布里埃尔", "阿尔布费拉公爵·元帅", 42, 92, 88, 78, 86, ["Tactician", "Administrator", "Just"], "WarCommander", "半岛战区常胜元帅"),
+              p("欧仁·博阿尔内", "博阿尔内", "欧仁", "意大利副王·大将", 31, 88, 84, 80, 88, ["Brave", "Diligent", "Just"], "WarCommander", "第四军团稳健名帅"),
+              p("尼古拉·乌迪诺", "乌迪诺", "尼古拉", "雷焦公爵·元帅", 45, 86, 70, 66, 84, ["Brave", "BattleHardened", "Veteran"], "WarCommander", "百战负伤帝国元帅"),
               p("夏尔·塔列朗", "塔列朗", "夏尔·莫里斯", "外交大臣", 58, 52, 86, 95, 86, ["MasterDiplomat", "Visionary", "Patient"], "Diplomat", "欧洲外交奇才"),
           ],
           families: [
@@ -2817,6 +2846,7 @@ public enum HistoricalRoster {
               p("格布哈德·布吕歇尔", "布吕歇尔", "格布哈德", "陆军元帅", 62, 92, 64, 62, 92, ["Brave", "BattleHardened", "Veteran", "Hawkish"], "WarCommander", "前进元帅"),
               p("格哈德·沙恩霍斯特", "沙恩霍斯特", "格哈德", "总参谋长", 56, 90, 92, 80, 84, ["Genius", "Reformer", "Strategist", "Visionary"], "Chancellor", "普鲁士军事改革之父"),
               p("奥古斯特·格奈森瑙", "格奈森瑙", "奥古斯特", "陆军元帅", 51, 91, 86, 78, 86, ["Strategist", "Tactician", "Diligent"], "WarCommander", "现代总参谋部奠基者"),
+              p("卡尔·克劳塞维茨", "克劳塞维茨", "卡尔", "战争论兵学家", 32, 92, 86, 78, 82, ["Genius", "Strategist", "Scholar"], "WarCommander", "近代军事哲学奠基人"),
               p("卡尔·哈登贝格", "哈登贝格", "卡尔·奥古斯特", "王国宰相", 60, 56, 90, 88, 82, ["Administrator", "Reformer", "Financier"], "Treasurer", "普鲁士改革宰相"),
           ],
           families: [

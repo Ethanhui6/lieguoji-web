@@ -1912,6 +1912,7 @@ public enum HistoricalEvents {
         if !r.regimes.initialProvCounts.isNull {
             r.regimes.initialProvCounts[newNid] = JS(provIds.count)
         }
+        HistoricalDepthV176.ensureDistinctIdentity(r, nationId: newNid)
 
         // 建立宗主附庸 + 锁盟 + 驻防兵团（绝不对 overlord↔source 停战！反而让新傀儡协同宗主继续对敌作战 #075）
         forceHistoricalPeace(r, a: overlord, b: newNid)

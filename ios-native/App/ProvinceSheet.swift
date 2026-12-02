@@ -580,6 +580,98 @@ struct ProvinceSheet: View {
 
         // 五槽州郡基建（水利 / 商埠 / 关隘 / 船坞 / 学院）与特产战略实效
         if let info {
+            if let lm = info.landmark {
+                SectionLabel("历史名城战略地标")
+                Group2 {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            InkIcon(glyph: .crown, size: 15, weight: 1.7).foregroundStyle(Theme.gold)
+                            Text(lm.title).font(Theme.serif(16)).foregroundStyle(Theme.ink)
+                            Spacer()
+                            PaperTag(text: "守城 +\(lm.defensePct)%", color: Theme.seal, size: 11)
+                        }
+                        Text(lm.lore).font(Theme.caption).foregroundStyle(Theme.ink2).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 10) {
+                            PaperTag(text: "商税 +\(lm.taxPct)%", color: Theme.gold, size: 11)
+                            PaperTag(text: "补给 +\(lm.supplyPct)%", color: Theme.jade, size: 11)
+                        }
+                    }
+                    .padding(.horizontal, 4).padding(.vertical, 12)
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+            }
+            if let demo = info.demographics, !demo.shares.isEmpty {
+                SectionLabel("民族构成与治边方略")
+                Group2 {
+                    VStack(alignment: .leading, spacing: 10) {
+                        // 分段民族比例条（宣纸三色克制系）
+                        GeometryReader { geo in
+                            let w = max(1, geo.size.width)
+                            HStack(spacing: 1.5) {
+                                ForEach(Array(demo.shares.enumerated()), id: \.element.id) { idx, row in
+                                    let segColor: Color = row.isRuler ? Theme.jade : (idx == 0 ? Theme.seal : (idx == 1 ? Theme.gold : Theme.ink2.opacity(0.55)))
+                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                        .fill(segColor)
+                                        .frame(width: max(4, w * CGFloat(row.percent) / 100.0))
+                                }
+                            }
+                        }
+                        .frame(height: 8)
+
+                        // 图例明细
+                        HStack(spacing: 10) {
+                            ForEach(demo.shares) { row in
+                                HStack(spacing: 4) {
+                                    Circle()
+                                        .fill(row.isRuler ? Theme.jade : Theme.gold)
+                                        .frame(width: 6, height: 6)
+                                    Text("\(row.label) \(row.percent)%")
+                                        .font(Theme.caption)
+                                        .foregroundStyle(row.isRuler ? Theme.ink : Theme.ink2)
+                                        .monospacedDigit()
+                                }
+                            }
+                            Spacer()
+                        }
+
+                        Text("税赋 \(demo.taxPct >= 0 ? "+" : "")\(demo.taxPct)% · 兵源 \(demo.manpowerPct >= 0 ? "+" : "")\(demo.manpowerPct)% · 民怨 \(demo.unrestDelta >= 0 ? "+" : "")\(demo.unrestDelta)")
+                            .font(Theme.caption)
+                            .foregroundStyle(demo.taxPct < -8 ? Theme.seal : Theme.ink2)
+                            .monospacedDigit()
+
+                        Divider2()
+                        HStack(spacing: 8) {
+                            ForEach(Demographics.EthnicPolicy.allCases, id: \.rawValue) { pol in
+                                let active = (demo.policy == pol.rawValue)
+                                Button {
+                                    GameFeel.shared.tap()
+                                    Task {
+                                        let err = await model.setEthnicPolicy(province: province, policy: pol.rawValue)
+                                        await reloadNow()
+                                        report(err, "已改行「\(pol.label)」")
+                                    }
+                                } label: {
+                                    Text(pol.label)
+                                        .font(Theme.label)
+                                        .foregroundStyle(active ? Theme.paperLight : Theme.ink)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 36)
+                                        .background(active ? Theme.seal : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(active ? Theme.seal : Theme.line, lineWidth: 0.75))
+                                }
+                                .buttonStyle(PressStyle())
+                            }
+                        }
+                        Text(demo.policySummary)
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 4).padding(.vertical, 12)
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+            }
             alignedInfraSection(info: info)
         }
 

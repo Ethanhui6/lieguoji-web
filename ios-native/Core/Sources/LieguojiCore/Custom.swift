@@ -377,6 +377,8 @@ public enum Regimes {
         Shipyards.month(r)
         WorldDepth.month(r, key: key)
         NuclearWarfare.month(r, key: key)
+        Demographics.month(r, key: key)
+        HistoricalDepthV176.month(r, key: key)
     }
 
     /// 国家加成 (自定义), in percent: income, attack, defense, growth (a year), speed. nil when unset.
@@ -412,6 +414,10 @@ public enum Regimes {
             let docMod = MilitaryDoctrines.combatModifiers(r, attacker: attacker, victim: victim)
             a += docMod.attackPct
             d += docMod.defensePct
+            let gsA = HistoricalDepthV176.grandStrategy(r, nationId: attacker)
+            let gsD = HistoricalDepthV176.grandStrategy(r, nationId: victim)
+            a += gsA.attackPct
+            d += gsD.defensePct
         }
         let ratio: Double
         if appMode {
@@ -1040,8 +1046,10 @@ extension NativeEngine {
             guard ids.indices.contains(index) else { return 1.0 }
             return Naval.amphibiousSpeedFactor(r, nation: ids[index])
         }
-        // A state's temper, times the world's war frequency (天下规则).
-        DeclarationEngine.temper = { id in Regimes.temper(r, id) * Regimes.rule(r, "war") * Tuning.current.warEagerness }
+        // A state's temper, times the world's war frequency (天下规则) and its grand strategy posture.
+        DeclarationEngine.temper = { id in
+            Regimes.temper(r, id) * Regimes.rule(r, "war") * Tuning.current.warEagerness * HistoricalDepthV176.grandStrategy(r, nationId: id).warTemperMultiplier
+        }
         DeclarationEngine.pact = { a, b in
             let ids = DeclarationEngine.nationIds
             let nidA: String

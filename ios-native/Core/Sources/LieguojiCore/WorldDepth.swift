@@ -103,6 +103,16 @@ public enum WorldDepth {
         // 战略特产「海盐(5) / 丝绸(6) / 香料(8)」带来产区商税 +18%
         let sp = Trade.of(r, provinceId)
         if sp == 5 || sp == 6 || sp == 8 { mult *= 1.18 }
+        if UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy,
+           let prov = r.world.provinces.asArray.first(where: { $0.id.asString == provinceId }) {
+            mult *= Demographics.snapshot(r, province: prov).taxMultiplier
+            if let lm = HistoricalDepthV176.landmark(in: r, province: prov) {
+                mult *= (1.0 + lm.taxBonusPct / 100.0)
+            }
+            if let ctrl = prov.controller.optionalString, !ctrl.isEmpty {
+                mult *= HistoricalDepthV176.grandStrategy(r, nationId: ctrl).taxMultiplier
+            }
+        }
         return mult
     }
 

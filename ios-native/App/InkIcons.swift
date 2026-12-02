@@ -26,6 +26,9 @@ enum InkGlyph: String, CaseIterable {
     case trench, hill, plateau, peak
     // 17.2.0 专业舆图制图 3 枚新笔刷图标（分支河流笔、地质山脊笔、自然海岸雕琢笔）
     case river, ridge, coast
+    // 17.3.0 建世舆图与战略 16 枚工笔细墨图标（大陆/列岛/内海/海峡/种子簿/星标/导入/战略/合兵/放大/罗盘/航道/边疆/附庸/盟约/时代）
+    case continent, archipelago, inlandSea, strait, seedBook, star, mapImport, strategy
+    case mergeArmy, zoomIn, compass, waterway, frontier, puppet, treaty, era
 }
 
 struct InkIcon: View {
@@ -96,8 +99,10 @@ struct InkIcon: View {
         case .chevronDown: return .chevronDown
         case .chevronRight: return .chevronRight
         case .computer: return .computer
-        // 地形工坊 15 枚专用几何地貌笔刷保留既有规范矢量路径
-        case .sea, .trench, .lake, .plain, .hill, .plateau, .mountain, .peak, .island, .raise, .lower, .smooth, .river, .ridge, .coast:
+        // 地形工坊 15 枚专用几何地貌笔刷 + 17.3.0 16 枚舆图与战略工笔矢量图标
+        case .sea, .trench, .lake, .plain, .hill, .plateau, .mountain, .peak, .island, .raise, .lower, .smooth, .river, .ridge, .coast,
+             .continent, .archipelago, .inlandSea, .strait, .seedBook, .star, .mapImport, .strategy,
+             .mergeArmy, .zoomIn, .compass, .waterway, .frontier, .puppet, .treaty, .era:
             return nil
         }
     }
@@ -397,7 +402,9 @@ struct InkAccentPath: Shape {
         case .raise, .lower, .smooth, .menu, .close,
              .search, .settings, .refresh, .importSave, .brush, .anchor, .retreat, .march,
              .plus, .minus, .trash, .swap, .calendar, .save, .export, .sound, .speed, .person, .peace,
-             .chevronDown, .chevronRight:
+             .chevronDown, .chevronRight,
+             .continent, .archipelago, .inlandSea, .strait, .seedBook, .star, .mapImport, .strategy,
+             .mergeArmy, .zoomIn, .compass, .waterway, .frontier, .puppet, .treaty, .era:
             break
         }
         return p
@@ -482,6 +489,104 @@ struct InkPath: Shape {
             p.addCurve(to: pt(7.6, 20.0), control1: pt(16.2, 14.0), control2: pt(11.6, 17.8))
             p.move(to: pt(15.6, 8.0)); p.addQuadCurve(to: pt(19.6, 8.0), control: pt(17.6, 6.6))
             p.move(to: pt(15.0, 16.4)); p.addQuadCurve(to: pt(19.8, 16.4), control: pt(17.4, 15.0))
+        case .continent:
+            // 宏大洲陆：宽阔陆块轮廓与内陆山脉。
+            p.move(to: pt(4.0, 10.5)); p.addQuadCurve(to: pt(10.5, 4.6), control: pt(5.5, 5.2))
+            p.addQuadCurve(to: pt(19.4, 9.2), control: pt(16.2, 4.4))
+            p.addQuadCurve(to: pt(17.2, 18.4), control: pt(20.6, 14.6))
+            p.addQuadCurve(to: pt(6.2, 17.8), control: pt(11.8, 20.4))
+            p.closeSubpath()
+            p.move(to: pt(8.4, 13.0)); p.addLine(to: pt(11.4, 9.2)); p.addLine(to: pt(14.4, 13.0))
+        case .archipelago:
+            // 星罗列岛：三岛错落与弧形海波。
+            p.addEllipse(in: CGRect(origin: pt(4.0, 5.2), size: CGSize(width: 6.4 * k, height: 4.8 * k)))
+            p.addEllipse(in: CGRect(origin: pt(13.2, 7.6), size: CGSize(width: 6.6 * k, height: 5.0 * k)))
+            p.addEllipse(in: CGRect(origin: pt(8.4, 14.2), size: CGSize(width: 5.6 * k, height: 4.4 * k)))
+            p.move(to: pt(4.0, 18.8)); p.addQuadCurve(to: pt(8.0, 18.8), control: pt(6.0, 17.4))
+            p.move(to: pt(15.2, 17.4)); p.addQuadCurve(to: pt(19.6, 17.4), control: pt(17.4, 16.0))
+        case .inlandSea:
+            // 内海环陆：外环大陆与中央内海波纹。
+            p.addRoundedRect(in: CGRect(origin: pt(3.8, 4.4), size: CGSize(width: 16.4 * k, height: 15.2 * k)), cornerSize: CGSize(width: 4.5 * k, height: 4.5 * k))
+            p.addEllipse(in: CGRect(origin: pt(8.0, 8.2), size: CGSize(width: 8.0 * k, height: 7.6 * k)))
+            p.move(to: pt(15.8, 12.0)); p.addLine(to: pt(20.4, 12.0))
+        case .strait:
+            // 双陆夹峡：东西双岸与中央咽喉水道。
+            p.move(to: pt(4.0, 4.4)); p.addQuadCurve(to: pt(9.8, 12.0), control: pt(10.6, 8.2)); p.addQuadCurve(to: pt(4.2, 19.6), control: pt(9.2, 16.2))
+            p.move(to: pt(20.0, 4.4)); p.addQuadCurve(to: pt(14.2, 12.0), control: pt(13.4, 8.2)); p.addQuadCurve(to: pt(19.8, 19.6), control: pt(14.8, 16.2))
+            p.move(to: pt(12.0, 5.2)); p.addLine(to: pt(12.0, 18.8))
+        case .seedBook:
+            // 山河种子簿：线装书页与书签。
+            p.addRoundedRect(in: CGRect(origin: pt(5.0, 3.8), size: CGSize(width: 14.0 * k, height: 16.4 * k)), cornerSize: CGSize(width: 2.0 * k, height: 2.0 * k))
+            p.move(to: pt(8.4, 3.8)); p.addLine(to: pt(8.4, 20.2))
+            p.move(to: pt(11.0, 8.4)); p.addLine(to: pt(16.4, 8.4))
+            p.move(to: pt(11.0, 12.0)); p.addLine(to: pt(16.4, 12.0))
+            p.move(to: pt(11.0, 15.6)); p.addLine(to: pt(14.6, 15.6))
+        case .star:
+            // 典藏星标：五角墨星。
+            let cx: CGFloat = 12, cy: CGFloat = 12, rOut: CGFloat = 8.2, rIn: CGFloat = 3.6
+            for i in 0..<10 {
+                let ang = CGFloat(i) * (.pi / 5) - .pi / 2
+                let rad = i % 2 == 0 ? rOut : rIn
+                let x = cx + cos(ang) * rad, y = cy + sin(ang) * rad
+                if i == 0 { p.move(to: pt(x, y)) } else { p.addLine(to: pt(x, y)) }
+            }
+            p.closeSubpath()
+        case .mapImport:
+            // 舆图导入：卷图与入框箭。
+            p.move(to: pt(4.4, 5.8)); p.addLine(to: pt(9.5, 4.4)); p.addLine(to: pt(14.5, 6.2)); p.addLine(to: pt(19.6, 4.8))
+            p.addLine(to: pt(19.6, 17.8)); p.addLine(to: pt(14.5, 19.2)); p.addLine(to: pt(9.5, 17.4)); p.addLine(to: pt(4.4, 18.8)); p.closeSubpath()
+            p.move(to: pt(12.0, 8.6)); p.addLine(to: pt(12.0, 15.2))
+            p.move(to: pt(9.4, 12.6)); p.addLine(to: pt(12.0, 15.4)); p.addLine(to: pt(14.6, 12.6))
+        case .strategy:
+            // 国家方略：棋盘坐标与箭头推演。
+            p.addRoundedRect(in: CGRect(origin: pt(4.2, 4.2), size: CGSize(width: 15.6 * k, height: 15.6 * k)), cornerSize: CGSize(width: 2.2 * k, height: 2.2 * k))
+            p.move(to: pt(7.2, 16.4)); p.addQuadCurve(to: pt(16.6, 7.6), control: pt(10.0, 9.0))
+            p.move(to: pt(12.8, 7.4)); p.addLine(to: pt(16.8, 7.4)); p.addLine(to: pt(16.8, 11.4))
+            p.addEllipse(in: CGRect(origin: pt(6.2, 15.0), size: CGSize(width: 2.4 * k, height: 2.4 * k)))
+        case .mergeArmy:
+            // 双军合兵：两翼会师箭头合流。
+            p.move(to: pt(5.4, 18.8)); p.addQuadCurve(to: pt(12.0, 11.4), control: pt(6.4, 13.6))
+            p.move(to: pt(18.6, 18.8)); p.addQuadCurve(to: pt(12.0, 11.4), control: pt(17.6, 13.6))
+            p.move(to: pt(12.0, 11.4)); p.addLine(to: pt(12.0, 4.6))
+            p.move(to: pt(8.8, 7.8)); p.addLine(to: pt(12.0, 4.4)); p.addLine(to: pt(15.2, 7.8))
+        case .zoomIn:
+            // 舆图放大详览：圆镜与十字加号。
+            p.addEllipse(in: CGRect(origin: pt(4.2, 4.2), size: CGSize(width: 12.2 * k, height: 12.2 * k)))
+            p.move(to: pt(14.8, 14.8)); p.addLine(to: pt(19.8, 19.8))
+            p.move(to: pt(10.3, 7.4)); p.addLine(to: pt(10.3, 13.2))
+            p.move(to: pt(7.4, 10.3)); p.addLine(to: pt(13.2, 10.3))
+        case .compass:
+            // 航海罗盘：外环与菱形磁针。
+            p.addEllipse(in: CGRect(origin: pt(3.8, 3.8), size: CGSize(width: 16.4 * k, height: 16.4 * k)))
+            p.move(to: pt(12.0, 6.2)); p.addLine(to: pt(14.2, 12.0)); p.addLine(to: pt(12.0, 17.8)); p.addLine(to: pt(9.8, 12.0)); p.closeSubpath()
+        case .waterway:
+            // 航道运河：双曲水波与船帆。
+            p.move(to: pt(12.0, 4.2)); p.addLine(to: pt(12.0, 13.6)); p.addLine(to: pt(17.2, 11.4)); p.closeSubpath()
+            p.move(to: pt(4.0, 16.2)); p.addCurve(to: pt(20.0, 16.2), control1: pt(8.5, 13.8), control2: pt(15.5, 18.6))
+            p.move(to: pt(5.4, 19.6)); p.addCurve(to: pt(18.6, 19.6), control1: pt(9.2, 17.6), control2: pt(14.8, 21.2))
+        case .frontier:
+            // 边疆关隘：双堡对峙与界线。
+            p.move(to: pt(4.0, 19.0)); p.addLine(to: pt(4.0, 9.2)); p.addLine(to: pt(8.6, 9.2)); p.addLine(to: pt(8.6, 19.0))
+            p.move(to: pt(15.4, 19.0)); p.addLine(to: pt(15.4, 9.2)); p.addLine(to: pt(20.0, 9.2)); p.addLine(to: pt(20.0, 19.0))
+            p.move(to: pt(8.6, 14.0)); p.addLine(to: pt(15.4, 14.0))
+            p.move(to: pt(12.0, 5.0)); p.addLine(to: pt(12.0, 11.2))
+        case .puppet:
+            // 附庸册封：上冠与连环印纽。
+            p.move(to: pt(6.2, 9.6)); p.addLine(to: pt(7.6, 5.2)); p.addLine(to: pt(12.0, 7.6)); p.addLine(to: pt(16.4, 5.2)); p.addLine(to: pt(17.8, 9.6)); p.closeSubpath()
+            p.move(to: pt(12.0, 9.6)); p.addLine(to: pt(12.0, 13.8))
+            p.addEllipse(in: CGRect(origin: pt(8.8, 13.8), size: CGSize(width: 6.4 * k, height: 5.6 * k)))
+        case .treaty:
+            // 盟约停战：双卷契合与朱印。
+            p.addRoundedRect(in: CGRect(origin: pt(4.4, 4.8), size: CGSize(width: 15.2 * k, height: 14.4 * k)), cornerSize: CGSize(width: 2.0 * k, height: 2.0 * k))
+            p.move(to: pt(7.6, 9.0)); p.addLine(to: pt(16.4, 9.0))
+            p.move(to: pt(7.6, 12.6)); p.addLine(to: pt(12.4, 12.6))
+            p.addEllipse(in: CGRect(origin: pt(13.2, 13.0), size: CGSize(width: 3.8 * k, height: 3.8 * k)))
+        case .era:
+            // 时代纪元：沙漏纪年。
+            p.move(to: pt(6.4, 4.4)); p.addLine(to: pt(17.6, 4.4))
+            p.move(to: pt(6.4, 19.6)); p.addLine(to: pt(17.6, 19.6))
+            p.move(to: pt(7.6, 4.4)); p.addQuadCurve(to: pt(12.0, 12.0), control: pt(7.8, 9.6)); p.addQuadCurve(to: pt(16.4, 4.4), control: pt(16.2, 9.6))
+            p.move(to: pt(7.6, 19.6)); p.addQuadCurve(to: pt(12.0, 12.0), control: pt(7.8, 14.4)); p.addQuadCurve(to: pt(16.4, 19.6), control: pt(16.2, 14.4))
         case .nation:
             // 重檐城楼：飞檐、殿柱、城台与门拱。
             p.move(to: pt(2.5, 8.6)); p.addQuadCurve(to: pt(12, 3.6), control: pt(8, 7.6)); p.addQuadCurve(to: pt(21.5, 8.6), control: pt(16, 7.6))

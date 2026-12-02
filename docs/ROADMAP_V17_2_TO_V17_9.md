@@ -64,39 +64,39 @@
 
 ### v17.3.0（Build 217）—— 建世页 UI/UX 优雅重塑 × 预览图秒开引擎 × 全局视觉对齐（#036 ～ #068）
 
-- [ ] `#036` 拆分 `PreviewWorld` 两阶段渐进管线（地形水系瞬出 + 政区后台平滑溶入）
-- [ ] `#037` 高度场与地形摘要 LRU 缓存（改国家数/切换视图零重算地形）
-- [ ] `#038` 后台预摇下 2 张种子预览队列（「换一方山河」0ms 瞬切）
-- [ ] `#039` 预览轻量采样代理加速 60K/120K 网格光栅化且保证 1:1 轮廓对齐
-- [ ] `#040` 参数滑块 80ms 智能防抖与任务抢占取消
-- [ ] `#041` 重写「新世界」整页信息架构（严格遵守 `docs/UI_DESIGN_SPEC.md`）
-- [ ] `#042` 重做顶部三段式模式切换器（浅绢轨道+亮宣滑块+朱砂微印）
-- [ ] `#043` 打造宋韵卷轴预览画框（鎏金细框+右上三态胶囊+右下摇图朱印）
-- [ ] `#044` 预览图下方极简地理勘测条（`EditorialValueText` 等宽混排）
-- [ ] `#045` 预览图支持轻点全屏详览与双指捏合缩放查河道关隘
-- [ ] `#046` 重做「精选剧本」横向古籍书签栏
-- [ ] `#047` 重做「山河格局」2×2 雅致微缩海图卡（无截断、严对齐）
-- [ ] `#048` 重做「列国规模（国家数/州郡数）」双联御卷滑块卡与快捷档位
-- [ ] `#049` 重做「外交态势 / 时代纪元」图文并排选择卡
-- [ ] `#050` 重做「文化圈筛选」（4 大快捷组 + 折叠 26 文化芯片）
-- [ ] `#051` 低频进阶选项统一收纳进 2 个带动态摘要的 `FoldSection`
-- [ ] `#052` 新增「山河种子簿」（最近 8 颗预览种子回退、收藏与复制分享码）
-- [ ] `#053` 底部固定宣纸起势操作坞（「自绘微调」+ 纯正朱砂「开卷建世」）
-- [ ] `#054` 统一「历史剧本」12 部剧本选择页视觉（按时代分组古籍舆图卡）
-- [ ] `#055` 统一「玩家工坊/自绘导入」页视觉并预留 MapChart 入口位
-- [ ] `#056` 升级 `PaperControls.swift` 全套基础控件对齐 `Theme.Layout` / `Theme.Control`
-- [ ] `#057` 清零业务 View 层残留 `.font(.system(...))` 与非标控件
-- [ ] `#058` `InkIcons.swift` 补齐 16 枚工笔细墨图标（河流/山脉/群岛/大陆/种子/导入/战略/合兵等）
-- [ ] `#059` 窄屏与横屏 iPad 建世页自适应双栏「左图右控」布局
-- [ ] `#060` 修复模式切换时预览图丢失或闪白帧
-- [ ] `#061` 点击「自绘编辑」直接复用已缓存高度场秒进画布
-- [ ] `#062` 核查全站弹窗顶底安全区留白与防误触
+- [x] `#036` 拆分 `PreviewWorld` 两阶段渐进管线（地形水系瞬出 + 政区后台平滑溶入）（`LieguojiCore/Preview.swift`, `App/TitleViews.swift`）
+- [x] `#037` 高度场与地形摘要 LRU 缓存（改国家数/切换视图零重算地形）（`LieguojiCore/Preview.swift`）
+- [x] `#038` 后台预摇下 2 张种子预览队列（「换一方山河」0ms 瞬切）（`App/TitleViews.swift`）
+- [x] `#039` 预览轻量采样代理加速 60K/120K 网格光栅化且保证 1:1 轮廓对齐（`PixelIndexCache`，`LieguojiCore/Preview.swift`）
+- [x] `#040` 参数滑块 80ms 智能防抖与任务抢占取消（`App/TitleViews.swift`）
+- [x] `#041` 重写「新世界」整页信息架构（严格遵守 `docs/UI_DESIGN_SPEC.md`）（`App/TitleViews.swift`）
+- [x] `#042` 重做顶部三段式模式切换器（浅绢轨道+亮宣滑块+朱砂微印）（`App/TitleViews.swift`）
+- [x] `#043` 打造宋韵卷轴预览画框（鎏金细框+右上三态胶囊+右下摇图朱印）（`App/TitleViews.swift`）
+- [x] `#044` 预览图下方极简地理勘测条（`EditorialValueText` 等宽混排 + 河流脉数）（`App/TitleViews.swift`）
+- [x] `#045` 预览图支持轻点全屏详览与双指捏合缩放查河道关隘（`AtlasFullPreviewSheet`，`App/TitleViews.swift`）
+- [x] `#046` 重做「精选剧本」横向古籍书签栏（`App/TitleViews.swift`）
+- [x] `#047` 重做「山河格局」2 列雅致微缩海图卡（6 套格局无截断、严对齐）（`App/TitleViews.swift`）
+- [x] `#048` 重做「列国规模（国家数/州郡数）」双联御卷滑块卡与快捷档位（`App/TitleViews.swift`）
+- [x] `#049` 重做「开局态势与命名」图文并排宣纸选择卡（`App/TitleViews.swift`）
+- [x] `#050` 重做「文明文化筛选」（4 大快捷组 + 折叠 26 文化芯片）（`App/TitleViews.swift`）
+- [x] `#051` 低频进阶选项统一收纳进 2 个带动态摘要的 `FoldSection`（`App/TitleViews.swift`）
+- [x] `#052` 新增「山河种子簿」（最近 8 颗预览种子回退、收藏与复制分享码）（`SeedHistoryBookSheet`，`App/TitleViews.swift`）
+- [x] `#053` 底部固定宣纸起势操作坞（「自绘微调」+ 纯正朱砂「开卷建世」）（`App/TitleViews.swift`）
+- [x] `#054` 统一「历史剧本」12 部剧本选择页视觉（按时代分组古籍舆图卡 + 折栏收拢配置）（`App/HistoricalWorkshopViews.swift`）
+- [x] `#055` 统一「玩家工坊/自绘导入」页视觉并预留 MapChart 入口位（`App/HistoricalWorkshopViews.swift`）
+- [x] `#056` 升级 `PaperControls.swift` 全套基础控件对齐 `Theme.Layout` / `Theme.Control` 与 ≥44pt 热区（`App/PaperControls.swift`）
+- [x] `#057` 清零业务 View 层残留 `.font(.system(...))` 与非标控件（修复 `HistoricalWorkshopViews.swift:1174` 与 `TitleViews.swift:1130` 元组 `ForEach`）
+- [x] `#058` `InkIcons.swift` 补齐 16 枚工笔细墨图标（大陆/列岛/内海/海峡/种子簿/星标/导入/战略/合兵/放大/罗盘/航道/边疆/附庸/盟约/时代）
+- [x] `#059` 窄屏与横屏 iPad 建世页自适应双栏「左图右控」布局（`App/TitleViews.swift`）
+- [x] `#060` 修复模式切换时预览图丢失或闪白帧（暖宣海色底衬 + `previousTerrain` 交叉淡入）
+- [x] `#061` 点击「自绘编辑」直接复用已缓存高度场秒进画布（`PreviewWorld.cachedHeights`，`App/GameModel.swift`）
+- [x] `#062` 核查全站弹窗顶底安全区留白与防误触（`safeAreaInset` 底坞 + ≥44pt 控件热区）
 - [x] `#063` 同步重写 `docs/UI_DESIGN_SPEC.md` 为 V17.2+ 权威 7 表规范
 - [x] `#064` `AGENTS.md` 新增强制引用 `docs/UI_DESIGN_SPEC.md` 规则
-- [ ] `#065` 建世页全链路古风微音效与触感反馈同步
-- [ ] `#066` 预览图无缝晕化衔接开局八笔水墨展卷动画
-- [ ] `#067` 补齐 `PreviewWorld` 两阶段管线与缓存命中单测
-- [ ] `#068` 升级至 `17.3.0` (Build `217`)，推送 CI 并核验建世页竖/横屏截图
+- [x] `#065` 建世页全链路古风微音效与触感反馈同步（`GameFeel.shared.tap` / `scrollOpen`）
+- [x] `#066` 预览图无缝晕化衔接开局八笔水墨展卷动画（`chosen.launchPreview = terrain` → `LaunchingBackdropView`）
+- [x] `#067` 补齐 `PreviewWorld` 两阶段管线与缓存命中单测（`Core/Tests/LieguojiCoreTests/V173OverhaulTests.swift`）
+- [x] `#068` 升级至 `17.3.0` (Build `217`)，推送 CI 并核验建世页竖/横屏截图
 
 ### v17.4.0（Build 218）—— 形势触发事件引擎 × 傀儡/停战根治 × AI 战前布防（#069 ～ #103）
 

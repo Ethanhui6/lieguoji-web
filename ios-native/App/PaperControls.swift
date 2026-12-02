@@ -79,11 +79,15 @@ struct PaperStepper: View {
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 12) {
-                HStack(spacing: 8) { Glyph.icon(title, size: 15); Text(title).font(Theme.section).foregroundStyle(Theme.ink2) }
+                HStack(spacing: 8) {
+                    Glyph.icon(title, size: 15).frame(width: Theme.Layout.iconGutter, alignment: .center)
+                    Text(title).font(Theme.body).foregroundStyle(Theme.ink2)
+                }
                 Spacer()
                 stepButton("minus", -1)
-                Text("\(value) \(unit)").font(Theme.title).foregroundStyle(Theme.ink).frame(minWidth: 64)
-                    .monospacedDigit().contentTransition(.numericText()).animation(Motion.tap, value: value)
+                EditorialValueText(unit.isEmpty ? "\(value)" : "\(value)\(unit)", size: 17, color: Theme.ink)
+                    .frame(minWidth: 64)
+                    .contentTransition(.numericText()).animation(Motion.tap, value: value)
                 stepButton("plus", 1)
             }
             // The bare track for big moves: the title and the value are already on the line above.
@@ -97,9 +101,10 @@ struct PaperStepper: View {
         return Button { change(delta) } label: {
             InkIcon(glyph: delta < 0 ? .minus : .plus, size: 14, weight: 1.85)
                 .foregroundStyle(enabled ? Theme.ink : Theme.ink2.opacity(0.4))
-                .frame(width: 46, height: 38)
-                .background(Theme.paper2, in: Capsule()).overlay(Capsule().stroke(Theme.line))
-                .contentShape(Capsule())
+                .frame(width: 44, height: 44)
+                .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.line, lineWidth: 0.75))
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
         .onLongPressGesture(minimumDuration: 0.38, maximumDistance: 8, pressing: { pressing in
@@ -163,9 +168,9 @@ struct NationGrid: View {
                         RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Names.color(map.meta.nations[n].color)).frame(width: 12, height: 12)
                         Text(map.meta.nations[n].name).font(Theme.body).lineLimit(1).minimumScaleFactor(0.7)
                     }
-                    .foregroundStyle(Theme.ink).frame(maxWidth: .infinity).frame(height: 38)
-                    .background(on ? Theme.wash : Theme.paper2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(on ? Theme.seal : Theme.line, lineWidth: on ? 2 : 1))
+                    .foregroundStyle(Theme.ink).frame(maxWidth: .infinity).frame(minHeight: 40)
+                    .background(on ? Theme.wash : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Theme.seal : Theme.hairline, lineWidth: on ? 1.5 : 0.75))
                 }
                 .buttonStyle(PressStyle())
             }

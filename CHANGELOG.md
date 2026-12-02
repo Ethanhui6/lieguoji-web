@@ -1,5 +1,30 @@
 # 更新日志
 
+## 17.3.0 (Build 217)
+
+### 建世页宋韵 UI/UX 全面重塑 × 预览图四级缓存秒开引擎 × 全屏捏合详览与种子簿 × 六大地形格局海平面精准校准
+
+#### 1. 预览图秒开引擎：两阶段渐进渲染 + 四级缓存 + 2 种子后台预摇队列（`Preview.swift`, `TitleViews.swift`, `GameModel.swift`）
+- **四级线程安全缓存**：新增像素→网格索引表缓存（`PixelIndexCache`）、地形与树状水系 LRU 缓存（16 项）及 1:1 政区划分 LRU 缓存（16 项），切视图、改国家数或点「自绘微调」零重复地形/水文计算，并让历史剧本缩略图同步提速。
+- **两阶段渐进渲染管线（`fastPreviewStage1` / `exactPoliticalStage2`）**：首阶段瞬出真实海岸、地形浮雕与树状分支河流（若命中政区缓存则一步到位），次阶段在后台异步完成 1:1 `Regions.partition` + `Opening.layout` 精确州郡国界并柔和淡入；滑块与步进器支持 80ms 智能防抖与任务取消。
+- **后台预摇下 2 颗种子队列**：空闲时后台预生成 2 张新种子预览，点击「换一方山河」优先命中队列实现 0ms 瞬切；点「自绘微调」直接调用 `PreviewWorld.cachedHeights` 复用已缓存高度场秒进编辑器。
+
+#### 2. 新世界建世页、历史剧本与工坊 UI/UX 严格对齐 V17.2+ 宣纸设计规范（`TitleViews.swift`, `HistoricalWorkshopViews.swift`, `PaperControls.swift`, `InkIcons.swift`）
+- **宋韵古籍建世页全面重构**：升级三段式浅绢滑块模式切换器；重塑鎏金细丝宋韵卷轴预览画框，新增「地貌 / 势力 / 水系」三态切换胶囊（同步消除旧版匿名元组 `ForEach`）与等宽地理勘测条（含河流脉数）；新增底部固定宣纸起势操作坞（「自绘微调」+ 纯正朱砂「开卷建世」）及 iPad/横屏自适应「左图右控」双栏布局；低频气候、纬度、叛乱与 26 文化筛选收拢进两道带实时摘要的 `FoldSection`。
+- **全屏捏合详览与山河种子簿**：新增 `AtlasFullPreviewSheet`（1×–4× 双指缩放、拖拽、双击复原与三态实时切换）与 `SeedHistoryBookSheet`（最近 8 颗预览种子回溯、星标收藏与一键复制种子码）。
+- **历史剧本分卷与全站规范清零**：12 部官方历史剧本按时代分卷呈现并将精图/路线/叛乱配置收纳进折栏；玩家工坊预留 MapChart 外部底图接入工坊入口；替换 `HistoricalWorkshopViews.swift:1174` 最后 1 处 `.font(.system)`，实现全站业务视图零系统默认字体；升级 `PaperControls.swift` 统一同心圆角与 ≥44pt 热区，并在 `InkIcons.swift` 补齐 16 枚舆图与战略工笔细墨图标。
+
+#### 3. 六大地形格局海平面基准精准校准（`Terrain.swift`, `V173OverhaulTests.swift`）
+- **校准 `generateRealistic` 海平面偏置**：修正 v17.2.0 六大格局未以 `h = 20.0` 为海平面零点及双陆夹峡外海边界偏宽、群岛相邻岛屿过密的问题，经多组随机种子验证陆地占比、主陆块占比、独立岛屿数与山地比 100% 达标；新增 `V173OverhaulTests` 全面守护两阶段预览管线与缓存命中。
+
+## 17.2.0 (Build 216)
+
+### 真实树状分支水系引擎 × 历史 94 条干支流加密 × 六大真实地质格局重铸 × 专业舆图制图笔刷 × V17.2+ 权威 UI 规范
+
+- **树状分支水系（`Climate.swift`, `CreationMap.swift`, `MapLayers.swift`, `MapRenderer.swift`, `NativeCreation.swift`, `CombatReader.swift`）**：引入 Priority-Flood 确定性洼地填充、降雨+融雪流量累积与 Strahler 河道分级，生成主干—一级支流—二级溪流完整树状河流、切线锐角汇口、幂律河宽、平原曲流与入海三角洲分汊、淡水/咸水湖泊、冲积人口/粮产加成、大河渡口防线与四季河色呼吸调制。
+- **历史真实水系扩容（`HistoricalGeography.swift`）**：大河库由 68 条扩至 94 条（增补欧亚美非 26 条主支流），新增谷底高程自动贴合与特大河口三角洲。
+- **六大地质格局与自绘新笔刷（`Terrain.swift`, `Preview.swift`, `MapEditor.swift`, `TitleViews.swift`）**：引入空间哈希 $O(1)$ 查询、60K/120K 网格密度自适应缩放、FBM 海岸线与柔和边缘海槽，重写联合大陆/多大陆/群岛/高山大岛并新增内海环陆/双陆夹峡；自绘编辑器新增分支河流笔、地质山脊笔与雕岸笔；同步落盘 `docs/UI_DESIGN_SPEC.md` 7 表规范与 `docs/ROADMAP_V17_2_TO_V17_9.md` 260 项总规划。
+
 ## 17.1.1 (Build 215)
 
 ### 九一八与现代剧本古代名录彻底清零 × 标准架空 1:1 真实预览对齐 × 根治 99% 卡顿与旧云服回退 × 商船匀速航行 × 驿报与完整版本志补全

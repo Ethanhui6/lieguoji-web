@@ -1198,7 +1198,7 @@ import LieguojiCore
         controller.activeHistoricalRegion = ""
         editorOptions = options
         let seed = options.seed.isEmpty ? String(UInt32.random(in: 0...UInt32.max)) : options.seed
-        let heights = TerrainGenerator.generateRealistic(graph: activeInputs.grid, seed: seed, template: options.template)
+        let heights = PreviewWorld.cachedHeights(activeInputs, seed: seed, template: options.template, citiesHint: options.provinceCount)
         let ed = MapEditor(inputs: activeInputs, heights: heights, seed: seed, template: options.template, controller: controller)
         ed.nations = min(ed.maxNations, options.nations)
         ed.provinces = min(ed.maxProvinces, options.provinceCount)

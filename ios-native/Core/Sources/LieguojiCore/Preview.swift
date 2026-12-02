@@ -265,16 +265,210 @@ public enum PreviewWorld {
     /// engine.ts raisedCities.
     static func raisedCities(_ n: Int, cap: Int = 480) -> Int { min(cap, max(n + 1, Int((Double(n) * 1.15).rounded(.up)))) }
 
-    /// 新世界地形预览统计（用于开局选图页实时展示陆地占比、山地比例与海岸形态）。
+    /// 新世界地形预览统计（用于开局选图页实时展示陆地占比、山地比例、林泽比例、水系支流与海岸形态）。
     public struct ThumbnailStats: Sendable {
         public let landPercent: Int
         public let mountainPercent: Int
         public let forestPercent: Int
         public let coastKind: String
+        public let riverCount: Int
+
+        public init(landPercent: Int, mountainPercent: Int, forestPercent: Int, coastKind: String, riverCount: Int = 0) {
+            self.landPercent = landPercent
+            self.mountainPercent = mountainPercent
+            self.forestPercent = forestPercent
+            self.coastKind = coastKind
+            self.riverCount = riverCount
+        }
+    }
+
+    /// 预览图三态视图模式（地貌 / 势力 / 水系）。
+    public enum PreviewMode: String, CaseIterable, Sendable, Hashable {
+        case relief
+        case nations
+        case hydrology
+    }
+
+    // MARK: - v17.3.0 预览加速缓存（PixelIndex + Terrain/Hydrology LRU + Political LRU）
+
+    private struct CachedTerrain {
+        let rawHeights: [UInt8]
+        let effHeights: [UInt8]
+        let cleanedInt: [Int]
+        let hydrology: Climate.Hydrology
+        let riverCount: Int
+    }
+
+    private struct CachedPolitical {
+        let ownerMask: [Int]
+        let nationColors: [String]
+        let capitals: [(x: Float, y: Float)]
+    }
+
+    private final class PreviewCacheStore: @unchecked Sendable {
+        static let shared = PreviewCacheStore()
+        private let lock = NSLock()
+        private var pixelMaps: [String: [Int32]] = [:]
+        private var pixelOrder: [String] = []
+        private var terrains: [String: CachedTerrain] = [:]
+        private var terrainOrder: [String] = []
+        private var politicals: [String: CachedPolitical] = [:]
+        private var politicalOrder: [String] = []
+
+        func pixelMap(key: String, build: () -> [Int32]) -> [Int32] {
+            lock.lock()
+            if let hit = pixelMaps[key] {
+                lock.unlock()
+                return hit
+            }
+            lock.unlock()
+            let built = build()
+            lock.lock()
+            if pixelMaps[key] == nil {
+                pixelMaps[key] = built
+                pixelOrder.append(key)
+                if pixelOrder.count > 8 {
+                    let drop = pixelOrder.removeFirst()
+                    pixelMaps.removeValue(forKey: drop)
+                }
+            }
+            let res = pixelMaps[key] ?? built
+            lock.unlock()
+            return res
+        }
+
+        func terrain(key: String) -> CachedTerrain? {
+            lock.lock()
+            defer { lock.unlock() }
+            if let hit = terrains[key] {
+                if let idx = terrainOrder.firstIndex(of: key) {
+                    terrainOrder.remove(at: idx)
+                    terrainOrder.append(key)
+                }
+                return hit
+            }
+            return nil
+        }
+
+        func storeTerrain(_ entry: CachedTerrain, key: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            terrains[key] = entry
+            if let idx = terrainOrder.firstIndex(of: key) { terrainOrder.remove(at: idx) }
+            terrainOrder.append(key)
+            if terrainOrder.count > 16 {
+                let drop = terrainOrder.removeFirst()
+                terrains.removeValue(forKey: drop)
+            }
+        }
+
+        func political(key: String) -> CachedPolitical? {
+            lock.lock()
+            defer { lock.unlock() }
+            if let hit = politicals[key] {
+                if let idx = politicalOrder.firstIndex(of: key) {
+                    politicalOrder.remove(at: idx)
+                    politicalOrder.append(key)
+                }
+                return hit
+            }
+            return nil
+        }
+
+        func storePolitical(_ entry: CachedPolitical, key: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            politicals[key] = entry
+            if let idx = politicalOrder.firstIndex(of: key) { politicalOrder.remove(at: idx) }
+            politicalOrder.append(key)
+            if politicalOrder.count > 16 {
+                let drop = politicalOrder.removeFirst()
+                politicals.removeValue(forKey: drop)
+            }
+        }
+
+        func clear() {
+            lock.lock()
+            defer { lock.unlock() }
+            pixelMaps.removeAll(); pixelOrder.removeAll()
+            terrains.removeAll(); terrainOrder.removeAll()
+            politicals.removeAll(); politicalOrder.removeAll()
+        }
+
+        var terrainCacheCount: Int {
+            lock.lock(); defer { lock.unlock() }; return terrains.count
+        }
+        var politicalCacheCount: Int {
+            lock.lock(); defer { lock.unlock() }; return politicals.count
+        }
+    }
+
+    public static func clearPreviewCaches() {
+        PreviewCacheStore.shared.clear()
+    }
+
+    /// 供单元测试和性能诊断读取当前地形/政区 LRU 缓存条目数。
+    public static func previewCacheCounts() -> (terrain: Int, political: Int) {
+        (PreviewCacheStore.shared.terrainCacheCount, PreviewCacheStore.shared.politicalCacheCount)
+    }
+
+    /// 获取或生成指定种子与模板的真实地形高程（带 LRU 缓存），供「自绘微调」秒进画布直接复用，零重算等待！
+    public static func cachedHeights(_ input: Inputs, seed: String, template: String, citiesHint: Int = 140) -> [UInt8] {
+        cachedTerrainEntry(input, seed: seed, template: template, citiesHint: citiesHint).rawHeights
+    }
+
+    private static func cachedTerrainEntry(_ input: Inputs, seed: String, template: String, citiesHint: Int) -> CachedTerrain {
+        let bucket = max(20, (max(2, citiesHint) / 40) * 40)
+        let key = "\(input.grid.points.count)|\(seed)|\(template)|\(bucket)"
+        if let hit = PreviewCacheStore.shared.terrain(key: key) {
+            return hit
+        }
+        let rawHeights = TerrainGenerator.generateRealistic(graph: input.grid, seed: seed, template: template)
+        let cleaned = Regions.cleanTinyIslets(input.document, elevations: rawHeights.map(Int.init), cities: bucket)
+        let effHeights = cleaned.map { UInt8(max(0, min(100, $0))) }
+        let gridClim = Climate.grid(effHeights, input.grid.cellsX, input.grid.cellsY)
+        let hydro = Climate.realisticHydrology(
+            points: input.grid.points,
+            neighbors: input.grid.neighbors,
+            elevations: cleaned,
+            precipitation: gridClim.precipitation,
+            width: input.grid.width,
+            height: input.grid.height
+        )
+        let entry = CachedTerrain(
+            rawHeights: rawHeights,
+            effHeights: effHeights,
+            cleanedInt: cleaned,
+            hydrology: hydro,
+            riverCount: hydro.branches.count
+        )
+        PreviewCacheStore.shared.storeTerrain(entry, key: key)
+        return entry
+    }
+
+    private static func cachedPixelMap(map: WorldMap, width w: Int, height h: Int) -> [Int32] {
+        let key = "\(map.cellCount)|\(Int(map.width.rounded()))|\(Int(map.height.rounded()))|\(w)x\(h)"
+        return PreviewCacheStore.shared.pixelMap(key: key) {
+            let picker = CellPicker(map: map)
+            var out = [Int32](repeating: -1, count: w * h)
+            let invW = map.width / Float(w)
+            let invH = map.height / Float(h)
+            for y in 0..<h {
+                let py = (Float(y) + 0.5) * invH
+                let row = y * w
+                for x in 0..<w {
+                    let px = (Float(x) + 0.5) * invW
+                    if let c = picker.cell(atX: px, y: py) {
+                        out[row + x] = Int32(c)
+                    }
+                }
+            }
+            return out
+        }
     }
 
     /// A richly shaded antique-atlas preview chart of the land these heights make, for the new-world sheet.
-    /// Supports both pure relief cartography and optional projected nation-influence preview (`nations > 0`).
+    /// Supports pure relief, projected/exact nation-influence preview, and dedicated hydrology emphasis mode.
     public static func thumbnail(
         _ input: Inputs,
         heights: [UInt8],
@@ -283,28 +477,29 @@ public enum PreviewWorld {
         seed: String = "",
         ownerMask: [Int]? = nil,
         nationColors: [String]? = nil,
-        capitals: [(x: Float, y: Float)]? = nil
+        capitals: [(x: Float, y: Float)]? = nil,
+        precomputedHydrology: Climate.Hydrology? = nil,
+        hydrologyEmphasis: Bool = false
     ) -> (rgba: [UInt8], width: Int, height: Int, stats: ThumbnailStats) {
-        let map = input.base, picker = CellPicker(map: map)
+        let map = input.base
         let w = max(2, width), h = max(2, Int(Float(w) * map.height / map.width))
+        let pixMap = cachedPixelMap(map: map, width: w, height: h)
         var field = [Float](repeating: 0, count: w * h)
-        let useBakedOwners = ownerMask != nil && !(nationColors?.isEmpty ?? true)
+        let useBakedOwners = !hydrologyEmphasis && ownerMask != nil && !(nationColors?.isEmpty ?? true)
         var bakedOwnerGrid = [Int](repeating: -1, count: useBakedOwners ? w * h : 0)
         var landPixels = 0, mountainPixels = 0, forestPixels = 0, coastPixels = 0
-        for y in 0..<h {
-            for x in 0..<w {
-                let px = (Float(x) + 0.5) * map.width / Float(w), py = (Float(y) + 0.5) * map.height / Float(h)
-                if let c = picker.cell(atX: px, y: py), c < heights.count {
-                    let v = Float(heights[c])
-                    field[y * w + x] = v
-                    if useBakedOwners, let mask = ownerMask, c < mask.count {
-                        bakedOwnerGrid[y * w + x] = mask[c]
-                    }
-                    if v >= 20 {
-                        landPixels += 1
-                        if v >= 62 { mountainPixels += 1 }
-                        else if v >= 34 && v < 52 { forestPixels += 1 }
-                    }
+        for idx in 0..<(w * h) {
+            let c = Int(pixMap[idx])
+            if c >= 0 && c < heights.count {
+                let v = Float(heights[c])
+                field[idx] = v
+                if useBakedOwners, let mask = ownerMask, c < mask.count {
+                    bakedOwnerGrid[idx] = mask[c]
+                }
+                if v >= 20 {
+                    landPixels += 1
+                    if v >= 62 { mountainPixels += 1 }
+                    else if v >= 34 && v < 52 { forestPixels += 1 }
                 }
             }
         }
@@ -434,7 +629,11 @@ public enum PreviewWorld {
                     }
                 } else {
                     c = land(v)
-                    if !anchors.isEmpty {
+                    if hydrologyEmphasis {
+                        // 水系模式：将陆地褪为素宣淡赭纸底，使干支流与内陆湖脉络一目了然
+                        let luma = c.0 * 0.30 + c.1 * 0.59 + c.2 * 0.11
+                        c = (0.88 * 0.55 + luma * 0.45, 0.84 * 0.55 + luma * 0.45, 0.75 * 0.55 + luma * 0.45)
+                    } else if !anchors.isEmpty {
                         let o = ownerGrid[i]
                         if o >= 0 && o < anchors.count {
                             let ac = anchors[o].color
@@ -458,7 +657,7 @@ public enum PreviewWorld {
                         } else {
                             c = (c.0 + (sand.r - c.0) * 0.38, c.1 + (sand.g - c.1) * 0.38, c.2 + (sand.b - c.2) * 0.38)
                         }
-                    } else if !anchors.isEmpty {
+                    } else if !hydrologyEmphasis && !anchors.isEmpty {
                         let o = ownerGrid[i]
                         let oN = ownerGrid[max(0, y - 1) * w + x], oW = ownerGrid[y * w + max(0, x - 1)]
                         if (oN >= 0 && oN != o) || (oW >= 0 && oW != o) {
@@ -474,36 +673,45 @@ public enum PreviewWorld {
                 out[i * 4 + 2] = UInt8(max(0, min(1, (c.2 + grain) * vig)) * 255)
             }
         }
-        // v17.2.0 在预览缩略图上叠加真实树状分支河流与内陆湖泊（即看即所得）
+        // v17.3.0 优先复用已缓存树状水系（零重复 Priority-Flood），并支持水系模式高亮脉络
+        var riverCount = precomputedHydrology?.branches.count ?? 0
         if landPixels > 0 && heights.count == input.grid.cellsX * input.grid.cellsY {
-            let elevInt = heights.map(Int.init)
-            let gridClim = Climate.grid(heights, input.grid.cellsX, input.grid.cellsY)
-            let hydro = Climate.realisticHydrology(
-                points: input.grid.points,
-                neighbors: input.grid.neighbors,
-                elevations: elevInt,
-                precipitation: gridClim.precipitation,
-                width: input.grid.width,
-                height: input.grid.height
-            )
-            Self.rasterizeHydrology(hydro, grid: input.grid, field: field, width: w, height: h, into: &out)
+            let hydro: Climate.Hydrology
+            if let pre = precomputedHydrology {
+                hydro = pre
+            } else {
+                let elevInt = heights.map(Int.init)
+                let gridClim = Climate.grid(heights, input.grid.cellsX, input.grid.cellsY)
+                hydro = Climate.realisticHydrology(
+                    points: input.grid.points,
+                    neighbors: input.grid.neighbors,
+                    elevations: elevInt,
+                    precipitation: gridClim.precipitation,
+                    width: input.grid.width,
+                    height: input.grid.height
+                )
+            }
+            riverCount = hydro.branches.count
+            Self.rasterizeHydrology(hydro, grid: input.grid, field: field, width: w, height: h, emphasized: hydrologyEmphasis, into: &out)
         }
         // 在势力预览模式下点亮各拟建都城朱金星点
-        for a in anchors {
-            let cx = Int(a.x), cy = Int(a.y)
-            for dy in -3...3 {
-                for dx in -3...3 {
-                    let px = cx + dx, py = cy + dy
-                    guard px >= 0, px < w, py >= 0, py < h else { continue }
-                    let d2 = dx * dx + dy * dy
-                    guard d2 <= 9 else { continue }
-                    let i = (py * w + px) * 4
-                    if d2 <= 2 {
-                        out[i] = 250; out[i + 1] = 238; out[i + 2] = 200
-                    } else if d2 <= 5 {
-                        out[i] = 186; out[i + 1] = 56; out[i + 2] = 40
-                    } else {
-                        out[i] = 52; out[i + 1] = 38; out[i + 2] = 26
+        if !hydrologyEmphasis {
+            for a in anchors {
+                let cx = Int(a.x), cy = Int(a.y)
+                for dy in -3...3 {
+                    for dx in -3...3 {
+                        let px = cx + dx, py = cy + dy
+                        guard px >= 0, px < w, py >= 0, py < h else { continue }
+                        let d2 = dx * dx + dy * dy
+                        guard d2 <= 9 else { continue }
+                        let i = (py * w + px) * 4
+                        if d2 <= 2 {
+                            out[i] = 250; out[i + 1] = 238; out[i + 2] = 200
+                        } else if d2 <= 5 {
+                            out[i] = 186; out[i + 1] = 56; out[i + 2] = 40
+                        } else {
+                            out[i] = 52; out[i + 1] = 38; out[i + 2] = 26
+                        }
                     }
                 }
             }
@@ -514,13 +722,168 @@ public enum PreviewWorld {
         let forPct = landPixels > 0 ? Int((Float(forestPixels) / Float(landPixels) * 100).rounded()) : 0
         let coastDensity = landPixels > 0 ? Float(coastPixels) / Float(landPixels) : 0
         let coastKind = coastDensity > 0.14 ? "岛屿曲折" : coastDensity > 0.085 ? "海湾错落" : "大陆广袤"
-        return (out, w, h, ThumbnailStats(landPercent: landPct, mountainPercent: mtnPct, forestPercent: forPct, coastKind: coastKind))
+        return (out, w, h, ThumbnailStats(landPercent: landPct, mountainPercent: mtnPct, forestPercent: forPct, coastKind: coastKind, riverCount: riverCount))
     }
 
-    /// v17.1.1 标准架空 1:1 真实开局预览图：
-    /// 使用与 `NativeCreation` 完全一致的活跃精度网格（20K / 60K / 120K）、`TerrainGenerator`、`Regions.cleanTinyIslets`、
-    /// `Regions.partition`、`Opening.layout` 与 `NationColors.assign`，确保预览图中的大陆轮廓、海岛、国界、配色与首都位置
-    /// 和点击进入游戏后完全一致！
+    private static func cachedPoliticalEntry(
+        _ input: Inputs,
+        terrain: CachedTerrain,
+        seed: String,
+        template: String,
+        nations: Int,
+        cities: Int
+    ) -> CachedPolitical? {
+        guard nations > 0 else { return nil }
+        let key = "\(input.grid.points.count)|\(seed)|\(template)|\(nations)|\(cities)"
+        if let hit = PreviewCacheStore.shared.political(key: key) {
+            return hit
+        }
+        let nCells = min(input.base.cellCount, terrain.effHeights.count)
+        let surface = Climate.surface(input.document, elevations: terrain.cleanedInt)
+        let provCap = NativeCreation.maxProvinces(for: input.document.points.count)
+        var target = max(nations, min(provCap, cities))
+        var found = Regions.partition(input.document, elevations: terrain.cleanedInt, cities: target, surface: surface, balanceAreas: true)
+        while found == nil && target < provCap {
+            target = NativeCreation.raised(target, cap: provCap)
+            found = Regions.partition(input.document, elevations: terrain.cleanedInt, cities: target, surface: surface, balanceAreas: true)
+        }
+        guard let part = found, !part.regions.isEmpty else { return nil }
+        let count = max(2, min(nations, part.regions.count))
+        let layout = Opening.layout(part.regions, count: count)
+        var ownerMask = [Int](repeating: -1, count: nCells)
+        var adjacency = [Set<Int>](repeating: [], count: count)
+        for (rIdx, region) in part.regions.enumerated() {
+            let owner = rIdx < layout.owners.count ? layout.owners[rIdx] : 0
+            if owner >= 0 && owner < count {
+                for nb in region.neighbors where nb >= 0 && nb < layout.owners.count {
+                    let other = layout.owners[nb]
+                    if other >= 0 && other < count && other != owner {
+                        adjacency[owner].insert(other)
+                        adjacency[other].insert(owner)
+                    }
+                }
+            }
+            for f in region.members {
+                for s in part.faces[f].source where s < nCells && terrain.effHeights[s] >= 20 && ownerMask[s] < 0 {
+                    ownerMask[s] = owner
+                }
+            }
+        }
+        for c in 0..<nCells where terrain.effHeights[c] >= 20 && ownerMask[c] < 0 {
+            ownerMask[c] = 0
+        }
+        let capsDouble = layout.seeds.map { (x: part.regions[$0].center.0, y: part.regions[$0].center.1) }
+        let colors = NationColors.assignGraph(adjacency: adjacency, capitals: capsDouble)
+        let capsFloat = capsDouble.map { (x: Float($0.x), y: Float($0.y)) }
+        let entry = CachedPolitical(ownerMask: ownerMask, nationColors: colors, capitals: capsFloat)
+        PreviewCacheStore.shared.storePolitical(entry, key: key)
+        return entry
+    }
+
+    /// v17.3.0 两阶段预览管线 · 第一阶段（瞬出地形/水系 + 缓存政区命中直出或轻量势力预演）：
+    /// 彻底解决点击选图、切换视图、调整国家数时的卡顿等待！
+    public static func fastPreviewStage1(
+        _ input: Inputs,
+        seed: String,
+        template: String,
+        nations: Int,
+        cities: Int,
+        mode: PreviewMode,
+        width: Int = 480
+    ) -> (rgba: [UInt8], width: Int, height: Int, stats: ThumbnailStats, isExactPolitical: Bool) {
+        let terrain = cachedTerrainEntry(input, seed: seed, template: template, citiesHint: cities)
+        switch mode {
+        case .relief:
+            let res = thumbnail(
+                input,
+                heights: terrain.effHeights,
+                width: width,
+                nations: 0,
+                seed: seed,
+                precomputedHydrology: terrain.hydrology,
+                hydrologyEmphasis: false
+            )
+            return (res.rgba, res.width, res.height, res.stats, true)
+
+        case .hydrology:
+            let res = thumbnail(
+                input,
+                heights: terrain.effHeights,
+                width: width,
+                nations: 0,
+                seed: seed,
+                precomputedHydrology: terrain.hydrology,
+                hydrologyEmphasis: true
+            )
+            return (res.rgba, res.width, res.height, res.stats, true)
+
+        case .nations:
+            let polKey = "\(input.grid.points.count)|\(seed)|\(template)|\(nations)|\(cities)"
+            if let hit = PreviewCacheStore.shared.political(key: polKey) {
+                let res = thumbnail(
+                    input,
+                    heights: terrain.effHeights,
+                    width: width,
+                    nations: 0,
+                    seed: seed,
+                    ownerMask: hit.ownerMask,
+                    nationColors: hit.nationColors,
+                    capitals: hit.capitals,
+                    precomputedHydrology: terrain.hydrology,
+                    hydrologyEmphasis: false
+                )
+                return (res.rgba, res.width, res.height, res.stats, true)
+            }
+            // 未命中精确政区缓存时，立即基于真实海岸/山河绘制有机疆域预演，随后由 Stage 2 后台平滑替换为 1:1 精确州郡疆界
+            let res = thumbnail(
+                input,
+                heights: terrain.effHeights,
+                width: width,
+                nations: nations,
+                seed: seed,
+                precomputedHydrology: terrain.hydrology,
+                hydrologyEmphasis: false
+            )
+            return (res.rgba, res.width, res.height, res.stats, false)
+        }
+    }
+
+    /// v17.3.0 两阶段预览管线 · 第二阶段（后台精确 1:1 `Regions.partition` + `Opening.layout` 政区合图，复用地貌与水系缓存）。
+    public static func exactPoliticalStage2(
+        _ input: Inputs,
+        seed: String,
+        template: String,
+        nations: Int,
+        cities: Int,
+        width: Int = 480
+    ) -> (rgba: [UInt8], width: Int, height: Int, stats: ThumbnailStats) {
+        let terrain = cachedTerrainEntry(input, seed: seed, template: template, citiesHint: cities)
+        if let pol = cachedPoliticalEntry(input, terrain: terrain, seed: seed, template: template, nations: nations, cities: cities) {
+            return thumbnail(
+                input,
+                heights: terrain.effHeights,
+                width: width,
+                nations: 0,
+                seed: seed,
+                ownerMask: pol.ownerMask,
+                nationColors: pol.nationColors,
+                capitals: pol.capitals,
+                precomputedHydrology: terrain.hydrology,
+                hydrologyEmphasis: false
+            )
+        }
+        return thumbnail(
+            input,
+            heights: terrain.effHeights,
+            width: width,
+            nations: nations,
+            seed: seed,
+            precomputedHydrology: terrain.hydrology,
+            hydrologyEmphasis: false
+        )
+    }
+
+    /// v17.3.0 标准架空 1:1 真实开局预览图（自动复用地形/水系/政区/像素索引四级缓存）。
     public static func exactStandardThumbnail(
         _ input: Inputs,
         seed: String,
@@ -530,61 +893,11 @@ public enum PreviewWorld {
         showNations: Bool,
         width: Int = 480
     ) -> (rgba: [UInt8], width: Int, height: Int, stats: ThumbnailStats) {
-        let rawHeights = TerrainGenerator.generateRealistic(graph: input.grid, seed: seed, template: template)
-        let cleaned = Regions.cleanTinyIslets(input.document, elevations: rawHeights.map(Int.init), cities: max(2, cities))
-        let effHeights = cleaned.map { UInt8(max(0, min(100, $0))) }
-        let nCells = min(input.base.cellCount, effHeights.count)
-
         if showNations && nations > 0 {
-            let surface = Climate.surface(input.document, elevations: cleaned)
-            let provCap = NativeCreation.maxProvinces(for: input.document.points.count)
-            var target = max(nations, min(provCap, cities))
-            var found = Regions.partition(input.document, elevations: cleaned, cities: target, surface: surface, balanceAreas: true)
-            while found == nil && target < provCap {
-                target = NativeCreation.raised(target, cap: provCap)
-                found = Regions.partition(input.document, elevations: cleaned, cities: target, surface: surface, balanceAreas: true)
-            }
-            if let part = found, !part.regions.isEmpty {
-                let count = max(2, min(nations, part.regions.count))
-                let layout = Opening.layout(part.regions, count: count)
-                var ownerMask = [Int](repeating: -1, count: nCells)
-                var adjacency = [Set<Int>](repeating: [], count: count)
-                for (rIdx, region) in part.regions.enumerated() {
-                    let owner = rIdx < layout.owners.count ? layout.owners[rIdx] : 0
-                    if owner >= 0 && owner < count {
-                        for nb in region.neighbors where nb >= 0 && nb < layout.owners.count {
-                            let other = layout.owners[nb]
-                            if other >= 0 && other < count && other != owner {
-                                adjacency[owner].insert(other)
-                                adjacency[other].insert(owner)
-                            }
-                        }
-                    }
-                    for f in region.members {
-                        for s in part.faces[f].source where s < nCells && effHeights[s] >= 20 && ownerMask[s] < 0 {
-                            ownerMask[s] = owner
-                        }
-                    }
-                }
-                for c in 0..<nCells where effHeights[c] >= 20 && ownerMask[c] < 0 {
-                    ownerMask[c] = 0
-                }
-                let capsDouble = layout.seeds.map { (x: part.regions[$0].center.0, y: part.regions[$0].center.1) }
-                let colors = NationColors.assignGraph(adjacency: adjacency, capitals: capsDouble)
-                let capsFloat = capsDouble.map { (x: Float($0.x), y: Float($0.y)) }
-                return thumbnail(
-                    input,
-                    heights: effHeights,
-                    width: width,
-                    nations: 0,
-                    seed: seed,
-                    ownerMask: ownerMask,
-                    nationColors: colors,
-                    capitals: capsFloat
-                )
-            }
+            return exactPoliticalStage2(input, seed: seed, template: template, nations: nations, cities: cities, width: width)
         }
-        return thumbnail(input, heights: effHeights, width: width, nations: 0, seed: seed)
+        let s1 = fastPreviewStage1(input, seed: seed, template: template, nations: 0, cities: cities, mode: .relief, width: width)
+        return (s1.rgba, s1.width, s1.height, s1.stats)
     }
 
     /// A sea texture shaded by depth, authored in the warm-paper pair (deep 0x527c86 → shallow 0x8eafb1).
@@ -602,18 +915,23 @@ public enum PreviewWorld {
         return out
     }
 
-    /// 将真实树状流域水系与湖泊光栅化至预览缩略图 RGBA 缓冲（零 GPU 依赖，支流细而干流宽）。
+    /// 将真实树状流域水系与湖泊光栅化至预览缩略图 RGBA 缓冲（零 GPU 依赖，支流细而干流宽；水系模式下放大脉络对比）。
     private static func rasterizeHydrology(
         _ hydro: Climate.Hydrology,
         grid: TerrainGraph,
         field: [Float],
         width w: Int,
         height h: Int,
+        emphasized: Bool = false,
         into out: inout [UInt8]
     ) {
         let sx = Double(w) / max(1.0, grid.width)
         let sy = Double(h) / max(1.0, grid.height)
-        let riverR: Float = 0.28, riverG: Float = 0.50, riverB: Float = 0.62
+        let riverR: Float = emphasized ? 0.16 : 0.28
+        let riverG: Float = emphasized ? 0.44 : 0.50
+        let riverB: Float = emphasized ? 0.62 : 0.62
+        let widthBoost: Float = emphasized ? 1.38 : 1.0
+        let alphaBoost: Float = emphasized ? 1.18 : 1.0
 
         func blendPixel(_ px: Int, _ py: Int, alpha: Float) {
             guard px >= 0 && px < w && py >= 0 && py < h else { return }
@@ -636,7 +954,7 @@ public enum PreviewWorld {
             }
             guard pts.count >= 2 else { continue }
             let smooth = CreationMap.riverPath(pts)
-            let baseRad: Float = br.strahlerOrder >= 3 ? 1.25 : (br.strahlerOrder == 2 ? 0.90 : 0.60)
+            let baseRad: Float = (br.strahlerOrder >= 3 ? 1.25 : (br.strahlerOrder == 2 ? 0.90 : 0.60)) * widthBoost
             for i in 0..<(smooth.count - 1) {
                 let a = smooth[i], b = smooth[i + 1]
                 let dist = hypot(b.0 - a.0, b.1 - a.1)
@@ -653,7 +971,7 @@ public enum PreviewWorld {
                             let ddx = Float(cx + dx) - fx, ddy = Float(cy + dy) - fy
                             let d = (ddx * ddx + ddy * ddy).squareRoot()
                             if d <= rad + 0.45 {
-                                let aa = max(0, min(1, (rad + 0.45 - d) / 0.85)) * (br.isTributary ? 0.72 : 0.86)
+                                let aa = max(0, min(1, (rad + 0.45 - d) / 0.85)) * (br.isTributary ? 0.72 : 0.86) * alphaBoost
                                 blendPixel(cx + dx, cy + dy, alpha: aa)
                             }
                         }
@@ -664,7 +982,7 @@ public enum PreviewWorld {
         // 内陆湖泊柔和点染
         for lake in hydro.lakes {
             let cx = Float(lake.center.0 * sx), cy = Float(lake.center.1 * sy)
-            let rad = max(1.6, min(6.5, Float(lake.radius * sx * 0.78)))
+            let rad = max(1.6, min(6.5, Float(lake.radius * sx * 0.78))) * widthBoost
             let iRad = Int(rad.rounded(.up))
             let icx = Int(cx.rounded()), icy = Int(cy.rounded())
             for dy in -iRad...iRad {
@@ -672,7 +990,7 @@ public enum PreviewWorld {
                     let ddx = Float(icx + dx) - cx, ddy = Float(icy + dy) - cy
                     let d = (ddx * ddx + ddy * ddy).squareRoot()
                     if d <= rad {
-                        blendPixel(icx + dx, icy + dy, alpha: max(0.35, 0.82 * (1 - d / (rad + 0.4))))
+                        blendPixel(icx + dx, icy + dy, alpha: max(0.35, 0.82 * (1 - d / (rad + 0.4))) * alphaBoost)
                     }
                 }
             }

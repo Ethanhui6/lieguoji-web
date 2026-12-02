@@ -209,6 +209,53 @@ struct HistoricalAtlasBrowserView: View {
         HistoricalScenarios.officialScenarios.filter { filter.matches($0.region) }
     }
 
+    private struct RoutePreset: Identifiable {
+        let id: String
+        let title: String
+        let route: String
+        let ctrl: String
+    }
+
+    private static let routePresets: [RoutePreset] = [
+        RoutePreset(id: "decide", title: "亲手抉择 · 钢铁雄心", route: "historical", ctrl: "decide"),
+        RoutePreset(id: "historical", title: "史实自动 · 锁盟", route: "historical", ctrl: "historical"),
+        RoutePreset(id: "sandbox", title: "架空自由 · 演义", route: "sandbox", ctrl: "decide"),
+    ]
+
+    private struct ScenarioEraBucket: Identifiable {
+        let id: String
+        let title: String
+        let subtitle: String
+        let items: [HistoricalScenario]
+    }
+
+    private var eraGroupedScenarios: [ScenarioEraBucket] {
+        let list = filteredScenarios
+        let ancient = list.filter { $0.startYear < 1500 }
+        let earlyModern = list.filter { $0.startYear >= 1500 && $0.startYear < 1900 }
+        let modern = list.filter { $0.startYear >= 1900 }
+        var buckets: [ScenarioEraBucket] = []
+        if !modern.isEmpty {
+            buckets.append(ScenarioEraBucket(id: "modern", title: "近现代风云（1914–1950）", subtitle: "抗战 · 二战 · 一战 · 冷战", items: modern))
+        }
+        if !earlyModern.isEmpty {
+            buckets.append(ScenarioEraBucket(id: "early", title: "列强与战国（1560–1812）", subtitle: "日本战国 · 拿破仑帝国", items: earlyModern))
+        }
+        if !ancient.isEmpty {
+            buckets.append(ScenarioEraBucket(id: "ancient", title: "华夏古史卷（前260–1142）", subtitle: "战国 · 三国 · 盛唐 · 宋金", items: ancient))
+        }
+        return buckets
+    }
+
+    private var ruleSummary: String {
+        let tierText = selectedTier == .standard20K ? "20K" : (selectedTier == .high60K ? "60K" : "120K")
+        let routeText = eventControl == "decide"
+            ? (historicalRoute == "sandbox" ? "架空演义" : "亲手抉择")
+            : "史实自动"
+        let rebelText = rebelMode == "off" ? "无叛乱" : (rebelMode == "historical" ? "拟真叛乱" : "经典乱世")
+        return "\(tierText) · \(routeText) · \(rebelText)"
+    }
+
     private func scenarioWithRebelMode(_ sc: HistoricalScenario) -> HistoricalScenario {
         var copy = sc
         copy.rebelMode = rebelMode
@@ -234,8 +281,8 @@ struct HistoricalAtlasBrowserView: View {
                                 .lineLimit(1)
                                 .padding(.horizontal, 13)
                                 .frame(height: 32)
-                                .background(on ? Theme.seal : Theme.wash.opacity(0.6), in: Capsule())
-                                .overlay(Capsule().stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.7))
+                                .background(on ? Theme.seal : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.7))
                         }
                         .buttonStyle(PressStyle())
                     }
@@ -243,176 +290,165 @@ struct HistoricalAtlasBrowserView: View {
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
 
-            // 地图精细度档位切换（标准 20K / 高精 60K / 史诗 120K，支持 HOI4 / AoH3 级细密州郡）
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    InkIcon(glyph: .region, size: 13.5, weight: 1.7)
-                        .foregroundStyle(Theme.seal)
-                        .frame(width: Theme.Layout.iconGutter, alignment: .center)
-                    Text("地图精图档位")
-                        .font(Theme.label)
-                        .foregroundStyle(Theme.ink)
-                    Spacer(minLength: 4)
-                    Text(selectedTier.subtitle)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
-                HStack(spacing: 6) {
-                    ForEach(MapResolutionTier.allCases) { tier in
-                        let installed = MeshCatalog.isAvailable(tier, hotPackRoot: HotPackManager.rootURL)
-                        let on = selectedTier == tier
-                        Button {
-                            GameFeel.shared.tap()
-                            if installed {
-                                selectedTier = tier
-                                NativeHost.selectedResolutionTier = tier
-                                onTierChanged?()
-                            } else {
-                                hotPack.showHotUpdateSheet = true
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(tier == .standard20K ? "20K 标准" : (tier == .high60K ? "60K 高精" : "120K 史诗"))
-                                    .font(Theme.caption)
-                                    .foregroundStyle(on ? Theme.paperLight : (installed ? Theme.ink : Theme.ink2))
-                                if !installed {
-                                    Text("热更")
-                                        .font(Theme.sans(10))
-                                        .foregroundStyle(Theme.seal)
-                                        .padding(.horizontal, 4)
-                                        .padding(.vertical, 1)
-                                        .background(Theme.seal.opacity(0.10), in: Capsule())
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 30)
-                            .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
-                        }
-                        .buttonStyle(PressStyle())
-                    }
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
-            .padding(.horizontal, Theme.Layout.pageInset)
-
-            // v16.0.0 钢铁雄心级历史路线与事件掌控（亲手抉择每条历史走向 vs 严格史实自动 vs 架空自由演义）
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    InkIcon(glyph: .chronicle, size: 13.5, weight: 1.7)
-                        .foregroundStyle(Theme.seal)
-                        .frame(width: Theme.Layout.iconGutter, alignment: .center)
-                    Text("历史走向与抉择")
-                        .font(Theme.label)
-                        .foregroundStyle(Theme.ink)
-                    Spacer(minLength: 4)
-                    Text(eventControl == "decide"
-                         ? "钢铁雄心模式 · 全部 \(HistoricalEvents.allEvents.count) 场历史事件亲手决定史实/架空"
-                         : (historicalRoute == "historical" ? "按史实自动推进事件与阵营锁盟" : "架空自由演化 · 列国依实力自行分支"))
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.72)
-                }
-                HStack(spacing: 6) {
-                    let presets: [(id: String, title: String, route: String, ctrl: String)] = [
-                        ("decide", "亲手抉择 · 钢铁雄心", "historical", "decide"),
-                        ("historical", "史实自动 · 锁盟", "historical", "historical"),
-                        ("sandbox", "架空自由 · 演义", "sandbox", "decide")
-                    ]
-                    ForEach(presets, id: \.id) { item in
-                        let on = (item.id == "decide" && historicalRoute == "historical" && eventControl == "decide")
-                            || (item.id == "historical" && historicalRoute == "historical" && eventControl == "historical")
-                            || (item.id == "sandbox" && historicalRoute == "sandbox")
-                        Button {
-                            GameFeel.shared.tap()
-                            historicalRoute = item.route
-                            eventControl = item.ctrl
-                        } label: {
-                            Text(item.title)
+            // v17.3.0 渐进披露：将精图档位、历史走向与叛乱规则折叠进带实时摘要的古籍折栏，首屏直达 12 部时代剧本
+            FoldSection("推演规则与精图档位", expanded: false, summary: ruleSummary) {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 6) {
+                            InkIcon(glyph: .region, size: 13.5, weight: 1.7)
+                                .foregroundStyle(Theme.seal)
+                                .frame(width: Theme.Layout.iconGutter, alignment: .center)
+                            Text("地图精图档位")
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.ink)
+                            Spacer(minLength: 4)
+                            Text(selectedTier.subtitle)
                                 .font(Theme.caption)
-                                .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                .foregroundStyle(Theme.ink2)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                        HStack(spacing: 6) {
+                            ForEach(MapResolutionTier.allCases) { tier in
+                                let installed = MeshCatalog.isAvailable(tier, hotPackRoot: HotPackManager.rootURL)
+                                let on = selectedTier == tier
+                                Button {
+                                    GameFeel.shared.tap()
+                                    if installed {
+                                        selectedTier = tier
+                                        NativeHost.selectedResolutionTier = tier
+                                        onTierChanged?()
+                                    } else {
+                                        hotPack.showHotUpdateSheet = true
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(tier == .standard20K ? "20K 标准" : (tier == .high60K ? "60K 高精" : "120K 史诗"))
+                                            .font(Theme.caption)
+                                            .foregroundStyle(on ? Theme.paperLight : (installed ? Theme.ink : Theme.ink2))
+                                        if !installed {
+                                            Text("热更")
+                                                .font(Theme.sans(10))
+                                                .foregroundStyle(Theme.seal)
+                                                .padding(.horizontal, 4)
+                                                .padding(.vertical, 1)
+                                                .background(Theme.seal.opacity(0.10), in: Capsule())
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 32)
+                                    .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
+                                }
+                                .buttonStyle(PressStyle())
+                            }
+                        }
+                    }
+
+                    EditorialDivider(inset: 0)
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 6) {
+                            InkIcon(glyph: .chronicle, size: 13.5, weight: 1.7)
+                                .foregroundStyle(Theme.seal)
+                                .frame(width: Theme.Layout.iconGutter, alignment: .center)
+                            Text("历史走向与抉择")
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.ink)
+                            Spacer(minLength: 4)
+                            Text(eventControl == "decide"
+                                 ? "全部 \(HistoricalEvents.allEvents.count) 场史实/架空事件亲手御批"
+                                 : (historicalRoute == "historical" ? "按史实自动推进事件与阵营锁盟" : "架空自由演化 · 列国依实力自行分支"))
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.ink2)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.72)
+                        }
+                        HStack(spacing: 6) {
+                            ForEach(Self.routePresets) { item in
+                                let on = (item.id == "decide" && historicalRoute == "historical" && eventControl == "decide")
+                                    || (item.id == "historical" && historicalRoute == "historical" && eventControl == "historical")
+                                    || (item.id == "sandbox" && historicalRoute == "sandbox")
+                                Button {
+                                    GameFeel.shared.tap()
+                                    historicalRoute = item.route
+                                    eventControl = item.ctrl
+                                } label: {
+                                    Text(item.title)
+                                        .font(Theme.caption)
+                                        .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 32)
+                                        .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
+                                }
+                                .buttonStyle(PressStyle())
+                            }
+                        }
+                    }
+
+                    EditorialDivider(inset: 0)
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 6) {
+                            InkIcon(glyph: .edict, size: 13.5, weight: 1.7)
+                                .foregroundStyle(Theme.seal)
+                                .frame(width: Theme.Layout.iconGutter, alignment: .center)
+                            Text("叛乱设置")
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.ink)
+                            Spacer(minLength: 4)
+                            Text(rebelMode == "off" ? "全程无民变分裂" : (rebelMode == "historical" ? "默认拟真 · 杜绝开局内爆" : "原作高发叛乱"))
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.ink2)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 30)
-                                .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
                         }
-                        .buttonStyle(PressStyle())
+                        RebelModeSelector(selection: $rebelMode, compact: true)
                     }
                 }
+                .padding(Theme.Layout.cardPadding)
+                .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+                .padding(.horizontal, Theme.Layout.pageInset)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
-            .padding(.horizontal, Theme.Layout.pageInset)
 
-            // 开局叛乱规则一键切换条（默认历史拟真，零开局内爆；亦可一键关闭叛乱）
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    InkIcon(glyph: .edict, size: 13.5, weight: 1.7)
-                        .foregroundStyle(Theme.seal)
-                        .frame(width: Theme.Layout.iconGutter, alignment: .center)
-                    Text("叛乱设置")
-                        .font(Theme.label)
-                        .foregroundStyle(Theme.ink)
-                    Spacer(minLength: 4)
-                    Text(rebelMode == "off" ? "全程无民变分裂" : (rebelMode == "historical" ? "默认拟真 · 杜绝开局内爆" : "原作高发叛乱"))
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-                RebelModeSelector(selection: $rebelMode, compact: true)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
-            .padding(.horizontal, Theme.Layout.pageInset)
-
-            HStack {
-                SectionLabel("官方精绘真实历史剧本（\(filteredScenarios.count) 套 · 局部细化）", inset: false)
-                    .monospacedDigit()
-                Spacer()
-                Text("真实地形河流 · 拒绝粗略凑数")
-                    .font(Theme.caption)
-                    .foregroundStyle(Theme.ink2)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .padding(.horizontal, Theme.Layout.sectionInset)
-
-            ForEach(filteredScenarios) { sc in
-                HistoricalScenarioCard(
-                    scenario: sc,
-                    inputs: inputs,
-                    expanded: expandedId == sc.id,
-                    onToggleExpand: {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.panel) {
-                            expandedId = (expandedId == sc.id) ? nil : sc.id
-                        }
-                    },
-                    onPlay: {
-                        GameFeel.shared.tap()
-                        onPlayScenario(scenarioWithRebelMode(sc))
-                    },
-                    onEdit: onEditScenario.map { edit in
-                        {
-                            GameFeel.shared.tap()
-                            edit(scenarioWithRebelMode(sc))
-                        }
-                    }
+            // 按时代分卷呈现 12 部官方真实历史剧本
+            ForEach(eraGroupedScenarios) { bucket in
+                EditorialSectionHeader(
+                    title: bucket.title,
+                    icon: .chronicle,
+                    trailing: "\(bucket.items.count) 卷"
                 )
                 .padding(.horizontal, Theme.Layout.pageInset)
+                .padding(.top, 4)
+
+                ForEach(bucket.items) { sc in
+                    HistoricalScenarioCard(
+                        scenario: sc,
+                        inputs: inputs,
+                        expanded: expandedId == sc.id,
+                        onToggleExpand: {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.panel) {
+                                expandedId = (expandedId == sc.id) ? nil : sc.id
+                            }
+                        },
+                        onPlay: {
+                            GameFeel.shared.tap()
+                            onPlayScenario(scenarioWithRebelMode(sc))
+                        },
+                        onEdit: onEditScenario.map { edit in
+                            {
+                                GameFeel.shared.tap()
+                                edit(scenarioWithRebelMode(sc))
+                            }
+                        }
+                    )
+                    .padding(.horizontal, Theme.Layout.pageInset)
+                }
             }
         }
     }
@@ -755,6 +791,44 @@ struct PlayerWorkshopBrowserView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+            }
+            .buttonStyle(PressStyle())
+            .padding(.horizontal, Theme.Layout.pageInset)
+
+            // v17.3.0 预留 MapChart 真实舆图接入工坊入口卡（v17.9 全面接入 .txt/.json/PNG/GeoJSON 与时代自动补全）
+            Button {
+                GameFeel.shared.tap()
+                onOpenEditor()
+            } label: {
+                HStack(spacing: 12) {
+                    InkIcon(glyph: .mapImport, size: 22, weight: 1.65)
+                        .foregroundStyle(Theme.gold)
+                        .frame(width: 36, height: 36)
+                        .background(Theme.gold.opacity(0.10), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("MapChart 外部底图与真实政区接入")
+                                .font(Theme.serif(15))
+                                .foregroundStyle(Theme.ink)
+                            Text("工坊通道")
+                                .font(Theme.sans(10.5))
+                                .foregroundStyle(Theme.gold)
+                                .padding(.horizontal, 6).padding(.vertical, 1.5)
+                                .background(Theme.gold.opacity(0.12), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                        }
+                        Text("支持导入世界/局部地图，自绘精修山川河流并补全文化政体（MapChart 解析将于 v17.9 实装）")
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 4)
+                    PhosphorIcon(glyph: .chevronRight, size: 13, weight: .light)
+                        .foregroundStyle(Theme.ink2)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.goldRim.opacity(0.55), lineWidth: 0.85))
             }
             .buttonStyle(PressStyle())
             .padding(.horizontal, Theme.Layout.pageInset)
@@ -1170,8 +1244,7 @@ struct PlayerWorkshopBrowserView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: isLiked ? "heart.fill" : "heart")
-                            .font(.system(size: 13, weight: .semibold))
+                        InkIcon(glyph: .star, size: 13.5, weight: 1.8, filled: isLiked)
                             .foregroundStyle(isLiked ? Theme.paperLight : Theme.seal)
                         Text("\(item.likes)")
                             .font(Theme.caption)

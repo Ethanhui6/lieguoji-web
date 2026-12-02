@@ -560,20 +560,21 @@ public enum TerrainGenerator {
         case "pangea":
             // 联合大陆（中原逐鹿）：居中单一宏大超大陆（48%–62% 陆地），四周环海、核心肥沃、带 1–2 道内陆大山脉与海湾
             let cx = range(0.46, 0.54), cy = range(0.46, 0.54)
-            let rx = range(0.34, 0.40), ry = range(0.33, 0.39)
+            let rx = range(0.41, 0.45), ry = range(0.40, 0.44)
             let bayAngle = range(0.0, Double.pi * 2.0)
-            let bayX = cx + cos(bayAngle) * rx * 0.78
-            let bayY = cy + sin(bayAngle) * ry * 0.78
+            let bayX = cx + cos(bayAngle) * rx * 0.80
+            let bayY = cy + sin(bayAngle) * ry * 0.80
             for i in 0..<n {
                 let w = warpedUV(i)
                 let dx = (w.u - cx) / rx, dy = (w.v - cy) / ry
                 let dist = sqrt(dx * dx + dy * dy)
                 let taper = edgeTaper(w.nx, w.ny, margin: 0.08)
                 // 构造一道自然大海湾增加海岸曲折度
-                let bdx = (w.u - bayX) / 0.14, bdy = (w.v - bayY) / 0.13
-                let bayCut = exp(-(bdx * bdx + bdy * bdy)) * 22.0
-                let base = (1.14 - dist) * 52.0 + (w.coastNoise - 0.46) * 26.0 - bayCut
-                let h = base * (0.28 + 0.72 * taper)
+                let bdx = (w.u - bayX) / 0.13, bdy = (w.v - bayY) / 0.12
+                let bayCut = exp(-(bdx * bdx + bdy * bdy)) * 18.0
+                // 以海平面 h = 20.0 为基准构造陆海高程场，避免海平面偏移导致陆地萎缩
+                let base = 20.0 + (1.0 - dist) * 52.0 + (w.coastNoise - 0.48) * 24.0 - bayCut
+                let h = base - (1.0 - taper) * 38.0
                 if h >= 20.0 {
                     let inland = max(0.0, min(1.0, (1.0 - dist) * 1.4))
                     let relief = pow(w.ridgeNoise, 2.2) * 34.0 * (0.35 + 0.65 * inland)
@@ -593,40 +594,40 @@ public enum TerrainGenerator {
             if continentCount == 2 {
                 let flip = (hSeed & 1) == 0
                 centers = [
-                    (range(0.24, 0.30), flip ? range(0.40, 0.50) : range(0.48, 0.58), range(0.18, 0.22), range(0.26, 0.32)),
-                    (range(0.70, 0.76), flip ? range(0.48, 0.58) : range(0.40, 0.50), range(0.18, 0.22), range(0.26, 0.32)),
+                    (range(0.24, 0.29), flip ? range(0.42, 0.50) : range(0.48, 0.56), range(0.22, 0.25), range(0.32, 0.36)),
+                    (range(0.71, 0.76), flip ? range(0.48, 0.56) : range(0.42, 0.50), range(0.22, 0.25), range(0.32, 0.36)),
                 ]
             } else if continentCount == 3 {
                 centers = [
-                    (range(0.21, 0.27), range(0.30, 0.38), range(0.15, 0.19), range(0.18, 0.23)),
-                    (range(0.72, 0.79), range(0.32, 0.42), range(0.16, 0.20), range(0.20, 0.25)),
-                    (range(0.46, 0.56), range(0.72, 0.78), range(0.20, 0.25), range(0.15, 0.19)),
+                    (range(0.22, 0.26), range(0.29, 0.35), range(0.19, 0.22), range(0.22, 0.26)),
+                    (range(0.73, 0.78), range(0.30, 0.37), range(0.20, 0.23), range(0.24, 0.28)),
+                    (range(0.46, 0.54), range(0.73, 0.78), range(0.25, 0.29), range(0.18, 0.22)),
                 ]
             } else {
                 centers = [
-                    (range(0.22, 0.27), range(0.28, 0.34), range(0.14, 0.17), range(0.16, 0.19)),
-                    (range(0.73, 0.78), range(0.27, 0.34), range(0.14, 0.17), range(0.16, 0.19)),
-                    (range(0.24, 0.30), range(0.68, 0.74), range(0.14, 0.18), range(0.15, 0.19)),
-                    (range(0.72, 0.78), range(0.68, 0.74), range(0.14, 0.18), range(0.15, 0.19)),
+                    (range(0.22, 0.26), range(0.26, 0.31), range(0.18, 0.21), range(0.19, 0.22)),
+                    (range(0.74, 0.78), range(0.26, 0.31), range(0.18, 0.21), range(0.19, 0.22)),
+                    (range(0.23, 0.28), range(0.70, 0.75), range(0.18, 0.21), range(0.19, 0.22)),
+                    (range(0.72, 0.77), range(0.70, 0.75), range(0.18, 0.21), range(0.19, 0.22)),
                 ]
             }
             for i in 0..<n {
                 let w = warpedUV(i)
-                let taper = edgeTaper(w.nx, w.ny, margin: 0.075)
+                let taper = edgeTaper(w.nx, w.ny, margin: 0.07)
                 var bestCont = -100.0
                 var secondCont = -100.0
                 for c in centers {
                     let dx = (w.u - c.x) / c.rx, dy = (w.v - c.y) / c.ry
                     let d = sqrt(dx * dx + dy * dy)
-                    let v = (1.06 - d) * 52.0
+                    let v = 20.0 + (1.0 - d) * 48.0
                     if v > bestCont { secondCont = bestCont; bestCont = v }
                     else if v > secondCont { secondCont = v }
                 }
                 // 海洋分水岭防粘连：两大陆等距交界处自动凿开深海海峡
                 let gap = bestCont - secondCont
                 let straitPenalty = gap < 14.0 ? (14.0 - gap) * 1.45 : 0.0
-                let base = bestCont + (w.coastNoise - 0.48) * 22.0 - straitPenalty
-                let h = base * (0.24 + 0.76 * taper)
+                let base = bestCont + (w.coastNoise - 0.48) * 20.0 - straitPenalty
+                let h = base - (1.0 - taper) * 36.0
                 if h >= 20.0 {
                     let relief = pow(w.ridgeNoise, 2.1) * 32.0
                     field[i] = min(92.0, 20.0 + (h - 20.0) * 0.68 + relief)
@@ -643,42 +644,42 @@ public enum TerrainGenerator {
             }
 
         case "archipelago":
-            // 群岛（舟师争霸）：3–4 条弯曲火山岛弧 + 18–32 座大小错落岛屿 + 宽阔浅海航道
+            // 群岛（舟师争霸）：波状岛弧网格排布 + 14–22 座大小错落独立岛屿 + 清晰可通航岛间海峡
             var islands = [(x: Double, y: Double, rx: Double, ry: Double, peak: Double)]()
-            let arcCount = 3 + Int((hSeed >> 12) % 2)
-            for a in 0..<arcCount {
-                let ax0 = range(0.14, 0.30) + Double(a % 2) * 0.20
-                let ay0 = range(0.18, 0.34) + Double(a / 2) * 0.36
-                let ax1 = min(0.86, ax0 + range(0.32, 0.50))
-                let ay1 = min(0.84, max(0.16, ay0 + range(-0.18, 0.24)))
-                let bend = range(-0.14, 0.14)
-                let countInArc = 5 + Int((hSeed >> UInt64(a * 3)) % 4)
-                for k in 0..<countInArc {
-                    let t = Double(k) / Double(max(1, countInArc - 1))
-                    let mx = ax0 + (ax1 - ax0) * t + sin(t * Double.pi) * bend
-                    let my = ay0 + (ay1 - ay0) * t - sin(t * Double.pi) * bend * 0.8
-                    let isMain = (k == countInArc / 2) || (k == 1 && a < 2)
-                    let radX = isMain ? range(0.055, 0.085) : range(0.028, 0.052)
-                    let radY = radX * range(0.75, 1.30)
-                    islands.append((max(0.09, min(0.91, mx)), max(0.10, min(0.90, my)), radX, radY, isMain ? range(42, 62) : range(28, 46)))
+            let cols = 6, rows = 4
+            let arcPhase = range(0.0, Double.pi * 2.0)
+            for gy in 0..<rows {
+                for gx in 0..<cols {
+                    let baseU = 0.10 + (Double(gx) + 0.5) * (0.80 / Double(cols))
+                    let baseV = 0.11 + (Double(gy) + 0.5) * (0.78 / Double(rows))
+                    let wave = sin(baseU * Double.pi * 2.2 + arcPhase) * 0.055
+                    let ix = max(0.09, min(0.91, baseU + range(-0.032, 0.032)))
+                    let iy = max(0.10, min(0.90, baseV + wave + range(-0.035, 0.035)))
+                    // 留出若干开阔深海航道
+                    if rnd() < 0.16 && islands.count > 4 { continue }
+                    let isMain = ((gx + gy) % 3 == 0) && rnd() > 0.35
+                    let radX = isMain ? range(0.074, 0.094) : range(0.054, 0.072)
+                    let radY = radX * range(0.88, 1.24)
+                    islands.append((ix, iy, radX, radY, isMain ? range(40, 54) : range(32, 42)))
                 }
             }
             for i in 0..<n {
                 let w = warpedUV(i)
-                let taper = edgeTaper(w.nx, w.ny, margin: 0.065)
+                let taper = edgeTaper(w.nx, w.ny, margin: 0.055)
                 var best = -80.0
                 var second = -80.0
                 for isl in islands {
                     let dx = (w.u - isl.x) / isl.rx, dy = (w.v - isl.y) / isl.ry
                     let d = sqrt(dx * dx + dy * dy)
-                    let v = (1.02 - d) * isl.peak
+                    let v = 20.0 + (1.0 - d) * isl.peak
                     if v > best { second = best; best = v }
                     else if v > second { second = v }
                 }
-                // 保持岛间水道清晰通航
-                let channelCut = (best - second) < 8.0 && second > 6.0 ? (8.0 - (best - second)) * 1.4 : 0.0
-                let base = best + (w.coastNoise - 0.50) * 18.0 - channelCut
-                let h = base * (0.22 + 0.78 * taper)
+                // 保持相邻岛屿之间水道清晰通航，避免群岛粘连成大陆
+                let gap = best - second
+                let channelCut = (gap < 10.0 && second > 14.0) ? (10.0 - gap) * 1.55 : 0.0
+                let base = best + (w.coastNoise - 0.50) * 14.0 - channelCut
+                let h = base - (1.0 - taper) * 32.0
                 if h >= 20.0 {
                     let volcano = pow(w.ridgeNoise, 2.0) * 26.0
                     field[i] = min(88.0, 20.0 + (h - 20.0) * 0.78 + volcano)
@@ -690,16 +691,16 @@ public enum TerrainGenerator {
         case "highIsland":
             // 高山大岛（关隘天险）：巍峨居中高原大岛 + 中央雪峰山脉 + 4 条辐射状天然关隘谷道 + 外围环海盆地
             let cx = range(0.47, 0.53), cy = range(0.47, 0.53)
-            let rx = range(0.32, 0.37), ry = range(0.34, 0.39)
+            let rx = range(0.36, 0.40), ry = range(0.36, 0.41)
             let passAngles = (0..<4).map { Double($0) * (Double.pi * 0.5) + range(-0.28, 0.28) }
             for i in 0..<n {
                 let w = warpedUV(i)
                 let dx = (w.u - cx) / rx, dy = (w.v - cy) / ry
                 let dist = sqrt(dx * dx + dy * dy)
                 let ang = atan2(dy, dx)
-                let taper = edgeTaper(w.nx, w.ny, margin: 0.085)
-                let base = (1.10 - dist) * 58.0 + (w.coastNoise - 0.47) * 22.0
-                let h = base * (0.25 + 0.75 * taper)
+                let taper = edgeTaper(w.nx, w.ny, margin: 0.08)
+                let base = 20.0 + (1.0 - dist) * 56.0 + (w.coastNoise - 0.48) * 20.0
+                let h = base - (1.0 - taper) * 36.0
                 if h >= 20.0 {
                     // 核心巍峨高原 + 陡峻高山脊
                     let core = max(0.0, min(1.0, (0.85 - dist) / 0.75))
@@ -723,7 +724,7 @@ public enum TerrainGenerator {
             carveRidge(startX: 0.65, startY: 0.35, endX: 0.35, endY: 0.65, peak: 24, halfWidthSteps: 4)
 
         case "inlandSea":
-            // 内海环陆（地中海式）：四周陆地环抱中央宽阔内海，东西设 1–2 处战略海峡通往外洋
+            // 内海环陆（地中海式）：四周陆地环抱中央宽阔内海，东西设 1 处战略海峡通往外洋
             let cx = range(0.47, 0.53), cy = range(0.47, 0.53)
             let straitAngle = (hSeed & 1) == 0 ? 0.0 : Double.pi
             for i in 0..<n {
@@ -731,13 +732,13 @@ public enum TerrainGenerator {
                 let dx = (w.u - cx) / 0.34, dy = (w.v - cy) / 0.31
                 let dist = sqrt(dx * dx + dy * dy)
                 let ang = atan2(dy, dx)
-                let taper = edgeTaper(w.nx, w.ny, margin: 0.065)
-                // 环形陆带：dist ∈ [0.62, 1.28] 为陆地，内部 dist < 0.58 为中央内海
-                let ring = 1.0 - abs(dist - 0.94) / 0.44
+                let taper = edgeTaper(w.nx, w.ny, margin: 0.06)
+                // 环形陆带：dist ∈ [0.56, 1.36] 为陆地，内部 dist < 0.52 为中央内海
+                let ring = 1.0 - abs(dist - 0.96) / 0.44
                 let straitDiff = abs(atan2(sin(ang - straitAngle), cos(ang - straitAngle)))
                 let straitCut = (dist > 0.45 && straitDiff < 0.22) ? (1.0 - straitDiff / 0.22) * 38.0 : 0.0
-                let base = ring * 54.0 + (w.coastNoise - 0.46) * 24.0 - straitCut
-                let h = base * (0.22 + 0.78 * taper)
+                let base = 20.0 + ring * 44.0 + (w.coastNoise - 0.48) * 20.0 - straitCut
+                let h = base - (1.0 - taper) * 32.0
                 if h >= 20.0 {
                     field[i] = min(90.0, 20.0 + (h - 20.0) * 0.68 + pow(w.ridgeNoise, 2.0) * 32.0)
                 } else {
@@ -748,21 +749,26 @@ public enum TerrainGenerator {
             carveRidge(startX: 0.24, startY: 0.82, endX: 0.76, endY: 0.80, peak: 22, halfWidthSteps: 4)
 
         case "twinStrait":
-            // 双陆夹峡（咽喉争锋）：东西两大洲夹一道蜿蜒中央海道与 2–3 座咽喉要岛
+            // 双陆夹峡（咽喉争锋）：东西两大洲各带外海轮廓，夹一道蜿蜒中央海道与 2 座咽喉要岛
             let bendPhase = range(0.0, Double.pi * 2.0)
-            let chokeIslandY1 = range(0.32, 0.44), chokeIslandY2 = range(0.58, 0.70)
+            let chokeIslandY1 = range(0.32, 0.43), chokeIslandY2 = range(0.58, 0.70)
+            let wCx = range(0.22, 0.26), wCy = range(0.46, 0.54), wRx = range(0.21, 0.24), wRy = range(0.36, 0.41)
+            let eCx = range(0.74, 0.78), eCy = range(0.46, 0.54), eRx = range(0.21, 0.24), eRy = range(0.36, 0.41)
             for i in 0..<n {
                 let w = warpedUV(i)
-                let taper = edgeTaper(w.nx, w.ny, margin: 0.07)
-                let straitX = 0.50 + sin(w.v * Double.pi * 1.8 + bendPhase) * 0.065
+                let taper = edgeTaper(w.nx, w.ny, margin: 0.065)
+                let straitX = 0.50 + sin(w.v * Double.pi * 1.8 + bendPhase) * 0.055
+                let dWest = sqrt(pow((w.u - wCx) / wRx, 2) + pow((w.v - wCy) / wRy, 2))
+                let dEast = sqrt(pow((w.u - eCx) / eRx, 2) + pow((w.v - eCy) / eRy, 2))
+                let continentsLand = 20.0 + (1.0 - min(dWest, dEast)) * 50.0
                 let distToStrait = abs(w.u - straitX)
-                let eastWestLand = (distToStrait - 0.085) * 165.0
+                let straitCut = distToStrait < 0.095 ? (1.0 - distToStrait / 0.095) * 44.0 : 0.0
                 // 两座咽喉岛屿坐镇海峡要冲
-                let id1 = sqrt(pow((w.u - straitX) / 0.048, 2) + pow((w.v - chokeIslandY1) / 0.055, 2))
-                let id2 = sqrt(pow((w.u - straitX) / 0.045, 2) + pow((w.v - chokeIslandY2) / 0.052, 2))
-                let chokeBoost = max(0.0, (1.0 - min(id1, id2)) * 46.0)
-                let base = max(eastWestLand, chokeBoost) + (w.coastNoise - 0.48) * 22.0
-                let h = base * (0.24 + 0.76 * taper)
+                let id1 = sqrt(pow((w.u - straitX) / 0.044, 2) + pow((w.v - chokeIslandY1) / 0.050, 2))
+                let id2 = sqrt(pow((w.u - straitX) / 0.042, 2) + pow((w.v - chokeIslandY2) / 0.048, 2))
+                let chokeBoost = 20.0 + (1.0 - min(id1, id2)) * 34.0
+                let base = max(continentsLand - straitCut, chokeBoost) + (w.coastNoise - 0.48) * 18.0
+                let h = base - (1.0 - taper) * 34.0
                 if h >= 20.0 {
                     field[i] = min(90.0, 20.0 + (h - 20.0) * 0.62 + pow(w.ridgeNoise, 2.0) * 30.0)
                 } else {

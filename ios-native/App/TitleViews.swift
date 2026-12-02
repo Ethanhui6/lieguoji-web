@@ -519,7 +519,27 @@ struct TitleView: View {
     }
 }
 
-/// 山河预览 off the main thread：使用与进局完全一致的活跃精图网格、小岛清理、州郡划分与列国开局落位，确保所见即所得！
+/// 将 PreviewWorld 输出的 RGBA 字节数组转为 UIImage（零额外拷贝）。
+private func makePreviewUIImage(rgba: [UInt8], width: Int, height: Int) -> UIImage? {
+    guard width > 0, height > 0, rgba.count >= width * height * 4,
+          let provider = CGDataProvider(data: Data(rgba) as CFData),
+          let image = CGImage(
+              width: width,
+              height: height,
+              bitsPerComponent: 8,
+              bitsPerPixel: 32,
+              bytesPerRow: width * 4,
+              space: CGColorSpaceCreateDeviceRGB(),
+              bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+              provider: provider,
+              decode: nil,
+              shouldInterpolate: true,
+              intent: .defaultIntent
+          ) else { return nil }
+    return UIImage(cgImage: image)
+}
+
+/// 山河预览（兼容旧接口）：自动复用四级缓存与活跃精图网格，所见即所得。
 func terrainThumbnail(
     _ inputs: PreviewWorld.Inputs,
     seed: String,
@@ -537,10 +557,52 @@ func terrainThumbnail(
         showNations: showNations,
         width: 480
     )
-    guard let provider = CGDataProvider(data: Data(t.rgba) as CFData),
-          let image = CGImage(width: t.width, height: t.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: t.width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                              bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
-    return (UIImage(cgImage: image), t.stats)
+    guard let img = makePreviewUIImage(rgba: t.rgba, width: t.width, height: t.height) else { return nil }
+    return (img, t.stats)
+}
+
+/// v17.3.0 两阶段预览管线 · 第一阶段（瞬出地形/树状水系 + 缓存政区命中直出或轻量预演）。
+func terrainThumbnailStage1(
+    _ inputs: PreviewWorld.Inputs,
+    seed: String,
+    template: String,
+    previewNations: Int,
+    cities: Int,
+    mode: PreviewWorld.PreviewMode,
+    width: Int = 480
+) -> (image: UIImage, stats: PreviewWorld.ThumbnailStats, isExactPolitical: Bool)? {
+    let t = PreviewWorld.fastPreviewStage1(
+        inputs,
+        seed: seed,
+        template: template,
+        nations: previewNations,
+        cities: cities,
+        mode: mode,
+        width: width
+    )
+    guard let img = makePreviewUIImage(rgba: t.rgba, width: t.width, height: t.height) else { return nil }
+    return (img, t.stats, t.isExactPolitical)
+}
+
+/// v17.3.0 两阶段预览管线 · 第二阶段（后台精确 1:1 州郡划分与列国开局合图，复用已缓存地形与水系）。
+func terrainThumbnailStage2(
+    _ inputs: PreviewWorld.Inputs,
+    seed: String,
+    template: String,
+    previewNations: Int,
+    cities: Int,
+    width: Int = 520
+) -> (image: UIImage, stats: PreviewWorld.ThumbnailStats)? {
+    let t = PreviewWorld.exactPoliticalStage2(
+        inputs,
+        seed: seed,
+        template: template,
+        nations: previewNations,
+        cities: cities,
+        width: width
+    )
+    guard let img = makePreviewUIImage(rgba: t.rgba, width: t.width, height: t.height) else { return nil }
+    return (img, t.stats)
 }
 
 /// 标题页主操作钮（与游戏内 4.3 极简宣纸风 100% 统一：纯净扁平朱砂主钮 / 亮宣细墨次钮，零厚影零杂边）。
@@ -588,7 +650,7 @@ struct TileAction: View {
     }
 }
 
-/// 生成地图: the original's terrain templates and the number of states.
+/// 生成地图（v17.3.0 宋韵古籍建世页全面重构 × 两阶段缓存秒开预览 × 种子簿 × 全屏详览 × 竖/横屏自适应双栏）。
 struct NewWorldSheet: View {
     enum LaunchMode: String, CaseIterable, Identifiable {
         case standard = "标准架空"
@@ -611,6 +673,37 @@ struct NewWorldSheet: View {
         }
     }
 
+    enum PreviewTab: String, CaseIterable, Identifiable {
+        case relief = "地貌"
+        case nations = "势力"
+        case hydrology = "水系"
+        var id: String { rawValue }
+        var mode: PreviewWorld.PreviewMode {
+            switch self {
+            case .relief: return .relief
+            case .nations: return .nations
+            case .hydrology: return .hydrology
+            }
+        }
+    }
+
+    struct SeedBookEntry: Identifiable, Equatable {
+        let id: String
+        let seed: String
+        let template: String
+        let landPercent: Int
+        let riverCount: Int
+        var starred: Bool
+    }
+
+    struct PrefetchedSeed {
+        let signature: String
+        let seed: String
+        let image: UIImage
+        let stats: PreviewWorld.ThumbnailStats
+        let isExactPolitical: Bool
+    }
+
     let start: (GameModel.NewWorld) -> Void
     /// 自绘地图 with these options.
     var draw: ((GameModel.NewWorld) -> Void)? = nil
@@ -622,7 +715,12 @@ struct NewWorldSheet: View {
     var inputs: PreviewWorld.Inputs? = nil
     var previewRevision: Int = 0
     var onTierChanged: (() -> Void)? = nil
+
+    @Environment(\.horizontalSizeClass) private var horizontalClass
     @Environment(\.verticalSizeClass) private var verticalClass
+    @Namespace private var modePill
+    @Namespace private var previewTabPill
+
     @State private var launchMode: LaunchMode = .standard
     @State private var options = GameModel.NewWorld()
     @State private var selectedTier: MapResolutionTier = NativeHost.selectedResolutionTier
@@ -632,17 +730,26 @@ struct NewWorldSheet: View {
     @State private var previousTerrain: UIImage?
     @State private var terrainSerial: Int = 0
     @State private var terrainStats: PreviewWorld.ThumbnailStats?
-    @State private var previewShowNations = true
+    @State private var previewTab: PreviewTab = .nations
     @State private var renderingTerrain = false
+    @State private var refiningExact = false
     @State private var immediateRoll = true
+    @State private var skipNextRender = false
     @State private var refreshSpin: Double = 0
     @State private var seedCopied = false
     @State private var seedCopySerial = 0
     @State private var selectedPreset: String? = nil
+    @State private var seedHistory: [SeedBookEntry] = []
+    @State private var prefetchQueue: [PrefetchedSeed] = []
+    @State private var prefetchNonce: Int = 0
+    @State private var showFullPreview = false
+    @State private var showSeedBook = false
+
     private var seed: String {
         let trimmed = options.seed.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? rolled : trimmed
     }
+
     private var chosen: GameModel.NewWorld {
         var o = options
         o.seed = seed
@@ -651,6 +758,11 @@ struct NewWorldSheet: View {
         o.launchPreview = terrain
         return o
     }
+
+    private var prefetchSignature: String {
+        "\(previewRevision)|\(selectedTier.rawValue)|\(options.template)|\(previewTab.rawValue)|\(options.nations)|\(options.provinceCount)"
+    }
+
     struct ScenarioPreset: Identifiable {
         let id: String; let title: String; let note: String; let seal: String; let symbol: String
         let template: String; let nations: Int; let provinces: Int; let relations: String; let cultures: Set<String>
@@ -703,63 +815,129 @@ struct NewWorldSheet: View {
         "inlandSea": ("地中海式", "群陆环抱宽阔内海"),
         "twinStrait": ("咽喉争锋", "东西双陆夹峙中央海峡"),
     ]
+
+    private var cultureSummary: String {
+        if let grp = Self.cultureGroups.first(where: { $0.list == options.cultures }) {
+            return grp.id == "all" ? "全部 \(options.cultures.count) 文明" : "\(grp.title)圈 · \(options.cultures.count) 文明"
+        }
+        return "自选 \(options.cultures.count) 文明"
+    }
+
+    private var climateAndRebelSummary: String {
+        let rebel = options.rebelMode == "off" ? "无叛乱" : (options.rebelMode == "historical" ? "历史拟真" : "经典乱世")
+        let tempSign = options.climate.temperature >= 0 ? "+" : ""
+        return "降水 \(options.climate.rain)% · \(tempSign)\(options.climate.temperature)° · \(rebel)"
+    }
+
+    private var useSplitLayout: Bool {
+        launchMode == .standard && (horizontalClass == .regular || verticalClass == .compact)
+    }
+
     var body: some View {
-        ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(title: "新世界", subtitle: launchMode.subtitle, seal: launchMode.seal)
+        VStack(spacing: 0) {
+            // 顶部固定页头与三段式宋韵宣纸模式切换器
+            VStack(spacing: 12) {
+                SheetHeader(title: "新世界", subtitle: launchMode.subtitle, seal: launchMode.seal)
+                modeSwitcher
+                    .padding(.horizontal, Theme.Layout.pageInset)
+            }
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+            .background(Theme.paper.opacity(0.96))
 
-            // 三段式宋韵开世模式切换（标准架空 | 历史剧本 | 玩家工坊）
-            HStack(spacing: 4) {
-                ForEach(LaunchMode.allCases) { m in
-                    let on = launchMode == m
-                    Button {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.panel) { launchMode = m }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(m.rawValue)
-                                .font(Theme.serif(14.5))
-                                .foregroundStyle(on ? Theme.paperLight : Theme.ink)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.84)
+            EditorialDivider(inset: 0)
+
+            if useSplitLayout {
+                // 横屏与 iPad 自适应「左图右控」双栏雅致布局
+                HStack(alignment: .top, spacing: 0) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            if inputs != nil { terrainCard }
+                            presetRail(inset: 0)
                         }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 36)
-                        .background(on ? Theme.seal : Color.clear, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                        .padding(Theme.Layout.pageInset)
                     }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(3.5)
-            .background(Theme.wash.opacity(0.62), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
-            .padding(.horizontal, Theme.Layout.pageInset)
+                    .scrollIndicators(.hidden)
+                    .frame(maxWidth: .infinity)
 
-            switch launchMode {
-            case .standard:
-                standardBuilderContent
-            case .historical:
-                HistoricalAtlasBrowserView(
-                    inputs: inputs,
-                    onPlayScenario: { sc in startScenario?(sc) },
-                    onEditScenario: drawScenario,
-                    onTierChanged: {
-                        selectedTier = NativeHost.selectedResolutionTier
-                        onTierChanged?()
+                    Rectangle().fill(Theme.hairline).frame(width: 0.75)
+
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: Theme.Layout.stackGap) {
+                            standardControlsOnly
+                        }
+                        .padding(.vertical, 16)
                     }
-                )
-            case .workshop:
-                PlayerWorkshopBrowserView(
-                    inputs: inputs,
-                    onPlayScenario: { sc in startScenario?(sc) },
-                    onOpenEditor: { draw?(chosen) },
-                    onEditScenario: drawScenario
-                )
+                    .scrollIndicators(.hidden)
+                    .frame(maxWidth: .infinity)
+                }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Theme.Layout.stackGap) {
+                        switch launchMode {
+                        case .standard:
+                            standardBuilderContent
+                        case .historical:
+                            HistoricalAtlasBrowserView(
+                                inputs: inputs,
+                                onPlayScenario: { sc in startScenario?(sc) },
+                                onEditScenario: drawScenario,
+                                onTierChanged: {
+                                    selectedTier = NativeHost.selectedResolutionTier
+                                    onTierChanged?()
+                                }
+                            )
+                        case .workshop:
+                            PlayerWorkshopBrowserView(
+                                inputs: inputs,
+                                onPlayScenario: { sc in startScenario?(sc) },
+                                onOpenEditor: { draw?(chosen) },
+                                onEditScenario: drawScenario
+                            )
+                        }
+                    }
+                    .padding(.top, 14)
+                    .padding(.bottom, launchMode == .standard ? 24 : 28)
+                }
+                .scrollIndicators(.hidden)
             }
         }
-        .padding(.vertical, 18)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if launchMode == .standard {
+                bottomActionDock
+            }
         }
-        .scrollIndicators(.hidden)
+        .sheet(isPresented: $showFullPreview) {
+            AtlasFullPreviewSheet(
+                image: terrain,
+                stats: terrainStats,
+                templateName: Names.templates.first(where: { $0.id == options.template })?.name ?? options.template,
+                seed: seed,
+                previewTab: $previewTab,
+                refiningExact: refiningExact,
+                onRoll: { rollNextSeed() }
+            )
+            .presentationCornerRadius(Theme.Control.cornerSheet)
+            .presentationBackground { MemorialPaper() }
+            .presentationDragIndicator(.hidden)
+        }
+        .sheet(isPresented: $showSeedBook) {
+            SeedHistoryBookSheet(
+                entries: $seedHistory,
+                currentSeed: seed,
+                onSelect: { entry in
+                    GameFeel.shared.tap()
+                    immediateRoll = true
+                    options.template = entry.template
+                    options.seed = entry.seed
+                    showSeedBook = false
+                }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationCornerRadius(Theme.Control.cornerSheet)
+            .presentationBackground { MemorialPaper() }
+            .presentationDragIndicator(.hidden)
+        }
         .onAppear {
             selectedTier = NativeHost.selectedResolutionTier
             onTierChanged?()
@@ -769,9 +947,21 @@ struct NewWorldSheet: View {
                 options.provinces = String(newVal)
             }
         }
-        .task(id: "\(launchMode.rawValue)|\(previewRevision)|\(selectedTier.rawValue)|\(seed)|\(options.template)|\(options.provinceCount)|\(previewShowNations ? options.nations : 0)") {
+        .onChange(of: prefetchSignature) { _, _ in
+            prefetchQueue.removeAll()
+            prefetchNonce &+= 1
+        }
+        .task(id: "\(launchMode.rawValue)|\(previewRevision)|\(selectedTier.rawValue)|\(seed)|\(options.template)|\(options.provinceCount)|\(previewTab.rawValue)|\(previewTab == .nations ? options.nations : 0)") {
             guard launchMode == .standard else { return }
-            await drawTerrain()
+            if skipNextRender {
+                skipNextRender = false
+                return
+            }
+            await drawTerrainProgressive()
+        }
+        .task(id: "\(launchMode.rawValue)|\(prefetchSignature)|\(prefetchNonce)") {
+            guard launchMode == .standard else { return }
+            await fillPrefetchQueue()
         }
         .task(id: seedCopySerial) {
             guard seedCopySerial > 0 else { return }
@@ -781,13 +971,74 @@ struct NewWorldSheet: View {
         }
     }
 
+    // MARK: - 顶部三段式宋韵切换器（浅绢轨道 + 亮宣滑块 + 朱砂微印）
+    private var modeSwitcher: some View {
+        HStack(spacing: 4) {
+            ForEach(LaunchMode.allCases) { m in
+                let on = launchMode == m
+                Button {
+                    GameFeel.shared.tap()
+                    withAnimation(Motion.panel) { launchMode = m }
+                } label: {
+                    HStack(spacing: 6) {
+                        if on {
+                            Text(m.seal)
+                                .font(Theme.serif(11))
+                                .foregroundStyle(Theme.paperLight)
+                                .frame(width: 18, height: 18)
+                                .background(Theme.seal, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        }
+                        Text(m.rawValue)
+                            .font(Theme.serif(14.5))
+                            .tracking(0.8)
+                            .foregroundStyle(on ? Theme.ink : Theme.ink2)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.84)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 36)
+                    .background {
+                        if on {
+                            RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                                .fill(Theme.paperLight)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                                        .stroke(Theme.goldRim.opacity(0.60), lineWidth: 0.75)
+                                )
+                                .matchedGeometryEffect(id: "new-world-mode", in: modePill)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3.5)
+        .background(Theme.wash.opacity(0.75), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+    }
+
+    // MARK: - 标准架空完整竖屏流
     @ViewBuilder
     private var standardBuilderContent: some View {
-            // 1. 顶部实时高清山河预览卡（支持「地形地貌 / 势力分布」即时切换 + 陆海山地实测数据 + 换图按钮）
-            if inputs != nil { terrainCard.padding(.horizontal, Theme.Layout.pageInset) }
+        if inputs != nil {
+            terrainCard
+                .padding(.horizontal, Theme.Layout.pageInset)
+        }
+        presetRail(inset: Theme.Layout.pageInset)
+        standardControlsOnly
+    }
 
-            // 2. 精选剧本（内置 8 套 + 云端热更动态扩展剧本，免换包随时扩充）
-            SectionLabel(hotPack.extraScenarios.isEmpty ? "精选剧本" : "精选剧本（含 \(hotPack.extraScenarios.count) 套热更剧本）")
+    @ViewBuilder
+    private func presetRail(inset: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            EditorialSectionHeader(
+                title: hotPack.extraScenarios.isEmpty ? "精选剧本" : "精选剧本（含 \(hotPack.extraScenarios.count) 热更）",
+                icon: .chronicle,
+                trailing: "一键套用"
+            )
+            .padding(.horizontal, inset)
+
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     ForEach(allPresets) { p in
@@ -806,29 +1057,37 @@ struct NewWorldSheet: View {
                             }
                         } label: {
                             HStack(spacing: 10) {
-                                SealFace(text: p.seal, size: 28, color: on ? Theme.paperLight : Theme.seal, filled: false)
+                                SealFace(text: p.seal, size: 28, color: on ? Theme.seal : Theme.gold, filled: on)
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
-                                        Text(p.title).font(Theme.serif(15)).foregroundStyle(on ? Theme.paperLight : Theme.ink)
-                                        Text("\(p.nations)国").font(Theme.numeral(13))
-                                            .foregroundStyle(on ? Theme.paperLight.opacity(0.88) : Theme.seal)
-                                            .monospacedDigit()
+                                        Text(p.title).font(Theme.serif(15)).foregroundStyle(Theme.ink)
+                                        EditorialValueText("\(p.nations)国", size: 12.5, color: on ? Theme.seal : Theme.gold)
                                     }
-                                    Text(p.note).font(Theme.caption).foregroundStyle(on ? Theme.paperLight.opacity(0.8) : Theme.ink2)
+                                    Text(p.note).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
                                 }
                             }
                             .padding(.horizontal, 13).padding(.vertical, 10)
-                            .background(on ? Theme.seal : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.7))
+                            .background(on ? Theme.seal.opacity(0.07) : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+                                    .stroke(on ? Theme.seal.opacity(0.65) : Theme.hairline, lineWidth: on ? 1.15 : 0.75)
+                            )
                         }
                         .buttonStyle(PressStyle())
                     }
                 }
-                .padding(.horizontal, Theme.Layout.pageInset)
+                .padding(.horizontal, inset)
             }
+        }
+    }
 
-            // 3. 地形模板（2×2 精细等高线微缩舆图卡 + 特色朱砂选中态与轻盈宣纸未选态）
-            SectionLabel("山河格局")
+    @ViewBuilder
+    private var standardControlsOnly: some View {
+        // 1. 山河格局（6 套真实地质格局 2 列微缩海图卡）
+        VStack(alignment: .leading, spacing: 10) {
+            EditorialSectionHeader(title: "山河格局", icon: .views, trailing: "6 套真实地貌")
+                .padding(.horizontal, Theme.Layout.pageInset)
+
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 ForEach(Names.templates, id: \.id) { t in
                     let on = options.template == t.id, art = Self.templateArt[t.id]
@@ -840,21 +1099,27 @@ struct NewWorldSheet: View {
                         HStack(spacing: 9) {
                             TerrainSilhouette(template: t.id, active: on)
                                 .frame(width: 48, height: 48)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(t.name)
-                                    .font(Theme.serif(15))
-                                    .foregroundStyle(on ? Theme.paperLight : Theme.ink)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.86)
+                            VStack(alignment: .leading, spacing: 2.5) {
+                                HStack(spacing: 4) {
+                                    Text(t.name)
+                                        .font(Theme.serif(14.8))
+                                        .foregroundStyle(on ? Theme.seal : Theme.ink)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.84)
+                                    Spacer(minLength: 0)
+                                    if on {
+                                        Circle().fill(Theme.seal).frame(width: 6, height: 6)
+                                    }
+                                }
                                 if let tag = art?.tag {
                                     Text(tag)
                                         .font(Theme.caption)
-                                        .foregroundStyle(on ? Theme.paperLight.opacity(0.92) : Theme.seal)
+                                        .foregroundStyle(on ? Theme.gold : Theme.seal)
                                         .lineLimit(1)
                                 }
                                 Text(art?.note ?? "")
                                     .font(Theme.sans(11))
-                                    .foregroundStyle(on ? Theme.paperLight.opacity(0.78) : Theme.ink2)
+                                    .foregroundStyle(Theme.ink2)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.76)
                             }
@@ -862,16 +1127,23 @@ struct NewWorldSheet: View {
                         }
                         .padding(.horizontal, 10).padding(.vertical, 10)
                         .frame(minHeight: 74)
-                        .background(on ? Theme.seal : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.7))
+                        .background(on ? Theme.seal.opacity(0.065) : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+                                .stroke(on ? Theme.seal.opacity(0.68) : Theme.hairline, lineWidth: on ? 1.15 : 0.75)
+                        )
                     }
                     .buttonStyle(PressStyle())
                 }
             }
             .padding(.horizontal, Theme.Layout.pageInset)
+        }
 
-            // 4. 天下规模（一键快捷档位 + 精细步进器）
-            SectionLabel("天下规模")
+        // 2. 列国规模（快捷档位 + 精图精度 + 国家/州郡步进 + 种子簿）
+        VStack(alignment: .leading, spacing: 10) {
+            EditorialSectionHeader(title: "列国规模", icon: .region, trailing: "\(options.nations)国 · \(options.provinceCount)州")
+                .padding(.horizontal, Theme.Layout.pageInset)
+
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 7) {
                     ForEach(Self.scalePresets) { sp in
@@ -885,179 +1157,261 @@ struct NewWorldSheet: View {
                                 options.provinces = String(sp.provinces)
                             }
                         } label: {
-                            Text(sp.title).font(Theme.sans(12.5)).lineLimit(1).minimumScaleFactor(0.76)
+                            Text(sp.title).font(Theme.sans(12.2)).lineLimit(1).minimumScaleFactor(0.74)
                                 .foregroundStyle(on ? Theme.paperLight : Theme.ink)
                                 .frame(maxWidth: .infinity).frame(height: 36)
-                                .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                .background(on ? Theme.seal : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.75))
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+
+                VStack(spacing: 12) {
+                    // 地图精度 20K / 60K / 120K
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 8) {
+                            InkIcon(glyph: .region, size: 15, weight: 1.7).foregroundStyle(Theme.seal).frame(width: Theme.Layout.iconGutter)
+                            Text("地图精度").font(Theme.body).foregroundStyle(Theme.ink2)
+                            Spacer()
+                            Text(selectedTier.subtitle).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.78)
+                        }
+                        HStack(spacing: 6) {
+                            ForEach(MapResolutionTier.allCases) { tier in
+                                let installed = MeshCatalog.isAvailable(tier, hotPackRoot: HotPackManager.rootURL)
+                                let on = selectedTier == tier
+                                Button {
+                                    GameFeel.shared.tap()
+                                    if installed {
+                                        selectedTier = tier
+                                        NativeHost.selectedResolutionTier = tier
+                                        if options.provinceCount > tier.maxProvinces {
+                                            options.provinces = String(tier.maxProvinces)
+                                        }
+                                        immediateRoll = true
+                                        onTierChanged?()
+                                    } else {
+                                        hotPack.showHotUpdateSheet = true
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(tier == .standard20K ? "20K 标准" : (tier == .high60K ? "60K 高精" : "120K 史诗"))
+                                            .font(Theme.caption)
+                                            .foregroundStyle(on ? Theme.paperLight : (installed ? Theme.ink : Theme.ink2))
+                                        if !installed {
+                                            Text("热更").font(Theme.sans(10)).foregroundStyle(Theme.seal)
+                                                .padding(.horizontal, 4).padding(.vertical, 1)
+                                                .background(Theme.seal.opacity(0.10), in: Capsule())
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity).frame(height: 32)
+                                    .background(on ? Theme.seal : Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.7))
+                                }
+                                .buttonStyle(PressStyle())
+                            }
+                        }
+                    }
+
+                    EditorialDivider(inset: 0)
+                    PaperStepper(title: "国家数", value: $options.nations, range: 2...24, unit: "国")
+                    EditorialDivider(inset: 0)
+                    PaperStepper(
+                        title: "州郡数",
+                        value: Binding(
+                            get: { max(options.nations, min(selectedTier.maxProvinces, options.provinceCount)) },
+                            set: { options.provinces = String(max(options.nations, min(selectedTier.maxProvinces, $0))) }
+                        ),
+                        range: options.nations...selectedTier.maxProvinces,
+                        unit: "州"
+                    )
+                    EditorialDivider(inset: 0)
+
+                    // 山河种子输入 + 种子簿入口
+                    HStack(spacing: 8) {
+                        InkIcon(glyph: .seedBook, size: 16, weight: 1.7).foregroundStyle(Theme.seal).frame(width: Theme.Layout.iconGutter)
+                        Text("山河种子").font(Theme.body).foregroundStyle(Theme.ink2)
+                        Spacer()
+                        TextField("", text: $options.seed, prompt: Text("随机 · \(rolled.prefix(6))").foregroundColor(Theme.ink2.opacity(0.6)))
+                            .paperField(width: 126).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                            .toolbar {
+                                ToolbarItemGroup(placement: .keyboard) {
+                                    Spacer()
+                                    Button("完成") {
+                                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                                    }
+                                    .foregroundStyle(Theme.seal)
+                                }
+                            }
+                        if !options.seed.isEmpty {
+                            Button {
+                                GameFeel.shared.tap()
+                                immediateRoll = true
+                                options.seed = ""
+                            } label: {
+                                InkIcon(glyph: .close, size: 12, weight: 1.8)
+                                    .foregroundStyle(Theme.ink2)
+                                    .frame(width: 30, height: 30)
+                                    .background(Theme.wash.opacity(0.75), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Button {
+                            GameFeel.shared.tap()
+                            showSeedBook = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                InkIcon(glyph: .seedBook, size: 13, weight: 1.7)
+                                Text("簿(\(seedHistory.count))").font(Theme.caption).monospacedDigit()
+                            }
+                            .foregroundStyle(Theme.gold)
+                            .padding(.horizontal, 9).frame(height: 32)
+                            .background(Theme.gold.opacity(0.10), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.goldRim.opacity(0.55), lineWidth: 0.7))
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+                .padding(Theme.Layout.cardPadding)
+                .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+        }
+
+        // 3. 外交态势与命名体系（图文并排雅致宣纸卡）
+        VStack(alignment: .leading, spacing: 10) {
+            EditorialSectionHeader(title: "开局态势与命名", icon: .diplomacy, trailing: nil)
+                .padding(.horizontal, Theme.Layout.pageInset)
+
+            HStack(spacing: 10) {
+                choice("peace", "列国和平", .peace, "各国相安，渐起争端", selection: $options.relations)
+                choice("war", "群雄混战", .military, "开局即四面开战", selection: $options.relations)
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+
+            HStack(spacing: 10) {
+                choice("historical-names", "历史真名", .chronicle, "取自史书的国名人名", selection: $options.naming)
+                choice("culture-generated", "按文化生成", .culture, "按各文化新造名字", selection: $options.naming)
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+        }
+
+        // 4. 渐进披露折叠节 1：文明文化筛选（4 大快捷组 + 折叠 26 文化芯片）
+        FoldSection("文明文化筛选", expanded: false, summary: cultureSummary) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 7) {
+                    ForEach(Self.cultureGroups) { g in
+                        let active = options.cultures == g.list
+                        Button {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.tap) { options.cultures = g.list }
+                        } label: {
+                            Text(g.title)
+                                .font(Theme.label)
+                                .foregroundStyle(active ? Theme.paperLight : Theme.ink)
+                                .frame(maxWidth: .infinity).frame(height: 34)
+                                .background(active ? Theme.seal : Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(active ? Color.clear : Theme.hairline, lineWidth: 0.7))
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 70), spacing: 8)], spacing: 8) {
+                    ForEach(Names.cultureIds, id: \.self) { c in
+                        let on = options.cultures.contains(c)
+                        Button {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.tap) {
+                                if on { if options.cultures.count > 1 { options.cultures.remove(c) } } else { options.cultures.insert(c) }
+                            }
+                        } label: {
+                            Text(Names.culture[c] ?? c).font(Theme.label).foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                .frame(maxWidth: .infinity).frame(height: 36)
+                                .background(on ? Theme.seal : Theme.wash.opacity(0.50), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
                         }
                         .buttonStyle(PressStyle())
                     }
                 }
-                Group2 {
-                    VStack(spacing: 10) {
-                        // v17.1.1：标准架空同步提供 20K/60K/120K 精图档位切换，与预览网格 100% 同步
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 6) {
-                                InkIcon(glyph: .region, size: 15, weight: 1.7).foregroundStyle(Theme.seal).frame(width: Theme.Layout.iconGutter)
-                                Text("地图精度").font(Theme.body).foregroundStyle(Theme.ink2)
-                                Spacer()
-                                Text(selectedTier.subtitle).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.78)
-                            }
-                            HStack(spacing: 6) {
-                                ForEach(MapResolutionTier.allCases) { tier in
-                                    let installed = MeshCatalog.isAvailable(tier, hotPackRoot: HotPackManager.rootURL)
-                                    let on = selectedTier == tier
-                                    Button {
-                                        GameFeel.shared.tap()
-                                        if installed {
-                                            selectedTier = tier
-                                            NativeHost.selectedResolutionTier = tier
-                                            if options.provinceCount > tier.maxProvinces {
-                                                options.provinces = String(tier.maxProvinces)
-                                            }
-                                            immediateRoll = true
-                                            onTierChanged?()
-                                        } else {
-                                            hotPack.showHotUpdateSheet = true
-                                        }
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            Text(tier == .standard20K ? "20K 标准" : (tier == .high60K ? "60K 高精" : "120K 史诗"))
-                                                .font(Theme.caption)
-                                                .foregroundStyle(on ? Theme.paperLight : (installed ? Theme.ink : Theme.ink2))
-                                            if !installed {
-                                                Text("热更").font(Theme.sans(10)).foregroundStyle(Theme.seal)
-                                                    .padding(.horizontal, 4).padding(.vertical, 1)
-                                                    .background(Theme.seal.opacity(0.10), in: Capsule())
-                                            }
-                                        }
-                                        .frame(maxWidth: .infinity).frame(height: 30)
-                                        .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
-                                    }
-                                    .buttonStyle(PressStyle())
-                                }
-                            }
-                        }
-                        Divider2()
-                        PaperStepper(title: "国家数", value: $options.nations, range: 2...24, unit: "国")
-                        Divider2()
-                        PaperStepper(
-                            title: "州郡数",
-                            value: Binding(
-                                get: { max(options.nations, min(selectedTier.maxProvinces, options.provinceCount)) },
-                                set: { options.provinces = String(max(options.nations, min(selectedTier.maxProvinces, $0))) }
-                            ),
-                            range: options.nations...selectedTier.maxProvinces,
-                            unit: "州"
-                        )
-                        Divider2()
-                        HStack(spacing: 8) {
-                            InkIcon(glyph: .refresh, size: 16, weight: 1.7).foregroundStyle(Theme.seal).frame(width: Theme.Layout.iconGutter)
-                            Text("山河种子").font(Theme.body).foregroundStyle(Theme.ink2)
-                            Spacer()
-                            TextField("", text: $options.seed, prompt: Text("随机 · \(rolled.prefix(6))").foregroundColor(Theme.ink2.opacity(0.6)))
-                                .paperField(width: 146).keyboardType(.numberPad).multilineTextAlignment(.trailing)
-                                .toolbar {
-                                    ToolbarItemGroup(placement: .keyboard) {
-                                        Spacer()
-                                        Button("完成") {
-                                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                                        }
-                                        .foregroundStyle(Theme.seal)
-                                    }
-                                }
-                            if !options.seed.isEmpty {
-                                Button {
-                                    GameFeel.shared.tap()
-                                    immediateRoll = true
-                                    options.seed = ""
-                                } label: {
-                                    InkIcon(glyph: .close, size: 12, weight: 1.8)
-                                        .foregroundStyle(Theme.ink2)
-                                        .frame(width: 26, height: 26)
-                                        .background(Theme.wash.opacity(0.7), in: Circle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    .padding(12)
-                }
+                Text("各国将从所选文化中取用国号、宗教与政体。").font(Theme.caption).foregroundStyle(Theme.ink2)
             }
+            .padding(Theme.Layout.cardPadding)
+            .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
             .padding(.horizontal, Theme.Layout.pageInset)
-            // 渐进式披露：低频气候与纬度微调默认收起为带实时摘要的折叠节，保持开局界面清爽直观
-            FoldSection("气候与纬度", expanded: false, summary: "降水 \(options.climate.rain)% · 气温 \(options.climate.temperature >= 0 ? "+" : "")\(options.climate.temperature)°") {
-                VStack(spacing: 10) {
-                    PaperStepper(title: "降水", value: $options.climate.rain, range: 10...200, unit: "%")
-                    PaperStepper(title: "气温修正", value: $options.climate.temperature, range: -30...30, unit: "°")
-                    PaperStepper(title: "北界纬度", value: $options.climate.north, range: -80...90, unit: "")
-                    PaperStepper(title: "南界纬度", value: $options.climate.south, range: -90...80, unit: "")
+        }
+
+        // 5. 渐进披露折叠节 2：气候、纬度与叛乱规则
+        FoldSection("气候、纬度与叛乱", expanded: false, summary: climateAndRebelSummary) {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("叛乱规则").font(Theme.label).foregroundStyle(Theme.ink2)
+                    RebelModeSelector(selection: $options.rebelMode, compact: false)
                 }
-                .padding(Theme.Layout.cardPadding)
-                .paperCard()
-                .padding(.horizontal, Theme.Layout.pageInset)
+                EditorialDivider(inset: 0)
+                PaperStepper(title: "降水", value: $options.climate.rain, range: 10...200, unit: "%")
+                EditorialDivider(inset: 0)
+                PaperStepper(title: "气温修正", value: $options.climate.temperature, range: -30...30, unit: "°")
+                EditorialDivider(inset: 0)
+                PaperStepper(title: "北界纬度", value: $options.climate.north, range: -80...90, unit: "")
+                EditorialDivider(inset: 0)
+                PaperStepper(title: "南界纬度", value: $options.climate.south, range: -90...80, unit: "")
             }
-            SectionLabel("开局局势")
+            .padding(Theme.Layout.cardPadding)
+            .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+            .padding(.horizontal, Theme.Layout.pageInset)
+        }
+    }
+
+    // MARK: - 底部固定宣纸起势操作坞（自绘微调 + 朱砂开卷建世）
+    private var bottomActionDock: some View {
+        VStack(spacing: 0) {
+            EditorialDivider(inset: 0)
             HStack(spacing: 10) {
-                choice("peace", "列国和平", "leaf", "各国相安，渐起争端", selection: $options.relations)
-                choice("war", "群雄混战", "flag.2.crossed", "开局即四面开战", selection: $options.relations)
-            }
-            .padding(.horizontal, Theme.Layout.pageInset)
-            SectionLabel("叛乱设置")
-            RebelModeSelector(selection: $options.rebelMode, compact: false)
-                .padding(.horizontal, Theme.Layout.pageInset)
-            SectionLabel("命名体系")
-            HStack(spacing: 10) {
-                choice("historical-names", "历史真名", "book.closed", "取自史书的国名人名", selection: $options.naming)
-                choice("culture-generated", "按文化生成", "character.book.closed", "按各文化新造名字", selection: $options.naming)
-            }
-            .padding(.horizontal, Theme.Layout.pageInset)
-            HStack(spacing: 8) {
-                SectionLabel("文明文化（\(options.cultures.count)）", inset: false)
-                Spacer()
-                ForEach(Self.cultureGroups) { g in
-                    let active = options.cultures == g.list
-                    Button(g.title) {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.tap) { options.cultures = g.list }
-                    }
-                    .font(Theme.caption)
-                    .foregroundStyle(active ? Theme.paperLight : Theme.ink)
-                    .padding(.horizontal, 10).frame(height: 28)
-                    .background(active ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(active ? Color.clear : Theme.hairline, lineWidth: 0.65))
-                }
-            }
-            .padding(.horizontal, Theme.Layout.sectionInset)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 8)], spacing: 8) {
-                ForEach(Names.cultureIds, id: \.self) { c in
-                    let on = options.cultures.contains(c)
+                if let draw {
                     Button {
-                        withAnimation(Motion.tap) {
-                            if on { if options.cultures.count > 1 { options.cultures.remove(c) } } else { options.cultures.insert(c) }
-                        }
+                        GameFeel.shared.tap()
+                        draw(chosen)
                     } label: {
-                        Text(Names.culture[c] ?? c).font(Theme.body).foregroundStyle(on ? Theme.paperLight : Theme.ink)
-                            .frame(maxWidth: .infinity).frame(height: 36)
-                            .background(on ? Theme.seal : Theme.wash.opacity(0.52), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
+                        HStack(spacing: 6) {
+                            InkIcon(glyph: .brush, size: 16, weight: 1.7)
+                            Text("自绘微调").font(Theme.serif(15.5)).tracking(0.8)
+                        }
+                        .foregroundStyle(Theme.ink)
+                        .frame(height: 48)
+                        .padding(.horizontal, 16)
+                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.line, lineWidth: 0.85))
                     }
                     .buttonStyle(PressStyle())
                 }
+                Button {
+                    GameFeel.shared.scrollOpen()
+                    start(chosen)
+                } label: {
+                    HStack(spacing: 8) {
+                        InkIcon(glyph: .views, size: 17, weight: 1.75)
+                        Text("开卷建世 · 启幕推演")
+                            .font(Theme.serif(16.5))
+                            .tracking(1.4)
+                    }
+                    .foregroundStyle(Theme.paperLight)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                }
+                .buttonStyle(PressStyle())
             }
             .padding(.horizontal, Theme.Layout.pageInset)
-            Text("各国从所选文化中取名、宗教与政体。").font(Theme.caption).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.Layout.sectionInset)
-            VStack(spacing: 10) {
-                Button { start(chosen) } label: { PrimaryLabel(title: "生成地图 · 启幕推演", symbol: "map") }.buttonStyle(PressStyle())
-                if let draw {
-                    Button { draw(chosen) } label: { SecondaryLabel(title: "手绘自定义地图", symbol: "paintbrush.pointed") }.buttonStyle(PressStyle())
-                }
-            }
-            .padding(.horizontal, Theme.Layout.pageInset).padding(.top, 4)
+            .padding(.top, 10)
+            .padding(.bottom, 10)
+            .background(Theme.paper.opacity(0.97))
+        }
     }
-    /// 高清山河预览卡：1:1 原比例无裁切完整呈现活跃网格真实山河与列国疆域（彻底消除旧版 scaledToFill 切边与 20K/60K 错图）。
+
+    // MARK: - 宋韵卷轴高清山河预览卡（鎏金细丝框 + 三态胶囊 + 全屏捏合详览 + 0ms 预摇换图）
     private var terrainCard: some View {
         let mapAspect: CGFloat = {
             if let m = inputs?.base, m.width > 10, m.height > 10 {
@@ -1068,7 +1422,8 @@ struct NewWorldSheet: View {
         return VStack(spacing: 0) {
             ZStack(alignment: .bottomTrailing) {
                 ZStack {
-                    Color(red: 0.24, green: 0.39, blue: 0.45)
+                    // 暖宣海洋底色（对齐 MapPalette.Ocean.warmPaper，杜绝闪烁纯白或荧光蓝）
+                    Color(red: 0.32, green: 0.49, blue: 0.53)
                     if let previousTerrain {
                         Image(uiImage: previousTerrain)
                             .resizable()
@@ -1085,24 +1440,30 @@ struct NewWorldSheet: View {
                             .id(terrainSerial)
                             .transition(.opacity)
                     }
-                    if renderingTerrain {
-                        HStack(spacing: 5) {
+                    if renderingTerrain && terrain == nil {
+                        HStack(spacing: 6) {
                             ProgressView().controlSize(.mini).tint(Theme.paperLight)
-                            Text("勘绘真实山河…").font(Theme.sans(11.5)).foregroundStyle(Theme.paperLight)
+                            Text("铺宣勘绘山河…").font(Theme.sans(11.5)).foregroundStyle(Theme.paperLight)
                         }
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Color.black.opacity(0.45), in: Capsule())
+                        .padding(.horizontal, 11).padding(.vertical, 5)
+                        .background(Theme.ink.opacity(0.55), in: Capsule())
                     }
                 }
                 .aspectRatio(mapAspect, contentMode: .fit)
                 .frame(maxWidth: .infinity)
                 .clipped()
+                .overlay(
+                    Rectangle()
+                        .stroke(Theme.goldRim.opacity(0.45), lineWidth: 0.85)
+                        .padding(4)
+                        .allowsHitTesting(false)
+                )
                 .contentShape(Rectangle())
                 .onTapGesture {
                     GameFeel.shared.tap()
-                    immediateRoll = true
-                    withAnimation(Motion.tap) { previewShowNations.toggle() }
+                    showFullPreview = true
                 }
+                // 左上：格局与种子复制铭牌
                 .overlay(alignment: .topLeading) {
                     Button {
                         UIPasteboard.general.string = seed
@@ -1113,47 +1474,79 @@ struct NewWorldSheet: View {
                         HStack(spacing: 5) {
                             Text(Names.templates.first(where: { $0.id == options.template })?.name ?? options.template)
                                 .font(Theme.caption).foregroundStyle(Theme.ink)
-                            Text(seedCopied ? "· 已复制种子" : "· \(options.nations)国 \(options.provinceCount)州")
+                            Text(seedCopied ? "· 已复制种子" : "· #\(seed.prefix(6))")
                                 .font(Theme.caption).foregroundStyle(seedCopied ? Theme.seal : Theme.ink2).monospacedDigit()
                         }
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Theme.paper2.opacity(0.92), in: Capsule())
-                        .overlay(Capsule().stroke(Theme.ink.opacity(0.16), lineWidth: 0.75))
-                        .shadow(color: Color(red: 0.12, green: 0.09, blue: 0.05).opacity(0.14), radius: 5, y: 2)
+                        .background(Theme.paperLight.opacity(0.93), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.ink.opacity(0.14), lineWidth: 0.7))
                     }
                     .buttonStyle(PressStyle())
                     .padding(10)
                 }
+                // 右上：地貌 / 势力 / 水系 三态切换胶囊
                 .overlay(alignment: .topTrailing) {
-                    // 地形图 / 势力分布实时切换宣纸胶囊
                     HStack(spacing: 2) {
-                        ForEach([(false, "地貌"), (true, "势力")], id: \.0) { mode, label in
+                        ForEach(PreviewTab.allCases) { tab in
+                            let on = previewTab == tab
                             Button {
                                 GameFeel.shared.tap()
                                 immediateRoll = true
-                                withAnimation(Motion.tap) { previewShowNations = mode }
+                                withAnimation(Motion.tap) { previewTab = tab }
                             } label: {
-                                Text(label).font(Theme.caption)
-                                    .foregroundStyle(previewShowNations == mode ? Theme.paperLight : Theme.ink)
-                                    .padding(.horizontal, 10).frame(height: 26)
-                                    .background(previewShowNations == mode ? Theme.seal : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                Text(tab.rawValue)
+                                    .font(Theme.caption)
+                                    .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                    .padding(.horizontal, 9).frame(height: 26)
+                                    .background {
+                                        if on {
+                                            RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                                                .fill(Theme.seal)
+                                                .matchedGeometryEffect(id: "preview-tab", in: previewTabPill)
+                                        }
+                                    }
                             }
                             .buttonStyle(.plain)
                         }
                     }
                     .padding(2.5)
-                    .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                    .background(Theme.paperLight.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
                     .padding(10)
                 }
-                Button {
-                    GameFeel.shared.tap()
-                    immediateRoll = true
-                    withAnimation(.snappy(duration: 0.36, extraBounce: 0.10)) {
-                        refreshSpin += 180
+                // 左下：全屏详览放大按钮 + 后台精绘微标
+                .overlay(alignment: .bottomLeading) {
+                    HStack(spacing: 6) {
+                        Button {
+                            GameFeel.shared.tap()
+                            showFullPreview = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                InkIcon(glyph: .zoomIn, size: 13.5, weight: 1.75)
+                                Text("详览").font(Theme.caption)
+                            }
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 9).frame(height: 30)
+                            .background(Theme.paperLight.opacity(0.92), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                        }
+                        .buttonStyle(PressStyle())
+
+                        if refiningExact {
+                            HStack(spacing: 4) {
+                                ProgressView().controlSize(.mini).tint(Theme.gold)
+                                Text("精绘国界").font(Theme.sans(10.5)).foregroundStyle(Theme.ink2)
+                            }
+                            .padding(.horizontal, 8).frame(height: 26)
+                            .background(Theme.paperLight.opacity(0.90), in: Capsule())
+                        }
                     }
-                    options.seed = ""
-                    rolled = String(UInt32.random(in: 0...UInt32.max))
+                    .padding(10)
+                }
+
+                // 右下：朱砂印钮「换一方山河」（命中预摇队列时 0ms 瞬切）
+                Button {
+                    rollNextSeed()
                 } label: {
                     HStack(spacing: 5) {
                         InkIcon(glyph: .refresh, size: 13.5, weight: 1.75)
@@ -1161,19 +1554,24 @@ struct NewWorldSheet: View {
                         Text("换一方山河").font(Theme.label)
                     }
                     .foregroundStyle(Theme.paperLight).padding(.horizontal, 13).frame(height: 34)
-                    .background(Theme.seal.opacity(renderingTerrain ? 0.82 : 0.96), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .background(Theme.seal.opacity(renderingTerrain && terrain == nil ? 0.80 : 0.96), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.paperLight.opacity(0.24), lineWidth: 0.7))
                 }
                 .buttonStyle(PressStyle()).padding(10)
             }
-            // 底部地理勘测条：单行不换行 + 清晰古典数字 + 右侧战略评语
+
+            // 底部极简地理勘测条（等宽数字 + 河流脉数 + 右侧战略评语）
             HStack(spacing: 7) {
                 if let st = terrainStats {
-                    atlasStat(label: "陆地", value: "\(st.landPercent)%")
+                    atlasStat(label: "陆", value: "\(st.landPercent)%")
                     Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 12)
-                    atlasStat(label: "山地", value: "\(st.mountainPercent)%")
+                    atlasStat(label: "山", value: "\(st.mountainPercent)%")
                     Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 12)
-                    atlasStat(label: "林泽", value: "\(st.forestPercent)%")
+                    atlasStat(label: "林", value: "\(st.forestPercent)%")
+                    if st.riverCount > 0 {
+                        Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 12)
+                        atlasStat(label: "河", value: "\(st.riverCount)脉")
+                    }
                     Spacer(minLength: 4)
                     Text(terrainVerdict(st))
                         .font(Theme.caption)
@@ -1189,7 +1587,67 @@ struct NewWorldSheet: View {
             .background(Theme.paperLight)
         }
         .clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.8))
+    }
+
+    private func rollNextSeed() {
+        GameFeel.shared.tap()
+        withAnimation(.snappy(duration: 0.34, extraBounce: 0.10)) {
+            refreshSpin += 180
+        }
+        let sig = prefetchSignature
+        if let idx = prefetchQueue.firstIndex(where: { $0.signature == sig }) {
+            let ready = prefetchQueue.remove(at: idx)
+            options.seed = ""
+            skipNextRender = ready.isExactPolitical || previewTab != .nations
+            immediateRoll = true
+            rolled = ready.seed
+            previousTerrain = terrain
+            withAnimation(Motion.fade) {
+                terrain = ready.image
+                terrainSerial &+= 1
+                terrainStats = ready.stats
+                renderingTerrain = false
+            }
+            recordSeedHistory(seed: ready.seed, template: options.template, stats: ready.stats)
+            prefetchNonce &+= 1
+            // 若命中第一阶段预摇但尚未精确分州，则在后台无缝补精
+            if !ready.isExactPolitical && previewTab == .nations {
+                skipNextRender = false
+            }
+            return
+        }
+        immediateRoll = true
+        options.seed = ""
+        rolled = String(UInt32.random(in: 0...UInt32.max))
+    }
+
+    private func recordSeedHistory(seed: String, template: String, stats: PreviewWorld.ThumbnailStats) {
+        if let idx = seedHistory.firstIndex(where: { $0.seed == seed && $0.template == template }) {
+            var existing = seedHistory.remove(at: idx)
+            existing = SeedBookEntry(
+                id: existing.id, seed: seed, template: template,
+                landPercent: stats.landPercent, riverCount: stats.riverCount, starred: existing.starred
+            )
+            seedHistory.insert(existing, at: 0)
+        } else {
+            let entry = SeedBookEntry(
+                id: "\(seed)|\(template)",
+                seed: seed,
+                template: template,
+                landPercent: stats.landPercent,
+                riverCount: stats.riverCount,
+                starred: false
+            )
+            seedHistory.insert(entry, at: 0)
+            // 保留全部收藏种子 + 最近 8 颗普通种子
+            var normalSeen = 0
+            seedHistory = seedHistory.filter { item in
+                if item.starred { return true }
+                normalSeen += 1
+                return normalSeen <= 8
+            }
+        }
     }
 
     private func terrainVerdict(_ st: PreviewWorld.ThumbnailStats) -> String {
@@ -1209,59 +1667,381 @@ struct NewWorldSheet: View {
     }
 
     private func atlasStat(label: String, value: String) -> some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 2.5) {
             Text(label).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).fixedSize(horizontal: true, vertical: false)
-            EditorialValueText(value, size: 13.5, color: Theme.ink)
+            EditorialValueText(value, size: 13, color: Theme.ink)
         }
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    private func drawTerrain() async {
+    /// 两阶段渐进渲染：Stage 1 瞬出真实地形/水系（< 80ms 命中缓存几乎 0ms），Stage 2 后台静默补全 1:1 精确国界。
+    private func drawTerrainProgressive() async {
         guard let inputs else { return }
         let fast = immediateRoll || terrain == nil
         immediateRoll = false
         if !fast {
-            // 仅在连续拨动数字步进器时轻微防抖 65ms；点击「换一方山河」零延迟立即生成！
-            try? await Task.sleep(nanoseconds: 65_000_000)
+            // 滑块/步进器 80ms 智能防抖，连续拨动零浪费算力
+            try? await Task.sleep(nanoseconds: 80_000_000)
             guard !Task.isCancelled else { return }
         }
         renderingTerrain = true
+        refiningExact = false
         let seed = self.seed
         let template = options.template
         let n = options.nations
         let cities = max(n, min(selectedTier.maxProvinces, options.provinceCount))
-        let showNations = previewShowNations
-        let res = await Task.detached(priority: .userInitiated) {
-            terrainThumbnail(inputs, seed: seed, template: template, previewNations: n, cities: cities, showNations: showNations)
+        let mode = previewTab.mode
+
+        // Stage 1：瞬出真实地形 + 树状水系（若命中政区缓存则一步到位！）
+        let s1 = await Task.detached(priority: .userInitiated) {
+            terrainThumbnailStage1(inputs, seed: seed, template: template, previewNations: n, cities: cities, mode: mode, width: 480)
         }.value
         guard !Task.isCancelled else { return }
-        if let nextImage = res?.image {
+        if let res = s1 {
             previousTerrain = terrain
-            withAnimation(.smooth(duration: 0.30)) {
-                terrain = nextImage
+            withAnimation(Motion.fade) {
+                terrain = res.image
                 terrainSerial &+= 1
-                terrainStats = res?.stats
+                terrainStats = res.stats
                 renderingTerrain = false
+            }
+            recordSeedHistory(seed: seed, template: template, stats: res.stats)
+            if res.isExactPolitical || mode != .nations {
+                return
             }
         } else {
             renderingTerrain = false
+            return
+        }
+
+        // Stage 2：仅在势力视图未命中政区缓存时，后台计算 1:1 精确州郡与国界并柔和溶入
+        refiningExact = true
+        let s2 = await Task.detached(priority: .utility) {
+            terrainThumbnailStage2(inputs, seed: seed, template: template, previewNations: n, cities: cities, width: 520)
+        }.value
+        guard !Task.isCancelled else { return }
+        refiningExact = false
+        if let res2 = s2 {
+            previousTerrain = terrain
+            withAnimation(Motion.fade) {
+                terrain = res2.image
+                terrainSerial &+= 1
+                terrainStats = res2.stats
+            }
         }
     }
-    /// A two-way tactile choice card (deep ink active / tactile rice paper inactive).
-    private func choice(_ id: String, _ title: String, _ symbol: String, _ note: String, selection: Binding<String>) -> some View {
-        let on = selection.wrappedValue == id
-        return Button { GameFeel.shared.tap(); withAnimation(Motion.tap) { selection.wrappedValue = id } } label: {
-            VStack(spacing: 5) {
-                InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: 20, weight: 1.7, filled: on)
-                    .foregroundStyle(on ? Theme.paperLight : Theme.ink)
-                Text(title).font(Theme.serif(15)).foregroundStyle(on ? Theme.paperLight : Theme.ink)
-                Text(note).font(Theme.caption).foregroundStyle(on ? Theme.paperLight.opacity(0.8) : Theme.ink2).lineLimit(1).minimumScaleFactor(0.75)
+
+    /// 后台预摇下 2 张随机种子预览队列（仅在空闲时低优执行，确保点击「换一方山河」0ms 瞬切）。
+    private func fillPrefetchQueue() async {
+        guard let inputs else { return }
+        let sig = prefetchSignature
+        let template = options.template
+        let n = options.nations
+        let cities = max(n, min(selectedTier.maxProvinces, options.provinceCount))
+        let mode = previewTab.mode
+
+        try? await Task.sleep(nanoseconds: 280_000_000)
+        guard !Task.isCancelled else { return }
+
+        while !Task.isCancelled {
+            let currentCount = prefetchQueue.filter { $0.signature == sig }.count
+            guard currentCount < 2 else { break }
+            let nextSeed = String(UInt32.random(in: 0...UInt32.max))
+            let built = await Task.detached(priority: .background) {
+                terrainThumbnailStage1(inputs, seed: nextSeed, template: template, previewNations: n, cities: cities, mode: mode, width: 480)
+            }.value
+            guard !Task.isCancelled, prefetchSignature == sig else { break }
+            if let built {
+                prefetchQueue.append(PrefetchedSeed(
+                    signature: sig,
+                    seed: nextSeed,
+                    image: built.image,
+                    stats: built.stats,
+                    isExactPolitical: built.isExactPolitical
+                ))
+            } else {
+                break
             }
-            .frame(maxWidth: .infinity).padding(.vertical, 11).padding(.horizontal, 6)
-            .background(on ? Theme.seal : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.7))
+        }
+    }
+
+    /// 新中式雅致二选一宣纸选择卡（未选亮宣细墨 / 选中淡朱砂晕底 + 朱砂细框 + 焦点圆印，严遵视觉规范）。
+    private func choice(_ id: String, _ title: String, _ glyph: InkGlyph, _ note: String, selection: Binding<String>) -> some View {
+        let on = selection.wrappedValue == id
+        return Button {
+            GameFeel.shared.tap()
+            withAnimation(Motion.tap) { selection.wrappedValue = id }
+        } label: {
+            HStack(spacing: 10) {
+                InkIcon(glyph: glyph, size: 18, weight: 1.7, filled: on)
+                    .foregroundStyle(on ? Theme.seal : Theme.ink2)
+                    .frame(width: 32, height: 32)
+                    .background(on ? Theme.seal.opacity(0.11) : Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(Theme.serif(14.8)).foregroundStyle(on ? Theme.seal : Theme.ink).lineLimit(1)
+                    Text(note).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.75)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 11).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background(on ? Theme.seal.opacity(0.065) : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+                    .stroke(on ? Theme.seal.opacity(0.68) : Theme.hairline, lineWidth: on ? 1.15 : 0.75)
+            )
         }
         .buttonStyle(PressStyle())
+    }
+}
+
+/// v17.3.0 全屏舆图捏合详览页（1×–4× 双指缩放与拖拽查河道关隘 + 实时切换地貌/势力/水系）。
+private struct AtlasFullPreviewSheet: View {
+    let image: UIImage?
+    let stats: PreviewWorld.ThumbnailStats?
+    let templateName: String
+    let seed: String
+    @Binding var previewTab: NewWorldSheet.PreviewTab
+    let refiningExact: Bool
+    let onRoll: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var scale: CGFloat = 1.0
+    @State private var lastScale: CGFloat = 1.0
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SheetHeader(title: "山河舆图详览", subtitle: "\(templateName) · 种子 #\(seed.prefix(8))", seal: "舆")
+                .padding(.top, 14)
+
+            EditorialDivider(inset: 0)
+                .padding(.top, 8)
+
+            ZStack {
+                Color(red: 0.32, green: 0.49, blue: 0.53)
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .scaleEffect(scale)
+                        .offset(offset)
+                        .gesture(
+                            MagnificationGesture()
+                                .onChanged { val in
+                                    scale = max(1.0, min(4.0, lastScale * val))
+                                }
+                                .onEnded { _ in
+                                    lastScale = scale
+                                    if scale <= 1.02 {
+                                        withAnimation(Motion.tap) { scale = 1.0; lastScale = 1.0; offset = .zero; lastOffset = .zero }
+                                    }
+                                }
+                        )
+                        .simultaneousGesture(
+                            DragGesture()
+                                .onChanged { g in
+                                    guard scale > 1.05 else { return }
+                                    offset = CGSize(width: lastOffset.width + g.translation.width, height: lastOffset.height + g.translation.height)
+                                }
+                                .onEnded { _ in
+                                    lastOffset = offset
+                                }
+                        )
+                        .onTapGesture(count: 2) {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.panel) {
+                                if scale > 1.1 {
+                                    scale = 1.0; lastScale = 1.0; offset = .zero; lastOffset = .zero
+                                } else {
+                                    scale = 2.4; lastScale = 2.4
+                                }
+                            }
+                        }
+                } else {
+                    Text("尚未生成预览图").font(Theme.body).foregroundStyle(Theme.paperLight)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .overlay(alignment: .topTrailing) {
+                HStack(spacing: 2) {
+                    ForEach(NewWorldSheet.PreviewTab.allCases) { tab in
+                        let on = previewTab == tab
+                        Button {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.tap) { previewTab = tab }
+                        } label: {
+                            Text(tab.rawValue).font(Theme.caption)
+                                .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                .padding(.horizontal, 10).frame(height: 28)
+                                .background(on ? Theme.seal : Color.clear, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(3)
+                .background(Theme.paperLight.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+                .padding(14)
+            }
+            .overlay(alignment: .bottomLeading) {
+                Text(refiningExact ? "后台精绘 1:1 州郡国界中…" : "双指捏合最高 4× 放大 · 双击复原")
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.paperLight)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Theme.ink.opacity(0.58), in: Capsule())
+                    .padding(14)
+            }
+
+            EditorialDivider(inset: 0)
+            HStack(spacing: 10) {
+                if let st = stats {
+                    EditorialValueText("陆\(st.landPercent)% · 山\(st.mountainPercent)% · 河\(st.riverCount)脉", size: 13, color: Theme.ink2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                Spacer(minLength: 4)
+                Button {
+                    onRoll()
+                } label: {
+                    HStack(spacing: 5) {
+                        InkIcon(glyph: .refresh, size: 13.5, weight: 1.75)
+                        Text("换一方").font(Theme.label)
+                    }
+                    .foregroundStyle(Theme.paperLight)
+                    .padding(.horizontal, 12).frame(height: 38)
+                    .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                }
+                .buttonStyle(PressStyle())
+
+                Button {
+                    GameFeel.shared.tap()
+                    dismiss()
+                } label: {
+                    Text("收起").font(Theme.label)
+                        .foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 14).frame(height: 38)
+                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.line, lineWidth: 0.75))
+                }
+                .buttonStyle(PressStyle())
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+            .padding(.vertical, 12)
+            .background(Theme.paper)
+        }
+    }
+}
+
+/// v17.3.0 山河种子簿（记录最近 8 颗预览种子 + 收藏星标 + 1 键回退与复制分享码）。
+private struct SeedHistoryBookSheet: View {
+    @Binding var entries: [NewWorldSheet.SeedBookEntry]
+    let currentSeed: String
+    let onSelect: (NewWorldSheet.SeedBookEntry) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SheetHeader(title: "山河种子簿", subtitle: "最近勘绘与星标典藏，轻点即可回溯山河", seal: "簿")
+                .padding(.top, 14)
+            EditorialDivider(inset: 0)
+                .padding(.top, 8)
+
+            if entries.isEmpty {
+                VStack(spacing: 10) {
+                    Spacer()
+                    InkIcon(glyph: .seedBook, size: 32, weight: 1.4).foregroundStyle(Theme.ink2.opacity(0.55))
+                    Text("尚无历史种子记录").font(Theme.section).foregroundStyle(Theme.ink2)
+                    Text("在建世页点击「换一方山河」后，将自动载入此簿。").font(Theme.caption).foregroundStyle(Theme.ink2)
+                    Spacer()
+                }
+                .padding(Theme.Layout.pageInset)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        ForEach(entries) { entry in
+                            let isCur = entry.seed == currentSeed
+                            let tplName = Names.templates.first(where: { $0.id == entry.template })?.name ?? entry.template
+                            HStack(spacing: 10) {
+                                Button {
+                                    onSelect(entry)
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        TerrainSilhouette(template: entry.template, active: isCur)
+                                            .frame(width: 42, height: 42)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            HStack(spacing: 6) {
+                                                Text(tplName).font(Theme.serif(15)).foregroundStyle(isCur ? Theme.seal : Theme.ink)
+                                                Text("#\(entry.seed)")
+                                                    .font(Theme.numeral(12.5))
+                                                    .foregroundStyle(Theme.ink2)
+                                                    .monospacedDigit()
+                                                    .lineLimit(1)
+                                            }
+                                            EditorialValueText("陆地 \(entry.landPercent)% · 河流 \(entry.riverCount)脉", size: 12, color: Theme.ink2)
+                                        }
+                                        Spacer(minLength: 4)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    GameFeel.shared.tap()
+                                    UIPasteboard.general.string = entry.seed
+                                } label: {
+                                    InkIcon(glyph: .export, size: 15, weight: 1.65)
+                                        .foregroundStyle(Theme.ink2)
+                                        .frame(width: 36, height: 36)
+                                        .background(Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                }
+                                .buttonStyle(PressStyle())
+
+                                Button {
+                                    GameFeel.shared.tap()
+                                    if let idx = entries.firstIndex(where: { $0.id == entry.id }) {
+                                        entries[idx].starred.toggle()
+                                    }
+                                } label: {
+                                    InkIcon(glyph: .star, size: 16, weight: 1.7, filled: entry.starred)
+                                        .foregroundStyle(entry.starred ? Theme.gold : Theme.ink2)
+                                        .frame(width: 36, height: 36)
+                                        .background(entry.starred ? Theme.gold.opacity(0.12) : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                }
+                                .buttonStyle(PressStyle())
+                            }
+                            .padding(11)
+                            .background(isCur ? Theme.seal.opacity(0.06) : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(isCur ? Theme.seal.opacity(0.6) : Theme.hairline, lineWidth: isCur ? 1.1 : 0.75))
+                        }
+                    }
+                    .padding(Theme.Layout.pageInset)
+                }
+                .scrollIndicators(.hidden)
+            }
+
+            EditorialDivider(inset: 0)
+            HStack {
+                Spacer()
+                Button {
+                    GameFeel.shared.tap()
+                    dismiss()
+                } label: {
+                    Text("关闭种子簿").font(Theme.label)
+                        .foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 18).frame(height: 40)
+                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.line, lineWidth: 0.75))
+                }
+                .buttonStyle(PressStyle())
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+            .padding(.vertical, 10)
+            .background(Theme.paper)
+        }
     }
 }
 
@@ -1292,16 +2072,16 @@ private struct TerrainSilhouette: View {
     }
 
     var body: some View {
-        let seaTop = active ? Color.white.opacity(0.16) : Color(red: 0.72, green: 0.82, blue: 0.84).opacity(0.46)
-        let seaBot = active ? Color.black.opacity(0.14) : Color(red: 0.56, green: 0.71, blue: 0.77).opacity(0.42)
-        let shoalColor = active ? Theme.paper2.opacity(0.14) : Color(red: 0.82, green: 0.89, blue: 0.88).opacity(0.72)
-        let landBase = active ? Theme.paper2.opacity(0.28) : Color(red: 0.86, green: 0.80, blue: 0.65).opacity(0.95)
-        let landMid = active ? Theme.paper2.opacity(0.24) : Color(red: 0.71, green: 0.74, blue: 0.52).opacity(0.76)
-        let landHigh = active ? Theme.paper2.opacity(0.32) : Color(red: 0.64, green: 0.54, blue: 0.37).opacity(0.68)
-        let coastStroke = active ? Theme.paper2.opacity(0.92) : Theme.ink.opacity(0.62)
-        let contourStroke = active ? Theme.paper2.opacity(0.48) : Theme.ink.opacity(0.26)
-        let waveStroke = active ? Theme.paper2.opacity(0.42) : Color(red: 0.28, green: 0.48, blue: 0.58).opacity(0.45)
-        let ridgeStroke = active ? Theme.paper2.opacity(0.96) : Theme.seal.opacity(0.86)
+        let seaTop = active ? Color(red: 0.66, green: 0.80, blue: 0.83).opacity(0.62) : Color(red: 0.72, green: 0.82, blue: 0.84).opacity(0.46)
+        let seaBot = active ? Color(red: 0.48, green: 0.67, blue: 0.74).opacity(0.58) : Color(red: 0.56, green: 0.71, blue: 0.77).opacity(0.42)
+        let shoalColor = Color(red: 0.82, green: 0.89, blue: 0.88).opacity(active ? 0.84 : 0.72)
+        let landBase = Color(red: 0.86, green: 0.80, blue: 0.65).opacity(active ? 1.0 : 0.94)
+        let landMid = Color(red: 0.71, green: 0.74, blue: 0.52).opacity(active ? 0.84 : 0.74)
+        let landHigh = Color(red: 0.64, green: 0.54, blue: 0.37).opacity(active ? 0.76 : 0.66)
+        let coastStroke = active ? Theme.ink.opacity(0.76) : Theme.ink.opacity(0.58)
+        let contourStroke = active ? Theme.ink.opacity(0.32) : Theme.ink.opacity(0.24)
+        let waveStroke = Color(red: 0.26, green: 0.46, blue: 0.56).opacity(active ? 0.56 : 0.42)
+        let ridgeStroke = Theme.seal.opacity(active ? 0.94 : 0.78)
 
         ZStack {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -1464,11 +2244,11 @@ private struct TerrainSilhouette: View {
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .stroke(active ? Theme.paper2.opacity(0.36) : Theme.ink.opacity(0.20), lineWidth: 0.85)
+                    .stroke(active ? Theme.seal.opacity(0.78) : Theme.ink.opacity(0.20), lineWidth: active ? 1.1 : 0.85)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    .stroke(active ? Theme.paper2.opacity(0.16) : Theme.gold.opacity(0.28), lineWidth: 0.5)
+                    .stroke(active ? Theme.goldRim.opacity(0.55) : Theme.gold.opacity(0.26), lineWidth: 0.55)
                     .padding(1.8)
             )
         }

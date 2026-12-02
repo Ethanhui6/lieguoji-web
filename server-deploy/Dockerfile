@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.6
-# 列国纪在线计算服务器 v19（单遍融合 Daily + 增量国名缓存 + 战时快车道 AI + 零风暴寻路 + LGC2/LGST v2 + --bench 压测）
+# 列国纪在线计算服务器 v20（v17.0.0：WorldSoA + FlowField HPA* + ParallelEngine + LGB3 零 JSON 全二进制 + 无锁双缓冲 SnapshotVault + LGJ v3 + 弱网关键帧自愈）
 FROM swift:5.10-jammy AS builder
 WORKDIR /src
 COPY ios-native/Core ./ios-native/Core

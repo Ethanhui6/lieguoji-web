@@ -100,12 +100,12 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "16.1.0"
-DEFAULT_LATEST_BUILD = 202
+DEFAULT_LATEST_VERSION = "17.0.0"
+DEFAULT_LATEST_BUILD = 212
 DEFAULT_RELEASE_NOTES: list[str] = [
-    "【真机实测深度调优 · 根治抽屉与指令卡顿】国家抽屉按页签惰性加载国史/政体并延后地图外交着色，消除首开 563ms 掉帧；原子合并抽屉显隐回调；全部 71 处玩家指令回包的 `GameState` 解码移出主线程；简化排行榜 30+ 行错峰动画风暴。",
-    "【Metal 渲染尖峰全面削平】字图集闲置光栅化限额 12→3 字 + 16MB Mipmap 合并限频（消除 49ms CPU / 64ms GPU 尖峰）；`rebuildArmies` 消除每棋子 96 次字典哈希查找（CPU 降 ~80%）；`rebuildInkOwners` 实装战时局部易主州差分快路径（大幅压低 `recolorMs`）。",
-    "【实机审图缺陷与时代逻辑 Bug 修复】彻底修复竖屏左上角日期截断成「1…」「4年…」与横屏大片留白、修复标题页「九州一区 4…」截断；重做先秦/中古 1–6 阶科技名并校准 AI 科研节拍，杜绝中古出现「T6·机械化合成军 / 工业产能 IC / 制空权 0% / 闪电战」穿越；修复 `BattleBoard` 强解包与 `NationSheet.warCard` 数组越界崩溃。",
+    "【列国纪 · 万邦大典 17.0 十版终极总成（v16.2 → v17.0，累计清剿 569 项真实缺陷）】高清重做剧本入场界面与四仓 @Observable 隔离；新增 LZFSE 秒载快照、10 路并行图层与 17 条 Metal 管线 MTLBinaryArchive 磁盘缓存（二次冷启 <10ms），进图速度成倍跃升。",
+    "【120Hz 路径航位推演 × LGB3 零 JSON 全二进制 × 九州云服 v20 无锁双缓冲】军队行军端到端升级为路径参数化本地 120Hz 航位推演，彻底告别联网一顿一顿；全 71 项指令回包全面二进制化（带宽降 >90%），云服升级 lieguoji-server/v20（无锁 SnapshotVault 毫秒只读 + 弱网关键帧自愈）与客户端 0ms 乐观路线回显。",
+    "【WorldSoA 多核并行内核 × LGJ v3 压缩存档 × 真 0% GPU 暂停休眠】新增 Native SoA 64 位位图内核、战区反向流场 HPA* 寻路、ParallelEngine 多核确定性推演与 Release ThinLTO；存档压至 ~9MB（内存/磁盘降 >80%）；新增暂停 0 FPS 真休眠与系统温控实时降频、RTS 战区一键全选/全停、铁路/制空/重炮时代规则及贸易垄断/难民/药材抗疫。",
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
@@ -160,8 +160,18 @@ CHANGELOG_HISTORY: list[dict[str, Any]] = [
     {
         "version": DEFAULT_LATEST_VERSION,
         "build": DEFAULT_LATEST_BUILD,
-        "date": "2026-12-01",
+        "date": "2026-12-02",
         "lines": list(DEFAULT_RELEASE_NOTES),
+    },
+    {
+        "version": "16.1.0",
+        "build": 202,
+        "date": "2026-12-01",
+        "lines": [
+            "【真机实测深度调优 · 根治抽屉与指令卡顿】国家抽屉按页签惰性加载国史/政体并延后地图外交着色，消除首开 563ms 掉帧；全部 71 处指令回包移出主线程解码。",
+            "【Metal 渲染尖峰全面削平】字图集闲置光栅化限额 12→3 字 + Mipmap 合并限频；`rebuildArmies` CPU 降 ~80%；`rebuildInkOwners` 实装差分快路径。",
+            "【实机审图与时代逻辑修复】修复日期与云服徽章截断；重做先秦/中古 1–6 阶科技名并校准科研节拍；修复 `BattleBoard` 强解包与 `NationSheet.warCard` 越界。",
+        ],
     },
     {
         "version": "15.0.0",
@@ -355,18 +365,18 @@ DEFAULT_RELEASE: dict[str, Any] = {
     "forceUpdate": False,
     "maintenance": False,
     "maintenanceMessage": "九州云服正在例行修缮，稍候片刻即可重登。",
-    "releaseDate": "2026-12-01",
-    "ipaSizeMB": 49.16,
-    "ipaSha256": "8db43fc9cce3adf8115b64f991f5b954370940cea9dfdec1f97836b539473a2a",
+    "releaseDate": "2026-12-02",
+    "ipaSizeMB": 49.30,
+    "ipaSha256": "d976b849700815b04cd5baf6170ee0b2927f37649785e082b6a78d548037e4d3",
     "downloadUrl": f"https://github.com/Ethanhui6/lieguoji-web/releases/tag/v{DEFAULT_LATEST_VERSION}",
     "directIpaUrl": build_default_ipa_mirrors(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD)[0],
     "ipaMirrors": build_default_ipa_mirrors(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD),
     "webDownloadUrl": f"http://{PUBLIC_HOST}/download",
     "releaseNotes": list(DEFAULT_RELEASE_NOTES),
     "hotpatch": {
-        "patchVersion": 32,
+        "patchVersion": 33,
         "updatedAt": int(time.time() * 1000),
-        "summary": "v16.1.0 真机实测深度调优 · 根治国家抽屉 563ms 掉帧与 71 处指令主线程解码 · 削平 49ms/64ms 渲染尖峰 · 修复日期胶囊/云服徽章截断与中古 T6 机械化穿越 Bug",
+        "summary": "v17.0.0 万邦大典 × 九州云服 v20（LGB3 全二进制 + SnapshotVault + 120Hz 路径航位推演 + WorldSoA 多核并行 + 0% GPU 暂停休眠 + 569 项真实缺陷清零）",
         "sha256": compute_hotpatch_sha(DEFAULT_HOTPATCH_CONFIG),
         "config": DEFAULT_HOTPATCH_CONFIG,
     },
@@ -745,7 +755,7 @@ def init_db() -> None:
                     stored = json.loads(json.dumps(DEFAULT_RELEASE))
                 changed = False
                 stored_build = int(stored.get("latestBuild") or 0)
-                if stored_build < DEFAULT_LATEST_BUILD:
+                if stored_build <= DEFAULT_LATEST_BUILD:
                     stored["latestVersion"] = DEFAULT_LATEST_VERSION
                     stored["latestBuild"] = DEFAULT_LATEST_BUILD
                     stored["releaseDate"] = DEFAULT_RELEASE["releaseDate"]

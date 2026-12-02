@@ -197,7 +197,13 @@ struct MenuSheet: View {
             NewWorldSheet(
                 start: { options in creating = false; close(); model.launchNewWorld(options) },
                 draw: { options in creating = false; close(); model.openEditor(options) },
-                startScenario: { scenario in creating = false; close(); model.launchHistoricalScenario(scenario) },
+                startScenario: { scenario in
+                    let customHash = scenario.customHeightsBase64?.count ?? 0
+                    let cacheKey = "\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(customHash)"
+                    let cachedPreview = HistoricalThumbnailCache.shared.image(for: cacheKey)
+                    creating = false; close()
+                    model.launchHistoricalScenario(scenario, preview: cachedPreview)
+                },
                 drawScenario: { scenario in
                     creating = false; close()
                     var opts = GameModel.NewWorld()

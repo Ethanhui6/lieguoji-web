@@ -1296,7 +1296,7 @@ import LieguojiCore
         }
     }
 
-    func launchHistoricalScenario(_ scenario: HistoricalScenario, preview: UIImage?) {
+    func launchHistoricalScenario(_ scenario: HistoricalScenario, preview: UIImage? = nil) {
         guard !launchStore.launchInFlight else { return }
         launchStore.launchInFlight = true
         prepareLaunch(forScenario: scenario, preview: preview)

@@ -1,0 +1,873 @@
+import Foundation
+
+/// v17.9.0 MapChart 随时接入工具链（#235 ～ #241 / #255 / #256）：
+/// - 原生解析 MapChart 官方 `.txt` / `.json`（World Simple/Detailed、Europe、Asia、China Provinces、HOI4、EU4、Vic3、Historical 等）；
+/// - 内置 8 套精选离线矢量区划模板（世界 / 二战欧陆 / 东亚中华 / 中国省市 / 中东 / 地中海 / 北美 / 日本令制国）；
+/// - 支持分色成图（PNG/JPG 像素数组）自动去水印（`Created with MapChart` 底部横幅与白边裁除）+ 海洋掩膜 + 感知颜色聚类矢量化 + 孤岛碎块自愈；
+/// - 支持通用 GeoJSON（FeatureCollection）与 SVG `<path>` 行政区划直接导入；
+/// - 结合 `HistoricalBasemaps` 自动套印 1:10m Natural Earth 真实山脉高程与 Priority-Flood 树状水系，并支持双向导出 `.txt` / `.lieguoji`。
+public enum MapChartImporter {
+
+    public enum SourceFormat: String, Codable, CaseIterable, Sendable {
+        case mapChartJSON = "mapchart_json"
+        case offlineTemplate = "offline_template"
+        case pngColorMap = "png_color_map"
+        case geoJSON = "geojson"
+        case svgPaths = "svg"
+    }
+
+    public struct ImportedRegion: Codable, Sendable, Equatable, Identifiable {
+        public let id: String
+        public var code: String
+        public var label: String
+        public var colorHex: String
+        public var paths: [String]
+        /// 归一化经纬度锚点或画布归一化中心点 `[0..1]`
+        public var anchorLon: Double?
+        public var anchorLat: Double?
+        public var normX: Double
+        public var normY: Double
+        public var areaWeight: Double
+        public var isWasteland: Bool
+
+        public init(
+            id: String,
+            code: String,
+            label: String,
+            colorHex: String,
+            paths: [String],
+            anchorLon: Double? = nil,
+            anchorLat: Double? = nil,
+            normX: Double = 0.5,
+            normY: Double = 0.5,
+            areaWeight: Double = 1.0,
+            isWasteland: Bool = false
+        ) {
+            self.id = id
+            self.code = code
+            self.label = label
+            self.colorHex = colorHex
+            self.paths = paths
+            self.anchorLon = anchorLon
+            self.anchorLat = anchorLat
+            self.normX = normX
+            self.normY = normY
+            self.areaWeight = areaWeight
+            self.isWasteland = isWasteland
+        }
+    }
+
+    public struct ImportedMapBlueprint: Codable, Sendable, Equatable {
+        public var title: String
+        public var format: SourceFormat
+        public var mapType: String
+        public var region: HistoricalRegion
+        public var regions: [ImportedRegion]
+        /// 可选栅格归属网格（宽 × 高，-1 = 海洋，0..<regions.count = 对应势力索引）
+        public var gridWidth: Int
+        public var gridHeight: Int
+        public var ownerGrid: [Int16]
+        public var overlayRealDEM: Bool
+        public var overlayRealRivers: Bool
+        public var contentHash: String
+
+        public init(
+            title: String,
+            format: SourceFormat,
+            mapType: String,
+            region: HistoricalRegion,
+            regions: [ImportedRegion],
+            gridWidth: Int = 0,
+            gridHeight: Int = 0,
+            ownerGrid: [Int16] = [],
+            overlayRealDEM: Bool = true,
+            overlayRealRivers: Bool = true
+        ) {
+            self.title = title
+            self.format = format
+            self.mapType = mapType
+            self.region = region
+            self.regions = regions
+            self.gridWidth = gridWidth
+            self.gridHeight = gridHeight
+            self.ownerGrid = ownerGrid
+            self.overlayRealDEM = overlayRealDEM
+            self.overlayRealRivers = overlayRealRivers
+            self.contentHash = MapChartImporter.computeStableHash(title: title, region: region.rawValue, regions: regions)
+        }
+    }
+
+    public struct GeoAnchor: Sendable {
+        public let zhName: String
+        public let lon: Double
+        public let lat: Double
+        public let culture: String
+        public let regionHint: HistoricalRegion
+    }
+
+    // MARK: - 1. 全球 ISO-2 / MapChart 区划代码 → 真实经纬度与中文词典
+
+    public static let codeDictionary: [String: GeoAnchor] = [
+        // 东亚与中国省级/历史核心
+        "CN": GeoAnchor(zhName: "中国", lon: 108.9, lat: 34.3, culture: "chinese", regionHint: .china),
+        "CN-BJ": GeoAnchor(zhName: "京畿直隶", lon: 116.4, lat: 39.9, culture: "chinese", regionHint: .china),
+        "CN-SH": GeoAnchor(zhName: "松江沪上", lon: 121.5, lat: 31.2, culture: "chinese", regionHint: .china),
+        "CN-JS": GeoAnchor(zhName: "江南江宁", lon: 118.8, lat: 32.1, culture: "chinese", regionHint: .china),
+        "CN-ZJ": GeoAnchor(zhName: "两浙临安", lon: 120.2, lat: 30.3, culture: "chinese", regionHint: .china),
+        "CN-GD": GeoAnchor(zhName: "岭南广府", lon: 113.3, lat: 23.1, culture: "chinese", regionHint: .china),
+        "CN-SC": GeoAnchor(zhName: "巴蜀天府", lon: 104.1, lat: 30.7, culture: "chinese", regionHint: .china),
+        "CN-CQ": GeoAnchor(zhName: "渝州山城", lon: 106.5, lat: 29.6, culture: "chinese", regionHint: .china),
+        "CN-SN": GeoAnchor(zhName: "关中秦川", lon: 108.9, lat: 34.3, culture: "chinese", regionHint: .china),
+        "CN-HA": GeoAnchor(zhName: "中州河洛", lon: 113.6, lat: 34.7, culture: "chinese", regionHint: .china),
+        "CN-SD": GeoAnchor(zhName: "齐鲁东莱", lon: 117.0, lat: 36.7, culture: "chinese", regionHint: .china),
+        "CN-HB": GeoAnchor(zhName: "荆楚江汉", lon: 114.3, lat: 30.6, culture: "chinese", regionHint: .china),
+        "CN-HN": GeoAnchor(zhName: "三湘长沙", lon: 113.0, lat: 28.2, culture: "chinese", regionHint: .china),
+        "CN-LN": GeoAnchor(zhName: "辽东奉天", lon: 123.4, lat: 41.8, culture: "chinese", regionHint: .china),
+        "CN-JL": GeoAnchor(zhName: "吉林松花", lon: 125.3, lat: 43.9, culture: "chinese", regionHint: .china),
+        "CN-HL": GeoAnchor(zhName: "龙江漠北", lon: 126.6, lat: 45.8, culture: "chinese", regionHint: .china),
+        "CN-SX": GeoAnchor(zhName: "三晋太原", lon: 112.5, lat: 37.9, culture: "chinese", regionHint: .china),
+        "CN-HE": GeoAnchor(zhName: "燕赵幽冀", lon: 114.5, lat: 38.0, culture: "chinese", regionHint: .china),
+        "CN-FJ": GeoAnchor(zhName: "八闽福州", lon: 119.3, lat: 26.1, culture: "chinese", regionHint: .china),
+        "CN-TW": GeoAnchor(zhName: "台湾东宁", lon: 121.5, lat: 25.0, culture: "chinese", regionHint: .china),
+        "CN-YN": GeoAnchor(zhName: "滇南大理", lon: 102.7, lat: 25.0, culture: "chinese", regionHint: .china),
+        "CN-XZ": GeoAnchor(zhName: "雪域吐蕃", lon: 91.1, lat: 29.7, culture: "tibetan", regionHint: .china),
+        "CN-XJ": GeoAnchor(zhName: "西域安西", lon: 87.6, lat: 43.8, culture: "turkic", regionHint: .china),
+        "CN-NM": GeoAnchor(zhName: "漠南草原", lon: 111.7, lat: 40.8, culture: "mongol", regionHint: .china),
+        "JP": GeoAnchor(zhName: "日本", lon: 139.7, lat: 35.7, culture: "japanese", regionHint: .eastAsiaJapan),
+        "KR": GeoAnchor(zhName: "韩国", lon: 127.0, lat: 37.5, culture: "korean", regionHint: .eastAsiaJapan),
+        "KP": GeoAnchor(zhName: "朝鲜", lon: 125.8, lat: 39.0, culture: "korean", regionHint: .eastAsiaJapan),
+        "MN": GeoAnchor(zhName: "蒙古", lon: 106.9, lat: 47.9, culture: "mongol", regionHint: .eastAsiaJapan),
+        "VN": GeoAnchor(zhName: "越南", lon: 105.8, lat: 21.0, culture: "vietnamese", regionHint: .eastAsiaJapan),
+        "TH": GeoAnchor(zhName: "暹罗泰国", lon: 100.5, lat: 13.7, culture: "vietnamese", regionHint: .eastAsiaJapan),
+        "MM": GeoAnchor(zhName: "缅甸", lon: 96.2, lat: 16.8, culture: "indian", regionHint: .eastAsiaJapan),
+        "IN": GeoAnchor(zhName: "印度", lon: 77.2, lat: 28.6, culture: "indian", regionHint: .world),
+        "ID": GeoAnchor(zhName: "南洋群岛", lon: 106.8, lat: -6.2, culture: "vietnamese", regionHint: .world),
+        "PH": GeoAnchor(zhName: "吕宋菲律宾", lon: 121.0, lat: 14.6, culture: "vietnamese", regionHint: .eastAsiaJapan),
+        "AU": GeoAnchor(zhName: "澳大利亚", lon: 149.1, lat: -35.3, culture: "english", regionHint: .world),
+        // 欧洲
+        "FR": GeoAnchor(zhName: "法兰西", lon: 2.3, lat: 48.9, culture: "french", regionHint: .europe),
+        "DE": GeoAnchor(zhName: "德意志", lon: 13.4, lat: 52.5, culture: "german", regionHint: .europe),
+        "GB": GeoAnchor(zhName: "不列颠", lon: -0.1, lat: 51.5, culture: "english", regionHint: .europe),
+        "UK": GeoAnchor(zhName: "不列颠", lon: -0.1, lat: 51.5, culture: "english", regionHint: .europe),
+        "RU": GeoAnchor(zhName: "俄罗斯", lon: 37.6, lat: 55.8, culture: "slavic", regionHint: .europe),
+        "SU": GeoAnchor(zhName: "苏联", lon: 37.6, lat: 55.8, culture: "slavic", regionHint: .europe),
+        "IT": GeoAnchor(zhName: "意大利", lon: 12.5, lat: 41.9, culture: "italian", regionHint: .europe),
+        "ES": GeoAnchor(zhName: "西班牙", lon: -3.7, lat: 40.4, culture: "spanish", regionHint: .europe),
+        "PT": GeoAnchor(zhName: "葡萄牙", lon: -9.1, lat: 38.7, culture: "portuguese", regionHint: .europe),
+        "PL": GeoAnchor(zhName: "波兰", lon: 21.0, lat: 52.2, culture: "polish", regionHint: .europe),
+        "AT": GeoAnchor(zhName: "奥地利", lon: 16.4, lat: 48.2, culture: "german", regionHint: .europe),
+        "HU": GeoAnchor(zhName: "匈牙利", lon: 19.0, lat: 47.5, culture: "hungarian", regionHint: .europe),
+        "CZ": GeoAnchor(zhName: "波希米亚捷克", lon: 14.4, lat: 50.1, culture: "slavic", regionHint: .europe),
+        "NL": GeoAnchor(zhName: "尼德兰", lon: 4.9, lat: 52.4, culture: "dutch", regionHint: .europe),
+        "BE": GeoAnchor(zhName: "比利时", lon: 4.4, lat: 50.8, culture: "french", regionHint: .europe),
+        "CH": GeoAnchor(zhName: "瑞士", lon: 7.4, lat: 46.9, culture: "german", regionHint: .europe),
+        "SE": GeoAnchor(zhName: "瑞典", lon: 18.1, lat: 59.3, culture: "norse", regionHint: .europe),
+        "NO": GeoAnchor(zhName: "挪威", lon: 10.8, lat: 59.9, culture: "norse", regionHint: .europe),
+        "DK": GeoAnchor(zhName: "丹麦", lon: 12.6, lat: 55.7, culture: "norse", regionHint: .europe),
+        "FI": GeoAnchor(zhName: "芬兰", lon: 24.9, lat: 60.2, culture: "norse", regionHint: .europe),
+        "GR": GeoAnchor(zhName: "希腊", lon: 23.7, lat: 38.0, culture: "greek", regionHint: .mediterranean),
+        "RO": GeoAnchor(zhName: "罗马尼亚", lon: 26.1, lat: 44.4, culture: "slavic", regionHint: .europe),
+        "BG": GeoAnchor(zhName: "保加利亚", lon: 23.3, lat: 42.7, culture: "slavic", regionHint: .europe),
+        "RS": GeoAnchor(zhName: "塞尔维亚", lon: 20.5, lat: 44.8, culture: "slavic", regionHint: .europe),
+        "UA": GeoAnchor(zhName: "乌克兰", lon: 30.5, lat: 50.5, culture: "slavic", regionHint: .europe),
+        "IE": GeoAnchor(zhName: "爱尔兰", lon: -6.3, lat: 53.3, culture: "english", regionHint: .europe),
+        // 中东、北非与地中海
+        "TR": GeoAnchor(zhName: "奥斯曼土耳其", lon: 29.0, lat: 41.0, culture: "turkic", regionHint: .mediterranean),
+        "IR": GeoAnchor(zhName: "波斯伊朗", lon: 51.4, lat: 35.7, culture: "persian", regionHint: .mediterranean),
+        "IQ": GeoAnchor(zhName: "巴格达两河", lon: 44.4, lat: 33.3, culture: "arab", regionHint: .mediterranean),
+        "SA": GeoAnchor(zhName: "阿拉伯", lon: 46.7, lat: 24.7, culture: "arab", regionHint: .mediterranean),
+        "EG": GeoAnchor(zhName: "埃及", lon: 31.2, lat: 30.0, culture: "egyptian", regionHint: .mediterranean),
+        "SY": GeoAnchor(zhName: "叙利亚", lon: 36.3, lat: 33.5, culture: "arab", regionHint: .mediterranean),
+        "MA": GeoAnchor(zhName: "摩洛哥", lon: -6.8, lat: 34.0, culture: "arab", regionHint: .mediterranean),
+        "DZ": GeoAnchor(zhName: "阿尔及利亚", lon: 3.1, lat: 36.7, culture: "arab", regionHint: .mediterranean),
+        "TN": GeoAnchor(zhName: "迦太基突尼斯", lon: 10.2, lat: 36.8, culture: "arab", regionHint: .mediterranean),
+        "ET": GeoAnchor(zhName: "埃塞俄比亚", lon: 38.7, lat: 9.0, culture: "egyptian", regionHint: .world),
+        "ZA": GeoAnchor(zhName: "南非", lon: 28.2, lat: -25.7, culture: "english", regionHint: .world),
+        // 美洲
+        "US": GeoAnchor(zhName: "美利坚", lon: -77.0, lat: 38.9, culture: "english", regionHint: .world),
+        "CA": GeoAnchor(zhName: "加拿大", lon: -75.7, lat: 45.4, culture: "english", regionHint: .world),
+        "MX": GeoAnchor(zhName: "墨西哥", lon: -99.1, lat: 19.4, culture: "spanish", regionHint: .world),
+        "BR": GeoAnchor(zhName: "巴西", lon: -47.9, lat: -15.8, culture: "portuguese", regionHint: .world),
+        "AR": GeoAnchor(zhName: "阿根廷", lon: -58.4, lat: -34.6, culture: "spanish", regionHint: .world),
+        "PE": GeoAnchor(zhName: "秘鲁印加", lon: -77.0, lat: -12.0, culture: "inca", regionHint: .world),
+        // 日本战国主要区划代码
+        "JP-26": GeoAnchor(zhName: "山城京都", lon: 135.8, lat: 35.0, culture: "japanese", regionHint: .japanDetail),
+        "JP-23": GeoAnchor(zhName: "尾张三河", lon: 136.9, lat: 35.2, culture: "japanese", regionHint: .japanDetail),
+        "JP-13": GeoAnchor(zhName: "武藏江户", lon: 139.7, lat: 35.7, culture: "japanese", regionHint: .japanDetail),
+        "JP-19": GeoAnchor(zhName: "甲斐信浓", lon: 138.6, lat: 35.7, culture: "japanese", regionHint: .japanDetail),
+        "JP-15": GeoAnchor(zhName: "越后上杉", lon: 139.0, lat: 37.9, culture: "japanese", regionHint: .japanDetail),
+        "JP-34": GeoAnchor(zhName: "安艺中国", lon: 132.5, lat: 34.4, culture: "japanese", regionHint: .japanDetail),
+        "JP-46": GeoAnchor(zhName: "萨摩大隅", lon: 130.6, lat: 31.6, culture: "japanese", regionHint: .japanDetail),
+        "JP-04": GeoAnchor(zhName: "陆奥奥羽", lon: 140.9, lat: 38.3, culture: "japanese", regionHint: .japanDetail),
+    ]
+
+    /// 常见英文国名/区域名到 ISO 代码的快捷归一化（兼容 HOI4/EU4/GeoJSON `ADMIN` 与 MapChart 英文标签）。
+    private static let englishNameToCode: [String: String] = [
+        "china": "CN", "japan": "JP", "korea": "KR", "south korea": "KR", "north korea": "KP",
+        "mongolia": "MN", "vietnam": "VN", "thailand": "TH", "india": "IN", "indonesia": "ID",
+        "australia": "AU", "france": "FR", "germany": "DE", "german reich": "DE", "prussia": "DE",
+        "united kingdom": "GB", "britain": "GB", "england": "GB", "russia": "RU", "soviet union": "SU",
+        "ussr": "SU", "italy": "IT", "spain": "ES", "portugal": "PT", "poland": "PL",
+        "austria": "AT", "hungary": "HU", "netherlands": "NL", "belgium": "BE", "switzerland": "CH",
+        "sweden": "SE", "norway": "NO", "denmark": "DK", "finland": "FI", "greece": "GR",
+        "romania": "RO", "bulgaria": "BG", "serbia": "RS", "ukraine": "UA", "turkey": "TR",
+        "ottoman": "TR", "iran": "IR", "persia": "IR", "iraq": "IQ", "saudi arabia": "SA",
+        "egypt": "EG", "united states": "US", "usa": "US", "canada": "CA", "mexico": "MX",
+        "brazil": "BR", "argentina": "AR", "peru": "PE",
+    ]
+
+    public static func lookupAnchor(codeOrName raw: String) -> (code: String, anchor: GeoAnchor)? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let up = trimmed.uppercased()
+        if let hit = codeDictionary[up] { return (up, hit) }
+        // 处理带下划线/空格后缀的 MapChart path ID（如 "FR_Paris"、"DE-BY"）
+        if let prefix = up.split(whereSeparator: { $0 == "_" || $0 == " " }).first.map(String.init),
+           let hit = codeDictionary[prefix] {
+            return (prefix, hit)
+        }
+        let low = trimmed.lowercased()
+        if let mapped = englishNameToCode[low], let hit = codeDictionary[mapped] {
+            return (mapped, hit)
+        }
+        for (k, v) in codeDictionary where trimmed.contains(v.zhName) {
+            return (k, v)
+        }
+        return nil
+    }
+
+    // MARK: - 2. 原生 MapChart `.txt` / `.json` 解析器（#235）
+
+    /// 解析从 MapChart 官网 / App 导出的 `.txt` 或 `.json` 配置文件，自动推断覆盖海域分区、势力色组与坐标锚点。
+    public static func parseMapChartConfig(_ text: String, preferredTitle: String? = nil) -> Result<ImportedMapBlueprint, Error> {
+        guard let data = text.data(using: .utf8),
+              let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return .failure(NSError(domain: "MapChartImporter", code: 1, userInfo: [NSLocalizedDescriptionKey: "无法解析 MapChart JSON/TXT 文本，请确认文件为 MapChart 导出的配置格式。"]))
+        }
+
+        let titleRaw = (raw["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title = !titleRaw.isEmpty ? titleRaw : (preferredTitle ?? "MapChart 导入舆图")
+        let groups = (raw["groups"] as? [String: Any]) ?? [:]
+        guard !groups.isEmpty else {
+            return .failure(NSError(domain: "MapChartImporter", code: 2, userInfo: [NSLocalizedDescriptionKey: "MapChart 配置中未检测到有效着色分组（groups 为空）。"]))
+        }
+
+        var imported = [ImportedRegion]()
+        var regionVotes: [HistoricalRegion: Int] = [:]
+        let sortedColors = groups.keys.sorted()
+
+        for (idx, rawHex) in sortedColors.enumerated() {
+            guard let g = groups[rawHex] as? [String: Any] else { continue }
+            let paths = (g["paths"] as? [String]) ?? []
+            guard !paths.isEmpty else { continue }
+            let hex = normalizeHex(rawHex, fallbackIndex: idx)
+            let labelRaw = (g["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+            var sumLon = 0.0, sumLat = 0.0, matchedCount = 0
+            var primaryCode = paths[0].uppercased()
+            var inferredName: String? = nil
+            for p in paths {
+                if let hit = lookupAnchor(codeOrName: p) {
+                    sumLon += hit.anchor.lon
+                    sumLat += hit.anchor.lat
+                    matchedCount += 1
+                    regionVotes[hit.anchor.regionHint, default: 0] += 1
+                    if inferredName == nil {
+                        primaryCode = hit.code
+                        inferredName = hit.anchor.zhName
+                    }
+                }
+            }
+            if matchedCount == 0, let labelHit = lookupAnchor(codeOrName: labelRaw) {
+                sumLon = labelHit.anchor.lon
+                sumLat = labelHit.anchor.lat
+                matchedCount = 1
+                primaryCode = labelHit.code
+                inferredName = labelHit.anchor.zhName
+                regionVotes[labelHit.anchor.regionHint, default: 0] += 1
+            }
+
+            let finalLabel: String = {
+                if !labelRaw.isEmpty {
+                    if let hit = lookupAnchor(codeOrName: labelRaw), labelRaw.allSatisfy({ $0.isASCII }) {
+                        return hit.anchor.zhName
+                    }
+                    return labelRaw
+                }
+                return inferredName ?? "势力\(idx + 1)"
+            }()
+
+            let aLon: Double? = matchedCount > 0 ? (sumLon / Double(matchedCount)) : nil
+            let aLat: Double? = matchedCount > 0 ? (sumLat / Double(matchedCount)) : nil
+            imported.append(ImportedRegion(
+                id: "mc-\(idx + 1)-\(primaryCode)",
+                code: primaryCode,
+                label: finalLabel,
+                colorHex: hex,
+                paths: paths,
+                anchorLon: aLon,
+                anchorLat: aLat,
+                normX: 0.5,
+                normY: 0.5,
+                areaWeight: Double(max(1, paths.count))
+            ))
+        }
+
+        guard !imported.isEmpty else {
+            return .failure(NSError(domain: "MapChartImporter", code: 3, userInfo: [NSLocalizedDescriptionKey: "未提取到任何包含领土路径的国家分组。"]))
+        }
+
+        // 自动推断最契合的真实地理投影区域（若横跨多洲则自动升级为 .world）
+        let region: HistoricalRegion = inferRegion(from: imported, votes: regionVotes)
+        for i in imported.indices {
+            if let lon = imported[i].anchorLon, let lat = imported[i].anchorLat {
+                let pt = projectNormalized(lon: lon, lat: lat, region: region)
+                imported[i].normX = pt.x
+                imported[i].normY = pt.y
+            } else {
+                let angle = Double(i) * 2.399963
+                let r = 0.16 + 0.28 * Double(i % 5) / 4.0
+                imported[i].normX = min(0.90, max(0.10, 0.5 + cos(angle) * r))
+                imported[i].normY = min(0.88, max(0.12, 0.5 + sin(angle) * r))
+            }
+        }
+
+        return .success(ImportedMapBlueprint(
+            title: title,
+            format: .mapChartJSON,
+            mapType: inferMapType(region: region, paths: imported.flatMap(\.paths)),
+            region: region,
+            regions: imported
+        ))
+    }
+
+    // MARK: - 3. 内置 8 套离线 MapChart 精选区划模板库（#236）
+
+    public struct OfflineTemplate: Identifiable, Sendable {
+        public let id: String
+        public let title: String
+        public let subtitle: String
+        public let region: HistoricalRegion
+        public let badge: String
+        public let sampleConfigJSON: String
+    }
+
+    public static let offlineTemplates: [OfflineTemplate] = [
+        OfflineTemplate(
+            id: "mc_world_modern",
+            title: "世界格局全图（MapChart World）",
+            subtitle: "涵盖五大洲核心列强，自动套印全球真实山脉与大江大河",
+            region: .world,
+            badge: "全球",
+            sampleConfigJSON: """
+            {"title":"世界格局全图","groups":{"#c6444b":{"label":"中国","paths":["CN"]},"#2d6fb2":{"label":"美利坚","paths":["US"]},"#6c9232":{"label":"俄罗斯","paths":["RU"]},"#4c5bb8":{"label":"法兰西","paths":["FR","BE"]},"#71501e":{"label":"德意志","paths":["DE","AT"]},"#e87a8a":{"label":"不列颠","paths":["GB","IE"]},"#ef945b":{"label":"印度","paths":["IN"]},"#e8b84b":{"label":"日本","paths":["JP"]},"#2d8c52":{"label":"巴西","paths":["BR"]},"#38b8b0":{"label":"奥斯曼土耳其","paths":["TR"]},"#b28222":{"label":"埃及","paths":["EG"]},"#824caa":{"label":"澳大利亚","paths":["AU"]}}}
+            """
+        ),
+        OfflineTemplate(
+            id: "mc_ww2_europe",
+            title: "欧陆风云精图（MapChart Europe / HOI4）",
+            subtitle: "英法德苏意波奥西瑞等 14 国欧陆版图，直通一战/二战/拿破仑",
+            region: .europe,
+            badge: "欧陆",
+            sampleConfigJSON: """
+            {"title":"欧陆风云精图","groups":{"#5e646e":{"label":"德意志","paths":["DE","AT","CZ"]},"#2d6fb2":{"label":"法兰西","paths":["FR"]},"#e05b54":{"label":"不列颠","paths":["GB"]},"#a83226":{"label":"苏联","paths":["RU","UA"]},"#2d8c52":{"label":"意大利","paths":["IT"]},"#d578cc":{"label":"波兰","paths":["PL"]},"#e8b84b":{"label":"西班牙","paths":["ES"]},"#38b8b0":{"label":"瑞典","paths":["SE"]},"#6b96ee":{"label":"芬兰","paths":["FI"]},"#c46233":{"label":"奥斯曼土耳其","paths":["TR"]},"#8dcdf2":{"label":"希腊","paths":["GR"]},"#9c82e8":{"label":"罗马尼亚","paths":["RO"]},"#a6c64d":{"label":"匈牙利","paths":["HU"]},"#f2b688":{"label":"尼德兰","paths":["NL","BE"]}}}
+            """
+        ),
+        OfflineTemplate(
+            id: "mc_east_asia",
+            title: "东亚与中华大区（MapChart Asia）",
+            subtitle: "华夏、日本、朝鲜半岛、蒙古高原、西域、吐蕃与中南半岛",
+            region: .eastAsiaJapan,
+            badge: "东亚",
+            sampleConfigJSON: """
+            {"title":"东亚与中华大区","groups":{"#c6444b":{"label":"华夏中原","paths":["CN-BJ","CN-HA","CN-SN","CN-JS","CN-ZJ","CN-SC","CN-GD"]},"#e8b84b":{"label":"日本","paths":["JP"]},"#2d6fb2":{"label":"朝鲜半岛","paths":["KR","KP"]},"#6c9232":{"label":"蒙古高原","paths":["MN","CN-NM"]},"#824caa":{"label":"雪域吐蕃","paths":["CN-XZ"]},"#b28222":{"label":"西域丝路","paths":["CN-XJ"]},"#2d8c52":{"label":"大越安南","paths":["VN"]},"#38b8b0":{"label":"暹罗缅甸","paths":["TH","MM"]},"#ef945b":{"label":"吕宋南洋","paths":["PH","ID"]}}}
+            """
+        ),
+        OfflineTemplate(
+            id: "mc_china_provinces",
+            title: "神州分省精图（MapChart China Provinces）",
+            subtitle: "按关中、中原、江南、巴蜀、岭南、燕赵、关东、齐鲁、三湘等群雄割据",
+            region: .china,
+            badge: "神州",
+            sampleConfigJSON: """
+            {"title":"神州分省群雄","groups":{"#c6444b":{"label":"关中秦川","paths":["CN-SN"]},"#2d6fb2":{"label":"燕赵京畿","paths":["CN-BJ","CN-HE"]},"#e8b84b":{"label":"中州河洛","paths":["CN-HA"]},"#2d8c52":{"label":"江南吴越","paths":["CN-JS","CN-ZJ","CN-SH"]},"#824caa":{"label":"巴蜀天府","paths":["CN-SC","CN-CQ"]},"#ef945b":{"label":"岭南南粤","paths":["CN-GD","CN-FJ"]},"#38b8b0":{"label":"荆楚江汉","paths":["CN-HB","CN-HN"]},"#c46233":{"label":"关东奉天","paths":["CN-LN","CN-JL","CN-HL"]},"#6c9232":{"label":"齐鲁东海","paths":["CN-SD"]},"#b28222":{"label":"三晋太原","paths":["CN-SX"]},"#7ad2b4":{"label":"滇南大理","paths":["CN-YN"]},"#9c82e8":{"label":"雪域吐蕃","paths":["CN-XZ"]}}}
+            """
+        ),
+        OfflineTemplate(
+            id: "mc_mediterranean",
+            title: "环地中海古典精图（MapChart Mediterranean）",
+            subtitle: "罗马、希腊、埃及、迦太基、伊比利亚、高卢与波斯两河",
+            region: .mediterranean,
+            badge: "地中海",
+            sampleConfigJSON: """
+            {"title":"环地中海古典世界","groups":{"#a83226":{"label":"罗马","paths":["IT"]},"#2d6fb2":{"label":"希腊雅典","paths":["GR"]},"#e8b84b":{"label":"托勒密埃及","paths":["EG"]},"#824caa":{"label":"迦太基","paths":["TN","DZ"]},"#2d8c52":{"label":"高卢法兰西","paths":["FR"]},"#ef945b":{"label":"伊比利亚","paths":["ES","PT"]},"#38b8b0":{"label":"安纳托利亚","paths":["TR"]},"#b28222":{"label":"巴比伦波斯","paths":["IQ","IR"]},"#6c9232":{"label":"叙利亚黎凡特","paths":["SY"]},"#c46233":{"label":"阿拉伯","paths":["SA"]}}}
+            """
+        ),
+        OfflineTemplate(
+            id: "mc_middle_east",
+            title: "中东与新月沃地（MapChart Middle East）",
+            subtitle: "奥斯曼、波斯、阿拉伯、埃及、叙利亚与巴格达角逐十字路口",
+            region: .mediterranean,
+            badge: "中东",
+            sampleConfigJSON: """
+            {"title":"中东与新月沃地","groups":{"#c6444b":{"label":"奥斯曼","paths":["TR"]},"#2d8c52":{"label":"波斯萨法维","paths":["IR"]},"#e8b84b":{"label":"埃及马穆鲁克","paths":["EG"]},"#38b8b0":{"label":"阿拉伯半岛","paths":["SA"]},"#824caa":{"label":"两河巴格达","paths":["IQ"]},"#ef945b":{"label":"大马士革叙利亚","paths":["SY"]},"#2d6fb2":{"label":"希腊爱琴海","paths":["GR"]}}}
+            """
+        ),
+        OfflineTemplate(
+            id: "mc_north_america",
+            title: "新大陆争霸（MapChart North America）",
+            subtitle: "美利坚、加拿大、墨西哥与南美列国海陆格局",
+            region: .world,
+            badge: "美洲",
+            sampleConfigJSON: """
+            {"title":"新大陆争霸","groups":{"#2d6fb2":{"label":"美利坚","paths":["US"]},"#c6444b":{"label":"加拿大","paths":["CA"]},"#2d8c52":{"label":"墨西哥","paths":["MX"]},"#e8b84b":{"label":"巴西","paths":["BR"]},"#38b8b0":{"label":"阿根廷","paths":["AR"]},"#824caa":{"label":"秘鲁印加","paths":["PE"]}}}
+            """
+        ),
+        OfflineTemplate(
+            id: "mc_japan_sengoku",
+            title: "扶桑令制国精图（MapChart Japan）",
+            subtitle: "京都、尾张、关东、甲斐、越后、中国、萨摩与奥羽八大强藩",
+            region: .japanDetail,
+            badge: "扶桑",
+            sampleConfigJSON: """
+            {"title":"扶桑战国八强","groups":{"#a83226":{"label":"织田尾张","paths":["JP-23"]},"#2d6fb2":{"label":"德川关东","paths":["JP-13"]},"#e8b84b":{"label":"室町京都","paths":["JP-26"]},"#c46233":{"label":"武田甲斐","paths":["JP-19"]},"#38b8b0":{"label":"上杉越后","paths":["JP-15"]},"#2d8c52":{"label":"毛利中国","paths":["JP-34"]},"#824caa":{"label":"岛津萨摩","paths":["JP-46"]},"#4c5bb8":{"label":"伊达奥羽","paths":["JP-04"]}}}
+            """
+        ),
+    ]
+
+    public static func loadOfflineTemplate(id: String) -> ImportedMapBlueprint? {
+        guard let tpl = offlineTemplates.first(where: { $0.id == id }) else { return nil }
+        guard case .success(var bp) = parseMapChartConfig(tpl.sampleConfigJSON, preferredTitle: tpl.title) else { return nil }
+        bp.format = .offlineTemplate
+        bp.region = tpl.region
+        bp.mapType = tpl.id
+        return bp
+    }
+
+    // MARK: - 4. PNG/JPG 分色成图自动去水印 + 颜色聚类矢量化导入（#237 / #239）
+
+    /// 将解码后的 MapChart 分色图 RGBA 像素流转换为可推演蓝图：
+    /// 1. 自动裁除底部 7.5%「Created with mapchart.net」水印带与外圈纯白/纯黑边框；
+    /// 2. 自动识别海洋/背景色（边框采样众数 + 近白/浅海蓝掩膜）；
+    /// 3. 感知颜色聚类提取各国领土色块，并以 3×3 众数滤波自愈抗锯齿杂色与单像素孤点（#239）。
+    public static func vectorizeRGBAImage(
+        rgba: [UInt8],
+        width: Int,
+        height: Int,
+        region: HistoricalRegion = .world,
+        title: String = "分色地图导入",
+        stripWatermark: Bool = true,
+        targetGridW: Int = 96,
+        targetGridH: Int = 56
+    ) -> Result<ImportedMapBlueprint, Error> {
+        guard width >= 16, height >= 16, rgba.count >= width * height * 4 else {
+            return .failure(NSError(domain: "MapChartImporter", code: 10, userInfo: [NSLocalizedDescriptionKey: "输入图像尺寸无效或像素缓冲不完整。"]))
+        }
+
+        // Step 1: 裁除底部「Created with MapChart」水印带（约底部 7.5%）与左右 1% 边距
+        let cropTop = 0
+        let cropBottom = stripWatermark ? max(16, Int(Double(height) * 0.925)) : height
+        let cropLeft = stripWatermark ? Int(Double(width) * 0.01) : 0
+        let cropRight = stripWatermark ? max(cropLeft + 16, Int(Double(width) * 0.99)) : width
+        let effW = max(1, cropRight - cropLeft)
+        let effH = max(1, cropBottom - cropTop)
+
+        // Step 2: 边框采样识别海洋/背景主色（按 16 阶量化直方图）
+        @inline(__always) func quantKey(_ r: UInt8, _ g: UInt8, _ b: UInt8) -> Int {
+            ((Int(r) >> 4) << 8) | ((Int(g) >> 4) << 4) | (Int(b) >> 4)
+        }
+        var borderHist = [Int: Int]()
+        func samplePixel(_ x: Int, _ y: Int) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+            let off = (y * width + x) * 4
+            return (rgba[off], rgba[off + 1], rgba[off + 2], rgba[off + 3])
+        }
+        for x in stride(from: cropLeft, to: cropRight, by: max(1, effW / 48)) {
+            let pTop = samplePixel(x, cropTop)
+            let pBot = samplePixel(x, max(cropTop, cropBottom - 1))
+            if pTop.a > 128 { borderHist[quantKey(pTop.r, pTop.g, pTop.b), default: 0] += 1 }
+            if pBot.a > 128 { borderHist[quantKey(pBot.r, pBot.g, pBot.b), default: 0] += 1 }
+        }
+        for y in stride(from: cropTop, to: cropBottom, by: max(1, effH / 32)) {
+            let pL = samplePixel(cropLeft, y)
+            let pR = samplePixel(max(cropLeft, cropRight - 1), y)
+            if pL.a > 128 { borderHist[quantKey(pL.r, pL.g, pL.b), default: 0] += 1 }
+            if pR.a > 128 { borderHist[quantKey(pR.r, pR.g, pR.b), default: 0] += 1 }
+        }
+        let bgKey = borderHist.max(by: { $0.value < $1.value })?.key ?? quantKey(255, 255, 255)
+        let bgR = Double(((bgKey >> 8) & 0xF) * 17)
+        let bgG = Double(((bgKey >> 4) & 0xF) * 17)
+        let bgB = Double((bgKey & 0xF) * 17)
+
+        func isOceanOrBorder(_ r: UInt8, _ g: UInt8, _ b: UInt8, _ a: UInt8) -> Bool {
+            if a < 120 { return true }
+            let dr = Double(r) - bgR, dg = Double(g) - bgG, db = Double(b) - bgB
+            if (dr * dr + dg * dg + db * db) < 42.0 * 42.0 { return true }
+            // 纯黑/深灰细国界线与浅灰未着色空白格也先滤除，后续由邻域自愈吸收
+            if r < 36 && g < 36 && b < 36 { return true }
+            return false
+        }
+
+        // Step 3: 降采样到目标拓扑网格并做颜色聚类（合并 ΔRGB < 36 的抗锯齿邻色）
+        let gw = max(24, min(160, targetGridW))
+        let gh = max(16, min(100, targetGridH))
+        var clusters: [(r: Double, g: Double, b: Double, count: Int, sumX: Double, sumY: Double)] = []
+        var grid = [Int16](repeating: -1, count: gw * gh)
+
+        for gy in 0..<gh {
+            let py = cropTop + Int((Double(gy) + 0.5) / Double(gh) * Double(effH))
+            let sy = min(cropBottom - 1, max(cropTop, py))
+            for gx in 0..<gw {
+                let px = cropLeft + Int((Double(gx) + 0.5) / Double(gw) * Double(effW))
+                let sx = min(cropRight - 1, max(cropLeft, px))
+                let p = samplePixel(sx, sy)
+                if isOceanOrBorder(p.r, p.g, p.b, p.a) { continue }
+                let pr = Double(p.r), pg = Double(p.g), pb = Double(p.b)
+                var bestIdx = -1
+                var bestDistSq = 38.0 * 38.0
+                for ci in clusters.indices {
+                    let c = clusters[ci]
+                    let d2 = (pr - c.r) * (pr - c.r) + (pg - c.g) * (pg - c.g) + (pb - c.b) * (pb - c.b)
+                    if d2 < bestDistSq {
+                        bestDistSq = d2
+                        bestIdx = ci
+                    }
+                }
+                if bestIdx >= 0 {
+                    let old = clusters[bestIdx]
+                    let nc = old.count + 1
+                    clusters[bestIdx] = (
+                        r: (old.r * Double(old.count) + pr) / Double(nc),
+                        g: (old.g * Double(old.count) + pg) / Double(nc),
+                        b: (old.b * Double(old.count) + pb) / Double(nc),
+                        count: nc,
+                        sumX: old.sumX + Double(gx) / Double(gw),
+                        sumY: old.sumY + Double(gy) / Double(gh)
+                    )
+                    grid[gy * gw + gx] = Int16(bestIdx)
+                } else if clusters.count < 48 {
+                    let ni = clusters.count
+                    clusters.append((r: pr, g: pg, b: pb, count: 1, sumX: Double(gx) / Double(gw), sumY: Double(gy) / Double(gh)))
+                    grid[gy * gw + gx] = Int16(ni)
+                }
+            }
+        }
+
+        // Step 4: 拓扑自愈（3×3 众数滤波去孤点杂色 + 淘汰面积 < 3 格的噪点色团，#239）
+        grid = healOwnerGrid(grid, width: gw, height: gh)
+        var counts = [Int: Int]()
+        var sumX = [Int: Double]()
+        var sumY = [Int: Double]()
+        for gy in 0..<gh {
+            for gx in 0..<gw {
+                let id = Int(grid[gy * gw + gx])
+                guard id >= 0 else { continue }
+                counts[id, default: 0] += 1
+                sumX[id, default: 0] += (Double(gx) + 0.5) / Double(gw)
+                sumY[id, default: 0] += (Double(gy) + 0.5) / Double(gh)
+            }
+        }
+        let validOldIds = counts.filter { $0.value >= 3 }.sorted { $0.value > $1.value }.prefix(36).map(\.key)
+        guard !validOldIds.isEmpty else {
+            return .failure(NSError(domain: "MapChartImporter", code: 11, userInfo: [NSLocalizedDescriptionKey: "未在图像中识别出有效领土色块，请选用清晰分色的 MapChart 地图。"]))
+        }
+        var remap = [Int: Int16]()
+        var regions = [ImportedRegion]()
+        for (newIdx, oldId) in validOldIds.enumerated() {
+            remap[oldId] = Int16(newIdx)
+            let c = clusters[oldId]
+            let hex = String(format: "#%02x%02x%02x", Int(max(0, min(255, c.r.rounded()))), Int(max(0, min(255, c.g.rounded()))), Int(max(0, min(255, c.b.rounded()))))
+            let cnt = max(1, counts[oldId] ?? 1)
+            let nx = (sumX[oldId] ?? 0.5) / Double(cnt)
+            let ny = (sumY[oldId] ?? 0.5) / Double(cnt)
+            let geo = unprojectNormalized(nx: nx, ny: ny, region: region)
+            regions.append(ImportedRegion(
+                id: "png-\(newIdx + 1)",
+                code: "R\(newIdx + 1)",
+                label: "色区 \(newIdx + 1)",
+                colorHex: hex,
+                paths: ["R\(newIdx + 1)"],
+                anchorLon: geo.lon,
+                anchorLat: geo.lat,
+                normX: nx,
+                normY: ny,
+                areaWeight: Double(cnt)
+            ))
+        }
+        for i in grid.indices {
+            let old = Int(grid[i])
+            grid[i] = old >= 0 ? (remap[old] ?? -1) : -1
+        }
+        grid = healOwnerGrid(grid, width: gw, height: gh)
+
+        return .success(ImportedMapBlueprint(
+            title: title,
+            format: .pngColorMap,
+            mapType: "png_vectorized_\(gw)x\(gh)",
+            region: region,
+            regions: regions,
+            gridWidth: gw,
+            gridHeight: gh,
+            ownerGrid: grid
+        ))
+    }
+
+    // MARK: - 5. 通用 GeoJSON & SVG 行政区划直接导入（#238）
+
+    public static func parseGeoJSON(_ text: String, title: String = "GeoJSON 导入舆图") -> Result<ImportedMapBlueprint, Error> {
+        guard let data = text.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let features = root["features"] as? [[String: Any]], !features.isEmpty else {
+            return .failure(NSError(domain: "MapChartImporter", code: 20, userInfo: [NSLocalizedDescriptionKey: "无效的 GeoJSON FeatureCollection 文件。"]))
+        }
+
+        var regions = [ImportedRegion]()
+        var votes: [HistoricalRegion: Int] = [:]
+        for (idx, feat) in features.prefix(64).enumerated() {
+            let props = (feat["properties"] as? [String: Any]) ?? [:]
+            let rawName = (props["name"] as? String)
+                ?? (props["NAME"] as? String)
+                ?? (props["ADMIN"] as? String)
+                ?? (props["id"] as? String)
+                ?? "政区 \(idx + 1)"
+            let iso = (props["ISO_A2"] as? String) ?? (props["iso_a2"] as? String) ?? (props["id"] as? String) ?? ""
+            var lonSum = 0.0, latSum = 0.0, ptCount = 0
+            if let geom = feat["geometry"] as? [String: Any], let coords = geom["coordinates"] {
+                collectGeoJSONCoords(coords, lonSum: &lonSum, latSum: &latSum, count: &ptCount)
+            }
+            let hit = lookupAnchor(codeOrName: iso) ?? lookupAnchor(codeOrName: rawName)
+            let lon = ptCount > 0 ? (lonSum / Double(ptCount)) : hit?.anchor.lon
+            let lat = ptCount > 0 ? (latSum / Double(ptCount)) : hit?.anchor.lat
+            if let h = hit { votes[h.anchor.regionHint, default: 0] += 1 }
+            let hex = NationColors.palette[idx % NationColors.palette.count]
+            regions.append(ImportedRegion(
+                id: "geo-\(idx + 1)",
+                code: hit?.code ?? (iso.isEmpty ? "G\(idx + 1)" : iso.uppercased()),
+                label: hit?.anchor.zhName ?? rawName,
+                colorHex: hex,
+                paths: [iso.isEmpty ? rawName : iso],
+                anchorLon: lon,
+                anchorLat: lat,
+                areaWeight: Double(max(1, ptCount))
+            ))
+        }
+        let reg = inferRegion(from: regions, votes: votes)
+        for i in regions.indices {
+            if let lon = regions[i].anchorLon, let lat = regions[i].anchorLat {
+                let pt = projectNormalized(lon: lon, lat: lat, region: reg)
+                regions[i].normX = pt.x; regions[i].normY = pt.y
+            }
+        }
+        return .success(ImportedMapBlueprint(title: title, format: .geoJSON, mapType: "geojson", region: reg, regions: regions))
+    }
+
+    public static func parseSVGPaths(_ svg: String, title: String = "SVG 矢量导入舆图", region: HistoricalRegion = .world) -> Result<ImportedMapBlueprint, Error> {
+        guard let regex = try? NSRegularExpression(pattern: "<path\\b[^>]*>", options: [.caseInsensitive]) else {
+            return .failure(NSError(domain: "MapChartImporter", code: 30, userInfo: [NSLocalizedDescriptionKey: "SVG 解析器初始化失败。"]))
+        }
+        let ns = svg as NSString
+        let matches = regex.matches(in: svg, range: NSRange(location: 0, length: ns.length))
+        var groupsByColor = [String: [String]]()
+        for m in matches {
+            let tag = ns.substring(with: m.range)
+            let pid = extractAttr(tag, name: "id") ?? extractAttr(tag, name: "data-name") ?? ""
+            guard !pid.isEmpty else { continue }
+            let fill = extractAttr(tag, name: "fill") ?? "#c6444b"
+            let cleanFill = fill.lowercased()
+            if cleanFill == "none" || cleanFill == "#ffffff" || cleanFill == "white" { continue }
+            groupsByColor[cleanFill, default: []].append(pid)
+        }
+        guard !groupsByColor.isEmpty else {
+            return .failure(NSError(domain: "MapChartImporter", code: 31, userInfo: [NSLocalizedDescriptionKey: "SVG 中未找到带 id 与填充色的 `<path>` 区划要素。"]))
+        }
+        var regions = [ImportedRegion]()
+        var votes: [HistoricalRegion: Int] = [:]
+        for (idx, (color, ids)) in groupsByColor.sorted(by: { $0.key < $1.key }).prefix(48).enumerated() {
+            let firstHit = ids.compactMap { lookupAnchor(codeOrName: $0) }.first
+            if let h = firstHit { votes[h.anchor.regionHint, default: 0] += 1 }
+            regions.append(ImportedRegion(
+                id: "svg-\(idx + 1)",
+                code: firstHit?.code ?? ids[0].uppercased(),
+                label: firstHit?.anchor.zhName ?? ids[0],
+                colorHex: normalizeHex(color, fallbackIndex: idx),
+                paths: ids,
+                anchorLon: firstHit?.anchor.lon,
+                anchorLat: firstHit?.anchor.lat,
+                areaWeight: Double(ids.count)
+            ))
+        }
+        let inferred = votes.isEmpty ? region : inferRegion(from: regions, votes: votes)
+        for i in regions.indices {
+            if let lon = regions[i].anchorLon, let lat = regions[i].anchorLat {
+                let pt = projectNormalized(lon: lon, lat: lat, region: inferred)
+                regions[i].normX = pt.x; regions[i].normY = pt.y
+            }
+        }
+        return .success(ImportedMapBlueprint(title: title, format: .svgPaths, mapType: "svg", region: inferred, regions: regions))
+    }
+
+    // MARK: - 6. 双向导出（MapChart `.txt` & `.lieguoji` 剧本分享包，#255 / #256）
+
+    public static func exportMapChartConfig(_ blueprint: ImportedMapBlueprint) -> String {
+        var groups = [String: Any]()
+        for r in blueprint.regions where !r.isWasteland {
+            groups[r.colorHex] = [
+                "label": r.label,
+                "paths": r.paths.isEmpty ? [r.code] : r.paths,
+            ]
+        }
+        let doc: [String: Any] = [
+            "title": blueprint.title,
+            "mapType": blueprint.mapType,
+            "groups": groups,
+            "background": "#8EAFB1",
+            "borders": "#241D17",
+            "exportedBy": "Lieguoji-v17.9.0",
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: doc, options: [.prettyPrinted, .sortedKeys]),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return str
+    }
+
+    /// 将《列国纪》任意官方或自定义 `HistoricalScenario` 导出为标准 MapChart `.txt` 配置（#250–#255），
+    /// 方便创作者在 MapChart 中微调疆界后再无损导回。
+    public static func exportScenarioAsMapChart(_ scenario: HistoricalScenario) -> String {
+        let regions: [ImportedRegion] = scenario.nations.enumerated().map { idx, spec in
+            let pt = projectNormalized(lon: spec.capitalLon, lat: spec.capitalLat, region: scenario.region)
+            return ImportedRegion(
+                id: spec.id,
+                code: spec.id.uppercased(),
+                label: spec.name,
+                colorHex: normalizeHex(spec.color, fallbackIndex: idx),
+                paths: [spec.id.uppercased()],
+                anchorLon: spec.capitalLon,
+                anchorLat: spec.capitalLat,
+                normX: pt.x,
+                normY: pt.y,
+                areaWeight: max(1.0, spec.anchors.first?.weight ?? 1.0)
+            )
+        }
+        let bp = ImportedMapBlueprint(
+            title: scenario.title,
+            format: .mapChartJSON,
+            mapType: inferMapType(region: scenario.region, paths: regions.map(\.code)),
+            region: scenario.region,
+            regions: regions
+        )
+        return exportMapChartConfig(bp)
+    }
+
+    public static func computeStableHash(title: String, region: String, regions: [ImportedRegion]) -> String {
+        var h: UInt64 = 14695981039346656037
+        func mix(_ s: String) {
+            for b in s.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        }
+        mix(title); mix("|"); mix(region)
+        for r in regions {
+            mix("|"); mix(r.code); mix(":"); mix(r.colorHex); mix(":"); mix(r.label)
+        }
+        return String(format: "%016llx", h)
+    }
+
+    // MARK: - 内部辅助函数（拓扑自愈、坐标投影与解析）
+
+    public static func healOwnerGrid(_ input: [Int16], width: Int, height: Int) -> [Int16] {
+        guard width >= 3, height >= 3, input.count == width * height else { return input }
+        var out = input
+        for y in 1..<(height - 1) {
+            for x in 1..<(width - 1) {
+                let idx = y * width + x
+                let cur = input[idx]
+                let nbs = [input[idx - 1], input[idx + 1], input[idx - width], input[idx + width]]
+                var same = 0
+                var freq = [Int16: Int]()
+                for nb in nbs {
+                    if nb == cur { same += 1 }
+                    if nb >= 0 { freq[nb, default: 0] += 1 }
+                }
+                if cur >= 0 && same == 0 {
+                    if let dom = freq.max(by: { $0.value < $1.value }), dom.value >= 2 {
+                        out[idx] = dom.key
+                    } else {
+                        out[idx] = -1
+                    }
+                } else if cur < 0, let dom = freq.max(by: { $0.value < $1.value }), dom.value >= 3 {
+                    // 填补内部 1 像素抗锯齿细界缝
+                    out[idx] = dom.key
+                }
+            }
+        }
+        return out
+    }
+
+    private static func normalizeHex(_ raw: String, fallbackIndex: Int) -> String {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("#") && s.count == 7 { return s.lowercased() }
+        if s.count == 6, UInt32(s, radix: 16) != nil { return "#" + s.lowercased() }
+        return NationColors.palette[fallbackIndex % NationColors.palette.count]
+    }
+
+    private static func inferRegion(from regions: [ImportedRegion], votes: [HistoricalRegion: Int]) -> HistoricalRegion {
+        let lons = regions.compactMap(\.anchorLon)
+        let lats = regions.compactMap(\.anchorLat)
+        if let minLon = lons.min(), let maxLon = lons.max(), let minLat = lats.min(), let maxLat = lats.max() {
+            let lonSpan = maxLon - minLon
+            let latSpan = maxLat - minLat
+            if lonSpan > 110 || latSpan > 65 { return .world }
+            if minLon >= 127 && maxLon <= 147 && minLat >= 29 && maxLat <= 46 { return .japanDetail }
+            if minLon >= 72 && maxLon <= 137 && minLat >= 17 && maxLat <= 54 { return .china }
+            if minLon >= 85 && maxLon <= 152 && minLat >= -10 && maxLat <= 52 { return .eastAsiaJapan }
+            if minLon >= -13 && maxLon <= 48 && minLat >= 34 && maxLat <= 69 { return .europe }
+            if minLon >= -12 && maxLon <= 56 && minLat >= 22 && maxLat <= 56 { return .mediterranean }
+        }
+        return votes.max(by: { $0.value < $1.value })?.key ?? .world
+    }
+
+    private static func inferMapType(region: HistoricalRegion, paths: [String]) -> String {
+        if paths.contains(where: { $0.uppercased().hasPrefix("CN-") }) { return "china_provinces" }
+        if paths.contains(where: { $0.uppercased().hasPrefix("JP-") }) { return "japan_prefectures" }
+        switch region {
+        case .europe: return "europe_detailed"
+        case .china, .huaxia: return "china_provinces"
+        case .eastAsiaJapan: return "asia_detailed"
+        case .japanDetail: return "japan_prefectures"
+        case .mediterranean: return "mediterranean"
+        default: return "world_simple"
+        }
+    }
+
+    public static func projectNormalized(lon: Double, lat: Double, region: HistoricalRegion) -> (x: Double, y: Double) {
+        let x = (lon - region.lonMin) / max(1e-5, region.lonMax - region.lonMin)
+        let y = 1.0 - (lat - region.latMin) / max(1e-5, region.latMax - region.latMin)
+        return (min(0.95, max(0.05, x)), min(0.95, max(0.05, y)))
+    }
+
+    public static func unprojectNormalized(nx: Double, ny: Double, region: HistoricalRegion) -> (lon: Double, lat: Double) {
+        let lon = region.lonMin + nx * (region.lonMax - region.lonMin)
+        let lat = region.latMin + (1.0 - ny) * (region.latMax - region.latMin)
+        return (lon, lat)
+    }
+
+    private static func collectGeoJSONCoords(_ obj: Any, lonSum: inout Double, latSum: inout Double, count: inout Int) {
+        if let pair = obj as? [NSNumber], pair.count >= 2 {
+            lonSum += pair[0].doubleValue
+            latSum += pair[1].doubleValue
+            count += 1
+            return
+        }
+        if let arr = obj as? [Any] {
+            for item in arr {
+                collectGeoJSONCoords(item, lonSum: &lonSum, latSum: &latSum, count: &count)
+            }
+        }
+    }
+
+    private static func extractAttr(_ tag: String, name: String) -> String? {
+        let pat = "\(name)\\s*=\\s*\"([^\"]+)\""
+        guard let r = try? NSRegularExpression(pattern: pat, options: [.caseInsensitive]),
+              let m = r.firstMatch(in: tag, range: NSRange(location: 0, length: (tag as NSString).length)),
+              m.numberOfRanges >= 2 else { return nil }
+        return (tag as NSString).substring(with: m.range(at: 1))
+    }
+}

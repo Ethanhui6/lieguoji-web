@@ -1,5 +1,21 @@
 # 更新日志
 
+## 17.9.0 (Build 223)
+
+### MapChart 随时接入工具链 × PNG 去水印矢量化 × 分时代智能补全 × 自绘临摹底图（v17.2–v17.9 总计划 260 项全线收官）
+
+#### 1. MapChart 多格式接入与双向导出引擎（`MapChartImporter.swift`, `scripts/mapchart_to_atlas.py`）
+- **原生多格式解析**：支持 MapChart 官方 `.txt` / `.json`（World / Europe / Asia / China / Japan / HOI4 / EU4 等）、通用 GeoJSON `FeatureCollection` 与 SVG `<path>` 行政区划直接解析，内置全球与中日省区真实经纬度锚点词典。
+- **8 套内置离线精选模板**：零联网一键套用世界五洲、二战欧陆、东亚中华、中国省市、地中海、中东两河、新大陆与扶桑令制国 8 套矢量蓝图。
+- **PNG/JPG 分色成图去水印矢量化**：自动裁除底部 7.5%「Created with MapChart」水印横幅与外圈黑/白边框，边框采样识别海洋掩膜，感知颜色聚类提取各国领土色块，并以 `healOwnerGrid` 3×3 众数滤波自愈抗锯齿细缝与孤点噪点。
+- **双向导出与哈希校验**：支持自定义蓝图与全部 12 大官方剧本一键导出标准 MapChart `.txt` 及带 FNV64 校验和的 `.lieguoji` 剧本分享包；新增零依赖 Python 3 离线批处理工具 `scripts/mapchart_to_atlas.py`。
+
+#### 2. 分时代一键智能补全引擎（`EraAutoCompleter.swift`）
+- 覆盖 10 档目标时代（先秦青铜 / 汉唐盛世 / 宋元群雄 / 火器战国 / 拿破仑近代 / 一战工业 / 二战风云 / 冷战争锋 / 当代世界 / 架空列国），按时代自动补全真实中文国号、政体、文化圈、宗教、州郡多民族占比、六大国家大战略、军事学说与真实都城，并一键编译为引擎可执行 `HistoricalScenario` 与自动套印真实 DEM 山川和树状水系。
+
+#### 3. 宋韵三步接入向导与自绘半透明临摹层（`MapChartImportSheet.swift`, `TitleViews.swift`, `MapEditor.swift`, `docs/MAPCHART_IMPORT_GUIDE.md`, `V179OverhaulTests.swift`）
+- 严格遵循 `docs/UI_DESIGN_SPEC.md`（零 `.font(.system)`）在「新世界」与「自绘地图 2.0」接入三步 MapChart 工坊向导与色块-列国实时校对清单；「自绘地图 2.0」新增不拦截触控的半透明临摹底图叠层与透明度调节滑条；新增 `V179OverhaulTests` 全面核验 5 种输入格式、去水印、时代补全与全部 12 剧本导出与水系完整度，并同步修复 `V176OverhaulTests` / `V178OverhaulTests` 的 Linux Swift 5.10 兼容性。
+
 ## 17.8.0 (Build 222)
 
 ### 友军物理行军汇合（告别瞬移吸合）× 弱网抗超调零回拉 × 单调帧序守卫 × 战争规则预设

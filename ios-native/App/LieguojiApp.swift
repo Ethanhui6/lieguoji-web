@@ -636,6 +636,11 @@ enum AppVersion {
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("17.9.0", [
+            "【MapChart 随时接入工具链 · 8 套离线世界/局部模板 × 去水印矢量化 × GeoJSON/SVG】在新世界建世页与自绘地图 2.0 顶栏重磅上线「MapChart 舆图接入工坊」（`MapChartImportSheet` + `MapChartImporter`）：支持原生解析 MapChart `.txt`/`.json` 配置与剪贴板粘贴、内置 8 套精选离线矢量底图（世界五洲 / 二战欧陆 / 东亚中华 / 中国省市 / 地中海 / 中东两河 / 美洲新大陆 / 扶桑令制国）、支持带 `Created with MapChart` 水印的 PNG/JPG 分色成图自动裁除底部水印 + 海洋掩膜 + 感知颜色聚类矢量化 + 3×3 抗锯齿自愈，并全面兼容通用 GeoJSON 与 SVG `<path>` 政区图。",
+            "【分时代一键智能补全引擎 `EraAutoCompleter` · 真实国号政体文化民族战略】导入任意底图后，切换 10 档历史时代预设（先秦青铜至当代世界/架空列国）即可瞬间自动补全该时代真实中文国号、政体、文化圈、宗教、州郡民族占比、六大国家大战略、军事学说与真实都城，并自动套印 1:10m Natural Earth 真实山川 DEM 与树状江河水系；支持逐国改名/切战略/设荒地、一键开局或入画微调，以及双向导出 MapChart `.txt` 与 `.lieguoji` 剧本分享包。",
+            "【自绘地图半透明临摹底图 × 离线 CLI 工具 × 260 项总革新全线收官】「自绘地图 2.0」新增半透明参考底图临摹层（支持 12%–82% 透明度实时滑条与一键显隐，不拦截画笔触控，轻松对照 MapChart 或古图描摹真实海岸与疆界）；随仓库提供零依赖 Python 批处理工具 `scripts/mapchart_to_atlas.py` 与创作指南 `docs/MAPCHART_IMPORT_GUIDE.md`，v17.2.0 至 v17.9.0 八连版本 260 项全面革新圆满收官。",
+        ]),
         ("17.8.0", [
             "【彻底告别友军合兵瞬移吸合 · 真实物理行军汇合】重构同州集团军自动整编与玩家手动合兵机制（`MotionSmoothingV178`）：两支友军距离大于物理接触半径时，不再原地瞬移并编，而是下达真实路网行军汇合指令（`mergingInto`）并动态追踪移动中的友军主力，物理接触瞬间方才平滑合编（100% 兵力守恒、加权士气粮秣、保留强战力兵种与融合微光脉冲），上帝视角观感自然真实。",
             "【根治弱网走过头与被拉回 · 航位外推收紧 + 零回拉速率调制】彻底修复 `PathMotionState.advance` 断流时盲目狂奔 6 秒再被拉回的根因：弱网外推上限严格收紧至 ≤0.35 秒并施加 C¹ 指数减速优雅悬停等待服务端；当迟到帧 `phaseErr < 0` 时绝不瞬移倒退拉回，而是平缓将前进速率调低至 0.12×–0.85× 静待服务端追平；全链路接入 `FrameSequenceGuard` 严格丢弃乱序/倒退旧包与 `AdaptiveJitterBuffer` 动态抖动缓冲。",

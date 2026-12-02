@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 import LieguojiCore
 
 /// 自绘地图 2.0 — 全功能手绘山川、手绘州郡与划定列国工坊：
@@ -173,6 +175,10 @@ import LieguojiCore
     /// 当前画布关联的真实历史底图分区与官方/工坊剧本（默认 `.custom`）。
     @Published var historicalRegion: HistoricalRegion = .custom
     @Published var activeHistoricalScenario: HistoricalScenario? = nil
+    /// v17.9.0 参考临摹底图半透明叠层（#249：支持载入 MapChart 截图或手绘线稿半透明临摹）
+    @Published var referenceImage: UIImage? = nil
+    @Published var referenceOpacity: Double = 0.42
+    @Published var referenceVisible: Bool = true
 
     let inputs: PreviewWorld.Inputs
     let seed: String
@@ -1159,6 +1165,8 @@ struct EditorView: View {
     @State private var pickingBase = false
     @State private var pickingHistorical = false
     @State private var publishingWorkshop = false
+    @State private var importingMapChart = false
+    @State private var pickingReferenceImage = false
     enum DeckDetent: Int, CaseIterable { case collapsed = 0, compact = 1, standard = 2, expanded = 3 }
     @State private var deckDetent: DeckDetent = .standard
     @State private var showBrushDetail = false
@@ -1199,20 +1207,70 @@ struct EditorView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            EditorTopBar(
-                editor: editor,
-                collapsed: collapsed,
-                onLeave: { leaving = true },
-                onPickHistorical: { pickingHistorical = true },
-                onPublishWorkshop: { publishingWorkshop = true },
-                onToggleCollapse: {
-                    GameFeel.shared.tap()
-                    withAnimation(Motion.sheetSwap) { deckDetent = collapsed ? .standard : .collapsed }
+        ZStack {
+            // v17.9.0 半透明临摹底图叠层（#249：不拦截画笔触控，方便对照 MapChart 或历史古图临摹海岸与疆界）
+            if editor.referenceVisible, let refImg = editor.referenceImage {
+                Image(uiImage: refImg)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .opacity(editor.referenceOpacity)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+
+            VStack(spacing: 0) {
+                EditorTopBar(
+                    editor: editor,
+                    collapsed: collapsed,
+                    onLeave: { leaving = true },
+                    onPickHistorical: { pickingHistorical = true },
+                    onImportMapChart: { importingMapChart = true },
+                    onPickReference: { pickingReferenceImage = true },
+                    onPublishWorkshop: { publishingWorkshop = true },
+                    onToggleCollapse: {
+                        GameFeel.shared.tap()
+                        withAnimation(Motion.sheetSwap) { deckDetent = collapsed ? .standard : .collapsed }
+                    }
+                )
+                .padding(.horizontal, landscape ? 18 : 14)
+                .padding(.top, landscape ? 2 : 4)
+
+                // 若已加载临摹底图，在顶栏下方提供轻盈透明度调节条与显隐/清除钮
+                if editor.referenceImage != nil {
+                    HStack(spacing: 8) {
+                        InkIcon(glyph: .wallpaper, size: 13, weight: 1.7).foregroundStyle(Theme.jade)
+                        Text("临摹").font(Theme.caption).foregroundStyle(Theme.ink)
+                        Slider(value: $editor.referenceOpacity, in: 0.12...0.82)
+                            .tint(Theme.seal)
+                            .frame(maxWidth: 132)
+                        Text("\(Int((editor.referenceOpacity * 100).rounded()))%")
+                            .font(Theme.numeral(11))
+                            .foregroundStyle(Theme.ink2)
+                            .frame(width: 34, alignment: .trailing)
+                        Button {
+                            GameFeel.shared.tap()
+                            editor.referenceVisible.toggle()
+                        } label: {
+                            Text(editor.referenceVisible ? "隐藏" : "显示")
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.seal)
+                        }
+                        .buttonStyle(.plain)
+                        Button {
+                            GameFeel.shared.tap()
+                            editor.referenceImage = nil
+                        } label: {
+                            InkIcon(glyph: .close, size: 11, weight: 1.8).foregroundStyle(Theme.ink2)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .glass(Capsule())
+                    .padding(.top, 6)
+                    .padding(.horizontal, 16)
                 }
-            )
-            .padding(.horizontal, landscape ? 18 : 14)
-            .padding(.top, landscape ? 2 : 4)
 
             if !editor.message.isEmpty {
                 HStack(spacing: 6) {
@@ -1291,12 +1349,47 @@ struct EditorView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        }
         .animation(Motion.sheetSwap, value: editor.step)
         .animation(Motion.sheetSwap, value: deckDetent)
         .animation(Motion.sheetSwap, value: showBrushDetail)
-        .onChange(of: leaving || pickingBase || pickingHistorical || publishingWorkshop) { _, open in
+        .onChange(of: leaving || pickingBase || pickingHistorical || publishingWorkshop || importingMapChart) { _, open in
             model.controller.sheetOpen = open
             model.controller.sheetBottomFraction = open ? 0.89 : 0
+        }
+        .fileImporter(
+            isPresented: $pickingReferenceImage,
+            allowedContentTypes: [.png, .jpeg, .image],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url), let img = UIImage(data: data) {
+                    editor.referenceImage = img
+                    editor.referenceVisible = true
+                    editor.message = "已载入临摹底图，可用顶部滑条调节透明度对照勾勒"
+                }
+            }
+        }
+        .sheet(isPresented: $importingMapChart) {
+            MapChartImportSheet(
+                onStartScenario: { scenario in
+                    importingMapChart = false
+                    model.closeEditor()
+                    Task { await model.generateHistorical(scenario) }
+                },
+                onEditScenario: { scenario in
+                    importingMapChart = false
+                    editor.applyHistoricalScenario(scenario)
+                },
+                onDismiss: { importingMapChart = false }
+            )
+            .presentationDetents([.fraction(0.93), .large])
+            .presentationCornerRadius(Theme.Control.cornerSheet)
+            .presentationBackground { MemorialPaper() }
+            .presentationDragIndicator(.hidden)
+            .font(Theme.section)
         }
         .sheet(isPresented: $leaving) {
             VStack(alignment: .leading, spacing: 14) {
@@ -1367,6 +1460,8 @@ private struct EditorTopBar: View {
     let collapsed: Bool
     let onLeave: () -> Void
     let onPickHistorical: () -> Void
+    let onImportMapChart: () -> Void
+    let onPickReference: () -> Void
     let onPublishWorkshop: () -> Void
     let onToggleCollapse: () -> Void
 
@@ -1444,41 +1539,51 @@ private struct EditorTopBar: View {
                     .accessibilityLabel(collapsed ? "展开画板" : "全屏画图")
             }
 
-            // 第二排轻盈浮条：历史底图切换 & 上传玩家工坊
-            HStack(spacing: 8) {
+            // 第二排轻盈浮条：历史底图、MapChart 接入、临摹底图与上传工坊
+            HStack(spacing: 6) {
                 Button(action: onPickHistorical) {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         InkIcon(glyph: .region, size: 13, weight: 1.7).foregroundStyle(Theme.seal)
-                        Text(editor.historicalRegion == .custom ? "历史底图" : "底图 · \(editor.historicalRegion.badge)")
+                        Text(editor.historicalRegion == .custom ? "历史底图" : editor.historicalRegion.badge)
                             .font(Theme.caption)
                             .foregroundStyle(Theme.ink)
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 11)
+                    .padding(.horizontal, 10)
                     .frame(height: 30)
                     .glass(Capsule())
                 }
                 .buttonStyle(PressStyle())
 
-                if let active = editor.activeHistoricalScenario {
-                    Text(active.title)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .lineLimit(1)
-                        .padding(.horizontal, 9)
-                        .frame(height: 28)
-                        .glass(Capsule())
-                } else {
-                    Text(editor.meshTierLabel)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.jade)
-                        .lineLimit(1)
-                        .padding(.horizontal, 9)
-                        .frame(height: 28)
-                        .glass(Capsule())
+                Button(action: onImportMapChart) {
+                    HStack(spacing: 4) {
+                        InkIcon(glyph: .mapImport, size: 13, weight: 1.7).foregroundStyle(Theme.jade)
+                        Text("MapChart")
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 30)
+                    .glass(Capsule())
                 }
+                .buttonStyle(PressStyle())
 
-                Spacer(minLength: 4)
+                Button(action: onPickReference) {
+                    HStack(spacing: 4) {
+                        InkIcon(glyph: .wallpaper, size: 13, weight: 1.7).foregroundStyle(editor.referenceImage == nil ? Theme.ink2 : Theme.seal)
+                        Text("临摹")
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 30)
+                    .glass(Capsule())
+                }
+                .buttonStyle(PressStyle())
+
+                Spacer(minLength: 2)
 
                 Button(action: onPublishWorkshop) {
                     HStack(spacing: 5) {
@@ -1488,7 +1593,7 @@ private struct EditorTopBar: View {
                             .foregroundStyle(Theme.paperLight)
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 11)
                     .frame(height: 30)
                     .background(Theme.seal, in: Capsule())
                 }

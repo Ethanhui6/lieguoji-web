@@ -91,21 +91,24 @@ final class V178OverhaulTests: XCTestCase {
     }
 
     /// 4. 核验友军物理接触并编兵力守恒、融合脉冲写入与战争规则预设完整性（#210 / #211 / #226）。
-    func testPhysicalMergeConservationAndRulePresets() {
-        let r = JS.object()
-        r.world = JS([
+    func testPhysicalMergeConservationAndRulePresets() throws {
+        let r = try JS.parse(Data(#"""
+        {
+          "world": {
             "day": 120,
             "armies": [
-                ["id": "a1", "nationId": "n1", "name": "第一师", "troops": 15000, "morale": 90, "supplies": 100, "status": "idle"],
-                ["id": "a2", "nationId": "n1", "name": "第二旅", "troops": 10000, "morale": 60, "supplies": 80, "status": "idle"],
-            ],
-        ])
-        r.regimes = JS(["enabled": true])
-        r.units = JS(["a1": "Infantry", "a2": "ArmoredDivision"])
-        r.tactics = JS(["forces": ["a1": ["fullStrength": 15000], "a2": ["fullStrength": 10000]], "rounds": [:]])
-        r.armyPositions = JS(["revision": 1, "records": [:]])
-        r.battles = JS(["plans": [:]])
-        r.reorganization = JS(["active": [:]])
+              {"id": "a1", "nationId": "n1", "name": "第一师", "troops": 15000, "morale": 90, "supplies": 100, "status": "idle"},
+              {"id": "a2", "nationId": "n1", "name": "第二旅", "troops": 10000, "morale": 60, "supplies": 80, "status": "idle"}
+            ]
+          },
+          "regimes": {"enabled": true},
+          "units": {"a1": "Infantry", "a2": "ArmoredDivision"},
+          "tactics": {"forces": {"a1": {"fullStrength": 15000}, "a2": {"fullStrength": 10000}}, "rounds": {}},
+          "armyPositions": {"revision": 1, "records": {}},
+          "battles": {"plans": {}},
+          "reorganization": {"active": {}}
+        }
+        """#.utf8))
 
         let ok = MotionSmoothingV178.executePhysicalMerge(r, donor: r.world.armies[1], anchor: r.world.armies[0])
         XCTAssertTrue(ok)

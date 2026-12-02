@@ -6,7 +6,7 @@ final class V176OverhaulTests: XCTestCase {
 
     /// 1. 核验全 12 大官方剧本总事件库 ≥ 400 条且 6 部古典/近代剧本均衡厚实（#175）。
     func testTotalEventCatalogExceeds400AndClassicalBalanced() {
-        let all = HistoricalEvents.catalog
+        let all = HistoricalEvents.allEvents
         XCTAssertGreaterThanOrEqual(all.count, 400, "v17.6.0 全 12 大剧本总事件库应达到 400+ 条（当前 \(all.count) 条）")
         let classicalThresholds: [String: Int] = [
             "napoleon_1812": 26,
@@ -61,23 +61,27 @@ final class V176OverhaulTests: XCTestCase {
     }
 
     /// 3. 核验州郡多民族构成、三策治边、六大国家大战略与地形兵种适配（#155 / #156 / #158 / #164）。
-    func testDemographicsGrandStrategyAndTerrainMatrix() {
-        let r = JS.object()
-        r.world = .object()
-        r.world.day = JS(100)
-        r.world.nations = .array([
-            JS(["id": "n1", "name": "大唐", "color": "#c6444b"]),
-            JS(["id": "n2", "name": "吐蕃", "color": "#2d6fb2"]),
-        ])
-        r.world.provinces = .array([
-            JS(["id": "p1", "name": "长安", "controller": "n1", "legalOwner": "n1", "cultureId": "chinese", "neighbors": ["p2"]]),
-            JS(["id": "p2", "name": "河西", "controller": "n1", "legalOwner": "n2", "cultureId": "tibetan", "neighbors": ["p1"]]),
-        ])
-        r.world.cities = .array([])
-        r.civilization = JS(["nations": ["n1": ["cultureId": "chinese"], "n2": ["cultureId": "tibetan"]]])
-        r.chronicle = JS(["entries": []])
-        r.regimes = JS(["enabled": true, "historicalScenarioId": "tang_755", "historicalSpecIds": ["n1": "tang", "n2": "tibet"]])
-        r.upperCombat = JS(["provinces": ["p2": ["storedDefense": 1.0]]])
+    func testDemographicsGrandStrategyAndTerrainMatrix() throws {
+        let r = try JS.parse(Data(#"""
+        {
+          "world": {
+            "day": 100,
+            "nations": [
+              {"id": "n1", "name": "大唐", "color": "#c6444b"},
+              {"id": "n2", "name": "吐蕃", "color": "#2d6fb2"}
+            ],
+            "provinces": [
+              {"id": "p1", "name": "长安", "controller": "n1", "legalOwner": "n1", "cultureId": "chinese", "neighbors": ["p2"]},
+              {"id": "p2", "name": "河西", "controller": "n1", "legalOwner": "n2", "cultureId": "tibetan", "neighbors": ["p1"]}
+            ],
+            "cities": []
+          },
+          "civilization": {"nations": {"n1": {"cultureId": "chinese"}, "n2": {"cultureId": "tibetan"}}},
+          "chronicle": {"entries": []},
+          "regimes": {"enabled": true, "historicalScenarioId": "tang_755", "historicalSpecIds": {"n1": "tang", "n2": "tibet"}},
+          "upperCombat": {"provinces": {"p2": {"storedDefense": 1.0}}}
+        }
+        """#.utf8))
 
         let prevEnabled = UnitKinds.enabled
         UnitKinds.enabled = true
@@ -116,8 +120,8 @@ final class V176OverhaulTests: XCTestCase {
         XCTAssertGreaterThan(HistoricalDepthV176.terrainUnitAdaptation(unitKey: "Infantry", terrain: "mountain"), 1.05)
 
         // 防撞色防重名保护（#171）
-        r.world.nations.push(JS(["id": "n3", "name": "大唐", "color": "#c6444b"]))
-        r.world.provinces.push(JS(["id": "p3", "name": "洛阳", "controller": "n3", "legalOwner": "n3", "neighbors": ["p1"]]))
+        r.world.nations.push(try JS.parse(Data(#"{"id":"n3","name":"大唐","color":"#c6444b"}"#.utf8)))
+        r.world.provinces.push(try JS.parse(Data(#"{"id":"p3","name":"洛阳","controller":"n3","legalOwner":"n3","neighbors":["p1"]}"#.utf8)))
         HistoricalDepthV176.ensureDistinctIdentity(r, nationId: "n3")
         XCTAssertNotEqual(r.world.nations[2].name.asString, "大唐", "新生/复国政权不应与现存国家重名")
         XCTAssertGreaterThanOrEqual(NationColors.difference(r.world.nations[2].color.asString, "#c6444b"), 20.0, "复国政权应自动规避与邻国撞色")

@@ -744,6 +744,7 @@ struct NewWorldSheet: View {
     @State private var prefetchNonce: Int = 0
     @State private var showFullPreview = false
     @State private var showSeedBook = false
+    @State private var showMapChartImport = false
 
     private var seed: String {
         let trimmed = options.seed.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -836,10 +837,41 @@ struct NewWorldSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             // 顶部固定页头与三段式宋韵宣纸模式切换器
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 SheetHeader(title: "新世界", subtitle: launchMode.subtitle, seal: launchMode.seal)
                 modeSwitcher
                     .padding(.horizontal, Theme.Layout.pageInset)
+
+                // v17.9.0 MapChart 随时接入工坊直达条（#247）：世界/局部图一键导入并分时代补全国号政体民族战略
+                Button {
+                    GameFeel.shared.tap()
+                    showMapChartImport = true
+                } label: {
+                    HStack(spacing: 8) {
+                        InkIcon(glyph: .mapImport, size: 15, weight: 1.75)
+                            .foregroundStyle(Theme.seal)
+                        Text("接入 MapChart 舆图")
+                            .font(Theme.serif(13.5))
+                            .foregroundStyle(Theme.ink)
+                        Text("· 8 套世界/局部模板 · 去水印矢量化 · 分时代补全")
+                            .font(Theme.sans(11))
+                            .foregroundStyle(Theme.ink2)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        Spacer(minLength: 2)
+                        InkIcon(glyph: .chevronRight, size: 12, weight: 1.8)
+                            .foregroundStyle(Theme.seal)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 34)
+                    .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                            .stroke(Theme.goldRim.opacity(0.65), lineWidth: 0.75)
+                    )
+                }
+                .buttonStyle(PressStyle())
+                .padding(.horizontal, Theme.Layout.pageInset)
             }
             .padding(.top, 14)
             .padding(.bottom, 10)
@@ -937,6 +969,26 @@ struct NewWorldSheet: View {
             .presentationCornerRadius(Theme.Control.cornerSheet)
             .presentationBackground { MemorialPaper() }
             .presentationDragIndicator(.hidden)
+        }
+        .sheet(isPresented: $showMapChartImport) {
+            MapChartImportSheet(
+                onStartScenario: { scenario in
+                    showMapChartImport = false
+                    startScenario?(scenario)
+                },
+                onEditScenario: drawScenario.map { handler in
+                    { scenario in
+                        showMapChartImport = false
+                        handler(scenario)
+                    }
+                },
+                onDismiss: { showMapChartImport = false }
+            )
+            .presentationDetents([.fraction(0.93), .large])
+            .presentationCornerRadius(Theme.Control.cornerSheet)
+            .presentationBackground { MemorialPaper() }
+            .presentationDragIndicator(.hidden)
+            .font(Theme.section)
         }
         .onAppear {
             selectedTier = NativeHost.selectedResolutionTier

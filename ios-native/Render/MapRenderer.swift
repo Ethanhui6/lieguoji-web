@@ -316,6 +316,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     .appendingPathComponent("LieguojiMetalPipelines-\(archiveKey).metallib")
                 var binaryArchive: MTLBinaryArchive? = nil
                 var shouldSerializeArchive = false
+                #if !targetEnvironment(simulator)
                 if let archiveURL {
                     let desc = MTLBinaryArchiveDescriptor()
                     if FileManager.default.fileExists(atPath: archiveURL.path) {
@@ -330,6 +331,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         }
                     }
                 }
+                #endif
                 var recordedDescriptors: [MTLRenderPipelineDescriptor] = []
                 enum Blend { case none, alpha, multiply }
                 func pipeline(_ vertex: String, _ fragment: String, _ blend: Blend) throws -> MTLRenderPipelineState {

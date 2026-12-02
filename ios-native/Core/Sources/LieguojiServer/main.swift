@@ -1094,7 +1094,7 @@ final class SimStreamer {
                 engineLock.lock()
                 if needKeyframe { service.resetSlimStaticCache() }
                 let blockedByEventBefore = service.engine.map { HistoricalEvents.hasBlockingPendingEvent($0.run) } ?? false
-                let reply: (ok: Bool, data: Data?, error: String?)
+                let reply: EngineService.Reply
                 if blockedByEventBefore && !needKeyframe {
                     // v17.1.0：存在等待玩家御批的历史事件时彻底静默挂起推流，绝不继续推进天数也不刷重复帧！
                     engineLock.unlock()

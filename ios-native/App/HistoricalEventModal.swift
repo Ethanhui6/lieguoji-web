@@ -422,6 +422,37 @@ private struct EventEffectChip: Identifiable {
                 let troops = parts.count >= 3 ? (Int(parts[2]) ?? 10000) : 10000
                 let unitName = parts.count >= 4 && !parts[3].isEmpty ? "「\(parts[3])」" : "精锐军团"
                 out.append(EventEffectChip(id: "\(i)-spawn", label: "\(who) 编成\(unitName) \(Names.wan(troops))", color: indigoColor))
+            case "deploy_army":
+                let who = parts.count >= 2 ? tagLabel(parts[1]) : ""
+                let loc = parts.count >= 3 ? String(parts[2].split(separator: "/").first ?? "前线") : "前线"
+                let troops = parts.count >= 4 ? (Int(parts[3]) ?? 16000) : 16000
+                let unitName = parts.count >= 6 && !parts[5].isEmpty ? "「\(parts[5])」" : "先遣军"
+                out.append(EventEffectChip(id: "\(i)-deploy", label: "\(who) 进驻\(loc)\(unitName) \(Names.wan(troops))", color: indigoColor))
+            case "lock_war":
+                let a = parts.count >= 2 ? tagLabel(parts[1]) : ""
+                let b = parts.count >= 3 ? tagLabel(parts[2]) : ""
+                let untilY = parts.count >= 4 ? parts[3] : ""
+                let title = (!a.isEmpty && !b.isEmpty) ? "\(a)·\(b) 锁战至\(untilY)年(防异常停火)" : "锁定历史主战"
+                out.append(EventEffectChip(id: "\(i)-lwar", label: title, color: Theme.seal))
+            case "unlock_war":
+                let a = parts.count >= 2 ? tagLabel(parts[1]) : ""
+                let b = parts.count >= 3 ? tagLabel(parts[2]) : ""
+                out.append(EventEffectChip(id: "\(i)-ulwar", label: "\(a)·\(b) 解除停战锁", color: blueColor))
+            case "transfer_front_army":
+                let who = parts.count >= 2 ? tagLabel(parts[1]) : ""
+                let dest = parts.count >= 3 ? String(parts[2].split(separator: "/").first ?? "新战区") : "新战区"
+                out.append(EventEffectChip(id: "\(i)-xfer", label: "\(who) 主力战略转进\(dest)", color: blueColor))
+            case "scorch_province":
+                let loc = parts.count >= 2 ? String(parts[1].split(separator: "/").first ?? "城池") : "城池"
+                let pct = parts.count >= 3 ? parts[2] : "55"
+                out.append(EventEffectChip(id: "\(i)-scorch", label: "\(loc) 焦土清野 −\(pct)% 补给", color: negativeColor))
+            case "annex_if_controlled":
+                let a = parts.count >= 2 ? tagLabel(parts[1]) : ""
+                let b = parts.count >= 3 ? tagLabel(parts[2]) : ""
+                out.append(EventEffectChip(id: "\(i)-annexc", label: "\(a) 达标收并 \(b)", color: negativeColor))
+            case "form_union":
+                let name = parts.count >= 4 && !parts[3].isEmpty ? parts[3] : "大联邦"
+                out.append(EventEffectChip(id: "\(i)-union", label: "合并组建「\(name)」", color: purpleColor))
             case "stability":
                 let who = parts.count >= 2 ? tagLabel(parts[1]) : ""
                 let s = signedInt(parts.count >= 3 ? parts[2] : "0")

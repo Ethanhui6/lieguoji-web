@@ -1006,6 +1006,27 @@ public enum ArmyOrders {
             }
             if en.isEmpty, let hp = here.province, hp.controller.asString == nation {
                 var gid: Int? = row.garrisonId.isNull ? nil : index(r, row.garrisonId.asString)
+                // v17.4.0 战前 60–90 天危机预布防调度（#079）：即将爆发大战时主动将闲置驻军提前调往上海/平津/华沙/莫斯科/襄阳等前沿要城！
+                if originalTargets {
+                    let stagingHints = HistoricalEvents.preWarStagingHints(r, nationId: nation)
+                    if !stagingHints.isEmpty {
+                        var stagedPosts = [Int]()
+                        for h in stagingHints {
+                            if let p = HistoricalEvents.locateProvinceByHint(r, nationId: nation, cityHint: h),
+                               let idx = provinceAt[p.id.asString], !stagedPosts.contains(idx) {
+                                stagedPosts.append(idx)
+                            }
+                        }
+                        if !stagedPosts.isEmpty {
+                            // 优先填补当前尚未驻军的战前预警要城
+                            if let unfilled = stagedPosts.first(where: { (batchGarrisonCount[provinces[$0].id.asString] ?? 0) == 0 }) {
+                                if gid == nil || !stagedPosts.contains(gid!) {
+                                    gid = unfilled
+                                }
+                            }
+                        }
+                    }
+                }
                 // 和平巡边换防（App 模式）：久驻一地满 40–74 日后按确定性错峰重新抽选边境/海港/都城防区，避免承平时全图军队彻底静止。
                 if originalTargets, owned.count >= 2, let curGid = gid, provinces[curGid].id.asString == hp.id.asString {
                     let rotateDays = 40 + Int(CreationForces.fnv(id) % 35)
@@ -1049,6 +1070,23 @@ public enum ArmyOrders {
                 }
             }
             if let hp = here.province, hp.controller.asString == nation {
+                // v17.4.0 战时后方闲置军团 15 日强制轮换上前线（#083）：防止军团在安全后方无限挂机不动
+                if originalTargets && !en.isEmpty && !ongoing {
+                    let since = row.issuedTick.safeOptionalInt ?? tick
+                    if tick - since >= 15 * 120 {
+                        let frontTargets = (ownedBy[nation] ?? []).filter { p in
+                            provinces[p].neighbors.asArray.contains { nb in controller(nb.asString).map { enemySet.contains($0) } == true }
+                        }
+                        if let frontIdx = frontTargets.first(where: { provinces[$0].id.asString != hp.id.asString }),
+                           reason(r, id, .move(province: frontIdx, retreat: false), space: space, here: here) == nil {
+                            issue(r, id, .move(province: frontIdx, retreat: false), space: space, here: here)
+                            row.targetId = provinces[frontIdx].id.clone()
+                            row.issuedTick = JS(tick)
+                            note("supporting", "后方休整满十五日，奉令开赴前线防区。")
+                            continue
+                        }
+                    }
+                }
                 if ongoing { halt() }
                 let dec = attack.isEmpty ? "waiting" : "no-route"
                 note(dec, why.isEmpty ? "当前没有可执行的常规战争目标，留在本国驻地。" : why, clear: true)

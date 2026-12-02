@@ -72,6 +72,9 @@ extension NativeEngine {
         let ida = nations[a].id.asString, idb = nations[b].id.asString
         if declare {
             if Regimes.unconquerable(r, ida) || Regimes.unconquerable(r, idb) { return (false, "无主之地不可征服。") }
+            // v17.4.0 玩家强攻永久中立国时自动解除中立锁，令其正常应战与动员（#099）
+            if HistoricalEvents.isPermanentNeutral(r, nationId: ida) { HistoricalEvents.setPermanentNeutral(r, nationId: ida, neutral: false) }
+            if HistoricalEvents.isPermanentNeutral(r, nationId: idb) { HistoricalEvents.setPermanentNeutral(r, nationId: idb, neutral: false) }
             guard let engine = Session.engine else { return (false, "外交数据尚未载入。") }
             if let refused = DiplomacyBridge.declareWar(r, ida, idb, engine: engine) { return (false, refused) }
             if !r.reigns47.isNull {
@@ -84,6 +87,7 @@ extension NativeEngine {
         }
         let s = r.nativeWars
         guard let c = s.campaigns.asArray.first(where: { $0.endedTick.isNull && Wars.coversPair($0, s, ida, idb) }) else { return (false, "两国当前没有可结束的战争。") }
+        HistoricalEvents.unlockHistoricalWar(r, a: ida, b: idb)
         _ = PeaceBridge.settle(r, c, reason: 11)
         Government.reconcileContinuity(r); DiplomacyBridge.reconcile(r)
         return (true, r.chronicle.entries.asArray.last?.text.optionalString ?? "")

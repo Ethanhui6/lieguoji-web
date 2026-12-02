@@ -231,9 +231,9 @@ struct HistoricalAtlasBrowserView: View {
 
     private var eraGroupedScenarios: [ScenarioEraBucket] {
         let list = filteredScenarios
-        let ancient = list.filter { $0.startYear < 1500 }
-        let earlyModern = list.filter { $0.startYear >= 1500 && $0.startYear < 1900 }
-        let modern = list.filter { $0.startYear >= 1900 }
+        let ancient = list.filter { $0.year < 1500 }
+        let earlyModern = list.filter { $0.year >= 1500 && $0.year < 1900 }
+        let modern = list.filter { $0.year >= 1900 }
         var buckets: [ScenarioEraBucket] = []
         if !modern.isEmpty {
             buckets.append(ScenarioEraBucket(id: "modern", title: "近现代风云（1914–1950）", subtitle: "抗战 · 二战 · 一战 · 冷战", items: modern))

@@ -925,6 +925,21 @@ public final class EngineService {
         case "setHistoricalRoute":
             guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
             return command(HistoricalEvents.setHistoricalRoute(e.run, route: str("route")))
+        case "setHistoricalFreedom":
+            guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
+            return command(HistoricalEvents.setHistoricalFreedom(e.run, mode: str("mode")))
+        case "historicalEventStatuses":
+            guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
+            struct TrackerPayload: Codable {
+                let freedom: String
+                let items: [HistoricalEvents.EventStatusSnapshot]
+            }
+            let payload = TrackerPayload(
+                freedom: HistoricalEvents.historicalFreedom(e.run),
+                items: HistoricalEvents.upcomingEventStatuses(e.run)
+            )
+            let encoded = (try? JSONEncoder().encode(payload)) ?? Data("{}".utf8)
+            return data(encoded)
         case "setDoctrine":
             guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
             let idx = int("n")

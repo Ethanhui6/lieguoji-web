@@ -1014,6 +1014,31 @@ struct ChronicleSheet: View {
     /// 联动: another page asks for one state's records once (外交 › 史).
     static var openNation: Int?
     @State private var keyword = ""
+    /// v17.4.0 史实风云推演台：形势驱动事件列表与自由度状态
+    @State private var trackerItems: [HistoricalEvents.EventStatusSnapshot] = []
+    @State private var trackerLoaded = false
+
+    private enum HistoricalFreedomOption: String, CaseIterable, Identifiable {
+        case strict
+        case dynamic
+        case sandbox
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .strict: return "严格史实"
+            case .dynamic: return "动态推演"
+            case .sandbox: return "彻底沙盒"
+            }
+        }
+        var caption: String {
+            switch self {
+            case .strict: return "紧贴史实窗口与阵营锁盟，列强按历史剧本推进"
+            case .dynamic: return "以真实战局形势为核，占城临城方触发大事，兼顾推演变数"
+            case .sandbox: return "解除历史铁幕与阵营锁，列国依现实实力自由合纵连横"
+            }
+        }
+    }
 
     private struct YearGroup: Identifiable {
         let id: Int
@@ -1062,11 +1087,13 @@ struct ChronicleSheet: View {
             LazyVStack(alignment: .leading, spacing: 20) {
                 SheetHeader(title: "史记", subtitle: model.state?.dateText, seal: "史")
 
-                ChipPicker(items: [("annals", "编年大事"), ("era", "兴衰长卷")], selection: $page)
+                ChipPicker(items: [("annals", "编年大事"), ("tracker", "风云推演台"), ("era", "兴衰长卷")], selection: $page)
                     .padding(.horizontal, Theme.Layout.pageInset)
 
                 if page == "annals" {
                     ViewBoundary { annalsBody }
+                } else if page == "tracker" {
+                    ViewBoundary { trackerBody }
                 } else {
                     ViewBoundary { eraOverviewBody }
                 }
@@ -1081,10 +1108,14 @@ struct ChronicleSheet: View {
         .task(id: "\(category)-\((model.state?.day ?? 0) / 30)") {
             entries = await model.chronicle(category)
         }
-        .task(id: "\(page)-\((model.state?.day ?? 0) / 30)") {
+        .task(id: "\(page)-\((model.state?.day ?? 0) / 10)-\(model.activeHistoricalFreedom)") {
             if page == "era" {
                 digest = await model.chronicle("all")
                 timeline = await model.replayTimeline()
+            } else if page == "tracker" {
+                let res = await model.historicalEventStatuses()
+                trackerItems = res.items
+                trackerLoaded = true
             }
         }
     }
@@ -1335,6 +1366,196 @@ struct ChronicleSheet: View {
 
         ChronicleDigest(entries: digest, yearOf: yearOf, yearText: yearLabel)
             .padding(.horizontal, Theme.Layout.pageInset)
+    }
+
+    @ViewBuilder
+    private var trackerBody: some View {
+        let currentFreedom = HistoricalFreedomOption(rawValue: model.activeHistoricalFreedom) ?? .dynamic
+        let activeItems = trackerItems.filter { $0.status == "ready" || $0.status == "pending" }
+        let settledItems = trackerItems.filter { $0.status == "fired" || $0.status == "obsolete" }
+
+        VStack(alignment: .leading, spacing: Theme.Layout.stackGap) {
+            VStack(alignment: .leading, spacing: 12) {
+                EditorialSectionHeader(title: "史实自由度", icon: .chronicle)
+
+                HStack(spacing: 8) {
+                    ForEach(HistoricalFreedomOption.allCases) { opt in
+                        let on = currentFreedom == opt
+                        Button {
+                            GameFeel.shared.tap()
+                            Task {
+                                await model.setHistoricalFreedom(opt.rawValue)
+                                let refreshed = await model.historicalEventStatuses()
+                                trackerItems = refreshed.items
+                                trackerLoaded = true
+                            }
+                        } label: {
+                            Text(opt.title)
+                                .font(on ? Theme.serif(14.5) : Theme.label)
+                                .tracking(on ? 0.8 : 0.3)
+                                .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(maxWidth: .infinity)
+                                .frame(minHeight: 44)
+                                .background(
+                                    RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                                        .fill(on ? Theme.seal : Theme.paperLight)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                                        .strokeBorder(on ? Theme.seal : Theme.line, lineWidth: 0.75)
+                                )
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+
+                Text(currentFreedom.caption)
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
+                    .lineSpacing(4)
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+
+            VStack(alignment: .leading, spacing: 12) {
+                EditorialSectionHeader(
+                    title: "风云将起 · 形势核验",
+                    icon: .flag,
+                    trailing: activeItems.isEmpty ? nil : "待发 \(activeItems.count) 件"
+                )
+
+                if !trackerLoaded {
+                    Text("正在勘察天下形势与战局条件…")
+                        .font(Theme.body)
+                        .foregroundStyle(Theme.ink2)
+                        .padding(Theme.Layout.cardPadding)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                } else if trackerItems.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("当前为自由演义世界")
+                            .font(Theme.serif(15.5))
+                            .foregroundStyle(Theme.ink)
+                        Text("风云推演台实时追踪 12 部官方历史剧本的占城、战线与季节形势条件；若开启官方史诗剧本，此处将逐条列示待发大事进度。")
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .lineSpacing(4)
+                    }
+                    .padding(Theme.Layout.cardPadding)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                } else if activeItems.isEmpty {
+                    Text("本剧本核心历史风云均已尘埃落定或随战局变迁而改写。")
+                        .font(Theme.body)
+                        .foregroundStyle(Theme.ink2)
+                        .padding(Theme.Layout.cardPadding)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                } else {
+                    ForEach(activeItems.prefix(24)) { item in
+                        trackerEventCard(item)
+                    }
+                }
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+
+            if !settledItems.isEmpty {
+                FoldSection(
+                    "已发与过期事件（\(settledItems.count)）",
+                    expanded: false,
+                    summary: "已触发 \(settledItems.filter { $0.status == "fired" }.count) · 改写作废 \(settledItems.filter { $0.status == "obsolete" }.count)"
+                ) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(settledItems.prefix(36)) { item in
+                            trackerEventCard(item)
+                        }
+                    }
+                    .padding(.top, 6)
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+            }
+        }
+    }
+
+    private func trackerEventCard(_ item: HistoricalEvents.EventStatusSnapshot) -> some View {
+        let badgeText: String
+        let badgeColor: Color
+        switch item.status {
+        case "ready":
+            badgeText = "蓄势待发"
+            badgeColor = Theme.seal
+        case "fired":
+            badgeText = "已入史册"
+            badgeColor = Theme.jade
+        case "obsolete":
+            badgeText = "形势已改"
+            badgeColor = Theme.ink2
+        default:
+            badgeText = "静候形势"
+            badgeColor = Theme.gold
+        }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(item.title)
+                    .font(Theme.serif(15.5))
+                    .foregroundStyle(Theme.ink)
+                    .tracking(0.6)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 6)
+                Text(badgeText)
+                    .font(Theme.caption)
+                    .foregroundStyle(badgeColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(badgeColor.opacity(0.11), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+            }
+
+            HStack(spacing: 10) {
+                Text(item.dateLabel)
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
+                if !item.conditions.isEmpty {
+                    let metCount = item.conditions.filter(\.met).count
+                    EditorialValueText("条件 \(metCount)/\(item.conditions.count)", size: 12, color: metCount == item.conditions.count ? Theme.jade : Theme.ink2)
+                }
+            }
+
+            if !item.conditions.isEmpty {
+                EditorialDivider()
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(item.conditions.indices, id: \.self) { idx in
+                        let c = item.conditions[idx]
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Circle()
+                                .fill(c.met ? Theme.jade : Theme.ink2.opacity(0.45))
+                                .frame(width: 6, height: 6)
+                                .offset(y: -1)
+                            Text(c.label)
+                                .font(Theme.label)
+                                .foregroundStyle(c.met ? Theme.ink : Theme.ink2)
+                            Spacer(minLength: 6)
+                            Text(c.detail)
+                                .font(Theme.caption)
+                                .foregroundStyle(c.met ? Theme.jade : Theme.ink2)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+                .strokeBorder(item.status == "ready" ? Theme.seal.opacity(0.38) : Theme.hairline, lineWidth: item.status == "ready" ? 1.0 : 0.75)
+        )
     }
 }
 

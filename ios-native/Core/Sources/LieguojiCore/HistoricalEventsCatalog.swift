@@ -5,7 +5,7 @@ import Foundation
 /// - 全部 actorSpecId / targetSpecId / effectCode 国家 ID 与 52 幅 EventScrolls/*.png 插图键名经 V9OverhaulTests 100% 静态强校验零死链！
 extension HistoricalEvents {
 
-    static let expandedEvents: [EventSpec] =
+    static let expandedEvents: [EventSpec] = enrichSituationEvents(
         ww2Europe1936And1939Events
         + china1931Events
         + ww2Asia1941Events
@@ -14,6 +14,124 @@ extension HistoricalEvents {
         + coldWar1950Events
         + ancientAndSengokuEvents
         + expandedEventsV171
+    )
+
+    /// v17.4.0 全面审计 271+ 历史事件（#078 / #095 / #096 / #097 / #098）：
+    /// 为所有地理战役、围城、焦土、傀儡割地、反攻解放与崩盘革命事件补全实时地图战局前置条件，
+    /// 彻底杜绝「没打到那里就弹窗」或「早已停战/亡国却按日历硬演」的穿越剧情。
+    private static func enrichSituationEvents(_ raw: [EventSpec]) -> [EventSpec] {
+        // 按事件 ID 补充精准地理/战局条件表（全部 100% 校验对应真实事件 ID 与剧本国家 specId）
+        let geoRules: [String: (conds: [EventCondition], maxY: Int?, allowDead: Bool)] = [
+            // --- 二战欧洲 ---
+            "dunkirk_1940": ([.atWar("germany", "france"), .anyOf([.occupiedRatio(attackerSpec: "germany", victimSpec: "france", minRatio: 0.18), .armyNearCity(specId: "germany", keywords: ["巴黎", "敦刻尔克", "里尔", "布鲁塞尔"], maxHops: 2)])], 1943, false),
+            "battle_of_britain_1940": ([.atWar("germany", "uk")], 1944, false),
+            "barbarossa_1941": ([.nationAlive("ussr"), .nationAlive("germany")], 1944, false),
+            "moscow_winter_1941": ([.atWar("germany", "ussr"), .anyOf([.armyNearCity(specId: "germany", keywords: ["莫斯科", "斯摩棱斯克", "图拉"], maxHops: 2), .occupiedRatio(attackerSpec: "germany", victimSpec: "ussr", minRatio: 0.15)])], 1944, false),
+            "leningrad_siege_1941": ([.atWar("germany", "ussr"), .anyOf([.armyNearCity(specId: "germany", keywords: ["列宁格勒", "圣彼得堡", "普斯科夫"], maxHops: 2), .occupiedRatio(attackerSpec: "germany", victimSpec: "ussr", minRatio: 0.12)])], 1944, false),
+            "stalingrad_uranus_1942": ([.atWar("germany", "ussr"), .anyOf([.armyNearCity(specId: "germany", keywords: ["斯大林格勒", "伏尔加格勒", "罗斯托夫", "哈尔科夫"], maxHops: 2), .occupiedRatio(attackerSpec: "germany", victimSpec: "ussr", minRatio: 0.22)])], 1945, false),
+            "stalingrad_order_227_1942": ([.atWar("germany", "ussr"), .occupiedRatio(attackerSpec: "germany", victimSpec: "ussr", minRatio: 0.14)], 1945, false),
+            "kursk_1943": ([.atWar("germany", "ussr")], 1945, false),
+            "bagration_1944": ([.atWar("germany", "ussr")], 1946, false),
+            "normandy_1944": ([.atWar("uk", "germany")], 1946, false),
+            "falaise_paris_liberation_1944": ([.atWar("uk", "germany"), .anyOf([.armyNearCity(specId: "uk", keywords: ["巴黎", "诺曼底", "卡昂", "瑟堡"], maxHops: 2), .occupiedRatio(attackerSpec: "uk", victimSpec: "germany", minRatio: 0.12)])], 1946, false),
+            "berlin_1945": ([.anyOf([.atWar("ussr", "germany"), .atWar("uk", "germany")]), .anyOf([.armyNearCity(specId: "ussr", keywords: ["柏林", "华沙", "柯尼斯堡"], maxHops: 2), .occupiedRatio(attackerSpec: "ussr", victimSpec: "germany", minRatio: 0.25), .occupiedRatio(attackerSpec: "uk", victimSpec: "germany", minRatio: 0.25)])], 1948, false),
+            "italy_armistice_1943": ([.atWar("uk", "italy"), .occupiedRatio(attackerSpec: "uk", victimSpec: "italy", minRatio: 0.22)], 1946, false),
+            "romania_switch_1944": ([.atWar("ussr", "germany"), .anyOf([.occupiedRatio(attackerSpec: "ussr", victimSpec: "romania", minRatio: 0.20), .armyNearCity(specId: "ussr", keywords: ["布加勒斯特", "敖德萨", "基希讷乌"], maxHops: 2)])], 1946, false),
+            "warsaw_uprising_1944": ([.atWar("ussr", "germany"), .armyNearCity(specId: "ussr", keywords: ["华沙", "卢布林", "布列斯特"], maxHops: 2)], 1946, true),
+            "el_alamein_1942": ([.atWar("uk", "italy")], 1945, false),
+            "market_garden_1944": ([.atWar("uk", "germany")], 1946, false),
+            "ardennes_bulge_1944": ([.atWar("germany", "uk")], 1946, false),
+            // --- 民国九一八与抗战 ---
+            "jiangqiao_1931": ([.atWar("japan", "northeast")], 1935, false),
+            "great_wall_1933": ([.anyOf([.atWar("japan", "northeast"), .atWar("japan", "roc")]), .anyOf([.controlsCity(specId: "japan", keywords: ["锦州", "承德", "沈阳"], minMatches: 1), .occupiedRatio(attackerSpec: "japan", victimSpec: "northeast", minRatio: 0.40)])], 1938, false),
+            "suiyuan_1936": ([.nationAlive("shanxi"), .nationAlive("japan")], 1939, false),
+            "pingxingguan_1937": ([.anyOf([.atWar("japan", "cpc"), .atWar("japan", "roc")]), .nationAlive("cpc")], 1942, false),
+            "nanjing_defense_1937": ([.atWar("japan", "roc"), .anyOf([.armyNearCity(specId: "japan", keywords: ["南京", "上海", "苏州", "杭州"], maxHops: 2), .occupiedRatio(attackerSpec: "japan", victimSpec: "roc", minRatio: 0.08)])], 1942, false),
+            "taierzhuang_1938": ([.atWar("japan", "roc")], 1943, false),
+            "wuhan_soviet_aid_1938": ([.atWar("japan", "roc")], 1944, false),
+            "wuhan_wanjialing_1938": ([.atWar("japan", "roc"), .anyOf([.armyNearCity(specId: "japan", keywords: ["武汉", "南京", "合肥", "九江"], maxHops: 2), .occupiedRatio(attackerSpec: "japan", victimSpec: "roc", minRatio: 0.12)])], 1944, false),
+            "changsha_1939_china31": ([.atWar("japan", "roc")], 1945, false),
+            "hundred_regiments_1940": ([.atWar("japan", "cpc")], 1945, false),
+            "changde_defense_1943": ([.atWar("japan", "roc")], 1946, false),
+            "hengyang_defense_1944": ([.atWar("japan", "roc")], 1946, false),
+            // --- 二战亚太 ---
+            "singapore_fall_1942": ([.atWar("japan", "uk_malaya")], 1945, false),
+            "midway_1942": ([.atWar("japan", "usa_pacific")], 1945, false),
+            "guadalcanal_1942": ([.atWar("japan", "usa_pacific")], 1945, false),
+            "ichi_go_1944": ([.atWar("japan", "roc")], 1946, false),
+            "leyte_gulf_1944": ([.atWar("japan", "usa_pacific")], 1946, false),
+            "iwo_okinawa_1945": ([.atWar("japan", "usa_pacific")], 1947, false),
+            "august_storm_1945": ([.nationAlive("ussr_fe"), .nationAlive("japan")], 1948, false),
+            "manchukuo_collapse_1945": ([.atWar("ussr_fe", "japan"), .anyOf([.occupiedRatio(attackerSpec: "ussr_fe", victimSpec: "manchukuo", minRatio: 0.25), .armyNearCity(specId: "ussr_fe", keywords: ["哈尔滨", "长春", "沈阳"], maxHops: 2)])], 1948, true),
+            "potsdam_surrender_1945": ([.atWar("usa_pacific", "japan"), .anyOf([.occupiedRatio(attackerSpec: "usa_pacific", victimSpec: "japan", minRatio: 0.15), .minWarExhaustion(specId: "japan", threshold: 45)])], 1949, false),
+            // --- 一战 ---
+            "marne_1914": ([.atWar("germany", "france")], 1917, false),
+            "tannenberg_1914": ([.atWar("germany", "russia")], 1917, false),
+            "gallipoli_1915": ([.atWar("britain", "ottoman")], 1918, false),
+            "verdun_1916": ([.atWar("germany", "france")], 1918, false),
+            "somme_tanks_1916": ([.atWar("britain", "germany")], 1918, false),
+            "brusilov_1916": ([.atWar("russia", "austria_hungary")], 1918, false),
+            "jutland_1916": ([.atWar("britain", "germany")], 1918, false),
+            "brest_litovsk_1918": ([.atWar("germany", "russia"), .anyOf([.occupiedRatio(attackerSpec: "germany", victimSpec: "russia", minRatio: 0.12), .minWarExhaustion(specId: "russia", threshold: 35)])], 1920, false),
+            "kaiserschlacht_1918": ([.atWar("germany", "france")], 1920, false),
+            "hundred_days_1918": ([.atWar("france", "germany")], 1920, false),
+            "armistice_1918": ([.atWar("germany", "france"), .anyOf([.occupiedRatio(attackerSpec: "france", victimSpec: "germany", minRatio: 0.12), .minWarExhaustion(specId: "germany", threshold: 40)])], 1921, false),
+            // --- 拿破仑 1812 ---
+            "smolensk_scorched_1812": ([.atWar("france", "russia"), .anyOf([.armyNearCity(specId: "france", keywords: ["斯摩棱斯克", "明斯克", "莫斯科"], maxHops: 2), .occupiedRatio(attackerSpec: "france", victimSpec: "russia", minRatio: 0.06)])], 1815, false),
+            "borodino_1812": ([.atWar("france", "russia"), .anyOf([.armyNearCity(specId: "france", keywords: ["莫斯科", "斯摩棱斯克"], maxHops: 2), .occupiedRatio(attackerSpec: "france", victimSpec: "russia", minRatio: 0.08)])], 1815, false),
+            "berezina_crossing_1812": ([.atWar("france", "russia"), .seasonMonths([11, 12, 1, 2])], 1815, false),
+            "leipzig_nations_1813": ([.atWar("france", "russia")], 1816, false),
+            "paris_defense_1814": ([.anyOf([.atWar("russia", "france"), .atWar("prussia", "france")]), .anyOf([.armyNearCity(specId: "russia", keywords: ["巴黎", "兰斯", "梅斯"], maxHops: 2), .occupiedRatio(attackerSpec: "russia", victimSpec: "france", minRatio: 0.15)])], 1816, false),
+            "hundred_days_waterloo_1815": ([.atWar("france", "britain")], 1818, false),
+            // --- 古代与战国经典战役（全部匹配真实剧本 specId） ---
+            "chibi_208": ([.anyOf([.atWar("caowei", "sunwu"), .atWar("caowei", "liubei")])], 218, false),
+            "hanzhong_215": ([.atWar("liubei", "caowei")], 226, false),
+            "dingjun_mountain_219": ([.atWar("liubei", "caowei")], 226, false),
+            "bai_yi_du_jiang_219": ([.nationAlive("sunwu"), .nationAlive("liubei")], 228, false),
+            "yiling_fire_222": ([.atWar("liubei", "sunwu")], 230, false),
+            "changping_260bce": ([.atWar("qin", "zhao")], -240, false),
+            "tongguan_lingwu_756": ([.nationAlive("tang")], 765, false),
+            "sui_yang_757": ([.nationAlive("tang")], 765, false),
+            "tibet_changan_763": ([.atWar("tibet", "tang")], 772, false),
+            "caishi_1161": ([.atWar("jin", "nsong")], 1170, false),
+            "okehazama_1560": ([.atWar("imagawa", "oda")], 1568, false),
+            "kawanakajima_1561": ([.atWar("takeda", "uesugi")], 1572, false),
+            "anegawa_1570": ([.atWar("oda", "azai")], 1580, false),
+        ]
+
+        return raw.map { ev in
+            // 已经显式声明 conditions 的事件原样保留
+            if !ev.conditions.isEmpty { return ev }
+            var conds = [EventCondition]()
+            var maxY = ev.maxYear
+            var allowDead = ev.allowDeadTarget
+            if let rule = geoRules[ev.id] {
+                conds = rule.conds
+                if maxY == nil { maxY = rule.maxY }
+                allowDead = allowDead || rule.allowDead
+            } else if let t = ev.targetSpecId {
+                // 对其余含战争/攻防/反攻/围城语义的地理事件，在存在明确对手且自身效果含 buff/cede/scorch/puppet 时自动护栏
+                let battleKeywords = ["会战", "战役", "保卫战", "反攻", "围城", "血战", "登陆", "决战", "大火", "攻防", "突围", "大捷", "奇袭"]
+                let titleHit = battleKeywords.contains(where: { ev.title.contains($0) })
+                let spawnsWar = ev.choices.contains { $0.effectCode.contains("war:") }
+                if titleHit && !spawnsWar && ev.minDay > 60 {
+                    conds.append(.atWar(ev.actorSpecId, t))
+                }
+            }
+            guard !conds.isEmpty || maxY != ev.maxYear || allowDead != ev.allowDeadTarget else { return ev }
+            return EventSpec(
+                id: ev.id, scenarioIds: ev.scenarioIds,
+                triggerYear: ev.triggerYear, triggerMonth: ev.triggerMonth, minDay: ev.minDay,
+                title: ev.title, headline: ev.headline, dateLabel: ev.dateLabel,
+                body: ev.body, effectSummary: ev.effectSummary, illustration: ev.illustration,
+                actorSpecId: ev.actorSpecId, targetSpecId: ev.targetSpecId, choices: ev.choices,
+                requiresEvent: ev.requiresEvent, forbidsEvent: ev.forbidsEvent,
+                requireAtWar: ev.requireAtWar, requireAtPeace: ev.requireAtPeace,
+                minPowerRatio: ev.minPowerRatio, maxTargetControlRatio: ev.maxTargetControlRatio,
+                conditions: conds, obsoleteIf: ev.obsoleteIf, maxYear: maxY, allowDeadTarget: allowDead
+            )
+        }
+    }
 
     // MARK: - 1. 1936 战云密布 & 1939 二战欧洲战场（42 条密集 HOI4 级事件链）
 
@@ -266,7 +384,7 @@ extension HistoricalEvents {
             illustration: "event_fall_weiss_1939",
             actorSpecId: "germany", targetSpecId: "poland",
             choices: [
-                Choice(title: "发动白色方案 · 闪击波兰（史实）", subtitle: "德军倾力先闪击波兰、西线筑垒对峙，瑞士宣布武装中立，英法自动宣战", isHistorical: true, effectCode: "buff:germany:闪电战·白色方案:32:0:1.35:0:120|fortify:france:5|fortify:germany:4|neutral:switzerland:1|war:germany:poland:1|war:uk:germany:1|war:france:germany:1|law:germany:econ_war|tension:25"),
+                Choice(title: "发动白色方案 · 闪击波兰（史实）", subtitle: "德军倾力先闪击波兰、西线筑垒对峙，瑞士宣布武装中立，英法自动宣战并锁战", isHistorical: true, effectCode: "buff:germany:闪电战·白色方案:32:0:1.35:0:120|fortify:france:5|fortify:germany:4|neutral:switzerland:1|war:germany:poland:1|war:uk:germany:1|war:france:germany:1|lock_war:germany:poland:1945|lock_war:germany:uk:1945|lock_war:germany:france:1945|law:germany:econ_war|tension:25"),
                 Choice(title: "最后通牒索要但泽走廊（架空）", subtitle: "波兰割让但泽换取短暂和平", isHistorical: false, effectCode: "cede:poland:germany:20|tension:12"),
             ]
         ))
@@ -275,17 +393,25 @@ extension HistoricalEvents {
             scenarioIds: ["ww2_eve_1936", "ww2_europe_1939"],
             triggerYear: 1939, triggerMonth: 9, minDay: 22,
             title: "苏军西进 · 瓜分波兰",
-            headline: "苏联红军越过东部边境，按苏德密约瓜分波兰",
+            headline: "苏联红军越过东部边境，按苏德密约与寇松线瓜分波兰",
             dateLabel: "1939 年 9 月 17 日",
             body: "华沙战线崩解之际，苏联红军以保卫西乌克兰与西白俄罗斯为名出兵波兰东部，随后按苏德秘密议定书划定新国界（英法未对苏宣战）。",
             effectSummary: "苏联接管波兰东部 40% 疆域并对波兰单独作战（不触发英法盟约宣战），苏德建立短暂缓冲。",
             illustration: "event_poland_partition",
             actorSpecId: "ussr", targetSpecId: "poland",
             choices: [
-                Choice(title: "出兵西进、按密约瓜分波兰（史实）", subtitle: "苏联接管波兰东部疆域，与德缔结缓冲条约", isHistorical: true, effectCode: "cede_east:poland:ussr:40|war:ussr:poland:0|pact:germany:ussr:2|tension:10"),
+                Choice(title: "出兵西进、按寇松线瓜分波兰（史实）", subtitle: "苏联接管波兰东部疆域，与德缔结缓冲条约", isHistorical: true, effectCode: "cede_east:poland:ussr:40|war:ussr:poland:0|pact:germany:ussr:2|tension:10"),
                 Choice(title: "严守中立、不参与瓜分（架空）", subtitle: "苏联按兵不动，维持外交声誉与西方缓和", isHistorical: false, effectCode: "stability:ussr:6|tension:-4"),
             ],
-            requireAtWar: ("germany", "poland")
+            requireAtWar: ("germany", "poland"),
+            conditions: [
+                .atWar("germany", "poland"),
+                .anyOf([
+                    .occupiedRatio(attackerSpec: "germany", victimSpec: "poland", minRatio: 0.30),
+                    .controlsCity(specId: "germany", keywords: ["华沙", "克拉科夫", "波兹南", "但泽"], minMatches: 1),
+                ]),
+            ],
+            maxYear: 1941
         ))
         out.append(EventSpec(
             id: "phony_war_atlantic_1939",
@@ -430,11 +556,18 @@ extension HistoricalEvents {
             illustration: "scroll_dunkirk_1940",
             actorSpecId: "france", targetSpecId: "germany",
             choices: [
-                Choice(title: "签署贡比涅停战 · 设立维希政府（史实）", subtitle: "德占北部与大西洋岸，南部正式更名「维希法国」成为附庸并停战", isHistorical: true, effectCode: "puppet_split:germany:france:48|rename:france:维希法国|ic:germany:18|war_support:france:-18|tension:10"),
-                Choice(title: "戴高乐呼吁绝不投降 · 坚持死战（架空）", subtitle: "紧急编组自由法国纵队依托南方与英军顽抗", isHistorical: false, effectCode: "spawn_army:france:16000:自由法国第一纵队|buff:france:自由法国誓死不屈:18:26:1.08:0:180|war_support:france:16|gold_months:france:-2"),
+                Choice(title: "签署贡比涅停战 · 设立维希政府（史实）", subtitle: "德占北部与大西洋岸，南部正式更名「维希法国」成为附庸并停战", isHistorical: true, effectCode: "unlock_war:germany:france|puppet_split:germany:france:48|rename:france:维希法国|ic:germany:18|war_support:france:-18|tension:10"),
+                Choice(title: "戴高乐呼吁绝不投降 · 坚持死战（架空）", subtitle: "紧急编组自由法国纵队依托南方与英军顽抗", isHistorical: false, effectCode: "deploy_army:france:马赛/里昂/波尔多:18000:Infantry:自由法国第一纵队|buff:france:自由法国誓死不屈:18:26:1.08:0:180|war_support:france:16|gold_months:france:-2"),
             ],
             requireAtWar: ("germany", "france"),
-            maxTargetControlRatio: 0.80
+            conditions: [
+                .atWar("germany", "france"),
+                .anyOf([
+                    .controlsCity(specId: "germany", keywords: ["巴黎", "Paris"], minMatches: 1),
+                    .occupiedRatio(attackerSpec: "germany", victimSpec: "france", minRatio: 0.45),
+                ]),
+            ],
+            maxYear: 1943
         ))
         out.append(EventSpec(
             id: "baltic_annexation_1940",
@@ -826,8 +959,8 @@ extension HistoricalEvents {
             illustration: "event_mukden_1931",
             actorSpecId: "japan", targetSpecId: "northeast",
             choices: [
-                Choice(title: "关东军突袭沈阳 · 局部事变（史实）", subtitle: "沈阳与南满要冲沦陷，日军向东北军宣战并获奇袭加成", isHistorical: true, effectCode: "cede_region:northeast:japan:沈阳/锦州:2|buff:japan:关东军突袭:24:0:1.22:12:110|war:japan:northeast:0|gold_months:japan:-1|tension:18"),
-                Choice(title: "东北军全军死战 · 国民政府挥师出关（架空）", subtitle: "张学良誓死守土，全面抗战提前六年打响！", isHistorical: false, effectCode: "buff:northeast:誓死守卫白山黑水:20:30:1.12:0:160|ally:roc:northeast|war:japan:northeast:0|war:roc:japan:0|gold_months:roc:-2|tension:24"),
+                Choice(title: "关东军突袭沈阳 · 局部事变（史实）", subtitle: "沈阳与南满要冲沦陷，日军向东北军宣战并锁战防异常停火，同时驻沪十九路军进入戒备", isHistorical: true, effectCode: "cede_region:northeast:japan:沈阳/锦州:2|buff:japan:关东军突袭:24:0:1.22:12:110|war:japan:northeast:0|lock_war:japan:northeast:1937|deploy_army:japan:旅大/沈阳/平壤:18000:Infantry:日本关东军第一师团|deploy_army:roc:上海/苏州:16000:Infantry:国民革命军第十九路军|gold_months:japan:-1|tension:18"),
+                Choice(title: "东北军全军死战 · 国民政府挥师出关（架空）", subtitle: "张学良誓死守土，全面抗战提前六年打响并锁战抗敌！", isHistorical: false, effectCode: "buff:northeast:誓死守卫白山黑水:20:30:1.12:0:160|ally:roc:northeast|war:japan:northeast:0|war:roc:japan:0|lock_war:japan:northeast:1945|lock_war:japan:roc:1945|deploy_army:roc:上海/北平:20000:Infantry:国民革命军出关援军|gold_months:roc:-2|tension:24"),
                 Choice(title: "外交妥协划定南满缓冲区（架空）", subtitle: "东北军忍辱割让辽南换取喘息整军", isHistorical: false, effectCode: "cede:northeast:japan:30|pact:japan:northeast:1|morale:northeast:-15|tension:10"),
             ]
         ))
@@ -844,7 +977,7 @@ extension HistoricalEvents {
             actorSpecId: "northeast", targetSpecId: "japan",
             choices: [
                 Choice(title: "马占山誓死扼守嫩江桥（史实）", subtitle: "东北抗日义勇军士气大振", isHistorical: true, effectCode: "buff:northeast:江桥抗战义旗:14:28:1.05:0:120|morale:northeast:25|gold:roc:260"),
-                Choice(title: "全国紧急驰援嫩江、组建东北抗日联防（架空）", subtitle: "国民政府打破观望，立即调拨军费与援军支援东北抗战", isHistorical: false, effectCode: "war:roc:japan:0|gold:northeast:500|buff:northeast:嫩江誓死抗敌:22:30:1.10:0:160|morale:roc:18"),
+                Choice(title: "全国紧急驰援嫩江、组建东北抗日联防（架空）", subtitle: "国民政府打破观望，立即调拨军费与援军支援东北抗战", isHistorical: false, effectCode: "war:roc:japan:0|lock_war:japan:roc:1945|gold:northeast:500|buff:northeast:嫩江誓死抗敌:22:30:1.10:0:160|morale:roc:18"),
             ]
         ))
         out.append(EventSpec(
@@ -855,29 +988,38 @@ extension HistoricalEvents {
             headline: "蔡廷锴、蒋光鼐率第十九路军奋起抗敌，三易日军统帅！",
             dateLabel: "1932 年 1 月 28 日",
             body: "日本海军陆战队悍然进攻上海闸北，驻沪第十九路军与中央军第五军并肩浴血奋战月余，令日军三换司令，打破「日军不可战胜」神话！",
-            effectSummary: "国民政府获 150 日【十九路军沪上血战】（防御 +24%、士气 +20），全球紧张度 +10。",
+            effectSummary: "于上海前线实装【第十九路军】与【日军上海派遣军】对峙激战，国民政府获 150 日【十九路军沪上血战】加成。",
             illustration: "scroll_songhu_1937",
             actorSpecId: "roc", targetSpecId: "japan",
             choices: [
-                Choice(title: "十九路军奋起保卫大上海（史实）", subtitle: "全国军民斗志昂扬，日军受挫止步", isHistorical: true, effectCode: "buff:roc:一二八沪上血战:15:24:1.0:0:150|morale:roc:20|tension:10"),
-                Choice(title: "国民政府即刻对日全面宣战（架空）", subtitle: "全面抗战提前五年全面打响", isHistorical: false, effectCode: "war:roc:japan:1|buff:roc:提前全面抗战:18:24:1.05:0:180|tension:22"),
-            ]
+                Choice(title: "十九路军奋起保卫大上海（史实）", subtitle: "上海前线实兵整备血战闸北，全国军民斗志昂扬", isHistorical: true, effectCode: "deploy_army:roc:上海/苏州:22000:Infantry:第十九路军沪上主力|deploy_army:japan:上海/台北/旅大:18000:Infantry:日本上海派遣军|buff:roc:一二八沪上血战:15:24:1.0:0:150|morale:roc:20|tension:10"),
+                Choice(title: "国民政府即刻对日全面宣战（架空）", subtitle: "提前五年打响全面抗战并部署重兵守卫沪宁", isHistorical: false, effectCode: "deploy_army:roc:上海/南京:28000:Infantry:中央军第五军援沪主力|deploy_army:japan:上海/台北/旅大:22000:Infantry:日本上海派遣军|war:roc:japan:1|lock_war:japan:roc:1945|buff:roc:提前全面抗战:18:24:1.05:0:180|tension:22"),
+            ],
+            maxYear: 1936
         ))
         out.append(EventSpec(
             id: "manchukuo_1932",
             scenarioIds: ["china_1931"],
-            triggerYear: 1932, triggerMonth: 3, minDay: 145,
+            triggerYear: 1932, triggerMonth: 2, minDay: 70,
             title: "长春傀儡政权 · 伪满洲国建立",
-            headline: "关东军在长春扶植溥仪成立伪满洲国",
+            headline: "关东军占领东北要冲后，在长春扶植溥仪成立伪满洲国",
             dateLabel: "1932 年 3 月 1 日",
-            body: "日本关东军强占东北要冲后，在长春扶植废帝爱新觉罗·溥仪出任执政，正式拼凑出「伪满洲国」傀儡政权，将东三省化作继续鲸吞华北的战争工业基地！",
-            effectSummary: "地图上真实划地成立【伪满洲国】（都长春、溥仪执政、日本附庸并配属警备军）；日本工业产能 +24；全球紧张度 +12。",
+            body: "日本关东军强占东北大片要城后，在长春扶植废帝爱新觉罗·溥仪出任执政，正式拼凑出「伪满洲国」傀儡政权，将东三省化作继续鲸吞华北的战争工业基地！",
+            effectSummary: "地图上真实划地成立【伪满洲国】（都长春、溥仪执政、日本附庸并继承对敌战事、绝不异常停战）；日本工业产能 +24。",
             illustration: "event_manchukuo_1932",
             actorSpecId: "japan", targetSpecId: "northeast",
             choices: [
-                Choice(title: "在长春扶植成立「伪满洲国」（史实）", subtitle: "东北大片疆土划建伪满洲国傀儡政权并归附日本，强化关东军后勤", isHistorical: true, effectCode: "create_puppet:japan:northeast:manchukuo:伪满洲国:#B7950B:长春/沈阳/哈尔滨:65:爱新觉罗·溥仪:执政|ic:japan:24|gold:japan:300|tension:12"),
-                Choice(title: "放弃扶植溥仪 · 划为关东军军管直辖区（架空）", subtitle: "辽吉要地直归日本军管，东北军民抗日义勇军士气激增", isHistorical: false, effectCode: "cede_region:northeast:japan:长春/哈尔滨:3|ic:japan:16|morale:northeast:18|tension:16"),
-            ]
+                Choice(title: "在长春扶植成立「伪满洲国」（史实）", subtitle: "已占领的东北要冲划建伪满洲国并协同日军继续作战，不触发停火", isHistorical: true, effectCode: "create_puppet:japan:northeast:manchukuo:伪满洲国:#B7950B:长春/沈阳/哈尔滨:65:爱新觉罗·溥仪:执政|lock_war:japan:northeast:1937|ic:japan:24|gold:japan:300|tension:12"),
+                Choice(title: "放弃扶植溥仪 · 划为关东军军管直辖区（架空）", subtitle: "辽吉要地直归日本军管，东北军民抗日义勇军士气激增", isHistorical: false, effectCode: "cede_region:northeast:japan:长春/哈尔滨:3|lock_war:japan:northeast:1937|ic:japan:16|morale:northeast:18|tension:16"),
+            ],
+            conditions: [
+                .anyOf([
+                    .controlsCity(specId: "japan", keywords: ["沈阳", "长春", "哈尔滨", "吉林", "锦州"], minMatches: 2),
+                    .occupiedRatio(attackerSpec: "japan", victimSpec: "northeast", minRatio: 0.55),
+                ]),
+            ],
+            maxYear: 1938,
+            allowDeadTarget: true
         ))
         out.append(EventSpec(
             id: "great_wall_1933",
@@ -907,7 +1049,7 @@ extension HistoricalEvents {
             illustration: "scroll_hundred_regiments",
             actorSpecId: "cpc", targetSpecId: "roc",
             choices: [
-                Choice(title: "北上抗日 · 淬炼铁血红军（史实）", subtitle: "红军行军机动与顽强意志大幅跃升", isHistorical: true, effectCode: "law:cpc:focus_people_war|buff:cpc:长征铁军意志:22:32:1.25:0:240|morale:cpc:28"),
+                Choice(title: "北上抗日 · 淬炼铁血红军（史实）", subtitle: "红军主力战略北上并大幅跃升行军机动与顽强意志", isHistorical: true, effectCode: "law:cpc:focus_people_war|transfer_front_army:cpc:延安/西安/兰州:2|buff:cpc:长征铁军意志:22:32:1.25:0:240|morale:cpc:28"),
                 Choice(title: "就地转入江南山地游击与统一战线（架空）", subtitle: "提前推动停战抗日倡议，保留南方根据地主力实力", isHistorical: false, effectCode: "peace:cpc:roc|gold:cpc:360|buff:cpc:江南敌后游击网:18:30:1.18:0:200|morale:cpc:20"),
             ]
         ))
@@ -955,7 +1097,7 @@ extension HistoricalEvents {
             illustration: "event_xian_1936",
             actorSpecId: "roc", targetSpecId: "cpc",
             choices: [
-                Choice(title: "和平解决西安事变、一致对外（史实）", subtitle: "停止内战，全民族凝聚抗日共识", isHistorical: true, effectCode: "peace:roc:cpc|ally:roc:cpc|ally:roc:northeast|ally:roc:shanxi|ally:roc:guangxi|ally:roc:sichuan|ally:roc:yunnan"),
+                Choice(title: "和平解决西安事变、一致对外（史实）", subtitle: "全面停止各省内战，全民族结成抗日统一战线", isHistorical: true, effectCode: "peace:roc:cpc|peace:roc:northeast|peace:roc:shanxi|peace:roc:guangxi|peace:roc:sichuan|peace:roc:yunnan|ally:roc:cpc|ally:roc:northeast|ally:roc:shanxi|ally:roc:guangxi|ally:roc:sichuan|ally:roc:yunnan"),
                 Choice(title: "继续内斗消耗（架空）", subtitle: "错失团结御侮良机，抗战局势雪上加霜", isHistorical: false, effectCode: "tension:8"),
             ]
         ))
@@ -966,12 +1108,12 @@ extension HistoricalEvents {
             title: "七七卢沟桥事变 · 全民族抗战爆发",
             headline: "宛平城头枪声骤响！全民族抗日救亡全面打响",
             dateLabel: "1937 年 7 月 7 日",
-            body: "日军借口士兵失踪悍然炮击宛平城与卢沟桥，中国守军第二十九军奋起还击。全国各党派军民正式结成抗日民族统一战线，誓死保卫河山！",
-            effectSummary: "日本全面向中国各抗日阵营宣战；国共及川滇桂晋军团锁定【抗日民族统一战线】，激活持久抗战加成！",
+            body: "日军借口士兵失踪悍然炮击宛平城与卢沟桥，中国守军第二十九军奋起还击。全国各党派军民正式结成抗日民族统一战线，红军改编为八路军、新四军开赴抗日前线！",
+            effectSummary: "日本全面向中国抗日阵营宣战并锁战至抗战胜利；编成【第八路军】与【第二十九军】开赴华北前线！",
             illustration: "event_marco_polo_1937",
             actorSpecId: "japan", targetSpecId: "roc",
             choices: [
-                Choice(title: "全民族抗战 · 誓死御侮（史实）", subtitle: "抗日民族统一战线正式锁定，全国进入全面抗战", isHistorical: true, effectCode: "ally:roc:cpc|ally:roc:shanxi|ally:roc:guangxi|ally:roc:sichuan|ally:roc:yunnan|war:japan:roc:1|war:japan:cpc:1|law:roc:econ_war|law:roc:draft_extensive|buff:roc:淞沪与持久抗战:14:32:1.05:0:240|buff:cpc:敌后游击烽火:20:36:1.18:0:240|tension:25"),
+                Choice(title: "全民族抗战 · 誓死御侮（史实）", subtitle: "抗日民族统一战线正式锁定，全面抗战绝不中途停火", isHistorical: true, effectCode: "peace:roc:cpc|ally:roc:cpc|ally:roc:shanxi|ally:roc:guangxi|ally:roc:sichuan|ally:roc:yunnan|war:japan:roc:1|war:japan:cpc:1|lock_war:japan:roc:1945|lock_war:japan:cpc:1945|deploy_army:cpc:延安/太原/西安:22000:Infantry:国民革命军第八路军|deploy_army:roc:北平/天津/南京:24000:Infantry:第二十九军北平守军|law:roc:econ_war|law:roc:draft_extensive|buff:roc:淞沪与持久抗战:14:32:1.05:0:240|buff:cpc:敌后游击烽火:20:36:1.18:0:240|tension:25"),
                 Choice(title: "华北局部妥协退让（架空）", subtitle: "割让华北换取短暂喘息，士气受挫", isHistorical: false, effectCode: "cede:roc:japan:15|tension:10"),
             ]
         ))
@@ -982,14 +1124,16 @@ extension HistoricalEvents {
             title: "淞沪会战 · 八百壮士与血肉长城",
             headline: "七十万中国将士云集大上海，粉碎日军「三月亡华」狂言！",
             dateLabel: "1937 年 8 月 13 日",
-            body: "淞沪会战打响，中央军精锐与川军、桂军、湘军、滇军源源不断开赴东海前线，浴血死战三个月，成功掩护沿江工业内迁大后方！",
-            effectSummary: "国民政府工业内迁保底 +20、全军士气 +20；川滇桂各军士气同步高涨。",
+            body: "淞沪会战打响，中央军德械第八十七、八十八师与川军、桂军、湘军、滇军源源不断开赴上海前线，迎战登陆的日军松井上海派遣军，浴血死战三个月掩护工业大内迁！",
+            effectSummary: "上海前线实兵部署【中央军德械师】与【日军上海派遣军】决战淞沪；工业内迁保底 +20、全国抗战各军士气大振。",
             illustration: "scroll_songhu_1937",
             actorSpecId: "roc", targetSpecId: "japan",
             choices: [
-                Choice(title: "寸土不让 · 掩护工业大内迁（史实）", subtitle: "粉碎三月亡华妄想，筑牢西南大后方", isHistorical: true, effectCode: "ic:roc:20|morale:roc:20|morale:sichuan:18|morale:guangxi:18|buff:roc:四行仓库壮志:12:28:1.0:0:150"),
-                Choice(title: "依托京沪纵深逐次节节抵抗（架空）", subtitle: "保存德械精锐主力，在太湖—南京沿线构筑持久防线", isHistorical: false, effectCode: "buff:roc:江南纵深节节抗击:18:32:1.10:0:180|gold:roc:420|morale:roc:16"),
-            ]
+                Choice(title: "寸土不让 · 德械主力血战大上海（史实）", subtitle: "双方重兵齐聚沪上展开惨烈会战，粉碎三月亡华妄想", isHistorical: true, effectCode: "deploy_army:roc:上海/苏州/南京:28000:Infantry:中央军第八十七八十八德械师|deploy_army:japan:上海/台北/旅大:26000:Infantry:日军松井上海派遣军|lock_war:japan:roc:1945|ic:roc:20|morale:roc:20|morale:sichuan:18|morale:guangxi:18|buff:roc:四行仓库壮志:12:28:1.0:0:150"),
+                Choice(title: "依托京沪纵深逐次节节抵抗（架空）", subtitle: "在太湖—南京沿线部署德械精锐构筑持久防线", isHistorical: false, effectCode: "deploy_army:roc:南京/苏州/上海:24000:Infantry:京沪德械纵深兵团|deploy_army:japan:上海/台北/旅大:22000:Infantry:日军上海派遣军|buff:roc:江南纵深节节抗击:18:32:1.10:0:180|gold:roc:420|morale:roc:16"),
+            ],
+            conditions: [.atWar("japan", "roc")],
+            maxYear: 1941
         ))
         out.append(EventSpec(
             id: "pingxingguan_1937",
@@ -1751,18 +1895,24 @@ extension HistoricalEvents {
         out.append(EventSpec(
             id: "russian_winter_1812",
             scenarioIds: ["napoleon_1812"],
-            triggerYear: 1812, triggerMonth: 11, minDay: 140,
-            title: "莫斯科大火与俄国严冬",
-            headline: "库图佐夫焦土诱敌！严寒冻霜吞噬法军大军团补给线",
+            triggerYear: 1812, triggerMonth: 11, minDay: 110,
+            title: "俄国严冬与冬将军大反攻",
+            headline: "暴雪严寒席卷东欧平原！哥萨克骑兵全线追击撤退法军",
             dateLabel: "1812 年 11 月",
-            body: "俄军实行坚决的坚壁清野与焦土战术，随着暴雪严寒提前降临东欧平原，远离本土补给基地的法兰西大军团陷入绝境，反法同盟全面吹响反攻号角！",
+            body: "随着零下三十度的暴雪严寒提前降临东欧平原，远离后方基地的法兰西大军团陷入冻馁交迫的绝境，库图佐夫与哥萨克骑兵吹响全面反攻号角！",
             effectSummary: "俄罗斯帝国获 180 日【冬将军反攻】（攻防 +32%、行军 ×1.20），哥萨克全线追击！",
             illustration: "event_winter_1812",
             actorSpecId: "russia", targetSpecId: "france",
             choices: [
-                Choice(title: "发动焦土寒冬大反击（史实）", subtitle: "哥萨克骑兵与寒冬合围追击撤退法军", isHistorical: true, effectCode: "buff:russia:冬将军反攻:32:30:1.20:0:180|war:russia:france:1|morale:france:-20"),
-                Choice(title: "在莫斯科城下决战讲和（架空）", subtitle: "尝试与拿破仑媾和止战", isHistorical: false, effectCode: "peace:russia:france"),
-            ]
+                Choice(title: "发动严冬大反击（史实）", subtitle: "哥萨克骑兵与寒冬合围追击深入俄境的法军", isHistorical: true, effectCode: "buff:russia:冬将军反攻:32:30:1.20:0:180|war:russia:france:1|lock_war:france:russia:1814|morale:france:-20"),
+                Choice(title: "整编防线、稳步收复西部疆域（架空）", subtitle: "放缓追击保全实力，优先稳固明斯克与斯摩棱斯克防线", isHistorical: false, effectCode: "buff:russia:稳步收复失地:20:32:1.08:0:180|gold:russia:320"),
+            ],
+            conditions: [
+                .atWar("france", "russia"),
+                .seasonMonths([11, 12, 1, 2]),
+                .occupiedRatio(attackerSpec: "france", victimSpec: "russia", minRatio: 0.10),
+            ],
+            maxYear: 1815
         ))
         out.append(EventSpec(
             id: "prussia_liberation_1813",

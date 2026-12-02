@@ -180,6 +180,8 @@ import LieguojiCore
     private var recentlyResolvedEventIds: [String: Date] = [:]
     /// v8.0.0 当前对局的历史剧本推演路线（`"historical"` 史实路线 / `"sandbox"` 架空路线）
     @Published var activeHistoricalRoute: String = "historical"
+    /// v17.4.0 史实自由度三档（`"strict"` 严格史实 / `"dynamic"` 动态推演 / `"sandbox"` 彻底沙盒）
+    @Published var activeHistoricalFreedom: String = "dynamic"
     /// v16.0.0 钢铁雄心级事件主导权（`"decide"` 亲手抉择 / `"historical"` 史实自动 / `"random"` 自由演义）
     @Published var activeEventControl: String = "decide" {
         didSet { if hudClock.activeEventControl != activeEventControl { hudClock.activeEventControl = activeEventControl } }
@@ -1520,6 +1522,7 @@ import LieguojiCore
         controller.effects = MapEffects()
         controller.activeHistoricalRegion = options.historicalScenario?.region.rawValue ?? ""
         activeHistoricalRoute = options.historicalScenario?.historicalRoute ?? "historical"
+        activeHistoricalFreedom = (activeHistoricalRoute == "sandbox") ? "sandbox" : "dynamic"
         activeEventControl = options.historicalScenario?.eventControl ?? (options.historicalScenario != nil ? "decide" : "historical")
         if launchingBackdrop == nil {
             prepareLaunch(for: options)
@@ -4051,6 +4054,39 @@ extension GameModel {
         activeHistoricalRoute = clean
         let res = await native.setHistoricalRoute(clean)
         if !res.reason.isEmpty { notice = res.reason }
+    }
+
+    /// v17.4.0 局内实时切换「史实自由度」三档（严格史实 / 动态推演 / 彻底沙盒）
+    func setHistoricalFreedom(_ mode: String) async {
+        let clean: String
+        switch mode {
+        case "strict", "sandbox": clean = mode
+        default: clean = "dynamic"
+        }
+        activeHistoricalFreedom = clean
+        activeHistoricalRoute = (clean == "sandbox") ? "sandbox" : "historical"
+        let res = await native.setHistoricalFreedom(clean)
+        if let data = res.state, let next = await Self.decode(GameState.self, from: data) {
+            apply(next)
+        }
+        if !res.reason.isEmpty { notice = res.reason }
+        forcePublishForAction()
+    }
+
+    /// v17.4.0 读取当前剧本全部重大历史事件的形势条件进度快照（供史记·风云推演台展示）。
+    func historicalEventStatuses() async -> (freedom: String, items: [HistoricalEvents.EventStatusSnapshot]) {
+        struct TrackerPayload: Decodable {
+            let freedom: String
+            let items: [HistoricalEvents.EventStatusSnapshot]
+        }
+        guard let raw = await native.historicalEventStatuses(),
+              let decoded = try? JSONDecoder().decode(TrackerPayload.self, from: raw) else {
+            return (activeHistoricalFreedom, [])
+        }
+        if activeHistoricalFreedom != decoded.freedom {
+            activeHistoricalFreedom = decoded.freedom
+        }
+        return (decoded.freedom, decoded.items)
     }
 
     /// v15.0.0 零失误历史事件决议：记录去重守卫、核验 RPC 返回、弱网自动退避重试 1 次，并始终解冻地图无缝恢复推演！

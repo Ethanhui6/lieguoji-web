@@ -25,6 +25,50 @@ public enum HistoricalEvents {
         }
     }
 
+    /// v17.4.0 形势驱动事件条件（彻底告别「不看战局死按日期硬触发」的穿越弹窗）。
+    public indirect enum EventCondition: Sendable {
+        /// 指定势力控制包含关键词的要城数量 ≥ minMatches
+        case controlsCity(specId: String, keywords: [String], minMatches: Int)
+        /// 进攻方实控原属防守方的州郡比例（或防守方失地率）≥ minRatio
+        case occupiedRatio(attackerSpec: String, victimSpec: String, minRatio: Double)
+        /// 指定势力的活跃陆军已抵达包含关键词的要城或其 `maxHops` 跳邻州内（兵临城下）
+        case armyNearCity(specId: String, keywords: [String], maxHops: Int)
+        /// 指定势力当前实控州数 ≥ minCount / ≤ maxCount
+        case provinceCountAtLeast(specId: String, minCount: Int)
+        case provinceCountAtMost(specId: String, maxCount: Int)
+        /// 外交交战 / 和平状态
+        case atWar(String, String)
+        case atPeace(String, String)
+        /// 历史事件前置 / 互斥
+        case eventFired(String)
+        case eventNotFired(String)
+        /// 势力存活 / 灭亡
+        case nationAlive(String)
+        case nationDead(String)
+        /// 厌战度/战争损耗达到阈值（0–100）
+        case minWarExhaustion(specId: String, threshold: Double)
+        /// 季节月份窗口（如俄国严冬 [11, 12, 1, 2]）
+        case seasonMonths([Int])
+        /// 任一子条件满足即成立（OR 组合）
+        case anyOf([EventCondition])
+    }
+
+    /// 供局内「史实风云推演台」实时展示每条待发事件的战局进度。
+    public struct EventConditionProgress: Codable, Equatable, Sendable {
+        public let label: String
+        public let met: Bool
+        public let detail: String
+    }
+
+    public struct EventStatusSnapshot: Codable, Equatable, Sendable, Identifiable {
+        public let id: String
+        public let title: String
+        public let dateLabel: String
+        public let triggerYear: Int
+        public let status: String // "pending" | "ready" | "fired" | "obsolete"
+        public let conditions: [EventConditionProgress]
+    }
+
     public struct EventSpec: Sendable {
         public let id: String
         public let scenarioIds: Set<String>
@@ -56,6 +100,11 @@ public enum HistoricalEvents {
         public let minPowerRatio: Double?
         /// 要求目标方当前实控州占初始领土比例 ≤ 该值（如维希停战/罗马尼亚倒戈只在战局崩盘时触发！）
         public let maxTargetControlRatio: Double?
+        // MARK: v17.4.0 形势驱动条件、架空过期与允许目标已亡国（如伪满洲国建国于东北全境陷落之后）
+        public let conditions: [EventCondition]
+        public let obsoleteIf: [EventCondition]
+        public let maxYear: Int?
+        public let allowDeadTarget: Bool
 
         public init(
             id: String,
@@ -77,7 +126,11 @@ public enum HistoricalEvents {
             requireAtWar: (String, String)? = nil,
             requireAtPeace: (String, String)? = nil,
             minPowerRatio: Double? = nil,
-            maxTargetControlRatio: Double? = nil
+            maxTargetControlRatio: Double? = nil,
+            conditions: [EventCondition] = [],
+            obsoleteIf: [EventCondition] = [],
+            maxYear: Int? = nil,
+            allowDeadTarget: Bool = false
         ) {
             self.id = id; self.scenarioIds = scenarioIds
             self.triggerYear = triggerYear; self.triggerMonth = triggerMonth; self.minDay = minDay
@@ -87,6 +140,8 @@ public enum HistoricalEvents {
             self.requiresEvent = requiresEvent; self.forbidsEvent = forbidsEvent
             self.requireAtWar = requireAtWar; self.requireAtPeace = requireAtPeace
             self.minPowerRatio = minPowerRatio; self.maxTargetControlRatio = maxTargetControlRatio
+            self.conditions = conditions; self.obsoleteIf = obsoleteIf
+            self.maxYear = maxYear; self.allowDeadTarget = allowDeadTarget
         }
     }
 
@@ -179,12 +234,83 @@ public enum HistoricalEvents {
         return !pe.isNull && !pe.resolved.isTruthy
     }
 
-    /// v17.1.0：永久中立国判定（如二战/一战中的瑞士、瑞典、爱尔兰、葡萄牙、西班牙、土耳其等），
-    /// 阻断反霸包围网、邻邦防御条约与随机宣战把永久中立国拖入世界大战。
+    /// v17.4.0 局内「史实自由度」三档：`strict`（严格史实）/ `dynamic`（形势动态推演，默认）/ `sandbox`（彻底沙盒）。
+    public static func historicalFreedom(_ r: JS) -> String {
+        guard !r.regimes.isNull else { return "dynamic" }
+        if let v = r.regimes.historicalFreedom.optionalString,
+           v == "strict" || v == "dynamic" || v == "sandbox" {
+            return v
+        }
+        return isHistoricalRoute(r) ? "dynamic" : "sandbox"
+    }
+
+    @discardableResult
+    public static func setHistoricalFreedom(_ r: JS, mode: String) -> (ok: Bool, reason: String) {
+        Regimes.enable(r)
+        let clean: String
+        switch mode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "strict": clean = "strict"
+        case "sandbox": clean = "sandbox"
+        default: clean = "dynamic"
+        }
+        r.regimes.historicalFreedom = JS(clean)
+        if clean == "sandbox" {
+            r.regimes.historicalRoute = JS("sandbox")
+        } else {
+            r.regimes.historicalRoute = JS("historical")
+        }
+        switch clean {
+        case "strict": return (true, "已切为「严格史实」：阵营锁盟与历史战局严格按史实演绎")
+        case "sandbox": return (true, "已切为「彻底沙盒」：放宽历史事件枷锁，列国自由博弈")
+        default: return (true, "已切为「动态推演」：历史事件严格依实时地图战局动态触发")
+        }
+    }
+
+    // MARK: - v17.4.0 历史主战停战锁（根治九一八/抗战/二战/拿破仑异常提前停战）
+
+    private static func warLockKey(_ a: String, _ b: String) -> String {
+        a < b ? "\(a)|\(b)" : "\(b)|\(a)"
+    }
+
+    /// 锁定两支势力在指定年份之前禁止 AI 自动签署中途停战协议（不阻拦玩家手动干预停战或一方彻底亡国）。
+    public static func lockHistoricalWar(_ r: JS, a: String, b: String, untilYear: Int, reason: String = "") {
+        guard a != b else { return }
+        Regimes.enable(r)
+        if r.regimes.warLocks.isNull { r.regimes.warLocks = .object() }
+        let key = warLockKey(a, b)
+        let entry = JS.object()
+        entry.untilYear = JS(untilYear)
+        entry.reason = JS(reason)
+        entry.sinceDay = r.world.day.clone()
+        r.regimes.warLocks[key] = entry
+    }
+
+    /// 解除两支势力的历史停战锁（供投降/停战事件或玩家手动干预使用）。
+    public static func unlockHistoricalWar(_ r: JS, a: String, b: String) {
+        guard !r.regimes.isNull, !r.regimes.warLocks.isNull else { return }
+        r.regimes.warLocks.delete(warLockKey(a, b))
+    }
+
+    /// 检查双方当前是否处于未到期的历史停战锁之下（彻底沙盒模式下自动放宽）。
+    public static func isWarLocked(_ r: JS, a: String, b: String) -> Bool {
+        guard UnitKinds.enabled, !r.regimes.isNull, !r.regimes.warLocks.isNull else { return false }
+        if historicalFreedom(r) == "sandbox" { return false }
+        let entry = r.regimes.warLocks[warLockKey(a, b)]
+        guard !entry.isNull else { return false }
+        let untilYear = entry.untilYear.safeOptionalInt ?? 9999
+        let curYear = HistoricalEra.displayYear(r)
+        if curYear >= untilYear {
+            r.regimes.warLocks.delete(warLockKey(a, b))
+            return false
+        }
+        return true
+    }
+
+    /// v17.1.0/v17.4.0：永久中立国判定（支持被攻击后显式写入 `false` 立即解除中立，绝不再死锁！）。
     public static func isPermanentNeutral(_ r: JS, nationId: String) -> Bool {
         guard UnitKinds.enabled, !r.regimes.isNull else { return false }
-        if !r.regimes.neutralNations.isNull && r.regimes.neutralNations[nationId].isTruthy {
-            return true
+        if !r.regimes.neutralNations.isNull && !r.regimes.neutralNations[nationId].isNull {
+            return r.regimes.neutralNations[nationId].isTruthy
         }
         if !r.regimes.historicalSpecIds.isNull,
            let specId = r.regimes.historicalSpecIds[nationId].optionalString {
@@ -198,15 +324,11 @@ public enum HistoricalEvents {
         return false
     }
 
-    /// 动态开启或解除某国永久中立地位（供历史事件分支如「瑞士武装中立」「西班牙参战」实时改写）。
+    /// 动态开启或解除某国永久中立地位（解除时显式记录 `false`，避免被默认名录重新覆盖）。
     public static func setPermanentNeutral(_ r: JS, nationId: String, neutral: Bool) {
         Regimes.enable(r)
         if r.regimes.neutralNations.isNull { r.regimes.neutralNations = .object() }
-        if neutral {
-            r.regimes.neutralNations[nationId] = JS(true)
-        } else {
-            r.regimes.neutralNations.delete(nationId)
-        }
+        r.regimes.neutralNations[nationId] = JS(neutral)
     }
 
     public static func initScenario(_ r: JS, scenario: HistoricalScenario, route: String, specIdToNationId: [String: String]) {
@@ -317,7 +439,9 @@ public enum HistoricalEvents {
             return max(1, min(12, (curDay % 365) / 30 + 1))
         }()
         let historical = isHistoricalRoute(r)
+        let freedom = historicalFreedom(r)
         if r.regimes.firedEvents.isNull { r.regimes.firedEvents = .object() }
+        if r.regimes.obsoleteEvents.isNull { r.regimes.obsoleteEvents = .object() }
 
         // 每 30 天顺手检查是否有新组建军团尚未挂编历史名将
         if curDay > 0 && curDay % 30 == 0 {
@@ -327,37 +451,46 @@ public enum HistoricalEvents {
         let playerNationId = r.regimes.playerNationId.optionalString
         let interactiveSandbox = r.regimes.playerInteractiveEvents.isTruthy
         let scenarioStartYear = HistoricalScenarios.scenario(id: scId)?.year ?? curYear
-        var cachedProvCounts: [String: Int]? = nil
+        var evalCtx = ConditionEvalContext(r: r, curYear: curYear, curMonth: curMonth)
 
-        func nationControlRatio(_ nid: String) -> Double {
-            if cachedProvCounts == nil {
-                var map = [String: Int]()
-                for p in r.world.provinces.asArray {
-                    if let c = p.controller.optionalString { map[c, default: 0] += 1 }
-                }
-                cachedProvCounts = map
-            }
-            let cur = cachedProvCounts?[nid] ?? 0
-            let initial = (!r.regimes.initialProvCounts.isNull ? r.regimes.initialProvCounts[nid].optionalNumber : nil).map { max(1.0, $0) } ?? max(1.0, Double(cur))
-            return Double(cur) / initial
-        }
-
+        var firedThisTick = 0
         for ev in scenarioEvents {
             guard r.regimes.firedEvents[ev.id].isNull else { continue }
-            // v14.0.0 彻底修复跨剧本月份绕过缺陷：
-            // 仅当事件年份 == 本剧本开局年份且 minDay ≤ 45 时视为开局序幕事件；跨年后续事件（如 1936 剧本中的 1939 白色方案）严格校验 triggerMonth！
+            guard r.regimes.obsoleteEvents[ev.id].isNull else { continue }
+
+            // v17.4.0 架空过期淘汰检查（#070）：超过 maxYear 或 obsoleteIf 成立时永久淘汰，防偏离史实后荒谬弹窗
+            if let maxY = ev.maxYear, curYear > maxY {
+                r.regimes.obsoleteEvents[ev.id] = JS(curDay)
+                continue
+            }
+            if !ev.obsoleteIf.isEmpty && ev.obsoleteIf.contains(where: { evaluateCondition($0, ctx: &evalCtx).met }) {
+                r.regimes.obsoleteEvents[ev.id] = JS(curDay)
+                continue
+            }
+
+            // v17.4.0 灵活形势窗口（#071）：
+            // - 带 `conditions` 的形势驱动事件：满足 minDay 且位于合理年代窗口（最早允许比史实提前 1 年触发），只要实时战局条件全部达成即刻触发，未达成则顺延待命！
+            // - 无 `conditions` 的编年序幕事件：沿用年月与 minDay 门槛。
+            let hasSituationGate = !ev.conditions.isEmpty
             let isOpeningEvent = (ev.minDay <= 45 && ev.triggerYear == scenarioStartYear)
-            let dateReached = isOpeningEvent
-                ? (curYear >= ev.triggerYear)
-                : ((curYear > ev.triggerYear) || (curYear == ev.triggerYear && curMonth >= ev.triggerMonth))
+            let dateReached: Bool
+            if hasSituationGate && freedom != "strict" {
+                dateReached = curYear >= (ev.triggerYear - 1) && curDay >= ev.minDay
+            } else {
+                dateReached = (isOpeningEvent
+                    ? (curYear >= ev.triggerYear)
+                    : ((curYear > ev.triggerYear) || (curYear == ev.triggerYear && curMonth >= ev.triggerMonth)))
+                    && curDay >= ev.minDay
+            }
             guard dateReached else { continue }
-            guard curDay >= ev.minDay else { continue }
+
             guard let actorNid = nationId(r, specId: ev.actorSpecId), Vassals.alive(r, actorNid) else { continue }
             let targetNid = ev.targetSpecId.flatMap { nationId(r, specId: $0) }
-            if ev.targetSpecId != nil {
+            if ev.targetSpecId != nil && !ev.allowDeadTarget {
                 guard let tNid = targetNid, Vassals.alive(r, tNid) else { continue }
             }
-            // v14.0.0 钢铁雄心级局势/国力/因果链前置校验（不再无视真实战局盲目触发！）
+
+            // v14.0.0 传统局势/国力/因果链前置校验
             if let reqEv = ev.requiresEvent, r.regimes.firedEvents[reqEv].isNull { continue }
             if let forbEv = ev.forbidsEvent, !r.regimes.firedEvents[forbEv].isNull { continue }
             if let (wa, wb) = ev.requireAtWar {
@@ -368,25 +501,38 @@ public enum HistoricalEvents {
                 guard let na = nationId(r, specId: pa), let nb = nationId(r, specId: pb),
                       Wars.relation(r, na, nb)?.status.asString != "war" else { continue }
             }
-            if let minRatio = ev.minPowerRatio, let tNid = targetNid {
+            if let minRatio = ev.minPowerRatio, let tNid = targetNid, Vassals.alive(r, tNid) {
                 let ap = max(1.0, War26.compositePower(r, actorNid).total)
                 let tp = max(1.0, War26.compositePower(r, tNid).total)
                 guard ap / tp >= minRatio else { continue }
             }
             if let maxCtrl = ev.maxTargetControlRatio, let tNid = targetNid {
-                guard nationControlRatio(tNid) <= maxCtrl else { continue }
+                guard evalCtx.controlRatio(tNid) <= maxCtrl else { continue }
+            }
+
+            // v17.4.0 实时地图形势条件全面核验（#069 / #072 / #076 / #078）
+            if hasSituationGate {
+                var allMet = true
+                for cond in ev.conditions {
+                    if !evaluateCondition(cond, ctx: &evalCtx).met {
+                        allMet = false
+                        break
+                    }
+                }
+                guard allMet else { continue }
             }
 
             // 标记触发
             r.regimes.firedEvents[ev.id] = JS(curDay)
+            firedThisTick += 1
 
             let involvesPlayer = (playerNationId != nil) && (playerNationId == actorNid || playerNationId == targetNid)
 
-            // v16.0.0 钢铁雄心级事件掌控：
-            // 当处于「亲手抉择 (decide)」模式、或涉及玩家本国、或架空交互模式时，所有多分支历史事件交由玩家亲手抉择史实/架空走向！
+            // v16.0.0 / v17.4.0：同日并发触发的多条待批事件平滑排入 eventQueue，绝不互相覆盖或闪烁（#091）
             if (controlMode == "decide" || involvesPlayer || (interactiveSandbox && !historical)) && ev.choices.count > 1 {
-                storePendingModal(r, ev: ev, historical: historical)
-                return
+                enqueueOrShowPendingModal(r, ev: ev, historical: historical)
+                if firedThisTick >= 3 { return }
+                continue
             }
 
             // 自动结算分支：史实自动遵循史实分支；自由演义按综合国力对比加权抉择（强国进取、弱国避战务实）！
@@ -398,9 +544,9 @@ public enum HistoricalEvents {
                 let seed = "\(r.world.custom.seed.optionalString ?? "")|\(ev.id)|\(curDay)"
                 let roll = Int(Opening.hash(seed) % 100)
                 var histWeight = 62
-                if let tNid = targetNid {
+                if let tNid = targetNid, Vassals.alive(r, tNid) {
                     let ratio = max(1.0, War26.compositePower(r, actorNid).total) / max(1.0, War26.compositePower(r, tNid).total)
-                    if ratio < 0.75 { histWeight = 32 } // 主导方处于明显劣势时更倾向走和平/防御分歧
+                    if ratio < 0.75 { histWeight = 32 }
                     else if ratio > 1.65 { histWeight = 78 }
                 }
                 if roll < histWeight {
@@ -412,10 +558,313 @@ public enum HistoricalEvents {
             }
             let choice = ev.choices[pickedIndex]
             applyEffectCode(r, code: choice.effectCode, ev: ev, chosenTitle: choice.title)
+            enqueueOrShowPendingModal(r, ev: ev, historical: historical, resolvedChoiceIndex: pickedIndex)
+            if firedThisTick >= 2 { return }
+        }
+    }
 
-            // 同时把事件报刊写入 pendingEvent 供客户端展示重大历史号外，若 6 日未点自动收起
-            storePendingModal(r, ev: ev, historical: historical, resolvedChoiceIndex: pickedIndex)
-            return
+    // MARK: - v17.4.0 形势条件求值器与「史实风云推演台」进度查询（#069 / #090 / #079）
+
+    private struct ConditionEvalContext {
+        let r: JS
+        let curYear: Int
+        let curMonth: Int
+        private var provCounts: [String: Int]? = nil
+        private var provById: [String: JS]? = nil
+        private var cityNamesByProv: [String: [String]]? = nil
+        private var armyProvsByNation: [String: Set<String>]? = nil
+
+        init(r: JS, curYear: Int, curMonth: Int) {
+            self.r = r; self.curYear = curYear; self.curMonth = curMonth
+        }
+
+        mutating func ensureProvs() -> [String: JS] {
+            if let cached = provById { return cached }
+            var map = [String: JS]()
+            var cnt = [String: Int]()
+            for p in r.world.provinces.asArray {
+                let pid = p.id.asString
+                map[pid] = p
+                if let ctrl = p.controller.optionalString { cnt[ctrl, default: 0] += 1 }
+            }
+            provById = map
+            provCounts = cnt
+            return map
+        }
+
+        mutating func controlCount(_ nid: String) -> Int {
+            _ = ensureProvs()
+            return provCounts?[nid] ?? 0
+        }
+
+        mutating func controlRatio(_ nid: String) -> Double {
+            let cur = controlCount(nid)
+            let initial = (!r.regimes.initialProvCounts.isNull ? r.regimes.initialProvCounts[nid].optionalNumber : nil).map { max(1.0, $0) } ?? max(1.0, Double(max(1, cur)))
+            return Double(cur) / initial
+        }
+
+        mutating func ensureCityNames() -> [String: [String]] {
+            if let cached = cityNamesByProv { return cached }
+            var map = [String: [String]]()
+            for c in r.world.cities.asArray {
+                if let pid = c.provinceId.optionalString, let nm = c.name.optionalString {
+                    map[pid, default: []].append(nm)
+                }
+            }
+            cityNamesByProv = map
+            return map
+        }
+
+        mutating func matchingProvinces(keywords: [String]) -> [JS] {
+            let cities = ensureCityNames()
+            var out = [JS]()
+            for p in r.world.provinces.asArray {
+                let pn = p.name.optionalString ?? ""
+                let cNames = cities[p.id.asString] ?? []
+                if keywords.contains(where: { kw in pn.contains(kw) || cNames.contains(where: { $0.contains(kw) }) }) {
+                    out.append(p)
+                }
+            }
+            return out
+        }
+
+        mutating func armyProvinces(nationId nid: String) -> Set<String> {
+            if armyProvsByNation == nil {
+                var map = [String: Set<String>]()
+                for a in r.world.armies.asArray where a.status.asString != "destroyed" && a.troops.asNumber > 100 {
+                    if let an = a.nationId.optionalString, let pid = a.provinceId.optionalString {
+                        map[an, default: []].insert(pid)
+                    }
+                }
+                armyProvsByNation = map
+            }
+            return armyProvsByNation?[nid] ?? []
+        }
+    }
+
+    private static func evaluateCondition(_ cond: EventCondition, ctx: inout ConditionEvalContext) -> EventConditionProgress {
+        let r = ctx.r
+        switch cond {
+        case let .controlsCity(specId, keywords, minMatches):
+            guard let nid = nationId(r, specId: specId) else {
+                return EventConditionProgress(label: "控制要城", met: false, detail: "势力未登场")
+            }
+            let targets = ctx.matchingProvinces(keywords: keywords)
+            let held = targets.filter { $0.controller.optionalString == nid }.count
+            let needed = max(1, min(minMatches, max(1, targets.count)))
+            let who = Vassals.name(r, nid)
+            let cityLabel = keywords.prefix(3).joined(separator: "/")
+            return EventConditionProgress(
+                label: "\(who)控制 \(cityLabel)",
+                met: !targets.isEmpty && held >= needed,
+                detail: "\(held)/\(needed) 城"
+            )
+
+        case let .occupiedRatio(attackerSpec, victimSpec, minRatio):
+            guard let atk = nationId(r, specId: attackerSpec), let vic = nationId(r, specId: victimSpec) else {
+                return EventConditionProgress(label: "战区占领率", met: false, detail: "双方未齐全")
+            }
+            let initVic = (!r.regimes.initialProvCounts.isNull ? r.regimes.initialProvCounts[vic].optionalNumber : nil).map { max(1.0, $0) } ?? Double(max(1, ctx.controlCount(vic)))
+            let curVic = Double(ctx.controlCount(vic))
+            let lossRatio = max(0.0, min(1.0, (initVic - curVic) / initVic))
+            // 同时统计进攻方实控但原法理属防守方的州比例
+            var occupiedFromVic = 0
+            for p in r.world.provinces.asArray where p.controller.optionalString == atk && p.legalOwner.optionalString == vic {
+                occupiedFromVic += 1
+            }
+            let occRatio = max(lossRatio, Double(occupiedFromVic) / initVic)
+            let pct = Int((occRatio * 100).rounded())
+            let reqPct = Int((minRatio * 100).rounded())
+            return EventConditionProgress(
+                label: "\(Vassals.name(r, atk))占领\(Vassals.name(r, vic))",
+                met: occRatio >= minRatio,
+                detail: "\(pct)% / 需\(reqPct)%"
+            )
+
+        case let .armyNearCity(specId, keywords, maxHops):
+            guard let nid = nationId(r, specId: specId) else {
+                return EventConditionProgress(label: "兵临城下", met: false, detail: "势力未登场")
+            }
+            let targets = ctx.matchingProvinces(keywords: keywords)
+            let armyProvs = ctx.armyProvinces(nationId: nid)
+            let provMap = ctx.ensureProvs()
+            var frontier = Set(targets.map(\.id.asString))
+            var visited = frontier
+            for _ in 0..<max(0, maxHops) {
+                var next = Set<String>()
+                for pid in frontier {
+                    if let p = provMap[pid] {
+                        for nb in p.neighbors.asArray {
+                            let nbid = nb.asString
+                            if visited.insert(nbid).inserted { next.insert(nbid) }
+                        }
+                    }
+                }
+                frontier = next
+            }
+            let near = !armyProvs.isDisjoint(with: visited)
+            let cityLabel = keywords.prefix(2).joined(separator: "/")
+            return EventConditionProgress(
+                label: "\(Vassals.name(r, nid))逼近\(cityLabel)",
+                met: near,
+                detail: near ? "已抵近前线" : "距城超 \(maxHops) 跳"
+            )
+
+        case let .provinceCountAtLeast(specId, minCount):
+            guard let nid = nationId(r, specId: specId) else {
+                return EventConditionProgress(label: "领土规模", met: false, detail: "0/\(minCount)州")
+            }
+            let cur = ctx.controlCount(nid)
+            return EventConditionProgress(label: "\(Vassals.name(r, nid))拥地 ≥\(minCount)州", met: cur >= minCount, detail: "\(cur)/\(minCount)州")
+
+        case let .provinceCountAtMost(specId, maxCount):
+            guard let nid = nationId(r, specId: specId) else {
+                return EventConditionProgress(label: "领土萎缩", met: true, detail: "0州")
+            }
+            let cur = ctx.controlCount(nid)
+            return EventConditionProgress(label: "\(Vassals.name(r, nid))仅余 ≤\(maxCount)州", met: cur <= maxCount, detail: "\(cur)州")
+
+        case let .atWar(sa, sb):
+            guard let na = nationId(r, specId: sa), let nb = nationId(r, specId: sb) else {
+                return EventConditionProgress(label: "交战状态", met: false, detail: "未开战")
+            }
+            let war = Wars.relation(r, na, nb)?.status.asString == "war"
+            return EventConditionProgress(label: "\(Vassals.name(r, na))与\(Vassals.name(r, nb))交战", met: war, detail: war ? "激战中" : "和平")
+
+        case let .atPeace(sa, sb):
+            guard let na = nationId(r, specId: sa), let nb = nationId(r, specId: sb) else {
+                return EventConditionProgress(label: "和平状态", met: true, detail: "和平")
+            }
+            let peace = Wars.relation(r, na, nb)?.status.asString != "war"
+            return EventConditionProgress(label: "\(Vassals.name(r, na))与\(Vassals.name(r, nb))和平", met: peace, detail: peace ? "和平" : "交战")
+
+        case let .eventFired(eid):
+            let fired = !r.regimes.firedEvents[eid].isNull
+            return EventConditionProgress(label: "前置事件", met: fired, detail: fired ? "已发生" : "待发生")
+
+        case let .eventNotFired(eid):
+            let notFired = r.regimes.firedEvents[eid].isNull
+            return EventConditionProgress(label: "互斥分支", met: notFired, detail: notFired ? "未触发" : "已偏离")
+
+        case let .nationAlive(specId):
+            let alive = nationId(r, specId: specId).map { Vassals.alive(r, $0) } ?? false
+            return EventConditionProgress(label: "政权存续", met: alive, detail: alive ? "存活" : "已亡")
+
+        case let .nationDead(specId):
+            let dead = nationId(r, specId: specId).map { !Vassals.alive(r, $0) } ?? true
+            return EventConditionProgress(label: "政权倾覆", met: dead, detail: dead ? "已亡" : "仍存")
+
+        case let .minWarExhaustion(specId, threshold):
+            guard let nid = nationId(r, specId: specId) else {
+                return EventConditionProgress(label: "国内厌战", met: false, detail: "0%")
+            }
+            let ws = NuclearWarfare.warSupport(r, nationId: nid)
+            let exhaust = max(0.0, min(100.0, 100.0 - ws))
+            return EventConditionProgress(label: "\(Vassals.name(r, nid))厌战度", met: exhaust >= threshold, detail: "\(Int(exhaust))% / 需\(Int(threshold))%")
+
+        case let .seasonMonths(months):
+            let met = months.contains(ctx.curMonth)
+            return EventConditionProgress(label: "严冬时令", met: met, detail: met ? "\(ctx.curMonth)月(吻合)" : "当前\(ctx.curMonth)月")
+
+        case let .anyOf(subs):
+            var subRes = [EventConditionProgress]()
+            var anyMet = false
+            for s in subs {
+                let res = evaluateCondition(s, ctx: &ctx)
+                subRes.append(res)
+                if res.met { anyMet = true }
+            }
+            let joined = subRes.map { "\($0.label)(\($0.detail))" }.joined(separator: " 或 ")
+            return EventConditionProgress(label: "任一达成", met: anyMet, detail: joined)
+        }
+    }
+
+    /// 供局内「史实风云推演台」查询当前剧本所有待触发/已触发/已淘汰的历史事件及战局条件进度（#090）。
+    public static func upcomingEventStatuses(_ r: JS) -> [EventStatusSnapshot] {
+        guard UnitKinds.enabled, !r.regimes.isNull,
+              let scId = r.regimes.historicalScenarioId.optionalString,
+              let list = eventsByScenario[scId] else { return [] }
+        let curYear = HistoricalEra.displayYear(r)
+        let curMonth = (!r.life.isNull && !r.life.currentDate.isNull) ? max(1, min(12, r.life.currentDate.month.safeOptionalInt ?? 1)) : 1
+        var ctx = ConditionEvalContext(r: r, curYear: curYear, curMonth: curMonth)
+        var out = [EventStatusSnapshot]()
+        out.reserveCapacity(list.count)
+        for ev in list {
+            let fired = !r.regimes.firedEvents.isNull && !r.regimes.firedEvents[ev.id].isNull
+            let obs = !r.regimes.obsoleteEvents.isNull && !r.regimes.obsoleteEvents[ev.id].isNull
+            var progs = [EventConditionProgress]()
+            for c in ev.conditions {
+                progs.append(evaluateCondition(c, ctx: &ctx))
+            }
+            if let (wa, wb) = ev.requireAtWar {
+                progs.append(evaluateCondition(.atWar(wa, wb), ctx: &ctx))
+            }
+            let status: String
+            if fired { status = "fired" }
+            else if obs { status = "obsolete" }
+            else if !progs.isEmpty && progs.allSatisfy(\.met) { status = "ready" }
+            else { status = "pending" }
+            out.append(EventStatusSnapshot(
+                id: ev.id,
+                title: ev.title,
+                dateLabel: ev.dateLabel,
+                triggerYear: ev.triggerYear,
+                status: status,
+                conditions: progs
+            ))
+        }
+        return out
+    }
+
+    /// 供 `ArmyOrders` / `WarCouncil` 战前 60–90 日预布防读取即将爆发战事的战略重心（#079）。
+    public static func preWarStagingHints(_ r: JS, nationId nid: String) -> [String] {
+        guard UnitKinds.enabled, !r.regimes.isNull,
+              let scId = r.regimes.historicalScenarioId.optionalString,
+              let specId = r.regimes.historicalSpecIds[nid].optionalString else { return [] }
+        let curDay = r.world.day.safeOptionalInt ?? 0
+        var hints = [String]()
+        switch scId {
+        case "china_1931":
+            if specId == "roc" {
+                if r.regimes.firedEvents["jan28_shanghai_1932"].isNull && curDay <= 180 { hints.append(contentsOf: ["上海", "苏州", "南京"]) }
+                if r.regimes.firedEvents["songhu_1937"].isNull && curDay >= 420 { hints.append(contentsOf: ["上海", "北平", "天津", "南京"]) }
+            } else if specId == "japan" {
+                if r.regimes.firedEvents["mukden_1931"].isNull { hints.append(contentsOf: ["旅大", "平壤", "汉城"]) }
+                if r.regimes.firedEvents["jan28_shanghai_1932"].isNull && curDay >= 55 { hints.append(contentsOf: ["旅大", "台北", "上海"]) }
+            } else if specId == "northeast" {
+                hints.append(contentsOf: ["沈阳", "长春", "锦州", "哈尔滨"])
+            }
+        case "ww2_eve_1936":
+            if specId == "germany" { hints.append(contentsOf: ["柏林", "柯尼斯堡", "科隆"]) }
+            if specId == "poland" { hints.append(contentsOf: ["华沙", "克拉科夫", "波兹南"]) }
+            if specId == "france" { hints.append(contentsOf: ["巴黎", "梅斯", "色当", "里尔"]) }
+        case "ww2_europe_1939":
+            if specId == "germany" && r.regimes.firedEvents["barbarossa_1941"].isNull && curDay >= 420 {
+                hints.append(contentsOf: ["华沙", "柯尼斯堡", "布列斯特"])
+            } else if specId == "ussr" && r.regimes.firedEvents["barbarossa_1941"].isNull {
+                hints.append(contentsOf: ["明斯克", "基辅", "列宁格勒", "莫斯科"])
+            }
+        case "napoleon_1812":
+            if specId == "france" { hints.append(contentsOf: ["华沙", "维尔纽斯", "斯摩棱斯克", "莫斯科"]) }
+            if specId == "russia" { hints.append(contentsOf: ["斯摩棱斯克", "莫斯科", "圣彼得堡"]) }
+        case "sanguo_208":
+            if specId == "sunwu" || specId == "liubei" { hints.append(contentsOf: ["江夏", "襄阳", "建业", "柴桑"]) }
+            if specId == "caowei" { hints.append(contentsOf: ["襄阳", "许昌", "南郡"]) }
+        default:
+            break
+        }
+        return hints
+    }
+
+    private static func enqueueOrShowPendingModal(_ r: JS, ev: EventSpec, historical: Bool, resolvedChoiceIndex: Int? = nil) {
+        let obj = buildPendingModalObject(r, ev: ev, historical: historical, resolvedChoiceIndex: resolvedChoiceIndex)
+        if r.regimes.pendingEvent.isNull || r.regimes.pendingEvent.resolved.isTruthy {
+            r.regimes.pendingEvent = obj
+        } else {
+            if r.regimes.eventQueue.isNull || !r.regimes.eventQueue.isArray {
+                r.regimes.eventQueue = .array()
+            }
+            r.regimes.eventQueue.push(obj)
         }
     }
 
@@ -429,7 +878,7 @@ public enum HistoricalEvents {
         return (troops, icVal, provs)
     }
 
-    private static func storePendingModal(_ r: JS, ev: EventSpec, historical: Bool, resolvedChoiceIndex: Int? = nil) {
+    private static func buildPendingModalObject(_ r: JS, ev: EventSpec, historical: Bool, resolvedChoiceIndex: Int? = nil) -> JS {
         let obj = JS.object()
         obj.id = JS(ev.id)
         obj.title = JS(ev.title)
@@ -484,7 +933,11 @@ public enum HistoricalEvents {
                 return cObj
             })
         }
-        r.regimes.pendingEvent = obj
+        return obj
+    }
+
+    private static func storePendingModal(_ r: JS, ev: EventSpec, historical: Bool, resolvedChoiceIndex: Int? = nil) {
+        r.regimes.pendingEvent = buildPendingModalObject(r, ev: ev, historical: historical, resolvedChoiceIndex: resolvedChoiceIndex)
     }
 
     public static func pendingModal(_ r: JS) -> PendingModal? {
@@ -852,6 +1305,72 @@ public enum HistoricalEvents {
                         if cur > 0 { sp.population = JS(max(200.0, (cur * factor).rounded())) }
                     }
                 }
+            case "deploy_army":
+                // v17.4.0 定点部署精锐军团（#085）：deploy_army:specId:cityHint:troops:unitKey:armyName
+                if parts.count >= 4, let nid = nationId(r, specId: parts[1]), Vassals.alive(r, nid) {
+                    let hint = parts[2]
+                    let tr = max(1500, min(80000, Int(parts[3]) ?? 16000))
+                    let unitKey = parts.count >= 5 ? parts[4] : ""
+                    let armyName = parts.count >= 6 ? parts[5] : ""
+                    deployHistoricalArmyAtCity(r, nationId: nid, cityHint: hint, troops: tr, unitKey: unitKey, customName: armyName)
+                }
+            case "lock_war":
+                // v17.4.0 历史主战停战锁（#086）：lock_war:specA:specB:untilYear
+                if parts.count >= 4,
+                   let a = nationId(r, specId: parts[1]),
+                   let b = nationId(r, specId: parts[2]),
+                   let untilY = Int(parts[3]) {
+                    lockHistoricalWar(r, a: a, b: b, untilYear: untilY, reason: ev.title)
+                }
+            case "unlock_war":
+                // v17.4.0 解除历史停战锁（#086）：unlock_war:specA:specB
+                if parts.count >= 3,
+                   let a = nationId(r, specId: parts[1]),
+                   let b = nationId(r, specId: parts[2]) {
+                    unlockHistoricalWar(r, a: a, b: b)
+                }
+            case "transfer_front_army":
+                // v17.4.0 战区主力真实战略转移（#087，如长征北上/敦刻尔克撤回）：transfer_front_army:specId:destCityHint:count
+                if parts.count >= 3, let nid = nationId(r, specId: parts[1]), Vassals.alive(r, nid) {
+                    let destHint = parts[2]
+                    let cnt = parts.count >= 4 ? max(1, min(6, Int(parts[3]) ?? 2)) : 2
+                    transferFrontArmies(r, nationId: nid, destCityHint: destHint, count: cnt)
+                }
+            case "scorch_province":
+                // v17.4.0 焦土坚壁清野（#088，如莫斯科大火）：scorch_province:cityHint:pct
+                if parts.count >= 2 {
+                    let hint = parts[1]
+                    let pct = parts.count >= 3 ? max(15, min(85, Int(parts[2]) ?? 55)) : 55
+                    scorchProvinces(r, cityHint: hint, percent: pct)
+                }
+            case "annex_if_controlled":
+                // v17.4.0 仅在实控比例达标后吞并（#089）：annex_if_controlled:victorSpec:victimSpec:minRatioPct
+                if parts.count >= 4,
+                   let winner = nationId(r, specId: parts[1]),
+                   let victim = nationId(r, specId: parts[2]),
+                   let minPct = Double(parts[3]),
+                   winner != victim, Vassals.alive(r, winner), Vassals.alive(r, victim) {
+                    var ctx = ConditionEvalContext(r: r, curYear: HistoricalEra.displayYear(r), curMonth: 1)
+                    if evaluateCondition(.occupiedRatio(attackerSpec: parts[1], victimSpec: parts[2], minRatio: minPct / 100.0), ctx: &ctx).met {
+                        annexNation(r, winner: winner, victim: victim)
+                    }
+                }
+            case "form_union":
+                // v17.4.0 国家合并成联邦/统一阵营（#089）：form_union:leaderSpec:memberSpec:unionName
+                if parts.count >= 3,
+                   let leader = nationId(r, specId: parts[1]),
+                   let member = nationId(r, specId: parts[2]),
+                   leader != member, Vassals.alive(r, leader), Vassals.alive(r, member) {
+                    annexNation(r, winner: leader, victim: member)
+                    if parts.count >= 4, !parts[3].isEmpty,
+                       let nat = r.world.nations.asArray.first(where: { $0.id.asString == leader }) {
+                        nat.name = JS(parts[3])
+                        if !r.civilization.isNull && !r.civilization.nations[leader].isNull {
+                            r.civilization.nations[leader].name.value = JS(parts[3])
+                            r.civilization.nations[leader].name.custom = JS(parts[3])
+                        }
+                    }
+                }
             default:
                 break
             }
@@ -1002,6 +1521,9 @@ public enum HistoricalEvents {
     }
 
     private static func forceHistoricalWar(_ r: JS, attacker: String, defender: String, callAllies: Bool, reason: String) {
+        // v17.4.0 被宣战或主动开战时自动解除永久中立锁，避免挨打不还手（#099）
+        if isPermanentNeutral(r, nationId: attacker) { setPermanentNeutral(r, nationId: attacker, neutral: false) }
+        if isPermanentNeutral(r, nationId: defender) { setPermanentNeutral(r, nationId: defender, neutral: false) }
         if Wars.relation(r, attacker, defender)?.status.asString == "war" { return }
         DiplomacyDeep.breakTreatiesOnWar(r, attacker, defender)
         DiplomacyDeep.adjustOpinionMod(r, attacker, defender, delta: -60)
@@ -1041,9 +1563,145 @@ public enum HistoricalEvents {
         DiplomacyBridge.reconcile(r)
     }
 
-    // MARK: - v17.1.0 因果建国、精确割地与边防筑垒算子
+    // MARK: - v17.4.0 因果建国（彻底根治静默失败与伪满不停战）、定点部署、战略迁徙与焦土算子
 
-    /// 在地图上真实建立历史傀儡国（例如九一八之后在东北划地建立「伪满洲国」，由爱新觉罗·溥仪出任执政、归属日本附庸并立起旗帜与驻军）。
+    /// 按关键词查找目标州（优先己方实控，其次最近己方海港/边境州，确保兵力落位真实可战）。
+    public static func locateProvinceByHint(_ r: JS, nationId nid: String, cityHint: String, allowAnyController: Bool = false) -> JS? {
+        let hints = cityHint.split(separator: "/").map(String.init).filter { !$0.isEmpty }
+        let allProvs = r.world.provinces.asArray
+        var cityNamesByProv = [String: [String]]()
+        for c in r.world.cities.asArray {
+            if let pid = c.provinceId.optionalString, let nm = c.name.optionalString {
+                cityNamesByProv[pid, default: []].append(nm)
+            }
+        }
+        // 1. 优先匹配本国实控的关键词要城
+        for h in hints {
+            if let hit = allProvs.first(where: { p in
+                guard p.controller.optionalString == nid else { return false }
+                let pn = p.name.optionalString ?? ""
+                return pn.contains(h) || (cityNamesByProv[p.id.asString]?.contains(where: { $0.contains(h) }) == true)
+            }) {
+                return hit
+            }
+        }
+        // 2. 次选：在全图找到关键词地理坐标，返回距离该坐标最近的本国实控州（如日军在上海登陆前集结至最近海港/桥头堡）
+        var geoTarget: JS? = nil
+        for h in hints {
+            if let hit = allProvs.first(where: { p in
+                let pn = p.name.optionalString ?? ""
+                return pn.contains(h) || (cityNamesByProv[p.id.asString]?.contains(where: { $0.contains(h) }) == true)
+            }) {
+                geoTarget = hit
+                break
+            }
+        }
+        if allowAnyController, let geoTarget { return geoTarget }
+        let owned = allProvs.filter { $0.controller.optionalString == nid }
+        if let geoTarget, !owned.isEmpty {
+            let tx = geoTarget.center.x.asNumber, ty = geoTarget.center.y.asNumber
+            return owned.min { a, b in
+                hypot(a.center.x.asNumber - tx, a.center.y.asNumber - ty) < hypot(b.center.x.asNumber - tx, b.center.y.asNumber - ty)
+            }
+        }
+        if let capPid = Rebellion.capitalProvince(r, nid),
+           let capP = owned.first(where: { $0.id.asString == capPid }) {
+            return capP
+        }
+        return owned.first
+    }
+
+    /// v17.4.0 定点部署精锐军团（#077 / #085）：在指定城市/最近己方桥头堡直接部署具名部队，并可选绑定现代/古代兵种。
+    @discardableResult
+    public static func deployHistoricalArmyAtCity(
+        _ r: JS,
+        nationId nid: String,
+        cityHint: String,
+        troops: Int,
+        unitKey: String = "",
+        customName: String = ""
+    ) -> String? {
+        guard let targetProv = locateProvinceByHint(r, nationId: nid, cityHint: cityHint) else { return nil }
+        let pid = targetProv.id.asString
+        let beforeCount = r.world.armies.length
+        _ = Armies.create(r, nation: nid, home: pid, kind: "emergency")
+        guard r.world.armies.length > beforeCount else { return nil }
+        let a = r.world.armies[r.world.armies.length - 1]
+        let aid = a.id.asString
+        a.troops = JS(troops)
+        a.morale = JS(90.0)
+        a.supplies = JS(100.0)
+        if !customName.isEmpty { a.name = JS(customName) }
+        if !r.tactics.isNull && !r.tactics.forces[aid].isNull {
+            r.tactics.forces[aid].fullStrength = JS(troops)
+        }
+        if !unitKey.isEmpty, UnitKinds.byKey[unitKey] != nil {
+            if r.units.isNull { r.units = .object() }
+            r.units[aid] = JS(unitKey)
+        }
+        MilitaryDoctrines.assignHistoricalCommanders(r)
+        return aid
+    }
+
+    /// v17.4.0 战区主力真实战略迁徙（#087）：将指定势力的非交战主力有序转进至目标要地（如长征至延安、敦刻尔克撤回英伦）。
+    private static func transferFrontArmies(_ r: JS, nationId nid: String, destCityHint: String, count: Int) {
+        guard let destProv = locateProvinceByHint(r, nationId: nid, cityHint: destCityHint) else { return }
+        let destPid = destProv.id.asString
+        let destCell = Armies.homeCells[destPid]
+        let armies = r.world.armies.asArray.filter {
+            $0.nationId.optionalString == nid && $0.status.asString != "destroyed" && $0.provinceId.optionalString != destPid
+        }.sorted { $0.troops.asNumber > $1.troops.asNumber }
+        for a in armies.prefix(count) {
+            let aid = a.id.asString
+            a.provinceId = JS(destPid)
+            a.status = JS("idle")
+            if let cell = destCell, !r.armyPositions.isNull && !r.armyPositions.records.isNull {
+                let t = JS.object()
+                t.version = JS(1); t.armyId = JS(aid); t.origin = destProv.center.clone(); t.nodes = .array([JS(cell)])
+                t.leg = JS(0); t.offset = JS(0); t.crossed = JS(false); t.status = JS("arrived")
+                r.armyPositions.records[aid] = t
+            }
+            if !r.armyAutonomy.isNull && !r.armyAutonomy.armies[aid].isNull {
+                r.armyAutonomy.armies[aid].targetId = JS(destPid)
+            }
+        }
+        if !r.armyPositions.isNull { Vassals.bump(r.armyPositions) }
+    }
+
+    /// v17.4.0 焦土坚壁清野算子（#088）：真实削减目标城池及周边州郡粮储/补给上限并重创当地滞留敌军补给。
+    private static func scorchProvinces(_ r: JS, cityHint: String, percent: Int) {
+        let hints = cityHint.split(separator: "/").map(String.init).filter { !$0.isEmpty }
+        var ctx = ConditionEvalContext(r: r, curYear: HistoricalEra.displayYear(r), curMonth: 1)
+        let matched = ctx.matchingProvinces(keywords: hints)
+        guard !matched.isEmpty else { return }
+        let factor = max(0.15, 1.0 - Double(percent) / 100.0)
+        var scorchedIds = Set<String>()
+        for p in matched {
+            scorchedIds.insert(p.id.asString)
+            for nb in p.neighbors.asArray.prefix(3) { scorchedIds.insert(nb.asString) }
+        }
+        if !r.world.statecraft.isNull && !r.world.statecraft.provinces.isNull {
+            for sp in r.world.statecraft.provinces.asArray where scorchedIds.contains(sp.provinceId.asString) {
+                let g = sp.grain.optionalNumber ?? 0
+                if g > 0 { sp.grain = JS((g * factor).rounded()) }
+            }
+        }
+        // 当地驻留军队补给暴跌，直接体现「莫斯科空城大火」的惨痛后勤打击！
+        for a in r.world.armies.asArray where a.status.asString != "destroyed" {
+            if let pid = a.provinceId.optionalString, scorchedIds.contains(pid) {
+                let sup = a.supplies.optionalNumber ?? 80
+                a.supplies = JS(max(8.0, sup * factor))
+                let mor = a.morale.optionalNumber ?? 75
+                a.morale = JS(max(20.0, mor - Double(percent) * 0.28))
+            }
+        }
+    }
+
+    /// v17.4.0 彻底重构真实傀儡建国（#073 / #075 / #100）：
+    /// 1. 优先吸纳宗主国已占领的源国失地（`controller == overlord && legalOwner == source`）与锚点要城；
+    /// 2. 强制确保首州含城池（满足 `Founding.foundState` 首都校验，绝不静默返回 nil！）；
+    /// 3. 建国前统一划拨 `controller` 与 `legalOwner` 至 `parentId`，建国后同步全部城池归属、首都标与即时战线重算；
+    /// 4. 绝不令宗主国与源国异常停战，新傀儡自动继承宗主国对源国及同战区敌国的战争状态！
     @discardableResult
     private static func createHistoricalPuppetState(
         _ r: JS,
@@ -1069,84 +1727,139 @@ public enum HistoricalEvents {
             return existingId
         }
 
-        // 候选领土来源：优先从 source 实控领土中选取（靠近 capitalHint 或靠近 overlord 边界）；
-        // 若 source 已被 overlord 吞并大半（例如关东军已占领东三省），则从 overlord 在该片区的非都城州郡中划出！
         let allProvs = r.world.provinces.asArray
-        let sourceProvs = allProvs.filter { $0.controller.optionalString == source }
+        let allCities = r.world.cities.asArray
+        let provHasCity = Set(allCities.compactMap(\.provinceId.optionalString))
         let overlordCapId = r.world.nations.asArray.first(where: { $0.id.asString == overlord })?.capitalId.optionalString
-        let overlordCapProv = overlordCapId.flatMap { cid in r.world.cities.asArray.first(where: { $0.id.asString == cid })?.provinceId.optionalString }
+        let overlordCapProv = overlordCapId.flatMap { cid in allCities.first(where: { $0.id.asString == cid })?.provinceId.optionalString }
+        let sourceProvs = allProvs.filter { $0.controller.optionalString == source }
         let sourceCapId = r.world.nations.asArray.first(where: { $0.id.asString == source })?.capitalId.optionalString
-        let sourceCapProv = sourceCapId.flatMap { cid in r.world.cities.asArray.first(where: { $0.id.asString == cid })?.provinceId.optionalString }
+        let sourceCapProv = sourceCapId.flatMap { cid in allCities.first(where: { $0.id.asString == cid })?.provinceId.optionalString }
 
-        // 先尝试按 capitalHint 在全图定位地理锚点（如「长春」「沈阳」「布拉迪斯拉发」「维希」「萨格勒布」）
+        // 定位地理锚点（长春/沈阳/哈尔滨/维希/布拉迪斯拉发等）
         let hints = capitalHint.split(separator: "/").map(String.init).filter { !$0.isEmpty }
         var anchor: JS? = nil
         for h in hints {
             if let hit = allProvs.first(where: { p in
                 let ctrl = p.controller.optionalString ?? ""
-                guard ctrl == source || ctrl == overlord else { return false }
+                let legal = p.legalOwner.optionalString ?? ""
+                guard ctrl == overlord || ctrl == source || legal == source else { return false }
                 let pn = p.name.optionalString ?? ""
                 if pn.contains(h) { return true }
                 let pid = p.id.asString
-                return r.world.cities.asArray.contains { $0.provinceId.asString == pid && ($0.name.optionalString ?? "").contains(h) }
+                return allCities.contains { $0.provinceId.asString == pid && ($0.name.optionalString ?? "").contains(h) }
             }) {
                 anchor = hit
                 break
             }
         }
 
-        // 汇总可划出的候选池（支持 source 与 overlord 共同拼出完整历史傀儡疆域，保留双方至少 1 座都城州）
-        var pool = [JS]()
-        var parentId = source
-        if sourceProvs.count >= 2 {
-            pool = sourceProvs
-            parentId = source
-        } else {
-            let overNonCap = allProvs.filter { $0.controller.optionalString == overlord && $0.id.optionalString != overlordCapProv }
-            pool = overNonCap
-            parentId = overlord
+        // 核心池：优先收集「宗主国已占领的原源国领土」+「锚点附近由宗主/源国控制的非宗主首都州」
+        let occupiedFromSource = allProvs.filter {
+            $0.controller.optionalString == overlord && $0.legalOwner.optionalString == source && $0.id.optionalString != overlordCapProv
         }
-        guard !pool.isEmpty else { return nil }
+        let overlordNonCap = allProvs.filter {
+            $0.controller.optionalString == overlord && $0.id.optionalString != overlordCapProv
+        }
+        let sourceNonCap = sourceProvs.filter { $0.id.optionalString != sourceCapProv }
 
-        // 确定参考中心点：优先锚点城市，其次靠近宗主国（或按东北方向）
+        var combinedPool = [JS]()
+        var seenPids = Set<String>()
+        func addToPool(_ list: [JS]) {
+            for p in list where seenPids.insert(p.id.asString).inserted {
+                combinedPool.append(p)
+            }
+        }
+        // 优先用宗主国已占领的源国土地建立傀儡（如关东军打下的东北），不足时再从源国邻近要城补足，最后兜底宗主非都城州
+        addToPool(occupiedFromSource)
+        if let anchor, anchor.id.optionalString != overlordCapProv {
+            let aCtrl = anchor.controller.optionalString ?? ""
+            if aCtrl == overlord || (aCtrl == source && sourceProvs.count >= 2) {
+                addToPool([anchor])
+            }
+        }
+        if combinedPool.count < 3 {
+            if sourceProvs.count >= 3 {
+                addToPool(sourceNonCap)
+            } else if sourceProvs.count >= 2 {
+                addToPool(sourceNonCap)
+            }
+        }
+        if combinedPool.isEmpty {
+            addToPool(overlordNonCap)
+        }
+        guard !combinedPool.isEmpty else { return nil }
+
         let refX: Double
         let refY: Double
         if let anchor {
             refX = anchor.center.x.asNumber
             refY = anchor.center.y.asNumber
         } else {
-            let overProvs = allProvs.filter { $0.controller.optionalString == overlord }
-            refX = overProvs.isEmpty ? pool[0].center.x.asNumber : overProvs.reduce(0.0) { $0 + $1.center.x.asNumber } / Double(overProvs.count)
-            refY = overProvs.isEmpty ? pool[0].center.y.asNumber : overProvs.reduce(0.0) { $0 + $1.center.y.asNumber } / Double(overProvs.count)
+            refX = combinedPool.reduce(0.0) { $0 + $1.center.x.asNumber } / Double(combinedPool.count)
+            refY = combinedPool.reduce(0.0) { $0 + $1.center.y.asNumber } / Double(combinedPool.count)
         }
 
-        // 保证宗主国/源国都城不被掏空（若仅 2 州且含源国都城，仍保留源国至少 1 州；若源国仅 1 州则不夺宗主都城）
-        let eligible = pool.filter { p in
-            let pid = p.id.asString
-            if pid == overlordCapProv { return false }
-            if parentId == source && sourceProvs.count > 1 && pid == sourceCapProv && sourceProvs.count <= 2 { return false }
-            return true
-        }
-        guard !eligible.isEmpty else { return nil }
-
-        let desiredCount = max(2, min(eligible.count, Int((Double(pool.count) * Double(percent) / 100.0).rounded())))
-        let maxTake = (parentId == source && sourceProvs.count > 1) ? max(1, min(desiredCount, sourceProvs.count - 1)) : max(1, min(desiredCount, eligible.count))
-        let sorted = eligible.sorted { a, b in
+        // 排序：1) 含城池且命中锚点优先；2) 宗主已占领失地优先；3) 距离锚点由近及远
+        let sorted = combinedPool.sorted { a, b in
+            let aid = a.id.asString, bid = b.id.asString
+            let aHasCity = provHasCity.contains(aid), bHasCity = provHasCity.contains(bid)
             if let anchor {
-                if a.id.asString == anchor.id.asString { return true }
-                if b.id.asString == anchor.id.asString { return false }
+                if aid == anchor.id.asString && aHasCity { return true }
+                if bid == anchor.id.asString && bHasCity { return false }
             }
-            let da = hypot(a.center.x.asNumber - refX, a.center.y.asNumber - refY)
-            let db = hypot(b.center.x.asNumber - refX, b.center.y.asNumber - refY)
-            return da < db
+            let aOcc = (a.controller.optionalString == overlord && a.legalOwner.optionalString == source)
+            let bOcc = (b.controller.optionalString == overlord && b.legalOwner.optionalString == source)
+            if aOcc != bOcc { return aOcc }
+            return hypot(a.center.x.asNumber - refX, a.center.y.asNumber - refY) < hypot(b.center.x.asNumber - refX, b.center.y.asNumber - refY)
         }
-        let chosenProvs = Array(sorted.prefix(maxTake))
-        let provIds = chosenProvs.map(\.id.asString)
-        guard !provIds.isEmpty else { return nil }
 
-        // 调用标准 Founding.foundState 在引擎中创建完整合法国家实体
+        let targetBasis = max(occupiedFromSource.count, combinedPool.count)
+        let desiredCount = max(2, min(sorted.count, Int((Double(targetBasis) * Double(percent) / 100.0).rounded())))
+        var chosenProvs = Array(sorted.prefix(max(1, desiredCount)))
+        // 保护源国：若从源国现控领土划地且源国仍存，确保保留源国至少 1 州（避免误触发全境沦陷灭国停战！）
+        if sourceProvs.count >= 2 {
+            let sourceChosen = chosenProvs.filter { $0.controller.optionalString == source }
+            if sourceChosen.count >= sourceProvs.count {
+                if let keepOne = sourceChosen.last {
+                    chosenProvs.removeAll { $0.id.asString == keepOne.id.asString }
+                }
+            }
+        }
+        // 绝对保障：所选州列表必须至少包含 1 个拥有真实城池的州放在首位，否则 Founding.foundState 会静默返回空对象！
+        if !chosenProvs.contains(where: { provHasCity.contains($0.id.asString) }) {
+            if let withCity = sorted.first(where: { provHasCity.contains($0.id.asString) })
+                ?? overlordNonCap.first(where: { provHasCity.contains($0.id.asString) }) {
+                chosenProvs.insert(withCity, at: 0)
+            }
+        } else if let firstCityIdx = chosenProvs.firstIndex(where: { provHasCity.contains($0.id.asString) }), firstCityIdx > 0 {
+            let capProv = chosenProvs.remove(at: firstCityIdx)
+            chosenProvs.insert(capProv, at: 0)
+        }
+        guard !chosenProvs.isEmpty else { return nil }
+
+        // 以宗主国（或仍存活源国）作为建国母体，并先统一划拨控制权与法理权，确保 Founding.foundState 100% 合法建国！
+        let parentId = Vassals.alive(r, overlord) ? overlord : source
+        for p in chosenProvs {
+            p.controller = JS(parentId)
+            p.legalOwner = JS(parentId)
+        }
+        let provIds = chosenProvs.map(\.id.asString)
+
         let created = Founding.foundState(r, parent: parentId, provinces: provIds, reason: reason, family: nil)
         guard let newNid = created.nationId.optionalString ?? created.id.optionalString, !newNid.isEmpty else { return nil }
+
+        // 同步全部划入州郡与城池归属、明确首都标志（彻底消除城池归属错位与地图刷新延迟 #100）
+        let takenSet = Set(provIds)
+        for p in chosenProvs {
+            p.controller = JS(newNid)
+            p.legalOwner = JS(newNid)
+        }
+        let newCapId = r.world.nations.asArray.first(where: { $0.id.asString == newNid })?.capitalId.optionalString
+        for c in r.world.cities.asArray where takenSet.contains(c.provinceId.asString) {
+            c.nationId = JS(newNid)
+            c.isCapital = JS(c.id.optionalString == newCapId)
+        }
 
         // 写入精准史实国名、国色、政体、现代政权体制与执政官姓名
         if let nat = r.world.nations.asArray.first(where: { $0.id.asString == newNid }) {
@@ -1176,30 +1889,48 @@ public enum HistoricalEvents {
                     role.title = JS(rulerTitle)
                 }
             }
+            if rulerId > 0, !r.people.persons[String(rulerId)].isNull {
+                r.people.persons[String(rulerId)].name = JS(rulerName)
+                r.people.persons[String(rulerId)].family = JS("")
+            }
             if let reigns = r.chronicle.leaders[newNid].isArray ? r.chronicle.leaders[newNid].asArray : nil, let last = reigns.last {
                 last.name = JS(rulerName)
                 last.regnalName = JS(rulerName)
             }
         }
 
-        // 注册历史剧本 specId 映射，令后续事件链可直接引用新成立的傀儡国
+        // 注册历史剧本 specId 映射与初始州数
         if r.regimes.historicalSpecToNation.isNull { r.regimes.historicalSpecToNation = .object() }
         if r.regimes.historicalSpecIds.isNull { r.regimes.historicalSpecIds = .object() }
         r.regimes.historicalSpecToNation[newSpecId] = JS(newNid)
         r.regimes.historicalSpecIds[newNid] = JS(newSpecId)
+        if !r.regimes.initialProvCounts.isNull {
+            r.regimes.initialProvCounts[newNid] = JS(provIds.count)
+        }
 
-        // 停火（若宗主与新建傀儡间存在异常交战）并建立宗主附庸 + 锁盟 + 驻防兵团
+        // 建立宗主附庸 + 锁盟 + 驻防兵团（绝不对 overlord↔source 停战！反而让新傀儡协同宗主继续对敌作战 #075）
         forceHistoricalPeace(r, a: overlord, b: newNid)
         makeHistoricalVassal(r, overlord: overlord, vassal: newNid, tributeRate: 0.22)
         joinOrCreateHistoricalAlliance(r, leader: overlord, joiner: newNid, locked: isHistoricalRoute(r))
-        spawnHistoricalArmy(r, nationId: newNid, troops: 14000, customName: "\(name)警备军")
+        // 傀儡自动继承宗主国当前对原敌国（如东北军/中国/反法同盟）的活跃战争状态
+        for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" {
+            let ra = rel.a.asString, rb = rel.b.asString
+            let foe = (ra == overlord) ? rb : ((rb == overlord) ? ra : nil)
+            if let foe, foe != newNid, Vassals.alive(r, foe) {
+                forceHistoricalWar(r, attacker: newNid, defender: foe, callAllies: false, reason: "\(name)协同宗主作战")
+            }
+        }
+        _ = deployHistoricalArmyAtCity(r, nationId: newNid, cityHint: capitalHint, troops: 16000, customName: "\(name)警备军")
         if !r.finance.isNull && !r.finance.nations[newNid].isNull {
             let curG = r.finance.nations[newNid].gold.optionalNumber ?? 0
-            r.finance.nations[newNid].gold = JS(max(curG, 450.0))
+            r.finance.nations[newNid].gold = JS(max(curG, 550.0))
         }
+        Wars.reconcileCore(r)
+        Wars.reconcileParticipants(r)
         War26.reconcileForces(r, [])
         if Naval.sea != nil { Naval.reconcileLandOwners(r) }
         DiplomacyBridge.reconcile(r)
+        Vassals.bump(r.world)
         return newNid
     }
 

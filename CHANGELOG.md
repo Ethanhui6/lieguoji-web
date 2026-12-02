@@ -1,5 +1,29 @@
 # 更新日志
 
+## 17.4.0 (Build 218)
+
+### 形势驱动历史事件引擎 × 傀儡建国与异常停战根治 × 淞沪/要城战前预布防 × 史记风云推演台与三档史实自由度
+
+#### 1. 形势驱动历史事件引擎与全 271 项事件地理审计（`HistoricalEvents.swift`, `HistoricalEventsCatalog.swift`, `HistoricalEventsCatalogV171.swift`）
+- **13 类结构化形势条件（`EventCondition`）与过期淘汰（`obsoleteIf` / `maxYear`）**：事件触发不再死按日历穿越弹窗，支持控制要城、战区占领率、兵临城下（N 跳邻州）、领土规模、交战/和平、事件前置/互斥、政权存亡、厌战度、严冬时令及 `anyOf` 组合；超过合理年代或局势彻底偏离时自动归档淘汰。
+- **根治三大典型穿越 Bug**：
+  - `manchukuo_1932`：须日军实控东北 ≥2 要城或占领率 ≥55% 方才触发，并支持东北全境沦陷（`allowDeadTarget: true`）后正常成立。
+  - `moscow_fire_1812` & `russian_winter_1812`：拆分为独立事件；莫斯科大火仅在法军真正占领或兵临莫斯科 1 跳内触发，并真实执行 `scorch_province` 烧毁 65% 粮储与当地补给；俄国严冬须处于 11–2 月且法军深入俄境 ≥10%。
+  - 全面审计 12 剧本全部 271 项事件，通过 `enrichSituationEvents` 为 69+ 地理战役/投降/革命/反攻事件（波兰瓜分、维希法国、敦刻尔克、列宁格勒、斯大林格勒、南京/武汉/长沙、布列斯特和约、赤壁/采石矶等）补齐实时地图战局门控。
+- **新增 7 枚事件机械算子**：`deploy_army`、`lock_war`、`unlock_war`、`transfer_front_army`、`scorch_province`、`annex_if_controlled`、`form_union`，同步补全 `HistoricalEventModal.swift` 精准中文效果芯片与 `eventQueue` 同日多事件平滑出队机制。
+
+#### 2. 根治傀儡建国静默失败、异常停战与永久中立死锁（`HistoricalEvents.swift`, `PeaceBridge.swift`, `Commands.swift`）
+- **彻底重构 `createHistoricalPuppetState`**：优先吸纳宗主国已占领的原源国领土与锚点要城，强制将含城池州排在首位以满足 `Founding.foundState` 首都校验，统一划拨 `controller`/`legalOwner`、城池归属、首都标、溥仪执政信息并立即重算战线与版图，消除建国静默失败与 1 月刷新延迟。
+- **历史主战停战锁（`historicalWarLock`）**：接入 `PeaceBridge.advance`，九一八/全面抗战/二战/拿破仑等主战在锁定期内严禁 AI 中途白和或异常停火（不阻挡玩家手动停战或一方彻底亡国）；新建傀儡自动继承宗主国对敌战争状态并部署警备军，绝不诱发宗主与源国停火。
+- **永久中立遇袭自动解锁**：修复 `isPermanentNeutral` 回退默认名录覆盖解锁状态的问题，玩家或事件向永久中立国宣战时显式写入 `false` 立即解锁应战。
+
+#### 3. 根治淞沪/要城唱空城计与 AI 战前预布防协同（`HistoricalScenarios.swift`, `WarCouncil.swift`, `ArmyOrders.swift`）
+- **开局战略先遣驻防**：`china_1931` 开局在沪宁/东北/旅大预置驻沪第十九路军、中央教导总队、东北边防军与关东军先遣师团；同步覆盖 `napoleon_1812`、`ww2_europe_1939`、`ww2_asia_1941` 核心前线集群。
+- **AI 战前预警与作战升级**：和平期提前 60–90 日向预警要城调兵布防；28 座战略要城与工业大港写入 `strategicMustHold` 必守集；跨海作战优先在最近己方海港集结登船；多线大战按威胁动态均衡纵队；战时后方闲置满 15 日强制轮换上前线；围城进度 ≥45% 锁定攻城军团不中途撤离。
+
+#### 4. 「史记 · 风云推演台」与三档「史实自由度」（`WorldSheets.swift`, `GameModel.swift`, `Service.swift`, `NativeHost.swift`, `V174OverhaulTests.swift`）
+- 在「史记」抽屉新增严格遵循 V17.2+ 宣纸规范的「风云推演台」页签，支持局内切换「严格史实 / 动态推演 / 彻底沙盒」三档自由度并逐条检视待发历史事件的形势条件进度；新增 `V174OverhaulTests` 完整守护上述 5 大核心场景。
+
 ## 17.3.0 (Build 217)
 
 ### 建世页宋韵 UI/UX 全面重塑 × 预览图四级缓存秒开引擎 × 全屏捏合详览与种子簿 × 六大地形格局海平面精准校准

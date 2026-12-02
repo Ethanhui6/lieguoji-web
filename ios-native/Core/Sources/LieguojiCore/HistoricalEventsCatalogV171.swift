@@ -1169,19 +1169,27 @@ extension HistoricalEvents {
         EventSpec(
             id: "moscow_fire_1812",
             scenarioIds: ["napoleon_1812"],
-            triggerYear: 1812, triggerMonth: 9, minDay: 88,
-            title: "莫斯科大火 · 空城困局",
+            triggerYear: 1812, triggerMonth: 9, minDay: 50,
+            title: "莫斯科大火 · 空城焦土",
             headline: "「放弃莫斯科，但保全了俄罗斯军队！」克里姆林宫外火海连天",
             dateLabel: "1812 年 9 月 14 日",
-            body: "博罗季诺血战后，库图佐夫在菲利军事会议毅然决定放弃莫斯科以保全俄军主力。拿破仑进占的却是一座冲天大火中的空城，沙皇亚历山大一世拒绝一切和谈！",
-            effectSummary: "史实：俄军在塔鲁季诺整补士气 +24、法军陷入严冬困境；架空：拿破仑在莫斯科整军过冬颁布农奴解放令。",
+            body: "博罗季诺血战后，库图佐夫在菲利军事会议毅然决定放弃莫斯科并实行彻底坚壁清野。法军刚逼近莫斯科便遭遇冲天大火与粮秣尽毁的绝境，沙皇亚历山大一世拒绝一切和谈！",
+            effectSummary: "史实：焦土烧毁莫斯科周边 65% 粮储与补给、俄法锁战至 1814、俄军在塔鲁季诺整补增编哥萨克；架空：法军南下乌克兰富庶粮仓过冬。",
             illustration: "event_winter_1812",
             actorSpecId: "russia", targetSpecId: "france",
             choices: [
-                Choice(title: "弃城保军 · 绝不与入侵者议和（史实）", subtitle: "俄军在塔鲁季诺养精蓄锐（士气 +24、增编哥萨克骑兵）", isHistorical: true, effectCode: "spawn_army:russia:14000:塔鲁季诺哥萨克兵团|morale:russia:24|morale:france:-14|buff:russia:卫国誓死不和:20:24:1.12:0:150"),
-                Choice(title: "拿破仑提前南下乌克兰富庶粮仓过冬（架空）", subtitle: "法军避开荒芜旧道，保全大军团元气并补充军饷", isHistorical: false, effectCode: "gold:france:380|buff:france:南线粮仓整军:18:18:1.12:0:140"),
+                Choice(title: "弃城焚都 · 绝不与入侵者议和（史实）", subtitle: "莫斯科化作焦土空城，切断法军补给并在塔鲁季诺增编哥萨克", isHistorical: true, effectCode: "scorch_province:莫斯科/斯摩棱斯克:65|lock_war:france:russia:1814|spawn_army:russia:14000:塔鲁季诺哥萨克兵团|morale:russia:24|morale:france:-20|buff:russia:卫国誓死不和:20:28:1.12:0:150"),
+                Choice(title: "拿破仑提前南下乌克兰富庶粮仓过冬（架空）", subtitle: "法军避开焦土旧道，保全大军团元气并补充军饷", isHistorical: false, effectCode: "gold:france:380|buff:france:南线粮仓整军:18:18:1.12:0:140"),
             ],
-            requireAtWar: ("france", "russia")
+            requireAtWar: ("france", "russia"),
+            conditions: [
+                .atWar("france", "russia"),
+                .anyOf([
+                    .controlsCity(specId: "france", keywords: ["莫斯科", "Moscow"], minMatches: 1),
+                    .armyNearCity(specId: "france", keywords: ["莫斯科", "Moscow"], maxHops: 1),
+                ]),
+            ],
+            maxYear: 1815
         ),
         EventSpec(
             id: "berezina_crossing_1812",

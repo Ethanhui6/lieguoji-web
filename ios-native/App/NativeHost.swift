@@ -1966,6 +1966,12 @@ actor NativeHost {
     func setHistoricalRoute(_ route: String) async -> (ok: Bool, reason: String, state: Data?) {
         await command("setHistoricalRoute", ["route": route])
     }
+    func setHistoricalFreedom(_ mode: String) async -> (ok: Bool, reason: String, state: Data?) {
+        await command("setHistoricalFreedom", ["mode": mode])
+    }
+    func historicalEventStatuses() async -> Data? {
+        await call("historicalEventStatuses", [:]).data
+    }
     func setDoctrine(nation: Int, doctrineId: String) async -> (ok: Bool, reason: String, state: Data?) {
         await command("setDoctrine", ["n": nation, "doctrineId": doctrineId])
     }

@@ -1598,7 +1598,40 @@ public enum HistoricalScenarios {
         applyOpeningAlliances(run: r, scenario: scenario, specIdToNationId: specIdToNationId, locked: route != "sandbox")
         applyOpeningVassals(run: r, scenario: scenario, specIdToNationId: specIdToNationId)
         applyOpeningWars(run: r, scenario: scenario, specIdToNationId: specIdToNationId, engine: engine ?? Session.engine)
+        deployOpeningStrategicGarrisons(run: r, scenario: scenario, specIdToNationId: specIdToNationId)
         MilitaryDoctrines.assignHistoricalCommanders(r)
+    }
+
+    /// v17.4.0 剧本开局关键战区战略先遣部署（#077）：
+    /// 彻底解决淞沪无兵在上海、沈阳/华沙/莫斯科开局唱空城计等历史沉浸硬伤。
+    private static func deployOpeningStrategicGarrisons(
+        run r: JS,
+        scenario: HistoricalScenario,
+        specIdToNationId: [String: String]
+    ) {
+        func deploy(_ specId: String, cityHint: String, troops: Int, name: String) {
+            guard let nid = specIdToNationId[specId], Vassals.alive(r, nid) else { return }
+            _ = HistoricalEvents.deployHistoricalArmyAtCity(r, nationId: nid, cityHint: cityHint, troops: troops, customName: name)
+        }
+        switch scenario.id {
+        case "china_1931":
+            deploy("roc", cityHint: "上海/苏州", troops: 18000, name: "驻沪第十九路军")
+            deploy("roc", cityHint: "武汉/南京", troops: 20000, name: "中央教导总队")
+            deploy("northeast", cityHint: "沈阳/长春/锦州", troops: 22000, name: "东北边防军主力旅")
+            deploy("japan", cityHint: "旅大/平壤/汉城", troops: 24000, name: "日本关东军先遣师团")
+        case "napoleon_1812":
+            deploy("france", cityHint: "华沙/柯尼斯堡/维尔纽斯", troops: 34000, name: "法兰西大军团先锋军")
+            deploy("russia", cityHint: "莫斯科/斯摩棱斯克", troops: 30000, name: "俄罗斯帝国西部第一集团军")
+        case "ww2_europe_1939":
+            deploy("germany", cityHint: "柏林/柯尼斯堡/布雷斯劳", troops: 32000, name: "古德里安第十九装甲军")
+            deploy("france", cityHint: "梅斯/斯特拉斯堡/巴黎", troops: 26000, name: "马奇诺防线第一集团军")
+            deploy("poland", cityHint: "华沙/克拉科夫", troops: 22000, name: "波兰波兹南集群")
+        case "ww2_asia_1941":
+            deploy("roc", cityHint: "重庆/长沙/武汉", troops: 24000, name: "第九战区长沙守备军")
+            deploy("japan", cityHint: "上海/广州/台北", troops: 24000, name: "日军中国派遣军主力")
+        default:
+            break
+        }
     }
 
     private static func applyOpeningVassals(

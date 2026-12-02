@@ -464,8 +464,17 @@ public enum PeaceBridge {
         func monthsSince(_ t: Double) -> Int { DiplomacyCalendar.wholeMonths(DiplomacyCalendar.date(t, secondsPerDay: spd, start: start), DiplomacyCalendar.date(f(w.gameTime), secondsPerDay: spd, start: start)) }
         let isHistoricalRoute = !r.regimes.isNull && r.regimes.historicalRoute.optionalString == "historical" && !r.regimes.historicalScenarioId.isNull
         let effectiveMaximum = isHistoricalRoute ? max(maximum, 60) : maximum
+        func campaignHasWarLock(_ c: JS) -> Bool {
+            guard UnitKinds.enabled, !r.regimes.isNull else { return false }
+            for (a, b) in Wars.opposedPairs(s, c) {
+                if HistoricalEvents.isWarLocked(r, a: a, b: b) && Vassals.alive(r, a) && Vassals.alive(r, b) {
+                    return true
+                }
+            }
+            return false
+        }
         for id in effectiveMaximum <= 0 ? [] : complete().filter({ $0.internal.isNull && monthsSince($0.startTime.asNumber) >= effectiveMaximum }).map({ $0.id.asInt }) {
-            if let c = complete().first(where: { $0.id.asInt == id }) { settle(r, c, reason: 4) }
+            if let c = complete().first(where: { $0.id.asInt == id }), !campaignHasWarLock(c) { settle(r, c, reason: 4) }
         }
         for id in complete().map(\.id.asInt) {
             guard let c = s.campaigns.asArray.first(where: { $0.id.asInt == id }), c.endedTick.isNull else { continue }
@@ -473,6 +482,10 @@ public enum PeaceBridge {
             PeaceAI.odds = { a, b in Regimes.odds(r, nation(r, a), nation(r, b)) }
             if !ai.hasAutonomousParticipant() { continue }
             if let reason = ai.decide() {
+                // v17.4.0 历史主战停战锁（#074）：九一八/抗战/二战/拿破仑等主战在锁定期内禁止 AI 中途停战（除非一方彻底亡国 reason == 2 或玩家手动停战）
+                if c.internal.isNull && reason != 2 && campaignHasWarLock(c) {
+                    continue
+                }
                 // v11.0.0 历史路线总体战防早停：史实剧本主战（如二战/一战）不因短期厌战(4)提前白和，须决出崩溃(2)/决胜(1)或满 24 月后方能停战议和
                 if isHistoricalRoute && c.internal.isNull {
                     let warMonths = monthsSince(c.startTime.asNumber)

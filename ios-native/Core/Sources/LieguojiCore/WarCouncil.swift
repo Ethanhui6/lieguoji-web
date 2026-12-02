@@ -232,6 +232,8 @@ extension ArmyOrders {
         let specByNation: [String: String]
         let firedEvents: Set<String>
         let unitKindsEnabled: Bool
+        /// v17.4.0 战略要城必守索引集（#080：都城与上海/武汉/莫斯科/巴黎/华沙等核心工业港绝不唱空城计）
+        let strategicMustHold: Set<Int>
 
         static func build(
             _ r: JS,
@@ -356,11 +358,25 @@ extension ArmyOrders {
                 }
             }
 
-            // 单次扫描构建各国首都州索引（消除 warPlan 内多次遍历 r.world.cities）
+            // 单次扫描构建各国首都州索引 + 战略要城必守集（#080）
+            let keyCityKeywords = [
+                "上海", "南京", "北平", "武汉", "重庆", "沈阳", "长春", "哈尔滨", "广州",
+                "莫斯科", "列宁格勒", "斯大林格勒", "基辅", "巴黎", "伦敦", "柏林", "华沙",
+                "东京", "京都", "大阪", "洛阳", "长安", "建康", "建业", "襄阳", "江陵", "罗马", "君士坦丁堡"
+            ]
+            var strategicMustHold = Set<Int>()
             var cityProvById = [String: Int]()
             for city in r.world.cities.asArray {
                 if let cid = city.id.optionalString, let pid = city.provinceId.optionalString, let idx = provinceAt[pid] {
                     cityProvById[cid] = idx
+                    if let cname = city.name.optionalString, keyCityKeywords.contains(where: { cname.contains($0) }) {
+                        strategicMustHold.insert(idx)
+                    }
+                }
+            }
+            for i in 0..<pCount {
+                if let pname = provinces[i].name.optionalString, keyCityKeywords.contains(where: { pname.contains($0) }) {
+                    strategicMustHold.insert(i)
                 }
             }
             var capitalByNation = [String: Int]()
@@ -428,7 +444,8 @@ extension ArmyOrders {
                 isHistoricalRoute: isHistRoute,
                 specByNation: specByNation,
                 firedEvents: firedEvents,
-                unitKindsEnabled: UnitKinds.enabled
+                unitKindsEnabled: UnitKinds.enabled,
+                strategicMustHold: strategicMustHold
             )
         }
     }
@@ -462,14 +479,32 @@ extension ArmyOrders {
         for v in mySnaps where v.provinceController == nation { homeTroops += v.troops }
         let homeCrisis = capitalInvaded || (invadedFoes > 0 && invadedFoes > homeTroops * 0.8)
 
+        var enemySiegeOnUs = [String: Double]()
+        var ourSiegeOnEnemy = [String: Double]()
+        for sg in c.sieges {
+            if sg.controller == nation {
+                enemySiegeOnUs[sg.provinceId] = max(enemySiegeOnUs[sg.provinceId] ?? 0, sg.prog)
+            } else if enemySet.contains(sg.controller) {
+                ourSiegeOnEnemy[sg.provinceId] = max(ourSiegeOnEnemy[sg.provinceId] ?? 0, sg.prog)
+            }
+        }
+
         var forces = [WarCouncil.Force]()
         forces.reserveCapacity(mySnaps.count)
         for v in mySnaps {
             if v.manual || v.retreating || v.reorganizing { continue }
             let inEnemyLand = v.provinceController.map { enemySet.contains($0) } ?? false
+            // v17.4.0 围城粘性修复（#084）：围城进度 ≥45% 且未遭压倒性敌军围攻时锁定攻城军团直至拔城，根治 70% 半途撤离拉锯！
+            var siegeCommitted = false
+            if c.unitKindsEnabled, inEnemyLand, let pIdx = v.provinceIndex, pIdx >= 0 && pIdx < pCount {
+                let pid = c.provIds[pIdx]
+                if (ourSiegeOnEnemy[pid] ?? 0) >= 0.45 && foes(pIdx) <= v.troops * 1.15 && !capitalInvaded {
+                    siegeCommitted = true
+                }
+            }
             let feat = c.geo.cellFeature.indices.contains(v.cell) ? c.geo.cellFeature[v.cell] : -1
             forces.append(WarCouncil.Force(id: v.id, troops: v.troops, x: v.x, y: v.y, feature: feat, target: v.pledge ?? v.ordered,
-                                           movable: (!inEnemyLand || homeCrisis) && !v.fighting,
+                                           movable: (!inEnemyLand || homeCrisis) && !v.fighting && !siegeCommitted,
                                            province: v.provinceIndex, still: v.still, pledged: v.pledge != nil, waited: v.waited))
         }
         guard !forces.isEmpty else { return [:] }
@@ -479,16 +514,6 @@ extension ArmyOrders {
             let at = center(p)
             let pid = (p >= 0 && p < pCount) ? c.provIds[p] : ""
             return WarCouncil.Post(province: p, x: at.x, y: at.y, feature: c.geo.provinceFeature[pid] ?? -1, need: need, mustHold: mustHold)
-        }
-
-        var enemySiegeOnUs = [String: Double]()
-        var ourSiegeOnEnemy = [String: Double]()
-        for sg in c.sieges {
-            if sg.controller == nation {
-                enemySiegeOnUs[sg.provinceId] = max(enemySiegeOnUs[sg.provinceId] ?? 0, sg.prog)
-            } else if enemySet.contains(sg.controller) {
-                ourSiegeOnEnemy[sg.provinceId] = max(ourSiegeOnEnemy[sg.provinceId] ?? 0, sg.prog)
-            }
         }
 
         // 守土: land an enemy stands on or has taken from us (都城 > 危城围困 > 重兵来犯).
@@ -665,11 +690,17 @@ extension ArmyOrders {
         }
         let order = frontier.keys.sorted { x, y in standing(x) != standing(y) ? standing(x) > standing(y) : x < y }
 
-        // 分守：覆盖都城 + 多线次要战线与马奇诺/齐格菲式连续防线（填补防线空窗，不让敌军长驱直入）
+        // 分守：覆盖都城 + 战略要城工业大港（#080 绝不唱空城计）+ 多线次要战线与马奇诺/齐格菲式连续防线
         var hold = [WarCouncil.Post]()
         let needCapGuard = hasLandFront ? (forces.count >= 2) : (forces.count >= 4)
         if needCapGuard, let cp = capital, !invadedSet.contains(cp) {
             hold.append(post(cp, need: max(average, mine * (hasLandFront ? 0.12 : 0.08)), mustHold: true))
+        }
+        if c.unitKindsEnabled && forces.count >= 3 {
+            let keyOwned = owned.filter { $0 != capital && !invadedSet.contains($0) && c.strategicMustHold.contains($0) }
+            for kp in keyOwned.prefix(2) where !hold.contains(where: { $0.province == kp }) {
+                hold.append(post(kp, need: max(average * 0.85, mine * 0.09), mustHold: true))
+            }
         }
         if forces.count >= 3 || (forces.count >= 2 && !holdOnlyEnemies.isEmpty) {
             let manned = Set(forces.compactMap(\.target))
@@ -768,7 +799,16 @@ extension ArmyOrders {
             }
             let sorted = list.map { (p: $0, v: value($0)) }.sorted { x, y in x.v != y.v ? x.v < y.v : x.p < y.p }
             let isOverseasFront = overseasSet.contains(enemy)
-            let frontCols = isOverseasFront ? max(2, min(6, (forces.count + 1) / 2)) : (k == 0 ? columns : max(1, columns / 3))
+            // v17.4.0 多线动态均衡分配（#082）：兵力充足时次要战线保留足够突击纵队，避免全军扎堆单线
+            let frontCols = isOverseasFront
+                ? max(2, min(6, (forces.count + 1) / 2))
+                : (k == 0 ? columns : (forces.count >= 6 ? max(2, columns / 2) : max(1, columns / 3)))
+            // v17.4.0 两栖登陆战前港口集结（#081）：跨海远征优先以距离滩头最近的己方海港为登船集结区
+            let embarkPortIdx: Int? = isOverseasFront ? c.ports.compactMap { port -> (idx: Int, d: Double)? in
+                guard let idx = c.provinceAt[port.provinceId], idx >= 0 && idx < pCount, c.provControllers[idx] == nation, foes(idx) == 0 else { return nil }
+                let targetRef = sorted.first.map { center($0.p) } ?? (cx, cy)
+                return (idx, jsHypot(port.center.x - targetRef.x, port.center.y - targetRef.y))
+            }.min(by: { $0.d < $1.d })?.idx : nil
             for item in sorted.prefix(frontCols) {
                 var nearby = 0.0
                 for qi in c.provNeighbors[item.p] where enemySet.contains(c.provControllers[qi]) { nearby += foes(qi) }
@@ -779,7 +819,9 @@ extension ArmyOrders {
                 let skipLimit = (iq?.tier ?? 0) <= -2 ? 2.4 : 1.1
                 if need > max(freeTroops, mine * 0.5) * skipLimit && !attack.isEmpty { continue }
                 attack.append(post(item.p, need: need))
-                if !isOverseasFront {
+                if isOverseasFront, let portIdx = embarkPortIdx {
+                    rally[item.p] = portIdx
+                } else if !isOverseasFront {
                     var best = -1, bestDistance = Double.infinity
                     for qi in c.provNeighbors[item.p] where c.provControllers[qi] == nation && foes(qi) == 0 {
                         let at = center(qi)

@@ -17,7 +17,7 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_MANIFEST = BASE_DIR / "event_art_sources.json"
-DEFAULT_OUT = Path(os.environ.get("LIEGUOJI_HOTPACK_DIR", "/var/lib/lieguoji/hotpack")) / "EventScrolls"
+DEFAULT_OUT = Path(os.environ.get("LIEGUOJI_HOTPACK_DIR", str(Path(os.environ.get("LGJ_PLATFORM_DATA", "/data")) / "hotpack"))) / "EventScrolls"
 USER_AGENT = "LieguojiPlatformArtSync/17.1 (https://github.com/lieguoji; public-domain-historical-art)"
 
 

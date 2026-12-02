@@ -1371,6 +1371,11 @@ public enum HistoricalEvents {
                         }
                     }
                 }
+            case "space":
+                // v17.5.0 冷战太空与尖端科技竞赛积分（#132）：space:specId:delta
+                if parts.count >= 3, let nid = nationId(r, specId: parts[1]), let delta = Double(parts[2]) {
+                    NuclearWarfare.addSpaceRaceScore(r, nationId: nid, delta: delta)
+                }
             default:
                 break
             }

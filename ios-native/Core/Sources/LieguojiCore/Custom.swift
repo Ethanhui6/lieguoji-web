@@ -1055,6 +1055,7 @@ extension NativeEngine {
             }
             if Regimes.unconquerable(r, nidA) || Regimes.unconquerable(r, nidB) { return true }
             if HistoricalEvents.isPermanentNeutral(r, nationId: nidA) || HistoricalEvents.isPermanentNeutral(r, nationId: nidB) { return true }
+            if NuclearWarfare.hasMutualNuclearDeterrence(r, a: nidA, b: nidB) { return true }
             return Regimes.treaty(r, nidA, nidB) != nil
         }
         DeclarationEngine.opinionBias = { a, b in

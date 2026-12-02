@@ -588,6 +588,68 @@ private struct HistoricalScenarioCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
+                // v17.5.0 战略简报与推荐势力卡（#137 / #167，严格遵循 docs/UI_DESIGN_SPEC.md 宣纸规范）
+                if let brief = HistoricalScenarios.briefing(for: scenario.id) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 6) {
+                            InkIcon(glyph: .strategy, size: 12.5, weight: 1.7)
+                                .foregroundStyle(Theme.gold)
+                            Text("战略焦点")
+                                .font(Theme.sans(11.5, weight: .medium))
+                                .foregroundStyle(Theme.gold)
+                            Text(brief.keyFocus)
+                                .font(Theme.sans(11.5))
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.76)
+                            Spacer(minLength: 4)
+                            HStack(spacing: 1.5) {
+                                ForEach(0..<5, id: \.self) { idx in
+                                    InkIcon(glyph: .star, size: 10, weight: 1.6, filled: idx < brief.difficultyStars)
+                                        .foregroundStyle(idx < brief.difficultyStars ? Theme.seal : Theme.ink2.opacity(0.32))
+                                }
+                            }
+                            .accessibilityLabel("剧本难度 \(brief.difficultyStars) 星")
+                        }
+
+                        if expanded {
+                            EditorialDivider(inset: 0)
+                            Text(brief.preface)
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.ink)
+                                .lineSpacing(3.5)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("推荐执政势力")
+                                    .font(Theme.sans(11.5, weight: .medium))
+                                    .foregroundStyle(Theme.gold)
+                                ForEach(brief.recommended) { rec in
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Text(rec.name)
+                                            .font(Theme.serif(13))
+                                            .foregroundStyle(Theme.ink)
+                                            .lineLimit(1)
+                                        Text(rec.tag)
+                                            .font(Theme.sans(10.5))
+                                            .foregroundStyle(Theme.seal)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1.5)
+                                            .background(Theme.seal.opacity(0.09), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                        Text(rec.tip)
+                                            .font(Theme.sans(11.5))
+                                            .foregroundStyle(Theme.ink2)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.8)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.wash.opacity(0.42), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
+                }
+
                 if expanded {
                     Divider2()
                     VStack(alignment: .leading, spacing: 8) {

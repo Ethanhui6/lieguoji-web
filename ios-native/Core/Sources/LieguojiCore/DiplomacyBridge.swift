@@ -178,10 +178,11 @@ public enum DiplomacyBridge {
         s.rng = JS(Double(w.rng)); s.draws = JS(w.draws)
         s.nations[nationId].pools.startWar = JS(w.nations[i].pools.startWar)
         guard let declared else { return nil }
-        // v17.1.0 防误伤守护：AI 随机宣战不得侵犯永久武装中立国（如瑞士）
+        // v17.1.0 / v17.5.0 防误伤守护：AI 随机宣战不得侵犯永久武装中立国，且受冷战相互确保摧毁（MAD）核平衡约束（#131）
         if UnitKinds.enabled, declared.defender >= 0 && declared.defender < r.world.nations.length {
             let defId = r.world.nations[declared.defender].id.asString
             if HistoricalEvents.isPermanentNeutral(r, nationId: defId) { return nil }
+            if NuclearWarfare.hasMutualNuclearDeterrence(r, a: nationId, b: defId) { return nil }
         }
         return start(r, declared)
     }
@@ -231,10 +232,15 @@ public enum DiplomacyBridge {
         s.declarations.push(decl); s.nations[a].activeTime = JS(f(r.life.gameTime.asNumber)); s.nations[b].passiveTime = JS(f(r.life.gameTime.asNumber)); Vassals.bump(s)
         reconcileWarPlans?(r)
         let an = Vassals.name(r, a), bn = Vassals.name(r, b)
-        let reason = "\(DeclarationText.casusBelli(d.casusBelli))。\(PeaceBridge.warDetails(r, war))"
+        let isModernEra = UnitKinds.enabled && HistoricalEra.current(r).isModernEra
+        let cbText = DeclarationText.casusBelli(d.casusBelli)
+        let reason = "\(cbText)。\(PeaceBridge.warDetails(r, war))"
         let side0 = members.asArray.filter { $0.side.asInt == 0 }.count, side1 = members.asArray.filter { $0.side.asInt == 1 }.count
         let goal = decl.goals.asArray.first { $0.primary.asBool } ?? decl.goals.asArray.first
-        var text = "\(an)以\(DeclarationText.casusBelli(d.casusBelli))为由对\(bn)宣战，目标：\(goal.map { PeaceBridge.goalText($0.type.asInt, $0.scope.provinceIds.length) } ?? "未知")"
+        let goalStr = goal.map { PeaceBridge.goalText($0.type.asInt, $0.scope.provinceIds.length) } ?? "未知"
+        var text = isModernEra
+            ? "【战报公报】\(an)正式向\(bn)递交宣战照会（理由：\(cbText)），战略目标：\(goalStr)"
+            : "\(an)以\(cbText)为由对\(bn)宣战，目标：\(goalStr)"
         if side0 > 1 || side1 > 1 { text += "（\(an)方\(side0)国 vs \(bn)方\(side1)国）" }
         let w = r.world, eventId = w.nextEventId.asNumber
         let e = JS.object(); e.id = JS(eventId); e.day = w.day.clone(); e.kind = JS("diplomacy"); e.text = JS(text); e.reason = JS(reason)

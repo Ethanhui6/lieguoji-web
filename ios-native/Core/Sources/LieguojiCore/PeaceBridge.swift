@@ -432,9 +432,11 @@ public enum PeaceBridge {
         let goal = declaration.flatMap { d in d.goals.asArray.first { $0.primary.isTruthy } ?? d.goals.asArray.first }
         let rawMonths = ((c.endedTick.asNumber - c.openedTick.asNumber) / 120 / 30).rounded(.down)
         let warMonths = rawMonths.isFinite ? max(0, Int(min(1e9, rawMonths))) : 0
-        let text = settledText(aggressor: nameOf(c.attacker, names.first ?? "进攻方"), defender: nameOf(c.defender, names.count > 1 ? names[1] : "防守方"), winnerSide: winSide == 0 || winSide == 1 ? winSide : nil,
+        let rawText = settledText(aggressor: nameOf(c.attacker, names.first ?? "进攻方"), defender: nameOf(c.defender, names.count > 1 ? names[1] : "防守方"), winnerSide: winSide == 0 || winSide == 1 ? winSide : nil,
                                annexed: annexed, reason: reason, goal: goal, ceded: appliedCount, months: warMonths)
-        let prefix = reason == 11 ? "玩家干预停战，不执行割地和赔款。" : resultBox != nil ? "按原作和约规则执行：\(appliedCount)项转地。" : "开局缺少宣战史，只结束已失去参战条件的战争，不编造条款。"
+        let isModernPeace = UnitKinds.enabled && HistoricalEra.current(r).isModernEra
+        let text = isModernPeace ? "【停战协定】\(rawText)" : rawText
+        let prefix = reason == 11 ? "玩家干预停战，不执行割地和赔款。" : resultBox != nil ? (isModernPeace ? "依战后条约划界：\(appliedCount)处领土移交。" : "按原作和约规则执行：\(appliedCount)项转地。") : "开局缺少宣战史，只结束已失去参战条件的战争，不编造条款。"
         let returned = restored > 0 ? "归还\(restored)处军事占领地。" : ""
         People.announce(r, kind: "diplomacy", text: text, reason: prefix + returned + historyDetails(r, c) + "其他仍在进行的战争保留。", nations: participants, province: nil)
         reconcileForces?(r, Set(participants))

@@ -1603,7 +1603,8 @@ public enum HistoricalScenarios {
     }
 
     /// v17.4.0 剧本开局关键战区战略先遣部署（#077）：
-    /// 彻底解决淞沪无兵在上海、沈阳/华沙/莫斯科开局唱空城计等历史沉浸硬伤。
+    /// 彻底解决淞沪无兵在上海、沈阳/华沙/莫斯科开局唱空城计等历史沉浸硬伤；
+    /// 若该国开局已有足够师团编制（≥15）或目标州已有友军，则原地重编或从后方抽调一军前置，绝不突破史实常备编制上限。
     private static func deployOpeningStrategicGarrisons(
         run r: JS,
         scenario: HistoricalScenario,
@@ -1611,6 +1612,35 @@ public enum HistoricalScenarios {
     ) {
         func deploy(_ specId: String, cityHint: String, troops: Int, name: String) {
             guard let nid = specIdToNationId[specId], Vassals.alive(r, nid) else { return }
+            let existing = r.world.armies.asArray.filter {
+                $0.nationId.optionalString == nid && $0.status.asString != "destroyed" && $0.troops.asNumber > 0
+            }
+            // 若该国已达到精锐师团编制上限（≥15），优先在目标州就地命名或抽调后方一军前置，严格遵守 OOB 编制上限
+            if let targetProv = HistoricalEvents.locateProvinceByHint(r, nationId: nid, cityHint: cityHint) {
+                let targetPid = targetProv.id.asString
+                if let here = existing.first(where: { $0.provinceId.optionalString == targetPid }) {
+                    here.name = JS(name)
+                    if here.troops.asNumber < Double(troops) { here.troops = JS(troops) }
+                    return
+                }
+                if existing.count >= 15, let donor = existing.last {
+                    let aid = donor.id.asString
+                    donor.provinceId = JS(targetPid)
+                    donor.name = JS(name)
+                    if donor.troops.asNumber < Double(troops) { donor.troops = JS(troops) }
+                    if let cell = Armies.homeCells[targetPid], !r.armyPositions.isNull && !r.armyPositions.records.isNull {
+                        let t = JS.object()
+                        t.version = JS(1); t.armyId = JS(aid); t.origin = targetProv.center.clone(); t.nodes = .array([JS(cell)])
+                        t.leg = JS(0); t.offset = JS(0); t.crossed = JS(false); t.status = JS("arrived")
+                        r.armyPositions.records[aid] = t
+                        Vassals.bump(r.armyPositions)
+                    }
+                    if !r.armyAutonomy.isNull && !r.armyAutonomy.armies[aid].isNull {
+                        r.armyAutonomy.armies[aid].targetId = JS(targetPid)
+                    }
+                    return
+                }
+            }
             _ = HistoricalEvents.deployHistoricalArmyAtCity(r, nationId: nid, cityHint: cityHint, troops: troops, customName: name)
         }
         switch scenario.id {
@@ -4910,4 +4940,164 @@ public enum HistoricalScenarios {
         rebelMode: "historical",
         eraOverride: "modern"
     )
+
+    // MARK: - v17.5.0 / v17.6.0 全 12 部官方剧本战略简报、难度星级与推荐势力榜（#137 / #167）
+
+    public struct RecommendedFaction: Sendable, Equatable, Identifiable {
+        public let id: String
+        public let name: String
+        public let tag: String
+        public let difficulty: Int // 1–5
+        public let tip: String
+    }
+
+    public struct ScenarioBriefing: Sendable, Equatable {
+        public let scenarioId: String
+        public let preface: String
+        public let keyFocus: String
+        public let difficultyStars: Int // 1–5
+        public let recommended: [RecommendedFaction]
+    }
+
+    public static func briefing(for scenarioId: String) -> ScenarioBriefing? {
+        briefingsById[scenarioId]
+    }
+
+    private static let briefingsById: [String: ScenarioBriefing] = {
+        let items: [ScenarioBriefing] = [
+            ScenarioBriefing(
+                scenarioId: "china_1931",
+                preface: "九一八柳条湖炮声打破民国脆弱平衡，十四年浴血抗战从局部抵御走向全民族觉醒。",
+                keyFocus: "东北沦陷门控 · 淞沪保卫战 · 迁厂重庆 · 敌后游击破袭",
+                difficultyStars: 4,
+                recommended: [
+                    RecommendedFaction(id: "roc", name: "南京国民政府", tag: "正面持久", difficulty: 4, tip: "统筹德械精锐与大后方迁厂，以空间换时间"),
+                    RecommendedFaction(id: "cpc", name: "中华苏维埃/延安", tag: "敌后游击", difficulty: 5, tip: "北上开辟太行根据地，以游击破袭消耗强敌"),
+                    RecommendedFaction(id: "japan", name: "大日本帝国", tag: "闪电速攻", difficulty: 2, tip: "速定满洲与华东，但须防多线补给枯竭"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "ww2_eve_1936",
+                preface: "凡尔赛秩序摇摇欲坠，1936 至 1939 的每一步外交豪赌都将决定欧陆大战的起跑线。",
+                keyFocus: "莱茵兰至苏台德八大危机 · 军备爬坡 · 提前抗德架空线",
+                difficultyStars: 3,
+                recommended: [
+                    RecommendedFaction(id: "germany", name: "德意志第三帝国", tag: "军工闪电", difficulty: 2, tip: "借四年计划与外交兼并迅速聚力，主宰开战时机"),
+                    RecommendedFaction(id: "ussr", name: "苏联", tag: "纵深工业", difficulty: 3, tip: "稳步推进五年计划与大纵深装甲师，迎击东线风暴"),
+                    RecommendedFaction(id: "czechoslovakia", name: "捷克斯洛伐克", tag: "绝境破局", difficulty: 5, tip: "依托波希米亚山地要塞拒绝绥靖，改写欧洲命运"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "ww2_europe_1939",
+                preface: "白色方案划破欧陆夜空，从阿登穿插、不列颠空战到斯大林格勒与诺曼底的铁血总决战。",
+                keyFocus: "西线闪击 · 大西洋狼群 · 东线大纵深 · 战略轰炸与雅尔塔",
+                difficultyStars: 4,
+                recommended: [
+                    RecommendedFaction(id: "germany", name: "德意志第三帝国", tag: "装甲闪电", difficulty: 3, tip: "速克波法避免两线持久，全力在严冬前决胜东线"),
+                    RecommendedFaction(id: "ussr", name: "苏联", tag: "卫国铁流", difficulty: 4, tip: "东迁乌拉尔工业顶住首波锋芒，再以大纵深反推柏林"),
+                    RecommendedFaction(id: "uk", name: "大英帝国", tag: "海空封锁", difficulty: 3, tip: "掌控大西洋航道与战略轰炸，联合反攻欧陆"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "ww2_asia_1941",
+                preface: "珍珠港浓烟席卷太平洋，航母舰队在万里大洋上演跳岛决战，东亚大陆烽火连天。",
+                keyFocus: "航母制海 · 蛙跳登陆 · 驼峰生命线 · 八月风暴终局",
+                difficultyStars: 4,
+                recommended: [
+                    RecommendedFaction(id: "usa_pacific", name: "美国太平洋战区", tag: "航母蛙跳", difficulty: 2, tip: "发挥庞大船厂工业，借跳岛战术步步逼近东京"),
+                    RecommendedFaction(id: "japan", name: "大日本帝国", tag: "海空奇袭", difficulty: 4, tip: "抢夺南洋油田并谋求中途岛决胜，逆转国力悬殊"),
+                    RecommendedFaction(id: "roc", name: "重庆国民政府", tag: "百折不挠", difficulty: 4, tip: "死守长沙重庆并借驼峰与缅北反攻收复山河"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "ww1_1914",
+                preface: "萨拉热窝枪声点燃欧洲火药桶，百年帝国在堑壕泥泞、重炮轰鸣与北海封锁中迎向黄昏。",
+                keyFocus: "施里芬奇袭 · 堑壕消耗 · 北海封锁 · 凡尔赛与中欧双终局",
+                difficultyStars: 4,
+                recommended: [
+                    RecommendedFaction(id: "germany", name: "德意志帝国", tag: "内线决战", difficulty: 3, tip: "善用铁路内线力破东西双线，赶在封锁拖垮前决胜"),
+                    RecommendedFaction(id: "france", name: "法兰西共和国", tag: "凡尔登死守", difficulty: 4, tip: "稳住马恩河与凡尔登防线，待坦克突破迎来反攻"),
+                    RecommendedFaction(id: "russia", name: "俄罗斯帝国", tag: "东线压迫", difficulty: 5, tip: "以布鲁西洛夫攻势粉碎奥匈，化解国内革命危局"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "coldwar_1950",
+                preface: "铁幕横贯欧亚，在「相互确保摧毁」的核平衡下展开代理人危机、外交大三角与太空登月竞赛。",
+                keyFocus: "核威慑 MAD 平衡 · 太空竞赛赛道 · 代理人危机 · 乒乓破冰",
+                difficultyStars: 3,
+                recommended: [
+                    RecommendedFaction(id: "usa", name: "美利坚合众国", tag: "海空科技", difficulty: 2, tip: "凭全球同盟与阿波罗科技优势主导冷战格局"),
+                    RecommendedFaction(id: "ussr", name: "苏联", tag: "重工航天", difficulty: 3, tip: "以重工与东方号领跑太空，警惕财政透支与消耗泥潭"),
+                    RecommendedFaction(id: "prc", name: "中华人民共和国", tag: "独立崛起", difficulty: 4, tip: "打赢立国之战、研发两弹一星，撬动冷战大三角"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "napoleon_1812",
+                preface: "六十万法兰西大军团浩荡东渡涅曼河，欧洲霸主在博罗季诺、莫斯科大火与严冬中迎战六国联军。",
+                keyFocus: "莫斯科临城焦土 · 严冬冻馁 · 莱比锡诸国决战 · 滑铁卢百日",
+                difficultyStars: 4,
+                recommended: [
+                    RecommendedFaction(id: "france", name: "法兰西第一帝国", tag: "帝国元帅", difficulty: 3, tip: "速战速决迫使沙皇议和，绝不让补给线断在严冬"),
+                    RecommendedFaction(id: "russia", name: "俄罗斯帝国", tag: "坚壁清野", difficulty: 3, tip: "诱敌深入配合严冬哥萨克反击，一路反推巴黎"),
+                    RecommendedFaction(id: "britain", name: "大英帝国", tag: "海权均势", difficulty: 2, tip: "封锁欧陆并资助大陆同盟，从伊比利亚持续放血"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "sengoku_1560",
+                preface: "桶狭间骤雨倾盆，二十四家战国大名割据列岛，谁能率领赤备铁炮上洛京都一统天下？",
+                keyFocus: "桶狭间奇袭 · 川中岛龙虎斗 · 长筱铁炮三段 · 本能寺之变",
+                difficultyStars: 3,
+                recommended: [
+                    RecommendedFaction(id: "oda", name: "织田家", tag: "天下布武", difficulty: 3, tip: "破今川取美浓，率先上洛拥立幕府迎战包围网"),
+                    RecommendedFaction(id: "takeda", name: "武田家", tag: "风林火山", difficulty: 3, tip: "驾驭甲斐赤备骑兵横扫关东与东海道"),
+                    RecommendedFaction(id: "shimazu", name: "岛津家", tag: "萨摩示现", difficulty: 4, tip: "稳居九州南端精练铁炮，伺机北上争霸"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "song_jin_1142",
+                preface: "绍兴和议初定，淮水南北对峙未歇，漠北草原黑云已起，东亚多极格局迎来百年大变局。",
+                keyFocus: "采石矶水战 · 漠北铁骑崛起 · 联蒙灭金抉择 · 襄阳守城",
+                difficultyStars: 4,
+                recommended: [
+                    RecommendedFaction(id: "nsong", name: "南宋", tag: "水师北伐", difficulty: 4, tip: "倚江淮富庶与水师科技重振北伐，早筹漠北之变"),
+                    RecommendedFaction(id: "jin", name: "大金帝国", tag: "铁浮屠", difficulty: 3, tip: "统筹燕京中原重兵，谨防南北受敌"),
+                    RecommendedFaction(id: "mongol", name: "蒙古诸部", tag: "草原天骄", difficulty: 3, tip: "一统漠北铁骑南下，改写欧亚历史版图"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "tang_755",
+                preface: "渔阳鼙鼓惊破霓裳羽衣，安史烽烟席卷两京，盛唐在大漠吐蕃与河朔强藩夹击下力挽狂澜。",
+                keyFocus: "安史平叛 · 睢阳死守 · 吐蕃河西危机 · 藩镇与中兴",
+                difficultyStars: 4,
+                recommended: [
+                    RecommendedFaction(id: "tang", name: "大唐帝国", tag: "挽澜中兴", difficulty: 4, tip: "速定两京稳住东南财赋，借回纥与郭子仪重整河山"),
+                    RecommendedFaction(id: "tibet", name: "吐蕃帝国", tag: "高原铁骑", difficulty: 3, tip: "趁中原震荡攻略河西陇右，问鼎丝路咽喉"),
+                    RecommendedFaction(id: "abbasid", name: "阿拔斯王朝", tag: "西域经略", difficulty: 2, tip: "稳居中亚葱岭之西，角逐丝绸之路霸权"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "sanguo_208",
+                preface: "赤壁东风将起，曹操八十万水陆大军南压江汉，孙刘联手与群雄逐鹿决定三分天下归属。",
+                keyFocus: "赤壁火攻 · 荆州博弈 · 入川汉中 · 夷陵与北伐",
+                difficultyStars: 3,
+                recommended: [
+                    RecommendedFaction(id: "caowei", name: "曹操集团", tag: "挟令中原", difficulty: 2, tip: "以北方屯田与虎豹骑优势南平荆扬一统九州"),
+                    RecommendedFaction(id: "liubei", name: "刘备集团", tag: "隆中对策", difficulty: 4, tip: "联吴破曹取荆益，跨有二州北伐中原"),
+                    RecommendedFaction(id: "sunwu", name: "孙权集团", tag: "江东水师", difficulty: 3, tip: "扼守长江天险图谋荆襄，以楼船水师制衡南北"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "zhanguo_260bce",
+                preface: "长平四十万大军对峙上党，商鞅变法后的虎狼之秦与东方六国展开决定华夏一统的终极对决。",
+                keyFocus: "长平决战 · 邯郸之围 · 合纵连横 · 郑国渠与灭六国",
+                difficultyStars: 3,
+                recommended: [
+                    RecommendedFaction(id: "qin", name: "秦国", tag: "虎狼锐士", difficulty: 2, tip: "远交近攻、长平挫赵，借郑国渠粮仓席卷六合"),
+                    RecommendedFaction(id: "zhao", name: "赵国", tag: "胡服骑射", difficulty: 4, tip: "起用廉颇李牧顶住秦军锋芒，力保关东脊梁"),
+                    RecommendedFaction(id: "chu", name: "楚国", tag: "带甲百万", difficulty: 3, tip: "整合江汉淮泗广土众民，号召合纵共抗强秦"),
+                ]
+            ),
+        ]
+        return Dictionary(uniqueKeysWithValues: items.map { ($0.scenarioId, $0) })
+    }()
 }

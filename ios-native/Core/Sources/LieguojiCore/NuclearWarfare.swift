@@ -568,8 +568,108 @@ public enum NuclearWarfare {
                 }
                 row.nukeProgress = JS((prog * 10).rounded() / 10)
             }
+
+            // 3f. v17.5.0 冷战太空与尖端科技竞赛月度积分（#132）
+            if era == .modern || r.regimes.historicalScenarioId.optionalString == "coldwar_1950" {
+                let curSpace = max(0.0, row.spaceRace.optionalNumber ?? 0.0)
+                let gain = (Double(techEco + techMil) * 0.14 + min(300.0, nextIC) * 0.008) * (0.65 + 0.35 * indIdx)
+                let nextSpace = min(500.0, curSpace + gain)
+                row.spaceRace = JS((nextSpace * 10).rounded() / 10)
+            }
         }
+
+        // 4. v17.5.0 敌后抗日/持久游击根据地补给破袭机制（#109）：
+        // 凡敌人军队滞留于「持久游击」学说国原法理领土，每月遭受游击破袭补给损耗。
+        var provLegalById = [String: String]()
+        var provCtrlById = [String: String]()
+        for p in r.world.provinces.asArray {
+            let pid = p.id.asString
+            if let leg = p.legalOwner.optionalString { provLegalById[pid] = leg }
+            if let ctl = p.controller.optionalString { provCtrlById[pid] = ctl }
+        }
+        for a in r.world.armies.asArray where a.status.asString != "destroyed" && a.troops.asNumber > 200 {
+            guard let aidNation = a.nationId.optionalString,
+                  let pid = a.provinceId.optionalString,
+                  let legOwner = provLegalById[pid],
+                  legOwner != aidNation,
+                  Vassals.alive(r, legOwner),
+                  Wars.relation(r, aidNation, legOwner)?.status.asString == "war" else { continue }
+            let doc = MilitaryDoctrines.doctrine(r, nationId: legOwner)
+            if doc.enemySupplyDrainMult >= 1.30 {
+                let drain = (doc.enemySupplyDrainMult - 1.0) * 14.0
+                let curSup = a.supplies.optionalNumber ?? 80.0
+                a.supplies = JS(max(8.0, curSup - drain))
+                if curSup <= 25.0 {
+                    let curTr = a.troops.asNumber
+                    a.troops = JS(max(200.0, (curTr * 0.96).rounded()))
+                }
+            }
+        }
+
+        // 5. v17.5.0 海上封锁饥荒与厌战机制（#119 / #127：一战北海封锁 & 二战大西洋/太平洋破交）：
+        // 若交战国在一战/二战拥有海港且多数海港被敌国占领或敌方海战舰队规模占压倒性优势，每月持续侵蚀战争支持度与民用补给。
+        if (era == .ww1 || era == .ww2), !warringNations.isEmpty {
+            var fleetCountByNation = [String: Int]()
+            if !r.navy.isNull && !r.navy.fleets.isNull {
+                for fl in r.navy.fleets.asArray {
+                    if let nid = fl.nationId.optionalString, fl.ships.asInt > 0 {
+                        fleetCountByNation[nid, default: 0] += max(1, fl.ships.asInt)
+                    }
+                }
+            }
+            for nid in warringNations where Vassals.alive(r, nid) {
+                let myShips = fleetCountByNation[nid] ?? 0
+                var maxEnemyShips = 0
+                for rel in r.world.statecraft.relations.asArray where rel.status.optionalString == "war" {
+                    let ra = rel.a.asString, rb = rel.b.asString
+                    let foe = (ra == nid) ? rb : ((rb == nid) ? ra : nil)
+                    if let foe, Vassals.alive(r, foe) {
+                        maxEnemyShips = max(maxEnemyShips, fleetCountByNation[foe] ?? 0)
+                    }
+                }
+                if maxEnemyShips >= max(8, myShips * 2 + 4) {
+                    let row = ensureNation(r, nationId: nid)
+                    let curWS = row.warSupport.optionalNumber ?? 50.0
+                    let pen = era == .ww1 ? 2.2 : 1.6
+                    row.warSupport = JS((clamp(curWS - pen, 5.0, 100.0) * 10).rounded() / 10)
+                    row.blockaded = JS(true)
+                } else {
+                    let row = ensureNation(r, nationId: nid)
+                    row.blockaded = JS(false)
+                }
+            }
+        }
+        _ = provCtrlById
         _ = key
+    }
+
+    // MARK: - v17.5.0 冷战核威慑 MAD 平衡（#131）与太空竞赛赛道（#132）
+
+    /// 判断两国是否处于「相互确保摧毁（MAD）」战略核平衡状态：
+    /// 双方均拥有可用战略核武器（≥ 1 枚）且全球紧张度未破 92 临界点时，AI 主动克制直接发动全面核大战，转向代理人角力与科技竞赛。
+    public static func hasMutualNuclearDeterrence(_ r: JS, a: String, b: String) -> Bool {
+        guard UnitKinds.enabled, !r.regimes.isNull, !r.regimes.hoi4.isNull, a != b else { return false }
+        let na = nukes(r, nationId: a)
+        let nb = nukes(r, nationId: b)
+        guard na >= 1 && nb >= 1 else { return false }
+        let tension = r.regimes.hoi4.worldTension.optionalNumber ?? 0.0
+        return tension < 92.0
+    }
+
+    /// 读取冷战/现代太空与尖端科技竞赛声望积分（0–500）。
+    public static func spaceRaceScore(_ r: JS, nationId: String) -> Double {
+        guard !r.regimes.isNull, !r.regimes.hoi4.isNull, !r.regimes.hoi4.nations[nationId].isNull else { return 0.0 }
+        let v = r.regimes.hoi4.nations[nationId].spaceRace.optionalNumber ?? 0.0
+        return clamp(v, 0.0, 500.0)
+    }
+
+    /// 历史里程碑事件推进太空竞赛声望积分（如东方一号、阿波罗登月、星球大战计划）。
+    public static func addSpaceRaceScore(_ r: JS, nationId: String, delta: Double) {
+        guard delta.isFinite else { return }
+        ensureInitialized(r)
+        let row = ensureNation(r, nationId: nationId)
+        let cur = row.spaceRace.optionalNumber ?? 0.0
+        row.spaceRace = JS((clamp(cur + delta, 0.0, 500.0) * 10).rounded() / 10)
     }
 
     // MARK: - 4. 核心玩家与 AI 战略操作 API
@@ -866,6 +966,7 @@ public enum NuclearWarfare {
         o.reactorCost = JS(Int(reactorCost(currentReactors: rCount)))
         o.lastNukeProvince = JS(lastNukeProv)
         o.lastNukeDay = JS(lastNukeDay)
+        o.spaceRace = JS((spaceRaceScore(r, nationId: nationId) * 10).rounded() / 10)
         return o
     }
 }

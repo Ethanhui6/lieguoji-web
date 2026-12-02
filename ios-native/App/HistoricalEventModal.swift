@@ -453,6 +453,10 @@ private struct EventEffectChip: Identifiable {
             case "form_union":
                 let name = parts.count >= 4 && !parts[3].isEmpty ? parts[3] : "大联邦"
                 out.append(EventEffectChip(id: "\(i)-union", label: "合并组建「\(name)」", color: purpleColor))
+            case "space":
+                let who = parts.count >= 2 ? tagLabel(parts[1]) : ""
+                let pts = parts.count >= 3 ? parts[2] : "10"
+                out.append(EventEffectChip(id: "\(i)-space", label: "\(who) 太空竞赛 +\(pts)", color: indigoColor))
             case "stability":
                 let who = parts.count >= 2 ? tagLabel(parts[1]) : ""
                 let s = signedInt(parts.count >= 3 ? parts[2] : "0")

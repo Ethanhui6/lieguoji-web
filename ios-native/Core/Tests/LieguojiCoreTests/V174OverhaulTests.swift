@@ -189,6 +189,8 @@ final class V174OverhaulTests: XCTestCase {
         r.regimes.firedEvents["smolensk_scorched_1812"] = JS(40)
         r.regimes.firedEvents["borodino_1812"] = JS(55)
         r.regimes.firedEvents["ottoman_danube_1812"] = JS(12)
+        r.regimes.firedEvents["vilnius_entry_1812"] = JS(26)
+        r.regimes.firedEvents["continental_system_crack_1812"] = JS(95)
         setScenarioDate(r, year: 1812, month: 9, day: 100)
 
         HistoricalEvents.tickDay(r)

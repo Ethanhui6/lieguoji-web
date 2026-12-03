@@ -3584,7 +3584,7 @@ public enum HistoricalRoster {
           parties: [pt("国家社会主义德意志工人党", 100)],
           power: pw(ind: 4.55, mp: 2.15, mil: 7, eco: 6, sta: 6, nav: 4, fleets: 3, ships: 7, navBonus: 0.28,
                     traits: ["FieldCombatElite", "Conqueror", "WellTrained", "SiegeCapture", "CavalryTradition"],
-                    lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 95, startArmies: 22, maxArmies: 40)
+                    lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 95, startArmies: 18, maxArmies: 40)
         ),
         // 1 苏联（1939.9 尚未全面转入卫国战争，仅于西线与核心枢纽常备 14 师，严禁在西伯利亚/远东无脑铺兵；开战后可动员至 30 师）
         n(1,

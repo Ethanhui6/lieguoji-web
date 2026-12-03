@@ -49,8 +49,8 @@ public enum MilitaryDoctrines {
             id: .blitzkrieg,
             name: "闪电战 · 机动装甲学说",
             shortTag: "闪电战",
-            summary: "装甲集群高速穿插与近距航空支援：陆军行军 +24%、突击火力 +34%、攻城破防 +25%，善在平原一举合围歼灭敌军主力。",
-            marchSpeedMult: 1.24,
+            summary: "装甲集群高速穿插与近距航空支援：陆军行军 +36%、突击火力 +34%、攻城破防 +25%，善在平原一举合围歼灭敌军主力。",
+            marchSpeedMult: 1.36,
             attackBonusPct: 34.0,
             defenseBonusPct: -4.0,
             siegeBonusPct: 25.0,
@@ -479,14 +479,14 @@ public enum MilitaryDoctrines {
         return (atk, def)
     }
 
-    /// 陆军行军速度综合倍率（v18.0.0 真实节制封顶 1.42×，保留闪电战机动优势且杜绝军队瞬移重影）。
+    /// 陆军行军速度综合倍率（v18.0.0 节制封顶 1.48×，兼顾闪电战机动优势与清晰可读行军，杜绝瞬移重影）。
     public static func marchSpeedMultiplier(_ r: JS, nationId: String) -> Double {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return 1.0 }
         var mult = doctrine(r, nationId: nationId).marchSpeedMult
         if let buff = activeCampaignBuff(r, nationId: nationId) {
             mult *= max(0.80, min(1.20, buff.speedMult))
         }
-        return max(0.75, min(1.42, mult))
+        return max(0.75, min(1.48, mult))
     }
 
     /// 海战学说与战役奇袭综合倍率（航母机动舰队 +36%、偷袭珍珠港奇袭 +30%）。

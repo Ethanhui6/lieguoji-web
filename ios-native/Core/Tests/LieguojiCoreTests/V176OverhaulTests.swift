@@ -26,7 +26,7 @@ final class V176OverhaulTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(counts[sid] ?? 0, minCount, "剧本 \(sid) 事件应 >= \(minCount)，实际 \(counts[sid] ?? 0)")
         }
         // 确认新增核心古典链事件已全部收录
-        for id in ["maloyaroslavets_1812", "waterloo_1815", "sekigahara_1600", "caishiji_1161", "diaoyucheng_1259", "xiangjisi_757", "xiaoyaojin_215", "changping_starvation_260bce", "zhengguo_canal_246bce"] {
+        for id in ["maloyaroslavets_1812", "hundred_days_waterloo_1815", "sekigahara_1600", "caishi_1161", "diaoyucheng_1190", "xiangjisi_changan_757", "xiaoyaojin_215", "changping_starve_260bce", "zhengguo_canal_246bce"] {
             XCTAssertTrue(seenIds.contains(id), "缺失 v17.6.0 核心古典事件 \(id)")
         }
     }

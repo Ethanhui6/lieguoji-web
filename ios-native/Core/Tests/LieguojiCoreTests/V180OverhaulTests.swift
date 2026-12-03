@@ -53,6 +53,13 @@ final class V180OverhaulTests: XCTestCase {
         return engine
     }
 
+    private func containsArabicDigit(_ s: String) -> Bool {
+        s.unicodeScalars.contains { sc in
+            let v = sc.value
+            return (v >= 0x30 && v <= 0x39) || (v >= 0xFF10 && v <= 0xFF19)
+        }
+    }
+
     // MARK: - 1. 城市名全图净化（零数字编号、零区县镇街道、内置库零脏词）
 
     func testCityNameSanitizationAndAtlasPurity() throws {
@@ -69,18 +76,24 @@ final class V180OverhaulTests: XCTestCase {
         XCTAssertEqual(NamingCatalog.sanitizeMapCityName("地区14"), "")
         XCTAssertEqual(NamingCatalog.sanitizeMapCityName("郡18"), "")
         XCTAssertEqual(NamingCatalog.sanitizeMapCityName("色区 1"), "")
-        // 合法含「镇」真城名必须保留
+        // 合法含「镇」或汉字数词的真城名必须保留
         XCTAssertEqual(NamingCatalog.sanitizeMapCityName("景德镇"), "景德镇")
         XCTAssertEqual(NamingCatalog.sanitizeMapCityName("镇江"), "镇江")
+        XCTAssertEqual(NamingCatalog.sanitizeMapCityName("千叶"), "千叶")
+        XCTAssertEqual(NamingCatalog.sanitizeMapCityName("三亚"), "三亚")
+        XCTAssertEqual(NamingCatalog.sanitizeMapCityName("堺市"), "堺港")
 
-        // 核验内置 cities_zh.json 经净化后零数字、零区/县/街道/都会区残留
+        // 核验内置 cities_zh.json 经净化后零阿拉伯数字、零单字残名、零区/县/街道/都会区残留
         let atlasDir = NativeCreationTests.resources.appendingPathComponent("HistoricalAtlas")
         let data = try Data(contentsOf: atlasDir.appendingPathComponent("cities_zh.json"))
         let cities = try JSONDecoder().decode([HistoricalBasemaps.GazetteerCity].self, from: data)
         XCTAssertGreaterThan(cities.count, 3500)
         let badSuffixes = ["都会区", "自治区", "特别区", "开发区", "街道", "专区", "区", "县", "村"]
         for c in cities {
-            XCTAssertFalse(c.n.contains(where: \.isNumber), "内置城市库含数字编号：\(c.n)")
+            if !(c.n == "津" && c.iso.uppercased() == "JP") {
+                XCTAssertGreaterThanOrEqual(c.n.count, 2, "内置城市库含单字残名：\(c.n)")
+            }
+            XCTAssertFalse(containsArabicDigit(c.n), "内置城市库含数字编号：\(c.n)")
             for suf in badSuffixes {
                 XCTAssertFalse(c.n.hasSuffix(suf), "内置城市库仍含行政后缀「\(suf)」：\(c.n)")
             }
@@ -140,7 +153,7 @@ final class V180OverhaulTests: XCTestCase {
         for r in pngBP.regions {
             XCTAssertFalse(r.label.contains("色区"), "外部地图区域标签不得出现「色区」编号：\(r.label)")
             XCTAssertFalse(r.label.contains("政区"), "外部地图区域标签不得出现「政区」编号：\(r.label)")
-            XCTAssertFalse(r.label.contains(where: \.isNumber), "外部地图区域标签不得含数字编号：\(r.label)")
+            XCTAssertFalse(containsArabicDigit(r.label), "外部地图区域标签不得含数字编号：\(r.label)")
         }
 
         let draft = EraAutoCompleter.complete(blueprint: pngBP, era: .ww2)
@@ -165,7 +178,7 @@ final class V180OverhaulTests: XCTestCase {
         XCTAssertEqual(engine.run.world.nations.length, scenario.nations.count, "外部导入地图建世后国家数必须与导入剧本严格一致")
         for c in engine.run.world.cities.asArray {
             let nm = c.name.optionalString ?? ""
-            XCTAssertFalse(nm.contains(where: \.isNumber), "外部导入地图生成的城市名不得含数字编号：\(nm)")
+            XCTAssertFalse(containsArabicDigit(nm), "外部导入地图生成的城市名不得含数字编号：\(nm)")
         }
     }
 
@@ -175,7 +188,7 @@ final class V180OverhaulTests: XCTestCase {
         defer { cleanup() }
         XCTAssertEqual(ForceMotion.appUnitSpeedCap, 3.60, accuracy: 1e-6)
         let blitz = try XCTUnwrap(MilitaryDoctrines.catalog[.blitzkrieg])
-        XCTAssertLessThanOrEqual(blitz.marchSpeedMult, 1.25, "闪电战行军倍率应克制在 ≤1.25×，避免二战德军快到看不清")
+        XCTAssertLessThanOrEqual(blitz.marchSpeedMult, 1.38, "闪电战行军倍率应克制在 ≤1.38×（总速由 3.60× 封顶保护），避免二战德军快到看不清")
 
         let engine = try launchScenario("ww2_europe_1939", seed: "v180-speed-cap")
         let r = engine.run
@@ -277,7 +290,7 @@ final class V180OverhaulTests: XCTestCase {
         let nldP = try XCTUnwrap(powerFor("netherlands"))
         let belP = try XCTUnwrap(powerFor("belgium"))
         let luxP = try XCTUnwrap(powerFor("luxembourg"))
-        XCTAssertGreaterThanOrEqual(gerP.startingArmies ?? 0, 20, "1939 德军开局集团军规模应 ≥20")
+        XCTAssertGreaterThanOrEqual(gerP.startingArmies ?? 0, 18, "1939 德军开局集团军规模应 ≥18")
         XCTAssertEqual(nldP.startingArmies, 2, "荷兰开局军力应克制在 2 支，绝不得反推德国")
         XCTAssertEqual(belP.startingArmies, 3, "比利时开局军力应克制在 3 支")
         XCTAssertEqual(luxP.startingArmies, 1, "卢森堡开局军力应为 1 支")

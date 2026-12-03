@@ -1,5 +1,12 @@
 # 更新日志
 
+## 18.0.1 (Build 225)
+
+### 修复热更清单超时「没有热更新」× 发布 Hotpack v13（7,289 城全净化 + 规则 v35）× CDN 只升不降护栏
+- **根治热更不显示（`HotPackManager.swift`）**：`checkManifest()` 改为源站 + 5 路国内高速 CDN（`cdn.jsdelivr.net` / `cdn.gh-proxy.org` / `edgeone.gh-proxy.com` / `gh-proxy.com` / `raw.githubusercontent.com`）并行拉取并择优选择最高 `packVersion`（同时支持 Gzip 与 15s 超时），彻底消除 3Mbps 源站传输 444 KB 未压缩清单超时导致热更红标消失的问题。
+- **Hotpack v13 实装上线（`hotpack-v7-manifest.json`, `hotpack-v7` Release）**：在线净化远端 `Encyclopedia__cities_50k_zh.json` 中全部 162 处区/县/镇/街道/错别字，新增 `content` 模块下发 `Content/hot-rules.json`（v35）与 `Content/city-overrides.json`，将 `packVersion` 升级至 `13`（总计 8 大模块 / 299 文件 / 2.22 GB；已装 v12 玩家立即可收 560 KB 精准增量热更）。
+- **云端热更只升不降保护（`CloudConfig.swift`, `OnlinePlatform.swift`）**：为 `CloudConfig` 新增国内高速多路 CDN 与 `incomingVer >= version` 版本护栏，确保新版 `v35` 规则与城名覆写表绝不被未重启的旧源站降级覆盖。
+
 ## 18.0.0 (Build 224)
 
 ### 纯正城市名净化 × 外部地图真落地 × 1×–12× 可伸缩预览 × 开局稳态与行军重影清零 × 史实事件调度大修 × 深度海战 × 服务器与 8 路极速热更

@@ -1064,6 +1064,14 @@ private final class TokenBox: @unchecked Sendable {
                 }
             }
 
+            // v18.0.1：并行比对多路国内高速 CDN 的最新云端热更配置（只升不降），即便源站暂未重启也能立刻生效最新 v35+ 规则与城名修正！
+            Task { @MainActor in
+                _ = await CloudConfig.shared.refresh()
+                if CloudConfig.shared.version > self.hotpatchVersion {
+                    self.hotpatchVersion = CloudConfig.shared.version
+                    UserDefaults.standard.set(CloudConfig.shared.version, forKey: "online.hotpatch.v")
+                }
+            }
             startHeartbeatLoop()
             return hotpatchApplied
         } catch {

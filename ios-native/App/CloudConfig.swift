@@ -27,6 +27,8 @@ import LieguojiCore
     private(set) var cityNameOverrides: [String: String] = [:]
     static let urls = [
         "https://cdn.jsdelivr.net/gh/Ethanhui6/lieguoji-web@main/ios-native/Cloud/config.json",
+        "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/ios-native/Cloud/config.json",
+        "https://edgeone.gh-proxy.com/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/ios-native/Cloud/config.json",
         "https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/ios-native/Cloud/config.json"
     ]
     static let key = "cloudConfig.v1"
@@ -61,17 +63,20 @@ import LieguojiCore
         return true
     }
 
-    /// 接入专属平台服务器下发的热更配置包（立即持久化并生效，无需重装客户端）。
+    /// 接入专属平台服务器下发的热更配置包（只升不降，避免旧源站覆盖更新的 CDN 热更规则）。
     @discardableResult
     func applyServerHotpatch(_ configData: Data, patchVersion: Int) -> Bool {
+        let decodedVer = (try? JSONDecoder().decode(Payload.self, from: configData).version) ?? 0
+        let incomingVer = max(patchVersion, decodedVer)
+        guard incomingVer >= version || version == 0 else { return false }
         let old = UserDefaults.standard.data(forKey: Self.key)
         guard apply(configData) else { return false }
-        if patchVersion > version { version = patchVersion }
+        if incomingVer > version { version = incomingVer }
         UserDefaults.standard.set(configData, forKey: Self.key)
         return old != configData
     }
 
-    /// 兜底拉取仓库静态云配置（仅在平台服不可达时使用）。
+    /// 兜底/并行拉取仓库静态云配置（国内多路高速 CDN，只升不降，无需等待云主机重启即可生效最新规则）。
     @discardableResult
     func refresh() async -> Bool {
         for s in Self.urls {
@@ -79,6 +84,8 @@ import LieguojiCore
             let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
             guard let (data, response) = try? await URLSession.shared.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200 else { continue }
+            let incomingVer = (try? JSONDecoder().decode(Payload.self, from: data).version) ?? 0
+            if incomingVer > 0 && incomingVer < version { continue }
             let old = UserDefaults.standard.data(forKey: Self.key)
             guard apply(data) else { continue }
             UserDefaults.standard.set(data, forKey: Self.key)

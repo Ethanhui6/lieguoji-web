@@ -26,7 +26,7 @@ import Darwin
 
 setvbuf(stdout, nil, _IONBF, 0)
 let serverVersionTag = "lieguoji-server/v22"
-let serverEngineBuild = 224
+let serverEngineBuild = 225
 let env = ProcessInfo.processInfo.environment
 let enableProfile = (env["LGJ_PROFILE"] == "1" || env["LGJ_PROFILE"]?.lowercased() == "true")
 if enableProfile { Profile.enabled = true }

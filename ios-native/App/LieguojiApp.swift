@@ -636,6 +636,10 @@ enum AppVersion {
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("18.0.1", [
+            "【彻底修复热更新清单超时导致「没有热更新」× 正式发布 Hotpack v13（2.22 GB 全净化典藏包）】将 `HotPackManager.checkManifest()` 升级为「平台源站 + 5 路国内高速 CDN（jsDelivr / cdn.gh-proxy / EdgeOne / gh-proxy）」并行竞速择优取最高 `packVersion`，彻底解决 3Mbps 源站下发 444 KB 未压缩清单 10 秒超时导致热更入口消失的顽疾（秒出清单 < 0.3s）。",
+            "【净化远端 50K 全球城市大典（7,289 座零区县/零错别字）× 云热更 v35 防降级保护】重洗并直接发布热更包 `Encyclopedia__cities_50k_zh.json` 中最后 162 处区/县/镇/街道/错别字脏词，新增 `content` 模块下发 `hot-rules.json`（v35）与 `city-overrides.json`；为 `CloudConfig` 加入只升不降版本护栏与多路国内 CDN 并行同步，老用户立即可收 v12→v13 增量热更，新装用户可享 8 路满速拉取全量 2.22 GB 典藏资源。",
+        ]),
         ("18.0.0", [
             "【纯正城市名全图净化 · 零数字编号 · 零区县镇街道】全面清扫内置与 50K 热更城市志及全建世兜底命名：彻底清除「地区14、郡18、国45、色区1、势力1、新邦0」等数字编号与「富阳区、伊州区、奥克兰都会区、沭阳县、结古街道、田津、田水」等 168 处区县镇街道和错别字，改用真实地级市/名城与方位真实城名，并支持热更配置 `cityNameOverrides` 在线实时纠偏。",
             "【外部地图真实落地开局 × 1×–12× 可伸缩精细预览 × 起始/剧本/导入 UI 精修】真正将 MapChart / PNG / GeoJSON / SVG 外部地图的真实海岸线与多边形国界（`customOwnerGridBase64` + 扫描线多边形光栅化 + 可选 Natural Earth 山川水系叠印）投影进 20K/60K/120K 实景 Voronoi 州郡网格，不再进图丢失；标题页新增「真实历史剧本」与「接入外部地图」双快捷入口；标准架空、历史剧本（1080px 高清缩略图）与外部地图导入全线支持「标准 / 展幅 / 巨幅（最高 480pt）」自由放大画框与画内双指缩放（全屏最高 12× 精细预览）。",

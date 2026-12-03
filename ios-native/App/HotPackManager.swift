@@ -533,7 +533,8 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         }
     }
 
-    /// 检查服务器热更资源清单，计算 SHA256 精确增量；首次自动弹出 20MB+ 典藏内容热更确认卡，后续仅拉取变动文件。
+    /// 检查服务器与多路国内 CDN 热更资源清单，自动择优取最高 `packVersion` 并计算 SHA256 精确增量；
+    /// 彻底修复 3Mbps 源站下发 444KB 未压缩清单偶发 10 秒超时导致「显示没有热更新」的问题！
     @discardableResult
     func checkManifest(autoPrompt: Bool = false) async -> Bool {
         guard !checking && !updating else { return false }
@@ -541,53 +542,98 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         errorMessage = nil
         defer { checking = false }
 
-        guard let url = URL(string: OnlinePlatform.apiBase + "/api/v1/hotpack/manifest") else { return false }
-        let req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
-        do {
-            let (data, resp) = try await session.data(for: req)
-            guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return false }
-            let m = try JSONDecoder().decode(HotPackManifest.self, from: data)
-            guard m.ok else { return false }
-            manifest = m
-            if selectedModuleIds.isEmpty {
-                selectedModuleIds = Set(m.modules.map(\.id))
-            }
+        let manifestCandidates: [URL] = [
+            URL(string: OnlinePlatform.apiBase + "/api/v1/hotpack/manifest"),
+            URL(string: "https://cdn.jsdelivr.net/gh/Ethanhui6/lieguoji-web@main/server-deploy/platform/hotpack-v7-manifest.json"),
+            URL(string: "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-v7-manifest.json"),
+            URL(string: "https://edgeone.gh-proxy.com/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-v7-manifest.json"),
+            URL(string: "https://gh-proxy.com/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-v7-manifest.json"),
+            URL(string: "https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-v7-manifest.json"),
+        ].compactMap { $0 }
 
-            // 计算差分：只下载缺失或 SHA256 已更新的文件
-            let fm = FileManager.default
-            var diff: [HotPackFile] = []
-            var diffBytes: Int64 = 0
-            for f in m.files {
-                let dst = Self.rootURL.appendingPathComponent(f.path)
-                if installedHashes[f.path] == f.sha256, fm.fileExists(atPath: dst.path) {
-                    continue
+        let sess = session
+        let bestManifest: HotPackManifest? = await withTaskGroup(of: HotPackManifest?.self) { group in
+            for url in manifestCandidates {
+                group.addTask {
+                    var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+                    req.setValue("gzip, deflate", forHTTPHeaderField: "Accept-Encoding")
+                    guard let (data, resp) = try? await sess.data(for: req),
+                          (resp as? HTTPURLResponse)?.statusCode == 200,
+                          let decoded = try? JSONDecoder().decode(HotPackManifest.self, from: data),
+                          decoded.ok, !decoded.files.isEmpty else {
+                        return nil
+                    }
+                    return decoded
                 }
-                diff.append(f)
-                diffBytes += f.size
             }
-            pendingFiles = diff
-            pendingBytes = diffBytes
+            var winner: HotPackManifest? = nil
+            var successes = 0
+            for await item in group {
+                guard let cand = item else { continue }
+                successes += 1
+                if let cur = winner {
+                    if cand.packVersion > cur.packVersion ||
+                        (cand.packVersion == cur.packVersion && cand.files.count > cur.files.count) {
+                        winner = cand
+                    }
+                } else {
+                    winner = cand
+                }
+                // 拿到 2 路有效清单（或已是最新高版本 v13+）即提前结束，零卡顿秒出结果
+                if successes >= 2 || (winner?.packVersion ?? 0) >= 13 {
+                    group.cancelAll()
+                    break
+                }
+            }
+            return winner
+        }
 
-            if diff.isEmpty {
-                installedVersion = m.packVersion
-                installedTag = m.releaseTag
-                installedTotalBytes = m.totalBytes
-                UserDefaults.standard.set(m.packVersion, forKey: "hotpack.installedVersion")
-                UserDefaults.standard.set(m.releaseTag, forKey: "hotpack.installedTag")
-                UserDefaults.standard.set(Int(min(Int64(Int.max), m.totalBytes)), forKey: "hotpack.installedBytes")
-                statusMessage = "全部游戏资源与内容已是最新（\(m.releaseTag)）"
-                return false
-            } else {
-                statusMessage = "发现免换包游戏内更新：\(Self.formatBytes(diffBytes))（\(diff.count) 项）"
-                let dismissedVer = UserDefaults.standard.integer(forKey: "hotpack.dismissedVersion")
-                if autoPrompt && !ShotTour.on && dismissedVer < m.packVersion {
-                    showHotUpdateSheet = true
-                }
-                return true
-            }
-        } catch {
-            errorMessage = "热更清单检查失败，请稍后重试"
+        guard let m = bestManifest else {
+            errorMessage = "热更清单检查失败，请检查网络后点刷新重试"
             return false
+        }
+
+        manifest = m
+        if selectedModuleIds.isEmpty {
+            selectedModuleIds = Set(m.modules.map(\.id))
+        } else {
+            // 新热更包新增模块（如 v13 content 模块）自动勾选，避免漏更
+            for mod in m.modules where mod.id == "content" || mod.id == "encyclopedia" {
+                selectedModuleIds.insert(mod.id)
+            }
+        }
+
+        // 计算差分：只下载缺失或 SHA256 已更新的文件
+        let fm = FileManager.default
+        var diff: [HotPackFile] = []
+        var diffBytes: Int64 = 0
+        for f in m.files {
+            let dst = Self.rootURL.appendingPathComponent(f.path)
+            if installedHashes[f.path] == f.sha256, fm.fileExists(atPath: dst.path) {
+                continue
+            }
+            diff.append(f)
+            diffBytes += f.size
+        }
+        pendingFiles = diff
+        pendingBytes = diffBytes
+
+        if diff.isEmpty {
+            installedVersion = m.packVersion
+            installedTag = m.releaseTag
+            installedTotalBytes = m.totalBytes
+            UserDefaults.standard.set(m.packVersion, forKey: "hotpack.installedVersion")
+            UserDefaults.standard.set(m.releaseTag, forKey: "hotpack.installedTag")
+            UserDefaults.standard.set(Int(min(Int64(Int.max), m.totalBytes)), forKey: "hotpack.installedBytes")
+            statusMessage = "全部游戏资源与内容已是最新（\(m.releaseTag)）"
+            return false
+        } else {
+            statusMessage = "发现免换包游戏内更新：\(Self.formatBytes(diffBytes))（\(diff.count) 项）"
+            let dismissedVer = UserDefaults.standard.integer(forKey: "hotpack.dismissedVersion")
+            if autoPrompt && !ShotTour.on && dismissedVer < m.packVersion {
+                showHotUpdateSheet = true
+            }
+            return true
         }
     }
 

@@ -1,11 +1,18 @@
 {
   "ok": true,
-  "packVersion": 12,
-  "releaseTag": "v12.0 · 12 剧本精准纠偏 GIS 疆域（0 飞地/0 丢都）与极速热更包 v12",
-  "summary": "全量 7 大零水分实装模块：全面重烘焙全 12 历史剧本 60K/120K 真实地理边界（1936 奥地利与捷克斯洛伐克完整疆域、1560 战国消除跨海飞地、1914 奥斯曼完整版图、755 盛唐/208 三国/1931 民国全部 0 丢都）+ 7,289 座纯简体中文城市大典",
-  "totalBytes": 2220282431,
-  "updatedAt": 1795799149491,
+  "packVersion": 13,
+  "releaseTag": "v13.0 · v18.0.0 全球纯正中文城市大典净化 × 云端热更规则 v35 × 8 路极速分片",
+  "summary": "全量 8 大零水分实装模块：全面净化 7,289 座全球城市志（清除全部区/县/镇/街道/编号脏词）+ 实装云端热更规则 v35（含城名覆写表与 1×–64× 校准节拍）+ 12 剧本 60K/120K GIS 疆域 + 25.6K 地形瓦片 + 工作室交响",
+  "totalBytes": 2220283261,
+  "updatedAt": 1796282934561,
   "modules": [
+    {
+      "id": "content",
+      "name": "云端热更规则与城市译名纠偏（v35）",
+      "detail": "免换包在线热更平衡数值、1×–64× 行军节拍与全球城市纯中文纠偏映射表，立即生效",
+      "bytes": 1331,
+      "fileCount": 2
+    },
     {
       "id": "hd-meshes",
       "name": "60K / 120K 精绘拓扑与 12 剧本 GIS 国界",
@@ -22,9 +29,9 @@
     },
     {
       "id": "encyclopedia",
-      "name": "100% 纯正中文全球城市与名将大典",
-      "detail": "100% 简体纯中文 7,289 座真实城市坐标志与 6,000+ 历代名将传记全典（0 繁体/0 乱码）",
-      "bytes": 2206255,
+      "name": "100% 纯正中文全球城市与名将大典（v18 净化版）",
+      "detail": "100% 简体纯中文 7289 座真实城市坐标志（零区县编号/零错别字）与 6,000+ 历代名将传记全典",
+      "bytes": 2205754,
       "fileCount": 2
     },
     {
@@ -57,6 +64,32 @@
     }
   ],
   "files": [
+    {
+      "path": "Content/city-overrides.json",
+      "module": "content",
+      "size": 324,
+      "sha256": "b6a958010703dac8ea8ddc9ad25e4783de8fb85252e0731b23ce43bd208c99a5",
+      "cdnUrls": [
+        "https://cdn.gh-proxy.org/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__city-overrides.json",
+        "https://edgeone.gh-proxy.com/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__city-overrides.json",
+        "https://gh-proxy.com/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__city-overrides.json",
+        "https://gh-proxy.org/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__city-overrides.json",
+        "https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__city-overrides.json"
+      ]
+    },
+    {
+      "path": "Content/hot-rules.json",
+      "module": "content",
+      "size": 1007,
+      "sha256": "6a7caeaa2db57d39a70dd03d0f605816955cb171b191769313053f3d9ce5e481",
+      "cdnUrls": [
+        "https://cdn.gh-proxy.org/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__hot-rules.json",
+        "https://edgeone.gh-proxy.com/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__hot-rules.json",
+        "https://gh-proxy.com/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__hot-rules.json",
+        "https://gh-proxy.org/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__hot-rules.json",
+        "https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__hot-rules.json"
+      ]
+    },
     {
       "path": "AudioHD/Music/era-antiquity-1.wav",
       "module": "audio-hd",
@@ -1022,8 +1055,8 @@
     {
       "path": "Encyclopedia/cities_50k_zh.json",
       "module": "encyclopedia",
-      "size": 560232,
-      "sha256": "b72fc88cdb95e71877245a7a78da617d33307272d09e83e8f36f8d6d24a9d806",
+      "size": 559731,
+      "sha256": "aadd51cf346a82144e6bbb2948a85ac057cace323f3fc0a41cd8c70d2b914df7",
       "cdnUrls": [
         "https://cdn.gh-proxy.org/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Encyclopedia__cities_50k_zh.json",
         "https://edgeone.gh-proxy.com/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Encyclopedia__cities_50k_zh.json",

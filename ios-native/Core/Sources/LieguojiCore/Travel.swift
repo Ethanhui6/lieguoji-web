@@ -981,7 +981,7 @@ public enum ForceMotion {
         var eraLogisticsMul = 1.0
         if homeward {
             let railMul: Double
-            if provinceIndex >= 0 {
+            if let soa, provinceIndex >= 0 {
                 railMul = min(1.22, WorldDepth.eraRailSpeedMultiplier(r, nation: nationId, provinceIndex: provinceIndex, soa: soa))
             } else {
                 railMul = 1.0

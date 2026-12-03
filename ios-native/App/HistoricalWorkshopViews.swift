@@ -31,7 +31,7 @@ final class HistoricalThumbnailCache {
            let gridB64 = scenario.customOwnerGridBase64,
            let grid = HistoricalScenario.decodeOwnerGrid(gridB64, expectedCount: gw * gh),
            let projected = MapChartImporter.projectOwnerGridToDocument(
-            grid: grid, gridWidth: gw, gridHeight: gh, document: inputs.base,
+            grid: grid, gridWidth: gw, gridHeight: gh, document: inputs.document,
             region: scenario.region, nationCount: scenario.nations.count,
             overlayRealDEM: scenario.customOverlayRealDEM ?? true
            ) {

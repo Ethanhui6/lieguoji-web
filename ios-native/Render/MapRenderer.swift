@@ -1688,10 +1688,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
 
-            // v18.0.0 彻底消除军队「重影」：高速推演（highSpeed）、合并整编或非交战离场绝不生成残影副本，
+            // v18.0.0 彻底消除军队「重影」：高速推演（simDaysPerSecond > 20）、合并整编或非交战离场绝不生成残影副本，
             // 仅低倍速下真正战殁（fighting）部队才留短促 0.18s 消散（最多 12 个）！
             var gone = [ArmySprite]()
-            if !snap && !highSpeed {
+            if !snap && simDaysPerSecond <= 20.0 {
                 let keys = Set(sprites.map(\.key))
                 let evalT = now - renderDelay
                 for s in armySprites where !s.key.isEmpty && !keys.contains(s.key) && s.fighting && s.army >= 0 && s.unit != "Merchant" && s.unit != "Port" && gone.count < 12 {

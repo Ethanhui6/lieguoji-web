@@ -265,7 +265,7 @@ final class V180OverhaulTests: XCTestCase {
         let sc = try XCTUnwrap(HistoricalScenarios.scenario(id: "ww2_europe_1939"))
         // 1. 1939 年 9 月开局意大利保持「非交战国」，不进入开局轴心国防止开局帮打波兰
         let axis = sc.openingAlliances.first(where: { $0.name.contains("轴心") })
-        XCTAssertFalse(axis?.members.contains("italy") ?? false, "1939 年 9 月意大利尚未对波兰/英法宣战，不得开局绑定进轴心开战")
+        XCTAssertFalse(axis?.memberIds.contains("italy") ?? false, "1939 年 9 月意大利尚未对波兰/英法宣战，不得开局绑定进轴心开战")
 
         // 2. 低地三国 OOB 必须实事求是受控，德国陆军规模具有绝对优势
         let roster = HistoricalRoster.roster(scenarioId: "ww2_europe_1939")

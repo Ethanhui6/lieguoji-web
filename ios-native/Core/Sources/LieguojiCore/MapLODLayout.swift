@@ -169,10 +169,14 @@ public enum MapLODLayout {
         }
     }
 
-    /// O(1) 屏幕空间哈希网格碰撞器（无硬上限，线性扩容零重叠）。
+    /// O(1) 屏幕空间哈希网格碰撞器（无硬上限，线性扩容零重叠；支持 `ownerId` 使城名不与自身微章误判冲突、仍严防压到其他城池微章）。
     public struct SpatialGrid: Sendable {
+        private struct Entry: Sendable {
+            let rect: ScreenRect
+            let ownerId: Int
+        }
         private let cellSize: Float
-        private var buckets: [Int: [ScreenRect]] = [:]
+        private var buckets: [Int: [Entry]] = [:]
 
         public init(cellSize: Float = 64.0) {
             self.cellSize = max(16.0, cellSize)
@@ -182,14 +186,15 @@ public enum MapLODLayout {
             (cx &* 73856093) ^ (cy &* 19349663)
         }
 
-        public func overlaps(_ r: ScreenRect) -> Bool {
+        public func overlaps(_ r: ScreenRect, ignoringOwner: Int? = nil) -> Bool {
             let x0 = Int(floor(r.minX / cellSize)), x1 = Int(floor(r.maxX / cellSize))
             let y0 = Int(floor(r.minY / cellSize)), y1 = Int(floor(r.maxY / cellSize))
             for cy in y0...y1 {
                 for cx in x0...x1 {
                     if let list = buckets[key(cx, cy)] {
-                        for other in list where r.intersects(other) {
-                            return true
+                        for other in list {
+                            if let ig = ignoringOwner, other.ownerId == ig { continue }
+                            if r.intersects(other.rect) { return true }
                         }
                     }
                 }
@@ -197,12 +202,13 @@ public enum MapLODLayout {
             return false
         }
 
-        public mutating func insert(_ r: ScreenRect) {
+        public mutating func insert(_ r: ScreenRect, ownerId: Int = -1) {
             let x0 = Int(floor(r.minX / cellSize)), x1 = Int(floor(r.maxX / cellSize))
             let y0 = Int(floor(r.minY / cellSize)), y1 = Int(floor(r.maxY / cellSize))
+            let entry = Entry(rect: r, ownerId: ownerId)
             for cy in y0...y1 {
                 for cx in x0...x1 {
-                    buckets[key(cx, cy), default: []].append(r)
+                    buckets[key(cx, cy), default: []].append(entry)
                 }
             }
         }
@@ -249,10 +255,10 @@ public enum MapLODLayout {
             return a.id < b.id
         }
 
-        // 先把高优先级帝都城标自身占位写入网格，避免其他城名压到帝都徽标上
+        // 先把高优先级帝都城标自身占位写入网格（带 ownerId：避免其他城名压到帝都徽标，同时不误伤帝都自身城名！）
         for c in ordered where c.tier == .capital || c.forceShow {
             let er = c.emblemRadiusPx + 2.0
-            grid.insert(ScreenRect(minX: c.screenX - er, maxX: c.screenX + er, minY: c.screenY - er, maxY: c.screenY + er))
+            grid.insert(ScreenRect(minX: c.screenX - er, maxX: c.screenX + er, minY: c.screenY - er, maxY: c.screenY + er), ownerId: c.id)
         }
 
         var placed = [PlacedLabel]()
@@ -310,16 +316,16 @@ public enum MapLODLayout {
                         continue
                     }
                 }
-                if !grid.overlaps(box) {
+                if !grid.overlaps(box, ignoringOwner: c.id) {
                     chosen = PlacedLabel(id: c.id, offsetX: off.0, offsetY: off.1, anchorIndex: idx, rect: box)
                     break
                 }
             }
 
             if let hit = chosen {
-                grid.insert(hit.rect)
+                grid.insert(hit.rect, ownerId: -1)
                 let er = c.emblemRadiusPx + 1.5
-                grid.insert(ScreenRect(minX: c.screenX - er, maxX: c.screenX + er, minY: c.screenY - er, maxY: c.screenY + er))
+                grid.insert(ScreenRect(minX: c.screenX - er, maxX: c.screenX + er, minY: c.screenY - er, maxY: c.screenY + er), ownerId: c.id)
                 placed.append(hit)
             } else if c.forceShow {
                 let off = offsets[0]

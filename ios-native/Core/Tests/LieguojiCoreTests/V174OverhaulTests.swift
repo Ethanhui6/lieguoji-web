@@ -125,25 +125,37 @@ final class V174OverhaulTests: XCTestCase {
             p.legalOwner = JS(ne)
         }
         r.regimes.pendingEvent = .null
+        r.regimes.eventQueue = .array([])
         HistoricalEvents.tickDay(r)
         XCTAssertTrue(
             r.regimes.firedEvents["manchukuo_1932"].isNull,
             "东北尚未实质占领大部（仅占 45%）前，绝不得提前触发伪满洲国成立！"
         )
 
-        // 2) 模拟日军实质攻占 ≥82% 东北州郡（含沈阳/长春/哈尔滨核心城）后，方才触发伪满洲国成立
+        // 2) 模拟日军实质攻占 ≥85% 东北州郡（含沈阳/长春/哈尔滨核心城且留至少 1 州检验日-东北战线锁战）后，方才触发伪满洲国成立
+        var coreIds = Set<String>()
+        for hint in ["沈阳", "长春", "哈尔滨"] {
+            if let cp = HistoricalEvents.locateProvinceByHint(r, nationId: ne, cityHint: hint, allowAnyController: true),
+               cp.controller.optionalString == ne || cp.legalOwner.optionalString == ne {
+                cp.controller = JS(jpn)
+                cp.legalOwner = JS(ne)
+                coreIds.insert(cp.id.asString)
+            }
+        }
+        let nonCoreProvs = neProvs.filter { !coreIds.contains($0.id.asString) }
         let fullTake = max(2, Int((Double(neProvs.count) * 0.85).rounded(.up)))
         let safeTake = min(max(1, neProvs.count - 1), fullTake)
-        for p in neProvs.prefix(safeTake) {
-            p.controller = JS(jpn)
-            p.legalOwner = JS(ne)
-        }
-        for hint in ["沈阳", "长春", "哈尔滨"] {
-            if let cp = HistoricalEvents.locateProvinceByHint(r, nationId: ne, cityHint: hint, allowAnyController: true) {
-                cp.controller = JS(jpn)
+        var taken = neProvs.filter { $0.controller.optionalString == jpn }.count
+        // 严留最后一个非核心州归东北军，避免东北提前亡国导致后续锁战验证失去对象
+        for p in nonCoreProvs.dropLast() where taken < safeTake {
+            if p.controller.optionalString != jpn {
+                p.controller = JS(jpn)
+                p.legalOwner = JS(ne)
+                taken += 1
             }
         }
         r.regimes.pendingEvent = .null
+        r.regimes.eventQueue = .array([])
         HistoricalEvents.tickDay(r)
 
         let firedManchukuo = !r.regimes.firedEvents["manchukuo_1932"].isNull

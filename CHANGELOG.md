@@ -1,5 +1,26 @@
 # 更新日志
 
+## 19.0.0 (Build 227)
+
+### M0 全面体验止血与重构开篇：纯本机 0ms 零卡顿优先 × 原作构造地形回归 × 统一高倍圆点城标与零闪烁地名 × 真实史实政权名 × 严控战局事件门禁 × 卷首史话过渡页 × 对象存储 CDN
+
+- **纯本机 0ms 原生算力默认优先（`GameModel.swift`）**：
+  - 将远程计算默认开关迁移至 `remote.v19.experimentalAuto`（默认关闭），彻底终结旧版强制连接 3 Mbps 云服带宽整形与网络 RTT 抖动带来的本地/服务器割裂与高倍卡顿；远程计算仍保留在设置页供实验开启。
+- **回归原作 FMS 有机构造地形引擎（`Terrain.swift`）**：
+  - 废除硬编码对称椭圆与 6×4 规则岛网，全面恢复原作 Fantasy Map Simulator 的 Voronoi BFS 地质构造配方（`Hill / Pit / Range / Trough / Strait / Add / Multiply / Smooth / Mask`），内置 `SpatialHash` O(1) 查询、20K/60K/120K 密度自适应衰减与 12 轮确定性后验质检，6 大格局 100% 通过校验。
+- **全剧本统一精致圆点城标、高倍缩放显隐与零闪烁地图地名（`MapLODLayout.swift`, `MetalLabelRenderer.swift`, `MapRenderer.swift`）**：
+  - 统一 `MetalLabelRenderer` 全部城标为极简圆形微章（国都朱砂金星圆环、州治双环圆点、郡县微点），彻底消除古典方点与近现代圆点割裂；远中景自动隐去普通州治（`scale >= 2.05` 渐现）、郡县（`scale >= 3.20` 渐现）与要塞港口（`scale >= 2.10` 渐现），还远景清透视野。
+  - 切断移动军团对城名碰撞盒的逐帧干扰，修复 `SpatialGrid` 帝都微章误撞自身城名的隐蔽 Bug，新增持久化方位锚点记忆（`preferredAnchors`）、同级粘性稳态（`stickyIds`）、平滑淡入与启动预热 72 座高优城池字形，彻底根治地图名称闪烁与跳位。
+- **全 12 剧本真实历史政权国号与自然州郡上限（`HistoricalScenarios.swift`, `NativeCreation.swift`, `GameModel.swift`, `TitleViews.swift`）**：
+  - 全面校订真实政权名（「大日本帝国·关东军」→「大日本帝国」、「东北边防军」→「东北政务委员会」、「美军太平洋舰队」→「美利坚合众国」、「苏联远东」→「苏联」、「西欧北约」→「德意志联邦共和国」、「东欧华约」→「波兰人民共和国」、「黑衣大食西域」→「阿拔斯王朝」等）。
+  - 放开 20K/60K/120K 州郡上限（960 / 2400 / 4800），取消历史剧本 740/1100 硬截断与强制钳制，完全尊重剧本真实区划规模。
+- **三层事件触发机制与严格战局实控门禁（`HistoricalEvents.swift`, `HistoricalEventsCatalog.swift`, `V174OverhaulTests.swift`）**：
+  - 新增 `TriggerKind`（编年 `chronicle` / 战局实控 `situation` / 因果链 `causal`）与 `EventCondition.allOf` 严格组合；重校 `manchukuo_1932`（必须东北覆灭，或日军实质占领 ≥78% 且控沈阳/长春/哈尔滨/吉林中至少 2 城方可触发），同步收紧长城抗战、南京、武汉、新加坡、意大利、罗马尼亚与波茨坦等关键事件条件。
+- **宋韵「卷首史话」剧本过渡页与精简地图动效（`TitleViews.swift`, `GameModel.swift`, `MapView.swift`, `MenuSheets.swift`）**：
+  - 进图等待页重构为宋韵宣纸「卷首史话」导览（展示时代背景、卷首脉络与主要势力看点）并移除 30Hz `TimelineView` 空转旋转；默认开启「精简地图动效（高帧清雅）」（可于设置页自由切换）。
+- **2GB+ 模块化内容包对象存储 CDN 直连架构与长期路线图（`CloudConfig.swift`, `HotPackManager.swift`, `server.py`, `docs/MASTER_OVERHAUL_ROADMAP_V19_TO_V22.md`）**：
+  - 打通 `LGJ_ASSET_CDN_BASE` → `CloudConfig.assetCDNBase` → `HotPackManager` 专属对象存储（腾讯云 COS / Cloudflare R2）最高优先级直连通道，为 M3 阶段 2GB+ 模块化零注水内容包高速分发铺平道路。
+
 ## 18.1.0 (Build 226)
 
 ### 根治事件瞬间卡死（服务端 + 客户端）× 十二维国家精神引擎 × 九一八/二战史实节奏重构 × 360+ 中国名城与 240+ 外部地图码 × 宋韵 UI 升级 × HotPack v14

@@ -601,8 +601,8 @@ DEFAULT_RELEASE: dict[str, Any] = {
     "maintenance": False,
     "maintenanceMessage": "九州云服正在例行修缮，稍候片刻即可重登。",
     "releaseDate": "2026-12-03",
-    "ipaSizeMB": 50.23,
-    "ipaSha256": "01c35100db3d36b751632f3ea9bb7138a3f6a5fcf4555e29d3074d0d8dfac965",
+    "ipaSizeMB": 50.24,
+    "ipaSha256": "1446bfda378436356ee43fabf0cebcc099d3a23b7f3502896671cf5f2ea4bae9",
     "downloadUrl": f"https://github.com/Ethanhui6/lieguoji-web/releases/tag/v{DEFAULT_LATEST_VERSION}",
     "directIpaUrl": build_default_ipa_mirrors(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD)[0],
     "ipaMirrors": build_default_ipa_mirrors(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD),
@@ -611,7 +611,7 @@ DEFAULT_RELEASE: dict[str, Any] = {
     "hotpatch": {
         "patchVersion": 35,
         "updatedAt": int(time.time() * 1000),
-        "summary": "v18.0.0 纯正中文城市名净化 × 外部地图真落地 × 1×–12× 可伸缩预览 × 零重影与史实事件大修 × 海战与 8 路极速热更",
+        "summary": "v18.0.1 Hotpack v13（净化 7,289 城 + 162 处脏城名纠偏）× 多 CDN 并行极速清单 × 纯正中文城市名与 8 路极速热更",
         "sha256": compute_hotpatch_sha(DEFAULT_HOTPATCH_CONFIG),
         "config": DEFAULT_HOTPATCH_CONFIG,
     },
@@ -1022,20 +1022,20 @@ def init_db() -> None:
             except Exception as exc:
                 print(f"升级持久化发版配置失败，保留原值: {exc}", flush=True)
 
-        # 同步将旧版 hotpack_meta (packVersion < 12) 平滑升级至 v12（v12.0 全 12 剧本精准纠偏 GIS 边界 0 飞地/0 丢都）
+        # 同步将旧版 hotpack_meta (packVersion < 13) 平滑升级至 v13（v18.0.1 净化 7,289 城大典 + v35 史实热规则 + 城市纠偏表）
         hp_row = DB.execute("SELECT v FROM kv_store WHERE k = 'hotpack_meta'").fetchone()
         if hp_row:
             try:
                 hp_meta = json.loads(hp_row["v"])
-                if int(hp_meta.get("packVersion", 0)) < 12:
+                if int(hp_meta.get("packVersion", 0)) < 13:
                     DB.execute(
                         "UPDATE kv_store SET v = ?, updated_at = ? WHERE k = 'hotpack_meta'",
                         (
                             json.dumps(
                                 {
-                                    "packVersion": 12,
-                                    "releaseTag": "v12.0 · 12 剧本精准纠偏 GIS 疆域（0 飞地/0 丢都）与极速热更包 v12",
-                                    "summary": "全量 7 大零水分实装模块：全面重烘焙全 12 历史剧本 60K/120K 真实地理边界（1936 奥地利与捷克斯洛伐克完整疆域、1560 战国消除跨海飞地、1914 奥斯曼完整版图、755 盛唐/208 三国/1931 民国全部 0 丢都）+ 7,289 座纯简体中文城市大典",
+                                    "packVersion": 13,
+                                    "releaseTag": "v18.0.1 · HotPack v13（净化 7,289 城大典 + 史实事件热规则 v35 + 8 大模块 2.22 GB）",
+                                    "summary": "全量 8 大模块 2.22 GB：净化 162 处脏城名/错别字/带编号区县的 7,289 座纯中文城市大典 + v35 史实事件/速度/军调热规则与城市纠偏表 + 12 历史剧本 60K/120K 真实 GIS 边界 + 54 卷事件画卷与高清配乐",
                                 },
                                 ensure_ascii=False,
                             ),

@@ -120,8 +120,8 @@ final class V176OverhaulTests: XCTestCase {
         XCTAssertGreaterThan(HistoricalDepthV176.terrainUnitAdaptation(unitKey: "Infantry", terrain: "mountain"), 1.05)
 
         // 防撞色防重名保护（#171）
-        r.world.nations.push(try JS.parse(Data(#"{"id":"n3","name":"大唐","color":"#c6444b"}"#.utf8)))
-        r.world.provinces.push(try JS.parse(Data(#"{"id":"p3","name":"洛阳","controller":"n3","legalOwner":"n3","neighbors":["p1"]}"#.utf8)))
+        r.world.nations.push(try JS.parse(Data(##"{"id":"n3","name":"大唐","color":"#c6444b"}"##.utf8)))
+        r.world.provinces.push(try JS.parse(Data(##"{"id":"p3","name":"洛阳","controller":"n3","legalOwner":"n3","neighbors":["p1"]}"##.utf8)))
         HistoricalDepthV176.ensureDistinctIdentity(r, nationId: "n3")
         XCTAssertNotEqual(r.world.nations[2].name.asString, "大唐", "新生/复国政权不应与现存国家重名")
         XCTAssertGreaterThanOrEqual(NationColors.difference(r.world.nations[2].color.asString, "#c6444b"), 20.0, "复国政权应自动规避与邻国撞色")

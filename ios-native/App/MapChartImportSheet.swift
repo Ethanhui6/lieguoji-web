@@ -152,7 +152,7 @@ struct MapChartImportSheet: View {
     private var sourceSelectionBody: some View {
         // 1. 外部文件与分色图去水印导入卡
         VStack(alignment: .leading, spacing: 10) {
-            EditorialSectionHeader(title: "从 MapChart 或外部文件导入", icon: .mapImport, trailing: "支持 5 种格式")
+            EditorialSectionHeader(title: "从 MapChart 或外部文件导入", icon: .importSave, trailing: "支持 5 种格式")
                 .padding(.horizontal, Theme.Layout.pageInset)
 
             VStack(alignment: .leading, spacing: 11) {
@@ -327,7 +327,7 @@ struct MapChartImportSheet: View {
         if let bp = blueprint, let curDraft = draft {
             // 蓝图概要与真实山川水系套印选项
             VStack(alignment: .leading, spacing: 10) {
-                EditorialSectionHeader(title: "目标时代与真实地貌套印", icon: .era, trailing: curDraft.eraPreset.eraTag)
+                EditorialSectionHeader(title: "目标时代与真实地貌套印", icon: .calendar, trailing: curDraft.eraPreset.eraTag)
                     .padding(.horizontal, Theme.Layout.pageInset)
 
                 VStack(alignment: .leading, spacing: 12) {

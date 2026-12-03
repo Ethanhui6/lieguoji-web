@@ -240,10 +240,10 @@ public enum NationalSpirits {
             badge: "工",
             category: .economy,
             description: "强占鞍山制铁、抚顺煤矿与本溪钢铁，以东北资源支撑关东军扩编与后续南下侵华战争机器。",
-            icMult: 1.26,
-            taxMult: 1.18,
             supplyDrainMult: 0.88,
-            manpowerMult: 1.10
+            icMult: 1.26,
+            manpowerMult: 1.10,
+            taxMult: 1.18
         ),
         Spec(
             id: "spirit_northeast_anti_japan_volunteers",
@@ -364,8 +364,8 @@ public enum NationalSpirits {
             category: .military,
             description: "日军倾尽在华机动兵力打通平汉粤汉大陆交通线，短期突击锋利但后勤与本土防空彻底空虚。",
             attackPct: 26,
-            siegeMult: 1.32,
             defensePct: -14,
+            siegeMult: 1.32,
             supplyDrainMult: 1.35,
             manpowerMult: 0.85
         ),
@@ -392,8 +392,8 @@ public enum NationalSpirits {
             description: "波兰西、北、南三面被德军与斯洛伐克包围，机械化严重不足且英法在西线按兵不动，本土防线难以抵挡装甲合围。",
             attackPct: -16,
             defensePct: -28,
-            fortResistMult: 0.62,
             speedMult: 0.90,
+            fortResistMult: 0.62,
             moraleCap: 72
         ),
         Spec(
@@ -432,8 +432,8 @@ public enum NationalSpirits {
             description: "战前大批经验丰富的红军师团级指挥官遭到撤换，初期协同混乱、前线部队极易被装甲钳形攻势合围。",
             attackPct: -24,
             defensePct: -22,
-            fortResistMult: 0.74,
             speedMult: 0.92,
+            fortResistMult: 0.74,
             moraleCap: 72
         ),
         Spec(
@@ -459,8 +459,8 @@ public enum NationalSpirits {
             category: .logistics,
             description: "零下四十度暴风雪冻结机械润滑油与铁道补给，配合纵深焦土战略令入侵者非战斗减员暴增。",
             defensePct: 22,
-            enemySupplyDrainMult: 1.85,
-            supplyDrainMult: 0.80
+            supplyDrainMult: 0.80,
+            enemySupplyDrainMult: 1.85
         ),
         Spec(
             id: "spirit_battle_of_britain_radar",
@@ -576,9 +576,9 @@ public enum NationalSpirits {
             category: .military,
             description: "重机枪、铁丝网与纵深炮火使正面步兵冲锋付出惨重代价，战线转入漫长阵地消耗。",
             defensePct: 32,
-            fortResistMult: 1.48,
             speedMult: 0.86,
-            siegeMult: 0.78
+            siegeMult: 0.78,
+            fortResistMult: 1.48
         ),
         Spec(
             id: "spirit_grande_armee_1812",
@@ -669,8 +669,8 @@ public enum NationalSpirits {
             defensePct: 20,
             fortResistMult: 1.28,
             navalPct: 24,
-            taxMult: 1.38,
-            icMult: 1.22
+            icMult: 1.22,
+            taxMult: 1.38
         ),
         Spec(
             id: "spirit_jin_iron_pagoda",
@@ -712,9 +712,9 @@ public enum NationalSpirits {
             description: "耕战强秦、按斩首授爵，全国化作高效运转的古代总体战机器。",
             attackPct: 24,
             siegeMult: 1.32,
+            icMult: 1.18,
             manpowerMult: 1.38,
-            taxMult: 1.24,
-            icMult: 1.18
+            taxMult: 1.24
         ),
         Spec(
             id: "spirit_cold_war_nuclear_deterrence",
@@ -736,10 +736,10 @@ public enum NationalSpirits {
             badge: "动",
             category: .economy,
             description: "全国民用工坊转入军工流水线，广泛征召后备兵员支援前线。",
+            supplyDrainMult: 0.92,
             icMult: 1.28,
             manpowerMult: 1.35,
-            taxMult: 0.92,
-            supplyDrainMult: 0.92
+            taxMult: 0.92
         ),
         Spec(
             id: "spirit_economic_boom",

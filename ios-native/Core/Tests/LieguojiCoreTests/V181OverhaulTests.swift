@@ -1,17 +1,48 @@
 import XCTest
+import Foundation
 @testable import LieguojiCore
 
 final class V181OverhaulTests: XCTestCase {
+    private static var cachedInputs: CreationMap.Inputs?
+
+    private func loadInputsAndAtlas() throws -> CreationMap.Inputs {
+        if let cached = Self.cachedInputs { return cached }
+        let inp = try NativeCreationTests.inputs()
+        let atlasDir = NativeCreationTests.resources.appendingPathComponent("HistoricalAtlas")
+        HistoricalBasemaps.registerDefaultAtlasDirectory(atlasDir)
+        HistoricalBasemaps.loadAtlasDirectory(atlasDir)
+        Self.cachedInputs = inp
+        return inp
+    }
+
+    override func tearDown() {
+        Session.uninstall()
+        UnitKinds.enabled = false
+        DeclarationEngine.temper = nil
+        DeclarationEngine.pact = nil
+        DeclarationEngine.stance = nil
+        ArmyAutonomy.temper = nil
+        super.tearDown()
+    }
 
     private func launchScenario(_ id: String, seed: String) throws -> NativeEngine {
         guard let sc = HistoricalScenarios.scenario(id: id) else {
             throw NSError(domain: "V181", code: 1, userInfo: [NSLocalizedDescriptionKey: "Missing scenario \(id)"])
         }
-        var opt = NativeCreation.Options(seed: seed, template: "continents", count: sc.nations.count, cityCount: sc.provinceCount, relations: "historical")
+        let inputs = try loadInputsAndAtlas()
+        var opt = NativeCreation.Options(
+            seed: seed,
+            template: "continents",
+            count: sc.nations.count,
+            cityCount: sc.provinceCount,
+            relations: "historical",
+            naming: "historical-names",
+            cultures: []
+        )
         opt.historicalScenario = sc
         opt.historicalRoute = "historical"
-        let built = NativeCreation.create(options: opt)
-        let engine = try NativeEngine(world: built.data)
+        let built = try NativeCreation.generate(opt, inputs: inputs, worldId: "v181-\(id)", runId: "run-v181-\(id)")
+        let engine = try NativeEngine(world: Data(built.json.utf8))
         engine.enableAppRules()
         return engine
     }

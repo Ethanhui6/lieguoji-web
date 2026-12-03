@@ -617,13 +617,17 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         let backupNodes: [HotCDNNode]
         private var failCounts: [String: Int] = [:]
         private var cooldownUntil: [String: CFAbsoluteTime] = [:]
+        /// v18.0.0 实时 EMA 吞吐测速表（MB/s）：高速镜像自动抢占更多分片，慢节点自动退居兜底，告别慢节点拖尾！
+        private var emaSpeedMBps: [String: Double] = [:]
 
         init(fastNodes: [HotCDNNode], backupNodes: [HotCDNNode]) {
             self.fastNodes = fastNodes
             self.backupNodes = backupNodes
+            for n in fastNodes where n.speedMBps > 0 { emaSpeedMBps[n.id] = n.speedMBps }
+            for n in backupNodes where n.speedMBps > 0 { emaSpeedMBps[n.id] = n.speedMBps }
         }
 
-        /// 为第 `slot` 号文件生成跨多镜像负载均衡的有序尝试链（高速池轮转起步 -> 其余高速池 -> 备用外镜 -> 源站兜底）
+        /// 按实时 EMA 吞吐优先排序的健康节点链（同速段才做轻量轮转，绝不把大块分片硬塞给慢镜）。
         func orderedNodes(forSlot slot: Int) -> [HotCDNNode] {
             lock.lock()
             defer { lock.unlock() }
@@ -631,17 +635,22 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
 
             var primaryHealthy: [HotCDNNode] = []
             var primaryCooling: [HotCDNNode] = []
-            if !fastNodes.isEmpty {
-                let start = slot % fastNodes.count
-                for offset in 0..<fastNodes.count {
-                    let node = fastNodes[(start + offset) % fastNodes.count]
-                    if (cooldownUntil[node.id] ?? 0) > now {
-                        primaryCooling.append(node)
-                    } else {
-                        primaryHealthy.append(node)
-                    }
+            for node in fastNodes {
+                if (cooldownUntil[node.id] ?? 0) > now {
+                    primaryCooling.append(node)
+                } else {
+                    primaryHealthy.append(node)
                 }
             }
+            primaryHealthy.sort { (emaSpeedMBps[$0.id] ?? $0.speedMBps) > (emaSpeedMBps[$1.id] ?? $1.speedMBps) }
+            if primaryHealthy.count >= 2 && (slot % 3 == 1) {
+                let s0 = emaSpeedMBps[primaryHealthy[0].id] ?? primaryHealthy[0].speedMBps
+                let s1 = emaSpeedMBps[primaryHealthy[1].id] ?? primaryHealthy[1].speedMBps
+                if s1 >= s0 * 0.72 {
+                    primaryHealthy.swapAt(0, 1)
+                }
+            }
+
             var backupHealthy: [HotCDNNode] = []
             var backupCooling: [HotCDNNode] = []
             for node in backupNodes {
@@ -651,7 +660,28 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                     backupHealthy.append(node)
                 }
             }
+            backupHealthy.sort { (emaSpeedMBps[$0.id] ?? $0.speedMBps) > (emaSpeedMBps[$1.id] ?? $1.speedMBps) }
             return primaryHealthy + backupHealthy + primaryCooling + backupCooling
+        }
+
+        func speedScore(nodeID: String) -> Double {
+            lock.lock()
+            defer { lock.unlock() }
+            return emaSpeedMBps[nodeID] ?? 1.0
+        }
+
+        func reportThroughput(nodeID: String, bytes: Int, seconds: Double) {
+            guard bytes > 0, seconds > 0.005 else { return }
+            let mbps = (Double(bytes) / 1_048_576.0) / seconds
+            lock.lock()
+            failCounts[nodeID] = 0
+            cooldownUntil.removeValue(forKey: nodeID)
+            if let old = emaSpeedMBps[nodeID] {
+                emaSpeedMBps[nodeID] = old * 0.65 + mbps * 0.35
+            } else {
+                emaSpeedMBps[nodeID] = mbps
+            }
+            lock.unlock()
         }
 
         func reportSuccess(nodeID: String) {
@@ -665,7 +695,8 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             lock.lock()
             let fails = (failCounts[nodeID] ?? 0) + 1
             failCounts[nodeID] = fails
-            cooldownUntil[nodeID] = CFAbsoluteTimeGetCurrent() + (fails >= 2 ? 30.0 : 10.0)
+            emaSpeedMBps[nodeID] = max(0.05, (emaSpeedMBps[nodeID] ?? 0.5) * 0.35)
+            cooldownUntil[nodeID] = CFAbsoluteTimeGetCurrent() + (fails >= 2 ? 25.0 : 8.0)
             lock.unlock()
         }
 
@@ -964,8 +995,8 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         let partURL = dir.appendingPathComponent(".\(dst.lastPathComponent).part")
         let metaURL = dir.appendingPathComponent(".\(dst.lastPathComponent).meta")
 
-        // 1–8 MB 文件用 512 KB 分片，≥ 8 MB 大图集用 1 MB 分片（每文件最多 4 路并发，配合 2 文件并发 = 8 连接 ≤ 12 宿主上限，告别连接池饥饿）
-        let chunkBytes: Int64 = expectedSize >= 8_000_000 ? 1_048_576 : 524_288
+        // v18.0.0 极速并发分片引擎：大文件 8 路并发 + 实测 EMA 吞吐择优调度 + 1–2 MB 自适应块长，大幅压低尾片拖延！
+        let chunkBytes: Int64 = expectedSize >= 12_000_000 ? 2_097_152 : (expectedSize >= 4_000_000 ? 1_048_576 : 524_288)
         var allSlices: [(idx: Int, start: Int64, end: Int64)] = []
         var offset: Int64 = 0
         var sIdx = 0
@@ -1039,7 +1070,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                 }
             }
             let cursor = SliceCursor(missingSlices)
-            let workers = min(4, missingSlices.count)
+            let workers = min(8, missingSlices.count)
 
             let okAll = await withTaskGroup(of: (Bool, String?, Int64).self, returning: Bool.self) { group in
                 for w in 0..<workers {
@@ -1049,14 +1080,18 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                         while let slice = cursor.next() {
                             if Task.isCancelled { return (false, workerLastName, workerBytes) }
                             let wantLen = Int(slice.end - slice.start + 1)
-                            let healthyExternal = rangeCandidates.filter { !$0.isOrigin && !pool.isCoolingDown(nodeID: $0.nodeId) }
+                            var healthyExternal = rangeCandidates.filter { !$0.isOrigin && !pool.isCoolingDown(nodeID: $0.nodeId) }
+                            healthyExternal.sort { pool.speedScore(nodeID: $0.nodeId) > pool.speedScore(nodeID: $1.nodeId) }
                             let coolingExternal = rangeCandidates.filter { !$0.isOrigin && pool.isCoolingDown(nodeID: $0.nodeId) }
                             let origins = rangeCandidates.filter(\.isOrigin)
                             var ordered: [(nodeId: String, name: String, url: URL, isOrigin: Bool, supportsRange: Bool)] = []
                             if !healthyExternal.isEmpty {
-                                let rot = (slice.idx + w) % healthyExternal.count
-                                for k in 0..<healthyExternal.count {
-                                    ordered.append(healthyExternal[(rot + k) % healthyExternal.count])
+                                // 仅在 Top 2 速率接近的高速镜像间分流，绝不把大块分片轮转给低速镜像拖慢整体速度！
+                                let topCap = min(2, healthyExternal.count)
+                                let firstIdx = (topCap == 2 && (slice.idx + w) % 2 == 1 && pool.speedScore(nodeID: healthyExternal[1].nodeId) >= pool.speedScore(nodeID: healthyExternal[0].nodeId) * 0.70) ? 1 : 0
+                                ordered.append(healthyExternal[firstIdx])
+                                for k in healthyExternal.indices where k != firstIdx {
+                                    ordered.append(healthyExternal[k])
                                 }
                             }
                             ordered.append(contentsOf: origins)
@@ -1064,9 +1099,10 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                             var sliceDone = false
                             for cand in ordered {
                                 if Task.isCancelled { return (false, workerLastName, workerBytes) }
-                                var req = URLRequest(url: cand.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: cand.isOrigin ? 28 : 12)
+                                var req = URLRequest(url: cand.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: cand.isOrigin ? 24 : 9)
                                 req.setValue("bytes=\(slice.start)-\(slice.end)", forHTTPHeaderField: "Range")
                                 req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+                                let t0 = CFAbsoluteTimeGetCurrent()
                                 do {
                                     let (data, resp) = try await session.data(for: req)
                                     guard let http = resp as? HTTPURLResponse,
@@ -1080,9 +1116,10 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                                         pool.reportFailure(nodeID: cand.nodeId)
                                         continue
                                     }
+                                    let elapsed = max(0.005, CFAbsoluteTimeGetCurrent() - t0)
                                     try writer.write(data, at: slice.start)
                                     metaStore.markDone(slice.idx)
-                                    pool.reportSuccess(nodeID: cand.nodeId)
+                                    pool.reportThroughput(nodeID: cand.nodeId, bytes: wantLen, seconds: elapsed)
                                     workerLastName = cand.name
                                     workerBytes += Int64(wantLen)
                                     onBytes(Int64(wantLen))
@@ -1520,6 +1557,11 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         if let raw = try? Data(contentsOf: rulesURL) {
             _ = CloudConfig.shared.applyServerHotpatch(raw, patchVersion: max(installedVersion, CloudConfig.shared.version))
         }
+        let cityOverridesURL = Self.rootURL.appendingPathComponent("Content/city-overrides.json")
+        if let raw = try? Data(contentsOf: cityOverridesURL),
+           let map = try? dec.decode([String: String].self, from: raw), !map.isEmpty {
+            HistoricalBasemaps.applyCityNameOverrides(map)
+        }
 
         // 1. 挂载 6 时代高清兵模贴图目录并清理 Metal 兵模缓存
         let eraUnitsURL = Self.rootURL.appendingPathComponent("EraUnits", isDirectory: true)
@@ -1629,16 +1671,28 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             ? "已接管 AVAudio 引擎：v8 工作室物理建模重制（\(audioStat.files) 条交响乐章与实感拟音）"
             : (audioStat.files > 0 ? "检测到旧版音频缓存，更新至 hotpack-v7 即刻切换重制交响母带" : "当前使用经典原作纯净原声 · 下载即解锁重制版时代交响")
 
+        let activePackVer = installedVersion
+        let encModVer = UserDefaults.standard.integer(forKey: "hotpack.moduleVersion.encyclopedia")
+        let allowEncyclopedia = (activePackVer >= 10 || encModVer >= 10)
+        let encActive = (allowEncyclopedia && encStat.bytes > 0) || cityCount >= 10000
+        let rulesVer = CloudConfig.shared.version
+        let overrideCnt = CloudConfig.shared.cityOverrideCount
+        let verifiedFiles = installedHashes.count
+        let rulesDetail: String = rulesVer > 0
+            ? "云热更规则 v\(rulesVer) 已实装生效（含 \(overrideCnt) 条地名修正、平衡参数与 \(verifiedFiles) 项 SHA256 核验资源）"
+            : "尚未拉取云热更规则 · 联网后自动免换包生效"
+
         let rows: [ActiveAssetCheck] = [
+            ActiveAssetCheck(id: "hot-rules", title: "云端热更规则、平衡与城市译名覆写（实效核验）", detail: rulesDetail, active: rulesVer > 0, sizeBytes: Int64(max(0, verifiedFiles) * 1024)),
             ActiveAssetCheck(id: "hd-meshes", title: "60K / 120K 精绘拓扑与 12 剧本 GIS 国界", detail: meshDetail, active: has60k || has120k, sizeBytes: meshStat.bytes),
             ActiveAssetCheck(id: "relief-tiles", title: "25.6K 真实山川河流 GPU 地形瓦片", detail: tileDetail, active: tileSummary.regions > 0, sizeBytes: tileSummary.bytes),
-            ActiveAssetCheck(id: "encyclopedia", title: "100% 纯中文 15,000+ 城市与名将大典", detail: encDetail, active: encStat.bytes > 0 || cityCount >= 10000, sizeBytes: encStat.bytes),
+            ActiveAssetCheck(id: "encyclopedia", title: "100% 纯中文 15,000+ 城市与名将大典", detail: encDetail, active: encActive, sizeBytes: encStat.bytes),
             ActiveAssetCheck(id: "era-units", title: "6 时代高清兵模与战舰贴图", detail: unitDetail, active: unitStat.files > 0, sizeBytes: unitStat.bytes),
             ActiveAssetCheck(id: "event-scrolls", title: "50+ 真实历史大事件战史画卷", detail: scrollDetail, active: scrollStat.files > 0, sizeBytes: scrollStat.bytes),
             ActiveAssetCheck(id: "general-portraits", title: "48 位真实名将与统帅肖像徽章", detail: portraitDetail, active: portraitStat.files > 0, sizeBytes: portraitStat.bytes),
             ActiveAssetCheck(id: "audio-hd", title: "v8 工作室物理建模重制交响与实感拟音", detail: audioDetail, active: hasStudioV8, sizeBytes: audioStat.bytes),
         ]
         activeAssetReport = rows
-        mountedActiveBytes = rows.reduce(0) { $0 + $1.sizeBytes }
+        mountedActiveBytes = rows.dropFirst().reduce(0) { $0 + $1.sizeBytes }
     }
 }

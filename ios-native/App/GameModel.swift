@@ -660,16 +660,15 @@ import LieguojiCore
             let intervalMs = [1: 110, 2: 115, 4: 120, 8: 130, 16: 145, 32: 160, 64: 175][speed] ?? 110
             base = (wanted, intervalMs)
         } else {
-            // v13 LGB1 二进制差量 (<1KB/帧) + UDP 零队头阻塞（专为 4C4G 3Mbps 国内轻量云服调校，最高 64× 极速看海）：
-            // 1×=1日/60ms · 2×=1日/32ms · 4×=2日/34ms · 8×=4日/36ms · 16×=8日/38ms · 32×=16日/40ms · 64×=32日/44ms（~720日/秒）
+            // v18.0.0 清晰可读 + 丝滑渐进速度档（1×=6.25日/秒 清晰观摩每场会战，64×=888日/秒 极速看海）：
             switch speed {
-            case 1: base = (1, 60)
-            case 2: base = (1, 32)
-            case 4: base = (2, 34)
-            case 8: base = (4, 36)
-            case 16: base = (8, 38)
+            case 1: base = (1, 160)
+            case 2: base = (1, 85)
+            case 4: base = (2, 70)
+            case 8: base = (4, 56)
+            case 16: base = (8, 46)
             case 32: base = (16, 40)
-            default: base = (32, 44)
+            default: base = (32, 36)
             }
         }
         if let rtt = remoteRTTMs, rtt > 220 {
@@ -1997,6 +1996,10 @@ import LieguojiCore
             // ownership until it can display its result, even if play was paused before it finished.
             if let manual { await manual.value }
             guard let self, !Task.isCancelled, self.loopToken == token, self.playing, self.phase == .playing, self.worldEpoch == epoch else { return }
+            // v18.0.0 未连服务器点击「开始」时立刻清理陈旧断联标记，0ms 启动本机引擎绝不卡死弹回暂停！
+            if self.remoteAddress == nil {
+                await self.native.clearStaleRemoteFlagsForLocalPlay()
+            }
             if self.remoteAddress != nil, await self.native.isRemoteStreamReady {
                 self.remotePushActive = await self.native.serverSupportsPush
                 await self.syncRemoteStream(resetEpoch: true)
@@ -2006,6 +2009,7 @@ import LieguojiCore
             var revision = self.nativeRevision
             var ticket = self.advanceOwnership.begin(world: epoch)
             var nilRetries = 0
+            var pushTimeouts = 0
             // Through the relay the next step is already asked for while this one is applied, so
             // the computer never waits for the phone (a round trip there costs most of a step).
             var ahead: Task<NativeHost.Step?, Never>?
@@ -2041,8 +2045,9 @@ import LieguojiCore
                     }
                     let p = self.streamParams()
                     self.lastDays = p.days
-                    if let pushed = await self.native.streamBuffer.nextFrame(timeoutSeconds: 3.2) {
+                    if let pushed = await self.native.streamBuffer.nextFrame(timeoutSeconds: 2.0) {
                         nilRetries = 0
+                        pushTimeouts = 0
                         guard self.owns(ticket) else { continue }
                         let stats = self.native.streamBuffer.stats()
                         let telemetryNow = CACurrentMediaTime()
@@ -2086,6 +2091,19 @@ import LieguojiCore
                             stillPush = await self.native.serverSupportsPush
                         }
                         if stillPush {
+                            pushTimeouts += 1
+                            if pushTimeouts >= 2 {
+                                // v18.0.0 云服连续超时无帧：自动无缝切换本机 0ms 引擎继续推演，杜绝死循环卡顿无反应！
+                                await self.native.detachRemoteForLocalFallback()
+                                self.remotePushActive = false
+                                self.remoteAddress = nil
+                                self.remoteTransport = ""
+                                self.remoteRTTMs = nil
+                                self.remoteConnectionDetail = "已无缝转入本机 Apple Silicon 0ms 引擎"
+                                self.notice = "云服响应超时，已自动无缝切回本机高速推演"
+                                pushTimeouts = 0
+                                continue
+                            }
                             await self.syncRemoteStream(resetEpoch: true)
                             guard self.loopToken == token, self.playing, !Task.isCancelled else { return }
                             if await self.native.lost { self.remoteLost(); return }
@@ -2098,10 +2116,10 @@ import LieguojiCore
                     self.remotePushActive = false
                 }
 
-                // 本机 0ms 极速引擎：全面解锁 A 系列芯片潜能，支持 1×/2×/4×/8×/16×/32×/64× 极速看海（64× 满速可达 2–3 年/秒！）
+                // v18.0.0 本机 0ms 极速引擎：1× 清晰可读（6.25日/秒），64× 满速看海（888日/秒）！
                 let far = self.remoteAddress.map { $0.contains("云端") || $0.contains("配对码") } ?? false
                 let wanted = [1: 1, 2: 1, 4: 2, 8: 4, 16: 8, 32: 16, 64: 32][self.speed] ?? 1
-                let stepTime = [1: 0.060, 2: 0.032, 4: 0.034, 8: 0.036, 16: 0.038, 32: 0.040, 64: 0.044][self.speed] ?? 0.060
+                let stepTime = [1: 0.160, 2: 0.085, 4: 0.070, 8: 0.056, 16: 0.046, 32: 0.040, 64: 0.036][self.speed] ?? 0.160
                 let isRemoteNow = self.remoteAddress != nil
                 let effectiveDuty = (self.speed >= 16 && !Energy.hot) ? max(Energy.duty, 0.90) : Energy.duty
                 let affordable = isRemoteNow ? wanted : max(1, Int((max(0.060, stepTime) * effectiveDuty / max(0.0008, self.dayCost)).rounded(.down)))
@@ -2230,7 +2248,7 @@ import LieguojiCore
         guard owns(ticket) else { return }
         // 严格单调日序守卫：推演运行中若收到任何迟到/乱序旧帧，立即静默丢弃，绝不拉回军队或扰动插值节拍！
         if playing, let cur = state, next.day < cur.day { return }
-        if remoteAddress != nil, !isRemote { remoteAddress = nil; remoteTransport = ""; remoteRTTMs = nil }
+        if remoteAddress != nil, !isRemote, !step.syncingToRemote { remoteAddress = nil; remoteTransport = ""; remoteRTTMs = nil }
         let now = CACurrentMediaTime()
         if isRemote, !controller.isInteracting, now - lastTelemetryPublishAt >= 1.0 {
             lastTelemetryPublishAt = now

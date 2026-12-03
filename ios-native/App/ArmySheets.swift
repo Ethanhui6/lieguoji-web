@@ -860,8 +860,9 @@ struct FleetSheet: View {
                     )
                 }
                 HStack(spacing: 6) {
+                    let shipProf = MaritimeWarfare.shipClasses(for: HistoricalEra(rawValue: model.state?.historicalEra ?? "") ?? .medieval)
                     RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(tint).frame(width: 9, height: 9)
-                    Text("\(nation?.name ?? "") · 主力\(cls.h) / 快舰\(cls.l) / 炮舰\(cls.g) · \(FleetText.status(f.status))")
+                    Text("\(nation?.name ?? "") · \(shipProf.heavyShort)\(cls.h) / \(shipProf.lightShort)\(cls.l) / \(shipProf.supportShort)\(cls.g) · \(FleetText.status(f.status))")
                         .font(Theme.label).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.76)
                 }
             }
@@ -1174,13 +1175,14 @@ struct FleetSheet: View {
         let hShare = Int((Double(draftHeavy) / Double(draftTotal) * 100).rounded())
         let lShare = Int((Double(draftLight) / Double(draftTotal) * 100).rounded())
         let gShare = max(0, 100 - hShare - lShare)
-        SectionLabel("三舰种协同编制（主力战舰 / 巡弋快舰 / 封锁炮舰）")
+        let shipProf = MaritimeWarfare.shipClasses(for: HistoricalEra(rawValue: model.state?.historicalEra ?? "") ?? .medieval)
+        SectionLabel("三舰种协同编制（\(shipProf.heavyShort) / \(shipProf.lightShort) / \(shipProf.supportShort)）")
         Group2 {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text("总编制：\(draftTotal) 艘战船 · \(draftTotal * 200) 水兵").font(Theme.section).foregroundStyle(Theme.ink)
+                    Text("总编制：\(draftTotal) 艘战舰 · \(draftTotal * 200) 官兵").font(Theme.section).foregroundStyle(Theme.ink)
                     Spacer()
-                    PaperTag(text: "主\(hShare)% · 快\(lShare)% · 炮\(gShare)%", color: Theme.seal, size: 10)
+                    PaperTag(text: "\(shipProf.heavyShort)\(hShare)% · \(shipProf.lightShort)\(lShare)% · \(shipProf.supportShort)\(gShare)%", color: Theme.seal, size: 10)
                 }
                 GeometryReader { geo in
                     let w = max(10, geo.size.width)
@@ -1202,24 +1204,24 @@ struct FleetSheet: View {
                 .frame(height: 8)
 
                 shipClassStepper(
-                    title: "主力战舰（楼船/战列）",
-                    note: "正面海战决战火力 +\(Int((Double(draftHeavy) / Double(draftTotal) * 16).rounded()))%，压制敌方主力水师",
+                    title: shipProf.heavyName,
+                    note: "正面决战火力 +\(Int((Double(draftHeavy) / Double(draftTotal) * 16).rounded()))%，近海岸轰压制敌岸防工事",
                     color: Theme.seal,
                     count: $draftHeavy,
                     otherSum: draftLight + draftGunboats
                 )
                 Divider2()
                 shipClassStepper(
-                    title: "巡弋快舰（艨艟/巡洋）",
-                    note: "护航与破交截杀半径 +\(Int((Double(draftLight) / Double(draftTotal) * 34).rounded())) 里，猎杀敌运兵船",
+                    title: shipProf.lightName,
+                    note: "护航反潜屏护与破交截杀半径 +\(Int((Double(draftLight) / Double(draftTotal) * 34).rounded())) 里（反潜克制敌潜艇群）",
                     color: Theme.jade,
                     count: $draftLight,
                     otherSum: draftHeavy + draftGunboats
                 )
                 Divider2()
                 shipClassStepper(
-                    title: "封锁炮舰（火舫/臼炮）",
-                    note: "港口封锁压制与海贸截夺 +\(Int((Double(draftGunboats) / Double(draftTotal) * 45).rounded()))%，支援两栖抢滩岸轰",
+                    title: shipProf.supportName,
+                    note: "\(shipProf.supportRoleNote)（封锁/破交效率 +\(Int((Double(draftGunboats) / Double(draftTotal) * 45).rounded()))%）",
                     color: Theme.gold,
                     count: $draftGunboats,
                     otherSum: draftHeavy + draftLight

@@ -305,6 +305,20 @@ public enum HistoricalBasemaps {
             return cities
         }
 
+        func applyCityOverrides(_ overrides: [String: String]) {
+            guard !overrides.isEmpty else { return }
+            lock.lock(); defer { lock.unlock() }
+            for i in cities.indices {
+                if let rep = overrides[cities[i].n] {
+                    let clean = NamingCatalog.sanitizeMapCityName(rep)
+                    if !clean.isEmpty {
+                        let c = cities[i]
+                        cities[i] = GazetteerCity(n: clean, lon: c.lon, lat: c.lat, pop: c.pop, cap: c.cap, iso: c.iso)
+                    }
+                }
+            }
+        }
+
         func hasBasemaps() -> Bool {
             lock.lock(); defer { lock.unlock() }
             return !basemaps.isEmpty
@@ -363,10 +377,10 @@ public enum HistoricalBasemaps {
             if let data = try? Data(contentsOf: citiesURL),
                let decoded = try? JSONDecoder().decode([GazetteerCity].self, from: data),
                !decoded.isEmpty {
-                // v10.1.0 严格剔除旧热更包中的 iso=="XX" 机械音译乱码并合并纯正中文城市库，绝不以脏数据覆盖内置权威库！
+                // v10.1.0/v18.0.0 严格剔除旧热更包中的 iso=="XX" 乱码及区/县/镇/数字编号，绝不以脏数据覆盖内置权威纯城市库！
                 let cleaned = decoded.compactMap { c -> GazetteerCity? in
                     guard isCleanGazetteerCity(c) else { return nil }
-                    let pure = NamingCatalog.enforceChinesePlaceName(c.n)
+                    let pure = NamingCatalog.sanitizeMapCityName(c.n)
                     guard !pure.isEmpty else { return nil }
                     return GazetteerCity(
                         n: pure,
@@ -379,6 +393,12 @@ public enum HistoricalBasemaps {
                 }
             }
         }
+    }
+
+    /// v18.0.0 支持热更新在线覆写城市译名/修正表，无需重装 IPA 即可即刻生效。
+    public static func applyCityNameOverrides(_ overrides: [String: String]) {
+        ensureAtlasLoaded()
+        store.applyCityOverrides(overrides)
     }
 
     /// v8.0.0 区域历史剧本的真实地图外缘禁航判定（单位为地图画布像素坐标 `x in 0...width`, `y in 0...height`）：

@@ -35,6 +35,31 @@ struct MapChartImportSheet: View {
     @State private var showFileImporter: Bool = false
     @State private var statusBanner: String? = nil
     @State private var errorBanner: String? = nil
+    // v18.0.0 可大幅展开 + 自由捏合缩放的导入舆图预览态
+    @State private var previewImage: UIImage? = nil
+    @State private var previewFrameTier: Int = 1 // 0=标准220pt, 1=展幅330pt, 2=巨幅470pt
+    @State private var previewScale: CGFloat = 1.0
+    @State private var previewLastScale: CGFloat = 1.0
+    @State private var previewOffset: CGSize = .zero
+    @State private var previewLastOffset: CGSize = .zero
+    @State private var showFullPreview: Bool = false
+    @State private var targetProvinceCount: Int = 160
+
+    private var previewFrameHeight: CGFloat {
+        switch previewFrameTier {
+        case 0: return 220
+        case 2: return 470
+        default: return 330
+        }
+    }
+
+    private var previewFrameTitle: String {
+        switch previewFrameTier {
+        case 0: return "展幅"
+        case 1: return "巨幅"
+        default: return "收窄"
+        }
+    }
 
     private var importContentTypes: [UTType] {
         var list: [UTType] = [.plainText, .json, .png, .jpeg, .image]
@@ -144,6 +169,20 @@ struct MapChartImportSheet: View {
         ) { result in
             handleFileImport(result)
         }
+        .sheet(isPresented: $showFullPreview) {
+            if let bp = blueprint {
+                ImportedAtlasFullPreviewSheet(
+                    title: draft?.title ?? bp.title,
+                    subtitle: "\(bp.region.title) · \(bp.regions.count) 势力 · 最高 12× 自由缩放",
+                    image: previewImage,
+                    nations: draft?.nations ?? []
+                )
+                .presentationDetents([.fraction(0.89)])
+                .presentationCornerRadius(Theme.Control.cornerSheet)
+                .presentationBackground { MemorialPaper() }
+                .presentationDragIndicator(.hidden)
+            }
+        }
     }
 
     // MARK: - 第一步：选源导入（8 套离线模板 + 文件导入 + 粘贴配置）
@@ -156,24 +195,19 @@ struct MapChartImportSheet: View {
                 .padding(.horizontal, Theme.Layout.pageInset)
 
             VStack(alignment: .leading, spacing: 11) {
-                Text("支持 MapChart App / 网页导出的 `.txt` / `.json` 配置文件、带 `Created with MapChart` 水印的 PNG/JPG 分色成图（自动裁除底部水印并颜色聚类矢量化），以及通用 GeoJSON / SVG 矢量政区图。")
+                Text("支持 MapChart 导出的 `.txt`/`.json` 配置、带水印 PNG/JPG 分色图（自动去水印并 220×132 高精度矢量化），以及 GeoJSON / SVG 真实多边形疆域导入。")
                     .font(Theme.caption)
                     .foregroundStyle(Theme.ink2)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Toggle(isOn: $stripWatermark) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("自动裁除 MapChart 底部水印与白边").font(Theme.body).foregroundStyle(Theme.ink)
-                        Text("导图时智能剥离底部 7.5% 水印横幅并执行 3×3 抗锯齿自愈").font(Theme.caption).foregroundStyle(Theme.ink2)
-                    }
-                }
-                .tint(Theme.seal)
+                PaperSwitch(title: "自动裁除 MapChart 底部水印与白边", on: $stripWatermark)
+                    .background(Theme.wash.opacity(0.35), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("分色图 / SVG 对应地理底图区划").font(Theme.caption).foregroundStyle(Theme.ink2)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
-                            ForEach([HistoricalRegion.world, .europe, .china, .eastAsiaJapan, .mediterranean, .japanDetail], id: \.rawValue) { reg in
+                            ForEach([HistoricalRegion.world, .europe, .china, .eastAsiaJapan, .mediterranean, .japanDetail, .custom], id: \.rawValue) { reg in
                                 let on = imageRegion == reg
                                 Button {
                                     GameFeel.shared.tap()
@@ -182,8 +216,8 @@ struct MapChartImportSheet: View {
                                     Text(reg.badge)
                                         .font(Theme.caption)
                                         .foregroundStyle(on ? Theme.paperLight : Theme.ink)
-                                        .padding(.horizontal, 11)
-                                        .frame(height: 30)
+                                        .padding(.horizontal, 12)
+                                        .frame(height: 34)
                                         .background(on ? Theme.seal : Theme.wash.opacity(0.68), in: Capsule())
                                 }
                                 .buttonStyle(PressStyle())
@@ -325,6 +359,177 @@ struct MapChartImportSheet: View {
     @ViewBuilder
     private var calibrationBody: some View {
         if let bp = blueprint, let curDraft = draft {
+            // v18.0.0 可自由展幅 + 实时缩放的导入地图预览画幅（彻底解决外部地图预览缺失与画框僵死问题）
+            VStack(alignment: .leading, spacing: 10) {
+                EditorialSectionHeader(
+                    title: "导入舆图高清预览",
+                    icon: .region,
+                    trailing: bp.ownerGrid.isEmpty ? "\(bp.region.title) · 锚点投影" : "真栅格 \(bp.gridWidth)×\(bp.gridHeight)"
+                )
+                .padding(.horizontal, Theme.Layout.pageInset)
+
+                VStack(spacing: 0) {
+                    ZStack {
+                        Color(red: 0.32, green: 0.49, blue: 0.53)
+                        if let img = previewImage {
+                            Image(uiImage: img)
+                                .resizable()
+                                .interpolation(.high)
+                                .scaledToFit()
+                                .scaleEffect(previewScale)
+                                .offset(previewOffset)
+                                .gesture(
+                                    MagnificationGesture()
+                                        .onChanged { val in
+                                            previewScale = max(1.0, min(8.0, previewLastScale * val))
+                                        }
+                                        .onEnded { _ in
+                                            previewLastScale = previewScale
+                                            if previewScale <= 1.03 {
+                                                withAnimation(Motion.tap) {
+                                                    previewScale = 1.0; previewLastScale = 1.0
+                                                    previewOffset = .zero; previewLastOffset = .zero
+                                                }
+                                            }
+                                        }
+                                )
+                                .simultaneousGesture(
+                                    DragGesture()
+                                        .onChanged { g in
+                                            guard previewScale > 1.05 else { return }
+                                            previewOffset = CGSize(
+                                                width: previewLastOffset.width + g.translation.width,
+                                                height: previewLastOffset.height + g.translation.height
+                                            )
+                                        }
+                                        .onEnded { _ in previewLastOffset = previewOffset }
+                                )
+                                .onTapGesture(count: 2) {
+                                    GameFeel.shared.tap()
+                                    withAnimation(Motion.panel) {
+                                        if previewScale > 1.1 {
+                                            previewScale = 1.0; previewLastScale = 1.0
+                                            previewOffset = .zero; previewLastOffset = .zero
+                                        } else {
+                                            previewScale = 2.6; previewLastScale = 2.6
+                                        }
+                                    }
+                                }
+                        } else {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.mini).tint(Theme.paperLight)
+                                Text("铺宣绘制导入版图…").font(Theme.caption).foregroundStyle(Theme.paperLight)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: previewFrameHeight)
+                    .clipped()
+                    .overlay(
+                        Rectangle()
+                            .stroke(Theme.goldRim.opacity(0.45), lineWidth: 0.85)
+                            .padding(4)
+                            .allowsHitTesting(false)
+                    )
+                    .overlay(alignment: .topLeading) {
+                        HStack(spacing: 5) {
+                            Text(bp.ownerGrid.isEmpty ? "多锚点版图" : "真实国界直投")
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.seal)
+                            Text("· \(String(format: "%.1f×", previewScale))")
+                                .font(Theme.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.ink)
+                        }
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(Theme.paperLight.opacity(0.94), in: Capsule())
+                        .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.7))
+                        .padding(10)
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        HStack(spacing: 5) {
+                            Button {
+                                GameFeel.shared.tap()
+                                withAnimation(Motion.panel) { previewFrameTier = (previewFrameTier + 1) % 3 }
+                            } label: {
+                                Text(previewFrameTitle)
+                                    .font(Theme.caption)
+                                    .foregroundStyle(Theme.ink)
+                                    .padding(.horizontal, 10).frame(height: 30)
+                                    .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                            }
+                            .buttonStyle(PressStyle())
+
+                            Button {
+                                GameFeel.shared.tap()
+                                showFullPreview = true
+                            } label: {
+                                HStack(spacing: 4) {
+                                    InkIcon(glyph: .zoomIn, size: 13, weight: 1.75)
+                                    Text("全屏").font(Theme.caption)
+                                }
+                                .foregroundStyle(Theme.paperLight)
+                                .padding(.horizontal, 10).frame(height: 30)
+                                .background(Theme.seal.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                            }
+                            .buttonStyle(PressStyle())
+                        }
+                        .padding(10)
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        HStack(spacing: 5) {
+                            Button {
+                                GameFeel.shared.tap()
+                                withAnimation(Motion.tap) {
+                                    previewScale = max(1.0, previewScale / 1.5)
+                                    previewLastScale = previewScale
+                                    if previewScale <= 1.03 { previewOffset = .zero; previewLastOffset = .zero }
+                                }
+                            } label: {
+                                InkIcon(glyph: .minus, size: 13, weight: 1.8)
+                                    .foregroundStyle(Theme.ink)
+                                    .frame(width: 32, height: 32)
+                                    .background(Theme.paperLight.opacity(0.94), in: Circle())
+                            }
+                            .buttonStyle(PressStyle())
+
+                            Button {
+                                GameFeel.shared.tap()
+                                withAnimation(Motion.tap) {
+                                    previewScale = min(8.0, previewScale * 1.5)
+                                    previewLastScale = previewScale
+                                }
+                            } label: {
+                                InkIcon(glyph: .plus, size: 13, weight: 1.8)
+                                    .foregroundStyle(Theme.ink)
+                                    .frame(width: 32, height: 32)
+                                    .background(Theme.paperLight.opacity(0.94), in: Circle())
+                            }
+                            .buttonStyle(PressStyle())
+                        }
+                        .padding(10)
+                    }
+
+                    HStack(spacing: 8) {
+                        Text("双指捏合 / 双击可随时放大审视国界与都城")
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text("\(curDraft.nations.filter { !$0.isWasteland }.count) 国 · \(targetProvinceCount) 州")
+                            .font(Theme.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.seal)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Theme.paperLight)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+                .padding(.horizontal, Theme.Layout.pageInset)
+            }
+
             // 蓝图概要与真实山川水系套印选项
             VStack(alignment: .leading, spacing: 10) {
                 EditorialSectionHeader(title: "目标时代与真实地貌套印", icon: .calendar, trailing: curDraft.eraPreset.eraTag)
@@ -339,6 +544,7 @@ struct MapChartImportSheet: View {
                         Spacer()
                         Text("校验 \(curDraft.checksum.prefix(8))")
                             .font(Theme.numeral(11))
+                            .monospacedDigit()
                             .foregroundStyle(Theme.ink2)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
@@ -354,7 +560,10 @@ struct MapChartImportSheet: View {
                                     GameFeel.shared.tap()
                                     selectedEra = era
                                     if let currentBP = blueprint {
-                                        draft = EraAutoCompleter.complete(blueprint: currentBP, era: era)
+                                        var completed = EraAutoCompleter.complete(blueprint: currentBP, era: era)
+                                        completed.targetProvinceCount = targetProvinceCount
+                                        draft = completed
+                                        refreshBlueprintPreview(bp: currentBP, draft: completed)
                                         statusBanner = "已按「\(era.title)」自动补全所有国家国号、政体、文化、民族与战略学说。"
                                     }
                                 } label: {
@@ -362,7 +571,7 @@ struct MapChartImportSheet: View {
                                         .font(Theme.caption)
                                         .foregroundStyle(on ? Theme.paperLight : Theme.ink)
                                         .padding(.horizontal, 11)
-                                        .frame(height: 32)
+                                        .frame(height: 34)
                                         .background(on ? Theme.seal : Theme.wash.opacity(0.68), in: Capsule())
                                 }
                                 .buttonStyle(PressStyle())
@@ -372,27 +581,31 @@ struct MapChartImportSheet: View {
 
                     EditorialDivider(inset: 0)
 
-                    Toggle(isOn: Binding(
+                    PaperStepper(title: "州郡细分规模", value: Binding(
+                        get: { targetProvinceCount },
+                        set: { v in
+                            targetProvinceCount = v
+                            draft?.targetProvinceCount = v
+                        }
+                    ), range: 60...360, unit: "州")
+
+                    EditorialDivider(inset: 0)
+
+                    PaperSwitch(title: "套印 1:10m 真实山脉与海拔 DEM", on: Binding(
                         get: { draft?.overlayRealDEM ?? true },
                         set: { val in
                             blueprint?.overlayRealDEM = val
                             draft?.overlayRealDEM = val
                         }
-                    )) {
-                        Text("套印 1:10m 真实山脉与海拔 DEM").font(Theme.body).foregroundStyle(Theme.ink)
-                    }
-                    .tint(Theme.seal)
+                    ))
 
-                    Toggle(isOn: Binding(
+                    PaperSwitch(title: "套印真实历史水系与树状支流", on: Binding(
                         get: { draft?.overlayRealRivers ?? true },
                         set: { val in
                             blueprint?.overlayRealRivers = val
                             draft?.overlayRealRivers = val
                         }
-                    )) {
-                        Text("套印真实历史水系与树状支流").font(Theme.body).foregroundStyle(Theme.ink)
-                    }
-                    .tint(Theme.seal)
+                    ))
 
                     HStack(spacing: 8) {
                         Button {
@@ -571,10 +784,148 @@ struct MapChartImportSheet: View {
 
     private func applyBlueprint(_ bp: MapChartImporter.ImportedMapBlueprint, note: String) {
         blueprint = bp
-        draft = EraAutoCompleter.complete(blueprint: bp, era: selectedEra)
+        var completed = EraAutoCompleter.complete(blueprint: bp, era: selectedEra)
+        let autoProvs = max(96, min(320, bp.regions.count * 16))
+        targetProvinceCount = autoProvs
+        completed.targetProvinceCount = autoProvs
+        draft = completed
+        previewScale = 1.0
+        previewLastScale = 1.0
+        previewOffset = .zero
+        previewLastOffset = .zero
+        refreshBlueprintPreview(bp: bp, draft: completed)
         statusBanner = note
         errorBanner = nil
         withAnimation(Motion.tap) { step = .calibrate }
+    }
+
+    private func refreshBlueprintPreview(bp: MapChartImporter.ImportedMapBlueprint, draft: EraAutoCompleter.CompletedScenarioDraft) {
+        let img = Self.renderBlueprintPreview(bp: bp, draft: draft)
+        previewImage = img
+    }
+
+    private static func renderBlueprintPreview(
+        bp: MapChartImporter.ImportedMapBlueprint,
+        draft: EraAutoCompleter.CompletedScenarioDraft
+    ) -> UIImage? {
+        let outW = 880
+        let outH = 528
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: outW, height: outH), format: format)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            // 1. 暖宣青碧海面底色
+            cg.setFillColor(UIColor(red: 0.36, green: 0.54, blue: 0.58, alpha: 1).cgColor)
+            cg.fill(CGRect(x: 0, y: 0, width: outW, height: outH))
+
+            // 经纬淡墨细线
+            cg.setStrokeColor(UIColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 0.14).cgColor)
+            cg.setLineWidth(1)
+            for gx in 1..<8 {
+                let x = CGFloat(gx) * CGFloat(outW) / 8.0
+                cg.move(to: CGPoint(x: x, y: 0)); cg.addLine(to: CGPoint(x: x, y: CGFloat(outH)))
+            }
+            for gy in 1..<5 {
+                let y = CGFloat(gy) * CGFloat(outH) / 5.0
+                cg.move(to: CGPoint(x: 0, y: y)); cg.addLine(to: CGPoint(x: CGFloat(outW), y: y))
+            }
+            cg.strokePath()
+
+            func rgbOfHex(_ hex: String) -> (UInt8, UInt8, UInt8) {
+                let s = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+                guard s.count == 6, let v = UInt32(s, radix: 16) else { return (178, 126, 86) }
+                return (UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF))
+            }
+
+            if bp.gridWidth >= 8, bp.gridHeight >= 8, bp.ownerGrid.count == bp.gridWidth * bp.gridHeight {
+                // 2A. 真实栅格直绘（PNG / GeoJSON / SVG 精确海岸线与国界）
+                let gw = bp.gridWidth, gh = bp.gridHeight
+                let palette: [(UInt8, UInt8, UInt8)] = draft.nations.map { n in
+                    n.isWasteland ? (196, 188, 174) : rgbOfHex(n.colorHex)
+                }
+                var rgba = [UInt8](repeating: 0, count: gw * gh * 4)
+                for y in 0..<gh {
+                    for x in 0..<gw {
+                        let idx = y * gw + x
+                        let own = Int(bp.ownerGrid[idx])
+                        let off = idx * 4
+                        if own >= 0 && own < palette.count {
+                            let isBorder = (x > 0 && Int(bp.ownerGrid[idx - 1]) != own)
+                                || (x + 1 < gw && Int(bp.ownerGrid[idx + 1]) != own)
+                                || (y > 0 && Int(bp.ownerGrid[idx - gw]) != own)
+                                || (y + 1 < gh && Int(bp.ownerGrid[idx + gw]) != own)
+                            let c = palette[own]
+                            if isBorder {
+                                rgba[off] = UInt8(Int(c.0) * 55 / 100)
+                                rgba[off + 1] = UInt8(Int(c.1) * 55 / 100)
+                                rgba[off + 2] = UInt8(Int(c.2) * 55 / 100)
+                                rgba[off + 3] = 255
+                            } else {
+                                rgba[off] = c.0; rgba[off + 1] = c.1; rgba[off + 2] = c.2; rgba[off + 3] = 248
+                            }
+                        }
+                    }
+                }
+                if let provider = CGDataProvider(data: Data(rgba) as CFData),
+                   let gridCG = CGImage(
+                    width: gw, height: gh, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: gw * 4,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+                    provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+                   ) {
+                    cg.interpolationQuality = .none
+                    cg.draw(gridCG, in: CGRect(x: 0, y: 0, width: outW, height: outH))
+                }
+            } else {
+                // 2B. MapChart .txt 多路径配置：按各国锚点绘制柔润疆域色晕与真实城市节点
+                for nation in draft.nations where !nation.isWasteland {
+                    let c = rgbOfHex(nation.colorHex)
+                    let fill = UIColor(red: CGFloat(c.0)/255, green: CGFloat(c.1)/255, blue: CGFloat(c.2)/255, alpha: 0.78)
+                    let stroke = UIColor(red: 0.14, green: 0.11, blue: 0.09, alpha: 0.65)
+                    let px = CGFloat(nation.normX) * CGFloat(outW)
+                    let py = CGFloat(nation.normY) * CGFloat(outH)
+                    let r = max(26, min(72, CGFloat(sqrt(max(1.0, nation.areaWeight))) * 22.0))
+                    let rect = CGRect(x: px - r, y: py - r * 0.76, width: r * 2, height: r * 1.52)
+                    cg.setFillColor(fill.cgColor)
+                    cg.fillEllipse(in: rect)
+                    cg.setStrokeColor(stroke.cgColor)
+                    cg.setLineWidth(1.4)
+                    cg.strokeEllipse(in: rect)
+                }
+            }
+
+            // 3. 标注各国都城印点与纯正中文城市名
+            let font = UIFont(name: "TW-Kai-98_1", size: 15) ?? UIFont.serifFallback(15)
+            for nation in draft.nations where !nation.isWasteland {
+                let px = CGFloat(nation.normX) * CGFloat(outW)
+                let py = CGFloat(nation.normY) * CGFloat(outH)
+                let dotRect = CGRect(x: px - 4.5, y: py - 4.5, width: 9, height: 9)
+                cg.setFillColor(UIColor(red: 0.98, green: 0.97, blue: 0.94, alpha: 0.96).cgColor)
+                cg.fillEllipse(in: dotRect)
+                cg.setStrokeColor(UIColor(red: 0.66, green: 0.20, blue: 0.15, alpha: 1).cgColor)
+                cg.setLineWidth(2)
+                cg.strokeEllipse(in: dotRect)
+
+                let label = "\(nation.shortName)·\(nation.capitalCityName)" as NSString
+                let strokeAttrs: [NSAttributedString.Key: Any] = [
+                    .font: font,
+                    .foregroundColor: UIColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 0.95),
+                    .strokeColor: UIColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 0.95),
+                    .strokeWidth: 4.5
+                ]
+                let fillAttrs: [NSAttributedString.Key: Any] = [
+                    .font: font,
+                    .foregroundColor: UIColor(red: 0.14, green: 0.11, blue: 0.09, alpha: 1)
+                ]
+                let sz = label.size(withAttributes: fillAttrs)
+                let tx = max(6, min(CGFloat(outW) - sz.width - 6, px - sz.width * 0.5))
+                let ty = max(4, min(CGFloat(outH) - sz.height - 4, py + 7))
+                label.draw(at: CGPoint(x: tx, y: ty), withAttributes: strokeAttrs)
+                label.draw(at: CGPoint(x: tx, y: ty), withAttributes: fillAttrs)
+            }
+        }
     }
 
     private func parsePastedText() {
@@ -648,10 +999,10 @@ struct MapChartImportSheet: View {
             errorBanner = "无法解码所选分色地图图像。"
             return
         }
-        let maxDim = 320
+        let maxDim = 640
         let scale = min(1.0, Double(maxDim) / Double(max(cg.width, cg.height, 1)))
-        let w = max(32, Int((Double(cg.width) * scale).rounded()))
-        let h = max(24, Int((Double(cg.height) * scale).rounded()))
+        let w = max(48, Int((Double(cg.width) * scale).rounded()))
+        let h = max(32, Int((Double(cg.height) * scale).rounded()))
         var rgba = [UInt8](repeating: 0, count: w * h * 4)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
@@ -659,7 +1010,7 @@ struct MapChartImportSheet: View {
             errorBanner = "图像像素缓冲区创建失败。"
             return
         }
-        ctx.interpolationQuality = .medium
+        ctx.interpolationQuality = .high
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
         switch MapChartImporter.vectorizeRGBAImage(
             rgba: rgba,
@@ -667,12 +1018,151 @@ struct MapChartImportSheet: View {
             height: h,
             region: imageRegion,
             title: title,
-            stripWatermark: stripWatermark
+            stripWatermark: stripWatermark,
+            targetGridW: 240,
+            targetGridH: 144
         ) {
         case .success(let bp):
-            applyBlueprint(bp, note: "已自动去水印并矢量化「\(title)」，识别 \(bp.regions.count) 个独立色块政区。")
+            applyBlueprint(bp, note: "已高精去水印并矢量化「\(title)」（\(bp.gridWidth)×\(bp.gridHeight) 栅格，识别 \(bp.regions.count) 个势力）。")
         case .failure(let e):
             errorBanner = e.localizedDescription
+        }
+    }
+}
+
+private extension UIFont {
+    static func serifFallback(_ size: CGFloat) -> UIFont {
+        if let desc = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .body).withDesign(.serif) {
+            return UIFont(descriptor: desc, size: size)
+        }
+        return UIFont(name: "PingFangSC-Regular", size: size) ?? UIFont.preferredFont(forTextStyle: .body)
+    }
+}
+
+/// v18.0.0 导入舆图全屏捏合详览页（1×–12× 自由缩放审视边界与都城）。
+private struct ImportedAtlasFullPreviewSheet: View {
+    let title: String
+    let subtitle: String
+    let image: UIImage?
+    let nations: [EraAutoCompleter.CompletedNation]
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var scale: CGFloat = 1.0
+    @State private var lastScale: CGFloat = 1.0
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .top) {
+                SheetHeader(title: title, subtitle: subtitle, seal: "舆")
+                Spacer(minLength: 0)
+                Button {
+                    GameFeel.shared.tap()
+                    dismiss()
+                } label: {
+                    InkIcon(glyph: .close, size: 14, weight: 1.8)
+                        .foregroundStyle(Theme.ink2)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .padding(.trailing, 12)
+            }
+            .padding(.top, 10)
+
+            EditorialDivider(inset: 0)
+
+            ZStack {
+                Color(red: 0.32, green: 0.49, blue: 0.53)
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .scaleEffect(scale)
+                        .offset(offset)
+                        .gesture(
+                            MagnificationGesture()
+                                .onChanged { val in scale = max(1.0, min(12.0, lastScale * val)) }
+                                .onEnded { _ in
+                                    lastScale = scale
+                                    if scale <= 1.03 {
+                                        withAnimation(Motion.tap) { scale = 1.0; lastScale = 1.0; offset = .zero; lastOffset = .zero }
+                                    }
+                                }
+                        )
+                        .simultaneousGesture(
+                            DragGesture()
+                                .onChanged { g in
+                                    guard scale > 1.05 else { return }
+                                    offset = CGSize(width: lastOffset.width + g.translation.width, height: lastOffset.height + g.translation.height)
+                                }
+                                .onEnded { _ in lastOffset = offset }
+                        )
+                        .onTapGesture(count: 2) {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.panel) {
+                                if scale > 1.1 {
+                                    scale = 1.0; lastScale = 1.0; offset = .zero; lastOffset = .zero
+                                } else {
+                                    scale = 3.0; lastScale = 3.0
+                                }
+                            }
+                        }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .overlay(alignment: .bottomTrailing) {
+                HStack(spacing: 8) {
+                    Text(String(format: "%.1f×", scale))
+                        .font(Theme.caption).monospacedDigit()
+                        .foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 10).frame(height: 36)
+                        .background(Theme.paperLight.opacity(0.94), in: Capsule())
+
+                    Button {
+                        GameFeel.shared.tap()
+                        withAnimation(Motion.tap) {
+                            scale = max(1.0, scale / 1.6); lastScale = scale
+                            if scale <= 1.03 { offset = .zero; lastOffset = .zero }
+                        }
+                    } label: {
+                        InkIcon(glyph: .minus, size: 14, weight: 1.8)
+                            .foregroundStyle(Theme.ink)
+                            .frame(width: 40, height: 40)
+                            .background(Theme.paperLight.opacity(0.95), in: Circle())
+                    }
+                    .buttonStyle(PressStyle())
+
+                    Button {
+                        GameFeel.shared.tap()
+                        withAnimation(Motion.tap) {
+                            scale = min(12.0, scale * 1.6); lastScale = scale
+                        }
+                    } label: {
+                        InkIcon(glyph: .plus, size: 14, weight: 1.8)
+                            .foregroundStyle(Theme.ink)
+                            .frame(width: 40, height: 40)
+                            .background(Theme.paperLight.opacity(0.95), in: Circle())
+                    }
+                    .buttonStyle(PressStyle())
+
+                    Button {
+                        GameFeel.shared.tap()
+                        withAnimation(Motion.panel) {
+                            scale = 1.0; lastScale = 1.0; offset = .zero; lastOffset = .zero
+                        }
+                    } label: {
+                        Text("复原").font(Theme.caption).foregroundStyle(Theme.paperLight)
+                            .padding(.horizontal, 12).frame(height: 38)
+                            .background(Theme.seal, in: Capsule())
+                    }
+                    .buttonStyle(PressStyle())
+                }
+                .padding(14)
+            }
         }
     }
 }

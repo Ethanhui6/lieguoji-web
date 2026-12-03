@@ -1314,6 +1314,22 @@ public enum HistoricalEvents {
                     let armyName = parts.count >= 6 ? parts[5] : ""
                     deployHistoricalArmyAtCity(r, nationId: nid, cityHint: hint, troops: tr, unitKey: unitKey, customName: armyName)
                 }
+            case "assault_city":
+                // v18.0.0 真实会战强袭算子：assault_city:attackerSpec:defenderSpec:cityHint:troops:unitKey:armyName
+                // 确保双方正式交战，并将突击兵团直接两栖登陆/前推至目标要城立即开火（解决淞沪会战只弹窗不打仗！）
+                if parts.count >= 5,
+                   let atk = nationId(r, specId: parts[1]),
+                   let def = nationId(r, specId: parts[2]),
+                   atk != def, Vassals.alive(r, atk), Vassals.alive(r, def) {
+                    let hint = parts[3]
+                    let tr = max(2000, min(80000, Int(parts[4]) ?? 18000))
+                    let unitKey = parts.count >= 6 ? parts[5] : "Infantry"
+                    let armyName = parts.count >= 7 ? parts[6] : ""
+                    if Wars.relation(r, atk, def)?.status.asString != "war" {
+                        forceHistoricalWar(r, attacker: atk, defender: def, callAllies: false, reason: ev.title)
+                    }
+                    _ = deployAssaultArmyAtCity(r, attackerId: atk, defenderId: def, cityHint: hint, troops: tr, unitKey: unitKey, customName: armyName)
+                }
             case "lock_war":
                 // v17.4.0 历史主战停战锁（#086）：lock_war:specA:specB:untilYear
                 if parts.count >= 4,
@@ -1648,6 +1664,55 @@ public enum HistoricalEvents {
         return aid
     }
 
+    /// v18.0.0 真实强袭登陆部署（用于一·二八淞沪抗战、八一三淞沪会战、长城抗战等）：
+    /// 直接将突击师团部署至敌方目标要城（两栖登陆直扑上海）或紧邻前沿州，并写入 `armyAutonomy.targetId` 触发实时交锋！
+    @discardableResult
+    public static func deployAssaultArmyAtCity(
+        _ r: JS,
+        attackerId atk: String,
+        defenderId def: String,
+        cityHint: String,
+        troops: Int,
+        unitKey: String = "Infantry",
+        customName: String = ""
+    ) -> String? {
+        let targetProv = locateProvinceByHint(r, nationId: def, cityHint: cityHint, allowAnyController: true)
+            ?? locateProvinceByHint(r, nationId: atk, cityHint: cityHint, allowAnyController: true)
+        guard let targetProv else { return nil }
+        let targetPid = targetProv.id.asString
+        let beforeCount = r.world.armies.length
+        _ = Armies.create(r, nation: atk, home: targetPid, kind: "emergency")
+        guard r.world.armies.length > beforeCount else { return nil }
+        let a = r.world.armies[r.world.armies.length - 1]
+        let aid = a.id.asString
+        a.provinceId = JS(targetPid)
+        a.troops = JS(troops)
+        a.morale = JS(92.0)
+        a.supplies = JS(100.0)
+        if !customName.isEmpty { a.name = JS(customName) }
+        if !r.tactics.isNull && !r.tactics.forces[aid].isNull {
+            r.tactics.forces[aid].fullStrength = JS(troops)
+        }
+        if !unitKey.isEmpty, UnitKinds.byKey[unitKey] != nil {
+            if r.units.isNull { r.units = .object() }
+            r.units[aid] = JS(unitKey)
+        }
+        if let cell = Armies.homeCells[targetPid], !r.armyPositions.isNull && !r.armyPositions.records.isNull {
+            let t = JS.object()
+            t.version = JS(1); t.armyId = JS(aid); t.origin = targetProv.center.clone(); t.nodes = .array([JS(cell)])
+            t.leg = JS(0); t.offset = JS(0); t.crossed = JS(false); t.status = JS("arrived")
+            r.armyPositions.records[aid] = t
+            Vassals.bump(r.armyPositions)
+        }
+        if !r.armyAutonomy.isNull {
+            if r.armyAutonomy.armies[aid].isNull { r.armyAutonomy.armies[aid] = JS.object() }
+            r.armyAutonomy.armies[aid].targetId = JS(targetPid)
+            r.armyAutonomy.armies[aid].decision = JS("attacking")
+        }
+        MilitaryDoctrines.assignHistoricalCommanders(r)
+        return aid
+    }
+
     /// v17.4.0 战区主力真实战略迁徙（#087）：将指定势力的非交战主力有序转进至目标要地（如长征至延安、敦刻尔克撤回英伦）。
     private static func transferFrontArmies(_ r: JS, nationId nid: String, destCityHint: String, count: Int) {
         guard let destProv = locateProvinceByHint(r, nationId: nid, cityHint: destCityHint) else { return }
@@ -1759,9 +1824,21 @@ public enum HistoricalEvents {
             }
         }
 
-        // 核心池：优先收集「宗主国已占领的原源国领土」+「锚点附近由宗主/源国控制的非宗主首都州」
-        let occupiedFromSource = allProvs.filter {
-            $0.controller.optionalString == overlord && $0.legalOwner.optionalString == source && $0.id.optionalString != overlordCapProv
+        // 核心池（v18.0.0 修复东北被日完全吞并后 legalOwner 改变导致无法建立伪满洲国的缺陷）：
+        // 同时匹配 legalOwner == source 与开局初始归属 initialProvOwner[pid] == source！
+        let initOwnerObj = r.regimes.isNull ? JS.null : r.regimes.initialProvOwner
+        let historicalNortheastKeywords = ["长春", "沈阳", "哈尔滨", "吉林", "锦州", "齐齐哈尔", "牡丹江", "佳木斯", "安东", "丹东", "四平", "抚顺", "通辽", "承德", "辽阳", "营口", "黑河", "绥化", "白城", "延吉"]
+        let isManchukuo = (newSpecId == "manchukuo")
+        let occupiedFromSource = allProvs.filter { p in
+            let pid = p.id.asString
+            guard pid != overlordCapProv, p.controller.optionalString == overlord else { return false }
+            if p.legalOwner.optionalString == source { return true }
+            if !initOwnerObj.isNull && initOwnerObj[pid].optionalString == source { return true }
+            if isManchukuo {
+                let pn = p.name.optionalString ?? ""
+                if historicalNortheastKeywords.contains(where: { pn.contains($0) }) { return true }
+            }
+            return false
         }
         let overlordNonCap = allProvs.filter {
             $0.controller.optionalString == overlord && $0.id.optionalString != overlordCapProv
@@ -1775,7 +1852,7 @@ public enum HistoricalEvents {
                 combinedPool.append(p)
             }
         }
-        // 优先用宗主国已占领的源国土地建立傀儡（如关东军打下的东北），不足时再从源国邻近要城补足，最后兜底宗主非都城州
+        // 优先用宗主国已占领的原源国领土建立傀儡（即使源国已被全境吞并也能精准划出整个东三省建伪满洲国！）
         addToPool(occupiedFromSource)
         if let anchor, anchor.id.optionalString != overlordCapProv {
             let aCtrl = anchor.controller.optionalString ?? ""
@@ -1784,14 +1861,19 @@ public enum HistoricalEvents {
             }
         }
         if combinedPool.count < 3 {
-            if sourceProvs.count >= 3 {
-                addToPool(sourceNonCap)
-            } else if sourceProvs.count >= 2 {
+            if sourceProvs.count >= 2 {
                 addToPool(sourceNonCap)
             }
         }
         if combinedPool.isEmpty {
-            addToPool(overlordNonCap)
+            // 仅在完全找不到原源国领土时，才回退到锚点最近的宗主非都城州（严禁把日本本土划给伪满洲国！）
+            if let anchor {
+                let ax = anchor.center.x.asNumber, ay = anchor.center.y.asNumber
+                let nearOverlord = overlordNonCap.filter { hypot($0.center.x.asNumber - ax, $0.center.y.asNumber - ay) < 220.0 }
+                addToPool(nearOverlord.isEmpty ? overlordNonCap : nearOverlord)
+            } else {
+                addToPool(overlordNonCap)
+            }
         }
         guard !combinedPool.isEmpty else { return nil }
 

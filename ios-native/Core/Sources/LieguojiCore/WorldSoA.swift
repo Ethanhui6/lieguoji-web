@@ -44,6 +44,19 @@ public final class WorldSoA {
     private var unblockedPortsCache: [Int: Set<Int>] = [:]
     private var blockadedPortCache: [Int: Bool] = [:]
 
+    /// v18.0.0 跨 tick 静态州拓扑 CSR 缓存：同一世界内州编号与邻接关系恒定不变，复用 CSR 邻接表可将 WorldSoA 构建耗时降低 80%+。
+    private struct StaticTopology {
+        let key: String
+        let provIds: ContiguousArray<String>
+        let provNames: ContiguousArray<String>
+        let provIndex: [String: Int]
+        let provIsPort: ContiguousArray<UInt8>
+        let adjOffsets: ContiguousArray<Int32>
+        let adjList: ContiguousArray<Int32>
+    }
+    private static let topoLock = NSLock()
+    private static var cachedTopo: StaticTopology? = nil
+
     public init(_ r: JS) {
         let nationsArr = r.world.nations.asArray
         let nCount = nationsArr.count
@@ -115,56 +128,96 @@ public final class WorldSoA {
         let provsArr = r.world.provinces.asArray
         let pCount = provsArr.count
         self.provinceCount = pCount
-        var pIds = ContiguousArray<String>()
-        var pNames = ContiguousArray<String>()
+
+        let worldKey = r.world.custom.id.optionalString ?? r.id.optionalString ?? ""
+        let firstPid = pCount > 0 ? provsArr[0].id.asString : ""
+        let lastPid = pCount > 0 ? provsArr[pCount - 1].id.asString : ""
+        let portCount = Naval.sea?.ports.count ?? 0
+        let topoKey = "\(worldKey)|\(pCount)|\(firstPid)|\(lastPid)|\(portCount)"
+
         var pCtrl = ContiguousArray<Int32>()
         var pLegal = ContiguousArray<Int32>()
-        pIds.reserveCapacity(pCount)
-        pNames.reserveCapacity(pCount)
         pCtrl.reserveCapacity(pCount)
         pLegal.reserveCapacity(pCount)
-        var pIdx = [String: Int](minimumCapacity: pCount)
-        for (i, p) in provsArr.enumerated() {
-            let pid = p.id.asString
-            pIds.append(pid)
-            pNames.append(p.name.asString)
-            pIdx[pid] = i
-            pCtrl.append(Int32(nIdx[p.controller.asString] ?? -1))
-            pLegal.append(Int32(nIdx[p.legalOwner.asString] ?? -1))
-        }
-        self.provIds = pIds
-        self.provNames = pNames
-        self.provIndex = pIdx
-        self.provController = pCtrl
-        self.provLegalOwner = pLegal
 
-        // 港口标记
-        var portFlags = ContiguousArray<UInt8>(repeating: 0, count: pCount)
-        if let sea = Naval.sea {
-            for pt in sea.ports {
-                if let idx = pIdx[pt.provinceId], idx >= 0 && idx < pCount {
-                    portFlags[idx] = 1
+        Self.topoLock.lock()
+        let hitTopo = (Self.cachedTopo?.key == topoKey) ? Self.cachedTopo : nil
+        Self.topoLock.unlock()
+
+        if let hit = hitTopo {
+            for p in provsArr {
+                pCtrl.append(Int32(nIdx[p.controller.asString] ?? -1))
+                pLegal.append(Int32(nIdx[p.legalOwner.asString] ?? -1))
+            }
+            self.provIds = hit.provIds
+            self.provNames = hit.provNames
+            self.provIndex = hit.provIndex
+            self.provController = pCtrl
+            self.provLegalOwner = pLegal
+            self.provIsPort = hit.provIsPort
+            self.adjOffsets = hit.adjOffsets
+            self.adjList = hit.adjList
+        } else {
+            var pIds = ContiguousArray<String>()
+            var pNames = ContiguousArray<String>()
+            pIds.reserveCapacity(pCount)
+            pNames.reserveCapacity(pCount)
+            var pIdx = [String: Int](minimumCapacity: pCount)
+            for (i, p) in provsArr.enumerated() {
+                let pid = p.id.asString
+                pIds.append(pid)
+                pNames.append(p.name.asString)
+                pIdx[pid] = i
+                pCtrl.append(Int32(nIdx[p.controller.asString] ?? -1))
+                pLegal.append(Int32(nIdx[p.legalOwner.asString] ?? -1))
+            }
+            self.provIds = pIds
+            self.provNames = pNames
+            self.provIndex = pIdx
+            self.provController = pCtrl
+            self.provLegalOwner = pLegal
+
+            // 港口标记
+            var portFlags = ContiguousArray<UInt8>(repeating: 0, count: pCount)
+            if let sea = Naval.sea {
+                for pt in sea.ports {
+                    if let idx = pIdx[pt.provinceId], idx >= 0 && idx < pCount {
+                        portFlags[idx] = 1
+                    }
                 }
             }
-        }
-        self.provIsPort = portFlags
+            self.provIsPort = portFlags
 
-        // 构建 CSR 压缩州邻接表
-        var offsets = ContiguousArray<Int32>()
-        offsets.reserveCapacity(pCount + 1)
-        var adj = ContiguousArray<Int32>()
-        adj.reserveCapacity(pCount * 5)
-        for p in provsArr {
+            // 构建 CSR 压缩州邻接表
+            var offsets = ContiguousArray<Int32>()
+            offsets.reserveCapacity(pCount + 1)
+            var adj = ContiguousArray<Int32>()
+            adj.reserveCapacity(pCount * 5)
+            for p in provsArr {
+                offsets.append(Int32(adj.count))
+                for nb in p.neighbors.asArray {
+                    if let ni = pIdx[nb.asString] {
+                        adj.append(Int32(ni))
+                    }
+                }
+            }
             offsets.append(Int32(adj.count))
-            for nb in p.neighbors.asArray {
-                if let ni = pIdx[nb.asString] {
-                    adj.append(Int32(ni))
-                }
-            }
+            self.adjOffsets = offsets
+            self.adjList = adj
+
+            let built = StaticTopology(
+                key: topoKey,
+                provIds: pIds,
+                provNames: pNames,
+                provIndex: pIdx,
+                provIsPort: portFlags,
+                adjOffsets: offsets,
+                adjList: adj
+            )
+            Self.topoLock.lock()
+            Self.cachedTopo = built
+            Self.topoLock.unlock()
         }
-        offsets.append(Int32(adj.count))
-        self.adjOffsets = offsets
-        self.adjList = adj
     }
 
     @inline(__always)

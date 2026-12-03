@@ -440,7 +440,6 @@ public enum RunWindow {
         // v16.5.0：采用 WorldSoA 整数编号 + UInt64 位图（零字符串拼接、零联盟/附庸数组扫描！）
         let soa = WorldSoA(r)
         let tEntry = Profile.mark()
-        let eraMechPace: Double = (UnitKinds.enabled && homeward && HistoricalEra.current(r).isModernAirEra) ? 1.24 : 1.0
         var enemiesByNation = [String: [String]]()
         if UnitKinds.enabled && homeward {
             let nationsArr = r.world.nations.asArray
@@ -459,31 +458,28 @@ public enum RunWindow {
             let id = a.id.asString
             let nStr = a.nationId.asString
             let nIdx = soa.nationIndex[nStr] ?? -1
-            let pIdx = soa.provIndex[a.provinceId.asString] ?? -1
+            let provId = a.provinceId.asString
+            let pIdx = soa.provIndex[provId] ?? -1
             let anchorIdx: Int = {
                 guard anchors, pIdx >= 0 && pIdx < soa.provinceCount else { return -1 }
                 return Int(soa.provController[pIdx])
             }()
             let unitKey = r.units[id].optionalString ?? ""
-            var eraLogisticsMul = 1.0
-            if UnitKinds.enabled && homeward {
-                let railMul = pIdx >= 0 ? WorldDepth.eraRailSpeedMultiplier(r, nation: nStr, provinceIndex: pIdx, soa: soa) : 1.0
-                let airMul: Double = {
-                    guard let foes = enemiesByNation[nStr], !foes.isEmpty else { return 1.0 }
-                    let land = pIdx >= 0 ? r.terrainContext.provinces[a.provinceId.asString] : .null
-                    let isMtn = !land.isNull && land.mountain.isTruthy
-                    let isFor = !land.isNull && !land.biomes.isNull && (land.biomes[5].optionalNumber ?? 0) + (land.biomes[6].optionalNumber ?? 0) > 0.45
-                    return NuclearWarfare.airInterdictionMarchMultiplier(r, nationId: nStr, enemies: foes, isMountain: isMtn, isForest: isFor)
-                }()
-                eraLogisticsMul = railMul * airMul
-            }
             let rawBase = r.forceSpeed.armies[id].base.optionalNumber ?? 0
             let safeBase = rawBase.isFinite ? rawBase : 0
-            let bonusSpd = Regimes.bonus(r, nStr, "speed").flatMap { $0.isFinite ? $0 : nil } ?? 0
-            let unitMul = CombatReader.unitSpeed(unitKey) * Regimes.unitSpeed(r, nStr, unitKey) * Regimes.armySpeed(r, id, nation: nStr) * (UnitKinds.enabled ? (1 + bonusSpd / 100) * Regimes.rule(r, "march") * ForceMotion.appMarch * eraMechPace * eraLogisticsMul * MilitaryDoctrines.marchSpeedMultiplier(r, nationId: nStr) : 1)
+            let unitMul = ForceMotion.effectiveAppUnitSpeed(
+                r,
+                armyId: id,
+                nationId: nStr,
+                unitKey: unitKey,
+                provinceId: provId,
+                provinceIndex: pIdx,
+                soa: soa,
+                enemies: enemiesByNation[nStr]
+            )
             entry[id] = (nIdx, anchorIdx, a.status.asString == "retreating",
                          r.reorganization.active[id].isNull, safeBase,
-                         unitMul.isFinite ? max(0.05, unitMul) : 1.0)
+                         unitMul)
         }
         Profile.since("m.entry", tEntry)
         let rules = bridge.rules(r, canEnter: { force, cell in

@@ -632,27 +632,29 @@ extension ArmyOrders {
                     if let pol = enemyBySpec["poland"], !(c.ownedBy[pol] ?? []).isEmpty {
                         primaryForcedEnemy = pol
                         for westSpec in ["france", "belgium", "netherlands", "luxembourg"] {
-                            if let wid = enemyBySpec[westSpec], (invaders[wid] ?? 0) <= 0 {
+                            // v18.0.0 若西线敌军已越界或攻占本土州，立即取消 holdOnly 反推，绝不允许低地三国反推德国！
+                            if let wid = enemyBySpec[westSpec], (invaders[wid] ?? 0) <= 0, (lostByEnemy[wid] ?? 0) == 0 {
                                 holdOnlyEnemies.insert(wid)
                             }
                         }
-                    } else if let den = enemyBySpec["denmark"], !(c.ownedBy[den] ?? []).isEmpty {
+                    } else if let den = enemyBySpec["denmark"], !(c.ownedBy[den] ?? []).isEmpty, !c.firedEvents.contains("fall_gelb_1940") {
                         primaryForcedEnemy = den
-                        if let fr = enemyBySpec["france"], !c.firedEvents.contains("fall_gelb_1940"), (invaders[fr] ?? 0) <= 0 {
+                        if let fr = enemyBySpec["france"], (invaders[fr] ?? 0) <= 0, (lostByEnemy[fr] ?? 0) == 0 {
                             holdOnlyEnemies.insert(fr)
                         }
-                    } else if let nor = enemyBySpec["norway"], !(c.ownedBy[nor] ?? []).isEmpty, !c.firedEvents.contains("fall_gelb_1940") {
-                        primaryForcedEnemy = nor
-                        if let fr = enemyBySpec["france"], (invaders[fr] ?? 0) <= 0 {
-                            holdOnlyEnemies.insert(fr)
-                        }
-                    } else if let bel = enemyBySpec["belgium"], !(c.ownedBy[bel] ?? []).isEmpty {
-                        // 黄色方案：优先突破低地三国绕过马奇诺防线
-                        primaryForcedEnemy = bel
+                    } else if let lux = enemyBySpec["luxembourg"], !(c.ownedBy[lux] ?? []).isEmpty {
+                        primaryForcedEnemy = lux
                     } else if let nld = enemyBySpec["netherlands"], !(c.ownedBy[nld] ?? []).isEmpty {
                         primaryForcedEnemy = nld
+                    } else if let bel = enemyBySpec["belgium"], !(c.ownedBy[bel] ?? []).isEmpty {
+                        primaryForcedEnemy = bel
+                    } else if let nor = enemyBySpec["norway"], !(c.ownedBy[nor] ?? []).isEmpty, !c.firedEvents.contains("fall_gelb_1940") {
+                        primaryForcedEnemy = nor
+                        if let fr = enemyBySpec["france"], (invaders[fr] ?? 0) <= 0, (lostByEnemy[fr] ?? 0) == 0 {
+                            holdOnlyEnemies.insert(fr)
+                        }
                     } else if c.isHistoricalRoute && !c.firedEvents.contains("fall_gelb_1940") && c.worldDay < 150 {
-                        if let fr = enemyBySpec["france"], (invaders[fr] ?? 0) <= 0 {
+                        if let fr = enemyBySpec["france"], (invaders[fr] ?? 0) <= 0, (lostByEnemy[fr] ?? 0) == 0 {
                             holdOnlyEnemies.insert(fr)
                         }
                     }
@@ -666,11 +668,14 @@ extension ArmyOrders {
             } else if c.scenarioId == "ww1_1914" && mySpec == "germany" {
                 if let bel = enemyBySpec["belgium"], !(c.ownedBy[bel] ?? []).isEmpty {
                     primaryForcedEnemy = bel
-                    if let rus = enemyBySpec["russia"], (invaders[rus] ?? 0) <= 0 { holdOnlyEnemies.insert(rus) }
+                    if let rus = enemyBySpec["russia"], (invaders[rus] ?? 0) <= 0, (lostByEnemy[rus] ?? 0) == 0 { holdOnlyEnemies.insert(rus) }
                 }
             } else if (c.scenarioId == "china_1931" || c.scenarioId == "ww2_asia_1941") && mySpec == "japan" {
                 if let ne = enemyBySpec["northeast"], !(c.ownedBy[ne] ?? []).isEmpty {
                     primaryForcedEnemy = ne
+                } else if let roc = enemyBySpec["roc"], !(c.ownedBy[roc] ?? []).isEmpty {
+                    // v18.0.0 东北陷落后，日军立即将主攻重心直指国民政府（华北/沪宁战区），不再原地停滞！
+                    primaryForcedEnemy = roc
                 }
             }
         }

@@ -292,9 +292,18 @@ public enum MapChartImporter {
                     if let hit = lookupAnchor(codeOrName: labelRaw), labelRaw.allSatisfy({ $0.isASCII }) {
                         return hit.anchor.zhName
                     }
-                    return labelRaw
+                    let clean = NamingCatalog.sanitizeMapCityName(labelRaw)
+                    if !clean.isEmpty { return clean }
                 }
-                return inferredName ?? "势力\(idx + 1)"
+                if let inferredName, !inferredName.isEmpty { return inferredName }
+                var tmpUsed = Set(imported.map(\.label))
+                return nearestRealRegionLabel(
+                    lon: matchedCount > 0 ? (sumLon / Double(matchedCount)) : 110.0,
+                    lat: matchedCount > 0 ? (sumLat / Double(matchedCount)) : 35.0,
+                    region: .world,
+                    fallbackIndex: idx,
+                    used: &tmpUsed
+                )
             }()
 
             let aLon: Double? = matchedCount > 0 ? (sumLon / Double(matchedCount)) : nil
@@ -457,8 +466,8 @@ public enum MapChartImporter {
         region: HistoricalRegion = .world,
         title: String = "分色地图导入",
         stripWatermark: Bool = true,
-        targetGridW: Int = 96,
-        targetGridH: Int = 56
+        targetGridW: Int = 220,
+        targetGridH: Int = 132
     ) -> Result<ImportedMapBlueprint, Error> {
         guard width >= 16, height >= 16, rgba.count >= width * height * 4 else {
             return .failure(NSError(domain: "MapChartImporter", code: 10, userInfo: [NSLocalizedDescriptionKey: "输入图像尺寸无效或像素缓冲不完整。"]))
@@ -481,13 +490,13 @@ public enum MapChartImporter {
             let off = (y * width + x) * 4
             return (rgba[off], rgba[off + 1], rgba[off + 2], rgba[off + 3])
         }
-        for x in stride(from: cropLeft, to: cropRight, by: max(1, effW / 48)) {
+        for x in stride(from: cropLeft, to: cropRight, by: max(1, effW / 64)) {
             let pTop = samplePixel(x, cropTop)
             let pBot = samplePixel(x, max(cropTop, cropBottom - 1))
             if pTop.a > 128 { borderHist[quantKey(pTop.r, pTop.g, pTop.b), default: 0] += 1 }
             if pBot.a > 128 { borderHist[quantKey(pBot.r, pBot.g, pBot.b), default: 0] += 1 }
         }
-        for y in stride(from: cropTop, to: cropBottom, by: max(1, effH / 32)) {
+        for y in stride(from: cropTop, to: cropBottom, by: max(1, effH / 48)) {
             let pL = samplePixel(cropLeft, y)
             let pR = samplePixel(max(cropLeft, cropRight - 1), y)
             if pL.a > 128 { borderHist[quantKey(pL.r, pL.g, pL.b), default: 0] += 1 }
@@ -501,15 +510,15 @@ public enum MapChartImporter {
         func isOceanOrBorder(_ r: UInt8, _ g: UInt8, _ b: UInt8, _ a: UInt8) -> Bool {
             if a < 120 { return true }
             let dr = Double(r) - bgR, dg = Double(g) - bgG, db = Double(b) - bgB
-            if (dr * dr + dg * dg + db * db) < 42.0 * 42.0 { return true }
-            // 纯黑/深灰细国界线与浅灰未着色空白格也先滤除，后续由邻域自愈吸收
-            if r < 36 && g < 36 && b < 36 { return true }
+            if (dr * dr + dg * dg + db * db) < 40.0 * 40.0 { return true }
+            // 纯黑/深灰细国界线先滤除，后续由两轮拓扑自愈填平国界缝
+            if r < 34 && g < 34 && b < 34 { return true }
             return false
         }
 
-        // Step 3: 降采样到目标拓扑网格并做颜色聚类（合并 ΔRGB < 36 的抗锯齿邻色）
-        let gw = max(24, min(160, targetGridW))
-        let gh = max(16, min(100, targetGridH))
+        // Step 3: 高精度保边采样（v18.0.0 默认 220×132，最高 320×200）并做颜色聚类
+        let gw = max(32, min(320, targetGridW))
+        let gh = max(20, min(200, targetGridH))
         var clusters: [(r: Double, g: Double, b: Double, count: Int, sumX: Double, sumY: Double)] = []
         var grid = [Int16](repeating: -1, count: gw * gh)
 
@@ -523,7 +532,7 @@ public enum MapChartImporter {
                 if isOceanOrBorder(p.r, p.g, p.b, p.a) { continue }
                 let pr = Double(p.r), pg = Double(p.g), pb = Double(p.b)
                 var bestIdx = -1
-                var bestDistSq = 38.0 * 38.0
+                var bestDistSq = 36.0 * 36.0
                 for ci in clusters.indices {
                     let c = clusters[ci]
                     let d2 = (pr - c.r) * (pr - c.r) + (pg - c.g) * (pg - c.g) + (pb - c.b) * (pb - c.b)
@@ -544,7 +553,7 @@ public enum MapChartImporter {
                         sumY: old.sumY + Double(gy) / Double(gh)
                     )
                     grid[gy * gw + gx] = Int16(bestIdx)
-                } else if clusters.count < 48 {
+                } else if clusters.count < 64 {
                     let ni = clusters.count
                     clusters.append((r: pr, g: pg, b: pb, count: 1, sumX: Double(gx) / Double(gw), sumY: Double(gy) / Double(gh)))
                     grid[gy * gw + gx] = Int16(ni)
@@ -552,7 +561,8 @@ public enum MapChartImporter {
             }
         }
 
-        // Step 4: 拓扑自愈（3×3 众数滤波去孤点杂色 + 淘汰面积 < 3 格的噪点色团，#239）
+        // Step 4: 两轮拓扑自愈（去抗锯齿孤点与细国界线缝隙）
+        grid = healOwnerGrid(grid, width: gw, height: gh)
         grid = healOwnerGrid(grid, width: gw, height: gh)
         var counts = [Int: Int]()
         var sumX = [Int: Double]()
@@ -566,12 +576,14 @@ public enum MapChartImporter {
                 sumY[id, default: 0] += (Double(gy) + 0.5) / Double(gh)
             }
         }
-        let validOldIds = counts.filter { $0.value >= 3 }.sorted { $0.value > $1.value }.prefix(36).map(\.key)
+        let minCells = max(3, (gw * gh) / 4500)
+        let validOldIds = counts.filter { $0.value >= minCells }.sorted { $0.value > $1.value }.prefix(48).map(\.key)
         guard !validOldIds.isEmpty else {
             return .failure(NSError(domain: "MapChartImporter", code: 11, userInfo: [NSLocalizedDescriptionKey: "未在图像中识别出有效领土色块，请选用清晰分色的 MapChart 地图。"]))
         }
         var remap = [Int: Int16]()
         var regions = [ImportedRegion]()
+        var usedLabels = Set<String>()
         for (newIdx, oldId) in validOldIds.enumerated() {
             remap[oldId] = Int16(newIdx)
             let c = clusters[oldId]
@@ -580,10 +592,11 @@ public enum MapChartImporter {
             let nx = (sumX[oldId] ?? 0.5) / Double(cnt)
             let ny = (sumY[oldId] ?? 0.5) / Double(cnt)
             let geo = unprojectNormalized(nx: nx, ny: ny, region: region)
+            let realName = nearestRealRegionLabel(lon: geo.lon, lat: geo.lat, region: region, fallbackIndex: newIdx, used: &usedLabels)
             regions.append(ImportedRegion(
                 id: "png-\(newIdx + 1)",
                 code: "R\(newIdx + 1)",
-                label: "色区 \(newIdx + 1)",
+                label: realName,
                 colorHex: hex,
                 paths: ["R\(newIdx + 1)"],
                 anchorLon: geo.lon,
@@ -611,7 +624,7 @@ public enum MapChartImporter {
         ))
     }
 
-    // MARK: - 5. 通用 GeoJSON & SVG 行政区划直接导入（#238）
+    // MARK: - 5. 通用 GeoJSON & SVG 行政区划真实多边形栅格化导入（#238 / v18.0.0）
 
     public static func parseGeoJSON(_ text: String, title: String = "GeoJSON 导入舆图") -> Result<ImportedMapBlueprint, Error> {
         guard let data = text.data(using: .utf8),
@@ -621,34 +634,50 @@ public enum MapChartImporter {
         }
 
         var regions = [ImportedRegion]()
+        var featureRings = [[[(Double, Double)]]]()
         var votes: [HistoricalRegion: Int] = [:]
+        var usedLabels = Set<String>()
         for (idx, feat) in features.prefix(64).enumerated() {
             let props = (feat["properties"] as? [String: Any]) ?? [:]
             let rawName = (props["name"] as? String)
                 ?? (props["NAME"] as? String)
                 ?? (props["ADMIN"] as? String)
                 ?? (props["id"] as? String)
-                ?? "政区 \(idx + 1)"
+                ?? ""
             let iso = (props["ISO_A2"] as? String) ?? (props["iso_a2"] as? String) ?? (props["id"] as? String) ?? ""
             var lonSum = 0.0, latSum = 0.0, ptCount = 0
-            if let geom = feat["geometry"] as? [String: Any], let coords = geom["coordinates"] {
-                collectGeoJSONCoords(coords, lonSum: &lonSum, latSum: &latSum, count: &ptCount)
+            var rings = [[(Double, Double)]]()
+            if let geom = feat["geometry"] as? [String: Any] {
+                if let coords = geom["coordinates"] {
+                    collectGeoJSONCoords(coords, lonSum: &lonSum, latSum: &latSum, count: &ptCount)
+                }
+                rings = extractGeoJSONExteriorRings(geom)
             }
             let hit = lookupAnchor(codeOrName: iso) ?? lookupAnchor(codeOrName: rawName)
             let lon = ptCount > 0 ? (lonSum / Double(ptCount)) : hit?.anchor.lon
             let lat = ptCount > 0 ? (latSum / Double(ptCount)) : hit?.anchor.lat
             if let h = hit { votes[h.anchor.regionHint, default: 0] += 1 }
+            let cleanLabel: String = {
+                if let zh = hit?.anchor.zhName, !zh.isEmpty {
+                    usedLabels.insert(zh)
+                    return zh
+                }
+                let cleaned = NamingCatalog.sanitizeMapCityName(rawName)
+                if !cleaned.isEmpty && usedLabels.insert(cleaned).inserted { return cleaned }
+                return nearestRealRegionLabel(lon: lon ?? 0, lat: lat ?? 0, region: hit?.anchor.regionHint ?? .world, fallbackIndex: idx, used: &usedLabels)
+            }()
             let hex = NationColors.palette[idx % NationColors.palette.count]
             regions.append(ImportedRegion(
                 id: "geo-\(idx + 1)",
                 code: hit?.code ?? (iso.isEmpty ? "G\(idx + 1)" : iso.uppercased()),
-                label: hit?.anchor.zhName ?? rawName,
+                label: cleanLabel,
                 colorHex: hex,
-                paths: [iso.isEmpty ? rawName : iso],
+                paths: [iso.isEmpty ? cleanLabel : iso],
                 anchorLon: lon,
                 anchorLat: lat,
                 areaWeight: Double(max(1, ptCount))
             ))
+            featureRings.append(rings)
         }
         let reg = inferRegion(from: regions, votes: votes)
         for i in regions.indices {
@@ -657,7 +686,34 @@ public enum MapChartImporter {
                 regions[i].normX = pt.x; regions[i].normY = pt.y
             }
         }
-        return .success(ImportedMapBlueprint(title: title, format: .geoJSON, mapType: "geojson", region: reg, regions: regions))
+        // v18.0.0 扫描线栅格化真实 GeoJSON 多边形，保留精确海岸线与国界！
+        let gw = 220, gh = 132
+        var grid = [Int16](repeating: -1, count: gw * gh)
+        var anyPainted = false
+        for (fi, rings) in featureRings.enumerated() where !rings.isEmpty {
+            for ring in rings where ring.count >= 3 {
+                let normPoly = ring.map { pt -> (Double, Double) in
+                    let p = projectNormalizedUnclamped(lon: pt.0, lat: pt.1, region: reg)
+                    return (p.x * Double(gw), p.y * Double(gh))
+                }
+                if rasterizePolygon(normPoly, owner: Int16(fi), grid: &grid, width: gw, height: gh) {
+                    anyPainted = true
+                }
+            }
+        }
+        if anyPainted {
+            grid = healOwnerGrid(grid, width: gw, height: gh)
+        }
+        return .success(ImportedMapBlueprint(
+            title: title,
+            format: .geoJSON,
+            mapType: anyPainted ? "geojson_\(gw)x\(gh)" : "geojson",
+            region: reg,
+            regions: regions,
+            gridWidth: anyPainted ? gw : 0,
+            gridHeight: anyPainted ? gh : 0,
+            ownerGrid: anyPainted ? grid : []
+        ))
     }
 
     public static func parseSVGPaths(_ svg: String, title: String = "SVG 矢量导入舆图", region: HistoricalRegion = .world) -> Result<ImportedMapBlueprint, Error> {
@@ -666,43 +722,201 @@ public enum MapChartImporter {
         }
         let ns = svg as NSString
         let matches = regex.matches(in: svg, range: NSRange(location: 0, length: ns.length))
-        var groupsByColor = [String: [String]]()
+        var groupsByColor = [String: (ids: [String], polygons: [[(Double, Double)]])]()
+        var minX = Double.infinity, maxX = -Double.infinity, minY = Double.infinity, maxY = -Double.infinity
+
         for m in matches {
             let tag = ns.substring(with: m.range)
             let pid = extractAttr(tag, name: "id") ?? extractAttr(tag, name: "data-name") ?? ""
-            guard !pid.isEmpty else { continue }
+            let dAttr = extractAttr(tag, name: "d") ?? ""
+            guard !pid.isEmpty || !dAttr.isEmpty else { continue }
             let fill = extractAttr(tag, name: "fill") ?? "#c6444b"
             let cleanFill = fill.lowercased()
             if cleanFill == "none" || cleanFill == "#ffffff" || cleanFill == "white" { continue }
-            groupsByColor[cleanFill, default: []].append(pid)
+            var entry = groupsByColor[cleanFill] ?? ([], [])
+            if !pid.isEmpty { entry.ids.append(pid) }
+            if !dAttr.isEmpty {
+                let polys = parseSVGPathData(dAttr)
+                for poly in polys where poly.count >= 3 {
+                    entry.polygons.append(poly)
+                    for pt in poly {
+                        if pt.0 < minX { minX = pt.0 }
+                        if pt.0 > maxX { maxX = pt.0 }
+                        if pt.1 < minY { minY = pt.1 }
+                        if pt.1 > maxY { maxY = pt.1 }
+                    }
+                }
+            }
+            groupsByColor[cleanFill] = entry
         }
         guard !groupsByColor.isEmpty else {
-            return .failure(NSError(domain: "MapChartImporter", code: 31, userInfo: [NSLocalizedDescriptionKey: "SVG 中未找到带 id 与填充色的 `<path>` 区划要素。"]))
+            return .failure(NSError(domain: "MapChartImporter", code: 31, userInfo: [NSLocalizedDescriptionKey: "SVG 中未找到带 id 或矢量路径的 `<path>` 区划要素。"]))
         }
+        let sortedGroups = Array(groupsByColor.sorted(by: { $0.key < $1.key }).prefix(48))
         var regions = [ImportedRegion]()
         var votes: [HistoricalRegion: Int] = [:]
-        for (idx, (color, ids)) in groupsByColor.sorted(by: { $0.key < $1.key }).prefix(48).enumerated() {
-            let firstHit = ids.compactMap { lookupAnchor(codeOrName: $0) }.first
+        var usedLabels = Set<String>()
+        let hasGeom = minX.isFinite && maxX > minX && minY.isFinite && maxY > minY
+        let spanX = max(1e-5, maxX - minX)
+        let spanY = max(1e-5, maxY - minY)
+
+        let gw = 220, gh = 132
+        var grid = [Int16](repeating: -1, count: gw * gh)
+        var anyPainted = false
+
+        for (idx, (color, group)) in sortedGroups.enumerated() {
+            let firstHit = group.ids.compactMap { lookupAnchor(codeOrName: $0) }.first
             if let h = firstHit { votes[h.anchor.regionHint, default: 0] += 1 }
+            var sumNX = 0.0, sumNY = 0.0, nCnt = 0
+            if hasGeom {
+                for poly in group.polygons {
+                    let scaled = poly.map { pt -> (Double, Double) in
+                        let nx = 0.04 + ((pt.0 - minX) / spanX) * 0.92
+                        let ny = 0.04 + ((pt.1 - minY) / spanY) * 0.92
+                        sumNX += nx; sumNY += ny; nCnt += 1
+                        return (nx * Double(gw), ny * Double(gh))
+                    }
+                    if rasterizePolygon(scaled, owner: Int16(idx), grid: &grid, width: gw, height: gh) {
+                        anyPainted = true
+                    }
+                }
+            }
+            let nx = nCnt > 0 ? (sumNX / Double(nCnt)) : 0.5
+            let ny = nCnt > 0 ? (sumNY / Double(nCnt)) : 0.5
+            let geo = unprojectNormalized(nx: nx, ny: ny, region: region)
+            let label: String = {
+                if let zh = firstHit?.anchor.zhName, !zh.isEmpty { usedLabels.insert(zh); return zh }
+                if let rawId = group.ids.first {
+                    let cleaned = NamingCatalog.sanitizeMapCityName(rawId)
+                    if !cleaned.isEmpty && usedLabels.insert(cleaned).inserted { return cleaned }
+                }
+                return nearestRealRegionLabel(lon: firstHit?.anchor.lon ?? geo.lon, lat: firstHit?.anchor.lat ?? geo.lat, region: firstHit?.anchor.regionHint ?? region, fallbackIndex: idx, used: &usedLabels)
+            }()
             regions.append(ImportedRegion(
                 id: "svg-\(idx + 1)",
-                code: firstHit?.code ?? ids[0].uppercased(),
-                label: firstHit?.anchor.zhName ?? ids[0],
+                code: firstHit?.code ?? (group.ids.first?.uppercased() ?? "S\(idx + 1)"),
+                label: label,
                 colorHex: normalizeHex(color, fallbackIndex: idx),
-                paths: ids,
-                anchorLon: firstHit?.anchor.lon,
-                anchorLat: firstHit?.anchor.lat,
-                areaWeight: Double(ids.count)
+                paths: group.ids.isEmpty ? ["S\(idx + 1)"] : group.ids,
+                anchorLon: firstHit?.anchor.lon ?? geo.lon,
+                anchorLat: firstHit?.anchor.lat ?? geo.lat,
+                normX: nx,
+                normY: ny,
+                areaWeight: Double(max(1, group.ids.count + group.polygons.count))
             ))
         }
         let inferred = votes.isEmpty ? region : inferRegion(from: regions, votes: votes)
-        for i in regions.indices {
+        for i in regions.indices where regions[i].normX == 0.5 && regions[i].normY == 0.5 {
             if let lon = regions[i].anchorLon, let lat = regions[i].anchorLat {
                 let pt = projectNormalized(lon: lon, lat: lat, region: inferred)
                 regions[i].normX = pt.x; regions[i].normY = pt.y
             }
         }
-        return .success(ImportedMapBlueprint(title: title, format: .svgPaths, mapType: "svg", region: inferred, regions: regions))
+        if anyPainted {
+            grid = healOwnerGrid(grid, width: gw, height: gh)
+        }
+        return .success(ImportedMapBlueprint(
+            title: title,
+            format: .svgPaths,
+            mapType: anyPainted ? "svg_\(gw)x\(gh)" : "svg",
+            region: inferred,
+            regions: regions,
+            gridWidth: anyPainted ? gw : 0,
+            gridHeight: anyPainted ? gh : 0,
+            ownerGrid: anyPainted ? grid : []
+        ))
+    }
+
+    // MARK: - 5.5 外部导入栅格真实投影到 Voronoi 世界网格（v18.0.0）
+
+    /// 将 MapChart / PNG / GeoJSON / SVG 解析得到的 `ownerGrid` 精确投影到 20K/60K/120K Voronoi 网格：
+    /// 保留外部地图的真实海岸线与各国疆域边界，并在 `overlayRealDEM == true` 时融合 Natural Earth 真实海拔起伏。
+    public static func projectOwnerGridToDocument(
+        grid: [Int16],
+        gridWidth gw: Int,
+        gridHeight gh: Int,
+        document doc: TerrainDocument,
+        region: HistoricalRegion,
+        nationCount: Int,
+        overlayRealDEM: Bool
+    ) -> (heights: [Int], ownerMask: [Int8], popDensity: [UInt8])? {
+        guard gw >= 8, gh >= 8, grid.count == gw * gh, !doc.points.isEmpty else { return nil }
+        let baseHeights: [UInt8]? = (overlayRealDEM && region != .custom)
+            ? HistoricalBasemaps.generateHeights(region: region, document: doc)
+            : nil
+
+        // 计算粗网格离岸距离场（用于无真实 DEM 时生成自然山脊与平原坡度）
+        var distCoast = [Int](repeating: 0, count: gw * gh)
+        var queue = [Int]()
+        queue.reserveCapacity(gw * gh)
+        var visited = [Bool](repeating: false, count: gw * gh)
+        for y in 0..<gh {
+            for x in 0..<gw {
+                let idx = y * gw + x
+                if grid[idx] < 0 {
+                    visited[idx] = true
+                    queue.append(idx)
+                }
+            }
+        }
+        var head = 0
+        while head < queue.count {
+            let cur = queue[head]; head += 1
+            let cx = cur % gw, cy = cur / gw
+            let nd = distCoast[cur] + 1
+            let nbs = [(cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)]
+            for (nx, ny) in nbs where nx >= 0 && nx < gw && ny >= 0 && ny < gh {
+                let ni = ny * gw + nx
+                if !visited[ni] {
+                    visited[ni] = true
+                    distCoast[ni] = nd
+                    queue.append(ni)
+                }
+            }
+        }
+        let maxDist = max(1, distCoast.max() ?? 1)
+
+        let nPts = doc.points.count
+        var heights = [Int](repeating: 10, count: nPts)
+        var ownerMask = [Int8](repeating: -1, count: nPts)
+        var popDensity = [UInt8](repeating: 24, count: nPts)
+        let invW = 1.0 / max(1.0, doc.width)
+        let invH = 1.0 / max(1.0, doc.height)
+
+        for i in 0..<nPts {
+            let pt = doc.points[i]
+            let gx = max(0, min(gw - 1, Int((pt.0 * invW) * Double(gw))))
+            let gy = max(0, min(gh - 1, Int((pt.1 * invH) * Double(gh))))
+            let raw = Int(grid[gy * gw + gx])
+            if raw >= 0 && raw < nationCount {
+                ownerMask[i] = Int8(min(126, raw))
+                let dFrac = Double(distCoast[gy * gw + gx]) / Double(maxDist)
+                if let dem = baseHeights, i < dem.count {
+                    let demVal = Int(dem[i])
+                    heights[i] = demVal >= 22 ? min(98, demVal) : min(68, max(24, Int(26.0 + dFrac * 34.0)))
+                } else {
+                    let wave = sin(Double(gx) * 0.27) * cos(Double(gy) * 0.23) * 9.0
+                    let h = Int((25.0 + pow(dFrac, 0.78) * 52.0 + wave).rounded())
+                    heights[i] = max(22, min(92, h))
+                }
+                let coastalBoost = dFrac < 0.35 ? 45.0 : 0.0
+                let density = Int((75.0 + coastalBoost + (1.0 - dFrac) * 65.0).rounded())
+                popDensity[i] = UInt8(max(24, min(240, density)))
+            } else if raw == -2 {
+                ownerMask[i] = -2
+                heights[i] = 48
+                popDensity[i] = 12
+            } else {
+                ownerMask[i] = -1
+                if let dem = baseHeights, i < dem.count {
+                    heights[i] = min(16, max(2, Int(dem[i])))
+                } else {
+                    heights[i] = 9
+                }
+                popDensity[i] = 0
+            }
+        }
+        return (heights, ownerMask, popDensity)
     }
 
     // MARK: - 6. 双向导出（MapChart `.txt` & `.lieguoji` 剧本分享包，#255 / #256）
@@ -869,5 +1083,218 @@ public enum MapChartImporter {
               let m = r.firstMatch(in: tag, range: NSRange(location: 0, length: (tag as NSString).length)),
               m.numberOfRanges >= 2 else { return nil }
         return (tag as NSString).substring(with: m.range(at: 1))
+    }
+
+    private static func projectNormalizedUnclamped(lon: Double, lat: Double, region: HistoricalRegion) -> (x: Double, y: Double) {
+        let x = (lon - region.lonMin) / max(1e-5, region.lonMax - region.lonMin)
+        let y = 1.0 - (lat - region.latMin) / max(1e-5, region.latMax - region.latMin)
+        return (x, y)
+    }
+
+    /// 扫描线多边形填充（偶数奇偶规则），将 GeoJSON / SVG 矢量多边形精准写入 `ownerGrid`。
+    private static func rasterizePolygon(_ poly: [(Double, Double)], owner: Int16, grid: inout [Int16], width: Int, height: Int) -> Bool {
+        guard poly.count >= 3 else { return false }
+        var minY = Double.infinity, maxY = -Double.infinity
+        for p in poly {
+            if p.1 < minY { minY = p.1 }
+            if p.1 > maxY { maxY = p.1 }
+        }
+        let yStart = max(0, Int(floor(minY)))
+        let yEnd = min(height - 1, Int(ceil(maxY)))
+        guard yStart <= yEnd else { return false }
+        var painted = false
+        var xs = [Double]()
+        let n = poly.count
+        for y in yStart...yEnd {
+            let sy = Double(y) + 0.5
+            xs.removeAll(keepingCapacity: true)
+            var j = n - 1
+            for i in 0..<n {
+                let yi = poly[i].1, yj = poly[j].1
+                if (yi < sy && yj >= sy) || (yj < sy && yi >= sy) {
+                    let x = poly[i].0 + (sy - yi) / (yj - yi) * (poly[j].0 - poly[i].0)
+                    xs.append(x)
+                }
+                j = i
+            }
+            if xs.count < 2 { continue }
+            xs.sort()
+            var k = 0
+            while k + 1 < xs.count {
+                let x0 = max(0, Int(floor(xs[k])))
+                let x1 = min(width - 1, Int(ceil(xs[k + 1])))
+                if x0 <= x1 {
+                    let rowOff = y * width
+                    for x in x0...x1 {
+                        grid[rowOff + x] = owner
+                        painted = true
+                    }
+                }
+                k += 2
+            }
+        }
+        return painted
+    }
+
+    private static func extractGeoJSONExteriorRings(_ geom: [String: Any]) -> [[(Double, Double)]] {
+        guard let type = geom["type"] as? String, let coords = geom["coordinates"] else { return [] }
+        func parseRing(_ obj: Any) -> [(Double, Double)] {
+            guard let pts = obj as? [[NSNumber]] else { return [] }
+            return pts.compactMap { p in p.count >= 2 ? (p[0].doubleValue, p[1].doubleValue) : nil }
+        }
+        if type == "Polygon", let rings = coords as? [Any], let outer = rings.first {
+            let r = parseRing(outer)
+            return r.count >= 3 ? [r] : []
+        }
+        if type == "MultiPolygon", let polys = coords as? [[Any]] {
+            return polys.compactMap { poly -> [(Double, Double)]? in
+                guard let outer = poly.first else { return nil }
+                let r = parseRing(outer)
+                return r.count >= 3 ? r : nil
+            }
+        }
+        return []
+    }
+
+    /// 轻量级 SVG `<path d="...">` 多边形解析器（支持 M/m/L/l/H/h/V/v/C/c/Q/q/Z/z）。
+    private static func parseSVGPathData(_ d: String) -> [[(Double, Double)]] {
+        let chars = Array(d.unicodeScalars)
+        var i = 0
+        var polys = [[(Double, Double)]]()
+        var curPoly = [(Double, Double)]()
+        var cx = 0.0, cy = 0.0, sx = 0.0, sy = 0.0
+        var cmd: Character = " "
+
+        func skipSep() {
+            while i < chars.count {
+                let v = chars[i].value
+                if v == 0x20 || v == 0x09 || v == 0x0A || v == 0x0D || v == 0x2C { i += 1 } else { break }
+            }
+        }
+        func readNum() -> Double? {
+            skipSep()
+            guard i < chars.count else { return nil }
+            let start = i
+            if chars[i] == "+" || chars[i] == "-" { i += 1 }
+            var sawDigit = false
+            while i < chars.count && chars[i].value >= 0x30 && chars[i].value <= 0x39 { sawDigit = true; i += 1 }
+            if i < chars.count && chars[i] == "." {
+                i += 1
+                while i < chars.count && chars[i].value >= 0x30 && chars[i].value <= 0x39 { sawDigit = true; i += 1 }
+            }
+            if sawDigit && i < chars.count && (chars[i] == "e" || chars[i] == "E") {
+                i += 1
+                if i < chars.count && (chars[i] == "+" || chars[i] == "-") { i += 1 }
+                while i < chars.count && chars[i].value >= 0x30 && chars[i].value <= 0x39 { i += 1 }
+            }
+            guard sawDigit else { i = start; return nil }
+            let token = String(String.UnicodeScalarView(chars[start..<i]))
+            return Double(token)
+        }
+
+        while i < chars.count {
+            skipSep()
+            guard i < chars.count else { break }
+            let sc = chars[i]
+            if (sc.value >= 0x41 && sc.value <= 0x5A) || (sc.value >= 0x61 && sc.value <= 0x7A) {
+                cmd = Character(sc)
+                i += 1
+            }
+            switch cmd {
+            case "M", "m":
+                if curPoly.count >= 3 { polys.append(curPoly) }
+                curPoly = []
+                guard let x = readNum(), let y = readNum() else { break }
+                cx = (cmd == "m") ? cx + x : x
+                cy = (cmd == "m") ? cy + y : y
+                sx = cx; sy = cy
+                curPoly.append((cx, cy))
+                cmd = (cmd == "m") ? "l" : "L"
+            case "L", "l":
+                guard let x = readNum(), let y = readNum() else { i += 1; break }
+                cx = (cmd == "l") ? cx + x : x
+                cy = (cmd == "l") ? cy + y : y
+                curPoly.append((cx, cy))
+            case "H", "h":
+                guard let x = readNum() else { i += 1; break }
+                cx = (cmd == "h") ? cx + x : x
+                curPoly.append((cx, cy))
+            case "V", "v":
+                guard let y = readNum() else { i += 1; break }
+                cy = (cmd == "v") ? cy + y : y
+                curPoly.append((cx, cy))
+            case "C", "c":
+                guard let _ = readNum(), let _ = readNum(),
+                      let _ = readNum(), let _ = readNum(),
+                      let x = readNum(), let y = readNum() else { i += 1; break }
+                cx = (cmd == "c") ? cx + x : x
+                cy = (cmd == "c") ? cy + y : y
+                curPoly.append((cx, cy))
+            case "Q", "q":
+                guard let _ = readNum(), let _ = readNum(),
+                      let x = readNum(), let y = readNum() else { i += 1; break }
+                cx = (cmd == "q") ? cx + x : x
+                cy = (cmd == "q") ? cy + y : y
+                curPoly.append((cx, cy))
+            case "Z", "z":
+                cx = sx; cy = sy
+                if curPoly.count >= 3 { polys.append(curPoly) }
+                curPoly = []
+            default:
+                i += 1
+            }
+        }
+        if curPoly.count >= 3 { polys.append(curPoly) }
+        return polys
+    }
+
+    /// 根据经纬度坐标解析最贴近的真实中文名城（绝不输出「色区 1」「政区 2」）。
+    public static func nearestRealRegionLabel(
+        lon: Double,
+        lat: Double,
+        region: HistoricalRegion,
+        fallbackIndex: Int,
+        used: inout Set<String>
+    ) -> String {
+        let cities = HistoricalBasemaps.globalCities()
+        if !cities.isEmpty && region != .custom {
+            var bestName = ""
+            var bestScore = Double.infinity
+            let cLat = max(0.25, cos(lat * Double.pi / 180.0))
+            for c in cities {
+                let clean = NamingCatalog.sanitizeMapCityName(c.n)
+                guard !clean.isEmpty, !used.contains(clean) else { continue }
+                let d = hypot((c.lon - lon) * cLat, c.lat - lat)
+                let popBoost = max(0.0, log10(max(1000.0, c.pop)) - 3.0) * 0.08
+                let score = d - min(0.45, popBoost + (c.cap > 0 ? 0.18 : 0.0))
+                if score < bestScore {
+                    bestScore = score
+                    bestName = clean
+                }
+            }
+            if !bestName.isEmpty && bestScore < 14.0 {
+                used.insert(bestName)
+                return bestName
+            }
+        }
+        let curatedPool = [
+            "长安", "洛阳", "金陵", "姑苏", "临安", "蓉城", "江陵", "广陵", "临淄", "邯郸",
+            "汴梁", "幽州", "襄阳", "太原", "武昌", "彭城", "建康", "广州", "泉州", "泉城",
+            "咸阳", "宛城", "寿春", "汉中", "敦煌", "凉州", "并州", "冀州", "青州", "兖州",
+            "荆州", "扬州", "益州", "雍州", "豫州", "徐州", "幽燕", "三吴", "巴蜀", "关中",
+            "陇西", "河西", "辽东", "胶东", "岭南", "淮南", "江东", "云梦", "潇湘", "苍梧",
+        ]
+        for offset in 0..<curatedPool.count {
+            let cand = curatedPool[(fallbackIndex + offset) % curatedPool.count]
+            if used.insert(cand).inserted { return cand }
+        }
+        let dirs = ["东", "西", "南", "北", "上", "下", "新", "古"]
+        for d in dirs {
+            for base in curatedPool {
+                let cand = "\(d)\(base)"
+                if used.insert(cand).inserted { return cand }
+            }
+        }
+        return "新城"
     }
 }

@@ -83,6 +83,7 @@ public enum EraAutoCompleter {
         public var areaWeight: Double
         public var ethnicSummary: String
         public var isWasteland: Bool
+        public var sourcePaths: [String]? = nil
     }
 
     public struct CompletedScenarioDraft: Codable, Sendable, Equatable {
@@ -93,9 +94,59 @@ public enum EraAutoCompleter {
         public var overlayRealDEM: Bool
         public var overlayRealRivers: Bool
         public var checksum: String
+        public var gridWidth: Int
+        public var gridHeight: Int
+        public var ownerGrid: [Int16]
+        public var targetProvinceCount: Int?
+
+        public init(
+            title: String,
+            eraPreset: TargetEraPreset,
+            region: HistoricalRegion,
+            nations: [CompletedNation],
+            overlayRealDEM: Bool,
+            overlayRealRivers: Bool,
+            checksum: String,
+            gridWidth: Int = 0,
+            gridHeight: Int = 0,
+            ownerGrid: [Int16] = [],
+            targetProvinceCount: Int? = nil
+        ) {
+            self.title = title
+            self.eraPreset = eraPreset
+            self.region = region
+            self.nations = nations
+            self.overlayRealDEM = overlayRealDEM
+            self.overlayRealRivers = overlayRealRivers
+            self.checksum = checksum
+            self.gridWidth = gridWidth
+            self.gridHeight = gridHeight
+            self.ownerGrid = ownerGrid
+            self.targetProvinceCount = targetProvinceCount
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case title, eraPreset, region, nations, overlayRealDEM, overlayRealRivers, checksum
+            case gridWidth, gridHeight, ownerGrid, targetProvinceCount
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.title = try c.decode(String.self, forKey: .title)
+            self.eraPreset = try c.decode(TargetEraPreset.self, forKey: .eraPreset)
+            self.region = try c.decode(HistoricalRegion.self, forKey: .region)
+            self.nations = try c.decode([CompletedNation].self, forKey: .nations)
+            self.overlayRealDEM = try c.decodeIfPresent(Bool.self, forKey: .overlayRealDEM) ?? true
+            self.overlayRealRivers = try c.decodeIfPresent(Bool.self, forKey: .overlayRealRivers) ?? true
+            self.checksum = try c.decodeIfPresent(String.self, forKey: .checksum) ?? ""
+            self.gridWidth = try c.decodeIfPresent(Int.self, forKey: .gridWidth) ?? 0
+            self.gridHeight = try c.decodeIfPresent(Int.self, forKey: .gridHeight) ?? 0
+            self.ownerGrid = try c.decodeIfPresent([Int16].self, forKey: .ownerGrid) ?? []
+            self.targetProvinceCount = try c.decodeIfPresent(Int.self, forKey: .targetProvinceCount)
+        }
     }
 
-    /// 核心分时代一键智能补全器（#242–#246）：
+    /// 核心分时代一键智能补全器（#242–#246 / v18.0.0）：
     /// 根据 ISO 代码、中文地名与目标时代，自动补全符合时代真实的国号、政体、文化、宗教、民族构成、大战略、军事学说与真实都城！
     public static func complete(
         blueprint: MapChartImporter.ImportedMapBlueprint,
@@ -103,6 +154,7 @@ public enum EraAutoCompleter {
     ) -> CompletedScenarioDraft {
         var completed = [CompletedNation]()
         var usedNames = Set<String>()
+        var usedCapitals = Set<String>()
 
         for (idx, reg) in blueprint.regions.enumerated() {
             let anchorHit = MapChartImporter.lookupAnchor(codeOrName: reg.code)
@@ -112,9 +164,16 @@ public enum EraAutoCompleter {
             let religion = defaultReligion(culture: culture, era: era)
             let eraIdentity = historicalIdentity(code: code, fallbackName: reg.label, culture: culture, era: era)
 
-            var finalName = eraIdentity.name
+            var finalName = NamingCatalog.sanitizeMapCityName(eraIdentity.name)
+            if finalName.isEmpty { finalName = eraIdentity.name }
             if !usedNames.insert(finalName).inserted {
-                finalName = "\(finalName)·\(idx + 1)"
+                let dirs = ["东", "西", "南", "北", "上", "下", "新", "古"]
+                var picked = ""
+                for d in dirs {
+                    let cand = "\(d)\(finalName)"
+                    if usedNames.insert(cand).inserted { picked = cand; break }
+                }
+                finalName = picked.isEmpty ? finalName : picked
             }
             let strategy = HistoricalDepthV176.GrandStrategy.defaultFor(
                 scenarioId: nil,
@@ -127,7 +186,15 @@ public enum EraAutoCompleter {
                 culture: culture,
                 era: era.baseEra
             )
-            let capital = resolveCapitalCity(code: code, fallbackLabel: eraIdentity.shortName, lon: reg.anchorLon, lat: reg.anchorLat)
+            let capital = resolveCapitalCity(
+                code: code,
+                fallbackLabel: eraIdentity.shortName,
+                lon: reg.anchorLon,
+                lat: reg.anchorLat,
+                region: blueprint.region,
+                fallbackIndex: idx,
+                used: &usedCapitals
+            )
             let ethnicDesc = "\(Demographics.cultureLabel(culture))主体 82% · 边疆混居 18%"
 
             completed.append(CompletedNation(
@@ -147,7 +214,8 @@ public enum EraAutoCompleter {
                 normY: reg.normY,
                 areaWeight: reg.areaWeight,
                 ethnicSummary: ethnicDesc,
-                isWasteland: reg.isWasteland
+                isWasteland: reg.isWasteland,
+                sourcePaths: reg.paths
             ))
         }
 
@@ -158,17 +226,41 @@ public enum EraAutoCompleter {
             nations: completed,
             overlayRealDEM: blueprint.overlayRealDEM,
             overlayRealRivers: blueprint.overlayRealRivers,
-            checksum: blueprint.contentHash
+            checksum: blueprint.contentHash,
+            gridWidth: blueprint.gridWidth,
+            gridHeight: blueprint.gridHeight,
+            ownerGrid: blueprint.ownerGrid
         )
     }
 
-    /// 将补全后的蓝图直接转化为引擎可立即开局推演的 `HistoricalScenario`！
+    /// 将补全后的蓝图直接转化为引擎可立即开局推演的 `HistoricalScenario`（v18.0.0 真正保留外部地图栅格与精确国界）！
     public static func buildExecutableScenario(from draft: CompletedScenarioDraft) -> HistoricalScenario {
-        let activeNations = draft.nations.filter { !$0.isWasteland }
+        var remapOldToNew = [Int: Int16]()
+        var activeNations = [CompletedNation]()
+        for (oldIdx, n) in draft.nations.enumerated() {
+            if n.isWasteland {
+                remapOldToNew[oldIdx] = -2
+            } else {
+                remapOldToNew[oldIdx] = Int16(activeNations.count)
+                activeNations.append(n)
+            }
+        }
         let specs: [HistoricalNationSpec] = activeNations.map { n in
             let geo = MapChartImporter.unprojectNormalized(nx: n.normX, ny: n.normY, region: draft.region)
             let w = max(0.8, min(3.2, 1.0 + max(0.0, n.areaWeight).squareRoot() * 0.35))
             let title = n.polity == "Republic" ? "执政" : (n.polity == "Tribe" ? "大酋" : "国主")
+            let cap = NamingCatalog.sanitizeMapCityName(n.capitalCityName)
+            let finalCap = cap.isEmpty ? n.shortName : cap
+            var anchors: [HistoricalAnchor] = [HistoricalAnchor(lon: geo.lon, lat: geo.lat, provinceName: finalCap, weight: w)]
+            var seenAnchorNames = Set<String>([finalCap])
+            for pathCode in (n.sourcePaths ?? []) {
+                if let hit = MapChartImporter.lookupAnchor(codeOrName: pathCode) {
+                    let pname = NamingCatalog.sanitizeMapCityName(hit.anchor.zhName)
+                    if !pname.isEmpty && seenAnchorNames.insert(pname).inserted {
+                        anchors.append(HistoricalAnchor(lon: hit.anchor.lon, lat: hit.anchor.lat, provinceName: pname, weight: max(1.0, w * 0.85)))
+                    }
+                }
+            }
             return HistoricalNationSpec(
                 id: n.id,
                 name: n.name,
@@ -180,12 +272,29 @@ public enum EraAutoCompleter {
                 style: n.styleId,
                 capitalLon: geo.lon,
                 capitalLat: geo.lat,
-                capitalName: n.capitalCityName,
-                anchors: [HistoricalAnchor(lon: geo.lon, lat: geo.lat, provinceName: n.capitalCityName, weight: w)],
+                capitalName: finalCap,
+                anchors: anchors,
                 rulerName: "\(n.shortName)\(title)",
                 rulerTitle: title
             )
         }
+        var gridW: Int? = nil
+        var gridH: Int? = nil
+        var gridB64: String? = nil
+        if draft.gridWidth >= 8, draft.gridHeight >= 8,
+           draft.ownerGrid.count == draft.gridWidth * draft.gridHeight {
+            let remapped: [Int16] = draft.ownerGrid.map { raw in
+                guard raw >= 0 else { return raw }
+                return remapOldToNew[Int(raw)] ?? -1
+            }
+            if remapped.contains(where: { $0 >= 0 }) {
+                gridW = draft.gridWidth
+                gridH = draft.gridHeight
+                gridB64 = HistoricalScenario.encodeOwnerGrid(remapped)
+            }
+        }
+        let defaultProvs = max(96, min(360, specs.count * 16))
+        let targetProvs = draft.targetProvinceCount.map { max(specs.count * 2, min(600, $0)) } ?? defaultProvs
         return HistoricalScenario(
             id: "mapchart_\(draft.checksum.prefix(8))",
             title: draft.title,
@@ -193,10 +302,15 @@ public enum EraAutoCompleter {
             region: draft.region,
             year: draft.eraPreset.startYear,
             eraName: draft.eraPreset.title,
-            description: "通过 MapChart 舆图工坊导入，按「\(draft.eraPreset.title)」自动补全国号、政体、文化、宗教、民族构成与国家大战略。",
+            description: "通过 MapChart 舆图工坊导入，保留原图疆域与海岸线，并按「\(draft.eraPreset.title)」自动补全国号、政体、文化、宗教、民族构成与国家大战略。",
             author: "MapChart 工坊",
             isOfficial: false,
-            provinceCount: max(80, min(260, specs.count * 12)),
+            provinceCount: targetProvs,
+            customOwnerGridW: gridW,
+            customOwnerGridH: gridH,
+            customOwnerGridBase64: gridB64,
+            customOverlayRealDEM: draft.overlayRealDEM,
+            customOverlayRealRivers: draft.overlayRealRivers,
             nations: specs,
             openingWars: [],
             openingAlliances: [],
@@ -339,7 +453,15 @@ public enum EraAutoCompleter {
         return "chinese"
     }
 
-    private static func resolveCapitalCity(code: String, fallbackLabel: String, lon: Double?, lat: Double?) -> String {
+    private static func resolveCapitalCity(
+        code: String,
+        fallbackLabel: String,
+        lon: Double?,
+        lat: Double?,
+        region: HistoricalRegion,
+        fallbackIndex: Int,
+        used: inout Set<String>
+    ) -> String {
         let exact: [String: String] = [
             "CN": "长安", "CN-BJ": "北京", "CN-SH": "上海", "CN-JS": "南京", "CN-ZJ": "杭州",
             "CN-GD": "广州", "CN-SC": "成都", "CN-CQ": "重庆", "CN-SN": "西安", "CN-HA": "洛阳",
@@ -355,7 +477,12 @@ public enum EraAutoCompleter {
             "GR": "雅典", "TR": "君士坦丁堡", "IR": "德黑兰", "IQ": "巴格达", "EG": "开罗",
             "US": "华盛顿", "CA": "渥太华", "MX": "墨西哥城", "BR": "里约热内卢", "AR": "布宜诺斯艾利斯",
         ]
-        if let hit = exact[code.uppercased()] { return hit }
-        return fallbackLabel.isEmpty ? "都城" : "\(fallbackLabel)都"
+        if let hit = exact[code.uppercased()], used.insert(hit).inserted { return hit }
+        if let lon, let lat {
+            return MapChartImporter.nearestRealRegionLabel(lon: lon, lat: lat, region: region, fallbackIndex: fallbackIndex, used: &used)
+        }
+        let clean = NamingCatalog.sanitizeMapCityName(fallbackLabel)
+        if !clean.isEmpty && used.insert(clean).inserted { return clean }
+        return MapChartImporter.nearestRealRegionLabel(lon: 116.4, lat: 39.9, region: region, fallbackIndex: fallbackIndex, used: &used)
     }
 }

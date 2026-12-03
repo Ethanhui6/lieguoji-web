@@ -25,8 +25,8 @@ import Darwin
 //    以及服务端每 60 秒自动双写热备（`autosave.lgj` + 最多 10 份 `world-<id>.lgj`）与 SIGTERM/SIGINT 优雅落盘退出。
 
 setvbuf(stdout, nil, _IONBF, 0)
-let serverVersionTag = "lieguoji-server/v21"
-let serverEngineBuild = 215
+let serverVersionTag = "lieguoji-server/v22"
+let serverEngineBuild = 224
 let env = ProcessInfo.processInfo.environment
 let enableProfile = (env["LGJ_PROFILE"] == "1" || env["LGJ_PROFILE"]?.lowercased() == "true")
 if enableProfile { Profile.enabled = true }
@@ -106,7 +106,7 @@ final class SnapshotVault: @unchecked Sendable {
     private var activeSlot: Int = 0
     private var simRevision: UInt64 = 1
     private var queryCache: [String: EngineService.Reply] = [:]
-    private let maxCachedQueries = 96
+    private let maxCachedQueries = 256
 
     static let cacheableCalls: Set<String> = [
         "state", "province", "nationInfo", "diplomacyInfo", "tradeInfo",

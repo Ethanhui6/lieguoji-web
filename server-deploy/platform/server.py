@@ -100,20 +100,33 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "17.1.1"
-DEFAULT_LATEST_BUILD = 215
+DEFAULT_LATEST_VERSION = "18.0.0"
+DEFAULT_LATEST_BUILD = 224
 DEFAULT_RELEASE_NOTES: list[str] = [
-    "【彻底清除九一八与现代剧本全部古代地名、古代人名与古代事件】自动清理升级前的旧版剧本缓存；为 1931 九一八与 1941 亚太剧本内置 175+ 座民国真实近现代中国城市志，不再出现姑苏、涿郡、渔阳、邺城、建业、番禺等古代城名；启用独立的近现代中/日人名与姓氏库，彻底告别子龙、云长、信长与轩辕、拓跋等古代姓名；全面替换御史台、白莲教、水师、封邑截税等古代事件为近现代经济、铁路、议会与现代舰队。",
-    "【标准架空预览图与进图 1:1 完全一致 × 选图页全面精修】标准架空预览现自动对齐 20K / 60K / 120K 活跃精图网格并运行与开局完全相同的划州建国与配色流程，预览图改原比例无裁切完整展示，不再切边或与进图不符；新增标准架空页内精度切换、州郡上限自动适配、种子一键清空与键盘完成按钮。",
-    "【根治下载与开局卡 99% × 自动拦截旧版云服务器】收紧分片超时并增加尾片收尾提示与校验异常直链兜底，彻底告别卡 99% 不动；新增云服引擎版本对齐保护，云端未升级时自动无缝改用手机本机新版引擎推演，不再被旧云服拉回旧规则。",
-    "【彻底治好商船狂飙折返与舰队飞驰 × 驿报自动更新】商船大幅降速改为舒缓匀速直线航行与平滑入港掉头，过滤过短抖动航线；太史院驿报现自动置顶呈现最新版本公报，并完整补齐历代更新日志。",
+    "【纯正城市名全图净化 × 零数字编号 × 零区县镇街道】全面清扫内置与 50K 热更城市库及建世兜底命名：彻底清除「地区14、郡18、国45、色区1、新邦0」等数字编号与「富阳区、伊州区、奥克兰都会区、沭阳县、结古街道、田津」等区县镇街道和错别字（累计净化 168 处脏词条），同步支持通过热更包 `cityNameOverrides` 实时纠偏城名，地图只显示地道中文城市名。",
+    "【外部地图真落盘 × 1×–12× 自由伸缩高精预览 × 起始/导入/剧本 UI 精修】真正打通外部接入地图（MapChart / PNG / GeoJSON / SVG）到 20K/60K/120K 实景 Voronoi 网格的海岸线与疆域投影（`customOwnerGridBase64` + 真多边形光栅化 + DEM 叠加），不再只当预览丢弃；起始页新增「真实历史剧本」与「接入外部地图」双直达卡，标准架空 / 历史剧本（1080px 高清缩略图）/ 外部地图导入全线支持「标准 / 展幅 / 巨幅（最高 480pt）」画框自由伸缩与画内双指缩放（最高 12× 详览）。",
+    "【彻底修复开局点开始无反应/断链 × 军队速控与零重影 × 钢铁雄心级放大细节】修复离线/切云服后台上传期间点开始弹回暂停或清除云服链接的死锁，上传超时自动切本机 0ms 零延迟推演；重校 1×–64× 节奏与德军/现代军速封顶（消除一眨眼飞过屏），统一客户端与引擎速度公式并清除残影「✝」拷贝与驻军抖动；城名布局避让军队与兵牌矩形；重构 Metal 高倍地形片元（屏幕导数等高线 + 微地貌颗粒 + 双级战术经纬网格，最高 180× 丝滑缩放）并缓存 `WorldSoA` 静态拓扑。",
+    "【历史真实性事件与军队调度全面诊断修复（九一八 & 二战欧洲）】修复九一八剧本淞沪会战只弹事件不开打（新增 `assault_city:` 登城实打算子）、东北陷落后日军原地发呆及伪满洲国因东北已亡未触发/割错地的问题；修复 1939 二战德军攻波兰缓慢而苏联直接吞并（瓜分波兰要求德军破防≥50% 或克二城且不令苏联抢宣）、意大利与周边小国开局群殴波兰、以及低地三国反推德国的失真兵力与战区调度。",
+    "【海战系统深化 × 服务器性能强化 × 全量历代更新志补齐 × 8 路极速热更】新增六大时代差异化舰种（楼船/风帆战列/无畏潜艇/航母编队/核航母神盾）、航母远距空袭、潜艇狼群 vs 驱逐反潜克制、真实舰炮削减岸防与守军士气及低船体自动返港整补；平台服与九州云服 v22 开启 SQLite 128MB mmap、TCP_NODELAY、Gzip + ETag/304；补齐此前跳过的所有版本（16.2–16.10 与 17.2–18.0）日志；热更下载升级 8 并发 Range 分片 + 实时吞吐排序选源 + 生效实时核验。",
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
-    "version": 30,
+    "version": 31,
     "notice": "",
     "computeHost": COMPUTE_HOST,
     "pace": {"1": 1, "2": 1, "4": 2, "8": 4, "16": 8, "32": 16, "64": 32},
+    "cityNameOverrides": {
+        "田津": "天津",
+        "田水": "天水",
+        "伊州区": "哈密",
+        "椒江区": "台州",
+        "路南区": "唐山",
+        "蕉城区": "宁德",
+        "结古街道": "玉树",
+        "奥克兰都会区": "奥克兰",
+        "华盛顿哥伦比亚特": "华盛顿",
+        "南浦特别": "南浦",
+    },
     "tuning": {
         "lethality": 2.35,
         "siege": 7.5,
@@ -161,8 +174,98 @@ CHANGELOG_HISTORY: list[dict[str, Any]] = [
     {
         "version": DEFAULT_LATEST_VERSION,
         "build": DEFAULT_LATEST_BUILD,
-        "date": "2026-12-02",
+        "date": "2026-12-03",
         "lines": list(DEFAULT_RELEASE_NOTES),
+    },
+    {
+        "version": "17.9.0",
+        "build": 223,
+        "date": "2026-12-02",
+        "lines": [
+            "【MapChart 舆图接入工坊 × 8 套离线矢量模板 × 去水印矢量化 × GeoJSON/SVG】支持解析 MapChart `.txt`/`.json` 与带水印成图，并兼容通用 GeoJSON/SVG 政区图。",
+            "【分时代一键智能补全引擎 `EraAutoCompleter`】切 10 档时代自动补全真实中文国号、政体、文化、战略、学说与都城，套印 1:10m DEM 山川与树状河流。",
+            "【自绘地图半透明临摹底图 × 离线 CLI 工具】自绘画布支持半透明参考图临摹，v17.2.0 至 v17.9.0 八连版本 260 项革新收官。",
+        ],
+    },
+    {
+        "version": "17.8.0",
+        "build": 222,
+        "date": "2026-12-02",
+        "lines": [
+            "【告别友军合兵瞬移 · 真实物理行军汇合】远距友军先沿路网行军汇合，物理接触瞬间平滑合并并保持 100% 兵力与士气守恒。",
+            "【根治弱网走过头与被拉回】外推上限收紧至 ≤0.35 秒并平滑减速等待，接入帧序守卫与自适应抖动缓冲实现零超调零回拉。",
+            "【四大一键战争规则预设】宣纸美学新增「拟真硬核 / 爽快霸权 / 轻松观海 / 严格史实」四套预设。",
+        ],
+    },
+    {
+        "version": "17.7.0",
+        "build": 221,
+        "date": "2026-12-02",
+        "lines": [
+            "【宋韵古籍舆图美学全面复兴】默认回归宋韵暖海，新增青绿山水/羊皮古卷/松烟墨海预设、5 道海岸水线与高倍经纬细网。",
+            "【屏幕自适应高清 SDF 矢量城标】按时代切换古代城阙与近现代星环微章，任意倍率锐利克制。",
+            "【4 级缩放 LOD × 八方位智能避让】L1–L4 滞回防闪烁 + 八方位寻址，彻底告别叠字并新增三档图例密度。",
+        ],
+    },
+    {
+        "version": "17.6.0",
+        "build": 220,
+        "date": "2026-12-02",
+        "lines": [
+            "【6 部古典与近代剧本全量增量 · 事件库突破 409 条】新增 66 条形势驱动事件，覆盖拿破仑、战国、宋金、盛唐、三国、先秦全部 6 部古典近代剧本。",
+            "【州郡多民族治边 × 七阶时代分代锁 × 六大国家大战略】实装怀柔/融合/移民三策、古典双轨纪年与六大国策。",
+            "【42 座历史名城地标 × 地形兵种精化 × 25+ 古典名将扩容】实装重庆、斯大林格勒、长安、襄阳等名城地标与严冬断粮。",
+        ],
+    },
+    {
+        "version": "17.5.0",
+        "build": 219,
+        "date": "2026-12-02",
+        "lines": [
+            "【6 部近现代剧本全量增量 · 事件库突破 343 条】新增 72 条形势驱动大事件，覆盖 1931、1936、1939、1941、1914、1950 六部近现代剧本。",
+            "【现代名将谱大扩充 × 游击补给破袭 / 封锁厌战 / 核威慑 MAD / 太空竞赛】补齐 20+ 现代名将并实装多项近现代战略机制。",
+            "【全 12 剧本战略简报与推荐势力卡】新增战略焦点、5 级难度标与推荐执政势力玩法指津。",
+        ],
+    },
+    {
+        "version": "17.4.0",
+        "build": 218,
+        "date": "2026-12-02",
+        "lines": [
+            "【形势驱动历史事件引擎】新增 13 类实时地图形势条件与架空过期淘汰机制，按实际战线推进历史事件。",
+            "【根治伪满洲国建国与异常停战 Bug】重构因果傀儡建国器并引入历史主战停战锁，杜绝战中异常停火。",
+            "【要城先遣守军 × AI 危机预布防 × 史记风云推演台】支持切换严格史实/动态推演/彻底沙盒三档自由度。",
+        ],
+    },
+    {
+        "version": "17.3.0",
+        "build": 217,
+        "date": "2026-12-02",
+        "lines": [
+            "【新世界建世页宋韵古籍 UI/UX 全面重塑】鎏金细丝画框、地貌/势力/水系三态切换、横屏双栏与清零系统字体。",
+            "【预览四级缓存与预摇队列】渐进式秒出山河水系并后台预摇下 2 张随机种子，切换山河 0ms 瞬出。",
+            "【全屏捏合详览 × 山河种子簿 × 六大格局海平面校准】自动记录最近 8 颗勘绘种子，补齐 16 枚工笔战略图标。",
+        ],
+    },
+    {
+        "version": "17.2.0",
+        "build": 216,
+        "date": "2026-12-02",
+        "lines": [
+            "【真实树状分支水系重铸】引入 Priority-Flood 汇水累积与 Strahler 分级，生成真实干支流、三角洲与内陆湖泊。",
+            "【历史大河库扩容至 94 条 × 六大战略地形格局】新增内海环陆与双陆夹峡格局，修复高精网格地形缩水。",
+            "【自绘地图新增 3 枚制图笔刷】新增分支河流笔、地质山脊笔与雕岸笔，固化 V17.2+ 古籍宣纸 UI 规范。",
+        ],
+    },
+    {
+        "version": "17.1.1",
+        "build": 215,
+        "date": "2026-12-02",
+        "lines": [
+            "【彻底清除九一八与现代剧本全部古代地名、古代人名与古代事件】内置 175+ 座民国真实近现代中国城市志，启用现代人名库并替换古代随机事件。",
+            "【标准架空预览与进图 1:1 一致 × 根治卡 99% 与旧云服拦截】同步 20K/60K/120K 预览，收紧分片超时并自动对齐云服引擎版本。",
+            "【治好商船狂飙折返 × 补齐历代日志】商船匀速直线平滑入港，驿报自动置顶最新动态。",
+        ],
     },
     {
         "version": "17.1.0",
@@ -194,6 +297,89 @@ CHANGELOG_HISTORY: list[dict[str, Any]] = [
         ],
     },
     {
+        "version": "16.10.0",
+        "build": 211,
+        "date": "2026-12-02",
+        "lines": [
+            "【真·0% GPU 暂停休眠 × 实时温控帧率护航】暂停且镜头静止时自动冻结特效进入 0 FPS 休眠，升温时平滑降频保护续航。",
+            "【时代科技战争规则与环形编年史】实装铁路机动、制空遮断与重炮破垒，编年史引入环形容量上限防 500 年长局膨胀。",
+            "【RTS 战区一键全选/全停与 55 项缺陷清零】切换稳定军团 ID 防数组漂移，修复非确定性月份哈希与核研循环问题。",
+        ],
+    },
+    {
+        "version": "16.9.0",
+        "build": 210,
+        "date": "2026-12-02",
+        "lines": [
+            "【LGJ v3 LZ4 流式压缩存档 × 全链路内存腰斩】66MB 存档压至 ~9MB，按设备内存分档限流瓦片与贴图缓存。",
+            "【贸易垄断、难民迁徙、药材抗疫与权臣抗命】完善经济封锁、战乱难民流动、药材抗疫与世家藩镇博弈。",
+            "【55 项存档/内存/经济真实缺陷清零】修复孤岛距离溢出与全部强制解包崩溃隐患。",
+        ],
+    },
+    {
+        "version": "16.8.0",
+        "build": 209,
+        "date": "2026-12-02",
+        "lines": [
+            "【LGB3 零 JSON 全二进制协议 × 全 71 项指令回包二进制化】指令回包带宽降 >90%，LZ4 解压提速 3×–5×。",
+            "【九州云服 v20 无锁双缓冲 SnapshotVault × 0ms 乐观路线回显】31 项面板查询 <0.02ms 命中，出征点击瞬画预演路线。",
+        ],
+    },
+    {
+        "version": "16.7.0",
+        "build": 208,
+        "date": "2026-12-02",
+        "lines": [
+            "【多核确定性并行引擎 ParallelEngine】战区 WarCouncil 重构为纯值只读快照批量并发解算，战区 AI 调度提速 ≥65%。",
+            "【钳形合围、智能反霸包围网与防碎疆和约】名将主动截断突出部退路，战后自动合并单州孤岛飞地。",
+        ],
+    },
+    {
+        "version": "16.6.0",
+        "build": 207,
+        "date": "2026-12-02",
+        "lines": [
+            "【战区共享流场寻路（Flow Field + HPA* 记忆化）】全图百团混战寻路耗时再降 ≥70%。",
+            "【真实制海权、海峡封锁截击与量化舰炮岸轰】实装海域制海权、护航反击沉船与近海舰炮支援两栖抢滩。",
+        ],
+    },
+    {
+        "version": "16.5.0",
+        "build": 206,
+        "date": "2026-12-02",
+        "lines": [
+            "【Native WorldSoA 扁平核心内核】64 位位图交战/通行矩阵与 CSR 邻接表令热点模拟耗时直降 ≥55%。",
+            "【多跳陆海后勤补给网与严冬围城饥疫】实时解算 0–5 跳粮道、海港补给中继与包围圈断粮损耗。",
+        ],
+    },
+    {
+        "version": "16.4.0",
+        "build": 205,
+        "date": "2026-12-02",
+        "lines": [
+            "【航路参数化 120Hz 本地自主推演】客户端沿固定路线 120Hz 连续积分滑行，联网行军带宽狂降 ≥80%。",
+            "【Metal 三缓冲显存池 + 世界空间视锥裁剪】近景大战军团 GPU 顶点负载降 60%–85%。",
+        ],
+    },
+    {
+        "version": "16.3.0",
+        "build": 204,
+        "date": "2026-12-02",
+        "lines": [
+            "【进图时间狂降 ≥70% × 官方剧本 LZFSE 磁盘快照秒载】解除云服上传阻塞，10 路全核并发构建图层。",
+            "【纯 Metal GPU 特效与四季大气大一统】拆除百层离屏 CoreAnimation，混战与雨雪帧耗时降 ≥60%。",
+        ],
+    },
+    {
+        "version": "16.2.0",
+        "build": 203,
+        "date": "2026-12-02",
+        "lines": [
+            "【高清古籍舆图开卷加载屏重做】720px 原比例画心与经纬罗盘，筹算期支持随时返回标题。",
+            "【SwiftUI iOS 17 @Observable 四仓细粒度隔离】彻底斩断高频状态更新引发的全屏重绘风暴。",
+        ],
+    },
+    {
         "version": "16.1.0",
         "build": 202,
         "date": "2026-12-01",
@@ -201,6 +387,16 @@ CHANGELOG_HISTORY: list[dict[str, Any]] = [
             "【真机实测深度调优 · 根治抽屉与指令卡顿】国家抽屉按页签惰性加载国史/政体并延后地图外交着色，消除首开 563ms 掉帧；全部 71 处指令回包移出主线程解码。",
             "【Metal 渲染尖峰全面削平】字图集闲置光栅化限额 12→3 字 + Mipmap 合并限频；`rebuildArmies` CPU 降 ~80%；`rebuildInkOwners` 实装差分快路径。",
             "【实机审图与时代逻辑修复】修复日期与云服徽章截断；重做先秦/中古 1–6 阶科技名并校准科研节拍；修复 `BattleBoard` 强解包与 `NationSheet.warCard` 越界。",
+        ],
+    },
+    {
+        "version": "16.0.0",
+        "build": 201,
+        "date": "2026-11-30",
+        "lines": [
+            "【60/120Hz 丝滑拖图革命 × 零重叠地名】升级异步三缓冲 ProMotion 渲染，地名屏幕空间避让剔除告别叠字。",
+            "【52 幅真实高清历史照片与名画 × 161 场全事件双分支掌控】支持亲手抉择 / 史实自动 / 自由演义三档切换。",
+            "【自然弯曲地理大河 × 抗弱网稳连云服】Catmull-Rom 自然河谷曲线渲染并集中修复 105 项缺陷。",
         ],
     },
     {
@@ -601,6 +797,9 @@ def open_db() -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys=ON;")
     conn.execute("PRAGMA busy_timeout=5000;")
     conn.execute("PRAGMA temp_store=MEMORY;")
+    conn.execute("PRAGMA cache_size=-32000;")
+    conn.execute("PRAGMA mmap_size=134217728;")
+    conn.execute("PRAGMA wal_autocheckpoint=1000;")
     return conn
 
 
@@ -1884,13 +2083,33 @@ class PlatformHandler(BaseHTTPRequestHandler):
     def send_json(self, payload: dict[str, Any], status: int = 200) -> None:
         self._drain_unread_body()
         raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        etag = None
+        if status == 200 and self.command == "GET" and len(raw) >= 512:
+            etag = f'W/"{hashlib.sha256(raw).hexdigest()[:16]}"'
+            if self.headers.get("If-None-Match", "").strip() == etag:
+                self.send_response(304)
+                self._security_headers()
+                self.send_header("ETag", etag)
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                return
+        accept_enc = (self.headers.get("Accept-Encoding") or "").lower()
+        body = raw
+        use_gzip = ("gzip" in accept_enc) and len(raw) >= 1024
+        if use_gzip:
+            body = gzip.compress(raw, compresslevel=5)
         self.send_response(status)
         self._security_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Cache-Control", "no-store")
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+        if etag:
+            self.send_header("ETag", etag)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache" if etag else "no-store")
         self.end_headers()
-        self.wfile.write(raw)
+        self.wfile.write(body)
 
     def send_html(self, body: str, status: int = 200) -> None:
         self._drain_unread_body()
@@ -3570,6 +3789,15 @@ class PlatformHandler(BaseHTTPRequestHandler):
 class PlatformHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    request_queue_size = 128
+
+    def get_request(self):
+        conn, addr = super().get_request()
+        try:
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+        return conn, addr
 
 
 def _ensure_version_announcement_locked(version: str, build: int, notes: list[str]) -> None:

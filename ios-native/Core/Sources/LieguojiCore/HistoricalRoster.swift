@@ -3582,9 +3582,9 @@ public enum HistoricalRoster {
               f("施佩尔", "帝国军备官僚系", 72, 80),
           ],
           parties: [pt("国家社会主义德意志工人党", 100)],
-          power: pw(ind: 4.25, mp: 2.05, mil: 7, eco: 6, sta: 6, nav: 4, fleets: 3, ships: 7, navBonus: 0.28,
+          power: pw(ind: 4.55, mp: 2.15, mil: 7, eco: 6, sta: 6, nav: 4, fleets: 3, ships: 7, navBonus: 0.28,
                     traits: ["FieldCombatElite", "Conqueror", "WellTrained", "SiegeCapture", "CavalryTradition"],
-                    lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 95, startArmies: 18, maxArmies: 34)
+                    lifetime: true, term: 40, nukes: 0, nucProg: 0.0, reactors: 0, warSupport: 95, startArmies: 22, maxArmies: 40)
         ),
         // 1 苏联（1939.9 尚未全面转入卫国战争，仅于西线与核心枢纽常备 14 师，严禁在西伯利亚/远东无脑铺兵；开战后可动员至 30 师）
         n(1,
@@ -3679,8 +3679,8 @@ public enum HistoricalRoster {
               f("西科尔斯基", "波兰宪政抵抗派", 72, 72),
           ],
           parties: [pt("萨纳齐亚阵营", 48), pt("波兰人民党", 28), pt("波兰国家党", 24)],
-          power: pw(ind: 1.15, mp: 1.10, mil: 3, eco: 4, sta: 4, nav: 2, fleets: 1, ships: 4, navBonus: 0.10,
-                    traits: ["FightToTheEnd", "HomelandDefense", "CavalryTradition"], lifetime: false, term: 5, warSupport: 86, startArmies: 6, maxArmies: 10)
+          power: pw(ind: 1.05, mp: 1.02, mil: 3, eco: 4, sta: 4, nav: 2, fleets: 1, ships: 4, navBonus: 0.10,
+                    traits: ["FightToTheEnd", "HomelandDefense", "CavalryTradition"], lifetime: false, term: 5, warSupport: 86, startArmies: 6, maxArmies: 9)
         ),
         // 5 意大利王国（双首脑：维托里奥·埃马努埃莱三世为国王，墨索里尼为国家领袖兼首相掌实权）
         n(5,
@@ -3779,10 +3779,10 @@ public enum HistoricalRoster {
               f("威廉森", "挪威商船航运世家", 70, 76),
           ],
           parties: [pt("挪威工党", 48), pt("挪威保守党", 30), pt("挪威自由党", 22)],
-          power: pw(ind: 1.35, mp: 0.75, mil: 3, eco: 5, sta: 5, nav: 4, fleets: 2, ships: 5, navBonus: 0.18,
-                    traits: ["HomelandDefense", "CoreDefense"], lifetime: true, term: 40, warSupport: 72)
+          power: pw(ind: 0.95, mp: 0.50, mil: 3, eco: 5, sta: 5, nav: 4, fleets: 2, ships: 5, navBonus: 0.18,
+                    traits: ["HomelandDefense"], lifetime: true, term: 40, warSupport: 70, startArmies: 2, maxArmies: 4)
         ),
-        // 10 荷兰王国（v8.0.0 与比利时/卢森堡彻底分立！）
+        // 10 荷兰王国（v18.0.0 按 1940 真实编制封顶 2–4 师，彻底杜绝低地三国反推德国！）
         n(10,
           founder: p("威廉明娜", "奥兰治-拿骚", "威廉明娜", "荷兰女王", 59, 72, 86, 88, 90, ["Stubborn", "Brave", "Beloved", "NaturalLeader"], "Ruler", "流亡抵抗象征女王", gender: 1),
           successors: [
@@ -3797,8 +3797,8 @@ public enum HistoricalRoster {
               f("德海尔", "海牙内阁派", 74, 78),
           ],
           parties: [pt("天主教国家党", 38), pt("社会民主工党", 34), pt("反革命党", 28)],
-          power: pw(ind: 1.65, mp: 0.78, mil: 4, eco: 6, sta: 5, nav: 4, fleets: 3, ships: 6, navBonus: 0.22,
-                    traits: ["CoreDefense", "StrengthenCore"], lifetime: true, term: 40, warSupport: 70)
+          power: pw(ind: 0.85, mp: 0.48, mil: 3, eco: 6, sta: 5, nav: 4, fleets: 2, ships: 5, navBonus: 0.20,
+                    traits: ["CoreDefense"], lifetime: true, term: 40, warSupport: 65, startArmies: 2, maxArmies: 4)
         ),
         // 11 罗马尼亚
         n(11,
@@ -3816,8 +3816,8 @@ public enum HistoricalRoster {
               f("布勒蒂亚努", "布加勒斯特政治世家", 68, 66),
           ],
           parties: [pt("国家复兴阵线", 46), pt("国家农民党", 30), pt("铁卫团", 24)],
-          power: pw(ind: 1.35, mp: 1.15, mil: 4, eco: 4, sta: 4, nav: 2, fleets: 1, ships: 3, navBonus: 0.08,
-                    traits: ["CoreDefense", "HomelandDefense"], lifetime: true, term: 40, warSupport: 72)
+          power: pw(ind: 1.15, mp: 1.00, mil: 3, eco: 4, sta: 4, nav: 2, fleets: 1, ships: 3, navBonus: 0.08,
+                    traits: ["CoreDefense"], lifetime: true, term: 40, warSupport: 70, startArmies: 4, maxArmies: 8)
         ),
         // 12 匈牙利
         n(12,
@@ -3834,8 +3834,8 @@ public enum HistoricalRoster {
               f("泰莱基", "马扎尔大贵族", 70, 74),
           ],
           parties: [pt("匈牙利生活党", 52), pt("独立小农党", 26), pt("箭十字党", 22)],
-          power: pw(ind: 1.35, mp: 1.05, mil: 4, eco: 4, sta: 4, nav: 1, fleets: 0, ships: 2, navBonus: 0.0,
-                    traits: ["CavalryTradition", "WellTrained"], lifetime: true, term: 40, warSupport: 74)
+          power: pw(ind: 1.15, mp: 0.92, mil: 3, eco: 4, sta: 4, nav: 1, fleets: 0, ships: 2, navBonus: 0.0,
+                    traits: ["CavalryTradition"], lifetime: true, term: 40, warSupport: 72, startArmies: 4, maxArmies: 8)
         ),
         // 13 南斯拉夫
         n(13,
@@ -3903,8 +3903,8 @@ public enum HistoricalRoster {
           ],
           families: [f("萨克森-科堡", "比利时王室", 84, 80, ruling: true)],
           parties: [pt("天主教联盟", 42), pt("比利时工党", 36), pt("自由党", 22)],
-          power: pw(ind: 1.65, mp: 0.80, mil: 4, eco: 6, sta: 5, nav: 2, fleets: 1, ships: 3, navBonus: 0.08,
-                    traits: ["CoreDefense", "HomelandDefense"], lifetime: true, term: 40, warSupport: 76)
+          power: pw(ind: 0.90, mp: 0.50, mil: 3, eco: 5, sta: 5, nav: 2, fleets: 1, ships: 3, navBonus: 0.08,
+                    traits: ["CoreDefense"], lifetime: true, term: 40, warSupport: 68, startArmies: 3, maxArmies: 5)
         ),
         // 17 卢森堡大公国
         n(17,
@@ -3913,8 +3913,8 @@ public enum HistoricalRoster {
           notables: [p("皮埃尔·迪蓬", "迪蓬", "皮埃尔", "卢森堡首相", 54, 56, 84, 84, 80, ["Administrator", "Diplomatic"], "Chancellor", "流亡政府首相")],
           families: [f("拿骚-魏尔堡", "卢森堡大公室", 84, 84, ruling: true)],
           parties: [pt("右翼党", 52), pt("工人党", 48)],
-          power: pw(ind: 0.72, mp: 0.38, mil: 3, eco: 5, sta: 5, nav: 1, fleets: 0, ships: 0, navBonus: 0.0,
-                    traits: ["CoreDefense"], lifetime: true, term: 40, warSupport: 60, startArmies: 1, maxArmies: 2)
+          power: pw(ind: 0.42, mp: 0.18, mil: 2, eco: 5, sta: 5, nav: 1, fleets: 0, ships: 0, navBonus: 0.0,
+                    traits: ["CoreDefense"], lifetime: true, term: 40, warSupport: 50, startArmies: 1, maxArmies: 1)
         ),
         // 18 瑞士联邦
         n(18,
@@ -3923,8 +3923,8 @@ public enum HistoricalRoster {
           notables: [p("恩斯特·诺布斯", "诺布斯", "恩斯特", "联邦委员", 53, 58, 86, 84, 80, ["Financier", "Administrator"], "Chancellor", "瑞士战时财长")],
           families: [f("吉桑", "联邦武装中立派", 84, 84, ruling: true)],
           parties: [pt("自由民主党", 42), pt("社会民主党", 32), pt("天主教保守党", 26)],
-          power: pw(ind: 1.95, mp: 0.78, mil: 5, eco: 6, sta: 6, nav: 1, fleets: 0, ships: 0, navBonus: 0.0,
-                    traits: ["HomelandDefense", "CoreDefense", "WellTrained"], lifetime: false, term: 4, warSupport: 84)
+          power: pw(ind: 1.55, mp: 0.68, mil: 5, eco: 6, sta: 6, nav: 1, fleets: 0, ships: 0, navBonus: 0.0,
+                    traits: ["HomelandDefense", "CoreDefense", "WellTrained"], lifetime: false, term: 4, warSupport: 84, startArmies: 4, maxArmies: 6)
         ),
         // 19 丹麦王国
         n(19,
@@ -3933,8 +3933,8 @@ public enum HistoricalRoster {
           notables: [p("索瓦尔·斯陶宁", "斯陶宁", "索瓦尔", "丹麦首相", 64, 58, 86, 84, 84, ["Benevolent", "Administrator"], "Chancellor", "社会民主党首相")],
           families: [f("格吕克斯堡", "丹麦王室", 86, 84, ruling: true)],
           parties: [pt("社会民主党", 52), pt("自由党", 28), pt("保守人民党", 20)],
-          power: pw(ind: 1.35, mp: 0.65, mil: 3, eco: 5, sta: 5, nav: 3, fleets: 2, ships: 4, navBonus: 0.14,
-                    traits: ["CoreDefense"], lifetime: true, term: 40, warSupport: 64)
+          power: pw(ind: 0.80, mp: 0.36, mil: 3, eco: 5, sta: 5, nav: 3, fleets: 1, ships: 3, navBonus: 0.14,
+                    traits: ["CoreDefense"], lifetime: true, term: 40, warSupport: 56, startArmies: 1, maxArmies: 2)
         ),
         // 20 葡萄牙共和国
         n(20,
@@ -3943,8 +3943,8 @@ public enum HistoricalRoster {
           notables: [p("费尔南多·桑托斯·科斯塔", "科斯塔", "费尔南多", "陆军部长", 40, 80, 80, 74, 76, ["Administrator", "Veteran"], "WarCommander", "葡军重整大臣")],
           families: [f("萨拉查", "里斯本新国家派", 84, 82, ruling: true)],
           parties: [pt("国民联盟", 100)],
-          power: pw(ind: 1.05, mp: 0.78, mil: 3, eco: 4, sta: 5, nav: 3, fleets: 2, ships: 4, navBonus: 0.14,
-                    traits: ["CoreDefense"], lifetime: true, term: 40, warSupport: 60)
+          power: pw(ind: 0.90, mp: 0.65, mil: 3, eco: 4, sta: 5, nav: 3, fleets: 2, ships: 4, navBonus: 0.14,
+                    traits: ["CoreDefense"], lifetime: true, term: 40, warSupport: 60, startArmies: 2, maxArmies: 4)
         ),
         // 21 爱尔兰自由邦
         n(21,
@@ -3953,8 +3953,8 @@ public enum HistoricalRoster {
           notables: [p("丹尼尔·麦肯纳", "麦肯纳", "丹尼尔", "总参谋长", 47, 80, 78, 72, 78, ["Veteran", "Patient"], "WarCommander", "爱尔兰国防军参谋长")],
           families: [f("德瓦莱拉", "共和党执政系", 82, 82, ruling: true)],
           parties: [pt("共和党", 56), pt("统一党", 30), pt("工党", 14)],
-          power: pw(ind: 0.95, mp: 0.62, mil: 3, eco: 4, sta: 5, nav: 2, fleets: 1, ships: 2, navBonus: 0.06,
-                    traits: ["HomelandDefense"], lifetime: false, term: 5, warSupport: 68)
+          power: pw(ind: 0.80, mp: 0.50, mil: 3, eco: 4, sta: 5, nav: 2, fleets: 1, ships: 2, navBonus: 0.06,
+                    traits: ["HomelandDefense"], lifetime: false, term: 5, warSupport: 64, startArmies: 2, maxArmies: 4)
         ),
         // 22 保加利亚王国
         n(22,
@@ -3963,8 +3963,8 @@ public enum HistoricalRoster {
           notables: [p("尼古拉·米霍夫", "米霍夫", "尼古拉", "陆军中将", 48, 82, 76, 70, 78, ["Veteran", "BattleHardened"], "WarCommander", "保军战争部长")],
           families: [f("萨克森-科堡", "保加利亚王室", 84, 82, ruling: true)],
           parties: [pt("王室保守派", 70), pt("农民联盟", 30)],
-          power: pw(ind: 1.05, mp: 0.92, mil: 4, eco: 4, sta: 4, nav: 2, fleets: 1, ships: 3, navBonus: 0.06,
-                    traits: ["CoreDefense", "WellTrained"], lifetime: true, term: 40, warSupport: 70)
+          power: pw(ind: 0.95, mp: 0.80, mil: 3, eco: 4, sta: 4, nav: 2, fleets: 1, ships: 3, navBonus: 0.06,
+                    traits: ["CoreDefense"], lifetime: true, term: 40, warSupport: 68, startArmies: 3, maxArmies: 6)
         ),
         // 23 斯洛伐克共和国（1939 德国附庸）
         n(23,
@@ -3973,8 +3973,8 @@ public enum HistoricalRoster {
           notables: [p("费迪南德·恰特洛什", "恰特洛什", "费迪南德", "国防部长", 44, 78, 74, 68, 74, ["Veteran"], "WarCommander", "斯洛伐克机动师司令")],
           families: [f("蒂索", "斯洛伐克人民党", 76, 80, ruling: true)],
           parties: [pt("斯洛伐克人民党", 100)],
-          power: pw(ind: 0.95, mp: 0.65, mil: 3, eco: 4, sta: 4, nav: 1, fleets: 0, ships: 0, navBonus: 0.0,
-                    traits: ["CoreDefense"], lifetime: true, term: 40, warSupport: 58)
+          power: pw(ind: 0.65, mp: 0.42, mil: 3, eco: 4, sta: 4, nav: 1, fleets: 0, ships: 0, navBonus: 0.0,
+                    traits: ["CoreDefense"], lifetime: true, term: 40, warSupport: 54, startArmies: 1, maxArmies: 3)
         ),
         // 24 立陶宛共和国
         n(24,
@@ -3983,8 +3983,8 @@ public enum HistoricalRoster {
           notables: [p("斯塔西斯·拉什蒂基斯", "拉什蒂基斯", "斯塔西斯", "总司令", 43, 82, 76, 72, 78, ["Veteran", "Brave"], "WarCommander", "波罗的海守军将领")],
           families: [f("斯梅托纳", "立陶宛民族联盟", 78, 80, ruling: true)],
           parties: [pt("立陶宛民族联盟", 100)],
-          power: pw(ind: 0.78, mp: 0.60, mil: 3, eco: 4, sta: 4, nav: 1, fleets: 0, ships: 2, navBonus: 0.04,
-                    traits: ["HomelandDefense"], lifetime: true, term: 40, warSupport: 70)
+          power: pw(ind: 0.62, mp: 0.42, mil: 3, eco: 4, sta: 4, nav: 1, fleets: 0, ships: 2, navBonus: 0.04,
+                    traits: ["HomelandDefense"], lifetime: true, term: 40, warSupport: 66, startArmies: 1, maxArmies: 2)
         ),
         // 25 拉脱维亚共和国
         n(25,
@@ -3993,8 +3993,8 @@ public enum HistoricalRoster {
           notables: [p("克里斯亚尼斯·贝尔基斯", "贝尔基斯", "克里斯亚尼斯", "总司令", 55, 80, 76, 70, 78, ["Veteran", "Brave"], "WarCommander", "里加守将")],
           families: [f("乌尔马尼斯", "农民联盟派", 80, 82, ruling: true)],
           parties: [pt("拉脱维亚农民联盟", 100)],
-          power: pw(ind: 0.78, mp: 0.55, mil: 3, eco: 4, sta: 4, nav: 2, fleets: 1, ships: 2, navBonus: 0.06,
-                    traits: ["HomelandDefense"], lifetime: true, term: 40, warSupport: 70)
+          power: pw(ind: 0.60, mp: 0.40, mil: 3, eco: 4, sta: 4, nav: 2, fleets: 1, ships: 2, navBonus: 0.06,
+                    traits: ["HomelandDefense"], lifetime: true, term: 40, warSupport: 66, startArmies: 1, maxArmies: 2)
         ),
         // 26 爱沙尼亚共和国
         n(26,
@@ -4003,8 +4003,8 @@ public enum HistoricalRoster {
           notables: [p("约翰·莱多内尔", "莱多内尔", "约翰", "总司令", 55, 84, 78, 74, 82, ["Tactician", "Veteran"], "WarCommander", "爱沙尼亚名将")],
           families: [f("帕茨", "塔林爱国阵线", 78, 80, ruling: true)],
           parties: [pt("爱国联盟", 100)],
-          power: pw(ind: 0.75, mp: 0.50, mil: 3, eco: 4, sta: 4, nav: 2, fleets: 1, ships: 2, navBonus: 0.06,
-                    traits: ["HomelandDefense"], lifetime: true, term: 40, warSupport: 70)
+          power: pw(ind: 0.58, mp: 0.38, mil: 3, eco: 4, sta: 4, nav: 2, fleets: 1, ships: 2, navBonus: 0.06,
+                    traits: ["HomelandDefense"], lifetime: true, term: 40, warSupport: 66, startArmies: 1, maxArmies: 2)
         ),
     ]
 

@@ -1060,7 +1060,8 @@ final class MetalLabelRenderer {
         commandBuffer: MTLCommandBuffer,
         uniforms: inout MapRenderer.Uniforms,
         camera: MapCamera,
-        viewport: CGSize
+        viewport: CGSize,
+        armyObstacles: [MapLODLayout.ScreenRect] = []
     ) {
         guard (showCities || showIcons), revealAlpha > 0.01, !cityItems.isEmpty else { return }
         scratchVerts.removeAll(keepingCapacity: true)
@@ -1078,10 +1079,10 @@ final class MetalLabelRenderer {
         let lod = MapLODLayout.ZoomLOD.resolve(scale: scale, previous: currentLOD)
         currentLOD = lod
 
-        // 2) 收集屏内高清晰国名预占盒（仅 L1/L2 显著国名参与避让；L3/L4 大字已柔和退居底纹，不再挤占城池名空间！#191）
-        var preoccupied = [MapLODLayout.ScreenRect]()
+        // 2) 收集屏内高清晰国名预占盒 + 屏内军队/兵力牌避让盒（v18.0.0 彻底解决军队、城市与文字重叠！）
+        var preoccupied = armyObstacles
         if lod <= .l2Regional {
-            preoccupied.reserveCapacity(min(64, nationItems.count))
+            preoccupied.reserveCapacity(armyObstacles.count + min(64, nationItems.count))
             for n in nationItems where n.alpha > 0.05 {
                 let rawPx = n.targetEm * scale * nameScale
                 if rawPx < n.minPoints || rawPx > 52.0 { continue }

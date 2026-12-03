@@ -138,10 +138,20 @@ final class V8OverhaulTests: XCTestCase {
         let leaveBlocked = Alliances.leave(hr, ukId)
         XCTAssertFalse(leaveBlocked.ok, "史实路线下严禁随便退出核心历史阵营！")
 
-        // B. 推进 25 日触发「白色方案 · 闪击波兰」与「苏军西进 · 瓜分波兰」事件并校验引擎记录
+        // B. 推进 25 日触发「白色方案 · 闪击波兰」；v18.0.0 瓜分波兰受德军真实推进门控（≥50% 占领或克 2 城且 ≥26 日），模拟德军突破后立即触发
         euHist.advance(days: 25)
         XCTAssertFalse(hr.regimes.firedEvents["fall_weiss_1939"].isNull, "史实路线推进后应自动触发白色方案闪击波兰事件")
-        XCTAssertFalse(hr.regimes.firedEvents["poland_partition_1939"].isNull, "史实路线推进 25 日后应自动触发苏军西进瓜分波兰事件")
+        if let gerId = HistoricalEvents.nationId(hr, specId: "germany"),
+           let polId = HistoricalEvents.nationId(hr, specId: "poland") {
+            let polProvs = hr.world.provinces.asArray.filter { $0.controller.optionalString == polId }
+            let takeN = max(2, Int((Double(polProvs.count) * 0.60).rounded(.up)))
+            for p in polProvs.prefix(min(max(1, polProvs.count - 1), takeN)) {
+                p.controller = JS(gerId)
+                p.legalOwner = JS(polId)
+            }
+        }
+        euHist.advance(days: 4)
+        XCTAssertFalse(hr.regimes.firedEvents["poland_partition_1939"].isNull, "德军真实击穿波兰防线过半后应自动触发苏军西进瓜分波兰事件")
         cleanup()
 
         // C. 架空路线：允许自由退出同盟

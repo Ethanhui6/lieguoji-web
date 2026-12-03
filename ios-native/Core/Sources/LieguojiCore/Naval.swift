@@ -226,8 +226,16 @@ public enum Naval {
             } else if era.isModernAirEra && myAir >= 50.0 {
                 powerBonus += min(0.35, (myAir - 40.0) / 100.0 * 0.55)
             }
-            // v8.0.0 军事学说（航母机动舰队/狼群战术）与战役奇袭（如偷袭珍珠港）海战加成
+            // v8.0.0/v18.0.0 军事学说（航母机动舰队/狼群战术）+ 潜艇/反潜驱逐舰种克制战术加成
             powerBonus += (MilitaryDoctrines.navalCombatMultiplier(r, nationId: nation) - 1.0)
+            if !fleetEnemies.isEmpty {
+                let activeWarFoes = Array(fleetEnemies).filter { other in
+                    other != nation && Wars.relation(r, nation, other)?.status.asString == "war"
+                }
+                if !activeWarFoes.isEmpty {
+                    powerBonus += MaritimeWarfare.navalTacticalMatchupBonus(r, nation: nation, enemies: activeWarFoes)
+                }
+            }
         }
         return Volley.NavalInput(destiny: r.upperCombat.nations[nation].destiny.asNumber, maritime: r.economy.nations[nation].ethnic.optionalString == "Maritime", leader: leader, powerBonus: powerBonus)
     }

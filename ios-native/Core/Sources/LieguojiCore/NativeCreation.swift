@@ -78,12 +78,29 @@ public enum NativeCreation {
         var cityCount = max(count, min(provCap, baseCityTarget))
         Climate.precipitationInput = o.precipitation; Climate.temperatureOffset = o.temperatureOffset; Climate.north = o.north; Climate.south = o.south
         let heights: [Int]
+        var importedOwnerMask: [Int8]? = nil
+        var importedPopDensity: [UInt8]? = nil
         if let drawn = o.heights {
             guard drawn.count == doc.points.count else { throw CreationError.message("自绘地图与原作网格不一致。") }
             heights = drawn.map { Int(min(100, $0)) }
             if heights.filter({ $0 >= 20 }).count < count * 4 { throw CreationError.message("陆地太少，请再画一些陆地。") }
         } else if let sc = o.historicalScenario {
-            if let b64 = sc.customHeightsBase64,
+            if let gw = sc.customOwnerGridW, let gh = sc.customOwnerGridH,
+               let gridB64 = sc.customOwnerGridBase64,
+               let grid = HistoricalScenario.decodeOwnerGrid(gridB64, expectedCount: gw * gh),
+               let projected = MapChartImporter.projectOwnerGridToDocument(
+                grid: grid,
+                gridWidth: gw,
+                gridHeight: gh,
+                document: doc,
+                region: sc.region,
+                nationCount: count,
+                overlayRealDEM: sc.customOverlayRealDEM ?? true
+               ) {
+                heights = projected.heights
+                importedOwnerMask = projected.ownerMask
+                importedPopDensity = projected.popDensity
+            } else if let b64 = sc.customHeightsBase64,
                let decoded = HistoricalScenarios.decodeHeights(b64, expectedCount: doc.points.count) {
                 heights = decoded.map { Int(min(100, $0)) }
             } else {
@@ -93,7 +110,7 @@ public enum NativeCreation {
         } else if o.realisticGeography {
             heights = TerrainGenerator.generateRealistic(graph: x.grid, seed: o.seed, template: o.template).map(Int.init)
         } else { heights = TerrainGenerator.generate(graph: x.grid, seed: o.seed, template: o.template).map(Int.init) }
-        // v11.0.0 按真实陆地格数自适应上限（确保每州至少 12 格，防止日本战国等海岛图在 60K/120K 下被切碎成 740 州耗尽日文地名出「国354」）
+        // v11.0.0 按真实陆地格数自适应上限（确保每州至少 12 格，防止日本战国等海岛图在 60K/120K 下被切碎成 740 州耗尽日文地名）
         if o.historicalScenario != nil {
             let landCellCount = heights.reduce(0) { $0 + ($1 >= 20 ? 1 : 0) }
             let healthyMax = max(count * 2, landCellCount / 12)
@@ -106,7 +123,11 @@ public enum NativeCreation {
         let effectiveHeights = (o.historicalScenario == nil && o.layout == nil && o.customProvinces == nil && o.organicBorders) ? Regions.cleanTinyIslets(doc, elevations: heights, cities: cityCount) : heights
         let hasCustomProvinces = o.customProvinces != nil || o.historicalScenario?.customProvinceCells != nil
         while found == nil {
-            found = try openingWithNames(o, doc: doc, heights: effectiveHeights, count: count, cityCount: cityCount, enabled: enabled, worldId: worldId, runId: runId)
+            found = try openingWithNames(
+                o, doc: doc, heights: effectiveHeights, count: count, cityCount: cityCount,
+                enabled: enabled, worldId: worldId, runId: runId,
+                importedOwnerMask: importedOwnerMask, importedPopDensity: importedPopDensity
+            )
             if found == nil {
                 if o.layout != nil || hasCustomProvinces || cityCount >= provCap { throw CreationError.message("这片陆地放不下 \(cityCount) 个州郡，请编辑陆地或减少州郡。") }
                 cityCount = raised(cityCount, cap: provCap)
@@ -289,7 +310,18 @@ public enum NativeCreation {
         return (res.run, res.travel, res.sea)
     }
 
-    private static func openingWithNames(_ o: Options, doc: TerrainDocument, heights: [Int], count: Int, cityCount: Int, enabled: [String], worldId: String, runId: String) throws -> (run: JS, travel: CreationGeography.Graph, sea: SeaGraph, provinceNames: [String]?, popDensities: [UInt8]?, wastelandCells: [Bool]?)? {
+    private static func openingWithNames(
+        _ o: Options,
+        doc: TerrainDocument,
+        heights: [Int],
+        count: Int,
+        cityCount: Int,
+        enabled: [String],
+        worldId: String,
+        runId: String,
+        importedOwnerMask: [Int8]? = nil,
+        importedPopDensity: [UInt8]? = nil
+    ) throws -> (run: JS, travel: CreationGeography.Graph, sea: SeaGraph, provinceNames: [String]?, popDensities: [UInt8]?, wastelandCells: [Bool]?)? {
         let regions: [Regions.Region]
         let layout: (seeds: [Int], owners: [Int])
         var historicalProvinceNames: [String]? = nil
@@ -308,6 +340,52 @@ public enum NativeCreation {
                 historicalProvinceNames = built.provinceNames
             } else {
                 layout = o.organicBorders ? Opening.organicLayout(regions, count: effCount, seed: o.seed) : Opening.layout(regions, count: effCount)
+            }
+        } else if let sc = o.historicalScenario,
+                  o.layout == nil,
+                  let mask = importedOwnerMask,
+                  mask.count == doc.points.count,
+                  let borderPart = Regions.partitionWithinBordersWithFaces(
+                    doc, elevations: heights, ownerMask: mask, cities: cityCount,
+                    historicalRegion: sc.region, popDensity: importedPopDensity
+                  ) {
+            // v18.0.0 外部导入舆图（MapChart / PNG / GeoJSON / SVG）真实按导入边界切分州郡与归属，不再丢弃导入地图！
+            regions = borderPart.regions
+            if mask.contains(-2) {
+                wastelandCells = mask.map { $0 == -2 }
+            }
+            var lockedOwners = borderPart.owners
+            let seeds = HistoricalScenarios.pickSeedsForLockedOwners(
+                scenario: sc,
+                regions: regions,
+                owners: &lockedOwners,
+                width: doc.width,
+                height: doc.height
+            )
+            layout = (seeds, lockedOwners)
+            historicalProvinceNames = HistoricalScenarios.assignProvinceNames(
+                scenario: sc,
+                regions: regions,
+                owners: lockedOwners,
+                seeds: seeds,
+                width: doc.width,
+                height: doc.height
+            )
+            if let popArr = importedPopDensity {
+                var densities = [UInt8]()
+                densities.reserveCapacity(regions.count)
+                for reg in regions {
+                    var sum = 0, cnt = 0
+                    var seenVerts = Set<Int>()
+                    for fi in reg.members where fi >= 0 && fi < borderPart.faces.count {
+                        for v in borderPart.faces[fi].source where v >= 0 && v < popArr.count && seenVerts.insert(v).inserted {
+                            let d = Int(popArr[v])
+                            if d > 0 { sum += d; cnt += 1 }
+                        }
+                    }
+                    densities.append(UInt8(cnt > 0 ? max(10, min(255, (sum + cnt / 2) / cnt)) : 90))
+                }
+                historicalPopDensities = densities
             }
         } else if let sc = o.historicalScenario,
                   o.layout == nil,

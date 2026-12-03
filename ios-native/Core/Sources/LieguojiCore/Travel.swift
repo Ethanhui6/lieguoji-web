@@ -951,10 +951,59 @@ public enum ForceMotion {
         }
     }
     public static let mapUnitsPerNativeUnit = 1000.0 / 240.0
-    /// App worlds: this map's provinces are several times the original's, so an army marches briskly
-    /// across Europe/China (1.72× step boost for land & sea when UnitKinds.enabled; parity tests untouched).
-    public static let appMarch = 2.5
-    public static let appPaceMultiplier = 1.72
+    /// v18.0.0 精调行军节奏（仅 UnitKinds.enabled 生效，零影响网页对照黄金测试）：
+    /// 解决二战德国等机械化军队多重叠乘跑到肉眼看不见的问题，保留兵种/学说快慢层次同时确保行军清晰可读。
+    public static let appMarch = 1.68
+    public static let appPaceMultiplier = 1.32
+    /// App 模式综合行军倍率硬上限（封顶 3.60×，杜绝闪电战×战役×铁路×科技叠乘到 20× 瞬移）。
+    public static let appUnitSpeedCap = 3.60
+
+    /// v18.0.0 仿真推演（RunWindow）与客户端路径预测（NativeView）100% 同源的行军倍率计算，
+    /// 彻底消除客户端与引擎速度偏差导致的军队回弹、跳格与不规律抖动！
+    public static func effectiveAppUnitSpeed(
+        _ r: JS,
+        armyId: String,
+        nationId: String,
+        unitKey: String,
+        provinceId: String,
+        provinceIndex: Int,
+        soa: WorldSoA?,
+        enemies: [String]? = nil
+    ) -> Double {
+        let baseMul = CombatReader.unitSpeed(unitKey)
+            * Regimes.unitSpeed(r, nationId, unitKey)
+            * Regimes.armySpeed(r, armyId, nation: nationId)
+        guard UnitKinds.enabled else {
+            return baseMul.isFinite ? max(0.05, baseMul) : 1.0
+        }
+        let homeward = !r.regimes.isNull && r.regimes.enabled.isTruthy
+        let eraMechPace: Double = (homeward && HistoricalEra.current(r).isModernAirEra) ? 1.10 : 1.0
+        var eraLogisticsMul = 1.0
+        if homeward {
+            let railMul: Double
+            if provinceIndex >= 0 {
+                railMul = min(1.22, WorldDepth.eraRailSpeedMultiplier(r, nation: nationId, provinceIndex: provinceIndex, soa: soa))
+            } else {
+                railMul = 1.0
+            }
+            let airMul: Double = {
+                guard let foes = enemies, !foes.isEmpty else { return 1.0 }
+                let land = provinceIndex >= 0 ? r.terrainContext.provinces[provinceId] : .null
+                let isMtn = !land.isNull && land.mountain.isTruthy
+                let isFor = !land.isNull && !land.biomes.isNull
+                    && (land.biomes[5].optionalNumber ?? 0) + (land.biomes[6].optionalNumber ?? 0) > 0.45
+                return NuclearWarfare.airInterdictionMarchMultiplier(r, nationId: nationId, enemies: foes, isMountain: isMtn, isForest: isFor)
+            }()
+            eraLogisticsMul = max(0.70, min(1.22, railMul * airMul))
+        }
+        let bonusSpd = Regimes.bonus(r, nationId, "speed").flatMap { $0.isFinite ? $0 : nil } ?? 0
+        let clampedBonus = max(-35.0, min(40.0, bonusSpd))
+        let ruleMarch = max(0.25, min(2.0, Regimes.rule(r, "march")))
+        let doctrineMul = MilitaryDoctrines.marchSpeedMultiplier(r, nationId: nationId)
+        let combined = baseMul * (1.0 + clampedBonus / 100.0) * ruleMarch * appMarch * eraMechPace * eraLogisticsMul * doctrineMul
+        guard combined.isFinite else { return 1.0 }
+        return max(0.18, min(appUnitSpeedCap, combined))
+    }
 
     /// actualForceSpeed47 for an army: native Army.GetSpeed (nativeArmyMovementSpeed) per tick, in map units.
     public static func armySpeed(base: Double, unitSpeed: Double, cell: Int, graph g: TravelGraph, secondsPerTick: Double) -> Double {

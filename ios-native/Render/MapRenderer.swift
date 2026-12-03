@@ -685,6 +685,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         legLead.removeAll(keepingCapacity: false)
         trajectories.removeAll(keepingCapacity: false)
         smoothSpread.removeAll(keepingCapacity: false)
+        stationarySince.removeAll(keepingCapacity: false)
         smoothHeading.removeAll(keepingCapacity: false)
         smoothMoveBlend.removeAll(keepingCapacity: false)
         spread.removeAll(keepingCapacity: false)
@@ -1378,6 +1379,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var cachedPlacedSpritesTime: CFTimeInterval = -1
     private var cachedPlacedSpritesRevision: UInt64 = 0
     private var armySpritesRevision: UInt64 = 0
+    /// v18.0.0 军队驻停滞回时间戳：连续静止 ≥ 0.25s 才进入散开编队，消除启停瞬间横跳抖动。
+    private var stationarySince: [String: CFTimeInterval] = [:]
 
     /// Render-Behind 自适应延迟窗口（v17.8.0 #219）：融合 `AdaptiveJitterBuffer` 动态抖动平滑，彻底消除弱网超调回拉与刹车顿挫！
     private var renderDelay: Double {
@@ -1685,11 +1688,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
 
+            // v18.0.0 彻底消除军队「重影」：高速推演（highSpeed）、合并整编或非交战离场绝不生成残影副本，
+            // 仅低倍速下真正战殁（fighting）部队才留短促 0.18s 消散（最多 12 个）！
             var gone = [ArmySprite]()
-            if !snap {
+            if !snap && !highSpeed {
                 let keys = Set(sprites.map(\.key))
                 let evalT = now - renderDelay
-                for s in armySprites where !s.key.isEmpty && !keys.contains(s.key) && s.army > -100_000 && s.unit != "Merchant" && gone.count < 40 {
+                for s in armySprites where !s.key.isEmpty && !keys.contains(s.key) && s.fighting && s.army >= 0 && s.unit != "Merchant" && s.unit != "Port" && gone.count < 12 {
                     var g = s
                     let p: SIMD2<Float>
                     if var oldPm = pathMotions[s.key] {
@@ -1798,24 +1803,36 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let cullMinX = Float(cullRect.minX), cullMaxX = Float(cullRect.maxX)
         let cullMinY = Float(cullRect.minY), cullMaxY = Float(cullRect.maxY)
 
-        // 2. 平滑阻尼散开偏移（杜绝驻停/启程瞬间棋子横跳！）
+        // 2. 平滑阻尼散开偏移 + 0.25s 驻停滞回（v18.0.0：杜绝启停瞬间横跳，单军驻城微微错位不压城标！）
         var targetSpread = [String: SIMD2<Float>]()
         do {
             let cell = max(0.001, iconSize * iconScale * 0.6)
             var cluster = [SIMD2<Int32>: [Int]]()
-            for (i, a) in sprites.enumerated() where a.army >= 0 && !ghosts.contains(a.key) && !evaluatedMoving[i] {
+            for (i, a) in sprites.enumerated() where a.army >= 0 && !ghosts.contains(a.key) {
+                if evaluatedMoving[i] {
+                    stationarySince.removeValue(forKey: a.key)
+                    continue
+                }
+                let since = stationarySince[a.key] ?? frameNow
+                if stationarySince[a.key] == nil { stationarySince[a.key] = frameNow }
+                guard (frameNow - since) >= 0.25 || simRate <= 0.01 else { continue }
                 let e = evaluatedPos[i]
                 guard e.x.isFinite && e.y.isFinite else { continue }
                 let gx = max(-1_000_000, min(1_000_000, (e.x / cell).rounded()))
                 let gy = max(-1_000_000, min(1_000_000, (e.y / cell).rounded()))
                 cluster[SIMD2(Int32(gx), Int32(gy)), default: []].append(i)
             }
-            for var list in cluster.values where list.count > 1 {
-                list.sort { sprites[$0].key < sprites[$1].key }
-                let radius: Float = list.count <= 3 ? 0.42 : list.count <= 6 ? 0.6 : 0.78
-                for (j, i) in list.enumerated() {
-                    let angle = Float(j) / Float(list.count) * 2 * .pi - .pi / 2
-                    targetSpread[sprites[i].key] = SIMD2(cos(angle) * radius, sin(angle) * radius)
+            for var list in cluster.values {
+                if list.count > 1 {
+                    list.sort { sprites[$0].key < sprites[$1].key }
+                    let radius: Float = list.count <= 3 ? 0.44 : list.count <= 6 ? 0.62 : 0.80
+                    for (j, i) in list.enumerated() {
+                        let angle = Float(j) / Float(list.count) * 2 * .pi - .pi / 2
+                        targetSpread[sprites[i].key] = SIMD2(cos(angle) * radius, sin(angle) * radius)
+                    }
+                } else if let only = list.first, !sprites[only].fighting {
+                    // 单支陆军驻城时向东南微让 0.24 图标位，让城池徽章完整露出、军队与城名和谐共处
+                    targetSpread[sprites[only].key] = SIMD2(0.24, 0.18)
                 }
             }
         }
@@ -2333,9 +2350,30 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
             }
 
-            // 6.5. v14.0.0 纯 Metal 都城/城名 + 120Hz 零延迟军牌兵力条（位于羊皮纸之上保证细字锐利，与军队同帧同矩阵锁死！）
+            // 6.5. v14.0.0/v18.0.0 纯 Metal 都城/城名 + 军队避让协同 + 120Hz 零延迟军牌兵力条
             if let ml = metalLabels {
-                ml.drawCities(encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size)
+                var armyObstacles = [MapLODLayout.ScreenRect]()
+                if stage >= 0.99 && showArmies && !lastEvaluatedSprites.isEmpty {
+                    let iconPx = Float(Self.iconPoints(camera.scale, iconScale: Double(iconScale)))
+                    let halfS = max(10.0, iconPx * 0.52)
+                    let badgeExtraH: Float = (showTroopBadges && iconPx >= 17.5) ? 14.0 : 4.0
+                    let sc = Float(camera.scale)
+                    let camX = Float(camera.centerX), camY = Float(camera.centerY)
+                    let halfVpW = Float(size.width) * 0.5, halfVpH = Float(size.height) * 0.5
+                    armyObstacles.reserveCapacity(min(lastEvaluatedSprites.count, 160))
+                    for item in lastEvaluatedSprites where item.sprite.army > -100_000 && armyObstacles.count < 160 {
+                        let sx = (item.pos.x - camX) * sc + halfVpW + item.spread.x * iconPx
+                        let sy = (item.pos.y - camY) * sc + halfVpH + item.spread.y * iconPx
+                        if sx < -40 || sx > Float(size.width) + 40 || sy < -40 || sy > Float(size.height) + 40 { continue }
+                        armyObstacles.append(MapLODLayout.ScreenRect(
+                            minX: sx - halfS,
+                            maxX: sx + halfS,
+                            minY: sy - halfS * 0.85,
+                            maxY: sy + halfS + badgeExtraH
+                        ))
+                    }
+                }
+                ml.drawCities(encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size, armyObstacles: armyObstacles)
                 if stage >= 0.99 && showArmies && showTroopBadges && !lastEvaluatedSprites.isEmpty {
                     let iconPx = Float(Self.iconPoints(camera.scale, iconScale: Double(iconScale)))
                     if iconPx >= 17.5 {
@@ -2571,15 +2609,41 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             float2 mapUV = clamp(in.world / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight)), 0.0, 1.0);
             rgb *= studioLight(mapUV, k * 0.94);
 
-            // L3/L4 高倍放大柔和浮现 6% 松烟细经纬网格（#182）
-            float highZoom = smoothstep(1.80, 3.10, in.scale);
-            if (highZoom > 0.01) {
+            // v18.0.0 钢铁雄心级单 Pass 零卡顿高倍战术地形重构（L3/L4/L5 放大越近越精细，零额外 Draw Call！）：
+            // 1) fwidth 抗锯齿等高线微浮雕；2) 多尺度微地貌肌理；3) 双尺度战术经纬格网
+            float tactZoom = smoothstep(1.35, 3.20, in.scale);
+            if (tactZoom > 0.01) {
+                // a) 抗锯齿地形等高线（仅由像素微分推导，高倍缩放时清晰勾勒山脊河谷层次）
+                float contourCoord = lum * 15.0;
+                float contourDist = abs(fract(contourCoord - 0.5) - 0.5);
+                float contourFW = max(0.004, fwidth(contourCoord));
+                float contourLine = 1.0 - smoothstep(0.0, contourFW * 1.45, contourDist);
+                float contourAlpha = mix(0.055, 0.145, u.pad2) * tactZoom * smoothstep(0.18, 0.72, lum);
+                rgb = mix(rgb, rgb * 0.74, contourLine * contourAlpha);
+
+                // b) 精细微地貌肌理与坡向光影（彻底告别高倍放大后的平涂模糊感）
+                float micro1 = sin(in.world.x * 0.31 + cos(in.world.y * 0.27) * 1.6) * cos(in.world.y * 0.29 - sin(in.world.x * 0.23) * 1.4);
+                float micro2 = sin(in.world.x * 0.87 - in.world.y * 0.79) * 0.5;
+                float grain = (micro1 * 0.65 + micro2 * 0.35);
+                rgb *= 1.0 + grain * mix(0.022, 0.048, u.pad2) * tactZoom;
+
+                // c) 主经纬格（64u）+ 极近战术细分格（16u）
                 float stepW = 64.0;
                 float gx = abs(fract(in.world.x / stepW + 0.5) - 0.5) * stepW;
                 float gy = abs(fract(in.world.y / stepW + 0.5) - 0.5) * stepW;
-                float pxW = max(0.22, 0.75 / max(0.5, in.scale));
+                float pxW = max(0.18, 0.70 / max(0.5, in.scale));
                 float ret = max(1.0 - smoothstep(0.0, pxW, gx), 1.0 - smoothstep(0.0, pxW, gy));
-                rgb = mix(rgb, float3(0.141, 0.114, 0.090), ret * 0.06 * highZoom);
+                rgb = mix(rgb, float3(0.141, 0.114, 0.090), ret * 0.065 * tactZoom);
+
+                float deepZoom = smoothstep(3.40, 6.20, in.scale);
+                if (deepZoom > 0.01) {
+                    float subW = 16.0;
+                    float sgx = abs(fract(in.world.x / subW + 0.5) - 0.5) * subW;
+                    float sgy = abs(fract(in.world.y / subW + 0.5) - 0.5) * subW;
+                    float spxW = max(0.09, 0.45 / max(1.0, in.scale));
+                    float sret = max(1.0 - smoothstep(0.0, spxW, sgx), 1.0 - smoothstep(0.0, spxW, sgy));
+                    rgb = mix(rgb, float3(0.141, 0.114, 0.090), sret * 0.032 * deepZoom);
+                }
             }
 
             // 解析四季地域风貌（u.pad2 == 1 为地形图全强度，政区图采用克制清透微韵，确保四季轮转绝不遮盖或浑浊列国国色）

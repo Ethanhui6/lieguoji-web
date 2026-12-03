@@ -498,7 +498,56 @@ public enum NamingCatalog {
         if let fixed = exact[s] { return fixed }
         if s.hasSuffix("行省") && s.count > 2 { return String(s.dropLast(2)) }
         if s.hasSuffix("草原") && s.count > 2 { return String(s.dropLast(2)) }
-        return enforceChinesePlaceName(s)
+        return sanitizeMapCityName(s)
+    }
+
+    /// v18.0.0 地图纯城市名防线：彻底剥离区/县/镇/村/街道/都会区/专区/自治区/边疆区/矿区/数字编号等行政区划词与错别字，
+    /// 确保地图上只显示真实、干净的城市名称，绝不出现「某某区」「某某县」「地区14」「色区 1」。
+    public static func sanitizeMapCityName(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return "" }
+        s = enforceChinesePlaceName(s)
+        // 剔除任何半角/全角阿拉伯数字及编号分隔符
+        s = String(s.unicodeScalars.filter { sc in
+            let v = sc.value
+            return !(v >= 0x30 && v <= 0x39) && !(v >= 0xFF10 && v <= 0xFF19) && sc != "#"
+        }).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return "" }
+
+        let exactMap: [String: String] = [
+            "华盛顿哥伦比亚特": "华盛顿", "田津": "天津", "田水": "天水",
+            "阿麼达巴德": "艾哈迈达巴德", "长灘": "长滩", "维珍尼亚海灘": "弗吉尼亚海滩",
+            "奥克兰都会区": "奥克兰", "西菈子": "设拉子", "南浦特别": "南浦",
+            "伊州区": "哈密", "椒江区": "台州", "路南区": "唐山", "蕉城区": "宁德",
+            "平地泉镇": "乌兰察布", "常平镇": "昌平", "枝城镇": "枝江", "海拉尔区": "呼伦贝尔",
+            "腾越镇": "腾冲", "联合街道": "汤原", "结古街道": "玉树", "八德区": "桃园",
+            "乌拉尔地区卡缅斯": "卡缅斯克", "普罗旺斯地区艾克": "普罗旺斯艾克斯",
+            "谢胡布林专区": "谢胡普拉", "阳光海岸区政府": "阳光海岸", "外贝加尔边疆区": "博尔贾",
+            "夸乌特莫克自治区": "夸乌特莫克", "绿石自治区": "格林斯通",
+            "阿拉善左旗": "巴彦浩特", "巴林左旗": "巴林", "杭锦后旗": "临河",
+            "峄山镇": "宜州", "富林镇": "汉源", "单县": "单州", "郧县": "郧阳", "岷县": "岷州",
+            "堺市": "堺", "吴市": "吴港", "萩市": "萩城", "黄刀镇": "耶洛奈夫", "皇后镇": "昆斯敦",
+        ]
+        if let fixed = exactMap[s] { return fixed }
+
+        let keepExact: Set<String> = ["景德镇", "萍乡", "新乡", "丰镇", "镇江", "津市"]
+        if keepExact.contains(s) { return s }
+
+        // 禁止纯行政标签直接上地图
+        let forbiddenPure: Set<String> = ["地区", "色区", "政区", "新区", "特区", "郊区", "城区", "矿区", "专区", "郡", "国", "县", "镇", "区"]
+        if forbiddenPure.contains(s) { return "" }
+
+        let suffixes = [
+            "都会区", "自治区", "边疆区", "区政府", "特别区", "特别", "矿区", "专区", "城区",
+            "地区", "街道", "新区", "特区", "区", "县", "镇", "村", "省", "旗", "市",
+        ]
+        for suf in suffixes {
+            if s.hasSuffix(suf) && s.count - suf.count >= 2 {
+                s = String(s.dropLast(suf.count))
+                break
+            }
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// 100% 纯中文地名防线（v8.0.0）：绝不允许任何拉丁字母/外文缩写泄漏到游戏地图州城名称上。

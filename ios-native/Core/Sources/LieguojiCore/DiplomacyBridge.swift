@@ -178,11 +178,30 @@ public enum DiplomacyBridge {
         s.rng = JS(Double(w.rng)); s.draws = JS(w.draws)
         s.nations[nationId].pools.startWar = JS(w.nations[i].pools.startWar)
         guard let declared else { return nil }
-        // v17.1.0 / v17.5.0 防误伤守护：AI 随机宣战不得侵犯永久武装中立国，且受冷战相互确保摧毁（MAD）核平衡约束（#131）
+        // v17.1.0 / v17.5.0 / v18.0.0 真实地缘政治守护：
+        // 1) AI 绝不侵犯永久中立国、受冷战 MAD 核威慑制约；
+        // 2) 二战欧洲剧本中，周边中小国（匈/罗/保/斯/波罗的海三国/低地三国/北欧/瑞士/伊比利亚等）严禁在沙盒或动态模式下无故趁火打劫围殴波兰或德国！
         if UnitKinds.enabled, declared.defender >= 0 && declared.defender < r.world.nations.length {
             let defId = r.world.nations[declared.defender].id.asString
             if HistoricalEvents.isPermanentNeutral(r, nationId: defId) { return nil }
             if NuclearWarfare.hasMutualNuclearDeterrence(r, a: nationId, b: defId) { return nil }
+            if !r.regimes.isNull, let scId = r.regimes.historicalScenarioId.optionalString,
+               (scId == "ww2_europe_1939" || scId == "ww2_eve_1936") {
+                let year = HistoricalEra.displayYear(r)
+                let atkSpec = r.regimes.specByNation.isNull ? "" : (r.regimes.specByNation[nationId].optionalString ?? "")
+                let defSpec = r.regimes.specByNation.isNull ? "" : (r.regimes.specByNation[defId].optionalString ?? "")
+                let restrainedMinors: Set<String> = [
+                    "hungary", "romania", "bulgaria", "slovakia", "lithuania", "latvia", "estonia",
+                    "netherlands", "belgium", "luxembourg", "denmark", "norway", "sweden",
+                    "switzerland", "spain", "portugal", "ireland", "turkey", "yugoslavia", "greece",
+                ]
+                if year <= 1941 && restrainedMinors.contains(atkSpec) {
+                    return nil
+                }
+                if year <= 1940 && defSpec == "poland" && atkSpec != "germany" {
+                    return nil
+                }
+            }
         }
         return start(r, declared)
     }

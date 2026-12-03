@@ -20,6 +20,25 @@ final class HistoricalThumbnailCache {
 
     nonisolated static func renderScenario(_ scenario: HistoricalScenario, inputs: PreviewWorld.Inputs) -> UIImage? {
         HistoricalBasemaps.ensureAtlasLoaded()
+        let w = Double(inputs.base.width), h = Double(inputs.base.height)
+        let colors = scenario.nations.map(\.color)
+        let caps: [(x: Float, y: Float)] = scenario.nations.map { n in
+            let pt = HistoricalBasemaps.project(lon: n.capitalLon, lat: n.capitalLat, region: scenario.region, width: w, height: h)
+            return (Float(pt.x), Float(pt.y))
+        }
+        // v18.0.0 优先渲染外部导入舆图（MapChart / PNG / GeoJSON / SVG）的精确归属栅格，避免缩略图与实玩脱节
+        if let gw = scenario.customOwnerGridW, let gh = scenario.customOwnerGridH,
+           let gridB64 = scenario.customOwnerGridBase64,
+           let grid = HistoricalScenario.decodeOwnerGrid(gridB64, expectedCount: gw * gh),
+           let projected = MapChartImporter.projectOwnerGridToDocument(
+            grid: grid, gridWidth: gw, gridHeight: gh, document: inputs.base,
+            region: scenario.region, nationCount: scenario.nations.count,
+            overlayRealDEM: scenario.customOverlayRealDEM ?? true
+           ) {
+            let hU8 = projected.heights.map { UInt8(max(0, min(100, $0))) }
+            let thumb = PreviewWorld.thumbnail(inputs, heights: hU8, width: 1080, nations: scenario.nations.count, seed: scenario.id, ownerMask: projected.ownerMask.map(Int.init), nationColors: colors, capitals: caps)
+            return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
+        }
         let heights: [UInt8]
         if let b64 = scenario.customHeightsBase64,
            let decoded = HistoricalScenarios.decodeHeights(b64, expectedCount: inputs.grid.points.count) {
@@ -27,21 +46,15 @@ final class HistoricalThumbnailCache {
         } else {
             heights = HistoricalBasemaps.generateHeights(region: scenario.region, graph: inputs.grid)
         }
-        // v11.0.0：优先按烘焙真实历史版图（scenarios_gis.bin）上色与标注各国都城，让剧本卡片直接呈现准确史实疆域！
+        // v18.0.0：升级至 1080px 高清渲染（支持剧本卡片内展幅 + 1×–10× 捏合放大查细节），按烘焙真实历史版图上色与标都城
         if let gis = HistoricalBasemaps.bakedScenarioGIS(id: scenario.id, expectedCount: inputs.grid.points.count),
            gis.ownerMask.count == inputs.grid.points.count,
            gis.nationCount == scenario.nations.count {
-            let colors = scenario.nations.map(\.color)
-            let w = Double(inputs.base.width), h = Double(inputs.base.height)
-            let caps: [(x: Float, y: Float)] = scenario.nations.map { n in
-                let pt = HistoricalBasemaps.project(lon: n.capitalLon, lat: n.capitalLat, region: scenario.region, width: w, height: h)
-                return (Float(pt.x), Float(pt.y))
-            }
-            let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: 720, nations: scenario.nations.count, seed: scenario.id, ownerMask: gis.ownerMask.map(Int.init), nationColors: colors, capitals: caps)
+            let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: 1080, nations: scenario.nations.count, seed: scenario.id, ownerMask: gis.ownerMask.map(Int.init), nationColors: colors, capitals: caps)
             return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
         }
         let nationCount = max(2, min(100, scenario.nations.count))
-        let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: 720, nations: nationCount, seed: scenario.id)
+        let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: 1080, nations: nationCount, seed: scenario.id)
         return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
     }
 
@@ -72,22 +85,28 @@ final class HistoricalThumbnailCache {
     }
 }
 
-/// 离主线程渲染并缓存的真实地理微缩舆图。
+/// 离主线程渲染并缓存的真实地理微缩舆图（v18.0.0 支持内联缩放拖拽与可变画幅高度）。
 private struct HistoricalScenarioThumb: View {
     let scenario: HistoricalScenario
     let inputs: PreviewWorld.Inputs?
-    var height: CGFloat = 152
+    var height: CGFloat = 176
+    var interactiveZoom: Bool = false
+    var onLoaded: ((UIImage) -> Void)? = nil
 
     @State private var image: UIImage?
+    @State private var zoomScale: CGFloat = 1.0
+    @State private var lastZoomScale: CGFloat = 1.0
+    @State private var panOffset: CGSize = .zero
+    @State private var lastPanOffset: CGSize = .zero
 
     private var cacheKey: String {
-        let customHash = scenario.customHeightsBase64?.count ?? 0
-        return "\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(customHash)"
+        let customHash = (scenario.customHeightsBase64?.count ?? 0) ^ (scenario.customOwnerGridBase64?.count ?? 0)
+        return "\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(customHash)|1080"
     }
 
     var body: some View {
         ZStack {
-            Theme.paper2
+            Color(red: 0.32, green: 0.49, blue: 0.53)
             if let img = image ?? HistoricalThumbnailCache.shared.image(for: cacheKey) {
                 Color.clear
                     .overlay {
@@ -95,21 +114,74 @@ private struct HistoricalScenarioThumb: View {
                             .resizable()
                             .interpolation(.high)
                             .scaledToFill()
+                            .scaleEffect(zoomScale)
+                            .offset(panOffset)
                     }
                     .clipped()
+                    .gesture(
+                        MagnificationGesture()
+                            .onChanged { val in
+                                guard interactiveZoom else { return }
+                                zoomScale = max(1.0, min(6.0, lastZoomScale * val))
+                            }
+                            .onEnded { _ in
+                                guard interactiveZoom else { return }
+                                lastZoomScale = zoomScale
+                                if zoomScale <= 1.03 {
+                                    withAnimation(Motion.tap) {
+                                        zoomScale = 1.0; lastZoomScale = 1.0
+                                        panOffset = .zero; lastPanOffset = .zero
+                                    }
+                                }
+                            }
+                    )
+                    .simultaneousGesture(
+                        DragGesture()
+                            .onChanged { g in
+                                guard interactiveZoom && zoomScale > 1.05 else { return }
+                                panOffset = CGSize(
+                                    width: lastPanOffset.width + g.translation.width,
+                                    height: lastPanOffset.height + g.translation.height
+                                )
+                            }
+                            .onEnded { _ in
+                                guard interactiveZoom else { return }
+                                lastPanOffset = panOffset
+                            }
+                    )
             } else {
                 VStack(spacing: 6) {
-                    InkIcon(glyph: .region, size: 20, weight: 1.5).foregroundStyle(Theme.ink2.opacity(0.6))
-                    Text("铺宣勘舆中……").font(Theme.caption).foregroundStyle(Theme.ink2)
+                    InkIcon(glyph: .region, size: 20, weight: 1.5).foregroundStyle(Theme.paperLight.opacity(0.75))
+                    Text("铺宣勘舆中……").font(Theme.caption).foregroundStyle(Theme.paperLight)
                 }
             }
         }
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .clipped()
+        .overlay(alignment: .bottomTrailing) {
+            if interactiveZoom && zoomScale > 1.04 {
+                Button {
+                    GameFeel.shared.tap()
+                    withAnimation(Motion.tap) {
+                        zoomScale = 1.0; lastZoomScale = 1.0
+                        panOffset = .zero; lastPanOffset = .zero
+                    }
+                } label: {
+                    Text("\(String(format: "%.1f×", zoomScale)) · 复原")
+                        .font(Theme.caption).monospacedDigit()
+                        .foregroundStyle(Theme.ink)
+                        .padding(.horizontal, 9).frame(height: 28)
+                        .background(Theme.paperLight.opacity(0.94), in: Capsule())
+                }
+                .buttonStyle(PressStyle())
+                .padding(10)
+            }
+        }
         .task(id: cacheKey) {
             if let hit = HistoricalThumbnailCache.shared.image(for: cacheKey) {
                 image = hit
+                onLoaded?(hit)
                 return
             }
             guard let inputs else { return }
@@ -120,6 +192,7 @@ private struct HistoricalScenarioThumb: View {
             guard !Task.isCancelled, let rendered else { return }
             HistoricalThumbnailCache.shared.store(rendered, for: cacheKey)
             image = rendered
+            onLoaded?(rendered)
         }
     }
 }
@@ -462,10 +535,36 @@ private struct HistoricalScenarioCard: View {
     let onPlay: () -> Void
     let onEdit: (() -> Void)?
 
+    @State private var frameTier: Int = 0 // 0=176pt, 1=296pt, 2=436pt
+    @State private var cachedImage: UIImage? = nil
+    @State private var showFullMapPreview: Bool = false
+
+    private var mapFrameHeight: CGFloat {
+        switch frameTier {
+        case 1: return 296
+        case 2: return 436
+        default: return expanded ? 248 : 176
+        }
+    }
+
+    private var frameToggleTitle: String {
+        switch frameTier {
+        case 0: return "展幅"
+        case 1: return "巨幅"
+        default: return "收窄"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .bottomLeading) {
-                HistoricalScenarioThumb(scenario: scenario, inputs: inputs, height: 152)
+                HistoricalScenarioThumb(
+                    scenario: scenario,
+                    inputs: inputs,
+                    height: mapFrameHeight,
+                    interactiveZoom: frameTier > 0 || expanded,
+                    onLoaded: { cachedImage = $0 }
+                )
 
                 LinearGradient(
                     colors: [Color.black.opacity(0.0), Color.black.opacity(0.45)],
@@ -515,6 +614,37 @@ private struct HistoricalScenarioCard: View {
                 }
                 .padding(10)
             }
+            .overlay(alignment: .topLeading) {
+                HStack(spacing: 5) {
+                    Button {
+                        GameFeel.shared.tap()
+                        withAnimation(Motion.panel) { frameTier = (frameTier + 1) % 3 }
+                    } label: {
+                        Text(frameToggleTitle)
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 9).frame(height: 28)
+                            .background(Theme.paperLight.opacity(0.94), in: Capsule())
+                            .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.65))
+                    }
+                    .buttonStyle(PressStyle())
+
+                    Button {
+                        GameFeel.shared.tap()
+                        showFullMapPreview = true
+                    } label: {
+                        HStack(spacing: 3) {
+                            InkIcon(glyph: .zoomIn, size: 12, weight: 1.75)
+                            Text("详览").font(Theme.caption)
+                        }
+                        .foregroundStyle(Theme.paperLight)
+                        .padding(.horizontal, 9).frame(height: 28)
+                        .background(Theme.seal.opacity(0.92), in: Capsule())
+                    }
+                    .buttonStyle(PressStyle())
+                }
+                .padding(10)
+            }
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 4) {
                     Text(scenario.region.badge)
@@ -536,8 +666,26 @@ private struct HistoricalScenarioCard: View {
                 .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.65))
                 .padding(10)
             }
+            .sheet(isPresented: $showFullMapPreview) {
+                HistoricalScenarioFullPreviewSheet(
+                    scenario: scenario,
+                    image: cachedImage,
+                    onPlay: {
+                        showFullMapPreview = false
+                        onPlay()
+                    }
+                )
+                .presentationDetents([.fraction(0.89)])
+                .presentationCornerRadius(Theme.Control.cornerSheet)
+                .presentationBackground { MemorialPaper() }
+                .presentationDragIndicator(.hidden)
+            }
             .contentShape(Rectangle())
-            .onTapGesture(perform: onToggleExpand)
+            .onTapGesture {
+                if frameTier == 0 {
+                    onToggleExpand()
+                }
+            }
 
             VStack(alignment: .leading, spacing: 10) {
                 Button(action: onToggleExpand) {
@@ -2070,6 +2218,162 @@ struct HistoricalScenarioPublishSheet: View {
                 feedback = "云端上传失败（已同步备份至本机自绘）：\(error.localizedDescription)"
                 GameFeel.shared.notify(.error)
             }
+        }
+    }
+}
+
+/// v18.0.0 历史剧本全屏舆图详览页（1×–10× 双指缩放拖拽 + 势力图例 + 一键开局）。
+private struct HistoricalScenarioFullPreviewSheet: View {
+    let scenario: HistoricalScenario
+    let image: UIImage?
+    let onPlay: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var scale: CGFloat = 1.0
+    @State private var lastScale: CGFloat = 1.0
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .top) {
+                SheetHeader(
+                    title: scenario.title,
+                    subtitle: "\(scenario.yearDisplayText) · \(scenario.region.title) · \(scenario.nations.count) 列国",
+                    seal: historicalRegionSeal(scenario.region)
+                )
+                Spacer(minLength: 0)
+                Button {
+                    GameFeel.shared.tap()
+                    dismiss()
+                } label: {
+                    InkIcon(glyph: .close, size: 14, weight: 1.8)
+                        .foregroundStyle(Theme.ink2)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .padding(.trailing, 10)
+            }
+            .padding(.top, 10)
+
+            EditorialDivider(inset: 0)
+
+            ZStack {
+                Color(red: 0.32, green: 0.49, blue: 0.53)
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .scaleEffect(scale)
+                        .offset(offset)
+                        .gesture(
+                            MagnificationGesture()
+                                .onChanged { val in scale = max(1.0, min(10.0, lastScale * val)) }
+                                .onEnded { _ in
+                                    lastScale = scale
+                                    if scale <= 1.03 {
+                                        withAnimation(Motion.tap) { scale = 1.0; lastScale = 1.0; offset = .zero; lastOffset = .zero }
+                                    }
+                                }
+                        )
+                        .simultaneousGesture(
+                            DragGesture()
+                                .onChanged { g in
+                                    guard scale > 1.05 else { return }
+                                    offset = CGSize(width: lastOffset.width + g.translation.width, height: lastOffset.height + g.translation.height)
+                                }
+                                .onEnded { _ in lastOffset = offset }
+                        )
+                        .onTapGesture(count: 2) {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.panel) {
+                                if scale > 1.1 {
+                                    scale = 1.0; lastScale = 1.0; offset = .zero; lastOffset = .zero
+                                } else {
+                                    scale = 3.0; lastScale = 3.0
+                                }
+                            }
+                        }
+                } else {
+                    Text("铺宣勘舆中……").font(Theme.body).foregroundStyle(Theme.paperLight)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .overlay(alignment: .bottomLeading) {
+                Text("双指捏合最高 10× · 当前 \(String(format: "%.1f×", scale)) · 双击复原")
+                    .font(Theme.caption).monospacedDigit()
+                    .foregroundStyle(Theme.paperLight)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Theme.ink.opacity(0.62), in: Capsule())
+                    .padding(12)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                HStack(spacing: 6) {
+                    Button {
+                        GameFeel.shared.tap()
+                        withAnimation(Motion.tap) {
+                            scale = max(1.0, scale / 1.6); lastScale = scale
+                            if scale <= 1.03 { offset = .zero; lastOffset = .zero }
+                        }
+                    } label: {
+                        InkIcon(glyph: .minus, size: 13.5, weight: 1.8)
+                            .foregroundStyle(Theme.ink)
+                            .frame(width: 36, height: 36)
+                            .background(Theme.paperLight.opacity(0.95), in: Circle())
+                    }
+                    .buttonStyle(PressStyle())
+
+                    Button {
+                        GameFeel.shared.tap()
+                        withAnimation(Motion.tap) {
+                            scale = min(10.0, scale * 1.6); lastScale = scale
+                        }
+                    } label: {
+                        InkIcon(glyph: .plus, size: 13.5, weight: 1.8)
+                            .foregroundStyle(Theme.ink)
+                            .frame(width: 36, height: 36)
+                            .background(Theme.paperLight.opacity(0.95), in: Circle())
+                    }
+                    .buttonStyle(PressStyle())
+                }
+                .padding(12)
+            }
+
+            EditorialDivider(inset: 0)
+
+            HStack(spacing: 10) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(scenario.nations.prefix(10)) { n in
+                            HStack(spacing: 4) {
+                                Circle().fill(Names.color(n.color)).frame(width: 8, height: 8)
+                                Text(n.shortName.isEmpty ? n.name : n.shortName)
+                                    .font(Theme.caption).foregroundStyle(Theme.ink)
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Theme.paperLight, in: Capsule())
+                            .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.65))
+                        }
+                    }
+                }
+                Button {
+                    GameFeel.shared.scrollOpen()
+                    onPlay()
+                } label: {
+                    Text("开启推演")
+                        .font(Theme.serif(15))
+                        .foregroundStyle(Theme.paperLight)
+                        .padding(.horizontal, 16).frame(height: 40)
+                        .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                }
+                .buttonStyle(PressStyle())
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+            .padding(.vertical, 10)
+            .background(Theme.paper)
         }
     }
 }

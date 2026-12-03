@@ -122,7 +122,7 @@ final class V179OverhaulTests: XCTestCase {
 
     /// 5. 核验分时代智能补全（`EraAutoCompleter`）：同一底图在不同时代自动补全真实国号、政体、宗教、都城、大战略并生成可执行 `HistoricalScenario`（#242–#246）。
     func testEraAutoCompleterAuthenticityAcrossEras() throws {
-        let bp = try XCTUnwrap(MapChartImporter.loadOfflineTemplate(id: "mc_world_classic"))
+        let bp = try XCTUnwrap(MapChartImporter.loadOfflineTemplate(id: "mc_world_modern"))
 
         let preQin = EraAutoCompleter.complete(blueprint: bp, era: .preQin)
         let ww2 = EraAutoCompleter.complete(blueprint: bp, era: .ww2)

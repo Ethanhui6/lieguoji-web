@@ -47,6 +47,52 @@ public enum MaritimeWarfare {
         public var gunboatShare: Double { Double(gunboats) / Double(total) }
     }
 
+    /// v18.0.0 时代差异化舰种名录：古代楼船艨艟火舫 → 近代风帆战列 → 一战无畏/驱逐/U艇 → 二战航母/巡驱/潜艇 → 现代核航母/神盾舰/核潜艇。
+    public struct EraShipClassProfile: Sendable {
+        public let heavyName: String
+        public let lightName: String
+        public let supportName: String
+        public let heavyShort: String
+        public let lightShort: String
+        public let supportShort: String
+        public let supportRoleNote: String
+    }
+
+    public static func shipClasses(for era: HistoricalEra) -> EraShipClassProfile {
+        switch era {
+        case .antiquity, .medieval:
+            return EraShipClassProfile(
+                heavyName: "楼船主力舰", lightName: "艨艟快舰", supportName: "走舸火舫",
+                heavyShort: "楼船", lightShort: "艨艟", supportShort: "火舫",
+                supportRoleNote: "近海港口封锁与火攻冲阵，支援沿岸攻城"
+            )
+        case .gunpowder:
+            return EraShipClassProfile(
+                heavyName: "风帆战列舰", lightName: "巡航护卫舰", supportName: "近海臼炮舰",
+                heavyShort: "战列", lightShort: "护卫", supportShort: "炮舰",
+                supportRoleNote: "封锁港口截夺商税，齐射压制海岸炮台"
+            )
+        case .ww1:
+            return EraShipClassProfile(
+                heavyName: "无畏战列舰", lightName: "轻巡与驱逐舰", supportName: "U型潜艇群",
+                heavyShort: "无畏", lightShort: "驱逐", supportShort: "潜艇",
+                supportRoleNote: "破交伏击敌无护航主力舰与运兵船（遇高驱逐编队受反潜克制）"
+            )
+        case .ww2:
+            return EraShipClassProfile(
+                heavyName: "航母与战列舰", lightName: "巡洋驱逐护航舰", supportName: "远洋潜艇群",
+                heavyShort: "航母战列", lightShort: "巡驱", supportShort: "潜艇",
+                supportRoleNote: "水下狼群突袭敌无反潜屏护主力舰（+26% 鱼雷杀伤）与封锁航道"
+            )
+        case .modern:
+            return EraShipClassProfile(
+                heavyName: "核动力航母战斗群", lightName: "神盾驱逐护卫舰", supportName: "攻击核潜艇",
+                heavyShort: "航母群", lightShort: "神盾舰", supportShort: "核潜艇",
+                supportRoleNote: "隐蔽深海伏击敌主力编队与远程岸基精确打击"
+            )
+        }
+    }
+
     @inline(__always)
     private static func safeInt(_ v: Double?, default fallback: Int = 0) -> Int {
         guard let v, v.isFinite else { return fallback }
@@ -107,13 +153,15 @@ public enum MaritimeWarfare {
         return FleetMeta(mission: .patrol, heavy: h, light: l, gunboats: g, admiralName: nil, admiralBonus: 0, admiralSkill: nil, xp: 0)
     }
 
-    /// 舰队综合海战修正（供 Naval.combatInput 接入真实海战火力结算：含三舰种、勋阶、提督与特技及航海科技）。
+    /// 舰队综合海战修正（v18.0.0：含三舰种、航母超视距舰载机先手突击、驱逐反潜屏护、潜艇狼群破交、勋阶提督与航海科技）。
     public static func navalCombatBonus(_ r: JS, nation: String) -> Double {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return 0 }
         let mine = Naval.fleets(r).filter { $0.nationId.optionalString == nation && $0.status.asString != "lost" && $0.ships.asInt > 0 }
         guard !mine.isEmpty else { return 0 }
-        let navTech = Double(max(0, WorldDepth.techLevel(r, nation: nation, branch: .naval) - 1)) * 0.07
+        let navLevel = WorldDepth.techLevel(r, nation: nation, branch: .naval)
+        let navTech = Double(max(0, navLevel - 1)) * 0.07
         let cultNaval = (CultureDoctrines.forNation(r, nation)?.navalPower ?? 0) / 100.0
+        let era = HistoricalEra.current(r)
         var sum = 0.0
         for fl in mine {
             let meta = fleetMeta(r, fleet: fl)
@@ -121,9 +169,56 @@ public enum MaritimeWarfare {
             if meta.mission == .patrol { b += 0.10 }
             if meta.admiralSkill == .fireAttack { b += 0.18 }
             else if meta.admiralSkill == .windGauge { b += 0.14 }
+            // v18.0.0 现代/二战航母舰载机先手打击：航海科技 ≥ 4 且主力舰 ≥ 2 艘，额外 +14% 舰载机突击火力！
+            if era.isModernAirEra && navLevel >= 4 && meta.heavy >= 2 {
+                b += 0.14
+            }
+            // 均衡护航屏护加成（主力与巡驱搭配合理，防鱼雷突袭 +10%）
+            if meta.heavy >= 1 && meta.lightShare >= 0.32 {
+                b += 0.10
+            }
             sum += b
         }
         return sum / Double(mine.count)
+    }
+
+    /// v18.0.0 舰种克制战术修正（潜艇伏击无反潜驱逐屏护的主力舰 +26%，反之强驱逐反潜编队克制潜艇群 +20%）。
+    public static func navalTacticalMatchupBonus(_ r: JS, nation: String, enemies: [String]) -> Double {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy, !enemies.isEmpty else { return 0 }
+        let era = HistoricalEra.current(r)
+        guard era == .ww1 || era == .ww2 || era == .modern else { return 0 }
+        let all = Naval.fleets(r).filter { $0.status.asString != "lost" && $0.ships.asInt > 0 }
+        let myFleets = all.filter { $0.nationId.optionalString == nation }
+        guard !myFleets.isEmpty else { return 0 }
+        let enemySet = Set(enemies)
+        let foeFleets = all.filter { enemySet.contains($0.nationId.optionalString ?? "") }
+        guard !foeFleets.isEmpty else { return 0 }
+
+        var mySub = 0.0, myLight = 0.0, myTotal = 0.0
+        for fl in myFleets {
+            let m = fleetMeta(r, fleet: fl)
+            mySub += Double(m.gunboats); myLight += Double(m.light); myTotal += Double(m.total)
+        }
+        var foeSub = 0.0, foeLight = 0.0, foeTotal = 0.0
+        for fl in foeFleets {
+            let m = fleetMeta(r, fleet: fl)
+            foeSub += Double(m.gunboats); foeLight += Double(m.light); foeTotal += Double(m.total)
+        }
+        let mySubShare = mySub / max(1.0, myTotal)
+        let myLightShare = myLight / max(1.0, myTotal)
+        let foeSubShare = foeSub / max(1.0, foeTotal)
+        let foeLightShare = foeLight / max(1.0, foeTotal)
+
+        var delta = 0.0
+        // 我方潜艇狼群突袭敌方缺乏驱逐反潜屏护的编队
+        if mySubShare >= 0.22 && foeLightShare < 0.28 {
+            delta += min(0.26, mySubShare * 0.68)
+        }
+        // 我方驱逐舰队执行反潜护航克制敌方潜艇狼群
+        if foeSubShare >= 0.22 && myLightShare >= 0.36 {
+            delta += min(0.20, myLightShare * 0.42)
+        }
+        return delta
     }
 
     /// 返回某国（及其同盟）当前可安全登船的未封锁港口所在行省索引集合（v13.0.0：复用 provinceIndexById + 预建战盟集）。
@@ -228,10 +323,11 @@ public enum MaritimeWarfare {
         navalSupportPower(r, nation: nation, at: point) > 0
     }
 
-    /// v16.6.0：量化近海友军舰队岸轰支援强度（主力舰与护航指令提供更远 140 单位、更强岸轰火力压制）。
+    /// v16.6.0/v18.0.0：量化近海友军舰队岸轰与舰载机支援强度（航母特混编队射程延伸至 175 单位，主力舰与护航指令提供强力岸轰压制）。
     public static func navalSupportPower(_ r: JS, nation: String, at point: (x: Double, y: Double)) -> Double {
         guard let bridge = Armies.bridge, !r.navy.isNull, !r.navy.fleets.isNull else { return 0 }
         let g = bridge.graph
+        let era = HistoricalEra.current(r)
         var power = 0.0
         for fl in r.navy.fleets.asArray where fl.status.asString != "lost" && fl.ships.asInt > 0 {
             let fn = fl.nationId.asString
@@ -240,10 +336,12 @@ public enum MaritimeWarfare {
             guard !rec.isNull else { continue }
             let fp = g.location(bridge.travel(rec)).point
             let meta = fleetMeta(r, fleet: fl)
-            let range = (meta.mission == .escort || meta.heavy >= 2) ? 140.0 : 120.0
+            let isCarrierCapable = era.isModernAirEra && meta.heavy >= 2 && WorldDepth.techLevel(r, nation: fn, branch: .naval) >= 4
+            let range = isCarrierCapable ? 175.0 : ((meta.mission == .escort || meta.heavy >= 2) ? 145.0 : 120.0)
             let dx = fp.x - point.x, dy = fp.y - point.y
             if abs(dx) <= range && abs(dy) <= range && dx * dx + dy * dy <= range * range {
-                power += Double(fl.ships.asInt) * (1.0 + 0.45 * meta.heavyShare + (meta.mission == .escort ? 0.25 : 0.0))
+                let carrierBoost = isCarrierCapable ? 0.30 : 0.0
+                power += Double(fl.ships.asInt) * (1.0 + 0.45 * meta.heavyShare + (meta.mission == .escort ? 0.25 : 0.0) + carrierBoost)
             }
         }
         return power
@@ -588,5 +686,53 @@ public enum MaritimeWarfare {
         for k in r.regimes.wasAtSea.objectKeys where !liveArmyIds.contains(k) { r.regimes.wasAtSea.delete(k) }
         for k in r.regimes.landingDays.objectKeys where !liveArmyIds.contains(k) { r.regimes.landingDays.delete(k) }
         for k in r.regimes.seaSupplyCut.objectKeys where !liveArmyIds.contains(k) { r.regimes.seaSupplyCut.delete(k) }
+
+        // v18.0.0 海战系统进阶：
+        // 1) 濒危 AI 舰队自动转入「归港修整（refit）」避免残血硬冲送死，船体修至 ≥ 85% 后重返战区巡弋；
+        // 2) 主力战舰/航母近海真实岸轰：炮击交战敌国沿海要塞，持续削弱敌海岸工事防御度与守军士气！
+        let manualFleets = Set(r.voyages.isNull ? [] : r.voyages.manualFleets.asArray.map(\.asString))
+        if !r.maritime.isNull && !r.maritime.hulls.isNull {
+            for fl in liveFleets where !manualFleets.contains(fl.id) {
+                let maxHull = Double(max(1, fl.ships)) * 100.0
+                let curHull = r.maritime.hulls[fl.id].optionalNumber ?? maxHull
+                let ratio = curHull / maxHull
+                if ratio < 0.35 && fl.meta.mission != .refit {
+                    r.regimes.fleetMeta[fl.id].mission = JS.str(FleetMission.refit.rawValue)
+                } else if ratio >= 0.85 && fl.meta.mission == .refit {
+                    r.regimes.fleetMeta[fl.id].mission = JS.str(FleetMission.patrol.rawValue)
+                }
+            }
+        }
+
+        if hasAnyWar, let sea = Naval.sea, !liveFleets.isEmpty {
+            let era = HistoricalEra.current(r)
+            var bombardedProvs = Set<String>()
+            for fl in liveFleets where fl.meta.heavy >= 1 && (fl.meta.mission == .patrol || fl.meta.mission == .escort || fl.meta.mission == .blockade) {
+                let range = (era.isModernAirEra && fl.meta.heavy >= 2) ? 165.0 : 125.0
+                let r2 = range * range
+                for port in sea.ports {
+                    let pid = port.provinceId
+                    guard !bombardedProvs.contains(pid), let pIdx = soa.provIndex[pid], pIdx >= 0 && pIdx < soa.provinceCount else { continue }
+                    let ctrlIdx = Int(soa.provController[pIdx])
+                    guard ctrlIdx >= 0 && ctrlIdx < soa.nationCount else { continue }
+                    let ctrlNation = soa.nationIds[ctrlIdx]
+                    guard fastWar(fl.nation, ctrlNation) else { continue }
+                    let dx = fl.x - port.center.x, dy = fl.y - port.center.y
+                    guard abs(dx) <= range && abs(dy) <= range && dx * dx + dy * dy <= r2 else { continue }
+                    bombardedProvs.insert(pid)
+                    if !r.upperCombat.isNull && !r.upperCombat.provinces[pid].isNull {
+                        let curDef = r.upperCombat.provinces[pid].storedDefense.optionalNumber ?? 1.0
+                        if curDef > 0.85 {
+                            let erosion = min(0.14, 0.04 + 0.035 * fl.meta.heavyShare * Double(min(6, fl.ships)))
+                            r.upperCombat.provinces[pid].storedDefense = JS(max(0.85, curDef - erosion))
+                        }
+                    }
+                    for a in r.world.armies.asArray where a.provinceId.optionalString == pid && a.nationId.optionalString == ctrlNation && a.status.asString != "destroyed" {
+                        let mor = a.morale.optionalNumber ?? 70
+                        a.morale = JS(max(18.0, mor - 2.4))
+                    }
+                }
+            }
+        }
     }
 }

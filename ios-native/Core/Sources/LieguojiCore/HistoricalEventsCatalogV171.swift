@@ -207,8 +207,8 @@ extension HistoricalEvents {
             illustration: "event_fall_gelb_1940",
             actorSpecId: "netherlands", targetSpecId: "germany",
             choices: [
-                Choice(title: "女王迁往伦敦 · 商船队并入盟军护航（史实）", subtitle: "荷兰商船队增强英国财力与海运，鹿特丹守军英勇迟滞敌锋", isHistorical: true, effectCode: "gold:uk:380|tech:uk:naval:30|buff:netherlands:低地水网阻击:6:24:1.0:0:60"),
-                Choice(title: "固守泽兰堡垒与英法海军协同死战（架空）", subtitle: "荷兰沿岸筑垒 5 级并动员民兵师拖住德军右翼", isHistorical: false, effectCode: "fortify:netherlands:5|spawn_army:netherlands:10000:泽兰海防师|buff:netherlands:运河死守:14:32:1.0:12:120"),
+                Choice(title: "女王迁往伦敦 · 商船队并入盟军护航（史实）", subtitle: "荷兰商船队增强英国财力与海运，鹿特丹守军短暂迟滞敌锋", isHistorical: true, effectCode: "gold:uk:380|tech:uk:naval:30|buff:netherlands:低地水网迟滞:0:12:1.0:0:25"),
+                Choice(title: "固守泽兰堡垒与英法海军协同抵抗（架空）", subtitle: "荷兰沿岸筑垒 2 级并依托水网迟滞德军右翼", isHistorical: false, effectCode: "fortify:netherlands:2|buff:netherlands:运河迟滞防御:4:18:1.0:8:45"),
             ],
             requireAtWar: ("germany", "netherlands")
         ),

@@ -1733,24 +1733,79 @@ actor NativeHost {
         _ = service.handle("close", [:], payload: nil)
     }
 
-    /// v11.0.0：随每步结果一并返回网络元信息，令 `GameModel.apply(step:)` 0 次 `await native.*`，彻底消除预取流水线串行死锁！
+    /// v11.0.0/v18.0.0：随每步结果一并返回网络元信息，令 `GameModel.apply(step:)` 0 次 `await native.*`，并携带 `syncingToRemote` 避免误清 `remoteAddress`！
     struct StepPacket: Sendable {
         let result: Result<GameState, Error>
         let lost: Bool
         let isRemote: Bool
         let serverSupportsLZ4: Bool
         let rttMs: Int?
+        let syncingToRemote: Bool
+
+        init(
+            result: Result<GameState, Error>,
+            lost: Bool,
+            isRemote: Bool,
+            serverSupportsLZ4: Bool,
+            rttMs: Int?,
+            syncingToRemote: Bool = false
+        ) {
+            self.result = result
+            self.lost = lost
+            self.isRemote = isRemote
+            self.serverSupportsLZ4 = serverSupportsLZ4
+            self.rttMs = rttMs
+            self.syncingToRemote = syncingToRemote
+        }
     }
     typealias Step = StepPacket
 
+    /// v18.0.0：玩家主动点击「开始」而当前未连接云服时，清理残留的 `lost/parked` 断联标志，确保 0ms 立即启动本机推演、永不假死弹回暂停！
+    func clearStaleRemoteFlagsForLocalPlay() {
+        if remote == nil {
+            lost = false
+            parked = false
+        }
+    }
+
+    /// v18.0.0：云端推流超时卡死时快速脱钩回落本机引擎，防止点击开始后无限转圈无响应。
+    func detachRemoteForLocalFallback() {
+        if let link = remote {
+            link.cancel()
+        }
+        remote = nil
+        remoteAddress = nil
+        remoteTransport = ""
+        serverSupportsStream = false
+        serverSupportsPush = false
+        serverSupportsLZ4 = false
+        worldSyncedToRemote = false
+        lost = false
+        parked = false
+        streamBuffer.onFrameConsumed = nil
+        streamEpoch &+= 1
+        streamBuffer.reset(epoch: streamEpoch)
+    }
+
     func step(days: Int, revision: UInt64, producer: UInt64) async -> Step? {
         guard advances.admit(revision: revision, producer: producer) else { return nil }
-        if (remote == nil || !worldSyncedToRemote) && !lost && !parked {
+        // v18.0.0 核心修复：未连服务器（remote == nil）时无条件走本机 0ms 推演并清除过期 lost/parked 标志；
+        // 新世界后台同步云服期间（!worldSyncedToRemote）也无缝走本机推进并标明 syncingToRemote=true，不再误杀 remoteAddress！
+        if remote == nil {
+            lost = false
+            parked = false
             guard let s = service.stepState(days: days) else {
-                return StepPacket(result: .failure(EngineError.message("推演没有返回有效世界状态")), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil)
+                return StepPacket(result: .failure(EngineError.message("推演没有返回有效世界状态")), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil, syncingToRemote: false)
             }
             currentKnownDay = max(currentKnownDay, s.day)
-            return StepPacket(result: .success(s), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil)
+            return StepPacket(result: .success(s), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil, syncingToRemote: false)
+        }
+        if !worldSyncedToRemote {
+            guard let s = service.stepState(days: days) else {
+                return StepPacket(result: .failure(EngineError.message("推演没有返回有效世界状态")), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil, syncingToRemote: true)
+            }
+            currentKnownDay = max(currentKnownDay, s.day)
+            return StepPacket(result: .success(s), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: liveRTTMs ?? lastRTTMs, syncingToRemote: true)
         }
         let op = serverSupportsStream ? "pullLatest" : "step"
         let data = await call(op, ["days": days, "slim": serverSupportsLZ4, "binary": serverSupportsLZ4]).data ?? Data()

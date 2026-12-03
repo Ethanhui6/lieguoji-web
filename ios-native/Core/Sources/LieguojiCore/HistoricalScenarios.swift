@@ -136,6 +136,12 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
     public var provinceCount: Int
     public var customHeightsBase64: String?
     public var customProvinceCells: [Int]?
+    /// v18.0.0 外部导入舆图（MapChart / PNG / GeoJSON / SVG）的高精度归属栅格，开局时真实投影到 Voronoi 网格并沿精确国界细分州郡。
+    public var customOwnerGridW: Int?
+    public var customOwnerGridH: Int?
+    public var customOwnerGridBase64: String?
+    public var customOverlayRealDEM: Bool?
+    public var customOverlayRealRivers: Bool?
     public var nations: [HistoricalNationSpec]
     public var openingWars: [HistoricalWarSpec]
     public var openingAlliances: [HistoricalAllianceSpec]
@@ -163,6 +169,11 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
         provinceCount: Int = 120,
         customHeightsBase64: String? = nil,
         customProvinceCells: [Int]? = nil,
+        customOwnerGridW: Int? = nil,
+        customOwnerGridH: Int? = nil,
+        customOwnerGridBase64: String? = nil,
+        customOverlayRealDEM: Bool? = nil,
+        customOverlayRealRivers: Bool? = nil,
         nations: [HistoricalNationSpec],
         openingWars: [HistoricalWarSpec] = [],
         openingAlliances: [HistoricalAllianceSpec] = [],
@@ -185,6 +196,11 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
         self.provinceCount = provinceCount
         self.customHeightsBase64 = customHeightsBase64
         self.customProvinceCells = customProvinceCells
+        self.customOwnerGridW = customOwnerGridW
+        self.customOwnerGridH = customOwnerGridH
+        self.customOwnerGridBase64 = customOwnerGridBase64
+        self.customOverlayRealDEM = customOverlayRealDEM
+        self.customOverlayRealRivers = customOverlayRealRivers
         self.nations = nations
         self.openingWars = openingWars
         self.openingAlliances = openingAlliances
@@ -198,6 +214,50 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
 
     public var yearDisplayText: String {
         year < 0 ? "公元前\(-year)年" : "公元\(year)年"
+    }
+
+    /// v18.0.0 跨平台 RLE + Base64 压缩外部导入归属栅格（LGO1 魔数 + 4 字节长度 + (runLen, int16Lo, int16Hi)）。
+    public static func encodeOwnerGrid(_ grid: [Int16]) -> String {
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(min(grid.count * 2, 16384) + 16)
+        bytes.append(0x4C); bytes.append(0x47); bytes.append(0x4F); bytes.append(0x31) // "LGO1"
+        let count = UInt32(clamping: grid.count).littleEndian
+        withUnsafeBytes(of: count) { bytes.append(contentsOf: $0) }
+        var i = 0
+        let n = grid.count
+        while i < n {
+            let val = grid[i]
+            var run = 1
+            while i + run < n && run < 255 && grid[i + run] == val { run += 1 }
+            let bits = UInt16(bitPattern: val)
+            bytes.append(UInt8(run))
+            bytes.append(UInt8(bits & 0xFF))
+            bytes.append(UInt8((bits >> 8) & 0xFF))
+            i += run
+        }
+        return Data(bytes).base64EncodedString()
+    }
+
+    public static func decodeOwnerGrid(_ base64: String, expectedCount: Int) -> [Int16]? {
+        guard expectedCount > 0,
+              let data = Data(base64Encoded: base64),
+              data.count >= 8 else { return nil }
+        let bytes = [UInt8](data)
+        guard bytes[0] == 0x4C, bytes[1] == 0x47, bytes[2] == 0x4F, bytes[3] == 0x31 else { return nil }
+        let declared = Int(bytes[4]) | (Int(bytes[5]) << 8) | (Int(bytes[6]) << 16) | (Int(bytes[7]) << 24)
+        guard declared == expectedCount else { return nil }
+        var out = [Int16]()
+        out.reserveCapacity(expectedCount)
+        var i = 8
+        while i + 2 < bytes.count && out.count < expectedCount {
+            let run = Int(bytes[i])
+            let bits = UInt16(bytes[i + 1]) | (UInt16(bytes[i + 2]) << 8)
+            let val = Int16(bitPattern: bits)
+            let remain = min(run, expectedCount - out.count)
+            for _ in 0..<remain { out.append(val) }
+            i += 3
+        }
+        return out.count == expectedCount ? out : nil
     }
 
     /// 跨平台 RLE + Base64 压缩高程数组（LGH1 魔数 + 4 字节小端长度 + (runLen, value) 字节对）。
@@ -610,7 +670,7 @@ public enum HistoricalScenarios {
             let s = seeds[ni]
             guard regions.indices.contains(s) else { continue }
             seedSet.insert(s)
-            let cap = activeSpecs[ni].capitalName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cap = NamingCatalog.sanitizeMapCityName(activeSpecs[ni].capitalName)
             if !cap.isEmpty && usedNames.insert(cap).inserted {
                 finalNames[s] = cap
             }
@@ -626,7 +686,7 @@ public enum HistoricalScenarios {
         var anchorEntries = [GeoAnchorEntry]()
         for (ni, spec) in activeSpecs.enumerated() {
             for a in spec.anchors {
-                let nm = a.provinceName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let nm = NamingCatalog.sanitizeMapCityName(a.provinceName)
                 if !nm.isEmpty {
                     anchorEntries.append(GeoAnchorEntry(nationIndex: ni, lon: a.lon, lat: a.lat, name: nm))
                 }
@@ -899,15 +959,72 @@ public enum HistoricalScenarios {
             if picked == nil && isModernScenario {
                 picked = pickNearestGlobal(lon: g.lon, lat: g.lat, maxDeg: Double.infinity, ownerIndex: own)
             }
-
-            if let name = picked, usedNames.insert(name).inserted {
-                finalNames[ri] = name
-            } else {
-                var n = ri + 1
-                let prefix = isSengokuJapan ? "国" : (isModernScenario ? "地区" : "郡")
-                while !usedNames.insert("\(prefix)\(n)").inserted { n += 1 }
-                finalNames[ri] = "\(prefix)\(n)"
+            // v18.0.0 彻底杜绝「地区14 / 郡18 / 国45」数字编号：无精确城市命中时依次回退全球真城库、文化名城池与真实相邻方位名城
+            if picked == nil {
+                for c in globalCities {
+                    let clean = NamingCatalog.sanitizeMapCityName(c.n)
+                    if !clean.isEmpty && !usedNames.contains(clean) {
+                        picked = clean
+                        break
+                    }
+                }
             }
+            if picked == nil {
+                while allExtraCursor < allExtra.count {
+                    let cand = NamingCatalog.sanitizeMapCityName(allExtra[allExtraCursor])
+                    allExtraCursor += 1
+                    if !cand.isEmpty && !usedNames.contains(cand) {
+                        picked = cand
+                        break
+                    }
+                }
+            }
+            if let raw = picked {
+                let clean = NamingCatalog.sanitizeMapCityName(raw)
+                if !clean.isEmpty && usedNames.insert(clean).inserted {
+                    finalNames[ri] = clean
+                    continue
+                }
+            }
+            // 最终方位实城组合（如「东沈阳」「北成都」「南柏林」），100% 纯汉字真城根、0 数字、0 行政区后缀
+            var anchorBase = ""
+            var bestAnchorDist = Double.infinity
+            for other in regions.indices where !finalNames[other].isEmpty {
+                let d = geoDist(g.lon, g.lat, provGeo[other].lon, provGeo[other].lat)
+                if d < bestAnchorDist {
+                    bestAnchorDist = d
+                    anchorBase = finalNames[other]
+                }
+            }
+            if anchorBase.isEmpty {
+                anchorBase = activeSpecs.indices.contains(own)
+                    ? NamingCatalog.sanitizeMapCityName(activeSpecs[own].capitalName)
+                    : "长安"
+            }
+            if anchorBase.isEmpty { anchorBase = "长安" }
+            let baseRoot = anchorBase.count > 2 ? String(anchorBase.prefix(2)) : anchorBase
+            let dirPrefixes = ["东", "西", "南", "北", "上", "下", "新", "古", "外", "内", "前", "后", "左", "右", "中", "阳", "阴", "平", "安", "定"]
+            var assignedName = ""
+            for pfx in dirPrefixes {
+                let cand = "\(pfx)\(baseRoot)"
+                if usedNames.insert(cand).inserted {
+                    assignedName = cand
+                    break
+                }
+            }
+            if assignedName.isEmpty {
+                let suffixes = ["城", "港", "堡", "关", "口", "渡", "原", "津", "川", "谷", "岭", "陂", "浦", "滩"]
+                outer: for pfx in dirPrefixes {
+                    for suf in suffixes {
+                        let cand = "\(pfx)\(baseRoot)\(suf)"
+                        if usedNames.insert(cand).inserted {
+                            assignedName = cand
+                            break outer
+                        }
+                    }
+                }
+            }
+            finalNames[ri] = assignedName.isEmpty ? "\(baseRoot)城" : assignedName
         }
 
         return finalNames
@@ -1075,6 +1192,15 @@ public enum HistoricalScenarios {
                 if let pid = sp.provinceId.optionalString { statecraftByPid[pid] = sp }
             }
         }
+        // v18.0.0 记录开局各州初始归属国家，供傀儡建国（如东北沦陷后建立伪满洲国）在原国已被完全吞并时仍能精准划地！
+        let initProvOwners = JS.object()
+        for p in provinces {
+            if let pid = p.id.optionalString, let ctrl = p.controller.optionalString, !ctrl.isEmpty {
+                initProvOwners[pid] = JS(ctrl)
+            }
+        }
+        r.regimes.initialProvOwner = initProvOwners
+
         for (i, p) in provinces.enumerated() {
             let pid = p.id.asString
             if i < provinceNames.count {
@@ -4512,7 +4638,8 @@ public enum HistoricalScenarios {
         ],
         openingAlliances: [
             HistoricalAllianceSpec(name: "反法西斯同盟国", memberIds: ["uk", "france", "poland"]),
-            HistoricalAllianceSpec(name: "轴心国", memberIds: ["germany", "italy", "slovakia"]),
+            // v18.0.0 1939 年 9 月意大利尚处非交战状态（至 1940 年 6 月借 italy_joins_war_1940 参战），开局轴心仅含德斯，杜绝无关国家开局涌入波兰！
+            HistoricalAllianceSpec(name: "轴心国", memberIds: ["germany", "slovakia"]),
         ],
         openingVassals: [
             HistoricalVassalSpec(overlordId: "germany", vassalId: "slovakia", tributeRate: 0.15),

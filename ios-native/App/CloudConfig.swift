@@ -11,15 +11,20 @@ import LieguojiCore
         var computeHost: String?
         var pace: [String: Int]?
         var tuning: Tuning?
+        var cityNameOverrides: [String: String]?
     }
     @Published private(set) var notice: String?
     @Published private(set) var version = 0
     @Published private(set) var computeHost: String?
     @Published private(set) var tuning: Tuning?
+    @Published private(set) var cityOverrideCount: Int = 0
+    @Published private(set) var lastAppliedAt: Date? = nil
     /// Days per step by speed (1×, 2×, …), overriding the built-in table where given.
     private(set) var pace: [Int: Int] = [:]
     /// The Tuning as JSON, for the engine.
     private(set) var tuningData: Data?
+    /// 热更城市名修正表（随时通过服务器 hotpatch 下发，无需重装 IPA 即可修正地图地名）。
+    private(set) var cityNameOverrides: [String: String] = [:]
     static let urls = [
         "https://cdn.jsdelivr.net/gh/Ethanhui6/lieguoji-web@main/ios-native/Cloud/config.json",
         "https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/ios-native/Cloud/config.json"
@@ -47,6 +52,12 @@ import LieguojiCore
         pace = Dictionary((p.pace ?? [:]).compactMap { k, v in Int(k).map { ($0, max(1, min(60, v))) } }, uniquingKeysWith: { a, _ in a })
         tuning = p.tuning
         tuningData = p.tuning.flatMap { try? JSONEncoder().encode($0) }
+        if let overrides = p.cityNameOverrides, !overrides.isEmpty {
+            cityNameOverrides = overrides
+            cityOverrideCount = overrides.count
+            HistoricalBasemaps.applyCityNameOverrides(overrides)
+        }
+        lastAppliedAt = Date()
         return true
     }
 

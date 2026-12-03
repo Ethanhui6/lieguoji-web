@@ -261,7 +261,8 @@ public enum Founding {
         let used = UnitKinds.enabled ? NamingCatalog.usedStateKeys(r) : Set(c.nations.objectValues.compactMap { $0.name.value.optionalString })
         let fresh: (value: String, sourceKey: String)
         if isModernFounding {
-            let basePlace = NamingCatalog.cleanStateBase(firstProv.name.optionalString ?? "新邦\(index)")
+            let rawPlace = NamingCatalog.sanitizeMapCityName(firstProv.name.optionalString ?? "")
+            let basePlace = NamingCatalog.cleanStateBase(rawPlace.isEmpty ? (NamingCatalog.pickStateBase(culture: cultureId, mode: c.mode.optionalString ?? "historical-names", seed: "\(seed)/modern-base/\(id)", used: used, styleId: chosenStyle?.id) ?? "新京") : rawPlace)
             let suffixPool = (cultureId == "chinese") ? ["自治政府", "临时政府", "军政府", "共和国"] : ["共和国", "自治政府", "临时政府", "自由邦"]
             let sIdx = Int(hash("\(seed)/modern-name/\(id)") % UInt32(suffixPool.count))
             fresh = ("\(basePlace)\(suffixPool[sIdx])", "state/\(cultureId)/modern/\(index)")
@@ -270,7 +271,8 @@ public enum Founding {
         } else if let opened = Opening.freshName(profile, c.mode.asString, "state", "\(seed)/rebel-state/\(id)", used) {
             fresh = opened
         } else {
-            fresh = (firstProv.name.optionalString ?? "新邦\(index)", "state/\(cultureId)/fallback/\(index)")
+            let fallbackCity = NamingCatalog.sanitizeMapCityName(firstProv.name.optionalString ?? "")
+            fresh = (fallbackCity.isEmpty ? "新城" : fallbackCity, "state/\(cultureId)/fallback/\(index)")
             // 若回退到州郡地理名（如“襄阳”“姑苏”），切勿套用「王朝/朝」后缀，改为现实封建/公国政体。
             if UnitKinds.enabled, chosenStyle?.id == "dynasty" {
                 chosenStyle = Regimes.styles.first { $0.id == "feudal" } ?? chosenStyle

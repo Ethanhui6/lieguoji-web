@@ -1,5 +1,28 @@
 # 更新日志
 
+## 18.0.0 (Build 224)
+
+### 纯正城市名净化 × 外部地图真落地 × 1×–12× 可伸缩预览 × 开局稳态与行军重影清零 × 史实事件调度大修 × 深度海战 × 服务器与 8 路极速热更
+
+#### 1. 纯正中文城市名净化（`cities_zh.json`, `NamingCatalog.swift`, `HistoricalBasemaps.swift`, `HistoricalScenarios.swift`, `Founding.swift`）
+- 批量净化内置 `cities_zh.json` 中 168 处区/县/镇/村/都会区/专区/自治区/街道/旗与错别字（如 `富阳区`→`富阳`、`伊州区`→`哈密`、`椒江区`→`台州`、`路南区`→`唐山`、`结古街道`→`玉树`、`田津`→`天津`、`田水`→`天水`、`华盛顿哥伦比亚特`→`华盛顿`），同时在 `HistoricalBasemaps.loadAtlasDirectory` 对远端 50K 城市热更包同步执行 `NamingCatalog.sanitizeMapCityName` 并支持在线 `cityNameOverrides` 热更纠偏。
+- 彻底废除 `地区N / 郡N / 国N / 色区N / 政区N / 势力N / 新邦N` 等数字编号兜底，改为真实城市名与方位真实城名。
+
+#### 2. 外部地图真实投影落地与 1×–12× 自由伸缩高精预览（`MapChartImporter.swift`, `EraAutoCompleter.swift`, `NativeCreation.swift`, `MapChartImportSheet.swift`, `HistoricalWorkshopViews.swift`, `TitleViews.swift`）
+- 为 `HistoricalScenario` 新增 `customOwnerGridBase64`（`LGO1` RLE 编码），在 `MapChartImporter` 中实装 GeoJSON / SVG 扫描线多边形光栅化（`rasterizePolygon`）、220×132（最高 320×200）PNG 保边采样与 `projectOwnerGridToDocument` 网格投影，并在 `NativeCreation.generate` 中真正把外部地图的海岸线、多边形国界与可选 Natural Earth 山川 DEM 投影进 20K / 60K / 120K 实景 Voronoi 州郡网格。
+- 标题页新增「真实历史剧本」与「接入外部地图」双直达卡；标准架空、历史剧本（升级 1080px 高清缩略图）与外部地图导入全线支持「标准 / 展幅 / 巨幅（最高 480pt）」自由放大画框、画内双指缩放平移与最高 12× 全屏详览。
+
+#### 3. 开局点击开始稳态、军队速控零重影、城名避让与钢铁雄心级放大渲染（`NativeHost.swift`, `GameModel.swift`, `Travel.swift`, `MilitaryDoctrines.swift`, `RunWindow.swift`, `NativeView.swift`, `WorldSoA.swift`, `MapCamera.swift`, `MetalLabelRenderer.swift`, `MapRenderer.swift`）
+- 修复离线或云服后台上传新世界期间点开始无反应/弹回暂停或清空 `remoteAddress` 的死锁，上传超时自动无缝切换本机 0ms 引擎；重校 1×–64× 节奏，将 `appMarch` / `appPaceMultiplier` 与闪电战/战役速率封顶（`appUnitSpeedCap = 3.60`），并统一 `RunWindow` 与 `NativeView` 调用 `ForceMotion.effectiveAppUnitSpeed` 消除客户端-服务端速度漂移。
+- 彻底消除军队行军重影（`"✝"` 残影）与驻军聚簇抖动，驻城军队温和错开城标，且将实时军队与兵牌矩形传入 `MetalLabelRenderer.drawCities` 实现城名零遮挡；重构 `MapRenderer.landFragment` 高倍放大细节（`fwidth` 抗锯齿等高线 + 微地貌颗粒 + 双级 64u/16u 战术经纬网格，最高 180× 丝滑放大）并引入 `WorldSoA` 静态 CSR 拓扑缓存。
+
+#### 4. 九一八与二战欧洲历史事件与军事调度深度修复（`HistoricalEvents.swift`, `HistoricalEventsCatalog.swift`, `HistoricalEventsCatalogV171.swift`, `HistoricalRoster.swift`, `DiplomacyBridge.swift`, `WarCouncil.swift`）
+- **九一八与抗战（`china_1931`）**：新增 `assault_city:` 登城强袭算子修复「一二八 / 淞沪会战」只弹事件不开打；修复东北被全境吞并后 `manchukuo_1932` 无法触发或错割日本本土（记录 `initialProvOwner` 并增加 `.nationDead("northeast")` 条件）；东北陷落后通过长城抗战/七七事变动态升级与 `WarCouncil` 战区切换确保日军持续向国民政府推进。
+- **二战欧洲（`ww2_europe_1939` / `ww2_eve_1936`）**：`poland_partition_1939` 门控要求德军占领波兰 ≥50% 或克 ≥2 座要城且改用柯松线东界划界（不令苏联抢宣吞并波兰）；移除意大利开局轴心绑定并在 `DiplomacyBridge` 加入二战小国克制守卫，杜绝周边小国开局群殴波兰；重校德/波/荷/比/卢/丹/挪 OOB 军力与工业上限，弱化鹿特丹防线过强 Buff，并在 `WarCouncil` 解除本土失地时的 `holdOnlyEnemies` 限制与明确低地三国闪击次序，根治低地三国反推德国。
+
+#### 5. 海战系统深化 × 服务器性能强化 × 全量版本志补齐 × 8 路极速热更（`MaritimeWarfare.swift`, `Naval.swift`, `ArmySheets.swift`, `LieguojiServer/main.swift`, `server.py`, `hot-rules.json`, `CloudConfig.swift`, `HotPackManager.swift`, `V180OverhaulTests.swift`）
+- 新增六大时代舰船编制、航母空袭增程、潜艇狼群 vs 驱逐反潜克制、真实舰炮削减岸防与守军士气、AI 低船体 `<35%` 自动返港整补与时代化 `FleetSheet`；九州云服升级 `v22`（构建 224），平台服启用 SQLite 128MB mmap、`TCP_NODELAY`、Gzip + ETag/304 并完整补齐 `16.2–16.10` 与 `17.2–18.0` 全部历史版本更新志；`HotPackManager` 升级 8 并发 Range 分片 + 实时吞吐排序选源 + `hot-rules` 与 `encyclopedia` 真实生效核验。
+
 ## 17.9.0 (Build 223)
 
 ### MapChart 随时接入工具链 × PNG 去水印矢量化 × 分时代智能补全 × 自绘临摹底图（v17.2–v17.9 总计划 260 项全线收官）

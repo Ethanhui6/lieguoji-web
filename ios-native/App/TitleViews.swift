@@ -231,9 +231,11 @@ struct TitleView: View {
     @State private var updateSheetOpen = false
     @State private var hotUpdateSheetOpen = false
     @State private var createDetent: PresentationDetent = .fraction(0.89)
+    @State private var initialCreateMode: NewWorldSheet.LaunchMode = .standard
+    @State private var directMapChartOpen = false
     @State private var pendingLaunchTask: Task<Void, Never>?
     private var anySheetOpen: Bool {
-        creating || archive || settings || notes || importing || authOpen || hubOpen || updateSheetOpen || hotUpdateSheetOpen
+        creating || archive || settings || notes || importing || authOpen || hubOpen || updateSheetOpen || hotUpdateSheetOpen || directMapChartOpen
     }
     /// A line of the classics under the title, changing each launch (merges hot-updated mottos).
     private static let mottos = ["天下大势，分久必合，合久必分", "兴，百姓苦；亡，百姓苦", "江山如画，一时多少豪杰", "运筹帷幄之中，决胜千里之外", "苟利国家生死以"]
@@ -313,15 +315,58 @@ struct TitleView: View {
                 VStack(spacing: 12) {
                     HotpatchSyncBanner(platform: platform, hotPack: hotPack)
                     Text("架空世界 · 列国兴衰").font(Theme.body).tracking(6).foregroundStyle(Theme.ink2)
-                    Button { creating = true } label: {
+                    Button {
+                        initialCreateMode = .standard
+                        creating = true
+                    } label: {
                         HeroAction(title: "开创新世界", detail: "生成山河 · 分封列国 · 自观兴衰", symbol: "globe.asia.australia")
                     }
                     .rise(shown, 0.05)
+
+                    // v18.0.0 开局直达双入口：历史剧本 & 外部舆图（MapChart / PNG / GeoJSON / SVG），无需再层层翻找
+                    HStack(spacing: 10) {
+                        Button {
+                            GameFeel.shared.tap()
+                            initialCreateMode = .historical
+                            creating = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                InkIcon(glyph: .chronicle, size: 16, weight: 1.75).foregroundStyle(Theme.seal)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("真实历史剧本").font(Theme.serif(14.5)).foregroundStyle(Theme.ink)
+                                    Text("12 卷史诗格局").font(Theme.sans(11)).foregroundStyle(Theme.ink2)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 12).frame(height: 52)
+                            .background(Theme.paperLight.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+                        }
+
+                        Button {
+                            GameFeel.shared.tap()
+                            directMapChartOpen = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                InkIcon(glyph: .mapImport, size: 16, weight: 1.75).foregroundStyle(Theme.jade)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("接入外部地图").font(Theme.serif(14.5)).foregroundStyle(Theme.ink)
+                                    Text("MapChart · PNG · SVG").font(Theme.sans(11)).foregroundStyle(Theme.ink2)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 12).frame(height: 52)
+                            .background(Theme.paperLight.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+                        }
+                    }
+                    .rise(shown, 0.08)
+
                     if model.hasSave {
                         Button { Task { await model.continueGame() } } label: {
                             HeroAction(title: "继续上次的世界", detail: "从最近的存档接着推演", symbol: "book.closed", primary: false)
                         }
-                        .rise(shown, 0.1)
+                        .rise(shown, 0.11)
                     }
                     HStack(spacing: 10) {
                         Button { importing = true } label: { TileAction(title: "导入存档", symbol: "tray.and.arrow.down") }
@@ -421,9 +466,41 @@ struct TitleView: View {
                 },
                 inputs: model.previewInputs,
                 previewRevision: model.previewInputsRevision,
+                initialLaunchMode: initialCreateMode,
                 onTierChanged: { model.refreshPreviewInputsForActiveTier() }
             )
             .presentationDetents([.medium, .fraction(0.89)], selection: $createDetent).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
+        }
+        .sheet(isPresented: $directMapChartOpen) {
+            MapChartImportSheet(
+                onStartScenario: { scenario in
+                    directMapChartOpen = false
+                    pendingLaunchTask?.cancel()
+                    pendingLaunchTask = nil
+                    model.launchHistoricalScenario(scenario, preview: nil)
+                },
+                onEditScenario: { scenario in
+                    directMapChartOpen = false
+                    pendingLaunchTask?.cancel()
+                    pendingLaunchTask = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 210_000_000)
+                        guard !Task.isCancelled else { return }
+                        var opts = GameModel.NewWorld()
+                        let cap = NativeHost.selectedResolutionTier.maxProvinces
+                        opts.historicalScenario = scenario
+                        opts.nations = max(2, min(100, scenario.nations.count))
+                        opts.provinces = String(max(opts.nations, min(cap, scenario.provinceCount)))
+                        model.openEditor(opts)
+                        model.editor?.applyHistoricalScenario(scenario)
+                    }
+                },
+                onDismiss: { directMapChartOpen = false }
+            )
+            .presentationDetents([.fraction(0.93), .large])
+            .presentationCornerRadius(Theme.Control.cornerSheet)
+            .presentationBackground { MemorialPaper() }
+            .presentationDragIndicator(.hidden)
+            .font(Theme.section)
         }
         .sheet(isPresented: $archive) {
             WorldArchiveSheet(model: model, open: { world in
@@ -714,6 +791,7 @@ struct NewWorldSheet: View {
     /// The original grid, for the picture of the land this seed makes.
     var inputs: PreviewWorld.Inputs? = nil
     var previewRevision: Int = 0
+    var initialLaunchMode: LaunchMode = .standard
     var onTierChanged: (() -> Void)? = nil
 
     @Environment(\.horizontalSizeClass) private var horizontalClass
@@ -722,6 +800,12 @@ struct NewWorldSheet: View {
     @Namespace private var previewTabPill
 
     @State private var launchMode: LaunchMode = .standard
+    @State private var didApplyInitialMode = false
+    @State private var terrainFrameTier: Int = 0 // 0=标准, 1=展幅330pt, 2=巨幅480pt
+    @State private var inlineZoomScale: CGFloat = 1.0
+    @State private var inlineLastZoomScale: CGFloat = 1.0
+    @State private var inlinePanOffset: CGSize = .zero
+    @State private var inlineLastPanOffset: CGSize = .zero
     @State private var options = GameModel.NewWorld()
     @State private var selectedTier: MapResolutionTier = NativeHost.selectedResolutionTier
     /// The seed used while the field is left blank, so the land shown is the land founded.
@@ -991,6 +1075,10 @@ struct NewWorldSheet: View {
             .font(Theme.section)
         }
         .onAppear {
+            if !didApplyInitialMode {
+                launchMode = initialLaunchMode
+                didApplyInitialMode = true
+            }
             selectedTier = NativeHost.selectedResolutionTier
             onTierChanged?()
         }
@@ -1463,8 +1551,22 @@ struct NewWorldSheet: View {
         }
     }
 
-    // MARK: - 宋韵卷轴高清山河预览卡（鎏金细丝框 + 三态胶囊 + 全屏捏合详览 + 0ms 预摇换图）
+    // MARK: - 宋韵卷轴高清山河预览卡（v18.0.0 可大幅展开 + 框内 1×–6× 捏合缩放拖拽 + 鎏金细丝框 + 全屏 10× 详览）
     private var terrainCard: some View {
+        let frameHeight: CGFloat? = {
+            switch terrainFrameTier {
+            case 1: return 340
+            case 2: return 480
+            default: return nil
+            }
+        }()
+        let frameLabel: String = {
+            switch terrainFrameTier {
+            case 0: return "展幅"
+            case 1: return "巨幅"
+            default: return "收窄"
+            }
+        }()
         let mapAspect: CGFloat = {
             if let m = inputs?.base, m.width > 10, m.height > 10 {
                 return max(1.25, min(2.05, CGFloat(m.width / m.height)))
@@ -1481,6 +1583,8 @@ struct NewWorldSheet: View {
                             .resizable()
                             .interpolation(.high)
                             .scaledToFit()
+                            .scaleEffect(inlineZoomScale)
+                            .offset(inlinePanOffset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     if let terrain {
@@ -1488,6 +1592,8 @@ struct NewWorldSheet: View {
                             .resizable()
                             .interpolation(.high)
                             .scaledToFit()
+                            .scaleEffect(inlineZoomScale)
+                            .offset(inlinePanOffset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .id(terrainSerial)
                             .transition(.opacity)
@@ -1501,9 +1607,35 @@ struct NewWorldSheet: View {
                         .background(Theme.ink.opacity(0.55), in: Capsule())
                     }
                 }
-                .aspectRatio(mapAspect, contentMode: .fit)
+                .modifier(OptionalFrameHeightModifier(height: frameHeight, aspect: mapAspect))
                 .frame(maxWidth: .infinity)
                 .clipped()
+                .gesture(
+                    MagnificationGesture()
+                        .onChanged { val in
+                            inlineZoomScale = max(1.0, min(6.0, inlineLastZoomScale * val))
+                        }
+                        .onEnded { _ in
+                            inlineLastZoomScale = inlineZoomScale
+                            if inlineZoomScale <= 1.03 {
+                                withAnimation(Motion.tap) {
+                                    inlineZoomScale = 1.0; inlineLastZoomScale = 1.0
+                                    inlinePanOffset = .zero; inlineLastPanOffset = .zero
+                                }
+                            }
+                        }
+                )
+                .simultaneousGesture(
+                    DragGesture()
+                        .onChanged { g in
+                            guard inlineZoomScale > 1.05 else { return }
+                            inlinePanOffset = CGSize(
+                                width: inlineLastPanOffset.width + g.translation.width,
+                                height: inlineLastPanOffset.height + g.translation.height
+                            )
+                        }
+                        .onEnded { _ in inlineLastPanOffset = inlinePanOffset }
+                )
                 .overlay(
                     Rectangle()
                         .stroke(Theme.goldRim.opacity(0.45), lineWidth: 0.85)
@@ -1511,9 +1643,16 @@ struct NewWorldSheet: View {
                         .allowsHitTesting(false)
                 )
                 .contentShape(Rectangle())
-                .onTapGesture {
+                .onTapGesture(count: 2) {
                     GameFeel.shared.tap()
-                    showFullPreview = true
+                    withAnimation(Motion.panel) {
+                        if inlineZoomScale > 1.1 {
+                            inlineZoomScale = 1.0; inlineLastZoomScale = 1.0
+                            inlinePanOffset = .zero; inlineLastPanOffset = .zero
+                        } else {
+                            inlineZoomScale = 2.6; inlineLastZoomScale = 2.6
+                        }
+                    }
                 }
                 // 左上：格局与种子复制铭牌
                 .overlay(alignment: .topLeading) {
@@ -1566,9 +1705,22 @@ struct NewWorldSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
                     .padding(10)
                 }
-                // 左下：全屏详览放大按钮 + 后台精绘微标
+                // 左下：展幅/巨幅切换 + 全屏详览放大按钮 + 缩放倍率
                 .overlay(alignment: .bottomLeading) {
                     HStack(spacing: 6) {
+                        Button {
+                            GameFeel.shared.tap()
+                            withAnimation(Motion.panel) { terrainFrameTier = (terrainFrameTier + 1) % 3 }
+                        } label: {
+                            Text(frameLabel)
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.ink)
+                                .padding(.horizontal, 9).frame(height: 30)
+                                .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                        }
+                        .buttonStyle(PressStyle())
+
                         Button {
                             GameFeel.shared.tap()
                             showFullPreview = true
@@ -1584,7 +1736,22 @@ struct NewWorldSheet: View {
                         }
                         .buttonStyle(PressStyle())
 
-                        if refiningExact {
+                        if inlineZoomScale > 1.04 {
+                            Button {
+                                GameFeel.shared.tap()
+                                withAnimation(Motion.tap) {
+                                    inlineZoomScale = 1.0; inlineLastZoomScale = 1.0
+                                    inlinePanOffset = .zero; inlineLastPanOffset = .zero
+                                }
+                            } label: {
+                                Text(String(format: "%.1f× 复原", inlineZoomScale))
+                                    .font(Theme.caption).monospacedDigit()
+                                    .foregroundStyle(Theme.seal)
+                                    .padding(.horizontal, 8).frame(height: 28)
+                                    .background(Theme.paperLight.opacity(0.94), in: Capsule())
+                            }
+                            .buttonStyle(PressStyle())
+                        } else if refiningExact {
                             HStack(spacing: 4) {
                                 ProgressView().controlSize(.mini).tint(Theme.gold)
                                 Text("精绘国界").font(Theme.sans(10.5)).foregroundStyle(Theme.ink2)
@@ -1883,7 +2050,7 @@ private struct AtlasFullPreviewSheet: View {
                         .gesture(
                             MagnificationGesture()
                                 .onChanged { val in
-                                    scale = max(1.0, min(4.0, lastScale * val))
+                                    scale = max(1.0, min(10.0, lastScale * val))
                                 }
                                 .onEnded { _ in
                                     lastScale = scale
@@ -1940,12 +2107,43 @@ private struct AtlasFullPreviewSheet: View {
                 .padding(14)
             }
             .overlay(alignment: .bottomLeading) {
-                Text(refiningExact ? "后台精绘 1:1 州郡国界中…" : "双指捏合最高 4× 放大 · 双击复原")
-                    .font(Theme.caption)
+                Text(refiningExact ? "后台精绘 1:1 州郡国界中…" : "双指捏合最高 10× 放大 · 当前 \(String(format: "%.1f×", scale)) · 双击复原")
+                    .font(Theme.caption).monospacedDigit()
                     .foregroundStyle(Theme.paperLight)
                     .padding(.horizontal, 10).padding(.vertical, 5)
                     .background(Theme.ink.opacity(0.58), in: Capsule())
                     .padding(14)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                HStack(spacing: 6) {
+                    Button {
+                        GameFeel.shared.tap()
+                        withAnimation(Motion.tap) {
+                            scale = max(1.0, scale / 1.6); lastScale = scale
+                            if scale <= 1.03 { offset = .zero; lastOffset = .zero }
+                        }
+                    } label: {
+                        InkIcon(glyph: .minus, size: 13.5, weight: 1.8)
+                            .foregroundStyle(Theme.ink)
+                            .frame(width: 36, height: 36)
+                            .background(Theme.paperLight.opacity(0.94), in: Circle())
+                    }
+                    .buttonStyle(PressStyle())
+
+                    Button {
+                        GameFeel.shared.tap()
+                        withAnimation(Motion.tap) {
+                            scale = min(10.0, scale * 1.6); lastScale = scale
+                        }
+                    } label: {
+                        InkIcon(glyph: .plus, size: 13.5, weight: 1.8)
+                            .foregroundStyle(Theme.ink)
+                            .frame(width: 36, height: 36)
+                            .background(Theme.paperLight.opacity(0.94), in: Circle())
+                    }
+                    .buttonStyle(PressStyle())
+                }
+                .padding(14)
             }
 
             EditorialDivider(inset: 0)
@@ -2797,5 +2995,17 @@ private struct FoundingCartoucheHeader: View, Equatable {
             }
         }
         .animation(Motion.panel, value: meta.title)
+    }
+}
+
+private struct OptionalFrameHeightModifier: ViewModifier {
+    let height: CGFloat?
+    let aspect: CGFloat
+    func body(content: Content) -> some View {
+        if let height {
+            content.frame(height: height)
+        } else {
+            content.aspectRatio(aspect, contentMode: .fit)
+        }
     }
 }

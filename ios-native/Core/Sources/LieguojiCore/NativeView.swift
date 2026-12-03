@@ -647,7 +647,12 @@ extension NativeEngine {
                 if !slim {
                     let unitKey = r.units[id].optionalString ?? "Infantry"
                     let baseSp = r.forceSpeed.armies[id].base.optionalNumber ?? 0
-                    let unitSp = CombatReader.unitSpeed(unitKey) * Regimes.unitSpeed(r, a.nationId.asString, unitKey) * Regimes.armySpeed(r, id, nation: a.nationId.asString) * (UnitKinds.enabled ? (1 + (Regimes.bonus(r, a.nationId.asString, "speed") ?? 0) / 100) * Regimes.rule(r, "march") * ForceMotion.appMarch * MilitaryDoctrines.marchSpeedMultiplier(r, nationId: a.nationId.asString) : 1)
+                    let provId = a.provinceId.asString
+                    let pIdx = pi[provId] ?? -1
+                    let unitSp = ForceMotion.effectiveAppUnitSpeed(
+                        r, armyId: id, nationId: a.nationId.asString, unitKey: unitKey,
+                        provinceId: provId, provinceIndex: pIdx, soa: nil
+                    )
                     let secPerTick = r.forceClock.secondsPerTick.optionalNumber ?? 0.05
                     let curLeg = max(0, min(max(0, tr.nodes.count - 1), tr.leg))
                     let remLegs = max(1, tr.nodes.count - 1 - curLeg)
@@ -723,7 +728,12 @@ extension NativeEngine {
                 let g = bridge.graph
                 let unitKey = r.units[id].optionalString ?? "Infantry"
                 let baseSp = r.forceSpeed.armies[id].base.optionalNumber ?? 0
-                let unitSp = CombatReader.unitSpeed(unitKey) * Regimes.unitSpeed(r, a.nationId.asString, unitKey) * Regimes.armySpeed(r, id, nation: a.nationId.asString) * (UnitKinds.enabled ? (1 + (Regimes.bonus(r, a.nationId.asString, "speed") ?? 0) / 100) * Regimes.rule(r, "march") * ForceMotion.appMarch * MilitaryDoctrines.marchSpeedMultiplier(r, nationId: a.nationId.asString) : 1)
+                let provId = a.provinceId.asString
+                let pIdx = pi[provId] ?? -1
+                let unitSp = ForceMotion.effectiveAppUnitSpeed(
+                    r, armyId: id, nationId: a.nationId.asString, unitKey: unitKey,
+                    provinceId: provId, provinceIndex: pIdx, soa: nil
+                )
                 let secPerTick = r.forceClock.secondsPerTick.optionalNumber ?? 0.05
                 let curLeg = max(0, min(tr.nodes.count - 1, tr.leg))
                 let curCell = tr.nodes[curLeg]

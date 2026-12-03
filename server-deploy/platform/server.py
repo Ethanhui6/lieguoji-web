@@ -111,7 +111,7 @@ DEFAULT_RELEASE_NOTES: list[str] = [
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
-    "version": 31,
+    "version": 35,
     "notice": "",
     "computeHost": COMPUTE_HOST,
     "pace": {"1": 1, "2": 1, "4": 2, "8": 4, "16": 8, "32": 16, "64": 32},
@@ -126,6 +126,8 @@ DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
         "奥克兰都会区": "奥克兰",
         "华盛顿哥伦比亚特": "华盛顿",
         "南浦特别": "南浦",
+        "堺市": "堺港",
+        "堺": "堺港",
     },
     "tuning": {
         "lethality": 2.35,
@@ -591,18 +593,18 @@ DEFAULT_RELEASE: dict[str, Any] = {
     "forceUpdate": False,
     "maintenance": False,
     "maintenanceMessage": "九州云服正在例行修缮，稍候片刻即可重登。",
-    "releaseDate": "2026-12-02",
-    "ipaSizeMB": 49.49,
-    "ipaSha256": "037310b11df471a2b4ebd049557ccd43d39673d8d8418153b7c41e366944bfe7",
+    "releaseDate": "2026-12-03",
+    "ipaSizeMB": 50.23,
+    "ipaSha256": "01c35100db3d36b751632f3ea9bb7138a3f6a5fcf4555e29d3074d0d8dfac965",
     "downloadUrl": f"https://github.com/Ethanhui6/lieguoji-web/releases/tag/v{DEFAULT_LATEST_VERSION}",
     "directIpaUrl": build_default_ipa_mirrors(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD)[0],
     "ipaMirrors": build_default_ipa_mirrors(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD),
     "webDownloadUrl": f"http://{PUBLIC_HOST}/download",
     "releaseNotes": list(DEFAULT_RELEASE_NOTES),
     "hotpatch": {
-        "patchVersion": 34,
+        "patchVersion": 35,
         "updatedAt": int(time.time() * 1000),
-        "summary": "v17.1.1 九一八现代名录净化 × 标准架空 1:1 预览对齐 × 根治 99% 卡顿 × 商船匀速航行 × 云服 v21 对齐保护",
+        "summary": "v18.0.0 纯正中文城市名净化 × 外部地图真落地 × 1×–12× 可伸缩预览 × 零重影与史实事件大修 × 海战与 8 路极速热更",
         "sha256": compute_hotpatch_sha(DEFAULT_HOTPATCH_CONFIG),
         "config": DEFAULT_HOTPATCH_CONFIG,
     },

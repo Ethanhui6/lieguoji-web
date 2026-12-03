@@ -191,6 +191,7 @@ public enum MilitaryDoctrines {
             if sid.contains("germany") || sid.contains("prussia") || sid == "west_germany" { return .blitzkrieg }
             if sid.contains("ussr") || sid.contains("soviet") { return .deepBattle }
             if sid.contains("japan") || sid.contains("kwantung") || sid.contains("usa") || sid == "us_pacific" { return .carrierTaskForce }
+            if sid == "northeast" && sc == "china_1931" { return .grandBattleplan }
             if sid.contains("china") || sid.contains("roc") || sid.contains("cpc") || sid.contains("yanan") || sid.contains("northeast") || sid.contains("soviet_cn") || sid.contains("shanxi") || sid.contains("guangxi") || sid.contains("sichuan") {
                 return .protractedGuerrilla
             }

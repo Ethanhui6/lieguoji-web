@@ -16,6 +16,7 @@ COPY ios-native/Resources/World/cultures.json /app/World/cultures.json
 RUN mkdir -p /data/saves
 ENV LGJ_PORT=8765 \
     LGJ_EXTRA_PORTS=443,8443 \
+    LGJ_ENABLE_UDP=1 \
     LGJ_UDP_PORT=8767 \
     LGJ_MAX_KBPS=2480 \
     LGJ_ATLAS_DIR=/app/HistoricalAtlas \

@@ -567,7 +567,7 @@ private struct HistoricalScenarioCard: View {
                 )
 
                 LinearGradient(
-                    colors: [Color.black.opacity(0.0), Color.black.opacity(0.45)],
+                    colors: [Theme.ink.opacity(0.0), Theme.ink.opacity(0.45)],
                     startPoint: .top,
                     endPoint: .bottom
                 )

@@ -16,6 +16,7 @@ extension HistoricalEvents {
         + expandedEventsV171
         + expandedEventsV175
         + expandedEventsV176
+        + expandedEventsV181
     )
 
     /// v17.4.0 全面审计 271+ 历史事件（#078 / #095 / #096 / #097 / #098）：
@@ -969,12 +970,12 @@ extension HistoricalEvents {
             headline: "炮轰北大营！日本关东军悍然发动九一八事变",
             dateLabel: "1931 年 9 月 18 日",
             body: "日本关东军自行炸毁沈阳北郊柳条湖一段南满铁路并诬陷中国守军，随即连夜炮轰北大营、攻占沈阳，拉开中国人民十四年浴血抗战的序幕！",
-            effectSummary: "史实：关东军袭占沈阳/锦州要冲并对东北军开战；架空：东北军誓死守土、中央军提前出关全面抗战！",
+            effectSummary: "史实：东北军深陷【不抵抗令】、关东军凭【南满铁道先手】袭占沈阳/锦州/营口/辽阳四要冲并极速推进东三省；架空：废除不抵抗令、中央军提前出关死战！",
             illustration: "event_mukden_1931",
             actorSpecId: "japan", targetSpecId: "northeast",
             choices: [
-                Choice(title: "关东军突袭沈阳 · 局部事变（史实）", subtitle: "沈阳与南满要冲沦陷，日军向东北军宣战并锁战防异常停火，同时驻沪十九路军进入戒备", isHistorical: true, effectCode: "cede_region:northeast:japan:沈阳/锦州:2|buff:japan:关东军突袭:24:0:1.22:12:110|war:japan:northeast:0|lock_war:japan:northeast:1937|deploy_army:japan:旅大/沈阳/平壤:18000:Infantry:日本关东军第一师团|deploy_army:roc:上海/苏州:16000:Infantry:国民革命军第十九路军|gold_months:japan:-1|tension:18"),
-                Choice(title: "东北军全军死战 · 国民政府挥师出关（架空）", subtitle: "张学良誓死守土，全面抗战提前六年打响并锁战抗敌！", isHistorical: false, effectCode: "buff:northeast:誓死守卫白山黑水:20:30:1.12:0:160|ally:roc:northeast|war:japan:northeast:0|war:roc:japan:0|lock_war:japan:northeast:1945|lock_war:japan:roc:1945|deploy_army:roc:上海/北平:20000:Infantry:国民革命军出关援军|gold_months:roc:-2|tension:24"),
+                Choice(title: "关东军突袭沈阳 · 局部事变（史实）", subtitle: "东北军受【不抵抗令】掣肘，关东军沿南满铁路袭占辽南四要冲并精锐猛进，数月席卷东三省", isHistorical: true, effectCode: "cede_region:northeast:japan:沈阳/锦州/营口/辽阳:4|spirit:japan:spirit_kwantung_rail_blitz:260|spirit:northeast:spirit_non_resistance_1931:200|buff:japan:关东军铁道突袭:36:10:1.25:15:180|war:japan:northeast:0|lock_war:japan:northeast:1937|deploy_army:japan:沈阳/旅大/长春:28000:Infantry:日本关东军主力突击师团|deploy_army:roc:上海/苏州:16000:Infantry:国民革命军第十九路军|morale:northeast:-22|gold_months:japan:-1|tension:18"),
+                Choice(title: "东北军全军死战 · 国民政府挥师出关（架空）", subtitle: "立即废除【不抵抗令】，张学良誓死守土、全面抗战提前六年打响并锁战抗敌！", isHistorical: false, effectCode: "remove_spirit:northeast:spirit_non_resistance_1931|remove_spirit:roc:spirit_warlord_fragmentation_1931|spirit:northeast:spirit_northeast_anti_japan_volunteers:260|buff:northeast:誓死守卫白山黑水:20:30:1.12:0:160|ally:roc:northeast|war:japan:northeast:0|war:roc:japan:0|lock_war:japan:northeast:1945|lock_war:japan:roc:1945|deploy_army:roc:上海/北平:20000:Infantry:国民革命军出关援军|gold_months:roc:-2|tension:24"),
                 Choice(title: "外交妥协划定南满缓冲区（架空）", subtitle: "东北军忍辱割让辽南换取喘息整军", isHistorical: false, effectCode: "cede:northeast:japan:30|pact:japan:northeast:1|morale:northeast:-15|tension:10"),
             ]
         ))
@@ -1023,8 +1024,8 @@ extension HistoricalEvents {
             illustration: "event_manchukuo_1932",
             actorSpecId: "japan", targetSpecId: "northeast",
             choices: [
-                Choice(title: "在长春扶植成立「伪满洲国」（史实）", subtitle: "已占领的东北要冲划建伪满洲国并协同日军继续南进华北", isHistorical: true, effectCode: "create_puppet:japan:northeast:manchukuo:伪满洲国:#B7950B:长春/沈阳/哈尔滨:75:爱新觉罗·溥仪:执政|lock_war:japan:northeast:1937|ic:japan:24|gold:japan:300|tension:12"),
-                Choice(title: "放弃扶植溥仪 · 划为关东军军管直辖区（架空）", subtitle: "辽吉要地直归日本军管，东北军民抗日义勇军士气激增", isHistorical: false, effectCode: "cede_region:northeast:japan:长春/哈尔滨:3|lock_war:japan:northeast:1937|ic:japan:16|morale:northeast:18|tension:16"),
+                Choice(title: "在长春扶植成立「伪满洲国」（史实）", subtitle: "已占领的东北要冲划建伪满洲国，日本获【满铁重工与煤铁掠夺】精神并继续南压华北", isHistorical: true, effectCode: "create_puppet:japan:northeast:manchukuo:伪满洲国:#B7950B:长春/沈阳/哈尔滨:75:爱新觉罗·溥仪:执政|spirit:japan:spirit_manchuria_heavy_industry:0|remove_spirit:northeast:spirit_non_resistance_1931|spirit:northeast:spirit_northeast_anti_japan_volunteers:0|lock_war:japan:northeast:1937|ic:japan:24|gold:japan:300|tension:12"),
+                Choice(title: "放弃扶植溥仪 · 划为关东军军管直辖区（架空）", subtitle: "辽吉要地直归日本军管，东北军民抗日义勇军士气激增", isHistorical: false, effectCode: "cede_region:northeast:japan:长春/哈尔滨:3|spirit:japan:spirit_manchuria_heavy_industry:0|remove_spirit:northeast:spirit_non_resistance_1931|spirit:northeast:spirit_northeast_anti_japan_volunteers:0|lock_war:japan:northeast:1937|ic:japan:16|morale:northeast:18|tension:16"),
             ],
             conditions: [
                 .anyOf([
@@ -1087,8 +1088,8 @@ extension HistoricalEvents {
             illustration: "scroll_songhu_1937",
             actorSpecId: "roc", targetSpecId: nil,
             choices: [
-                Choice(title: "整训德械调整师与兵工扩产（史实）", subtitle: "中央军精锐火力与防御显著增强", isHistorical: true, effectCode: "ic:roc:22|gold:roc:240|buff:roc:德械调整师:16:18:1.05:0:180"),
-                Choice(title: "同步扩建西南重工与自主炮兵学院（架空）", subtitle: "立足持久抗战，提前把军工核心迁往大后方巴蜀", isHistorical: false, effectCode: "ic:roc:18|ic:sichuan:16|gold:sichuan:350|buff:roc:后方重工整编:12:24:1.04:0:200"),
+                Choice(title: "整训德械调整师与兵工扩产（史实）", subtitle: "激活【德械调整师整训】精神，中央军精锐火力与防御显著增强", isHistorical: true, effectCode: "spirit:roc:spirit_german_reorganized_divisions:360|ic:roc:22|gold:roc:240|buff:roc:德械调整师:16:18:1.05:0:180"),
+                Choice(title: "同步扩建西南重工与自主炮兵学院（架空）", subtitle: "立足持久抗战，提前把军工核心迁往大后方巴蜀", isHistorical: false, effectCode: "spirit:roc:spirit_chongqing_war_capital:0|ic:roc:18|ic:sichuan:16|gold:sichuan:350|buff:roc:后方重工整编:12:24:1.04:0:200"),
             ]
         ))
         out.append(EventSpec(
@@ -1119,7 +1120,7 @@ extension HistoricalEvents {
             illustration: "event_xian_1936",
             actorSpecId: "roc", targetSpecId: "cpc",
             choices: [
-                Choice(title: "和平解决西安事变、一致对外（史实）", subtitle: "全面停止各省内战，全民族结成抗日统一战线", isHistorical: true, effectCode: "peace:roc:cpc|peace:roc:northeast|peace:roc:shanxi|peace:roc:guangxi|peace:roc:sichuan|peace:roc:yunnan|ally:roc:cpc|ally:roc:northeast|ally:roc:shanxi|ally:roc:guangxi|ally:roc:sichuan|ally:roc:yunnan"),
+                Choice(title: "和平解决西安事变、一致对外（史实）", subtitle: "解除【派系割据 · 军令不一】，全面停止各省内战，全民族结成抗日统一战线", isHistorical: true, effectCode: "remove_spirit:roc:spirit_warlord_fragmentation_1931|spirit:roc:spirit_united_front_1937:0|peace:roc:cpc|peace:roc:northeast|peace:roc:shanxi|peace:roc:guangxi|peace:roc:sichuan|peace:roc:yunnan|ally:roc:cpc|ally:roc:northeast|ally:roc:shanxi|ally:roc:guangxi|ally:roc:sichuan|ally:roc:yunnan"),
                 Choice(title: "继续内斗消耗（架空）", subtitle: "错失团结御侮良机，抗战局势雪上加霜", isHistorical: false, effectCode: "tension:8"),
             ]
         ))
@@ -1135,7 +1136,7 @@ extension HistoricalEvents {
             illustration: "event_marco_polo_1937",
             actorSpecId: "japan", targetSpecId: "roc",
             choices: [
-                Choice(title: "全民族抗战 · 誓死御侮（史实）", subtitle: "抗日民族统一战线正式锁定，全面抗战绝不中途停火", isHistorical: true, effectCode: "peace:roc:cpc|ally:roc:cpc|ally:roc:shanxi|ally:roc:guangxi|ally:roc:sichuan|ally:roc:yunnan|war:japan:roc:1|war:japan:cpc:1|lock_war:japan:roc:1945|lock_war:japan:cpc:1945|deploy_army:cpc:延安/太原/西安:22000:Infantry:国民革命军第八路军|deploy_army:roc:北平/天津/南京:24000:Infantry:第二十九军北平守军|assault_city:japan:roc:北平/天津:24000:Infantry:日军华北方面军|law:roc:econ_war|law:roc:draft_extensive|buff:roc:淞沪与持久抗战:14:32:1.05:0:240|buff:cpc:敌后游击烽火:20:36:1.18:0:240|tension:25"),
+                Choice(title: "全民族抗战 · 誓死御侮（史实）", subtitle: "解除派系割据并激活【全民族抗日统一战线】与【论持久战】，全面抗战绝不中途停火", isHistorical: true, effectCode: "remove_spirit:roc:spirit_warlord_fragmentation_1931|spirit:roc:spirit_united_front_1937:0|spirit:cpc:spirit_protracted_war_guerrilla:0|peace:roc:cpc|ally:roc:cpc|ally:roc:shanxi|ally:roc:guangxi|ally:roc:sichuan|ally:roc:yunnan|war:japan:roc:1|war:japan:cpc:1|lock_war:japan:roc:1945|lock_war:japan:cpc:1945|deploy_army:cpc:延安/太原/西安:22000:Infantry:国民革命军第八路军|deploy_army:roc:北平/天津/南京:24000:Infantry:第二十九军北平守军|assault_city:japan:roc:北平/天津:24000:Infantry:日军华北方面军|law:roc:econ_war|law:roc:draft_extensive|buff:roc:淞沪与持久抗战:14:32:1.05:0:240|buff:cpc:敌后游击烽火:20:36:1.18:0:240|tension:25"),
                 Choice(title: "华北局部妥协退让（架空）", subtitle: "割让华北换取短暂喘息，士气受挫", isHistorical: false, effectCode: "cede:roc:japan:15|tension:10"),
             ],
             conditions: [
@@ -1158,8 +1159,8 @@ extension HistoricalEvents {
             illustration: "scroll_songhu_1937",
             actorSpecId: "roc", targetSpecId: "japan",
             choices: [
-                Choice(title: "寸土不让 · 德械主力血战大上海（史实）", subtitle: "双方重兵齐聚沪上展开惨烈会战，粉碎三月亡华妄想", isHistorical: true, effectCode: "war:japan:roc:1|lock_war:japan:roc:1945|deploy_army:roc:上海/苏州/南京:28000:Infantry:中央军第八十七八十八德械师|assault_city:japan:roc:上海:26000:Infantry:日军松井上海派遣军|ic:roc:20|morale:roc:20|morale:sichuan:18|morale:guangxi:18|buff:roc:四行仓库壮志:12:28:1.0:0:150"),
-                Choice(title: "依托京沪纵深逐次节节抵抗（架空）", subtitle: "在太湖—南京沿线部署德械精锐构筑持久防线", isHistorical: false, effectCode: "war:japan:roc:1|lock_war:japan:roc:1945|deploy_army:roc:南京/苏州/上海:24000:Infantry:京沪德械纵深兵团|assault_city:japan:roc:上海:22000:Infantry:日军上海派遣军|buff:roc:江南纵深节节抗击:18:32:1.10:0:180|gold:roc:420|morale:roc:16"),
+                Choice(title: "寸土不让 · 德械主力血战大上海（史实）", subtitle: "激活【淞沪血肉长城 · 工业内迁】，双方重兵齐聚沪上展开惨烈会战", isHistorical: true, effectCode: "spirit:roc:spirit_songhu_flesh_wall:240|war:japan:roc:1|lock_war:japan:roc:1945|deploy_army:roc:上海/苏州/南京:28000:Infantry:中央军第八十七八十八德械师|assault_city:japan:roc:上海:26000:Infantry:日军松井上海派遣军|ic:roc:20|morale:roc:20|morale:sichuan:18|morale:guangxi:18|buff:roc:四行仓库壮志:12:28:1.0:0:150"),
+                Choice(title: "依托京沪纵深逐次节节抵抗（架空）", subtitle: "在太湖—南京沿线部署德械精锐构筑持久防线", isHistorical: false, effectCode: "spirit:roc:spirit_fortress_homeland:220|war:japan:roc:1|lock_war:japan:roc:1945|deploy_army:roc:南京/苏州/上海:24000:Infantry:京沪德械纵深兵团|assault_city:japan:roc:上海:22000:Infantry:日军上海派遣军|buff:roc:江南纵深节节抗击:18:32:1.10:0:180|gold:roc:420|morale:roc:16"),
             ],
             conditions: [.eventFired("marco_polo_1937"), .atWar("japan", "roc")],
             maxYear: 1941

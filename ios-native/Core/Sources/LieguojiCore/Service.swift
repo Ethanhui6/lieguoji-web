@@ -955,6 +955,14 @@ public final class EngineService {
             let oIdx = int("overlord"), vIdx = int("vassal")
             guard nations.indices.contains(oIdx), nations.indices.contains(vIdx) else { return Reply(ok: false, reason: "宗主或附庸不存在。") }
             return command(HistoricalDepthV176.annexVassal(e.run, overlordId: nations[oIdx].id.asString, vassalId: nations[vIdx].id.asString))
+        case "nationalSpirits":
+            guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
+            let idx = int("n")
+            let nations = e.run.world.nations.asArray
+            guard nations.indices.contains(idx) else { return Reply(ok: false, reason: "目标国家不存在。") }
+            let snap = NationalSpirits.snapshot(e.run, nationId: nations[idx].id.asString)
+            let encoded = (try? JSONEncoder().encode(snap)) ?? Data("{}".utf8)
+            return data(encoded)
         case "historicalEventStatuses":
             guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
             struct TrackerPayload: Codable {

@@ -1,0 +1,735 @@
+{
+  "version": 14,
+  "build": 226,
+  "count": 49,
+  "spirits": [
+    {
+      "id": "spirit_non_resistance_1931",
+      "name": "不抵抗令 · 奉天防务空虚",
+      "badge": "危",
+      "category": "crisis",
+      "isNegative": true,
+      "description": "中原大战后东北军主力十余万驻防关内平津，九一八骤起之际奉命「绝对不抵抗、力避冲突」，关外各营仓促失措、城防瓦解，导致东三省在数月内迅速沦陷。",
+      "modifiers": {
+        "attackPct": -32,
+        "defensePct": -46,
+        "speedMult": 0.86,
+        "siegeMult": 0.72,
+        "fortResistMult": 0.42,
+        "supplyDrainMult": 1.25,
+        "manpowerMult": 0.58,
+        "moraleRecoveryDelta": -3,
+        "moraleCap": 58,
+        "surrenderResistPct": -40
+      }
+    },
+    {
+      "id": "spirit_kwantung_rail_blitz",
+      "name": "南满铁道先手 · 关东军铁蹄",
+      "badge": "袭",
+      "category": "military",
+      "isNegative": false,
+      "description": "日本依托旅大租借地与南满铁路干线，以高度协同的常备甲种师团与装甲列车突击东北重镇，迅速切断奉天—长春—哈尔滨交通枢纽。",
+      "modifiers": {
+        "attackPct": 42,
+        "defensePct": 12,
+        "speedMult": 1.26,
+        "siegeMult": 1.85,
+        "navalPct": 15,
+        "supplyDrainMult": 0.76,
+        "moraleRecoveryDelta": 2
+      }
+    },
+    {
+      "id": "spirit_imperial_staff_corps",
+      "name": "近代陆海参谋体制",
+      "badge": "武",
+      "category": "military",
+      "isNegative": false,
+      "description": "完整近代化军校体系、重炮旅团配属与陆海航空队联合参谋制度，在侵华前期形成显著火力与组织代差。",
+      "modifiers": {
+        "attackPct": 22,
+        "defensePct": 10,
+        "siegeMult": 1.32,
+        "navalPct": 24,
+        "icMult": 1.15,
+        "researchMult": 1.12
+      }
+    },
+    {
+      "id": "spirit_warlord_fragmentation_1931",
+      "name": "派系割据 · 军令不一",
+      "badge": "裂",
+      "category": "political",
+      "isNegative": true,
+      "description": "九一八前夕国民政府与桂、晋、川、滇及地方实力派彼此提防，财政分散、军械制式庞杂，短期难以形成统一对日国防动员。",
+      "modifiers": {
+        "attackPct": -14,
+        "defensePct": -12,
+        "fortResistMult": 0.85,
+        "icMult": 0.84,
+        "manpowerMult": 0.82,
+        "taxMult": 0.85,
+        "researchMult": 0.85
+      }
+    },
+    {
+      "id": "spirit_manchuria_heavy_industry",
+      "name": "满铁重工与煤铁掠夺",
+      "badge": "工",
+      "category": "economy",
+      "isNegative": false,
+      "description": "强占鞍山制铁、抚顺煤矿与本溪钢铁，以东北资源支撑关东军扩编与后续南下侵华战争机器。",
+      "modifiers": {
+        "icMult": 1.26,
+        "taxMult": 1.18,
+        "supplyDrainMult": 0.88,
+        "manpowerMult": 1.1
+      }
+    },
+    {
+      "id": "spirit_northeast_anti_japan_volunteers",
+      "name": "白山黑水 · 东北抗日义勇军",
+      "badge": "义",
+      "category": "military",
+      "isNegative": false,
+      "description": "马占山江桥抗战与东北抗联在林海雪原坚持游击破袭，不断骚扰日伪铁路运输与后方补给。",
+      "modifiers": {
+        "defensePct": 18,
+        "enemySupplyDrainMult": 1.35,
+        "moraleRecoveryDelta": 2,
+        "surrenderResistPct": 25
+      }
+    },
+    {
+      "id": "spirit_german_reorganized_divisions",
+      "name": "德械调整师整训",
+      "badge": "械",
+      "category": "military",
+      "isNegative": false,
+      "description": "经德国顾问团整编的中央军教导总队、87/88 师配备德式钢盔与榴弹炮，大幅提升正面战场阵地防御与反击火力。",
+      "modifiers": {
+        "attackPct": 18,
+        "defensePct": 22,
+        "siegeMult": 1.15,
+        "fortResistMult": 1.18,
+        "icMult": 1.12,
+        "researchMult": 1.15
+      }
+    },
+    {
+      "id": "spirit_united_front_1937",
+      "name": "全民族抗日统一战线",
+      "badge": "魂",
+      "category": "political",
+      "isNegative": false,
+      "description": "地无分南北，人无分老幼，皆有守土抗战之责！全国各派系停止内耗一致对外，彻底扭转战局意志。",
+      "modifiers": {
+        "attackPct": 12,
+        "defensePct": 30,
+        "fortResistMult": 1.35,
+        "enemySupplyDrainMult": 1.35,
+        "manpowerMult": 1.48,
+        "moraleRecoveryDelta": 3.5,
+        "surrenderResistPct": 65
+      }
+    },
+    {
+      "id": "spirit_protracted_war_guerrilla",
+      "name": "论持久战 · 敌后人民战争",
+      "badge": "久",
+      "category": "logistics",
+      "isNegative": false,
+      "description": "依托广阔农村与太行/吕梁/华中敌后根据地开展地道战、破袭战，把侵略军钉死在铁路孤点与补给线上。",
+      "modifiers": {
+        "defensePct": 28,
+        "speedMult": 1.12,
+        "enemySupplyDrainMult": 1.65,
+        "manpowerMult": 1.32,
+        "moraleRecoveryDelta": 3,
+        "surrenderResistPct": 55
+      }
+    },
+    {
+      "id": "spirit_songhu_flesh_wall",
+      "name": "淞沪血肉长城 · 工业内迁",
+      "badge": "沪",
+      "category": "military",
+      "isNegative": false,
+      "description": "七十万中国将士以血肉抵挡日军海空重炮三月，粉碎「三月亡华」狂言，掩护沪宁工厂与高校沿长江迁往西南大后方。",
+      "modifiers": {
+        "defensePct": 26,
+        "fortResistMult": 1.42,
+        "icMult": 1.18,
+        "moraleRecoveryDelta": 2.5,
+        "surrenderResistPct": 35
+      }
+    },
+    {
+      "id": "spirit_overextended_china_quagmire",
+      "name": "战线过长 · 华中持久泥潭",
+      "badge": "陷",
+      "category": "logistics",
+      "isNegative": true,
+      "description": "深入长江中游与西南山地后，日军补给线绵延数千里且屡遭敌后破袭，兵员补充吃紧、速战速决战略彻底破产。",
+      "modifiers": {
+        "attackPct": -12,
+        "speedMult": 0.88,
+        "siegeMult": 0.8,
+        "supplyDrainMult": 1.52,
+        "manpowerMult": 0.82
+      }
+    },
+    {
+      "id": "spirit_chongqing_war_capital",
+      "name": "陪都重庆 · 愈炸愈强",
+      "badge": "渝",
+      "category": "economy",
+      "isNegative": false,
+      "description": "依托巴蜀天险与防空洞兵工厂体系，在连年大轰炸下坚持生产与动员，维系大后方战略中枢。",
+      "modifiers": {
+        "defensePct": 20,
+        "fortResistMult": 1.3,
+        "icMult": 1.24,
+        "taxMult": 1.12,
+        "surrenderResistPct": 50
+      }
+    },
+    {
+      "id": "spirit_hump_airlift_lend_lease",
+      "name": "驼峰航线与滇缅援华",
+      "badge": "援",
+      "category": "logistics",
+      "isNegative": false,
+      "description": "飞越喜马拉雅雪峰的空中生命线与美械驻印远征军装备源源不断运抵西南，显著补强中国军队火力与工业产能。",
+      "modifiers": {
+        "attackPct": 18,
+        "siegeMult": 1.24,
+        "supplyDrainMult": 0.82,
+        "icMult": 1.22,
+        "researchMult": 1.18
+      }
+    },
+    {
+      "id": "spirit_hundred_regiments_sabotage",
+      "name": "百团大战 · 交通总破袭",
+      "badge": "破",
+      "category": "military",
+      "isNegative": false,
+      "description": "华北敌后百余团同时向正太、同蒲、平汉铁路发动总破袭，沉重打击日军囚笼政策与华北补给网。",
+      "modifiers": {
+        "attackPct": 24,
+        "speedMult": 1.14,
+        "siegeMult": 1.22,
+        "enemySupplyDrainMult": 1.4,
+        "moraleRecoveryDelta": 2.5
+      }
+    },
+    {
+      "id": "spirit_ichigo_last_gasp",
+      "name": "一号作战 · 孤注一掷",
+      "badge": "搏",
+      "category": "military",
+      "isNegative": false,
+      "description": "日军倾尽在华机动兵力打通平汉粤汉大陆交通线，短期突击锋利但后勤与本土防空彻底空虚。",
+      "modifiers": {
+        "attackPct": 26,
+        "siegeMult": 1.32,
+        "defensePct": -14,
+        "supplyDrainMult": 1.35,
+        "manpowerMult": 0.85
+      }
+    },
+    {
+      "id": "spirit_wehrmacht_blitzkrieg",
+      "name": "闪电战装甲集群",
+      "badge": "闪",
+      "category": "military",
+      "isNegative": false,
+      "description": "装甲师、摩托化步兵与斯图卡俯冲轰炸机高度协同，以电台指挥实现高速穿插合围与瞬间瓦解敌军防线。",
+      "modifiers": {
+        "attackPct": 36,
+        "speedMult": 1.22,
+        "siegeMult": 1.72,
+        "supplyDrainMult": 0.9,
+        "moraleRecoveryDelta": 2
+      }
+    },
+    {
+      "id": "spirit_poland_corridor_shock",
+      "name": "走廊孤悬 · 三面受敌",
+      "badge": "孤",
+      "category": "crisis",
+      "isNegative": true,
+      "description": "波兰西、北、南三面被德军与斯洛伐克包围，机械化严重不足且英法在西线按兵不动，本土防线难以抵挡装甲合围。",
+      "modifiers": {
+        "attackPct": -16,
+        "defensePct": -28,
+        "fortResistMult": 0.62,
+        "speedMult": 0.9,
+        "moraleCap": 72
+      }
+    },
+    {
+      "id": "spirit_maginot_mentality",
+      "name": "马奇诺守势迷思",
+      "badge": "僵",
+      "category": "crisis",
+      "isNegative": true,
+      "description": "法军高层沉迷一战堑壕消耗战，装甲分散配属步兵且指挥链僵化迟钝，阿登森林被突破后迅速陷入战略混乱。",
+      "modifiers": {
+        "attackPct": -22,
+        "defensePct": -24,
+        "speedMult": 0.86,
+        "fortResistMult": 0.72,
+        "moraleRecoveryDelta": -2,
+        "moraleCap": 70,
+        "surrenderResistPct": -35
+      }
+    },
+    {
+      "id": "spirit_benelux_unprepared",
+      "name": "中立幻想 · 军备薄弱",
+      "badge": "弱",
+      "category": "crisis",
+      "isNegative": true,
+      "description": "低地国家长期奉行中立政策、缺乏纵深与重型反坦克火力，面对德军空降夺桥与装甲突击难以独自反攻。",
+      "modifiers": {
+        "attackPct": -35,
+        "defensePct": -30,
+        "fortResistMult": 0.6,
+        "manpowerMult": 0.72
+      }
+    },
+    {
+      "id": "spirit_great_purge_aftermath",
+      "name": "军官团大清洗创伤",
+      "badge": "肃",
+      "category": "crisis",
+      "isNegative": true,
+      "description": "战前大批经验丰富的红军师团级指挥官遭到撤换，初期协同混乱、前线部队极易被装甲钳形攻势合围。",
+      "modifiers": {
+        "attackPct": -24,
+        "defensePct": -22,
+        "fortResistMult": 0.74,
+        "speedMult": 0.92,
+        "moraleCap": 72
+      }
+    },
+    {
+      "id": "spirit_great_patriotic_war",
+      "name": "伟大卫国战争 · 钢铁洪流",
+      "badge": "卫",
+      "category": "military",
+      "isNegative": false,
+      "description": "工厂东迁乌拉尔、T-34 坦克日夜下线与全民族背水反攻，红军在莫斯科与伏尔加河畔实现史诗逆转。",
+      "modifiers": {
+        "attackPct": 26,
+        "defensePct": 32,
+        "siegeMult": 1.3,
+        "fortResistMult": 1.38,
+        "enemySupplyDrainMult": 1.48,
+        "icMult": 1.38,
+        "manpowerMult": 1.55,
+        "moraleRecoveryDelta": 3.5,
+        "surrenderResistPct": 75
+      }
+    },
+    {
+      "id": "spirit_general_winter_russia",
+      "name": "俄国严冬 · 焦土断供",
+      "badge": "冬",
+      "category": "logistics",
+      "isNegative": false,
+      "description": "零下四十度暴风雪冻结机械润滑油与铁道补给，配合纵深焦土战略令入侵者非战斗减员暴增。",
+      "modifiers": {
+        "defensePct": 22,
+        "enemySupplyDrainMult": 1.85,
+        "supplyDrainMult": 0.8
+      }
+    },
+    {
+      "id": "spirit_battle_of_britain_radar",
+      "name": "不列颠之盾 · 雷达防空网",
+      "badge": "空",
+      "category": "military",
+      "isNegative": false,
+      "description": "本土防空雷达链与皇家空军喷火战机击退海狮计划，皇家海军牢牢扼守英吉利海峡制海权。",
+      "modifiers": {
+        "defensePct": 26,
+        "fortResistMult": 1.35,
+        "navalPct": 30,
+        "researchMult": 1.18,
+        "surrenderResistPct": 60
+      }
+    },
+    {
+      "id": "spirit_arsenal_of_democracy",
+      "name": "民主国家兵工厂",
+      "badge": "产",
+      "category": "economy",
+      "isNegative": false,
+      "description": "北美庞大汽车与造船工业全面转产坦克、重轰炸机与埃塞克斯级航母，为全球反法西斯盟友提供源源不断物资。",
+      "modifiers": {
+        "attackPct": 16,
+        "siegeMult": 1.26,
+        "navalPct": 28,
+        "icMult": 1.5,
+        "taxMult": 1.35,
+        "researchMult": 1.28
+      }
+    },
+    {
+      "id": "spirit_two_front_attrition",
+      "name": "两线作战 · 燃油告罄",
+      "badge": "枯",
+      "category": "crisis",
+      "isNegative": true,
+      "description": "东线血肉磨坊与西线盟军大轰炸双重夹击，合成燃油与老兵源枯竭，装甲突击锐气大减。",
+      "modifiers": {
+        "attackPct": -14,
+        "speedMult": 0.88,
+        "supplyDrainMult": 1.45,
+        "icMult": 0.82,
+        "manpowerMult": 0.78
+      }
+    },
+    {
+      "id": "spirit_pacific_tora_blitz",
+      "name": "南云机动舰队 · 太平洋奇袭",
+      "badge": "海",
+      "category": "military",
+      "isNegative": false,
+      "description": "六艘正规航母组成的联合舰队第一航空舰队协同两栖陆战队，在太平洋开战首半年横扫南洋群岛。",
+      "modifiers": {
+        "attackPct": 24,
+        "speedMult": 1.18,
+        "siegeMult": 1.4,
+        "navalPct": 40,
+        "supplyDrainMult": 0.86
+      }
+    },
+    {
+      "id": "spirit_midway_island_hopping",
+      "name": "蛙跳战术 · 制海反攻",
+      "badge": "跃",
+      "category": "military",
+      "isNegative": false,
+      "description": "破译密码并掌握中太平洋制海制空权后，美军以航母特混编队逐岛跃进，直逼日本本土海上生命线。",
+      "modifiers": {
+        "attackPct": 26,
+        "siegeMult": 1.35,
+        "navalPct": 38,
+        "supplyDrainMult": 0.82
+      }
+    },
+    {
+      "id": "spirit_dunkirk_spirit",
+      "name": "敦刻尔克奇迹 · 决不投降",
+      "badge": "志",
+      "category": "political",
+      "isNegative": false,
+      "description": "三十三万远征军老兵成功撤回英伦，保留了反攻欧洲大陆的种子与不屈斗志。",
+      "modifiers": {
+        "defensePct": 18,
+        "manpowerMult": 1.22,
+        "moraleRecoveryDelta": 3,
+        "surrenderResistPct": 50
+      }
+    },
+    {
+      "id": "spirit_french_resistance_ff",
+      "name": "自由法国与敌后抵抗运动",
+      "badge": "复",
+      "category": "political",
+      "isNegative": false,
+      "description": "海外领土集结自由法国军团，本土抵抗组织持续破坏占领军铁道与电讯。",
+      "modifiers": {
+        "attackPct": 14,
+        "enemySupplyDrainMult": 1.3,
+        "moraleRecoveryDelta": 2.5
+      }
+    },
+    {
+      "id": "spirit_italian_unpreparedness",
+      "name": "工业薄弱 · 轻率参战",
+      "badge": "滞",
+      "category": "crisis",
+      "isNegative": true,
+      "description": "缺乏钢煤与现代重武器，军政协调混乱，在北非与巴尔干战线屡屡陷入后勤困局。",
+      "modifiers": {
+        "attackPct": -14,
+        "defensePct": -10,
+        "supplyDrainMult": 1.28,
+        "icMult": 0.86
+      }
+    },
+    {
+      "id": "spirit_schlieffen_momentum",
+      "name": "施里芬计划 · 铁路动员",
+      "badge": "铁",
+      "category": "military",
+      "isNegative": false,
+      "description": "德意志总参谋部精密铁路时刻表实现百万大军瞬间展开，西线右翼重兵压境。",
+      "modifiers": {
+        "attackPct": 26,
+        "speedMult": 1.2,
+        "siegeMult": 1.45,
+        "icMult": 1.18
+      }
+    },
+    {
+      "id": "spirit_trench_stalemate_1914",
+      "name": "机枪铁丝网 · 堑壕绞肉机",
+      "badge": "壕",
+      "category": "military",
+      "isNegative": false,
+      "description": "重机枪、铁丝网与纵深炮火使正面步兵冲锋付出惨重代价，战线转入漫长阵地消耗。",
+      "modifiers": {
+        "defensePct": 32,
+        "fortResistMult": 1.48,
+        "speedMult": 0.86,
+        "siegeMult": 0.78
+      }
+    },
+    {
+      "id": "spirit_grande_armee_1812",
+      "name": "拿破仑大军团 · 军团制机动",
+      "badge": "鹰",
+      "category": "military",
+      "isNegative": false,
+      "description": "独立合成军团分进合击与集中重炮轰击，横扫欧陆所向披靡。",
+      "modifiers": {
+        "attackPct": 30,
+        "speedMult": 1.24,
+        "siegeMult": 1.38,
+        "moraleRecoveryDelta": 2.5
+      }
+    },
+    {
+      "id": "spirit_scorched_earth_1812",
+      "name": "巴克莱坚壁清野 · 焦土退敌",
+      "badge": "野",
+      "category": "logistics",
+      "isNegative": false,
+      "description": "俄军主动放弃焦土城池、拉长法军补给线并发动哥萨克骑兵日夜袭扰。",
+      "modifiers": {
+        "defensePct": 20,
+        "enemySupplyDrainMult": 1.8,
+        "surrenderResistPct": 55
+      }
+    },
+    {
+      "id": "spirit_caowei_tuntian",
+      "name": "曹魏屯田 · 挟天子以令诸侯",
+      "badge": "屯",
+      "category": "economy",
+      "isNegative": false,
+      "description": "许下大兴屯田、兵农合一，中原粮秣充盈、虎豹骑精锐冠绝九州。",
+      "modifiers": {
+        "attackPct": 16,
+        "supplyDrainMult": 0.84,
+        "icMult": 1.2,
+        "manpowerMult": 1.22,
+        "taxMult": 1.22
+      }
+    },
+    {
+      "id": "spirit_sunwu_river_navy",
+      "name": "江东水师 · 长江天堑",
+      "badge": "舟",
+      "category": "military",
+      "isNegative": false,
+      "description": "艨艟斗舰纵横大江，水军将士熟谙江风火攻，北军南渡难越雷池。",
+      "modifiers": {
+        "defensePct": 24,
+        "fortResistMult": 1.26,
+        "navalPct": 38,
+        "moraleRecoveryDelta": 2
+      }
+    },
+    {
+      "id": "spirit_shu_han_restoration",
+      "name": "兴复汉室 · 仁德民心",
+      "badge": "汉",
+      "category": "political",
+      "isNegative": false,
+      "description": "诸葛亮治蜀严明、关张赵马黄威震天下，虽偏安巴蜀仍屡次北伐以弱撼强。",
+      "modifiers": {
+        "attackPct": 18,
+        "defensePct": 22,
+        "moraleRecoveryDelta": 3,
+        "surrenderResistPct": 45
+      }
+    },
+    {
+      "id": "spirit_tang_golden_empire",
+      "name": "盛唐余威 · 朔方节度精骑",
+      "badge": "唐",
+      "category": "military",
+      "isNegative": false,
+      "description": "府兵虽弛而边镇募兵精悍，安史乱起后郭子仪、李光弼率朔方铁骑力挽狂澜。",
+      "modifiers": {
+        "attackPct": 16,
+        "defensePct": 18,
+        "icMult": 1.2,
+        "taxMult": 1.24,
+        "surrenderResistPct": 40
+      }
+    },
+    {
+      "id": "spirit_an_shi_rebellion_shock",
+      "name": "渔阳鼙鼓 · 关中承平久弛",
+      "badge": "乱",
+      "category": "crisis",
+      "isNegative": true,
+      "description": "开元天宝承平日久，内地州县武备废弛，范阳精锐胡汉铁骑南下势如破竹。",
+      "modifiers": {
+        "defensePct": -26,
+        "fortResistMult": 0.65,
+        "moraleCap": 74
+      }
+    },
+    {
+      "id": "spirit_song_maritime_commerce",
+      "name": "南宋市舶 · 富甲江南",
+      "badge": "商",
+      "category": "economy",
+      "isNegative": false,
+      "description": "泉州明州海外市舶税利丰厚，江淮水网密布与火器守城令金骑难以渡江。",
+      "modifiers": {
+        "defensePct": 20,
+        "fortResistMult": 1.28,
+        "navalPct": 24,
+        "taxMult": 1.38,
+        "icMult": 1.22
+      }
+    },
+    {
+      "id": "spirit_jin_iron_pagoda",
+      "name": "女真铁浮屠 · 拐子马",
+      "badge": "骑",
+      "category": "military",
+      "isNegative": false,
+      "description": "重甲连环骑兵突阵破敌，平原野战冲击力威慑中原。",
+      "modifiers": {
+        "attackPct": 28,
+        "speedMult": 1.18,
+        "siegeMult": 1.28
+      }
+    },
+    {
+      "id": "spirit_oda_matchlock_revolution",
+      "name": "织田铁炮三段击 · 乐市乐座",
+      "badge": "炮",
+      "category": "military",
+      "isNegative": false,
+      "description": "废除座商垄断聚敛军资，大规模列装火绳枪轮射阵法，革新日本战国步战形态。",
+      "modifiers": {
+        "attackPct": 28,
+        "siegeMult": 1.35,
+        "taxMult": 1.28,
+        "researchMult": 1.2
+      }
+    },
+    {
+      "id": "spirit_takeda_furinkazan",
+      "name": "风林火山 · 甲斐赤备骑兵",
+      "badge": "风",
+      "category": "military",
+      "isNegative": false,
+      "description": "疾如风、徐如林、侵掠如火、不动如山，武田精骑冲锋令关东诸大名胆寒。",
+      "modifiers": {
+        "attackPct": 26,
+        "defensePct": 16,
+        "speedMult": 1.24,
+        "moraleRecoveryDelta": 2.5
+      }
+    },
+    {
+      "id": "spirit_qin_shang_yang_legalism",
+      "name": "商鞅耕战 · 二十等军功爵",
+      "badge": "爵",
+      "category": "political",
+      "isNegative": false,
+      "description": "耕战强秦、按斩首授爵，全国化作高效运转的古代总体战机器。",
+      "modifiers": {
+        "attackPct": 24,
+        "siegeMult": 1.32,
+        "manpowerMult": 1.38,
+        "taxMult": 1.24,
+        "icMult": 1.18
+      }
+    },
+    {
+      "id": "spirit_cold_war_nuclear_deterrence",
+      "name": "核威慑与太空竞赛",
+      "badge": "核",
+      "category": "political",
+      "isNegative": false,
+      "description": "洲际战略核力量与前沿军工科研体系并进，在铁幕对峙中维持全球战略平衡。",
+      "modifiers": {
+        "attackPct": 14,
+        "defensePct": 18,
+        "icMult": 1.26,
+        "researchMult": 1.32,
+        "surrenderResistPct": 50
+      }
+    },
+    {
+      "id": "spirit_total_war_mobilization",
+      "name": "战时总体动员",
+      "badge": "动",
+      "category": "economy",
+      "isNegative": false,
+      "description": "全国民用工坊转入军工流水线，广泛征召后备兵员支援前线。",
+      "modifiers": {
+        "icMult": 1.28,
+        "manpowerMult": 1.35,
+        "taxMult": 0.92,
+        "supplyDrainMult": 0.92
+      }
+    },
+    {
+      "id": "spirit_economic_boom",
+      "name": "商贸兴盛 · 府库充盈",
+      "badge": "富",
+      "category": "economy",
+      "isNegative": false,
+      "description": "整饬币制与交通驿道，税收与工业产出稳步攀升。",
+      "modifiers": {
+        "icMult": 1.18,
+        "taxMult": 1.26,
+        "researchMult": 1.1
+      }
+    },
+    {
+      "id": "spirit_war_exhaustion_unrest",
+      "name": "连年征战 · 民力疲敝",
+      "badge": "疲",
+      "category": "crisis",
+      "isNegative": true,
+      "description": "旷日持久的消耗战引发物价飞涨与逃兵潮，需及时休养生息或重振民心。",
+      "modifiers": {
+        "attackPct": -12,
+        "defensePct": -12,
+        "manpowerMult": 0.78,
+        "taxMult": 0.84,
+        "moraleRecoveryDelta": -2
+      }
+    },
+    {
+      "id": "spirit_fortress_homeland",
+      "name": "固若金汤 · 全民筑垒",
+      "badge": "垒",
+      "category": "military",
+      "isNegative": false,
+      "description": "依托山川险隘抢修纵深堡垒与反坦克壕，极大迟滞敌军推进速度。",
+      "modifiers": {
+        "defensePct": 24,
+        "fortResistMult": 1.45,
+        "surrenderResistPct": 35
+      }
+    }
+  ]
+}

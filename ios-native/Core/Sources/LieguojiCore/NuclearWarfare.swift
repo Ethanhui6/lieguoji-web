@@ -104,10 +104,15 @@ public enum NuclearWarfare {
 
     /// 读取某国的历史兵源规模系数（来自 `r.regimes.historicalPower[nid].manpowerScale`，普通世界默认 `1.0`）。
     public static func manpowerScale(_ r: JS, nationId: String) -> Double {
-        guard !r.regimes.isNull, !r.regimes.historicalPower.isNull else { return 1.0 }
-        let row = r.regimes.historicalPower[nationId]
-        guard !row.isNull, let v = row.manpowerScale.optionalNumber, v.isFinite else { return 1.0 }
-        return clamp(v, 0.30, 3.00)
+        var base = 1.0
+        if !r.regimes.isNull, !r.regimes.historicalPower.isNull {
+            let row = r.regimes.historicalPower[nationId]
+            if !row.isNull, let v = row.manpowerScale.optionalNumber, v.isFinite {
+                base = clamp(v, 0.30, 3.00)
+            }
+        }
+        let spiritMp = NationalSpirits.aggregate(r, nationId: nationId).manpowerMult
+        return clamp(base * spiritMp, 0.25, 3.60)
     }
 
     /// 严格核时代门控（v7.0 史实校准）：
@@ -510,7 +515,8 @@ public enum NuclearWarfare {
             let baseMetrics = computeBaseNationMetrics(r, nationId: nid, era: era, provCountOverride: provCountByNation[nid, default: 0], atWarOverride: atWar)
             let acadPts = Double(WorldDepth.nationAcademyPoints(r, nation: nid))
             let eventBonus = row.eventICBonus.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? 0.0
-            let targetIC = clamp((baseMetrics.ic + acadPts * 0.45 + eventBonus) * effectiveLaw.icFactor, 10.0, 500.0)
+            let spiritIC = NationalSpirits.aggregate(r, nationId: nid).icMult
+            let targetIC = clamp((baseMetrics.ic + acadPts * 0.45 + eventBonus) * effectiveLaw.icFactor * spiritIC, 10.0, 500.0)
             let curIC = row.ic.optionalNumber.flatMap { $0.isFinite ? $0 : nil } ?? baseMetrics.ic
             let nextIC = clamp(curIC + (targetIC - curIC) * 0.18, 10.0, 500.0)
             row.ic = JS((nextIC * 10).rounded() / 10)

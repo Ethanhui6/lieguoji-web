@@ -347,9 +347,13 @@ public enum Daily {
                         let isMtn = g.mountain.indices.contains(q) && g.mountain[q]
                         let prof = ForceMotion.terrainProfile(biome: bi, mountain: isMtn)
                         let hostile = ctrlIdx >= 0 && nationIdx >= 0 && soa.isAtWar(nationIdx, ctrlIdx)
+                        let mySpirit = NationalSpirits.aggregate(r, nationId: a.nationId.asString)
                         if hostile {
-                            // 深入敌境：地形 × 节气联动消耗随军粮秣；隆冬苦寒与荒漠断粮将触发真实非战斗减员与士气滑坡。
-                            supplies = max(0, supplies - prof.supplyDrain * season.supplyDrainMultiplier)
+                            // 深入敌境：地形 × 节气 × 双方国家精神联动消耗随军粮秣；隆冬苦寒与游击持久战将触发真实非战斗减员与士气滑坡。
+                            let enemyCtrlId = (ctrlIdx >= 0 && ctrlIdx < soa.nationIds.count) ? soa.nationIds[ctrlIdx] : ""
+                            let enemyDrain = enemyCtrlId.isEmpty ? 1.0 : NationalSpirits.aggregate(r, nationId: enemyCtrlId).enemySupplyDrainMult
+                            let totalDrain = prof.supplyDrain * season.supplyDrainMultiplier * mySpirit.supplyDrainMult * enemyDrain
+                            supplies = max(0, supplies - totalDrain)
                             let effAttrition = prof.attrition + season.winterColdBonus(biome: bi, mountain: isMtn)
                             if supplies < 26 && effAttrition > 0 && a.status.asString != "retreating" {
                                 let cur = a.troops.asNumber
@@ -362,10 +366,13 @@ public enum Daily {
                                 morale = max(22, morale - (season == .winter ? 2.2 : 1.5))
                             }
                         } else {
-                            // 己方或友邦境内：春耕与秋收季节恢复显著加快，隆冬略缓。
+                            // 己方或友邦境内：春耕与秋收季节恢复显著加快，隆冬略缓，并受国家精神士气恢复与上限约束。
                             let refill = (prof.attrition > 0 ? 7.0 : 14.0) * season.friendlyRecoveryMultiplier
                             supplies = min(100, supplies + refill)
-                            if a.status.asString != "fighting" { morale = min(100, morale + 4.0 * season.friendlyRecoveryMultiplier) }
+                            if a.status.asString != "fighting" {
+                                let mDelta = max(0.5, 4.0 * season.friendlyRecoveryMultiplier + mySpirit.moraleRecoveryDelta)
+                                morale = min(mySpirit.moraleCap, morale + mDelta)
+                            }
                         }
                     } else {
                         // 渡海航行：隆冬风浪更大、随船口粮消耗略增

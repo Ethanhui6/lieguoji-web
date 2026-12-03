@@ -133,6 +133,130 @@ public enum MapChartImporter {
         "CN-XZ": GeoAnchor(zhName: "雪域吐蕃", lon: 91.1, lat: 29.7, culture: "tibetan", regionHint: .china),
         "CN-XJ": GeoAnchor(zhName: "西域安西", lon: 87.6, lat: 43.8, culture: "turkic", regionHint: .china),
         "CN-NM": GeoAnchor(zhName: "漠南草原", lon: 111.7, lat: 40.8, culture: "mongol", regionHint: .china),
+        // v18.1.0 补齐中国全部 34 省级区划代码
+        "CN-TJ": GeoAnchor(zhName: "津门沽口", lon: 117.2, lat: 39.1, culture: "chinese", regionHint: .china),
+        "CN-AH": GeoAnchor(zhName: "江淮皖南", lon: 117.3, lat: 31.9, culture: "chinese", regionHint: .china),
+        "CN-JX": GeoAnchor(zhName: "豫章赣鄱", lon: 115.9, lat: 28.7, culture: "chinese", regionHint: .china),
+        "CN-GX": GeoAnchor(zhName: "八桂岭西", lon: 108.4, lat: 22.8, culture: "chinese", regionHint: .china),
+        "CN-HI": GeoAnchor(zhName: "琼崖南海", lon: 110.3, lat: 20.0, culture: "chinese", regionHint: .china),
+        "CN-GZ": GeoAnchor(zhName: "黔中夜郎", lon: 106.7, lat: 26.6, culture: "chinese", regionHint: .china),
+        "CN-GS": GeoAnchor(zhName: "陇右河西", lon: 103.8, lat: 36.1, culture: "chinese", regionHint: .china),
+        "CN-QH": GeoAnchor(zhName: "青海河湟", lon: 101.8, lat: 36.6, culture: "tibetan", regionHint: .china),
+        "CN-NX": GeoAnchor(zhName: "朔方西夏", lon: 106.3, lat: 38.5, culture: "chinese", regionHint: .china),
+        "CN-HK": GeoAnchor(zhName: "香江维港", lon: 114.2, lat: 22.3, culture: "chinese", regionHint: .china),
+        "CN-MO": GeoAnchor(zhName: "濠镜澳门", lon: 113.5, lat: 22.2, culture: "chinese", regionHint: .china),
+        // 东南亚、南亚、中亚与大洋洲完整 ISO-2
+        "MY": GeoAnchor(zhName: "马来亚", lon: 101.7, lat: 3.1, culture: "vietnamese", regionHint: .world),
+        "SG": GeoAnchor(zhName: "新加坡狮城", lon: 103.8, lat: 1.3, culture: "chinese", regionHint: .world),
+        "KH": GeoAnchor(zhName: "高棉柬埔寨", lon: 104.9, lat: 11.6, culture: "vietnamese", regionHint: .eastAsiaJapan),
+        "LA": GeoAnchor(zhName: "老挝澜沧", lon: 102.6, lat: 18.0, culture: "vietnamese", regionHint: .eastAsiaJapan),
+        "BN": GeoAnchor(zhName: "渤泥文莱", lon: 114.9, lat: 4.9, culture: "vietnamese", regionHint: .world),
+        "PK": GeoAnchor(zhName: "巴基斯坦", lon: 73.1, lat: 33.7, culture: "indian", regionHint: .world),
+        "BD": GeoAnchor(zhName: "孟加拉", lon: 90.4, lat: 23.8, culture: "indian", regionHint: .world),
+        "LK": GeoAnchor(zhName: "锡兰斯里兰卡", lon: 79.9, lat: 6.9, culture: "indian", regionHint: .world),
+        "NP": GeoAnchor(zhName: "尼泊尔廓尔喀", lon: 85.3, lat: 27.7, culture: "indian", regionHint: .world),
+        "BT": GeoAnchor(zhName: "不丹", lon: 89.6, lat: 27.5, culture: "tibetan", regionHint: .world),
+        "AF": GeoAnchor(zhName: "阿富汗", lon: 69.2, lat: 34.5, culture: "persian", regionHint: .world),
+        "KZ": GeoAnchor(zhName: "哈萨克草原", lon: 71.4, lat: 51.2, culture: "turkic", regionHint: .world),
+        "UZ": GeoAnchor(zhName: "河中乌兹别克", lon: 69.2, lat: 41.3, culture: "turkic", regionHint: .world),
+        "TM": GeoAnchor(zhName: "土库曼", lon: 58.4, lat: 37.9, culture: "turkic", regionHint: .world),
+        "KG": GeoAnchor(zhName: "吉尔吉斯", lon: 74.6, lat: 42.9, culture: "turkic", regionHint: .world),
+        "TJ": GeoAnchor(zhName: "塔吉克", lon: 68.8, lat: 38.6, culture: "persian", regionHint: .world),
+        "NZ": GeoAnchor(zhName: "新西兰", lon: 174.8, lat: -41.3, culture: "english", regionHint: .world),
+        // 东欧、巴尔干、波罗的海与高加索完整 ISO-2
+        "BY": GeoAnchor(zhName: "白俄罗斯", lon: 27.6, lat: 53.9, culture: "slavic", regionHint: .europe),
+        "LT": GeoAnchor(zhName: "立陶宛", lon: 25.3, lat: 54.7, culture: "polish", regionHint: .europe),
+        "LV": GeoAnchor(zhName: "拉脱维亚", lon: 24.1, lat: 56.9, culture: "german", regionHint: .europe),
+        "EE": GeoAnchor(zhName: "爱沙尼亚", lon: 24.7, lat: 59.4, culture: "norse", regionHint: .europe),
+        "SK": GeoAnchor(zhName: "斯洛伐克", lon: 17.1, lat: 48.1, culture: "slavic", regionHint: .europe),
+        "HR": GeoAnchor(zhName: "克罗地亚", lon: 16.0, lat: 45.8, culture: "slavic", regionHint: .europe),
+        "SI": GeoAnchor(zhName: "斯洛文尼亚", lon: 14.5, lat: 46.1, culture: "slavic", regionHint: .europe),
+        "BA": GeoAnchor(zhName: "波斯尼亚", lon: 18.4, lat: 43.9, culture: "slavic", regionHint: .europe),
+        "AL": GeoAnchor(zhName: "阿尔巴尼亚", lon: 19.8, lat: 41.3, culture: "greek", regionHint: .europe),
+        "MK": GeoAnchor(zhName: "马其顿", lon: 21.4, lat: 42.0, culture: "greek", regionHint: .europe),
+        "ME": GeoAnchor(zhName: "黑山", lon: 19.3, lat: 42.4, culture: "slavic", regionHint: .europe),
+        "MD": GeoAnchor(zhName: "摩尔多瓦", lon: 28.9, lat: 47.0, culture: "slavic", regionHint: .europe),
+        "GE": GeoAnchor(zhName: "格鲁吉亚", lon: 44.8, lat: 41.7, culture: "slavic", regionHint: .europe),
+        "AM": GeoAnchor(zhName: "亚美尼亚", lon: 44.5, lat: 40.2, culture: "greek", regionHint: .europe),
+        "AZ": GeoAnchor(zhName: "阿塞拜疆", lon: 49.9, lat: 40.4, culture: "turkic", regionHint: .europe),
+        "IS": GeoAnchor(zhName: "冰岛", lon: -21.9, lat: 64.1, culture: "norse", regionHint: .europe),
+        "LU": GeoAnchor(zhName: "卢森堡", lon: 6.1, lat: 49.6, culture: "french", regionHint: .europe),
+        "MT": GeoAnchor(zhName: "马耳他", lon: 14.5, lat: 35.9, culture: "italian", regionHint: .mediterranean),
+        "CY": GeoAnchor(zhName: "塞浦路斯", lon: 33.4, lat: 35.2, culture: "greek", regionHint: .mediterranean),
+        // 中东、非洲与美洲完整 ISO-2
+        "IL": GeoAnchor(zhName: "以色列", lon: 35.2, lat: 31.8, culture: "arab", regionHint: .mediterranean),
+        "JO": GeoAnchor(zhName: "约旦", lon: 35.9, lat: 31.9, culture: "arab", regionHint: .mediterranean),
+        "LB": GeoAnchor(zhName: "黎巴嫩", lon: 35.5, lat: 33.9, culture: "arab", regionHint: .mediterranean),
+        "YE": GeoAnchor(zhName: "也门", lon: 44.2, lat: 15.4, culture: "arab", regionHint: .world),
+        "OM": GeoAnchor(zhName: "阿曼", lon: 58.6, lat: 23.6, culture: "arab", regionHint: .world),
+        "AE": GeoAnchor(zhName: "阿联酋", lon: 54.4, lat: 24.5, culture: "arab", regionHint: .world),
+        "QA": GeoAnchor(zhName: "卡塔尔", lon: 51.5, lat: 25.3, culture: "arab", regionHint: .world),
+        "KW": GeoAnchor(zhName: "科威特", lon: 48.0, lat: 29.4, culture: "arab", regionHint: .world),
+        "LY": GeoAnchor(zhName: "利比亚", lon: 13.2, lat: 32.9, culture: "arab", regionHint: .mediterranean),
+        "SD": GeoAnchor(zhName: "苏丹", lon: 32.5, lat: 15.6, culture: "arab", regionHint: .world),
+        "NG": GeoAnchor(zhName: "尼日利亚", lon: 7.5, lat: 9.1, culture: "egyptian", regionHint: .world),
+        "KE": GeoAnchor(zhName: "肯尼亚", lon: 36.8, lat: -1.3, culture: "egyptian", regionHint: .world),
+        "TZ": GeoAnchor(zhName: "坦桑尼亚", lon: 35.7, lat: -6.2, culture: "egyptian", regionHint: .world),
+        "CD": GeoAnchor(zhName: "刚果", lon: 15.3, lat: -4.3, culture: "egyptian", regionHint: .world),
+        "AO": GeoAnchor(zhName: "安哥拉", lon: 13.2, lat: -8.8, culture: "portuguese", regionHint: .world),
+        "MZ": GeoAnchor(zhName: "莫桑比克", lon: 32.6, lat: -25.9, culture: "portuguese", regionHint: .world),
+        "MG": GeoAnchor(zhName: "马达加斯加", lon: 47.5, lat: -18.9, culture: "french", regionHint: .world),
+        "GH": GeoAnchor(zhName: "加纳", lon: -0.2, lat: 5.6, culture: "english", regionHint: .world),
+        "SN": GeoAnchor(zhName: "塞内加尔", lon: -17.4, lat: 14.7, culture: "french", regionHint: .world),
+        "ML": GeoAnchor(zhName: "马里", lon: -8.0, lat: 12.6, culture: "french", regionHint: .world),
+        "CL": GeoAnchor(zhName: "智利", lon: -70.6, lat: -33.4, culture: "spanish", regionHint: .world),
+        "CO": GeoAnchor(zhName: "哥伦比亚", lon: -74.1, lat: 4.7, culture: "spanish", regionHint: .world),
+        "VE": GeoAnchor(zhName: "委内瑞拉", lon: -66.9, lat: 10.5, culture: "spanish", regionHint: .world),
+        "EC": GeoAnchor(zhName: "厄瓜多尔", lon: -78.5, lat: -0.2, culture: "spanish", regionHint: .world),
+        "BO": GeoAnchor(zhName: "玻利维亚", lon: -68.1, lat: -16.5, culture: "spanish", regionHint: .world),
+        "PY": GeoAnchor(zhName: "巴拉圭", lon: -57.6, lat: -25.3, culture: "spanish", regionHint: .world),
+        "UY": GeoAnchor(zhName: "乌拉圭", lon: -56.2, lat: -34.9, culture: "spanish", regionHint: .world),
+        "CU": GeoAnchor(zhName: "古巴", lon: -82.4, lat: 23.1, culture: "spanish", regionHint: .world),
+        "PA": GeoAnchor(zhName: "巴拿马", lon: -79.5, lat: 9.0, culture: "spanish", regionHint: .world),
+        "GT": GeoAnchor(zhName: "危地马拉", lon: -90.5, lat: 14.6, culture: "spanish", regionHint: .world),
+        // 美国核心州代码（兼容 MapChart USA States）
+        "US-CA": GeoAnchor(zhName: "加利福尼亚", lon: -119.4, lat: 36.8, culture: "english", regionHint: .world),
+        "US-TX": GeoAnchor(zhName: "德克萨斯", lon: -99.9, lat: 31.9, culture: "english", regionHint: .world),
+        "US-NY": GeoAnchor(zhName: "纽约州", lon: -74.0, lat: 40.7, culture: "english", regionHint: .world),
+        "US-FL": GeoAnchor(zhName: "佛罗里达", lon: -81.5, lat: 27.7, culture: "english", regionHint: .world),
+        "US-IL": GeoAnchor(zhName: "伊利诺伊", lon: -87.6, lat: 41.9, culture: "english", regionHint: .world),
+        "US-PA": GeoAnchor(zhName: "宾夕法尼亚", lon: -77.2, lat: 40.9, culture: "english", regionHint: .world),
+        "US-OH": GeoAnchor(zhName: "俄亥俄", lon: -82.9, lat: 40.4, culture: "english", regionHint: .world),
+        "US-WA": GeoAnchor(zhName: "华盛顿州", lon: -120.7, lat: 47.7, culture: "english", regionHint: .world),
+        "US-MA": GeoAnchor(zhName: "马萨诸塞", lon: -71.1, lat: 42.4, culture: "english", regionHint: .world),
+        "US-VA": GeoAnchor(zhName: "弗吉尼亚", lon: -78.7, lat: 37.4, culture: "english", regionHint: .world),
+        "US-GA": GeoAnchor(zhName: "佐治亚", lon: -83.5, lat: 32.2, culture: "english", regionHint: .world),
+        "US-MI": GeoAnchor(zhName: "密歇根", lon: -84.5, lat: 44.3, culture: "english", regionHint: .world),
+        "US-CO": GeoAnchor(zhName: "科罗拉多", lon: -105.8, lat: 39.5, culture: "english", regionHint: .world),
+        "US-AK": GeoAnchor(zhName: "阿拉斯加", lon: -149.9, lat: 61.2, culture: "english", regionHint: .world),
+        "US-HI": GeoAnchor(zhName: "夏威夷", lon: -157.8, lat: 21.3, culture: "english", regionHint: .world),
+        // 日本补齐核心都道府县代码（兼容 MapChart Japan Prefectures）
+        "JP-01": GeoAnchor(zhName: "虾夷北海道", lon: 141.3, lat: 43.1, culture: "japanese", regionHint: .japanDetail),
+        "JP-02": GeoAnchor(zhName: "陆奥津轻", lon: 140.7, lat: 40.8, culture: "japanese", regionHint: .japanDetail),
+        "JP-07": GeoAnchor(zhName: "磐城会津", lon: 140.5, lat: 37.8, culture: "japanese", regionHint: .japanDetail),
+        "JP-11": GeoAnchor(zhName: "武藏秩父", lon: 139.6, lat: 35.9, culture: "japanese", regionHint: .japanDetail),
+        "JP-12": GeoAnchor(zhName: "安房下总", lon: 140.1, lat: 35.6, culture: "japanese", regionHint: .japanDetail),
+        "JP-14": GeoAnchor(zhName: "相模小田原", lon: 139.6, lat: 35.4, culture: "japanese", regionHint: .japanDetail),
+        "JP-17": GeoAnchor(zhName: "加贺能登", lon: 136.6, lat: 36.6, culture: "japanese", regionHint: .japanDetail),
+        "JP-20": GeoAnchor(zhName: "信浓松代", lon: 138.2, lat: 36.6, culture: "japanese", regionHint: .japanDetail),
+        "JP-21": GeoAnchor(zhName: "美浓岐阜", lon: 136.8, lat: 35.4, culture: "japanese", regionHint: .japanDetail),
+        "JP-22": GeoAnchor(zhName: "骏河远江", lon: 138.4, lat: 35.0, culture: "japanese", regionHint: .japanDetail),
+        "JP-24": GeoAnchor(zhName: "伊势志摩", lon: 136.5, lat: 34.7, culture: "japanese", regionHint: .japanDetail),
+        "JP-25": GeoAnchor(zhName: "近江安土", lon: 136.1, lat: 35.1, culture: "japanese", regionHint: .japanDetail),
+        "JP-27": GeoAnchor(zhName: "摄津大坂", lon: 135.5, lat: 34.7, culture: "japanese", regionHint: .japanDetail),
+        "JP-28": GeoAnchor(zhName: "播磨姬路", lon: 135.2, lat: 34.7, culture: "japanese", regionHint: .japanDetail),
+        "JP-29": GeoAnchor(zhName: "大和奈良", lon: 135.8, lat: 34.7, culture: "japanese", regionHint: .japanDetail),
+        "JP-30": GeoAnchor(zhName: "纪伊熊野", lon: 135.2, lat: 34.2, culture: "japanese", regionHint: .japanDetail),
+        "JP-33": GeoAnchor(zhName: "备前冈山", lon: 133.9, lat: 34.7, culture: "japanese", regionHint: .japanDetail),
+        "JP-35": GeoAnchor(zhName: "周防长门", lon: 131.5, lat: 34.2, culture: "japanese", regionHint: .japanDetail),
+        "JP-37": GeoAnchor(zhName: "赞岐高松", lon: 134.0, lat: 34.3, culture: "japanese", regionHint: .japanDetail),
+        "JP-38": GeoAnchor(zhName: "伊予松山", lon: 132.8, lat: 33.8, culture: "japanese", regionHint: .japanDetail),
+        "JP-39": GeoAnchor(zhName: "土佐高知", lon: 133.5, lat: 33.6, culture: "japanese", regionHint: .japanDetail),
+        "JP-40": GeoAnchor(zhName: "筑前博多", lon: 130.4, lat: 33.6, culture: "japanese", regionHint: .japanDetail),
+        "JP-42": GeoAnchor(zhName: "肥前长崎", lon: 129.9, lat: 32.7, culture: "japanese", regionHint: .japanDetail),
+        "JP-43": GeoAnchor(zhName: "肥后熊本", lon: 130.7, lat: 32.8, culture: "japanese", regionHint: .japanDetail),
+        "JP-44": GeoAnchor(zhName: "丰后府内", lon: 131.6, lat: 33.2, culture: "japanese", regionHint: .japanDetail),
+        "JP-47": GeoAnchor(zhName: "琉球那霸", lon: 127.7, lat: 26.2, culture: "japanese", regionHint: .japanDetail),
         "JP": GeoAnchor(zhName: "日本", lon: 139.7, lat: 35.7, culture: "japanese", regionHint: .eastAsiaJapan),
         "KR": GeoAnchor(zhName: "韩国", lon: 127.0, lat: 37.5, culture: "korean", regionHint: .eastAsiaJapan),
         "KP": GeoAnchor(zhName: "朝鲜", lon: 125.8, lat: 39.0, culture: "korean", regionHint: .eastAsiaJapan),
@@ -214,6 +338,15 @@ public enum MapChartImporter {
         "ottoman": "TR", "iran": "IR", "persia": "IR", "iraq": "IQ", "saudi arabia": "SA",
         "egypt": "EG", "united states": "US", "usa": "US", "canada": "CA", "mexico": "MX",
         "brazil": "BR", "argentina": "AR", "peru": "PE",
+        "chile": "CL", "colombia": "CO", "venezuela": "VE", "cuba": "CU", "new zealand": "NZ",
+        "malaysia": "MY", "singapore": "SG", "cambodia": "KH", "laos": "LA", "myanmar": "MM", "burma": "MM",
+        "pakistan": "PK", "bangladesh": "BD", "afghanistan": "AF", "kazakhstan": "KZ", "uzbekistan": "UZ",
+        "belarus": "BY", "lithuania": "LT", "latvia": "LV", "estonia": "EE", "slovakia": "SK",
+        "czechia": "CZ", "czech republic": "CZ", "croatia": "HR", "slovenia": "SI", "bosnia": "BA",
+        "albania": "AL", "georgia": "GE", "armenia": "AM", "azerbaijan": "AZ", "iceland": "IS",
+        "israel": "IL", "jordan": "JO", "libya": "LY", "sudan": "SD", "nigeria": "NG", "kenya": "KE",
+        "south africa": "ZA", "ethiopia": "ET", "morocco": "MA", "algeria": "DZ", "tunisia": "TN",
+        "taiwan": "CN-TW", "hong kong": "CN-HK", "manchuria": "CN-LN", "tibet": "CN-XZ", "xinjiang": "CN-XJ",
     ]
 
     public static func lookupAnchor(codeOrName raw: String) -> (code: String, anchor: GeoAnchor)? {
@@ -467,7 +600,9 @@ public enum MapChartImporter {
         title: String = "分色地图导入",
         stripWatermark: Bool = true,
         targetGridW: Int = 220,
-        targetGridH: Int = 132
+        targetGridH: Int = 132,
+        colorTolerance: Double = 36.0,
+        minRegionCells: Int = 0
     ) -> Result<ImportedMapBlueprint, Error> {
         guard width >= 16, height >= 16, rgba.count >= width * height * 4 else {
             return .failure(NSError(domain: "MapChartImporter", code: 10, userInfo: [NSLocalizedDescriptionKey: "输入图像尺寸无效或像素缓冲不完整。"]))
@@ -516,9 +651,11 @@ public enum MapChartImporter {
             return false
         }
 
-        // Step 3: 高精度保边采样（v18.0.0 默认 220×132，最高 320×200）并做颜色聚类
-        let gw = max(32, min(320, targetGridW))
-        let gh = max(20, min(200, targetGridH))
+        // Step 3: 高精度保边采样（v18.1.0 默认 220×132，最高 360×220，支持自定义色差容差抗 JPEG 压缩杂色）
+        let gw = max(32, min(360, targetGridW))
+        let gh = max(20, min(220, targetGridH))
+        let safeTol = max(14.0, min(72.0, colorTolerance.isFinite ? colorTolerance : 36.0))
+        let tolSq = safeTol * safeTol
         var clusters: [(r: Double, g: Double, b: Double, count: Int, sumX: Double, sumY: Double)] = []
         var grid = [Int16](repeating: -1, count: gw * gh)
 
@@ -532,7 +669,7 @@ public enum MapChartImporter {
                 if isOceanOrBorder(p.r, p.g, p.b, p.a) { continue }
                 let pr = Double(p.r), pg = Double(p.g), pb = Double(p.b)
                 var bestIdx = -1
-                var bestDistSq = 36.0 * 36.0
+                var bestDistSq = tolSq
                 for ci in clusters.indices {
                     let c = clusters[ci]
                     let d2 = (pr - c.r) * (pr - c.r) + (pg - c.g) * (pg - c.g) + (pb - c.b) * (pb - c.b)
@@ -576,7 +713,8 @@ public enum MapChartImporter {
                 sumY[id, default: 0] += (Double(gy) + 0.5) / Double(gh)
             }
         }
-        let minCells = max(3, (gw * gh) / 4500)
+        let autoMinCells = max(3, (gw * gh) / 4500)
+        let minCells = minRegionCells > 0 ? minRegionCells : autoMinCells
         let validOldIds = counts.filter { $0.value >= minCells }.sorted { $0.value > $1.value }.prefix(48).map(\.key)
         guard !validOldIds.isEmpty else {
             return .failure(NSError(domain: "MapChartImporter", code: 11, userInfo: [NSLocalizedDescriptionKey: "未在图像中识别出有效领土色块，请选用清晰分色的 MapChart 地图。"]))

@@ -450,6 +450,25 @@ private struct EventEffectChip: Identifiable {
                 let a = parts.count >= 2 ? tagLabel(parts[1]) : ""
                 let b = parts.count >= 3 ? tagLabel(parts[2]) : ""
                 out.append(EventEffectChip(id: "\(i)-annexc", label: "\(a) 达标收并 \(b)", color: negativeColor))
+            case "spirit":
+                if parts.count >= 3, let sp = NationalSpirits.byId[parts[2]] {
+                    let who = tagLabel(parts[1])
+                    let dur = (parts.count >= 4 ? Int(parts[3]) : nil).flatMap { $0 > 0 ? "(\($0)日)" : nil } ?? "(永久)"
+                    out.append(EventEffectChip(id: "\(i)-sp", label: "\(who) 精神【\(sp.name)】\(dur)", color: sp.isNegative ? negativeColor : indigoColor))
+                    for (ti, tag) in sp.modifierTags.prefix(4).enumerated() {
+                        out.append(EventEffectChip(id: "\(i)-spt-\(ti)", label: tag.text, color: tag.positive ? positiveColor : negativeColor))
+                    }
+                }
+            case "remove_spirit":
+                if parts.count >= 3, let sp = NationalSpirits.byId[parts[2]] {
+                    let who = tagLabel(parts[1])
+                    out.append(EventEffectChip(id: "\(i)-rmsp", label: "\(who) 解除【\(sp.name)】", color: sp.isNegative ? positiveColor : warnColor))
+                }
+            case "assault_city":
+                let atk = parts.count >= 2 ? tagLabel(parts[1]) : ""
+                let loc = parts.count >= 4 ? String(parts[3].split(separator: "/").first ?? "前线") : "前线"
+                let troops = parts.count >= 5 ? (Int(parts[4]) ?? 18000) : 18000
+                out.append(EventEffectChip(id: "\(i)-assault", label: "\(atk) 强袭\(loc) \(Names.wan(troops))", color: Theme.seal))
             case "form_union":
                 let name = parts.count >= 4 && !parts[3].isEmpty ? parts[3] : "大联邦"
                 out.append(EventEffectChip(id: "\(i)-union", label: "合并组建「\(name)」", color: purpleColor))
@@ -511,7 +530,8 @@ struct HistoricalEventModalOverlay: View {
     }
 
     private var displayImage: UIImage? {
-        decodedImage ?? EventScrollImageCache.bundledSync(modal.illustration)
+        // v18.1.0 零主线程磁盘/图像解码：仅做 O(1) NSCache 内存查表，未命中由 .task 后台解码
+        decodedImage ?? EventScrollImageCache.cached(modal.illustration)
     }
 
     private func triggerChoice(_ idx: Int) {
@@ -534,7 +554,7 @@ struct HistoricalEventModalOverlay: View {
                 : min(636, max(320, safeH - 64))
 
             ZStack {
-                Color.black.opacity(appeared ? 0.54 : 0.0)
+                Theme.ink.opacity(appeared ? 0.50 : 0.0)
                     .ignoresSafeArea()
                     .onTapGesture {
                         if isResolvedNotice {
@@ -572,8 +592,9 @@ struct HistoricalEventModalOverlay: View {
                         .allowsHitTesting(false)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .shadow(color: Color.black.opacity(0.38), radius: 24, y: 10)
-                .scaleEffect(appeared ? 1.0 : 0.94)
+                .compositingGroup()
+                .shadow(color: Theme.ink.opacity(0.20), radius: 10, y: 4)
+                .scaleEffect(appeared ? 1.0 : 0.96)
                 .opacity(appeared ? 1.0 : 0.0)
             }
             .frame(width: safeW, height: safeH)
@@ -581,29 +602,39 @@ struct HistoricalEventModalOverlay: View {
         .onAppear {
             choosing = false
             if decodedImage == nil {
-                decodedImage = EventScrollImageCache.bundledSync(modal.illustration)
+                decodedImage = EventScrollImageCache.cached(modal.illustration)
             }
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+            withAnimation(Motion.panel) {
                 appeared = true
             }
         }
         .onChange(of: modal.id) { _, _ in
             choosing = false
-            decodedImage = EventScrollImageCache.bundledSync(modal.illustration)
+            decodedImage = EventScrollImageCache.cached(modal.illustration)
         }
         .task(id: "\(modal.id)|\(modal.illustration)") {
-            if let hit = EventScrollImageCache.bundledSync(modal.illustration) {
+            if let hit = EventScrollImageCache.cached(modal.illustration) {
                 decodedImage = hit
                 loadingImage = false
             } else {
                 loadingImage = !modal.illustration.isEmpty
-                decodedImage = await EventScrollImageCache.loadAsync(modal.illustration)
-                loadingImage = false
+                // 优先后台线程异步解码内置本地画卷（0ms 阻塞主线程！），再回落网络/热更
+                let key = modal.illustration
+                let local = await Task.detached(priority: .userInitiated) {
+                    EventScrollImageCache.bundledSync(key)
+                }.value
+                if let local {
+                    decodedImage = local
+                    loadingImage = false
+                } else {
+                    decodedImage = await EventScrollImageCache.loadAsync(key)
+                    loadingImage = false
+                }
             }
             // v17.1.0 异步无感升级为服务器托管 1600px 高清历史实景真图
             if let hd = await EventScrollImageCache.loadServerHD(eventId: modal.id, illustration: modal.illustration) {
                 await MainActor.run {
-                    withAnimation(.easeInOut(duration: 0.22)) {
+                    withAnimation(Motion.fade) {
                         decodedImage = hd
                     }
                 }
@@ -844,20 +875,20 @@ struct HistoricalEventModalOverlay: View {
                 cartographicFallbackArt(height: height)
             }
 
-            // 电影级上下柔暗角，衬托鎏金报头与高清影像主体
+            // 宣纸松烟柔暗角（遵循 UI_DESIGN_SPEC.md：采用松烟墨 Theme.ink，严禁纯黑与高斯模糊）
             LinearGradient(
                 stops: [
-                    .init(color: Color.black.opacity(0.42), location: 0.0),
-                    .init(color: Color.black.opacity(0.06), location: 0.34),
-                    .init(color: Color.black.opacity(0.28), location: 0.66),
-                    .init(color: Color.black.opacity(img != nil ? 0.88 : 0.72), location: 1.0)
+                    .init(color: Theme.ink.opacity(0.42), location: 0.0),
+                    .init(color: Theme.ink.opacity(0.06), location: 0.34),
+                    .init(color: Theme.ink.opacity(0.28), location: 0.66),
+                    .init(color: Theme.ink.opacity(img != nil ? 0.86 : 0.72), location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
             .frame(height: height)
 
-            // 竖屏顶部悬浮半透明墨玉日期铭牌与看战区/暂隐键（取代旧版拥挤灰白横条）
+            // 竖屏顶部悬浮松烟墨日期铭牌与看战区/暂隐键
             if !isLandscape {
                 HStack(spacing: 6) {
                     Text(isResolvedNotice ? (route == "sandbox" ? "战局号外" : "史实号外") : "历史抉择")
@@ -865,15 +896,15 @@ struct HistoricalEventModalOverlay: View {
                         .foregroundStyle(Theme.paperLight)
                         .padding(.horizontal, 8.5)
                         .padding(.vertical, 3.5)
-                        .background(isResolvedNotice ? Color.black.opacity(0.58) : Theme.seal, in: Capsule())
+                        .background(isResolvedNotice ? Theme.ink.opacity(0.72) : Theme.seal, in: Capsule())
 
                     Text(modal.dateLabel)
                         .font(Theme.sans(11, weight: .semibold))
                         .monospacedDigit()
-                        .foregroundStyle(Color(red: 0.98, green: 0.94, blue: 0.84))
+                        .foregroundStyle(Theme.paperLight)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Color.black.opacity(0.46), in: Capsule())
+                        .background(Theme.ink.opacity(0.58), in: Capsule())
                         .lineLimit(1)
 
                     Spacer(minLength: 4)
@@ -885,15 +916,15 @@ struct HistoricalEventModalOverlay: View {
                         } label: {
                             HStack(spacing: 3.5) {
                                 InkIcon(glyph: modal.focusProvince != nil ? .locate : .eye, size: 10.5)
-                                    .foregroundStyle(Color(red: 0.99, green: 0.95, blue: 0.86))
+                                    .foregroundStyle(Theme.paperLight)
                                 Text(modal.focusProvince != nil ? "看战区" : "暂隐")
                                     .font(Theme.sans(10.5, weight: .semibold))
-                                    .foregroundStyle(Color(red: 0.99, green: 0.95, blue: 0.86))
+                                    .foregroundStyle(Theme.paperLight)
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
-                            .background(Color.black.opacity(0.52), in: Capsule())
-                            .overlay(Capsule().stroke(Theme.goldRim.opacity(0.50), lineWidth: 0.6))
+                            .background(Theme.ink.opacity(0.64), in: Capsule())
+                            .overlay(Capsule().stroke(Theme.goldRim.opacity(0.55), lineWidth: 0.65))
                         }
                         .buttonStyle(.plain)
                     }
@@ -906,14 +937,12 @@ struct HistoricalEventModalOverlay: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(modal.title)
                     .font(Theme.kai(isLandscape ? 18 : 21))
-                    .foregroundStyle(Color(red: 0.99, green: 0.97, blue: 0.93))
-                    .shadow(color: .black.opacity(0.80), radius: 3, y: 1)
+                    .foregroundStyle(Theme.paperLight)
                     .lineLimit(2)
                 if !modal.headline.isEmpty {
                     Text(modal.headline)
                         .font(Theme.sans(11.5, weight: .medium))
-                        .foregroundStyle(Color(red: 0.97, green: 0.88, blue: 0.69))
-                        .shadow(color: .black.opacity(0.60), radius: 1.5, y: 0.5)
+                        .foregroundStyle(Theme.goldRim)
                         .lineLimit(1)
                 }
             }
@@ -938,11 +967,12 @@ struct HistoricalEventModalOverlay: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            HStack(spacing: 0) {
-                actorCol.opacity(0.24)
-                targetCol.opacity(0.20)
-            }
-            .blur(radius: 22)
+            // v18.1.0 移除高开销 .blur(radius: 22)，改用零离屏消耗的双边国色柔和线性过渡
+            LinearGradient(
+                colors: [actorCol.opacity(0.24), Color.clear, targetCol.opacity(0.22)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
 
             ZStack {
                 Circle()
@@ -1305,7 +1335,7 @@ struct MinimizedHistoricalEventBanner: View {
         .frame(maxWidth: 460)
         .background(Theme.paperLight.opacity(0.97), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.seal.opacity(0.45), lineWidth: 0.95))
-        .shadow(color: Color.black.opacity(0.16), radius: 6, y: 2)
+        .shadow(color: Theme.ink.opacity(0.14), radius: 5, y: 2)
     }
 }
 
@@ -1347,7 +1377,7 @@ struct HistoricalExpressBanner: View {
         .padding(.vertical, 2)
         .background(Theme.paperLight.opacity(0.97), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.seal.opacity(0.40), lineWidth: 0.9))
-        .shadow(color: Color.black.opacity(0.14), radius: 5, y: 2)
+        .shadow(color: Theme.ink.opacity(0.12), radius: 4, y: 2)
         .contentShape(Rectangle())
         .onTapGesture { onTapOpen() }
     }

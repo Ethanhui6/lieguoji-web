@@ -2385,7 +2385,7 @@ private struct TerrainSilhouette: View {
                         sn.addLine(to: CGPoint(x: cx * w, y: (cy - rh) * h))
                         sn.addLine(to: CGPoint(x: (cx + rw * 0.42) * w, y: (cy - rh * 0.14) * h))
                         sn.closeSubpath()
-                        ctx.fill(sn, with: .color(active ? Theme.paper2 : Color.white.opacity(0.92)))
+                        ctx.fill(sn, with: .color(active ? Theme.paper2 : Theme.paperLight.opacity(0.92)))
                     }
                 }
 
@@ -2916,7 +2916,7 @@ struct FoundingView: View {
                         .padding(3)
                         .allowsHitTesting(false)
                 )
-                .shadow(color: Color.black.opacity(0.18), radius: 12, y: 5)
+                .shadow(color: Theme.ink.opacity(0.16), radius: 10, y: 4)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 34)
             }

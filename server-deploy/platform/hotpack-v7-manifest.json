@@ -1,17 +1,17 @@
 {
   "ok": true,
-  "packVersion": 13,
-  "releaseTag": "v13.0 · v18.0.0 全球纯正中文城市大典净化 × 云端热更规则 v35 × 8 路极速分片",
-  "summary": "全量 8 大零水分实装模块：全面净化 7,289 座全球城市志（清除全部区/县/镇/街道/编号脏词）+ 实装云端热更规则 v35（含城名覆写表与 1×–64× 校准节拍）+ 12 剧本 60K/120K GIS 疆域 + 25.6K 地形瓦片 + 工作室交响",
-  "totalBytes": 2220283261,
-  "updatedAt": 1796282934561,
+  "packVersion": 14,
+  "releaseTag": "v14.0 · v18.1.0 十二维国家精神百科 × 360+ 中国名城关隘志 × 热规则 v36",
+  "summary": "全量典藏热更包 v14（2.22 GB）：新增 45+ 十二维史实国家精神词典 + 360+ 中国近现代城市与抗战关隘/240+ 外部地图区划志 + 26 条多分支史实事件长文 + 热规则 v36 + 净化 7,289 城大典 + 12 历史剧本 60K/120K 真实地理边界",
+  "totalBytes": 2220385379,
+  "updatedAt": 1796319224870,
   "modules": [
     {
       "id": "content",
       "name": "云端热更规则与城市译名纠偏（v35）",
       "detail": "免换包在线热更平衡数值、1×–64× 行军节拍与全球城市纯中文纠偏映射表，立即生效",
-      "bytes": 1331,
-      "fileCount": 2
+      "bytes": 103449,
+      "fileCount": 4
     },
     {
       "id": "hd-meshes",
@@ -81,13 +81,14 @@
       "path": "Content/hot-rules.json",
       "module": "content",
       "size": 1007,
-      "sha256": "6a7caeaa2db57d39a70dd03d0f605816955cb171b191769313053f3d9ce5e481",
+      "sha256": "b4cd5431b43638213c1c250259f56bb94ffc71f509f1308e899f738df811c73d",
       "cdnUrls": [
         "https://cdn.gh-proxy.org/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__hot-rules.json",
+        "https://hk.gh-proxy.org/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__hot-rules.json",
         "https://edgeone.gh-proxy.com/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__hot-rules.json",
         "https://gh-proxy.com/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__hot-rules.json",
-        "https://gh-proxy.org/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__hot-rules.json",
-        "https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__hot-rules.json"
+        "https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__hot-rules.json",
+        "http://111.230.153.235/api/v1/hotpack/file/Content/hot-rules.json"
       ]
     },
     {
@@ -3949,6 +3950,34 @@
         "https://gh-proxy.com/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/ReliefTiles__world.lgtr",
         "https://gh-proxy.org/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/ReliefTiles__world.lgtr",
         "https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/ReliefTiles__world.lgtr"
+      ]
+    },
+    {
+      "path": "Content/national-spirits-v181.json",
+      "module": "content",
+      "size": 24243,
+      "sha256": "e5f5c97f0ba30166a50f6799c0ad123a439e20d81b8c1142917cfb8c8b99814c",
+      "cdnUrls": [
+        "https://cdn.gh-proxy.org/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__national-spirits-v181.json",
+        "https://hk.gh-proxy.org/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__national-spirits-v181.json",
+        "https://edgeone.gh-proxy.com/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__national-spirits-v181.json",
+        "https://gh-proxy.com/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__national-spirits-v181.json",
+        "https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__national-spirits-v181.json",
+        "http://111.230.153.235/api/v1/hotpack/file/Content/national-spirits-v181.json"
+      ]
+    },
+    {
+      "path": "Content/gazetteer-v181.json",
+      "module": "content",
+      "size": 77875,
+      "sha256": "6694b32d7cb88c76ce022609a12c00882c195b11d14e8d712f2ab8c1dfe4aee7",
+      "cdnUrls": [
+        "https://cdn.gh-proxy.org/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__gazetteer-v181.json",
+        "https://hk.gh-proxy.org/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__gazetteer-v181.json",
+        "https://edgeone.gh-proxy.com/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__gazetteer-v181.json",
+        "https://gh-proxy.com/https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__gazetteer-v181.json",
+        "https://github.com/Ethanhui6/lieguoji-web/releases/download/hotpack-v7/Content__gazetteer-v181.json",
+        "http://111.230.153.235/api/v1/hotpack/file/Content/gazetteer-v181.json"
       ]
     }
   ]

@@ -25,8 +25,8 @@ import Darwin
 //    以及服务端每 60 秒自动双写热备（`autosave.lgj` + 最多 10 份 `world-<id>.lgj`）与 SIGTERM/SIGINT 优雅落盘退出。
 
 setvbuf(stdout, nil, _IONBF, 0)
-let serverVersionTag = "lieguoji-server/v22"
-let serverEngineBuild = 225
+let serverVersionTag = "lieguoji-server/v23"
+let serverEngineBuild = 226
 let env = ProcessInfo.processInfo.environment
 let enableProfile = (env["LGJ_PROFILE"] == "1" || env["LGJ_PROFILE"]?.lowercased() == "true")
 if enableProfile { Profile.enabled = true }
@@ -1115,11 +1115,6 @@ final class SimStreamer {
                 let curWid = service.currentWorldId
                 let isOpen = service.engine != nil
                 engineLock.unlock()
-                if blockedByEventAfter {
-                    self.cond.lock()
-                    self.playing = false
-                    self.cond.unlock()
-                }
 
                 let stepMs = Date().timeIntervalSince(stepT0) * 1000.0
                 let perDay = stepMs / Double(max(1, sliceDays))
@@ -1141,7 +1136,9 @@ final class SimStreamer {
                         // v12/v20 出向整形（maxBytesPerSec），释放吞吐同时防弱网队列积压！
                         wireSec = Double(compressed.count) / self.maxBytesPerSec
                         self.cond.lock()
-                        let stillValid = self.playing && self.streamEpoch == epoch
+                        // v18.1.0 根治「事件出现瞬间服务端假死」：此前提前把 self.playing 置 false 导致 stillValid=false，
+                        // 亲手丢弃包含 pendingHistoricalEvent 的触发帧！现强制把事件触发帧可靠直推客户端后再挂起后续 tick。
+                        let stillValid = (self.playing || blockedByEventAfter) && self.streamEpoch == epoch
                         var tag: UInt32 = 0
                         if stillValid {
                             self.streamSeq = (self.streamSeq + 1) & 0x00FF_FFFF
@@ -1154,14 +1151,18 @@ final class SimStreamer {
                                 let avgKB = Double(self.pushedBytes) / Double(max(1, self.pushedCount)) / 1024.0
                                 let kbps = Double(self.pushedBytes) * 8.0 / 30.0 / 1000.0
                                 let udpPct = self.pushedCount > 0 ? Int((Double(self.pushedUDPCount) * 100.0 / Double(self.pushedCount)).rounded()) : 0
-                                print(String(format: "（v20 %@ 推流）近30秒 %d 帧（UDP %d%%）· %.2f KB/帧（%.0f kbps）· 步进 %.0f ms（%.1f ms/日）", useBinary ? (useFleetDelta ? "LGB3+Δ舰" : "LGB3") : "LZ4", self.pushedCount, udpPct, avgKB, kbps, self.avgStepMs, self.avgDayMs))
+                                print(String(format: "（v23 %@ 推流）近30秒 %d 帧（UDP %d%%）· %.2f KB/帧（%.0f kbps）· 步进 %.0f ms（%.1f ms/日）", useBinary ? (useFleetDelta ? "LGB3+Δ舰" : "LGB3") : "LZ4", self.pushedCount, udpPct, avgKB, kbps, self.avgStepMs, self.avgDayMs))
                                 self.pushedCount = 0; self.pushedUDPCount = 0; self.pushedBytes = 0; self.statStarted = tickStart
                             }
+                        }
+                        if blockedByEventAfter {
+                            self.playing = false
                         }
                         self.cond.unlock()
 
                         if stillValid {
-                            let sentUDP = enableUDPPush && useBinary && udpGateway.trySend(tag: tag, compressedBody: compressed)
+                            // 含待批历史事件的触发帧强制走可靠 TCP MUX 直送，杜绝任何 UDP 丢包或超时等待！
+                            let sentUDP = !blockedByEventAfter && enableUDPPush && useBinary && udpGateway.trySend(tag: tag, compressedBody: compressed)
                             if sentUDP {
                                 self.cond.lock()
                                 self.pushedUDPCount += 1
@@ -1182,9 +1183,14 @@ final class SimStreamer {
                         }
                     } else {
                         self.cond.lock()
-                        if self.playing && self.streamEpoch == epoch { self.bufferedFrame = rawData }
+                        if (self.playing || blockedByEventAfter) && self.streamEpoch == epoch { self.bufferedFrame = rawData }
+                        if blockedByEventAfter { self.playing = false }
                         self.cond.unlock()
                     }
+                } else if blockedByEventAfter {
+                    self.cond.lock()
+                    self.playing = false
+                    self.cond.unlock()
                 }
 
                 // 精确按目标周期与 16 Mbps 满速整形等待（可被新指令或暂停瞬间打断，0ms 浪费）
@@ -1456,7 +1462,7 @@ func serve(_ call: String, _ args: [String: Any], _ payload: Data?) -> EngineSer
         "regime", "posts", "postCandidates", "officeCandidates", "allianceList", "districtList",
         "familyList", "placeNames", "mapExtras", "extraUnits", "unitProfile", "catalogEdits",
         "mapLabels", "throneCandidates", "nationProvinces", "profileReport", "worldInfo",
-        "nuclearInfo", "eraMilitaryInfo", "doctrineInfo", "hasStatics"
+        "nuclearInfo", "eraMilitaryInfo", "doctrineInfo", "hasStatics", "historicalEventStatuses", "nationalSpirits"
     ]
     let isReadOnly = readOnly.contains(call)
     let vaultKey = isReadOnly ? SnapshotVault.cacheKey(call: call, args: args) : nil

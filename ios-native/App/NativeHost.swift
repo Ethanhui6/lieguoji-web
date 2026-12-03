@@ -2007,6 +2007,7 @@ actor NativeHost {
         await command("setRebelMode", ["mode": mode])
     }
     func eraMilitaryInfo(_ nation: Int) async -> Data? { await call("eraMilitaryInfo", ["n": nation]).data }
+    func nationalSpirits(_ nation: Int) async -> Data? { await call("nationalSpirits", ["n": nation]).data }
     func resolveHistoricalEvent(eventId: String, choiceIndex: Int) async -> (ok: Bool, reason: String, state: Data?) {
         let first = await command("resolveHistoricalEvent", ["eventId": eventId, "choiceIndex": choiceIndex])
         if first.ok { return first }

@@ -301,10 +301,27 @@ public enum CombatReader {
                     polDef = f(polDef * f(0.92))
                 }
             }
+            // v18.1.0 十二维国家精神实装接入：进攻/防御/破城倍率 + 敌方城防抵抗韧性（如 1931 东北不抵抗令导致城防速溃、全民族抗战显著强化守城韧性）
+            let mySpirit = NationalSpirits.aggregate(r, nationId: nation)
+            if mySpirit.attackPct != 0 {
+                polAtk = f(polAtk * f(max(0.40, 1.0 + mySpirit.attackPct / 100.0)))
+            }
+            if mySpirit.defensePct != 0 {
+                polDef = f(polDef * f(max(0.35, 1.0 + mySpirit.defensePct / 100.0)))
+            }
+            if mySpirit.siegeMult != 1.0 {
+                dmgProv = f(dmgProv * f(mySpirit.siegeMult))
+            }
+            if attacking, let enemyId = enemy, !enemyId.isEmpty {
+                let enemySpirit = NationalSpirits.aggregate(r, nationId: enemyId)
+                if enemySpirit.fortResistMult != 1.0 {
+                    dmgProv = f(dmgProv / f(max(0.32, enemySpirit.fortResistMult)))
+                }
+            }
             // 数值安全夹紧：杜绝极端多层 Buff 叠加产生 NaN / Inf 或零战力异常
             polAtk = f(max(0.25, min(6.0, polAtk.isFinite ? polAtk : 1.0)))
             polDef = f(max(0.25, min(6.0, polDef.isFinite ? polDef : 1.0)))
-            dmgProv = f(max(0.10, min(12.0, dmgProv.isFinite ? dmgProv : 1.0)))
+            dmgProv = f(max(0.10, min(14.0, dmgProv.isFinite ? dmgProv : 1.0)))
             dmgArmy = f(max(0.10, min(12.0, dmgArmy.isFinite ? dmgArmy : 1.0)))
         }
         let input = Efficiency.Input(unit: r.units[a.id.asString].asString, command: snapshot.command.asString, official: official, base: base.base.asNumber, destiny: state.destiny.asNumber,

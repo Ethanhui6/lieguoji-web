@@ -365,13 +365,14 @@ public enum HistoricalEvents {
         for (nid, cnt) in provCountByNation { initCounts[nid] = JS(cnt) }
         r.regimes.initialProvCounts = initCounts
 
-        // 依据历史剧本为每个国家设定真实初始军事学说，并立即把史实名将挂编至主力军团
+        // 依据历史剧本为每个国家设定真实初始军事学说、十二维开局国家精神，并立即把史实名将挂编至主力军团
         let era = HistoricalEra.current(r)
         for spec in scenario.nations {
             guard let nid = specIdToNationId[spec.id] else { continue }
             let docId = MilitaryDoctrines.defaultDoctrine(scenarioId: scenario.id, specId: spec.id, culture: spec.culture, era: era)
             _ = MilitaryDoctrines.setDoctrine(r, nationId: nid, doctrineId: docId, announce: false)
         }
+        NationalSpirits.applyScenarioOpeningSpirits(r, scenario: scenario, specIdToNationId: specIdToNationId)
         MilitaryDoctrines.assignHistoricalCommanders(r)
     }
 
@@ -854,6 +855,130 @@ public enum HistoricalEvents {
             break
         }
         return hints
+    }
+
+    /// v18.1.0 解析事件抉择 `effectCode` 为可读的多维属性徽章列表，供事件御卷清晰展示每个分支的进攻/防御/破城/补给/工业/兵源/精神/战和变化。
+    public struct EffectBadge: Sendable, Equatable {
+        public let text: String
+        public let tone: String // "good", "bad", "war", "spirit", "neutral"
+        public init(text: String, tone: String) { self.text = text; self.tone = tone }
+    }
+
+    public static func effectModifierBadges(effectCode: String) -> [EffectBadge] {
+        guard !effectCode.isEmpty, effectCode != "ack" else { return [] }
+        var out: [EffectBadge] = []
+        let clauses = effectCode.split(separator: "|").map(String.init)
+        for clause in clauses {
+            let p = clause.split(separator: ":").map(String.init)
+            guard let op = p.first else { continue }
+            switch op {
+            case "spirit":
+                if p.count >= 3, let sp = NationalSpirits.byId[p[2]] {
+                    let dur = (p.count >= 4 ? Int(p[3]) : nil).flatMap { $0 > 0 ? "(\($0)日)" : nil } ?? "(永久)"
+                    out.append(EffectBadge(text: "精神【\(sp.name)】\(dur)", tone: sp.isNegative ? "bad" : "spirit"))
+                    for tag in sp.modifierTags.prefix(4) {
+                        out.append(EffectBadge(text: tag.text, tone: tag.positive ? "good" : "bad"))
+                    }
+                }
+            case "remove_spirit":
+                if p.count >= 3, let sp = NationalSpirits.byId[p[2]] {
+                    out.append(EffectBadge(text: "解除【\(sp.name)】", tone: sp.isNegative ? "good" : "bad"))
+                }
+            case "buff":
+                if p.count >= 8 {
+                    let atk = Int((Double(p[3]) ?? 0).rounded())
+                    let def = Int((Double(p[4]) ?? 0).rounded())
+                    let spd = Int((((Double(p[5]) ?? 1.0) - 1.0) * 100.0).rounded())
+                    let nav = Int((Double(p[6]) ?? 0).rounded())
+                    let days = Int(p[7]) ?? 120
+                    var segs: [String] = []
+                    if atk != 0 { segs.append("攻\(atk > 0 ? "+" : "")\(atk)%") }
+                    if def != 0 { segs.append("防\(def > 0 ? "+" : "")\(def)%") }
+                    if spd != 0 { segs.append("速\(spd > 0 ? "+" : "")\(spd)%") }
+                    if nav != 0 { segs.append("海\(nav > 0 ? "+" : "")\(nav)%") }
+                    if !segs.isEmpty {
+                        out.append(EffectBadge(text: "\(p[2])(\(days)日) \(segs.joined(separator: "·"))", tone: (atk + def >= 0) ? "good" : "bad"))
+                    }
+                }
+            case "ic":
+                if p.count >= 3, let v = Double(p[2]), abs(v) >= 1 {
+                    let iv = Int(v.rounded())
+                    out.append(EffectBadge(text: "工业产能 \(iv > 0 ? "+" : "")\(iv)", tone: iv > 0 ? "good" : "bad"))
+                }
+            case "gold":
+                if p.count >= 3, let v = Double(p[2]), abs(v) >= 1 {
+                    let iv = Int(v.rounded())
+                    out.append(EffectBadge(text: "国库 \(iv > 0 ? "+" : "")\(iv)", tone: iv > 0 ? "good" : "bad"))
+                }
+            case "gold_months":
+                if p.count >= 3, let v = Double(p[2]), abs(v) >= 0.1 {
+                    out.append(EffectBadge(text: String(format: "岁入 %@%.1f月", v > 0 ? "+" : "", v), tone: v > 0 ? "good" : "bad"))
+                }
+            case "manpower":
+                if p.count >= 3, let v = Double(p[2]), abs(v) >= 1 {
+                    let iv = Int(v.rounded())
+                    out.append(EffectBadge(text: "兵源人口 \(iv > 0 ? "+" : "")\(iv)%", tone: iv > 0 ? "good" : "bad"))
+                }
+            case "morale":
+                if p.count >= 3, let v = Double(p[2]), abs(v) >= 1 {
+                    let iv = Int(v.rounded())
+                    out.append(EffectBadge(text: "全军士气 \(iv > 0 ? "+" : "")\(iv)", tone: iv > 0 ? "good" : "bad"))
+                }
+            case "stability":
+                if p.count >= 3, let v = Double(p[2]), abs(v) >= 1 {
+                    let iv = Int(v.rounded())
+                    out.append(EffectBadge(text: "国运安定 \(iv > 0 ? "+" : "")\(iv)", tone: iv > 0 ? "good" : "bad"))
+                }
+            case "war_support":
+                if p.count >= 3, let v = Double(p[2]), abs(v) >= 1 {
+                    let iv = Int(v.rounded())
+                    out.append(EffectBadge(text: "战争意志 \(iv > 0 ? "+" : "")\(iv)", tone: iv > 0 ? "good" : "bad"))
+                }
+            case "fortify":
+                if p.count >= 3, let lvl = Int(p[2]) {
+                    out.append(EffectBadge(text: "边防筑垒 \(lvl)级", tone: "good"))
+                }
+            case "tech":
+                if p.count >= 4, let pts = Int(p[3]) {
+                    let bName: String = {
+                        switch p[2] {
+                        case "military": return "军备"
+                        case "economy": return "农商"
+                        case "naval": return "海事"
+                        default: return "治政"
+                        }
+                    }()
+                    out.append(EffectBadge(text: "\(bName)科研 +\(pts)", tone: "good"))
+                }
+            case "deploy_army":
+                if p.count >= 4, let tr = Int(p[3]) {
+                    let nm = p.count >= 6 && !p[5].isEmpty ? p[5] : "精锐兵团"
+                    out.append(EffectBadge(text: "部署\(nm)(\(tr / 1000)k)", tone: "spirit"))
+                }
+            case "assault_city":
+                if p.count >= 5, let tr = Int(p[4]) {
+                    out.append(EffectBadge(text: "强袭\(p[3])(\(tr / 1000)k)", tone: "war"))
+                }
+            case "war":
+                out.append(EffectBadge(text: "全面宣战", tone: "war"))
+            case "ally":
+                out.append(EffectBadge(text: "缔结同盟", tone: "good"))
+            case "peace":
+                out.append(EffectBadge(text: "停战议和", tone: "neutral"))
+            case "create_puppet":
+                if p.count >= 5 {
+                    out.append(EffectBadge(text: "建立傀儡【\(p[4])】", tone: "war"))
+                }
+            case "cede_region":
+                if p.count >= 5 {
+                    out.append(EffectBadge(text: "割让\(p[3])(\(p[4])州)", tone: "war"))
+                }
+            default:
+                break
+            }
+            if out.count >= 10 { break }
+        }
+        return out
     }
 
     private static func enqueueOrShowPendingModal(_ r: JS, ev: EventSpec, historical: Bool, resolvedChoiceIndex: Int? = nil) {
@@ -1351,6 +1476,18 @@ public enum HistoricalEvents {
                     let destHint = parts[2]
                     let cnt = parts.count >= 4 ? max(1, min(6, Int(parts[3]) ?? 2)) : 2
                     transferFrontArmies(r, nationId: nid, destCityHint: destHint, count: cnt)
+                }
+            case "spirit":
+                // v18.1.0 挂载十二维国家精神：spirit:specId:spiritId[:days]（days=0 或省略代表永久）
+                if parts.count >= 3, let nid = nationId(r, specId: parts[1]) {
+                    let spiritId = parts[2]
+                    let days = parts.count >= 4 ? (Int(parts[3]) ?? 0) : 0
+                    NationalSpirits.grant(r, nationId: nid, spiritId: spiritId, durationDays: max(0, days))
+                }
+            case "remove_spirit":
+                // v18.1.0 移除国家精神（如西安事变解除派系割据、九一八后解除不抵抗令）：remove_spirit:specId:spiritId
+                if parts.count >= 3, let nid = nationId(r, specId: parts[1]) {
+                    NationalSpirits.remove(r, nationId: nid, spiritId: parts[2])
                 }
             case "scorch_province":
                 // v17.4.0 焦土坚壁清野（#088，如莫斯科大火）：scorch_province:cityHint:pct

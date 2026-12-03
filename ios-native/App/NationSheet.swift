@@ -289,6 +289,7 @@ struct NationSheet: View {
     @State private var cedeProvince = -1
     @State private var religionChoice = ""
     @State private var info: NationInfo?
+    @State private var spiritsSnapshot: NationalSpirits.NationSpiritsSnapshot? = nil
     @State private var failed = false
     /// 分类：精简为五页（概览 / 朝政 / 军事 / 外交 / 治理），免横滑翻找；重型子模块收进极简二级菜单秒开不卡顿。
     enum Tab: String, CaseIterable { case overview = "概览", court = "朝政", military = "军事", diplomacy = "外交", govern = "治理" }
@@ -650,6 +651,109 @@ struct NationSheet: View {
             .padding(.horizontal, 16)
         }
     }
+    private struct SpiritMetricItem: Identifiable {
+        let id: String
+        let title: String
+        let val: String
+        let good: Bool
+    }
+
+    @ViewBuilder
+    private func nationalSpiritsOverviewCard(_ snap: NationalSpirits.NationSpiritsSnapshot) -> some View {
+        let agg = snap.aggregate
+        let summaryMetrics: [SpiritMetricItem] = {
+            var list: [SpiritMetricItem] = []
+            func addPct(_ t: String, _ v: Double, inv: Bool = false) {
+                guard abs(v) >= 0.5 else { return }
+                let iv = Int(v.rounded())
+                list.append(SpiritMetricItem(id: t, title: t, val: "\(iv > 0 ? "+" : "")\(iv)%", good: inv ? (v < 0) : (v > 0)))
+            }
+            addPct("进攻", agg.attackPct)
+            addPct("防御", agg.defensePct)
+            addPct("破城", (agg.siegeMult - 1.0) * 100.0)
+            addPct("城防韧性", (agg.fortResistMult - 1.0) * 100.0)
+            addPct("机动", (agg.speedMult - 1.0) * 100.0)
+            addPct("补给耗损", (agg.supplyDrainMult - 1.0) * 100.0, inv: true)
+            addPct("工业", (agg.icMult - 1.0) * 100.0)
+            addPct("兵源", (agg.manpowerMult - 1.0) * 100.0)
+            return list
+        }()
+        VStack(alignment: .leading, spacing: 10) {
+            EditorialSectionHeader(title: "国家精神与十二维修正", icon: .chronicle, trailing: "\(snap.spirits.count) 项生效")
+
+            if !summaryMetrics.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(summaryMetrics) { m in
+                            HStack(spacing: 4) {
+                                Text(m.title).font(Theme.sans(11)).foregroundStyle(Theme.ink2)
+                                Text(m.val).font(Theme.sans(11.5, weight: .semibold)).monospacedDigit()
+                                    .foregroundStyle(m.good ? Theme.jade : Theme.seal)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background((m.good ? Theme.jade : Theme.seal).opacity(0.09), in: Capsule())
+                        }
+                    }
+                }
+            }
+
+            VStack(spacing: 8) {
+                ForEach(snap.spirits) { sp in
+                    let accent = sp.isNegative ? Theme.seal : Theme.jade
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 8) {
+                            Text(sp.badge)
+                                .font(Theme.serif(13))
+                                .foregroundStyle(Theme.paperLight)
+                                .frame(width: 24, height: 24)
+                                .background(accent, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                            Text(sp.name)
+                                .font(Theme.serif(14.5))
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(sp.remainingDays.map { "余 \($0) 日" } ?? "常驻国情")
+                                .font(Theme.sans(10.5))
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.ink2)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(Theme.wash, in: Capsule())
+                        }
+                        Text(sp.description)
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !sp.tags.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 5) {
+                                    ForEach(Array(sp.tags.enumerated()), id: \.offset) { _, tg in
+                                        let tc = tg.positive ? Theme.jade : Theme.seal
+                                        Text(tg.text)
+                                            .font(Theme.sans(10.5, weight: .medium))
+                                            .monospacedDigit()
+                                            .foregroundStyle(tc)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2.5)
+                                            .background(tc.opacity(0.10), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(accent.opacity(0.24), lineWidth: 0.75))
+                }
+            }
+        }
+        .padding(12)
+        .background(Theme.wash.opacity(0.42), in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+    }
+
     @ViewBuilder private func overviewTab(_ info: NationInfo, _ map: WorldMap, _ state: GameState) -> some View {
         let ovLex = LocalizationEngine.lexicon(culture: info.culture, polity: info.polity, style: info.style)
         let sNat = state.nations[nation]
@@ -743,6 +847,11 @@ struct NationSheet: View {
                                 placeArmy(nation)
                             }
                         }
+                    }
+
+                    // v18.1.0 十二维国家精神与综合修正面板（遵循 UI_DESIGN_SPEC.md 宋韵宣纸规范）
+                    if info.alive, let snap = spiritsSnapshot, !snap.spirits.isEmpty {
+                        nationalSpiritsOverviewCard(snap)
                     }
 
                     // 国政核心四维简报（极简宣纸平铺，零额外卡片与性能负担）
@@ -2666,9 +2775,13 @@ struct NationSheet: View {
     }
 
     private func reload() async {
-        // v16.1.0：仅按需拉取核心 NationInfo；史册与政体演进惰性按页签加载，彻底省去首开 2 次多余 RPC 与 2 次全页重绘！
-        let loadedInfo = await model.nationInfo(nation)
+        // v16.1.0/v18.1.0：并发拉取核心 NationInfo 与十二维国家精神快照，零串行等待
+        async let loadedInfoTask = model.nationInfo(nation)
+        async let loadedSpiritsTask = model.nationalSpirits(nation)
+        let loadedInfo = await loadedInfoTask
+        let loadedSpirits = await loadedSpiritsTask
         info = loadedInfo; failed = loadedInfo == nil
+        spiritsSnapshot = loadedSpirits
         let nextRel = relationColors()
         if model.controller.relationsNation == nation && model.controller.relations != nextRel {
             model.controller.relations = nextRel

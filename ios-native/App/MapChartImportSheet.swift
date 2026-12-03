@@ -43,7 +43,16 @@ struct MapChartImportSheet: View {
     @State private var previewOffset: CGSize = .zero
     @State private var previewLastOffset: CGSize = .zero
     @State private var showFullPreview: Bool = false
-    @State private var targetProvinceCount: Int = 160
+    @State private var targetProvinceCount: Int = 240
+    // v18.1.0 PNG 聚类容差（24精细 / 36标准 / 52抗噪）与原图缓存（调节参数免重选文件）
+    @State private var colorTolerance: Double = 36.0
+    @State private var lastRasterData: Data? = nil
+    @State private var lastRasterTitle: String = ""
+
+    private static let quickNationPalette: [String] = [
+        "#A83226", "#2B6CB0", "#3F5549", "#C99327", "#7E4B9E",
+        "#B85C2A", "#2D8A68", "#5C7BA6", "#8B4A3B", "#4A6B8A"
+    ]
 
     private var previewFrameHeight: CGFloat {
         switch previewFrameTier {
@@ -607,6 +616,64 @@ struct MapChartImportSheet: View {
                         }
                     ))
 
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("区划精细度（目标州郡数）").font(Theme.caption).foregroundStyle(Theme.ink2)
+                            Spacer()
+                            Text("\(targetProvinceCount) 州").font(Theme.caption).monospacedDigit().foregroundStyle(Theme.seal)
+                        }
+                        HStack(spacing: 7) {
+                            ForEach([160, 240, 320, 420], id: \.self) { cnt in
+                                let on = targetProvinceCount == cnt
+                                Button {
+                                    GameFeel.shared.tap()
+                                    targetProvinceCount = cnt
+                                    draft?.targetProvinceCount = cnt
+                                } label: {
+                                    Text("\(cnt)州")
+                                        .font(Theme.caption)
+                                        .monospacedDigit()
+                                        .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 32)
+                                        .background(on ? Theme.seal : Theme.wash.opacity(0.75), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                }
+                                .buttonStyle(PressStyle())
+                            }
+                        }
+                    }
+
+                    if lastRasterData != nil {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("图片色块识别容差（抗 JPEG 压缩色偏）").font(Theme.caption).foregroundStyle(Theme.ink2)
+                                Spacer()
+                                Text("容差 \(Int(colorTolerance))").font(Theme.caption).monospacedDigit().foregroundStyle(Theme.jade)
+                            }
+                            HStack(spacing: 7) {
+                                ForEach([24, 36, 52], id: \.self) { tol in
+                                    let on = Int(colorTolerance) == tol
+                                    let lbl = tol == 24 ? "精细(24)" : (tol == 36 ? "标准(36)" : "抗噪(52)")
+                                    Button {
+                                        GameFeel.shared.tap()
+                                        colorTolerance = Double(tol)
+                                        if let raw = lastRasterData {
+                                            importRasterImage(data: raw, title: lastRasterTitle)
+                                        }
+                                    } label: {
+                                        Text(lbl)
+                                            .font(Theme.caption)
+                                            .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                            .frame(maxWidth: .infinity)
+                                            .frame(height: 32)
+                                            .background(on ? Theme.jade : Theme.wash.opacity(0.75), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                    }
+                                    .buttonStyle(PressStyle())
+                                }
+                            }
+                        }
+                    }
+
                     HStack(spacing: 8) {
                         Button {
                             GameFeel.shared.tap()
@@ -673,10 +740,22 @@ struct MapChartImportSheet: View {
             let strategyObj = HistoricalDepthV176.GrandStrategy(rawValue: nation.grandStrategy) ?? .continental
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 9) {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Names.color(nation.colorHex))
-                        .frame(width: 18, height: 18)
-                        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.ink.opacity(0.25), lineWidth: 0.7))
+                    Button {
+                        GameFeel.shared.tap()
+                        let curHex = draft?.nations[index].colorHex.uppercased() ?? ""
+                        let pal = Self.quickNationPalette
+                        let nextIdx = ((pal.firstIndex(where: { $0.uppercased() == curHex }) ?? -1) + 1) % pal.count
+                        draft?.nations[index].colorHex = pal[nextIdx]
+                        if let bp = blueprint, let d = draft {
+                            refreshBlueprintPreview(bp: bp, draft: d)
+                        }
+                    } label: {
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(Names.color(nation.colorHex))
+                            .frame(width: 22, height: 22)
+                            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.ink.opacity(0.28), lineWidth: 0.8))
+                    }
+                    .buttonStyle(PressStyle())
 
                     TextField("国家名称", text: Binding(
                         get: { draft?.nations[index].name ?? nation.name },
@@ -716,8 +795,18 @@ struct MapChartImportSheet: View {
                     .buttonStyle(PressStyle())
                 }
 
-                HStack(spacing: 10) {
-                    Text("都城：\(nation.capitalCityName)").font(Theme.caption).foregroundStyle(Theme.ink2)
+                HStack(spacing: 8) {
+                    Text("都城").font(Theme.caption).foregroundStyle(Theme.ink2)
+                    TextField("都城名", text: Binding(
+                        get: { draft?.nations[index].capitalCityName ?? nation.capitalCityName },
+                        set: { draft?.nations[index].capitalCityName = $0 }
+                    ))
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink)
+                    .frame(maxWidth: 96)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                     Text("政体：\(nation.polity)").font(Theme.caption).foregroundStyle(Theme.ink2)
                     Spacer()
                     Text(nation.ethnicSummary).font(Theme.sans(10.5)).foregroundStyle(Theme.ink2.opacity(0.85)).lineLimit(1)
@@ -995,11 +1084,13 @@ struct MapChartImportSheet: View {
     }
 
     private func importRasterImage(data: Data, title: String) {
+        lastRasterData = data
+        lastRasterTitle = title
         guard let img = UIImage(data: data), let cg = img.cgImage else {
             errorBanner = "无法解码所选分色地图图像。"
             return
         }
-        let maxDim = 640
+        let maxDim = 768
         let scale = min(1.0, Double(maxDim) / Double(max(cg.width, cg.height, 1)))
         let w = max(48, Int((Double(cg.width) * scale).rounded()))
         let h = max(32, Int((Double(cg.height) * scale).rounded()))
@@ -1019,11 +1110,12 @@ struct MapChartImportSheet: View {
             region: imageRegion,
             title: title,
             stripWatermark: stripWatermark,
-            targetGridW: 240,
-            targetGridH: 144
+            targetGridW: 260,
+            targetGridH: 156,
+            colorTolerance: colorTolerance
         ) {
         case .success(let bp):
-            applyBlueprint(bp, note: "已高精去水印并矢量化「\(title)」（\(bp.gridWidth)×\(bp.gridHeight) 栅格，识别 \(bp.regions.count) 个势力）。")
+            applyBlueprint(bp, note: "已高精去水印并矢量化「\(title)」（\(bp.gridWidth)×\(bp.gridHeight) 栅格，容差 \(Int(colorTolerance))，识别 \(bp.regions.count) 个势力）。")
         case .failure(let e):
             errorBanner = e.localizedDescription
         }

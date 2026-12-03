@@ -1000,7 +1000,8 @@ public enum ForceMotion {
         let clampedBonus = max(-35.0, min(40.0, bonusSpd))
         let ruleMarch = max(0.25, min(2.0, Regimes.rule(r, "march")))
         let doctrineMul = MilitaryDoctrines.marchSpeedMultiplier(r, nationId: nationId)
-        let combined = baseMul * (1.0 + clampedBonus / 100.0) * ruleMarch * appMarch * eraMechPace * eraLogisticsMul * doctrineMul
+        let spiritSpeedMul = NationalSpirits.aggregate(r, nationId: nationId).speedMult
+        let combined = baseMul * (1.0 + clampedBonus / 100.0) * ruleMarch * appMarch * eraMechPace * eraLogisticsMul * doctrineMul * spiritSpeedMul
         guard combined.isFinite else { return 1.0 }
         return max(0.18, min(appUnitSpeedCap, combined))
     }

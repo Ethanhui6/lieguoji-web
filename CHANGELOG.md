@@ -1,5 +1,20 @@
 # 更新日志
 
+## 18.1.0 (Build 226)
+
+### 根治事件瞬间卡死（服务端 + 客户端）× 十二维国家精神引擎 × 九一八/二战史实节奏重构 × 360+ 中国名城与 240+ 外部地图码 × 宋韵 UI 升级 × HotPack v14
+- **根治「出现事件的一瞬间服务器极卡 / 画面假死」（`LieguojiServer/main.swift`, `HistoricalEventModal.swift`, `docker-compose.yml`）**：
+  - 修复计算服 `LieguojiServer`（v23 / Build 226）在事件触发后提前将 `self.playing = false`、导致 22 行后的推流守卫 `stillValid = self.playing && ...` 恒为 `false` 而亲手丢弃包含 `pendingHistoricalEvent` 触发帧的致命死锁；现保证事件触发帧 0ms 强制经可靠 TCP MUX 直推客户端后再挂起推流，并在云服开启 `LGJ_ENABLE_UDP=1`（UDP 8767 零队头阻塞专线）。
+  - 彻底移除 `HistoricalEventModal` 主线程同步 `bundledSync`/`CGImageSource` 画卷解码、全屏 `.blur(radius: 22)` 与 24pt 离屏阴影，改为 O(1) `NSCache` 纯内存查表 + 后台线程异步解码。
+- **十二维国家精神与国策修正引擎（`NationalSpirits.swift`, `CombatReader.swift`, `Travel.swift`, `Daily.swift`, `Naval.swift`, `NuclearWarfare.swift`, `Service.swift`, `NationSheet.swift`）**：
+  - 新增 45+ 条深度史实国家精神，每国最多同时生效 8 条，实质作用于 12 维底层引擎指标（进攻、防御、机动、破城、城防韧性、海空、敌境补给消耗、敌占游击拖耗、工业产能、兵源征召、士气恢复与上限、抵抗意志）。
+  - 彻底重构九一八 1931 史实节奏：修复东北边防军误挂持久游击学说的失真，实装【不抵抗令 · 奉天防务空虚】（防御 -46%、城防韧性 -58%）与关东军【南满铁道先手】（进攻 +42%、破城 +85%）并重校开局兵力（34k vs 14k），实现 2–4 个月闪电席卷东三省；随后经伪满洲国→西安事变→七七事变→淞沪血战→迁都重庆→武汉会战转入战略相持（日军挂上【战线过长 · 华中持久泥潭】，中国觉醒【全民族抗日统一战线】与【论持久战】）。
+  - 同步为二战欧洲（闪电战/走廊孤悬/马奇诺迷思/低地军备薄弱/大清洗创伤/伟大卫国战争/俄国严冬）、二战亚太、一战、拿破仑、三国、盛唐、宋金、战国与冷战注入开局与阶段演进国家精神。
+- **新增 26 条多分支深度史实事件（`HistoricalEventsCatalogV181.swift`, `HistoricalEvents.swift`）**：覆盖锦州撤防、哈尔滨抗联、塘沽协定、一二九运动、迁都重庆、武汉相持、长沙天炉、百团大战、驼峰航线、雪峰山反攻、敦刻尔克奇迹、鹰日雷达防空、乌拉尔大东迁、莫斯科冬将军、两线燃油危机、莱特湾等关键史实转折，并在事件御卷卡片中直接渲染多维属性徽章。
+- **地图区划与城市库扩容（`HistoricalScenarios.swift`）**：扩充近现代中国纯简体中文城市/铁路枢纽/抗战关隘库至 360+ 座（零数字编号、零区县镇后缀），将 `china_1931` 升级至 360 州精细行政区划并加密全国战略锚点。
+- **外部地图工坊全面完善（`MapChartImporter.swift`, `MapChartImportSheet.swift`）**：全球/省级/州级代码词典扩充至 240+ 精准经纬锚点（含中国全 34 省、日本核心都道府县、美国核心州与 75+ 全球国码）；PNG 矢量化新增可调色差容差（24/36/52 抗噪且免重选文件重采样）、160–420 州精细度选择与行内改色/改都城。
+- **宋韵宣纸 UI 规范零违规精修 × HotPack v14**：重绘事件御卷与国家概览 12 维国家精神卡，清除 `HistoricalEventModal`/`TitleViews`/`HistoricalWorkshopViews` 违规纯黑与模糊；发布 `HotPack v14` 与 `CloudConfig v36`。
+
 ## 18.0.1 (Build 225)
 
 ### 修复热更清单超时「没有热更新」× 发布 Hotpack v13（7,289 城全净化 + 规则 v35）× CDN 只升不降护栏

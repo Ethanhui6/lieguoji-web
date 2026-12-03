@@ -4133,6 +4133,11 @@ extension GameModel {
         return (res.ok, res.reason)
     }
 
+    /// v18.1.0 读取指定国家的活跃国家精神与十二维综合属性修正快照。
+    func nationalSpirits(_ nation: Int) async -> NationalSpirits.NationSpiritsSnapshot? {
+        await query(NationalSpirits.NationSpiritsSnapshot.self) { await native.nationalSpirits(nation) }
+    }
+
     /// v17.4.0 读取当前剧本全部重大历史事件的形势条件进度快照（供史记·风云推演台展示）。
     func historicalEventStatuses() async -> (freedom: String, items: [HistoricalEvents.EventStatusSnapshot]) {
         struct TrackerPayload: Decodable {

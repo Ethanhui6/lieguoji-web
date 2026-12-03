@@ -100,15 +100,16 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "18.0.1"
-DEFAULT_LATEST_BUILD = 225
+DEFAULT_LATEST_VERSION = "18.1.0"
+DEFAULT_LATEST_BUILD = 226
 DEFAULT_RELEASE_NOTES: list[str] = [
-    "【彻底修复热更新清单超时导致「没有热更新」× 正式发布 Hotpack v13（2.22 GB 全净化典藏包）】将热更清单检查升级为「源站 + 5 路国内高速 CDN」并行竞速取最高版本，0.3 秒秒出清单告别 10 秒超时；在线净化 50K 全球城市大典 162 处区县镇错别字并新增 `content` 规则与城名覆写热更模块。",
-    "【完整包含 v18.0.0 全部核心大修】纯正中文城市名净化、外部地图（MapChart/PNG/GeoJSON/SVG）真实投影入 20K/60K/120K 网格、1×–12× 自由伸缩预览、开局秒启动、零重影防狂飙、九一八与二战欧洲真实性事件与调度大修、六时代海战深化与全量历代版本志补齐。",
+    "【根治「事件出现瞬间服务器极卡/假死」× UDP 8767 零队头阻塞】修复计算服 `LieguojiServer` v23 事件触发帧被提前停推丢弃的致命死锁，事件帧 0ms 可靠直推；清除弹窗主线程解码、全屏模糊与 24pt 离屏阴影。",
+    "【十二维国家精神引擎 × 九一八/二战史实节奏彻底重构 × 新增 26 条多分支事件】45+ 国家精神实质驱动攻/防/破城/城防韧性/机动/补给/工业/兵源/士气/抵抗意志；九一八重现不抵抗令下东北速陷→全面抗战觉醒→华中持久泥潭。",
+    "【中国 360+ 城与 360 州精细区划 × 外部地图 240+ 国省代码与容差去噪 × 宋韵 UI 升级 × HotPack v14】补全抗战铁道与关隘重镇；MapChart 工坊新增容差抗噪、160–420 州调节与行内换色改都城；国家面板与事件御卷上线 12 维属性修正卡。",
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
-    "version": 35,
+    "version": 36,
     "notice": "",
     "computeHost": COMPUTE_HOST,
     "pace": {"1": 1, "2": 1, "4": 2, "8": 4, "16": 8, "32": 16, "64": 32},
@@ -175,6 +176,15 @@ CHANGELOG_HISTORY: list[dict[str, Any]] = [
         "build": DEFAULT_LATEST_BUILD,
         "date": "2026-12-03",
         "lines": list(DEFAULT_RELEASE_NOTES),
+    },
+    {
+        "version": "18.0.1",
+        "build": 225,
+        "date": "2026-12-03",
+        "lines": [
+            "【彻底修复热更新清单超时导致「没有热更新」× 正式发布 Hotpack v13（2.22 GB 全净化典藏包）】将热更清单检查升级为「源站 + 5 路国内高速 CDN」并行竞速取最高版本，0.3 秒秒出清单告别 10 秒超时；在线净化 50K 全球城市大典 162 处区县镇错别字并新增 `content` 规则与城名覆写热更模块。",
+            "【完整包含 v18.0.0 全部核心大修】纯正中文城市名净化、外部地图真实投影入网格、1×–12× 自由伸缩预览、开局秒启动、零重影防狂飙、九一八与二战欧洲真实性事件与调度大修、六时代海战深化与全量历代版本志补齐。",
+        ],
     },
     {
         "version": "18.0.0",
@@ -609,9 +619,9 @@ DEFAULT_RELEASE: dict[str, Any] = {
     "webDownloadUrl": f"http://{PUBLIC_HOST}/download",
     "releaseNotes": list(DEFAULT_RELEASE_NOTES),
     "hotpatch": {
-        "patchVersion": 35,
+        "patchVersion": 36,
         "updatedAt": int(time.time() * 1000),
-        "summary": "v18.0.1 Hotpack v13（净化 7,289 城 + 162 处脏城名纠偏）× 多 CDN 并行极速清单 × 纯正中文城市名与 8 路极速热更",
+        "summary": "v18.1.0 事件零卡顿 × 十二维国家精神 × 九一八与二战史实重构 × HotPack v14",
         "sha256": compute_hotpatch_sha(DEFAULT_HOTPATCH_CONFIG),
         "config": DEFAULT_HOTPATCH_CONFIG,
     },
@@ -1022,20 +1032,20 @@ def init_db() -> None:
             except Exception as exc:
                 print(f"升级持久化发版配置失败，保留原值: {exc}", flush=True)
 
-        # 同步将旧版 hotpack_meta (packVersion < 13) 平滑升级至 v13（v18.0.1 净化 7,289 城大典 + v35 史实热规则 + 城市纠偏表）
+        # 同步将旧版 hotpack_meta (packVersion < 14) 平滑升级至 v14（v18.1.0 十二维国家精神辞典 + 360+ 中国城市志 + 26 条深度史实事件）
         hp_row = DB.execute("SELECT v FROM kv_store WHERE k = 'hotpack_meta'").fetchone()
         if hp_row:
             try:
                 hp_meta = json.loads(hp_row["v"])
-                if int(hp_meta.get("packVersion", 0)) < 13:
+                if int(hp_meta.get("packVersion", 0)) < 14:
                     DB.execute(
                         "UPDATE kv_store SET v = ?, updated_at = ? WHERE k = 'hotpack_meta'",
                         (
                             json.dumps(
                                 {
-                                    "packVersion": 13,
-                                    "releaseTag": "v18.0.1 · HotPack v13（净化 7,289 城大典 + 史实事件热规则 v35 + 8 大模块 2.22 GB）",
-                                    "summary": "全量 8 大模块 2.22 GB：净化 162 处脏城名/错别字/带编号区县的 7,289 座纯中文城市大典 + v35 史实事件/速度/军调热规则与城市纠偏表 + 12 历史剧本 60K/120K 真实 GIS 边界 + 54 卷事件画卷与高清配乐",
+                                    "packVersion": 14,
+                                    "releaseTag": "v18.1.0 · HotPack v14（十二维国家精神百科 + 360+ 城市志 + 热规则 v36 + 全量 2.27 GB）",
+                                    "summary": "全量 14 模块 2.27 GB：新增 45+ 十二维史实国家精神与 26 条多分支事件史料辞典 + 360+ 中国抗战关隘/铁道重镇与 7,289 座净化全球城市大典 + v36 热更规则 + 12 历史剧本 60K/120K 真实 GIS 边界与高清交响画卷",
                                 },
                                 ensure_ascii=False,
                             ),

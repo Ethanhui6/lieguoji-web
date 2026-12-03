@@ -351,7 +351,11 @@ struct TitleView: View {
                                 InkIcon(glyph: .mapImport, size: 16, weight: 1.75).foregroundStyle(Theme.jade)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text("接入外部地图").font(Theme.serif(14.5)).foregroundStyle(Theme.ink)
-                                    Text("MapChart · PNG · SVG").font(Theme.sans(11)).foregroundStyle(Theme.ink2)
+                                    Text("MapChart · PNG · SVG")
+                                        .font(Theme.sans(11))
+                                        .foregroundStyle(Theme.ink2)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.82)
                                 }
                                 Spacer(minLength: 0)
                             }

@@ -781,7 +781,7 @@ public enum NationalSpirits {
     // MARK: - 读写、挂载与移除（存储于 `r.regimes.nationalSpirits[nationId]`，完全确定性可存档）
 
     public static func grant(_ r: JS, nationId: String, spiritId: String, durationDays: Int = 0) {
-        guard UnitKinds.enabled, !r.regimes.isNull, byId[spiritId] != nil else { return }
+        guard !r.regimes.isNull, byId[spiritId] != nil else { return }
         if r.regimes.nationalSpirits.isNull { r.regimes.nationalSpirits = .object() }
         let nowDay = r.world.day.safeOptionalInt ?? 0
         let existing = r.regimes.nationalSpirits[nationId]
@@ -904,7 +904,7 @@ public enum NationalSpirits {
     // MARK: - 剧本开局史实国家精神自动挂载（与历史客观军事/政治格局严格对齐）
 
     public static func applyScenarioOpeningSpirits(_ r: JS, scenario: HistoricalScenario, specIdToNationId: [String: String]) {
-        guard UnitKinds.enabled, !r.regimes.isNull else { return }
+        guard !r.regimes.isNull else { return }
         func give(_ specId: String, _ spiritId: String, days: Int = 0) {
             guard let nid = specIdToNationId[specId] else { return }
             grant(r, nationId: nid, spiritId: spiritId, durationDays: days)
@@ -934,14 +934,13 @@ public enum NationalSpirits {
 
         case "ww2_eve_1936":
             give("germany", "spirit_wehrmacht_blitzkrieg", days: 720)
+            give("poland", "spirit_poland_corridor_shock", days: 420)
             give("france", "spirit_maginot_mentality", days: 900)
             give("belgium", "spirit_benelux_unprepared", days: 720)
             give("netherlands", "spirit_benelux_unprepared", days: 720)
             give("ussr", "spirit_great_purge_aftermath", days: 800)
             give("uk", "spirit_battle_of_britain_radar", days: 0)
-            give("usa", "spirit_arsenal_of_democracy", days: 0)
-            give("japan", "spirit_imperial_staff_corps", days: 0)
-            give("roc", "spirit_german_reorganized_divisions", days: 420)
+            give("italy", "spirit_italian_unpreparedness", days: 640)
 
         case "ww2_asia_1941":
             give("japan", "spirit_pacific_tora_blitz", days: 210)
@@ -949,13 +948,13 @@ public enum NationalSpirits {
             give("japan", "spirit_overextended_china_quagmire", days: 0)
             give("roc", "spirit_chongqing_war_capital", days: 0)
             give("roc", "spirit_united_front_1937", days: 0)
-            give("cpc", "spirit_protracted_war_guerrilla", days: 0)
-            give("usa", "spirit_arsenal_of_democracy", days: 0)
+            give("yanan", "spirit_protracted_war_guerrilla", days: 0)
+            give("usa_pacific", "spirit_arsenal_of_democracy", days: 0)
 
         case "ww1_1914":
             give("germany", "spirit_schlieffen_momentum", days: 180)
             give("france", "spirit_trench_stalemate_1914", days: 360)
-            give("uk", "spirit_battle_of_britain_radar", days: 0)
+            give("britain", "spirit_battle_of_britain_radar", days: 0)
             give("russia", "spirit_general_winter_russia", days: 0)
 
         case "napoleon_1812":
@@ -980,10 +979,10 @@ public enum NationalSpirits {
             give("oda", "spirit_oda_matchlock_revolution", days: 0)
             give("takeda", "spirit_takeda_furinkazan", days: 0)
 
-        case "warring_states", "warring_states_260":
+        case "zhanguo_260bce", "warring_states", "warring_states_260":
             give("qin", "spirit_qin_shang_yang_legalism", days: 0)
 
-        case "cold_war_1950":
+        case "coldwar_1950", "cold_war_1950":
             give("usa", "spirit_cold_war_nuclear_deterrence", days: 0)
             give("ussr", "spirit_cold_war_nuclear_deterrence", days: 0)
             give("prc", "spirit_protracted_war_guerrilla", days: 0)

@@ -116,10 +116,12 @@ final class V181OverhaulTests: XCTestCase {
         let provs = engine.run.world.provinces.asArray
         XCTAssertGreaterThanOrEqual(provs.count, 320, "china_1931 行政区划扩容后应 >= 320 州")
         let forbiddenSuffixes = ["区", "县", "镇", "乡", "街道"]
+        let cityProperNouns: Set<String> = ["景德镇"]
         for p in provs {
             let name = p.name.optionalString ?? ""
             XCTAssertFalse(name.isEmpty)
             XCTAssertFalse(name.unicodeScalars.contains(where: { $0.value >= 48 && $0.value <= 57 }), "城市名 \(name) 不得含数字编号")
+            guard !cityProperNouns.contains(name) else { continue }
             for suf in forbiddenSuffixes where name.count >= 3 && name.hasSuffix(suf) {
                 XCTFail("城市名 \(name) 不得带基层区划后缀 \(suf)")
             }

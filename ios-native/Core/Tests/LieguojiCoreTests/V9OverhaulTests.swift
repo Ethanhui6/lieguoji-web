@@ -87,6 +87,11 @@ final class V9OverhaulTests: XCTestCase {
                             if parts.count >= 2 {
                                 XCTAssertTrue(nationIds.contains(parts[1]), "事件 \(ev.id) (\(sid)) 效果 \(rawCmd) 的 \(parts[1]) 不存在")
                             }
+                        case "spirit", "remove_spirit":
+                            if parts.count >= 3 {
+                                XCTAssertTrue(nationIds.contains(parts[1]), "事件 \(ev.id) (\(sid)) 效果 \(rawCmd) 的 \(parts[1]) 不存在")
+                                XCTAssertNotNil(NationalSpirits.byId[parts[2]], "事件 \(ev.id) (\(sid)) 效果 \(rawCmd) 引用了未注册国家精神 \(parts[2])")
+                            }
                         case "tension", "none", "scorch_province":
                             break
                         default:

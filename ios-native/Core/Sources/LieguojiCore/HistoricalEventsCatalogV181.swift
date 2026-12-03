@@ -35,7 +35,11 @@ extension HistoricalEvents {
                     effectCode: "remove_spirit:northeast:spirit_non_resistance_1931|spirit:northeast:spirit_northeast_anti_japan_volunteers:240|deploy_army:northeast:锦州/山海关/承德:20000:Infantry:东北军出关复土旅|war:japan:northeast:0|lock_war:japan:northeast:1937|morale:northeast:24|gold_months:northeast:-1.5"
                 ),
             ],
-            conditions: [.eventFired("mukden_1931"), .nationAlive("northeast")],
+            conditions: [
+                .eventFired("mukden_1931"),
+                .nationAlive("northeast"),
+                .occupiedRatio(attackerSpec: "japan", victimSpec: "northeast", minRatio: 0.15),
+            ],
             maxYear: 1935
         ),
 
@@ -64,7 +68,11 @@ extension HistoricalEvents {
                     effectCode: "remove_spirit:northeast:spirit_non_resistance_1931|spirit:northeast:spirit_fortress_homeland:180|deploy_army:northeast:哈尔滨/齐齐哈尔:16000:Infantry:吉林自卫军松花江纵队|fortify:northeast:4|morale:northeast:26|gold_months:northeast:-2"
                 ),
             ],
-            conditions: [.eventFired("mukden_1931"), .nationAlive("northeast")],
+            conditions: [
+                .eventFired("mukden_1931"),
+                .nationAlive("northeast"),
+                .occupiedRatio(attackerSpec: "japan", victimSpec: "northeast", minRatio: 0.30),
+            ],
             maxYear: 1936
         ),
 
@@ -284,9 +292,15 @@ extension HistoricalEvents {
             choices: [
                 Choice(
                     title: "雪峰山全线反攻 · 驱逐倭寇光复山河（史实）",
-                    subtitle: "正面与敌后全线吹响战略总反攻号角，日军士气暴跌",
+                    subtitle: "全线吹响战略总反攻号角，日军士气暴跌并陷入最终枯竭",
                     isHistorical: true,
-                    effectCode: "buff:roc:湘西雪峰山大反攻:34:18:1.22:0:240|buff:cpc:敌后全面大反攻:32:18:1.22:0:240|spirit:japan:spirit_war_exhaustion_unrest:240|morale:roc:28|morale:cpc:28|morale:japan:-26"
+                    effectCode: "buff:roc:湘西雪峰山大反攻:34:18:1.22:0:240|spirit:japan:spirit_war_exhaustion_unrest:240|morale:roc:28|morale:japan:-26"
+                ),
+                Choice(
+                    title: "稳扎稳打先收复湘桂粤沿海出海口（架空）",
+                    subtitle: "优先恢复华南工业与补给通道，稳步挤压日军占领区",
+                    isHistorical: false,
+                    effectCode: "buff:roc:桂柳沿海反攻:24:24:1.14:0:240|ic:roc:24|gold:roc:420|morale:roc:22|morale:japan:-18"
                 ),
             ],
             conditions: [.atWar("japan", "roc")],
@@ -400,6 +414,12 @@ extension HistoricalEvents {
                     isHistorical: true,
                     effectCode: "spirit:ussr:spirit_general_winter_russia:180|remove_spirit:germany:spirit_wehrmacht_blitzkrieg|deploy_army:ussr:莫斯科:28000:Infantry:西伯利亚雪原反击军团|morale:ussr:24|morale:germany:-18"
                 ),
+                Choice(
+                    title: "依托莫斯科近郊要塞群稳健消耗德军冬防（架空）",
+                    subtitle: "不急于冒雪强攻，以纵深工事与焦土严冬慢慢拖垮中央集团军群",
+                    isHistorical: false,
+                    effectCode: "spirit:ussr:spirit_general_winter_russia:220|spirit:ussr:spirit_fortress_homeland:200|fortify:ussr:5|morale:ussr:18|morale:germany:-14"
+                ),
             ],
             conditions: [.atWar("germany", "ussr")],
             maxYear: 1944
@@ -422,6 +442,12 @@ extension HistoricalEvents {
                     subtitle: "解除负面【马奇诺迷思】，激活敌后抵抗与反攻意志",
                     isHistorical: true,
                     effectCode: "remove_spirit:france:spirit_maginot_mentality|spirit:france:spirit_french_resistance_ff:0|morale:france:26|war_support:france:22"
+                ),
+                Choice(
+                    title: "依托海外帝国与舰队转向持久抗战（架空）",
+                    subtitle: "解除【马奇诺迷思】并优先整备海军与战时工业蓄力反攻",
+                    isHistorical: false,
+                    effectCode: "remove_spirit:france:spirit_maginot_mentality|spirit:france:spirit_total_war_mobilization:220|ic:france:18|tech:france:naval:40|morale:france:20"
                 ),
             ],
             conditions: [.nationAlive("france"), .atWar("germany", "france")],
@@ -461,25 +487,25 @@ extension HistoricalEvents {
             id: "v181_arsenal_lend_lease_1941",
             scenarioIds: ["ww2_eve_1936"],
             triggerYear: 1941, triggerMonth: 3, minDay: 1200,
-            title: "《租借法案》与民主国家兵工厂全开",
-            headline: "北美工业巨兽彻底苏醒，巨量卡车、战机与火炮跨越大西洋驰援反法西斯阵营！",
+            title: "《租借法案》与大西洋援盟船队全开",
+            headline: "北美兵工厂源源输血大西洋与北冰洋航线，海量卡车战机驰援英苏！",
             dateLabel: "1941 年 3 月 11 日",
-            body: "美国国会通过《租借法案》，全面开启全球反法西斯军工大输血。源源不断的谢尔曼坦克、斯蒂庞克军用卡车与高辛烷值航空汽油极大强化了英苏中盟国的机动后勤与工业底盘。",
-            effectSummary: "美国巩固【民主国家兵工厂】；英、苏、中分别获得实质工业产能与财政租借输血。",
+            body: "跨大西洋《租借法案》全面落地，源源不断的谢尔曼坦克、卡车、航空汽油与雷达物资经北大西洋与摩尔曼斯克北极航线运抵英国与苏联，极大强化了反法西斯盟国的机动后勤与工业底盘。",
+            effectSummary: "英国激活【民主国家兵工厂】援盟输血，并与苏联共同获得巨量工业产能与军事科研跃升。",
             illustration: "scroll_dunkirk_1940",
-            actorSpecId: "usa", targetSpecId: "uk",
+            actorSpecId: "uk", targetSpecId: "ussr",
             choices: [
                 Choice(
-                    title: "全速援英援苏援华 · 铸就反法西斯兵工厂（史实）",
-                    subtitle: "盟军工业与科研全线跃升，奠定胜利物质基础",
+                    title: "畅通大西洋与北极航线 · 全面援英援苏（史实）",
+                    subtitle: "英苏工业与科研全线跃升，奠定欧陆反攻物质基础",
                     isHistorical: true,
-                    effectCode: "spirit:usa:spirit_arsenal_of_democracy:0|lend_lease:usa:uk:22:2|lend_lease:usa:ussr:22:2|tech:usa:economy:50|tech:uk:military:40"
+                    effectCode: "spirit:uk:spirit_arsenal_of_democracy:0|lend_lease:uk:ussr:22:2|ic:uk:28|ic:ussr:26|tech:uk:economy:50|tech:uk:military:40"
                 ),
                 Choice(
-                    title: "优先武装美军两洋舰队与陆航主力（架空）",
-                    subtitle: "美国自身海军与工业产能暴涨",
+                    title: "优先将租借船队倾注皇家海军与本土航空工业（架空）",
+                    subtitle: "英国自身制海与本土产能暴涨，暂缓北极航线援苏",
                     isHistorical: false,
-                    effectCode: "spirit:usa:spirit_arsenal_of_democracy:0|ic:usa:34|tech:usa:naval:65|gold:usa:500"
+                    effectCode: "spirit:uk:spirit_arsenal_of_democracy:0|ic:uk:38|tech:uk:naval:65|gold:uk:500"
                 ),
             ],
             maxYear: 1945
@@ -526,7 +552,7 @@ extension HistoricalEvents {
             body: "偷袭珍珠港后，日本南方军与南云机动舰队以压倒性海空先手展开立体两栖登陆，短期内直扑马来半岛、荷印巴邻旁油田与马尼拉，试图建立所谓「绝对国防圈」。",
             effectSummary: "日本激活【南云机动舰队 · 太平洋奇袭】（海空 +40%、破城 +40%、进攻 +24%），但对华战线仍背负【华中泥潭】。",
             illustration: "scroll_singapore_1942",
-            actorSpecId: "japan", targetSpecId: "usa",
+            actorSpecId: "japan", targetSpecId: "usa_pacific",
             choices: [
                 Choice(
                     title: "海空一体南进 · 抢占南洋油田（史实）",
@@ -551,19 +577,25 @@ extension HistoricalEvents {
             title: "中途岛转折 · 美军启动太平洋蛙跳反攻",
             headline: "魔术密码破译奇功！四艘日军主力航母沉没太平洋，制海权彻底易手！",
             dateLabel: "1942 年 6 月 4 日",
-            body: "美军成功破译日本海军 JN-25 密电，在中途岛外海伏击重创南云机动舰队。从此太平洋战争攻守彻底易势，美国凭借【民主国家兵工厂】爆造海量埃塞克斯级航母，以「蛙跳战术」越岛直逼琉球与日本本土！",
-            effectSummary: "日本解除【南云机动舰队奇袭】；美国激活永久精神【蛙跳战术 · 制海反攻】（海空 +38%、进攻 +26%、破城 +35%）！",
+            body: "美军成功破译日本海军 JN-25 密电，在中途岛外海伏击重创南云机动舰队。从此太平洋战争攻守彻底易势，美国太平洋舰队凭借【民主国家兵工厂】爆造海量埃塞克斯级航母，以「蛙跳战术」越岛直逼琉球与日本本土！",
+            effectSummary: "日本解除【南云机动舰队奇袭】；美军太平洋舰队激活永久精神【蛙跳战术 · 制海反攻】（海空 +38%、进攻 +26%、破城 +35%）！",
             illustration: "event_midway_1942",
-            actorSpecId: "usa", targetSpecId: "japan",
+            actorSpecId: "usa_pacific", targetSpecId: "japan",
             choices: [
                 Choice(
                     title: "破译密码伏击中途岛 · 展开蛙跳反攻（史实）",
                     subtitle: "彻底折断联合舰队航母锋芒，美军掌握绝对制海制空权",
                     isHistorical: true,
-                    effectCode: "remove_spirit:japan:spirit_pacific_tora_blitz|spirit:usa:spirit_midway_island_hopping:0|tech:usa:naval:65|morale:usa:26|morale:japan:-22"
+                    effectCode: "remove_spirit:japan:spirit_pacific_tora_blitz|spirit:usa_pacific:spirit_midway_island_hopping:0|tech:usa_pacific:naval:65|morale:usa_pacific:26|morale:japan:-22"
+                ),
+                Choice(
+                    title: "优先推进西南太平洋 · 协同澳新与美菲逐岛反攻（架空）",
+                    subtitle: "陆海协同稳步收复西南太平洋与菲律宾，后勤消耗更低",
+                    isHistorical: false,
+                    effectCode: "remove_spirit:japan:spirit_pacific_tora_blitz|spirit:usa_pacific:spirit_midway_island_hopping:0|ic:usa_pacific:24|morale:usa_pacific:20|morale:philippines:24|morale:japan:-16"
                 ),
             ],
-            conditions: [.atWar("usa", "japan")],
+            conditions: [.atWar("usa_pacific", "japan")],
             maxYear: 1945
         ),
 
@@ -604,18 +636,24 @@ extension HistoricalEvents {
             headline: "人类史上最大规模海战爆发，日本南洋航线彻底腰斩！",
             dateLabel: "1944 年 10 月 25 日",
             body: "美军重返菲律宾莱特湾，日本联合舰队孤注一掷发动捷一号作战，结果主力战列舰与航母编队几乎全军覆没。南洋燃油与橡胶再也无法运回本土，日本帝国战争工业陷入全面枯竭。",
-            effectSummary: "日本挂上【两线作战 · 燃油告罄】与工业重创；美军全面掌控西太平洋。",
+            effectSummary: "日本挂上【两线作战 · 燃油告罄】与工业重创；美军太平洋舰队全面掌控西太平洋。",
             illustration: "scroll_leyte_1944",
-            actorSpecId: "usa", targetSpecId: "japan",
+            actorSpecId: "usa_pacific", targetSpecId: "japan",
             choices: [
                 Choice(
                     title: "决战莱特湾 · 彻底切断南洋航线（史实）",
                     subtitle: "日军海空与燃油彻底枯竭，盟军兵临西太平洋门户",
                     isHistorical: true,
-                    effectCode: "spirit:japan:spirit_two_front_attrition:0|ic:japan:-28|morale:usa:22|morale:japan:-24|war_support:japan:-20"
+                    effectCode: "spirit:japan:spirit_two_front_attrition:0|ic:japan:-28|morale:usa_pacific:22|morale:japan:-24|war_support:japan:-20"
+                ),
+                Choice(
+                    title: "绕过吕宋直扑琉球与台湾海峡实施饥饿封锁（架空）",
+                    subtitle: "以潜艇与远程轰炸窒息日本本土航运，减少两栖登陆伤亡",
+                    isHistorical: false,
+                    effectCode: "spirit:japan:spirit_two_front_attrition:0|ic:japan:-34|tech:usa_pacific:naval:45|morale:usa_pacific:18|morale:japan:-18"
                 ),
             ],
-            conditions: [.atWar("usa", "japan")],
+            conditions: [.atWar("usa_pacific", "japan")],
             maxYear: 1947
         ),
 

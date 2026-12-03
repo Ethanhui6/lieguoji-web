@@ -2763,7 +2763,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Scholar", "Merciful"]
             ),
             HistoricalNationSpec(
-                id: "abbasid", name: "黑衣大食西域", shortName: "大食", color: "#2F3B47",
+                id: "abbasid", name: "阿拔斯王朝", shortName: "大食", color: "#2F3B47",
                 culture: "arab", religion: "islam", polity: "Theocracy", style: "caliphate",
                 capitalLon: 73.8, capitalLat: 41.2, capitalName: "怛罗斯西境",
                 anchors: [
@@ -3771,7 +3771,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Stubborn", "IronFist", "Diplomatic"]
             ),
             HistoricalNationSpec(
-                id: "northeast", name: "东北边防军", shortName: "奉", color: "#5C7BA6",
+                id: "northeast", name: "东北政务委员会", shortName: "奉", color: "#5C7BA6",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
                 capitalLon: 123.43, capitalLat: 41.80, capitalName: "沈阳",
                 anchors: [
@@ -3795,7 +3795,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Charismatic", "Brave", "Patient"]
             ),
             HistoricalNationSpec(
-                id: "cpc", name: "中华苏维埃根据地", shortName: "红", color: "#C82829",
+                id: "cpc", name: "中华苏维埃共和国", shortName: "红", color: "#C82829",
                 culture: "chinese", religion: "chineseFolk", polity: "Republic", style: "communist",
                 capitalLon: 116.03, capitalLat: 25.88, capitalName: "瑞金",
                 anchors: [
@@ -3808,7 +3808,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Genius", "Strategist", "Visionary", "Beloved"]
             ),
             HistoricalNationSpec(
-                id: "japan", name: "大日本帝国·关东军", shortName: "日", color: "#A92B2B",
+                id: "japan", name: "大日本帝国", shortName: "日", color: "#A92B2B",
                 culture: "japanese", religion: "shinto", polity: "Empire", style: "dualMonarchy",
                 capitalLon: 127.0, capitalLat: 37.6, capitalName: "汉城",
                 anchors: [
@@ -3823,7 +3823,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Stubborn", "Patient", "NaturalLeader"]
             ),
             HistoricalNationSpec(
-                id: "shanxi", name: "晋绥军政府", shortName: "晋", color: "#8B6C42",
+                id: "shanxi", name: "山西省政府", shortName: "晋", color: "#8B6C42",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
                 capitalLon: 112.55, capitalLat: 37.87, capitalName: "太原",
                 anchors: [
@@ -3836,7 +3836,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Financier", "Administrator", "Patient"]
             ),
             HistoricalNationSpec(
-                id: "guangxi", name: "新桂系军团", shortName: "桂", color: "#2D8A68",
+                id: "guangxi", name: "广西省政府", shortName: "桂", color: "#2D8A68",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
                 capitalLon: 110.29, capitalLat: 25.27, capitalName: "桂林",
                 anchors: [
@@ -3848,7 +3848,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Tactician", "BattleHardened", "NaturalLeader"]
             ),
             HistoricalNationSpec(
-                id: "sichuan", name: "川军与西南", shortName: "川", color: "#D4A017",
+                id: "sichuan", name: "四川省政府", shortName: "川", color: "#D4A017",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
                 capitalLon: 104.07, capitalLat: 30.67, capitalName: "成都",
                 anchors: [
@@ -3861,7 +3861,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["BattleHardened", "Veteran", "Brave"]
             ),
             HistoricalNationSpec(
-                id: "ma_clique", name: "西北马家军", shortName: "马", color: "#A85632",
+                id: "ma_clique", name: "青宁甘省政", shortName: "马", color: "#A85632",
                 culture: "chinese", religion: "islam", polity: "Republic", style: "junta",
                 capitalLon: 103.83, capitalLat: 36.06, capitalName: "兰州",
                 anchors: [
@@ -3887,7 +3887,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Stubborn", "Paranoid"]
             ),
             HistoricalNationSpec(
-                id: "ussr_fe", name: "苏联远东", shortName: "苏", color: "#9B1C1C",
+                id: "ussr_fe", name: "苏联", shortName: "苏", color: "#9B1C1C",
                 culture: "slavic", religion: "orthodox", polity: "Republic", style: "communist",
                 capitalLon: 131.9, capitalLat: 43.1, capitalName: "海参崴",
                 anchors: [
@@ -3900,7 +3900,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["BattleHardened", "Strategist", "Veteran"]
             ),
             HistoricalNationSpec(
-                id: "mongolia", name: "外蒙古", shortName: "蒙", color: "#B7950B",
+                id: "mongolia", name: "蒙古人民共和国", shortName: "蒙", color: "#B7950B",
                 culture: "mongol", religion: "buddhism", polity: "Republic", style: "communist",
                 capitalLon: 106.91, capitalLat: 47.92, capitalName: "乌兰巴托",
                 anchors: [
@@ -3913,7 +3913,7 @@ public enum HistoricalScenarios {
             ),
             // v9.0.0 补齐 1931 中国全图四境真实势力（追加在末尾 11..14，完整保留 0..10 名将花名册索引）
             HistoricalNationSpec(
-                id: "tibet", name: "西藏地方", shortName: "藏", color: "#B85C38",
+                id: "tibet", name: "西藏地方政府", shortName: "藏", color: "#B85C38",
                 culture: "tibetan", religion: "tantric", polity: "Theocracy", style: "lamaism",
                 capitalLon: 91.13, capitalLat: 29.65, capitalName: "拉萨",
                 anchors: [
@@ -3926,7 +3926,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Patient", "Just"]
             ),
             HistoricalNationSpec(
-                id: "yunnan", name: "滇军龙云", shortName: "滇", color: "#3D8B6E",
+                id: "yunnan", name: "云南省政府", shortName: "滇", color: "#3D8B6E",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
                 capitalLon: 102.71, capitalLat: 25.04, capitalName: "昆明",
                 anchors: [
@@ -3938,7 +3938,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["BattleHardened", "Veteran", "Stubborn"]
             ),
             HistoricalNationSpec(
-                id: "uk_india", name: "英属印度与缅甸", shortName: "英印", color: "#C95252",
+                id: "uk_india", name: "英属印度", shortName: "英印", color: "#C95252",
                 culture: "english", religion: "hinduism", polity: "Republic", style: "protectorate",
                 capitalLon: 77.21, capitalLat: 28.61, capitalName: "新德里",
                 anchors: [
@@ -4761,7 +4761,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["BattleHardened", "Diplomatic", "IronFist"]
             ),
             HistoricalNationSpec(
-                id: "yanan", name: "延安抗日根据地", shortName: "延", color: "#C82829",
+                id: "yanan", name: "陕甘宁边区政府", shortName: "边区", color: "#C82829",
                 culture: "chinese", religion: "chineseFolk", polity: "Republic", style: "communist",
                 capitalLon: 109.5, capitalLat: 36.6, capitalName: "延安",
                 anchors: [
@@ -4798,7 +4798,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Stubborn", "Patient", "NaturalLeader"]
             ),
             HistoricalNationSpec(
-                id: "manchukuo", name: "伪满洲国·关东军", shortName: "满", color: "#B7950B",
+                id: "manchukuo", name: "伪满洲国", shortName: "满", color: "#B7950B",
                 culture: "chinese", religion: "confucian", polity: "Kingdom", style: "regency",
                 capitalLon: 125.3, capitalLat: 43.9, capitalName: "长春",
                 anchors: [
@@ -4813,7 +4813,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Dovish", "Paranoid"]
             ),
             HistoricalNationSpec(
-                id: "ussr_fe", name: "苏联远东", shortName: "苏", color: "#9B1C1C",
+                id: "ussr_fe", name: "苏联", shortName: "苏", color: "#9B1C1C",
                 culture: "slavic", religion: "orthodox", polity: "Republic", style: "communist",
                 capitalLon: 131.9, capitalLat: 43.1, capitalName: "海参崴",
                 anchors: [
@@ -4826,7 +4826,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["BattleHardened", "IronFist", "Veteran"]
             ),
             HistoricalNationSpec(
-                id: "uk_burma", name: "英属印度与缅甸", shortName: "英印", color: "#D65A5A",
+                id: "uk_burma", name: "英属印度", shortName: "英印", color: "#D65A5A",
                 culture: "english", religion: "protestant", polity: "Republic", style: "protectorate",
                 capitalLon: 96.2, capitalLat: 16.8, capitalName: "仰光",
                 anchors: [
@@ -4880,7 +4880,7 @@ public enum HistoricalScenarios {
             ),
             // v8.0.0 细化拆分亚太战区：英属马来新加坡、荷属东印度、蒙古人民共和国、美军太平洋前哨（共 13 国）
             HistoricalNationSpec(
-                id: "uk_malaya", name: "英属马来与新加坡", shortName: "马来", color: "#E06D7E",
+                id: "uk_malaya", name: "英属马来亚", shortName: "马来", color: "#E06D7E",
                 culture: "english", religion: "protestant", polity: "Republic", style: "protectorate",
                 capitalLon: 103.82, capitalLat: 1.35, capitalName: "新加坡",
                 anchors: [
@@ -4918,7 +4918,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["IronFist", "BattleHardened"]
             ),
             HistoricalNationSpec(
-                id: "usa_pacific", name: "美军太平洋舰队", shortName: "美太", color: "#1F5EA8",
+                id: "usa_pacific", name: "美利坚合众国", shortName: "美", color: "#1F5EA8",
                 culture: "english", religion: "protestant", polity: "Federation", style: "federal",
                 capitalLon: 147.0, capitalLat: -6.7, capitalName: "莱城",
                 anchors: [
@@ -5042,7 +5042,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Diplomatic", "Patient"]
             ),
             HistoricalNationSpec(
-                id: "west_europe", name: "西欧北约", shortName: "西欧", color: "#4A89C8",
+                id: "west_europe", name: "德意志联邦共和国", shortName: "西德", color: "#4A89C8",
                 culture: "german", religion: "catholic", polity: "Federation", style: "federal",
                 capitalLon: 7.1, capitalLat: 50.7, capitalName: "波恩",
                 anchors: [
@@ -5056,7 +5056,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Administrator", "Financier", "Reformer"]
             ),
             HistoricalNationSpec(
-                id: "warsaw_east", name: "东欧华约", shortName: "东欧", color: "#A63A46",
+                id: "warsaw_east", name: "波兰人民共和国", shortName: "波", color: "#A63A46",
                 culture: "polish", religion: "catholic", polity: "Republic", style: "communist",
                 capitalLon: 21.0, capitalLat: 52.2, capitalName: "华沙",
                 anchors: [
@@ -5095,7 +5095,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Patient", "Dovish", "Just"]
             ),
             HistoricalNationSpec(
-                id: "yugo_mideast", name: "不结盟国家阵营", shortName: "不结盟", color: "#3D9970",
+                id: "yugo_mideast", name: "南斯拉夫联邦", shortName: "南", color: "#3D9970",
                 culture: "slavic", religion: "orthodox", polity: "Republic", style: "socialist",
                 capitalLon: 20.5, capitalLat: 44.8, capitalName: "贝尔格莱德",
                 anchors: [
@@ -5110,7 +5110,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Charismatic", "BattleHardened", "Diplomatic"]
             ),
             HistoricalNationSpec(
-                id: "latam", name: "巴西与拉美", shortName: "拉美", color: "#27AE60",
+                id: "latam", name: "巴西合众国", shortName: "巴", color: "#27AE60",
                 culture: "portuguese", religion: "catholic", polity: "Federation", style: "federal",
                 capitalLon: -43.2, capitalLat: -22.9, capitalName: "里约热内卢",
                 anchors: [
@@ -5211,9 +5211,9 @@ public enum HistoricalScenarios {
                 keyFocus: "航母制海 · 蛙跳登陆 · 驼峰生命线 · 八月风暴终局",
                 difficultyStars: 4,
                 recommended: [
-                    RecommendedFaction(id: "usa_pacific", name: "美国太平洋战区", tag: "航母蛙跳", difficulty: 2, tip: "发挥庞大船厂工业，借跳岛战术步步逼近东京"),
+                    RecommendedFaction(id: "usa_pacific", name: "美利坚合众国", tag: "航母蛙跳", difficulty: 2, tip: "发挥庞大船厂工业，借跳岛战术步步逼近东京"),
                     RecommendedFaction(id: "japan", name: "大日本帝国", tag: "海空奇袭", difficulty: 4, tip: "抢夺南洋油田并谋求中途岛决胜，逆转国力悬殊"),
-                    RecommendedFaction(id: "roc", name: "重庆国民政府", tag: "百折不挠", difficulty: 4, tip: "死守长沙重庆并借驼峰与缅北反攻收复山河"),
+                    RecommendedFaction(id: "roc", name: "中华民国国民政府", tag: "百折不挠", difficulty: 4, tip: "死守长沙重庆并借驼峰与缅北反攻收复山河"),
                 ]
             ),
             ScenarioBriefing(

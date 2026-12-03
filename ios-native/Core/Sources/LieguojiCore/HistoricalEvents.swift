@@ -51,6 +51,18 @@ public enum HistoricalEvents {
         case seasonMonths([Int])
         /// 任一子条件满足即成立（OR 组合）
         case anyOf([EventCondition])
+        /// 全部子条件同时满足方成立（v19.0.0 严格 AND 组合，杜绝未占领完东北就凭 2 城提前成立满洲国）
+        case allOf([EventCondition])
+    }
+
+    /// v19.0.0 三类明确事件触发分层：
+    /// - `chronicle`：全球/时代纪年背景事件（纯时间推进，不凭空割地建傀儡）
+    /// - `situation`：实时战局/实控触发事件（严格以地图占领/要城/交战为准）
+    /// - `causal`：前置因果链事件（依上游事件结果衍生）
+    public enum TriggerKind: String, Codable, Sendable {
+        case chronicle
+        case situation
+        case causal
     }
 
     /// 供局内「史实风云推演台」实时展示每条待发事件的战局进度。
@@ -105,6 +117,17 @@ public enum HistoricalEvents {
         public let obsoleteIf: [EventCondition]
         public let maxYear: Int?
         public let allowDeadTarget: Bool
+
+        /// 自动推断事件所属触发分层（战局实控优先 > 前置因果链 > 纯编年背景）。
+        public var inferredTriggerKind: TriggerKind {
+            if !conditions.isEmpty || requireAtWar != nil || maxTargetControlRatio != nil {
+                return .situation
+            }
+            if requiresEvent != nil || forbidsEvent != nil {
+                return .causal
+            }
+            return .chronicle
+        }
 
         public init(
             id: String,
@@ -777,6 +800,17 @@ public enum HistoricalEvents {
             }
             let joined = subRes.map { "\($0.label)(\($0.detail))" }.joined(separator: " 或 ")
             return EventConditionProgress(label: "任一达成", met: anyMet, detail: joined)
+
+        case let .allOf(subs):
+            var subRes = [EventConditionProgress]()
+            var allMet = !subs.isEmpty
+            for s in subs {
+                let res = evaluateCondition(s, ctx: &ctx)
+                subRes.append(res)
+                if !res.met { allMet = false }
+            }
+            let joined = subRes.map { "\($0.label)(\($0.detail))" }.joined(separator: " 且 ")
+            return EventConditionProgress(label: "全部满足", met: allMet, detail: joined)
         }
     }
 

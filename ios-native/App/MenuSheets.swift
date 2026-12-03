@@ -351,6 +351,8 @@ struct MapDisplaySettings: View {
                 Divider2()
                 PaperSwitch(title: "光影氛围", on: Binding(get: { controller.display.lighting ?? true }, set: { controller.display.lighting = $0 }))
                 Divider2()
+                PaperSwitch(title: "精简地图动效（高帧清雅）", on: Binding(get: { controller.display.reducedMapFX ?? true }, set: { controller.display.reducedMapFX = $0 }))
+                Divider2()
                 PaperSwitch(title: "舆图细节（水线、罗盘与田亩）", on: Binding(get: { controller.display.mapDetail ?? true }, set: { controller.display.mapDetail = $0 }))
                 Divider2()
                 PaperSwitch(title: "战争晕染", on: Binding(get: { controller.display.battleGround ?? true }, set: { controller.display.battleGround = $0 }))

@@ -127,7 +127,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var gpuWeatherMode: Float = 0
     private var gpuWeatherIntensity: Float = 0
     private var gpuWeatherActive: Bool = false
-    var hasActiveGPUFx: Bool { gpuFxCount > 0 || (gpuWeatherActive && gpuWeatherMode > 0.5 && gpuWeatherIntensity > 0.01) }
+    var hasActiveGPUFx: Bool {
+        if display.reducedMapFX ?? true { return false }
+        return gpuFxCount > 0 || (gpuWeatherActive && gpuWeatherMode > 0.5 && gpuWeatherIntensity > 0.01)
+    }
     /// v14.0.0：纯 Metal 世界空间国名/城名/军牌渲染器（零滑屏飘移、与羊皮纸光照原生融合、120Hz 锁死军队）
     let metalLabels: MetalLabelRenderer?
     var troopBadgeTexts: [String: String] = [:]
@@ -2292,12 +2295,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             if display.vegetation { colored(relief, alpha: ramp(0.44) * 0.94) }
             if display.borders { colored(outlines, alpha: ramp(0.75)) }
             if display.cityIcons {
-                // v17.7.0 优先使用 MetalLabelRenderer 单 Draw Call 屏幕自适应高清矢量微章替代固定世界半径大圆盘（#183 / #205）
+                // v19.0.0 统一由 MetalLabelRenderer 高倍缩放绘制精致圆形城标；要塞/港口同步收紧至战区近景（scale >= 2.10）方才渐现，远中景零遮挡
                 if metalLabels == nil {
                     colored(icons, alpha: ramp(0.85))
                 }
-                colored(forts, alpha: ramp(0.85))
-                colored(portIcons, alpha: ramp(0.85))
+                let infraFade = Float(min(1.0, max(0.0, (camera.scale - 2.10) / 0.45)))
+                if infraFade > 0.02 {
+                    colored(forts, alpha: ramp(0.85) * infraFade)
+                    colored(portIcons, alpha: ramp(0.85) * infraFade)
+                }
             }
 
             // 5. 军队、舰队与行军线（v4.1 雕漆军牌 + 航向踏步倾身冲锋微韵，单 Pass 零重复阴影绘制）
@@ -2319,8 +2325,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
 
-            // 5.2. v16.3.0 纯 Metal GPU Instanced 战火/围城/海港封锁/两栖登陆/闪光渲染（单次 Draw Call，零 CoreAnimation 离屏合成）
-            if stage >= 0.96, let fxBuf = gpuFxBuffer, gpuFxCount > 0 {
+            // 5.2. v16.3.0 / v19.0.0 纯 Metal GPU Instanced 战火/围城/海港封锁/两栖登陆特效（精简地图动效默认关闭冗余脉冲，还舆图清雅高帧）
+            if !(display.reducedMapFX ?? true), stage >= 0.96, let fxBuf = gpuFxBuffer, gpuFxCount > 0 {
                 encoder.setRenderPipelineState(gpuFxPipeline)
                 encoder.setVertexBuffer(fxBuf, offset: 0, index: 0)
                 encoder.setVertexBytes(&u, length: uniformLength, index: 2)
@@ -2414,8 +2420,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     }
                 }
             }
-            // 6.8. v16.3.0 纯 Metal 零顶点缓冲全屏程序化四季大气与天象渲染（彻底取代 CAEmitterLayer / CAGradientLayer）
-            if stage >= 0.98 && gpuWeatherActive && gpuWeatherMode > 0.5 && gpuWeatherIntensity > 0.01 {
+            // 6.8. v16.3.0 / v19.0.0 全屏程序化四季大气与天象渲染（精简地图动效默认关闭，可在设置开启）
+            if !(display.reducedMapFX ?? true), stage >= 0.98 && gpuWeatherActive && gpuWeatherMode > 0.5 && gpuWeatherIntensity > 0.01 {
                 var wu = GPUWeatherUniforms(
                     mode: gpuWeatherMode,
                     intensity: gpuWeatherIntensity,

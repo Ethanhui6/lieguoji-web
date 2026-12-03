@@ -94,11 +94,10 @@ final class MetalLabelRenderer {
         float aMaster = in.fill.a;
         if (aMaster <= 0.004) discard_fragment();
         if (in.extra.y > 2.5) {
-            // v17.7.0 屏幕空间自适应高清解析矢量城标（mode 3=帝都城阙, 4=州治方城, 5=郡县墨环, 6=现代国都金星, 7=现代都会双环；单 Draw Call 合批）
+            // v19.0.0 全剧本统一极简雅致圆形舆图微章（彻底消除古典方点/近现代圆点割裂，且收敛体积不挡视角）
             float2 p = in.uv * 2.0 - 1.0;
             float dCirc = length(p);
-            float dSq = max(abs(p.x), abs(p.y));
-            float aa = max(0.045, fwidth(dCirc) * 1.25);
+            float aa = max(0.05, fwidth(dCirc) * 1.25);
             int emMode = int(in.extra.y + 0.5);
             float3 colInk   = float3(0.141, 0.114, 0.090); // #241D17 松烟主墨
             float3 colIvory = float3(0.980, 0.969, 0.941); // #FAF7F0 亮宣纸面
@@ -107,70 +106,39 @@ final class MetalLabelRenderer {
             float3 colSeal  = float3(0.659, 0.196, 0.149); // #A83226 朱砂印红
             float3 colHi    = float3(0.968, 0.894, 0.651); // 鎏金高光
 
-            float shDist = length(p - float2(0.11, 0.13));
-            float shA = (1.0 - smoothstep(0.62, 0.94, shDist)) * 0.28;
+            float shDist = length(p - float2(0.08, 0.10));
+            float shA = (1.0 - smoothstep(0.64, 0.92, shDist)) * 0.22;
             float3 rgb = colInk;
             float alpha = shA;
 
-            if (emMode == 3) {
-                // 古代帝都城阙：八角城垣 + 四隅角楼 + 鎏金内郭 + 宣白护城 + 朱砂皇城 + 鎏金四芒星
-                float dCit = max(dSq, (abs(p.x) + abs(p.y)) * 0.78);
-                float dTow = length(abs(p) - float2(0.62, 0.62)) - 0.13;
-                float outer = 1.0 - smoothstep(0.82 - aa, 0.82 + aa, min(dCit, dTow + 0.82));
-                float goldRing = 1.0 - smoothstep(0.68 - aa, 0.68 + aa, dCit);
-                float ivoryMoat = 1.0 - smoothstep(0.54 - aa, 0.54 + aa, dCirc);
-                float sealCore = 1.0 - smoothstep(0.42 - aa, 0.42 + aa, dCirc);
-                float dStar = (abs(p.x) + abs(p.y)) * 0.72 + min(abs(p.x), abs(p.y)) * 1.15;
-                float starCore = 1.0 - smoothstep(0.24 - aa, 0.24 + aa, dStar);
-                rgb = mix(rgb, colInk, outer);
-                rgb = mix(rgb, colGold, goldRing);
-                rgb = mix(rgb, colIvory, ivoryMoat);
-                rgb = mix(rgb, colSeal, sealCore);
-                rgb = mix(rgb, colHi, starCore);
-                alpha = max(alpha, outer);
-            } else if (emMode == 4) {
-                // 古代州治方城：松烟方郭 + 宣白内坊 + 沉古金内城 + 墨心
-                float outer = 1.0 - smoothstep(0.76 - aa, 0.76 + aa, dSq);
-                float ivory = 1.0 - smoothstep(0.58 - aa, 0.58 + aa, dSq);
-                float inner = 1.0 - smoothstep(0.35 - aa, 0.35 + aa, dSq);
-                float dotC  = 1.0 - smoothstep(0.14 - aa, 0.14 + aa, dCirc);
-                rgb = mix(rgb, colInk, outer);
-                rgb = mix(rgb, colIvory, ivory);
-                rgb = mix(rgb, colBronze, inner);
-                rgb = mix(rgb, colInk, dotC);
-                alpha = max(alpha, outer);
-            } else if (emMode == 5) {
-                // 古代郡县墨环：精致墨圈 + 温润宣白城心 + 细墨点
-                float outer = 1.0 - smoothstep(0.70 - aa, 0.70 + aa, dCirc);
-                float ivory = 1.0 - smoothstep(0.46 - aa, 0.46 + aa, dCirc);
-                float dotC  = 1.0 - smoothstep(0.16 - aa, 0.16 + aa, dCirc);
-                rgb = mix(rgb, colInk, outer);
-                rgb = mix(rgb, colIvory, ivory);
-                rgb = mix(rgb, colInk, dotC);
-                alpha = max(alpha, outer);
-            } else if (emMode == 6) {
-                // 近现代国都金星：墨金外环 + 朱砂勋章底 + 解析正五芒星
-                float outer = 1.0 - smoothstep(0.84 - aa, 0.84 + aa, dCirc);
-                float goldRim = 1.0 - smoothstep(0.74 - aa, 0.74 + aa, dCirc);
-                float redDisk = 1.0 - smoothstep(0.64 - aa, 0.64 + aa, dCirc);
+            if (emMode == 3 || emMode == 6) {
+                // 统一都城微章：纤细松烟墨环 + 鎏金细圈 + 朱砂城心 + 精致亮金星芒
+                float outer   = 1.0 - smoothstep(0.84 - aa, 0.84 + aa, dCirc);
+                float goldRim = 1.0 - smoothstep(0.72 - aa, 0.72 + aa, dCirc);
+                float redDisk = 1.0 - smoothstep(0.58 - aa, 0.58 + aa, dCirc);
                 float ang = atan2(p.y, p.x) + 1.5707963;
-                float starRad = 0.34 + 0.18 * cos(ang * 5.0);
+                float starRad = 0.28 + 0.15 * cos(ang * 5.0);
                 float star = 1.0 - smoothstep(starRad - aa, starRad + aa, dCirc);
                 rgb = mix(rgb, colInk, outer);
                 rgb = mix(rgb, colGold, goldRim);
                 rgb = mix(rgb, colSeal, redDisk);
                 rgb = mix(rgb, colHi, star);
                 alpha = max(alpha, outer);
-            } else {
-                // mode == 7 近现代大都会/工业要镇：精密同心双环 + 古金轴心
+            } else if (emMode == 4 || emMode == 7) {
+                // 统一州治/都会圆点：纤细墨圈 + 温润亮宣纸芯 + 沉古金小轴心（全剧本一致，绝不再现方圆割裂）
                 float outer = 1.0 - smoothstep(0.76 - aa, 0.76 + aa, dCirc);
-                float gap   = 1.0 - smoothstep(0.58 - aa, 0.58 + aa, dCirc);
-                float ring2 = 1.0 - smoothstep(0.42 - aa, 0.42 + aa, dCirc);
-                float core  = 1.0 - smoothstep(0.22 - aa, 0.22 + aa, dCirc);
+                float ivory = 1.0 - smoothstep(0.56 - aa, 0.56 + aa, dCirc);
+                float core  = 1.0 - smoothstep(0.28 - aa, 0.28 + aa, dCirc);
                 rgb = mix(rgb, colInk, outer);
-                rgb = mix(rgb, colIvory, gap);
-                rgb = mix(rgb, colBronze, ring2);
-                rgb = mix(rgb, colSeal, core);
+                rgb = mix(rgb, colIvory, ivory);
+                rgb = mix(rgb, colBronze, core);
+                alpha = max(alpha, outer);
+            } else {
+                // mode == 5 郡县小点：极简轻雅墨圈 + 亮宣微心
+                float outer = 1.0 - smoothstep(0.68 - aa, 0.68 + aa, dCirc);
+                float ivory = 1.0 - smoothstep(0.42 - aa, 0.42 + aa, dCirc);
+                rgb = mix(rgb, colInk, outer);
+                rgb = mix(rgb, colIvory, ivory);
                 alpha = max(alpha, outer);
             }
             float finalA = alpha * aMaster;
@@ -301,6 +269,11 @@ final class MetalLabelRenderer {
     private var troopGlyphCache: [String: (entries: [GlyphEntry], widthEm: Float)] = [:]
     private var occupiedScratch: [(minX: Float, maxX: Float, minY: Float, maxY: Float)] = []
     private var currentLOD: MapLODLayout.ZoomLOD = .l1Global
+    /// v19.0.0 城名持久化稳态槽位记忆与平滑淡入淡出状态（彻底根治拖屏/缩放/行军引发的地图名字狂闪）
+    private var cityPreferredAnchors: [Int: Int] = [:]
+    private var cityStickyIds: Set<Int> = []
+    private var cityLabelAlphas: [Int: Float] = [:]
+    private var lastCityDrawTime: CFTimeInterval = 0
 
     var nameScale: Float = 1.0 {
         didSet {
@@ -585,8 +558,8 @@ final class MetalLabelRenderer {
             let tier: MapLODLayout.CityTier = c.isCapital ? .capital : (c.isSeat ? .provinceSeat : .county)
             result.append(CityItem(text: c.text, chars: Array(c.text), x: c.x, y: c.y, isCapital: c.isCapital, tier: tier, province: c.province, revealScale: reqScale, priority: c.priority))
         }
-        // 预热前 24 座优先都城的字形（开局一次完成，拖屏时零光栅化、零卡顿）
-        for i in 0..<min(24, result.count) where result[i].isCapital {
+        // v19.0.0 预热前 72 座优先都城与核心州治字形（开局一次完成，彻底消灭拖屏与缩放时的缺字逐帧闪现）
+        for i in 0..<min(72, result.count) where result[i].isCapital || result[i].tier == .provinceSeat {
             var built: [GlyphEntry] = []
             built.reserveCapacity(result[i].chars.count)
             var adv: Float = 0
@@ -597,12 +570,16 @@ final class MetalLabelRenderer {
                 }
             }
             if !built.isEmpty {
-                if built.count > 1 { adv += 0.06 * Float(built.count - 1) }
+                if built.count > 1 { adv += (result[i].isCapital ? 0.06 : 0.02) * Float(built.count - 1) }
                 result[i].cachedGlyphs = built
                 result[i].cachedTotalAdv = adv
             }
         }
         cityItems = result
+        cityPreferredAnchors.removeAll(keepingCapacity: true)
+        cityStickyIds.removeAll(keepingCapacity: true)
+        cityLabelAlphas.removeAll(keepingCapacity: true)
+        lastCityDrawTime = 0
     }
 
     func visibleNationSnapshot() -> [String: Float] {
@@ -1046,7 +1023,7 @@ final class MetalLabelRenderer {
     // MARK: - Render Pass 2: v17.7.0 4-Level LOD Adaptive Vector City Emblems + 8-Direction Smart Zero-Overlap Labels
 
     private func emitCityEmblem(worldX: Float, worldY: Float, radiusPx: Float, mode: Float, alpha: Float) {
-        let half = radiusPx * 1.28
+        let half = radiusPx * 1.08
         let v00 = LabelVertex(worldX: worldX, worldY: worldY, pxX: -half, pxY: -half, uvX: 0, uvY: 0, fillR: 1, fillG: 1, fillB: 1, alpha: alpha, haloA: 0, mode: mode, worldEm: 0, minPx: 0)
         let v10 = LabelVertex(worldX: worldX, worldY: worldY, pxX:  half, pxY: -half, uvX: 1, uvY: 0, fillR: 1, fillG: 1, fillB: 1, alpha: alpha, haloA: 0, mode: mode, worldEm: 0, minPx: 0)
         let v01 = LabelVertex(worldX: worldX, worldY: worldY, pxX: -half, pxY:  half, uvX: 0, uvY: 1, fillR: 1, fillG: 1, fillB: 1, alpha: alpha, haloA: 0, mode: mode, worldEm: 0, minPx: 0)
@@ -1063,8 +1040,13 @@ final class MetalLabelRenderer {
         viewport: CGSize,
         armyObstacles: [MapLODLayout.ScreenRect] = []
     ) {
+        _ = armyObstacles // v19.0.0 切断移动军团与城名碰撞的逐帧耦合，彻底根治军队行军引发的地图名字狂闪！
         guard (showCities || showIcons), revealAlpha > 0.01, !cityItems.isEmpty else { return }
         scratchVerts.removeAll(keepingCapacity: true)
+
+        let now = CACurrentMediaTime()
+        let dt = lastCityDrawTime > 0 ? Float(min(0.12, max(0.008, now - lastCityDrawTime))) : 0.016
+        lastCityDrawTime = now
 
         let scale = Float(camera.scale)
         let vpW = Float(viewport.width)
@@ -1075,27 +1057,25 @@ final class MetalLabelRenderer {
         let halfH = halfScreenH / max(0.001, scale) + 64
         let cx = Float(camera.centerX), cy = Float(camera.centerY)
 
-        // 1) 4 级缩放 LOD（内置滞回带防边界闪烁，#187 / #201）
+        // 1) 4 级缩放 LOD（内置滞回带防边界闪烁）
         let lod = MapLODLayout.ZoomLOD.resolve(scale: scale, previous: currentLOD)
         currentLOD = lod
 
-        // 2) 收集屏内高清晰国名预占盒 + 屏内军队/兵力牌避让盒（v18.0.0 彻底解决军队、城市与文字重叠！）
-        var preoccupied = armyObstacles
-        if lod <= .l2Regional {
-            preoccupied.reserveCapacity(armyObstacles.count + min(64, nationItems.count))
-            for n in nationItems where n.alpha > 0.05 {
-                let rawPx = n.targetEm * scale * nameScale
-                if rawPx < n.minPoints || rawPx > 52.0 { continue }
-                let sx = (n.targetX - cx) * scale + halfScreenW
-                let sy = (n.targetY - cy) * scale + halfScreenH
-                let estW = Self.estimateTextEmWidth(n.text) * rawPx * 0.52 + 8.0
-                let estH = rawPx * 0.48 + 5.0
-                if sx + estW < -20 || sx - estW > vpW + 20 || sy + estH < -20 || sy - estH > vpH + 20 { continue }
-                preoccupied.append(MapLODLayout.ScreenRect(minX: sx - estW, maxX: sx + estW, minY: sy - estH, maxY: sy + estH))
-            }
+        // 2) 收集屏内高清晰国名预占盒（取消 L2/L3 突变撤盒，平滑过滤，避免跨缩放层级成片城名跳位闪烁）
+        var preoccupied = [MapLODLayout.ScreenRect]()
+        preoccupied.reserveCapacity(min(64, nationItems.count))
+        for n in nationItems where n.alpha > 0.05 {
+            let rawPx = n.targetEm * scale * nameScale
+            if rawPx < n.minPoints || rawPx > 46.0 { continue }
+            let sx = (n.targetX - cx) * scale + halfScreenW
+            let sy = (n.targetY - cy) * scale + halfScreenH
+            let estW = Self.estimateTextEmWidth(n.text) * rawPx * 0.50 + 6.0
+            let estH = rawPx * 0.46 + 4.0
+            if sx + estW < -20 || sx - estW > vpW + 20 || sy + estH < -20 || sy - estH > vpH + 20 { continue }
+            preoccupied.append(MapLODLayout.ScreenRect(minX: sx - estW, maxX: sx + estW, minY: sy - estH, maxY: sy + estH))
         }
 
-        // 3) 筛选视锥内城池并同步绘出屏幕空间自适应矢量微章（#183-#185 / #205 单 Draw Call 合批）
+        // 3) 筛选视锥内城池并按 v19.0.0 高倍缩放门槛绘制统一圆形微章（远中景通透不挡视角！）
         var candidates = [MapLODLayout.CityCandidate]()
         candidates.reserveCapacity(min(cityItems.count, 240))
         var fontPxByIdx = [Int: Float]()
@@ -1108,37 +1088,22 @@ final class MetalLabelRenderer {
             let sy = (c.y - cy) * scale + halfScreenH
             if !isSel && (sx < -24 || sx > vpW + 24 || sy < -24 || sy > vpH + 24) { continue }
 
-            // 按 LOD 控制可见城池微章层级：L1 仅国都+选中，L2 国都+州治，L3/L4 全城清晰绽放
-            let emblemVisible: Bool = {
-                if isSel || c.tier == .capital { return true }
-                if c.tier == .provinceSeat { return lod >= .l2Regional }
-                return lod >= .l3Theater
-            }()
+            let emFade = MapLODLayout.cityEmblemAlpha(tier: c.tier, scale: scale, selected: isSel)
             let emblemR = MapLODLayout.adaptiveEmblemRadiusPx(tier: c.tier, scale: scale, iconScale: iconScale)
-            if showIcons && emblemVisible {
-                let emMode: Float
-                if isModernEra {
-                    emMode = (c.tier == .capital) ? 6.0 : (c.tier == .provinceSeat ? 7.0 : 5.0)
-                } else {
-                    emMode = (c.tier == .capital) ? 3.0 : (c.tier == .provinceSeat ? 4.0 : 5.0)
-                }
-                let emFade: Float = {
-                    if isSel || c.tier == .capital { return 1.0 }
-                    let th: Float = (c.tier == .provinceSeat) ? 0.90 : 1.78
-                    return min(1.0, max(0.0, (scale - th) / 0.28))
-                }()
-                if emFade > 0.02 {
-                    emitCityEmblem(worldX: c.x, worldY: c.y, radiusPx: emblemR, mode: emMode, alpha: emFade * revealAlpha)
-                }
+            if showIcons && emFade > 0.02 {
+                // 全剧本统一圆点微章（6=统一都城星环, 7=统一州治双环圆点, 5=郡县微点）
+                let emMode: Float = (c.tier == .capital) ? 6.0 : (c.tier == .provinceSeat ? 7.0 : 5.0)
+                emitCityEmblem(worldX: c.x, worldY: c.y, radiusPx: emblemR, mode: emMode, alpha: emFade * revealAlpha)
             }
 
             if showCities {
+                // 城名显隐与城标高倍门槛严格对齐：远中景仅显国都，放大至近景（>=2.05）再渐现州治、特写（>=3.20）再现郡县
+                if !isSel && emFade <= 0.04 { continue }
                 let effReveal = isSel ? 0.0 : c.revealScale
-                if !isSel && lod == .l1Global && c.tier != .capital { continue }
                 if !isSel && scale < effReveal * 0.72 && !c.isCapital && lod < .l3Theater { continue }
                 let fontPx: Float = c.isCapital
-                    ? min(13.0, max(10.2, 9.6 + scale * 0.72))
-                    : (c.tier == .provinceSeat ? min(11.4, max(9.0, 8.6 + scale * 0.48)) : min(10.2, max(8.4, 8.0 + scale * 0.36)))
+                    ? min(12.6, max(9.8, 9.2 + scale * 0.65))
+                    : (c.tier == .provinceSeat ? min(11.0, max(8.8, 8.4 + scale * 0.44)) : min(10.0, max(8.2, 7.8 + scale * 0.34)))
                 let estAdv = c.cachedGlyphs != nil ? c.cachedTotalAdv : Self.estimateTextEmWidth(c.text)
                 let textW = estAdv * fontPx
                 fontPxByIdx[idx] = fontPx
@@ -1156,7 +1121,7 @@ final class MetalLabelRenderer {
             }
         }
 
-        // 4) 8 方位动态网格无重叠城名排布（恒定 4pt 城标呼吸间距，零叠字，#188 / #192）
+        // 4) 8 方位动态网格无重叠城名排布 + 稳态锚点记忆 + 平滑 Alpha 过渡（彻底消灭文字闪烁！）
         if showCities && !candidates.isEmpty {
             let placed = MapLODLayout.placeLabels(
                 candidates: candidates,
@@ -1165,12 +1130,21 @@ final class MetalLabelRenderer {
                 viewportHeight: vpH,
                 lod: lod,
                 density: legendDensity,
-                clearancePx: 4.0
+                clearancePx: 4.0,
+                preferredAnchors: cityPreferredAnchors,
+                stickyIds: cityStickyIds
             )
-            var newGlyphBudget = isInteracting ? 0 : 4
+            var nextSticky = Set<Int>()
+            nextSticky.reserveCapacity(placed.count)
+            var newGlyphBudget = isInteracting ? 0 : 12
+            let fadeStep = min(1.0, dt * 6.5)
+
             for pl in placed {
                 let idx = pl.id
                 guard cityItems.indices.contains(idx) else { continue }
+                nextSticky.insert(idx)
+                cityPreferredAnchors[idx] = pl.anchorIndex
+
                 let c = cityItems[idx]
                 let spacing: Float = c.isCapital ? 0.06 : 0.02
                 if cityItems[idx].cachedGlyphs == nil {
@@ -1199,9 +1173,14 @@ final class MetalLabelRenderer {
                     cityItems[idx].cachedTotalAdv = adv
                 }
                 guard let entries = cityItems[idx].cachedGlyphs, !entries.isEmpty else { continue }
-                let fontPx = fontPxByIdx[idx] ?? (c.isCapital ? 11.4 : 9.6)
+                let fontPx = fontPxByIdx[idx] ?? (c.isCapital ? 11.0 : 9.4)
                 let isSel = (selectedProvince != nil && c.province == selectedProvince)
-                let fade: Float = (isSel || c.isCapital) ? 1.0 : min(1.0, max(0.35, (scale - 0.80) / 0.45))
+                let targetFade = MapLODLayout.cityEmblemAlpha(tier: c.tier, scale: scale, selected: isSel)
+                let prevA = cityLabelAlphas[idx] ?? (isSel ? 1.0 : 0.0)
+                let smoothA = isSel ? 1.0 : min(targetFade, prevA + fadeStep)
+                cityLabelAlphas[idx] = smoothA
+                guard smoothA > 0.02 else { continue }
+
                 let r: Float = c.isCapital ? 0.659 : 0.141
                 let g: Float = c.isCapital ? 0.196 : 0.114
                 let b: Float = c.isCapital ? 0.149 : 0.090
@@ -1213,10 +1192,25 @@ final class MetalLabelRenderer {
                     fontSizePx: fontPx,
                     letterSpacingEm: spacing,
                     fillR: r, fillG: g, fillB: b,
-                    alpha: fade * revealAlpha,
+                    alpha: smoothA * revealAlpha,
                     haloStrength: 0.96
                 )
             }
+            // 清理已离屏项的 alpha，防止长期累积
+            if cityLabelAlphas.count > 400 {
+                cityLabelAlphas = cityLabelAlphas.filter { nextSticky.contains($0.key) }
+            } else {
+                for key in cityLabelAlphas.keys where !nextSticky.contains(key) {
+                    cityLabelAlphas.removeValue(forKey: key)
+                }
+            }
+            if cityPreferredAnchors.count > 512 {
+                cityPreferredAnchors = cityPreferredAnchors.filter { nextSticky.contains($0.key) }
+            }
+            cityStickyIds = nextSticky
+        } else {
+            cityStickyIds.removeAll(keepingCapacity: true)
+            cityLabelAlphas.removeAll(keepingCapacity: true)
         }
         var params = PassParams(revealAlpha: revealAlpha, nameScale: 1.0)
         submit(pool: cityPool, encoder: encoder, commandBuffer: commandBuffer, uniforms: &uniforms, params: &params)

@@ -542,14 +542,22 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         errorMessage = nil
         defer { checking = false }
 
-        let manifestCandidates: [URL] = [
-            URL(string: OnlinePlatform.apiBase + "/api/v1/hotpack/manifest"),
-            URL(string: "https://cdn.jsdelivr.net/gh/Ethanhui6/lieguoji-web@main/server-deploy/platform/hotpack-v7-manifest.json"),
-            URL(string: "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-v7-manifest.json"),
-            URL(string: "https://edgeone.gh-proxy.com/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-v7-manifest.json"),
-            URL(string: "https://gh-proxy.com/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-v7-manifest.json"),
-            URL(string: "https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-v7-manifest.json"),
-        ].compactMap { $0 }
+        var manifestURLStrings: [String] = []
+        if let customCDN = UserDefaults.standard.string(forKey: CloudConfig.assetCDNStorageKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+           !customCDN.isEmpty {
+            manifestURLStrings.append("\(customCDN)/manifest.json")
+        }
+        manifestURLStrings.append(contentsOf: [
+            OnlinePlatform.apiBase + "/api/v1/hotpack/manifest",
+            "https://cdn.jsdelivr.net/gh/Ethanhui6/lieguoji-web@main/server-deploy/platform/hotpack-v7-manifest.json",
+            "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-v7-manifest.json",
+            "https://edgeone.gh-proxy.com/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-v7-manifest.json",
+            "https://gh-proxy.com/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-v7-manifest.json",
+            "https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-v7-manifest.json",
+        ])
+        let manifestCandidates: [URL] = manifestURLStrings.compactMap { URL(string: $0) }
 
         let sess = session
         let bestManifest: HotPackManifest? = await withTaskGroup(of: HotPackManifest?.self) { group in
@@ -827,6 +835,17 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                 originDeferred.append(item)
             } else {
                 out.append(item)
+            }
+        }
+
+        // 0) v19.0.0 若已配置对象存储直连 CDN（腾讯云 COS / Cloudflare R2），最高优先级直取 2GB+ 模块包，彻底绕开 GitHub 限流
+        if let customCDN = UserDefaults.standard.string(forKey: CloudConfig.assetCDNStorageKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+           !customCDN.isEmpty {
+            let encPath = file.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file.path
+            if let u = URL(string: "\(customCDN)/\(encPath)") {
+                append("cos-r2-primary", "专属对象存储 CDN", u, isOrigin: false, supportsRange: true)
             }
         }
 

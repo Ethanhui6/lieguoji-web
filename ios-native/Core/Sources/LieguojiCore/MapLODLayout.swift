@@ -140,17 +140,33 @@ public enum MapLODLayout {
         public let rect: ScreenRect
     }
 
-    /// 屏幕空间自适应城池微章半径（pt，彻底告别旧版放大成大饼的固定世界半径！#183）
+    /// v19.0.0 屏幕空间自适应城池微章半径（pt）：整体大幅收敛不挡视角，且高倍缩放依然精致克制。
     public static func adaptiveEmblemRadiusPx(tier: CityTier, scale: Float, iconScale: Float = 1.0) -> Float {
         let clampedScale = max(0.35, min(5.0, scale))
         let t = (clampedScale - 0.35) / 4.65
         let base: Float
         switch tier {
-        case .capital:      base = 5.8 + t * 3.4   // 5.8pt .. 9.2pt 半径（直径 11.6–18.4pt）
-        case .provinceSeat: base = 4.2 + t * 2.4   // 4.2pt .. 6.6pt 半径
-        case .county:       base = 3.0 + t * 1.8   // 3.0pt .. 4.8pt 半径
+        case .capital:      base = 3.8 + t * 2.4   // 3.8pt .. 6.2pt 半径（远景纤巧、近景清晰）
+        case .provinceSeat: base = 3.0 + t * 1.4   // 3.0pt .. 4.4pt 半径
+        case .county:       base = 2.5 + t * 0.9   // 2.5pt .. 3.4pt 半径
         }
         return base * max(0.7, min(1.4, iconScale))
+    }
+
+    /// v19.0.0 城标缩放显现门槛：远景/中景严格留白不遮挡疆域与军团，仅放大至战区/战术近景才逐级平滑浮现。
+    public static func cityEmblemAlpha(tier: CityTier, scale: Float, selected: Bool) -> Float {
+        if selected { return 1.0 }
+        switch tier {
+        case .capital:
+            if scale < 0.72 { return 0.0 }
+            return min(0.94, max(0.0, (scale - 0.72) / 0.42))
+        case .provinceSeat:
+            if scale < 2.05 { return 0.0 }
+            return min(0.90, max(0.0, (scale - 2.05) / 0.48))
+        case .county:
+            if scale < 3.20 { return 0.0 }
+            return min(0.84, max(0.0, (scale - 3.20) / 0.45))
+        }
     }
 
     /// O(1) 屏幕空间哈希网格碰撞器（无硬上限，线性扩容零重叠）。
@@ -192,9 +208,9 @@ public enum MapLODLayout {
         }
     }
 
-    /// 8 方位智能防遮挡排布（#188 / #192）：
+    /// 8 方位智能防遮挡排布（v19.0.0 增强稳态锚点记忆与粘性防闪烁）：
     /// - 恒定 4pt 城标呼吸间距（`clearance = 4.0`）；
-    /// - 依优先级先排帝都与选中州城，再排府城与县邑；
+    /// - 优先复用上一帧稳定方位 `preferredAnchors` 并为已在屏城名 `stickyIds` 提供同级稳态加权，彻底消灭微拖/微缩放闪跳；
     /// - 所有通过的文字盒与预占盒（国名/城标）严格两两零重叠！
     public static func placeLabels(
         candidates: [CityCandidate],
@@ -203,7 +219,9 @@ public enum MapLODLayout {
         viewportHeight: Float,
         lod: ZoomLOD,
         density: LegendDensity = .standard,
-        clearancePx: Float = 4.0
+        clearancePx: Float = 4.0,
+        preferredAnchors: [Int: Int] = [:],
+        stickyIds: Set<Int> = []
     ) -> [PlacedLabel] {
         var grid = SpatialGrid(cellSize: 64.0)
         for rect in preoccupied {
@@ -221,11 +239,13 @@ public enum MapLODLayout {
         }
         let maxCount = max(10, Int((lodBase * areaFactor * density.budgetMultiplier).rounded()))
 
-        // 先按 forceShow > tier > priority 排序
+        // 先按 forceShow > tier > (priority + 同级粘性防抖加权) 排序
         let ordered = candidates.sorted { a, b in
             if a.forceShow != b.forceShow { return a.forceShow }
             if a.tier != b.tier { return a.tier.rawValue < b.tier.rawValue }
-            if a.priority != b.priority { return a.priority > b.priority }
+            let pa = a.priority + (stickyIds.contains(a.id) ? 350.0 : 0.0)
+            let pb = b.priority + (stickyIds.contains(b.id) ? 350.0 : 0.0)
+            if pa != pb { return pa > pb }
             return a.id < b.id
         }
 
@@ -267,8 +287,16 @@ public enum MapLODLayout {
                 (-(diagGap + halfW * 0.72), (diagGap + halfH)),// 7: 西南 SW
             ]
 
+            // v19.0.0 优先尝试上一帧锁定方位，避免拖屏/微缩放时城名反复在南北东西之间跳跃闪烁
+            var tryOrder = [0, 1, 2, 3, 4, 5, 6, 7]
+            if let pref = preferredAnchors[c.id], pref > 0 && pref < offsets.count {
+                tryOrder.removeAll { $0 == pref }
+                tryOrder.insert(pref, at: 0)
+            }
+
             var chosen: PlacedLabel? = nil
-            for (idx, off) in offsets.enumerated() {
+            for idx in tryOrder {
+                let off = offsets[idx]
                 let cx = c.screenX + off.0
                 let cy = c.screenY + off.1
                 let box = ScreenRect(

@@ -49,6 +49,9 @@ SECRET_PATH = DATA_DIR / "admin_secret.txt"
 
 PUBLIC_HOST = os.environ.get("LGJ_PUBLIC_HOST", "111.230.153.235")
 COMPUTE_HOST = os.environ.get("LGJ_COMPUTE_HOST", f"{PUBLIC_HOST}:8765")
+# v19.0.0 专用对象存储 CDN 前缀（如腾讯云 COS / Cloudflare R2 自定义域名，例如 https://assets.example.com）；
+# 配置后全部 2GB+ 模块化内容包直连对象存储高速 CDN，彻底绕开 GitHub 慢速限流。
+ASSET_CDN_BASE = os.environ.get("LGJ_ASSET_CDN_BASE", "").strip().rstrip("/")
 COMPUTE_PROBE_HOST = os.environ.get("LGJ_COMPUTE_PROBE_HOST", "172.17.0.1")
 COMPUTE_PROBE_PORT = int(os.environ.get("LGJ_COMPUTE_PROBE_PORT", "8765"))
 SERVER_NAME = os.environ.get("LGJ_SERVER_NAME", "九州一区")
@@ -109,9 +112,10 @@ DEFAULT_RELEASE_NOTES: list[str] = [
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
-    "version": 36,
+    "version": 37,
     "notice": "",
     "computeHost": COMPUTE_HOST,
+    "assetCDNBase": ASSET_CDN_BASE,
     "pace": {"1": 1, "2": 1, "4": 2, "8": 4, "16": 8, "32": 16, "64": 32},
     "cityNameOverrides": {
         "田津": "天津",
@@ -1404,13 +1408,14 @@ def _cdn_urls_for_hotpack_rel(rel: str) -> list[str]:
         return []
     quoted_rel = urllib.parse.quote(rel, safe="/")
     direct_download_url = f"http://{PUBLIC_HOST}/api/v1/hotpack/download/{quoted_rel}"
+    primary_cos = [f"{ASSET_CDN_BASE}/{quoted_rel}"] if ASSET_CDN_BASE else []
     top_low = top.lower()
 
-    # Hotpack v7 2.1+ GB 全生效七大典藏模块：仅列实测可用的中国大陆高速镜像 + GitHub 直连（2GB 大包不在 40GB VPS 落盘，移除 VPS 404 回源）
-    if top_low in ("hdmeshes", "relieftiles", "encyclopedia", "eraunits", "eventscrolls", "generalportraits", "audiohd"):
+    # Hotpack v7 / v19+ 2GB+ 模块化典藏包：优先走专用对象存储 CDN（COS/R2），回退多路国内镜像
+    if top_low in ("hdmeshes", "relieftiles", "encyclopedia", "eraunits", "eventscrolls", "generalportraits", "audiohd", "packs"):
         flat_asset = urllib.parse.quote(rel.replace("/", "__"), safe="")
         gh_release_asset = f"https://github.com/Ethanhui6/lieguoji-web/releases/download/{HOTPACK_V7_RELEASE_TAG}/{flat_asset}"
-        return [
+        return primary_cos + [
             f"https://cdn.gh-proxy.org/{gh_release_asset}",
             f"https://hk.gh-proxy.org/{gh_release_asset}",
             f"https://edgeone.gh-proxy.com/{gh_release_asset}",
@@ -1419,11 +1424,11 @@ def _cdn_urls_for_hotpack_rel(rel: str) -> list[str]:
             gh_release_asset,
         ]
 
-    # Hotpack v5 229+ MB GIS & 5000-Year Atlas modules: 按广州实测最快国内多镜像优先（剔除 HTTP 403 死节点）
+    # Hotpack v5 229+ MB GIS & 5000-Year Atlas modules: 优先走对象存储 CDN，回退多路国内镜像
     if top_low in ("gis-basemaps-10m", "gis-historical-45eras", "gis-cities-encyclopedia"):
         asset_name = urllib.parse.quote(Path(rel).name, safe="")
         gh_release_asset = f"https://github.com/Ethanhui6/lieguoji-web/releases/download/{HOTPACK_V5_RELEASE_TAG}/{asset_name}"
-        return [
+        return primary_cos + [
             f"https://cdn.gh-proxy.org/{gh_release_asset}",
             f"https://edgeone.gh-proxy.com/{gh_release_asset}",
             f"https://gh-proxy.com/{gh_release_asset}",

@@ -186,13 +186,16 @@ import LieguojiCore
     @Published var activeEventControl: String = "decide" {
         didSet { if hudClock.activeEventControl != activeEventControl { hudClock.activeEventControl = activeEventControl } }
     }
-    /// v16.2.0 无缝模板匹配开卷信息（迁入 @Observable LaunchStore，彻底隔离建世期状态广播）
+    /// v19.0.0 无缝开卷与「卷首史话」剧本导览信息（迁入 @Observable LaunchStore，彻底隔离建世期状态广播）
     struct LaunchingBackdrop {
         let image: UIImage?
         let title: String
         let subtitle: String
         let seal: String
         let badge: String
+        var overview: String = ""
+        var keyFocus: String = ""
+        var highlights: [String] = []
     }
     var launchingBackdrop: LaunchingBackdrop? {
         get { launchStore.backdrop }
@@ -796,14 +799,16 @@ import LieguojiCore
         }
         if shouldResumePlay && !playing { play() }
     }
-    /// 自动接入九州云服托管（v14.0.0 默认开启 Cloud-First 弹性连接：进图即多端口接入广州云服 v18，掉线自动保进度无回退重连，随时可手动切回本机）。
+    /// v19.0.0 默认回归「纯本机原生算力优先（0ms 零延迟）」，彻底告别 3Mbps 云服带宽整形与 RTT 抖动卡顿；
+    /// 远程计算降级为显式手动开启的实验项（使用独立 v19 键，确保旧版本自动升上来立刻恢复丝滑本机推演）。
     var autoRemote: Bool {
         get {
             if remoteOfflineManual { return false }
-            return UserDefaults.standard.object(forKey: "remote.autoAll") as? Bool ?? true
+            return UserDefaults.standard.object(forKey: "remote.v19.experimentalAuto") as? Bool ?? false
         }
         set {
             objectWillChange.send()
+            UserDefaults.standard.set(newValue, forKey: "remote.v19.experimentalAuto")
             UserDefaults.standard.set(newValue, forKey: "remote.autoAll")
             UserDefaults.standard.set(newValue, forKey: "remote.auto")
             UserDefaults.standard.set(!newValue, forKey: "remote.offlineManual")
@@ -1409,9 +1414,28 @@ import LieguojiCore
         }
     }
 
-    /// v16.0.0 同步预热并锁定与所选模板/剧本完全一致的加载底图，在弹窗收起之前切换 `.founding`，0ms 彻底消除标题页旧图闪现！
-    func prepareLaunch(title: String, subtitle: String, seal: String, badge: String, preview: UIImage?, phase targetPhase: Phase = .founding) {
-        launchingBackdrop = LaunchingBackdrop(image: preview, title: title, subtitle: subtitle, seal: seal, badge: badge)
+    /// v19.0.0 同步预热并锁定与所选模板/剧本完全一致的「卷首史话」加载底图，0ms 彻底消除旧图闪现并让等待期可阅史话！
+    func prepareLaunch(
+        title: String,
+        subtitle: String,
+        seal: String,
+        badge: String,
+        preview: UIImage?,
+        phase targetPhase: Phase = .founding,
+        overview: String = "",
+        keyFocus: String = "",
+        highlights: [String] = []
+    ) {
+        launchingBackdrop = LaunchingBackdrop(
+            image: preview,
+            title: title,
+            subtitle: subtitle,
+            seal: seal,
+            badge: badge,
+            overview: overview,
+            keyFocus: keyFocus,
+            highlights: highlights
+        )
         controller.drifting = false
         if targetPhase == .founding {
             controller.foundingStage = 0
@@ -1430,13 +1454,26 @@ import LieguojiCore
         }
         let tplName = Names.templates.first(where: { $0.id == options.template })?.name ?? options.template
         let badge = "\(options.nations) 国 · \(options.provinceCount) 州"
+        let tplNote: String
+        switch options.template {
+        case "pangea": tplNote = "苍茫超大陆居中延展，大川奔流分疆而治，中原逐鹿一触即发。"
+        case "continents": tplNote = "数座独立大洲隔海相望，陆权争霸与跨海远征并举。"
+        case "archipelago": tplNote = "群岛星罗棋布，深水航道纵横交错，舟师与海权决定天下兴衰。"
+        case "highIsland": tplNote = "雪岭高原雄踞中央，天然关隘扼守要冲，得关中者得天下。"
+        case "inlandSea": tplNote = "四境环陆抱一泓内海，沿岸名港林立，控制咽喉海峡即握霸权。"
+        case "twinStrait": tplNote = "东西双陆隔峡对峙，海防与登陆破局决定两强胜负。"
+        default: tplNote = "正在依原作地质算法生成有机山脉、流域水系与列国疆域。"
+        }
         prepareLaunch(
             title: "\(tplName) · 架空新世",
             subtitle: options.relations == "war" ? "群雄混战 · 四方争霸" : "列国并立 · 渐起争端",
             seal: "新",
             badge: badge,
             preview: options.launchPreview,
-            phase: .founding
+            phase: .founding,
+            overview: tplNote,
+            keyFocus: "原作构造地质 · 树状水系 · 自由演义",
+            highlights: []
         )
         if options.launchPreview == nil, let inputs = previewInputs {
             let seed = options.seed.isEmpty ? String(UInt32.random(in: 0...UInt32.max)) : options.seed
@@ -1449,7 +1486,10 @@ import LieguojiCore
                 }.value
                 guard let self, self.phase == .founding, let img = res?.image else { return }
                 if let cur = self.launchingBackdrop, cur.image == nil {
-                    self.launchingBackdrop = LaunchingBackdrop(image: img, title: cur.title, subtitle: cur.subtitle, seal: cur.seal, badge: cur.badge)
+                    self.launchingBackdrop = LaunchingBackdrop(
+                        image: img, title: cur.title, subtitle: cur.subtitle, seal: cur.seal, badge: cur.badge,
+                        overview: cur.overview, keyFocus: cur.keyFocus, highlights: cur.highlights
+                    )
                 }
             }
         }
@@ -1460,13 +1500,25 @@ import LieguojiCore
         let cacheKey = "\(sc.id)|\(sc.region.rawValue)|\(sc.nations.count)|\(customHash)"
         let resolvedPreview = preview ?? HistoricalThumbnailCache.shared.image(for: cacheKey)
         let routeTag = (sc.eventControl == "decide") ? "亲手抉择" : ((sc.historicalRoute == "sandbox") ? "架空演义" : "史实路线")
+        let brief = HistoricalScenarios.briefing(for: sc.id)
+        let overviewText = sc.description.isEmpty ? (brief?.preface ?? sc.subtitle) : sc.description
+        let focusText = brief?.keyFocus ?? sc.subtitle
+        let highlightLines: [String] = {
+            if let rec = brief?.recommended, !rec.isEmpty {
+                return rec.prefix(3).map { "\($0.name)（\($0.tag)）：\($0.tip)" }
+            }
+            return sc.nations.prefix(3).map { "\($0.name) · 都\($0.capitalName)" }
+        }()
         prepareLaunch(
             title: sc.title,
             subtitle: "\(sc.yearDisplayText) · \(sc.eraName) · \(routeTag)",
             seal: "史",
-            badge: "\(sc.nations.count) 势力 · \(sc.region.title)",
+            badge: "\(sc.nations.count) 政权 · \(sc.provinceCount) 州 · \(sc.region.title)",
             preview: resolvedPreview,
-            phase: .founding
+            phase: .founding,
+            overview: overviewText,
+            keyFocus: focusText,
+            highlights: highlightLines
         )
         if resolvedPreview == nil, let inputs = previewInputs {
             Task { @MainActor [weak self] in
@@ -1476,21 +1528,23 @@ import LieguojiCore
                 guard let self, let img else { return }
                 HistoricalThumbnailCache.shared.store(img, for: cacheKey)
                 if self.phase == .founding, let cur = self.launchingBackdrop, cur.image == nil {
-                    self.launchingBackdrop = LaunchingBackdrop(image: img, title: cur.title, subtitle: cur.subtitle, seal: cur.seal, badge: cur.badge)
+                    self.launchingBackdrop = LaunchingBackdrop(
+                        image: img, title: cur.title, subtitle: cur.subtitle, seal: cur.seal, badge: cur.badge,
+                        overview: cur.overview, keyFocus: cur.keyFocus, highlights: cur.highlights
+                    )
                 }
             }
         }
     }
 
-    /// 一键开局历史剧本或创意工坊地图（支持 100 国与 20K/60K/120K 高精州郡）。
+    /// 一键开局历史剧本或创意工坊地图（v19.0.0 严格尊重剧本自身州郡规模，不再按全局区间硬截断）。
     func generateHistorical(_ scenario: HistoricalScenario, preview: UIImage? = nil) async {
-        let cap = NativeHost.selectedResolutionTier.maxProvinces
         var nw = NewWorld()
         nw.historicalScenario = scenario
         nw.launchPreview = preview
         nw.rebelMode = scenario.rebelMode ?? "historical"
         nw.nations = max(2, min(100, scenario.nations.count))
-        nw.provinces = String(max(nw.nations, min(cap, scenario.provinceCount)))
+        nw.provinces = String(max(nw.nations, scenario.provinceCount))
         await generate(nw)
     }
 

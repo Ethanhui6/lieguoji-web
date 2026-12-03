@@ -117,19 +117,37 @@ final class V174OverhaulTests: XCTestCase {
             "日军尚未占领东北前，绝不得仅因到达 1932 年 3 月就提前触发伪满洲国成立！"
         )
 
-        // 模拟日军真实攻占 65% 东北州郡（保持 legalOwner = northeast，controller = japan）
+        // 1) 仅攻占东北 45%（或仅 2 座边缘城）时，v19.0.0 严格门禁绝不提前触发伪满洲国！
         let neProvs = r.world.provinces.asArray.filter { $0.controller.optionalString == ne }
-        let takeCount = max(2, Int((Double(neProvs.count) * 0.65).rounded(.up)))
-        let safeTake = min(max(1, neProvs.count - 1), takeCount)
-        for p in neProvs.prefix(safeTake) {
+        let partialTake = max(1, min(max(1, neProvs.count - 1), Int((Double(neProvs.count) * 0.45).rounded(.down))))
+        for p in neProvs.prefix(partialTake) {
             p.controller = JS(jpn)
             p.legalOwner = JS(ne)
         }
         r.regimes.pendingEvent = .null
         HistoricalEvents.tickDay(r)
+        XCTAssertTrue(
+            r.regimes.firedEvents["manchukuo_1932"].isNull,
+            "东北尚未实质占领大部（仅占 45%）前，绝不得提前触发伪满洲国成立！"
+        )
+
+        // 2) 模拟日军实质攻占 ≥82% 东北州郡（含沈阳/长春/哈尔滨核心城）后，方才触发伪满洲国成立
+        let fullTake = max(2, Int((Double(neProvs.count) * 0.85).rounded(.up)))
+        let safeTake = min(max(1, neProvs.count - 1), fullTake)
+        for p in neProvs.prefix(safeTake) {
+            p.controller = JS(jpn)
+            p.legalOwner = JS(ne)
+        }
+        for hint in ["沈阳", "长春", "哈尔滨"] {
+            if let cp = HistoricalEvents.locateProvinceByHint(r, nationId: ne, cityHint: hint, allowAnyController: true) {
+                cp.controller = JS(jpn)
+            }
+        }
+        r.regimes.pendingEvent = .null
+        HistoricalEvents.tickDay(r)
 
         let firedManchukuo = !r.regimes.firedEvents["manchukuo_1932"].isNull
-        XCTAssertTrue(firedManchukuo, "日军攻占东北过半疆域后，应立即触发伪满洲国成立事件")
+        XCTAssertTrue(firedManchukuo, "日军实质攻占东北 ≥78% 疆域及核心枢纽后，应立即触发伪满洲国成立事件")
 
         if let pending = HistoricalEvents.pendingModal(r), pending.id == "manchukuo_1932" {
             let res = HistoricalEvents.resolveChoice(r, eventId: pending.id, choiceIndex: 0)

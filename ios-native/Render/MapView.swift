@@ -349,6 +349,8 @@ struct DisplaySettings: Codable, Equatable {
     var battleGround: Bool? = nil
     /// 光影氛围：统一西北日照立体明暗、柔和浮云投影、海面波光与军团城池落影（nil：默认开）。
     var lighting: Bool? = nil
+    /// v19.0.0 精简地图动效（默认开启：隐藏高频战场光环脉冲与全屏常驻气象粒子，专注 120Hz 丝滑舆图与清晰军情）。
+    var reducedMapFX: Bool? = nil
     static let key = "displaySettings.v4"
     static func load() -> DisplaySettings {
         if let data = UserDefaults.standard.data(forKey: key), let v = try? JSONDecoder().decode(DisplaySettings.self, from: data) {
@@ -397,7 +399,7 @@ struct PlaySettings: Codable, Equatable {
     var directorCruise = false
     var showHeralds = false
     var showBattleFloats = true
-    var seaWaves = true
+    var seaWaves = false
     var pauseOnSheet = true
     static let key = "playSettings.v1"
     init() {}
@@ -425,7 +427,7 @@ struct PlaySettings: Codable, Equatable {
         directorCruise = try c.decodeIfPresent(Bool.self, forKey: .directorCruise) ?? false
         showHeralds = try c.decodeIfPresent(Bool.self, forKey: .showHeralds) ?? false
         showBattleFloats = try c.decodeIfPresent(Bool.self, forKey: .showBattleFloats) ?? true
-        seaWaves = try c.decodeIfPresent(Bool.self, forKey: .seaWaves) ?? true
+        seaWaves = try c.decodeIfPresent(Bool.self, forKey: .seaWaves) ?? false
         pauseOnSheet = try c.decodeIfPresent(Bool.self, forKey: .pauseOnSheet) ?? true
     }
     func encode(to encoder: Encoder) throws {

@@ -9,6 +9,7 @@ import LieguojiCore
         var version: Int?
         var notice: String?
         var computeHost: String?
+        var assetCDNBase: String?
         var pace: [String: Int]?
         var tuning: Tuning?
         var cityNameOverrides: [String: String]?
@@ -16,7 +17,9 @@ import LieguojiCore
     @Published private(set) var notice: String?
     @Published private(set) var version = 0
     @Published private(set) var computeHost: String?
+    @Published private(set) var assetCDNBase: String?
     @Published private(set) var tuning: Tuning?
+    nonisolated static let assetCDNStorageKey = "cloudConfig.assetCDNBase.v19"
     @Published private(set) var cityOverrideCount: Int = 0
     @Published private(set) var lastAppliedAt: Date? = nil
     /// Days per step by speed (1×, 2×, …), overriding the built-in table where given.
@@ -50,6 +53,11 @@ import LieguojiCore
         version = max(version, p.version ?? 0)
         if let host = p.computeHost, !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             computeHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let cdn = p.assetCDNBase?.trimmingCharacters(in: .whitespacesAndNewlines), !cdn.isEmpty {
+            let clean = cdn.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            assetCDNBase = clean
+            UserDefaults.standard.set(clean, forKey: Self.assetCDNStorageKey)
         }
         pace = Dictionary((p.pace ?? [:]).compactMap { k, v in Int(k).map { ($0, max(1, min(60, v))) } }, uniquingKeysWith: { a, _ in a })
         tuning = p.tuning

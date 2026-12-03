@@ -41,12 +41,12 @@ public enum NativeCreation {
         public var errorDescription: String? { if case .message(let m) = self { return m }; return nil }
     }
 
-    /// engine.ts raisedCities（20K 放开至 720，60K/120K 高精网自动扩展至 1400/2600 州，打破僵化 280 州限制）。
-    static func raised(_ n: Int, cap: Int = 720) -> Int { min(cap, max(n + 1, Int((Double(n) * 1.15).rounded(.up)))) }
+    /// v19.0.0 放开历史剧本与高精网州郡上限：不再把各剧本强行限定在僵化小区间，严格按剧本真实区划规模与网格能力自然展开。
+    static func raised(_ n: Int, cap: Int = 960) -> Int { min(cap, max(n + 1, Int((Double(n) * 1.15).rounded(.up)))) }
     static func maxProvinces(for pointCount: Int) -> Int {
-        if pointCount > 80_000 { return 2600 }
-        if pointCount > 25_000 { return 1400 }
-        return 720
+        if pointCount > 80_000 { return 4800 }
+        if pointCount > 25_000 { return 2400 }
+        return 960
     }
     static let cultureIds = ["chinese", "japanese", "english", "arab", "roman", "french", "german", "greek", "persian", "slavic", "norse", "indian", "korean", "mongol", "turkic",
                              "egyptian", "spanish", "italian", "vietnamese", "tibetan", "hungarian", "polish", "portuguese", "dutch", "aztec", "inca"]
@@ -67,13 +67,15 @@ public enum NativeCreation {
         }
         let baseCityTarget: Int = {
             guard let sc = o.historicalScenario else { return o.cityCount }
-            // v10.0.0：开放式地理密度州郡规模，按网格精度自然释放 AoH3/HOI4 级细分（打破固定 280 州限制）
+            // v19.0.0：严格尊重历史剧本自身真实行政区划与城市数量（不再强行限定于统一区间或武断压扁）；
+            // 若剧本自带手工 customProvinceCells 则完全按真实细胞划定；否则按剧本自身 provinceCount（高精网格等比细化不硬封死）。
+            let authored = max(sc.nations.count, sc.provinceCount)
             if doc.points.count > 80_000 {
-                return min(1100, Int((Double(sc.provinceCount) * 2.45).rounded()))
+                return Int((Double(authored) * 2.4).rounded())
             } else if doc.points.count > 25_000 {
-                return min(740, Int((Double(sc.provinceCount) * 1.75).rounded()))
+                return Int((Double(authored) * 1.75).rounded())
             }
-            return sc.provinceCount
+            return authored
         }()
         var cityCount = max(count, min(provCap, baseCityTarget))
         Climate.precipitationInput = o.precipitation; Climate.temperatureOffset = o.temperatureOffset; Climate.north = o.north; Climate.south = o.south
@@ -110,10 +112,10 @@ public enum NativeCreation {
         } else if o.realisticGeography {
             heights = TerrainGenerator.generateRealistic(graph: x.grid, seed: o.seed, template: o.template).map(Int.init)
         } else { heights = TerrainGenerator.generate(graph: x.grid, seed: o.seed, template: o.template).map(Int.init) }
-        // v11.0.0 按真实陆地格数自适应上限（确保每州至少 12 格，防止日本战国等海岛图在 60K/120K 下被切碎成 740 州耗尽日文地名）
+        // v19.0.0 仅在物理陆地格数极端不足（每州 < 6 格无法构成多边形）时才作几何安全兜底，不再用 /12 砍掉剧本真实州城数
         if o.historicalScenario != nil {
             let landCellCount = heights.reduce(0) { $0 + ($1 >= 20 ? 1 : 0) }
-            let healthyMax = max(count * 2, landCellCount / 12)
+            let healthyMax = max(count * 2, landCellCount / 6)
             cityCount = max(count, min(cityCount, healthyMax))
         }
         progress?("people")

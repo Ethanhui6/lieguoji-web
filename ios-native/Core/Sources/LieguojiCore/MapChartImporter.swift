@@ -1078,7 +1078,7 @@ public enum MapChartImporter {
     }
 
     private static func extractAttr(_ tag: String, name: String) -> String? {
-        let pat = "\(name)\\s*=\\s*\"([^\"]+)\""
+        let pat = "(?:^|[\\s<])\(name)\\s*=\\s*\"([^\"]+)\""
         guard let r = try? NSRegularExpression(pattern: pat, options: [.caseInsensitive]),
               let m = r.firstMatch(in: tag, range: NSRange(location: 0, length: (tag as NSString).length)),
               m.numberOfRanges >= 2 else { return nil }

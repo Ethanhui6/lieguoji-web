@@ -377,6 +377,7 @@ extension NativeEngine {
         if b.extraUnits.isNull { b.extraUnits = .array([]) }
         let e = JS.object(); e.base = JS(base); e.name = JS(name); e.power = JS(max(10, min(500, power))); e.speed = JS(max(10, min(300, speed))); e.weight = JS(max(1, min(100, weight.rounded())))
         b.extraUnits.push(e)
+        ForceMotion.invalidateSpeedContextCache()
         return (true, "\(name)已编入")
     }
     public func extraUnits(_ index: Int) -> Data {
@@ -389,6 +390,7 @@ extension NativeEngine {
         guard list.indices.contains(i) else { return (false, "没有此兵种。") }
         list.remove(at: i)
         run.regimes.nations[id].extraUnits = .array(list)
+        ForceMotion.invalidateSpeedContextCache()
         return (true, "兵种已删除")
     }
     /// A package: one state's arms and titles (index ≥ 0), or the cultures and faiths (index < 0).
@@ -410,6 +412,7 @@ extension NativeEngine {
         if let id = nid(index), !p.units.isNull {
             let b = Regimes.book(r, id)
             b.units = p.units; if !p.extraUnits.isNull { b.extraUnits = p.extraUnits }; if !p.titles.isNull { b.titles = p.titles }
+            ForceMotion.invalidateSpeedContextCache()
             return (true, "军事档案已导入")
         }
         if !p.cultures.isNull { r.regimes.cultures = p.cultures; if !p.faithEdits.isNull { r.regimes.faithEdits = p.faithEdits }; Regimes.registerCustomCultures(r); return (true, "文化宗教已导入") }

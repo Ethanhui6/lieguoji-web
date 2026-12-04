@@ -98,6 +98,9 @@ extension Regimes {
     /// 读取某国当前在任战神谱主将提供的真实战场加持（含阶位光环 + 专属兵法特技；每 Tick 缓存一次，O(1) 查询）。
     public static func warGodAura(_ r: JS, nationId: String) -> (name: String, rank: String, epithet: String, tier: WarGodTier, skill: WarGodSkill, buffSummary: String)? {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy, !r.regimes.generals.isNull else { return nil }
+        let roll = r.regimes.generals
+        // v27.0.0：战神谱为空时零锁直返，彻底消除开局数月全图逐国扫描 relations + Offices.holder 的开销！
+        if roll.objectCount == 0 { return nil }
         let tick = r.clock.tick.asInt
         warGodLock.lock()
         defer { warGodLock.unlock() }
@@ -105,11 +108,25 @@ extension Regimes {
             warGodCacheTick = tick
             warGodCacheWorld = WeakBox(r)
             warGodCacheMap.removeAll(keepingCapacity: true)
-            let roll = r.regimes.generals
+            var warsByNation = [String: [Int]]()
+            if !r.world.statecraft.relations.isNull {
+                for rel in r.world.statecraft.relations.asArray where rel.fieldString("status") == "war" {
+                    let ra = rel.fieldString("a"), rb = rel.fieldString("b")
+                    let sa = Offices.stateId(r, ra), sb = Offices.stateId(r, rb)
+                    if sb > 0 { warsByNation[ra, default: []].append(sb) }
+                    if sa > 0 { warsByNation[rb, default: []].append(sa) }
+                }
+            }
             for n in r.world.nations.asArray {
-                let nid = n.id.asString
+                let nid = n.fieldString("id")
                 var activeIds = Set<Int>()
-                for p in commanders(r, nid) where p.isAlive.asBool { activeIds.insert(p.id.asInt) }
+                if let wScopes = warsByNation[nid] {
+                    for sid in wScopes {
+                        if let p = Offices.holder(r, nid, "WarCommander", sid), p.isAlive.asBool {
+                            activeIds.insert(p.id.asInt)
+                        }
+                    }
+                }
                 if let m = Offices.holder(r, nid, "Marshal", Offices.stateId(r, nid)), m.isAlive.asBool { activeIds.insert(m.id.asInt) }
                 var best: (pid: Int, name: String, merit: Double, gained: Int, months: Int, tier: WarGodTier)?
                 for pid in activeIds {
@@ -494,12 +511,28 @@ extension Regimes {
         return groupCacheMap
     }
 
+    private static var cityProvCacheWorld: WeakBox<JS>?
+    private static var cityProvCacheCount: Int = -1
+    private static var cityProvCacheMap: [String: String] = [:]
+
     private static func rebuildArmyGroups(_ r: JS, soa: WorldSoA?) {
         groupCacheMap.removeAll(keepingCapacity: true)
+        // v27.0.0：先筛活军并统计有军国家集合，仅对有活军的国家解析首都坐标与文化，并缓存 560 城→州静态表！
+        let allArmies = r.world.armies.asArray
+        var liveArmies = [(id: String, nid: String, pid: String, troops: Double)]()
+        liveArmies.reserveCapacity(allArmies.count)
+        var activeNations = Set<String>()
+        for a in allArmies {
+            let tr = a.fieldNumber("troops")
+            if tr > 0 && a.fieldString("status") != "destroyed" {
+                let nid = a.fieldString("nationId")
+                liveArmies.append((a.fieldString("id"), nid, a.fieldString("provinceId"), tr))
+                activeNations.insert(nid)
+            }
+        }
+        if liveArmies.count < 2 { return }
         var provCenter = [String: (x: Double, y: Double)]()
-        if let soa {
-            // 优先直接查 soa.provIndex + provCenterX/Y（零 560 州 JS 字典读取！）
-        } else {
+        if soa == nil {
             let provsArr = r.world.provinces.asArray
             provCenter.reserveCapacity(provsArr.count)
             for p in provsArr {
@@ -512,22 +545,33 @@ extension Regimes {
             }
             return provCenter[pid]
         }
-        // 单遍预索引城市→州表，消除每国线性扫描 cities
-        let citiesArr = r.world.cities.asArray
-        var cityToProv = [String: String](minimumCapacity: citiesArr.count)
-        for c in citiesArr {
-            if let cid = c.id.optionalString, let pid = c.provinceId.optionalString {
-                cityToProv[cid] = pid
+        let citiesCount = r.world.cities.length
+        if cityProvCacheWorld?.ref !== r || cityProvCacheCount != citiesCount {
+            cityProvCacheWorld = WeakBox(r)
+            cityProvCacheCount = citiesCount
+            var map = [String: String](minimumCapacity: citiesCount)
+            for c in r.world.cities.asArray {
+                if let cid = c.id.optionalString, let pid = c.provinceId.optionalString {
+                    map[cid] = pid
+                }
             }
+            cityProvCacheMap = map
         }
+        let cityToProv = cityProvCacheMap
         let civNations = r.civilization.nations
-        var capPos = [String: (x: Double, y: Double)]()
-        var cultureOf = [String: String]()
+        var capPos = [String: (x: Double, y: Double)](minimumCapacity: activeNations.count)
+        var cultureOf = [String: String](minimumCapacity: activeNations.count)
         for n in r.world.nations.asArray {
             let nid = n.fieldString("id")
+            guard activeNations.contains(nid) else { continue }
             cultureOf[nid] = civNations[nid].cultureId.optionalString ?? ""
             if let capCid = n.capitalId.optionalString, let capProv = cityToProv[capCid], let pt = centerOf(capProv) {
                 capPos[nid] = pt
+            } else if let soa, let nIdx = soa.nationIndex[nid] {
+                for i in 0..<soa.provinceCount where Int(soa.provController[i]) == nIdx {
+                    if i < soa.provCenterX.count { capPos[nid] = (soa.provCenterX[i], soa.provCenterY[i]) }
+                    break
+                }
             } else if let capProv = Rebellion.capitalProvince(r, nid), let pt = centerOf(capProv) {
                 capPos[nid] = pt
             }
@@ -536,9 +580,8 @@ extension Regimes {
         struct BucketKey: Hashable { let nation: String; let theatre: String }
         var buckets = [BucketKey: [(id: String, troops: Int, branch: ArmyBranch)]]()
         let unitsObj = r.units
-        for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" {
-            let nid = a.fieldString("nationId"), aid = a.fieldString("id")
-            let pid = a.fieldString("provinceId")
+        for item in liveArmies {
+            let nid = item.nid, aid = item.id, pid = item.pid
             let pt = centerOf(pid) ?? (0, 0)
             let cap = capPos[nid] ?? pt
             let dx = pt.x - cap.x, dy = pt.y - cap.y
@@ -553,7 +596,7 @@ extension Regimes {
             }
             let unitKey = unitsObj[aid].optionalString ?? "Infantry"
             let br = armyBranch(r, armyId: aid, unitKey: unitKey)
-            let rawTroops = a.fieldNumber("troops")
+            let rawTroops = item.troops
             let safeTroops = rawTroops.isFinite ? max(0, min(1_000_000_000, Int(rawTroops.rounded()))) : 0
             buckets[BucketKey(nation: nid, theatre: theatre), default: []].append((aid, safeTroops, br))
         }

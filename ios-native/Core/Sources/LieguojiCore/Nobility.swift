@@ -110,27 +110,39 @@ public enum Nobility {
         var controller = [String: String](minimumCapacity: provsArr.count)
         for p in provsArr { controller[p.fieldString("id")] = p.fieldString("controller") }
         let familiesObj = n.families
-        for id in familiesObj.objectKeys {
-            let fam = familiesObj[id]; if fam.isNull { continue }
+        // v27.0.0：零数组分配预检失地世家，99% 常规日零 objectKeys 拷贝；有失地时严格按原键序执行 familyLostProvince。
+        var lostProvs = [(id: String, p: String, now: String)]()
+        familiesObj.forEachEntry { id, fam in
             let ctrlProvs = fam.controlledProvinces
-            if ctrlProvs.length == 0 { continue }
+            if ctrlProvs.length == 0 { return }
             let famNation = fam.fieldString("nationId")
             for pJS in ctrlProvs.asArray {
                 let p = pJS.asString
                 guard let now = controller[p] else { continue }
-                if now != famNation && familiesObj.has(id) { familyLostProvince(r, id, p, now, fateWar(r, famNation, now)) }
+                if now != famNation { lostProvs.append((id, p, now)) }
             }
         }
-        // v24.0.0：单遍构建 aliveSet 取代 O(N×P) 逐国 stateAlive 扫描（结果 100% 逐字节一致）
+        for item in lostProvs where familiesObj.has(item.id) {
+            familyLostProvince(r, item.id, item.p, item.now, fateWar(r, familiesObj[item.id].fieldString("nationId"), item.now))
+        }
+        // v24.0.0 / v27.0.0：单遍构建 aliveSet，仅当灭亡或新生国家改变存活国集合时才重写 n.aliveStates（零无谓数组重构）
         let aliveSet = Set(controller.values)
-        let living = r.world.nations.asArray.map { $0.fieldString("id") }.filter { aliveSet.contains($0) }
-        for dead in n.aliveStates.asArray.map(\.asString) where !aliveSet.contains(dead) {
-            guard let conqueror = lastConqueror(r, dead, living) else { continue }
-            for id in familiesObj.objectKeys.filter({ familiesObj[$0].fieldString("nationId") == dead }) where familiesObj.has(id) {
-                executeFate(r, id, decideFate(r, id, conqueror, fateWar(r, dead, conqueror)), conqueror)
-            }
+        let prevAliveArr = n.aliveStates.asArray
+        var deadStates = [String]()
+        for prevJS in prevAliveArr {
+            let sid = prevJS.asString
+            if !aliveSet.contains(sid) { deadStates.append(sid) }
         }
-        n.aliveStates = .array(living.map { JS.str($0) })
+        if !deadStates.isEmpty || prevAliveArr.count != aliveSet.count {
+            let living = r.world.nations.asArray.map { $0.fieldString("id") }.filter { aliveSet.contains($0) }
+            for dead in deadStates {
+                guard let conqueror = lastConqueror(r, dead, living) else { continue }
+                for id in familiesObj.objectKeys.filter({ familiesObj[$0].fieldString("nationId") == dead }) where familiesObj.has(id) {
+                    executeFate(r, id, decideFate(r, id, conqueror, fateWar(r, dead, conqueror)), conqueror)
+                }
+            }
+            n.aliveStates = .array(living.map { JS.str($0) })
+        }
         reconcileArmies(r)
         let date = r.life.currentDate, month = date.year.asInt * 12 + date.month.asInt - 1
         if month != n.month.asInt {
@@ -148,8 +160,8 @@ public enum Nobility {
             if date.month.asInt % 6 == 0 && !r.foundings.isNull { monthlyChecks?(r) }
         }
         let day = date.day.asInt
-        // v24.0.0/v25.0.0：按性别分桶的惰性在世适龄未婚候选池（严格保持原序，搜索范围直降 50% 且 100% 逐字节一致！）。
-        var cachedMarriagePool: (male: [JS], female: [JS])? = nil
+        // v24.0.0 / v25.0.0 / v27.0.0：预提纯值类型婚配候选池 + 家族声望表（消除内层循环每日 20,000+ 次 Int.description 与 JS 查表，100% 逐位一致！）
+        var cachedMarriagePool: MarriagePool? = nil
         for idJS in n.monthFamilies.asArray {
             let id = idJS.asString
             let fam = familiesObj[id]
@@ -159,22 +171,15 @@ public enum Nobility {
             if famAlive { processBirths(r, n, id); if checkExtinction(r, n, id) { continue } }
             if famAlive {
                 if cachedMarriagePool == nil {
-                    var males = [JS]()
-                    var females = [JS]()
-                    r.kin.persons.forEachValue { c in
-                        if c.fieldBool("isAlive") {
-                            let age = c.fieldInt("age")
-                            if age >= 18 && age <= 45 && unmarried(r, c) {
-                                if c.fieldInt("gender") == 0 { males.append(c) }
-                                else { females.append(c) }
-                            }
-                        }
-                    }
-                    cachedMarriagePool = (males, females)
+                    cachedMarriagePool = buildMarriagePool(r, n)
                 }
-                processMarriages(r, n, id, candidatePoolByGender: cachedMarriagePool)
+                processMarriages(r, n, id, pool: cachedMarriagePool)
             }
             updateInfluence(r, id, fam)
+            if var pool = cachedMarriagePool, let fid = Int(id) {
+                pool.famInfluence[fid] = fam.influence.optionalNumber ?? 50
+                cachedMarriagePool = pool
+            }
             let beforeNextPerson = r.people.nextPersonId.asInt
             let beforePersonCount = r.kin.persons.objectCount
             maintainCollateral(r, n, id)
@@ -453,7 +458,66 @@ public enum Nobility {
         }
         return eldest == nil || eldest!.id.asInt != p.id.asInt
     }
-    static func processMarriages(_ r: JS, _ n: JS, _ id: String, candidatePoolByGender: (male: [JS], female: [JS])? = nil) {
+    struct MarriageCandidate {
+        let person: JS
+        let id: Int
+        let familyId: Int
+        let familyKeyId: Int
+        let stateId: Int
+        let culture: String?
+        let religion: String?
+        let charisma: Double
+        let isHead: Bool
+        let familyStateId: Int
+        let hasFamily: Bool
+        let fatherId: Int
+        let motherId: Int
+        let hasChildren: Bool
+    }
+    struct MarriagePool {
+        let male: [MarriageCandidate]
+        let female: [MarriageCandidate]
+        var famInfluence: [Int: Double]
+    }
+    static func buildMarriagePool(_ r: JS, _ n: JS) -> MarriagePool {
+        let kinFamilies = r.kin.families
+        var famInfluence = [Int: Double](minimumCapacity: n.families.objectCount)
+        n.families.forEachEntry { k, fam in
+            if let fid = Int(k), let inf = fam.influence.optionalNumber {
+                famInfluence[fid] = inf
+            }
+        }
+        var males = [MarriageCandidate]()
+        var females = [MarriageCandidate]()
+        r.kin.persons.forEachValue { c in
+            guard c.fieldBool("isAlive") else { return }
+            let age = c.fieldInt("age")
+            guard age >= 18 && age <= 45 && unmarried(r, c) else { return }
+            let cid = c.fieldInt("id")
+            let fid = c.fieldInt("familyId")
+            let fk = kinFamilies[String(fid)]
+            let hasFam = !fk.isNull
+            let cand = MarriageCandidate(
+                person: c,
+                id: cid,
+                familyId: fid,
+                familyKeyId: hasFam ? fk.fieldInt("id") : fid,
+                stateId: c.fieldInt("stateId"),
+                culture: c.cultureName.optionalString,
+                religion: c.religionId.optionalString,
+                charisma: charisma(c),
+                isHead: hasFam && fk.fieldInt("headId") == cid,
+                familyStateId: hasFam ? fk.fieldInt("stateId") : 0,
+                hasFamily: hasFam,
+                fatherId: c.fieldInt("fatherId"),
+                motherId: c.fieldInt("motherId"),
+                hasChildren: c.childrenIds.length > 0
+            )
+            if c.fieldInt("gender") == 0 { males.append(cand) } else { females.append(cand) }
+        }
+        return MarriagePool(male: males, female: females, famInfluence: famInfluence)
+    }
+    static func processMarriages(_ r: JS, _ n: JS, _ id: String, pool: MarriagePool? = nil) {
         let k = r.kin.families[id]
         let kid = k.id.asInt
         var adults = [JS]()
@@ -470,37 +534,81 @@ public enum Nobility {
         for p in adults {
             if !unmarried(r, p) || !p.fieldBool("isAlive") { continue }
             if p.fieldInt("spouseId") != 0 && !alive(r, p.fieldInt("spouseId")) { p.spouseId = JS.int(0) }
-            let own = kinFamilies[p.fieldInt("familyId").description], head = !own.isNull && own.fieldInt("headId") == p.fieldInt("id")
-            let myCulture = p.cultureName.optionalString ?? ""
+            let pFamId = p.fieldInt("familyId")
+            let own = kinFamilies[String(pFamId)]
+            let pHasFam = !own.isNull
+            let pFamState = pHasFam ? own.fieldInt("stateId") : 0
+            let myId = p.fieldInt("id")
+            let head = pHasFam && own.fieldInt("headId") == myId
+            let pCultureOpt = p.cultureName.optionalString
+            let pReligionOpt = p.religionId.optionalString
+            let myCulture = pCultureOpt ?? ""
             let myState = p.fieldInt("stateId")
             let myGender = p.fieldInt("gender")
-            let myId = p.fieldInt("id")
-            let sourcePersons: [JS]
-            if let pool = candidatePoolByGender {
-                sourcePersons = myGender == 0 ? pool.female : pool.male
-            } else {
-                sourcePersons = r.kin.persons.objectValues
-            }
-            // Split for the type checker (Xcode's solver times out on the single chain).
-            func eligible(_ c: JS) -> Bool {
-                if !c.fieldBool("isAlive") || c.fieldInt("gender") == myGender { return false }
-                if isHistorical {
-                    // 历史剧本禁止日常自动婚配把外邦异族人随机塞进本国宗室/派系（跨国王室联姻仍可通过外交指令主动缔结）
-                    if c.fieldInt("stateId") != myState { return false }
-                    let cc = c.cultureName.optionalString ?? ""
-                    if !myCulture.isEmpty && !cc.isEmpty && cc != myCulture { return false }
-                }
-                let age = c.fieldInt("age")
-                if age < 18 || age > 45 || c.fieldInt("id") == myId || !unmarried(r, c) || closeRelative(p, c) { return false }
-                if !head { return true }
-                let headId: Int? = kinFamilies[c.fieldInt("familyId").description].headId.safeOptionalInt
-                return headId != c.fieldInt("id")
+            let pCharisma = charisma(p)
+            let pFather = p.fieldInt("fatherId")
+            let pMother = p.fieldInt("motherId")
+            var pChildren = Set<Int>()
+            if p.childrenIds.length > 0 {
+                for ch in p.childrenIds.asArray { pChildren.insert(ch.asInt) }
             }
             var scored = [(Int, JS, Double)]()
             var idx = 0
-            for c in sourcePersons where eligible(c) {
-                scored.append((idx, c, marriageScore(r, n, p, c)))
-                idx += 1
+            if let pool {
+                let source = myGender == 0 ? pool.female : pool.male
+                let famInf = pool.famInfluence
+                for c in source {
+                    if c.id == myId { continue }
+                    if isHistorical {
+                        if c.stateId != myState { continue }
+                        let cc = c.culture ?? ""
+                        if !myCulture.isEmpty && !cc.isEmpty && cc != myCulture { continue }
+                    }
+                    if head && c.isHead { continue }
+                    if !c.person.fieldBool("isAlive") { continue }
+                    let sp = c.person.fieldInt("spouseId")
+                    if sp != 0 && alive(r, sp) { continue }
+                    if pFather == c.id || pMother == c.id || c.fatherId == myId || c.motherId == myId
+                        || (pFather > 0 && pFather == c.fatherId) || (pMother > 0 && pMother == c.motherId)
+                        || pChildren.contains(c.id)
+                        || (c.hasChildren && c.person.childrenIds.asArray.contains { $0.asInt == myId }) {
+                        continue
+                    }
+                    let sc: Double
+                    if !pHasFam || !c.hasFamily {
+                        sc = 0
+                    } else {
+                        let influence = famInf[c.familyKeyId] ?? 50
+                        var v = f(f(f(pFamState == c.familyStateId ? 0.8 : 0.2) * 50) + f(f(influence / 10) + 0))
+                        if myState != c.stateId { v = f(v + 20) }
+                        var compat = f(f(f(1 - f(abs(f(pCharisma - c.charisma)) / 100)) * f(0.3)) + f(0.5))
+                        compat = f(compat + f(pCultureOpt == c.culture ? 0.4 : 0.1))
+                        if pReligionOpt == c.religion { compat = f(compat + f(0.3)) }
+                        compat = 0 > compat ? 0 : compat > 1 ? 1 : compat
+                        sc = f(f(compat * 50) + v)
+                    }
+                    scored.append((idx, c.person, sc))
+                    idx += 1
+                }
+            } else {
+                let sourcePersons = r.kin.persons.objectValues
+                func eligible(_ c: JS) -> Bool {
+                    if !c.fieldBool("isAlive") || c.fieldInt("gender") == myGender { return false }
+                    if isHistorical {
+                        if c.fieldInt("stateId") != myState { return false }
+                        let cc = c.cultureName.optionalString ?? ""
+                        if !myCulture.isEmpty && !cc.isEmpty && cc != myCulture { return false }
+                    }
+                    let age = c.fieldInt("age")
+                    if age < 18 || age > 45 || c.fieldInt("id") == myId || !unmarried(r, c) || closeRelative(p, c) { return false }
+                    if !head { return true }
+                    let headId: Int? = kinFamilies[c.fieldInt("familyId").description].headId.safeOptionalInt
+                    return headId != c.fieldInt("id")
+                }
+                for c in sourcePersons where eligible(c) {
+                    scored.append((idx, c, marriageScore(r, n, p, c)))
+                    idx += 1
+                }
             }
             scored.sort { x, y in x.2 != y.2 ? x.2 > y.2 : x.0 < y.0 }
             let candidates = scored.prefix(10)

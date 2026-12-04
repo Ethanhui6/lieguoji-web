@@ -795,6 +795,13 @@ public enum NationalSpirits {
         aggCacheLock.unlock()
     }
 
+    static var currentMutationGen: UInt64 {
+        aggCacheLock.lock()
+        let v = aggMutationGen
+        aggCacheLock.unlock()
+        return v
+    }
+
     public static func grant(_ r: JS, nationId: String, spiritId: String, durationDays: Int = 0) {
         guard !r.regimes.isNull, byId[spiritId] != nil else { return }
         if r.regimes.nationalSpirits.isNull { r.regimes.nationalSpirits = .object() }

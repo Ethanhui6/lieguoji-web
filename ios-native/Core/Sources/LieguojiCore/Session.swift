@@ -34,10 +34,10 @@ public enum Session {
         PeaceBridge.advance(r, monthStart: dayChanged); Government.reconcileContinuity(r)
         if dayChanged {
             Profile.measure("p.schedule") { DiplomacyBridge.schedule(r) { id in
-                if let engine { DiplomacyBridge.evaluateAlliance(r, id, engine: engine); DiplomacyBridge.evaluateDeclaration(r, id, engine: engine) }
-                Rebellion.stateMonth(r, id)
-                if !r.nobility.isNull { Nobility.stateMonth(r, id) }
-                if !r.offices47.isNull { Offices.month(r, id) }
+                if let engine { Profile.measure("ps.diplo") { DiplomacyBridge.evaluateAlliance(r, id, engine: engine); DiplomacyBridge.evaluateDeclaration(r, id, engine: engine) } }
+                Profile.measure("ps.rebel") { Rebellion.stateMonth(r, id) }
+                if !r.nobility.isNull { Profile.measure("ps.nob") { Nobility.stateMonth(r, id) } }
+                if !r.offices47.isNull { Profile.measure("ps.off") { Offices.month(r, id) } }
             } }
             Profile.measure("p.vassals") { Vassals.advanceManager(r) }; Profile.measure("p.rebellion") { Rebellion.advance(r) }
             if !r.nobility.isNull { Profile.measure("p.nobility") { Nobility.advance(r) } }

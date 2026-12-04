@@ -1301,6 +1301,7 @@ extension NativeEngine {
         if r.regimes.bonus[id].isNull { r.regimes.bonus[id] = JS.object() }
         let range: ClosedRange<Double> = key == "income" ? -50...300 : key == "growth" ? -20...100 : key == "speed" ? -50...150 : -50...300
         if let value { r.regimes.bonus[id][key] = JS(min(range.upperBound, max(range.lowerBound, value.rounded()))) } else { r.regimes.bonus[id].delete(key) }
+        if key == "speed" { ForceMotion.invalidateSpeedContextCache() }
         return (true, "加成已设定。")
     }
 
@@ -1310,6 +1311,7 @@ extension NativeEngine {
         Regimes.enable(run)
         if run.regimes.world.isNull { run.regimes.world = JS.object() }
         if let value, value.isFinite { run.regimes.world[key] = JS(min(range.upperBound, max(range.lowerBound, value.rounded()))) } else { run.regimes.world.delete(key) }
+        if key == "march" { ForceMotion.invalidateSpeedContextCache() }
         return (true, "天下规则已更改。")
     }
     /// The world rates in percent, every key present.

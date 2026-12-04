@@ -483,7 +483,7 @@ public enum RunWindow {
         let tEntry = Profile.mark()
         var entry = [String: (nationIdx: Int, anchorIdx: Int, retreating: Bool, sea: Bool, base: Double, unit: Double)]()
         if !activeArmyIds.isEmpty {
-            let speedCtx = ForceMotion.NationSpeedContext(r, soa: soa)
+            let speedCtx = ForceMotion.NationSpeedContext.cached(r, soa: soa)
             let unitsObj = r.units
             let forceSpeedArmies = r.forceSpeed.armies
             let reorgActive = r.reorganization.active

@@ -204,15 +204,14 @@ struct StatTile: View {
     }
     private var content: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
-                Group {
-                    if showIcon {
-                        GlyphLabel(text: label)
-                    } else {
-                        Text(label)
-                    }
+            HStack(spacing: 3) {
+                if showIcon, let s = Glyph.of(label) {
+                    InkIcon(glyph: GameActionLabel.glyph(for: s) ?? .edict, size: 12.5, weight: 1.6)
+                        .foregroundStyle(Theme.ink.opacity(0.76)).frame(width: 13)
                 }
-                .font(Theme.sans(12)).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.78)
+                Text(label)
+                    .font(Theme.sans(12)).foregroundStyle(Theme.ink2)
+                    .lineLimit(1).minimumScaleFactor(0.68).layoutPriority(1)
                 if edit != nil {
                     Circle().fill(Theme.seal.opacity(0.55)).frame(width: 4, height: 4)
                 }
@@ -227,7 +226,7 @@ struct StatTile: View {
             } else if reserveBar { Color.clear.frame(height: 2.5) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10).padding(.vertical, 12)
+        .padding(.horizontal, 6).padding(.vertical, 12)
         .contentShape(Rectangle())
     }
 }

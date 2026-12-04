@@ -73,14 +73,49 @@ public enum ArmyOrders {
     }
     /// The provinces with a harbour, kept until the harbour list changes (every candidate route the
     /// army AI checks asked for it).
-    static var portCache: (sites: JS?, count: Int, set: Set<Int>)?
+    static var portCache: (sites: JS?, count: Int, set: Set<Int>, ids: Set<String>)?
     static func portProvinces(_ r: JS) -> Set<Int> {
         let sites = r.harbors.sites
         if let c = portCache, c.sites === sites, c.count == sites.length { return c.set }
         let index = RunWindow.provinceIndexById(r)
-        let set = Set(sites.asArray.compactMap { index[$0.provinceId.asString] })
-        portCache = (sites, sites.length, set)
+        var set = Set<Int>()
+        var ids = Set<String>()
+        for site in sites.asArray {
+            let pid = site.provinceId.asString
+            ids.insert(pid)
+            if let q = index[pid] { set.insert(q) }
+        }
+        portCache = (sites, sites.length, set, ids)
         return set
+    }
+    static func portProvinceIds(_ r: JS) -> Set<String> {
+        let sites = r.harbors.sites
+        if let c = portCache, c.sites === sites, c.count == sites.length { return c.ids }
+        _ = portProvinces(r)
+        return portCache?.ids ?? []
+    }
+    /// v27.0.0：城市 ID → 州索引只读缓存（城市所属州在世界运行期恒定不变，消除每批 560 城全量扫描）。
+    private static var cityProvIdxCache: (weakRun: WeakRun, cityCount: Int, provCount: Int, byId: [String: Int])?
+    private static func cachedCityProvinceIndex(_ r: JS, provinceAt: [String: Int]) -> [String: Int] {
+        let cCount = r.world.cities.length
+        let pCount = r.world.provinces.length
+        if let c = cityProvIdxCache, c.weakRun.ref === r, c.cityCount == cCount, c.provCount == pCount {
+            return c.byId
+        }
+        var map = [String: Int](minimumCapacity: cCount)
+        for c in r.world.cities.asArray {
+            if let cid = c.id.optionalString, let pi = provinceAt[c.provinceId.asString] {
+                map[cid] = pi
+            }
+        }
+        cityProvIdxCache = (WeakRun(r), cCount, pCount, map)
+        return map
+    }
+    /// v27.0.0：军机处 3 日战局方案缓存的相对兵力档位（约 18.9% 步长），避免每日 500 人常规补员/损耗导致逐日全图击穿重建 CouncilContext；
+    /// 任何州郡易主、宣战/停战或 ≥19% 战力剧变仍立即重算。
+    @inline(__always)
+    static func warPlanTroopBand(_ troops: Double) -> Int {
+        troops > 0 ? Int(log2(max(1.0, troops)) * 4.0) : 0
     }
     /// Forty average steps of travel (the original's 450 against its average cell spacing), per graph.
     static var embarkCache: (count: Int, cost: Double)?
@@ -563,12 +598,16 @@ public enum ArmyOrders {
             live.append(a.id.asString)
             if app { nationsWithArmies.insert(a.nationId.asString) }
         }
-        // v15.0.0：仅对仍存在活军的灭亡国清理溃军，消除每批遍历全部灭亡国 × 全图 835 州的 O(Dead×P) 无谓开销！
+        // v15.0.0 / v27.0.0：仅对仍存在活军的灭亡国清理溃军，且仅当实际清理了溃军时才重筛 live 列表！
         if app, !r.chronicle.isNull, !nationsWithArmies.isEmpty {
+            var clearedAny = false
             for nid in nationsWithArmies where r.chronicle.ended.has(nid) {
                 Government.clearCollapsedArmies(r, nid)
+                clearedAny = true
             }
-            live = r.world.armies.asArray.filter { $0.troops.asNumber > 0 && $0.status.asString != "destroyed" }.map(\.id.asString)
+            if clearedAny {
+                live = r.world.armies.asArray.filter { $0.troops.asNumber > 0 && $0.status.asString != "destroyed" }.map(\.id.asString)
+            }
         }
         var cursor = s.cursor.asInt, selected = [String]()
         // 帧长超过 60 刻时每批按比例多给几支军队下令：每日重新评估的军队数与帧长无关（AI 反应速度不变）。
@@ -622,7 +661,7 @@ public enum ArmyOrders {
         let g = bridge.graph, state = r.armyAutonomy, geo = Profile.measure("o.geo") { geography(r, bridge) }, tick = r.clock.tick.asInt
         let batchSoA = WorldSoA(r)
         let space = Profile.measure("t.space") { Armies.space(r) }, held = Set(r.forceContacts.pairs.asArray.flatMap { [$0.a.asString, $0.b.asString] })
-        let ports = Set(r.harbors.sites.asArray.map(\.provinceId.asString))
+        let ports = portProvinceIds(r)
         // Only the states of this batch's armies (v15.0.0：单次构建 warNationIds、garrisonCount、nationTroops、headingOf 与 guardingCap 共享索引！).
         var warIdToNation = [Int: String]()
         var warNationToId = [String: Int]()
@@ -641,15 +680,10 @@ public enum ArmyOrders {
         // Read once for the whole batch: every army, location, province owner and the states present in
         // each province used to be rescanned for every army (armies × provinces × armies a day).
         let provinceList = r.world.provinces.asArray, provinceAt = batchSoA.provIndex
-        // v20.0.0：单次构建各国都城所在州索引表与战前预警州缓存，消除 chooseIdle 逐军扫描 cities/nations 与重复遍历历史事件！
+        // v20.0.0 / v27.0.0：复用城市→州索引缓存构建各国都城所在州索引表（仅遍历各国，消除每批 560 城扫描）
         var nationCapProvIdx = [String: Int](minimumCapacity: r.world.nations.length)
         do {
-            var cityProvIdx = [String: Int](minimumCapacity: r.world.cities.length)
-            for c in r.world.cities.asArray {
-                if let cid = c.id.optionalString, let pi = provinceAt[c.provinceId.asString] {
-                    cityProvIdx[cid] = pi
-                }
-            }
+            let cityProvIdx = cachedCityProvinceIndex(r, provinceAt: provinceAt)
             for n in r.world.nations.asArray {
                 if let capCid = n.capitalId.optionalString, let pi = cityProvIdx[capCid] {
                     nationCapProvIdx[n.id.asString] = pi
@@ -706,7 +740,7 @@ public enum ArmyOrders {
                 guard !en.isEmpty else { continue }
                 let enemySet = Set(en.map(\.nation))
                 let ownCnt = ownedBy[nation]?.count ?? 0
-                let sig = "\(nation)|\(enemySet.count)|\(ownCnt)|\(Int(batchNationTroops[nation] ?? 0) / 500)"
+                let sig = "\(nation)|\(enemySet.count)|\(ownCnt)|\(Self.warPlanTroopBand(batchNationTroops[nation] ?? 0))"
                 if UnitKinds.enabled, let cached = Self.warPlanCache?.byNation[nation], cached.sig == sig {
                     plans[nation] = cached.plan
                 } else {
@@ -716,10 +750,13 @@ public enum ArmyOrders {
             if !missingJobs.isEmpty {
                 missingJobs.sort { $0.nation < $1.nation }
                 let nationSet = Set(missingJobs.map(\.nation))
-                let ctx = CouncilContext.build(
-                    r, space: space, provinces: provinceList, provinceAt: provinceAt, ownedBy: ownedBy,
-                    geo: geo, manual: manual, held: held, bridge: bridge, nationsForIQ: nationSet, soa: batchSoA
-                )
+                let ctx = Profile.measure("o.ctx") {
+                    CouncilContext.build(
+                        r, space: space, provinces: provinceList, provinceAt: provinceAt, ownedBy: ownedBy,
+                        geo: geo, manual: manual, held: held, bridge: bridge, nationsForIQ: nationSet,
+                        soa: batchSoA, existingCapitals: nationCapProvIdx
+                    )
+                }
                 councilContext = ctx
                 let computed = Profile.measure("o.plan") {
                     ParallelEngine.deterministicMap(missingJobs, minItems: 2) { _, job in
@@ -736,16 +773,19 @@ public enum ArmyOrders {
         func plan(_ nation: String, _ enemySet: Set<String>) -> [String: WarCouncil.Duty] {
             if let v = plans[nation] { return v }
             let ownCnt = ownedBy[nation]?.count ?? 0
-            let sig = "\(nation)|\(enemySet.count)|\(ownCnt)|\(Int(batchNationTroops[nation] ?? 0) / 500)"
+            let sig = "\(nation)|\(enemySet.count)|\(ownCnt)|\(Self.warPlanTroopBand(batchNationTroops[nation] ?? 0))"
             if UnitKinds.enabled, let cached = Self.warPlanCache?.byNation[nation], cached.sig == sig {
                 plans[nation] = cached.plan
                 return cached.plan
             }
             if councilContext == nil {
-                councilContext = CouncilContext.build(
-                    r, space: space, provinces: provinceList, provinceAt: provinceAt, ownedBy: ownedBy,
-                    geo: geo, manual: manual, held: held, bridge: bridge, nationsForIQ: [nation], soa: batchSoA
-                )
+                councilContext = Profile.measure("o.ctx") {
+                    CouncilContext.build(
+                        r, space: space, provinces: provinceList, provinceAt: provinceAt, ownedBy: ownedBy,
+                        geo: geo, manual: manual, held: held, bridge: bridge, nationsForIQ: [nation],
+                        soa: batchSoA, existingCapitals: nationCapProvIdx
+                    )
+                }
             }
             guard let ctx = councilContext else { return [:] }
             let v = Profile.measure("o.plan") { warPlanPure(nation: nation, enemies: enemySet, ctx) }

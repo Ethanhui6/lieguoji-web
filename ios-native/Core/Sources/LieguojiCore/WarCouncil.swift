@@ -246,7 +246,8 @@ extension ArmyOrders {
             held: Set<String>,
             bridge: ForceBridge,
             nationsForIQ: Set<String>,
-            soa existingSoA: WorldSoA? = nil
+            soa existingSoA: WorldSoA? = nil,
+            existingCapitals: [String: Int]? = nil
         ) -> CouncilContext {
             let soa = existingSoA ?? WorldSoA(r)
             let pCount = provinces.count
@@ -374,20 +375,26 @@ extension ArmyOrders {
                 }
             }
 
-            // v20.0.0：复用 WorldSoA 跨 tick 静态缓存的战略要城必守集（消除每 3 日 13,440 次中文子串扫描），仅构建首都州索引
+            // v20.0.0 / v27.0.0：复用 WorldSoA 战略要城集与前置已建首都索引，消除重复 560 城 JS 扫描！
             let strategicMustHold = soa.strategicMustHold
-            var cityProvById = [String: Int]()
-            for city in r.world.cities.asArray {
-                if let cid = city.id.optionalString, let pid = city.provinceId.optionalString, let idx = provinceAt[pid] {
-                    cityProvById[cid] = idx
+            let capitalByNation: [String: Int]
+            if let pre = existingCapitals {
+                capitalByNation = pre
+            } else {
+                var cityProvById = [String: Int](minimumCapacity: r.world.cities.length)
+                for city in r.world.cities.asArray {
+                    if let cid = city.id.optionalString, let pid = city.provinceId.optionalString, let idx = provinceAt[pid] {
+                        cityProvById[cid] = idx
+                    }
                 }
-            }
-            var capitalByNation = [String: Int]()
-            for n in r.world.nations.asArray {
-                let nid = n.id.asString
-                if let cid = n.capitalId.optionalString, let idx = cityProvById[cid] {
-                    capitalByNation[nid] = idx
+                var capMap = [String: Int](minimumCapacity: r.world.nations.length)
+                for n in r.world.nations.asArray {
+                    let nid = n.id.asString
+                    if let cid = n.capitalId.optionalString, let idx = cityProvById[cid] {
+                        capMap[nid] = idx
+                    }
                 }
+                capitalByNation = capMap
             }
 
             var iqByNation = [String: Regimes.TacticalIQ]()

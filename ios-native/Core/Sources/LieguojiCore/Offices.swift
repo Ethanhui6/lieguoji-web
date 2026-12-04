@@ -100,7 +100,17 @@ public enum Offices {
     static func fnvStart(_ v: UInt32) -> UInt32 { (v ^ 0x811c9dc5) &* 0x1000193 }
     static func clamp(_ v: Double, _ lo: Double, _ hi: Double) -> Double { lo > v ? lo : v > hi ? hi : v }
 
-    struct Ctx { let r: JS; let nationId: String; let stateId: Int; let governance: Double; let leaderId: Int; let rulingFamily: String?; var relations = [String: Double](); var eligiblePersons: [JS] = [] }
+    struct Ctx {
+        let r: JS
+        let nationId: String
+        let stateId: Int
+        let governance: Double
+        let leaderId: Int
+        let rulingFamily: String?
+        var relations = [String: Double]()
+        var eligibleLoaded = false
+        var eligiblePersons: [JS] = []
+    }
     static func stateId(_ r: JS, _ nation: String) -> Int { r.people.nations[nation].id.safeOptionalInt ?? 0 }
     static func book(_ r: JS, _ nation: String) -> JS {
         if r.offices47.nations[nation].isNull { let b = JS.object(); b.assignments = .array(); b.reviewYear = JS(-1); r.offices47.nations[nation] = b }
@@ -134,12 +144,9 @@ public enum Offices {
         let ruling = r.nobility.rulingFamilies[nation].safeOptionalInt ?? 0
         let leader = r.people.nations[nation].leaderId
         let sid = stateId(r, nation)
-        // v15.0.0：单次筛选本国适龄活口，消除每次填补官职遍历全图数千亡故/外国人物的瓶颈！
-        let eligible = r.kin.persons.objectValues.filter { p in
-            p.stateId.asInt == sid && p.isAlive.asBool && p.age.asInt >= 18 && p.age.asInt <= 75
-        }
+        // v27.0.0：惰性筛选本国适龄活口（仅在真正有缺额调用 candidates 时扫描 kin.persons，消除 95%+ 满编月度与年审的全图 3,000+ 人物空扫！）
         return Ctx(r: r, nationId: nation, stateId: sid, governance: governance(r, nation), leaderId: leader.isNull ? 0 : leader.asInt,
-                   rulingFamily: ruling > 0 && r.nobility.families.has(String(ruling)) ? String(ruling) : nil, eligiblePersons: eligible)
+                   rulingFamily: ruling > 0 && r.nobility.families.has(String(ruling)) ? String(ruling) : nil)
     }
     private struct OfficeSlotKey: Hashable {
         let office: String
@@ -335,6 +342,18 @@ public enum Offices {
         return f(f(f(f(f(f(f(f(weight * competence) + cr) + famEff) + gov) + load) + traits) + noise) + gender)
     }
     static func candidates(_ ctx: inout Ctx, _ office: String, _ scopeId: Int, exclude: Int = -1) -> [(p: JS, score: Double)] {
+        if !ctx.eligibleLoaded {
+            ctx.eligibleLoaded = true
+            let sid = ctx.stateId
+            var eligible = [JS]()
+            ctx.r.kin.persons.forEachValue { p in
+                if p.fieldInt("stateId") == sid && p.fieldBool("isAlive") {
+                    let age = p.fieldInt("age")
+                    if age >= 18 && age <= 75 { eligible.append(p) }
+                }
+            }
+            ctx.eligiblePersons = eligible
+        }
         var list = [(p: JS, score: Double)]()
         for p in ctx.eligiblePersons where p.id.asInt != exclude && canHold(ctx, p, office, scopeId) {
             list.append((p, score(&ctx, p, office, scopeId)))
@@ -368,9 +387,20 @@ public enum Offices {
     }
     static func reconcile(_ r: JS, _ nation: String) {
         let b = book(r, nation), sid = stateId(r, nation), before = b.assignments.length
+        guard before > 0 else { return }
+        var warScopesCache: Set<Int>? = nil
+        func hasWarScope(_ scopeId: Int) -> Bool {
+            if let s = warScopesCache { return s.contains(scopeId) }
+            let built = Set(wars(r, nation).map(\.scopeId))
+            warScopesCache = built
+            return built.contains(scopeId)
+        }
+        let provs = r.world.provinces.asArray
         b.assignments.asArray = b.assignments.asArray.filter { a in
-            validHolder(People.person(r, a.holderId.asInt), sid) && (a.scopeKind.asInt == 2 ? atWar(r, nation, a.scopeId.asInt) : a.scopeKind.asInt == 0 ? a.scopeId.asInt == sid
-                : (a.scopeId.asInt >= 1 && a.scopeId.asInt <= r.world.provinces.length && r.world.provinces[a.scopeId.asInt - 1].controller.asString == nation))
+            let sk = a.scopeKind.asInt
+            let scId = a.scopeId.asInt
+            return validHolder(People.person(r, a.holderId.asInt), sid)
+                && (sk == 2 ? hasWarScope(scId) : sk == 0 ? scId == sid : (scId >= 1 && scId <= provs.count && provs[scId - 1].fieldString("controller") == nation))
         }
         if b.assignments.length != before { revise(r) }
     }

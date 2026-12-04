@@ -519,6 +519,7 @@ public enum WorldDepth {
             let nextLvl = lvl + 1
             row.level = JS(nextLvl)
             row.progress = JS(nextLvl >= 6 ? 100 : (nextP - 100))
+            if branch == .economy { ForceMotion.invalidateSpeedContextCache() }
             let nName = Vassals.name(r, nation)
             let era = HistoricalEra.current(r)
             _ = People.announce(r, kind: "reform",

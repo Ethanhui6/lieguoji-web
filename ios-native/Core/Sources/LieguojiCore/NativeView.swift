@@ -447,6 +447,7 @@ extension NativeEngine {
 
     /// 界面状态，直接构造结构体（本机推演不经 JSON；字段与 JSON 版一致）。
     public func gameState(includeLabels: Bool, slim: Bool = false, omitStatic: Bool = false) -> GameState {
+        let tSoa = Profile.mark()
         let r = run, w = r.world, sc = r.scale.asNumber
         let nations = w.nations.asArray, provinces = w.provinces.asArray
         let appTechActive = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
@@ -523,9 +524,14 @@ extension NativeEngine {
             largestArmyByNation[nid] = a
         }
         var enemies = [[Int]](repeating: [], count: nations.count)
+        var anyWarNow = false
         for rel in w.statecraft.relations.asArray where rel.fieldString("status") == "war" {
-            if let x = ni[rel.fieldString("a")], let y = ni[rel.fieldString("b")], x != y { enemies[x].append(y); enemies[y].append(x) }
+            if let x = ni[rel.fieldString("a")], let y = ni[rel.fieldString("b")], x != y {
+                enemies[x].append(y); enemies[y].append(x); anyWarNow = true
+            }
         }
+        Profile.since("s.soa", tSoa)
+        let tNations = Profile.mark()
         let eraNow = appTechActive ? HistoricalEra.current(r) : .medieval
         var nationQuality = [String: (milTech: Int, quality: Double)]()
         // v24.0.0：本机与推流统一启用 5 日科技/工业/空优/综合国力缓存（战局/国数/日块变动自动刷新），本机 gameState 提速 >70%！
@@ -596,6 +602,8 @@ extension NativeEngine {
         if let built = nextTechRows {
             nationTechCache = (techCacheKey, built)
         }
+        Profile.since("s.nations", tNations)
+        let tArmies = Profile.mark()
         let space = Armies.space(r), bridge = Armies.bridge
         // Two armies in contact share a province (the original's battle rule), possibly far apart:
         // each is drawn at the middle of its clashes, half an icon back towards its own side, so the
@@ -621,7 +629,7 @@ extension NativeEngine {
         // commander or the marshal, or else the ruler in person (御驾亲征), the leader its battles use.
         var banners = [String: (kind: String, mark: String, name: String)]()
         var warsByNation = [String: [(enemy: String, scopeId: Int)]]()
-        if !r.regimes.isNull {
+        if !r.regimes.isNull && anyWarNow {
             func label(_ p: JS) -> (mark: String, name: String) {
                 // v14.0.0：统一调用 displayPersonName（尊重 identity.name 与 NamingCatalog.formatPerson 全部 26 文化格式），不再硬编码中/日姓前！
                 let full = Self.displayPersonName(p)
@@ -652,14 +660,21 @@ extension NativeEngine {
                 else if !r.people.nations[id].leaderId.isNull, let p = People.person(r, r.people.nations[id].leaderId.asInt) { let l = label(p); banners[lead.id.asString] = ("ruler", l.mark, l.name) }
             }
         }
-        let manualArmies = Set(r.voyages.manualArmies.asArray.map(\.asString))
+        let manualArmies = r.voyages.manualArmies.length == 0 ? Set<String>() : Set(r.voyages.manualArmies.asArray.map(\.asString))
         var missionOf = [String: String]()
         if !r.voyages.missions.isNull { for (_, m) in r.voyages.missions.objectEntries { if let a = m.armyId.optionalString, missionOf[a] == nil { missionOf[a] = m.phase.optionalString ?? "" } } }
         var armyPoint = [(Double, Double)]()
         armyPoint.reserveCapacity(space.count)
         let safeScale = sc.isFinite && sc > 1e-6 ? sc : 1.0
-        // v20.0.0/v25.0.0：复用前置 WorldSoA + 整帧一次性快照 armyGroupsSnapshot（1 次锁取代 240–500 次锁）+ 提升全部 JS 子字典引用！
-        let speedCtx: ForceMotion.NationSpeedContext? = appTechActive ? ForceMotion.NationSpeedContext(r, soa: stateSoA) : nil
+        // v20.0.0/v25.0.0/v27.0.0：惰性复用同日共享缓存 NationSpeedContext.cached（静止帧 0ms，行军帧零重复构建）+ 整帧快照 armyGroupsSnapshot！
+        var lazySpeedCtx: ForceMotion.NationSpeedContext? = nil
+        func ensureSpeedCtx() -> ForceMotion.NationSpeedContext? {
+            guard appTechActive else { return nil }
+            if let s = lazySpeedCtx { return s }
+            let built = ForceMotion.NationSpeedContext.cached(r, soa: stateSoA)
+            lazySpeedCtx = built
+            return built
+        }
         let secPerTick = r.forceClock.secondsPerTick.optionalNumber ?? 0.05
         var nationStatic = [String: (culture: String?, polity: String?, styleId: String, isRepublican: Bool, warGodText: String?, activeCmd: Regimes.ActiveCommander?)]()
         var branchLabelCache = [String: String]()
@@ -737,7 +752,7 @@ extension NativeEngine {
             let missionStr = missionOf[id] ?? ""
             let rawFull = tacticsForces[id].fullStrength.optionalNumber ?? Double(safeTroops)
             let fullVal = max(safeTroops, Int(exactly: rawFull.rounded()) ?? safeTroops)
-            let clashHit = clash[Daily.key("army", id)]
+            let clashHit = clash.isEmpty ? nil : clash[Daily.key("army", id)]
 
             // v25.0.0：本国实控领土上的静止且非交锋军团 O(1) 缓存快路径（占总军团 70–85%，128 位双独立指纹 + 精确核心数值，零 swiftc 求解压力！）
             var cacheKey: ArmyViewCacheKey? = nil
@@ -844,7 +859,7 @@ extension NativeEngine {
                 let pIdx = pi[provId] ?? -1
                 let unitSp = ForceMotion.effectiveAppUnitSpeed(
                     r, armyId: id, nationId: nid, unitKey: unitKey,
-                    provinceId: provId, provinceIndex: pIdx, soa: stateSoA, speedCtx: speedCtx
+                    provinceId: provId, provinceIndex: pIdx, soa: stateSoA, speedCtx: ensureSpeedCtx()
                 )
                 cachedUnitSp = unitSp
                 cachedBaseSp = baseSp
@@ -921,7 +936,7 @@ extension NativeEngine {
                     let pIdx = pi[provId] ?? -1
                     unitSp = ForceMotion.effectiveAppUnitSpeed(
                         r, armyId: id, nationId: nid, unitKey: unitKey,
-                        provinceId: provId, provinceIndex: pIdx, soa: stateSoA, speedCtx: speedCtx
+                        provinceId: provId, provinceIndex: pIdx, soa: stateSoA, speedCtx: ensureSpeedCtx()
                     )
                 }
                 let curLeg = max(0, min(tr.nodes.count - 1, tr.leg))
@@ -1030,10 +1045,12 @@ extension NativeEngine {
         if appTechActive && !slim, let hit = nationDisplayCache, branchLabelCache.count > hit.branchLabels.count {
             nationDisplayCache = (hit.key, hit.rows, branchLabelCache)
         }
+        Profile.since("s.armies", tArmies)
+        let tFleets = Profile.mark()
         // Fleets at their actual sea points and the harbour ports (open-sea worlds; empty otherwise).
         var fleetRows = [GameState.Fleet](), fleetPoint = [(Double, Double)]()
-        if let bridge, !r.navy.isNull, !r.navy.fleets.isNull {
-            let manualFleets = Set(r.voyages.manualFleets.asArray.map(\.asString))
+        if let bridge, !r.navy.isNull, !r.navy.fleets.isNull, r.navy.fleets.length > 0 {
+            let manualFleets = r.voyages.manualFleets.length == 0 ? Set<String>() : Set(r.voyages.manualFleets.asArray.map(\.asString))
             var portById = [String: Naval.Port]()
             if let seaPorts = Naval.sea?.ports {
                 portById.reserveCapacity(seaPorts.count)
@@ -1045,7 +1062,7 @@ extension NativeEngine {
                 let p = bridge.graph.location(bridge.travel(rec)).point, row = r.navalAutonomy.isNull ? JS.null : r.navalAutonomy.fleets[id]
                 let port = row.isNull ? nil : row.assignedPortId.optionalString.flatMap { portById[$0] }
                 var at = (p.x, p.y)
-                let fleetClash = clash[Daily.key("fleet", id)]
+                let fleetClash = clash.isEmpty ? nil : clash[Daily.key("fleet", id)]
                 if let m = fleetClash {
                     let cx = m.x / m.n, cy = m.y / m.n, dx = at.0 - cx, dy = at.1 - cy, d = (dx * dx + dy * dy).squareRoot()
                     at = d > halfIcon ? (cx + dx / d * halfIcon, cy + dy / d * halfIcon) : at
@@ -1105,6 +1122,8 @@ extension NativeEngine {
                 fleetRows.append(flRow)
             }
         }
+        Profile.since("s.fleets", tFleets)
+        let tStatic = Profile.mark()
         // 造舰 / 圣地 / 要塞 / 奇观 / 古迹 / 港口（低频变化，当 omitStatic == true 时直接留空由客户端沿用上帧）。
         var yards: [GameState.Yard]?
         var holy: [GameState.Holy]?
@@ -1190,6 +1209,8 @@ extension NativeEngine {
                                       blockaded: blk ? true : nil, shipyardLevel: dLvl)
             }
         }
+        Profile.since("s.static", tStatic)
+        let tWars = Profile.mark()
         let contacts: [[Int]]
         let seaBattles: [[Double]]
         if pairs.isEmpty {
@@ -1232,33 +1253,41 @@ extension NativeEngine {
                 seaBattles = []
             }
         }
-        let stateNation = Dictionary(r.nativeWars.nationIds.asArray.map { ($0[0].asInt, $0[1].asString) },
-                                     uniquingKeysWith: { first, _ in first })
-        var declByWarId = [Int: JS]()
-        for decl in r.nativeDiplomacy.declarations.asArray {
-            let wid = decl.warId.asInt
-            if declByWarId[wid] == nil { declByWarId[wid] = decl }
-        }
-        let wars = r.nativeWars.campaigns.asArray.filter { $0.endedTick.isNull }.map { c -> GameState.War in
-            let d = declByWarId[c.id.asInt], goal = d.flatMap { $0.goals.asArray.first }
-            // War goals' claimed provinces with their claimant (WarClaimAnimationManager).
-            let claims = c.goals.asArray.flatMap { g -> [GameState.Claim] in
-                guard !g.scope.isNull, !g.scope.provinceIds.isNull else { return [] }
-                let claimant = stateNation[g.beneficiary.safeOptionalInt ?? -1].flatMap { ni[$0] } ?? -1
-                return g.scope.provinceIds.asArray.compactMap { n -> GameState.Claim? in
-                    let index = n.asInt - 1
-                    guard provinces.indices.contains(index) else { return nil }
-                    return GameState.Claim(province: index, nation: claimant)
-                }
+        let activeCampaigns = r.nativeWars.campaigns.asArray.filter { $0.endedTick.isNull }
+        let wars: [GameState.War]
+        if activeCampaigns.isEmpty {
+            wars = []
+        } else {
+            let stateNation = Dictionary(r.nativeWars.nationIds.asArray.map { ($0[0].asInt, $0[1].asString) },
+                                         uniquingKeysWith: { first, _ in first })
+            let activeWarIds = Set(activeCampaigns.map { $0.id.asInt })
+            var declByWarId = [Int: JS](minimumCapacity: activeWarIds.count)
+            for decl in r.nativeDiplomacy.declarations.asArray {
+                let wid = decl.warId.asInt
+                if activeWarIds.contains(wid), declByWarId[wid] == nil { declByWarId[wid] = decl }
             }
-            var x = GameState.War(id: c.id.asInt, attacker: c.attacker.optionalString.flatMap { ni[$0] } ?? -1, defender: c.defender.optionalString.flatMap { ni[$0] } ?? -1,
-                                  casusBelli: d.map { DeclarationText.casusBelli($0.casusBelliId.asInt) } ?? "",
-                                  goal: goal.map { g in DeclarationText.goal(g.type.asInt, g.scope.isNull || g.scope.provinceIds.isNull ? 0 : g.scope.provinceIds.length) } ?? "",
-                                  startDay: Int((c.openedTick.asNumber / 120).rounded(.down)),
-                                  participants: c.participants.asArray.map { p in GameState.Participant(nation: stateNation[p.stateId.asInt].flatMap { ni[$0] } ?? -1, side: p.side.asInt) })
-            x.claims = claims
-            return x
+            wars = activeCampaigns.map { c -> GameState.War in
+                let d = declByWarId[c.id.asInt], goal = d.flatMap { $0.goals.asArray.first }
+                // War goals' claimed provinces with their claimant (WarClaimAnimationManager).
+                let claims = c.goals.asArray.flatMap { g -> [GameState.Claim] in
+                    guard !g.scope.isNull, !g.scope.provinceIds.isNull else { return [] }
+                    let claimant = stateNation[g.beneficiary.safeOptionalInt ?? -1].flatMap { ni[$0] } ?? -1
+                    return g.scope.provinceIds.asArray.compactMap { n -> GameState.Claim? in
+                        let index = n.asInt - 1
+                        guard provinces.indices.contains(index) else { return nil }
+                        return GameState.Claim(province: index, nation: claimant)
+                    }
+                }
+                var x = GameState.War(id: c.id.asInt, attacker: c.attacker.optionalString.flatMap { ni[$0] } ?? -1, defender: c.defender.optionalString.flatMap { ni[$0] } ?? -1,
+                                      casusBelli: d.map { DeclarationText.casusBelli($0.casusBelliId.asInt) } ?? "",
+                                      goal: goal.map { g in DeclarationText.goal(g.type.asInt, g.scope.isNull || g.scope.provinceIds.isNull ? 0 : g.scope.provinceIds.length) } ?? "",
+                                      startDay: Int((c.openedTick.asNumber / 120).rounded(.down)),
+                                      participants: c.participants.asArray.map { p in GameState.Participant(nation: stateNation[p.stateId.asInt].flatMap { ni[$0] } ?? -1, side: p.side.asInt) })
+                x.claims = claims
+                return x
+            }
         }
+        Profile.since("s.wars", tWars)
         Profile.measure("s.arrows") { battleArrows.update(r, day: w.day.asInt, soa: stateSoA) }
         let arrows = battleArrows.all.map { a in [Double(a.source), Double(a.target), Double(a.attacker), Double(a.defender), a.start.x / safeScale, a.start.y / safeScale, a.control.x / safeScale, a.control.y / safeScale, a.end.x / safeScale, a.end.y / safeScale] }
         let sieges = r.occupation.sieges.asArray.map { s in

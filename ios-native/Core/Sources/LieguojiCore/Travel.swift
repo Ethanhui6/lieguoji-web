@@ -958,6 +958,35 @@ public enum ForceMotion {
     /// App 模式综合行军倍率硬上限（封顶 3.60×，杜绝闪电战×战役×铁路×科技叠乘到 20× 瞬移）。
     public static let appUnitSpeedCap = 3.60
 
+    private struct SpeedContextCacheKey: Equatable {
+        let day: Int
+        let year: Int
+        let uk: Bool
+        let hm: Bool
+        let ruleMarchBits: UInt64
+        let hasArmyBoost: Bool
+        let nationCount: Int
+        let warBitsHash: UInt64
+        let provHash: UInt64
+        let officesRevBits: UInt64
+        let generalsCount: Int
+        let bonusHash: UInt64
+        let doctrinesCount: Int
+        let nationsRegCount: Int
+        let spiritsGen: UInt64
+        let speedGen: UInt64
+    }
+    private static let speedCtxLock = NSLock()
+    private static var speedCtxGen: UInt64 = 0
+    private static var speedCtxCache: (world: WeakBox<JS>, key: SpeedContextCacheKey, ctx: NationSpeedContext)? = nil
+
+    /// 当国家加成、世界规则、军事学说或兵种配置在同日被编辑时立即失效行军速度上下文缓存。
+    public static func invalidateSpeedContextCache() {
+        speedCtxLock.lock()
+        speedCtxGen &+= 1
+        speedCtxLock.unlock()
+    }
+
     /// v20.0.0 单步/单帧按国预计算行军速度上下文：
     /// 将原先每支军队重复查询的 12+ 项国家层 `JS` 字段（时代、规则、加成、学说、国家精神、战神光环、空权差、经济科技与铁路时代）
     /// 收敛为按国一次性预计算（16 次取代 247–480 次），同时与 `effectiveAppUnitSpeed` 逐位严格等价！
@@ -975,6 +1004,63 @@ public enum ForceMotion {
         public let airDeficitByNation: [String: Double]
         public let hasUnitEdit: [String: Bool]
         public let hasArmyBoost: Bool
+
+        /// v27.0.0：跨 `RunWindow.motion` 与 `NativeView.gameState` 共享的同日只读行军速度上下文缓存
+        ///（按 `WeakBox<JS>` + 精确指纹校验，零跨世界污染且任意加成/规则/战局/跨日改动瞬间失效）。
+        public static func cached(_ r: JS, soa: WorldSoA?) -> NationSpeedContext {
+            guard let soa else { return NationSpeedContext(r, soa: nil) }
+            let uk = UnitKinds.enabled
+            let hm = !r.regimes.isNull && r.regimes.enabled.isTruthy
+            let ruleM = uk ? max(0.25, min(2.0, Regimes.rule(r, "march"))) : 1.0
+            let hasBoost = !r.regimes.isNull && !r.regimes.armyBoost.isNull
+            var wHash: UInt64 = 1469598103934665603
+            for w in soa.warBits { wHash = (wHash ^ w) &* 1099511628211 }
+            var bHash: UInt64 = 1469598103934665603
+            if uk && !r.regimes.isNull && !r.regimes.bonus.isNull {
+                r.regimes.bonus.forEachEntry { nid, row in
+                    for b in nid.utf8 { bHash = (bHash ^ UInt64(b)) &* 1099511628211 }
+                    let sv = row["speed"].optionalNumber ?? 0
+                    bHash = (bHash ^ sv.bitPattern) &* 1099511628211
+                }
+            }
+            let offRev: Double = r.offices47.isNull ? 0 : (r.offices47.revision.optionalNumber ?? 0)
+            let genCnt: Int = (!r.regimes.isNull && !r.regimes.generals.isNull) ? r.regimes.generals.objectCount : 0
+            let docCnt: Int = (!r.regimes.isNull && !r.regimes.doctrines.isNull) ? r.regimes.doctrines.objectCount : 0
+            let natRegCnt: Int = (!r.regimes.isNull && !r.regimes.nations.isNull) ? r.regimes.nations.objectCount : 0
+            let spGen = NationalSpirits.currentMutationGen
+            ForceMotion.speedCtxLock.lock()
+            let curGen = ForceMotion.speedCtxGen
+            let key = SpeedContextCacheKey(
+                day: r.world.day.asInt,
+                year: r.life.currentDate.year.asInt,
+                uk: uk,
+                hm: hm,
+                ruleMarchBits: ruleM.bitPattern,
+                hasArmyBoost: hasBoost,
+                nationCount: r.world.nations.length,
+                warBitsHash: wHash,
+                provHash: soa.provControllerHash,
+                officesRevBits: offRev.bitPattern,
+                generalsCount: genCnt,
+                bonusHash: bHash,
+                doctrinesCount: docCnt,
+                nationsRegCount: natRegCnt,
+                spiritsGen: spGen,
+                speedGen: curGen
+            )
+            if let hit = ForceMotion.speedCtxCache, hit.world.ref === r, hit.key == key {
+                ForceMotion.speedCtxLock.unlock()
+                return hit.ctx
+            }
+            ForceMotion.speedCtxLock.unlock()
+            let built = NationSpeedContext(r, soa: soa)
+            ForceMotion.speedCtxLock.lock()
+            if ForceMotion.speedCtxGen == curGen {
+                ForceMotion.speedCtxCache = (WeakBox(r), key, built)
+            }
+            ForceMotion.speedCtxLock.unlock()
+            return built
+        }
 
         public init(_ r: JS, soa: WorldSoA?) {
             let uk = UnitKinds.enabled

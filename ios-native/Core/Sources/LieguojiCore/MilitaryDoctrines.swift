@@ -243,6 +243,7 @@ public enum MilitaryDoctrines {
         if r.regimes.doctrines.isNull { r.regimes.doctrines = .object() }
         let sp = spec(doctrineId)
         r.regimes.doctrines[nationId] = JS(doctrineId.rawValue)
+        ForceMotion.invalidateSpeedContextCache()
         if announce {
             _ = People.announce(
                 r, kind: "military",
@@ -278,6 +279,7 @@ public enum MilitaryDoctrines {
         b.speedMult = JS((speedMult.isFinite && speedMult > 0) ? speedMult : 1.0)
         b.navalPct = JS(navalPct.isFinite ? navalPct : 0)
         b.untilDay = JS(untilDay)
+        ForceMotion.invalidateSpeedContextCache()
 
         let existing = r.regimes.campaignBuffs[nationId]
         var list = [JS]()

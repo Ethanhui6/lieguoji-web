@@ -4,6 +4,11 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("27.0.0", [
+            "【核心推演 Stage E 深度提速 · 攻克军机/行军/朝政/世家/状态帧五大热点（100% 保持确定性与 Golden 逐位一致）】根治 `ArmyOrders` 战时 3 日军机方案缓存因每日 500 人常规补员/损兵而逐日击穿重建 `CouncilContext` 的瓶颈（切换相对兵力档位 `warPlanTroopBand`，遇州郡易主、宣战停战或 ≥19% 战力剧变仍立即重算），并消除无灭亡国时的全军二次筛选、`harbors` 与 560 城→州映射的逐批重扫以及 `WarCouncil.CouncilContext.build` 重复首都扫描。",
+            "【同日行军速度缓存 × 朝政惰性选才 × 世家婚配值类型化 × 状态帧瘦身】新增 `ForceMotion.NationSpeedContext.cached`（带 `WeakBox<JS>` 与加成/规则/战态/日历/精神指纹校验，并在编辑加成/规则/学说/科技/兵种时即时失效），贯通 `RunWindow.motion` 与 `NativeView.gameState` 惰性复用；`Regimes.warGodAura` 新增空名将谱零锁直返与单遍战态预索引；`Offices.Ctx` 改为真惰性按需加载适龄人物（跳过 95%+ 满编月度与年审的全图 3,000+ 人物空扫）；`Nobility.advance` 实装零数组失地预检、存活国无变动免重写与纯值 `MarriageCandidate` 婚配候选池（消除内层每日 20,000+ 次字符串与字典查询）；`NativeView.gameState` 与 `Annals.rebuildArmyGroups` 新增城市缓存、和平/无交锋/无战事早退并细化全套零开销 `Profile` 子段计时器。",
+            "【横屏国家抽屉四列核心数值栏精修】优化 `StatTile` 紧凑内边距与水墨微标排布（优先保障标题字显示空间），彻底修复横屏国家侧边抽屉第四列「国库」在宽数字邻列挤压下被截断为省略号的排版瑕疵。",
+        ]),
         ("26.0.0", [
             "【核心推演 Stage C 再提速 · 根除 560 州月结 O(P²) 与行军/军令热点（100% 保持确定性与 Golden 逐位等价）】彻底消灭 `Daily.fiscalMonth` 内部三大隐蔽 O(P²) 扫描：`WorldDepth.provinceTaxMultiplier` 消除 560×560 线性查省、`HistoricalDepthV176.landmark` 建立世界级单遍 O(P+C) 地标缓存、`CultureDoctrines.provinceTaxFactor` 接入批量州城索引、`Offices.governorIncomeMap` 单国零锁查总督，`Trade.of` 缓存静态默认地形特产（消除每日 560 州 biome 数组遍历）；`WorldSoA` 单遍顺手算出 `provControllerHash` 供 `Daily.frame` O(1) 复用。",
             "【行军物理、军机军令与状态帧全面瘦身】`RunWindow.motion` 改为先筛活跃行军/受阻军团，仅对在途军团构建 `m.entry` 速度表（跳过 70%–85% 静止驻军的 `effectiveAppUnitSpeed`）并跳过无溃退军时的 `standing` 扫描；`ContactMotion.advance` 增加空活跃集/空移动集早退与延迟分配 `hotFlags`；`ArmyOrders` 将 `WorldSoA` 透传进 `cachedTraverseTable` 与 `resolve0`、以预建 `nationCapProvIdx` 取代逐军扫城、按国缓存 CSR 陆地接壤敌国集并全面切至 `provCenterX/Y`；`BattleArrows.update` 复用 `WorldSoA` 与惰性中心坐标；`NativeView.gameState` 引入引擎级无锁 `engineLineColorCache`、单遍融合城市与主力军团统计、`Regimes.holyProvinces` 无缺失圣地快路径与 O(1) 港口封锁位图判定。",

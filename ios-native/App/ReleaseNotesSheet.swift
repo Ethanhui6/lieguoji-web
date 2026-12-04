@@ -4,6 +4,9 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("28.0.1", [
+            "【Stage F 门禁测试校准】修正 `V280StageFPerformanceTests` 中兵种分部枚举原始值引用为 `Regimes.ArmyBranch.guardCorps.rawValue`（`\"guard\"`），确保全套 382 项 Core 单元测试与 `LieguojiBench` 压测全绿通过。",
+        ]),
         ("28.0.0", [
             "【核心推演 Stage F · 直击四大实测最大叶子热点（100% 保持确定性与 Golden 逐位一致）】基于 `v27.0.0` 全链路子段计时剖面，集中攻克四大最重叶子瓶颈：① `NativeView.gameState` 军团视图层（`s.armies`）全面淘汰每帧 14 串 UTF-8 逐字节 FNV-1a 哈希，改用整数寄存器前置短路 + COW `String` 指针级直比缓存键，并为静止军团兵员/士气更新复用既有坐标（跳过 `bridge.travel` 加锁与 `displayPoint`）、按空表短路跳过 `armyCommanders`/`armyTactics`/`armyBranches`/`landingDays`/`record` 查表并直读 `graph.provinces[cell]` 与 `WorldSoA.provController`（同时修正 `armyBranches` 键名）。",
             "【军机处 3 日整批并发预填 × `CouncilContext` 目标国精简 × 朝政任命 O(1) 预索引】`ArmyOrders.selection` 在必须构建 `CouncilContext` 时顺手一次性并行算完同 3 日周期内全部未缓存交战国（消除 15 军轮换导致连续 3 天反复重建 560 州上下文的 `o.ctx` 抖动）；`WarCouncil.CouncilContext.build` 改为仅对目标规划国构建 `CouncilForceSnap`（和平国免 `bridge.travel` 与 14 次 JS 查表）并直接复用 `WorldSoA.provController` 与 `graph.mountain`；`Offices.Ctx` 引入 O(1) `byHolder` / `heldByFamily` 任职索引与零分配位图 `traitAdjustment`，彻底消除 `ps.off` 月度填补官职时的数十万次 `People.person` 与 `assignments` 循环。",

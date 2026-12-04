@@ -71,7 +71,9 @@ final class V280StageFPerformanceTests: XCTestCase {
         if let firstArmy = warm.armies.first {
             let r = engine.run
             if r.regimes.armyBranches.isNull { r.regimes.armyBranches = .object() }
-            let nextBranch = (firstArmy.branch == "guardCorps") ? "siege" : "guardCorps"
+            let guardRaw = Regimes.ArmyBranch.guardCorps.rawValue
+            let siegeRaw = Regimes.ArmyBranch.siege.rawValue
+            let nextBranch = (firstArmy.branch == guardRaw) ? siegeRaw : guardRaw
             r.regimes.armyBranches[firstArmy.id] = JS.str(nextBranch)
             let afterEdit = engine.gameState(includeLabels: false, slim: false)
             let updated = try XCTUnwrap(afterEdit.armies.first { $0.id == firstArmy.id })

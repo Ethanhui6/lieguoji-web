@@ -2201,10 +2201,11 @@ import LieguojiCore
             var pushTimeouts = 0
             var stagnantSteps = 0
             var ahead: Task<NativeHost.Step?, Never>?
+            // Drain a real accepted tail, but never let a previous loop overwrite a resumed world.
             defer {
                 if let ahead {
                     let tailTicket = ticket
-                    Task { if let data = await ahead.value, self.owns(tailTicket), self.playing { try? await self.apply(step: data, ticket: tailTicket) } }
+                    Task { if let data = await ahead.value, self.owns(tailTicket) { try? await self.apply(step: data, ticket: tailTicket) } }
                 }
             }
             while !Task.isCancelled {
@@ -2372,7 +2373,6 @@ import LieguojiCore
         loop?.cancel()
         loop = nil
         playing = false
-        _ = advanceOwnership.begin(world: worldEpoch)
         controller.highSpeed = false
         controller.simDaysPerSecond = 0
         let wasRemote = remoteAddress != nil

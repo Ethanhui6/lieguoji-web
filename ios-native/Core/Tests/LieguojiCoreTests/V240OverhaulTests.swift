@@ -98,7 +98,7 @@ final class V240OverhaulTests: XCTestCase {
                 if owner == -2 {
                     wastelandCount += 1
                 } else if owner >= 0 {
-                    cellCountByNation[owner, default: 0] += 1
+                    cellCountByNation[Int(owner), default: 0] += 1
                 }
             }
             for ni in sc.nations.indices {

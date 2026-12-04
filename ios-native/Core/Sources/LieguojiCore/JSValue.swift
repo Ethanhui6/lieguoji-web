@@ -125,20 +125,21 @@ public final class JS: CustomStringConvertible {
     public convenience init(_ b: Bool) { self.init(.bool(b)) }
 
     // MARK: Reading (names chosen not to collide with fields of the game data)
-    @inline(__always) public var isNull: Bool { if case .null = storage { return true }; return false }
-    @inline(__always) public var isArray: Bool { if case .array = storage { return true }; return false }
+    public var isNull: Bool { if case .null = storage { return true }; return false }
+    public var isArray: Bool { if case .array = storage { return true }; return false }
     /// 生产环境为缺失或错型字段返回默认值。调试时可启用严格读取来定位错误字段。
+    @inline(never)
     static func lenient(_ what: String) {
         #if DEBUG
         if JS.strictReads { fatalError(what) }
         #endif
     }
     public static var strictReads = false
-    @inline(__always) public var asNumber: Double {
+    public var asNumber: Double {
         if case .number(let n) = storage { return n }
         return asNumberSlow()
     }
-    @usableFromInline
+    @inline(never)
     func asNumberSlow() -> Double {
         switch storage {
         case .bool(let b): return b ? 1 : 0
@@ -147,60 +148,60 @@ public final class JS: CustomStringConvertible {
         }
         JS.lenient("not a number"); return 0
     }
-    @inline(__always) public var asInt: Int {
+    public var asInt: Int {
         let n = asNumber
         return n.isFinite ? Int(max(-9.0e18, min(9.0e18, n))) : 0
     }
-    @inline(__always) public var asString: String {
+    public var asString: String {
         if case .string(let s) = storage { return s }
         return asStringSlow()
     }
-    @usableFromInline
+    @inline(never)
     func asStringSlow() -> String {
         if case .number(let n) = storage {
             return (n.isFinite && n == n.rounded() && abs(n) < 1e15) ? String(Int(n)) : String(n)
         }
         JS.lenient("not a string"); return ""
     }
-    @inline(__always) public var asBool: Bool { if case .bool(let b) = storage { return b }; JS.lenient("not a bool"); return isTruthy }
-    @inline(__always) public var optionalNumber: Double? { if case .number(let n) = storage { return n }; return nil }
+    public var asBool: Bool { if case .bool(let b) = storage { return b }; JS.lenient("not a bool"); return isTruthy }
+    public var optionalNumber: Double? { if case .number(let n) = storage { return n }; return nil }
     /// v16.7.0：防 NaN/Inf/Int64 溢出的安全可选整型读取（彻底取代危险的 `optionalNumber.map(Int.init)`）
-    @inline(__always) public var safeOptionalInt: Int? {
+    public var safeOptionalInt: Int? {
         guard case .number(let n) = storage, n.isFinite else { return nil }
         return Int(max(-1e12, min(1e12, n)))
     }
-    @inline(__always) public var optionalString: String? { if case .string(let s) = storage { return s }; return nil }
-    @inline(__always) public var optionalArray: [JS]? { if case .array(let a) = storage { return a }; return nil }
+    public var optionalString: String? { if case .string(let s) = storage { return s }; return nil }
+    public var optionalArray: [JS]? { if case .array(let a) = storage { return a }; return nil }
     /// v16.5.0/v25.0.0 零中间包装直接字段读/写（消除热循环中不必要的 `JS.null` 传递与临时堆对象构造）
-    @inline(__always) public func fieldNumber(_ key: String, default fallback: Double = 0) -> Double {
+    public func fieldNumber(_ key: String, default fallback: Double = 0) -> Double {
         guard case .object(let o) = storage, let v = o.values[key] else { return fallback }
         if case .number(let n) = v.storage { return n }
         return v.asNumberSlow()
     }
-    @inline(__always) public func fieldInt(_ key: String, default fallback: Int = 0) -> Int {
+    public func fieldInt(_ key: String, default fallback: Int = 0) -> Int {
         guard case .object(let o) = storage, let v = o.values[key] else { return fallback }
         let n: Double
         if case .number(let raw) = v.storage { n = raw } else { n = v.asNumberSlow() }
         return n.isFinite ? Int(max(-9.0e18, min(9.0e18, n))) : fallback
     }
-    @inline(__always) public func fieldString(_ key: String, default fallback: String = "") -> String {
+    public func fieldString(_ key: String, default fallback: String = "") -> String {
         guard case .object(let o) = storage, let v = o.values[key] else { return fallback }
         if case .string(let s) = v.storage { return s }
         return v.asStringSlow()
     }
-    @inline(__always) public func fieldBool(_ key: String, default fallback: Bool = false) -> Bool {
+    public func fieldBool(_ key: String, default fallback: Bool = false) -> Bool {
         guard case .object(let o) = storage, let v = o.values[key] else { return fallback }
         if case .bool(let b) = v.storage { return b }
         return v.isTruthy
     }
-    @inline(__always) public func setNum(_ key: String, _ value: Double) {
+    public func setNum(_ key: String, _ value: Double) {
         self[key] = JS.num(value)
     }
-    @inline(__always) public func addNum(_ key: String, _ delta: Double) {
+    public func addNum(_ key: String, _ delta: Double) {
         self[key] = JS.num(fieldNumber(key) + delta)
     }
     /// JavaScript truthiness.
-    @inline(__always) public var isTruthy: Bool {
+    public var isTruthy: Bool {
         switch storage {
         case .null: return false
         case .bool(let b): return b
@@ -221,11 +222,11 @@ public final class JS: CustomStringConvertible {
             storage = .array(newValue)
         }
     }
-    @inline(__always) public var length: Int {
+    public var length: Int {
         if case .array(let a) = storage { return a.count }
         JS.lenient("not an array"); return 0
     }
-    @inline(__always) public var objectCount: Int {
+    public var objectCount: Int {
         if case .object(let o) = storage { return o.keys.count }
         return 0
     }
@@ -233,14 +234,14 @@ public final class JS: CustomStringConvertible {
     /// Object.entries order.
     public var objectEntries: [(String, JS)] { if case .object(let o) = storage { return o.entries }; JS.lenient("not an object"); return [] }
     /// 零中间数组分配遍历对象键值（热路径替代 objectEntries）。
-    @inline(__always) public func forEachEntry(_ body: (String, JS) -> Void) {
+    public func forEachEntry(_ body: (String, JS) -> Void) {
         guard case .object(let o) = storage else { return }
         for k in o.keys {
             if let v = o.values[k] { body(k, v) }
         }
     }
     /// 零中间数组分配遍历对象值（v25.0.0 热路径替代 objectValues）。
-    @inline(__always) public func forEachValue(_ body: (JS) -> Void) {
+    public func forEachValue(_ body: (JS) -> Void) {
         guard case .object(let o) = storage else { return }
         for k in o.keys {
             if let v = o.values[k] { body(v) }
@@ -255,19 +256,19 @@ public final class JS: CustomStringConvertible {
         }
         return out
     }
-    @inline(__always) public func has(_ key: String) -> Bool { if case .object(let o) = storage { return o.values[key] != nil }; return false }
+    public func has(_ key: String) -> Bool { if case .object(let o) = storage { return o.values[key] != nil }; return false }
 
     // MARK: Members
     /// Missing members read as a fresh null (JavaScript undefined) that is not attached.
-    @inline(__always) public subscript(key: String) -> JS {
+    public subscript(key: String) -> JS {
         get { if case .object(let o) = storage, let v = o.values[key] { return v }; return .null }
         set { guard case .object(var o) = storage else { JS.lenient("set on non-object"); return }; storage = .null; o[key] = newValue; storage = .object(o) }
     }
-    @inline(__always) public subscript(dynamicMember key: String) -> JS {
+    public subscript(dynamicMember key: String) -> JS {
         get { self[key] }
         set { self[key] = newValue }
     }
-    @inline(__always) public subscript(index: Int) -> JS {
+    public subscript(index: Int) -> JS {
         get { if case .array(let a) = storage, a.indices.contains(index) { return a[index] }; JS.lenient("index out of range"); return .null }
         set { guard case .array(var a) = storage, a.indices.contains(index) else { JS.lenient("set index out of range"); return }; storage = .null; a[index] = newValue; storage = .array(a) }
     }

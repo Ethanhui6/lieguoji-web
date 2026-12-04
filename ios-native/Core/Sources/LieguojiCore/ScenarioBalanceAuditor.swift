@@ -203,7 +203,7 @@ public enum ScenarioBalanceAuditor {
         let maxOwned = countByOwner.values.max() ?? 0
         let largestShare = endState.owners.isEmpty ? 0.0 : Double(maxOwned) / Double(endState.owners.count)
         let endEnclaves = countLandlockedEnclaves(engine.run)
-        let firedCount = engine.run.regimes.firedEvents.isObject ? engine.run.regimes.firedEvents.objectKeys.count : 0
+        let firedCount = !engine.run.regimes.firedEvents.isNull ? engine.run.regimes.firedEvents.objectKeys.count : 0
 
         var warnings = [String]()
         if !topo.duplicateNames.isEmpty {

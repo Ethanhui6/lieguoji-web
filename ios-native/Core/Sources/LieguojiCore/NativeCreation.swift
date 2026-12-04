@@ -444,6 +444,42 @@ public enum NativeCreation {
                 densities.append(UInt8(avg))
             }
             historicalPopDensities = densities
+        } else if let sc = o.historicalScenario,
+                  o.layout == nil,
+                  sc.region != .custom,
+                  !sc.nations.isEmpty,
+                  sc.nations.count <= 120,
+                  let synthMask = {
+                      let m = AuthoredProvinceTopology.synthesizeAnchorOwnerMask(
+                          for: sc, points: doc.points, elevations: heights, width: doc.width, height: doc.height
+                      )
+                      return m.count == doc.points.count ? m : nil
+                  }(),
+                  let borderPart = Regions.partitionWithinBordersWithFaces(
+                      doc, elevations: heights, ownerMask: synthMask, cities: cityCount,
+                      historicalRegion: sc.region,
+                      authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height)
+                  ) {
+            // v22.0.0（Stage M3）：新资料片与外部热更历史剧本无需预烘焙 GIS 掩膜，直接通过三层行政锚点引擎生成真实州郡拓扑！
+            regions = borderPart.regions
+            var lockedOwners = borderPart.owners
+            let seeds = HistoricalScenarios.pickSeedsForLockedOwners(
+                scenario: sc,
+                regions: regions,
+                owners: &lockedOwners,
+                width: doc.width,
+                height: doc.height
+            )
+            layout = (seeds, lockedOwners)
+            historicalProvinceNames = HistoricalScenarios.assignProvinceNames(
+                scenario: sc,
+                regions: regions,
+                owners: lockedOwners,
+                seeds: seeds,
+                width: doc.width,
+                height: doc.height,
+                anchoredNames: borderPart.anchoredNames
+            )
         } else {
             guard let part = Regions.partition(doc, elevations: heights, cities: cityCount, balanceAreas: o.layout == nil && (o.organicBorders || o.historicalScenario != nil)) else { return nil }
             regions = part.regions

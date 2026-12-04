@@ -428,6 +428,20 @@ struct HotUpdateSheet: View {
                                     color: item.active ? Theme.jade : Theme.ink2,
                                     size: 10
                                 )
+                                if !hotPack.updating && item.sizeBytes > 1_048_576 && item.id != "hot-rules" && item.id != "m3-content" {
+                                    Button {
+                                        GameFeel.shared.tap()
+                                        hotPack.removeModule(item.id)
+                                    } label: {
+                                        Text("释放")
+                                            .font(Theme.caption)
+                                            .foregroundStyle(Theme.seal)
+                                            .padding(.horizontal, 8)
+                                            .frame(minHeight: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
                             Text(item.detail)
                                 .font(Theme.caption)

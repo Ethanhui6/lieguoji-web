@@ -1,17 +1,17 @@
 {
   "ok": true,
-  "packVersion": 14,
-  "releaseTag": "v14.0 · v18.1.0 十二维国家精神百科 × 360+ 中国名城关隘志 × 热规则 v36",
-  "summary": "全量典藏热更包 v14（2.22 GB）：新增 45+ 十二维史实国家精神词典 + 360+ 中国近现代城市与抗战关隘/240+ 外部地图区划志 + 26 条多分支史实事件长文 + 热规则 v36 + 净化 7,289 城大典 + 12 历史剧本 60K/120K 真实地理边界",
-  "totalBytes": 2220385379,
-  "updatedAt": 1796319224870,
+  "packVersion": 15,
+  "releaseTag": "v15.0 · v22.0.0 模块化资料片（16+ 史诗剧本 × COS/R2 管线 × 2.22 GB）",
+  "summary": "全量典藏热更包 v15（2.22 GB）：新增热更剧本包（查士丁尼中兴 533）与外部 DAG 校验历史事件包、支持腾讯云 COS/R2 对象存储专线直连与单模块精准空间释放，含 60K/120K 拓扑、25.6K 瓦片、净化城市大典、84 套兵模与交响母带",
+  "totalBytes": 2220398540,
+  "updatedAt": 1796362498097,
   "modules": [
     {
       "id": "content",
-      "name": "云端热更规则与城市译名纠偏（v35）",
-      "detail": "免换包在线热更平衡数值、1×–64× 行军节拍与全球城市纯中文纠偏映射表，立即生效",
-      "bytes": 103449,
-      "fileCount": 4
+      "name": "云端热更规则、扩展剧本与深度事件包（v22 / 热更 v38）",
+      "detail": "免换包热更平衡数值、纯净地名纠偏表、热更剧本（查士丁尼中兴）与 DAG 校验深度事件包",
+      "bytes": 116610,
+      "fileCount": 6
     },
     {
       "id": "hd-meshes",
@@ -64,6 +64,32 @@
     }
   ],
   "files": [
+    {
+      "path": "Content/historical-scenarios-v22.json",
+      "module": "content",
+      "size": 5737,
+      "sha256": "5ca74bb1b1c7c49a0b83bdd4e2933a8ec1583605242cafa417b5b1f1f3030791",
+      "cdnUrls": [
+        "https://cdn.jsdelivr.net/gh/Ethanhui6/lieguoji-web@main/server-deploy/platform/hotpack-content/historical-scenarios-v22.json",
+        "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-content/historical-scenarios-v22.json",
+        "https://edgeone.gh-proxy.com/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-content/historical-scenarios-v22.json",
+        "https://gh-proxy.com/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-content/historical-scenarios-v22.json",
+        "https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-content/historical-scenarios-v22.json"
+      ]
+    },
+    {
+      "path": "Content/events-pack-v22.json",
+      "module": "content",
+      "size": 7424,
+      "sha256": "5a1f602cbe6be9e39d858b7c5d641c818f99b0ddd2061f642ebec0401896c95d",
+      "cdnUrls": [
+        "https://cdn.jsdelivr.net/gh/Ethanhui6/lieguoji-web@main/server-deploy/platform/hotpack-content/events-pack-v22.json",
+        "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-content/events-pack-v22.json",
+        "https://edgeone.gh-proxy.com/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-content/events-pack-v22.json",
+        "https://gh-proxy.com/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-content/events-pack-v22.json",
+        "https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-content/events-pack-v22.json"
+      ]
+    },
     {
       "path": "Content/city-overrides.json",
       "module": "content",

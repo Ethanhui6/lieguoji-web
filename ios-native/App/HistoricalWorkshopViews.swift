@@ -197,12 +197,13 @@ private struct HistoricalScenarioThumb: View {
     }
 }
 
-/// 历史地域过滤选项（仅展示存在官方剧本的战区，消除点击空页面的「地中海」空标签）。
+/// 历史地域过滤选项（覆盖全部 7 大真实地理战区，含 v22 M3 新增地中海古典与十字军史诗剧本）。
 private enum AtlasRegionFilter: String, CaseIterable, Identifiable {
     case all = "all"
     case huaxia = "huaxia"
     case china = "china"
     case europe = "europe"
+    case mediterranean = "mediterranean"
     case eastAsiaJapan = "east_asia_japan"
     case japanDetail = "japan_detail"
     case world = "world"
@@ -214,6 +215,7 @@ private enum AtlasRegionFilter: String, CaseIterable, Identifiable {
         case .huaxia: return "华夏精图"
         case .china: return "中国"
         case .europe: return "欧洲"
+        case .mediterranean: return "地中海"
         case .eastAsiaJapan: return "东亚日本"
         case .japanDetail: return "日本列岛"
         case .world: return "世界"
@@ -226,6 +228,7 @@ private enum AtlasRegionFilter: String, CaseIterable, Identifiable {
         case .huaxia: return region == .huaxia
         case .china: return region == .china
         case .europe: return region == .europe
+        case .mediterranean: return region == .mediterranean
         case .eastAsiaJapan: return region == .eastAsiaJapan
         case .japanDetail: return region == .japanDetail
         case .world: return region == .world
@@ -279,7 +282,7 @@ struct HistoricalAtlasBrowserView: View {
     @ObservedObject private var hotPack = HotPackManager.shared
 
     private var filteredScenarios: [HistoricalScenario] {
-        HistoricalScenarios.officialScenarios.filter { filter.matches($0.region) }
+        HistoricalScenarios.allScenarios.filter { filter.matches($0.region) }
     }
 
     private struct RoutePreset: Identifiable {
@@ -312,10 +315,10 @@ struct HistoricalAtlasBrowserView: View {
             buckets.append(ScenarioEraBucket(id: "modern", title: "近现代风云（1914–1950）", subtitle: "抗战 · 二战 · 一战 · 冷战", items: modern))
         }
         if !earlyModern.isEmpty {
-            buckets.append(ScenarioEraBucket(id: "early", title: "列强与战国（1560–1812）", subtitle: "日本战国 · 拿破仑帝国", items: earlyModern))
+            buckets.append(ScenarioEraBucket(id: "early", title: "列强与鼎革（1560–1870）", subtitle: "日本战国 · 明清易代 · 拿破仑 · 普法战争", items: earlyModern))
         }
         if !ancient.isEmpty {
-            buckets.append(ScenarioEraBucket(id: "ancient", title: "华夏古史卷（前260–1142）", subtitle: "战国 · 三国 · 盛唐 · 宋金", items: ancient))
+            buckets.append(ScenarioEraBucket(id: "ancient", title: "古史与地中海卷（前260–1187）", subtitle: "战国 · 布匿战争 · 三国 · 盛唐 · 宋金 · 十字军", items: ancient))
         }
         return buckets
     }
@@ -1178,7 +1181,7 @@ struct PlayerWorkshopBrowserView: View {
                         Text(platform.workshopError ?? "云端工坊暂未检索到对应地图")
                             .font(Theme.body)
                             .foregroundStyle(Theme.ink)
-                        Text("离线状态仍可畅玩全部 \(HistoricalScenarios.officialScenarios.count) 套官方历史剧本与本机自绘；联网后即可下载或发布全网共享地图。")
+                        Text("离线状态仍可畅玩全部 \(HistoricalScenarios.allScenarios.count) 套官方历史剧本与本机自绘；联网后即可下载或发布全网共享地图。")
                             .font(Theme.caption)
                             .foregroundStyle(Theme.ink2)
                             .monospacedDigit()

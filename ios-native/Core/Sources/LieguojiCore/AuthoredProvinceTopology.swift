@@ -245,6 +245,64 @@ public enum AuthoredProvinceTopology {
             ("japan", "东京", 139.69, 35.69),
             ("india", "新德里", 77.21, 28.61),
         ],
+        "rome_218bce": [
+            ("rome", "罗马", 12.50, 41.90),
+            ("rome", "卡普阿", 14.27, 40.85),
+            ("rome", "叙拉古", 15.29, 37.07),
+            ("carthage", "迦太基", 10.32, 36.85),
+            ("carthage", "新迦太基", -0.99, 37.60),
+            ("macedon", "佩拉", 22.52, 40.76),
+            ("macedon", "雅典", 23.73, 37.98),
+            ("seleucid", "安条克", 36.16, 36.20),
+            ("seleucid", "大马士革", 36.28, 33.51),
+            ("ptolemy", "亚历山大", 29.92, 31.20),
+            ("ptolemy", "耶路撒冷", 35.21, 31.77),
+        ],
+        "crusades_1187": [
+            ("ayyubid", "开罗", 31.24, 30.04),
+            ("ayyubid", "大马士革", 36.28, 33.51),
+            ("ayyubid", "阿勒颇", 37.16, 36.20),
+            ("jerusalem", "耶路撒冷", 35.21, 31.77),
+            ("jerusalem", "阿卡", 35.08, 32.93),
+            ("byzantium", "君士坦丁堡", 28.98, 41.01),
+            ("rum", "科尼亚", 32.48, 37.87),
+            ("hre", "纽伦堡", 11.08, 49.45),
+            ("france_crusade", "巴黎", 2.35, 48.86),
+            ("england_crusade", "伦敦", -0.13, 51.51),
+            ("venice", "威尼斯", 12.32, 45.44),
+        ],
+        "ming_qing_1644": [
+            ("qing", "盛京", 123.43, 41.80),
+            ("qing", "山海关", 119.75, 40.00),
+            ("qing", "锦州", 121.13, 41.11),
+            ("dashun", "北京", 116.40, 39.90),
+            ("dashun", "西安", 108.94, 34.26),
+            ("dashun", "太原", 112.55, 37.87),
+            ("nanming", "南京", 118.78, 32.06),
+            ("nanming", "扬州", 119.41, 32.39),
+            ("nanming", "杭州", 120.15, 30.27),
+            ("nanming", "武昌", 114.30, 30.59),
+            ("nanming", "广州", 113.26, 23.13),
+            ("daxi", "成都", 104.07, 30.67),
+            ("zheng_fleet", "厦门", 118.09, 24.48),
+            ("dzungar", "伊犁", 81.32, 43.92),
+        ],
+        "europe_1870": [
+            ("prussia_1870", "柏林", 13.40, 52.52),
+            ("prussia_1870", "科隆", 6.96, 50.94),
+            ("prussia_1870", "柯尼斯堡", 20.51, 54.71),
+            ("bavaria_1870", "慕尼黑", 11.58, 48.14),
+            ("france_1870", "巴黎", 2.35, 48.86),
+            ("france_1870", "梅斯", 6.18, 49.12),
+            ("france_1870", "斯特拉斯堡", 7.75, 48.57),
+            ("uk_1870", "伦敦", -0.13, 51.51),
+            ("austria_1870", "维也纳", 16.37, 48.21),
+            ("russia_1870", "圣彼得堡", 30.31, 59.93),
+            ("russia_1870", "莫斯科", 37.62, 55.75),
+            ("italy_1870", "佛罗伦萨", 11.25, 43.77),
+            ("italy_1870", "罗马", 12.50, 41.90),
+            ("ottoman_1870", "君士坦丁堡", 28.98, 41.01),
+        ],
     ]
 
     /// 基于经纬度与区域推导真实历史行政大区标签（用于在分州聚类时施加 2.8× 跨大区合并阻力，贴合历史行省/州郡走廊）。
@@ -279,6 +337,11 @@ public enum AuthoredProvinceTopology {
             return "jp_kyushu"
 
         case .europe, .mediterranean:
+            if lat < 36.8 && lon < 16.0 { return "med_carthage" }
+            if lat < 33.5 && lon >= 16.0 && lon < 34.5 { return "med_egypt" }
+            if lat < 37.5 && lon >= 34.5 && lon < 41.0 { return "med_levant" }
+            if lat < 41.5 && lon >= 26.0 && lon < 41.0 { return "med_anatolia" }
+            if lon >= 41.0 && lat < 39.5 { return "med_mesopotamia" }
             if lon < 2.0 && lat >= 49.8 { return "eu_britain" }
             if lon < 3.5 && lat < 43.4 { return "eu_iberia" }
             if lon < 6.5 && lat >= 47.0 && lat < 51.2 { return "eu_france_north" }
@@ -473,5 +536,52 @@ public enum AuthoredProvinceTopology {
             isolatedLandProvinces: isolated,
             enclaveCount: enclaves
         )
+    }
+
+    /// v22.0.0（Stage M3）：为未预烘焙 `scenarios_gis.bin` 的新资料片与外部热更历史剧本，
+    /// 直接基于各国都城 + 显式加权锚点在 20K/60K/120K 地形网格上即时合成精确国界 `ownerMask: [Int8]`，
+    /// 使所有新剧本与工坊剧本自动享有完整三层 `AuthoredProvinceTopology` 硬锚点与大区边界引擎！
+    public static func synthesizeAnchorOwnerMask(
+        for scenario: HistoricalScenario,
+        points: [(Double, Double)],
+        elevations: [Int],
+        width: Double,
+        height: Double
+    ) -> [Int8] {
+        let n = min(points.count, elevations.count)
+        guard n > 0, !scenario.nations.isEmpty, scenario.nations.count <= 120 else {
+            return []
+        }
+        struct SeedPt { let owner: Int8; let x: Double; let y: Double; let invWeightSq: Double }
+        var seeds = [SeedPt]()
+        seeds.reserveCapacity(scenario.nations.count * 4)
+        for (ni, spec) in scenario.nations.enumerated() {
+            let capPt = HistoricalBasemaps.project(lon: spec.capitalLon, lat: spec.capitalLat, region: scenario.region, width: width, height: height)
+            let capW = 1.35
+            seeds.append(SeedPt(owner: Int8(ni), x: capPt.x, y: capPt.y, invWeightSq: 1.0 / (capW * capW)))
+            for a in spec.anchors {
+                let ap = HistoricalBasemaps.project(lon: a.lon, lat: a.lat, region: scenario.region, width: width, height: height)
+                let w = max(0.5, min(2.2, a.weight))
+                seeds.append(SeedPt(owner: Int8(ni), x: ap.x, y: ap.y, invWeightSq: 1.0 / (w * w)))
+            }
+        }
+        guard !seeds.isEmpty else { return [] }
+        var mask = [Int8](repeating: -1, count: points.count)
+        for i in 0..<n {
+            guard elevations[i] >= 20 else { continue }
+            let px = points[i].0, py = points[i].1
+            var bestOwner: Int8 = 0
+            var bestScore = Double.infinity
+            for s in seeds {
+                let dx = px - s.x, dy = py - s.y
+                let score = (dx * dx + dy * dy) * s.invWeightSq
+                if score < bestScore {
+                    bestScore = score
+                    bestOwner = s.owner
+                }
+            }
+            mask[i] = bestOwner
+        }
+        return mask
     }
 }

@@ -103,16 +103,16 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "18.1.0"
-DEFAULT_LATEST_BUILD = 226
+DEFAULT_LATEST_VERSION = "22.0.0"
+DEFAULT_LATEST_BUILD = 230
 DEFAULT_RELEASE_NOTES: list[str] = [
-    "【根治「事件出现瞬间服务器极卡/假死」× UDP 8767 零队头阻塞】修复计算服 `LieguojiServer` v23 事件触发帧被提前停推丢弃的致命死锁，事件帧 0ms 可靠直推；清除弹窗主线程解码、全屏模糊与 24pt 离屏阴影。",
-    "【十二维国家精神引擎 × 九一八/二战史实节奏彻底重构 × 新增 26 条多分支事件】45+ 国家精神实质驱动攻/防/破城/城防韧性/机动/补给/工业/兵源/士气/抵抗意志；九一八重现不抵抗令下东北速陷→全面抗战觉醒→华中持久泥潭。",
-    "【中国 360+ 城与 360 州精细区划 × 外部地图 240+ 国省代码与容差去噪 × 宋韵 UI 升级 × HotPack v14】补全抗战铁道与关隘重镇；MapChart 工坊新增容差抗噪、160–420 州调节与行内换色改都城；国家面板与事件御卷上线 12 维属性修正卡。",
+    "【M3 模块化 2.2GB+ 资料片管线 × 4 部全新旗舰史诗剧本（16+ 可玩剧本）】新增《第二次布匿战争》《赫丁风云·第三次十字军东征》《甲申鼎革·明清易代》《铁血宰相·普法战争》四大全新剧本及 24 条专属战局/因果事件，全线自动接入三层行政锚点拓扑引擎。",
+    "【独立 `asset-pipeline/` 质检与 COS/R2 对象存储上传管线 × 外部剧本/事件热更直挂】零依赖支持 Magic Bytes / 分片上限 / DAG 环路静态质检、HotPack v15 SHA-256 清单生成与腾讯云 COS / Cloudflare R2 AWS SigV4 增量同步；客户端热更自动挂载外部 JSON 剧本与事件包，并新增单模块精准卸载释放空间。",
+    "【零依赖多时代高速百科索引 `EncyclopediaIndex` × 纯本机 0ms 零卡顿体系收官】毫秒级检索全球纯净中文城池、历代名将、16+ 历史剧本、459+ DAG 历史事件与 12 维国家精神，v19–v22 四阶段全面重构圆满收官。",
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
-    "version": 37,
+    "version": 38,
     "notice": "",
     "computeHost": COMPUTE_HOST,
     "assetCDNBase": ASSET_CDN_BASE,

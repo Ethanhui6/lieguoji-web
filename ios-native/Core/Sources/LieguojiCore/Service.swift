@@ -980,9 +980,28 @@ public final class EngineService {
             let unpacked = WireCodec.decompressIfNeeded(rawPayload)
             let res = HistoricalEvents.loadExternalEventPack(jsonData: unpacked)
             return Reply(ok: res.ok, reason: res.reason, data: try? JSONEncoder().encode(res))
+        case "loadExternalScenarios":
+            guard let rawPayload = payload else { return Reply(ok: false, reason: "外部剧本包数据缺失。") }
+            let unpacked = WireCodec.decompressIfNeeded(rawPayload)
+            let res = HistoricalScenarios.loadExternalScenarioPack(jsonData: unpacked)
+            return Reply(ok: res.ok, reason: res.reason, data: try? JSONEncoder().encode(res))
         case "validateEventsCatalog":
             let report = HistoricalEvents.validateCatalog()
             return Reply(ok: report.isValid, reason: report.isValid ? "DAG 静态校验通过" : "存在 \(report.errors.count) 处校验错误", data: try? JSONEncoder().encode(report))
+        case "searchEncyclopedia":
+            let q = optStr("query") ?? ""
+            let k = optStr("kind").flatMap { EncyclopediaIndex.EntryKind(rawValue: $0) }
+            let lim = max(1, min(100, int("limit") > 0 ? int("limit") : 30))
+            if EncyclopediaIndex.shared.stats.totalEntries == 0 {
+                _ = EncyclopediaIndex.shared.rebuild()
+            }
+            let items = EncyclopediaIndex.shared.search(query: q, kind: k, limit: lim)
+            struct SearchPayload: Encodable {
+                let stats: EncyclopediaIndex.IndexStats
+                let items: [EncyclopediaIndex.Entry]
+            }
+            let out = SearchPayload(stats: EncyclopediaIndex.shared.stats, items: items)
+            return Reply(ok: true, reason: "", data: try? JSONEncoder().encode(out))
         case "setDoctrine":
             guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
             let idx = int("n")

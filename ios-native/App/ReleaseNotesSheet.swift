@@ -4,6 +4,12 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("22.0.0", [
+            "【M3 资料片大扩容 · 新增 4 部全新旗舰史诗剧本（16 部内置 + 热更无限扩展）】在原有 12 部官方剧本基础上重磅新增《第二次布匿战争 · 汉尼拔翻越阿尔卑斯》（公元前218年 · 地中海与欧亚）、《赫丁风云 · 第三次十字军东征》（1187年 · 地中海与欧亚）、《甲申鼎革 · 明清易代》（1644年 · 中国全图）与《铁血宰相 · 普法战争》（1870年 · 欧洲全图），补全 24 条专属战局实控/因果链事件、宋韵卷首史话与全线三层真实行政区划锚点（`synthesizeAnchorOwnerMask`）；战区筛选重开「地中海」全卷。",
+            "【独立 `asset-pipeline/` 2.2 GB+ 零水分模块化资料片管线 × 腾讯云 COS / Cloudflare R2 直连上传】新建零外部依赖的 `asset-pipeline/pipeline.mjs`，内置 Magic Bytes/分片上限/事件 DAG/剧本 Schema 全量静态质检、HotPack v15 SHA-256 清单构建器与纯 Node AWS SigV4 S3 兼容增量同步工具（原生支持腾讯云 COS 与 Cloudflare R2，彻底绕开 GitHub 慢速限流）。",
+            "【HotPack v15 外部剧本与事件包全自动热挂载 × 单模块精准释放空间】客户端 `HotPackManager` 现支持免换包自动热加载 `Content/historical-scenarios-*.json`（首批随 HotPack v15 上线第 17 部热更剧本《查士丁尼中兴 · 贝利撒留西征》533年）与 `Content/events-pack-*.json`（首批 6 条多剧本热更深度事件）；「游戏内资源热更新」面板新增各已下载模块独立「释放」按钮，按需清理 1.24 GB 地形瓦片或 608 MB 交响母带而不影响其余资产。",
+            "【零依赖多时代高速百科全典 `EncyclopediaIndex` × v19–v22 四阶段全面重构圆满收官】新增 `EncyclopediaIndex` 统一索引 4,200–7,289+ 纯中文城池、历代名将谱、16+ 历史剧本、459+ 全库 DAG 校验历史事件与 12 维国家精神，开放强类型 `EngineCommand.searchEncyclopedia` / `loadExternalScenarios` 边界，四大重构阶段 M0→M3 全线闭环。",
+        ]),
         ("21.0.0", [
             "【M2-01 真实历史行政区划锚定拓扑引擎】新建 `AuthoredProvinceTopology` 并在分州聚类前直接向 `Regions.partitionWithinBordersWithFaces` 注入全 12 部官方剧本的三层真实行政锚点（都城 Tier 3 / 战略与事件核心枢纽 Tier 2 / 时代府州治所 Tier 1）与历史行政大区走廊标签（辽东/吉黑/华北/江南/巴蜀/普鲁士/莱茵/伏尔加/近畿等）；施加双硬锚点不可合并护栏（1e12）与跨大区 2.8× 合并阻力、放开分州器底层州数上限至 960/2400/4800，并将锚点直绑回州郡中心与命名管线，确保关键名城精准独立落位、零重名零脏名。",
             "【M2-02 深度历史事件引擎 v2 · 全库 DAG 静态校验 × JSON 脚本化热更 × 量化进度推演台】新建 `HistoricalEventEngineV2` 对全库 435+ 历史事件执行三色 DFS 环路检测、悬空事件与国家精神引用核验及时间窗校验；新增线程安全外部 JSON 脚本化事件包热更引擎（`ExternalEventPack` / `EngineCommand.loadExternalEvents`，加载前强制全库 DAG 校验，遇环路原子拒收）；「史记 · 风云推演台」全面升级：新增触发分层筛选芯片（全部 / 战局实控 / 因果链 / 时代编年）、宋韵宣纸综合达成进度条、前置因果链提示与逐条条件量化进度条。",

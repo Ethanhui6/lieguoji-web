@@ -158,6 +158,50 @@ extension HistoricalScenarios {
                     RecommendedFaction(id: "chu", name: "楚国", tag: "带甲百万", difficulty: 3, tip: "整合江汉淮泗广土众民，号召合纵共抗强秦"),
                 ]
             ),
+            ScenarioBriefing(
+                scenarioId: "rome_218bce",
+                preface: "汉尼拔携战象翻越阿尔卑斯直指罗马腹地，西地中海霸权与东地中海三大希腊化帝国同台争锋。",
+                keyFocus: "越岭奇袭 · 坎尼合围 · 西庇阿远征伊比利亚 · 扎马决战",
+                difficultyStars: 4,
+                recommended: [
+                    RecommendedFaction(id: "rome", name: "罗马共和国", tag: "公民军团", difficulty: 3, tip: "以费边战略化解初期锋芒，奇袭伊比利亚再决战北非"),
+                    RecommendedFaction(id: "carthage", name: "迦太基帝国", tag: "巴卡战象", difficulty: 4, tip: "联手马其顿两线牵制罗马，在意大利南翼一举克敌"),
+                    RecommendedFaction(id: "seleucid", name: "塞琉古帝国", tag: "希腊化雄主", difficulty: 3, tip: "南争柯里叙利亚，趁罗马深陷西线稳固东方大帝国"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "crusades_1187",
+                preface: "赫丁之战打破百年圣地均势，萨拉丁仁义克复圣城，英法德三王佩剑东征掀起第三次十字军史诗。",
+                keyFocus: "圣城光复 · 巴巴罗萨陆路东征 · 阿卡海陆围城 · 雅法和约",
+                difficultyStars: 4,
+                recommended: [
+                    RecommendedFaction(id: "ayyubid", name: "阿尤布王朝", tag: "萨拉丁铁骑", difficulty: 3, tip: "整合开罗与大马士革兵锋，迎击三路东征稳固圣城"),
+                    RecommendedFaction(id: "england_crusade", name: "英格兰王国", tag: "狮心王远征", difficulty: 4, tip: "发挥海运与骑士冲锋优势强攻阿卡，在黎凡特立稳脚跟"),
+                    RecommendedFaction(id: "byzantium", name: "拜占庭帝国", tag: "千年紫袍", difficulty: 5, tip: "周旋于神罗、威尼斯与罗姆苏丹国之间，重振君士坦丁堡"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "ming_qing_1644",
+                preface: "甲申春色突变，山海关外八旗铁骑破关而入，大顺、南明、大西与闽海郑氏展开决定三百年国运的鼎革决战。",
+                keyFocus: "一片石山海关 · 扬州江防 · 延平水师北伐 · 卫拉特西域风云",
+                difficultyStars: 4,
+                recommended: [
+                    RecommendedFaction(id: "qing", name: "大清帝国", tag: "八旗入关", difficulty: 2, tip: "速破大顺稳固燕京，再统筹关内汉军南下江淮"),
+                    RecommendedFaction(id: "nanming", name: "南明朝廷", tag: "半壁江防", difficulty: 5, tip: "弥合内耗联手闽海郑氏与西南义师，依托长江力挽狂澜"),
+                    RecommendedFaction(id: "dashun", name: "大顺政权", tag: "闯王逐鹿", difficulty: 4, tip: "顶住关宁与八旗合击，稳固关中燕京反制关外"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "europe_1870",
+                preface: "埃姆斯密电引燃莱茵烽火，老毛奇铁路总动员与后装钢炮震撼欧陆，德意志帝国诞生在即。",
+                keyFocus: "铁路总动员 · 色当合围 · 罗马统一 · 凡尔赛镜厅加冕",
+                difficultyStars: 3,
+                recommended: [
+                    RecommendedFaction(id: "prussia_1870", name: "北德意志联邦", tag: "铁血参谋部", difficulty: 2, tip: "速克梅斯与色当并促成巴伐利亚合邦，加冕德意志帝国"),
+                    RecommendedFaction(id: "france_1870", name: "法兰西第二帝国", tag: "逆转色当", difficulty: 4, tip: "抢先稳固阿尔萨斯防线，拉拢奥匈复仇打破德意志包围"),
+                    RecommendedFaction(id: "russia_1870", name: "俄罗斯帝国", tag: "黑海破局", difficulty: 3, tip: "趁西欧大战废除黑海禁令，南向巴尔干重振沙俄雄威"),
+                ]
+            ),
         ]
         return Dictionary(uniqueKeysWithValues: items.map { ($0.scenarioId, $0) })
     }()

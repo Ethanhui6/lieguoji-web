@@ -1,5 +1,19 @@
 # 更新日志
 
+## 22.0.0 (Build 230)
+
+### M3 模块化 2.2 GB+ 内容资料片管线 × 4 部全新旗舰史诗剧本（16+ 可玩）× HotPack v15 外部剧本/事件热挂 × 多时代高速百科索引 `EncyclopediaIndex`
+
+- **独立 `asset-pipeline/` 自动化质检、清单与 COS/R2 对象存储同步管线（`asset-pipeline/pipeline.mjs`, `pipeline.test.mjs`, `README.md`）**：
+  - 零外部依赖支持全量 8 大模块（2.22 GB / 306 文件）Magic Bytes、分片上限（≤94 MiB）、外部事件 DAG 环路与外部剧本 Schema 静态体检；
+  - 内置 SHA-256 增量清单生成器（对象存储 CDN 优先 → 多路边缘镜像兜底）与纯 Node AWS Signature Version 4 S3 兼容增量上传器（直接支持腾讯云 COS 与 Cloudflare R2，内置 `--dry-run` 预演与单元测试）。
+- **4 部全新内置旗舰史诗剧本 + 外部 JSON 热更剧本引擎（`HistoricalScenariosExpansionV22.swift`, `HistoricalScenarios.swift`, `AuthoredProvinceTopology.swift`, `NativeCreation.swift`, `HistoricalScenarioBriefings.swift`）**：
+  - 新增《第二次布匿战争》（公元前 218 年 · 地中海）、《赫丁风云 · 第三次十字军东征》（1187 年 · 地中海）、《甲申鼎革 · 明清易代》（1644 年 · 中国）与《铁血宰相 · 普法战争》（1870 年 · 欧洲），配套 24 条专属战局/因果事件（全库 459 条事件 DAG 0 错误 0 警告）与卷首史话。
+  - 新增 `AuthoredProvinceTopology.synthesizeAnchorOwnerMask` 与线程安全 `HistoricalScenarios.loadExternalScenarioPack`，使新资料片与外部热更剧本无需预烘焙 `scenarios_gis.bin` 即可自动享有完整三层真实行政锚点拓扑；UI 剧本浏览器与地图编辑器全线接入 `allScenarios`（16+ 卷）并开放「地中海」战区筛选。
+- **HotPack v15 外部剧本/事件热挂、单模块精准空间释放与 `EncyclopediaIndex`（`HotPackManager.swift`, `CloudUpdateView.swift`, `EncyclopediaIndex.swift`, `EngineBoundary.swift`, `Service.swift`, `server-deploy/platform/hotpack-v7-manifest.json`, `server-deploy/platform/hotpack-content/historical-scenarios-v22.json`, `events-pack-v22.json`, `server.py`, `ios-native/Cloud/config.json`）**：
+  - `HotPackManager.reloadHotContent()` 自动热挂载外部历史剧本包（首批上线第 17 部热更剧本《查士丁尼中兴 · 贝利撒留西征》533 年）与外部 DAG 事件包（首批 6 条多剧本深度事件），并实时重建 `EncyclopediaIndex` 五维百科索引；
+  - 新增 `HotPackManager.removeModule(_:)` 与宋韵「释放」控件，支持按模块精准清理磁盘缓存；新增 `V220M3OverhaulTests.swift` 并将 `rome_218bce`、`ming_qing_1644` 纳入 CI `LieguojiBench --audit-scenarios` 门禁。
+
 ## 21.0.0 (Build 229)
 
 ### M2 真实行政区划锚定拓扑制 × 深度历史事件引擎 v2 × 战后飞地治愈、僵尸战收敛与多剧本平衡审计

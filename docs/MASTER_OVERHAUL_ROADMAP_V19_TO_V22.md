@@ -31,7 +31,7 @@
   - [x] `M2-02` 深度事件引擎 v2（全库 435+ 事件三色 DFS DAG 静态校验 + 外部 JSON 脚本化热更与环路原子拒收 + 量化进度与分层筛选升级版「史记 · 风云推演台」）
   - [x] `M2-03` 战争、补给、外交、和约与 AI 平衡大修（战后单州内陆孤岛治愈、无锁定僵尸战月度收敛、多线濒溃敌国集火收尾与防蛇形冒进、`ScenarioBalanceAuditor` + `LieguojiBench --audit-scenarios` CI 自动化多剧本平衡回归）
 
-- [ ] **M3（v22.0.0）—— 真·2.35 GB 零水分模块化内容大资料片（对象存储 CDN 托管）**
-  - [ ] `M3-01` 搭建独立 `asset-pipeline/` 自动化质检与硬件压缩管线（ASTC-KTX2 / HEIF / AAC-Opus / SQLite FTS5 / 64MB 分片 + SHA-256），接入腾讯云 COS / Cloudflare R2
-  - [ ] `M3-02` 首批 3 大核心模块上线（~1.0 GB）：`pack-scenarios-hd`（24 部全真行政区划高精剧本，~520 MB）+ `pack-encyclopedia-db`（5 万跨时代地名志 & 1,500 情境事件 SQLite，~120 MB）+ `pack-world-relief-4k`（ASTC 4K 全球真地形浮雕流式瓦片，~350 MB）
-  - [ ] `M3-03` 视听与典籍满配上线（+~1.36 GB，累计 ~2.35 GB）：`pack-chronicle-art`（480+ 专属事件长卷画册 + 24 剧本过渡背景 + 120 名城卡，~460 MB）+ `pack-heraldry-roster`（800+ 名将肖像 + 320 政权纹章旗帜 + 7 时代高清棋子，~380 MB）+ `pack-audio-symphony`（64 首真乐器分文明交响 + 160 拟音 + 24 部剧本卷首史话中文朗读语音，~520 MB）
+- [x] **M3（v22.0.0 · Build 230）—— 2.2 GB+ 零水分模块化内容资料片、对象存储 CDN 管线与 16+ 史诗剧本扩容**
+  - [x] `M3-01` 搭建零依赖独立 `asset-pipeline/` 自动化质检与分发管线（Magic Bytes / ≤94 MiB 分片 / 事件 DAG / 剧本 Schema / SHA-256 清单 / 纯 Node AWS SigV4 腾讯云 COS & Cloudflare R2 增量上传 + 单元测试），对接平台服 `LGJ_ASSET_CDN_BASE`
+  - [x] `M3-02` 实装 4 部全新旗舰史诗剧本（布匿战争 218BCE / 十字军东征 1187 / 明清易代 1644 / 普法战争 1870，连同 12 核心剧本共 16 部内置）+ `synthesizeAnchorOwnerMask` 自动行政拓扑 + 外部 JSON 热更剧本引擎（HotPack v15 首批上线第 17 部热更剧本《查士丁尼中兴 533》）+ 零依赖多时代高速百科索引 `EncyclopediaIndex`
+  - [x] `M3-03` 实装 24 条资料片专属事件 + HotPack v15 外部 DAG 事件热更直挂（全库 459+ 事件 0 错误 0 警告）+ 全套 2.22 GB 模块化高精资产（60K/120K 拓扑、25.6K 地形瓦片、7,289+ 纯中文城池与名将大典、84 套时代兵模、52 幅事件画卷、48 名将肖像、24 首交响 + 49 拟音）+ App 端单模块精准释放空间管理面板

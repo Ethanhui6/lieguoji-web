@@ -1,0 +1,169 @@
+{
+  "packVersion": 1,
+  "packId": "hotpack_v15_scenarios_v22",
+  "scenarios": [
+    {
+      "id": "mediterranean_533",
+      "title": "查士丁尼中兴 · 贝利撒留西征",
+      "subtitle": "重光罗马旧疆 · 东罗马与萨珊争锋",
+      "region": "mediterranean",
+      "year": 533,
+      "eraName": "东罗马查士丁尼七年",
+      "description": "公元533年，东罗马皇帝查士丁尼一世与萨珊波斯签下「永恒和约」后，命常胜名将贝利撒留率铁甲骑兵跨海远征北非汪达尔与意大利东哥特王国，意图重现罗马环地中海荣光。",
+      "author": "列国纪 M3 热更资料片",
+      "isOfficial": true,
+      "provinceCount": 220,
+      "nations": [
+        {
+          "id": "east_rome",
+          "name": "东罗马帝国",
+          "shortName": "东罗马",
+          "color": "#8C2E62",
+          "culture": "greek",
+          "religion": "orthodox",
+          "polity": "Empire",
+          "style": "empire",
+          "capitalLon": 28.98,
+          "capitalLat": 41.01,
+          "capitalName": "君士坦丁堡",
+          "anchors": [
+            { "lon": 29.92, "lat": 31.20, "provinceName": "亚历山大", "weight": 1.3 },
+            { "lon": 36.16, "lat": 36.20, "provinceName": "安条克", "weight": 1.2 },
+            { "lon": 23.73, "lat": 37.98, "provinceName": "雅典", "weight": 1.1 }
+          ],
+          "rulerName": "查士丁尼一世",
+          "rulerTitle": "奥古斯都",
+          "rulerMilitary": 88,
+          "rulerAdmin": 96,
+          "rulerDiplo": 90,
+          "rulerCharisma": 86,
+          "rulerTraits": []
+        },
+        {
+          "id": "sassanid",
+          "name": "萨珊波斯帝国",
+          "shortName": "萨珊",
+          "color": "#B8842E",
+          "culture": "turkic",
+          "religion": "islam",
+          "polity": "Empire",
+          "style": "empire",
+          "capitalLon": 44.58,
+          "capitalLat": 33.09,
+          "capitalName": "泰西封",
+          "anchors": [
+            { "lon": 51.39, "lat": 35.69, "provinceName": "雷伊", "weight": 1.2 },
+            { "lon": 43.13, "lat": 36.34, "provinceName": "尼西比斯", "weight": 1.1 }
+          ],
+          "rulerName": "库思老一世",
+          "rulerTitle": "万王之王",
+          "rulerMilitary": 92,
+          "rulerAdmin": 92,
+          "rulerDiplo": 88,
+          "rulerCharisma": 90,
+          "rulerTraits": []
+        },
+        {
+          "id": "vandal",
+          "name": "汪达尔王国",
+          "shortName": "汪达尔",
+          "color": "#3C6E7C",
+          "culture": "german",
+          "religion": "catholic",
+          "polity": "Kingdom",
+          "style": "feudal",
+          "capitalLon": 10.32,
+          "capitalLat": 36.85,
+          "capitalName": "迦太基",
+          "anchors": [
+            { "lon": 3.06, "lat": 36.75, "provinceName": "希波", "weight": 1.1 }
+          ],
+          "rulerName": "盖利默",
+          "rulerTitle": "国王",
+          "rulerMilitary": 74,
+          "rulerAdmin": 66,
+          "rulerDiplo": 68,
+          "rulerCharisma": 72,
+          "rulerTraits": []
+        },
+        {
+          "id": "ostrogoth",
+          "name": "东哥特王国",
+          "shortName": "东哥特",
+          "color": "#A65336",
+          "culture": "german",
+          "religion": "catholic",
+          "polity": "Kingdom",
+          "style": "feudal",
+          "capitalLon": 12.20,
+          "capitalLat": 44.42,
+          "capitalName": "拉文纳",
+          "anchors": [
+            { "lon": 12.50, "lat": 41.90, "provinceName": "罗马", "weight": 1.3 },
+            { "lon": 9.19, "lat": 45.46, "provinceName": "米兰", "weight": 1.1 }
+          ],
+          "rulerName": "狄奥多哈德",
+          "rulerTitle": "国王",
+          "rulerMilitary": 78,
+          "rulerAdmin": 72,
+          "rulerDiplo": 74,
+          "rulerCharisma": 74,
+          "rulerTraits": []
+        },
+        {
+          "id": "frank_533",
+          "name": "法兰克王国",
+          "shortName": "法兰克",
+          "color": "#375B8C",
+          "culture": "french",
+          "religion": "catholic",
+          "polity": "Kingdom",
+          "style": "feudal",
+          "capitalLon": 2.35,
+          "capitalLat": 48.86,
+          "capitalName": "巴黎",
+          "anchors": [
+            { "lon": 4.83, "lat": 45.76, "provinceName": "里昂", "weight": 1.2 }
+          ],
+          "rulerName": "克洛泰尔一世",
+          "rulerTitle": "国王",
+          "rulerMilitary": 82,
+          "rulerAdmin": 74,
+          "rulerDiplo": 76,
+          "rulerCharisma": 80,
+          "rulerTraits": []
+        },
+        {
+          "id": "visigoth",
+          "name": "西哥特王国",
+          "shortName": "西哥特",
+          "color": "#B5853E",
+          "culture": "spanish",
+          "religion": "catholic",
+          "polity": "Kingdom",
+          "style": "feudal",
+          "capitalLon": -3.70,
+          "capitalLat": 40.42,
+          "capitalName": "托莱多",
+          "anchors": [
+            { "lon": -5.98, "lat": 37.39, "provinceName": "塞维利亚", "weight": 1.1 }
+          ],
+          "rulerName": "狄乌迪斯",
+          "rulerTitle": "国王",
+          "rulerMilitary": 76,
+          "rulerAdmin": 74,
+          "rulerDiplo": 72,
+          "rulerCharisma": 75,
+          "rulerTraits": []
+        }
+      ],
+      "openingWars": [
+        { "attackerId": "east_rome", "defenderId": "vandal", "casusBelli": "贝利撒留跨海光复北非" }
+      ],
+      "openingAlliances": [],
+      "tags": ["古典晚期", "地中海", "东罗马", "热更资料片"],
+      "rebelMode": "historical",
+      "eraOverride": "antiquity"
+    }
+  ]
+}

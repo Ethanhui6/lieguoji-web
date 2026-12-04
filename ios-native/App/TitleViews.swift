@@ -334,7 +334,7 @@ struct TitleView: View {
                                 InkIcon(glyph: .chronicle, size: 16, weight: 1.75).foregroundStyle(Theme.seal)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text("真实历史剧本").font(Theme.serif(14.5)).foregroundStyle(Theme.ink)
-                                    Text("12 卷史诗格局").font(Theme.sans(11)).foregroundStyle(Theme.ink2)
+                                    Text("\(HistoricalScenarios.allScenarios.count) 卷史诗格局").font(Theme.sans(11)).foregroundStyle(Theme.ink2)
                                 }
                                 Spacer(minLength: 0)
                             }

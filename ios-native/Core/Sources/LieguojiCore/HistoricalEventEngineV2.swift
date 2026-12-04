@@ -90,7 +90,7 @@ extension HistoricalEvents {
         let list = events ?? allEvents
         var issues = [ValidationIssue]()
         let officialScenarioMap = Dictionary(
-            uniqueKeysWithValues: HistoricalScenarios.officialScenarios.map { ($0.id, Set($0.nations.map(\.id))) }
+            uniqueKeysWithValues: HistoricalScenarios.allScenarios.map { ($0.id, Set($0.nations.map(\.id))) }
         )
         // 允许事件运行期动态创建的史实傀儡/分裂政权 specId
         let runtimeDynamicSpecs: Set<String> = [

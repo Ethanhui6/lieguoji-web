@@ -1,0 +1,140 @@
+{
+  "packVersion": 1,
+  "packId": "hotpack_v15_events_v22",
+  "events": [
+    {
+      "id": "v22_ext_china_kunlun_pass_1939",
+      "scenarioIds": ["china_1931"],
+      "triggerYear": 1939,
+      "triggerMonth": 12,
+      "minDay": 150,
+      "title": "昆仑关大捷 · 机械化第5军",
+      "headline": "中国首支机械化精锐强攻广西天险昆仑关，重创钢军第五师团",
+      "dateLabel": "1939年12月",
+      "body": "日军登陆钦州湾企图切断桂越国际交通线，第5军机械化部队在杜聿明率领下冒严寒仰攻昆仑关天险，予敌第五师团毁灭性打击。",
+      "effectSummary": "国民政府获得机械化攻城加成与士气提振",
+      "illustration": "scroll_changsha_1939",
+      "actorSpecId": "roc",
+      "targetSpecId": "japan",
+      "choices": [
+        { "title": "精锐强攻夺回桂南门户", "subtitle": "史实 · 显著提升士气与反攻力", "isHistorical": true, "effectCode": "buff:roc:120:16:12:昆仑关铁军|morale:roc:12" },
+        { "title": "节蓄机械化力量转守衡阳", "subtitle": "稳健 · 强化要地防务与军费", "isHistorical": false, "effectCode": "fortify:roc:2|gold:roc:600" }
+      ],
+      "conditions": [
+        { "type": "atWar", "specId": "roc", "otherSpecId": "japan" },
+        { "type": "nationAlive", "specId": "roc" }
+      ]
+    },
+    {
+      "id": "v22_ext_ww2_atlantic_convoys_1941",
+      "scenarioIds": ["ww2_europe_1939"],
+      "triggerYear": 1941,
+      "triggerMonth": 5,
+      "minDay": 140,
+      "title": "大西洋护航舰队重组",
+      "headline": "皇家海军启用护航驱逐群与高频测向仪反制潜艇狼群",
+      "dateLabel": "1941年春",
+      "body": "面对德军潜艇狼群对北美补给线的绞杀，英国海军部全面整编护航编队并部署远程巡逻机，稳住不列颠海上生命线。",
+      "effectSummary": "大英帝国国库与海战反潜效率同步提升",
+      "illustration": "scroll_britain_1940",
+      "actorSpecId": "uk",
+      "targetSpecId": "germany",
+      "choices": [
+        { "title": "全力扩编北大西洋护航舰队", "subtitle": "史实 · 保卫海运与工业产能", "isHistorical": true, "effectCode": "gold:uk:900|ic:uk:15|morale:uk:8" },
+        { "title": "抽调护航力量增援地中海", "subtitle": "激进 · 强化南线突击", "isHistorical": false, "effectCode": "buff:uk:100:14:12:地中海特遣舰队" }
+      ],
+      "conditions": [
+        { "type": "atWar", "specId": "uk", "otherSpecId": "germany" }
+      ]
+    },
+    {
+      "id": "v22_ext_sanguo_hefei_100k_215",
+      "scenarioIds": ["sanguo_208"],
+      "triggerYear": 215,
+      "triggerMonth": 8,
+      "minDay": 120,
+      "title": "逍遥津八百破十万",
+      "headline": "张辽率敢死精骑突袭逍遥津渡口，江东大军阵脚骤乱",
+      "dateLabel": "建安二十年秋",
+      "body": "孙权趁曹操西征汉中亲率大军围攻合肥，守将张辽、李典以八百铁骑清晨突阵，威震江东令小儿止啼。",
+      "effectSummary": "曹操集团合肥防线士气与野战锐气大振",
+      "illustration": "scroll_guandu_200",
+      "actorSpecId": "caowei",
+      "targetSpecId": "sunwu",
+      "choices": [
+        { "title": "张辽死士突阵挫敌锐气", "subtitle": "史实 · 稳固淮南防线", "isHistorical": true, "effectCode": "buff:caowei:100:18:14:威震逍遥津|fortify:caowei:2" },
+        { "title": "紧闭城门固守待援", "subtitle": "稳健 · 节省兵源补充粮饷", "isHistorical": false, "effectCode": "fortify:caowei:3|gold:caowei:500" }
+      ],
+      "conditions": [
+        { "type": "atWar", "specId": "caowei", "otherSpecId": "sunwu" }
+      ]
+    },
+    {
+      "id": "v22_ext_sengoku_kizugawaguchi_1578",
+      "scenarioIds": ["sengoku_1560"],
+      "triggerYear": 1578,
+      "triggerMonth": 11,
+      "minDay": 160,
+      "title": "第二次木津川口铁甲船",
+      "headline": "九鬼水军六艘巨型铁甲安宅船出阵大阪湾，打破毛利水军封锁",
+      "dateLabel": "天正六年冬",
+      "body": "织田信长命九鬼嘉隆打造披覆铁板、搭载大筒的巨型铁甲船，在木津川口大破村上毛利水军焙烙火矢，夺得濑户内海制海权。",
+      "effectSummary": "织田家获得海权突破与士气激励",
+      "illustration": "event_sengoku_gun",
+      "actorSpecId": "oda",
+      "targetSpecId": "mori",
+      "choices": [
+        { "title": "造巨舰披铁甲击破水军封锁", "subtitle": "史实 · 决胜大阪湾", "isHistorical": true, "effectCode": "buff:oda:120:18:14:九鬼铁甲水军|morale:oda:12" },
+        { "title": "专注陆路推进播磨战线", "subtitle": "稳健 · 增补陆军兵源", "isHistorical": false, "effectCode": "manpower:oda:18000|gold:oda:500" }
+      ],
+      "conditions": [
+        { "type": "nationAlive", "specId": "oda" },
+        { "type": "nationAlive", "specId": "mori" }
+      ]
+    },
+    {
+      "id": "v22_ext_punic_syracuse_archimedes_213bce",
+      "scenarioIds": ["rome_218bce"],
+      "triggerYear": -213,
+      "triggerMonth": 6,
+      "minDay": 160,
+      "title": "叙拉古攻防 · 阿基米德奇械",
+      "headline": "西西里名城以巨型起重爪与投石奇械重创罗马攻城舰队",
+      "dateLabel": "公元前213年夏",
+      "body": "罗马执政官马塞卢斯海陆夹击叙拉古，城内学者阿基米德设计的杠杆铁爪与远距投石机令罗马战船屡屡折戟沉沙。",
+      "effectSummary": "罗马攻城受挫或强行破城后充盈国库",
+      "illustration": "scroll_jutland_1916",
+      "actorSpecId": "rome",
+      "targetSpecId": "carthage",
+      "choices": [
+        { "title": "久围断粮智取西西里重镇", "subtitle": "史实 · 稳固地中海粮仓", "isHistorical": true, "effectCode": "gold:rome:700|stability:rome:8" },
+        { "title": "重赏强攻不惜代价破城", "subtitle": "激进 · 提速战局但耗军费", "isHistorical": false, "effectCode": "buff:rome:90:16:12:西西里强攻令|morale:rome:10" }
+      ],
+      "conditions": [
+        { "type": "atWar", "specId": "rome", "otherSpecId": "carthage" }
+      ]
+    },
+    {
+      "id": "v22_ext_mingqing_li_dingguo_liangjue_1652",
+      "scenarioIds": ["ming_qing_1644"],
+      "triggerYear": 1652,
+      "triggerMonth": 7,
+      "minDay": 260,
+      "title": "两蹶名王 · 西南大捷",
+      "headline": "晋王李定国率象阵精兵连克桂林衡阳，天下为之震动",
+      "dateLabel": "永历六年夏",
+      "body": "南明与大西义师整合后由李定国统兵东出湖广桂林，奇兵连下重镇重创清军南路统帅，一度令江南复明声浪高涨。",
+      "effectSummary": "南明抗清士气与反攻锐气大幅回升",
+      "illustration": "scroll_changsha_1939",
+      "actorSpecId": "nanming",
+      "targetSpecId": "qing",
+      "choices": [
+        { "title": "乘胜东出湖广会师江南", "subtitle": "史实 · 提振全国抗清士气", "isHistorical": true, "effectCode": "buff:nanming:140:22:14:两蹶名王威震天下|morale:nanming:16" },
+        { "title": "深耕滇黔稳固大后方", "subtitle": "稳健 · 筑垒蓄兵", "isHistorical": false, "effectCode": "fortify:nanming:3|manpower:nanming:30000" }
+      ],
+      "conditions": [
+        { "type": "atWar", "specId": "nanming", "otherSpecId": "qing" }
+      ]
+    }
+  ]
+}

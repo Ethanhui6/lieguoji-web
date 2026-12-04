@@ -1573,6 +1573,42 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         }
     }
 
+    /// v22.0.0（Stage M3）：按单个模块精准卸载本地磁盘缓存以释放手机空间，不影响其余已同步模块。
+    func removeModule(_ moduleId: String) {
+        guard !updating else { return }
+        let dirMap: [String: String] = [
+            "hd-meshes": "HDMeshes",
+            "relief-tiles": "ReliefTiles",
+            "encyclopedia": "Encyclopedia",
+            "era-units": "EraUnits",
+            "event-scrolls": "EventScrolls",
+            "general-portraits": "GeneralPortraits",
+            "audio-hd": "AudioHD",
+        ]
+        guard let folder = dirMap[moduleId] else { return }
+        let targetDir = Self.rootURL.appendingPathComponent(folder, isDirectory: true)
+        try? FileManager.default.removeItem(at: targetDir)
+        let prefix = "\(folder)/"
+        installedHashes = installedHashes.filter { !$0.key.hasPrefix(prefix) }
+        saveInstalledIndex()
+        UserDefaults.standard.removeObject(forKey: "hotpack.moduleVersion.\(moduleId)")
+        if let m = manifest {
+            let fm = FileManager.default
+            var remain: [HotPackFile] = []
+            var remainBytes: Int64 = 0
+            for f in m.files {
+                let dst = Self.rootURL.appendingPathComponent(f.path)
+                if installedHashes[f.path] == f.sha256, fm.fileExists(atPath: dst.path) { continue }
+                remain.append(f)
+                remainBytes += f.size
+            }
+            pendingFiles = remain
+            pendingBytes = remainBytes
+        }
+        reloadHotContent()
+        statusMessage = "已释放模块「\(folder)」本地空间，需要时可随时重新勾选同步"
+    }
+
     /// 清除本地热更缓存（排错或释放空间用）
     func clearCache() {
         updateGeneration &+= 1
@@ -1628,6 +1664,20 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             HistoricalBasemaps.applyCityNameOverrides(map)
         }
 
+        // v22.0.0（Stage M3）：自动热挂载外部 JSON 历史剧本扩展包与 DAG 校验外部事件包
+        let contentDir = Self.rootURL.appendingPathComponent("Content", isDirectory: true)
+        if let contentFiles = try? fm.contentsOfDirectory(at: contentDir, includingPropertiesForKeys: nil) {
+            for u in contentFiles.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                let name = u.lastPathComponent
+                guard name.hasSuffix(".json"), let raw = try? Data(contentsOf: u), !raw.isEmpty else { continue }
+                if name.hasPrefix("historical-scenarios") {
+                    _ = HistoricalScenarios.loadExternalScenarioPack(jsonData: raw)
+                } else if name.hasPrefix("events-pack") {
+                    _ = HistoricalEvents.loadExternalEventPack(jsonData: raw)
+                }
+            }
+        }
+
         // 1. 挂载 6 时代高清兵模贴图目录并清理 Metal 兵模缓存
         let eraUnitsURL = Self.rootURL.appendingPathComponent("EraUnits", isDirectory: true)
         var isDir: ObjCBool = false
@@ -1675,6 +1725,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             if fm.fileExists(atPath: erasDir.path) {
                 HistoricalErasCatalog.loadDirectory(erasDir)
             }
+            _ = EncyclopediaIndex.shared.rebuild(hotPackRoot: root)
             DispatchQueue.main.async {
                 HotPackManager.shared.refreshActiveAssetReport()
                 GameFeel.shared.reloadAudioEngine()
@@ -1747,17 +1798,24 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             ? "云热更规则 v\(rulesVer) 已实装生效（含 \(overrideCnt) 条地名修正、平衡参数与 \(verifiedFiles) 项 SHA256 核验资源）"
             : "尚未拉取云热更规则 · 联网后自动免换包生效"
 
+        let totalScenarios = HistoricalScenarios.allScenarios.count
+        let totalEvents = HistoricalEvents.allEvents.count + HistoricalScenarios.expansionScenarioEvents.count
+        let encStats = EncyclopediaIndex.shared.stats
+        let cdnTag = (CloudConfig.shared.assetCDNBase?.isEmpty == false) ? "COS/R2 专属对象存储直连" : "多路国内边缘镜像"
+        let contentExpansionDetail = "\(totalScenarios) 部历史剧本 · \(totalEvents) 条 DAG 校验事件 · \(max(cityCount, encStats.totalEntries)) 条全典词条（\(cdnTag)）"
+
         let rows: [ActiveAssetCheck] = [
             ActiveAssetCheck(id: "hot-rules", title: "云端热更规则、平衡与城市译名覆写（实效核验）", detail: rulesDetail, active: rulesVer > 0, sizeBytes: Int64(max(0, verifiedFiles) * 1024)),
-            ActiveAssetCheck(id: "hd-meshes", title: "60K / 120K 精绘拓扑与 12 剧本 GIS 国界", detail: meshDetail, active: has60k || has120k, sizeBytes: meshStat.bytes),
+            ActiveAssetCheck(id: "m3-content", title: "历史剧本资料片、DAG 事件包与全典索引", detail: contentExpansionDetail, active: true, sizeBytes: 0),
+            ActiveAssetCheck(id: "hd-meshes", title: "60K / 120K 精绘拓扑与历史战区 GIS 国界", detail: meshDetail, active: has60k || has120k, sizeBytes: meshStat.bytes),
             ActiveAssetCheck(id: "relief-tiles", title: "25.6K 真实山川河流 GPU 地形瓦片", detail: tileDetail, active: tileSummary.regions > 0, sizeBytes: tileSummary.bytes),
-            ActiveAssetCheck(id: "encyclopedia", title: "100% 纯中文 15,000+ 城市与名将大典", detail: encDetail, active: encActive, sizeBytes: encStat.bytes),
+            ActiveAssetCheck(id: "encyclopedia", title: "100% 纯中文全球城市与名将大典", detail: encDetail, active: encActive, sizeBytes: encStat.bytes),
             ActiveAssetCheck(id: "era-units", title: "6 时代高清兵模与战舰贴图", detail: unitDetail, active: unitStat.files > 0, sizeBytes: unitStat.bytes),
-            ActiveAssetCheck(id: "event-scrolls", title: "50+ 真实历史大事件战史画卷", detail: scrollDetail, active: scrollStat.files > 0, sizeBytes: scrollStat.bytes),
-            ActiveAssetCheck(id: "general-portraits", title: "48 位真实名将与统帅肖像徽章", detail: portraitDetail, active: portraitStat.files > 0, sizeBytes: portraitStat.bytes),
+            ActiveAssetCheck(id: "event-scrolls", title: "52+ 幅真实历史大事件战史画卷", detail: scrollDetail, active: scrollStat.files > 0, sizeBytes: scrollStat.bytes),
+            ActiveAssetCheck(id: "general-portraits", title: "48+ 位真实名将与统帅肖像徽章", detail: portraitDetail, active: portraitStat.files > 0, sizeBytes: portraitStat.bytes),
             ActiveAssetCheck(id: "audio-hd", title: "v8 工作室物理建模重制交响与实感拟音", detail: audioDetail, active: hasStudioV8, sizeBytes: audioStat.bytes),
         ]
         activeAssetReport = rows
-        mountedActiveBytes = rows.dropFirst().reduce(0) { $0 + $1.sizeBytes }
+        mountedActiveBytes = rows.dropFirst(2).reduce(0) { $0 + $1.sizeBytes }
     }
 }

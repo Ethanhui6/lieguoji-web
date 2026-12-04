@@ -323,14 +323,14 @@ public enum HistoricalScenarios {
     }
 
     public static func scenario(id: String) -> HistoricalScenario? {
-        officialScenarios.first { $0.id == id }
+        allScenarios.first { $0.id == id }
     }
 
     public static func scenarios(for region: HistoricalRegion) -> [HistoricalScenario] {
-        officialScenarios.filter { $0.region == region }
+        allScenarios.filter { $0.region == region }
     }
 
-    /// v17.1.0：各历史剧本的史实永久中立国集合（瑞士在所有近现代欧洲剧本均永久武装中立；
+    /// v17.1.0 / v22.0.0：各历史剧本的史实永久中立国集合（瑞士在所有近现代欧洲剧本均永久武装中立；
     /// 史实路线下亦保障瑞典、爱尔兰、葡萄牙、西班牙、土耳其等历史中立国不被反霸包围网或随机外交拖入大战）。
     public static func permanentNeutralSpecs(for scenarioId: String) -> Set<String> {
         switch scenarioId {
@@ -338,6 +338,8 @@ public enum HistoricalScenarios {
             return ["switzerland", "sweden", "ireland", "portugal", "spain", "turkey"]
         case "ww1_1914":
             return ["switzerland", "netherlands", "spain", "sweden", "norway", "denmark"]
+        case "europe_1870":
+            return ["switzerland_1870", "belgium_1870", "netherlands_1870", "sweden_1870", "denmark_1870"]
         case "china_1931":
             return ["tibet"]
         default:

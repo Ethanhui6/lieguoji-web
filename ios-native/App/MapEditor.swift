@@ -1668,7 +1668,7 @@ private struct EditorHistoricalPickerSheet: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                SheetHeader(title: "历史底图", subtitle: "一键铺展真实世界地理轮廓，或载入 \(HistoricalScenarios.officialScenarios.count) 套官方剧本起稿", seal: "舆")
+                SheetHeader(title: "历史底图", subtitle: "一键铺展真实世界地理轮廓，或载入 \(HistoricalScenarios.allScenarios.count) 套官方剧本起稿", seal: "舆")
 
                 SectionLabel("七大真实地理底图")
                 Group2 {
@@ -1688,9 +1688,9 @@ private struct EditorHistoricalPickerSheet: View {
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
 
-                SectionLabel("官方历史剧本起稿（\(HistoricalScenarios.officialScenarios.count) 套）")
+                SectionLabel("官方历史剧本起稿（\(HistoricalScenarios.allScenarios.count) 套）")
                 Group2 {
-                    ForEach(Array(HistoricalScenarios.officialScenarios.enumerated()), id: \.element.id) { idx, sc in
+                    ForEach(Array(HistoricalScenarios.allScenarios.enumerated()), id: \.element.id) { idx, sc in
                         AlignedMetaRow(
                             label: sc.title,
                             value: "\(sc.yearDisplayText) · \(sc.nations.count)国",
@@ -1701,7 +1701,7 @@ private struct EditorHistoricalPickerSheet: View {
                             isPresented = false
                             editor.applyHistoricalScenario(sc)
                         }
-                        if idx < HistoricalScenarios.officialScenarios.count - 1 { Divider2() }
+                        if idx < HistoricalScenarios.allScenarios.count - 1 { Divider2() }
                     }
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)

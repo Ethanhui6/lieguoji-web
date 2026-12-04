@@ -81,7 +81,7 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "song_632", name: "宋国", shortName: "宋", color: "#C89D3C",
-                culture: "chinese", religion: "confucian", polity: "Duchy", style: "feudal",
+                culture: "chinese", religion: "confucian", polity: "Kingdom", style: "feudal",
                 capitalLon: 115.65, capitalLat: 34.41, capitalName: "商丘",
                 anchors: [
                     HistoricalAnchor(lon: 117.18, lat: 34.26, provinceName: "彭城", weight: 1.1),
@@ -90,7 +90,7 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "zheng_632", name: "郑国", shortName: "郑", color: "#8C6239",
-                culture: "chinese", religion: "confucian", polity: "Duchy", style: "feudal",
+                culture: "chinese", religion: "confucian", polity: "Kingdom", style: "feudal",
                 capitalLon: 113.74, capitalLat: 34.39, capitalName: "新郑",
                 anchors: [
                     HistoricalAnchor(lon: 112.45, lat: 34.62, provinceName: "洛邑", weight: 1.15),
@@ -99,7 +99,7 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "lu_632", name: "鲁国", shortName: "鲁", color: "#5C7C47",
-                culture: "chinese", religion: "confucian", polity: "Duchy", style: "feudal",
+                culture: "chinese", religion: "confucian", polity: "Kingdom", style: "feudal",
                 capitalLon: 116.99, capitalLat: 35.59, capitalName: "曲阜",
                 anchors: [],
                 rulerName: "姬申", rulerTitle: "鲁僖公", rulerMilitary: 66, rulerAdmin: 84, rulerDiplo: 80, rulerCharisma: 80
@@ -174,7 +174,7 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "xiongnu_133", name: "匈奴帝国", shortName: "匈奴", color: "#4A5568",
-                culture: "steppe", religion: "tengri", polity: "Khaganate", style: "horde",
+                culture: "mongol", religion: "tengri", polity: "Tribal", style: "horde",
                 capitalLon: 106.90, capitalLat: 47.92, capitalName: "龙城",
                 anchors: [
                     HistoricalAnchor(lon: 111.67, lat: 40.82, provinceName: "单于庭", weight: 1.35),
@@ -221,7 +221,7 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "wusun_133", name: "乌孙国", shortName: "乌孙", color: "#B7791F",
-                culture: "steppe", religion: "tengri", polity: "Khaganate", style: "horde",
+                culture: "mongol", religion: "tengri", polity: "Tribal", style: "horde",
                 capitalLon: 81.32, capitalLat: 43.92, capitalName: "赤谷城",
                 anchors: [
                     HistoricalAnchor(lon: 87.62, lat: 43.82, provinceName: "庭州", weight: 1.2),
@@ -230,11 +230,12 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "xiyu_133", name: "西域诸国", shortName: "西域", color: "#C05621",
-                culture: "persian", religion: "buddhism", polity: "Confederation", style: "confederation",
+                culture: "persian", religion: "buddhism", polity: "Federation", style: "confederation",
                 capitalLon: 75.99, capitalLat: 39.47, capitalName: "疏勒",
                 anchors: [
                     HistoricalAnchor(lon: 82.96, lat: 41.72, provinceName: "龟兹", weight: 1.25),
                     HistoricalAnchor(lon: 79.92, lat: 37.11, provinceName: "于阗", weight: 1.2),
+                    HistoricalAnchor(lon: 89.19, lat: 42.95, provinceName: "楼兰", weight: 1.05),
                 ],
                 rulerName: "西域都尉", rulerTitle: "国主", rulerMilitary: 72, rulerAdmin: 78, rulerDiplo: 82, rulerCharisma: 76
             ),
@@ -275,7 +276,7 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "liao_936", name: "大辽帝国", shortName: "辽", color: "#B8860B",
-                culture: "steppe", religion: "buddhism", polity: "Empire", style: "empire",
+                culture: "mongol", religion: "buddhism", polity: "Empire", style: "empire",
                 capitalLon: 116.38, capitalLat: 39.90, capitalName: "燕京",
                 anchors: [
                     HistoricalAnchor(lon: 113.30, lat: 40.08, provinceName: "云州", weight: 1.3),
@@ -343,7 +344,7 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "jingnan_936", name: "荆南", shortName: "荆南", color: "#8D99AE",
-                culture: "chinese", religion: "confucian", polity: "Duchy", style: "feudal",
+                culture: "chinese", religion: "confucian", polity: "Kingdom", style: "feudal",
                 capitalLon: 112.24, capitalLat: 30.33, capitalName: "江陵",
                 anchors: [],
                 rulerName: "高从诲", rulerTitle: "南平王", rulerMilitary: 66, rulerAdmin: 78, rulerDiplo: 88, rulerCharisma: 76
@@ -385,13 +386,18 @@ extension HistoricalScenarios {
                 culture: "chinese", religion: "confucian", polity: "Empire", style: "empire",
                 capitalLon: 116.40, capitalLat: 39.90, capitalName: "北京",
                 anchors: [
-                    HistoricalAnchor(lon: 113.26, lat: 23.13, provinceName: "广州", weight: 1.45),
-                    HistoricalAnchor(lon: 118.78, lat: 32.06, provinceName: "南京", weight: 1.4),
-                    HistoricalAnchor(lon: 121.47, lat: 31.23, provinceName: "上海", weight: 1.3),
-                    HistoricalAnchor(lon: 117.20, lat: 39.13, provinceName: "天津", weight: 1.3),
-                    HistoricalAnchor(lon: 123.43, lat: 41.80, provinceName: "奉天", weight: 1.25),
-                    HistoricalAnchor(lon: 114.30, lat: 30.59, provinceName: "武昌", weight: 1.25),
-                    HistoricalAnchor(lon: 104.07, lat: 30.67, provinceName: "成都", weight: 1.2),
+                    HistoricalAnchor(lon: 113.26, lat: 23.13, provinceName: "广州", weight: 1.5),
+                    HistoricalAnchor(lon: 118.78, lat: 32.06, provinceName: "南京", weight: 1.45),
+                    HistoricalAnchor(lon: 121.47, lat: 31.23, provinceName: "上海", weight: 1.35),
+                    HistoricalAnchor(lon: 117.20, lat: 39.13, provinceName: "天津", weight: 1.35),
+                    HistoricalAnchor(lon: 123.43, lat: 41.80, provinceName: "奉天", weight: 1.35),
+                    HistoricalAnchor(lon: 126.64, lat: 45.75, provinceName: "哈尔滨", weight: 1.3),
+                    HistoricalAnchor(lon: 114.30, lat: 30.59, provinceName: "武昌", weight: 1.3),
+                    HistoricalAnchor(lon: 104.07, lat: 30.67, provinceName: "成都", weight: 1.3),
+                    HistoricalAnchor(lon: 121.56, lat: 25.03, provinceName: "台北", weight: 1.15),
+                    HistoricalAnchor(lon: 102.71, lat: 25.04, provinceName: "昆明", weight: 1.25),
+                    HistoricalAnchor(lon: 108.94, lat: 34.27, provinceName: "西安", weight: 1.3),
+                    HistoricalAnchor(lon: 106.90, lat: 47.92, provinceName: "库伦", weight: 1.2),
                 ],
                 rulerName: "爱新觉罗·旻宁", rulerTitle: "道光皇帝", rulerMilitary: 68, rulerAdmin: 76, rulerDiplo: 68, rulerCharisma: 74
             ),
@@ -400,20 +406,22 @@ extension HistoricalScenarios {
                 culture: "english", religion: "protestant", polity: "Empire", style: "constitutional",
                 capitalLon: 88.36, capitalLat: 22.57, capitalName: "加尔各答",
                 anchors: [
-                    HistoricalAnchor(lon: 103.82, lat: 1.35, provinceName: "新加坡", weight: 1.4),
-                    HistoricalAnchor(lon: 114.17, lat: 22.28, provinceName: "香港", weight: 1.3),
-                    HistoricalAnchor(lon: 96.16, lat: 16.84, provinceName: "仰光", weight: 1.15),
+                    HistoricalAnchor(lon: 103.82, lat: 1.35, provinceName: "新加坡", weight: 1.35),
+                    HistoricalAnchor(lon: 100.33, lat: 5.41, provinceName: "槟城", weight: 1.1),
+                    HistoricalAnchor(lon: 96.16, lat: 16.84, provinceName: "仰光", weight: 1.1),
+                    HistoricalAnchor(lon: 114.17, lat: 22.28, provinceName: "香港", weight: 0.58),
                 ],
                 rulerName: "维多利亚", rulerTitle: "大英女王", rulerMilitary: 92, rulerAdmin: 92, rulerDiplo: 94, rulerCharisma: 90
             ),
             HistoricalNationSpec(
                 id: "tokugawa_1840", name: "江户幕府", shortName: "日", color: "#3B5998",
-                culture: "japanese", religion: "shinto", polity: "Shogunate", style: "feudal",
+                culture: "japanese", religion: "shinto", polity: "Kingdom", style: "feudal",
                 capitalLon: 139.69, capitalLat: 35.69, capitalName: "江户",
                 anchors: [
                     HistoricalAnchor(lon: 135.77, lat: 35.01, provinceName: "京都", weight: 1.3),
                     HistoricalAnchor(lon: 135.50, lat: 34.69, provinceName: "大坂", weight: 1.25),
                     HistoricalAnchor(lon: 129.87, lat: 32.75, provinceName: "长崎", weight: 1.2),
+                    HistoricalAnchor(lon: 140.73, lat: 41.77, provinceName: "箱馆", weight: 1.15),
                 ],
                 rulerName: "德川家庆", rulerTitle: "征夷大将军", rulerMilitary: 72, rulerAdmin: 78, rulerDiplo: 70, rulerCharisma: 74
             ),
@@ -493,11 +501,15 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 117.20, lat: 39.13, provinceName: "天津", weight: 1.4),
                     HistoricalAnchor(lon: 122.12, lat: 37.51, provinceName: "威海卫", weight: 1.45),
                     HistoricalAnchor(lon: 121.26, lat: 38.81, provinceName: "旅顺", weight: 1.45),
-                    HistoricalAnchor(lon: 123.43, lat: 41.80, provinceName: "奉天", weight: 1.3),
-                    HistoricalAnchor(lon: 121.47, lat: 31.23, provinceName: "上海", weight: 1.3),
+                    HistoricalAnchor(lon: 123.43, lat: 41.80, provinceName: "奉天", weight: 1.35),
+                    HistoricalAnchor(lon: 126.64, lat: 45.75, provinceName: "哈尔滨", weight: 1.3),
+                    HistoricalAnchor(lon: 121.47, lat: 31.23, provinceName: "上海", weight: 1.35),
                     HistoricalAnchor(lon: 121.56, lat: 25.03, provinceName: "台北", weight: 1.25),
-                    HistoricalAnchor(lon: 114.30, lat: 30.59, provinceName: "武昌", weight: 1.2),
-                    HistoricalAnchor(lon: 113.26, lat: 23.13, provinceName: "广州", weight: 1.2),
+                    HistoricalAnchor(lon: 114.30, lat: 30.59, provinceName: "武昌", weight: 1.3),
+                    HistoricalAnchor(lon: 113.26, lat: 23.13, provinceName: "广州", weight: 1.5),
+                    HistoricalAnchor(lon: 104.07, lat: 30.67, provinceName: "成都", weight: 1.3),
+                    HistoricalAnchor(lon: 108.94, lat: 34.27, provinceName: "西安", weight: 1.3),
+                    HistoricalAnchor(lon: 106.90, lat: 47.92, provinceName: "库伦", weight: 1.2),
                 ],
                 rulerName: "爱新觉罗·载湉", rulerTitle: "光绪皇帝", rulerMilitary: 74, rulerAdmin: 76, rulerDiplo: 74, rulerCharisma: 78
             ),
@@ -509,7 +521,8 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 132.45, lat: 34.39, provinceName: "广岛", weight: 1.35),
                     HistoricalAnchor(lon: 135.50, lat: 34.69, provinceName: "大阪", weight: 1.25),
                     HistoricalAnchor(lon: 129.72, lat: 33.17, provinceName: "佐世保", weight: 1.3),
-                    HistoricalAnchor(lon: 141.35, lat: 43.06, provinceName: "札幌", weight: 1.1),
+                    HistoricalAnchor(lon: 141.35, lat: 43.06, provinceName: "札幌", weight: 1.2),
+                    HistoricalAnchor(lon: 127.68, lat: 26.21, provinceName: "那霸", weight: 1.0),
                 ],
                 rulerName: "睦仁", rulerTitle: "明治天皇", rulerMilitary: 92, rulerAdmin: 90, rulerDiplo: 88, rulerCharisma: 90
             ),
@@ -519,7 +532,7 @@ extension HistoricalScenarios {
                 capitalLon: 126.98, capitalLat: 37.57, capitalName: "汉城",
                 anchors: [
                     HistoricalAnchor(lon: 125.76, lat: 39.04, provinceName: "平壤", weight: 1.4),
-                    HistoricalAnchor(lon: 129.08, lat: 35.18, provinceName: "釜山", weight: 1.2),
+                    HistoricalAnchor(lon: 129.08, lat: 35.18, provinceName: "釜山", weight: 1.25),
                 ],
                 rulerName: "李熙", rulerTitle: "朝鲜高宗", rulerMilitary: 62, rulerAdmin: 70, rulerDiplo: 72, rulerCharisma: 70
             ),
@@ -536,10 +549,11 @@ extension HistoricalScenarios {
             HistoricalNationSpec(
                 id: "uk_1894", name: "大英帝国", shortName: "英", color: "#B83B2A",
                 culture: "english", religion: "protestant", polity: "Empire", style: "constitutional",
-                capitalLon: 114.17, capitalLat: 22.28, capitalName: "香港",
+                capitalLon: 103.82, capitalLat: 1.35, capitalName: "新加坡",
                 anchors: [
-                    HistoricalAnchor(lon: 103.82, lat: 1.35, provinceName: "新加坡", weight: 1.35),
-                    HistoricalAnchor(lon: 96.16, lat: 16.84, provinceName: "仰光", weight: 1.2),
+                    HistoricalAnchor(lon: 114.17, lat: 22.28, provinceName: "香港", weight: 0.60),
+                    HistoricalAnchor(lon: 96.16, lat: 16.84, provinceName: "仰光", weight: 1.25),
+                    HistoricalAnchor(lon: 88.36, lat: 22.57, provinceName: "加尔各答", weight: 1.3),
                 ],
                 rulerName: "维多利亚", rulerTitle: "大英女王", rulerMilitary: 92, rulerAdmin: 92, rulerDiplo: 94, rulerCharisma: 90
             ),
@@ -754,7 +768,7 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "mongolia_1946", name: "蒙古人民共和国", shortName: "蒙", color: "#5C7C47",
-                culture: "steppe", religion: "buddhism", polity: "Republic", style: "socialist",
+                culture: "mongol", religion: "buddhism", polity: "Republic", style: "socialist",
                 capitalLon: 106.90, capitalLat: 47.92, capitalName: "乌兰巴托",
                 anchors: [],
                 rulerName: "霍尔洛·乔巴山", rulerTitle: "总理", rulerMilitary: 76, rulerAdmin: 76, rulerDiplo: 76, rulerCharisma: 76
@@ -876,7 +890,7 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "india_1962", name: "印度共和国", shortName: "印", color: "#D48A3B",
-                culture: "indian", religion: "hindu", polity: "Republic", style: "federal",
+                culture: "indian", religion: "hinduism", polity: "Republic", style: "federal",
                 capitalLon: 77.21, capitalLat: 28.61, capitalName: "新德里",
                 anchors: [
                     HistoricalAnchor(lon: 72.88, lat: 19.08, provinceName: "孟买", weight: 1.4),
@@ -904,7 +918,7 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "turkey_1962", name: "土耳其共和国", shortName: "土", color: "#B84A39",
-                culture: "turkish", religion: "islam", polity: "Republic", style: "parliamentary",
+                culture: "turkic", religion: "islam", polity: "Republic", style: "parliamentary",
                 capitalLon: 32.86, capitalLat: 39.93, capitalName: "安卡拉",
                 anchors: [
                     HistoricalAnchor(lon: 28.98, lat: 41.01, provinceName: "伊斯坦布尔", weight: 1.35),

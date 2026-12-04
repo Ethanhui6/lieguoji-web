@@ -155,14 +155,15 @@ public enum ArmyOrders {
         traverseTableCache?.tables[key] = entry
         return entry
     }
-    private static func cachedEmbarkPorts(_ r: JS, nation: String) -> (ports: Set<Int>, hash: UInt64) {
+    private static func cachedEmbarkPorts(_ r: JS, nation: String, landFeature: Int? = nil, geo: Geography? = nil, graph: TravelGraph? = nil) -> (ports: Set<Int>, hash: UInt64) {
         let tick = r.clock.tick.asNumber, rev = r.portControl.isNull ? 0 : r.portControl.revision.asNumber
         if embarkPortCache == nil || embarkPortCache!.weakRun.ref !== r || embarkPortCache!.tick != tick || embarkPortCache!.rev != rev {
             embarkPortCache = (WeakRun(r), tick, rev, [:])
         }
-        if let hit = embarkPortCache?.byNation[nation] { return hit }
+        let cacheKey = landFeature.map { "\(nation)#\($0)" } ?? nation
+        if let hit = embarkPortCache?.byNation[cacheKey] { return hit }
         let unblocked = MaritimeWarfare.unblockedFriendlyPortIndices(r, nation: nation)
-        let allowed: Set<Int>
+        var allowed: Set<Int>
         if !unblocked.isEmpty {
             allowed = unblocked
         } else if let sea = Naval.sea {
@@ -177,10 +178,30 @@ public enum ArmyOrders {
         } else {
             allowed = []
         }
+        // v24.0.0 孤岛破封锁突围兜底：若当前陆地岛屿（如台湾/九州/不列颠）上本国所有海港均暂遭敌舰封锁，
+        // 而本国在别处（如日本本土）仍有未封锁海港，旧版 `unblocked` 非空会导致该岛全部大军被 1e9 永久锁死在岛上！
+        // 只要该岛上存在己方/友军实控海港，允许该岛海港作为应急突围登船口（交由水师护航/破封锁与海战拦截结算），彻底终结孤岛死锁！
+        if let feat = landFeature, feat >= 0, let geo, let g = graph, let sea = Naval.sea {
+            let hasUnblockedOnIsland = allowed.contains { pIdx in
+                guard let tc = g.targetCell(province: pIdx), geo.cellFeature.indices.contains(tc) else { return false }
+                return geo.cellFeature[tc] == feat
+            }
+            if !hasUnblockedOnIsland {
+                let provs = r.world.provinces.asArray, idxById = RunWindow.provinceIndexById(r)
+                for port in sea.ports {
+                    guard let idx = idxById[port.provinceId], idx < provs.count,
+                          RunWindow.access(r, nation, provs[idx].controller.asString),
+                          let tc = g.targetCell(province: idx),
+                          geo.cellFeature.indices.contains(tc),
+                          geo.cellFeature[tc] == feat else { continue }
+                    allowed.insert(idx)
+                }
+            }
+        }
         var h: UInt64 = 14695981039346656037
         for p in allowed.sorted() { h = (h ^ UInt64(bitPattern: Int64(p))) &* 1099511628211 }
         let entry = (ports: allowed, hash: h == 0 ? 1 : h)
-        embarkPortCache?.byNation[nation] = entry
+        embarkPortCache?.byNation[cacheKey] = entry
         return entry
     }
     static func resolve0(_ r: JS, _ id: String, _ action: Action, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil) -> Result<(travel: JS, name: String), Refused> {
@@ -214,11 +235,14 @@ public enum ArmyOrders {
                 }
                 return nil
             }()
+            let appFast = r.regimes.enabled.isTruthy
+            let geo = appFast ? geography(r, bridge) : nil
+            let hereFeature: Int? = (appFast && !g.isSea(here.cell) && (geo?.cellFeature.indices.contains(here.cell) == true)) ? geo?.cellFeature[here.cell] : nil
             let allowSea = r.reorganization.active[id].isNull
             let strictMaritime = UnitKinds.enabled && r.regimes.enabled.isTruthy && allowSea && (Naval.sea?.ports.isEmpty == false)
-            let embarkEntry = strictMaritime ? cachedEmbarkPorts(r, nation: nation) : (ports: Set<Int>(), hash: UInt64(0))
+            let embarkEntry = strictMaritime ? cachedEmbarkPorts(r, nation: nation, landFeature: hereFeature, geo: geo, graph: g) : (ports: Set<Int>(), hash: UInt64(0))
             let allowedEmbarkPorts = embarkEntry.ports
-            // 港口登船 (app worlds): 有海港体系时严禁陆军从无港海岸徒步踏海，必须自本国或友邦海港登船（全港遭封锁时允许有限应急突围）。
+            // 港口登船 (app worlds): 有海港体系时严禁陆军从无港海岸徒步踏海，必须自本国或友邦海港登船（孤岛全港遭封锁时允许有限应急突围）。
             let embark: ((Int) -> Double)? = r.regimes.enabled.isTruthy && allowSea ? {
                 if strictMaritime {
                     return { q in allowedEmbarkPorts.contains(q) ? 0 : 1_000_000_000 }
@@ -227,8 +251,6 @@ public enum ArmyOrders {
                 return { q in ports.contains(q) ? 0 : cost }
             }() : nil
             // v16.6.0：战区共享流场 + 路线记忆化 HPA*（同国多团奔赴同一目标共享单次反向州级流场与路线后缀复用，寻路耗时再降 ≥70%！）
-            let appFast = r.regimes.enabled.isTruthy
-            let geo = appFast ? geography(r, bridge) : nil
             let sameLandComp: Bool = {
                 guard appFast, let geo, !g.isSea(here.cell), !g.isSea(target),
                       geo.cellFeature.indices.contains(here.cell), geo.cellFeature.indices.contains(target) else { return false }

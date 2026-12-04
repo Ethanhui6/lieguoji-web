@@ -802,6 +802,91 @@ public enum Naval {
         for sg in r.occupation.sieges.asArray {
             if let att = sg.attacker.optionalString { activeSiegeByNation[att, default: []].insert(sg.provinceId.asString) }
         }
+        // v24.0.0 智能制海与破封锁解围引擎（App 模式）：
+        // 检测每个连通海域内遭受敌舰封锁/占领且岛上滞留友军大军的我方港口，计算同海域我方总舰队战力 vs 封锁敌舰战力，
+        // 当我方海军具备破封锁实力（单舰或合围 ≥ 0.70× 敌封锁舰力）时，第一时间调集本土/巡弋/护航主力全速驰援破封锁！
+        let appNavalGlobal = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+        struct BlockadedRescueTarget {
+            let port: Port
+            let strandedTroops: Double
+            let enemyStrength: Double
+            let isIsolatedIsland: Bool
+        }
+        var rescueTargetsByNationComp = [String: [BlockadedRescueTarget]]()
+        var friendlyPowerByNationComp = [String: Double]()
+        if appNavalGlobal, let bridge = Armies.bridge {
+            let geo = ArmyOrders.geography(r, bridge)
+            let provIdxById = RunWindow.provinceIndexById(r)
+            // 统计每支在役健康舰队按「国|海域」汇总的总战力
+            for vf in view.fleets {
+                let fid = vf.fleet.id.asString
+                let fNat = vf.fleet.nationId.asString
+                let comp = sea.component(vf.face)
+                guard comp >= 0 else { continue }
+                let ships = max(1.0, vf.fleet.ships.asNumber)
+                let hullRatio = min(1.0, max(0.15, (r.maritime.hulls[fid].optionalNumber ?? ships * 100.0) / (ships * 100.0)))
+                friendlyPowerByNationComp["\(fNat)|\(comp)", default: 0] += ships * hullRatio
+            }
+            // 按陆地连通分块统计各国驻军总兵力 & 是否有未封锁港
+            var troopsByNationFeature = [String: Double]()
+            for v in space where v.army.troops.asNumber > 0 && v.army.status.asString != "destroyed" && v.province != nil {
+                guard geo.cellFeature.indices.contains(v.cell) else { continue }
+                let feat = geo.cellFeature[v.cell]
+                guard feat >= 0 else { continue }
+                troopsByNationFeature["\(v.army.nationId.asString)|\(feat)", default: 0] += v.army.troops.asNumber
+            }
+            var portFeatureById = [String: Int]()
+            var unblockedCountByNationFeature = [String: Int]()
+            for port in sea.ports {
+                guard let pIdx = provIdxById[port.provinceId],
+                      let tCell = bridge.graph.targetCell(province: pIdx),
+                      geo.cellFeature.indices.contains(tCell) else { continue }
+                let feat = geo.cellFeature[tCell]
+                portFeatureById[port.id] = feat
+                let landOwner = landById[port.provinceId]?.controller.asString ?? ""
+                guard !landOwner.isEmpty else { continue }
+                if !MaritimeWarfare.isPortBlockaded(r, provinceId: port.provinceId, landOwner: landOwner) {
+                    unblockedCountByNationFeature["\(landOwner)|\(feat)", default: 0] += 1
+                }
+            }
+            // 收集所有正遭敌舰封锁/夺控的我方港口及其紧迫度
+            for port in sea.ports {
+                let comp = sea.component(port.node)
+                guard comp >= 0, let land = landById[port.provinceId] else { continue }
+                let landOwner = land.controller.asString
+                guard !landOwner.isEmpty, war(landOwner) else { continue }
+                let control = r.portControl.ports[port.provinceId]
+                let occ = control.occupierId.optionalString ?? landOwner
+                let blockedByState = MaritimeWarfare.isPortBlockaded(r, provinceId: port.provinceId, landOwner: landOwner)
+                let occupiedByFoe = (occ != landOwner && soa.isAtWar(landOwner, occ))
+                let nearbyEnemyPower: Double = view.fleets.reduce(0.0) { sum, vf in
+                    guard sea.component(vf.face) == comp, soa.isAtWar(landOwner, vf.fleet.nationId.asString) else { return sum }
+                    let d = jsHypot(vf.point.x - port.center.x, vf.point.y - port.center.y)
+                    guard d <= 96.0 else { return sum }
+                    let ships = max(1.0, vf.fleet.ships.asNumber)
+                    let hr = min(1.0, max(0.15, (r.maritime.hulls[vf.fleet.id.asString].optionalNumber ?? ships * 100.0) / (ships * 100.0)))
+                    return sum + ships * hr
+                }
+                guard blockedByState || occupiedByFoe || nearbyEnemyPower > 0 else { continue }
+                let feat = portFeatureById[port.id] ?? -1
+                let islandTroops = feat >= 0 ? (troopsByNationFeature["\(landOwner)|\(feat)"] ?? 0) : 0
+                let isolated = feat >= 0 && (unblockedCountByNationFeature["\(landOwner)|\(feat)"] ?? 0) == 0
+                let target = BlockadedRescueTarget(
+                    port: port,
+                    strandedTroops: islandTroops,
+                    enemyStrength: max(1.0, nearbyEnemyPower),
+                    isIsolatedIsland: isolated
+                )
+                rescueTargetsByNationComp["\(landOwner)|\(comp)", default: []].append(target)
+            }
+            for k in rescueTargetsByNationComp.keys {
+                rescueTargetsByNationComp[k]?.sort { a, b in
+                    if a.isIsolatedIsland != b.isIsolatedIsland { return a.isIsolatedIsland }
+                    if abs(a.strandedTroops - b.strandedTroops) > 100 { return a.strandedTroops > b.strandedTroops }
+                    return a.enemyStrength < b.enemyStrength
+                }
+            }
+        }
         for fl in all {
             let id = fl.id.asString, nation = fl.nationId.asString, row = s.fleets[id], order = r.portControl.fleets[id]
             let enemy = { (x: String) in atWar(r, nation, x) }, atWarNow = war(nation), actual = actualById[id]
@@ -843,10 +928,18 @@ public enum Naval {
             let goal = assigned.flatMap { a in candidates.first { $0.id == a } }
             let goalAttack = goal.map { g in order.targetId.optionalString == g.provinceId && portTarget(r.portControl.ports[g.provinceId], nation, enemy) } ?? false
             let goalHome = goal.map { g in safe.contains { $0.id == g.id } } ?? false
-            if assigned != nil && !goalAttack && !goalHome || low && row.decision.asString != "resupply" { row.nextTick = JS(now) }
+            // v24.0.0：同海域有我方海港/孤岛大军遭敌舰封锁且我方有实力破封锁时，立刻唤醒在港休眠舰队驰援解围！
+            let rescueList = appNaval ? (rescueTargetsByNationComp["\(nation)|\(component)"] ?? []) : []
+            let mySeaPower = appNaval ? (friendlyPowerByNationComp["\(nation)|\(component)"] ?? 0) : 0
+            let urgentRescue = appNaval && !low && atWarNow && activeMission != .refit && rescueList.contains { tgt in
+                (tgt.isIsolatedIsland && tgt.strandedTroops > 0 && mySeaPower >= tgt.enemyStrength * 0.65)
+                    || (mySeaPower >= tgt.enemyStrength * 0.90)
+            }
+            let alreadyOnRescue = goal.map { g in rescueList.contains { $0.port.id == g.id } } ?? false
+            if assigned != nil && !goalAttack && !goalHome || low && row.decision.asString != "resupply" || (urgentRescue && !alreadyOnRescue) { row.nextTick = JS(now) }
             if now < row.nextTick.asNumber { continue }
             row.nextTick = JS(now + Double(scheduleTicks))
-            if moving && (goalHome || goalAttack && !low || assigned == nil && !low) { continue }
+            if moving && (alreadyOnRescue || (goalHome && !urgentRescue) || goalAttack && !low || assigned == nil && !low && !urgentRescue) { continue }
             if let goal, !moving, goalAttack, !low, view.atPort(goal.id).contains(where: { $0.fleet.id.asString == id }) { note("attacking", "已在目标港湾，按实际存在时间争夺海港。"); continue }
             if moving { issue(r, id, .halt); row.assignedPortId = .null; clearOrderField("targetId") }
             func atAnchor(_ p: Port) -> Bool { p.node == actual.face && jsHypot(actual.point.x - p.center.x, actual.point.y - p.center.y) <= 1e-8 }
@@ -858,8 +951,30 @@ public enum Naval {
             let rationNow = Double(ration(fl.crew.asInt)), food = fl.food.asNumber
             let safeSpeed = max(1e-6, speed.isFinite ? speed : 0.08)
             func days(_ d: Double) -> Double { d.isFinite && d >= 0 ? (d / safeSpeed / 120).rounded(.up) : 1e9 }
-            let missionActive = appNaval && (activeMission == .blockade || activeMission == .raid || activeMission == .escort)
-            if !low && atWarNow && (attackFleetSet.contains(id) || homeLost || goalAttack || missionActive || (UnitKinds.enabled && (seaArmiesByComp[component]?.contains { enemy($0.nation) } ?? false))) {
+            // v24.0.0：修复旧版 `.patrol` 巡弋舰队战时被门控在港发呆的缺陷（除显式 `.refit` 修整外，战时全部舰队均可响应破封锁与制海调度）！
+            let missionActive = appNaval && activeMission != .refit
+            if !low && atWarNow && (attackFleetSet.contains(id) || homeLost || goalAttack || missionActive || urgentRescue || (UnitKinds.enabled && (seaArmiesByComp[component]?.contains { enemy($0.nation) } ?? false))) {
+                func tryBreakStrandedBlockade() -> Bool {
+                    guard appNaval, !rescueList.isEmpty else { return false }
+                    for tgt in rescueList {
+                        // 我方同海域总舰力至少达敌封锁舰力 65%（单舰或合围可破封锁）才出击，避免零星炮舰白送
+                        guard mySeaPower >= tgt.enemyStrength * 0.65 else { continue }
+                        let port = tgt.port
+                        if atAnchor(port) {
+                            setOrderStr("targetId", port.provinceId)
+                            row.assignedPortId = JS(port.id)
+                            note("attacking", tgt.strandedTroops > 0 ? "就地决战破除敌舰封锁，打通孤岛大军跨海航道！" : "正在本国海港清剿封锁敌舰，重夺制海权。")
+                            return true
+                        }
+                        let p = preview(r, id, .sail(port: port.id), heldOverride: view.held, landById: landById)
+                        if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood * 0.6 {
+                            setOrderStr("targetId", port.provinceId)
+                            start(port.id, "attacking", tgt.strandedTroops > 0 ? "孤岛大军受困，主力舰队全速驰援破除敌舰封锁！" : "集结舰队驰援遭封锁本国海港，强行破除海上封锁。")
+                            return true
+                        }
+                    }
+                    return false
+                }
                 func tryIntercept() -> Bool {
                     guard UnitKinds.enabled, let threats = seaArmiesByComp[component]?.filter({ enemy($0.nation) }), !threats.isEmpty else { return false }
                     // v15.0.0：先按欧氏距离预排候选港，仅对最近的 3 座港口跑海路 A*（单舰队 40× A* → 1–3×！）
@@ -911,19 +1026,28 @@ public enum Naval {
                 }
                 func tryPortAttack() -> Bool {
                     var best: (port: Port, control: JS, distance: Double)?
-                    var rankedPorts = candidates.filter { port in
+                    var blockedHomes = [Port]()
+                    var enemyPorts = [Port]()
+                    for port in candidates {
                         let control = r.portControl.ports[port.provinceId]
                         let isBlockedHome = appNaval && control.landOwnerId.asString == nation && MaritimeWarfare.isPortBlockaded(r, provinceId: port.provinceId, landOwner: nation)
-                        return isBlockedHome || portTarget(control, nation, enemy)
-                    }
-                    let portCap = appNaval ? 5 : 12
-                    if rankedPorts.count > portCap {
-                        let px = actual.point.x, py = actual.point.y
-                        rankedPorts.sort {
-                            jsHypot($0.center.x - px, $0.center.y - py) < jsHypot($1.center.x - px, $1.center.y - py)
+                        if isBlockedHome {
+                            blockedHomes.append(port)
+                        } else if portTarget(control, nation, enemy) {
+                            enemyPorts.append(port)
                         }
-                        rankedPorts = Array(rankedPorts.prefix(portCap))
                     }
+                    let px = actual.point.x, py = actual.point.y
+                    let portCap = appNaval ? 6 : 12
+                    if blockedHomes.count > 4 {
+                        blockedHomes.sort { jsHypot($0.center.x - px, $0.center.y - py) < jsHypot($1.center.x - px, $1.center.y - py) }
+                        blockedHomes = Array(blockedHomes.prefix(4))
+                    }
+                    if enemyPorts.count > portCap {
+                        enemyPorts.sort { jsHypot($0.center.x - px, $0.center.y - py) < jsHypot($1.center.x - px, $1.center.y - py) }
+                        enemyPorts = Array(enemyPorts.prefix(portCap))
+                    }
+                    let rankedPorts = blockedHomes + enemyPorts
                     for port in rankedPorts {
                         let control = r.portControl.ports[port.provinceId]
                         var row0: (port: Port, control: JS, distance: Double)?
@@ -963,7 +1087,9 @@ public enum Naval {
                         let landCtrl = landById[port.provinceId]?.controller.asString ?? ""
                         guard landCtrl == nation || enemy(landCtrl) || RunWindow.access(r, nation, landCtrl) else { continue }
                         let de = enemyFleets.reduce(Double.infinity) { min($0, jsHypot(port.center.x - $1.point.x, port.center.y - $1.point.y)) }
-                        guard de <= 130 else { continue }
+                        // v24.0.0：放宽主力寻歼半径（130 → 460），对正封锁我方海港的敌舰全海域追踪！
+                        let maxRange: Double = (landCtrl == nation) ? 900.0 : 460.0
+                        guard de <= maxRange else { continue }
                         ranked.append((port, de))
                     }
                     ranked.sort { $0.de < $1.de }
@@ -1001,10 +1127,10 @@ public enum Naval {
                 }
                 let dispatched: Bool
                 switch activeMission {
-                case .escort:   dispatched = tryEscort() || tryShoreSupport() || tryIntercept() || tryPortAttack()
-                case .blockade: dispatched = tryPortAttack() || tryShoreSupport() || tryIntercept() || tryEscort()
-                case .raid:     dispatched = tryIntercept() || tryHuntFleet() || tryPortAttack() || tryEscort()
-                case .patrol, .refit: dispatched = tryIntercept() || tryHuntFleet() || tryShoreSupport() || tryEscort() || tryPortAttack()
+                case .escort:   dispatched = tryBreakStrandedBlockade() || tryEscort() || tryShoreSupport() || tryIntercept() || tryPortAttack()
+                case .blockade: dispatched = tryBreakStrandedBlockade() || tryPortAttack() || tryShoreSupport() || tryIntercept() || tryEscort()
+                case .raid:     dispatched = tryBreakStrandedBlockade() || tryIntercept() || tryHuntFleet() || tryPortAttack() || tryEscort()
+                case .patrol, .refit: dispatched = tryBreakStrandedBlockade() || tryIntercept() || tryHuntFleet() || tryShoreSupport() || tryEscort() || tryPortAttack()
                 }
                 if dispatched { continue }
             }

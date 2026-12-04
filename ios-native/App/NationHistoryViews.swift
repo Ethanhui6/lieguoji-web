@@ -364,7 +364,7 @@ struct NationHistoryTab: View {
                     // 政体、国号、功业总结与定位按钮
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(reign.stateName) · \(reign.polity)").font(Theme.label).foregroundStyle(Theme.ink)
+                            Text("\(reign.stateName) · \(Names.polity[reign.polity] ?? reign.polity)").font(Theme.label).foregroundStyle(Theme.ink)
                             Text(reign.powerSummary).font(Theme.caption).foregroundStyle(Theme.ink2)
                         }
                         Spacer(minLength: 6)

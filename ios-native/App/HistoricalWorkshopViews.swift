@@ -53,6 +53,18 @@ final class HistoricalThumbnailCache {
             let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: 1080, nations: scenario.nations.count, seed: scenario.id, ownerMask: gis.ownerMask.map(Int.init), nationColors: colors, capitals: caps)
             return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
         }
+        // v24.0.0：全部 12 部资料片与工坊历史剧本同步使用测地线山川阻隔真实国界合成缩略图，告别随机假 Voronoi 预览！
+        if scenario.region != .custom && !scenario.nations.isEmpty && scenario.nations.count <= 120 {
+            let synthMask = AuthoredProvinceTopology.synthesizeAnchorOwnerMask(
+                for: scenario,
+                document: inputs.document,
+                elevations: heights.map(Int.init)
+            )
+            if synthMask.count == inputs.grid.points.count {
+                let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: 1080, nations: scenario.nations.count, seed: scenario.id, ownerMask: synthMask.map(Int.init), nationColors: colors, capitals: caps)
+                return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
+            }
+        }
         let nationCount = max(2, min(100, scenario.nations.count))
         let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: 1080, nations: nationCount, seed: scenario.id)
         return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)

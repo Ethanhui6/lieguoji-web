@@ -60,13 +60,18 @@ extension DiplomacyBridge {
         if !Vassals.alive(r, nationId) { return nil }
         func years(_ t: JS) -> Int { People.yearSince(r, t.isNull ? r.alliances.originTime.asNumber : t.asNumber) }
         let current = Vassals.allianceOf(r, nationId)
-        var w = world(r)
+        var w = cachedWorld(r)
         let known = w.relations.count
         let action = engine.allianceDecision(&w, nation: i, enabled: r.alliances.enabled.isTruthy, sinceAction: years(r.alliances.lastAction[nationId]),
                                              sinceJoin: current.map { years($0.joinedTime) }, age: current.map { years($0.startedTime) })
         mirrorRelations(r, w, from: known)
         let s = r.nativeDiplomacy
         s.rng = JS(Double(w.rng)); s.draws = JS(w.draws); s.nations[nationId].pools.power = JS(w.nations[i].pools.power)
+        if action == nil {
+            updateCachedWorld(r, w, mutated: false)
+            return nil
+        }
+        updateCachedWorld(r, w, mutated: true)
         guard let action else { return nil }
         // v8.0.0 历史剧本「史实路线」严格锁盟保护：AI 不可随意解散、退出或跨阵营背刺历史同盟（轴心/同盟/抗日统一战线等）
         if UnitKinds.enabled && HistoricalEvents.isHistoricalRoute(r) {

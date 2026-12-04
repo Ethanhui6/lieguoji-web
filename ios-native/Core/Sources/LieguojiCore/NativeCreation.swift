@@ -112,11 +112,16 @@ public enum NativeCreation {
         } else if o.realisticGeography {
             heights = TerrainGenerator.generateRealistic(graph: x.grid, seed: o.seed, template: o.template).map(Int.init)
         } else { heights = TerrainGenerator.generate(graph: x.grid, seed: o.seed, template: o.template).map(Int.init) }
-        // v19.0.0 仅在物理陆地格数极端不足（每州 < 6 格无法构成多边形）时才作几何安全兜底，不再用 /12 砍掉剧本真实州城数
-        if o.historicalScenario != nil {
+        // v24.0.0：历史剧本不再硬锁单一固定州数，改为基于「实际可玩陆地格数 × 战区密度 × 网格分辨率」动态细化为 HoI4/AoH3 级精细行政区划！
+        if let sc = o.historicalScenario {
             let landCellCount = heights.reduce(0) { $0 + ($1 >= 20 ? 1 : 0) }
-            let healthyMax = max(count * 2, landCellCount / 6)
-            cityCount = max(count, min(cityCount, healthyMax))
+            let adaptiveTarget = AuthoredProvinceTopology.adaptiveProvinceTarget(
+                for: sc,
+                playableLandCells: landCellCount,
+                meshPoints: doc.points.count
+            )
+            let healthyMax = min(provCap, max(count * 2, landCellCount / 6))
+            cityCount = max(count, min(healthyMax, max(cityCount, adaptiveTarget)))
         }
         progress?("people")
         // 陆地太碎（岛屿、湖泊）放不下所选州数时，州数按网页的步长增加直到放得下。
@@ -399,7 +404,7 @@ public enum NativeCreation {
                   let borderPart = Regions.partitionWithinBordersWithFaces(
                     doc, elevations: heights, ownerMask: gis.ownerMask, cities: cityCount,
                     historicalRegion: sc.region, popDensity: gis.popDensity,
-                    authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height)
+                    authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height, targetProvinceCount: cityCount)
                   ) {
             regions = borderPart.regions
             if gis.ownerMask.contains(-2) {
@@ -451,17 +456,24 @@ public enum NativeCreation {
                   sc.nations.count <= 120,
                   let synthMask = {
                       let m = AuthoredProvinceTopology.synthesizeAnchorOwnerMask(
-                          for: sc, points: doc.points, elevations: heights, width: doc.width, height: doc.height
+                          for: sc, document: doc, elevations: heights
                       )
                       return m.count == doc.points.count ? m : nil
                   }(),
                   let borderPart = Regions.partitionWithinBordersWithFaces(
-                      doc, elevations: heights, ownerMask: synthMask, cities: cityCount,
+                      doc, elevations: heights, ownerMask: synthMask, cities: {
+                          let playable = synthMask.reduce(0) { $0 + ($1 >= 0 ? 1 : 0) }
+                          let dyn = AuthoredProvinceTopology.adaptiveProvinceTarget(for: sc, playableLandCells: max(120, playable), meshPoints: doc.points.count)
+                          return max(sc.nations.count * 2, min(cityCount, dyn))
+                      }(),
                       historicalRegion: sc.region,
-                      authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height)
+                      authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height, targetProvinceCount: cityCount)
                   ) {
-            // v22.0.0（Stage M3）：新资料片与外部热更历史剧本无需预烘焙 GIS 掩膜，直接通过三层行政锚点引擎生成真实州郡拓扑！
+            // v24.0.0：全资料片与工坊历史剧本接入「地貌/山脉/大河/跨海阻隔测地线真实国界 + 无人区(-2) + HoI4级动态细致分州」！
             regions = borderPart.regions
+            if synthMask.contains(-2) {
+                wastelandCells = synthMask.map { $0 == -2 }
+            }
             var lockedOwners = borderPart.owners
             let seeds = HistoricalScenarios.pickSeedsForLockedOwners(
                 scenario: sc,

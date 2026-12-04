@@ -378,19 +378,50 @@ public enum AuthoredProvinceTopology {
         }
     }
 
+    /// v24.0.0 HoI4/AoH3 级自适应州郡密度计算：
+    /// 不再强行写死州数，而是结合「实际可玩陆地网格数 × 历史战区地理密度 × 网格档位（20K/60K/120K）× 硬锚点规模」动态决定细粒度州郡数。
+    public static func adaptiveProvinceTarget(
+        for scenario: HistoricalScenario,
+        playableLandCells: Int,
+        meshPoints: Int
+    ) -> Int {
+        let hardAnchorCount = scenario.nations.count + scenario.nations.reduce(0) { $0 + $1.anchors.count }
+            + (supplementalStrategicHubs[scenario.id]?.count ?? 0)
+        // 目标单州平均陆地格数：20K 下战区精细到 ~18–24 格/州，60K 下 ~34–46 格/州，120K 下 ~54–72 格/州
+        let cellsPerProv: Double
+        switch scenario.region {
+        case .japanDetail, .huaxia:
+            cellsPerProv = meshPoints > 80_000 ? 52.0 : (meshPoints > 25_000 ? 34.0 : 19.0)
+        case .europe, .china, .mediterranean, .eastAsiaJapan:
+            cellsPerProv = meshPoints > 80_000 ? 58.0 : (meshPoints > 25_000 ? 38.0 : 21.0)
+        case .world, .custom:
+            cellsPerProv = meshPoints > 80_000 ? 64.0 : (meshPoints > 25_000 ? 42.0 : 22.0)
+        }
+        let naturalFromLand = Int((Double(max(120, playableLandCells)) / cellsPerProv).rounded())
+        let authoredFloor = max(scenario.nations.count * 2, max(scenario.provinceCount, hardAnchorCount + scenario.nations.count * 2))
+        let tierScale: Double = meshPoints > 80_000 ? 2.2 : (meshPoints > 25_000 ? 1.55 : 1.0)
+        let authoredScaled = Int((Double(authoredFloor) * tierScale).rounded())
+        let meshCap = meshPoints > 80_000 ? 2800 : (meshPoints > 25_000 ? 1500 : 560)
+        // 取自然地理细分数与剧本基线的较高值，并严格限制在当前网格的健康几何上限内（每州 >= 8 格）
+        let healthyCeiling = min(meshCap, max(scenario.nations.count * 3, playableLandCells / 8))
+        return max(scenario.nations.count * 2, min(healthyCeiling, max(naturalFromLand, authoredScaled)))
+    }
+
     /// 为指定历史剧本投影并构建完整三层行政锚点列表（都城 Tier 3 → 战略/事件核心要城 Tier 2 → 时代府州治所 Tier 1）。
     public static func projectedAnchors(
         for scenario: HistoricalScenario,
         width: Double,
-        height: Double
+        height: Double,
+        targetProvinceCount: Int? = nil
     ) -> [AuthoredProvinceAnchor] {
         var out = [AuthoredProvinceAnchor]()
         var seenNames = Set<String>()
         let specIndexById = Dictionary(uniqueKeysWithValues: scenario.nations.enumerated().map { ($0.element.id, $0.offset) })
         let minDim = max(1.0, min(width, height))
-        // 防止极密坐标落在同一三角面互相挤压；硬锚点允许更近间距（约 1.2% 短边），府州软锚点留足呼吸（约 2.6% 短边）
-        let hardMinDistSq = pow(minDim * 0.011, 2)
-        let softMinDistSq = pow(minDim * 0.025, 2)
+        let effTarget = max(scenario.provinceCount, targetProvinceCount ?? scenario.provinceCount)
+        // v24.0.0：按目标州密度动态收紧最小锚点间距，支撑文明时代/钢铁雄心级密布城邦与要隘，不再硬截断于 320 州！
+        let hardMinDistSq = pow(minDim * (effTarget >= 340 ? 0.0085 : 0.011), 2)
+        let softMinDistSq = pow(minDim * (effTarget >= 420 ? 0.014 : (effTarget >= 280 ? 0.018 : 0.022)), 2)
 
         func tryAppend(ownerIndex: Int, rawName: String, lon: Double, lat: Double, tier: Tier) {
             let clean = NamingCatalog.sanitizeMapCityName(rawName)
@@ -450,7 +481,8 @@ public enum AuthoredProvinceTopology {
         let isSengokuJapan = scenario.id == "sengoku_1560"
             || (scenario.year < 1850 && scenario.region == .japanDetail)
 
-        let softCap = max(48, min(320, scenario.provinceCount))
+        // v24.0.0：解除旧版 320 硬封顶，按动态目标州数自动释放全部匹配时代府州治所与全球名城锚点！
+        let softCap = max(96, min(2400, effTarget))
         if isAncientChina {
             for c in HistoricalScenarios.ancientChinaCities {
                 if out.count >= softCap { break }
@@ -538,9 +570,245 @@ public enum AuthoredProvinceTopology {
         )
     }
 
-    /// v22.0.0（Stage M3）：为未预烘焙 `scenarios_gis.bin` 的新资料片与外部热更历史剧本，
-    /// 直接基于各国都城 + 显式加权锚点在 20K/60K/120K 地形网格上即时合成精确国界 `ownerMask: [Int8]`，
-    /// 使所有新剧本与工坊剧本自动享有完整三层 `AuthoredProvinceTopology` 硬锚点与大区边界引擎！
+    /// v24.0.0 地貌/山川/大河/海峡测地线多源 Dijkstra 真实历史国界合成引擎：
+    /// 彻底取代旧版欧氏直线 Voronoi，沿真实网格邻接图按「高山岭脊 3.1× / 丘陵 1.3× / 真实大河 1.55× / 跨海 8.0× 强阻隔」扩散，
+    /// 并对超出战区历史可达半径的边疆与无锚点远岛自动划为不可通行无人之地（-2），杜绝跨海乱切与古代政权吞并西伯利亚/海外群岛！
+    public static func synthesizeAnchorOwnerMask(
+        for scenario: HistoricalScenario,
+        document doc: TerrainDocument,
+        elevations: [Int]
+    ) -> [Int8] {
+        let points = doc.points
+        let neighbors = doc.neighbors
+        let n = min(points.count, min(elevations.count, neighbors.count))
+        guard n > 0, !scenario.nations.isEmpty, scenario.nations.count <= 120 else {
+            return []
+        }
+        let width = doc.width, height = doc.height
+        let minDim = max(1.0, min(width, height))
+
+        // 1. 预投影本战区真实大河线段，为跨河边施加自然水系边界阻力（莱茵/多瑙/长江/黄河/淮河/第聂伯等）
+        struct RiverSeg { let x1: Double, y1: Double, x2: Double, y2: Double, minX: Double, maxX: Double, minY: Double, maxY: Double }
+        var riverSegs = [RiverSeg]()
+        if scenario.region != .custom {
+            let rgn = scenario.region
+            let lonMin = rgn.lonMin - 2.0, lonMax = rgn.lonMax + 2.0
+            let latMin = rgn.latMin - 2.0, latMax = rgn.latMax + 2.0
+            for rv in HistoricalGeography.realRivers where rv.points.count >= 2 && rv.tier >= 2 {
+                guard rv.points.contains(where: { $0.lon >= lonMin && $0.lon <= lonMax && $0.lat >= latMin && $0.lat <= latMax }) else { continue }
+                let pts = rv.points.map { HistoricalBasemaps.project(lon: $0.lon, lat: $0.lat, region: rgn, width: width, height: height) }
+                for k in 0..<(pts.count - 1) {
+                    let a = pts[k], b = pts[k + 1]
+                    riverSegs.append(RiverSeg(
+                        x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+                        minX: min(a.x, b.x) - 6.0, maxX: max(a.x, b.x) + 6.0,
+                        minY: min(a.y, b.y) - 6.0, maxY: max(a.y, b.y) + 6.0
+                    ))
+                }
+            }
+        }
+        @inline(__always)
+        func crossesMajorRiver(_ ax: Double, _ ay: Double, _ bx: Double, _ by: Double) -> Bool {
+            guard !riverSegs.isEmpty else { return false }
+            let mx = (ax + bx) * 0.5, my = (ay + by) * 0.5
+            for s in riverSegs {
+                if mx < s.minX || mx > s.maxX || my < s.minY || my > s.maxY { continue }
+                let vx = s.x2 - s.x1, vy = s.y2 - s.y1
+                let s1 = (ax - s.x1) * vy - (ay - s.y1) * vx
+                let s2 = (bx - s.x1) * vy - (by - s.y1) * vx
+                if s1 * s2 <= 0 {
+                    let l2 = vx * vx + vy * vy
+                    guard l2 > 1e-6 else { continue }
+                    let t = ((mx - s.x1) * vx + (my - s.y1) * vy) / l2
+                    if t >= -0.05 && t <= 1.05 { return true }
+                }
+            }
+            return false
+        }
+
+        // 2. 将全部都城与战略锚点精确落位到最近陆地网格单元（带小半径优先匹配，确保每国至少拥有 1 颗陆地种子）
+        let landCells = (0..<n).filter { elevations[$0] >= 20 }
+        guard !landCells.isEmpty else { return [] }
+        struct SeedNode { let cell: Int; let owner: Int8; let weight: Double; let isCapital: Bool }
+        var seeds = [SeedNode]()
+        seeds.reserveCapacity(scenario.nations.count * 5)
+        var lockedSeedOwner = [Int: Int8]()
+
+        func nearestLandCell(x: Double, y: Double, maxDistSq: Double) -> Int? {
+            var bestCell = -1
+            var bestD2 = maxDistSq
+            for i in landCells {
+                let dx = points[i].0 - x, dy = points[i].1 - y
+                let d2 = dx * dx + dy * dy
+                if d2 < bestD2 { bestD2 = d2; bestCell = i }
+            }
+            return bestCell >= 0 ? bestCell : nil
+        }
+
+        let compactEnclaveCaps: Set<String> = ["香港", "澳门", "直布罗陀", "新加坡", "卢森堡", "马耳他", "但泽"]
+        let anchorSnapLimitSq = pow(minDim * 0.14, 2)
+        for (ni, spec) in scenario.nations.enumerated() {
+            let capPt = HistoricalBasemaps.project(lon: spec.capitalLon, lat: spec.capitalLat, region: scenario.region, width: width, height: height)
+            let isEnclave = spec.anchors.isEmpty && compactEnclaveCaps.contains(spec.capitalName)
+            let capWeight = isEnclave ? 0.58 : 1.45
+            if let capCell = nearestLandCell(x: capPt.x, y: capPt.y, maxDistSq: Double.infinity) {
+                seeds.append(SeedNode(cell: capCell, owner: Int8(ni), weight: capWeight, isCapital: true))
+                lockedSeedOwner[capCell] = Int8(ni)
+            }
+            for a in spec.anchors {
+                let ap = HistoricalBasemaps.project(lon: a.lon, lat: a.lat, region: scenario.region, width: width, height: height)
+                if let cell = nearestLandCell(x: ap.x, y: ap.y, maxDistSq: anchorSnapLimitSq) {
+                    let w = max(0.55, min(2.1, a.weight))
+                    seeds.append(SeedNode(cell: cell, owner: Int8(ni), weight: w, isCapital: false))
+                    if lockedSeedOwner[cell] == nil { lockedSeedOwner[cell] = Int8(ni) }
+                }
+            }
+        }
+        // 同时将 supplementalStrategicHubs 中的显式归属要城纳入种子，确保大剧本历史边界精确贴合名城！
+        if let extra = supplementalStrategicHubs[scenario.id] {
+            let specIdx = Dictionary(uniqueKeysWithValues: scenario.nations.enumerated().map { ($0.element.id, Int8($0.offset)) })
+            for item in extra {
+                guard let owner = specIdx[item.specId] else { continue }
+                let ap = HistoricalBasemaps.project(lon: item.lon, lat: item.lat, region: scenario.region, width: width, height: height)
+                if let cell = nearestLandCell(x: ap.x, y: ap.y, maxDistSq: anchorSnapLimitSq), lockedSeedOwner[cell] == nil {
+                    seeds.append(SeedNode(cell: cell, owner: owner, weight: 1.15, isCapital: false))
+                    lockedSeedOwner[cell] = owner
+                }
+            }
+        }
+        guard !seeds.isEmpty else { return [] }
+
+        // 3. 多源测地线 Dijkstra（最小二叉堆，20K 网格 < 12ms）：山川河流自动收束国界，海域高昂阻力杜绝跨海乱切！
+        struct HeapEntry { let cost: Double; let cell: Int; let owner: Int8; let invWeight: Double }
+        var heap = [HeapEntry]()
+        heap.reserveCapacity(n * 2)
+        @inline(__always) func heapPush(_ e: HeapEntry) {
+            heap.append(e)
+            var idx = heap.count - 1
+            while idx > 0 {
+                let p = (idx - 1) >> 1
+                if heap[idx].cost < heap[p].cost {
+                    heap.swapAt(idx, p); idx = p
+                } else { break }
+            }
+        }
+        @inline(__always) func heapPop() -> HeapEntry? {
+            guard !heap.isEmpty else { return nil }
+            let top = heap[0]
+            let last = heap.removeLast()
+            if !heap.isEmpty {
+                heap[0] = last
+                var idx = 0
+                let cnt = heap.count
+                while true {
+                    let l = (idx << 1) + 1
+                    let r = l + 1
+                    var s = idx
+                    if l < cnt && heap[l].cost < heap[s].cost { s = l }
+                    if r < cnt && heap[r].cost < heap[s].cost { s = r }
+                    if s == idx { break }
+                    heap.swapAt(idx, s); idx = s
+                }
+            }
+            return top
+        }
+
+        var bestCost = [Double](repeating: Double.infinity, count: n)
+        var cellOwner = [Int8](repeating: -1, count: n)
+        for s in seeds {
+            let invW = 1.0 / max(0.45, s.weight)
+            if 0.0 < bestCost[s.cell] || s.isCapital {
+                bestCost[s.cell] = 0.0
+                cellOwner[s.cell] = s.owner
+                heapPush(HeapEntry(cost: 0.0, cell: s.cell, owner: s.owner, invWeight: invW))
+            }
+        }
+
+        // 战区可达半径（超过则标为 -2 剧本外荒地，绝不让春秋晋楚吞并西伯利亚/日本或罗马吞并北欧撒哈拉）
+        let maxTheaterReach: Double = {
+            switch scenario.region {
+            case .world: return minDim * 4.5
+            case .europe: return minDim * 0.72
+            case .mediterranean: return minDim * 0.44
+            case .huaxia: return minDim * 0.34
+            case .china: return minDim * 0.48
+            case .eastAsiaJapan: return minDim * 0.62
+            case .japanDetail: return minDim * 0.42
+            case .custom: return minDim * 4.0
+            }
+        }()
+        let seaEmbarkFee = minDim * 0.068
+
+        while let cur = heapPop() {
+            if cur.cost > bestCost[cur.cell] + 1e-9 { continue }
+            if cur.cost > maxTheaterReach * 1.45 { break }
+            let u = cur.cell
+            let ux = points[u].0, uy = points[u].1
+            let uElev = elevations[u]
+            let uLand = uElev >= 20
+            for v in neighbors[u] where v >= 0 && v < n {
+                let vx = points[v].0, vy = points[v].1
+                let dist = ((vx - ux) * (vx - ux) + (vy - uy) * (vy - uy)).squareRoot()
+                let vElev = elevations[v]
+                let vLand = vElev >= 20
+                let stepCost: Double
+                if uLand && vLand {
+                    let peak = max(uElev, vElev)
+                    var tFactor = peak >= 72 ? 3.10 : (peak >= 58 ? 1.90 : (peak >= 45 ? 1.28 : 1.0))
+                    if abs(uElev - vElev) >= 18 { tFactor *= 1.40 }
+                    if crossesMajorRiver(ux, uy, vx, vy) { tFactor *= 1.55 }
+                    stepCost = dist * tFactor * cur.invWeight
+                } else if uLand && !vLand {
+                    // 下海高昂壁垒：仅在窄海峡可跨越，彻底阻绝跨海直线侵占无锚点远岛
+                    stepCost = (dist * 8.0 + seaEmbarkFee) * cur.invWeight
+                } else if !uLand && vLand {
+                    stepCost = (dist * 4.2 + seaEmbarkFee * 0.35) * cur.invWeight
+                } else {
+                    stepCost = dist * 6.5 * cur.invWeight
+                }
+                let nc = cur.cost + stepCost
+                if nc < bestCost[v] {
+                    bestCost[v] = nc
+                    cellOwner[v] = cur.owner
+                    heapPush(HeapEntry(cost: nc, cell: v, owner: cur.owner, invWeight: cur.invWeight))
+                }
+            }
+        }
+
+        // 4. 组装最终掩膜：海格 -1，超战区可达半径且为地域剧本的边疆荒漠/无锚点远岛标 -2（不可通行荒地）
+        var mask = [Int8](repeating: -1, count: points.count)
+        let enableWastelandCutoff = (scenario.region != .world && scenario.region != .custom)
+        for i in 0..<n {
+            guard elevations[i] >= 20 else { continue }
+            if let locked = lockedSeedOwner[i] {
+                mask[i] = locked
+            } else if cellOwner[i] >= 0 && (!enableWastelandCutoff || bestCost[i] <= maxTheaterReach) {
+                mask[i] = cellOwner[i]
+            } else if enableWastelandCutoff {
+                mask[i] = -2
+            } else {
+                mask[i] = cellOwner[i] >= 0 ? cellOwner[i] : 0
+            }
+        }
+
+        // 5. 1 遍陆地边界多数平滑（消除单格锯齿飞点，严格保护种子点与 -2 荒地边界）
+        let snap = mask
+        for i in landCells where lockedSeedOwner[i] == nil && snap[i] >= 0 {
+            var same = 0
+            var counts = [Int8: Int]()
+            for nb in neighbors[i] where nb >= 0 && nb < n && elevations[nb] >= 20 {
+                let o = snap[nb]
+                if o == snap[i] { same += 1 }
+                else if o >= 0 { counts[o, default: 0] += 1 }
+            }
+            if same <= 1, let dom = counts.max(by: { $0.value < $1.value }), dom.value >= 3 {
+                mask[i] = dom.key
+            }
+        }
+        return mask
+    }
+
+    /// 兼容旧版 5 参数签名（无 `TerrainDocument` 时回落为带距离保护的加权 Voronoi；主干建世与缩略图均优先调用上方 `document:` 测地线版本）。
     public static func synthesizeAnchorOwnerMask(
         for scenario: HistoricalScenario,
         points: [(Double, Double)],

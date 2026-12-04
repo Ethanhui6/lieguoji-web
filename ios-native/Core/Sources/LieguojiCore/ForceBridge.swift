@@ -61,19 +61,59 @@ public final class ForceBridge {
         t.status = JS(Self.statusNames[a.status.rawValue])
         if let d = a.destination { t.destination = Self.json(d) }
     }
+    /// v24.0.0：`forces(r)` 单帧缓存，避免同一推进刻度下 `w.frame` / `m.forces` / `volley` 重复重建全部 `[MovingForce]`！
+    private var forcesCache: (run: WeakBox<JS>, aRev: Double, fRev: Double, tick: Double, armies: Int, fleets: Int, retCount: Int, liveHash: UInt64, value: [MovingForce])?
+
     /// actualForces47: live armies, then fleets with hulls.
     public func forces(_ r: JS) -> [MovingForce] {
+        let aRev = r.armyPositions.revision.asNumber
+        let fRev = r.fleetPositions.revision.asNumber
+        let tick = r.clock.tick.asNumber
+        let armiesArr = r.world.armies.asArray
+        let fleetsArr = r.navy.fleets.isNull ? [] : r.navy.fleets.asArray
+        if UnitKinds.enabled, let c = forcesCache, c.run.ref === r, c.aRev == aRev, c.fRev == fRev, c.tick == tick, c.armies == armiesArr.count, c.fleets == fleetsArr.count {
+            var retCount = 0
+            var h: UInt64 = 1469598103934665603
+            for a in armiesArr where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
+                let isRet = a.status.asString == "retreating"
+                if isRet { retCount += 1 }
+                h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
+                if isRet { h ^= 0x9e3779b97f4a7c15 }
+            }
+            for f in fleetsArr where f.status.asString != "lost" && r.maritime.hulls[f.id.asString].asNumber > 0 {
+                let isRet = (r.maritime.retreating[f.id.asString].optionalNumber ?? 0) > tick
+                if isRet { retCount += 1 }
+                h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
+                if isRet { h ^= 0x517cc1b727220a95 }
+            }
+            if retCount == c.retCount && h == c.liveHash {
+                return c.value
+            }
+        }
         var nation = [String: Int](minimumCapacity: r.world.nations.length); for (i, n) in r.world.nations.asArray.enumerated() { nation[n.id.asString] = i }
         var out = [MovingForce]()
-        out.reserveCapacity(r.world.armies.length + (r.navy.fleets.isNull ? 0 : r.navy.fleets.length))
-        for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
+        out.reserveCapacity(armiesArr.count + fleetsArr.count)
+        var retCount = 0
+        var h: UInt64 = 1469598103934665603
+        for a in armiesArr where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
             guard let ni = nation[a.nationId.asString] else { continue }
-            out.append(MovingForce(kind: .army, id: a.id.asString, nation: ni, withdrawing: a.status.asString == "retreating", travel: travel(r.armyPositions.records[a.id.asString])))
+            let isRet = a.status.asString == "retreating"
+            if isRet { retCount += 1 }
+            h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
+            if isRet { h ^= 0x9e3779b97f4a7c15 }
+            out.append(MovingForce(kind: .army, id: a.id.asString, nation: ni, withdrawing: isRet, travel: travel(r.armyPositions.records[a.id.asString])))
         }
-        for f in (r.navy.fleets.isNull ? [] : r.navy.fleets.asArray) where f.status.asString != "lost" && r.maritime.hulls[f.id.asString].asNumber > 0 {
+        for f in fleetsArr where f.status.asString != "lost" && r.maritime.hulls[f.id.asString].asNumber > 0 {
             guard let ni = nation[f.nationId.asString] else { continue }
-            out.append(MovingForce(kind: .fleet, id: f.id.asString, nation: ni, withdrawing: (r.maritime.retreating[f.id.asString].optionalNumber ?? 0) > r.clock.tick.asNumber,
+            let isRet = (r.maritime.retreating[f.id.asString].optionalNumber ?? 0) > tick
+            if isRet { retCount += 1 }
+            h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
+            if isRet { h ^= 0x517cc1b727220a95 }
+            out.append(MovingForce(kind: .fleet, id: f.id.asString, nation: ni, withdrawing: isRet,
                                    travel: travel(r.fleetPositions.records[f.id.asString])))
+        }
+        if UnitKinds.enabled {
+            forcesCache = (WeakBox(r), aRev, fRev, tick, armiesArr.count, fleetsArr.count, retCount, h, out)
         }
         return out
     }
@@ -89,21 +129,27 @@ public final class ForceBridge {
     /// in the field and at the border, not only at the city they march on.
     public static func engageReach(_ r: JS) -> Double { 18 * max(0.0001, r.scale.optionalNumber ?? 1) }
     /// The motion rules of the run: war between nations, water province of a sea face, province ids.
-    public func rules(_ r: JS, canEnter: @escaping (MovingForce, Int) -> Bool = { _, _ in false }, speed: @escaping (MovingForce, Int) -> Double = { _, _ in 0 }) -> ContactMotion.Rules {
-        let nations = r.world.nations.asArray
-        let nCount = nations.count
-        var nationAt = [String: Int](minimumCapacity: nCount)
-        for (i, n) in nations.enumerated() {
-            let id = n.id.asString
-            if nationAt[id] == nil { nationAt[id] = i }
-        }
-        // v14.0.0：扁平 N×N Bool 交战矩阵 + 扁平海域表数组，消灭 contacts 内层 Set/Dictionary 哈希开销！
-        var warMatrix = [Bool](repeating: false, count: nCount * nCount)
-        for p in r.world.statecraft.relations.asArray where p.status.asString == "war" {
-            if let a = nationAt[p.a.asString], let b = nationAt[p.b.asString], a != b {
-                warMatrix[a * nCount + b] = true
-                warMatrix[b * nCount + a] = true
+    public func rules(_ r: JS, soa existingSoA: WorldSoA? = nil, canEnter: @escaping (MovingForce, Int) -> Bool = { _, _ in false }, speed: @escaping (MovingForce, Int) -> Double = { _, _ in 0 }) -> ContactMotion.Rules {
+        let enemyFn: (Int, Int) -> Bool
+        if let soa = existingSoA {
+            enemyFn = { a, b in soa.isAtWar(a, b) }
+        } else {
+            let nations = r.world.nations.asArray
+            let nCount = nations.count
+            var nationAt = [String: Int](minimumCapacity: nCount)
+            for (i, n) in nations.enumerated() {
+                let id = n.id.asString
+                if nationAt[id] == nil { nationAt[id] = i }
             }
+            // v14.0.0：扁平 N×N Bool 交战矩阵 + 扁平海域表数组，消灭 contacts 内层 Set/Dictionary 哈希开销！
+            var warMatrix = [Bool](repeating: false, count: nCount * nCount)
+            for p in r.world.statecraft.relations.asArray where p.status.asString == "war" {
+                if let a = nationAt[p.a.asString], let b = nationAt[p.b.asString], a != b {
+                    warMatrix[a * nCount + b] = true
+                    warMatrix[b * nCount + a] = true
+                }
+            }
+            enemyFn = { a, b in a >= 0 && b >= 0 && a < nCount && b < nCount && warMatrix[a * nCount + b] }
         }
         // The water region of each sea face and the province ids are fixed for a world.
         if staticRegions == nil || staticProvinceIds.count != r.world.provinces.length {
@@ -125,7 +171,7 @@ public final class ForceBridge {
         }
         let regions = staticRegions ?? [:], regArr = staticRegionArray, provinceIds = staticProvinceIds
         var rules = ContactMotion.Rules(
-            enemy: { a, b in a >= 0 && b >= 0 && a < nCount && b < nCount && warMatrix[a * nCount + b] },
+            enemy: enemyFn,
             canEnter: canEnter,
             speed: speed,
             seaRegion: { f in (f >= 0 && f < regArr.count && regArr[f] != Int.min) ? regArr[f] : (regions[f] ?? -1) },

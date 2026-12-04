@@ -23,8 +23,12 @@ public final class NativeEngine {
     /// v13.0.0：直接持有的二进制行军图（避免 LGC2 编解码再绕道 48 MB Base64 JSON）。
     private var travelGraph: TravelGraph?
     private var cachedStaticsHash: String?
-    /// v13.0.0：推流精简帧国家科技/工业/空优/综合国力缓存（每 5 日或格局变动刷新）。
+    /// v13.0.0/v24.0.0：国家科技/工业/空优/综合国力缓存（全模式每 5 日或格局变动刷新，大幅降低本机与推流 `gameState` 耗时）。
     var nationTechCache: (key: Int, rows: [String: (milTech: Int, navTech: Int, ic: Int, airPower: Int, doctrine: String, compositePower: Double, quality: Double)])?
+    /// v24.0.0：国家静态展示元数据缓存（政体/文化/风格/共和标志/战神光环/现任统帅/兵种译名），每 3 日或格局变动刷新。
+    var nationDisplayCache: (key: Int, rows: [String: (culture: String?, polity: String?, styleId: String, isRepublican: Bool, warGodText: String?, activeCmd: Regimes.ActiveCommander?)], branchLabels: [String: String])?
+    /// v24.0.0：行军航路契约 O(1) 缓存（沿同路径同一 leg 推进时免重复提取折点与哈希）。
+    var pathContractCache: [String: (recId: ObjectIdentifier, leg: Int, spdBucket: Int, hash: UInt32, speed: Float, points: [Float])] = [:]
     /// The statics' label grid as arrays (NativeView.labels; v14.0.0 同时保存 cellsX 以支持 LGST v2 二进制 labelGrid).
     var labelGridCache: (cellsX: Int, points: [Double], cells: [Int])?
     /// v15.0.0：按国家增量缓存国名框与曲线中轴线（疆域易主时仅重算发生边界变化的 1–2 国，消除 60 国全图 BFS 重算！）。
@@ -128,11 +132,11 @@ public final class NativeEngine {
     /// Whole days.
     public func advance(days: Int) {
         let count = max(1, days)
-        // v13.0.0：App 规则超大地图（≥240 州对齐 120 ticks/帧、≥120 州对齐 60 ticks/帧，均为 120 的严格整除因子），
+        // v13.0.0/v24.0.0：App 规则中大地图（≥100 州对齐 120 ticks/帧，120 的严格整除因子），
         // 本机与云端共享同一确定性步长，单日窗口/行军/寻路批次开销立降 50%+；非 App 金标准测试完全不受影响。
         if UnitKinds.enabled && !run.regimes.isNull && run.regimes.enabled.isTruthy && !run.frameLoop.isNull {
             let provs = run.world.provinces.length
-            let targetTicks: Double = provs >= 240 ? 120 : (provs >= 120 ? 60 : (run.frameLoop.ticks.optionalNumber ?? 30))
+            let targetTicks: Double = provs >= 100 ? 120 : (provs >= 60 ? 60 : (run.frameLoop.ticks.optionalNumber ?? 30))
             if run.frameLoop.ticks.optionalNumber != targetTicks {
                 run.frameLoop.ticks = JS(targetTicks)
             }
@@ -325,6 +329,8 @@ public final class NativeEngine {
             self.run = o.run
         }
         self.nationTechCache = nil
+        self.nationDisplayCache = nil
+        self.pathContractCache.removeAll(keepingCapacity: true)
         self.nationLabelCache = nil
         ArmyOrders.cache = nil
         Naval.cellsCache = nil

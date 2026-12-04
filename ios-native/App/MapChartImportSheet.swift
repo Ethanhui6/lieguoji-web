@@ -807,7 +807,7 @@ struct MapChartImportSheet: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    Text("政体：\(nation.polity)").font(Theme.caption).foregroundStyle(Theme.ink2)
+                    Text("政体：\(Names.polity[nation.polity] ?? nation.polity)").font(Theme.caption).foregroundStyle(Theme.ink2)
                     Spacer()
                     Text(nation.ethnicSummary).font(Theme.sans(10.5)).foregroundStyle(Theme.ink2.opacity(0.85)).lineLimit(1)
                 }

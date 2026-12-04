@@ -1787,6 +1787,8 @@ actor NativeHost {
         streamBuffer.reset(epoch: streamEpoch)
     }
 
+    var currentRevision: UInt64 { advances.revision }
+
     func step(days: Int, revision: UInt64, producer: UInt64) async -> Step? {
         guard advances.admit(revision: revision, producer: producer) else { return nil }
         // v18.0.0 核心修复：未连服务器（remote == nil）时无条件走本机 0ms 推演并清除过期 lost/parked 标志；
@@ -1872,6 +1874,9 @@ actor NativeHost {
     }
     func order(armyId: String, province: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("order", ["armyId": armyId, "province": province]) }
     func politics(declare: Bool, _ a: Int, _ b: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("politics", ["declare": declare, "a": a, "b": b]) }
+    func fleetBreakBlockade(id: String) async -> (ok: Bool, reason: String, state: Data?) {
+        await command("fleetBreakBlockade", ["armyId": id])
+    }
     func fleetOrder(id: String, province: Int?) async -> (ok: Bool, reason: String, state: Data?) { await command("fleetOrder", ["id": id, "province": Self.opt(province)]) }
     func province(_ index: Int) async -> Data? { await call("province", ["index": index]).data }
     func nationInfo(_ index: Int) async -> Data? { await call("nationInfo", ["index": index]).data }

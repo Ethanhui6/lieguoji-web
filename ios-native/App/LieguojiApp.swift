@@ -52,16 +52,26 @@ struct RootView: View {
                 MapView(map: map, controller: model.controller, worldID: model.worldID).id(model.worldID).ignoresSafeArea()
             }
             if (model.phase == .founding || model.phase == .generating) {
-                LaunchingBackdropView(launchStore: model.launchStore, controller: model.controller, ocean: model.controller.display.ocean)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
+                LaunchingBackdropView(
+                    launchStore: model.launchStore,
+                    controller: model.controller,
+                    ocean: model.controller.display.ocean,
+                    onEnterMap: { model.beginInkReveal() },
+                    onPinBriefing: { model.pinLaunchBriefing() },
+                    onCancel: { model.cancelGeneration() }
+                )
+                .ignoresSafeArea()
+                .allowsHitTesting(!model.launchStore.revealStarted)
+                .transition(.opacity)
             }
             switch model.phase {
             case .splash: EmptyView()
             case .title: TitleView(model: model).transition(.opacity)
             case .generating: GeneratingView(launchStore: model.launchStore).transition(.opacity)
-            case .founding: FoundingView(controller: model.controller, launchStore: model.launchStore, cancel: { model.cancelGeneration() }).transition(.opacity)
+            case .founding:
+                if model.launchStore.revealStarted || model.launchStore.backdrop == nil || ShotTour.on {
+                    FoundingView(controller: model.controller, launchStore: model.launchStore, cancel: { model.cancelGeneration() }).transition(.opacity)
+                }
             case .playing:
                 GameView(model: model)
                     .environment(\.verticalSizeClass, model.tourLandscape ? .compact : sysVerticalClass)
@@ -202,7 +212,7 @@ extension View {
     /// 极简温润宣纸悬浮条（回归 4.3 轻盈单层构型：无多余叠框与重渐变，降低离屏合成负担）。
     func glass<S: InsettableShape>(_ shape: S) -> some View {
         background(shape.fill(Theme.paper.opacity(0.96)).shadow(color: Color(red: 0.14, green: 0.10, blue: 0.05).opacity(0.11), radius: 6, y: 2))
-            .overlay(shape.strokeBorder(Theme.ink.opacity(0.15), lineWidth: 0.8))
+            .overlay(shape.strokeBorder(Theme.ink.opacity(0.15), lineWidth: 0.8).allowsHitTesting(false))
     }
 }
 

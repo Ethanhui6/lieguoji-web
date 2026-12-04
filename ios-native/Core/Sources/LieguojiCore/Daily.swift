@@ -127,8 +127,9 @@ public enum Daily {
     static var wholeCache: (weakRun: WeakRun, key: WholeFrameSig, value: (eligible: Set<String>, held: Set<String>))?
     static func computeWholeFrame(_ r: JS, _ bridge: ForceBridge, preSig: ContactsFrameSig? = nil) -> (eligible: Set<String>, held: Set<String>) {
         let forces = Profile.measure("f.forces") { bridge.forces(r) }
+        let soa = WorldSoA(r)
         func computeFrame() -> (contacts: [ForceContact], held: Set<String>, positions: [String: ContactMotion.Position]) {
-            let motion = ContactMotion(graph: bridge.graph), rules = bridge.rules(r), old = bridge.contacts(r)
+            let motion = ContactMotion(graph: bridge.graph), rules = bridge.rules(r, soa: soa), old = bridge.contacts(r)
             // App worlds: nothing standing and no hostile forces sharing an area — no contact can form.
             if rules.physicalContact && old.isEmpty {
                 let p = motion.positions(forces)
@@ -150,7 +151,6 @@ public enum Daily {
             frameCache = (WeakRun(r), postSig, result)
         }
         var eligible = Set<String>()
-        let soa = WorldSoA(r)
         // Read once per frame: active sieges (province|besieger) and O(1) bitset war matrix.
         var sieging = Set<String>()
         for sg in r.occupation.sieges.asArray where sg.resistance.asNumber < sg.maximum.asNumber { sieging.insert(sg.provinceId.asString + "|" + sg.controller.asString) }
@@ -689,20 +689,27 @@ public enum Daily {
         Profile.measure("d.tactics") { ArmyTactics.dailyTick(r, soa: daySoA) }
         Profile.measure("d.economy") { economy(r, soa: daySoA) }
         _ = Profile.measure("d.armyDay") { originalArmyDay(r, soa: daySoA) }
+        let appFast = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+        let aRevBefore = r.armyPositions.revision.asNumber
+        let armiesBefore = r.world.armies.length
         Profile.measure("d.forces") { finishForces(r); retire(r); recover(r, soa: daySoA) }
         Profile.measure("d.fiscal") { fiscalMonth(r) }
         dailyOrders?(r)
         Profile.measure("d.muster") { Armies.muster(r) }; Profile.measure("d.destiny") { destinyMonth(r) }
-        if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy {
+        if appFast {
             Profile.measure("d.merge") { _ = MotionSmoothingV178.advancePendingMerges(r) }
         }
-        if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy && r.world.day.asInt % 5 == 0 {
+        if appFast && r.world.day.asInt % 5 == 0 {
             let liveCount = r.world.armies.asArray.reduce(0) { $0 + ($1.troops.asNumber > 0 && $1.status.asString != "destroyed" ? 1 : 0) }
             if liveCount > 260 {
                 Profile.measure("d.corps") { _ = Armies.consolidateCorps(r) }
             }
         }
-        Profile.measure("d.forces") { finishForces(r, commit: true); retire(r) }
+        if !appFast || r.armyPositions.revision.asNumber != aRevBefore || r.world.armies.length != armiesBefore {
+            Profile.measure("d.forces") { finishForces(r, commit: true); retire(r) }
+        } else {
+            Vassals.bump(r.armyPositions); Vassals.bump(r.fleetPositions)
+        }
         r.dailyEconomy.lastDay = r.world.day.clone()
     }
 }

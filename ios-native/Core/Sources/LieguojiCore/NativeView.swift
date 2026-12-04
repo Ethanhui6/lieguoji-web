@@ -15,10 +15,23 @@ extension NativeEngine {
         let p = val * (1 - s), q = val * (1 - s * f), t = val * (1 - s * (1 - f))
         return [(val, t, p), (q, val, p), (p, val, t), (p, q, val), (t, p, val), (val, p, q)][i]
     }
+    private static let lineColorLock = NSLock()
+    private static var lineColorCache = [String: String]()
     public static func stateLineColor(_ css: String) -> String {
+        lineColorLock.lock()
+        if let hit = lineColorCache[css] {
+            lineColorLock.unlock()
+            return hit
+        }
+        lineColorLock.unlock()
         let v = Int(css.dropFirst(), radix: 16) ?? 0x999999
         let c = Self.adjustColor(Self.adjustColor((Double(v >> 16 & 255) / 255, Double(v >> 8 & 255) / 255, Double(v & 255) / 255), 0.1, 0.05), 0.2, 0.2)
-        return String(format: "#%02x%02x%02x", Int((c.0 * 255).rounded()), Int((c.1 * 255).rounded()), Int((c.2 * 255).rounded()))
+        let out = String(format: "#%02x%02x%02x", Int((c.0 * 255).rounded()), Int((c.1 * 255).rounded()), Int((c.2 * 255).rounded()))
+        lineColorLock.lock()
+        if lineColorCache.count > 2048 { lineColorCache.removeAll(keepingCapacity: true) }
+        lineColorCache[css] = out
+        lineColorLock.unlock()
+        return out
     }
     /// original-labels47 stateLabelBoxes47 over the label grid of the statics (cell → land province).
     /// `owners`：每州所属分组（国家图为国家序号；文化、家族等视图为图例序号）。`name` 给出分组名用于估算字数；
@@ -486,13 +499,13 @@ extension NativeEngine {
         let appTechActive = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
         let eraNow = appTechActive ? HistoricalEra.current(r) : .medieval
         var nationQuality = [String: (milTech: Int, quality: Double)]()
-        // v13.0.0：推流精简帧缓存各国科技/工业/空优/综合国力（每 5 日或战局/国数变动时重算，消除每日 60 国重复全图扫描）。
+        // v24.0.0：本机与推流统一启用 5 日科技/工业/空优/综合国力缓存（战局/国数/日块变动自动刷新），本机 gameState 提速 >70%！
         let techCacheKey: Int = {
             var warCnt = 0
             for e in enemies { warCnt &+= e.count }
-            return (w.day.asInt / 5) &* 131_071 &+ nations.count &* 997 &+ warCnt
+            return (w.day.asInt / 5) &* 131_071 &+ nations.count &* 997 &+ warCnt &* 31
         }()
-        let useCachedTech = appTechActive && slim && (nationTechCache?.key == techCacheKey)
+        let useCachedTech = appTechActive && (nationTechCache?.key == techCacheKey)
         var nextTechRows: [String: (milTech: Int, navTech: Int, ic: Int, airPower: Int, doctrine: String, compositePower: Double, quality: Double)]? = (appTechActive && !useCachedTech) ? [:] : nil
         nextTechRows?.reserveCapacity(nations.count)
         let batchCompositePower: [String: War26.CompositePower] = (appTechActive && !useCachedTech) ? War26.compositePowerBatch(r) : [:]
@@ -617,35 +630,35 @@ extension NativeEngine {
         let stateSoA: WorldSoA? = appTechActive ? WorldSoA(r) : nil
         let speedCtx: ForceMotion.NationSpeedContext? = appTechActive ? ForceMotion.NationSpeedContext(r, soa: stateSoA) : nil
         let secPerTick = r.forceClock.secondsPerTick.optionalNumber ?? 0.05
-        struct NationStaticCache {
-            let culture: String?
-            let polity: String?
-            let styleId: String
-            let isRepublican: Bool
-            let warGodText: String?
-            let activeCmd: Regimes.ActiveCommander?
-        }
-        var nationStatic = [String: NationStaticCache]()
+        var nationStatic = [String: (culture: String?, polity: String?, styleId: String, isRepublican: Bool, warGodText: String?, activeCmd: Regimes.ActiveCommander?)]()
         var branchLabelCache = [String: String]()
         if appTechActive && !slim {
-            nationStatic.reserveCapacity(nations.count)
-            for n in nations {
-                let nid = n.id.asString
-                let nCiv = r.civilization.nations[nid]
-                let cult = nCiv.cultureId.optionalString
-                let pol = nCiv.polity.optionalString
-                let stId = Regimes.style(r, nid).id
-                let isRep = LocalizationEngine.lexicon(culture: cult, polity: pol, style: stId).isRepublican
-                let wgText: String? = Regimes.warGodAura(r, nationId: nid).map { wg in
-                    "\(wg.rank) \(wg.name)〔\(wg.skill.name)〕· \(wg.buffSummary)"
+            let dispKey: Int = {
+                var warCnt = 0
+                for e in enemies { warCnt &+= e.count }
+                return (w.day.asInt / 3) &* 131_071 &+ nations.count &* 997 &+ warCnt &* 17
+            }()
+            if let hit = nationDisplayCache, hit.key == dispKey {
+                nationStatic = hit.rows
+                branchLabelCache = hit.branchLabels
+            } else {
+                nationStatic.reserveCapacity(nations.count)
+                for n in nations {
+                    let nid = n.id.asString
+                    let nCiv = r.civilization.nations[nid]
+                    let cult = nCiv.cultureId.optionalString
+                    let pol = nCiv.polity.optionalString
+                    let stId = Regimes.style(r, nid).id
+                    let isRep = LocalizationEngine.lexicon(culture: cult, polity: pol, style: stId).isRepublican
+                    let wgText: String? = Regimes.warGodAura(r, nationId: nid).map { wg in
+                        "\(wg.rank) \(wg.name)〔\(wg.skill.name)〕· \(wg.buffSummary)"
+                    }
+                    let warsNow = warsByNation[nid] ?? []
+                    let enemyHint = warsNow.count == 1 ? warsNow[0].enemy : nil
+                    let cmd = Regimes.activeCommander(r, nation: nid, enemy: enemyHint)
+                    nationStatic[nid] = (cult, pol, stId, isRep, wgText, cmd)
                 }
-                let warsNow = warsByNation[nid] ?? []
-                let enemyHint = warsNow.count == 1 ? warsNow[0].enemy : nil
-                let cmd = Regimes.activeCommander(r, nation: nid, enemy: enemyHint)
-                nationStatic[nid] = NationStaticCache(
-                    culture: cult, polity: pol, styleId: stId, isRepublican: isRep,
-                    warGodText: wgText, activeCmd: cmd
-                )
+                nationDisplayCache = (dispKey, nationStatic, [:])
             }
         }
         // v15.0.0：惰性构建 SupplyContext（停驻本国领土的 85%+ 部队绝不会陷入合围，直接零开销跳过！）
@@ -787,10 +800,20 @@ extension NativeEngine {
                 let tickSpd = ForceMotion.armySpeed(base: baseSp, unitSpeed: unitSp, cell: curCell, graph: g, secondsPerTick: secPerTick)
                 let unitsPerDay = Float((tickSpd * 120.0) / safeScale)
                 if unitsPerDay.isFinite && unitsPerDay > 0.02 {
-                    let contract = Self.extractPathContract(travel: tr, graph: g, safeScale: safeScale, unitsPerDay: unitsPerDay)
-                    x.pathHash = contract.hash
-                    x.pathSpeed = contract.speed
-                    x.pathPoints = contract.points
+                    let recId = ObjectIdentifier(v.travel)
+                    let spdBucket = Int((unitsPerDay * 20.0).rounded())
+                    if let hit = pathContractCache[id], hit.recId == recId, hit.leg == curLeg, hit.spdBucket == spdBucket {
+                        x.pathHash = hit.hash
+                        x.pathSpeed = hit.speed
+                        x.pathPoints = hit.points
+                    } else {
+                        let contract = Self.extractPathContract(travel: tr, graph: g, safeScale: safeScale, unitsPerDay: unitsPerDay)
+                        x.pathHash = contract.hash
+                        x.pathSpeed = contract.speed
+                        x.pathPoints = contract.points
+                        if pathContractCache.count > 2048 { pathContractCache.removeAll(keepingCapacity: true) }
+                        pathContractCache[id] = (recId, curLeg, spdBucket, contract.hash, contract.speed, contract.points)
+                    }
                 }
             }
             if appTechActive {
@@ -871,6 +894,9 @@ extension NativeEngine {
                 }
             }
             return x
+        }
+        if appTechActive && !slim, let hit = nationDisplayCache, branchLabelCache.count > hit.branchLabels.count {
+            nationDisplayCache = (hit.key, hit.rows, branchLabelCache)
         }
         // Fleets at their actual sea points and the harbour ports (open-sea worlds; empty otherwise).
         var fleetRows = [GameState.Fleet](), fleetPoint = [(Double, Double)]()

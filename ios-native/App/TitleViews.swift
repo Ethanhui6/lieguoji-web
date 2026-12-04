@@ -2507,56 +2507,49 @@ private struct TerrainSilhouette: View {
     }
 }
 
-/// v19.0.0 宋韵「卷首史话」剧本过渡页：
-/// - 在生成山河与编织历史卷宗的等待期间展示剧本历史背景、卷首脉络与主要势力导览，告别干等进度条；
-/// - 彻底移除旧版 30Hz TimelineView 空转旋转与双环动画，零持续 CPU 占用，靠 GPU 隐式动画随 `controller.reveal` 丝滑淡出。
+/// v24.0.0 宋韵「卷首御览 · 副本导览」两段式入局页：
+/// - 阶段一（加载前 / 建图就绪）：全幅宋韵宣纸呈现真实国界缩略舆图、时代印鉴、剧本史话背景、战略脉络与推荐势力导览，
+///   地图在后台建成后立刻亮起朱砂「启卷展图 · 墨晕入局」印钮（并支持「细览卷首」驻留细读，不再 0.5 秒一闪而过！）；
+/// - 阶段二（墨晕展开）：点击启卷后丝滑淡出至温润空白生宣，把 100% 屏幕交给经典水墨浸润展开动画！
 struct LaunchingBackdropView: View {
     let launchStore: LaunchStore
     @ObservedObject var controller: MapController
     let ocean: String
+    var onEnterMap: () -> Void = {}
+    var onPinBriefing: () -> Void = {}
+    var onCancel: () -> Void = {}
 
     private func opacityForReveal(_ reveal: Float) -> Double {
         if ShotTour.on && reveal >= 0.025 { return 0 }
-        if reveal <= 0.04 { return 1.0 }
-        if reveal >= 0.24 { return 0.0 }
-        return Double(1.0 - (reveal - 0.04) / 0.20)
+        if launchStore.revealStarted { return 0.0 }
+        if reveal <= 0.02 { return 1.0 }
+        return Double(max(0, 1.0 - reveal / 0.08))
     }
 
     var body: some View {
         if let backdrop = launchStore.backdrop {
             let reveal = controller.revealNow ?? controller.reveal
             let alpha = opacityForReveal(reveal)
+            let ready = launchStore.readyToEnter
+            let note = launchStore.note
 
             GeometryReader { geo in
-                let isCompactH = geo.size.height < 560
-                let cardMaxW = min(geo.size.width - Theme.Layout.pageInset * 2, 560)
+                let isCompactH = geo.size.height < 580
+                let cardMaxW = min(geo.size.width - Theme.Layout.pageInset * 2, 580)
 
                 ZStack {
                     MemorialPaper(rules: false)
                         .ignoresSafeArea()
 
-                    // 剧本缩略图仅作为极淡宣纸底纹氛围晕染，彻底消除 30Hz TimelineView 空转掉帧
-                    if let img = backdrop.image {
-                        Image(uiImage: img)
-                            .resizable()
-                            .interpolation(.high)
-                            .scaledToFill()
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .clipped()
-                            .saturation(0.45)
-                            .opacity(0.14)
-                            .ignoresSafeArea()
-                    }
-
                     RadialGradient(
                         colors: [
-                            Theme.paperLight.opacity(0.72),
-                            Theme.paper.opacity(0.60),
-                            Theme.ink.opacity(0.20)
+                            Theme.paperLight.opacity(0.76),
+                            Theme.paper.opacity(0.65),
+                            Theme.ink.opacity(0.16)
                         ],
                         center: .center,
                         startRadius: 24,
-                        endRadius: max(geo.size.width, geo.size.height) * 0.74
+                        endRadius: max(geo.size.width, geo.size.height) * 0.78
                     )
                     .ignoresSafeArea()
 
@@ -2566,110 +2559,251 @@ struct LaunchingBackdropView: View {
                         ZStack(alignment: .bottom) {
                             InkHills(seed: 19)
                                 .fill(LinearGradient(colors: [Theme.ink.opacity(0.09), Theme.ink.opacity(0.03), .clear], startPoint: .top, endPoint: .bottom))
-                                .frame(height: isCompactH ? 110 : 170)
+                                .frame(height: isCompactH ? 90 : 148)
                             InkHills(seed: 7)
                                 .fill(LinearGradient(colors: [Theme.ink.opacity(0.14), Theme.ink.opacity(0.05), Theme.ink.opacity(0.01)], startPoint: .top, endPoint: .bottom))
-                                .frame(height: isCompactH ? 70 : 108)
+                                .frame(height: isCompactH ? 60 : 94)
                         }
                     }
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
 
-                    // v19.0.0 宋韵「卷首史话」过渡页：展示剧本历史背景、核心脉络与主要势力导览，等待建图不再枯燥
-                    VStack(spacing: isCompactH ? 10 : 14) {
-                        Spacer(minLength: max(40, geo.safeAreaInsets.top + 32))
-
-                        HStack(spacing: 12) {
-                            SealFace(text: backdrop.seal, size: isCompactH ? 42 : 48)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(backdrop.title)
-                                    .font(Theme.serif(isCompactH ? 22 : 26))
-                                    .foregroundStyle(Theme.ink)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.75)
-                                Text(backdrop.subtitle)
-                                    .font(Theme.caption)
-                                    .foregroundStyle(Theme.ink2)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .frame(maxWidth: cardMaxW)
-
-                        HStack(spacing: 8) {
-                            Rectangle().fill(Theme.goldRim.opacity(0.7)).frame(width: 22, height: 0.75)
-                            Text(backdrop.badge)
-                                .font(Theme.label)
-                                .foregroundStyle(Theme.seal)
-                                .lineLimit(1)
-                            Rectangle().fill(Theme.goldRim.opacity(0.7)).frame(maxWidth: .infinity, maxHeight: 0.75)
-                        }
-                        .frame(maxWidth: cardMaxW)
-
-                        if !backdrop.overview.isEmpty || !backdrop.highlights.isEmpty {
-                            VStack(alignment: .leading, spacing: isCompactH ? 8 : 12) {
-                                if !backdrop.keyFocus.isEmpty {
-                                    HStack(spacing: 6) {
-                                        Text("卷首脉络")
-                                            .font(Theme.caption)
-                                            .foregroundStyle(Theme.paperLight)
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 2)
-                                            .background(Theme.gold, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip))
-                                        Text(backdrop.keyFocus)
-                                            .font(Theme.caption)
-                                            .foregroundStyle(Theme.gold)
-                                            .lineLimit(isCompactH ? 1 : 2)
+                    VStack(spacing: 0) {
+                        // 顶部返回标题栏（留足灵动岛安全区）
+                        HStack {
+                            Spacer()
+                            if !ShotTour.on {
+                                Button {
+                                    GameFeel.shared.tap()
+                                    onCancel()
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        InkIcon(glyph: .close, size: 11, weight: 1.8).foregroundStyle(Theme.ink2)
+                                        Text("返回标题").font(Theme.caption).foregroundStyle(Theme.ink)
                                     }
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 36)
+                                    .background(Theme.paperLight.opacity(0.95), in: Capsule())
+                                    .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.75))
+                                }
+                                .buttonStyle(PressStyle())
+                                .frame(minHeight: 44)
+                            }
+                        }
+                        .padding(.horizontal, Theme.Layout.pageInset)
+                        .padding(.top, max(12, geo.safeAreaInsets.top + 8))
+
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(spacing: isCompactH ? 10 : 14) {
+                                // 1. 剧本印鉴与标题
+                                HStack(spacing: 12) {
+                                    SealFace(text: backdrop.seal, size: isCompactH ? 42 : 48)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(backdrop.title)
+                                            .font(Theme.serif(isCompactH ? 22 : 26))
+                                            .foregroundStyle(Theme.ink)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.75)
+                                        Text(backdrop.subtitle)
+                                            .font(Theme.caption)
+                                            .foregroundStyle(Theme.ink2)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.8)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .frame(maxWidth: cardMaxW)
+
+                                // 2. 真实国界宋韵画框预览（不再糊成 14% 隐形底图！）
+                                if let img = backdrop.image {
+                                    ZStack(alignment: .bottomLeading) {
+                                        Image(uiImage: img)
+                                            .resizable()
+                                            .interpolation(.high)
+                                            .scaledToFill()
+                                            .frame(maxWidth: cardMaxW)
+                                            .frame(height: isCompactH ? 124 : 184)
+                                            .clipped()
+                                        LinearGradient(
+                                            colors: [.clear, Theme.ink.opacity(0.32)],
+                                            startPoint: .center,
+                                            endPoint: .bottom
+                                        )
+                                        .allowsHitTesting(false)
+                                        Text(backdrop.badge)
+                                            .font(Theme.label)
+                                            .foregroundStyle(Theme.paperLight)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 4)
+                                            .background(Theme.ink.opacity(0.68), in: Capsule())
+                                            .padding(10)
+                                    }
+                                    .frame(maxWidth: cardMaxW)
+                                    .clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+                                            .stroke(Theme.gold.opacity(0.55), lineWidth: 1.0)
+                                            .allowsHitTesting(false)
+                                    )
+                                    .shadow(color: Theme.ink.opacity(0.12), radius: 8, y: 3)
+                                } else {
+                                    HStack(spacing: 8) {
+                                        Rectangle().fill(Theme.goldRim.opacity(0.7)).frame(width: 22, height: 0.75)
+                                        Text(backdrop.badge)
+                                            .font(Theme.label)
+                                            .foregroundStyle(Theme.seal)
+                                            .lineLimit(1)
+                                        Rectangle().fill(Theme.goldRim.opacity(0.7)).frame(maxWidth: .infinity, maxHeight: 0.75)
+                                    }
+                                    .frame(maxWidth: cardMaxW)
                                 }
 
-                                if !backdrop.overview.isEmpty {
-                                    Text(backdrop.overview)
-                                        .font(Theme.body)
-                                        .foregroundStyle(Theme.ink)
-                                        .lineSpacing(5)
-                                        .lineLimit(isCompactH ? 3 : 6)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-
-                                if !backdrop.highlights.isEmpty && !isCompactH {
-                                    EditorialDivider()
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        ForEach(backdrop.highlights.indices, id: \.self) { idx in
-                                            HStack(alignment: .top, spacing: 7) {
-                                                Circle()
-                                                    .fill(Theme.seal.opacity(0.85))
-                                                    .frame(width: 5, height: 5)
-                                                    .padding(.top, 6)
-                                                Text(backdrop.highlights[idx])
+                                // 3. 副本史话背景与势力导览卡
+                                if !backdrop.overview.isEmpty || !backdrop.highlights.isEmpty {
+                                    VStack(alignment: .leading, spacing: isCompactH ? 8 : 11) {
+                                        if !backdrop.keyFocus.isEmpty {
+                                            HStack(spacing: 6) {
+                                                Text("副本脉络")
                                                     .font(Theme.caption)
-                                                    .foregroundStyle(Theme.ink2)
+                                                    .foregroundStyle(Theme.paperLight)
+                                                    .padding(.horizontal, 7)
+                                                    .padding(.vertical, 2)
+                                                    .background(Theme.gold, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip))
+                                                Text(backdrop.keyFocus)
+                                                    .font(Theme.caption)
+                                                    .foregroundStyle(Theme.gold)
                                                     .lineLimit(2)
-                                                    .fixedSize(horizontal: false, vertical: true)
                                             }
+                                        }
+
+                                        if !backdrop.overview.isEmpty {
+                                            Text(backdrop.overview)
+                                                .font(Theme.body)
+                                                .foregroundStyle(Theme.ink)
+                                                .lineSpacing(5)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+
+                                        if !backdrop.highlights.isEmpty {
+                                            EditorialDivider()
+                                            Text("推荐入局势力")
+                                                .font(Theme.label)
+                                                .foregroundStyle(Theme.seal)
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                ForEach(backdrop.highlights.indices, id: \.self) { idx in
+                                                    HStack(alignment: .top, spacing: 7) {
+                                                        Circle()
+                                                            .fill(Theme.seal.opacity(0.85))
+                                                            .frame(width: 5, height: 5)
+                                                            .padding(.top, 6)
+                                                        Text(backdrop.highlights[idx])
+                                                            .font(Theme.caption)
+                                                            .foregroundStyle(Theme.ink2)
+                                                            .fixedSize(horizontal: false, vertical: true)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    .padding(isCompactH ? 13 : Theme.Layout.cardPadding)
+                                    .frame(maxWidth: cardMaxW, alignment: .leading)
+                                    .background(Theme.paperLight.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: Theme.Control.cornerCard)
+                                            .stroke(Theme.line, lineWidth: 0.75)
+                                            .allowsHitTesting(false)
+                                    )
+                                    .onTapGesture {
+                                        if ready && !launchStore.briefingPinned {
+                                            GameFeel.shared.tap()
+                                            onPinBriefing()
                                         }
                                     }
                                 }
                             }
-                            .padding(isCompactH ? 14 : Theme.Layout.cardPadding)
-                            .frame(maxWidth: cardMaxW, alignment: .leading)
-                            .background(Theme.paperLight.opacity(0.92), in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: Theme.Control.cornerCard)
-                                    .stroke(Theme.line, lineWidth: 0.75)
-                            )
+                            .padding(.horizontal, Theme.Layout.pageInset)
+                            .padding(.top, 6)
+                            .padding(.bottom, 16)
                         }
 
-                        Spacer(minLength: isCompactH ? 120 : 178)
+                        // 4. 底部就绪行动坞：建图时显示柔和墨纹进度条；就绪后亮起「启卷展图 · 墨晕入局」朱砂印钮！
+                        VStack(spacing: 8) {
+                            if ready {
+                                Button {
+                                    GameFeel.shared.scrollOpen()
+                                    onEnterMap()
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        InkIcon(glyph: .play, size: 14, weight: 2.0).foregroundStyle(Theme.paperLight)
+                                        Text(launchStore.autoCountdown > 0 && !launchStore.briefingPinned
+                                             ? "启卷展图 · 墨晕入局（\(launchStore.autoCountdown)s）"
+                                             : "启卷展图 · 墨晕入局")
+                                            .font(Theme.serif(16.5))
+                                            .tracking(1.0)
+                                            .foregroundStyle(Theme.paperLight)
+                                            .monospacedDigit()
+                                    }
+                                    .frame(maxWidth: cardMaxW)
+                                    .frame(height: 48)
+                                    .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                                            .stroke(Theme.goldRim.opacity(0.55), lineWidth: 0.9)
+                                            .allowsHitTesting(false)
+                                    )
+                                    .shadow(color: Theme.seal.opacity(0.28), radius: 8, y: 3)
+                                }
+                                .buttonStyle(PressStyle())
+
+                                if !launchStore.briefingPinned && launchStore.autoCountdown > 0 {
+                                    Button {
+                                        GameFeel.shared.tap()
+                                        onPinBriefing()
+                                    } label: {
+                                        Text("细览卷首介绍（暂停自动展卷）")
+                                            .font(Theme.caption)
+                                            .foregroundStyle(Theme.ink2)
+                                            .frame(minHeight: 30)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            } else {
+                                VStack(spacing: 7) {
+                                    HStack(spacing: 8) {
+                                        Text(note.isEmpty ? "正在依真实地貌与山川勘舆分州…" : note)
+                                            .font(Theme.label)
+                                            .foregroundStyle(Theme.ink)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text("筹算阶段 \(min(4, max(1, controller.foundingStage + 1)))/4")
+                                            .font(Theme.caption)
+                                            .foregroundStyle(Theme.seal)
+                                            .monospacedDigit()
+                                    }
+                                    InkBusy(tint: Theme.seal.opacity(0.78), track: Theme.hairline)
+                                        .frame(height: 3.5)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                                .frame(maxWidth: cardMaxW)
+                                .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: Theme.Control.cornerCard)
+                                        .stroke(Theme.line, lineWidth: 0.75)
+                                        .allowsHitTesting(false)
+                                )
+                            }
+                        }
+                        .padding(.horizontal, Theme.Layout.pageInset)
+                        .padding(.top, 6)
+                        .padding(.bottom, max(18, geo.safeAreaInsets.bottom + 14))
                     }
-                    .padding(.horizontal, Theme.Layout.pageInset)
                     .frame(width: geo.size.width, height: geo.size.height)
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
                 .clipped()
                 .opacity(alpha)
-                .animation(.easeOut(duration: 0.35), value: alpha)
+                .animation(.easeOut(duration: 0.32), value: alpha)
             }
             .ignoresSafeArea()
         }
@@ -2847,6 +2981,32 @@ struct FoundingView: View {
                     .padding(.top, 10)
                 }
                 Spacer()
+                if !inPrepPhase && launchStore.revealStarted && !ShotTour.on {
+                    // v24.0.0 墨晕展卷期极简轻雅落款胶囊：让出 95%+ 画面全屏呈现经典生宣水墨晕开！
+                    HStack(spacing: 10) {
+                        SealFace(text: headerMeta.seal, size: 28)
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text(headerMeta.title)
+                                .font(Theme.serif(14.5))
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                            Text(headerMeta.poetic)
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.ink2)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        EditorialValueText("\(Int((min(1.0, Double(max(0, reveal))) * 100).rounded()))%", size: 13.5, color: Theme.seal)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: 328)
+                    .background(Theme.paperLight.opacity(0.86), in: Capsule())
+                    .overlay(Capsule().stroke(Theme.gold.opacity(0.45), lineWidth: 0.8).allowsHitTesting(false))
+                    .shadow(color: Theme.ink.opacity(0.10), radius: 6, y: 2)
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 26)
+                } else {
                 VStack(alignment: .leading, spacing: 11) {
                     FoundingCartoucheHeader(
                         meta: headerMeta,
@@ -2941,6 +3101,7 @@ struct FoundingView: View {
                 .shadow(color: Theme.ink.opacity(0.16), radius: 10, y: 4)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 34)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())

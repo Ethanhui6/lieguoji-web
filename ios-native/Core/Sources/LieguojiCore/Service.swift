@@ -831,6 +831,7 @@ public final class EngineService {
         case "fieldDrill": return command(engine?.fieldDrill(str("armyId")))
         case "fleetManual": return command(engine?.setFleetManual(str("armyId"), manual: bool("manual")))
         case "fleetMission": return command(engine?.setFleetMission(str("armyId"), mission: str("text")))
+        case "fleetBreakBlockade": return command(engine?.fleetBreakBlockade(str("armyId")))
         case "fleetComposition": return command(engine?.setFleetComposition(str("armyId"), spec: str("text")))
         case "fleetRepair": return command(engine?.refitFleetNow(str("armyId")))
         case "fleetAdmiral": return command(engine?.assignFleetAdmiral(str("armyId")))

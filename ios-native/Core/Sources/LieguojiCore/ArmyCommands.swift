@@ -201,6 +201,62 @@ extension NativeEngine {
         return (true, "\(fl.name.asString)奉命执行「\(m.label)」：\(m.note)")
     }
 
+    /// v24.0.0 一键破封锁出击：将指定舰队立即派往同海域正遭敌舰封锁的我方海港（优先解救孤岛受困大军）；若无封锁港则改追歼最近敌舰或敌港。
+    public func fleetBreakBlockade(_ id: String) -> (ok: Bool, reason: String) {
+        let r = run
+        guard let sea = Naval.sea else { return (false, "当前地图尚未形成海港水网。") }
+        guard let fl = Naval.fleets(r).first(where: { $0.id.asString == id && $0.status.asString != "lost" }) else {
+            return (false, "这支舰队不存在或已沉没。")
+        }
+        let nation = fl.nationId.asString
+        let view = Naval.presence(r)
+        guard let actual = view.fleets.first(where: { $0.fleet.id.asString == id }) else {
+            return (false, "这支舰队暂不在可航海域中。")
+        }
+        let comp = sea.component(actual.face)
+        let provs = r.world.provinces.asArray
+        let idxById = RunWindow.provinceIndexById(r)
+        let soa = WorldSoA(r)
+        let candidates = sea.ports.filter { sea.component($0.node) == comp }
+        // 1) 优先寻访同海域遭封锁或敌占的己方/友邦海港（按距离与是否驻军排序）
+        var blockedPorts = [(port: Naval.Port, dist: Double)]()
+        for port in candidates {
+            guard let pIdx = idxById[port.provinceId], provs.indices.contains(pIdx) else { continue }
+            let landOwner = provs[pIdx].controller.asString
+            guard landOwner == nation || soa.hasAccess(nation, landOwner) else { continue }
+            if MaritimeWarfare.isPortBlockaded(r, provinceId: port.provinceId, landOwner: landOwner) {
+                let d = jsHypot(port.center.x - actual.point.x, port.center.y - actual.point.y)
+                blockedPorts.append((port, d))
+            }
+        }
+        blockedPorts.sort { $0.dist < $1.dist }
+        if let target = blockedPorts.first?.port, let pIdx = idxById[target.provinceId] {
+            _ = setFleetManual(id, manual: true)
+            let res = fleetOrder(fleetId: id, provinceIndex: pIdx)
+            if res.ok {
+                return (true, "\(fl.name.asString)全速驰援\(provs[pIdx].name.asString)港，强行破除敌舰封锁！")
+            }
+            return res
+        }
+        // 2) 若当前无遭封锁本国港，则直接寻歼同海域最近敌舰附近港口或敌国海港
+        let enemyFleets = view.fleets.filter { sea.component($0.face) == comp && soa.isAtWar(nation, $0.fleet.nationId.asString) }
+        if !enemyFleets.isEmpty {
+            let bestPort = candidates.min { a, b in
+                let da = enemyFleets.reduce(Double.infinity) { min($0, jsHypot(a.center.x - $1.point.x, a.center.y - $1.point.y)) }
+                let db = enemyFleets.reduce(Double.infinity) { min($0, jsHypot(b.center.x - $1.point.x, b.center.y - $1.point.y)) }
+                return da < db
+            }
+            if let bp = bestPort, let pIdx = idxById[bp.provinceId] {
+                _ = setFleetManual(id, manual: true)
+                let res = fleetOrder(fleetId: id, provinceIndex: pIdx)
+                if res.ok {
+                    return (true, "本国海港目前无封锁，\(fl.name.asString)已转赴\(provs[pIdx].name.asString)海域主动寻歼敌舰！")
+                }
+            }
+        }
+        return setFleetMission(id, mission: "patrol")
+    }
+
     /// 全军水师战略统调：一键为该国全部现役舰队统一下达制海、护航、封锁、破交或归港修整指令。
     public func setNationNavalDoctrine(_ nationIndex: Int, mission raw: String) -> (ok: Bool, reason: String) {
         let r = run

@@ -957,6 +957,22 @@ struct FleetSheet: View {
         targetIsEnemy: Bool
     ) -> some View {
         SectionLabel("水师战略任务指令（五略）")
+        Button {
+            GameFeel.shared.tap()
+            sending = true
+            Task {
+                let out = await model.fleetBreakBlockade(id: f.id)
+                feedback = out.reason
+                GameFeel.shared.notify(out.ok ? .success : .error)
+                sending = false
+            }
+        } label: {
+            PrimaryLabel(title: sending ? "正在下达驰援军令…" : "一键驰援破封锁（优先解围孤岛驻军）", symbol: "bolt.shield.fill")
+        }
+        .buttonStyle(PressStyle())
+        .disabled(busy || sending)
+        .padding(.horizontal, Theme.Layout.pageInset)
+
         Group2 {
             VStack(spacing: 7) {
                 ForEach(MaritimeWarfare.FleetMission.allCases, id: \.rawValue) { m in

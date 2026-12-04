@@ -55,6 +55,27 @@ public enum DiplomacyBridge {
         }
         reconciledCache = (WeakRun(r), endedCount, done)
     }
+    /// v24.0.0：单日外交调度缓存（同一 `schedule(r)` 内多国同日唤醒时复用 `DiplomacyWorld` 静态快照，
+    /// 任一同盟/宣战/关系变更即自动失效重算，100% 保持逐字节黄金等价并大幅削减 `p.schedule` 耗时！）。
+    static var scheduleWorldCache: (weakRun: WeakRun, world: DiplomacyWorld)?
+    static func cachedWorld(_ r: JS) -> DiplomacyWorld {
+        if let c = scheduleWorldCache, c.weakRun.ref === r {
+            var w = c.world
+            let s = r.nativeDiplomacy
+            let safeRngRaw = s.rng.asNumber
+            w.rng = (safeRngRaw.isFinite && safeRngRaw >= Double(Int64.min) && safeRngRaw <= Double(Int64.max)) ? UInt32(truncatingIfNeeded: Int64(safeRngRaw)) : 0
+            w.draws = s.draws.asInt
+            return w
+        }
+        return world(r)
+    }
+    static func updateCachedWorld(_ r: JS, _ w: DiplomacyWorld, mutated: Bool) {
+        if mutated {
+            scheduleWorldCache = nil
+        } else if scheduleWorldCache?.weakRun.ref === r {
+            scheduleWorldCache = (WeakRun(r), w)
+        }
+    }
     /// advanceDiplomaticSchedule46.
     public static func schedule(_ r: JS, update: (String) -> Void) {
         reconcile(r)
@@ -63,10 +84,28 @@ public enum DiplomacyBridge {
         let m = month(r), live = Set(r.world.provinces.asArray.map(\.controller.asString))
         if m != s.month.asInt { s.month = JS(m); for n in r.world.nations.asArray where live.contains(n.id.asString) { s.nations[n.id.asString].updateDay = JS(drawDay(r)) } }
         s.lastDay = r.world.day.clone(); Vassals.bump(s)
+        scheduleWorldCache = nil
+        defer { scheduleWorldCache = nil }
         for n in r.world.nations.asArray {
             let id = n.id.asString, d = s.nations[id]
             if !live.contains(id) || d.updateDay.asInt > r.life.currentDate.day.asInt || d.updatedMonth.asInt == m { continue }
-            accumulate(d.pools, 20); d.updatedMonth = JS(m); update(id)
+            accumulate(d.pools, 20); d.updatedMonth = JS(m)
+            if scheduleWorldCache == nil {
+                scheduleWorldCache = (WeakRun(r), world(r))
+            } else {
+                // 仅更新唤醒国刚增长的 pools（其余国家与关系完全未变）
+                if let idx = r.world.nations.asArray.firstIndex(where: { $0.id.asString == id }),
+                   var w = scheduleWorldCache?.world, w.nations.indices.contains(idx) {
+                    w.nations[idx].pools = DiplomacyWorld.Pools(
+                        power: d.pools.power.asNumber,
+                        startWar: d.pools.startWar.asNumber,
+                        endWar: d.pools.endWar.asNumber,
+                        efficiency: d.pools.efficiency.asNumber
+                    )
+                    scheduleWorldCache = (WeakRun(r), w)
+                }
+            }
+            update(id)
         }
     }
 
@@ -170,13 +209,18 @@ public enum DiplomacyBridge {
         // v17.1.0 永久中立国（瑞士等）绝不主动挑起对外战争
         if UnitKinds.enabled && HistoricalEvents.isPermanentNeutral(r, nationId: nationId) { return nil }
         guard let i = r.world.nations.asArray.firstIndex(where: { $0.id.asString == nationId }) else { return nil }
-        var w = world(r)
+        var w = cachedWorld(r)
         let known = w.relations.count
         let declared = engine.evaluate(&w, nation: i)
         mirrorRelations(r, w, from: known)
         let s = r.nativeDiplomacy
         s.rng = JS(Double(w.rng)); s.draws = JS(w.draws)
         s.nations[nationId].pools.startWar = JS(w.nations[i].pools.startWar)
+        if declared == nil {
+            updateCachedWorld(r, w, mutated: false)
+            return nil
+        }
+        updateCachedWorld(r, w, mutated: true)
         guard let declared else { return nil }
         // v17.1.0 / v17.5.0 / v18.0.0 真实地缘政治守护：
         // 1) AI 绝不侵犯永久中立国、受冷战 MAD 核威慑制约；

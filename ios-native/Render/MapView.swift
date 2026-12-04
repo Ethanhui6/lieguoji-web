@@ -400,7 +400,8 @@ struct PlaySettings: Codable, Equatable {
     var showHeralds = false
     var showBattleFloats = true
     var seaWaves = false
-    var pauseOnSheet = true
+    /// v24.0.0：默认关闭「打开面板自动暂停」，避免查看州郡/军队/国家或地图微操时反复意外停表。
+    var pauseOnSheet = false
     static let key = "playSettings.v1"
     init() {}
     private enum Keys: String, CodingKey { case showArmies, showTroopBars, warArrows, iconScale, highFrameRate, mapFPS, marchFPS, effectFPS, renderScale, simLoad, autoCool, introCamera, easeReveal, autosave, pauseOnNews, showTacticalPill, showScrollPlacard, showReplayPlacard, directorCruise, showHeralds, showBattleFloats, seaWaves, pauseOnSheet }
@@ -428,7 +429,7 @@ struct PlaySettings: Codable, Equatable {
         showHeralds = try c.decodeIfPresent(Bool.self, forKey: .showHeralds) ?? false
         showBattleFloats = try c.decodeIfPresent(Bool.self, forKey: .showBattleFloats) ?? true
         seaWaves = try c.decodeIfPresent(Bool.self, forKey: .seaWaves) ?? false
-        pauseOnSheet = try c.decodeIfPresent(Bool.self, forKey: .pauseOnSheet) ?? true
+        pauseOnSheet = try c.decodeIfPresent(Bool.self, forKey: .pauseOnSheet) ?? false
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)

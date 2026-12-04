@@ -196,6 +196,7 @@ final class MetalLabelRenderer {
     private var dirtyGlyphCount = 0
     private var lastMipmapFlushAt: CFTimeInterval = 0
     private let atlasFont: UIFont
+    private let fallbackFonts: [UIFont]
     private let graySpace = CGColorSpaceCreateDeviceGray()
     private var scratchInk = [UInt8]()
     private var scratchHalo = [UInt8]()
@@ -302,6 +303,12 @@ final class MetalLabelRenderer {
     init?(device: MTLDevice, library: MTLLibrary, colorPixelFormat: MTLPixelFormat, depthPixelFormat: MTLPixelFormat, sampleCount: Int, prebuiltPipeline: MTLRenderPipelineState? = nil) {
         self.device = device
         self.atlasFont = MapLabelsView.font(glyphFontSize)
+        self.fallbackFonts = [
+            UIFont(name: "STKaiti", size: glyphFontSize),
+            UIFont(name: "Kaiti SC", size: glyphFontSize),
+            UIFont(name: "PingFangSC-Regular", size: glyphFontSize),
+            UIFont.systemFont(ofSize: glyphFontSize, weight: .regular)
+        ].compactMap { $0 }
 
         if let prebuiltPipeline {
             self.pipeline = prebuiltPipeline
@@ -604,6 +611,25 @@ final class MetalLabelRenderer {
         return max(0.5, w)
     }
 
+    /// v24.0.0 罕见汉字/历史地名生僻字多级字库回退：防止 TW-Kai-98_1 缺字导致地图国名/城名出现空白或豆腐块。
+    private func resolveFont(for s: String) -> UIFont {
+        let utf16: [UniChar] = Array(s.utf16)
+        guard !utf16.isEmpty else { return atlasFont }
+        var glyphsBuf = [CGGlyph](repeating: 0, count: utf16.count)
+        if CTFontGetGlyphsForCharacters(atlasFont as CTFont, utf16, &glyphsBuf, utf16.count),
+           glyphsBuf.allSatisfy({ $0 != 0 }) {
+            return atlasFont
+        }
+        for fb in fallbackFonts {
+            glyphsBuf = [CGGlyph](repeating: 0, count: utf16.count)
+            if CTFontGetGlyphsForCharacters(fb as CTFont, utf16, &glyphsBuf, utf16.count),
+               glyphsBuf.allSatisfy({ $0 != 0 }) {
+                return fb
+            }
+        }
+        return CTFontCreateForString(atlasFont as CTFont, s as CFString, CFRange(location: 0, length: utf16.count)) as UIFont
+    }
+
     private func ensureGlyph(_ ch: Character) -> GlyphEntry? {
         if let hit = glyphs[ch] { return hit }
         if ch == " " {
@@ -612,7 +638,8 @@ final class MetalLabelRenderer {
             return sp
         }
         let s = String(ch)
-        let attr: [NSAttributedString.Key: Any] = [.font: atlasFont]
+        let glyphFont = resolveFont(for: s)
+        let attr: [NSAttributedString.Key: Any] = [.font: glyphFont]
         let ns = s as NSString
         let rawSize = ns.size(withAttributes: attr)
         let safeW = rawSize.width.isFinite ? max(1, min(126, ceil(rawSize.width))) : 12
@@ -659,7 +686,7 @@ final class MetalLabelRenderer {
                 cgInk.scaleBy(x: 1, y: -1)
                 UIGraphicsPushContext(cgInk)
                 ns.draw(at: CGPoint(x: CGFloat(glyphPad), y: CGFloat(glyphPad)), withAttributes: [
-                    .font: atlasFont,
+                    .font: glyphFont,
                     .foregroundColor: UIColor.white
                 ])
                 UIGraphicsPopContext()
@@ -680,7 +707,7 @@ final class MetalLabelRenderer {
                 cgHalo.scaleBy(x: 1, y: -1)
                 UIGraphicsPushContext(cgHalo)
                 ns.draw(at: CGPoint(x: CGFloat(glyphPad), y: CGFloat(glyphPad)), withAttributes: [
-                    .font: atlasFont,
+                    .font: glyphFont,
                     .strokeColor: UIColor.white,
                     .strokeWidth: 18.0
                 ])

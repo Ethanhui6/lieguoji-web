@@ -962,6 +962,13 @@ import LieguojiCore
             lastHandledNukeDay = -1
             lastHandledNukeProvince = -1
             eventModalMinimized = false
+            pendingHistoricalModal = nil
+            wasPlayingBeforeModal = false
+            recentlyResolvedEventIds.removeAll()
+            expressEventTask?.cancel()
+            expressEventTask = nil
+            expressEventToast = nil
+            controller.modalOpen = false
             controller.weatherZones = []
             controller.weatherGPUZones = []
             controller.weatherRevision &+= 1
@@ -1313,8 +1320,35 @@ import LieguojiCore
         }
     }
 
+    /// v24.0.0 副本导览等待句柄：地图就绪后允许玩家细览副本背景，轻触「启卷展图」或倒计时结束即刻进入经典生宣墨晕展开。
+    private var briefingContinuation: CheckedContinuation<Void, Never>?
+    private var briefingAutoTask: Task<Void, Never>?
+
+    private func releaseBriefingContinuation() {
+        briefingAutoTask?.cancel()
+        briefingAutoTask = nil
+        if let cont = briefingContinuation {
+            briefingContinuation = nil
+            cont.resume()
+        }
+    }
+
+    func beginInkReveal() {
+        launchStore.revealStarted = true
+        launchStore.autoCountdown = 0
+        releaseBriefingContinuation()
+    }
+
+    func pinLaunchBriefing() {
+        launchStore.briefingPinned = true
+        launchStore.autoCountdown = 0
+        briefingAutoTask?.cancel()
+        briefingAutoTask = nil
+    }
+
     /// 放弃: the founding is abandoned, the busy engine replaced, and the title comes back.
     func cancelGeneration() {
+        releaseBriefingContinuation()
         worldEpoch &+= 1
         publishGeneration &+= 1
         publishPending = false
@@ -1322,12 +1356,19 @@ import LieguojiCore
         launchTask = nil
         launchStore.reset()
         hudClock.reset()
+        pendingHistoricalModal = nil
+        eventModalMinimized = false
+        recentlyResolvedEventIds.removeAll()
         legacyEngine?.reset(EngineError.message("已放弃这次开创。"))
         controller.endReveal()
         toTitle()
     }
     private func toTitle() {
+        releaseBriefingContinuation()
         launchStore.reset()
+        pendingHistoricalModal = nil
+        eventModalMinimized = false
+        controller.modalOpen = false
         controller.interactive = false; controller.drifting = true; controller.reveal = 1
         phase = .title
     }
@@ -1496,8 +1537,8 @@ import LieguojiCore
     }
 
     func prepareLaunch(forScenario sc: HistoricalScenario, preview: UIImage? = nil) {
-        let customHash = sc.customHeightsBase64?.count ?? 0
-        let cacheKey = "\(sc.id)|\(sc.region.rawValue)|\(sc.nations.count)|\(customHash)"
+        let customHash = (sc.customHeightsBase64?.count ?? 0) ^ (sc.customOwnerGridBase64?.count ?? 0)
+        let cacheKey = "\(sc.id)|\(sc.region.rawValue)|\(sc.nations.count)|\(customHash)|1080"
         let resolvedPreview = preview ?? HistoricalThumbnailCache.shared.image(for: cacheKey)
         let routeTag = (sc.eventControl == "decide") ? "亲手抉择" : ((sc.historicalRoute == "sandbox") ? "架空演义" : "史实路线")
         let brief = HistoricalScenarios.briefing(for: sc.id)
@@ -1513,7 +1554,7 @@ import LieguojiCore
             title: sc.title,
             subtitle: "\(sc.yearDisplayText) · \(sc.eraName) · \(routeTag)",
             seal: "史",
-            badge: "\(sc.nations.count) 政权 · \(sc.provinceCount) 州 · \(sc.region.title)",
+            badge: "\(sc.nations.count) 政权 · 自适应细州 · \(sc.region.title)",
             preview: resolvedPreview,
             phase: .founding,
             overview: overviewText,
@@ -1560,8 +1601,21 @@ import LieguojiCore
     /// 令开卷阶段浮现的每一处版图色块、国号与疆界和进入推演后完全一致，彻底杜绝生成途中变名变色。
     func generate(_ options: NewWorld) async {
         CrashBreadcrumb.mark("gen.start.\(options.template)")
-        pause()
+        pause(saving: false, fetchFullState: false)
+        releaseBriefingContinuation()
         failure = nil
+        pendingHistoricalModal = nil
+        eventModalMinimized = false
+        wasPlayingBeforeModal = false
+        recentlyResolvedEventIds.removeAll()
+        expressEventTask?.cancel()
+        expressEventTask = nil
+        expressEventToast = nil
+        controller.modalOpen = false
+        launchStore.readyToEnter = false
+        launchStore.revealStarted = false
+        launchStore.briefingPinned = false
+        launchStore.autoCountdown = 0
         worldEpoch &+= 1
         let epoch = worldEpoch
         controller.foundingStage = 0
@@ -1709,15 +1763,61 @@ import LieguojiCore
                 }
                 }
             }
-            // `founded`（含约 10MB 建世 JSON 中间体）已在内层作用域释放，再挂载新 MapView 并开始展卷，进一步压低真机峰值内存。
+            // `founded`（含约 10MB 建世 JSON 中间体）已在内层作用域释放，再挂载新 MapView 并进入副本导览 → 生宣墨晕展开。
             await waitForMapMount(after: mountBefore)
             guard epoch == worldEpoch else { return }
             CrashBreadcrumb.mark("gen.mounted")
+            // v24.0.0 加载前完整展示「副本卷首导览」：若非 CI 巡览且有副本导览卡片，先展示就绪状态，支持随时轻触「启卷展图」或 5 秒后自动墨晕展卷！
+            if !ShotTour.on, launchingBackdrop != nil {
+                launchStore.readyToEnter = true
+                generationNote = "山河舆图已就绪"
+                if let cur = launchingBackdrop {
+                    let actualProvCount = world.meta.provinces.count
+                    let updatedBadge: String
+                    if let sc = options.historicalScenario {
+                        updatedBadge = "\(sc.nations.count) 政权 · \(actualProvCount) 州郡 · \(sc.region.title)"
+                    } else {
+                        updatedBadge = "\(world.meta.nations.count) 国 · \(actualProvCount) 州郡"
+                    }
+                    launchingBackdrop = LaunchingBackdrop(
+                        image: cur.image, title: cur.title, subtitle: cur.subtitle, seal: cur.seal,
+                        badge: updatedBadge, overview: cur.overview, keyFocus: cur.keyFocus, highlights: cur.highlights
+                    )
+                }
+                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                    guard self.worldEpoch == epoch else { cont.resume(); return }
+                    if self.launchStore.revealStarted { cont.resume(); return }
+                    self.briefingContinuation = cont
+                    self.briefingAutoTask?.cancel()
+                    self.briefingAutoTask = Task { @MainActor [weak self] in
+                        let dwellSeconds = options.historicalScenario != nil ? 5 : 2
+                        for rem in stride(from: dwellSeconds, through: 1, by: -1) {
+                            guard let self, !Task.isCancelled, self.worldEpoch == epoch, !self.launchStore.revealStarted else { return }
+                            if self.launchStore.briefingPinned { return }
+                            self.launchStore.autoCountdown = rem
+                            try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        }
+                        guard let self, !Task.isCancelled, self.worldEpoch == epoch, !self.launchStore.revealStarted, !self.launchStore.briefingPinned else { return }
+                        self.beginInkReveal()
+                    }
+                }
+                guard epoch == worldEpoch else { return }
+            }
+            launchStore.revealStarted = true
+            // 卷首导览轻柔淡出至空白温润生宣，再展开经典全屏水墨晕染（彻底杜绝遮挡前 25% 墨晕！）
+            if !ShotTour.on {
+                try? await Task.sleep(nanoseconds: 260_000_000)
+                guard epoch == worldEpoch else { return }
+            }
             await rise(epoch)
             guard epoch == worldEpoch else { return }
             CrashBreadcrumb.mark("play.enter")
             generationNote = ""
             launchingBackdrop = nil
+            launchStore.readyToEnter = false
+            launchStore.revealStarted = false
+            launchStore.briefingPinned = false
+            launchStore.autoCountdown = 0
             merchantClock = 0
             lastMerchantWallTime = CACurrentMediaTime()
             pageOpen = false
@@ -1727,22 +1827,30 @@ import LieguojiCore
             controller.interactive = true
             controller.wakeForPlay(clearModal: true)
             ensureCloudConnectedNow()
-            // A coast too broken for the provinces asked for: the engine took more.
-            if world.meta.provinces.count > options.provinceCount { notice = "这片陆地支离破碎，州郡已增至 \(world.meta.provinces.count) 个" }
-            // 错峰延后 1.5 秒再执行归档、首次落盘与官方剧本 LZFSE 快照缓存，避免进局瞬间内存尖峰。
+            // v24.0.0 根治开局 1.5s 双次 66MB 序列化堵死「开始」按钮：
+            // 延后至开局 6 秒且仅在非推演态执行**单次**压缩落盘并复用同一份 Data 给快照缓存与主存档，0ms 绝不抢占玩家首次点击「开始」！
             let shouldCacheSnapshot = !loadedFromScenarioCache && scenarioCacheKey != nil
             Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
                 guard let self, self.worldEpoch == epoch, self.phase == .playing else { return }
                 await self.archiveCurrent()
-                guard self.worldEpoch == epoch, self.phase == .playing else { return }
-                if shouldCacheSnapshot, let key = scenarioCacheKey, self.remoteAddress == nil,
-                   let snapData = await self.native.save() {
-                    ScenarioSnapshotCache.storeAsync(key: key, rawSaveData: snapData)
-                }
-                // v12.0.0：云端计算模式下绝不从 3Mbps 广州服回拉几十 MB 存档塞爆连接！
-                if self.remoteAddress == nil {
-                    self.save()
+                guard self.worldEpoch == epoch, self.phase == .playing, self.remoteAddress == nil else { return }
+                guard !self.playing else { return }
+                if let snapData = await self.native.save() {
+                    guard self.worldEpoch == epoch, self.phase == .playing else { return }
+                    if shouldCacheSnapshot, let key = scenarioCacheKey {
+                        ScenarioSnapshotCache.storeAsync(key: key, rawSaveData: snapData)
+                    }
+                    let url = Self.saveURL, card = Self.currentCardURL, info = self.currentCard()
+                    let dayNow = self.state?.day ?? 0
+                    await Task.detached(priority: .utility) {
+                        if (try? snapData.write(to: url, options: .atomic)) != nil,
+                           let info, let raw = try? JSONEncoder().encode(info) {
+                            try? raw.write(to: card, options: .atomic)
+                        }
+                    }.value
+                    self.lastSavedDay = dayNow
+                    self.lastSaveTime = Date()
                 }
                 CrashBreadcrumb.mark("play.autosave")
             }
@@ -1754,11 +1862,11 @@ import LieguojiCore
         }
     }
 
-    /// v17.1.0 恢复完整水墨八笔展卷开局动画：2.4s 柔和逐笔铺陈海陆山川与列国疆界，轻触屏幕任意位置或「跳过动画」即刻秒进！
+    /// v24.0.0 经典生宣墨晕展开：3.2s 完整无遮挡水墨浸润海陆山川与列国色块，轻触屏幕任意位置或右上角「跳过展卷」即刻入局！
     private func rise(_ epoch: Int) async {
         controller.interactive = false
         controller.reveal = 0
-        if !ShotTour.on { await playReveal(from: 0.04, duration: 2.4, push: true, publishProgress: false, while: { self.worldEpoch == epoch }); return }
+        if !ShotTour.on { await playReveal(from: 0.01, duration: 3.2, push: true, publishProgress: false, while: { self.worldEpoch == epoch }); return }
         // CI waits on these frames: the clock is pinned to each stage in turn while its shot is taken.
         let shots: [(at: Float, name: String)] = [(0.03, "02-founding"), (0.10, "02a-sea"), (0.24, "02b-rise"), (0.36, "02c-ink"), (0.62, "02d-states"), (0.80, "02e-borders")]
         for shot in shots {
@@ -1770,9 +1878,24 @@ import LieguojiCore
         controller.reveal = 1
     }
 
+    /// 判定一段磁盘存档字节是否为原生 Swift 存档（支持未压缩 JSON、`LGJ v3` LZ4 压缩头 `LGCZ` 与紧凑二进制 `LGC2`）。
+    private nonisolated static func isNativeSwiftSave(_ data: Data) -> Bool {
+        if WireCodec.isCompressed(data) || NativeEngine.isCompactComputeFormat(data) { return true }
+        let quote = "\""
+        return data.starts(with: Array(("{" + quote + "format" + quote + ":" + quote + NativeEngine.saveFormat + quote).utf8))
+    }
+
     func continueGame() async {
         CrashBreadcrumb.mark("cont.start")
-        pause()
+        pause(saving: false, fetchFullState: false)
+        pendingHistoricalModal = nil
+        eventModalMinimized = false
+        wasPlayingBeforeModal = false
+        recentlyResolvedEventIds.removeAll()
+        expressEventTask?.cancel()
+        expressEventTask = nil
+        expressEventToast = nil
+        controller.modalOpen = false
         controller.drifting = false
         worldEpoch &+= 1
         let epoch = worldEpoch
@@ -1782,8 +1905,7 @@ import LieguojiCore
             let saveURL = Self.saveURL
             let data = try await Task.detached(priority: .userInitiated) { try Data(contentsOf: saveURL) }.value
             let world: WorldMap
-            let quote = "\""
-            if data.starts(with: Array(("{" + quote + "format" + quote + ":" + quote + NativeEngine.saveFormat + quote).utf8)) {
+            if Self.isNativeSwiftSave(data) {
                 // A Swift save: the full run and its geometry, no replay.
                 let opened = try await native.open(data, world: epoch)
                 try checkWorld(epoch)
@@ -2020,12 +2142,28 @@ import LieguojiCore
         }
     }
     func play() {
-        if let pending = pendingHistoricalModal, pending.resolved != true {
-            restoreHistoricalEventModal()
-            notice = "请先批阅当前历史事件后再继续推演"
+        if let pending = pendingHistoricalModal {
+            if pending.resolved == true {
+                pendingHistoricalModal = nil
+                eventModalMinimized = false
+                controller.modalOpen = false
+            } else {
+                restoreHistoricalEventModal()
+                notice = "请先批阅当前历史事件后再继续推演"
+                return
+            }
+        }
+        if replayActive {
+            notice = "正在山河回放中，请先退出回放再继续推演"
             return
         }
-        guard !replayActive, loop == nil, state != nil, phase == .playing else { return }
+        guard state != nil, phase == .playing else { return }
+        if playing && loop != nil { return }
+        if loop != nil {
+            loop?.cancel()
+            loop = nil
+            loopToken = nil
+        }
         if !pageOpen {
             controller.setSheetPresentation(open: false, bottomFraction: 0, trailingFraction: 0)
         }
@@ -2036,7 +2174,6 @@ import LieguojiCore
         loopToken = token
         playing = true
         loop = Task { [weak self] in
-            // 任何退出路径都清理 loop 与 playing，彻底杜绝“界面仍显示运行、推演已停滞需重新暂停再开始”的假死。
             defer {
                 if let self, self.loopToken == token {
                     self.loopToken = nil
@@ -2046,14 +2183,12 @@ import LieguojiCore
                     self.controller.simDaysPerSecond = 0
                 }
             }
-            // A cancelled play waiting for a manual step never became a producer. Keep that step's
-            // ownership until it can display its result, even if play was paused before it finished.
             if let manual { await manual.value }
             guard let self, !Task.isCancelled, self.loopToken == token, self.playing, self.phase == .playing, self.worldEpoch == epoch else { return }
-            // v18.0.0 未连服务器点击「开始」时立刻清理陈旧断联标记，0ms 启动本机引擎绝不卡死弹回暂停！
             if self.remoteAddress == nil {
                 await self.native.clearStaleRemoteFlagsForLocalPlay()
             }
+            self.nativeRevision = await self.native.currentRevision
             if self.remoteAddress != nil, await self.native.isRemoteStreamReady {
                 self.remotePushActive = await self.native.serverSupportsPush
                 await self.syncRemoteStream(resetEpoch: true)
@@ -2064,14 +2199,12 @@ import LieguojiCore
             var ticket = self.advanceOwnership.begin(world: epoch)
             var nilRetries = 0
             var pushTimeouts = 0
-            // Through the relay the next step is already asked for while this one is applied, so
-            // the computer never waits for the phone (a round trip there costs most of a step).
+            var stagnantSteps = 0
             var ahead: Task<NativeHost.Step?, Never>?
-            // Drain a real accepted tail, but never let a previous loop overwrite a resumed world.
             defer {
                 if let ahead {
                     let tailTicket = ticket
-                    Task { if let data = await ahead.value, self.owns(tailTicket) { try? await self.apply(step: data, ticket: tailTicket) } }
+                    Task { if let data = await ahead.value, self.owns(tailTicket), self.playing { try? await self.apply(step: data, ticket: tailTicket) } }
                 }
             }
             while !Task.isCancelled {
@@ -2083,7 +2216,6 @@ import LieguojiCore
                     ahead = nil
                 }
                 let started = Date()
-                // v9 / v17.1.0 真·网游级非阻塞全双工主动推流模式：仅当新世界已同步到云服且支持推流时启用，否则 0ms 本机即刻推进！
                 var canPush = false
                 if self.remoteAddress != nil {
                     let ready = await self.native.isRemoteStreamReady
@@ -2125,7 +2257,6 @@ import LieguojiCore
                         guard self.loopToken == token, self.playing, !Task.isCancelled else { return }
                         let spent = Date().timeIntervalSince(started)
                         let basePeriod = Double(p.intervalMs) / 1000.0
-                        // v14.0.0 丝滑等时节拍控制：将推流缓冲稳定在 1–2 帧中心，平滑微调帧间隔（0.80×..1.05×）配合 GPU Render-Behind 样条彻底消除一顿一顿！
                         let scale: Double = stats.buffered >= 4 ? 0.76 : (stats.buffered == 3 ? 0.86 : (stats.buffered == 2 ? 0.96 : (stats.buffered == 1 ? 1.03 : 0.0)))
                         let targetPeriod = basePeriod * scale
                         let rest = max(0.0, targetPeriod - spent)
@@ -2135,8 +2266,10 @@ import LieguojiCore
                     } else {
                         guard self.loopToken == token, self.playing, !Task.isCancelled else { return }
                         if await self.native.lost { self.remoteLost(); return }
-                        // 若服务端因待批阅事件而暂停推流，拉一次最新状态弹出事件并停表
                         if let snapData = await self.native.state(), let snapState = await Self.decode(GameState.self, from: snapData) {
+                            if let pendingEv = snapState.pendingHistoricalEvent, pendingEv.resolved == true {
+                                _ = await self.native.resolveHistoricalEvent(eventId: pendingEv.id, choiceIndex: 0)
+                            }
                             self.apply(snapState)
                             if self.pendingHistoricalModal != nil && self.pendingHistoricalModal?.resolved != true { return }
                         }
@@ -2147,7 +2280,6 @@ import LieguojiCore
                         if stillPush {
                             pushTimeouts += 1
                             if pushTimeouts >= 2 {
-                                // v18.0.0 云服连续超时无帧：自动无缝切换本机 0ms 引擎继续推演，杜绝死循环卡顿无反应！
                                 await self.native.detachRemoteForLocalFallback()
                                 self.remotePushActive = false
                                 self.remoteAddress = nil
@@ -2170,7 +2302,6 @@ import LieguojiCore
                     self.remotePushActive = false
                 }
 
-                // v18.0.0 本机 0ms 极速引擎：1× 清晰可读（6.25日/秒），64× 满速看海（888日/秒）！
                 let far = self.remoteAddress.map { $0.contains("云端") || $0.contains("配对码") } ?? false
                 let wanted = [1: 1, 2: 1, 4: 2, 8: 4, 16: 8, 32: 16, 64: 32][self.speed] ?? 1
                 let stepTime = [1: 0.160, 2: 0.085, 4: 0.070, 8: 0.056, 16: 0.046, 32: 0.040, 64: 0.036][self.speed] ?? 0.160
@@ -2180,18 +2311,21 @@ import LieguojiCore
                 let pace = min(wanted, affordable)
                 let days = far ? min(48, pace * 2) : pace
                 self.lastDays = days
+                let dayBeforeStep = self.state?.day ?? -1
                 do {
                     let activeAhead = ahead ?? self.requestStep(days: days, ticket: ticket, revision: revision)
                     ahead = activeAhead
                     guard let data = await activeAhead.value else {
                         ahead = nil
                         nilRetries += 1
-                        if nilRetries <= 3, !Task.isCancelled, self.loopToken == token, self.playing, self.phase == .playing, self.worldEpoch == epoch {
+                        if nilRetries <= 6, !Task.isCancelled, self.loopToken == token, self.playing, self.phase == .playing, self.worldEpoch == epoch {
+                            self.nativeRevision = await self.native.currentRevision
                             revision = self.nativeRevision
                             ticket = self.advanceOwnership.begin(world: epoch)
-                            try? await Task.sleep(nanoseconds: 50_000_000)
+                            try? await Task.sleep(nanoseconds: 35_000_000)
                             continue
                         }
+                        self.notice = "推演通道已重同步，请再次轻触开始"
                         return
                     }
                     nilRetries = 0
@@ -2202,9 +2336,30 @@ import LieguojiCore
                 }
                 catch { if self.owns(ticket) { self.failure = error.localizedDescription; self.pause() }; return }
                 guard self.loopToken == token, self.playing, !Task.isCancelled else { return }
+                let dayAfterStep = self.state?.day ?? -1
+                if dayAfterStep == dayBeforeStep {
+                    stagnantSteps += 1
+                    if stagnantSteps >= 2 {
+                        stagnantSteps = 0
+                        ahead = nil
+                        if let snapData = await self.native.state(), let snap = await Self.decode(GameState.self, from: snapData) {
+                            if let hidden = snap.pendingHistoricalEvent {
+                                self.recentlyResolvedEventIds.removeValue(forKey: hidden.id)
+                                if hidden.resolved == true {
+                                    _ = await self.native.resolveHistoricalEvent(eventId: hidden.id, choiceIndex: 0)
+                                    continue
+                                } else {
+                                    self.apply(snap)
+                                    return
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    stagnantSteps = 0
+                }
                 let spent = Date().timeIntervalSince(started)
                 if !far { self.dayCost = self.dayCost * 0.7 + min(spent / Double(max(1, days)), self.dayCost * 2.5) * 0.3 }
-                // v14.0.0 单步热节流惩罚封顶 55ms：避免月末财政结算偶尔耗时 60ms 时被放大成 180ms 肉眼定格！
                 let thermalPenalty = (far || isRemoteNow) ? 0.0 : min(0.055, spent * max(0.0, 1.0 / max(0.25, Energy.duty) - 1.0))
                 let rest = max(stepTime - spent, thermalPenalty)
                 if rest > 0.003 { try? await Task.sleep(nanoseconds: UInt64(rest * 1_000_000_000)) } else { await Task.yield() }
@@ -2212,7 +2367,12 @@ import LieguojiCore
         }
     }
     func pause(saving: Bool = true, fetchFullState: Bool = true) {
-        let was = playing; loopToken = nil; loop?.cancel(); loop = nil; playing = false
+        let was = playing
+        loopToken = nil
+        loop?.cancel()
+        loop = nil
+        playing = false
+        _ = advanceOwnership.begin(world: worldEpoch)
         controller.highSpeed = false
         controller.simDaysPerSecond = 0
         let wasRemote = remoteAddress != nil
@@ -2482,11 +2642,12 @@ import LieguojiCore
             // v15.0.0：若该事件刚刚被玩家点完（云端在途缓冲帧尚未冲刷完），直接忽略，绝不反复重弹！
             let justResolved = recentlyResolvedEventIds[modal.id].map { Date().timeIntervalSince($0) < 6.5 } ?? false
             if !justResolved && pendingHistoricalModal?.id != modal.id {
-                // v17.1.0 铁律：未批阅的多分支重大抉择永不自动跳过或超时，必须弹窗停表等待玩家亲自批阅！
+                // v24.0.0 根治「游戏过程中频繁自动暂停」：
+                // 1) 未批阅的多分支重大抉择（resolved != true）必须弹窗停表等待玩家亲手拍板；
+                // 2) 已自动结算的历史快报/演义新闻（resolved == true）默认以顶部非阻塞快报横幅呈现并后台自动确认，绝不打断推演！（仅当玩家主动开启「大事暂停」`controller.play.pauseOnNews` 时才停表）。
                 let isResolvedNews = (modal.resolved == true)
-                let expressMode = UserDefaults.standard.bool(forKey: "events.expressBanner")
-                    || (playing && speed >= 16 && activeHistoricalRoute == "historical")
-                if expressMode && isResolvedNews && !ShotTour.on {
+                let pauseForResolvedNews = controller.play.pauseOnNews && !UserDefaults.standard.bool(forKey: "events.expressBanner")
+                if isResolvedNews && !pauseForResolvedNews && !ShotTour.on {
                     recentlyResolvedEventIds[modal.id] = Date()
                     expressEventToast = modal
                     expressEventTask?.cancel()
@@ -2494,13 +2655,13 @@ import LieguojiCore
                         guard let self else { return }
                         let res = await self.native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: 0)
                         if !res.ok {
-                            try? await Task.sleep(nanoseconds: 280_000_000)
+                            try? await Task.sleep(nanoseconds: 240_000_000)
                             _ = await self.native.resolveHistoricalEvent(eventId: modal.id, choiceIndex: 0)
                         }
                         if let data = res.state, let resolved = await Self.decode(GameState.self, from: data), !self.playing {
                             self.apply(resolved)
                         }
-                        try? await Task.sleep(nanoseconds: 5_200_000_000)
+                        try? await Task.sleep(nanoseconds: 4_800_000_000)
                         guard !Task.isCancelled else { return }
                         if self.expressEventToast?.id == modal.id { self.expressEventToast = nil }
                     }
@@ -3300,7 +3461,7 @@ import LieguojiCore
     func importSave(from url: URL) async {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url), data.first == UInt8(ascii: "{") else { failure = "这不是列国纪存档。"; return }
+        guard let data = try? Data(contentsOf: url), (data.first == UInt8(ascii: "{") || Self.isNativeSwiftSave(data)) else { failure = "这不是列国纪存档。"; return }
         let backup = Self.saveURL.deletingLastPathComponent().appendingPathComponent("导入前备份.lgj")
         if hasSave { try? FileManager.default.removeItem(at: backup); try? FileManager.default.copyItem(at: Self.saveURL, to: backup) }
         do { try data.write(to: Self.saveURL, options: .atomic) } catch { failure = "存档无法写入：\(error.localizedDescription)"; return }
@@ -3600,6 +3761,32 @@ import LieguojiCore
         if err != nil { controller.route = prevRoute }
         return err
     }
+    func fleetBreakBlockade(id: String) async -> (ok: Bool, reason: String) {
+        let out = await native.fleetBreakBlockade(id: id)
+        if let data = out.state, let next = await Self.decode(GameState.self, from: data) {
+            apply(next)
+            if pageOpen { forcePublishForAction() }
+        }
+        refreshArmies()
+        return (out.ok, out.reason)
+    }
+
+    func selectSameProvinceArmiesForRTS(province: Int, nation: Int) -> Int {
+        guard let state else { return 0 }
+        let matched = state.armies.enumerated().compactMap { idx, a -> Int? in
+            guard a.troops > 0, a.status != "destroyed", a.nation == nation, a.province == province else { return nil }
+            return idx
+        }
+        guard !matched.isEmpty else { return 0 }
+        controller.selectedArmy = nil
+        controller.selectedArmyId = nil
+        controller.selectedFleet = nil
+        controller.selectedFleetId = nil
+        controller.groupArmies = matched
+        refreshArmies()
+        return matched.count
+    }
+
     func fleetOrder(id: String, province: Int?) async -> String? {
         let prevRoute = controller.route
         if let p = province, let fl = state?.fleets?.first(where: { $0.id == id }),

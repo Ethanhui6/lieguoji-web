@@ -241,39 +241,50 @@ extension MapRenderer {
     }
     fragment float4 revealFragment(RevealOut in [[stage_in]], constant float4& r [[buffer(0)]]) {
         float2 q = in.world;
-        float rise = clamp((r.w - 0.12) / 0.30, 0.0, 1.0);
-        float e = rise * 1.28 - 0.08 - (in.field.x * 0.8 + fbm2(q * 0.02) * 0.25);
-        float shown = smoothstep(-0.03, 0.05, e);
-        float spread = clamp((r.w - 0.44) / 0.28, 0.0, 1.0);
-        float ew = spread * 1.32 - 0.08 - (clamp(in.field.y, 0.0, 1.0) * 0.85 + fbm2(q * 0.015 + float2(31.7, 11.3)) * 0.28);
-        float washed = smoothstep(-0.02, 0.07, ew);
+        // v24.0.0 经典生宣墨晕展开：纤维渗墨噪声 + 海岸先勾墨线 + 山川青绿皴染 + 列国矿彩自都城晕染外扩
+        float fiber = fbm2(q * 0.022) * 0.24 + fbm2(q * 0.055 + float2(7.3, 19.1)) * 0.08;
+        float rise = clamp((r.w - 0.14) / 0.34, 0.0, 1.0);
+        float e = rise * 1.32 - 0.10 - (in.field.x * 0.78 + fiber);
+        float shown = smoothstep(-0.04, 0.06, e);
+        float spread = clamp((r.w - 0.44) / 0.36, 0.0, 1.0);
+        float washNoise = fbm2(q * 0.016 + float2(31.7, 11.3)) * 0.26 + fbm2(q * 0.042 + float2(5.1, 23.4)) * 0.09;
+        float ew = spread * 1.38 - 0.10 - (clamp(in.field.y, 0.0, 1.0) * 0.82 + washNoise);
+        float washed = smoothstep(-0.03, 0.08, ew);
         float light = dot(in.terrain.rgb, float3(0.3, 0.59, 0.11));
-        float3 sepia = mix(float3(0.45, 0.36, 0.24), r.rgb, smoothstep(0.15, 0.85, light) * 0.82);
-        float3 ground = mix(mix(sepia, in.terrain.rgb, 0.38), in.color.rgb, washed);
-        ground *= 1.0 - 0.10 * clamp(1.0 - e * 4.0, 0.0, 1.0) * shown;
+        float3 sepia = mix(float3(0.36, 0.29, 0.21), r.rgb, smoothstep(0.14, 0.86, light) * 0.80);
+        float3 reliefInk = mix(sepia, in.terrain.rgb, 0.46);
+        float3 ground = mix(reliefInk, in.color.rgb, washed);
+        // 湿墨渗纸前锋：初晕开处留一圈微暗水痕，宛如毛笔蘸墨落宣
+        float wetEdge = clamp(1.0 - abs(e) * 7.5, 0.0, 1.0) * shown;
+        ground *= 1.0 - 0.14 * wetEdge;
         float3 c = mix(r.rgb, ground, shown);
-        float rim = shown * (1.0 - shown) * 4.0, front = washed * (1.0 - washed) * 4.0;
-        // v15.0.0：鎏金水墨展卷锋线——陆域初现勾描古墨金边，政区晕染铺开时闪现温润金箔锋芒！
-        float3 inkRim = float3(0.24, 0.18, 0.11);
-        float3 goldShimmer = float3(0.88, 0.74, 0.42);
-        c = mix(c, inkRim, rim * 0.42);
-        c = mix(c, goldShimmer, front * 0.34);
+        float rim = shown * (1.0 - shown) * 4.0;
+        float front = washed * (1.0 - washed) * 4.0;
+        float3 inkRim = float3(0.18, 0.14, 0.10);
+        float3 goldShimmer = float3(0.84, 0.70, 0.40);
+        c = mix(c, inkRim, rim * 0.52);
+        c = mix(c, mix(inkRim, goldShimmer, 0.62), front * 0.38);
         return float4(c, 1.0);
     }
     fragment float4 veilFragment(QuadOut in [[stage_in]], constant float4& r [[buffer(0)]], constant float4& water [[buffer(1)]], constant float4& extent [[buffer(2)]]) {
         float2 q = in.uv * extent.xy;
-        float2 p1 = extent.xy * float2(0.32, 0.44);
-        float2 p2 = extent.xy * float2(0.68, 0.38);
-        float2 p3 = extent.xy * float2(0.50, 0.68);
-        float norm = max(1.0, length(extent.xy) * 0.42);
-        float d = min(distance(q, p1), min(distance(q, p2), distance(q, p3))) / norm;
-        float flood = fbm2(q * 0.0075) * 0.48 + 0.52 * clamp(d, 0.0, 1.2);
-        float prog = clamp(r.w / 0.18, 0.0, 1.0);
-        float wet = smoothstep(-0.06, 0.08, prog * 1.32 - 0.08 - flood);
+        // 5 处生宣滴墨源点向四周晕散，再现经典水墨铺海入纸动感
+        float2 p1 = extent.xy * float2(0.28, 0.42);
+        float2 p2 = extent.xy * float2(0.72, 0.36);
+        float2 p3 = extent.xy * float2(0.50, 0.66);
+        float2 p4 = extent.xy * float2(0.46, 0.26);
+        float2 p5 = extent.xy * float2(0.22, 0.72);
+        float norm = max(1.0, length(extent.xy) * 0.38);
+        float d = min(distance(q, p1), min(distance(q, p2), min(distance(q, p3), min(distance(q, p4), distance(q, p5))))) / norm;
+        float grain = fbm2(q * 0.008) * 0.42 + fbm2(q * 0.024 + float2(13.2, 5.7)) * 0.14;
+        float flood = grain + 0.52 * clamp(d, 0.0, 1.25);
+        float prog = clamp(r.w / 0.24, 0.0, 1.0);
+        float wet = smoothstep(-0.07, 0.09, prog * 1.42 - 0.10 - flood);
         float rim = wet * (1.0 - wet) * 4.0;
-        float3 col = mix(r.rgb, water.rgb * 0.72, wet);
-        col = mix(col, float3(0.76, 0.65, 0.42), rim * 0.28);
-        return float4(col, 1.0 - wet);
+        float3 inkWash = mix(r.rgb, water.rgb * 0.76, wet);
+        float3 soakRim = mix(float3(0.22, 0.18, 0.14), float3(0.72, 0.60, 0.38), 0.35);
+        inkWash = mix(inkWash, soakRim, rim * 0.42);
+        return float4(inkWash, 1.0 - wet);
     }
 
     vertex FlatOut flatVertex(uint id [[vertex_id]], const device float2* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {

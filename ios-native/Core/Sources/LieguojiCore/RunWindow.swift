@@ -75,6 +75,10 @@ public enum RunWindow {
     @discardableResult
     static func occupy(_ r: JS, now: Double, due: Set<String>) -> Bool {
         guard let bridge = Armies.bridge else { return false }
+        // v24.0.0 零开销和平早退：无围城且全图无战争时，直接跳过 WorldSoA 构建与全军扫描！
+        if r.occupation.sieges.length == 0 && !r.world.statecraft.relations.asArray.contains(where: { $0.status.asString == "war" }) {
+            return false
+        }
         // v16.5.0：WorldSoA 位图交战矩阵替代逐对 `"a|b"` 字符串拼接字典
         let soa = WorldSoA(r)
         @inline(__always) func war(_ a: String, _ b: String) -> Bool { soa.isAtWar(a, b) }
@@ -474,7 +478,7 @@ public enum RunWindow {
                          unitMul)
         }
         Profile.since("m.entry", tEntry)
-        let rules = bridge.rules(r, canEnter: { force, cell in
+        let rules = bridge.rules(r, soa: soa, canEnter: { force, cell in
             guard g.provinces.indices.contains(cell) else { return false }
             let q = Int(g.provinces[cell])
             if force.kind == .fleet { return q < 0 }
@@ -621,7 +625,10 @@ public enum RunWindow {
             r.clock.tick = JS.num(Double(tick)); r.forceClock.now = JS.num(Double(tick))
             Profile.measure("w.afterTick") { afterTick?(r, tick == untilDay, boundary) }
             if !boundary { tick += 1; continue }
-            Profile.measure("w.frame") { Daily.reconcileAttackClock(r, Daily.frame(r).eligible, now: Double(tick)) }
+            // v24.0.0：App 规则下若已到达日界（tick == untilDay），紧接着进入 Daily.settle -> finishForces，跳过此处冗余的整帧重算！
+            if !(UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy && tick == untilDay) {
+                Profile.measure("w.frame") { Daily.reconcileAttackClock(r, Daily.frame(r).eligible, now: Double(tick)) }
+            }
             tick += 1
         }
         return (volleys, r.clock.tick.asInt == untilDay)

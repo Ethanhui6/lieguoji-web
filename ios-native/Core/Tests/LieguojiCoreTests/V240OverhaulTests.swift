@@ -1,0 +1,270 @@
+import XCTest
+import Foundation
+@testable import LieguojiCore
+
+/// v24.0.0（Build 232）全维度大修回归门禁测试：
+/// 1. 全量 24 部内置历史剧本 Schema 完整净化（政体/文化/信仰零非法英文键漏出）；
+/// 2. HoI4/AoH 动态精细州郡密度 `adaptiveProvinceTarget` + 地形阻隔多源测地线真国界 `synthesizeAnchorOwnerMask`（含山脉/大河/跨海阻力与战区外无人区 `-2`）；
+/// 3. 智能海军破封锁与孤岛驻军解围（含 `.patrol` 战时不再静默、优先驰援孤岛被封锁港口、`fleetBreakBlockade` 一键破封锁及 `ArmyOrders` 孤岛被封锁港口不永久锁死登船）；
+/// 4. v24.0.0 核心推演与状态缓存 100% 确定性可重放校验。
+final class V240OverhaulTests: XCTestCase {
+    private static var cachedInputs: CreationMap.Inputs?
+
+    private func loadInputsAndAtlas() throws -> CreationMap.Inputs {
+        if let cached = Self.cachedInputs { return cached }
+        let inp = try NativeCreationTests.inputs()
+        let atlasDir = NativeCreationTests.resources.appendingPathComponent("HistoricalAtlas")
+        HistoricalBasemaps.registerDefaultAtlasDirectory(atlasDir)
+        HistoricalBasemaps.loadAtlasDirectory(atlasDir)
+        Self.cachedInputs = inp
+        return inp
+    }
+
+    private func cleanup() {
+        HistoricalEvents.resetExternalEvents()
+        HistoricalScenarios.resetExternalScenarios()
+        Session.uninstall()
+        UnitKinds.enabled = false
+        DeclarationEngine.temper = nil
+        DeclarationEngine.pact = nil
+        DeclarationEngine.stance = nil
+        ArmyAutonomy.temper = nil
+        Naval.sea = nil
+        Naval.cellsCache = nil
+    }
+
+    func testAll24ScenariosSchemaKeysAreClean() {
+        defer { cleanup() }
+        HistoricalScenarios.resetExternalScenarios()
+
+        let validPolities: Set<String> = ["Kingdom", "Empire", "Federation", "Republic", "Tribal", "Theocracy"]
+        let validCultures: Set<String> = Set(NativeCreation.cultureIds)
+        let validReligions: Set<String> = [
+            "none", "confucian", "quanzhen", "zhengyi", "chan", "pureLand", "tiantai", "tantric",
+            "whiteLotus", "manichean", "nestorian", "chineseFolk", "daoism", "buddhism", "shinto",
+            "islam", "catholic", "orthodox", "protestant", "judaism", "hinduism", "zoroastrian",
+            "grecoRoman", "norse", "sunni", "shia", "indigenous"
+        ]
+
+        XCTAssertEqual(HistoricalScenarios.allScenarios.count, 24)
+        for sc in HistoricalScenarios.allScenarios {
+            for n in sc.nations {
+                XCTAssertTrue(validPolities.contains(n.polity), "剧本 \(sc.id) 国家 \(n.name) 使用了非法政体键：\(n.polity)")
+                XCTAssertTrue(validCultures.contains(n.culture), "剧本 \(sc.id) 国家 \(n.name) 使用了非法文化键：\(n.culture)")
+                XCTAssertTrue(validReligions.contains(n.religion), "剧本 \(sc.id) 国家 \(n.name) 使用了非法宗教键：\(n.religion)")
+                XCTAssertFalse(n.name.isEmpty)
+                XCTAssertFalse(n.capitalName.isEmpty)
+            }
+        }
+    }
+
+    func testAdaptiveProvinceDensityAndGeodesicRealBorders() throws {
+        defer { cleanup() }
+        let inputs = try loadInputsAndAtlas()
+        let doc = inputs.doc
+
+        // 1. 验证自适应州郡数不再被写死在低天花板，且随底图可玩陆地与网格档位自然缩放
+        let ww2 = try XCTUnwrap(HistoricalScenarios.scenario(id: "ww2_europe_1939"))
+        let jiawu = try XCTUnwrap(HistoricalScenarios.scenario(id: "jiawu_1894"))
+        let chunqiu = try XCTUnwrap(HistoricalScenarios.scenario(id: "chunqiu_632bce"))
+        let rome = try XCTUnwrap(HistoricalScenarios.scenario(id: "rome_218bce"))
+
+        let target20K = AuthoredProvinceTopology.adaptiveProvinceTarget(for: ww2, playableLandCells: 9_500, meshPoints: 20_000)
+        let target60K = AuthoredProvinceTopology.adaptiveProvinceTarget(for: ww2, playableLandCells: 28_500, meshPoints: 60_000)
+        let target120K = AuthoredProvinceTopology.adaptiveProvinceTarget(for: ww2, playableLandCells: 57_000, meshPoints: 120_000)
+        XCTAssertGreaterThanOrEqual(target20K, 240, "20K 稠密战区不应被压死在低州数")
+        XCTAssertGreaterThan(target60K, target20K, "60K 网格应自然切分出比 20K 更精细的州郡")
+        XCTAssertGreaterThan(target120K, target60K, "120K 网格应进一步放开州郡精细度")
+        XCTAssertGreaterThan(target60K, 400, "60K 欧洲剧本应突破旧版 320 州硬限制")
+
+        // 2. 验证真实测地线多源 Dijkstra 国界：战区外出现 `-2` 无人区，且全政权零蒸发
+        for sc in [chunqiu, rome, jiawu] {
+            let elev = HistoricalBasemaps.generateHeights(
+                for: sc.region,
+                points: doc.points,
+                width: doc.width,
+                height: doc.height
+            )
+            let mask = AuthoredProvinceTopology.synthesizeAnchorOwnerMask(
+                for: sc,
+                document: doc,
+                elevations: elev
+            )
+            XCTAssertEqual(mask.count, doc.points.count)
+
+            var cellCountByNation = [Int: Int]()
+            var wastelandCount = 0
+            for (idx, owner) in mask.enumerated() where elev[idx] >= 20 {
+                if owner == -2 {
+                    wastelandCount += 1
+                } else if owner >= 0 {
+                    cellCountByNation[owner, default: 0] += 1
+                }
+            }
+            for ni in sc.nations.indices {
+                XCTAssertGreaterThan(cellCountByNation[ni] ?? 0, 0, "剧本 \(sc.id) 国家 \(sc.nations[ni].name) 在测地线划界后不得丢失全部领土")
+            }
+            if sc.id == "chunqiu_632bce" || sc.id == "rome_218bce" {
+                XCTAssertGreaterThan(wastelandCount, 100, "古典区域剧本 \(sc.id) 应在远离战区外圈正确留白为无人区 (-2)")
+            }
+        }
+    }
+
+    func testNavalBlockadeBreakingAndIslandStrandedArmyRescue() throws {
+        defer { cleanup() }
+        let inputs = try loadInputsAndAtlas()
+        let sc = try XCTUnwrap(HistoricalScenarios.scenario(id: "jiawu_1894"))
+
+        var opt = NativeCreation.Options(
+            seed: "v24-naval-rescue",
+            template: "continents",
+            count: sc.nations.count,
+            cityCount: sc.provinceCount,
+            relations: "historical",
+            naming: "historical-names",
+            cultures: []
+        )
+        opt.historicalScenario = sc
+        opt.historicalRoute = "historical"
+        let built = try NativeCreation.generate(opt, inputs: inputs, worldId: "v24-naval", runId: "run-v24-naval")
+        let engine = try NativeEngine(created: built)
+        engine.enableAppRules()
+        let r = engine.run
+
+        let sea = try XCTUnwrap(Naval.sea, "甲午风云应具备完整海洋与港口网络")
+        let provs = r.world.provinces.asArray
+        var provById = [String: JS]()
+        for p in provs { provById[p.id.asString] = p }
+
+        // 找出拥有至少 2 座同海域连通港口且已拥有舰队的国家（优先大日本帝国或清朝）
+        var chosenNationId: String?
+        var blockadedPort: Naval.Port?
+        var friendlyFleet: JS?
+        var enemyNationId: String?
+
+        let nations = r.world.nations.asArray
+        for nation in nations {
+            let nid = nation.id.asString
+            let myPorts = sea.ports.filter { provById[$0.provinceId]?.controller.asString == nid }
+            let myFleets = Naval.fleets(r).filter { $0.nationId.asString == nid && $0.status.asString != "lost" }
+            guard myPorts.count >= 2, let fl = myFleets.first else { continue }
+
+            // 找一个与舰队当前海域同连通分量、且不在舰队脚下的己方港口作为被封锁孤岛/前线港
+            let flRec = r.fleetPositions.records[fl.id.asString]
+            let flFace = Armies.bridge.map { b in
+                let loc = b.graph.location(b.travel(flRec))
+                return b.graph.faces.indices.contains(loc.cell) ? Int(b.graph.faces[loc.cell]) : -1
+            } ?? -1
+            let comp = sea.component(flFace)
+            let sameCompPorts = myPorts.filter { sea.component($0.node) == comp }
+            guard let target = sameCompPorts.first(where: { $0.node != flFace }) ?? sameCompPorts.last,
+                  sameCompPorts.count >= 2 else { continue }
+
+            // 找一个已开战或可宣战的敌国
+            let enemy = nations.first { other in
+                let oid = other.id.asString
+                return oid != nid && RunWindow.atWar(r, nid, oid)
+            } ?? nations.first { $0.id.asString != nid }
+            guard let enemy else { continue }
+
+            chosenNationId = nid
+            enemyNationId = enemy.id.asString
+            blockadedPort = target
+            friendlyFleet = fl
+            break
+        }
+
+        let nid = try XCTUnwrap(chosenNationId, "应找到拥有多港与舰队的国家")
+        let eid = try XCTUnwrap(enemyNationId)
+        let targetPort = try XCTUnwrap(blockadedPort)
+        let fl = try XCTUnwrap(friendlyFleet)
+        let flId = fl.id.asString
+
+        // 确保交战状态
+        if !RunWindow.atWar(r, nid, eid) {
+            if let ni = nations.firstIndex(where: { $0.id.asString == nid }),
+               let ei = nations.firstIndex(where: { $0.id.asString == eid }) {
+                _ = engine.politics(declare: true, ni, ei)
+            }
+        }
+        XCTAssertTrue(RunWindow.atWar(r, nid, eid), "交战双方应处于战争状态")
+
+        // 在被封锁港口所在州放置一支己方驻军，模拟大军受困港口
+        if let myArmy = r.world.armies.asArray.first(where: { $0.nationId.asString == nid && $0.troops.asNumber > 0 }) {
+            myArmy.provinceId = JS(targetPort.provinceId)
+        }
+
+        // 将目标己方港口设为正遭敌军封锁占领
+        r.portControl.ports[targetPort.provinceId] = .object([
+            "landOwnerId": JS(nid),
+            "occupierId": JS(eid),
+            "value": JS(40),
+        ])
+
+        // 强化己方舰队至足以破封锁的满编满粮状态，并故意设为旧版战时静默的 `.patrol` 任务 + 非手动
+        fl.ships = JS(18)
+        fl.patrol = JS(true)
+        fl.food = JS(max(fl.crew.asNumber * 80.0, 40_000.0))
+        r.maritime.hulls[flId] = JS(1800.0)
+        if !r.voyages.isNull && !r.voyages.manualFleets.isNull {
+            r.voyages.manualFleets = .array(r.voyages.manualFleets.asArray.filter { $0.asString != flId })
+        }
+        if r.regimes.fleetMeta.isNull { r.regimes.fleetMeta = .object() }
+        if r.regimes.fleetMeta[flId].isNull { r.regimes.fleetMeta[flId] = .object() }
+        r.regimes.fleetMeta[flId].mission = JS("patrol")
+        Naval.issue(r, flId, .halt)
+
+        // 将调度钟推后，验证智能海军 AI 主动破除休眠并立刻出击破封锁
+        if !r.navalDeployment.isNull && !r.navalDeployment.fleets[flId].isNull {
+            r.navalDeployment.fleets[flId].nextTick = JS(r.clock.tick.asNumber + 120)
+            r.navalDeployment.fleets[flId].assignedPortId = .null
+        }
+
+        Naval.issueAutonomous(r)
+
+        let aiRec = r.fleetPositions.records[flId]
+        XCTAssertEqual(aiRec.status.asString, "moving", "具备优势兵力的己方巡弋舰队在友军港口被封锁时应主动出击破封锁，不得袖手旁观")
+
+        // 同时验证玩家端一键破封锁指令 `fleetBreakBlockade` 可用且下达成功
+        Naval.issue(r, flId, .halt)
+        let cmdRes = engine.fleetBreakBlockade(flId)
+        XCTAssertTrue(cmdRes.ok, "fleetBreakBlockade 应成功派遣舰队破除封锁，实际反馈：\(cmdRes.reason)")
+        XCTAssertEqual(r.fleetPositions.records[flId].status.asString, "moving")
+    }
+
+    func testEngineCacheDeterminismAndReplayParity() throws {
+        defer { cleanup() }
+        let inputs = try loadInputsAndAtlas()
+        let sc = try XCTUnwrap(HistoricalScenarios.scenario(id: "jiawu_1894"))
+
+        func runOnce() throws -> (GameState, GameState) {
+            var opt = NativeCreation.Options(
+                seed: "v24-det-seed",
+                template: "continents",
+                count: sc.nations.count,
+                cityCount: sc.provinceCount,
+                relations: "historical",
+                naming: "historical-names",
+                cultures: []
+            )
+            opt.historicalScenario = sc
+            opt.historicalRoute = "historical"
+            let built = try NativeCreation.generate(opt, inputs: inputs, worldId: "v24-det", runId: "run-v24-det")
+            let engine = try NativeEngine(created: built)
+            engine.enableAppRules()
+            engine.advance(ticks: 120 * 10)
+            let full = try JSONDecoder().decode(GameState.self, from: engine.gameState(slim: false))
+            let slim = try JSONDecoder().decode(GameState.self, from: engine.gameState(slim: true))
+            return (full, slim)
+        }
+
+        let (fullA, slimA) = try runOnce()
+        let (fullB, slimB) = try runOnce()
+
+        XCTAssertEqual(fullA.day, fullB.day)
+        XCTAssertEqual(fullA.owners, fullB.owners, "两次同种子推演后疆域归属必须 100% 确定性一致")
+        XCTAssertEqual(fullA.armies.count, fullB.armies.count)
+        XCTAssertEqual(fullA.wars.count, fullB.wars.count)
+        XCTAssertEqual(slimA.owners, slimB.owners)
+    }
+}

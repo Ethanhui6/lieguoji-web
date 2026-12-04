@@ -336,20 +336,31 @@ public enum ArmyTactics {
             }
         }
 
+        // v24.0.0：若整张表无任何军团设置非默认战阵/军令，零字典查询快路径
+        let hasTacticsTable = !r.regimes.armyTactics.isNull && !r.regimes.armyTactics.objectKeys.isEmpty
         for v in space {
             let a = v.army
             guard a.troops.asNumber > 0 && a.status.asString != "destroyed" else { continue }
             let aid = a.id.asString
             let nation = a.nationId.asString
             let nIdx = soa.nationIndex[nation] ?? -1
-            let form = formation(r, armyId: aid)
-            let order = fieldOrder(r, armyId: aid)
+            let form: Formation = hasTacticsTable ? formation(r, armyId: aid) : .standard
+            let order: FieldOrder = hasTacticsTable ? fieldOrder(r, armyId: aid) : .normal
             let pIdx = v.province.flatMap { pidToIndex[$0.id.asString] }
-            let sup = supplyStatus(r, army: a, provinceIndex: pIdx, ctx: &supplyCtx)
             let moving = v.travel.status.asString == "moving"
 
             var supplies = a.supplies.optionalNumber ?? 100
             var morale = a.morale.optionalNumber ?? 100
+
+            // v24.0.0 零 BFS 本土满粮早退：停驻己方实控领土、无焦土/围城/特殊战阵军令且粮草充沛时，hops 必为 0、补给必为 full，直接跳过全图 BFS！
+            let onOwnLand = (pIdx != nil && nIdx >= 0 && pIdx! < soa.provinceCount && Int(soa.provController[pIdx!]) == nIdx)
+            let hasLocalScorch = pIdx.map { scorchedProvinces[$0] != nil } ?? false
+            let hasLocalSiege = pIdx.map { siegedProvIdx.contains($0) } ?? false
+            let hasSeaCut = !r.regimes.seaSupplyCut.isNull && r.regimes.seaSupplyCut[aid].isTruthy
+            if onOwnLand && !hasLocalScorch && !hasLocalSiege && !hasSeaCut && form == .standard && order == .normal && supplies >= 25.0 {
+                continue
+            }
+            let sup = supplyStatus(r, army: a, provinceIndex: pIdx, ctx: &supplyCtx)
 
             // 战阵粮耗差异
             if form.supplyDrainFactor > 1.01 { supplies = max(0, supplies - 0.8) }

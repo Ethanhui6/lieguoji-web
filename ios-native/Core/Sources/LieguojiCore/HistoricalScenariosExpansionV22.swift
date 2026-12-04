@@ -176,6 +176,7 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 9.19, lat: 45.46, provinceName: "米兰", weight: 1.2),
                     HistoricalAnchor(lon: 15.29, lat: 37.07, provinceName: "叙拉古", weight: 1.3),
                     HistoricalAnchor(lon: 17.24, lat: 40.47, provinceName: "塔兰托", weight: 1.1),
+                    HistoricalAnchor(lon: 9.12, lat: 39.22, provinceName: "卡利亚里", weight: 1.0),
                 ],
                 rulerName: "普布利乌斯·西庇阿", rulerTitle: "执政官", rulerMilitary: 92, rulerAdmin: 84, rulerDiplo: 82, rulerCharisma: 90
             ),
@@ -606,9 +607,11 @@ extension HistoricalScenarios {
                 culture: "slavic", religion: "orthodox", polity: "Empire", style: "tsardom",
                 capitalLon: 30.31, capitalLat: 59.93, capitalName: "圣彼得堡",
                 anchors: [
-                    HistoricalAnchor(lon: 37.62, lat: 55.75, provinceName: "莫斯科", weight: 1.4),
+                    HistoricalAnchor(lon: 37.62, lat: 55.75, provinceName: "莫斯科", weight: 1.45),
                     HistoricalAnchor(lon: 21.01, lat: 52.23, provinceName: "华沙", weight: 1.3),
-                    HistoricalAnchor(lon: 30.52, lat: 50.45, provinceName: "基辅", weight: 1.2),
+                    HistoricalAnchor(lon: 30.52, lat: 50.45, provinceName: "基辅", weight: 1.3),
+                    HistoricalAnchor(lon: 30.73, lat: 46.48, provinceName: "敖德萨", weight: 1.25),
+                    HistoricalAnchor(lon: 24.94, lat: 60.17, provinceName: "赫尔辛基", weight: 1.15),
                 ],
                 rulerName: "亚历山大二世", rulerTitle: "沙皇", rulerMilitary: 82, rulerAdmin: 86, rulerDiplo: 84, rulerCharisma: 83
             ),

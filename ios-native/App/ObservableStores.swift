@@ -90,12 +90,21 @@ final class LaunchStore {
     var note: String = ""
     var foundingStage: Int = 0
     var launchInFlight: Bool = false
+    /// v24.0.0 双阶段入局：地图在后台就绪后允许玩家先细览副本导览，点击「启卷展图」再展开经典生宣墨晕动画。
+    var readyToEnter: Bool = false
+    var revealStarted: Bool = false
+    var autoCountdown: Int = 0
+    var briefingPinned: Bool = false
 
     func reset() {
         backdrop = nil
         note = ""
         foundingStage = 0
         launchInFlight = false
+        readyToEnter = false
+        revealStarted = false
+        autoCountdown = 0
+        briefingPinned = false
     }
 }
 

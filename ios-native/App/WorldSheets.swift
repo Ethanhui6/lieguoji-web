@@ -1014,9 +1014,10 @@ struct ChronicleSheet: View {
     /// 联动: another page asks for one state's records once (外交 › 史).
     static var openNation: Int?
     @State private var keyword = ""
-    /// v17.4.0 史实风云推演台：形势驱动事件列表与自由度状态
+    /// v17.4.0 / v21.0.0 史实风云推演台：形势驱动事件列表、自由度与触发分层筛选状态
     @State private var trackerItems: [HistoricalEvents.EventStatusSnapshot] = []
     @State private var trackerLoaded = false
+    @State private var trackerKindFilter: String = "all"
 
     private enum HistoricalFreedomOption: String, CaseIterable, Identifiable {
         case strict
@@ -1368,11 +1369,26 @@ struct ChronicleSheet: View {
             .padding(.horizontal, Theme.Layout.pageInset)
     }
 
+    private struct TrackerFilterChip: Identifiable {
+        let id: String
+        let title: String
+    }
+
+    private static let trackerFilters: [TrackerFilterChip] = [
+        TrackerFilterChip(id: "all", title: "全部"),
+        TrackerFilterChip(id: "situation", title: "战局实控"),
+        TrackerFilterChip(id: "causal", title: "因果链"),
+        TrackerFilterChip(id: "chronicle", title: "时代编年"),
+    ]
+
     @ViewBuilder
     private var trackerBody: some View {
         let currentFreedom = HistoricalFreedomOption(rawValue: model.activeHistoricalFreedom) ?? .dynamic
-        let activeItems = trackerItems.filter { $0.status == "ready" || $0.status == "pending" }
-        let settledItems = trackerItems.filter { $0.status == "fired" || $0.status == "obsolete" }
+        let filteredAll = trackerKindFilter == "all"
+            ? trackerItems
+            : trackerItems.filter { ($0.triggerKind ?? "chronicle") == trackerKindFilter }
+        let activeItems = filteredAll.filter { $0.status == "ready" || $0.status == "pending" }
+        let settledItems = filteredAll.filter { $0.status == "fired" || $0.status == "obsolete" }
 
         VStack(alignment: .leading, spacing: Theme.Layout.stackGap) {
             VStack(alignment: .leading, spacing: 12) {
@@ -1424,6 +1440,35 @@ struct ChronicleSheet: View {
                     icon: .flag,
                     trailing: activeItems.isEmpty ? nil : "待发 \(activeItems.count) 件"
                 )
+
+                if trackerLoaded && !trackerItems.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(Self.trackerFilters) { chip in
+                            let selected = trackerKindFilter == chip.id
+                            Button {
+                                GameFeel.shared.tap()
+                                withAnimation(Motion.tap) { trackerKindFilter = chip.id }
+                            } label: {
+                                Text(chip.title)
+                                    .font(selected ? Theme.serif(13.5) : Theme.caption)
+                                    .foregroundStyle(selected ? Theme.paperLight : Theme.ink2)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(minHeight: 44)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                                            .fill(selected ? Theme.seal : Theme.paperLight)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                                            .strokeBorder(selected ? Theme.seal : Theme.hairline, lineWidth: 0.75)
+                                    )
+                            }
+                            .buttonStyle(PressStyle())
+                        }
+                    }
+                }
 
                 if !trackerLoaded {
                     Text("正在勘察天下形势与战局条件…")
@@ -1516,34 +1561,97 @@ struct ChronicleSheet: View {
                     .background(badgeColor.opacity(0.11), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
             }
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Text(item.dateLabel)
                     .font(Theme.caption)
                     .foregroundStyle(Theme.ink2)
+                if let kind = item.triggerKind {
+                    let kindMeta: (label: String, color: Color) = {
+                        switch kind {
+                        case "situation": return ("战局实控", Theme.seal)
+                        case "causal":    return ("因果链", Theme.gold)
+                        default:          return ("时代编年", Theme.ink2)
+                        }
+                    }()
+                    Text(kindMeta.label)
+                        .font(Theme.caption)
+                        .foregroundStyle(kindMeta.color)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(kindMeta.color.opacity(0.09), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                }
+                Spacer(minLength: 4)
                 if !item.conditions.isEmpty {
                     let metCount = item.conditions.filter(\.met).count
                     EditorialValueText("条件 \(metCount)/\(item.conditions.count)", size: 12, color: metCount == item.conditions.count ? Theme.jade : Theme.ink2)
                 }
             }
 
+            if let prog = item.overallProgress, item.status == "pending" || item.status == "ready" {
+                let clamped = max(0.0, min(1.0, prog))
+                let pct = Int((clamped * 100).rounded())
+                let barColor = item.status == "ready" ? Theme.seal : (clamped >= 0.75 ? Theme.jade : Theme.gold)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("达成进度")
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                        Spacer()
+                        EditorialValueText("\(pct)%", size: 12, color: barColor)
+                    }
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                .fill(Theme.wash)
+                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                .fill(barColor)
+                                .frame(width: max(clamped > 0.01 ? 4 : 0, geo.size.width * CGFloat(clamped)))
+                        }
+                    }
+                    .frame(height: 5)
+                }
+            }
+
+            if let prereqs = item.prerequisiteTitles, !prereqs.isEmpty {
+                Text("前置因果：" + prereqs.joined(separator: "、"))
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.gold)
+                    .lineSpacing(3)
+            }
+
             if !item.conditions.isEmpty {
                 EditorialDivider()
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     ForEach(item.conditions.indices, id: \.self) { idx in
                         let c = item.conditions[idx]
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Circle()
-                                .fill(c.met ? Theme.jade : Theme.ink2.opacity(0.45))
-                                .frame(width: 6, height: 6)
-                                .offset(y: -1)
-                            Text(c.label)
-                                .font(Theme.label)
-                                .foregroundStyle(c.met ? Theme.ink : Theme.ink2)
-                            Spacer(minLength: 6)
-                            Text(c.detail)
-                                .font(Theme.caption)
-                                .foregroundStyle(c.met ? Theme.jade : Theme.ink2)
-                                .multilineTextAlignment(.trailing)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Circle()
+                                    .fill(c.met ? Theme.jade : Theme.ink2.opacity(0.45))
+                                    .frame(width: 6, height: 6)
+                                    .offset(y: -1)
+                                Text(c.label)
+                                    .font(Theme.label)
+                                    .foregroundStyle(c.met ? Theme.ink : Theme.ink2)
+                                Spacer(minLength: 6)
+                                Text(c.detail)
+                                    .font(Theme.caption)
+                                    .foregroundStyle(c.met ? Theme.jade : Theme.ink2)
+                                    .multilineTextAlignment(.trailing)
+                            }
+                            if let ratio = c.progressRatio, !c.met, ratio > 0.01 && ratio < 0.999 {
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                            .fill(Theme.wash)
+                                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                            .fill(Theme.gold.opacity(0.85))
+                                            .frame(width: max(3, geo.size.width * CGFloat(max(0, min(1, ratio)))))
+                                    }
+                                }
+                                .frame(height: 3)
+                                .padding(.leading, 14)
+                            }
                         }
                     }
                 }

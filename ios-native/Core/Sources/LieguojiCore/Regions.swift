@@ -85,7 +85,22 @@ public enum Regions {
         mutating func delete(_ k: Int) { if values.removeValue(forKey: k) != nil { keys.removeAll { $0 == k } } }
         mutating func clear() { keys = []; values = [:] }
     }
-    struct Cluster { var ring: [Vertex]; var area: Double; var effArea: Double = 0; var x: Double; var y: Double; var height: Double; var members: [Int]; var adjacent = Adjacency(); var revision = 0; var live = true }
+    struct Cluster {
+        var ring: [Vertex]
+        var area: Double
+        var effArea: Double = 0
+        var x: Double
+        var y: Double
+        var height: Double
+        var members: [Int]
+        var adjacent = Adjacency()
+        var revision = 0
+        var live = true
+        /// v21.0.0（M2-01）行政锚点索引、优先级（3=都城 / 2=战略枢纽 / 1=府州）与历史行政大区哈希
+        var anchorIdx: Int = -1
+        var anchorPriority: Int = 0
+        var adminRegionHash: UInt32 = 0
+    }
     struct Entry { let a: Int, b: Int, ar: Int, br: Int, cost: Double }
     struct Queue {
         var values: [Entry] = []
@@ -188,8 +203,9 @@ public enum Regions {
         cities: Int,
         surface known: Climate.Surface? = nil,
         historicalRegion: HistoricalRegion? = nil,
-        popDensity: [UInt8]? = nil
-    ) -> (regions: [Region], owners: [Int], faces: [Face])? {
+        popDensity: [UInt8]? = nil,
+        authoredAnchors: [AuthoredProvinceTopology.AuthoredProvinceAnchor] = []
+    ) -> (regions: [Region], owners: [Int], faces: [Face], anchoredNames: [String?])? {
         let faces = landFaces(d, elevations)
         guard !faces.isEmpty, !ownerMask.isEmpty else { return nil }
         let surface = known ?? Climate.surface(d, elevations: elevations)
@@ -342,13 +358,71 @@ public enum Regions {
         let activeOwners = nationArea.keys.sorted()
         guard !activeOwners.isEmpty else { return nil }
         var targetPerNation = [Int: Int]()
+        // v21.0.0（M2-01）将行政锚点（都城/战略要城/府州）精确投影绑定至对应国家所属陆地三角面，并沿同国陆地 BFS 扩散历史行政大区标签！
+        var faceAnchorIdx = [Int](repeating: -1, count: faces.count)
+        var faceAnchorPri = [Int](repeating: 0, count: faces.count)
+        var faceRegionHash = [UInt32](repeating: 0, count: faces.count)
+        var hardAnchorsByOwner = [Int: Int]()
+        if !authoredAnchors.isEmpty {
+            var faceCenters = [(Double, Double)]()
+            faceCenters.reserveCapacity(faces.count)
+            for f in faces { faceCenters.append(middle(f.ring)) }
+            let minDim = max(1.0, min(d.width, d.height))
+            let maxSnapDistSq = pow(minDim * 0.085, 2)
+            let orderedAnchors = authoredAnchors.enumerated().sorted { a, b in
+                if a.element.tier.rawValue != b.element.tier.rawValue {
+                    return a.element.tier.rawValue > b.element.tier.rawValue
+                }
+                return a.offset < b.offset
+            }
+            for (aIdx, anc) in orderedAnchors {
+                var bestFace = -1
+                var bestD2 = (anc.tier == .capital) ? Double.infinity : maxSnapDistSq
+                for fi in faces.indices where faceOwner[fi] >= 0 && faceAnchorIdx[fi] < 0 {
+                    if anc.ownerIndex >= 0 && faceOwner[fi] != anc.ownerIndex { continue }
+                    let fc = faceCenters[fi]
+                    let dx = fc.0 - anc.x, dy = fc.1 - anc.y
+                    let d2 = dx * dx + dy * dy
+                    if d2 < bestD2 {
+                        bestD2 = d2
+                        bestFace = fi
+                    }
+                }
+                if bestFace >= 0 {
+                    faceAnchorIdx[bestFace] = aIdx
+                    faceAnchorPri[bestFace] = anc.tier.rawValue
+                    faceRegionHash[bestFace] = anc.adminRegionHash
+                    if anc.tier.rawValue >= AuthoredProvinceTopology.Tier.strategicHub.rawValue {
+                        hardAnchorsByOwner[faceOwner[bestFace], default: 0] += 1
+                    }
+                }
+            }
+            // 同国多源 BFS 传播历史行政大区标签，促使州郡合并自然沿历史行省/大区走廊收束
+            var regQ = [Int]()
+            regQ.reserveCapacity(faces.count)
+            for fi in faces.indices where faceRegionHash[fi] != 0 { regQ.append(fi) }
+            var rHead = 0
+            while rHead < regQ.count {
+                let u = regQ[rHead]; rHead += 1
+                let tag = faceRegionHash[u]
+                let own = faceOwner[u]
+                for nb in faces[u].neighbors where faceOwner[nb] == own && faceRegionHash[nb] == 0 {
+                    faceRegionHash[nb] = tag
+                    regQ.append(nb)
+                }
+            }
+        }
+
         var minTotal = 0
         for o in activeOwners {
-            let m = min(nationFaceCount[o] ?? 1, max(1, nationCompCount[o] ?? 1))
+            let minByComp = max(1, nationCompCount[o] ?? 1)
+            let minByAnchors = hardAnchorsByOwner[o] ?? 0
+            let m = min(nationFaceCount[o] ?? 1, max(minByComp, minByAnchors))
             targetPerNation[o] = m
             minTotal += m
         }
-        let provCap = d.points.count > 80_000 ? 2600 : (d.points.count > 25_000 ? 1400 : 720)
+        // v21.0.0 彻底解除旧版 720/1400/2600 暗截断，与 NativeCreation.maxProvinces (960/2400/4800) 对齐！
+        let provCap = d.points.count > 80_000 ? 4800 : (d.points.count > 25_000 ? 2400 : 960)
         let ringVertexCap = d.points.count > 25_000 ? 480 : 200
         let requestedTotal = max(minTotal, min(provCap, cities))
         var sqrtWeights = [Int: Double]()
@@ -429,7 +503,13 @@ public enum Regions {
 
         var clusters = faces.enumerated().map { i, f -> Cluster in
             let p = middle(f.ring)
-            var cl = Cluster(ring: f.ring, area: faceAreas[i], effArea: faceEffAreas[i], x: p.0, y: p.1, height: f.height, members: [i])
+            var cl = Cluster(
+                ring: f.ring, area: faceAreas[i], effArea: faceEffAreas[i],
+                x: p.0, y: p.1, height: f.height, members: [i],
+                anchorIdx: faceAnchorIdx[i],
+                anchorPriority: faceAnchorPri[i],
+                adminRegionHash: faceRegionHash[i]
+            )
             if faceOwner[i] < 0 { cl.live = false }
             return cl
         }
@@ -478,7 +558,18 @@ public enum Regions {
             let smallFactor = minA < floorA ? max(0.08, (minA / max(1e-9, floorA)) * 0.40) : 1.0
             let boundary = Double(x.ring.count + y.ring.count - 2 * border.edges)
             let r = boundary / 200.0
-            let cost = ward * neck * border.resistance / max(border.length, 1e-9) * (1 + r * r) * smallFactor
+            // v21.0.0（M2-01）行政锚点防吞并护栏 + 跨历史行政大区阻力：
+            // 双硬锚点（都城/战略枢纽）几乎禁止合并（1e12）；双府州软锚点加 8.5× 分离惩罚；跨大区边界加 2.8× 合并阻力！
+            let anchorPenalty: Double
+            if x.anchorPriority >= 2 && y.anchorPriority >= 2 {
+                anchorPenalty = 1.0e12
+            } else if x.anchorPriority >= 1 && y.anchorPriority >= 1 {
+                anchorPenalty = 8.5
+            } else {
+                anchorPenalty = 1.0
+            }
+            let regionPenalty: Double = (x.adminRegionHash != 0 && y.adminRegionHash != 0 && x.adminRegionHash != y.adminRegionHash) ? 2.8 : 1.0
+            let cost = ward * neck * border.resistance / max(border.length, 1e-9) * (1 + r * r) * smallFactor * anchorPenalty * regionPenalty
             heap.push(Entry(a: a, b: b, ar: x.revision, br: y.revision, cost: cost))
         }
 
@@ -504,6 +595,14 @@ public enum Regions {
             clusters[e.a].effArea = a.effArea + b.effArea
             clusters[e.a].ring = ring
             clusters[e.a].members.append(contentsOf: b.members)
+            // 保留高优先级行政锚点与对应大区标签
+            if b.anchorPriority > a.anchorPriority || (b.anchorPriority == a.anchorPriority && a.anchorIdx < 0 && b.anchorIdx >= 0) {
+                clusters[e.a].anchorIdx = b.anchorIdx
+                clusters[e.a].anchorPriority = b.anchorPriority
+                if b.adminRegionHash != 0 { clusters[e.a].adminRegionHash = b.adminRegionHash }
+            } else if a.adminRegionHash == 0 && b.adminRegionHash != 0 {
+                clusters[e.a].adminRegionHash = b.adminRegionHash
+            }
             clusters[e.a].revision += 1
             clusters[e.b].live = false
             liveCount[owner, default: 1] -= 1
@@ -535,30 +634,45 @@ public enum Regions {
 
         var regions = [Region]()
         var owners = [Int]()
+        var anchoredNames = [String?]()
         regions.reserveCapacity(liveIds.count)
         owners.reserveCapacity(liveIds.count)
+        anchoredNames.reserveCapacity(liveIds.count)
 
         for id in liveIds {
             let c = clusters[id]
             guard let firstMember = c.members.first else { continue }
             var best = firstMember, score = Double.infinity
             let radius = max(1e-3, (c.area / Double.pi).squareRoot())
-            for fi in c.members {
-                let f = faces[fi], p = middle(f.ring)
-                let hs = f.source.map { $0 >= 0 && $0 < elevations.count ? elevations[$0] : 20 }
-                let slope = Double((hs.max() ?? 20) - (hs.min() ?? 20))
-                let water = f.source.contains { j in
-                    j >= 0 && j < surface.rivers.riverIds.count &&
-                    (surface.rivers.riverIds[j] > 0 || (j < d.neighbors.count && d.neighbors[j].contains { $0 >= 0 && $0 < elevations.count && elevations[$0] < 20 }))
+            let anchorObj: AuthoredProvinceTopology.AuthoredProvinceAnchor? = (c.anchorIdx >= 0 && c.anchorIdx < authoredAnchors.count) ? authoredAnchors[c.anchorIdx] : nil
+            if let anc = anchorObj {
+                // 真实行政拓扑直锚：城址中心贴合历史名城真实经纬投影面，不再漂移到空旷几何质心！
+                var bestD2 = Double.infinity
+                for fi in c.members {
+                    let p = middle(faces[fi].ring)
+                    let dx = p.0 - anc.x, dy = p.1 - anc.y
+                    let d2 = dx * dx + dy * dy
+                    if d2 < bestD2 { bestD2 = d2; best = fi }
                 }
-                let value = jsHypot(p.0 - c.x, p.1 - c.y) / radius + max(0, f.height - 35) / 30 + slope / 35 - (water ? 0.15 : 0)
-                if value < score { score = value; best = fi }
+            } else {
+                for fi in c.members {
+                    let f = faces[fi], p = middle(f.ring)
+                    let hs = f.source.map { $0 >= 0 && $0 < elevations.count ? elevations[$0] : 20 }
+                    let slope = Double((hs.max() ?? 20) - (hs.min() ?? 20))
+                    let water = f.source.contains { j in
+                        j >= 0 && j < surface.rivers.riverIds.count &&
+                        (surface.rivers.riverIds[j] > 0 || (j < d.neighbors.count && d.neighbors[j].contains { $0 >= 0 && $0 < elevations.count && elevations[$0] < 20 }))
+                    }
+                    let value = jsHypot(p.0 - c.x, p.1 - c.y) / radius + max(0, f.height - 35) / 30 + slope / 35 - (water ? 0.15 : 0)
+                    if value < score { score = value; best = fi }
+                }
             }
             let nbs = c.adjacent.keys.compactMap { index[$0] }
             regions.append(Region(ring: c.ring, area: c.area, center: middle(faces[best].ring), height: c.height, members: c.members, neighbors: nbs))
             owners.append(clusterOwner[id])
+            anchoredNames.append(anchorObj?.name)
         }
-        return regions.isEmpty ? nil : (regions, owners, faces)
+        return regions.isEmpty ? nil : (regions, owners, faces, anchoredNames)
     }
 
     enum Outcome { case ok([Region]), stalled, failed }

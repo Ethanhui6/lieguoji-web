@@ -4,6 +4,11 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("21.0.0", [
+            "【M2-01 真实历史行政区划锚定拓扑引擎】新建 `AuthoredProvinceTopology` 并在分州聚类前直接向 `Regions.partitionWithinBordersWithFaces` 注入全 12 部官方剧本的三层真实行政锚点（都城 Tier 3 / 战略与事件核心枢纽 Tier 2 / 时代府州治所 Tier 1）与历史行政大区走廊标签（辽东/吉黑/华北/江南/巴蜀/普鲁士/莱茵/伏尔加/近畿等）；施加双硬锚点不可合并护栏（1e12）与跨大区 2.8× 合并阻力、放开分州器底层州数上限至 960/2400/4800，并将锚点直绑回州郡中心与命名管线，确保关键名城精准独立落位、零重名零脏名。",
+            "【M2-02 深度历史事件引擎 v2 · 全库 DAG 静态校验 × JSON 脚本化热更 × 量化进度推演台】新建 `HistoricalEventEngineV2` 对全库 435+ 历史事件执行三色 DFS 环路检测、悬空事件与国家精神引用核验及时间窗校验；新增线程安全外部 JSON 脚本化事件包热更引擎（`ExternalEventPack` / `EngineCommand.loadExternalEvents`，加载前强制全库 DAG 校验，遇环路原子拒收）；「史记 · 风云推演台」全面升级：新增触发分层筛选芯片（全部 / 战局实控 / 因果链 / 时代编年）、宋韵宣纸综合达成进度条、前置因果链提示与逐条条件量化进度条。",
+            "【M2-03 战争外交和约与 AI 平衡深化 × 自动化多剧本平衡审计】在 `PeaceBridge` 新增战后非首都非港口单州内陆孤岛治愈（自动消除交战双方停战后遗留的 100% 包围碎裂飞地）与无锁定期僵尸战月度自动收敛；在 `WarCouncil` 强化多线作战濒溃敌国（≤3 州）集火收尾锁定与防单州孤军蛇形冒进；新建 `ScenarioBalanceAuditor` 并将 `LieguojiBench --audit-scenarios` 接入 CI，在真实 20K 舆图与官方剧本上自动量化核验硬锚点覆盖率、重名/脏名、战局活跃度、飞地数与确定性推演速度。",
+        ]),
         ("20.0.0", [
             "【M1 引擎性能与架构深度重构 · 实证驱动全面提速】新建离线确定性压测工具 `LieguojiBench`，围绕 240 州 247 军大世界实测 Top-6 性能瓶颈逐项开刀，全量推演与界面状态构建全面提速且 100% 保持确定性可重放与全量 Golden 对照零回归。",
             "【全面消除热路径动态字典与 O(N×P) 重复扫描】将 `CombatReader.protruding` 迁入 `WorldSoA` 纯 `Int32` 惰性缓存（提速 >100×）；`ForceMotion` 引入 `NationSpeedContext` 单遍预计算各国速度因子并贯通 `RunWindow.motion` 与 `NativeView`；`War26.compositePowerBatch` 将综合国力核算由 O(N×(P+A+F)) 降至 O(N+P+A+F)；`NativeView.gameState` 合并重复速度与将领/战神/国策/补给查询；`Daily.economy` 以纯 Swift 值结构体 `LedgerAcc` 消除每省 12 次动态字典读写；`NationalSpirits` 与 `Offices.holder` 新增变更即失效的 O(1) 索引缓存；`RunWindow.advance` 跳过空非边界刻度。",

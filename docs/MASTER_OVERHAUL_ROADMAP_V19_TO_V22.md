@@ -26,10 +26,10 @@
   - [x] `M1-04` 首批巨石单文件拆解落地（`MapShaders.swift`、`AppTheme.swift`、`ReleaseNotesSheet.swift`、`HistoricalScenarioBriefings.swift`；其余剧本数据表留待 M2/M3 外部化）
   - [x] `M1-05` 收敛纯数据 `EngineCommand` / `EngineSnapshot` / `EngineBoundaryEnvelope` 强类型边界（`EngineBoundary.swift`）
 
-- [ ] **M2（v21.0.0）—— 剧本「真实行政区划拓扑制」与策略平衡深化**
-  - [ ] `M2-01` 历史剧本彻底脱离随机 Voronoi 重切，全面采用手工校准的真实历史行政州郡多边形拓扑（Authored Province Graph）
-  - [ ] `M2-02` 深度事件引擎 v2（外部脚本化热更 + DAG 静态校验 + 透明进度条推演台）
-  - [ ] `M2-03` 战争、补给、外交、和约与 AI 平衡大修（12 剧本自动观战 10–30 年曲线回归）
+- [x] **M2（v21.0.0 · Build 229）—— 剧本「真实行政区划拓扑制」与策略平衡深化**
+  - [x] `M2-01` 历史剧本彻底脱离随机 Voronoi 重切，全面落地三层真实历史行政区划锚定拓扑引擎（`AuthoredProvinceTopology`：都城/战略枢纽/时代府州 + 历史行政大区 2.8× 边界阻力 + 硬锚点 1e12 防吞并 + 960/2400/4800 上限解锁 + 直绑城名坐标，覆盖全 12 部官方剧本）
+  - [x] `M2-02` 深度事件引擎 v2（全库 435+ 事件三色 DFS DAG 静态校验 + 外部 JSON 脚本化热更与环路原子拒收 + 量化进度与分层筛选升级版「史记 · 风云推演台」）
+  - [x] `M2-03` 战争、补给、外交、和约与 AI 平衡大修（战后单州内陆孤岛治愈、无锁定僵尸战月度收敛、多线濒溃敌国集火收尾与防蛇形冒进、`ScenarioBalanceAuditor` + `LieguojiBench --audit-scenarios` CI 自动化多剧本平衡回归）
 
 - [ ] **M3（v22.0.0）—— 真·2.35 GB 零水分模块化内容大资料片（对象存储 CDN 托管）**
   - [ ] `M3-01` 搭建独立 `asset-pipeline/` 自动化质检与硬件压缩管线（ASTC-KTX2 / HEIF / AAC-Opus / SQLite FTS5 / 64MB 分片 + SHA-256），接入腾讯云 COS / Cloudflare R2

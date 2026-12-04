@@ -1,5 +1,22 @@
 # 更新日志
 
+## 21.0.0 (Build 229)
+
+### M2 真实行政区划锚定拓扑制 × 深度历史事件引擎 v2 × 战后飞地治愈、僵尸战收敛与多剧本平衡审计
+
+- **真实历史行政区划锚定拓扑引擎（`AuthoredProvinceTopology.swift`, `Regions.swift`, `HistoricalScenarios.swift`, `NativeCreation.swift`）**：
+  - 彻底告别「先随机切州、后强塞城名」的割裂流程：在 `Regions.partitionWithinBordersWithFaces` 之前即向 12 部官方历史剧本注入三层真实投影锚点（各国都城 Tier 3、显式与事件链战略枢纽 Tier 2、时代匹配府州治所 Tier 1）与历史行政大区标签（`adminRegionTag`）。
+  - 在聚类合并代价中引入双硬锚点不可合并护栏（`1e12`）、双府州软锚点分离惩罚（`8.5×`）与跨大区合并阻力（`2.8×`），配合真实大河/山脊阻力使各州沿自然与历史区划成型；同时将分州器底层州数上限从 `720/1400/2600` 对齐放开至 `960/2400/4800`。
+  - 将锚定名城与真实投影坐标直接回传并绑定 `assignProvinceNames`，彻底杜绝关键事件城池被合并消失、重名或落位漂移。
+- **深度历史事件引擎 v2 与升级版「史记 · 风云推演台」（`HistoricalEventEngineV2.swift`, `HistoricalEvents.swift`, `Service.swift`, `EngineBoundary.swift`, `WorldSheets.swift`）**：
+  - 新增全库 435+ 历史事件静态 DAG 校验器（`validateCatalog`），静态检查重复 ID、无效剧本/国家精神引用、悬空前置事件、倒挂时间窗及三色 DFS 有向环路检测与最大因果链深度。
+  - 新增外部 JSON 脚本化事件热更引擎（`ExternalEventPack` / `loadExternalEventPack` / `EngineCommand.loadExternalEvents` / `validateEventsCatalog`），完整支持 14 类条件树与嵌套 `anyOf`/`allOf`，热更前强制通过全库 DAG 校验，非法或含环路包原子拒收。
+  - 升级 `EventConditionProgress`（增补 `progressRatio: Double?`）与 `EventStatusSnapshot`（增补 `triggerKind`、`overallProgress`、`prerequisiteTitles`）；同步升级 `ChronicleSheet` 「史记 · 风云推演台」UI（4 档触发分层筛选芯片、宋韵宣纸综合达成进度条、前置因果链与单条件微进度条）。
+- **战争外交和约、AI 平衡大修与多剧本自动化审计（`PeaceBridge.swift`, `WarCouncil.swift`, `ScenarioBalanceAuditor.swift`, `LieguojiBench/main.swift`, `V210M2OverhaulTests.swift`, `.github/workflows/ios-native-unsigned.yml`）**：
+  - `PeaceBridge` 新增战后非首都/非港口单州内陆孤岛治愈（`healPostWarLandlockedEnclaves`）与无锁定期零伤亡/零占领僵尸战月度自动收敛（严格限于 App 规则，对 Golden 对照零干扰）。
+  - `WarCouncil` 新增多线作战濒溃敌国（≤3 州）收尾锁定与防单州蛇形孤军冒进惩罚，战线推进更连贯稳健。
+  - 新增 `ScenarioBalanceAuditor` 离线多剧本拓扑与平衡审计引擎，在 `LieguojiBench --audit-scenarios` 与 CI `core-linux` 门禁中自动产出真实剧本硬锚点保留率、命名洁净度、战局活跃度、飞地变化与推演耗时实测报告；新增 `V210M2OverhaulTests` 全面回归套件。
+
 ## 20.0.0 (Build 228)
 
 ### M1 引擎性能与架构深度重构：离线基准工具 `LieguojiBench` × 全热路径 SoA 与批处理加速 × Metal GPU Instanced 军牌管线 × 巨石文件拆解 × 纯数据 `EngineCommand` / `EngineSnapshot` 边界

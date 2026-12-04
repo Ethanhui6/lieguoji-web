@@ -403,6 +403,9 @@ public enum PeaceBridge {
                 restored += 1
                 restoredNations.insert(owner)
             }
+            if UnitKinds.enabled && r.regimes.enabled.isTruthy && reason != 11 {
+                restored += healPostWarLandlockedEnclaves(r, endedEnemies: endedEnemies)
+            }
             if UnitKinds.enabled && !restoredNations.isEmpty && !r.sovereignty.isNull {
                 if r.sovereignty.peaceReturn.isNull { r.sovereignty.peaceReturn = JS.object() }
                 for nid in restoredNations { r.sovereignty.peaceReturn[nid] = r.world.day.clone() }
@@ -478,6 +481,47 @@ public enum PeaceBridge {
         for id in effectiveMaximum <= 0 ? [] : complete().filter({ $0.internal.isNull && monthsSince($0.startTime.asNumber) >= effectiveMaximum }).map({ $0.id.asInt }) {
             if let c = complete().first(where: { $0.id.asInt == id }), !campaignHasWarLock(c) { settle(r, c, reason: 4) }
         }
+        // v21.0.0（M2-03）僵尸战/无接触僵局月度收敛：非历史锁定期的外部战争若持续零伤亡增量且零跨占领州，避免永久空挂卡死外交。
+        if UnitKinds.enabled && r.regimes.enabled.isTruthy {
+            var crossOccupiedByPair = [String: Int]()
+            for p in r.world.provinces.asArray {
+                let ctrl = p.controller.asString
+                if let legal = p.legalOwner.optionalString, !legal.isEmpty, legal != ctrl {
+                    crossOccupiedByPair["\(ctrl)|\(legal)", default: 0] += 1
+                }
+            }
+            let minStaleMonths = isHistoricalRoute ? 36 : 18
+            let requiredStaleStreak = isHistoricalRoute ? 8 : 6
+            for id in complete().filter({ $0.internal.isNull }).map(\.id.asInt) {
+                guard let c = s.campaigns.asArray.first(where: { $0.id.asInt == id }), c.endedTick.isNull else { continue }
+                if campaignHasWarLock(c) {
+                    c.staleMonths = JS(0)
+                    continue
+                }
+                var totalDeaths = 0.0
+                for pair in c.deaths.asArray {
+                    if pair.length >= 2 { totalDeaths += max(0.0, pair[1].asNumber) }
+                }
+                var crossOccupied = 0
+                for (a, b) in Wars.opposedPairs(s, c) {
+                    crossOccupied += (crossOccupiedByPair["\(a)|\(b)"] ?? 0) + (crossOccupiedByPair["\(b)|\(a)"] ?? 0)
+                }
+                let prevDeaths = c.staleLastDeaths.optionalNumber ?? -1.0
+                let prevStreak = c.staleMonths.optionalNumber.map { Int($0) } ?? 0
+                let nextStreak: Int
+                if prevDeaths >= 0.0 && (totalDeaths - prevDeaths) < 0.05 && crossOccupied == 0 {
+                    nextStreak = prevStreak + 1
+                } else {
+                    nextStreak = 0
+                }
+                c.staleLastDeaths = JS(totalDeaths)
+                c.staleMonths = JS(nextStreak)
+                let warMonths = monthsSince(c.startTime.asNumber)
+                if warMonths >= minStaleMonths && nextStreak >= requiredStaleStreak {
+                    settle(r, c, reason: 4)
+                }
+            }
+        }
         for id in complete().map(\.id.asInt) {
             guard let c = s.campaigns.asArray.first(where: { $0.id.asInt == id }), c.endedTick.isNull else { continue }
             let ai = PeaceAI(war: war(c), world: world(r))
@@ -497,6 +541,63 @@ public enum PeaceBridge {
                 settle(r, c, reason: reason)
             }
         }
+    }
+    /// v21.0.0（M2-03）战后单州内陆孤岛治愈：停战划界后，若交战方留有非首都、非港口的单州内陆飞地，
+    /// 且四周 ≥2 个邻州 100% 为同一停战对手实控（自身 0 邻州且本国尚有其他疆土），顺势并入包围方，消除碎裂飞地。
+    @discardableResult
+    static func healPostWarLandlockedEnclaves(_ r: JS, endedEnemies: [String: Set<String>]) -> Int {
+        let provinces = r.world.provinces.asArray
+        guard !provinces.isEmpty, !endedEnemies.isEmpty else { return 0 }
+        let s = r.nativeWars
+        var ownerCounts = [String: Int]()
+        var provById = [String: JS](minimumCapacity: provinces.count)
+        for p in provinces {
+            let pid = p.id.asString
+            provById[pid] = p
+            ownerCounts[p.controller.asString, default: 0] += 1
+        }
+        let portIds = Set((Naval.sea?.ports ?? []).map(\.provinceId))
+        var healed = 0
+        for p in provinces {
+            let pid = p.id.asString
+            let owner = p.controller.asString
+            guard let opponents = endedEnemies[owner], !opponents.isEmpty else { continue }
+            guard (ownerCounts[owner] ?? 0) > 1 else { continue }
+            if Rebellion.capitalProvince(r, owner) == pid { continue }
+            if portIds.contains(pid) { continue }
+            let nbs = p.neighbors.asArray
+            if nbs.count < 2 { continue }
+            var surrounder: String? = nil
+            var uniformEnemy = true
+            var validNeighbors = 0
+            for nb in nbs {
+                guard let np = provById[nb.asString] else { continue }
+                validNeighbors += 1
+                let nCtrl = np.controller.asString
+                if nCtrl == owner || !opponents.contains(nCtrl) {
+                    uniformEnemy = false
+                    break
+                }
+                if let prev = surrounder {
+                    if prev != nCtrl {
+                        uniformEnemy = false
+                        break
+                    }
+                } else {
+                    surrounder = nCtrl
+                }
+            }
+            guard uniformEnemy, validNeighbors >= 2, let target = surrounder else { continue }
+            transferEconomy(r, pid, owner, target)
+            p.controller = JS(target)
+            p.legalOwner = JS(target)
+            let num = Wars.provinceNumber(s, pid)
+            if num > 0 { stripOffice(r, num) }
+            ownerCounts[owner, default: 1] -= 1
+            ownerCounts[target, default: 0] += 1
+            healed += 1
+        }
+        return healed
     }
 }
 

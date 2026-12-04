@@ -65,11 +65,20 @@ public enum HistoricalEvents {
         case causal
     }
 
-    /// 供局内「史实风云推演台」实时展示每条待发事件的战局进度。
+    /// 供局内「史实风云推演台」实时展示每条待发事件的战局进度（v21.0.0 增补量化达成比例 `progressRatio`）。
     public struct EventConditionProgress: Codable, Equatable, Sendable {
         public let label: String
         public let met: Bool
         public let detail: String
+        /// 0.0...1.0 量化达成度（供推演台绘制宣纸进度条；向后兼容旧解码默认为 nil）
+        public let progressRatio: Double?
+
+        public init(label: String, met: Bool, detail: String, progressRatio: Double? = nil) {
+            self.label = label
+            self.met = met
+            self.detail = detail
+            self.progressRatio = progressRatio
+        }
     }
 
     public struct EventStatusSnapshot: Codable, Equatable, Sendable, Identifiable {
@@ -79,6 +88,34 @@ public enum HistoricalEvents {
         public let triggerYear: Int
         public let status: String // "pending" | "ready" | "fired" | "obsolete"
         public let conditions: [EventConditionProgress]
+        /// v21.0.0 触发分层（"situation" / "causal" / "chronicle"）
+        public let triggerKind: String?
+        /// v21.0.0 综合达成进度 0.0...1.0
+        public let overallProgress: Double?
+        /// v21.0.0 上游前置因果事件中文标题列表
+        public let prerequisiteTitles: [String]?
+
+        public init(
+            id: String,
+            title: String,
+            dateLabel: String,
+            triggerYear: Int,
+            status: String,
+            conditions: [EventConditionProgress],
+            triggerKind: String? = nil,
+            overallProgress: Double? = nil,
+            prerequisiteTitles: [String]? = nil
+        ) {
+            self.id = id
+            self.title = title
+            self.dateLabel = dateLabel
+            self.triggerYear = triggerYear
+            self.status = status
+            self.conditions = conditions
+            self.triggerKind = triggerKind
+            self.overallProgress = overallProgress
+            self.prerequisiteTitles = prerequisiteTitles
+        }
     }
 
     public struct EventSpec: Sendable {
@@ -404,27 +441,14 @@ public enum HistoricalEvents {
         return r.regimes.historicalSpecToNation[specId].optionalString
     }
 
-    // MARK: - 160+ 真实世界史重大历史事件库（覆盖全部 12 大官方剧本 · 详见 HistoricalEventsCatalog.swift）
+    // MARK: - 435+ 真实世界史重大历史事件库（覆盖全部 12 大官方剧本 · 支持 v21 外部脚本热更覆写）
 
-    public static var allEvents: [EventSpec] { expandedEvents }
+    public static var allEvents: [EventSpec] { resolvedCatalog().all }
 
-    /// v16.0.0：按剧本预建 O(1) 索引表与 ID 哈希表，每日 tick 跳过 85% 无关剧本事件，显著降低模拟开销。
-    private static let eventsByScenario: [String: [EventSpec]] = {
-        var map = [String: [EventSpec]]()
-        for ev in expandedEvents {
-            for sid in ev.scenarioIds {
-                map[sid, default: []].append(ev)
-            }
-        }
-        return map
-    }()
+    /// v16.0.0 / v21.0.0：按剧本预建 O(1) 索引表与 ID 哈希表（含外部热更脚本融合）。
+    private static var eventsByScenario: [String: [EventSpec]] { resolvedCatalog().byScenario }
 
-    private static let eventById: [String: EventSpec] = {
-        var map = [String: EventSpec]()
-        map.reserveCapacity(expandedEvents.count)
-        for ev in expandedEvents { map[ev.id] = ev }
-        return map
-    }()
+    private static var eventById: [String: EventSpec] { resolvedCatalog().byId }
 
     // MARK: - 每日低开销检查（按剧本预索引扫描，零拖慢模拟帧）
 
@@ -671,22 +695,25 @@ public enum HistoricalEvents {
         switch cond {
         case let .controlsCity(specId, keywords, minMatches):
             guard let nid = nationId(r, specId: specId) else {
-                return EventConditionProgress(label: "控制要城", met: false, detail: "势力未登场")
+                return EventConditionProgress(label: "控制要城", met: false, detail: "势力未登场", progressRatio: 0.0)
             }
             let targets = ctx.matchingProvinces(keywords: keywords)
             let held = targets.filter { $0.controller.optionalString == nid }.count
             let needed = max(1, min(minMatches, max(1, targets.count)))
             let who = Vassals.name(r, nid)
             let cityLabel = keywords.prefix(3).joined(separator: "/")
+            let met = !targets.isEmpty && held >= needed
+            let ratio = targets.isEmpty ? 0.0 : min(1.0, Double(held) / Double(needed))
             return EventConditionProgress(
                 label: "\(who)控制 \(cityLabel)",
-                met: !targets.isEmpty && held >= needed,
-                detail: "\(held)/\(needed) 城"
+                met: met,
+                detail: "\(held)/\(needed) 城",
+                progressRatio: ratio
             )
 
         case let .occupiedRatio(attackerSpec, victimSpec, minRatio):
             guard let atk = nationId(r, specId: attackerSpec), let vic = nationId(r, specId: victimSpec) else {
-                return EventConditionProgress(label: "战区占领率", met: false, detail: "双方未齐全")
+                return EventConditionProgress(label: "战区占领率", met: false, detail: "双方未齐全", progressRatio: 0.0)
             }
             let initVic = (!r.regimes.initialProvCounts.isNull ? r.regimes.initialProvCounts[vic].optionalNumber : nil).map { max(1.0, $0) } ?? Double(max(1, ctx.controlCount(vic)))
             let curVic = Double(ctx.controlCount(vic))
@@ -699,15 +726,17 @@ public enum HistoricalEvents {
             let occRatio = max(lossRatio, Double(occupiedFromVic) / initVic)
             let pct = Int((occRatio * 100).rounded())
             let reqPct = Int((minRatio * 100).rounded())
+            let prog = min(1.0, max(0.0, occRatio / max(0.01, minRatio)))
             return EventConditionProgress(
                 label: "\(Vassals.name(r, atk))占领\(Vassals.name(r, vic))",
                 met: occRatio >= minRatio,
-                detail: "\(pct)% / 需\(reqPct)%"
+                detail: "\(pct)% / 需\(reqPct)%",
+                progressRatio: prog
             )
 
         case let .armyNearCity(specId, keywords, maxHops):
             guard let nid = nationId(r, specId: specId) else {
-                return EventConditionProgress(label: "兵临城下", met: false, detail: "势力未登场")
+                return EventConditionProgress(label: "兵临城下", met: false, detail: "势力未登场", progressRatio: 0.0)
             }
             let targets = ctx.matchingProvinces(keywords: keywords)
             let armyProvs = ctx.armyProvinces(nationId: nid)
@@ -731,96 +760,109 @@ public enum HistoricalEvents {
             return EventConditionProgress(
                 label: "\(Vassals.name(r, nid))逼近\(cityLabel)",
                 met: near,
-                detail: near ? "已抵近前线" : "距城超 \(maxHops) 跳"
+                detail: near ? "已抵近前线" : "距城超 \(maxHops) 跳",
+                progressRatio: near ? 1.0 : 0.0
             )
 
         case let .provinceCountAtLeast(specId, minCount):
             guard let nid = nationId(r, specId: specId) else {
-                return EventConditionProgress(label: "领土规模", met: false, detail: "0/\(minCount)州")
+                return EventConditionProgress(label: "领土规模", met: false, detail: "0/\(minCount)州", progressRatio: 0.0)
             }
             let cur = ctx.controlCount(nid)
-            return EventConditionProgress(label: "\(Vassals.name(r, nid))拥地 ≥\(minCount)州", met: cur >= minCount, detail: "\(cur)/\(minCount)州")
+            let prog = min(1.0, Double(cur) / Double(max(1, minCount)))
+            return EventConditionProgress(label: "\(Vassals.name(r, nid))拥地 ≥\(minCount)州", met: cur >= minCount, detail: "\(cur)/\(minCount)州", progressRatio: prog)
 
         case let .provinceCountAtMost(specId, maxCount):
             guard let nid = nationId(r, specId: specId) else {
-                return EventConditionProgress(label: "领土萎缩", met: true, detail: "0州")
+                return EventConditionProgress(label: "领土萎缩", met: true, detail: "0州", progressRatio: 1.0)
             }
             let cur = ctx.controlCount(nid)
-            return EventConditionProgress(label: "\(Vassals.name(r, nid))仅余 ≤\(maxCount)州", met: cur <= maxCount, detail: "\(cur)州")
+            let prog = cur <= maxCount ? 1.0 : min(0.95, Double(max(1, maxCount)) / Double(max(1, cur)))
+            return EventConditionProgress(label: "\(Vassals.name(r, nid))仅余 ≤\(maxCount)州", met: cur <= maxCount, detail: "\(cur)州", progressRatio: prog)
 
         case let .atWar(sa, sb):
             guard let na = nationId(r, specId: sa), let nb = nationId(r, specId: sb) else {
-                return EventConditionProgress(label: "交战状态", met: false, detail: "未开战")
+                return EventConditionProgress(label: "交战状态", met: false, detail: "未开战", progressRatio: 0.0)
             }
             let war = Wars.relation(r, na, nb)?.status.asString == "war"
-            return EventConditionProgress(label: "\(Vassals.name(r, na))与\(Vassals.name(r, nb))交战", met: war, detail: war ? "激战中" : "和平")
+            return EventConditionProgress(label: "\(Vassals.name(r, na))与\(Vassals.name(r, nb))交战", met: war, detail: war ? "激战中" : "和平", progressRatio: war ? 1.0 : 0.0)
 
         case let .atPeace(sa, sb):
             guard let na = nationId(r, specId: sa), let nb = nationId(r, specId: sb) else {
-                return EventConditionProgress(label: "和平状态", met: true, detail: "和平")
+                return EventConditionProgress(label: "和平状态", met: true, detail: "和平", progressRatio: 1.0)
             }
             let peace = Wars.relation(r, na, nb)?.status.asString != "war"
-            return EventConditionProgress(label: "\(Vassals.name(r, na))与\(Vassals.name(r, nb))和平", met: peace, detail: peace ? "和平" : "交战")
+            return EventConditionProgress(label: "\(Vassals.name(r, na))与\(Vassals.name(r, nb))和平", met: peace, detail: peace ? "和平" : "交战", progressRatio: peace ? 1.0 : 0.0)
 
         case let .eventFired(eid):
             let fired = !r.regimes.firedEvents[eid].isNull
-            return EventConditionProgress(label: "前置事件", met: fired, detail: fired ? "已发生" : "待发生")
+            let title = eventById[eid]?.title ?? eid
+            return EventConditionProgress(label: "前置：\(title)", met: fired, detail: fired ? "已发生" : "待发生", progressRatio: fired ? 1.0 : 0.0)
 
         case let .eventNotFired(eid):
             let notFired = r.regimes.firedEvents[eid].isNull
-            return EventConditionProgress(label: "互斥分支", met: notFired, detail: notFired ? "未触发" : "已偏离")
+            let title = eventById[eid]?.title ?? eid
+            return EventConditionProgress(label: "未发生：\(title)", met: notFired, detail: notFired ? "符合" : "已偏离", progressRatio: notFired ? 1.0 : 0.0)
 
         case let .nationAlive(specId):
             let alive = nationId(r, specId: specId).map { Vassals.alive(r, $0) } ?? false
-            return EventConditionProgress(label: "政权存续", met: alive, detail: alive ? "存活" : "已亡")
+            return EventConditionProgress(label: "政权存续", met: alive, detail: alive ? "存活" : "已亡", progressRatio: alive ? 1.0 : 0.0)
 
         case let .nationDead(specId):
             let dead = nationId(r, specId: specId).map { !Vassals.alive(r, $0) } ?? true
-            return EventConditionProgress(label: "政权倾覆", met: dead, detail: dead ? "已亡" : "仍存")
+            return EventConditionProgress(label: "政权倾覆", met: dead, detail: dead ? "已亡" : "仍存", progressRatio: dead ? 1.0 : 0.0)
 
         case let .minWarExhaustion(specId, threshold):
             guard let nid = nationId(r, specId: specId) else {
-                return EventConditionProgress(label: "国内厌战", met: false, detail: "0%")
+                return EventConditionProgress(label: "国内厌战", met: false, detail: "0%", progressRatio: 0.0)
             }
             let ws = NuclearWarfare.warSupport(r, nationId: nid)
             let exhaust = max(0.0, min(100.0, 100.0 - ws))
-            return EventConditionProgress(label: "\(Vassals.name(r, nid))厌战度", met: exhaust >= threshold, detail: "\(Int(exhaust))% / 需\(Int(threshold))%")
+            let prog = min(1.0, max(0.0, exhaust / max(1.0, threshold)))
+            return EventConditionProgress(label: "\(Vassals.name(r, nid))厌战度", met: exhaust >= threshold, detail: "\(Int(exhaust))% / 需\(Int(threshold))%", progressRatio: prog)
 
         case let .seasonMonths(months):
             let met = months.contains(ctx.curMonth)
-            return EventConditionProgress(label: "严冬时令", met: met, detail: met ? "\(ctx.curMonth)月(吻合)" : "当前\(ctx.curMonth)月")
+            return EventConditionProgress(label: "严冬时令", met: met, detail: met ? "\(ctx.curMonth)月(吻合)" : "当前\(ctx.curMonth)月", progressRatio: met ? 1.0 : 0.0)
 
         case let .anyOf(subs):
             var subRes = [EventConditionProgress]()
             var anyMet = false
+            var bestRatio = 0.0
             for s in subs {
                 let res = evaluateCondition(s, ctx: &ctx)
                 subRes.append(res)
                 if res.met { anyMet = true }
+                bestRatio = max(bestRatio, res.progressRatio ?? (res.met ? 1.0 : 0.0))
             }
             let joined = subRes.map { "\($0.label)(\($0.detail))" }.joined(separator: " 或 ")
-            return EventConditionProgress(label: "任一达成", met: anyMet, detail: joined)
+            return EventConditionProgress(label: "任一达成", met: anyMet, detail: joined, progressRatio: anyMet ? 1.0 : bestRatio)
 
         case let .allOf(subs):
             var subRes = [EventConditionProgress]()
             var allMet = !subs.isEmpty
+            var sumRatio = 0.0
             for s in subs {
                 let res = evaluateCondition(s, ctx: &ctx)
                 subRes.append(res)
                 if !res.met { allMet = false }
+                sumRatio += res.progressRatio ?? (res.met ? 1.0 : 0.0)
             }
             let joined = subRes.map { "\($0.label)(\($0.detail))" }.joined(separator: " 且 ")
-            return EventConditionProgress(label: "全部满足", met: allMet, detail: joined)
+            let avgRatio = subs.isEmpty ? 0.0 : (sumRatio / Double(subs.count))
+            return EventConditionProgress(label: "全部满足", met: allMet, detail: joined, progressRatio: allMet ? 1.0 : avgRatio)
         }
     }
 
-    /// 供局内「史实风云推演台」查询当前剧本所有待触发/已触发/已淘汰的历史事件及战局条件进度（#090）。
+    /// 供局内「史实风云推演台」查询当前剧本所有待触发/已触发/已淘汰的历史事件及战局条件进度（#090 / v21.0.0 全透明量化进度条与因果链）。
     public static func upcomingEventStatuses(_ r: JS) -> [EventStatusSnapshot] {
         guard UnitKinds.enabled, !r.regimes.isNull,
               let scId = r.regimes.historicalScenarioId.optionalString,
               let list = eventsByScenario[scId] else { return [] }
+        let curDay = r.world.day.safeOptionalInt ?? 0
         let curYear = HistoricalEra.displayYear(r)
         let curMonth = (!r.life.isNull && !r.life.currentDate.isNull) ? max(1, min(12, r.life.currentDate.month.safeOptionalInt ?? 1)) : 1
+        let byId = eventById
         var ctx = ConditionEvalContext(r: r, curYear: curYear, curMonth: curMonth)
         var out = [EventStatusSnapshot]()
         out.reserveCapacity(list.count)
@@ -828,24 +870,77 @@ public enum HistoricalEvents {
             let fired = !r.regimes.firedEvents.isNull && !r.regimes.firedEvents[ev.id].isNull
             let obs = !r.regimes.obsoleteEvents.isNull && !r.regimes.obsoleteEvents[ev.id].isNull
             var progs = [EventConditionProgress]()
+            if let req = ev.requiresEvent {
+                progs.append(evaluateCondition(.eventFired(req), ctx: &ctx))
+            }
+            if let forb = ev.forbidsEvent {
+                progs.append(evaluateCondition(.eventNotFired(forb), ctx: &ctx))
+            }
             for c in ev.conditions {
                 progs.append(evaluateCondition(c, ctx: &ctx))
             }
             if let (wa, wb) = ev.requireAtWar {
                 progs.append(evaluateCondition(.atWar(wa, wb), ctx: &ctx))
             }
+            if let (pa, pb) = ev.requireAtPeace {
+                progs.append(evaluateCondition(.atPeace(pa, pb), ctx: &ctx))
+            }
+            if let maxRatio = ev.maxTargetControlRatio, let tid = ev.targetSpecId, let tn = nationId(r, specId: tid) {
+                let initT = (!r.regimes.initialProvCounts.isNull ? r.regimes.initialProvCounts[tn].optionalNumber : nil).map { max(1.0, $0) } ?? Double(max(1, ctx.controlCount(tn)))
+                let curT = Double(ctx.controlCount(tn))
+                let ratio = max(0.0, min(1.0, curT / initT))
+                let neededLoss = max(0.01, 1.0 - maxRatio)
+                let curLoss = max(0.0, 1.0 - ratio)
+                let prog = min(1.0, curLoss / neededLoss)
+                progs.append(EventConditionProgress(
+                    label: "\(Vassals.name(r, tn))实控率 ≤\(Int((maxRatio * 100).rounded()))%",
+                    met: ratio <= maxRatio,
+                    detail: "当前 \(Int((ratio * 100).rounded()))%",
+                    progressRatio: prog
+                ))
+            }
+            var prereqIds = [String]()
+            var dummyRefs = [String](), dummySpecs = [String]()
+            if let req = ev.requiresEvent { prereqIds.append(req) }
+            for c in ev.conditions {
+                collectConditionRefs(c, firedDeps: &prereqIds, allEventRefs: &dummyRefs, specRefs: &dummySpecs)
+            }
+            var prereqTitles = [String]()
+            var seenPre = Set<String>()
+            for pid in prereqIds where seenPre.insert(pid).inserted {
+                prereqTitles.append(byId[pid]?.title ?? pid)
+            }
+
             let status: String
             if fired { status = "fired" }
             else if obs { status = "obsolete" }
             else if !progs.isEmpty && progs.allSatisfy(\.met) { status = "ready" }
             else { status = "pending" }
+
+            let overallProg: Double
+            if fired || status == "ready" {
+                overallProg = 1.0
+            } else if obs {
+                overallProg = 0.0
+            } else if !progs.isEmpty {
+                let sum = progs.reduce(0.0) { $0 + ($1.progressRatio ?? ($1.met ? 1.0 : 0.0)) }
+                overallProg = max(0.0, min(0.99, sum / Double(progs.count)))
+            } else if ev.minDay > 0 {
+                overallProg = max(0.0, min(1.0, Double(curDay) / Double(ev.minDay)))
+            } else {
+                overallProg = 0.0
+            }
+
             out.append(EventStatusSnapshot(
                 id: ev.id,
                 title: ev.title,
                 dateLabel: ev.dateLabel,
                 triggerYear: ev.triggerYear,
                 status: status,
-                conditions: progs
+                conditions: progs,
+                triggerKind: ev.inferredTriggerKind.rawValue,
+                overallProgress: overallProg,
+                prerequisiteTitles: prereqTitles.isEmpty ? nil : prereqTitles
             ))
         }
         return out

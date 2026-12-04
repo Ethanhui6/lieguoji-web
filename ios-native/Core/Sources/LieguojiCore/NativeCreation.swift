@@ -349,7 +349,8 @@ public enum NativeCreation {
                   mask.count == doc.points.count,
                   let borderPart = Regions.partitionWithinBordersWithFaces(
                     doc, elevations: heights, ownerMask: mask, cities: cityCount,
-                    historicalRegion: sc.region, popDensity: importedPopDensity
+                    historicalRegion: sc.region, popDensity: importedPopDensity,
+                    authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height)
                   ) {
             // v18.0.0 外部导入舆图（MapChart / PNG / GeoJSON / SVG）真实按导入边界切分州郡与归属，不再丢弃导入地图！
             regions = borderPart.regions
@@ -371,7 +372,8 @@ public enum NativeCreation {
                 owners: lockedOwners,
                 seeds: seeds,
                 width: doc.width,
-                height: doc.height
+                height: doc.height,
+                anchoredNames: borderPart.anchoredNames
             )
             if let popArr = importedPopDensity {
                 var densities = [UInt8]()
@@ -394,7 +396,11 @@ public enum NativeCreation {
                   let gis = HistoricalBasemaps.bakedScenarioGIS(id: sc.id, expectedCount: doc.points.count),
                   gis.ownerMask.count == doc.points.count,
                   gis.nationCount == sc.nations.count,
-                  let borderPart = Regions.partitionWithinBordersWithFaces(doc, elevations: heights, ownerMask: gis.ownerMask, cities: cityCount, historicalRegion: sc.region, popDensity: gis.popDensity) {
+                  let borderPart = Regions.partitionWithinBordersWithFaces(
+                    doc, elevations: heights, ownerMask: gis.ownerMask, cities: cityCount,
+                    historicalRegion: sc.region, popDensity: gis.popDensity,
+                    authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height)
+                  ) {
             regions = borderPart.regions
             if gis.ownerMask.contains(-2) {
                 wastelandCells = gis.ownerMask.map { $0 == -2 }
@@ -414,7 +420,8 @@ public enum NativeCreation {
                 owners: lockedOwners,
                 seeds: seeds,
                 width: doc.width,
-                height: doc.height
+                height: doc.height,
+                anchoredNames: borderPart.anchoredNames
             )
             // 按每个州郡所属三角面的源网格顶点计算真实人口/工业密度均值（10...255）
             var densities = [UInt8]()

@@ -17,6 +17,8 @@ public enum EngineCommand: Codable, Equatable, Sendable {
     case queryDiplomacy(index: Int)
     case queryChronicle(category: String)
     case resolveHistoricalEvent(eventId: String, choiceIndex: Int)
+    case loadExternalEvents(packJSON: String)
+    case validateEventsCatalog
     case raw(call: String, argsJSON: String)
 }
 
@@ -197,6 +199,10 @@ public extension EngineService {
                 day: currentDay,
                 state: reply.ok ? engine?.gameState(includeLabels: false, slim: false) : nil
             )
+        case let .loadExternalEvents(packJSON):
+            return mapReply(handle("loadExternalEvents", [:], payload: Data(packJSON.utf8)))
+        case .validateEventsCatalog:
+            return mapReply(handle("validateEventsCatalog", [:]))
         case let .raw(call, argsJSON):
             let parsed = (try? JSONSerialization.jsonObject(with: Data(argsJSON.utf8))) as? [String: Any] ?? [:]
             return mapReply(handle(call, parsed))

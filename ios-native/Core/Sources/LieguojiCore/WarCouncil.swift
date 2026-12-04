@@ -694,7 +694,9 @@ extension ArmyOrders {
             // 逐个击破偏好：本土未遭重创时，更倾向集中拳头先拔除相对薄弱或州数较少的陆路敌国，快速收拢战线！
             let provsN = Double(max(1, (c.ownedBy[n] ?? []).count))
             let knockoutBonus = (!homeCrisis && !overseasSet.contains(n)) ? max(0.0, (24.0 - provsN) * average * 0.22) : 0.0
-            return commitScore + invadeScore + lostScore + capScore + knockoutBonus - strength(n) * 0.48
+            // v21.0.0（M2-03）濒溃敌国收尾锁定：敌国仅剩 ≤3 州时坚决集火清盘，避免多线来回摇摆导致残血国久拖不决。
+            let finishOffBonus = (c.unitKindsEnabled && !homeCrisis && !overseasSet.contains(n) && provsN <= 3.0) ? (average * 2.4) : 0.0
+            return commitScore + invadeScore + lostScore + capScore + knockoutBonus + finishOffBonus - strength(n) * 0.48
         }
         let order = frontier.keys.sorted { x, y in standing(x) != standing(y) ? standing(x) > standing(y) : x < y }
 
@@ -798,6 +800,10 @@ extension ArmyOrders {
                 if ourAdj >= 2 && enemyAdj <= 1 { v -= 58 * focusW }
                 if ourAdj >= 3 { v -= 32 * focusW }
                 if pinchesPocket && ourAdj >= 2 { v -= 82 * focusW }
+                // v21.0.0（M2-03）防单州蛇形冒进：避免孤军顶着敌军强行楔入三面受敌的窄突出部（空城或敌都除外），保持连续稳健战线。
+                if c.unitKindsEnabled && ourAdj == 1 && enemyAdj >= 3 && p != enemyCapitalIdx && foes(p) > 0 {
+                    v += 36 * focusW
+                }
                 v -= 42 * min(2.5, (c.people[pid] ?? 0) / c.meanPopulation) * max(0.6, focusW)
                 if blunder > 1 {
                     let h = Opening.hash("\(c.seed)|iq|\(nation)|\(blunderDayBucket)|\(p)")

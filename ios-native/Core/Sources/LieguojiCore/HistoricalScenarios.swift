@@ -348,7 +348,7 @@ public enum HistoricalScenarios {
     // MARK: - 1. 零假名历史地理地名词典（先秦/两汉/三国/隋唐/宋金 240+ 真实州郡 + 日本战国 125+ 令制国城下町 + 全球 4200 真实城市库）
 
     /// v17.1.1 近现代中国 170+ 座真实地市名库（用于九一八 1931 与二战亚太 1941 精确地名兜底，彻底杜绝出现涿郡、渔阳、邺城、建业、番禺、交趾、姑苏、会稽、临淄等古代穿越地名）
-    private static let modernChinaCities: [(name: String, lon: Double, lat: Double)] = [
+    static let modernChinaCities: [(name: String, lon: Double, lat: Double)] = [
         // 东北与热河察哈尔
         ("沈阳", 123.43, 41.80), ("长春", 125.32, 43.88), ("哈尔滨", 126.64, 45.75), ("齐齐哈尔", 123.95, 47.34),
         ("锦州", 121.13, 41.11), ("大连", 121.62, 38.91), ("营口", 122.24, 40.67), ("安东", 124.38, 40.13),
@@ -484,7 +484,7 @@ public enum HistoricalScenarios {
     ]
 
     /// 4. 判定时代与区域隔离（古代中国 / 近现代中国 / 日本战国 / 纯正中文全球城市库）
-    private static let ancientChinaCities: [(name: String, lon: Double, lat: Double)] = [
+    static let ancientChinaCities: [(name: String, lon: Double, lat: Double)] = [
         // 关中・秦陇・河西・巴蜀・汉中
         ("咸阳", 108.71, 34.33), ("长安", 108.94, 34.27), ("雍城", 107.39, 34.52), ("栎阳", 109.25, 34.65),
         ("蓝田", 109.32, 34.15), ("陈仓", 107.14, 34.36), ("凤翔", 107.40, 34.52), ("同州", 109.94, 34.80),
@@ -572,7 +572,7 @@ public enum HistoricalScenarios {
         ("斡难河", 111.50, 49.00), ("库伦", 106.91, 47.92), ("居延", 101.07, 42.00), ("阴山城", 111.67, 40.84),
     ]
 
-    private static let sengokuJapanCities: [(name: String, lon: Double, lat: Double)] = [
+    static let sengokuJapanCities: [(name: String, lon: Double, lat: Double)] = [
         // 尾张・美浓・三河・远江・骏河・甲斐・信浓・越后・北陆
         ("清洲", 136.85, 35.21), ("那古野", 136.91, 35.18), ("犬山", 136.94, 35.38), ("津岛", 136.73, 35.18),
         ("稻叶山", 136.78, 35.43), ("岐阜", 136.76, 35.42), ("大垣", 136.61, 35.36), ("郡上八幡", 136.96, 35.75),
@@ -705,7 +705,8 @@ public enum HistoricalScenarios {
         owners: [Int],
         seeds: [Int],
         width: Double,
-        height: Double
+        height: Double,
+        anchoredNames: [String?]? = nil
     ) -> [String] {
         guard !regions.isEmpty else { return [] }
         let nationCount = min(scenario.nations.count, seeds.count)
@@ -740,6 +741,18 @@ public enum HistoricalScenarios {
             let cap = NamingCatalog.sanitizeMapCityName(activeSpecs[ni].capitalName)
             if !cap.isEmpty && usedNames.insert(cap).inserted {
                 finalNames[s] = cap
+            }
+        }
+
+        // 2.5 v21.0.0（M2-01）真实行政拓扑直绑锚点城名：直接将分州阶段锁定的战略枢纽与时代府州治所写入对应州，零命名漂移！
+        if let anchoredNames, anchoredNames.count == regions.count {
+            for ri in regions.indices where finalNames[ri].isEmpty {
+                if let raw = anchoredNames[ri] {
+                    let clean = NamingCatalog.sanitizeMapCityName(raw)
+                    if !clean.isEmpty && usedNames.insert(clean).inserted {
+                        finalNames[ri] = clean
+                    }
+                }
             }
         }
 

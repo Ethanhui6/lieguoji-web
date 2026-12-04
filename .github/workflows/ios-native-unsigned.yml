@@ -43,6 +43,7 @@ jobs:
       - run: swift build -c release --product LieguojiServer --package-path ios-native/Core
       - run: swift build -c release --product LieguojiBench --package-path ios-native/Core
       - run: ios-native/Core/.build/release/LieguojiBench --days 60 --mode native
+      - run: ios-native/Core/.build/release/LieguojiBench --audit-scenarios --days 90 --scenarios china_1931,ww2_europe_1939,sanguo_208,sengoku_1560
   # 远程计算服务器 for Windows: only built on manual workflow_dispatch when requested.
   server-windows:
     if: github.event_name == 'workflow_dispatch' && inputs.run_server_windows

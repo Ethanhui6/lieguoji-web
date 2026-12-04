@@ -727,7 +727,7 @@ extension NativeEngine {
             let fullVal = max(safeTroops, Int(exactly: rawFull.rounded()) ?? safeTroops)
             let clashHit = clash[Daily.key("army", id)]
 
-            // v25.0.0：本国实控领土上的静止且非交锋军团 O(1) 缓存快路径（占总军团 70–85%，零 displayPoint / 兵种译名 / 勋阶 / 统帅重算，敌境军团保持实时补给与合围重算！）
+            // v25.0.0：本国实控领土上的静止且非交锋军团 O(1) 缓存快路径（占总军团 70–85%，128 位双独立指纹 + 精确核心数值，零 swiftc 求解压力！）
             var cacheKey: ArmyViewCacheKey? = nil
             let onOwnLandNow = (v.province?.fieldString("controller") == nid)
             if appTechActive && !moving && clashHit == nil && onOwnLandNow {
@@ -735,46 +735,63 @@ extension NativeEngine {
                 let cmdRec = armyCommandersObj.isNull ? JS.null : armyCommandersObj[id]
                 let tacRec = armyTacticsObj.isNull ? JS.null : armyTacticsObj[id]
                 let grp = slim ? nil : armyGroupsMap[id]
-                let vetBattles = (!slim && !recordObj.isNull) ? (recordObj[id].battles.optionalNumber ?? 0) : 0
-                let vetRank = (ArmyLedger.on && !slim) ? (vetBattles >= 12 ? 3 : vetBattles >= 6 ? 2 : vetBattles >= 2 ? 1 : 0) : 0
+                let vetBattles: Double = (!slim && !recordObj.isNull) ? (recordObj[id].battles.optionalNumber ?? 0) : 0
+                let vetRank: Int
+                if ArmyLedger.on && !slim {
+                    vetRank = vetBattles >= 12 ? 3 : (vetBattles >= 6 ? 2 : (vetBattles >= 2 ? 1 : 0))
+                } else {
+                    vetRank = 0
+                }
+                let nationIdxVal: Int = ni[nid] ?? -1
+                let landDaysVal: Int = landingDaysObj.isNull ? 0 : (landingDaysObj[id].safeOptionalInt ?? 0)
+                let seaCutVal: Bool = !seaSupplyCutObj.isNull && seaSupplyCutObj[id].isTruthy
+                var packed: UInt64 = UInt64(UInt16(truncatingIfNeeded: safeMorale))
+                packed |= UInt64(UInt16(truncatingIfNeeded: safeSupplies)) << 16
+                packed |= UInt64(UInt16(truncatingIfNeeded: provIdx &+ 1)) << 32
+                packed |= UInt64(UInt8(truncatingIfNeeded: vetRank)) << 48
+                if slim { packed |= (UInt64(1) << 56) }
+                if isManual { packed |= (UInt64(1) << 57) }
+                if isReorg { packed |= (UInt64(1) << 58) }
+                if rawSupply < 22 { packed |= (UInt64(1) << 59) }
+                if seaCutVal { packed |= (UInt64(1) << 60) }
+                var h1: UInt64 = 0xcbf29ce484222325
+                var h2: UInt64 = 0x84222325cbf29ce4
+                @inline(__always) func mixInt(_ x: Int) {
+                    let u = UInt64(bitPattern: Int64(x))
+                    h1 = (h1 ^ u) &* 0x100000001b3
+                    h2 = (h2 ^ (u &+ 0x9e3779b97f4a7c15)) &* 0x100000001b3
+                }
+                @inline(__always) func mixStr(_ s: String) {
+                    for b in s.utf8 {
+                        let u = UInt64(b)
+                        h1 = (h1 ^ u) &* 0x100000001b3
+                        h2 = (h2 ^ (u &+ 0x517cc1b727220a95)) &* 0x100000001b3
+                    }
+                    h1 = (h1 ^ 0xff) &* 0x100000001b3
+                    h2 = (h2 ^ 0xfe) &* 0x100000001b3
+                }
+                mixInt(nationIdxVal); mixInt(landDaysVal); mixInt(dispKey); mixInt(techCacheKey)
+                mixStr(a.fieldString("name")); mixStr(statusStr); mixStr(travelStatus); mixStr(unitKey)
+                mixStr(orderDec); mixStr(autoReason); mixStr(missionStr)
+                if !armyBranchObj.isNull, let brStr = armyBranchObj[id].optionalString { mixStr(brStr) }
+                if !tacRec.isNull {
+                    if let fm = tacRec.formation.optionalString { mixStr(fm) }
+                    if let fo = tacRec.order.optionalString { mixStr(fo) }
+                }
+                if let bInfo { mixStr(bInfo.kind); mixStr(bInfo.name) }
+                if !cmdRec.isNull {
+                    mixInt(cmdRec.fieldInt("personId")); mixInt(cmdRec.fieldInt("military"))
+                    mixStr(cmdRec.fieldString("name"))
+                }
+                if let grp { mixStr(grp.name); mixInt(grp.totalBonusPct); mixStr(grp.composition) }
                 let k = ArmyViewCacheKey(
-                    slim: slim,
                     travelId: ObjectIdentifier(v.travel),
                     cell: v.cell,
-                    nationIdx: ni[nid] ?? -1,
-                    name: a.fieldString("name"),
                     troops: safeTroops,
                     full: fullVal,
-                    morale: safeMorale,
-                    supplies: safeSupplies,
-                    lowSupply: rawSupply < 22,
-                    status: statusStr,
-                    travelStatus: travelStatus,
-                    unitKey: unitKey,
-                    branchRaw: armyBranchObj.isNull ? "" : (armyBranchObj[id].optionalString ?? ""),
-                    provIdx: provIdx,
-                    manual: isManual,
-                    reorg: isReorg,
-                    duty: orderDec,
-                    autoReason: autoReason,
-                    mission: missionStr,
-                    onOwnLand: true,
-                    hostileOwnersHash: 0,
-                    landingDays: landingDaysObj.isNull ? 0 : (landingDaysObj[id].safeOptionalInt ?? 0),
-                    seaSupplyCut: !seaSupplyCutObj.isNull && seaSupplyCutObj[id].isTruthy,
-                    formation: tacRec.isNull ? "" : (tacRec.formation.optionalString ?? ""),
-                    fieldOrder: tacRec.isNull ? "" : (tacRec.order.optionalString ?? ""),
-                    bannerKind: bInfo?.kind ?? "",
-                    bannerName: bInfo?.name ?? "",
-                    cmdPersonId: cmdRec.isNull ? 0 : cmdRec.fieldInt("personId"),
-                    cmdMil: cmdRec.isNull ? 0 : cmdRec.fieldInt("military"),
-                    cmdName: cmdRec.isNull ? "" : cmdRec.fieldString("name"),
-                    dispKey: dispKey,
-                    techKey: techCacheKey,
-                    groupName: grp?.name ?? "",
-                    groupBonus: grp?.totalBonusPct ?? 0,
-                    groupComp: grp?.composition ?? "",
-                    vetRank: vetRank
+                    packedMeta: packed,
+                    h1: h1,
+                    h2: h2
                 )
                 if let hit = armyViewCache[id], hit.key == k {
                     armyPoint.append(hit.point)

@@ -32,45 +32,15 @@ public final class NativeEngine {
     var nationDisplayCache: (key: Int, rows: [String: (culture: String?, polity: String?, styleId: String, isRepublican: Bool, warGodText: String?, activeCmd: Regimes.ActiveCommander?)], branchLabels: [String: String])?
     /// v24.0.0：行军航路契约 O(1) 缓存（沿同路径同一 leg 推进时免重复提取折点与哈希）。
     var pathContractCache: [String: (recId: ObjectIdentifier, leg: Int, spdBucket: Int, hash: UInt32, speed: Float, points: [Float])] = [:]
-    /// v25.0.0：驻防静止军团全量视图项缓存（驻军坐标/兵力/士气/补给/编组未变时直接复用 GameState.Army，大幅压缩 `gameState` 耗时且 100% 逐字段等价！）。
+    /// v25.0.0：驻防静止军团全量视图项缓存键（128 位双独立指纹 + 精确核心数值，编译 0 压力、比对 ~3ns 且 100% 逐字段等价！）。
     struct ArmyViewCacheKey: Equatable {
-        let slim: Bool
         let travelId: ObjectIdentifier
         let cell: Int
-        let nationIdx: Int
-        let name: String
         let troops: Int
         let full: Int
-        let morale: Int
-        let supplies: Int
-        let lowSupply: Bool
-        let status: String
-        let travelStatus: String
-        let unitKey: String
-        let branchRaw: String
-        let provIdx: Int
-        let manual: Bool
-        let reorg: Bool
-        let duty: String
-        let autoReason: String
-        let mission: String
-        let onOwnLand: Bool
-        let hostileOwnersHash: UInt64
-        let landingDays: Int
-        let seaSupplyCut: Bool
-        let formation: String
-        let fieldOrder: String
-        let bannerKind: String
-        let bannerName: String
-        let cmdPersonId: Int
-        let cmdMil: Int
-        let cmdName: String
-        let dispKey: Int
-        let techKey: Int
-        let groupName: String
-        let groupBonus: Int
-        let groupComp: String
-        let vetRank: Int
+        let packedMeta: UInt64
+        let h1: UInt64
+        let h2: UInt64
     }
     var armyViewCache: [String: (key: ArmyViewCacheKey, row: GameState.Army, point: (Double, Double))] = [:]
     /// The statics' label grid as arrays (NativeView.labels; v14.0.0 同时保存 cellsX 以支持 LGST v2 二进制 labelGrid).

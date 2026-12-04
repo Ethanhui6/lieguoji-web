@@ -561,7 +561,20 @@ public enum RunWindow {
                 if !isBound && !isDay && tick < end {
                     let nextBound = ((tick / fTicks) + 1) * fTicks
                     let nextDay = ((tick / 120) + 1) * 120
-                    tick = min(end, min(nextBound, nextDay))
+                    let target = min(end, min(nextBound, nextDay))
+                    if target > tick {
+                        // 同步进入边界帧前的 `clock.tick` / `forceClock.now` / `life.lastTick` 为 `target - 1`，
+                        // 保证边界帧内的占领/整编/编年史时间戳与逐刻推进 100% 逐位一致！
+                        let prev = target - 1
+                        let prevD = Double(prev)
+                        r.clock.tick = JS.num(prevD)
+                        r.forceClock.now = JS.num(prevD)
+                        if afterTick != nil && !r.life.isNull {
+                            r.life.gameTime = JS.num(Native.fr(prevD / 120 * r.life.secondsPerDay.asNumber))
+                            r.life.lastTick = JS.int(prev)
+                        }
+                        tick = target
+                    }
                 }
             }
             let boundary: Bool

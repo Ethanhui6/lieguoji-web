@@ -133,8 +133,8 @@ extension HistoricalScenarios {
             ),
         ],
         openingWars: [
-            HistoricalWarSpec(attackerId: "chu_632", defenderId: "song_632", name: "城濮前哨·楚军围宋"),
-            HistoricalWarSpec(attackerId: "jin_632", defenderId: "chu_632", name: "城濮争霸之战"),
+            HistoricalWarSpec(attackerId: "chu_632", defenderId: "song_632", casusBelli: "城濮前哨·楚军围宋"),
+            HistoricalWarSpec(attackerId: "jin_632", defenderId: "chu_632", casusBelli: "城濮争霸之战"),
         ],
         openingAlliances: [
             HistoricalAllianceSpec(name: "尊王攘夷盟约", memberIds: ["jin_632", "song_632", "qi_632", "qin_632"]),
@@ -240,7 +240,7 @@ extension HistoricalScenarios {
             ),
         ],
         openingWars: [
-            HistoricalWarSpec(attackerId: "han_133", defenderId: "xiongnu_133", name: "马邑启衅·汉匈大决战"),
+            HistoricalWarSpec(attackerId: "han_133", defenderId: "xiongnu_133", casusBelli: "马邑启衅·汉匈大决战"),
         ],
         openingAlliances: [],
         tags: ["西汉", "汉武帝", "河西走廊", "丝绸之路", "M3+资料片"],
@@ -464,7 +464,7 @@ extension HistoricalScenarios {
             ),
         ],
         openingWars: [
-            HistoricalWarSpec(attackerId: "uk_1840", defenderId: "qing_1840", name: "第一次鸦片战争"),
+            HistoricalWarSpec(attackerId: "uk_1840", defenderId: "qing_1840", casusBelli: "第一次鸦片战争"),
         ],
         openingAlliances: [],
         tags: ["近代", "东亚", "鸦片战争", "海权冲击", "M3+资料片"],
@@ -561,7 +561,7 @@ extension HistoricalScenarios {
             ),
         ],
         openingWars: [
-            HistoricalWarSpec(attackerId: "japan_1894", defenderId: "qing_1894", name: "甲午中日战争"),
+            HistoricalWarSpec(attackerId: "japan_1894", defenderId: "qing_1894", casusBelli: "甲午中日战争"),
         ],
         openingAlliances: [
             HistoricalAllianceSpec(name: "中朝宗藩协防", memberIds: ["qing_1894", "joseon_1894"]),
@@ -677,8 +677,8 @@ extension HistoricalScenarios {
             ),
         ],
         openingWars: [
-            HistoricalWarSpec(attackerId: "nra_1927", defenderId: "zhilu_1927", name: "北伐津浦线之战"),
-            HistoricalWarSpec(attackerId: "nra_1927", defenderId: "fengtian_1927", name: "北伐中原决战"),
+            HistoricalWarSpec(attackerId: "nra_1927", defenderId: "zhilu_1927", casusBelli: "北伐津浦线之战"),
+            HistoricalWarSpec(attackerId: "nra_1927", defenderId: "fengtian_1927", casusBelli: "北伐中原决战"),
         ],
         openingAlliances: [
             HistoricalAllianceSpec(name: "北伐国民革命同盟", memberIds: ["nra_1927", "guangxi_1927", "guominjun_1927"]),
@@ -768,7 +768,7 @@ extension HistoricalScenarios {
             ),
         ],
         openingWars: [
-            HistoricalWarSpec(attackerId: "roc_1946", defenderId: "cpc_1946", name: "全国解放战争"),
+            HistoricalWarSpec(attackerId: "roc_1946", defenderId: "cpc_1946", casusBelli: "全国解放战争"),
         ],
         openingAlliances: [],
         tags: ["现代", "解放战争", "三大战役", "中国", "M3+资料片"],

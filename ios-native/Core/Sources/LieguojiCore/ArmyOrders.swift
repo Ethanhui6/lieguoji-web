@@ -98,11 +98,11 @@ public enum ArmyOrders {
         return retreat ? r.regimes.enabled.isTruthy && !hostile : hostile
     }
     /// resolve(): the travel record and target name of an order, or the refusal.
-    static func resolve(_ r: JS, _ id: String, _ action: Action, space: [Armies.Located]? = nil, here: Armies.Located? = nil) -> Result<(travel: JS, name: String), Refused> {
+    static func resolve(_ r: JS, _ id: String, _ action: Action, space: [Armies.Located]? = nil, here: Armies.Located? = nil, soa: WorldSoA? = nil) -> Result<(travel: JS, name: String), Refused> {
         // 先 reason() 检查、紧接着 issue() 下达同一道军令时，第二次直接用第一次的寻路结果（只给紧随其后的一次调用用）。
         let memo = lastResolve; lastResolve = nil
         if let memo, memo.run === r, memo.id == id, memo.action == action, memo.revision == r.armyPositions.revision.asNumber, memo.tick == r.clock.tick.asNumber { return memo.value }
-        return Profile.measure("o.resolve") { resolve0(r, id, action, space: space, here: here) }
+        return Profile.measure("o.resolve") { resolve0(r, id, action, space: space, here: here, soa: soa) }
     }
     nonisolated(unsafe) static var lastResolve: (run: JS, id: String, action: Action, revision: Double, tick: Double, value: Result<(travel: JS, name: String), Refused>)?
     /// v13.0.0/v16.6.0：WeakRun 防 ARC 地址复用 + 附带 64 位策略指纹供 TravelGraph 战区共享流场与路线 LRU 直接复用！
@@ -113,42 +113,66 @@ public enum ArmyOrders {
         for b in table { h = (h ^ UInt64(b)) &* 1099511628211 }
         return h == 0 ? 1 : h
     }
-    private static func cachedTraverseTable(_ r: JS, nation: String, anchor: String?, retreat: Bool) -> (table: [UInt8], hash: UInt64) {
+    private static func cachedTraverseTable(_ r: JS, nation: String, anchor: String?, retreat: Bool, soa: WorldSoA? = nil) -> (table: [UInt8], hash: UInt64) {
         let tick = r.clock.tick.asNumber
-        let provs = r.world.provinces.asArray
+        let provCount = soa?.provinceCount ?? r.world.provinces.length
         let relCount = r.world.statecraft.relations.length
-        if traverseTableCache == nil || traverseTableCache!.weakRun.ref !== r || traverseTableCache!.tick != tick || traverseTableCache!.provCount != provs.count || traverseTableCache!.relCount != relCount {
-            traverseTableCache = (WeakRun(r), tick, provs.count, relCount, [:])
+        if traverseTableCache == nil || traverseTableCache!.weakRun.ref !== r || traverseTableCache!.tick != tick || traverseTableCache!.provCount != provCount || traverseTableCache!.relCount != relCount {
+            traverseTableCache = (WeakRun(r), tick, provCount, relCount, [:])
         }
         let key = "\(nation)|\(retreat ? 1 : 0)|\(anchor ?? "")"
         if let hit = traverseTableCache?.tables[key] { return hit }
-        // 一次预计算该国所有外交状态集合，再单遍填充 835 州 UInt8 通行表（O(P) 取代每州 O(Alliances+Vassals+Relations)！）
-        var warNations = Set<String>()
-        for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" {
-            let a = rel.a.asString, b = rel.b.asString
-            if a == nation { warNations.insert(b) } else if b == nation { warNations.insert(a) }
-        }
-        var accessNations = Set<String>([nation])
-        if let anchor { accessNations.insert(anchor) }
-        for al in r.alliances.records.asArray where al.endedTick.isNull {
-            let members = al.members.asArray.map(\.asString)
-            if members.contains(nation) {
-                for m in members where !warNations.contains(m) { accessNations.insert(m) }
-            }
-        }
-        for vs in r.vassals.records.asArray where vs.endedTick.isNull && vs.overlordId.asString == nation {
-            let vId = vs.vassalId.asString
-            if !warNations.contains(vId) { accessNations.insert(vId) }
-        }
         let regimesOn = r.regimes.enabled.isTruthy
-        var table = [UInt8](repeating: 0, count: provs.count)
-        for i in 0..<provs.count {
-            let ctrl = provs[i].controller.asString
-            if accessNations.contains(ctrl) {
-                table[i] = 1
-            } else {
-                let hostile = warNations.contains(ctrl)
-                if retreat ? (regimesOn && !hostile) : hostile { table[i] = 1 }
+        var table = [UInt8](repeating: 0, count: provCount)
+        if let soa, let nIdx = soa.nationIndex[nation], soa.provinceCount == provCount {
+            let anchorIdx: Int? = anchor.flatMap { soa.nationIndex[$0] }
+            let hasUnindexedAnchor = (anchor != nil && anchorIdx == nil)
+            let provsArr: [JS]? = hasUnindexedAnchor ? r.world.provinces.asArray : nil
+            for i in 0..<provCount {
+                let cIdx = Int(soa.provController[i])
+                if cIdx >= 0 {
+                    if soa.hasAccess(nIdx, cIdx) || (anchorIdx != nil && cIdx == anchorIdx!) {
+                        table[i] = 1
+                    } else {
+                        let hostile = soa.isAtWar(nIdx, cIdx)
+                        if retreat ? (regimesOn && !hostile) : hostile { table[i] = 1 }
+                    }
+                } else {
+                    if hasUnindexedAnchor, let provsArr, provsArr[i].fieldString("controller") == anchor {
+                        table[i] = 1
+                    } else if retreat && regimesOn {
+                        table[i] = 1
+                    }
+                }
+            }
+        } else {
+            let provs = r.world.provinces.asArray
+            // 一次预计算该国所有外交状态集合，再单遍填充 835 州 UInt8 通行表（O(P) 取代每州 O(Alliances+Vassals+Relations)！）
+            var warNations = Set<String>()
+            for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" {
+                let a = rel.a.asString, b = rel.b.asString
+                if a == nation { warNations.insert(b) } else if b == nation { warNations.insert(a) }
+            }
+            var accessNations = Set<String>([nation])
+            if let anchor { accessNations.insert(anchor) }
+            for al in r.alliances.records.asArray where al.endedTick.isNull {
+                let members = al.members.asArray.map(\.asString)
+                if members.contains(nation) {
+                    for m in members where !warNations.contains(m) { accessNations.insert(m) }
+                }
+            }
+            for vs in r.vassals.records.asArray where vs.endedTick.isNull && vs.overlordId.asString == nation {
+                let vId = vs.vassalId.asString
+                if !warNations.contains(vId) { accessNations.insert(vId) }
+            }
+            for i in 0..<provs.count {
+                let ctrl = provs[i].fieldString("controller")
+                if accessNations.contains(ctrl) {
+                    table[i] = 1
+                } else {
+                    let hostile = warNations.contains(ctrl)
+                    if retreat ? (regimesOn && !hostile) : hostile { table[i] = 1 }
+                }
             }
         }
         let entry = (table: table, hash: hashBytes(table))
@@ -204,14 +228,23 @@ public enum ArmyOrders {
         embarkPortCache?.byNation[cacheKey] = entry
         return entry
     }
-    static func resolve0(_ r: JS, _ id: String, _ action: Action, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil) -> Result<(travel: JS, name: String), Refused> {
+    static func resolve0(_ r: JS, _ id: String, _ action: Action, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil, soa: WorldSoA? = nil) -> Result<(travel: JS, name: String), Refused> {
         guard let bridge = Armies.bridge else { return .failure(Refused(reason: "地图路网尚未就绪。")) }
         let g = bridge.graph, space = preSpace ?? Armies.space(r)
         guard let here = preHere ?? space.first(where: { $0.army.id.asString == id }) else { return .failure(Refused(reason: "这支军队不存在或已失去战斗力。")) }
         let a = here.army, nation = a.nationId.asString
         if engaged(r, a) { return .failure(Refused(reason: "交锋中请先脱离交锋，不能用停止或改令取消战斗。")) }
-        let enemiesHere = here.province.map { p in space.contains { $0.province?.id.asString == p.id.asString && $0.army.status.asString != "retreating" && RunWindow.atWar(r, nation, $0.army.nationId.asString) } } ?? false
-        let hostile = here.province.map { RunWindow.atWar(r, nation, $0.controller.asString) } ?? false
+        let enemiesHere = here.province.map { p in
+            let pid = p.fieldString("id")
+            return space.contains {
+                $0.province?.fieldString("id") == pid && $0.army.fieldString("status") != "retreating"
+                    && (soa?.isAtWar(nation, $0.army.fieldString("nationId")) ?? RunWindow.atWar(r, nation, $0.army.fieldString("nationId")))
+            }
+        } ?? false
+        let hostile = here.province.map { p in
+            let ctrl = p.fieldString("controller")
+            return soa?.isAtWar(nation, ctrl) ?? RunWindow.atWar(r, nation, ctrl)
+        } ?? false
         var retreat = false
         if case .move(_, let v) = action { retreat = v }
         if !r.regimes.enabled.isTruthy && (hostile || enemiesHere) && !retreat { return .failure(Refused(reason: "当前地区尚未安全，只能撤退或等待交锋与占领完成。")) }
@@ -256,7 +289,7 @@ public enum ArmyOrders {
                       geo.cellFeature.indices.contains(here.cell), geo.cellFeature.indices.contains(target) else { return false }
                 return geo.cellFeature[here.cell] == geo.cellFeature[target]
             }()
-            let allowEntry = cachedTraverseTable(r, nation: nation, anchor: anchor, retreat: v)
+            let allowEntry = cachedTraverseTable(r, nation: nation, anchor: anchor, retreat: v, soa: soa)
             let allowTbl = allowEntry.table
             var foundPath: (nodes: [Int], cost: Double)? = nil
             if sameLandComp {
@@ -321,8 +354,8 @@ public enum ArmyOrders {
     }
     /// issueArmyOrderOwned47 (autonomous source). Returns whether the order was valid.
     @discardableResult
-    static func issue(_ r: JS, _ id: String, _ action: Action, player: Bool = false, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil) -> Bool {
-        guard case .success(let value) = resolve(r, id, action, space: preSpace, here: preHere) else { return false }
+    static func issue(_ r: JS, _ id: String, _ action: Action, player: Bool = false, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil, soa: WorldSoA? = nil) -> Bool {
+        guard case .success(let value) = resolve(r, id, action, space: preSpace, here: preHere, soa: soa) else { return false }
         guard let a = preHere?.army ?? r.world.armies.asArray.first(where: { $0.id.asString == id }) else { return false }
         r.armyPositions.records[id] = value.travel
         a.route = .array(); a.progress = JS(0)
@@ -359,8 +392,8 @@ public enum ArmyOrders {
         }
         Vassals.bump(s)
     }
-    static func reason(_ r: JS, _ id: String, _ action: Action, space: [Armies.Located]? = nil, here: Armies.Located? = nil) -> String? {
-        let value = resolve(r, id, action, space: space, here: here)
+    static func reason(_ r: JS, _ id: String, _ action: Action, space: [Armies.Located]? = nil, here: Armies.Located? = nil, soa: WorldSoA? = nil) -> String? {
+        let value = resolve(r, id, action, space: space, here: here, soa: soa)
         lastResolve = (r, id, action, r.armyPositions.revision.asNumber, r.clock.tick.asNumber, value)
         if case .failure(let e) = value { return e.reason }
         return nil
@@ -652,6 +685,7 @@ public enum ArmyOrders {
         let manual = Set(r.voyages.manualArmies.asArray.map(\.asString))
         var ownedBy = [String: [Int]](); for (i, p) in provinceList.enumerated() { ownedBy[p.controller.asString, default: []].append(i) }
         var bordersOf = [String: [Int]](), lostOf = [String: [Int]]()
+        var landBorderEnemiesOf = [String: Set<String>]()
         // App worlds: troops each state already has marching on each province (pre-indexed once per batch).
         var headingOf = batchHeadingOf
         // v16.7.0 军机调度（多核确定性并行）：一次性批量筛出未命中 3 日缓存的交战国，单次构建纯值只读 CouncilContext 后通过 ParallelEngine 跨核并发解算！
@@ -759,7 +793,7 @@ public enum ArmyOrders {
             if en.isEmpty && !row.pledge.isNull { row.pledge = .null; row.pledgeTick = .null }
             
             guard let here = spaceById[id] else { row.garrisonId = .null; note("lost", "部队已失去战斗力，保留既有军令历史。", clear: true); continue }
-            func halt() { if reason(r, id, .halt, space: space, here: here) == nil { issue(r, id, .halt, space: space, here: here) } }
+            func halt() { if reason(r, id, .halt, space: space, here: here, soa: batchSoA) == nil { issue(r, id, .halt, space: space, here: here, soa: batchSoA) } }
             if manual.contains(id) { row.garrisonId = .null; note("manual", "玩家已接管，自主指挥保留其军令。", clear: true); continue }
             // Status read now (an order earlier in this batch may have set an army retreating).
             func enemyAt(_ pid: String) -> String? { presentAt[pid]?.first { $0.status.asString != "retreating" && enemySet.contains($0.nationId.asString) }?.nationId.asString }
@@ -791,15 +825,15 @@ public enum ArmyOrders {
                 let exhausted = a.morale.asNumber < retreatMorale || a.supplies.asNumber <= supplyFloor
                 if outmatched || exhausted {
                     let at = g.location(bridge.travel(here.travel)).point
-                    func far(_ q: Int) -> Double { jsHypot(provinceList[q].center.x.asNumber - at.x, provinceList[q].center.y.asNumber - at.y) }
+                    func far(_ q: Int) -> Double { jsHypot(batchSoA.provCenterX[q] - at.x, batchSoA.provCenterY[q] - at.y) }
                     let homes = (ownedBy[nation] ?? []).sorted { x, y in
                         let dx: Double = far(x), dy: Double = far(y)
                         return dx != dy ? dx < dy : x < y
                     }
                     var fled = false
                     for q in homes.prefix(4) {
-                        if reason(r, id, .move(province: q, retreat: true), space: space, here: here) != nil { continue }
-                        issue(r, id, .move(province: q, retreat: true), space: space, here: here)
+                        if reason(r, id, .move(province: q, retreat: true), space: space, here: here, soa: batchSoA) != nil { continue }
+                        issue(r, id, .move(province: q, retreat: true), space: space, here: here, soa: batchSoA)
                         row.targetId = provinceList[q].id.clone(); row.campaignId = .null; row.issuedTick = JS(tick)
                         row.pledge = .null; row.pledgeTick = .null
                         note("returning", outmatched ? "敌众我寡，退回本国整顿后再战。" : "兵疲粮尽，退回本国休整补给。")
@@ -816,8 +850,8 @@ public enum ArmyOrders {
                 // Close on the battle: march on this province's city, where the enemy is met within the
                 // engagement distance (a halt in place left two armies facing each other across a
                 // large province without ever fighting).
-                if !held.contains(Daily.key("army", id)), a.status.asString != "fighting", let ci = index(r, c.id.asString), reason(r, id, .move(province: ci, retreat: false), space: space, here: here) == nil {
-                    issue(r, id, .move(province: ci, retreat: false), space: space, here: here)
+                if !held.contains(Daily.key("army", id)), a.status.asString != "fighting", let ci = index(r, c.id.asString), reason(r, id, .move(province: ci, retreat: false), space: space, here: here, soa: batchSoA) == nil {
+                    issue(r, id, .move(province: ci, retreat: false), space: space, here: here, soa: batchSoA)
                 }
                 row.targetId = c.id.clone()
                 row.campaignId = JS(en.first { $0.nation == foe }?.campaign ?? -1)
@@ -872,11 +906,19 @@ public enum ArmyOrders {
             // neighbour) keeps one army: the one standing there stays, and when none stands there or is
             // marching there, an army in our own land goes back to it instead of joining the offensive.
             if originalTargets, !en.isEmpty, a.status.asString != "retreating", owned.count >= 3,
-               let cap = Rebellion.capitalProvince(r, nation), let ci = provinceAt[cap], provinces[ci].controller.asString == nation {
-                let capital = provinces[ci]
-                let threatened = enemyAt(cap) != nil || capital.neighbors.asArray.contains { q in
-                    let qid = q.asString
-                    return enemyAt(qid) != nil || controller(qid).map { enemySet.contains($0) } == true
+               let ci = nationCapProvIdx[nation], ci < provinces.count, provinces[ci].fieldString("controller") == nation {
+                let cap = batchSoA.provIds[ci]
+                var threatened = enemyAt(cap) != nil
+                if !threatened {
+                    for e in Int(batchSoA.adjOffsets[ci])..<Int(batchSoA.adjOffsets[ci + 1]) {
+                        let qi = Int(batchSoA.adjList[e])
+                        let qid = batchSoA.provIds[qi]
+                        let qcIdx = Int(batchSoA.provController[qi])
+                        let qCtrl = (qcIdx >= 0 && qcIdx < batchSoA.nationIds.count) ? batchSoA.nationIds[qcIdx] : ""
+                        if enemyAt(qid) != nil || enemySet.contains(qCtrl) {
+                            threatened = true; break
+                        }
+                    }
                 }
                 if threatened {
                     let mineHere = (presentAt[cap] ?? []).filter { $0.nationId.asString == nation && $0.status.asString != "retreating" && $0.id.asString != id }
@@ -889,8 +931,8 @@ public enum ArmyOrders {
                         batchGuardingTarget[capKey, default: []].insert(id)
                         note("guarding", "都城告急，留守都城。"); continue
                     }
-                    if mineHere.isEmpty && !mineComing, here.province?.controller.asString == nation, reason(r, id, .move(province: ci, retreat: false), space: space, here: here) == nil {
-                        issue(r, id, .move(province: ci, retreat: false), space: space, here: here)
+                    if mineHere.isEmpty && !mineComing, here.province?.controller.asString == nation, reason(r, id, .move(province: ci, retreat: false), space: space, here: here, soa: batchSoA) == nil {
+                        issue(r, id, .move(province: ci, retreat: false), space: space, here: here, soa: batchSoA)
                         row.targetId = JS(cap); row.campaignId = .null; row.issuedTick = JS(tick)
                         batchGuardingTarget[capKey, default: []].insert(id)
                         note("guarding", "都城告急，回师留守都城。"); continue
@@ -910,8 +952,8 @@ public enum ArmyOrders {
                         note("staging", "军机调度：在边境集结，兵力齐备后一同出击。"); continue
                     }
                     if ongoing && row.targetId.optionalString == rallyId { row.nextTick = JS(tick + retry); continue }
-                    if reason(r, id, .move(province: at, retreat: false), space: space, here: here) == nil {
-                        issue(r, id, .move(province: at, retreat: false), space: space, here: here)
+                    if reason(r, id, .move(province: at, retreat: false), space: space, here: here, soa: batchSoA) == nil {
+                        issue(r, id, .move(province: at, retreat: false), space: space, here: here, soa: batchSoA)
                         row.targetId = JS(rallyId); row.campaignId = .null; row.issuedTick = JS(tick)
                         note("staging", "军机调度：前往边境集结。"); continue
                     }
@@ -932,8 +974,8 @@ public enum ArmyOrders {
                     note("guarding", why); continue
                 }
                 if ongoing && row.targetId.optionalString == pid { row.nextTick = JS(tick + retry); continue }
-                if reason(r, id, .move(province: p, retreat: false), space: space, here: here) == nil {
-                    issue(r, id, .move(province: p, retreat: false), space: space, here: here)
+                if reason(r, id, .move(province: p, retreat: false), space: space, here: here, soa: batchSoA) == nil {
+                    issue(r, id, .move(province: p, retreat: false), space: space, here: here, soa: batchSoA)
                     let enemy = enemySet.contains(post.controller.asString) ? post.controller.asString : enemyAt(pid)
                     row.targetId = post.id.clone(); row.campaignId = JS(en.first { $0.nation == enemy }?.campaign ?? -1); row.issuedTick = JS(tick)
                     headingOf[nation, default: [:]][pid, default: 0] += a.troops.asNumber
@@ -955,27 +997,39 @@ public enum ArmyOrders {
                         for p in ArmyAutonomy.Context.regularCandidateIds(invaded: invaded + lost, borders: borders) { add(p) }
                         // 协助盟友: an ally's invaded or occupied land is ours to relieve as well.
                         for p in alliedFront(nation, enemySet) { add(p) }
-                        // 跨海远征（App 模式）：凡存在无陆地接壤的海外敌国（岛国出征、陆权跨海登陆、或隔海夹击），
-                        // 均将敌方最近海港与沿海州郡纳入作战目标，使岛国与滨海大国真正登船跨海作战。
-                        var landBorderEnemies = Set<String>()
-                        for i in owned {
-                            for q in provinces[i].neighbors.asArray {
-                                if let oc = controller(q.asString), enemySet.contains(oc) { landBorderEnemies.insert(oc) }
+                        // 跨海远征（App 模式）：按国缓存陆地接壤敌国集（CSR 邻接表 O(E) 单次预建，消除逐军重扫全境邻省！）
+                        let landBorderEnemies: Set<String>
+                        if let cached = landBorderEnemiesOf[nation] {
+                            landBorderEnemies = cached
+                        } else {
+                            var found = Set<String>()
+                            for i in owned {
+                                for e in Int(batchSoA.adjOffsets[i])..<Int(batchSoA.adjOffsets[i + 1]) {
+                                    let qi = Int(batchSoA.adjList[e])
+                                    let qcIdx = Int(batchSoA.provController[qi])
+                                    if qcIdx >= 0 && qcIdx < batchSoA.nationIds.count {
+                                        let oc = batchSoA.nationIds[qcIdx]
+                                        if enemySet.contains(oc) { found.insert(oc) }
+                                    }
+                                }
                             }
+                            landBorderEnemiesOf[nation] = found
+                            landBorderEnemies = found
                         }
                         let overseasEnemies = enemySet.subtracting(landBorderEnemies)
                         let bordering = !landBorderEnemies.isEmpty
                         if !overseasEnemies.isEmpty || (attack.isEmpty && !bordering) {
                             let targetFoes = overseasEnemies.isEmpty ? enemySet : overseasEnemies
                             let at = here.travel.origin.isNull ? nil : (x: here.travel.origin.x.asNumber, y: here.travel.origin.y.asNumber)
-                            let cx = at?.x ?? provinces[owned.first ?? 0].center.x.asNumber, cy = at?.y ?? provinces[owned.first ?? 0].center.y.asNumber
-                            let far = provinces.indices.filter { targetFoes.contains(provinces[$0].controller.asString) }
+                            let fallbackIdx = owned.first ?? 0
+                            let cx = at?.x ?? batchSoA.provCenterX[fallbackIdx], cy = at?.y ?? batchSoA.provCenterY[fallbackIdx]
+                            let far = provinces.indices.filter { targetFoes.contains(provinces[$0].fieldString("controller")) }
                                 .sorted { a, b in
-                                    let pa = ports.contains(provinces[a].id.asString) ? 0 : (geo.coasts.contains(a) ? 1 : 2)
-                                    let pb = ports.contains(provinces[b].id.asString) ? 0 : (geo.coasts.contains(b) ? 1 : 2)
+                                    let pa = ports.contains(batchSoA.provIds[a]) ? 0 : (geo.coasts.contains(a) ? 1 : 2)
+                                    let pb = ports.contains(batchSoA.provIds[b]) ? 0 : (geo.coasts.contains(b) ? 1 : 2)
                                     if pa != pb { return pa < pb }
-                                    let da = (provinces[a].center.x.asNumber - cx) * (provinces[a].center.x.asNumber - cx) + (provinces[a].center.y.asNumber - cy) * (provinces[a].center.y.asNumber - cy)
-                                    let db = (provinces[b].center.x.asNumber - cx) * (provinces[b].center.x.asNumber - cx) + (provinces[b].center.y.asNumber - cy) * (provinces[b].center.y.asNumber - cy)
+                                    let da = (batchSoA.provCenterX[a] - cx) * (batchSoA.provCenterX[a] - cx) + (batchSoA.provCenterY[a] - cy) * (batchSoA.provCenterY[a] - cy)
+                                    let db = (batchSoA.provCenterX[b] - cx) * (batchSoA.provCenterX[b] - cx) + (batchSoA.provCenterY[b] - cy) * (batchSoA.provCenterY[b] - cy)
                                     return da != db ? da < db : a < b
                                 }
                             for p in far.prefix(10) { add(p) }
@@ -1050,7 +1104,7 @@ public enum ArmyOrders {
                     candidates.removeAll { $0.feature != myFeature }
                     continue
                 }
-                if let refused = reason(r, id, .move(province: p.id, retreat: false), space: space, here: here) {
+                if let refused = reason(r, id, .move(province: p.id, retreat: false), space: space, here: here, soa: batchSoA) {
                     why = refused
                     candidates.removeAll { $0.id == p.id }
                     if originalTargets {
@@ -1063,7 +1117,7 @@ public enum ArmyOrders {
                     }
                     continue
                 }
-                issue(r, id, .move(province: p.id, retreat: false), space: space, here: here); chosen = p.id
+                issue(r, id, .move(province: p.id, retreat: false), space: space, here: here, soa: batchSoA); chosen = p.id
                 if originalTargets { headingOf[nation, default: [:]][provinces[p.id].id.asString, default: 0] += a.troops.asNumber }
                 break
             }
@@ -1148,9 +1202,9 @@ public enum ArmyOrders {
                         row.targetId = JS(pid); row.campaignId = .null; if row.issuedTick.isNull { row.issuedTick = JS(tick) }
                         note("garrison", originalTargets ? "驻守已分配的本国地区，按周期巡边换防。" : "驻守已分配的本国地区，保留驻地，不每天重抽。"); continue
                     }
-                    if let refused = reason(r, id, .move(province: gid, retreat: false), space: space, here: here) { why = refused }
+                    if let refused = reason(r, id, .move(province: gid, retreat: false), space: space, here: here, soa: batchSoA) { why = refused }
                     else {
-                        issue(r, id, .move(province: gid, retreat: false), space: space, here: here)
+                        issue(r, id, .move(province: gid, retreat: false), space: space, here: here, soa: batchSoA)
                         row.targetId = JS(pid); row.campaignId = .null; row.issuedTick = JS(tick); note("garrison", originalTargets ? "按首都圈与边境海港权重巡边移驻。" : "按原作首都圈与边境驻防权重部署，沿真实路线前往驻地。"); continue
                     }
                 }
@@ -1161,11 +1215,16 @@ public enum ArmyOrders {
                     let since = row.issuedTick.safeOptionalInt ?? tick
                     if tick - since >= 15 * 120 {
                         let frontTargets = (ownedBy[nation] ?? []).filter { p in
-                            provinces[p].neighbors.asArray.contains { nb in controller(nb.asString).map { enemySet.contains($0) } == true }
+                            for e in Int(batchSoA.adjOffsets[p])..<Int(batchSoA.adjOffsets[p + 1]) {
+                                let qi = Int(batchSoA.adjList[e])
+                                let qcIdx = Int(batchSoA.provController[qi])
+                                if qcIdx >= 0 && qcIdx < batchSoA.nationIds.count && enemySet.contains(batchSoA.nationIds[qcIdx]) { return true }
+                            }
+                            return false
                         }
-                        if let frontIdx = frontTargets.first(where: { provinces[$0].id.asString != hp.id.asString }),
-                           reason(r, id, .move(province: frontIdx, retreat: false), space: space, here: here) == nil {
-                            issue(r, id, .move(province: frontIdx, retreat: false), space: space, here: here)
+                        if let frontIdx = frontTargets.first(where: { batchSoA.provIds[$0] != hp.fieldString("id") }),
+                           reason(r, id, .move(province: frontIdx, retreat: false), space: space, here: here, soa: batchSoA) == nil {
+                            issue(r, id, .move(province: frontIdx, retreat: false), space: space, here: here, soa: batchSoA)
                             row.targetId = provinces[frontIdx].id.clone()
                             row.issuedTick = JS(tick)
                             note("supporting", "后方休整满十五日，奉令开赴前线防区。")
@@ -1181,16 +1240,16 @@ public enum ArmyOrders {
             }
             let point = location.point
             let homes = owned.enumerated().sorted { x, y in
-                let dx = jsHypot(provinces[x.element].center.x.asNumber - point.x, provinces[x.element].center.y.asNumber - point.y)
-                let dy = jsHypot(provinces[y.element].center.x.asNumber - point.x, provinces[y.element].center.y.asNumber - point.y)
+                let dx = jsHypot(batchSoA.provCenterX[x.element] - point.x, batchSoA.provCenterY[x.element] - point.y)
+                let dy = jsHypot(batchSoA.provCenterX[y.element] - point.x, batchSoA.provCenterY[y.element] - point.y)
                 return dx != dy ? dx < dy : x.offset < y.offset
             }.map(\.element)
             var returning = false
             // v15.0.0：滞留海外返乡试探上限（App 模式最多试探最近 4 座本国州，杜绝 80+ 州逐一全图 A* 风暴！）
             let homePool = originalTargets ? Array(homes.prefix(4)) : homes
             for p in homePool {
-                if let refused = reason(r, id, .move(province: p, retreat: true), space: space, here: here) { why = refused; continue }
-                issue(r, id, .move(province: p, retreat: true), space: space, here: here)
+                if let refused = reason(r, id, .move(province: p, retreat: true), space: space, here: here, soa: batchSoA) { why = refused; continue }
+                issue(r, id, .move(province: p, retreat: true), space: space, here: here, soa: batchSoA)
                 row.targetId = provinces[p].id.clone(); row.campaignId = .null; row.issuedTick = JS(tick); row.strandedTick = .null
                 note("returning", "原目标已结束，从实际位置撤回本国。"); returning = true; break
             }

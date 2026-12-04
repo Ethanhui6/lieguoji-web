@@ -31,22 +31,33 @@ extension NativeEngine {
         c.centralIncome = JS(Offices.centralIncome(r, id))
         c.offices = .array(Offices.central.map { office in
             let e = JS.object(); e.office = JS(office)
-            if let p = Offices.holder(r, id, office, sid) { e.name = JS(name(p)); e.age = JS(p.age.optionalNumber ?? 0); e.fit = JS(Offices.suitability(r, id, office, sid)); e.person = JS(p.id.optionalNumber ?? -1) }
+            if let p = Offices.holder(r, id, office, sid) { e.name = JS(name(p)); e.age = JS(p.age.optionalNumber ?? 0); e.fit = JS(Offices.suitabilityOfHolder(p, office)); e.person = JS(p.id.optionalNumber ?? -1) }
             else { e.name = JS(""); e.age = JS(0); e.fit = JS(0) }
             return e
         })
         let assignments = r.offices47.nations[id].assignments.isNull ? [] : r.offices47.nations[id].assignments.asArray
-        let held = r.world.provinces.asArray.enumerated().filter { $0.element.controller.optionalString == id }
+        // v26.0.0：单遍扫省汇总 held / occupied / lost，并以 Offices.suitabilityOfHolder 消除重复加锁查官！
+        var held = [(offset: Int, element: JS)]()
+        var occupiedCount = 0
+        var lostCount = 0
+        for (i, p) in r.world.provinces.asArray.enumerated() {
+            let ctrl = p.controller.optionalString
+            let deJure = p.legalOwner.optionalString ?? ctrl
+            if ctrl == id {
+                held.append((i, p))
+                if deJure != id { occupiedCount += 1 }
+            } else if deJure == id {
+                lostCount += 1
+            }
+        }
         c.provinces = JS(held.count)
-        // De jure owner: legalOwner, else the controller (as the province panel reads it).
-        func owner(_ p: JS) -> String? { p.legalOwner.optionalString ?? p.controller.optionalString }
-        c.occupied = JS(held.filter { owner($0.element) != id }.count)
-        c.lost = JS(r.world.provinces.asArray.filter { owner($0) == id && $0.controller.optionalString != id }.count)
+        c.occupied = JS(occupiedCount)
+        c.lost = JS(lostCount)
         c.governors = JS(assignments.filter { $0.officeId.optionalString == "Governor" }.count)
         // 各州总督: each held province with its governor and how well he suits it.
         c.governorList = .array(held.map { i, p in
             let e = JS.object(); e.province = JS(i); e.name = JS(p.name.asString)
-            if let h = Offices.holder(r, id, "Governor", i + 1) { e.holder = JS(name(h)); e.fit = JS(Offices.suitability(r, id, "Governor", i + 1)); e.person = JS(h.id.optionalNumber ?? -1) }
+            if let h = Offices.holder(r, id, "Governor", i + 1) { e.holder = JS(name(h)); e.fit = JS(Offices.suitabilityOfHolder(h, "Governor")); e.person = JS(h.id.optionalNumber ?? -1) }
             return e
         })
         c.commanders = .array(assignments.filter { $0.officeId.optionalString == "WarCommander" }.compactMap { a -> JS? in

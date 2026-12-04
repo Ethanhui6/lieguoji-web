@@ -96,21 +96,33 @@ public enum WorldDepth {
         return min(1.35, eraBase + techExtra)
     }
 
-    public static func provinceTaxMultiplier(_ r: JS, provinceId: String) -> Double {
+    /// v26.0.0：支持传入预定位 `province` 与预缓存 `grandStrategyMult`，消除月结 560×560 线性查省与重复大战略查表！
+    public static func provinceTaxMultiplier(_ r: JS, provinceId: String, province preProv: JS? = nil, grandStrategyMult: Double? = nil) -> Double {
         let mkt = infraLevel(r, provinceId: provinceId, slot: .market)
         let acad = infraLevel(r, provinceId: provinceId, slot: .academy)
         var mult = 1.0 + Double(mkt) * 0.16 + Double(acad) * 0.04
         // 战略特产「海盐(5) / 丝绸(6) / 香料(8)」带来产区商税 +18%
         let sp = Trade.of(r, provinceId)
         if sp == 5 || sp == 6 || sp == 8 { mult *= 1.18 }
-        if UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy,
-           let prov = r.world.provinces.asArray.first(where: { $0.id.asString == provinceId }) {
-            mult *= Demographics.snapshot(r, province: prov).taxMultiplier
-            if let lm = HistoricalDepthV176.landmark(in: r, province: prov) {
-                mult *= (1.0 + lm.taxBonusPct / 100.0)
+        if UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy {
+            let resolvedProv: JS?
+            if let preProv {
+                resolvedProv = preProv
+            } else if let idx = RunWindow.provinceIndexById(r)[provinceId], idx < r.world.provinces.length {
+                resolvedProv = r.world.provinces[idx]
+            } else {
+                resolvedProv = nil
             }
-            if let ctrl = prov.controller.optionalString, !ctrl.isEmpty {
-                mult *= HistoricalDepthV176.grandStrategy(r, nationId: ctrl).taxMultiplier
+            if let prov = resolvedProv {
+                mult *= Demographics.snapshot(r, province: prov).taxMultiplier
+                if let lm = HistoricalDepthV176.landmark(in: r, province: prov) {
+                    mult *= (1.0 + lm.taxBonusPct / 100.0)
+                }
+                if let gs = grandStrategyMult {
+                    mult *= gs
+                } else if let ctrl = prov.controller.optionalString, !ctrl.isEmpty {
+                    mult *= HistoricalDepthV176.grandStrategy(r, nationId: ctrl).taxMultiplier
+                }
             }
         }
         return mult

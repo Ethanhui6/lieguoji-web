@@ -100,14 +100,21 @@ public enum CultureDoctrines {
     }
 
     /// 异文化州郡税收折损：本国文化 1.00×，未教化的异文化州郡降至 0.82×（突出「推行文教」价值）。
-    public static func provinceTaxFactor(_ r: JS, nationId: String, provinceId: String) -> Double {
+    /// v26.0.0：支持传入批量预建的 `cityByProv` 与 `stateCultureOverride`，将月结 560×560 扫城降至 O(1)！
+    public static func provinceTaxFactor(_ r: JS, nationId: String, provinceId: String, cityByProv: [String: [JS]]? = nil, stateCultureOverride: String? = nil) -> Double {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return 1.0 }
-        let stateCulture = r.civilization.nations[nationId].cultureId.optionalString ?? ""
+        let stateCulture = stateCultureOverride ?? (r.civilization.nations[nationId].cultureId.optionalString ?? "")
         guard !stateCulture.isEmpty else { return 1.0 }
+        let civCities = r.civilization.cities
+        if let cityByProv {
+            guard let list = cityByProv[provinceId], let c = list.first else { return 1.0 }
+            let local = civCities[c.fieldString("id")].cultureId.optionalString ?? stateCulture
+            return (!local.isEmpty && local != stateCulture) ? 0.82 : 1.0
+        }
         // 读取该州主城文化
         for c in r.world.cities.asArray where c.provinceId.optionalString == provinceId {
             let cid = c.id.asString
-            let local = r.civilization.cities[cid].cultureId.optionalString ?? stateCulture
+            let local = civCities[cid].cultureId.optionalString ?? stateCulture
             if !local.isEmpty && local != stateCulture { return 0.82 }
             return 1.0
         }

@@ -283,6 +283,9 @@ public struct ContactMotion {
         // as a number, kept current as movers move: every step used to look every force's position up by
         // its string key to group them (the bulk of a step on a map of several hundred armies).
         var active = forces.indices.filter { forces[$0].travel.status != .arrived && forces[$0].travel.status != .halted }
+        if active.isEmpty {
+            return Result(contacts: current.contacts, held: current.held, elapsed: seconds, unused: 0, positions: current.positions)
+        }
         var areaOf = forces.map { f -> Int in
             let cell = initial.positions[f.key]?.cell ?? graph.location(f.travel).cell
             return areaKey(cell, rules)
@@ -327,23 +330,26 @@ public struct ContactMotion {
                 movers.append(Mover(f: i, seg: seg, speed: v, end: end, time: max(0, time - bonus), bonus: bonus))
             }
             if Profile.enabled { Profile.add("a.movers", Date.timeIntervalSinceReferenceDate - t0) }
+            if movers.isEmpty {
+                remaining = 0
+                break
+            }
             var dt = movers.reduce(remaining) { min($0, $1.time) }
             if dt < quantum { dt = min(remaining, quantum) }
             var meetingHit = false
             let t1 = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0
             if rules.physicalContact && dt > 0 {
-                // v13.0.0：扁平数组化相遇求解（零 String 哈希字典查询），杜绝千军交错时 148ms/5日热点。
+                // v13.0.0/v26.0.0：扁平数组化相遇求解（零 String 哈希字典查询；仅在存在敌对同区时分配 hotFlags），杜绝千军交错热点。
                 let positions = current.positions
                 let zero = TravelPoint(x: 0, y: 0)
                 var movingAreas = Set<Int>(minimumCapacity: movers.count)
                 for m in movers { movingAreas.insert(areaOf[m.f]) }
-                var groups = [Int: [Int]]()
+                var groups = [Int: [Int]](minimumCapacity: movingAreas.count)
                 for i in forces.indices {
                     let ar = areaOf[i]
                     if movingAreas.contains(ar) { groups[ar, default: []].append(i) }
                 }
                 var hotGroups = [[Int]]()
-                var hotFlags = [Bool](repeating: false, count: forces.count)
                 for list in groups.values where list.count > 1 {
                     var hasWar = false
                     outer: for k in 0..<(list.count - 1) {
@@ -354,10 +360,13 @@ public struct ContactMotion {
                     }
                     if hasWar {
                         hotGroups.append(list)
-                        for idx in list { hotFlags[idx] = true }
                     }
                 }
                 if !hotGroups.isEmpty {
+                    var hotFlags = [Bool](repeating: false, count: forces.count)
+                    for list in hotGroups {
+                        for idx in list { hotFlags[idx] = true }
+                    }
                     var vel = [TravelPoint](repeating: zero, count: forces.count)
                     var pts = [TravelPoint](repeating: zero, count: forces.count)
                     var isHeld = [Bool](repeating: false, count: forces.count)
@@ -461,19 +470,25 @@ public struct ContactMotion {
             }
             Profile.since("a.reach", tReach)
             let t2 = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0
+            let oldArea = movers.map { areaOf[$0.f] }
             let after: [String: Position]
-            if let end = interiorEnd { after = end } else {
+            if let end = interiorEnd {
+                after = end
+                for m in movers { if let p = after[forces[m.f].key] { areaOf[m.f] = areaKey(p.cell, rules) } }
+            } else {
                 // In place: the table is taken out of the current state (so it is not copied) and only the
                 // movers' entries are rewritten — copying it at every step cost as much as the step.
                 var p = current.positions
                 current.positions = [:]
-                for m in movers { let l = graph.location(forces[m.f].travel); p[forces[m.f].key] = Position(point: l.point, cell: l.cell) }
+                for m in movers {
+                    let l = graph.location(forces[m.f].travel)
+                    p[forces[m.f].key] = Position(point: l.point, cell: l.cell)
+                    areaOf[m.f] = areaKey(l.cell, rules)
+                }
                 after = p
             }
             if Profile.enabled { Profile.add("a.after", Date.timeIntervalSinceReferenceDate - t2) }
             let tArea = Profile.mark()
-            let oldArea = movers.map { areaOf[$0.f] }
-            for m in movers { if let p = after[forces[m.f].key] { areaOf[m.f] = areaKey(p.cell, rules) } }
             var merged = book
             for m in meetings {
                 let c = pair(m.a, m.b, after, m.area), k = ContactMotion.pairKey(c.a, c.b)
@@ -488,10 +503,15 @@ public struct ContactMotion {
             Profile.since("a.area", tArea)
             let tS = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0
             if rules.physicalContact && !meetingHit && merged.count == book.count {
-                let members = Set(current.contacts.flatMap { [$0.a, $0.b] })
-                let shifted = movers.indices.contains { j in
-                    let m = movers[j]
-                    return members.contains(forces[m.f].key) || oldArea[j] != areaOf[m.f]
+                let shifted: Bool
+                if current.contacts.isEmpty {
+                    shifted = movers.indices.contains { j in oldArea[j] != areaOf[movers[j].f] }
+                } else {
+                    let members = Set(current.contacts.flatMap { [$0.a, $0.b] })
+                    shifted = movers.indices.contains { j in
+                        let m = movers[j]
+                        return members.contains(forces[m.f].key) || oldArea[j] != areaOf[m.f]
+                    }
                 }
                 if Profile.enabled { Profile.add("a.shift", Date.timeIntervalSinceReferenceDate - tS) }
                 if !shifted { current = (current.contacts, current.held, after); continue }

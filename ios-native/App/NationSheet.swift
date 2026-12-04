@@ -355,6 +355,8 @@ struct NationSheet: View {
     @State private var showAllCourtLogs = false
     @State private var historyLoadedNation: Int = -1
     @State private var appearWorkTask: Task<Void, Never>? = nil
+    /// v26.0.0：跨实例共享的延迟退场清除句柄——退场动画结束后再卸载地图外交染色，若在退场期间无缝切入另一国则立即取消清除，彻底消灭关闭国家抽屉时的全图重绘卡顿！
+    private static var pendingRelationClearTask: Task<Void, Never>? = nil
     enum Pick: String, Identifiable {
         case war = "宣战", alliance = "缔结盟约", vassal = "收为附庸", annex = "吞并"
         case pact = "互不侵犯条约", marriage = "王室联姻", trade = "通商协定", defense = "共同防御条约"
@@ -426,7 +428,19 @@ struct NationSheet: View {
             .pressMenuHost($pressMenu)
             .paperToast($flash)
             .task(id: "\(nation)-\(state.day / 30)-\(refreshNonce)") {
-                await reload()
+                let exactCachedInfo = (refreshNonce == 0) ? model.cachedNationInfo(nation, maxAgeDays: 0) : nil
+                let exactCachedSpirits = (refreshNonce == 0) ? model.cachedNationalSpirits(nation, maxAgeDays: 0) : nil
+                if let exactCachedInfo, let exactCachedSpirits {
+                    if info == nil { info = exactCachedInfo }
+                    if spiritsSnapshot == nil { spiritsSnapshot = exactCachedSpirits }
+                    failed = false
+                    if overviewSub == .profile || (tab == .govern && governSub == "history") {
+                        await ensureHistoryAndRegimeLoaded(force: false)
+                    }
+                    if tab == .court, postList.isEmpty { postList = await model.posts(nation) }
+                } else {
+                    await reload()
+                }
                 if Self.tourFamily, tree == nil, let h = info?.court?.houses.first(where: { $0.id != nil }), let id = h.id { tree = TreePick(id: id, name: h.name) }
             }
             .task(id: tab) {
@@ -440,9 +454,14 @@ struct NationSheet: View {
                 }
             }
             .onAppear {
+                Self.pendingRelationClearTask?.cancel()
+                Self.pendingRelationClearTask = nil
                 if info == nil, let cached = model.cachedNationInfo(nation) {
                     info = cached
                     bodyReady = true
+                }
+                if spiritsSnapshot == nil, let cachedSp = model.cachedNationalSpirits(nation) {
+                    spiritsSnapshot = cachedSp
                 }
                 if let t = Self.tourTab {
                     tab = t
@@ -455,10 +474,10 @@ struct NationSheet: View {
                     confirmNukeProvince = pending.province
                 }
                 if !bodyReady { bodyReady = true }
-                // v16.1.0：延后 0.26s 再触发地图外交着色/加粗边线与飞镜（可随关闭自动取消），彻底消除打开国家抽屉首帧 563ms 掉帧！
+                // v16.1.0/v26.0.0：延后 0.36s（待抽屉弹簧完全落稳后）再触发地图外交着色/加粗边线与飞镜（可随关闭自动取消），彻底消除打开国家抽屉的掉帧抖动！
                 appearWorkTask?.cancel()
                 appearWorkTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 260_000_000)
+                    try? await Task.sleep(nanoseconds: 360_000_000)
                     guard !Task.isCancelled else { return }
                     model.controller.relationsNation = nation
                     let nextRel = relationColors()
@@ -475,11 +494,21 @@ struct NationSheet: View {
                     }
                 }
             }
-            // Pages slide: the next state's page may already show its colours, so only clear our own.
+            // Pages slide: defer clearing map relation colours until the sheet dismiss animation finishes so closing never hitches.
             .onDisappear {
                 appearWorkTask?.cancel()
                 appearWorkTask = nil
-                if model.controller.relationsNation == nation { model.controller.relationsNation = nil; model.controller.relations = [:] }
+                let closingNation = nation
+                let ctrl = model.controller
+                Self.pendingRelationClearTask?.cancel()
+                Self.pendingRelationClearTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 240_000_000)
+                    guard !Task.isCancelled else { return }
+                    if ctrl.relationsNation == closingNation {
+                        ctrl.relationsNation = nil
+                        ctrl.relations = [:]
+                    }
+                }
             }
             .sheet(item: $appointing) { target in
                 AppointSheet(model: model, nation: nation, office: target.office, post: target.post, who: info) { person, name in

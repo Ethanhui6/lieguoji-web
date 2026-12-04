@@ -502,16 +502,25 @@ extension NativeEngine {
         // Per-state totals in one pass over provinces, cities, armies and relations (each state used
         // to filter all of them again, every step).
         let cities = w.cities.asArray
-        var cityIndex = [String: Int](); for (i, c) in cities.enumerated() { if let cid = c.id.optionalString, cityIndex[cid] == nil { cityIndex[cid] = i } }
+        var cityIndex = [String: Int](minimumCapacity: cities.count)
         var ownCount = [Int](repeating: 0, count: nations.count), cityCount = ownCount
         var population = [Double](repeating: 0, count: nations.count), grain = population, troops = population
         for (p, owner) in owners.enumerated() where owner >= 0 {
             ownCount[owner] += 1
-            if let s = stock[provinces[p].id.asString] { population[owner] += s.population.optionalNumber ?? 0; grain[owner] += s.grain.optionalNumber ?? 0 }
+            let pid = stateSoA?.provIds[p] ?? provinces[p].fieldString("id")
+            if let s = stock[pid] { population[owner] += s.population.optionalNumber ?? 0; grain[owner] += s.grain.optionalNumber ?? 0 }
         }
-        for c in cities { if let p = pi[c.provinceId.asString], owners[p] >= 0 { cityCount[owners[p]] += 1 } }
-        for a in w.armies.asArray where a.status.asString != "destroyed" && a.troops.asNumber > 0 {
-            if let n = ni[a.nationId.asString], a.troops.asNumber.isFinite { troops[n] += max(0, a.troops.asNumber) }
+        for (i, c) in cities.enumerated() {
+            if let cid = c.id.optionalString, cityIndex[cid] == nil { cityIndex[cid] = i }
+            if let p = pi[c.fieldString("provinceId")], owners[p] >= 0 { cityCount[owners[p]] += 1 }
+        }
+        var largestArmyByNation = [String: JS]()
+        for a in w.armies.asArray where a.fieldString("status") != "destroyed" {
+            let tr = a.fieldNumber("troops")
+            let nid = a.fieldString("nationId")
+            if tr > 0, let n = ni[nid], tr.isFinite { troops[n] += max(0, tr) }
+            if let b = largestArmyByNation[nid], !(b.fieldNumber("troops") < tr) { continue }
+            largestArmyByNation[nid] = a
         }
         var enemies = [[Int]](repeating: [], count: nations.count)
         for rel in w.statecraft.relations.asArray where rel.fieldString("status") == "war" {
@@ -531,13 +540,21 @@ extension NativeEngine {
         let batchCompositePower: [String: War26.CompositePower] = (appTechActive && !useCachedTech) ? War26.compositePowerBatch(r) : [:]
         var doctrineTagByNation = [String: String](minimumCapacity: nations.count)
         let nationRows = nations.enumerated().map { i, n -> GameState.Nation in
-            let id = n.id.asString
+            let id = n.fieldString("id")
             // Identity for the map legend: states founded during play are not in the opening map.
             let civ = r.civilization.nations[id], color = n.color.optionalString ?? "#999999"
+            let lineHex: String
+            if let hit = engineLineColorCache[color] {
+                lineHex = hit
+            } else {
+                let computed = Self.stateLineColor(color)
+                engineLineColorCache[color] = computed
+                lineHex = computed
+            }
             var x = GameState.Nation(provinces: ownCount[i], cities: cityCount[i], population: Int(population[i]), grain: grain[i], troops: Int(troops[i]),
                                      gold: r.finance.nations[id].gold.optionalNumber ?? 0, destiny: r.destiny.nations[id].destiny.optionalNumber ?? 0,
                                      enemies: Array(Set(enemies[i])).sorted(), alive: ownCount[i] > 0)
-            x.id = id; x.name = n.name.optionalString; x.color = color; x.line = Self.stateLineColor(color)
+            x.id = id; x.name = n.name.optionalString; x.color = color; x.line = lineHex
             // A state with no land has no capital left to mark.
             x.capital = ownCount[i] > 0 ? n.capitalId.optionalString.flatMap { cityIndex[$0] } ?? -1 : -1
             x.culture = civ.cultureId.optionalString ?? ""; x.polity = civ.polity.optionalString ?? ""; x.religion = civ.religionId.optionalString ?? ""
@@ -613,17 +630,12 @@ extension NativeEngine {
                 let markSrc = !last.isEmpty ? last : (!first.isEmpty ? first : full)
                 return (String(markSrc.prefix(1)), full)
             }
-            // 各国最大的一支军队：一次遍历得出（原先每国都把全部军队筛一遍）。
-            var largest = [String: JS]()
-            for a in w.armies.asArray where a.status.asString != "destroyed" {
-                let n = a.nationId.asString
-                if let b = largest[n], !(b.troops.asNumber < a.troops.asNumber) { continue }
-                largest[n] = a
-            }
+            // 各国最大的一支军队：直接复用前置单遍军队循环结果（免二次遍历全图军团）。
+            let largest = largestArmyByNation
             // v15.0.0：单次遍历关系表预构建各国交战列表（O(R) 取代 O(N×R) 逐国调用 Offices.wars！）
             if !w.statecraft.relations.isNull {
-                for rel in w.statecraft.relations.asArray where rel.status.asString == "war" {
-                    let ra = rel.a.asString, rb = rel.b.asString
+                for rel in w.statecraft.relations.asArray where rel.fieldString("status") == "war" {
+                    let ra = rel.fieldString("a"), rb = rel.fieldString("b")
                     let sa = Offices.stateId(r, ra), sb = Offices.stateId(r, rb)
                     if sb > 0 { warsByNation[ra, default: []].append((rb, sb)) }
                     if sa > 0 { warsByNation[rb, default: []].append((ra, sa)) }
@@ -1119,9 +1131,15 @@ extension NativeEngine {
             }
             if !yardList.isEmpty { yards = yardList }
             // 圣地: each faith's holy province.
-            holy = Regimes.holyProvinces(r).map { GameState.Holy(religion: $0.religion, province: $0.province) }
+            holy = Regimes.holyProvinces(r, soa: stateSoA).map { GameState.Holy(religion: $0.religion, province: $0.province) }
             // 要塞: provinces whose city defence is level three or more (a fortress mark on the map).
-            forts = provinces.enumerated().compactMap { i, p -> Int? in (r.upperCombat.provinces[p.id.asString].storedDefense.optionalNumber ?? 1) >= 3 ? i : nil }
+            let upperProvs = r.upperCombat.provinces
+            var fortList = [Int]()
+            for i in 0..<provinces.count {
+                let pid = stateSoA?.provIds[i] ?? provinces[i].fieldString("id")
+                if (upperProvs[pid].storedDefense.optionalNumber ?? 1) >= 3 { fortList.append(i) }
+            }
+            forts = fortList
             // 已建成奇观与已发掘古迹所在州索引（在舆图上绘制金顶古阁与古铜青玉星碑）
             var wList = [Int]()
             var rList = [Int]()
@@ -1141,10 +1159,29 @@ extension NativeEngine {
             wList.sort(); rList.sort()
             wonderProvs = wList.isEmpty ? nil : wList
             ruinProvs = rList.isEmpty ? nil : rList
+            let portCtrlPorts = r.portControl.isNull ? JS.null : r.portControl.ports
+            let blockadedObj = (!r.regimes.isNull && !r.regimes.blockadedPorts.isNull) ? r.regimes.blockadedPorts : JS.null
             ports = (Naval.sea?.ports ?? []).compactMap { port -> GameState.Port? in
                 guard let q = pi[port.provinceId] else { return nil }
-                let c = r.portControl.isNull ? JS.null : r.portControl.ports[port.provinceId]
-                let blk = UnitKinds.enabled ? MaritimeWarfare.isPortBlockaded(r, provinceId: port.provinceId) : false
+                let c = portCtrlPorts.isNull ? JS.null : portCtrlPorts[port.provinceId]
+                let blk: Bool
+                if UnitKinds.enabled {
+                    if c.isNull {
+                        blk = false
+                    } else if !blockadedObj.isNull && blockadedObj[port.provinceId].isTruthy {
+                        blk = true
+                    } else {
+                        let ownerStr = c.landOwnerId.optionalString ?? ""
+                        let occStr = c.occupierId.optionalString ?? ownerStr
+                        if !ownerStr.isEmpty && occStr != ownerStr {
+                            blk = stateSoA?.isAtWar(ownerStr, occStr) ?? (Wars.relation(r, ownerStr, occStr)?.status.asString == "war")
+                        } else {
+                            blk = false
+                        }
+                    }
+                } else {
+                    blk = false
+                }
                 let dLvl = UnitKinds.enabled ? SeaDominion.shipyardLevel(r, provinceId: port.provinceId) : 1
                 let px = (port.center.x / safeScale).isFinite ? Float(port.center.x / safeScale) : 0
                 let py = (port.center.y / safeScale).isFinite ? Float(port.center.y / safeScale) : 0
@@ -1222,7 +1259,7 @@ extension NativeEngine {
             x.claims = claims
             return x
         }
-        Profile.measure("s.arrows") { battleArrows.update(r, day: w.day.asInt) }
+        Profile.measure("s.arrows") { battleArrows.update(r, day: w.day.asInt, soa: stateSoA) }
         let arrows = battleArrows.all.map { a in [Double(a.source), Double(a.target), Double(a.attacker), Double(a.defender), a.start.x / safeScale, a.start.y / safeScale, a.control.x / safeScale, a.control.y / safeScale, a.end.x / safeScale, a.end.y / safeScale] }
         let sieges = r.occupation.sieges.asArray.map { s in
             GameState.Siege(province: pi[s.provinceId.asString] ?? -1, nation: ni[s.controller.asString] ?? -1, progress: s.maximum.asNumber > 0 ? s.resistance.asNumber / s.maximum.asNumber : 0)

@@ -63,18 +63,47 @@ public enum Trade {
     ]
     static let mountain = [4, 14, 12, 15, 17, 16, 18]
 
+    /// v26.0.0：按世界缓存静态默认地理特产表（生物群落/山地不变，避免每日 560 州粮产与月结反复扫 biome 数组与做 FNV 哈希！）。
+    private static var defaultSpecialtyCache: (terrain: WeakBox<JS>, map: [String: Int])?
+
     /// The province's specialty (index into `goods`): a custom one, or one of its land's by a fixed hash.
     public static func of(_ r: JS, _ provinceId: String) -> Int {
-        if !r.regimes.isNull, let set = r.regimes.specialty[provinceId].optionalNumber, set.isFinite {
+        if !r.regimes.isNull, !r.regimes.specialty.isNull, let set = r.regimes.specialty[provinceId].optionalNumber, set.isFinite {
             return min(goods.count - 1, max(0, Int(set)))
         }
-        let land = r.terrainContext.provinces[provinceId]
-        let ratios: [Double] = land.isNull || land.biomes.isNull ? [] : land.biomes.asArray.map { let v = $0.asNumber; return v.isFinite ? v : -1.0 }
-        let main = ratios.indices.max { ratios[$0] < ratios[$1] } ?? 4
+        let terrProvs = r.terrainContext.isNull ? JS.null : r.terrainContext.provinces
+        if !terrProvs.isNull {
+            if defaultSpecialtyCache?.terrain.ref === terrProvs, let hit = defaultSpecialtyCache?.map[provinceId] {
+                return hit
+            }
+            if defaultSpecialtyCache?.terrain.ref !== terrProvs {
+                defaultSpecialtyCache = (WeakBox(terrProvs), [:])
+            }
+        }
+        let land = terrProvs.isNull ? JS.null : terrProvs[provinceId]
+        var main = 4
+        if !land.isNull && !land.biomes.isNull {
+            let arr = land.biomes.asArray
+            if !arr.isEmpty {
+                var bestIdx = 0
+                let v0 = arr[0].asNumber
+                var bestVal = v0.isFinite ? v0 : -1.0
+                for i in 1..<arr.count {
+                    let raw = arr[i].asNumber
+                    let v = raw.isFinite ? raw : -1.0
+                    if v > bestVal { bestVal = v; bestIdx = i }
+                }
+                main = bestIdx
+            }
+        }
         let list = land.mountain.isTruthy ? mountain : byBiome[min(12, max(0, main))]
         var h: UInt32 = 0x811c9dc5
         for u in provinceId.utf8 { h = (h ^ UInt32(u)) &* 0x1000193 }
-        return list[Int(h % UInt32(list.count))]
+        let res = list[Int(h % UInt32(list.count))]
+        if !terrProvs.isNull && defaultSpecialtyCache?.terrain.ref === terrProvs {
+            defaultSpecialtyCache?.map[provinceId] = res
+        }
+        return res
     }
 
     /// The kinds a state holds, with how many provinces yield each.

@@ -297,15 +297,28 @@ public enum HistoricalDepthV176 {
         return landmarks.first { name.contains($0.keyword) }
     }
 
+    /// v26.0.0：按世界缓存全图州郡历史地标表（单遍 O(P + C) 构建，彻底消除月结 560×560 扫城与 44 关键词全量匹配！）。
+    private static var landmarkCache: (world: WeakBox<JS>, provCount: Int, cityCount: Int, byProvId: [String: Landmark])?
+
     public static func landmark(in r: JS, province p: JS) -> Landmark? {
-        if let hit = landmark(forProvinceName: p.name.optionalString ?? "") { return hit }
-        let pid = p.id.asString
-        if !r.world.cities.isNull {
-            for c in r.world.cities.asArray where c.provinceId.optionalString == pid {
-                if let hit = landmark(forProvinceName: c.name.optionalString ?? "") { return hit }
+        let provs = r.world.provinces.asArray
+        let cities = r.world.cities.isNull ? [] : r.world.cities.asArray
+        if landmarkCache == nil || landmarkCache!.world.ref !== r || landmarkCache!.provCount != provs.count || landmarkCache!.cityCount != cities.count {
+            var map = [String: Landmark]()
+            for pr in provs {
+                if let hit = landmark(forProvinceName: pr.name.optionalString ?? "") {
+                    map[pr.fieldString("id")] = hit
+                }
             }
+            for c in cities {
+                if let pid = c.provinceId.optionalString, map[pid] == nil,
+                   let hit = landmark(forProvinceName: c.name.optionalString ?? "") {
+                    map[pid] = hit
+                }
+            }
+            landmarkCache = (WeakBox(r), provs.count, cities.count, map)
         }
-        return nil
+        return landmarkCache?.byProvId[p.fieldString("id")]
     }
 
     // MARK: - 4. 古典剧本双轨纪年（#168）

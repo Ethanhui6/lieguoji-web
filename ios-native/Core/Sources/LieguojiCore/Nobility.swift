@@ -154,8 +154,8 @@ public enum Nobility {
             let id = idJS.asString
             let fam = familiesObj[id]
             if fam.isNull || fam.fieldInt("updateDay") != day || !r.kin.families.has(id) { continue }
-            updateDuration(r, fam)
             let famAlive = aliveSet.contains(fam.fieldString("nationId"))
+            updateDuration(r, fam, alive: famAlive)
             if famAlive { processBirths(r, n, id); if checkExtinction(r, n, id) { continue } }
             if famAlive {
                 if cachedMarriagePool == nil {
@@ -187,9 +187,9 @@ public enum Nobility {
             familiesObj.forEachValue { updateClaims($0) }
         }
     }
-    static func updateDuration(_ r: JS, _ fam: JS) {
-        let state = fam.nationId.asString
-        if !stateAlive(r, state) { return }
+    static func updateDuration(_ r: JS, _ fam: JS, alive preAlive: Bool? = nil) {
+        let state = fam.fieldString("nationId")
+        if !(preAlive ?? stateAlive(r, state)) { return }
         fam.stateResidenceMonths[state] = JS(f((fam.stateResidenceMonths[state].optionalNumber ?? 0) + 1))
         if !fam.ruling.asBool { return }
         fam.rulingDuration[state] = JS(f((fam.rulingDuration[state].optionalNumber ?? 0) + 1))

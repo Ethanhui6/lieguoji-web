@@ -471,43 +471,54 @@ public enum RunWindow {
         let anchors = r.originalArmy47.isNull ? false : r.originalArmy47.paths.optionalNumber == 1
         let seconds0 = r.forceClock.secondsPerTick.asNumber
         let homeward = r.regimes.enabled.isTruthy
-        // v16.5.0 / v20.0.0 / v25.0.0：复用边界级 WorldSoA + 仅扫描在世军团构建行军倍率表！
+        // v16.5.0 / v20.0.0 / v25.0.0 / v26.0.0：先取 forces 筛出真正移动/受阻的活跃军团，仅对其构建 m.entry（跳过 70–85% 静止驻军的 effectiveAppUnitSpeed！）
         let soa = existingSoA ?? WorldSoA(r)
+        var moving = Profile.measure("m.forces") { bridge.forces(r, soa: soa) }
+        var activeArmyIds = Set<String>()
+        var before = [String: ArmyTravel]()
+        for m in moving where m.travel.status != .arrived && m.travel.status != .halted {
+            if m.kind == .army { activeArmyIds.insert(m.id) }
+            before[m.id + (m.kind == .army ? "|a" : "|f")] = m.travel
+        }
         let tEntry = Profile.mark()
-        let speedCtx = ForceMotion.NationSpeedContext(r, soa: soa)
-        let unitsObj = r.units
-        let forceSpeedArmies = r.forceSpeed.armies
-        let reorgActive = r.reorganization.active
         var entry = [String: (nationIdx: Int, anchorIdx: Int, retreating: Bool, sea: Bool, base: Double, unit: Double)]()
-        entry.reserveCapacity(r.world.armies.length)
-        for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 {
-            let statusStr = a.fieldString("status")
-            if statusStr == "destroyed" { continue }
-            let id = a.fieldString("id")
-            let nStr = a.fieldString("nationId")
-            let nIdx = soa.nationIndex[nStr] ?? -1
-            let provId = a.fieldString("provinceId")
-            let pIdx = soa.provIndex[provId] ?? -1
-            let anchorIdx: Int = {
-                guard anchors, pIdx >= 0 && pIdx < soa.provinceCount else { return -1 }
-                return Int(soa.provController[pIdx])
-            }()
-            let unitKey = unitsObj[id].optionalString ?? ""
-            let rawBase = forceSpeedArmies[id].base.optionalNumber ?? 0
-            let safeBase = rawBase.isFinite ? rawBase : 0
-            let unitMul = ForceMotion.effectiveAppUnitSpeed(
-                r,
-                armyId: id,
-                nationId: nStr,
-                unitKey: unitKey,
-                provinceId: provId,
-                provinceIndex: pIdx,
-                soa: soa,
-                speedCtx: speedCtx
-            )
-            entry[id] = (nIdx, anchorIdx, statusStr == "retreating",
-                         reorgActive[id].isNull, safeBase,
-                         unitMul)
+        if !activeArmyIds.isEmpty {
+            let speedCtx = ForceMotion.NationSpeedContext(r, soa: soa)
+            let unitsObj = r.units
+            let forceSpeedArmies = r.forceSpeed.armies
+            let reorgActive = r.reorganization.active
+            entry.reserveCapacity(activeArmyIds.count)
+            for a in r.world.armies.asArray {
+                let id = a.fieldString("id")
+                guard activeArmyIds.contains(id) else { continue }
+                guard a.fieldNumber("troops") > 0 else { continue }
+                let statusStr = a.fieldString("status")
+                if statusStr == "destroyed" { continue }
+                let nStr = a.fieldString("nationId")
+                let nIdx = soa.nationIndex[nStr] ?? -1
+                let provId = a.fieldString("provinceId")
+                let pIdx = soa.provIndex[provId] ?? -1
+                let anchorIdx: Int = {
+                    guard anchors, pIdx >= 0 && pIdx < soa.provinceCount else { return -1 }
+                    return Int(soa.provController[pIdx])
+                }()
+                let unitKey = unitsObj[id].optionalString ?? ""
+                let rawBase = forceSpeedArmies[id].base.optionalNumber ?? 0
+                let safeBase = rawBase.isFinite ? rawBase : 0
+                let unitMul = ForceMotion.effectiveAppUnitSpeed(
+                    r,
+                    armyId: id,
+                    nationId: nStr,
+                    unitKey: unitKey,
+                    provinceId: provId,
+                    provinceIndex: pIdx,
+                    soa: soa,
+                    speedCtx: speedCtx
+                )
+                entry[id] = (nIdx, anchorIdx, statusStr == "retreating",
+                             reorgActive[id].isNull, safeBase,
+                             unitMul)
+            }
         }
         Profile.since("m.entry", tEntry)
         let rules = bridge.rules(r, soa: soa, canEnter: { force, cell in
@@ -526,38 +537,42 @@ public enum RunWindow {
             guard let a = entry[force.id] else { return 0 }
             return ForceMotion.armySpeed(base: a.base, unitSpeed: a.unit, cell: cell, graph: g, secondsPerTick: seconds0)
         })
-        var moving = Profile.measure("m.forces") { bridge.forces(r, soa: soa) }
-        // Only forces whose travel changed are written back (a record rewrite is a deep clone).
-        var before = [String: ArmyTravel](minimumCapacity: moving.count); for m in moving { before[m.id + (m.kind == .army ? "|a" : "|f")] = m.travel }
         let previous = Profile.measure("m.contacts") { bridge.contacts(r) }
         let out = Profile.measure("m.advance") { ContactMotion(graph: g).advance(&moving, previous: previous, seconds: seconds, rules: rules, stopAtEvent: true, known: Daily.knownFrame(r, moving.count)) }
-        Profile.measure("m.write") { for m in moving where before[m.id + (m.kind == .army ? "|a" : "|f")] != m.travel {
-            let book = m.kind == .army ? r.armyPositions : r.fleetPositions
-            let key = m.id + (m.kind == .army ? "|a" : "|f")
-            guard let was = before[key] else { continue }
-            let t = book.records[m.id].shallowClone()
-            // 行军只会改动段号、段内位置、是否过门与状态：起点、路径与终点不变时只写这四项（整条路径每次重建是多余的分配）。
-            if was.origin == m.travel.origin && was.nodes == m.travel.nodes && was.destination == m.travel.destination { bridge.writeProgress(m.travel, to: t) }
-            else { bridge.write(m.travel, to: t) }
-            book.records[m.id] = t
-            // 新记录的解析结果与所在格已知：先存入缓存，下一次读取不必重新解析、定位。
-            bridge.remember(t, m.travel)
-            if m.kind == .army { Armies.spaceCache[m.id] = (t, g.location(m.travel).cell) }
-        } }
+        if !before.isEmpty {
+            Profile.measure("m.write") { for m in moving {
+                let key = m.id + (m.kind == .army ? "|a" : "|f")
+                guard let was = before[key], was != m.travel else { continue }
+                let book = m.kind == .army ? r.armyPositions : r.fleetPositions
+                let t = book.records[m.id].shallowClone()
+                // 行军只会改动段号、段内位置、是否过门与状态：起点、路径与终点不变时只写这四项（整条路径每次重建是多余的分配）。
+                if was.origin == m.travel.origin && was.nodes == m.travel.nodes && was.destination == m.travel.destination { bridge.writeProgress(m.travel, to: t) }
+                else { bridge.write(m.travel, to: t) }
+                book.records[m.id] = t
+                // 新记录的解析结果与所在格已知：先存入缓存，下一次读取不必重新解析、定位。
+                bridge.remember(t, m.travel)
+                if m.kind == .army { Armies.spaceCache[m.id] = (t, g.location(m.travel).cell) }
+            } }
+        }
         r.forceContacts.pairs = .array(out.contacts.map(ForceBridge.json))
         let space = Profile.measure("m.space") { Armies.space(r) }
         let tPost = Profile.mark()
         var safe = Set<String>()
-        // The states standing (not retreating) in each province, read once for the retreaters' check.
-        var standing = [String: Set<Int>]()
-        for v in space where v.army.status.asString != "retreating" {
-            if let pid = v.province?.id.asString, let ni = soa.nationIndex[v.army.nationId.asString] { standing[pid, default: []].insert(ni) }
+        // The states standing (not retreating) in each province, read once for the retreaters' check (skip when no retreating army exists).
+        let hasStoppedRetreater = space.contains {
+            $0.army.fieldString("status") == "retreating" && ($0.travel.fieldString("status") == "arrived" || $0.travel.fieldString("status") == "halted")
         }
-        for v in space where v.army.status.asString == "retreating" && ["arrived", "halted"].contains(v.travel.status.asString) {
-            guard let p = v.province else { continue }
-            let mineStr = v.army.nationId.asString
-            guard let mine = soa.nationIndex[mineStr], let ctrl = soa.nationIndex[p.controller.asString], soa.hasAccess(mine, ctrl) else { continue }
-            if !(standing[p.id.asString] ?? []).contains(where: { soa.isAtWar(mine, $0) }) { safe.insert(v.army.id.asString) }
+        if hasStoppedRetreater {
+            var standing = [String: Set<Int>]()
+            for v in space where v.army.fieldString("status") != "retreating" {
+                if let pid = v.province?.fieldString("id"), let ni = soa.nationIndex[v.army.fieldString("nationId")] { standing[pid, default: []].insert(ni) }
+            }
+            for v in space where v.army.fieldString("status") == "retreating" && (v.travel.fieldString("status") == "arrived" || v.travel.fieldString("status") == "halted") {
+                guard let p = v.province else { continue }
+                let mineStr = v.army.fieldString("nationId")
+                guard let mine = soa.nationIndex[mineStr], let ctrl = soa.nationIndex[p.fieldString("controller")], soa.hasAccess(mine, ctrl) else { continue }
+                if !(standing[p.fieldString("id")] ?? []).contains(where: { soa.isAtWar(mine, $0) }) { safe.insert(v.army.fieldString("id")) }
+            }
         }
         for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
             let id = a.id.asString

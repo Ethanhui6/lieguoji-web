@@ -349,23 +349,44 @@ extension NativeEngine {
 /// followed by a living state has one holy province. It is chosen once (the most populous province
 /// held by a state of that faith) and kept, wherever the border moves; the player may set it.
 extension Regimes {
-    static func holyProvinces(_ r: JS) -> [(religion: String, province: Int)] {
+    static func holyProvinces(_ r: JS, soa existingSoA: WorldSoA? = nil) -> [(religion: String, province: Int)] {
         guard !r.regimes.isNull, r.regimes.enabled.isTruthy else { return [] }
         if r.regimes.holy.isNull { r.regimes.holy = .object() }
         let provinces = r.world.provinces.asArray, holy = r.regimes.holy
+        let pCount = provinces.count
         var faithOf = [String: String]()
-        for n in r.world.nations.asArray { if let f = r.civilization.nations[n.id.asString].religionId.optionalString, !f.isEmpty { faithOf[n.id.asString] = f } }
-        let alive = Set(provinces.map(\.controller.asString))
-        let faiths = Set(faithOf.filter { alive.contains($0.key) }.values)
-        var people = [String: Double]()
-        for s in r.world.statecraft.provinces.asArray { people[s.provinceId.asString] = s.population.optionalNumber ?? 0 }
-        for f in faiths.sorted() where !(holy[f].optionalNumber.map { provinces.indices.contains(Int($0)) } ?? false) {
-            var best: (Int, Double)?
-            for (i, p) in provinces.enumerated() where faithOf[p.controller.asString] == f {
-                let v = people[p.id.asString] ?? 0
-                if best == nil || v > best!.1 { best = (i, v) }
+        let civNations = r.civilization.nations
+        for n in r.world.nations.asArray {
+            let nid = n.fieldString("id")
+            if let f = civNations[nid].religionId.optionalString, !f.isEmpty { faithOf[nid] = f }
+        }
+        var faiths = Set<String>()
+        if let soa = existingSoA, soa.provinceCount == pCount {
+            var seenNation = [Bool](repeating: false, count: soa.nationCount)
+            for i in 0..<pCount {
+                let ci = Int(soa.provController[i])
+                if ci >= 0 && ci < soa.nationCount && !seenNation[ci] {
+                    seenNation[ci] = true
+                    if let f = faithOf[soa.nationIds[ci]] { faiths.insert(f) }
+                }
             }
-            if let best { holy[f] = JS(best.0) }
+        } else {
+            for p in provinces {
+                if let f = faithOf[p.fieldString("controller")] { faiths.insert(f) }
+            }
+        }
+        let missing = faiths.sorted().filter { !(holy[$0].optionalNumber.map { provinces.indices.contains(Int($0)) } ?? false) }
+        if !missing.isEmpty {
+            var people = [String: Double](minimumCapacity: pCount)
+            for s in r.world.statecraft.provinces.asArray { people[s.fieldString("provinceId")] = s.population.optionalNumber ?? 0 }
+            for f in missing {
+                var best: (Int, Double)?
+                for (i, p) in provinces.enumerated() where faithOf[p.fieldString("controller")] == f {
+                    let v = people[p.fieldString("id")] ?? 0
+                    if best == nil || v > best!.1 { best = (i, v) }
+                }
+                if let best { holy[f] = JS(best.0) }
+            }
         }
         return holy.objectEntries.compactMap { f, v in v.optionalNumber.map { (f, Int($0)) } }.sorted { $0.religion < $1.religion }
     }

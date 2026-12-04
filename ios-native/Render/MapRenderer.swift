@@ -1972,9 +1972,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     func setAppearance(mode: MapMode, highlight: Int?, tint: [Int: RGB] = [:], fills: [RGB]? = nil, view: String = "") {
         guard mode != self.mode || highlight != self.highlight || tint != self.tint || fills != self.fills || view != viewKey else { return }
         let data = mode == self.mode && highlight == self.highlight && tint == self.tint && view == viewKey && fills != nil && self.fills != nil
-        let highlightOnly = mode == self.mode && tint == self.tint && fills == self.fills && view == viewKey
+        // v26.0.0：仅变更州高亮或国家外交着色（tint）属于同视图轻量叠加，绝不触发整图 washViewChanged 撕裂与重绘卡顿！
+        let overlayOnly = mode == self.mode && fills == self.fills && view == viewKey
         self.mode = mode; self.highlight = highlight; self.tint = tint; self.fills = fills; viewKey = view
-        rebuildAppearance(fade: data, viewSwitch: !data && !highlightOnly)
+        rebuildAppearance(fade: data, viewSwitch: !data && !overlayOnly)
     }
     private var washViewSwitch = false
     private func rebuildAppearance(fade: Bool = false, viewSwitch: Bool = true) {

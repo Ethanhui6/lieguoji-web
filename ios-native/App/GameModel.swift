@@ -4152,26 +4152,36 @@ import LieguojiCore
     func diplomacyInfo(_ index: Int) async -> DiplomacyOverview? {
         await query(DiplomacyOverview.self) { await native.diplomacyInfo(index) }
     }
-    /// 国家详情内存预取缓存（按世界版本 + 国家编号缓存，点击州郡时即刻预热所属国家，切入国家详情零闪烁、零空白帧）。
+    /// 国家详情与十二维国家精神内存预取缓存（按世界版本 + 国家编号缓存，点击州郡时即刻预热所属国家，切入国家详情零闪烁、零二次重排卡顿）。
     private var nationInfoCache: [String: (day: Int, info: NationInfo)] = [:]
+    private var nationalSpiritsCache: [String: (day: Int, snap: NationalSpirits.NationSpiritsSnapshot)] = [:]
     private var prefetchingNations: Set<String> = []
 
-    func cachedNationInfo(_ index: Int) -> NationInfo? {
+    func cachedNationInfo(_ index: Int, maxAgeDays: Int = 30) -> NationInfo? {
         let key = "\(controller.worldRevision)-\(index)"
         guard let hit = nationInfoCache[key] else { return nil }
         let curDay = state?.day ?? hit.day
-        return abs(curDay - hit.day) <= 30 ? hit.info : nil
+        return abs(curDay - hit.day) <= maxAgeDays ? hit.info : nil
+    }
+
+    func cachedNationalSpirits(_ index: Int, maxAgeDays: Int = 30) -> NationalSpirits.NationSpiritsSnapshot? {
+        let key = "\(controller.worldRevision)-\(index)"
+        guard let hit = nationalSpiritsCache[key] else { return nil }
+        let curDay = state?.day ?? hit.day
+        return abs(curDay - hit.day) <= maxAgeDays ? hit.snap : nil
     }
 
     func prefetchNationInfo(_ index: Int) {
         guard index >= 0 else { return }
-        if cachedNationInfo(index) != nil { return }
+        if cachedNationInfo(index) != nil && cachedNationalSpirits(index) != nil { return }
         let key = "\(controller.worldRevision)-\(index)"
         guard !prefetchingNations.contains(key) else { return }
         prefetchingNations.insert(key)
         Task { [weak self] in
             guard let self else { return }
-            _ = await self.nationInfo(index)
+            async let iTask = self.nationInfo(index)
+            async let sTask = self.nationalSpirits(index)
+            _ = await (iTask, sTask)
             self.prefetchingNations.remove(key)
         }
     }
@@ -4380,9 +4390,15 @@ extension GameModel {
         return (res.ok, res.reason)
     }
 
-    /// v18.1.0 读取指定国家的活跃国家精神与十二维综合属性修正快照。
+    /// v18.1.0/v26.0.0 读取并缓存指定国家的活跃国家精神与十二维综合属性修正快照（首帧零二次高度跳变）。
     func nationalSpirits(_ nation: Int) async -> NationalSpirits.NationSpiritsSnapshot? {
-        await query(NationalSpirits.NationSpiritsSnapshot.self) { await native.nationalSpirits(nation) }
+        let rev = controller.worldRevision
+        let fetched = await query(NationalSpirits.NationSpiritsSnapshot.self) { await native.nationalSpirits(nation) }
+        if let fetched, controller.worldRevision == rev {
+            if nationalSpiritsCache.count > 24 { nationalSpiritsCache.removeAll(keepingCapacity: true) }
+            nationalSpiritsCache["\(rev)-\(nation)"] = (day: state?.day ?? 0, snap: fetched)
+        }
+        return fetched
     }
 
     /// v17.4.0 读取当前剧本全部重大历史事件的形势条件进度快照（供史记·风云推演台展示）。

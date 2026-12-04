@@ -106,8 +106,13 @@ public enum Daily {
                     }
                 }
             }
-            var h: UInt64 = 1469598103934665603
-            for p in r.world.provinces.asArray { mixStr(&h, p.fieldString("controller")) }
+            var h: UInt64
+            if let soa = existingSoA, soa.provinceCount == r.world.provinces.length {
+                h = soa.provControllerHash
+            } else {
+                h = 1469598103934665603
+                for p in r.world.provinces.asArray { mixStr(&h, p.fieldString("controller")) }
+            }
             for sg in r.occupation.sieges.asArray where sg.fieldNumber("resistance") < sg.fieldNumber("maximum") {
                 mixStr(&h, sg.fieldString("provinceId"))
                 mixStr(&h, sg.fieldString("controller"))
@@ -672,7 +677,20 @@ public enum Daily {
         let staticMeta = fiscalProvMeta(r, appTerrain: appTerrain)
         let finProvs = r.finance.provinces
         let hasOffices = !r.offices47.isNull
-        let totalProvs = r.world.provinces.length
+        let provsArr = r.world.provinces.asArray
+        let totalProvs = provsArr.count
+        let provIdxMap = existingSoA?.provIndex ?? RunWindow.provinceIndexById(r)
+        var cityByProv = [String: [JS]]()
+        if appTerrain && !r.world.cities.isNull {
+            let citiesArr = r.world.cities.asArray
+            cityByProv.reserveCapacity(citiesArr.count)
+            for c in citiesArr {
+                if let pid = c.provinceId.optionalString {
+                    cityByProv[pid, default: []].append(c)
+                }
+            }
+        }
+        let civNations = r.civilization.nations
         for nation in r.world.nations.asArray {
             let id = nation.fieldString("id"), n = r.finance.nations[id], u = r.upperCombat.nations[id]
             let orderArr = u.provinceOrder.asArray
@@ -680,17 +698,32 @@ public enum Daily {
             let ethnic = r.economy.nations[id].ethnic.asString, fees = fiscalCtx.fees(r, id), openingGold = n.gold.asInt
             let nationDestiny = r.destiny.nations[id].destiny.asNumber
             let nationProvCount = orderArr.count
+            let govMap = hasOffices ? Offices.governorIncomeMap(r, nation: id) : [:]
+            let stateCulture = appTerrain ? (civNations[id].cultureId.optionalString ?? "") : ""
+            let gsMult = appTerrain ? HistoricalDepthV176.grandStrategy(r, nationId: id).taxMultiplier : 1.0
             let incomes = orderArr.map { pidJS -> Int in
                 let pid = pidJS.asString, p = finProvs[pid]
                 guard let data = stockById[pid] else { return 0 }
                 let meta = staticMeta[pid]
                 let resources = meta?.resources ?? p.resources.asArray.map { Treasury.Resource(base: $0.baseValue.asInt, probability: $0.probability.asNumber, affectedBy: $0.affectedBy.asArray.map(\.asString)) }
                 let cellCount = meta?.cellCount ?? p.cellBiomes.length
-                var local = hasOffices ? Offices.localIncome(r, pid) : 1
+                let pIdx = provIdxMap[pid]
+                let provObj: JS? = (pIdx != nil && pIdx! < provsArr.count) ? provsArr[pIdx!] : nil
+                let ctrl = provObj?.fieldString("controller") ?? ""
+                var local: Double
+                if hasOffices {
+                    if let pIdx, ctrl == id {
+                        local = govMap[pIdx + 1] ?? 1.0
+                    } else {
+                        local = Offices.localIncome(r, pid)
+                    }
+                } else {
+                    local = 1
+                }
                 if appTerrain {
                     local *= (meta?.terrainTax ?? 1.0) * seasonTax
-                    local *= WorldDepth.provinceTaxMultiplier(r, provinceId: pid)
-                    local *= CultureDoctrines.provinceTaxFactor(r, nationId: id, provinceId: pid)
+                    local *= WorldDepth.provinceTaxMultiplier(r, provinceId: pid, province: provObj, grandStrategyMult: (ctrl == id ? gsMult : nil))
+                    local *= CultureDoctrines.provinceTaxFactor(r, nationId: id, provinceId: pid, cityByProv: cityByProv, stateCultureOverride: stateCulture)
                 }
                 return Treasury.provinceIncome(Treasury.ProvinceInput(population: data.population.asInt, capacity: p.maxPopulation.asInt, cells: cellCount, resources: resources,
                                                                       local: local),

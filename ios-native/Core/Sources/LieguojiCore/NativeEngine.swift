@@ -47,6 +47,8 @@ public final class NativeEngine {
     var labelGridCache: (cellsX: Int, points: [Double], cells: [Int])?
     /// v15.0.0：按国家增量缓存国名框与曲线中轴线（疆域易主时仅重算发生边界变化的 1–2 国，消除 60 国全图 BFS 重算！）。
     var nationLabelCache: (fit: Bool, cellsCount: Int, byGroup: [Int: (sig: UInt64, boxes: [JS])])?
+    /// v26.0.0：引擎级无锁国界线色缓存（消除 gameState 每帧 60 次全局 NSLock 加解锁）。
+    var engineLineColorCache: [String: String] = [:]
     /// 同盟图：每个同盟用过的墨色序号（只供显示，不入存档）。同一局里同盟颜色不因别的同盟解散或成立而改变。
     var allianceInk = [String: Int]()
 

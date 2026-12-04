@@ -56,8 +56,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lieguoji.native
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        MARKETING_VERSION: "25.0.0"
-        CURRENT_PROJECT_VERSION: "233"
+        MARKETING_VERSION: "26.0.0"
+        CURRENT_PROJECT_VERSION: "234"
     info:
       path: App/Info.plist
       properties:

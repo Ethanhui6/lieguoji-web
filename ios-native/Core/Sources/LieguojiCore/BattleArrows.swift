@@ -69,19 +69,59 @@ public final class BattleArrows {
     }
 
     /// One Province.Update pass in province order; `day` stamps new arrows (they grow in over 1 s).
-    public func update(_ r: JS, day: Int) {
+    /// v26.0.0：支持复用 `WorldSoA` 的省索引、归属、中心坐标与 O(1) 位图交战矩阵，无目标且无存量箭头时直接 O(1) 跳过全图遍历！
+    public func update(_ r: JS, day: Int, soa: WorldSoA? = nil) {
         guard let g = Armies.bridge?.graph else { return }
         if neighbors == nil { neighbors = Self.neighbors(g) }
         let provinces = r.world.provinces.asArray, nations = r.world.nations.asArray
-        var nationIndex = [String: Int](); for (i, n) in nations.enumerated() { nationIndex[n.id.asString] = i }
-        let owner = provinces.map { nationIndex[$0.controller.asString] ?? -1 }
-        let centers = provinces.map { TravelPoint(x: $0.center.x.asNumber, y: $0.center.y.asNumber) }
-        var provinceIndex = [String: Int](); for (i, p) in provinces.enumerated() { provinceIndex[p.id.asString] = i }
+        let pCount = provinces.count
+        let useSoA = (soa != nil && soa!.provinceCount == pCount && soa!.nationCount == nations.count)
+        let nationIndex: [String: Int]
+        let provinceIndex: [String: Int]
+        if let soa, useSoA {
+            nationIndex = soa.nationIndex
+            provinceIndex = soa.provIndex
+        } else {
+            var ni = [String: Int](minimumCapacity: nations.count)
+            for (i, n) in nations.enumerated() { ni[n.fieldString("id")] = i }
+            var pi = [String: Int](minimumCapacity: pCount)
+            for (i, p) in provinces.enumerated() { pi[p.fieldString("id")] = i }
+            nationIndex = ni
+            provinceIndex = pi
+        }
         // The states of the living armies targeting each province, in army order.
         var targeting = [Int: [Int]]()
-        for a in r.world.armies.asArray where a.status.asString != "destroyed" && a.troops.asNumber > 0 {
-            guard let t = r.armyAutonomy.armies[a.id.asString].targetId.optionalString, let p = provinceIndex[t], let n = nationIndex[a.nationId.asString] else { continue }
+        let autoArmies = r.armyAutonomy.armies
+        for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" {
+            guard let t = autoArmies[a.fieldString("id")].targetId.optionalString, let p = provinceIndex[t], let n = nationIndex[a.fieldString("nationId")] else { continue }
             targeting[p, default: []].append(n)
+        }
+        if targeting.isEmpty && arrows.isEmpty {
+            return
+        }
+        let owner: [Int]
+        var lazyCenters: [TravelPoint]? = nil
+        if let soa, useSoA {
+            var ow = [Int]()
+            ow.reserveCapacity(pCount)
+            for i in 0..<pCount { ow.append(Int(soa.provController[i])) }
+            owner = ow
+        } else {
+            owner = provinces.map { nationIndex[$0.fieldString("controller")] ?? -1 }
+        }
+        func ensureCenters() -> [TravelPoint] {
+            if let c = lazyCenters { return c }
+            let built: [TravelPoint]
+            if let soa, useSoA {
+                var arr = [TravelPoint]()
+                arr.reserveCapacity(pCount)
+                for i in 0..<pCount { arr.append(TravelPoint(x: soa.provCenterX[i], y: soa.provCenterY[i])) }
+                built = arr
+            } else {
+                built = provinces.map { TravelPoint(x: $0.center.x.asNumber, y: $0.center.y.asNumber) }
+            }
+            lazyCenters = built
+            return built
         }
         let scale = r.scale.asNumber
         // Only states at war with the province's holder draw arrows on it: an army marching home after
@@ -89,9 +129,10 @@ public final class BattleArrows {
         var wars = [Int64: Bool]()
         func war(_ a: Int, _ b: Int) -> Bool {
             guard a >= 0, b >= 0, a != b else { return false }
+            if let soa, useSoA { return soa.isAtWar(a, b) }
             let k = Int64(min(a, b)) << 32 | Int64(max(a, b))
             if let v = wars[k] { return v }
-            let v = RunWindow.atWar(r, nations[a].id.asString, nations[b].id.asString); wars[k] = v; return v
+            let v = RunWindow.atWar(r, nations[a].fieldString("id"), nations[b].fieldString("id")); wars[k] = v; return v
         }
         for p in provinces.indices {
             if g.byProvince.indices.contains(p) == false || g.byProvince[p].count < Self.minCells || owner[p] < 0 { continue }
@@ -108,6 +149,7 @@ public final class BattleArrows {
             order.sort { x, y in counts[x].1 != counts[y].1 ? counts[x].1 > counts[y].1 : x < y }
             let groups = order.prefix(2).map { counts[$0] }
             if groups.isEmpty { continue }
+            let centers = ensureCenters()
             var byState = [Int: [Int]]()
             for n in neighbors![p] { byState[owner[n], default: []].append(n) }
             var made = [Arrow](), set = starts[p] ?? []

@@ -19,6 +19,8 @@ public final class WorldSoA {
     public let provController: ContiguousArray<Int32>
     public let provLegalOwner: ContiguousArray<Int32>
     public let provIsPort: ContiguousArray<UInt8>
+    /// v26.0.0：与 Daily.frame 同源的 FNV-1a 全图实控归属哈希（单遍省循环顺手算出，零额外开销！）
+    public let provControllerHash: UInt64
 
     /// CSR 压缩州邻接表（零 JS 访问、L1 缓存连续遍历）
     public let adjOffsets: ContiguousArray<Int32>
@@ -170,9 +172,13 @@ public final class WorldSoA {
             Self.topoLock.unlock()
         }
 
+        var ctrlHash: UInt64 = 1469598103934665603
         if let hit = hitTopo {
             for p in provsArr {
-                pCtrl.append(Int32(nIdx[p.fieldString("controller")] ?? -1))
+                let ctrlStr = p.fieldString("controller")
+                for u in ctrlStr.utf8 { ctrlHash = (ctrlHash ^ UInt64(u)) &* 1099511628211 }
+                ctrlHash = (ctrlHash ^ 0x2c) &* 1099511628211
+                pCtrl.append(Int32(nIdx[ctrlStr] ?? -1))
                 pLegal.append(Int32(nIdx[p.fieldString("legalOwner")] ?? -1))
             }
             self.provIds = hit.provIds
@@ -181,6 +187,7 @@ public final class WorldSoA {
             self.provController = pCtrl
             self.provLegalOwner = pLegal
             self.provIsPort = hit.provIsPort
+            self.provControllerHash = ctrlHash
             self.adjOffsets = hit.adjOffsets
             self.adjList = hit.adjList
             self.provCenterX = hit.provCenterX
@@ -205,10 +212,13 @@ public final class WorldSoA {
             for (i, p) in provsArr.enumerated() {
                 let pid = p.fieldString("id")
                 let pname = p.fieldString("name")
+                let ctrlStr = p.fieldString("controller")
+                for u in ctrlStr.utf8 { ctrlHash = (ctrlHash ^ UInt64(u)) &* 1099511628211 }
+                ctrlHash = (ctrlHash ^ 0x2c) &* 1099511628211
                 pIds.append(pid)
                 pNames.append(pname)
                 pIdx[pid] = i
-                pCtrl.append(Int32(nIdx[p.fieldString("controller")] ?? -1))
+                pCtrl.append(Int32(nIdx[ctrlStr] ?? -1))
                 pLegal.append(Int32(nIdx[p.fieldString("legalOwner")] ?? -1))
                 let cx = p.center.x.asNumber, cy = p.center.y.asNumber
                 pCx.append(cx.isFinite ? cx : 0)
@@ -231,6 +241,7 @@ public final class WorldSoA {
             self.provCenterX = pCx
             self.provCenterY = pCy
             self.strategicMustHold = mustHold
+            self.provControllerHash = ctrlHash
 
             // 港口标记
             var portFlags = ContiguousArray<UInt8>(repeating: 0, count: pCount)

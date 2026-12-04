@@ -2305,7 +2305,14 @@ struct MapView: UIViewRepresentable {
                         let minScale = bounds.lowerBound * 2.4
                         let maxScale = bounds.lowerBound * 5.2
                         let targetScale = min(maxScale, max(minScale, camera.scale))
-                        animate(to: MapCamera.focused(worldX: tx, worldY: ty, scale: targetScale, viewport: viewport, bottomFraction: max(effBottom, effTrailing > 0.05 ? 0 : 0.50), trailingFraction: effTrailing), duration: 0.50)
+                        let targetCam = MapCamera.focused(worldX: tx, worldY: ty, scale: targetScale, viewport: viewport, bottomFraction: max(effBottom, effTrailing > 0.05 ? 0 : 0.50), trailingFraction: effTrailing)
+                        let clampedTarget = targetCam.clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
+                        let deltaPos = hypot(clampedTarget.centerX - camera.centerX, clampedTarget.centerY - camera.centerY)
+                        let deltaScale = abs(clampedTarget.scale - camera.scale) / max(1e-4, camera.scale)
+                        // v26.0.0：镜头已稳定对准本国中心时直接跳过空转 0.50s CADisplayLink 飞镜动画（消除重复点开同国时的 30 帧无谓重绘！）
+                        if deltaPos > 3.0 || deltaScale > 0.025 {
+                            animate(to: targetCam, duration: 0.50)
+                        }
                     }
                 }
             }

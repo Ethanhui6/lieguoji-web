@@ -58,11 +58,13 @@ extension Nobility {
         let n = r.nobility, a = n.families[aId].controlledProvinces.asArray.map(\.asString), b = n.families[bId].controlledProvinces.asArray.map(\.asString)
         if a.isEmpty || b.isEmpty { return 0 }
         let scale = r.scale.optionalNumber ?? .nan
-        var pos = [String: JS](); for p in r.world.provinces.asArray { pos[p.id.asString] = p.center }
+        let idxById = RunWindow.provinceIndexById(r)
+        let provs = r.world.provinces.asArray
         var sum = 0.0, count = 0
         for p in a.prefix(3) { for q in b.prefix(3) {
             var d: Double
-            if let u = pos[p], let w = pos[q] {
+            if let pi = idxById[p], pi < provs.count, let qi = idxById[q], qi < provs.count {
+                let u = provs[pi].center, w = provs[qi].center
                 d = f(f(jsHypot(f(u.x.asNumber / scale - w.x.asNumber / scale), f(u.y.asNumber / scale - w.y.asNumber / scale))) / 5)
                 d = 1 > d ? 1 : d > 20 ? 20 : d
             } else { d = 1000 }
@@ -190,14 +192,37 @@ public enum Offices {
         return validHolder(p, stateId(r, nation)) ? p : nil
     }
     static func suitabilityScore(_ s: Persona.Skills, _ w: (Double, Double, Double, Double)) -> Double { f(f(f(f(w.1 * s.military) + f(w.0 * s.administrative)) + f(w.2 * s.diplomatic)) + f(s.charisma * w.3)) }
+    public static func suitabilityOfHolder(_ p: JS, _ office: String) -> Double {
+        clamp(f(f(suitabilityScore(People.skills(p), defs[office]!.w) - 50) / 50), -1, 1)
+    }
     public static func suitability(_ r: JS, _ nation: String, _ office: String, _ scopeId: Int) -> Double {
         guard let p = holder(r, nation, office, scopeId) else { return 0 }
-        return clamp(f(f(suitabilityScore(People.skills(p), defs[office]!.w) - 50) / 50), -1, 1)
+        return suitabilityOfHolder(p, office)
     }
     /// centralIncome47.
     public static func centralIncome(_ r: JS, _ nation: String) -> Double {
         let id = stateId(r, nation), c = f(suitability(r, nation, "Chancellor", id) * defs["Chancellor"]!.economic), s = f(suitability(r, nation, "Steward", id) * defs["Steward"]!.economic)
         return f(clamp(f(s + c), -0.12, 0.12) + 1)
+    }
+    /// v26.0.0：批量财政月结专用的零锁单国总督税收查表器（按国一次解析 assignments，消除 560 次 NSLock + provinceIndexById！）。
+    public static func governorIncomeMap(_ r: JS, nation: String) -> [Int: Double] {
+        let assignments = r.offices47.nations[nation].assignments
+        guard !assignments.isNull, assignments.length > 0 else { return [:] }
+        let sid = stateId(r, nation)
+        let govDef = defs["Governor"]!
+        var out = [Int: Double]()
+        for a in assignments.asArray where a.fieldString("officeId") == "Governor" {
+            let scope = a.scopeId.asInt
+            if out[scope] != nil { continue }
+            guard let p = People.person(r, a.holderId.asInt), validHolder(p, sid) else {
+                out[scope] = 1.0
+                continue
+            }
+            let suit = clamp(f(f(suitabilityScore(People.skills(p), govDef.w) - 50) / 50), -1, 1)
+            let g = f(f(suit * govDef.economic) + 1)
+            out[scope] = f(clamp(f(g - 1), -0.12, 0.12) + 1)
+        }
+        return out
     }
     /// localIncome47 (v15.0.0: O(1) provinceIndexById lookup, eliminating O(P²) 700K-iteration fiscal month bottleneck!).
     public static func localIncome(_ r: JS, _ province: String) -> Double {
@@ -364,20 +389,27 @@ public enum Offices {
         if b.manual.isTruthy { return }
         var count = 0
         for a in ineligible { if count >= 4 { return }; if tryFill(&ctx, a.officeId.asString, a.scopeKind.asInt, a.scopeId.asInt) { count += 1 } }
+        var filledSlots = Set<OfficeSlotKey>(minimumCapacity: b.assignments.length + 4)
+        for a in b.assignments.asArray {
+            filledSlots.insert(OfficeSlotKey(office: a.fieldString("officeId"), scopeId: a.scopeId.asInt))
+        }
         for office in central {
             if count >= 4 { return }
-            if !b.assignments.asArray.contains(where: { $0.officeId.asString == office && $0.scopeId.asInt == ctx.stateId }) && tryFill(&ctx, office, 0, ctx.stateId) { count += 1 }
+            let slot = OfficeSlotKey(office: office, scopeId: ctx.stateId)
+            if !filledSlots.contains(slot) && tryFill(&ctx, office, 0, ctx.stateId) { filledSlots.insert(slot); count += 1 }
         }
         if r.offices47.wars.isTruthy {
             for w in wars(r, nation) {
                 if count >= 4 { return }
-                if !b.assignments.asArray.contains(where: { $0.officeId.asString == "WarCommander" && $0.scopeId.asInt == w.scopeId }) && tryFill(&ctx, "WarCommander", 2, w.scopeId) { count += 1 }
+                let slot = OfficeSlotKey(office: "WarCommander", scopeId: w.scopeId)
+                if !filledSlots.contains(slot) && tryFill(&ctx, "WarCommander", 2, w.scopeId) { filledSlots.insert(slot); count += 1 }
             }
         }
         for (i, p) in r.world.provinces.asArray.enumerated() {
             if count >= 4 { return }
-            if p.controller.asString != nation { continue }
-            if !b.assignments.asArray.contains(where: { $0.officeId.asString == "Governor" && $0.scopeId.asInt == i + 1 }) && tryFill(&ctx, "Governor", 1, i + 1) { count += 1 }
+            if p.fieldString("controller") != nation { continue }
+            let slot = OfficeSlotKey(office: "Governor", scopeId: i + 1)
+            if !filledSlots.contains(slot) && tryFill(&ctx, "Governor", 1, i + 1) { filledSlots.insert(slot); count += 1 }
         }
     }
     static func reviewAnnual(_ r: JS, _ nation: String) {

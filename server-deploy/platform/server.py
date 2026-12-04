@@ -49,9 +49,9 @@ SECRET_PATH = DATA_DIR / "admin_secret.txt"
 
 PUBLIC_HOST = os.environ.get("LGJ_PUBLIC_HOST", "111.230.153.235")
 COMPUTE_HOST = os.environ.get("LGJ_COMPUTE_HOST", f"{PUBLIC_HOST}:8765")
-# v19.0.0 专用对象存储 CDN 前缀（如腾讯云 COS / Cloudflare R2 自定义域名，例如 https://assets.example.com）；
-# 配置后全部 2GB+ 模块化内容包直连对象存储高速 CDN，彻底绕开 GitHub 慢速限流。
-ASSET_CDN_BASE = os.environ.get("LGJ_ASSET_CDN_BASE", "").strip().rstrip("/")
+# v22.0.0 专用热更资产直连前缀（默认走九州广州服务器本机磁盘 206 Range 直连，后续可随时用环境变量切至 COS/R2 自定义域名）；
+# 配置后全部 2GB+ 模块化内容包直连高速专线，彻底绕开 GitHub 慢速代理限流与超时。
+ASSET_CDN_BASE = os.environ.get("LGJ_ASSET_CDN_BASE", f"http://{PUBLIC_HOST}/api/v1/hotpack/download").strip().rstrip("/")
 COMPUTE_PROBE_HOST = os.environ.get("LGJ_COMPUTE_PROBE_HOST", "172.17.0.1")
 COMPUTE_PROBE_PORT = int(os.environ.get("LGJ_COMPUTE_PROBE_PORT", "8765"))
 SERVER_NAME = os.environ.get("LGJ_SERVER_NAME", "九州一区")
@@ -112,7 +112,7 @@ DEFAULT_RELEASE_NOTES: list[str] = [
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
-    "version": 38,
+    "version": 39,
     "notice": "",
     "computeHost": COMPUTE_HOST,
     "assetCDNBase": ASSET_CDN_BASE,
@@ -614,18 +614,18 @@ DEFAULT_RELEASE: dict[str, Any] = {
     "forceUpdate": False,
     "maintenance": False,
     "maintenanceMessage": "九州云服正在例行修缮，稍候片刻即可重登。",
-    "releaseDate": "2026-12-03",
-    "ipaSizeMB": 50.34,
-    "ipaSha256": "879f1e2db5792b48774bcb5b9d1083b38e5d16e333a2adc4ff3d6491368d9461",
+    "releaseDate": "2026-12-04",
+    "ipaSizeMB": 50.55,
+    "ipaSha256": "d9d0920d7bfa2caf9b2be28c6b589846f23e852346d5332b7bb1f4cd6b2308fb",
     "downloadUrl": f"https://github.com/Ethanhui6/lieguoji-web/releases/tag/v{DEFAULT_LATEST_VERSION}",
     "directIpaUrl": build_default_ipa_mirrors(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD)[0],
     "ipaMirrors": build_default_ipa_mirrors(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD),
     "webDownloadUrl": f"http://{PUBLIC_HOST}/download",
     "releaseNotes": list(DEFAULT_RELEASE_NOTES),
     "hotpatch": {
-        "patchVersion": 36,
+        "patchVersion": 39,
         "updatedAt": int(time.time() * 1000),
-        "summary": "v18.1.0 事件零卡顿 × 十二维国家精神 × 九一八与二战史实重构 × HotPack v14",
+        "summary": "v22.0.0 广州直连专线 × HotPack v16（2.07 GB 全量 306 项零限速断点续传）",
         "sha256": compute_hotpatch_sha(DEFAULT_HOTPATCH_CONFIG),
         "config": DEFAULT_HOTPATCH_CONFIG,
     },
@@ -1036,20 +1036,20 @@ def init_db() -> None:
             except Exception as exc:
                 print(f"升级持久化发版配置失败，保留原值: {exc}", flush=True)
 
-        # 同步将旧版 hotpack_meta (packVersion < 14) 平滑升级至 v14（v18.1.0 十二维国家精神辞典 + 360+ 中国城市志 + 26 条深度史实事件）
+        # 同步将旧版 hotpack_meta (packVersion < 16) 平滑升级至 v16（v22.0.0 全量 2.07 GB 306 项广州专线直连）
         hp_row = DB.execute("SELECT v FROM kv_store WHERE k = 'hotpack_meta'").fetchone()
         if hp_row:
             try:
                 hp_meta = json.loads(hp_row["v"])
-                if int(hp_meta.get("packVersion", 0)) < 14:
+                if int(hp_meta.get("packVersion", 0)) < 16:
                     DB.execute(
                         "UPDATE kv_store SET v = ?, updated_at = ? WHERE k = 'hotpack_meta'",
                         (
                             json.dumps(
                                 {
-                                    "packVersion": 14,
-                                    "releaseTag": "v18.1.0 · HotPack v14（十二维国家精神百科 + 360+ 城市志 + 热规则 v36 + 全量 2.27 GB）",
-                                    "summary": "全量 14 模块 2.27 GB：新增 45+ 十二维史实国家精神与 26 条多分支事件史料辞典 + 360+ 中国抗战关隘/铁道重镇与 7,289 座净化全球城市大典 + v36 热更规则 + 12 历史剧本 60K/120K 真实 GIS 边界与高清交响画卷",
+                                    "packVersion": 16,
+                                    "releaseTag": "v16.0 · v22.0.0 模块化资料片（广州服务器直连专线 × 2.07 GB 全量 306 项）",
+                                    "summary": "全量 8 模块 306 项 2.07 GB：广州直连 206 断点续传专线 + 16+ 史诗剧本（含热更剧本与 459 条 DAG 校验事件包）+ 60K/120K 拓扑、25.6K 地形瓦片与工作室交响母带",
                                 },
                                 ensure_ascii=False,
                             ),
@@ -1501,18 +1501,21 @@ def rebuild_hotpack_manifest(bump_version: bool = False, tag: Optional[str] = No
                 raw_cdns = item.get("cdnUrls") or _cdn_urls_for_hotpack_rel(rel)
                 top_dir = rel.split("/", 1)[0].lower() if "/" in rel else ""
                 is_external_rel = top_dir in ("hdmeshes", "relieftiles", "encyclopedia", "eraunits", "eventscrolls", "generalportraits", "audiohd", "eras45")
+                primary_asset_url = f"{ASSET_CDN_BASE}/{urllib.parse.quote(rel, safe='/')}" if ASSET_CDN_BASE else ""
                 cdns = [
                     u for u in raw_cdns
                     if isinstance(u, str)
                     and "lieguoji-edge.pages.dev" not in u.lower()
                     and "ghfast.top" not in u.lower()
-                    and not (is_external_rel and "/api/v1/hotpack/" in u)
+                    and (not (is_external_rel and "/api/v1/hotpack/" in u) or (ASSET_CDN_BASE and u.startswith(ASSET_CDN_BASE)))
                 ]
+                if primary_asset_url and primary_asset_url not in cdns:
+                    cdns.insert(0, primary_asset_url)
                 # 注入香港极速节点 hk.gh-proxy.org（紧随 cdn.gh-proxy.org 后），双保险提速国内拉取
                 if is_external_rel and cdns and not any("hk.gh-proxy.org" in u for u in cdns):
-                    for u in list(cdns):
+                    for idx_u, u in enumerate(list(cdns)):
                         if u.startswith("https://cdn.gh-proxy.org/"):
-                            cdns.insert(1, u.replace("https://cdn.gh-proxy.org/", "https://hk.gh-proxy.org/", 1))
+                            cdns.insert(idx_u + 1, u.replace("https://cdn.gh-proxy.org/", "https://hk.gh-proxy.org/", 1))
                             break
                 entry = {"path": rel, "module": mod_id, "size": sz, "sha256": sha}
                 if cdns:
@@ -1534,6 +1537,8 @@ def rebuild_hotpack_manifest(bump_version: bool = False, tag: Optional[str] = No
             if not fp.is_file() or fp.name.startswith(".") or fp.suffix.lower() == ".mp4":
                 continue
             rel = fp.relative_to(HOTPACK_DIR).as_posix()
+            if rel == "manifest.json":
+                continue
             top_low = rel.split("/", 1)[0].lower() if "/" in rel else ""
             if top_low in (
                 "gis-basemaps-10m", "gis-historical-45eras", "gis-cities-encyclopedia",

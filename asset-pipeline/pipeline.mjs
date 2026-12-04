@@ -366,8 +366,8 @@ export function buildManifest({
   rootDir,
   contentDir = null,
   packVersion = 15,
-  releaseTag = 'v15.0 · v22.0.0 模块化典藏大资料片（COS/R2 专线）',
-  summary = '全量模块化 2.2 GB+ 零水分典藏包：支持专属 COS/R2 对象存储 CDN 直连、16 部历史剧本与热更剧本扩展、外部 JSON DAG 事件包、高精 60K/120K 拓扑、25.6K 地形瓦片与工作室交响母带',
+  releaseTag = `v${packVersion}.0 · v22.0.0 模块化典藏大资料片（直连高速专线）`,
+  summary = '全量模块化 2.07 GB 零水分典藏包（306 项）：广州服务器直连 206 断点续传专线 + 16 部历史剧本与热更剧本扩展、外部 JSON DAG 事件包、高精 60K/120K 拓扑、25.6K 地形瓦片与工作室交响母带',
   cdnBase = '',
   ghReleaseTag = 'hotpack-v7',
 }) {
@@ -400,9 +400,19 @@ export function buildManifest({
     if (cleanCdn) {
       urls.push(`${cleanCdn}/${e.relPath.split('/').map(encodeURIComponent).join('/')}`);
     }
-    const flatAsset = e.relPath.replaceAll('/', '__');
-    for (const m of FALLBACK_GH_MIRRORS) {
-      urls.push(`${m}/${ghReleaseTag}/${encodeURIComponent(flatAsset)}`);
+    if (e.module === 'content' && e.relPath.startsWith('Content/')) {
+      const contentRel = e.relPath.slice('Content/'.length).split('/').map(encodeURIComponent).join('/');
+      urls.push(
+        `https://cdn.jsdelivr.net/gh/Ethanhui6/lieguoji-web@main/server-deploy/platform/hotpack-content/${contentRel}`,
+        `https://cdn.gh-proxy.org/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-content/${contentRel}`,
+        `https://edgeone.gh-proxy.com/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-content/${contentRel}`,
+        `https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-content/${contentRel}`,
+      );
+    } else {
+      const flatAsset = e.relPath.replaceAll('/', '__');
+      for (const m of FALLBACK_GH_MIRRORS) {
+        urls.push(`${m}/${ghReleaseTag}/${encodeURIComponent(flatAsset)}`);
+      }
     }
 
     manifestFiles.push({
@@ -654,6 +664,8 @@ async function main() {
       rootDir: opts.root || (fs.existsSync(defaultBuildRoot) ? defaultBuildRoot : null),
       contentDir: opts['content-dir'] || defaultContentDir,
       packVersion: Number(opts['pack-version'] || 15),
+      releaseTag: opts['release-tag'] || undefined,
+      summary: opts['summary'] || undefined,
       cdnBase: opts['cdn-base'] || process.env.LGJ_ASSET_CDN_BASE || '',
       ghReleaseTag: opts['gh-tag'] || 'hotpack-v7',
     });

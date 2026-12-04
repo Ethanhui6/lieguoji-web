@@ -830,6 +830,12 @@ public enum HistoricalScenarios {
         }
 
         // 5. 全局最近对优先分配（按距离由近到远撮合，杜绝邻州按数组顺序抢走东京/京都/柏林/巴黎/北京等核心真城名！）
+        // v23.0.0：接入 `EraCityNameResolver` 跨时代古今地名自动映射，杜绝古代/近代剧本出现穿越的现代地名！
+        let eraYear = scenario.year
+        @inline(__always) func eraCity(_ raw: String) -> String {
+            EraCityNameResolver.resolve(raw, year: eraYear)
+        }
+
         func assignClosestPairsFromCurated(_ list: [(name: String, lon: Double, lat: Double)], maxDeg: Double) {
             for _ in 0..<2 {
                 var pairs = [(ri: Int, name: String, dist: Double)]()
@@ -837,11 +843,13 @@ public enum HistoricalScenarios {
                     let g = provGeo[ri]
                     var bestName = ""
                     var bestDist = maxDeg
-                    for item in list where !usedNames.contains(item.name) {
+                    for item in list {
+                        let resolved = eraCity(item.name)
+                        guard !usedNames.contains(resolved) else { continue }
                         let d = geoDist(g.lon, g.lat, item.lon, item.lat)
                         if d < bestDist {
                             bestDist = d
-                            bestName = item.name
+                            bestName = resolved
                         }
                     }
                     if !bestName.isEmpty {
@@ -910,7 +918,9 @@ public enum HistoricalScenarios {
                     let pref = (own >= 0 && own < nationPrefISOs.count) ? nationPrefISOs[own] : []
                     var bestName = ""
                     var bestScore = Double.infinity
-                    for c in filteredGlobalCities where !usedNames.contains(c.n) {
+                    for c in filteredGlobalCities {
+                        let resolved = eraCity(c.n)
+                        guard !usedNames.contains(resolved) else { continue }
                         let d = geoDist(g.lon, g.lat, c.lon, c.lat)
                         guard d <= maxDeg else { continue }
                         let popBoost = max(0.0, log10(max(1000.0, c.pop)) - 3.0) * 0.045
@@ -919,7 +929,7 @@ public enum HistoricalScenarios {
                         let score = d - min(0.24, popBoost + capBoost) - isoBonus
                         if score < bestScore {
                             bestScore = score
-                            bestName = c.n
+                            bestName = resolved
                         }
                     }
                     if !bestName.isEmpty {
@@ -954,11 +964,13 @@ public enum HistoricalScenarios {
         func pickNearestFromCurated(_ list: [(name: String, lon: Double, lat: Double)], lon: Double, lat: Double, maxDeg: Double) -> String? {
             var bestName: String? = nil
             var bestDist = maxDeg
-            for item in list where !usedNames.contains(item.name) {
+            for item in list {
+                let resolved = eraCity(item.name)
+                guard !usedNames.contains(resolved) else { continue }
                 let d = geoDist(lon, lat, item.lon, item.lat)
                 if d < bestDist {
                     bestDist = d
-                    bestName = item.name
+                    bestName = resolved
                 }
             }
             return bestName
@@ -969,7 +981,9 @@ public enum HistoricalScenarios {
             let pref = (ownerIndex >= 0 && ownerIndex < nationPrefISOs.count) ? nationPrefISOs[ownerIndex] : []
             var bestName: String? = nil
             var bestScore = Double.infinity
-            for c in filteredGlobalCities where !usedNames.contains(c.n) {
+            for c in filteredGlobalCities {
+                let resolved = eraCity(c.n)
+                guard !usedNames.contains(resolved) else { continue }
                 let d = geoDist(lon, lat, c.lon, c.lat)
                 guard d <= maxDeg else { continue }
                 let popBoost = max(0.0, log10(max(1000.0, c.pop)) - 3.0) * 0.045
@@ -978,7 +992,7 @@ public enum HistoricalScenarios {
                 let score = d - min(0.24, popBoost + capBoost) - isoBonus
                 if score < bestScore {
                     bestScore = score
-                    bestName = c.n
+                    bestName = resolved
                 }
             }
             return bestName
@@ -1044,7 +1058,7 @@ public enum HistoricalScenarios {
             // v18.0.0 彻底杜绝「地区14 / 郡18 / 国45」数字编号：无精确城市命中时依次回退全球真城库、文化名城池与真实相邻方位名城
             if picked == nil {
                 for c in globalCities {
-                    let clean = NamingCatalog.sanitizeMapCityName(c.n)
+                    let clean = eraCity(NamingCatalog.sanitizeMapCityName(c.n))
                     if !clean.isEmpty && !usedNames.contains(clean) {
                         picked = clean
                         break

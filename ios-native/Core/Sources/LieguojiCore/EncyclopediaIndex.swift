@@ -110,7 +110,7 @@ public final class EncyclopediaIndex: @unchecked Sendable {
 
         // 3. 历史事件（核心库 + 资料片专属 + 外部热更）
         var seenEvents = Set<String>()
-        for ev in HistoricalEvents.allEvents + HistoricalScenarios.expansionScenarioEvents {
+        for ev in HistoricalEvents.allEvents {
             guard seenEvents.insert(ev.id).inserted else { continue }
             built.append(Entry(
                 id: "ev:\(ev.id)",
@@ -123,19 +123,49 @@ public final class EncyclopediaIndex: @unchecked Sendable {
             eventCount += 1
         }
 
-        // 4. 全球纯净中文城市坐标志（自动接管内置 4,200+ 或热更 7,289+ 净化大典）
+        // 4. 全球纯净中文城市坐标志（自动接管内置 4,200+ 或热更 7,289+ 净化大典，并融合 v23 跨时代古今别名沿革）
         var seenCities = Set<String>()
+        var coveredLineageModernNames = Set<String>()
         for c in HistoricalBasemaps.globalCities() {
             let clean = NamingCatalog.sanitizeMapCityName(c.n)
             guard !clean.isEmpty, seenCities.insert("\(clean)|\(c.iso)").inserted else { continue }
             let coord = String(format: "%.2f°E, %.2f°N", c.lon, c.lat)
+            if let lineage = EraCityNameResolver.lineage(for: clean) {
+                coveredLineageModernNames.insert(lineage.modernName)
+                let aliasList = lineage.allDistinctNames.filter { $0 != clean }.joined(separator: " / ")
+                let sub = aliasList.isEmpty
+                    ? "\(c.iso.uppercased()) · \(coord)"
+                    : "古今别名：\(aliasList) · \(coord)"
+                let sum = "\(lineage.note) 沿革：\(lineage.evolutionText)"
+                built.append(Entry(
+                    id: "ct:\(c.iso):\(clean)",
+                    kind: .city,
+                    title: clean,
+                    subtitle: sub,
+                    summary: sum,
+                    eraTag: aliasList.isEmpty ? c.iso.uppercased() : aliasList
+                ))
+            } else {
+                built.append(Entry(
+                    id: "ct:\(c.iso):\(clean)",
+                    kind: .city,
+                    title: clean,
+                    subtitle: "\(c.iso.uppercased()) · \(coord)",
+                    summary: c.cap > 0 ? "历史核心都城/战略枢纽（\(coord)）" : "历史州郡名城（\(coord)）",
+                    eraTag: c.iso.uppercased()
+                ))
+            }
+            cityCount += 1
+        }
+        for lineage in EraCityNameResolver.allLineages where !coveredLineageModernNames.contains(lineage.modernName) {
+            let aliasList = lineage.allDistinctNames.filter { $0 != lineage.modernName }.joined(separator: " / ")
             built.append(Entry(
-                id: "ct:\(c.iso):\(clean)",
+                id: "ct:ERA:\(lineage.modernName)",
                 kind: .city,
-                title: clean,
-                subtitle: "\(c.iso.uppercased()) · \(coord)",
-                summary: c.cap > 0 ? "历史核心都城/战略枢纽（\(coord)）" : "历史州郡名城（\(coord)）",
-                eraTag: c.iso.uppercased()
+                title: lineage.modernName,
+                subtitle: aliasList.isEmpty ? "跨时代历史名城" : "古今别名：\(aliasList)",
+                summary: "\(lineage.note) 沿革：\(lineage.evolutionText)",
+                eraTag: aliasList.isEmpty ? "历史名城" : aliasList
             ))
             cityCount += 1
         }

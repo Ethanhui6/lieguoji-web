@@ -417,7 +417,18 @@ extension HistoricalEvents {
 
     private static let catalogLock = NSLock()
     private static var externalEventOverrides: [String: EventSpec] = [:]
-    private static let builtinCatalog: ResolvedCatalog = buildCatalog(from: expandedEvents)
+    private static let allBuiltinEvents: [EventSpec] = {
+        var out = [EventSpec]()
+        var seen = Set<String>()
+        let sources = expandedEvents + HistoricalScenarios.allExpansionScenarioEvents
+        out.reserveCapacity(sources.count)
+        for ev in sources where seen.insert(ev.id).inserted {
+            out.append(ev)
+        }
+        return out
+    }()
+
+    private static let builtinCatalog: ResolvedCatalog = buildCatalog(from: allBuiltinEvents)
     private static var activeCatalogCache: ResolvedCatalog? = nil
 
     private static func buildCatalog(from list: [EventSpec]) -> ResolvedCatalog {
@@ -489,11 +500,11 @@ extension HistoricalEvents {
             mergedOverrides[ev.id] = ev
         }
 
-        // 按内置顺序保留并覆盖同 ID，新增事件按 ID 字典序确定性追加
+        // 按内置顺序保留并覆盖同 ID，新增事件按 ID 字典序确定性追加（覆盖全部核心与资料片内置事件）
         var merged = [EventSpec]()
-        merged.reserveCapacity(expandedEvents.count + mergedOverrides.count)
+        merged.reserveCapacity(allBuiltinEvents.count + mergedOverrides.count)
         var consumed = Set<String>()
-        for base in expandedEvents {
+        for base in allBuiltinEvents {
             if let ov = mergedOverrides[base.id] {
                 merged.append(ov)
                 consumed.insert(base.id)

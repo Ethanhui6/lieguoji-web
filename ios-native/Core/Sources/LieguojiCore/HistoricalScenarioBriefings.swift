@@ -202,6 +202,93 @@ extension HistoricalScenarios {
                     RecommendedFaction(id: "russia_1870", name: "俄罗斯帝国", tag: "黑海破局", difficulty: 3, tip: "趁西欧大战废除黑海禁令，南向巴尔干重振沙俄雄威"),
                 ]
             ),
+            ScenarioBriefing(
+                scenarioId: "chunqiu_632bce",
+                preface: "晋文公重耳复国践行退避三舍之诺，与强楚决战城濮，开启春秋百年晋楚争霸与秦晋崤函风云。",
+                keyFocus: "退避三舍 · 践土会盟 · 秦晋崤之战 · 吴越东南崛起",
+                difficultyStars: 3,
+                recommended: [
+                    RecommendedFaction(id: "jin_632", name: "晋国", tag: "尊王霸主", difficulty: 2, tip: "退避三舍诱敌决战城濮，践土会盟统御中原诸侯"),
+                    RecommendedFaction(id: "chu_632", name: "楚国", tag: "问鼎中原", difficulty: 3, tip: "依托江汉广土重整军政，北争郑宋打破晋霸"),
+                    RecommendedFaction(id: "qin_632", name: "秦国", tag: "西霸关中", difficulty: 3, tip: "东伺崤函西抚戎狄，趁晋楚相持虎视中原"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "hanwu_133bce",
+                preface: "文景七十年积蓄化作大汉长锋，卫青霍去病驰骋河套河西，张骞凿空丝路，汉武盛世由此启幕。",
+                keyFocus: "马邑启衅 · 卫青收河套 · 霍去病定河西 · 张骞通西域",
+                difficultyStars: 3,
+                recommended: [
+                    RecommendedFaction(id: "han_133", name: "大汉帝国", tag: "卫霍天军", difficulty: 2, tip: "先克河套河西联乌孙，再水陆南下荡平百越"),
+                    RecommendedFaction(id: "xiongnu_133", name: "匈奴帝国", tag: "控弦铁骑", difficulty: 4, tip: "死守祁连河西走廊，发挥机动骑射拖垮汉军后勤"),
+                    RecommendedFaction(id: "nanyue_133", name: "南越国", tag: "岭南雄藩", difficulty: 4, tip: "坐拥番禺交趾海贸，趁汉匈激战积蓄南疆实力"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "wudai_936",
+                preface: "燕云十六州易手致华北门户洞开，中原五代更迭与江南十国并立交织出最波澜壮阔的乱世棋局。",
+                keyFocus: "燕云风云 · 南唐平闽楚 · 高平整军 · 钱氏保境安民",
+                difficultyStars: 4,
+                recommended: [
+                    RecommendedFaction(id: "later_jin_936", name: "后晋", tag: "中原中枢", difficulty: 4, tip: "整编禁军先定淮南再图幽云，终结五代纷乱"),
+                    RecommendedFaction(id: "liao_936", name: "大辽帝国", tag: "契丹铁骑", difficulty: 2, tip: "据燕云十六州南牧中原，威压五代群雄"),
+                    RecommendedFaction(id: "southern_tang_936", name: "南唐", tag: "江南富庶", difficulty: 3, tip: "凭江淮财赋吞并闽楚，固守长江伺机北伐"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "opium_1840",
+                preface: "虎门销烟与蒸汽炮舰碰撞出三千年未有之大变局，清廷、江户幕府与亚洲诸国迎来近代化生死大考。",
+                keyFocus: "虎门炮台 · 蒸汽舰队溯江 · 江宁抉择 · 幕府开眼警醒",
+                difficultyStars: 4,
+                recommended: [
+                    RecommendedFaction(id: "qing_1840", name: "大清帝国", tag: "御侮自强", difficulty: 5, tip: "固守珠江与长江门户，提前师夷长技改写近代史"),
+                    RecommendedFaction(id: "uk_1840", name: "大英帝国", tag: "日不落海权", difficulty: 2, tip: "凭蒸汽战舰机动直插江淮咽喉，速战定鼎远东商权"),
+                    RecommendedFaction(id: "tokugawa_1840", name: "江户幕府", tag: "先觉维新", difficulty: 3, tip: "借战报警醒提前兴办洋学火炮，抢占东亚近代先机"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "jiawu_1894",
+                preface: "黄海大东沟铁甲巨炮轰鸣，北洋水师与明治联合舰队赌上国运一战，远东列强虎视辽东半岛。",
+                keyFocus: "大东沟海战 · 平壤鸭绿江 · 威海卫血战 · 三国干涉还辽",
+                difficultyStars: 4,
+                recommended: [
+                    RecommendedFaction(id: "qing_1894", name: "大清帝国", tag: "逆转甲午", difficulty: 4, tip: "补齐弹药保住黄海制海权，依托旅顺威海反击朝鲜"),
+                    RecommendedFaction(id: "japan_1894", name: "大日本帝国", tag: "速决朝鲜", difficulty: 2, tip: "速胜海战直插旅顺威海，须防沙俄联合列强干涉"),
+                    RecommendedFaction(id: "russia_1894", name: "俄罗斯帝国", tag: "远东博弈", difficulty: 3, tip: "把握三国干涉窗口，借外交与铁路掌控东北亚"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "beifa_1927",
+                preface: "北伐铁军饮马长江，奉系安国军雄踞京津关外，晋绥、西北、桂川滇疆各派势力合纵连横逐鹿中原。",
+                keyFocus: "龙潭保卫战 · 晋绥易帜 · 四路二次北伐 · 东北易帜",
+                difficultyStars: 3,
+                recommended: [
+                    RecommendedFaction(id: "nra_1927", name: "国民政府", tag: "北伐铁军", difficulty: 2, tip: "稳住龙潭联合晋桂西北四路北进，促成全国统一"),
+                    RecommendedFaction(id: "fengtian_1927", name: "安国军政府", tag: "关外重工", difficulty: 3, tip: "凭沈阳兵工厂与京津铁路内线优势各个击破南军"),
+                    RecommendedFaction(id: "shanxi_1927", name: "晋绥政权", tag: "三晋天险", difficulty: 3, tip: "坐守娘子关表里山河，择机出兵左右华北战局"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "liberation_1946",
+                preface: "从孟良崮运动歼敌、千里跃进大别山到辽沈淮海平津三大决战与百万雄师渡江，波澜壮阔的新纪元由此定鼎。",
+                keyFocus: "孟良崮大捷 · 跃进大别山 · 三大战役 · 百万雄师过大江",
+                difficultyStars: 3,
+                recommended: [
+                    RecommendedFaction(id: "cpc_1946", name: "中国共产党解放区", tag: "运动歼敌", difficulty: 3, tip: "集中优势兵力各个歼敌，巩固东北重工推进三大战役"),
+                    RecommendedFaction(id: "roc_1946", name: "中华民国国民政府", tag: "重镇防线", difficulty: 4, tip: "严防兵力分散孤军深入，力保东北锦州与徐州铁路线"),
+                ]
+            ),
+            ScenarioBriefing(
+                scenarioId: "cuban_1962",
+                preface: "十三日核悬崖屏息凝视，美苏舰队在加勒比海寸步不让；雪域高原、欧陆铁幕与两弹一星交织冷战巅峰。",
+                keyFocus: "加勒比海隔离 · 黑色星期六密约 · 喜马拉雅反击 · 两弹一星",
+                difficultyStars: 3,
+                recommended: [
+                    RecommendedFaction(id: "usa_1962", name: "美利坚合众国", tag: "海空核盾", difficulty: 2, tip: "把握隔离封锁与外交红线，依托北约与全球舰队掌局"),
+                    RecommendedFaction(id: "ussr_1962", name: "苏联", tag: "战略火箭", difficulty: 3, tip: "借古巴筹码换取土耳其撤弹，稳固华约欧陆铁幕"),
+                    RecommendedFaction(id: "prc_1962", name: "中华人民共和国", tag: "两弹一星", difficulty: 4, tip: "打赢边防反击、加速突破两弹一星，独立撬动世界大三角"),
+                ]
+            ),
         ]
         return Dictionary(uniqueKeysWithValues: items.map { ($0.scenarioId, $0) })
     }()

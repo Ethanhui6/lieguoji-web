@@ -50,7 +50,7 @@ final class V220M3OverhaulTests: XCTestCase {
 
         XCTAssertEqual(HistoricalScenarios.officialScenarios.count, 12, "既有 12 部 GIS 核心剧本保持不变")
         XCTAssertEqual(HistoricalScenarios.expansionScenarios.count, 4, "M3 应内置 4 部全新旗舰资料片剧本")
-        XCTAssertEqual(HistoricalScenarios.allScenarios.count, 16)
+        XCTAssertGreaterThanOrEqual(HistoricalScenarios.allScenarios.count, 16)
 
         let newIds = ["rome_218bce", "crusades_1187", "ming_qing_1644", "europe_1870"]
         for id in newIds {
@@ -61,8 +61,7 @@ final class V220M3OverhaulTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(evs.count, 6, "新剧本 \(id) 至少应拥有 6 条专属历史事件")
         }
 
-        let combined = HistoricalEvents.allEvents + HistoricalScenarios.expansionScenarioEvents
-        let report = HistoricalEvents.validateCatalog(events: combined)
+        let report = HistoricalEvents.validateCatalog()
         print("M3_FULL_EVENT_DAG total=\(report.totalEvents) situation=\(report.situationCount) causal=\(report.causalCount) chronicle=\(report.chronicleCount) maxDepth=\(report.maxDagDepth) errors=\(report.errors.count) warnings=\(report.warnings.count)")
         for iss in report.issues {
             print("  DAG_ISSUE [\(iss.severity.rawValue)/\(iss.code)] \(iss.eventId): \(iss.message)")
@@ -122,11 +121,12 @@ final class V220M3OverhaulTests: XCTestCase {
         let scJSON = try String(contentsOf: contentDir.appendingPathComponent("historical-scenarios-v22.json"), encoding: .utf8)
         let evJSON = try String(contentsOf: contentDir.appendingPathComponent("events-pack-v22.json"), encoding: .utf8)
 
+        let baseCount = HistoricalScenarios.allScenarios.count
         let svc = EngineService()
         let scSnap = svc.dispatch(.loadExternalScenarios(packJSON: scJSON))
         XCTAssertTrue(scSnap.ok, "真实 HotPack v15 外部剧本包加载失败：\(scSnap.reason)")
         XCTAssertEqual(HistoricalScenarios.externalScenarioCount, 1)
-        XCTAssertEqual(HistoricalScenarios.allScenarios.count, 17)
+        XCTAssertEqual(HistoricalScenarios.allScenarios.count, baseCount + 1)
 
         let justinian = try XCTUnwrap(HistoricalScenarios.scenario(id: "mediterranean_533"))
         XCTAssertEqual(justinian.nations.count, 6)

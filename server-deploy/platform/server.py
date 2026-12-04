@@ -103,16 +103,16 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "22.0.0"
-DEFAULT_LATEST_BUILD = 230
+DEFAULT_LATEST_VERSION = "23.0.0"
+DEFAULT_LATEST_BUILD = 231
 DEFAULT_RELEASE_NOTES: list[str] = [
-    "【M3 模块化 2.2GB+ 资料片管线 × 4 部全新旗舰史诗剧本（16+ 可玩剧本）】新增《第二次布匿战争》《赫丁风云·第三次十字军东征》《甲申鼎革·明清易代》《铁血宰相·普法战争》四大全新剧本及 24 条专属战局/因果事件，全线自动接入三层行政锚点拓扑引擎。",
-    "【独立 `asset-pipeline/` 质检与 COS/R2 对象存储上传管线 × 外部剧本/事件热更直挂】零依赖支持 Magic Bytes / 分片上限 / DAG 环路静态质检、HotPack v15 SHA-256 清单生成与腾讯云 COS / Cloudflare R2 AWS SigV4 增量同步；客户端热更自动挂载外部 JSON 剧本与事件包，并新增单模块精准卸载释放空间。",
-    "【零依赖多时代高速百科索引 `EncyclopediaIndex` × 纯本机 0ms 零卡顿体系收官】毫秒级检索全球纯净中文城池、历代名将、16+ 历史剧本、459+ DAG 历史事件与 12 维国家精神，v19–v22 四阶段全面重构圆满收官。",
+    "【24 部全史诗真实行政区划剧本正式满配 × 40 条全新深度 DAG 事件】新增《春秋争霸》《汉武大帝》《五代十国》《鸦片战争》《甲午风云》《北伐中原》《解放战争》《古巴导弹危机》8 大旗舰剧本，内置官方剧本达 24 部（+热更 25+ 部），全库事件突破 499+ 条 0 错 0 警告。",
+    "【跨时代古今地名自动映射引擎 `EraCityNameResolver`】按剧本年份自动渲染当朝真实城名（蓟城/燕京/北平/长安/盛京/奉天/临安/江户/君士坦丁堡/列宁格勒/斯大林格勒/柯尼斯堡/但泽），告别现代地名穿越古代剧本。",
+    "【局内宋韵「史典速查」全典实装 × 广州 2.07 GB 专线直连】「史记」抽屉上线离线毫秒级跨时代百科检索，修复每日事件字典重复拷贝热路径开销，全量 306 项热更资产直连广州 206 断点续传专线。",
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
-    "version": 39,
+    "version": 40,
     "notice": "",
     "computeHost": COMPUTE_HOST,
     "assetCDNBase": ASSET_CDN_BASE,
@@ -623,9 +623,9 @@ DEFAULT_RELEASE: dict[str, Any] = {
     "webDownloadUrl": f"http://{PUBLIC_HOST}/download",
     "releaseNotes": list(DEFAULT_RELEASE_NOTES),
     "hotpatch": {
-        "patchVersion": 39,
+        "patchVersion": 40,
         "updatedAt": int(time.time() * 1000),
-        "summary": "v22.0.0 广州直连专线 × HotPack v16（2.07 GB 全量 306 项零限速断点续传）",
+        "summary": "v23.0.0 24部全史诗剧本 × 跨时代古今地名 × 广州直连 2.07 GB 专线",
         "sha256": compute_hotpatch_sha(DEFAULT_HOTPATCH_CONFIG),
         "config": DEFAULT_HOTPATCH_CONFIG,
     },

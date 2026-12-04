@@ -312,13 +312,13 @@ struct HistoricalAtlasBrowserView: View {
         let modern = list.filter { $0.year >= 1900 }
         var buckets: [ScenarioEraBucket] = []
         if !modern.isEmpty {
-            buckets.append(ScenarioEraBucket(id: "modern", title: "近现代风云（1914–1950）", subtitle: "抗战 · 二战 · 一战 · 冷战", items: modern))
+            buckets.append(ScenarioEraBucket(id: "modern", title: "近现代风云（1914–1962）", subtitle: "一战 · 北伐 · 抗战 · 二战 · 解放 · 古巴危机", items: modern))
         }
         if !earlyModern.isEmpty {
-            buckets.append(ScenarioEraBucket(id: "early", title: "列强与鼎革（1560–1870）", subtitle: "日本战国 · 明清易代 · 拿破仑 · 普法战争", items: earlyModern))
+            buckets.append(ScenarioEraBucket(id: "early", title: "列强与鼎革（1560–1894）", subtitle: "战国 · 明清易代 · 拿破仑 · 鸦片 · 普法 · 甲午", items: earlyModern))
         }
         if !ancient.isEmpty {
-            buckets.append(ScenarioEraBucket(id: "ancient", title: "古史与地中海卷（前260–1187）", subtitle: "战国 · 布匿战争 · 三国 · 盛唐 · 宋金 · 十字军", items: ancient))
+            buckets.append(ScenarioEraBucket(id: "ancient", title: "上古与中古卷（前632–1187）", subtitle: "春秋 · 战国 · 布匿 · 汉武 · 三国 · 盛唐 · 五代 · 宋金 · 十字军", items: ancient))
         }
         return buckets
     }

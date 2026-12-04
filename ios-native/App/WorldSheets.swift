@@ -1018,6 +1018,12 @@ struct ChronicleSheet: View {
     @State private var trackerItems: [HistoricalEvents.EventStatusSnapshot] = []
     @State private var trackerLoaded = false
     @State private var trackerKindFilter: String = "all"
+    /// v23.0.0 局内「史典速查」多时代高速百科（剧本 / 古今城池 / 历史事件 / 国家精神 / 历代名将）
+    @State private var encQuery: String = ""
+    @State private var encKind: String = "all"
+    @State private var encResults: [EncyclopediaIndex.Entry] = []
+    @State private var encStats: EncyclopediaIndex.IndexStats = EncyclopediaIndex.shared.stats
+    @State private var encReady: Bool = false
 
     private enum HistoricalFreedomOption: String, CaseIterable, Identifiable {
         case strict
@@ -1088,13 +1094,15 @@ struct ChronicleSheet: View {
             LazyVStack(alignment: .leading, spacing: 20) {
                 SheetHeader(title: "史记", subtitle: model.state?.dateText, seal: "史")
 
-                ChipPicker(items: [("annals", "编年大事"), ("tracker", "风云推演台"), ("era", "兴衰长卷")], selection: $page)
+                ChipPicker(items: [("annals", "编年大事"), ("tracker", "风云推演台"), ("era", "兴衰长卷"), ("encyclopedia", "史典速查")], selection: $page)
                     .padding(.horizontal, Theme.Layout.pageInset)
 
                 if page == "annals" {
                     ViewBoundary { annalsBody }
                 } else if page == "tracker" {
                     ViewBoundary { trackerBody }
+                } else if page == "encyclopedia" {
+                    ViewBoundary { encyclopediaBody }
                 } else {
                     ViewBoundary { eraOverviewBody }
                 }
@@ -1117,7 +1125,15 @@ struct ChronicleSheet: View {
                 let res = await model.historicalEventStatuses()
                 trackerItems = res.items
                 trackerLoaded = true
+            } else if page == "encyclopedia" {
+                await refreshEncyclopedia()
             }
+        }
+        .onChange(of: encQuery) { _, _ in
+            if page == "encyclopedia" { Task { await refreshEncyclopedia() } }
+        }
+        .onChange(of: encKind) { _, _ in
+            if page == "encyclopedia" { Task { await refreshEncyclopedia() } }
         }
     }
 
@@ -1487,7 +1503,7 @@ struct ChronicleSheet: View {
                         Text("当前为自由演义世界")
                             .font(Theme.serif(15.5))
                             .foregroundStyle(Theme.ink)
-                        Text("风云推演台实时追踪 12 部官方历史剧本的占城、战线与季节形势条件；若开启官方史诗剧本，此处将逐条列示待发大事进度。")
+                        Text("风云推演台实时追踪 \(HistoricalScenarios.allScenarios.count) 部官方历史剧本的占城、战线与季节形势条件；若开启官方史诗剧本，此处将逐条列示待发大事进度。")
                             .font(Theme.caption)
                             .foregroundStyle(Theme.ink2)
                             .lineSpacing(4)
@@ -1527,6 +1543,141 @@ struct ChronicleSheet: View {
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
+        }
+    }
+
+    private func refreshEncyclopedia() async {
+        let q = encQuery
+        let kindRaw = encKind
+        let hotRoot = HotPackManager.rootURL
+        let out = await Task.detached(priority: .userInitiated) { () -> (EncyclopediaIndex.IndexStats, [EncyclopediaIndex.Entry]) in
+            var st = EncyclopediaIndex.shared.stats
+            if st.totalEntries == 0 {
+                st = EncyclopediaIndex.shared.rebuild(hotPackRoot: hotRoot)
+            }
+            let k = EncyclopediaIndex.EntryKind(rawValue: kindRaw)
+            let hits = EncyclopediaIndex.shared.search(query: q, kind: k, limit: 40)
+            return (st, hits)
+        }.value
+        encStats = out.0
+        encResults = out.1
+        encReady = true
+    }
+
+    private func encKindBadge(_ kind: EncyclopediaIndex.EntryKind) -> (String, Color) {
+        switch kind {
+        case .scenario: return ("剧本", Theme.seal)
+        case .city: return ("城池", Theme.jade)
+        case .event: return ("大事", Theme.gold)
+        case .spirit: return ("精神", Theme.ink)
+        case .figure: return ("人物", Theme.ink2)
+        }
+    }
+
+    @ViewBuilder
+    private var encyclopediaBody: some View {
+        VStack(alignment: .leading, spacing: Theme.Layout.stackGap) {
+            VStack(alignment: .leading, spacing: 10) {
+                EditorialSectionHeader(
+                    title: "五千年古今史典",
+                    icon: .chronicle,
+                    trailing: encReady ? "已录 \(encStats.totalEntries) 条" : "索引中"
+                )
+                HStack(spacing: 10) {
+                    InkIcon(glyph: .search, size: 15)
+                        .foregroundStyle(Theme.ink2)
+                    TextField("搜古今城名（如 奉天/长安/君士坦丁堡）、剧本、事件或名将…", text: $encQuery)
+                        .font(Theme.body)
+                        .foregroundStyle(Theme.ink)
+                        .textInputAutocapitalization(.never)
+                        .disableAutocorrection(true)
+                    if !encQuery.isEmpty {
+                        Button {
+                            encQuery = ""
+                        } label: {
+                            InkIcon(glyph: .close, size: 14)
+                                .foregroundStyle(Theme.ink2)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.75))
+
+                ChipPicker(
+                    items: [
+                        ("all", "全典"),
+                        ("scenario", "剧本(\(encStats.scenarioCount))"),
+                        ("city", "城池古今名"),
+                        ("event", "大事(\(encStats.eventCount))"),
+                        ("spirit", "国家精神"),
+                        ("figure", "人物"),
+                    ],
+                    selection: $encKind
+                )
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+
+            VStack(alignment: .leading, spacing: 10) {
+                if !encReady {
+                    Text("正在构建跨时代城名与史典索引…")
+                        .font(Theme.body)
+                        .foregroundStyle(Theme.ink2)
+                        .padding(Theme.Layout.cardPadding)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                } else if encResults.isEmpty {
+                    Text("未检索到匹配词条，可尝试输入「长安」「奉天」「列宁格勒」「甲午」或「布匿战争」。")
+                        .font(Theme.body)
+                        .foregroundStyle(Theme.ink2)
+                        .lineSpacing(4)
+                        .padding(Theme.Layout.cardPadding)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                } else {
+                    ForEach(encResults) { entry in
+                        let badge = encKindBadge(entry.kind)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(entry.title)
+                                    .font(Theme.serif(15.5))
+                                    .foregroundStyle(Theme.ink)
+                                    .tracking(0.6)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                Spacer(minLength: 6)
+                                Text(badge.0)
+                                    .font(Theme.caption)
+                                    .foregroundStyle(badge.1)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(badge.1.opacity(0.11), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                            }
+                            if !entry.subtitle.isEmpty {
+                                Text(entry.subtitle)
+                                    .font(Theme.caption)
+                                    .foregroundStyle(Theme.gold)
+                                    .lineLimit(2)
+                            }
+                            Text(entry.summary)
+                                .font(Theme.body)
+                                .foregroundStyle(Theme.ink2)
+                                .lineSpacing(4)
+                                .lineLimit(4)
+                        }
+                        .padding(Theme.Layout.cardPadding)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                    }
+                }
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
         }
     }
 

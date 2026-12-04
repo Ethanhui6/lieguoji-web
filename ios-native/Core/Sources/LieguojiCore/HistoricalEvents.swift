@@ -472,27 +472,13 @@ public enum HistoricalEvents {
 
     public static var allEvents: [EventSpec] { resolvedCatalog().all }
 
-    /// v16.0.0 / v21.0.0 / v22.0.0：按剧本预建 O(1) 索引表与 ID 哈希表（含 M3 资料片剧本专属事件与外部热更脚本融合）。
+    /// v16.0.0 / v21.0.0 / v22.0.0 / v23.0.0：直接复用 `resolvedCatalog()` 预构建 O(1) 缓存表（零逐日字典拷贝，含全部核心、资料片与外部热更事件）。
     private static var eventsByScenario: [String: [EventSpec]] {
-        var map = resolvedCatalog().byScenario
-        for (sid, extra) in HistoricalScenarios.expansionEventsByScenario {
-            if var existing = map[sid] {
-                let seen = Set(existing.map(\.id))
-                for ev in extra where !seen.contains(ev.id) { existing.append(ev) }
-                map[sid] = existing
-            } else {
-                map[sid] = extra
-            }
-        }
-        return map
+        resolvedCatalog().byScenario
     }
 
     public static var eventById: [String: EventSpec] {
-        var map = resolvedCatalog().byId
-        for ev in HistoricalScenarios.expansionScenarioEvents where map[ev.id] == nil {
-            map[ev.id] = ev
-        }
-        return map
+        resolvedCatalog().byId
     }
 
     // MARK: - 每日低开销检查（按剧本预索引扫描，零拖慢模拟帧）

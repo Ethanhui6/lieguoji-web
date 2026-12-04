@@ -448,7 +448,7 @@ public enum HistoricalEvents {
     /// v16.0.0 / v21.0.0：按剧本预建 O(1) 索引表与 ID 哈希表（含外部热更脚本融合）。
     private static var eventsByScenario: [String: [EventSpec]] { resolvedCatalog().byScenario }
 
-    private static var eventById: [String: EventSpec] { resolvedCatalog().byId }
+    public static var eventById: [String: EventSpec] { resolvedCatalog().byId }
 
     // MARK: - 每日低开销检查（按剧本预索引扫描，零拖慢模拟帧）
 

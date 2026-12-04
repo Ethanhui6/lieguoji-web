@@ -573,7 +573,7 @@ public enum RunWindow {
     }
 
     // MARK: The window
-    /// v16.5.0：零堆分配值类型占领跳过印记（消除每 20 帧构建 String 与遍历 relations 数组的分配开销）
+    /// v16.5.0/v25.0.0：零堆分配值类型占领跳过印记（带 WeakBox 世界引用，防止跨世界误命中！）
     struct OccupyStamp: Equatable {
         let aRev: Double
         let sieges: Int
@@ -581,7 +581,7 @@ public enum RunWindow {
         let nations: Int
         let wars: Int
     }
-    static var occupyStamp: OccupyStamp? = nil
+    static var occupyStamp: (run: WeakBox<JS>, stamp: OccupyStamp)? = nil
     @discardableResult
     public static func advance(_ r: JS, ticks: Int) -> (volleys: [Salvo], dailyPending: Bool) {
         let F = Daily.frameTicks(r), start = r.clock.tick.asInt, end = start + ticks, untilDay = (r.world.day.asInt + 1) * 120
@@ -634,11 +634,12 @@ public enum RunWindow {
                         nations: r.world.nations.length,
                         wars: r.world.statecraft.relations.asArray.reduce(0) { $1.fieldString("status") == "war" ? $0 + 1 : $0 }
                     ) : nil
-                    if curStamp == nil || curStamp != occupyStamp {
+                    let stampHit = (curStamp != nil && occupyStamp?.run.ref === r && occupyStamp?.stamp == curStamp)
+                    if !stampHit {
                         var captured = false
                         Profile.measure("w.occupy") { occupy(r, now: now, due: [], soa: getBoundarySoA(), capturedOut: &captured) }
                         if captured { boundarySoA = nil }
-                        occupyStamp = curStamp
+                        occupyStamp = curStamp.map { (WeakBox(r), $0) }
                     }
                     Profile.measure("w.frame") { Daily.reconcileAttackClock(r, Daily.frame(r, soa: getBoundarySoA()).eligible, now: now) }
                     let due = r.forceClock.deadlines.objectEntries.filter { $0.1.asNumber <= now }.map(\.0).sorted { $0.utf16.lexicographicallyPrecedes($1.utf16) }

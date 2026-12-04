@@ -54,6 +54,11 @@ public enum NativeCreation {
     /// 建一个新世界。目录（NativeEngine.loadCatalogs、OpeningGovernment.loadResources）须已载入。
     /// `worldId` 为地形文档编号（世界种子），`runId` 为局号（"fms-…"）；`progress` 报告阶段（people、armies、map）。
     public static func generate(_ o: Options, inputs x: CreationMap.Inputs, worldId: String, runId: String, progress: ((String) -> Void)? = nil) throws -> World {
+        // v25.0.0 跨局确定性修复：建世阶段统一以纯净初始态（UnitKinds.enabled = false）构建基础世界，
+        // 避免上一局残留的 `UnitKinds.enabled = true` 污染同种子第二局的初始军队/人物生成！
+        let prevUnitKinds = UnitKinds.enabled
+        UnitKinds.enabled = false
+        defer { UnitKinds.enabled = prevUnitKinds }
         let enabled = cultureIds.filter { o.cultures.isEmpty || o.cultures.contains($0) }
         let doc = x.document
         let provCap = maxProvinces(for: doc.points.count)

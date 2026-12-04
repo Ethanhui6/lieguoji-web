@@ -152,6 +152,7 @@ final class V250PerformanceAndSmoothnessTests: XCTestCase {
             return (warmState, coldState)
         }
 
+        // 不调用中间 cleanup()，直接连续跑两局以同时验证跨局全局缓存（UnitKinds.enabled / RunWindow.occupyStamp 等）零串味！
         let (runA, _) = try runFullMonth()
         let (runB, _) = try runFullMonth()
 

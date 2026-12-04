@@ -31,7 +31,7 @@ public enum DiplomacyBridge {
         return p
     }
     /// reconcileNativeDiplomacy46: each ended war counts once for its pairs (v15.0.0: weak-ref O(1) fast-path immune to ARC address reuse!).
-    private final class WeakRun { weak var ref: JS?; init(_ r: JS) { self.ref = r } }
+    final class WeakRun { weak var ref: JS?; init(_ r: JS) { self.ref = r } }
     private static var reconciledCache: (weakRun: WeakRun, endedCount: Int, doneIds: Set<Int>)?
     public static func reconcile(_ r: JS) {
         let s = r.nativeDiplomacy

@@ -3,8 +3,9 @@
 FROM swift:5.10-jammy AS builder
 WORKDIR /src
 COPY ios-native/Core ./ios-native/Core
+# 4C4G 轻量云服启用逐文件 -O 生产优化（-no-whole-module-optimization），避免 5.6MB Swift 源码 WMO 单进程突破 4GB 内存触发 Swap 颠簸
 RUN --mount=type=cache,id=lgj-swift-build,target=/src/ios-native/Core/.build \
-    swift build -c release --jobs 2 -Xswiftc -num-threads -Xswiftc 2 --product LieguojiServer --package-path ios-native/Core && \
+    swift build -c release --jobs 2 -Xswiftc -no-whole-module-optimization --product LieguojiServer --package-path ios-native/Core && \
     cp ios-native/Core/.build/release/LieguojiServer /src/LieguojiServer
 
 FROM swift:5.10-jammy-slim

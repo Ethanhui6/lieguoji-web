@@ -68,7 +68,7 @@ extension HistoricalScenarios {
             dateLabel: "公元前613年",
             body: "城濮失利后楚国痛定思痛，整肃贵族、广纳贤才、兴建芍陂农田，国力再度腾飞并北向问鼎中原。",
             effectSummary: "楚国获得长期战力、人口与内政复兴增益",
-            illustration: "scroll_chibi_208",
+            illustration: "event_chibi_208",
             actorSpecId: "chu_632", targetSpecId: "jin_632",
             choices: [
                 HistoricalEvents.Choice(title: "一鸣惊人重整江汉雄师", subtitle: "史实 · 全面复兴反攻中原", isHistorical: true, effectCode: "buff:chu_632:140:18:12:楚庄问鼎|stability:chu_632:14|manpower:chu_632:28000"),
@@ -157,7 +157,7 @@ extension HistoricalScenarios {
             dateLabel: "元鼎五年（前112年）",
             body: "漠北战定后，南越丞相吕嘉作乱抗汉。汉武帝遣伏波将军路博德、楼船将军杨仆分道南征，岭南交趾即将并入帝国直辖版图。",
             effectSummary: "大汉挥师南下南越国，或怀柔羁縻保持和平",
-            illustration: "scroll_chibi_208",
+            illustration: "event_chibi_208",
             actorSpecId: "han_133", targetSpecId: "nanyue_133",
             choices: [
                 HistoricalEvents.Choice(title: "遣伏波楼船水陆平南越", subtitle: "史实 · 置南海交趾九郡", isHistorical: true, effectCode: "war:han_133:nanyue_133|assault_city:han_133:nanyue_133:番禺|morale:han_133:10"),
@@ -210,7 +210,7 @@ extension HistoricalScenarios {
             dateLabel: "保大年间（943–951年）",
             body: "闽国与马楚陷入宗室内乱，国富民殷的南唐坐拥江淮财赋，迎来一统江南半壁的绝佳战机。",
             effectSummary: "南唐可挥师兼并闽国或巩固江淮防务",
-            illustration: "scroll_chibi_208",
+            illustration: "event_chibi_208",
             actorSpecId: "southern_tang_936", targetSpecId: "min_936",
             choices: [
                 HistoricalEvents.Choice(title: "挥师南平闽地扩土江南", subtitle: "史实 · 南唐极盛疆域", isHistorical: true, effectCode: "war:southern_tang_936:min_936|buff:southern_tang_936:100:16:12:金陵锐师"),
@@ -244,7 +244,7 @@ extension HistoricalScenarios {
             dateLabel: "显德三年（956年）",
             body: "中原王朝三度亲征淮南，水陆并进直抵长江北岸。若南唐失守淮南十四州，江南王朝便从此失去北伐纵深。",
             effectSummary: "中原王朝向南唐发起淮南决战",
-            illustration: "scroll_chibi_208",
+            illustration: "event_chibi_208",
             actorSpecId: "later_jin_936", targetSpecId: "southern_tang_936",
             choices: [
                 HistoricalEvents.Choice(title: "三征淮南饮马长江", subtitle: "史实 · 奠定一统天下之势", isHistorical: true, effectCode: "war:later_jin_936:southern_tang_936|assault_city:later_jin_936:southern_tang_936:扬州|morale:later_jin_936:14"),
@@ -281,7 +281,7 @@ extension HistoricalScenarios {
             dateLabel: "道光二十年（1840年）",
             body: "英军舰队封锁珠江口并猛攻虎门炮台。水师提督关天培誓与炮台共存亡，广州郊外三元里乡民揭竿抗击入侵，清廷必须抉择固守海防还是妥协换和。",
             effectSummary: "清朝获得珠江防务韧性与士气激励；英军面临持久海陆消耗",
-            illustration: "scroll_pearl_harbor_1941",
+            illustration: "event_pearl_harbor_1941",
             actorSpecId: "qing_1840", targetSpecId: "uk_1840",
             choices: [
                 HistoricalEvents.Choice(title: "重兵增援虎门死守岭南", subtitle: "抗战 · 激励军民固守广州", isHistorical: true, effectCode: "fortify:qing_1840:4|morale:qing_1840:14|manpower:qing_1840:30000"),
@@ -298,7 +298,7 @@ extension HistoricalScenarios {
             dateLabel: "道光二十一至二十二年",
             body: "英军凭借蒸汽明轮战舰与后装线膛步枪优势，绕开陆路重兵直插定海、吴淞与镇江，意图切断大运河漕运逼迫清廷城下之盟。",
             effectSummary: "英军对南京发动突击；清朝若守住江南则可扭转败局",
-            illustration: "scroll_midway_1942",
+            illustration: "event_midway_1942",
             actorSpecId: "uk_1840", targetSpecId: "qing_1840",
             choices: [
                 HistoricalEvents.Choice(title: "蒸汽舰队溯江直逼南京", subtitle: "史实 · 切断运河迫签和约", isHistorical: true, effectCode: "assault_city:uk_1840:qing_1840:南京|buff:uk_1840:120:18:14:蒸汽舰队制海"),
@@ -370,7 +370,7 @@ extension HistoricalScenarios {
             dateLabel: "1894年9月17日",
             body: "中日近代主力铁甲舰队在大东沟海域展开五小时惊天炮战。北洋水师巨炮厚甲却苦于弹药失配，联合舰队凭速射炮与高航速环绕猛攻，黄海制海权悬于一线。",
             effectSummary: "中日海陆主力全面交锋，双方可择定激进决战或保船固守",
-            illustration: "scroll_midway_1942",
+            illustration: "event_midway_1942",
             actorSpecId: "qing_1894", targetSpecId: "japan_1894",
             choices: [
                 HistoricalEvents.Choice(title: "破釜沉舟全力补足开花弹决战黄海", subtitle: "逆转 · 提振北洋水师战魂", isHistorical: false, effectCode: "buff:qing_1894:140:18:14:北洋铁甲血战|morale:qing_1894:16|gold:qing_1894:-400"),
@@ -405,7 +405,7 @@ extension HistoricalScenarios {
             dateLabel: "1895年2月",
             body: "日军登临山东荣成从陆路抄袭威海卫炮台，刘公岛孤悬海外。若清军守住山东半岛则北洋尚可图存，一旦失守则京津门户彻底洞开。",
             effectSummary: "山东半岛与威海卫陷入决定国运的生死攻防",
-            illustration: "scroll_pearl_harbor_1941",
+            illustration: "event_pearl_harbor_1941",
             actorSpecId: "qing_1894", targetSpecId: "japan_1894",
             choices: [
                 HistoricalEvents.Choice(title: "调集华北重兵星夜解围威海", subtitle: "逆转 · 死保北洋命脉", isHistorical: false, effectCode: "fortify:qing_1894:4|manpower:qing_1894:40000|buff:qing_1894:100:16:12:山东勤王之师"),
@@ -640,7 +640,7 @@ extension HistoricalScenarios {
             dateLabel: "1962年10月22日",
             body: "U-2侦察机证实苏联正在古巴部署 R-12 中程核导弹。白宫执委会激烈交锋：采取严密海上隔离外交施压，还是立即空袭登岛引发第三次世界大战？",
             effectSummary: "美国可选择海上隔离外交博弈，或孤注一掷对古巴动武",
-            illustration: "scroll_midway_1942",
+            illustration: "scroll_cuban_1962",
             actorSpecId: "usa_1962", targetSpecId: "cuba_1962",
             choices: [
                 HistoricalEvents.Choice(title: "宣布海上隔离并与莫斯科紧急密谈", subtitle: "史实 · 强硬施压留外交退路", isHistorical: true, effectCode: "stability:usa_1962:10|buff:usa_1962:120:16:14:加勒比海封锁舰队|gold:usa_1962:800"),

@@ -33,7 +33,7 @@ final class V9OverhaulTests: XCTestCase {
         let all = HistoricalEvents.allEvents
         XCTAssertGreaterThanOrEqual(all.count, 150, "v9.0.0 历史事件总数应达到 150+ 条，实际仅 \(all.count)")
 
-        let scenarioById = Dictionary(uniqueKeysWithValues: HistoricalScenarios.officialScenarios.map { ($0.id, $0) })
+        let scenarioById = Dictionary(uniqueKeysWithValues: HistoricalScenarios.allScenarios.map { ($0.id, $0) })
         let validScrollKeys: Set<String> = [
             "event_anschluss_1938", "event_august_storm_1945", "event_barbarossa_1941", "event_bohemia_1939",
             "event_chibi_208", "event_fall_gelb_1940", "event_fall_weiss_1939", "event_korean_war_1950",

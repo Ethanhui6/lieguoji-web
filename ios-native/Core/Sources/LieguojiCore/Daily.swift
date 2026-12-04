@@ -227,69 +227,109 @@ public enum Daily {
         var located = [String: [Armies.Located]]()
         for v in space { if let pid = v.province?.id.asString { located[pid, default: []].append(v) } }
         func contested(_ p: JS) -> Bool { (located[p.id.asString] ?? []).contains { $0.army.status.asString != "retreating" && atWar($0.army.nationId.asString, p.controller.asString) } }
-        func capacity(_ p: JS) -> Double { r.finance.provinces[p.id.asString].maxPopulation.asNumber }
-        func production(_ p: JS, _ population: Double, _ occupied: Bool) -> Double {
-            let base = min(population, capacity(p)) * (p.terrain.asString == "plain" ? 1.12 : p.terrain.asString == "forest" ? 1.04 : 0.82) * (occupied ? 0.5 : 1)
-            let boost = (UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy) ? WorldDepth.provinceGrainMultiplier(r, provinceId: p.id.asString) : 1.0
+        let appEconomy = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+        let finProvs = r.finance.provinces
+        @inline(__always) func capacity(_ pid: String) -> Double { finProvs[pid].maxPopulation.asNumber }
+        @inline(__always) func production(_ p: JS, _ pid: String, _ population: Double, _ occupied: Bool) -> Double {
+            let terrain = p.fieldString("terrain")
+            let base = min(population, capacity(pid)) * (terrain == "plain" ? 1.12 : terrain == "forest" ? 1.04 : 0.82) * (occupied ? 0.5 : 1)
+            let boost = appEconomy ? WorldDepth.provinceGrainMultiplier(r, provinceId: pid) : 1.0
             return (base * boost).rounded(.down)
         }
         for v in space { v.army.supplies = JS.num(max(0, v.army.supplies.asNumber - rationPoints(v))) }
-        for p in management.nations.asArray {
-            let l = JS.object()
-            l.day = w.day.clone(); for k in ["openingGrain", "production", "civilianConsumed", "militaryConsumed", "territoryTransfer", "closingGrain", "starvationDeaths"] { l[k] = JS.int(0) }
-            p.lastLedger = l
+        // v20.0.0：以纯 Swift 值结构体 LedgerAcc 累加每日粮账，取代每省 12 次 JS 字典读写，汇总后每国仅写回一次 lastLedger！
+        struct LedgerAcc {
+            var openingGrain = 0.0
+            var production = 0.0
+            var civilianConsumed = 0.0
+            var militaryConsumed = 0.0
+            var territoryTransfer = 0.0
+            var closingGrain = 0.0
+            var starvationDeaths = 0.0
         }
-        func add(_ l: JS, _ k: String, _ v: Double) { l[k] = JS.num(l[k].asNumber + v) }
+        let nationPolicies = management.nations.asArray
+        var ledgers = [String: LedgerAcc](minimumCapacity: nationPolicies.count)
+        for p in nationPolicies {
+            ledgers[p.nationId.asString] = LedgerAcc()
+        }
         for economy in management.provinces.asArray {
-            guard let province = provinces[economy.provinceId.asString], let policy = policies[province.controller.asString] else { continue }
-            let ledger = policy.lastLedger
+            let pid = economy.provinceId.asString
+            guard let province = provinces[pid] else { continue }
+            let ctrl = province.fieldString("controller")
+            guard let policy = policies[ctrl] else { continue }
+            var acc = ledgers[ctrl] ?? LedgerAcc()
             let rawPop = economy.population.asNumber
             let population = rawPop.isFinite ? max(0.0, rawPop) : 0.0
             let occupied = contested(province)
             let rawGrain0 = economy.grain.asNumber
             let grain0 = rawGrain0.isFinite ? max(0.0, rawGrain0) : 0.0
-            if !rawGrain0.isFinite || rawGrain0 < 0 { economy.grain = JS.num(grain0) }
-            add(ledger, "openingGrain", grain0)
-            let produced = max(0.0, min(1_000_000_000_000 - grain0, production(province, population, occupied)))
-            economy.grain = JS.num(grain0 + produced); add(ledger, "production", produced)
+            acc.openingGrain += grain0
+            let produced = max(0.0, min(1_000_000_000_000 - grain0, production(province, pid, population, occupied)))
+            var curGrain = grain0 + produced
+            acc.production += produced
             func refill(_ reserve: Double) {
                 if occupied { return }
-                let local = (located[province.id.asString] ?? []).filter { canRefill($0) && $0.army.nationId.asString == province.controller.asString }
+                let local = (located[pid] ?? []).filter { canRefill($0) && $0.army.nationId.asString == ctrl }
+                if local.isEmpty { return }
+                let provSupply = province.supply.asNumber
                 for v in local.sorted(by: { Collate.less($0.army.id.asString, $1.army.id.asString) }) {
                     let army = v.army, strength = max(0.1, army.troops.asNumber / 10)
-                    let points = max(0, min(province.supply.asNumber, 100 - army.supplies.asNumber, max(0, economy.grain.asNumber - reserve) * 6 / strength).rounded(.down))
+                    let curSup = army.supplies.asNumber
+                    let points = max(0, min(provSupply, 100 - curSup, max(0, curGrain - reserve) * 6 / strength).rounded(.down))
                     let consumed = (points * strength / 6).rounded(.up)
-                    economy.grain = JS.num(max(0.0, economy.grain.asNumber - consumed)); add(ledger, "militaryConsumed", consumed); army.supplies = JS.num(min(100.0, army.supplies.asNumber + points))
+                    curGrain = max(0.0, curGrain - consumed)
+                    acc.militaryConsumed += consumed
+                    army.supplies = JS.num(min(100.0, curSup + points))
                 }
             }
             let priority = policy.priority.asString
             if priority == "military" { refill(0) }
-            let consumed = min(economy.grain.asNumber, population)
-            economy.grain = JS.num(max(0.0, economy.grain.asNumber - consumed)); add(ledger, "civilianConsumed", consumed)
+            let consumed = min(curGrain, population)
+            curGrain = max(0.0, curGrain - consumed)
+            acc.civilianConsumed += consumed
             let shortage = max(0.0, population - consumed)
             let rawDeaths = shortage > 0 ? min(population, (shortage * 0.002).rounded(.up)) : 0
             // v17.1.0 App 人口真实度守护：单日饥荒折损温和封顶，且和平丰粮时期战后受损人口可按合理速率自然恢复，避免短暂战火清空整州人口！
-            let appEconomy = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
             let deaths = appEconomy ? min(rawDeaths, max(1.0, (population * 0.0035).rounded(.up))) : rawDeaths
             let popAfterDeath = max(appEconomy ? min(population, 100.0) : 0.0, population - deaths)
-            economy.population = JS.num(popAfterDeath); add(ledger, "starvationDeaths", deaths)
-            let capPop = capacity(province)
+            acc.starvationDeaths += deaths
+            let capPop = capacity(pid)
             if shortage == 0 && popAfterDeath < capPop {
                 let growthRate = (appEconomy && !occupied) ? 0.00018 : 0.0001
                 economy.population = JS.num(min(capPop, popAfterDeath + (popAfterDeath * growthRate).rounded(.down)))
+            } else {
+                economy.population = JS.num(popAfterDeath)
             }
             if priority != "military" { refill(population * (priority == "civilian" ? 3 : 1)) }
-            add(ledger, "closingGrain", economy.grain.asNumber)
+            economy.grain = JS.num(curGrain)
+            acc.closingGrain += curGrain
+            ledgers[ctrl] = acc
+        }
+        let dayVal = w.day.asInt
+        for p in nationPolicies {
+            let nid = p.nationId.asString
+            let acc = ledgers[nid] ?? LedgerAcc()
+            let l = JS.object()
+            l.day = JS.int(dayVal)
+            l.openingGrain = JS.num(acc.openingGrain)
+            l.production = JS.num(acc.production)
+            l.civilianConsumed = JS.num(acc.civilianConsumed)
+            l.militaryConsumed = JS.num(acc.militaryConsumed)
+            l.territoryTransfer = JS.num(acc.territoryTransfer)
+            l.closingGrain = JS.num(acc.closingGrain)
+            l.starvationDeaths = JS.num(acc.starvationDeaths)
+            p.lastLedger = l
         }
         var nationById = [String: JS](minimumCapacity: w.nations.length)
         for n in w.nations.asArray { nationById[n.id.asString] = n }
-        for policy in management.nations.asArray {
-            guard let nation = nationById[policy.nationId.asString] else { continue }
-            let l = policy.lastLedger
-            let deaths = l.starvationDeaths.asNumber
-            if deaths != 0 || w.day.asInt % 7 == 0 {
+        for policy in nationPolicies {
+            let nid = policy.nationId.asString
+            guard let nation = nationById[nid] else { continue }
+            let acc = ledgers[nid] ?? LedgerAcc()
+            let deaths = acc.starvationDeaths
+            if deaths != 0 || dayVal % 7 == 0 {
                 event(r, "economy", "\(nation.name.asString)日粮结算\(deaths != 0 ? "：饥荒死亡 \(jsNumber(deaths))" : "")",
-                      "期初 \(jsNumber(l.openingGrain.asNumber)) + 生产 \(jsNumber(l.production.asNumber)) − 民用 \(jsNumber(l.civilianConsumed.asNumber)) − 军用 \(jsNumber(l.militaryConsumed.asNumber)) = 期末 \(jsNumber(l.closingGrain.asNumber)) 人日粮。陆地粮库只补给实际停驻部队；海上部队消耗随身口粮。")
+                      "期初 \(jsNumber(acc.openingGrain)) + 生产 \(jsNumber(acc.production)) − 民用 \(jsNumber(acc.civilianConsumed)) − 军用 \(jsNumber(acc.militaryConsumed)) = 期末 \(jsNumber(acc.closingGrain)) 人日粮。陆地粮库只补给实际停驻部队；海上部队消耗随身口粮。")
             }
         }
     }

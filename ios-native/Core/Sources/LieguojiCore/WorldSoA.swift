@@ -43,8 +43,10 @@ public final class WorldSoA {
     private var supplyFields: [Int: SupplyField] = [:]
     private var unblockedPortsCache: [Int: Set<Int>] = [:]
     private var blockadedPortCache: [Int: Bool] = [:]
+    /// v20.0.0 惰性突出部标志缓存（0 = 未算, 1 = 否, 2 = 是；纯 Int32 数组比对，取代每格 5 次 JS 字典查表！）
+    private var protrudingCache: ContiguousArray<UInt8>? = nil
 
-    /// v18.0.0 跨 tick 静态州拓扑 CSR 缓存：同一世界内州编号与邻接关系恒定不变，复用 CSR 邻接表可将 WorldSoA 构建耗时降低 80%+。
+    /// v18.0.0 / v20.0.0 跨 tick 静态州拓扑 CSR 与几何缓存：同一世界内州编号、坐标、邻接关系与战略要城集恒定不变。
     private struct StaticTopology {
         let key: String
         let provIds: ContiguousArray<String>
@@ -53,7 +55,13 @@ public final class WorldSoA {
         let provIsPort: ContiguousArray<UInt8>
         let adjOffsets: ContiguousArray<Int32>
         let adjList: ContiguousArray<Int32>
+        let provCenterX: ContiguousArray<Double>
+        let provCenterY: ContiguousArray<Double>
+        let strategicMustHold: Set<Int>
     }
+    public let provCenterX: ContiguousArray<Double>
+    public let provCenterY: ContiguousArray<Double>
+    public let strategicMustHold: Set<Int>
     private static let topoLock = NSLock()
     private static var cachedTopo: StaticTopology? = nil
 
@@ -146,8 +154,8 @@ public final class WorldSoA {
 
         if let hit = hitTopo {
             for p in provsArr {
-                pCtrl.append(Int32(nIdx[p.controller.asString] ?? -1))
-                pLegal.append(Int32(nIdx[p.legalOwner.asString] ?? -1))
+                pCtrl.append(Int32(nIdx[p.fieldString("controller")] ?? -1))
+                pLegal.append(Int32(nIdx[p.fieldString("legalOwner")] ?? -1))
             }
             self.provIds = hit.provIds
             self.provNames = hit.provNames
@@ -157,25 +165,54 @@ public final class WorldSoA {
             self.provIsPort = hit.provIsPort
             self.adjOffsets = hit.adjOffsets
             self.adjList = hit.adjList
+            self.provCenterX = hit.provCenterX
+            self.provCenterY = hit.provCenterY
+            self.strategicMustHold = hit.strategicMustHold
         } else {
             var pIds = ContiguousArray<String>()
             var pNames = ContiguousArray<String>()
+            var pCx = ContiguousArray<Double>()
+            var pCy = ContiguousArray<Double>()
             pIds.reserveCapacity(pCount)
             pNames.reserveCapacity(pCount)
+            pCx.reserveCapacity(pCount)
+            pCy.reserveCapacity(pCount)
             var pIdx = [String: Int](minimumCapacity: pCount)
+            let keyCityKeywords = [
+                "上海", "南京", "北平", "武汉", "重庆", "沈阳", "长春", "哈尔滨", "广州",
+                "莫斯科", "列宁格勒", "斯大林格勒", "基辅", "巴黎", "伦敦", "柏林", "华沙",
+                "东京", "京都", "大阪", "洛阳", "长安", "建康", "建业", "襄阳", "江陵", "罗马", "君士坦丁堡"
+            ]
+            var mustHold = Set<Int>()
             for (i, p) in provsArr.enumerated() {
-                let pid = p.id.asString
+                let pid = p.fieldString("id")
+                let pname = p.fieldString("name")
                 pIds.append(pid)
-                pNames.append(p.name.asString)
+                pNames.append(pname)
                 pIdx[pid] = i
-                pCtrl.append(Int32(nIdx[p.controller.asString] ?? -1))
-                pLegal.append(Int32(nIdx[p.legalOwner.asString] ?? -1))
+                pCtrl.append(Int32(nIdx[p.fieldString("controller")] ?? -1))
+                pLegal.append(Int32(nIdx[p.fieldString("legalOwner")] ?? -1))
+                let cx = p.center.x.asNumber, cy = p.center.y.asNumber
+                pCx.append(cx.isFinite ? cx : 0)
+                pCy.append(cy.isFinite ? cy : 0)
+                if !pname.isEmpty && keyCityKeywords.contains(where: { pname.contains($0) }) {
+                    mustHold.insert(i)
+                }
+            }
+            for city in r.world.cities.asArray {
+                if let pid = city.provinceId.optionalString, let idx = pIdx[pid],
+                   let cname = city.name.optionalString, keyCityKeywords.contains(where: { cname.contains($0) }) {
+                    mustHold.insert(idx)
+                }
             }
             self.provIds = pIds
             self.provNames = pNames
             self.provIndex = pIdx
             self.provController = pCtrl
             self.provLegalOwner = pLegal
+            self.provCenterX = pCx
+            self.provCenterY = pCy
+            self.strategicMustHold = mustHold
 
             // 港口标记
             var portFlags = ContiguousArray<UInt8>(repeating: 0, count: pCount)
@@ -212,7 +249,10 @@ public final class WorldSoA {
                 provIndex: pIdx,
                 provIsPort: portFlags,
                 adjOffsets: offsets,
-                adjList: adj
+                adjList: adj,
+                provCenterX: pCx,
+                provCenterY: pCy,
+                strategicMustHold: mustHold
             )
             Self.topoLock.lock()
             Self.cachedTopo = built
@@ -250,6 +290,49 @@ public final class WorldSoA {
         if aId == bId { return true }
         guard let a = nationIndex[aId], let b = nationIndex[bId] else { return false }
         return (accessBits[a * wordStride + (b >> 6)] & (1 &<< (b & 63))) != 0
+    }
+
+    /// v20.0.0 O(deg) 纯 Int32 突出部判定 + 惰性缓存（100% 等价于 `CombatReader.protruding`，零 JS 查表与 String 比较，提速 >100×！）。
+    public func isProtruding(_ index: Int) -> Bool {
+        guard index >= 0 && index < provinceCount, CombatReader.borders.indices.contains(index) else { return false }
+        if let cache = protrudingCache {
+            let v = cache[index]
+            if v != 0 { return v == 2 }
+        } else {
+            protrudingCache = ContiguousArray<UInt8>(repeating: 0, count: provinceCount)
+        }
+        let row = CombatReader.borders[index]
+        guard !row.isEmpty else {
+            protrudingCache?[index] = 1
+            return false
+        }
+        let owner = provController[index]
+        var foreign = 0
+        for nb in row where nb >= 0 && nb < provinceCount && provController[nb] != owner {
+            foreign += 1
+        }
+        let res = Native.fr(Native.fr(Double(foreign)) / Native.fr(Double(row.count))) > 0.5
+        protrudingCache?[index] = res ? 2 : 1
+        return res
+    }
+
+    /// v20.0.0 O(words) 位图提取指定国家的全部交战敌国 ID（无需扫描 relations 数组）。
+    public func enemyIds(of nationIdx: Int) -> [String] {
+        guard nationIdx >= 0 && nationIdx < nationCount && hasAnyWar[nationIdx] != 0 else { return [] }
+        var out = [String]()
+        let base = nationIdx * wordStride
+        for w in 0..<wordStride {
+            var bits = warBits[base + w]
+            while bits != 0 {
+                let tz = bits.trailingZeroBitCount
+                let j = (w << 6) + tz
+                if j < nationCount && j != nationIdx {
+                    out.append(nationIds[j])
+                }
+                bits &= bits &- 1
+            }
+        }
+        return out
     }
 
     public func unblockedPorts(_ r: JS, nationIdx: Int) -> Set<Int> {

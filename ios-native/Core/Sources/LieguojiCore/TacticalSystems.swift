@@ -158,13 +158,18 @@ public enum ArmyTactics {
     }
 
     /// 四阶老兵勋阶称谓（0 新募 / 1 精锐 / 2 百战 / 3 虎贲或近卫）及攻防战力加成。
-    public static func veterancyInfo(_ r: JS, armyId: String, nationId: String) -> (rank: Int, label: String, combatPct: Int, battles: Int) {
+    public static func veterancyInfo(_ r: JS, armyId: String, nationId: String, isRepublicanOverride: Bool? = nil) -> (rank: Int, label: String, combatPct: Int, battles: Int) {
         let rank = ArmyLedger.rank(r, armyId)
         let battles = (!r.regimes.isNull && !r.regimes.record.isNull) ? Int(r.regimes.record[armyId].battles.optionalNumber ?? 0) : 0
-        let civ = r.civilization.nations[nationId]
-        let style = r.regimes.isNull ? nil : Regimes.style(r, nationId).id
-        let lex = LocalizationEngine.lexicon(culture: civ.cultureId.optionalString, polity: civ.polity.optionalString, style: style)
-        let topName = lex.isRepublican ? "近卫劲旅" : "虎贲劲旅"
+        let isRep: Bool
+        if let ov = isRepublicanOverride {
+            isRep = ov
+        } else {
+            let civ = r.civilization.nations[nationId]
+            let style = r.regimes.isNull ? nil : Regimes.style(r, nationId).id
+            isRep = LocalizationEngine.lexicon(culture: civ.cultureId.optionalString, polity: civ.polity.optionalString, style: style).isRepublican
+        }
+        let topName = isRep ? "近卫劲旅" : "虎贲劲旅"
         let labels = ["新募", "精锐", "百战", topName]
         let bonuses = [0, 8, 16, 26]
         let idx = max(0, min(3, rank))

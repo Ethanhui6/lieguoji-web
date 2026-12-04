@@ -780,6 +780,21 @@ public enum NationalSpirits {
 
     // MARK: - 读写、挂载与移除（存储于 `r.regimes.nationalSpirits[nationId]`，完全确定性可存档）
 
+    /// v20.0.0 线程安全只读汇总缓存：按 `(WeakBox(r), day, mutationGen)` 缓存各国 12 维精神修正，
+    /// 在 `grant` / `remove` 瞬间精确递增 `mutationGen` 失效，彻底消灭行军/交战/日结循环内每秒数万次 JS 数组扫描。
+    private static let aggCacheLock = NSLock()
+    private static var aggMutationGen: UInt64 = 0
+    private static var aggCacheWorld: WeakBox<JS>? = nil
+    private static var aggCacheDay: Int = -1
+    private static var aggCacheGen: UInt64 = 0
+    private static var aggCacheMap: [String: Aggregate] = [:]
+
+    private static func bumpCacheGen() {
+        aggCacheLock.lock()
+        aggMutationGen &+= 1
+        aggCacheLock.unlock()
+    }
+
     public static func grant(_ r: JS, nationId: String, spiritId: String, durationDays: Int = 0) {
         guard !r.regimes.isNull, byId[spiritId] != nil else { return }
         if r.regimes.nationalSpirits.isNull { r.regimes.nationalSpirits = .object() }
@@ -802,6 +817,7 @@ public enum NationalSpirits {
         list.append(entry)
         if list.count > 8 { list = Array(list.suffix(8)) }
         r.regimes.nationalSpirits[nationId] = .array(list)
+        bumpCacheGen()
     }
 
     public static func remove(_ r: JS, nationId: String, spiritId: String) {
@@ -810,6 +826,7 @@ public enum NationalSpirits {
         guard existing.isArray else { return }
         let filtered = existing.asArray.filter { ($0.id.optionalString ?? "") != spiritId }
         r.regimes.nationalSpirits[nationId] = .array(filtered)
+        bumpCacheGen()
     }
 
     public static func has(_ r: JS, nationId: String, spiritId: String) -> Bool {
@@ -844,10 +861,34 @@ public enum NationalSpirits {
         return out
     }
 
-    /// 汇总某国当前全部有效国家精神的 12 维叠加修正（带数值安全夹紧，防极端溢出/NaN）。
+    /// 汇总某国当前全部有效国家精神的 12 维叠加修正（带数值安全夹紧，防极端溢出/NaN；v20.0.0 O(1) 热路径缓存）。
     public static func aggregate(_ r: JS, nationId: String) -> Aggregate {
+        guard UnitKinds.enabled, !r.regimes.isNull, !r.regimes.nationalSpirits.isNull else { return .neutral }
+        let nowDay = r.world.day.safeOptionalInt ?? 0
+        aggCacheLock.lock()
+        let curGen = aggMutationGen
+        if aggCacheWorld?.ref === r && aggCacheDay == nowDay && aggCacheGen == curGen {
+            if let hit = aggCacheMap[nationId] {
+                aggCacheLock.unlock()
+                return hit
+            }
+        } else {
+            aggCacheWorld = WeakBox(r)
+            aggCacheDay = nowDay
+            aggCacheGen = curGen
+            aggCacheMap.removeAll(keepingCapacity: true)
+        }
+        aggCacheLock.unlock()
+
         let entries = activeEntries(r, nationId: nationId)
-        guard !entries.isEmpty else { return .neutral }
+        if entries.isEmpty {
+            aggCacheLock.lock()
+            if aggCacheWorld?.ref === r && aggCacheDay == nowDay && aggCacheGen == curGen {
+                aggCacheMap[nationId] = .neutral
+            }
+            aggCacheLock.unlock()
+            return .neutral
+        }
         var agg = Aggregate()
         for (sp, _) in entries {
             agg.attackPct += sp.attackPct
@@ -881,6 +922,11 @@ public enum NationalSpirits {
         agg.moraleCap = max(45.0, min(100.0, agg.moraleCap))
         agg.researchMult = max(0.55, min(2.00, agg.researchMult))
         agg.surrenderResistPct = max(-50.0, min(90.0, agg.surrenderResistPct))
+        aggCacheLock.lock()
+        if aggCacheWorld?.ref === r && aggCacheDay == nowDay && aggCacheGen == curGen {
+            aggCacheMap[nationId] = agg
+        }
+        aggCacheLock.unlock()
         return agg
     }
 

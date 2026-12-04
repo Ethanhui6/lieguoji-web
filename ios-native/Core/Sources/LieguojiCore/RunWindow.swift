@@ -66,8 +66,8 @@ public enum RunWindow {
     }
 
     // MARK: Occupation (war47-occupation advanceOwnedTacticsOccupation47)
-    static func provinceCombat(_ r: JS, _ a: JS, _ index: Int, supplyCtx: inout ArmyTactics.SupplyContext?) -> (efficiency: Double, damageToProvince: Double, multiplier: Int) {
-        let c = CombatReader.inputs(r, a, index, supplyCtx: &supplyCtx)
+    static func provinceCombat(_ r: JS, _ a: JS, _ index: Int, supplyCtx: inout ArmyTactics.SupplyContext?, soa: WorldSoA? = nil) -> (efficiency: Double, damageToProvince: Double, multiplier: Int) {
+        let c = CombatReader.inputs(r, a, index, supplyCtx: &supplyCtx, soa: soa)
         return (Efficiency.compute(c.input), c.damageToProvince, c.multiplier)
     }
     /// occupy(): skipped when there is no siege and no army holds hostile land; otherwise one pass with
@@ -115,7 +115,7 @@ public enum RunWindow {
             var memo = [String: (efficiency: Double, damageToProvince: Double, multiplier: Int)]()
             func combat(_ a: JS) -> (efficiency: Double, damageToProvince: Double, multiplier: Int) {
                 if let c = memo[a.id.asString] { return c }
-                let c = provinceCombat(r, a, index, supplyCtx: &sharedSupplyCtx); memo[a.id.asString] = c; return c
+                let c = provinceCombat(r, a, index, supplyCtx: &sharedSupplyCtx, soa: anyCaptured ? nil : soa); memo[a.id.asString] = c; return c
             }
             // forcesFromGroup.
             var powers = [String: Double](), order = [String]()
@@ -437,35 +437,27 @@ public enum RunWindow {
         let anchors = r.originalArmy47.isNull ? false : r.originalArmy47.paths.optionalNumber == 1
         let seconds0 = r.forceClock.secondsPerTick.asNumber
         let homeward = r.regimes.enabled.isTruthy
-        // v16.5.0：采用 WorldSoA 整数编号 + UInt64 位图（零字符串拼接、零联盟/附庸数组扫描！）
+        // v16.5.0 / v20.0.0：采用 WorldSoA 整数编号 + NationSpeedContext 按国一次性预计算行军倍率，消灭 247–480 支军团重复 JS 字典风暴！
         let soa = WorldSoA(r)
         let tEntry = Profile.mark()
-        var enemiesByNation = [String: [String]]()
-        if UnitKinds.enabled && homeward {
-            let nationsArr = r.world.nations.asArray
-            for i in 0..<min(soa.nationCount, nationsArr.count) {
-                let idA = nationsArr[i].id.asString
-                var foes = [String]()
-                for j in 0..<min(soa.nationCount, nationsArr.count) where i != j && soa.isAtWar(i, j) {
-                    foes.append(nationsArr[j].id.asString)
-                }
-                if !foes.isEmpty { enemiesByNation[idA] = foes }
-            }
-        }
+        let speedCtx = ForceMotion.NationSpeedContext(r, soa: soa)
+        let unitsObj = r.units
+        let forceSpeedArmies = r.forceSpeed.armies
+        let reorgActive = r.reorganization.active
         var entry = [String: (nationIdx: Int, anchorIdx: Int, retreating: Bool, sea: Bool, base: Double, unit: Double)]()
         entry.reserveCapacity(r.world.armies.length)
         for a in r.world.armies.asArray {
-            let id = a.id.asString
-            let nStr = a.nationId.asString
+            let id = a.fieldString("id")
+            let nStr = a.fieldString("nationId")
             let nIdx = soa.nationIndex[nStr] ?? -1
-            let provId = a.provinceId.asString
+            let provId = a.fieldString("provinceId")
             let pIdx = soa.provIndex[provId] ?? -1
             let anchorIdx: Int = {
                 guard anchors, pIdx >= 0 && pIdx < soa.provinceCount else { return -1 }
                 return Int(soa.provController[pIdx])
             }()
-            let unitKey = r.units[id].optionalString ?? ""
-            let rawBase = r.forceSpeed.armies[id].base.optionalNumber ?? 0
+            let unitKey = unitsObj[id].optionalString ?? ""
+            let rawBase = forceSpeedArmies[id].base.optionalNumber ?? 0
             let safeBase = rawBase.isFinite ? rawBase : 0
             let unitMul = ForceMotion.effectiveAppUnitSpeed(
                 r,
@@ -475,10 +467,10 @@ public enum RunWindow {
                 provinceId: provId,
                 provinceIndex: pIdx,
                 soa: soa,
-                enemies: enemiesByNation[nStr]
+                speedCtx: speedCtx
             )
-            entry[id] = (nIdx, anchorIdx, a.status.asString == "retreating",
-                         r.reorganization.active[id].isNull, safeBase,
+            entry[id] = (nIdx, anchorIdx, a.fieldString("status") == "retreating",
+                         reorgActive[id].isNull, safeBase,
                          unitMul)
         }
         Profile.since("m.entry", tEntry)
@@ -559,7 +551,19 @@ public enum RunWindow {
         let F = Daily.frameTicks(r), start = r.clock.tick.asInt, end = start + ticks, untilDay = (r.world.day.asInt + 1) * 120
         var now = Double(F.map { start / $0 * $0 } ?? start), volleys = [Salvo](), events = 0, stalled = 0
         if ticks < 1 || end > untilDay { return ([], false) }
-        for tick in start + 1...end {
+        var tick = start + 1
+        while tick <= end {
+            // v20.0.0：当 frameLoop.ticks > 1 时，非帧界且非日界且非终点的中间 tick 仅重复覆盖 gameTime/lastTick，
+            // 直接跳至下一帧界/日界/终点可消除 119/120 的空转 JS 分配，与逐刻循环保持 100% 逐位等价！
+            if let fTicks = F, fTicks > 1 {
+                let isBound = (tick % fTicks == 0)
+                let isDay = (tick % 120 == 0)
+                if !isBound && !isDay && tick < end {
+                    let nextBound = ((tick / fTicks) + 1) * fTicks
+                    let nextDay = ((tick / 120) + 1) * 120
+                    tick = min(end, min(nextBound, nextDay))
+                }
+            }
             let boundary: Bool
             if let fTicks = F, fTicks > 0 { boundary = tick % fTicks == 0 } else { boundary = true }
             if boundary {
@@ -603,8 +607,9 @@ public enum RunWindow {
             }
             r.clock.tick = JS.num(Double(tick)); r.forceClock.now = JS.num(Double(tick))
             Profile.measure("w.afterTick") { afterTick?(r, tick == untilDay, boundary) }
-            if !boundary { continue }
+            if !boundary { tick += 1; continue }
             Profile.measure("w.frame") { Daily.reconcileAttackClock(r, Daily.frame(r).eligible, now: Double(tick)) }
+            tick += 1
         }
         return (volleys, r.clock.tick.asInt == untilDay)
     }

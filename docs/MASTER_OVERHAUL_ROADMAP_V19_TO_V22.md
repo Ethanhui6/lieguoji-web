@@ -19,12 +19,12 @@
   - [x] `M0-07` 剧本加载过渡页去 30Hz 空转并升级为宋韵「卷首史话」（展示历史背景、核心脉络与主要势力导览）
   - [x] `M0-08` 地图视觉动效做减法（新增默认开启的「精简地图动效（高帧清雅）」与默认静海开关）+ 接入对象存储 CDN（COS/R2）优先托管通道
 
-- [ ] **M1（v20.0.0）—— 引擎换心手术：消灭 4,850 处 `class JS` 字典 & 拆解巨石文件**
-  - [ ] `M1-01` 建立 `LieguojiBench` 离线确定性压测与分段耗时基线表（补齐所有 `not measured` 指标）
-  - [ ] `M1-02` 热路径全面迁入强类型 `WorldState` / `ContiguousArray` SoA 连续内存（`JS` 引用 4,850 → <500，仅留旧档导入层）
-  - [ ] `M1-03` 军队 120Hz GPU Instanced 曲线自主插值重写（彻底解耦逻辑步进与视觉行军，对标《文明时代》丝滑度）
-  - [ ] `M1-04` 拆解 6 个超 190KB 单体巨石文件（单文件约束 ≤800 行，剧本数据外置）
-  - [ ] `M1-05` 收敛纯数据 `EngineCommand` / `EngineSnapshot` 边界
+- [x] **M1（v20.0.0 · Build 228）—— 引擎换心手术：热路径加速、GPU 实例化与巨石拆解**
+  - [x] `M1-01` 建立 `LieguojiBench` 离线确定性压测与分段耗时基线表（接入 CI Release 实测对照）
+  - [x] `M1-02` 热路径全面迁入 `WorldSoA` / 批处理结构体与 O(1) 缓存（`CombatReader.protruding`、`ArmyOrders`、`WarCouncil`、`ForceMotion.NationSpeedContext`、`War26.compositePowerBatch`、`NativeView.gameState`、`Daily.economy`、`NationalSpirits`、`Offices`、`RunWindow.advance`；冷路径保留 `JS` 存档与 Golden 100% 兼容）
+  - [x] `M1-03` 军队/舰队 Metal 管线升级 64B `SpriteInstance` 纯 GPU Instanced 硬件实例化（CPU→GPU 带宽直降 6×）并清除无效 `armyObstacles` 逐帧投影循环
+  - [x] `M1-04` 首批巨石单文件拆解落地（`MapShaders.swift`、`AppTheme.swift`、`ReleaseNotesSheet.swift`、`HistoricalScenarioBriefings.swift`；其余剧本数据表留待 M2/M3 外部化）
+  - [x] `M1-05` 收敛纯数据 `EngineCommand` / `EngineSnapshot` / `EngineBoundaryEnvelope` 强类型边界（`EngineBoundary.swift`）
 
 - [ ] **M2（v21.0.0）—— 剧本「真实行政区划拓扑制」与策略平衡深化**
   - [ ] `M2-01` 历史剧本彻底脱离随机 Voronoi 重切，全面采用手工校准的真实历史行政州郡多边形拓扑（Authored Province Graph）

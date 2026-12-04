@@ -16,12 +16,18 @@ public enum CombatReader {
     static let polityCombat: [String: (attack: Double, defense: Double)] = [
         "Kingdom": (1, Native.fr(1.05)), "Empire": (Native.fr(1.05), 1), "Federation": (1, 1), "Republic": (1, 1), "Tribal": (Native.fr(1.05), Native.fr(0.95)), "Theocracy": (1, 1),
     ]
-    public static func protruding(_ r: JS, _ index: Int) -> Bool {
-        guard borders.indices.contains(index), index >= 0, index < r.world.provinces.length else { return false }
-        let row = borders[index], owner = r.world.provinces[index].controller.asString
+    /// v20.0.0 突出部判定：支持复用 `WorldSoA` 纯 Int32 缓存；无 SoA 时亦单次提升 `provs` 数组引用避免每条边界重复 5 级 JS 动态查表。
+    public static func protruding(_ r: JS, _ index: Int, soa: WorldSoA? = nil) -> Bool {
+        if let soa { return soa.isProtruding(index) }
+        guard borders.indices.contains(index), index >= 0 else { return false }
+        let provs = r.world.provinces.asArray
+        let pCount = provs.count
+        guard index < pCount else { return false }
+        let row = borders[index]
         guard !row.isEmpty else { return false }
+        let owner = provs[index].fieldString("controller")
         var foreign = 0
-        for i in row where i >= 0 && i < r.world.provinces.length && r.world.provinces[i].controller.asString != owner { foreign += 1 }
+        for i in row where i >= 0 && i < pCount && provs[i].fieldString("controller") != owner { foreign += 1 }
         return f(f(Double(foreign)) / f(Double(row.count))) > 0.5
     }
     static func militaryLeaderSkill(_ r: JS, _ nation: String, enemy: String?) -> Double? {
@@ -43,8 +49,8 @@ public enum CombatReader {
         var ctx: ArmyTactics.SupplyContext? = nil
         return inputs(r, a, index, supplyCtx: &ctx)
     }
-    /// v14.0.0：支持调用方（`RunWindow.occupy` / `RunWindow.volley`）在同一轮结算内复用同一份全图 835 州 `SupplyContext`，消除每军重复 BFS 建图！
-    public static func inputs(_ r: JS, _ a: JS, _ index: Int?, supplyCtx sharedSupply: inout ArmyTactics.SupplyContext?) -> MilitaryState.Combat {
+    /// v14.0.0 / v20.0.0：支持调用方（`RunWindow.occupy` / `RunWindow.volley`）复用同一份 `WorldSoA` 与 `SupplyContext`，消除重复 BFS、关系表扫描与突出部 JS 遍历！
+    public static func inputs(_ r: JS, _ a: JS, _ index: Int?, supplyCtx sharedSupply: inout ArmyTactics.SupplyContext?, soa: WorldSoA? = nil) -> MilitaryState.Combat {
         let nation = a.nationId.asString, state = r.upperCombat.nations[nation], snapshot = r.combatPersonnel.armies[a.id.asString], base = r.upperCombat.armies[a.id.asString]
         let p: JS? = index.flatMap { ($0 >= 0 && $0 < r.world.provinces.length) ? r.world.provinces[$0] : nil }
         let owner = p.map { r.upperCombat.nations[$0.controller.asString] }, defense = p.map { r.upperCombat.provinces[$0.id.asString] }
@@ -53,8 +59,16 @@ public enum CombatReader {
         let land = p.map { r.terrainContext.provinces[$0.id.asString] }
         let leaderId = r.people.nations[nation].leaderId
         let leader = Regimes.governor(r, nation) ?? (leaderId.isNull ? nil : People.person(r, leaderId.asInt))
-        let wars = Offices.wars(r, nation)
-        let enemy: String? = (attacking ? p?.controller.asString : nil) ?? (wars.count == 1 ? wars[0].enemy : nil)
+        let enemy: String?
+        if attacking, let pCtrl = p?.controller.optionalString {
+            enemy = pCtrl
+        } else if let soa, let nIdx = soa.nationIndex[nation] {
+            let foes = soa.enemyIds(of: nIdx)
+            enemy = (foes.count == 1 && Offices.stateId(r, foes[0]) > 0) ? foes[0] : nil
+        } else {
+            let wars = Offices.wars(r, nation)
+            enemy = wars.count == 1 ? wars[0].enemy : nil
+        }
         let official = militaryLeaderSkill(r, nation, enemy: enemy) ?? leader.map { People.skills($0).military } ?? 50
         var provinceDefense = 1.0
         if let d = defense {
@@ -327,10 +341,10 @@ public enum CombatReader {
         let input = Efficiency.Input(unit: r.units[a.id.asString].asString, command: snapshot.command.asString, official: official, base: base.base.asNumber, destiny: state.destiny.asNumber,
                                      leaderModifier: r.combatPersonnel.nations[nation].leader.modifier.asNumber, provinceDefense: provinceDefense, coreDefense: coreDefense,
                                      politicalAttack: polAtk, politicalDefense: polDef, goldBattleModifier: r.finance.nations[nation].goldBattleModifier.asNumber,
-                                     attacking: attacking, sameNation: p != nil && !attacking, protruding: index.map { protruding(r, $0) } ?? false,
+                                     attacking: attacking, sameNation: p != nil && !attacking, protruding: index.map { protruding(r, $0, soa: soa) } ?? false,
                                      wellTrained: traits.contains("WellTrained"), homelandDefense: traits.contains("HomelandDefense"), conqueror: traits.contains("Conqueror"),
                                      biomes: biomes, mountain: isMountain)
-        let multiplier = p.map { attacking && Wars.relation(r, nation, $0.controller.asString)?.status.asString == "war" && blockaded(r, $0) ? 2 : 1 } ?? 1
+        let multiplier = p.map { attacking && (soa?.isAtWar(nation, $0.controller.asString) ?? (Wars.relation(r, nation, $0.controller.asString)?.status.asString == "war")) && blockaded(r, $0) ? 2 : 1 } ?? 1
         return MilitaryState.Combat(input: input, damageToArmy: dmgArmy, damageToProvince: dmgProv, multiplier: multiplier)
     }
     static func unitSpeed(_ key: String) -> Double { unitSpeeds[key] ?? 1 }

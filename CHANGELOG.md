@@ -1,5 +1,22 @@
 # 更新日志
 
+## 20.0.0 (Build 228)
+
+### M1 引擎性能与架构深度重构：离线基准工具 `LieguojiBench` × 全热路径 SoA 与批处理加速 × Metal GPU Instanced 军牌管线 × 巨石文件拆解 × 纯数据 `EngineCommand` / `EngineSnapshot` 边界
+
+- **离线确定性性能基准 CLI（`ios-native/Core/Sources/LieguojiBench/main.swift`, `Package.swift`）**：
+  - 新增 `LieguojiBench` 可执行目标，支持 `--days` / `--mode (json|native|binary)` / `--world-path`，在 CI Release 环境下输出总 `ms/day`、状态序列化体量与 Top-20 分段耗时，建立所有后续优化的实证基线。
+- **核心热路径 O(N×P) 与动态字典开销清剿（`WorldSoA.swift`, `CombatReader.swift`, `ArmyOrders.swift`, `WarCouncil.swift`, `Travel.swift`, `RunWindow.swift`, `NationalSpirits.swift`, `Offices.swift`, `Daily.swift`, `War26.swift`, `TacticalSystems.swift`, `NativeView.swift`）**：
+  - `WorldSoA` 预缓存 `provCenterX/Y`、`strategicMustHold` 与纯 `Int32` 惰性突出部表 `isProtruding(_:)`（与旧路径 100% 逐位一致），贯通 `WarCouncil.CouncilContext`、`ArmyOrders.selection`、`ArmyOrders.chooseIdle` 与 `CombatReader.inputs`。
+  - `ForceMotion.NationSpeedContext` 一次性预计算每国行军速度因子并复用于 `RunWindow.motion` 与 `NativeView.gameState`（同时合并后者对同一行军单位的两次重复测速）。
+  - `War26.compositePowerBatch` 将每日综合国力计算从 O(N×(P+A+F)) 降至单遍 O(N+P+A+F)；`NativeView.gameState` 将国策、战神光环、统帅、兵种译名、老兵政体标识与本国 0 跳补给全部提升至每国一次或 O(1) 快路径。
+  - `Daily.economy` 采用纯 Swift 结构体 `LedgerAcc` 累计每日粮账，取代每省 12 次 `JS` 字典读写；`NationalSpirits.aggregate` 与 `Offices.holder` 新增带版本失效守卫的 O(1) 缓存；`RunWindow.advance` 跳过空非边界刻度，100% 维持回放逐位一致。
+- **Metal GPU Instanced 军牌/舰队实例化渲染与空循环清除（`MapRenderer.swift`, `MapShaders.swift`）**：
+  - 将 `spritePipeline` 改写为 64B `SpriteInstance` 硬件实例化（`drawPrimitives(vertexCount: 6, instanceCount: unit.count)`），每军团 CPU 写入量与上传显存带宽由 384B 降至 64B（直降 6×），并移除 `draw(...)` 中已弃用的每帧 160 军团 `armyObstacles` 投影空循环。
+- **巨石文件拆解与纯数据引擎边界（`MapShaders.swift`, `AppTheme.swift`, `ReleaseNotesSheet.swift`, `HistoricalScenarioBriefings.swift`, `EngineBoundary.swift`）**：
+  - 拆分 `MapRenderer.swift`（3,291 → 2,478 行）、`LieguojiApp.swift`（1,781 → 511 行）与 `HistoricalScenarios.swift` 战略简报模块，并同步更新 CI Metal 着色器静态验证路径。
+  - 新增 `EngineBoundary.swift` 提供强类型、可序列化的 `EngineCommand`、`EngineSnapshot`、`EngineBoundaryEnvelope` 与 `EngineService.dispatch(_:)` / `dispatchJSON(_:)` 纯数据边界；新增 `V200EngineOverhaulTests.swift` 验证全部优化位级等价性与 30 日确定性重放。
+
 ## 19.0.0 (Build 227)
 
 ### M0 全面体验止血与重构开篇：纯本机 0ms 零卡顿优先 × 原作构造地形回归 × 统一高倍圆点城标与零闪烁地名 × 真实史实政权名 × 严控战局事件门禁 × 卷首史话过渡页 × 对象存储 CDN

@@ -1,0 +1,811 @@
+import Foundation
+
+/// v20.0.0（M1-04）从 `MapRenderer.swift` 拆出的全套 Metal 地图着色器源码（与 `MapRenderer` 共享扩展命名空间）。
+extension MapRenderer {
+    static let shaders = """
+    #include <metal_stdlib>
+    using namespace metal;
+    struct Uniforms {
+        float2 viewport;
+        float2 center;
+        float scale;
+        float halfWidth;
+        float alpha;
+        float time;
+        float lighting;
+        float mapWidth;
+        float mapHeight;
+        float pad;
+        float iconZoom;
+        float pad2;
+        float pad3;
+        float pad4;
+        float4 landTint;
+        float4 seaTint;
+        float4 seasonWeights;
+    };
+    struct QuadUniforms { float2 origin; float2 size; };
+    struct ColorOut { float4 position [[position]]; float4 color; };
+    struct LandOut { float4 position [[position]]; float4 color; float2 world; float scale; };
+    struct FlatOut { float4 position [[position]]; };
+    struct QuadOut { float4 position [[position]]; float2 uv; };
+    struct SeaOut { float4 position [[position]]; float2 uv; float2 world; float scale; };
+    struct DeskOut { float4 position [[position]]; float2 uv; float2 screenPx; };
+    struct ScrollRingOut { float4 position [[position]]; float2 world; };
+
+    static float4 clip(float2 world, constant Uniforms& u, float2 offset) {
+        float2 s = (world - u.center) * u.scale + u.viewport * 0.5 + offset;
+        return float4(s.x / u.viewport.x * 2.0 - 1.0, 1.0 - s.y / u.viewport.y * 2.0, 0.0, 1.0);
+    }
+    static float hash21(float2 p) { p = fract(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    static float vnoise(float2 p) {
+        float2 i = floor(p), f = fract(p), w = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i), b = hash21(i + float2(1.0, 0.0)), c = hash21(i + float2(0.0, 1.0)), d = hash21(i + float2(1.0, 1.0));
+        return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
+    }
+    static float fbm2(float2 p) {
+        return vnoise(p) * 0.65 + vnoise(p * 2.04 + float2(17.1, 9.2)) * 0.35;
+    }
+    static float fbm(float2 p) {
+        float v = 0.0, a = 0.54;
+        for (int k = 0; k < 3; k++) { v += a * vnoise(p); p = p * 2.03 + float2(17.1, 9.2); a *= 0.48; }
+        return v;
+    }
+    // 统一西北御案主光（纯解析零噪声：西北角温润暖阳，东南角柔和古意）
+    static float3 studioLight(float2 uv, float strength) {
+        float diag = clamp(1.0 - (uv.x * 0.55 + uv.y * 0.45), 0.0, 1.0);
+        float3 nwSun = float3(1.032, 1.018, 0.988);
+        float3 seDepth = float3(0.946, 0.942, 0.954);
+        return mix(float3(1.0), mix(seDepth, nwSun, diag), strength);
+    }
+
+    vertex LandOut cellVertex(uint id [[vertex_id]], const device float2* positions [[buffer(0)]],
+                              const device float4* colors [[buffer(1)]], constant Uniforms& u [[buffer(2)]]) {
+        LandOut o; float2 w = positions[id];
+        o.position = clip(w, u, float2(0.0)); o.color = colors[id]; o.world = w; o.scale = u.scale; return o;
+    }
+    struct ColoredVertex { packed_float2 position; packed_float4 color; };
+    vertex ColorOut coloredVertex(uint id [[vertex_id]], const device ColoredVertex* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
+        ColorOut o; o.position = clip(float2(v[id].position), u, float2(0.0)); o.color = float4(v[id].color); o.color.a *= u.alpha; return o;
+    }
+    fragment float4 colorFragment(ColorOut in [[stage_in]]) { return in.color; }
+
+    // v16.0.0 博物馆级解析水文河流着色器：下凹暖褐河岸柔影 + fwidth 丝滑抗锯齿 + 随海面色板联动的深心浅岸渐变 + 顺流微光波纹
+    struct RiverVertex { packed_float2 position; packed_float2 uv; };
+    struct RiverParams { float4 deepColor; float4 shallowColor; float4 bankColor; };
+    struct RiverOut { float4 position [[position]]; float2 uv; float scale; float alpha; };
+    vertex RiverOut riverVertex(uint id [[vertex_id]], const device RiverVertex* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
+        RiverVertex rv = v[id];
+        RiverOut o;
+        o.position = clip(float2(rv.position), u, float2(0.0));
+        o.uv = float2(rv.uv);
+        o.scale = u.scale;
+        o.alpha = u.alpha;
+        return o;
+    }
+    fragment float4 riverFragment(RiverOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], constant RiverParams& rp [[buffer(3)]]) {
+        float a = abs(in.uv.x);
+        float fw = max(0.032, fwidth(a) * 1.15);
+        float outerEdge = 1.0 - smoothstep(0.95 - fw, 0.96 + fw, a);
+        if (outerEdge <= 0.004) discard_fragment();
+        float waterMask = 1.0 - smoothstep(0.68 - fw, 0.72 + fw, a);
+        float centerDepth = 1.0 - smoothstep(0.04, 0.68, a);
+        float3 waterRGB = mix(rp.shallowColor.rgb, rp.deepColor.rgb, centerDepth * 0.86);
+        float detail = clamp((in.scale - 0.52) / 1.80, 0.0, 1.0);
+        float flow1 = sin(in.uv.y * 0.42 - u.time * 1.35 + sin(in.uv.x * 3.1) * 0.55);
+        float flow2 = sin(in.uv.y * 0.86 - u.time * 2.05 + in.uv.x * 2.1);
+        float shimmer = (flow1 * 0.5 + flow2 * 0.5) * 0.052 * centerDepth * (0.30 + 0.70 * detail) * u.lighting;
+        waterRGB = clamp(waterRGB + float3(0.76, 0.92, 0.98) * shimmer, 0.0, 1.0);
+        float bankRing = clamp(outerEdge - waterMask, 0.0, 1.0);
+        float3 finalRGB = mix(rp.bankColor.rgb, waterRGB, clamp(waterMask / max(0.001, outerEdge), 0.0, 1.0));
+        float finalAlpha = (waterMask * 0.94 + bankRing * 0.44) * in.alpha;
+        return float4(finalRGB, finalAlpha);
+    }
+    // 陆地浮雕光影、过饱和暖纸柔化、高倍经纬细线、鲜明四季地域风貌与局部天时着染（v17.7.0 #178 / #179 / #182）
+    fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], constant float4* weather [[buffer(3)]]) {
+        float3 rgb = in.color.rgb * u.landTint.rgb;
+        float lum = dot(rgb, float3(0.299, 0.587, 0.114));
+        // v17.7.0 政区色暖宣纸柔化钳位：防止高饱和霓虹色割裂古舆图审美，地形图保持原貌（#178）
+        if (u.pad2 < 0.5) {
+            float sat = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
+            float soften = smoothstep(0.42, 0.85, sat) * 0.18;
+            float3 warmGray = float3(lum * 1.02, lum * 0.99, lum * 0.92);
+            rgb = mix(rgb, warmGray, soften);
+        }
+        if (u.lighting > 0.01) {
+            float k = u.lighting;
+            float reliefMask = smoothstep(0.20, 0.80, lum);
+            // 强化西北斜照山川立体浮雕（政区图温润浮雕 + 地形图 100% 立体，#179）
+            float3 warmSun = float3(1.078, 1.042, 0.972);
+            float3 coolValley = float3(0.905, 0.938, 1.018);
+            rgb *= mix(float3(1.0), mix(coolValley, warmSun, reliefMask), k);
+            float2 mapUV = clamp(in.world / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight)), 0.0, 1.0);
+            rgb *= studioLight(mapUV, k * 0.94);
+
+            // v18.0.0 钢铁雄心级单 Pass 零卡顿高倍战术地形重构（L3/L4/L5 放大越近越精细，零额外 Draw Call！）：
+            // 1) fwidth 抗锯齿等高线微浮雕；2) 多尺度微地貌肌理；3) 双尺度战术经纬格网
+            float tactZoom = smoothstep(1.35, 3.20, in.scale);
+            if (tactZoom > 0.01) {
+                // a) 抗锯齿地形等高线（仅由像素微分推导，高倍缩放时清晰勾勒山脊河谷层次）
+                float contourCoord = lum * 15.0;
+                float contourDist = abs(fract(contourCoord - 0.5) - 0.5);
+                float contourFW = max(0.004, fwidth(contourCoord));
+                float contourLine = 1.0 - smoothstep(0.0, contourFW * 1.45, contourDist);
+                float contourAlpha = mix(0.055, 0.145, u.pad2) * tactZoom * smoothstep(0.18, 0.72, lum);
+                rgb = mix(rgb, rgb * 0.74, contourLine * contourAlpha);
+
+                // b) 精细微地貌肌理与坡向光影（彻底告别高倍放大后的平涂模糊感）
+                float micro1 = sin(in.world.x * 0.31 + cos(in.world.y * 0.27) * 1.6) * cos(in.world.y * 0.29 - sin(in.world.x * 0.23) * 1.4);
+                float micro2 = sin(in.world.x * 0.87 - in.world.y * 0.79) * 0.5;
+                float grain = (micro1 * 0.65 + micro2 * 0.35);
+                rgb *= 1.0 + grain * mix(0.022, 0.048, u.pad2) * tactZoom;
+
+                // c) 主经纬格（64u）+ 极近战术细分格（16u）
+                float stepW = 64.0;
+                float gx = abs(fract(in.world.x / stepW + 0.5) - 0.5) * stepW;
+                float gy = abs(fract(in.world.y / stepW + 0.5) - 0.5) * stepW;
+                float pxW = max(0.18, 0.70 / max(0.5, in.scale));
+                float ret = max(1.0 - smoothstep(0.0, pxW, gx), 1.0 - smoothstep(0.0, pxW, gy));
+                rgb = mix(rgb, float3(0.141, 0.114, 0.090), ret * 0.065 * tactZoom);
+
+                float deepZoom = smoothstep(3.40, 6.20, in.scale);
+                if (deepZoom > 0.01) {
+                    float subW = 16.0;
+                    float sgx = abs(fract(in.world.x / subW + 0.5) - 0.5) * subW;
+                    float sgy = abs(fract(in.world.y / subW + 0.5) - 0.5) * subW;
+                    float spxW = max(0.09, 0.45 / max(1.0, in.scale));
+                    float sret = max(1.0 - smoothstep(0.0, spxW, sgx), 1.0 - smoothstep(0.0, spxW, sgy));
+                    rgb = mix(rgb, float3(0.141, 0.114, 0.090), sret * 0.032 * deepZoom);
+                }
+            }
+
+            // 解析四季地域风貌（u.pad2 == 1 为地形图全强度，政区图采用克制清透微韵，确保四季轮转绝不遮盖或浑浊列国国色）
+            float isTerrain = u.pad2;
+            float sScale = mix(0.24, 1.0, isTerrain);
+            float wWinter = u.seasonWeights.x;
+            float wSpring = u.seasonWeights.y;
+            float wSummer = u.seasonWeights.z;
+            float wAutumn = u.seasonWeights.w;
+            if (wSpring > 0.02) {
+                float valleyMist = smoothstep(0.65, 0.25, lum) * smoothstep(0.08, 0.45, mapUV.y);
+                rgb = mix(rgb, rgb * float3(0.96, 1.07, 0.98) + float3(0.010, 0.020, 0.010), wSpring * valleyMist * 0.26 * sScale * k);
+            }
+            if (wSummer > 0.02) {
+                float sunBelt = smoothstep(0.15, 0.72, mapUV.y);
+                rgb = mix(rgb, rgb * float3(1.06, 1.03, 0.92) + float3(0.016, 0.012, -0.006), wSummer * sunBelt * 0.22 * sScale * k);
+            }
+            if (wAutumn > 0.02) {
+                float midLat = smoothstep(0.04, 0.34, mapUV.y) * smoothstep(0.96, 0.54, mapUV.y);
+                float foliage = (sin(in.world.x * 0.022 + cos(in.world.y * 0.019) * 1.3) * 0.5 + 0.5) * 0.20 + 0.80;
+                rgb = mix(rgb, rgb * float3(1.13, 0.94, 0.76) + float3(0.032, 0.012, -0.012), wAutumn * midLat * foliage * 0.36 * sScale * k);
+            }
+            if (wWinter > 0.02) {
+                float northBelt = smoothstep(mix(0.56, 0.76, isTerrain), 0.05, mapUV.y);
+                float highlandBelt = smoothstep(mix(0.56, 0.46, isTerrain), 0.82, lum);
+                float organic = (sin(in.world.x * 0.024 + sin(in.world.y * 0.019) * 1.4) * 0.5 + 0.5) * 0.14;
+                float winterCap = mix(0.17, 0.62, isTerrain);
+                float snowCover = wWinter * smoothstep(mix(0.32, 0.18, isTerrain), 0.84, northBelt * 0.64 + highlandBelt * 0.42 + organic) * winterCap * k;
+                rgb = mix(rgb, float3(0.955, 0.976, 1.0), snowCover);
+            }
+
+            // 极轻量解析流云投影（仅 2 次正弦，零噪声，为大陆赋予呼吸流动感）
+            float c1 = sin(in.world.x * 0.0085 + in.world.y * 0.0045 - u.time * 0.14);
+            float c2 = sin(in.world.x * 0.0052 - in.world.y * 0.0092 - u.time * 0.09);
+            float cloudShadow = smoothstep(0.32, 0.94, (c1 + c2) * 0.5);
+            rgb *= 1.0 - cloudShadow * mix(0.045, 0.072, isTerrain) * k;
+        }
+
+        // 局部天时灾异与丰年地貌实景着染（政区模式下保持半透清雅，既见天象又不淹没国家色块）
+        int wCount = int(weather[0].x + 0.5);
+        if (wCount > 0) {
+            float wzScale = mix(0.42, 1.0, u.pad2);
+            float org = sin(in.world.x * 0.045 + cos(in.world.y * 0.038) * 1.5) * 0.14;
+            for (int i = 1; i <= wCount && i <= 12; i++) {
+                float4 wz = weather[i];
+                float d = length(in.world - wz.xy) / max(1.0, wz.z);
+                if (d >= 1.18) continue;
+                float edge = 1.0 - smoothstep(0.28, 1.12, d + org);
+                if (edge <= 0.005) continue;
+                int kind = int(wz.w + 0.5);
+                if (kind == 1) {
+                    rgb = mix(rgb, float3(0.955, 0.978, 1.0), edge * 0.72 * wzScale);
+                } else if (kind == 2) {
+                    rgb = mix(rgb, rgb * float3(1.14, 0.90, 0.64) + float3(0.065, 0.024, -0.018), edge * 0.60 * wzScale);
+                } else if (kind == 3) {
+                    rgb = mix(rgb, rgb * float3(0.70, 0.80, 0.92) + float3(-0.015, 0.008, 0.032), edge * 0.52 * wzScale);
+                } else if (kind == 4) {
+                    rgb = mix(rgb, float3(lum * 0.84, lum * 0.90, lum * 0.74), edge * 0.54 * wzScale);
+                } else {
+                    rgb = mix(rgb, rgb * float3(1.09, 1.04, 0.84) + float3(0.042, 0.032, -0.008), edge * 0.45 * wzScale);
+                }
+            }
+        }
+        return float4(clamp(rgb, 0.0, 1.0), in.color.a);
+    }
+
+    vertex LandOut fadeVertex(uint id [[vertex_id]], const device float2* positions [[buffer(0)]], const device float4* colors [[buffer(1)]],
+                              constant Uniforms& u [[buffer(2)]], const device float4* previous [[buffer(3)]], constant float2& clock [[buffer(4)]]) {
+        float4 p = previous[id];
+        float x = clamp((clock.x - p.a) / clock.y, 0.0, 1.0);
+        x = x * x * (3.0 - 2.0 * x);
+        float2 w = positions[id];
+        LandOut o; o.position = clip(w, u, float2(0.0)); o.color = float4(mix(p.rgb, colors[id].rgb, x), colors[id].a); o.world = w; o.scale = u.scale; return o;
+    }
+
+    struct RevealOut { float4 position [[position]]; float4 color; float4 terrain; float2 world; float2 field; };
+    vertex RevealOut revealVertex(uint id [[vertex_id]], const device float2* positions [[buffer(0)]], const device float4* colors [[buffer(1)]],
+                                  constant Uniforms& u [[buffer(2)]], const device float4* terrain [[buffer(3)]], const device float2* fields [[buffer(4)]]) {
+        RevealOut o; o.position = clip(positions[id], u, float2(0.0));
+        o.color = colors[id]; o.terrain = terrain[id]; o.world = positions[id]; o.field = fields[id];
+        return o;
+    }
+    fragment float4 revealFragment(RevealOut in [[stage_in]], constant float4& r [[buffer(0)]]) {
+        float2 q = in.world;
+        float rise = clamp((r.w - 0.12) / 0.30, 0.0, 1.0);
+        float e = rise * 1.28 - 0.08 - (in.field.x * 0.8 + fbm2(q * 0.02) * 0.25);
+        float shown = smoothstep(-0.03, 0.05, e);
+        float spread = clamp((r.w - 0.44) / 0.28, 0.0, 1.0);
+        float ew = spread * 1.32 - 0.08 - (clamp(in.field.y, 0.0, 1.0) * 0.85 + fbm2(q * 0.015 + float2(31.7, 11.3)) * 0.28);
+        float washed = smoothstep(-0.02, 0.07, ew);
+        float light = dot(in.terrain.rgb, float3(0.3, 0.59, 0.11));
+        float3 sepia = mix(float3(0.45, 0.36, 0.24), r.rgb, smoothstep(0.15, 0.85, light) * 0.82);
+        float3 ground = mix(mix(sepia, in.terrain.rgb, 0.38), in.color.rgb, washed);
+        ground *= 1.0 - 0.10 * clamp(1.0 - e * 4.0, 0.0, 1.0) * shown;
+        float3 c = mix(r.rgb, ground, shown);
+        float rim = shown * (1.0 - shown) * 4.0, front = washed * (1.0 - washed) * 4.0;
+        // v15.0.0：鎏金水墨展卷锋线——陆域初现勾描古墨金边，政区晕染铺开时闪现温润金箔锋芒！
+        float3 inkRim = float3(0.24, 0.18, 0.11);
+        float3 goldShimmer = float3(0.88, 0.74, 0.42);
+        c = mix(c, inkRim, rim * 0.42);
+        c = mix(c, goldShimmer, front * 0.34);
+        return float4(c, 1.0);
+    }
+    fragment float4 veilFragment(QuadOut in [[stage_in]], constant float4& r [[buffer(0)]], constant float4& water [[buffer(1)]], constant float4& extent [[buffer(2)]]) {
+        float2 q = in.uv * extent.xy;
+        float2 p1 = extent.xy * float2(0.32, 0.44);
+        float2 p2 = extent.xy * float2(0.68, 0.38);
+        float2 p3 = extent.xy * float2(0.50, 0.68);
+        float norm = max(1.0, length(extent.xy) * 0.42);
+        float d = min(distance(q, p1), min(distance(q, p2), distance(q, p3))) / norm;
+        float flood = fbm2(q * 0.0075) * 0.48 + 0.52 * clamp(d, 0.0, 1.2);
+        float prog = clamp(r.w / 0.18, 0.0, 1.0);
+        float wet = smoothstep(-0.06, 0.08, prog * 1.32 - 0.08 - flood);
+        float rim = wet * (1.0 - wet) * 4.0;
+        float3 col = mix(r.rgb, water.rgb * 0.72, wet);
+        col = mix(col, float3(0.76, 0.65, 0.42), rim * 0.28);
+        return float4(col, 1.0 - wet);
+    }
+
+    vertex FlatOut flatVertex(uint id [[vertex_id]], const device float2* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
+        FlatOut o; o.position = clip(v[id], u, float2(0.0)); return o;
+    }
+    fragment float4 flatFragment(FlatOut in [[stage_in]], constant float4& color [[buffer(0)]]) { return color; }
+
+    vertex QuadOut quadVertex(uint id [[vertex_id]], constant Uniforms& u [[buffer(2)]], constant QuadUniforms& q [[buffer(3)]]) {
+        const float2 corners[6] = { float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1) };
+        QuadOut o; float2 c = corners[id]; o.position = clip(q.origin + c * q.size, u, float2(0.0)); o.uv = c; return o;
+    }
+
+    // 御案织锦书案背景（纯解析零噪声，仅在缩远露出卷轴外书案时渲染）：西北柔光聚光 + 经纬云锦暗纹
+    vertex DeskOut deskVertex(uint id [[vertex_id]], constant Uniforms& u [[buffer(2)]]) {
+        const float2 ndc[6] = { float2(-1, -1), float2(1, -1), float2(-1, 1), float2(-1, 1), float2(1, -1), float2(1, 1) };
+        float2 p = ndc[id];
+        DeskOut o;
+        o.position = float4(p, 0.0, 1.0);
+        o.uv = p * 0.5 + 0.5;
+        o.screenPx = o.uv * u.viewport;
+        return o;
+    }
+    fragment float4 deskFragment(DeskOut in [[stage_in]], constant Uniforms& u [[buffer(2)]]) {
+        float2 p = in.screenPx;
+        float warp = sin(p.x * 1.55) * 0.5 + 0.5;
+        float weft = sin(p.y * 1.55) * 0.5 + 0.5;
+        float weave = (warp * 0.5 + weft * 0.5 - 0.5) * 0.014;
+        float2 dCell = fract(p / 36.0) - 0.5;
+        float diamond = abs(dCell.x) + abs(dCell.y);
+        float outerLatt = smoothstep(0.45, 0.49, diamond) * (1.0 - smoothstep(0.49, 0.53, diamond));
+        float innerMed = smoothstep(0.20, 0.23, diamond) * (1.0 - smoothstep(0.23, 0.26, diamond));
+        float damask = outerLatt * 0.020 + innerMed * 0.013;
+        float2 lightCenter = float2(0.44, 0.56);
+        float2 c = (in.uv - lightCenter) * float2(1.36, 1.30);
+        float r2 = clamp(dot(c, c), 0.0, 1.35);
+        float3 centerTone = float3(0.896, 0.854, 0.774);
+        float3 outerTone = float3(0.736, 0.672, 0.566);
+        float3 rgb = mix(centerTone, outerTone, smoothstep(0.06, 1.05, r2));
+        rgb = clamp(rgb + weave + damask, 0.0, 1.0);
+        return float4(rgb, 1.0);
+    }
+
+    // 宋画青绿海图着色器（纯解析零噪声）：青碧浅海大陆架 + 双波法线日照波光 + 铜版细浪刻纹 + 近岸微沫 + 冬日北洋寒冰
+    vertex SeaOut seaVertex(uint id [[vertex_id]], constant Uniforms& u [[buffer(2)]], constant QuadUniforms& q [[buffer(3)]]) {
+        const float2 corners[6] = { float2(0, 0), float2(1, 0), float2(0, 1), float2(0, 1), float2(1, 0), float2(1, 1) };
+        float2 c = corners[id];
+        float2 w = q.origin + c * q.size;
+        SeaOut o;
+        o.position = clip(w, u, float2(0.0));
+        o.uv = c;
+        o.world = w;
+        o.scale = u.scale;
+        return o;
+    }
+    fragment float4 seaFragment(SeaOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Uniforms& u [[buffer(2)]]) {
+        float3 base = t.sample(s, in.uv).rgb;
+        float detail = clamp((in.scale - 0.28) / 1.10, 0.0, 1.0);
+        float closeZoom = clamp((in.scale - 0.85) / 1.85, 0.0, 1.0);
+        float2 w = in.world;
+        float tm = u.time;
+        float lum = dot(base, float3(0.299, 0.587, 0.114));
+        float shallowMask = smoothstep(0.40, 0.78, lum);
+
+        // 澄澈古海图层次：深海沉蔚靛青 ↔ 浅海陆棚青碧通透，消除低分辨率底图发灰发糊感
+        float3 shallowTint = float3(0.91, 1.085, 1.072);
+        float3 deepTint = float3(0.84, 0.925, 1.042);
+        float3 rgb = base * mix(deepTint, shallowTint, shallowMask);
+        rgb += float3(0.015, 0.048, 0.042) * shallowMask;
+
+        // 缩放无关高清解析 5 道宋画「海图等深水线」+ 浅水玉带（v17.7.0 #181）
+        float fw = max(0.012, fwidth(shallowMask) * 1.45);
+        float iso1 = 1.0 - smoothstep(0.0, fw * 1.20, abs(shallowMask - 0.84));
+        float iso2 = 1.0 - smoothstep(0.0, fw * 1.30, abs(shallowMask - 0.66));
+        float iso3 = 1.0 - smoothstep(0.0, fw * 1.38, abs(shallowMask - 0.48));
+        float iso4 = 1.0 - smoothstep(0.0, fw * 1.46, abs(shallowMask - 0.30));
+        float iso5 = 1.0 - smoothstep(0.0, fw * 1.54, abs(shallowMask - 0.14));
+        float isoLine = iso1 * 0.38 + iso2 * 0.30 + iso3 * 0.22 + iso4 * 0.15 + iso5 * 0.10;
+        float jadeBelt = smoothstep(0.76, 0.94, shallowMask) * 0.12;
+        rgb = mix(rgb, float3(0.84, 0.93, 0.91), jadeBelt);
+        rgb = mix(rgb, float3(0.86, 0.94, 0.94), clamp(isoLine * (0.56 + 0.44 * detail), 0.0, 0.50));
+
+        // 宋画古海图双频铜版细浪刻纹（纯解析零噪声：中近景呈现清锐鱼鳞细浪与日光波光，绝不发糊）
+        float p1 = w.x * 0.20 + w.y * 0.62 - tm * 0.62;
+        float p2 = w.x * 0.34 - w.y * 0.48 + tm * 0.44;
+        float waveSlopeX = cos(p1) * 0.20 + cos(p2) * 0.24;
+        float waveSlopeY = cos(p1) * 0.62 - cos(p2) * 0.32;
+        float3 waveN = normalize(float3(-waveSlopeX * 0.36, -waveSlopeY * 0.36, 1.0));
+        float3 halfVec = normalize(float3(-0.34, -0.30, 0.89));
+        float spec = pow(max(0.0, dot(waveN, halfVec)), 16.0);
+        float glint = spec * (0.068 + 0.095 * detail) * u.lighting;
+
+        float scallop = sin(w.y * 0.86 + sin(w.x * 0.16 + tm * 0.20) * 1.35);
+        float crestEnv = smoothstep(0.15, 0.92, sin(w.x * 0.065 + w.y * 0.042) * sin(w.x * 0.048 - w.y * 0.078) * 0.5 + 0.5);
+        float fineRipple = sin(w.y * 2.15 + sin(w.x * 0.42 - tm * 0.35) * 1.1) * closeZoom;
+        float engraving = scallop * (0.016 + 0.022 * detail) * (0.45 + 0.55 * crestEnv) + fineRipple * 0.016;
+        float surfPulse = (sin(w.x * 0.12 + w.y * 0.14 - tm * 1.10) * 0.5 + 0.5) * shallowMask * 0.042 * u.lighting;
+        rgb += engraving + surfPulse;
+        rgb += float3(1.0, 0.96, 0.86) * glint;
+
+        // 远洋极细古航海经纬刻度暗纹（纯解析 1px 铜版细线，赋予大片海域博物馆海图质感）
+        float gridStep = 112.0;
+        float gx = abs(fract(w.x / gridStep + 0.5) - 0.5) * gridStep;
+        float gy = abs(fract(w.y / gridStep + 0.5) - 0.5) * gridStep;
+        float pxW = max(0.35, 1.05 / max(0.25, in.scale));
+        float gLine = max(1.0 - smoothstep(0.0, pxW, gx), 1.0 - smoothstep(0.0, pxW, gy));
+        float openOcean = 1.0 - shallowMask * 0.72;
+        rgb = mix(rgb, rgb * 0.84 + float3(0.02, 0.03, 0.04), gLine * openOcean * (0.14 + 0.10 * detail));
+
+        if (u.lighting > 0.01) {
+            float k = u.lighting;
+            rgb *= studioLight(in.uv, k * 0.96);
+            rgb *= u.seaTint.rgb;
+            float wWinter = u.seasonWeights.x;
+            if (wWinter > 0.02) {
+                float northSea = smoothstep(0.54, 0.04, in.uv.y);
+                float iceRim = wWinter * northSea * (0.22 + 0.24 * shallowMask) * k;
+                rgb = mix(rgb, float3(0.86, 0.93, 0.99), iceRim);
+            }
+            float sc1 = sin(w.x * 0.0085 + w.y * 0.0045 - tm * 0.14);
+            float sc2 = sin(w.x * 0.0052 - w.y * 0.0092 - tm * 0.09);
+            rgb *= 1.0 - smoothstep(0.32, 0.94, (sc1 + sc2) * 0.5) * 0.055 * k;
+        }
+        return float4(clamp(rgb, 0.0, 1.0), 1.0);
+    }
+
+    // 8K–16K 真实地球卫星地貌与水深瓦片叠层着色器（HotPack v6 ReliefTiles/*.lgtr 流式采样，零全量显存占用）
+    fragment float4 reliefTileFragment(SeaOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Uniforms& u [[buffer(2)]]) {
+        float3 rgb = t.sample(s, in.uv).rgb;
+        if (u.lighting > 0.01) {
+            float2 mapUV = clamp(in.world / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight)), 0.0, 1.0);
+            rgb *= studioLight(mapUV, u.lighting * 0.52);
+        }
+        return float4(clamp(rgb, 0.0, 1.0), clamp(u.alpha, 0.0, 1.0));
+    }
+
+    // 高倍缩放无缝古宣纸肌理正片叠底：远景单纹理保留古卷明暗，近景渐进混入双尺度无缝宣纸纤维（零糊块、零色偏）
+    fragment float4 parchmentFragment(SeaOut in [[stage_in]],
+                                      texture2d<float> macroTex [[texture(0)]],
+                                      texture2d<float> detailTex [[texture(1)]],
+                                      sampler clampS [[sampler(0)]],
+                                      sampler repS [[sampler(1)]]) {
+        float3 macro = macroTex.sample(clampS, in.uv).rgb;
+        float zoom = smoothstep(0.72, 2.55, in.scale);
+        if (zoom > 0.005) {
+            float3 d1 = detailTex.sample(repS, in.world / 168.0).rgb;
+            float3 d2 = detailTex.sample(repS, in.world / 52.0 + float2(0.37, 0.61)).rgb;
+            float f1 = dot(d1, float3(0.299, 0.587, 0.114)) - 0.885;
+            float f2 = dot(d2, float3(0.299, 0.587, 0.114)) - 0.885;
+            float fiberDelta = (f1 * 0.62 + f2 * 0.38) * 0.80 * zoom;
+            float3 cleanMacro = mix(macro, mix(macro, float3(0.955, 0.936, 0.896), 0.42), zoom);
+            macro = clamp(cleanMacro + fiberDelta, 0.0, 1.0);
+        }
+        return float4(macro, 1.0);
+    }
+
+    // 中空四边带卷轴内外投影着色器（极轻量：仅绘书案定向柔影 + 画心四边内阴影与细墨金口，本体交由真实生图贴图 `scrollArtFragment` 呈献）
+    static float sdBox2D(float2 p, float2 b) {
+        float2 q = abs(p) - b;
+        return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0);
+    }
+    vertex ScrollRingOut scrollRingVertex(uint id [[vertex_id]], const device float2* pos [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
+        ScrollRingOut o;
+        float2 w = pos[id];
+        o.world = w;
+        o.position = clip(w, u, float2(0.0));
+        return o;
+    }
+    fragment float4 scrollShadowFragment(ScrollRingOut in [[stage_in]], constant Uniforms& u [[buffer(2)]]) {
+        float W = max(1.0, u.mapWidth);
+        float H = max(1.0, u.mapHeight);
+        float unit = min(W, H);
+        float2 p = in.world;
+        float aa = max(length(float2(dfdx(p.x), dfdy(p.y))) * 0.72, 0.25);
+
+        float matH = unit * 0.056;
+        float sideTotal = unit * 0.082;
+        float innerW = unit * 0.024;
+
+        float dInL = p.x;
+        float dInR = W - p.x;
+        float dInT = p.y;
+        float dInB = H - p.y;
+        float dIn = min(min(dInL, dInR), min(dInT, dInB));
+
+        // 1. 画心四边柔和双阶内阴影 + 紧贴画心的极细墨金口线
+        if (dIn >= -aa && dIn < innerW) {
+            float dPos = max(0.0, dIn);
+            float wTL = max(exp(-max(0.0, dInT) / (unit * 0.015)), exp(-max(0.0, dInL) / (unit * 0.015)));
+            float dirWeight = mix(0.80, 1.18, clamp(wTL, 0.0, 1.0));
+            float tightShadow = exp(-dPos / (unit * 0.0038)) * 0.30 * dirWeight;
+            float softShadow  = exp(-dPos / (unit * 0.0135)) * 0.13 * dirWeight;
+            float insideMask = smoothstep(-aa, aa, dIn);
+            float innerAlpha = clamp(tightShadow + softShadow, 0.0, 0.44) * insideMask;
+            float3 innerRgb = mix(float3(0.16, 0.115, 0.075), float3(0.36, 0.27, 0.17), clamp(dPos / innerW, 0.0, 1.0));
+            float hairW = max(aa * 0.9, unit * 0.0009);
+            float hair = (1.0 - smoothstep(hairW * 0.4, hairW * 1.4, abs(dPos - hairW * 0.5))) * insideMask;
+            if (hair > 0.01) {
+                innerRgb = mix(innerRgb, float3(0.20, 0.15, 0.10), hair * 0.72);
+                innerAlpha = max(innerAlpha, hair * 0.65);
+            }
+            if (innerAlpha < 0.003) discard_fragment();
+            return float4(innerRgb, innerAlpha * u.alpha);
+        }
+
+        // 2. 书案东南定向柔和投影（托起整个装裱卷轴，零过绘）
+        if (dIn < 0.0) {
+            float2 outerCenter = float2(W * 0.5, H * 0.5);
+            float2 outerHalf = float2(W * 0.5 + sideTotal, H * 0.5 + matH);
+            float2 sp = p - float2(unit * 0.008, unit * 0.012);
+            float dSh = sdBox2D(sp - outerCenter, outerHalf);
+            if (dSh > -aa && dSh < unit * 0.038) {
+                float a = exp(-max(0.0, dSh) / (unit * 0.011)) * 0.46;
+                if (a >= 0.003) { return float4(0.06, 0.04, 0.025, a * u.alpha); }
+            }
+        }
+        discard_fragment();
+    }
+
+    // 真实手绘生图卷轴装裱贴图管线（scroll-border-h / scroll-roller-v / scroll-corner，1 次纹理采样 + 西北主光统一色温）
+    struct ScrollArtVertex { packed_float2 world; packed_float2 uv; };
+    struct ScrollArtOut { float4 position [[position]]; float2 world; float2 uv; };
+    vertex ScrollArtOut scrollArtVertex(uint id [[vertex_id]], const device ScrollArtVertex* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
+        ScrollArtVertex sv = v[id];
+        ScrollArtOut o;
+        o.world = float2(sv.world);
+        o.position = clip(o.world, u, float2(0.0));
+        o.uv = float2(sv.uv);
+        return o;
+    }
+    fragment float4 scrollArtFragment(ScrollArtOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Uniforms& u [[buffer(2)]]) {
+        float4 p = t.sample(s, in.uv);
+        if (p.a < 0.02) discard_fragment();
+        float3 rgb = clamp(p.rgb / max(p.a, 0.001), 0.0, 1.0);
+        if (u.lighting > 0.01) {
+            float2 mapUV = clamp(in.world / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight)), 0.0, 1.0);
+            rgb *= studioLight(mapUV, u.lighting * 0.48);
+        }
+        return float4(clamp(rgb, 0.0, 1.0), p.a * u.alpha);
+    }
+
+    // v20.0.0（M1-03）：纯 Metal GPU Instanced 军牌管线（64B 16 字节对齐 SpriteInstance，每军团单实例 6 顶点硬件展开，CPU→GPU 上传量直降 6×！）
+    struct SpriteInstance {
+        float4 centerShift; // xy = world center, zw = screen shift (sprite units)
+        float4 tint;        // rgb = tint color, w = fade/state flag
+        float4 dirAnim;     // xy = heading dir, z = moveBlend, w = stable phase seed
+        float4 sizePad;     // x = icon size, yzw = reserved
+    };
+    struct SpriteOut { float4 position [[position]]; float2 uv; float4 tint; };
+    vertex SpriteOut spriteVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                                  const device SpriteInstance* inst [[buffer(0)]],
+                                  constant Uniforms& u [[buffer(2)]],
+                                  constant float& progress [[buffer(4)]],
+                                  constant float& time [[buffer(5)]]) {
+        const float2 kCorners[6] = {
+            float2(-0.5, -0.5), float2( 0.5, -0.5), float2(-0.5, 0.5),
+            float2(-0.5,  0.5), float2( 0.5, -0.5), float2( 0.5, 0.5)
+        };
+        SpriteInstance s = inst[iid];
+        float2 baseCorner = kCorners[vid % 6];
+        float pixels = s.sizePad.x * u.iconZoom;
+        float4 tint = s.tint;
+        bool fighting = (tint.a > 1.5);
+        bool dying = (tint.a < -1.5);
+        float sinkY = 0.0;
+        float fadeP = clamp(progress, 0.0, 1.0);
+        if (dying) {
+            float d = -tint.a - 2.0;
+            float fadeT = clamp((fadeP - d) / 0.16, 0.0, 1.0);
+            tint.a = 1.0 - fadeT;
+            sinkY = fadeT * 0.22 * pixels;
+        } else if (tint.a < 0.0) {
+            tint.a = fadeP;
+        } else if (fighting) {
+            tint.a = 1.0;
+        }
+        float2 walk = s.centerShift.xy;
+        float2 shift = s.centerShift.zw;
+        float2 dir = s.dirAnim.xy;
+        float moveBlend = clamp(s.dirAnim.z, 0.0, 1.0);
+        float seed = s.dirAnim.w; // 军团全寿命恒定相位种子（不再随 center 乱跳！）
+        float2 corner = baseCorner;
+        float2 extraPx = float2(0.0, sinkY);
+        if (fighting) {
+            float beat = sin(time * 8.4 + seed);
+            float lunge = pow(max(0.0, beat), 3.0) - 0.25 * max(0.0, -beat);
+            float2 thrustDir = (moveBlend > 0.15) ? dir : float2((fract(seed * 1.7) > 0.5) ? 1.0 : -1.0, (fract(seed * 3.1) - 0.5) * 0.45);
+            extraPx += thrustDir * (lunge * pixels * 0.12) + float2(0.0, -abs(lunge) * pixels * 0.05);
+            float squash = 1.0 + lunge * 0.055;
+            corner = float2(corner.x * squash, corner.y / squash);
+            float ang = clamp(thrustDir.x * lunge * 0.11, -0.16, 0.16);
+            float ca = cos(ang), sa = sin(ang);
+            corner = float2(corner.x * ca - corner.y * sa, corner.x * sa + corner.y * ca);
+        } else if (!dying) {
+            // 连续平滑过渡：静止呼吸 ↔ 行军稳步踏步倾身，0 跳变、0 抽搐！
+            float breath = sin(time * 2.4 + seed) * 0.014 * (1.0 - moveBlend);
+            corner *= float2(1.0 - breath * 0.5, 1.0 + breath);
+            if (moveBlend > 0.01) {
+                float stride = sin(time * 8.6 + seed);
+                float stepLift = abs(stride) * moveBlend;
+                extraPx += dir * (stride * moveBlend * min(1.0, pixels * 0.032)) + float2(0.0, -stepLift * min(1.6, pixels * 0.054));
+                float stretchY = 1.0 + (stepLift - 0.5 * moveBlend) * 0.048;
+                corner = float2(corner.x / sqrt(max(0.5, stretchY)), corner.y * stretchY);
+                float lean = clamp((dir.x * 0.075 + dir.y * 0.030 + stride * 0.036) * moveBlend, -0.14, 0.14);
+                float ca = cos(lean), sa = sin(lean);
+                corner = float2(corner.x * ca - corner.y * sa, corner.x * sa + corner.y * ca);
+            }
+        }
+        SpriteOut o;
+        o.position = clip(walk, u, (corner + shift) * pixels + extraPx);
+        o.uv = baseCorner + 0.5;
+        o.tint = tint;
+        return o;
+    }
+    fragment float4 spriteFragment(SpriteOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) {
+        float4 p = t.sample(s, in.uv);
+        if (p.a <= 0.01) discard_fragment();
+        float lum = p.r / max(p.a, 0.001);
+        float lightGrad = 1.12 - 0.16 * in.uv.y - 0.08 * in.uv.x;
+        float3 fill = clamp(in.tint.rgb * lightGrad, 0.0, 1.0);
+        float3 rim = mix(float3(0.11, 0.09, 0.07), in.tint.rgb, 0.24);
+        float3 c = mix(rim, fill, smoothstep(0.42, 0.94, lum));
+        return float4(c, p.a * in.tint.a);
+    }
+
+    // MARK: - v16.3.0 纯 Metal GPU Instanced 战场/围城/海港封锁/两栖登陆特效管线（单次 Draw Call，零 UIKit CALayer 离屏开销）
+    struct GPUFxInstance {
+        packed_float2 worldPos;
+        packed_float2 extra;
+        packed_float4 color;
+        packed_float4 params; // x=kind(0 battle,1 siege,2 blockade,3 landing,4 flash), y=radiusPx, z=phase, w=intensity
+    };
+    struct GPUFxOut {
+        float4 position [[position]];
+        float2 uv;
+        float2 extra;
+        float4 color;
+        float4 params;
+    };
+    vertex GPUFxOut gpuFxVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
+                                const device GPUFxInstance* inst [[buffer(0)]],
+                                constant Uniforms& u [[buffer(2)]]) {
+        const float2 kQuad[6] = {
+            float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0),
+            float2(1.0, -1.0),  float2(1.0, 1.0),  float2(-1.0, 1.0)
+        };
+        GPUFxInstance fx = inst[iid];
+        float2 corner = kQuad[vid % 6];
+        float radiusPx = fx.params.y * max(0.70, min(1.45, u.iconZoom));
+        GPUFxOut o;
+        o.position = clip(float2(fx.worldPos), u, corner * radiusPx);
+        o.uv = corner;
+        o.extra = float2(fx.extra);
+        o.color = float4(fx.color);
+        o.params = float4(fx.params);
+        return o;
+    }
+    fragment float4 gpuFxFragment(GPUFxOut in [[stage_in]], constant Uniforms& u [[buffer(2)]]) {
+        float2 p = in.uv;
+        float r = length(p);
+        if (r > 1.0) discard_fragment();
+        int kind = int(in.params.x + 0.5);
+        float phase = in.params.z;
+        float intensity = clamp(in.params.w, 0.0, 1.0);
+        float tm = u.time;
+        float ang = atan2(p.y, p.x);
+
+        if (kind == 0) {
+            // 战火脉冲环 + 6 簇旋转飞溅火星 + 炽热内核（海战偏青白水花炮火，陆战偏朱砂金焰）
+            float isNaval = in.extra.x;
+            float pulse = fract(tm * 0.95 + phase * 0.15915);
+            float ring = exp(-pow((r - (0.28 + pulse * 0.66)) / 0.065, 2.0)) * (1.0 - pulse) * 0.65;
+            float core = exp(-r * r * 12.0) * (0.72 + 0.28 * sin(tm * 9.5 + phase));
+            float sparkAng = ang * 6.0 - tm * 4.2 + phase;
+            float sparkRad = 0.26 + fract(tm * 1.45 + phase * 0.37) * 0.62;
+            float sparks = pow(max(0.0, cos(sparkAng)), 10.0) * exp(-pow((r - sparkRad) / 0.11, 2.0)) * (1.0 - r * 0.7);
+            float3 hotCol = mix(float3(1.0, 0.78, 0.30), float3(0.86, 0.95, 1.0), isNaval * 0.65);
+            float3 outerCol = mix(float3(0.86, 0.24, 0.14), in.color.rgb, 0.38);
+            float3 rgb = mix(outerCol, hotCol, clamp(core + sparks * 0.85, 0.0, 1.0));
+            float alpha = clamp((core * 0.62 + ring * 0.72 + sparks * 0.80) * intensity, 0.0, 0.92);
+            if (alpha < 0.015) discard_fragment();
+            return float4(rgb, alpha);
+        }
+        if (kind == 1) {
+            // 围城脉冲阵环：外圈进度弧 + 内圈缓慢旋转虚线围城光圈
+            float progress = clamp(in.extra.x, 0.05, 1.0);
+            float normAng = fract((ang + 1.5707963) / 6.2831853);
+            float track = exp(-pow((r - 0.76) / 0.065, 2.0));
+            float arcMask = smoothstep(progress + 0.02, progress - 0.02, normAng);
+            float dash = smoothstep(0.15, 0.55, sin(ang * 10.0 + tm * 2.4 + phase));
+            float innerRing = exp(-pow((r - 0.50) / 0.05, 2.0)) * (0.35 + 0.45 * dash);
+            float glow = exp(-r * r * 6.0) * (0.16 + 0.08 * sin(tm * 3.8 + phase));
+            float3 rgb = mix(float3(0.18, 0.14, 0.10), in.color.rgb, clamp(arcMask * 0.92 + 0.25, 0.0, 1.0));
+            float alpha = clamp((track * (0.24 + 0.72 * arcMask) + innerRing * 0.42 + glow) * intensity, 0.0, 0.90);
+            if (alpha < 0.015) discard_fragment();
+            return float4(rgb, alpha);
+        }
+        if (kind == 2) {
+            // 海港封锁朱墨警戒锁链环
+            float teeth = smoothstep(-0.1, 0.35, sin(ang * 12.0 - tm * 2.2 + phase));
+            float ring = exp(-pow((r - 0.72) / 0.075, 2.0)) * (0.35 + 0.65 * teeth);
+            float wave = exp(-pow((r - (0.35 + fract(tm * 0.55 + phase) * 0.58)) / 0.05, 2.0)) * 0.38;
+            float3 rgb = mix(float3(0.74, 0.18, 0.14), in.color.rgb, 0.35);
+            float alpha = clamp((ring * 0.82 + wave) * intensity, 0.0, 0.88);
+            if (alpha < 0.015) discard_fragment();
+            return float4(rgb, alpha);
+        }
+        if (kind == 3) {
+            // 两栖抢滩登陆扩浪环 + 舰炮火力点亮
+            float w1 = fract(tm * 0.85 + phase * 0.2);
+            float w2 = fract(w1 + 0.5);
+            float r1 = exp(-pow((r - (0.20 + w1 * 0.72)) / 0.055, 2.0)) * (1.0 - w1);
+            float r2 = exp(-pow((r - (0.20 + w2 * 0.72)) / 0.055, 2.0)) * (1.0 - w2);
+            float fireFlash = in.extra.x * exp(-r * r * 14.0) * (0.55 + 0.45 * sin(tm * 12.0 + phase));
+            float3 rgb = mix(float3(0.92, 0.96, 1.0), float3(1.0, 0.66, 0.26), clamp(fireFlash, 0.0, 1.0));
+            float alpha = clamp(((r1 + r2) * 0.72 + fireFlash * 0.75) * intensity, 0.0, 0.90);
+            if (alpha < 0.015) discard_fragment();
+            return float4(rgb, alpha);
+        }
+        // kind == 4: 战区光爆/易主晕环
+        float beat = 0.55 + 0.45 * sin(tm * 4.0 + phase);
+        float halo = exp(-pow((r - 0.64) / 0.12, 2.0)) * 0.65 + exp(-r * r * 4.5) * 0.35;
+        float alpha = clamp(halo * beat * intensity, 0.0, 0.75);
+        if (alpha < 0.015) discard_fragment();
+        return float4(in.color.rgb, alpha);
+    }
+
+    // MARK: - v16.3.0 纯 Metal 零缓冲全屏程序化四季大气与天象着色器（彻底告别 CAEmitterLayer 与离屏合成！）
+    struct GPUWeatherUniforms {
+        float mode;        // 1=spring, 2=summer, 3=drought, 4=autumn, 5=winter, 6=blizzard, 7=rain
+        float intensity;
+        float time;
+        float scale;
+        float2 viewport;
+        float2 wind;
+    };
+    struct GPUWeatherOut {
+        float4 position [[position]];
+        float2 uv;
+    };
+    static float weatherHash21(float2 p) {
+        p = fract(p * float2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+    }
+    vertex GPUWeatherOut gpuWeatherVertex(uint vid [[vertex_id]]) {
+        const float2 kTri[3] = { float2(-1.0, -1.0), float2(3.0, -1.0), float2(-1.0, 3.0) };
+        GPUWeatherOut o;
+        float2 pos = kTri[vid % 3];
+        o.position = float4(pos, 0.0, 1.0);
+        o.uv = pos * 0.5 + 0.5;
+        o.uv.y = 1.0 - o.uv.y;
+        return o;
+    }
+    fragment float4 gpuWeatherFragment(GPUWeatherOut in [[stage_in]], constant GPUWeatherUniforms& w [[buffer(0)]]) {
+        int m = int(w.mode + 0.5);
+        if (m <= 0 || w.intensity <= 0.005) discard_fragment();
+        float2 px = in.uv * max(float2(64.0), w.viewport);
+        float tm = w.time;
+        float edgeDist = min(min(in.uv.x, 1.0 - in.uv.x), min(in.uv.y, 1.0 - in.uv.y));
+        float edgeVignette = smoothstep(0.32, 0.0, edgeDist);
+        float3 col = float3(1.0);
+        float alpha = 0.0;
+
+        if (m == 7) {
+            // 霖雨/洪涝：双景深斜风银雨丝 + 水汽微纱
+            float rainAcc = 0.0;
+            for (int layer = 0; layer < 2; layer++) {
+                float fl = float(layer);
+                float cellW = (layer == 0) ? 26.0 : 40.0;
+                float cellH = (layer == 0) ? 74.0 : 108.0;
+                float2 q = float2(px.x + px.y * 0.24 - tm * (140.0 + fl * 70.0), px.y - tm * (560.0 + fl * 260.0));
+                float2 cid = floor(q / float2(cellW, cellH));
+                float2 f = fract(q / float2(cellW, cellH));
+                float h = weatherHash21(cid + fl * 37.1);
+                if (h > 0.42) {
+                    float cx = 0.2 + fract(h * 13.7) * 0.6;
+                    float dx = abs(f.x - cx) * cellW;
+                    float streak = smoothstep(1.35, 0.2, dx) * smoothstep(0.05, 0.35, f.y) * smoothstep(0.95, 0.60, f.y);
+                    rainAcc += streak * (layer == 0 ? 0.36 : 0.22);
+                }
+            }
+            col = float3(0.84, 0.90, 0.95);
+            alpha = (rainAcc + edgeVignette * 0.06) * w.intensity;
+        } else if (m == 5 || m == 6) {
+            // 隆冬/暴雪：双景深柔光飘雪 + 四边轻寒霜
+            float snowAcc = 0.0;
+            float density = (m == 6) ? 0.32 : 0.56;
+            float speedMul = (m == 6) ? 1.55 : 0.85;
+            for (int layer = 0; layer < 2; layer++) {
+                float fl = float(layer);
+                float sz = (layer == 0) ? 56.0 : 88.0;
+                float2 q = float2(px.x + sin(px.y * 0.012 + tm * 1.4 + fl) * 16.0 - tm * (32.0 + fl * 24.0) * speedMul,
+                                  px.y - tm * (48.0 + fl * 34.0) * speedMul);
+                float2 cid = floor(q / sz);
+                float2 f = fract(q / sz) - 0.5;
+                float h = weatherHash21(cid + fl * 91.3);
+                if (h > density) {
+                    float2 off = float2(fract(h * 19.3) - 0.5, fract(h * 41.7) - 0.5) * 0.52;
+                    float d = length((f - off) * sz);
+                    float rad = (layer == 0) ? (1.8 + fract(h * 7.1) * 1.6) : (2.6 + fract(h * 11.3) * 2.1);
+                    snowAcc += smoothstep(rad, rad * 0.25, d) * (layer == 0 ? 0.45 : 0.65);
+                }
+            }
+            col = float3(0.95, 0.98, 1.0);
+            alpha = (snowAcc + edgeVignette * (m == 6 ? 0.14 : 0.07)) * w.intensity;
+        } else {
+            // 仲春(1)/盛夏(2)/大旱(3)/金秋(4)：轻盈飘浮微尘、花瓣与枫叶
+            float moteAcc = 0.0;
+            float sz = (m == 3) ? 72.0 : 96.0;
+            float driftX = (m == 3) ? 62.0 : 24.0;
+            float driftY = (m == 1 || m == 4) ? 28.0 : 12.0;
+            float2 q = float2(px.x - tm * driftX + sin(px.y * 0.01 + tm) * 18.0, px.y - tm * driftY);
+            float2 cid = floor(q / sz);
+            float2 f = fract(q / sz) - 0.5;
+            float h = weatherHash21(cid + float(m) * 17.7);
+            if (h > 0.64) {
+                float2 off = float2(fract(h * 23.1) - 0.5, fract(h * 53.9) - 0.5) * 0.55;
+                float2 dp = (f - off) * sz;
+                float ang = tm * 1.6 + h * 6.283;
+                float ca = cos(ang), sa = sin(ang);
+                float2 rp = float2(dp.x * ca - dp.y * sa, dp.x * sa + dp.y * ca);
+                float d = length(float2(rp.x * 0.65, rp.y * 1.25));
+                moteAcc = smoothstep(3.4, 0.9, d) * 0.58;
+            }
+            if (m == 1) col = float3(0.96, 0.72, 0.76);      // 春樱
+            else if (m == 4) col = float3(0.88, 0.42, 0.20); // 秋枫
+            else if (m == 3) col = float3(0.84, 0.62, 0.34); // 大旱暖赭
+            else col = float3(0.98, 0.90, 0.64);             // 夏曦
+            alpha = (moteAcc + edgeVignette * (m == 3 ? 0.09 : 0.035)) * w.intensity;
+        }
+        if (alpha < 0.008) discard_fragment();
+        return float4(col, clamp(alpha, 0.0, 0.55));
+    }
+    """
+}

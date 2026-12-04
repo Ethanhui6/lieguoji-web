@@ -958,8 +958,95 @@ public enum ForceMotion {
     /// App 模式综合行军倍率硬上限（封顶 3.60×，杜绝闪电战×战役×铁路×科技叠乘到 20× 瞬移）。
     public static let appUnitSpeedCap = 3.60
 
-    /// v18.0.0 仿真推演（RunWindow）与客户端路径预测（NativeView）100% 同源的行军倍率计算，
-    /// 彻底消除客户端与引擎速度偏差导致的军队回弹、跳格与不规律抖动！
+    /// v20.0.0 单步/单帧按国预计算行军速度上下文：
+    /// 将原先每支军队重复查询的 12+ 项国家层 `JS` 字段（时代、规则、加成、学说、国家精神、战神光环、空权差、经济科技与铁路时代）
+    /// 收敛为按国一次性预计算（16 次取代 247–480 次），同时与 `effectiveAppUnitSpeed` 逐位严格等价！
+    public struct NationSpeedContext {
+        public let unitKindsEnabled: Bool
+        public let homeward: Bool
+        public let era: HistoricalEra
+        public let eraMechPace: Double
+        public let ruleMarch: Double
+        public let isRailEra: Bool
+        public let isAirInterdictEra: Bool
+        public let nationFactor: [String: Double]
+        public let warGodSpeedMul: [String: Double]
+        public let ecoTechByNation: [String: Int]
+        public let airDeficitByNation: [String: Double]
+        public let hasUnitEdit: [String: Bool]
+        public let hasArmyBoost: Bool
+
+        public init(_ r: JS, soa: WorldSoA?) {
+            let uk = UnitKinds.enabled
+            self.unitKindsEnabled = uk
+            let hm = !r.regimes.isNull && r.regimes.enabled.isTruthy
+            self.homeward = hm
+            let eraNow = (uk && hm) ? HistoricalEra.current(r) : .medieval
+            self.era = eraNow
+            self.eraMechPace = (uk && hm && eraNow.isModernAirEra) ? 1.10 : 1.0
+            self.ruleMarch = uk ? max(0.25, min(2.0, Regimes.rule(r, "march"))) : 1.0
+            self.isRailEra = (eraNow == .ww1 || eraNow == .ww2 || eraNow == .modern)
+            self.isAirInterdictEra = self.isRailEra
+            self.hasArmyBoost = !r.regimes.isNull && !r.regimes.armyBoost.isNull
+
+            let nationsArr = r.world.nations.asArray
+            let nCount = nationsArr.count
+            var nFac = [String: Double](minimumCapacity: nCount)
+            var wgMul = [String: Double](minimumCapacity: nCount)
+            var ecoMap = [String: Int](minimumCapacity: nCount)
+            var airDefMap = [String: Double](minimumCapacity: nCount)
+            var uEditMap = [String: Bool](minimumCapacity: nCount)
+
+            var airByNation = [String: Double]()
+            if uk && hm && isAirInterdictEra {
+                airByNation.reserveCapacity(nCount)
+                for n in nationsArr {
+                    let nid = n.fieldString("id")
+                    airByNation[nid] = NuclearWarfare.airPower(r, nationId: nid)
+                }
+            }
+
+            for (i, n) in nationsArr.enumerated() {
+                let nid = n.fieldString("id")
+                if !r.regimes.isNull {
+                    let rn = r.regimes.nations[nid]
+                    uEditMap[nid] = !rn.isNull && (!rn.units.isNull || !rn.extraUnits.isNull)
+                } else {
+                    uEditMap[nid] = false
+                }
+                guard uk else { continue }
+                let bonusSpd = Regimes.bonus(r, nid, "speed").flatMap { $0.isFinite ? $0 : nil } ?? 0
+                let clampedBonus = max(-35.0, min(40.0, bonusSpd))
+                let doctrineMul = MilitaryDoctrines.marchSpeedMultiplier(r, nationId: nid)
+                let spiritSpeedMul = NationalSpirits.aggregate(r, nationId: nid).speedMult
+                nFac[nid] = (1.0 + clampedBonus / 100.0) * ruleMarch * appMarch * eraMechPace * doctrineMul * spiritSpeedMul
+                if hm {
+                    if let wg = Regimes.warGodAura(r, nationId: nid) {
+                        let spdPct = wg.tier.speedPct + wg.skill.speedPct
+                        if spdPct > 0 { wgMul[nid] = 1.0 + spdPct / 100.0 }
+                    }
+                    ecoMap[nid] = WorldDepth.techLevel(r, nation: nid, branch: .economy)
+                    if isAirInterdictEra, let soa, i < soa.nationCount && soa.hasAnyWar[i] != 0 {
+                        let myAir = airByNation[nid] ?? 0
+                        var maxEnemyAir = 0.0
+                        for foeId in soa.enemyIds(of: i) {
+                            let ea = airByNation[foeId] ?? NuclearWarfare.airPower(r, nationId: foeId)
+                            if ea > maxEnemyAir { maxEnemyAir = ea }
+                        }
+                        let def = maxEnemyAir - myAir
+                        if def >= 25.0 { airDefMap[nid] = def }
+                    }
+                }
+            }
+            self.nationFactor = nFac
+            self.warGodSpeedMul = wgMul
+            self.ecoTechByNation = ecoMap
+            self.airDeficitByNation = airDefMap
+            self.hasUnitEdit = uEditMap
+        }
+    }
+
+    /// v18.0.0 / v20.0.0 仿真推演（RunWindow）与客户端路径预测（NativeView）100% 同源的行军倍率计算（支持 `NationSpeedContext` O(1) 零重复查表）。
     public static func effectiveAppUnitSpeed(
         _ r: JS,
         armyId: String,
@@ -968,8 +1055,58 @@ public enum ForceMotion {
         provinceId: String,
         provinceIndex: Int,
         soa: WorldSoA?,
-        enemies: [String]? = nil
+        enemies: [String]? = nil,
+        speedCtx: NationSpeedContext? = nil
     ) -> Double {
+        if let ctx = speedCtx {
+            var sp = ctx.hasArmyBoost ? (r.regimes.armyBoost[armyId].speed.optionalNumber ?? 1.0) : 1.0
+            if ctx.unitKindsEnabled && ctx.homeward {
+                let effectiveKey = unitKey.isEmpty ? "Infantry" : unitKey
+                sp *= Regimes.armyBranch(r, armyId: armyId, unitKey: effectiveKey).speedFactor
+                sp *= ArmyTactics.formation(r, armyId: armyId).speedFactor
+                sp *= ArmyTactics.fieldOrder(r, armyId: armyId).speedFactor
+                if let wg = ctx.warGodSpeedMul[nationId] { sp *= wg }
+            }
+            let uEditMul = (ctx.hasUnitEdit[nationId] == true) ? Regimes.unitSpeed(r, nationId, unitKey) : 1.0
+            let baseMul = CombatReader.unitSpeed(unitKey) * uEditMul * sp
+            guard ctx.unitKindsEnabled else {
+                return baseMul.isFinite ? max(0.05, baseMul) : 1.0
+            }
+            var eraLogisticsMul = 1.0
+            if ctx.homeward {
+                var railMul = 1.0
+                if let soa, provinceIndex >= 0 && provinceIndex < soa.provinceCount {
+                    let ecoLvl = ctx.ecoTechByNation[nationId] ?? 1
+                    if (ctx.isRailEra || ecoLvl >= 4), let nIdx = soa.nationIndex[nationId], Int(soa.provController[provinceIndex]) == nIdx {
+                        let mktLvl = WorldDepth.infraLevel(r, provinceId: provinceId, slot: .market)
+                        let eraBase: Double
+                        switch ctx.era {
+                        case .modern: eraBase = 1.24
+                        case .ww2:    eraBase = 1.20
+                        case .ww1:    eraBase = 1.15
+                        default:      eraBase = 1.12
+                        }
+                        railMul = min(1.22, min(1.34, eraBase + Double(max(0, ecoLvl - 3)) * 0.025 + Double(mktLvl) * 0.025))
+                    }
+                }
+                var airMul = 1.0
+                if let deficit = ctx.airDeficitByNation[nationId], deficit >= 25.0 {
+                    let land = provinceIndex >= 0 ? r.terrainContext.provinces[provinceId] : .null
+                    let isMtn = !land.isNull && land.mountain.isTruthy
+                    let isFor = !land.isNull && !land.biomes.isNull
+                        && (land.biomes[5].optionalNumber ?? 0) + (land.biomes[6].optionalNumber ?? 0) > 0.45
+                    let terrainCover = isMtn ? 0.45 : (isFor ? 0.65 : 1.0)
+                    let eraCap = ctx.era == .ww1 ? 0.09 : 0.18
+                    let pen = min(eraCap, ((deficit - 20.0) / 80.0) * eraCap) * terrainCover
+                    airMul = max(0.80, 1.0 - pen)
+                }
+                eraLogisticsMul = max(0.70, min(1.22, railMul * airMul))
+            }
+            let nFac = ctx.nationFactor[nationId] ?? (ctx.ruleMarch * appMarch * ctx.eraMechPace)
+            let combined = baseMul * nFac * eraLogisticsMul
+            guard combined.isFinite else { return 1.0 }
+            return max(0.18, min(appUnitSpeedCap, combined))
+        }
         let baseMul = CombatReader.unitSpeed(unitKey)
             * Regimes.unitSpeed(r, nationId, unitKey)
             * Regimes.armySpeed(r, armyId, nation: nationId)

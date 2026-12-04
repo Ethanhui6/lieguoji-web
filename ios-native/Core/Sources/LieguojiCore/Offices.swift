@@ -139,9 +139,54 @@ public enum Offices {
         return Ctx(r: r, nationId: nation, stateId: sid, governance: governance(r, nation), leaderId: leader.isNull ? 0 : leader.asInt,
                    rulingFamily: ruling > 0 && r.nobility.families.has(String(ruling)) ? String(ruling) : nil, eligiblePersons: eligible)
     }
+    private struct OfficeSlotKey: Hashable {
+        let office: String
+        let scopeId: Int
+    }
+    private struct NationAssignmentIndex {
+        let listRef: WeakBox<JS>
+        let count: Int
+        let holders: [OfficeSlotKey: Int]
+    }
+    private static let holderCacheLock = NSLock()
+    private static var holderCacheWorld: WeakBox<JS>? = nil
+    private static var holderCacheRev: Double = -1
+    private static var holderCacheByNation: [String: NationAssignmentIndex] = [:]
+
     public static func holder(_ r: JS, _ nation: String, _ office: String, _ scopeId: Int) -> JS? {
-        guard let a = r.offices47.nations[nation].assignments.isNull ? nil : r.offices47.nations[nation].assignments.asArray.first(where: { $0.officeId.asString == office && $0.scopeId.asInt == scopeId }) else { return nil }
-        let p = People.person(r, a.holderId.asInt)
+        let assignments = r.offices47.nations[nation].assignments
+        guard !assignments.isNull else { return nil }
+        let rev = r.offices47.revision.optionalNumber ?? 0
+        let count = assignments.length
+        guard count > 0 else { return nil }
+        holderCacheLock.lock()
+        if holderCacheWorld?.ref !== r || holderCacheRev != rev {
+            holderCacheWorld = WeakBox(r)
+            holderCacheRev = rev
+            holderCacheByNation.removeAll(keepingCapacity: true)
+        }
+        let holderId: Int?
+        if let idx = holderCacheByNation[nation], idx.listRef.ref === assignments, idx.count == count {
+            holderId = idx.holders[OfficeSlotKey(office: office, scopeId: scopeId)]
+            holderCacheLock.unlock()
+        } else {
+            holderCacheLock.unlock()
+            var built = [OfficeSlotKey: Int](minimumCapacity: count)
+            for a in assignments.asArray {
+                let k = OfficeSlotKey(office: a.fieldString("officeId"), scopeId: a.scopeId.asInt)
+                if built[k] == nil {
+                    built[k] = a.holderId.asInt
+                }
+            }
+            holderId = built[OfficeSlotKey(office: office, scopeId: scopeId)]
+            holderCacheLock.lock()
+            if holderCacheWorld?.ref === r && holderCacheRev == rev {
+                holderCacheByNation[nation] = NationAssignmentIndex(listRef: WeakBox(assignments), count: count, holders: built)
+            }
+            holderCacheLock.unlock()
+        }
+        guard let hid = holderId else { return nil }
+        let p = People.person(r, hid)
         return validHolder(p, stateId(r, nation)) ? p : nil
     }
     static func suitabilityScore(_ s: Persona.Skills, _ w: (Double, Double, Double, Double)) -> Double { f(f(f(f(w.1 * s.military) + f(w.0 * s.administrative)) + f(w.2 * s.diplomatic)) + f(s.charisma * w.3)) }

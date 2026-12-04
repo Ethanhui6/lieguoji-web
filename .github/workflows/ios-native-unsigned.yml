@@ -41,6 +41,8 @@ jobs:
       # Optimized build: the golden tests replay large run states through the JS model.
       - run: swift test -c release -Xswiftc -enable-testing --package-path ios-native/Core
       - run: swift build -c release --product LieguojiServer --package-path ios-native/Core
+      - run: swift build -c release --product LieguojiBench --package-path ios-native/Core
+      - run: ios-native/Core/.build/release/LieguojiBench --days 60 --mode native
   # 远程计算服务器 for Windows: only built on manual workflow_dispatch when requested.
   server-windows:
     if: github.event_name == 'workflow_dispatch' && inputs.run_server_windows
@@ -114,7 +116,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           render = Path('ios-native/Render')
-          parts = [('MapRenderer.swift', 'shaders'), ('Wash.swift', 'sweepShaders'), ('Ink.swift', 'shaders')]
+          parts = [('MapShaders.swift', 'shaders'), ('Wash.swift', 'sweepShaders'), ('Ink.swift', 'shaders')]
           shader = '\n'.join((render / file).read_text(encoding='utf-8').split(f'static let {key} = """', 1)[1].split('"""', 1)[0]
                              for file, key in parts)
           Path('/tmp/lieguoji-map.metal').write_text(shader, encoding='utf-8')

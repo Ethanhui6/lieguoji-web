@@ -393,14 +393,35 @@ public enum ArmyOrders {
     }
 
     // MARK: Garrison (native-war army-deployment)
-    static func chooseIdle(_ r: JS, _ a: JS, owned: [Int], home: Int, geo: Geography, garrisonCount preGarrison: [String: Int]? = nil, nationTroops preTroops: [String: Double]? = nil) -> Int? {
+    static func chooseIdle(_ r: JS, _ a: JS, owned: [Int], home: Int, geo: Geography, garrisonCount preGarrison: [String: Int]? = nil, nationTroops preTroops: [String: Double]? = nil, soa: WorldSoA? = nil, capitalProvinceIdx: Int? = nil) -> Int? {
         let nation = a.nationId.asString, w = r.world
         let app = !r.regimes.isNull && r.regimes.enabled.isTruthy
-        let owner = { (q: Int) in w.provinces[q].controller.asString }
-        let capitalId = w.nations.asArray.first { $0.id.asString == nation }?.capitalId.optionalString
-        let cp = w.cities.asArray.first { $0.id.optionalString == capitalId }.flatMap { c in index(r, c.provinceId.asString) }
+        let provs = w.provinces.asArray
+        let owner: (Int) -> String = { q in provs[q].fieldString("controller") }
+        let cp: Int?
+        if let capIdx = capitalProvinceIdx {
+            cp = capIdx >= 0 ? capIdx : nil
+        } else {
+            let capitalId = w.nations.asArray.first { $0.id.asString == nation }?.capitalId.optionalString
+            cp = w.cities.asArray.first { $0.id.optionalString == capitalId }.flatMap { c in index(r, c.provinceId.asString) }
+        }
+        let hasSoACsr = (soa != nil && soa!.provinceCount == provs.count && soa!.adjOffsets.count == provs.count + 1)
+        @inline(__always) func hasAcc(_ other: String) -> Bool {
+            if let soa { return soa.hasAccess(nation, other) }
+            return RunWindow.access(r, nation, other)
+        }
         var area = Set<Int>()
-        if let cp, owner(cp) == nation { area.insert(cp); for id in w.provinces[cp].neighbors.asArray { if let q = index(r, id.asString), owner(q) == nation { area.insert(q) } } }
+        if let cp, owner(cp) == nation {
+            area.insert(cp)
+            if hasSoACsr, let soa {
+                for e in Int(soa.adjOffsets[cp])..<Int(soa.adjOffsets[cp + 1]) {
+                    let q = Int(soa.adjList[e])
+                    if owner(q) == nation { area.insert(q) }
+                }
+            } else {
+                for id in provs[cp].neighbors.asArray { if let q = index(r, id.asString), owner(q) == nation { area.insert(q) } }
+            }
+        }
         let garrisonCount: [String: Int]
         let nationTroops: [String: Double]
         if let g = preGarrison, let t = preTroops {
@@ -419,21 +440,28 @@ public enum ArmyOrders {
         let myTroops = max(1.0, nationTroops[nation] ?? 1.0)
         var priority = [(Int, Double)](), secondary = [(Int, Double)]()
         func weight(_ p: Int) -> Double { geo.coasts.contains(p) ? 0.5 : 2 }
-        func targeting(_ p: Int) -> Int { garrisonCount[w.provinces[p].id.asString] ?? 0 }
+        func targeting(_ p: Int) -> Int { garrisonCount[provs[p].fieldString("id")] ?? 0 }
+        var nsBuf = [Int]()
+        nsBuf.reserveCapacity(12)
         for p in owned {
-            let ns = w.provinces[p].neighbors.asArray.compactMap { index(r, $0.asString) }
-            let border = geo.coasts.contains(p) || ns.contains { owner($0) != nation }
+            nsBuf.removeAll(keepingCapacity: true)
+            if hasSoACsr, let soa {
+                for e in Int(soa.adjOffsets[p])..<Int(soa.adjOffsets[p + 1]) { nsBuf.append(Int(soa.adjList[e])) }
+            } else {
+                for nb in provs[p].neighbors.asArray { if let qi = index(r, nb.asString) { nsBuf.append(qi) } }
+            }
+            let border = geo.coasts.contains(p) || nsBuf.contains { owner($0) != nation }
             if !border || area.contains(p) { continue }
-            let ally = ns.contains { owner($0) != nation && RunWindow.access(r, nation, owner($0)) }
+            let ally = nsBuf.contains { owner($0) != nation && hasAcc(owner($0)) }
             if targeting(p) >= (ally ? 1 : 4) { continue }
-            let foreign = ns.contains { owner($0) != nation }
+            let foreign = nsBuf.contains { owner($0) != nation }
             var wVal = ally ? f(0.2) : weight(p)
             // App 规则边防警觉：面向非盟友强邻的边境权重提至 2.5~3.2×，平时自动屯兵于主要威胁方向
             if app && foreign && !ally {
                 var rivalPower = 0.0
-                for q in ns {
+                for q in nsBuf {
                     let other = owner(q)
-                    if other != nation && !RunWindow.access(r, nation, other) {
+                    if other != nation && !hasAcc(other) {
                         rivalPower = max(rivalPower, nationTroops[other] ?? 0)
                     }
                 }
@@ -534,6 +562,7 @@ public enum ArmyOrders {
     static func selection(_ r: JS, _ ids: [String]) {
         guard let bridge = Armies.bridge else { return }
         let g = bridge.graph, state = r.armyAutonomy, geo = Profile.measure("o.geo") { geography(r, bridge) }, tick = r.clock.tick.asInt
+        let batchSoA = WorldSoA(r)
         let space = Profile.measure("t.space") { Armies.space(r) }, held = Set(r.forceContacts.pairs.asArray.flatMap { [$0.a.asString, $0.b.asString] })
         let ports = Set(r.harbors.sites.asArray.map(\.provinceId.asString))
         // Only the states of this batch's armies (v15.0.0：单次构建 warNationIds、garrisonCount、nationTroops、headingOf 与 guardingCap 共享索引！).
@@ -554,6 +583,22 @@ public enum ArmyOrders {
         // Read once for the whole batch: every army, location, province owner and the states present in
         // each province used to be rescanned for every army (armies × provinces × armies a day).
         let provinceList = r.world.provinces.asArray, provinceAt = RunWindow.provinceIndexById(r)
+        // v20.0.0：单次构建各国都城所在州索引表与战前预警州缓存，消除 chooseIdle 逐军扫描 cities/nations 与重复遍历历史事件！
+        var nationCapProvIdx = [String: Int](minimumCapacity: r.world.nations.length)
+        do {
+            var cityProvIdx = [String: Int](minimumCapacity: r.world.cities.length)
+            for c in r.world.cities.asArray {
+                if let cid = c.id.optionalString, let pi = provinceAt[c.provinceId.asString] {
+                    cityProvIdx[cid] = pi
+                }
+            }
+            for n in r.world.nations.asArray {
+                if let capCid = n.capitalId.optionalString, let pi = cityProvIdx[capCid] {
+                    nationCapProvIdx[n.id.asString] = pi
+                }
+            }
+        }
+        var stagingPostsCache = [String: [Int]]()
         var armyById = [String: JS](minimumCapacity: r.world.armies.length)
         var batchGarrisonCount = [String: Int]()
         var batchNationTroops = [String: Double]()
@@ -614,7 +659,7 @@ public enum ArmyOrders {
                 let nationSet = Set(missingJobs.map(\.nation))
                 let ctx = CouncilContext.build(
                     r, space: space, provinces: provinceList, provinceAt: provinceAt, ownedBy: ownedBy,
-                    geo: geo, manual: manual, held: held, bridge: bridge, nationsForIQ: nationSet
+                    geo: geo, manual: manual, held: held, bridge: bridge, nationsForIQ: nationSet, soa: batchSoA
                 )
                 councilContext = ctx
                 let computed = Profile.measure("o.plan") {
@@ -640,7 +685,7 @@ public enum ArmyOrders {
             if councilContext == nil {
                 councilContext = CouncilContext.build(
                     r, space: space, provinces: provinceList, provinceAt: provinceAt, ownedBy: ownedBy,
-                    geo: geo, manual: manual, held: held, bridge: bridge, nationsForIQ: [nation]
+                    geo: geo, manual: manual, held: held, bridge: bridge, nationsForIQ: [nation], soa: batchSoA
                 )
             }
             guard let ctx = councilContext else { return [:] }
@@ -757,10 +802,13 @@ public enum ArmyOrders {
             }
             if held.contains(Daily.key("army", id)) || a.status.asString == "fighting" || !r.reorganization.active[id].isNull { note("busy", "正在实际交锋或整编，保留当前任务。"); continue }
             if tick < row.nextTick.asInt { continue }
-            let targetEnemy: String? = target.flatMap { t in enemySet.contains(t.controller.asString) ? t.controller.asString : RunWindow.access(r, nation, t.controller.asString) ? enemyAt(t.id.asString) : nil }
+            let targetEnemy: String? = target.flatMap { t in
+                let ctrl = t.fieldString("controller")
+                return enemySet.contains(ctrl) ? ctrl : batchSoA.hasAccess(nation, ctrl) ? enemyAt(t.fieldString("id")) : nil
+            }
             let ongoing = here.travel.status.asString == "moving"
-            let targetOwned = target?.controller.asString == nation
-            let garrisonIsTarget = !row.garrisonId.isNull && row.garrisonId.asString == target?.id.asString
+            let targetOwned = target?.fieldString("controller") == nation
+            let garrisonIsTarget = !row.garrisonId.isNull && row.garrisonId.asString == target?.fieldString("id")
             let duty: WarCouncil.Duty? = originalTargets && !en.isEmpty && a.status.asString != "retreating" ? plan(nation, enemySet)[id] : nil
             // A new defensive post or a cancelled relief can replace a marching order. Normal
             // attacks retain their route; held, manual and withdrawing armies remain protected.
@@ -768,8 +816,8 @@ public enum ArmyOrders {
             // App worlds: 行军途中若前方目标突然集结重兵（>1.85× 我方合围兵力），及时中止孤军送死，改交军机重算路线或集结
             var trapAbort = false
             if originalTargets, ongoing, !recalled, row.decision.asString == "attacking",
-               here.province?.controller.asString == nation, let t = target, enemySet.contains(t.controller.asString) {
-                let tid = t.id.asString
+               here.province?.fieldString("controller") == nation, let t = target, enemySet.contains(t.fieldString("controller")) {
+                let tid = t.fieldString("id")
                 let foesThere = (presentAt[tid] ?? []).reduce(0.0) { $1.status.asString != "retreating" && enemySet.contains($1.nationId.asString) ? $0 + $1.troops.asNumber : $0 }
                 if foesThere > 0 {
                     let converging = max(a.troops.asNumber, headingOf[nation]?[tid] ?? a.troops.asNumber)
@@ -788,11 +836,11 @@ public enum ArmyOrders {
                 continue
             }
             // App worlds: an army in enemy land keeps marching until it reaches the city it besieges.
-            if a.status.asString != "retreating", let p = here.province, RunWindow.atWar(r, nation, p.controller.asString),
+            if a.status.asString != "retreating", let p = here.province, batchSoA.isAtWar(nation, p.fieldString("controller")),
                !originalTargets || RunWindow.atCity(r, here, bridge: bridge) { note("busy", "部队已在敌方真实陆地，等待交锋或地区抵抗结算。"); continue }
             var attack = [Int](), attackSet = Set<Int>()
             func add(_ p: Int) { if attackSet.insert(p).inserted { attack.append(p) } }
-            let provinces = r.world.provinces.asArray
+            let provinces = provinceList
             let owned = ownedBy[nation] ?? []
             let invaded = owned.filter { enemyAt(provinces[$0].id.asString) != nil }
             // 留守都城 (app worlds): at war, a threatened capital (an enemy in it, next to it, or holding a
@@ -912,22 +960,23 @@ public enum ArmyOrders {
                     for p in invaded { add(p) }
                     for p in stateBorders(r, nation, enemySet) { add(p) }
                     if invaded.isEmpty {
-                        for (p, province) in provinces.enumerated() where province.controller.asString != nation && RunWindow.access(r, nation, province.controller.asString) {
-                            if enemyAt(province.id.asString) != nil { add(p) }
-                            for q in province.neighbors.asArray { if let qi = index(r, q.asString), enemySet.contains(provinces[qi].controller.asString) { add(qi) } }
+                        for (p, province) in provinces.enumerated() where province.fieldString("controller") != nation && batchSoA.hasAccess(nation, province.fieldString("controller")) {
+                            if enemyAt(province.fieldString("id")) != nil { add(p) }
+                            for q in province.neighbors.asArray { if let qi = index(r, q.asString), enemySet.contains(provinces[qi].fieldString("controller")) { add(qi) } }
                         }
                     }
-                    for (p, province) in provinces.enumerated() where enemySet.contains(province.controller.asString) && geo.coasts.contains(p) { add(p) }
+                    for (p, province) in provinces.enumerated() where enemySet.contains(province.fieldString("controller")) && geo.coasts.contains(p) { add(p) }
                 }
             }
             let location = g.location(bridge.travel(here.travel))
             // An army without a home record (one handed to a rebel state) takes its state's first province
             // as home: it used to be skipped on every pass, so it never received an order again.
             guard let homeIndex = index(r, r.tactics.forces[id].homeId.asString) ?? (originalTargets ? owned.first : nil) else { continue }
-            let home = (provinces[homeIndex].center.x.asNumber, provinces[homeIndex].center.y.asNumber)
+            let home = (batchSoA.provCenterX[homeIndex], batchSoA.provCenterY[homeIndex])
             var candidates = attack.map { p in
-                ArmyAutonomy.Context.Target(id: p, x: provinces[p].center.x.asNumber, y: provinces[p].center.y.asNumber, feature: geo.provinceFeature[provinces[p].id.asString] ?? -1,
-                                            protruding: CombatReader.protruding(r, p), port: ports.contains(provinces[p].id.asString))
+                let pid = batchSoA.provIds[p]
+                return ArmyAutonomy.Context.Target(id: p, x: batchSoA.provCenterX[p], y: batchSoA.provCenterY[p], feature: geo.provinceFeature[pid] ?? -1,
+                                                   protruding: CombatReader.protruding(r, p, soa: batchSoA), port: ports.contains(pid))
             }
             // App worlds (兵法): weigh strength before marching. A target held by far more enemy troops than
             // this army and the comrades already marching on it can bring is passed over (our own invaded
@@ -1001,42 +1050,54 @@ public enum ArmyOrders {
                     row.campaignId = JS(camp)
                 }
                 row.issuedTick = JS(tick)
-                note(c == nation || RunWindow.access(r, nation, c) ? "supporting" : "attacking", "按原目标优先级选定真实陆地，并通过当前外交通行和海陆路径校验。")
+                note(c == nation || batchSoA.hasAccess(nation, c) ? "supporting" : "attacking", "按原目标优先级选定真实陆地，并通过当前外交通行和海陆路径校验。")
                 continue
             }
-            if en.isEmpty, let hp = here.province, hp.controller.asString == nation {
+            if en.isEmpty, let hp = here.province, hp.fieldString("controller") == nation {
                 var gid: Int? = row.garrisonId.isNull ? nil : index(r, row.garrisonId.asString)
                 // v17.4.0 战前 60–90 天危机预布防调度（#079）：即将爆发大战时主动将闲置驻军提前调往上海/平津/华沙/莫斯科/襄阳等前沿要城！
                 if originalTargets {
-                    let stagingHints = HistoricalEvents.preWarStagingHints(r, nationId: nation)
-                    if !stagingHints.isEmpty {
-                        var stagedPosts = [Int]()
-                        for h in stagingHints {
-                            if let p = HistoricalEvents.locateProvinceByHint(r, nationId: nation, cityHint: h),
-                               let idx = provinceAt[p.id.asString], !stagedPosts.contains(idx) {
-                                stagedPosts.append(idx)
+                    let stagedPosts: [Int]
+                    if let cached = stagingPostsCache[nation] {
+                        stagedPosts = cached
+                    } else {
+                        let stagingHints = HistoricalEvents.preWarStagingHints(r, nationId: nation)
+                        var built = [Int]()
+                        if !stagingHints.isEmpty {
+                            for h in stagingHints {
+                                if let p = HistoricalEvents.locateProvinceByHint(r, nationId: nation, cityHint: h),
+                                   let idx = provinceAt[p.id.asString], !built.contains(idx) {
+                                    built.append(idx)
+                                }
                             }
                         }
-                        if !stagedPosts.isEmpty {
-                            // 优先填补当前尚未驻军的战前预警要城
-                            if let unfilled = stagedPosts.first(where: { (batchGarrisonCount[provinces[$0].id.asString] ?? 0) == 0 }) {
-                                if gid == nil || !stagedPosts.contains(gid!) {
-                                    gid = unfilled
-                                }
+                        stagingPostsCache[nation] = built
+                        stagedPosts = built
+                    }
+                    if !stagedPosts.isEmpty {
+                        // 优先填补当前尚未驻军的战前预警要城
+                        if let unfilled = stagedPosts.first(where: { (batchGarrisonCount[batchSoA.provIds[$0]] ?? 0) == 0 }) {
+                            if gid == nil || !stagedPosts.contains(gid!) {
+                                gid = unfilled
                             }
                         }
                     }
                 }
+                let capIdxForNation = nationCapProvIdx[nation] ?? -1
                 // 和平巡边换防（App 模式）：久驻一地满 40–74 日后按确定性错峰重新抽选边境/海港/都城防区，避免承平时全图军队彻底静止。
-                if originalTargets, owned.count >= 2, let curGid = gid, provinces[curGid].id.asString == hp.id.asString {
+                if originalTargets, owned.count >= 2, let curGid = gid, batchSoA.provIds[curGid] == hp.fieldString("id") {
                     let rotateDays = 40 + Int(CreationForces.fnv(id) % 35)
                     let since = row.issuedTick.safeOptionalInt ?? tick
                     if tick - since >= rotateDays * 120 {
-                        var rotated = chooseIdle(r, a, owned: owned, home: homeIndex, geo: geo, garrisonCount: batchGarrisonCount, nationTroops: batchNationTroops)
-                        if rotated == nil || provinces[rotated!].id.asString == hp.id.asString {
-                            let others = owned.filter { provinces[$0].id.asString != hp.id.asString }
+                        var rotated = chooseIdle(r, a, owned: owned, home: homeIndex, geo: geo, garrisonCount: batchGarrisonCount, nationTroops: batchNationTroops, soa: batchSoA, capitalProvinceIdx: capIdxForNation)
+                        if rotated == nil || batchSoA.provIds[rotated!] == hp.fieldString("id") {
+                            let others = owned.filter { batchSoA.provIds[$0] != hp.fieldString("id") }
                             let patrolPool = others.filter { q in
-                                geo.coasts.contains(q) || provinces[q].neighbors.asArray.contains { nb in controller(nb.asString) != nation }
+                                if geo.coasts.contains(q) { return true }
+                                for e in Int(batchSoA.adjOffsets[q])..<Int(batchSoA.adjOffsets[q + 1]) {
+                                    if provinces[Int(batchSoA.adjList[e])].fieldString("controller") != nation { return true }
+                                }
+                                return false
                             }
                             let pickList = patrolPool.isEmpty ? others : patrolPool
                             if !pickList.isEmpty {
@@ -1047,7 +1108,7 @@ public enum ArmyOrders {
                         gid = rotated
                     }
                 }
-                if gid == nil { gid = chooseIdle(r, a, owned: owned, home: homeIndex, geo: geo, garrisonCount: batchGarrisonCount, nationTroops: batchNationTroops) }
+                if gid == nil { gid = chooseIdle(r, a, owned: owned, home: homeIndex, geo: geo, garrisonCount: batchGarrisonCount, nationTroops: batchNationTroops, soa: batchSoA, capitalProvinceIdx: capIdxForNation) }
                 if let gid {
                     let pid = provinces[gid].id.asString
                     if let oldGid = row.garrisonId.optionalString, oldGid != pid {

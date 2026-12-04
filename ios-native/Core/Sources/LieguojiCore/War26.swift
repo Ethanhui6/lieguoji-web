@@ -123,6 +123,116 @@ public enum War26 {
         )
     }
 
+    /// v20.0.0 单遍全图批量综合国力核算（O(N + P + A + F) 取代 O(N × (P + A + F))，与 `compositePower(_:_:)` 逐位等价！）。
+    public static func compositePowerBatch(_ r: JS) -> [String: CompositePower] {
+        let nations = r.world.nations.asArray
+        var armyRawByNation = [String: Double](minimumCapacity: nations.count)
+        let cargo = r.transports.cargo.isNull ? [] : r.transports.cargo.asArray.map(\.army)
+        for a in r.world.armies.asArray + cargo where a.status.asString != "destroyed" {
+            let nid = a.nationId.asString
+            let troops = max(0.0, a.troops.asNumber)
+            let morale = max(35.0, min(115.0, a.morale.optionalNumber ?? 80.0)) / 80.0
+            armyRawByNation[nid, default: 0.0] += (troops / 2200.0) * morale
+        }
+        var navyRawByNation = [String: Double](minimumCapacity: nations.count)
+        if !r.navy.fleets.isNull {
+            for fl in r.navy.fleets.asArray where fl.status.asString != "lost" {
+                let nid = fl.nationId.asString
+                navyRawByNation[nid, default: 0.0] += max(0.0, min(14.0, fl.ships.asNumber)) / 4.0
+            }
+        }
+        var ownedCountByNation = [String: Int](minimumCapacity: nations.count)
+        var provControllerById = [String: String](minimumCapacity: r.world.provinces.length)
+        for p in r.world.provinces.asArray {
+            let ctrl = p.fieldString("controller")
+            provControllerById[p.fieldString("id")] = ctrl
+            ownedCountByNation[ctrl, default: 0] += 1
+        }
+        var totalPopByNation = [String: Double](minimumCapacity: nations.count)
+        for sp in r.world.statecraft.provinces.asArray {
+            if let ctrl = provControllerById[sp.provinceId.asString] {
+                totalPopByNation[ctrl, default: 0.0] += max(0.0, sp.population.optionalNumber ?? 0.0)
+            }
+        }
+        var alliesByNation = [String: Int](minimumCapacity: nations.count)
+        if !r.alliances.isNull && !r.alliances.records.isNull {
+            for rec in r.alliances.records.asArray where rec.endedTick.isNull {
+                let memberArr = rec.members.isArray ? rec.members.asArray : rec.memberIds.asArray
+                let members = memberArr.map(\.asString)
+                let extra = max(0, members.count - 1)
+                if extra > 0 {
+                    for m in members { alliesByNation[m, default: 0] += extra }
+                }
+            }
+        }
+        var vassalsByNation = [String: Int](minimumCapacity: nations.count)
+        if !r.vassals.isNull && !r.vassals.records.isNull {
+            for rec in r.vassals.records.asArray where rec.endedTick.isNull {
+                vassalsByNation[rec.overlordId.asString, default: 0] += 1
+            }
+        }
+        let hasRegimes = !r.regimes.isNull
+        let hasHistPow = hasRegimes && !r.regimes.historicalPower.isNull
+        let hasLegacyNuc = hasRegimes && !r.regimes.nuclear.isNull
+        let hasFin = !r.finance.isNull
+        let hasDest = !r.destiny.isNull
+        var result = [String: CompositePower](minimumCapacity: nations.count)
+        for n in nations {
+            let id = n.id.asString
+            let indIdx = NuclearWarfare.industryIndex(r, nationId: id)
+            let fin = hasFin ? r.finance.nations[id] : JS.null
+            let gold = max(0.0, fin.gold.optionalNumber ?? 0.0)
+            let income = max(0.0, fin.goldPerMonth.optionalNumber ?? 0.0)
+            let legacyReactors = hasLegacyNuc ? max(0.0, r.regimes.nuclear[id].reactors.optionalNumber ?? 0.0) : 0.0
+            let reactors = max(Double(NuclearWarfare.reactors(r, nationId: id)), legacyReactors)
+            let indCore: Double = pow(max(0.15, indIdx), 1.42) * 46.0
+            let indCash: Double = min(28.0, (income + 1.0).squareRoot() * 1.45) + min(10.0, (gold + 1.0).squareRoot() * 0.10)
+            let industryScore: Double = indCore + indCash + reactors * 8.0
+
+            let tMil: Int = WorldDepth.techLevel(r, nation: id, branch: .military)
+            let tEco: Int = WorldDepth.techLevel(r, nation: id, branch: .economy)
+            let tSta: Int = WorldDepth.techLevel(r, nation: id, branch: .statecraft)
+            let tNav: Int = WorldDepth.techLevel(r, nation: id, branch: .naval)
+            let techScore: Double = Double(tMil * tMil) * 2.8 + Double(tEco * tEco) * 2.5 + Double(tSta * tSta) * 1.6 + Double(tNav * tNav) * 2.2
+
+            let armyRaw = armyRawByNation[id] ?? 0.0
+            let navyRaw = navyRawByNation[id] ?? 0.0
+            let dampedArmy: Double = armyRaw <= 22.0 ? armyRaw : (22.0 + (armyRaw - 22.0) * 0.42)
+            let landQuality: Double = 0.55 + 0.19 * Double(tMil) + 0.24 * indIdx.squareRoot()
+            let navBonus: Double = hasHistPow ? (r.regimes.historicalPower[id].navalPowerBonus.optionalNumber ?? 0.0) : 0.0
+            let legacyNukes: Double = hasLegacyNuc ? max(0.0, r.regimes.nuclear[id].nukes.optionalNumber ?? 0.0) : 0.0
+            let nukes: Double = max(Double(NuclearWarfare.nukes(r, nationId: id)), legacyNukes)
+            let landPart: Double = dampedArmy * landQuality * 2.35
+            let seaPart: Double = navyRaw * (4.5 + 1.15 * Double(tNav)) * (1.0 + navBonus * 1.65)
+            let militaryScore: Double = landPart + seaPart + nukes * 25.0
+
+            let owned = ownedCountByNation[id] ?? 0
+            let totalPop = totalPopByNation[id] ?? 0.0
+            let dampedLand: Double = owned <= 14 ? Double(owned) * 1.35 : (18.9 + (Double(owned) - 14.0) * 0.42)
+            let popScore: Double = min(38.0, (totalPop / 1000.0).squareRoot() * 1.45)
+            let landPopScore: Double = dampedLand + popScore
+
+            let stability = max(0.0, min(100.0, Regimes.leverage(r, id).stability))
+            let destiny = max(0.0, hasDest ? (r.destiny.nations[id].destiny.optionalNumber ?? 50.0) : 50.0)
+            let warSupport = NuclearWarfare.warSupport(r, nationId: id)
+            let allies = alliesByNation[id] ?? 0
+            let vassals = vassalsByNation[id] ?? 0
+            let diplomacyScore: Double = stability * 0.14 + min(10.0, destiny / 10.0) + warSupport * 0.10
+                + min(16.0, Double(allies) * 3.0) + min(14.0, Double(vassals) * 5.0)
+
+            let total = max(1.0, industryScore + militaryScore + techScore + landPopScore + diplomacyScore)
+            result[id] = CompositePower(
+                total: total,
+                industry: industryScore,
+                military: militaryScore,
+                tech: techScore,
+                landPop: landPopScore,
+                diplomacy: diplomacyScore
+            )
+        }
+        return result
+    }
+
     /// war26Strength (State.GetStrength with the web unit scales; App 模式使用真实五维综合国力).
     public static func strength(_ r: JS, _ id: String) -> Double {
         if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy {

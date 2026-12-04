@@ -245,8 +245,10 @@ extension ArmyOrders {
             manual: Set<String>,
             held: Set<String>,
             bridge: ForceBridge,
-            nationsForIQ: Set<String>
+            nationsForIQ: Set<String>,
+            soa existingSoA: WorldSoA? = nil
         ) -> CouncilContext {
+            let soa = existingSoA ?? WorldSoA(r)
             let pCount = provinces.count
             let g = bridge.graph
             let state = r.armyAutonomy
@@ -269,25 +271,39 @@ extension ArmyOrders {
             provDefense.reserveCapacity(pCount)
             provMountain.reserveCapacity(pCount)
 
+            let upperCombatProvs = r.upperCombat.isNull ? JS.null : r.upperCombat.provinces
+            let terrainCtxProvs = r.terrainContext.isNull ? JS.null : r.terrainContext.provinces
+            let hasSoACsr = (soa.provinceCount == pCount && soa.adjOffsets.count == pCount + 1)
+
             for i in 0..<pCount {
                 let p = provinces[i]
-                let pid = p.id.asString
+                let pid = hasSoACsr ? soa.provIds[i] : p.fieldString("id")
                 provIds.append(pid)
-                provControllers.append(p.controller.asString)
+                provControllers.append(p.fieldString("controller"))
                 provLegalOwners.append(p.legalOwner.optionalString)
-                let cx = p.center.x.asNumber, cy = p.center.y.asNumber
-                provCenters.append((cx.isFinite ? cx : 0, cy.isFinite ? cy : 0))
-                var nbs = [Int]()
-                for q in p.neighbors.asArray {
-                    if let qi = provinceAt[q.asString], qi >= 0 && qi < pCount { nbs.append(qi) }
+                if hasSoACsr {
+                    provCenters.append((soa.provCenterX[i], soa.provCenterY[i]))
+                    let lo = Int(soa.adjOffsets[i]), hi = Int(soa.adjOffsets[i + 1])
+                    var nbs = [Int]()
+                    nbs.reserveCapacity(hi - lo)
+                    for e in lo..<hi { nbs.append(Int(soa.adjList[e])) }
+                    provNeighbors.append(nbs)
+                    protrudingFlags.append(soa.isProtruding(i))
+                } else {
+                    let cx = p.center.x.asNumber, cy = p.center.y.asNumber
+                    provCenters.append((cx.isFinite ? cx : 0, cy.isFinite ? cy : 0))
+                    var nbs = [Int]()
+                    for q in p.neighbors.asArray {
+                        if let qi = provinceAt[q.asString], qi >= 0 && qi < pCount { nbs.append(qi) }
+                    }
+                    provNeighbors.append(nbs)
+                    protrudingFlags.append(CombatReader.protruding(r, i, soa: soa))
                 }
-                provNeighbors.append(nbs)
-                protrudingFlags.append(CombatReader.protruding(r, i))
-                let defRow = r.upperCombat.isNull ? .null : r.upperCombat.provinces[pid]
+                let defRow = upperCombatProvs.isNull ? JS.null : upperCombatProvs[pid]
                 let rawDef = defRow.isNull ? 1.0 : (defRow.storedDefense.optionalNumber ?? 1.0)
                 let isFort = !defRow.isNull && !defRow.locked.isTruthy && defRow.manualSet.isTruthy && defRow.manualFortress.isTruthy
                 provDefense.append(isFort ? max(3.0, rawDef) : (rawDef.isFinite ? max(1.0, min(10.0, rawDef)) : 1.0))
-                let tcRow = r.terrainContext.isNull ? .null : r.terrainContext.provinces[pid]
+                let tcRow = terrainCtxProvs.isNull ? JS.null : terrainCtxProvs[pid]
                 provMountain.append(!tcRow.isNull && tcRow.mountain.isTruthy)
             }
 
@@ -358,25 +374,12 @@ extension ArmyOrders {
                 }
             }
 
-            // 单次扫描构建各国首都州索引 + 战略要城必守集（#080）
-            let keyCityKeywords = [
-                "上海", "南京", "北平", "武汉", "重庆", "沈阳", "长春", "哈尔滨", "广州",
-                "莫斯科", "列宁格勒", "斯大林格勒", "基辅", "巴黎", "伦敦", "柏林", "华沙",
-                "东京", "京都", "大阪", "洛阳", "长安", "建康", "建业", "襄阳", "江陵", "罗马", "君士坦丁堡"
-            ]
-            var strategicMustHold = Set<Int>()
+            // v20.0.0：复用 WorldSoA 跨 tick 静态缓存的战略要城必守集（消除每 3 日 13,440 次中文子串扫描），仅构建首都州索引
+            let strategicMustHold = soa.strategicMustHold
             var cityProvById = [String: Int]()
             for city in r.world.cities.asArray {
                 if let cid = city.id.optionalString, let pid = city.provinceId.optionalString, let idx = provinceAt[pid] {
                     cityProvById[cid] = idx
-                    if let cname = city.name.optionalString, keyCityKeywords.contains(where: { cname.contains($0) }) {
-                        strategicMustHold.insert(idx)
-                    }
-                }
-            }
-            for i in 0..<pCount {
-                if let pname = provinces[i].name.optionalString, keyCityKeywords.contains(where: { pname.contains($0) }) {
-                    strategicMustHold.insert(i)
                 }
             }
             var capitalByNation = [String: Int]()
@@ -434,7 +437,7 @@ extension ArmyOrders {
                 sieges: sieges,
                 capitalByNation: capitalByNation,
                 iqByNation: iqByNation,
-                soa: WorldSoA(r),
+                soa: soa,
                 ports: ports,
                 portPidSet: portPidSet,
                 seed: r.world.custom.seed.asString,

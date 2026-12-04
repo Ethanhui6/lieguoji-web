@@ -495,6 +495,8 @@ extension NativeEngine {
         let useCachedTech = appTechActive && slim && (nationTechCache?.key == techCacheKey)
         var nextTechRows: [String: (milTech: Int, navTech: Int, ic: Int, airPower: Int, doctrine: String, compositePower: Double, quality: Double)]? = (appTechActive && !useCachedTech) ? [:] : nil
         nextTechRows?.reserveCapacity(nations.count)
+        let batchCompositePower: [String: War26.CompositePower] = (appTechActive && !useCachedTech) ? War26.compositePowerBatch(r) : [:]
+        var doctrineTagByNation = [String: String](minimumCapacity: nations.count)
         let nationRows = nations.enumerated().map { i, n -> GameState.Nation in
             let id = n.id.asString
             // Identity for the map legend: states founded during play are not in the opening map.
@@ -515,6 +517,7 @@ extension NativeEngine {
                     x.doctrine = c.doctrine
                     x.compositePower = c.compositePower
                     nationQuality[id] = (c.milTech, c.quality)
+                    doctrineTagByNation[id] = c.doctrine
                 } else {
                     let milT = WorldDepth.techLevel(r, nation: id, branch: .military)
                     let navT = WorldDepth.techLevel(r, nation: id, branch: .naval)
@@ -522,13 +525,14 @@ extension NativeEngine {
                     let indV = NuclearWarfare.industryIndex(r, nationId: id)
                     let airV = Int(NuclearWarfare.airPower(r, nationId: id).rounded())
                     let docTag = MilitaryDoctrines.doctrine(r, nationId: id).shortTag
-                    let compP = War26.compositePower(r, id).total
+                    let compP = batchCompositePower[id]?.total ?? War26.compositePower(r, id).total
                     x.milTech = milT
                     x.navTech = navT
                     x.ic = icV
                     x.airPower = airV
                     x.doctrine = docTag
                     x.compositePower = compP
+                    doctrineTagByNation[id] = docTag
                     let techScale = Volley.techGapMultiplier(attackerTech: milT, defenderTech: 3, era: eraNow)
                     let airScale = eraNow.isModernAirEra ? (1.0 + Double(max(0, airV - 25)) / 240.0) : 1.0
                     let indScale = max(0.65, min(1.85, indV.squareRoot()))
@@ -566,6 +570,7 @@ extension NativeEngine {
         // 帅旗 (app rules): in a state at war its largest army carries the commander's banner — the war
         // commander or the marshal, or else the ruler in person (御驾亲征), the leader its battles use.
         var banners = [String: (kind: String, mark: String, name: String)]()
+        var warsByNation = [String: [(enemy: String, scopeId: Int)]]()
         if !r.regimes.isNull {
             func label(_ p: JS) -> (mark: String, name: String) {
                 // v14.0.0：统一调用 displayPersonName（尊重 identity.name 与 NamingCatalog.formatPerson 全部 26 文化格式），不再硬编码中/日姓前！
@@ -583,7 +588,6 @@ extension NativeEngine {
                 largest[n] = a
             }
             // v15.0.0：单次遍历关系表预构建各国交战列表（O(R) 取代 O(N×R) 逐国调用 Offices.wars！）
-            var warsByNation = [String: [(enemy: String, scopeId: Int)]]()
             if !w.statecraft.relations.isNull {
                 for rel in w.statecraft.relations.asArray where rel.status.asString == "war" {
                     let ra = rel.a.asString, rb = rel.b.asString
@@ -609,16 +613,54 @@ extension NativeEngine {
         var armyPoint = [(Double, Double)]()
         armyPoint.reserveCapacity(space.count)
         let safeScale = sc.isFinite && sc > 1e-6 ? sc : 1.0
+        // v20.0.0：单帧共享 WorldSoA + NationSpeedContext + 各国静态元数据预表，将 247 支军队逐军重复查表压为每国一次！
+        let stateSoA: WorldSoA? = appTechActive ? WorldSoA(r) : nil
+        let speedCtx: ForceMotion.NationSpeedContext? = appTechActive ? ForceMotion.NationSpeedContext(r, soa: stateSoA) : nil
+        let secPerTick = r.forceClock.secondsPerTick.optionalNumber ?? 0.05
+        struct NationStaticCache {
+            let culture: String?
+            let polity: String?
+            let styleId: String
+            let isRepublican: Bool
+            let warGodText: String?
+            let activeCmd: Regimes.ActiveCommander?
+        }
+        var nationStatic = [String: NationStaticCache]()
+        var branchLabelCache = [String: String]()
+        if appTechActive && !slim {
+            nationStatic.reserveCapacity(nations.count)
+            for n in nations {
+                let nid = n.id.asString
+                let nCiv = r.civilization.nations[nid]
+                let cult = nCiv.cultureId.optionalString
+                let pol = nCiv.polity.optionalString
+                let stId = Regimes.style(r, nid).id
+                let isRep = LocalizationEngine.lexicon(culture: cult, polity: pol, style: stId).isRepublican
+                let wgText: String? = Regimes.warGodAura(r, nationId: nid).map { wg in
+                    "\(wg.rank) \(wg.name)〔\(wg.skill.name)〕· \(wg.buffSummary)"
+                }
+                let warsNow = warsByNation[nid] ?? []
+                let enemyHint = warsNow.count == 1 ? warsNow[0].enemy : nil
+                let cmd = Regimes.activeCommander(r, nation: nid, enemy: enemyHint)
+                nationStatic[nid] = NationStaticCache(
+                    culture: cult, polity: pol, styleId: stId, isRepublican: isRep,
+                    warGodText: wgText, activeCmd: cmd
+                )
+            }
+        }
         // v15.0.0：惰性构建 SupplyContext（停驻本国领土的 85%+ 部队绝不会陷入合围，直接零开销跳过！）
         var lazySupplyCtx: ArmyTactics.SupplyContext? = nil
         func ensureSupplyCtx() -> ArmyTactics.SupplyContext {
             if let existing = lazySupplyCtx { return existing }
-            let created = ArmyTactics.SupplyContext(r)
+            let created = ArmyTactics.SupplyContext(r, soa: stateSoA)
             lazySupplyCtx = created
             return created
         }
+        let hasDoctrinesOrScenario = UnitKinds.enabled && !r.regimes.isNull && (!r.regimes.historicalScenarioId.isNull || !r.regimes.doctrines.isNull)
         let armyRows = space.map { v -> GameState.Army in
-            let a = v.army, id = a.id.asString, moving = v.travel.status.asString == "moving"
+            let a = v.army, id = a.id.asString, nid = a.nationId.asString, moving = v.travel.status.asString == "moving"
+            let statusStr = a.status.asString
+            let unitKey = r.units[id].optionalString ?? "Infantry"
             let travel = bridge.map { $0.travel(v.travel) }
             var at: (Double, Double)
             // Every army is drawn at its real point. A separate resting spot made an icon jump when the
@@ -639,21 +681,23 @@ extension NativeEngine {
             // Destination province of a march (last travel node), for the army panel, plus O(1) fast terrain route & ETA.
             var dest = -1
             var routeNote: String?
+            var cachedUnitSp: Double?
+            var cachedBaseSp: Double?
             if moving, let bridge, let tr = travel {
                 let g = bridge.graph
                 if let last = tr.nodes.last, g.provinces.indices.contains(last) {
                     let q = Int(g.provinces[last]); if q >= 0 && q < provinces.count { dest = q }
                 }
+                let baseSp = r.forceSpeed.armies[id].base.optionalNumber ?? 0
+                let provId = a.provinceId.asString
+                let pIdx = pi[provId] ?? -1
+                let unitSp = ForceMotion.effectiveAppUnitSpeed(
+                    r, armyId: id, nationId: nid, unitKey: unitKey,
+                    provinceId: provId, provinceIndex: pIdx, soa: stateSoA, speedCtx: speedCtx
+                )
+                cachedUnitSp = unitSp
+                cachedBaseSp = baseSp
                 if !slim {
-                    let unitKey = r.units[id].optionalString ?? "Infantry"
-                    let baseSp = r.forceSpeed.armies[id].base.optionalNumber ?? 0
-                    let provId = a.provinceId.asString
-                    let pIdx = pi[provId] ?? -1
-                    let unitSp = ForceMotion.effectiveAppUnitSpeed(
-                        r, armyId: id, nationId: a.nationId.asString, unitKey: unitKey,
-                        provinceId: provId, provinceIndex: pIdx, soa: nil
-                    )
-                    let secPerTick = r.forceClock.secondsPerTick.optionalNumber ?? 0.05
                     let curLeg = max(0, min(max(0, tr.nodes.count - 1), tr.leg))
                     let remLegs = max(1, tr.nodes.count - 1 - curLeg)
                     let curCell = tr.nodes.indices.contains(curLeg) ? tr.nodes[curLeg] : 0
@@ -681,7 +725,7 @@ extension NativeEngine {
                     let ticks = avgSpd > 1e-6 ? estDist / avgSpd : 120.0
                     let rawDays = (ticks / 120.0).rounded(.up)
                     let etaDays = rawDays.isFinite ? Int(max(1, min(9999, rawDays))) : 1
-                    if a.status.asString == "retreating" {
+                    if statusStr == "retreating" {
                         let prefix = seaHits > 0 ? "渡海撤回" : "撤退休整"
                         routeNote = "\(prefix) · 约 \(etaDays) 日\(seaHits > 0 ? "返港" : "抵达")"
                     } else {
@@ -703,8 +747,8 @@ extension NativeEngine {
             let supply = a.supplies.asNumber, morale = a.morale.asNumber
             let safeSupplies = supply.isFinite ? Int(min(100, max(0, supply.rounded()))) : 100
             let safeMorale = morale.isFinite ? Int(min(100, max(0, morale.rounded()))) : 80
-            var x = GameState.Army(id: id, name: a.name.asString, nation: ni[a.nationId.asString] ?? -1, troops: safeTroops, unit: r.units[id].optionalString ?? "Infantry",
-                                   status: a.status.asString, travel: v.travel.status.asString, province: v.province.flatMap { pi[$0.id.asString] } ?? -1,
+            var x = GameState.Army(id: id, name: a.name.asString, nation: ni[nid] ?? -1, troops: safeTroops, unit: unitKey,
+                                   status: statusStr, travel: v.travel.status.asString, province: v.province.flatMap { pi[$0.id.asString] } ?? -1,
                                    supplies: safeSupplies, morale: safeMorale, x: Float(rx), y: Float(ry),
                                    manual: manualArmies.contains(id), destination: dest, mission: missionOf[id] ?? "")
             x.reorganizing = !r.reorganization.active[id].isNull
@@ -717,24 +761,27 @@ extension NativeEngine {
                 x.commanderRole = cmd.title
                 x.commanderMilitary = cmd.military
                 x.tacticTag = cmd.tacticTag
-            } else if UnitKinds.enabled && !r.regimes.isNull && (!r.regimes.historicalScenarioId.isNull || !r.regimes.doctrines.isNull) {
-                x.tacticTag = MilitaryDoctrines.doctrine(r, nationId: a.nationId.asString).shortTag
+            } else if hasDoctrinesOrScenario {
+                x.tacticTag = doctrineTagByNation[nid] ?? MilitaryDoctrines.doctrine(r, nationId: nid).shortTag
             }
             x.routeNote = routeNote
             let rawFull = r.tactics.forces[id].fullStrength.optionalNumber ?? Double(safeTroops)
             x.full = max(safeTroops, Int(exactly: rawFull.rounded()) ?? safeTroops)
             // v16.4.0 航路参数化同步合同：行军且未交锋时提取前方固定折点、真实速度（地图单位/模拟日）与稳定路线指纹，供客户端 120Hz 自主沿路丝滑推演！
-            if moving, a.status.asString != "fighting", let bridge, let tr = travel, tr.nodes.count > 1 {
+            if moving, statusStr != "fighting", let bridge, let tr = travel, tr.nodes.count > 1 {
                 let g = bridge.graph
-                let unitKey = r.units[id].optionalString ?? "Infantry"
-                let baseSp = r.forceSpeed.armies[id].base.optionalNumber ?? 0
-                let provId = a.provinceId.asString
-                let pIdx = pi[provId] ?? -1
-                let unitSp = ForceMotion.effectiveAppUnitSpeed(
-                    r, armyId: id, nationId: a.nationId.asString, unitKey: unitKey,
-                    provinceId: provId, provinceIndex: pIdx, soa: nil
-                )
-                let secPerTick = r.forceClock.secondsPerTick.optionalNumber ?? 0.05
+                let baseSp = cachedBaseSp ?? (r.forceSpeed.armies[id].base.optionalNumber ?? 0)
+                let unitSp: Double
+                if let sp = cachedUnitSp {
+                    unitSp = sp
+                } else {
+                    let provId = a.provinceId.asString
+                    let pIdx = pi[provId] ?? -1
+                    unitSp = ForceMotion.effectiveAppUnitSpeed(
+                        r, armyId: id, nationId: nid, unitKey: unitKey,
+                        provinceId: provId, provinceIndex: pIdx, soa: stateSoA, speedCtx: speedCtx
+                    )
+                }
                 let curLeg = max(0, min(tr.nodes.count - 1, tr.leg))
                 let curCell = tr.nodes[curLeg]
                 let tickSpd = ForceMotion.armySpeed(base: baseSp, unitSpeed: unitSp, cell: curCell, graph: g, secondsPerTick: secPerTick)
@@ -746,10 +793,8 @@ extension NativeEngine {
                     x.pathPoints = contract.points
                 }
             }
-            if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy {
-                let unitKey = r.units[id].optionalString ?? "Infantry"
+            if appTechActive {
                 let br = Regimes.armyBranch(r, armyId: id, unitKey: unitKey)
-                let nid = a.nationId.asString
                 x.branch = br.rawValue
                 let nq = nationQuality[nid] ?? (3, 1.0)
                 let unitPow = UnitKinds.byKey[unitKey]?.power ?? 1.0
@@ -768,13 +813,19 @@ extension NativeEngine {
                 if form != .standard { x.formation = form.rawValue }
                 let fld = ArmyTactics.fieldOrder(r, armyId: id)
                 if fld != .normal { x.fieldOrder = fld.rawValue }
-                let onOwnLand = (v.province?.controller.optionalString == nid)
+                let onOwnLand = (v.province?.fieldString("controller") == nid)
                 if !slim {
-                    var ctx = ensureSupplyCtx()
-                    let sup = ArmyTactics.supplyStatus(r, army: a, provinceIndex: x.province >= 0 ? x.province : nil, ctx: &ctx)
-                    lazySupplyCtx = ctx
-                    x.supplyState = sup.state.rawValue
-                    x.supplyOriginProvince = sup.originProvince
+                    if onOwnLand && x.province >= 0 && x.seaSupplyCut != true && ni[nid] != nil {
+                        // 本国实控领土上的部队恒为 0 跳粮道，零 BFS 直算！
+                        x.supplyState = ((a.supplies.optionalNumber ?? 100) < 22 ? ArmyTactics.SupplyState.strained : ArmyTactics.SupplyState.full).rawValue
+                        x.supplyOriginProvince = x.province
+                    } else {
+                        var ctx = ensureSupplyCtx()
+                        let sup = ArmyTactics.supplyStatus(r, army: a, provinceIndex: x.province >= 0 ? x.province : nil, ctx: &ctx)
+                        lazySupplyCtx = ctx
+                        x.supplyState = sup.state.rawValue
+                        x.supplyOriginProvince = sup.originProvince
+                    }
                 }
                 // 本国实控领土上的部队不会被敌军合围，跳过 85%+ 驻军的 BFS 判定
                 if !onOwnLand && x.province >= 0 {
@@ -785,9 +836,18 @@ extension NativeEngine {
                     lazySupplyCtx = ctx
                 }
                 if !slim {
-                    let nCiv = r.civilization.nations[nid]
-                    let nStyle = Regimes.style(r, nid).id
-                    x.branchLabel = LocalizationEngine.branchLabel(branch: br.rawValue, culture: nCiv.cultureId.optionalString, polity: nCiv.polity.optionalString, style: nStyle)
+                    let ns = nationStatic[nid]
+                    let blKey = nid + "|" + br.rawValue
+                    if let cachedBL = branchLabelCache[blKey] {
+                        x.branchLabel = cachedBL
+                    } else {
+                        let cult = ns != nil ? ns!.culture : r.civilization.nations[nid].cultureId.optionalString
+                        let pol = ns != nil ? ns!.polity : r.civilization.nations[nid].polity.optionalString
+                        let stId = ns?.styleId ?? Regimes.style(r, nid).id
+                        let computed = LocalizationEngine.branchLabel(branch: br.rawValue, culture: cult, polity: pol, style: stId)
+                        branchLabelCache[blKey] = computed
+                        x.branchLabel = computed
+                    }
                     x.branchNote = br.roleNote
                     if let grp = Regimes.armyGroup(r, armyId: id) {
                         x.armyGroup = grp.name
@@ -795,15 +855,13 @@ extension NativeEngine {
                         x.groupComposition = grp.composition
                         x.groupSynergy = grp.synergyLabel.isEmpty ? nil : grp.synergyLabel
                     }
-                    if let wg = Regimes.warGodAura(r, nationId: nid) {
-                        x.warGodAura = "\(wg.rank) \(wg.name)〔\(wg.skill.name)〕· \(wg.buffSummary)"
+                    if let wgText = ns?.warGodText {
+                        x.warGodAura = wgText
                     }
-                    let vet = ArmyTactics.veterancyInfo(r, armyId: id, nationId: nid)
+                    let vet = ArmyTactics.veterancyInfo(r, armyId: id, nationId: nid, isRepublicanOverride: ns?.isRepublican)
                     x.veterancy = vet.rank
                     x.veterancyLabel = vet.label
-                    let warsNow = Offices.wars(r, nid)
-                    let enemyHint = warsNow.count == 1 ? warsNow[0].enemy : nil
-                    if let cmd = Regimes.activeCommander(r, nation: nid, enemy: enemyHint) {
+                    if let cmd = ns?.activeCmd {
                         if x.commander == nil || x.commander?.isEmpty == true { x.commander = cmd.name }
                         x.commanderRole = cmd.roleTitle
                         x.commanderMilitary = cmd.military

@@ -155,12 +155,39 @@ public enum HistoricalEvents {
         public let maxYear: Int?
         public let allowDeadTarget: Bool
 
+        private static func hasSituationCondition(_ cond: EventCondition) -> Bool {
+            switch cond {
+            case .controlsCity, .occupiedRatio, .armyNearCity, .provinceCountAtLeast,
+                 .provinceCountAtMost, .atWar, .atPeace, .minWarExhaustion:
+                return true
+            case .eventFired, .eventNotFired, .nationAlive, .nationDead, .seasonMonths:
+                return false
+            case let .anyOf(subs):
+                return subs.contains(where: hasSituationCondition)
+            case let .allOf(subs):
+                return subs.contains(where: hasSituationCondition)
+            }
+        }
+
+        private static func hasCausalCondition(_ cond: EventCondition) -> Bool {
+            switch cond {
+            case .eventFired, .eventNotFired:
+                return true
+            case let .anyOf(subs):
+                return subs.contains(where: hasCausalCondition)
+            case let .allOf(subs):
+                return subs.contains(where: hasCausalCondition)
+            default:
+                return false
+            }
+        }
+
         /// 自动推断事件所属触发分层（战局实控优先 > 前置因果链 > 纯编年背景）。
         public var inferredTriggerKind: TriggerKind {
-            if !conditions.isEmpty || requireAtWar != nil || maxTargetControlRatio != nil {
+            if requireAtWar != nil || maxTargetControlRatio != nil || conditions.contains(where: Self.hasSituationCondition) {
                 return .situation
             }
-            if requiresEvent != nil || forbidsEvent != nil {
+            if requiresEvent != nil || forbidsEvent != nil || conditions.contains(where: Self.hasCausalCondition) {
                 return .causal
             }
             return .chronicle

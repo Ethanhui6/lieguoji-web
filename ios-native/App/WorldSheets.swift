@@ -1384,9 +1384,13 @@ struct ChronicleSheet: View {
     @ViewBuilder
     private var trackerBody: some View {
         let currentFreedom = HistoricalFreedomOption(rawValue: model.activeHistoricalFreedom) ?? .dynamic
-        let filteredAll = trackerKindFilter == "all"
-            ? trackerItems
-            : trackerItems.filter { ($0.triggerKind ?? "chronicle") == trackerKindFilter }
+        let filteredAll: [HistoricalEvents.EventStatusSnapshot] = {
+            if trackerKindFilter == "all" { return trackerItems }
+            if trackerKindFilter == "causal" {
+                return trackerItems.filter { ($0.triggerKind ?? "chronicle") == "causal" || !($0.prerequisiteTitles ?? []).isEmpty }
+            }
+            return trackerItems.filter { ($0.triggerKind ?? "chronicle") == trackerKindFilter }
+        }()
         let activeItems = filteredAll.filter { $0.status == "ready" || $0.status == "pending" }
         let settledItems = filteredAll.filter { $0.status == "fired" || $0.status == "obsolete" }
 

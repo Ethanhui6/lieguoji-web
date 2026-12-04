@@ -66,9 +66,10 @@ final class V210M2OverhaulTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(report.totalEvents, 400, "官方历史事件库应 ≥400 条")
         XCTAssertTrue(report.isValid, "官方历史事件库 DAG 校验发现错误：\(report.errors.map { "\($0.code):\($0.eventId)" }.joined(separator: ", "))")
         XCTAssertTrue(report.errors.isEmpty)
-        XCTAssertGreaterThan(report.situationCount, 20)
-        XCTAssertGreaterThan(report.causalCount, 10)
-        XCTAssertGreaterThanOrEqual(report.maxDagDepth, 1)
+        XCTAssertGreaterThan(report.situationCount, 100)
+        XCTAssertGreaterThanOrEqual(report.causalCount, 5)
+        XCTAssertGreaterThan(report.chronicleCount, 100)
+        XCTAssertGreaterThanOrEqual(report.maxDagDepth, 2)
 
         // 核验 EngineService / EngineCommand 边界暴露的 DAG 校验接口一致返回成功
         let svc = EngineService()

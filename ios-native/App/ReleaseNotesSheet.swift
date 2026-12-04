@@ -4,6 +4,11 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("29.0.0", [
+            "【核心推演 Stage G · 全链路再突破（冲击 240 州大图单日 < 20ms，100% 保持确定性与 Golden 逐位一致）】在 `v28.0.1` 将 240 州大图压降至 `23.27 ms/day` 的基础上，继续深挖六大剩余热点：① `NativeView.gameState` 军团视图层拆分为静态键 `ArmyViewStaticKey` 与可原位修补的 `ArmyViewCacheEntry`，命中时直接内联比对（零 25 字段结构体构造与 15 串 ARC 拷贝），当静止本国驻军仅发生兵员/满编/士气/补给日常变动时原位增量修补 6 个数值与 `effectivePower`/`supplyState`，免除全量视图重建。",
+            "【世家真惰性单性别婚配池 × 接触求解友区跨州免重建 × 行军记录指针快路径】`Nobility.advance` 将婚配池推迟至当日确有未婚适龄成员时按需仅构建所需相反性别侧（无未婚日零扫描 3,000+ 人物），并新增 `n.lost`/`n.armies`/`n.pool`/`n.marry`/`n.maint` 零开销剖面计时；`Combat.ContactMotion.advance` 跨子步复用集合与分组容器，并对跨州移动增加 `enteredHostileArea` 精确过滤（和平/友区换州零敌军时跳过 240 军全量 `contacts` 重建）；`ForceBridge.travelLocked` 在 App 不可变行军记录下实现指针直命中（免每军 4 次 JS 字典查表）并跳过空舰队遍历。",
+            "【核心距国别增量缓存 × 月度募兵 O(1) 预计算建军】`Wars.reconcileCore` 新增线程安全 `WeakBox<JS>` 世界/国别核心距离指纹缓存，全图无领土与迁都变动时 O(P) 直返，局地易主时仅重算受影响国家 BFS；`Armies.muster` 预建懒加载州→城名映射并将预计算的 `preProv`/`preStrength`/`preCityName` 透传至 `Armies.create`（消除月结 30× 重复全图人口中位数排序与扫描），无编制变动时直接将既有 `space` 传给 `consolidateCorps`。",
+        ]),
         ("28.0.1", [
             "【Stage F 门禁测试校准】修正 `V280StageFPerformanceTests` 中兵种分部枚举原始值引用为 `Regimes.ArmyBranch.guardCorps.rawValue`（`\"guard\"`），确保全套 382 项 Core 单元测试与 `LieguojiBench` 压测全绿通过。",
         ]),

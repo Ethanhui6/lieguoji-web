@@ -202,13 +202,14 @@ public enum Armies {
         return max(500, Int((Double(base) * mult / 100.0).rounded() * 100.0))
     }
     @discardableResult
-    public static func create(_ r: JS, nation: String, home: String, kind: String) -> Int {
+    public static func create(_ r: JS, nation: String, home: String, kind: String, preProv: JS? = nil, preStrength: Int? = nil, preCityName: String? = nil) -> Int {
         let t = r.tactics
         var id: String
         repeat { id = "force-\(t.nextArmyId.asInt)"; t.nextArmyId = JS(t.nextArmyId.asNumber + 1) } while t.forces.has(id)
-        guard let p = r.world.provinces.asArray.first(where: { $0.id.asString == home }), let cell = homeCells[home] else { return 0 }
+        guard let p = preProv ?? r.world.provinces.asArray.first(where: { $0.id.asString == home }), let cell = homeCells[home] else { return 0 }
         // 天下规则: the world's levy size scales new armies (app rules only).
-        let troops = UnitKinds.enabled ? max(1, Int((Double(strength(r, home)) * Regimes.rule(r, "levy")).rounded())) : strength(r, home)
+        let baseStr = preStrength ?? strength(r, home)
+        let troops = UnitKinds.enabled ? max(1, Int((Double(baseStr) * Regimes.rule(r, "levy")).rounded())) : baseStr
         let rawUnitIdx = t.nextArmyId.asInt - 2
         let unitCount = max(1, Muster.units.count)
         var unit = Muster.units[((rawUnitIdx % unitCount) + unitCount) % unitCount]
@@ -226,7 +227,7 @@ public enum Armies {
             unit = Muster.Unit(key: k.key, name: Regimes.unitName(r, nation, k))
             Regimes.noteExtraUnit(r, army: id, k)
         }
-        let name = r.world.cities.asArray.first { $0.provinceId.asString == home }?.name.asString ?? p.name.asString
+        let name = preCityName ?? r.world.cities.asArray.first { $0.provinceId.asString == home }?.name.asString ?? p.name.asString
         let finalArmyName: String
         if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy {
             finalArmyName = Regimes.assignArmyBranchAndName(r, nation: nation, armyId: id, home: home, unitKey: unit.key, unitName: unit.name, kind: kind).name
@@ -319,6 +320,18 @@ public enum Armies {
         let regimesOn = app && !r.regimes.isNull && r.regimes.enabled.isTruthy
         let bigAppMap = regimesOn && allProvinces.count >= 240
         var totalArmies = r.world.armies.length
+        var cityNameByProvCache: [String: String]? = nil
+        func cityNameFor(_ pid: String) -> String? {
+            if let m = cityNameByProvCache { return m[pid] }
+            var built = [String: String](minimumCapacity: r.world.cities.length)
+            for c in r.world.cities.asArray {
+                let cpid = c.fieldString("provinceId")
+                if built[cpid] == nil { built[cpid] = c.fieldString("name") }
+            }
+            cityNameByProvCache = built
+            return built[pid]
+        }
+        var anyRosterChanged = false
 
         for n in r.world.nations.asArray {
             let id = n.id.asString
@@ -345,9 +358,11 @@ public enum Armies {
                 if !safeProv(pid, nationIdx: nIdx) || (atHomeGlobal[pid] ?? 0) >= perHome { continue }
                 guard let data = scById[pid] else { continue }
                 let pop = data.population.asNumber
-                let required = Int((Double(strengthFast(r, pid, pop: pop, medianPop: medPop, prov: p)) / 10 + 0.5).rounded(.down))
+                let strVal = strengthFast(r, pid, pop: pop, medianPop: medPop, prov: p)
+                let required = Int((Double(strVal) / 10 + 0.5).rounded(.down))
                 if pop < Double(required) { continue }
-                create(r, nation: id, home: pid, kind: "regular"); data.population = JS.num(pop - Double(required)); formed += 1; cost += required
+                create(r, nation: id, home: pid, kind: "regular", preProv: p, preStrength: app ? strVal : nil, preCityName: cityNameFor(pid) ?? p.name.asString)
+                data.population = JS.num(pop - Double(required)); formed += 1; cost += required; anyRosterChanged = true
                 standing += 1; atHomeGlobal[pid, default: 0] += 1; totalArmies += 1
             }
             standingByNation[id] = standing
@@ -361,6 +376,7 @@ public enum Armies {
                     a.troops = JS.int(0); a.status = JS.str("destroyed"); a.morale = JS.int(0); a.supplies = JS.int(0); a.route = .array(); a.progress = JS.int(0)
                     let t = v.travel.clone(); t.status = JS.str("halted"); r.armyPositions.records[a.id.asString] = t
                     r.battles.plans.delete(a.id.asString); r.reorganization.active.delete(a.id.asString); r.tactics.rounds.delete(a.id.asString)
+                    anyRosterChanged = true
                 }
                 let count = min(eligible.count, limit)
                 if count > 0 { People.announce(r, kind: "diplomacy", text: "\(n.name.asString)遣散\(count)支应急军", reason: "和平月结，仅遣散实际回到本国陆地停驻的应急军；海上、在途或尚未归国者保留。不记作战死。", nations: [id], province: nil) }
@@ -385,14 +401,18 @@ public enum Armies {
                 let baseSeed: UInt32 = rawSeed.isFinite ? UInt32(truncatingIfNeeded: Int64(max(-9.0e18, min(9.0e18, rawSeed)))) : 1
                 let seed = baseSeed &* 1664525 &+ 1013904223
                 t(r).seed = JS.num(Double(seed))
-                create(r, nation: id, home: places[Int(seed % UInt32(places.count))].id.asString, kind: "emergency")
-                totalArmies += 1
+                let targetP = places[Int(seed % UInt32(places.count))]
+                let tpid = targetP.id.asString
+                let tPop = scById[tpid]?.population.asNumber ?? medPop
+                let eStr = app ? strengthFast(r, tpid, pop: tPop, medianPop: medPop, prov: targetP) : 0
+                create(r, nation: id, home: tpid, kind: "emergency", preProv: targetP, preStrength: app ? eStr : nil, preCityName: cityNameFor(tpid) ?? targetP.name.asString)
+                totalArmies += 1; anyRosterChanged = true
             }
             if q.count > 0 { People.announce(r, kind: UnitKinds.enabled ? "emergency" : "diplomacy", text: "\(n.name.asString)进行一次紧急动员，征招\(q.count)个军团", reason: "原月检国运与君主特性决定数量；网页按安全核心集结、保留年度与五年冷却，不扣常备兵源或粮储。", nations: [id], province: nil) }
         }
         r.dailyEconomy.lastMusterMonth = JS.int(month)
         if regimesOn {
-            consolidateCorps(r)
+            consolidateCorps(r, existingSpace: anyRosterChanged ? nil : initialSpace)
         }
     }
 
@@ -401,13 +421,13 @@ public enum Armies {
     /// 100% 守恒总兵力、保留最高战力兵种与历史名将、按兵力加权平均士气粮秣，
     /// 彻底根除 800 州后期 550+ 碎团导致的 O(N²) 寻路/接触算力雪崩与屏幕堆叠！
     @discardableResult
-    public static func consolidateCorps(_ r: JS, force: Bool = false) -> Int {
+    public static func consolidateCorps(_ r: JS, force: Bool = false, existingSpace: [Located]? = nil) -> Int {
         guard UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy else { return 0 }
         let provCount = r.world.provinces.length
         guard force || provCount >= 160 else { return 0 }
         let maxCorpsTroops: Double = provCount >= 300 ? 45_000.0 : 32_000.0
-        let manual = Set(r.voyages.manualArmies.asArray.map(\.asString))
-        let sp = space(r)
+        let manual = r.voyages.manualArmies.length == 0 ? Set<String>() : Set(r.voyages.manualArmies.asArray.map(\.asString))
+        let sp = existingSpace ?? space(r)
         guard sp.count >= 2 else { return 0 }
 
         var buckets = [String: [Located]]()

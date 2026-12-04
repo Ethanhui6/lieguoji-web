@@ -32,13 +32,11 @@ public final class NativeEngine {
     var nationDisplayCache: (key: Int, rows: [String: (culture: String?, polity: String?, styleId: String, isRepublican: Bool, warGodText: String?, activeCmd: Regimes.ActiveCommander?)], branchLabels: [String: String])?
     /// v24.0.0：行军航路契约 O(1) 缓存（沿同路径同一 leg 推进时免重复提取折点与哈希）。
     var pathContractCache: [String: (recId: ObjectIdentifier, leg: Int, spdBucket: Int, hash: UInt32, speed: Float, points: [Float])] = [:]
-    /// v25.0.0 / v28.0.0：驻防静止军团全量视图项缓存键（整数寄存器前置短路 + COW String 指针级等价比对，彻底消除每帧 14 串 UTF-8 逐字节哈希！）。
-    struct ArmyViewCacheKey: Equatable {
+    /// v25.0.0 / v28.0.0 / v29.0.0：驻防静止军团视图静态键 + 数值增量修补缓存项（静止军团仅兵员/士气/补给变动时直接原位修补 6 个数值字段，零重建、零 27 字段结构体构造与 ARC 拷贝！）。
+    struct ArmyViewStaticKey: Equatable {
         let travelId: ObjectIdentifier
         let cell: Int
-        let troops: Int
-        let full: Int
-        let packedMeta: UInt64
+        let packedStatic: UInt64
         let dispKey: Int
         let techCacheKey: Int
         let nationIdx: Int
@@ -62,7 +60,15 @@ public final class NativeEngine {
         let grpName: String
         let grpComp: String
     }
-    var armyViewCache: [String: (key: ArmyViewCacheKey, row: GameState.Army, point: (Double, Double))] = [:]
+    struct ArmyViewCacheEntry {
+        let key: ArmyViewStaticKey
+        var row: GameState.Army
+        let point: (Double, Double)
+        let unitPow: Double
+        let nationQual: Double
+        var rawSupplyLow: Bool
+    }
+    var armyViewCache: [String: ArmyViewCacheEntry] = [:]
     /// The statics' label grid as arrays (NativeView.labels; v14.0.0 同时保存 cellsX 以支持 LGST v2 二进制 labelGrid).
     var labelGridCache: (cellsX: Int, points: [Double], cells: [Int])?
     /// v15.0.0：按国家增量缓存国名框与曲线中轴线（疆域易主时仅重算发生边界变化的 1–2 国，消除 60 国全图 BFS 重算！）。

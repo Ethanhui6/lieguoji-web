@@ -109,6 +109,7 @@ public enum Nobility {
         let provsArr = r.world.provinces.asArray
         var controller = [String: String](minimumCapacity: provsArr.count)
         for p in provsArr { controller[p.fieldString("id")] = p.fieldString("controller") }
+        let tLost = Profile.mark()
         let familiesObj = n.families
         // v27.0.0：零数组分配预检失地世家，99% 常规日零 objectKeys 拷贝；有失地时严格按原键序执行 familyLostProvince。
         var lostProvs = [(id: String, p: String, now: String)]()
@@ -143,7 +144,8 @@ public enum Nobility {
             }
             n.aliveStates = .array(living.map { JS.str($0) })
         }
-        reconcileArmies(r)
+        Profile.since("n.lost", tLost)
+        Profile.measure("n.armies") { reconcileArmies(r) }
         let date = r.life.currentDate, month = date.year.asInt * 12 + date.month.asInt - 1
         if month != n.month.asInt {
             n.month = JS.int(month); n.monthFamilies = .array()
@@ -160,7 +162,7 @@ public enum Nobility {
             if date.month.asInt % 6 == 0 && !r.foundings.isNull { monthlyChecks?(r) }
         }
         let day = date.day.asInt
-        // v24.0.0 / v25.0.0 / v27.0.0：预提纯值类型婚配候选池 + 家族声望表（消除内层循环每日 20,000+ 次 Int.description 与 JS 查表，100% 逐位一致！）
+        // v24.0.0 / v25.0.0 / v27.0.0 / v29.0.0：真惰性按性别分桶纯值婚配候选池（仅在当日确有适龄未婚成员时才按需构建所需性别侧，跳过无未婚日全图 3,000+ 人物与 500 次 charisma 扫描！）
         var cachedMarriagePool: MarriagePool? = nil
         for idJS in n.monthFamilies.asArray {
             let id = idJS.asString
@@ -170,10 +172,7 @@ public enum Nobility {
             updateDuration(r, fam, alive: famAlive)
             if famAlive { processBirths(r, n, id); if checkExtinction(r, n, id) { continue } }
             if famAlive {
-                if cachedMarriagePool == nil {
-                    cachedMarriagePool = buildMarriagePool(r, n)
-                }
-                processMarriages(r, n, id, pool: cachedMarriagePool)
+                Profile.measure("n.marry") { processMarriages(r, n, id, pool: &cachedMarriagePool) }
             }
             updateInfluence(r, id, fam)
             if var pool = cachedMarriagePool, let fid = Int(id) {
@@ -182,7 +181,7 @@ public enum Nobility {
             }
             let beforeNextPerson = r.people.nextPersonId.asInt
             let beforePersonCount = r.kin.persons.objectCount
-            maintainCollateral(r, n, id)
+            Profile.measure("n.maint") { maintainCollateral(r, n, id) }
             if r.people.nextPersonId.asInt != beforeNextPerson || r.kin.persons.objectCount != beforePersonCount {
                 cachedMarriagePool = nil
             }
@@ -475,29 +474,23 @@ public enum Nobility {
         let hasChildren: Bool
     }
     struct MarriagePool {
-        let male: [MarriageCandidate]
-        let female: [MarriageCandidate]
+        var male: [MarriageCandidate]?
+        var female: [MarriageCandidate]?
         var famInfluence: [Int: Double]
     }
-    static func buildMarriagePool(_ r: JS, _ n: JS) -> MarriagePool {
+    static func buildMarriageSide(_ r: JS, gender targetGender: Int) -> [MarriageCandidate] {
         let kinFamilies = r.kin.families
-        var famInfluence = [Int: Double](minimumCapacity: n.families.objectCount)
-        n.families.forEachEntry { k, fam in
-            if let fid = Int(k), let inf = fam.influence.optionalNumber {
-                famInfluence[fid] = inf
-            }
-        }
-        var males = [MarriageCandidate]()
-        var females = [MarriageCandidate]()
+        let wantMale = (targetGender == 0)
+        var list = [MarriageCandidate]()
         r.kin.persons.forEachValue { c in
-            guard c.fieldBool("isAlive") else { return }
+            guard c.fieldBool("isAlive"), (c.fieldInt("gender") == 0) == wantMale else { return }
             let age = c.fieldInt("age")
             guard age >= 18 && age <= 45 && unmarried(r, c) else { return }
             let cid = c.fieldInt("id")
             let fid = c.fieldInt("familyId")
             let fk = kinFamilies[String(fid)]
             let hasFam = !fk.isNull
-            let cand = MarriageCandidate(
+            list.append(MarriageCandidate(
                 person: c,
                 id: cid,
                 familyId: fid,
@@ -512,12 +505,20 @@ public enum Nobility {
                 fatherId: c.fieldInt("fatherId"),
                 motherId: c.fieldInt("motherId"),
                 hasChildren: c.childrenIds.length > 0
-            )
-            if c.fieldInt("gender") == 0 { males.append(cand) } else { females.append(cand) }
+            ))
         }
-        return MarriagePool(male: males, female: females, famInfluence: famInfluence)
+        return list
     }
-    static func processMarriages(_ r: JS, _ n: JS, _ id: String, pool: MarriagePool? = nil) {
+    static func buildMarriagePoolBase(_ n: JS) -> MarriagePool {
+        var famInfluence = [Int: Double](minimumCapacity: n.families.objectCount)
+        n.families.forEachEntry { k, fam in
+            if let fid = Int(k), let inf = fam.influence.optionalNumber {
+                famInfluence[fid] = inf
+            }
+        }
+        return MarriagePool(male: nil, female: nil, famInfluence: famInfluence)
+    }
+    static func processMarriages(_ r: JS, _ n: JS, _ id: String, pool: inout MarriagePool?) {
         let k = r.kin.families[id]
         let kid = k.id.asInt
         var adults = [JS]()
@@ -529,6 +530,9 @@ public enum Nobility {
             if age >= 18 && age <= 45 && unmarried(r, p) { adults.append(p) }
         }
         guard !adults.isEmpty else { return }
+        if pool == nil {
+            pool = Profile.measure("n.pool") { buildMarriagePoolBase(n) }
+        }
         let isHistorical = UnitKinds.enabled && !r.regimes.isNull && !r.regimes.historicalScenarioId.isNull
         let kinFamilies = r.kin.families
         for p in adults {
@@ -554,61 +558,65 @@ public enum Nobility {
             }
             var scored = [(Int, JS, Double)]()
             var idx = 0
-            if let pool {
-                let source = myGender == 0 ? pool.female : pool.male
-                let famInf = pool.famInfluence
-                for c in source {
-                    if c.id == myId { continue }
-                    if isHistorical {
-                        if c.stateId != myState { continue }
-                        let cc = c.culture ?? ""
-                        if !myCulture.isEmpty && !cc.isEmpty && cc != myCulture { continue }
-                    }
-                    if head && c.isHead { continue }
-                    if !c.person.fieldBool("isAlive") { continue }
-                    let sp = c.person.fieldInt("spouseId")
-                    if sp != 0 && alive(r, sp) { continue }
-                    if pFather == c.id || pMother == c.id || c.fatherId == myId || c.motherId == myId
-                        || (pFather > 0 && pFather == c.fatherId) || (pMother > 0 && pMother == c.motherId)
-                        || pChildren.contains(c.id)
-                        || (c.hasChildren && c.person.childrenIds.asArray.contains { $0.asInt == myId }) {
-                        continue
-                    }
-                    let sc: Double
-                    if !pHasFam || !c.hasFamily {
-                        sc = 0
+            let source: [MarriageCandidate]
+            let famInf: [Int: Double]
+            if var curPool = pool {
+                if myGender == 0 {
+                    if let fList = curPool.female {
+                        source = fList
                     } else {
-                        let influence = famInf[c.familyKeyId] ?? 50
-                        var v = f(f(f(pFamState == c.familyStateId ? 0.8 : 0.2) * 50) + f(f(influence / 10) + 0))
-                        if myState != c.stateId { v = f(v + 20) }
-                        var compat = f(f(f(1 - f(abs(f(pCharisma - c.charisma)) / 100)) * f(0.3)) + f(0.5))
-                        compat = f(compat + f(pCultureOpt == c.culture ? 0.4 : 0.1))
-                        if pReligionOpt == c.religion { compat = f(compat + f(0.3)) }
-                        compat = 0 > compat ? 0 : compat > 1 ? 1 : compat
-                        sc = f(f(compat * 50) + v)
+                        let built = Profile.measure("n.pool") { buildMarriageSide(r, gender: 1) }
+                        curPool.female = built
+                        pool = curPool
+                        source = built
                     }
-                    scored.append((idx, c.person, sc))
-                    idx += 1
+                } else {
+                    if let mList = curPool.male {
+                        source = mList
+                    } else {
+                        let built = Profile.measure("n.pool") { buildMarriageSide(r, gender: 0) }
+                        curPool.male = built
+                        pool = curPool
+                        source = built
+                    }
                 }
+                famInf = curPool.famInfluence
             } else {
-                let sourcePersons = r.kin.persons.objectValues
-                func eligible(_ c: JS) -> Bool {
-                    if !c.fieldBool("isAlive") || c.fieldInt("gender") == myGender { return false }
-                    if isHistorical {
-                        if c.fieldInt("stateId") != myState { return false }
-                        let cc = c.cultureName.optionalString ?? ""
-                        if !myCulture.isEmpty && !cc.isEmpty && cc != myCulture { return false }
-                    }
-                    let age = c.fieldInt("age")
-                    if age < 18 || age > 45 || c.fieldInt("id") == myId || !unmarried(r, c) || closeRelative(p, c) { return false }
-                    if !head { return true }
-                    let headId: Int? = kinFamilies[c.fieldInt("familyId").description].headId.safeOptionalInt
-                    return headId != c.fieldInt("id")
+                source = []
+                famInf = [:]
+            }
+            for c in source {
+                if c.id == myId { continue }
+                if isHistorical {
+                    if c.stateId != myState { continue }
+                    let cc = c.culture ?? ""
+                    if !myCulture.isEmpty && !cc.isEmpty && cc != myCulture { continue }
                 }
-                for c in sourcePersons where eligible(c) {
-                    scored.append((idx, c, marriageScore(r, n, p, c)))
-                    idx += 1
+                if head && c.isHead { continue }
+                if !c.person.fieldBool("isAlive") { continue }
+                let sp = c.person.fieldInt("spouseId")
+                if sp != 0 && alive(r, sp) { continue }
+                if pFather == c.id || pMother == c.id || c.fatherId == myId || c.motherId == myId
+                    || (pFather > 0 && pFather == c.fatherId) || (pMother > 0 && pMother == c.motherId)
+                    || pChildren.contains(c.id)
+                    || (c.hasChildren && c.person.childrenIds.asArray.contains { $0.asInt == myId }) {
+                    continue
                 }
+                let sc: Double
+                if !pHasFam || !c.hasFamily {
+                    sc = 0
+                } else {
+                    let influence = famInf[c.familyKeyId] ?? 50
+                    var v = f(f(f(pFamState == c.familyStateId ? 0.8 : 0.2) * 50) + f(f(influence / 10) + 0))
+                    if myState != c.stateId { v = f(v + 20) }
+                    var compat = f(f(f(1 - f(abs(f(pCharisma - c.charisma)) / 100)) * f(0.3)) + f(0.5))
+                    compat = f(compat + f(pCultureOpt == c.culture ? 0.4 : 0.1))
+                    if pReligionOpt == c.religion { compat = f(compat + f(0.3)) }
+                    compat = 0 > compat ? 0 : compat > 1 ? 1 : compat
+                    sc = f(f(compat * 50) + v)
+                }
+                scored.append((idx, c.person, sc))
+                idx += 1
             }
             scored.sort { x, y in x.2 != y.2 ? x.2 > y.2 : x.0 < y.0 }
             let candidates = scored.prefix(10)

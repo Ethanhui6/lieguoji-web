@@ -28,10 +28,13 @@ public final class ForceBridge {
         parseLock.unlock()
         return v
     }
-    /// v25.0.0：调用方已持有 `parseLock` 时的零重复加锁版本（消除 `forces(r)` 中每帧 500+ 次 NSLock 加解锁开销）。
+    /// v25.0.0 / v29.0.0：调用方已持有 `parseLock` 时的零重复加锁版本；App 模式下行军记录永不原位修改（恒为 clone/新建），指针命中即免 4 次 JS 字典查表！
     @inline(__always)
     private func travelLocked(_ t: JS) -> ArmyTravel {
         let id = ObjectIdentifier(t)
+        if UnitKinds.enabled, let c = parsed[id], c.record === t {
+            return c.travel
+        }
         let leg = t.fieldInt("leg"), offset = t.fieldNumber("offset"), nodeLen = t.nodes.length, statusStr = t.fieldString("status")
         if let c = parsed[id], c.record === t, c.travel.leg == leg, c.travel.offset == offset, c.nodes == nodeLen, c.status == statusStr {
             return c.travel
@@ -127,16 +130,18 @@ public final class ForceBridge {
             let aid = a.fieldString("id")
             out.append(MovingForce(kind: .army, id: aid, nation: ni, withdrawing: isRet, travel: travelLocked(armyRecs[aid])))
         }
-        for f in fleetsArr where f.fieldString("status") != "lost" {
-            let fid = f.fieldString("id")
-            if hullsObj.fieldNumber(fid) <= 0 { continue }
-            guard let ni = nation[f.fieldString("nationId")] else { continue }
-            let isRet = (retObj[fid].optionalNumber ?? 0) > tick
-            if isRet { retCount += 1 }
-            h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
-            if isRet { h ^= 0x517cc1b727220a95 }
-            out.append(MovingForce(kind: .fleet, id: fid, nation: ni, withdrawing: isRet,
-                                   travel: travelLocked(fleetRecs[fid])))
+        if !fleetsArr.isEmpty {
+            for f in fleetsArr where f.fieldString("status") != "lost" {
+                let fid = f.fieldString("id")
+                if hullsObj.fieldNumber(fid) <= 0 { continue }
+                guard let ni = nation[f.fieldString("nationId")] else { continue }
+                let isRet = (retObj[fid].optionalNumber ?? 0) > tick
+                if isRet { retCount += 1 }
+                h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
+                if isRet { h ^= 0x517cc1b727220a95 }
+                out.append(MovingForce(kind: .fleet, id: fid, nation: ni, withdrawing: isRet,
+                                       travel: travelLocked(fleetRecs[fid])))
+            }
         }
         parseLock.unlock()
         if UnitKinds.enabled {

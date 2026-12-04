@@ -19,8 +19,8 @@ public struct GameState: Codable, Equatable, Sendable {
         public var compositePower: Double? = nil
     }
     public struct Army: Codable, Equatable, Identifiable, Sendable {
-        public let id: String; public let name: String; public let nation: Int; public let troops: Int; public let unit: String; public let status: String; public let travel: String
-        public let province: Int; public let supplies: Int; public let morale: Int; public let x: Float; public let y: Float; public let manual: Bool
+        public let id: String; public let name: String; public let nation: Int; public var troops: Int; public let unit: String; public let status: String; public let travel: String
+        public let province: Int; public var supplies: Int; public var morale: Int; public let x: Float; public let y: Float; public let manual: Bool
         public let destination: Int?; public let mission: String?
         public var reorganizing: Bool? = nil
         /// 军机调度: attacking, supporting (relieving home) or guarding; nil when the army has no war post.

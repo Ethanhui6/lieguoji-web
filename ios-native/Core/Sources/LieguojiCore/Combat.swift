@@ -299,6 +299,8 @@ public struct ContactMotion {
         // v15.0.0：200+ 大军团大图采用每步 1/3 帧量子（每日 3 次物理子步 + 客户端 120Hz 三次样条丝滑插值），接触求解耗时再降近半！
         let quantum = rules.physicalContact ? (forces.count >= 180 ? seconds / 3 : seconds / 6) : 0
         var credit = rules.physicalContact ? [Double](repeating: 0, count: forces.count) : []
+        var movingAreasBuf = Set<Int>()
+        var meetGroupsBuf = [Int: [Int]]()
         while remaining > 0 {
             events += 1; if events > 100_000 { break }
             Profile.measure("a.event") {}
@@ -342,15 +344,15 @@ public struct ContactMotion {
                 // v13.0.0/v26.0.0：扁平数组化相遇求解（零 String 哈希字典查询；仅在存在敌对同区时分配 hotFlags），杜绝千军交错热点。
                 let positions = current.positions
                 let zero = TravelPoint(x: 0, y: 0)
-                var movingAreas = Set<Int>(minimumCapacity: movers.count)
-                for m in movers { movingAreas.insert(areaOf[m.f]) }
-                var groups = [Int: [Int]](minimumCapacity: movingAreas.count)
+                movingAreasBuf.removeAll(keepingCapacity: true)
+                for m in movers { movingAreasBuf.insert(areaOf[m.f]) }
+                meetGroupsBuf.removeAll(keepingCapacity: true)
                 for i in forces.indices {
                     let ar = areaOf[i]
-                    if movingAreas.contains(ar) { groups[ar, default: []].append(i) }
+                    if movingAreasBuf.contains(ar) { meetGroupsBuf[ar, default: []].append(i) }
                 }
                 var hotGroups = [[Int]]()
-                for list in groups.values where list.count > 1 {
+                for list in meetGroupsBuf.values where list.count > 1 {
                     var hasWar = false
                     outer: for k in 0..<(list.count - 1) {
                         let na = forces[list[k]].nation
@@ -503,14 +505,26 @@ public struct ContactMotion {
             Profile.since("a.area", tArea)
             let tS = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0
             if rules.physicalContact && !meetingHit && merged.count == book.count {
+                // v29.0.0：跨区移动仅在目标区存在敌对部队（或已有交锋成员移动）时才可能触发新接触，和平/友区换州免 240 军全量重建 contacts！
+                func enteredHostileArea(_ mIdx: Int) -> Bool {
+                    let newAr = areaOf[mIdx]
+                    let myNat = forces[mIdx].nation
+                    for k in forces.indices where k != mIdx && areaOf[k] == newAr {
+                        if rules.enemy(myNat, forces[k].nation) { return true }
+                    }
+                    return false
+                }
                 let shifted: Bool
                 if current.contacts.isEmpty {
-                    shifted = movers.indices.contains { j in oldArea[j] != areaOf[movers[j].f] }
+                    shifted = movers.indices.contains { j in
+                        let fIdx = movers[j].f
+                        return oldArea[j] != areaOf[fIdx] && enteredHostileArea(fIdx)
+                    }
                 } else {
                     let members = Set(current.contacts.flatMap { [$0.a, $0.b] })
                     shifted = movers.indices.contains { j in
-                        let m = movers[j]
-                        return members.contains(forces[m.f].key) || oldArea[j] != areaOf[m.f]
+                        let fIdx = movers[j].f
+                        return members.contains(forces[fIdx].key) || (oldArea[j] != areaOf[fIdx] && enteredHostileArea(fIdx))
                     }
                 }
                 if Profile.enabled { Profile.add("a.shift", Date.timeIntervalSinceReferenceDate - tS) }

@@ -778,10 +778,10 @@ extension NativeEngine {
             let fullVal = max(safeTroops, Int(exactly: rawFull.rounded()) ?? safeTroops)
             let clashHit = clash.isEmpty ? nil : clash[Daily.key("army", id)]
 
-            // v25.0.0 / v28.0.0：本国实控领土上的静止且非交锋军团 O(1) 缓存快路径（整数短路 + COW String 指针比对，零 UTF-8 逐字节哈希！）
+            // v25.0.0 / v28.0.0 / v29.0.0：静止本国驻军零构造内联比对 + 数值增量原位修补快路径（兵员/士气/补给变动时亦免全量重建！）
             let travelObjId = ObjectIdentifier(v.travel)
             let prevHit = armyViewCache[id]
-            var cacheKey: ArmyViewCacheKey? = nil
+            var cacheStaticKey: ArmyViewStaticKey? = nil
             let onOwnLandNow: Bool
             if let soa = stateSoA, provIdx >= 0 && provIdx < soa.provinceCount {
                 onOwnLandNow = (Int(soa.provController[provIdx]) == nationIdxVal && nationIdxVal >= 0)
@@ -789,7 +789,7 @@ extension NativeEngine {
                 onOwnLandNow = (v.province?.fieldString("controller") == nid)
             }
             let armyName = a.fieldString("name")
-            if appTechActive && !moving && clashHit == nil && onOwnLandNow {
+            if appTechActive && !moving && clashHit == nil && onOwnLandNow && provIdx >= 0 && nationIdxVal >= 0 {
                 let bInfo = hasBanners ? banners[id] : nil
                 let cmdRec = hasArmyCommanders ? armyCommandersObj[id] : JS.null
                 let tacRec = hasArmyTactics ? armyTacticsObj[id] : JS.null
@@ -803,15 +803,12 @@ extension NativeEngine {
                 }
                 let landDaysVal: Int = hasLandingDays ? (landingDaysObj[id].safeOptionalInt ?? 0) : 0
                 let seaCutVal: Bool = hasSeaSupplyCut && seaSupplyCutObj[id].isTruthy
-                var packed: UInt64 = UInt64(UInt16(truncatingIfNeeded: safeMorale))
-                packed |= UInt64(UInt16(truncatingIfNeeded: safeSupplies)) << 16
-                packed |= UInt64(UInt16(truncatingIfNeeded: provIdx &+ 1)) << 32
-                packed |= UInt64(UInt8(truncatingIfNeeded: vetRank)) << 48
-                if slim { packed |= (UInt64(1) << 56) }
-                if isManual { packed |= (UInt64(1) << 57) }
-                if isReorg { packed |= (UInt64(1) << 58) }
-                if rawSupply < 22 { packed |= (UInt64(1) << 59) }
-                if seaCutVal { packed |= (UInt64(1) << 60) }
+                var packedStatic: UInt64 = UInt64(UInt16(truncatingIfNeeded: provIdx &+ 1))
+                packedStatic |= UInt64(UInt8(truncatingIfNeeded: vetRank)) << 16
+                if slim { packedStatic |= (UInt64(1) << 24) }
+                if isManual { packedStatic |= (UInt64(1) << 25) }
+                if isReorg { packedStatic |= (UInt64(1) << 26) }
+                if seaCutVal { packedStatic |= (UInt64(1) << 27) }
                 let brStr = hasArmyBranches ? (armyBranchesObj[id].optionalString ?? "") : ""
                 let fmStr = !tacRec.isNull ? (tacRec.formation.optionalString ?? "") : ""
                 let foStr = !tacRec.isNull ? (tacRec.order.optionalString ?? "") : ""
@@ -823,12 +820,43 @@ extension NativeEngine {
                 let gName = grp?.name ?? ""
                 let gBonus = grp?.totalBonusPct ?? 0
                 let gComp = grp?.composition ?? ""
-                let k = ArmyViewCacheKey(
+                if var hit = prevHit {
+                    let hk = hit.key
+                    let intsMatch = hk.travelId == travelObjId && hk.cell == v.cell && hk.packedStatic == packedStatic
+                        && hk.dispKey == dispKey && hk.techCacheKey == techCacheKey && hk.nationIdx == nationIdxVal
+                        && hk.landDays == landDaysVal && hk.cmdPersonId == cmdPid && hk.cmdMilitary == cmdMil && hk.grpBonus == gBonus
+                    if intsMatch
+                        && hk.name == armyName && hk.status == statusStr && hk.travelStatus == travelStatus
+                        && hk.unitKey == unitKey && hk.orderDec == orderDec && hk.autoReason == autoReason
+                        && hk.missionStr == missionStr && hk.branchStr == brStr && hk.formation == fmStr
+                        && hk.fieldOrder == foStr && hk.bannerKind == bKind && hk.bannerName == bName
+                        && hk.cmdName == cmdNm && hk.grpName == gName && hk.grpComp == gComp {
+                        let rawLow = rawSupply < 22
+                        if hit.row.troops == safeTroops && hit.row.full == fullVal
+                            && hit.row.supplies == safeSupplies && hit.row.morale == safeMorale
+                            && hit.rawSupplyLow == rawLow {
+                            armyPoint.append(hit.point)
+                            return hit.row
+                        }
+                        hit.row.troops = safeTroops
+                        hit.row.full = fullVal
+                        hit.row.supplies = safeSupplies
+                        hit.row.morale = safeMorale
+                        let morScale = max(0.55, min(1.15, Double(safeMorale) / 85.0))
+                        hit.row.effectivePower = (Double(safeTroops) * hit.unitPow * hit.nationQual * morScale).rounded()
+                        if !slim && hit.row.province >= 0 && hit.row.seaSupplyCut != true && nationIdxVal >= 0 {
+                            hit.row.supplyState = (rawLow ? ArmyTactics.SupplyState.strained : ArmyTactics.SupplyState.full).rawValue
+                        }
+                        hit.rawSupplyLow = rawLow
+                        armyViewCache[id] = hit
+                        armyPoint.append(hit.point)
+                        return hit.row
+                    }
+                }
+                cacheStaticKey = ArmyViewStaticKey(
                     travelId: travelObjId,
                     cell: v.cell,
-                    troops: safeTroops,
-                    full: fullVal,
-                    packedMeta: packed,
+                    packedStatic: packedStatic,
                     dispKey: dispKey,
                     techCacheKey: techCacheKey,
                     nationIdx: nationIdxVal,
@@ -852,11 +880,6 @@ extension NativeEngine {
                     grpName: gName,
                     grpComp: gComp
                 )
-                if let hit = prevHit, hit.key == k {
-                    armyPoint.append(hit.point)
-                    return hit.row
-                }
-                cacheKey = k
             }
 
             let travel: ArmyTravel?
@@ -1097,8 +1120,17 @@ extension NativeEngine {
                     }
                 }
             }
-            if let k = cacheKey {
-                armyViewCache[id] = (k, x, (rx, ry))
+            if let k = cacheStaticKey {
+                let nq = nationQuality[nid] ?? (3, 1.0)
+                let unitPow = UnitKinds.byKey[unitKey]?.power ?? 1.0
+                armyViewCache[id] = ArmyViewCacheEntry(
+                    key: k,
+                    row: x,
+                    point: (rx, ry),
+                    unitPow: unitPow,
+                    nationQual: nq.quality,
+                    rawSupplyLow: rawSupply < 22
+                )
             }
             return x
         }

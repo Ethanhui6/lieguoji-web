@@ -247,7 +247,8 @@ extension ArmyOrders {
             bridge: ForceBridge,
             nationsForIQ: Set<String>,
             soa existingSoA: WorldSoA? = nil,
-            existingCapitals: [String: Int]? = nil
+            existingCapitals: [String: Int]? = nil,
+            targetNations: Set<String>? = nil
         ) -> CouncilContext {
             let soa = existingSoA ?? WorldSoA(r)
             let pCount = provinces.count
@@ -275,12 +276,18 @@ extension ArmyOrders {
             let upperCombatProvs = r.upperCombat.isNull ? JS.null : r.upperCombat.provinces
             let terrainCtxProvs = r.terrainContext.isNull ? JS.null : r.terrainContext.provinces
             let hasSoACsr = (soa.provinceCount == pCount && soa.adjOffsets.count == pCount + 1)
+            let useGraphMountain = (g.mountain.count == pCount)
 
             for i in 0..<pCount {
                 let p = provinces[i]
                 let pid = hasSoACsr ? soa.provIds[i] : p.fieldString("id")
                 provIds.append(pid)
-                provControllers.append(p.fieldString("controller"))
+                if hasSoACsr {
+                    let cIdx = Int(soa.provController[i])
+                    provControllers.append((cIdx >= 0 && cIdx < soa.nationIds.count) ? soa.nationIds[cIdx] : p.fieldString("controller"))
+                } else {
+                    provControllers.append(p.fieldString("controller"))
+                }
                 provLegalOwners.append(p.legalOwner.optionalString)
                 if hasSoACsr {
                     provCenters.append((soa.provCenterX[i], soa.provCenterY[i]))
@@ -304,31 +311,51 @@ extension ArmyOrders {
                 let rawDef = defRow.isNull ? 1.0 : (defRow.storedDefense.optionalNumber ?? 1.0)
                 let isFort = !defRow.isNull && !defRow.locked.isTruthy && defRow.manualSet.isTruthy && defRow.manualFortress.isTruthy
                 provDefense.append(isFort ? max(3.0, rawDef) : (rawDef.isFinite ? max(1.0, min(10.0, rawDef)) : 1.0))
-                let tcRow = terrainCtxProvs.isNull ? JS.null : terrainCtxProvs[pid]
-                provMountain.append(!tcRow.isNull && tcRow.mountain.isTruthy)
+                if useGraphMountain {
+                    provMountain.append(g.mountain[i])
+                } else {
+                    let tcRow = terrainCtxProvs.isNull ? JS.null : terrainCtxProvs[pid]
+                    provMountain.append(!tcRow.isNull && tcRow.mountain.isTruthy)
+                }
             }
 
             var presentTroopsByProv = [[String: Double]](repeating: [:], count: pCount)
             var forcesOf = [String: [CouncilForceSnap]]()
             var strength = [String: Double]()
+            let autoArmies = state.armies
+            let unitsObj = r.units
+            let reorgActive = r.reorganization.active
+            let hasReorg = !reorgActive.isNull && reorgActive.objectCount > 0
+            let hasManual = !manual.isEmpty
+            let hasHeld = !held.isEmpty
             for v in space {
-                let a = v.army, id = a.id.asString, nid = a.nationId.asString
-                let rawTroops = a.troops.asNumber
+                let a = v.army, nid = a.fieldString("nationId")
+                let rawTroops = a.fieldNumber("troops")
                 let troops = rawTroops.isFinite ? max(0.0, rawTroops) : 0.0
                 strength[nid, default: 0] += troops
-                let pIdx = v.province.flatMap { provinceAt[$0.id.asString] }
-                let retreating = a.status.asString == "retreating"
-                if let pIdx, pIdx >= 0 && pIdx < pCount && !retreating {
+                let pIdx: Int?
+                if v.cell >= 0 && v.cell < g.provinces.count {
+                    let q = Int(g.provinces[v.cell])
+                    pIdx = (q >= 0 && q < pCount) ? q : nil
+                } else {
+                    pIdx = v.province.flatMap { provinceAt[$0.fieldString("id")] }
+                }
+                let statusStr = a.fieldString("status")
+                let retreating = (statusStr == "retreating")
+                if let pIdx, !retreating {
                     presentTroopsByProv[pIdx][nid, default: 0] += troops
                 }
+                // v28.0.0：warPlanPure 仅读取待规划国的 forcesOf[nation]；和平国/已命中缓存国跳过 bridge.travel 与 14 次 JS 查表！
+                if let targets = targetNations, !targets.contains(nid) { continue }
+                let id = a.fieldString("id")
                 let at = g.location(bridge.travel(v.travel)).point
-                let row = state.armies[id]
+                let row = autoArmies[id]
                 let pledge = row.pledge.optionalString.flatMap { provinceAt[$0] }
                 let ordered = row.targetId.optionalString.flatMap { provinceAt[$0] }
                 let rawWaited = row.pledgeTick.optionalNumber.map { (nowTick - $0) / 120.0 } ?? 0.0
                 let rawMorale = a.morale.optionalNumber ?? 80.0
                 let rawSup = a.supplies.optionalNumber ?? 100.0
-                let uKey = r.units[id].optionalString ?? "Infantry"
+                let uKey = unitsObj[id].optionalString ?? "Infantry"
                 let uRole = UnitKinds.byKey[uKey]?.role
                 let isFast = (uRole == .cavalry || uRole == .horseArcher || uKey.contains("Panzer") || uKey.contains("Tank") || uKey.contains("Mech") || uKey.contains("Cavalry"))
                 let snap = CouncilForceSnap(
@@ -340,11 +367,11 @@ extension ArmyOrders {
                     cell: v.cell,
                     provinceIndex: pIdx,
                     provinceController: pIdx.map { provControllers[$0] },
-                    manual: manual.contains(id),
+                    manual: hasManual && manual.contains(id),
                     retreating: retreating,
-                    reorganizing: !r.reorganization.active[id].isNull,
-                    fighting: held.contains(Daily.key("army", id)) || a.status.asString == "fighting",
-                    still: v.travel.status.asString != "moving",
+                    reorganizing: hasReorg && !reorgActive[id].isNull,
+                    fighting: (hasHeld && held.contains(Daily.key("army", id))) || statusStr == "fighting",
+                    still: v.travel.fieldString("status") != "moving",
                     pledge: pledge,
                     ordered: ordered,
                     waited: rawWaited.isFinite ? max(0, rawWaited) : 0,

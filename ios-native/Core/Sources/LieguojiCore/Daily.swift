@@ -238,11 +238,23 @@ public enum Daily {
         func contested(_ p: JS) -> Bool { (located[p.id.asString] ?? []).contains { $0.army.status.asString != "retreating" && atWar($0.army.nationId.asString, p.controller.asString) } }
         let appEconomy = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
         let finProvs = r.finance.provinces
+        let regimesObj = r.regimes
+        let infraObj = (appEconomy && !regimesObj.isNull && !regimesObj.infra.isNull && regimesObj.infra.objectCount > 0) ? regimesObj.infra : JS.null
+        let customSpecObj = (appEconomy && !regimesObj.isNull && !regimesObj.specialty.isNull && regimesObj.specialty.objectCount > 0) ? regimesObj.specialty : JS.null
+        let terrProvsObj = (appEconomy && !r.terrainContext.isNull) ? r.terrainContext.provinces : JS.null
         @inline(__always) func capacity(_ pid: String) -> Double { finProvs[pid].maxPopulation.asNumber }
         @inline(__always) func production(_ p: JS, _ pid: String, _ population: Double, _ occupied: Bool) -> Double {
             let terrain = p.fieldString("terrain")
             let base = min(population, capacity(pid)) * (terrain == "plain" ? 1.12 : terrain == "forest" ? 1.04 : 0.82) * (occupied ? 0.5 : 1)
-            let boost = appEconomy ? WorldDepth.provinceGrainMultiplier(r, provinceId: pid) : 1.0
+            let boost: Double
+            if appEconomy {
+                let irr = infraObj.isNull ? 0 : min(5, max(0, infraObj[pid]["irrigation"].safeOptionalInt ?? 0))
+                var mult = 1.0 + Double(irr) * 0.14
+                if Trade.ofFast(provinceId: pid, customSpec: customSpecObj, terrProvs: terrProvsObj) == 0 { mult *= 1.15 }
+                boost = mult
+            } else {
+                boost = 1.0
+            }
             return (base * boost).rounded(.down)
         }
         for v in space { v.army.supplies = JS.num(max(0, v.army.supplies.asNumber - rationPoints(v))) }
@@ -472,10 +484,24 @@ public enum Daily {
         r.forceContacts.pairs.asArray = r.forceContacts.pairs.asArray.filter { !keys.contains($0.a.asString) && !keys.contains($0.b.asString) }
         Vassals.bump(r.armyPositions); Vassals.bump(r.armyAutonomy)
     }
-    /// recoverArmiesOwned47（v13.0.0/v16.5.0/v25.0.0：复用 WorldSoA 位图交战矩阵与预建州驻军索引）。
+    /// recoverArmiesOwned47（v13.0.0/v16.5.0/v25.0.0/v28.0.0：先筛缺编正规军再按需建表与排序，满编和平日零字典分配、零全军排序！）。
     static func recover(_ r: JS, soa existingSoA: WorldSoA? = nil, space existingSpace: [Armies.Located]? = nil) {
         if r.armyRecovery.isNull { return }
         let space = existingSpace ?? Armies.space(r)
+        let tacticsForces = r.tactics.forces
+        var needy = [(v: Armies.Located, id: String, formation: JS, province: JS)]()
+        for v in space {
+            guard canRefill(v), let province = v.province else { continue }
+            let a = v.army, nation = a.fieldString("nationId")
+            guard province.fieldString("controller") == nation, province.fieldString("legalOwner") == nation else { continue }
+            let id = a.fieldString("id")
+            let formation = tacticsForces[id]
+            guard !formation.isNull, formation.fieldString("kind") == "regular" else { continue }
+            if formation.fieldNumber("fullStrength") > a.fieldNumber("troops") {
+                needy.append((v, id, formation, province))
+            }
+        }
+        if needy.isEmpty { return }
         let soa = existingSoA ?? WorldSoA(r)
         var stock = [String: JS](minimumCapacity: r.world.statecraft.provinces.length)
         for p in r.world.statecraft.provinces.asArray { stock[p.fieldString("provinceId")] = p }
@@ -487,21 +513,19 @@ public enum Daily {
                 holdersByProv[pid, default: []].append(ni)
             }
         }
-        for v in space.sorted(by: { $0.army.fieldString("id").utf16.lexicographicallyPrecedes($1.army.fieldString("id").utf16) }) {
-            let a = v.army, id = a.id.asString, formation = r.tactics.forces[id]
-            guard !formation.isNull, formation.kind.asString == "regular", canRefill(v), let province = v.province else { continue }
-            let nation = a.nationId.asString, pid = province.id.asString
-            guard province.controller.asString == nation, province.legalOwner.asString == nation else { continue }
+        let appRecover = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+        let maxDailyRecruits: Double = appRecover ? 1800 : 120
+        let minDailyRecruits: Double = appRecover ? 80 : 40
+        for item in needy.sorted(by: { $0.id.utf16.lexicographicallyPrecedes($1.id.utf16) }) {
+            let a = item.v.army, formation = item.formation, province = item.province
+            let nation = a.fieldString("nationId"), pid = province.fieldString("id")
             if let ni = soa.nationIndex[nation], soa.hasAnyWar[ni] != 0,
                let present = holdersByProv[pid], present.contains(where: { soa.isAtWar(ni, $0) }) { continue }
-            let missing = max(0, formation.fullStrength.asNumber - a.troops.asNumber)
+            let missing = max(0, formation.fieldNumber("fullStrength") - a.fieldNumber("troops"))
             if missing == 0 { continue }
             guard let resource = stock[pid], let ledger = ledgerByNation[nation] else { continue }
             let available = max(0, resource.grain.asNumber - resource.population.asNumber * 10)
-            let appRecover = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
-            let maxDailyRecruits: Double = appRecover ? 1800 : 120
-            let minDailyRecruits: Double = appRecover ? 80 : 40
-            let limit = max(minDailyRecruits, min(maxDailyRecruits, (formation.fullStrength.asNumber * 0.06).rounded(.up)))
+            let limit = max(minDailyRecruits, min(maxDailyRecruits, (formation.fieldNumber("fullStrength") * 0.06).rounded(.up)))
             let recruits = min(missing, limit, resource.population.asNumber * 10, available)
             if recruits < 1 { continue }
             resource.population = JS.num(resource.population.asNumber - (recruits / 10).rounded(.up)); resource.grain = JS.num(resource.grain.asNumber - recruits)

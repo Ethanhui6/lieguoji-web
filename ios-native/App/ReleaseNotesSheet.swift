@@ -4,6 +4,11 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("28.0.0", [
+            "【核心推演 Stage F · 直击四大实测最大叶子热点（100% 保持确定性与 Golden 逐位一致）】基于 `v27.0.0` 全链路子段计时剖面，集中攻克四大最重叶子瓶颈：① `NativeView.gameState` 军团视图层（`s.armies`）全面淘汰每帧 14 串 UTF-8 逐字节 FNV-1a 哈希，改用整数寄存器前置短路 + COW `String` 指针级直比缓存键，并为静止军团兵员/士气更新复用既有坐标（跳过 `bridge.travel` 加锁与 `displayPoint`）、按空表短路跳过 `armyCommanders`/`armyTactics`/`armyBranches`/`landingDays`/`record` 查表并直读 `graph.provinces[cell]` 与 `WorldSoA.provController`（同时修正 `armyBranches` 键名）。",
+            "【军机处 3 日整批并发预填 × `CouncilContext` 目标国精简 × 朝政任命 O(1) 预索引】`ArmyOrders.selection` 在必须构建 `CouncilContext` 时顺手一次性并行算完同 3 日周期内全部未缓存交战国（消除 15 军轮换导致连续 3 天反复重建 560 州上下文的 `o.ctx` 抖动）；`WarCouncil.CouncilContext.build` 改为仅对目标规划国构建 `CouncilForceSnap`（和平国免 `bridge.travel` 与 14 次 JS 查表）并直接复用 `WorldSoA.provController` 与 `graph.mountain`；`Offices.Ctx` 引入 O(1) `byHolder` / `heldByFamily` 任职索引与零分配位图 `traitAdjustment`，彻底消除 `ps.off` 月度填补官职时的数十万次 `People.person` 与 `assignments` 循环。",
+            "【每日经济与补员轻量快路径】`Daily.recover` 先筛缺编正规军再按需构建州粮/国账/驻军索引并仅对缺编军团排序（满编和平日零分配直返）；`Trade.ofFast` 与 `Daily.economy` 在 560 州循环外一次提升 `infra` / `specialty` / `terrainContext` 引用，进一步压低 `daily` 耗时。",
+        ]),
         ("27.0.0", [
             "【核心推演 Stage E 深度提速 · 攻克军机/行军/朝政/世家/状态帧五大热点（100% 保持确定性与 Golden 逐位一致）】根治 `ArmyOrders` 战时 3 日军机方案缓存因每日 500 人常规补员/损兵而逐日击穿重建 `CouncilContext` 的瓶颈（切换相对兵力档位 `warPlanTroopBand`，遇州郡易主、宣战停战或 ≥19% 战力剧变仍立即重算），并消除无灭亡国时的全军二次筛选、`harbors` 与 560 城→州映射的逐批重扫以及 `WarCouncil.CouncilContext.build` 重复首都扫描。",
             "【同日行军速度缓存 × 朝政惰性选才 × 世家婚配值类型化 × 状态帧瘦身】新增 `ForceMotion.NationSpeedContext.cached`（带 `WeakBox<JS>` 与加成/规则/战态/日历/精神指纹校验，并在编辑加成/规则/学说/科技/兵种时即时失效），贯通 `RunWindow.motion` 与 `NativeView.gameState` 惰性复用；`Regimes.warGodAura` 新增空名将谱零锁直返与单遍战态预索引；`Offices.Ctx` 改为真惰性按需加载适龄人物（跳过 95%+ 满编月度与年审的全图 3,000+ 人物空扫）；`Nobility.advance` 实装零数组失地预检、存活国无变动免重写与纯值 `MarriageCandidate` 婚配候选池（消除内层每日 20,000+ 次字符串与字典查询）；`NativeView.gameState` 与 `Annals.rebuildArmyGroups` 新增城市缓存、和平/无交锋/无战事早退并细化全套零开销 `Profile` 子段计时器。",

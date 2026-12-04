@@ -748,13 +748,31 @@ public enum ArmyOrders {
                 }
             }
             if !missingJobs.isEmpty {
+                // v28.0.0：既然本批已必须构建全图 CouncilContext，顺手把同 3 日周期内所有其余未缓存的交战国一次性并行算完并写入 warPlanCache，
+                // 避免次日因 15 军轮换抽中不同交战国而连续 3 天反复重建 560 州 CouncilContext（o.ctx 次数直降 2–3×！）。
+                if UnitKinds.enabled {
+                    for i in 0..<batchSoA.nationCount where batchSoA.hasAnyWar[i] != 0 {
+                        let nid = batchSoA.nationIds[i]
+                        guard seenBatchNations.insert(nid).inserted else { continue }
+                        let en = enemiesOf(nid)
+                        guard !en.isEmpty else { continue }
+                        let enemySet = Set(en.map(\.nation))
+                        let ownCnt = ownedBy[nid]?.count ?? 0
+                        let sig = "\(nid)|\(enemySet.count)|\(ownCnt)|\(Self.warPlanTroopBand(batchNationTroops[nid] ?? 0))"
+                        if let cached = Self.warPlanCache?.byNation[nid], cached.sig == sig {
+                            plans[nid] = cached.plan
+                        } else {
+                            missingJobs.append((nid, enemySet, sig))
+                        }
+                    }
+                }
                 missingJobs.sort { $0.nation < $1.nation }
                 let nationSet = Set(missingJobs.map(\.nation))
                 let ctx = Profile.measure("o.ctx") {
                     CouncilContext.build(
                         r, space: space, provinces: provinceList, provinceAt: provinceAt, ownedBy: ownedBy,
                         geo: geo, manual: manual, held: held, bridge: bridge, nationsForIQ: nationSet,
-                        soa: batchSoA, existingCapitals: nationCapProvIdx
+                        soa: batchSoA, existingCapitals: nationCapProvIdx, targetNations: nationSet
                     )
                 }
                 councilContext = ctx

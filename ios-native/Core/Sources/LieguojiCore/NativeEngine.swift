@@ -32,15 +32,35 @@ public final class NativeEngine {
     var nationDisplayCache: (key: Int, rows: [String: (culture: String?, polity: String?, styleId: String, isRepublican: Bool, warGodText: String?, activeCmd: Regimes.ActiveCommander?)], branchLabels: [String: String])?
     /// v24.0.0：行军航路契约 O(1) 缓存（沿同路径同一 leg 推进时免重复提取折点与哈希）。
     var pathContractCache: [String: (recId: ObjectIdentifier, leg: Int, spdBucket: Int, hash: UInt32, speed: Float, points: [Float])] = [:]
-    /// v25.0.0：驻防静止军团全量视图项缓存键（128 位双独立指纹 + 精确核心数值，编译 0 压力、比对 ~3ns 且 100% 逐字段等价！）。
+    /// v25.0.0 / v28.0.0：驻防静止军团全量视图项缓存键（整数寄存器前置短路 + COW String 指针级等价比对，彻底消除每帧 14 串 UTF-8 逐字节哈希！）。
     struct ArmyViewCacheKey: Equatable {
         let travelId: ObjectIdentifier
         let cell: Int
         let troops: Int
         let full: Int
         let packedMeta: UInt64
-        let h1: UInt64
-        let h2: UInt64
+        let dispKey: Int
+        let techCacheKey: Int
+        let nationIdx: Int
+        let landDays: Int
+        let cmdPersonId: Int
+        let cmdMilitary: Int
+        let grpBonus: Int
+        let name: String
+        let status: String
+        let travelStatus: String
+        let unitKey: String
+        let orderDec: String
+        let autoReason: String
+        let missionStr: String
+        let branchStr: String
+        let formation: String
+        let fieldOrder: String
+        let bannerKind: String
+        let bannerName: String
+        let cmdName: String
+        let grpName: String
+        let grpComp: String
     }
     var armyViewCache: [String: (key: ArmyViewCacheKey, row: GameState.Army, point: (Double, Double))] = [:]
     /// The statics' label grid as arrays (NativeView.labels; v14.0.0 同时保存 cellsX 以支持 LGST v2 二进制 labelGrid).

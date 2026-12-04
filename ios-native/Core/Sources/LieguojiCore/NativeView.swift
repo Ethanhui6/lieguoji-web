@@ -604,7 +604,9 @@ extension NativeEngine {
         }
         Profile.since("s.nations", tNations)
         let tArmies = Profile.mark()
+        let tArmiesSpace = Profile.mark()
         let space = Armies.space(r), bridge = Armies.bridge
+        Profile.since("s.a.space", tArmiesSpace)
         // Two armies in contact share a province (the original's battle rule), possibly far apart:
         // each is drawn at the middle of its clashes, half an icon back towards its own side, so the
         // two icons meet where the battle plays. Presentation only.
@@ -706,8 +708,11 @@ extension NativeEngine {
                 nationDisplayCache = (dispKey, nationStatic, [:])
             }
         }
+        let tArmiesGroups = Profile.mark()
         let armyGroupsMap: [String: Regimes.ArmyGroupInfo] = (appTechActive && !slim) ? Regimes.armyGroupsSnapshot(r, soa: stateSoA) : [:]
-        // 提升热路径 JS 子字典对象引用，消除循环内 240–500 次根级属性查表
+        Profile.since("s.a.groups", tArmiesGroups)
+        let tArmiesRows = Profile.mark()
+        // 提升热路径 JS 子字典对象引用与空表短路标志，消除循环内 240–500 次根级属性与空表查表
         let unitsObj = r.units
         let forceSpeedArmies = r.forceSpeed.armies
         let armyAutoArmies = r.armyAutonomy.armies
@@ -717,9 +722,21 @@ extension NativeEngine {
         let landingDaysObj = regimesObj.isNull ? JS.null : regimesObj.landingDays
         let seaSupplyCutObj = regimesObj.isNull ? JS.null : regimesObj.seaSupplyCut
         let armyTacticsObj = regimesObj.isNull ? JS.null : regimesObj.armyTactics
-        let armyBranchObj = regimesObj.isNull ? JS.null : regimesObj.armyBranch
+        let armyBranchesObj = regimesObj.isNull ? JS.null : regimesObj.armyBranches
         let armyCommandersObj = regimesObj.isNull ? JS.null : regimesObj.armyCommanders
         let recordObj = regimesObj.isNull ? JS.null : regimesObj.record
+        let hasLandingDays = !landingDaysObj.isNull && landingDaysObj.objectCount > 0
+        let hasSeaSupplyCut = !seaSupplyCutObj.isNull && seaSupplyCutObj.objectCount > 0
+        let hasArmyTactics = !armyTacticsObj.isNull && armyTacticsObj.objectCount > 0
+        let hasArmyBranches = !armyBranchesObj.isNull && armyBranchesObj.objectCount > 0
+        let hasArmyCommanders = !armyCommandersObj.isNull && armyCommandersObj.objectCount > 0
+        let hasRecords = ArmyLedger.on && !recordObj.isNull && recordObj.objectCount > 0
+        let hasReorg = !reorgActive.isNull && reorgActive.objectCount > 0
+        let hasManualArmies = !manualArmies.isEmpty
+        let hasMissions = !missionOf.isEmpty
+        let hasBanners = !banners.isEmpty
+        let hasGroups = !armyGroupsMap.isEmpty
+        let graphProvinces = bridge?.graph.provinces
         // v15.0.0：惰性构建 SupplyContext（停驻本国领土的 85%+ 部队绝不会陷入合围，直接零开销跳过！）
         var lazySupplyCtx: ArmyTactics.SupplyContext? = nil
         func ensureSupplyCtx() -> ArmyTactics.SupplyContext {
@@ -738,7 +755,14 @@ extension NativeEngine {
             let moving = travelStatus == "moving"
             let statusStr = a.fieldString("status")
             let unitKey = unitsObj[id].optionalString ?? "Infantry"
-            let provIdx = v.province.flatMap { pi[$0.fieldString("id")] } ?? -1
+            let provIdx: Int
+            if let gp = graphProvinces, v.cell >= 0 && v.cell < gp.count {
+                let q = Int(gp[v.cell])
+                provIdx = (q >= 0 && q < provinces.count) ? q : -1
+            } else {
+                provIdx = v.province.flatMap { pi[$0.fieldString("id")] } ?? -1
+            }
+            let nationIdxVal = ni[nid] ?? -1
             let safeTroops = max(0, Int(exactly: a.fieldNumber("troops").rounded()) ?? 0)
             let rawSupply = a.supplies.optionalNumber ?? 100
             let morale = a.morale.optionalNumber ?? 80
@@ -747,31 +771,38 @@ extension NativeEngine {
             let autoRow = armyAutoArmies[id]
             let orderDec = autoRow.decision.optionalString ?? ""
             let autoReason = (!moving && !slim) ? (autoRow.reason.optionalString ?? "") : ""
-            let isManual = manualArmies.contains(id)
-            let isReorg = !reorgActive[id].isNull
-            let missionStr = missionOf[id] ?? ""
+            let isManual = hasManualArmies && manualArmies.contains(id)
+            let isReorg = hasReorg && !reorgActive[id].isNull
+            let missionStr = hasMissions ? (missionOf[id] ?? "") : ""
             let rawFull = tacticsForces[id].fullStrength.optionalNumber ?? Double(safeTroops)
             let fullVal = max(safeTroops, Int(exactly: rawFull.rounded()) ?? safeTroops)
             let clashHit = clash.isEmpty ? nil : clash[Daily.key("army", id)]
 
-            // v25.0.0：本国实控领土上的静止且非交锋军团 O(1) 缓存快路径（占总军团 70–85%，128 位双独立指纹 + 精确核心数值，零 swiftc 求解压力！）
+            // v25.0.0 / v28.0.0：本国实控领土上的静止且非交锋军团 O(1) 缓存快路径（整数短路 + COW String 指针比对，零 UTF-8 逐字节哈希！）
+            let travelObjId = ObjectIdentifier(v.travel)
+            let prevHit = armyViewCache[id]
             var cacheKey: ArmyViewCacheKey? = nil
-            let onOwnLandNow = (v.province?.fieldString("controller") == nid)
+            let onOwnLandNow: Bool
+            if let soa = stateSoA, provIdx >= 0 && provIdx < soa.provinceCount {
+                onOwnLandNow = (Int(soa.provController[provIdx]) == nationIdxVal && nationIdxVal >= 0)
+            } else {
+                onOwnLandNow = (v.province?.fieldString("controller") == nid)
+            }
+            let armyName = a.fieldString("name")
             if appTechActive && !moving && clashHit == nil && onOwnLandNow {
-                let bInfo = banners[id]
-                let cmdRec = armyCommandersObj.isNull ? JS.null : armyCommandersObj[id]
-                let tacRec = armyTacticsObj.isNull ? JS.null : armyTacticsObj[id]
-                let grp = slim ? nil : armyGroupsMap[id]
-                let vetBattles: Double = (!slim && !recordObj.isNull) ? (recordObj[id].battles.optionalNumber ?? 0) : 0
+                let bInfo = hasBanners ? banners[id] : nil
+                let cmdRec = hasArmyCommanders ? armyCommandersObj[id] : JS.null
+                let tacRec = hasArmyTactics ? armyTacticsObj[id] : JS.null
+                let grp = (!slim && hasGroups) ? armyGroupsMap[id] : nil
+                let vetBattles: Double = (!slim && hasRecords) ? (recordObj[id].battles.optionalNumber ?? 0) : 0
                 let vetRank: Int
-                if ArmyLedger.on && !slim {
+                if hasRecords && !slim {
                     vetRank = vetBattles >= 12 ? 3 : (vetBattles >= 6 ? 2 : (vetBattles >= 2 ? 1 : 0))
                 } else {
                     vetRank = 0
                 }
-                let nationIdxVal: Int = ni[nid] ?? -1
-                let landDaysVal: Int = landingDaysObj.isNull ? 0 : (landingDaysObj[id].safeOptionalInt ?? 0)
-                let seaCutVal: Bool = !seaSupplyCutObj.isNull && seaSupplyCutObj[id].isTruthy
+                let landDaysVal: Int = hasLandingDays ? (landingDaysObj[id].safeOptionalInt ?? 0) : 0
+                let seaCutVal: Bool = hasSeaSupplyCut && seaSupplyCutObj[id].isTruthy
                 var packed: UInt64 = UInt64(UInt16(truncatingIfNeeded: safeMorale))
                 packed |= UInt64(UInt16(truncatingIfNeeded: safeSupplies)) << 16
                 packed |= UInt64(UInt16(truncatingIfNeeded: provIdx &+ 1)) << 32
@@ -781,68 +812,80 @@ extension NativeEngine {
                 if isReorg { packed |= (UInt64(1) << 58) }
                 if rawSupply < 22 { packed |= (UInt64(1) << 59) }
                 if seaCutVal { packed |= (UInt64(1) << 60) }
-                var h1: UInt64 = 0xcbf29ce484222325
-                var h2: UInt64 = 0x84222325cbf29ce4
-                @inline(__always) func mixInt(_ x: Int) {
-                    let u = UInt64(bitPattern: Int64(x))
-                    h1 = (h1 ^ u) &* 0x100000001b3
-                    h2 = (h2 ^ (u &+ 0x9e3779b97f4a7c15)) &* 0x100000001b3
-                }
-                @inline(__always) func mixStr(_ s: String) {
-                    for b in s.utf8 {
-                        let u = UInt64(b)
-                        h1 = (h1 ^ u) &* 0x100000001b3
-                        h2 = (h2 ^ (u &+ 0x517cc1b727220a95)) &* 0x100000001b3
-                    }
-                    h1 = (h1 ^ 0xff) &* 0x100000001b3
-                    h2 = (h2 ^ 0xfe) &* 0x100000001b3
-                }
-                mixInt(nationIdxVal); mixInt(landDaysVal); mixInt(dispKey); mixInt(techCacheKey)
-                mixStr(a.fieldString("name")); mixStr(statusStr); mixStr(travelStatus); mixStr(unitKey)
-                mixStr(orderDec); mixStr(autoReason); mixStr(missionStr)
-                if !armyBranchObj.isNull, let brStr = armyBranchObj[id].optionalString { mixStr(brStr) }
-                if !tacRec.isNull {
-                    if let fm = tacRec.formation.optionalString { mixStr(fm) }
-                    if let fo = tacRec.order.optionalString { mixStr(fo) }
-                }
-                if let bInfo { mixStr(bInfo.kind); mixStr(bInfo.name) }
-                if !cmdRec.isNull {
-                    mixInt(cmdRec.fieldInt("personId")); mixInt(cmdRec.fieldInt("military"))
-                    mixStr(cmdRec.fieldString("name"))
-                }
-                if let grp { mixStr(grp.name); mixInt(grp.totalBonusPct); mixStr(grp.composition) }
+                let brStr = hasArmyBranches ? (armyBranchesObj[id].optionalString ?? "") : ""
+                let fmStr = !tacRec.isNull ? (tacRec.formation.optionalString ?? "") : ""
+                let foStr = !tacRec.isNull ? (tacRec.order.optionalString ?? "") : ""
+                let bKind = bInfo?.kind ?? ""
+                let bName = bInfo?.name ?? ""
+                let cmdPid = !cmdRec.isNull ? cmdRec.fieldInt("personId") : 0
+                let cmdMil = !cmdRec.isNull ? cmdRec.fieldInt("military") : 0
+                let cmdNm = !cmdRec.isNull ? cmdRec.fieldString("name") : ""
+                let gName = grp?.name ?? ""
+                let gBonus = grp?.totalBonusPct ?? 0
+                let gComp = grp?.composition ?? ""
                 let k = ArmyViewCacheKey(
-                    travelId: ObjectIdentifier(v.travel),
+                    travelId: travelObjId,
                     cell: v.cell,
                     troops: safeTroops,
                     full: fullVal,
                     packedMeta: packed,
-                    h1: h1,
-                    h2: h2
+                    dispKey: dispKey,
+                    techCacheKey: techCacheKey,
+                    nationIdx: nationIdxVal,
+                    landDays: landDaysVal,
+                    cmdPersonId: cmdPid,
+                    cmdMilitary: cmdMil,
+                    grpBonus: gBonus,
+                    name: armyName,
+                    status: statusStr,
+                    travelStatus: travelStatus,
+                    unitKey: unitKey,
+                    orderDec: orderDec,
+                    autoReason: autoReason,
+                    missionStr: missionStr,
+                    branchStr: brStr,
+                    formation: fmStr,
+                    fieldOrder: foStr,
+                    bannerKind: bKind,
+                    bannerName: bName,
+                    cmdName: cmdNm,
+                    grpName: gName,
+                    grpComp: gComp
                 )
-                if let hit = armyViewCache[id], hit.key == k {
+                if let hit = prevHit, hit.key == k {
                     armyPoint.append(hit.point)
                     return hit.row
                 }
                 cacheKey = k
             }
 
-            let travel = bridge.map { $0.travel(v.travel) }
-            var at: (Double, Double)
-            // Every army is drawn at its real point. A separate resting spot made an icon jump when the
-            // army set out or met an enemy and jump back after the battle; stacked icons are spread
-            // apart by the map instead.
-            // 行军中的军队按路径弧长平滑后的位置显示（抹平之字形路线造成的左右摆动；推演位置不变）。
-            if let bridge, let travel { let p = bridge.graph.displayPoint(travel, window: 4 * safeScale); at = (p.x, p.y) } else { at = (0, 0) }
-            if let m = clashHit {
-                let cx = m.x / m.n, cy = m.y / m.n, dx = at.0 - cx, dy = at.1 - cy, d = (dx * dx + dy * dy).squareRoot()
-                at = d > halfIcon ? (cx + dx / d * halfIcon, cy + dy / d * halfIcon) : at
+            let travel: ArmyTravel?
+            let rx: Double
+            let ry: Double
+            if !moving, clashHit == nil, let prev = prevHit, prev.key.travelId == travelObjId, prev.key.cell == v.cell {
+                // v28.0.0：静止且 travel 记录未变但兵员/士气/补给更新时，直接复用缓存坐标（免 NSLock 查 bridge.travel 与 displayPoint！）
+                travel = nil
+                rx = prev.point.0
+                ry = prev.point.1
+            } else {
+                let parsed = bridge.map { $0.travel(v.travel) }
+                travel = parsed
+                var at: (Double, Double)
+                // Every army is drawn at its real point. A separate resting spot made an icon jump when the
+                // army set out or met an enemy and jump back after the battle; stacked icons are spread
+                // apart by the map instead.
+                // 行军中的军队按路径弧长平滑后的位置显示（抹平之字形路线造成的左右摆动；推演位置不变）。
+                if let bridge, let parsed { let p = bridge.graph.displayPoint(parsed, window: 4 * safeScale); at = (p.x, p.y) } else { at = (0, 0) }
+                if let m = clashHit {
+                    let cx = m.x / m.n, cy = m.y / m.n, dx = at.0 - cx, dy = at.1 - cy, d = (dx * dx + dy * dy).squareRoot()
+                    at = d > halfIcon ? (cx + dx / d * halfIcon, cy + dy / d * halfIcon) : at
+                }
+                let rawRx = (at.0 / safeScale).isFinite ? at.0 / safeScale : 0.0
+                let rawRy = (at.1 / safeScale).isFinite ? at.1 / safeScale : 0.0
+                // v14.0.0：保留原生亚像素坐标（取消 0.1 阶梯取整），配合 GPU Hermite 轨迹缓冲实现 120Hz 丝滑行军！
+                rx = rawRx
+                ry = rawRy
             }
-            let rawRx = (at.0 / safeScale).isFinite ? at.0 / safeScale : 0.0
-            let rawRy = (at.1 / safeScale).isFinite ? at.1 / safeScale : 0.0
-            // v14.0.0：保留原生亚像素坐标（取消 0.1 阶梯取整），配合 GPU Hermite 轨迹缓冲实现 120Hz 丝滑行军！
-            let rx = rawRx
-            let ry = rawRy
             armyPoint.append((rx, ry))
             // Destination province of a march (last travel node), for the army panel, plus O(1) fast terrain route & ETA.
             var dest = -1
@@ -906,14 +949,14 @@ extension NativeEngine {
                 else if orderDec == "no-route" { routeNote = autoReason.isEmpty ? "暂缺符合通行权的路线，原地待命" : autoReason }
                 else if orderDec == "guarding", autoReason.contains("都城") { routeNote = "都城告急，留守护卫都城" }
             }
-            var x = GameState.Army(id: id, name: a.fieldString("name"), nation: ni[nid] ?? -1, troops: safeTroops, unit: unitKey,
+            var x = GameState.Army(id: id, name: armyName, nation: nationIdxVal, troops: safeTroops, unit: unitKey,
                                    status: statusStr, travel: travelStatus, province: provIdx,
                                    supplies: safeSupplies, morale: safeMorale, x: Float(rx), y: Float(ry),
                                    manual: isManual, destination: dest, mission: missionStr)
             x.reorganizing = isReorg
             if orderDec == "attacking" || orderDec == "supporting" || orderDec == "guarding" || orderDec == "staging" { x.duty = orderDec }
-            if let b = banners[id] { x.banner = b.kind; x.bannerMark = b.mark; x.commander = b.name }
-            if UnitKinds.enabled, let cmd = MilitaryDoctrines.commander(r, armyId: id) {
+            if hasBanners, let b = banners[id] { x.banner = b.kind; x.bannerMark = b.mark; x.commander = b.name }
+            if UnitKinds.enabled, hasArmyCommanders, let cmd = MilitaryDoctrines.commander(r, armyId: id) {
                 if x.commander == nil || x.commander?.isEmpty == true { x.commander = cmd.name }
                 if x.banner == nil { x.banner = "general"; x.bannerMark = String(cmd.name.prefix(1)) }
                 x.commanderRole = cmd.title
@@ -961,7 +1004,17 @@ extension NativeEngine {
                 }
             }
             if appTechActive {
-                let br = Regimes.armyBranch(r, armyId: id, unitKey: unitKey)
+                let br: Regimes.ArmyBranch
+                if hasArmyBranches, let rawBr = armyBranchesObj[id].optionalString, let parsedBr = Regimes.ArmyBranch(rawValue: rawBr) {
+                    br = parsedBr
+                } else {
+                    let role = UnitKinds.byKey[unitKey]?.role
+                    if role == .elite { br = .guardCorps }
+                    else if role == .cavalry || role == .horseArcher { br = .vanguard }
+                    else if role == .archer || role == .crossbow || role == .elephant { br = .siege }
+                    else if role == .shield || role == .spear { br = .garrison }
+                    else { br = .field }
+                }
                 x.branch = br.rawValue
                 let nq = nationQuality[nid] ?? (3, 1.0)
                 let unitPow = UnitKinds.byKey[unitKey]?.power ?? 1.0
@@ -970,19 +1023,21 @@ extension NativeEngine {
                 x.effectivePower = (Double(safeTroops) * unitPow * nq.quality * morScale).rounded()
                 // 跨海登船状态、两栖抢滩与海外断补标记（地图直接渲染，推流精简帧必须保留）
                 x.embarked = (v.province == nil)
-                if !landingDaysObj.isNull, let ld = landingDaysObj[id].safeOptionalInt, ld > 0 {
+                if hasLandingDays, let ld = landingDaysObj[id].safeOptionalInt, ld > 0 {
                     x.landingDays = ld
                 }
-                if !seaSupplyCutObj.isNull, seaSupplyCutObj[id].isTruthy {
+                if hasSeaSupplyCut, seaSupplyCutObj[id].isTruthy {
                     x.seaSupplyCut = true
                 }
-                let form = ArmyTactics.formation(r, armyId: id)
-                if form != .standard { x.formation = form.rawValue }
-                let fld = ArmyTactics.fieldOrder(r, armyId: id)
-                if fld != .normal { x.fieldOrder = fld.rawValue }
-                let onOwnLand = (v.province?.fieldString("controller") == nid)
+                if hasArmyTactics {
+                    let form = ArmyTactics.formation(r, armyId: id)
+                    if form != .standard { x.formation = form.rawValue }
+                    let fld = ArmyTactics.fieldOrder(r, armyId: id)
+                    if fld != .normal { x.fieldOrder = fld.rawValue }
+                }
+                let onOwnLand = onOwnLandNow
                 if !slim {
-                    if onOwnLand && x.province >= 0 && x.seaSupplyCut != true && ni[nid] != nil {
+                    if onOwnLand && x.province >= 0 && x.seaSupplyCut != true && nationIdxVal >= 0 {
                         // 本国实控领土上的部队恒为 0 跳粮道，零 BFS 直算！
                         x.supplyState = (rawSupply < 22 ? ArmyTactics.SupplyState.strained : ArmyTactics.SupplyState.full).rawValue
                         x.supplyOriginProvince = x.province
@@ -1016,7 +1071,7 @@ extension NativeEngine {
                         x.branchLabel = computed
                     }
                     x.branchNote = br.roleNote
-                    if let grp = armyGroupsMap[id] {
+                    if hasGroups, let grp = armyGroupsMap[id] {
                         x.armyGroup = grp.name
                         x.groupBonus = grp.totalBonusPct
                         x.groupComposition = grp.composition
@@ -1025,9 +1080,14 @@ extension NativeEngine {
                     if let wgText = ns?.warGodText {
                         x.warGodAura = wgText
                     }
-                    let vet = ArmyTactics.veterancyInfo(r, armyId: id, nationId: nid, isRepublicanOverride: ns?.isRepublican)
-                    x.veterancy = vet.rank
-                    x.veterancyLabel = vet.label
+                    if hasRecords {
+                        let vet = ArmyTactics.veterancyInfo(r, armyId: id, nationId: nid, isRepublicanOverride: ns?.isRepublican)
+                        x.veterancy = vet.rank
+                        x.veterancyLabel = vet.label
+                    } else {
+                        x.veterancy = 0
+                        x.veterancyLabel = "新募"
+                    }
                     if let cmd = ns?.activeCmd {
                         if x.commander == nil || x.commander?.isEmpty == true { x.commander = cmd.name }
                         x.commanderRole = cmd.roleTitle
@@ -1042,6 +1102,7 @@ extension NativeEngine {
             }
             return x
         }
+        Profile.since("s.a.rows", tArmiesRows)
         if appTechActive && !slim, let hit = nationDisplayCache, branchLabelCache.count > hit.branchLabels.count {
             nationDisplayCache = (hit.key, hit.rows, branchLabelCache)
         }

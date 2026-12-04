@@ -68,10 +68,16 @@ public enum Trade {
 
     /// The province's specialty (index into `goods`): a custom one, or one of its land's by a fixed hash.
     public static func of(_ r: JS, _ provinceId: String) -> Int {
-        if !r.regimes.isNull, !r.regimes.specialty.isNull, let set = r.regimes.specialty[provinceId].optionalNumber, set.isFinite {
+        let customSpec = (!r.regimes.isNull && !r.regimes.specialty.isNull) ? r.regimes.specialty : JS.null
+        let terrProvs = r.terrainContext.isNull ? JS.null : r.terrainContext.provinces
+        return ofFast(provinceId: provinceId, customSpec: customSpec, terrProvs: terrProvs)
+    }
+
+    /// v28.0.0：批量热路径特产查表器（由调用方循环外一次提升 `customSpec` 与 `terrProvs`，避免 560 次重复根级字典访问）。
+    static func ofFast(provinceId: String, customSpec: JS, terrProvs: JS) -> Int {
+        if !customSpec.isNull, let set = customSpec[provinceId].optionalNumber, set.isFinite {
             return min(goods.count - 1, max(0, Int(set)))
         }
-        let terrProvs = r.terrainContext.isNull ? JS.null : r.terrainContext.provinces
         if !terrProvs.isNull {
             if defaultSpecialtyCache?.terrain.ref === terrProvs, let hit = defaultSpecialtyCache?.map[provinceId] {
                 return hit

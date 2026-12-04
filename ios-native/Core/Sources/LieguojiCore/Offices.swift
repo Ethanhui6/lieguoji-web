@@ -100,6 +100,11 @@ public enum Offices {
     static func fnvStart(_ v: UInt32) -> UInt32 { (v ^ 0x811c9dc5) &* 0x1000193 }
     static func clamp(_ v: Double, _ lo: Double, _ hi: Double) -> Double { lo > v ? lo : v > hi ? hi : v }
 
+    struct HolderSlot {
+        let office: String
+        let category: Int
+        let scopeId: Int
+    }
     struct Ctx {
         let r: JS
         let nationId: String
@@ -110,6 +115,41 @@ public enum Offices {
         var relations = [String: Double]()
         var eligibleLoaded = false
         var eligiblePersons: [JS] = []
+        var assignmentsLoaded = false
+        var byHolder = [Int: [HolderSlot]]()
+        var heldByFamily = [Int: Int]()
+        var nationCivLoaded = false
+        var nationPolity: String? = nil
+        var nationCulture: String? = nil
+        var nationReligion: String? = nil
+    }
+    private static func ensureAssignments(_ ctx: inout Ctx) {
+        if ctx.assignmentsLoaded { return }
+        ctx.assignmentsLoaded = true
+        let list = book(ctx.r, ctx.nationId).assignments.asArray
+        var bh = [Int: [HolderSlot]](minimumCapacity: list.count)
+        var hf = [Int: Int]()
+        for a in list {
+            let hid = a.fieldInt("holderId")
+            let oid = a.fieldString("officeId")
+            let scId = a.fieldInt("scopeId")
+            let cat = defs[oid]!.category
+            bh[hid, default: []].append(HolderSlot(office: oid, category: cat, scopeId: scId))
+            if let h = People.person(ctx.r, hid) {
+                let fid = h.fieldInt("familyId")
+                if fid > 0 { hf[fid, default: 0] += 1 }
+            }
+        }
+        ctx.byHolder = bh
+        ctx.heldByFamily = hf
+    }
+    private static func ensureNationCiv(_ ctx: inout Ctx) {
+        if ctx.nationCivLoaded { return }
+        ctx.nationCivLoaded = true
+        let nation = ctx.r.civilization.nations[ctx.nationId]
+        ctx.nationPolity = nation.polity.optionalString
+        ctx.nationCulture = nation.cultureId.optionalString
+        ctx.nationReligion = nation.religionId.optionalString
     }
     static func stateId(_ r: JS, _ nation: String) -> Int { r.people.nations[nation].id.safeOptionalInt ?? 0 }
     static func book(_ r: JS, _ nation: String) -> JS {
@@ -243,26 +283,30 @@ public enum Offices {
         return f(1 - f(suitability(r, r.world.provinces[index].controller.asString, "Governor", index + 1) * defs["Governor"]!.rebellion))
     }
 
-    static func canHold(_ ctx: Ctx, _ p: JS?, _ office: String, _ scopeId: Int) -> Bool {
+    static func canHold(_ ctx: inout Ctx, _ p: JS?, _ office: String, _ scopeId: Int) -> Bool {
         guard let p, validHolder(p, ctx.stateId), p.age.asInt >= 18, p.age.asInt <= 75 else { return false }
-        if p.roles.asArray.contains(where: { $0.nativeKind.optionalString == "leader" && ($0.stateId.optionalNumber.map { $0 > 0 && Int($0) != ctx.stateId } ?? false) }) { return false }
-        var isCentral = false, local = 0
-        let assignments = book(ctx.r, ctx.nationId).assignments.asArray
-        for a in assignments where a.holderId.asInt == p.id.asInt && !(a.officeId.asString == office && a.scopeId.asInt == scopeId) {
-            let c = defs[a.officeId.asString]!.category
-            if c == 0 { isCentral = true } else if c == 1 { local += 1 }
-        }
+        if p.roles.length > 0 && p.roles.asArray.contains(where: { $0.nativeKind.optionalString == "leader" && ($0.stateId.optionalNumber.map { $0 > 0 && Int($0) != ctx.stateId } ?? false) }) { return false }
+        ensureAssignments(&ctx)
         let category = defs[office]!.category
-        if category == 2 { return !assignments.contains { $0.holderId.asInt == p.id.asInt && defs[$0.officeId.asString]!.category == 2 && $0.scopeId.asInt != scopeId } }
+        guard let slots = ctx.byHolder[p.fieldInt("id")] else { return true }
+        if category == 2 {
+            return !slots.contains { $0.category == 2 && $0.scopeId != scopeId }
+        }
+        var isCentral = false, local = 0
+        for s in slots where !(s.office == office && s.scopeId == scopeId) {
+            if s.category == 0 { isCentral = true } else if s.category == 1 { local += 1 }
+        }
         if category == 0 && isCentral { return false }
         if category == 0 && local > 0 || category == 1 && isCentral { return false }
         if category == 1 && local >= 2 { return false }
         return true
     }
     static func nobleFamily(_ r: JS, _ p: JS) -> (String, JS)? {
-        guard p.familyId.asInt > 0 else { return nil }
-        let fam = r.nobility.families[p.familyId.asInt.description]
-        return fam.isNull ? nil : (p.familyId.asInt.description, fam)
+        let fid = p.fieldInt("familyId")
+        guard fid > 0 else { return nil }
+        let fidStr = String(fid)
+        let fam = r.nobility.families[fidStr]
+        return fam.isNull ? nil : (fidStr, fam)
     }
     static func familyAdjustment(_ ctx: inout Ctx, _ family: (String, JS)?, _ office: String, _ scopeId: Int) -> Double {
         guard let (id, fam) = family else { return 0 }
@@ -277,31 +321,50 @@ public enum Offices {
             }
         }
         if office == "Governor", scopeId - 1 < r.world.provinces.length, scopeId >= 1 {
-            let p = r.world.provinces[scopeId - 1], pid = p.id.asString
-            if fam.controlledProvinces.asArray.contains(where: { $0.asString == pid }) { v = f(v + 15) }
+            let p = r.world.provinces[scopeId - 1], pid = p.fieldString("id")
+            if fam.controlledProvinces.length > 0 && fam.controlledProvinces.asArray.contains(where: { $0.asString == pid }) { v = f(v + 15) }
             if fam.homeProvinceId.optionalString == pid || fam.originalHomeProvinceId.optionalString == pid { v = f(v + 8) }
         }
         if office == "Marshal" { v = f(v + clamp(f(People.warMerit(fam) / 25), 0, 12)) }
-        var held = 0
-        for a in book(r, ctx.nationId).assignments.asArray { if let h = People.person(r, a.holderId.asInt), h.familyId.asInt > 0, h.familyId.asInt.description == id { held += 1 } }
-        if held > 1 { let polity = r.civilization.nations[ctx.nationId].polity.optionalString; v = f(v - f(Double((held - 1) * (polity == "Federation" || polity == "Republic" ? 10 : 6)))) }
+        ensureAssignments(&ctx)
+        let held = Int(id).flatMap { ctx.heldByFamily[$0] } ?? 0
+        if held > 1 {
+            ensureNationCiv(&ctx)
+            let polity = ctx.nationPolity
+            v = f(v - f(Double((held - 1) * (polity == "Federation" || polity == "Republic" ? 10 : 6))))
+        }
         return v
     }
-    static func workload(_ ctx: Ctx, _ p: JS, _ office: String, _ scopeId: Int) -> Double {
+    static func workload(_ ctx: inout Ctx, _ p: JS, _ office: String, _ scopeId: Int) -> Double {
+        ensureAssignments(&ctx)
+        guard let slots = ctx.byHolder[p.fieldInt("id")] else { return 0 }
         var n = 0, gov = 0
-        for a in book(ctx.r, ctx.nationId).assignments.asArray where a.holderId.asInt == p.id.asInt && !(a.officeId.asString == office && a.scopeId.asInt == scopeId) {
-            n += 1; if a.officeId.asString == "Governor" { gov += 1 }
+        for s in slots where !(s.office == office && s.scopeId == scopeId) {
+            n += 1; if s.office == "Governor" { gov += 1 }
         }
         return f(f(Double(n * -12)) - f(Double(gov * 6)))
     }
     static func traitAdjustment(_ p: JS, _ office: String) -> Double {
-        let admin = office != "Marshal", military = office == "Marshal", t = Set(p.traits.isNull ? [] : p.traits.asArray.map(\.asString))
-        var v: Double = t.contains("Incompetent") ? -15 : 0
-        if t.contains("Administrator") && admin { v = f(v + 8) }
-        if t.contains("Strategist") && military { v = f(v + 10) }
-        if t.contains("BattleHardened") && military { v = f(v + 6) }
-        if t.contains("Craven") && military { v = f(v - 10) }
-        if t.contains("Ambitious") { v = f(v - 3) }
+        if p.traits.isNull || p.traits.length == 0 { return 0 }
+        let admin = office != "Marshal", military = office == "Marshal"
+        var mask: UInt8 = 0
+        for tJS in p.traits.asArray {
+            switch tJS.asString {
+            case "Incompetent": mask |= 1
+            case "Administrator": if admin { mask |= 2 }
+            case "Strategist": if military { mask |= 4 }
+            case "BattleHardened": if military { mask |= 8 }
+            case "Craven": if military { mask |= 16 }
+            case "Ambitious": mask |= 32
+            default: break
+            }
+        }
+        var v: Double = (mask & 1) != 0 ? -15 : 0
+        if (mask & 2) != 0 { v = f(v + 8) }
+        if (mask & 4) != 0 { v = f(v + 10) }
+        if (mask & 8) != 0 { v = f(v + 6) }
+        if (mask & 16) != 0 { v = f(v - 10) }
+        if (mask & 32) != 0 { v = f(v - 3) }
         return v
     }
     static func ageFactor(_ age: Int) -> Double {
@@ -314,13 +377,14 @@ public enum Offices {
     static func score(_ ctx: inout Ctx, _ p: JS, _ office: String, _ scopeId: Int) -> Double {
         let r = ctx.r, s = People.skills(p)
         let competence = f(suitabilityScore(s, defs[office]!.w) * ageFactor(p.age.asInt))
-        let family = nobleFamily(r, p), kin = p.familyId.asInt > 0 ? r.kin.families[p.familyId.asInt.description] : JS.null
+        let family = nobleFamily(r, p), kin = p.fieldInt("familyId") > 0 ? r.kin.families[String(p.fieldInt("familyId"))] : JS.null
         let culture = p.cultureName.optionalString.flatMap { $0.isEmpty ? nil : $0 } ?? kin.cultureName.optionalString ?? ""
         let religion = p.religionId.optionalString.flatMap { $0.isEmpty ? nil : $0 } ?? family?.1.religionId.optionalString ?? ""
-        let nation = r.civilization.nations[ctx.nationId], polity = nation.polity.optionalString
+        ensureNationCiv(&ctx)
+        let polity = ctx.nationPolity
         var cr = 0.0
-        if let c = nation.cultureId.optionalString, !c.isEmpty, c == culture { cr = 8 }
-        if let g = nation.religionId.optionalString, !g.isEmpty, g == religion { cr = f(cr + (polity == "Theocracy" ? 15 : 5)) }
+        if let c = ctx.nationCulture, !c.isEmpty, c == culture { cr = 8 }
+        if let g = ctx.nationReligion, !g.isEmpty, g == religion { cr = f(cr + (polity == "Theocracy" ? 15 : 5)) }
         let fam = familyAdjustment(&ctx, family, office, scopeId)
         var gov = 0.0
         switch polity {
@@ -332,11 +396,11 @@ public enum Offices {
         case "Theocracy": if s.charisma >= 65 { gov = 5 }
         default: break
         }
-        let load = workload(ctx, p, office, scopeId), traits = traitAdjustment(p, office), gender: Double = p.gender.asInt == 1 ? -30 : 0
+        let load = workload(&ctx, p, office, scopeId), traits = traitAdjustment(p, office), gender: Double = p.fieldInt("gender") == 1 ? -30 : 0
         let g = ctx.governance, weight = f(f(g * f(0.6)) + f(0.4)), famEff = fam > 0 ? f(f(f(f(1 - g) * f(1.5)) + 1) * fam) : fam
         var noise = 0.0
         if g < 1 {
-            let h = fnv(fnv(fnvStart(UInt32(truncatingIfNeeded: ctx.stateId)), UInt32(truncatingIfNeeded: ctx.leaderId)), UInt32(truncatingIfNeeded: p.id.asInt))
+            let h = fnv(fnv(fnvStart(UInt32(truncatingIfNeeded: ctx.stateId)), UInt32(truncatingIfNeeded: ctx.leaderId)), UInt32(truncatingIfNeeded: p.fieldInt("id")))
             noise = f(f(f(f(Double(h % 1000)) / 999) * 30) * f(1 - g))
         }
         return f(f(f(f(f(f(f(f(weight * competence) + cr) + famEff) + gov) + load) + traits) + noise) + gender)
@@ -355,10 +419,10 @@ public enum Offices {
             ctx.eligiblePersons = eligible
         }
         var list = [(p: JS, score: Double)]()
-        for p in ctx.eligiblePersons where p.id.asInt != exclude && canHold(ctx, p, office, scopeId) {
+        for p in ctx.eligiblePersons where p.fieldInt("id") != exclude && canHold(&ctx, p, office, scopeId) {
             list.append((p, score(&ctx, p, office, scopeId)))
         }
-        return list.sorted { $0.score != $1.score ? $0.score > $1.score : $0.p.id.asInt < $1.p.id.asInt }
+        return list.sorted { $0.score != $1.score ? $0.score > $1.score : $0.p.fieldInt("id") < $1.p.fieldInt("id") }
     }
     static func select(_ ctx: Ctx, _ list: [(p: JS, score: Double)], _ office: String, _ scopeKind: Int, _ scopeId: Int) -> (p: JS, score: Double)? {
         let top = Array(list.prefix(3))
@@ -383,7 +447,9 @@ public enum Offices {
     static func tryFill(_ ctx: inout Ctx, _ office: String, _ scopeKind: Int, _ scopeId: Int) -> Bool {
         let list = candidates(&ctx, office, scopeId)
         guard !list.isEmpty, let chosen = select(ctx, list, office, scopeKind, scopeId) else { return false }
-        appoint(ctx, office, scopeKind, scopeId, chosen.p.id.asInt); return true
+        appoint(ctx, office, scopeKind, scopeId, chosen.p.id.asInt)
+        ctx.assignmentsLoaded = false
+        return true
     }
     static func reconcile(_ r: JS, _ nation: String) {
         let b = book(r, nation), sid = stateId(r, nation), before = b.assignments.length
@@ -414,7 +480,12 @@ public enum Offices {
         reconcile(r, nation)
         let b = book(r, nation)
         var ctx = context(r, nation)
-        let ineligible = b.assignments.asArray.filter { !canHold(ctx, People.person(r, $0.holderId.asInt), $0.officeId.asString, $0.scopeId.asInt) }
+        var ineligible = [JS]()
+        for a in b.assignments.asArray {
+            if !canHold(&ctx, People.person(r, a.holderId.asInt), a.officeId.asString, a.scopeId.asInt) {
+                ineligible.append(a)
+            }
+        }
         if !ineligible.isEmpty { b.assignments.asArray = b.assignments.asArray.filter { a in !ineligible.contains { $0 === a } }; revise(r); ctx = context(r, nation) }
         if b.manual.isTruthy { return }
         var count = 0
@@ -461,7 +532,7 @@ public enum Offices {
             guard let holder = People.person(r, a.holderId.asInt) else { continue }
             let current = score(&ctx, holder, a.officeId.asString, a.scopeId.asInt)
             guard let best = candidates(&ctx, a.officeId.asString, a.scopeId.asInt, exclude: holder.id.asInt).first, !(threshold + current > best.score) else { continue }
-            appoint(ctx, a.officeId.asString, a.scopeKind.asInt, a.scopeId.asInt, best.p.id.asInt); replaced += 1
+            appoint(ctx, a.officeId.asString, a.scopeKind.asInt, a.scopeId.asInt, best.p.id.asInt); ctx.assignmentsLoaded = false; replaced += 1
         }
     }
 }

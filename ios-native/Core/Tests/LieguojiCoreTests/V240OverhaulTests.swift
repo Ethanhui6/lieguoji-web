@@ -61,7 +61,7 @@ final class V240OverhaulTests: XCTestCase {
     func testAdaptiveProvinceDensityAndGeodesicRealBorders() throws {
         defer { cleanup() }
         let inputs = try loadInputsAndAtlas()
-        let doc = inputs.doc
+        let doc = inputs.document
 
         // 1. 验证自适应州郡数不再被写死在低天花板，且随底图可玩陆地与网格档位自然缩放
         let ww2 = try XCTUnwrap(HistoricalScenarios.scenario(id: "ww2_europe_1939"))
@@ -80,7 +80,7 @@ final class V240OverhaulTests: XCTestCase {
         // 2. 验证真实测地线多源 Dijkstra 国界：战区外出现 `-2` 无人区，且全政权零蒸发
         for sc in [chunqiu, rome, jiawu] {
             let elev = HistoricalBasemaps.generateHeights(
-                for: sc.region,
+                region: sc.region,
                 points: doc.points,
                 width: doc.width,
                 height: doc.height
@@ -195,11 +195,13 @@ final class V240OverhaulTests: XCTestCase {
         }
 
         // 将目标己方港口设为正遭敌军封锁占领
-        r.portControl.ports[targetPort.provinceId] = .object([
-            "landOwnerId": JS(nid),
-            "occupierId": JS(eid),
-            "value": JS(40),
-        ])
+        if r.portControl.isNull { r.portControl = .object() }
+        if r.portControl.ports.isNull { r.portControl.ports = .object() }
+        let portRec = JS.object()
+        portRec.landOwnerId = JS(nid)
+        portRec.occupierId = JS(eid)
+        portRec.value = JS(40)
+        r.portControl.ports[targetPort.provinceId] = portRec
 
         // 强化己方舰队至足以破封锁的满编满粮状态，并故意设为旧版战时静默的 `.patrol` 任务 + 非手动
         fl.ships = JS(18)
@@ -252,9 +254,9 @@ final class V240OverhaulTests: XCTestCase {
             let built = try NativeCreation.generate(opt, inputs: inputs, worldId: "v24-det", runId: "run-v24-det")
             let engine = try NativeEngine(created: built)
             engine.enableAppRules()
-            engine.advance(ticks: 120 * 10)
-            let full = try JSONDecoder().decode(GameState.self, from: engine.gameState(slim: false))
-            let slim = try JSONDecoder().decode(GameState.self, from: engine.gameState(slim: true))
+            engine.advance(days: 10)
+            let full = engine.gameState(includeLabels: false, slim: false)
+            let slim = engine.gameState(includeLabels: false, slim: true)
             return (full, slim)
         }
 

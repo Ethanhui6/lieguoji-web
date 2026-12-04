@@ -88,7 +88,7 @@ final class V240OverhaulTests: XCTestCase {
             let mask = AuthoredProvinceTopology.synthesizeAnchorOwnerMask(
                 for: sc,
                 document: doc,
-                elevations: elev
+                elevations: elev.map(Int.init)
             )
             XCTAssertEqual(mask.count, doc.points.count)
 

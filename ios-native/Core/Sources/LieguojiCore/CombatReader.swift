@@ -75,10 +75,19 @@ public enum CombatReader {
             let stored = d.storedDefense.asNumber
             provinceDefense = !d.locked.isTruthy && d.manualSet.isTruthy && d.manualFortress.isTruthy ? 3 : min(10, max(1, f(stored.isFinite ? stored : 1.0)))
         }
+        var biomes = land.map { $0.biomes.isNull ? [] : $0.biomes.asArray.map(\.asNumber) } ?? []
         // 本作规则：天然地形守险（山地/沼泽/深林）为守军提供温和而真实的城防与据险修正，平畴则更利于攻防展开。
         if UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy, let land {
-            let ratios: [Double] = land.biomes.isNull ? [] : land.biomes.asArray.map { let v = $0.asNumber; return v.isFinite ? v : -1.0 }
-            let main = ratios.indices.max { ratios[$0] < ratios[$1] } ?? 4
+            var main = 4
+            if !biomes.isEmpty {
+                var bestIdx = 0
+                var bestVal = biomes[0].isFinite ? biomes[0] : -1.0
+                for i in 1..<biomes.count {
+                    let v = biomes[i].isFinite ? biomes[i] : -1.0
+                    if v > bestVal { bestVal = v; bestIdx = i }
+                }
+                main = bestIdx
+            }
             let bonus = ForceMotion.terrainProfile(biome: main, mountain: land.mountain.isTruthy).defenseBonus
             // 仅将天然地利温和叠加到防御修正（最大 ±20%），与兵种地形表协同发挥战略纵深
             let factor = 1.0 + (bonus - 1.0) * 0.65
@@ -97,7 +106,6 @@ public enum CombatReader {
         if let o = owner, let d = defense, d.distance.asNumber != 2147483647, d.distance.asNumber <= o.coreThreshold.asNumber {
             coreDefense = o.traits.asArray.contains { $0.asString == "CoreDefense" } ? f(1.5) : f(1.15)
         }
-        var biomes = land.map { $0.biomes.isNull ? [] : $0.biomes.asArray.map(\.asNumber) } ?? []
         var isMountain = land.map { $0.mountain.isTruthy } ?? false
         // 本作规则：接敌格实际地貌参与战斗地形修正（70% 接敌格实测地貌 + 30% 全省地形分布），
         // 让骑兵/弓兵/盾兵在同一州内的林地、平原或山口交锋时真实体现局部地形优劣；网页黄金测试保持原全省统计。
@@ -202,8 +210,8 @@ public enum CombatReader {
                 polAtk = f(polAtk * f(0.88))
                 polDef = f(polDef * f(0.88))
             }
-            // v14.0.0 跨军团复用单次 SupplyContext（占领/齐射全轮共享同一 835 州补给图，彻底消除重复 BFS！）
-            var supply = sharedSupply ?? ArmyTactics.SupplyContext(r)
+            // v14.0.0/v25.0.0 跨军团复用单次 SupplyContext + WorldSoA（占领/齐射全轮共享同一 835 州补给图，彻底消除重复 BFS！）
+            var supply = sharedSupply ?? ArmyTactics.SupplyContext(r, soa: soa)
             defer { sharedSupply = supply }
             // 合围断道战力重挫（−22%）：孤军被敌包围且无海路接济时陷入绝境
             if ArmyTactics.isEncircled(r, army: a, provinceIndex: index, ctx: &supply) {

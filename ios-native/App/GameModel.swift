@@ -1696,7 +1696,8 @@ import LieguojiCore
                             guard let bin = Data(base64Encoded: m.bin) else { throw EngineError.message("剧本快照损坏") }
                             var w = try WorldMap(binary: bin, meta: m.meta)
                             let st: GameState
-                            if let binSt = BinaryStateWire.decode(finalStateData) { st = binSt }
+                            if let directSt = EngineService.takeDirectState(finalStateData) { st = directSt }
+                            else if let binSt = BinaryStateWire.decode(finalStateData) { st = binSt }
                             else { st = try JSONDecoder().decode(GameState.self, from: finalStateData) }
                             for (i, owner) in st.owners.enumerated() where i < w.meta.provinces.count { w.meta.provinces[i].nation = owner }
                             for (i, s) in st.nations.enumerated() {
@@ -1922,7 +1923,8 @@ import LieguojiCore
                         guard let bin = Data(base64Encoded: m.bin) else { throw EngineError.message("地图数据损坏") }
                         let w = try WorldMap(binary: bin, meta: m.meta)
                         let openSt: GameState
-                        if let binSt = BinaryStateWire.decode(opened.state) { openSt = binSt }
+                        if let directSt = EngineService.takeDirectState(opened.state) { openSt = directSt }
+                        else if let binSt = BinaryStateWire.decode(opened.state) { openSt = binSt }
                         else { openSt = try JSONDecoder().decode(GameState.self, from: opened.state) }
                         return (w, openSt, MapLayers.prepare(w))
                     }
@@ -2009,7 +2011,8 @@ import LieguojiCore
                 guard let bin = Data(base64Encoded: m.bin) else { throw EngineError.message("地图数据损坏") }
                 var world = try WorldMap(binary: bin, meta: m.meta)
                 let finalState: GameState
-                if let binSt = BinaryStateWire.decode(finalStateData) { finalState = binSt }
+                if let directSt = EngineService.takeDirectState(finalStateData) { finalState = directSt }
+                else if let binSt = BinaryStateWire.decode(finalStateData) { finalState = binSt }
                 else { finalState = try JSONDecoder().decode(GameState.self, from: finalStateData) }
                 // 将启用本作规则后的最终国号、国色、疆域与标签同步进地图元数据
                 for (i, owner) in finalState.owners.enumerated() where i < world.meta.provinces.count {
@@ -2113,9 +2116,12 @@ import LieguojiCore
     /// 云更新: the cloud's balance numbers to the engine (before a world's rules are enabled, and again
     /// when a newer config arrives during play).
     func applyCloud() async { if let d = CloudConfig.shared.tuningData { await native.setTuning(d) } }
-    /// Panel & state data decoded off the main thread: v16.8.0 对 GameState 自动走 LGB3/LGB2 二进制快路径（<0.05ms），向下兼容 JSON。
+    /// Panel & state data decoded off the main thread: v25.0.0 本机指令/状态直取内存对象（0ms、零 JSON）；远端自动走 LGB3/LGB2 二进制快路径，向下兼容 JSON。
     nonisolated static func decode<T: Decodable>(_ type: T.Type, from data: Data) async -> T? {
-        await Task.detached(priority: .userInitiated) {
+        if T.self == GameState.self, let direct = EngineService.takeDirectState(data) as? T {
+            return direct
+        }
+        return await Task.detached(priority: .userInitiated) {
             if T.self == GameState.self, let gs = BinaryStateWire.decode(data) as? T {
                 return gs
             }

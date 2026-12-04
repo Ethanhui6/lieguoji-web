@@ -449,10 +449,31 @@ extension NativeEngine {
     public func gameState(includeLabels: Bool, slim: Bool = false, omitStatic: Bool = false) -> GameState {
         let r = run, w = r.world, sc = r.scale.asNumber
         let nations = w.nations.asArray, provinces = w.provinces.asArray
-        var ni = [String: Int](); for (i, n) in nations.enumerated() { ni[n.id.asString] = i }
-        var pi = [String: Int](); for (i, p) in provinces.enumerated() { pi[p.id.asString] = i }
-        let owners = provinces.map { ni[$0.controller.asString] ?? -1 }
-        var stock = [String: JS](); for s in w.statecraft.provinces.asArray { stock[s.provinceId.asString] = s }
+        let appTechActive = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+        // v25.0.0：前置单次 WorldSoA 复用 nationIndex/provIndex/provController，消除重复构建 ni/pi/owners！
+        let stateSoA: WorldSoA? = appTechActive ? WorldSoA(r) : nil
+        let ni: [String: Int]
+        let pi: [String: Int]
+        var owners: [Int]
+        if let soa = stateSoA {
+            ni = soa.nationIndex
+            pi = soa.provIndex
+            owners = [Int]()
+            owners.reserveCapacity(soa.provinceCount)
+            for i in 0..<soa.provinceCount { owners.append(Int(soa.provController[i])) }
+        } else {
+            var niMap = [String: Int](minimumCapacity: nations.count)
+            for (i, n) in nations.enumerated() { niMap[n.fieldString("id")] = i }
+            var piMap = [String: Int](minimumCapacity: provinces.count)
+            for (i, p) in provinces.enumerated() { piMap[p.fieldString("id")] = i }
+            ni = niMap; pi = piMap
+            owners = provinces.map { niMap[$0.fieldString("controller")] ?? -1 }
+        }
+        var ownersHash: UInt64 = 1469598103934665603
+        for o in owners { ownersHash = (ownersHash ^ UInt64(bitPattern: Int64(o))) &* 1099511628211 }
+        let scProvs = w.statecraft.provinces.asArray
+        var stock = [String: JS](minimumCapacity: scProvs.count)
+        for s in scProvs { stock[s.fieldString("provinceId")] = s }
         let current = r.life.currentDate
         let date = GameState.Date(year: current.year.asInt, month: current.month.asInt, day: current.day.asInt)
         var era: String?, yearOffset: Int?
@@ -493,10 +514,9 @@ extension NativeEngine {
             if let n = ni[a.nationId.asString], a.troops.asNumber.isFinite { troops[n] += max(0, a.troops.asNumber) }
         }
         var enemies = [[Int]](repeating: [], count: nations.count)
-        for rel in w.statecraft.relations.asArray where rel.status.asString == "war" {
-            if let x = ni[rel.a.asString], let y = ni[rel.b.asString], x != y { enemies[x].append(y); enemies[y].append(x) }
+        for rel in w.statecraft.relations.asArray where rel.fieldString("status") == "war" {
+            if let x = ni[rel.fieldString("a")], let y = ni[rel.fieldString("b")], x != y { enemies[x].append(y); enemies[y].append(x) }
         }
-        let appTechActive = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
         let eraNow = appTechActive ? HistoricalEra.current(r) : .medieval
         var nationQuality = [String: (milTech: Int, quality: Double)]()
         // v24.0.0：本机与推流统一启用 5 日科技/工业/空优/综合国力缓存（战局/国数/日块变动自动刷新），本机 gameState 提速 >70%！
@@ -626,25 +646,23 @@ extension NativeEngine {
         var armyPoint = [(Double, Double)]()
         armyPoint.reserveCapacity(space.count)
         let safeScale = sc.isFinite && sc > 1e-6 ? sc : 1.0
-        // v20.0.0：单帧共享 WorldSoA + NationSpeedContext + 各国静态元数据预表，将 247 支军队逐军重复查表压为每国一次！
-        let stateSoA: WorldSoA? = appTechActive ? WorldSoA(r) : nil
+        // v20.0.0/v25.0.0：复用前置 WorldSoA + 整帧一次性快照 armyGroupsSnapshot（1 次锁取代 240–500 次锁）+ 提升全部 JS 子字典引用！
         let speedCtx: ForceMotion.NationSpeedContext? = appTechActive ? ForceMotion.NationSpeedContext(r, soa: stateSoA) : nil
         let secPerTick = r.forceClock.secondsPerTick.optionalNumber ?? 0.05
         var nationStatic = [String: (culture: String?, polity: String?, styleId: String, isRepublican: Bool, warGodText: String?, activeCmd: Regimes.ActiveCommander?)]()
         var branchLabelCache = [String: String]()
+        var dispKey = 0
         if appTechActive && !slim {
-            let dispKey: Int = {
-                var warCnt = 0
-                for e in enemies { warCnt &+= e.count }
-                return (w.day.asInt / 3) &* 131_071 &+ nations.count &* 997 &+ warCnt &* 17
-            }()
+            var warCnt = 0
+            for e in enemies { warCnt &+= e.count }
+            dispKey = (w.day.asInt / 3) &* 131_071 &+ nations.count &* 997 &+ warCnt &* 17
             if let hit = nationDisplayCache, hit.key == dispKey {
                 nationStatic = hit.rows
                 branchLabelCache = hit.branchLabels
             } else {
                 nationStatic.reserveCapacity(nations.count)
                 for n in nations {
-                    let nid = n.id.asString
+                    let nid = n.fieldString("id")
                     let nCiv = r.civilization.nations[nid]
                     let cult = nCiv.cultureId.optionalString
                     let pol = nCiv.polity.optionalString
@@ -661,6 +679,20 @@ extension NativeEngine {
                 nationDisplayCache = (dispKey, nationStatic, [:])
             }
         }
+        let armyGroupsMap: [String: Regimes.ArmyGroupInfo] = (appTechActive && !slim) ? Regimes.armyGroupsSnapshot(r, soa: stateSoA) : [:]
+        // 提升热路径 JS 子字典对象引用，消除循环内 240–500 次根级属性查表
+        let unitsObj = r.units
+        let forceSpeedArmies = r.forceSpeed.armies
+        let armyAutoArmies = r.armyAutonomy.armies
+        let reorgActive = r.reorganization.active
+        let tacticsForces = r.tactics.forces
+        let regimesObj = r.regimes
+        let landingDaysObj = regimesObj.isNull ? JS.null : regimesObj.landingDays
+        let seaSupplyCutObj = regimesObj.isNull ? JS.null : regimesObj.seaSupplyCut
+        let armyTacticsObj = regimesObj.isNull ? JS.null : regimesObj.armyTactics
+        let armyBranchObj = regimesObj.isNull ? JS.null : regimesObj.armyBranch
+        let armyCommandersObj = regimesObj.isNull ? JS.null : regimesObj.armyCommanders
+        let recordObj = regimesObj.isNull ? JS.null : regimesObj.record
         // v15.0.0：惰性构建 SupplyContext（停驻本国领土的 85%+ 部队绝不会陷入合围，直接零开销跳过！）
         var lazySupplyCtx: ArmyTactics.SupplyContext? = nil
         func ensureSupplyCtx() -> ArmyTactics.SupplyContext {
@@ -669,11 +701,88 @@ extension NativeEngine {
             lazySupplyCtx = created
             return created
         }
-        let hasDoctrinesOrScenario = UnitKinds.enabled && !r.regimes.isNull && (!r.regimes.historicalScenarioId.isNull || !r.regimes.doctrines.isNull)
+        let hasDoctrinesOrScenario = UnitKinds.enabled && !regimesObj.isNull && (!regimesObj.historicalScenarioId.isNull || !regimesObj.doctrines.isNull)
+        if armyViewCache.count > space.count * 2 + 128 {
+            armyViewCache.removeAll(keepingCapacity: true)
+        }
         let armyRows = space.map { v -> GameState.Army in
-            let a = v.army, id = a.id.asString, nid = a.nationId.asString, moving = v.travel.status.asString == "moving"
-            let statusStr = a.status.asString
-            let unitKey = r.units[id].optionalString ?? "Infantry"
+            let a = v.army, id = a.fieldString("id"), nid = a.fieldString("nationId")
+            let travelStatus = v.travel.fieldString("status")
+            let moving = travelStatus == "moving"
+            let statusStr = a.fieldString("status")
+            let unitKey = unitsObj[id].optionalString ?? "Infantry"
+            let provIdx = v.province.flatMap { pi[$0.fieldString("id")] } ?? -1
+            let safeTroops = max(0, Int(exactly: a.fieldNumber("troops").rounded()) ?? 0)
+            let rawSupply = a.supplies.optionalNumber ?? 100
+            let morale = a.morale.optionalNumber ?? 80
+            let safeSupplies = rawSupply.isFinite ? Int(min(100, max(0, rawSupply.rounded()))) : 100
+            let safeMorale = morale.isFinite ? Int(min(100, max(0, morale.rounded()))) : 80
+            let autoRow = armyAutoArmies[id]
+            let orderDec = autoRow.decision.optionalString ?? ""
+            let autoReason = (!moving && !slim) ? (autoRow.reason.optionalString ?? "") : ""
+            let isManual = manualArmies.contains(id)
+            let isReorg = !reorgActive[id].isNull
+            let missionStr = missionOf[id] ?? ""
+            let rawFull = tacticsForces[id].fullStrength.optionalNumber ?? Double(safeTroops)
+            let fullVal = max(safeTroops, Int(exactly: rawFull.rounded()) ?? safeTroops)
+            let clashHit = clash[Daily.key("army", id)]
+
+            // v25.0.0：本国实控领土上的静止且非交锋军团 O(1) 缓存快路径（占总军团 70–85%，零 displayPoint / 兵种译名 / 勋阶 / 统帅重算，敌境军团保持实时补给与合围重算！）
+            var cacheKey: ArmyViewCacheKey? = nil
+            let onOwnLandNow = (v.province?.fieldString("controller") == nid)
+            if appTechActive && !moving && clashHit == nil && onOwnLandNow {
+                let bInfo = banners[id]
+                let cmdRec = armyCommandersObj.isNull ? JS.null : armyCommandersObj[id]
+                let tacRec = armyTacticsObj.isNull ? JS.null : armyTacticsObj[id]
+                let grp = slim ? nil : armyGroupsMap[id]
+                let vetBattles = (!slim && !recordObj.isNull) ? (recordObj[id].battles.optionalNumber ?? 0) : 0
+                let vetRank = (ArmyLedger.on && !slim) ? (vetBattles >= 12 ? 3 : vetBattles >= 6 ? 2 : vetBattles >= 2 ? 1 : 0) : 0
+                let k = ArmyViewCacheKey(
+                    slim: slim,
+                    travelId: ObjectIdentifier(v.travel),
+                    cell: v.cell,
+                    nationIdx: ni[nid] ?? -1,
+                    name: a.fieldString("name"),
+                    troops: safeTroops,
+                    full: fullVal,
+                    morale: safeMorale,
+                    supplies: safeSupplies,
+                    lowSupply: rawSupply < 22,
+                    status: statusStr,
+                    travelStatus: travelStatus,
+                    unitKey: unitKey,
+                    branchRaw: armyBranchObj.isNull ? "" : (armyBranchObj[id].optionalString ?? ""),
+                    provIdx: provIdx,
+                    manual: isManual,
+                    reorg: isReorg,
+                    duty: orderDec,
+                    autoReason: autoReason,
+                    mission: missionStr,
+                    onOwnLand: true,
+                    hostileOwnersHash: 0,
+                    landingDays: landingDaysObj.isNull ? 0 : (landingDaysObj[id].safeOptionalInt ?? 0),
+                    seaSupplyCut: !seaSupplyCutObj.isNull && seaSupplyCutObj[id].isTruthy,
+                    formation: tacRec.isNull ? "" : (tacRec.formation.optionalString ?? ""),
+                    fieldOrder: tacRec.isNull ? "" : (tacRec.order.optionalString ?? ""),
+                    bannerKind: bInfo?.kind ?? "",
+                    bannerName: bInfo?.name ?? "",
+                    cmdPersonId: cmdRec.isNull ? 0 : cmdRec.fieldInt("personId"),
+                    cmdMil: cmdRec.isNull ? 0 : cmdRec.fieldInt("military"),
+                    cmdName: cmdRec.isNull ? "" : cmdRec.fieldString("name"),
+                    dispKey: dispKey,
+                    techKey: techCacheKey,
+                    groupName: grp?.name ?? "",
+                    groupBonus: grp?.totalBonusPct ?? 0,
+                    groupComp: grp?.composition ?? "",
+                    vetRank: vetRank
+                )
+                if let hit = armyViewCache[id], hit.key == k {
+                    armyPoint.append(hit.point)
+                    return hit.row
+                }
+                cacheKey = k
+            }
+
             let travel = bridge.map { $0.travel(v.travel) }
             var at: (Double, Double)
             // Every army is drawn at its real point. A separate resting spot made an icon jump when the
@@ -681,7 +790,7 @@ extension NativeEngine {
             // apart by the map instead.
             // 行军中的军队按路径弧长平滑后的位置显示（抹平之字形路线造成的左右摆动；推演位置不变）。
             if let bridge, let travel { let p = bridge.graph.displayPoint(travel, window: 4 * safeScale); at = (p.x, p.y) } else { at = (0, 0) }
-            if let m = clash[Daily.key("army", id)] {
+            if let m = clashHit {
                 let cx = m.x / m.n, cy = m.y / m.n, dx = at.0 - cx, dy = at.1 - cy, d = (dx * dx + dy * dy).squareRoot()
                 at = d > halfIcon ? (cx + dx / d * halfIcon, cy + dy / d * halfIcon) : at
             }
@@ -701,8 +810,8 @@ extension NativeEngine {
                 if let last = tr.nodes.last, g.provinces.indices.contains(last) {
                     let q = Int(g.provinces[last]); if q >= 0 && q < provinces.count { dest = q }
                 }
-                let baseSp = r.forceSpeed.armies[id].base.optionalNumber ?? 0
-                let provId = a.provinceId.asString
+                let baseSp = forceSpeedArmies[id].base.optionalNumber ?? 0
+                let provId = a.fieldString("provinceId")
                 let pIdx = pi[provId] ?? -1
                 let unitSp = ForceMotion.effectiveAppUnitSpeed(
                     r, armyId: id, nationId: nid, unitKey: unitKey,
@@ -746,27 +855,19 @@ extension NativeEngine {
                         routeNote = "\(prefix) · 约 \(etaDays) 日\(seaHits > 0 ? "登陆" : "抵达")"
                     }
                 }
-            } else if !slim && v.travel.status.asString == "blocked" {
-                let why = r.armyAutonomy.armies[id].reason.optionalString ?? ""
-                routeNote = why.isEmpty ? "前方受阻或无外交通行权，暂停待命" : "受阻停步 · \(why)"
+            } else if !slim && travelStatus == "blocked" {
+                routeNote = autoReason.isEmpty ? "前方受阻或无外交通行权，暂停待命" : "受阻停步 · \(autoReason)"
             } else if !slim {
-                let orderDec = r.armyAutonomy.armies[id].decision.optionalString ?? ""
-                let why = r.armyAutonomy.armies[id].reason.optionalString ?? ""
                 if orderDec == "staging" { routeNote = "边境集结待发，兵力齐备后出击" }
-                else if orderDec == "no-route" { routeNote = why.isEmpty ? "暂缺符合通行权的路线，原地待命" : why }
-                else if orderDec == "guarding", why.contains("都城") { routeNote = "都城告急，留守护卫都城" }
+                else if orderDec == "no-route" { routeNote = autoReason.isEmpty ? "暂缺符合通行权的路线，原地待命" : autoReason }
+                else if orderDec == "guarding", autoReason.contains("都城") { routeNote = "都城告急，留守护卫都城" }
             }
-            let safeTroops = max(0, Int(exactly: a.troops.asNumber.rounded()) ?? 0)
-            let supply = a.supplies.asNumber, morale = a.morale.asNumber
-            let safeSupplies = supply.isFinite ? Int(min(100, max(0, supply.rounded()))) : 100
-            let safeMorale = morale.isFinite ? Int(min(100, max(0, morale.rounded()))) : 80
-            var x = GameState.Army(id: id, name: a.name.asString, nation: ni[nid] ?? -1, troops: safeTroops, unit: unitKey,
-                                   status: statusStr, travel: v.travel.status.asString, province: v.province.flatMap { pi[$0.id.asString] } ?? -1,
+            var x = GameState.Army(id: id, name: a.fieldString("name"), nation: ni[nid] ?? -1, troops: safeTroops, unit: unitKey,
+                                   status: statusStr, travel: travelStatus, province: provIdx,
                                    supplies: safeSupplies, morale: safeMorale, x: Float(rx), y: Float(ry),
-                                   manual: manualArmies.contains(id), destination: dest, mission: missionOf[id] ?? "")
-            x.reorganizing = !r.reorganization.active[id].isNull
-            let order = r.armyAutonomy.armies[id].decision.optionalString ?? ""
-            if ["attacking", "supporting", "guarding", "staging"].contains(order) { x.duty = order }
+                                   manual: isManual, destination: dest, mission: missionStr)
+            x.reorganizing = isReorg
+            if orderDec == "attacking" || orderDec == "supporting" || orderDec == "guarding" || orderDec == "staging" { x.duty = orderDec }
             if let b = banners[id] { x.banner = b.kind; x.bannerMark = b.mark; x.commander = b.name }
             if UnitKinds.enabled, let cmd = MilitaryDoctrines.commander(r, armyId: id) {
                 if x.commander == nil || x.commander?.isEmpty == true { x.commander = cmd.name }
@@ -778,17 +879,16 @@ extension NativeEngine {
                 x.tacticTag = doctrineTagByNation[nid] ?? MilitaryDoctrines.doctrine(r, nationId: nid).shortTag
             }
             x.routeNote = routeNote
-            let rawFull = r.tactics.forces[id].fullStrength.optionalNumber ?? Double(safeTroops)
-            x.full = max(safeTroops, Int(exactly: rawFull.rounded()) ?? safeTroops)
+            x.full = fullVal
             // v16.4.0 航路参数化同步合同：行军且未交锋时提取前方固定折点、真实速度（地图单位/模拟日）与稳定路线指纹，供客户端 120Hz 自主沿路丝滑推演！
             if moving, statusStr != "fighting", let bridge, let tr = travel, tr.nodes.count > 1 {
                 let g = bridge.graph
-                let baseSp = cachedBaseSp ?? (r.forceSpeed.armies[id].base.optionalNumber ?? 0)
+                let baseSp = cachedBaseSp ?? (forceSpeedArmies[id].base.optionalNumber ?? 0)
                 let unitSp: Double
                 if let sp = cachedUnitSp {
                     unitSp = sp
                 } else {
-                    let provId = a.provinceId.asString
+                    let provId = a.fieldString("provinceId")
                     let pIdx = pi[provId] ?? -1
                     unitSp = ForceMotion.effectiveAppUnitSpeed(
                         r, armyId: id, nationId: nid, unitKey: unitKey,
@@ -826,10 +926,10 @@ extension NativeEngine {
                 x.effectivePower = (Double(safeTroops) * unitPow * nq.quality * morScale).rounded()
                 // 跨海登船状态、两栖抢滩与海外断补标记（地图直接渲染，推流精简帧必须保留）
                 x.embarked = (v.province == nil)
-                if !r.regimes.landingDays.isNull, let ld = r.regimes.landingDays[id].safeOptionalInt, ld > 0 {
+                if !landingDaysObj.isNull, let ld = landingDaysObj[id].safeOptionalInt, ld > 0 {
                     x.landingDays = ld
                 }
-                if !r.regimes.seaSupplyCut.isNull, r.regimes.seaSupplyCut[id].isTruthy {
+                if !seaSupplyCutObj.isNull, seaSupplyCutObj[id].isTruthy {
                     x.seaSupplyCut = true
                 }
                 let form = ArmyTactics.formation(r, armyId: id)
@@ -840,7 +940,7 @@ extension NativeEngine {
                 if !slim {
                     if onOwnLand && x.province >= 0 && x.seaSupplyCut != true && ni[nid] != nil {
                         // 本国实控领土上的部队恒为 0 跳粮道，零 BFS 直算！
-                        x.supplyState = ((a.supplies.optionalNumber ?? 100) < 22 ? ArmyTactics.SupplyState.strained : ArmyTactics.SupplyState.full).rawValue
+                        x.supplyState = (rawSupply < 22 ? ArmyTactics.SupplyState.strained : ArmyTactics.SupplyState.full).rawValue
                         x.supplyOriginProvince = x.province
                     } else {
                         var ctx = ensureSupplyCtx()
@@ -872,7 +972,7 @@ extension NativeEngine {
                         x.branchLabel = computed
                     }
                     x.branchNote = br.roleNote
-                    if let grp = Regimes.armyGroup(r, armyId: id) {
+                    if let grp = armyGroupsMap[id] {
                         x.armyGroup = grp.name
                         x.groupBonus = grp.totalBonusPct
                         x.groupComposition = grp.composition
@@ -892,6 +992,9 @@ extension NativeEngine {
                         x.commanderTraits = cmd.traits
                     }
                 }
+            }
+            if let k = cacheKey {
+                armyViewCache[id] = (k, x, (rx, ry))
             }
             return x
         }
@@ -963,7 +1066,7 @@ extension NativeEngine {
                         flRow.admiralSkillLabel = meta.admiralSkill?.label
                         flRow.admiralSkillNote = meta.admiralSkill?.note
                         flRow.experience = meta.rank > 0 ? meta.rank : nil
-                        if let dockId = fl.dockId.optionalString, let dockPort = Naval.sea?.ports.first(where: { $0.id == dockId }) {
+                        if let dockId = fl.dockId.optionalString, let dockPort = portById[dockId] {
                             flRow.dockLevel = SeaDominion.shipyardLevel(r, provinceId: dockPort.provinceId)
                         } else if let portObj = port {
                             flRow.dockLevel = SeaDominion.shipyardLevel(r, provinceId: portObj.provinceId)
@@ -1033,32 +1136,47 @@ extension NativeEngine {
                                       blockaded: blk ? true : nil, shipyardLevel: dLvl)
             }
         }
-        var armyIndex = [String: Int](); for (i, v) in space.enumerated() { armyIndex[Daily.key("army", v.army.id.asString)] = i }
-        let contacts = pairs.compactMap { p -> [Int]? in
-            guard let a = armyIndex[p.a.asString], let b = armyIndex[p.b.asString] else { return nil }
-            return [a, b]
-        }
-        // 海上会战（含交锋双方国家、舰队战力与炮击位置，供渲染层绘制双国战力条、舷炮对射与海浪冲击环）。
-        var forcePoint = [String: (Double, Double)](), forceNation = [String: Int](), forceStrength = [String: Int]()
-        for (i, v) in space.enumerated() {
-            let k = Daily.key("army", v.army.id.asString)
-            forcePoint[k] = armyPoint[i]
-            forceNation[k] = armyRows[i].nation
-            forceStrength[k] = max(1, armyRows[i].troops)
-        }
-        for (i, f) in fleetRows.enumerated() {
-            let k = Daily.key("fleet", f.id)
-            forcePoint[k] = fleetPoint[i]
-            forceNation[k] = f.nation
-            let strength = (Double(max(1, f.ships)) * 200 * max(0.15, f.hull)).rounded()
-            forceStrength[k] = max(50, Int(exactly: strength) ?? 50)
-        }
-        let seaBattles = pairs.compactMap { p -> [Double]? in
-            let ka = p.a.asString, kb = p.b.asString
-            guard ka.hasPrefix("[\"fleet") || kb.hasPrefix("[\"fleet"), let a = forcePoint[ka], let b = forcePoint[kb] else { return nil }
-            let na = Double(forceNation[ka] ?? -1), nb = Double(forceNation[kb] ?? -1)
-            let sa = Double(forceStrength[ka] ?? 100), sb = Double(forceStrength[kb] ?? 100)
-            return [(a.0 + b.0) / 2, (a.1 + b.1) / 2, na, nb, sa, sb, a.0, a.1, b.0, b.1]
+        let contacts: [[Int]]
+        let seaBattles: [[Double]]
+        if pairs.isEmpty {
+            contacts = []
+            seaBattles = []
+        } else {
+            var armyIndex = [String: Int](minimumCapacity: space.count)
+            for (i, v) in space.enumerated() { armyIndex[Daily.key("army", v.army.fieldString("id"))] = i }
+            contacts = pairs.compactMap { p -> [Int]? in
+                guard let a = armyIndex[p.fieldString("a")], let b = armyIndex[p.fieldString("b")] else { return nil }
+                return [a, b]
+            }
+            // 海上会战（含交锋双方国家、舰队战力与炮击位置，供渲染层绘制双国战力条、舷炮对射与海浪冲击环）。
+            let hasFleetPair = pairs.contains { $0.fieldString("a").hasPrefix("[\"fleet") || $0.fieldString("b").hasPrefix("[\"fleet") }
+            if hasFleetPair {
+                var forcePoint = [String: (Double, Double)](minimumCapacity: space.count + fleetRows.count)
+                var forceNation = [String: Int](minimumCapacity: space.count + fleetRows.count)
+                var forceStrength = [String: Int](minimumCapacity: space.count + fleetRows.count)
+                for (i, v) in space.enumerated() {
+                    let k = Daily.key("army", v.army.fieldString("id"))
+                    forcePoint[k] = armyPoint[i]
+                    forceNation[k] = armyRows[i].nation
+                    forceStrength[k] = max(1, armyRows[i].troops)
+                }
+                for (i, f) in fleetRows.enumerated() {
+                    let k = Daily.key("fleet", f.id)
+                    forcePoint[k] = fleetPoint[i]
+                    forceNation[k] = f.nation
+                    let strength = (Double(max(1, f.ships)) * 200 * max(0.15, f.hull)).rounded()
+                    forceStrength[k] = max(50, Int(exactly: strength) ?? 50)
+                }
+                seaBattles = pairs.compactMap { p -> [Double]? in
+                    let ka = p.fieldString("a"), kb = p.fieldString("b")
+                    guard ka.hasPrefix("[\"fleet") || kb.hasPrefix("[\"fleet"), let a = forcePoint[ka], let b = forcePoint[kb] else { return nil }
+                    let na = Double(forceNation[ka] ?? -1), nb = Double(forceNation[kb] ?? -1)
+                    let sa = Double(forceStrength[ka] ?? 100), sb = Double(forceStrength[kb] ?? 100)
+                    return [(a.0 + b.0) / 2, (a.1 + b.1) / 2, na, nb, sa, sb, a.0, a.1, b.0, b.1]
+                }
+            } else {
+                seaBattles = []
+            }
         }
         let stateNation = Dictionary(r.nativeWars.nationIds.asArray.map { ($0[0].asInt, $0[1].asString) },
                                      uniquingKeysWith: { first, _ in first })

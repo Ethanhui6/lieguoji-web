@@ -473,35 +473,73 @@ extension Regimes {
         groupLock.lock()
         defer { groupLock.unlock() }
         if groupCacheTick != tick || groupCacheWorld?.ref !== r {
-            rebuildArmyGroups(r)
+            rebuildArmyGroups(r, soa: nil)
             groupCacheTick = tick
             groupCacheWorld = WeakBox(r)
         }
         return groupCacheMap[armyId]
     }
 
-    private static func rebuildArmyGroups(_ r: JS) {
+    /// v25.0.0：单帧整表快照（`NativeView.gameState` 仅加锁 1 次取代每帧 240–500 次 NSLock 加解锁，并复用 `WorldSoA` 缓存坐标！）。
+    public static func armyGroupsSnapshot(_ r: JS, soa: WorldSoA? = nil) -> [String: ArmyGroupInfo] {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return [:] }
+        let tick = r.clock.tick.asInt
+        groupLock.lock()
+        defer { groupLock.unlock() }
+        if groupCacheTick != tick || groupCacheWorld?.ref !== r {
+            rebuildArmyGroups(r, soa: soa)
+            groupCacheTick = tick
+            groupCacheWorld = WeakBox(r)
+        }
+        return groupCacheMap
+    }
+
+    private static func rebuildArmyGroups(_ r: JS, soa: WorldSoA?) {
         groupCacheMap.removeAll(keepingCapacity: true)
         var provCenter = [String: (x: Double, y: Double)]()
-        for p in r.world.provinces.asArray {
-            provCenter[p.id.asString] = (p.center.x.asNumber, p.center.y.asNumber)
+        if let soa {
+            // 优先直接查 soa.provIndex + provCenterX/Y（零 560 州 JS 字典读取！）
+        } else {
+            let provsArr = r.world.provinces.asArray
+            provCenter.reserveCapacity(provsArr.count)
+            for p in provsArr {
+                provCenter[p.fieldString("id")] = (p.center.x.asNumber, p.center.y.asNumber)
+            }
         }
+        @inline(__always) func centerOf(_ pid: String) -> (x: Double, y: Double)? {
+            if let soa, let idx = soa.provIndex[pid], idx >= 0 && idx < soa.provCenterX.count {
+                return (soa.provCenterX[idx], soa.provCenterY[idx])
+            }
+            return provCenter[pid]
+        }
+        // 单遍预索引城市→州表，消除每国线性扫描 cities
+        let citiesArr = r.world.cities.asArray
+        var cityToProv = [String: String](minimumCapacity: citiesArr.count)
+        for c in citiesArr {
+            if let cid = c.id.optionalString, let pid = c.provinceId.optionalString {
+                cityToProv[cid] = pid
+            }
+        }
+        let civNations = r.civilization.nations
         var capPos = [String: (x: Double, y: Double)]()
         var cultureOf = [String: String]()
         for n in r.world.nations.asArray {
-            let nid = n.id.asString
-            cultureOf[nid] = r.civilization.nations[nid].cultureId.optionalString ?? ""
-            if let capProv = Rebellion.capitalProvince(r, nid), let pt = provCenter[capProv] {
+            let nid = n.fieldString("id")
+            cultureOf[nid] = civNations[nid].cultureId.optionalString ?? ""
+            if let capCid = n.capitalId.optionalString, let capProv = cityToProv[capCid], let pt = centerOf(capProv) {
+                capPos[nid] = pt
+            } else if let capProv = Rebellion.capitalProvince(r, nid), let pt = centerOf(capProv) {
                 capPos[nid] = pt
             }
         }
         // 按（国家 + 战区方位）聚合当前活跃野战部队，并统计诸兵种分部构成
         struct BucketKey: Hashable { let nation: String; let theatre: String }
         var buckets = [BucketKey: [(id: String, troops: Int, branch: ArmyBranch)]]()
-        for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
-            let nid = a.nationId.asString, aid = a.id.asString
-            let pid = a.provinceId.asString
-            let pt = provCenter[pid] ?? (0, 0)
+        let unitsObj = r.units
+        for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" {
+            let nid = a.fieldString("nationId"), aid = a.fieldString("id")
+            let pid = a.fieldString("provinceId")
+            let pt = centerOf(pid) ?? (0, 0)
             let cap = capPos[nid] ?? pt
             let dx = pt.x - cap.x, dy = pt.y - cap.y
             let dist = (dx * dx + dy * dy).squareRoot()
@@ -513,9 +551,9 @@ extension Regimes {
             } else {
                 theatre = dy >= 0 ? "南线" : "北线"
             }
-            let unitKey = r.units[aid].optionalString ?? "Infantry"
+            let unitKey = unitsObj[aid].optionalString ?? "Infantry"
             let br = armyBranch(r, armyId: aid, unitKey: unitKey)
-            let rawTroops = a.troops.asNumber
+            let rawTroops = a.fieldNumber("troops")
             let safeTroops = rawTroops.isFinite ? max(0, min(1_000_000_000, Int(rawTroops.rounded()))) : 0
             buckets[BucketKey(nation: nid, theatre: theatre), default: []].append((aid, safeTroops, br))
         }

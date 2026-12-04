@@ -23,12 +23,56 @@ public final class NativeEngine {
     /// v13.0.0：直接持有的二进制行军图（避免 LGC2 编解码再绕道 48 MB Base64 JSON）。
     private var travelGraph: TravelGraph?
     private var cachedStaticsHash: String?
+    /// v25.0.0：LZ4 压缩态静态几何块缓存（云端 LGST v2 / 本机含图 LGST v3，仅 ~4–5MB RAM，将自动存盘耗时直降 80%+ 且零 66MB JSON 峰值！）。
+    private var cachedComputeStaticsCompressed: (data: Data, isCompressed: Bool)?
+    private var cachedFullStaticsCompressed: (data: Data, isCompressed: Bool)?
     /// v13.0.0/v24.0.0：国家科技/工业/空优/综合国力缓存（全模式每 5 日或格局变动刷新，大幅降低本机与推流 `gameState` 耗时）。
     var nationTechCache: (key: Int, rows: [String: (milTech: Int, navTech: Int, ic: Int, airPower: Int, doctrine: String, compositePower: Double, quality: Double)])?
     /// v24.0.0：国家静态展示元数据缓存（政体/文化/风格/共和标志/战神光环/现任统帅/兵种译名），每 3 日或格局变动刷新。
     var nationDisplayCache: (key: Int, rows: [String: (culture: String?, polity: String?, styleId: String, isRepublican: Bool, warGodText: String?, activeCmd: Regimes.ActiveCommander?)], branchLabels: [String: String])?
     /// v24.0.0：行军航路契约 O(1) 缓存（沿同路径同一 leg 推进时免重复提取折点与哈希）。
     var pathContractCache: [String: (recId: ObjectIdentifier, leg: Int, spdBucket: Int, hash: UInt32, speed: Float, points: [Float])] = [:]
+    /// v25.0.0：驻防静止军团全量视图项缓存（驻军坐标/兵力/士气/补给/编组未变时直接复用 GameState.Army，大幅压缩 `gameState` 耗时且 100% 逐字段等价！）。
+    struct ArmyViewCacheKey: Equatable {
+        let slim: Bool
+        let travelId: ObjectIdentifier
+        let cell: Int
+        let nationIdx: Int
+        let name: String
+        let troops: Int
+        let full: Int
+        let morale: Int
+        let supplies: Int
+        let lowSupply: Bool
+        let status: String
+        let travelStatus: String
+        let unitKey: String
+        let branchRaw: String
+        let provIdx: Int
+        let manual: Bool
+        let reorg: Bool
+        let duty: String
+        let autoReason: String
+        let mission: String
+        let onOwnLand: Bool
+        let hostileOwnersHash: UInt64
+        let landingDays: Int
+        let seaSupplyCut: Bool
+        let formation: String
+        let fieldOrder: String
+        let bannerKind: String
+        let bannerName: String
+        let cmdPersonId: Int
+        let cmdMil: Int
+        let cmdName: String
+        let dispKey: Int
+        let techKey: Int
+        let groupName: String
+        let groupBonus: Int
+        let groupComp: String
+        let vetRank: Int
+    }
+    var armyViewCache: [String: (key: ArmyViewCacheKey, row: GameState.Army, point: (Double, Double))] = [:]
     /// The statics' label grid as arrays (NativeView.labels; v14.0.0 同时保存 cellsX 以支持 LGST v2 二进制 labelGrid).
     var labelGridCache: (cellsX: Int, points: [Double], cells: [Int])?
     /// v15.0.0：按国家增量缓存国名框与曲线中轴线（疆域易主时仅重算发生边界变化的 1–2 国，消除 60 国全图 BFS 重算！）。
@@ -75,6 +119,7 @@ public final class NativeEngine {
             self.travelGraph = parsed.graph
             self.labelGridCache = parsed.labelGrid
             self.cachedStaticsHash = parsed.hash.isEmpty ? nil : parsed.hash
+            self.cachedFullStaticsCompressed = parsed.fullStaticsCompressed
         } else {
             let o = try JS.parse(data)
             if !o.format.isNull && o.format.asString != Self.saveFormat { throw NativeEngineError.message("这不是列国纪存档。") }
@@ -127,6 +172,9 @@ public final class NativeEngine {
         let built = CreationMap.build(x, run: run, elevations: old.elevation.map(Int.init), seed: meta.seed.optionalString ?? "", template: meta.template.optionalString ?? "")
         let map = JS.object(); map.bin = built.map.bin; map.meta = meta
         statics.map = map
+        cachedStaticsHash = nil
+        cachedComputeStaticsCompressed = nil
+        cachedFullStaticsCompressed = nil
         return map.jsonData(reserveCapacity: 1_048_576)
     }
     /// Whole days.
@@ -149,28 +197,63 @@ public final class NativeEngine {
         }
     }
     public func save() -> Data {
-        // 云服 LGC2 实例不含 Base64 statics.travel 与 map，直接输出紧凑 LGC2（~8MB 取代 66MB，秒存秒载）
+        // 紧凑 LGC2 实例不含 Base64 statics.travel，保留地图时输出完整 LGST v3，云端无图实例输出 LGST v2
         if statics.travel.isNull && travelGraph != nil {
-            return saveForCompute()
+            return statics.map.isNull ? saveForCompute() : saveFullCompact()
         }
         let o = JS.object(); o.format = JS(Self.saveFormat); o.run = run; o.statics = statics
         return o.jsonData(reserveCapacity: 4_194_304)
     }
 
-    /// v16.9.0 `LGJ v3` 流式压缩本机存档：将 66MB 全量存档经跨平台 LZ4 块压缩至 ~8–11MB（磁盘省 85%、I/O 快 4×、`lastWorld` 驻留内存直降 ≥80%），
-    /// 并由 `NativeEngine.init(world:)` 与 `replaceRun` 100% 透明解压还原！
+    /// v16.9.0/v25.0.0 极速缓存静态块本机压缩存档（`LGC2` + `LGST v3`）：
+    /// - 首次保存将 `travelGraph` + `restJSON` + 二进制 `labelGrid` + `statics.map` 打包为 `LGST v3` 并仅压缩一次缓存（~4–5MB RAM）；
+    /// - 后续每次自动存盘与暂停存盘仅序列化压缩 `run`（~1MB -> ~10ms），彻底告别 66MB 全量静态几何重复序列化与 LZ4 压缩卡顿；
+    /// - `NativeEngine.init(world:)` 与 `replaceRun` 100% 透明兼容旧版 JSON / `LGJ v3` / `LGC2 v2` / `LGC2 v3`！
     public func saveCompressed() -> Data {
-        if statics.travel.isNull && travelGraph != nil {
+        if statics.travel.isNull && travelGraph != nil && statics.map.isNull {
             return saveForCompute()
         }
         #if canImport(ObjectiveC)
         return autoreleasepool {
-            let raw = save()
-            return WireCodec.compress(raw)
+            return saveFullCompact()
         }
         #else
-        return WireCodec.compress(save())
+        return saveFullCompact()
         #endif
+    }
+
+    /// v25.0.0 含完整地图的 `LGC2` + `LGST v3` 极速本地存档（静态几何块仅编码压缩一次复用）。
+    private func saveFullCompact() -> Data {
+        let hash = computeStaticsHash
+        let hashBytes = Array(hash.utf8)
+        let rawRun = run.jsonData(reserveCapacity: 1_048_576)
+        let compRun = WireCodec.compress(rawRun)
+        let runIsComp = WireCodec.isCompressed(compRun)
+        let compStaticsEntry: (data: Data, isCompressed: Bool)
+        if let hit = cachedFullStaticsCompressed {
+            compStaticsEntry = hit
+        } else {
+            let rawStatics = encodeStaticsBlob(includeMap: true)
+            let comp = WireCodec.compress(rawStatics)
+            let entry = (comp, WireCodec.isCompressed(comp))
+            cachedFullStaticsCompressed = entry
+            compStaticsEntry = entry
+        }
+        var flags: UInt8 = 0x01 // hasStatics
+        if runIsComp { flags |= 0x02 }
+        if compStaticsEntry.isCompressed { flags |= 0x04 }
+
+        var out = Data(capacity: 16 + hashBytes.count + compRun.count + compStaticsEntry.data.count)
+        out.append(contentsOf: Self.compactMagic)
+        out.append(1) // version
+        out.append(flags)
+        Self.appendU16LE(&out, UInt16(min(65535, hashBytes.count)))
+        out.append(contentsOf: hashBytes.prefix(65535))
+        Self.appendU32LE(&out, UInt32(compRun.count))
+        out.append(compRun)
+        Self.appendU32LE(&out, UInt32(compStaticsEntry.data.count))
+        out.append(compStaticsEntry.data)
+        return out
     }
 
     /// v13.0.0 静态几何内容指纹（FNV1a-128，32 位十六进制）：用于云服 `statics-cache` 内容寻址，重连/同图上传直省 90%+ 流量。
@@ -218,8 +301,11 @@ public final class NativeEngine {
         return hex
     }
 
-    /// v14.0.0：将静态几何打包为二进制 `LGST v2` 块（Float32 v2 行军图 + 剥离 4.93 MB `labelGrid` JSON 改用紧致 Float32/Int32 二进制表！）。
+    /// v14.0.0/v25.0.0：将静态几何打包为二进制 `LGST v2`（云端无图）或 `LGST v3`（本机含图）块。
     public func encodeStaticsBlob() -> Data {
+        encodeStaticsBlob(includeMap: false)
+    }
+    private func encodeStaticsBlob(includeMap: Bool) -> Data {
         let travelBytes: Data
         if let g = travelGraph {
             travelBytes = g.encodeCompactV2()
@@ -246,10 +332,12 @@ public final class NativeEngine {
             rest[k] = v
         }
         let restJSON = rest.jsonData(reserveCapacity: 262_144)
+        let mapData: Data = (includeMap && !statics.map.isNull) ? statics.map.jsonData(reserveCapacity: 1_048_576) : Data()
         let lgCap = lgTuple.map { 12 + $0.points.count * 4 + $0.cells.count * 4 } ?? 12
-        var out = Data(capacity: 13 + travelBytes.count + restJSON.count + lgCap)
+        let mapCap = includeMap ? (4 + mapData.count) : 0
+        var out = Data(capacity: 13 + travelBytes.count + restJSON.count + lgCap + mapCap)
         out.append(contentsOf: Self.staticsMagic)
-        out.append(2) // LGST v2: binary labelGrid tail
+        out.append(includeMap ? 3 : 2) // LGST v2: binary labelGrid tail; v3: + mapJSON tail
         Self.appendU32LE(&out, UInt32(travelBytes.count))
         out.append(travelBytes)
         Self.appendU32LE(&out, UInt32(restJSON.count))
@@ -263,27 +351,38 @@ public final class NativeEngine {
         } else {
             Self.appendU32LE(&out, 0); Self.appendU32LE(&out, 0); Self.appendU32LE(&out, 0)
         }
+        if includeMap {
+            Self.appendU32LE(&out, UInt32(mapData.count))
+            if !mapData.isEmpty { out.append(mapData) }
+        }
         return out
     }
 
-    /// v13.0.0 全二进制云端计算封包（`LGC2`）：
+    /// v13.0.0/v25.0.0 全二进制云端计算封包（`LGC2` + 复用缓存 `LGST v2`）：
     /// - 剔除 `statics.map` + 彻底消除 `48 MB` Base64 JSON `statics.travel`，改用 Float32 v2 行军图 + 分块 LZ4 压缩；
     /// - 835 州超大图冷上传从 **65.8 MB → ~9–11 MB**，服务端解析从 **1.75s → < 350ms**！
     public func saveForCompute() -> Data {
         let hash = computeStaticsHash
         let hashBytes = Array(hash.utf8)
-        let rawRun = run.jsonData(reserveCapacity: 2_097_152)
+        let rawRun = run.jsonData(reserveCapacity: 1_048_576)
         let compRun = WireCodec.compress(rawRun)
         let runIsComp = WireCodec.isCompressed(compRun)
-        let rawStatics = encodeStaticsBlob()
-        let compStatics = WireCodec.compress(rawStatics)
-        let staticsIsComp = WireCodec.isCompressed(compStatics)
+        let compStaticsEntry: (data: Data, isCompressed: Bool)
+        if let hit = cachedComputeStaticsCompressed {
+            compStaticsEntry = hit
+        } else {
+            let rawStatics = encodeStaticsBlob(includeMap: false)
+            let comp = WireCodec.compress(rawStatics)
+            let entry = (comp, WireCodec.isCompressed(comp))
+            cachedComputeStaticsCompressed = entry
+            compStaticsEntry = entry
+        }
 
         var flags: UInt8 = 0x01 // hasStatics
         if runIsComp { flags |= 0x02 }
-        if staticsIsComp { flags |= 0x04 }
+        if compStaticsEntry.isCompressed { flags |= 0x04 }
 
-        var out = Data(capacity: 16 + hashBytes.count + compRun.count + compStatics.count)
+        var out = Data(capacity: 16 + hashBytes.count + compRun.count + compStaticsEntry.data.count)
         out.append(contentsOf: Self.compactMagic)
         out.append(1) // version
         out.append(flags)
@@ -291,8 +390,8 @@ public final class NativeEngine {
         out.append(contentsOf: hashBytes.prefix(65535))
         Self.appendU32LE(&out, UInt32(compRun.count))
         out.append(compRun)
-        Self.appendU32LE(&out, UInt32(compStatics.count))
-        out.append(compStatics)
+        Self.appendU32LE(&out, UInt32(compStaticsEntry.data.count))
+        out.append(compStaticsEntry.data)
         return out
     }
 
@@ -331,6 +430,7 @@ public final class NativeEngine {
         self.nationTechCache = nil
         self.nationDisplayCache = nil
         self.pathContractCache.removeAll(keepingCapacity: true)
+        self.armyViewCache.removeAll(keepingCapacity: true)
         self.nationLabelCache = nil
         ArmyOrders.cache = nil
         Naval.cellsCache = nil
@@ -379,7 +479,7 @@ public final class NativeEngine {
         onStaticsDecoded: ((String, Data) -> Void)?,
         decodedStaticsResolver: ((String) -> DecodedStatics?)?,
         onStaticsParsed: ((String, DecodedStatics) -> Void)?
-    ) throws -> (run: JS, statics: JS, graph: TravelGraph, labelGrid: (cellsX: Int, points: [Double], cells: [Int])?, hash: String) {
+    ) throws -> (run: JS, statics: JS, graph: TravelGraph, labelGrid: (cellsX: Int, points: [Double], cells: [Int])?, hash: String, fullStaticsCompressed: (data: Data, isCompressed: Bool)?) {
         guard data.count >= 12 else { throw NativeEngineError.message("LGC2 封包过短。") }
         let s = data.startIndex
         let version = data[s + 4]
@@ -398,22 +498,25 @@ public final class NativeEngine {
 
         // v14.0.0：若 RAM 命中已解码的 DecodedStatics，彻底跳过 TravelGraph + restJSON + labelGrid 解析！
         if !hash.isEmpty, (flags & 0x01) == 0, let hit = decodedStaticsResolver?(hash) {
-            return (runObj, hit.statics, hit.graph, hit.labelGrid, hash)
+            return (runObj, hit.statics, hit.graph, hit.labelGrid, hash, nil)
         }
 
         let rawStaticsBlob: Data
+        var rawStWireSlice: (data: Data, isCompressed: Bool)? = nil
         if (flags & 0x01) != 0 {
             let stLenOff = runStart + runLen
             let stLen = Int(try readU32LE(data, at: stLenOff))
             let stStart = stLenOff + 4
             guard stStart + stLen <= data.count else { throw NativeEngineError.message("LGC2 静态几何截断。") }
             let stSlice = data.subdata(in: (s + stStart)..<(s + stStart + stLen))
-            rawStaticsBlob = (flags & 0x04) != 0 ? WireCodec.decompressIfNeeded(stSlice) : stSlice
+            let stComp = (flags & 0x04) != 0
+            rawStWireSlice = (stSlice, stComp)
+            rawStaticsBlob = stComp ? WireCodec.decompressIfNeeded(stSlice) : stSlice
             if !hash.isEmpty && !rawStaticsBlob.isEmpty {
                 onStaticsDecoded?(hash, rawStaticsBlob)
             }
             if !hash.isEmpty, let hit = decodedStaticsResolver?(hash) {
-                return (runObj, hit.statics, hit.graph, hit.labelGrid, hash)
+                return (runObj, hit.statics, hit.graph, hit.labelGrid, hash, nil)
             }
         } else {
             guard !hash.isEmpty, let cached = staticsResolver?(hash), !cached.isEmpty else {
@@ -422,13 +525,13 @@ public final class NativeEngine {
             rawStaticsBlob = cached
         }
 
-        // 解码 LGST 二进制静态块（同时兼容 v1 JSON labelGrid 与 v2 二进制 labelGrid！）
+        // 解码 LGST 二进制静态块（同时兼容 v1 JSON labelGrid、v2 二进制 labelGrid 与 v3 含图本机存档！）
         guard rawStaticsBlob.count >= 13 else { throw NativeEngineError.message("LGST 静态块损坏。") }
         let bs = rawStaticsBlob.startIndex
         let lgstVer = rawStaticsBlob[bs + 4]
         guard rawStaticsBlob[bs] == staticsMagic[0], rawStaticsBlob[bs + 1] == staticsMagic[1],
               rawStaticsBlob[bs + 2] == staticsMagic[2], rawStaticsBlob[bs + 3] == staticsMagic[3],
-              (lgstVer == 1 || lgstVer == 2) else {
+              (lgstVer == 1 || lgstVer == 2 || lgstVer == 3) else {
             throw NativeEngineError.message("LGST 魔数或版本无效。")
         }
         let travelLen = Int(try readU32LE(rawStaticsBlob, at: 5))
@@ -444,14 +547,16 @@ public final class NativeEngine {
         let graph = try TravelGraph(data: travelBytes)
         let staticsObj = try JS.parse(restJSON)
         var labelGrid: (cellsX: Int, points: [Double], cells: [Int])? = nil
-        if lgstVer == 2 {
+        if lgstVer == 2 || lgstVer == 3 {
             let lgOff = restStart + restLen
+            var tailOff = lgOff
             if lgOff + 12 <= rawStaticsBlob.count {
                 let cellsX = Int(try readU32LE(rawStaticsBlob, at: lgOff))
                 let ptCount = Int(try readU32LE(rawStaticsBlob, at: lgOff + 4))
                 let cellCount = Int(try readU32LE(rawStaticsBlob, at: lgOff + 8))
                 let dataOff = lgOff + 12
                 let needBytes = ptCount * 4 + cellCount * 4
+                tailOff = dataOff
                 if cellsX > 0 && ptCount > 0 && cellCount > 0 && dataOff + needBytes <= rawStaticsBlob.count {
                     var pts = [Double]()
                     var cls = [Int]()
@@ -471,6 +576,15 @@ public final class NativeEngine {
                         }
                     }
                     labelGrid = (cellsX, pts, cls)
+                    tailOff = dataOff + needBytes
+                }
+            }
+            if lgstVer == 3 && tailOff + 4 <= rawStaticsBlob.count {
+                let mapLen = Int(try readU32LE(rawStaticsBlob, at: tailOff))
+                let mapStart = tailOff + 4
+                if mapLen > 0 && mapStart + mapLen <= rawStaticsBlob.count {
+                    let mapSlice = rawStaticsBlob.subdata(in: (bs + mapStart)..<(bs + mapStart + mapLen))
+                    staticsObj.map = try JS.parse(mapSlice)
                 }
             }
         } else if !staticsObj.labelGrid.isNull {
@@ -480,7 +594,8 @@ public final class NativeEngine {
         if !hash.isEmpty {
             onStaticsParsed?(hash, DecodedStatics(graph: graph, statics: staticsObj, labelGrid: labelGrid))
         }
-        return (runObj, staticsObj, graph, labelGrid, hash)
+        let cachedFull = (lgstVer == 3) ? rawStWireSlice : nil
+        return (runObj, staticsObj, graph, labelGrid, hash, cachedFull)
     }
 }
 

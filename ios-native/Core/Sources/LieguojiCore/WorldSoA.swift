@@ -64,9 +64,12 @@ public final class WorldSoA {
     public let strategicMustHold: Set<Int>
     private static let topoLock = NSLock()
     private static var cachedTopo: StaticTopology? = nil
+    /// v25.0.0：按 `r.world.provinces` 对象指针 + 州数 + 港数 O(1) 快速命中，免除每次构造 WorldSoA 的字符串拼接分配。
+    private static var cachedTopoFast: (provinces: WeakBox<JS>, count: Int, portCount: Int, topo: StaticTopology)? = nil
 
     public init(_ r: JS) {
-        let nationsArr = r.world.nations.asArray
+        let world = r.world
+        let nationsArr = world.nations.asArray
         let nCount = nationsArr.count
         self.nationCount = nCount
         let stride = max(1, (nCount + 63) >> 6)
@@ -76,7 +79,7 @@ public final class WorldSoA {
         nIds.reserveCapacity(nCount)
         var nIdx = [String: Int](minimumCapacity: nCount)
         for (i, n) in nationsArr.enumerated() {
-            let id = n.id.asString
+            let id = n.fieldString("id")
             nIds.append(id)
             if nIdx[id] == nil { nIdx[id] = i }
         }
@@ -85,8 +88,8 @@ public final class WorldSoA {
 
         var wBits = ContiguousArray<UInt64>(repeating: 0, count: max(1, nCount * stride))
         var anyWar = ContiguousArray<UInt8>(repeating: 0, count: nCount)
-        for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" {
-            if let a = nIdx[rel.a.asString], let b = nIdx[rel.b.asString], a != b {
+        for rel in world.statecraft.relations.asArray where rel.fieldString("status") == "war" {
+            if let a = nIdx[rel.fieldString("a")], let b = nIdx[rel.fieldString("b")], a != b {
                 wBits[a * stride + (b >> 6)] |= (1 &<< (b & 63))
                 wBits[b * stride + (a >> 6)] |= (1 &<< (a & 63))
                 anyWar[a] = 1
@@ -101,8 +104,9 @@ public final class WorldSoA {
         for i in 0..<nCount {
             aBits[i * stride + (i >> 6)] |= (1 &<< (i & 63))
         }
-        if !r.alliances.isNull && !r.alliances.records.isNull {
-            for rec in r.alliances.records.asArray where rec.endedTick.isNull {
+        let alliancesObj = r.alliances
+        if !alliancesObj.isNull && !alliancesObj.records.isNull {
+            for rec in alliancesObj.records.asArray where rec.endedTick.isNull {
                 let members = rec.members.asArray
                 var mIdx = [Int]()
                 mIdx.reserveCapacity(members.count)
@@ -122,9 +126,10 @@ public final class WorldSoA {
                 }
             }
         }
-        if !r.vassals.isNull && !r.vassals.records.isNull {
-            for rec in r.vassals.records.asArray where rec.endedTick.isNull {
-                if let over = nIdx[rec.overlordId.asString], let vas = nIdx[rec.vassalId.asString], over != vas {
+        let vassalsObj = r.vassals
+        if !vassalsObj.isNull && !vassalsObj.records.isNull {
+            for rec in vassalsObj.records.asArray where rec.endedTick.isNull {
+                if let over = nIdx[rec.fieldString("overlordId")], let vas = nIdx[rec.fieldString("vassalId")], over != vas {
                     if (wBits[over * stride + (vas >> 6)] & (1 &<< (vas & 63))) == 0 {
                         aBits[over * stride + (vas >> 6)] |= (1 &<< (vas & 63))
                     }
@@ -133,15 +138,11 @@ public final class WorldSoA {
         }
         self.accessBits = aBits
 
-        let provsArr = r.world.provinces.asArray
+        let provsJS = world.provinces
+        let provsArr = provsJS.asArray
         let pCount = provsArr.count
         self.provinceCount = pCount
-
-        let worldKey = r.world.custom.id.optionalString ?? r.id.optionalString ?? ""
-        let firstPid = pCount > 0 ? provsArr[0].id.asString : ""
-        let lastPid = pCount > 0 ? provsArr[pCount - 1].id.asString : ""
         let portCount = Naval.sea?.ports.count ?? 0
-        let topoKey = "\(worldKey)|\(pCount)|\(firstPid)|\(lastPid)|\(portCount)"
 
         var pCtrl = ContiguousArray<Int32>()
         var pLegal = ContiguousArray<Int32>()
@@ -149,8 +150,25 @@ public final class WorldSoA {
         pLegal.reserveCapacity(pCount)
 
         Self.topoLock.lock()
-        let hitTopo = (Self.cachedTopo?.key == topoKey) ? Self.cachedTopo : nil
+        var hitTopo: StaticTopology? = nil
+        if let fast = Self.cachedTopoFast, fast.provinces.ref === provsJS, fast.count == pCount, fast.portCount == portCount {
+            hitTopo = fast.topo
+        }
         Self.topoLock.unlock()
+
+        var topoKey = ""
+        if hitTopo == nil {
+            let worldKey = world.custom.id.optionalString ?? r.id.optionalString ?? ""
+            let firstPid = pCount > 0 ? provsArr[0].fieldString("id") : ""
+            let lastPid = pCount > 0 ? provsArr[pCount - 1].fieldString("id") : ""
+            topoKey = "\(worldKey)|\(pCount)|\(firstPid)|\(lastPid)|\(portCount)"
+            Self.topoLock.lock()
+            if let c = Self.cachedTopo, c.key == topoKey {
+                hitTopo = c
+                Self.cachedTopoFast = (WeakBox(provsJS), pCount, portCount, c)
+            }
+            Self.topoLock.unlock()
+        }
 
         if let hit = hitTopo {
             for p in provsArr {
@@ -256,6 +274,7 @@ public final class WorldSoA {
             )
             Self.topoLock.lock()
             Self.cachedTopo = built
+            Self.cachedTopoFast = (WeakBox(provsJS), pCount, portCount, built)
             Self.topoLock.unlock()
         }
     }

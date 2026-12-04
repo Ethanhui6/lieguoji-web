@@ -967,7 +967,7 @@ struct FleetSheet: View {
                 sending = false
             }
         } label: {
-            PrimaryLabel(title: sending ? "正在下达驰援军令…" : "一键驰援破封锁（优先解围孤岛驻军）", symbol: "bolt.shield.fill")
+            PrimaryLabel(title: sending ? "正在下达驰援军令…" : "一键驰援破封锁 · 解围孤岛", symbol: "bolt.shield.fill")
         }
         .buttonStyle(PressStyle())
         .disabled(busy || sending)

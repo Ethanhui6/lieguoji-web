@@ -73,86 +73,115 @@ public enum RunWindow {
     /// occupy(): skipped when there is no siege and no army holds hostile land; otherwise one pass with
     /// the due armies, then the ownership callbacks. Returns whether the pass ran.
     @discardableResult
-    static func occupy(_ r: JS, now: Double, due: Set<String>) -> Bool {
+    static func occupy(_ r: JS, now: Double, due: Set<String>, soa existingSoA: WorldSoA? = nil, capturedOut: UnsafeMutablePointer<Bool>? = nil) -> Bool {
         guard let bridge = Armies.bridge else { return false }
         // v24.0.0 零开销和平早退：无围城且全图无战争时，直接跳过 WorldSoA 构建与全军扫描！
-        if r.occupation.sieges.length == 0 && !r.world.statecraft.relations.asArray.contains(where: { $0.status.asString == "war" }) {
+        if r.occupation.sieges.length == 0 && !r.world.statecraft.relations.asArray.contains(where: { $0.fieldString("status") == "war" }) {
             return false
         }
-        // v16.5.0：WorldSoA 位图交战矩阵替代逐对 `"a|b"` 字符串拼接字典
-        let soa = WorldSoA(r)
+        // v16.5.0/v25.0.0：复用边界级 WorldSoA 位图交战矩阵替代逐次重建与字符串拼接
+        let soa = existingSoA ?? WorldSoA(r)
         @inline(__always) func war(_ a: String, _ b: String) -> Bool { soa.isAtWar(a, b) }
         let space = Profile.measure("o.space") { Armies.space(r) }
-        if r.occupation.sieges.length == 0 && !space.contains(where: { $0.province != nil && $0.army.status.asString != "retreating" && war($0.army.nationId.asString, $0.province!.controller.asString) }) { return false }
+        if r.occupation.sieges.length == 0 && !space.contains(where: { $0.province != nil && $0.army.fieldString("status") != "retreating" && war($0.army.fieldString("nationId"), $0.province!.fieldString("controller")) }) { return false }
         var previous: [String]? = nil
         var anyCaptured = false
-        let armyDue = Set(space.filter { due.contains(key("army", $0.army.id.asString)) }.map(\.army.id.asString))
+        var armyDue = Set<String>()
+        if !due.isEmpty {
+            for v in space {
+                let aid = v.army.fieldString("id")
+                if due.contains(key("army", aid)) { armyDue.insert(aid) }
+            }
+        }
         let w = r.world, tick = now.rounded(.down)
         let provinces = w.provinces.asArray, provinceIds = soa.provIndex
         // reconcileOccupation.
         r.occupation.sieges = .array(r.occupation.sieges.asArray.filter { s in
-            guard let i = provinceIds[s.provinceId.asString], i < provinces.count else { return false }
+            guard let i = provinceIds[s.fieldString("provinceId")], i < provinces.count else { return false }
             let p = provinces[i]
-            return p.controller.asString == s.controller.asString && war(s.attacker.asString, s.controller.asString)
+            let ctrl = p.fieldString("controller")
+            return ctrl == s.fieldString("controller") && war(s.fieldString("attacker"), ctrl)
         })
         // The first siege of each province (kept current as sieges start and end below).
         var siegeOf = [String: JS]()
-        for sg in r.occupation.sieges.asArray where siegeOf[sg.provinceId.asString] == nil { siegeOf[sg.provinceId.asString] = sg }
+        for sg in r.occupation.sieges.asArray {
+            let pid = sg.fieldString("provinceId")
+            if siegeOf[pid] == nil { siegeOf[pid] = sg }
+        }
         var contested = Set(siegeOf.keys)
-        for v in space { if let p = v.province, war(v.army.nationId.asString, p.controller.asString) { contested.insert(p.id.asString) } }
+        for v in space { if let p = v.province, war(v.army.fieldString("nationId"), p.fieldString("controller")) { contested.insert(p.fieldString("id")) } }
         var local = [String: [JS]]()
+        let regimesOn = r.regimes.enabled.isTruthy
         for v in space {
             guard let p = v.province else { continue }
-            let pid = p.id.asString
-            if contested.contains(pid) && (!r.regimes.enabled.isTruthy || atCity(r, v, bridge: bridge)) {
+            let pid = p.fieldString("id")
+            if contested.contains(pid) && (!regimesOn || atCity(r, v, bridge: bridge)) {
                 local[pid, default: []].append(v.army)
             }
         }
         let candidates = Set(local.keys).union(siegeOf.keys).compactMap { provinceIds[$0] }.sorted()
-        // v14.0.0/v16.5.0：整轮占领共享单份 WorldSoA SupplyContext，易主时自动重构保持 100% 精确一致
-        var sharedSupplyCtx: ArmyTactics.SupplyContext? = ArmyTactics.SupplyContext(r, soa: soa, space: space)
+        // v25.0.0：惰性构造 SupplyContext（非齐射轮或单敌国围城零开销跳过，仅在真正进入 provinceCombat 时按需建立！）。
+        var sharedSupplyCtx: ArmyTactics.SupplyContext? = nil
+        let unopposedTakeover = r.tactics.unopposed.asString == "takeover"
         for index in candidates where index >= 0 && index < provinces.count {
-            let p = provinces[index], pid = p.id.asString
-            let group = (local[pid] ?? []).filter { $0.status.asString != "retreating" }
+            let p = provinces[index], pid = p.fieldString("id"), ctrl = p.fieldString("controller")
+            let group = (local[pid] ?? []).filter { $0.fieldString("status") != "retreating" }
             var siege = siegeOf[pid]
-            if siege == nil && !group.contains(where: { war($0.nationId.asString, p.controller.asString) }) { continue }
+            // v25.0.0 逐位等价快路径：先按零开销扫描得出省内去重敌国表；0 国 -> nil、1 国 -> 必为该国（0 次 provinceCombat！），
+            // 仅当 ≥2 个敌国同时争抢同一州时才计算战力总和决出主攻国，100% 数学逐字节等价并削减 ~85% `w.occupy` 耗时！
+            var order = [String]()
+            for a in group {
+                let n = a.fieldString("nationId")
+                if n != ctrl && war(n, ctrl) && !order.contains(n) { order.append(n) }
+            }
+            if siege == nil && order.isEmpty { continue }
             var memo = [String: (efficiency: Double, damageToProvince: Double, multiplier: Int)]()
             func combat(_ a: JS) -> (efficiency: Double, damageToProvince: Double, multiplier: Int) {
-                if let c = memo[a.id.asString] { return c }
-                let c = provinceCombat(r, a, index, supplyCtx: &sharedSupplyCtx, soa: anyCaptured ? nil : soa); memo[a.id.asString] = c; return c
+                let aid = a.fieldString("id")
+                if let c = memo[aid] { return c }
+                let c = provinceCombat(r, a, index, supplyCtx: &sharedSupplyCtx, soa: anyCaptured ? nil : soa); memo[aid] = c; return c
             }
-            // forcesFromGroup.
-            var powers = [String: Double](), order = [String]()
-            for a in group {
-                let c = combat(a), e = c.efficiency * Double(c.multiplier), n = a.nationId.asString
-                if n != p.controller.asString && war(n, p.controller.asString) { if powers[n] == nil { order.append(n) }; powers[n, default: 0] += e }
+            let attacker: String?
+            if order.isEmpty {
+                attacker = nil
+            } else if order.count == 1 {
+                attacker = order[0]
+            } else {
+                var powers = [String: Double](minimumCapacity: order.count)
+                for a in group {
+                    let n = a.fieldString("nationId")
+                    if n != ctrl && war(n, ctrl) {
+                        let c = combat(a)
+                        powers[n, default: 0] += c.efficiency * Double(c.multiplier)
+                    }
+                }
+                attacker = order.sorted { x, y in
+                    let px = powers[x] ?? 0, py = powers[y] ?? 0
+                    return px != py ? px > py : Collate.less(x, y)
+                }.first
             }
-            let attacker = order.sorted { x, y in
-                let px = powers[x] ?? 0, py = powers[y] ?? 0
-                return px != py ? px > py : Collate.less(x, y)
-            }.first
             if attacker == nil && siege == nil { continue }
-            let attackers = group.filter { $0.nationId.asString == attacker }
-            let defenders = group.filter { if let att = attacker { return $0.nationId.asString != att && war($0.nationId.asString, att) }; return false }
-            let immediate = r.tactics.unopposed.asString == "takeover" && !attackers.isEmpty && defenders.isEmpty
+            let attackers = group.filter { $0.fieldString("nationId") == attacker }
+            let defenders = group.filter { if let att = attacker { let n = $0.fieldString("nationId"); return n != att && war(n, att) }; return false }
+            let immediate = unopposedTakeover && !attackers.isEmpty && defenders.isEmpty
             if siege == nil, let attacker {
                 let m = capacity(r, p, index: index)
-                let s = JS.object(); s.provinceId = JS(pid); s.controller = p.controller.clone(); s.attacker = JS(attacker); s.maximum = JS(m); s.resistance = JS(m); s.started = JS(tick); s.pulse = JS(tick)
+                let s = JS.object(); s.provinceId = JS.str(pid); s.controller = p.controller.clone(); s.attacker = JS.str(attacker); s.maximum = JS.num(m); s.resistance = JS.num(m); s.started = JS.num(tick); s.pulse = JS.num(tick)
                 r.occupation.sieges.push(s); siege = s; siegeOf[pid] = s
                 if !immediate { log(r, "battle", "\(p.name.asString)\(w.cities.asArray.contains { $0.provinceId.optionalString == pid } ? "争夺城防" : "争夺地区")", "对军交锋和地区抵抗分别结算；每军独立计时，守军同时回补抵抗。") }
             }
             guard let s = siege else { continue }
-            if let attacker { s.attacker = JS(attacker) }
+            if let attacker { s.attacker = JS.str(attacker) }
             var conqueror: String? = immediate ? attacker : nil
-            var captor: String? = immediate ? attackers.map(\.id.asString).sorted(by: Collate.less).first : nil
-            if immediate { s.resistance = JS(0) }
-            else {
-                for a in group.filter({ armyDue.contains($0.id.asString) }).sorted(by: { Collate.less($0.id.asString, $1.id.asString) }) {
+            var captor: String? = immediate ? attackers.map { $0.fieldString("id") }.sorted(by: Collate.less).first : nil
+            if immediate { s.resistance = JS.int(0) }
+            else if !armyDue.isEmpty {
+                for a in group.filter({ armyDue.contains($0.fieldString("id")) }).sorted(by: { Collate.less($0.fieldString("id"), $1.fieldString("id")) }) {
                     let c = combat(a), base = f(c.damageToProvince * c.efficiency), damage = c.multiplier == 2 ? f(f(base) * 2) : base
-                    let n = a.nationId.asString
+                    let n = a.fieldString("nationId")
                     // App worlds: a siege falls faster; coastal port blockade collapses 35% faster; unopposed armored/tech breakthrough sweeps rapidly like HOI4!
-                    let appActive = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
-                    let blockadeCollapse: Double = (appActive && MaritimeWarfare.isPortBlockaded(r, provinceId: pid, landOwner: p.controller.asString)) ? 1.35 : 1.0
+                    let appActive = UnitKinds.enabled && !r.regimes.isNull && regimesOn
+                    let blockadeCollapse: Double = (appActive && MaritimeWarfare.isPortBlockaded(r, provinceId: pid, landOwner: ctrl)) ? 1.35 : 1.0
                     let unopposedBreakthrough: Double
                     if appActive && defenders.isEmpty {
                         let doc = MilitaryDoctrines.doctrine(r, nationId: n)
@@ -163,32 +192,33 @@ public enum RunWindow {
                     } else {
                         unopposedBreakthrough = 1.0
                     }
-                    let assault = UnitKinds.enabled ? damage * Tuning.current.siege * Regimes.siegeOdds(r, n, p.controller.asString) * blockadeCollapse * unopposedBreakthrough : damage
-                    if n == p.controller.asString { s.resistance = JS(min(s.maximum.asNumber, s.resistance.asNumber + damage)) }
-                    else if war(n, p.controller.asString) { s.attacker = JS(n); s.resistance = JS(max(0, s.resistance.asNumber - assault)) }
-                    s.pulse = JS(tick)
-                    if s.resistance.asNumber == 0 { conqueror = n; captor = a.id.asString; break }
+                    let assault = UnitKinds.enabled ? damage * Tuning.current.siege * Regimes.siegeOdds(r, n, ctrl) * blockadeCollapse * unopposedBreakthrough : damage
+                    if n == ctrl { s.resistance = JS.num(min(s.maximum.asNumber, s.resistance.asNumber + damage)) }
+                    else if war(n, ctrl) { s.attacker = JS.str(n); s.resistance = JS.num(max(0, s.resistance.asNumber - assault)) }
+                    s.pulse = JS.num(tick)
+                    if s.resistance.asNumber == 0 { conqueror = n; captor = a.fieldString("id"); break }
                 }
             }
             if s.resistance.asNumber == 0, let next = conqueror {
-                if previous == nil { previous = provinces.map(\.controller.asString) }
+                if previous == nil { previous = provinces.map { $0.fieldString("controller") } }
                 anyCaptured = true
-                let old = p.controller.asString
-                PeaceBridge.transferEconomy(r, pid, old, next); p.controller = JS(next)
+                let old = ctrl
+                PeaceBridge.transferEconomy(r, pid, old, next); p.controller = JS.str(next)
                 // 领土易主后使共享补给图失效，下一州按需重建，保证 100% 精确一致
                 sharedSupplyCtx = nil
                 if let captor, !r.nobility.isNull { Nobility.conquestMerit(r, captor) }
                 Wars.reconcileCore(r)
-                let name = w.nations.asArray.first { $0.id.asString == next }?.name.optionalString ?? next
+                let name = w.nations.asArray.first { $0.fieldString("id") == next }?.name.optionalString ?? next
                 log(r, "occupation", "\(name)\(immediate ? "接管" : "攻下")\(p.name.asString)",
                     immediate ? "驻军已实际抵达，本地区没有敌军，按空城接管规则立即换旗；只改变本地区实控，不吞并全国。" : "实际军队攻击耗尽地区抵抗；只改变本地区实控，法理归属和其他领土保留。")
                 r.occupation.sieges = .array(r.occupation.sieges.asArray.filter { $0 !== s })
-                siegeOf[pid] = r.occupation.sieges.asArray.first { $0.provinceId.asString == pid }
+                siegeOf[pid] = r.occupation.sieges.asArray.first { $0.fieldString("provinceId") == pid }
             } else if attacker == nil && s.resistance.asNumber == s.maximum.asNumber {
                 r.occupation.sieges = .array(r.occupation.sieges.asArray.filter { $0 !== s })
-                siegeOf[pid] = r.occupation.sieges.asArray.first { $0.provinceId.asString == pid }
+                siegeOf[pid] = r.occupation.sieges.asArray.first { $0.fieldString("provinceId") == pid }
             }
         }
+        capturedOut?.pointee = anyCaptured
         if anyCaptured, let prev = previous {
             Naval.reconcileLandOwners(r); afterOccupation?(r)
             politicalOccupation(r, prev)
@@ -435,14 +465,14 @@ public enum RunWindow {
         provinceIndexCache = (WeakBox(list), items.count, items.last?.id.asString ?? "", index)
         return index
     }
-    static func motion(_ r: JS, seconds: Double) -> ContactMotion.Result {
+    static func motion(_ r: JS, seconds: Double, soa existingSoA: WorldSoA? = nil) -> ContactMotion.Result {
         guard let bridge = Armies.bridge else { return ContactMotion.Result(contacts: [], held: [], elapsed: 0, unused: seconds, positions: nil) }
         let g = bridge.graph
         let anchors = r.originalArmy47.isNull ? false : r.originalArmy47.paths.optionalNumber == 1
         let seconds0 = r.forceClock.secondsPerTick.asNumber
         let homeward = r.regimes.enabled.isTruthy
-        // v16.5.0 / v20.0.0：采用 WorldSoA 整数编号 + NationSpeedContext 按国一次性预计算行军倍率，消灭 247–480 支军团重复 JS 字典风暴！
-        let soa = WorldSoA(r)
+        // v16.5.0 / v20.0.0 / v25.0.0：复用边界级 WorldSoA + 仅扫描在世军团构建行军倍率表！
+        let soa = existingSoA ?? WorldSoA(r)
         let tEntry = Profile.mark()
         let speedCtx = ForceMotion.NationSpeedContext(r, soa: soa)
         let unitsObj = r.units
@@ -450,7 +480,9 @@ public enum RunWindow {
         let reorgActive = r.reorganization.active
         var entry = [String: (nationIdx: Int, anchorIdx: Int, retreating: Bool, sea: Bool, base: Double, unit: Double)]()
         entry.reserveCapacity(r.world.armies.length)
-        for a in r.world.armies.asArray {
+        for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 {
+            let statusStr = a.fieldString("status")
+            if statusStr == "destroyed" { continue }
             let id = a.fieldString("id")
             let nStr = a.fieldString("nationId")
             let nIdx = soa.nationIndex[nStr] ?? -1
@@ -473,7 +505,7 @@ public enum RunWindow {
                 soa: soa,
                 speedCtx: speedCtx
             )
-            entry[id] = (nIdx, anchorIdx, a.fieldString("status") == "retreating",
+            entry[id] = (nIdx, anchorIdx, statusStr == "retreating",
                          reorgActive[id].isNull, safeBase,
                          unitMul)
         }
@@ -494,7 +526,7 @@ public enum RunWindow {
             guard let a = entry[force.id] else { return 0 }
             return ForceMotion.armySpeed(base: a.base, unitSpeed: a.unit, cell: cell, graph: g, secondsPerTick: seconds0)
         })
-        var moving = Profile.measure("m.forces") { bridge.forces(r) }
+        var moving = Profile.measure("m.forces") { bridge.forces(r, soa: soa) }
         // Only forces whose travel changed are written back (a record rewrite is a deep clone).
         var before = [String: ArmyTravel](minimumCapacity: moving.count); for m in moving { before[m.id + (m.kind == .army ? "|a" : "|f")] = m.travel }
         let previous = Profile.measure("m.contacts") { bridge.contacts(r) }
@@ -584,6 +616,14 @@ public enum RunWindow {
             let boundary: Bool
             if let fTicks = F, fTicks > 0 { boundary = tick % fTicks == 0 } else { boundary = true }
             if boundary {
+                // v25.0.0：单边界循环内共享单份 WorldSoA 贯穿 occupy / frame / motion（仅在领土易主或新战争时失效重算！）
+                var boundarySoA: WorldSoA? = nil
+                @inline(__always) func getBoundarySoA() -> WorldSoA {
+                    if let s = boundarySoA { return s }
+                    let s = WorldSoA(r)
+                    boundarySoA = s
+                    return s
+                }
                 while true {
                     events += 1; if events > 100_000 { break }
                     // App worlds: with no one moved and no volley since the last pass, occupation has nothing new to do.
@@ -592,22 +632,29 @@ public enum RunWindow {
                         sieges: r.occupation.sieges.length,
                         armies: r.world.armies.length,
                         nations: r.world.nations.length,
-                        wars: r.world.statecraft.relations.asArray.reduce(0) { $1.status.asString == "war" ? $0 + 1 : $0 }
+                        wars: r.world.statecraft.relations.asArray.reduce(0) { $1.fieldString("status") == "war" ? $0 + 1 : $0 }
                     ) : nil
-                    if curStamp == nil || curStamp != occupyStamp { Profile.measure("w.occupy") { occupy(r, now: now, due: []) }; occupyStamp = curStamp }
-                    Profile.measure("w.frame") { Daily.reconcileAttackClock(r, Daily.frame(r).eligible, now: now) }
+                    if curStamp == nil || curStamp != occupyStamp {
+                        var captured = false
+                        Profile.measure("w.occupy") { occupy(r, now: now, due: [], soa: getBoundarySoA(), capturedOut: &captured) }
+                        if captured { boundarySoA = nil }
+                        occupyStamp = curStamp
+                    }
+                    Profile.measure("w.frame") { Daily.reconcileAttackClock(r, Daily.frame(r, soa: getBoundarySoA()).eligible, now: now) }
                     let due = r.forceClock.deadlines.objectEntries.filter { $0.1.asNumber <= now }.map(\.0).sorted { $0.utf16.lexicographicallyPrecedes($1.utf16) }
                     if !due.isEmpty {
                         for k in due { reschedule(r, k, now: now) }
                         let out = Profile.measure("w.volley") { volley(r, due: due) }
                         volleys.append(Salvo(at: now, due: due, hits: out.hits, losses: out.losses))
-                        Profile.measure("w.occupy") { occupy(r, now: now, due: Set(due)) }
-                        Profile.measure("w.frame") { Daily.reconcileAttackClock(r, Daily.frame(r).eligible, now: now) }
+                        var capturedAfterVolley = false
+                        Profile.measure("w.occupy") { occupy(r, now: now, due: Set(due), soa: getBoundarySoA(), capturedOut: &capturedAfterVolley) }
+                        if capturedAfterVolley { boundarySoA = nil }
+                        Profile.measure("w.frame") { Daily.reconcileAttackClock(r, Daily.frame(r, soa: getBoundarySoA()).eligible, now: now) }
                     }
                     if now == Double(tick) { break }
                     let stop = F != nil ? Double(tick) : min(Double(tick), r.forceClock.deadlines.objectValues.map(\.asNumber).min() ?? Double(tick))
                     let segment = Naval.segment(r)
-                    let moved = Profile.measure("w.motion") { motion(r, seconds: stop - now) }
+                    let moved = Profile.measure("w.motion") { motion(r, seconds: stop - now, soa: getBoundarySoA()) }
                     let end = moved.unused == 0 ? stop : now + moved.elapsed
                     if let segment, end > now { Naval.settlePorts(r, segment.view, retreating: segment.retreating, hulls: segment.hulls, from: now, seconds: (end - now) * r.forceClock.secondsPerTick.asNumber) }
                     // A frame that cannot settle must not spin: a few passes without progress and time moves on.

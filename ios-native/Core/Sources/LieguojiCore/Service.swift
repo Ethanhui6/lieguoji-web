@@ -182,6 +182,47 @@ public final class EngineService {
         slimFramesSinceFullStatic = 0
     }
 
+    /// v25.0.0：进程内零 JSON / 零二进制编解码直传通道（`LGDS` 12 字节令牌）。
+    /// 本机模式下 `EngineService.handle` 收到 `directState: true` 时免去 `JSONEncoder`/`JSONDecoder` 往返与后台线程切换，直接零开销移交 `GameState`！
+    private static let directStateMagic: [UInt8] = [0x4C, 0x47, 0x44, 0x53] // "LGDS"
+    private static let directStateLock = NSLock()
+    private static var directStateSeq: UInt64 = 1
+    private static var directStateOrder: [UInt64] = []
+    private static var directStateStash: [UInt64: GameState] = [:]
+
+    public static func boxDirectState(_ gs: GameState) -> Data {
+        directStateLock.lock()
+        let token = directStateSeq
+        directStateSeq &+= 1
+        if directStateSeq == 0 { directStateSeq = 1 }
+        directStateStash[token] = gs
+        directStateOrder.append(token)
+        if directStateOrder.count > 12 {
+            let evicted = directStateOrder.removeFirst()
+            directStateStash.removeValue(forKey: evicted)
+        }
+        directStateLock.unlock()
+        var out = Data(capacity: 12)
+        out.append(contentsOf: directStateMagic)
+        var le = token.littleEndian
+        withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
+        return out
+    }
+
+    public static func takeDirectState(_ data: Data) -> GameState? {
+        guard data.count == 12 else { return nil }
+        let s = data.startIndex
+        guard data[s] == directStateMagic[0], data[s + 1] == directStateMagic[1],
+              data[s + 2] == directStateMagic[2], data[s + 3] == directStateMagic[3] else { return nil }
+        let raw = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: UInt64.self) }
+        let token = UInt64(littleEndian: raw)
+        directStateLock.lock()
+        let hit = directStateStash.removeValue(forKey: token)
+        if let idx = directStateOrder.firstIndex(of: token) { directStateOrder.remove(at: idx) }
+        directStateLock.unlock()
+        return hit
+    }
+
     public struct Reply {
         public var ok = true
         public var reason = ""
@@ -190,6 +231,8 @@ public final class EngineService {
         public var strings: [String]?
         public var text: String?
         public var points: [[Double]]?
+        /// v25.0.0：进程内零序列化直传 `GameState`（本机指令与单元测试可直接读取，不参与网络线协议）。
+        public var gameState: GameState?
         public init(ok: Bool = true, reason: String = "", data: Data? = nil) { self.ok = ok; self.reason = reason; self.data = data }
 
         public func header() -> Data {
@@ -569,9 +612,14 @@ public final class EngineService {
             guard let out else { return Reply(ok: false, reason: "世界尚未载入。") }
             if !out.ok { return Reply(ok: false, reason: out.reason, data: nil) }
             if bool("withoutState") { return Reply(ok: true, reason: out.reason, data: nil) }
-            // v12.0.0/v16.8.0：隔离 command() 与 SimStreamer 的差量基线，支持 LGB3 全二进制指令回包（体积直降 >90%，客户端 <0.05ms 解码！）
+            // v12.0.0/v16.8.0/v25.0.0：本机直传零 JSON (`directState`)；远端隔离 SimStreamer 差量基线并支持 LGB3 全二进制指令回包
             guard let e = engine else { return Reply(ok: true, reason: out.reason, data: nil) }
             let gs = e.gameState(includeLabels: labelsDue(e, stepping: false), slim: bool("slim"))
+            if bool("directState") {
+                var r = Reply(ok: true, reason: out.reason, data: Self.boxDirectState(gs))
+                r.gameState = gs
+                return r
+            }
             let encoded = bool("binary")
                 ? Profile.measure("s.bin") { BinaryStateWire.encode(gs) }
                 : Profile.measure("s.json") { (try? JSONEncoder().encode(gs)) ?? Data() }
@@ -667,7 +715,14 @@ public final class EngineService {
         case "step":
             if let e = engine { advanceDays(e, days: max(1, int("days"))) }
             return data(engine == nil ? nil : state(stepping: true, slim: bool("slim"), binary: bool("binary")))
-        case "state": return data(engine == nil ? nil : state(stepping: false, slim: bool("slim"), binary: bool("binary")))
+        case "state":
+            if bool("directState"), let e = engine {
+                let gs = e.gameState(includeLabels: labelsDue(e, stepping: false), slim: bool("slim"))
+                var r = Reply(ok: true, reason: "", data: Self.boxDirectState(gs))
+                r.gameState = gs
+                return r
+            }
+            return data(engine == nil ? nil : state(stepping: false, slim: bool("slim"), binary: bool("binary")))
         case "order": return command(engine?.order(armyId: str("armyId"), provinceIndex: int("province")))
         case "retreat": return command(engine?.order(armyId: str("armyId"), provinceIndex: int("province"), retreat: true))
         case "politics": return command(engine?.politics(declare: bool("declare"), int("a"), int("b")))

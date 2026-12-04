@@ -20,8 +20,11 @@ public enum Armies {
         // path each time was the largest share of a day on maps of a few hundred armies.
         if spaceWorld?.ref !== r { spaceCache = [:]; spaceWorld = WeakBox(r) }
         let provinces = r.world.provinces
-        for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
-            let id = a.id.asString, t = r.armyPositions.records[id]
+        let armiesArr = r.world.armies.asArray
+        out.reserveCapacity(armiesArr.count)
+        let records = r.armyPositions.records
+        for a in armiesArr where a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" {
+            let id = a.fieldString("id"), t = records[id]
             let cell: Int
             if let c = spaceCache[id], c.record === t { cell = c.cell }
             else { cell = bridge.graph.location(bridge.travel(t)).cell; spaceCache[id] = (t, cell) }
@@ -77,28 +80,64 @@ public enum Armies {
         let mid = values.count >> 1
         return values.count % 2 == 1 ? values[mid] : (values[mid - 1] + values[mid]) / 2
     }
+    private struct TerrainHarshInfo {
+        let harsh: Bool
+        let isTundra11: Bool
+        let mountain: Bool
+    }
+    private static var terrainHarshCache: (provinces: WeakBox<JS>, map: [String: TerrainHarshInfo])?
+    private static func terrainHarshInfo(_ r: JS, provinceId: String) -> TerrainHarshInfo? {
+        let tc = r.terrainContext
+        guard !tc.isNull else { return nil }
+        let provs = tc.provinces
+        guard !provs.isNull else { return nil }
+        if let hit = terrainHarshCache, hit.provinces.ref === provs {
+            return hit.map[provinceId]
+        }
+        var built = [String: TerrainHarshInfo](minimumCapacity: provs.objectCount)
+        provs.forEachEntry { pid, land in
+            if land.isNull { return }
+            var main = 4
+            if !land.biomes.isNull {
+                let arr = land.biomes.asArray
+                if !arr.isEmpty {
+                    var bestIdx = 0
+                    var bestVal = arr[0].asNumber
+                    for i in 1..<arr.count {
+                        let v = arr[i].asNumber
+                        if v > bestVal { bestVal = v; bestIdx = i }
+                    }
+                    main = bestIdx
+                }
+            }
+            let harsh = (main == 1 || main == 2 || main == 10 || main == 11)
+            built[pid] = TerrainHarshInfo(harsh: harsh, isTundra11: main == 11, mountain: land.mountain.isTruthy)
+        }
+        terrainHarshCache = (WeakBox(provs), built)
+        return built[provinceId]
+    }
     /// 州郡地理与人口密度权重（用于遏制西伯利亚/撒哈拉/青藏等广袤低密度地带仅靠面积无限爆兵）。
     private static func provinceDensityFactor(_ r: JS, provinceId: String, population: Double, medianPop: Double) -> Double {
         let popRatio = population / max(1.0, medianPop)
         var factor = max(0.55, min(1.28, 0.72 + popRatio * 0.28))
-        if !r.terrainContext.isNull && !r.terrainContext.provinces.isNull {
-            let land = r.terrainContext.provinces[provinceId]
-            if !land.isNull {
-                let ratios = land.biomes.isNull ? [] : land.biomes.asArray.map(\.asNumber)
-                let main = ratios.indices.max { ratios[$0] < ratios[$1] } ?? 4
-                let harsh = (main == 1 || main == 2 || main == 10 || main == 11)
-                if harsh && popRatio < 1.1 {
-                    factor *= (main == 11 ? 0.58 : 0.68)
-                } else if land.mountain.isTruthy && popRatio < 0.85 {
-                    factor *= 0.82
-                }
+        if let info = terrainHarshInfo(r, provinceId: provinceId) {
+            if info.harsh && popRatio < 1.1 {
+                factor *= (info.isTundra11 ? 0.58 : 0.68)
+            } else if info.mountain && popRatio < 0.85 {
+                factor *= 0.82
             }
         }
         return max(0.35, min(1.32, factor))
     }
-    /// 核算某国常备军团编制上限（App 模式以工业指数、人口密度与动员法案取代纯领土面积，彻底避免俄/苏西伯利亚面积碾压）。
-    public static func maxArmiesCap(_ r: JS, nationId id: String) -> Int {
-        let land = r.world.provinces.asArray.filter { $0.controller.optionalString == id && $0.legalOwner.optionalString == id }
+    /// v25.0.0：接收月结预建的 `land`/`medianPop`/`scById`，彻底消除 `muster()` 对 27+ 国重复全图筛选、排序与地形扫描的月结卡顿！
+    private static func maxArmiesCapFast(
+        _ r: JS,
+        nationId id: String,
+        land: [JS],
+        medianPop med: Double,
+        scById: [String: JS],
+        totalProvinces: Int
+    ) -> Int {
         guard !land.isEmpty else { return 0 }
         let app = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
         if !app {
@@ -109,13 +148,10 @@ public enum Armies {
             let mobMult = NuclearWarfare.mobilization(r, nationId: id).milProdMult
             return max(1, Int((explicitCap * mobMult).rounded()))
         }
-        let med = median(r)
-        var stockById = [String: Double]()
-        for s in r.world.statecraft.provinces.asArray { stockById[s.provinceId.asString] = s.population.asNumber }
         var effectiveLand = 0.0
         for p in land {
-            let pid = p.id.asString
-            let pop = stockById[pid] ?? med
+            let pid = p.fieldString("id")
+            let pop = scById[pid]?.fieldNumber("population") ?? med
             effectiveLand += provinceDensityFactor(r, provinceId: pid, population: pop, medianPop: med)
         }
         // 广土递减收益：超过 14 个等效州后边际增幅折减 55%，确保稠密工业国质量与规模不输广袤荒原大国
@@ -125,8 +161,27 @@ public enum Armies {
         let mobMult = NuclearWarfare.mobilization(r, nationId: id).milProdMult
         let greatPowerBoost = indIdx >= 1.8 ? 1.25 : (indIdx >= 1.35 ? 1.12 : 1.0)
         let powerFactor = max(0.45, min(2.85, (0.55 + 0.45 * indIdx) * mpScale * mobMult * greatPowerBoost))
-        let scale = min(1, (80 / Double(max(80, r.world.provinces.length))).squareRoot())
+        let scale = min(1, (80 / Double(max(80, totalProvinces))).squareRoot())
         return max(1, Int((dampedLand * f(Tuning.current.armiesPerProvince * scale) * powerFactor).rounded(.down)))
+    }
+    /// 核算某国常备军团编制上限（App 模式以工业指数、人口密度与动员法案取代纯领土面积，彻底避免俄/苏西伯利亚面积碾压）。
+    public static func maxArmiesCap(_ r: JS, nationId id: String) -> Int {
+        let allProvs = r.world.provinces.asArray
+        let land = allProvs.filter { $0.controller.optionalString == id && $0.legalOwner.optionalString == id }
+        guard !land.isEmpty else { return 0 }
+        let app = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+        if !app {
+            return max(1, Int((Double(land.count) * f(2.0 / 3.0)).rounded(.down)))
+        }
+        if !r.regimes.historicalPower.isNull, let explicitCap = r.regimes.historicalPower[id].maxArmies.optionalNumber, explicitCap > 0 {
+            let mobMult = NuclearWarfare.mobilization(r, nationId: id).milProdMult
+            return max(1, Int((explicitCap * mobMult).rounded()))
+        }
+        let med = median(r)
+        let scProvs = r.world.statecraft.provinces.asArray
+        var scById = [String: JS](minimumCapacity: scProvs.count)
+        for s in scProvs { scById[s.fieldString("provinceId")] = s }
+        return maxArmiesCapFast(r, nationId: id, land: land, medianPop: med, scById: scById, totalProvinces: allProvs.count)
     }
     public static func strength(_ r: JS, _ home: String) -> Int {
         let med = median(r)
@@ -200,12 +255,12 @@ public enum Armies {
     }
 
     // MARK: Monthly muster (musterMonth47)
-    public static func muster(_ r: JS) {
+    public static func muster(_ r: JS, soa existingSoA: WorldSoA? = nil) {
         let day = r.world.day.asInt, month = day / 30
         if day % 30 != 0 || r.dailyEconomy.lastMusterMonth.asInt >= month { return }
         Wars.reconcileCore(r)
-        // v16.5.0：单次构建 WorldSoA + 预分桶全图州属、在世常备军与驻军索引，将 40 国 × 835 州 × 400 军 O(N·P·A) 降至 O(P + A)（提速 >20×！）
-        let soa = WorldSoA(r)
+        // v16.5.0/v25.0.0：复用 WorldSoA + 预分桶全图州属、在世常备军与驻军索引，将 40 国 × 835 州 × 400 军 O(N·P·A) 降至 O(P + A)！
+        let soa = existingSoA ?? WorldSoA(r)
         @inline(__always) func atWar(_ a: String, _ b: String) -> Bool { soa.isAtWar(a, b) }
         func alive(_ a: JS) -> Bool { a.troops.asNumber > 0 && a.status.asString != "destroyed" }
         let allProvinces = r.world.provinces.asArray
@@ -277,7 +332,7 @@ public enum Armies {
             let globalCap = (bigAppMap && warNow) ? min(Tuning.current.armyCap, baseGlobalCap + 90) : baseGlobalCap
             let cap: Int
             if regimesOn {
-                cap = maxArmiesCap(r, nationId: id)
+                cap = maxArmiesCapFast(r, nationId: id, land: land, medianPop: medPop, scById: scById, totalProvinces: allProvinces.count)
             } else {
                 let scale = app ? min(1, (80 / Double(max(80, allProvinces.count))).squareRoot()) : 1
                 cap = land.isEmpty ? 0 : max(1, Int((Double(land.count) * f(app ? Tuning.current.armiesPerProvince * scale : 2.0 / 3.0)).rounded(.down)))

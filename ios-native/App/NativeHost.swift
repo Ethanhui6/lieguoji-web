@@ -1853,6 +1853,9 @@ actor NativeHost {
         if remote != nil && serverSupportsLZ4 {
             return await call("state", ["binary": true]).data
         }
+        if remote == nil {
+            return await call("state", ["directState": true]).data
+        }
         return await call("state").data
     }
     func localDayForTour() -> Int? {
@@ -1864,6 +1867,8 @@ actor NativeHost {
         if remote != nil && serverSupportsLZ4 && reqArgs["slim"] == nil && reqArgs["withoutState"] == nil {
             reqArgs["slim"] = true
             reqArgs["binary"] = true
+        } else if remote == nil && reqArgs["withoutState"] == nil {
+            reqArgs["directState"] = true
         }
         let r = await call(name, reqArgs)
         return (r.ok, r.reason, r.data)

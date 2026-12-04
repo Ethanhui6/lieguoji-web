@@ -76,7 +76,9 @@ public struct ContactMotion {
 
     struct Position { let point: TravelPoint; let cell: Int }
     func positions(_ forces: [MovingForce]) -> [String: Position] {
-        var out = [String: Position](); for f in forces { let l = graph.location(f.travel); out[f.key] = Position(point: l.point, cell: l.cell) }; return out
+        var out = [String: Position](minimumCapacity: forces.count)
+        for f in forces { let l = graph.location(f.travel); out[f.key] = Position(point: l.point, cell: l.cell) }
+        return out
     }
     /// The area a cell lies in as a number (a land province's index, or −1 − its sea region), for
     /// grouping forces each step without building every force's area name (the name is built only for
@@ -89,10 +91,26 @@ public struct ContactMotion {
         let q = Int(graph.provinces[cell])
         return q >= 0 ? "land/" + rules.provinceID(q) : "sea/\(rules.seaRegion(Int(graph.faces[cell])))"
     }
+    /// v25.0.0：零 Foundation NSString 桥接的纯 Swift UTF-8 快速转义键，消灭 `replacingOccurrences` 堆分配。
+    private static func appendEscapedJSON(_ x: String, to out: inout [UInt8]) {
+        out.append(0x22) // "
+        for b in x.utf8 {
+            if b == 0x5C || b == 0x22 { out.append(0x5C) }
+            out.append(b)
+        }
+        out.append(0x22)
+    }
     static func pairKey(_ a: String, _ b: String) -> String {
-        let s = [a, b].sorted { $0.utf16.lexicographicallyPrecedes($1.utf16) }
-        func json(_ x: String) -> String { "\"" + x.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
-        return "[" + json(s[0]) + "," + json(s[1]) + "]"
+        let first: String, second: String
+        if b.utf16.lexicographicallyPrecedes(a.utf16) { first = b; second = a } else { first = a; second = b }
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(first.utf8.count + second.utf8.count + 16)
+        bytes.append(0x5B) // [
+        appendEscapedJSON(first, to: &bytes)
+        bytes.append(0x2C) // ,
+        appendEscapedJSON(second, to: &bytes)
+        bytes.append(0x5D) // ]
+        return String(decoding: bytes, as: UTF8.self)
     }
     func pair(_ a0: String, _ b0: String, _ p: [String: Position], _ area: String) -> ForceContact {
         var a = a0, b = b0
@@ -240,8 +258,12 @@ public struct ContactMotion {
         // The phase keeps the forces in collation order of their keys.
         let order = Profile.measure("a.sort") { () -> [Int] in
             guard rules.physicalContact else { return input.indices.sorted { Collate.less(input[$0].key, input[$1].key) } }
+            if let c = ContactMotion.orderCache, c.keys.count == input.count {
+                var same = true
+                for i in 0..<input.count where c.keys[i] != input[i].key { same = false; break }
+                if same { return c.order }
+            }
             let keys = input.map(\.key)
-            if let c = ContactMotion.orderCache, c.keys == keys { return c.order }
             let sorted = input.indices.sorted { Collate.less(keys[$0], keys[$1]) }
             ContactMotion.orderCache = (keys, sorted)
             return sorted

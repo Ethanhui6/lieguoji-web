@@ -4,6 +4,11 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("25.0.0", [
+            "【核心推演深度重构 · 单日与跨月结全面提速（100% 保持确定性与 Golden 逐位一致）】对 `JSValue` 热路径全面内联与零二次分配（新增 `fieldInt`/`fieldBool`/`objectCount`/`forEachValue` 与单遍 `objectValues`）；`WorldSoA` 引入静态拓扑指针快速命中并在 `RunWindow.advance` 与 `Daily.settle` 内跨阶段共享单份 `WorldSoA` 与 `Armies.space`；`RunWindow.occupy` 实装单攻城方逐位等价零 `provinceCombat` 快路径与惰性 `SupplyContext`；`ForceBridge` 批量加锁替代每帧 500 次 NSLock；`Combat.pairKey` 移除 Foundation 桥接；`DiplomacyBridge` 改为真惰性构建并单遍预索引同盟/宗主；`Nobility` 实装 O(1) 特质字典与按性别分桶适婚池；`Armies.muster` 与 `Daily.fiscalMonth` 缓存静态地形与财政元数据，彻底消除 30 日月结瞬时卡顿。",
+            "【本机全量指令零 JSON 往返 × `NativeView` 驻军视图 O(1) 缓存】新增进程内 12 字节 `LGDS` 直传通道（`EngineService.boxDirectState` / `takeDirectState`），本机模式下全部 83 项玩家指令（下令、撤退、宣战、外交、内政、微操、破封锁）与状态拉取彻底跳过 `JSONEncoder`/`JSONDecoder` 与后台线程切换，点击即落零卡顿；`NativeView.gameState` 前置单次 `WorldSoA`、引入 `Regimes.armyGroupsSnapshot` 单锁整表快照与本国静止驻军 `armyViewCache` 缓存（冷热全字段零偏差校验）。",
+            "【`LGST v3` 缓存静态块极速本地存档（自动存盘提速 >80%、消除 66MB 峰值）】升级 `NativeEngine.saveCompressed()` 为 `LGC2` + `LGST v3`（行军图 Float32 v2 + 二进制国名网 + `mapJSON` 静态块仅编码压缩一次常驻 ~4–5MB 缓存，后续每次自动存盘与暂停存盘仅序列化压缩动态 `run`，彻底根治推演中途自动存盘卡顿），同时 100% 向下兼容全部历代 JSON 与 LZ4 存档，且在重算气候 `reclimate()` 时自动失效更新；精修水师破封锁按钮文案为单行清晰排布。",
+        ]),
         ("24.0.0", [
             "【核心推演与渲染性能全面重构（大幅压缩单日耗时）】在 App 模式下全面启用 `nationTechCache`、3 日 `nationDisplayCache`、O(1) 行军航路合同缓存 `pathContractCache`、单帧 `ForceBridge.forcesCache` 与 `WorldSoA` 战态直传、120-tick 整日步进、无战和平零分配 `occupy` 快路径、本国驻军 `ArmyTactics` 零 BFS 快路径、同日共享 `DiplomacyBridge.scheduleWorldCache` 与 `Nobility` 适婚名录预构建，在 100% 保持确定性与全量 Golden 零回归下显著压低单日推演与状态构建耗时。",
             "【根治「开局点右下角开始无反应」「推演中途频繁意外暂停且点开始无效」与读档异常】全面修复本地与云端开局/局内启停死锁：延后并合并开局落盘（取消 t=1.5s 双次 66MB 序列化抢占）；修复 `continueGame`/`importSave` 误将 `LGCZ` 压缩存档送入旧网页引擎的致命 Bug；`play()` 现支持自动清除残留任务/已批阅事件遮罩、自动重同步 `nativeRevision`（最多 6 次重试）并检测引擎隐式停滞自动恢复；默认关闭「打开面板自动暂停」，已自动裁决历史新闻改走顶部非阻塞快讯条；增大横竖屏朱印启停按钮至 ≥44pt 命中区并消除视图重建丢点击。",

@@ -367,7 +367,7 @@ public enum ArmyOrders {
     }
 
     // MARK: Enemies (regularCampaigns47, stateBorderReader55)
-    static func enemies(_ r: JS, _ nation: String, idToNation preIdToNation: [Int: String]? = nil, nationToId preNationToId: [String: Int]? = nil) -> [(nation: String, campaign: Int)] {
+    static func enemies(_ r: JS, _ nation: String, idToNation preIdToNation: [Int: String]? = nil, nationToId preNationToId: [String: Int]? = nil, soa: WorldSoA? = nil) -> [(nation: String, campaign: Int)] {
         let own: Int
         let idToNation: [Int: String]
         if let m1 = preIdToNation, let m2 = preNationToId {
@@ -391,10 +391,13 @@ public enum ArmyOrders {
         // 到第十余年几乎每个大国都挂着几场打不完的内战，又因“在战”与“兵力被牵制”不再对外宣战，全图停摆。
         let rebels = !r.regimes.isNull && r.regimes.enabled.isTruthy
         for c in r.nativeWars.campaigns.asArray where c.endedTick.isNull && (rebels || !c.internal.isTruthy) {
-            guard let p = c.participants.asArray.first(where: { $0.stateId.asInt == own }) else { continue }
-            for e in c.participants.asArray where e.side.asInt != p.side.asInt {
+            let parts = c.participants.asArray
+            guard let p = parts.first(where: { $0.stateId.asInt == own }) else { continue }
+            let mySide = p.side.asInt
+            for e in parts where e.side.asInt != mySide {
                 guard let id = idToNation[e.stateId.asInt] else { continue }
-                if RunWindow.atWar(r, nation, id) && !out.contains(where: { $0.nation == id }) { out.append((id, c.id.asInt)) }
+                let warring = soa?.isAtWar(nation, id) ?? RunWindow.atWar(r, nation, id)
+                if warring && !out.contains(where: { $0.nation == id }) { out.append((id, c.id.asInt)) }
             }
         }
         return out
@@ -598,13 +601,13 @@ public enum ArmyOrders {
         var enemyMaps = [String: [(nation: String, campaign: Int)]]()
         func enemiesOf(_ n: String) -> [(nation: String, campaign: Int)] {
             if let v = enemyMaps[n] { return v }
-            let v = enemies(r, n, idToNation: warIdToNation, nationToId: warNationToId)
+            let v = enemies(r, n, idToNation: warIdToNation, nationToId: warNationToId, soa: batchSoA)
             enemyMaps[n] = v
             return v
         }
         // Read once for the whole batch: every army, location, province owner and the states present in
         // each province used to be rescanned for every army (armies × provinces × armies a day).
-        let provinceList = r.world.provinces.asArray, provinceAt = RunWindow.provinceIndexById(r)
+        let provinceList = r.world.provinces.asArray, provinceAt = batchSoA.provIndex
         // v20.0.0：单次构建各国都城所在州索引表与战前预警州缓存，消除 chooseIdle 逐军扫描 cities/nations 与重复遍历历史事件！
         var nationCapProvIdx = [String: Int](minimumCapacity: r.world.nations.length)
         do {

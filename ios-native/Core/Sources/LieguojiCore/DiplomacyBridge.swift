@@ -7,7 +7,9 @@ import Foundation
 public enum DiplomacyBridge {
     static let f = Native.fr
     static let polities = ["Kingdom", "Empire", "Federation", "Republic", "Tribal", "Theocracy"]
+    static let polityIndex: [String: Int] = Dictionary(uniqueKeysWithValues: polities.enumerated().map { ($0.element, $0.offset) })
     static let cultures = ["chinese", "japanese", "english", "arab", "roman", "french", "german", "greek", "persian", "slavic", "norse", "indian", "korean", "mongol", "turkic", "egyptian", "spanish", "italian", "vietnamese", "tibetan", "hungarian", "polish", "portuguese", "dutch", "aztec", "inca"]
+    static let cultureIndex: [String: Int] = Dictionary(uniqueKeysWithValues: cultures.enumerated().map { ($0.element, $0.offset) })
     /// Wars and losses follow-up after a declaration (reconcileWar26 + reconcileLosses), set by the engine.
     public static var reconcileWarPlans: ((JS) -> Void)?
 
@@ -55,8 +57,9 @@ public enum DiplomacyBridge {
         }
         reconciledCache = (WeakRun(r), endedCount, done)
     }
-    /// v24.0.0：单日外交调度缓存（同一 `schedule(r)` 内多国同日唤醒时复用 `DiplomacyWorld` 静态快照，
-    /// 任一同盟/宣战/关系变更即自动失效重算，100% 保持逐字节黄金等价并大幅削减 `p.schedule` 耗时！）。
+    /// v24.0.0/v25.0.0：单日外交调度惰性缓存（仅在确实进入 `evaluateAlliance`/`evaluateDeclaration` 时按需构建 `DiplomacyWorld`，
+    /// 史实路线与永久中立国直接零开销跳过；同日多国唤醒时复用静态快照，任一同盟/宣战/关系变更即自动失效重算，100% 保持逐字节黄金等价！）。
+    static var scheduleCacheActive = false
     static var scheduleWorldCache: (weakRun: WeakRun, world: DiplomacyWorld)?
     static func cachedWorld(_ r: JS) -> DiplomacyWorld {
         if let c = scheduleWorldCache, c.weakRun.ref === r {
@@ -67,12 +70,16 @@ public enum DiplomacyBridge {
             w.draws = s.draws.asInt
             return w
         }
-        return world(r)
+        let built = world(r)
+        if scheduleCacheActive {
+            scheduleWorldCache = (WeakRun(r), built)
+        }
+        return built
     }
     static func updateCachedWorld(_ r: JS, _ w: DiplomacyWorld, mutated: Bool) {
         if mutated {
             scheduleWorldCache = nil
-        } else if scheduleWorldCache?.weakRun.ref === r {
+        } else if scheduleCacheActive, scheduleWorldCache?.weakRun.ref === r {
             scheduleWorldCache = (WeakRun(r), w)
         }
     }
@@ -81,29 +88,29 @@ public enum DiplomacyBridge {
         reconcile(r)
         let s = r.nativeDiplomacy
         if r.world.day.asInt == s.lastDay.asInt { return }
-        let m = month(r), live = Set(r.world.provinces.asArray.map(\.controller.asString))
-        if m != s.month.asInt { s.month = JS(m); for n in r.world.nations.asArray where live.contains(n.id.asString) { s.nations[n.id.asString].updateDay = JS(drawDay(r)) } }
+        let m = month(r)
+        var live = Set<String>()
+        for p in r.world.provinces.asArray { live.insert(p.fieldString("controller")) }
+        let nationsArr = r.world.nations.asArray
+        if m != s.month.asInt { s.month = JS.int(m); for n in nationsArr where live.contains(n.fieldString("id")) { s.nations[n.fieldString("id")].updateDay = JS.int(drawDay(r)) } }
         s.lastDay = r.world.day.clone(); Vassals.bump(s)
+        scheduleCacheActive = true
         scheduleWorldCache = nil
-        defer { scheduleWorldCache = nil }
-        for n in r.world.nations.asArray {
-            let id = n.id.asString, d = s.nations[id]
-            if !live.contains(id) || d.updateDay.asInt > r.life.currentDate.day.asInt || d.updatedMonth.asInt == m { continue }
-            accumulate(d.pools, 20); d.updatedMonth = JS(m)
-            if scheduleWorldCache == nil {
-                scheduleWorldCache = (WeakRun(r), world(r))
-            } else {
+        defer { scheduleCacheActive = false; scheduleWorldCache = nil }
+        let curDay = r.life.currentDate.day.asInt
+        for (idx, n) in nationsArr.enumerated() {
+            let id = n.fieldString("id"), d = s.nations[id]
+            if !live.contains(id) || d.updateDay.asInt > curDay || d.updatedMonth.asInt == m { continue }
+            accumulate(d.pools, 20); d.updatedMonth = JS.int(m)
+            if var cached = scheduleWorldCache, cached.weakRun.ref === r, cached.world.nations.indices.contains(idx) {
                 // 仅更新唤醒国刚增长的 pools（其余国家与关系完全未变）
-                if let idx = r.world.nations.asArray.firstIndex(where: { $0.id.asString == id }),
-                   var w = scheduleWorldCache?.world, w.nations.indices.contains(idx) {
-                    w.nations[idx].pools = DiplomacyWorld.Pools(
-                        power: d.pools.power.asNumber,
-                        startWar: d.pools.startWar.asNumber,
-                        endWar: d.pools.endWar.asNumber,
-                        efficiency: d.pools.efficiency.asNumber
-                    )
-                    scheduleWorldCache = (WeakRun(r), w)
-                }
+                cached.world.nations[idx].pools = DiplomacyWorld.Pools(
+                    power: d.pools.power.asNumber,
+                    startWar: d.pools.startWar.asNumber,
+                    endWar: d.pools.endWar.asNumber,
+                    efficiency: d.pools.efficiency.asNumber
+                )
+                scheduleWorldCache = cached
             }
             update(id)
         }
@@ -113,46 +120,73 @@ public enum DiplomacyBridge {
     /// diplomacySnapshot: the typed world the declaration engine reads.
     public static func world(_ r: JS) -> DiplomacyWorld {
         let w = r.world, s = r.nativeDiplomacy
-        var index = [String: Int](), provinceIndex = [String: Int]()
-        var ownedByNation = [String: [String: JS]]()
+        let nationsArr = w.nations.asArray
+        let provsArr = w.provinces.asArray
+        var index = [String: Int](minimumCapacity: nationsArr.count), provinceIndex = [String: Int](minimumCapacity: provsArr.count)
+        var ownedByNation = [String: Set<String>]()
         var ownedKeysByNation = [String: [String]]()
-        for (i, n) in w.nations.asArray.enumerated() { index[n.id.asString] = i }
-        for (i, p) in w.provinces.asArray.enumerated() {
-            let pid = p.id.asString, ctrl = p.controller.asString
+        for (i, n) in nationsArr.enumerated() { index[n.fieldString("id")] = i }
+        for (i, p) in provsArr.enumerated() {
+            let pid = p.fieldString("id"), ctrl = p.fieldString("controller")
             provinceIndex[pid] = i
-            ownedByNation[ctrl, default: [:]][pid] = p
+            ownedByNation[ctrl, default: []].insert(pid)
             ownedKeysByNation[ctrl, default: []].append(pid)
         }
         let alliances = r.alliances.records.asArray
+        // v25.0.0：单遍预索引同盟与附庸宗主表，消除 O(N × (Al + Va)) 逐国线性查表！
+        var allianceIndexByNation = [String: Int]()
+        for (ai, rec) in alliances.enumerated() where rec.endedTick.isNull {
+            for mem in rec.members.asArray {
+                let mid = mem.asString
+                if allianceIndexByNation[mid] == nil { allianceIndexByNation[mid] = ai }
+            }
+        }
+        var overlordIndexByNation = [String: Int]()
+        let vassalsArr = r.vassals.records.asArray
+        for rec in vassalsArr where rec.endedTick.isNull {
+            let vid = rec.fieldString("vassalId")
+            if overlordIndexByNation[vid] == nil, let oi = index[rec.fieldString("overlordId")] {
+                overlordIndexByNation[vid] = oi
+            }
+        }
         let start = r.life.startDate
         let cargo = r.transports.cargo.isNull ? [] : r.transports.cargo.asArray.map(\.army)
         // 性能优化：单次扫描预聚合各国陆军兵力、舰队船数与战力，彻底消除 O(N × (P + A + F)) 重复扫描（结果逐字节一致）。
         var troopsByNation = [String: [Int]]()
         var armyPowerByNation = [String: Double]()
-        for a in w.armies.asArray where a.status.asString != "destroyed" {
-            let nid = a.nationId.asString
+        for a in w.armies.asArray where a.fieldString("status") != "destroyed" {
+            let nid = a.fieldString("nationId")
+            let tr = a.fieldNumber("troops")
             troopsByNation[nid, default: []].append(a.troops.asInt)
-            armyPowerByNation[nid] = f((armyPowerByNation[nid] ?? 0) + f(f(max(0, a.troops.asNumber)) / f(2000)))
+            armyPowerByNation[nid] = f((armyPowerByNation[nid] ?? 0) + f(f(max(0, tr)) / f(2000)))
         }
-        for a in cargo where a.status.asString != "destroyed" {
-            let nid = a.nationId.asString
+        for a in cargo where a.fieldString("status") != "destroyed" {
+            let nid = a.fieldString("nationId")
+            let tr = a.fieldNumber("troops")
             troopsByNation[nid, default: []].append(a.troops.asInt)
-            armyPowerByNation[nid] = f((armyPowerByNation[nid] ?? 0) + f(f(max(0, a.troops.asNumber)) / f(2000)))
+            armyPowerByNation[nid] = f((armyPowerByNation[nid] ?? 0) + f(f(max(0, tr)) / f(2000)))
         }
         var shipsByNation = [String: [Int]]()
         var navyPowerByNation = [String: Double]()
         if !r.navy.fleets.isNull {
-            for fl in r.navy.fleets.asArray where fl.status.asString != "lost" {
-                let nid = fl.nationId.asString
+            for fl in r.navy.fleets.asArray where fl.fieldString("status") != "lost" {
+                let nid = fl.fieldString("nationId")
+                let sh = fl.fieldNumber("ships")
                 shipsByNation[nid, default: []].append(fl.ships.asInt)
-                navyPowerByNation[nid] = f((navyPowerByNation[nid] ?? 0) + f(f(max(0, min(5, fl.ships.asNumber))) / f(5)))
+                navyPowerByNation[nid] = f((navyPowerByNation[nid] ?? 0) + f(f(max(0, min(5, sh))) / f(5)))
             }
         }
-        let nations = w.nations.asArray.map { n -> DiplomacyWorld.Nation in
-            let id = n.id.asString, d = s.nations[id], leaderId = r.people.nations[id].leaderId
-            let p = leaderId.isNull ? nil : r.people.persons[leaderId.asInt.description]
-            let alliance = Vassals.allianceOf(r, id).flatMap { a in alliances.firstIndex { $0 === a } } ?? -1
-            let lord = Vassals.overlord(r, id).flatMap { index[$0] } ?? -1
+        let peopleNations = r.people.nations
+        let peoplePersons = r.people.persons
+        let dipNations = r.diplomacy.nations
+        let civNations = r.civilization.nations
+        let upperNations = r.upperCombat.nations
+        let sNations = s.nations
+        let nations = nationsArr.map { n -> DiplomacyWorld.Nation in
+            let id = n.fieldString("id"), d = sNations[id], leaderId = peopleNations[id].leaderId
+            let p = leaderId.isNull ? nil : peoplePersons[leaderId.asInt.description]
+            let alliance = allianceIndexByNation[id] ?? -1
+            let lord = overlordIndexByNation[id] ?? -1
             // 实际掌权者 (本作规则): diplomacy is conducted by whoever governs.
             let governing = Regimes.governor(r, id)
             let leader = governing.map { g in
@@ -160,40 +194,51 @@ public enum DiplomacyBridge {
             } ?? p.map { p in
                 DiplomacyWorld.Leader(alive: p.alive.optionalBool == true, traits: p.traits.asArray.map { t in DiplomacyWorld.Trait(name: t.asString, bonus: Nobility.trait(t.asString)?.relationshipBonus.optionalNumber ?? 0) }, diplomatic: People.skills(p).diplomatic)
             }
-            let owned = ownedByNation[id] ?? [:], keys = ownedKeysByNation[id] ?? []
+            let owned = ownedByNation[id] ?? [], keys = ownedKeysByNation[id] ?? []
             var seen = Set<String>(), ordered = [String]()
-            let order = r.upperCombat.nations[id].provinceOrder
-            for pid in (order.isNull ? [] : order.asArray.map(\.asString)) where owned[pid] != nil && seen.insert(pid).inserted { ordered.append(pid) }
-            let orderedIndices = (ordered + keys.filter { !seen.contains($0) }).map { provinceIndex[$0]! }
+            let order = upperNations[id].provinceOrder
+            if !order.isNull {
+                for pidJS in order.asArray {
+                    let pid = pidJS.asString
+                    if owned.contains(pid) && seen.insert(pid).inserted { ordered.append(pid) }
+                }
+            }
+            var orderedIndices = [Int]()
+            orderedIndices.reserveCapacity(keys.count)
+            for pid in ordered { if let pi = provinceIndex[pid] { orderedIndices.append(pi) } }
+            for pid in keys where !seen.contains(pid) { if let pi = provinceIndex[pid] { orderedIndices.append(pi) } }
             let armyP = armyPowerByNation[id] ?? 0, navyP = navyPowerByNation[id] ?? 0, land = Double(keys.count)
             let str = f(f(f(f(navyP + navyP) + f(armyP + armyP)) + f(f(land) * f(5))) + f(1))
-            return DiplomacyWorld.Nation(id: r.people.nations[id].id.asInt, provinces: orderedIndices, overlord: lord, auto: r.diplomacy.nations[id].optionalBool == true,
-                                         expansionism: d.expansionism.asNumber, culture: (cultures.firstIndex(of: r.civilization.nations[id].cultureId.asString) ?? -1) + 1,
-                                         polity: polities.firstIndex(of: r.upperCombat.nations[id].polity.asString) ?? -1, alliance: alliance, leader: leader,
+            let pools = d.pools
+            return DiplomacyWorld.Nation(id: peopleNations[id].id.asInt, provinces: orderedIndices, overlord: lord, auto: dipNations[id].optionalBool == true,
+                                         expansionism: d.expansionism.asNumber, culture: (cultureIndex[civNations[id].cultureId.asString] ?? -1) + 1,
+                                         polity: polityIndex[upperNations[id].polity.asString] ?? -1, alliance: alliance, leader: leader,
                                          activeTime: d.activeTime.optionalNumber, passiveTime: d.passiveTime.optionalNumber,
-                                         pools: DiplomacyWorld.Pools(power: d.pools.power.asNumber, startWar: d.pools.startWar.asNumber, endWar: d.pools.endWar.asNumber, efficiency: d.pools.efficiency.asNumber),
+                                         pools: DiplomacyWorld.Pools(power: pools.power.asNumber, startWar: pools.startWar.asNumber, endWar: pools.endWar.asNumber, efficiency: pools.efficiency.asNumber),
                                          strength: str,
                                          troops: troopsByNation[id] ?? [],
                                          ships: shipsByNation[id] ?? [])
         }
         let safeRngRaw = s.rng.asNumber
         let safeRng: UInt32 = (safeRngRaw.isFinite && safeRngRaw >= Double(Int64.min) && safeRngRaw <= Double(Int64.max)) ? UInt32(truncatingIfNeeded: Int64(safeRngRaw)) : 0
+        let sovProvs = r.sovereignty.provinces
+        let upperProvs = r.upperCombat.provinces
         return DiplomacyWorld(gameTime: r.life.gameTime.asNumber, originTime: s.originTime.asNumber, secondsPerDay: r.life.secondsPerDay.asNumber,
                               start: DiplomacyWorld.Start(year: start.year.asInt, month: start.month.asInt, day: start.day.asInt), day: w.day.asInt, worldAuto: r.diplomacy.worldAuto.isTruthy,
                               rng: safeRng, draws: s.draws.asInt, nations: nations,
-                              cultures: w.provinces.asArray.map { (cultures.firstIndex(of: r.sovereignty.provinces[$0.id.asString].mapCultureId.asString) ?? -1) + 1 },
-                              connected: w.provinces.asArray.map { r.upperCombat.provinces[$0.id.asString].connected.optionalBool == true },
+                              cultures: provsArr.map { (cultureIndex[sovProvs[$0.fieldString("id")].mapCultureId.asString] ?? -1) + 1 },
+                              connected: provsArr.map { upperProvs[$0.fieldString("id")].connected.optionalBool == true },
                               relations: s.relations.asArray.compactMap { rel -> DiplomacyWorld.Relation? in
-                                  guard let ia = index[rel.a.asString], let ib = index[rel.b.asString] else { return nil }
+                                  guard let ia = index[rel.fieldString("a")], let ib = index[rel.fieldString("b")] else { return nil }
                                   return DiplomacyWorld.Relation(a: ia, b: ib, lastWar: rel.lastWar.optionalNumber, warCount: rel.warCount.safeOptionalInt)
                               },
                               statecraft: w.statecraft.relations.asArray.compactMap { rel -> DiplomacyWorld.Statecraft? in
-                                  guard let ia = index[rel.a.asString], let ib = index[rel.b.asString] else { return nil }
-                                  return DiplomacyWorld.Statecraft(a: ia, b: ib, war: rel.status.asString == "war", truceUntilDay: rel.truceUntilDay.safeOptionalInt ?? 0)
+                                  guard let ia = index[rel.fieldString("a")], let ib = index[rel.fieldString("b")] else { return nil }
+                                  return DiplomacyWorld.Statecraft(a: ia, b: ib, war: rel.fieldString("status") == "war", truceUntilDay: rel.truceUntilDay.safeOptionalInt ?? 0)
                               },
                               alliances: alliances.map { DiplomacyWorld.Alliance(ended: !$0.endedTick.isNull, members: $0.members.asArray.compactMap { index[$0.asString] }) },
-                              vassals: r.vassals.records.asArray.filter { $0.endedTick.isNull }.compactMap { v -> [Int]? in
-                                  guard let io = index[v.overlordId.asString], let iv = index[v.vassalId.asString] else { return nil }
+                              vassals: vassalsArr.filter { $0.endedTick.isNull }.compactMap { v -> [Int]? in
+                                  guard let io = index[v.fieldString("overlordId")], let iv = index[v.fieldString("vassalId")] else { return nil }
                                   return [io, iv]
                               })
     }

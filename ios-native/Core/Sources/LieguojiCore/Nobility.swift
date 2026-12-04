@@ -9,9 +9,19 @@ public enum Nobility {
     /// Person name pools by culture: givenMale, givenFemale, houses, familyFirst, join, romanFemale.
     public static var cultures = JS.object()
     /// character-traits.json in order (the native trait pool).
-    public static var traitList = [JS]()
+    public static var traitList = [JS]() {
+        didSet {
+            var map = [String: JS](minimumCapacity: traitList.count)
+            for t in traitList {
+                let k = t.fieldString("name")
+                if !k.isEmpty && map[k] == nil { map[k] = t }
+            }
+            traitByName = map
+        }
+    }
+    private static var traitByName = [String: JS]()
     static let f = Native.fr
-    static func trait(_ name: String) -> JS? { traitList.first { $0.name.asString == name } }
+    @inline(__always) static func trait(_ name: String) -> JS? { traitByName[name] }
 
     // MARK: Random (nobilityRandom47: Unity Random.Range over the persisted family stream)
     struct Random {
@@ -96,69 +106,85 @@ public enum Nobility {
     public static func advance(_ r: JS) {
         let n = r.nobility
         if n.isNull { return }
-        var controller = [String: String]()
-        for p in r.world.provinces.asArray { controller[p.id.asString] = p.controller.asString }
-        for id in n.families.objectKeys {
-            let fam = n.families[id]; if fam.isNull { continue }
-            for p in fam.controlledProvinces.asArray.map(\.asString) {
-                let now = controller[p]!
-                if now != fam.nationId.asString && n.families.has(id) { familyLostProvince(r, id, p, now, fateWar(r, fam.nationId.asString, now)) }
+        let provsArr = r.world.provinces.asArray
+        var controller = [String: String](minimumCapacity: provsArr.count)
+        for p in provsArr { controller[p.fieldString("id")] = p.fieldString("controller") }
+        let familiesObj = n.families
+        for id in familiesObj.objectKeys {
+            let fam = familiesObj[id]; if fam.isNull { continue }
+            let ctrlProvs = fam.controlledProvinces
+            if ctrlProvs.length == 0 { continue }
+            let famNation = fam.fieldString("nationId")
+            for pJS in ctrlProvs.asArray {
+                let p = pJS.asString
+                guard let now = controller[p] else { continue }
+                if now != famNation && familiesObj.has(id) { familyLostProvince(r, id, p, now, fateWar(r, famNation, now)) }
             }
         }
         // v24.0.0：单遍构建 aliveSet 取代 O(N×P) 逐国 stateAlive 扫描（结果 100% 逐字节一致）
         let aliveSet = Set(controller.values)
-        let living = r.world.nations.asArray.map(\.id.asString).filter { aliveSet.contains($0) }
+        let living = r.world.nations.asArray.map { $0.fieldString("id") }.filter { aliveSet.contains($0) }
         for dead in n.aliveStates.asArray.map(\.asString) where !aliveSet.contains(dead) {
             guard let conqueror = lastConqueror(r, dead, living) else { continue }
-            for id in n.families.objectKeys.filter({ n.families[$0].nationId.asString == dead }) where n.families.has(id) {
+            for id in familiesObj.objectKeys.filter({ familiesObj[$0].fieldString("nationId") == dead }) where familiesObj.has(id) {
                 executeFate(r, id, decideFate(r, id, conqueror, fateWar(r, dead, conqueror)), conqueror)
             }
         }
-        n.aliveStates = .array(living.map { JS($0) })
+        n.aliveStates = .array(living.map { JS.str($0) })
         reconcileArmies(r)
         let date = r.life.currentDate, month = date.year.asInt * 12 + date.month.asInt - 1
         if month != n.month.asInt {
-            n.month = JS(month); n.monthFamilies = .array()
+            n.month = JS.int(month); n.monthFamilies = .array()
             let random = Random(n: n)
-            for (id, fam) in n.families.objectEntries where aliveSet.contains(fam.nationId.asString) { fam.updateDay = JS(random.intRange(1, 29)); n.monthFamilies.push(JS(id)) }
-            for fam in n.families.objectValues where fam.rallyCooldown.asNumber > 0 { fam.rallyCooldown = JS(max(0, fam.rallyCooldown.asNumber - 1)) }
+            familiesObj.forEachEntry { id, fam in
+                if aliveSet.contains(fam.fieldString("nationId")) {
+                    fam.updateDay = JS.int(random.intRange(1, 29)); n.monthFamilies.push(JS.str(id))
+                }
+            }
+            familiesObj.forEachValue { fam in
+                let cd = fam.fieldNumber("rallyCooldown")
+                if cd > 0 { fam.rallyCooldown = JS.num(max(0, cd - 1)) }
+            }
             if date.month.asInt % 6 == 0 && !r.foundings.isNull { monthlyChecks?(r) }
         }
         let day = date.day.asInt
-        // v24.0.0：按当日有唤醒家族时惰性预建在世适龄未婚候选池（保持 objectValues 原序），避免每人重扫数千已故/已婚/幼老人物，p.nobility 提速 >80% 且 100% 逐字节一致！
-        var cachedMarriagePool: [JS]? = nil
-        for id in n.monthFamilies.asArray.map(\.asString) {
-            let fam = n.families[id]
-            if fam.isNull || fam.updateDay.asInt != day || !r.kin.families.has(id) { continue }
+        // v24.0.0/v25.0.0：按性别分桶的惰性在世适龄未婚候选池（严格保持原序，搜索范围直降 50% 且 100% 逐字节一致！）。
+        var cachedMarriagePool: (male: [JS], female: [JS])? = nil
+        for idJS in n.monthFamilies.asArray {
+            let id = idJS.asString
+            let fam = familiesObj[id]
+            if fam.isNull || fam.fieldInt("updateDay") != day || !r.kin.families.has(id) { continue }
             updateDuration(r, fam)
-            let famAlive = aliveSet.contains(fam.nationId.asString)
+            let famAlive = aliveSet.contains(fam.fieldString("nationId"))
             if famAlive { processBirths(r, n, id); if checkExtinction(r, n, id) { continue } }
             if famAlive {
                 if cachedMarriagePool == nil {
-                    var pool = [JS]()
-                    for c in r.kin.persons.objectValues {
-                        if c.isAlive.asBool {
-                            let age = c.age.asInt
+                    var males = [JS]()
+                    var females = [JS]()
+                    r.kin.persons.forEachValue { c in
+                        if c.fieldBool("isAlive") {
+                            let age = c.fieldInt("age")
                             if age >= 18 && age <= 45 && unmarried(r, c) {
-                                pool.append(c)
+                                if c.fieldInt("gender") == 0 { males.append(c) }
+                                else { females.append(c) }
                             }
                         }
                     }
-                    cachedMarriagePool = pool
+                    cachedMarriagePool = (males, females)
                 }
-                processMarriages(r, n, id, candidatePool: cachedMarriagePool)
+                processMarriages(r, n, id, candidatePoolByGender: cachedMarriagePool)
             }
             updateInfluence(r, id, fam)
             let beforeNextPerson = r.people.nextPersonId.asInt
-            let beforePersonCount = r.kin.persons.objectKeys.count
+            let beforePersonCount = r.kin.persons.objectCount
             maintainCollateral(r, n, id)
-            if r.people.nextPersonId.asInt != beforeNextPerson || r.kin.persons.objectKeys.count != beforePersonCount {
+            if r.people.nextPersonId.asInt != beforeNextPerson || r.kin.persons.objectCount != beforePersonCount {
                 cachedMarriagePool = nil
             }
         }
         if date.month.asInt == 1 && day == 1 && n.year.asInt != date.year.asInt {
             n.year = date.year.clone()
-            for fam in n.families.objectValues { updateClaims(fam) }
+            familiesObj.forEachValue { updateClaims($0) }
         }
     }
     static func updateDuration(_ r: JS, _ fam: JS) {
@@ -284,9 +310,21 @@ public enum Nobility {
         return o
     }
     static func reconcileArmies(_ r: JS) {
-        let n = r.nobility, live = Set(r.world.armies.asArray.filter { $0.status.asString != "destroyed" }.map(\.id.asString))
-        for id in n.armies.objectKeys where !live.contains(id) { n.armies.delete(id) }
-        for a in r.world.armies.asArray where a.status.asString != "destroyed" { army(r, a.id.asString) }
+        let n = r.nobility
+        let nArmies = n.armies
+        let allArmies = r.world.armies.asArray
+        var liveCount = 0
+        for a in allArmies where a.fieldString("status") != "destroyed" {
+            liveCount += 1
+            let aid = a.fieldString("id")
+            if !nArmies.has(aid) { army(r, aid) }
+        }
+        if nArmies.objectCount > liveCount {
+            var live = Set<String>()
+            live.reserveCapacity(liveCount)
+            for a in allArmies where a.fieldString("status") != "destroyed" { live.insert(a.fieldString("id")) }
+            for id in nArmies.objectKeys where !live.contains(id) { nArmies.delete(id) }
+        }
     }
 
     // MARK: Births (civilization47-nobility-births)
@@ -415,35 +453,55 @@ public enum Nobility {
         }
         return eldest == nil || eldest!.id.asInt != p.id.asInt
     }
-    static func processMarriages(_ r: JS, _ n: JS, _ id: String, candidatePool: [JS]? = nil) {
+    static func processMarriages(_ r: JS, _ n: JS, _ id: String, candidatePoolByGender: (male: [JS], female: [JS])? = nil) {
         let k = r.kin.families[id]
-        let adults = k.memberIds.asArray.compactMap { People.person(r, $0.asInt) }.filter { $0.isAlive.asBool && $0.familyId.asInt == k.id.asInt && $0.age.asInt >= 18 && $0.age.asInt <= 45 && unmarried(r, $0) }
+        let kid = k.id.asInt
+        var adults = [JS]()
+        for mId in k.memberIds.asArray {
+            guard let p = People.person(r, mId.asInt),
+                  p.fieldBool("isAlive"),
+                  p.fieldInt("familyId") == kid else { continue }
+            let age = p.fieldInt("age")
+            if age >= 18 && age <= 45 && unmarried(r, p) { adults.append(p) }
+        }
         guard !adults.isEmpty else { return }
-        let sourcePersons = candidatePool ?? r.kin.persons.objectValues
+        let isHistorical = UnitKinds.enabled && !r.regimes.isNull && !r.regimes.historicalScenarioId.isNull
+        let kinFamilies = r.kin.families
         for p in adults {
-            if !unmarried(r, p) || !p.isAlive.asBool { continue }
-            if p.spouseId.asInt != 0 && !alive(r, p.spouseId.asInt) { p.spouseId = JS(0) }
-            let own = r.kin.families[p.familyId.asInt.description], head = !own.isNull && own.headId.asInt == p.id.asInt
-            let isHistorical = UnitKinds.enabled && !r.regimes.isNull && !r.regimes.historicalScenarioId.isNull
+            if !unmarried(r, p) || !p.fieldBool("isAlive") { continue }
+            if p.fieldInt("spouseId") != 0 && !alive(r, p.fieldInt("spouseId")) { p.spouseId = JS.int(0) }
+            let own = kinFamilies[p.fieldInt("familyId").description], head = !own.isNull && own.fieldInt("headId") == p.fieldInt("id")
             let myCulture = p.cultureName.optionalString ?? ""
-            let myState = p.stateId.asInt
+            let myState = p.fieldInt("stateId")
+            let myGender = p.fieldInt("gender")
+            let myId = p.fieldInt("id")
+            let sourcePersons: [JS]
+            if let pool = candidatePoolByGender {
+                sourcePersons = myGender == 0 ? pool.female : pool.male
+            } else {
+                sourcePersons = r.kin.persons.objectValues
+            }
             // Split for the type checker (Xcode's solver times out on the single chain).
             func eligible(_ c: JS) -> Bool {
-                if !c.isAlive.asBool || c.gender.asInt == p.gender.asInt { return false }
-                let age = c.age.asInt
-                if age < 18 || age > 45 || !unmarried(r, c) || c.id.asInt == p.id.asInt || closeRelative(p, c) { return false }
+                if !c.fieldBool("isAlive") || c.fieldInt("gender") == myGender { return false }
                 if isHistorical {
                     // 历史剧本禁止日常自动婚配把外邦异族人随机塞进本国宗室/派系（跨国王室联姻仍可通过外交指令主动缔结）
-                    if c.stateId.asInt != myState { return false }
+                    if c.fieldInt("stateId") != myState { return false }
                     let cc = c.cultureName.optionalString ?? ""
                     if !myCulture.isEmpty && !cc.isEmpty && cc != myCulture { return false }
                 }
+                let age = c.fieldInt("age")
+                if age < 18 || age > 45 || c.fieldInt("id") == myId || !unmarried(r, c) || closeRelative(p, c) { return false }
                 if !head { return true }
-                let headId: Int? = r.kin.families[c.familyId.asInt.description].headId.safeOptionalInt
-                return headId != c.id.asInt
+                let headId: Int? = kinFamilies[c.fieldInt("familyId").description].headId.safeOptionalInt
+                return headId != c.fieldInt("id")
             }
             var scored = [(Int, JS, Double)]()
-            for (i, c) in sourcePersons.filter(eligible).enumerated() { scored.append((i, c, marriageScore(r, n, p, c))) }
+            var idx = 0
+            for c in sourcePersons where eligible(c) {
+                scored.append((idx, c, marriageScore(r, n, p, c)))
+                idx += 1
+            }
             scored.sort { x, y in x.2 != y.2 ? x.2 > y.2 : x.0 < y.0 }
             let candidates = scored.prefix(10)
             for (_, c, _) in candidates { if executeMarriage(r, n, p, c) { break } }

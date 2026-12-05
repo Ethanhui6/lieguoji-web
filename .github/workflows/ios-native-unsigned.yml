@@ -253,9 +253,14 @@ jobs:
                 cat "$DATA/Documents/tour-trace.log" || true
                 cp "$DATA/Documents/tour-trace.log" shots/ || true
               fi
+              if [ -s "$DATA/Documents/crash-bt.txt" ]; then
+                echo "=== crash-bt.txt (demangled) ==="
+                xcrun swift-demangle < "$DATA/Documents/crash-bt.txt" || cat "$DATA/Documents/crash-bt.txt" || true
+                cp "$DATA/Documents/crash-bt.txt" shots/ || true
+              fi
               /usr/libexec/PlistBuddy -c 'Print :lgj.diag.lastTrail.v1' "$DATA/Library/Preferences/com.lieguoji.native.plist" 2>/dev/null || true
               /usr/libexec/PlistBuddy -c 'Print :lgj.diag.lastException.v1' "$DATA/Library/Preferences/com.lieguoji.native.plist" 2>/dev/null || true
-              xcrun simctl spawn "$UDID" log show --last 3m --predicate 'process == "LieguojiNative"' --style compact | tail -40 || true
+              xcrun simctl spawn "$UDID" log show --last 2m --predicate 'eventMessage CONTAINS "LieguojiNative" OR eventMessage CONTAINS "com.lieguoji.native"' --style compact | tail -60 || true
               IPS=$(find "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports "$HOME/Library/Logs/CoreSimulator" -maxdepth 4 \( -name '*Lieguoji*' -o -name '*.ips' \) -type f -print0 2>/dev/null | xargs -0 ls -t 2>/dev/null | head -1 || true)
               if [ -n "$IPS" ]; then
                 echo "=== Crash Report: $IPS ==="

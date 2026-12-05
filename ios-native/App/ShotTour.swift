@@ -1,6 +1,48 @@
 import SwiftUI
 import CryptoKit
+import Darwin
 import LieguojiCore
+
+private var gShotCrashFD: Int32 = -1
+
+private func shotSignalHandler(_ sig: Int32) {
+    let fd = gShotCrashFD
+    if fd >= 0 {
+        var header: (UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8) = (
+            0x53, 0x49, 0x47, 0x3D, // "SIG="
+            UInt8(48 + max(0, min(9, (sig / 10) % 10))),
+            UInt8(48 + max(0, min(9, sig % 10))),
+            0x0A, 0x0A
+        )
+        withUnsafePointer(to: &header) { p in _ = Darwin.write(fd, p, 8) }
+        var frames: (
+            UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?,
+            UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?,
+            UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?,
+            UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?,
+            UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?,
+            UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?,
+            UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?,
+            UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?
+        ) = (
+            nil, nil, nil, nil, nil, nil, nil, nil,
+            nil, nil, nil, nil, nil, nil, nil, nil,
+            nil, nil, nil, nil, nil, nil, nil, nil,
+            nil, nil, nil, nil, nil, nil, nil, nil
+        )
+        withUnsafeMutablePointer(to: &frames) { p in
+            p.withMemoryRebound(to: UnsafeMutableRawPointer?.self, capacity: 32) { raw in
+                let n = Darwin.backtrace(raw, 32)
+                if n > 0 { Darwin.backtrace_symbols_fd(raw, n, fd) }
+            }
+        }
+        Darwin.fsync(fd)
+        Darwin.close(fd)
+        gShotCrashFD = -1
+    }
+    Darwin.signal(sig, SIG_DFL)
+    Darwin.raise(sig)
+}
 
 /// The CI screenshot tour (launched with LGJ_SHOT=1 in the simulator): it starts a world at war and
 /// walks the map and every panel. Each stop leaves a marker file in Documents; the workflow takes
@@ -21,8 +63,22 @@ enum ShotTour {
     }
     static func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
 
+    private static var crashTraceInstalled = false
+    private static func installCrashTrace() {
+        guard on, !crashTraceInstalled else { return }
+        crashTraceInstalled = true
+        let url = dir.appendingPathComponent("crash-bt.txt")
+        if FileManager.default.createFile(atPath: url.path, contents: nil) {
+            gShotCrashFD = Darwin.open(url.path, O_WRONLY | O_TRUNC)
+            for sig in [SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGTRAP, SIGFPE] {
+                Darwin.signal(sig, shotSignalHandler)
+            }
+        }
+    }
+
     /// Title, then a new world; the founding is shot while it rises.
     @MainActor static func start(_ model: GameModel) async {
+        installCrashTrace()
         await wait(4)
         await shoot("01-title")
         model.tourTitle = "settings"

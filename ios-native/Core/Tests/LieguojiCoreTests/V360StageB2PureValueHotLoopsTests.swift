@@ -165,7 +165,7 @@ final class V360StageB2PureValueHotLoopsTests: XCTestCase {
             cityCount: 140,
             relations: "war",
             naming: "historical-names",
-            cultures: Names.cultureIds
+            cultures: NativeCreation.cultureIds
         )
         let built = try NativeCreation.generate(opt, inputs: inputs, worldId: "v362-tour", runId: "run-v362-tour")
         let engine = try NativeEngine(created: built)

@@ -4,6 +4,9 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("36.2.1", [
+            "【核心推演 Stage B2+ 测试符号修正与 CI 模拟器信号栈捕获】修正 `V360StageB2PureValueHotLoopsTests` 文化枚举引用（`NativeCreation.cultureIds`）使全量 403 项 Core 测试与基准顺利执行，并在 CI 巡览模式（仅 `LGJ_SHOT=1` 启用，零影响正式版）补齐异步信号安全崩溃栈与 `launchd_sim` 退出日志捕获，精准定位模拟器 `checkAdvanceOwnership` 退出根因。",
+        ]),
         ("36.2.0", [
             "【核心推演 Stage B2+ 极速收敛 · O(1) `travelRecordEpoch` 零字典帧签名 × `WorldSoA` 并发同步锁与边界加固】引入单调递增 `RunWindow.travelRecordEpoch` 纪元替代 `Daily.frame` / `contactsSig` / `ForceBridge.forces` 每军 `armyRecs[aid]` / `fleetRecs[fid]` 字符串字典查表，100% 保留 `reorganize` 与全灭原位替换的即时缓存失效并彻底消除 `f.key` / `f.forces` 查表回退；同步为 `WorldSoA.sync` 补齐实例级同步锁与数组边界兜底，并在 `ArmyOrders` / `NativeView` 补齐越界防护与全仿真巡览回归测试。",
         ]),

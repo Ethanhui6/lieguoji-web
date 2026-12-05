@@ -148,7 +148,13 @@ public enum Nobility {
                 }
                 processMarriages(r, n, id, candidatePool: cachedMarriagePool)
             }
-            updateInfluence(r, id, fam); maintainCollateral(r, n, id)
+            updateInfluence(r, id, fam)
+            let beforeNextPerson = r.people.nextPersonId.asInt
+            let beforePersonCount = r.kin.persons.objectKeys.count
+            maintainCollateral(r, n, id)
+            if r.people.nextPersonId.asInt != beforeNextPerson || r.kin.persons.objectKeys.count != beforePersonCount {
+                cachedMarriagePool = nil
+            }
         }
         if date.month.asInt == 1 && day == 1 && n.year.asInt != date.year.asInt {
             n.year = date.year.clone()

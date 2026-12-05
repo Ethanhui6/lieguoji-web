@@ -43,7 +43,7 @@ final class V240OverhaulTests: XCTestCase {
             "none", "confucian", "quanzhen", "zhengyi", "chan", "pureLand", "tiantai", "tantric",
             "whiteLotus", "manichean", "nestorian", "chineseFolk", "daoism", "buddhism", "shinto",
             "islam", "catholic", "orthodox", "protestant", "judaism", "hinduism", "zoroastrian",
-            "grecoRoman", "norse", "sunni", "shia", "indigenous"
+            "grecoRoman", "norse", "tengri", "kemetic", "aztecFaith", "incaFaith", "sunni", "shia", "indigenous"
         ]
 
         XCTAssertEqual(HistoricalScenarios.allScenarios.count, 24)
@@ -216,10 +216,12 @@ final class V240OverhaulTests: XCTestCase {
         r.regimes.fleetMeta[flId].mission = JS("patrol")
         Naval.issue(r, flId, .halt)
 
-        // 将调度钟推后，验证智能海军 AI 主动破除休眠并立刻出击破封锁
-        if !r.navalDeployment.isNull && !r.navalDeployment.fleets[flId].isNull {
-            r.navalDeployment.fleets[flId].nextTick = JS(r.clock.tick.asNumber + 120)
-            r.navalDeployment.fleets[flId].assignedPortId = .null
+        // 将主钟推进一个完整海军调度窗口，并将单舰调度钟推后，验证智能海军 AI 主动破除休眠立刻出击破封锁
+        let nextWindowTick = max(r.clock.tick.asNumber, r.navalAutonomy.lastTick.asNumber) + 120
+        r.clock.tick = JS(nextWindowTick)
+        if !r.navalAutonomy.isNull && !r.navalAutonomy.fleets[flId].isNull {
+            r.navalAutonomy.fleets[flId].nextTick = JS(nextWindowTick + 120)
+            r.navalAutonomy.fleets[flId].assignedPortId = .null
         }
 
         Naval.issueAutonomous(r)

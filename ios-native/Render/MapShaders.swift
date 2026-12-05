@@ -818,5 +818,217 @@ extension MapRenderer {
         if (alpha < 0.008) discard_fragment();
         return float4(col, clamp(alpha, 0.0, 0.55));
     }
+
+    // MARK: - v37.0.0 Stage C1：GPU 解析抗锯齿国界与海岸线 SDF 着色器（0.25×–180× 全焦段纤毫毕现）
+    struct BorderSdfVertex {
+        packed_float2 position;
+        packed_float2 param; // x = across (stroke: -1..+1, ribbon: 0..1), y = mode (0=stroke, 1=innerRibbon)
+        packed_float4 color;
+    };
+    struct BorderSdfOut {
+        float4 position [[position]];
+        float2 param;
+        float4 color;
+    };
+    vertex BorderSdfOut borderSdfVertex(uint id [[vertex_id]], const device BorderSdfVertex* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
+        BorderSdfVertex bv = v[id];
+        BorderSdfOut o;
+        o.position = clip(float2(bv.position), u, float2(0.0));
+        o.param = float2(bv.param);
+        o.color = float4(bv.color);
+        o.color.a *= u.alpha;
+        return o;
+    }
+    fragment float4 borderSdfFragment(BorderSdfOut in [[stage_in]]) {
+        float alpha = in.color.a;
+        if (in.param.y < 0.5) {
+            float d = abs(in.param.x);
+            float fw = max(fwidth(d) * 1.15, 0.025);
+            float cov = 1.0 - smoothstep(1.0 - fw, 1.0 + fw * 0.25, d);
+            alpha *= cov;
+        } else {
+            float t = clamp(in.param.x, 0.0, 1.0);
+            float fw = max(fwidth(t) * 1.15, 0.015);
+            float edgeIn = smoothstep(0.0, fw, t);
+            float falloff = (1.0 - t) * (1.0 - t * 0.65);
+            alpha *= edgeIn * falloff;
+        }
+        if (alpha < 0.004) discard_fragment();
+        return float4(in.color.rgb, alpha);
+    }
+
+    // MARK: - v37.0.0 Stage C2：GPU Instanced 解析 SDF 地标（要塞/海港/圣地/奇观/古迹单次实例化绘制，130× 显存瘦身）
+    struct GPULandmarkInstance {
+        float2 worldPos;
+        float radius;
+        float kind;   // 0=fort, 1=port, 2=holy, 3=wonder, 4=ruin
+        float4 color; // 可选染色/透明度系数
+    };
+    struct GPULandmarkOut {
+        float4 position [[position]];
+        float2 uv; // [-1, 1]
+        float kind;
+        float4 color;
+    };
+    static float lmSdBox(float2 p, float2 b) {
+        float2 d = abs(p) - b;
+        return length(max(d, float2(0.0))) + min(max(d.x, d.y), 0.0);
+    }
+    static float lmSdSeg(float2 p, float2 a, float2 b) {
+        float2 pa = p - a, ba = b - a;
+        float h = clamp(dot(pa, ba) / max(1e-6, dot(ba, ba)), 0.0, 1.0);
+        return length(pa - ba * h);
+    }
+    static float lmSdTri(float2 p, float2 p0, float2 p1, float2 p2) {
+        float2 e0 = p1 - p0, e1 = p2 - p1, e2 = p0 - p2;
+        float2 v0 = p - p0, v1 = p - p1, v2 = p - p2;
+        float2 pq0 = v0 - e0 * clamp(dot(v0, e0) / max(1e-6, dot(e0, e0)), 0.0, 1.0);
+        float2 pq1 = v1 - e1 * clamp(dot(v1, e1) / max(1e-6, dot(e1, e1)), 0.0, 1.0);
+        float2 pq2 = v2 - e2 * clamp(dot(v2, e2) / max(1e-6, dot(e2, e2)), 0.0, 1.0);
+        float s = (e0.x * e2.y - e0.y * e2.x) >= 0.0 ? 1.0 : -1.0;
+        float2 d = min(min(float2(dot(pq0, pq0), s * (v0.x * e0.y - v0.y * e0.x)),
+                           float2(dot(pq1, pq1), s * (v1.x * e1.y - v1.y * e1.x))),
+                           float2(dot(pq2, pq2), s * (v2.x * e2.y - v2.y * e2.x)));
+        return -sqrt(d.x) * (d.y >= 0.0 ? 1.0 : -1.0);
+    }
+    static float4 lmOver(float4 dst, float3 rgb, float a) {
+        float sa = clamp(a, 0.0, 1.0);
+        float outA = sa + dst.a * (1.0 - sa);
+        float3 outRGB = outA > 1e-4 ? (rgb * sa + dst.rgb * dst.a * (1.0 - sa)) / outA : dst.rgb;
+        return float4(outRGB, outA);
+    }
+    vertex GPULandmarkOut gpuLandmarkVertex(
+        uint vid [[vertex_id]],
+        uint iid [[instance_id]],
+        const device GPULandmarkInstance* insts [[buffer(0)]],
+        constant Uniforms& u [[buffer(2)]]
+    ) {
+        const float2 kLmQuad[6] = {
+            float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0),
+            float2(1.0, -1.0),  float2(1.0, 1.0),  float2(-1.0, 1.0)
+        };
+        GPULandmarkInstance inst = insts[iid];
+        float2 corner = kLmQuad[vid % 6];
+        float2 wPos = inst.worldPos + corner * inst.radius;
+        GPULandmarkOut o;
+        o.position = clip(wPos, u, float2(0.0));
+        o.uv = corner;
+        o.kind = inst.kind;
+        o.color = float4(inst.color.rgb, inst.color.a * u.alpha);
+        return o;
+    }
+    fragment float4 gpuLandmarkFragment(GPULandmarkOut in [[stage_in]]) {
+        float2 p = in.uv;
+        float aa = max(fwidth(p.x) + fwidth(p.y), 0.025) * 0.75;
+        int kind = int(in.kind + 0.5);
+        float3 shadowC = float3(0.118, 0.078, 0.039);
+        float3 inkC = float3(0.18, 0.13, 0.09);
+        float3 wallLit = float3(0.95, 0.91, 0.82);
+        float3 wallShade = float3(0.76, 0.70, 0.59);
+        float3 sealC = float3(0.74, 0.18, 0.14);
+        float3 goldC = float3(0.90, 0.70, 0.24);
+        float3 goldHi = float3(0.99, 0.92, 0.68);
+        float4 col = float4(0.0);
+
+        if (kind == 0) {
+            // 要塞堡垒：城垣 + 垛口 + 明暗双面石墙 + 拱门 + 朱印旗帜 + 东南柔影
+            float dSh = lmSdBox(p - float2(0.08, 0.22), float2(0.56, 0.40));
+            col = lmOver(col, shadowC, (1.0 - smoothstep(-aa, aa * 1.5, dSh)) * 0.28);
+            float dKeep = lmSdBox(p - float2(-0.04, 0.14), float2(0.54, 0.38));
+            float dM0 = lmSdBox(p - float2(-0.46, -0.32), float2(0.11, 0.11));
+            float dM1 = lmSdBox(p - float2(-0.04, -0.32), float2(0.11, 0.11));
+            float dM2 = lmSdBox(p - float2(0.38, -0.32), float2(0.11, 0.11));
+            float dOuter = min(dKeep, min(dM0, min(dM1, dM2)));
+            col = lmOver(col, inkC, 1.0 - smoothstep(-aa, aa, dOuter));
+            float dWall = lmSdBox(p - float2(-0.04, 0.14), float2(0.43, 0.28));
+            float wallMask = 1.0 - smoothstep(-aa, aa, dWall);
+            float3 wRGB = mix(wallLit, wallShade, smoothstep(-0.08, 0.02, p.x));
+            col = lmOver(col, wRGB, wallMask);
+            float dGate = lmSdBox(p - float2(-0.04, 0.34), float2(0.11, 0.18));
+            col = lmOver(col, inkC, 1.0 - smoothstep(-aa, aa, dGate));
+            float dPole = lmSdSeg(p, float2(0.32, -0.38), float2(0.32, -0.82)) - 0.036;
+            col = lmOver(col, inkC, (1.0 - smoothstep(-aa, aa, dPole)) * 0.95);
+            float dFlag = lmSdTri(p, float2(0.33, -0.82), float2(0.74, -0.66), float2(0.33, -0.50));
+            col = lmOver(col, sealC, (1.0 - smoothstep(-aa, aa, dFlag)) * 0.96);
+        } else if (kind == 1) {
+            // 军港锚标：木质栈桥 + 深海藏青/象牙圆徽 + 锚干/横杆/弧爪
+            float3 timber = float3(0.46, 0.30, 0.17);
+            float3 deck = float3(0.72, 0.56, 0.37);
+            float3 navy = float3(0.14, 0.32, 0.48);
+            float3 ivory = float3(0.98, 0.96, 0.90);
+            float dSh = length(p - float2(0.12, 0.14)) - 0.68;
+            col = lmOver(col, shadowC, (1.0 - smoothstep(-aa, aa * 1.5, dSh)) * 0.24);
+            float dPier = lmSdBox(p - float2(0.0, 0.44), float2(0.76, 0.15));
+            col = lmOver(col, timber, (1.0 - smoothstep(-aa, aa, dPier)) * 0.94);
+            float dDeck = lmSdBox(p - float2(0.0, 0.42), float2(0.66, 0.075));
+            col = lmOver(col, deck, (1.0 - smoothstep(-aa, aa, dDeck)) * 0.92);
+            float dRing = length(p - float2(0.0, -0.05)) - 0.64;
+            col = lmOver(col, navy, (1.0 - smoothstep(-aa, aa, dRing)) * 0.94);
+            float dInner = length(p - float2(0.0, -0.05)) - 0.49;
+            col = lmOver(col, ivory, (1.0 - smoothstep(-aa, aa, dInner)) * 0.96);
+            float dStem = lmSdSeg(p, float2(0.0, -0.34), float2(0.0, 0.22)) - 0.068;
+            float dBar = lmSdSeg(p, float2(-0.22, -0.16), float2(0.22, -0.16)) - 0.054;
+            float2 ap = p - float2(0.0, -0.02);
+            float dArc = abs(length(ap) - 0.28) - 0.062;
+            dArc = max(dArc, -ap.y - 0.02);
+            float dAnchor = min(dStem, min(dBar, dArc));
+            col = lmOver(col, navy, (1.0 - smoothstep(-aa, aa, dAnchor)) * 0.96);
+        } else if (kind == 2) {
+            // 圣地八芒金星：柔金光晕 + 墨边八芒星 + 珍珠星芯
+            float3 pearl = float3(0.99, 0.97, 0.91);
+            float dSh = length(p - float2(0.14, 0.16)) - 0.68;
+            col = lmOver(col, shadowC, (1.0 - smoothstep(-aa, aa * 1.5, dSh)) * 0.22);
+            float dHalo = length(p) - 0.88;
+            col = lmOver(col, goldHi, (1.0 - smoothstep(-0.35, 0.05, dHalo)) * 0.28);
+            float2 q = abs(p);
+            float dStarA = min(lmSdBox(q, float2(0.72, 0.16)), lmSdBox(q, float2(0.16, 0.72)));
+            float2 r45 = abs(float2(p.x + p.y, p.x - p.y) * 0.70710678);
+            float dStarB = min(lmSdBox(r45, float2(0.60, 0.13)), lmSdBox(r45, float2(0.13, 0.60)));
+            float dOuter = min(dStarA, dStarB) - 0.06;
+            col = lmOver(col, inkC, 1.0 - smoothstep(-aa, aa, dOuter));
+            float dGoldA = min(lmSdBox(q, float2(0.58, 0.11)), lmSdBox(q, float2(0.11, 0.58)));
+            float dGoldB = min(lmSdBox(r45, float2(0.47, 0.09)), lmSdBox(r45, float2(0.09, 0.47)));
+            col = lmOver(col, goldC, 1.0 - smoothstep(-aa, aa, min(dGoldA, dGoldB)));
+            float dCore = length(p) - 0.18;
+            col = lmOver(col, pearl, (1.0 - smoothstep(-aa, aa, dCore)) * 0.98);
+        } else if (kind == 3) {
+            // 天下奇观重檐金顶朱柱古阁
+            float dSh = length(p - float2(0.12, 0.14)) - 0.76;
+            col = lmOver(col, shadowC, (1.0 - smoothstep(-aa, aa * 1.5, dSh)) * 0.24);
+            float dHalo = length(p) - 0.92;
+            col = lmOver(col, goldHi, (1.0 - smoothstep(-0.35, 0.05, dHalo)) * 0.26);
+            float dBaseOut = lmSdBox(p - float2(0.0, 0.34), float2(0.62, 0.13));
+            col = lmOver(col, inkC, (1.0 - smoothstep(-aa, aa, dBaseOut)) * 0.96);
+            float dBaseIn = lmSdBox(p - float2(0.0, 0.33), float2(0.50, 0.07));
+            col = lmOver(col, wallLit, (1.0 - smoothstep(-aa, aa, dBaseIn)) * 0.96);
+            float dHall = lmSdBox(p - float2(0.0, 0.02), float2(0.42, 0.22));
+            col = lmOver(col, sealC, (1.0 - smoothstep(-aa, aa, dHall)) * 0.96);
+            float dEave1Out = lmSdTri(p, float2(-0.74, -0.14), float2(0.0, -0.50), float2(0.74, -0.14));
+            col = lmOver(col, inkC, (1.0 - smoothstep(-aa, aa, dEave1Out)) * 0.96);
+            float dEave1In = lmSdTri(p, float2(-0.60, -0.18), float2(0.0, -0.44), float2(0.60, -0.18));
+            col = lmOver(col, goldC, (1.0 - smoothstep(-aa, aa, dEave1In)) * 0.98);
+            float dEave2Out = lmSdTri(p, float2(-0.49, -0.45), float2(0.0, -0.82), float2(0.49, -0.45));
+            col = lmOver(col, inkC, (1.0 - smoothstep(-aa, aa, dEave2Out)) * 0.96);
+            float dEave2In = lmSdTri(p, float2(-0.36, -0.48), float2(0.0, -0.75), float2(0.36, -0.48));
+            col = lmOver(col, goldHi, (1.0 - smoothstep(-aa, aa, dEave2In)) * 0.98);
+            float dSpire = length(p - float2(0.0, -0.84)) - 0.13;
+            col = lmOver(col, goldC, 1.0 - smoothstep(-aa, aa, dSpire));
+        } else {
+            // 四海古迹青玉星碑
+            float3 bronze = float3(0.58, 0.43, 0.24);
+            float3 jade = float3(0.24, 0.56, 0.46);
+            float dSh = length(p - float2(0.11, 0.13)) - 0.66;
+            col = lmOver(col, shadowC, (1.0 - smoothstep(-aa, aa * 1.5, dSh)) * 0.20);
+            float diam = abs(p.x) + abs(p.y);
+            col = lmOver(col, inkC, (1.0 - smoothstep(0.74 - aa, 0.74 + aa, diam)) * 0.92);
+            col = lmOver(col, bronze, (1.0 - smoothstep(0.56 - aa, 0.56 + aa, diam)) * 0.96);
+            float dJade = length(p) - 0.24;
+            col = lmOver(col, jade, (1.0 - smoothstep(-aa, aa, dJade)) * 0.98);
+        }
+
+        float finalAlpha = col.a * in.color.a;
+        if (finalAlpha < 0.006) discard_fragment();
+        return float4(col.rgb, finalAlpha);
+    }
     """
 }

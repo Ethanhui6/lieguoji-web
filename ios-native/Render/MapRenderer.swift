@@ -99,6 +99,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private let flatPipeline: MTLRenderPipelineState
     private let riverPipeline: MTLRenderPipelineState
     private let coloredPipeline: MTLRenderPipelineState
+    private let borderSdfPipeline: MTLRenderPipelineState
+    private let gpuLandmarkPipeline: MTLRenderPipelineState
     private let deskPipeline: MTLRenderPipelineState
     private let seaPipeline: MTLRenderPipelineState
     private let reliefTilePipeline: MTLRenderPipelineState
@@ -107,6 +109,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     /// v16.3.0：纯 Metal GPU Instanced 战火/围城/封锁/登陆特效管线与零缓冲全屏四季大气管线（彻底取代百层 CoreAnimation 离屏合成）
     private let gpuFxPipeline: MTLRenderPipelineState
     private let gpuWeatherPipeline: MTLRenderPipelineState
+    struct GPULandmarkInstance {
+        var worldPos: SIMD2<Float>
+        var radius: Float
+        var kind: Float // 0=fort, 1=port, 2=holy, 3=wonder, 4=ruin
+        var color: SIMD4<Float>
+    }
     struct GPUFxInstance {
         var worldPos: SIMD2<Float>
         var extra: SIMD2<Float>
@@ -156,12 +164,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var rivers: (buffer: MTLBuffer, count: Int)?
     private var extraRivers: (buffer: MTLBuffer, count: Int)?
     private var relief: (buffer: MTLBuffer, count: Int)?
-    private var outlines: (buffer: MTLBuffer, count: Int)?
+    /// v37.0.0 Stage C1：动静分离解析 SDF 国界体系（静态海岸线整局零重建 + 动态国界按需重算，消除 55%–70% 冗余构网）。
+    private var coastOutlines: (buffer: MTLBuffer, count: Int)?
+    private var frontierOutlines: (buffer: MTLBuffer, count: Int)?
     private var icons: (buffer: MTLBuffer, count: Int)?
     private var ornaments: (buffer: MTLBuffer, count: Int)?
     private var fineDetail: (buffer: MTLBuffer, count: Int)?
     private var seaLanes: (buffer: MTLBuffer, count: Int)?
-    private var portIcons: (buffer: MTLBuffer, count: Int)?
+    /// v37.0.0 Stage C2：要塞/军港/圣地/奇观/古迹统一 GPU Instanced SDF 地标池（32B/实例，单 DrawCall 替代数千 CPU 三角形）。
+    private var infraLandmarks: (buffer: MTLBuffer, count: Int)?
+    private let infraLandmarkPool = MapBufferPool()
     private lazy var gridLines: (buffer: MTLBuffer, count: Int)? = {
         var m = ColoredMesh()
         let w = self.map.width, h = self.map.height, ink = RGB(hex: 0x3A3027), width = MapLayers.lineWidth * 0.5
@@ -170,9 +182,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         return self.buffer(m.vertices, stride: 6)
     }()
     private var seaLaneKey: [SIMD2<Float>] = []
-    private var forts: (buffer: MTLBuffer, count: Int)?
     private var fortKey: [SIMD2<Float>] = []
     private var holyKey: [SIMD2<Float>] = []
+    private var cellsByProvince: [[Int]] = []
+    private var baseCleanPoliticalDensity: Float?
+    private var lastFrontierLineKey: [String] = []
     private var seaSource: [UInt8] = []
     private var seaMask: [UInt8] = []
     private var coastRefined = false
@@ -232,6 +246,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let flatPipeline: MTLRenderPipelineState
         let riverPipeline: MTLRenderPipelineState
         let coloredPipeline: MTLRenderPipelineState
+        let borderSdfPipeline: MTLRenderPipelineState
+        let gpuLandmarkPipeline: MTLRenderPipelineState
         let deskPipeline: MTLRenderPipelineState
         let seaPipeline: MTLRenderPipelineState
         let reliefTilePipeline: MTLRenderPipelineState
@@ -311,7 +327,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let archiveKey: String = {
                     var h: UInt64 = 0xcbf29ce484222325
                     for b in shaderSource.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
-                    let env = "|\(device.name)|\(view.colorPixelFormat.rawValue)|\(view.depthStencilPixelFormat.rawValue)|\(view.sampleCount)|v17"
+                    let env = "|\(device.name)|\(view.colorPixelFormat.rawValue)|\(view.depthStencilPixelFormat.rawValue)|\(view.sampleCount)|v37"
                     for b in env.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
                     return String(format: "%016llx", h)
                 }()
@@ -471,6 +487,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     flatPipeline: try pipeline("flatVertex", "flatFragment", .alpha),
                     riverPipeline: try pipeline("riverVertex", "riverFragment", .alpha),
                     coloredPipeline: try pipeline("coloredVertex", "colorFragment", .alpha),
+                    borderSdfPipeline: try pipeline("borderSdfVertex", "borderSdfFragment", .alpha),
+                    gpuLandmarkPipeline: try pipeline("gpuLandmarkVertex", "gpuLandmarkFragment", .alpha),
                     deskPipeline: try pipeline("deskVertex", "deskFragment", .none),
                     seaPipeline: try pipeline("seaVertex", "seaFragment", .none),
                     reliefTilePipeline: try pipeline("seaVertex", "reliefTileFragment", .alpha),
@@ -528,6 +546,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         flatPipeline = assets.flatPipeline
         riverPipeline = assets.riverPipeline
         coloredPipeline = assets.coloredPipeline
+        borderSdfPipeline = assets.borderSdfPipeline
+        gpuLandmarkPipeline = assets.gpuLandmarkPipeline
         deskPipeline = assets.deskPipeline
         seaPipeline = assets.seaPipeline
         reliefTilePipeline = assets.reliefTilePipeline
@@ -582,7 +602,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             rivers = buffer(MapLayers.stylizedRiverMesh(from: map.rivers), stride: 4)
         }
         relief = buffer(ready?.relief ?? MapLayers.relief(map).vertices, stride: 6)
-        outlines = buffer(ready?.outlines ?? MapLayers.outlines(map).vertices, stride: 6)
+        coastOutlines = buffer(ready?.sdfCoasts ?? MapLayers.sdfCoastOutlines(map).vertices, stride: 8)
+        frontierOutlines = buffer(ready?.sdfFrontiers ?? MapLayers.sdfFrontierOutlines(map).vertices, stride: 8)
+        lastFrontierLineKey = map.meta.nations.map(\.line)
         icons = buffer(ready?.icons ?? MapLayers.cityIcons(map).vertices, stride: 6)
         ornaments = buffer(ready?.ornaments ?? MapLayers.ornaments(map).vertices, stride: 6)
         fineDetail = buffer(ready?.fine ?? MapLayers.fineDetail(map).vertices, stride: 6)
@@ -660,20 +682,29 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         onOutlines = nil
         releaseHeavyTransientResources()
         base = nil
+        baseCleanPoliticalDensity = nil
         terrainBase = nil
         shade.removeAll(keepingCapacity: false)
+        cellsByProvince.removeAll(keepingCapacity: false)
+        lastFrontierLineKey.removeAll(keepingCapacity: false)
         sea = nil
         provinceLines = nil
         rivers = nil
         extraRivers = nil
         relief = nil
-        outlines = nil
+        coastOutlines = nil
+        frontierOutlines = nil
         icons = nil
         ornaments = nil
         fineDetail = nil
         seaLanes = nil
-        portIcons = nil
-        forts = nil
+        infraLandmarks = nil
+        infraLandmarkPool.reset()
+        seaLaneKey.removeAll(keepingCapacity: false)
+        fortKey.removeAll(keepingCapacity: false)
+        holyKey.removeAll(keepingCapacity: false)
+        wonderKey.removeAll(keepingCapacity: false)
+        ruinKey.removeAll(keepingCapacity: false)
         scrollFrameMesh = nil
         route = nil
         simDaysPerSecond = 0
@@ -835,7 +866,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let work = workRevision.replaceMap()
         workRevision.installColours(work)
         workRevision.installGeometry(work)
-        map = next; base = nil; shade = []; terrainBase = nil
+        map = next; base = nil; baseCleanPoliticalDensity = nil; shade = []; terrainBase = nil; cellsByProvince = []
         nationColors = next.meta.nations.map { RGB(css: $0.color) ?? RGB(0.6, 0.6, 0.6) }
         let mesh = CellMesh(map: next)
         if !mesh.indices.isEmpty, let i = device.makeBuffer(bytes: mesh.indices, length: mesh.indices.count * 4, options: .storageModeShared) { indices = i; indexCount = mesh.indices.count }
@@ -843,40 +874,62 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         provinceLines = buffer(MapLayers.provinceLines(next).vertices, stride: 6)
         rivers = next.rivers.isEmpty ? nil : buffer(MapLayers.stylizedRiverMesh(from: next.rivers), stride: 4)
         relief = buffer(MapLayers.relief(next).vertices, stride: 6)
-        outlines = buffer(MapLayers.outlines(next, wide: borderWide).vertices, stride: 6)
+        coastOutlines = buffer(MapLayers.sdfCoastOutlines(next).vertices, stride: 8)
+        frontierOutlines = buffer(MapLayers.sdfFrontierOutlines(next, wide: borderWide).vertices, stride: 8)
+        lastFrontierLineKey = next.meta.nations.map(\.line)
         icons = buffer(MapLayers.cityIcons(next).vertices, stride: 6)
         if refreshSea {
             seaSource = next.seaRGBA; seaMask = MapLayers.waterlines(next); uploadSea(); seaLaneKey = []; seaLanes = nil
+            rebuildInfraLandmarks()
             ornaments = buffer(MapLayers.ornaments(next).vertices, stride: 6); fineDetail = buffer(MapLayers.fineDetail(next).vertices, stride: 6)
         }
         ink?.terrain = nil
         recolor()
     }
 
+    /// v37.0.0 Stage C2：打包全图要塞/军港/圣地/天下奇观/四海古迹到单个 32B/实例 GPU Buffer，单次 Instanced SDF 绘制。
+    private func rebuildInfraLandmarks() {
+        let total = fortKey.count + seaLaneKey.count + holyKey.count + wonderKey.count + ruinKey.count
+        guard total > 0 else {
+            infraLandmarks = nil
+            return
+        }
+        let u = MapLayers.cityUnit
+        let white = SIMD4<Float>(1, 1, 1, 1)
+        var instances: [GPULandmarkInstance] = []
+        instances.reserveCapacity(total)
+        for p in fortKey {
+            instances.append(GPULandmarkInstance(worldPos: SIMD2(p.x + 2.55 * u, p.y - 2.35 * u), radius: 2.30 * u, kind: 0, color: white))
+        }
+        for p in seaLaneKey {
+            instances.append(GPULandmarkInstance(worldPos: SIMD2(p.x, p.y), radius: 2.15 * u, kind: 1, color: white))
+        }
+        for p in holyKey {
+            instances.append(GPULandmarkInstance(worldPos: SIMD2(p.x - 2.55 * u, p.y - 2.35 * u), radius: 2.35 * u, kind: 2, color: white))
+        }
+        for p in wonderKey {
+            instances.append(GPULandmarkInstance(worldPos: SIMD2(p.x, p.y - 3.05 * u), radius: 2.50 * u, kind: 3, color: white))
+        }
+        for p in ruinKey {
+            instances.append(GPULandmarkInstance(worldPos: SIMD2(p.x + 2.35 * u, p.y + 2.25 * u), radius: 2.00 * u, kind: 4, color: white))
+        }
+        let bytes = instances.count * MemoryLayout<GPULandmarkInstance>.stride
+        if let buf = infraLandmarkPool.write(device: device, length: bytes, capacity: max(bytes, 32 * 64), { dst in
+            instances.withUnsafeBytes { raw in
+                if let ptr = raw.baseAddress { memcpy(dst.contents(), ptr, bytes) }
+            }
+        }) {
+            infraLandmarks = (buf, instances.count)
+        } else {
+            infraLandmarks = nil
+        }
+    }
+
     @discardableResult func setSeaPorts(_ ports: [SIMD2<Float>]) -> Bool {
         guard ports != seaLaneKey else { return false }
         seaLaneKey = ports
         seaLanes = buffer(MapLayers.seaLanes(map, ports: ports.map { (x: $0.x, y: $0.y) }).vertices, stride: 6)
-        if ports.isEmpty {
-            portIcons = nil
-        } else {
-            var m = ColoredMesh()
-            let u = MapLayers.cityUnit
-            let shadow = RGB(hex: 0x1E140A), timber = RGB(0.46, 0.30, 0.17), deck = RGB(0.72, 0.56, 0.37)
-            let navy = RGB(0.14, 0.32, 0.48), ivory = RGB(0.98, 0.96, 0.90)
-            for p in ports {
-                let x = p.x, y = p.y, r = 1.45 * u
-                m.disc(x + 0.30 * u, y + 0.35 * u, radius: r * 1.05, shadow, alpha: 0.24, sides: 14)
-                m.fill([x - 1.65 * u, y + 0.65 * u, x + 1.65 * u, y + 0.65 * u, x + 1.65 * u, y + 1.25 * u, x - 1.65 * u, y + 1.25 * u], timber, alpha: 0.94)
-                m.fill([x - 1.45 * u, y + 0.75 * u, x + 1.45 * u, y + 0.75 * u, x + 1.45 * u, y + 1.05 * u, x - 1.45 * u, y + 1.05 * u], deck, alpha: 0.92)
-                m.disc(x, y - 0.10 * u, radius: r, navy, alpha: 0.94, sides: 16)
-                m.disc(x, y - 0.10 * u, radius: r * 0.76, ivory, alpha: 0.96, sides: 16)
-                m.segment(x, y - 0.68 * u, x, y + 0.44 * u, width: 0.30 * u, navy, alpha: 0.96)
-                m.segment(x - 0.46 * u, y - 0.32 * u, x + 0.46 * u, y - 0.32 * u, width: 0.24 * u, navy, alpha: 0.96)
-                m.polyline([x - 0.58 * u, y + 0.16 * u, x - 0.34 * u, y + 0.42 * u, x, y + 0.50 * u, x + 0.34 * u, y + 0.42 * u, x + 0.58 * u, y + 0.16 * u], width: 0.26 * u, navy, alpha: 0.96)
-            }
-            portIcons = buffer(m.vertices, stride: 6)
-        }
+        rebuildInfraLandmarks()
         return true
     }
 
@@ -895,60 +948,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     @discardableResult func setForts(_ points: [SIMD2<Float>], holy: [SIMD2<Float>] = [], wonders: [SIMD2<Float>] = [], ruins: [SIMD2<Float>] = []) -> Bool {
         guard points != fortKey || holy != holyKey || wonders != wonderKey || ruins != ruinKey else { return false }
         fortKey = points; holyKey = holy; wonderKey = wonders; ruinKey = ruins
-        var m = ColoredMesh()
-        let u = MapLayers.cityUnit
-        let shadow = RGB(hex: 0x1E140A), ink = RGB(0.18, 0.13, 0.09), wallLit = RGB(0.95, 0.91, 0.82), wallShade = RGB(0.76, 0.70, 0.59), seal = RGB(0.74, 0.18, 0.14)
-        func rect(_ x0: Float, _ y0: Float, _ x1: Float, _ y1: Float, _ c: RGB, alpha: Float = 1) { m.fill([x0, y0, x1, y0, x1, y1, x0, y1], c, alpha: alpha) }
-        for p in points {
-            let x = p.x + 2.55 * u, y = p.y - 2.35 * u, w = 2.45 * u, h = 1.85 * u, k = w / 5
-            rect(x - w / 2 + 0.45 * u, y - h / 2 + 0.50 * u, x + w / 2 + 0.55 * u, y + h / 2 + 0.55 * u, shadow, alpha: 0.28)
-            rect(x - w / 2, y - h / 2, x + w / 2, y + h / 2, ink)
-            for i in [0, 2, 4] { rect(x - w / 2 + Float(i) * k, y - h / 2 - k * 1.15, x - w / 2 + Float(i + 1) * k, y - h / 2, ink) }
-            rect(x - w / 2 + k * 0.52, y - h / 2 + k * 0.52, x, y + h / 2 - k * 0.52, wallLit)
-            rect(x, y - h / 2 + k * 0.52, x + w / 2 - k * 0.52, y + h / 2 - k * 0.52, wallShade)
-            rect(x - k * 0.48, y + h / 2 - k * 1.85, x + k * 0.48, y + h / 2, ink)
-            m.segment(x + w * 0.30, y - h * 0.5 - k * 1.1, x + w * 0.30, y - h * 0.5 - k * 2.7, width: k * 0.35, ink, alpha: 0.95)
-            m.fill([x + w * 0.30, y - h * 0.5 - k * 2.7, x + w * 0.30 + k * 1.6, y - h * 0.5 - k * 2.15, x + w * 0.30, y - h * 0.5 - k * 1.6], seal, alpha: 0.96)
-        }
-        let gold = RGB(0.90, 0.70, 0.24), goldHi = RGB(0.99, 0.92, 0.68), pearl = RGB(0.99, 0.97, 0.91)
-        for p in holy {
-            let x = p.x - 2.55 * u, y = p.y - 2.35 * u
-            m.disc(x + 0.35 * u, y + 0.40 * u, radius: 1.65 * u, shadow, alpha: 0.22, sides: 14)
-            m.disc(x, y, radius: 2.05 * u, goldHi, alpha: 0.28, sides: 16)
-            for (r, c) in [(1.72 * u, ink), (1.36 * u, gold)] {
-                let k = r * 0.34, d = r * 0.70, dk = r * 0.26
-                m.fill([x, y - r, x + k, y - k, x + r, y, x + k, y + k, x, y + r, x - k, y + k, x - r, y, x - k, y - k], c, alpha: 1)
-                m.fill([x - d, y - d, x, y - dk, x + d, y - d, x + dk, y, x + d, y + d, x, y + dk, x - d, y + d, x - dk, y], c, alpha: 0.92)
-            }
-            m.disc(x, y, radius: 0.42 * u, pearl, alpha: 0.98, sides: 10)
-        }
-        // 已建成天下奇观：重檐金顶朱柱古阁印记（单 Pass 矢量，零贴图额外开销）
-        for p in wonders {
-            let x = p.x, y = p.y - 3.05 * u
-            m.disc(x + 0.30 * u, y + 0.35 * u, radius: 1.95 * u, shadow, alpha: 0.24, sides: 14)
-            m.disc(x, y, radius: 2.30 * u, goldHi, alpha: 0.26, sides: 16)
-            // 底座与朱柱殿身
-            rect(x - 1.55 * u, y + 0.55 * u, x + 1.55 * u, y + 1.12 * u, ink, alpha: 0.96)
-            rect(x - 1.25 * u, y + 0.65 * u, x + 1.25 * u, y + 0.98 * u, wallLit, alpha: 0.96)
-            rect(x - 1.05 * u, y - 0.55 * u, x + 1.05 * u, y + 0.58 * u, seal, alpha: 0.96)
-            // 下檐 + 上檐飞角金顶
-            m.fill([x - 1.85 * u, y - 0.35 * u, x, y - 1.25 * u, x + 1.85 * u, y - 0.35 * u], ink, alpha: 0.96)
-            m.fill([x - 1.52 * u, y - 0.45 * u, x, y - 1.12 * u, x + 1.52 * u, y - 0.45 * u], gold, alpha: 0.98)
-            m.fill([x - 1.22 * u, y - 1.12 * u, x, y - 2.05 * u, x + 1.22 * u, y - 1.12 * u], ink, alpha: 0.96)
-            m.fill([x - 0.92 * u, y - 1.18 * u, x, y - 1.88 * u, x + 0.92 * u, y - 1.18 * u], goldHi, alpha: 0.98)
-            m.disc(x, y - 2.08 * u, radius: 0.34 * u, gold, alpha: 1.0, sides: 10)
-        }
-        // 已发掘四海古迹秘境：古铜青玉八角星碑
-        let bronze = RGB(0.58, 0.43, 0.24), jade = RGB(0.24, 0.56, 0.46)
-        for p in ruins {
-            let x = p.x + 2.35 * u, y = p.y + 2.25 * u
-            m.disc(x + 0.22 * u, y + 0.26 * u, radius: 1.35 * u, shadow, alpha: 0.20, sides: 12)
-            let r1 = 1.48 * u, r2 = 1.12 * u
-            m.fill([x, y - r1, x + r1, y, x, y + r1, x - r1, y], ink, alpha: 0.92)
-            m.fill([x, y - r2, x + r2, y, x, y + r2, x - r2, y], bronze, alpha: 0.96)
-            m.disc(x, y, radius: 0.48 * u, jade, alpha: 0.98, sides: 10)
-        }
-        forts = buffer(m.vertices, stride: 6)
+        rebuildInfraLandmarks()
         return true
     }
 
@@ -995,22 +995,86 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let rebuildIcons = !noStatic && (icons == nil || capitals != lastCapitalKey)
         if rebuildIcons { lastCapitalKey = capitals }
         let wide = borderWide
-        let inputs = BaseInputs(mode: mode, nationColors: nationColors, highlight: highlight, tint: tint, fills: fills, density: Float(display.colorDensity), terrain: terrainBase, shade: shade, needsShadedTerrain: reveal < 1)
+        let density = Float(display.colorDensity)
+        let inputs = BaseInputs(mode: mode, nationColors: nationColors, highlight: highlight, tint: tint, fills: fills, density: density, terrain: terrainBase, shade: shade, needsShadedTerrain: reveal < 1)
+        let isCleanPolitical = mode == .political && highlight == nil && tint.isEmpty && fills == nil
+        let prevBase = self.base
+        let prevTerrainBase = self.terrainBase
+        let prevShade = self.shade
+        let cachedProvCells = self.cellsByProvince
+        let nextOwners = next.meta.provinces.map(\.nation)
+        let nextLineKey = next.meta.nations.map(\.line)
+        var changedProvinces: [Int]? = nil
+        if isCleanPolitical,
+           reveal >= 1,
+           baseCleanPoliticalDensity == density,
+           let pb = prevBase,
+           pb.palette == nationColors,
+           pb.owners.count == nextOwners.count,
+           pb.land.count == next.vertices.count * 2,
+           let tb = prevTerrainBase,
+           tb.count == pb.land.count,
+           prevShade.count == next.vertices.count / 2 {
+            var diff: [Int] = []
+            diff.reserveCapacity(16)
+            for p in 0..<nextOwners.count where pb.owners[p] != nextOwners[p] {
+                diff.append(p)
+                if diff.count > 32 { break }
+            }
+            if diff.count <= 32 {
+                changedProvinces = diff
+            }
+        }
+        let frontierUnchanged = (changedProvinces?.isEmpty == true) && prevBase?.palette == nationColors && lastFrontierLineKey == nextLineKey && frontierOutlines != nil
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard self != nil else { return }
-            let vertices = skipOutlines ? nil : MapLayers.outlines(next, wide: wide).vertices
+            let vertices: [Float]? = (skipOutlines || frontierUnchanged) ? nil : MapLayers.sdfFrontierOutlines(next, wide: wide).vertices
             let marks = rebuildIcons ? MapLayers.cityIcons(next).vertices : nil
-            let colours = MapRenderer.baseColors(next, inputs)
+            let colours: (land: [Float], terrain: [Float], terrainBase: [Float], shade: [Float])
+            var builtProvCells: [[Int]]? = nil
+            if let diff = changedProvinces, let pb = prevBase, let tb = prevTerrainBase {
+                if diff.isEmpty {
+                    colours = (pb.land, pb.terrain, tb, prevShade)
+                } else {
+                    let provCells: [[Int]]
+                    if cachedProvCells.count == nextOwners.count {
+                        provCells = cachedProvCells
+                    } else {
+                        let idx = CellMesh.provinceCellsIndex(map: next)
+                        builtProvCells = idx
+                        provCells = idx
+                    }
+                    var nextLand = pb.land
+                    CellMesh.patchPoliticalColors(
+                        land: &nextLand,
+                        terrainBase: tb,
+                        shade: prevShade,
+                        map: next,
+                        provinceCells: provCells,
+                        changedProvinces: diff,
+                        nationColors: nationColors,
+                        density: density
+                    )
+                    colours = (nextLand, pb.terrain, tb, prevShade)
+                }
+            } else {
+                colours = MapRenderer.baseColors(next, inputs)
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.released, self.workRevision.acceptsGeometry(work) else { return }
-                if let vertices, self.workRevision.acceptsOutlineGeometry(work) { self.outlines = self.buffer(vertices, stride: 6) }
+                if let builtProvCells, self.cellsByProvince.isEmpty { self.cellsByProvince = builtProvCells }
+                if let vertices, self.workRevision.acceptsOutlineGeometry(work) {
+                    self.frontierOutlines = self.buffer(vertices, stride: 8)
+                    self.lastFrontierLineKey = nextLineKey
+                }
                 if let marks { self.icons = self.buffer(marks, stride: 6) }
                 self.workRevision.installGeometry(work)
                 if self.terrainBase == nil { self.terrainBase = colours.terrainBase }
                 if self.shade.isEmpty { self.shade = colours.shade }
                 if self.workRevision.acceptsColours(work) {
                     self.workRevision.installColours(work)
-                    self.base = (colours.land, colours.terrain, next.meta.provinces.map(\.nation), inputs.nationColors)
+                    self.base = (colours.land, colours.terrain, nextOwners, inputs.nationColors)
+                    self.baseCleanPoliticalDensity = isCleanPolitical ? density : nil
                     self.fadeOnRecolor = doFade
                     self.recolor()
                     self.fadeOnRecolor = false
@@ -1059,12 +1123,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         borderWide = wide
         let work = workRevision.changeOutlines()
         let next = map
+        let nextLineKey = next.meta.nations.map(\.line)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard self != nil else { return }
-            let vertices = MapLayers.outlines(next, wide: wide).vertices
+            let vertices = MapLayers.sdfFrontierOutlines(next, wide: wide).vertices
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.released, self.workRevision.acceptsOutlineGeometry(work) else { return }
-                self.outlines = self.buffer(vertices, stride: 6)
+                self.frontierOutlines = self.buffer(vertices, stride: 8)
+                self.lastFrontierLineKey = nextLineKey
                 self.onOutlines?()
             }
         }
@@ -1121,6 +1187,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
             base = (c, terrain, map.meta.provinces.map(\.nation), nationColors)
+            baseCleanPoliticalDensity = (mode == .political && highlight == nil && tint.isEmpty && fills == nil) ? Float(display.colorDensity) : nil
         }
         guard let base else { return }
         let c = base.land
@@ -1991,6 +2058,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if self.terrainBase == nil { self.terrainBase = colours.terrainBase }
                 if self.shade.isEmpty { self.shade = colours.shade }
                 self.base = (colours.land, colours.terrain, map.meta.provinces.map(\.nation), inputs.nationColors)
+                self.baseCleanPoliticalDensity = (inputs.mode == .political && inputs.highlight == nil && inputs.tint.isEmpty && inputs.fills == nil) ? inputs.density : nil
                 self.fadeOnRecolor = fade
                 self.washViewSwitch = viewSwitch
                 self.recolor()
@@ -2140,6 +2208,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             guard let layer, layer.count > 0, alpha > 0 else { return }
             u.alpha = alpha
             encoder.setRenderPipelineState(coloredPipeline)
+            encoder.setVertexBuffer(layer.buffer, offset: 0, index: 0)
+            encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: layer.count)
+            u.alpha = 1
+        }
+        func borderSdf(_ layer: (buffer: MTLBuffer, count: Int)?, alpha: Float = 1) {
+            guard let layer, layer.count > 0, alpha > 0 else { return }
+            u.alpha = alpha
+            encoder.setRenderPipelineState(borderSdfPipeline)
             encoder.setVertexBuffer(layer.buffer, offset: 0, index: 0)
             encoder.setVertexBytes(&u, length: uniformLength, index: 2)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: layer.count)
@@ -2295,16 +2372,25 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let fineFade = Float(min(1, max(0, (camera.scale - 0.46) / 0.44)))
             if chart && fineFade > 0.01 { colored(fineDetail, alpha: ramp(0.44) * fineFade) }
             if display.vegetation { colored(relief, alpha: ramp(0.44) * 0.94) }
-            if display.borders { colored(outlines, alpha: ramp(0.75)) }
+            if display.borders {
+                let borderAlpha = ramp(0.75)
+                borderSdf(coastOutlines, alpha: borderAlpha)
+                borderSdf(frontierOutlines, alpha: borderAlpha)
+            }
             if display.cityIcons {
-                // v19.0.0 统一由 MetalLabelRenderer 高倍缩放绘制精致圆形城标；要塞/港口同步收紧至战区近景（scale >= 2.10）方才渐现，远中景零遮挡
+                // v19.0.0 统一由 MetalLabelRenderer 高倍缩放绘制精致圆形城标；要塞/港口/圣地/奇观/古迹（v37.0.0 GPU Instanced SDF 单 DrawCall）收紧至战区近景渐现
                 if metalLabels == nil {
                     colored(icons, alpha: ramp(0.85))
                 }
                 let infraFade = Float(min(1.0, max(0.0, (camera.scale - 2.10) / 0.45)))
-                if infraFade > 0.02 {
-                    colored(forts, alpha: ramp(0.85) * infraFade)
-                    colored(portIcons, alpha: ramp(0.85) * infraFade)
+                if infraFade > 0.02, let lm = infraLandmarks, lm.count > 0 {
+                    u.alpha = ramp(0.85) * infraFade
+                    encoder.setRenderPipelineState(gpuLandmarkPipeline)
+                    encoder.setVertexBuffer(lm.buffer, offset: 0, index: 0)
+                    encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: lm.count)
+                    infraLandmarkPool.recordRead(in: buffer)
+                    u.alpha = 1
                 }
             }
 

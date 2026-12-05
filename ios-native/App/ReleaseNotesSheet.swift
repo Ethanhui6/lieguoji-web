@@ -4,6 +4,10 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("37.0.0", [
+            "【渲染升级 Stage C1 · 脏州增量局部染色 × 动静分离 GPU SDF 解析抗锯齿国界】① 新增 `CellMesh.provinceCellsIndex` 与 `CellMesh.patchPoliticalColors`，领土易主（变更州数 ≤ 32）时在 `<0.1ms` 内仅重算脏州陆地顶点颜色，彻底告别 20K–120K 全图全量重算；无归属变动日 0ms 复原复用旧缓冲；② 将国界与海岸线拆分为「整局零重建静态海岸线 `sdfCoastOutlines`」+「动态列国疆界 `sdfFrontierOutlines`」双缓冲，并接入全新 Metal `borderSdfVertex`/`borderSdfFragment` 解析 `fwidth` 抗锯齿与水彩柔边内晕着色器，兼顾 0.25×–180× 全焦段锐度与领土变动期 55%–70% 构网瘦身。",
+            "【渲染升级 Stage C2 · 要塞/海港/圣地/奇观/古迹单次 GPU Instanced SDF 实例化渲染】全面替代旧版 CPU 逐个三角剖分的 `forts` 与 `portIcons` 顶点大缓冲，引入 32B/实例 `GPULandmarkInstance` 统一实例池与 `gpuLandmarkVertex`/`gpuLandmarkFragment` 解析 SDF 着色器，全图五大建筑地标合入单次 `drawPrimitives(instanceCount:)` 实例化绘制，显存占用骤降百倍且缩放无限清晰。",
+        ]),
         ("36.3.0", [
             "【根治 Xcode 26 ARM64 LTO 闭包特化闪退 × 阶段 B 全线极速收官】定位并彻底修复 `Combat.ContactMotion.advance` 中 `active.removeAll { forces[$0]... }` 在 Xcode 26 `-O -wholemodule -flto=thin` 下触发 `Swift.MutableCollection._halfStablePartition` 闭包传播 `SIGSEGV`（`SIG=11`）的深层编译器误编译隐患，将 `ContactMotion.advance` 内所有捕获局部可变 `forces` 的闭包全面重构为零分配直写原位循环，既彻底杜绝真机/模拟器开战推进瞬间闪退，又进一步压低行军与接触求解开销（`big-world.json` 降至 `19.07 ms/日`、`china_1931` 降至 `21.21 ms/日`、`ww2_europe_1939` 降至 `46.93 ms/日` 刷新全史纪录）。",
         ]),

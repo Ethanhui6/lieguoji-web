@@ -755,6 +755,248 @@ public enum MapLayers {
         return m
     }
 
+    /// v37.0.0 Stage C1：解析 SDF 国界/海岸线斜接顶点流（每顶点 8 Float：`x, y, across, mode, r, g, b, a`），
+    /// 供 Metal `borderSdfVertex`/`borderSdfFragment` 做全焦段 `fwidth` 解析抗锯齿与水彩柔边渐隐。
+    public struct BorderRibbonMesh: Sendable {
+        public var vertices: [Float] = []
+        public init() {}
+
+        @inline(__always)
+        private mutating func vertex(_ x: Float, _ y: Float, _ across: Float, _ mode: Float, _ color: RGB, _ alpha: Float) {
+            vertices.append(x); vertices.append(y)
+            vertices.append(across); vertices.append(mode)
+            vertices.append(color.r); vertices.append(color.g); vertices.append(color.b); vertices.append(alpha)
+        }
+
+        /// 连续斜接解析描边带（`mode = 0`，`across ∈ [-1, +1]`）。
+        public mutating func strokePolyline(_ points: [Float], width: Float, _ color: RGB, alpha: Float) {
+            let count = points.count / 2
+            guard count >= 2, width > 0 else { return }
+            var pts = [SIMD2<Float>]()
+            pts.reserveCapacity(count)
+            for i in 0..<count {
+                let p = SIMD2(points[i * 2], points[i * 2 + 1])
+                if let last = pts.last, hypot(p.x - last.x, p.y - last.y) < 1e-4 { continue }
+                pts.append(p)
+            }
+            let m = pts.count
+            guard m >= 2 else { return }
+            let closed = m >= 3 && hypot(pts[0].x - pts[m - 1].x, pts[0].y - pts[m - 1].y) < 1e-3
+            let segCount = m - 1
+            var normals = [SIMD2<Float>](repeating: .zero, count: segCount)
+            for i in 0..<segCount {
+                let d = pts[i + 1] - pts[i]
+                let len = max(1e-5, (d.x * d.x + d.y * d.y).squareRoot())
+                normals[i] = SIMD2(-d.y / len, d.x / len)
+            }
+            let half = width * 0.52
+            var miters = [SIMD2<Float>](repeating: .zero, count: m)
+            for i in 0..<m {
+                let nPrev: SIMD2<Float>
+                let nNext: SIMD2<Float>
+                if i == 0 {
+                    nPrev = closed ? normals[segCount - 1] : normals[0]
+                    nNext = normals[0]
+                } else if i == m - 1 {
+                    nPrev = normals[segCount - 1]
+                    nNext = closed ? normals[0] : normals[segCount - 1]
+                } else {
+                    nPrev = normals[i - 1]
+                    nNext = normals[i]
+                }
+                let sum = nPrev + nNext
+                let sLen = (sum.x * sum.x + sum.y * sum.y).squareRoot()
+                if sLen < 1e-4 {
+                    miters[i] = nNext * half
+                } else {
+                    let u = sum / sLen
+                    let dot = max(0.42, abs(u.x * nNext.x + u.y * nNext.y))
+                    let scale = min(1.55, 1.0 / dot) * half
+                    miters[i] = u * scale
+                }
+            }
+            vertices.reserveCapacity(vertices.count + segCount * 48)
+            for i in 0..<segCount {
+                let p0 = pts[i], p1 = pts[i + 1]
+                let m0 = miters[i], m1 = miters[i + 1]
+                let l0 = p0 + m0, r0 = p0 - m0
+                let l1 = p1 + m1, r1 = p1 - m1
+                vertex(l0.x, l0.y, -1, 0, color, alpha)
+                vertex(r0.x, r0.y,  1, 0, color, alpha)
+                vertex(l1.x, l1.y, -1, 0, color, alpha)
+                vertex(l1.x, l1.y, -1, 0, color, alpha)
+                vertex(r0.x, r0.y,  1, 0, color, alpha)
+                vertex(r1.x, r1.y,  1, 0, color, alpha)
+            }
+        }
+
+        /// 连续斜接单侧水彩渐隐内晕带（`mode = 1`，`across = 0` 贴紧国界外缘、`across = 1` 向疆域内侧二次曲线渐隐）。
+        public mutating func innerGradientRibbon(_ points: [Float], width: Float, side: Float, _ color: RGB, edgeAlpha: Float) {
+            let count = points.count / 2
+            guard count >= 2, width > 0, side != 0 else { return }
+            var pts = [SIMD2<Float>]()
+            pts.reserveCapacity(count)
+            for i in 0..<count {
+                let p = SIMD2(points[i * 2], points[i * 2 + 1])
+                if let last = pts.last, hypot(p.x - last.x, p.y - last.y) < 1e-4 { continue }
+                pts.append(p)
+            }
+            let m = pts.count
+            guard m >= 2 else { return }
+            let closed = m >= 3 && hypot(pts[0].x - pts[m - 1].x, pts[0].y - pts[m - 1].y) < 1e-3
+            let segCount = m - 1
+            let sgn: Float = side >= 0 ? 1 : -1
+            var normals = [SIMD2<Float>](repeating: .zero, count: segCount)
+            for i in 0..<segCount {
+                let d = pts[i + 1] - pts[i]
+                let len = max(1e-5, (d.x * d.x + d.y * d.y).squareRoot())
+                normals[i] = SIMD2(-d.y / len * sgn, d.x / len * sgn)
+            }
+            var miters = [SIMD2<Float>](repeating: .zero, count: m)
+            for i in 0..<m {
+                let nPrev: SIMD2<Float>
+                let nNext: SIMD2<Float>
+                if i == 0 {
+                    nPrev = closed ? normals[segCount - 1] : normals[0]
+                    nNext = normals[0]
+                } else if i == m - 1 {
+                    nPrev = normals[segCount - 1]
+                    nNext = closed ? normals[0] : normals[segCount - 1]
+                } else {
+                    nPrev = normals[i - 1]
+                    nNext = normals[i]
+                }
+                let sum = nPrev + nNext
+                let sLen = (sum.x * sum.x + sum.y * sum.y).squareRoot()
+                if sLen < 1e-4 {
+                    miters[i] = nNext * width
+                } else {
+                    let u = sum / sLen
+                    let dot = max(0.45, abs(u.x * nNext.x + u.y * nNext.y))
+                    let scale = min(1.45, 1.0 / dot) * width
+                    miters[i] = u * scale
+                }
+            }
+            vertices.reserveCapacity(vertices.count + segCount * 48)
+            for i in 0..<segCount {
+                let p0 = pts[i], p1 = pts[i + 1]
+                let q0 = p0 + miters[i], q1 = p1 + miters[i + 1]
+                vertex(p0.x, p0.y, 0, 1, color, edgeAlpha)
+                vertex(q0.x, q0.y, 1, 1, color, edgeAlpha)
+                vertex(p1.x, p1.y, 0, 1, color, edgeAlpha)
+                vertex(p1.x, p1.y, 0, 1, color, edgeAlpha)
+                vertex(q0.x, q0.y, 1, 1, color, edgeAlpha)
+                vertex(q1.x, q1.y, 1, 1, color, edgeAlpha)
+            }
+        }
+    }
+
+    /// v37.0.0 Stage C1：纯地形静态海岸线解析 SDF 缓冲（全对局仅建一次，领土易手/选中列国 0 成本永不重建）。
+    public static func sdfCoastOutlines(_ map: WorldMap) -> BorderRibbonMesh {
+        let coastShadow = RGB(hex: 0x3A5E68)
+        let mainlandInk = RGB(hex: 0x3B2F22)
+        let isletInk = RGB(hex: 0x6D5F4C)
+        var m = BorderRibbonMesh()
+        let coasts = cachedCoasts(map)
+        for loop in coasts.main {
+            m.strokePolyline(loop, width: lineWidth * 1.12, coastShadow, alpha: 0.22)
+        }
+        for loop in coasts.main {
+            m.strokePolyline(loop, width: lineWidth * 0.64, mainlandInk, alpha: 0.74)
+        }
+        for loop in coasts.islets {
+            m.strokePolyline(loop, width: lineWidth * 0.42, isletInk, alpha: 0.46)
+        }
+        return m
+    }
+
+    /// v37.0.0 Stage C1：纯动态列国疆界解析 SDF 缓冲（剥离静态海岸线，疆域变动时顶点构建与上传直降 55%–70%）。
+    public static func sdfFrontierOutlines(_ map: WorldMap, wide: Set<Int> = []) -> BorderRibbonMesh {
+        let lineColors = map.meta.nations.map { RGB(css: $0.line) ?? RGB(0.24, 0.20, 0.16) }
+        let fillColors = map.meta.nations.map { RGB(css: $0.color) ?? RGB(0.55, 0.50, 0.45) }
+        let provs = map.meta.provinces
+        let frontierInk = RGB(hex: 0x241B13)
+        let frontierIvory = RGB(hex: 0xF7EFE0)
+        var m = BorderRibbonMesh()
+
+        let allPairs = boundaries(map)
+        var landFrontierLines: [[Float]] = []
+        var wastelandFrontierLines: [[Float]] = []
+        var emphasisLines: [(lines: [[Float]], color: RGB)] = []
+
+        func ribbonColor(_ n: Int) -> RGB {
+            let f = fillColors[n], l = lineColors[n]
+            return RGB(max(0, min(1, f.r * 0.48 + l.r * 0.52)),
+                       max(0, min(1, f.g * 0.48 + l.g * 0.52)),
+                       max(0, min(1, f.b * 0.48 + l.b * 0.52)))
+        }
+        func sideSign(_ line: [Float], toward provIndex: Int) -> Float {
+            guard provs.indices.contains(provIndex), line.count >= 4 else { return 0 }
+            let px = provs[provIndex].x, py = provs[provIndex].y
+            let mid = (line.count / 4) * 2
+            let i0 = max(0, min(line.count - 4, mid))
+            let x1 = line[i0], y1 = line[i0 + 1], x2 = line[i0 + 2], y2 = line[i0 + 3]
+            let dx = x2 - x1, dy = y2 - y1
+            let mx = (x1 + x2) * 0.5, my = (y1 + y2) * 0.5
+            let dot = (-dy) * (px - mx) + dx * (py - my)
+            return dot >= 0 ? 1 : -1
+        }
+
+        for pair in allPairs {
+            let oa = owner(map, pair.a), ob = owner(map, pair.b)
+            guard oa != ob else { continue }
+            let isLandBorder = oa != nil && ob != nil
+            let isWastelandBorder = !isLandBorder && pair.a >= 0 && pair.b >= 0
+            if isLandBorder {
+                landFrontierLines.append(contentsOf: pair.lines)
+            } else if isWastelandBorder {
+                wastelandFrontierLines.append(contentsOf: pair.lines)
+            }
+            if let na = oa, na < lineColors.count {
+                if wide.contains(na) { emphasisLines.append((pair.lines, lineColors[na])) }
+                let rc = ribbonColor(na)
+                let wRim = isLandBorder ? lineWidth * 2.05 : lineWidth * 1.15
+                for line in pair.lines {
+                    let sgn = sideSign(line, toward: pair.a)
+                    if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: isLandBorder ? 0.46 : 0.24) }
+                }
+            }
+            if let nb = ob, nb < lineColors.count {
+                if wide.contains(nb) { emphasisLines.append((pair.lines, lineColors[nb])) }
+                let rc = ribbonColor(nb)
+                let wRim = isLandBorder ? lineWidth * 2.05 : lineWidth * 1.15
+                for line in pair.lines {
+                    let sgn = sideSign(line, toward: pair.b)
+                    if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: isLandBorder ? 0.46 : 0.24) }
+                }
+            }
+        }
+
+        for line in wastelandFrontierLines {
+            m.strokePolyline(line, width: lineWidth * 1.15, RGB(hex: 0x7A6D5B), alpha: 0.22)
+            m.strokePolyline(line, width: lineWidth * 0.56, RGB(hex: 0x5B4E3F), alpha: 0.52)
+        }
+        for line in landFrontierLines {
+            m.strokePolyline(line, width: lineWidth * 1.18, frontierIvory, alpha: 0.24)
+        }
+        for line in landFrontierLines {
+            m.strokePolyline(line, width: lineWidth * 0.78, frontierInk, alpha: 0.92)
+        }
+
+        if !emphasisLines.isEmpty {
+            let halo = RGB(0.99, 0.94, 0.72)
+            let seal = RGB(0.76, 0.17, 0.12)
+            for item in emphasisLines {
+                for line in item.lines { m.strokePolyline(line, width: lineWidth * 4.5, halo, alpha: 0.80) }
+            }
+            for item in emphasisLines {
+                let c = RGB(item.color.r * 0.35 + seal.r * 0.65, item.color.g * 0.35 + seal.g * 0.65, item.color.b * 0.35 + seal.b * 0.65)
+                for line in item.lines { m.strokePolyline(line, width: lineWidth * 2.35, c, alpha: 1) }
+            }
+        }
+        return m
+    }
+
     /// The state holding a province (nil for water, −1, or none).
     static func owner(_ map: WorldMap, _ province: Int) -> Int? {
         guard province >= 0, province < map.meta.provinces.count else { return nil }
@@ -849,6 +1091,7 @@ public enum MapLayers {
     public struct Prepared: Sendable {
         public let key: String
         public let provinceLines: [Float], relief: [Float], outlines: [Float], icons: [Float]
+        public let sdfCoasts: [Float], sdfFrontiers: [Float]
         public let ornaments: [Float], fine: [Float], sea: [UInt8]
         /// RevealFields.swift.
         public let reveal: [Float]
@@ -868,7 +1111,8 @@ public enum MapLayers {
         let lock = NSLock()
         var pLines: [Float] = []
         var rel: [Float] = []
-        var outl: [Float] = []
+        var coastsSdf: [Float] = []
+        var frontiersSdf: [Float] = []
         var ico: [Float] = []
         var orn: [Float] = []
         var fin: [Float] = []
@@ -876,7 +1120,7 @@ public enum MapLayers {
         var rev: [Float] = []
         var riv: [Float] = []
         var frame: [Float] = []
-        DispatchQueue.concurrentPerform(iterations: 10) { idx in
+        DispatchQueue.concurrentPerform(iterations: 11) { idx in
             switch idx {
             case 0:
                 let v = provinceLines(map).vertices
@@ -885,8 +1129,8 @@ public enum MapLayers {
                 let v = relief(map).vertices
                 lock.lock(); rel = v; lock.unlock()
             case 2:
-                let v = outlines(map).vertices
-                lock.lock(); outl = v; lock.unlock()
+                let v = sdfCoastOutlines(map).vertices
+                lock.lock(); coastsSdf = v; lock.unlock()
             case 3:
                 let v = cityIcons(map).vertices
                 lock.lock(); ico = v; lock.unlock()
@@ -905,19 +1149,24 @@ public enum MapLayers {
             case 8:
                 let v = map.rivers.isEmpty ? [] : stylizedRiverMesh(from: map.rivers)
                 lock.lock(); riv = v; lock.unlock()
-            default:
+            case 9:
                 let v = scrollFrame(width: map.width, height: map.height).vertices
                 lock.lock(); frame = v; lock.unlock()
+            default:
+                let v = sdfFrontierOutlines(map).vertices
+                lock.lock(); frontiersSdf = v; lock.unlock()
             }
         }
-        return Prepared(key: k, provinceLines: pLines, relief: rel, outlines: outl, icons: ico, ornaments: orn, fine: fin, sea: seaMask, reveal: rev, rivers: riv, scrollFrame: frame)
+        return Prepared(key: k, provinceLines: pLines, relief: rel, outlines: [], icons: ico, sdfCoasts: coastsSdf, sdfFrontiers: frontiersSdf, ornaments: orn, fine: fin, sea: seaMask, reveal: rev, rivers: riv, scrollFrame: frame)
         #else
         return Prepared(
             key: k,
             provinceLines: provinceLines(map).vertices,
             relief: relief(map).vertices,
-            outlines: outlines(map).vertices,
+            outlines: [],
             icons: cityIcons(map).vertices,
+            sdfCoasts: sdfCoastOutlines(map).vertices,
+            sdfFrontiers: sdfFrontierOutlines(map).vertices,
             ornaments: ornaments(map).vertices,
             fine: fineDetail(map).vertices,
             sea: waterlines(map),

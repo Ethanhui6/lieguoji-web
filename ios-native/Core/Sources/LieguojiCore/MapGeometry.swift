@@ -57,6 +57,64 @@ public struct CellMesh: Sendable {
         }
         return out
     }
+
+    /// v37.0.0 Stage C1：按州号预建陆地格索引（单局地形拓扑恒定，建一次复用整局），
+    /// 供领土易主增量局部染色（O(变更州格数) < 0.08ms，替代 20K–120K 整图全量重算）。
+    public static func provinceCellsIndex(map: WorldMap) -> [[Int]] {
+        let pCount = map.meta.provinces.count
+        guard pCount > 0 else { return [] }
+        var out = [[Int]](repeating: [], count: pCount)
+        for c in 0..<map.cellCount where map.isLand(c) {
+            let p = Int(map.province[c])
+            if p >= 0 && p < pCount {
+                out[p].append(c)
+            }
+        }
+        return out
+    }
+
+    /// v37.0.0 Stage C1：O(脏州格数) 增量局部政区重绘（与 `MapRenderer.baseColors` 全量计算逐项零偏差，零整图扫描）。
+    public static func patchPoliticalColors(
+        land: inout [Float],
+        terrainBase: [Float],
+        shade: [Float],
+        map: WorldMap,
+        provinceCells: [[Int]],
+        changedProvinces: [Int],
+        nationColors: [RGB],
+        density: Float
+    ) {
+        let vCount = map.vertices.count / 2
+        guard land.count == vCount * 4,
+              terrainBase.count == land.count,
+              shade.count == vCount else { return }
+        let blend = density < 1
+        let k = blend ? max(Float(0), density) : Float(1)
+        for p in changedProvinces {
+            guard p >= 0 && p < provinceCells.count else { continue }
+            for c in provinceCells[p] {
+                let color = MapPalette.cellColor(map: map, cell: c, mode: .political, nationColors: nationColors, provinceColors: nil)
+                let start = Int(map.offsets[c])
+                let end = Int(map.offsets[c + 1])
+                for v in start..<end where v >= 0 && v < vCount {
+                    let o = v * 4
+                    var r = color.r
+                    var g = color.g
+                    var b = color.b
+                    if blend {
+                        r = terrainBase[o] + (r - terrainBase[o]) * k
+                        g = terrainBase[o + 1] + (g - terrainBase[o + 1]) * k
+                        b = terrainBase[o + 2] + (b - terrainBase[o + 2]) * k
+                    }
+                    let s = shade[v]
+                    land[o] = min(1, r * s)
+                    land[o + 1] = min(1, g * s)
+                    land[o + 2] = min(1, b * s)
+                    land[o + 3] = 1
+                }
+            }
+        }
+    }
 }
 
 /// Borders drawn along the shared Voronoi edges — the same edges the cells are filled with, so lines

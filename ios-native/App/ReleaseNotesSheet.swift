@@ -4,6 +4,10 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("35.0.0", [
+            "【核心推演 Stage B1 · 持久化零分配 `WorldSoA` 核心存储 × `ArmyOrders` 全整型 SoA 重构 × `NativeView` 全模式驻军视图缓存（100% 确定性与 Golden 逐位等价）】重构 `WorldSoA` 为按世界弱引用复用的持久化共享存储 `WorldSoA.shared(for:)`，贯穿 `RunWindow` / `ArmyOrders` / `Daily` / `Naval` / `TacticalSystems` / `WarCouncil` / `Armies` / `NativeView` 八大热路径：同日多阶段共享同一连续内存缓冲区、跨日原位更新归属与交战位图（零堆数组分配），无疆域变动保留突出部缓存、无外交互动跳过同盟通行位图重算，并在 `Daily.settle` 复用 `daySpace` 省去 `ArmyTactics.dailyTick` 二次全军定位。",
+            "【军令调度与视图层全面去字符串字典化】`ArmyOrders.selection`、`chooseIdle` 与 `stateBorders` 全面改用整型 `ownedByIdx` / `presentAtIdx` / `batchGarrisonCountIdx` / `batchNationTroopsIdx` 与位图查询，消除每批数百次字符串拼接、`Set<String>` 重建与邻省 JS 字典查表；`NativeView.gameState` 全面复用 `WorldSoA.shared(for:)` 与位图敌国集、彻底移除 `stock` 字符串字典中间表，并将静止驻军零构造增量修补缓存扩展至全模式。",
+        ]),
         ("34.0.0", [
             "【地理与区划 Stage D2 · 开局可选「标准 / 精细 / 钢铁雄心级」三档州郡细分粒度】在历史剧本开局「推演规则与精图档位」折栏新增三档州郡粒度选择器（`ProvinceGranularity`：标准州郡 / 精细州郡 / 钢铁雄心级）：玩家可在 20K / 60K / 120K 网格上按设备性能与微操偏好自由切换轻快长局或 HoI4 级密布要隘，并同步接入磁盘剧本快照缓存键，切换粒度零冲突秒开。",
             "【钢铁雄心级微操 Stage E2 · 快捷编组（一/二/三）× 多段途经链行军 × 一键前线展开】全新升级地图即时战略指挥栏：① 新增「一 / 二 / 三」快捷集团军编组（点空槽建组、点已编槽一键召回并飞镜定位、长按覆写/清空，平时缩为顶栏轻量胶囊随时一触召回）；② 新增「途经」多段迂回行军模式，支持连续点选多处州郡串联折线路径并写入确定性核心队列（抵达前站每日自动衔接下一段，停兵或交 AI 自动清空）；③ 新增「前线」一键展开令，战时按就近不扎堆原则将选中军团均匀分散突进敌境前沿，防御态自动沿己方接敌/边境要隘铺开防线。",

@@ -733,8 +733,8 @@ public enum Naval {
         for p in r.world.provinces.asArray where landById[p.id.asString] == nil { landById[p.id.asString] = p }
         for p in r.world.statecraft.provinces.asArray where stockById[p.provinceId.asString] == nil { stockById[p.provinceId.asString] = p }
         for p in sea.ports where portById[p.id] == nil { portById[p.id] = p }
-        // v16.6.0：单遍预构建各州驻军国别索引 + WorldSoA 位图，消除 safeIn / frontline 中 O(Ports × Armies) 嵌套扫描与强解包！
-        let soa = WorldSoA(r)
+        // v16.6.0/v35.0.0：单遍预构建各州驻军国别索引 + 持久化 WorldSoA 位图，消除 safeIn / frontline 中 O(Ports × Armies) 嵌套扫描与强解包！
+        let soa = WorldSoA.shared(for: r)
         var holdersByProv = [String: [Int]]()
         for v in space where v.army.status.asString != "retreating" {
             if let pid = v.province?.id.asString, let ni = soa.nationIndex[v.army.nationId.asString] {

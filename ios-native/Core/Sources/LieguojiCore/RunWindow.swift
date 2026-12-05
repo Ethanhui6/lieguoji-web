@@ -79,8 +79,8 @@ public enum RunWindow {
         if r.occupation.sieges.length == 0 && !r.world.statecraft.relations.asArray.contains(where: { $0.fieldString("status") == "war" }) {
             return false
         }
-        // v16.5.0/v25.0.0：复用边界级 WorldSoA 位图交战矩阵替代逐次重建与字符串拼接
-        let soa = existingSoA ?? WorldSoA(r)
+        // v16.5.0/v25.0.0/v35.0.0：复用持久化共享 WorldSoA 位图交战矩阵替代逐次重建
+        let soa = existingSoA ?? WorldSoA.shared(for: r)
         @inline(__always) func war(_ a: String, _ b: String) -> Bool { soa.isAtWar(a, b) }
         let space = Profile.measure("o.space") { Armies.space(r) }
         if r.occupation.sieges.length == 0 && !space.contains(where: { $0.province != nil && $0.army.fieldString("status") != "retreating" && war($0.army.fieldString("nationId"), $0.province!.fieldString("controller")) }) { return false }
@@ -472,7 +472,7 @@ public enum RunWindow {
         let seconds0 = r.forceClock.secondsPerTick.asNumber
         let homeward = r.regimes.enabled.isTruthy
         // v16.5.0 / v20.0.0 / v25.0.0 / v26.0.0：先取 forces 筛出真正移动/受阻的活跃军团，仅对其构建 m.entry（跳过 70–85% 静止驻军的 effectiveAppUnitSpeed！）
-        let soa = existingSoA ?? WorldSoA(r)
+        let soa = existingSoA ?? WorldSoA.shared(for: r)
         var moving = Profile.measure("m.forces") { bridge.forces(r, soa: soa) }
         var activeArmyIds = Set<String>()
         // v30.0.0：ContactMotion.advance 严格保持 moving 数组下标序，用紧凑索引列表取代字典与每军 "|a" 字符串拼接，m.write 仅扫活跃行军单位！
@@ -669,7 +669,7 @@ public enum RunWindow {
                 var boundarySoA: WorldSoA? = nil
                 @inline(__always) func getBoundarySoA() -> WorldSoA {
                     if let s = boundarySoA { return s }
-                    let s = WorldSoA(r)
+                    let s = WorldSoA.shared(for: r)
                     boundarySoA = s
                     return s
                 }

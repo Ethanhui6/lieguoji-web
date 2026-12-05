@@ -250,7 +250,7 @@ extension ArmyOrders {
             existingCapitals: [String: Int]? = nil,
             targetNations: Set<String>? = nil
         ) -> CouncilContext {
-            let soa = existingSoA ?? WorldSoA(r)
+            let soa = existingSoA ?? WorldSoA.shared(for: r)
             let pCount = provinces.count
             let g = bridge.graph
             let state = r.armyAutonomy

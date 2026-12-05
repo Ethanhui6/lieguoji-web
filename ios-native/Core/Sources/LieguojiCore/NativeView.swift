@@ -451,8 +451,8 @@ extension NativeEngine {
         let r = run, w = r.world, sc = r.scale.asNumber
         let nations = w.nations.asArray, provinces = w.provinces.asArray
         let appTechActive = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
-        // v25.0.0：前置单次 WorldSoA 复用 nationIndex/provIndex/provController，消除重复构建 ni/pi/owners！
-        let stateSoA: WorldSoA? = appTechActive ? WorldSoA(r) : nil
+        // v25.0.0/v35.0.0：统一复用持久化 WorldSoA.shared(for: r)，全模式零重复构建 ni/pi/owners/enemies！
+        let stateSoA: WorldSoA? = WorldSoA.shared(for: r)
         let ni: [String: Int]
         let pi: [String: Int]
         var owners: [Int]
@@ -473,8 +473,6 @@ extension NativeEngine {
         var ownersHash: UInt64 = 1469598103934665603
         for o in owners { ownersHash = (ownersHash ^ UInt64(bitPattern: Int64(o))) &* 1099511628211 }
         let scProvs = w.statecraft.provinces.asArray
-        var stock = [String: JS](minimumCapacity: scProvs.count)
-        for s in scProvs { stock[s.fieldString("provinceId")] = s }
         let current = r.life.currentDate
         let date = GameState.Date(year: current.year.asInt, month: current.month.asInt, day: current.day.asInt)
         var era: String?, yearOffset: Int?
@@ -506,13 +504,20 @@ extension NativeEngine {
         var cityIndex = [String: Int](minimumCapacity: cities.count)
         var ownCount = [Int](repeating: 0, count: nations.count), cityCount = ownCount
         var population = [Double](repeating: 0, count: nations.count), grain = population, troops = population
-        for (p, owner) in owners.enumerated() where owner >= 0 {
+        for owner in owners where owner >= 0 {
             ownCount[owner] += 1
-            let pid = stateSoA?.provIds[p] ?? provinces[p].fieldString("id")
-            if let s = stock[pid] { population[owner] += s.population.optionalNumber ?? 0; grain[owner] += s.grain.optionalNumber ?? 0 }
+        }
+        for s in scProvs {
+            if let p = pi[s.fieldString("provinceId")], p >= 0 && p < owners.count {
+                let owner = owners[p]
+                if owner >= 0 {
+                    population[owner] += s.optFieldNumber("population") ?? 0
+                    grain[owner] += s.optFieldNumber("grain") ?? 0
+                }
+            }
         }
         for (i, c) in cities.enumerated() {
-            if let cid = c.id.optionalString, cityIndex[cid] == nil { cityIndex[cid] = i }
+            if let cid = c.optFieldString("id"), cityIndex[cid] == nil { cityIndex[cid] = i }
             if let p = pi[c.fieldString("provinceId")], owners[p] >= 0 { cityCount[owners[p]] += 1 }
         }
         var largestArmyByNation = [String: JS]()
@@ -525,9 +530,33 @@ extension NativeEngine {
         }
         var enemies = [[Int]](repeating: [], count: nations.count)
         var anyWarNow = false
-        for rel in w.statecraft.relations.asArray where rel.fieldString("status") == "war" {
-            if let x = ni[rel.fieldString("a")], let y = ni[rel.fieldString("b")], x != y {
-                enemies[x].append(y); enemies[y].append(x); anyWarNow = true
+        if let soa = stateSoA {
+            if soa.warCount > 0 {
+                let stride = soa.wordStride
+                let limit = min(nations.count, soa.nationCount)
+                for aIdx in 0..<limit where soa.hasAnyWar[aIdx] != 0 {
+                    let base = aIdx * stride
+                    var row = [Int]()
+                    for wIdx in 0..<stride {
+                        var bits = soa.warBits[base + wIdx]
+                        while bits != 0 {
+                            let tz = bits.trailingZeroBitCount
+                            let bIdx = (wIdx << 6) + tz
+                            if bIdx < limit && bIdx != aIdx {
+                                row.append(bIdx)
+                                anyWarNow = true
+                            }
+                            bits &= bits &- 1
+                        }
+                    }
+                    enemies[aIdx] = row
+                }
+            }
+        } else {
+            for rel in w.statecraft.relations.asArray where rel.fieldString("status") == "war" {
+                if let x = ni[rel.fieldString("a")], let y = ni[rel.fieldString("b")], x != y {
+                    enemies[x].append(y); enemies[y].append(x); anyWarNow = true
+                }
             }
         }
         Profile.since("s.soa", tSoa)
@@ -571,7 +600,7 @@ extension NativeEngine {
                 lineHex = computed
             }
             let rawEnemies = enemies[i]
-            let sortedEnemies = rawEnemies.count <= 1 ? rawEnemies : Array(Set(rawEnemies)).sorted()
+            let sortedEnemies = stateSoA != nil ? rawEnemies : (rawEnemies.count <= 1 ? rawEnemies : Array(Set(rawEnemies)).sorted())
             var x = GameState.Nation(provinces: ownCount[i], cities: cityCount[i], population: Int(population[i]), grain: grain[i], troops: Int(troops[i]),
                                      gold: finNations[id].optFieldNumber("gold") ?? 0, destiny: dstNations[id].optFieldNumber("destiny") ?? 0,
                                      enemies: sortedEnemies, alive: ownCount[i] > 0)
@@ -800,7 +829,8 @@ extension NativeEngine {
             let travelObjId = ObjectIdentifier(v.travel)
             let prevHit = armyViewCache[id]
             let travelStatus: String
-            if UnitKinds.enabled, let prev = prevHit, prev.key.travelId == travelObjId {
+            if let prev = prevHit, prev.key.travelId == travelObjId,
+               (prev.key.travelStatus == "arrived" || prev.key.travelStatus == "halted") {
                 travelStatus = prev.key.travelStatus
             } else {
                 travelStatus = v.travel.fieldString("status")
@@ -832,7 +862,7 @@ extension NativeEngine {
             let fullVal = max(safeTroops, Int(exactly: rawFull.rounded()) ?? safeTroops)
             let clashHit = clash.isEmpty ? nil : clash[Daily.key("army", id)]
 
-            // v25.0.0 / v28.0.0 / v29.0.0 / v30.0.0 / v31.0.0：静止本国驻军零构造内联比对 + 数值增量原位修补快路径（零 @dynamicMemberLookup 中间包装！）
+            // v25.0.0–v35.0.0：全模式（App 与原版/基准）静止驻军零构造内联比对 + 数值增量原位修补快路径！
             var cacheStaticKey: ArmyViewStaticKey? = nil
             let onOwnLandNow: Bool
             if let soa = stateSoA, provIdx >= 0 && provIdx < soa.provinceCount {
@@ -841,27 +871,28 @@ extension NativeEngine {
                 onOwnLandNow = (v.province?.fieldString("controller") == nid)
             }
             let armyName = a.fieldString("name")
-            if appTechActive && !moving && clashHit == nil && onOwnLandNow && provIdx >= 0 && nationIdxVal >= 0 {
+            if !moving && clashHit == nil && provIdx >= 0 && nationIdxVal >= 0 && (appTechActive ? onOwnLandNow : !hasDoctrinesOrScenario) {
                 let bInfo = hasBanners ? banners[id] : nil
-                let cmdRec = hasArmyCommanders ? armyCommandersObj[id] : JS.null
-                let tacRec = hasArmyTactics ? armyTacticsObj[id] : JS.null
-                let grp = (!slim && hasGroups) ? armyGroupsMap[id] : nil
-                let vetBattles: Double = (!slim && hasRecords) ? (recordObj[id].optFieldNumber("battles") ?? 0) : 0
+                let cmdRec = (UnitKinds.enabled && hasArmyCommanders) ? armyCommandersObj[id] : JS.null
+                let tacRec = (appTechActive && hasArmyTactics) ? armyTacticsObj[id] : JS.null
+                let grp = (appTechActive && !slim && hasGroups) ? armyGroupsMap[id] : nil
+                let vetBattles: Double = (appTechActive && !slim && hasRecords) ? (recordObj[id].optFieldNumber("battles") ?? 0) : 0
                 let vetRank: Int
-                if hasRecords && !slim {
+                if appTechActive && hasRecords && !slim {
                     vetRank = vetBattles >= 12 ? 3 : (vetBattles >= 6 ? 2 : (vetBattles >= 2 ? 1 : 0))
                 } else {
                     vetRank = 0
                 }
-                let landDaysVal: Int = hasLandingDays ? (landingDaysObj[id].safeOptionalInt ?? 0) : 0
-                let seaCutVal: Bool = hasSeaSupplyCut && seaSupplyCutObj[id].isTruthy
+                let landDaysVal: Int = (appTechActive && hasLandingDays) ? (landingDaysObj[id].safeOptionalInt ?? 0) : 0
+                let seaCutVal: Bool = appTechActive && hasSeaSupplyCut && seaSupplyCutObj[id].isTruthy
                 var packedStatic: UInt64 = UInt64(UInt16(truncatingIfNeeded: provIdx &+ 1))
                 packedStatic |= UInt64(UInt8(truncatingIfNeeded: vetRank)) << 16
                 if slim { packedStatic |= (UInt64(1) << 24) }
                 if isManual { packedStatic |= (UInt64(1) << 25) }
                 if isReorg { packedStatic |= (UInt64(1) << 26) }
                 if seaCutVal { packedStatic |= (UInt64(1) << 27) }
-                let brStr = hasArmyBranches ? (armyBranchesObj.optFieldString(id) ?? "") : ""
+                if appTechActive { packedStatic |= (UInt64(1) << 28) }
+                let brStr = (appTechActive && hasArmyBranches) ? (armyBranchesObj.optFieldString(id) ?? "") : ""
                 let fmStr = !tacRec.isNull ? (tacRec.optFieldString("formation") ?? "") : ""
                 let foStr = !tacRec.isNull ? (tacRec.optFieldString("order") ?? "") : ""
                 let bKind = bInfo?.kind ?? ""
@@ -872,7 +903,7 @@ extension NativeEngine {
                 let gName = grp?.name ?? ""
                 let gBonus = grp?.totalBonusPct ?? 0
                 let gComp = grp?.composition ?? ""
-                let nViewSig = nationViewSig[nid] ?? 0
+                let nViewSig = appTechActive ? (nationViewSig[nid] ?? 0) : 0
                 if var hit = prevHit {
                     let hk = hit.key
                     let intsMatch = hk.travelId == travelObjId && hk.cell == v.cell && hk.packedStatic == packedStatic
@@ -887,7 +918,7 @@ extension NativeEngine {
                         let rawLow = rawSupply < 22
                         if hit.row.troops == safeTroops && hit.row.full == fullVal
                             && hit.row.supplies == safeSupplies && hit.row.morale == safeMorale
-                            && hit.rawSupplyLow == rawLow {
+                            && (!appTechActive || hit.rawSupplyLow == rawLow) {
                             armyPoint.append(hit.point)
                             return hit.row
                         }
@@ -895,10 +926,12 @@ extension NativeEngine {
                         hit.row.full = fullVal
                         hit.row.supplies = safeSupplies
                         hit.row.morale = safeMorale
-                        let morScale = max(0.55, min(1.15, Double(safeMorale) / 85.0))
-                        hit.row.effectivePower = (Double(safeTroops) * hit.unitPow * hit.nationQual * morScale).rounded()
-                        if !slim && hit.row.province >= 0 && hit.row.seaSupplyCut != true && nationIdxVal >= 0 {
-                            hit.row.supplyState = (rawLow ? ArmyTactics.SupplyState.strained : ArmyTactics.SupplyState.full).rawValue
+                        if appTechActive {
+                            let morScale = max(0.55, min(1.15, Double(safeMorale) / 85.0))
+                            hit.row.effectivePower = (Double(safeTroops) * hit.unitPow * hit.nationQual * morScale).rounded()
+                            if !slim && hit.row.province >= 0 && hit.row.seaSupplyCut != true && nationIdxVal >= 0 {
+                                hit.row.supplyState = (rawLow ? ArmyTactics.SupplyState.strained : ArmyTactics.SupplyState.full).rawValue
+                            }
                         }
                         hit.rawSupplyLow = rawLow
                         armyViewCache[id] = hit

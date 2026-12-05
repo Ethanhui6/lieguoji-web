@@ -6,33 +6,91 @@ import Foundation
 /// - 预建 CSR 压缩邻接表（`adjOffsets` / `adjList`），以纯整型多源 BFS 在 < 0.02ms 内为各国解算全图 835 州真实多跳陆海补给线（`SupplyField`），
 ///   精准区分「本土通畅」「1–2 跳稳固补给线」「3–5 跳拉长粮道」「海上港口接济」与「彻底断粮孤悬包围圈」。
 public final class WorldSoA {
-    public let nationCount: Int
+    public private(set) var nationCount: Int
     public let provinceCount: Int
-    public let wordStride: Int
+    public private(set) var wordStride: Int
 
-    public let nationIds: ContiguousArray<String>
-    public let nationIndex: [String: Int]
+    public private(set) var nationIds: ContiguousArray<String>
+    public private(set) var nationIndex: [String: Int]
 
     public let provIds: ContiguousArray<String>
     public let provNames: ContiguousArray<String>
     public let provIndex: [String: Int]
-    public let provController: ContiguousArray<Int32>
-    public let provLegalOwner: ContiguousArray<Int32>
+    public private(set) var provController: ContiguousArray<Int32>
+    public private(set) var provLegalOwner: ContiguousArray<Int32>
     public let provIsPort: ContiguousArray<UInt8>
     /// v26.0.0：与 Daily.frame 同源的 FNV-1a 全图实控归属哈希（单遍省循环顺手算出，零额外开销！）
-    public let provControllerHash: UInt64
+    public private(set) var provControllerHash: UInt64
 
     /// CSR 压缩州邻接表（零 JS 访问、L1 缓存连续遍历）
     public let adjOffsets: ContiguousArray<Int32>
     public let adjList: ContiguousArray<Int32>
 
     /// 交战与军事通行位图矩阵（行宽 = wordStride × 64 bit）
-    public let warBits: ContiguousArray<UInt64>
-    public let accessBits: ContiguousArray<UInt64>
+    public private(set) var warBits: ContiguousArray<UInt64>
+    public private(set) var accessBits: ContiguousArray<UInt64>
     /// 处于交战状态的国家位掩码（快速判定一国是否涉战）
-    public let hasAnyWar: ContiguousArray<UInt8>
+    public private(set) var hasAnyWar: ContiguousArray<UInt8>
     /// v30.0.0：当前处于交战状态的外交关系条数（与 Daily.frame 计数口径一致，零额外遍历复用）
-    public let warCount: Int
+    public private(set) var warCount: Int
+
+    /// v35.0.0 阶段 B1：持久化零分配原位同步元数据（单局内跨 tick / 跨阶段复用同一份 ContiguousArray 缓冲区与突出部缓存）。
+    private var lastWarSig: UInt64 = 0
+    private var lastAccessAlliancesCnt: Int = -1
+    private var lastAccessVassalsCnt: Int = -1
+    private var lastPortCount: Int = 0
+    private var allianceScratch: [Int] = []
+    private static let sharedLock = NSLock()
+    private static var sharedPool: [(id: ObjectIdentifier, run: WeakBox<JS>, soa: WorldSoA)] = []
+
+    /// 清空持久化共享 `WorldSoA` 池（供单测 `Session.uninstall()` 调用）。
+    public static func clearSharedCache() {
+        sharedLock.lock()
+        sharedPool.removeAll(keepingCapacity: false)
+        sharedLock.unlock()
+    }
+
+    /// v35.0.0 阶段 B1：获取当前 `run` 的持久化共享 `WorldSoA` 并执行零堆分配原位同步：
+    /// - 同局跨 `RunWindow` / `ArmyOrders` / `Daily` / `Naval` / `NativeView` 复用同一份连续内存缓冲区；
+    /// - 国家表、同盟通行矩阵与 `protrudingCache` 在无对应变更时整日零重算保留；
+    /// - 同一 `tick` 内无领土/战态变更时直接复用 `supplyFields`、`unblockedPortsCache` 与 `blockadedPortCache`！
+    public static func shared(for r: JS) -> WorldSoA {
+        let rid = ObjectIdentifier(r)
+        let pCount = r.world.provinces.length
+        let portCount = Naval.sea?.ports.count ?? 0
+        sharedLock.lock()
+        var hit: WorldSoA? = nil
+        var i = 0
+        while i < sharedPool.count {
+            let entry = sharedPool[i]
+            guard let ref = entry.run.ref else {
+                sharedPool.remove(at: i)
+                continue
+            }
+            if entry.id == rid && ref === r {
+                if entry.soa.provinceCount == pCount && entry.soa.lastPortCount == portCount {
+                    hit = entry.soa
+                } else {
+                    sharedPool.remove(at: i)
+                }
+                break
+            }
+            i += 1
+        }
+        sharedLock.unlock()
+
+        if let existing = hit {
+            existing.sync(from: r)
+            return existing
+        }
+        let fresh = WorldSoA(r)
+        sharedLock.lock()
+        sharedPool.removeAll { $0.run.ref == nil || $0.id == rid }
+        if sharedPool.count >= 4 { sharedPool.removeFirst() }
+        sharedPool.append((rid, WeakBox(r), fresh))
+        sharedLock.unlock()
+        return fresh
+    }
 
     /// 按国惰性缓存的全图多跳补给距离与补给源州索引（单次 BFS < 0.02ms）
     public struct SupplyField {
@@ -93,6 +151,7 @@ public final class WorldSoA {
         var wBits = ContiguousArray<UInt64>(repeating: 0, count: max(1, nCount * stride))
         var anyWar = ContiguousArray<UInt8>(repeating: 0, count: nCount)
         var wCount = 0
+        var wSig: UInt64 = 1469598103934665603
         for rel in world.statecraft.relations.asArray where rel.fieldString("status") == "war" {
             wCount += 1
             if let a = nIdx[rel.fieldString("a")], let b = nIdx[rel.fieldString("b")], a != b {
@@ -100,11 +159,14 @@ public final class WorldSoA {
                 wBits[b * stride + (a >> 6)] |= (1 &<< (a & 63))
                 anyWar[a] = 1
                 anyWar[b] = 1
+                let pairCode = UInt64(a &* 65537 &+ b)
+                wSig = (wSig ^ pairCode) &* 1099511628211
             }
         }
         self.warBits = wBits
         self.hasAnyWar = anyWar
         self.warCount = wCount
+        self.lastWarSig = wSig
 
         // 通行位图：同国 + 未结束同盟互享 + 未结束宗主对附庸通行（且双方未交战）
         var aBits = ContiguousArray<UInt64>(repeating: 0, count: max(1, nCount * stride))
@@ -112,7 +174,8 @@ public final class WorldSoA {
             aBits[i * stride + (i >> 6)] |= (1 &<< (i & 63))
         }
         let alliancesObj = r.alliances
-        if !alliancesObj.isNull && !alliancesObj.records.isNull {
+        let aCnt = (!alliancesObj.isNull && !alliancesObj.records.isNull) ? alliancesObj.records.length : 0
+        if aCnt > 0 {
             for rec in alliancesObj.records.asArray where rec.endedTick.isNull {
                 let members = rec.members.asArray
                 var mIdx = [Int]()
@@ -134,7 +197,8 @@ public final class WorldSoA {
             }
         }
         let vassalsObj = r.vassals
-        if !vassalsObj.isNull && !vassalsObj.records.isNull {
+        let vCnt = (!vassalsObj.isNull && !vassalsObj.records.isNull) ? vassalsObj.records.length : 0
+        if vCnt > 0 {
             for rec in vassalsObj.records.asArray where rec.endedTick.isNull {
                 if let over = nIdx[rec.fieldString("overlordId")], let vas = nIdx[rec.fieldString("vassalId")], over != vas {
                     if (wBits[over * stride + (vas >> 6)] & (1 &<< (vas & 63))) == 0 {
@@ -144,6 +208,9 @@ public final class WorldSoA {
             }
         }
         self.accessBits = aBits
+        self.lastAccessAlliancesCnt = aCnt
+        self.lastAccessVassalsCnt = vCnt
+        self.lastPortCount = Naval.sea?.ports.count ?? 0
 
         let provsJS = world.provinces
         let provsArr = provsJS.asArray
@@ -293,6 +360,126 @@ public final class WorldSoA {
             Self.cachedTopoFast = (WeakBox(provsJS), pCount, portCount, built)
             Self.topoLock.unlock()
         }
+    }
+
+    /// v35.0.0 阶段 B1：原位零堆分配同步动态数据（国家/交战/通行/州归属），精准保留未失效缓存。
+    public func sync(from r: JS) {
+        let world = r.world
+        let nationsArr = world.nations.asArray
+        let nCount = nationsArr.count
+        var nationsChanged = (nCount != nationCount)
+        if !nationsChanged {
+            for i in 0..<nCount {
+                if nationsArr[i].fieldString("id") != nationIds[i] {
+                    nationsChanged = true
+                    break
+                }
+            }
+        }
+        if nationsChanged {
+            nationCount = nCount
+            let nextStride = max(1, (nCount + 63) >> 6)
+            wordStride = nextStride
+            nationIds.removeAll(keepingCapacity: true)
+            nationIds.reserveCapacity(nCount)
+            nationIndex.removeAll(keepingCapacity: true)
+            nationIndex.reserveCapacity(nCount)
+            for (i, n) in nationsArr.enumerated() {
+                let id = n.fieldString("id")
+                nationIds.append(id)
+                if nationIndex[id] == nil { nationIndex[id] = i }
+            }
+            let totalWords = max(1, nCount * nextStride)
+            warBits = ContiguousArray<UInt64>(repeating: 0, count: totalWords)
+            accessBits = ContiguousArray<UInt64>(repeating: 0, count: totalWords)
+            hasAnyWar = ContiguousArray<UInt8>(repeating: 0, count: nCount)
+        }
+
+        // 1. 原位更新交战位图（零分配）
+        let stride = wordStride
+        if !nationsChanged {
+            for i in 0..<warBits.count { warBits[i] = 0 }
+            for i in 0..<hasAnyWar.count { hasAnyWar[i] = 0 }
+        }
+        var wCount = 0
+        var wSig: UInt64 = 1469598103934665603
+        for rel in world.statecraft.relations.asArray where rel.fieldString("status") == "war" {
+            wCount += 1
+            if let a = nationIndex[rel.fieldString("a")], let b = nationIndex[rel.fieldString("b")], a != b {
+                warBits[a * stride + (b >> 6)] |= (1 &<< (b & 63))
+                warBits[b * stride + (a >> 6)] |= (1 &<< (a & 63))
+                hasAnyWar[a] = 1
+                hasAnyWar[b] = 1
+                let pairCode = UInt64(a &* 65537 &+ b)
+                wSig = (wSig ^ pairCode) &* 1099511628211
+            }
+        }
+        warCount = wCount
+        lastWarSig = wSig
+
+        // 2. 原位刷新通行位图（无盟无附庸且国家表未变时直接复用对角单位阵，零开销；有盟/附庸时原位零堆分配重算，杜绝任何未 bump version 导致的脏数据）
+        let alliancesObj = r.alliances
+        let aCnt = (!alliancesObj.isNull && !alliancesObj.records.isNull) ? alliancesObj.records.length : 0
+        let vassalsObj = r.vassals
+        let vCnt = (!vassalsObj.isNull && !vassalsObj.records.isNull) ? vassalsObj.records.length : 0
+        if nationsChanged || aCnt > 0 || vCnt > 0 || lastAccessAlliancesCnt > 0 || lastAccessVassalsCnt > 0 {
+            for i in 0..<accessBits.count { accessBits[i] = 0 }
+            for i in 0..<nCount {
+                accessBits[i * stride + (i >> 6)] |= (1 &<< (i & 63))
+            }
+            if aCnt > 0 {
+                for rec in alliancesObj.records.asArray where rec.endedTick.isNull {
+                    allianceScratch.removeAll(keepingCapacity: true)
+                    for m in rec.members.asArray {
+                        if let idx = nationIndex[m.asString] { allianceScratch.append(idx) }
+                    }
+                    if allianceScratch.count >= 2 {
+                        for i in 0..<allianceScratch.count {
+                            let a = allianceScratch[i]
+                            for j in 0..<allianceScratch.count where i != j {
+                                let b = allianceScratch[j]
+                                if (warBits[a * stride + (b >> 6)] & (1 &<< (b & 63))) == 0 {
+                                    accessBits[a * stride + (b >> 6)] |= (1 &<< (b & 63))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if vCnt > 0 {
+                for rec in vassalsObj.records.asArray where rec.endedTick.isNull {
+                    if let over = nationIndex[rec.fieldString("overlordId")], let vas = nationIndex[rec.fieldString("vassalId")], over != vas {
+                        if (warBits[over * stride + (vas >> 6)] & (1 &<< (vas & 63))) == 0 {
+                            accessBits[over * stride + (vas >> 6)] |= (1 &<< (vas & 63))
+                        }
+                    }
+                }
+            }
+            lastAccessAlliancesCnt = aCnt
+            lastAccessVassalsCnt = vCnt
+        }
+
+        // 3. 原位刷新州实控/法理归属与 FNV-1a 哈希（零数组分配）
+        let provsArr = world.provinces.asArray
+        var ctrlHash: UInt64 = 1469598103934665603
+        for i in 0..<min(provinceCount, provsArr.count) {
+            let p = provsArr[i]
+            let ctrlStr = p.fieldString("controller")
+            for u in ctrlStr.utf8 { ctrlHash = (ctrlHash ^ UInt64(u)) &* 1099511628211 }
+            ctrlHash = (ctrlHash ^ 0x2c) &* 1099511628211
+            provController[i] = Int32(nationIndex[ctrlStr] ?? -1)
+            provLegalOwner[i] = Int32(nationIndex[p.fieldString("legalOwner")] ?? -1)
+        }
+        let ctrlChanged = nationsChanged || ctrlHash != provControllerHash
+        provControllerHash = ctrlHash
+
+        // 4. 精准失效衍生缓存：无疆域变动跨日保留突出部缓存；补给与港口封锁缓存每次同步原位清空（保留容量，避免跨调用方 friendlyOccupiedMask / 海战封锁差异）
+        if ctrlChanged {
+            protrudingCache = nil
+        }
+        if !supplyFields.isEmpty { supplyFields.removeAll(keepingCapacity: true) }
+        if !unblockedPortsCache.isEmpty { unblockedPortsCache.removeAll(keepingCapacity: true) }
+        if !blockadedPortCache.isEmpty { blockadedPortCache.removeAll(keepingCapacity: true) }
     }
 
     @inline(__always)

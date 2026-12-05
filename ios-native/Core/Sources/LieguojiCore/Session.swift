@@ -68,5 +68,6 @@ extension Session {
         RunWindow.afterTick = nil; RunWindow.afterOccupation = nil; Daily.dailyOrders = nil
         DiplomacyBridge.reconcileWarPlans = nil; PeaceBridge.reconcileForces = nil
         Rebellion.onRebel = nil; Rebellion.spawnArmy = nil; Nobility.monthlyChecks = nil
+        WorldSoA.clearSharedCache()
     }
 }

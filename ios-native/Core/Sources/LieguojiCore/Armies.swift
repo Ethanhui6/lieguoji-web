@@ -260,8 +260,8 @@ public enum Armies {
         let day = r.world.day.asInt, month = day / 30
         if day % 30 != 0 || r.dailyEconomy.lastMusterMonth.asInt >= month { return }
         Wars.reconcileCore(r)
-        // v16.5.0/v25.0.0：复用 WorldSoA + 预分桶全图州属、在世常备军与驻军索引，将 40 国 × 835 州 × 400 军 O(N·P·A) 降至 O(P + A)！
-        let soa = existingSoA ?? WorldSoA(r)
+        // v16.5.0/v25.0.0/v35.0.0：复用持久化 WorldSoA + 预分桶全图州属、在世常备军与驻军索引，将 40 国 × 835 州 × 400 军 O(N·P·A) 降至 O(P + A)！
+        let soa = existingSoA ?? WorldSoA.shared(for: r)
         @inline(__always) func atWar(_ a: String, _ b: String) -> Bool { soa.isAtWar(a, b) }
         func alive(_ a: JS) -> Bool { a.troops.asNumber > 0 && a.status.asString != "destroyed" }
         let allProvinces = r.world.provinces.asArray

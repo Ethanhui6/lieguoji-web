@@ -186,7 +186,7 @@ public enum ArmyTactics {
         var friendlyArmyMaskByNation: [Int: ContiguousArray<UInt8>] = [:]
 
         public init(_ r: JS, soa existing: WorldSoA? = nil, space: [Armies.Located]? = nil) {
-            let built = existing ?? WorldSoA(r)
+            let built = existing ?? WorldSoA.shared(for: r)
             self.soa = built
             self.provinces = r.world.provinces.asArray
             var ctrls = [String]()
@@ -308,11 +308,11 @@ public enum ArmyTactics {
     }
 
     /// 每日结算：战场军令（急行军士气/粮耗、扎营休整回复、焦土坚壁消耗同州敌军）、多跳粮道消耗、隆冬/荒漠围城补给衰减与断粮孤军消耗。
-    public static func dailyTick(_ r: JS, soa existingSoA: WorldSoA? = nil) {
+    public static func dailyTick(_ r: JS, soa existingSoA: WorldSoA? = nil, space existingSpace: [Armies.Located]? = nil) {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
         guard let bridge = Armies.bridge else { return }
-        let space = Armies.space(r)
-        let soa = existingSoA ?? WorldSoA(r)
+        let space = existingSpace ?? Armies.space(r)
+        let soa = existingSoA ?? WorldSoA.shared(for: r)
         var supplyCtx = SupplyContext(r, soa: soa, space: space)
         let pidToIndex = soa.provIndex
         var grainHoldingsByNation = [String: Int]()

@@ -4,6 +4,10 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("36.0.0", [
+            "【核心推演 Stage B2 · 纯值热循环全面提速（`ContactMotion` / `Daily.frame` / `Daily.economy` / `DiplomacyBridge` / `Offices`）】全模式开放 `ContactMotion` 排序缓存与跨区无敌对跳过接触重建，并将过门相遇重构为整型 `areaKey` O(1) 预分桶（零 O(M×N) 字符串拼接）；修复 `Daily.frame` 与 `RunWindow.seedFrame` 跨阶段指纹同源对齐，全模式启用 `wholeCache` / `frameCache` / `ForceBridge.forcesCache`。",
+            "【日粮经济、外交世界快照与官制月结全整型 SoA 化 + 零动态独占检查开销】`WorldSoA` 新增惰性省引用缓存（`ensureFinanceRefs` / `ensureDiplomacyProvRefs`），`Daily.economy`、`DiplomacyBridge.world` 与 `Offices.month` 全面去字符串字典改用 `ContiguousArray` 并原位复用 `lastLedger`；`ArmyOrders` 与 `NativeView` 在入口一次性快照 CoW 连续数组，消除循环内动态独占性检查并保持 100% 确定性与 Golden 逐位一致。",
+        ]),
         ("35.0.0", [
             "【核心推演 Stage B1 · 持久化零分配 `WorldSoA` 核心存储 × `ArmyOrders` 全整型 SoA 重构 × `NativeView` 全模式驻军视图缓存（100% 确定性与 Golden 逐位等价）】重构 `WorldSoA` 为按世界弱引用复用的持久化共享存储 `WorldSoA.shared(for:)`，贯穿 `RunWindow` / `ArmyOrders` / `Daily` / `Naval` / `TacticalSystems` / `WarCouncil` / `Armies` / `NativeView` 八大热路径：同日多阶段共享同一连续内存缓冲区、跨日原位更新归属与交战位图（零堆数组分配），无疆域变动保留突出部缓存、无外交互动跳过同盟通行位图重算，并在 `Daily.settle` 复用 `daySpace` 省去 `ArmyTactics.dailyTick` 二次全军定位。",
             "【军令调度与视图层全面去字符串字典化】`ArmyOrders.selection`、`chooseIdle` 与 `stateBorders` 全面改用整型 `ownedByIdx` / `presentAtIdx` / `batchGarrisonCountIdx` / `batchNationTroopsIdx` 与位图查询，消除每批数百次字符串拼接、`Set<String>` 重建与邻省 JS 字典查表；`NativeView.gameState` 全面复用 `WorldSoA.shared(for:)` 与位图敌国集、彻底移除 `stock` 字符串字典中间表，并将静止驻军零构造增量修补缓存扩展至全模式。",

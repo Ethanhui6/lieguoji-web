@@ -69,5 +69,6 @@ extension Session {
         DiplomacyBridge.reconcileWarPlans = nil; PeaceBridge.reconcileForces = nil
         Rebellion.onRebel = nil; Rebellion.spawnArmy = nil; Nobility.monthlyChecks = nil
         WorldSoA.clearSharedCache()
+        Daily.clearFrameCaches()
     }
 }

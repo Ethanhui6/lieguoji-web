@@ -255,9 +255,8 @@ public struct ContactMotion {
         advance(&input, previous: previous, seconds: seconds, rules: rules, stopAtEvent: stopAtEvent, known: nil)
     }
     func advance(_ input: inout [MovingForce], previous: [ForceContact], seconds: Double, rules: Rules, stopAtEvent: Bool, known: (contacts: [ForceContact], held: Set<String>, positions: [String: Position])?) -> Result {
-        // The phase keeps the forces in collation order of their keys.
+        // The phase keeps the forces in collation order of their keys (cached universally for both App & parity worlds).
         let order = Profile.measure("a.sort") { () -> [Int] in
-            guard rules.physicalContact else { return input.indices.sorted { Collate.less(input[$0].key, input[$1].key) } }
             if let c = ContactMotion.orderCache, c.keys.count == input.count {
                 var same = true
                 for i in 0..<input.count where c.keys[i] != input[i].key { same = false; break }
@@ -435,15 +434,6 @@ public struct ContactMotion {
                 let s = forces[m.f].travel
                 return !m.seg.local && m.time <= dt && s.status != .arrived && !s.crossed && s.nodes[s.leg] == m.seg.a && s.offset == m.seg.toGate
             }
-            // Only movers changed place since the last positions: the rest are copied (the same values a
-            // whole recompute gives).
-            func moved() -> [String: Position] {
-                var out = current.positions
-                for m in movers { let l = graph.location(forces[m.f].travel); out[forces[m.f].key] = Position(point: l.point, cell: l.cell) }
-                return out
-            }
-            // Only the gate meetings of parity worlds read the positions before the crossing.
-            let before = requests.isEmpty || rules.physicalContact ? [:] : moved()
             var admitted = [Mover]()
             for m in requests { if rules.canEnter(forces[m.f], m.seg.b) { admitted.append(m) } else { forces[m.f].travel.status = .blocked } }
             var stopped = Set<String>(), meetings = [(a: String, b: String, area: String)]()
@@ -455,12 +445,31 @@ public struct ContactMotion {
                     meetings.append((fa.key, fb.key, "gate/\(ids[0])/\(ids[1])"))
                 }
             } }
-            // 本作规则（实体接触）下 before 为空，过门相遇不会产生：整段跳过（它曾对每个过门军队遍历全部部队做字符串哈希）。
-            for m in admitted where !rules.physicalContact && !stopped.contains(forces[m.f].key) {
-                let f = forces[m.f], ar = area(m.seg.b, rules)
-                for g in forces where g.key != f.key {
-                    guard let v = before[g.key] else { continue }
-                    if !rules.physicalContact && area(v.cell, rules) == ar && rules.enemy(f.nation, g.nation) && (ar.hasPrefix("sea/") || !f.withdrawing && !g.withdrawing) { meetings.append((f.key, g.key, ar)) }
+            // v36.0.0 Stage B2：原版过门相遇改用整型 `areaKey` 预分桶（零整表拷贝、零 O(M×N) 字符串拼接，100% Golden 逐字节等价）。
+            if !rules.physicalContact && !admitted.isEmpty {
+                var beforeArea = areaOf
+                for m in movers {
+                    let l = graph.location(forces[m.f].travel)
+                    beforeArea[m.f] = areaKey(l.cell, rules)
+                }
+                var byBeforeArea = [Int: [Int]](minimumCapacity: min(forces.count, 128))
+                for idx in forces.indices {
+                    byBeforeArea[beforeArea[idx], default: []].append(idx)
+                }
+                for m in admitted where !stopped.contains(forces[m.f].key) {
+                    let f = forces[m.f]
+                    let arKey = areaKey(m.seg.b, rules)
+                    guard let occupants = byBeforeArea[arKey], !occupants.isEmpty else { continue }
+                    let isSea = arKey < 0
+                    var resolvedArea: String? = nil
+                    for gIdx in occupants where gIdx != m.f {
+                        let g = forces[gIdx]
+                        if rules.enemy(f.nation, g.nation) && (isSea || (!f.withdrawing && !g.withdrawing)) {
+                            let ar = resolvedArea ?? area(m.seg.b, rules)
+                            if resolvedArea == nil { resolvedArea = ar }
+                            meetings.append((f.key, g.key, ar))
+                        }
+                    }
                 }
             }
             for m in admitted where !stopped.contains(forces[m.f].key) {
@@ -504,10 +513,12 @@ public struct ContactMotion {
             // contact set stands as it is and the rebuild (half the cost of a busy day) is skipped.
             Profile.since("a.area", tArea)
             let tS = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0
-            if rules.physicalContact && !meetingHit && merged.count == book.count {
-                // v29.0.0：跨区移动仅在目标区存在敌对部队（或已有交锋成员移动）时才可能触发新接触，和平/友区换州免 240 军全量重建 contacts！
+            if !meetingHit && merged.count == book.count {
+                // v29.0.0/v36.0.0：全模式（含 App 与原版 Golden 模式）跨区无敌对接触跳过全军 `contacts(...)` 重建！
+                let hasSeaContact = !rules.physicalContact && current.contacts.contains(where: { $0.area.hasPrefix("sea/") })
                 func enteredHostileArea(_ mIdx: Int) -> Bool {
                     let newAr = areaOf[mIdx]
+                    if hasSeaContact && newAr < 0 { return true }
                     let myNat = forces[mIdx].nation
                     for k in forces.indices where k != mIdx && areaOf[k] == newAr {
                         if rules.enemy(myNat, forces[k].nation) { return true }
@@ -528,7 +539,11 @@ public struct ContactMotion {
                     }
                 }
                 if Profile.enabled { Profile.add("a.shift", Date.timeIntervalSinceReferenceDate - tS) }
-                if !shifted { current = (current.contacts, current.held, after); continue }
+                if !shifted {
+                    current = (current.contacts, current.held, after)
+                    if stopAtEvent && !rules.physicalContact && movers.contains(where: reached) { break }
+                    continue
+                }
             }
             let held0 = Profile.measure("a.ident") { ContactMotion.identity(current.contacts) }
             let t3 = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0

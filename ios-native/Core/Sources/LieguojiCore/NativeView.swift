@@ -534,11 +534,13 @@ extension NativeEngine {
             if soa.warCount > 0 {
                 let stride = soa.wordStride
                 let limit = min(nations.count, soa.nationCount)
-                for aIdx in 0..<limit where soa.hasAnyWar[aIdx] != 0 {
+                let hasWarArr = soa.hasAnyWar
+                let warBitsArr = soa.warBits
+                for aIdx in 0..<limit where hasWarArr[aIdx] != 0 {
                     let base = aIdx * stride
                     var row = [Int]()
                     for wIdx in 0..<stride {
-                        var bits = soa.warBits[base + wIdx]
+                        var bits = warBitsArr[base + wIdx]
                         while bits != 0 {
                             let tz = bits.trailingZeroBitCount
                             let bIdx = (wIdx << 6) + tz
@@ -824,6 +826,7 @@ extension NativeEngine {
         if armyViewCache.count > space.count * 2 + 128 {
             armyViewCache.removeAll(keepingCapacity: true)
         }
+        let soaProvController: ContiguousArray<Int32>? = stateSoA?.provController
         let armyRows = space.map { v -> GameState.Army in
             let a = v.army, id = a.fieldString("id"), nid = a.fieldString("nationId")
             let travelObjId = ObjectIdentifier(v.travel)
@@ -865,8 +868,8 @@ extension NativeEngine {
             // v25.0.0–v35.0.0：全模式（App 与原版/基准）静止驻军零构造内联比对 + 数值增量原位修补快路径！
             var cacheStaticKey: ArmyViewStaticKey? = nil
             let onOwnLandNow: Bool
-            if let soa = stateSoA, provIdx >= 0 && provIdx < soa.provinceCount {
-                onOwnLandNow = (Int(soa.provController[provIdx]) == nationIdxVal && nationIdxVal >= 0)
+            if let pc = soaProvController, provIdx >= 0 && provIdx < pc.count {
+                onOwnLandNow = (Int(pc[provIdx]) == nationIdxVal && nationIdxVal >= 0)
             } else {
                 onOwnLandNow = (v.province?.fieldString("controller") == nid)
             }

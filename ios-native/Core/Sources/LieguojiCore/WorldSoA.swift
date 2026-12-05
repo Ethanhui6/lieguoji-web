@@ -33,13 +33,21 @@ public final class WorldSoA {
     public private(set) var hasAnyWar: ContiguousArray<UInt8>
     /// v30.0.0：当前处于交战状态的外交关系条数（与 Daily.frame 计数口径一致，零额外遍历复用）
     public private(set) var warCount: Int
+    /// v36.0.0 阶段 B2：交战对集合 FNV-1a 签名（用于 `Daily.frame` 无碰撞缓存键）
+    public private(set) var warSig: UInt64 = 1469598103934665603
 
-    /// v35.0.0 阶段 B1：持久化零分配原位同步元数据（单局内跨 tick / 跨阶段复用同一份 ContiguousArray 缓冲区与突出部缓存）。
-    private var lastWarSig: UInt64 = 0
+    /// v35.0.0/v36.0.0 阶段 B1/B2：持久化零分配原位同步元数据与惰性省对象引用缓存（单局内跨 tick / 跨阶段复用同一份 ContiguousArray 缓冲区）。
     private var lastAccessAlliancesCnt: Int = -1
     private var lastAccessVassalsCnt: Int = -1
     private var lastPortCount: Int = 0
     private var allianceScratch: [Int] = []
+    private var finProvsOwner: WeakBox<JS>? = nil
+    private var finProvRefs: ContiguousArray<JS> = []
+    private var provTerrainMult: ContiguousArray<Double> = []
+    private var dipSovOwner: WeakBox<JS>? = nil
+    private var dipUpperOwner: WeakBox<JS>? = nil
+    private var sovProvRefs: ContiguousArray<JS> = []
+    private var upperProvRefs: ContiguousArray<JS> = []
     private static let sharedLock = NSLock()
     private static var sharedPool: [(id: ObjectIdentifier, run: WeakBox<JS>, soa: WorldSoA)] = []
 
@@ -166,7 +174,7 @@ public final class WorldSoA {
         self.warBits = wBits
         self.hasAnyWar = anyWar
         self.warCount = wCount
-        self.lastWarSig = wSig
+        self.warSig = wSig
 
         // 通行位图：同国 + 未结束同盟互享 + 未结束宗主对附庸通行（且双方未交战）
         var aBits = ContiguousArray<UInt64>(repeating: 0, count: max(1, nCount * stride))
@@ -415,7 +423,7 @@ public final class WorldSoA {
             }
         }
         warCount = wCount
-        lastWarSig = wSig
+        warSig = wSig
 
         // 2. 原位刷新通行位图（无盟无附庸且国家表未变时直接复用对角单位阵，零开销；有盟/附庸时原位零堆分配重算，杜绝任何未 bump version 导致的脏数据）
         let alliancesObj = r.alliances
@@ -482,32 +490,74 @@ public final class WorldSoA {
         if !blockadedPortCache.isEmpty { blockadedPortCache.removeAll(keepingCapacity: true) }
     }
 
-    @inline(__always)
+    /// v36.0.0 阶段 B2：惰性按省索引缓存 `r.finance.provinces[pid]` 引用与不可变地形粮产倍率（消除每日 560 次字符串字典查表）。
+    public func ensureFinanceRefs(_ r: JS) -> (finProvs: ContiguousArray<JS>, terrainMult: ContiguousArray<Double>) {
+        let fp = r.finance.provinces
+        if let owner = finProvsOwner?.ref, owner === fp, finProvRefs.count == provinceCount, provTerrainMult.count == provinceCount {
+            return (finProvRefs, provTerrainMult)
+        }
+        let provsArr = r.world.provinces.asArray
+        var refs = ContiguousArray<JS>()
+        var mults = ContiguousArray<Double>()
+        refs.reserveCapacity(provinceCount)
+        mults.reserveCapacity(provinceCount)
+        for i in 0..<provinceCount {
+            let pid = provIds[i]
+            refs.append(fp[pid])
+            let terrain = i < provsArr.count ? provsArr[i].fieldString("terrain") : ""
+            mults.append(terrain == "plain" ? 1.12 : terrain == "forest" ? 1.04 : 0.82)
+        }
+        finProvsOwner = WeakBox(fp)
+        finProvRefs = refs
+        provTerrainMult = mults
+        return (refs, mults)
+    }
+
+    /// v36.0.0 阶段 B2：惰性按省索引缓存 `r.sovereignty.provinces[pid]` 与 `r.upperCombat.provinces[pid]` 引用（供 `DiplomacyBridge.world` 零字典查表直读）。
+    public func ensureDiplomacyProvRefs(_ r: JS) -> (sovProvs: ContiguousArray<JS>, upperProvs: ContiguousArray<JS>) {
+        let sp = r.sovereignty.provinces
+        let up = r.upperCombat.provinces
+        if let so = dipSovOwner?.ref, so === sp, let uo = dipUpperOwner?.ref, uo === up,
+           sovProvRefs.count == provinceCount, upperProvRefs.count == provinceCount {
+            return (sovProvRefs, upperProvRefs)
+        }
+        var sRefs = ContiguousArray<JS>()
+        var uRefs = ContiguousArray<JS>()
+        sRefs.reserveCapacity(provinceCount)
+        uRefs.reserveCapacity(provinceCount)
+        for i in 0..<provinceCount {
+            let pid = provIds[i]
+            sRefs.append(sp[pid])
+            uRefs.append(up[pid])
+        }
+        dipSovOwner = WeakBox(sp)
+        dipUpperOwner = WeakBox(up)
+        sovProvRefs = sRefs
+        upperProvRefs = uRefs
+        return (sRefs, uRefs)
+    }
+
     public func isAtWar(_ a: Int, _ b: Int) -> Bool {
         guard a >= 0, b >= 0, a < nationCount, b < nationCount, a != b else { return false }
         return (warBits[a * wordStride + (b >> 6)] & (1 &<< (b & 63))) != 0
     }
 
-    @inline(__always)
     public func isAtWar(_ aId: String, _ bId: String) -> Bool {
         guard aId != bId, let a = nationIndex[aId], let b = nationIndex[bId] else { return false }
         return (warBits[a * wordStride + (b >> 6)] & (1 &<< (b & 63))) != 0
     }
 
-    @inline(__always)
     public func isNationAtWar(_ aId: String) -> Bool {
         guard let a = nationIndex[aId] else { return false }
         return hasAnyWar[a] != 0
     }
 
-    @inline(__always)
     public func hasAccess(_ a: Int, _ b: Int) -> Bool {
         guard a >= 0, b >= 0, a < nationCount, b < nationCount else { return false }
         if a == b { return true }
         return (accessBits[a * wordStride + (b >> 6)] & (1 &<< (b & 63))) != 0
     }
 
-    @inline(__always)
     public func hasAccess(_ aId: String, _ bId: String) -> Bool {
         if aId == bId { return true }
         guard let a = nationIndex[aId], let b = nationIndex[bId] else { return false }

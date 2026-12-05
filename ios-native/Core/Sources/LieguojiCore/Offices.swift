@@ -157,9 +157,12 @@ public enum Offices {
         return r.offices47.nations[nation]
     }
     static func validHolder(_ p: JS?, _ stateId: Int) -> Bool { guard let p else { return false }; return p.isAlive.asBool && p.stateId.asInt == stateId }
-    static func wars(_ r: JS, _ nation: String) -> [(enemy: String, scopeId: Int)] {
-        (r.world.statecraft.relations.isNull ? [] : r.world.statecraft.relations.asArray).filter { $0.status.asString == "war" && ($0.a.asString == nation || $0.b.asString == nation) }
-            .map { x in let enemy = x.a.asString == nation ? x.b.asString : x.a.asString; return (enemy, stateId(r, enemy)) }.filter { $0.scopeId > 0 }
+    static func wars(_ r: JS, _ nation: String, soa existingSoA: WorldSoA? = nil) -> [(enemy: String, scopeId: Int)] {
+        if let soa = existingSoA, let ni = soa.nationIndex[nation] {
+            if soa.warCount == 0 || ni >= soa.hasAnyWar.count || soa.hasAnyWar[ni] == 0 { return [] }
+        }
+        return (r.world.statecraft.relations.isNull ? [] : r.world.statecraft.relations.asArray).filter { $0.fieldString("status") == "war" && ($0.fieldString("a") == nation || $0.fieldString("b") == nation) }
+            .map { x in let enemy = x.fieldString("a") == nation ? x.fieldString("b") : x.fieldString("a"); return (enemy, stateId(r, enemy)) }.filter { $0.scopeId > 0 }
     }
     static func atWar(_ r: JS, _ nation: String, _ scopeId: Int) -> Bool { wars(r, nation).contains { $0.scopeId == scopeId } }
     static func revise(_ r: JS) { r.offices47.revision = JS(r.offices47.revision.asNumber + 1) }
@@ -451,33 +454,43 @@ public enum Offices {
         ctx.assignmentsLoaded = false
         return true
     }
-    static func reconcile(_ r: JS, _ nation: String) {
+    static func reconcile(_ r: JS, _ nation: String, soa existingSoA: WorldSoA? = nil) {
         let b = book(r, nation), sid = stateId(r, nation), before = b.assignments.length
         guard before > 0 else { return }
+        let soa = existingSoA ?? WorldSoA.shared(for: r)
+        let myIdx = Int32(soa.nationIndex[nation] ?? -1)
+        let pCtrl = soa.provController
+        let pCount = pCtrl.count
         var warScopesCache: Set<Int>? = nil
         func hasWarScope(_ scopeId: Int) -> Bool {
             if let s = warScopesCache { return s.contains(scopeId) }
-            let built = Set(wars(r, nation).map(\.scopeId))
+            let built = Set(wars(r, nation, soa: soa).map(\.scopeId))
             warScopesCache = built
             return built.contains(scopeId)
         }
-        let provs = r.world.provinces.asArray
         b.assignments.asArray = b.assignments.asArray.filter { a in
             let sk = a.scopeKind.asInt
             let scId = a.scopeId.asInt
             return validHolder(People.person(r, a.holderId.asInt), sid)
-                && (sk == 2 ? hasWarScope(scId) : sk == 0 ? scId == sid : (scId >= 1 && scId <= provs.count && provs[scId - 1].fieldString("controller") == nation))
+                && (sk == 2 ? hasWarScope(scId) : sk == 0 ? scId == sid : (myIdx >= 0 && scId >= 1 && scId <= pCount && pCtrl[scId - 1] == myIdx))
         }
         if b.assignments.length != before { revise(r) }
     }
-    /// stateOfficeMonth47.
+    /// stateOfficeMonth47 (v36.0.0 Stage B2：复用持久化 WorldSoA 整型归属与交战位图，消除每月逐国 560 州字符串扫描).
     public static func month(_ r: JS, _ nation: String) {
-        if r.offices47.isNull || r.people.nations[nation].isNull || !r.world.provinces.asArray.contains(where: { $0.controller.asString == nation }) { return }
-        processMonthly(r, nation)
-        if r.life.currentDate.month.asInt == stateId(r, nation) % 12 + 1 { reviewAnnual(r, nation) }
+        if r.offices47.isNull || r.people.nations[nation].isNull { return }
+        let soa = WorldSoA.shared(for: r)
+        guard let ni = soa.nationIndex[nation] else { return }
+        let myIdx = Int32(ni)
+        let pCtrl = soa.provController
+        var hasLand = false
+        for c in pCtrl { if c == myIdx { hasLand = true; break } }
+        guard hasLand else { return }
+        processMonthly(r, nation, soa: soa, myIdx: myIdx, pCtrl: pCtrl)
+        if r.life.currentDate.month.asInt == stateId(r, nation) % 12 + 1 { reviewAnnual(r, nation, soa: soa) }
     }
-    static func processMonthly(_ r: JS, _ nation: String) {
-        reconcile(r, nation)
+    static func processMonthly(_ r: JS, _ nation: String, soa: WorldSoA, myIdx: Int32, pCtrl: ContiguousArray<Int32>) {
+        reconcile(r, nation, soa: soa)
         let b = book(r, nation)
         var ctx = context(r, nation)
         var ineligible = [JS]()
@@ -500,25 +513,25 @@ public enum Offices {
             if !filledSlots.contains(slot) && tryFill(&ctx, office, 0, ctx.stateId) { filledSlots.insert(slot); count += 1 }
         }
         if r.offices47.wars.isTruthy {
-            for w in wars(r, nation) {
+            for w in wars(r, nation, soa: soa) {
                 if count >= 4 { return }
                 let slot = OfficeSlotKey(office: "WarCommander", scopeId: w.scopeId)
                 if !filledSlots.contains(slot) && tryFill(&ctx, "WarCommander", 2, w.scopeId) { filledSlots.insert(slot); count += 1 }
             }
         }
-        for (i, p) in r.world.provinces.asArray.enumerated() {
+        for i in 0..<pCtrl.count {
             if count >= 4 { return }
-            if p.fieldString("controller") != nation { continue }
+            if pCtrl[i] != myIdx { continue }
             let slot = OfficeSlotKey(office: "Governor", scopeId: i + 1)
             if !filledSlots.contains(slot) && tryFill(&ctx, "Governor", 1, i + 1) { filledSlots.insert(slot); count += 1 }
         }
     }
-    static func reviewAnnual(_ r: JS, _ nation: String) {
+    static func reviewAnnual(_ r: JS, _ nation: String, soa existingSoA: WorldSoA? = nil) {
         let b = book(r, nation), year = r.life.currentDate.year.asInt
         if b.reviewYear.asInt == year { return }
         b.reviewYear = JS(year)
         if b.manual.isTruthy { return }
-        reconcile(r, nation)
+        reconcile(r, nation, soa: existingSoA)
         var ctx = context(r, nation)
         let threshold = Double(replacement[r.civilization.nations[nation].polity.optionalString ?? ""] ?? 15)
         let list = b.assignments.asArray.sorted { $0.scopeKind.asInt != $1.scopeKind.asInt ? $0.scopeKind.asInt < $1.scopeKind.asInt : $0.scopeId.asInt < $1.scopeId.asInt }

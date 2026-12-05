@@ -542,7 +542,7 @@ public enum RunWindow {
             return ForceMotion.armySpeed(base: a.base, unitSpeed: a.unit, cell: cell, graph: g, secondsPerTick: seconds0)
         })
         let previous = Profile.measure("m.contacts") { bridge.contacts(r) }
-        let out = Profile.measure("m.advance") { ContactMotion(graph: g).advance(&moving, previous: previous, seconds: seconds, rules: rules, stopAtEvent: true, known: Daily.knownFrame(r, moving.count)) }
+        let out = Profile.measure("m.advance") { ContactMotion(graph: g).advance(&moving, previous: previous, seconds: seconds, rules: rules, stopAtEvent: true, known: Daily.knownFrame(r, moving.count, soa: soa)) }
         if !activeMovers.isEmpty {
             Profile.measure("m.write") {
                 for item in activeMovers {
@@ -617,7 +617,7 @@ public enum RunWindow {
         if needCampaigns, let space { ArmyLedger.campaigns(r, space) }
         Vassals.bump(r.armyPositions); Vassals.bump(r.fleetPositions)
         Profile.since("m.post", tPost)
-        if let p = out.positions { Profile.measure("m.seed") { Daily.seedFrame(r, moving.count, (out.contacts, out.held, p)) } }
+        if let p = out.positions { Profile.measure("m.seed") { Daily.seedFrame(r, moving.count, (out.contacts, out.held, p), soa: soa) } }
         return out
     }
 

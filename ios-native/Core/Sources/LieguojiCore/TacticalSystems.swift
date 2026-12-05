@@ -692,6 +692,7 @@ public enum SeaDominion {
         rec.origin = pt; rec.nodes = .array([JS(port.node * 2 + 1)])
         rec.leg = JS(0); rec.offset = JS(0); rec.crossed = JS(false); rec.status = JS("arrived")
         r.fleetPositions.records[fid] = rec
+        RunWindow.noteTravelRecordMutation()
 
         r.maritime.hulls[fid] = JS(Double(total * 100))
 

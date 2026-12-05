@@ -504,13 +504,13 @@ extension NativeEngine {
         var cityIndex = [String: Int](minimumCapacity: cities.count)
         var ownCount = [Int](repeating: 0, count: nations.count), cityCount = ownCount
         var population = [Double](repeating: 0, count: nations.count), grain = population, troops = population
-        for owner in owners where owner >= 0 {
+        for owner in owners where owner >= 0 && owner < nations.count {
             ownCount[owner] += 1
         }
         for s in scProvs {
             if let p = pi[s.fieldString("provinceId")], p >= 0 && p < owners.count {
                 let owner = owners[p]
-                if owner >= 0 {
+                if owner >= 0 && owner < nations.count {
                     population[owner] += s.optFieldNumber("population") ?? 0
                     grain[owner] += s.optFieldNumber("grain") ?? 0
                 }
@@ -518,7 +518,10 @@ extension NativeEngine {
         }
         for (i, c) in cities.enumerated() {
             if let cid = c.optFieldString("id"), cityIndex[cid] == nil { cityIndex[cid] = i }
-            if let p = pi[c.fieldString("provinceId")], owners[p] >= 0 { cityCount[owners[p]] += 1 }
+            if let p = pi[c.fieldString("provinceId")], p >= 0 && p < owners.count {
+                let owner = owners[p]
+                if owner >= 0 && owner < nations.count { cityCount[owner] += 1 }
+            }
         }
         var largestArmyByNation = [String: JS]()
         for a in w.armies.asArray where a.fieldString("status") != "destroyed" {

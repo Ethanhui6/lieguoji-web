@@ -236,7 +236,14 @@ enum ShotTour {
     /// Real controls and the real Swift engine: fast pause/resume, then queued single steps.
     /// Check every installed reply, and finish only when the paused display matches the engine.
     @MainActor private static func checkAdvanceOwnership(_ model: GameModel) async {
+        let traceURL = dir.appendingPathComponent("tour-trace.log")
+        var traceLines = [String]()
+        func trace(_ msg: String) {
+            traceLines.append(String(format: "%.3f %@", Date().timeIntervalSinceReferenceDate, msg))
+            try? traceLines.joined(separator: "\n").data(using: .utf8)?.write(to: traceURL, options: .atomic)
+        }
         let startDay = model.state?.day ?? 0
+        trace("enter startDay=\(startDay) mem=\(CrashBreadcrumb.currentMemoryMB)MB")
         var days = [Int](), backwards = 0, previous = startDay, controls = 0
         model.onAdvanceApplied = { day in
             if day < previous { backwards += 1 }
@@ -246,10 +253,12 @@ enum ShotTour {
         if let world = await model.native.save() {
             try? world.write(to: dir.appendingPathComponent("ci-control-world.lgj"), options: .atomic)
         }
+        trace("saved-world mem=\(CrashBreadcrumb.currentMemoryMB)MB")
         if let tuning = CloudConfig.shared.tuningData {
             try? tuning.write(to: dir.appendingPathComponent("ci-control-tuning.json"), options: .atomic)
         }
-        for _ in 0..<10 {
+        for iter in 0..<10 {
+            trace("loop-\(iter)-play day=\(model.state?.day ?? -1)")
             model.play(); await wait(0.035)
             model.pause(saving: false); model.stepOnce(); model.stepOnce()
             await wait(0.015)
@@ -257,6 +266,7 @@ enum ShotTour {
             model.pause(saving: false)
             controls += 6
         }
+        trace("loop-done day=\(model.state?.day ?? -1)")
         // These three synchronous controls deterministically cancel play before it can await the
         // queued single step. Its real reply must still reach the paused display.
         let beforeManual = await model.native.localDayForTour() ?? -1

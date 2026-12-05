@@ -128,8 +128,9 @@ final class V360StageB2PureValueHotLoopsTests: XCTestCase {
         replacement.leg = JS(0)
         replacement.offset = JS(0)
         replacement.status = JS("arrived")
-        // 模拟 RunWindow.reorganize：原位替换行军记录对象但不递增 armyPositions.revision
+        // 模拟 RunWindow.reorganize：原位替换行军记录对象并递增 O(1) travelRecordEpoch（不递增 armyPositions.revision）
         r.armyPositions.records[aid] = replacement
+        RunWindow.noteTravelRecordMutation()
         XCTAssertEqual(r.armyPositions.revision.asNumber, revBefore)
 
         let stampBefore = Daily.forceStamp(r)
@@ -137,7 +138,7 @@ final class V360StageB2PureValueHotLoopsTests: XCTestCase {
         let afterForce = try XCTUnwrap(afterForces.first(where: { $0.kind == .army && $0.id == aid }))
         let beforeForce = try XCTUnwrap(beforeForces.first(where: { $0.kind == .army && $0.id == aid }))
         if otherCellId != oldCellId {
-            XCTAssertNotEqual(afterForce.travel.nodes.first, beforeForce.travel.nodes.first, "原位替换 travel 记录即使未递增 revision 也必须立即失效 forcesCache")
+            XCTAssertNotEqual(afterForce.travel.nodes.first, beforeForce.travel.nodes.first, "原位替换 travel 记录并调用 noteTravelRecordMutation 后即使未递增 revision 也必须立即失效 forcesCache")
         }
         let warmFrame = Daily.frame(r)
         Daily.clearFrameCaches()
@@ -148,7 +149,14 @@ final class V360StageB2PureValueHotLoopsTests: XCTestCase {
     }
 
     func testShotTourAllWar140ProvinceAdvanceStability() throws {
-        defer { cleanup() }
+        let prevTuning = Tuning.current
+        defer {
+            Tuning.current = prevTuning
+            cleanup()
+        }
+        let ciTuningJSON = #"{"rebelMinProvinces":24,"navyAttackShare":0.6,"smallStateGrit":0.25,"wearySpan":24,"siege":7.5,"lethality":2.35,"peaceGoalMonths":4,"warEagerness":3.4,"armiesAtHome":3,"unrest":0.35,"frameTicks":60,"calmMonths":18,"peaceDecisiveMonths":6,"warRestMonths":2,"openingShips":3,"wearyStart":12,"armyCap":900,"armiesPerProvince":2.2}"#
+        Tuning.current = try JSONDecoder().decode(Tuning.self, from: Data(ciTuningJSON.utf8))
+
         let inputs = try loadInputsAndAtlas()
         let opt = NativeCreation.Options(
             seed: "20261101",
@@ -156,25 +164,29 @@ final class V360StageB2PureValueHotLoopsTests: XCTestCase {
             count: 12,
             cityCount: 140,
             relations: "war",
-            naming: "chinese",
-            cultures: []
+            naming: "historical-names",
+            cultures: Names.cultureIds
         )
-        let built = try NativeCreation.generate(opt, inputs: inputs, worldId: "v361-tour", runId: "run-v361-tour")
+        let built = try NativeCreation.generate(opt, inputs: inputs, worldId: "v362-tour", runId: "run-v362-tour")
         let engine = try NativeEngine(created: built)
         engine.enableAppRules()
-        engine.run.frameLoop.ticks = JS(60)
+        _ = engine.setWorldRule("damage", value: 175)
+        _ = engine.setRebelMode("historical")
         _ = engine.gameState(includeLabels: true, slim: false)
+        _ = engine.setWorldRule("damage", value: 125)
+        _ = engine.setWorldRule("damage", value: 100)
         if let snap = engine.captureCompactSaveSnapshot() {
             let packed = NativeEngine.finalizeCompactSave(snap)
             XCTAssertGreaterThan(packed.archive.count, 1024)
         }
         var lastDay = engine.run.world.day.asInt
-        for step in 0..<15 {
+        for step in 0..<20 {
             engine.advance(days: 1)
             let gs = engine.gameState(includeLabels: step % 4 == 0, slim: true)
             XCTAssertGreaterThan(gs.day, lastDay)
             lastDay = gs.day
         }
-        XCTAssertEqual(lastDay, 15)
+        let full = engine.gameState(includeLabels: true, slim: false)
+        XCTAssertEqual(full.day, 20)
     }
 }

@@ -242,6 +242,14 @@ public enum RunWindow {
         if changed { Government.reconcileContinuity(r) }
     }
 
+    /// v36.2.0 Stage B2+：单调递增行军记录替换/兵籍变更纪元（不写入 `JS` JSON，零 Golden 影响），
+    /// 捕获 `reorganize` 等不递增 `revision` 的原位替换，使 `Daily.frame` / `contactsSig` / `ForceBridge.forces` 无需逐军查 `armyRecs[aid]` 即可 O(1) 校验缓存。
+    public private(set) static var travelRecordEpoch: UInt64 = 0
+    @inline(__always)
+    public static func noteTravelRecordMutation() {
+        travelRecordEpoch &+= 1
+    }
+
     // MARK: Volley (force-accounting47 applyAccountedVolley47)
     /// reorganizeDefeatedArmy47.
     static func reorganize(_ r: JS, _ a: JS) -> Bool {
@@ -261,6 +269,7 @@ public enum RunWindow {
         let t = JS.object()
         t.version = JS(1); t.armyId = a.id.clone(); t.origin = home.center.clone(); t.nodes = .array([JS(cell)]); t.leg = JS(0); t.offset = JS(0); t.crossed = JS(false); t.status = JS("arrived")
         r.armyPositions.records[a.id.asString] = t
+        RunWindow.noteTravelRecordMutation()
         r.battles.plans.delete(a.id.asString); r.tactics.rounds.delete(a.id.asString)
         let o = JS.object(); o.startedTick = r.clock.tick.clone(); o.fraction = JS(0); r.reorganization.active[a.id.asString] = o
         Daily.event(r, "battle", "\(a.name.asString)在故乡重组", "兵力打光后于\(home.name.asString)以一成兵力重新集结，按原作重组时长逐步补满。")
@@ -362,6 +371,7 @@ public enum RunWindow {
                 if hull == 0 {
                     fl.status = JS("lost"); fl.patrol = JS(false); r.maritime.retreating.delete(id); lostShips = fl.ships.asInt
                     let t = r.fleetPositions.records[id].clone(); t.status = JS("halted"); r.fleetPositions.records[id] = t
+                    RunWindow.noteTravelRecordMutation()
                     anyForceRemovedOrMoved = true
                 }
                 state.losses[k] = JS((state.losses[k].optionalNumber ?? 0) + strength)
@@ -420,6 +430,7 @@ public enum RunWindow {
                 if !reorganize(r, a) {
                     a.status = JS("destroyed"); a.morale = JS(0); a.route = .array(); a.progress = JS(0)
                     let t = r.armyPositions.records[force.id].clone(); t.status = JS("halted"); r.armyPositions.records[force.id] = t
+                    RunWindow.noteTravelRecordMutation()
                     r.battles.plans.delete(force.id)
                 }
             }

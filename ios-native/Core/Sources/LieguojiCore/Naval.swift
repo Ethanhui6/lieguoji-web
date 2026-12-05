@@ -1236,6 +1236,7 @@ public enum Naval {
             Wars.recordLoss(r, nation, "hull", value: r.maritime.hulls[id].asNumber); Wars.recordLoss(r, nation, "ships", fl.ships.asInt); r.maritime.hulls[id] = JS(0)
             fl.status = JS("lost"); fl.patrol = JS(false); fl.dockId = .null; fl.targetId = .null; fl.route = .array(); fl.progress = JS(0)
             let t = travel.clone(); t.status = JS("halted"); r.fleetPositions.records[id] = t; r.maritime.retreating.delete(id)
+            RunWindow.noteTravelRecordMutation()
             let order = r.portControl.fleets[id]; order.active = JS(false); order.targetId = .null; order.forwardBaseId = .null
             r.portControl.attackFleetIds = .array(r.portControl.attackFleetIds.asArray.filter { $0.asString != id }); revise(r)
         }

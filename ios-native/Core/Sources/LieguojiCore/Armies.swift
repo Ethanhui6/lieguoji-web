@@ -243,6 +243,7 @@ public enum Armies {
         let travel = JS.object()
         travel.version = JS(1); travel.armyId = JS(id); travel.origin = p.center.clone(); travel.nodes = .array([JS(cell)]); travel.leg = JS(0); travel.offset = JS(0); travel.crossed = JS(false); travel.status = JS("arrived")
         r.armyPositions.records[id] = travel
+        RunWindow.noteTravelRecordMutation()
         let tick = r.clock.tick.asInt, cavalry = stateTraits(r, nation).contains("CavalryTradition")
         let s = JS.object(); s.nationAtInitialization = JS(nation); s.initializedTick = JS(tick); s.cavalryTradition = JS(cavalry)
         s.base = JS(speed(seed: r.world.custom.seed.asString, armyId: id, nationId: nation, tick: tick, cavalry: cavalry)); r.forceSpeed.armies[id] = s
@@ -375,6 +376,7 @@ public enum Armies {
                     let a = v.army
                     a.troops = JS.int(0); a.status = JS.str("destroyed"); a.morale = JS.int(0); a.supplies = JS.int(0); a.route = .array(); a.progress = JS.int(0)
                     let t = v.travel.clone(); t.status = JS.str("halted"); r.armyPositions.records[a.id.asString] = t
+                    RunWindow.noteTravelRecordMutation()
                     r.battles.plans.delete(a.id.asString); r.reorganization.active.delete(a.id.asString); r.tactics.rounds.delete(a.id.asString)
                     anyRosterChanged = true
                 }

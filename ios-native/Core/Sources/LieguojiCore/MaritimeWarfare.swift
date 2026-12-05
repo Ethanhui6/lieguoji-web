@@ -603,6 +603,7 @@ public enum MaritimeWarfare {
                             let haltedRec = r.fleetPositions.records[raider.id].clone()
                             haltedRec.status = JS.str("halted")
                             r.fleetPositions.records[raider.id] = haltedRec
+                            RunWindow.noteTravelRecordMutation()
                             Daily.event(r, "war", "护航水师反杀击沉\(raider.js.name.asString)", "敌方破交舰队企图截击运兵船队，反遭重型护航编队集火击沉！")
                         }
                         for ef in escorts {

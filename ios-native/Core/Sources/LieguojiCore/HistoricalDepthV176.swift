@@ -553,6 +553,7 @@ public enum HistoricalDepthV176 {
         guard count > 0 else { return (false, "附庸已无实控州郡。") }
         for a in r.world.armies.asArray where a.nationId.optionalString == vassalId && a.status.asString != "destroyed" {
             a.nationId = JS(overlordId)
+            RunWindow.noteTravelRecordMutation()
         }
         Vassals.reconcileVassals(r)
         let oName = Vassals.name(r, overlordId), vName = Vassals.name(r, vassalId)

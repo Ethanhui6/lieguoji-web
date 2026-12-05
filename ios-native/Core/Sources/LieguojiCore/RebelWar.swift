@@ -21,6 +21,7 @@ public enum RebelWar {
             let a = v.army
             a.troops = JS(0); a.status = JS("destroyed"); a.morale = JS(0); a.supplies = JS(0); a.route = .array(); a.progress = JS(0)
             let t = v.travel.clone(); t.status = JS("halted"); r.armyPositions.records[a.id.asString] = t
+            RunWindow.noteTravelRecordMutation()
             r.battles.plans.delete(a.id.asString); r.reorganization.active.delete(a.id.asString); r.tactics.rounds.delete(a.id.asString)
         }
     }

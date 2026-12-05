@@ -146,6 +146,7 @@ public enum NobleRevolt {
             if !row.isNull && row.central.asBool && land.contains(a.originId.asString) { row.familyId = JS(families[0]); row.central = JS(false) }
             a.nationId = JS(rebel); a.status = JS("idle"); a.route = .array(); a.progress = JS(0)
             let t = v.travel.clone(); t.status = JS("halted"); r.armyPositions.records[a.id.asString] = t
+            RunWindow.noteTravelRecordMutation()
             r.battles.plans.delete(a.id.asString); r.reorganization.active.delete(a.id.asString); r.tactics.rounds.delete(a.id.asString)
             let tick = r.clock.tick.asInt, cavalry = Armies.stateTraits(r, rebel).contains("CavalryTradition")
             let s = JS.object(); s.nationAtInitialization = JS(rebel); s.initializedTick = JS(tick); s.cavalryTradition = JS(cavalry)

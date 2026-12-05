@@ -4,6 +4,9 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("36.2.0", [
+            "【核心推演 Stage B2+ 极速收敛 · O(1) `travelRecordEpoch` 零字典帧签名 × `WorldSoA` 并发同步锁与边界加固】引入单调递增 `RunWindow.travelRecordEpoch` 纪元替代 `Daily.frame` / `contactsSig` / `ForceBridge.forces` 每军 `armyRecs[aid]` / `fleetRecs[fid]` 字符串字典查表，100% 保留 `reorganize` 与全灭原位替换的即时缓存失效并彻底消除 `f.key` / `f.forces` 查表回退；同步为 `WorldSoA.sync` 补齐实例级同步锁与数组边界兜底，并在 `ArmyOrders` / `NativeView` 补齐越界防护与全仿真巡览回归测试。",
+        ]),
         ("36.1.0", [
             "【核心推演 Stage B2 收口修复 · 零漏刷部队缓存 × 原版过门相遇覆盖 × 多核军机纯值快照】① `ForceBridge.forces` 与 `Daily.frame` / `contactsSig` / `forceStamp` 统一混入 `armyPositions.records[aid]` / `fleetPositions.records[fid]` 对象身份并在 `RunWindow.volley` 重组/全灭时即时失效缓存，彻底根除 `reorganize` 不递增 `revision` 时的旧位置残留；② 修复 `Combat.ContactMotion.advance` 原版过门相遇覆盖已有接触对时误判跳过重建的问题（`merged.count == book.count` → `meetings.isEmpty`）；③ `WarCouncil.CouncilContext` 改为纯值通行位图快照，彻底消除 `ParallelEngine` 多核并发读取 `WorldSoA` 类可变属性的竞争隐患。",
         ]),

@@ -48,6 +48,7 @@ public final class WorldSoA {
     private var dipUpperOwner: WeakBox<JS>? = nil
     private var sovProvRefs: ContiguousArray<JS> = []
     private var upperProvRefs: ContiguousArray<JS> = []
+    private let syncLock = NSLock()
     private static let sharedLock = NSLock()
     private static var sharedPool: [(id: ObjectIdentifier, run: WeakBox<JS>, soa: WorldSoA)] = []
 
@@ -370,8 +371,10 @@ public final class WorldSoA {
         }
     }
 
-    /// v35.0.0 阶段 B1：原位零堆分配同步动态数据（国家/交战/通行/州归属），精准保留未失效缓存。
+    /// v35.0.0/v36.2.0 阶段 B1：原位零堆分配同步动态数据（国家/交战/通行/州归属），精准保留未失效缓存，并加实例级同步锁与越界兜底。
     public func sync(from r: JS) {
+        syncLock.lock()
+        defer { syncLock.unlock() }
         let world = r.world
         let nationsArr = world.nations.asArray
         let nCount = nationsArr.count
@@ -413,9 +416,12 @@ public final class WorldSoA {
         var wSig: UInt64 = 1469598103934665603
         for rel in world.statecraft.relations.asArray where rel.fieldString("status") == "war" {
             wCount += 1
-            if let a = nationIndex[rel.fieldString("a")], let b = nationIndex[rel.fieldString("b")], a != b {
-                warBits[a * stride + (b >> 6)] |= (1 &<< (b & 63))
-                warBits[b * stride + (a >> 6)] |= (1 &<< (a & 63))
+            if let a = nationIndex[rel.fieldString("a")], let b = nationIndex[rel.fieldString("b")], a != b,
+               a >= 0, b >= 0, a < nCount, b < nCount {
+                let ia = a * stride + (b >> 6)
+                let ib = b * stride + (a >> 6)
+                if ia < warBits.count { warBits[ia] |= (1 &<< (b & 63)) }
+                if ib < warBits.count { warBits[ib] |= (1 &<< (a & 63)) }
                 hasAnyWar[a] = 1
                 hasAnyWar[b] = 1
                 let pairCode = UInt64(a &* 65537 &+ b)
@@ -470,7 +476,8 @@ public final class WorldSoA {
         // 3. 原位刷新州实控/法理归属与 FNV-1a 哈希（零数组分配）
         let provsArr = world.provinces.asArray
         var ctrlHash: UInt64 = 1469598103934665603
-        for i in 0..<min(provinceCount, provsArr.count) {
+        let pLimit = min(provinceCount, min(provsArr.count, min(provController.count, provLegalOwner.count)))
+        for i in 0..<pLimit {
             let p = provsArr[i]
             let ctrlStr = p.fieldString("controller")
             for u in ctrlStr.utf8 { ctrlHash = (ctrlHash ^ UInt64(u)) &* 1099511628211 }

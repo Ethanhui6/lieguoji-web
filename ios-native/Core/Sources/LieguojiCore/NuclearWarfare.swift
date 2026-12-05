@@ -791,6 +791,7 @@ public enum NuclearWarfare {
                     let t = r.armyPositions.records[aid].clone()
                     t.status = JS("halted")
                     r.armyPositions.records[aid] = t
+                    RunWindow.noteTravelRecordMutation()
                 }
                 if !r.battles.isNull && !r.battles.plans.isNull { r.battles.plans.delete(aid) }
             }

@@ -15,32 +15,26 @@ public enum Daily {
     /// frame(): contacts reconciled into the run, and the forces eligible to attack.
     /// Which forces exist, not only how many: one lost and another raised in the same frame leaves the
     /// count alone, and a frame cached for the old set then undid every contact the new set made.
-    /// v36.0.0/v36.1.0：统一 `ObjectIdentifier`（部队 + 行军记录）指纹，捕获 `reorganize` 等不递增 `revision` 的原位替换并与 `Daily.frame` / `contactsSig` 完全同源。
+    /// v36.0.0/v36.2.0：纯对象指针指纹 + `RunWindow.travelRecordEpoch`（零 `armyRecs[aid]` 字符串字典查表，O(1) 捕获 `reorganize` 等原位替换）。
     static func forceStamp(_ r: JS) -> UInt64 {
-        var h: UInt64 = 1469598103934665603
-        let armyRecs = r.armyPositions.records
+        var h: UInt64 = 1469598103934665603 ^ RunWindow.travelRecordEpoch
         for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 {
             if a.fieldString("status") == "destroyed" { continue }
-            let rec = armyRecs[a.fieldString("id")]
             h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
-            h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(rec).hashValue))) &* 1099511628211
-            h = (h ^ UInt64(bitPattern: Int64(a.fieldString("nationId").hashValue))) &* 1099511628211
         }
         if !r.navy.isNull && !r.navy.fleets.isNull && r.navy.fleets.length > 0 {
-            let fleetRecs = r.fleetPositions.records
             for f in r.navy.fleets.asArray where f.fieldString("status") != "lost" {
-                let rec = fleetRecs[f.fieldString("id")]
                 h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
-                h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(rec).hashValue))) &* 1099511628211
             }
         }
         return h
     }
     final class WeakRun { weak var ref: JS?; init(_ r: JS) { self.ref = r } }
-    /// v16.0.0/v36.0.0 零堆分配值类型帧指纹（含 `warSig` 防同日换战碰撞，全模式通用）。
+    /// v16.0.0/v36.2.0 零堆分配值类型帧指纹（含 `warSig` 与 `travelEpoch`，零逐军字典查表，全模式通用）。
     struct WholeFrameSig: Equatable {
         let aRev: Double
         let fRev: Double
+        let travelEpoch: UInt64
         let pairs: Int
         let wars: Int
         let warSig: UInt64
@@ -54,6 +48,7 @@ public enum Daily {
     struct ContactsFrameSig: Equatable {
         let aRev: Double
         let fRev: Double
+        let travelEpoch: UInt64
         let pairs: Int
         let wars: Int
         let warSig: UInt64
@@ -79,26 +74,19 @@ public enum Daily {
         }
         var back = 0
         var fHash: UInt64 = 1469598103934665603
-        let armyRecs = r.armyPositions.records
         for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 {
             let st = a.fieldString("status")
             if st == "destroyed" { continue }
             if st == "retreating" { back += 1 }
-            let rec = armyRecs[a.fieldString("id")]
             fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
-            fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(rec).hashValue))) &* 1099511628211
-            fHash = (fHash ^ UInt64(bitPattern: Int64(a.fieldString("nationId").hashValue))) &* 1099511628211
         }
         if !r.navy.isNull && !r.navy.fleets.isNull && r.navy.fleets.length > 0 {
             let tick = r.clock.tick.asNumber
             let hullsObj = r.maritime.hulls
             let retObj = r.maritime.retreating
-            let fleetRecs = r.fleetPositions.records
             for f in r.navy.fleets.asArray where f.fieldString("status") != "lost" {
                 let fid = f.fieldString("id")
-                let rec = fleetRecs[fid]
                 fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
-                fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(rec).hashValue))) &* 1099511628211
                 if hullsObj.fieldNumber(fid) > 0 && (retObj[fid].optionalNumber ?? 0) > tick {
                     back += 1
                 }
@@ -107,6 +95,7 @@ public enum Daily {
         return ContactsFrameSig(
             aRev: r.armyPositions.revision.asNumber,
             fRev: r.fleetPositions.revision.asNumber,
+            travelEpoch: RunWindow.travelRecordEpoch,
             pairs: r.forceContacts.pairs.length,
             wars: wars,
             warSig: wSig,
@@ -138,28 +127,21 @@ public enum Daily {
             for u in s.utf8 { h = (h ^ UInt64(u)) &* 1099511628211 }
             h = (h ^ 0x2c) &* 1099511628211
         }
-        let armyRecs = r.armyPositions.records
         for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 {
             let st = a.fieldString("status")
             if st == "destroyed" { continue }
             alive += 1
             if st == "retreating" { back += 1 }
-            let rec = armyRecs[a.fieldString("id")]
             fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
-            fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(rec).hashValue))) &* 1099511628211
-            fHash = (fHash ^ UInt64(bitPattern: Int64(a.fieldString("nationId").hashValue))) &* 1099511628211
         }
         var ships = 0, away = 0
         let tick = r.clock.tick.asNumber
         if !r.navy.isNull && !r.navy.fleets.isNull && r.navy.fleets.length > 0 {
             let hullsObj = r.maritime.hulls
             let retObj = r.maritime.retreating
-            let fleetRecs = r.fleetPositions.records
             for f in r.navy.fleets.asArray where f.fieldString("status") != "lost" {
                 let fid = f.fieldString("id")
-                let rec = fleetRecs[fid]
                 fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
-                fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(rec).hashValue))) &* 1099511628211
                 if hullsObj.fieldNumber(fid) > 0 {
                     ships += 1
                     if (retObj[fid].optionalNumber ?? 0) > tick { away += 1 }
@@ -177,13 +159,14 @@ public enum Daily {
         let wSig = soa.warSig
         let aRev = r.armyPositions.revision.asNumber
         let fRev = r.fleetPositions.revision.asNumber
+        let tEpoch = RunWindow.travelRecordEpoch
         let pairs0 = r.forceContacts.pairs.length
-        let whole = WholeFrameSig(aRev: aRev, fRev: fRev, pairs: pairs0, wars: wars, warSig: wSig, alive: alive, back: back, ships: ships, away: away, provHash: h, forceHash: fHash)
+        let whole = WholeFrameSig(aRev: aRev, fRev: fRev, travelEpoch: tEpoch, pairs: pairs0, wars: wars, warSig: wSig, alive: alive, back: back, ships: ships, away: away, provHash: h, forceHash: fHash)
         Profile.since("f.key", tKey)
         if let c = wholeCache, c.weakRun.ref === r, c.key == whole { return c.value }
-        let preSig = ContactsFrameSig(aRev: aRev, fRev: fRev, pairs: pairs0, wars: wars, warSig: wSig, back: back + away, forces: alive + ships, forceHash: fHash)
+        let preSig = ContactsFrameSig(aRev: aRev, fRev: fRev, travelEpoch: tEpoch, pairs: pairs0, wars: wars, warSig: wSig, back: back + away, forces: alive + ships, forceHash: fHash)
         let out = computeWholeFrame(r, bridge, preSig: preSig, soa: soa)
-        let postWhole = WholeFrameSig(aRev: aRev, fRev: fRev, pairs: r.forceContacts.pairs.length, wars: wars, warSig: wSig, alive: alive, back: back, ships: ships, away: away, provHash: h, forceHash: fHash)
+        let postWhole = WholeFrameSig(aRev: aRev, fRev: fRev, travelEpoch: RunWindow.travelRecordEpoch, pairs: r.forceContacts.pairs.length, wars: wars, warSig: wSig, alive: alive, back: back, ships: ships, away: away, provHash: h, forceHash: fHash)
         wholeCache = (WeakRun(r), postWhole, out)
         return out
     }
@@ -209,7 +192,7 @@ public enum Daily {
             return v
         }
         Profile.measure("f.write") { r.forceContacts.pairs = .array(result.contacts.map(ForceBridge.json)) }
-        let postSig = ContactsFrameSig(aRev: sig.aRev, fRev: sig.fRev, pairs: r.forceContacts.pairs.length, wars: sig.wars, warSig: sig.warSig, back: sig.back, forces: forces.count, forceHash: sig.forceHash)
+        let postSig = ContactsFrameSig(aRev: sig.aRev, fRev: sig.fRev, travelEpoch: RunWindow.travelRecordEpoch, pairs: r.forceContacts.pairs.length, wars: sig.wars, warSig: sig.warSig, back: sig.back, forces: forces.count, forceHash: sig.forceHash)
         frameCache = (WeakRun(r), postSig, result)
         var eligible = Set<String>()
         // Read once per frame: active sieges keyed by packed (provIdx << 32 | nationIdx) with zero String allocations!

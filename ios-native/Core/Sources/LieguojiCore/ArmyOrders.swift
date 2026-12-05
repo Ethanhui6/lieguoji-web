@@ -1124,7 +1124,7 @@ public enum ArmyOrders {
             // neighbour) keeps one army: the one standing there stays, and when none stands there or is
             // marching there, an army in our own land goes back to it instead of joining the offensive.
             if originalTargets, !en.isEmpty, aStatus != "retreating", owned.count >= 3,
-               let ci = nationCapProvIdx[nation], ci < pCount, Int(soaProvCtrl[ci]) == nationIdx {
+               let ci = nationCapProvIdx[nation], ci >= 0 && ci < pCount, Int(soaProvCtrl[ci]) == nationIdx {
                 let cap = soaProvIds[ci]
                 var threatened = enemyAtIdx(ci) != nil
                 if !threatened {
@@ -1160,6 +1160,7 @@ public enum ArmyOrders {
             if let duty {
                 var p = duty.province
                 if case .stage(let at, let goal) = duty {
+                    guard at >= 0 && at < pCount && goal >= 0 && goal < pCount else { continue }
                     // 集结: to our own land beside the target, and wait there for the rest of the column.
                     let rallyId = soaProvIds[at]
                     row.pledge = provinces[goal].id.clone()
@@ -1179,6 +1180,7 @@ public enum ArmyOrders {
                     p = goal
                 }
                 row.pledge = .null; row.pledgeTick = .null
+                guard p >= 0 && p < pCount && p < provinces.count else { continue }
                 let post = provinces[p], pid = soaProvIds[p], ours = Int(soaProvCtrl[p]) == nationIdx && nationIdx >= 0
                 var decision = "attacking", why = "军机调度：主力向前线推进。"
                 switch duty {
@@ -1257,7 +1259,8 @@ public enum ArmyOrders {
                             let targetFoes = overseasEnemies.isEmpty ? enemySet : overseasEnemies
                             let at = here.travel.origin.isNull ? nil : (x: here.travel.origin.x.asNumber, y: here.travel.origin.y.asNumber)
                             let fallbackIdx = owned.first ?? 0
-                            let cx = at?.x ?? soaCenterX[fallbackIdx], cy = at?.y ?? soaCenterY[fallbackIdx]
+                            let cx = at?.x ?? (fallbackIdx >= 0 && fallbackIdx < pCount ? soaCenterX[fallbackIdx] : 0)
+                            let cy = at?.y ?? (fallbackIdx >= 0 && fallbackIdx < pCount ? soaCenterY[fallbackIdx] : 0)
                             let far = (0..<pCount).filter { pi in
                                 let ci = Int(soaProvCtrl[pi])
                                 return ci >= 0 && ci < nCount && targetFoes.contains(soaNationIds[ci])

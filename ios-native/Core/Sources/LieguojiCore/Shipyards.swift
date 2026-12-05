@@ -64,6 +64,7 @@ public enum Shipyards {
             r.maritime.hulls[id] = JS(100)
             if !r.maritime.retreating.isNull { r.maritime.retreating.delete(id) }
             r.fleetPositions.records[id] = h.record.clone()
+            RunWindow.noteTravelRecordMutation()
             _ = People.announce(r, kind: "event", text: "\(fl.name.asString)重建完成，重新出港",
                                 reason: "港口仍在本国手中，船坞用 \(Int(needed.rounded())) 个月造成新舰（船坞等级、良木特产与航海科技均会缩短工期）。", nations: [nation], province: port.provinceId)
         }

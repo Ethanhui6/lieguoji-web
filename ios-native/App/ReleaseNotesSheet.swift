@@ -4,6 +4,9 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("38.0.0", [
+            "【地理与区划 Stage D1 · 离线多分辨率 GIS 编译器（`LGG2`）× 纯 Swift 校验加载器 × 11 大战略狭海峡通道全量收官】① 新增零依赖 Node.js 离线 GIS 编译器 `asset-pipeline/gis-compiler.mjs`（同步接入 `pipeline.mjs compile-gis` 与 `.lgg2` 魔数审计）：支持真实经纬度国界多边形确定性栅格化、人口枢纽烘焙、战略锚点及台湾海峡/琼州海峡/对马海峡/英吉利海峡/墨西拿海峡等 11 条战略狭海峡通道打包为小端 `LGG2` 二进制包，并附带尾部 32 字节 SHA-256 完整性防篡改摘要；② 新增跨 iOS/macOS/Linux 纯 Swift `GISPackLoader`（内置零依赖 FIPS 180-4 SHA-256 校验，与 Node.js 离线编译器逐字节等价）并接入 `HistoricalBasemaps.loadAtlasDirectory` 自动支持多分辨率 `.lgg2` 共存与海峡/锚点直查；③ 同步修正 `MapRenderer.setMap` 脏州增量染色闭包捕获 `inputs.nationColors` 的值语义安全引用，全五阶段（Stage A–E）新架构工程蓝图 100% 落地完毕。",
+        ]),
         ("37.0.0", [
             "【渲染升级 Stage C1 · 脏州增量局部染色 × 动静分离 GPU SDF 解析抗锯齿国界】① 新增 `CellMesh.provinceCellsIndex` 与 `CellMesh.patchPoliticalColors`，领土易主（变更州数 ≤ 32）时在 `<0.1ms` 内仅重算脏州陆地顶点颜色，彻底告别 20K–120K 全图全量重算；无归属变动日 0ms 复原复用旧缓冲；② 将国界与海岸线拆分为「整局零重建静态海岸线 `sdfCoastOutlines`」+「动态列国疆界 `sdfFrontierOutlines`」双缓冲，并接入全新 Metal `borderSdfVertex`/`borderSdfFragment` 解析 `fwidth` 抗锯齿与水彩柔边内晕着色器，兼顾 0.25×–180× 全焦段锐度与领土变动期 55%–70% 构网瘦身。",
             "【渲染升级 Stage C2 · 要塞/海港/圣地/奇观/古迹单次 GPU Instanced SDF 实例化渲染】全面替代旧版 CPU 逐个三角剖分的 `forts` 与 `portIcons` 顶点大缓冲，引入 32B/实例 `GPULandmarkInstance` 统一实例池与 `gpuLandmarkVertex`/`gpuLandmarkFragment` 解析 SDF 着色器，全图五大建筑地标合入单次 `drawPrimitives(instanceCount:)` 实例化绘制，显存占用骤降百倍且缩放无限清晰。",

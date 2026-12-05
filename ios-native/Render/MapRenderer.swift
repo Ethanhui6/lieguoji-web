@@ -1052,7 +1052,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         map: next,
                         provinceCells: provCells,
                         changedProvinces: diff,
-                        nationColors: nationColors,
+                        nationColors: inputs.nationColors,
                         density: density
                     )
                     colours = (nextLand, pb.terrain, tb, prevShade)

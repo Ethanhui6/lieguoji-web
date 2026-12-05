@@ -183,6 +183,8 @@ public enum HistoricalBasemaps {
         private var basemaps: [String: BakedBasemap] = [:]
         private var scenarios: [String: BakedScenarioGIS] = [:]
         private var cities: [GazetteerCity] = []
+        private var scenarioAnchorsMap: [String: [GISPackLoader.StrategicAnchor]] = [:]
+        private var straitCorridorsList: [GISPackLoader.StraitCorridor] = []
 
         func mergeBasemaps(_ map: [String: BakedBasemap]) {
             lock.lock(); defer { lock.unlock() }
@@ -319,6 +321,60 @@ public enum HistoricalBasemaps {
             }
         }
 
+        func mergeLGG2Pack(_ pack: GISPackLoader.LGG2Pack) {
+            var bmMap = [String: BakedBasemap]()
+            bmMap.reserveCapacity(pack.basemaps.count)
+            for bm in pack.basemaps {
+                bmMap[bm.name] = BakedBasemap(
+                    name: bm.name,
+                    lonMin: bm.lonMin,
+                    lonMax: bm.lonMax,
+                    latMin: bm.latMin,
+                    latMax: bm.latMax,
+                    pad: bm.pad,
+                    heights: bm.heights
+                )
+            }
+            if !bmMap.isEmpty { mergeBasemaps(bmMap) }
+
+            var scMap = [String: BakedScenarioGIS]()
+            scMap.reserveCapacity(pack.scenarios.count)
+            for sc in pack.scenarios {
+                scMap[sc.id] = BakedScenarioGIS(
+                    id: sc.id,
+                    region: sc.region,
+                    nationCount: sc.nationCount,
+                    ownerMask: sc.ownerMask,
+                    popDensity: sc.popDensity
+                )
+            }
+            if !scMap.isEmpty { mergeScenarios(scMap, cellCount: pack.cellCount) }
+
+            lock.lock(); defer { lock.unlock() }
+            for sc in pack.scenarios where !sc.anchors.isEmpty {
+                scenarioAnchorsMap[sc.id] = sc.anchors
+            }
+            if !pack.straits.isEmpty {
+                var byId = Dictionary(uniqueKeysWithValues: straitCorridorsList.map { ($0.id, $0) })
+                for st in pack.straits { byId[st.id] = st }
+                straitCorridorsList = byId.values.sorted { $0.id < $1.id }
+            }
+        }
+
+        func anchors(for scenarioId: String) -> [GISPackLoader.StrategicAnchor] {
+            lock.lock(); defer { lock.unlock() }
+            return scenarioAnchorsMap[scenarioId] ?? []
+        }
+
+        func straits(for region: HistoricalRegion) -> [GISPackLoader.StraitCorridor] {
+            lock.lock()
+            let loaded = straitCorridorsList
+            lock.unlock()
+            let source = loaded.isEmpty ? GISPackLoader.canonicalStraits : loaded
+            if region == .world { return source }
+            return source.filter { $0.region == region.rawValue }
+        }
+
         func hasBasemaps() -> Bool {
             lock.lock(); defer { lock.unlock() }
             return !basemaps.isEmpty
@@ -370,6 +426,17 @@ public enum HistoricalBasemaps {
             let url = dirURL.appendingPathComponent(scFile)
             if let data = try? Data(contentsOf: url), let parsed = parseScenariosGIS(data) {
                 store.mergeScenarios(parsed)
+            }
+        }
+        // v38.0.0 Stage D1：支持离线编译器生成的版本化多分辨率 LGG2 二进制 GIS 包（含 SHA-256 校验、战略锚点与海峡通道）
+        if let entries = try? FileManager.default.contentsOfDirectory(at: dirURL, includingPropertiesForKeys: nil) {
+            let lgg2Files = entries
+                .filter { $0.pathExtension.lowercased() == "lgg2" }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            for url in lgg2Files {
+                if let data = try? Data(contentsOf: url), let pack = try? GISPackLoader.parse(data) {
+                    store.mergeLGG2Pack(pack)
+                }
             }
         }
         for cityFile in ["cities_zh.json", "cities_50k_zh.json"] {
@@ -439,6 +506,21 @@ public enum HistoricalBasemaps {
 
     public static func registerBakedScenario(_ gis: BakedScenarioGIS, cellCount: Int? = nil) {
         store.mergeScenarios([gis.id: gis], cellCount: cellCount)
+    }
+
+    /// v38.0.0 Stage D1：直接注册已解析的离线 `LGG2` 资源包（含高程、掩膜、战略锚点与海峡通道）。
+    public static func registerLGG2Pack(_ pack: GISPackLoader.LGG2Pack) {
+        store.mergeLGG2Pack(pack)
+    }
+
+    public static func scenarioAnchors(id: String) -> [GISPackLoader.StrategicAnchor] {
+        ensureAtlasLoaded()
+        return store.anchors(for: id)
+    }
+
+    public static func straitCorridors(region: HistoricalRegion) -> [GISPackLoader.StraitCorridor] {
+        ensureAtlasLoaded()
+        return store.straits(for: region)
     }
 
     public static func bakedScenarioGIS(id: String, expectedCount: Int? = nil) -> BakedScenarioGIS? {

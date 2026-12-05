@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { compileGISPack } from './gis-compiler.mjs';
 
 export const MAX_SHARD_BYTES = 94 * 1024 * 1024; // 94 MiB，适配多路 206 Range 满速分发
 
@@ -133,6 +134,10 @@ export function verifyFileMagic(filePath) {
   if (ext === '.sqlite' || ext === '.db') {
     const ok = head.subarray(0, 15).toString('ascii') === 'SQLite format 3';
     return ok ? { ok: true } : { ok: false, reason: 'invalid_sqlite_magic' };
+  }
+  if (ext === '.lgg2') {
+    const ok = head.subarray(0, 4).toString('ascii') === 'LGG2' && stat.size >= 56;
+    return ok ? { ok: true } : { ok: false, reason: 'invalid_lgg2_magic' };
   }
   return { ok: true };
 }
@@ -695,7 +700,21 @@ async function main() {
     return;
   }
 
-  console.log('Usage: node asset-pipeline/pipeline.mjs <audit|build-manifest|upload-s3> [options]');
+  if (cmd === 'compile-gis') {
+    if (!opts.input || !opts.out) {
+      console.error('Usage: node asset-pipeline/pipeline.mjs compile-gis --input <spec.json> --out <atlas.lgg2> [--manifest <manifest.json>]');
+      process.exit(1);
+    }
+    const res = compileGISPack({
+      inputPath: opts.input,
+      outBinPath: opts.out,
+      outManifestPath: opts.manifest || `${opts.out}.manifest.json`,
+    });
+    console.log(`GIS_COMPILED format=${res.format} cells=${res.cellCount} bytes=${res.byteLength} sha256=${res.fileSha256}`);
+    return;
+  }
+
+  console.log('Usage: node asset-pipeline/pipeline.mjs <audit|build-manifest|upload-s3|compile-gis> [options]');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

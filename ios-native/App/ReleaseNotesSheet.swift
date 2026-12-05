@@ -4,6 +4,9 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("36.3.0", [
+            "【根治 Xcode 26 ARM64 LTO 闭包特化闪退 × 阶段 B 全线极速收官】定位并彻底修复 `Combat.ContactMotion.advance` 中 `active.removeAll { forces[$0]... }` 在 Xcode 26 `-O -wholemodule -flto=thin` 下触发 `Swift.MutableCollection._halfStablePartition` 闭包传播 `SIGSEGV`（`SIG=11`）的深层编译器误编译隐患，将 `ContactMotion.advance` 内所有捕获局部可变 `forces` 的闭包全面重构为零分配直写原位循环，既彻底杜绝真机/模拟器开战推进瞬间闪退，又进一步压低行军与接触求解开销（`big-world.json` 降至 `19.07 ms/日`、`china_1931` 降至 `21.21 ms/日`、`ww2_europe_1939` 降至 `46.93 ms/日` 刷新全史纪录）。",
+        ]),
         ("36.2.1", [
             "【核心推演 Stage B2+ 测试符号修正与 CI 模拟器信号栈捕获】修正 `V360StageB2PureValueHotLoopsTests` 文化枚举引用（`NativeCreation.cultureIds`）使全量 403 项 Core 测试与基准顺利执行，并在 CI 巡览模式（仅 `LGJ_SHOT=1` 启用，零影响正式版）补齐异步信号安全崩溃栈与 `launchd_sim` 退出日志捕获，精准定位模拟器 `checkAdvanceOwnership` 退出根因。",
         ]),

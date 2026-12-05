@@ -272,8 +272,26 @@ public struct ContactMotion {
         var book = previous, remaining = seconds, events = 0
         // The cached frame is keyed by how many forces there are: one army lost and another raised in the
         // same frame leaves that count alone, so it is only used when it knows every force here.
-        let usable = known.flatMap { k in forces.allSatisfy { k.positions[$0.key] != nil } ? k : nil }
-        let initial = usable ?? Profile.measure("a.initial") { contacts(forces, book, rules) }
+        // v36.3.0：禁止任意闭包捕获局部可变 `var forces`（规避 Xcode 26 ARM64 `-O -wholemodule -flto=thin`
+        // SIL ClosureSpecializer 在 `_halfStablePartition` 等泛型特化中的 SIGSEGV 误编译），全改零分配直写循环。
+        let usable: (contacts: [ForceContact], held: Set<String>, positions: [String: Position])?
+        if let k = known {
+            var allKnown = true
+            for f in forces {
+                if k.positions[f.key] == nil { allKnown = false; break }
+            }
+            usable = allKnown ? k : nil
+        } else {
+            usable = nil
+        }
+        let initial: (contacts: [ForceContact], held: Set<String>, positions: [String: Position])
+        if let u = usable {
+            initial = u
+        } else {
+            let tInit = Profile.mark()
+            initial = contacts(forces, book, rules)
+            Profile.since("a.initial", tInit)
+        }
         if stopAtEvent && ContactMotion.identity(initial.contacts) != ContactMotion.identity(book) {
             return Result(contacts: initial.contacts, held: initial.held, elapsed: 0, unused: seconds)
         }
@@ -281,13 +299,21 @@ public struct ContactMotion {
         // Forces that may still move in this call (arrived and halted ones stay so), and each force's area
         // as a number, kept current as movers move: every step used to look every force's position up by
         // its string key to group them (the bulk of a step on a map of several hundred armies).
-        var active = forces.indices.filter { forces[$0].travel.status != .arrived && forces[$0].travel.status != .halted }
+        var active = [Int]()
+        active.reserveCapacity(forces.count)
+        for i in 0..<forces.count {
+            let st = forces[i].travel.status
+            if st != .arrived && st != .halted { active.append(i) }
+        }
         if active.isEmpty {
             return Result(contacts: current.contacts, held: current.held, elapsed: seconds, unused: 0, positions: current.positions)
         }
-        var areaOf = forces.map { f -> Int in
+        var areaOf = [Int]()
+        areaOf.reserveCapacity(forces.count)
+        for i in 0..<forces.count {
+            let f = forces[i]
             let cell = initial.positions[f.key]?.cell ?? graph.location(f.travel).cell
-            return areaKey(cell, rules)
+            areaOf.append(areaKey(cell, rules))
         }
         // A force's speed over a cell does not change within one call: worked out once per cell.
         var speedAt = [(cell: Int, v: Double)](repeating: (-1, 0), count: forces.count)
@@ -306,7 +332,19 @@ public struct ContactMotion {
             book = current.contacts
             var movers = [Mover]()
             let t0 = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0
-            active.removeAll { forces[$0].travel.status == .arrived || forces[$0].travel.status == .halted }
+            // 零闭包原位紧缩活跃索引（替代 `active.removeAll { forces[$0]... }`，杜绝 `_halfStablePartition` 闭包特化并加速）
+            var activeWrite = 0
+            for activeRead in 0..<active.count {
+                let fi = active[activeRead]
+                let st = forces[fi].travel.status
+                if st != .arrived && st != .halted {
+                    if activeWrite != activeRead { active[activeWrite] = fi }
+                    activeWrite += 1
+                }
+            }
+            if activeWrite < active.count {
+                active.removeLast(active.count - activeWrite)
+            }
             for i in active {
                 let s = forces[i].travel
                 if current.held.contains(forces[i].key) { if !credit.isEmpty { credit[i] = 0 }; continue }
@@ -430,9 +468,12 @@ public struct ContactMotion {
                 }
             }
             let tReach = Profile.mark()
-            let requests = movers.filter { m in
+            var requests = [Mover]()
+            for m in movers {
                 let s = forces[m.f].travel
-                return !m.seg.local && m.time <= dt && s.status != .arrived && !s.crossed && s.nodes[s.leg] == m.seg.a && s.offset == m.seg.toGate
+                if !m.seg.local && m.time <= dt && s.status != .arrived && !s.crossed && s.nodes[s.leg] == m.seg.a && s.offset == m.seg.toGate {
+                    requests.append(m)
+                }
             }
             var admitted = [Mover]()
             for m in requests { if rules.canEnter(forces[m.f], m.seg.b) { admitted.append(m) } else { forces[m.f].travel.status = .blocked } }
@@ -514,28 +555,43 @@ public struct ContactMotion {
             Profile.since("a.area", tArea)
             let tS = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0
             if !meetingHit && meetings.isEmpty {
-                // v29.0.0/v36.0.0：全模式（含 App 与原版 Golden 模式）跨区无敌对接触跳过全军 `contacts(...)` 重建！
-                let hasSeaContact = !rules.physicalContact && current.contacts.contains(where: { $0.area.hasPrefix("sea/") })
-                func enteredHostileArea(_ mIdx: Int) -> Bool {
-                    let newAr = areaOf[mIdx]
-                    if hasSeaContact && newAr < 0 { return true }
-                    let myNat = forces[mIdx].nation
-                    for k in forces.indices where k != mIdx && areaOf[k] == newAr {
-                        if rules.enemy(myNat, forces[k].nation) { return true }
+                // v29.0.0/v36.0.0/v36.3.0：全模式（含 App 与原版 Golden 模式）零闭包直写循环判断跨区敌对接触，跳过全军 `contacts(...)` 重建！
+                var hasSeaContact = false
+                if !rules.physicalContact {
+                    for c in current.contacts where c.area.hasPrefix("sea/") {
+                        hasSeaContact = true
+                        break
                     }
-                    return false
                 }
-                let shifted: Bool
-                if current.contacts.isEmpty {
-                    shifted = movers.indices.contains { j in
-                        let fIdx = movers[j].f
-                        return oldArea[j] != areaOf[fIdx] && enteredHostileArea(fIdx)
+                var members = Set<String>()
+                if !current.contacts.isEmpty {
+                    members.reserveCapacity(current.contacts.count * 2)
+                    for c in current.contacts {
+                        members.insert(c.a)
+                        members.insert(c.b)
                     }
-                } else {
-                    let members = Set(current.contacts.flatMap { [$0.a, $0.b] })
-                    shifted = movers.indices.contains { j in
-                        let fIdx = movers[j].f
-                        return members.contains(forces[fIdx].key) || (oldArea[j] != areaOf[fIdx] && enteredHostileArea(fIdx))
+                }
+                var shifted = false
+                for j in 0..<movers.count {
+                    let fIdx = movers[j].f
+                    if !members.isEmpty && members.contains(forces[fIdx].key) {
+                        shifted = true
+                        break
+                    }
+                    if oldArea[j] != areaOf[fIdx] {
+                        let newAr = areaOf[fIdx]
+                        if hasSeaContact && newAr < 0 {
+                            shifted = true
+                            break
+                        }
+                        let myNat = forces[fIdx].nation
+                        for k in 0..<forces.count where k != fIdx && areaOf[k] == newAr {
+                            if rules.enemy(myNat, forces[k].nation) {
+                                shifted = true
+                                break
+                            }
+                        }
+                        if shifted { break }
                     }
                 }
                 if Profile.enabled { Profile.add("a.shift", Date.timeIntervalSinceReferenceDate - tS) }

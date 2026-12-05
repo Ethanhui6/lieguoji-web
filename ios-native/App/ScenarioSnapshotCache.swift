@@ -50,7 +50,8 @@ enum ScenarioSnapshotCache {
         let route = scenario.historicalRoute ?? "historical"
         let control = scenario.eventControl ?? "decide"
         let rebel = rebelMode ?? scenario.rebelMode ?? "historical"
-        let raw = "\(schemaVersion)|\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(scenario.provinceCount)|\(tier.rawValue)|\(route)|\(control)|\(rebel)|\(relations)"
+        let gran = scenario.provinceGranularity ?? "fine"
+        let raw = "\(schemaVersion)|\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(scenario.provinceCount)|\(tier.rawValue)|\(gran)|\(route)|\(control)|\(rebel)|\(relations)"
         // FNV-1a 64-bit 安全文件名摘要，彻底消除特殊字符或过长路径隐患
         var h: UInt64 = 14695981039346656037
         for b in raw.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }

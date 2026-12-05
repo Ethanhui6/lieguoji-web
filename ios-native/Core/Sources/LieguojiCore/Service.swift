@@ -762,6 +762,8 @@ public final class EngineService {
         case "setWorld": return command(engine?.setWorld(str("key"), int("value")))
         case "triggerCivilWar": return command(engine?.triggerCivilWar(int("n")))
         case "rts": return command(engine?.rtsOrder(armyIds: strs("armyIds"), nation: int("nation"), province: int("province"), defend: bool("defend")))
+        case "rtsWaypoint": return command(engine?.rtsWaypointOrder(armyIds: strs("armyIds"), nation: int("nation"), province: int("province"), defend: bool("defend"), append: bool("append")))
+        case "rtsFrontline": return command(engine?.rtsFrontlineAdvance(armyIds: strs("armyIds"), nation: int("nation"), defend: bool("defend")))
         case "rtsHalt": return command(engine?.rtsHalt(armyIds: strs("armyIds"), nation: int("nation")))
         case "nationHistory": return data(engine?.nationHistory(int("n")))
         case "territory": return command(engine?.territoryEdit(ints("provinces"), to: int("nation")))

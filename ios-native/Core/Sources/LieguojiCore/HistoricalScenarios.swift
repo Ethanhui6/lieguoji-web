@@ -155,6 +155,8 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
     public var historicalRoute: String?
     /// v16.0.0 钢铁雄心级历史事件主导权：`"decide"`（亲手抉择全部历史分支）/ `"historical"`（史实自动推演）/ `"random"`（AI 自由演义）。
     public var eventControl: String?
+    /// v34.0.0 阶段 D2 州郡细分粒度：`"standard"`（标准）/ `"fine"`（精细，默认）/ `"ultraFine"`（钢铁雄心级）。
+    public var provinceGranularity: String?
 
     public init(
         id: String,
@@ -182,7 +184,8 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
         rebelMode: String? = nil,
         eraOverride: String? = nil,
         historicalRoute: String? = nil,
-        eventControl: String? = nil
+        eventControl: String? = nil,
+        provinceGranularity: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -210,6 +213,7 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
         self.eraOverride = eraOverride
         self.historicalRoute = historicalRoute
         self.eventControl = eventControl
+        self.provinceGranularity = provinceGranularity
     }
 
     public var yearDisplayText: String {

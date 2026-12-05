@@ -55,6 +55,7 @@ extension NativeEngine {
         case .success(let value):
             let reason = provinceIndex < 0 ? "在当前位置停止行军，保留这支军队和随身物资。" : "从当前位置前往\(value.name)；途中遇敌、失去通行权或断粮会改变进程。"
             ArmyOrders.issue(r, armyId, action, player: true)
+            clearArmyWaypoints(armyId)
             let row = r.armyAutonomy.armies[armyId]
             if !row.isNull {
                 row.decision = JS("manual"); row.targetId = .null; row.garrisonId = .null; row.campaignId = .null
@@ -301,6 +302,17 @@ extension DiplomacyBridge {
 }
 
 extension NativeEngine {
+    /// v34.0.0 阶段 E2：清空单支军团的排队途经点（下达新直达令、驻停、驻守或交还 AI 时调用）。
+    internal func clearArmyWaypoints(_ armyId: String) {
+        guard !run.regimes.isNull else { return }
+        if !run.regimes.armyWaypoints.isNull {
+            run.regimes.armyWaypoints.delete(armyId)
+        }
+        if !run.regimes.armyWaypointDefend.isNull {
+            run.regimes.armyWaypointDefend.delete(armyId)
+        }
+    }
+
     /// applyRtsOrder47 (原作 RTSController 即时战略模式): the selected armies of one state move to the
     /// province together — attack mode marches and fights on the way, defend mode moves as a retreat.
     /// Armies of another state, gone, or with no way there are skipped; at least one must move.
@@ -316,6 +328,7 @@ extension NativeEngine {
             let action = ArmyOrders.Action.move(province: province, retreat: defend)
             guard case .success = ArmyOrders.resolve(r, id, action) else { continue }
             ArmyOrders.issue(r, id, action, player: true)
+            clearArmyWaypoints(id)
             let row = r.armyAutonomy.armies[id]
             if !row.isNull {
                 row.decision = JS("manual"); row.targetId = .null; row.garrisonId = .null; row.campaignId = .null
@@ -328,6 +341,204 @@ extension NativeEngine {
         return (true, "\(moved) 支军团\(defend ? "以防御模式撤往" : "以进攻模式前往")\(r.world.provinces[province].name.asString)。")
     }
 
+    /// v34.0.0 阶段 E2 钢铁雄心级多段途经行军：
+    /// - `append == false`：清空旧途经点并立即直奔目标；
+    /// - `append == true`：静止军团立即出发，在途/交战军团将目标州郡追加至 `regimes.armyWaypoints` 队列（最多 8 站），抵达前站后由每日推进自动续接下一段迂回路线。
+    public func rtsWaypointOrder(armyIds: [String], nation: Int, province: Int, defend: Bool, append: Bool) -> (ok: Bool, reason: String) {
+        if !append {
+            return rtsOrder(armyIds: armyIds, nation: nation, province: province, defend: defend)
+        }
+        let r = run, nations = r.world.nations.asArray
+        guard r.world.provinces.asArray.indices.contains(province) else { return (false, "目标行省不存在。") }
+        guard nations.indices.contains(nation) else { return (false, "即时战略命令无效。") }
+        let state = nations[nation].id.asString
+        if r.regimes.isNull { r.regimes = JS.object() }
+        if r.regimes.armyWaypoints.isNull { r.regimes.armyWaypoints = JS.object() }
+        if r.regimes.armyWaypointDefend.isNull { r.regimes.armyWaypointDefend = JS.object() }
+
+        var immediateMoved = 0
+        var queuedCount = 0
+        var maxQueueLen = 0
+        for id in armyIds {
+            guard let a = r.world.armies.asArray.first(where: { $0.id.asString == id }), a.nationId.asString == state,
+                  a.troops.asNumber > 0, a.status.asString != "destroyed" else { continue }
+            let tr = r.armyPositions.records[id]
+            let trStatus = tr.status.optionalString ?? "arrived"
+            if trStatus == "arrived" || trStatus == "halted" {
+                let action = ArmyOrders.Action.move(province: province, retreat: defend)
+                guard case .success = ArmyOrders.resolve(r, id, action) else { continue }
+                ArmyOrders.issue(r, id, action, player: true)
+                clearArmyWaypoints(id)
+                let row = r.armyAutonomy.armies[id]
+                if !row.isNull {
+                    row.decision = JS("manual"); row.targetId = .null; row.garrisonId = .null; row.campaignId = .null
+                    row.issuedTick = r.clock.tick.clone(); row.nextTick = r.clock.tick.clone(); row.reason = JS("多段行军：已启程前往首站。")
+                }
+                immediateMoved += 1
+            } else {
+                var queue = r.regimes.armyWaypoints[id].isNull ? [Int]() : r.regimes.armyWaypoints[id].asArray.map(\.asInt)
+                if queue.count < 8 && queue.last != province {
+                    queue.append(province)
+                }
+                r.regimes.armyWaypoints[id] = .array(queue.map { JS($0) })
+                r.regimes.armyWaypointDefend[id] = JS(defend)
+                if !r.voyages.manualArmies.asArray.contains(where: { $0.asString == id }) {
+                    r.voyages.manualArmies.push(JS(id))
+                    Vassals.bump(r.voyages)
+                }
+                let row = r.armyAutonomy.armies[id]
+                if !row.isNull {
+                    row.decision = JS("manual"); row.targetId = .null; row.garrisonId = .null; row.campaignId = .null
+                    row.issuedTick = r.clock.tick.clone(); row.nextTick = r.clock.tick.clone(); row.reason = JS("多段行军：已编排 \(queue.count) 处后续途经点。")
+                }
+                queuedCount += 1
+                maxQueueLen = max(maxQueueLen, queue.count)
+            }
+        }
+        guard immediateMoved > 0 || queuedCount > 0 else {
+            return (false, "选中的军团都无法编排前往该行省的路线。")
+        }
+        Vassals.bump(r.armyAutonomy)
+        let pname = r.world.provinces[province].name.asString
+        if queuedCount > 0 && immediateMoved > 0 {
+            return (true, "\(immediateMoved) 支军团即刻启程、\(queuedCount) 支军团追加途经点「\(pname)」（待行 \(maxQueueLen) 站）。")
+        } else if queuedCount > 0 {
+            return (true, "已为 \(queuedCount) 支军团追加途经点「\(pname)」（当前待行 \(maxQueueLen) 站）。")
+        }
+        return (true, "\(immediateMoved) 支军团已启程前往首站「\(pname)」，续点地图可追加下一段途经点。")
+    }
+
+    /// v34.0.0 阶段 E2 钢铁雄心级一键前线展开：
+    /// - 进攻态：将选中军团按就近不扎堆原则，均匀分派至敌境接壤前线州郡（跨海无陆界时自动回退至敌方前沿州）；
+    /// - 防御态：战时布防己方接敌边防要隘，和平时布防己方邻接异国边境线。
+    public func rtsFrontlineAdvance(armyIds: [String], nation: Int, defend: Bool) -> (ok: Bool, reason: String) {
+        let r = run, nations = r.world.nations.asArray
+        guard nations.indices.contains(nation) else { return (false, "前线展开命令无效。") }
+        let state = nations[nation].id.asString
+        let provs = r.world.provinces.asArray
+        guard !provs.isEmpty else { return (false, "当前世界没有可用州郡。") }
+        let controllers = provs.map { $0.controller.asString }
+        let provIdxById = RunWindow.provinceIndexById(r)
+        let provNeighbors = travelGraph?.provinceNeighbors ?? []
+
+        var enemies = Set<String>()
+        for n in nations {
+            let nid = n.id.asString
+            if nid != state && RunWindow.atWar(r, state, nid) {
+                enemies.insert(nid)
+            }
+        }
+
+        if enemies.isEmpty && !defend {
+            return (false, "当前未处于交战状态；切至「防御」模式可一键部署边防前线。")
+        }
+
+        var selected: [(id: String, x: Double, y: Double)] = []
+        var seenArmy = Set<String>()
+        for id in armyIds where seenArmy.insert(id).inserted {
+            guard let a = r.world.armies.asArray.first(where: { $0.id.asString == id }),
+                  a.nationId.asString == state,
+                  a.troops.asNumber > 0,
+                  a.status.asString != "destroyed" else { continue }
+            var px = 0.0, py = 0.0
+            let tr = r.armyPositions.records[id]
+            if let ox = tr.origin.x.optionalNumber, let oy = tr.origin.y.optionalNumber {
+                px = ox; py = oy
+            } else if let pIdx = provIdxById[a.provinceId.asString], provs.indices.contains(pIdx) {
+                px = provs[pIdx].center.x.asNumber; py = provs[pIdx].center.y.asNumber
+            }
+            selected.append((id: id, x: px, y: py))
+        }
+        guard !selected.isEmpty else { return (false, "没有可调度的己方在编军团。") }
+        selected.sort { $0.id < $1.id }
+
+        func provHasNeighborMatching(_ p: Int, _ predicate: (String) -> Bool) -> Bool {
+            guard provNeighbors.indices.contains(p) else { return false }
+            for nb in provNeighbors[p] where controllers.indices.contains(nb) {
+                if predicate(controllers[nb]) { return true }
+            }
+            return false
+        }
+
+        var targets: [Int] = []
+        if !enemies.isEmpty {
+            if !defend {
+                // 进攻前线：优先敌控且与己方/盟友陆地接壤的前沿州
+                for p in provs.indices where enemies.contains(controllers[p]) {
+                    if provHasNeighborMatching(p, { !$0.isEmpty && RunWindow.access(r, state, $0) }) {
+                        targets.append(p)
+                    }
+                }
+                if targets.isEmpty {
+                    // 跨海/孤岛敌国：回退至全体敌控州
+                    for p in provs.indices where enemies.contains(controllers[p]) {
+                        targets.append(p)
+                    }
+                }
+            } else {
+                // 防御前线：己方/盟友控制且紧邻敌境的边防州
+                for p in provs.indices where !controllers[p].isEmpty && RunWindow.access(r, state, controllers[p]) {
+                    if provHasNeighborMatching(p, { enemies.contains($0) }) {
+                        targets.append(p)
+                    }
+                }
+                if targets.isEmpty {
+                    for p in provs.indices where controllers[p] == state {
+                        targets.append(p)
+                    }
+                }
+            }
+        } else {
+            // 和平边防布防：己方控制且邻接非盟友异国的边界州
+            for p in provs.indices where controllers[p] == state {
+                if provHasNeighborMatching(p, { !$0.isEmpty && $0 != state && !RunWindow.access(r, state, $0) }) {
+                    targets.append(p)
+                }
+            }
+        }
+
+        guard !targets.isEmpty else { return (false, "当前未找到可展开部署的前线要隘。") }
+
+        let targetCoords: [(idx: Int, x: Double, y: Double)] = targets.map { p in
+            (p, provs[p].center.x.asNumber, provs[p].center.y.asNumber)
+        }
+        var assignedLoad = [Int: Int]()
+        var usedTargets = Set<Int>()
+        var moved = 0
+
+        for sel in selected {
+            let ordered = targetCoords.sorted { a, b in
+                let la = assignedLoad[a.idx, default: 0]
+                let lb = assignedLoad[b.idx, default: 0]
+                if la != lb { return la < lb }
+                let da = (a.x - sel.x) * (a.x - sel.x) + (a.y - sel.y) * (a.y - sel.y)
+                let db = (b.x - sel.x) * (b.x - sel.x) + (b.y - sel.y) * (b.y - sel.y)
+                if da != db { return da < db }
+                return a.idx < b.idx
+            }
+            for cand in ordered.prefix(10) {
+                let action = ArmyOrders.Action.move(province: cand.idx, retreat: defend)
+                guard case .success = ArmyOrders.resolve(r, sel.id, action) else { continue }
+                ArmyOrders.issue(r, sel.id, action, player: true)
+                clearArmyWaypoints(sel.id)
+                let row = r.armyAutonomy.armies[sel.id]
+                if !row.isNull {
+                    row.decision = JS("manual"); row.targetId = .null; row.garrisonId = .null; row.campaignId = .null
+                    row.issuedTick = r.clock.tick.clone(); row.nextTick = r.clock.tick.clone()
+                    row.reason = JS(defend ? "前线展开：玩家部署边防阵线。" : "前线展开：玩家下达战区协同突进。")
+                }
+                assignedLoad[cand.idx, default: 0] += 1
+                usedTargets.insert(cand.idx)
+                moved += 1
+                break
+            }
+        }
+
+        guard moved > 0 else { return (false, "选中的军团当前均无法抵达前线要隘。") }
+        Vassals.bump(r.armyAutonomy)
+        return (true, "前线展开：已分派 \(moved) 支军团协同\(defend ? "布防" : "突进") \(usedTargets.count) 处要隘。")
+    }
+
     /// v16.10.0 即时战略批量驻停：一次性下令框选/战区全部军团就地停止行军并保留玩家手控。
     public func rtsHalt(armyIds: [String], nation: Int) -> (ok: Bool, reason: String) {
         let r = run, nations = r.world.nations.asArray
@@ -338,6 +549,7 @@ extension NativeEngine {
             guard let a = r.world.armies.asArray.first(where: { $0.id.asString == id }), a.nationId.asString == state,
                   a.troops.asNumber > 0, a.status.asString != "destroyed" else { continue }
             ArmyOrders.issue(r, id, .halt, player: true)
+            clearArmyWaypoints(id)
             let row = r.armyAutonomy.armies[id]
             if !row.isNull {
                 row.decision = JS("manual"); row.targetId = .null; row.garrisonId = .null; row.campaignId = .null

@@ -36,6 +36,7 @@ extension NativeEngine {
         for id in ids where liveArmy(id) != nil {
             let wasManual = isManual(id)
             setManual(id, false)
+            clearArmyWaypoints(id)
             // A box-selected army the AI already commands is sent for a fresh plan as well.
             if !wasManual { let row = r.armyAutonomy.armies[id]; if !row.isNull { row.nextTick = JS(0) } }
             armies += 1
@@ -53,6 +54,7 @@ extension NativeEngine {
     public func holdArmy(_ id: String) -> (ok: Bool, reason: String) {
         guard let a = liveArmy(id) else { return (false, "这支军队不存在或已覆灭。") }
         if run.armyPositions.records[id].status.asString == "moving" { _ = order(armyId: id, provinceIndex: -1) }
+        clearArmyWaypoints(id)
         setManual(id, true)
         return (true, "\(a.name.asString)就地驻守。")
     }

@@ -121,9 +121,12 @@ import LieguojiCore
     @Published var groupArmies: [Int] = []
     /// v16.10.0 稳定军团 ID 集合：随推演自动重映射 `groupArmies`，彻底根治军队阵亡/新募引起下标错位乱调兵的 Bug！
     var groupArmyIds: [String] = []
+    /// v34.0.0 阶段 E2：连点途经行军模式开关（开启后连续点选地图州郡可串接多段迂回行军路径）。
+    @Published var rtsChainMode = false
     func clearGroupSelection() {
         groupArmyIds = []
         if !groupArmies.isEmpty { groupArmies = [] }
+        if rtsChainMode { rtsChainMode = false }
     }
     var onGroupTarget: ((Int) -> Void)?
     /// Battles, sieges and capture flashes over the map.

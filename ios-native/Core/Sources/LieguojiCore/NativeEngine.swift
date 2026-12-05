@@ -21,7 +21,7 @@ public final class NativeEngine {
         }
     }
     /// v13.0.0：直接持有的二进制行军图（避免 LGC2 编解码再绕道 48 MB Base64 JSON）。
-    private var travelGraph: TravelGraph?
+    var travelGraph: TravelGraph?
     private var cachedStaticsHash: String?
     /// v25.0.0：LZ4 压缩态静态几何块缓存（云端 LGST v2 / 本机含图 LGST v3，仅 ~4–5MB RAM，将自动存盘耗时直降 80%+ 且零 66MB JSON 峰值！）。
     private var cachedComputeStaticsCompressed: (data: Data, isCompressed: Bool)?

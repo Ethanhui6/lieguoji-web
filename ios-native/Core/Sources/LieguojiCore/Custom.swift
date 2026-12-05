@@ -346,12 +346,73 @@ public enum Regimes {
     }
     static func monthKey(_ r: JS) -> Int { r.life.currentDate.year.asInt * 12 + r.life.currentDate.month.asInt }
 
+    /// v34.0.0 阶段 E2：每日推进多段途经行军队列（按军团 ID 字典序遍历，100% 确定性；无队列时单次判空零开销）。
+    private static func tickArmyWaypoints(_ r: JS) {
+        guard !r.regimes.armyWaypoints.isNull else { return }
+        var keys = [String]()
+        r.regimes.armyWaypoints.forEachEntry { k, _ in keys.append(k) }
+        guard !keys.isEmpty else { return }
+        keys.sort()
+
+        let provCount = r.world.provinces.length
+        var liveIds = Set<String>()
+        liveIds.reserveCapacity(r.world.armies.length)
+        for a in r.world.armies.asArray {
+            if a.troops.asNumber > 0 && a.status.asString != "destroyed" {
+                liveIds.insert(a.id.asString)
+            }
+        }
+        let manualSet = Set(r.voyages.manualArmies.asArray.map(\.asString))
+        var touchedAutonomy = false
+
+        for aid in keys {
+            let row = r.armyAutonomy.armies[aid]
+            let isManual = manualSet.contains(aid) || row.decision.optionalString == "manual"
+            guard liveIds.contains(aid), isManual else {
+                r.regimes.armyWaypoints.delete(aid)
+                if !r.regimes.armyWaypointDefend.isNull { r.regimes.armyWaypointDefend.delete(aid) }
+                continue
+            }
+            let trStatus = r.armyPositions.records[aid].status.optionalString ?? "arrived"
+            guard trStatus == "arrived" else { continue }
+
+            var queue = r.regimes.armyWaypoints[aid].asArray.map(\.asInt)
+            let defend = !r.regimes.armyWaypointDefend.isNull && r.regimes.armyWaypointDefend[aid].isTruthy
+            while !queue.isEmpty {
+                let nextProv = queue.removeFirst()
+                guard nextProv >= 0 && nextProv < provCount else { continue }
+                let action = ArmyOrders.Action.move(province: nextProv, retreat: defend)
+                if case .success = ArmyOrders.resolve(r, aid, action) {
+                    ArmyOrders.issue(r, aid, action, player: true)
+                    if !row.isNull {
+                        row.decision = JS("manual"); row.targetId = .null; row.garrisonId = .null; row.campaignId = .null
+                        row.issuedTick = r.clock.tick.clone(); row.nextTick = r.clock.tick.clone()
+                        row.reason = JS(queue.isEmpty ? "多段行军：已迈入末段目标。" : "多段行军：已续接下一途经点（余 \(queue.count) 站）。")
+                    }
+                    touchedAutonomy = true
+                    break
+                }
+            }
+            if queue.isEmpty {
+                r.regimes.armyWaypoints.delete(aid)
+                if !r.regimes.armyWaypointDefend.isNull { r.regimes.armyWaypointDefend.delete(aid) }
+            } else {
+                r.regimes.armyWaypoints[aid] = .array(queue.map { JS($0) })
+            }
+        }
+        if touchedAutonomy {
+            Vassals.bump(r.armyAutonomy)
+        }
+    }
+
     /// After each day: on a new month, every state's polity bonus and its revolution roll.
     public static func day(_ r: JS) {
         guard !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
         ReplayEngine.capture(r)
         // v8.0.0 真实历史事件链按日触发（德奥合并、九一八事变、闪击波兰、瓜分波兰、黄色方案、珍珠港等）
         HistoricalEvents.tickDay(r)
+        // v34.0.0 阶段 E2：多段途经行军队列按日自动续接（无排队时单次判空零开销）
+        tickArmyWaypoints(r)
         let key = monthKey(r)
         if r.regimes.month.asInt == key { return }
         r.regimes.month = JS(key)

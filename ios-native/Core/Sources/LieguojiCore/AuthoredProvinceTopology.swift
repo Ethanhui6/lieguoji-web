@@ -378,32 +378,82 @@ public enum AuthoredProvinceTopology {
         }
     }
 
-    /// v24.0.0 HoI4/AoH3 级自适应州郡密度计算：
-    /// 不再强行写死州数，而是结合「实际可玩陆地网格数 × 历史战区地理密度 × 网格档位（20K/60K/120K）× 硬锚点规模」动态决定细粒度州郡数。
+    /// v34.0.0 阶段 D2：玩家开局可选的州郡细分粒度档位（标准 / 精细 / 钢铁雄心级）。
+    public enum ProvinceGranularity: String, Codable, CaseIterable, Identifiable, Sendable {
+        case standard
+        case fine
+        case ultraFine
+
+        public var id: String { rawValue }
+
+        public var title: String {
+            switch self {
+            case .standard: return "标准州郡"
+            case .fine: return "精细州郡"
+            case .ultraFine: return "钢铁雄心级"
+            }
+        }
+
+        public var shortTitle: String {
+            switch self {
+            case .standard: return "标准"
+            case .fine: return "精细"
+            case .ultraFine: return "极细"
+            }
+        }
+
+        public var subtitle: String {
+            switch self {
+            case .standard: return "轻快流畅 · 适合百年长局"
+            case .fine: return "均衡默认 · 兼顾战线与速度"
+            case .ultraFine: return "HoI4 级密布要隘 · 深度微操"
+            }
+        }
+
+        public var densityScale: Double {
+            switch self {
+            case .standard: return 0.78
+            case .fine: return 1.0
+            case .ultraFine: return 1.42
+            }
+        }
+    }
+
+    /// v24.0.0/v34.0.0 HoI4/AoH3 级自适应州郡密度计算：
+    /// 不再强行写死州数，而是结合「实际可玩陆地网格数 × 历史战区地理密度 × 网格档位（20K/60K/120K）× 玩家自选粒度（标准/精细/钢铁雄心级）× 硬锚点规模」动态决定细粒度州郡数。
     public static func adaptiveProvinceTarget(
         for scenario: HistoricalScenario,
         playableLandCells: Int,
-        meshPoints: Int
+        meshPoints: Int,
+        granularity: ProvinceGranularity = .fine
     ) -> Int {
         let hardAnchorCount = scenario.nations.count + scenario.nations.reduce(0) { $0 + $1.anchors.count }
             + (supplementalStrategicHubs[scenario.id]?.count ?? 0)
         // 目标单州平均陆地格数：20K 下战区精细到 ~18–24 格/州，60K 下 ~34–46 格/州，120K 下 ~54–72 格/州
-        let cellsPerProv: Double
+        let baseCellsPerProv: Double
         switch scenario.region {
         case .japanDetail, .huaxia:
-            cellsPerProv = meshPoints > 80_000 ? 52.0 : (meshPoints > 25_000 ? 34.0 : 19.0)
+            baseCellsPerProv = meshPoints > 80_000 ? 52.0 : (meshPoints > 25_000 ? 34.0 : 19.0)
         case .europe, .china, .mediterranean, .eastAsiaJapan:
-            cellsPerProv = meshPoints > 80_000 ? 58.0 : (meshPoints > 25_000 ? 38.0 : 21.0)
+            baseCellsPerProv = meshPoints > 80_000 ? 58.0 : (meshPoints > 25_000 ? 38.0 : 21.0)
         case .world, .custom:
-            cellsPerProv = meshPoints > 80_000 ? 64.0 : (meshPoints > 25_000 ? 42.0 : 22.0)
+            baseCellsPerProv = meshPoints > 80_000 ? 64.0 : (meshPoints > 25_000 ? 42.0 : 22.0)
         }
+        let scale = granularity.densityScale
+        let cellsPerProv = max(8.0, baseCellsPerProv / scale)
         let naturalFromLand = Int((Double(max(120, playableLandCells)) / cellsPerProv).rounded())
         let authoredFloor = max(scenario.nations.count * 2, max(scenario.provinceCount, hardAnchorCount + scenario.nations.count * 2))
         let tierScale: Double = meshPoints > 80_000 ? 2.2 : (meshPoints > 25_000 ? 1.55 : 1.0)
-        let authoredScaled = Int((Double(authoredFloor) * tierScale).rounded())
-        let meshCap = meshPoints > 80_000 ? 2800 : (meshPoints > 25_000 ? 1500 : 560)
-        // 取自然地理细分数与剧本基线的较高值，并严格限制在当前网格的健康几何上限内（每州 >= 8 格）
-        let healthyCeiling = min(meshCap, max(scenario.nations.count * 3, playableLandCells / 8))
+        let authoredScaled = Int((Double(authoredFloor) * tierScale * scale).rounded())
+        let meshCap: Int
+        if granularity == .ultraFine {
+            meshCap = meshPoints > 80_000 ? 3600 : (meshPoints > 25_000 ? 1900 : 720)
+        } else {
+            meshCap = meshPoints > 80_000 ? 2800 : (meshPoints > 25_000 ? 1500 : 560)
+        }
+        let minCellsPerProv = (granularity == .ultraFine) ? 6 : 8
+        // 取自然地理细分数与剧本基线的较高值，并严格限制在当前网格的健康几何上限内（每州 >= 6–8 格）
+        let healthyCeiling = min(meshCap, max(scenario.nations.count * 3, playableLandCells / minCellsPerProv))
         return max(scenario.nations.count * 2, min(healthyCeiling, max(naturalFromLand, authoredScaled)))
     }
 

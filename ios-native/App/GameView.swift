@@ -779,7 +779,8 @@ private struct GameTopChrome: View {
     private var hasWeather: Bool { !(model.state?.weatherZones?.isEmpty ?? true) }
     private var hasBanner: Bool {
         controller.marchingArmy != nil || controller.marchingFleet != nil ||
-        controller.paintNation != nil || controller.pickPrompt != nil || !controller.groupArmies.isEmpty
+        controller.paintNation != nil || controller.pickPrompt != nil ||
+        !controller.groupArmies.isEmpty || (hudVisible && model.hasAnyControlGroup)
     }
     private var showOnlineSignalPill: Bool {
         hudVisible && !viewsOpen
@@ -1807,6 +1808,9 @@ private struct GameActionBanners: View {
             if !controller.groupArmies.isEmpty {
                 GameRtsBanner(model: model, controller: controller, barHeight: barHeight, rtsDefend: $rtsDefend, say: say)
                     .transition(.move(edge: .top).combined(with: .opacity))
+            } else if model.hasAnyControlGroup {
+                GameSquadQuickStrip(model: model, say: say)
+                    .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .padding(.leading, leadInset)
@@ -1919,60 +1923,192 @@ private struct GamePickPromptBanner: View {
     }
 }
 
+private struct GameSquadQuickStrip: View {
+    @ObservedObject var model: GameModel
+    let say: (String) -> Void
+
+    private static func slotLabel(_ slot: Int) -> String {
+        slot == 1 ? "一" : (slot == 2 ? "二" : "三")
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            InkIcon(glyph: .command, size: 12.5, weight: 1.75)
+                .foregroundStyle(Theme.seal)
+            ForEach([1, 2, 3], id: \.self) { slot in
+                let cnt = model.rtsControlGroupLiveIndices(slot).count
+                if cnt > 0 {
+                    Button {
+                        GameFeel.shared.tap()
+                        let n = model.recallControlGroup(slot)
+                        if n > 0 { say("已召回第\(Self.slotLabel(slot))集团军（\(n) 军），点地图即刻调遣") }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(Self.slotLabel(slot))
+                                .font(Theme.kai(12.2))
+                                .foregroundStyle(Theme.paperLight)
+                                .frame(width: 18, height: 18)
+                                .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                            Text("\(cnt)军")
+                                .font(Theme.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.ink)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(Theme.paperLight, in: Capsule())
+                        .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.7))
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .glass(Capsule())
+    }
+}
+
 private struct GameRtsBanner: View {
     @ObservedObject var model: GameModel
     @ObservedObject var controller: MapController
     let barHeight: CGFloat
     @Binding var rtsDefend: Bool
     let say: (String) -> Void
+
+    private static func slotLabel(_ slot: Int) -> String {
+        slot == 1 ? "一" : (slot == 2 ? "二" : "三")
+    }
+
     var body: some View {
-        HStack(spacing: 7) {
-            Text("已选\(controller.groupArmies.count)军").font(Theme.kai(13)).foregroundStyle(Theme.ink).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
-            Button("全选") {
-                GameFeel.shared.tap()
-                let total = model.selectAllNationArmiesForRTS()
-                if total > 0 { say("已全选本国全部 \(total) 支主力军团，点击州郡即刻协同进军") }
-            }
-            .font(Theme.kai(12.5)).foregroundStyle(Theme.ink).fixedSize()
-            HStack(spacing: 0) {
-                ForEach([false, true], id: \.self) { defend in
-                    Button { withAnimation(Motion.tap) { rtsDefend = defend } } label: {
-                        Text(defend ? "防御" : "进攻")
-                            .font(Theme.caption)
-                            .foregroundStyle(rtsDefend == defend ? Theme.paper2 : Theme.ink)
-                            .padding(.horizontal, 7).padding(.vertical, 4)
-                            .background(rtsDefend == defend ? Theme.seal : Color.clear, in: Capsule())
+        VStack(spacing: 5) {
+            HStack(spacing: 7) {
+                Text("已选\(controller.groupArmies.count)军")
+                    .font(Theme.kai(13))
+                    .foregroundStyle(Theme.ink)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Button("全选") {
+                    GameFeel.shared.tap()
+                    let total = model.selectAllNationArmiesForRTS()
+                    if total > 0 { say("已全选本国全部 \(total) 支主力军团，点击州郡即刻协同进军") }
+                }
+                .font(Theme.kai(12.5)).foregroundStyle(Theme.ink).fixedSize()
+                HStack(spacing: 0) {
+                    ForEach([false, true], id: \.self) { defend in
+                        Button { withAnimation(Motion.tap) { rtsDefend = defend } } label: {
+                            Text(defend ? "防御" : "进攻")
+                                .font(Theme.caption)
+                                .foregroundStyle(rtsDefend == defend ? Theme.paper2 : Theme.ink)
+                                .padding(.horizontal, 7).padding(.vertical, 3.5)
+                                .background(rtsDefend == defend ? Theme.seal : Color.clear, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
-            }
-            .background(Theme.wash, in: Capsule())
-            Button("全停") {
-                let armies = controller.groupArmies
-                Task {
-                    let out = await model.rtsHalt(armies: armies)
-                    say(out.reason)
+                .background(Theme.wash, in: Capsule())
+                Button {
+                    GameFeel.shared.tap()
+                    withAnimation(Motion.tap) {
+                        controller.rtsChainMode.toggle()
+                    }
+                    say(controller.rtsChainMode ? "途经链模式已开：连续点选州郡编排多段迂回路线" : "已切回单点直达行军")
+                } label: {
+                    Text("途经")
+                        .font(Theme.caption)
+                        .foregroundStyle(controller.rtsChainMode ? Theme.paper2 : Theme.ink)
+                        .padding(.horizontal, 7).padding(.vertical, 3.5)
+                        .background(controller.rtsChainMode ? Theme.gold : Theme.wash, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                Button("前线") {
+                    GameFeel.shared.tap()
+                    let armies = controller.groupArmies, defend = rtsDefend
+                    Task {
+                        let out = await model.rtsFrontline(armies: armies, defend: defend)
+                        say(out.reason)
+                        if out.ok { controller.clearGroupSelection() }
+                        model.refreshArmies()
+                    }
+                }
+                .font(Theme.kai(12.5)).foregroundStyle(Theme.seal).fixedSize()
+                Button("取消") {
+                    controller.clearGroupSelection()
+                    controller.route = []
                     model.refreshArmies()
                 }
+                .font(Theme.kai(12.5)).foregroundStyle(Theme.seal).fixedSize()
             }
-            .font(Theme.kai(12.5)).foregroundStyle(Theme.ink).fixedSize()
-            Button("交AI") {
-                let armies = controller.groupArmies
-                Task {
-                    let out = await model.releaseToAI(armies: armies)
-                    say(out.reason)
-                    if out.ok { controller.clearGroupSelection() }
-                    model.refreshArmies()
+            .padding(.horizontal, 12)
+            .frame(height: barHeight)
+            .glass(Capsule())
+
+            // v34.0.0 阶段 E2：钢铁雄心级编组与战区辅助条（点空槽建组 · 点已有槽秒切并飞镜 · 长按覆写/清空）
+            HStack(spacing: 6) {
+                Text("编组")
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
+                ForEach([1, 2, 3], id: \.self) { slot in
+                    let liveCnt = model.rtsControlGroupLiveIndices(slot).count
+                    let hasSlot = liveCnt > 0
+                    Text(hasSlot ? "\(Self.slotLabel(slot))·\(liveCnt)" : "\(Self.slotLabel(slot))·空")
+                        .font(Theme.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(hasSlot ? Theme.paperLight : Theme.ink2)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(hasSlot ? Theme.seal : Theme.wash.opacity(0.85), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(hasSlot ? Color.clear : Theme.hairline, lineWidth: 0.7))
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            GameFeel.shared.tap()
+                            if hasSlot {
+                                let n = model.recallControlGroup(slot)
+                                if n > 0 { say("切至第\(Self.slotLabel(slot))集团军（\(n) 军）") }
+                            } else {
+                                let n = model.bindControlGroup(slot)
+                                if n > 0 { say("已编入第\(Self.slotLabel(slot))集团军（\(n) 军），长按可覆写") }
+                            }
+                        }
+                        .onLongPressGesture(minimumDuration: 0.35) {
+                            GameFeel.shared.tap()
+                            let n = model.bindControlGroup(slot)
+                            if n > 0 {
+                                say("已将当前 \(n) 军覆写为第\(Self.slotLabel(slot))集团军")
+                            } else {
+                                model.clearControlGroup(slot)
+                                say("已清空第\(Self.slotLabel(slot))集团军编组")
+                            }
+                        }
                 }
+                Rectangle()
+                    .fill(Theme.hairline)
+                    .frame(width: 1, height: 14)
+                Button("全停") {
+                    let armies = controller.groupArmies
+                    Task {
+                        let out = await model.rtsHalt(armies: armies)
+                        say(out.reason)
+                        model.refreshArmies()
+                    }
+                }
+                .font(Theme.kai(12.2)).foregroundStyle(Theme.ink).fixedSize()
+                Button("交AI") {
+                    let armies = controller.groupArmies
+                    Task {
+                        let out = await model.releaseToAI(armies: armies)
+                        say(out.reason)
+                        if out.ok { controller.clearGroupSelection() }
+                        model.refreshArmies()
+                    }
+                }
+                .font(Theme.kai(12.2)).foregroundStyle(Theme.jade).fixedSize()
             }
-            .font(Theme.kai(12.5)).foregroundStyle(Theme.jade).fixedSize()
-            Button("取消") {
-                controller.clearGroupSelection()
-                model.refreshArmies()
-            }
-            .font(Theme.kai(12.5)).foregroundStyle(Theme.seal).fixedSize()
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5)
+            .glass(Capsule())
         }
-        .padding(.horizontal, 12).frame(height: barHeight).glass(Capsule())
     }
 }
 
@@ -3267,11 +3403,11 @@ private struct GameLifecycleModifier: ViewModifier {
             say("无人之地 · 剧本疆域外不可通行与占领")
         }
         controller.onGroupTarget = { province in
-            let armies = controller.groupArmies, defend = rtsDefend
+            let armies = controller.groupArmies, defend = rtsDefend, chain = controller.rtsChainMode
             Task {
-                let out = await model.rts(armies: armies, to: province, defend: defend)
+                let out = await model.rtsWaypoint(armies: armies, to: province, defend: defend, append: chain)
                 say(out.reason)
-                if out.ok { controller.clearGroupSelection() }
+                if out.ok && !chain { controller.clearGroupSelection() }
                 model.refreshArmies()
             }
         }

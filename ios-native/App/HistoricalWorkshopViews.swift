@@ -291,6 +291,7 @@ struct HistoricalAtlasBrowserView: View {
     @State private var historicalRoute: String = "historical"
     @State private var eventControl: String = "decide"
     @State private var selectedTier: MapResolutionTier = NativeHost.selectedResolutionTier
+    @State private var selectedGranularity: AuthoredProvinceTopology.ProvinceGranularity = NativeHost.selectedProvinceGranularity
     @ObservedObject private var hotPack = HotPackManager.shared
 
     private var filteredScenarios: [HistoricalScenario] {
@@ -337,11 +338,12 @@ struct HistoricalAtlasBrowserView: View {
 
     private var ruleSummary: String {
         let tierText = selectedTier == .standard20K ? "20K" : (selectedTier == .high60K ? "60K" : "120K")
+        let granText = selectedGranularity.shortTitle
         let routeText = eventControl == "decide"
             ? (historicalRoute == "sandbox" ? "架空演义" : "亲手抉择")
             : "史实自动"
         let rebelText = rebelMode == "off" ? "无叛乱" : (rebelMode == "historical" ? "拟真叛乱" : "经典乱世")
-        return "\(tierText) · \(routeText) · \(rebelText)"
+        return "\(tierText) · \(granText) · \(routeText) · \(rebelText)"
     }
 
     private func scenarioWithRebelMode(_ sc: HistoricalScenario) -> HistoricalScenario {
@@ -349,7 +351,8 @@ struct HistoricalAtlasBrowserView: View {
         copy.rebelMode = rebelMode
         copy.historicalRoute = historicalRoute
         copy.eventControl = eventControl
-        // v11.0.0 统一由 NativeCreation.swift 按网格精度与真实陆地格数自适应缩放州郡粒度，彻底消除双重乘法切碎州郡与地名耗尽！
+        copy.provinceGranularity = selectedGranularity.rawValue
+        // v11.0.0/v34.0.0 统一由 NativeCreation.swift 按网格精度、自选州郡粒度与真实陆地格数自适应划分州郡
         return copy
     }
 
@@ -427,6 +430,48 @@ struct HistoricalAtlasBrowserView: View {
                                     .frame(height: 32)
                                     .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
+                                }
+                                .buttonStyle(PressStyle())
+                            }
+                        }
+                    }
+
+                    EditorialDivider(inset: 0)
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 6) {
+                            InkIcon(glyph: .region, size: 13.5, weight: 1.7)
+                                .foregroundStyle(Theme.seal)
+                                .frame(width: Theme.Layout.iconGutter, alignment: .center)
+                            Text("州郡细分粒度")
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.ink)
+                            Spacer(minLength: 4)
+                            Text(selectedGranularity.subtitle)
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.ink2)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.74)
+                        }
+                        HStack(spacing: 6) {
+                            ForEach(AuthoredProvinceTopology.ProvinceGranularity.allCases) { gran in
+                                let on = selectedGranularity == gran
+                                Button {
+                                    GameFeel.shared.tap()
+                                    withAnimation(Motion.tap) {
+                                        selectedGranularity = gran
+                                        NativeHost.selectedProvinceGranularity = gran
+                                    }
+                                } label: {
+                                    Text(gran.title)
+                                        .font(Theme.caption)
+                                        .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.78)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 32)
+                                        .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
                                 }
                                 .buttonStyle(PressStyle())
                             }

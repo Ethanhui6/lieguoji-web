@@ -24,6 +24,8 @@ public enum NativeCreation {
         public var historicalRoute: String = "historical"
         /// v16.0.0 钢铁雄心级历史事件抉择控制：`nil` 按路线兼容旧行为，`"decide"` 全部多分支事件由玩家亲手抉择，`"historical"` 按史实自动结算，`"random"` AI 自由分支。
         public var eventControl: String? = nil
+        /// v34.0.0 阶段 D2 州郡细分粒度（标准 / 精细 / 钢铁雄心级；默认 `.fine` 与历史版本完全一致）。
+        public var provinceGranularity: AuthoredProvinceTopology.ProvinceGranularity = .fine
         public init(seed: String, template: String, count: Int, cityCount: Int, relations: String = "peace", naming: String = "historical-names", cultures: [String] = []) {
             self.seed = seed; self.template = template; self.count = count; self.cityCount = cityCount; self.relations = relations; self.naming = naming; self.cultures = cultures
         }
@@ -117,16 +119,22 @@ public enum NativeCreation {
         } else if o.realisticGeography {
             heights = TerrainGenerator.generateRealistic(graph: x.grid, seed: o.seed, template: o.template).map(Int.init)
         } else { heights = TerrainGenerator.generate(graph: x.grid, seed: o.seed, template: o.template).map(Int.init) }
-        // v24.0.0：历史剧本不再硬锁单一固定州数，改为基于「实际可玩陆地格数 × 战区密度 × 网格分辨率」动态细化为 HoI4/AoH3 级精细行政区划！
+        // v24.0.0/v34.0.0：历史剧本基于「实际可玩陆地格数 × 战区密度 × 网格分辨率 × 玩家自选粒度（标准/精细/钢铁雄心级）」动态细化行政区划！
+        let resolvedGranularity = o.historicalScenario?.provinceGranularity.flatMap(AuthoredProvinceTopology.ProvinceGranularity.init(rawValue:)) ?? o.provinceGranularity
         if let sc = o.historicalScenario {
             let landCellCount = heights.reduce(0) { $0 + ($1 >= 20 ? 1 : 0) }
             let adaptiveTarget = AuthoredProvinceTopology.adaptiveProvinceTarget(
                 for: sc,
                 playableLandCells: landCellCount,
-                meshPoints: doc.points.count
+                meshPoints: doc.points.count,
+                granularity: resolvedGranularity
             )
             let healthyMax = min(provCap, max(count * 2, landCellCount / 6))
-            cityCount = max(count, min(healthyMax, max(cityCount, adaptiveTarget)))
+            if resolvedGranularity == .standard {
+                cityCount = max(count * 2, min(healthyMax, adaptiveTarget))
+            } else {
+                cityCount = max(count, min(healthyMax, max(cityCount, adaptiveTarget)))
+            }
         }
         progress?("people")
         // 陆地太碎（岛屿、湖泊）放不下所选州数时，州数按网页的步长增加直到放得下。
@@ -468,7 +476,8 @@ public enum NativeCreation {
                   let borderPart = Regions.partitionWithinBordersWithFaces(
                       doc, elevations: heights, ownerMask: synthMask, cities: {
                           let playable = synthMask.reduce(0) { $0 + ($1 >= 0 ? 1 : 0) }
-                          let dyn = AuthoredProvinceTopology.adaptiveProvinceTarget(for: sc, playableLandCells: max(120, playable), meshPoints: doc.points.count)
+                          let gran = sc.provinceGranularity.flatMap(AuthoredProvinceTopology.ProvinceGranularity.init(rawValue:)) ?? o.provinceGranularity
+                          let dyn = AuthoredProvinceTopology.adaptiveProvinceTarget(for: sc, playableLandCells: max(120, playable), meshPoints: doc.points.count, granularity: gran)
                           return max(sc.nations.count * 2, min(cityCount, dyn))
                       }(),
                       historicalRegion: sc.region,

@@ -1682,6 +1682,20 @@ actor NativeHost {
         }
     }
 
+    /// v34.0.0 阶段 D2：玩家自选的州郡细分粒度档位（标准 / 精细 / 钢铁雄心级）。
+    nonisolated static var selectedProvinceGranularity: AuthoredProvinceTopology.ProvinceGranularity {
+        get {
+            if let raw = UserDefaults.standard.string(forKey: "map.provinceGranularity"),
+               let gran = AuthoredProvinceTopology.ProvinceGranularity(rawValue: raw) {
+                return gran
+            }
+            return .fine
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: "map.provinceGranularity")
+        }
+    }
+
     nonisolated static func invalidateCreationInputsCache() {
         inputsLock.lock()
         creationInputsCache.removeAll()
@@ -2013,6 +2027,12 @@ actor NativeHost {
     func triggerCivilWar(_ n: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("triggerCivilWar", ["n": n]) }
     func rts(_ armyIds: [String], nation: Int, province: Int, defend: Bool) async -> (ok: Bool, reason: String, state: Data?) {
         await command("rts", ["armyIds": armyIds, "nation": nation, "province": province, "defend": defend])
+    }
+    func rtsWaypoint(_ armyIds: [String], nation: Int, province: Int, defend: Bool, append: Bool) async -> (ok: Bool, reason: String, state: Data?) {
+        await command("rtsWaypoint", ["armyIds": armyIds, "nation": nation, "province": province, "defend": defend, "append": append])
+    }
+    func rtsFrontline(_ armyIds: [String], nation: Int, defend: Bool) async -> (ok: Bool, reason: String, state: Data?) {
+        await command("rtsFrontline", ["armyIds": armyIds, "nation": nation, "defend": defend])
     }
     func rtsHalt(_ armyIds: [String], nation: Int) async -> (ok: Bool, reason: String, state: Data?) {
         await command("rtsHalt", ["armyIds": armyIds, "nation": nation])

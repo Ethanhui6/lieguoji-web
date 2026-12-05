@@ -182,6 +182,9 @@ import LieguojiCore
     @Published var activeHistoricalRoute: String = "historical"
     /// v17.4.0 史实自由度三档（`"strict"` 严格史实 / `"dynamic"` 动态推演 / `"sandbox"` 彻底沙盒）
     @Published var activeHistoricalFreedom: String = "dynamic"
+    /// v34.0.0 阶段 E2：钢铁雄心级快捷编组 1/2/3（槽位 -> 稳定军团 ID 列表，严格按 worldEpoch 隔离）。
+    @Published var rtsControlGroups: [Int: [String]] = [:]
+    private var rtsControlGroupsEpoch: Int = -1
     /// v16.0.0 钢铁雄心级事件主导权（`"decide"` 亲手抉择 / `"historical"` 史实自动 / `"random"` 自由演义）
     @Published var activeEventControl: String = "decide" {
         didSet { if hudClock.activeEventControl != activeEventControl { hudClock.activeEventControl = activeEventControl } }
@@ -1550,11 +1553,12 @@ import LieguojiCore
             }
             return sc.nations.prefix(3).map { "\($0.name) · 都\($0.capitalName)" }
         }()
+        let granTitle = (sc.provinceGranularity.flatMap(AuthoredProvinceTopology.ProvinceGranularity.init(rawValue:)) ?? .fine).title
         prepareLaunch(
             title: sc.title,
             subtitle: "\(sc.yearDisplayText) · \(sc.eraName) · \(routeTag)",
             seal: "史",
-            badge: "\(sc.nations.count) 政权 · 自适应细州 · \(sc.region.title)",
+            badge: "\(sc.nations.count) 政权 · \(granTitle) · \(sc.region.title)",
             preview: resolvedPreview,
             phase: .founding,
             overview: overviewText,
@@ -4077,6 +4081,116 @@ import LieguojiCore
         if !out.ok { controller.route = prevRoute }
         return (out.ok, out.reason)
     }
+    /// v34.0.0 阶段 E2：多段途经行军（`append == true` 时在当前路线尾追加下一段途经州并串联地图预览折线）。
+    func rtsWaypoint(armies: [Int], to province: Int, defend: Bool, append: Bool) async -> (ok: Bool, reason: String) {
+        if !append {
+            return await rts(armies: armies, to: province, defend: defend)
+        }
+        let rows = armies.compactMap { army($0) }
+        guard let nation = rows.first?.nation else { return (false, "没有选中军队。") }
+        let prevRoute = controller.route
+        if let first = rows.first, let prov = map?.meta.provinces, prov.indices.contains(province) {
+            let dst = prov[province]
+            if first.x.isFinite && first.y.isFinite && dst.x.isFinite && dst.y.isFinite {
+                if prevRoute.isEmpty {
+                    controller.route = [SIMD2(first.x, first.y), SIMD2(dst.x, dst.y)]
+                } else {
+                    var chain = prevRoute
+                    let nextPt = SIMD2(dst.x, dst.y)
+                    if chain.last != nextPt { chain.append(nextPt) }
+                    controller.route = chain
+                }
+            }
+        }
+        let out = await native.rtsWaypoint(rows.map(\.id), nation: nation, province: province, defend: defend, append: true)
+        if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
+        if !out.ok { controller.route = prevRoute }
+        return (out.ok, out.reason)
+    }
+    /// v34.0.0 阶段 E2：一键钢铁雄心级前线展开（将选中军团均匀分派至敌境接壤前线或己方边防要隘）。
+    func rtsFrontline(armies: [Int], defend: Bool) async -> (ok: Bool, reason: String) {
+        let rows = armies.compactMap { army($0) }
+        guard let nation = rows.first?.nation else { return (false, "没有选中军队。") }
+        let out = await native.rtsFrontline(rows.map(\.id), nation: nation, defend: defend)
+        if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
+        return (out.ok, out.reason)
+    }
+    /// v34.0.0 阶段 E2：读取快捷编组槽（1/2/3）当前仍存活的军团列表（跨世界自动隔离清空）。
+    func rtsControlGroupLiveIndices(_ slot: Int) -> [Int] {
+        guard rtsControlGroupsEpoch == worldEpoch,
+              let state,
+              let ids = rtsControlGroups[slot], !ids.isEmpty else { return [] }
+        let wanted = Set(ids)
+        var out = [Int]()
+        for (i, a) in state.armies.enumerated() where wanted.contains(a.id) && a.troops > 0 && a.status != "destroyed" {
+            out.append(i)
+        }
+        return out
+    }
+    var hasAnyControlGroup: Bool {
+        guard rtsControlGroupsEpoch == worldEpoch else { return false }
+        return !rtsControlGroupLiveIndices(1).isEmpty
+            || !rtsControlGroupLiveIndices(2).isEmpty
+            || !rtsControlGroupLiveIndices(3).isEmpty
+    }
+    @discardableResult
+    func bindControlGroup(_ slot: Int) -> Int {
+        guard (1...3).contains(slot), let state else { return 0 }
+        let ids: [String]
+        if !controller.groupArmies.isEmpty {
+            ids = controller.groupArmies.compactMap { idx in
+                guard state.armies.indices.contains(idx) else { return nil }
+                let a = state.armies[idx]
+                return (a.troops > 0 && a.status != "destroyed") ? a.id : nil
+            }
+        } else if let idx = controller.selectedArmy, state.armies.indices.contains(idx) {
+            let a = state.armies[idx]
+            ids = (a.troops > 0 && a.status != "destroyed") ? [a.id] : []
+        } else {
+            ids = []
+        }
+        if rtsControlGroupsEpoch != worldEpoch {
+            rtsControlGroups = [:]
+            rtsControlGroupsEpoch = worldEpoch
+        }
+        if ids.isEmpty {
+            rtsControlGroups.removeValue(forKey: slot)
+            return 0
+        }
+        rtsControlGroups[slot] = ids
+        return ids.count
+    }
+    func clearControlGroup(_ slot: Int) {
+        if rtsControlGroupsEpoch != worldEpoch {
+            rtsControlGroups = [:]
+            rtsControlGroupsEpoch = worldEpoch
+            return
+        }
+        rtsControlGroups.removeValue(forKey: slot)
+    }
+    func recallControlGroup(_ slot: Int) -> Int {
+        let idxs = rtsControlGroupLiveIndices(slot)
+        guard !idxs.isEmpty, let state else {
+            clearControlGroup(slot)
+            return 0
+        }
+        var ids = [String]()
+        var sx = 0.0, sy = 0.0
+        for idx in idxs {
+            let a = state.armies[idx]
+            ids.append(a.id)
+            sx += Double(a.x); sy += Double(a.y)
+        }
+        controller.boxSelecting = false
+        controller.groupArmyIds = ids
+        controller.groupArmies = idxs
+        refreshArmies()
+        let cx = sx / Double(idxs.count), cy = sy / Double(idxs.count)
+        if cx.isFinite && cy.isFinite {
+            controller.fly(x: cx, y: cy)
+        }
+        return idxs.count
+    }
     /// v16.10.0 即时战略批量驻停：一次性令框选/战区全部军团原地止步。
     func rtsHalt(armies: [Int]) async -> (ok: Bool, reason: String) {
         let rows = armies.compactMap { army($0) }
@@ -4321,6 +4435,7 @@ extension GameModel {
         o.historicalScenario = historicalScenario
         o.historicalRoute = historicalScenario?.historicalRoute ?? "historical"
         o.eventControl = historicalScenario?.eventControl ?? (historicalScenario != nil ? "decide" : nil)
+        o.provinceGranularity = historicalScenario?.provinceGranularity.flatMap(AuthoredProvinceTopology.ProvinceGranularity.init(rawValue:)) ?? .fine
         return o
     }
 

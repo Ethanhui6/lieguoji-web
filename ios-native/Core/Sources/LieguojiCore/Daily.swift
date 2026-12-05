@@ -15,17 +15,23 @@ public enum Daily {
     /// frame(): contacts reconciled into the run, and the forces eligible to attack.
     /// Which forces exist, not only how many: one lost and another raised in the same frame leaves the
     /// count alone, and a frame cached for the old set then undid every contact the new set made.
-    /// v36.0.0：统一 `ObjectIdentifier` 部队集合指纹（与 `Daily.frame` 完全同源，修复 `seedFrame` ↔ `frame` ↔ `knownFrame` 跨阶段缓存键不一致）。
+    /// v36.0.0/v36.1.0：统一 `ObjectIdentifier`（部队 + 行军记录）指纹，捕获 `reorganize` 等不递增 `revision` 的原位替换并与 `Daily.frame` / `contactsSig` 完全同源。
     static func forceStamp(_ r: JS) -> UInt64 {
         var h: UInt64 = 1469598103934665603
+        let armyRecs = r.armyPositions.records
         for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 {
             if a.fieldString("status") == "destroyed" { continue }
+            let rec = armyRecs[a.fieldString("id")]
             h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
+            h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(rec).hashValue))) &* 1099511628211
             h = (h ^ UInt64(bitPattern: Int64(a.fieldString("nationId").hashValue))) &* 1099511628211
         }
         if !r.navy.isNull && !r.navy.fleets.isNull && r.navy.fleets.length > 0 {
+            let fleetRecs = r.fleetPositions.records
             for f in r.navy.fleets.asArray where f.fieldString("status") != "lost" {
+                let rec = fleetRecs[f.fieldString("id")]
                 h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
+                h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(rec).hashValue))) &* 1099511628211
             }
         }
         return h
@@ -73,20 +79,26 @@ public enum Daily {
         }
         var back = 0
         var fHash: UInt64 = 1469598103934665603
+        let armyRecs = r.armyPositions.records
         for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 {
             let st = a.fieldString("status")
             if st == "destroyed" { continue }
             if st == "retreating" { back += 1 }
+            let rec = armyRecs[a.fieldString("id")]
             fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
+            fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(rec).hashValue))) &* 1099511628211
             fHash = (fHash ^ UInt64(bitPattern: Int64(a.fieldString("nationId").hashValue))) &* 1099511628211
         }
         if !r.navy.isNull && !r.navy.fleets.isNull && r.navy.fleets.length > 0 {
             let tick = r.clock.tick.asNumber
             let hullsObj = r.maritime.hulls
             let retObj = r.maritime.retreating
+            let fleetRecs = r.fleetPositions.records
             for f in r.navy.fleets.asArray where f.fieldString("status") != "lost" {
-                fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
                 let fid = f.fieldString("id")
+                let rec = fleetRecs[fid]
+                fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
+                fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(rec).hashValue))) &* 1099511628211
                 if hullsObj.fieldNumber(fid) > 0 && (retObj[fid].optionalNumber ?? 0) > tick {
                     back += 1
                 }
@@ -126,12 +138,15 @@ public enum Daily {
             for u in s.utf8 { h = (h ^ UInt64(u)) &* 1099511628211 }
             h = (h ^ 0x2c) &* 1099511628211
         }
+        let armyRecs = r.armyPositions.records
         for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 {
             let st = a.fieldString("status")
             if st == "destroyed" { continue }
             alive += 1
             if st == "retreating" { back += 1 }
+            let rec = armyRecs[a.fieldString("id")]
             fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
+            fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(rec).hashValue))) &* 1099511628211
             fHash = (fHash ^ UInt64(bitPattern: Int64(a.fieldString("nationId").hashValue))) &* 1099511628211
         }
         var ships = 0, away = 0
@@ -139,9 +154,12 @@ public enum Daily {
         if !r.navy.isNull && !r.navy.fleets.isNull && r.navy.fleets.length > 0 {
             let hullsObj = r.maritime.hulls
             let retObj = r.maritime.retreating
+            let fleetRecs = r.fleetPositions.records
             for f in r.navy.fleets.asArray where f.fieldString("status") != "lost" {
                 let fid = f.fieldString("id")
+                let rec = fleetRecs[fid]
                 fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
+                fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(rec).hashValue))) &* 1099511628211
                 if hullsObj.fieldNumber(fid) > 0 {
                     ships += 1
                     if (retObj[fid].optionalNumber ?? 0) > tick { away += 1 }
@@ -434,7 +452,7 @@ public enum Daily {
         }
         for policy in nationPolicies {
             let nid = policy.fieldString("nationId")
-            guard let ni = soaNationIndex[nid], ni >= 0 && ni < nationsArr.count else { continue }
+            guard let ni = soaNationIndex[nid], ni >= 0 && ni < nCount && ni < nationsArr.count else { continue }
             let acc = ledgersIdx[ni]
             let deaths = acc.starvationDeaths
             if deaths != 0 || dayVal % 7 == 0 {

@@ -237,6 +237,11 @@ jobs:
             if [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null; then
               echo "::error::列国纪在模拟器巡览期间退出"
               xcrun simctl spawn "$UDID" log show --last 3m --predicate 'process == "LieguojiNative"' --style compact | tail -30 || true
+              IPS=$(ls -t ~/Library/Logs/DiagnosticReports/LieguojiNative* 2>/dev/null | head -1 || true)
+              if [ -n "$IPS" ]; then
+                echo "=== Crash Report: $IPS ==="
+                head -100 "$IPS" || true
+              fi
               break
             fi
             for f in "$DATA"/Documents/shot-*.ready; do

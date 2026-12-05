@@ -513,7 +513,7 @@ public struct ContactMotion {
             // contact set stands as it is and the rebuild (half the cost of a busy day) is skipped.
             Profile.since("a.area", tArea)
             let tS = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0
-            if !meetingHit && merged.count == book.count {
+            if !meetingHit && meetings.isEmpty {
                 // v29.0.0/v36.0.0：全模式（含 App 与原版 Golden 模式）跨区无敌对接触跳过全军 `contacts(...)` 重建！
                 let hasSeaContact = !rules.physicalContact && current.contacts.contains(where: { $0.area.hasPrefix("sea/") })
                 func enteredHostileArea(_ mIdx: Int) -> Bool {

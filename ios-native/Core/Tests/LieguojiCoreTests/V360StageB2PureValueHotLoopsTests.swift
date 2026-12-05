@@ -107,4 +107,74 @@ final class V360StageB2PureValueHotLoopsTests: XCTestCase {
         XCTAssertEqual(a.1, b.1)
         XCTAssertEqual(a.2, b.2)
     }
+
+    func testInPlaceTravelRecordReplacementInvalidatesForcesAndFrameCaches() throws {
+        defer { cleanup() }
+        let engine = try makeTestEngine(seed: "v361-reorg", scenarioId: "jiawu_1894", enableApp: false)
+        let r = engine.run
+        guard let bridge = Armies.bridge else { XCTFail("missing bridge"); return }
+        let beforeForces = bridge.forces(r)
+        guard let targetArmy = r.world.armies.asArray.first(where: { $0.fieldNumber("troops") > 0 && $0.fieldString("status") != "destroyed" }) else {
+            XCTFail("no live army"); return
+        }
+        let aid = targetArmy.fieldString("id")
+        let revBefore = r.armyPositions.revision.asNumber
+        let oldRec = r.armyPositions.records[aid]
+        let oldNodes = oldRec.nodes.asArray
+        let oldCellId = oldNodes.first?.asInt ?? -1
+        let otherCellId = bridge.graph.ids.first(where: { Int($0) != oldCellId }).map(Int.init) ?? oldCellId
+        let replacement = oldRec.clone()
+        replacement.nodes = .array([JS(otherCellId)])
+        replacement.leg = JS(0)
+        replacement.offset = JS(0)
+        replacement.status = JS("arrived")
+        // 模拟 RunWindow.reorganize：原位替换行军记录对象但不递增 armyPositions.revision
+        r.armyPositions.records[aid] = replacement
+        XCTAssertEqual(r.armyPositions.revision.asNumber, revBefore)
+
+        let stampBefore = Daily.forceStamp(r)
+        let afterForces = bridge.forces(r)
+        let afterForce = try XCTUnwrap(afterForces.first(where: { $0.kind == .army && $0.id == aid }))
+        let beforeForce = try XCTUnwrap(beforeForces.first(where: { $0.kind == .army && $0.id == aid }))
+        if otherCellId != oldCellId {
+            XCTAssertNotEqual(afterForce.travel.nodes.first, beforeForce.travel.nodes.first, "原位替换 travel 记录即使未递增 revision 也必须立即失效 forcesCache")
+        }
+        let warmFrame = Daily.frame(r)
+        Daily.clearFrameCaches()
+        let coldFrame = Daily.frame(r)
+        XCTAssertEqual(warmFrame.eligible, coldFrame.eligible)
+        XCTAssertEqual(warmFrame.held, coldFrame.held)
+        XCTAssertNotEqual(stampBefore, 0)
+    }
+
+    func testShotTourAllWar140ProvinceAdvanceStability() throws {
+        defer { cleanup() }
+        let inputs = try loadInputsAndAtlas()
+        let opt = NativeCreation.Options(
+            seed: "20261101",
+            template: "continents",
+            count: 12,
+            cityCount: 140,
+            relations: "war",
+            naming: "chinese",
+            cultures: []
+        )
+        let built = try NativeCreation.generate(opt, inputs: inputs, worldId: "v361-tour", runId: "run-v361-tour")
+        let engine = try NativeEngine(created: built)
+        engine.enableAppRules()
+        engine.run.frameLoop.ticks = JS(60)
+        _ = engine.gameState(includeLabels: true, slim: false)
+        if let snap = engine.captureCompactSaveSnapshot() {
+            let packed = NativeEngine.finalizeCompactSave(snap)
+            XCTAssertGreaterThan(packed.archive.count, 1024)
+        }
+        var lastDay = engine.run.world.day.asInt
+        for step in 0..<15 {
+            engine.advance(days: 1)
+            let gs = engine.gameState(includeLabels: step % 4 == 0, slim: true)
+            XCTAssertGreaterThan(gs.day, lastDay)
+            lastDay = gs.day
+        }
+        XCTAssertEqual(lastDay, 15)
+    }
 }

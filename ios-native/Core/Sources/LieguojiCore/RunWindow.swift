@@ -427,8 +427,12 @@ public enum RunWindow {
             casualties.append((k, strength, 0, 0, false))
         }
         // reconcileForceContactsOwned47 among the living, then fighting without contact → idle.
-        // v15.0.0：若本轮齐射无人全灭或回乡重组，则所有活军位置与接战对均未改变，直接跳过 O(A²) 重建！
+        // v15.0.0/v36.1.0：若本轮齐射无人全灭或回乡重组，则所有活军位置与接战对均未改变，直接跳过 O(A²) 重建；若有部队全灭或回乡重组则立即失效部队与帧缓存。
         if anyForceRemovedOrMoved || !UnitKinds.enabled {
+            if anyForceRemovedOrMoved {
+                bridge.invalidateForcesCache()
+                Daily.clearFrameCaches()
+            }
             let clean = ContactMotion(graph: bridge.graph).contacts(bridge.forces(r), bridge.contacts(r), bridge.rules(r))
             r.forceContacts.pairs = .array(clean.contacts.map(ForceBridge.json))
             for a in r.world.armies.asArray where a.status.asString == "fighting" && !clean.held.contains(key("army", a.id.asString)) { a.status = JS("idle") }

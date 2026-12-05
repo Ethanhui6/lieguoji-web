@@ -221,7 +221,19 @@ extension ArmyOrders {
         let sieges: [CouncilSiegeSnap]
         let capitalByNation: [String: Int]
         let iqByNation: [String: Regimes.TacticalIQ]
-        let soa: WorldSoA
+        /// v36.1.0：纯值通行矩阵快照（零跨线程读取 `WorldSoA` class `var` 属性，确保 `ParallelEngine` 多核绝对线程安全）。
+        let nationIndex: [String: Int]
+        let accessBits: ContiguousArray<UInt64>
+        let wordStride: Int
+        let nationCount: Int
+        func hasAccess(_ aId: String, _ bId: String) -> Bool {
+            if aId == bId { return true }
+            guard let a = nationIndex[aId], let b = nationIndex[bId],
+                  a >= 0, b >= 0, a < nationCount, b < nationCount else { return false }
+            let idx = a * wordStride + (b >> 6)
+            guard idx >= 0 && idx < accessBits.count else { return false }
+            return (accessBits[idx] & (1 &<< (b & 63))) != 0
+        }
         let ports: [Naval.Port]
         let portPidSet: Set<String>
         let seed: String
@@ -471,7 +483,10 @@ extension ArmyOrders {
                 sieges: sieges,
                 capitalByNation: capitalByNation,
                 iqByNation: iqByNation,
-                soa: soa,
+                nationIndex: soa.nationIndex,
+                accessBits: soa.accessBits,
+                wordStride: soa.wordStride,
+                nationCount: soa.nationCount,
                 ports: ports,
                 portPidSet: portPidSet,
                 seed: r.world.custom.seed.asString,
@@ -606,7 +621,7 @@ extension ArmyOrders {
         if !overseasEnemies.isEmpty && !c.ports.isEmpty {
             let myPorts = c.ports.filter { port in
                 guard let idx = c.provinceAt[port.provinceId], idx >= 0 && idx < pCount else { return false }
-                return c.soa.hasAccess(nation, c.provControllers[idx])
+                return c.hasAccess(nation, c.provControllers[idx])
             }
             if !myPorts.isEmpty {
                 for enemy in overseasEnemies {
@@ -748,7 +763,7 @@ extension ArmyOrders {
         }
         if forces.count >= 3 || (forces.count >= 2 && !holdOnlyEnemies.isEmpty) {
             let manned = Set(forces.compactMap(\.target))
-            let others = contact.keys.filter { ($0 != order.first || holdOnlyEnemies.contains($0)) && !c.soa.hasAccess(nation, $0) }.sorted { x, y in
+            let others = contact.keys.filter { ($0 != order.first || holdOnlyEnemies.contains($0)) && !c.hasAccess(nation, $0) }.sorted { x, y in
                 let hx = holdOnlyEnemies.contains(x), hy = holdOnlyEnemies.contains(y)
                 if hx != hy { return hx }
                 let wx = enemySet.contains(x), wy = enemySet.contains(y)

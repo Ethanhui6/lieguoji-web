@@ -4,6 +4,9 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("36.1.0", [
+            "【核心推演 Stage B2 收口修复 · 零漏刷部队缓存 × 原版过门相遇覆盖 × 多核军机纯值快照】① `ForceBridge.forces` 与 `Daily.frame` / `contactsSig` / `forceStamp` 统一混入 `armyPositions.records[aid]` / `fleetPositions.records[fid]` 对象身份并在 `RunWindow.volley` 重组/全灭时即时失效缓存，彻底根除 `reorganize` 不递增 `revision` 时的旧位置残留；② 修复 `Combat.ContactMotion.advance` 原版过门相遇覆盖已有接触对时误判跳过重建的问题（`merged.count == book.count` → `meetings.isEmpty`）；③ `WarCouncil.CouncilContext` 改为纯值通行位图快照，彻底消除 `ParallelEngine` 多核并发读取 `WorldSoA` 类可变属性的竞争隐患。",
+        ]),
         ("36.0.0", [
             "【核心推演 Stage B2 · 纯值热循环全面提速（`ContactMotion` / `Daily.frame` / `Daily.economy` / `DiplomacyBridge` / `Offices`）】全模式开放 `ContactMotion` 排序缓存与跨区无敌对跳过接触重建，并将过门相遇重构为整型 `areaKey` O(1) 预分桶（零 O(M×N) 字符串拼接）；修复 `Daily.frame` 与 `RunWindow.seedFrame` 跨阶段指纹同源对齐，全模式启用 `wholeCache` / `frameCache` / `ForceBridge.forcesCache`。",
             "【日粮经济、外交世界快照与官制月结全整型 SoA 化 + 零动态独占检查开销】`WorldSoA` 新增惰性省引用缓存（`ensureFinanceRefs` / `ensureDiplomacyProvRefs`），`Daily.economy`、`DiplomacyBridge.world` 与 `Offices.month` 全面去字符串字典改用 `ContiguousArray` 并原位复用 `lastLedger`；`ArmyOrders` 与 `NativeView` 在入口一次性快照 CoW 连续数组，消除循环内动态独占性检查并保持 100% 确定性与 Golden 逐位一致。",

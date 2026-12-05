@@ -68,8 +68,9 @@ public final class ForceBridge {
         t.status = JS(Self.statusNames[a.status.rawValue])
         if let d = a.destination { t.destination = Self.json(d) }
     }
-    /// v24.0.0/v36.0.0：`forces(r)` 全模式单帧缓存，避免同一推进刻度下 `w.frame` / `m.forces` / `volley` 重复重建全部 `[MovingForce]`！
+    /// v24.0.0/v36.1.0：`forces(r)` 全模式单帧缓存（混入行军记录对象身份，捕获 `reorganize` 等不递增 `revision` 的原位替换）。
     private var forcesCache: (run: WeakBox<JS>, aRev: Double, fRev: Double, tick: Double, nations: Int, armies: Int, fleets: Int, retCount: Int, liveHash: UInt64, value: [MovingForce])?
+    public func invalidateForcesCache() { forcesCache = nil }
 
     /// actualForces47: live armies, then fleets with hulls.
     public func forces(_ r: JS, soa existingSoA: WorldSoA? = nil) -> [MovingForce] {
@@ -81,6 +82,8 @@ public final class ForceBridge {
         let fleetsArr = r.navy.fleets.isNull ? [] : r.navy.fleets.asArray
         let hullsObj = r.maritime.hulls
         let retObj = r.maritime.retreating
+        let armyRecs = r.armyPositions.records
+        let fleetRecs = r.fleetPositions.records
         if let c = forcesCache, c.run.ref === r, c.aRev == aRev, c.fRev == fRev, c.tick == tick,
            c.nations == nationCount, c.armies == armiesArr.count, c.fleets == fleetsArr.count {
             var retCount = 0
@@ -88,18 +91,24 @@ public final class ForceBridge {
             for a in armiesArr where a.fieldNumber("troops") > 0 {
                 let st = a.fieldString("status")
                 if st == "destroyed" { continue }
+                let aid = a.fieldString("id")
+                let rec = armyRecs[aid]
                 let isRet = st == "retreating"
                 if isRet { retCount += 1 }
                 h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
+                h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(rec).hashValue))) &* 1099511628211
                 h = (h ^ UInt64(bitPattern: Int64(a.fieldString("nationId").hashValue))) &* 1099511628211
                 if isRet { h ^= 0x9e3779b97f4a7c15 }
             }
             for f in fleetsArr where f.fieldString("status") != "lost" {
                 let fid = f.fieldString("id")
                 if hullsObj.fieldNumber(fid) <= 0 { continue }
+                let rec = fleetRecs[fid]
                 let isRet = (retObj[fid].optionalNumber ?? 0) > tick
                 if isRet { retCount += 1 }
                 h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
+                h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(rec).hashValue))) &* 1099511628211
+                h = (h ^ UInt64(bitPattern: Int64(f.fieldString("nationId").hashValue))) &* 1099511628211
                 if isRet { h ^= 0x517cc1b727220a95 }
             }
             if retCount == c.retCount && h == c.liveHash {
@@ -117,8 +126,6 @@ public final class ForceBridge {
         }
         var out = [MovingForce]()
         out.reserveCapacity(armiesArr.count + fleetsArr.count)
-        let armyRecs = r.armyPositions.records
-        let fleetRecs = r.fleetPositions.records
         var retCount = 0
         var h: UInt64 = 1469598103934665603
         parseLock.lock()
@@ -127,25 +134,31 @@ public final class ForceBridge {
             if st == "destroyed" { continue }
             let nid = a.fieldString("nationId")
             guard let ni = nation[nid] else { continue }
+            let aid = a.fieldString("id")
+            let rec = armyRecs[aid]
             let isRet = st == "retreating"
             if isRet { retCount += 1 }
             h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
+            h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(rec).hashValue))) &* 1099511628211
             h = (h ^ UInt64(bitPattern: Int64(nid.hashValue))) &* 1099511628211
             if isRet { h ^= 0x9e3779b97f4a7c15 }
-            let aid = a.fieldString("id")
-            out.append(MovingForce(kind: .army, id: aid, nation: ni, withdrawing: isRet, travel: travelLocked(armyRecs[aid])))
+            out.append(MovingForce(kind: .army, id: aid, nation: ni, withdrawing: isRet, travel: travelLocked(rec)))
         }
         if !fleetsArr.isEmpty {
             for f in fleetsArr where f.fieldString("status") != "lost" {
                 let fid = f.fieldString("id")
                 if hullsObj.fieldNumber(fid) <= 0 { continue }
-                guard let ni = nation[f.fieldString("nationId")] else { continue }
+                let nid = f.fieldString("nationId")
+                guard let ni = nation[nid] else { continue }
+                let rec = fleetRecs[fid]
                 let isRet = (retObj[fid].optionalNumber ?? 0) > tick
                 if isRet { retCount += 1 }
                 h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
+                h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(rec).hashValue))) &* 1099511628211
+                h = (h ^ UInt64(bitPattern: Int64(nid.hashValue))) &* 1099511628211
                 if isRet { h ^= 0x517cc1b727220a95 }
                 out.append(MovingForce(kind: .fleet, id: fid, nation: ni, withdrawing: isRet,
-                                       travel: travelLocked(fleetRecs[fid])))
+                                       travel: travelLocked(rec)))
             }
         }
         parseLock.unlock()

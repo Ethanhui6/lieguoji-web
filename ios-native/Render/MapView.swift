@@ -1770,8 +1770,8 @@ struct MapView: UIViewRepresentable {
                 let lo = min(f, max(30, f - 5))
                 return CAFrameRateRange(minimum: lo, maximum: f, preferred: f)
             }
-            // v14.0.0：行军动画锁满 60–120Hz VSync 节拍（消除旧版 floor=45 引发 ProMotion 45/48/60 变频微抖！）
-            let floor: Float = f >= 60 ? 60 : max(24, f * 0.85)
+            // v14.0.0/v33.0.0：锁齐 ProMotion 精确整除档（120/60/40/30/24/20/15），杜绝非整除下限引发变频微抖
+            let floor: Float = f >= 60 ? 60 : max(15, f)
             return CAFrameRateRange(minimum: min(f, floor), maximum: f, preferred: f)
         }
         private var frameRange: CAFrameRateRange {
@@ -1786,7 +1786,14 @@ struct MapView: UIViewRepresentable {
             if controller.sheetOpen && animation == nil && controller.revealClock == nil {
                 return Self.halfSheetRange
             }
-            return Self.range(Energy.glideFPS(preferred: controller.play.marchFPS), interactive: false)
+            let active = cameraInteractive
+            let pref = active ? controller.play.mapFPS : controller.play.marchFPS
+            let fps = Energy.adaptiveGlideFPS(
+                preferred: pref,
+                highSpeed: controller.highSpeed,
+                interactive: active
+            )
+            return Self.range(fps, interactive: active)
         }
         private var effectRange: CAFrameRateRange {
             if controller.sheetOpen && animation == nil && controller.revealClock == nil {
@@ -1801,6 +1808,7 @@ struct MapView: UIViewRepresentable {
         private var shownWashes = WashFrame.empty
         private var shownWashEpoch = -1
         private var appliedPlay: PlaySettings?
+        private var appliedHighSpeed = false
         private func pace(_ l: CADisplayLink, to next: LinkPace) {
             linkPace = next
             let target: CAFrameRateRange
@@ -2184,8 +2192,15 @@ struct MapView: UIViewRepresentable {
                 renderer.iconScale = Float(controller.play.iconScale)
                 effects.showArrows = controller.play.warArrows || controller.replayLocked
                 troops.iconScale = controller.play.iconScale
-                if !controller.sheetOpen && !mapFrozenForSheet {
+                if !controller.sheetOpen && !mapFrozenForSheet && link == nil {
                     mtk?.preferredFramesPerSecond = min(DisplayScreenMetrics.maximumFramesPerSecond, Energy.mapFPS(preferred: controller.play.mapFPS, interactive: cameraInteractive))
+                }
+                if controller.highSpeed != appliedHighSpeed {
+                    appliedHighSpeed = controller.highSpeed
+                    appliedFrameRange = nil
+                    if let l = link, !mapFrozenForSheet {
+                        pace(l, to: controller.sheetOpen ? .sheetHalf : linkPace)
+                    }
                 }
                 // 画面 settings: the simulation's share, cooling, the effects' frames and the map's pixels.
                 Energy.autoCool = controller.play.autoCool
@@ -2199,7 +2214,7 @@ struct MapView: UIViewRepresentable {
                         syncWaves()
                         updateTroops()
                         appliedFrameRange = nil
-                        if let l = link { pace(l, to: controller.sheetOpen ? .sheetHalf : .full) }
+                        if let l = link { pace(l, to: controller.sheetOpen ? .sheetHalf : linkPace) }
                     }
                     dirty = true
                 }

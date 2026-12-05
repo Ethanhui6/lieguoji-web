@@ -4,6 +4,10 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("33.0.0", [
+            "【架构升级 Stage A3 · 读写分离无锁面板缓存 × 离 Actor 异步 LZ4 存盘】新增线程安全 `EngineReadCache` 接入 `NativeHost` 全部 34 项高频只读面板查询（州郡/国家/外交/贸易/财务/将领/编年史/家谱/统计/军团档案等）：本机权威下同日复查与切换标签 0 次 Actor 排队、0 次 JS 遍历与 JSON 序列化直接返回，任一推演步进、指令写改或云端切换即刻原子递增 epoch 清空失效，杜绝脏读与排队卡顿；同步将本地自动/暂停存盘重构为「Actor 内毫秒抓原始字节快照 + `.utility` 后台线程离 Actor 完成 LZ4 压包与 `LGC2` 拼装」，存盘压缩期彻底释放推演 Actor 锁，产物逐字节一致。",
+            "【渲染升级 Stage C3 · ProMotion 120Hz ↔ 60/40/30/24Hz 智能自适应行军与极速控温】新增 `Energy.adaptiveGlideFPS` 并修正 `MapView.sync` 每步覆写 `preferredFramesPerSecond` 冲掉节拍器的问题：手指拖拽/缩放/惯性滑屏与飞镜瞬间保持满血 120Hz（清凉档）；常规观战行军封顶 60Hz，高倍速快进非触控期间自动切至严格对齐 120Hz 整除因子的 40Hz / 30Hz / 24Hz 档位，释放 GPU 功耗与散热余量给推演核，长局更稳更省电。",
+        ]),
         ("32.0.0", [
             "【核心推演 Stage J · 攻克世家婚配池 `n.pool` 与寻路 `p.path` 两大剩余叶子热点（100% 保持确定性与 Golden 逐位一致）】基于 `v31.0.0` 实测剖面（`n.pool` 占 `n.marry` 的 89%、`p.path` 占 `o.resolve` 的 76%），集中优化三大底层路径：① 新增零数组分配 `People.charismaOnly`（100% 逐位等价于 `People.skills(p).charisma`），`Nobility.buildMarriagePool` 改为单遍构建男女双池 + O(1) 整型族谱索引，并在 `maintainCollateral` 仅新增旁系（无删除）时 O(1) 增量追加新人物至既有婚配池，彻底根治同日多次全扫 3,000+ 人物。",
             "【寻路流场扩容与直读 `allowTable` 无闭包扩展 × 视图空表短路】将 `TravelGraph.FlowFieldStore` 缓存上限从 384 路线 / 64 流场扩容至 2048 路线 / 256 流场以消除大地图周期性清仓抖动，并在 `path0WithScratch` 直接透传 `[UInt8]` 通行表跳过每格闭包调用与 `allowedStamp` 写缓存；同步精简 `NativeView` 战阵/军令单次查表与空记录短路。",

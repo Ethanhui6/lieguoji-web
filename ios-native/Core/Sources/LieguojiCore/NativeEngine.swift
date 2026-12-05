@@ -219,38 +219,94 @@ public final class NativeEngine {
         #endif
     }
 
-    /// v25.0.0 含完整地图的 `LGC2` + `LGST v3` 极速本地存档（静态几何块仅编码压缩一次复用）。
-    private func saveFullCompact() -> Data {
+    /// v33.0.0 阶段 A3 离 Actor 异步压包快照：
+    /// 在主引擎序列化 `run` 与（仅首次冷保存）`statics` 原始字节后即可立即释放 Actor，
+    /// 将耗时的 LZ4 压缩与 `LGC2` 拼包放到 `.utility` 后台线程执行；输出与 `saveCompressed()` 逐字节完全一致。
+    public struct CompactSaveSnapshot: Sendable {
+        public let hashBytes: [UInt8]
+        public let rawRun: Data
+        public let cachedStatics: Data?
+        public let cachedStaticsCompressed: Bool
+        public let rawStatics: Data?
+    }
+
+    /// 捕获完整本地压缩存档（`LGC2` + `LGST v3`）所需原始字节；无地图的纯云端精简实例返回 `nil`。
+    public func captureCompactSaveSnapshot() -> CompactSaveSnapshot? {
+        if statics.travel.isNull && travelGraph != nil && statics.map.isNull {
+            return nil
+        }
         let hash = computeStaticsHash
         let hashBytes = Array(hash.utf8)
         let rawRun = run.jsonData(reserveCapacity: 1_048_576)
-        let compRun = WireCodec.compress(rawRun)
-        let runIsComp = WireCodec.isCompressed(compRun)
-        let compStaticsEntry: (data: Data, isCompressed: Bool)
         if let hit = cachedFullStaticsCompressed {
-            compStaticsEntry = hit
+            return CompactSaveSnapshot(
+                hashBytes: hashBytes,
+                rawRun: rawRun,
+                cachedStatics: hit.data,
+                cachedStaticsCompressed: hit.isCompressed,
+                rawStatics: nil
+            )
+        }
+        let rawStatics = encodeStaticsBlob(includeMap: true)
+        return CompactSaveSnapshot(
+            hashBytes: hashBytes,
+            rawRun: rawRun,
+            cachedStatics: nil,
+            cachedStaticsCompressed: false,
+            rawStatics: rawStatics
+        )
+    }
+
+    /// 纯值离 Actor 完成 LZ4 压缩与 `LGC2` 拼包（可在任意后台线程安全并发执行）。
+    public static func finalizeCompactSave(_ snap: CompactSaveSnapshot) -> (archive: Data, freshStatics: (data: Data, isCompressed: Bool)?) {
+        let compRun = WireCodec.compress(snap.rawRun)
+        let runIsComp = WireCodec.isCompressed(compRun)
+        let compStaticsData: Data
+        let staticsIsComp: Bool
+        let freshStatics: (data: Data, isCompressed: Bool)?
+        if let cached = snap.cachedStatics {
+            compStaticsData = cached
+            staticsIsComp = snap.cachedStaticsCompressed
+            freshStatics = nil
         } else {
-            let rawStatics = encodeStaticsBlob(includeMap: true)
-            let comp = WireCodec.compress(rawStatics)
-            let entry = (comp, WireCodec.isCompressed(comp))
-            cachedFullStaticsCompressed = entry
-            compStaticsEntry = entry
+            let comp = WireCodec.compress(snap.rawStatics ?? Data())
+            let isComp = WireCodec.isCompressed(comp)
+            compStaticsData = comp
+            staticsIsComp = isComp
+            freshStatics = (comp, isComp)
         }
         var flags: UInt8 = 0x01 // hasStatics
         if runIsComp { flags |= 0x02 }
-        if compStaticsEntry.isCompressed { flags |= 0x04 }
+        if staticsIsComp { flags |= 0x04 }
 
-        var out = Data(capacity: 16 + hashBytes.count + compRun.count + compStaticsEntry.data.count)
+        var out = Data(capacity: 16 + snap.hashBytes.count + compRun.count + compStaticsData.count)
         out.append(contentsOf: Self.compactMagic)
         out.append(1) // version
         out.append(flags)
-        Self.appendU16LE(&out, UInt16(min(65535, hashBytes.count)))
-        out.append(contentsOf: hashBytes.prefix(65535))
+        Self.appendU16LE(&out, UInt16(min(65535, snap.hashBytes.count)))
+        out.append(contentsOf: snap.hashBytes.prefix(65535))
         Self.appendU32LE(&out, UInt32(compRun.count))
         out.append(compRun)
-        Self.appendU32LE(&out, UInt32(compStaticsEntry.data.count))
-        out.append(compStaticsEntry.data)
-        return out
+        Self.appendU32LE(&out, UInt32(compStaticsData.count))
+        out.append(compStaticsData)
+        return (out, freshStatics)
+    }
+
+    /// 仅当静态几何指纹仍吻合（未中途 `reclimate`）时回填后台首帧压好的静态块缓存，供后续保存零成本复用。
+    public func installCachedFullStaticsCompressed(data: Data, isCompressed: Bool, forHash hashBytes: [UInt8]) {
+        guard cachedFullStaticsCompressed == nil else { return }
+        guard Array(computeStaticsHash.utf8) == hashBytes else { return }
+        cachedFullStaticsCompressed = (data, isCompressed)
+    }
+
+    /// v25.0.0/v33.0.0 含完整地图的 `LGC2` + `LGST v3` 极速本地存档（与异步快照路径单一数据源、逐字节一致）。
+    private func saveFullCompact() -> Data {
+        guard let snap = captureCompactSaveSnapshot() else { return saveForCompute() }
+        let res = Self.finalizeCompactSave(snap)
+        if let fresh = res.freshStatics {
+            installCachedFullStaticsCompressed(data: fresh.data, isCompressed: fresh.isCompressed, forHash: snap.hashBytes)
+        }
+        return res.archive
     }
 
     /// v13.0.0 静态几何内容指纹（FNV1a-128，32 位十六进制）：用于云服 `statics-cache` 内容寻址，重连/同图上传直省 90%+ 流量。

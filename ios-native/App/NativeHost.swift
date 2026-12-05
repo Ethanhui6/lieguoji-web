@@ -624,7 +624,10 @@ actor NativeHost {
         streamBuffer.reset(epoch: streamEpoch)
         if !parked {
             lost = true
+            invalidateReadCache()
             onLinkLost?()
+        } else {
+            invalidateReadCache()
         }
     }
 
@@ -865,9 +868,70 @@ actor NativeHost {
     private let rttBox = RTTBox()
     nonisolated var liveRTTMs: Int? { rttBox.value }
     private var cloudHandingOff = false
+    /// v33.0.0 阶段 A3：读写分离无锁面板查询缓存（仅本机权威在线时启用，任一状态改写/步进/换局立即原子递增 epoch 失效）。
+    private let readCache = EngineReadCache(capacity: 128)
+
+    private var isLocalAuthoritative: Bool {
+        !parked && !lost && (remote == nil || !worldSyncedToRemote)
+    }
+
+    private func invalidateReadCache() {
+        readCache.invalidate(enabled: isLocalAuthoritative)
+    }
+
+    private func syncReadCacheAuthority() {
+        readCache.setEnabled(isLocalAuthoritative)
+    }
+
+    private static let readOnlyOps: Set<String> = [
+        "health", "worldInfo", "ping", "isOpen", "state", "save", "profileReport",
+        "province", "nationInfo", "nationProvinces", "throneCandidates", "diplomacyInfo",
+        "tradeInfo", "armyRecord", "financeInfo", "regionInfo", "generals", "chronicle",
+        "familyTree", "view", "worldSettings", "worldRules", "nationHistory", "nationReigns",
+        "nationBreakdown", "grandInfo", "provinceBreakdown", "warCompare", "replayTimeline",
+        "statistics", "route", "regime", "posts", "postCandidates", "officeCandidates",
+        "allianceList", "districtList", "familyList", "placeNames", "mapExtras", "extraUnits",
+        "exportPackage", "unitProfile", "catalogEdits", "mapLabels", "nuclearInfo",
+        "eraMilitaryInfo", "nationalSpirits", "historicalEventStatuses", "doctrineInfo",
+    ]
+
+    private enum CachedReadArg: Sendable {
+        case none
+        case int(String, Int)
+        case string(String, String)
+        case twoInt(String, Int, String, Int)
+        case intString(String, Int, String, String)
+
+        var dict: [String: Any] {
+            switch self {
+            case .none: return [:]
+            case .int(let k, let v): return [k: v]
+            case .string(let k, let v): return [k: v]
+            case .twoInt(let k1, let v1, let k2, let v2): return [k1: v1, k2: v2]
+            case .intString(let k1, let v1, let k2, let v2): return [k1: v1, k2: v2]
+            }
+        }
+    }
+
+    nonisolated private func cachedRead(_ op: String, key: String, arg: CachedReadArg = .none) async -> Data? {
+        if let hit = readCache.lookup(key) { return hit }
+        return await executeCachedRead(op: op, key: key, arg: arg)
+    }
+
+    private func executeCachedRead(op: String, key: String, arg: CachedReadArg) async -> Data? {
+        if let hit = readCache.lookup(key) { return hit }
+        let expectedEpoch = readCache.currentEpoch
+        let canStore = isLocalAuthoritative
+        let reply = await call(op, arg.dict)
+        if canStore && isLocalAuthoritative && reply.ok, let d = reply.data {
+            readCache.store(key, data: d, expectedEpoch: expectedEpoch)
+        }
+        return reply.data
+    }
 
     /// One request, on the computer when connected, else in process.
     private func call(_ name: String, _ args: [String: Any] = [:], payload: Data? = nil) async -> EngineService.Reply {
+        let isReadOnly = Self.readOnlyOps.contains(name)
         if let remote, worldSyncedToRemote {
             let t0 = Date().timeIntervalSinceReferenceDate
             do {
@@ -877,6 +941,7 @@ actor NativeHost {
                     rttBox.value = ms
                     lastRTTMs = rttBox.value
                 }
+                if !isReadOnly { invalidateReadCache() }
                 return r
             } catch {
                 remote.cancel(); self.remote = nil; remoteAddress = nil
@@ -887,6 +952,7 @@ actor NativeHost {
                 if name != "open" && name != "catalogs" && !parked {
                     if let _ = await reattachQuick() {
                         if let fresh = self.remote, let retry = try? await fresh.call(name, args, payload: payload) {
+                            if !isReadOnly { invalidateReadCache() }
                             return retry
                         }
                     }
@@ -895,7 +961,10 @@ actor NativeHost {
                 // 保持屏幕当前云端日期冻结待命并触发自动多端口重连（仅在玩家显式点击「切回本机」时才切换本地）。
                 if !parked {
                     lost = true
+                    invalidateReadCache()
                     onLinkLost?()
+                } else {
+                    invalidateReadCache()
                 }
                 return EngineService.Reply(ok: false, reason: "云服重连中，已保留当前进度")
             }
@@ -904,7 +973,9 @@ actor NativeHost {
         if lost {
             return EngineService.Reply(ok: false, reason: "云服重连中，已保留当前进度")
         }
-        return service.handle(name, args, payload: payload)
+        let reply = service.handle(name, args, payload: payload)
+        if !isReadOnly { invalidateReadCache() }
+        return reply
     }
 
     /// 主动丢弃僵死远程链路以进入零回退云服重连，不回退或污染本地 `service.engine`。
@@ -924,6 +995,7 @@ actor NativeHost {
         streamEpoch &+= 1
         streamBuffer.reset(epoch: streamEpoch)
         lost = true
+        invalidateReadCache()
     }
 
     /// 原子切换至已握手的新远程链接：立即关闭旧链接、推进推流 epoch 并重置差量基线，杜绝跨线路僵尸套接字泄漏与基线污染。
@@ -959,6 +1031,7 @@ actor NativeHost {
         parked = false
         worldSyncedToRemote = true
         lastAddress = address
+        invalidateReadCache()
     }
 
     /// Connects to a dedicated cloud server, LAN computer, or Cloudflare push relay and moves the world there.
@@ -1254,7 +1327,7 @@ actor NativeHost {
         rttBox.reset(nil); lastRTTMs = nil
         streamBuffer.onFrameConsumed = nil
         streamEpoch &+= 1; streamBuffer.reset(epoch: streamEpoch)
-        guard let link = remote else { remoteAddress = nil; remoteTransport = ""; return }
+        guard let link = remote else { remoteAddress = nil; remoteTransport = ""; invalidateReadCache(); return }
         _ = try? await link.call("streamConfig", ["playing": false, "days": 1, "push": false], payload: nil)
         if let save = try? await link.call("save", [:], payload: nil), let data = save.data {
             if let local = service.engine, local.mapJSON != nil, (try? local.replaceRun(fromRemoteSave: data)) != nil {
@@ -1270,6 +1343,7 @@ actor NativeHost {
             }
         }
         link.cancel(); remote = nil; remoteAddress = nil; remoteTransport = ""; lastAddress = nil
+        invalidateReadCache()
     }
 
     /// 退入后台：仅发送 ~30 字节 `streamConfig` + `park` 通知服务器在云端落盘热备（30ms 内完成，绝不在 iOS 5 秒冻结窗口里下载 15MB 存档导致断联）。
@@ -1277,6 +1351,7 @@ actor NativeHost {
         streamEpoch &+= 1; streamBuffer.reset(epoch: streamEpoch)
         guard let link = remote else { return false }
         parked = true
+        invalidateReadCache()
         #if canImport(UIKit)
         let bgToken = BackgroundTaskToken()
         await bgToken.begin(name: "lieguoji.park")
@@ -1309,6 +1384,7 @@ actor NativeHost {
                 lastRTTMs = rtt
                 parked = false
                 lost = false
+                invalidateReadCache()
                 let resumed = (try? await link.call(serverSupportsStream ? "resume" : "state", [:], payload: nil))?.data
                 return (true, remoteAddress, remoteTransport, rtt, resumed)
             }
@@ -1323,6 +1399,7 @@ actor NativeHost {
             streamBuffer.onFrameConsumed = nil
             streamEpoch &+= 1
             streamBuffer.reset(epoch: streamEpoch)
+            invalidateReadCache()
         }
 
         let hasConfiguredTarget = !Self.savedDirectAddress.isEmpty || lastAddress != nil || parked || lost
@@ -1472,6 +1549,7 @@ actor NativeHost {
         streamEpoch &+= 1; streamBuffer.reset(epoch: streamEpoch)
         remote?.cancel(); remote = nil; remoteAddress = nil; remoteTransport = ""
         if let lastWorld { _ = service.handle("open", [:], payload: lastWorld); service.engine?.enableAppRules() }
+        invalidateReadCache()
     }
     var isRemote: Bool { remote != nil }
     var isRemoteActiveOrParked: Bool { remote != nil || parked || lost }
@@ -1576,6 +1654,7 @@ actor NativeHost {
         } else {
             worldSyncedToRemote = true
         }
+        invalidateReadCache()
         return (localReply.map, localReply.data ?? Data(), revision)
     }
 
@@ -1672,6 +1751,7 @@ actor NativeHost {
         } else {
             worldSyncedToRemote = true
         }
+        invalidateReadCache()
         return (r.map, r.data ?? Data(), revision, built.cityCount)
     }
 
@@ -1696,6 +1776,7 @@ actor NativeHost {
             streamBuffer.resetBaseline()
             baselineOwners.removeAll(keepingCapacity: true)
             worldSyncedToRemote = true
+            invalidateReadCache()
             onRemoteWorldSynced?()
         } catch {
             guard currentWorldId == expectedWorldId, advances.revision == expectedRevision else { return }
@@ -1703,6 +1784,7 @@ actor NativeHost {
             activeRouteId = ""; activeDirectAddress = ""
             serverSupportsStream = false; serverSupportsPush = false; serverSupportsLZ4 = false
             worldSyncedToRemote = true
+            invalidateReadCache()
             onRemoteSyncFallback?()
         }
     }
@@ -1710,6 +1792,7 @@ actor NativeHost {
     func reclimate(precipitation: Double, temperatureOffset: Double, north: Double, south: Double) async throws -> Data {
         guard remote == nil, let e = service.engine else { throw EngineError.message("世界尚未载入。") }
         let json = try e.reclimate(try Self.loadCreationInputs(), precipitation: precipitation, temperatureOffset: temperatureOffset, north: north, south: south)
+        invalidateReadCache()
         struct Map: Decodable { let bin: String }
         guard let bin = Data(base64Encoded: try JSONDecoder().decode(Map.self, from: json).bin) else { throw EngineError.message("地图数据损坏") }
         return bin
@@ -1731,6 +1814,7 @@ actor NativeHost {
             _ = try? await remote?.call("close", [:], payload: nil)
         }
         _ = service.handle("close", [:], payload: nil)
+        invalidateReadCache()
     }
 
     /// v11.0.0/v18.0.0：随每步结果一并返回网络元信息，令 `GameModel.apply(step:)` 0 次 `await native.*`，并携带 `syncingToRemote` 避免误清 `remoteAddress`！
@@ -1765,6 +1849,7 @@ actor NativeHost {
         if remote == nil {
             lost = false
             parked = false
+            syncReadCacheAuthority()
         }
     }
 
@@ -1785,6 +1870,7 @@ actor NativeHost {
         streamBuffer.onFrameConsumed = nil
         streamEpoch &+= 1
         streamBuffer.reset(epoch: streamEpoch)
+        invalidateReadCache()
     }
 
     var currentRevision: UInt64 { advances.revision }
@@ -1797,15 +1883,19 @@ actor NativeHost {
             lost = false
             parked = false
             guard let s = service.stepState(days: days) else {
+                invalidateReadCache()
                 return StepPacket(result: .failure(EngineError.message("推演没有返回有效世界状态")), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil, syncingToRemote: false)
             }
+            invalidateReadCache()
             currentKnownDay = max(currentKnownDay, s.day)
             return StepPacket(result: .success(s), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil, syncingToRemote: false)
         }
         if !worldSyncedToRemote {
             guard let s = service.stepState(days: days) else {
+                invalidateReadCache()
                 return StepPacket(result: .failure(EngineError.message("推演没有返回有效世界状态")), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil, syncingToRemote: true)
             }
+            invalidateReadCache()
             currentKnownDay = max(currentKnownDay, s.day)
             return StepPacket(result: .success(s), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: liveRTTMs ?? lastRTTMs, syncingToRemote: true)
         }
@@ -1883,21 +1973,21 @@ actor NativeHost {
         await command("fleetBreakBlockade", ["armyId": id])
     }
     func fleetOrder(id: String, province: Int?) async -> (ok: Bool, reason: String, state: Data?) { await command("fleetOrder", ["id": id, "province": Self.opt(province)]) }
-    func province(_ index: Int) async -> Data? { await call("province", ["index": index]).data }
-    func nationInfo(_ index: Int) async -> Data? { await call("nationInfo", ["index": index]).data }
-    func nationProvinces(_ index: Int) async -> Data? { await call("nationProvinces", ["n": index]).data }
-    func throneCandidates(_ index: Int) async -> Data? { await call("throneCandidates", ["n": index]).data }
+    nonisolated func province(_ index: Int) async -> Data? { await cachedRead("province", key: "province:\(index)", arg: .int("index", index)) }
+    nonisolated func nationInfo(_ index: Int) async -> Data? { await cachedRead("nationInfo", key: "nationInfo:\(index)", arg: .int("index", index)) }
+    nonisolated func nationProvinces(_ index: Int) async -> Data? { await cachedRead("nationProvinces", key: "nationProvinces:\(index)", arg: .int("n", index)) }
+    nonisolated func throneCandidates(_ index: Int) async -> Data? { await cachedRead("throneCandidates", key: "throneCandidates:\(index)", arg: .int("n", index)) }
     func enthronePerson(_ index: Int, person: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("enthronePerson", ["n": index, "person": person]) }
-    func diplomacyInfo(_ index: Int) async -> Data? { await call("diplomacyInfo", ["index": index]).data }
+    nonisolated func diplomacyInfo(_ index: Int) async -> Data? { await cachedRead("diplomacyInfo", key: "diplomacyInfo:\(index)", arg: .int("index", index)) }
     func setTuning(_ data: Data) async { _ = await call("tuning", [:], payload: data) }
-    func tradeInfo(_ index: Int) async -> Data? { await call("tradeInfo", ["index": index]).data }
-    func armyRecord(_ id: String) async -> Data? { await call("armyRecord", ["armyId": id]).data }
-    func financeInfo(_ index: Int) async -> Data? { await call("financeInfo", ["index": index]).data }
-    func regionInfo(_ province: Int) async -> Data? { await call("regionInfo", ["province": province]).data }
+    nonisolated func tradeInfo(_ index: Int) async -> Data? { await cachedRead("tradeInfo", key: "tradeInfo:\(index)", arg: .int("index", index)) }
+    nonisolated func armyRecord(_ id: String) async -> Data? { await cachedRead("armyRecord", key: "armyRecord:\(id)", arg: .string("armyId", id)) }
+    nonisolated func financeInfo(_ index: Int) async -> Data? { await cachedRead("financeInfo", key: "financeInfo:\(index)", arg: .int("index", index)) }
+    nonisolated func regionInfo(_ province: Int) async -> Data? { await cachedRead("regionInfo", key: "regionInfo:\(province)", arg: .int("province", province)) }
     func renameRegion(_ province: Int, _ name: String) async -> (ok: Bool, reason: String, state: Data?) { await command("renameRegion", ["province": province, "name": name]) }
     func setRegionCenter(_ province: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("setRegionCenter", ["province": province]) }
-    func generals() async -> Data? { await call("generals").data }
-    func chronicle(_ category: String) async -> Data? { await call("chronicle", ["category": category]).data }
+    nonisolated func generals() async -> Data? { await cachedRead("generals", key: "generals") }
+    nonisolated func chronicle(_ category: String) async -> Data? { await cachedRead("chronicle", key: "chronicle:\(category)", arg: .string("category", category)) }
     func setCalendar(era: String, year: Int?) async -> (ok: Bool, reason: String, state: Data?) { await command("setCalendar", ["era": era, "year": Self.opt(year)]) }
     func setCityCulture(_ province: Int, _ culture: String) async -> (ok: Bool, reason: String, state: Data?) { await command("setCityCulture", ["province": province, "culture": culture]) }
     func changeDebt(_ n: Int, borrow: Bool) async -> (ok: Bool, reason: String, state: Data?) { await command("debt", ["n": n, "borrow": borrow]) }
@@ -1907,12 +1997,12 @@ actor NativeHost {
     func foundNation(_ province: Int, war: Bool) async -> (ok: Bool, reason: String, state: Data?) { await command("foundNation", ["province": province, "war": war ? 1 : 0]) }
     func familyAction(_ id: Int, action: String) async -> (ok: Bool, reason: String, state: Data?) { await command("familyAction", ["id": id, "action": action]) }
     func setTax(_ n: Int, _ value: String) async -> (ok: Bool, reason: String, state: Data?) { await command("setTax", ["n": n, "value": value]) }
-    func familyTree(_ family: String) async -> Data? { await call("familyTree", ["family": family]).data }
+    nonisolated func familyTree(_ family: String) async -> Data? { await cachedRead("familyTree", key: "familyTree:\(family)", arg: .string("family", family)) }
     func setLivelihood(_ n: Int, _ value: String) async -> (ok: Bool, reason: String, state: Data?) { await command("setLivelihood", ["n": n, "value": value]) }
     func setSpecialty(_ province: Int, _ good: Int?) async -> (ok: Bool, reason: String, state: Data?) { await command("setSpecialty", ["province": province, "good": Self.opt(good)]) }
-    func view(_ mode: String) async -> Data? { await call("view", ["mode": mode]).data }
-    func worldSettings() async -> Data? { await call("worldSettings").data }
-    func worldRules() async -> Data? { await call("worldRules").data }
+    nonisolated func view(_ mode: String) async -> Data? { await cachedRead("view", key: "view:\(mode)", arg: .string("mode", mode)) }
+    nonisolated func worldSettings() async -> Data? { await cachedRead("worldSettings", key: "worldSettings") }
+    nonisolated func worldRules() async -> Data? { await cachedRead("worldRules", key: "worldRules") }
     func setWorldRule(_ key: String, value: Double?, revision: UInt64) async -> (ok: Bool, reason: String) {
         guard advances.revision == revision else { return (false, "世界已经切换。") }
         let result = await call("setWorldRule", ["key": key, "value": Self.opt(value), "withoutState": true])
@@ -1928,16 +2018,16 @@ actor NativeHost {
         await command("rtsHalt", ["armyIds": armyIds, "nation": nation])
     }
     func releaseToAI(_ armyIds: [String]) async -> (ok: Bool, reason: String, state: Data?) { await command("releaseToAI", ["armyIds": armyIds]) }
-    func nationHistory(_ n: Int) async -> Data? { await call("nationHistory", ["n": n]).data }
-    func nationReigns(_ n: Int) async -> Data? { await call("nationReigns", ["n": n]).data }
-    func nationBreakdown(_ n: Int) async -> Data? { await call("nationBreakdown", ["n": n]).data }
-    func grandInfo(_ n: Int) async -> Data? { await call("grandInfo", ["n": n]).data }
-    func provinceBreakdown(_ province: Int) async -> Data? { await call("provinceBreakdown", ["province": province]).data }
-    func warCompare(attacker: Int, defender: Int) async -> Data? { await call("warCompare", ["a": attacker, "b": defender]).data }
-    func replayTimeline() async -> Data? { await call("replayTimeline").data }
+    nonisolated func nationHistory(_ n: Int) async -> Data? { await cachedRead("nationHistory", key: "nationHistory:\(n)", arg: .int("n", n)) }
+    nonisolated func nationReigns(_ n: Int) async -> Data? { await cachedRead("nationReigns", key: "nationReigns:\(n)", arg: .int("n", n)) }
+    nonisolated func nationBreakdown(_ n: Int) async -> Data? { await cachedRead("nationBreakdown", key: "nationBreakdown:\(n)", arg: .int("n", n)) }
+    nonisolated func grandInfo(_ n: Int) async -> Data? { await cachedRead("grandInfo", key: "grandInfo:\(n)", arg: .int("n", n)) }
+    nonisolated func provinceBreakdown(_ province: Int) async -> Data? { await cachedRead("provinceBreakdown", key: "provinceBreakdown:\(province)", arg: .int("province", province)) }
+    nonisolated func warCompare(attacker: Int, defender: Int) async -> Data? { await cachedRead("warCompare", key: "warCompare:\(attacker):\(defender)", arg: .twoInt("a", attacker, "b", defender)) }
+    nonisolated func replayTimeline() async -> Data? { await cachedRead("replayTimeline", key: "replayTimeline") }
     func territory(_ provinces: [Int], to nation: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("territory", ["provinces": provinces, "nation": nation]) }
     func retreat(armyId: String, province: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("retreat", ["armyId": armyId, "province": province]) }
-    func statistics(_ category: String) async -> Data? { await call("statistics", ["category": category]).data }
+    nonisolated func statistics(_ category: String) async -> Data? { await cachedRead("statistics", key: "statistics:\(category)", arg: .string("category", category)) }
     func alliance(_ a: Int, with b: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("alliance", ["a": a, "b": b]) }
     func releaseVassal(_ n: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("releaseVassal", ["n": n]) }
     func makeVassal(_ vassal: Int, of overlord: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("makeVassal", ["vassal": vassal, "overlord": overlord]) }
@@ -1945,9 +2035,32 @@ actor NativeHost {
     func setAutoDiplomacy(_ n: Int, _ enabled: Bool) async -> (ok: Bool, reason: String, state: Data?) { await command("setAutoDiplomacy", ["n": n, "enabled": enabled]) }
     func route(armyId: String) async -> [[Double]] { await call("route", ["armyId": armyId]).points ?? [] }
     func save() async -> Data? {
+        // v33.0.0 阶段 A3：本机/后台同步期保存改为「Actor 内抓原始字节快照 + .utility 后台线程离 Actor 压 LZ4」，
+        // 压缩期间立即释放 NativeHost actor，彻底消除自动存盘阻塞推演与面板查询！
+        if isLocalAuthoritative,
+           let engine = service.engine,
+           let snap = engine.captureCompactSaveSnapshot() {
+            let packed = await Task.detached(priority: .utility) {
+                NativeEngine.finalizeCompactSave(snap)
+            }.value
+            if let fresh = packed.freshStatics, let cur = service.engine, cur === engine {
+                cur.installCachedFullStaticsCompressed(data: fresh.data, isCompressed: fresh.isCompressed, forHash: snap.hashBytes)
+            }
+            return packed.archive
+        }
         let d = await call("save", ["compressed": true]).data
         if remote != nil, let d {
             if let local = service.engine, local.mapJSON != nil, (try? local.replaceRun(fromRemoteSave: d)) != nil {
+                if let snap = local.captureCompactSaveSnapshot() {
+                    let packed = await Task.detached(priority: .utility) {
+                        NativeEngine.finalizeCompactSave(snap)
+                    }.value
+                    if let fresh = packed.freshStatics, let cur = service.engine, cur === local {
+                        cur.installCachedFullStaticsCompressed(data: fresh.data, isCompressed: fresh.isCompressed, forHash: snap.hashBytes)
+                    }
+                    lastWorld = packed.archive
+                    return packed.archive
+                }
                 let full = local.saveCompressed()
                 lastWorld = full
                 return full
@@ -1973,22 +2086,22 @@ actor NativeHost {
     func setStyle(_ n: Int, style: String) async -> (ok: Bool, reason: String, state: Data?) { await command("setStyle", ["n": n, "style": style]) }
     func treaty(_ a: Int, _ b: Int, years: Int, kind: String) async -> (ok: Bool, reason: String, state: Data?) { await command("treaty", ["a": a, "b": b, "years": years, "kind": kind]) }
     func gift(_ from: Int, to: Int, gold: Double) async -> (ok: Bool, reason: String, state: Data?) { await command("gift", ["from": from, "to": to, "gold": gold]) }
-    func posts(_ n: Int) async -> Data? { await call("posts", ["n": n]).data }
-    func postCandidates(_ n: Int, post: String) async -> Data? { await call("postCandidates", ["n": n, "post": post]).data }
+    nonisolated func posts(_ n: Int) async -> Data? { await cachedRead("posts", key: "posts:\(n)", arg: .int("n", n)) }
+    nonisolated func postCandidates(_ n: Int, post: String) async -> Data? { await cachedRead("postCandidates", key: "postCandidates:\(n):\(post)", arg: .intString("n", n, "post", post)) }
     func appointPost(_ n: Int, post: String, person: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("appointPost", ["n": n, "post": post, "person": person]) }
-    func officeCandidates(_ n: Int, office: String) async -> Data? { await call("officeCandidates", ["n": n, "office": office]).data }
+    nonisolated func officeCandidates(_ n: Int, office: String) async -> Data? { await cachedRead("officeCandidates", key: "officeCandidates:\(n):\(office)", arg: .intString("n", n, "office", office)) }
     func editCourt(_ n: Int, key: String, value: Double) async -> (ok: Bool, reason: String, state: Data?) { await command("editCourt", ["n": n, "key": key, "value": value]) }
     func appointOffice(_ n: Int, office: String, person: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("appointOffice", ["n": n, "office": office, "person": person]) }
     func setCourtManual(_ n: Int, manual: Bool) async -> (ok: Bool, reason: String, state: Data?) { await command("setCourtManual", ["n": n, "manual": manual]) }
     func setStateTrait(_ n: Int, trait: String?, on: Bool) async -> (ok: Bool, reason: String, state: Data?) { await command("setStateTrait", ["n": n, "trait": trait.map { $0 as Any } ?? NSNull(), "on": on ? 1 : 0]) }
     func setOfficeTitle(_ n: Int, office: String, title: String?) async -> (ok: Bool, reason: String, state: Data?) { await command("setOfficeTitle", ["n": n, "office": office, "title": title.map { $0 as Any } ?? NSNull()]) }
-    func unitProfile(_ n: Int) async -> Data? { await call("unitProfile", ["n": n]).data }
+    nonisolated func unitProfile(_ n: Int) async -> Data? { await cachedRead("unitProfile", key: "unitProfile:\(n)", arg: .int("n", n)) }
     func setUnitProfile(_ n: Int, unit: String, name: String?, power: Int?, speed: Int?, weight: Int?) async -> (ok: Bool, reason: String, state: Data?) { await command("setUnitProfile", ["n": n, "unit": unit, "name": name.map { $0 as Any } ?? NSNull(), "power": power.map { $0 as Any } ?? NSNull(), "speed": speed.map { $0 as Any } ?? NSNull(), "weight": weight.map { $0 as Any } ?? NSNull()]) }
     func leaveAlliance(_ n: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("leaveAlliance", ["n": n]) }
-    func catalogEdits() async -> Data? { await call("catalogEdits", [:]).data }
+    nonisolated func catalogEdits() async -> Data? { await cachedRead("catalogEdits", key: "catalogEdits") }
     func setCultureEdit(_ culture: String, name: String?, text: String?, male: [String], female: [String]) async -> (ok: Bool, reason: String, state: Data?) { await command("setCultureEdit", ["culture": culture, "name": name.map { $0 as Any } ?? NSNull(), "text": text.map { $0 as Any } ?? NSNull(), "male": male, "female": female]) }
     func setFaithEdit(_ faith: String, name: String?, text: String?) async -> (ok: Bool, reason: String, state: Data?) { await command("setFaithEdit", ["faith": faith, "name": name.map { $0 as Any } ?? NSNull(), "text": text.map { $0 as Any } ?? NSNull()]) }
-    func mapLabels() async -> Data? { await call("mapLabels", [:]).data }
+    nonisolated func mapLabels() async -> Data? { await cachedRead("mapLabels", key: "mapLabels") }
     func setMapLabel(id: Int, text: String, x: Int, y: Int, size: Int, color: String, angle: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("setMapLabel", ["id": id, "text": text, "x": x, "y": y, "size": size, "color": color, "angle": angle]) }
     func removeMapLabel(id: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("removeMapLabel", ["id": id]) }
     func edit(_ name: String, _ args: [String: Any]) async -> (ok: Bool, reason: String, state: Data?) { await command(name, args) }
@@ -2005,7 +2118,7 @@ actor NativeHost {
     func editArmy(_ armyId: String, troops: Int?, unit: String?, morale: Double?) async -> (ok: Bool, reason: String, state: Data?) {
         await command("editArmy", ["armyId": armyId, "troops": Self.opt(troops), "unit": Self.opt(unit), "morale": Self.opt(morale)])
     }
-    func nuclearInfo(_ nation: Int) async -> Data? { await call("nuclearInfo", ["n": nation]).data }
+    nonisolated func nuclearInfo(_ nation: Int) async -> Data? { await cachedRead("nuclearInfo", key: "nuclearInfo:\(nation)", arg: .int("n", nation)) }
     func buildReactor(_ nation: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("buildReactor", ["n": nation]) }
     func nuclearStrike(attacker: Int, province: Int) async -> (ok: Bool, reason: String, state: Data?) {
         await command("nuclearStrike", ["attacker": attacker, "n": attacker, "province": province])
@@ -2016,14 +2129,15 @@ actor NativeHost {
     func setRebelMode(_ mode: String) async -> (ok: Bool, reason: String, state: Data?) {
         await command("setRebelMode", ["mode": mode])
     }
-    func eraMilitaryInfo(_ nation: Int) async -> Data? { await call("eraMilitaryInfo", ["n": nation]).data }
-    func nationalSpirits(_ nation: Int) async -> Data? { await call("nationalSpirits", ["n": nation]).data }
+    nonisolated func eraMilitaryInfo(_ nation: Int) async -> Data? { await cachedRead("eraMilitaryInfo", key: "eraMilitaryInfo:\(nation)", arg: .int("n", nation)) }
+    nonisolated func nationalSpirits(_ nation: Int) async -> Data? { await cachedRead("nationalSpirits", key: "nationalSpirits:\(nation)", arg: .int("n", nation)) }
     func resolveHistoricalEvent(eventId: String, choiceIndex: Int) async -> (ok: Bool, reason: String, state: Data?) {
         let first = await command("resolveHistoricalEvent", ["eventId": eventId, "choiceIndex": choiceIndex])
         if first.ok { return first }
         // v17.1.0 零超时历史事件守卫：若玩家阅览事件较久导致云端空闲套接字断开，静默续连重送；仍不可达且本机有引擎时直接本机落地，绝不报超时！
         if remote == nil && service.engine != nil {
             let local = service.handle("resolveHistoricalEvent", ["eventId": eventId, "choiceIndex": choiceIndex], payload: nil)
+            invalidateReadCache()
             if local.ok { return (true, local.reason, local.data) }
         }
         return first
@@ -2052,13 +2166,13 @@ actor NativeHost {
     func annexVassal(overlord: Int, vassal: Int) async -> (ok: Bool, reason: String, state: Data?) {
         await command("annexVassal", ["overlord": overlord, "vassal": vassal])
     }
-    func historicalEventStatuses() async -> Data? {
-        await call("historicalEventStatuses", [:]).data
+    nonisolated func historicalEventStatuses() async -> Data? {
+        await cachedRead("historicalEventStatuses", key: "historicalEventStatuses")
     }
     func setDoctrine(nation: Int, doctrineId: String) async -> (ok: Bool, reason: String, state: Data?) {
         await command("setDoctrine", ["n": nation, "doctrineId": doctrineId])
     }
-    func doctrineInfo(_ nation: Int) async -> Data? { await call("doctrineInfo", ["n": nation]).data }
+    nonisolated func doctrineInfo(_ nation: Int) async -> Data? { await cachedRead("doctrineInfo", key: "doctrineInfo:\(nation)", arg: .int("n", nation)) }
     func setPlayerNation(_ nation: Int) async -> (ok: Bool, reason: String, state: Data?) {
         await command("setPlayerNation", ["n": nation])
     }

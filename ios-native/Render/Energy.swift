@@ -111,7 +111,38 @@ enum Energy {
         switch level {
         case 0: return base
         case 1: return min(base, 60)
-        case 2: return min(base, 45)
+        case 2: return min(base, 40)
+        default: return min(base, 30)
+        }
+    }
+    /// v33.0.0 阶段 C3：ProMotion 120Hz ↔ 60/40/30/24Hz 智能自适应行军与极速推演帧率节拍（严格对齐 120Hz 整除因子）：
+    /// - 手指拖拽/缩放/飞镜中（`interactive == true`）：直上满血 `mapFPS`（清凉 120Hz / 温和 60Hz）；
+    /// - 常规观战行军（`highSpeed == false`）：封顶 60Hz（清凉/温和 60、发热 40、过热 30），丝滑且省电；
+    /// - 高倍速快进（`highSpeed == true`）：非触控时锁定 40Hz/30Hz/24Hz 整除档，释放 GPU 功耗预算与散热余量给推演核。
+    static func adaptiveGlideFPS(preferred: Int, highSpeed: Bool, interactive: Bool, thermalLevel: Int? = nil) -> Int {
+        let lv = max(0, min(3, thermalLevel ?? level))
+        if interactive {
+            let base = max(30, min(120, preferred))
+            switch lv {
+            case 0: return base
+            case 1: return min(base, 60)
+            case 2: return min(base, 60)
+            default: return min(base, 40)
+            }
+        }
+        let base = max(15, min(120, preferred))
+        if highSpeed {
+            switch lv {
+            case 0: return min(base, 40)
+            case 1: return min(base, 30)
+            case 2: return min(base, 30)
+            default: return min(base, 24)
+            }
+        }
+        switch lv {
+        case 0: return min(base, 60)
+        case 1: return min(base, 60)
+        case 2: return min(base, 40)
         default: return min(base, 30)
         }
     }

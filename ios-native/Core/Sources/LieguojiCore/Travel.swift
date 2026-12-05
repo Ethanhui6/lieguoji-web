@@ -346,7 +346,7 @@ public struct TravelGraph: Sendable {
             }
             let pCount = provinceNeighbors.count
             guard pCount > 24, !isSea(start), !isSea(end) else {
-                let res = path0(from: start, to: end, allowSea: false, canEnterProvince: { q in q >= 0 && q < allowTable.count && allowTable[q] == 1 }, embark: nil, aStar: true, seaRate: 1, terrainCost: terrainCost, corridorGen: 0)
+                let res = path0(from: start, to: end, allowSea: false, canEnterProvince: { _ in false }, embark: nil, aStar: true, seaRate: 1, terrainCost: terrainCost, corridorGen: 0, allowTable: allowTable)
                 flowStore.storeRoute(routeKey, value: res)
                 return res
             }
@@ -358,7 +358,7 @@ public struct TravelGraph: Sendable {
                 let tightGen = scratch.nextCorridorGen()
                 scratch.corridorStamp[startP] = tightGen
                 scratch.corridorStamp[endP] = tightGen
-                if let hit = path0WithScratch(scratch, from: start, to: end, allowSea: false, canEnterProvince: { q in q >= 0 && q < allowTable.count && allowTable[q] == 1 }, embark: nil, aStar: true, seaRate: 1, terrainCost: terrainCost, corridorGen: tightGen) {
+                if let hit = path0WithScratch(scratch, from: start, to: end, allowSea: false, canEnterProvince: { _ in false }, embark: nil, aStar: true, seaRate: 1, terrainCost: terrainCost, corridorGen: tightGen, allowTable: allowTable) {
                     returnScratch(scratch)
                     flowStore.storeRoute(routeKey, value: hit, indexSuffixes: true)
                     return hit
@@ -388,8 +388,8 @@ public struct TravelGraph: Sendable {
                 cur = nxt
                 steps += 1
             }
-            let hit = path0WithScratch(scratch, from: start, to: end, allowSea: false, canEnterProvince: { q in q >= 0 && q < allowTable.count && allowTable[q] == 1 }, embark: nil, aStar: true, seaRate: 1, terrainCost: terrainCost, corridorGen: cGen)
-                ?? path0WithScratch(scratch, from: start, to: end, allowSea: false, canEnterProvince: { q in q >= 0 && q < allowTable.count && allowTable[q] == 1 }, embark: nil, aStar: true, seaRate: 1, terrainCost: terrainCost, corridorGen: 0)
+            let hit = path0WithScratch(scratch, from: start, to: end, allowSea: false, canEnterProvince: { _ in false }, embark: nil, aStar: true, seaRate: 1, terrainCost: terrainCost, corridorGen: cGen, allowTable: allowTable)
+                ?? path0WithScratch(scratch, from: start, to: end, allowSea: false, canEnterProvince: { _ in false }, embark: nil, aStar: true, seaRate: 1, terrainCost: terrainCost, corridorGen: 0, allowTable: allowTable)
             returnScratch(scratch)
             flowStore.storeRoute(routeKey, value: hit, indexSuffixes: hit != nil)
             return hit
@@ -417,7 +417,7 @@ public struct TravelGraph: Sendable {
             if let hit = flowStore.lookupRoute(routeKey) {
                 return hit.value
             }
-            let res = path0(from: start, to: end, allowSea: allowSea, canEnterProvince: { q in q >= 0 && q < allowTable.count && allowTable[q] == 1 }, embark: embark, aStar: aStar, seaRate: seaRate, terrainCost: terrainCost, corridorGen: 0)
+            let res = path0(from: start, to: end, allowSea: allowSea, canEnterProvince: { _ in false }, embark: embark, aStar: aStar, seaRate: seaRate, terrainCost: terrainCost, corridorGen: 0, allowTable: allowTable)
             flowStore.storeRoute(routeKey, value: res, indexSuffixes: res != nil && !allowSea)
             return res
         }
@@ -521,7 +521,7 @@ public struct TravelGraph: Sendable {
             lock.unlock()
             let built = build()
             lock.lock()
-            if flows.count >= 64 { flows.removeAll(keepingCapacity: true) }
+            if flows.count >= 256 { flows.removeAll(keepingCapacity: true) }
             flows[key] = built
             lock.unlock()
             return built
@@ -536,7 +536,7 @@ public struct TravelGraph: Sendable {
 
         func storeRoute(_ key: RouteKey, value: (nodes: [Int], cost: Double)?, indexSuffixes: Bool = false) {
             lock.lock()
-            if routes.count >= 384 { routes.removeAll(keepingCapacity: true) }
+            if routes.count >= 2048 { routes.removeAll(keepingCapacity: true) }
             routes[key] = CachedRoute(value: value)
             if indexSuffixes, let val = value, val.nodes.count >= 6 {
                 // 后缀子路径复用：沿长行军路线每 4 格登记子路径，后继同路纵队 O(1) 零搜索直取！
@@ -634,13 +634,13 @@ public struct TravelGraph: Sendable {
         flowStore.returnScratch(s)
     }
 
-    func path0(from start: Int, to end: Int, allowSea: Bool, canEnterProvince: (Int) -> Bool, embark: ((Int) -> Double)?, aStar: Bool, seaRate: Double, terrainCost: Bool, corridorGen: UInt32 = 0) -> (nodes: [Int], cost: Double)? {
+    func path0(from start: Int, to end: Int, allowSea: Bool, canEnterProvince: (Int) -> Bool, embark: ((Int) -> Double)?, aStar: Bool, seaRate: Double, terrainCost: Bool, corridorGen: UInt32 = 0, allowTable: [UInt8]? = nil) -> (nodes: [Int], cost: Double)? {
         let scratch = borrowScratch()
         defer { returnScratch(scratch) }
-        return path0WithScratch(scratch, from: start, to: end, allowSea: allowSea, canEnterProvince: canEnterProvince, embark: embark, aStar: aStar, seaRate: seaRate, terrainCost: terrainCost, corridorGen: corridorGen)
+        return path0WithScratch(scratch, from: start, to: end, allowSea: allowSea, canEnterProvince: canEnterProvince, embark: embark, aStar: aStar, seaRate: seaRate, terrainCost: terrainCost, corridorGen: corridorGen, allowTable: allowTable)
     }
 
-    private func path0WithScratch(_ scratch: PathScratch, from start: Int, to end: Int, allowSea: Bool, canEnterProvince: (Int) -> Bool, embark: ((Int) -> Double)?, aStar: Bool, seaRate: Double, terrainCost: Bool, corridorGen: UInt32) -> (nodes: [Int], cost: Double)? {
+    private func path0WithScratch(_ scratch: PathScratch, from start: Int, to end: Int, allowSea: Bool, canEnterProvince: (Int) -> Bool, embark: ((Int) -> Double)?, aStar: Bool, seaRate: Double, terrainCost: Bool, corridorGen: UInt32, allowTable: [UInt8]? = nil) -> (nodes: [Int], cost: Double)? {
         guard start >= 0 && start < count && end >= 0 && end < count else { return nil }
         let gen = scratch.nextGen()
         let useCorridor = corridorGen != 0
@@ -648,6 +648,9 @@ public struct TravelGraph: Sendable {
         func enter(_ i: Int) -> Bool {
             let q = Int(provinces[i]); if q < 0 { return allowSea }
             if useCorridor && scratch.corridorStamp[q] != corridorGen { return false }
+            if let tbl = allowTable {
+                return q < tbl.count && tbl[q] == 1
+            }
             if scratch.allowedStamp[q] != gen {
                 scratch.allowedStamp[q] = gen
                 scratch.allowedVal[q] = canEnterProvince(q) ? 1 : 2

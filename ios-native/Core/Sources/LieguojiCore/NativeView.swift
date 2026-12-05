@@ -822,12 +822,13 @@ extension NativeEngine {
             let safeSupplies = rawSupply.isFinite ? Int(min(100, max(0, rawSupply.rounded()))) : 100
             let safeMorale = morale.isFinite ? Int(min(100, max(0, morale.rounded()))) : 80
             let autoRow = armyAutoArmies[id]
-            let orderDec = autoRow.optFieldString("decision") ?? ""
-            let autoReason = (!moving && !slim) ? (autoRow.optFieldString("reason") ?? "") : ""
+            let orderDec = autoRow.isNull ? "" : (autoRow.optFieldString("decision") ?? "")
+            let autoReason = (!moving && !slim && !autoRow.isNull) ? (autoRow.optFieldString("reason") ?? "") : ""
             let isManual = hasManualArmies && manualArmies.contains(id)
             let isReorg = hasReorg && !reorgActive[id].isNull
             let missionStr = hasMissions ? (missionOf[id] ?? "") : ""
-            let rawFull = tacticsForces[id].optFieldNumber("fullStrength") ?? Double(safeTroops)
+            let tfRec = tacticsForces[id]
+            let rawFull = tfRec.isNull ? Double(safeTroops) : (tfRec.optFieldNumber("fullStrength") ?? Double(safeTroops))
             let fullVal = max(safeTroops, Int(exactly: rawFull.rounded()) ?? safeTroops)
             let clashHit = clash.isEmpty ? nil : clash[Daily.key("army", id)]
 
@@ -1104,10 +1105,15 @@ extension NativeEngine {
                     x.seaSupplyCut = true
                 }
                 if hasArmyTactics {
-                    let form = ArmyTactics.formation(r, armyId: id)
-                    if form != .standard { x.formation = form.rawValue }
-                    let fld = ArmyTactics.fieldOrder(r, armyId: id)
-                    if fld != .normal { x.fieldOrder = fld.rawValue }
+                    let tRec = armyTacticsObj[id]
+                    if !tRec.isNull {
+                        if let rawF = tRec.optFieldString("formation"), let form = ArmyTactics.Formation(rawValue: rawF), form != .standard {
+                            x.formation = form.rawValue
+                        }
+                        if let rawO = tRec.optFieldString("order"), let fld = ArmyTactics.FieldOrder(rawValue: rawO), fld != .normal {
+                            x.fieldOrder = fld.rawValue
+                        }
+                    }
                 }
                 let onOwnLand = onOwnLandNow
                 if !slim {

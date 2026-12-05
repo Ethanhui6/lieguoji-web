@@ -27,6 +27,22 @@ public enum People {
         return Persona.skills(base: Persona.Skills(administrative: b.administrative.asNumber, military: b.military.asNumber, diplomatic: b.diplomatic.asNumber, charisma: b.charisma.asNumber),
                               traits: traitList)
     }
+    /// v32.0.0：零数组分配单项魅力读取（与 `People.skills(p).charisma` 100% 逐位一致，供 `Nobility` 婚配候选池高频调用）
+    static func charismaOnly(_ p: JS) -> Double {
+        var sum = 0.0
+        let tr = p.traits
+        if !tr.isNull && tr.length > 0 {
+            for raw in tr.asArray {
+                let k = raw.asString
+                if let t = traits[k] {
+                    sum = Native.fr(sum + Native.fr(t.charisma))
+                } else if UnitKinds.enabled, let ex = MonarchLore.extraByKey[k] {
+                    sum = Native.fr(sum + Native.fr(ex.charisma))
+                }
+            }
+        }
+        return min(100, max(0, Native.fr(sum + Native.fr(p.base.fieldNumber("charisma")))))
+    }
     static func person(_ r: JS, _ id: Int) -> JS? { let p = r.kin.persons[String(id)]; return p.isNull ? nil : p }
     static func ids(_ list: JS) -> [Int] { list.isNull ? [] : list.asArray.map(\.asInt) }
     static let f = Native.fr

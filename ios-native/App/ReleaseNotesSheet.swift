@@ -4,6 +4,10 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("32.0.0", [
+            "【核心推演 Stage J · 攻克世家婚配池 `n.pool` 与寻路 `p.path` 两大剩余叶子热点（100% 保持确定性与 Golden 逐位一致）】基于 `v31.0.0` 实测剖面（`n.pool` 占 `n.marry` 的 89%、`p.path` 占 `o.resolve` 的 76%），集中优化三大底层路径：① 新增零数组分配 `People.charismaOnly`（100% 逐位等价于 `People.skills(p).charisma`），`Nobility.buildMarriagePool` 改为单遍构建男女双池 + O(1) 整型族谱索引，并在 `maintainCollateral` 仅新增旁系（无删除）时 O(1) 增量追加新人物至既有婚配池，彻底根治同日多次全扫 3,000+ 人物。",
+            "【寻路流场扩容与直读 `allowTable` 无闭包扩展 × 视图空表短路】将 `TravelGraph.FlowFieldStore` 缓存上限从 384 路线 / 64 流场扩容至 2048 路线 / 256 流场以消除大地图周期性清仓抖动，并在 `path0WithScratch` 直接透传 `[UInt8]` 通行表跳过每格闭包调用与 `allowedStamp` 写缓存；同步精简 `NativeView` 战阵/军令单次查表与空记录短路。",
+        ]),
         ("31.0.0", [
             "【根治高速推演下「暂停/单步推进」竞态丢帧隐患（`GameModel.play` 跨 `await` 验权守卫）】修复在极速推演（<20ms/日）下快速连续触发「开始 → 暂停 → 单步推进」时，旧 `play()` 协程从 `await currentRevision` 恢复后未再次校验取消状态便调用 `advanceOwnership.begin()`、意外抢占随后单步推演 `stepOnce()` 归属权导致画面未刷新（`manualDrain: false`）的深层并发竞态；现于全部 `await` 后、认领归属权前强制二次验权，彻底守牢暂停与单步推演一致性。",
             "【核心推演 Stage I · `JSValue` 零包装直查与热点微雕】新增 `JS.optFieldString` / `JS.optFieldNumber` 消除 `NativeView` 军团与国家视图构建中每帧 14 万+ 次 `@dynamicMemberLookup` 中间包装，静止军团复用已缓存 `travelStatus` 免重复读字段，`RunWindow` 占领印记与齐射时钟复用 `WorldSoA.warCount` 并空表短路。",

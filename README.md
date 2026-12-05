@@ -1,43 +1,42 @@
-# 列国纪（iOS）
+# 列国纪（iOS 原生版）
 
-Fantasy Map Simulator 的 iOS 原生复刻：生成或绘制地图，建立多文化国家与城市，观察各国自主发展、外交、战争、叛乱与家族兴衰。SwiftUI 界面 + Metal 地图，推演在手机本地完成，不需要网络。
+> **项目状态**：已完成全部开发与架构收官，当前定版归档于 **v38.0.0（Build 252）**；线上服务器与 `hotpack-v7` 资源包持续正常服务。
 
-当前版本 **2.2.0（build 134）**。每版改了什么，在应用的「更新」页里看。当前续接与未完成事项见 [补全记录](docs/CODEX_COMPLETION_2026-11-10.md)，全作 UI 与交互设计准则见 [UI/交互规范与提示词](docs/UI_DESIGN_SPEC.md)。
+《列国纪》是 Fantasy Map Simulator 的 iOS 原生复刻与深度演进版：基于 **SwiftUI + Metal + 原生 Swift 推演引擎（`LieguojiCore`）**，支持真实 1:10m 地理高程底图、16+ 历史剧本（含标准 / 精细 / 钢铁雄心级三档州郡粒度）、战区海陆联动 AI、HoI4 级军团微操编组与确定性离线推演。
 
-## 安装（不需要 Mac）
+## 最新发行与资源
 
-GitHub Actions 的 **iOS Native unsigned IPA**（`.github/workflows/ios-native-unsigned.yml`）在每次推送 `main` 时打出未签名的 `.ipa`，也可以在 Actions 页面手动 **Run workflow**。
+- **最新版客户端**：前往 [Releases · v38.0.0](https://github.com/Ethanhui6/lieguoji-web/releases/tag/v38.0.0) 下载未签名 `.ipa`（`lieguoji-38.0.0-build252-unsigned.ipa`），使用自签工具换签安装（Bundle ID：`com.lieguoji.native`）。
+- **在线高清热更包**：[`hotpack-v7`](https://github.com/Ethanhui6/lieguoji-web/releases/tag/hotpack-v7)（2.1 GB+ 模块化高清地图网格、地形瓦片、时代兵模、史实画卷、名将肖像与交响音轨，由现网服务器与应用自动按需拉取）。
+- **核心架构演进（Stage A–E 全部落地）**：
+  - **Stage A（v33.0.0）**：零 JSON 原生状态通道、读写分离无锁面板缓存（`EngineReadCache`）、离 Actor 异步 LZ4 存盘（`LGC2`）。
+  - **Stage B（v35.0.0–v36.3.0）**：持久化零分配 `WorldSoA`、全整型热循环、`O(1)` `travelRecordEpoch` 与 Xcode 26 ARM64 LTO 安全迭代。
+  - **Stage C（v33.0.0 & v37.0.0）**：ProMotion 120Hz 自适应温控节拍、脏州局部染色（`<0.1 ms`）、动静分离 GPU SDF 解析抗锯齿国界/海岸线、五大建筑地标单 DrawCall Instanced SDF。
+  - **Stage D（v34.0.0 & v38.0.0）**：三档可选州郡粒度（`ProvinceGranularity`）、离线多分辨率 GIS 编译器（`asset-pipeline/gis-compiler.mjs` · `LGG2` 格式含尾部 SHA-256 校验与 11 条战略狭海峡通道）及跨平台纯 Swift `GISPackLoader`。
+  - **Stage E（v34.0.0）**：快捷编组（一/二/三）、多段途经链行军与一键前线展开。
 
-1. 运行变绿后，在运行页面底部下载产物 `lieguoji-native-unsigned`，解压得到 `.ipa`。
-2. 用自己的自签工具换上你的证书和描述文件后安装。Bundle ID 是 `com.lieguoji.native`，桌面名字「列国纪」。
-3. 若提示开发者不受信任：**设置 → 通用 → VPN 与设备管理**，信任证书后再打开。
+## 仓库目录
 
-同一次运行还有：
-- `lieguoji-screenshots`：模拟器自动巡览截图（不是真机验收）。
-- `lieguoji-server-windows`：电脑计算服务器（Windows）。手机通过配对码经中转连上电脑，由电脑推演、手机显示。
-
-存档在「文件」App 的「列国纪」文件夹。不要把证书、描述文件或私钥放进仓库。
-
-## 目录
-
-| 路径 | 内容 |
+| 路径 | 说明 |
 |---|---|
-| `ios-native/App` | SwiftUI 界面、游戏状态、自动截图巡览 |
-| `ios-native/Render` | Metal 地图渲染、军队棋子、战场效果 |
-| `ios-native/Core` | Swift 推演引擎 `LieguojiCore`、电脑计算服务器 `LieguojiServer`、单元与对照测试 |
-| `ios-native/Resources` | 地图数据、原作素材、字体、名称目录、音乐、打包好的推演引擎 `Engine/engine.js` |
-| `ios-native/project.yml` | XcodeGen 工程描述（版本号在这里） |
-| `src` | 推演引擎的 TypeScript 源码（culture47），打包成 `engine.js`，并生成 Swift 对照测试的数据 |
-| `functions/api/relay`、`relay` | 电脑计算的中转（Cloudflare Pages 函数 + Worker） |
-| `docs` | 原作移植分析、素材授权说明、第三方许可 |
+| `ios-native/App` | SwiftUI 宋画宣纸界面、剧本浏览、状态管理、热更与自动巡览 |
+| `ios-native/Render` | Metal 单 Pass 地图渲染管线、GPU SDF 国界/河流/地标、战争墨场与四季大气 |
+| `ios-native/Core` | 原生 Swift 推演引擎 `LieguojiCore`、远程计算端 `LieguojiServer`、基准工具 `LieguojiBench` 与 411 项单元/Golden 测试 |
+| `ios-native/Resources` | 内置地图网格、1:10m 历史底图、正楷字体（`TW-Kai`）、画卷、音乐与引擎资源 |
+| `ios-native/Cloud` | 在线动态配置（`config.json`） |
+| `ios-native/project.yml` | XcodeGen 工程描述（版本号 `38.0.0` / Build `252`） |
+| `src` | 推演引擎 TypeScript 参考源码（culture47）与 Golden 导出测试 |
+| `server-deploy` | 线上后端平台服务（`platform/server.py`、`hotpack-v7-manifest.json`、热更内容与 Docker 部署脚本） |
+| `asset-pipeline` | 独立零依赖资产质检、清单、COS/R2 同步与离线 `LGG2` GIS 编译器 |
+| `functions` / `relay` | Cloudflare Pages 边缘 CDN 代理与远程计算中转 |
+| `docs` | 权威架构蓝图、宋画 UI 规范、地图导入指南与版权/复用授权说明 |
 
-## 开发
+## 本地检验
 
 ```bash
 npm ci
 npm run check
 ```
 
-- `npm run check`：引擎源码的 lint、类型检查、单元测试。
-- `npm run engine`：重新打包 `ios-native/Resources/Engine/engine.js`。
-- Swift 部分（引擎测试、应用编译、截图）在 GitHub Actions 的 macOS / Linux 机器上跑。
+- `npm run check`：运行 ESLint、TypeScript 类型检查、资产与 GIS 编译器测试、巡览校验测试与 Vitest 全套单测。
+- Swift 引擎测试、未签名 IPA 归档与模拟器巡览见 `.github/workflows/ios-native-unsigned.yml`。

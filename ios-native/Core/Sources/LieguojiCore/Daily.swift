@@ -90,16 +90,16 @@ public enum Daily {
                 if st == "destroyed" { continue }
                 alive += 1
                 if st == "retreating" { back += 1 }
-                mixStr(&fHash, a.fieldString("id"))
+                fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
             }
             var ships = 0, away = 0
             let tick = r.clock.tick.asNumber
-            if !r.navy.fleets.isNull {
+            if !r.navy.fleets.isNull && r.navy.fleets.length > 0 {
                 let hullsObj = r.maritime.hulls
                 let retObj = r.maritime.retreating
                 for f in r.navy.fleets.asArray where f.fieldString("status") != "lost" {
                     let fid = f.fieldString("id")
-                    mixStr(&fHash, fid)
+                    fHash = (fHash ^ UInt64(bitPattern: Int64(ObjectIdentifier(f).hashValue))) &* 1099511628211
                     if hullsObj.fieldNumber(fid) > 0 {
                         ships += 1
                         if (retObj[fid].optionalNumber ?? 0) > tick { away += 1 }
@@ -113,12 +113,20 @@ public enum Daily {
                 h = 1469598103934665603
                 for p in r.world.provinces.asArray { mixStr(&h, p.fieldString("controller")) }
             }
-            for sg in r.occupation.sieges.asArray where sg.fieldNumber("resistance") < sg.fieldNumber("maximum") {
-                mixStr(&h, sg.fieldString("provinceId"))
-                mixStr(&h, sg.fieldString("controller"))
+            if r.occupation.sieges.length > 0 {
+                for sg in r.occupation.sieges.asArray where sg.fieldNumber("resistance") < sg.fieldNumber("maximum") {
+                    mixStr(&h, sg.fieldString("provinceId"))
+                    mixStr(&h, sg.fieldString("controller"))
+                }
             }
-            var wars = 0
-            for rel in r.world.statecraft.relations.asArray where rel.fieldString("status") == "war" { wars += 1 }
+            let wars: Int
+            if let soa = existingSoA {
+                wars = soa.warCount
+            } else {
+                var wCnt = 0
+                for rel in r.world.statecraft.relations.asArray where rel.fieldString("status") == "war" { wCnt += 1 }
+                wars = wCnt
+            }
             let aRev = r.armyPositions.revision.asNumber
             let fRev = r.fleetPositions.revision.asNumber
             let pairs0 = r.forceContacts.pairs.length
@@ -160,19 +168,28 @@ public enum Daily {
             frameCache = (WeakRun(r), postSig, result)
         }
         var eligible = Set<String>()
-        // Read once per frame: active sieges (province|besieger) and O(1) bitset war matrix.
-        var sieging = Set<String>()
-        for sg in r.occupation.sieges.asArray where sg.resistance.asNumber < sg.maximum.asNumber { sieging.insert(sg.provinceId.asString + "|" + sg.controller.asString) }
+        // Read once per frame: active sieges keyed by packed (provIdx << 32 | nationIdx) with zero String allocations!
+        var sieging = Set<Int64>()
+        if r.occupation.sieges.length > 0 {
+            for sg in r.occupation.sieges.asArray where sg.fieldNumber("resistance") < sg.fieldNumber("maximum") {
+                if let qi = soa.provIndex[sg.fieldString("provinceId")], let ni = soa.nationIndex[sg.fieldString("controller")] {
+                    sieging.insert((Int64(qi) << 32) | Int64(UInt32(bitPattern: Int32(ni))))
+                }
+            }
+        }
+        let hasSieging = !sieging.isEmpty
+        let hasHeld = !result.held.isEmpty
         for force in forces where !force.withdrawing {
             let k = force.key
-            if result.held.contains(k) { eligible.insert(k); continue }
+            if hasHeld && result.held.contains(k) { eligible.insert(k); continue }
             guard force.kind == .army else { continue }
             let cell = bridge.graph.location(force.travel).cell
             guard bridge.graph.provinces.indices.contains(cell) else { continue }
             let q = Int(bridge.graph.provinces[cell])
             guard q >= 0 && q < soa.provinceCount && force.nation >= 0 && force.nation < soa.nationCount else { continue }
             let ctrlIdx = Int(soa.provController[q])
-            if (ctrlIdx >= 0 && soa.isAtWar(force.nation, ctrlIdx)) || sieging.contains(soa.provIds[q] + "|" + soa.nationIds[force.nation]) {
+            if (ctrlIdx >= 0 && soa.isAtWar(force.nation, ctrlIdx))
+                || (hasSieging && sieging.contains((Int64(q) << 32) | Int64(UInt32(bitPattern: Int32(force.nation))))) {
                 eligible.insert(k)
             }
         }
@@ -220,32 +237,42 @@ public enum Daily {
 
     // MARK: Grain (war47-economy advanceEconomy)
     static func rationPoints(_ v: Armies.Located) -> Double {
-        if v.army.status.asString == "fighting" { return 8 * dayFactor }
-        if v.army.status.asString == "retreating" { return 5 * dayFactor }
-        let s = v.travel.status.asString
+        let st = v.army.fieldString("status")
+        if st == "fighting" { return 8 * dayFactor }
+        if st == "retreating" { return 5 * dayFactor }
+        let s = v.travel.fieldString("status")
         return (s == "moving" || s == "blocked" ? 6 : 4) * dayFactor
     }
-    static func canRefill(_ v: Armies.Located) -> Bool { v.province != nil && v.army.status.asString == "idle" && ["arrived", "halted"].contains(v.travel.status.asString) }
+    static func canRefill(_ v: Armies.Located) -> Bool {
+        guard v.province != nil, v.army.fieldString("status") == "idle" else { return false }
+        let ts = v.travel.fieldString("status")
+        return ts == "arrived" || ts == "halted"
+    }
     public static func economy(_ r: JS, soa existingSoA: WorldSoA? = nil, space existingSpace: [Armies.Located]? = nil) {
         let w = r.world, space = existingSpace ?? Armies.space(r), management = w.statecraft
         let soa = existingSoA ?? WorldSoA(r)
-        var policies = [String: JS](minimumCapacity: management.nations.length); for p in management.nations.asArray { policies[p.nationId.asString] = p }
-        var provinces = [String: JS](minimumCapacity: w.provinces.length); for p in w.provinces.asArray { provinces[p.id.asString] = p }
+        let nationPolicies = management.nations.asArray
+        var priorityByNation = [String: String](minimumCapacity: nationPolicies.count)
+        for p in nationPolicies { priorityByNation[p.fieldString("nationId")] = p.fieldString("priority") }
+        var provinces = [String: JS](minimumCapacity: w.provinces.length); for p in w.provinces.asArray { provinces[p.fieldString("id")] = p }
         @inline(__always) func atWar(_ a: String, _ b: String) -> Bool { soa.isAtWar(a, b) }
         // The armies in each province, read once (each province used to filter every army twice).
         var located = [String: [Armies.Located]]()
-        for v in space { if let pid = v.province?.id.asString { located[pid, default: []].append(v) } }
-        func contested(_ p: JS) -> Bool { (located[p.id.asString] ?? []).contains { $0.army.status.asString != "retreating" && atWar($0.army.nationId.asString, p.controller.asString) } }
+        for v in space { if let pid = v.province?.fieldString("id") { located[pid, default: []].append(v) } }
+        func contested(_ pid: String, _ ctrl: String) -> Bool {
+            guard let list = located[pid] else { return false }
+            return list.contains { $0.army.fieldString("status") != "retreating" && atWar($0.army.fieldString("nationId"), ctrl) }
+        }
         let appEconomy = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
         let finProvs = r.finance.provinces
         let regimesObj = r.regimes
         let infraObj = (appEconomy && !regimesObj.isNull && !regimesObj.infra.isNull && regimesObj.infra.objectCount > 0) ? regimesObj.infra : JS.null
         let customSpecObj = (appEconomy && !regimesObj.isNull && !regimesObj.specialty.isNull && regimesObj.specialty.objectCount > 0) ? regimesObj.specialty : JS.null
         let terrProvsObj = (appEconomy && !r.terrainContext.isNull) ? r.terrainContext.provinces : JS.null
-        @inline(__always) func capacity(_ pid: String) -> Double { finProvs[pid].maxPopulation.asNumber }
-        @inline(__always) func production(_ p: JS, _ pid: String, _ population: Double, _ occupied: Bool) -> Double {
+        @inline(__always) func capacity(_ pid: String) -> Double { finProvs[pid].fieldNumber("maxPopulation") }
+        @inline(__always) func production(_ p: JS, _ pid: String, _ population: Double, _ capPop: Double, _ occupied: Bool) -> Double {
             let terrain = p.fieldString("terrain")
-            let base = min(population, capacity(pid)) * (terrain == "plain" ? 1.12 : terrain == "forest" ? 1.04 : 0.82) * (occupied ? 0.5 : 1)
+            let base = min(population, capPop) * (terrain == "plain" ? 1.12 : terrain == "forest" ? 1.04 : 0.82) * (occupied ? 0.5 : 1)
             let boost: Double
             if appEconomy {
                 let irr = infraObj.isNull ? 0 : min(5, max(0, infraObj[pid]["irrigation"].safeOptionalInt ?? 0))
@@ -257,7 +284,11 @@ public enum Daily {
             }
             return (base * boost).rounded(.down)
         }
-        for v in space { v.army.supplies = JS.num(max(0, v.army.supplies.asNumber - rationPoints(v))) }
+        for v in space {
+            let cur = v.army.fieldNumber("supplies")
+            let next = max(0, cur - rationPoints(v))
+            if next != cur { v.army.supplies = JS.num(next) }
+        }
         // v20.0.0：以纯 Swift 值结构体 LedgerAcc 累加每日粮账，取代每省 12 次 JS 字典读写，汇总后每国仅写回一次 lastLedger！
         struct LedgerAcc {
             var openingGrain = 0.0
@@ -268,42 +299,44 @@ public enum Daily {
             var closingGrain = 0.0
             var starvationDeaths = 0.0
         }
-        let nationPolicies = management.nations.asArray
         var ledgers = [String: LedgerAcc](minimumCapacity: nationPolicies.count)
         for p in nationPolicies {
-            ledgers[p.nationId.asString] = LedgerAcc()
+            ledgers[p.fieldString("nationId")] = LedgerAcc()
         }
         for economy in management.provinces.asArray {
-            let pid = economy.provinceId.asString
+            let pid = economy.fieldString("provinceId")
             guard let province = provinces[pid] else { continue }
             let ctrl = province.fieldString("controller")
-            guard let policy = policies[ctrl] else { continue }
+            guard let priority = priorityByNation[ctrl] else { continue }
             var acc = ledgers[ctrl] ?? LedgerAcc()
-            let rawPop = economy.population.asNumber
+            let rawPop = economy.fieldNumber("population")
             let population = rawPop.isFinite ? max(0.0, rawPop) : 0.0
-            let occupied = contested(province)
-            let rawGrain0 = economy.grain.asNumber
+            let occupied = contested(pid, ctrl)
+            let rawGrain0 = economy.fieldNumber("grain")
             let grain0 = rawGrain0.isFinite ? max(0.0, rawGrain0) : 0.0
             acc.openingGrain += grain0
-            let produced = max(0.0, min(1_000_000_000_000 - grain0, production(province, pid, population, occupied)))
+            let capPop = capacity(pid)
+            let produced = max(0.0, min(1_000_000_000_000 - grain0, production(province, pid, population, capPop, occupied)))
             var curGrain = grain0 + produced
             acc.production += produced
             func refill(_ reserve: Double) {
                 if occupied { return }
-                let local = (located[pid] ?? []).filter { canRefill($0) && $0.army.nationId.asString == ctrl }
+                guard let hereList = located[pid], !hereList.isEmpty else { return }
+                let local = hereList.filter { canRefill($0) && $0.army.fieldString("nationId") == ctrl }
                 if local.isEmpty { return }
-                let provSupply = province.supply.asNumber
-                for v in local.sorted(by: { Collate.less($0.army.id.asString, $1.army.id.asString) }) {
-                    let army = v.army, strength = max(0.1, army.troops.asNumber / 10)
-                    let curSup = army.supplies.asNumber
+                let ordered = local.count > 1 ? local.sorted(by: { Collate.less($0.army.fieldString("id"), $1.army.fieldString("id")) }) : local
+                let provSupply = province.fieldNumber("supply")
+                for v in ordered {
+                    let army = v.army, strength = max(0.1, army.fieldNumber("troops") / 10)
+                    let curSup = army.fieldNumber("supplies")
                     let points = max(0, min(provSupply, 100 - curSup, max(0, curGrain - reserve) * 6 / strength).rounded(.down))
                     let consumed = (points * strength / 6).rounded(.up)
                     curGrain = max(0.0, curGrain - consumed)
                     acc.militaryConsumed += consumed
-                    army.supplies = JS.num(min(100.0, curSup + points))
+                    let nextSup = min(100.0, curSup + points)
+                    if nextSup != curSup { army.supplies = JS.num(nextSup) }
                 }
             }
-            let priority = policy.priority.asString
             if priority == "military" { refill(0) }
             let consumed = min(curGrain, population)
             curGrain = max(0.0, curGrain - consumed)
@@ -314,7 +347,6 @@ public enum Daily {
             let deaths = appEconomy ? min(rawDeaths, max(1.0, (population * 0.0035).rounded(.up))) : rawDeaths
             let popAfterDeath = max(appEconomy ? min(population, 100.0) : 0.0, population - deaths)
             acc.starvationDeaths += deaths
-            let capPop = capacity(pid)
             if shortage == 0 && popAfterDeath < capPop {
                 let growthRate = (appEconomy && !occupied) ? 0.00018 : 0.0001
                 economy.population = JS.num(min(capPop, popAfterDeath + (popAfterDeath * growthRate).rounded(.down)))
@@ -451,8 +483,8 @@ public enum Daily {
                     supplies = min(100, supplies + 12 * season.friendlyRecoveryMultiplier)
                     if a.status.asString != "fighting" { morale = min(100, morale + 4 * season.friendlyRecoveryMultiplier) }
                 }
-                a.supplies = JS.num(supplies)
-                a.morale = JS.num(morale)
+                if supplies != rawSup0 { a.supplies = JS.num(supplies) }
+                if morale != rawMor0 { a.morale = JS.num(morale) }
             }
         } else {
             for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" { a.supplies = JS.int(100); a.morale = JS.int(100) }

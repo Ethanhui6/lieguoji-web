@@ -534,21 +534,34 @@ extension NativeEngine {
         let tNations = Profile.mark()
         let eraNow = appTechActive ? HistoricalEra.current(r) : .medieval
         var nationQuality = [String: (milTech: Int, quality: Double)]()
-        // v24.0.0：本机与推流统一启用 5 日科技/工业/空优/综合国力缓存（战局/国数/日块变动自动刷新），本机 gameState 提速 >70%！
+        var nationTechSig = [String: UInt64](minimumCapacity: nations.count)
+        // v24.0.0 / v30.0.0：本机与推流统一启用 5 日科技/工业/空优/综合国力缓存（附按国真实内容指纹 `techSig`，避免每 5 日误刷静止军团视图缓存！）。
+        @inline(__always) func mixHashU64(_ h: inout UInt64, _ v: UInt64) {
+            h = (h ^ v) &* 1099511628211
+        }
+        @inline(__always) func mixHashStr(_ h: inout UInt64, _ s: String?) {
+            if let s {
+                for b in s.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+            }
+            h = (h ^ 0x1f) &* 1099511628211
+        }
         let techCacheKey: Int = {
             var warCnt = 0
             for e in enemies { warCnt &+= e.count }
             return (w.day.asInt / 5) &* 131_071 &+ nations.count &* 997 &+ warCnt &* 31
         }()
         let useCachedTech = appTechActive && (nationTechCache?.key == techCacheKey)
-        var nextTechRows: [String: (milTech: Int, navTech: Int, ic: Int, airPower: Int, doctrine: String, compositePower: Double, quality: Double)]? = (appTechActive && !useCachedTech) ? [:] : nil
+        var nextTechRows: [String: (milTech: Int, navTech: Int, ic: Int, airPower: Int, doctrine: String, compositePower: Double, quality: Double, techSig: UInt64)]? = (appTechActive && !useCachedTech) ? [:] : nil
         nextTechRows?.reserveCapacity(nations.count)
         let batchCompositePower: [String: War26.CompositePower] = (appTechActive && !useCachedTech) ? War26.compositePowerBatch(r) : [:]
         var doctrineTagByNation = [String: String](minimumCapacity: nations.count)
+        let civNations = r.civilization.nations
+        let finNations = r.finance.nations
+        let dstNations = r.destiny.nations
         let nationRows = nations.enumerated().map { i, n -> GameState.Nation in
             let id = n.fieldString("id")
             // Identity for the map legend: states founded during play are not in the opening map.
-            let civ = r.civilization.nations[id], color = n.color.optionalString ?? "#999999"
+            let civ = civNations[id], color = n.color.optionalString ?? "#999999"
             let lineHex: String
             if let hit = engineLineColorCache[color] {
                 lineHex = hit
@@ -557,9 +570,11 @@ extension NativeEngine {
                 engineLineColorCache[color] = computed
                 lineHex = computed
             }
+            let rawEnemies = enemies[i]
+            let sortedEnemies = rawEnemies.count <= 1 ? rawEnemies : Array(Set(rawEnemies)).sorted()
             var x = GameState.Nation(provinces: ownCount[i], cities: cityCount[i], population: Int(population[i]), grain: grain[i], troops: Int(troops[i]),
-                                     gold: r.finance.nations[id].gold.optionalNumber ?? 0, destiny: r.destiny.nations[id].destiny.optionalNumber ?? 0,
-                                     enemies: Array(Set(enemies[i])).sorted(), alive: ownCount[i] > 0)
+                                     gold: finNations[id].gold.optionalNumber ?? 0, destiny: dstNations[id].destiny.optionalNumber ?? 0,
+                                     enemies: sortedEnemies, alive: ownCount[i] > 0)
             x.id = id; x.name = n.name.optionalString; x.color = color; x.line = lineHex
             // A state with no land has no capital left to mark.
             x.capital = ownCount[i] > 0 ? n.capitalId.optionalString.flatMap { cityIndex[$0] } ?? -1 : -1
@@ -573,6 +588,7 @@ extension NativeEngine {
                     x.doctrine = c.doctrine
                     x.compositePower = c.compositePower
                     nationQuality[id] = (c.milTech, c.quality)
+                    nationTechSig[id] = c.techSig
                     doctrineTagByNation[id] = c.doctrine
                 } else {
                     let milT = WorldDepth.techLevel(r, nation: id, branch: .military)
@@ -593,8 +609,13 @@ extension NativeEngine {
                     let airScale = eraNow.isModernAirEra ? (1.0 + Double(max(0, airV - 25)) / 240.0) : 1.0
                     let indScale = max(0.65, min(1.85, indV.squareRoot()))
                     let qVal = techScale * indScale * airScale
+                    var tSig: UInt64 = 1469598103934665603
+                    mixHashU64(&tSig, UInt64(bitPattern: Int64(milT)))
+                    mixHashU64(&tSig, qVal.bitPattern)
+                    mixHashStr(&tSig, docTag)
                     nationQuality[id] = (milT, qVal)
-                    nextTechRows?[id] = (milT, navT, icV, airV, docTag, compP, qVal)
+                    nationTechSig[id] = tSig
+                    nextTechRows?[id] = (milT, navT, icV, airV, docTag, compP, qVal, tSig)
                 }
             }
             return x
@@ -678,7 +699,7 @@ extension NativeEngine {
             return built
         }
         let secPerTick = r.forceClock.secondsPerTick.optionalNumber ?? 0.05
-        var nationStatic = [String: (culture: String?, polity: String?, styleId: String, isRepublican: Bool, warGodText: String?, activeCmd: Regimes.ActiveCommander?)]()
+        var nationStatic = [String: (culture: String?, polity: String?, styleId: String, isRepublican: Bool, warGodText: String?, activeCmd: Regimes.ActiveCommander?, dispSig: UInt64)]()
         var branchLabelCache = [String: String]()
         var dispKey = 0
         if appTechActive && !slim {
@@ -692,7 +713,7 @@ extension NativeEngine {
                 nationStatic.reserveCapacity(nations.count)
                 for n in nations {
                     let nid = n.fieldString("id")
-                    let nCiv = r.civilization.nations[nid]
+                    let nCiv = civNations[nid]
                     let cult = nCiv.cultureId.optionalString
                     let pol = nCiv.polity.optionalString
                     let stId = Regimes.style(r, nid).id
@@ -703,9 +724,34 @@ extension NativeEngine {
                     let warsNow = warsByNation[nid] ?? []
                     let enemyHint = warsNow.count == 1 ? warsNow[0].enemy : nil
                     let cmd = Regimes.activeCommander(r, nation: nid, enemy: enemyHint)
-                    nationStatic[nid] = (cult, pol, stId, isRep, wgText, cmd)
+                    var dSig: UInt64 = 1469598103934665603
+                    mixHashStr(&dSig, cult)
+                    mixHashStr(&dSig, pol)
+                    mixHashStr(&dSig, stId)
+                    mixHashU64(&dSig, isRep ? 1 : 0)
+                    mixHashStr(&dSig, wgText)
+                    if let cmd {
+                        mixHashU64(&dSig, UInt64(bitPattern: Int64(cmd.personId)))
+                        mixHashStr(&dSig, cmd.name)
+                        mixHashStr(&dSig, cmd.roleTitle)
+                        mixHashU64(&dSig, UInt64(bitPattern: Int64(cmd.military)))
+                        mixHashU64(&dSig, UInt64(bitPattern: Int64(cmd.combatBonusPct)))
+                        for tr in cmd.traits { mixHashStr(&dSig, tr) }
+                    } else {
+                        mixHashU64(&dSig, 0x9e3779b97f4a7c15)
+                    }
+                    nationStatic[nid] = (cult, pol, stId, isRep, wgText, cmd, dSig)
                 }
                 nationDisplayCache = (dispKey, nationStatic, [:])
+            }
+        }
+        var nationViewSig = [String: UInt64](minimumCapacity: nations.count)
+        if appTechActive {
+            for n in nations {
+                let nid = n.fieldString("id")
+                let tSig = nationTechSig[nid] ?? 0
+                let dSig = slim ? 0 : (nationStatic[nid]?.dispSig ?? 0)
+                nationViewSig[nid] = (tSig ^ (dSig &* 1099511628211)) &+ (slim ? 1 : 0)
             }
         }
         let tArmiesGroups = Profile.mark()
@@ -820,10 +866,11 @@ extension NativeEngine {
                 let gName = grp?.name ?? ""
                 let gBonus = grp?.totalBonusPct ?? 0
                 let gComp = grp?.composition ?? ""
+                let nViewSig = nationViewSig[nid] ?? 0
                 if var hit = prevHit {
                     let hk = hit.key
                     let intsMatch = hk.travelId == travelObjId && hk.cell == v.cell && hk.packedStatic == packedStatic
-                        && hk.dispKey == dispKey && hk.techCacheKey == techCacheKey && hk.nationIdx == nationIdxVal
+                        && hk.nationViewSig == nViewSig && hk.nationIdx == nationIdxVal
                         && hk.landDays == landDaysVal && hk.cmdPersonId == cmdPid && hk.cmdMilitary == cmdMil && hk.grpBonus == gBonus
                     if intsMatch
                         && hk.name == armyName && hk.status == statusStr && hk.travelStatus == travelStatus
@@ -857,8 +904,7 @@ extension NativeEngine {
                     travelId: travelObjId,
                     cell: v.cell,
                     packedStatic: packedStatic,
-                    dispKey: dispKey,
-                    techCacheKey: techCacheKey,
+                    nationViewSig: nViewSig,
                     nationIdx: nationIdxVal,
                     landDays: landDaysVal,
                     cmdPersonId: cmdPid,

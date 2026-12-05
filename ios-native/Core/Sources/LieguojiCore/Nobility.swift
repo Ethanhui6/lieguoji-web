@@ -472,10 +472,13 @@ public enum Nobility {
         let fatherId: Int
         let motherId: Int
         let hasChildren: Bool
+        let initialSpouseId: Int
     }
     struct MarriagePool {
         var male: [MarriageCandidate]?
         var female: [MarriageCandidate]?
+        var maleByState: [Int: [MarriageCandidate]]?
+        var femaleByState: [Int: [MarriageCandidate]]?
         var famInfluence: [Int: Double]
     }
     static func buildMarriageSide(_ r: JS, gender targetGender: Int) -> [MarriageCandidate] {
@@ -504,7 +507,8 @@ public enum Nobility {
                 hasFamily: hasFam,
                 fatherId: c.fieldInt("fatherId"),
                 motherId: c.fieldInt("motherId"),
-                hasChildren: c.childrenIds.length > 0
+                hasChildren: c.childrenIds.length > 0,
+                initialSpouseId: c.fieldInt("spouseId")
             ))
         }
         return list
@@ -516,7 +520,7 @@ public enum Nobility {
                 famInfluence[fid] = inf
             }
         }
-        return MarriagePool(male: nil, female: nil, famInfluence: famInfluence)
+        return MarriagePool(male: nil, female: nil, maleByState: nil, femaleByState: nil, famInfluence: famInfluence)
     }
     static func processMarriages(_ r: JS, _ n: JS, _ id: String, pool: inout MarriagePool?) {
         let k = r.kin.families[id]
@@ -556,35 +560,67 @@ public enum Nobility {
             if p.childrenIds.length > 0 {
                 for ch in p.childrenIds.asArray { pChildren.insert(ch.asInt) }
             }
-            var scored = [(Int, JS, Double)]()
-            var idx = 0
             let source: [MarriageCandidate]
             let famInf: [Int: Double]
             if var curPool = pool {
                 if myGender == 0 {
-                    if let fList = curPool.female {
-                        source = fList
+                    let fList: [MarriageCandidate]
+                    if let existing = curPool.female {
+                        fList = existing
                     } else {
                         let built = Profile.measure("n.pool") { buildMarriageSide(r, gender: 1) }
                         curPool.female = built
-                        pool = curPool
-                        source = built
+                        fList = built
                     }
+                    if isHistorical {
+                        let byState: [Int: [MarriageCandidate]]
+                        if let existing = curPool.femaleByState {
+                            byState = existing
+                        } else {
+                            var grouped = [Int: [MarriageCandidate]]()
+                            for cand in fList { grouped[cand.stateId, default: []].append(cand) }
+                            curPool.femaleByState = grouped
+                            byState = grouped
+                        }
+                        source = byState[myState] ?? []
+                    } else {
+                        source = fList
+                    }
+                    pool = curPool
                 } else {
-                    if let mList = curPool.male {
-                        source = mList
+                    let mList: [MarriageCandidate]
+                    if let existing = curPool.male {
+                        mList = existing
                     } else {
                         let built = Profile.measure("n.pool") { buildMarriageSide(r, gender: 0) }
                         curPool.male = built
-                        pool = curPool
-                        source = built
+                        mList = built
                     }
+                    if isHistorical {
+                        let byState: [Int: [MarriageCandidate]]
+                        if let existing = curPool.maleByState {
+                            byState = existing
+                        } else {
+                            var grouped = [Int: [MarriageCandidate]]()
+                            for cand in mList { grouped[cand.stateId, default: []].append(cand) }
+                            curPool.maleByState = grouped
+                            byState = grouped
+                        }
+                        source = byState[myState] ?? []
+                    } else {
+                        source = mList
+                    }
+                    pool = curPool
                 }
                 famInf = curPool.famInfluence
             } else {
                 source = []
                 famInf = [:]
             }
+            // v30.0.0：纯值算分前置 + 固定 Top-10 保序插入剪枝（按原序列扫描，sc <= top10[9].score 绝不可能挤进前十，免 90% JS 查表与全量排序，100% 逐位一致！）
+            var top10 = [(person: JS, score: Double)]()
+            top10.reserveCapacity(11)
+            let hasPChildren = !pChildren.isEmpty
             for c in source {
                 if c.id == myId { continue }
                 if isHistorical {
@@ -593,13 +629,8 @@ public enum Nobility {
                     if !myCulture.isEmpty && !cc.isEmpty && cc != myCulture { continue }
                 }
                 if head && c.isHead { continue }
-                if !c.person.fieldBool("isAlive") { continue }
-                let sp = c.person.fieldInt("spouseId")
-                if sp != 0 && alive(r, sp) { continue }
                 if pFather == c.id || pMother == c.id || c.fatherId == myId || c.motherId == myId
-                    || (pFather > 0 && pFather == c.fatherId) || (pMother > 0 && pMother == c.motherId)
-                    || pChildren.contains(c.id)
-                    || (c.hasChildren && c.person.childrenIds.asArray.contains { $0.asInt == myId }) {
+                    || (pFather > 0 && pFather == c.fatherId) || (pMother > 0 && pMother == c.motherId) {
                     continue
                 }
                 let sc: Double
@@ -615,12 +646,20 @@ public enum Nobility {
                     compat = 0 > compat ? 0 : compat > 1 ? 1 : compat
                     sc = f(f(compat * 50) + v)
                 }
-                scored.append((idx, c.person, sc))
-                idx += 1
+                if top10.count == 10 && sc <= top10[9].score { continue }
+                if !c.person.fieldBool("isAlive") { continue }
+                let sp = c.person.fieldInt("spouseId")
+                if sp != 0 && sp != c.initialSpouseId && alive(r, sp) { continue }
+                if hasPChildren && pChildren.contains(c.id) { continue }
+                if c.hasChildren && c.person.childrenIds.asArray.contains(where: { $0.asInt == myId }) { continue }
+                var pos = top10.count
+                while pos > 0 && sc > top10[pos - 1].score { pos -= 1 }
+                if pos < 10 {
+                    top10.insert((c.person, sc), at: pos)
+                    if top10.count > 10 { top10.removeLast() }
+                }
             }
-            scored.sort { x, y in x.2 != y.2 ? x.2 > y.2 : x.0 < y.0 }
-            let candidates = scored.prefix(10)
-            for (_, c, _) in candidates { if executeMarriage(r, n, p, c) { break } }
+            for item in top10 { if executeMarriage(r, n, p, item.person) { break } }
         }
     }
     static func executeMarriage(_ r: JS, _ n: JS, _ a: JS, _ b: JS) -> Bool {

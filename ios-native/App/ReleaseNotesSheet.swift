@@ -4,6 +4,11 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("30.0.0", [
+            "【核心推演 Stage H · 根治五大隐藏高频热点（100% 保持确定性与 Golden 逐位一致）】基于 `v29.0.0` 全链路子段计时剖面，精准击破五大高收益底层瓶颈：① 彻底修复 `ArmyLedger.campaigns` 每步 `RunWindow.motion` 均执行 `O(N×C)` 全城线性扫描（27国×528城 = 14,256次查表/步）的隐蔽性能黑洞，改为无战事立即空返、仅在确需判定都城保卫战播报时按 `O(C+N)` 惰性建表。",
+            "【`RunWindow.motion` 零字典活跃写回 × 军团视图按国内容指纹 `nationViewSig`】`RunWindow.motion` 以紧凑 `activeMovers` 索引数组取代每军 `\"|a\"` 字符串拼接与字典查表、无交锋/无溃退时条件跳过 `Armies.space` 与空接触重写，并跳过 99% 未变军团的 `a.status` 堆分配；`NativeView.gameState` 将 `ArmyViewStaticKey` 的 3/5 日周期键升级为按国真实内容指纹 `nationViewSig`（使静止驻军跨周期命中率从 ~53% 跃升至 ~98%+），同步优化 `s.nations` 避免和平国重复 `Set` 排序。",
+            "【世家婚配纯值前置 Top-10 剪枝 × `Daily.frame`/`economy`/`ArmyOrders` 瘦身】`Nobility.processMarriages` 改用纯值先算分 + 固定 Top-10 保序插入剪枝（免 90% 候选 JS 查表与 800 元组全排序，100% 逐位一致）、记录 `initialSpouseId` 免寡居者重复查活，并为全部 24 部史实剧本启用按国分桶（候选题量直降 10–25×）；`WorldSoA` 预带 `warCount` 供 `Daily.frame` 与 `ArmyOrders` 复用，`Daily.frame` 改用 `ObjectIdentifier` 哈希与无字符串分配 `Int64` 围城键，`Daily.economy` 与 `originalArmyDay` 跳过单军排序与无变更数值写回。",
+        ]),
         ("29.0.0", [
             "【核心推演 Stage G · 全链路再突破（冲击 240 州大图单日 < 20ms，100% 保持确定性与 Golden 逐位一致）】在 `v28.0.1` 将 240 州大图压降至 `23.27 ms/day` 的基础上，继续深挖六大剩余热点：① `NativeView.gameState` 军团视图层拆分为静态键 `ArmyViewStaticKey` 与可原位修补的 `ArmyViewCacheEntry`，命中时直接内联比对（零 25 字段结构体构造与 15 串 ARC 拷贝），当静止本国驻军仅发生兵员/满编/士气/补给日常变动时原位增量修补 6 个数值与 `effectivePower`/`supplyState`，免除全量视图重建。",
             "【世家真惰性单性别婚配池 × 接触求解友区跨州免重建 × 行军记录指针快路径】`Nobility.advance` 将婚配池推迟至当日确有未婚适龄成员时按需仅构建所需相反性别侧（无未婚日零扫描 3,000+ 人物），并新增 `n.lost`/`n.armies`/`n.pool`/`n.marry`/`n.maint` 零开销剖面计时；`Combat.ContactMotion.advance` 跨子步复用集合与分组容器，并对跨州移动增加 `enteredHostileArea` 精确过滤（和平/友区换州零敌军时跳过 240 军全量 `contacts` 重建）；`ForceBridge.travelLocked` 在 App 不可变行军记录下实现指针直命中（免每军 4 次 JS 字典查表）并跳过空舰队遍历。",

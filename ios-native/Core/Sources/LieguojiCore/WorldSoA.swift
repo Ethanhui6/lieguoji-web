@@ -31,6 +31,8 @@ public final class WorldSoA {
     public let accessBits: ContiguousArray<UInt64>
     /// 处于交战状态的国家位掩码（快速判定一国是否涉战）
     public let hasAnyWar: ContiguousArray<UInt8>
+    /// v30.0.0：当前处于交战状态的外交关系条数（与 Daily.frame 计数口径一致，零额外遍历复用）
+    public let warCount: Int
 
     /// 按国惰性缓存的全图多跳补给距离与补给源州索引（单次 BFS < 0.02ms）
     public struct SupplyField {
@@ -90,7 +92,9 @@ public final class WorldSoA {
 
         var wBits = ContiguousArray<UInt64>(repeating: 0, count: max(1, nCount * stride))
         var anyWar = ContiguousArray<UInt8>(repeating: 0, count: nCount)
+        var wCount = 0
         for rel in world.statecraft.relations.asArray where rel.fieldString("status") == "war" {
+            wCount += 1
             if let a = nIdx[rel.fieldString("a")], let b = nIdx[rel.fieldString("b")], a != b {
                 wBits[a * stride + (b >> 6)] |= (1 &<< (b & 63))
                 wBits[b * stride + (a >> 6)] |= (1 &<< (a & 63))
@@ -100,6 +104,7 @@ public final class WorldSoA {
         }
         self.warBits = wBits
         self.hasAnyWar = anyWar
+        self.warCount = wCount
 
         // 通行位图：同国 + 未结束同盟互享 + 未结束宗主对附庸通行（且双方未交战）
         var aBits = ContiguousArray<UInt64>(repeating: 0, count: max(1, nCount * stride))

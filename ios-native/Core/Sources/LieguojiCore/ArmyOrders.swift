@@ -594,9 +594,9 @@ public enum ArmyOrders {
         var live = [String]()
         live.reserveCapacity(allArmies.count)
         var nationsWithArmies = Set<String>()
-        for a in allArmies where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
-            live.append(a.id.asString)
-            if app { nationsWithArmies.insert(a.nationId.asString) }
+        for a in allArmies where a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" {
+            live.append(a.fieldString("id"))
+            if app { nationsWithArmies.insert(a.fieldString("nationId")) }
         }
         // v15.0.0 / v27.0.0：仅对仍存在活军的灭亡国清理溃军，且仅当实际清理了溃军时才重筛 live 列表！
         if app, !r.chronicle.isNull, !nationsWithArmies.isEmpty {
@@ -606,7 +606,7 @@ public enum ArmyOrders {
                 clearedAny = true
             }
             if clearedAny {
-                live = r.world.armies.asArray.filter { $0.troops.asNumber > 0 && $0.status.asString != "destroyed" }.map(\.id.asString)
+                live = r.world.armies.asArray.filter { $0.fieldNumber("troops") > 0 && $0.fieldString("status") != "destroyed" }.map { $0.fieldString("id") }
             }
         }
         var cursor = s.cursor.asInt, selected = [String]()
@@ -617,23 +617,25 @@ public enum ArmyOrders {
                 // v15.0.0 战时前线快车道（App 模式）：优先立即为处于交战状态且待命/刚破城停驻的前线军团下达下一波进攻令，
                 // 彻底根除 548 军大图下前线师团破城后轮空发呆 15–18 天导致闪击战与史实推进停滞的痛点！
                 var atWarNations = Set<String>()
-                for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" {
-                    atWarNations.insert(rel.a.asString)
-                    atWarNations.insert(rel.b.asString)
+                for rel in r.world.statecraft.relations.asArray where rel.fieldString("status") == "war" {
+                    atWarNations.insert(rel.fieldString("a"))
+                    atWarNations.insert(rel.fieldString("b"))
                 }
                 var picked = Set<String>()
                 if !atWarNations.isEmpty {
                     let tickNow = r.clock.tick.asInt
                     let autoArmies = r.armyAutonomy.armies
                     let posRecords = r.armyPositions.records
-                    let manualSet = Set(r.voyages.manualArmies.asArray.map(\.asString))
+                    let manualSet = r.voyages.manualArmies.length == 0 ? Set<String>() : Set(r.voyages.manualArmies.asArray.map(\.asString))
                     let fastCap = min(28, max(14, perBatch))
-                    for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
+                    for a in allArmies where a.fieldNumber("troops") > 0 {
+                        let st = a.fieldString("status")
+                        if st == "destroyed" || st == "fighting" { continue }
                         if selected.count >= fastCap { break }
-                        let nid = a.nationId.asString
+                        let nid = a.fieldString("nationId")
                         guard atWarNations.contains(nid) else { continue }
-                        let aid = a.id.asString
-                        if manualSet.contains(aid) || a.status.asString == "fighting" { continue }
+                        let aid = a.fieldString("id")
+                        if manualSet.contains(aid) { continue }
                         if autoArmies[aid].nextTick.asInt > tickNow { continue }
                         let trStatus = posRecords[aid].status.optionalString ?? "arrived"
                         if trStatus != "moving" && picked.insert(aid).inserted {
@@ -660,18 +662,33 @@ public enum ArmyOrders {
         guard let bridge = Armies.bridge else { return }
         let g = bridge.graph, state = r.armyAutonomy, geo = Profile.measure("o.geo") { geography(r, bridge) }, tick = r.clock.tick.asInt
         let batchSoA = WorldSoA(r)
-        let space = Profile.measure("t.space") { Armies.space(r) }, held = Set(r.forceContacts.pairs.asArray.flatMap { [$0.a.asString, $0.b.asString] })
+        let space = Profile.measure("t.space") { Armies.space(r) }
+        let held: Set<String>
+        if r.forceContacts.pairs.length == 0 {
+            held = []
+        } else {
+            var hSet = Set<String>()
+            for c in r.forceContacts.pairs.asArray {
+                hSet.insert(c.fieldString("a"))
+                hSet.insert(c.fieldString("b"))
+            }
+            held = hSet
+        }
         let ports = portProvinceIds(r)
-        // Only the states of this batch's armies (v15.0.0：单次构建 warNationIds、garrisonCount、nationTroops、headingOf 与 guardingCap 共享索引！).
+        // Only the states of this batch's armies (v15.0.0/v30.0.0：无战跳过 warNationIds 构建，单遍 fieldString/fieldNumber 索引！).
+        let hasAnyWarGlobal = batchSoA.warCount > 0
         var warIdToNation = [Int: String]()
         var warNationToId = [String: Int]()
-        for row in r.nativeWars.nationIds.asArray {
-            let sid = row[0].asInt, nid = row[1].asString
-            if warIdToNation[sid] == nil { warIdToNation[sid] = nid }
-            if warNationToId[nid] == nil { warNationToId[nid] = sid }
+        if hasAnyWarGlobal {
+            for row in r.nativeWars.nationIds.asArray {
+                let sid = row[0].asInt, nid = row[1].asString
+                if warIdToNation[sid] == nil { warIdToNation[sid] = nid }
+                if warNationToId[nid] == nil { warNationToId[nid] = sid }
+            }
         }
         var enemyMaps = [String: [(nation: String, campaign: Int)]]()
         func enemiesOf(_ n: String) -> [(nation: String, campaign: Int)] {
+            if !hasAnyWarGlobal { return [] }
             if let v = enemyMaps[n] { return v }
             let v = enemies(r, n, idToNation: warIdToNation, nationToId: warNationToId, soa: batchSoA)
             enemyMaps[n] = v
@@ -686,26 +703,27 @@ public enum ArmyOrders {
             let cityProvIdx = cachedCityProvinceIndex(r, provinceAt: provinceAt)
             for n in r.world.nations.asArray {
                 if let capCid = n.capitalId.optionalString, let pi = cityProvIdx[capCid] {
-                    nationCapProvIdx[n.id.asString] = pi
+                    nationCapProvIdx[n.fieldString("id")] = pi
                 }
             }
         }
         var stagingPostsCache = [String: [Int]]()
+        let stateArmiesObj = state.armies
         var armyById = [String: JS](minimumCapacity: r.world.armies.length)
         var batchGarrisonCount = [String: Int]()
         var batchNationTroops = [String: Double]()
         var batchHeadingOf = [String: [String: Double]]()
         var batchGuardingTarget = [String: Set<String>]() // nation|targetId -> armyIds
         for x in r.world.armies.asArray {
-            let xid = x.id.asString
+            let xid = x.fieldString("id")
             if armyById[xid] == nil { armyById[xid] = x }
-            let xt = x.troops.asNumber
-            if xt > 0 && x.status.asString != "destroyed" {
-                let xn = x.nationId.asString
+            let xt = x.fieldNumber("troops")
+            if xt > 0 && x.fieldString("status") != "destroyed" {
+                let xn = x.fieldString("nationId")
                 batchNationTroops[xn, default: 0] += xt
-                let xrow = state.armies[xid]
+                let xrow = stateArmiesObj[xid]
                 if let gid = xrow.garrisonId.optionalString { batchGarrisonCount[gid, default: 0] += 1 }
-                if let tid = xrow.targetId.optionalString {
+                if hasAnyWarGlobal, let tid = xrow.targetId.optionalString {
                     batchHeadingOf[xn, default: [:]][tid, default: 0] += xt
                     if xrow.decision.optionalString == "guarding" {
                         batchGuardingTarget[xn + "|" + tid, default: []].insert(xid)
@@ -713,11 +731,23 @@ public enum ArmyOrders {
                 }
             }
         }
-        var spaceById = [String: Armies.Located](minimumCapacity: space.count); for v in space where spaceById[v.army.id.asString] == nil { spaceById[v.army.id.asString] = v }
+        var spaceById = [String: Armies.Located](minimumCapacity: space.count)
         var presentAt = [String: [JS]]()
-        for v in space { if let pid = v.province?.id.asString { presentAt[pid, default: []].append(v.army) } }
-        let manual = Set(r.voyages.manualArmies.asArray.map(\.asString))
-        var ownedBy = [String: [Int]](); for (i, p) in provinceList.enumerated() { ownedBy[p.controller.asString, default: []].append(i) }
+        for v in space {
+            let aid = v.army.fieldString("id")
+            if spaceById[aid] == nil { spaceById[aid] = v }
+            if let pid = v.province?.fieldString("id") { presentAt[pid, default: []].append(v.army) }
+        }
+        let manual = r.voyages.manualArmies.length == 0 ? Set<String>() : Set(r.voyages.manualArmies.asArray.map(\.asString))
+        var ownedBy = [String: [Int]](minimumCapacity: batchSoA.nationCount)
+        for i in 0..<batchSoA.provinceCount {
+            let cIdx = Int(batchSoA.provController[i])
+            if cIdx >= 0 && cIdx < batchSoA.nationIds.count {
+                ownedBy[batchSoA.nationIds[cIdx], default: []].append(i)
+            } else {
+                ownedBy[provinceList[i].fieldString("controller"), default: []].append(i)
+            }
+        }
         var bordersOf = [String: [Int]](), lostOf = [String: [Int]]()
         var landBorderEnemiesOf = [String: Set<String>]()
         // App worlds: troops each state already has marching on each province (pre-indexed once per batch).

@@ -131,14 +131,30 @@ enum ArmyLedger {
         }
         let book = r.regimes.campaigns, day = r.world.day.asNumber
         var fighting = [String: (province: JS, armies: [JS])]()
-        for v in space where v.army.status.asString == "fighting" {
+        for v in space where v.army.fieldString("status") == "fighting" {
             guard let p = v.province else { continue }
-            fighting[p.id.asString, default: (p, [])].armies.append(v.army)
+            fighting[p.fieldString("id"), default: (p, [])].armies.append(v.army)
         }
-        let capitals = Set(r.world.nations.asArray.compactMap { n -> String? in
-            guard let cid = n.capitalId.optionalString else { return nil }
-            return r.world.cities.asArray.first { $0.id.optionalString == cid }?.provinceId.optionalString
-        })
+        if fighting.isEmpty && book.active.objectCount == 0 { return }
+        // v30.0.0：彻底消除每步 O(N×C) 全城扫描（27国×528城=14,256次查表/步！），仅在确需判定都城保卫战播报时 O(C+N) 惰性构建。
+        var lazyCapitals: Set<String>? = nil
+        func isCapitalProv(_ pid: String) -> Bool {
+            if let caps = lazyCapitals { return caps.contains(pid) }
+            let citiesArr = r.world.cities.asArray
+            var cityProv = [String: String](minimumCapacity: citiesArr.count)
+            for c in citiesArr {
+                let cid = c.fieldString("id")
+                if !cid.isEmpty { cityProv[cid] = c.fieldString("provinceId") }
+            }
+            var caps = Set<String>()
+            for n in r.world.nations.asArray {
+                if let cid = n.capitalId.optionalString, let cpid = cityProv[cid], !cpid.isEmpty {
+                    caps.insert(cpid)
+                }
+            }
+            lazyCapitals = caps
+            return caps.contains(pid)
+        }
         for pid in fighting.keys.sorted() {
             let (p, armies) = fighting[pid]!
             let c: JS
@@ -155,15 +171,14 @@ enum ArmyLedger {
             c.last = JS(day)
             var ids = Set(c.armies.asArray.map(\.asString)), states = Set(c.states.asArray.map(\.asString))
             for a in armies {
-                if ids.insert(a.id.asString).inserted { c.armies.push(a.id.clone()) }
-                if states.insert(a.nationId.asString).inserted { c.states.push(a.nationId.clone()) }
+                if ids.insert(a.fieldString("id")).inserted { c.armies.push(a.id.clone()) }
+                if states.insert(a.fieldString("nationId")).inserted { c.states.push(a.nationId.clone()) }
             }
-            let troops = armies.reduce(0.0) { $0 + $1.troops.asNumber }
+            let troops = armies.reduce(0.0) { $0 + $1.fieldNumber("troops") }
             if troops > c.peak.asNumber { c.peak = JS(troops) }
             // 仅真正的大规模会战或都城保卫战记入史册播报，且全局冷却 ≥ 120 日，彻底消除「第1次某某战役」低质刷屏。
-            let isMajor = c.peak.asNumber >= 24_000 || (capitals.contains(pid) && c.peak.asNumber >= 12_000) || c.armies.length >= 4
             let lastDay = book.lastAnnouncedDay.optionalNumber ?? -999
-            if isMajor && !c.announced.isTruthy && (day - lastDay) >= 120 {
+            if !c.announced.isTruthy && (day - lastDay) >= 120 && (c.peak.asNumber >= 24_000 || c.armies.length >= 4 || (c.peak.asNumber >= 12_000 && isCapitalProv(pid))) {
                 c.announced = JS(true)
                 book.lastAnnouncedDay = JS(day)
                 let stList = c.states.asArray.map(\.asString).sorted()

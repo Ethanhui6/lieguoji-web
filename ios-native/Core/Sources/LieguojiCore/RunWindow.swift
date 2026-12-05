@@ -475,10 +475,14 @@ public enum RunWindow {
         let soa = existingSoA ?? WorldSoA(r)
         var moving = Profile.measure("m.forces") { bridge.forces(r, soa: soa) }
         var activeArmyIds = Set<String>()
-        var before = [String: ArmyTravel]()
-        for m in moving where m.travel.status != .arrived && m.travel.status != .halted {
-            if m.kind == .army { activeArmyIds.insert(m.id) }
-            before[m.id + (m.kind == .army ? "|a" : "|f")] = m.travel
+        // v30.0.0：ContactMotion.advance 严格保持 moving 数组下标序，用紧凑索引列表取代字典与每军 "|a" 字符串拼接，m.write 仅扫活跃行军单位！
+        var activeMovers = [(idx: Int, prev: ArmyTravel)]()
+        for idx in moving.indices {
+            let m = moving[idx]
+            if m.travel.status != .arrived && m.travel.status != .halted {
+                if m.kind == .army { activeArmyIds.insert(m.id) }
+                activeMovers.append((idx, m.travel))
+            }
         }
         let tEntry = Profile.mark()
         var entry = [String: (nationIdx: Int, anchorIdx: Int, retreating: Bool, sea: Bool, base: Double, unit: Double)]()
@@ -539,48 +543,78 @@ public enum RunWindow {
         })
         let previous = Profile.measure("m.contacts") { bridge.contacts(r) }
         let out = Profile.measure("m.advance") { ContactMotion(graph: g).advance(&moving, previous: previous, seconds: seconds, rules: rules, stopAtEvent: true, known: Daily.knownFrame(r, moving.count)) }
-        if !before.isEmpty {
-            Profile.measure("m.write") { for m in moving {
-                let key = m.id + (m.kind == .army ? "|a" : "|f")
-                guard let was = before[key], was != m.travel else { continue }
-                let book = m.kind == .army ? r.armyPositions : r.fleetPositions
-                let t = book.records[m.id].shallowClone()
-                // 行军只会改动段号、段内位置、是否过门与状态：起点、路径与终点不变时只写这四项（整条路径每次重建是多余的分配）。
-                if was.origin == m.travel.origin && was.nodes == m.travel.nodes && was.destination == m.travel.destination { bridge.writeProgress(m.travel, to: t) }
-                else { bridge.write(m.travel, to: t) }
-                book.records[m.id] = t
-                // 新记录的解析结果与所在格已知：先存入缓存，下一次读取不必重新解析、定位。
-                bridge.remember(t, m.travel)
-                if m.kind == .army { Armies.spaceCache[m.id] = (t, g.location(m.travel).cell) }
-            } }
+        if !activeMovers.isEmpty {
+            Profile.measure("m.write") {
+                for item in activeMovers {
+                    let m = moving[item.idx]
+                    if item.prev == m.travel { continue }
+                    let book = m.kind == .army ? r.armyPositions : r.fleetPositions
+                    let t = book.records[m.id].shallowClone()
+                    // 行军只会改动段号、段内位置、是否过门与状态：起点、路径与终点不变时只写这四项（整条路径每次重建是多余的分配）。
+                    if item.prev.origin == m.travel.origin && item.prev.nodes == m.travel.nodes && item.prev.destination == m.travel.destination {
+                        bridge.writeProgress(m.travel, to: t)
+                    } else {
+                        bridge.write(m.travel, to: t)
+                    }
+                    book.records[m.id] = t
+                    // 新记录的解析结果与所在格已知：先存入缓存，下一次读取不必重新解析、定位。
+                    bridge.remember(t, m.travel)
+                    if m.kind == .army { Armies.spaceCache[m.id] = (t, g.location(m.travel).cell) }
+                }
+            }
         }
-        r.forceContacts.pairs = .array(out.contacts.map(ForceBridge.json))
-        let space = Profile.measure("m.space") { Armies.space(r) }
+        if !out.contacts.isEmpty || r.forceContacts.pairs.length != 0 {
+            r.forceContacts.pairs = .array(out.contacts.map(ForceBridge.json))
+        }
+        let armiesArr = r.world.armies.asArray
+        let hasHeld = !out.held.isEmpty
+        var hasRetreating = false
+        for a in armiesArr where a.fieldNumber("troops") > 0 {
+            if a.fieldString("status") == "retreating" { hasRetreating = true; break }
+        }
+        let needCampaigns = ArmyLedger.on && !r.regimes.isNull && (hasHeld || (!r.regimes.campaigns.isNull && r.regimes.campaigns.active.objectCount > 0))
+        let space: [Armies.Located]? = (hasRetreating || needCampaigns) ? Profile.measure("m.space") { Armies.space(r) } : nil
         let tPost = Profile.mark()
         var safe = Set<String>()
         // The states standing (not retreating) in each province, read once for the retreaters' check (skip when no retreating army exists).
-        let hasStoppedRetreater = space.contains {
-            $0.army.fieldString("status") == "retreating" && ($0.travel.fieldString("status") == "arrived" || $0.travel.fieldString("status") == "halted")
-        }
-        if hasStoppedRetreater {
-            var standing = [String: Set<Int>]()
-            for v in space where v.army.fieldString("status") != "retreating" {
-                if let pid = v.province?.fieldString("id"), let ni = soa.nationIndex[v.army.fieldString("nationId")] { standing[pid, default: []].insert(ni) }
+        if hasRetreating, let space {
+            let hasStoppedRetreater = space.contains {
+                $0.army.fieldString("status") == "retreating" && ($0.travel.fieldString("status") == "arrived" || $0.travel.fieldString("status") == "halted")
             }
-            for v in space where v.army.fieldString("status") == "retreating" && (v.travel.fieldString("status") == "arrived" || v.travel.fieldString("status") == "halted") {
-                guard let p = v.province else { continue }
-                let mineStr = v.army.fieldString("nationId")
-                guard let mine = soa.nationIndex[mineStr], let ctrl = soa.nationIndex[p.fieldString("controller")], soa.hasAccess(mine, ctrl) else { continue }
-                if !(standing[p.fieldString("id")] ?? []).contains(where: { soa.isAtWar(mine, $0) }) { safe.insert(v.army.fieldString("id")) }
+            if hasStoppedRetreater {
+                var standing = [String: Set<Int>]()
+                for v in space where v.army.fieldString("status") != "retreating" {
+                    if let pid = v.province?.fieldString("id"), let ni = soa.nationIndex[v.army.fieldString("nationId")] { standing[pid, default: []].insert(ni) }
+                }
+                for v in space where v.army.fieldString("status") == "retreating" && (v.travel.fieldString("status") == "arrived" || v.travel.fieldString("status") == "halted") {
+                    guard let p = v.province else { continue }
+                    let mineStr = v.army.fieldString("nationId")
+                    guard let mine = soa.nationIndex[mineStr], let ctrl = soa.nationIndex[p.fieldString("controller")], soa.hasAccess(mine, ctrl) else { continue }
+                    if !(standing[p.fieldString("id")] ?? []).contains(where: { soa.isAtWar(mine, $0) }) { safe.insert(v.army.fieldString("id")) }
+                }
             }
         }
-        for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
-            let id = a.id.asString
-            let was = a.status.asString
-            a.status = JS.str(safe.contains(id) ? "idle" : was == "retreating" ? "retreating" : out.held.contains(key("army", id)) ? "fighting" : "idle")
-            if ArmyLedger.on && was != "fighting" && a.status.asString == "fighting" { ArmyLedger.battle(r, id) }
+        let hasSafe = !safe.isEmpty
+        for a in armiesArr where a.fieldNumber("troops") > 0 {
+            let was = a.fieldString("status")
+            if was == "destroyed" { continue }
+            let id = a.fieldString("id")
+            let next: String
+            if hasSafe && safe.contains(id) {
+                next = "idle"
+            } else if was == "retreating" {
+                next = "retreating"
+            } else if hasHeld && out.held.contains(key("army", id)) {
+                next = "fighting"
+            } else {
+                next = "idle"
+            }
+            if next != was {
+                a.status = JS.str(next)
+            }
+            if ArmyLedger.on && was != "fighting" && next == "fighting" { ArmyLedger.battle(r, id) }
         }
-        if ArmyLedger.on { ArmyLedger.campaigns(r, space) }
+        if needCampaigns, let space { ArmyLedger.campaigns(r, space) }
         Vassals.bump(r.armyPositions); Vassals.bump(r.fleetPositions)
         Profile.since("m.post", tPost)
         if let p = out.positions { Profile.measure("m.seed") { Daily.seedFrame(r, moving.count, (out.contacts, out.held, p)) } }

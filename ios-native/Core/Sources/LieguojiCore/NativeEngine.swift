@@ -26,19 +26,18 @@ public final class NativeEngine {
     /// v25.0.0：LZ4 压缩态静态几何块缓存（云端 LGST v2 / 本机含图 LGST v3，仅 ~4–5MB RAM，将自动存盘耗时直降 80%+ 且零 66MB JSON 峰值！）。
     private var cachedComputeStaticsCompressed: (data: Data, isCompressed: Bool)?
     private var cachedFullStaticsCompressed: (data: Data, isCompressed: Bool)?
-    /// v13.0.0/v24.0.0：国家科技/工业/空优/综合国力缓存（全模式每 5 日或格局变动刷新，大幅降低本机与推流 `gameState` 耗时）。
-    var nationTechCache: (key: Int, rows: [String: (milTech: Int, navTech: Int, ic: Int, airPower: Int, doctrine: String, compositePower: Double, quality: Double)])?
-    /// v24.0.0：国家静态展示元数据缓存（政体/文化/风格/共和标志/战神光环/现任统帅/兵种译名），每 3 日或格局变动刷新。
-    var nationDisplayCache: (key: Int, rows: [String: (culture: String?, polity: String?, styleId: String, isRepublican: Bool, warGodText: String?, activeCmd: Regimes.ActiveCommander?)], branchLabels: [String: String])?
+    /// v13.0.0/v24.0.0/v30.0.0：国家科技/工业/空优/综合国力缓存（附按国内容指纹 `techSig`，供 `armyViewCache` 跨越 5 日周期零误失命中！）。
+    var nationTechCache: (key: Int, rows: [String: (milTech: Int, navTech: Int, ic: Int, airPower: Int, doctrine: String, compositePower: Double, quality: Double, techSig: UInt64)])?
+    /// v24.0.0/v30.0.0：国家静态展示元数据缓存（附按国内容指纹 `dispSig`，供 `armyViewCache` 跨越 3 日周期零误失命中！）。
+    var nationDisplayCache: (key: Int, rows: [String: (culture: String?, polity: String?, styleId: String, isRepublican: Bool, warGodText: String?, activeCmd: Regimes.ActiveCommander?, dispSig: UInt64)], branchLabels: [String: String])?
     /// v24.0.0：行军航路契约 O(1) 缓存（沿同路径同一 leg 推进时免重复提取折点与哈希）。
     var pathContractCache: [String: (recId: ObjectIdentifier, leg: Int, spdBucket: Int, hash: UInt32, speed: Float, points: [Float])] = [:]
-    /// v25.0.0 / v28.0.0 / v29.0.0：驻防静止军团视图静态键 + 数值增量修补缓存项（静止军团仅兵员/士气/补给变动时直接原位修补 6 个数值字段，零重建、零 27 字段结构体构造与 ARC 拷贝！）。
+    /// v25.0.0 / v28.0.0 / v29.0.0 / v30.0.0：驻防静止军团视图静态键（按国真实内容指纹 `nationViewSig` 取代 3/5 日周期键，命中率由 ~53% 跃升至 ~98%+！）+ 数值增量修补缓存项。
     struct ArmyViewStaticKey: Equatable {
         let travelId: ObjectIdentifier
         let cell: Int
         let packedStatic: UInt64
-        let dispKey: Int
-        let techCacheKey: Int
+        let nationViewSig: UInt64
         let nationIdx: Int
         let landDays: Int
         let cmdPersonId: Int

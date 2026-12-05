@@ -561,7 +561,7 @@ extension NativeEngine {
         let nationRows = nations.enumerated().map { i, n -> GameState.Nation in
             let id = n.fieldString("id")
             // Identity for the map legend: states founded during play are not in the opening map.
-            let civ = civNations[id], color = n.color.optionalString ?? "#999999"
+            let civ = civNations[id], color = n.optFieldString("color") ?? "#999999"
             let lineHex: String
             if let hit = engineLineColorCache[color] {
                 lineHex = hit
@@ -573,12 +573,12 @@ extension NativeEngine {
             let rawEnemies = enemies[i]
             let sortedEnemies = rawEnemies.count <= 1 ? rawEnemies : Array(Set(rawEnemies)).sorted()
             var x = GameState.Nation(provinces: ownCount[i], cities: cityCount[i], population: Int(population[i]), grain: grain[i], troops: Int(troops[i]),
-                                     gold: finNations[id].gold.optionalNumber ?? 0, destiny: dstNations[id].destiny.optionalNumber ?? 0,
+                                     gold: finNations[id].optFieldNumber("gold") ?? 0, destiny: dstNations[id].optFieldNumber("destiny") ?? 0,
                                      enemies: sortedEnemies, alive: ownCount[i] > 0)
-            x.id = id; x.name = n.name.optionalString; x.color = color; x.line = lineHex
+            x.id = id; x.name = n.optFieldString("name"); x.color = color; x.line = lineHex
             // A state with no land has no capital left to mark.
-            x.capital = ownCount[i] > 0 ? n.capitalId.optionalString.flatMap { cityIndex[$0] } ?? -1 : -1
-            x.culture = civ.cultureId.optionalString ?? ""; x.polity = civ.polity.optionalString ?? ""; x.religion = civ.religionId.optionalString ?? ""
+            x.capital = ownCount[i] > 0 ? n.optFieldString("capitalId").flatMap { cityIndex[$0] } ?? -1 : -1
+            x.culture = civ.optFieldString("cultureId") ?? ""; x.polity = civ.optFieldString("polity") ?? ""; x.religion = civ.optFieldString("religionId") ?? ""
             if appTechActive {
                 if useCachedTech, let c = nationTechCache?.rows[id] {
                     x.milTech = c.milTech
@@ -797,10 +797,17 @@ extension NativeEngine {
         }
         let armyRows = space.map { v -> GameState.Army in
             let a = v.army, id = a.fieldString("id"), nid = a.fieldString("nationId")
-            let travelStatus = v.travel.fieldString("status")
+            let travelObjId = ObjectIdentifier(v.travel)
+            let prevHit = armyViewCache[id]
+            let travelStatus: String
+            if UnitKinds.enabled, let prev = prevHit, prev.key.travelId == travelObjId {
+                travelStatus = prev.key.travelStatus
+            } else {
+                travelStatus = v.travel.fieldString("status")
+            }
             let moving = travelStatus == "moving"
             let statusStr = a.fieldString("status")
-            let unitKey = unitsObj[id].optionalString ?? "Infantry"
+            let unitKey = unitsObj.optFieldString(id) ?? "Infantry"
             let provIdx: Int
             if let gp = graphProvinces, v.cell >= 0 && v.cell < gp.count {
                 let q = Int(gp[v.cell])
@@ -810,23 +817,21 @@ extension NativeEngine {
             }
             let nationIdxVal = ni[nid] ?? -1
             let safeTroops = max(0, Int(exactly: a.fieldNumber("troops").rounded()) ?? 0)
-            let rawSupply = a.supplies.optionalNumber ?? 100
-            let morale = a.morale.optionalNumber ?? 80
+            let rawSupply = a.optFieldNumber("supplies") ?? 100
+            let morale = a.optFieldNumber("morale") ?? 80
             let safeSupplies = rawSupply.isFinite ? Int(min(100, max(0, rawSupply.rounded()))) : 100
             let safeMorale = morale.isFinite ? Int(min(100, max(0, morale.rounded()))) : 80
             let autoRow = armyAutoArmies[id]
-            let orderDec = autoRow.decision.optionalString ?? ""
-            let autoReason = (!moving && !slim) ? (autoRow.reason.optionalString ?? "") : ""
+            let orderDec = autoRow.optFieldString("decision") ?? ""
+            let autoReason = (!moving && !slim) ? (autoRow.optFieldString("reason") ?? "") : ""
             let isManual = hasManualArmies && manualArmies.contains(id)
             let isReorg = hasReorg && !reorgActive[id].isNull
             let missionStr = hasMissions ? (missionOf[id] ?? "") : ""
-            let rawFull = tacticsForces[id].fullStrength.optionalNumber ?? Double(safeTroops)
+            let rawFull = tacticsForces[id].optFieldNumber("fullStrength") ?? Double(safeTroops)
             let fullVal = max(safeTroops, Int(exactly: rawFull.rounded()) ?? safeTroops)
             let clashHit = clash.isEmpty ? nil : clash[Daily.key("army", id)]
 
-            // v25.0.0 / v28.0.0 / v29.0.0：静止本国驻军零构造内联比对 + 数值增量原位修补快路径（兵员/士气/补给变动时亦免全量重建！）
-            let travelObjId = ObjectIdentifier(v.travel)
-            let prevHit = armyViewCache[id]
+            // v25.0.0 / v28.0.0 / v29.0.0 / v30.0.0 / v31.0.0：静止本国驻军零构造内联比对 + 数值增量原位修补快路径（零 @dynamicMemberLookup 中间包装！）
             var cacheStaticKey: ArmyViewStaticKey? = nil
             let onOwnLandNow: Bool
             if let soa = stateSoA, provIdx >= 0 && provIdx < soa.provinceCount {
@@ -840,7 +845,7 @@ extension NativeEngine {
                 let cmdRec = hasArmyCommanders ? armyCommandersObj[id] : JS.null
                 let tacRec = hasArmyTactics ? armyTacticsObj[id] : JS.null
                 let grp = (!slim && hasGroups) ? armyGroupsMap[id] : nil
-                let vetBattles: Double = (!slim && hasRecords) ? (recordObj[id].battles.optionalNumber ?? 0) : 0
+                let vetBattles: Double = (!slim && hasRecords) ? (recordObj[id].optFieldNumber("battles") ?? 0) : 0
                 let vetRank: Int
                 if hasRecords && !slim {
                     vetRank = vetBattles >= 12 ? 3 : (vetBattles >= 6 ? 2 : (vetBattles >= 2 ? 1 : 0))
@@ -855,9 +860,9 @@ extension NativeEngine {
                 if isManual { packedStatic |= (UInt64(1) << 25) }
                 if isReorg { packedStatic |= (UInt64(1) << 26) }
                 if seaCutVal { packedStatic |= (UInt64(1) << 27) }
-                let brStr = hasArmyBranches ? (armyBranchesObj[id].optionalString ?? "") : ""
-                let fmStr = !tacRec.isNull ? (tacRec.formation.optionalString ?? "") : ""
-                let foStr = !tacRec.isNull ? (tacRec.order.optionalString ?? "") : ""
+                let brStr = hasArmyBranches ? (armyBranchesObj.optFieldString(id) ?? "") : ""
+                let fmStr = !tacRec.isNull ? (tacRec.optFieldString("formation") ?? "") : ""
+                let foStr = !tacRec.isNull ? (tacRec.optFieldString("order") ?? "") : ""
                 let bKind = bInfo?.kind ?? ""
                 let bName = bInfo?.name ?? ""
                 let cmdPid = !cmdRec.isNull ? cmdRec.fieldInt("personId") : 0

@@ -681,7 +681,7 @@ public enum RunWindow {
                         sieges: r.occupation.sieges.length,
                         armies: r.world.armies.length,
                         nations: r.world.nations.length,
-                        wars: r.world.statecraft.relations.asArray.reduce(0) { $1.fieldString("status") == "war" ? $0 + 1 : $0 }
+                        wars: boundarySoA?.warCount ?? r.world.statecraft.relations.asArray.reduce(0) { $1.fieldString("status") == "war" ? $0 + 1 : $0 }
                     ) : nil
                     let stampHit = (curStamp != nil && occupyStamp?.run.ref === r && occupyStamp?.stamp == curStamp)
                     if !stampHit {
@@ -691,7 +691,9 @@ public enum RunWindow {
                         occupyStamp = curStamp.map { (WeakBox(r), $0) }
                     }
                     Profile.measure("w.frame") { Daily.reconcileAttackClock(r, Daily.frame(r, soa: getBoundarySoA()).eligible, now: now) }
-                    let due = r.forceClock.deadlines.objectEntries.filter { $0.1.asNumber <= now }.map(\.0).sorted { $0.utf16.lexicographicallyPrecedes($1.utf16) }
+                    let due: [String] = r.forceClock.deadlines.objectCount == 0
+                        ? []
+                        : r.forceClock.deadlines.objectEntries.filter { $0.1.asNumber <= now }.map(\.0).sorted { $0.utf16.lexicographicallyPrecedes($1.utf16) }
                     if !due.isEmpty {
                         for k in due { reschedule(r, k, now: now) }
                         let out = Profile.measure("w.volley") { volley(r, due: due) }

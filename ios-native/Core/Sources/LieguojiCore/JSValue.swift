@@ -194,6 +194,15 @@ public final class JS: CustomStringConvertible {
         if case .bool(let b) = v.storage { return b }
         return v.isTruthy
     }
+    /// v31.0.0：零 JS.null 包装的直查可选字段（与 `self[key].optionalString` / `optionalNumber` 完全等价）
+    public func optFieldString(_ key: String) -> String? {
+        guard case .object(let o) = storage, let v = o.values[key], case .string(let s) = v.storage else { return nil }
+        return s
+    }
+    public func optFieldNumber(_ key: String) -> Double? {
+        guard case .object(let o) = storage, let v = o.values[key], case .number(let n) = v.storage else { return nil }
+        return n
+    }
     public func setNum(_ key: String, _ value: Double) {
         self[key] = JS.num(value)
     }

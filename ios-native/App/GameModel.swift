@@ -2194,13 +2194,20 @@ import LieguojiCore
             if self.remoteAddress == nil {
                 await self.native.clearStaleRemoteFlagsForLocalPlay()
             }
-            self.nativeRevision = await self.native.currentRevision
+            let startupRevision = await self.native.currentRevision
+            guard !Task.isCancelled, self.loopToken == token, self.playing, self.phase == .playing, self.worldEpoch == epoch else { return }
+            self.nativeRevision = startupRevision
             if self.remoteAddress != nil, await self.native.isRemoteStreamReady {
-                self.remotePushActive = await self.native.serverSupportsPush
+                let pushReady = await self.native.serverSupportsPush
+                guard !Task.isCancelled, self.loopToken == token, self.playing, self.phase == .playing, self.worldEpoch == epoch else { return }
+                self.remotePushActive = pushReady
                 await self.syncRemoteStream(resetEpoch: true)
             } else {
                 self.remotePushActive = false
             }
+            // v31.0.0：在任意 await 之后、认领 advanceOwnership.begin 之前再次强制验权，
+            // 杜绝已取消的旧 play() 协程在恢复瞬间抢占 producer 票据，误杀随后发起的 stepOnce() 单步回包！
+            guard !Task.isCancelled, self.loopToken == token, self.playing, self.phase == .playing, self.worldEpoch == epoch else { return }
             var revision = self.nativeRevision
             var ticket = self.advanceOwnership.begin(world: epoch)
             var nilRetries = 0
@@ -2326,8 +2333,10 @@ import LieguojiCore
                         ahead = nil
                         nilRetries += 1
                         if nilRetries <= 6, !Task.isCancelled, self.loopToken == token, self.playing, self.phase == .playing, self.worldEpoch == epoch {
-                            self.nativeRevision = await self.native.currentRevision
-                            revision = self.nativeRevision
+                            let latestRev = await self.native.currentRevision
+                            guard !Task.isCancelled, self.loopToken == token, self.playing, self.phase == .playing, self.worldEpoch == epoch else { return }
+                            self.nativeRevision = latestRev
+                            revision = latestRev
                             ticket = self.advanceOwnership.begin(world: epoch)
                             try? await Task.sleep(nanoseconds: 35_000_000)
                             continue

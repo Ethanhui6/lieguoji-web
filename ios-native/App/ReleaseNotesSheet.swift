@@ -4,6 +4,9 @@ import SwiftUI
 /// What changed in each version, newest first.
 struct ReleaseNotesSheet: View {
     static let notes: [(version: String, lines: [String])] = [
+        ("30.0.1", [
+            "【Stage H 门禁测试校准】移除 `V300StageHPerformanceTests` 中对只读计算属性 `ArmyLedger.on` 的多余赋值（改为断言校验），确保全套 388 项 Core 单测、`LieguojiBench` 压测、未签名 IPA 打包与模拟器巡检全绿通过。",
+        ]),
         ("30.0.0", [
             "【核心推演 Stage H · 根治五大隐藏高频热点（100% 保持确定性与 Golden 逐位一致）】基于 `v29.0.0` 全链路子段计时剖面，精准击破五大高收益底层瓶颈：① 彻底修复 `ArmyLedger.campaigns` 每步 `RunWindow.motion` 均执行 `O(N×C)` 全城线性扫描（27国×528城 = 14,256次查表/步）的隐蔽性能黑洞，改为无战事立即空返、仅在确需判定都城保卫战播报时按 `O(C+N)` 惰性建表。",
             "【`RunWindow.motion` 零字典活跃写回 × 军团视图按国内容指纹 `nationViewSig`】`RunWindow.motion` 以紧凑 `activeMovers` 索引数组取代每军 `\"|a\"` 字符串拼接与字典查表、无交锋/无溃退时条件跳过 `Armies.space` 与空接触重写，并跳过 99% 未变军团的 `a.status` 堆分配；`NativeView.gameState` 将 `ArmyViewStaticKey` 的 3/5 日周期键升级为按国真实内容指纹 `nationViewSig`（使静止驻军跨周期命中率从 ~53% 跃升至 ~98%+），同步优化 `s.nations` 避免和平国重复 `Set` 排序。",

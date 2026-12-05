@@ -83,9 +83,7 @@ final class V300StageHPerformanceTests: XCTestCase {
         defer { cleanup() }
         let engine = try makeTestEngine(seed: "v30-campaigns")
         let r = engine.run
-        let wasLedger = ArmyLedger.on
-        ArmyLedger.on = true
-        defer { ArmyLedger.on = wasLedger }
+        XCTAssertTrue(ArmyLedger.on, "enableAppRules 后 ArmyLedger.on 应为 true")
 
         // 无交锋时安全空返
         ArmyLedger.campaigns(r, [])

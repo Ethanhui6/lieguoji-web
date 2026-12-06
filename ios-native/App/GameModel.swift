@@ -1002,6 +1002,9 @@ import LieguojiCore
             controller.strategicFlowKey = ""
             controller.encircledPoints = []
             controller.encircledRevision &+= 1
+            controller.airbases = []
+            controller.airSorties = []
+            controller.airRevision &+= 1
             selectionRTS.reset()
             bannerToast.reset()
             mapOverlay.reset()
@@ -2916,6 +2919,54 @@ import LieguojiCore
         if mapOverlay.encircledArmyCount != encircledPts.count {
             mapOverlay.encircledArmyCount = encircledPts.count
         }
+        // v38.5.5：将实体空军机场航程圈、预警雷达与活跃出击战机编队直传 Metal GPU 渲染层
+        if let meta = map?.meta {
+            let cityByProv = cityByProvCache
+            func airPin(_ p: Int) -> SIMD2<Float>? {
+                guard meta.provinces.indices.contains(p) else { return nil }
+                if let c = cityByProv[p] { return SIMD2(c.x, c.y) }
+                return SIMD2(meta.provinces[p].x, meta.provinces[p].y)
+            }
+            var airBaseItems = [MapRenderer.AirbaseRenderItem]()
+            if let bases = next.airbases, !bases.isEmpty {
+                airBaseItems.reserveCapacity(bases.count)
+                for b in bases {
+                    guard let pt = airPin(b.province), b.range.isFinite, b.range > 4 else { continue }
+                    let c = rgb(b.nation)
+                    airBaseItems.append(MapRenderer.AirbaseRenderItem(
+                        province: b.province,
+                        pos: pt,
+                        color: SIMD4(Float(c.0), Float(c.1), Float(c.2), 1.0),
+                        level: b.level,
+                        radar: b.radar,
+                        rangeWorld: Float(b.range),
+                        superiority: Float(b.superiority)
+                    ))
+                }
+            }
+            var airSortieItems = [MapRenderer.AirSortieRenderItem]()
+            if let sorties = next.airSorties, !sorties.isEmpty {
+                airSortieItems.reserveCapacity(sorties.count)
+                for s in sorties {
+                    guard let p0 = airPin(s.from), let p1 = airPin(s.to) else { continue }
+                    let c = rgb(s.nation)
+                    let phase = Float((s.from &* 31 &+ s.to &* 17 &+ s.nation &* 7) & 0x3FF) / 160.0
+                    airSortieItems.append(MapRenderer.AirSortieRenderItem(
+                        from: p0,
+                        to: p1,
+                        color: SIMD4(Float(c.0), Float(c.1), Float(c.2), 1.0),
+                        kind: s.kind,
+                        intensity: Float(s.intensity),
+                        phase: phase
+                    ))
+                }
+            }
+            if airBaseItems != controller.airbases || airSortieItems != controller.airSorties {
+                controller.airbases = airBaseItems
+                controller.airSorties = airSortieItems
+                controller.airRevision &+= 1
+            }
+        }
         let ports = (next.ports ?? []).map { SIMD2<Float>($0.x, $0.y) }
         if ports != controller.seaPorts { controller.seaPorts = ports }
         let changedForts = next.forts != previous?.forts ? next.forts : nil
@@ -3440,11 +3491,17 @@ import LieguojiCore
         }
         e.declarations = controller.effects.declarations; e.claims = controller.effects.claims; e.peaces = controller.effects.peaces
         // Province battle arrows in the attacker's shallow → deep colour (MaterialManager.UpdateStateColor).
+        // v38.5.5：按有向边去重并剔除极短重叠杂箭，让前线主攻箭线清爽锐利不遮挡军牌。
+        var seenArrowEdges = Set<String>()
         for a in state.arrows ?? [] where a.count == 10 {
             guard let from = Int(exactly: a[0]), let to = Int(exactly: a[1]), let nation = Int(exactly: a[2]),
                   a[4...9].allSatisfy(\.isFinite) else { continue }
+            let key = "\(from)>\(to)"
+            guard seenArrowEdges.insert(key).inserted else { continue }
+            let span = hypot(a[8] - a[4], a[9] - a[5])
+            guard span >= 4.0 else { continue }
             let c = rgb(nation), shallow = NativeEngine.adjustColor(c, -0.05, -0.05), deep = NativeEngine.adjustColor(c, 0.1, 0.05)
-            e.arrows.append(.init(key: "\(from)>\(to)", sx: a[4], sy: a[5], cx: a[6], cy: a[7], ex: a[8], ey: a[9], shallow: shallow, deep: deep))
+            e.arrows.append(.init(key: key, sx: a[4], sy: a[5], cx: a[6], cy: a[7], ex: a[8], ey: a[9], shallow: shallow, deep: deep))
         }
         if let previous {
             let before = Set(previous.wars.map(\.id)), after = Set(state.wars.map(\.id))

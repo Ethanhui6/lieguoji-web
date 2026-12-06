@@ -979,6 +979,7 @@ public enum Daily {
         if appFast {
             Profile.measure("d.merge") { _ = MotionSmoothingV178.advancePendingMerges(r) }
             Profile.measure("d.encircle") { AuthoritativeWorldKernel.applyDailyEncirclementAttrition(r, soa: daySoA, space: daySpace) }
+            Profile.measure("d.air") { AirForceKernel.dailyBridgeTick(r, soa: daySoA) }
         }
         if appFast && r.world.day.asInt % 5 == 0 {
             let liveCount = r.world.armies.asArray.reduce(0) { $0 + ($1.fieldNumber("troops") > 0 && $1.fieldString("status") != "destroyed" ? 1 : 0) }

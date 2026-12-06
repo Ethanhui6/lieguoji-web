@@ -154,6 +154,10 @@ import LieguojiCore
     /// v38.1.7 被合围断补给的军团坐标与风险标记，供 GPU 实例化围困红圈直接渲染。
     var encircledPoints: [SIMD2<Float>] = []
     var encircledRevision: UInt64 = 0 { didSet { if oldValue != encircledRevision { scheduleSync() } } }
+    /// v38.5.5 立体空军机场航程圈、预警雷达扫频与活跃出击编队，直传 Metal GPU Instanced 渲染。
+    var airbases: [MapRenderer.AirbaseRenderItem] = []
+    var airSorties: [MapRenderer.AirSortieRenderItem] = []
+    var airRevision: UInt64 = 0 { didSet { if oldValue != airRevision { scheduleSync() } } }
     /// How long army icons glide to their next positions (the play step interval).
     var tween: Double = 0.3
     /// Troop / ship counts by army or fleet id, shown under the icons when zoomed in.
@@ -571,6 +575,9 @@ struct MapView: UIViewRepresentable {
         private var shownMaritimeOverlayKey: String = ""
         private var shownStrategicFlowKey: String = ""
         private var shownEncircledRevision: UInt64 = 0
+        private var shownAirRevision: UInt64 = 0
+        private var shownAirSelected: Int? = nil
+        private var shownAirViewKey: String = ""
         private var shownWarArrows: Bool = true
         private var shownArmiesRevision = -1
         private var shownEditorRevision = 0
@@ -2258,6 +2265,22 @@ struct MapView: UIViewRepresentable {
                     if !controller.sheetOpen && !mapFrozenForSheet && renderer?.hasActiveGPUFx == true { startLink() }
                     dirty = true
                 }
+            }
+            if !mapFrozenForSheet && (controller.airRevision != shownAirRevision || controller.selectedProvince != shownAirSelected || controller.viewKey != shownAirViewKey) {
+                shownAirRevision = controller.airRevision
+                shownAirSelected = controller.selectedProvince
+                shownAirViewKey = controller.viewKey
+                let emphasizeAir = (controller.viewKey == "military" || controller.viewKey == "air")
+                renderer?.setAirOverlay(
+                    bases: controller.airbases,
+                    sorties: controller.airSorties,
+                    selectedProvince: controller.selectedProvince,
+                    emphasizeAir: emphasizeAir
+                )
+                if !controller.sheetOpen && !mapFrozenForSheet && renderer?.hasActiveGPUAir == true && controller.simDaysPerSecond > 0.001 {
+                    startLink()
+                }
+                dirty = true
             }
             labels?.setSelected(controller.selectedProvince)
             renderer?.metalLabels?.selectedProvince = controller.selectedProvince

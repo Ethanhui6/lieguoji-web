@@ -406,4 +406,279 @@ public enum AirForceKernel {
         }
         return added
     }
+
+    // MARK: - v38.5.5 轻量实战接线桥（零底层重构：仅在 App 近现代航空时代自动同步机场航程、雷达链与活跃战区出击）
+
+    /// 在每日结算中安全刷新近现代各国战略机场、局部制空权与活跃空军出击任务（古代/火器时代 0 开销跳过）。
+    public static func dailyBridgeTick(_ r: JS, soa: WorldSoA) {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
+        let era = HistoricalEra.current(r)
+        guard isAirWarfareEnabled(era: era) else {
+            if !r.regimes.airBases.isNull { r.regimes.airBases = .null }
+            if !r.regimes.airSorties.isNull { r.regimes.airSorties = .null }
+            return
+        }
+        let day = r.world.day.asInt
+        let needsBaseRefresh = r.regimes.airBases.isNull || r.regimes.airBases.objectCount == 0 || (day % 15 == 1)
+        let provs = r.world.provinces.asArray
+        let scale = max(0.001, r.scale.optionalNumber ?? (1000.0 / 1600.0))
+        let mapW = max(200.0, r.world.width.optionalNumber ?? (1000.0 / scale))
+        let rangeScale = (mapW * scale) / 1000.0
+
+        if needsBaseRefresh {
+            var capProvByNation = [String: String]()
+            var cityProvSet = Set<String>()
+            for c in r.world.cities.asArray {
+                let pid = c.fieldString("provinceId")
+                if !pid.isEmpty { cityProvSet.insert(pid) }
+                if c.isCapital.isTruthy {
+                    let nid = c.fieldString("nationId")
+                    if !nid.isEmpty && !pid.isEmpty { capProvByNation[nid] = pid }
+                }
+            }
+            var popByProv = [String: Double](minimumCapacity: provs.count)
+            for sp in r.world.statecraft.provinces.asArray {
+                popByProv[sp.fieldString("provinceId")] = sp.fieldNumber("population")
+            }
+            var provsByNation = [String: [JS]]()
+            for p in provs {
+                let ctrl = p.fieldString("controller")
+                if !ctrl.isEmpty { provsByNation[ctrl, default: []].append(p) }
+            }
+
+            let basesObj = JS.object()
+            let baseRangeBase = (era == .ww1) ? 105.0 : (era == .modern ? 195.0 : 145.0)
+            for n in r.world.nations.asArray {
+                let nid = n.fieldString("id")
+                guard let owned = provsByNation[nid], !owned.isEmpty else { continue }
+                let ic = max(0.0, NuclearWarfare.ic(r, nationId: nid))
+                let airScore = (!r.regimes.hoi4.isNull && !r.regimes.hoi4.nations[nid].isNull)
+                    ? max(0.0, r.regimes.hoi4.nations[nid].airPower.optionalNumber ?? 0.0) : 0.0
+                if owned.count < 2 && ic < 12 && airScore < 10 { continue }
+
+                let maxBases = owned.count >= 18 ? 4 : (owned.count >= 7 ? 3 : (owned.count >= 3 ? 2 : 1))
+                let capPid = capProvByNation[nid]
+                let sortedOwned = owned.sorted { a, b in
+                    let ap = a.fieldString("id"), bp = b.fieldString("id")
+                    if ap == capPid { return true }
+                    if bp == capPid { return false }
+                    let ac = cityProvSet.contains(ap) ? 1 : 0
+                    let bc = cityProvSet.contains(bp) ? 1 : 0
+                    if ac != bc { return ac > bc }
+                    return (popByProv[ap] ?? 0) > (popByProv[bp] ?? 0)
+                }
+
+                // 尽量保持机场空间分散（相距至少 0.65 倍航程），避免所有航程圈挤在同一堆！
+                var chosen = [JS]()
+                let minSpacing = baseRangeBase * rangeScale * 0.58
+                for cand in sortedOwned {
+                    if chosen.count >= maxBases { break }
+                    let cx = cand.center.x.asNumber, cy = cand.center.y.asNumber
+                    let tooClose = chosen.contains { prev in
+                        hypot(prev.center.x.asNumber - cx, prev.center.y.asNumber - cy) < minSpacing
+                    }
+                    if !tooClose || chosen.isEmpty { chosen.append(cand) }
+                }
+
+                let baseLevel = max(1, min(5, 1 + Int((ic / 36.0 + airScore / 30.0).rounded(.down))))
+                let radarLvl = (era == .ww1) ? 0 : max(0, min(3, Int(((ic + airScore) / 55.0).rounded(.down))))
+                for (slotIdx, p) in chosen.enumerated() {
+                    let pid = p.fieldString("id")
+                    let lvl = max(1, baseLevel - (slotIdx == 0 ? 0 : 1))
+                    let aircraft = max(12, min(lvl * 40, Int(Double(lvl * 24) * (0.65 + min(1.0, airScore / 80.0) * 0.65))))
+                    let rangeWorld = baseRangeBase * rangeScale * (0.86 + Double(lvl) * 0.09)
+                    let prevSup = r.regimes.airBases[pid].superiority.optionalNumber ?? 0.55
+                    let b = JS.object()
+                    b.nationId = JS(nid)
+                    b.level = JS(lvl)
+                    b.radar = JS(slotIdx == 0 ? max(1, radarLvl) : radarLvl)
+                    b.aa = JS(min(5, lvl))
+                    b.aircraft = JS(aircraft)
+                    b.range = JS(rangeWorld)
+                    b.superiority = JS(max(0.15, min(0.95, prevSup)))
+                    basesObj[pid] = b
+                }
+            }
+            r.regimes.airBases = basesObj
+        }
+
+        // 每 2 日在交战态下刷新活跃空军出击航线与局部制空权
+        guard soa.warCount > 0 else {
+            if !r.regimes.airSorties.isNull && r.regimes.airSorties.length > 0 {
+                r.regimes.airSorties = .array([])
+            }
+            return
+        }
+        guard day % 2 == 0 || r.regimes.airSorties.isNull else { return }
+
+        let basesObj = r.regimes.airBases
+        guard !basesObj.isNull, basesObj.objectCount > 0 else { return }
+        let provById = Dictionary(uniqueKeysWithValues: provs.map { ($0.fieldString("id"), $0) })
+
+        // 收集活跃交战/围城/前线热点州
+        var hotTargetPids = [String: Int]() // pid -> priority (3=battle, 2=siege, 1=border war front)
+        for sg in r.occupation.sieges.asArray {
+            let pid = sg.fieldString("provinceId")
+            if !pid.isEmpty { hotTargetPids[pid] = max(hotTargetPids[pid] ?? 0, 2) }
+        }
+        for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 && a.fieldString("status") == "fighting" {
+            let pid = a.fieldString("provinceId")
+            if !pid.isEmpty { hotTargetPids[pid] = 3 }
+        }
+        if hotTargetPids.count < 16 {
+            for p in provs {
+                let pid = p.fieldString("id")
+                guard let pi = soa.provIndex[pid] else { continue }
+                let ci = Int(soa.provController[pi])
+                guard ci >= 0 && ci < soa.nationCount && soa.hasAnyWar[ci] != 0 else { continue }
+                let start = soa.adjOffsets[pi], end = soa.adjOffsets[pi + 1]
+                var touchesEnemy = false
+                for eIdx in start..<end {
+                    let nb = Int(soa.adjList[eIdx])
+                    let nci = Int(soa.provController[nb])
+                    if nci >= 0 && soa.isAtWar(ci, nci) { touchesEnemy = true; break }
+                }
+                if touchesEnemy && hotTargetPids[pid] == nil {
+                    hotTargetPids[pid] = 1
+                }
+            }
+        }
+
+        // 整理所有活跃机场条目（按稳定顺序，保证 100% 确定性！）
+        struct BaseRec {
+            let pid: String; let nationId: String; let nationIdx: Int
+            let x: Double; let y: Double; let range: Double; let power: Double
+        }
+        var baseRecs = [BaseRec]()
+        for pid in basesObj.objectKeys.sorted() {
+            let b = basesObj[pid]
+            guard let p = provById[pid] else { continue }
+            let ctrl = p.fieldString("controller")
+            guard let ni = soa.nationIndex[ctrl] else { continue }
+            b.nationId = JS(ctrl)
+            let ac = max(8.0, b.aircraft.optionalNumber ?? 20.0)
+            let rad = 1.0 + (b.radar.optionalNumber ?? 0.0) * 0.22
+            let rng = max(40.0, b.range.optionalNumber ?? (150.0 * rangeScale))
+            baseRecs.append(BaseRec(pid: pid, nationId: ctrl, nationIdx: ni, x: p.center.x.asNumber, y: p.center.y.asNumber, range: rng, power: ac * rad))
+        }
+
+        let sortedTargets = hotTargetPids.keys.sorted { a, b in
+            let pa = hotTargetPids[a] ?? 0, pb = hotTargetPids[b] ?? 0
+            return pa != pb ? pa > pb : a < b
+        }
+
+        var sorties = [JS]()
+        sorties.reserveCapacity(18)
+        var casHitProvs = [(pid: String, attackerId: String, power: Double)]()
+
+        for base in baseRecs {
+            guard soa.hasAnyWar[base.nationIdx] != 0 else { continue }
+            if sorties.count >= 18 { break }
+            var bestTarget: (pid: String, score: Double, kind: Int)? = nil
+            for tPid in sortedTargets {
+                guard let tp = provById[tPid], let tpi = soa.provIndex[tPid] else { continue }
+                let tci = Int(soa.provController[tpi])
+                guard tci >= 0 && tci < soa.nationCount else { continue }
+                let isEnemyLand = soa.isAtWar(base.nationIdx, tci)
+                let isOwnFront = (tci == base.nationIdx) && ((hotTargetPids[tPid] ?? 0) >= 2)
+                guard isEnemyLand || isOwnFront else { continue }
+                let dist = hypot(tp.center.x.asNumber - base.x, tp.center.y.asNumber - base.y)
+                guard dist > 6.0 && dist <= base.range * 1.12 else { continue }
+                let prio = Double(hotTargetPids[tPid] ?? 1)
+                let sc = prio * 100.0 - dist * 0.15 + (isEnemyLand ? 25.0 : 0.0)
+                let kind: Int = isOwnFront ? 0 : (prio >= 2.0 ? 1 : 2)
+                if bestTarget == nil || sc > bestTarget!.score {
+                    bestTarget = (tPid, sc, kind)
+                }
+            }
+            guard let target = bestTarget, let tp = provById[target.pid] else { continue }
+
+            // 计算目标空域局部制空权（我方航程内机场总战力 vs 敌方航程内机场总战力）
+            let tx = tp.center.x.asNumber, ty = tp.center.y.asNumber
+            var friendlyPow = base.power, enemyPow = 0.0
+            for other in baseRecs where other.pid != base.pid {
+                let d = hypot(other.x - tx, other.y - ty)
+                guard d <= other.range * 1.15 else { continue }
+                if other.nationIdx == base.nationIdx { friendlyPow += other.power * 0.7 }
+                else if soa.isAtWar(base.nationIdx, other.nationIdx) { enemyPow += other.power }
+            }
+            let sup = friendlyPow / max(1.0, friendlyPow + enemyPow)
+            basesObj[base.pid].superiority = JS((sup * 100.0).rounded() / 100.0)
+
+            let s = JS.object()
+            s.from = JS(base.pid)
+            s.to = JS(target.pid)
+            s.nationId = JS(base.nationId)
+            s.kind = JS(target.kind)
+            s.intensity = JS(max(0.35, min(1.0, 0.45 + sup * 0.55)))
+            sorties.append(s)
+
+            if target.kind >= 1 && sup >= 0.48 {
+                casHitProvs.append((target.pid, base.nationId, sup))
+            }
+        }
+        r.regimes.airSorties = .array(sorties)
+
+        // 每 4 日将实战制空与近距支援 CAS 温和回馈到前线敌军士气/补给，让空军优势真正改变战局！
+        if day % 4 == 0 && !casHitProvs.isEmpty {
+            let hitByProv = Dictionary(casHitProvs.map { ($0.pid, ($0.attackerId, $0.power)) }, uniquingKeysWith: { a, b in a.1 >= b.1 ? a : b })
+            for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" {
+                let pid = a.fieldString("provinceId")
+                guard let hit = hitByProv[pid] else { continue }
+                let an = a.fieldString("nationId")
+                guard let ni1 = soa.nationIndex[hit.0], let ni2 = soa.nationIndex[an], soa.isAtWar(ni1, ni2) else { continue }
+                let sup = hit.1
+                let curMorale = a.morale.optionalNumber ?? 75.0
+                let curSup = a.supplies.optionalNumber ?? 80.0
+                a.morale = JS(max(22.0, curMorale - (1.2 + sup * 1.4)))
+                a.supplies = JS(max(15.0, curSup - (1.5 + sup * 1.8)))
+            }
+        }
+    }
+
+    /// 导出当前世界的实体机场航程与活跃出击航线供 `GameState` 与 Metal 渲染层直接使用。
+    public static func snapshotOverlays(
+        _ r: JS,
+        provIndex pi: [String: Int],
+        nationIndex ni: [String: Int],
+        scale: Double
+    ) -> (bases: [GameState.AirbaseOverlay], sorties: [GameState.AirSortieOverlay]) {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy,
+              isAirWarfareEnabled(era: HistoricalEra.current(r)) else { return ([], []) }
+        let safeScale = max(0.001, scale)
+        var bases = [GameState.AirbaseOverlay]()
+        if !r.regimes.airBases.isNull {
+            for pid in r.regimes.airBases.objectKeys.sorted() {
+                guard let pIdx = pi[pid] else { continue }
+                let b = r.regimes.airBases[pid]
+                guard let nid = b.nationId.optionalString, let nIdx = ni[nid] else { continue }
+                let rngWorld = (b.range.optionalNumber ?? 140.0) / safeScale
+                bases.append(GameState.AirbaseOverlay(
+                    province: pIdx,
+                    nation: nIdx,
+                    level: b.level.safeOptionalInt ?? 1,
+                    radar: b.radar.safeOptionalInt ?? 0,
+                    aircraft: b.aircraft.safeOptionalInt ?? 24,
+                    range: rngWorld,
+                    superiority: b.superiority.optionalNumber ?? 0.55
+                ))
+            }
+        }
+        var sorties = [GameState.AirSortieOverlay]()
+        if !r.regimes.airSorties.isNull && r.regimes.airSorties.isArray {
+            for s in r.regimes.airSorties.asArray {
+                guard let fPid = s.from.optionalString, let tPid = s.to.optionalString,
+                      let nid = s.nationId.optionalString,
+                      let fIdx = pi[fPid], let tIdx = pi[tPid], let nIdx = ni[nid] else { continue }
+                sorties.append(GameState.AirSortieOverlay(
+                    from: fIdx,
+                    to: tIdx,
+                    nation: nIdx,
+                    kind: s.kind.safeOptionalInt ?? 1,
+                    intensity: s.intensity.optionalNumber ?? 0.75
+                ))
+            }
+        }
+        return (bases, sorties)
+    }
 }

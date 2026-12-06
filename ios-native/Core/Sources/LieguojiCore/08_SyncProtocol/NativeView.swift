@@ -1540,6 +1540,9 @@ extension NativeEngine {
                     out.lastNukeDay = h.lastNukeDay.optionalNumber.map { $0.isFinite ? Int($0) : 0 } ?? 0
                 }
             }
+            let airSnap = AirForceKernel.snapshotOverlays(r, provIndex: pi, nationIndex: ni, scale: safeScale)
+            out.airbases = airSnap.bases.isEmpty ? nil : airSnap.bases
+            out.airSorties = airSnap.sorties.isEmpty ? nil : airSnap.sorties
         }
         return out
     }

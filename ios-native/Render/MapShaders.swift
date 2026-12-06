@@ -1030,5 +1030,304 @@ extension MapRenderer {
         if (finalAlpha < 0.006) discard_fragment();
         return float4(col.rgb, finalAlpha);
     }
+
+    // MARK: - v38.5.5 屏幕空间自适应精工行军箭带（任意倍率恒细不挡视角 + 象牙白晕护边 + 流动攻势光纹 + 实心锐利三角箭簇）
+    struct GPUArrowVertex {
+        packed_float2 worldPos;
+        packed_float2 screenDir;
+        packed_float2 offsetPx;
+        packed_float2 uv; // x = along (0..1 shaft, >=1.5 solid arrowhead), y = across (-1..+1)
+        packed_float4 color;
+    };
+    struct GPUArrowOut {
+        float4 position [[position]];
+        float2 uv;
+        float4 color;
+    };
+    vertex GPUArrowOut gpuArrowVertex(
+        uint id [[vertex_id]],
+        const device GPUArrowVertex* v [[buffer(0)]],
+        constant Uniforms& u [[buffer(2)]]
+    ) {
+        GPUArrowVertex av = v[id];
+        float2 dir = float2(av.screenDir);
+        float2 perp = float2(-dir.y, dir.x);
+        float2 off = float2(av.offsetPx);
+        // 屏幕像素恒宽钳制：远近任意倍率都纤细锐利，绝不随缩放暴涨挡视角！
+        float zoomFine = mix(0.86, 1.08, clamp((u.iconZoom - 0.50) / 0.85, 0.0, 1.0));
+        float2 pxOffset = (dir * off.x + perp * off.y) * zoomFine;
+        GPUArrowOut o;
+        o.position = clip(float2(av.worldPos), u, pxOffset);
+        o.uv = float2(av.uv);
+        o.color = float4(av.color);
+        // 超近微操视角自动轻度淡透，让城池与军牌始终清爽可见
+        float microFade = 1.0 - smoothstep(14.0, 36.0, u.scale) * 0.44;
+        o.color.a *= u.alpha * microFade;
+        return o;
+    }
+    fragment float4 gpuArrowFragment(GPUArrowOut in [[stage_in]], constant Uniforms& u [[buffer(2)]]) {
+        float uAlong = in.uv.x;
+        float3 haloCol = float3(0.976, 0.962, 0.928);
+        float3 inkCol = float3(0.13, 0.10, 0.08);
+        float3 bodyCol = in.color.rgb;
+
+        if (uAlong >= 1.35) {
+            // 实心锐利燕尾三角箭簇（解析双三角 SDF：全边等宽象牙白晕 + 细墨轮廓 + 饱和国色核心，任意倍率无锯齿）
+            float2 hp = float2(uAlong - 2.0, in.uv.y);
+            float dHead = min(
+                lmSdTri(hp, float2(1.05, 0.0), float2(-0.32, 0.62), float2(-0.10, 0.0)),
+                lmSdTri(hp, float2(1.05, 0.0), float2(-0.10, 0.0), float2(-0.32, -0.62))
+            );
+            float aaH = max(fwidth(dHead) * 1.15, 0.025);
+            float haloA = 1.0 - smoothstep(0.15 - aaH, 0.15 + aaH, dHead);
+            if (haloA <= 0.008) discard_fragment();
+            float inkA = 1.0 - smoothstep(0.05 - aaH, 0.05 + aaH, dHead);
+            float coreA = 1.0 - smoothstep(-0.02 - aaH, -0.02 + aaH, dHead);
+            float3 rgb = mix(haloCol, inkCol, inkA * 0.78);
+            rgb = mix(rgb, bodyCol, coreA);
+            return float4(rgb, haloA * in.color.a);
+        }
+
+        float d = abs(in.uv.y);
+        float fw = max(fwidth(d) * 1.15, 0.032);
+        float outerMask = 1.0 - smoothstep(1.0 - fw, 1.0 + fw * 0.25, d);
+        if (outerMask <= 0.008) discard_fragment();
+
+        // 渐细箭杆：外层象牙白晕 + 细墨护边 + GPU 时间驱动的柔和流动光纹 + 箭尾优雅渐入
+        float coreMask = 1.0 - smoothstep(0.58 - fw, 0.64 + fw, d);
+        float inkMask = clamp((1.0 - smoothstep(0.70 - fw, 0.76 + fw, d)) - coreMask, 0.0, 1.0);
+        float flow = sin(uAlong * 22.0 - u.time * 4.4) * 0.5 + 0.5;
+        float3 litBody = mix(bodyCol, mix(bodyCol, float3(1.0, 0.98, 0.92), 0.36), flow * 0.44);
+        float tailFade = smoothstep(0.0, 0.15, uAlong);
+        float3 rgb = mix(haloCol, inkCol, inkMask * 0.68);
+        rgb = mix(rgb, litBody, coreMask);
+        float alpha = outerMask * tailFade * in.color.a * mix(0.76, 1.0, max(coreMask, inkMask));
+        if (alpha <= 0.008) discard_fragment();
+        return float4(rgb, alpha);
+    }
+
+    // MARK: - v38.5.5 立体空军 GPU Instanced 着色器（航程刻度圈 + 旋转雷达扫频 + 战机编队曲线掠飞/地面微影/凝结尾迹 + 防空高炮爆闪）
+    struct GPUAirInstance {
+        packed_float2 p0;      // kind=0: 机场中心; kind=1: 出发机场; kind=2: 未使用
+        packed_float2 p1;      // kind=1: 目标战区; kind=2: 目标战区中心
+        packed_float4 color;   // 国色 / 制空色
+        packed_float4 params;  // x=kind(0=航程雷达圈, 1=出击编队, 2=防空高炮爆闪), y=radarLevel或sortieKind, z=phase, w=intensity
+        packed_float4 extra;   // x=superiority(0..1), y=level(1..5), z=worldRadius, w=selectedHighlight(0/1)
+    };
+    struct GPUAirOut {
+        float4 position [[position]];
+        float2 uv;
+        float4 color;
+        float4 params;
+        float4 extra;
+        float4 arcMeta; // kind=1: x=L(world), y=archRatio, z=scale, w=speed
+    };
+    static float airPlaneSDF(float2 q) {
+        // 机头朝 +X 的精致后掠翼战机剪影 SDF
+        float fuselage = lmSdSeg(q, float2(-0.74, 0.0), float2(0.80, 0.0)) - 0.115;
+        float wingL = lmSdSeg(q, float2(0.18, 0.0), float2(-0.18, 0.86)) - 0.105;
+        float wingR = lmSdSeg(q, float2(0.18, 0.0), float2(-0.18, -0.86)) - 0.105;
+        float tail = lmSdSeg(q, float2(-0.56, -0.35), float2(-0.56, 0.35)) - 0.075;
+        return min(fuselage, min(min(wingL, wingR), tail));
+    }
+    vertex GPUAirOut gpuAirVertex(
+        uint vid [[vertex_id]],
+        uint iid [[instance_id]],
+        const device GPUAirInstance* inst [[buffer(0)]],
+        constant Uniforms& u [[buffer(2)]]
+    ) {
+        const float2 kQuad[6] = {
+            float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0),
+            float2(1.0, -1.0),  float2(1.0, 1.0),  float2(-1.0, 1.0)
+        };
+        GPUAirInstance air = inst[iid];
+        float2 corner = kQuad[vid % 6];
+        int kind = int(air.params.x + 0.5);
+        GPUAirOut o;
+        o.color = float4(air.color);
+        o.params = float4(air.params);
+        o.extra = float4(air.extra);
+        o.arcMeta = float4(0.0);
+
+        if (kind == 0) {
+            // 世界空间航程范围圈 + 雷达扫频
+            float rW = max(12.0, air.extra.z);
+            float2 wPos = float2(air.p0) + corner * rW;
+            o.position = clip(wPos, u, float2(0.0));
+            o.uv = corner;
+            o.arcMeta = float4(rW, u.scale, 0.0, 0.0);
+        } else if (kind == 1) {
+            // 沿出击航线定向展开的曲线包围盒，零裁剪完整呈现机群与凝结尾迹
+            float2 p0 = float2(air.p0);
+            float2 p1 = float2(air.p1);
+            float2 d = p1 - p0;
+            float L = max(length(d), 1.0);
+            float2 fwd = d / L;
+            float2 right = float2(-fwd.y, fwd.x);
+            float archW = clamp(L * 0.20, 8.0, 68.0);
+            float padW = 28.0 / max(u.scale, 0.06);
+            float along = mix(-padW, L + padW, corner.x * 0.5 + 0.5);
+            float across = mix(-padW, archW + padW, corner.y * 0.5 + 0.5);
+            float2 wPos = p0 + fwd * along + right * across;
+            o.position = clip(wPos, u, float2(0.0));
+            o.uv = float2(along / L, across / L);
+            float spd = (air.params.y < 0.5) ? 0.28 : ((air.params.y < 1.5) ? 0.23 : 0.18);
+            o.arcMeta = float4(L, archW / L, u.scale, spd);
+        } else {
+            // 目标战区防空高炮烟团与曳光爆闪（屏幕空间定尺）
+            float radPx = 28.0 * max(0.75, min(1.35, u.iconZoom));
+            o.position = clip(float2(air.p1), u, corner * radPx);
+            o.uv = corner;
+            o.arcMeta = float4(radPx, u.scale, 0.0, 0.0);
+        }
+        return o;
+    }
+    fragment float4 gpuAirFragment(GPUAirOut in [[stage_in]], constant Uniforms& u [[buffer(2)]]) {
+        int kind = int(in.params.x + 0.5);
+        float phase = in.params.z;
+        float intensity = clamp(in.params.w, 0.0, 1.0) * u.alpha;
+        float tm = u.time;
+
+        if (kind == 0) {
+            float2 p = in.uv;
+            float r = length(p);
+            if (r > 1.0) discard_fragment();
+            float rPx = max(16.0, in.arcMeta.x * in.arcMeta.y);
+            float px = 1.0 / rPx;
+            float selected = in.extra.w;
+            float radarLvl = in.params.y;
+            float sup = clamp(in.extra.x, 0.0, 1.0);
+
+            // 清透制空色：制空占优偏松石青黛，争夺偏琥珀，劣势偏朱砂，始终克制不压暗海面
+            float3 baseTint = mix(in.color.rgb, float3(0.14, 0.34, 0.38), 0.35);
+            float3 col = baseTint;
+            float alpha = 0.0;
+
+            // 1) 柔和制空覆盖底罩（选中或空战视图时更清晰，常规看海时极清透）
+            float fillBase = mix(0.032, 0.095, selected) * (1.0 - r * r * 0.45);
+            alpha += fillBase;
+
+            // 2) 屏幕像素等宽虚线外航程圈（带 36 刻度微齿，任意倍率清晰锐利）
+            float ang = atan2(p.y, p.x);
+            float outerBand = exp(-pow((r - (1.0 - px * 1.4)) / max(px * 1.15, 0.004), 2.0));
+            float dash = smoothstep(-0.10, 0.25, sin(ang * 44.0 + phase));
+            float outerRing = outerBand * mix(0.28, 1.0, dash);
+            alpha += outerRing * mix(0.46, 0.86, selected);
+
+            // 3) 内同心半程护航圈（r = 0.55）与机场中心精致环标
+            float midBand = exp(-pow((r - 0.55) / max(px * 0.9, 0.003), 2.0));
+            alpha += midBand * mix(0.14, 0.34, selected);
+            float hubRing = exp(-pow((r - min(0.12, px * 6.0)) / max(px * 1.1, 0.004), 2.0));
+            float hubDot = 1.0 - smoothstep(px * 2.2, px * 3.4, r);
+            col = mix(col, float3(0.98, 0.96, 0.90), clamp(hubDot * 0.85, 0.0, 1.0));
+            alpha += (hubRing * 0.58 + hubDot * 0.85) * mix(0.65, 1.0, selected);
+
+            // 4) 动态旋转预警雷达扫频扇面（有雷达站或被选中时平滑扫频）
+            if (radarLvl > 0.5 || selected > 0.5) {
+                float sweepAng = fract((ang - tm * 0.85 + phase) / 6.2831853);
+                float wedge = smoothstep(0.26, 0.0, sweepAng) * (1.0 - r * 0.35);
+                float leadBeam = smoothstep(0.018, 0.0, sweepAng) * (1.0 - r * 0.15);
+                float3 radarCol = mix(float3(0.22, 0.56, 0.58), float3(0.92, 0.78, 0.42), sup * 0.35);
+                col = mix(col, radarCol, clamp(wedge * 0.65 + leadBeam * 0.85, 0.0, 1.0));
+                alpha += (wedge * mix(0.10, 0.22, selected) + leadBeam * mix(0.18, 0.40, selected));
+            }
+
+            alpha = clamp(alpha * intensity, 0.0, 0.88);
+            if (alpha < 0.008) discard_fragment();
+            return float4(col, alpha);
+        }
+
+        if (kind == 1) {
+            // 活跃空军出击：精致白虚弧线 + 凝结尾迹 + 地面微影 + 战机编队动态掠飞
+            float s = in.uv.x;
+            float h = in.uv.y;
+            float L = in.arcMeta.x;
+            float archR = in.arcMeta.y;
+            float sc = max(0.05, in.arcMeta.z);
+            float spd = in.arcMeta.w;
+            float sClamped = clamp(s, 0.0, 1.0);
+            float yC = archR * 4.0 * sClamped * (1.0 - sClamped);
+            float dCurvePx = length(float2((s - sClamped) * L, (h - yC) * L)) * sc;
+
+            float4 outCol = float4(0.0);
+
+            // 1) 纤细象牙白虚线航迹
+            if (s >= 0.02 && s <= 0.98) {
+                float lineMask = 1.0 - smoothstep(0.55, 1.35, dCurvePx);
+                float arcDash = smoothstep(-0.05, 0.25, sin(s * L * sc * 0.52 - tm * 2.8));
+                float fadeEnds = smoothstep(0.02, 0.12, s) * smoothstep(0.98, 0.88, s);
+                float aArc = lineMask * arcDash * fadeEnds * 0.42;
+                outCol = lmOver(outCol, float3(0.97, 0.95, 0.90), aArc);
+            }
+
+            // 2) 飞机当前出击位置 + 凝结尾迹 + 地面微影 + 双机/三机编队
+            float tFly = fract(tm * spd + phase * 0.15915);
+            float trailSpan = 0.24;
+            if (s <= tFly && s >= max(0.0, tFly - trailSpan)) {
+                float trailT = 1.0 - (tFly - s) / trailSpan;
+                float trailMask = (1.0 - smoothstep(0.45, 2.1, dCurvePx)) * trailT * trailT;
+                outCol = lmOver(outCol, float3(0.98, 0.99, 1.0), trailMask * 0.55);
+            }
+
+            float2 posFly = float2(tFly, archR * 4.0 * tFly * (1.0 - tFly));
+            float2 tanRaw = float2(1.0, archR * 4.0 * (1.0 - 2.0 * tFly));
+            float2 fwd2 = normalize(tanRaw);
+            float2 perp2 = float2(-fwd2.y, fwd2.x);
+            float2 dpPx = (in.uv - posFly) * L * sc;
+
+            float planeRad = (in.params.y >= 1.5) ? 8.2 : 6.8;
+            float flyFade = smoothstep(0.0, 0.08, tFly) * smoothstep(1.0, 0.92, tFly);
+
+            // 地面微影（向右下偏移 4.5pt/6.0pt 制造凌空飞行纵深感）
+            float2 shPx = dpPx - float2(4.2, 5.5);
+            float2 qSh = float2(dot(shPx, fwd2), dot(shPx, perp2)) / (planeRad * 0.92);
+            if (length(qSh) < 1.35) {
+                float dSh = airPlaneSDF(qSh);
+                outCol = lmOver(outCol, float3(0.08, 0.07, 0.06), (1.0 - smoothstep(-0.08, 0.14, dSh)) * 0.26 * flyFade);
+            }
+
+            // 长机 + 编队僚机
+            float3 planeRGB = mix(in.color.rgb, float3(0.16, 0.26, 0.30), 0.22);
+            float3 rimRGB = float3(0.98, 0.96, 0.91);
+            for (int m = 0; m < 2; m++) {
+                float2 formOff = (m == 0) ? float2(0.0, 0.0) : (fwd2 * (-9.0) + perp2 * 6.5);
+                float2 pLocal = dpPx - formOff;
+                float radM = (m == 0) ? planeRad : (planeRad * 0.78);
+                float2 qP = float2(dot(pLocal, fwd2), dot(pLocal, perp2)) / radM;
+                if (length(qP) < 1.35) {
+                    float dP = airPlaneSDF(qP);
+                    float rimM = 1.0 - smoothstep(0.06, 0.20, dP);
+                    float bodyM = 1.0 - smoothstep(-0.06, 0.06, dP);
+                    outCol = lmOver(outCol, rimRGB, rimM * 0.92 * flyFade);
+                    outCol = lmOver(outCol, planeRGB, bodyM * 0.98 * flyFade);
+                }
+            }
+
+            float finalA = clamp(outCol.a * intensity, 0.0, 0.94);
+            if (finalA < 0.01) discard_fragment();
+            return float4(outCol.rgb, finalA);
+        }
+
+        // kind == 2: 目标防空高炮黑烟团 + 间歇曳光/轰炸闪点
+        float2 p = in.uv;
+        float r = length(p);
+        if (r > 1.0) discard_fragment();
+        float4 col = float4(0.0);
+        for (int k = 0; k < 3; k++) {
+            float fk = float(k);
+            float cyc = fract(tm * 0.75 + phase * 0.27 + fk * 0.333);
+            float ang = fk * 2.094 + phase;
+            float2 ctr = float2(cos(ang), sin(ang)) * (0.28 + 0.24 * cyc);
+            float d = length(p - ctr);
+            // 先橘白爆闪，再散作淡墨高炮烟团
+            float flash = exp(-d * d * 42.0) * smoothstep(0.24, 0.0, cyc);
+            float smoke = exp(-d * d * (18.0 - cyc * 9.0)) * smoothstep(0.06, 0.25, cyc) * (1.0 - cyc);
+            col = lmOver(col, float3(0.20, 0.18, 0.16), smoke * 0.58);
+            col = lmOver(col, float3(1.0, 0.78, 0.34), flash * 0.92);
+        }
+        float finalA = clamp(col.a * intensity, 0.0, 0.88);
+        if (finalA < 0.01) discard_fragment();
+        return float4(col.rgb, finalA);
+    }
     """
 }

@@ -137,6 +137,33 @@ public struct GameState: Codable, Equatable, Sendable {
         public init(province: Int, kind: String) { self.province = province; self.kind = kind }
     }
     public var weatherZones: [WeatherZone]? = nil
+    /// v38.5.5：近现代实体机场航程与预警雷达覆盖快照（驱动地图空军航程圈与雷达扫频渲染；古代自动为 nil）。
+    public struct AirbaseOverlay: Codable, Equatable, Sendable {
+        public let province: Int
+        public let nation: Int
+        public let level: Int
+        public let radar: Int
+        public let aircraft: Int
+        public let range: Double
+        public let superiority: Double
+        public init(province: Int, nation: Int, level: Int, radar: Int, aircraft: Int, range: Double, superiority: Double) {
+            self.province = province; self.nation = nation; self.level = level; self.radar = radar
+            self.aircraft = aircraft; self.range = range; self.superiority = superiority
+        }
+    }
+    /// v38.5.5：活跃空军出击航线（0=制空拦截，1=近距支援/战术轰炸，2=战略轰炸；驱动地图 GPU 机群掠飞与防空爆闪）。
+    public struct AirSortieOverlay: Codable, Equatable, Sendable {
+        public let from: Int
+        public let to: Int
+        public let nation: Int
+        public let kind: Int
+        public let intensity: Double
+        public init(from: Int, to: Int, nation: Int, kind: Int, intensity: Double) {
+            self.from = from; self.to = to; self.nation = nation; self.kind = kind; self.intensity = intensity
+        }
+    }
+    public var airbases: [AirbaseOverlay]? = nil
+    public var airSorties: [AirSortieOverlay]? = nil
     public let wars: [War]
     public let sieges: [Siege]
     /// Armies in contact (indices into armies), where the battle animation plays.

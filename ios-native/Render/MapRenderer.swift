@@ -110,6 +110,40 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     /// v16.3.0：纯 Metal GPU Instanced 战火/围城/封锁/登陆特效管线与零缓冲全屏四季大气管线（彻底取代百层 CoreAnimation 离屏合成）
     private let gpuFxPipeline: MTLRenderPipelineState
     private let gpuWeatherPipeline: MTLRenderPipelineState
+    /// v38.5.5：屏幕空间自适应白晕行军箭管线与立体空军（航程雷达圈/机群掠飞/防空高炮）管线
+    private let gpuArrowPipeline: MTLRenderPipelineState
+    private let gpuAirPipeline: MTLRenderPipelineState
+    struct GPUArrowVertex {
+        var worldPos: SIMD2<Float>
+        var screenDir: SIMD2<Float>
+        var offsetPx: SIMD2<Float>
+        var uv: SIMD2<Float>
+        var color: SIMD4<Float>
+    }
+    struct GPUAirInstance {
+        var p0: SIMD2<Float>
+        var p1: SIMD2<Float>
+        var color: SIMD4<Float>
+        var params: SIMD4<Float>
+        var extra: SIMD4<Float>
+    }
+    struct AirbaseRenderItem: Equatable {
+        var province: Int
+        var pos: SIMD2<Float>
+        var color: SIMD4<Float>
+        var level: Int
+        var radar: Int
+        var rangeWorld: Float
+        var superiority: Float
+    }
+    struct AirSortieRenderItem: Equatable {
+        var from: SIMD2<Float>
+        var to: SIMD2<Float>
+        var color: SIMD4<Float>
+        var kind: Int
+        var intensity: Float
+        var phase: Float
+    }
     struct GPULandmarkInstance {
         var worldPos: SIMD2<Float>
         var radius: Float
@@ -133,10 +167,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private let gpuFxPool = MapBufferPool()
     private var gpuFxBuffer: MTLBuffer?
     private var gpuFxCount: Int = 0
+    private let gpuAirPool = MapBufferPool()
+    private var gpuAirBuffer: MTLBuffer?
+    private var gpuAirCount: Int = 0
     private var gpuWeatherMode: Float = 0
     private var gpuWeatherIntensity: Float = 0
     private var gpuWeatherActive: Bool = false
+    var hasActiveGPUAir: Bool {
+        gpuAirCount > 0 || (gpuArrows?.count ?? 0) > 0
+    }
     var hasActiveGPUFx: Bool {
+        if hasActiveGPUAir { return true }
         if display.reducedMapFX ?? true { return false }
         return gpuFxCount > 0 || (gpuWeatherActive && gpuWeatherMode > 0.5 && gpuWeatherIntensity > 0.01)
     }
@@ -270,6 +311,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let spritePipeline: MTLRenderPipelineState
         let gpuFxPipeline: MTLRenderPipelineState
         let gpuWeatherPipeline: MTLRenderPipelineState
+        let gpuArrowPipeline: MTLRenderPipelineState
+        let gpuAirPipeline: MTLRenderPipelineState
         let labelPipeline: MTLRenderPipelineState
         let sweepPipeline: MTLRenderPipelineState
         let inkPipes: InkPipelines
@@ -511,6 +554,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     spritePipeline: try pipeline("spriteVertex", "spriteFragment", .alpha),
                     gpuFxPipeline: try pipeline("gpuFxVertex", "gpuFxFragment", .alpha),
                     gpuWeatherPipeline: try pipeline("gpuWeatherVertex", "gpuWeatherFragment", .alpha),
+                    gpuArrowPipeline: try pipeline("gpuArrowVertex", "gpuArrowFragment", .alpha),
+                    gpuAirPipeline: try pipeline("gpuAirVertex", "gpuAirFragment", .alpha),
                     labelPipeline: try pipeline("labelVertex", "labelFragment", .alpha),
                     sweepPipeline: try pipeline("sweepVertex", "sweepFragment", .alpha),
                     inkPipes: try InkPipelines.make(
@@ -570,6 +615,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         spritePipeline = assets.spritePipeline
         gpuFxPipeline = assets.gpuFxPipeline
         gpuWeatherPipeline = assets.gpuWeatherPipeline
+        gpuArrowPipeline = assets.gpuArrowPipeline
+        gpuAirPipeline = assets.gpuAirPipeline
         metalLabels = MetalLabelRenderer(
             device: device,
             library: assets.library,
@@ -686,6 +733,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         gpuFxBuffer = nil
         gpuFxCount = 0
         gpuFxPool.reset()
+        gpuAirBuffer = nil
+        gpuAirCount = 0
+        gpuAirPool.reset()
         gpuWeatherActive = false
     }
 
@@ -771,6 +821,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         gpuFxPool.reset()
         gpuFxBuffer = nil
         gpuFxCount = 0
+        gpuAirPool.reset()
+        gpuAirBuffer = nil
+        gpuAirCount = 0
         gpuWeatherActive = false
         gpuWeatherMode = 0
         gpuWeatherIntensity = 0
@@ -848,48 +901,78 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             ))
         }
 
-        // v38.1.5：进攻箭线迁入 Metal 三缓冲 SDF 线带（替代 CoreAnimation CAShapeLayer 箭头）
+        // v38.5.5：屏幕空间自适应精工行军箭（18 点三次/二次平滑贝塞尔 + 首尾退让留白 + 屏幕像素恒宽绝不挡视角 + 实心锐利三角箭簇 + 象牙白晕流动光纹）
         if showArrows && !effects.arrows.isEmpty {
-            var arrowMesh = MapLayers.BorderRibbonMesh()
-            let arrowWidth = max(Float(1.1), map.width * 0.0022)
-            for ar in effects.arrows.prefix(24) {
+            var arrowVerts = [GPUArrowVertex]()
+            let segs = 16
+            let cappedArrows = Array(effects.arrows.prefix(14))
+            arrowVerts.reserveCapacity(cappedArrows.count * (segs * 6 + 6))
+            for ar in cappedArrows {
                 guard ar.sx.isFinite, ar.sy.isFinite, ar.cx.isFinite, ar.cy.isFinite, ar.ex.isFinite, ar.ey.isFinite else { continue }
-                let col = RGB(Float(ar.deep.0), Float(ar.deep.1), Float(ar.deep.2))
                 let sx = Float(ar.sx), sy = Float(ar.sy)
                 let cx = Float(ar.cx), cy = Float(ar.cy)
                 let ex = Float(ar.ex), ey = Float(ar.ey)
-                let len = hypot(ex - sx, ey - sy)
-                guard len > 1e-3 else { continue }
-                // 箭杆（二次贝塞尔战略进攻弧线）
-                let segs = 6
-                var shaft = [Float]()
-                shaft.reserveCapacity((segs + 1) * 2)
+                let rawLen = hypot(ex - sx, ey - sy)
+                guard rawLen > 1e-3 else { continue }
+                let shallowCol = SIMD3<Float>(Float(ar.shallow.0), Float(ar.shallow.1), Float(ar.shallow.2))
+                let deepCol = SIMD3<Float>(Float(ar.deep.0), Float(ar.deep.1), Float(ar.deep.2))
+
+                // 首尾退让留白（t ∈ [0.14, 0.78]），永不压盖出发军牌与目标城标
+                var pts = [SIMD2<Float>]()
+                var dirs = [SIMD2<Float>]()
+                pts.reserveCapacity(segs + 1)
+                dirs.reserveCapacity(segs + 1)
                 for s in 0...segs {
-                    let t = Float(s) / Float(segs)
-                    let omt = 1 - t
-                    shaft.append(omt * omt * sx + 2 * omt * t * cx + t * t * ex)
-                    shaft.append(omt * omt * sy + 2 * omt * t * cy + t * t * ey)
+                    let k = Float(s) / Float(segs)
+                    let t = 0.14 + 0.64 * k
+                    let omt = 1.0 - t
+                    let px = omt * omt * sx + 2.0 * omt * t * cx + t * t * ex
+                    let py = omt * omt * sy + 2.0 * omt * t * cy + t * t * ey
+                    let tx = 2.0 * omt * (cx - sx) + 2.0 * t * (ex - cx)
+                    let ty = 2.0 * omt * (cy - sy) + 2.0 * t * (ey - cy)
+                    let tLen = max(1e-4, hypot(tx, ty))
+                    pts.append(SIMD2(px, py))
+                    dirs.append(SIMD2(tx / tLen, ty / tLen))
                 }
-                arrowMesh.strokePolyline(shaft, width: arrowWidth, col, alpha: 0.88)
-                // 箭头双翼（沿末端切线方向）
-                let tdx = ex - cx, tdy = ey - cy
-                let tLen = hypot(tdx, tdy)
-                let ux = tLen > 1e-3 ? (tdx / tLen) : ((ex - sx) / len)
-                let uy = tLen > 1e-3 ? (tdy / tLen) : ((ey - sy) / len)
-                let headLen = min(len * 0.35, arrowWidth * 4.5)
-                let wing = headLen * 0.58
-                let bx = ex - ux * headLen, by = ey - uy * headLen
-                let lx = bx - uy * wing, ly = by + ux * wing
-                let rx = bx + uy * wing, ry = by - ux * wing
-                arrowMesh.strokePolyline([lx, ly, ex, ey, rx, ry], width: arrowWidth * 0.95, col, alpha: 0.95)
+
+                // 渐细箭杆（屏幕半宽从 3.10pt 优雅收细到 1.65pt，含白晕护边，清爽绝不挡图）
+                for s in 0..<segs {
+                    let k0 = Float(s) / Float(segs)
+                    let k1 = Float(s + 1) / Float(segs)
+                    let w0: Float = 3.10 - 1.45 * k0 * k0 * (3.0 - 2.0 * k0)
+                    let w1: Float = 3.10 - 1.45 * k1 * k1 * (3.0 - 2.0 * k1)
+                    let rgb0 = shallowCol * (1.0 - k0) + deepCol * k0
+                    let rgb1 = shallowCol * (1.0 - k1) + deepCol * k1
+                    let c0 = SIMD4<Float>(rgb0.x, rgb0.y, rgb0.z, 0.90)
+                    let c1 = SIMD4<Float>(rgb1.x, rgb1.y, rgb1.z, 0.94)
+                    let p0 = pts[s], d0 = dirs[s]
+                    let p1 = pts[s + 1], d1 = dirs[s + 1]
+
+                    let l0 = GPUArrowVertex(worldPos: p0, screenDir: d0, offsetPx: SIMD2(0, w0), uv: SIMD2(k0, 1.0), color: c0)
+                    let r0 = GPUArrowVertex(worldPos: p0, screenDir: d0, offsetPx: SIMD2(0, -w0), uv: SIMD2(k0, -1.0), color: c0)
+                    let l1 = GPUArrowVertex(worldPos: p1, screenDir: d1, offsetPx: SIMD2(0, w1), uv: SIMD2(k1, 1.0), color: c1)
+                    let r1 = GPUArrowVertex(worldPos: p1, screenDir: d1, offsetPx: SIMD2(0, -w1), uv: SIMD2(k1, -1.0), color: c1)
+                    arrowVerts.append(contentsOf: [l0, r0, l1, l1, r0, r1])
+                }
+
+                // 实心锐利燕尾三角箭簇（1:1 等比屏幕空间 SDF 四边形：1.0 单位 = 8.0pt，四边均带均匀象牙白晕与细墨轮廓）
+                let tipP = pts[segs], tipD = dirs[segs]
+                let headCol = SIMD4<Float>(deepCol.x, deepCol.y, deepCol.z, 0.96)
+                let hUnit: Float = 8.0
+                let lxMin: Float = -0.60, lxMax: Float = 1.30
+                let lyMax: Float = 0.85
+                let hBL = GPUArrowVertex(worldPos: tipP, screenDir: tipD, offsetPx: SIMD2(lxMin * hUnit, -lyMax * hUnit), uv: SIMD2(2.0 + lxMin, -lyMax), color: headCol)
+                let hBR = GPUArrowVertex(worldPos: tipP, screenDir: tipD, offsetPx: SIMD2(lxMax * hUnit, -lyMax * hUnit), uv: SIMD2(2.0 + lxMax, -lyMax), color: headCol)
+                let hTL = GPUArrowVertex(worldPos: tipP, screenDir: tipD, offsetPx: SIMD2(lxMin * hUnit, lyMax * hUnit), uv: SIMD2(2.0 + lxMin, lyMax), color: headCol)
+                let hTR = GPUArrowVertex(worldPos: tipP, screenDir: tipD, offsetPx: SIMD2(lxMax * hUnit, lyMax * hUnit), uv: SIMD2(2.0 + lxMax, lyMax), color: headCol)
+                arrowVerts.append(contentsOf: [hBL, hBR, hTL, hTL, hBR, hTR])
             }
-            let verts = arrowMesh.vertices
-            if !verts.isEmpty {
-                let bLen = verts.count * 4
-                if let buf = gpuArrowsPool.write(device: device, length: bLen, capacity: max(bLen, 4096 * 4)) { b in
-                    verts.withUnsafeBytes { raw in if let base = raw.baseAddress { memcpy(b.contents(), base, bLen) } }
+            if !arrowVerts.isEmpty {
+                let bLen = arrowVerts.count * MemoryLayout<GPUArrowVertex>.stride
+                if let buf = gpuArrowsPool.write(device: device, length: bLen, capacity: max(bLen, 2048 * MemoryLayout<GPUArrowVertex>.stride)) { b in
+                    arrowVerts.withUnsafeBytes { raw in if let base = raw.baseAddress { memcpy(b.contents(), base, bLen) } }
                 } {
-                    gpuArrows = (buf, verts.count / 8)
+                    gpuArrows = (buf, arrowVerts.count)
                 }
             } else {
                 gpuArrows = nil
@@ -906,6 +989,73 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let bytes = instances.count * MemoryLayout<GPUFxInstance>.stride
         gpuFxBuffer = gpuFxPool.write(device: device, length: bytes, capacity: max(bytes, 48 * 64)) { buf in
             instances.withUnsafeBytes { raw in
+                if let base = raw.baseAddress { memcpy(buf.contents(), base, bytes) }
+            }
+        }
+    }
+
+    /// v38.5.5：将实体空军机场航程范围圈、旋转预警雷达扫频、活跃出击战机编队曲线掠飞与目标高炮爆闪提交至纯 GPU Instanced 缓冲。
+    func setAirOverlay(bases: [AirbaseRenderItem], sorties: [AirSortieRenderItem], selectedProvince: Int?, emphasizeAir: Bool) {
+        guard !bases.isEmpty || !sorties.isEmpty else {
+            gpuAirBuffer = nil
+            gpuAirCount = 0
+            return
+        }
+        var items = [GPUAirInstance]()
+        items.reserveCapacity(min(64, bases.count + sorties.count * 2))
+
+        // 1) 航程圈与雷达扫频：选中机场高亮展示；空战/军事图层展示全部主力机场；常规看海态下仅在有活跃空战时轻透呈现核心机场（最多 10 座，绝不糊图）
+        let showAllAmbient = emphasizeAir || !sorties.isEmpty
+        var emittedBases = 0
+        for (idx, b) in bases.enumerated() {
+            let isSel = (selectedProvince != nil && b.province == selectedProvince)
+            if !isSel && !showAllAmbient { continue }
+            if !isSel && emittedBases >= (emphasizeAir ? 16 : 8) { continue }
+            guard b.pos.x.isFinite, b.pos.y.isFinite, b.rangeWorld.isFinite, b.rangeWorld > 4 else { continue }
+            let intensity: Float = isSel ? 0.95 : (emphasizeAir ? 0.78 : 0.44)
+            items.append(GPUAirInstance(
+                p0: b.pos,
+                p1: SIMD2(b.rangeWorld, 0),
+                color: b.color,
+                params: SIMD4(0, Float(b.radar), Float(idx) * 1.13, intensity),
+                extra: SIMD4(b.superiority, Float(b.level), b.rangeWorld, isSel ? 1.0 : 0.0)
+            ))
+            if !isSel { emittedBases += 1 }
+        }
+
+        // 2) 活跃空军编队曲线出击（附地面投影与凝结尾迹）+ 轰炸/支援目标高炮防空爆闪
+        var seenFlak = Set<Int>()
+        for s in sorties.prefix(16) {
+            guard s.from.x.isFinite, s.from.y.isFinite, s.to.x.isFinite, s.to.y.isFinite else { continue }
+            items.append(GPUAirInstance(
+                p0: s.from,
+                p1: s.to,
+                color: s.color,
+                params: SIMD4(1, Float(s.kind), s.phase, max(0.55, s.intensity)),
+                extra: SIMD4(1, 0, 0, 0)
+            ))
+            if s.kind >= 1 {
+                let key = Int(s.to.x.rounded()) &* 73856093 ^ Int(s.to.y.rounded()) &* 19349663
+                if seenFlak.insert(key).inserted && seenFlak.count <= 12 {
+                    items.append(GPUAirInstance(
+                        p0: s.from,
+                        p1: s.to,
+                        color: s.color,
+                        params: SIMD4(2, Float(s.kind), s.phase + 1.7, max(0.55, s.intensity)),
+                        extra: SIMD4(1, 0, 0, 0)
+                    ))
+                }
+            }
+        }
+
+        gpuAirCount = items.count
+        guard !items.isEmpty else {
+            gpuAirBuffer = nil
+            return
+        }
+        let bytes = items.count * MemoryLayout<GPUAirInstance>.stride
+        gpuAirBuffer = gpuAirPool.write(device: device, length: bytes, capacity: max(bytes, 32 * MemoryLayout<GPUAirInstance>.stride)) { buf in
+            items.withUnsafeBytes { raw in
                 if let base = raw.baseAddress { memcpy(buf.contents(), base, bytes) }
             }
         }
@@ -2579,8 +2729,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 strategicFlowPool.recordRead(in: buffer)
             }
             if let arrows = gpuArrows, arrows.count > 0, stage >= 0.95 {
-                borderSdf(arrows, alpha: 0.90)
+                u.alpha = 0.94
+                encoder.setRenderPipelineState(gpuArrowPipeline)
+                encoder.setVertexBuffer(arrows.buffer, offset: 0, index: 0)
+                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: arrows.count)
                 gpuArrowsPool.recordRead(in: buffer)
+                u.alpha = 1
             }
             if maritimeOverlay != nil { maritimeFillPool.recordRead(in: buffer) }
             if maritimeBorderLines != nil { maritimeBorderPool.recordRead(in: buffer) }
@@ -2639,6 +2795,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gpuFxCount)
                 gpuFxPool.recordRead(in: buffer)
+            }
+
+            // 5.3. v38.5.5 纯 Metal GPU Instanced 立体空军（航程刻度圈 + 旋转雷达扫频 + 战机编队曲线掠飞/地面投影 + 目标高炮爆闪）
+            if stage >= 0.96, let airBuf = gpuAirBuffer, gpuAirCount > 0 {
+                encoder.setRenderPipelineState(gpuAirPipeline)
+                encoder.setVertexBuffer(airBuf, offset: 0, index: 0)
+                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gpuAirCount)
+                gpuAirPool.recordRead(in: buffer)
             }
 
             // 5.5. v15.0.0 HOI4/AoH3 纯 Metal 世界空间曲线国名（位于羊皮纸之前，随展卷渐隐绽放，0.00ms 滑屏 CPU！）

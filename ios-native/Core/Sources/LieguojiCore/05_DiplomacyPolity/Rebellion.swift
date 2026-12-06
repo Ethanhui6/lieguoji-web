@@ -119,9 +119,23 @@ public enum Rebellion {
             let mode = rebelMode(r)
             if mode == "off" || (!r.regimes.isNull && Regimes.rule(r, "rebel") <= 0) { return false }
             if mode == "historical" {
-                let isCoreHomeland = (p.legalOwner.optionalString == nil || p.legalOwner.optionalString == owner)
-                let extremeCollapse = destiny(r, owner) < 12 && r.world.day.asInt > 1080
-                if isCoreHomeland && !extremeCollapse { return false }
+                // v38.5.4 史实剧本防杂牌分裂国泛滥：
+                // ① 近现代史实剧本（一战/抗战/二战/冷战）严禁凭空刷出无关起义国与杂牌政府；
+                // ② 战时占领地仅转化为敌后游击补给消耗，不凭空裂出与史实无关的新独立国家；
+                // ③ 古代史实剧本仅在四年后国运彻底崩盘（destiny < 10）且非交战时才允许极低概率起事。
+                let isModern = !r.regimes.isNull && HistoricalEra.current(r).isModernEra
+                if isModern { return false }
+                let isOccupiedLand = (p.legalOwner.optionalString != nil && p.legalOwner.optionalString != owner)
+                if isOccupiedLand {
+                    // 战时敌后游击抵抗：损耗占领军补给与士气，但不凭空裂变杂牌国
+                    for a in r.world.armies.asArray where a.provinceId.optionalString == province && a.nationId.optionalString == owner && a.status.asString != "destroyed" {
+                        let sup = a.supplies.optionalNumber ?? 80
+                        a.supplies = JS(max(18.0, sup - 8.0))
+                    }
+                    return false
+                }
+                let extremeCollapse = destiny(r, owner) < 10 && r.world.day.asInt > 1440
+                if !extremeCollapse { return false }
             }
             let c = r.upperCombat.provinces[province]
             if c.distance.asNumber <= r.upperCombat.nations[owner].coreThreshold.asNumber && manifest(r, owner) > 1 { return false }
@@ -160,13 +174,10 @@ public enum Rebellion {
         let owned = r.upperCombat.nations[id].provinceOrder.asArray.map(\.asString).filter { pid in r.world.provinces.asArray.first { $0.id.asString == pid }?.controller.asString == id }
         var list = owned.filter { d > 13 ? !isCore(r, $0, id) && !provinceAtWar(r, $0) : !provinceAtWar(r, $0) && $0 != capital }
         if mode == "historical" {
-            let extremeCollapse = d < 12 && r.world.day.asInt > 1080
-            if !extremeCollapse {
-                list = list.filter { pid in
-                    guard let p = provinceById(r, pid) else { return false }
-                    return p.legalOwner.optionalString != nil && p.legalOwner.optionalString != id
-                }
-            }
+            // v38.5.4 近现代史实剧本严禁大国衰落随机裂出杂牌政权；古代史实剧本仅在 4 年后国运跌破 10 时才允许崩溃
+            if !r.regimes.isNull && HistoricalEra.current(r).isModernEra { return }
+            let extremeCollapse = d < 10 && r.world.day.asInt > 1440
+            if !extremeCollapse { return }
         }
         if list.isEmpty { return }
         var chance = f(f(f(min(1, max(0, f(f(30 - d) / 20)))) * f(0.3)) + f(0.35)); chance = f(chance / 2)

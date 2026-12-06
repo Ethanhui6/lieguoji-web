@@ -298,6 +298,13 @@ public enum HistoricalEvents {
         }
         r.regimes.eventControl = JS(clean)
         r.regimes.playerInteractiveEvents = JS(clean == "decide")
+        // v38.5.4：从「亲手抉择」切回「史实自动 / 自由演义」时，立刻自动结算当前挂起事件，防止时间仍被旧弹窗卡死！
+        if clean != "decide", !r.regimes.pendingEvent.isNull, !r.regimes.pendingEvent.resolved.isTruthy {
+            let pid = r.regimes.pendingEvent.id.optionalString ?? ""
+            let choices = r.regimes.pendingEvent.choices.isArray ? r.regimes.pendingEvent.choices.asArray : []
+            let histIdx = choices.firstIndex(where: { $0.isHistorical.isTruthy }) ?? 0
+            _ = resolveChoice(r, eventId: pid, choiceIndex: histIdx)
+        }
         switch clean {
         case "decide": return (true, "已切换为「亲手抉择」：重大历史事件将由你亲自拍板走向")
         case "historical": return (true, "已切换为「史实自动」：重大事件将严格依史实自动推进")
@@ -527,7 +534,6 @@ public enum HistoricalEvents {
             MilitaryDoctrines.assignHistoricalCommanders(r)
         }
 
-        let playerNationId = r.regimes.playerNationId.optionalString
         let interactiveSandbox = r.regimes.playerInteractiveEvents.isTruthy
         let scenarioStartYear = HistoricalScenarios.scenario(id: scId)?.year ?? curYear
         var evalCtx = ConditionEvalContext(r: r, curYear: curYear, curMonth: curMonth)
@@ -605,10 +611,9 @@ public enum HistoricalEvents {
             r.regimes.firedEvents[ev.id] = JS(curDay)
             firedThisTick += 1
 
-            let involvesPlayer = (playerNationId != nil) && (playerNationId == actorNid || playerNationId == targetNid)
-
-            // v16.0.0 / v17.4.0：同日并发触发的多条待批事件平滑排入 eventQueue，绝不互相覆盖或闪烁（#091）
-            if (controlMode == "decide" || involvesPlayer || (interactiveSandbox && !historical)) && ev.choices.count > 1 {
+            // v16.0.0 / v17.4.0 / v38.5.4：仅在玩家明确选择「亲手抉择」或沙盒交互模式时才弹出未批阅暂停模态；
+            // 选择「史实自动 / 自由演义」时即使涉及玩家国家也顺畅自动推演并走顶部非阻塞快报，彻底消除动不动自动暂停！
+            if (controlMode == "decide" || (interactiveSandbox && !historical)) && ev.choices.count > 1 {
                 enqueueOrShowPendingModal(r, ev: ev, historical: historical)
                 if firedThisTick >= 3 { return }
                 continue
@@ -1145,6 +1150,12 @@ public enum HistoricalEvents {
             case "cede_region":
                 if p.count >= 5 {
                     out.append(EffectBadge(text: "割让\(p[3])(\(p[4])州)", tone: "war"))
+                }
+            case "mobilize_front":
+                if p.count >= 3 {
+                    let targetName = p[2].split(separator: "/").first.map(String.init) ?? p[2]
+                    let cnt = p.count >= 4 ? (Int(p[3]) ?? 2) : 2
+                    out.append(EffectBadge(text: "实兵驰援\(targetName)(\(cnt)军)", tone: "good"))
                 }
             default:
                 break
@@ -1686,6 +1697,14 @@ public enum HistoricalEvents {
                     let cnt = parts.count >= 4 ? max(1, min(6, Int(parts[3]) ?? 2)) : 2
                     transferFrontArmies(r, nationId: nid, destCityHint: destHint, count: cnt)
                 }
+            case "mobilize_front":
+                // v38.5.4 真实跨省实兵调动驰援（非瞬移！在地图上真实行军奔赴战区并锁定目标）：mobilize_front:specId:destCityHint:count[:lockDays]
+                if parts.count >= 3, let nid = nationId(r, specId: parts[1]), Vassals.alive(r, nid) {
+                    let destHint = parts[2]
+                    let cnt = parts.count >= 4 ? max(1, min(8, Int(parts[3]) ?? 3)) : 3
+                    let lockDays = parts.count >= 5 ? max(20, min(180, Int(parts[4]) ?? 75)) : 75
+                    mobilizeFrontArmies(r, nationId: nid, destCityHint: destHint, count: cnt, lockDays: lockDays)
+                }
             case "spirit":
                 // v18.1.0 挂载十二维国家精神：spirit:specId:spiritId[:days]（days=0 或省略代表永久）
                 if parts.count >= 3, let nid = nationId(r, specId: parts[1]) {
@@ -2093,6 +2112,7 @@ public enum HistoricalEvents {
             r.armyAutonomy.armies[aid].decision = JS("attacking")
         }
         if deployPid != targetPid, let targetIdx = provIdxById[targetPid] {
+            registerCampaignOrder(r, armyId: aid, targetProvinceId: targetPid, untilDay: r.world.day.asInt + 70, amphibious: false, role: "assault")
             _ = ArmyOrders.issue(r, aid, .move(province: targetIdx, retreat: false))
         }
         MilitaryDoctrines.assignHistoricalCommanders(r)
@@ -2231,16 +2251,34 @@ public enum HistoricalEvents {
         let targetPort = sea.ports.first(where: { $0.provinceId == targetPid })
             ?? sea.ports.min { hypot($0.center.x - tx, $0.center.y - ty) < hypot($1.center.x - tx, $1.center.y - ty) }
 
-        // 优先选择与目标海港同一连通海域、未遭封锁且最近的己方海港作为出发港（如佐世保/福冈/旅大/台北）
+        // 优先选择与目标海港同一连通海域、未遭封锁的己方海外军港（如佐世保/福冈/台北/大阪，避免同陆块港口被判陆路漫步），再按航距排序！
         let targetComp = targetPort.map { sea.component($0.node) } ?? -1
         let sameSeaPorts = targetComp >= 0 ? friendlyPorts.filter { sea.component($0.node) == targetComp } : friendlyPorts
         let poolPorts = sameSeaPorts.isEmpty ? friendlyPorts : sameSeaPorts
         let unblockedPorts = poolPorts.filter { !MaritimeWarfare.isPortBlockaded(r, provinceId: $0.provinceId, landOwner: provById[$0.provinceId]?.controller.optionalString ?? atk) }
-        let embarkPort = (unblockedPorts.isEmpty ? poolPorts : unblockedPorts).min {
+        let basePorts = unblockedPorts.isEmpty ? poolPorts : unblockedPorts
+        let targetFeat: Int? = {
+            guard let bridge = Armies.bridge, let tCell = Armies.homeCells[targetPid] else { return nil }
+            let geo = ArmyOrders.geography(r, bridge)
+            return geo.cellFeature.indices.contains(tCell) ? geo.cellFeature[tCell] : nil
+        }()
+        let overseasPorts: [Naval.Port] = {
+            guard let tFeat = targetFeat, let bridge = Armies.bridge else { return [] }
+            let geo = ArmyOrders.geography(r, bridge)
+            return basePorts.filter { port in
+                guard let c = Armies.homeCells[port.provinceId], geo.cellFeature.indices.contains(c) else { return false }
+                return geo.cellFeature[c] != tFeat
+            }
+        }()
+        let sortedCandidates = (overseasPorts.isEmpty ? basePorts : overseasPorts).sorted {
             hypot($0.center.x - tx, $0.center.y - ty) < hypot($1.center.x - tx, $1.center.y - ty)
-        } ?? poolPorts[0]
-
-        guard let embarkProv = provById[embarkPort.provinceId] else { return nil }
+        }
+        let fallbackCandidates = basePorts.filter { p in !sortedCandidates.contains(where: { $0.id == p.id }) }.sorted {
+            hypot($0.center.x - tx, $0.center.y - ty) < hypot($1.center.x - tx, $1.center.y - ty)
+        }
+        let orderedEmbarkPorts = sortedCandidates + fallbackCandidates
+        guard let embarkPort = orderedEmbarkPorts.first,
+              let embarkProv = provById[embarkPort.provinceId] else { return nil }
         let embarkPid = embarkProv.id.asString
 
         // 2. 在出发港组建两栖登陆兵团（100% 落位在己方海港，绝不瞬移到敌城内！）
@@ -2261,20 +2299,27 @@ public enum HistoricalEvents {
             if r.units.isNull { r.units = .object() }
             r.units[aid] = JS(unitKey)
         }
-        if let cell = Armies.homeCells[embarkPid], !r.armyPositions.isNull && !r.armyPositions.records.isNull {
-            let t = JS.object()
-            t.version = JS(1); t.armyId = JS(aid); t.origin = embarkProv.center.clone(); t.nodes = .array([JS(cell)])
-            t.leg = JS(0); t.offset = JS(0); t.crossed = JS(false); t.status = JS("arrived")
-            r.armyPositions.records[aid] = t
-            Vassals.bump(r.armyPositions)
+        func placeArmyAtPort(_ prov: JS) {
+            let pid = prov.id.asString
+            a.provinceId = JS(pid)
+            if let cell = Armies.homeCells[pid], !r.armyPositions.isNull && !r.armyPositions.records.isNull {
+                let t = JS.object()
+                t.version = JS(1); t.armyId = JS(aid); t.origin = prov.center.clone(); t.nodes = .array([JS(cell)])
+                t.leg = JS(0); t.offset = JS(0); t.crossed = JS(false); t.status = JS("arrived")
+                r.armyPositions.records[aid] = t
+                Vassals.bump(r.armyPositions)
+            }
         }
+        placeArmyAtPort(embarkProv)
         if !r.armyAutonomy.isNull {
             if r.armyAutonomy.armies[aid].isNull { r.armyAutonomy.armies[aid] = JS.object() }
             r.armyAutonomy.armies[aid].targetId = JS(targetPid)
             r.armyAutonomy.armies[aid].decision = JS("attacking")
         }
+        // v38.5.4：提前登记 95 日两栖战役锁定，确保 ArmyOrders 走海路且专享战役运力、次日不被常规 AI 拉走！
+        registerCampaignOrder(r, armyId: aid, targetProvinceId: targetPid, untilDay: r.world.day.asInt + 95, amphibious: true, role: "assault")
 
-        // 3. 调遣护航主力舰队前出掩护目标滩头，并令登陆兵团经真实海路启航抢滩登陆
+        // 3. 调遣护航主力舰队前出掩护目标滩头，并令登陆兵团经真实海路启航抢滩登陆（自动回退备选军港绝不静默丢单）
         if let tp = targetPort {
             let escortFleets = atkFleets.sorted { $0.ships.asInt > $1.ships.asInt }
             for fl in escortFleets.prefix(2) {
@@ -2285,9 +2330,73 @@ public enum HistoricalEvents {
                 _ = Naval.issue(r, fid, .sail(port: tp.id))
             }
         }
-        _ = ArmyOrders.issue(r, aid, .move(province: targetIdx, retreat: false))
+        var issued = ArmyOrders.issue(r, aid, .move(province: targetIdx, retreat: false))
+        if !issued {
+            for altPort in orderedEmbarkPorts.dropFirst().prefix(3) {
+                guard let altProv = provById[altPort.provinceId] else { continue }
+                placeArmyAtPort(altProv)
+                if ArmyOrders.issue(r, aid, .move(province: targetIdx, retreat: false)) {
+                    issued = true
+                    break
+                }
+            }
+        }
+        _ = issued
         MilitaryDoctrines.assignHistoricalCommanders(r)
         return aid
+    }
+
+    /// v38.5.4 登记战役级行军/登陆锁定（供 ArmyOrders 在锁定期内忠实执行历史会战调兵，结束后自动交还常规 AI）。
+    public static func registerCampaignOrder(
+        _ r: JS,
+        armyId aid: String,
+        targetProvinceId targetPid: String,
+        untilDay: Int,
+        amphibious: Bool,
+        role: String = "assault"
+    ) {
+        Regimes.enable(r)
+        if r.regimes.campaignOrders.isNull { r.regimes.campaignOrders = .object() }
+        let o = JS.object()
+        o.targetId = JS(targetPid)
+        o.untilDay = JS(untilDay)
+        o.amphibious = JS(amphibious)
+        o.role = JS(role)
+        o.fails = JS(0)
+        r.regimes.campaignOrders[aid] = o
+    }
+
+    /// v38.5.4 真实跨省实兵调动驰援（非瞬移！挑选己方非交战主力军团，实际下达行军令向目标战区开进并加战役锁定）。
+    public static func mobilizeFrontArmies(_ r: JS, nationId nid: String, destCityHint: String, count: Int, lockDays: Int = 75) {
+        let destProv = locateProvinceByHint(r, nationId: nid, cityHint: destCityHint, allowAnyController: true)
+        guard let destProv else { return }
+        let destPid = destProv.id.asString
+        let provIdxById = RunWindow.provinceIndexById(r)
+        guard let destIdx = provIdxById[destPid] else { return }
+
+        let candidates = r.world.armies.asArray.filter { a in
+            let st = a.status.asString
+            return a.nationId.optionalString == nid
+                && st != "destroyed" && st != "fighting" && st != "retreating"
+                && a.troops.asNumber >= 1500
+                && a.provinceId.optionalString != destPid
+        }.sorted { $0.troops.asNumber > $1.troops.asNumber }
+
+        var dispatched = 0
+        let untilDay = r.world.day.asInt + lockDays
+        for a in candidates {
+            if dispatched >= count { break }
+            let aid = a.id.asString
+            if ArmyOrders.issue(r, aid, .move(province: destIdx, retreat: false)) {
+                registerCampaignOrder(r, armyId: aid, targetProvinceId: destPid, untilDay: untilDay, amphibious: false, role: "reinforce")
+                if !r.armyAutonomy.isNull {
+                    if r.armyAutonomy.armies[aid].isNull { r.armyAutonomy.armies[aid] = JS.object() }
+                    r.armyAutonomy.armies[aid].targetId = JS(destPid)
+                    r.armyAutonomy.armies[aid].decision = JS("guarding")
+                }
+                dispatched += 1
+            }
+        }
     }
 
     /// v17.4.0 战区主力真实战略迁徙（#087）：将指定势力的非交战主力有序转进至目标要地（如长征至延安、敦刻尔克撤回英伦）。

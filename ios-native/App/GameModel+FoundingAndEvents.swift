@@ -48,16 +48,30 @@ extension GameModel {
         o.realisticGeography = true
         o.historicalScenario = historicalScenario
         o.historicalRoute = historicalScenario?.historicalRoute ?? "historical"
-        o.eventControl = historicalScenario?.eventControl ?? (historicalScenario != nil ? "decide" : nil)
+        o.eventControl = historicalScenario?.eventControl ?? (historicalScenario != nil ? "historical" : nil)
         o.provinceGranularity = historicalScenario?.provinceGranularity.flatMap(AuthoredProvinceTopology.ProvinceGranularity.init(rawValue:)) ?? .fine
         return o
     }
 
-    /// v16.0.0 局内实时切换钢铁雄心级历史事件掌控模式（亲手抉择 ↔ 史实自动 ↔ 自由演义）
+    /// v16.0.0 / v38.5.4 局内实时切换历史事件掌控模式（亲手抉择 ↔ 史实自动不暂停 ↔ 自由演义）
     func setEventControl(_ mode: String) async {
         let clean = (mode == "historical" || mode == "random") ? mode : "decide"
         activeEventControl = clean
         let res = await native.setEventControl(clean)
+        if clean != "decide" {
+            if pendingHistoricalModal != nil {
+                pendingHistoricalModal = nil
+                eventModalMinimized = false
+                controller.modalOpen = false
+                if wasPlayingBeforeModal && !playing {
+                    wasPlayingBeforeModal = false
+                    play()
+                }
+            }
+            if let data = res.state, let next = await Self.decode(GameState.self, from: data) {
+                apply(next)
+            }
+        }
         if !res.reason.isEmpty { notice = res.reason }
     }
 

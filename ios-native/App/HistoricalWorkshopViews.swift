@@ -289,7 +289,7 @@ struct HistoricalAtlasBrowserView: View {
     @State private var expandedId: String? = nil
     @State private var rebelMode: String = "historical"
     @State private var historicalRoute: String = "historical"
-    @State private var eventControl: String = "decide"
+    @State private var eventControl: String = "historical"
     @State private var selectedTier: MapResolutionTier = NativeHost.selectedResolutionTier
     @State private var selectedGranularity: AuthoredProvinceTopology.ProvinceGranularity = NativeHost.selectedProvinceGranularity
     @ObservedObject private var hotPack = HotPackManager.shared

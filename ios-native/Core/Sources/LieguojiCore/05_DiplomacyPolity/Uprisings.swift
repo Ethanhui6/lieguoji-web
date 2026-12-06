@@ -816,14 +816,19 @@ extension Regimes {
         // 修复开局首日大叛乱 bug：以真实已过游戏月数 `day / 30.0` 判断开局太平期，不再误用 `monthsSince(r, -10000)`。
         guard (r.world.day.asNumber / 30.0) >= Double(Tuning.current.calmMonths) else { return }
         let nowDay = r.world.day.asInt
-        if mode == "historical" && nowDay < 720 { return }
+        if mode == "historical" {
+            // v38.5.4 近现代史实剧本严禁随机刷无关农民/军阀/圣战起义国；古代史实剧本前 4 年严密保护，此后仅国运崩盘(<12)且和平期极低概率触发
+            if isModernEra(HistoricalEra.current(r)) { return }
+            if nowDay < 1440 { return }
+        }
         let cityPids = Set(r.world.cities.asArray.map(\.provinceId.asString))
         for n in r.world.nations.asArray {
             let id = n.id.asString
             guard monthLandCount(r, id) >= 5, !isBlank(r, id) else { continue }
             if mode == "historical" {
+                if isAtWar(r, id) { continue }
                 let dest = r.destiny.isNull ? 50.0 : (r.destiny.nations[id].destiny.optionalNumber ?? 50.0)
-                if dest >= 22 { continue }
+                if dest >= 12 { continue }
             }
             let owned = monthLand(r, id)
             let b = book(r, id)
@@ -833,7 +838,7 @@ extension Regimes {
             if isAtWar(r, id) { calm -= 6 }
             let tag = "\(id)|\(key)|uprising"
             var risk = (max(0, 55 - calm) / 100 * 0.35 * Tuning.current.unrest + (owned.count > 20 ? 0.004 : 0)) * rule(r, "rebel")
-            if mode == "historical" { risk *= 0.20 }
+            if mode == "historical" { risk *= 0.08 }
             guard chance(tag) < risk else { continue }
             let capital = Rebellion.capitalProvince(r, id)
             var weighted = [(String, UInt32)]()

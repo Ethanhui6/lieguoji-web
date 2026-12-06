@@ -204,8 +204,8 @@ import LieguojiCore
     /// v34.0.0 阶段 E2：钢铁雄心级快捷编组 1/2/3（槽位 -> 稳定军团 ID 列表，严格按 worldEpoch 隔离）。
     @Published var rtsControlGroups: [Int: [String]] = [:]
     var rtsControlGroupsEpoch: Int = -1
-    /// v16.0.0 钢铁雄心级事件主导权（`"decide"` 亲手抉择 / `"historical"` 史实自动 / `"random"` 自由演义）
-    @Published var activeEventControl: String = "decide" {
+    /// v16.0.0 / v38.5.4 事件主导权（默认 `"historical"` 流畅史实自动不打断，可随时一键切 `"decide"` 亲手抉择或 `"random"` 自由演义）
+    @Published var activeEventControl: String = "historical" {
         didSet { if hudClock.activeEventControl != activeEventControl { hudClock.activeEventControl = activeEventControl } }
     }
     /// v19.0.0 无缝开卷与「卷首史话」剧本导览信息（迁入 @Observable LaunchStore，彻底隔离建世期状态广播）
@@ -1667,7 +1667,7 @@ import LieguojiCore
         controller.activeHistoricalRegion = options.historicalScenario?.region.rawValue ?? ""
         activeHistoricalRoute = options.historicalScenario?.historicalRoute ?? "historical"
         activeHistoricalFreedom = (activeHistoricalRoute == "sandbox") ? "sandbox" : "dynamic"
-        activeEventControl = options.historicalScenario?.eventControl ?? (options.historicalScenario != nil ? "decide" : "historical")
+        activeEventControl = options.historicalScenario?.eventControl ?? "historical"
         if launchingBackdrop == nil {
             prepareLaunch(for: options)
         }

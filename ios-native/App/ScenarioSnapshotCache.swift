@@ -48,7 +48,7 @@ enum ScenarioSnapshotCache {
               scenario.customProvinceCells == nil,
               !scenario.id.isEmpty else { return nil }
         let route = scenario.historicalRoute ?? "historical"
-        let control = scenario.eventControl ?? "decide"
+        let control = scenario.eventControl ?? "historical"
         let rebel = rebelMode ?? scenario.rebelMode ?? "historical"
         let gran = scenario.provinceGranularity ?? "fine"
         let raw = "\(schemaVersion)|\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(scenario.provinceCount)|\(tier.rawValue)|\(gran)|\(route)|\(control)|\(rebel)|\(relations)"

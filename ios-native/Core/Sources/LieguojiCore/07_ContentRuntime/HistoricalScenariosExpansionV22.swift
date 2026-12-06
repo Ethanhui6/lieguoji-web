@@ -437,7 +437,7 @@ extension HistoricalScenarios {
                 rulerName: "爱新觉罗·多尔衮", rulerTitle: "摄政王", rulerMilitary: 94, rulerAdmin: 88, rulerDiplo: 86, rulerCharisma: 89
             ),
             HistoricalNationSpec(
-                id: "dashun", name: "大顺政权", shortName: "大顺", color: "#A8522E",
+                id: "dashun", name: "大顺", shortName: "大顺", color: "#A8522E",
                 culture: "chinese", religion: "chineseFolk", polity: "Empire", style: "dynasty",
                 capitalLon: 116.40, capitalLat: 39.90, capitalName: "北京",
                 anchors: [
@@ -449,7 +449,7 @@ extension HistoricalScenarios {
                 rulerName: "李自成", rulerTitle: "永昌帝", rulerMilitary: 88, rulerAdmin: 70, rulerDiplo: 66, rulerCharisma: 86
             ),
             HistoricalNationSpec(
-                id: "nanming", name: "南明朝廷", shortName: "南明", color: "#B5382B",
+                id: "nanming", name: "南明", shortName: "南明", color: "#B5382B",
                 culture: "chinese", religion: "confucian", polity: "Empire", style: "dynasty",
                 capitalLon: 118.78, capitalLat: 32.06, capitalName: "南京",
                 anchors: [
@@ -460,10 +460,10 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 115.86, lat: 28.68, provinceName: "南昌", weight: 1.2),
                     HistoricalAnchor(lon: 102.71, lat: 25.04, provinceName: "昆明", weight: 1.1),
                 ],
-                rulerName: "史可法", rulerTitle: "兵部尚书", rulerMilitary: 82, rulerAdmin: 80, rulerDiplo: 74, rulerCharisma: 88
+                rulerName: "朱由崧", rulerTitle: "弘光帝", rulerMilitary: 62, rulerAdmin: 64, rulerDiplo: 68, rulerCharisma: 70
             ),
             HistoricalNationSpec(
-                id: "daxi", name: "大西政权", shortName: "大西", color: "#6E5287",
+                id: "daxi", name: "大西", shortName: "大西", color: "#6E5287",
                 culture: "chinese", religion: "chineseFolk", polity: "Kingdom", style: "dynasty",
                 capitalLon: 104.07, capitalLat: 30.67, capitalName: "成都",
                 anchors: [
@@ -480,7 +480,7 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 119.30, lat: 26.07, provinceName: "福州", weight: 1.3),
                     HistoricalAnchor(lon: 120.20, lat: 23.00, provinceName: "台南", weight: 1.2),
                 ],
-                rulerName: "郑成功", rulerTitle: "延平郡王", rulerMilitary: 92, rulerAdmin: 82, rulerDiplo: 78, rulerCharisma: 92
+                rulerName: "郑芝龙", rulerTitle: "南安伯", rulerMilitary: 86, rulerAdmin: 84, rulerDiplo: 82, rulerCharisma: 84
             ),
             HistoricalNationSpec(
                 id: "dzungar", name: "准噶尔汗国", shortName: "准噶尔", color: "#4D6D8C",

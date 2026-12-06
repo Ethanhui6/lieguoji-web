@@ -334,6 +334,8 @@ public enum ArmyOrders {
                 let ports = portProvinces(r), cost = embarkPenalty(g)
                 return { q in ports.contains(q) ? 0 : cost }
             }() : nil
+            let isCampaignAmphibious = UnitKinds.enabled && !r.regimes.isNull && !r.regimes.campaignOrders.isNull && r.regimes.campaignOrders[id].amphibious.isTruthy
+            let seaCapBonus = isCampaignAmphibious ? 4 : 0
             // v16.6.0：战区共享流场 + 路线记忆化 HPA*（同国多团奔赴同一目标共享单次反向州级流场与路线后缀复用，寻路耗时再降 ≥70%！）
             let sameLandComp: Bool = {
                 guard appFast, let geo, !g.isSea(here.cell), !g.isSea(target),
@@ -343,7 +345,7 @@ public enum ArmyOrders {
             let allowEntry = cachedTraverseTable(r, nation: nation, anchor: anchor, retreat: v, soa: soa)
             let allowTbl = allowEntry.table
             var foundPath: (nodes: [Int], cost: Double)? = nil
-            if sameLandComp {
+            if sameLandComp && !isCampaignAmphibious {
                 if UnitKinds.enabled {
                     foundPath = g.corridorPathCached(from: here.cell, to: target, allowTable: allowTbl, allowHash: allowEntry.hash, terrainCost: true)
                 } else {
@@ -357,7 +359,7 @@ public enum ArmyOrders {
                     if !allowSea { return !sameLandComp }
                     if strictMaritime && g.provinces.indices.contains(here.cell) && g.provinces[here.cell] >= 0 {
                         if allowedEmbarkPorts.isEmpty { return false }
-                        let seaCap = MaritimeWarfare.seaTransportCapacity(r, nation: nation)
+                        let seaCap = MaritimeWarfare.seaTransportCapacity(r, nation: nation) + seaCapBonus
                         if seaCap <= 0 { return false }
                         if MaritimeWarfare.activeSeaTransports(r, nation: nation, excludingArmyId: id) >= seaCap { return false }
                     }
@@ -365,7 +367,7 @@ public enum ArmyOrders {
                 }()
                 if canTrySeaFallback {
                     if UnitKinds.enabled && appFast {
-                        foundPath = g.pathCached(from: here.cell, to: target, allowSea: allowSea, allowTable: allowTbl, allowHash: allowEntry.hash, embark: embark, embarkHash: embarkEntry.hash, aStar: true, seaRate: 0.5, terrainCost: true)
+                        foundPath = g.pathCached(from: here.cell, to: target, allowSea: allowSea, allowTable: allowTbl, allowHash: allowEntry.hash, embark: embark, embarkHash: embarkEntry.hash, aStar: true, seaRate: isCampaignAmphibious ? 0.35 : 0.5, terrainCost: true)
                     } else {
                         foundPath = g.path(from: here.cell, to: target, allowSea: allowSea, canEnterProvince: { q in
                             q >= 0 && q < allowTbl.count && allowTbl[q] != 0
@@ -377,7 +379,7 @@ public enum ArmyOrders {
             // 跨海运力与海港核验：自陆地发起渡海时必须从可用港口出发且具备剩余海运运力
             if strictMaritime && g.provinces.indices.contains(here.cell) && g.provinces[here.cell] >= 0 {
                 if let firstWaterIdx = path.nodes.firstIndex(where: { g.provinces.indices.contains($0) && g.provinces[$0] < 0 }) {
-                    let seaCap = MaritimeWarfare.seaTransportCapacity(r, nation: nation)
+                    let seaCap = MaritimeWarfare.seaTransportCapacity(r, nation: nation) + seaCapBonus
                     guard seaCap > 0 else {
                         return .failure(Refused(reason: "本国无沿海海港，陆军无法登船渡海（请先夺取沿海良港）。"))
                     }
@@ -1080,6 +1082,55 @@ public enum ArmyOrders {
             let hereProvIdx: Int = (here.cell >= 0 && here.cell < gProvs.count) ? Int(gProvs[here.cell]) : -1
             func halt() { if reason(r, id, .halt, space: space, here: here, soa: batchSoA) == nil { issue(r, id, .halt, space: space, here: here, soa: batchSoA) } }
             if manual.contains(id) { row.garrisonId = .null; note("manual", "玩家已接管，自主指挥保留其军令。", clear: true); continue }
+            // v38.5.4 战役级战略调兵与两栖登录目标锁定：确保淞沪会战等重大战役的跨省驰援与渡海强袭军团完成既定集结/抢滩，不被常规 AI 次日随意改派！
+            if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy && !r.regimes.campaignOrders.isNull {
+                let camp = r.regimes.campaignOrders[id]
+                if !camp.isNull {
+                    let curDayNow = r.world.day.asInt
+                    let untilDay = camp.untilDay.optionalNumber.map(Int.init) ?? 0
+                    let cTargetPid = camp.targetId.optionalString ?? ""
+                    let cRole = camp.role.optionalString ?? "assault"
+                    let cTargetIdx = provinceAt[cTargetPid]
+                    let aStatNow = a.fieldString("status")
+                    let isHeldNow = !held.isEmpty && held.contains(Daily.key("army", id))
+                    if curDayNow > untilDay || cTargetIdx == nil || (cRole == "assault" && en.isEmpty) {
+                        r.regimes.campaignOrders.delete(id)
+                    } else if let cIdx = cTargetIdx {
+                        let ctrlStr = controller(cTargetPid) ?? ""
+                        let targetFriendly = (ctrlStr == nation || RunWindow.access(r, nation, ctrlStr))
+                        let enemyAtTarget = presentAtIdx[cIdx].contains { $0.fieldString("status") != "retreating" && enemySet.contains($0.fieldString("nationId")) }
+                        if cRole == "assault" && targetFriendly && !enemyAtTarget {
+                            r.regimes.campaignOrders.delete(id)
+                        } else if !isHeldNow && aStatNow != "fighting" && aStatNow != "retreating" {
+                            let isMovingNow = here.travel.fieldString("status") == "moving"
+                            if hereProvIdx == cIdx {
+                                if cRole == "reinforce" {
+                                    row.targetId = JS(cTargetPid)
+                                    note("guarding", "已奉命驰援抵达预定战区，就地固守迎敌。")
+                                    continue
+                                }
+                            } else if isMovingNow && row.optFieldString("targetId") == cTargetPid {
+                                row.nextTick = JS(tick + nationRetry)
+                                continue
+                            } else {
+                                if issue(r, id, .move(province: cIdx, retreat: false), space: space, here: here, soa: batchSoA) {
+                                    row.targetId = JS(cTargetPid)
+                                    row.issuedTick = JS(tick)
+                                    note(cRole == "reinforce" ? "guarding" : "attacking", cRole == "reinforce" ? "奉命跨省驰援预定战区。" : "执行战役进攻指令，直扑目标要地。")
+                                    continue
+                                } else {
+                                    let fails = (camp.fails.optionalNumber.map(Int.init) ?? 0) + 1
+                                    if fails >= 3 {
+                                        r.regimes.campaignOrders.delete(id)
+                                    } else {
+                                        camp.fails = JS(fails)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             // Status read now (an order earlier in this batch may have set an army retreating).
             func enemyAtIdx(_ pIdx: Int) -> String? {
                 guard pIdx >= 0 && pIdx < pCount else { return nil }

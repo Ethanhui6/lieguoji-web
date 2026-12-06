@@ -237,7 +237,7 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 79.92, lat: 37.11, provinceName: "于阗", weight: 1.2),
                     HistoricalAnchor(lon: 89.19, lat: 42.95, provinceName: "楼兰", weight: 1.05),
                 ],
-                rulerName: "西域都尉", rulerTitle: "国主", rulerMilitary: 72, rulerAdmin: 78, rulerDiplo: 82, rulerCharisma: 76
+                rulerName: "安归", rulerTitle: "国主", rulerMilitary: 72, rulerAdmin: 78, rulerDiplo: 82, rulerCharisma: 76
             ),
         ],
         openingWars: [
@@ -626,7 +626,7 @@ extension HistoricalScenarios {
                 rulerName: "张作霖", rulerTitle: "陆海军大元帅", rulerMilitary: 84, rulerAdmin: 80, rulerDiplo: 78, rulerCharisma: 86
             ),
             HistoricalNationSpec(
-                id: "zhilu_1927", name: "山东政权", shortName: "鲁", color: "#7F6040",
+                id: "zhilu_1927", name: "直鲁联军", shortName: "鲁", color: "#7F6040",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "despotism",
                 capitalLon: 117.00, capitalLat: 36.65, capitalName: "济南",
                 anchors: [
@@ -636,7 +636,7 @@ extension HistoricalScenarios {
                 rulerName: "张宗昌", rulerTitle: "督办", rulerMilitary: 74, rulerAdmin: 62, rulerDiplo: 64, rulerCharisma: 68
             ),
             HistoricalNationSpec(
-                id: "shanxi_1927", name: "晋绥政权", shortName: "晋", color: "#6D597A",
+                id: "shanxi_1927", name: "晋绥公署", shortName: "晋", color: "#6D597A",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "despotism",
                 capitalLon: 112.55, capitalLat: 37.87, capitalName: "太原",
                 anchors: [
@@ -646,7 +646,7 @@ extension HistoricalScenarios {
                 rulerName: "阎锡山", rulerTitle: "省主席", rulerMilitary: 80, rulerAdmin: 86, rulerDiplo: 84, rulerCharisma: 80
             ),
             HistoricalNationSpec(
-                id: "guominjun_1927", name: "西北国民政府", shortName: "西北", color: "#4A7C59",
+                id: "guominjun_1927", name: "国民军联军", shortName: "西北", color: "#4A7C59",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "parliamentary",
                 capitalLon: 108.94, capitalLat: 34.27, capitalName: "西安",
                 anchors: [
@@ -656,7 +656,7 @@ extension HistoricalScenarios {
                 rulerName: "冯玉祥", rulerTitle: "总司令", rulerMilitary: 84, rulerAdmin: 78, rulerDiplo: 78, rulerCharisma: 84
             ),
             HistoricalNationSpec(
-                id: "guangxi_1927", name: "广西政权", shortName: "桂", color: "#2D8A7B",
+                id: "guangxi_1927", name: "两广新桂系", shortName: "桂", color: "#2D8A7B",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "parliamentary",
                 capitalLon: 108.32, capitalLat: 22.82, capitalName: "南宁",
                 anchors: [
@@ -665,7 +665,7 @@ extension HistoricalScenarios {
                 rulerName: "李宗仁", rulerTitle: "总指挥", rulerMilitary: 88, rulerAdmin: 82, rulerDiplo: 80, rulerCharisma: 84
             ),
             HistoricalNationSpec(
-                id: "sichuan_1927", name: "四川政权", shortName: "川", color: "#A0623A",
+                id: "sichuan_1927", name: "川康公署", shortName: "川", color: "#A0623A",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "despotism",
                 capitalLon: 104.07, capitalLat: 30.67, capitalName: "成都",
                 anchors: [
@@ -674,14 +674,14 @@ extension HistoricalScenarios {
                 rulerName: "刘湘", rulerTitle: "省主席", rulerMilitary: 78, rulerAdmin: 76, rulerDiplo: 78, rulerCharisma: 78
             ),
             HistoricalNationSpec(
-                id: "yunnan_1927", name: "云南政权", shortName: "滇", color: "#7B68A6",
+                id: "yunnan_1927", name: "滇黔公署", shortName: "滇", color: "#7B68A6",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "despotism",
                 capitalLon: 102.71, capitalLat: 25.04, capitalName: "昆明",
                 anchors: [],
                 rulerName: "龙云", rulerTitle: "省主席", rulerMilitary: 80, rulerAdmin: 80, rulerDiplo: 78, rulerCharisma: 80
             ),
             HistoricalNationSpec(
-                id: "xinjiang_1927", name: "新疆政权", shortName: "疆", color: "#C89B3C",
+                id: "xinjiang_1927", name: "新疆省公署", shortName: "疆", color: "#C89B3C",
                 culture: "chinese", religion: "islam", polity: "Republic", style: "despotism",
                 capitalLon: 87.62, capitalLat: 43.82, capitalName: "迪化",
                 anchors: [
@@ -743,7 +743,11 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 114.30, lat: 30.59, provinceName: "武汉", weight: 1.35),
                     HistoricalAnchor(lon: 108.94, lat: 34.27, provinceName: "西安", weight: 1.35),
                     HistoricalAnchor(lon: 106.55, lat: 29.56, provinceName: "重庆", weight: 1.3),
-                    HistoricalAnchor(lon: 113.26, lat: 23.13, provinceName: "广州", weight: 1.3),
+                    HistoricalAnchor(lon: 113.26, lat: 23.13, provinceName: "广州", weight: 1.55),
+                    HistoricalAnchor(lon: 116.68, lat: 23.35, provinceName: "汕头", weight: 1.3),
+                    HistoricalAnchor(lon: 110.36, lat: 21.27, provinceName: "湛江", weight: 1.25),
+                    HistoricalAnchor(lon: 108.37, lat: 22.82, provinceName: "南宁", weight: 1.3),
+                    HistoricalAnchor(lon: 119.30, lat: 26.07, provinceName: "福州", weight: 1.3),
                     HistoricalAnchor(lon: 121.56, lat: 25.03, provinceName: "台北", weight: 1.25),
                 ],
                 rulerName: "蒋中正", rulerTitle: "国民政府主席", rulerMilitary: 78, rulerAdmin: 74, rulerDiplo: 84, rulerCharisma: 80
@@ -774,11 +778,11 @@ extension HistoricalScenarios {
                 rulerName: "霍尔洛·乔巴山", rulerTitle: "总理", rulerMilitary: 76, rulerAdmin: 76, rulerDiplo: 76, rulerCharisma: 76
             ),
             HistoricalNationSpec(
-                id: "uk_1946", name: "大英帝国", shortName: "英", color: "#C0392B",
-                culture: "english", religion: "protestant", polity: "Empire", style: "constitutional",
+                id: "uk_1946", name: "英属香港", shortName: "港", color: "#C0392B",
+                culture: "english", religion: "protestant", polity: "Republic", style: "protectorate",
                 capitalLon: 114.17, capitalLat: 22.28, capitalName: "香港",
                 anchors: [],
-                rulerName: "克莱门特·艾德礼", rulerTitle: "首相", rulerMilitary: 82, rulerAdmin: 84, rulerDiplo: 86, rulerCharisma: 80
+                rulerName: "杨慕琦", rulerTitle: "香港总督", rulerMilitary: 68, rulerAdmin: 80, rulerDiplo: 80, rulerCharisma: 76
             ),
         ],
         openingWars: [

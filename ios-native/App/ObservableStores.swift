@@ -46,7 +46,7 @@ final class HUDClockStore {
     var weatherZoneCount: Int = 0
     var playing: Bool = false
     var speed: Int = 1
-    var activeEventControl: String = "decide"
+    var activeEventControl: String = "historical"
 
     func sync(from state: GameState?) {
         guard let state else {

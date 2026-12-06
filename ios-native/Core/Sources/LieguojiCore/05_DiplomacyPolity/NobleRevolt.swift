@@ -233,6 +233,7 @@ public enum NobleRevolt {
         // v17.1.0 近现代剧本（一战/九一八/二战/冷战）严禁触发封建贵族家族叛乱与王位继承内战！
         if UnitKinds.enabled && !r.regimes.isNull && HistoricalEra.current(r).isModernEra { return }
         if !r.regimes.isNull && (Rebellion.rebelMode(r) == "off" || Regimes.rule(r, "rebel") <= 0) { return }
+        if !r.regimes.isNull && Rebellion.rebelMode(r) == "historical" && r.world.day.asInt < 1440 { return }
         for id in n.families.objectKeys where n.families.has(id) && shouldRebel(r, id) { startFamilyRebellion(r, id) }
     }
 
@@ -327,7 +328,7 @@ public enum NobleRevolt {
         if !r.regimes.isNull {
             let mode = Rebellion.rebelMode(r)
             if mode == "off" || Regimes.rule(r, "rebel") <= 0 { return }
-            if mode == "historical" && r.world.day.asInt < 1080 { return }
+            if mode == "historical" && r.world.day.asInt < 1440 { return }
         }
         if UnitKinds.enabled && (r.world.day.asNumber / 30.0) < Double(Tuning.current.calmMonths) { return }
         let n = r.nobility, d = r.destiny.nations[state]
@@ -338,8 +339,9 @@ public enum NobleRevolt {
         guard let rebels = discontented(r, state) else { return }
         let destiny = d.destiny.optionalNumber ?? 0
         if rebels.count < 2 || !(60 > destiny) { return }
+        if !r.regimes.isNull && Rebellion.rebelMode(r) == "historical" && destiny >= 20 { return }
         var chance = f(f(f(60 - destiny) * f(0.01)) + f(0.1))
-        if !r.regimes.isNull && Rebellion.rebelMode(r) == "historical" { chance = f(chance * f(0.25)) }
+        if !r.regimes.isNull && Rebellion.rebelMode(r) == "historical" { chance = f(chance * f(0.12)) }
         if chance > Nobility.Random(n: n).value() { startCivilWar(r, state, rebels) }
     }
     static func checkCivilWars(_ r: JS) {

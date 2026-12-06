@@ -723,11 +723,14 @@ extension ArmyOrders {
                     if let rus = enemyBySpec["russia"], (invaders[rus] ?? 0) <= 0, (lostByEnemy[rus] ?? 0) == 0 { holdOnlyEnemies.insert(rus) }
                 }
             } else if (c.scenarioId == "china_1931" || c.scenarioId == "ww2_asia_1941") && mySpec == "japan" {
-                if let ne = enemyBySpec["northeast"], !(c.ownedBy[ne] ?? []).isEmpty {
+                let manchukuoFormed = c.firedEvents.contains("manchukuo_1932") || c.firedEvents.contains("songhu_1937") || c.firedEvents.contains("marco_polo_1937")
+                if !manchukuoFormed, let ne = enemyBySpec["northeast"], !(c.ownedBy[ne] ?? []).isEmpty {
                     primaryForcedEnemy = ne
                 } else if let roc = enemyBySpec["roc"], !(c.ownedBy[roc] ?? []).isEmpty {
-                    // v18.0.0 东北陷落后，日军立即将主攻重心直指国民政府（华北/沪宁战区），不再原地停滞！
+                    // v18.0.0/v38.5.4：伪满建成或全面抗战爆发后，日军立即将主攻重心直指国民政府（华北/沪宁战区），不再被关内东北残部牵制！
                     primaryForcedEnemy = roc
+                } else if let ne = enemyBySpec["northeast"], !(c.ownedBy[ne] ?? []).isEmpty {
+                    primaryForcedEnemy = ne
                 }
             }
         }

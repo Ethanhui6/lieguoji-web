@@ -4055,7 +4055,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 120.38, lat: 36.07, provinceName: "青岛", weight: 1.0),
                     HistoricalAnchor(lon: 108.94, lat: 34.27, provinceName: "西安", weight: 1.15),
                     HistoricalAnchor(lon: 119.3, lat: 26.07, provinceName: "福州", weight: 1.1),
-                    HistoricalAnchor(lon: 113.26, lat: 23.13, provinceName: "广州", weight: 1.25),
+                    HistoricalAnchor(lon: 118.1, lat: 24.48, provinceName: "厦门", weight: 1.0),
                 ],
                 rulerName: "蒋中正", rulerTitle: "国民政府主席",
                 rulerMilitary: 82, rulerAdmin: 80, rulerDiplo: 84, rulerCharisma: 84,
@@ -4125,7 +4125,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Stubborn", "Patient", "NaturalLeader"]
             ),
             HistoricalNationSpec(
-                id: "shanxi", name: "山西省政府", shortName: "晋", color: "#8B6C42",
+                id: "shanxi", name: "晋绥地方", shortName: "晋", color: "#8B6C42",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
                 capitalLon: 112.55, capitalLat: 37.87, capitalName: "太原",
                 anchors: [
@@ -4138,11 +4138,13 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Financier", "Administrator", "Patient"]
             ),
             HistoricalNationSpec(
-                id: "guangxi", name: "广西省政府", shortName: "桂", color: "#2D8A68",
+                id: "guangxi", name: "两广西南政委会", shortName: "粤桂", color: "#2D8A68",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
                 capitalLon: 110.29, capitalLat: 25.27, capitalName: "桂林",
                 anchors: [
-                    HistoricalAnchor(lon: 108.37, lat: 22.82, provinceName: "南宁", weight: 1.05),
+                    HistoricalAnchor(lon: 113.26, lat: 23.13, provinceName: "广州", weight: 1.18),
+                    HistoricalAnchor(lon: 116.68, lat: 23.35, provinceName: "汕头", weight: 1.0),
+                    HistoricalAnchor(lon: 108.37, lat: 22.82, provinceName: "南宁", weight: 1.08),
                     HistoricalAnchor(lon: 109.41, lat: 24.33, provinceName: "柳州", weight: 1.0),
                 ],
                 rulerName: "李宗仁", rulerTitle: "第四集团军总司令",
@@ -4150,7 +4152,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Tactician", "BattleHardened", "NaturalLeader"]
             ),
             HistoricalNationSpec(
-                id: "sichuan", name: "四川省政府", shortName: "川", color: "#D4A017",
+                id: "sichuan", name: "川康地方", shortName: "川", color: "#D4A017",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
                 capitalLon: 104.07, capitalLat: 30.67, capitalName: "成都",
                 anchors: [
@@ -4163,7 +4165,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["BattleHardened", "Veteran", "Brave"]
             ),
             HistoricalNationSpec(
-                id: "ma_clique", name: "青宁甘省政", shortName: "马", color: "#A85632",
+                id: "ma_clique", name: "甘宁青马氏", shortName: "马", color: "#A85632",
                 culture: "chinese", religion: "islam", polity: "Republic", style: "junta",
                 capitalLon: 103.83, capitalLat: 36.06, capitalName: "兰州",
                 anchors: [
@@ -4171,12 +4173,12 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 106.27, lat: 38.47, provinceName: "银川", weight: 1.15),
                     HistoricalAnchor(lon: 98.49, lat: 39.73, provinceName: "酒泉", weight: 1.25),
                 ],
-                rulerName: "马鸿逵", rulerTitle: "宁夏省主席",
+                rulerName: "马鸿逵", rulerTitle: "青宁军政长官",
                 rulerMilitary: 80, rulerAdmin: 72, rulerDiplo: 72, rulerCharisma: 76,
                 rulerTraits: ["BattleHardened", "IronFist"]
             ),
             HistoricalNationSpec(
-                id: "xinjiang", name: "新疆省政府", shortName: "新", color: "#8E5A9E",
+                id: "xinjiang", name: "新疆地方", shortName: "新", color: "#8E5A9E",
                 culture: "chinese", religion: "islam", polity: "Republic", style: "junta",
                 capitalLon: 87.62, capitalLat: 43.82, capitalName: "迪化",
                 anchors: [
@@ -4197,9 +4199,9 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 113.5, lat: 52.0, provinceName: "赤塔", weight: 1.6),
                     HistoricalAnchor(lon: 104.3, lat: 52.3, provinceName: "伊尔库茨克", weight: 1.6),
                 ],
-                rulerName: "瓦西里·布柳赫尔", rulerTitle: "远东特别集团军元帅",
-                rulerMilitary: 92, rulerAdmin: 80, rulerDiplo: 76, rulerCharisma: 88,
-                rulerTraits: ["BattleHardened", "Strategist", "Veteran"]
+                rulerName: "约瑟夫·斯大林", rulerTitle: "最高领袖",
+                rulerMilitary: 90, rulerAdmin: 88, rulerDiplo: 82, rulerCharisma: 86,
+                rulerTraits: ["IronFist", "BattleHardened", "Strategist"]
             ),
             HistoricalNationSpec(
                 id: "mongolia", name: "蒙古人民共和国", shortName: "蒙", color: "#B7950B",
@@ -4219,8 +4221,9 @@ public enum HistoricalScenarios {
                 culture: "tibetan", religion: "tantric", polity: "Theocracy", style: "lamaism",
                 capitalLon: 91.13, capitalLat: 29.65, capitalName: "拉萨",
                 anchors: [
-                    HistoricalAnchor(lon: 88.88, lat: 29.27, provinceName: "日喀则", weight: 1.25),
-                    HistoricalAnchor(lon: 97.17, lat: 31.14, provinceName: "昌都", weight: 1.15),
+                    HistoricalAnchor(lon: 88.88, lat: 29.27, provinceName: "日喀则", weight: 1.32),
+                    HistoricalAnchor(lon: 94.36, lat: 29.65, provinceName: "林芝", weight: 1.25),
+                    HistoricalAnchor(lon: 97.17, lat: 31.14, provinceName: "昌都", weight: 1.20),
                     HistoricalAnchor(lon: 80.10, lat: 32.50, provinceName: "阿里", weight: 1.35),
                 ],
                 rulerName: "土登嘉措", rulerTitle: "十三世达赖",
@@ -4228,12 +4231,12 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Patient", "Just"]
             ),
             HistoricalNationSpec(
-                id: "yunnan", name: "云南省政府", shortName: "滇", color: "#3D8B6E",
+                id: "yunnan", name: "云南地方", shortName: "滇", color: "#3D8B6E",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
                 capitalLon: 102.71, capitalLat: 25.04, capitalName: "昆明",
                 anchors: [
-                    HistoricalAnchor(lon: 100.23, lat: 25.60, provinceName: "大理", weight: 1.1),
-                    HistoricalAnchor(lon: 99.16, lat: 25.11, provinceName: "保山", weight: 1.05),
+                    HistoricalAnchor(lon: 100.23, lat: 25.60, provinceName: "大理", weight: 1.18),
+                    HistoricalAnchor(lon: 99.16, lat: 25.11, provinceName: "保山", weight: 1.15),
                 ],
                 rulerName: "龙云", rulerTitle: "云南省主席",
                 rulerMilitary: 82, rulerAdmin: 80, rulerDiplo: 78, rulerCharisma: 84,
@@ -4244,10 +4247,9 @@ public enum HistoricalScenarios {
                 culture: "english", religion: "hinduism", polity: "Republic", style: "protectorate",
                 capitalLon: 77.21, capitalLat: 28.61, capitalName: "新德里",
                 anchors: [
-                    HistoricalAnchor(lon: 88.36, lat: 22.57, provinceName: "加尔各答", weight: 1.35),
-                    HistoricalAnchor(lon: 96.08, lat: 21.95, provinceName: "曼德勒", weight: 1.25),
-                    HistoricalAnchor(lon: 74.35, lat: 31.55, provinceName: "拉合尔", weight: 1.3),
-                    HistoricalAnchor(lon: 85.32, lat: 27.72, provinceName: "加德满都", weight: 1.15),
+                    HistoricalAnchor(lon: 88.36, lat: 22.57, provinceName: "加尔各答", weight: 1.05),
+                    HistoricalAnchor(lon: 96.08, lat: 21.95, provinceName: "曼德勒", weight: 1.00),
+                    HistoricalAnchor(lon: 74.35, lat: 31.55, provinceName: "拉合尔", weight: 1.10),
                 ],
                 rulerName: "威灵顿勋爵", rulerTitle: "印度总督",
                 rulerMilitary: 78, rulerAdmin: 84, rulerDiplo: 82, rulerCharisma: 78,
@@ -5120,7 +5122,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 118.90, lat: 42.26, provinceName: "赤峰", weight: 1.05),
                     HistoricalAnchor(lon: 117.9, lat: 41.0, provinceName: "承德", weight: 1.15),
                 ],
-                rulerName: "爱新觉罗·溥仪", rulerTitle: "傀儡皇帝",
+                rulerName: "爱新觉罗·溥仪", rulerTitle: "康德皇帝",
                 rulerMilitary: 42, rulerAdmin: 54, rulerDiplo: 60, rulerCharisma: 56,
                 rulerTraits: ["Dovish", "Paranoid"]
             ),
@@ -5133,20 +5135,20 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 113.5, lat: 52.0, provinceName: "赤塔", weight: 1.65),
                     HistoricalAnchor(lon: 127.5, lat: 50.3, provinceName: "布拉戈维申斯克", weight: 1.4),
                 ],
-                rulerName: "约瑟夫·阿帕纳先科", rulerTitle: "远东方面军司令",
-                rulerMilitary: 88, rulerAdmin: 78, rulerDiplo: 70, rulerCharisma: 84,
+                rulerName: "约瑟夫·斯大林", rulerTitle: "最高统帅",
+                rulerMilitary: 90, rulerAdmin: 88, rulerDiplo: 82, rulerCharisma: 86,
                 rulerTraits: ["BattleHardened", "IronFist", "Veteran"]
             ),
             HistoricalNationSpec(
-                id: "uk_burma", name: "英属印度", shortName: "英印", color: "#D65A5A",
+                id: "uk_burma", name: "英属印缅", shortName: "英缅", color: "#D65A5A",
                 culture: "english", religion: "protestant", polity: "Republic", style: "protectorate",
                 capitalLon: 96.2, capitalLat: 16.8, capitalName: "仰光",
                 anchors: [
-                    HistoricalAnchor(lon: 96.1, lat: 22.0, provinceName: "曼德勒", weight: 1.25),
-                    HistoricalAnchor(lon: 97.4, lat: 25.4, provinceName: "密支那", weight: 1.25),
-                    HistoricalAnchor(lon: 88.4, lat: 22.6, provinceName: "加尔各答", weight: 1.35),
-                    HistoricalAnchor(lon: 93.9, lat: 24.8, provinceName: "英帕尔", weight: 1.2),
-                    HistoricalAnchor(lon: 114.2, lat: 22.3, provinceName: "香港", weight: 0.72),
+                    HistoricalAnchor(lon: 96.1, lat: 22.0, provinceName: "曼德勒", weight: 1.15),
+                    HistoricalAnchor(lon: 97.4, lat: 25.4, provinceName: "密支那", weight: 1.15),
+                    HistoricalAnchor(lon: 88.4, lat: 22.6, provinceName: "加尔各答", weight: 1.25),
+                    HistoricalAnchor(lon: 93.9, lat: 24.8, provinceName: "英帕尔", weight: 1.15),
+                    HistoricalAnchor(lon: 114.2, lat: 22.3, provinceName: "香港", weight: 0.48),
                 ],
                 rulerName: "阿奇博尔德·韦维尔", rulerTitle: "远东总司令",
                 rulerMilitary: 80, rulerAdmin: 78, rulerDiplo: 80, rulerCharisma: 78,
@@ -5232,15 +5234,15 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "usa_pacific", name: "美利坚合众国", shortName: "美", color: "#1F5EA8",
                 culture: "english", religion: "protestant", polity: "Federation", style: "federal",
-                capitalLon: 147.0, capitalLat: -6.7, capitalName: "莱城",
+                capitalLon: 144.79, capitalLat: 13.44, capitalName: "关岛",
                 anchors: [
-                    HistoricalAnchor(lon: 145.8, lat: -5.2, provinceName: "马当", weight: 1.15),
-                    HistoricalAnchor(lon: 143.6, lat: -3.55, provinceName: "韦瓦克", weight: 1.15),
-                    HistoricalAnchor(lon: 144.79, lat: 13.44, provinceName: "关岛", weight: 1.0),
-                    HistoricalAnchor(lon: 145.75, lat: 15.18, provinceName: "塞班", weight: 1.0),
+                    HistoricalAnchor(lon: 145.75, lat: 15.18, provinceName: "塞班", weight: 1.05),
+                    HistoricalAnchor(lon: 134.48, lat: 7.34, provinceName: "帕劳", weight: 0.95),
+                    HistoricalAnchor(lon: 145.8, lat: -5.2, provinceName: "马当", weight: 1.10),
+                    HistoricalAnchor(lon: 143.6, lat: -3.55, provinceName: "韦瓦克", weight: 1.10),
                 ],
-                rulerName: "切斯特·尼米兹", rulerTitle: "太平洋舰队总司令",
-                rulerMilitary: 97, rulerAdmin: 90, rulerDiplo: 84, rulerCharisma: 92,
+                rulerName: "富兰克林·罗斯福", rulerTitle: "总统",
+                rulerMilitary: 92, rulerAdmin: 94, rulerDiplo: 92, rulerCharisma: 94,
                 rulerTraits: ["Genius", "NavalMastery", "Strategist"]
             ),
         ],
@@ -5344,6 +5346,8 @@ public enum HistoricalScenarios {
                 capitalLon: 2.3, capitalLat: 48.9, capitalName: "巴黎",
                 anchors: [
                     HistoricalAnchor(lon: 5.4, lat: 43.3, provinceName: "马赛", weight: 1.1),
+                    HistoricalAnchor(lon: -3.7, lat: 40.4, provinceName: "马德里", weight: 1.15),
+                    HistoricalAnchor(lon: 12.5, lat: 41.9, provinceName: "罗马", weight: 1.15),
                     HistoricalAnchor(lon: 3.0, lat: 36.7, provinceName: "阿尔及尔", weight: 1.4),
                     HistoricalAnchor(lon: -17.4, lat: 14.7, provinceName: "达喀尔", weight: 1.75),
                     HistoricalAnchor(lon: 15.3, lat: -4.3, provinceName: "布拉柴维尔", weight: 1.55),
@@ -5358,10 +5362,10 @@ public enum HistoricalScenarios {
                 culture: "german", religion: "catholic", polity: "Federation", style: "federal",
                 capitalLon: 7.1, capitalLat: 50.7, capitalName: "波恩",
                 anchors: [
-                    HistoricalAnchor(lon: 12.5, lat: 41.9, provinceName: "罗马", weight: 1.25),
-                    HistoricalAnchor(lon: -3.7, lat: 40.4, provinceName: "马德里", weight: 1.25),
-                    HistoricalAnchor(lon: 18.1, lat: 59.3, provinceName: "斯德哥尔摩", weight: 1.3),
-                    HistoricalAnchor(lon: 10.7, lat: 59.9, provinceName: "奥斯陆", weight: 1.25),
+                    HistoricalAnchor(lon: 10.0, lat: 53.55, provinceName: "汉堡", weight: 1.05),
+                    HistoricalAnchor(lon: 11.58, lat: 48.14, provinceName: "慕尼黑", weight: 1.05),
+                    HistoricalAnchor(lon: 8.68, lat: 50.11, provinceName: "法兰克福", weight: 1.0),
+                    HistoricalAnchor(lon: 13.40, lat: 52.52, provinceName: "柏林", weight: 1.0),
                 ],
                 rulerName: "康拉德·阿登纳", rulerTitle: "总理",
                 rulerMilitary: 76, rulerAdmin: 90, rulerDiplo: 88, rulerCharisma: 84,
@@ -5372,9 +5376,9 @@ public enum HistoricalScenarios {
                 culture: "polish", religion: "catholic", polity: "Republic", style: "communist",
                 capitalLon: 21.0, capitalLat: 52.2, capitalName: "华沙",
                 anchors: [
-                    HistoricalAnchor(lon: 14.4, lat: 50.1, provinceName: "布拉格", weight: 1.05),
-                    HistoricalAnchor(lon: 19.0, lat: 47.5, provinceName: "布达佩斯", weight: 1.05),
-                    HistoricalAnchor(lon: 26.1, lat: 44.4, provinceName: "布加勒斯特", weight: 1.1),
+                    HistoricalAnchor(lon: 19.94, lat: 50.06, provinceName: "克拉科夫", weight: 1.0),
+                    HistoricalAnchor(lon: 18.65, lat: 54.35, provinceName: "格但斯克", weight: 0.98),
+                    HistoricalAnchor(lon: 14.4, lat: 50.1, provinceName: "布拉格", weight: 0.95),
                 ],
                 rulerName: "博莱斯瓦夫·贝鲁特", rulerTitle: "总统",
                 rulerMilitary: 76, rulerAdmin: 78, rulerDiplo: 74, rulerCharisma: 74,
@@ -5385,10 +5389,10 @@ public enum HistoricalScenarios {
                 culture: "indian", religion: "hinduism", polity: "Republic", style: "parliamentary",
                 capitalLon: 77.2, capitalLat: 28.6, capitalName: "新德里",
                 anchors: [
-                    HistoricalAnchor(lon: 72.9, lat: 19.1, provinceName: "孟买", weight: 1.4),
-                    HistoricalAnchor(lon: 88.4, lat: 22.6, provinceName: "加尔各答", weight: 1.4),
-                    HistoricalAnchor(lon: 80.3, lat: 13.1, provinceName: "金奈", weight: 1.35),
-                    HistoricalAnchor(lon: 106.8, lat: -6.2, provinceName: "雅加达", weight: 1.5),
+                    HistoricalAnchor(lon: 72.9, lat: 19.1, provinceName: "孟买", weight: 1.35),
+                    HistoricalAnchor(lon: 88.4, lat: 22.6, provinceName: "加尔各答", weight: 1.35),
+                    HistoricalAnchor(lon: 80.3, lat: 13.1, provinceName: "金奈", weight: 1.3),
+                    HistoricalAnchor(lon: 77.59, lat: 12.97, provinceName: "班加罗尔", weight: 1.25),
                 ],
                 rulerName: "贾瓦哈拉尔·尼赫鲁", rulerTitle: "总理",
                 rulerMilitary: 72, rulerAdmin: 84, rulerDiplo: 90, rulerCharisma: 86,

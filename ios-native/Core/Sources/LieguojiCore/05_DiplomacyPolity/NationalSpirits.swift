@@ -302,10 +302,10 @@ public enum NationalSpirits {
             badge: "沪",
             category: .military,
             description: "七十万中国将士以血肉抵挡日军海空重炮三月，粉碎「三月亡华」狂言，掩护沪宁工厂与高校沿长江迁往西南大后方。",
-            defensePct: 26,
-            fortResistMult: 1.42,
+            defensePct: 16,
+            fortResistMult: 1.22,
             icMult: 1.18,
-            moraleRecoveryDelta: 2.5,
+            moraleRecoveryDelta: 2.0,
             surrenderResistPct: 35
         ),
         Spec(

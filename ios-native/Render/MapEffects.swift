@@ -958,24 +958,28 @@ final class EffectsView: UIView {
             let p = cam.toScreen(x: x, y: y, viewport: cullVP)
             return p.x.isFinite && p.y.isFinite && cullRect.contains(CGPoint(x: p.x, y: p.y))
         }
+        let tCA = CACurrentMediaTime()
+        defer { PerfLog.stages.record(.caCommit, ms: (CACurrentMediaTime() - tCA) * 1000) }
         var effects = incoming
         if Self.useMetalCoreFX {
-            // 战火、围城、闪光、封锁、抢滩已迁入纯 Metal GPU Instanced 单 Draw Call 渲染，彻底省去百层 CALayer/CAEmitterLayer 合成开销。
+            // v16.3.0 / v38.1.5：战火、围城、闪光、封锁、抢滩、被合围红圈与进攻箭线全部迁入纯 Metal GPU Instanced / SDF 三缓冲渲染，彻底消灭百层 CALayer 合成卡顿。
             effects.battles = []
             effects.sieges = []
             effects.flashes = []
             effects.blockades = []
             effects.landings = []
+            effects.arrows = []
         } else {
             effects.battles = Array(incoming.battles.filter { inView($0.x, $0.y) }.prefix(14))
             effects.sieges = Array(incoming.sieges.filter { inView($0.x, $0.y) }.prefix(14))
             effects.flashes = Array(incoming.flashes.filter { inView($0.x, $0.y) }.prefix(5))
+            let arrowCap = highLoadCombat ? 4 : 8
+            effects.arrows = showArrows ? Array(incoming.arrows.filter { inView($0.sx, $0.sy) || inView($0.ex, $0.ey) }.prefix(arrowCap)) : []
         }
-        let burstCap = highLoadCombat ? 2 : 5
-        let arrowCap = highLoadCombat ? 4 : 8
-        effects.arrows = showArrows ? Array(incoming.arrows.filter { inView($0.sx, $0.sy) || inView($0.ex, $0.ey) }.prefix(arrowCap)) : []
+        let burstCap = (Self.useMetalCoreFX && highLoadCombat) ? 0 : (highLoadCombat ? 2 : 5)
+        let claimCap = (Self.useMetalCoreFX && highLoadCombat) ? 0 : (highLoadCombat ? 4 : 8)
         effects.bursts = Array(incoming.bursts.filter { inView($0.x, $0.y) }.prefix(burstCap))
-        effects.claims = Array(incoming.claims.filter { inView($0.x, $0.y) }.prefix(highLoadCombat ? 4 : 8))
+        effects.claims = Array(incoming.claims.filter { inView($0.x, $0.y) }.prefix(claimCap))
         effects.declarations = Array(incoming.declarations.prefix(highLoadCombat ? 2 : 4))
         effects.peaces = Array(incoming.peaces.filter { inView($0.x, $0.y) }.prefix(highLoadCombat ? 2 : 4))
         CATransaction.begin(); CATransaction.setDisableActions(true)

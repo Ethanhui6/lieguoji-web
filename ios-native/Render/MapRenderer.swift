@@ -33,6 +33,7 @@ final class MapBufferPool {
             buffer = slot.buffer
         } else {
             guard let replacement = device.makeBuffer(length: allocLength, options: .storageModeShared) else { return nil }
+            PerfLog.stages.recordDynamicBufferAlloc()
             buffer = replacement
         }
         fill(buffer)
@@ -169,10 +170,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var frontierOutlines: (buffer: MTLBuffer, count: Int)?
     /// v38.0.2 增量局部国界缓存（只重算易主州相邻边界段，交战换旗不再全图重扫边界）。
     private var incrementalFrontierCache: MapLayers.IncrementalFrontierCache?
-    /// v38.0.7 真实海上领土与制海权金属渲染层（常规视图柔显领海虚线，海疆视图全显领海/争议海/海峡）。
+    /// v38.0.7 / v38.1.4 真实海上领土、战略商路/补给线与 GPU 战箭三缓冲持久化显存池（帧内 0 次 device.makeBuffer）。
+    private let inFlightSemaphore = DispatchSemaphore(value: 3)
+    private let maritimeFillPool = MapBufferPool()
+    private let maritimeBorderPool = MapBufferPool()
+    private let strategicFlowPool = MapBufferPool()
+    private let gpuArrowsPool = MapBufferPool()
     private var maritimeOverlay: (buffer: MTLBuffer, count: Int)?
     private var maritimeBorderLines: (buffer: MTLBuffer, count: Int)?
     private var maritimeOverlayKey: String = ""
+    private var strategicFlowLines: (buffer: MTLBuffer, count: Int)?
+    private var strategicFlowKey: String = ""
+    private var gpuArrows: (buffer: MTLBuffer, count: Int)?
     private var icons: (buffer: MTLBuffer, count: Int)?
     private var ornaments: (buffer: MTLBuffer, count: Int)?
     private var fineDetail: (buffer: MTLBuffer, count: Int)?
@@ -700,6 +709,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         relief = nil
         coastOutlines = nil
         frontierOutlines = nil
+        incrementalFrontierCache = nil
+        maritimeOverlay = nil
+        maritimeBorderLines = nil
+        maritimeOverlayKey = ""
+        maritimeFillPool.reset()
+        maritimeBorderPool.reset()
+        strategicFlowLines = nil
+        strategicFlowKey = ""
+        strategicFlowPool.reset()
+        gpuArrows = nil
+        gpuArrowsPool.reset()
         icons = nil
         ornaments = nil
         fineDetail = nil
@@ -756,10 +776,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         gpuWeatherIntensity = 0
     }
 
-    /// v16.3.0：将交战火光、围城脉冲阵、海港封锁链、两栖抢滩波与宣战闪光全部打包进单个 48B GPU Instance Buffer（彻底替代 UIKit CALayer 离屏合成）。
-    func setGPUEffects(_ effects: MapEffects) {
+    /// v16.3.0 / v38.1.5：将交战火光、围城脉冲阵、海港封锁链、两栖抢滩波、被合围断补给警示圈与宣战闪光全部打包进 GPU Instance Buffer，
+    /// 同时将进攻箭线直接编织进三缓冲 `gpuArrowsPool`（彻底消灭大战期 CoreAnimation `CAShapeLayer` 卡顿）。
+    func setGPUEffects(_ effects: MapEffects, encircledPoints: [SIMD2<Float>] = [], showArrows: Bool = true) {
         var instances: [GPUFxInstance] = []
-        let cap = min(192, effects.battles.count + effects.sieges.count + effects.blockades.count + effects.landings.count + effects.flashes.count)
+        let cap = min(240, effects.battles.count + effects.sieges.count + effects.blockades.count + effects.landings.count + effects.flashes.count + encircledPoints.count)
         instances.reserveCapacity(cap)
 
         func stablePhase(_ key: String) -> Float {
@@ -815,6 +836,66 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 color: SIMD4(Float(fl.r), Float(fl.g), Float(fl.b), 1.0),
                 params: SIMD4(4, 30.0, stablePhase(fl.id), 0.85)
             ))
+        }
+        // v38.1.7：被合围断供军团红色警示脉冲圈（纯 GPU Instancing 零 CA 图层）
+        for (idx, pt) in encircledPoints.prefix(32).enumerated() {
+            guard pt.x.isFinite, pt.y.isFinite else { continue }
+            instances.append(GPUFxInstance(
+                worldPos: pt,
+                extra: SIMD2(0.85, 1.0),
+                color: SIMD4(0.88, 0.16, 0.14, 1.0),
+                params: SIMD4(1, 24.0, Float(idx) * 0.7, 0.96)
+            ))
+        }
+
+        // v38.1.5：进攻箭线迁入 Metal 三缓冲 SDF 线带（替代 CoreAnimation CAShapeLayer 箭头）
+        if showArrows && !effects.arrows.isEmpty {
+            var arrowMesh = MapLayers.BorderRibbonMesh()
+            let arrowWidth = max(Float(1.1), map.width * 0.0022)
+            for ar in effects.arrows.prefix(24) {
+                guard ar.sx.isFinite, ar.sy.isFinite, ar.cx.isFinite, ar.cy.isFinite, ar.ex.isFinite, ar.ey.isFinite else { continue }
+                let col = RGB(Float(ar.deep.0), Float(ar.deep.1), Float(ar.deep.2))
+                let sx = Float(ar.sx), sy = Float(ar.sy)
+                let cx = Float(ar.cx), cy = Float(ar.cy)
+                let ex = Float(ar.ex), ey = Float(ar.ey)
+                let len = hypot(ex - sx, ey - sy)
+                guard len > 1e-3 else { continue }
+                // 箭杆（二次贝塞尔战略进攻弧线）
+                let segs = 6
+                var shaft = [Float]()
+                shaft.reserveCapacity((segs + 1) * 2)
+                for s in 0...segs {
+                    let t = Float(s) / Float(segs)
+                    let omt = 1 - t
+                    shaft.append(omt * omt * sx + 2 * omt * t * cx + t * t * ex)
+                    shaft.append(omt * omt * sy + 2 * omt * t * cy + t * t * ey)
+                }
+                arrowMesh.strokePolyline(shaft, width: arrowWidth, col, alpha: 0.88)
+                // 箭头双翼（沿末端切线方向）
+                let tdx = ex - cx, tdy = ey - cy
+                let tLen = hypot(tdx, tdy)
+                let ux = tLen > 1e-3 ? (tdx / tLen) : ((ex - sx) / len)
+                let uy = tLen > 1e-3 ? (tdy / tLen) : ((ey - sy) / len)
+                let headLen = min(len * 0.35, arrowWidth * 4.5)
+                let wing = headLen * 0.58
+                let bx = ex - ux * headLen, by = ey - uy * headLen
+                let lx = bx - uy * wing, ly = by + ux * wing
+                let rx = bx + uy * wing, ry = by - ux * wing
+                arrowMesh.strokePolyline([lx, ly, ex, ey, rx, ry], width: arrowWidth * 0.95, col, alpha: 0.95)
+            }
+            let verts = arrowMesh.vertices
+            if !verts.isEmpty {
+                let bLen = verts.count * 4
+                if let buf = gpuArrowsPool.write(device: device, length: bLen, capacity: max(bLen, 4096 * 4)) { b in
+                    verts.withUnsafeBytes { raw in if let base = raw.baseAddress { memcpy(b.contents(), base, bLen) } }
+                } {
+                    gpuArrows = (buf, verts.count / 8)
+                }
+            } else {
+                gpuArrows = nil
+            }
+        } else {
+            gpuArrows = nil
         }
 
         gpuFxCount = instances.count
@@ -1127,12 +1208,46 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         setMap(updated, replayFast: false, skipStatic: true, skipOutlines: false, animateColors: animateColors)
     }
 
-    /// v38.0.7 挂载或刷新真实海上领土网格（领海半透明填色与海上国界虚线）。
+    /// v38.0.7 / v38.1.4 挂载或刷新真实海上领土网格（复用三缓冲持久化显存池，帧内 0 次动态 makeBuffer）。
     func setMaritimeTerritory(fillVertices: [Float], borderVertices: [Float], key: String) {
         guard !released, key != maritimeOverlayKey else { return }
         maritimeOverlayKey = key
-        maritimeOverlay = fillVertices.isEmpty ? nil : buffer(fillVertices, stride: 6)
-        maritimeBorderLines = borderVertices.isEmpty ? nil : buffer(borderVertices, stride: 8)
+        if fillVertices.isEmpty {
+            maritimeOverlay = nil
+        } else {
+            let bytes = fillVertices.count * 4
+            if let buf = maritimeFillPool.write(device: device, length: bytes, capacity: max(bytes, bytes + 16_384)) { b in
+                fillVertices.withUnsafeBytes { raw in if let base = raw.baseAddress { memcpy(b.contents(), base, bytes) } }
+            } {
+                maritimeOverlay = (buf, fillVertices.count / 6)
+            }
+        }
+        if borderVertices.isEmpty {
+            maritimeBorderLines = nil
+        } else {
+            let bytes = borderVertices.count * 4
+            if let buf = maritimeBorderPool.write(device: device, length: bytes, capacity: max(bytes, bytes + 16_384)) { b in
+                borderVertices.withUnsafeBytes { raw in if let base = raw.baseAddress { memcpy(b.contents(), base, bytes) } }
+            } {
+                maritimeBorderLines = (buf, borderVertices.count / 8)
+            }
+        }
+    }
+
+    /// v38.1.9 挂载或刷新实体海陆商路与补给线流光图层（三缓冲零分配）。
+    func setStrategicFlows(vertices: [Float], key: String) {
+        guard !released, key != strategicFlowKey else { return }
+        strategicFlowKey = key
+        if vertices.isEmpty {
+            strategicFlowLines = nil
+            return
+        }
+        let bytes = vertices.count * 4
+        if let buf = strategicFlowPool.write(device: device, length: bytes, capacity: max(bytes, 16_384)) { b in
+            vertices.withUnsafeBytes { raw in if let base = raw.baseAddress { memcpy(b.contents(), base, bytes) } }
+        } {
+            strategicFlowLines = (buf, vertices.count / 8)
+        }
     }
 
     struct BaseInputs {
@@ -2171,7 +2286,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let size = view.bounds.size
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
         lastViewportSize = size
-        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable, let buffer = queue.makeCommandBuffer() else { return }
+        let tWait = CACurrentMediaTime()
+        let acquiredInFlight = (inFlightSemaphore.wait(timeout: .now() + 0.032) == .success)
+        PerfLog.stages.record(.gpuWait, ms: (CACurrentMediaTime() - tWait) * 1000)
+        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable, let buffer = queue.makeCommandBuffer() else {
+            if acquiredInFlight { inFlightSemaphore.signal() }
+            return
+        }
+        if acquiredInFlight {
+            buffer.addCompletedHandler { [weak self] _ in
+                self?.inFlightSemaphore.signal()
+            }
+        }
         let now = CACurrentMediaTime()
         if let pinned = pinnedFrameTime, pinned.isFinite, abs(now - pinned) < 0.05 {
             frameTime = pinned
@@ -2447,6 +2573,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
             if stage > 0.42 { colored(extraRivers, alpha: ramp(0.42)) }
             if display.seaRoutes { colored(seaLanes, alpha: ramp(0.7)) }
+            if let sFlow = strategicFlowLines, sFlow.count > 0, stage >= 0.95 {
+                let flowAlpha: Float = (viewKey == "maritime" || viewKey == "economy" || viewKey == "goods") ? 0.88 : 0.42
+                borderSdf(sFlow, alpha: flowAlpha)
+                strategicFlowPool.recordRead(in: buffer)
+            }
+            if let arrows = gpuArrows, arrows.count > 0, stage >= 0.95 {
+                borderSdf(arrows, alpha: 0.90)
+                gpuArrowsPool.recordRead(in: buffer)
+            }
+            if maritimeOverlay != nil { maritimeFillPool.recordRead(in: buffer) }
+            if maritimeBorderLines != nil { maritimeBorderPool.recordRead(in: buffer) }
             if display.gridLines == true && stage >= 1 { colored(gridLines) }
             let chart = display.mapDetail ?? true
             if chart { colored(ornaments, alpha: ramp(0.44)) }

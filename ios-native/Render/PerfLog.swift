@@ -6,10 +6,14 @@ import UIKit
 final class FrameStageProfiler: @unchecked Sendable {
     enum Stage: String, CaseIterable {
         case apply = "apply"
+        case renderPrep = "render_prep"
         case recolor = "recolor"
         case outlines = "outlines"
         case armies = "armies"
+        case caCommit = "ca_commit"
+        case gpuWait = "gpu_wait"
         case draw = "draw"
+        case simStep = "sim_step"
     }
 
     private struct Ring {
@@ -36,6 +40,8 @@ final class FrameStageProfiler: @unchecked Sendable {
     }
 
     private let lock = NSLock()
+    private var dynamicBufferAllocs: Int = 0
+    private var mapUpdateUIViewCount: Int = 0
     private var rings: [Stage: Ring] = {
         var m = [Stage: Ring]()
         for s in Stage.allCases { m[s] = Ring() }
@@ -46,6 +52,33 @@ final class FrameStageProfiler: @unchecked Sendable {
         lock.lock()
         rings[stage]?.push(ms)
         lock.unlock()
+    }
+
+    func recordDynamicBufferAlloc() {
+        lock.lock()
+        dynamicBufferAllocs &+= 1
+        lock.unlock()
+    }
+
+    func recordMapUpdateUIView() {
+        lock.lock()
+        mapUpdateUIViewCount &+= 1
+        lock.unlock()
+    }
+
+    func resetCounters() {
+        lock.lock()
+        dynamicBufferAllocs = 0
+        mapUpdateUIViewCount = 0
+        lock.unlock()
+    }
+
+    func counterSummary() -> String {
+        lock.lock()
+        let b = dynamicBufferAllocs
+        let u = mapUpdateUIViewCount
+        lock.unlock()
+        return "bufAlloc=\(b) mapUIView=\(u)"
     }
 
     func summaryLine() -> String {
@@ -64,6 +97,8 @@ final class FrameStageProfiler: @unchecked Sendable {
     func reportTable() -> String {
         lock.lock()
         let snap = rings
+        let b = dynamicBufferAllocs
+        let u = mapUpdateUIViewCount
         lock.unlock()
         var rows = ["# 分段耗时统计(ms)\tP50\tP95\tP99"]
         for s in Stage.allCases {
@@ -71,6 +106,7 @@ final class FrameStageProfiler: @unchecked Sendable {
                 rows.append(String(format: "%@\t%.2f\t%.2f\t%.2f", s.rawValue, p.p50, p.p95, p.p99))
             }
         }
+        rows.append("# 关键零分配计数器\tdynamicBufferAllocs=\(b)\tmapUpdateUIViewCount=\(u)")
         return rows.joined(separator: "\n")
     }
 }

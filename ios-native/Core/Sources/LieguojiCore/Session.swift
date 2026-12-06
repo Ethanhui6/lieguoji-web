@@ -72,6 +72,7 @@ extension Session {
         Rebellion.onRebel = nil; Rebellion.spawnArmy = nil; Nobility.monthlyChecks = nil
         WorldSoA.clearSharedCache()
         NativeWorldStore.clearSharedCache()
+        AuthoritativeWorldKernel.clearSharedCache()
         MaritimeTerritory.clearCache()
         TradeRoutes.clearCache()
         Daily.clearFrameCaches()

@@ -136,3 +136,60 @@ final class TheaterBookmarkStore {
         slots.removeAll(keepingCapacity: true)
     }
 }
+
+/// 5. v38.1.2 选中态、RTS 编组与撤回军令隔离 Store（避免点选州郡/军团触发全屏 86 视图重绘）。
+@MainActor
+@Observable
+final class SelectionRTSStore {
+    var selectedProvince: Int? = nil
+    var selectedArmy: Int? = nil
+    var selectedFleet: Int? = nil
+    var boxSelecting: Bool = false
+    var groupArmiesCount: Int = 0
+    var rtsChainMode: Bool = false
+    var recentUndoLabel: String? = nil
+
+    func reset() {
+        selectedProvince = nil
+        selectedArmy = nil
+        selectedFleet = nil
+        boxSelecting = false
+        groupArmiesCount = 0
+        rtsChainMode = false
+        recentUndoLabel = nil
+    }
+}
+
+/// 6. v38.1.2 顶栏轻提示与战报横幅隔离 Store（只重绘顶栏单个横幅胶囊）。
+@MainActor
+@Observable
+final class BannerToastStore {
+    var message: String? = nil
+    var isUrgent: Bool = false
+    var pendingEventTitle: String? = nil
+    var pendingEventCount: Int = 0
+
+    func reset() {
+        message = nil
+        isUrgent = false
+        pendingEventTitle = nil
+        pendingEventCount = 0
+    }
+}
+
+/// 7. v38.1.2 地图专题视图、图例与战略流光开关隔离 Store（切换海疆/商路/补给线零广播给其他面板）。
+@MainActor
+@Observable
+final class MapOverlayStore {
+    var activeModeRaw: String = "state"
+    var showStrategicFlows: Bool = true
+    var maritimeEnabled: Bool = true
+    var encircledArmyCount: Int = 0
+    var activeTradeRouteCount: Int = 0
+
+    func reset() {
+        activeModeRaw = "state"
+        encircledArmyCount = 0
+        activeTradeRouteCount = 0
+    }
+}

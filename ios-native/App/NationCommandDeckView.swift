@@ -1,0 +1,262 @@
+import SwiftUI
+import LieguojiCore
+
+/// v38.1.8：从 3,709 行 `NationSheet` 拆出的「一屏三栏治国总台」（军政大权 / 财政商海 / 外交方略）。
+/// 严格遵循 `docs/UI_DESIGN_SPEC.md` 宣纸三色与 TW-Kai 唯一字族铁律，让玩家点开任意国家 1–2 步内直达核心治国决策。
+struct NationCommandDeckView: View {
+    @ObservedObject var model: GameModel
+    let nationIndex: Int
+    let day: Int
+    let warCount: Int
+    let allianceName: String?
+    let onSwitchTab: (String) -> Void
+    let onSay: (String) -> Void
+
+    @State private var finance: FinanceOverview?
+    @State private var activeDeckTab: Int = 0
+    @State private var busy = false
+
+    private let taxOptions: [(key: String, title: String)] = [
+        ("light", "轻税"), ("normal", "常税"), ("heavy", "重税"),
+    ]
+    private let indOptions: [(key: String, title: String)] = [
+        ("civilian", "民生"), ("balanced", "均衡"), ("war", "战时"), ("total", "总动员"),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text("一屏治国总台")
+                    .font(Theme.section)
+                    .foregroundStyle(Theme.ink)
+                Spacer(minLength: 4)
+                if let rating = finance?.creditRating, !rating.isEmpty {
+                    PaperTag(
+                        text: "信用 \(rating)",
+                        color: (rating == "D" || rating == "CCC" || rating == "B") ? Theme.seal : Theme.jade,
+                        size: 10
+                    )
+                }
+                if let sea = finance?.seaControlPct, sea > 0 {
+                    PaperTag(text: "制海 \(sea)%", color: Theme.jade, size: 10)
+                }
+            }
+
+            HStack(spacing: 6) {
+                deckButton(index: 0, title: "军政大权", glyph: .polity)
+                deckButton(index: 1, title: "财政商海", glyph: .economy)
+                deckButton(index: 2, title: "外交方略", glyph: .diplomacy)
+            }
+
+            Divider2()
+
+            if activeDeckTab == 0 {
+                polityMilitaryDeck
+            } else if activeDeckTab == 1 {
+                financeMaritimeDeck
+            } else {
+                diplomacyDeck
+            }
+        }
+        .padding(14)
+        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+                .strokeBorder(Theme.line, lineWidth: 0.75)
+        )
+        .padding(.horizontal, 16)
+        .task(id: "\(nationIndex)-\(day / 15)") {
+            finance = await model.financeInfo(nationIndex)
+        }
+    }
+
+    private func deckButton(index: Int, title: String, glyph: InkGlyph) -> some View {
+        let active = (activeDeckTab == index)
+        return Button {
+            GameFeel.shared.tap()
+            withAnimation(Motion.tap) { activeDeckTab = index }
+        } label: {
+            HStack(spacing: 4) {
+                InkIcon(glyph: glyph, size: 13, weight: active ? 1.9 : 1.5, filled: active)
+                Text(title)
+                    .font(Theme.label)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(active ? Theme.paperLight : Theme.ink)
+            .frame(maxWidth: .infinity, minHeight: 38)
+            .background(
+                active ? Theme.seal : Theme.wash,
+                in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+            )
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    @ViewBuilder
+    private var polityMilitaryDeck: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("税制").font(Theme.caption).foregroundStyle(Theme.ink2).frame(width: 34, alignment: .leading)
+                ForEach(taxOptions.indices, id: \.self) { i in
+                    let item = taxOptions[i]
+                    let on = (finance?.policy == item.key)
+                    quickPill(title: item.title, active: on) {
+                        await applyTax(item.key, label: item.title)
+                    }
+                }
+            }
+            HStack(spacing: 6) {
+                Text("工业").font(Theme.caption).foregroundStyle(Theme.ink2).frame(width: 34, alignment: .leading)
+                ForEach(indOptions.indices, id: \.self) { i in
+                    let item = indOptions[i]
+                    let on = ((finance?.industrialMode ?? "balanced") == item.key)
+                    quickPill(title: item.title, active: on) {
+                        await applyIndustrial(item.key, label: item.title)
+                    }
+                }
+            }
+            if let mob = finance?.mobilizationPct, let eff = finance?.workforceEff {
+                HStack(spacing: 8) {
+                    Text("兵役占劳力 \(String(format: "%.1f", mob))% · 民用效率 \(Int((eff * 100).rounded()))%")
+                        .font(Theme.caption)
+                        .foregroundStyle(eff < 0.85 ? Theme.seal : Theme.ink2)
+                        .monospacedDigit()
+                    Spacer(minLength: 4)
+                    Button {
+                        GameFeel.shared.tap()
+                        onSwitchTab("military")
+                    } label: {
+                        Text("点兵军务 →").font(Theme.caption).foregroundStyle(Theme.seal)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var financeMaritimeDeck: some View {
+        if let f = finance {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    metricChip(title: "国库", value: Names.wan(Int(f.gold)), accent: f.gold < 0 ? Theme.seal : Theme.ink)
+                    let net = Int(f.net - f.army)
+                    metricChip(title: "月净入", value: "\(net >= 0 ? "+" : "")\(net)", accent: net < 0 ? Theme.seal : Theme.jade)
+                    let inf = f.priceIndex ?? 1.5
+                    metricChip(title: "通胀", value: "\(String(format: "%.1f", inf))%", accent: inf >= 12 ? Theme.seal : Theme.ink)
+                }
+                HStack(spacing: 8) {
+                    let agri = Int(f.agriculture ?? f.taxes)
+                    let ind = Int(f.industry ?? 0)
+                    let com = Int(f.commerce ?? f.trade)
+                    let sea = Int(f.maritime ?? 0)
+                    Text("农 +\(agri) · 工 +\(ind) · 商 +\(com) · 海 +\(sea)")
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink2)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 4)
+                    Button {
+                        GameFeel.shared.tap()
+                        onSwitchTab("financeTrade")
+                    } label: {
+                        Text("完整明账 →").font(Theme.caption).foregroundStyle(Theme.seal)
+                    }
+                    .buttonStyle(.plain)
+                }
+                if let straits = f.controlledStraits, !straits.isEmpty {
+                    Text("实控海峡：\(straits.joined(separator: "、"))")
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.jade)
+                        .lineLimit(1)
+                }
+            }
+        } else {
+            Text("正在载入四维财政与海疆明细…")
+                .font(Theme.caption)
+                .foregroundStyle(Theme.ink2)
+        }
+    }
+
+    @ViewBuilder
+    private var diplomacyDeck: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                metricChip(title: "战事", value: warCount > 0 ? "\(warCount) 场交战" : "天下承平", accent: warCount > 0 ? Theme.seal : Theme.jade)
+                metricChip(title: "同盟", value: allianceName ?? "独立自主", accent: Theme.ink)
+            }
+            HStack(spacing: 8) {
+                Button {
+                    GameFeel.shared.tap()
+                    onSwitchTab("diplomacy")
+                } label: {
+                    Text("外交与和谈")
+                        .font(Theme.label)
+                        .foregroundStyle(Theme.ink)
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background(Theme.wash, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                }
+                .buttonStyle(PressStyle())
+                Button {
+                    GameFeel.shared.tap()
+                    onSwitchTab("govern")
+                } label: {
+                    Text("国策与内政")
+                        .font(Theme.label)
+                        .foregroundStyle(Theme.ink)
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background(Theme.wash, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                }
+                .buttonStyle(PressStyle())
+            }
+        }
+    }
+
+    private func quickPill(title: String, active: Bool, action: @escaping () async -> Void) -> some View {
+        Button {
+            guard !busy && !active else { return }
+            GameFeel.shared.tap()
+            Task {
+                busy = true
+                await action()
+                busy = false
+            }
+        } label: {
+            Text(title)
+                .font(Theme.caption)
+                .foregroundStyle(active ? Theme.paperLight : Theme.ink)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(
+                    active ? Theme.ink : Theme.wash,
+                    in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                )
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    private func metricChip(title: String, value: String, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(Theme.caption).foregroundStyle(Theme.ink2)
+            Text(value).font(Theme.label).foregroundStyle(accent).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Theme.wash, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+    }
+
+    private func applyTax(_ key: String, label: String) async {
+        let refused = await model.setTax(nationIndex, key)
+        finance = await model.financeInfo(nationIndex)
+        onSay(refused ?? "税制已改为「\(label)」")
+        GameFeel.shared.notify(refused == nil ? .success : .error)
+    }
+
+    private func applyIndustrial(_ key: String, label: String) async {
+        let refused = await model.setIndustrialMode(nationIndex, key)
+        finance = await model.financeInfo(nationIndex)
+        onSay(refused ?? "工业体制已切换为「\(label)」")
+        GameFeel.shared.notify(refused == nil ? .success : .error)
+    }
+}

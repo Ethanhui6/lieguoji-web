@@ -830,6 +830,8 @@ extension NativeEngine {
             armyViewCache.removeAll(keepingCapacity: true)
         }
         let soaProvController: ContiguousArray<Int32>? = stateSoA?.provController
+        // v38.1.7：复用 AuthoritativeWorldKernel 预解的陆海连通补给孤军集合（O(1) 哈希查询，精准覆盖敌后与本土飞地断供）
+        let kernelEncircled: Set<String> = appTechActive ? AuthoritativeWorldKernel.shared(for: r, soa: stateSoA).supplyReport().encircledArmyIds : []
         let armyRows = space.map { v -> GameState.Army in
             let a = v.army, id = a.fieldString("id"), nid = a.fieldString("nationId")
             let travelObjId = ObjectIdentifier(v.travel)
@@ -877,7 +879,8 @@ extension NativeEngine {
                 onOwnLandNow = (v.province?.fieldString("controller") == nid)
             }
             let armyName = a.fieldString("name")
-            if !moving && clashHit == nil && provIdx >= 0 && nationIdxVal >= 0 && (appTechActive ? onOwnLandNow : !hasDoctrinesOrScenario) {
+            let isKernelEncircled = appTechActive && !kernelEncircled.isEmpty && kernelEncircled.contains(id)
+            if !moving && !isKernelEncircled && clashHit == nil && provIdx >= 0 && nationIdxVal >= 0 && (appTechActive ? onOwnLandNow : !hasDoctrinesOrScenario) {
                 let bInfo = hasBanners ? banners[id] : nil
                 let cmdRec = (UnitKinds.enabled && hasArmyCommanders) ? armyCommandersObj[id] : JS.null
                 let tacRec = (appTechActive && hasArmyTactics) ? armyTacticsObj[id] : JS.null
@@ -1168,8 +1171,10 @@ extension NativeEngine {
                         x.supplyOriginProvince = sup.originProvince
                     }
                 }
-                // 本国实控领土上的部队不会被敌军合围，跳过 85%+ 驻军的 BFS 判定
-                if !onOwnLand && x.province >= 0 {
+                // 本国实控领土上的部队不会被敌军合围（除非本土飞地断绝首都/港口连通补给）
+                if isKernelEncircled {
+                    x.encircled = true
+                } else if !onOwnLand && x.province >= 0 {
                     var ctx = ensureSupplyCtx()
                     if ArmyTactics.isEncircled(r, army: a, provinceIndex: x.province, ctx: &ctx) {
                         x.encircled = true

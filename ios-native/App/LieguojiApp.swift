@@ -49,7 +49,10 @@ struct RootView: View {
                 EngineView(host: legacy).frame(width: 1, height: 1).opacity(0.01).allowsHitTesting(false)
             }
             if let map = model.map {
-                MapView(map: map, controller: model.controller, worldID: model.worldID).id(model.worldID).ignoresSafeArea()
+                IsolatedMapHostView(map: map, controller: model.controller, worldID: model.worldID)
+                    .equatable()
+                    .id(model.worldID)
+                    .ignoresSafeArea()
             }
             if (model.phase == .founding || model.phase == .generating) {
                 LaunchingBackdropView(

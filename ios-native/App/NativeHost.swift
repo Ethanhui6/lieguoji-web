@@ -157,6 +157,8 @@ final class StreamFrameBuffer: @unchecked Sendable {
     private var baselineFleets: [GameState.Fleet]? = nil
     private var baselineFleetsMap: [String: GameState.Fleet] = [:]
     private var baselineFleetOrder: [String] = []
+    /// v38.1.9：供 `"LGB4"` 帧间差分帧无损还原的最近完整帧基准。
+    private var lastFullState: GameState? = nil
     private var seqGuard = MotionSmoothingV178.FrameSequenceGuard()
     private let maxBuffered = 6
     var onFrameConsumed: (@Sendable (UInt32) -> Void)?
@@ -179,6 +181,7 @@ final class StreamFrameBuffer: @unchecked Sendable {
         baselineFleets = nil
         baselineFleetsMap.removeAll(keepingCapacity: true)
         baselineFleetOrder.removeAll(keepingCapacity: true)
+        lastFullState = nil
         lock.unlock()
     }
 
@@ -191,6 +194,7 @@ final class StreamFrameBuffer: @unchecked Sendable {
         baselineFleets = nil
         baselineFleetsMap.removeAll(keepingCapacity: true)
         baselineFleetOrder.removeAll(keepingCapacity: true)
+        lastFullState = nil
         lock.unlock()
     }
 
@@ -263,7 +267,17 @@ final class StreamFrameBuffer: @unchecked Sendable {
         decodeQueue.async { [weak self] in
             guard let self else { return }
             let raw = WireCodec.decompressIfNeeded(compressedPayload)
-            guard !raw.isEmpty, var decoded = BinaryStateWire.decode(raw) else { return }
+            guard !raw.isEmpty else { return }
+            let decodedOpt: GameState?
+            if BinaryStateWire.isLGB4Delta(raw) {
+                self.lock.lock()
+                let base = self.lastFullState
+                self.lock.unlock()
+                decodedOpt = base.flatMap { BinaryStateWire.decodeLGB4Delta(base: $0, delta: raw) }
+            } else {
+                decodedOpt = BinaryStateWire.decode(raw)
+            }
+            guard var decoded = decodedOpt else { return }
             self.lock.lock()
             guard frameEpoch == self.epoch else {
                 self.lock.unlock()
@@ -416,6 +430,7 @@ final class StreamFrameBuffer: @unchecked Sendable {
                 return
             }
             if decoded.day > self.latestDecodedDay { self.latestDecodedDay = decoded.day }
+            self.lastFullState = decoded
             let ackCb = self.onFrameConsumed
             if let w = self.waiter {
                 self.waiter = nil
@@ -2014,6 +2029,7 @@ actor NativeHost {
     nonisolated func diplomacyInfo(_ index: Int) async -> Data? { await cachedRead("diplomacyInfo", key: "diplomacyInfo:\(index)", arg: .int("index", index)) }
     func setTuning(_ data: Data) async { _ = await call("tuning", [:], payload: data) }
     nonisolated func tradeInfo(_ index: Int) async -> Data? { await cachedRead("tradeInfo", key: "tradeInfo:\(index)", arg: .int("index", index)) }
+    nonisolated func strategicFlows() async -> Data? { await cachedRead("strategicFlows", key: "strategicFlows") }
     nonisolated func armyRecord(_ id: String) async -> Data? { await cachedRead("armyRecord", key: "armyRecord:\(id)", arg: .string("armyId", id)) }
     nonisolated func financeInfo(_ index: Int) async -> Data? { await cachedRead("financeInfo", key: "financeInfo:\(index)", arg: .int("index", index)) }
     nonisolated func regionInfo(_ province: Int) async -> Data? { await cachedRead("regionInfo", key: "regionInfo:\(province)", arg: .int("province", province)) }

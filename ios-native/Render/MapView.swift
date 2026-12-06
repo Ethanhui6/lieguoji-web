@@ -63,7 +63,7 @@ import LieguojiCore
         onNeedsSync?()
     }
 
-    @Published var mode: MapMode = .political
+    @Published var mode: MapMode = .political { didSet { if oldValue != mode { scheduleSync() } } }
     /// The selected state's relations on the map (StateRelationsHighlighter): nation → 0xRRGGBB.
     var relations: [Int: UInt32] = [:] { didSet { scheduleSync() } }
     /// A colour view's province fills (nil: the state view).
@@ -72,8 +72,8 @@ import LieguojiCore
     var relationsNation: Int? { didSet { scheduleSync() } }
     /// A colour view's group names, shown instead of the state names (nil: state names).
     var viewLabels: [GroupLabel]? { didSet { scheduleSync() } }
-    @Published var selectedProvince: Int?
-    @Published var showMetrics = false
+    @Published var selectedProvince: Int? { didSet { if oldValue != selectedProvince { scheduleSync() } } }
+    @Published var showMetrics = false { didSet { if oldValue != showMetrics { scheduleSync() } } }
     /// The next army update places every icon at once (a world just opened), with no walk or fade.
     var snapArmies = false
     /// v16.4.0：当前实时模拟速度（模拟日/秒，暂停时为 0），驱动 Metal 端 120Hz 路径参数化航位推演（Path Dead Reckoning）。
@@ -85,9 +85,9 @@ import LieguojiCore
     /// 手势与惯性滑行彻底静稳后回调，通知 GameModel 立即补齐一次暂缓的 HUD 状态刷新。
     var onInteractionEnded: (() -> Void)?
     /// 显示设置 (web 0.5.40 map display options), kept between launches.
-    @Published var display = DisplaySettings.load() { didSet { display.save() } }
+    @Published var display = DisplaySettings.load() { didSet { display.save(); scheduleSync() } }
     /// 推演与画面 settings (armies shown, war arrows, icon size, frame rate, autosave).
-    @Published var play = PlaySettings.load() { didSet { play.save() } }
+    @Published var play = PlaySettings.load() { didSet { play.save(); scheduleSync() } }
     /// Province to fly to; the id makes repeated requests for the same province animate again.
     var focus: (province: Int, id: UUID)? { didSet { scheduleSync() } }
     var resetRequest = UUID() { didSet { onFramingRequest?() } }
@@ -106,23 +106,23 @@ import LieguojiCore
     private(set) var armiesRevision = 0
     /// Bumped whenever armies, troop counts/ratios/colors, or seaPorts change so pan frames never copy large troop dictionaries.
     var troopsRevision: UInt64 = 0
-    @Published var selectedArmy: Int?
+    @Published var selectedArmy: Int? { didSet { if oldValue != selectedArmy { scheduleSync() } } }
     /// 选中军队的稳定 ID（推演中数组下标变化或军队覆灭时仍能准确找回，避免点军团出现空白页）。
     @Published var selectedArmyId: String?
     /// A tapped fleet (index in the state's fleets); fleet sprites carry army −(index + 1).
-    @Published var selectedFleet: Int?
+    @Published var selectedFleet: Int? { didSet { if oldValue != selectedFleet { scheduleSync() } } }
     @Published var selectedFleetId: String?
     /// While set, the next tap on land is the march destination of this army.
-    @Published var marchingArmy: Int?
+    @Published var marchingArmy: Int? { didSet { if oldValue != marchingArmy { scheduleSync() } } }
     var onMarchTarget: ((Int) -> Void)?
     /// 即时战略模式: a one-finger drag draws a selection box instead of panning.
-    @Published var boxSelecting = false
+    @Published var boxSelecting = false { didSet { if oldValue != boxSelecting { scheduleSync() } } }
     /// The armies chosen by the box (indices into armies); a tap then picks their destination.
-    @Published var groupArmies: [Int] = []
+    @Published var groupArmies: [Int] = [] { didSet { if oldValue != groupArmies { scheduleSync() } } }
     /// v16.10.0 稳定军团 ID 集合：随推演自动重映射 `groupArmies`，彻底根治军队阵亡/新募引起下标错位乱调兵的 Bug！
     var groupArmyIds: [String] = []
     /// v34.0.0 阶段 E2：连点途经行军模式开关（开启后连续点选地图州郡可串接多段迂回行军路径）。
-    @Published var rtsChainMode = false
+    @Published var rtsChainMode = false { didSet { if oldValue != rtsChainMode { scheduleSync() } } }
     func clearGroupSelection() {
         groupArmyIds = []
         if !groupArmies.isEmpty { groupArmies = [] }
@@ -148,6 +148,12 @@ import LieguojiCore
     var maritimeFillVertices: [Float] = []
     var maritimeBorderVertices: [Float] = []
     var maritimeOverlayKey: String = "" { didSet { if oldValue != maritimeOverlayKey { scheduleSync() } } }
+    /// v38.1.9 实体海陆商路与后勤补给线流光图层（8-float stride SDF 折线缓冲）。
+    var strategicFlowVertices: [Float] = []
+    var strategicFlowKey: String = "" { didSet { if oldValue != strategicFlowKey { scheduleSync() } } }
+    /// v38.1.7 被合围断补给的军团坐标与风险标记，供 GPU 实例化围困红圈直接渲染。
+    var encircledPoints: [SIMD2<Float>] = []
+    var encircledRevision: UInt64 = 0 { didSet { if oldValue != encircledRevision { scheduleSync() } } }
     /// How long army icons glide to their next positions (the play step interval).
     var tween: Double = 0.3
     /// Troop / ship counts by army or fleet id, shown under the icons when zoomed in.
@@ -196,10 +202,10 @@ import LieguojiCore
     /// 已发掘四海古迹坐标（在地图上绘出古铜青玉星碑）。
     var ruins: [SIMD2<Float>] = [] { didSet { scheduleSync() } }
     /// A fleet waiting for its port: the next province tap is its destination.
-    @Published var marchingFleet: Int?
+    @Published var marchingFleet: Int? { didSet { if oldValue != marchingFleet { scheduleSync() } } }
     /// 绘制疆域: provinces tapped or dragged over go to this state.
-    @Published var paintNation: Int?
-    @Published var placingArmy = false
+    @Published var paintNation: Int? { didSet { if oldValue != paintNation { scheduleSync() } } }
+    @Published var placingArmy = false { didSet { if oldValue != placingArmy { scheduleSync() } } }
     /// 一次放置的军队数.
     @Published var placeCount = 1
     var placementBusy = false
@@ -215,7 +221,7 @@ import LieguojiCore
     var brushRadius: Double = 30
     var onPaint: ((Int) -> Void)?
     /// 世界编辑的笔刷: its name on the banner and what it does to a province.
-    @Published var brushName: String?
+    @Published var brushName: String? { didSet { if oldValue != brushName { scheduleSync() } } }
     var brushAction: ((Int) -> Void)?
     /// 地图标注.
     var customLabels: [GameModel.MapLabel] = [] { didSet { scheduleSync() } }
@@ -501,14 +507,31 @@ struct PlaySettings: Codable, Equatable {
     }
 }
 
+/// v38.1.3 零重绘地图隔离容器：按 `worldID` 实现 `Equatable`，彻底切断 `GameModel` 48 个 `@Published` 广播向 `MapView.updateUIView` 扩散，
+/// 让高倍速推演与 120Hz 手势拖屏期间地图层 `updateUIView` 触发次数严格归零！
+struct IsolatedMapHostView: View, Equatable {
+    let map: WorldMap
+    let controller: MapController
+    let worldID: UUID
+
+    static func == (lhs: IsolatedMapHostView, rhs: IsolatedMapHostView) -> Bool {
+        lhs.worldID == rhs.worldID
+    }
+
+    var body: some View {
+        MapView(map: map, controller: controller, worldID: worldID)
+    }
+}
+
 struct MapView: UIViewRepresentable {
     let map: WorldMap
-    @ObservedObject var controller: MapController
+    let controller: MapController
     let worldID: UUID
 
     func makeCoordinator() -> Coordinator { Coordinator(map: map, controller: controller, worldID: worldID) }
     func makeUIView(context: Context) -> MapContainerView { context.coordinator.build() }
     func updateUIView(_ view: MapContainerView, context: Context) {
+        PerfLog.stages.recordMapUpdateUIView()
         let c = context.coordinator
         guard c.worldID == controller.activeWorldID else { return }
         if !controller.isSyncOwner(c, worldID: c.worldID) {
@@ -544,6 +567,9 @@ struct MapView: UIViewRepresentable {
         private var shownRevision = -1
         private var shownTerritoryDeltaRevision: UInt64 = 0
         private var shownMaritimeOverlayKey: String = ""
+        private var shownStrategicFlowKey: String = ""
+        private var shownEncircledRevision: UInt64 = 0
+        private var shownWarArrows: Bool = true
         private var shownArmiesRevision = -1
         private var shownEditorRevision = 0
         private var shownViewLabels: [GroupLabel]?
@@ -2113,6 +2139,14 @@ struct MapView: UIViewRepresentable {
                 )
                 dirty = true
             }
+            if let renderer, controller.strategicFlowKey != shownStrategicFlowKey {
+                shownStrategicFlowKey = controller.strategicFlowKey
+                renderer.setStrategicFlows(
+                    vertices: controller.strategicFlowVertices,
+                    key: shownStrategicFlowKey
+                )
+                dirty = true
+            }
             // While a reveal clock runs the display link draws it; the published value is only coarse.
             if !mapFrozenForSheet && controller.revealClock != nil && !controller.revealDone && link == nil { startLink() }
             if controller.revealClock == nil {
@@ -2205,14 +2239,18 @@ struct MapView: UIViewRepresentable {
                     dirty = true
                 }
             }
-            if !mapFrozenForSheet && controller.effects != shownEffects {
+            let wantWarArrows = controller.play.warArrows || controller.replayLocked
+            if !mapFrozenForSheet && (controller.effects != shownEffects || controller.encircledRevision != shownEncircledRevision || wantWarArrows != shownWarArrows) {
                 if overlayTransformActive {
                     // v10.0.0：滑屏 GPU 变换期间严禁向已变换的 overlayCanvas 写入新屏幕坐标的特效箭头，松手后一次性原子提交！
                     deferredEffectsUpdate = true
                 } else {
                     shownEffects = controller.effects
+                    shownEncircledRevision = controller.encircledRevision
+                    shownWarArrows = wantWarArrows
+                    effects.showArrows = wantWarArrows
                     effects.highLoadCombat = controller.highSpeed || shownEffects.battles.count > 6 || shownEffects.sieges.count > 6
-                    renderer?.setGPUEffects(shownEffects)
+                    renderer?.setGPUEffects(shownEffects, encircledPoints: controller.encircledPoints, showArrows: wantWarArrows)
                     effects.set(shownEffects)
                     effects.alpha = controller.reveal >= 1 ? 1 : 0
                     if !controller.sheetOpen && !mapFrozenForSheet && renderer?.hasActiveGPUFx == true { startLink() }

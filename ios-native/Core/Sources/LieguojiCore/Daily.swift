@@ -954,6 +954,7 @@ public enum Daily {
         Profile.measure("d.muster") { Armies.muster(r, soa: daySoA) }; Profile.measure("d.destiny") { destinyMonth(r) }
         if appFast {
             Profile.measure("d.merge") { _ = MotionSmoothingV178.advancePendingMerges(r) }
+            Profile.measure("d.encircle") { AuthoritativeWorldKernel.applyDailyEncirclementAttrition(r) }
         }
         if appFast && r.world.day.asInt % 5 == 0 {
             let liveCount = r.world.armies.asArray.reduce(0) { $0 + ($1.fieldNumber("troops") > 0 && $1.fieldString("status") != "destroyed" ? 1 : 0) }

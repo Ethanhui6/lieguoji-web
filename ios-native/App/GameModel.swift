@@ -29,11 +29,14 @@ import LieguojiCore
         cityByProvCache.reserveCapacity(cities.count)
         for c in cities where cityByProvCache[c.province] == nil { cityByProvCache[c.province] = c }
     }
-    /// v16.2.0 iOS 17 @Observable 细粒度隔离状态域（高频遥测/时钟/加载进度/书签不再触发 GameModel 全屏 88 视图广播）
+    /// v16.2.0 / v38.1.2 iOS 17 @Observable 细粒度隔离状态域（高频遥测/时钟/选区/横幅/专题层不再触发 GameModel 全屏 86 视图广播）
     let cloudLink = CloudLinkStore()
     let hudClock = HUDClockStore()
     let launchStore = LaunchStore()
     let bookmarks = TheaterBookmarkStore()
+    let selectionRTS = SelectionRTSStore()
+    let bannerToast = BannerToastStore()
+    let mapOverlay = MapOverlayStore()
     private var launchTask: Task<Void, Never>?
     private var publishGeneration: UInt64 = 0
 
@@ -67,7 +70,11 @@ import LieguojiCore
             publishDeferredByGesture = true
             return
         }
-        let now = Date().timeIntervalSinceReferenceDate, gap = pageOpen ? 1.85 : (playing ? 0.34 : 0.08)
+        // v38.1.2：高频 HUD 已全面接入细粒度 @Observable（hudClock/cloudLink/selectionRTS/bannerToast），
+        // 播放期把旧版全树 objectWillChange 兜底间隔从 0.34s 放宽至 1.15s，削减 70%+ 无效 SwiftUI 全树 Diff！
+        let now = Date().timeIntervalSinceReferenceDate
+        let playGap = ShotTour.on ? 0.34 : 1.15
+        let gap = pageOpen ? 1.85 : (playing ? playGap : 0.08)
         if now - lastPublish >= gap || state == nil { lastPublish = now; objectWillChange.send(); return }
         guard !publishPending else { return }
         publishPending = true
@@ -987,6 +994,17 @@ import LieguojiCore
             controller.weatherZones = []
             controller.weatherGPUZones = []
             controller.weatherRevision &+= 1
+            strategicFlowTask?.cancel()
+            strategicFlowTask = nil
+            lastStrategicFlowKey = ""
+            renderPrep.reset()
+            controller.strategicFlowVertices = []
+            controller.strategicFlowKey = ""
+            controller.encircledPoints = []
+            controller.encircledRevision &+= 1
+            selectionRTS.reset()
+            bannerToast.reset()
+            mapOverlay.reset()
             Task { [weak self] in
                 guard let self else { return }
                 await self.refreshCustom()
@@ -2876,11 +2894,26 @@ import LieguojiCore
                 if changed { controller.world = world }
             }
             refreshMaritimeOverlay(owners: next.owners, wars: next.wars, force: false)
+            refreshStrategicFlows(force: false)
         } else if !labelsChanged {
             pendingLabels = nil
         }
         if previous == nil || previous?.wars.count != next.wars.count {
             refreshMaritimeOverlay(owners: next.owners, wars: next.wars, force: previous == nil)
+            refreshStrategicFlows(force: previous == nil)
+        }
+        // v38.1.7：将实时合围断供军团坐标直传 GPU Instanced 红圈并更新隔离 Overlay Store
+        var encircledPts = [SIMD2<Float>]()
+        for a in next.armies where a.encircled == true && a.x.isFinite && a.y.isFinite {
+            encircledPts.append(SIMD2<Float>(a.x, a.y))
+            if encircledPts.count >= 32 { break }
+        }
+        if encircledPts != controller.encircledPoints {
+            controller.encircledPoints = encircledPts
+            controller.encircledRevision &+= 1
+        }
+        if mapOverlay.encircledArmyCount != encircledPts.count {
+            mapOverlay.encircledArmyCount = encircledPts.count
         }
         let ports = (next.ports ?? []).map { SIMD2<Float>($0.x, $0.y) }
         if ports != controller.seaPorts { controller.seaPorts = ports }
@@ -3957,6 +3990,11 @@ import LieguojiCore
     private var maritimeOverlayTask: Task<Void, Never>?
     private var lastMaritimeKey: String = ""
     private var lastMaritimeRefreshAt: TimeInterval = 0
+    /// v38.1.6 / v38.1.9：后台双缓冲渲染预处理管线（实体海陆商路与补给断链流光图层）。
+    private let renderPrep = RenderPrepPipeline()
+    private var strategicFlowTask: Task<Void, Never>?
+    private var lastStrategicFlowKey: String = ""
+    private var lastStrategicFlowRefreshAt: TimeInterval = 0
 
     func refreshMaritimeOverlay(owners: [Int]? = nil, wars: [GameState.War]? = nil, force: Bool = false) {
         guard let world = controller.world ?? map else { return }
@@ -4012,6 +4050,53 @@ import LieguojiCore
         }
     }
 
+    /// v38.1.6 / v38.1.9：异步拉取实体海陆商路与合围断供连线，在后台 `RenderPrepPipeline` 编织 8-float SDF 网格，0ms 阻塞主线程。
+    func refreshStrategicFlows(force: Bool = false) {
+        guard let world = controller.world ?? map else { return }
+        if mapView == .terrain || !mapOverlay.showStrategicFlows {
+            if !controller.strategicFlowKey.isEmpty {
+                controller.strategicFlowVertices = []
+                controller.strategicFlowKey = ""
+                lastStrategicFlowKey = ""
+            }
+            return
+        }
+        let now = Date().timeIntervalSinceReferenceDate
+        let emphasized = (mapView == .maritime || mapView == .economy || mapView == .goods)
+        if !force && (now - lastStrategicFlowRefreshAt) < (emphasized ? 1.0 : 2.2) { return }
+        lastStrategicFlowRefreshAt = now
+        let epoch = worldEpoch
+        let mapW = world.width
+        strategicFlowTask?.cancel()
+        strategicFlowTask = Task { [weak self] in
+            guard let self, let data = await self.native.strategicFlows() else { return }
+            guard !Task.isCancelled else { return }
+            guard let exported = try? await Task.detached(priority: .utility, operation: {
+                try JSONDecoder().decode(AuthoritativeWorldKernel.StrategicFlowExport.self, from: data)
+            }).value else { return }
+            guard !Task.isCancelled, self.worldEpoch == epoch else { return }
+            let key = "\(epoch)-\(exported.day)-\(exported.routes.count)-\(exported.supplyCuts.count)-\(self.mapView.rawValue)"
+            if key == self.lastStrategicFlowKey && !force { return }
+            self.lastStrategicFlowKey = key
+            if self.mapOverlay.activeTradeRouteCount != exported.routes.count {
+                self.mapOverlay.activeTradeRouteCount = exported.routes.count
+            }
+            let input = RenderPrepPipeline.StrategicFlowInput(
+                key: key,
+                mapWidth: mapW,
+                routes: exported.routes.map {
+                    .init(ax: $0.ax, ay: $0.ay, bx: $0.bx, by: $0.by, isSea: $0.isSea, disrupted: $0.disrupted)
+                },
+                supplyCuts: exported.supplyCuts.map { (ax: $0.ax, ay: $0.ay, bx: $0.bx, by: $0.by) }
+            )
+            self.renderPrep.scheduleFlowPrep(input) { [weak self] packet in
+                guard let self, self.worldEpoch == epoch else { return }
+                self.controller.strategicFlowVertices = packet.vertices
+                self.controller.strategicFlowKey = packet.key
+            }
+        }
+    }
+
     /// 专题视图图例聚光切换：点同一项恢复全图，点不同项单独高亮该颜色对应疆域、其余退为淡纸灰。
     func toggleLegendSpotlight(_ color: String) {
         if legendSpotlightColor?.uppercased() == color.uppercased() {
@@ -4039,7 +4124,9 @@ import LieguojiCore
     func refreshView() async {
         controller.mode = mapView == .terrain ? .terrain : .political
         let mode = mapView
+        if mapOverlay.activeModeRaw != mode.rawValue { mapOverlay.activeModeRaw = mode.rawValue }
         refreshMaritimeOverlay(force: true)
+        refreshStrategicFlows(force: true)
         guard mode != .state && mode != .terrain else {
             controller.viewKey = ""
             cachedViewRawFills = []

@@ -2910,7 +2910,29 @@ struct NationSheet: View {
     /// 五页主体：概览 / 朝政 / 军事 / 外交 / 治理（内含政令、疆土、史册、定制四子项）。
     @ViewBuilder private func tabContent(_ info: NationInfo, _ map: WorldMap, _ state: GameState) -> some View {
         switch tab {
-        case .overview: ViewBoundary { overviewTab(info, map, state) }
+        case .overview:
+            ViewBoundary {
+                VStack(alignment: .leading, spacing: 12) {
+                    NationCommandDeckView(
+                        model: model,
+                        nationIndex: nation,
+                        day: state.day,
+                        warCount: info.wars.count,
+                        allianceName: info.alliance?.name,
+                        onSwitchTab: { target in
+                            switch target {
+                            case "military": tab = .military
+                            case "diplomacy": tab = .diplomacy
+                            case "govern": tab = .govern
+                            case "financeTrade": overviewSub = .financeTrade
+                            default: break
+                            }
+                        },
+                        onSay: { msg in say(msg) }
+                    )
+                    overviewTab(info, map, state)
+                }
+            }
         case .court: ViewBoundary { courtTab(info, map, state) }
         case .military: ViewBoundary { militaryTab(info, map, state) }
         case .diplomacy: ViewBoundary { diplomacyTab(info, map, state) }

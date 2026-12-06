@@ -1115,6 +1115,7 @@ public final class EngineService {
             }
             o.commanders = .array(gens)
             return data(Data(o.json.utf8))
+        case "strategicFlows": return data(engine?.strategicFlows())
         case "setPlayerNation":
             guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
             let idx = int("n")

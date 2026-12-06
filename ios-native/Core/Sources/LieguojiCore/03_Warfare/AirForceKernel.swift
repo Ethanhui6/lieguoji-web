@@ -531,7 +531,7 @@ public enum AirForceKernel {
                 guard let pi = soa.provIndex[pid] else { continue }
                 let ci = Int(soa.provController[pi])
                 guard ci >= 0 && ci < soa.nationCount && soa.hasAnyWar[ci] != 0 else { continue }
-                let start = soa.adjOffsets[pi], end = soa.adjOffsets[pi + 1]
+                let start = Int(soa.adjOffsets[pi]), end = Int(soa.adjOffsets[pi + 1])
                 var touchesEnemy = false
                 for eIdx in start..<end {
                     let nb = Int(soa.adjList[eIdx])

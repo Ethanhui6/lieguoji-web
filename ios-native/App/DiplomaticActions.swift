@@ -13,6 +13,26 @@ struct DiplomaticActions: View {
     @State private var covertKind = "fundRebels"
     @State private var sending = false
     @State private var feedback = ""
+    /// v38.0.1 防误触二次确认：高危外交动作（最后通牒/谍报资敌/巨额赠金）首击亮起确认态，再点生效，4 秒自动复位。
+    @State private var armedActionKey: String? = nil
+    @State private var armResetTask: Task<Void, Never>? = nil
+
+    private var needsConfirm: Bool {
+        action == "ultimatum" || action == "covert" || (action == "gift" && (Double(gold) ?? 0) >= 500)
+    }
+    private var currentActionKey: String { "\(source)-\(target)-\(action)-\(demand)-\(covertKind)-\(gold)" }
+    private var isArmed: Bool { armedActionKey == currentActionKey }
+
+    private func armConfirm() {
+        armResetTask?.cancel()
+        let key = currentActionKey
+        armedActionKey = key
+        armResetTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled else { return }
+            if armedActionKey == key { armedActionKey = nil }
+        }
+    }
 
     private var valid: Bool {
         guard let state = model.state, source != target,
@@ -94,8 +114,25 @@ struct DiplomaticActions: View {
                     ChipPicker(items: [("fundRebels", "资助敌国叛军"), ("sowDiscord", "离间朝堂世家")], selection: $covertKind)
                 }
                 Text(note).font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
-                SealButton(title: sending ? "正在传达…" : (action == "ultimatum" ? "颁下通牒" : action == "covert" ? "密遣细作" : "遣使致书"), busy: sending,
+                let confirmTitle: String = {
+                    if sending { return "正在传达…" }
+                    if needsConfirm && isArmed {
+                        if action == "ultimatum" { return "再次点击确认颁下通牒" }
+                        if action == "covert" { return "再次点击确认密遣细作" }
+                        return "再次点击确认拨付巨款"
+                    }
+                    return action == "ultimatum" ? "颁下通牒" : action == "covert" ? "密遣细作" : "遣使致书"
+                }()
+                SealButton(title: confirmTitle, busy: sending,
                            disabled: !valid || (action == "gift" && !(Double(gold).map { $0.isFinite && $0 > 0 } ?? false))) {
+                    if needsConfirm && !isArmed {
+                        GameFeel.shared.tap()
+                        armConfirm()
+                        say("高风险外交动作：请再次点击按钮确认执行")
+                        return
+                    }
+                    armResetTask?.cancel()
+                    armedActionKey = nil
                     let a = source, b = target, selected = action, duration = years, amount = Double(gold) ?? 0
                     let dem = demand, cov = covertKind
                     sending = true
@@ -117,7 +154,9 @@ struct DiplomaticActions: View {
             }
             .padding(14)
         }
-        .onChange(of: source) { _, _ in feedback = "" }
-        .onChange(of: target) { _, _ in feedback = "" }
+        .onChange(of: source) { _, _ in feedback = ""; armedActionKey = nil }
+        .onChange(of: target) { _, _ in feedback = ""; armedActionKey = nil }
+        .onChange(of: action) { _, _ in armedActionKey = nil }
+        .onDisappear { armResetTask?.cancel(); armResetTask = nil }
     }
 }

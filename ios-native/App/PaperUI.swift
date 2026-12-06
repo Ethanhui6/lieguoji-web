@@ -196,13 +196,14 @@ enum ChineseNumeral {
 
 /// The original's colour views (keys 1–6 of ViewManager) plus the terrain map.
 enum MapViewMode: String, CaseIterable, Identifiable {
-    case state, alliance, culture, family, religion, polity, economy, goods, region, terrain
+    case state, maritime, alliance, culture, family, religion, polity, economy, goods, region, terrain
     var id: String { rawValue }
-    var title: String { ["state": "国家", "alliance": "联盟", "culture": "文化", "family": "家族", "religion": "宗教", "polity": "政体", "economy": "经济", "goods": "特产", "region": "区域", "terrain": "地形"][rawValue]! }
-    var symbol: String { ["state": "flag.fill", "alliance": "person.3.fill", "culture": "character.book.closed.fill", "family": "house.fill", "religion": "sun.max.fill", "polity": "building.columns.fill", "economy": "chart.bar.fill", "goods": "shippingbox.fill", "region": "square.grid.3x3.fill", "terrain": "mountain.2.fill"][rawValue]! }
+    var title: String { ["state": "国家", "maritime": "海疆", "alliance": "联盟", "culture": "文化", "family": "家族", "religion": "宗教", "polity": "政体", "economy": "经济", "goods": "特产", "region": "区域", "terrain": "地形"][rawValue]! }
+    var symbol: String { ["state": "flag.fill", "maritime": "water.waves", "alliance": "person.3.fill", "culture": "character.book.closed.fill", "family": "house.fill", "religion": "sun.max.fill", "polity": "building.columns.fill", "economy": "chart.bar.fill", "goods": "shippingbox.fill", "region": "square.grid.3x3.fill", "terrain": "mountain.2.fill"][rawValue]! }
     var glyph: InkGlyph {
         switch self {
         case .state: return .nation
+        case .maritime: return .anchor
         case .alliance: return .alliance
         case .culture: return .culture
         case .family: return .house
@@ -217,7 +218,7 @@ enum MapViewMode: String, CaseIterable, Identifiable {
 }
 
 /// A strip of paper tabs that glides cleanly from the top-right button without colliding with the bottom dock.
-/// 竖屏改为 2×5 紧凑双列宫格（高度折半，绝不再向下砸穿底栏）；横屏为 5×2 横排宫格。
+/// 竖屏改为 2×6 紧凑双列宫格（高度克制，绝不砸穿底栏）；横屏为 6×2 横排宫格。
 struct MapViewSwitcher: View {
     @Binding var mode: MapViewMode
     @Binding var open: Bool
@@ -227,7 +228,7 @@ struct MapViewSwitcher: View {
         let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
         let compact = vertical == .compact
         let all = MapViewMode.allCases
-        let colCount = compact ? 5 : 2
+        let colCount = compact ? 6 : 2
         let rowCount = (all.count + colCount - 1) / colCount
         VStack(spacing: 3) {
             ForEach(0..<rowCount, id: \.self) { r in

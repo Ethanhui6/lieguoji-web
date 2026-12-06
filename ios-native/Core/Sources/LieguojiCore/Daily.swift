@@ -844,12 +844,52 @@ public enum Daily {
                                                                       local: local),
                                                ethnic: ethnic, destiny: nationDestiny, nationProvinces: nationProvCount, worldProvinces: totalProvs)
             }
-            let out = Treasury.settle(gold: openingGold, incomes: incomes, tax: taxMultiplier(r, id), central: hasOffices ? Offices.centralIncome(r, id) : 1,
-                                      armyCost: fees.cost, production: goldProduction[u.polity.asString] ?? 1.0, ethnic: ethnic)
-            n.gold = JS.num(Double(out.gold)); n.goldPerMonth = JS.num(Double(out.goldPerMonth)); n.armyCostGold = JS.num(Double(fees.cost)); n.goldBattleModifier = JS.num(out.goldBattleModifier); n.lastMonth = JS.int(month)
             let l = JS.object()
-            l.gold = JS.num(Double(out.gold)); l.goldPerMonth = JS.num(Double(out.goldPerMonth)); l.armyCostGold = JS.num(Double(fees.cost)); l.goldBattleModifier = JS.num(out.goldBattleModifier)
-            l.baseIncome = JS.num(Double(out.baseIncome)); l.inventoryFactor = JS.num(out.inventoryFactor); l.goldBeforeArmyCost = JS.num(Double(out.goldBeforeArmyCost))
+            if appTerrain {
+                // v38.0.8：App 模式启用真实四维宏观经济结算（农业+工业+实体商路+海疆海峡，废除旧版 20,000 金 95% 没收陷阱）
+                var rawSum = 0.0
+                for inc in incomes { rawSum += Double(inc) }
+                let taxScaled = rawSum * taxMultiplier(r, id) * (hasOffices ? Offices.centralIncome(r, id) : 1.0)
+                let macro = MacroEconomy.evaluate(
+                    r,
+                    nationId: id,
+                    baseLandTax: taxScaled,
+                    rawArmyCost: fees.cost,
+                    openingGold: openingGold,
+                    production: goldProduction[u.polity.asString] ?? 1.0,
+                    ethnic: ethnic,
+                    updateInflation: true
+                )
+                n.gold = JS.num(Double(macro.finalGold))
+                n.goldPerMonth = JS.num(Double(macro.netBeforeArmy))
+                n.armyCostGold = JS.num(Double(macro.adjustedArmyCost))
+                n.goldBattleModifier = JS.num(macro.battleModifier)
+                n.lastMonth = JS.int(month)
+                l.gold = JS.num(Double(macro.finalGold))
+                l.goldPerMonth = JS.num(Double(macro.netBeforeArmy))
+                l.armyCostGold = JS.num(Double(macro.adjustedArmyCost))
+                l.goldBattleModifier = JS.num(macro.battleModifier)
+                l.baseIncome = JS.num(macro.grossIncome)
+                l.inventoryFactor = JS.num(macro.purchasingPowerFactor)
+                l.goldBeforeArmyCost = JS.num(Double(openingGold + macro.netBeforeArmy))
+                l.agriculture = JS.num(macro.agricultureIncome)
+                l.industry = JS.num(macro.industryIncome)
+                l.commerce = JS.num(macro.commerceIncome)
+                l.maritime = JS.num(macro.maritimeIncome)
+                l.straitTolls = JS.num(macro.straitTollIncome)
+                l.raidingPrize = JS.num(macro.raidingPrizeIncome)
+                l.inflation = JS.num(macro.inflationPct)
+                l.workforceEff = JS.num(macro.workforceEfficiency)
+                l.mobilizationPct = JS.num(macro.mobilizationPct)
+                l.creditRating = JS(macro.creditRating)
+                l.industrialMode = JS(macro.industrialMode.rawValue)
+            } else {
+                let out = Treasury.settle(gold: openingGold, incomes: incomes, tax: taxMultiplier(r, id), central: hasOffices ? Offices.centralIncome(r, id) : 1,
+                                          armyCost: fees.cost, production: goldProduction[u.polity.asString] ?? 1.0, ethnic: ethnic)
+                n.gold = JS.num(Double(out.gold)); n.goldPerMonth = JS.num(Double(out.goldPerMonth)); n.armyCostGold = JS.num(Double(fees.cost)); n.goldBattleModifier = JS.num(out.goldBattleModifier); n.lastMonth = JS.int(month)
+                l.gold = JS.num(Double(out.gold)); l.goldPerMonth = JS.num(Double(out.goldPerMonth)); l.armyCostGold = JS.num(Double(fees.cost)); l.goldBattleModifier = JS.num(out.goldBattleModifier)
+                l.baseIncome = JS.num(Double(out.baseIncome)); l.inventoryFactor = JS.num(out.inventoryFactor); l.goldBeforeArmyCost = JS.num(Double(out.goldBeforeArmyCost))
+            }
             l.day = r.world.day.clone(); l.openingGold = JS.num(Double(openingGold)); l.reorganizationCost = JS.int(0); l.distanceSuspended = JS.bool(fees.suspended)
             n.ledger = l
         }

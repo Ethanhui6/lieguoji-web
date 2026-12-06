@@ -1125,12 +1125,48 @@ public enum Naval {
                     else { start(bestPort.port.id, "attacking", "驰赴友军沿海围城战区，实施近海舰炮岸轰支援。") }
                     return true
                 }
+                func tryContestStrategicStrait() -> Bool {
+                    guard appNaval else { return false }
+                    let mSnap = MaritimeTerritory.evaluate(r)
+                    let hotStraits = mSnap.straits.filter { st in
+                        st.contested || (st.controllerId != nil && enemy(st.controllerId!))
+                    }
+                    guard !hotStraits.isEmpty else { return false }
+                    var ranked = [(port: Port, dist: Double, straitName: String)]()
+                    for port in candidates {
+                        let landCtrl = landById[port.provinceId]?.controller.asString ?? ""
+                        guard landCtrl == nation || enemy(landCtrl) || RunWindow.access(r, nation, landCtrl) else { continue }
+                        for st in hotStraits {
+                            let d = jsHypot(port.center.x - st.x, port.center.y - st.y)
+                            if d <= 165.0 {
+                                ranked.append((port, d, st.name))
+                            }
+                        }
+                    }
+                    guard !ranked.isEmpty else { return false }
+                    ranked.sort { $0.dist < $1.dist }
+                    for cand in ranked.prefix(3) {
+                        if atAnchor(cand.port) {
+                            order.targetId = enemy(landById[cand.port.provinceId]?.controller.asString ?? "") ? JS(cand.port.provinceId) : .null; portControlDirty = true
+                            row.assignedPortId = JS(cand.port.id)
+                            note("attacking", "扼守\(cand.straitName)咽喉航道，争夺海峡制海权并掩护两栖通道。")
+                            return true
+                        }
+                        let p = preview(r, id, .sail(port: cand.port.id), heldOverride: view.held, landById: landById)
+                        if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood {
+                            order.targetId = enemy(landById[cand.port.provinceId]?.controller.asString ?? "") ? JS(cand.port.provinceId) : .null; portControlDirty = true
+                            start(cand.port.id, "attacking", "特遣舰队驰赴\(cand.straitName)，争夺战略海峡控制权并掩护两栖登陆。")
+                            return true
+                        }
+                    }
+                    return false
+                }
                 let dispatched: Bool
                 switch activeMission {
-                case .escort:   dispatched = tryBreakStrandedBlockade() || tryEscort() || tryShoreSupport() || tryIntercept() || tryPortAttack()
-                case .blockade: dispatched = tryBreakStrandedBlockade() || tryPortAttack() || tryShoreSupport() || tryIntercept() || tryEscort()
+                case .escort:   dispatched = tryBreakStrandedBlockade() || tryEscort() || tryContestStrategicStrait() || tryShoreSupport() || tryIntercept() || tryPortAttack()
+                case .blockade: dispatched = tryBreakStrandedBlockade() || tryPortAttack() || tryContestStrategicStrait() || tryShoreSupport() || tryIntercept() || tryEscort()
                 case .raid:     dispatched = tryBreakStrandedBlockade() || tryIntercept() || tryHuntFleet() || tryPortAttack() || tryEscort()
-                case .patrol, .refit: dispatched = tryBreakStrandedBlockade() || tryIntercept() || tryHuntFleet() || tryShoreSupport() || tryEscort() || tryPortAttack()
+                case .patrol, .refit: dispatched = tryBreakStrandedBlockade() || tryIntercept() || tryContestStrategicStrait() || tryHuntFleet() || tryShoreSupport() || tryEscort() || tryPortAttack()
                 }
                 if dispatched { continue }
             }

@@ -40,7 +40,9 @@ public enum Session {
                 if !r.offices47.isNull { Profile.measure("ps.off") { Offices.month(r, id) } }
             } }
             Profile.measure("p.vassals") { Vassals.advanceManager(r) }; Profile.measure("p.rebellion") { Rebellion.advance(r) }
-            if !r.nobility.isNull { Profile.measure("p.nobility") { Nobility.advance(r) } }
+            if !r.nobility.isNull && NativeWorldStore.shared(for: r).shouldRunNobilityToday(r) {
+                Profile.measure("p.nobility") { Nobility.advance(r) }
+            }
             Wars.reconcileLosses(r)
         }
         Profile.measure("p.records") { DiplomacyBridge.reconcile(r); Government.recordReigns(r); Government.recordStateTraits(r) }
@@ -69,6 +71,9 @@ extension Session {
         DiplomacyBridge.reconcileWarPlans = nil; PeaceBridge.reconcileForces = nil
         Rebellion.onRebel = nil; Rebellion.spawnArmy = nil; Nobility.monthlyChecks = nil
         WorldSoA.clearSharedCache()
+        NativeWorldStore.clearSharedCache()
+        MaritimeTerritory.clearCache()
+        TradeRoutes.clearCache()
         Daily.clearFrameCaches()
     }
 }

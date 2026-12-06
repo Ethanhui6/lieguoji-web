@@ -53,6 +53,7 @@ extension NativeEngine {
         func band(_ v: Double) -> Int { guard !sortedPop.isEmpty else { return 0 }; let rank = sortedPop.firstIndex { $0 >= v } ?? sortedPop.count - 1; return min(4, rank * 5 / max(1, sortedPop.count)) }
         let bandNames = ["人烟稀少", "人口疏落", "人口中等", "人口稠密", "繁华富庶"], bandColors = ["#f3ead2", "#e8d29a", "#d9b25f", "#c08a3a", "#8f5a22"]
         let regionBook: JS = mode == "region" ? Districts.readBook(r) : .null
+        let maritimeSnap: MaritimeTerritory.WorldMaritimeSnapshot? = (mode == "maritime") ? MaritimeTerritory.evaluate(r) : nil
         // 同盟图：先收齐在世的同盟（按 ID 排序），各取一种互不相同、按 ID 稳定的墨色；成员进出不改颜色。
         var pacts = [(id: String, name: String, color: String, members: [Int])](), pactOf = [String: Int]()
         if mode == "alliance" {
@@ -119,6 +120,15 @@ extension NativeEngine {
                 let st = r.regimes.isNull && r.civilization.nations[controller].isNull ? nil : Regimes.style(r, controller)
                 let i = st.flatMap { s in Regimes.styles.firstIndex { $0.id == s.id } } ?? 0
                 fills.append(add(st.map { "style:" + $0.id }, st?.label ?? "", Self.familyPalette[(i + 3) % Self.familyPalette.count]))
+            case "maritime":
+                // 海疆: 沿海与海洋国家保留国色并在图例展示制海权与实控海峡，内陆国家退为淡宣纸色以突显领海/专属经济区。
+                if let m = maritimeSnap?.nations[controller], m.coastalProvinces > 0 {
+                    let straitSuffix = m.controlledStraits.first.map { " · \($0)" } ?? ""
+                    let title = "\(nameOf(controller))（制海\(m.seaControlPct)%\(straitSuffix)）"
+                    fills.append(add("maritime:" + controller, title, color[controller] ?? "#5b8fc7"))
+                } else {
+                    fills.append(add("landlocked", "内陆国家", Self.unaligned))
+                }
             default:
                 fills.append(add("state:" + controller, nameOf(controller), color[controller] ?? "#999999"))
             }

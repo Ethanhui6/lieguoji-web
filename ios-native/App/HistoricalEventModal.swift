@@ -124,9 +124,10 @@ enum EventScrollImageCache {
         return URLSession(configuration: cfg)
     }()
 
-    private static let serverArtBase = "http://111.230.153.235:8080/api/v1/event-art"
+    /// v38.0.1/v38.0.4：收口端点至 EndpointDirectory，并默认关闭弹窗期明文远程抢图（优先内置与热更离线画卷，彻底杜绝弹窗网络抖动）。
+    private static var serverArtBase: String { EndpointDirectory.eventArtBaseURL }
 
-    /// v17.1.0 服务端 1600px 高清历史实景图加载器（单事件专属真图优先 → 1600px 高清画卷 → 本地持久化磁盘缓存，绝不阻塞弹窗首帧）。
+    /// 服务端高清历史实景图加载器（仅本地磁盘缓存命中时直接升清，离线优先不阻塞弹窗首帧）。
     static func loadServerHD(eventId: String, illustration: String) async -> UIImage? {
         let candidates = [eventId, illustration]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -147,12 +148,12 @@ enum EventScrollImageCache {
                 }
             }
         }
-        guard !ShotTour.on else { return nil }
+        guard !ShotTour.on, UserDefaults.standard.bool(forKey: "events.fetchOnlineHDArt") else { return nil }
         for key in uniqueKeys {
             guard let encoded = key.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
                   let url = URL(string: "\(serverArtBase)/\(encoded).jpg") else { continue }
             var req = URLRequest(url: url)
-            req.timeoutInterval = 8
+            req.timeoutInterval = 5
             guard let (data, resp) = try? await hdSession.data(for: req),
                   let http = resp as? HTTPURLResponse,
                   http.statusCode == 200,
@@ -519,6 +520,11 @@ struct HistoricalEventModalOverlay: View {
     @State private var loadingImage: Bool = false
     @State private var appeared: Bool = false
     @State private var choosing: Bool = false
+    /// v38.0.1 防误触保护窗（Input Guard）：弹窗出现或连续事件切换后 0.65 秒内锁定全部选项，杜绝操作地图时还没看清就误点抉择！
+    @State private var inputGuardReady: Bool = false
+    @State private var guardProgress: CGFloat = 0
+    @State private var guardTask: Task<Void, Never>?
+    private static let inputGuardDuration: Double = 0.65
 
     private var isResolvedNotice: Bool {
         modal.resolved == true || (modal.choices.count == 1 && modal.choices[0].effectCode == "ack")
@@ -534,8 +540,30 @@ struct HistoricalEventModalOverlay: View {
         decodedImage ?? EventScrollImageCache.cached(modal.illustration)
     }
 
+    private func armInputGuard() {
+        guardTask?.cancel()
+        if ShotTour.on {
+            inputGuardReady = true
+            guardProgress = 1.0
+            return
+        }
+        inputGuardReady = false
+        guardProgress = 0.0
+        withAnimation(.linear(duration: Self.inputGuardDuration)) {
+            guardProgress = 1.0
+        }
+        let durationNs = UInt64(Self.inputGuardDuration * 1_000_000_000)
+        guardTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: durationNs)
+            guard !Task.isCancelled else { return }
+            withAnimation(Motion.fade) {
+                inputGuardReady = true
+            }
+        }
+    }
+
     private func triggerChoice(_ idx: Int) {
-        guard !choosing else { return }
+        guard inputGuardReady, !choosing else { return }
         choosing = true
         GameFeel.shared.tap()
         onChoose(idx)
@@ -554,15 +582,24 @@ struct HistoricalEventModalOverlay: View {
                 : min(636, max(320, safeH - 64))
 
             ZStack {
+                // v38.0.1：彻底移除半透明背景遮罩误触关窗，玩家必须看清并明确点击选项或「合卷继续」按钮！
                 Theme.ink.opacity(appeared ? 0.50 : 0.0)
                     .ignoresSafeArea()
-                    .onTapGesture {
-                        if isResolvedNotice {
-                            triggerChoice(0)
-                        }
-                    }
+                    .contentShape(Rectangle())
 
                 VStack(alignment: .leading, spacing: 0) {
+                    if !inputGuardReady {
+                        GeometryReader { barGeo in
+                            ZStack(alignment: .leading) {
+                                Rectangle().fill(Theme.wash)
+                                Rectangle()
+                                    .fill(Theme.goldRim)
+                                    .frame(width: max(0, barGeo.size.width * guardProgress))
+                            }
+                        }
+                        .frame(height: 2.5)
+                        .accessibilityHidden(true)
+                    }
                     if isLandscape {
                         editorialMasthead(isLandscape: true)
                         Divider2()
@@ -601,6 +638,7 @@ struct HistoricalEventModalOverlay: View {
         }
         .onAppear {
             choosing = false
+            armInputGuard()
             if decodedImage == nil {
                 decodedImage = EventScrollImageCache.cached(modal.illustration)
             }
@@ -610,7 +648,12 @@ struct HistoricalEventModalOverlay: View {
         }
         .onChange(of: modal.id) { _, _ in
             choosing = false
+            armInputGuard()
             decodedImage = EventScrollImageCache.cached(modal.illustration)
+        }
+        .onDisappear {
+            guardTask?.cancel()
+            guardTask = nil
         }
         .task(id: "\(modal.id)|\(modal.illustration)") {
             if let hit = EventScrollImageCache.cached(modal.illustration) {
@@ -649,10 +692,10 @@ struct HistoricalEventModalOverlay: View {
             bannerSection(height: isResolvedNotice ? 176 : 168, isLandscape: false)
             if !isResolvedNotice {
                 HStack(spacing: 6) {
-                    Circle().fill(Theme.seal).frame(width: 5.5, height: 5.5)
-                    Text("推演已暂停 · 绝不超时 · 待您批阅后继续")
+                    Circle().fill(inputGuardReady ? Theme.seal : Theme.gold).frame(width: 5.5, height: 5.5)
+                    Text(inputGuardReady ? "推演已暂停 · 绝不超时 · 待您批阅后继续" : "防误触保护中 · 请先看清事件内容…")
                         .font(Theme.sans(10.5, weight: .medium))
-                        .foregroundStyle(Theme.ink2)
+                        .foregroundStyle(inputGuardReady ? Theme.ink2 : Theme.gold)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     if let onSwitchEventControl {
@@ -1220,8 +1263,8 @@ struct HistoricalEventModalOverlay: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle())
-                .disabled(choosing)
-                .opacity(choosing ? 0.65 : 1.0)
+                .disabled(choosing || !inputGuardReady)
+                .opacity((choosing || !inputGuardReady) ? 0.58 : 1.0)
             }
         }
     }
@@ -1249,7 +1292,7 @@ struct HistoricalEventModalOverlay: View {
                 HStack(spacing: 6) {
                     InkIcon(glyph: .play, size: 12)
                         .foregroundStyle(Theme.paperLight)
-                    Text("合卷继续")
+                    Text(inputGuardReady ? "合卷继续" : "请先阅览…")
                         .font(Theme.serif(14))
                         .foregroundStyle(Theme.paperLight)
                 }
@@ -1258,7 +1301,8 @@ struct HistoricalEventModalOverlay: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
-            .disabled(choosing)
+            .disabled(choosing || !inputGuardReady)
+            .opacity((choosing || !inputGuardReady) ? 0.62 : 1.0)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

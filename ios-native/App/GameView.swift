@@ -807,8 +807,22 @@ private struct GameTopChrome: View {
             .allowsHitTesting(hudVisible)
             .animation(GameView.hudSpring, value: hudVisible)
 
-            // 真·网游非阻塞浮动自动重连横幅：紧贴顶栏下方轻盈呈现，绝不以系统弹窗锁死地图。
-            if model.remoteReconnecting {
+            // v38.0.1 顶栏防叠罗汉（严格 ≤ 2 层）：按优先级仅显示 1 条二级悬浮条，把大面积战区还给地图！
+            // 优先级：1. 待批历史奏折 → 2. 自动重连横幅 → 3. 军事/编辑操作横幅 → 4. 历史快讯条 → 5. 天气/在线状态胶囊条
+            if let minimized = model.pendingHistoricalModal, model.eventModalMinimized {
+                MinimizedHistoricalEventBanner(
+                    modal: minimized,
+                    onRestore: {
+                        model.restoreHistoricalEventModal()
+                    },
+                    onLocate: {
+                        if let pIdx = minimized.focusProvince { controller.fly(to: pIdx) }
+                    }
+                )
+                .padding(.leading, leadSafe)
+                .padding(.trailing, trailSafe)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            } else if model.remoteReconnecting {
                 GameReconnectBanner(
                     model: model,
                     leadInset: leadSafe,
@@ -816,9 +830,37 @@ private struct GameTopChrome: View {
                     say: say
                 )
                 .transition(.move(edge: .top).combined(with: .opacity))
-            }
-
-            if (hudVisible && hasWeather) || showOnlineSignalPill {
+            } else if hasBanner {
+                GameActionBanners(
+                    model: model,
+                    controller: controller,
+                    barHeight: barHeight,
+                    leadInset: leadSafe,
+                    trailInset: trailSafe,
+                    marchRetreat: marchRetreat,
+                    rtsDefend: $rtsDefend,
+                    say: say
+                )
+            } else if hudVisible, let express = model.expressEventToast, model.pendingHistoricalModal == nil {
+                HistoricalExpressBanner(
+                    modal: express,
+                    onTapOpen: {
+                        GameFeel.shared.tap()
+                        if let pIdx = express.focusProvince { controller.fly(to: pIdx) }
+                        model.expressEventToast = nil
+                        model.eventModalMinimized = false
+                        model.controller.modalOpen = true
+                        model.pendingHistoricalModal = express
+                    },
+                    onDismiss: {
+                        GameFeel.shared.tap()
+                        model.expressEventToast = nil
+                    }
+                )
+                .padding(.leading, leadSafe)
+                .padding(.trailing, trailSafe)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            } else if (hudVisible && hasWeather) || showOnlineSignalPill {
                 HStack(alignment: .center, spacing: 6) {
                     if hudVisible && hasWeather {
                         GameWeatherOverflowBar(
@@ -844,57 +886,6 @@ private struct GameTopChrome: View {
                 }
                 .padding(.leading, leadSafe)
                 .padding(.trailing, trailSafe)
-            }
-
-            if hasBanner {
-                GameActionBanners(
-                    model: model,
-                    controller: controller,
-                    barHeight: barHeight,
-                    leadInset: leadSafe,
-                    trailInset: trailSafe,
-                    marchRetreat: marchRetreat,
-                    rtsDefend: $rtsDefend,
-                    say: say
-                )
-            }
-
-            // v14.0.0 暂隐历史事件勘察地图期间挂在顶部的返卷续阅条
-            if let minimized = model.pendingHistoricalModal, model.eventModalMinimized {
-                MinimizedHistoricalEventBanner(
-                    modal: minimized,
-                    onRestore: {
-                        model.restoreHistoricalEventModal()
-                    },
-                    onLocate: {
-                        if let pIdx = minimized.focusProvince { controller.fly(to: pIdx) }
-                    }
-                )
-                .padding(.leading, leadSafe)
-                .padding(.trailing, trailSafe)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
-
-            // v12.0.0 正式挂载高速看海 / 快讯不暂停模式顶部历史号外条：零暂停零卡顿，轻点可展开完整战史画卷弹窗！
-            if hudVisible, let express = model.expressEventToast, model.pendingHistoricalModal == nil {
-                HistoricalExpressBanner(
-                    modal: express,
-                    onTapOpen: {
-                        GameFeel.shared.tap()
-                        if let pIdx = express.focusProvince { controller.fly(to: pIdx) }
-                        model.expressEventToast = nil
-                        model.eventModalMinimized = false
-                        model.controller.modalOpen = true
-                        model.pendingHistoricalModal = express
-                    },
-                    onDismiss: {
-                        GameFeel.shared.tap()
-                        model.expressEventToast = nil
-                    }
-                )
-                .padding(.leading, leadSafe)
-                .padding(.trailing, trailSafe)
-                .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(Motion.panel, value: panel?.id)
@@ -2271,6 +2262,35 @@ private struct GameBottomChrome: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            if let undo = model.recentUndoOrder, panel == nil, !model.replayActive, !hiddenByMode {
+                HStack(spacing: 10) {
+                    InkIcon(glyph: .rewind, size: 13.5, weight: 1.85)
+                        .foregroundStyle(Theme.seal)
+                    Text("已下达：\(undo.summary)")
+                        .font(Theme.label)
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                    Button {
+                        GameFeel.shared.tap()
+                        Task { await model.undoRecentMilitaryOrder() }
+                    } label: {
+                        Text("撤回军令")
+                            .font(Theme.kai(13))
+                            .foregroundStyle(Theme.paperLight)
+                            .padding(.horizontal, 11)
+                            .frame(minHeight: 32)
+                            .background(Theme.seal, in: Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressStyle())
+                }
+                .padding(.leading, 14)
+                .padding(.trailing, 8)
+                .frame(minHeight: 44)
+                .glass(Capsule())
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if showMicroDock {
                 GameTacticalMicroDock(
                     model: model,
@@ -3504,14 +3524,11 @@ private struct GameSelectionModifier: ViewModifier {
                     controller.selectedFleetId = nil
                     controller.marchingFleet = nil
                     if panel == nil {
-                        // v24.0.0 地图直接点选军团：展开底部轻量即时微操条并就绪 1 键进军，绝不弹全屏抽屉遮挡战区
+                        // v38.0.1 防误触微操：点选军团展开底部指挥条供检视，不再默认立刻激活地图下一点即发兵，
+                        // 防止玩家点军团查看兵力后误触邻省导致主力调头乱跑（需在指挥条轻点「行军」或「撤退」）。
                         controller.selectedProvince = nil
                         marchRetreat = false
-                        if model.army(army)?.status != "fighting" {
-                            controller.marchingArmy = army
-                        } else {
-                            controller.marchingArmy = nil
-                        }
+                        controller.marchingArmy = nil
                     } else if case .army = panel {
                         // 已在军团详情页内切换
                     } else {
@@ -3536,13 +3553,9 @@ private struct GameSelectionModifier: ViewModifier {
                     controller.marchingArmy = nil
                     marchRetreat = false
                     if panel == nil {
-                        // v24.0.0 地图直接点选舰队：展开底部轻量水师微操条并就绪 1 键出航/一键破封锁
+                        // v38.0.1 防误触微操：点选舰队先展开水师指挥条供检视与破封锁，不再默认把下一次点图当作出航目标。
                         controller.selectedProvince = nil
-                        if model.fleet(fleet)?.status != "lost" {
-                            controller.marchingFleet = fleet
-                        } else {
-                            controller.marchingFleet = nil
-                        }
+                        controller.marchingFleet = nil
                     } else if case .fleet = panel {
                         // 已在舰队详情页内切换
                     } else {

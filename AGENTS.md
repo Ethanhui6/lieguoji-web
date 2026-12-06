@@ -8,7 +8,7 @@
 - 反汇编、dump 和分析中间产物只放在 `.autopilot/fms-audit`（已忽略），不提交。
 
 ## 版本流程
-1. 每个版本提升 `ios-native/project.yml` 的 MARKETING_VERSION 与 CURRENT_PROJECT_VERSION，并在 `ios-native/App/LieguojiApp.swift` 的 ReleaseNotes 顶部写中文更新说明。
+1. **十进制逐级版本号铁律**：以 `38.0.0` 为基准，后续只能从小数点最后一位逐级递增（`38.0.1` → `38.0.2` → … → `38.0.9`），逢 9 进一格（`38.0.9` → `38.1.0` → … → `38.9.9` → `39.0.0`），严禁跳号刷大版本。每个版本提升 `ios-native/project.yml` 的 `MARKETING_VERSION` 与 `CURRENT_PROJECT_VERSION`，并在 `ios-native/App/ReleaseNotesSheet.swift` 与 `CHANGELOG.md` 顶部写面向正常玩家易懂的中文更新说明（按「流畅与不卡顿 / 新玩法与大改动 / 操作更顺手 / 问题修复」说人话，严禁堆砌内部类名、函数名、缓存词或编译器术语）。
 2. 推送 `main`。pre-push 检查仓库地址、工作区干净、新增内容的密钥扫描、引擎源码 lint 与类型。不得跳过 hook。
 3. 推送后 GitHub Actions（ios-native-unsigned.yml）跑 Swift 测试、打包未签名 IPA 和模拟器截图；看截图确认后把运行链接告诉用户。
 4. 不改写已推送的历史，不删除用户数据。

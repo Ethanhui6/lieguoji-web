@@ -246,6 +246,27 @@ extension NativeEngine {
         if bonus.stability > 0.4 { parts.append("安定 +\(Int(bonus.stability.rounded()))") }
         o.bonusSummary = JS(parts.isEmpty ? "暂无战略特产加成" : parts.joined(separator: " · "))
         o.monopolies = .array(monopolyNames.map { JS($0) })
+        // v38.0.9：附加实体海陆商路、海峡通行税与战时破交劫掠清单
+        if let net = TradeRoutes.evaluate(r).networks[id] {
+            o.straitTolls = JS(net.straitTollIncome)
+            o.raidingPrize = JS(net.raidingPrizeIncome)
+            o.raidedLoss = JS(net.raidedLoss)
+            o.routes = .array(net.routes.prefix(8).map { rt in
+                let x = JS.object()
+                let isFrom = rt.fromNationId == id
+                x.partnerName = JS(isFrom ? rt.toNationName : rt.fromNationName)
+                x.kind = JS(rt.kind.label)
+                x.origin = JS(isFrom ? rt.originName : rt.destinationName)
+                x.destination = JS(isFrom ? rt.destinationName : rt.originName)
+                x.goods = .array(rt.goods.map { JS($0) })
+                x.netValue = JS(rt.netValue)
+                x.straitTolls = JS(rt.straitTollsPaid)
+                x.raidedLoss = JS(rt.raidedLoss)
+                x.straits = .array(rt.transitStraits.map { JS($0) })
+                x.status = JS(rt.statusLabel)
+                return x
+            })
+        }
         return Data(o.json.utf8)
     }
 

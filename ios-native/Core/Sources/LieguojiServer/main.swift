@@ -25,8 +25,12 @@ import Darwin
 //    以及服务端每 60 秒自动双写热备（`autosave.lgj` + 最多 10 份 `world-<id>.lgj`）与 SIGTERM/SIGINT 优雅落盘退出。
 
 setvbuf(stdout, nil, _IONBF, 0)
-let serverVersionTag = "lieguoji-server/v23"
-let serverEngineBuild = 226
+let serverVersionTag = EngineProtocolVersion.serverVersionTag
+let serverEngineBuild = EngineProtocolVersion.serverEngineBuild
+/// v38.0.4 多会话隔离房间池（支持多客户端/多设备通过 `sessionId` 隔离独立 `EngineService` 互不抢锁，同时 100% 兼容默认单房间）。
+let sessionRegistry = MultiSessionRegistry(maxRooms: 16)
+let pacerLock = NSLock()
+var adaptivePacer = AdaptiveStreamPacer(initialBytesPerSec: 310_000, minBytesPerSec: 96_000, maxBytesPerSec: 2_000_000)
 let env = ProcessInfo.processInfo.environment
 let enableProfile = (env["LGJ_PROFILE"] == "1" || env["LGJ_PROFILE"]?.lowercased() == "true")
 if enableProfile { Profile.enabled = true }
@@ -1399,6 +1403,50 @@ func serve(_ call: String, _ args: [String: Any], _ payload: Data?) -> EngineSer
         }
         r.text = meta.joined(separator: "|")
         return r
+    }
+    // v38.0.4 多房间隔离路由：若客户端显式携带非默认 `sessionId`，路由至独立隔离 `EngineService` 与房间锁，互不顶掉全局世界！
+    if let sid = (args["sessionId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+       !sid.isEmpty, sid != "default" {
+        let room = sessionRegistry.room(for: sid)
+        room.lock.lock()
+        defer { room.lock.unlock() }
+        if call == "syncCommands", let raw = payload {
+            let batch = CommandSyncJournal.decodeBatch(raw)
+            var applied = 0
+            for item in batch {
+                if let d = item.argsJSON.data(using: .utf8),
+                   let a = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
+                    let rep = room.service.handle(item.call, a, payload: nil)
+                    if rep.ok { applied += 1 }
+                }
+            }
+            var reply = room.service.handle("state", ["binary": true], payload: nil)
+            reply.text = "synced:\(applied)"
+            return reply
+        }
+        let reply = room.service.handle(call, args, payload: payload)
+        if call == "open" && reply.ok {
+            room.worldId = room.service.currentWorldId
+        }
+        return reply
+    }
+    if call == "syncCommands", let raw = payload {
+        streamer.invalidatePending()
+        acquireEngineForRPC()
+        defer { engineLock.unlock() }
+        let batch = CommandSyncJournal.decodeBatch(raw)
+        var applied = 0
+        for item in batch {
+            if let d = item.argsJSON.data(using: .utf8),
+               let a = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
+                let rep = service.handle(item.call, a, payload: nil)
+                if rep.ok { applied += 1 }
+            }
+        }
+        snapshotVault.invalidate()
+        var reply = service.handle("state", ["binary": true], payload: nil)
+        reply.text = "synced:\(applied)"
+        return reply
     }
     if call == "resumeWorld" {
         let reqWorldId = (args["worldId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

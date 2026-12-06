@@ -341,8 +341,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                     }
                     for url in candidates {
                         if Task.isCancelled { return nil }
-                        let host = (url.host ?? "").lowercased()
-                        let isOrigin = host.contains("111.230.153.235")
+                        let isOrigin = EndpointDirectory.isOriginEndpoint(url.absoluteString)
                         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: isOrigin ? 25 : 10)
                         req.setValue("gzip", forHTTPHeaderField: "Accept-Encoding")
                         if let (data, resp) = try? await s.data(for: req),
@@ -878,7 +877,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                 guard let u = URL(string: trimmed) else { continue }
                 let host = (u.host ?? "").lowercased()
                 if host.contains("ghfast.top") || host.contains("lieguoji-edge.pages.dev") || host.contains("lieguoji-web.pages.dev") { continue }
-                let isOrigin = host.contains("111.230.153.235") || trimmed.contains("/api/v1/hotpack/")
+                let isOrigin = EndpointDirectory.isOriginEndpoint(trimmed)
                 if isExternalReleaseAsset && isOrigin { continue }
                 let label = OnlinePlatform.mirrorLabel(for: trimmed)
                 append("manifest-\(idx)-\(host)", label, u, isOrigin: isOrigin, supportsRange: true)

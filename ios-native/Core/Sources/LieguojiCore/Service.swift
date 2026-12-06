@@ -754,6 +754,7 @@ public final class EngineService {
         case "foundNation": return command(engine?.foundNation(int("province"), war: int("war") == 1))
         case "familyAction": return command(engine?.familyAction(int("id"), action: str("action")))
         case "setTax": return command(engine?.setTax(int("n"), str("value")))
+        case "setIndustrialMode": return command(engine?.setIndustrialMode(int("n"), str("value")))
         case "familyTree": return data(engine?.familyTree(str("family")))
         case "setLivelihood": return command(engine?.setLivelihood(int("n"), str("value")))
         case "setSpecialty": return command(engine?.setSpecialty(int("province"), optInt("good")))

@@ -997,7 +997,169 @@ public enum MapLayers {
         return m
     }
 
-    /// The state holding a province (nil for water, −1, or none).
+    /// v38.0.2 增量局部国界缓存：按省界对缓存顶点片段并建 `province -> [pairIndices]` 倒排索引。
+    /// 交战期间 1–48 个州易主时仅重算与脏州相邻的少量边界段（通常 6–60 对），不再每次扫描全图 1,500–4,000 对省界！
+    public final class IncrementalFrontierCache: @unchecked Sendable {
+        private let pairs: [(a: Int, b: Int, lines: [[Float]])]
+        private let pairsByProvince: [[Int]]
+        private var landSegments: [[Float]]
+        private var wasteSegments: [[Float]]
+        private var ribbonSegments: [[Float]]
+        private var emphSegments: [[Float]]
+        private var owners: [Int]
+        private var lineKey: [String]
+        private var wide: Set<Int>
+        private var initialized = false
+
+        public init(map: WorldMap) {
+            let all = MapLayers.boundaries(map)
+            self.pairs = all
+            let pCount = map.meta.provinces.count
+            var byProv = [[Int]](repeating: [], count: pCount)
+            for (idx, pair) in all.enumerated() {
+                if pair.a >= 0 && pair.a < pCount { byProv[pair.a].append(idx) }
+                if pair.b >= 0 && pair.b < pCount { byProv[pair.b].append(idx) }
+            }
+            self.pairsByProvince = byProv
+            self.landSegments = [[Float]](repeating: [], count: all.count)
+            self.wasteSegments = [[Float]](repeating: [], count: all.count)
+            self.ribbonSegments = [[Float]](repeating: [], count: all.count)
+            self.emphSegments = [[Float]](repeating: [], count: all.count)
+            self.owners = []
+            self.lineKey = []
+            self.wide = []
+        }
+
+        private func buildPair(_ idx: Int, map: WorldMap, lineColors: [RGB], fillColors: [RGB], wide: Set<Int>) {
+            let pair = pairs[idx]
+            let oa = MapLayers.owner(map, pair.a), ob = MapLayers.owner(map, pair.b)
+            guard oa != ob else {
+                landSegments[idx] = []
+                wasteSegments[idx] = []
+                ribbonSegments[idx] = []
+                emphSegments[idx] = []
+                return
+            }
+            let provs = map.meta.provinces
+            let frontierInk = RGB(hex: 0x241B13)
+            let frontierIvory = RGB(hex: 0xF7EFE0)
+            let isLandBorder = oa != nil && ob != nil
+            let isWastelandBorder = !isLandBorder && pair.a >= 0 && pair.b >= 0
+
+            @inline(__always)
+            func ribbonColor(_ n: Int) -> RGB {
+                let f = fillColors[n], l = lineColors[n]
+                return RGB(max(0, min(1, f.r * 0.48 + l.r * 0.52)),
+                           max(0, min(1, f.g * 0.48 + l.g * 0.52)),
+                           max(0, min(1, f.b * 0.48 + l.b * 0.52)))
+            }
+            @inline(__always)
+            func sideSign(_ line: [Float], toward provIndex: Int) -> Float {
+                guard provs.indices.contains(provIndex), line.count >= 4 else { return 0 }
+                let px = provs[provIndex].x, py = provs[provIndex].y
+                let mid = (line.count / 4) * 2
+                let i0 = max(0, min(line.count - 4, mid))
+                let x1 = line[i0], y1 = line[i0 + 1], x2 = line[i0 + 2], y2 = line[i0 + 3]
+                let dx = x2 - x1, dy = y2 - y1
+                let mx = (x1 + x2) * 0.5, my = (y1 + y2) * 0.5
+                let dot = (-dy) * (px - mx) + dx * (py - my)
+                return dot >= 0 ? 1 : -1
+            }
+
+            var rib = BorderRibbonMesh()
+            var emp = BorderRibbonMesh()
+            let halo = RGB(0.99, 0.94, 0.72)
+            let seal = RGB(0.76, 0.17, 0.12)
+            if let na = oa, na < lineColors.count {
+                let rc = ribbonColor(na)
+                let wRim = isLandBorder ? MapLayers.lineWidth * 2.05 : MapLayers.lineWidth * 1.15
+                for line in pair.lines {
+                    let sgn = sideSign(line, toward: pair.a)
+                    if sgn != 0 { rib.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: isLandBorder ? 0.46 : 0.24) }
+                }
+                if wide.contains(na) {
+                    let col = lineColors[na]
+                    let c = RGB(col.r * 0.35 + seal.r * 0.65, col.g * 0.35 + seal.g * 0.65, col.b * 0.35 + seal.b * 0.65)
+                    for line in pair.lines { emp.strokePolyline(line, width: MapLayers.lineWidth * 4.5, halo, alpha: 0.80) }
+                    for line in pair.lines { emp.strokePolyline(line, width: MapLayers.lineWidth * 2.35, c, alpha: 1) }
+                }
+            }
+            if let nb = ob, nb < lineColors.count {
+                let rc = ribbonColor(nb)
+                let wRim = isLandBorder ? MapLayers.lineWidth * 2.05 : MapLayers.lineWidth * 1.15
+                for line in pair.lines {
+                    let sgn = sideSign(line, toward: pair.b)
+                    if sgn != 0 { rib.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: isLandBorder ? 0.46 : 0.24) }
+                }
+                if wide.contains(nb) {
+                    let col = lineColors[nb]
+                    let c = RGB(col.r * 0.35 + seal.r * 0.65, col.g * 0.35 + seal.g * 0.65, col.b * 0.35 + seal.b * 0.65)
+                    for line in pair.lines { emp.strokePolyline(line, width: MapLayers.lineWidth * 4.5, halo, alpha: 0.80) }
+                    for line in pair.lines { emp.strokePolyline(line, width: MapLayers.lineWidth * 2.35, c, alpha: 1) }
+                }
+            }
+            var land = BorderRibbonMesh()
+            var waste = BorderRibbonMesh()
+            if isLandBorder {
+                for line in pair.lines { land.strokePolyline(line, width: MapLayers.lineWidth * 1.18, frontierIvory, alpha: 0.24) }
+                for line in pair.lines { land.strokePolyline(line, width: MapLayers.lineWidth * 0.78, frontierInk, alpha: 0.92) }
+            } else if isWastelandBorder {
+                for line in pair.lines {
+                    waste.strokePolyline(line, width: MapLayers.lineWidth * 1.15, RGB(hex: 0x7A6D5B), alpha: 0.22)
+                    waste.strokePolyline(line, width: MapLayers.lineWidth * 0.56, RGB(hex: 0x5B4E3F), alpha: 0.52)
+                }
+            }
+            ribbonSegments[idx] = rib.vertices
+            wasteSegments[idx] = waste.vertices
+            landSegments[idx] = land.vertices
+            emphSegments[idx] = emp.vertices
+        }
+
+        /// 按变更州增量修补受影响边界段并拼出紧凑顶点流（变更州为空且色板未变时直接复用）。
+        public func update(map: WorldMap, changedProvinces: [Int]?, wide nextWide: Set<Int>) -> [Float] {
+            let lineColors = map.meta.nations.map { RGB(css: $0.line) ?? RGB(0.24, 0.20, 0.16) }
+            let fillColors = map.meta.nations.map { RGB(css: $0.color) ?? RGB(0.55, 0.50, 0.45) }
+            let nextLineKey = map.meta.nations.map { "\($0.line)|\($0.color)" }
+            let nextOwners = map.meta.provinces.map(\.nation)
+            let fullRebuild = !initialized
+                || changedProvinces == nil
+                || nextLineKey != lineKey
+                || nextWide != wide
+                || nextOwners.count != owners.count
+                || (changedProvinces?.count ?? 0) > 64
+
+            if fullRebuild {
+                for idx in pairs.indices {
+                    buildPair(idx, map: map, lineColors: lineColors, fillColors: fillColors, wide: nextWide)
+                }
+                initialized = true
+            } else if let dirty = changedProvinces, !dirty.isEmpty {
+                var touched = Set<Int>()
+                touched.reserveCapacity(dirty.count * 6)
+                for p in dirty where p >= 0 && p < pairsByProvince.count {
+                    for pidx in pairsByProvince[p] { touched.insert(pidx) }
+                }
+                for pidx in touched {
+                    buildPair(pidx, map: map, lineColors: lineColors, fillColors: fillColors, wide: nextWide)
+                }
+            }
+            owners = nextOwners
+            lineKey = nextLineKey
+            wide = nextWide
+
+            var totalFloats = 0
+            for i in pairs.indices {
+                totalFloats += ribbonSegments[i].count + wasteSegments[i].count + landSegments[i].count + emphSegments[i].count
+            }
+            var out = [Float]()
+            out.reserveCapacity(totalFloats)
+            for seg in ribbonSegments where !seg.isEmpty { out.append(contentsOf: seg) }
+            for seg in wasteSegments where !seg.isEmpty { out.append(contentsOf: seg) }
+            for seg in landSegments where !seg.isEmpty { out.append(contentsOf: seg) }
+            for seg in emphSegments where !seg.isEmpty { out.append(contentsOf: seg) }
+            return out
+        }
+    }
     static func owner(_ map: WorldMap, _ province: Int) -> Int? {
         guard province >= 0, province < map.meta.provinces.count else { return nil }
         let n = map.meta.provinces[province].nation

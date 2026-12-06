@@ -523,6 +523,18 @@ public enum AuthoredProvinceTopology {
             }
         }
 
+        // 2c. v38.0.6：融合离线 LGG2 二进制 GIS 包中预编译的真实战略锚点（都城/枢纽/深水港/峡口要隘）
+        let gisAnchors = HistoricalBasemaps.scenarioAnchors(id: scenario.id)
+        for ga in gisAnchors {
+            let ownerIdx = (ga.nationIndex >= 0 && Int(ga.nationIndex) < scenario.nations.count) ? Int(ga.nationIndex) : -1
+            let mappedTier: Tier
+            switch ga.role {
+            case .capital: mappedTier = .capital
+            case .hub, .port, .chokepoint: mappedTier = .strategicHub
+            }
+            tryAppend(ownerIndex: ownerIdx, rawName: ga.name, lon: ga.lon, lat: ga.lat, tier: mappedTier)
+        }
+
         // 3. Tier 1：时代府州治所与全球核心城市志（按剧本时代自动分流，杜绝古今混名）
         let isAncientChina = ["zhanguo_260bce", "sanguo_208", "tang_755", "song_jin_1142"].contains(scenario.id)
             || (scenario.year < 1800 && (scenario.region == .china || scenario.region == .huaxia))

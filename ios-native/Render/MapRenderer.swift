@@ -167,6 +167,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     /// v37.0.0 Stage C1：动静分离解析 SDF 国界体系（静态海岸线整局零重建 + 动态国界按需重算，消除 55%–70% 冗余构网）。
     private var coastOutlines: (buffer: MTLBuffer, count: Int)?
     private var frontierOutlines: (buffer: MTLBuffer, count: Int)?
+    /// v38.0.2 增量局部国界缓存（只重算易主州相邻边界段，交战换旗不再全图重扫边界）。
+    private var incrementalFrontierCache: MapLayers.IncrementalFrontierCache?
+    /// v38.0.7 真实海上领土与制海权金属渲染层（常规视图柔显领海虚线，海疆视图全显领海/争议海/海峡）。
+    private var maritimeOverlay: (buffer: MTLBuffer, count: Int)?
+    private var maritimeBorderLines: (buffer: MTLBuffer, count: Int)?
+    private var maritimeOverlayKey: String = ""
     private var icons: (buffer: MTLBuffer, count: Int)?
     private var ornaments: (buffer: MTLBuffer, count: Int)?
     private var fineDetail: (buffer: MTLBuffer, count: Int)?
@@ -1026,9 +1032,28 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
         }
         let frontierUnchanged = (changedProvinces?.isEmpty == true) && prevBase?.palette == nationColors && lastFrontierLineKey == nextLineKey && frontierOutlines != nil
+        let existingFrontierCache = self.incrementalFrontierCache
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard self != nil else { return }
-            let vertices: [Float]? = (skipOutlines || frontierUnchanged) ? nil : MapLayers.sdfFrontierOutlines(next, wide: wide).vertices
+            let tOutline = CACurrentMediaTime()
+            var createdFrontierCache: MapLayers.IncrementalFrontierCache? = nil
+            let vertices: [Float]?
+            if skipOutlines || frontierUnchanged {
+                vertices = nil
+            } else {
+                let cache: MapLayers.IncrementalFrontierCache
+                if let existingFrontierCache {
+                    cache = existingFrontierCache
+                } else {
+                    let built = MapLayers.IncrementalFrontierCache(map: next)
+                    createdFrontierCache = built
+                    cache = built
+                }
+                vertices = cache.update(map: next, changedProvinces: changedProvinces, wide: wide)
+            }
+            if vertices != nil {
+                PerfLog.stages.record(.outlines, ms: (CACurrentMediaTime() - tOutline) * 1000)
+            }
             let marks = rebuildIcons ? MapLayers.cityIcons(next).vertices : nil
             let colours: (land: [Float], terrain: [Float], terrainBase: [Float], shade: [Float])
             var builtProvCells: [[Int]]? = nil
@@ -1063,6 +1088,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.released, self.workRevision.acceptsGeometry(work) else { return }
                 if let builtProvCells, self.cellsByProvince.isEmpty { self.cellsByProvince = builtProvCells }
+                if let createdFrontierCache, self.incrementalFrontierCache == nil { self.incrementalFrontierCache = createdFrontierCache }
                 if let vertices, self.workRevision.acceptsOutlineGeometry(work) {
                     self.frontierOutlines = self.buffer(vertices, stride: 8)
                     self.lastFrontierLineKey = nextLineKey
@@ -1082,6 +1108,31 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 self.onOutlines?()
             }
         }
+    }
+
+    /// v38.0.2 零整图拷贝增量疆域更新通道：常规 1–48 州易主时直接原位修补 `map.meta.provinces` 归属并走脏州局部着色 + 增量国界，
+    /// 彻底避免主线程每次易主 CoW 拷贝整个 `WorldMap`！
+    func applyTerritoryDelta(_ changes: [(province: Int, owner: Int)], animateColors: Bool = true) {
+        guard !released, !changes.isEmpty else { return }
+        var updated = map
+        var dirty = [Int]()
+        dirty.reserveCapacity(changes.count)
+        for ch in changes where updated.meta.provinces.indices.contains(ch.province) {
+            if updated.meta.provinces[ch.province].nation != ch.owner {
+                updated.meta.provinces[ch.province].nation = ch.owner
+                dirty.append(ch.province)
+            }
+        }
+        guard !dirty.isEmpty else { return }
+        setMap(updated, replayFast: false, skipStatic: true, skipOutlines: false, animateColors: animateColors)
+    }
+
+    /// v38.0.7 挂载或刷新真实海上领土网格（领海半透明填色与海上国界虚线）。
+    func setMaritimeTerritory(fillVertices: [Float], borderVertices: [Float], key: String) {
+        guard !released, key != maritimeOverlayKey else { return }
+        maritimeOverlayKey = key
+        maritimeOverlay = fillVertices.isEmpty ? nil : buffer(fillVertices, stride: 6)
+        maritimeBorderLines = borderVertices.isEmpty ? nil : buffer(borderVertices, stride: 8)
     }
 
     struct BaseInputs {
@@ -1200,7 +1251,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
         if let b = uploaded {
             let now = clock(), began = CACurrentMediaTime()
-            defer { if let probe = Self.frameProbe, fadeOnRecolor { probe.recolor.append((CACurrentMediaTime() - began) * 1000) } }
+            defer {
+                let elapsedMs = (CACurrentMediaTime() - began) * 1000
+                PerfLog.stages.record(.recolor, ms: elapsedMs)
+                if let probe = Self.frameProbe, fadeOnRecolor { probe.recolor.append(elapsedMs) }
+            }
             let fade = fadeOnRecolor && reveal >= 1 && colors.length == b.length
             let handed = fade ? washHandover(next: c, owners: base.owners, now: now) : []
             let vp = washTopology?.vertexProvince
@@ -1812,6 +1867,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var armyRoleBuffers: [String: ContiguousArray<SpriteInstance>] = [:]
 
     private func rebuildArmies(at frameNow: CFTimeInterval = CACurrentMediaTime()) {
+        let tArmies = CACurrentMediaTime()
+        defer { PerfLog.stages.record(.armies, ms: (CACurrentMediaTime() - tArmies) * 1000) }
         let sprites = armySprites + dying
         let ghosts = Set(dying.map(\.key))
         let iconSize = Float(2.56 * 0.84 * 0.35 * (1600.0 / 240.0) * 0.6)
@@ -1824,18 +1881,23 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             armyRoleBuffers[key]?.removeAll(keepingCapacity: true)
         }
         let reserveHint = max(16, sprites.count / 2)
-        // v20.0.0 GPU Instancing：每个 quad 仅写入 1 个 64B `SpriteInstance`（旧版为 6 顶点 96 个 Float），零顶点重复展开！
+        // v20.0.0/v38.0.2 GPU Instancing：原位下标写入连续缓冲，消除每军一次字典 removeValue + insert 哈希重排！
         @inline(__always)
         func quad(_ role: String, _ at: SIMD2<Float>, _ c: RGB, _ fade: Float, _ size: Float, _ dir: SIMD2<Float>, _ sx: Float, _ sy: Float, _ moveBlend: Float, _ seed: Float) {
-            var arr = armyRoleBuffers.removeValue(forKey: role) ?? ContiguousArray<SpriteInstance>()
-            if arr.capacity < arr.count + 1 { arr.reserveCapacity(max(reserveHint, arr.count * 2 + 16)) }
-            arr.append(SpriteInstance(
+            let inst = SpriteInstance(
                 centerShift: SIMD4(at.x, at.y, sx, sy),
                 tint: SIMD4(c.r, c.g, c.b, fade),
                 dirAnim: SIMD4(dir.x, dir.y, moveBlend, seed),
                 sizePad: SIMD4(size, 0, 0, 0)
-            ))
-            armyRoleBuffers[role] = arr
+            )
+            if armyRoleBuffers[role] != nil {
+                armyRoleBuffers[role]!.append(inst)
+            } else {
+                var arr = ContiguousArray<SpriteInstance>()
+                arr.reserveCapacity(reserveHint)
+                arr.append(inst)
+                armyRoleBuffers[role] = arr
+            }
         }
 
         // 1. 逐军评估：有固定路径契约则走 120Hz Path-Parametric Dead Reckoner（零顿挫沿路滑行），其余走 Render-Behind 单调三次 Hermite
@@ -2103,6 +2165,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
 
     func draw(in view: MTKView) {
+        let tDrawStart = CACurrentMediaTime()
+        defer { PerfLog.stages.record(.draw, ms: (CACurrentMediaTime() - tDrawStart) * 1000) }
         guard !released else { return }
         let size = view.bounds.size
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
@@ -2269,9 +2333,26 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 drawLandPass()
                 encoder.setDepthStencilState(seaDepthState)
                 quad(sea, seaPipeline, x: 0, y: 0, width: map.width, height: map.height)
+                // v38.0.7 真实海上领土图层（严格复用 Early-Z 海域深度测试，仅画在海面上零压盖陆地）
+                if let mFill = maritimeOverlay, mFill.count > 0 {
+                    let fillAlpha: Float = (viewKey == "maritime") ? 0.62 : 0.16
+                    colored(mFill, alpha: fillAlpha)
+                }
+                if let mBorder = maritimeBorderLines, mBorder.count > 0 {
+                    let lineAlpha: Float = (viewKey == "maritime") ? 0.92 : 0.42
+                    borderSdf(mBorder, alpha: lineAlpha)
+                }
                 if let noDepthState { encoder.setDepthStencilState(noDepthState) }
             } else {
                 quad(sea, seaPipeline, x: 0, y: 0, width: map.width, height: map.height)
+                if let mFill = maritimeOverlay, mFill.count > 0 {
+                    let fillAlpha: Float = (viewKey == "maritime") ? 0.62 : 0.16
+                    colored(mFill, alpha: fillAlpha)
+                }
+                if let mBorder = maritimeBorderLines, mBorder.count > 0 {
+                    let lineAlpha: Float = (viewKey == "maritime") ? 0.92 : 0.42
+                    borderSdf(mBorder, alpha: lineAlpha)
+                }
                 if stage < 0.2 {
                     var q = QuadUniforms(origin: SIMD2(0, 0), size: SIMD2(map.width, map.height))
                     var sheet = SIMD4<Float>(Self.paper.r, Self.paper.g, Self.paper.b, stage)

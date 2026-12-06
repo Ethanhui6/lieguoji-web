@@ -178,6 +178,18 @@ import LieguojiCore
     private var wasPlayingBeforeModal = false
     /// v15.0.0：已决议事件去重守卫（6 秒内阻断云端在途旧帧把刚刚点完的事件重新弹出导致卡死或重复暂停）。
     private var recentlyResolvedEventIds: [String: Date] = [:]
+    /// v38.0.1：最近一次批阅完事件的单调时间戳，确保连续事件间留足呼吸间隔、绝不刚关一个下一毫秒直接砸脸误触。
+    private var lastEventResolvedAt: CFTimeInterval = 0
+    private var deferredEventPresentTask: Task<Void, Never>?
+    /// v38.0.1：最近一次玩家手动调兵令（3.5 秒内可一键撤销叫停，根治手滑点错州让主力乱跑）。
+    struct RecentMilitaryOrder: Identifiable, Equatable {
+        let id: UUID
+        let summary: String
+        let armyIds: [String]
+        let nation: Int
+    }
+    @Published var recentUndoOrder: RecentMilitaryOrder? = nil
+    private var recentUndoTask: Task<Void, Never>?
     /// v8.0.0 当前对局的历史剧本推演路线（`"historical"` 史实路线 / `"sandbox"` 架空路线）
     @Published var activeHistoricalRoute: String = "historical"
     /// v17.4.0 史实自由度三档（`"strict"` 严格史实 / `"dynamic"` 动态推演 / `"sandbox"` 彻底沙盒）
@@ -1078,6 +1090,8 @@ import LieguojiCore
     private var lastSavedDay = 0
     private var lastSaveTime = Date()
     private var lastMapUpdate: CFTimeInterval = 0
+    /// v38.0.2：追踪已提交至渲染层的各州归属数组，使 `TerritoryDelta` 零拷贝快路径不会因未覆写 `controller.world` 而重复发包。
+    private var lastSubmittedOwners: [Int] = []
     private var pendingLabels: [WorldMeta.LabelBox]?
     /// 上一次建世界所走的路（swift / web）与耗时（秒）。
     private(set) var lastFounding: (path: String, seconds: Double)?
@@ -1210,7 +1224,7 @@ import LieguojiCore
         }
         pause()
         worldEpoch &+= 1
-        state = nil; controller.world = nil; controller.armies = []; controller.effects = MapEffects(); controller.viewFills = nil; controller.viewLabels = nil
+        state = nil; lastSubmittedOwners.removeAll(keepingCapacity: true); controller.world = nil; controller.armies = []; controller.effects = MapEffects(); controller.viewFills = nil; controller.viewLabels = nil
         controller.activeHistoricalRegion = ""
         editorOptions = options
         let seed = options.seed.isEmpty ? String(UInt32.random(in: 0...UInt32.max)) : options.seed
@@ -1433,7 +1447,7 @@ import LieguojiCore
                 bin = web
             }
             let next = try WorldMap(binary: bin, meta: current.meta)
-            c.apply(); map = next; controller.world = next
+            c.apply(); map = next; lastSubmittedOwners = next.meta.provinces.map(\.nation); controller.world = next
             // New land colours, rivers and sea: the terrain path, not the ownership one.
             controller.editorMap = next; controller.editorSeaDirty = true; controller.editorRevision += 1
             return nil
@@ -2052,7 +2066,7 @@ import LieguojiCore
         if phase == .founding, let shown = map, shown.vertices.count == loaded.0.vertices.count, shown.cellCount == loaded.0.cellCount, shown.province.count == loaded.0.province.count, shown.meta.provinces.count == loaded.0.meta.provinces.count {
             // The device-built preview has the same geometry: keep its map view (rebuilding the Metal
             // map and every label here was the hitch before entering the world); only states and names update.
-            map = loaded.0; controller.world = loaded.0
+            map = loaded.0; lastSubmittedOwners = loaded.0.meta.provinces.map(\.nation); controller.world = loaded.0
         } else {
             controller.world = nil
             switchWorld(to: loaded.0)
@@ -2502,7 +2516,9 @@ import LieguojiCore
         let applying = CACurrentMediaTime()
         apply(next, fromSlimStream: isRemote && (remotePushActive || lz4Slim))
         onAdvanceApplied?(next.day)
-        applyCost = applyCost * 0.7 + (CACurrentMediaTime() - applying) * 0.3
+        let applyElapsed = CACurrentMediaTime() - applying
+        applyCost = applyCost * 0.7 + applyElapsed * 0.3
+        PerfLog.stages.record(.apply, ms: applyElapsed * 1000)
         if controller.showMetrics {
             let kbTag = (isRemote && (remoteFrameKB ?? 0) > 0) ? String(format: " · %.1fKB/帧", remoteFrameKB ?? 0) : ""
             let netTag = isRemote ? " · \(remoteTransport.isEmpty ? "在线" : remoteTransport) \(remoteRTTMs.map { "\($0)ms" } ?? "")\(kbTag)" : ""
@@ -2687,11 +2703,42 @@ import LieguojiCore
                 } else {
                     openedModalThisFrame = true
                     wasPlayingBeforeModal = playing
-                    eventModalMinimized = false
                     if playing && !ShotTour.on { pause(saving: false, fetchFullState: false) }
-                    controller.modalOpen = true
-                    pendingHistoricalModal = modal
-                    if !ShotTour.on { GameFeel.shared.scrollOpen() }
+                    // v38.0.1 防误触与微操保护：
+                    // 1) 若玩家正在拖屏、框选或微操调兵，默认先收入顶部「待批奏折」折叠条并停表，绝不暴力砸脸打断手势；
+                    // 2) 若刚批阅完上一条事件不足 0.45 秒，缓冲 0.45 秒后再展开新弹窗，配合弹窗内 0.65 秒保护窗彻底根治连点误选！
+                    let playerBusyMicro = !ShotTour.on && (
+                        controller.isInteracting
+                        || controller.boxSelecting
+                        || controller.marchingArmy != nil
+                        || controller.marchingFleet != nil
+                    )
+                    let sinceLastResolve = CACurrentMediaTime() - lastEventResolvedAt
+                    deferredEventPresentTask?.cancel()
+                    deferredEventPresentTask = nil
+                    if playerBusyMicro {
+                        eventModalMinimized = true
+                        controller.modalOpen = false
+                        pendingHistoricalModal = modal
+                        GameFeel.shared.newsTap()
+                    } else if !ShotTour.on && lastEventResolvedAt > 0 && sinceLastResolve < 0.45 {
+                        eventModalMinimized = true
+                        controller.modalOpen = false
+                        pendingHistoricalModal = modal
+                        let waitNs = UInt64(max(0.08, 0.45 - sinceLastResolve) * 1_000_000_000)
+                        deferredEventPresentTask = Task { @MainActor [weak self] in
+                            try? await Task.sleep(nanoseconds: waitNs)
+                            guard !Task.isCancelled, let self, self.pendingHistoricalModal?.id == modal.id else { return }
+                            self.eventModalMinimized = false
+                            self.controller.modalOpen = true
+                            GameFeel.shared.scrollOpen()
+                        }
+                    } else {
+                        eventModalMinimized = false
+                        controller.modalOpen = true
+                        pendingHistoricalModal = modal
+                        if !ShotTour.on { GameFeel.shared.scrollOpen() }
+                    }
                 }
             }
         } else if next.pendingHistoricalEvent == nil && pendingHistoricalModal != nil {
@@ -2743,7 +2790,10 @@ import LieguojiCore
         if let labels = next.labels { pendingLabels = labels }
         let now = CACurrentMediaTime()
         let provinces = currentWorld.meta.provinces
-        let ownerChanged = next.owners.enumerated().contains { $0.offset < provinces.count && provinces[$0.offset].nation != $0.element }
+        if lastSubmittedOwners.count != provinces.count {
+            lastSubmittedOwners = provinces.map(\.nation)
+        }
+        let ownerChanged = next.owners.enumerated().contains { $0.offset < lastSubmittedOwners.count && lastSubmittedOwners[$0.offset] != $0.element }
         let labelsChanged: Bool = {
             guard let labels = pendingLabels else { return false }
             return currentWorld.meta.labels != labels
@@ -2775,38 +2825,62 @@ import LieguojiCore
         }
 
         if shouldApplyTerritory || legendChanged {
-            var world = currentWorld
-            var changed = false
-            if shouldApplyTerritory {
-                if ownerChanged {
-                    for (i, owner) in next.owners.enumerated() where i < world.meta.provinces.count && world.meta.provinces[i].nation != owner {
-                        world.meta.provinces[i].nation = owner; changed = true
-                    }
+            // v38.0.2 零整图拷贝快路径：当仅发生 ≤48 州局部易主且国名表/国名标注无变更时，
+            // 直接走增量 `TerritoryDelta` 通道并跳过主线程整张 `WorldMap` CoW 拷贝！
+            var deltaChanges: [(province: Int, owner: Int)] = []
+            if ownerChanged && !legendChanged && !labelsChanged {
+                deltaChanges.reserveCapacity(16)
+                for (i, owner) in next.owners.enumerated() where i < lastSubmittedOwners.count && lastSubmittedOwners[i] != owner {
+                    deltaChanges.append((i, owner))
+                    if deltaChanges.count > 48 { break }
                 }
-                if let labels = pendingLabels {
-                    if world.meta.labels != labels { world.meta.labels = labels; changed = true }
-                    pendingLabels = nil
-                }
-                if changed { lastMapUpdate = now }
             }
-            if legendChanged {
-                for (i, s) in next.nations.enumerated() {
-                    guard let id = s.id, let name = s.name, let color = s.color else { continue }
-                    let entry = WorldMeta.Nation(id: id, name: name, color: color, line: s.line ?? color, capital: s.capital ?? -1, culture: s.culture ?? "", polity: s.polity ?? "", religion: s.religion ?? "")
-                    if i < world.meta.nations.count {
-                        let old = world.meta.nations[i]
-                        if old.name != name || old.color != color || old.polity != entry.polity || old.capital != entry.capital {
-                            world.meta.nations[i] = entry; changed = true
+            if !deltaChanges.isEmpty && deltaChanges.count <= 48 && !legendChanged && !labelsChanged {
+                lastMapUpdate = now
+                for ch in deltaChanges where ch.province >= 0 && ch.province < lastSubmittedOwners.count {
+                    lastSubmittedOwners[ch.province] = ch.owner
+                }
+                controller.enqueueTerritoryDelta(deltaChanges)
+            } else {
+                var world = currentWorld
+                var changed = false
+                if shouldApplyTerritory {
+                    if ownerChanged {
+                        for (i, owner) in next.owners.enumerated() where i < world.meta.provinces.count && (world.meta.provinces[i].nation != owner || (i < lastSubmittedOwners.count && lastSubmittedOwners[i] != owner)) {
+                            world.meta.provinces[i].nation = owner
+                            if i < lastSubmittedOwners.count { lastSubmittedOwners[i] = owner }
+                            changed = true
                         }
-                    } else {
-                        world.meta.nations.append(entry); changed = true
                     }
+                    if let labels = pendingLabels {
+                        if world.meta.labels != labels { world.meta.labels = labels; changed = true }
+                        pendingLabels = nil
+                    }
+                    if changed { lastMapUpdate = now }
                 }
-                map?.meta.nations = world.meta.nations
+                if legendChanged {
+                    for (i, s) in next.nations.enumerated() {
+                        guard let id = s.id, let name = s.name, let color = s.color else { continue }
+                        let entry = WorldMeta.Nation(id: id, name: name, color: color, line: s.line ?? color, capital: s.capital ?? -1, culture: s.culture ?? "", polity: s.polity ?? "", religion: s.religion ?? "")
+                        if i < world.meta.nations.count {
+                            let old = world.meta.nations[i]
+                            if old.name != name || old.color != color || old.polity != entry.polity || old.capital != entry.capital {
+                                world.meta.nations[i] = entry; changed = true
+                            }
+                        } else {
+                            world.meta.nations.append(entry); changed = true
+                        }
+                    }
+                    map?.meta.nations = world.meta.nations
+                }
+                if changed { controller.world = world }
             }
-            if changed { controller.world = world }
+            refreshMaritimeOverlay(owners: next.owners, wars: next.wars, force: false)
         } else if !labelsChanged {
             pendingLabels = nil
+        }
+        if previous == nil || previous?.wars.count != next.wars.count {
+            refreshMaritimeOverlay(owners: next.owners, wars: next.wars, force: previous == nil)
         }
         let ports = (next.ports ?? []).map { SIMD2<Float>($0.x, $0.y) }
         if ports != controller.seaPorts { controller.seaPorts = ports }
@@ -3777,8 +3851,41 @@ import LieguojiCore
             controller.route = []
         }
         let err = await finish(native.order(armyId: a.id, province: province ?? -1))
-        if err != nil { controller.route = prevRoute }
+        if err != nil {
+            controller.route = prevRoute
+        } else if let p = province, p >= 0 {
+            let pName = (map?.meta.provinces.indices.contains(p) == true) ? map!.meta.provinces[p].name : "目标州"
+            recordUndoableMilitaryOrder(summary: "\(a.name) → \(pName)", armyIds: [a.id], nation: a.nation)
+        }
         return err
+    }
+
+    /// v38.0.1：记录最近 3.5 秒内的玩家调兵指令，供底部轻量胶囊一键撤回叫停。
+    func recordUndoableMilitaryOrder(summary: String, armyIds: [String], nation: Int) {
+        guard !armyIds.isEmpty, !ShotTour.on else { return }
+        recentUndoTask?.cancel()
+        let entry = RecentMilitaryOrder(id: UUID(), summary: summary, armyIds: armyIds, nation: nation)
+        recentUndoOrder = entry
+        recentUndoTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 3_600_000_000)
+            guard !Task.isCancelled, let self, self.recentUndoOrder?.id == entry.id else { return }
+            self.recentUndoOrder = nil
+        }
+    }
+
+    /// 一键撤回刚才下达的调兵/前线令：立即令涉及军团原地止步并清除预览线。
+    func undoRecentMilitaryOrder() async {
+        guard let order = recentUndoOrder else { return }
+        recentUndoTask?.cancel()
+        recentUndoTask = nil
+        recentUndoOrder = nil
+        controller.route = []
+        let out = await native.rtsHalt(order.armyIds, nation: order.nation)
+        if let data = out.state, let next = await Self.decode(GameState.self, from: data) {
+            apply(next)
+        }
+        notice = "已撤回军令：\(order.summary)"
+        forcePublishForAction()
     }
     func fleetBreakBlockade(id: String) async -> (ok: Bool, reason: String) {
         let out = await native.fleetBreakBlockade(id: id)
@@ -3846,6 +3953,64 @@ import LieguojiCore
     /// A colour view refresh is running / another was asked for meanwhile (refreshes coalesce, so
     /// fast play does not pile up view computations).
     private var viewBusy = false, viewDirty = false
+    /// v38.0.7：真实海上领土图层异步重建防抖任务与指纹，避免高速推演时每帧重建海域网格。
+    private var maritimeOverlayTask: Task<Void, Never>?
+    private var lastMaritimeKey: String = ""
+    private var lastMaritimeRefreshAt: TimeInterval = 0
+
+    func refreshMaritimeOverlay(owners: [Int]? = nil, wars: [GameState.War]? = nil, force: Bool = false) {
+        guard let world = controller.world ?? map else { return }
+        let emphasized = (mapView == .maritime)
+        if mapView == .terrain {
+            if !controller.maritimeOverlayKey.isEmpty {
+                controller.maritimeFillVertices = []
+                controller.maritimeBorderVertices = []
+                controller.maritimeOverlayKey = ""
+                lastMaritimeKey = ""
+            }
+            return
+        }
+        let now = Date().timeIntervalSinceReferenceDate
+        let activeOwners = owners ?? state?.owners ?? world.meta.provinces.map(\.nation)
+        let activeWars = wars ?? state?.wars ?? []
+        var h: UInt64 = 14695981039346656037
+        @inline(__always) func mix(_ v: UInt64) { h = (h ^ v) &* 1099511628211 }
+        mix(UInt64(world.cellCount))
+        mix(UInt64(emphasized ? 1 : 0))
+        for o in activeOwners { mix(UInt64(bitPattern: Int64(o))) }
+        var warSet = Set<UInt64>()
+        warSet.reserveCapacity(activeWars.count)
+        for w in activeWars {
+            let k = MaritimeTerritory.warPairKey(w.attacker, w.defender)
+            warSet.insert(k)
+            mix(k)
+        }
+        let key = "\(worldEpoch)-\(emphasized ? "m" : "p")-\(h)"
+        if key == lastMaritimeKey && !force { return }
+        if !force && !emphasized && (now - lastMaritimeRefreshAt) < 0.85 { return }
+        lastMaritimeKey = key
+        lastMaritimeRefreshAt = now
+
+        let colors: [RGB] = world.meta.nations.map { RGB(css: $0.color) ?? RGB(0.45, 0.58, 0.68) }
+        let epoch = worldEpoch
+        maritimeOverlayTask?.cancel()
+        maritimeOverlayTask = Task.detached(priority: .utility) { [weak self] in
+            let built = MaritimeTerritory.buildMesh(
+                map: world,
+                owners: activeOwners,
+                nationColors: colors,
+                warPairs: warSet,
+                emphasized: emphasized
+            )
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                guard let self, self.worldEpoch == epoch else { return }
+                self.controller.maritimeFillVertices = built.fillVertices
+                self.controller.maritimeBorderVertices = built.borderVertices
+                self.controller.maritimeOverlayKey = key
+            }
+        }
+    }
 
     /// 专题视图图例聚光切换：点同一项恢复全图，点不同项单独高亮该颜色对应疆域、其余退为淡纸灰。
     func toggleLegendSpotlight(_ color: String) {
@@ -3874,6 +4039,7 @@ import LieguojiCore
     func refreshView() async {
         controller.mode = mapView == .terrain ? .terrain : .political
         let mode = mapView
+        refreshMaritimeOverlay(force: true)
         guard mode != .state && mode != .terrain else {
             controller.viewKey = ""
             cachedViewRawFills = []
@@ -4078,7 +4244,12 @@ import LieguojiCore
         }
         let out = await native.rts(rows.map(\.id), nation: nation, province: province, defend: defend)
         if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
-        if !out.ok { controller.route = prevRoute }
+        if !out.ok {
+            controller.route = prevRoute
+        } else {
+            let pName = (map?.meta.provinces.indices.contains(province) == true) ? map!.meta.provinces[province].name : "目标州"
+            recordUndoableMilitaryOrder(summary: "\(rows.count)军 → \(pName)", armyIds: rows.map(\.id), nation: nation)
+        }
         return (out.ok, out.reason)
     }
     /// v34.0.0 阶段 E2：多段途经行军（`append == true` 时在当前路线尾追加下一段途经州并串联地图预览折线）。
@@ -4104,7 +4275,12 @@ import LieguojiCore
         }
         let out = await native.rtsWaypoint(rows.map(\.id), nation: nation, province: province, defend: defend, append: true)
         if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
-        if !out.ok { controller.route = prevRoute }
+        if !out.ok {
+            controller.route = prevRoute
+        } else {
+            let pName = (map?.meta.provinces.indices.contains(province) == true) ? map!.meta.provinces[province].name : "目标州"
+            recordUndoableMilitaryOrder(summary: "\(rows.count)军途经 \(pName)", armyIds: rows.map(\.id), nation: nation)
+        }
         return (out.ok, out.reason)
     }
     /// v34.0.0 阶段 E2：一键钢铁雄心级前线展开（将选中军团均匀分派至敌境接壤前线或己方边防要隘）。
@@ -4113,6 +4289,9 @@ import LieguojiCore
         guard let nation = rows.first?.nation else { return (false, "没有选中军队。") }
         let out = await native.rtsFrontline(rows.map(\.id), nation: nation, defend: defend)
         if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
+        if out.ok {
+            recordUndoableMilitaryOrder(summary: "\(rows.count)军\(defend ? "防线" : "前线")展开", armyIds: rows.map(\.id), nation: nation)
+        }
         return (out.ok, out.reason)
     }
     /// v34.0.0 阶段 E2：读取快捷编组槽（1/2/3）当前仍存活的军团列表（跨世界自动隔离清空）。
@@ -4246,6 +4425,7 @@ import LieguojiCore
     func foundNation(_ province: Int, war: Bool) async -> String? { await finish(native.foundNation(province, war: war)) }
     func familyAction(_ id: Int, action: String) async -> String? { await finish(native.familyAction(id, action: action)) }
     func setTax(_ n: Int, _ value: String) async -> String? { await finish(native.setTax(n, value)) }
+    func setIndustrialMode(_ n: Int, _ value: String) async -> String? { await finish(native.setIndustrialMode(n, value)) }
     func regionInfo(_ province: Int) async -> RegionInfo? {
         await query(RegionInfo.self) { await native.regionInfo(province) }
     }
@@ -4544,6 +4724,9 @@ extension GameModel {
     /// v15.0.0 零失误历史事件决议：记录去重守卫、核验 RPC 返回、弱网自动退避重试 1 次，并始终解冻地图无缝恢复推演！
     func resolveHistoricalEvent(choiceIndex: Int) async {
         guard let modal = pendingHistoricalModal else { return }
+        deferredEventPresentTask?.cancel()
+        deferredEventPresentTask = nil
+        lastEventResolvedAt = CACurrentMediaTime()
         let shouldResume = wasPlayingBeforeModal
         wasPlayingBeforeModal = false
         eventModalMinimized = false

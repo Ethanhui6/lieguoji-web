@@ -15,18 +15,22 @@ struct ComputeRouteInfo: Identifiable, Equatable, Sendable {
     var rttMs: Int?
     var active: Bool
 
-    static let builtInRoutes: [ComputeRouteInfo] = [
-        ComputeRouteInfo(id: "tencent-8765", name: "九州云服 v20 · 8765 原生直连主线", address: "111.230.153.235:8765", tag: "推荐主线 · LGB3 零 JSON 极速直连", rttMs: nil, active: false),
-        ComputeRouteInfo(id: "tencent-8443", name: "九州云服 v20 · 8443 高速容灾专线", address: "111.230.153.235:8443", tag: "高速容灾 · LGB3 零 JSON 极速直连", rttMs: nil, active: false),
-        ComputeRouteInfo(id: "tencent-443", name: "九州云服 v20 · 443 备用穿透专线", address: "111.230.153.235:443", tag: "企业网/校园网穿透备用", rttMs: nil, active: false),
-        ComputeRouteInfo(id: "lan-udp", name: "同 Wi-Fi 电脑端直连（可选）", address: "lan", tag: "仅在电脑运行服务端时可用", rttMs: nil, active: false),
-    ]
+    static var builtInRoutes: [ComputeRouteInfo] {
+        let hosts = EndpointDirectory.directComputeHosts
+        let h8765 = hosts.indices.contains(0) ? hosts[0] : EndpointDirectory.defaultComputeHost
+        let h8443 = hosts.indices.contains(1) ? hosts[1] : h8765
+        let h443 = hosts.indices.contains(2) ? hosts[2] : h8765
+        return [
+            ComputeRouteInfo(id: "tencent-8765", name: "九州云服 · 8765 原生直连主线", address: h8765, tag: "推荐主线 · 极速直连", rttMs: nil, active: false),
+            ComputeRouteInfo(id: "tencent-8443", name: "九州云服 · 8443 高速容灾专线", address: h8443, tag: "高速容灾 · 极速直连", rttMs: nil, active: false),
+            ComputeRouteInfo(id: "tencent-443", name: "九州云服 · 443 备用穿透专线", address: h443, tag: "企业网/校园网穿透备用", rttMs: nil, active: false),
+            ComputeRouteInfo(id: "lan-udp", name: "同 Wi-Fi 电脑端直连（可选）", address: "lan", tag: "仅在电脑运行服务端时可用", rttMs: nil, active: false),
+        ]
+    }
 
-    static let directCloudAddresses: [String] = [
-        "111.230.153.235:8765",
-        "111.230.153.235:8443",
-        "111.230.153.235:443",
-    ]
+    static var directCloudAddresses: [String] {
+        EndpointDirectory.directComputeHosts
+    }
 }
 
 /// 轻量级系统网络路径监听器（NWPathMonitor）：
@@ -643,10 +647,8 @@ actor NativeHost {
     func cachedLANAddress() -> String? { discoveredLANAddress }
 
     nonisolated static func routeId(forAddress address: String, transport: String) -> String {
+        if let matched = EndpointDirectory.routeIdentifier(for: address) { return matched }
         let lower = address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if lower == "111.230.153.235:443" { return "tencent-443" }
-        if lower == "111.230.153.235:8765" { return "tencent-8765" }
-        if lower == "111.230.153.235:8443" { return "tencent-8443" }
         if lower == "lan" || transport.contains("局域网") { return "lan-udp" }
         if lower == "relay" || transport.contains("云端") { return "cf-relay" }
         if lower.hasSuffix(":443") { return "tencent-443" }
@@ -1295,7 +1297,7 @@ actor NativeHost {
             }
         }
 
-        if let fullBackup = service.engine?.save() { lastWorld = fullBackup }
+        // v38.0.5：移除连上云服后主线同步执行的全量 `service.engine?.save()`（消除 400–900ms 连接尾部卡顿）。
         if !localMeta.worldId.isEmpty { currentWorldId = localMeta.worldId }
         currentKnownDay = max(currentKnownDay, service.engine?.run.world.day.asInt ?? startDay)
         installConnectedLink(link, label: label, transport: finalTransport, text: text, address: address, rtt: rtt, supportsStream: isV5OrNewer, supportsPush: pushCapable, supportsLZ4: isV6)
@@ -1867,11 +1869,16 @@ actor NativeHost {
         }
     }
 
-    /// v18.0.0：云端推流超时卡死时快速脱钩回落本机引擎，防止点击开始后无限转圈无响应。
+    /// v38.0.5 确定性指令流日志（记录云端期间玩家发出的所有确定性写操作，供弱网回落本机无缝重放不丢进度）。
+    private let commandJournal = CommandSyncJournal(maxEntries: 1024)
+
+    /// v18.0.0 / v38.0.5：云端推流超时卡死时快速脱钩回落本机引擎，并通过 `LocalFallbackReconciler`
+    /// 将本机引擎自动追齐至云端最后已显示天数、重放期间指令，彻底消灭“掉线后世界倒退回几年前”的断层！
     func detachRemoteForLocalFallback() {
         if let link = remote {
             link.cancel()
         }
+        let targetDay = currentKnownDay
         remote = nil
         remoteAddress = nil
         remoteTransport = ""
@@ -1884,6 +1891,15 @@ actor NativeHost {
         streamBuffer.onFrameConsumed = nil
         streamEpoch &+= 1
         streamBuffer.reset(epoch: streamEpoch)
+        if service.engine != nil, targetDay > service.currentDay {
+            _ = LocalFallbackReconciler.catchUp(
+                service: service,
+                targetDay: targetDay,
+                journal: commandJournal,
+                maxCatchUpDays: 365
+            )
+            currentKnownDay = max(currentKnownDay, service.currentDay)
+        }
         invalidateReadCache()
     }
 
@@ -1975,6 +1991,9 @@ actor NativeHost {
             reqArgs["directState"] = true
         }
         let r = await call(name, reqArgs)
+        if r.ok && remote != nil {
+            commandJournal.append(day: currentKnownDay, call: name, args: args)
+        }
         return (r.ok, r.reason, r.data)
     }
     private static func opt<T>(_ v: T?) -> Any { v.map { $0 as Any } ?? NSNull() }
@@ -2011,6 +2030,7 @@ actor NativeHost {
     func foundNation(_ province: Int, war: Bool) async -> (ok: Bool, reason: String, state: Data?) { await command("foundNation", ["province": province, "war": war ? 1 : 0]) }
     func familyAction(_ id: Int, action: String) async -> (ok: Bool, reason: String, state: Data?) { await command("familyAction", ["id": id, "action": action]) }
     func setTax(_ n: Int, _ value: String) async -> (ok: Bool, reason: String, state: Data?) { await command("setTax", ["n": n, "value": value]) }
+    func setIndustrialMode(_ n: Int, _ value: String) async -> (ok: Bool, reason: String, state: Data?) { await command("setIndustrialMode", ["n": n, "value": value]) }
     nonisolated func familyTree(_ family: String) async -> Data? { await cachedRead("familyTree", key: "familyTree:\(family)", arg: .string("family", family)) }
     func setLivelihood(_ n: Int, _ value: String) async -> (ok: Bool, reason: String, state: Data?) { await command("setLivelihood", ["n": n, "value": value]) }
     func setSpecialty(_ province: Int, _ good: Int?) async -> (ok: Bool, reason: String, state: Data?) { await command("setSpecialty", ["province": province, "good": Self.opt(good)]) }

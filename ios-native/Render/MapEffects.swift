@@ -227,9 +227,12 @@ final class EffectsView: UIView {
     private var activeFloats: [(id: UUID, host: CALayer, x: Double, y: Double)] = []
     /// 飘字放在地名之上的一层（特效本身在地名之下）。
     weak var floatHost: CALayer?
+    /// v38.0.2：高倍速或大规模混战期间压制高频 CoreAnimation 飘字与多重墨团图层爆发，把帧预算留给 GPU 战场。
+    var highLoadCombat = false
     func float(_ text: String, worldX: Double, worldY: Double, naval: Bool) {
-        // 缩远全景（< 0.48×）与超高倍近观（≥ 2.2×）隐藏飘字，避免全卷缩略视图出现巨型白字叠压。
-        guard !Energy.hot, let camera, camera.scale >= 0.48, camera.scale < 2.2, activeFloats.count < 8, window != nil,
+        // 缩远全景（< 0.48×）与超高倍近观（≥ 2.2×）隐藏飘字，避免全卷缩略视图出现巨型白字叠压；交战高载上限收紧至 4 条。
+        let maxFloats = highLoadCombat ? 3 : 6
+        guard !Energy.hot, let camera, camera.scale >= 0.48, camera.scale < 2.2, activeFloats.count < maxFloats, window != nil,
               viewport.width > 0, viewport.height > 0 else { return }
         let vp = (width: Double(viewport.width), height: Double(viewport.height))
         let s = camera.toScreen(x: worldX, y: worldY, viewport: vp)
@@ -968,11 +971,13 @@ final class EffectsView: UIView {
             effects.sieges = Array(incoming.sieges.filter { inView($0.x, $0.y) }.prefix(14))
             effects.flashes = Array(incoming.flashes.filter { inView($0.x, $0.y) }.prefix(5))
         }
-        effects.arrows = showArrows ? Array(incoming.arrows.filter { inView($0.sx, $0.sy) || inView($0.ex, $0.ey) }.prefix(8)) : []
-        effects.bursts = Array(incoming.bursts.filter { inView($0.x, $0.y) }.prefix(5))
-        effects.claims = Array(incoming.claims.filter { inView($0.x, $0.y) }.prefix(8))
-        effects.declarations = Array(incoming.declarations.prefix(4))
-        effects.peaces = Array(incoming.peaces.filter { inView($0.x, $0.y) }.prefix(4))
+        let burstCap = highLoadCombat ? 2 : 5
+        let arrowCap = highLoadCombat ? 4 : 8
+        effects.arrows = showArrows ? Array(incoming.arrows.filter { inView($0.sx, $0.sy) || inView($0.ex, $0.ey) }.prefix(arrowCap)) : []
+        effects.bursts = Array(incoming.bursts.filter { inView($0.x, $0.y) }.prefix(burstCap))
+        effects.claims = Array(incoming.claims.filter { inView($0.x, $0.y) }.prefix(highLoadCombat ? 4 : 8))
+        effects.declarations = Array(incoming.declarations.prefix(highLoadCombat ? 2 : 4))
+        effects.peaces = Array(incoming.peaces.filter { inView($0.x, $0.y) }.prefix(highLoadCombat ? 2 : 4))
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let battles = Set(effects.battles.map(\.key))
         for (key, v) in battleLayers where !battles.contains(key) { Self.retire(v.layer); battleLayers[key] = nil }

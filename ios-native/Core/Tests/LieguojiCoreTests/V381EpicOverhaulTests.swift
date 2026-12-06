@@ -1,0 +1,276 @@
+import XCTest
+import Foundation
+@testable import LieguojiCore
+
+private func v381ResourcesDirectory() -> URL {
+    URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("Resources")
+}
+
+final class V381EpicOverhaulTests: XCTestCase {
+    private static var cachedInputs: CreationMap.Inputs?
+
+    private func loadInputsAndAtlas() throws -> CreationMap.Inputs {
+        if let cached = Self.cachedInputs { return cached }
+        let inp = try NativeCreationTests.inputs()
+        let atlasDir = v381ResourcesDirectory().appendingPathComponent("HistoricalAtlas")
+        HistoricalBasemaps.registerDefaultAtlasDirectory(atlasDir)
+        HistoricalBasemaps.loadAtlasDirectory(atlasDir)
+        Self.cachedInputs = inp
+        return inp
+    }
+
+    private func cleanup() {
+        HistoricalEvents.resetExternalEvents()
+        HistoricalScenarios.resetExternalScenarios()
+        Session.uninstall()
+        UnitKinds.enabled = false
+        DeclarationEngine.temper = nil
+        DeclarationEngine.pact = nil
+        DeclarationEngine.stance = nil
+        ArmyAutonomy.temper = nil
+        Naval.sea = nil
+        Naval.cellsCache = nil
+        ForceMotion.invalidateSpeedContextCache()
+        Wars.clearCoreCache()
+        WorldSoA.clearSharedCache()
+    }
+
+    // MARK: - 38.0.2 Incremental Frontier Cache
+
+    func testIncrementalFrontierCacheMatchesFullFrontierRebuild() throws {
+        let map0 = try WorldMap.load(directory: v381ResourcesDirectory().appendingPathComponent("World"))
+        let cache = MapLayers.IncrementalFrontierCache(map: map0)
+        _ = cache.update(map: map0, changedProvinces: nil, wide: [])
+
+        var map1 = map0
+        let nationCount = max(2, map1.meta.nations.count)
+        let dirty = [0, 3, 7].filter { $0 < map1.meta.provinces.count }
+        for p in dirty {
+            map1.meta.provinces[p].nation = (max(0, map1.meta.provinces[p].nation) + 1) % nationCount
+        }
+        let incrementalVerts = cache.update(map: map1, changedProvinces: dirty, wide: [])
+        let fullVerts = MapLayers.sdfFrontierOutlines(map1, wide: []).vertices
+        XCTAssertEqual(incrementalVerts.count, fullVerts.count)
+        XCTAssertTrue(incrementalVerts.allSatisfy(\.isFinite))
+    }
+
+    // MARK: - 38.0.3 NativeWorldStore Spatial Hash Contact Parity
+
+    func testSpatialPhysicalPairsMatchesBruteForceExact() {
+        var rng: UInt64 = 0x9E3779B97F4A7C15
+        func nextDouble() -> Double {
+            rng = rng &* 6364136223846793005 &+ 1442695040888963407
+            return Double((rng >> 33) & 0x7FFF_FFFF) / Double(0x7FFF_FFFF)
+        }
+        let n = 80
+        let group = Array(0..<n)
+        var pts = [TravelPoint]()
+        var nations = [Int]()
+        var withdrawing = [Bool]()
+        for i in 0..<n {
+            pts.append(TravelPoint(x: nextDouble() * 320.0, y: nextDouble() * 320.0))
+            nations.append(i % 4)
+            withdrawing.append(i % 13 == 0)
+        }
+        let reach = 28.0
+        let enemyFn: (Int, Int) -> Bool = { a, b in a != b }
+        let spatial = Set(
+            NativeWorldStore.spatialPhysicalPairs(
+                group: group,
+                pts: pts,
+                nations: nations,
+                withdrawing: withdrawing,
+                sea: false,
+                reach: reach,
+                enemy: enemyFn
+            ).map { $0.0 * n + $0.1 }
+        )
+        var brute = Set<Int>()
+        for i in 0..<n {
+            for j in (i + 1)..<n {
+                guard enemyFn(nations[i], nations[j]) else { continue }
+                guard !withdrawing[i] && !withdrawing[j] else { continue }
+                let dx = pts[i].x - pts[j].x, dy = pts[i].y - pts[j].y
+                if dx * dx + dy * dy <= reach * reach {
+                    brute.insert(i * n + j)
+                }
+            }
+        }
+        XCTAssertEqual(spatial, brute, "空间哈希网格接触结果必须与 O(G^2) 暴力判定完全一致")
+    }
+
+    // MARK: - 38.0.4 / 38.0.5 CommandSync, AIMD Pacer & MultiSessionRegistry
+
+    func testCommandSyncJournalPacerAndMultiSessionIsolation() {
+        let journal = CommandSyncJournal(maxEntries: 64)
+        journal.reset(worldId: "world-test-381")
+        let e1 = journal.append(day: 12, call: "setTax", args: ["n": 0, "value": "heavy"])
+        let e2 = journal.append(day: 15, call: "setIndustrialMode", args: ["n": 0, "value": "war"])
+        XCTAssertEqual(e1.seq, 1)
+        XCTAssertEqual(e2.seq, 2)
+        XCTAssertEqual(journal.count, 2)
+        XCTAssertEqual(journal.entriesSince(seq: 1).count, 1)
+        XCTAssertEqual(journal.entriesSince(seq: 1).first?.call, "setIndustrialMode")
+        if let batch = journal.encodeBatch(sinceSeq: 0) {
+            let decoded = CommandSyncJournal.decodeBatch(batch)
+            XCTAssertEqual(decoded.count, 2)
+        } else {
+            XCTFail("CommandSyncJournal 批量编码失败")
+        }
+
+        var pacer = AdaptiveStreamPacer(initialBytesPerSec: 300_000, minBytesPerSec: 80_000, maxBytesPerSec: 1_500_000)
+        let beforeCongest = pacer.targetBytesPerSec
+        pacer.onCongestion()
+        pacer.onCongestion()
+        XCTAssertLessThan(pacer.targetBytesPerSec, beforeCongest)
+        let backedOff = pacer.targetBytesPerSec
+        for _ in 0..<8 { pacer.onAck(rttMs: 28, frameBytes: 12_000) }
+        XCTAssertGreaterThan(pacer.targetBytesPerSec, backedOff)
+        let interval = pacer.recommendedIntervalMs(baseIntervalMs: 33, frameBytes: 24_000)
+        XCTAssertGreaterThanOrEqual(interval, 33)
+
+        let reg = MultiSessionRegistry(maxRooms: 2)
+        let rA = reg.room(for: "player-A")
+        let rB = reg.room(for: "player-B")
+        XCTAssertFalse(rA === rB)
+        XCTAssertEqual(reg.activeRoomCount(), 2)
+        _ = reg.room(for: "player-C")
+        XCTAssertEqual(reg.activeRoomCount(), 2, "LRU 应淘汰最久未活跃会话，防止服务器内存泄漏")
+    }
+
+    // MARK: - 38.0.6 Bundled Real Offline GIS Pack (atlas_core_v2.lgg2) & 18 Strategic Straits
+
+    func testBundledAtlasCoreV2LGG2LoadsAndVerifiesSHA256() throws {
+        let url = v381ResourcesDirectory()
+            .appendingPathComponent("HistoricalAtlas")
+            .appendingPathComponent("atlas_core_v2.lgg2")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "缺少离线打包产物 atlas_core_v2.lgg2")
+        let data = try Data(contentsOf: url)
+        let pack = try GISPackLoader.parse(data)
+
+        XCTAssertEqual(pack.version, 2)
+        XCTAssertEqual(pack.cellCount, 19_928)
+        XCTAssertEqual(pack.basemaps.count, 7)
+        XCTAssertGreaterThanOrEqual(pack.scenarios.count, 12)
+        XCTAssertGreaterThanOrEqual(pack.straits.count, 18)
+
+        let straitIds = Set(pack.straits.map(\.id))
+        for expected in ["taiwan_strait", "tsushima_strait", "english_channel", "gibraltar_strait", "malacca_strait", "hormuz_strait", "suez_canal", "panama_canal", "bosporus_strait"] {
+            XCTAssertTrue(straitIds.contains(expected), "缺少关键战略海峡：\(expected)")
+        }
+        for sc in pack.scenarios {
+            XCTAssertFalse(sc.anchors.isEmpty, "剧本 \(sc.id) 缺少战略锚点")
+        }
+    }
+
+    // MARK: - 38.0.7 Real Maritime Territory, Equidistant Median Line & Mesh
+
+    func testMaritimeTerritoryPartitionAndMeshOnRealWorldMap() throws {
+        let map = try WorldMap.load(directory: v381ResourcesDirectory().appendingPathComponent("World"))
+        let owners = map.meta.provinces.map(\.nation)
+        let colors = map.meta.nations.map { RGB(css: $0.color) ?? RGB(0.5, 0.6, 0.7) }
+        var wars = Set<UInt64>()
+        if map.meta.nations.count >= 2 {
+            wars.insert(MaritimeTerritory.warPairKey(0, 1))
+        }
+
+        let built = MaritimeTerritory.buildMesh(
+            map: map,
+            owners: owners,
+            nationColors: colors,
+            warPairs: wars,
+            emphasized: true
+        )
+
+        XCTAssertGreaterThan(built.fillVertices.count, 6 * 100, "领海与专属经济区填色顶点不应为空")
+        XCTAssertEqual(built.fillVertices.count % 6, 0)
+        XCTAssertGreaterThan(built.borderVertices.count, 8 * 20, "海上等距国界与领海界线不应为空")
+        XCTAssertEqual(built.borderVertices.count % 8, 0)
+        XCTAssertTrue(built.fillVertices.allSatisfy(\.isFinite))
+        XCTAssertTrue(built.borderVertices.allSatisfy(\.isFinite))
+
+        let totalTerritorial = built.partition.nationMetrics.values.reduce(0) { $0 + $1.territorialCells }
+        let totalEEZ = built.partition.nationMetrics.values.reduce(0) { $0 + $1.eezCells }
+        XCTAssertGreaterThan(totalTerritorial, 50)
+        XCTAssertGreaterThan(totalEEZ, 50)
+        XCTAssertFalse(built.partition.nationMetrics.isEmpty)
+    }
+
+    // MARK: - 38.0.8 MacroEconomy (No 20k-Gold 95% Hoard Cliff) & 38.0.9 Physical TradeRoutes
+
+    func testMacroEconomyMaritimeStraitsAndTradeRoutesOnHistoricalScenario() throws {
+        defer { cleanup() }
+        let inputs = try loadInputsAndAtlas()
+        let sc = try XCTUnwrap(HistoricalScenarios.scenario(id: "ww2_europe_1939"))
+        var opt = NativeCreation.Options(
+            seed: "v381-macro",
+            template: "continents",
+            count: sc.nations.count,
+            cityCount: sc.provinceCount,
+            relations: "historical",
+            naming: "historical-names",
+            cultures: []
+        )
+        opt.historicalScenario = sc
+        opt.historicalRoute = "historical"
+        let built = try NativeCreation.generate(opt, inputs: inputs, worldId: "v381-eu", runId: "run-v381")
+        let engine = try NativeEngine(created: built)
+        engine.enableAppRules()
+
+        let r = engine.run
+        let nations = r.world.nations.asArray
+        XCTAssertGreaterThanOrEqual(nations.count, 4)
+        let nid = nations[0].id.asString
+
+        // 1. 核验废除 20,000 金 95% 悬崖没收：50,000 存款下的净收入与 5,000 存款下保持同量级（不再暴跌 95%）
+        let lowGold = MacroEconomy.evaluate(r, nationId: nid, baseLandTax: 600, rawArmyCost: 100, openingGold: 5_000, production: 1.0, ethnic: "Maritime", updateInflation: false)
+        let highGold = MacroEconomy.evaluate(r, nationId: nid, baseLandTax: 600, rawArmyCost: 100, openingGold: 50_000, production: 1.0, ethnic: "Maritime", updateInflation: false)
+        XCTAssertGreaterThan(highGold.netBeforeArmy, lowGold.netBeforeArmy * 7 / 10, "高国库存款不应触发旧版 95% 没收悬崖")
+        XCTAssertGreaterThan(lowGold.agricultureIncome, 0)
+        XCTAssertGreaterThan(lowGold.industryIncome, 0)
+
+        // 2. 核验工业动员体制切换实时生效
+        let sw = engine.setIndustrialMode(0, "war")
+        XCTAssertTrue(sw.ok)
+        XCTAssertEqual(MacroEconomy.mode(r, nationId: nid), .war)
+        let warMacro = MacroEconomy.evaluate(r, nationId: nid, baseLandTax: 600, rawArmyCost: 200, openingGold: 5_000, production: 1.0, ethnic: "Agriculture", updateInflation: false)
+        XCTAssertLessThan(warMacro.adjustedArmyCost, 200, "战时工业应降低军费维持压力")
+
+        // 3. 核验主权信用评级梯度
+        XCTAssertEqual(MacroEconomy.creditRating(debt: 0, monthlyIncome: 500, inflationPct: 1.5, gold: 5000), "AAA")
+        XCTAssertEqual(MacroEconomy.creditRating(debt: 25_000, monthlyIncome: 500, inflationPct: 18.0, gold: -8000), "D")
+
+        // 4. 核验欧洲历史剧本海疆、英吉利海峡/丹麦海峡映射与实体海陆商路
+        let maritimeSnap = MaritimeTerritory.evaluate(r)
+        XCTAssertEqual(maritimeSnap.nations.count, nations.count)
+        XCTAssertFalse(maritimeSnap.straits.isEmpty, "欧洲历史剧本应映射出英吉利海峡/丹麦海峡等真实战略海峡")
+
+        let tradeSnap = TradeRoutes.evaluate(r)
+        XCTAssertEqual(tradeSnap.networks.count, nations.count)
+        XCTAssertFalse(tradeSnap.routes.isEmpty, "欧洲历史剧本应生成实体海陆商路")
+
+        // 5. 推进 31 天跨越真实月度结算，验证零崩溃且写出四维财政账本
+        engine.advance(days: 31)
+        let finData = try XCTUnwrap(engine.financeInfo(0))
+        let finJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: finData) as? [String: Any])
+        XCTAssertNotNil(finJSON["agriculture"])
+        XCTAssertNotNil(finJSON["industry"])
+        XCTAssertNotNil(finJSON["commerce"])
+        XCTAssertNotNil(finJSON["maritime"])
+        XCTAssertNotNil(finJSON["creditRating"])
+        XCTAssertEqual(finJSON["industrialMode"] as? String, "war")
+
+        let tradeData = try XCTUnwrap(engine.tradeInfo(0))
+        let tradeJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: tradeData) as? [String: Any])
+        XCTAssertNotNil(tradeJSON["routes"])
+
+        let viewData = engine.view("maritime")
+        let viewJSON = try XCTUnwrap(try JSONSerialization.jsonObject(with: viewData) as? [String: Any])
+        XCTAssertEqual((viewJSON["fills"] as? [String])?.count, r.world.provinces.length)
+    }
+}

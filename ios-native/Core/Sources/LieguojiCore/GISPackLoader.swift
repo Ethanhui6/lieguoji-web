@@ -142,7 +142,7 @@ public enum GISPackLoader {
         }
     }
 
-    /// 内置 11 条真实世界战略狭海峡通道（与 `asset-pipeline/gis-compiler.mjs` 的 `CANONICAL_STRAITS` 一致）。
+    /// 内置 18 大全球真实世界战略狭海峡与运河通道（与 `asset-pipeline/gis-compiler.mjs` 的 `CANONICAL_STRAITS` 逐项一致）。
     public static let canonicalStraits: [StraitCorridor] = [
         StraitCorridor(id: "taiwan_strait", region: "china", name: "台湾海峡", lonA: 119.30, latA: 25.40, lonB: 120.55, latB: 24.20, maxWidthKm: 180, navalBlockadeSensitive: true, narrowBridgeable: true),
         StraitCorridor(id: "taiwan_strait_ea", region: "east_asia_japan", name: "台湾海峡", lonA: 119.30, latA: 25.40, lonB: 120.55, latB: 24.20, maxWidthKm: 180, navalBlockadeSensitive: true, narrowBridgeable: true),
@@ -155,6 +155,14 @@ public enum GISPackLoader {
         StraitCorridor(id: "gibraltar_strait", region: "mediterranean", name: "直布罗陀海峡", lonA: -5.36, latA: 36.13, lonB: -5.32, latB: 35.89, maxWidthKm: 15, navalBlockadeSensitive: true, narrowBridgeable: true),
         StraitCorridor(id: "bosporus_strait", region: "mediterranean", name: "博斯普鲁斯海峡", lonA: 28.99, latA: 41.03, lonB: 29.05, latB: 41.02, maxWidthKm: 3, navalBlockadeSensitive: true, narrowBridgeable: true),
         StraitCorridor(id: "malacca_strait", region: "world", name: "马六甲海峡", lonA: 102.25, latA: 2.19, lonB: 101.44, latB: 1.50, maxWidthKm: 65, navalBlockadeSensitive: true, narrowBridgeable: true),
+        StraitCorridor(id: "dardanelles_strait", region: "mediterranean", name: "达达尼尔海峡", lonA: 26.40, latA: 40.15, lonB: 26.44, latB: 40.12, maxWidthKm: 5, navalBlockadeSensitive: true, narrowBridgeable: true),
+        StraitCorridor(id: "danish_straits", region: "europe", name: "丹麦海峡", lonA: 12.60, latA: 55.68, lonB: 12.95, latB: 55.60, maxWidthKm: 18, navalBlockadeSensitive: true, narrowBridgeable: true),
+        StraitCorridor(id: "bohai_strait", region: "china", name: "渤海海峡", lonA: 120.75, latA: 37.82, lonB: 121.15, latB: 38.75, maxWidthKm: 105, navalBlockadeSensitive: true, narrowBridgeable: false),
+        StraitCorridor(id: "hormuz_strait", region: "world", name: "霍尔木兹海峡", lonA: 56.25, latA: 26.95, lonB: 56.35, latB: 26.25, maxWidthKm: 54, navalBlockadeSensitive: true, narrowBridgeable: false),
+        StraitCorridor(id: "bab_el_mandeb", region: "world", name: "曼德海峡", lonA: 43.45, latA: 12.68, lonB: 43.25, latB: 12.48, maxWidthKm: 29, navalBlockadeSensitive: true, narrowBridgeable: false),
+        StraitCorridor(id: "suez_canal", region: "mediterranean", name: "苏伊士运河", lonA: 32.31, latA: 31.26, lonB: 32.55, latB: 29.96, maxWidthKm: 2, navalBlockadeSensitive: true, narrowBridgeable: true),
+        StraitCorridor(id: "panama_canal", region: "world", name: "巴拿马运河", lonA: -79.92, latA: 9.35, lonB: -79.55, latB: 8.95, maxWidthKm: 2, navalBlockadeSensitive: true, narrowBridgeable: true),
+        StraitCorridor(id: "sunda_strait", region: "east_asia_japan", name: "巽他海峡", lonA: 105.85, latA: -6.02, lonB: 105.62, latB: -5.88, maxWidthKm: 28, navalBlockadeSensitive: true, narrowBridgeable: true),
     ]
 
     // MARK: - Pure Swift FIPS 180-4 SHA-256

@@ -802,14 +802,10 @@ private final class TokenBox: @unchecked Sendable {
 @MainActor final class OnlinePlatform: ObservableObject {
     static let shared = OnlinePlatform()
 
-    /// 默认专属腾讯云平台地址与计算节点（v12.0.0：优先原生 TCP 8765 避开 443 非 TLS 运营商限速，顺次容灾 8443 / 443）
-    nonisolated static let defaultPlatformBase = "http://111.230.153.235"
-    nonisolated static let defaultComputeHost = "111.230.153.235:8765"
-    nonisolated static let defaultComputeEndpoints: [String] = [
-        "111.230.153.235:8765",
-        "111.230.153.235:8443",
-        "111.230.153.235:443"
-    ]
+    /// 默认专属腾讯云平台地址与计算节点（v38.0.4 统一收口至 EndpointDirectory）
+    nonisolated static var defaultPlatformBase: String { EndpointDirectory.defaultPlatformBase }
+    nonisolated static var defaultComputeHost: String { EndpointDirectory.defaultComputeHost }
+    nonisolated static var defaultComputeEndpoints: [String] { EndpointDirectory.directComputeHosts }
 
     nonisolated static var apiBase: String {
         let custom = (UserDefaults.standard.string(forKey: "platform.baseURL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1356,7 +1352,7 @@ private final class TokenBox: @unchecked Sendable {
         if lower.contains("ghfast.top") { return "极速镜像节点 D" }
         if lower.contains("lieguoji-edge.pages.dev") { return "Cloudflare 海外边缘" }
         if lower.contains("github.com") || lower.contains("githubusercontent.com") { return "GitHub 直连" }
-        if lower.contains("111.230.153.235") || lower.contains("/downloads/") { return "腾讯云源站兜底" }
+        if EndpointDirectory.isOriginEndpoint(urlString) || lower.contains("/downloads/") { return "腾讯云源站兜底" }
         if let host = URL(string: urlString)?.host, !host.isEmpty { return host }
         return "加速节点"
     }
@@ -1366,8 +1362,7 @@ private final class TokenBox: @unchecked Sendable {
     }
 
     nonisolated private static func isOriginFallbackURL(_ urlString: String) -> Bool {
-        let lower = urlString.lowercased()
-        return lower.contains("111.230.153.235") || lower.contains("/downloads/lieguoji-latest.ipa")
+        EndpointDirectory.isOriginEndpoint(urlString)
     }
 
     nonisolated private static func isBrokenMirrorURL(_ urlString: String) -> Bool {

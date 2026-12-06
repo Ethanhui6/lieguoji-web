@@ -16,6 +16,14 @@ struct FinanceOverview: Decodable {
     let policy: String; let policyName: String; let record: [Double]
     var corruption: Double? = nil; var corruptionLevel: String? = nil
     var debt: Double? = nil; var interest: Double? = nil; var debtLevel: Int? = nil; var debtMonths: Double? = nil
+    // v38.0.8 / v38.0.9 宏观经济四维拆账、通胀、劳力动员与海疆海峡指标
+    var agriculture: Double? = nil; var industry: Double? = nil; var commerce: Double? = nil; var maritime: Double? = nil
+    var straitTolls: Double? = nil; var raidingPrize: Double? = nil
+    var inflation: Double? = nil; var purchasingPower: Double? = nil
+    var mobilizationPct: Double? = nil; var workforceEff: Double? = nil
+    var creditRating: String? = nil
+    var industrialMode: String? = nil; var industrialModeName: String? = nil
+    var seaControlPct: Int? = nil; var controlledStraits: [String]? = nil
 }
 
 /// 财政: the treasury with its two-year trend, where the month's money comes from and goes, how a
@@ -40,13 +48,55 @@ struct FinanceSection: View {
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 Divider2()
-                AlignedMetaRow(label: "土地税收", value: "+\(Int(f.taxes).formatted()) 金", icon: .economy)
-                if f.hoard < 0.999 {
+                if let agri = f.agriculture, let ind = f.industry, let com = f.commerce, let sea = f.maritime {
+                    AlignedMetaRow(label: "农业地税", value: "+\(Int(agri).formatted()) 金", icon: .economy)
                     Divider2()
-                    AlignedMetaRow(label: "国库过盈（递减）", value: "×\(String(format: "%.2f", f.hoard))", icon: .economy, valueColor: Theme.seal)
+                    AlignedMetaRow(label: "工坊与工业", value: "+\(Int(ind).formatted()) 金", icon: .economy)
+                    Divider2()
+                    AlignedMetaRow(label: "商路与关税", value: "+\(Int(com).formatted()) 金", icon: .goods)
+                    if sea > 0 || (f.seaControlPct ?? 0) > 0 {
+                        Divider2()
+                        let straitNote = (f.straitTolls ?? 0) > 0 ? "（含海峡税 +\(Int(f.straitTolls ?? 0))）" : ""
+                        AlignedMetaRow(label: "海疆与海峡收益", value: "+\(Int(sea).formatted()) 金\(straitNote)", icon: .anchor, valueColor: Theme.jade)
+                    }
+                    if let inf = f.inflation {
+                        Divider2()
+                        let pp = f.purchasingPower ?? 1.0
+                        AlignedMetaRow(
+                            label: "物价通胀（购买力）",
+                            value: "\(String(format: "%.1f", inf))%（×\(String(format: "%.2f", pp))）",
+                            icon: .economy,
+                            valueColor: inf >= 12 ? Theme.seal : Theme.ink
+                        )
+                    }
+                    if let mob = f.mobilizationPct, let eff = f.workforceEff {
+                        Divider2()
+                        AlignedMetaRow(
+                            label: "兵役占劳力（生产效率）",
+                            value: "\(String(format: "%.1f", mob))%（\(Int((eff * 100).rounded()))%）",
+                            icon: .military,
+                            valueColor: eff < 0.85 ? Theme.seal : Theme.ink
+                        )
+                    }
+                    if let straits = f.controlledStraits, !straits.isEmpty {
+                        Divider2()
+                        HStack(spacing: 8) {
+                            PaperTag(text: "实控海峡", color: Theme.jade, size: 10)
+                            Text(straits.joined(separator: "、") + " · 制海权 \(f.seaControlPct ?? 0)%")
+                                .font(Theme.caption).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                    }
+                } else {
+                    AlignedMetaRow(label: "土地税收", value: "+\(Int(f.taxes).formatted()) 金", icon: .economy)
+                    if f.hoard < 0.999 {
+                        Divider2()
+                        AlignedMetaRow(label: "国库过盈（递减）", value: "×\(String(format: "%.2f", f.hoard))", icon: .economy, valueColor: Theme.seal)
+                    }
+                    Divider2()
+                    AlignedMetaRow(label: "贸易增收", value: "+\(Int(f.trade).formatted()) 金", icon: .goods)
                 }
-                Divider2()
-                AlignedMetaRow(label: "贸易增收", value: "+\(Int(f.trade).formatted()) 金", icon: .goods)
                 Divider2()
                 AlignedMetaRow(label: "军费开支", value: "−\(Int(f.army).formatted()) 金", icon: .military, valueColor: f.army > f.taxes ? Theme.seal : Theme.ink)
                 Divider2()
@@ -86,6 +136,9 @@ struct FinanceSection: View {
                         InkIcon(glyph: .economy, size: 15, weight: 1.7).foregroundStyle(Theme.seal.opacity(0.8))
                         Text("国债").font(Theme.label).foregroundStyle(Theme.ink2)
                         PaperTag(text: ["信用良好", "负债尚可", "债务沉重", "濒临破产"][min(3, max(0, f.debtLevel ?? 0))], color: (f.debtLevel ?? 0) >= 2 ? Theme.seal : (f.debtLevel ?? 0) == 1 ? Theme.ink2 : Theme.jade)
+                        if let rating = f.creditRating, !rating.isEmpty {
+                            PaperTag(text: "评级 \(rating)", color: (rating == "D" || rating == "CCC" || rating == "B") ? Theme.seal : Theme.jade, size: 10)
+                        }
                         Spacer()
                         Text(Names.wan(Int(f.debt ?? 0))).font(Theme.body).foregroundStyle(Theme.ink).monospacedDigit().contentTransition(.numericText())
                     }
@@ -102,6 +155,17 @@ struct FinanceSection: View {
                     Text("税制").font(Theme.label).foregroundStyle(Theme.ink2)
                     ChipPicker(items: Self.policies.map { ($0.0, $0.1) }, selection: Binding(get: { f.policy }, set: { v in choose(v) }))
                     Text(Self.policies.first { $0.0 == f.policy }?.2 ?? "").font(Theme.caption).foregroundStyle(Theme.ink2)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                Divider2()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("工业与动员体制").font(Theme.label).foregroundStyle(Theme.ink2)
+                    ChipPicker(
+                        items: Self.industrialModes.map { ($0.0, $0.1) },
+                        selection: Binding(get: { f.industrialMode ?? "balanced" }, set: { v in chooseIndustrial(v) })
+                    )
+                    Text(Self.industrialModes.first { $0.0 == (f.industrialMode ?? "balanced") }?.2 ?? "")
+                        .font(Theme.caption).foregroundStyle(Theme.ink2)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
             } else {
@@ -134,7 +198,21 @@ struct FinanceSection: View {
         say(refused ?? "税制改为\(Self.policies.first { $0.0 == policy }?.1 ?? "")")
         GameFeel.shared.notify(refused == nil ? .success : .error)
     }
-    static let policies = [("light", "轻徭薄赋", "收入 −20%，国运每月 +0.1，人口增长加快"), ("normal", "常税", "按原作税收"), ("heavy", "重税", "收入 +30%，国运每月 −0.15，人口缓慢流失")]
+    static let policies = [("light", "轻徭薄赋", "收入 −20%，国运每月 +0.1，人口增长加快"), ("normal", "常税", "均衡征收，物价平稳"), ("heavy", "重税", "收入 +30%，国运每月 −0.15，通胀与民怨缓慢上升")]
+    static let industrialModes = [
+        ("civilian", "民生建设", "农业商贸 +18%，物价缓降，适合和平休养"),
+        ("balanced", "农工并重", "农工商均衡发展，通胀与军费维持常态"),
+        ("war", "战时工业", "工业 +25%、军费 −12%，民用商税 −12%，通胀缓慢抬升"),
+        ("total", "全面总动员", "倾国备战军费 −22%，民用 −28% 且劳力与通胀承压"),
+    ]
+    private func chooseIndustrial(_ modeKey: String) {
+        Task {
+            let refused = await model.setIndustrialMode(nation, modeKey)
+            info = await model.financeInfo(nation)
+            say(refused ?? "工业体制切换为「\(Self.industrialModes.first { $0.0 == modeKey }?.1 ?? modeKey)」")
+            GameFeel.shared.notify(refused == nil ? .success : .error)
+        }
+    }
     private func line(_ label: String, _ value: String, warn: Bool = false, strong: Bool = false) -> some View {
         HStack {
             Text(label).font(Theme.body).foregroundStyle(Theme.ink2)
@@ -180,9 +258,25 @@ struct TradeOverview: Decodable {
         let goods: [String]
         var treaty: Bool? = nil
     }
+    struct PhysicalRoute: Decodable {
+        let partnerName: String
+        let kind: String
+        let origin: String
+        let destination: String
+        let goods: [String]
+        let netValue: Double
+        var straitTolls: Double? = nil
+        var raidedLoss: Double? = nil
+        var straits: [String]? = nil
+        var status: String? = nil
+    }
     let goods: [Good]; let partners: [Partner]; let rate: Double; let income: Double
     var bonusSummary: String? = nil
     var monopolies: [String]? = nil
+    var straitTolls: Double? = nil
+    var raidingPrize: Double? = nil
+    var raidedLoss: Double? = nil
+    var routes: [PhysicalRoute]? = nil
 }
 
 /// 特产与贸易: 分级物产（民生/战略/珍品）、垄断红利、实质国力加成与商约往来。
@@ -266,6 +360,46 @@ struct TradeSection: View {
                         }
                     }
                     .padding(.bottom, 6)
+                }
+                if let routes = info.routes, !routes.isEmpty {
+                    Divider2()
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("实体海陆商路（\(routes.count) 条）").font(Theme.label).foregroundStyle(Theme.ink2)
+                            Spacer()
+                            if (info.straitTolls ?? 0) > 0 {
+                                PaperTag(text: "海峡税 +\(Int(info.straitTolls ?? 0))", color: Theme.jade, size: 10)
+                            }
+                            if (info.raidingPrize ?? 0) > 0 {
+                                PaperTag(text: "破交战利 +\(Int(info.raidingPrize ?? 0))", color: Theme.seal, size: 10)
+                            }
+                        }
+                        ForEach(routes.indices, id: \.self) { i in
+                            let rt = routes[i]
+                            let isBad = (rt.status == "破交袭扰" || rt.status == "封锁断航")
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    PaperTag(text: rt.kind, color: rt.kind == "远洋海路" ? Theme.jade : Theme.ink2, size: 10)
+                                    Text("\(rt.origin) ↔ \(rt.destination)（\(rt.partnerName)）")
+                                        .font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.82)
+                                    Spacer(minLength: 4)
+                                    Text("+\(Int(rt.netValue))金").font(Theme.body).foregroundStyle(isBad ? Theme.seal : Theme.jade).monospacedDigit()
+                                }
+                                HStack(spacing: 6) {
+                                    Text(rt.goods.joined(separator: "·")).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+                                    if let sts = rt.straits, !sts.isEmpty {
+                                        Text("经 \(sts.joined(separator: "、"))").font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+                                    }
+                                    Spacer(minLength: 4)
+                                    if let st = rt.status, st != "畅通" {
+                                        Text(st).font(Theme.caption).foregroundStyle(isBad ? Theme.seal : Theme.ink2)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 8)
                 }
             } else {
                 PanelPending(failed: failed) { attempt += 1 }

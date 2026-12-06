@@ -120,6 +120,32 @@ extension NativeEngine {
         let safeRate = rateRaw.isFinite ? max(0, rateRaw) : 0
         o.debt = JS(owed); o.interest = JS((owed * safeRate).rounded()); o.debtLevel = JS(Regimes.debtLevel(r, id)); o.debtMonths = JS((owed / safeIncome).rounded())
         o.record = r.regimes.isNull || r.regimes.treasury[id].isNull ? .array() : r.regimes.treasury[id]
+        // v38.0.8 / v38.0.9：四维宏观经济与海疆海峡财政明细（实时兜底估算，首月亦可见完整数据）
+        let rawTax = l.baseIncome.optionalNumber ?? (n.goldPerMonth.optionalNumber ?? 0)
+        let rawArmy = Int((n.armyCostGold.optionalNumber ?? 0).rounded())
+        let rawOpen = Int((n.gold.optionalNumber ?? 0).rounded())
+        let ethnic = r.economy.nations[id].ethnic.optionalString ?? "Other"
+        let polity = r.upperCombat.nations[id].polity.optionalString ?? ""
+        let prod = Daily.goldProduction[polity] ?? 1.0
+        let macro = MacroEconomy.evaluate(r, nationId: id, baseLandTax: rawTax, rawArmyCost: rawArmy, openingGold: rawOpen, production: prod, ethnic: ethnic, updateInflation: false)
+        o.agriculture = JS(l.agriculture.optionalNumber ?? macro.agricultureIncome)
+        o.industry = JS(l.industry.optionalNumber ?? macro.industryIncome)
+        o.commerce = JS(l.commerce.optionalNumber ?? macro.commerceIncome)
+        o.maritime = JS(l.maritime.optionalNumber ?? macro.maritimeIncome)
+        o.straitTolls = JS(l.straitTolls.optionalNumber ?? macro.straitTollIncome)
+        o.raidingPrize = JS(l.raidingPrize.optionalNumber ?? macro.raidingPrizeIncome)
+        o.inflation = JS(l.inflation.optionalNumber ?? macro.inflationPct)
+        o.purchasingPower = JS(macro.purchasingPowerFactor)
+        o.mobilizationPct = JS(l.mobilizationPct.optionalNumber ?? macro.mobilizationPct)
+        o.workforceEff = JS(l.workforceEff.optionalNumber ?? macro.workforceEfficiency)
+        o.creditRating = JS(l.creditRating.optionalString ?? macro.creditRating)
+        let curMode = MacroEconomy.mode(r, nationId: id)
+        o.industrialMode = JS(curMode.rawValue)
+        o.industrialModeName = JS(curMode.label)
+        if let mStat = MaritimeTerritory.evaluate(r).nations[id] {
+            o.seaControlPct = JS(mStat.seaControlPct)
+            o.controlledStraits = .array(mStat.controlledStraits.map { JS($0) })
+        }
         return Data(o.json.utf8)
     }
     /// 纪年: an era name and the year this one should read as (display only; the simulation's clock is untouched).
@@ -152,5 +178,15 @@ extension NativeEngine {
         if r.regimes.tax.isNull { r.regimes.tax = JS.object() }
         r.regimes.tax[nations[index].id.asString] = JS(policy)
         return (true, "税制改为\(Finance.policies.first { $0.key == policy }!.name)。")
+    }
+
+    /// v38.0.8：切换国家工业动员体制（民生建设 / 农工并重 / 战时工业 / 全面总动员）。
+    public func setIndustrialMode(_ index: Int, _ modeKey: String) -> (ok: Bool, reason: String) {
+        let r = run, nations = r.world.nations.asArray
+        guard nations.indices.contains(index), let mode = MacroEconomy.IndustrialMode(rawValue: modeKey) else {
+            return (false, "工业体制无效。")
+        }
+        MacroEconomy.setMode(r, nationId: nations[index].id.asString, mode: mode)
+        return (true, "经济体制已切换为「\(mode.label)」。")
     }
 }

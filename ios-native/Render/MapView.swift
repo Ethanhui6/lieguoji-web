@@ -135,6 +135,19 @@ import LieguojiCore
     var world: WorldMap? { didSet { worldRevision &+= 1; scheduleSync() } }
     /// Bumped on every world change: the map compares this instead of every province.
     private(set) var worldRevision = 0
+    /// v38.0.2 零整图拷贝增量领土易主队列（仅传变更州 ID 与新归属，主线程跳过整张 WorldMap 深拷贝）。
+    var pendingTerritoryDelta: [(province: Int, owner: Int)] = []
+    private(set) var territoryDeltaRevision: UInt64 = 0
+    func enqueueTerritoryDelta(_ changes: [(province: Int, owner: Int)]) {
+        guard !changes.isEmpty else { return }
+        pendingTerritoryDelta.append(contentsOf: changes)
+        territoryDeltaRevision &+= 1
+        scheduleSync()
+    }
+    /// v38.0.7 真实海上领土网格渲染缓冲（领海填色 + 海上国界虚线）。
+    var maritimeFillVertices: [Float] = []
+    var maritimeBorderVertices: [Float] = []
+    var maritimeOverlayKey: String = "" { didSet { if oldValue != maritimeOverlayKey { scheduleSync() } } }
     /// How long army icons glide to their next positions (the play step interval).
     var tween: Double = 0.3
     /// Troop / ship counts by army or fleet id, shown under the icons when zoomed in.
@@ -529,6 +542,8 @@ struct MapView: UIViewRepresentable {
         private let troops = TroopLabelsView()
         private var shownEffects = MapEffects()
         private var shownRevision = -1
+        private var shownTerritoryDeltaRevision: UInt64 = 0
+        private var shownMaritimeOverlayKey: String = ""
         private var shownArmiesRevision = -1
         private var shownEditorRevision = 0
         private var shownViewLabels: [GroupLabel]?
@@ -2067,6 +2082,36 @@ struct MapView: UIViewRepresentable {
                     }
                     dirty = true
                 }
+            } else if controller.territoryDeltaRevision != shownTerritoryDeltaRevision, !controller.pendingTerritoryDelta.isEmpty {
+                if overlayTransformActive {
+                    deferredWorldUpdate = true
+                } else {
+                    shownTerritoryDeltaRevision = controller.territoryDeltaRevision
+                    let changes = controller.pendingTerritoryDelta
+                    controller.pendingTerritoryDelta.removeAll(keepingCapacity: true)
+                    var next = map
+                    var anyDiff = false
+                    for ch in changes where next.meta.provinces.indices.contains(ch.province) {
+                        if next.meta.provinces[ch.province].nation != ch.owner {
+                            next.meta.provinces[ch.province].nation = ch.owner
+                            anyDiff = true
+                        }
+                    }
+                    if anyDiff {
+                        map = next
+                        renderer?.applyTerritoryDelta(changes, animateColors: !controller.replayLocked || controller.replayAnimate)
+                        dirty = true
+                    }
+                }
+            }
+            if let renderer, controller.maritimeOverlayKey != shownMaritimeOverlayKey {
+                shownMaritimeOverlayKey = controller.maritimeOverlayKey
+                renderer.setMaritimeTerritory(
+                    fillVertices: controller.maritimeFillVertices,
+                    borderVertices: controller.maritimeBorderVertices,
+                    key: shownMaritimeOverlayKey
+                )
+                dirty = true
             }
             // While a reveal clock runs the display link draws it; the published value is only coarse.
             if !mapFrozenForSheet && controller.revealClock != nil && !controller.revealDone && link == nil { startLink() }
@@ -2166,6 +2211,7 @@ struct MapView: UIViewRepresentable {
                     deferredEffectsUpdate = true
                 } else {
                     shownEffects = controller.effects
+                    effects.highLoadCombat = controller.highSpeed || shownEffects.battles.count > 6 || shownEffects.sieges.count > 6
                     renderer?.setGPUEffects(shownEffects)
                     effects.set(shownEffects)
                     effects.alpha = controller.reveal >= 1 ? 1 : 0

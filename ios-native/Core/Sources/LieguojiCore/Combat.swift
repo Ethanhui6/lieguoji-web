@@ -196,17 +196,13 @@ public struct ContactMotion {
             if gc < 2 { continue }
             let sea = ar < 0
             var war = false, name: String?
-            for i in 0..<(gc - 1) {
-                let ai = group[i]
-                let na = nations[ai], wa = withdrawing[ai], pa = pts[ai]
-                for j in (i + 1)..<gc {
-                    let bi = group[j]
-                    if !rules.enemy(na, nations[bi]) { continue }
-                    if !sea && (wa || withdrawing[bi]) { continue }
-                    if physical {
-                        let dx = pa.x - pts[bi].x, dy = pa.y - pts[bi].y
-                        if dx * dx + dy * dy > reach2 { continue }
-                    }
+            if physical && gc >= 12 {
+                // v38.0.3 O(N) 空间网格分桶：大决战同州集结 12–100+ 军团时避免 O(G^2) 两两全扫！
+                let hitPairs = NativeWorldStore.spatialPhysicalPairs(
+                    group: group, pts: pts, nations: nations, withdrawing: withdrawing,
+                    sea: sea, reach: rules.reach, enemy: rules.enemy
+                )
+                for (ai, bi) in hitPairs {
                     let resolvedArea = name ?? area(cells[ai], rules)
                     if name == nil { name = resolvedArea }
                     war = true
@@ -214,6 +210,27 @@ public struct ContactMotion {
                     var xi = ai, yi = bi
                     if kb.utf16.lexicographicallyPrecedes(ka.utf16) { swap(&ka, &kb); swap(&xi, &yi) }
                     put(ai, bi, ForceContact(a: ka, b: kb, cellA: Int(graph.ids[cells[xi]]), cellB: Int(graph.ids[cells[yi]]), pointA: pts[xi], pointB: pts[yi], area: resolvedArea))
+                }
+            } else {
+                for i in 0..<(gc - 1) {
+                    let ai = group[i]
+                    let na = nations[ai], wa = withdrawing[ai], pa = pts[ai]
+                    for j in (i + 1)..<gc {
+                        let bi = group[j]
+                        if !rules.enemy(na, nations[bi]) { continue }
+                        if !sea && (wa || withdrawing[bi]) { continue }
+                        if physical {
+                            let dx = pa.x - pts[bi].x, dy = pa.y - pts[bi].y
+                            if dx * dx + dy * dy > reach2 { continue }
+                        }
+                        let resolvedArea = name ?? area(cells[ai], rules)
+                        if name == nil { name = resolvedArea }
+                        war = true
+                        var ka = forces[ai].key, kb = forces[bi].key
+                        var xi = ai, yi = bi
+                        if kb.utf16.lexicographicallyPrecedes(ka.utf16) { swap(&ka, &kb); swap(&xi, &yi) }
+                        put(ai, bi, ForceContact(a: ka, b: kb, cellA: Int(graph.ids[cells[xi]]), cellB: Int(graph.ids[cells[yi]]), pointA: pts[xi], pointB: pts[yi], area: resolvedArea))
+                    }
                 }
             }
             if war && !physical && sea {

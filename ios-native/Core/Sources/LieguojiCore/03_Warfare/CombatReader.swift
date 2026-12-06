@@ -5,6 +5,14 @@ import Foundation
 /// the leader's enemy modifier, province defence and core defence, polity, treasury, attack/defence,
 /// protruding border (province-border54), state traits, terrain and the harbour blockade multiplier.
 public enum CombatReader {
+    /// v38.5.1 解析州郡实战防御等级：`manualFortress` 保底 Lv.3，绝不压低 Lv.4–10 高级历史要塞（如马奇诺 Lv.9）。
+    public static func effectiveProvinceDefense(_ defense: JS?) -> Double {
+        guard let d = defense, !d.isNull else { return 1.0 }
+        let stored = d.storedDefense.asNumber
+        let clampedStored = min(10, max(1, f(stored.isFinite ? stored : 1.0)))
+        return !d.locked.isTruthy && d.manualSet.isTruthy && d.manualFortress.isTruthy ? max(3, clampedStored) : clampedStored
+    }
+
     static let f = Native.fr
     /// Owner province index of each outside border cell of every province (province-border54).
     public static var borders = [[Int]]()
@@ -70,11 +78,7 @@ public enum CombatReader {
             enemy = wars.count == 1 ? wars[0].enemy : nil
         }
         let official = militaryLeaderSkill(r, nation, enemy: enemy) ?? leader.map { People.skills($0).military } ?? 50
-        var provinceDefense = 1.0
-        if let d = defense {
-            let stored = d.storedDefense.asNumber
-            provinceDefense = !d.locked.isTruthy && d.manualSet.isTruthy && d.manualFortress.isTruthy ? 3 : min(10, max(1, f(stored.isFinite ? stored : 1.0)))
-        }
+        var provinceDefense = effectiveProvinceDefense(defense)
         var biomes = land.map { $0.biomes.isNull ? [] : $0.biomes.asArray.map(\.asNumber) } ?? []
         // 本作规则：天然地形守险（山地/沼泽/深林）为守军提供温和而真实的城防与据险修正，平畴则更利于攻防展开。
         if UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy, let land {

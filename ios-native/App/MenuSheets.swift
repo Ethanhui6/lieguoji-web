@@ -359,6 +359,20 @@ struct MapDisplaySettings: View {
                 Divider2()
                 PaperSwitch(title: "显示完整国名", on: $controller.display.fullNationNames)
                 Divider2()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("国名排布方式").font(Theme.body).foregroundStyle(Theme.ink)
+                    ChipPicker(items: [
+                        ("curved", "领土弯曲"),
+                        ("horizontal", "水平腹地"),
+                        ("dual_line", "直线双行"),
+                        ("arch", "腹地弧形"),
+                    ], selection: Binding(
+                        get: { controller.display.nationLabelLayout ?? "curved" },
+                        set: { controller.display.nationLabelLayout = $0 }
+                    ))
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                Divider2()
                 PaperSlider(title: "国名字号", value: $controller.display.nationNameScale, range: 0.5...2, step: 0.05) { String(format: "%.2f", $0) }
                     .padding(.horizontal, 16).padding(.vertical, 10)
                 Divider2()

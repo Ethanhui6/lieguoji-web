@@ -26,8 +26,8 @@ public enum WireCodec {
         if isCompressed(data) { return data }
         if data.count >= 4 {
             let s = data.startIndex
-            // LGC2 内部 run 与 statics 已各自按块 LZ4 压缩，直接零拷贝透传
-            if data[s] == 0x4C && data[s + 1] == 0x47 && data[s + 2] == 0x43 && data[s + 3] == 0x32 {
+            // LGC2 / LGC4 内部 run 与 statics 已各自按块 LZ4 压缩，直接零拷贝透传
+            if data[s] == 0x4C && data[s + 1] == 0x47 && data[s + 2] == 0x43 && (data[s + 3] == 0x32 || data[s + 3] == 0x34) {
                 return data
             }
         }

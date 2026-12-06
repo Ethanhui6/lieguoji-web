@@ -1621,7 +1621,10 @@ extension NativeEngine {
                 }
             }
         }
+        let finalPts = (UnitKinds.enabled && pts.count >= 6)
+            ? SplineMovementKernel.smoothPathPoints(pts, subdivisions: 2, maxOutputPoints: 20)
+            : pts
         let safeSpeed = unitsPerDay.isFinite ? max(0.02, min(400.0, unitsPerDay)) : 1.0
-        return (h, safeSpeed, pts)
+        return (h, safeSpeed, finalPts)
     }
 }

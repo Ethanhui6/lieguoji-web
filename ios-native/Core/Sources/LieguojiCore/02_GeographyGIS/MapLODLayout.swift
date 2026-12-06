@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 
 /// v17.7.0 舆图四级缩放 LOD 与 8 方位动态网格无重叠避让引擎（#187 / #188 / #191 / #192 / #198 / #201）：
 /// - 纯 Foundation、零 UIKit/Metal 依赖，Linux `swift test` 与 iOS 120Hz 渲染共用同一套确定性算法；
@@ -76,6 +81,162 @@ public enum MapLODLayout {
             case .standard: return 1.00
             case .detailed: return 1.55
             }
+        }
+    }
+
+    /// v38.5.6（吸收 FMS v2 2026.11.18）：国名 4 种排布算法（全部直连 Metal GPU 世界空间静态烘焙，拖屏缩放 0.00ms CPU）。
+    public enum NationLabelLayout: String, Codable, CaseIterable, Sendable {
+        case curved     = "curved"     // 领土弯曲（默认：沿距离场深腹二次贝塞尔脊线舒展）
+        case horizontal = "horizontal" // 水平腹地（经典古籍舆图端正横排）
+        case dualLine   = "dual_line"  // 最长直线双行（长国号自动折为上下双行正楷，贴合主轴）
+        case arch       = "arch"       // 腹地弧形（优雅上拱的古典制图弧线）
+
+        public var label: String {
+            switch self {
+            case .curved:     return "领土弯曲"
+            case .horizontal: return "水平腹地"
+            case .dualLine:   return "直线双行"
+            case .arch:       return "腹地弧形"
+            }
+        }
+    }
+
+    public struct NationLabelLine: Sendable, Equatable {
+        public let text: String
+        public let x0: Float, y0: Float
+        public let x1: Float, y1: Float
+        public let x2: Float, y2: Float
+        public let emScale: Float
+        public init(text: String, x0: Float, y0: Float, x1: Float, y1: Float, x2: Float, y2: Float, emScale: Float) {
+            self.text = text
+            self.x0 = x0; self.y0 = y0
+            self.x1 = x1; self.y1 = y1
+            self.x2 = x2; self.y2 = y2
+            self.emScale = emScale
+        }
+    }
+
+    /// 将较长国名智能拆分为均衡的上下双行（4 字及以上中文或含空格的多词国名），避免把二字短名硬拆散。
+    public static func splitDualLine(_ text: String) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        if trimmed.contains(" ") {
+            let words = trimmed.split(separator: " ").map(String.init)
+            if words.count >= 2 {
+                let mid = (words.count + 1) / 2
+                return [words[..<mid].joined(separator: " "), words[mid...].joined(separator: " ")]
+            }
+        }
+        let chars = Array(trimmed)
+        guard chars.count >= 4 else { return [trimmed] }
+        let suffixBreaks = ["帝国", "王国", "民国", "公国", "联邦", "合众", "苏维", "幕府", "汗国", "政权", "共和", "自治", "联盟", "军阀", "王朝"]
+        for suf in suffixBreaks {
+            if trimmed.hasSuffix(suf) {
+                let sLen = suf.count
+                if chars.count - sLen >= 2 {
+                    return [String(chars[..<(chars.count - sLen)]), suf]
+                }
+            }
+        }
+        let mid = (chars.count + 1) / 2
+        return [String(chars[..<mid]), String(chars[mid...])]
+    }
+
+    /// 根据所选 `NationLabelLayout` 将原始国家脊线 `((x0,y0),(x1,y1),(x2,y2))` 映射为 1 条或 2 条世界空间二次贝塞尔文字脊线。
+    public static func buildNationLabelLines(
+        text: String,
+        centerX: Float,
+        centerY: Float,
+        angle: Float,
+        worldEm: Float,
+        spineX0: Float, spineY0: Float,
+        spineX1: Float, spineY1: Float,
+        spineX2: Float, spineY2: Float,
+        layout: NationLabelLayout
+    ) -> [NationLabelLine] {
+        guard !text.isEmpty else { return [] }
+        let chordDX = spineX2 - spineX0
+        let chordDY = spineY2 - spineY0
+        let chordLen = max(worldEm * 1.4, (chordDX * chordDX + chordDY * chordDY).squareRoot())
+        let halfSpan = chordLen * 0.5
+
+        switch layout {
+        case .curved:
+            return [NationLabelLine(
+                text: text,
+                x0: spineX0, y0: spineY0,
+                x1: spineX1, y1: spineY1,
+                x2: spineX2, y2: spineY2,
+                emScale: 1.0
+            )]
+
+        case .horizontal:
+            return [NationLabelLine(
+                text: text,
+                x0: centerX - halfSpan, y0: centerY,
+                x1: centerX, y1: centerY,
+                x2: centerX + halfSpan, y2: centerY,
+                emScale: 1.0
+            )]
+
+        case .dualLine:
+            let parts = splitDualLine(text)
+            let ux: Float
+            let uy: Float
+            if chordLen > 1.5 {
+                let sign: Float = chordDX < 0 ? -1.0 : 1.0
+                ux = (chordDX / chordLen) * sign
+                uy = (chordDY / chordLen) * sign
+            } else {
+                let clamped = max(-0.55, min(0.55, Double(angle)))
+                ux = Float(cos(clamped))
+                uy = Float(sin(clamped))
+            }
+            if parts.count < 2 {
+                return [NationLabelLine(
+                    text: text,
+                    x0: centerX - ux * halfSpan, y0: centerY - uy * halfSpan,
+                    x1: centerX, y1: centerY,
+                    x2: centerX + ux * halfSpan, y2: centerY + uy * halfSpan,
+                    emScale: 1.0
+                )]
+            }
+            // 屏幕坐标系 Y 向下：法向 (nx, ny) 指向下方以排第二行
+            let rawNX = -uy, rawNY = ux
+            let nSign: Float = rawNY < 0 ? -1.0 : 1.0
+            let nx = rawNX * nSign, ny = rawNY * nSign
+            let lineEmScale: Float = 0.84
+            let lineOffset = worldEm * lineEmScale * 0.62
+            let lineHalf = halfSpan * 0.92
+            let topX = centerX - nx * lineOffset, topY = centerY - ny * lineOffset
+            let botX = centerX + nx * lineOffset, botY = centerY + ny * lineOffset
+            return [
+                NationLabelLine(
+                    text: parts[0],
+                    x0: topX - ux * lineHalf, y0: topY - uy * lineHalf,
+                    x1: topX, y1: topY,
+                    x2: topX + ux * lineHalf, y2: topY + uy * lineHalf,
+                    emScale: lineEmScale
+                ),
+                NationLabelLine(
+                    text: parts[1],
+                    x0: botX - ux * lineHalf, y0: botY - uy * lineHalf,
+                    x1: botX, y1: botY,
+                    x2: botX + ux * lineHalf, y2: botY + uy * lineHalf,
+                    emScale: lineEmScale
+                )
+            ]
+
+        case .arch:
+            // 古典地图上拱弧线（Y 向下故拱顶向上偏移 -bow）
+            let bow = min(worldEm * 1.45, chordLen * 0.19)
+            return [NationLabelLine(
+                text: text,
+                x0: centerX - halfSpan, y0: centerY + bow * 0.36,
+                x1: centerX, y1: centerY - bow * 0.82,
+                x2: centerX + halfSpan, y2: centerY + bow * 0.36,
+                emScale: 0.98
+            )]
         }
     }
 

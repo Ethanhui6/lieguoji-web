@@ -281,6 +281,12 @@ final class MetalLabelRenderer {
             if abs(nameScale - oldValue) > 1e-4 { bakedNationDirty = true }
         }
     }
+    /// v38.5.6 国名 4 种排布算法（领土弯曲 / 水平腹地 / 直线双行 / 腹地弧形），变更后仅重烘一次 GPU 静态缓冲。
+    var labelLayout: MapLODLayout.NationLabelLayout = .curved {
+        didSet {
+            if labelLayout != oldValue { bakedNationDirty = true }
+        }
+    }
     var fullNames: Bool = true
     var showCities: Bool = true
     var showIcons: Bool = true
@@ -993,15 +999,28 @@ final class MetalLabelRenderer {
             if bakedNationDirty || bakedNationBuffer == nil {
                 scratchVerts.removeAll(keepingCapacity: true)
                 for item in nationItems {
-                    emitCurvedWorldText(
-                        item.text,
-                        spine: item.targetSpine,
-                        worldEm: item.targetEm * nameScale,
-                        minPx: item.minPoints,
-                        fillR: inkR, fillG: inkG, fillB: inkB,
-                        alpha: item.alpha,
-                        haloStrength: 0.90
+                    let baseEm = item.targetEm * nameScale
+                    let lines = MapLODLayout.buildNationLabelLines(
+                        text: item.text,
+                        centerX: item.targetX, centerY: item.targetY,
+                        angle: item.targetAngle,
+                        worldEm: baseEm,
+                        spineX0: item.targetSpine.x0, spineY0: item.targetSpine.y0,
+                        spineX1: item.targetSpine.x1, spineY1: item.targetSpine.y1,
+                        spineX2: item.targetSpine.x2, spineY2: item.targetSpine.y2,
+                        layout: labelLayout
                     )
+                    for ln in lines {
+                        emitCurvedWorldText(
+                            ln.text,
+                            spine: Spine2D(x0: ln.x0, y0: ln.y0, x1: ln.x1, y1: ln.y1, x2: ln.x2, y2: ln.y2),
+                            worldEm: baseEm * ln.emScale,
+                            minPx: item.minPoints,
+                            fillR: inkR, fillG: inkG, fillB: inkB,
+                            alpha: item.alpha,
+                            haloStrength: 0.90
+                        )
+                    }
                 }
                 bakedNationVertexCount = scratchVerts.count
                 if !scratchVerts.isEmpty {
@@ -1032,15 +1051,28 @@ final class MetalLabelRenderer {
         scratchVerts.removeAll(keepingCapacity: true)
         for item in nationItems {
             let st = currentNationState(item, now: now)
-            emitCurvedWorldText(
-                item.text,
-                spine: st.spine,
-                worldEm: st.em * nameScale,
-                minPx: item.minPoints,
-                fillR: inkR, fillG: inkG, fillB: inkB,
-                alpha: item.alpha,
-                haloStrength: 0.90
+            let baseEm = st.em * nameScale
+            let lines = MapLODLayout.buildNationLabelLines(
+                text: item.text,
+                centerX: st.x, centerY: st.y,
+                angle: st.angle,
+                worldEm: baseEm,
+                spineX0: st.spine.x0, spineY0: st.spine.y0,
+                spineX1: st.spine.x1, spineY1: st.spine.y1,
+                spineX2: st.spine.x2, spineY2: st.spine.y2,
+                layout: labelLayout
             )
+            for ln in lines {
+                emitCurvedWorldText(
+                    ln.text,
+                    spine: Spine2D(x0: ln.x0, y0: ln.y0, x1: ln.x1, y1: ln.y1, x2: ln.x2, y2: ln.y2),
+                    worldEm: baseEm * ln.emScale,
+                    minPx: item.minPoints,
+                    fillR: inkR, fillG: inkG, fillB: inkB,
+                    alpha: item.alpha,
+                    haloStrength: 0.90
+                )
+            }
         }
         params.nameScale = 1.0
         bakedNationDirty = true

@@ -373,6 +373,8 @@ struct DisplaySettings: Codable, Equatable {
     var lighting: Bool? = nil
     /// v19.0.0 精简地图动效（默认开启：隐藏高频战场光环脉冲与全屏常驻气象粒子，专注 120Hz 丝滑舆图与清晰军情）。
     var reducedMapFX: Bool? = nil
+    /// v38.5.1 国名排布方式（curved 领土弯曲 / horizontal 水平腹地 / dual_line 直线双行 / arch 腹地弧形；nil 默认 curved）。
+    var nationLabelLayout: String? = nil
     static let key = "displaySettings.v4"
     static func load() -> DisplaySettings {
         if let data = UserDefaults.standard.data(forKey: key), let v = try? JSONDecoder().decode(DisplaySettings.self, from: data) {
@@ -2320,6 +2322,8 @@ struct MapView: UIViewRepresentable {
                 if ml.showIcons != controller.display.cityIcons { ml.showIcons = controller.display.cityIcons; dirty = true }
                 let dens = MapLODLayout.LegendDensity(rawValue: controller.display.legendDensity ?? "standard") ?? .standard
                 if ml.legendDensity != dens { ml.legendDensity = dens; dirty = true }
+                let nLayout = MapLODLayout.NationLabelLayout(rawValue: controller.display.nationLabelLayout ?? "curved") ?? .curved
+                if ml.labelLayout != nLayout { ml.labelLayout = nLayout; dirty = true }
             }
             if renderer?.setSeaPorts(controller.seaPorts) == true { dirty = true }
             if renderer?.setForts(controller.forts, holy: controller.holy, wonders: controller.wonders, ruins: controller.ruins) == true { dirty = true }

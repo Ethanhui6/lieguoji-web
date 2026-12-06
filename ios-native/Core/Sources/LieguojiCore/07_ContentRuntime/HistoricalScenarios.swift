@@ -1956,31 +1956,6 @@ public enum HistoricalScenarios {
             let binding = r.armyPositions.binding.optionalString ?? ""
             r.armyPositions = CreationGeography.armyPositions(r, graph: travel, binding: binding)
         }
-
-        // v38.4.6 开局既成历史防线初始化：1939 二战欧陆开局即存在法德边界马奇诺防线（Lv.9）与齐格菲防线（Lv.6），
-        // 法比/法意边界保持轻防，防止德军开局硬撞马奇诺，引导主力绕道低地/阿登！
-        if scenario.id == "ww2_europe_1939" || scenario.id == "ww2_eve_1936" {
-            if let fr = HistoricalEvents.nationId(r, specId: "france"),
-               let de = HistoricalEvents.nationId(r, specId: "germany") {
-                let maginotLvl = scenario.id == "ww2_europe_1939" ? 9 : 6
-                HistoricalEvents.fortifyBorderFacing(
-                    r,
-                    nationId: fr,
-                    facingNationId: de,
-                    cityHints: ["斯特拉斯堡", "梅斯", "南锡", "科尔马", "贝尔福"],
-                    level: maginotLvl
-                )
-                if scenario.id == "ww2_europe_1939" {
-                    HistoricalEvents.fortifyBorderFacing(
-                        r,
-                        nationId: de,
-                        facingNationId: fr,
-                        cityHints: ["萨尔布吕肯", "弗赖堡", "卡尔斯鲁厄", "科隆", "特里尔"],
-                        level: 6
-                    )
-                }
-            }
-        }
     }
 
     /// v9.0.0：为一战/二战/冷战剧本的真实国家预置开局 HOI4 级经济动员、征兵、贸易、治理体制与国家专属专项国策。
@@ -2077,6 +2052,29 @@ public enum HistoricalScenarios {
             specIdToNationId[scenario.nations[i].id] = n.id.asString
         }
         HistoricalEvents.initScenario(r, scenario: scenario, route: route, specIdToNationId: specIdToNationId)
+        // v38.5.2 修复：必须在 `HistoricalEvents.initScenario` 写入 `specIdToNationId` 映射之后构筑开局定向历史防线，
+        // 此前放在 `applyOverrides` 中因 `historicalSpecToNation` 尚为空导致马奇诺 Lv.9 / 齐格菲 Lv.6 被静默跳过！
+        if scenario.id == "ww2_europe_1939" || scenario.id == "ww2_eve_1936" {
+            if let fr = specIdToNationId["france"], let de = specIdToNationId["germany"] {
+                let maginotLvl = scenario.id == "ww2_europe_1939" ? 9 : 6
+                HistoricalEvents.fortifyBorderFacing(
+                    r,
+                    nationId: fr,
+                    facingNationId: de,
+                    cityHints: ["斯特拉斯堡", "科尔马", "贝尔福"],
+                    level: maginotLvl
+                )
+                if scenario.id == "ww2_europe_1939" {
+                    HistoricalEvents.fortifyBorderFacing(
+                        r,
+                        nationId: de,
+                        facingNationId: fr,
+                        cityHints: ["萨尔布吕肯", "弗赖堡", "卡尔斯鲁厄"],
+                        level: 6
+                    )
+                }
+            }
+        }
         applyOpeningAlliances(run: r, scenario: scenario, specIdToNationId: specIdToNationId, locked: route != "sandbox")
         applyOpeningVassals(run: r, scenario: scenario, specIdToNationId: specIdToNationId)
         applyOpeningWars(run: r, scenario: scenario, specIdToNationId: specIdToNationId, engine: engine ?? Session.engine)

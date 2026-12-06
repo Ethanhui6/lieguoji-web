@@ -104,14 +104,16 @@ public enum MaritimeTerritory {
         for c in 0..<n where !map.isLand(c) {
             isSea[c] = true
             seaCells.append(c)
-            let sx = (c * 2 + 1 < map.sites.count) ? map.sites[c * 2] / w : 0.5
-            let sy = (c * 2 + 1 < map.sites.count) ? map.sites[c * 2 + 1] / ht : 0.5
+            let sx: Double = (c * 2 + 1 < map.sites.count) ? Double(map.sites[c * 2] / w) : 0.5
+            let sy: Double = (c * 2 + 1 < map.sites.count) ? Double(map.sites[c * 2 + 1] / ht) : 0.5
             // 确定性空间谐波场：温带大陆架渔场更肥美，特定盆地大陆架富含油气/海盐
-            let latBand = 1.0 - abs(sy - 0.5) * 1.4
-            let wave1 = sin(Double(sx) * 19.3 + Double(sy) * 11.7) * 0.5 + 0.5
-            let wave2 = cos(Double(sx) * 29.1 - Double(sy) * 23.4) * 0.5 + 0.5
-            fisheryPotential[c] = Float(max(0.15, min(1.0, 0.35 + latBand * 0.35 + wave1 * 0.30)))
-            offshorePotential[c] = Float(max(0.05, min(1.0, wave2 * wave2 * 0.85 + 0.10)))
+            let latBand: Double = 1.0 - abs(sy - 0.5) * 1.4
+            let wave1: Double = sin(sx * 19.3 + sy * 11.7) * 0.5 + 0.5
+            let wave2: Double = cos(sx * 29.1 - sy * 23.4) * 0.5 + 0.5
+            let rawFish: Double = 0.35 + latBand * 0.35 + wave1 * 0.30
+            let rawOffshore: Double = wave2 * wave2 * 0.85 + 0.10
+            fisheryPotential[c] = Float(max(0.15, min(1.0, rawFish)))
+            offshorePotential[c] = Float(max(0.05, min(1.0, rawOffshore)))
         }
 
         for (ei, edge) in map.edges.enumerated() {

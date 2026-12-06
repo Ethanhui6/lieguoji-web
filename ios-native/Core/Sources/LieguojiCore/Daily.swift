@@ -878,7 +878,7 @@ public enum Daily {
                 l.maritime = JS.num(macro.maritimeIncome)
                 l.straitTolls = JS.num(macro.straitTollIncome)
                 l.raidingPrize = JS.num(macro.raidingPrizeIncome)
-                l.inflation = JS.num(macro.inflationPct)
+                l.priceIndex = JS.num(macro.inflationPct)
                 l.workforceEff = JS.num(macro.workforceEfficiency)
                 l.mobilizationPct = JS.num(macro.mobilizationPct)
                 l.creditRating = JS(macro.creditRating)

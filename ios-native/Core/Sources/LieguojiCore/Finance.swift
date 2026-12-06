@@ -134,7 +134,7 @@ extension NativeEngine {
         o.maritime = JS(l.maritime.optionalNumber ?? macro.maritimeIncome)
         o.straitTolls = JS(l.straitTolls.optionalNumber ?? macro.straitTollIncome)
         o.raidingPrize = JS(l.raidingPrize.optionalNumber ?? macro.raidingPrizeIncome)
-        o.inflation = JS(l.inflation.optionalNumber ?? macro.inflationPct)
+        o.priceIndex = JS(l.priceIndex.optionalNumber ?? macro.inflationPct)
         o.purchasingPower = JS(macro.purchasingPowerFactor)
         o.mobilizationPct = JS(l.mobilizationPct.optionalNumber ?? macro.mobilizationPct)
         o.workforceEff = JS(l.workforceEff.optionalNumber ?? macro.workforceEfficiency)

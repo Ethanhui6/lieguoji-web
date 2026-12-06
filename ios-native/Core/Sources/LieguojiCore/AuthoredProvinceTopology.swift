@@ -523,18 +523,6 @@ public enum AuthoredProvinceTopology {
             }
         }
 
-        // 2c. v38.0.6：融合离线 LGG2 二进制 GIS 包中预编译的真实战略锚点（都城/枢纽/深水港/峡口要隘）
-        let gisAnchors = HistoricalBasemaps.scenarioAnchors(id: scenario.id)
-        for ga in gisAnchors {
-            let ownerIdx = (ga.nationIndex >= 0 && Int(ga.nationIndex) < scenario.nations.count) ? Int(ga.nationIndex) : -1
-            let mappedTier: Tier
-            switch ga.role {
-            case .capital: mappedTier = .capital
-            case .hub, .port, .chokepoint: mappedTier = .strategicHub
-            }
-            tryAppend(ownerIndex: ownerIdx, rawName: ga.name, lon: ga.lon, lat: ga.lat, tier: mappedTier)
-        }
-
         // 3. Tier 1：时代府州治所与全球核心城市志（按剧本时代自动分流，杜绝古今混名）
         let isAncientChina = ["zhanguo_260bce", "sanguo_208", "tang_755", "song_jin_1142"].contains(scenario.id)
             || (scenario.year < 1800 && (scenario.region == .china || scenario.region == .huaxia))
@@ -542,6 +530,19 @@ public enum AuthoredProvinceTopology {
             || (scenario.year >= 1900 && (scenario.region == .china || scenario.region == .eastAsiaJapan)))
         let isSengokuJapan = scenario.id == "sengoku_1560"
             || (scenario.year < 1850 && scenario.region == .japanDetail)
+
+        // 2c. v38.0.6：融合离线 LGG2 二进制 GIS 包中预编译的真实战略锚点（古中国/日本战国仅接收显式绑定国家的锚点，杜绝现代/域外城市混入古剧本）
+        let gisAnchors = HistoricalBasemaps.scenarioAnchors(id: scenario.id)
+        for ga in gisAnchors {
+            let ownerIdx = (ga.nationIndex >= 0 && Int(ga.nationIndex) < scenario.nations.count) ? Int(ga.nationIndex) : -1
+            if ownerIdx < 0 && (isAncientChina || isSengokuJapan) { continue }
+            let mappedTier: Tier
+            switch ga.role {
+            case .capital: mappedTier = .capital
+            case .hub, .port, .chokepoint: mappedTier = .strategicHub
+            }
+            tryAppend(ownerIndex: ownerIdx, rawName: ga.name, lon: ga.lon, lat: ga.lat, tier: mappedTier)
+        }
 
         // v24.0.0：解除旧版 320 硬封顶，按动态目标州数自动释放全部匹配时代府州治所与全球名城锚点！
         let softCap = max(96, min(2400, effTarget))

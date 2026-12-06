@@ -19,7 +19,7 @@ struct FinanceOverview: Decodable {
     // v38.0.8 / v38.0.9 宏观经济四维拆账、通胀、劳力动员与海疆海峡指标
     var agriculture: Double? = nil; var industry: Double? = nil; var commerce: Double? = nil; var maritime: Double? = nil
     var straitTolls: Double? = nil; var raidingPrize: Double? = nil
-    var inflation: Double? = nil; var purchasingPower: Double? = nil
+    var priceIndex: Double? = nil; var purchasingPower: Double? = nil
     var mobilizationPct: Double? = nil; var workforceEff: Double? = nil
     var creditRating: String? = nil
     var industrialMode: String? = nil; var industrialModeName: String? = nil
@@ -59,7 +59,7 @@ struct FinanceSection: View {
                         let straitNote = (f.straitTolls ?? 0) > 0 ? "（含海峡税 +\(Int(f.straitTolls ?? 0))）" : ""
                         AlignedMetaRow(label: "海疆与海峡收益", value: "+\(Int(sea).formatted()) 金\(straitNote)", icon: .anchor, valueColor: Theme.jade)
                     }
-                    if let inf = f.inflation {
+                    if let inf = f.priceIndex {
                         Divider2()
                         let pp = f.purchasingPower ?? 1.0
                         AlignedMetaRow(

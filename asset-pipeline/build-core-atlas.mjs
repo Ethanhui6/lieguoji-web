@@ -64,8 +64,10 @@ function parseLGHS(buf) {
   return { cellCount, scenarios };
 }
 
-function selectStrategicAnchors(regionMeta, cities) {
+function selectStrategicAnchors(scenarioId, regionMeta, cities) {
   if (!regionMeta || !Array.isArray(cities)) return [];
+  const onlyJapan = regionMeta.name === 'japan_detail' || scenarioId === 'sengoku_1560';
+  const onlyChinaCore = regionMeta.name === 'huaxia';
   const inBox = cities.filter(
     (c) =>
       c &&
@@ -73,6 +75,8 @@ function selectStrategicAnchors(regionMeta, cities) {
       c.n.length > 0 &&
       Number.isFinite(c.lon) &&
       Number.isFinite(c.lat) &&
+      (!onlyJapan || String(c.iso || '').toUpperCase() === 'JP') &&
+      (!onlyChinaCore || ['CN', 'TW', 'HK', 'MO'].includes(String(c.iso || '').toUpperCase())) &&
       c.lon >= regionMeta.lonMin &&
       c.lon <= regionMeta.lonMax &&
       c.lat >= regionMeta.latMin &&
@@ -110,7 +114,7 @@ if (bmCells !== scCells) {
 const bmByName = new Map(basemaps.map((b) => [b.name, b]));
 const enrichedScenarios = scenarios.map((sc) => ({
   ...sc,
-  anchors: selectStrategicAnchors(bmByName.get(sc.region), citiesRaw),
+  anchors: selectStrategicAnchors(sc.id, bmByName.get(sc.region), citiesRaw),
 }));
 
 const outBuf = encodeLGG2({

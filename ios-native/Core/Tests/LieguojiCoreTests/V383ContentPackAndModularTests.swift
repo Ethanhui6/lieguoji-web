@@ -1,0 +1,162 @@
+import XCTest
+import Foundation
+@testable import LieguojiCore
+
+final class V383ContentPackAndModularTests: XCTestCase {
+
+    override func tearDown() {
+        ContentPackRuntime.resetModPacks()
+        super.tearDown()
+    }
+
+    // MARK: - 38.2.2 LGCP Binary Container & FIPS 180-4 SHA-256 Integrity
+
+    func testLGCPBinaryEncodeDecodeRoundTripAndTamperRejection() throws {
+        let sample = #"{"packVersion":1,"packId":"unit_test_pack","note":"列国纪内容包测试数据重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复重复"}"#
+        let rawJSON = Data(sample.utf8)
+
+        for compress in [false, true] {
+            let encoded = ContentPackRuntime.encodePack(
+                kind: "events",
+                packId: "unit_test_pack",
+                jsonData: rawJSON,
+                compress: compress
+            )
+            XCTAssertEqual(Array(encoded.prefix(4)), ContentPackRuntime.magic)
+            let decoded = try ContentPackRuntime.decodePack(encoded)
+            XCTAssertEqual(decoded.header.version, ContentPackRuntime.formatVersion)
+            XCTAssertEqual(decoded.header.kind, "events")
+            XCTAssertEqual(decoded.header.packId, "unit_test_pack")
+            XCTAssertEqual(decoded.header.sha256Hex.count, 64)
+            XCTAssertEqual(decoded.jsonData, rawJSON)
+
+            // 篡改负载任意 1 bit 必须立刻触发 SHA-256 校验失败
+            var tampered = encoded
+            tampered[30] ^= 0x01
+            XCTAssertThrowsError(try ContentPackRuntime.decodePack(tampered)) { err in
+                XCTAssertEqual(err as? ContentPackRuntime.LoadError, .checksumMismatch)
+            }
+        }
+
+        // 破坏魔数必须立刻触发 invalidMagic
+        var badMagic = ContentPackRuntime.encodePack(kind: "events", packId: "bad", jsonData: Data("{}".utf8))
+        badMagic[0] = 0x00
+        XCTAssertThrowsError(try ContentPackRuntime.decodePack(badMagic)) { err in
+            XCTAssertEqual(err as? ContentPackRuntime.LoadError, .invalidMagic)
+        }
+    }
+
+    // MARK: - 38.2.3 Official historical_events_v1.lgcp Exact Parity & DAG Audit
+
+    func testOfficialHistoricalEventsLGCPExactParityAndZeroDAGErrors() {
+        let url = ContentPackRuntime.resolvePackURL(named: "historical_events_v1.lgcp")
+        XCTAssertNotNil(url, "必须能够从 Bundle.module / Bundle.main / 内容包目录自动定位 historical_events_v1.lgcp")
+
+        let loaded = ContentPackRuntime.loadOfficialEventsPack()
+        XCTAssertEqual(loaded.core.count, 435, "核心与扩充历史事件包必须完整载入 435 条事件")
+        XCTAssertEqual(loaded.v23.count, 40, "V23 旗舰剧本扩展事件必须完整载入 40 条事件")
+
+        let report = HistoricalEvents.validateCatalog()
+        XCTAssertEqual(report.totalEvents, 499, "全库事件总数应与重构前完全一致（435 + 40 + 24 = 499）")
+        XCTAssertTrue(report.isValid, "DAG 静态校验存在错误：\(report.errors)")
+        XCTAssertEqual(report.errors.count, 0)
+        XCTAssertEqual(report.warnings.count, 0, "DAG 静态校验存在警告：\(report.warnings)")
+    }
+
+    // MARK: - 38.2.4 Official historical_roster_v1.lgcp Exact 12 Scenarios & Leaders
+
+    func testOfficialHistoricalRosterLGCPExact12ScenariosAndKeyLeaders() {
+        let url = ContentPackRuntime.resolvePackURL(named: "historical_roster_v1.lgcp")
+        XCTAssertNotNil(url, "必须能够自动定位 historical_roster_v1.lgcp")
+
+        let all = HistoricalRoster.scenarios
+        XCTAssertEqual(all.count, 12, "必须包含全部 12 部官方历史剧本名录")
+        let totalNations = all.values.reduce(0) { $0 + $1.count }
+        XCTAssertEqual(totalNations, 183)
+
+        XCTAssertEqual(all["zhanguo_260bce"]?.count, 10)
+        XCTAssertEqual(all["sengoku_1560"]?.count, 24)
+        XCTAssertEqual(all["ww2_europe_1939"]?.count, 27)
+        XCTAssertEqual(all["ww2_eve_1936"]?.count, 28)
+
+        // 核对跨时代关键史实人物与 1936 衍生覆写无损一致
+        XCTAssertEqual(HistoricalRoster.nationRoster(scenarioId: "zhanguo_260bce", nationIndex: 0)?.founder.name, "嬴稷")
+        XCTAssertEqual(HistoricalRoster.nationRoster(scenarioId: "sengoku_1560", nationIndex: 0)?.founder.name, "织田信长")
+        XCTAssertEqual(HistoricalRoster.nationRoster(scenarioId: "ww2_eve_1936", nationIndex: 0)?.power.startingArmies, 15)
+        XCTAssertEqual(HistoricalRoster.nationRoster(scenarioId: "ww2_eve_1936", nationIndex: 2)?.notables.first?.name, "斯坦利·鲍德温")
+        XCTAssertEqual(HistoricalRoster.nationRoster(scenarioId: "ww2_eve_1936", nationIndex: 3)?.founder.name, "莱昂·布鲁姆")
+        XCTAssertEqual(HistoricalRoster.nationRoster(scenarioId: "ww2_eve_1936", nationIndex: 6)?.founder.name, "曼努埃尔·阿萨尼亚")
+        XCTAssertEqual(HistoricalRoster.nationRoster(scenarioId: "ww2_eve_1936", nationIndex: 15)?.founder.name, "穆斯塔法·凯末尔")
+        XCTAssertEqual(HistoricalRoster.nationRoster(scenarioId: "ww2_eve_1936", nationIndex: 23)?.founder.name, "库尔特·许士尼格")
+        XCTAssertEqual(HistoricalRoster.nationRoster(scenarioId: "ww2_eve_1936", nationIndex: 24)?.founder.name, "爱德华·贝奈斯")
+        XCTAssertEqual(HistoricalRoster.nationRoster(scenarioId: "coldwar_1950", nationIndex: 7)?.founder.name, "贾瓦哈拉尔·尼赫鲁")
+        XCTAssertEqual(HistoricalRoster.nationRoster(scenarioId: "coldwar_1950", nationIndex: 8)?.fixedEraName, "昭和")
+    }
+
+    // MARK: - 38.2.5 Unified Player Mod .lgcp Install & Service RPC
+
+    func testUnifiedPlayerModLGCPInstallAndReset() throws {
+        defer { ContentPackRuntime.resetModPacks() }
+
+        let modEventPack = HistoricalEvents.ExternalEventPack(
+            packVersion: 1,
+            packId: "player_mod_test_383",
+            events: [
+                HistoricalEvents.ExternalEventRule(
+                    id: "mod_383_custom_treaty",
+                    scenarioIds: ["zhanguo_260bce"],
+                    triggerYear: -258,
+                    triggerMonth: 6,
+                    minDay: 30,
+                    title: "玩家模组测试盟约",
+                    headline: "工坊 LGCP 内容包热加载验证",
+                    dateLabel: "前258年夏",
+                    body: "验证官方与玩家 Mod 共享同一套 LGCP 二进制内容包引擎。",
+                    effectSummary: "秦国国库小幅充实",
+                    illustration: "diplomacy",
+                    actorSpecId: "qin",
+                    targetSpecId: "zhao",
+                    choices: [
+                        HistoricalEvents.Choice(title: "接受模组事件", subtitle: "史实", isHistorical: true, effectCode: "gold:qin:200")
+                    ],
+                    requiresEvent: nil,
+                    forbidsEvent: nil,
+                    requireAtWar: nil,
+                    requireAtPeace: nil,
+                    minPowerRatio: nil,
+                    maxTargetControlRatio: nil,
+                    conditions: [.init(type: "nationAlive", specId: "qin")],
+                    obsoleteIf: nil,
+                    maxYear: -245,
+                    allowDeadTarget: nil
+                )
+            ]
+        )
+        let evJSON = try JSONEncoder().encode(modEventPack)
+        let evLGCP = ContentPackRuntime.encodePack(kind: "events", packId: "player_mod_test_383", jsonData: evJSON, compress: true)
+
+        let svc = EngineService()
+        let rpcReply = svc.handle("installContentPack", [:], payload: evLGCP)
+        XCTAssertTrue(rpcReply.ok, "installContentPack RPC 应成功载入合法 LGCP 模组包: \(rpcReply.reason)")
+        XCTAssertNotNil(HistoricalEvents.eventById["mod_383_custom_treaty"])
+        XCTAssertEqual(HistoricalEvents.allEvents.count, 500)
+
+        let statsReply = svc.handle("contentPackStats", [:], payload: nil)
+        XCTAssertTrue(statsReply.ok)
+        let stats = try JSONDecoder().decode(ContentPackRuntime.RuntimeStats.self, from: statsReply.data ?? Data())
+        XCTAssertEqual(stats.installedMods.count, 1)
+        XCTAssertEqual(stats.installedMods.first?.packId, "player_mod_test_383")
+
+        ContentPackRuntime.resetModPacks()
+        XCTAssertNil(HistoricalEvents.eventById["mod_383_custom_treaty"])
+        XCTAssertEqual(HistoricalEvents.allEvents.count, 499)
+    }
+
+    // MARK: - 38.3.0 Protocol Alignment
+
+    func testEngineProtocolVersionV383() {
+        XCTAssertGreaterThanOrEqual(EngineProtocolVersion.protocolRevision, 40)
+        XCTAssertEqual(EngineProtocolVersion.serverEngineBuild, 255)
+        XCTAssertEqual(EngineProtocolVersion.serverVersionTag, "lieguoji-server/v38.3")
+    }
+}

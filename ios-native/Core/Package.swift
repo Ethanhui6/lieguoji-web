@@ -10,7 +10,12 @@ let package = Package(
         .executable(name: "LieguojiBench", targets: ["LieguojiBench"]),
     ],
     targets: [
-        .target(name: "LieguojiCore"),
+        .target(
+            name: "LieguojiCore",
+            resources: [
+                .copy("Resources/ContentPacks"),
+            ]
+        ),
         // 远程计算: the simulation on a computer, the phone only draws (built for Windows by CI).
         .executableTarget(name: "LieguojiServer", dependencies: ["LieguojiCore"]),
         // 离线确定性性能基准 CLI（M1-01）：分段量化 ms/day 与各子系统耗时占比。

@@ -1044,6 +1044,12 @@ public final class EngineService {
             let unpacked = WireCodec.decompressIfNeeded(rawPayload)
             let res = HistoricalScenarios.loadExternalScenarioPack(jsonData: unpacked)
             return Reply(ok: res.ok, reason: res.reason, data: try? JSONEncoder().encode(res))
+        case "installContentPack":
+            guard let rawPayload = payload else { return Reply(ok: false, reason: "LGCP 内容包数据缺失。") }
+            let res = ContentPackRuntime.installModPack(rawPayload)
+            return Reply(ok: res.ok, reason: res.reason, data: res.info.flatMap { try? JSONEncoder().encode($0) })
+        case "contentPackStats":
+            return Reply(ok: true, reason: "", data: try? JSONEncoder().encode(ContentPackRuntime.stats()))
         case "validateEventsCatalog":
             let report = HistoricalEvents.validateCatalog()
             return Reply(ok: report.isValid, reason: report.isValid ? "DAG 静态校验通过" : "存在 \(report.errors.count) 处校验错误", data: try? JSONEncoder().encode(report))

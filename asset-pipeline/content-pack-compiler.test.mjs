@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { encodeLGCP, decodeLGCP, extractEventsFromSwiftSource } from './content-pack-compiler.mjs';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+test('encodeLGCP and decodeLGCP round-trip with SHA-256 integrity and tamper rejection', () => {
+  const payload = {
+    packVersion: 1,
+    packId: 'test_mod_v1',
+    events: [{ id: 'ev_1', title: '测试事件', triggerYear: 1936 }],
+  };
+  const { buffer, sha256 } = encodeLGCP({ kind: 'events', packId: 'test_mod_v1', payloadObject: payload });
+  assert.equal(buffer.subarray(0, 4).toString('ascii'), 'LGCP');
+  assert.equal(sha256.length, 64);
+
+  const decoded = decodeLGCP(buffer);
+  assert.equal(decoded.kind, 'events');
+  assert.equal(decoded.packId, 'test_mod_v1');
+  assert.equal(decoded.sha256, sha256);
+  assert.deepEqual(decoded.payload, payload);
+
+  // Flip 1 bit inside payload and confirm SHA-256 strictly rejects tampered pack
+  const tampered = Buffer.from(buffer);
+  tampered[35] ^= 0x01;
+  assert.throws(() => decodeLGCP(tampered), /SHA-256/);
+});
+
+test('bundled official historical_events_v1.lgcp and historical_roster_v1.lgcp decode cleanly and match manifest', () => {
+  const packsDir = path.join(REPO_ROOT, 'ios-native', 'Resources', 'ContentPacks');
+  const spmPacksDir = path.join(REPO_ROOT, 'ios-native', 'Core', 'Sources', 'LieguojiCore', 'Resources', 'ContentPacks');
+  const manifest = JSON.parse(fs.readFileSync(path.join(packsDir, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.format, 'LGCP');
+  assert.equal(manifest.packs.length, 2);
+
+  for (const entry of manifest.packs) {
+    const appBuf = fs.readFileSync(path.join(packsDir, entry.file));
+    const spmBuf = fs.readFileSync(path.join(spmPacksDir, entry.file));
+    assert.ok(appBuf.equals(spmBuf), `SPM 与 App 包内 ${entry.file} 必须逐字节一致`);
+    const decoded = decodeLGCP(appBuf);
+    assert.equal(decoded.sha256, entry.sha256);
+    assert.equal(decoded.kind, entry.kind);
+    if (entry.kind === 'events') {
+      assert.equal(decoded.payload.coreEvents.length, 435);
+      assert.equal(decoded.payload.v23Events.length, 40);
+    } else if (entry.kind === 'roster') {
+      assert.equal(Object.keys(decoded.payload.scenarios).length, 12);
+      assert.equal(decoded.payload.scenarios.ww2_eve_1936.length, 28);
+      assert.equal(decoded.payload.scenarios.sengoku_1560.length, 24);
+    }
+  }
+});
+
+test('extractEventsFromSwiftSource parses nested EventCondition AST losslessly', () => {
+  const sample = `
+    EventSpec(
+      id: "sample_ev",
+      scenarioIds: ["ww2_europe_1939"],
+      triggerYear: 1940, triggerMonth: 5, minDay: 20,
+      title: "测试战役", headline: "副标题", dateLabel: "1940年5月",
+      body: "正文", effectSummary: "效果", illustration: "diplomacy",
+      actorSpecId: "germany", targetSpecId: "france",
+      choices: [
+        Choice(title: "出击", subtitle: "史实", isHistorical: true, effectCode: "war:germany:france")
+      ],
+      requireAtWar: ("germany", "france"),
+      conditions: [.allOf([.atWar("germany", "france"), .occupiedRatio(attackerSpec: "germany", victimSpec: "france", minRatio: 0.25)])],
+      maxYear: 1944,
+      allowDeadTarget: true
+    )
+  `;
+  const [ev] = extractEventsFromSwiftSource(sample);
+  assert.equal(ev.id, 'sample_ev');
+  assert.deepEqual(ev.requireAtWar, ['germany', 'france']);
+  assert.equal(ev.conditions[0].type, 'allOf');
+  assert.equal(ev.conditions[0].children[1].minRatio, 0.25);
+  assert.equal(ev.allowDeadTarget, true);
+});

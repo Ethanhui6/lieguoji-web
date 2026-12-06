@@ -13,6 +13,7 @@ WORKDIR /app
 COPY --from=builder /src/LieguojiServer /app/LieguojiServer
 COPY ios-native/Resources/HistoricalAtlas /app/HistoricalAtlas
 COPY ios-native/Resources/Catalog /app/Catalog
+COPY ios-native/Resources/ContentPacks /app/ContentPacks
 COPY ios-native/Resources/World/cultures.json /app/World/cultures.json
 RUN mkdir -p /data/saves
 ENV LGJ_PORT=8765 \
@@ -22,6 +23,7 @@ ENV LGJ_PORT=8765 \
     LGJ_MAX_KBPS=2480 \
     LGJ_ATLAS_DIR=/app/HistoricalAtlas \
     LGJ_CATALOG_DIR=/app \
+    LGJ_CONTENT_PACKS_DIR=/app/ContentPacks \
     LGJ_DATA_DIR=/data/saves \
     LGJ_DISABLE_RELAY=1 \
     LGJ_NO_STARTUP=1

@@ -193,3 +193,30 @@ final class MapOverlayStore {
         activeTradeRouteCount = 0
     }
 }
+
+/// 8. v38.2.6 山河回放隔离 Store（移除 GameModel 9 个 `@Published replay*`，30Hz 回放拖轴仅刷新回放叠层，0 次连带全屏重绘）。
+@MainActor
+@Observable
+final class ReplayHUDStore {
+    var active: Bool = false
+    var timelineData: ReplayTimelineData? = nil
+    var index: Int = 0
+    var playing: Bool = false
+    var reversing: Bool = false
+    var speed: Int = 1
+    var loop: Bool = false
+    var autoFocus: Bool = false
+    var comparingOpening: Bool = false
+
+    func reset() {
+        active = false
+        timelineData = nil
+        index = 0
+        playing = false
+        reversing = false
+        speed = 1
+        loop = false
+        autoFocus = false
+        comparingOpening = false
+    }
+}

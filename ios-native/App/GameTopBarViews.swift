@@ -1,0 +1,920 @@
+import SwiftUI
+import CoreText
+import UniformTypeIdentifiers
+import LieguojiCore
+
+struct GameTopChrome: View {
+    @ObservedObject var model: GameModel
+    @ObservedObject var controller: MapController
+    let landscape: Bool
+    let barHeight: CGFloat
+    let hudVisible: Bool
+    let hiddenByMode: Bool
+    let leadSafe: CGFloat
+    let trailSafe: CGFloat
+    let panel: Panel?
+    @Binding var viewsOpen: Bool
+    @Binding var cleanMap: Bool
+    @Binding var weatherDrawerOpen: Bool
+    let marchRetreat: Bool
+    @Binding var rtsDefend: Bool
+    let show: (Panel) -> Void
+    let say: (String) -> Void
+
+    private var hasWeather: Bool { !(model.state?.weatherZones?.isEmpty ?? true) }
+    private var hasBanner: Bool {
+        controller.marchingArmy != nil || controller.marchingFleet != nil ||
+        controller.paintNation != nil || controller.pickPrompt != nil ||
+        !controller.groupArmies.isEmpty || (hudVisible && model.hasAnyControlGroup)
+    }
+    private var showOnlineSignalPill: Bool {
+        hudVisible && !viewsOpen
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            GameTopBar(
+                model: model,
+                controller: controller,
+                landscape: landscape,
+                panel: panel,
+                barHeight: barHeight,
+                trailInset: trailSafe,
+                viewsOpen: $viewsOpen,
+                weatherDrawerOpen: $weatherDrawerOpen,
+                cleanMap: $cleanMap,
+                show: show,
+                say: say
+            )
+            .offset(y: hudVisible ? 0 : -72)
+            .scaleEffect(hudVisible ? 1 : 0.96, anchor: .top)
+            .opacity(hudVisible ? 1 : 0)
+            .allowsHitTesting(hudVisible)
+            .animation(GameView.hudSpring, value: hudVisible)
+
+            // v38.0.1 顶栏防叠罗汉（严格 ≤ 2 层）：按优先级仅显示 1 条二级悬浮条，把大面积战区还给地图！
+            // 优先级：1. 待批历史奏折 → 2. 自动重连横幅 → 3. 军事/编辑操作横幅 → 4. 历史快讯条 → 5. 天气/在线状态胶囊条
+            if let minimized = model.pendingHistoricalModal, model.eventModalMinimized {
+                MinimizedHistoricalEventBanner(
+                    modal: minimized,
+                    onRestore: {
+                        model.restoreHistoricalEventModal()
+                    },
+                    onLocate: {
+                        if let pIdx = minimized.focusProvince { controller.fly(to: pIdx) }
+                    }
+                )
+                .padding(.leading, leadSafe)
+                .padding(.trailing, trailSafe)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            } else if model.remoteReconnecting {
+                GameReconnectBanner(
+                    model: model,
+                    leadInset: leadSafe,
+                    trailInset: trailSafe,
+                    say: say
+                )
+                .transition(.move(edge: .top).combined(with: .opacity))
+            } else if hasBanner {
+                GameActionBanners(
+                    model: model,
+                    controller: controller,
+                    barHeight: barHeight,
+                    leadInset: leadSafe,
+                    trailInset: trailSafe,
+                    marchRetreat: marchRetreat,
+                    rtsDefend: $rtsDefend,
+                    say: say
+                )
+            } else if hudVisible, let express = model.expressEventToast, model.pendingHistoricalModal == nil {
+                HistoricalExpressBanner(
+                    modal: express,
+                    onTapOpen: {
+                        GameFeel.shared.tap()
+                        if let pIdx = express.focusProvince { controller.fly(to: pIdx) }
+                        model.expressEventToast = nil
+                        model.eventModalMinimized = false
+                        model.controller.modalOpen = true
+                        model.pendingHistoricalModal = express
+                    },
+                    onDismiss: {
+                        GameFeel.shared.tap()
+                        model.expressEventToast = nil
+                    }
+                )
+                .padding(.leading, leadSafe)
+                .padding(.trailing, trailSafe)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            } else if (hudVisible && hasWeather) || showOnlineSignalPill {
+                HStack(alignment: .center, spacing: 6) {
+                    if hudVisible && hasWeather {
+                        GameWeatherOverflowBar(
+                            model: model,
+                            controller: controller,
+                            weatherDrawerOpen: $weatherDrawerOpen,
+                            say: say
+                        )
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                    Spacer(minLength: 4)
+                    HStack(spacing: 5) {
+                        if showOnlineSignalPill && !controller.activeHistoricalRegion.isEmpty {
+                            GameEventControlPill(model: model, say: say)
+                                .transition(.scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity))
+                        }
+                        if showOnlineSignalPill {
+                            GameOnlineSignalPill(model: model, say: say)
+                                .transition(.scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity))
+                        }
+                    }
+                    .layoutPriority(2)
+                }
+                .padding(.leading, leadSafe)
+                .padding(.trailing, trailSafe)
+            }
+        }
+        .animation(Motion.panel, value: panel?.id)
+        .animation(GameView.hudSpring, value: model.remoteReconnecting)
+        .animation(GameView.hudSpring, value: model.remoteOfflineManual)
+        .animation(GameView.hudSpring, value: model.remoteAddress != nil)
+        .animation(GameView.hudSpring, value: model.eventModalMinimized)
+        .animation(GameView.hudSpring, value: model.expressEventToast?.id)
+        .opacity(hiddenByMode ? 0 : 1)
+        .allowsHitTesting(!hiddenByMode)
+    }
+}
+
+/// 严苛零碰撞顶部状态栏：竖屏 38pt 紧凑等高，横屏 36pt 等高。
+struct GameTopBar: View {
+    @ObservedObject var model: GameModel
+    @ObservedObject var controller: MapController
+    let landscape: Bool
+    let panel: Panel?
+    let barHeight: CGFloat
+    let trailInset: CGFloat
+    @Binding var viewsOpen: Bool
+    @Binding var weatherDrawerOpen: Bool
+    @Binding var cleanMap: Bool
+    let show: (Panel) -> Void
+    let say: (String) -> Void
+
+    private var compactDateText: String {
+        model.state?.pureDateText ?? ""
+    }
+
+    var body: some View {
+        let h = barHeight
+        let tightLandscape = landscape && panel != nil
+        let hasWars = (model.state?.wars.count ?? 0) > 0
+        let hasWT = (model.state?.worldTension ?? 0) > 0
+        let tightPortrait = !landscape && (hasWars || hasWT)
+        let toolW: CGFloat = tightLandscape ? 29 : (tightPortrait ? 31 : (landscape ? 33 : 34))
+        let rtsActive = controller.boxSelecting || !controller.groupArmies.isEmpty
+
+        HStack(spacing: (tightLandscape || tightPortrait) ? 5 : 7) {
+            GameTopDateCapsule(
+                model: model,
+                compactDateText: compactDateText,
+                tightLandscape: tightLandscape,
+                tightPortrait: tightPortrait,
+                landscape: landscape,
+                height: h,
+                show: show
+            )
+            .layoutPriority(1)
+
+            if landscape {
+                GameTransportPill(model: model, landscape: true)
+                    .padding(.horizontal, 4)
+                    .frame(height: h)
+                    .glass(Capsule())
+                    .layoutPriority(2)
+            }
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 0) {
+                GameTopToolButton(glyph: viewsOpen ? .close : .views, active: viewsOpen, landscape: landscape, width: toolW, height: h) {
+                    withAnimation(Motion.panel) { viewsOpen.toggle(); weatherDrawerOpen = false }
+                }
+                GameToolDivider()
+                GameTopToolButton(glyph: rtsActive ? .close : .command, active: rtsActive, landscape: landscape, width: toolW, height: h) {
+                    if rtsActive {
+                        controller.boxSelecting = false
+                        controller.clearGroupSelection()
+                        model.refreshArmies()
+                    } else {
+                        controller.boxSelecting = true
+                        say("即时战略：在地图上拖出方框选择军队")
+                    }
+                }
+                GameToolDivider()
+                GameTopToolButton(glyph: .eye, active: false, landscape: landscape, width: toolW, height: h) {
+                    withAnimation(GameView.hudSpring) { cleanMap = true; viewsOpen = false; weatherDrawerOpen = false }
+                }
+                GameToolDivider()
+                GameTopToolButton(glyph: .menu, active: panel == .menu, landscape: landscape, width: toolW, height: h) {
+                    show(.menu)
+                }
+            }
+            .padding(.horizontal, 4)
+            .frame(height: h)
+            .glass(Capsule())
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(3)
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, trailInset)
+        .padding(.top, landscape ? 3 : 4)
+    }
+}
+
+struct GameTopDateCapsule: View {
+    /// v16.2.0：取消对单体 GameModel 的 @ObservedObject 全树订阅，改为精准追踪 @Observable HUDClockStore 字段。
+    let model: GameModel
+    let compactDateText: String
+    let tightLandscape: Bool
+    let tightPortrait: Bool
+    let landscape: Bool
+    let height: CGFloat
+    let show: (Panel) -> Void
+
+    var body: some View {
+        let clock = model.hudClock
+        let dateShown = clock.dateText.isEmpty ? compactDateText : clock.dateText
+        let cramped = tightLandscape || tightPortrait
+        HStack(alignment: .center, spacing: cramped ? 3.5 : 6) {
+            Button {
+                GameFeel.shared.tap()
+                show(.chronicle)
+            } label: {
+                HStack(alignment: .center, spacing: cramped ? 3.5 : 5) {
+                    Circle()
+                        .fill(clock.playing ? Theme.seal : Theme.ink2.opacity(0.42))
+                        .frame(width: 5.5, height: 5.5)
+                        .animation(Motion.panel, value: clock.playing)
+                    // v16.1.0：移除贪婪的 maxWidth: 162（消除横屏巨幅空白），并赋予最高排版优先级+适度缩放，彻底根治竖屏日期被挤压成「1…」「4年…」！
+                    Text(dateShown)
+                        .font(cramped ? Theme.sans(12.0) : Theme.sans(13.5))
+                        .foregroundStyle(Theme.ink)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.74)
+                        .fixedSize(horizontal: true, vertical: false)
+                    if !dateShown.isEmpty {
+                        GameSeasonBadge(month: clock.month, tight: cramped)
+                    }
+                }
+                .frame(height: height)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            .layoutPriority(2)
+
+            if clock.warCount > 0 {
+                Rectangle().fill(Theme.ink.opacity(0.15)).frame(width: 0.75, height: 13)
+                Button {
+                    GameFeel.shared.tap()
+                    MilitarySheet.openOn = "wars"
+                    show(.military)
+                } label: {
+                    WarCount(count: clock.warCount, compact: true)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(height: height)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .transition(.scale(scale: 0.86).combined(with: .opacity))
+            }
+
+            if clock.worldTension > 0 {
+                let wt = clock.worldTension
+                let wtColor: Color = wt >= 60 ? Theme.seal : (wt >= 25 ? Theme.gold : Theme.ink2)
+                Rectangle().fill(Theme.ink.opacity(0.15)).frame(width: 0.75, height: 13)
+                Button {
+                    GameFeel.shared.tap()
+                    show(.diplomacy)
+                } label: {
+                    HStack(spacing: 2) {
+                        Circle().fill(wtColor).frame(width: 4.5, height: 4.5)
+                        Text(cramped ? "\(wt)%" : "危\(wt)%")
+                            .font(Theme.sans(cramped ? 10.0 : 10.5, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(wtColor)
+                    }
+                    .padding(.horizontal, cramped ? 4.5 : 5.5)
+                    .padding(.vertical, 2)
+                    .background(wtColor.opacity(0.11), in: Capsule())
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(height: height)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .transition(.scale(scale: 0.86).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, cramped ? 7.5 : 10)
+        .frame(height: height)
+        .glass(Capsule())
+        .animation(Motion.panel, value: clock.warCount > 0)
+        .animation(Motion.panel, value: clock.worldTension > 0)
+    }
+}
+
+/// 宋版宣纸三格网游信号强度微标（纯矢量无离屏开销）。
+struct OnlineSignalBars: View {
+    let bars: Int
+    let activeColor: Color
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 1.8) {
+            ForEach(0..<3, id: \.self) { idx in
+                let lit = idx < bars
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(lit ? activeColor : Theme.ink.opacity(0.18))
+                    .frame(width: 2.3, height: CGFloat(4.5 + Double(idx) * 2.8))
+            }
+        }
+        .frame(height: 11, alignment: .bottom)
+        .accessibilityHidden(true)
+    }
+}
+
+/// v16.0.0 钢铁雄心级历史走向一键切换胶囊（仅历史剧本可见，局内随时秒切「亲手抉择 ↔ 史实自动 ↔ 自由演义」）。
+struct GameEventControlPill: View {
+    @ObservedObject var model: GameModel
+    let say: (String) -> Void
+
+    private var label: String {
+        switch model.activeEventControl {
+        case "decide": return "亲手抉择"
+        case "random": return "自由演义"
+        default: return "史实自动"
+        }
+    }
+
+    private var dotColor: Color {
+        switch model.activeEventControl {
+        case "decide": return Theme.seal
+        case "random": return Theme.gold
+        default: return Theme.ink2
+        }
+    }
+
+    var body: some View {
+        Button {
+            GameFeel.shared.tap()
+            let next: String = {
+                switch model.activeEventControl {
+                case "decide": return "historical"
+                case "historical": return "random"
+                default: return "decide"
+                }
+            }()
+            Task {
+                await model.setEventControl(next)
+                say(next == "decide" ? "历史事件：亲手抉择（钢铁雄心模式）" : (next == "historical" ? "历史事件：按史实自动推进" : "历史事件：列国自由演义"))
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 5.5, height: 5.5)
+                Text(label)
+                    .font(Theme.sans(11))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+            }
+            .padding(.horizontal, 8.5)
+            .frame(height: 28)
+            .background(Theme.paperLight.opacity(0.95), in: Capsule())
+            .overlay(Capsule().strokeBorder(dotColor.opacity(0.36), lineWidth: 0.75))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
+/// 战局内常驻云服信号与延迟胶囊：
+/// - 在线态显示实时 `云服 XXms`，点按打开「云服推流线路与延迟」面板；
+/// - 重连态显示 `重连中…`，离线/未连接态显示 `本机 0ms`。
+struct GameOnlineSignalPill: View {
+    /// v16.2.0：仅订阅 @Observable CloudLinkStore 细粒度字段，彻底免受游戏推演广播影响。
+    let model: GameModel
+    let say: (String) -> Void
+    @State private var routeSheetOpen = false
+
+    private var cloud: CloudLinkStore { model.cloudLink }
+
+    private var signalStrength: (bars: Int, color: Color) {
+        guard cloud.address != nil else {
+            if cloud.reconnecting { return (1, Theme.seal) }
+            if !cloud.offlineManual { return (1, Theme.gold) }
+            return (3, Theme.jade)
+        }
+        guard let rtt = cloud.rttMs else { return (3, Theme.jade) }
+        if rtt < 120 { return (3, Theme.jade) }
+        if rtt < 320 { return (2, Theme.jade) }
+        if rtt < 650 { return (2, Theme.gold) }
+        return (1, Theme.gold)
+    }
+
+    private var pillLabel: String {
+        if cloud.address != nil {
+            if cloud.probingRoutes { return "测速…" }
+            if let rtt = cloud.rttMs { return "云服 \(rtt)ms" }
+            return "云服在线"
+        }
+        if cloud.reconnecting {
+            return "重连中…"
+        }
+        if !cloud.offlineManual {
+            return "云服待命"
+        }
+        return "本机 0ms"
+    }
+
+    var body: some View {
+        let connected = cloud.address != nil
+        let sig = signalStrength
+        Button {
+            GameFeel.shared.tap()
+            routeSheetOpen = true
+            Task { await model.probeAllRoutes() }
+        } label: {
+            HStack(spacing: 4.5) {
+                Circle()
+                    .fill(sig.color)
+                    .frame(width: 5.5, height: 5.5)
+                if connected {
+                    OnlineSignalBars(bars: sig.bars, activeColor: sig.color)
+                }
+                Text(pillLabel)
+                    .font(Theme.sans(11))
+                    .foregroundStyle(Theme.ink)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.76)
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 28)
+            .background(Theme.paperLight.opacity(0.95), in: Capsule())
+            .overlay(Capsule().strokeBorder(sig.color.opacity(0.38), lineWidth: 0.75))
+            .overlay(Capsule().inset(by: 2).strokeBorder(Theme.hairline, lineWidth: 0.45))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+        .sheet(isPresented: $routeSheetOpen) {
+            ComputeRouteSheet(model: model, say: say, onClose: { routeSheetOpen = false })
+                .presentationDetents([.medium, .fraction(0.82)])
+                .presentationCornerRadius(Theme.Control.cornerSheet)
+                .presentationBackground { MemorialPaper() }
+                .presentationDragIndicator(.hidden)
+                .font(Theme.section)
+        }
+    }
+}
+
+/// 轻量宋韵「算力引擎与推流线路」面板：默认本机 Apple Silicon 0ms 原生演算，支持 1 键无缝切换广州云服/局域网电脑。
+struct ComputeRouteSheet: View {
+    @ObservedObject var model: GameModel
+    let say: (String) -> Void
+    let onClose: () -> Void
+    @State private var switchingId: String? = nil
+
+    private func rttStyle(_ route: ComputeRouteInfo) -> (text: String, color: Color, bars: Int) {
+        guard let ms = route.rttMs else {
+            if model.probingRoutes { return ("测速中", Theme.ink2, 0) }
+            if route.id == "lan-udp" { return ("未发现电脑端", Theme.ink2, 0) }
+            return ("超时", Theme.seal, 0)
+        }
+        if ms < 85 { return ("\(ms)ms", Theme.jade, 3) }
+        if ms < 180 { return ("\(ms)ms", Theme.gold, 2) }
+        return ("\(ms)ms", Theme.seal, 1)
+    }
+
+    private var statusSubtitle: String {
+        if model.remoteAddress != nil {
+            let transport = model.remoteTransport.isEmpty ? "九州云服 v20" : model.remoteTransport
+            let rttPart = model.remoteRTTMs.map { " · \($0)ms" } ?? ""
+            return "当前云端推流：\(transport)\(rttPart) · 断线不跳时间"
+        }
+        if model.remoteReconnecting {
+            return "正在自动多端口续连云服 v20（进度已锁定不回退）"
+        }
+        if !model.remoteOfflineManual {
+            return "云服待命中（已锁定当前进度，点下方一键接入最快专线）"
+        }
+        return "当前：本机 Apple Silicon 0ms 推演（离线单机）"
+    }
+
+    var body: some View {
+        let cloudRoutes = model.computeRoutes.filter { $0.id != "lan-udp" }
+        let lanRoutes = model.computeRoutes.filter { $0.id == "lan-udp" }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                SheetHeader(title: "算力引擎与推流线路", subtitle: statusSubtitle, seal: "算")
+
+                // v12.0.0 内联清晰错误提示：切线失败时直接在面板内展示精确原因，不再被弹窗遮挡！
+                if let err = model.lastRouteSwitchError, !err.isEmpty {
+                    HStack(alignment: .top, spacing: 8) {
+                        PhosphorIcon(glyph: .warning, size: 15, weight: .fill)
+                            .foregroundStyle(Theme.seal)
+                            .padding(.top, 1)
+                        Text(err)
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.seal)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        Button {
+                            model.lastRouteSwitchError = nil
+                        } label: {
+                            InkIcon(glyph: .close, size: 11, weight: 1.8)
+                                .foregroundStyle(Theme.ink2)
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(Theme.seal.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.seal.opacity(0.32), lineWidth: 0.75))
+                    .padding(.horizontal, Theme.Layout.pageInset)
+                }
+
+                // v10.0.0 本机 Apple Silicon 0ms 推荐卡（置于所有公网线路之上）
+                Group2 {
+                    HStack(alignment: .center, spacing: 10) {
+                        OnlineSignalBars(bars: 3, activeColor: Theme.jade)
+                            .frame(width: Theme.Layout.iconGutter, alignment: .center)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text("本机 Apple Silicon 原生演算")
+                                    .font(Theme.serif(14.5))
+                                    .foregroundStyle(model.remoteAddress == nil ? Theme.jade : Theme.ink)
+                                PaperTag(text: "0ms 推荐", color: Theme.jade, size: 10)
+                            }
+                            Text("纯本机零延迟 · 无公网带宽瓶颈 · 滑屏与 64× 推演最丝滑")
+                                .font(Theme.sans(11.5))
+                                .foregroundStyle(Theme.ink2)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 6)
+                        if model.remoteAddress == nil {
+                            Text("当前引擎")
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.jade)
+                                .frame(width: 72, height: 34)
+                                .background(Theme.jade.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.jade.opacity(0.32), lineWidth: 0.7))
+                        } else {
+                            Button {
+                                GameFeel.shared.tap()
+                                model.lastRouteSwitchError = nil
+                                model.switchToOfflineLocal()
+                                say("已切回本机 Apple Silicon 0ms 原生演算")
+                                onClose()
+                            } label: {
+                                Text("切回本机")
+                                    .font(Theme.caption)
+                                    .foregroundStyle(Theme.paperLight)
+                                    .frame(width: 72, height: 34)
+                                    .background(Theme.jade, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            }
+                            .buttonStyle(PressStyle())
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+
+                // 顶部快捷竞速与云服切换指令
+                HStack(spacing: 8) {
+                    EditorialTactileButton(
+                        title: model.probingRoutes ? "正在全线测速…" : "测速并连最快云服专线",
+                        icon: .lightning,
+                        accent: true,
+                        solid: false,
+                        compact: false,
+                        fullWidth: true,
+                        disabled: model.probingRoutes || model.routeSwitchBusy
+                    ) {
+                        Task {
+                            model.lastRouteSwitchError = nil
+                            await model.probeAllRoutes()
+                            model.reconnectFastestRoute()
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+
+                HStack {
+                    SectionLabel("九州一区广州云服（\(cloudRoutes.count) 条专线）", inset: false)
+                        .monospacedDigit()
+                    Spacer()
+                    if model.probingRoutes {
+                        HStack(spacing: 5) {
+                            InkBusy().frame(width: 32)
+                            Text("测速中").font(Theme.caption).foregroundStyle(Theme.ink2)
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.Layout.sectionInset)
+
+                Group2 {
+                    if cloudRoutes.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            InkBusy(text: "正在探测广州云服 3 条直连专线……")
+                        }
+                        .padding(14)
+                    } else {
+                        ForEach(Array(cloudRoutes.enumerated()), id: \.element.id) { idx, route in
+                            routeRow(route)
+                            if idx < cloudRoutes.count - 1 { Divider2() }
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+
+                if !lanRoutes.isEmpty {
+                    SectionLabel("局域网电脑端直连（可选）")
+                    Group2 {
+                        ForEach(Array(lanRoutes.enumerated()), id: \.element.id) { idx, route in
+                            routeRow(route)
+                            if idx < lanRoutes.count - 1 { Divider2() }
+                        }
+                    }
+                    .padding(.horizontal, Theme.Layout.pageInset)
+                }
+
+                HStack(spacing: 10) {
+                    if model.remoteAddress != nil {
+                        EditorialTactileButton(title: "暂切离线单机", icon: .computer, compact: true, fullWidth: true) {
+                            model.switchToOfflineLocal()
+                            say("已暂切本机离线演算，随时可点顶栏重连")
+                            onClose()
+                        }
+                    }
+                    EditorialTactileButton(title: "关闭", icon: .close, compact: true, fullWidth: model.remoteAddress == nil) {
+                        onClose()
+                    }
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+            }
+            .padding(.bottom, 26)
+        }
+        .task {
+            if model.computeRoutes.isEmpty || model.computeRoutes.allSatisfy({ $0.rttMs == nil }) {
+                await model.probeAllRoutes()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func routeRow(_ route: ComputeRouteInfo) -> some View {
+        let st = rttStyle(route)
+        let isCurrent = route.active && model.remoteAddress != nil
+        let isBusy = switchingId == route.id || (model.routeSwitchBusy && switchingId == route.id)
+        HStack(alignment: .center, spacing: 10) {
+            VStack(spacing: 3) {
+                OnlineSignalBars(bars: st.bars, activeColor: st.color)
+            }
+            .frame(width: Theme.Layout.iconGutter, alignment: .center)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(route.name)
+                        .font(Theme.serif(14.5))
+                        .foregroundStyle(isCurrent ? Theme.seal : Theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    if !route.tag.isEmpty {
+                        PaperTag(text: route.tag, color: isCurrent ? Theme.seal : Theme.ink2, size: 10)
+                    }
+                }
+                Text(route.id == "lan-udp" && route.rttMs == nil ? "同 Wi-Fi 下运行电脑端服务器时自动发现" : route.address)
+                    .font(Theme.sans(11.5))
+                    .foregroundStyle(Theme.ink2)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+
+            Spacer(minLength: 6)
+
+            Text(st.text)
+                .font(Theme.caption)
+                .foregroundStyle(st.color)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+                .frame(minWidth: 46, alignment: .trailing)
+
+            if isCurrent {
+                Text("当前线路")
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.jade)
+                    .lineLimit(1)
+                    .frame(width: 72, height: 34)
+                    .background(Theme.jade.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Theme.jade.opacity(0.32), lineWidth: 0.7))
+            } else {
+                Button {
+                    guard switchingId == nil && !model.routeSwitchBusy else { return }
+                    GameFeel.shared.tap()
+                    switchingId = route.id
+                    Task {
+                        let ok = await model.switchComputeRoute(route.id)
+                        switchingId = nil
+                        if ok {
+                            say("已切换至「\(route.name)」")
+                        }
+                    }
+                } label: {
+                    Text(isBusy ? "连接中…" : "切换此线")
+                        .font(Theme.caption)
+                        .foregroundStyle((switchingId != nil && !isBusy) ? Theme.ink2 : Theme.paperLight)
+                        .lineLimit(1)
+                        .frame(width: 72, height: 34)
+                        .background(
+                            (switchingId != nil && !isBusy) ? Theme.wash : Theme.seal.opacity(isBusy ? 0.72 : 1),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
+                }
+                .buttonStyle(PressStyle())
+                .disabled(switchingId != nil || model.routeSwitchBusy)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
+}
+
+/// 真·网游非阻塞浮动自动重连横幅（4.3 宋版双线宣纸卡片 + 脉动朱砂印点 + 立即重连 / 离线单机）。
+struct GameReconnectBanner: View {
+    /// v16.2.0：改用 @Observable CloudLinkStore + HUDClockStore 细粒度订阅，免受全屏广播拖累。
+    let model: GameModel
+    let leadInset: CGFloat
+    let trailInset: CGFloat
+    let say: (String) -> Void
+    @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var attemptNumber: Int { max(1, model.cloudLink.reconnectAttempt) }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 10) {
+                    statusHeader
+                    Spacer(minLength: 8)
+                    actionButtons
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    statusHeader
+                    HStack {
+                        Spacer(minLength: 0)
+                        actionButtons
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: 468, alignment: .leading)
+            .background(Theme.paperLight.opacity(0.97), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Theme.seal.opacity(0.40), lineWidth: 0.85)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                    .strokeBorder(Theme.seal.opacity(0.14), lineWidth: 0.5)
+                    .padding(2.5)
+                    .allowsHitTesting(false)
+            )
+            .shadow(color: Theme.ink.opacity(0.10), radius: 6, y: 2)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, leadInset)
+        .padding(.trailing, trailInset)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
+        .onDisappear { pulse = false }
+    }
+
+    private var statusHeader: some View {
+        HStack(alignment: .center, spacing: 9) {
+            ZStack {
+                Circle()
+                    .fill(Theme.seal.opacity(pulse && !reduceMotion ? 0.14 : 0.30))
+                    .frame(width: 14, height: 14)
+                    .scaleEffect(pulse && !reduceMotion ? 1.38 : 0.88)
+                Circle()
+                    .fill(Theme.seal)
+                    .frame(width: 6.5, height: 6.5)
+            }
+            .frame(width: 16, height: 16)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("九州云服重连中 · 第 \(attemptNumber) 次")
+                    .font(Theme.serif(13.5))
+                    .foregroundStyle(Theme.ink)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+                Text("已锁定第 \(model.hudClock.day) 日进度不回退 · 可自由浏览地图")
+                    .font(Theme.sans(11))
+                    .foregroundStyle(Theme.ink2)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+    }
+
+    private var actionButtons: some View {
+        HStack(spacing: 6) {
+            Button {
+                GameFeel.shared.tap()
+                model.reconnectCloudNow()
+                say("正在立即多端口重连九州云服…")
+            } label: {
+                Text("立即重试")
+                    .font(Theme.sans(11.5))
+                    .foregroundStyle(Theme.paperLight)
+                    .padding(.horizontal, 10)
+                    .frame(height: 27)
+                    .background(Theme.seal, in: Capsule())
+            }
+            .buttonStyle(PressStyle())
+
+            Button {
+                GameFeel.shared.tap()
+                model.switchToOfflineLocal()
+                say("已切回本机演算，恢复网络后可随时连回云服")
+            } label: {
+                Text("切回本机")
+                    .font(Theme.sans(11.5))
+                    .foregroundStyle(Theme.ink2)
+                    .padding(.horizontal, 9)
+                    .frame(height: 27)
+                    .background(Theme.wash.opacity(0.82), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.line, lineWidth: 0.7))
+            }
+            .buttonStyle(PressStyle())
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+struct GameSeasonBadge: View {
+    let month: Int
+    let tight: Bool
+    var body: some View {
+        let s = WorldSeason.of(month: month)
+        Text(s.name)
+            .font(Theme.sans(11))
+            .foregroundStyle(Theme.ink2)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, tight ? 5 : 6).padding(.vertical, 1.5)
+            .background(Theme.paper, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+            .animation(Motion.fade, value: s.rawValue)
+    }
+}
+
+struct GameToolDivider: View {
+    var body: some View {
+        Rectangle().fill(Theme.ink.opacity(0.11)).frame(width: 0.65, height: 14)
+    }
+}
+
+struct GameTopToolButton: View {
+    let glyph: InkGlyph
+    let active: Bool
+    let landscape: Bool
+    let width: CGFloat
+    let height: CGFloat
+    let action: () -> Void
+    var body: some View {
+        Button {
+            GameFeel.shared.tap()
+            action()
+        } label: {
+            InkIcon(glyph: glyph, size: landscape ? 16 : 17.5, weight: active ? 2.0 : 1.7, filled: active,
+                    accent: active ? Theme.seal.opacity(0.28) : nil)
+                .foregroundStyle(active ? Theme.seal : Theme.ink)
+                .frame(width: width, height: height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+    }
+}

@@ -1,0 +1,24 @@
+{
+  "format": "LGCP",
+  "version": 1,
+  "packs": [
+    {
+      "file": "historical_events_v1.lgcp",
+      "kind": "events",
+      "packId": "official_events_v1",
+      "coreEventCount": 435,
+      "v23EventCount": 40,
+      "bytes": 612870,
+      "sha256": "8a950e21a9c753616351fbbc6be55bae8f848c22364562ef2882dee4cb46b8fc"
+    },
+    {
+      "file": "historical_roster_v1.lgcp",
+      "kind": "roster",
+      "packId": "official_roster_v1",
+      "scenarioCount": 12,
+      "nationCount": 183,
+      "bytes": 424681,
+      "sha256": "644d2f4b115c544be016536b6e24f461d41517049b986f1a745537b193d9d412"
+    }
+  ]
+}

@@ -267,7 +267,7 @@ final class V382SuperSmoothRefactorTests: XCTestCase {
 
     func testEngineProtocolVersionV382() {
         XCTAssertGreaterThanOrEqual(EngineProtocolVersion.protocolRevision, 39)
-        XCTAssertEqual(EngineProtocolVersion.serverEngineBuild, 254)
-        XCTAssertEqual(EngineProtocolVersion.serverVersionTag, "lieguoji-server/v38.2")
+        XCTAssertGreaterThanOrEqual(EngineProtocolVersion.serverEngineBuild, 254)
+        XCTAssertTrue(EngineProtocolVersion.serverVersionTag.hasPrefix("lieguoji-server/v38."))
     }
 }

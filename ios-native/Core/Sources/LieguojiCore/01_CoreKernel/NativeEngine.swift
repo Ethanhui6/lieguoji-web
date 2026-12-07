@@ -530,10 +530,10 @@ public final class NativeEngine {
     private func encodeStaticsBlob(includeMap: Bool) -> Data {
         let travelBytes: Data
         if let g = travelGraph {
-            travelBytes = g.encodeCompactV2()
+            travelBytes = includeMap ? g.encodeCompactV3() : g.encodeCompactV2()
         } else if let raw = Data(base64Encoded: statics.travel.asString), let g = try? TravelGraph(data: raw) {
             self.travelGraph = g
-            travelBytes = g.encodeCompactV2()
+            travelBytes = includeMap ? g.encodeCompactV3() : g.encodeCompactV2()
         } else {
             travelBytes = Data()
         }

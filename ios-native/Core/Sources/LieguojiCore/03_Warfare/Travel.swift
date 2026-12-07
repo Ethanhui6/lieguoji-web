@@ -58,7 +58,7 @@ public struct TravelGraph: Sendable {
         func u8() throws -> UInt8 { guard o < data.count else { throw LoadError.format }; defer { o += 1 }; return data[data.startIndex + o] }
         guard try u32() == 0x5654474c else { throw LoadError.format }
         let version = try u32()
-        guard version == 1 || version == 2 else { throw LoadError.format }
+        guard version == 1 || version == 2 || version == 3 else { throw LoadError.format }
         let n = Int(try u32()), l = Int(try u32()), p = Int(try u32()), f = Int(try u32())
         var ids = [Int32](), faces = [Int32](), provinces = [Int32](), centers = [TravelPoint](), starts = [Int]()
         ids.reserveCapacity(n); faces.reserveCapacity(n); provinces.reserveCapacity(n); centers.reserveCapacity(n); starts.reserveCapacity(n + 1)
@@ -80,6 +80,11 @@ public struct TravelGraph: Sendable {
             for _ in 0..<l {
                 to.append(Int(try i32())); gates.append(TravelPoint(x: try f32(), y: try f32()))
                 dists.append(try f32()); costs.append(try f32())
+            }
+        } else if version == 3 {
+            for _ in 0..<l {
+                to.append(Int(try i32())); gates.append(TravelPoint(x: try f64(), y: try f64()))
+                dists.append(try f64()); costs.append(try f64())
             }
         } else {
             for _ in 0..<l {
@@ -203,6 +208,34 @@ public struct TravelGraph: Sendable {
         for i in 0..<p {
             out.append(mountain[i] ? 1 : 0); out.append(plateau[i] ? 1 : 0)
             putF32(targets[i].x); putF32(targets[i].y)
+        }
+        out.append(contentsOf: faceBiomes)
+        return out
+    }
+
+    /// v38.7.0 无损紧凑二进制编码（version=3：保留 IEEE-754 Float64 坐标/距离/代价并剔除无用 toGate），
+    /// 确保本机 LGC2/LGC4 存档重开后行军与海战拦截边界与连续推演 100% 逐位一致（零 Float32 舍入漂移）。
+    public func encodeCompactV3() -> Data {
+        let n = ids.count, l = linkTo.count, p = mountain.count, f = faceBiomes.count
+        let cap = 24 + n * 32 + 4 + l * 36 + p * 18 + f
+        var out = Data(capacity: cap)
+        func putU32(_ v: UInt32) { var le = v.littleEndian; out.append(contentsOf: withUnsafeBytes(of: &le) { $0 }) }
+        func putI32(_ v: Int32) { putU32(UInt32(bitPattern: v)) }
+        func putF64(_ v: Double) { var le = v.bitPattern.littleEndian; out.append(contentsOf: withUnsafeBytes(of: &le) { $0 }) }
+        putU32(0x5654474c); putU32(3)
+        putU32(UInt32(n)); putU32(UInt32(l)); putU32(UInt32(p)); putU32(UInt32(f))
+        for i in 0..<n {
+            putI32(ids[i]); putI32(faces[i]); putI32(provinces[i])
+            putF64(centers[i].x); putF64(centers[i].y); putU32(UInt32(linkStart[i]))
+        }
+        putU32(UInt32(linkStart[n]))
+        for k in 0..<l {
+            putI32(Int32(linkTo[k])); putF64(gates[k].x); putF64(gates[k].y)
+            putF64(linkDistance[k]); putF64(linkCost[k])
+        }
+        for i in 0..<p {
+            out.append(mountain[i] ? 1 : 0); out.append(plateau[i] ? 1 : 0)
+            putF64(targets[i].x); putF64(targets[i].y)
         }
         out.append(contentsOf: faceBiomes)
         return out

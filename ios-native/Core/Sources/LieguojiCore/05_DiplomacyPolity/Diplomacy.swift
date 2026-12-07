@@ -631,15 +631,31 @@ public struct DeclarationEngine: Sendable {
                     if affinity(a, nb) < 0 { landThreat += strength(nb) }
                 }
             }
+            let activeWarsCount = UnitKinds.enabled ? enemies(a).count : 0
+            let myStr = strength(a)
             for candidate in list {
                 let stanceBias = bully ? (candidate == weakest ? 1.6 : 0.8) : defy ? (candidate == strongest ? 1.6 : 0.8) : 1.0
                 let opBias = DeclarationEngine.opinionBias?(states[a].index, states[candidate].index) ?? 1.0
-                var seaBias = 1.0
-                if UnitKinds.enabled, !states[a].neighbors.contains(states[candidate].id) {
-                    if myShips == 0 && states[a].provinceCount <= 4 { seaBias = 0.25 }
-                    else if landThreat > strength(a) * 0.75 { seaBias = 0.45 }
+                var strategicBias = 1.0
+                if UnitKinds.enabled {
+                    let isLandAdj = states[a].neighbors.contains(states[candidate].id)
+                    if !isLandAdj {
+                        // v38.5.9 根治无船跨海瞎宣战：无舰队时极度克制跨海挑衅；已有强陆邻威胁时压低跨海宣战冲动
+                        if myShips == 0 { strategicBias *= 0.08 }
+                        else if myShips < 3 && landThreat > myStr * 0.45 { strategicBias *= 0.18 }
+                        else if landThreat > myStr * 0.75 { strategicBias *= 0.42 }
+                    }
+                    // 根治残血弱国主动找超级大国送死（非「不畏强权」性格且实力不足对手 38%）
+                    let candStr = max(1.0, strength(candidate))
+                    if !defy && myStr < candStr * 0.38 {
+                        strategicBias *= (superPower(candidate) ? 0.06 : 0.14)
+                    }
+                    // 多线自控：已陷入 ≥2 场战争时大幅压制新开战冲动
+                    if activeWarsCount >= 2 {
+                        strategicBias *= 0.25
+                    }
                 }
-                let bias = stanceBias * opBias * seaBias
+                let bias = stanceBias * opBias * strategicBias
                 let usableList = DeclarationEngine.supported.filter { canUse($0, a, candidate) }
                 for cb in usableList { let v = Native.fr(weight(cb, a, candidate) * bias); if v > best { best = v; target = candidate; chosenCB = cb } }
             }

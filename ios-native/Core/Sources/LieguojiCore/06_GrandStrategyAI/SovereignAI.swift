@@ -2349,6 +2349,39 @@ public enum SovereignAI {
             }
         }
 
+        // 1.5 v38.5.9 和平期财政自平衡与裁冗防破产：
+        // 若和平期国库跌破 2.5 个月收入且常备军数量超过 4 支，温和裁撤 1 支最弱的后方无名将闲置小军归田，杜绝后期大国集体破产！
+        if !ctx.atWar && ctx.gold < max(160.0, ctx.monthlyIncome * 2.5) {
+            let manualSet: Set<String> = r.regimes.manualArmies.isNull ? [] : Set(r.regimes.manualArmies.objectKeys)
+            let myArmies = r.world.armies.asArray.filter {
+                $0.fieldString("nationId") == id && $0.fieldNumber("troops") > 0 && $0.fieldString("status") != "destroyed"
+            }
+            if myArmies.count > 4 {
+                let demobCandidates = myArmies.filter { a in
+                    let aid = a.fieldString("id")
+                    guard !manualSet.contains(aid) else { return false }
+                    guard a.fieldString("status") != "fighting" && a.fieldString("status") != "retreating" else { return false }
+                    return MilitaryDoctrines.commander(r, armyId: aid) == nil
+                }.sorted { lhs, rhs in
+                    let lt = lhs.fieldNumber("troops"), rt = rhs.fieldNumber("troops")
+                    return lt != rt ? lt < rt : lhs.fieldString("id") < rhs.fieldString("id")
+                }
+                if let victim = demobCandidates.first {
+                    let returnedTroops = victim.fieldNumber("troops")
+                    let homePid = victim.fieldString("provinceId")
+                    victim.troops = JS(0)
+                    victim.status = JS("destroyed")
+                    if !r.world.statecraft.isNull && !r.world.statecraft.provinces.isNull {
+                        for sp in r.world.statecraft.provinces.asArray where sp.fieldString("provinceId") == homePid {
+                            sp.population = JS(sp.fieldNumber("population") + returnedTroops)
+                            break
+                        }
+                    }
+                    b.aiMobCooldownUntil = JS(max(ctx.day + 90, b.aiMobCooldownUntil.safeOptionalInt ?? 0))
+                }
+            }
+        }
+
         // 2. 核时代（1943 年后/现代）超级工业大国才具备自主核反应堆建设计划，杜绝 1941 或中小农业国泛滥拥核
         guard NuclearWarfare.isNuclearCapable(r, nationId: id) else { return }
         let curReactors = NuclearWarfare.reactors(r, nationId: id)

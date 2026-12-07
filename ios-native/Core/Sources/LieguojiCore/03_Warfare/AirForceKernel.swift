@@ -567,6 +567,40 @@ public enum AirForceKernel {
             return pa != pb ? pa > pb : a < b
         }
 
+        // v38.5.9 空军智能前调（每 5 日）：将后方远离战区的冗余机群转场至主战区前沿机场，集中夺取局部制空权与 CAS 支援
+        if day % 5 == 0 && !sortedTargets.isEmpty && baseRecs.count >= 2 {
+            var hasHotInRange = Set<String>()
+            for base in baseRecs where soa.hasAnyWar[base.nationIdx] != 0 {
+                for tPid in sortedTargets {
+                    guard let tp = provById[tPid], let tpi = soa.provIndex[tPid] else { continue }
+                    let tci = Int(soa.provController[tpi])
+                    guard tci >= 0 && tci < soa.nationCount && (soa.isAtWar(base.nationIdx, tci) || tci == base.nationIdx) else { continue }
+                    if hypot(tp.center.x.asNumber - base.x, tp.center.y.asNumber - base.y) <= base.range * 1.12 {
+                        hasHotInRange.insert(base.pid)
+                        break
+                    }
+                }
+            }
+            var byNation = [String: [BaseRec]]()
+            for base in baseRecs where soa.hasAnyWar[base.nationIdx] != 0 {
+                byNation[base.nationId, default: []].append(base)
+            }
+            for nid in byNation.keys.sorted() {
+                guard let group = byNation[nid], group.count >= 2 else { continue }
+                let front = group.filter { hasHotInRange.contains($0.pid) && (basesObj[$0.pid].aircraft.optionalNumber ?? 0) < 54 }
+                let rear = group.filter { !hasHotInRange.contains($0.pid) && (basesObj[$0.pid].aircraft.optionalNumber ?? 0) >= 34 }
+                if let donor = rear.first, let receiver = front.first {
+                    let curD = basesObj[donor.pid].aircraft.optionalNumber ?? 34
+                    let curR = basesObj[receiver.pid].aircraft.optionalNumber ?? 20
+                    let shift = min(10.0, max(0.0, curD - 20.0))
+                    if shift >= 4.0 {
+                        basesObj[donor.pid].aircraft = JS(Int((curD - shift).rounded()))
+                        basesObj[receiver.pid].aircraft = JS(Int((curR + shift).rounded()))
+                    }
+                }
+            }
+        }
+
         var sorties = [JS]()
         sorties.reserveCapacity(18)
         var casHitProvs = [(pid: String, attackerId: String, power: Double)]()

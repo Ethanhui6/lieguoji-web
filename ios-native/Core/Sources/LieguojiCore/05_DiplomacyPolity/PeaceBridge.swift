@@ -519,6 +519,15 @@ public enum PeaceBridge {
                 let warMonths = monthsSince(c.startTime.asNumber)
                 if warMonths >= minStaleMonths && nextStreak >= requiredStaleStreak {
                     settle(r, c, reason: 4)
+                    continue
+                }
+                // v38.5.9 动态战争分数与理性和谈（根治自由局百年僵尸死战）：
+                // 当自由局国际战争持续 ≥28 月且压倒性占优（|score| ≥ 62）或持续 ≥48 月陷入消耗僵局时，促成理性有限和谈。
+                if !isHistoricalRoute {
+                    let dynScore = evaluateDynamicWarScore(r, campaign: c)
+                    if (warMonths >= 28 && abs(dynScore) >= 62.0) || (warMonths >= 48 && nextStreak >= 3) {
+                        settle(r, c, reason: abs(dynScore) >= 62.0 ? 1 : 4)
+                    }
                 }
             }
         }
@@ -598,6 +607,57 @@ public enum PeaceBridge {
             healed += 1
         }
         return healed
+    }
+
+    /// v38.5.9 动态战争分数计算器（范围 `[-100, +100]`，正值代表进攻方占优，负值代表防守方占优）：
+    /// 综合考量：占领敌方原始领土比例、首都陷落（±35）、双方军力战损比与持续厌战压迫。
+    public static func evaluateDynamicWarScore(_ r: JS, campaign c: JS) -> Double {
+        let all = c.coalition.isNull ? (c.participants.asArray + c.destroyedParticipants.asArray) : c.coalition.members.asArray
+        var side0 = Set<String>(), side1 = Set<String>()
+        for m in all {
+            let sid = m.stateId.asInt
+            let nid = nation(r, sid)
+            guard !nid.isEmpty else { continue }
+            if m.side.asInt == 0 { side0.insert(nid) } else { side1.insert(nid) }
+        }
+        guard !side0.isEmpty && !side1.isEmpty else { return 0.0 }
+
+        var occBy0 = 0, occBy1 = 0
+        var total0 = 0, total1 = 0
+        var capBonus = 0.0
+        var capitals0 = Set<String>(), capitals1 = Set<String>()
+        for n0 in side0 { if let cp = Rebellion.capitalProvince(r, n0) { capitals0.insert(cp) } }
+        for n1 in side1 { if let cp = Rebellion.capitalProvince(r, n1) { capitals1.insert(cp) } }
+
+        for p in r.world.provinces.asArray {
+            let pid = p.fieldString("id")
+            let ctrl = p.fieldString("controller")
+            let legal = p.legalOwner.optionalString ?? ctrl
+            if side0.contains(legal) {
+                total0 += 1
+                if side1.contains(ctrl) {
+                    occBy1 += 1
+                    if capitals0.contains(pid) { capBonus -= 35.0 }
+                }
+            } else if side1.contains(legal) {
+                total1 += 1
+                if side0.contains(ctrl) {
+                    occBy0 += 1
+                    if capitals1.contains(pid) { capBonus += 35.0 }
+                }
+            }
+        }
+        let occScore = (Double(occBy0) / Double(max(1, total1)) - Double(occBy1) / Double(max(1, total0))) * 65.0
+
+        var death0 = 0.0, death1 = 0.0
+        for pair in c.deaths.asArray where pair.length >= 2 {
+            let nid = nation(r, pair[0].asInt)
+            let d = max(0.0, pair[1].asNumber)
+            if side0.contains(nid) { death0 += d }
+            else if side1.contains(nid) { death1 += d }
+        }
+        let lossScore = (death0 + death1 > 0.1) ? ((death1 - death0) / (death0 + death1)) * 22.0 : 0.0
+        return max(-100.0, min(100.0, occScore + capBonus + lossScore))
     }
 }
 

@@ -246,6 +246,10 @@ extension ArmyOrders {
         let unitKindsEnabled: Bool
         /// v17.4.0 战略要城必守索引集（#080：都城与上海/武汉/莫斯科/巴黎/华沙等核心工业港绝不唱空城计）
         let strategicMustHold: Set<Int>
+        /// v38.5.9 三层战区指挥部实时映射（`primaryBreach` 主突破口、`pinchTargets` 钳形断颈、`superFortTargets` 马奇诺级绕避要塞）
+        let theaterBreach: [String: Int]
+        let theaterPinches: [String: Set<Int>]
+        let theaterSuperForts: [String: Set<Int>]
 
         static func build(
             _ r: JS,
@@ -463,6 +467,31 @@ extension ArmyOrders {
                 }
             }
 
+            var theaterBreach = [String: Int]()
+            var theaterPinches = [String: Set<Int>]()
+            var theaterSuperForts = [String: Set<Int>]()
+            if !r.regimes.isNull && !r.regimes.theaterPlans.isNull {
+                for (nid, planJS) in r.regimes.theaterPlans.objectEntries {
+                    if let bPid = planJS.primaryBreach.optionalString, let bi = provinceAt[bPid] {
+                        theaterBreach[nid] = bi
+                    }
+                    if planJS.pinchTargets.isArray {
+                        var pSet = Set<Int>()
+                        for item in planJS.pinchTargets.asArray {
+                            if let pid = item.optionalString, let pi = provinceAt[pid] { pSet.insert(pi) }
+                        }
+                        if !pSet.isEmpty { theaterPinches[nid] = pSet }
+                    }
+                    if planJS.superFortTargets.isArray {
+                        var fSet = Set<Int>()
+                        for item in planJS.superFortTargets.asArray {
+                            if let pid = item.optionalString, let pi = provinceAt[pid] { fSet.insert(pi) }
+                        }
+                        if !fSet.isEmpty { theaterSuperForts[nid] = fSet }
+                    }
+                }
+            }
+
             return CouncilContext(
                 provIds: provIds,
                 provControllers: provControllers,
@@ -497,7 +526,10 @@ extension ArmyOrders {
                 specByNation: specByNation,
                 firedEvents: firedEvents,
                 unitKindsEnabled: UnitKinds.enabled,
-                strategicMustHold: strategicMustHold
+                strategicMustHold: strategicMustHold,
+                theaterBreach: theaterBreach,
+                theaterPinches: theaterPinches,
+                theaterSuperForts: theaterSuperForts
             )
         }
     }
@@ -837,12 +869,23 @@ extension ArmyOrders {
                 guard other != enemy, !overseasSet.contains(other), let oList = frontier[other] else { return false }
                 return oList.contains { pi in (c.provDefense.indices.contains(pi) ? c.provDefense[pi] : 1.0) < 4.5 }
             }
+            let myBreach = c.theaterBreach[nation]
+            let myPinches = c.theaterPinches[nation] ?? []
+            let mySuperForts = c.theaterSuperForts[nation] ?? []
             func value(_ p: Int) -> Double {
                 let at = center(p)
                 let pid = c.provIds[p]
                 var v = jsHypot(at.x - cx, at.y - cy)
                 if let heart { v += 0.7 * jsHypot(at.x - heart.x, at.y - heart.y) }
                 if p == enemyCapitalIdx { v -= 155 * focusW }
+                // v38.5.9 战区三层指挥全面接管实战方向：主突薄弱翼侧 + 钳形合围断颈 + 绕开马奇诺级超级要塞
+                if c.unitKindsEnabled {
+                    if p == myBreach { v -= (135.0 + fastShare * 48.0) * focusW }
+                    if myPinches.contains(p) { v -= 110.0 * focusW }
+                    if mySuperForts.contains(p) && p != enemyCapitalIdx && (hasLowFortBreach || hasOtherSoftLandEnemy) {
+                        v += (240.0 + fastShare * 110.0) * max(0.8, focusW)
+                    }
+                }
                 if let prog = ourSiegeOnEnemy[pid], prog > 0.05 { v -= (90 + prog * 65) * focusW }
                 if foes(p) <= 0 { v -= 62 * focusW }
                 if targeted.contains(p) { v -= 60 * max(0.5, focusW) }

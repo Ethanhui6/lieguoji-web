@@ -22,6 +22,38 @@ struct SandboxModWorkshopSheet: View {
     @State private var exported: ExportFile? = nil
     @State private var directorSpot: DirectorCameraEngine.SpotlightTarget? = nil
 
+    // v38.6.8 单槽兵种内联编辑器状态
+    @State private var unitSlot: Int = 0
+    @State private var unitName: String = "玄甲铁骑"
+    @State private var unitRole: UnitKinds.Role = .heavy
+    @State private var unitPower: Double = 1.45
+    @State private var unitSpeed: Double = 1.20
+    @State private var unitWeight: Double = 25
+    @State private var unitSiege: Double = 0.10
+
+    // v38.6.8 自定义国家精神创建器状态
+    @State private var spiritName: String = "天命维新"
+    @State private var spiritBadge: String = "新"
+    @State private var spiritCategory: NationalSpirits.Category = .military
+    @State private var spiritAttack: Double = 10
+    @State private var spiritDefense: Double = 5
+    @State private var spiritICPct: Double = 10
+    @State private var spiritTaxPct: Double = 5
+    @State private var spiritDays: Int = 0
+
+    private static let unitRoleChoices: [(role: UnitKinds.Role, label: String)] = [
+        (.infantry, "步兵"), (.spear, "枪兵"), (.shield, "盾兵"), (.archer, "弓兵"), (.crossbow, "弩炮"),
+        (.cavalry, "轻骑"), (.heavy, "重骑"), (.horseArcher, "骑射"), (.elite, "精锐"), (.elephant, "战象"),
+    ]
+
+    private static let spiritCategoryChoices: [(cat: NationalSpirits.Category, label: String)] = [
+        (.military, "军事"), (.political, "国政"), (.economy, "经济"), (.logistics, "后勤"), (.crisis, "危局"),
+    ]
+
+    private static let spiritDurationChoices: [(days: Int, label: String)] = [
+        (0, "永久"), (365, "1年"), (1095, "3年"), (1825, "5年"),
+    ]
+
     private var aliveIndices: [Int] {
         guard let map = model.map, let state = model.state else { return [] }
         return state.nations.indices
@@ -246,6 +278,185 @@ struct SandboxModWorkshopSheet: View {
         }
         .padding(.horizontal, Theme.Layout.pageInset)
 
+        SectionLabel("单槽兵种精调（自定军团）")
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 5) {
+                ForEach(0..<CustomUnitTemplates.maxSlotsPerScope, id: \.self) { s in
+                    let on = (unitSlot == s)
+                    Button {
+                        GameFeel.shared.tap()
+                        withAnimation(Motion.tap) { unitSlot = s }
+                    } label: {
+                        Text("槽\(s + 1)")
+                            .font(Theme.numeral(11.2))
+                            .foregroundStyle(on ? Theme.paperLight : Theme.ink2)
+                            .frame(maxWidth: .infinity, minHeight: 28)
+                            .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+
+            HStack(spacing: 8) {
+                Text("番号").font(Theme.caption).foregroundStyle(Theme.ink2).frame(width: 32, alignment: .leading)
+                TextField("如：玄甲铁骑", text: $unitName)
+                    .font(Theme.body)
+                    .foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 10)
+                    .frame(height: 34)
+                    .background(Theme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.7))
+            }
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 5), spacing: 5) {
+                ForEach(Self.unitRoleChoices, id: \.role.rawValue) { item in
+                    let on = (unitRole == item.role)
+                    Button {
+                        GameFeel.shared.tap()
+                        withAnimation(Motion.tap) { unitRole = item.role }
+                    } label: {
+                        Text(item.label)
+                            .font(Theme.sans(10.8))
+                            .foregroundStyle(on ? Theme.seal : Theme.ink2)
+                            .frame(maxWidth: .infinity, minHeight: 27)
+                            .background(on ? Theme.seal.opacity(0.11) : Theme.wash.opacity(0.45), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(on ? Theme.seal.opacity(0.48) : Theme.hairline, lineWidth: 0.65))
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+
+            sliderRow(label: "战力倍率", valueText: String(format: "×%.2f", unitPower), value: $unitPower, range: 0.50...3.00, step: 0.05)
+            sliderRow(label: "行军移速", valueText: String(format: "×%.2f", unitSpeed), value: $unitSpeed, range: 0.50...2.20, step: 0.05)
+            sliderRow(label: "征募权重", valueText: "\(Int(unitWeight.rounded()))%", value: $unitWeight, range: 0...100, step: 5)
+            sliderRow(label: "破城加成", valueText: "\(unitSiege >= 0 ? "+" : "")\(Int((unitSiege * 100).rounded()))%", value: $unitSiege, range: -0.25...0.55, step: 0.05)
+
+            EditorialTactileButton(title: "写入「\(nationName(nationAIdx))」第 \(unitSlot + 1) 槽兵种", accent: true, fullWidth: true, disabled: busy || alive.isEmpty) {
+                guard let nid = nationId(nationAIdx) else { return }
+                let trimmed = unitName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let finalName = trimmed.isEmpty ? "自定军团\(unitSlot + 1)" : String(trimmed.prefix(18))
+                let tpl = CustomUnitTemplates.SlotTemplate(
+                    id: "u-\(nid)-s\(unitSlot)",
+                    slot: unitSlot,
+                    name: finalName,
+                    role: unitRole,
+                    power: unitPower,
+                    speed: unitSpeed,
+                    weight: Int(unitWeight.rounded()),
+                    colorHex: "#A83226",
+                    plainBonus: 0,
+                    mountainBonus: 0,
+                    forestBonus: 0,
+                    siegeBonus: unitSiege,
+                    note: "工坊自定编制"
+                )
+                Task {
+                    busy = true
+                    let ok = await model.native.upsertCustomUnitTemplate(scope: CustomUnitTemplates.nationScope(nid), template: tpl)
+                    if ok { await model.refreshLiveStateAfterSandboxEdit() }
+                    busy = false
+                    GameFeel.shared.notify(ok ? .success : .error)
+                    say(ok ? "已写入「\(finalName)」至 \(nationName(nationAIdx)) 第 \(unitSlot + 1) 槽" : "写入兵种失败")
+                }
+            }
+        }
+        .padding(12)
+        .paperCard()
+        .padding(.horizontal, Theme.Layout.pageInset)
+
+        SectionLabel("自创国家精神（即刻敕封）")
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                TextField("精神名称", text: $spiritName)
+                    .font(Theme.body)
+                    .foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 10)
+                    .frame(height: 34)
+                    .background(Theme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.7))
+                TextField("印", text: $spiritBadge)
+                    .font(Theme.serif(14))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(Theme.seal)
+                    .frame(width: 44, height: 34)
+                    .background(Theme.seal.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.seal.opacity(0.4), lineWidth: 0.7))
+            }
+
+            HStack(spacing: 5) {
+                ForEach(Self.spiritCategoryChoices, id: \.cat.rawValue) { item in
+                    let on = (spiritCategory == item.cat)
+                    Button {
+                        GameFeel.shared.tap()
+                        withAnimation(Motion.tap) { spiritCategory = item.cat }
+                    } label: {
+                        Text(item.label)
+                            .font(Theme.sans(10.8))
+                            .foregroundStyle(on ? Theme.seal : Theme.ink2)
+                            .frame(maxWidth: .infinity, minHeight: 27)
+                            .background(on ? Theme.seal.opacity(0.11) : Theme.wash.opacity(0.45), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(on ? Theme.seal.opacity(0.48) : Theme.hairline, lineWidth: 0.65))
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+
+            sliderRow(label: "陆军进攻", valueText: "\(spiritAttack >= 0 ? "+" : "")\(Int(spiritAttack.rounded()))%", value: $spiritAttack, range: -25...35, step: 5)
+            sliderRow(label: "陆军防御", valueText: "\(spiritDefense >= 0 ? "+" : "")\(Int(spiritDefense.rounded()))%", value: $spiritDefense, range: -25...35, step: 5)
+            sliderRow(label: "工业产能", valueText: "\(spiritICPct >= 0 ? "+" : "")\(Int(spiritICPct.rounded()))%", value: $spiritICPct, range: -20...40, step: 5)
+            sliderRow(label: "财政岁入", valueText: "\(spiritTaxPct >= 0 ? "+" : "")\(Int(spiritTaxPct.rounded()))%", value: $spiritTaxPct, range: -20...40, step: 5)
+
+            HStack(spacing: 5) {
+                Text("期限").font(Theme.caption).foregroundStyle(Theme.ink2).frame(width: 32, alignment: .leading)
+                ForEach(Self.spiritDurationChoices, id: \.days) { item in
+                    let on = (spiritDays == item.days)
+                    Button {
+                        GameFeel.shared.tap()
+                        withAnimation(Motion.tap) { spiritDays = item.days }
+                    } label: {
+                        Text(item.label)
+                            .font(Theme.sans(10.8))
+                            .foregroundStyle(on ? Theme.paperLight : Theme.ink2)
+                            .frame(maxWidth: .infinity, minHeight: 26)
+                            .background(on ? Theme.jade : Theme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+
+            EditorialTactileButton(title: "敕封予「\(nationName(nationAIdx))」", solid: true, fullWidth: true, disabled: busy || alive.isEmpty) {
+                guard let nid = nationId(nationAIdx) else { return }
+                let trimmed = spiritName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let finalTitle = trimmed.isEmpty ? "御赐国策" : String(trimmed.prefix(16))
+                let rawBadge = spiritBadge.trimmingCharacters(in: .whitespacesAndNewlines)
+                let finalBadge = rawBadge.isEmpty ? String(finalTitle.prefix(1)) : String(rawBadge.prefix(1))
+                let totalScore = spiritAttack + spiritDefense + spiritICPct + spiritTaxPct
+                let spec = NationalSpirits.Spec(
+                    id: "custom-\(nid)-\(Int(Date().timeIntervalSince1970))",
+                    name: finalTitle,
+                    badge: finalBadge,
+                    category: spiritCategory,
+                    isNegative: spiritCategory == .crisis || totalScore < 0,
+                    description: "工坊自创国家精神，随当前世界存档持久保存。",
+                    attackPct: spiritAttack,
+                    defensePct: spiritDefense,
+                    icMult: 1.0 + spiritICPct / 100.0,
+                    taxMult: 1.0 + spiritTaxPct / 100.0
+                )
+                Task {
+                    busy = true
+                    let ok = await model.native.registerAndGrantCustomSpirit(nationId: nid, spec: spec, durationDays: spiritDays)
+                    if ok { await model.refreshLiveStateAfterSandboxEdit() }
+                    busy = false
+                    GameFeel.shared.notify(ok ? .success : .error)
+                    say(ok ? "已为「\(nationName(nationAIdx))」敕封「\(finalTitle)」" : "敕封失败")
+                }
+            }
+        }
+        .padding(12)
+        .paperCard()
+        .padding(.horizontal, Theme.Layout.pageInset)
+
         SectionLabel("十二类意识形态覆写")
         VStack(alignment: .leading, spacing: 10) {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
@@ -446,6 +657,21 @@ struct SandboxModWorkshopSheet: View {
 
     // MARK: - Helpers
 
+    private func sliderRow(label: String, valueText: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+                .font(Theme.caption)
+                .foregroundStyle(Theme.ink2)
+                .frame(width: 52, alignment: .leading)
+            Slider(value: value, in: range, step: step)
+                .tint(Theme.seal)
+            Text(valueText)
+                .font(Theme.numeral(11.2))
+                .foregroundStyle(Theme.ink)
+                .frame(width: 44, alignment: .trailing)
+        }
+    }
+
     private func nationStrip(label: String, alive: [Int], selection: Binding<Int>) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(label).font(Theme.caption).foregroundStyle(Theme.ink2)
@@ -535,23 +761,71 @@ struct SandboxModWorkshopSheet: View {
     }
 }
 
-/// v38.6.4 古籍邮票齿孔典藏卡（轻量矢量虚线内框 + 左右半圆纸槽，零离屏模糊）。
+/// v38.6.4 / v38.6.8 古籍邮票齿孔典藏卡（矢量虚线内框 + 左右半圆纸槽 + 触控弹簧三维微倾与斜向绢光，零离屏模糊）。
 struct StampNotchCard<Content: View>: View {
     let content: () -> Content
     init(@ViewBuilder content: @escaping () -> Content) { self.content = content }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var cardSize: CGSize = CGSize(width: 320, height: 84)
+    @State private var tiltX: Double = 0
+    @State private var tiltY: Double = 0
+    @State private var sheenShift: CGFloat = -0.5
+    @State private var active = false
 
     var body: some View {
         content()
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.paperLight, in: StampTicketShape())
-            .overlay(StampTicketShape().stroke(Theme.line, lineWidth: 0.8))
+            .background(
+                GeometryReader { g in
+                    Theme.paperLight
+                        .onAppear { cardSize = g.size }
+                        .onChange(of: g.size) { _, next in cardSize = next }
+                }
+            )
+            .overlay {
+                if active && !reduceMotion {
+                    LinearGradient(
+                        colors: [.clear, Theme.goldRim.opacity(0.18), .clear],
+                        startPoint: UnitPoint(x: 0.25 + sheenShift, y: 0),
+                        endPoint: UnitPoint(x: 0.75 + sheenShift, y: 1)
+                    )
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                }
+            }
+            .clipShape(StampTicketShape())
+            .overlay(StampTicketShape().stroke(active ? Theme.gold.opacity(0.75) : Theme.line, lineWidth: active ? 0.95 : 0.8))
             .overlay(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .stroke(Theme.goldRim.opacity(0.55), style: StrokeStyle(lineWidth: 0.7, dash: [3, 3]))
                     .padding(4)
                     .allowsHitTesting(false)
+            )
+            .rotation3DEffect(.degrees(reduceMotion ? 0 : tiltX), axis: (x: 1, y: 0, z: 0), perspective: 0.65)
+            .rotation3DEffect(.degrees(reduceMotion ? 0 : tiltY), axis: (x: 0, y: 1, z: 0), perspective: 0.65)
+            .shadow(color: Theme.ink.opacity(active ? 0.11 : 0.04), radius: active ? 7 : 3, y: active ? 3 : 1)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard !reduceMotion else { return }
+                        let nx = max(-1, min(1, Double((value.location.x / max(1, cardSize.width) - 0.5) * 2.0)))
+                        let ny = max(-1, min(1, Double((value.location.y / max(1, cardSize.height) - 0.5) * 2.0)))
+                        if !active { active = true }
+                        tiltY = nx * 4.2
+                        tiltX = -ny * 3.0
+                        sheenShift = CGFloat(nx) * 0.42
+                    }
+                    .onEnded { _ in
+                        withAnimation(reduceMotion ? nil : Motion.metadataSpring) {
+                            active = false
+                            tiltX = 0
+                            tiltY = 0
+                            sheenShift = -0.5
+                        }
+                    }
             )
     }
 }

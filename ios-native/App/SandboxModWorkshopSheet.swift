@@ -22,6 +22,7 @@ struct SandboxModWorkshopSheet: View {
     @State private var confirmAnnex = false
     @State private var exported: ExportFile? = nil
     @State private var directorSpot: DirectorCameraEngine.SpotlightTarget? = nil
+    @State private var activeTerrainRecipeId: String? = ContentPackRuntime.activeTerrainRecipe()?.packId
 
     // v38.6.8 单槽兵种内联编辑器状态
     @State private var unitSlot: Int = 0
@@ -596,6 +597,99 @@ struct SandboxModWorkshopSheet: View {
                                     } else {
                                         GameFeel.shared.notify(.error)
                                         say("套用失败")
+                                    }
+                                }
+                            }
+                        }
+                        Text(pack.description)
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .lineLimit(2)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
+
+        SectionLabel("地形水文配方包（.lgcp 典藏）")
+        VStack(spacing: 10) {
+            ForEach(TerrainRecipePack.builtInPresets) { recipe in
+                let isActive = (activeTerrainRecipeId == recipe.packId)
+                StampNotchCard {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 6) {
+                            Text(recipe.title).font(Theme.serif(15.2)).foregroundStyle(Theme.ink)
+                            PaperTag(text: "\(recipe.erosionIterations)轮冲刷", color: isActive ? Theme.seal : Theme.jade, size: 9.5)
+                            Spacer()
+                            EditorialTactileButton(title: isActive ? "已启用" : "启用配方", accent: !isActive, compact: true, disabled: busy) {
+                                if isActive {
+                                    ContentPackRuntime.setActiveTerrainRecipe(nil)
+                                    activeTerrainRecipeId = nil
+                                    GameFeel.shared.tap()
+                                    say("已恢复默认水文雕谷参数")
+                                } else if let encoded = try? recipe.encodeLGCP(compress: true) {
+                                    let res = ContentPackRuntime.installModPack(encoded)
+                                    if res.ok {
+                                        ContentPackRuntime.setActiveTerrainRecipe(recipe)
+                                        activeTerrainRecipeId = recipe.packId
+                                        GameFeel.shared.notify(.success)
+                                        say("已启用「\(recipe.title)」，在地图编辑器点击「水文雕谷」即刻生效")
+                                    } else {
+                                        GameFeel.shared.notify(.error)
+                                        say(res.reason)
+                                    }
+                                }
+                            }
+                        }
+                        Text(recipe.description)
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .lineLimit(2)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
+
+        SectionLabel("多维修正扩展包（.lgcp 典藏）")
+        VStack(spacing: 10) {
+            let alive = aliveIndices
+            if !alive.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    nationStrip(label: "敕封目标", alive: alive, selection: $nationAIdx)
+                }
+                .padding(10)
+                .paperCard()
+            }
+            ForEach(ModifierModPack.builtInPresets) { pack in
+                StampNotchCard {
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 6) {
+                            Text(pack.title).font(Theme.serif(15.2)).foregroundStyle(Theme.ink)
+                            PaperTag(text: pack.durationDays > 0 ? "\(pack.durationDays / 365)年" : "常驻", color: Theme.jade, size: 9.5)
+                            Spacer()
+                            EditorialTactileButton(title: "载入敕封", accent: true, compact: true, disabled: busy || alive.isEmpty) {
+                                guard let nid = nationId(nationAIdx),
+                                      let encoded = try? pack.encodeLGCP(compress: true) else { return }
+                                Task {
+                                    busy = true
+                                    let res = ContentPackRuntime.installModPack(encoded)
+                                    var granted = 0
+                                    if res.ok {
+                                        for sp in pack.spirits {
+                                            if await model.native.registerAndGrantCustomSpirit(nationId: nid, spec: sp, durationDays: pack.durationDays) {
+                                                granted += 1
+                                            }
+                                        }
+                                        if granted > 0 { await model.refreshLiveStateAfterSandboxEdit() }
+                                    }
+                                    busy = false
+                                    if res.ok && granted > 0 {
+                                        GameFeel.shared.notify(.success)
+                                        say("已为「\(nationName(nationAIdx))」载入「\(pack.title)」（\(granted) 项生效）")
+                                    } else {
+                                        GameFeel.shared.notify(.error)
+                                        say(res.ok ? "敕封失败" : res.reason)
                                     }
                                 }
                             }

@@ -43,6 +43,30 @@ public enum NationalSpirits {
         public let moraleCap: Double
         public let researchMult: Double
         public let surrenderResistPct: Double
+        // v38.8.0：新增 13 维向后兼容扩展修正（总计 28 维；旧版 JSON 缺省自动按中性值解码）
+        public let tradeIncomeMult: Double
+        public let warExhaustionDecayMult: Double
+        public let diplomacyWeightPct: Double
+        public let garrisonDefensePct: Double
+        public let navalSpeedMult: Double
+        public let airAttackPct: Double
+        public let mobilizationSpeedMult: Double
+        public let stabilityMonthlyDelta: Double
+        public let unrestDelta: Double
+        public let attritionMult: Double
+        public let buildCostMult: Double
+        public let spyDefensePct: Double
+        public let coreCostMult: Double
+
+        private enum CodingKeys: String, CodingKey {
+            case id, name, badge, category, isNegative, description
+            case attackPct, defensePct, speedMult, siegeMult, fortResistMult, navalPct
+            case supplyDrainMult, enemySupplyDrainMult, icMult, manpowerMult, taxMult
+            case moraleRecoveryDelta, moraleCap, researchMult, surrenderResistPct
+            case tradeIncomeMult, warExhaustionDecayMult, diplomacyWeightPct, garrisonDefensePct
+            case navalSpeedMult, airAttackPct, mobilizationSpeedMult, stabilityMonthlyDelta
+            case unrestDelta, attritionMult, buildCostMult, spyDefensePct, coreCostMult
+        }
 
         public init(
             id: String,
@@ -65,7 +89,20 @@ public enum NationalSpirits {
             moraleRecoveryDelta: Double = 0,
             moraleCap: Double = 100,
             researchMult: Double = 1.0,
-            surrenderResistPct: Double = 0
+            surrenderResistPct: Double = 0,
+            tradeIncomeMult: Double = 1.0,
+            warExhaustionDecayMult: Double = 1.0,
+            diplomacyWeightPct: Double = 0,
+            garrisonDefensePct: Double = 0,
+            navalSpeedMult: Double = 1.0,
+            airAttackPct: Double = 0,
+            mobilizationSpeedMult: Double = 1.0,
+            stabilityMonthlyDelta: Double = 0,
+            unrestDelta: Double = 0,
+            attritionMult: Double = 1.0,
+            buildCostMult: Double = 1.0,
+            spyDefensePct: Double = 0,
+            coreCostMult: Double = 1.0
         ) {
             self.id = id
             self.name = name
@@ -88,6 +125,57 @@ public enum NationalSpirits {
             self.moraleCap = moraleCap
             self.researchMult = researchMult
             self.surrenderResistPct = surrenderResistPct
+            self.tradeIncomeMult = tradeIncomeMult
+            self.warExhaustionDecayMult = warExhaustionDecayMult
+            self.diplomacyWeightPct = diplomacyWeightPct
+            self.garrisonDefensePct = garrisonDefensePct
+            self.navalSpeedMult = navalSpeedMult
+            self.airAttackPct = airAttackPct
+            self.mobilizationSpeedMult = mobilizationSpeedMult
+            self.stabilityMonthlyDelta = stabilityMonthlyDelta
+            self.unrestDelta = unrestDelta
+            self.attritionMult = attritionMult
+            self.buildCostMult = buildCostMult
+            self.spyDefensePct = spyDefensePct
+            self.coreCostMult = coreCostMult
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.id = try c.decode(String.self, forKey: .id)
+            self.name = try c.decode(String.self, forKey: .name)
+            self.badge = try c.decodeIfPresent(String.self, forKey: .badge) ?? "自"
+            self.category = try c.decodeIfPresent(Category.self, forKey: .category) ?? .political
+            self.isNegative = try c.decodeIfPresent(Bool.self, forKey: .isNegative) ?? false
+            self.description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+            self.attackPct = try c.decodeIfPresent(Double.self, forKey: .attackPct) ?? 0
+            self.defensePct = try c.decodeIfPresent(Double.self, forKey: .defensePct) ?? 0
+            self.speedMult = try c.decodeIfPresent(Double.self, forKey: .speedMult) ?? 1.0
+            self.siegeMult = try c.decodeIfPresent(Double.self, forKey: .siegeMult) ?? 1.0
+            self.fortResistMult = try c.decodeIfPresent(Double.self, forKey: .fortResistMult) ?? 1.0
+            self.navalPct = try c.decodeIfPresent(Double.self, forKey: .navalPct) ?? 0
+            self.supplyDrainMult = try c.decodeIfPresent(Double.self, forKey: .supplyDrainMult) ?? 1.0
+            self.enemySupplyDrainMult = try c.decodeIfPresent(Double.self, forKey: .enemySupplyDrainMult) ?? 1.0
+            self.icMult = try c.decodeIfPresent(Double.self, forKey: .icMult) ?? 1.0
+            self.manpowerMult = try c.decodeIfPresent(Double.self, forKey: .manpowerMult) ?? 1.0
+            self.taxMult = try c.decodeIfPresent(Double.self, forKey: .taxMult) ?? 1.0
+            self.moraleRecoveryDelta = try c.decodeIfPresent(Double.self, forKey: .moraleRecoveryDelta) ?? 0
+            self.moraleCap = try c.decodeIfPresent(Double.self, forKey: .moraleCap) ?? 100
+            self.researchMult = try c.decodeIfPresent(Double.self, forKey: .researchMult) ?? 1.0
+            self.surrenderResistPct = try c.decodeIfPresent(Double.self, forKey: .surrenderResistPct) ?? 0
+            self.tradeIncomeMult = try c.decodeIfPresent(Double.self, forKey: .tradeIncomeMult) ?? 1.0
+            self.warExhaustionDecayMult = try c.decodeIfPresent(Double.self, forKey: .warExhaustionDecayMult) ?? 1.0
+            self.diplomacyWeightPct = try c.decodeIfPresent(Double.self, forKey: .diplomacyWeightPct) ?? 0
+            self.garrisonDefensePct = try c.decodeIfPresent(Double.self, forKey: .garrisonDefensePct) ?? 0
+            self.navalSpeedMult = try c.decodeIfPresent(Double.self, forKey: .navalSpeedMult) ?? 1.0
+            self.airAttackPct = try c.decodeIfPresent(Double.self, forKey: .airAttackPct) ?? 0
+            self.mobilizationSpeedMult = try c.decodeIfPresent(Double.self, forKey: .mobilizationSpeedMult) ?? 1.0
+            self.stabilityMonthlyDelta = try c.decodeIfPresent(Double.self, forKey: .stabilityMonthlyDelta) ?? 0
+            self.unrestDelta = try c.decodeIfPresent(Double.self, forKey: .unrestDelta) ?? 0
+            self.attritionMult = try c.decodeIfPresent(Double.self, forKey: .attritionMult) ?? 1.0
+            self.buildCostMult = try c.decodeIfPresent(Double.self, forKey: .buildCostMult) ?? 1.0
+            self.spyDefensePct = try c.decodeIfPresent(Double.self, forKey: .spyDefensePct) ?? 0
+            self.coreCostMult = try c.decodeIfPresent(Double.self, forKey: .coreCostMult) ?? 1.0
         }
 
         /// 生成清晰紧凑的中文多维属性标签，供事件御卷与国家面板直接渲染。
@@ -124,6 +212,26 @@ public enum NationalSpirits {
             }
             addMult("科研速率", researchMult)
             addPct("抵抗意志", surrenderResistPct)
+            addMult("商贸收入", tradeIncomeMult)
+            addMult("厌战消退", warExhaustionDecayMult)
+            addPct("外交威望", diplomacyWeightPct)
+            addPct("驻防固守", garrisonDefensePct)
+            addMult("舰队航速", navalSpeedMult)
+            addPct("空军战力", airAttackPct)
+            addMult("整编动员", mobilizationSpeedMult)
+            if abs(stabilityMonthlyDelta) >= 0.05 {
+                let sign = stabilityMonthlyDelta < 0 ? "-" : "+"
+                let tenths = Int((abs(stabilityMonthlyDelta) * 10.0).rounded())
+                out.append(("月度稳定 \(sign)\(tenths / 10).\(tenths % 10)", stabilityMonthlyDelta > 0))
+            }
+            if abs(unrestDelta) >= 0.5 {
+                let iv = Int(unrestDelta.rounded())
+                out.append(("地方动荡 \(iv > 0 ? "+" : "")\(iv)", iv < 0))
+            }
+            addMult("非战损耗", attritionMult, invertGood: true)
+            addMult("基建费用", buildCostMult, invertGood: true)
+            addPct("反谍戒备", spyDefensePct)
+            addMult("同化成本", coreCostMult, invertGood: true)
             return out
         }
     }
@@ -144,6 +252,38 @@ public enum NationalSpirits {
         public let positive: Bool
     }
 
+    public struct ModifierContributionDTO: Codable, Sendable, Equatable, Identifiable {
+        public let id: String
+        public let sourceName: String
+        public let badge: String
+        public let valueText: String
+        public let positive: Bool
+
+        public init(id: String, sourceName: String, badge: String, valueText: String, positive: Bool) {
+            self.id = id
+            self.sourceName = sourceName
+            self.badge = badge
+            self.valueText = valueText
+            self.positive = positive
+        }
+    }
+
+    public struct ModifierSourceBreakdownDTO: Codable, Sendable, Equatable, Identifiable {
+        public let id: String
+        public let label: String
+        public let totalText: String
+        public let positive: Bool
+        public let contributions: [ModifierContributionDTO]
+
+        public init(id: String, label: String, totalText: String, positive: Bool, contributions: [ModifierContributionDTO]) {
+            self.id = id
+            self.label = label
+            self.totalText = totalText
+            self.positive = positive
+            self.contributions = contributions
+        }
+    }
+
     public struct Aggregate: Codable, Sendable, Equatable {
         public var attackPct: Double = 0
         public var defensePct: Double = 0
@@ -160,6 +300,62 @@ public enum NationalSpirits {
         public var moraleCap: Double = 100.0
         public var researchMult: Double = 1.0
         public var surrenderResistPct: Double = 0
+        public var tradeIncomeMult: Double = 1.0
+        public var warExhaustionDecayMult: Double = 1.0
+        public var diplomacyWeightPct: Double = 0
+        public var garrisonDefensePct: Double = 0
+        public var navalSpeedMult: Double = 1.0
+        public var airAttackPct: Double = 0
+        public var mobilizationSpeedMult: Double = 1.0
+        public var stabilityMonthlyDelta: Double = 0
+        public var unrestDelta: Double = 0
+        public var attritionMult: Double = 1.0
+        public var buildCostMult: Double = 1.0
+        public var spyDefensePct: Double = 0
+        public var coreCostMult: Double = 1.0
+
+        private enum CodingKeys: String, CodingKey {
+            case attackPct, defensePct, speedMult, siegeMult, fortResistMult, navalPct
+            case supplyDrainMult, enemySupplyDrainMult, icMult, manpowerMult, taxMult
+            case moraleRecoveryDelta, moraleCap, researchMult, surrenderResistPct
+            case tradeIncomeMult, warExhaustionDecayMult, diplomacyWeightPct, garrisonDefensePct
+            case navalSpeedMult, airAttackPct, mobilizationSpeedMult, stabilityMonthlyDelta
+            case unrestDelta, attritionMult, buildCostMult, spyDefensePct, coreCostMult
+        }
+
+        public init() {}
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            attackPct = try c.decodeIfPresent(Double.self, forKey: .attackPct) ?? 0
+            defensePct = try c.decodeIfPresent(Double.self, forKey: .defensePct) ?? 0
+            speedMult = try c.decodeIfPresent(Double.self, forKey: .speedMult) ?? 1.0
+            siegeMult = try c.decodeIfPresent(Double.self, forKey: .siegeMult) ?? 1.0
+            fortResistMult = try c.decodeIfPresent(Double.self, forKey: .fortResistMult) ?? 1.0
+            navalPct = try c.decodeIfPresent(Double.self, forKey: .navalPct) ?? 0
+            supplyDrainMult = try c.decodeIfPresent(Double.self, forKey: .supplyDrainMult) ?? 1.0
+            enemySupplyDrainMult = try c.decodeIfPresent(Double.self, forKey: .enemySupplyDrainMult) ?? 1.0
+            icMult = try c.decodeIfPresent(Double.self, forKey: .icMult) ?? 1.0
+            manpowerMult = try c.decodeIfPresent(Double.self, forKey: .manpowerMult) ?? 1.0
+            taxMult = try c.decodeIfPresent(Double.self, forKey: .taxMult) ?? 1.0
+            moraleRecoveryDelta = try c.decodeIfPresent(Double.self, forKey: .moraleRecoveryDelta) ?? 0
+            moraleCap = try c.decodeIfPresent(Double.self, forKey: .moraleCap) ?? 100.0
+            researchMult = try c.decodeIfPresent(Double.self, forKey: .researchMult) ?? 1.0
+            surrenderResistPct = try c.decodeIfPresent(Double.self, forKey: .surrenderResistPct) ?? 0
+            tradeIncomeMult = try c.decodeIfPresent(Double.self, forKey: .tradeIncomeMult) ?? 1.0
+            warExhaustionDecayMult = try c.decodeIfPresent(Double.self, forKey: .warExhaustionDecayMult) ?? 1.0
+            diplomacyWeightPct = try c.decodeIfPresent(Double.self, forKey: .diplomacyWeightPct) ?? 0
+            garrisonDefensePct = try c.decodeIfPresent(Double.self, forKey: .garrisonDefensePct) ?? 0
+            navalSpeedMult = try c.decodeIfPresent(Double.self, forKey: .navalSpeedMult) ?? 1.0
+            airAttackPct = try c.decodeIfPresent(Double.self, forKey: .airAttackPct) ?? 0
+            mobilizationSpeedMult = try c.decodeIfPresent(Double.self, forKey: .mobilizationSpeedMult) ?? 1.0
+            stabilityMonthlyDelta = try c.decodeIfPresent(Double.self, forKey: .stabilityMonthlyDelta) ?? 0
+            unrestDelta = try c.decodeIfPresent(Double.self, forKey: .unrestDelta) ?? 0
+            attritionMult = try c.decodeIfPresent(Double.self, forKey: .attritionMult) ?? 1.0
+            buildCostMult = try c.decodeIfPresent(Double.self, forKey: .buildCostMult) ?? 1.0
+            spyDefensePct = try c.decodeIfPresent(Double.self, forKey: .spyDefensePct) ?? 0
+            coreCostMult = try c.decodeIfPresent(Double.self, forKey: .coreCostMult) ?? 1.0
+        }
 
         public static let neutral = Aggregate()
     }
@@ -168,6 +364,19 @@ public enum NationalSpirits {
         public let nationId: String
         public let spirits: [ActiveSpiritDTO]
         public let aggregate: Aggregate
+        public let breakdown: [ModifierSourceBreakdownDTO]?
+
+        public init(
+            nationId: String,
+            spirits: [ActiveSpiritDTO],
+            aggregate: Aggregate,
+            breakdown: [ModifierSourceBreakdownDTO]? = nil
+        ) {
+            self.nationId = nationId
+            self.spirits = spirits
+            self.aggregate = aggregate
+            self.breakdown = breakdown
+        }
     }
 
     // MARK: - 64 条史实深度国家精神词典（覆盖民国九一八、二战欧洲/亚太、一战、拿破仑、三国、盛唐、宋金、战国、春秋战国与冷战）
@@ -450,7 +659,11 @@ public enum NationalSpirits {
             icMult: 1.38,
             manpowerMult: 1.55,
             moraleRecoveryDelta: 3.5,
-            surrenderResistPct: 75
+            surrenderResistPct: 75,
+            warExhaustionDecayMult: 1.25,
+            garrisonDefensePct: 18,
+            mobilizationSpeedMult: 1.35,
+            attritionMult: 0.85
         ),
         Spec(
             id: "spirit_general_winter_russia",
@@ -460,7 +673,9 @@ public enum NationalSpirits {
             description: "零下四十度暴风雪冻结机械润滑油与铁道补给，配合纵深焦土战略令入侵者非战斗减员暴增。",
             defensePct: 22,
             supplyDrainMult: 0.80,
-            enemySupplyDrainMult: 1.85
+            enemySupplyDrainMult: 1.85,
+            garrisonDefensePct: 14,
+            attritionMult: 0.72
         ),
         Spec(
             id: "spirit_battle_of_britain_radar",
@@ -472,7 +687,10 @@ public enum NationalSpirits {
             fortResistMult: 1.35,
             navalPct: 30,
             researchMult: 1.18,
-            surrenderResistPct: 60
+            surrenderResistPct: 60,
+            garrisonDefensePct: 16,
+            airAttackPct: 24,
+            spyDefensePct: 20
         ),
         Spec(
             id: "spirit_arsenal_of_democracy",
@@ -485,7 +703,11 @@ public enum NationalSpirits {
             navalPct: 28,
             icMult: 1.50,
             taxMult: 1.35,
-            researchMult: 1.28
+            researchMult: 1.28,
+            tradeIncomeMult: 1.24,
+            airAttackPct: 18,
+            mobilizationSpeedMult: 1.30,
+            buildCostMult: 0.86
         ),
         Spec(
             id: "spirit_two_front_attrition",
@@ -498,7 +720,10 @@ public enum NationalSpirits {
             speedMult: 0.88,
             supplyDrainMult: 1.45,
             icMult: 0.82,
-            manpowerMult: 0.78
+            manpowerMult: 0.78,
+            warExhaustionDecayMult: 0.75,
+            unrestDelta: 5,
+            attritionMult: 1.28
         ),
         Spec(
             id: "spirit_pacific_tora_blitz",
@@ -613,7 +838,10 @@ public enum NationalSpirits {
             supplyDrainMult: 0.84,
             icMult: 1.20,
             manpowerMult: 1.22,
-            taxMult: 1.22
+            taxMult: 1.22,
+            mobilizationSpeedMult: 1.18,
+            attritionMult: 0.88,
+            buildCostMult: 0.90
         ),
         Spec(
             id: "spirit_sunwu_river_navy",
@@ -624,7 +852,9 @@ public enum NationalSpirits {
             defensePct: 24,
             fortResistMult: 1.26,
             navalPct: 38,
-            moraleRecoveryDelta: 2.0
+            moraleRecoveryDelta: 2.0,
+            garrisonDefensePct: 12,
+            navalSpeedMult: 1.16
         ),
         Spec(
             id: "spirit_shu_han_restoration",
@@ -635,7 +865,10 @@ public enum NationalSpirits {
             attackPct: 18,
             defensePct: 22,
             moraleRecoveryDelta: 3.0,
-            surrenderResistPct: 45
+            surrenderResistPct: 45,
+            warExhaustionDecayMult: 1.18,
+            stabilityMonthlyDelta: 0.5,
+            unrestDelta: -4
         ),
         Spec(
             id: "spirit_tang_golden_empire",
@@ -647,7 +880,10 @@ public enum NationalSpirits {
             defensePct: 18,
             icMult: 1.20,
             taxMult: 1.24,
-            surrenderResistPct: 40
+            surrenderResistPct: 40,
+            tradeIncomeMult: 1.22,
+            diplomacyWeightPct: 20,
+            stabilityMonthlyDelta: 0.4
         ),
         Spec(
             id: "spirit_an_shi_rebellion_shock",
@@ -658,7 +894,9 @@ public enum NationalSpirits {
             description: "开元天宝承平日久，内地州县武备废弛，范阳精锐胡汉铁骑南下势如破竹。",
             defensePct: -26,
             fortResistMult: 0.65,
-            moraleCap: 74
+            moraleCap: 74,
+            stabilityMonthlyDelta: -0.6,
+            unrestDelta: 8
         ),
         Spec(
             id: "spirit_song_maritime_commerce",
@@ -670,7 +908,11 @@ public enum NationalSpirits {
             fortResistMult: 1.28,
             navalPct: 24,
             icMult: 1.22,
-            taxMult: 1.38
+            taxMult: 1.38,
+            tradeIncomeMult: 1.32,
+            diplomacyWeightPct: 12,
+            navalSpeedMult: 1.12,
+            unrestDelta: -3
         ),
         Spec(
             id: "spirit_jin_iron_pagoda",
@@ -795,6 +1037,16 @@ public enum NationalSpirits {
         aggCacheLock.unlock()
     }
 
+    public static func clearCache() {
+        aggCacheLock.lock()
+        aggMutationGen &+= 1
+        aggCacheWorld = nil
+        aggCacheDay = -1
+        aggCacheGen = 0
+        aggCacheMap.removeAll(keepingCapacity: false)
+        aggCacheLock.unlock()
+    }
+
     static var currentMutationGen: UInt64 {
         aggCacheLock.lock()
         let v = aggMutationGen
@@ -828,6 +1080,19 @@ public enum NationalSpirits {
         o.moraleCap = JS(max(60.0, min(120.0, spec.moraleCap)))
         o.researchMult = JS(max(0.60, min(1.80, spec.researchMult)))
         o.surrenderResistPct = JS(max(-30.0, min(50.0, spec.surrenderResistPct)))
+        o.tradeIncomeMult = JS(max(0.50, min(2.00, spec.tradeIncomeMult)))
+        o.warExhaustionDecayMult = JS(max(0.50, min(2.00, spec.warExhaustionDecayMult)))
+        o.diplomacyWeightPct = JS(max(-40.0, min(60.0, spec.diplomacyWeightPct)))
+        o.garrisonDefensePct = JS(max(-40.0, min(60.0, spec.garrisonDefensePct)))
+        o.navalSpeedMult = JS(max(0.65, min(1.60, spec.navalSpeedMult)))
+        o.airAttackPct = JS(max(-40.0, min(60.0, spec.airAttackPct)))
+        o.mobilizationSpeedMult = JS(max(0.55, min(1.90, spec.mobilizationSpeedMult)))
+        o.stabilityMonthlyDelta = JS(max(-3.0, min(3.0, spec.stabilityMonthlyDelta)))
+        o.unrestDelta = JS(max(-20.0, min(25.0, spec.unrestDelta)))
+        o.attritionMult = JS(max(0.45, min(2.00, spec.attritionMult)))
+        o.buildCostMult = JS(max(0.55, min(1.80, spec.buildCostMult)))
+        o.spyDefensePct = JS(max(-40.0, min(60.0, spec.spyDefensePct)))
+        o.coreCostMult = JS(max(0.55, min(1.80, spec.coreCostMult)))
         r.regimes.customSpiritSpecs[spec.id] = o
         bumpCacheGen()
     }
@@ -867,7 +1132,20 @@ public enum NationalSpirits {
             moraleRecoveryDelta: js.moraleRecoveryDelta.optionalNumber ?? 0,
             moraleCap: js.moraleCap.optionalNumber ?? 100,
             researchMult: js.researchMult.optionalNumber ?? 1.0,
-            surrenderResistPct: js.surrenderResistPct.optionalNumber ?? 0
+            surrenderResistPct: js.surrenderResistPct.optionalNumber ?? 0,
+            tradeIncomeMult: js.tradeIncomeMult.optionalNumber ?? 1.0,
+            warExhaustionDecayMult: js.warExhaustionDecayMult.optionalNumber ?? 1.0,
+            diplomacyWeightPct: js.diplomacyWeightPct.optionalNumber ?? 0,
+            garrisonDefensePct: js.garrisonDefensePct.optionalNumber ?? 0,
+            navalSpeedMult: js.navalSpeedMult.optionalNumber ?? 1.0,
+            airAttackPct: js.airAttackPct.optionalNumber ?? 0,
+            mobilizationSpeedMult: js.mobilizationSpeedMult.optionalNumber ?? 1.0,
+            stabilityMonthlyDelta: js.stabilityMonthlyDelta.optionalNumber ?? 0,
+            unrestDelta: js.unrestDelta.optionalNumber ?? 0,
+            attritionMult: js.attritionMult.optionalNumber ?? 1.0,
+            buildCostMult: js.buildCostMult.optionalNumber ?? 1.0,
+            spyDefensePct: js.spyDefensePct.optionalNumber ?? 0,
+            coreCostMult: js.coreCostMult.optionalNumber ?? 1.0
         )
     }
 
@@ -989,6 +1267,19 @@ public enum NationalSpirits {
             agg.moraleCap = min(agg.moraleCap, sp.moraleCap)
             agg.researchMult *= sp.researchMult
             agg.surrenderResistPct += sp.surrenderResistPct
+            agg.tradeIncomeMult *= sp.tradeIncomeMult
+            agg.warExhaustionDecayMult *= sp.warExhaustionDecayMult
+            agg.diplomacyWeightPct += sp.diplomacyWeightPct
+            agg.garrisonDefensePct += sp.garrisonDefensePct
+            agg.navalSpeedMult *= sp.navalSpeedMult
+            agg.airAttackPct += sp.airAttackPct
+            agg.mobilizationSpeedMult *= sp.mobilizationSpeedMult
+            agg.stabilityMonthlyDelta += sp.stabilityMonthlyDelta
+            agg.unrestDelta += sp.unrestDelta
+            agg.attritionMult *= sp.attritionMult
+            agg.buildCostMult *= sp.buildCostMult
+            agg.spyDefensePct += sp.spyDefensePct
+            agg.coreCostMult *= sp.coreCostMult
         }
         agg.attackPct = max(-55.0, min(85.0, agg.attackPct))
         agg.defensePct = max(-60.0, min(80.0, agg.defensePct))
@@ -1005,6 +1296,19 @@ public enum NationalSpirits {
         agg.moraleCap = max(45.0, min(100.0, agg.moraleCap))
         agg.researchMult = max(0.55, min(2.00, agg.researchMult))
         agg.surrenderResistPct = max(-50.0, min(90.0, agg.surrenderResistPct))
+        agg.tradeIncomeMult = max(0.50, min(2.40, agg.tradeIncomeMult))
+        agg.warExhaustionDecayMult = max(0.45, min(2.20, agg.warExhaustionDecayMult))
+        agg.diplomacyWeightPct = max(-50.0, min(90.0, agg.diplomacyWeightPct))
+        agg.garrisonDefensePct = max(-45.0, min(80.0, agg.garrisonDefensePct))
+        agg.navalSpeedMult = max(0.65, min(1.60, agg.navalSpeedMult))
+        agg.airAttackPct = max(-45.0, min(80.0, agg.airAttackPct))
+        agg.mobilizationSpeedMult = max(0.50, min(2.20, agg.mobilizationSpeedMult))
+        agg.stabilityMonthlyDelta = max(-4.0, min(4.0, agg.stabilityMonthlyDelta))
+        agg.unrestDelta = max(-25.0, min(30.0, agg.unrestDelta))
+        agg.attritionMult = max(0.45, min(2.20, agg.attritionMult))
+        agg.buildCostMult = max(0.50, min(2.00, agg.buildCostMult))
+        agg.spyDefensePct = max(-45.0, min(80.0, agg.spyDefensePct))
+        agg.coreCostMult = max(0.50, min(2.00, agg.coreCostMult))
         aggCacheLock.lock()
         if aggCacheWorld?.ref === r && aggCacheDay == nowDay && aggCacheGen == curGen {
             aggCacheMap[nationId] = agg
@@ -1027,7 +1331,128 @@ public enum NationalSpirits {
                 tags: sp.modifierTags.map { ModifierTagDTO(text: $0.text, positive: $0.positive) }
             )
         }
-        return NationSpiritsSnapshot(nationId: nationId, spirits: dtos, aggregate: aggregate(r, nationId: nationId))
+        let agg = aggregate(r, nationId: nationId)
+        let breakdown = buildBreakdown(entries: entries, aggregate: agg)
+        return NationSpiritsSnapshot(nationId: nationId, spirits: dtos, aggregate: agg, breakdown: breakdown)
+    }
+
+    private static func buildBreakdown(entries: [(spec: Spec, remainingDays: Int?)], aggregate agg: Aggregate) -> [ModifierSourceBreakdownDTO] {
+        guard !entries.isEmpty else { return [] }
+        var rows: [ModifierSourceBreakdownDTO] = []
+
+        func addPctAxis(_ id: String, _ label: String, total: Double, invertGood: Bool = false, value: (Spec) -> Double) {
+            var contribs: [ModifierContributionDTO] = []
+            for (sp, _) in entries {
+                let v = value(sp)
+                guard abs(v) >= 0.5 else { continue }
+                let iv = Int(v.rounded())
+                let good = invertGood ? (v < 0) : (v > 0)
+                contribs.append(ModifierContributionDTO(
+                    id: "\(id):\(sp.id)",
+                    sourceName: sp.name,
+                    badge: sp.badge,
+                    valueText: "\(iv > 0 ? "+" : "")\(iv)%",
+                    positive: good
+                ))
+            }
+            guard !contribs.isEmpty else { return }
+            let ti = Int(total.rounded())
+            let totalGood = invertGood ? (total <= 0) : (total >= 0)
+            rows.append(ModifierSourceBreakdownDTO(
+                id: id,
+                label: label,
+                totalText: "\(ti > 0 ? "+" : "")\(ti)%",
+                positive: totalGood,
+                contributions: contribs
+            ))
+        }
+
+        func addMultAxis(_ id: String, _ label: String, totalMult: Double, invertGood: Bool = false, value: (Spec) -> Double) {
+            addPctAxis(id, label, total: (totalMult - 1.0) * 100.0, invertGood: invertGood) { (value($0) - 1.0) * 100.0 }
+        }
+
+        func formatSignedTenth(_ v: Double) -> String {
+            let tenths = Int((abs(v) * 10.0).rounded())
+            if tenths == 0 { return "0.0" }
+            let sign = v < 0 ? "-" : "+"
+            return "\(sign)\(tenths / 10).\(tenths % 10)"
+        }
+
+        func addFlatAxis(_ id: String, _ label: String, total: Double, decimals: Int = 0, invertGood: Bool = false, value: (Spec) -> Double) {
+            let eps = decimals > 0 ? 0.05 : 0.5
+            var contribs: [ModifierContributionDTO] = []
+            for (sp, _) in entries {
+                let v = value(sp)
+                guard abs(v) >= eps else { continue }
+                let iv = Int(v.rounded())
+                let txt = decimals > 0 ? formatSignedTenth(v) : "\(iv > 0 ? "+" : "")\(iv)"
+                contribs.append(ModifierContributionDTO(
+                    id: "\(id):\(sp.id)",
+                    sourceName: sp.name,
+                    badge: sp.badge,
+                    valueText: txt,
+                    positive: invertGood ? (v < 0) : (v > 0)
+                ))
+            }
+            guard !contribs.isEmpty else { return }
+            let ti = Int(total.rounded())
+            let totalTxt = decimals > 0 ? formatSignedTenth(total) : "\(ti > 0 ? "+" : "")\(ti)"
+            rows.append(ModifierSourceBreakdownDTO(
+                id: id,
+                label: label,
+                totalText: totalTxt,
+                positive: invertGood ? (total <= 0) : (total >= 0),
+                contributions: contribs
+            ))
+        }
+
+        addPctAxis("attack", "陆军进攻", total: agg.attackPct, value: \.attackPct)
+        addPctAxis("defense", "陆军防御", total: agg.defensePct, value: \.defensePct)
+        addMultAxis("speed", "行军机动", totalMult: agg.speedMult, value: \.speedMult)
+        addMultAxis("siege", "破城攻势", totalMult: agg.siegeMult, value: \.siegeMult)
+        addMultAxis("fortResist", "城防韧性", totalMult: agg.fortResistMult, value: \.fortResistMult)
+        addPctAxis("garrison", "驻防固守", total: agg.garrisonDefensePct, value: \.garrisonDefensePct)
+        addPctAxis("naval", "海战协同", total: agg.navalPct, value: \.navalPct)
+        addMultAxis("navalSpeed", "舰队航速", totalMult: agg.navalSpeedMult, value: \.navalSpeedMult)
+        addPctAxis("air", "空军战力", total: agg.airAttackPct, value: \.airAttackPct)
+        addMultAxis("supplyDrain", "补给消耗", totalMult: agg.supplyDrainMult, invertGood: true, value: \.supplyDrainMult)
+        addMultAxis("enemySupplyDrain", "敌军断补", totalMult: agg.enemySupplyDrainMult, value: \.enemySupplyDrainMult)
+        addMultAxis("attrition", "非战损耗", totalMult: agg.attritionMult, invertGood: true, value: \.attritionMult)
+        addMultAxis("ic", "工业产能", totalMult: agg.icMult, value: \.icMult)
+        addMultAxis("manpower", "兵员征召", totalMult: agg.manpowerMult, value: \.manpowerMult)
+        addMultAxis("mobilization", "整编动员", totalMult: agg.mobilizationSpeedMult, value: \.mobilizationSpeedMult)
+        addMultAxis("tax", "财政岁入", totalMult: agg.taxMult, value: \.taxMult)
+        addMultAxis("trade", "商贸收入", totalMult: agg.tradeIncomeMult, value: \.tradeIncomeMult)
+        addMultAxis("buildCost", "基建费用", totalMult: agg.buildCostMult, invertGood: true, value: \.buildCostMult)
+        addMultAxis("research", "科研速率", totalMult: agg.researchMult, value: \.researchMult)
+        addFlatAxis("moraleRec", "士气恢复", total: agg.moraleRecoveryDelta, value: \.moraleRecoveryDelta)
+        let capContribs = entries.compactMap { (sp, _) -> ModifierContributionDTO? in
+            guard sp.moraleCap < 99.0 else { return nil }
+            return ModifierContributionDTO(
+                id: "moraleCap:\(sp.id)",
+                sourceName: sp.name,
+                badge: sp.badge,
+                valueText: "上限 \(Int(sp.moraleCap.rounded()))",
+                positive: false
+            )
+        }
+        if !capContribs.isEmpty {
+            rows.append(ModifierSourceBreakdownDTO(
+                id: "moraleCap",
+                label: "士气上限",
+                totalText: "\(Int(agg.moraleCap.rounded()))",
+                positive: agg.moraleCap >= 99.0,
+                contributions: capContribs
+            ))
+        }
+        addPctAxis("surrender", "抵抗意志", total: agg.surrenderResistPct, value: \.surrenderResistPct)
+        addMultAxis("warExh", "厌战消退", totalMult: agg.warExhaustionDecayMult, value: \.warExhaustionDecayMult)
+        addPctAxis("diplo", "外交威望", total: agg.diplomacyWeightPct, value: \.diplomacyWeightPct)
+        addFlatAxis("stability", "月度稳定", total: agg.stabilityMonthlyDelta, decimals: 1, value: \.stabilityMonthlyDelta)
+        addFlatAxis("unrest", "地方动荡", total: agg.unrestDelta, invertGood: true, value: \.unrestDelta)
+        addPctAxis("spyDef", "反谍戒备", total: agg.spyDefensePct, value: \.spyDefensePct)
+        addMultAxis("coreCost", "同化成本", totalMult: agg.coreCostMult, invertGood: true, value: \.coreCostMult)
+        return rows
     }
 
     // MARK: - 剧本开局史实国家精神自动挂载（与历史客观军事/政治格局严格对齐）

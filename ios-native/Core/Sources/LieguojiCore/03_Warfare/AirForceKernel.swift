@@ -559,7 +559,8 @@ public enum AirForceKernel {
             let ac = max(8.0, b.aircraft.optionalNumber ?? 20.0)
             let rad = 1.0 + (b.radar.optionalNumber ?? 0.0) * 0.22
             let rng = max(40.0, b.range.optionalNumber ?? (150.0 * rangeScale))
-            baseRecs.append(BaseRec(pid: pid, nationId: ctrl, nationIdx: ni, x: p.center.x.asNumber, y: p.center.y.asNumber, range: rng, power: ac * rad))
+            let airSpiritMult = max(0.50, 1.0 + NationalSpirits.aggregate(r, nationId: ctrl).airAttackPct / 100.0)
+            baseRecs.append(BaseRec(pid: pid, nationId: ctrl, nationIdx: ni, x: p.center.x.asNumber, y: p.center.y.asNumber, range: rng, power: ac * rad * airSpiritMult))
         }
 
         let sortedTargets = hotTargetPids.keys.sorted { a, b in

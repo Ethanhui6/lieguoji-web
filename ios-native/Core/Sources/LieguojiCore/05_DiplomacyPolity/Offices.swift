@@ -204,6 +204,78 @@ public enum Offices {
     private static var holderCacheWorld: WeakBox<JS>? = nil
     private static var holderCacheRev: Double = -1
     private static var holderCacheByNation: [String: NationAssignmentIndex] = [:]
+    /// v38.8.0：按 `(world, day, tick, personCount, nationCount, peopleRev, nobilityRev)` 单次遍历预分组各国适龄活口，
+    /// 将 `ps.off` 月度空缺补员从 O(N × P) 全图人物重复扫描降至 O(P)，且与原顺序/排序结果逐字节一致。
+    private static var eligibleCacheWorld: WeakBox<JS>? = nil
+    private static var eligibleCacheDay: Int = -1
+    private static var eligibleCacheTick: Int = -1
+    private static var eligibleCacheCount: Int = -1
+    private static var eligibleCacheNations: Int = -1
+    private static var eligibleCachePeopleRev: Double = -1
+    private static var eligibleCacheNobRev: Double = -1
+    private static var eligibleCacheByState: [Int: [JS]] = [:]
+
+    static func clearCache() {
+        holderCacheLock.lock()
+        holderCacheWorld = nil
+        holderCacheRev = -1
+        holderCacheByNation.removeAll(keepingCapacity: false)
+        eligibleCacheWorld = nil
+        eligibleCacheDay = -1
+        eligibleCacheTick = -1
+        eligibleCacheCount = -1
+        eligibleCacheNations = -1
+        eligibleCachePeopleRev = -1
+        eligibleCacheNobRev = -1
+        eligibleCacheByState.removeAll(keepingCapacity: false)
+        holderCacheLock.unlock()
+    }
+
+    private static func cachedEligiblePersons(_ r: JS, stateId sid: Int) -> [JS] {
+        let day = r.world.day.asInt
+        let tick = r.clock.tick.asInt
+        let pCount = r.kin.persons.objectCount
+        let nCount = r.world.nations.length
+        let pRev = r.people.revision.asNumber
+        let nRev = r.nobility.isNull ? -1.0 : r.nobility.revision.asNumber
+        holderCacheLock.lock()
+        let hit = (eligibleCacheWorld?.ref === r
+                   && eligibleCacheDay == day
+                   && eligibleCacheTick == tick
+                   && eligibleCacheCount == pCount
+                   && eligibleCacheNations == nCount
+                   && eligibleCachePeopleRev == pRev
+                   && eligibleCacheNobRev == nRev)
+        if hit {
+            let bucket = eligibleCacheByState[sid] ?? []
+            holderCacheLock.unlock()
+            return bucket.filter { p in
+                guard p.fieldInt("stateId") == sid && p.fieldBool("isAlive") else { return false }
+                let age = p.fieldInt("age")
+                return age >= 18 && age <= 75
+            }
+        }
+        holderCacheLock.unlock()
+
+        var grouped = [Int: [JS]]()
+        r.kin.persons.forEachValue { p in
+            guard p.fieldBool("isAlive") else { return }
+            let age = p.fieldInt("age")
+            guard age >= 18 && age <= 75 else { return }
+            grouped[p.fieldInt("stateId"), default: []].append(p)
+        }
+        holderCacheLock.lock()
+        eligibleCacheWorld = WeakBox(r)
+        eligibleCacheDay = day
+        eligibleCacheTick = tick
+        eligibleCacheCount = pCount
+        eligibleCacheNations = nCount
+        eligibleCachePeopleRev = pRev
+        eligibleCacheNobRev = nRev
+        eligibleCacheByState = grouped
+        holderCacheLock.unlock()
+        return grouped[sid] ?? []
+    }
 
     public static func holder(_ r: JS, _ nation: String, _ office: String, _ scopeId: Int) -> JS? {
         let assignments = r.offices47.nations[nation].assignments
@@ -411,15 +483,7 @@ public enum Offices {
     static func candidates(_ ctx: inout Ctx, _ office: String, _ scopeId: Int, exclude: Int = -1) -> [(p: JS, score: Double)] {
         if !ctx.eligibleLoaded {
             ctx.eligibleLoaded = true
-            let sid = ctx.stateId
-            var eligible = [JS]()
-            ctx.r.kin.persons.forEachValue { p in
-                if p.fieldInt("stateId") == sid && p.fieldBool("isAlive") {
-                    let age = p.fieldInt("age")
-                    if age >= 18 && age <= 75 { eligible.append(p) }
-                }
-            }
-            ctx.eligiblePersons = eligible
+            ctx.eligiblePersons = cachedEligiblePersons(ctx.r, stateId: ctx.stateId)
         }
         var list = [(p: JS, score: Double)]()
         for p in ctx.eligiblePersons where p.fieldInt("id") != exclude && canHold(&ctx, p, office, scopeId) {

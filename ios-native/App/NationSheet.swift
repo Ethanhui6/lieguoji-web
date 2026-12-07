@@ -44,6 +44,7 @@ struct NationSheet: View {
     @State private var religionChoice = ""
     @State private var info: NationInfo?
     @State private var spiritsSnapshot: NationalSpirits.NationSpiritsSnapshot? = nil
+    @State private var showSpiritBreakdown = false
     @State private var failed = false
     /// 分类：精简为五页（概览 / 朝政 / 军事 / 外交 / 治理），免横滑翻找；重型子模块收进极简二级菜单秒开不卡顿。
     enum Tab: String, CaseIterable { case overview = "概览", court = "朝政", military = "军事", diplomacy = "外交", govern = "治理" }
@@ -461,14 +462,24 @@ struct NationSheet: View {
             addPct("防御", agg.defensePct)
             addPct("破城", (agg.siegeMult - 1.0) * 100.0)
             addPct("城防韧性", (agg.fortResistMult - 1.0) * 100.0)
+            addPct("驻防固守", agg.garrisonDefensePct)
             addPct("机动", (agg.speedMult - 1.0) * 100.0)
+            addPct("空军", agg.airAttackPct)
             addPct("补给耗损", (agg.supplyDrainMult - 1.0) * 100.0, inv: true)
+            addPct("非战损耗", (agg.attritionMult - 1.0) * 100.0, inv: true)
             addPct("工业", (agg.icMult - 1.0) * 100.0)
+            addPct("商贸", (agg.tradeIncomeMult - 1.0) * 100.0)
             addPct("兵源", (agg.manpowerMult - 1.0) * 100.0)
+            addPct("动员", (agg.mobilizationSpeedMult - 1.0) * 100.0)
+            if abs(agg.unrestDelta) >= 0.5 {
+                let iv = Int(agg.unrestDelta.rounded())
+                list.append(SpiritMetricItem(id: "动荡", title: "动荡", val: "\(iv > 0 ? "+" : "")\(iv)", good: iv < 0))
+            }
             return list
         }()
+        let breakdownRows = snap.breakdown ?? []
         VStack(alignment: .leading, spacing: 10) {
-            EditorialSectionHeader(title: "国家精神与十二维修正", icon: .chronicle, trailing: "\(snap.spirits.count) 项生效")
+            EditorialSectionHeader(title: "国家精神与多维修正", icon: .chronicle, trailing: "\(snap.spirits.count) 项生效")
 
             if !summaryMetrics.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -482,6 +493,71 @@ struct NationSheet: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background((m.good ? Theme.jade : Theme.seal).opacity(0.09), in: Capsule())
+                        }
+                    }
+                }
+            }
+
+            if !breakdownRows.isEmpty {
+                Button {
+                    GameFeel.shared.tap()
+                    withAnimation(Motion.tap) { showSpiritBreakdown.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(showSpiritBreakdown ? "收起修正来源明细" : "展开修正来源明细（\(breakdownRows.count) 项维度）")
+                            .font(Theme.sans(12, weight: .medium))
+                            .foregroundStyle(Theme.ink)
+                        Spacer(minLength: 4)
+                        Text(showSpiritBreakdown ? "收起 ▴" : "查看 ▾")
+                            .font(Theme.sans(11))
+                            .foregroundStyle(Theme.ink2)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Theme.paperLight.opacity(0.85), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                }
+                .buttonStyle(PressStyle())
+
+                if showSpiritBreakdown {
+                    VStack(spacing: 6) {
+                        ForEach(breakdownRows) { row in
+                            let rc = row.positive ? Theme.jade : Theme.seal
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 6) {
+                                    Text(row.label)
+                                        .font(Theme.sans(11.5, weight: .semibold))
+                                        .foregroundStyle(Theme.ink)
+                                    Spacer(minLength: 4)
+                                    Text("合计 \(row.totalText)")
+                                        .font(Theme.sans(11.5, weight: .semibold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(rc)
+                                }
+                                ForEach(row.contributions) { item in
+                                    let ic = item.positive ? Theme.jade : Theme.seal
+                                    HStack(spacing: 6) {
+                                        Text(item.badge)
+                                            .font(Theme.serif(10))
+                                            .foregroundStyle(Theme.paperLight)
+                                            .frame(width: 17, height: 17)
+                                            .background(ic.opacity(0.85), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                        Text(item.sourceName)
+                                            .font(Theme.sans(10.8))
+                                            .foregroundStyle(Theme.ink2)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        Text(item.valueText)
+                                            .font(Theme.sans(10.8, weight: .medium))
+                                            .monospacedDigit()
+                                            .foregroundStyle(ic)
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.6))
                         }
                     }
                 }

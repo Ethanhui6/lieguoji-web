@@ -25,6 +25,8 @@ public final class EngineService {
     private var lastSlimOwners: [Int] = []
     private var lastSlimEventDay: Int = -1
     private var lastSlimEventText: String = ""
+    /// v38.8.0：复用单实例 `JSONEncoder`，消除高频推流帧与 RPC 回包的编码器重复构造开销。
+    private let jsonEncoder = JSONEncoder()
     private struct ArmyDeltaSig: Equatable {
         let nation: Int
         let troops: Int
@@ -266,7 +268,7 @@ public final class EngineService {
         if !slim {
             let gs = e.gameState(includeLabels: includeLabels, slim: false)
             if binary { return Profile.measure("s.bin") { BinaryStateWire.encode(gs) } }
-            return Profile.measure("s.json") { (try? JSONEncoder().encode(gs)) ?? Data() }
+            return Profile.measure("s.json") { (try? jsonEncoder.encode(gs)) ?? Data() }
         }
         var gs = e.gameState(includeLabels: includeLabels, slim: true)
         if !slimStaticInitialized || slimFramesSinceFullStatic >= 24 {
@@ -330,7 +332,7 @@ public final class EngineService {
             if curYards == lastSlimYards { gs.yards = nil } else { lastSlimYards = curYards; gs.yards = curYards }
         }
         if binary { return Profile.measure("s.bin") { BinaryStateWire.encode(gs) } }
-        return Profile.measure("s.json") { (try? JSONEncoder().encode(gs)) ?? Data() }
+        return Profile.measure("s.json") { (try? jsonEncoder.encode(gs)) ?? Data() }
     }
 
     /// v17 紧凑差量二进制推流帧（`LGB2`）：
@@ -630,7 +632,7 @@ public final class EngineService {
             }
             let encoded = bool("binary")
                 ? Profile.measure("s.bin") { BinaryStateWire.encode(gs) }
-                : Profile.measure("s.json") { (try? JSONEncoder().encode(gs)) ?? Data() }
+                : Profile.measure("s.json") { (try? jsonEncoder.encode(gs)) ?? Data() }
             return Reply(ok: true, reason: out.reason, data: encoded)
         }
         func data(_ d: Data?) -> Reply { Reply(ok: d != nil, reason: d == nil ? "世界尚未载入。" : "", data: d) }
@@ -1028,7 +1030,7 @@ public final class EngineService {
             let nations = e.run.world.nations.asArray
             guard nations.indices.contains(idx) else { return Reply(ok: false, reason: "目标国家不存在。") }
             let snap = NationalSpirits.snapshot(e.run, nationId: nations[idx].id.asString)
-            let encoded = (try? JSONEncoder().encode(snap)) ?? Data("{}".utf8)
+            let encoded = (try? jsonEncoder.encode(snap)) ?? Data("{}".utf8)
             return data(encoded)
         case "historicalEventStatuses":
             guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
@@ -1040,27 +1042,27 @@ public final class EngineService {
                 freedom: HistoricalEvents.historicalFreedom(e.run),
                 items: HistoricalEvents.upcomingEventStatuses(e.run)
             )
-            let encoded = (try? JSONEncoder().encode(payload)) ?? Data("{}".utf8)
+            let encoded = (try? jsonEncoder.encode(payload)) ?? Data("{}".utf8)
             return data(encoded)
         case "loadExternalEvents":
             guard let rawPayload = payload else { return Reply(ok: false, reason: "外部事件包数据缺失。") }
             let unpacked = WireCodec.decompressIfNeeded(rawPayload)
             let res = HistoricalEvents.loadExternalEventPack(jsonData: unpacked)
-            return Reply(ok: res.ok, reason: res.reason, data: try? JSONEncoder().encode(res))
+            return Reply(ok: res.ok, reason: res.reason, data: try? jsonEncoder.encode(res))
         case "loadExternalScenarios":
             guard let rawPayload = payload else { return Reply(ok: false, reason: "外部剧本包数据缺失。") }
             let unpacked = WireCodec.decompressIfNeeded(rawPayload)
             let res = HistoricalScenarios.loadExternalScenarioPack(jsonData: unpacked)
-            return Reply(ok: res.ok, reason: res.reason, data: try? JSONEncoder().encode(res))
+            return Reply(ok: res.ok, reason: res.reason, data: try? jsonEncoder.encode(res))
         case "installContentPack":
             guard let rawPayload = payload else { return Reply(ok: false, reason: "LGCP 内容包数据缺失。") }
             let res = ContentPackRuntime.installModPack(rawPayload)
-            return Reply(ok: res.ok, reason: res.reason, data: res.info.flatMap { try? JSONEncoder().encode($0) })
+            return Reply(ok: res.ok, reason: res.reason, data: res.info.flatMap { try? jsonEncoder.encode($0) })
         case "contentPackStats":
-            return Reply(ok: true, reason: "", data: try? JSONEncoder().encode(ContentPackRuntime.stats()))
+            return Reply(ok: true, reason: "", data: try? jsonEncoder.encode(ContentPackRuntime.stats()))
         case "validateEventsCatalog":
             let report = HistoricalEvents.validateCatalog()
-            return Reply(ok: report.isValid, reason: report.isValid ? "DAG 静态校验通过" : "存在 \(report.errors.count) 处校验错误", data: try? JSONEncoder().encode(report))
+            return Reply(ok: report.isValid, reason: report.isValid ? "DAG 静态校验通过" : "存在 \(report.errors.count) 处校验错误", data: try? jsonEncoder.encode(report))
         case "searchEncyclopedia":
             let q = optStr("query") ?? ""
             let k = optStr("kind").flatMap { EncyclopediaIndex.EntryKind(rawValue: $0) }
@@ -1074,7 +1076,7 @@ public final class EngineService {
                 let items: [EncyclopediaIndex.Entry]
             }
             let out = SearchPayload(stats: EncyclopediaIndex.shared.stats, items: items)
-            return Reply(ok: true, reason: "", data: try? JSONEncoder().encode(out))
+            return Reply(ok: true, reason: "", data: try? jsonEncoder.encode(out))
         case "setDoctrine":
             guard let e = engine else { return Reply(ok: false, reason: "世界尚未载入。") }
             let idx = int("n")

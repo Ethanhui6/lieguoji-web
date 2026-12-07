@@ -442,7 +442,7 @@ extension NativeEngine {
     /// `omitStatic = true`：跳过低频静态数组（港口/要塞/圣地/奇观/古迹/造船厂），留空供客户端沿用上一帧。
     public func state(includeLabels: Bool, slim: Bool = false, omitStatic: Bool = false) -> Data {
         let s = gameState(includeLabels: includeLabels, slim: slim, omitStatic: omitStatic)
-        return Profile.measure("s.json") { (try? JSONEncoder().encode(s)) ?? Data() }
+        return Profile.measure("s.json") { (try? stateJSONEncoder.encode(s)) ?? Data() }
     }
 
     /// 界面状态，直接构造结构体（本机推演不经 JSON；字段与 JSON 版一致）。

@@ -678,8 +678,13 @@ import LieguojiCore
         computing += 1
         let ticket = computing
         let input = inputs
+        let activeRecipe = ContentPackRuntime.activeTerrainRecipe()
+        let iters = max(1, min(6, activeRecipe?.erosionIterations ?? 2))
+        let carve = Float(max(0.05, min(0.85, activeRecipe?.carveStrength ?? 0.34)))
+        let ridge = Float(max(0.0, min(0.60, activeRecipe?.ridgeLift ?? 0.18)))
+        let recipeTitle = activeRecipe?.title
         Task.detached(priority: .userInitiated) { [weak self] in
-            let eroded = PixelHydrology.erodeGridHeights(snap, cols: cols, rows: rows, iterations: 2, carveStrength: 0.34, ridgeLift: 0.18)
+            let eroded = PixelHydrology.erodeGridHeights(snap, cols: cols, rows: rows, iterations: iters, carveStrength: carve, ridgeLift: ridge)
             let built = PreviewWorld.terrain(input, heights: eroded).map
             await MainActor.run {
                 guard let self, ticket == self.computing else { return }
@@ -690,7 +695,8 @@ import LieguojiCore
                 self.ready = true
                 self.measureLand()
                 self.show(built, sea: true)
-                self.message = "已完成水文侵蚀雕谷：沿流域下切河谷并锐化山脊"
+                self.message = recipeTitle.map { "已按「\($0)」完成水文雕谷：沿流域下切河谷并锐化山脊" }
+                    ?? "已完成水文侵蚀雕谷：沿流域下切河谷并锐化山脊"
                 GameFeel.shared.notify(.success)
             }
         }

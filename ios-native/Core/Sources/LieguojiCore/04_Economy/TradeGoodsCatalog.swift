@@ -404,7 +404,8 @@ public enum TradeGoodsCatalog {
                 rec.navalAirMult = JS((mods.navalAirMobility * 1000.0).rounded() / 1000.0)
                 rec.popCapBonus = JS((mods.populationCapBonus * 1000.0).rounded() / 1000.0)
                 rec.stabilityBonus = JS(mods.stabilityBonus)
-                rec.incomeMult = JS((mods.tradeIncomeMultiplier * 1000.0).rounded() / 1000.0)
+                let spiritTrade = NationalSpirits.aggregate(r, nationId: nid).tradeIncomeMult
+                rec.incomeMult = JS((mods.tradeIncomeMultiplier * spiritTrade * 1000.0).rounded() / 1000.0)
                 rec.shortages = .array(mods.shortages.map { JS($0.rawValue) })
                 rec.surpluses = .array(mods.surpluses.map { JS($0.rawValue) })
                 supplyObj[nid] = rec

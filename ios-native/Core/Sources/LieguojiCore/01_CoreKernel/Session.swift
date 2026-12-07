@@ -80,5 +80,8 @@ extension Session {
         Rebellion.clearCache()
         Daily.clearFrameCaches()
         ArmyOrders.clearWarPlanCache()
+        ArmyOrders.portCache = nil
+        NationalSpirits.clearCache()
+        Offices.clearCache()
     }
 }

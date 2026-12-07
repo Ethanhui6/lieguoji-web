@@ -163,4 +163,92 @@ final class V383ContentPackAndModularTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(EngineProtocolVersion.serverEngineBuild, 255)
         XCTAssertTrue(EngineProtocolVersion.serverVersionTag.hasPrefix("lieguoji-server/v38."))
     }
+
+    func testTerrainRecipeAndModifierModPackLGCPRoundTripAndTamperRejection() throws {
+        defer { ContentPackRuntime.resetModPacks() }
+
+        let recipe = try XCTUnwrap(TerrainRecipePack.builtInPresets.first)
+        let recipeData = try recipe.encodeLGCP(compress: true)
+        let installRecipe = ContentPackRuntime.installModPack(recipeData)
+        XCTAssertTrue(installRecipe.ok, installRecipe.reason)
+        XCTAssertEqual(installRecipe.info?.kind, TerrainRecipePack.lgcpKind)
+        XCTAssertEqual(ContentPackRuntime.installedTerrainRecipes().count, 1)
+        ContentPackRuntime.setActiveTerrainRecipe(recipe)
+        XCTAssertEqual(ContentPackRuntime.activeTerrainRecipe()?.packId, recipe.packId)
+
+        // 1-bit tamper rejection
+        var tampered = recipeData
+        tampered[tampered.count - 4] ^= 0x01
+        let badRes = ContentPackRuntime.installModPack(tampered)
+        XCTAssertFalse(badRes.ok, "篡改后的地形配方包必须被 SHA-256 拒绝")
+
+        let modPack = try XCTUnwrap(ModifierModPack.builtInPresets.last)
+        let modData = try modPack.encodeLGCP(compress: true)
+        let installMod = ContentPackRuntime.installModPack(modData)
+        XCTAssertTrue(installMod.ok, installMod.reason)
+        XCTAssertEqual(installMod.info?.kind, ModifierModPack.lgcpKind)
+        XCTAssertEqual(ContentPackRuntime.installedModifierPacks().first?.packId, modPack.packId)
+    }
+
+    func testNationalSpirits28DimBackwardCompatDecodeAndBreakdown() throws {
+        // 旧版 15 维 JSON（不含 v38.8.0 新增 13 字段）必须平滑解码为中性默认值
+        let legacyJSON = """
+        {
+          "id": "legacy_test_spirit",
+          "name": "旧版国情测试",
+          "badge": "旧",
+          "category": "economy",
+          "isNegative": false,
+          "description": "兼容旧存档与旧工坊包",
+          "attackPct": 12,
+          "icMult": 1.15
+        }
+        """
+        let decoded = try JSONDecoder().decode(NationalSpirits.Spec.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.attackPct, 12)
+        XCTAssertEqual(decoded.icMult, 1.15)
+        XCTAssertEqual(decoded.tradeIncomeMult, 1.0)
+        XCTAssertEqual(decoded.garrisonDefensePct, 0)
+        XCTAssertEqual(decoded.unrestDelta, 0)
+        XCTAssertEqual(decoded.attritionMult, 1.0)
+        XCTAssertEqual(decoded.mobilizationSpeedMult, 1.0)
+
+        let r = JS.object()
+        r.world = JS.object()
+        r.world.day = JS(1)
+        r.regimes = JS.object()
+        r.regimes.enabled = JS(true)
+        let prevEnabled = UnitKinds.enabled
+        UnitKinds.enabled = true
+        defer {
+            UnitKinds.enabled = prevEnabled
+            NationalSpirits.clearCache()
+        }
+
+        let spA = NationalSpirits.Spec(
+            id: "test_28_a", name: "海贸兴邦", badge: "贸", category: .economy,
+            description: "测试商贸与动员", tradeIncomeMult: 1.25, garrisonDefensePct: 12,
+            mobilizationSpeedMult: 1.20, unrestDelta: -4
+        )
+        let spB = NationalSpirits.Spec(
+            id: "test_28_b", name: "坚壁清野", badge: "壁", category: .military,
+            description: "测试驻防叠加与非战损耗", garrisonDefensePct: 8, attritionMult: 0.80
+        )
+        NationalSpirits.registerCustomSpec(r, spec: spA)
+        NationalSpirits.registerCustomSpec(r, spec: spB)
+        NationalSpirits.grant(r, nationId: "n0", spiritId: "test_28_a")
+        NationalSpirits.grant(r, nationId: "n0", spiritId: "test_28_b")
+
+        let snap = NationalSpirits.snapshot(r, nationId: "n0")
+        XCTAssertEqual(snap.aggregate.tradeIncomeMult, 1.25, accuracy: 0.001)
+        XCTAssertEqual(snap.aggregate.garrisonDefensePct, 20.0, accuracy: 0.001)
+        XCTAssertEqual(snap.aggregate.mobilizationSpeedMult, 1.20, accuracy: 0.001)
+        XCTAssertEqual(snap.aggregate.unrestDelta, -4.0, accuracy: 0.001)
+        XCTAssertEqual(snap.aggregate.attritionMult, 0.80, accuracy: 0.001)
+
+        let breakdown = try XCTUnwrap(snap.breakdown)
+        let garrisonRow = try XCTUnwrap(breakdown.first(where: { $0.id == "garrison" }))
+        XCTAssertEqual(garrisonRow.contributions.count, 2)
+        XCTAssertEqual(garrisonRow.totalText, "+20%")
+    }
 }

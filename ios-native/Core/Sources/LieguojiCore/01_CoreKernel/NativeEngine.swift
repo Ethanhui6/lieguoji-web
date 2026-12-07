@@ -24,6 +24,8 @@ public final class NativeEngine {
     var travelGraph: TravelGraph?
     /// v38.7.5：进程内直传的已解码地图对象（跳过 `adopt` 阶段 8–24MB JSON/Base64 往返）。
     public var directMap: WorldMap?
+    /// v38.8.0：复用单实例 `JSONEncoder`，消除每帧 `state()` 重复构造编码器开销。
+    let stateJSONEncoder = JSONEncoder()
     private var cachedStaticsHash: String?
     /// v25.0.0：LZ4 压缩态静态几何块缓存（云端 LGST v2 / 本机含图 LGST v3，仅 ~4–5MB RAM，将自动存盘耗时直降 80%+ 且零 66MB JSON 峰值！）。
     private var cachedComputeStaticsCompressed: (data: Data, isCompressed: Bool)?

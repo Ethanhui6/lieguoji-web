@@ -470,7 +470,10 @@ public enum Daily {
                 let homeId = force.homeId.asString
                 let stock = stockById[homeId]
                 let pop = max(0, min(25000, stock?.population.asNumber ?? 0))
-                let full = Double(Armies.strength(r, homeId)), duration = max(1.0, 20 - 10 * pop / 25000)
+                let mobMult: Double = (UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy)
+                    ? max(0.50, NationalSpirits.aggregate(r, nationId: a.fieldString("nationId")).mobilizationSpeedMult)
+                    : 1.0
+                let full = Double(Armies.strength(r, homeId)), duration = max(1.0, (20 - 10 * pop / 25000) / mobMult)
                 let amount = full * spd / duration + state.fraction.asNumber, whole = amount.rounded(.down)
                 state.fraction = JS.num(amount - whole); a.troops = JS.num(min(full, a.troops.asNumber + whole)); force.fullStrength = JS.num(full)
                 if a.troops.asNumber >= full { r.reorganization.active.delete(id); r.reorganization.completed[id] = JS.num((r.reorganization.completed[id].optionalNumber ?? 0) + 1) }
@@ -514,7 +517,7 @@ public enum Daily {
                             let enemyDrain = enemyCtrlId.isEmpty ? 1.0 : spirit(enemyCtrlId).enemySupplyDrainMult
                             let totalDrain = prof.supplyDrain * season.supplyDrainMultiplier * mySpirit.supplyDrainMult * enemyDrain
                             supplies = max(0, supplies - totalDrain)
-                            let effAttrition = prof.attrition + season.winterColdBonus(biome: bi, mountain: isMtn)
+                            let effAttrition = (prof.attrition + season.winterColdBonus(biome: bi, mountain: isMtn)) * mySpirit.attritionMult
                             if supplies < 26 && effAttrition > 0 && a.status.asString != "retreating" {
                                 let cur = a.troops.asNumber
                                 let full = max(cur, r.tactics.forces[id].fullStrength.optionalNumber ?? cur)

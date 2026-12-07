@@ -335,6 +335,9 @@ public enum CombatReader {
             if mySpirit.defensePct != 0 {
                 polDef = f(polDef * f(max(0.35, 1.0 + mySpirit.defensePct / 100.0)))
             }
+            if !attacking && p != nil && mySpirit.garrisonDefensePct != 0 {
+                polDef = f(polDef * f(max(0.45, 1.0 + mySpirit.garrisonDefensePct / 100.0)))
+            }
             if mySpirit.siegeMult != 1.0 {
                 dmgProv = f(dmgProv * f(mySpirit.siegeMult))
             }
@@ -342,6 +345,9 @@ public enum CombatReader {
                 let enemySpirit = NationalSpirits.aggregate(r, nationId: enemyId)
                 if enemySpirit.fortResistMult != 1.0 {
                     dmgProv = f(dmgProv / f(max(0.32, enemySpirit.fortResistMult)))
+                }
+                if enemySpirit.garrisonDefensePct != 0 {
+                    dmgProv = f(dmgProv / f(max(0.45, 1.0 + enemySpirit.garrisonDefensePct / 100.0)))
                 }
             }
             // 数值安全夹紧：杜绝极端多层 Buff 叠加产生 NaN / Inf 或零战力异常

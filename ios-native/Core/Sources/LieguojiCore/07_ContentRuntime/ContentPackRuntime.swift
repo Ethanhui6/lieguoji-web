@@ -70,6 +70,9 @@ public enum ContentPackRuntime {
     private static var cachedRosters: [String: [HistoricalNationRoster]]? = nil
     private static var modRosterOverrides: [String: [HistoricalNationRoster]] = [:]
     private static var modCulturePacks: [String: CultureModPack] = [:]
+    private static var modTerrainRecipes: [String: TerrainRecipePack] = [:]
+    private static var activeTerrainRecipeId: String? = nil
+    private static var modModifierPacks: [String: ModifierModPack] = [:]
     private static var installedModList: [InstalledModInfo] = []
 
     /// 注册额外的内容包目录（如 App 沙盒热更目录、玩家 Mod 目录或单元测试自定义目录）。
@@ -364,6 +367,41 @@ public enum ContentPackRuntime {
             recordInstalledMod(info)
             return (true, "已载入文化命名包「\(pack.title)」（含 \(items) 项词条/编制）。", info)
 
+        case TerrainRecipePack.lgcpKind:
+            guard let rawPack = try? JSONDecoder().decode(TerrainRecipePack.self, from: decoded.jsonData),
+                  !rawPack.packId.isEmpty, !rawPack.title.isEmpty else {
+                return (false, "地形水文配方包 JSON 解析失败或缺少标识。", nil)
+            }
+            let pack = rawPack.clamped()
+            lock.lock()
+            modTerrainRecipes[pack.packId] = pack
+            lock.unlock()
+            let info = InstalledModInfo(
+                packId: pack.packId,
+                kind: TerrainRecipePack.lgcpKind,
+                sha256Hex: decoded.header.sha256Hex,
+                itemCount: 6
+            )
+            recordInstalledMod(info)
+            return (true, "已载入地形水文配方包「\(pack.title)」。", info)
+
+        case ModifierModPack.lgcpKind:
+            guard let pack = try? JSONDecoder().decode(ModifierModPack.self, from: decoded.jsonData),
+                  !pack.packId.isEmpty, !pack.title.isEmpty, !pack.spirits.isEmpty else {
+                return (false, "多维修正扩展包 JSON 解析失败或未包含有效词条。", nil)
+            }
+            lock.lock()
+            modModifierPacks[pack.packId] = pack
+            lock.unlock()
+            let info = InstalledModInfo(
+                packId: pack.packId,
+                kind: ModifierModPack.lgcpKind,
+                sha256Hex: decoded.header.sha256Hex,
+                itemCount: pack.spirits.count
+            )
+            recordInstalledMod(info)
+            return (true, "已载入多维修正扩展包「\(pack.title)」（含 \(pack.spirits.count) 项国家精神）。", info)
+
         default:
             return (false, "暂不支持的内容包类型：\(decoded.header.kind)", nil)
         }
@@ -383,10 +421,46 @@ public enum ContentPackRuntime {
         return list
     }
 
+    public static func installedTerrainRecipes() -> [TerrainRecipePack] {
+        lock.lock()
+        let list = modTerrainRecipes.keys.sorted().compactMap { modTerrainRecipes[$0] }
+        lock.unlock()
+        return list
+    }
+
+    public static func setActiveTerrainRecipe(_ pack: TerrainRecipePack?) {
+        lock.lock()
+        if let pack {
+            let safe = pack.clamped()
+            modTerrainRecipes[safe.packId] = safe
+            activeTerrainRecipeId = safe.packId
+        } else {
+            activeTerrainRecipeId = nil
+        }
+        lock.unlock()
+    }
+
+    public static func activeTerrainRecipe() -> TerrainRecipePack? {
+        lock.lock()
+        let hit = activeTerrainRecipeId.flatMap { modTerrainRecipes[$0] }
+        lock.unlock()
+        return hit
+    }
+
+    public static func installedModifierPacks() -> [ModifierModPack] {
+        lock.lock()
+        let list = modModifierPacks.keys.sorted().compactMap { modModifierPacks[$0] }
+        lock.unlock()
+        return list
+    }
+
     public static func resetModPacks() {
         lock.lock()
         modRosterOverrides.removeAll()
         modCulturePacks.removeAll()
+        modTerrainRecipes.removeAll()
+        activeTerrainRecipeId = nil
+        modModifierPacks.removeAll()
         installedModList.removeAll()
         lock.unlock()
         HistoricalEvents.resetExternalEvents()
@@ -435,4 +509,232 @@ public enum ContentPackRuntime {
     private static func readU32LE(_ b: [UInt8], _ o: Int) -> UInt32 {
         UInt32(b[o]) | (UInt32(b[o + 1]) << 8) | (UInt32(b[o + 2]) << 16) | (UInt32(b[o + 3]) << 24)
     }
+}
+
+// MARK: - v38.8.0 LGCP v1 扩展包：地形水文配方（terrain_recipe）与多维修正包（modifier_pack）
+
+/// 可复用标准 `LGCP` v1 二进制容器（带 SHA-256 防篡改校验）分发的地形与水文雕谷配方。
+public struct TerrainRecipePack: Codable, Sendable, Equatable, Identifiable {
+    public static let lgcpKind: String = "terrain_recipe"
+
+    public let packId: String
+    public let title: String
+    public let version: String
+    public let description: String
+    public let erosionIterations: Int
+    public let carveStrength: Double
+    public let ridgeLift: Double
+    public let riverMeanderScale: Double
+    public let lakeDensityScale: Double
+    public let seaLevelOffset: Int
+
+    public var id: String { packId }
+
+    public init(
+        packId: String,
+        title: String,
+        version: String = "1.0",
+        description: String,
+        erosionIterations: Int = 2,
+        carveStrength: Double = 0.34,
+        ridgeLift: Double = 0.18,
+        riverMeanderScale: Double = 1.0,
+        lakeDensityScale: Double = 1.0,
+        seaLevelOffset: Int = 0
+    ) {
+        self.packId = packId
+        self.title = title
+        self.version = version
+        self.description = description
+        self.erosionIterations = erosionIterations
+        self.carveStrength = carveStrength
+        self.ridgeLift = ridgeLift
+        self.riverMeanderScale = riverMeanderScale
+        self.lakeDensityScale = lakeDensityScale
+        self.seaLevelOffset = seaLevelOffset
+    }
+
+    public func clamped() -> TerrainRecipePack {
+        TerrainRecipePack(
+            packId: packId,
+            title: title,
+            version: version,
+            description: description,
+            erosionIterations: max(1, min(6, erosionIterations)),
+            carveStrength: max(0.05, min(0.85, carveStrength)),
+            ridgeLift: max(0.0, min(0.60, ridgeLift)),
+            riverMeanderScale: max(0.4, min(2.0, riverMeanderScale)),
+            lakeDensityScale: max(0.0, min(2.0, lakeDensityScale)),
+            seaLevelOffset: max(-8, min(8, seaLevelOffset))
+        )
+    }
+
+    public func encodeLGCP(compress: Bool = true) throws -> Data {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys]
+        let json = try enc.encode(self.clamped())
+        return ContentPackRuntime.encodePack(kind: Self.lgcpKind, packId: packId, jsonData: json, compress: compress)
+    }
+
+    public static func decodeLGCP(_ data: Data) throws -> TerrainRecipePack {
+        let decoded = try ContentPackRuntime.decodePack(data)
+        guard decoded.header.kind == lgcpKind else {
+            throw ContentPackRuntime.LoadError.decodeFailed("期望类型 \(lgcpKind)，实际为 \(decoded.header.kind)")
+        }
+        return try JSONDecoder().decode(TerrainRecipePack.self, from: decoded.jsonData).clamped()
+    }
+
+    public static let builtInPresets: [TerrainRecipePack] = [
+        TerrainRecipePack(
+            packId: "recipe_deep_canyons",
+            title: "山河深壑 · 强水文侵蚀",
+            version: "1.0",
+            description: "四轮流域冲刷并抬升分水岭，雕琢三峡、莱茵河谷般立体深邃的峡谷地貌。",
+            erosionIterations: 4,
+            carveStrength: 0.52,
+            ridgeLift: 0.28,
+            riverMeanderScale: 0.90,
+            lakeDensityScale: 0.85,
+            seaLevelOffset: 0
+        ),
+        TerrainRecipePack(
+            packId: "recipe_river_delta",
+            title: "水乡泽国 · 蜿蜒河湖",
+            version: "1.0",
+            description: "温和下切河床、舒缓丘陵起伏，适合江南水网与大河冲积平原风格的自定义舆图。",
+            erosionIterations: 3,
+            carveStrength: 0.30,
+            ridgeLift: 0.08,
+            riverMeanderScale: 1.55,
+            lakeDensityScale: 1.60,
+            seaLevelOffset: 1
+        ),
+        TerrainRecipePack(
+            packId: "recipe_alpine_ridges",
+            title: "雄峰高原 · 陡峭分水岭",
+            version: "1.0",
+            description: "显著锐化山脊关隘并保持轻度谷地切割，突出易守难攻的高原山脉与天然防线。",
+            erosionIterations: 2,
+            carveStrength: 0.26,
+            ridgeLift: 0.42,
+            riverMeanderScale: 0.75,
+            lakeDensityScale: 0.70,
+            seaLevelOffset: -1
+        ),
+    ]
+}
+
+/// 可复用标准 `LGCP` v1 二进制容器分发的 28 维国家精神修正扩展包。
+public struct ModifierModPack: Codable, Sendable, Equatable, Identifiable {
+    public static let lgcpKind: String = "modifier_pack"
+
+    public let packId: String
+    public let title: String
+    public let version: String
+    public let description: String
+    public let durationDays: Int
+    public let spirits: [NationalSpirits.Spec]
+
+    public var id: String { packId }
+
+    public init(
+        packId: String,
+        title: String,
+        version: String = "1.0",
+        description: String,
+        durationDays: Int = 0,
+        spirits: [NationalSpirits.Spec]
+    ) {
+        self.packId = packId
+        self.title = title
+        self.version = version
+        self.description = description
+        self.durationDays = max(0, durationDays)
+        self.spirits = spirits
+    }
+
+    public func encodeLGCP(compress: Bool = true) throws -> Data {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys]
+        let json = try enc.encode(self)
+        return ContentPackRuntime.encodePack(kind: Self.lgcpKind, packId: packId, jsonData: json, compress: compress)
+    }
+
+    public static func decodeLGCP(_ data: Data) throws -> ModifierModPack {
+        let decoded = try ContentPackRuntime.decodePack(data)
+        guard decoded.header.kind == lgcpKind else {
+            throw ContentPackRuntime.LoadError.decodeFailed("期望类型 \(lgcpKind)，实际为 \(decoded.header.kind)")
+        }
+        return try JSONDecoder().decode(ModifierModPack.self, from: decoded.jsonData)
+    }
+
+    public static let builtInPresets: [ModifierModPack] = [
+        ModifierModPack(
+            packId: "modpack_total_mobilization",
+            title: "总动员铁流",
+            version: "1.0",
+            description: "全国转入战时体制：显著加速整编动员、提升工业产能与兵源，但伴随补给压力与地方轻微动荡。",
+            durationDays: 1095,
+            spirits: [
+                NationalSpirits.Spec(
+                    id: "lgcp_total_mobilization",
+                    name: "总动员铁流",
+                    badge: "动",
+                    category: .military,
+                    description: "军工全速运转与全民梯次整编，以短期民生紧缩换取强大持续作战力。",
+                    supplyDrainMult: 1.12,
+                    icMult: 1.25,
+                    manpowerMult: 1.20,
+                    mobilizationSpeedMult: 1.35,
+                    unrestDelta: 3,
+                    buildCostMult: 0.85
+                ),
+            ]
+        ),
+        ModifierModPack(
+            packId: "modpack_maritime_golden_age",
+            title: "重商海权黄金时代",
+            version: "1.0",
+            description: "大开市舶通商并兴建远洋舰队：大幅提升商贸收入、舰队航速、海战协同与外交威望。",
+            durationDays: 0,
+            spirits: [
+                NationalSpirits.Spec(
+                    id: "lgcp_maritime_golden_age",
+                    name: "重商海权盛世",
+                    badge: "舶",
+                    category: .economy,
+                    description: "远洋商路畅达四海，商税充盈国库并反哺舰队与格致研学。",
+                    navalPct: 20,
+                    taxMult: 1.18,
+                    researchMult: 1.12,
+                    tradeIncomeMult: 1.38,
+                    diplomacyWeightPct: 18,
+                    navalSpeedMult: 1.18
+                ),
+            ]
+        ),
+        ModifierModPack(
+            packId: "modpack_pax_prosperity",
+            title: "休养生息 · 太平盛世",
+            version: "1.0",
+            description: "轻徭薄赋、安抚地方与加固边防：大幅压低动荡、加速厌战消退并减轻非战损耗。",
+            durationDays: 1460,
+            spirits: [
+                NationalSpirits.Spec(
+                    id: "lgcp_pax_prosperity",
+                    name: "休养生息",
+                    badge: "安",
+                    category: .political,
+                    description: "与民休息、整饬吏治并深挖边防沟垒，稳固长治久安之基。",
+                    warExhaustionDecayMult: 1.40,
+                    garrisonDefensePct: 18,
+                    stabilityMonthlyDelta: 0.8,
+                    unrestDelta: -8,
+                    attritionMult: 0.80,
+                    buildCostMult: 0.88,
+                    spyDefensePct: 15
+                ),
+            ]
+        ),
+    ]
 }

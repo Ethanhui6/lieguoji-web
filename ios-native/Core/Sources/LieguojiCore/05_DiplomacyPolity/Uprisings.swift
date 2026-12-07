@@ -835,6 +835,9 @@ extension Regimes {
             let minGap: Double = UnitKinds.enabled ? 18 : 8
             if let last = b.lastUprising.optionalNumber, Double(key) - last < minGap { continue }
             var calm = leverage(r, id).stability
+            if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy {
+                calm -= NationalSpirits.aggregate(r, nationId: id).unrestDelta
+            }
             if isAtWar(r, id) { calm -= 6 }
             let tag = "\(id)|\(key)|uprising"
             var risk = (max(0, 55 - calm) / 100 * 0.35 * Tuning.current.unrest + (owned.count > 20 ? 0.004 : 0)) * rule(r, "rebel")

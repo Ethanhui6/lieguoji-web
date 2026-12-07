@@ -123,8 +123,16 @@ struct SandboxModWorkshopSheet: View {
                     guard let a = nationId(nationAIdx), let b = nationId(nationBIdx) else { return }
                     await runGodAction { await model.native.godInstallPuppet(overlord: a, vassal: b, tributeRate: 0.18) }
                 }
-                godActionTile(title: "整国吞并", note: "将 \(nationName(nationBIdx)) 并入甲国", accent: true, disabled: busy || same) {
-                    guard let a = nationId(nationAIdx), let b = nationId(nationBIdx) else { return }
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+
+            HoldToBurnConfirmButton(
+                title: "整国吞并",
+                note: "将 \(nationName(nationBIdx)) 全部疆土并入 \(nationName(nationAIdx))",
+                disabled: busy || same
+            ) {
+                guard let a = nationId(nationAIdx), let b = nationId(nationBIdx) else { return }
+                Task {
                     await runGodAction { await model.native.godAnnexNation(annexer: a, victim: b) }
                 }
             }

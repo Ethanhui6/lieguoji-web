@@ -341,6 +341,16 @@ struct WorldArchiveSheet: View {
     @ObservedObject private var platform = OnlinePlatform.shared
     let open: (ArchivedWorld) -> Void
     var onCloudOpened: (() -> Void)? = nil
+    private enum ArchiveLayoutMode: String, CaseIterable, Identifiable {
+        case list = "列表"
+        case grid = "卡片"
+        case folio = "卷宗"
+        var id: String { rawValue }
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var archiveNS
+    @State private var layoutMode: ArchiveLayoutMode = .list
     @State private var tab = "local"
     @State private var authOpen = false
     @State private var worlds: [ArchivedWorld] = []
@@ -436,13 +446,35 @@ struct WorldArchiveSheet: View {
             Text("架上尚空。推演满一个月的世界，会在开创新世界时收进这里；也可切换到「云端存档」拉取或上传备份。")
                 .font(Theme.body).foregroundStyle(Theme.ink2).padding(.horizontal, 22).padding(.top, 8)
         } else {
-            Group2 {
-                ForEach(Array(worlds.enumerated()), id: \.element.id) { i, w in
-                    if i > 0 { Divider2() }
-                    localRow(w)
+            archiveModeBar(count: worlds.count)
+                .padding(.horizontal, Theme.Layout.pageInset)
+
+            switch layoutMode {
+            case .list:
+                Group2 {
+                    ForEach(Array(worlds.enumerated()), id: \.element.id) { i, w in
+                        if i > 0 { Divider2() }
+                        localRow(w)
+                    }
                 }
+                .padding(.horizontal, Theme.Layout.pageInset)
+            case .grid:
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(worlds) { w in
+                        localGridCard(w)
+                    }
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+            case .folio:
+                VStack(spacing: -10) {
+                    ForEach(Array(worlds.enumerated()), id: \.element.id) { i, w in
+                        localFolioCard(w, index: i)
+                            .zIndex(Double(worlds.count - i))
+                    }
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+                .padding(.bottom, 12)
             }
-            .padding(.horizontal, Theme.Layout.pageInset)
         }
     }
 
@@ -510,13 +542,35 @@ struct WorldArchiveSheet: View {
                     .font(Theme.body).foregroundStyle(Theme.ink2)
                     .padding(.horizontal, Theme.Layout.pageInset).padding(.top, 4)
             } else {
-                Group2 {
-                    ForEach(Array(cloudSaves.enumerated()), id: \.element.id) { i, c in
-                        if i > 0 { Divider2() }
-                        cloudRow(c)
+                archiveModeBar(count: cloudSaves.count)
+                    .padding(.horizontal, Theme.Layout.pageInset)
+
+                switch layoutMode {
+                case .grid:
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        ForEach(cloudSaves) { c in
+                            cloudGridCard(c)
+                        }
                     }
+                    .padding(.horizontal, Theme.Layout.pageInset)
+                case .folio:
+                    VStack(spacing: -10) {
+                        ForEach(Array(cloudSaves.enumerated()), id: \.element.id) { i, c in
+                            cloudFolioCard(c, index: i)
+                                .zIndex(Double(cloudSaves.count - i))
+                        }
+                    }
+                    .padding(.horizontal, Theme.Layout.pageInset)
+                    .padding(.bottom, 12)
+                case .list:
+                    Group2 {
+                        ForEach(Array(cloudSaves.enumerated()), id: \.element.id) { i, c in
+                            if i > 0 { Divider2() }
+                            cloudRow(c)
+                        }
+                    }
+                    .padding(.horizontal, Theme.Layout.pageInset)
                 }
-                .padding(.horizontal, Theme.Layout.pageInset)
             }
         }
     }
@@ -529,6 +583,209 @@ struct WorldArchiveSheet: View {
             cloudError = error.localizedDescription
         }
         cloudLoading = false
+    }
+
+    private func archiveModeBar(count: Int) -> some View {
+        HStack(spacing: 8) {
+            EditorialValueText("共 \(count) 卷", size: 12, color: Theme.ink2)
+            Spacer(minLength: 4)
+            HStack(spacing: 2) {
+                ForEach(ArchiveLayoutMode.allCases) { m in
+                    let on = (layoutMode == m)
+                    Button {
+                        guard !on else { return }
+                        GameFeel.shared.tap()
+                        withAnimation(reduceMotion ? nil : Motion.metadataSpring) {
+                            layoutMode = m
+                        }
+                    } label: {
+                        Text(m.rawValue)
+                            .font(Theme.sans(11))
+                            .foregroundStyle(on ? Theme.seal : Theme.ink2)
+                            .padding(.horizontal, 9)
+                            .frame(height: 26)
+                            .background {
+                                if on {
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(Theme.paperLight)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                                .strokeBorder(Theme.seal.opacity(0.45), lineWidth: 0.7)
+                                        )
+                                        .matchedGeometryEffect(id: "archive-layout-pill", in: archiveNS)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2.5)
+            .background(Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
+        }
+    }
+
+    private func localGridCard(_ w: ArchivedWorld) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                SealFace(text: "卷", size: 20, color: Theme.seal, filled: false)
+                Text(w.title)
+                    .font(Theme.serif(14.5))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                if !w.date.isEmpty {
+                    Text(w.date).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+                }
+                Text("\(w.nations > 0 ? "\(w.nations) 国 · " : "")第 \(w.day) 天")
+                    .font(Theme.numeral(10.8))
+                    .foregroundStyle(Theme.ink2)
+                    .lineLimit(1)
+                Text(Self.stamp.string(from: w.saved))
+                    .font(Theme.numeral(10))
+                    .foregroundStyle(Theme.ink2.opacity(0.78))
+                    .lineLimit(1)
+            }
+            HStack(spacing: 6) {
+                Button { burning = w } label: {
+                    PhosphorIcon(glyph: .trash, size: 13.5, weight: .light)
+                        .foregroundStyle(Theme.ink2)
+                        .frame(width: 30, height: 30)
+                        .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(PressStyle())
+                EditorialTactileButton(title: "展卷", solid: true, compact: true, fullWidth: true) { open(w) }
+            }
+        }
+        .padding(11)
+        .paperCard()
+        .matchedGeometryEffect(id: "local-arch-\(w.id)", in: archiveNS)
+    }
+
+    private func localFolioCard(_ w: ArchivedWorld, index: Int) -> some View {
+        let tilt: Double = reduceMotion ? 0 : ((index % 2 == 0 ? -0.6 : 0.6))
+        return HStack(spacing: 12) {
+            VStack(spacing: 3) {
+                Rectangle().fill(Theme.seal).frame(width: 2.5, height: 14)
+                Text("卷\(index + 1)").font(Theme.numeral(9.5)).foregroundStyle(Theme.seal)
+                Rectangle().fill(Theme.seal.opacity(0.45)).frame(width: 2.5, height: 14)
+            }
+            .frame(width: 22)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(w.title).font(Theme.serif(16.5)).foregroundStyle(Theme.ink).lineLimit(1)
+                Text(subtitle(w)).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).monospacedDigit()
+            }
+            Spacer(minLength: 6)
+            EditorialTactileButton(title: "启封", solid: index == 0, compact: true) { open(w) }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 14)
+        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+                .strokeBorder(index == 0 ? Theme.seal.opacity(0.42) : Theme.line, lineWidth: 0.85)
+        )
+        .shadow(color: Theme.ink.opacity(0.06), radius: 4, y: 2)
+        .rotationEffect(.degrees(tilt))
+        .matchedGeometryEffect(id: "local-arch-\(w.id)", in: archiveNS)
+    }
+
+    private func cloudGridCard(_ c: CloudSaveCard) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                SealFace(text: "云", size: 20, color: Theme.jade, filled: false)
+                Text(c.title)
+                    .font(Theme.serif(14))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(c.nations > 0 ? "\(c.nations) 国 · " : "")\(c.sizeText)")
+                    .font(Theme.numeral(10.8))
+                    .foregroundStyle(Theme.ink2)
+                    .lineLimit(1)
+                Text(Self.stamp.string(from: c.savedDate))
+                    .font(Theme.numeral(10))
+                    .foregroundStyle(Theme.ink2.opacity(0.78))
+                    .lineLimit(1)
+            }
+            HStack(spacing: 6) {
+                Button { deletingCloud = c } label: {
+                    PhosphorIcon(glyph: .trash, size: 13.5, weight: .light)
+                        .foregroundStyle(Theme.ink2)
+                        .frame(width: 30, height: 30)
+                        .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(PressStyle())
+                .disabled(cloudBusy)
+                EditorialTactileButton(title: "下载", solid: true, compact: true, fullWidth: true) {
+                    guard !cloudBusy else { return }
+                    Task {
+                        cloudBusy = true; cloudError = nil
+                        if let err = await model.openCloudSave(c) {
+                            cloudError = err
+                            GameFeel.shared.notify(.error)
+                        } else {
+                            GameFeel.shared.notify(.success)
+                            onCloudOpened?()
+                        }
+                        cloudBusy = false
+                    }
+                }
+                .disabled(cloudBusy)
+            }
+        }
+        .padding(11)
+        .paperCard()
+        .matchedGeometryEffect(id: "cloud-arch-\(c.id)", in: archiveNS)
+    }
+
+    private func cloudFolioCard(_ c: CloudSaveCard, index: Int) -> some View {
+        let tilt: Double = reduceMotion ? 0 : (index % 2 == 0 ? -0.6 : 0.6)
+        return HStack(spacing: 12) {
+            VStack(spacing: 3) {
+                Rectangle().fill(Theme.jade).frame(width: 2.5, height: 14)
+                Text("云\(index + 1)").font(Theme.numeral(9.5)).foregroundStyle(Theme.jade)
+                Rectangle().fill(Theme.jade.opacity(0.45)).frame(width: 2.5, height: 14)
+            }
+            .frame(width: 22)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(c.title).font(Theme.serif(16)).foregroundStyle(Theme.ink).lineLimit(1)
+                    Text(c.sizeText).font(Theme.numeral(10.5)).foregroundStyle(Theme.ink2)
+                }
+                Text(cloudSubtitle(c)).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).monospacedDigit()
+            }
+            Spacer(minLength: 6)
+            EditorialTactileButton(title: "下载", solid: index == 0, compact: true) {
+                guard !cloudBusy else { return }
+                Task {
+                    cloudBusy = true; cloudError = nil
+                    if let err = await model.openCloudSave(c) {
+                        cloudError = err
+                        GameFeel.shared.notify(.error)
+                    } else {
+                        GameFeel.shared.notify(.success)
+                        onCloudOpened?()
+                    }
+                    cloudBusy = false
+                }
+            }
+            .disabled(cloudBusy)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 14)
+        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+                .strokeBorder(index == 0 ? Theme.jade.opacity(0.42) : Theme.line, lineWidth: 0.85)
+        )
+        .shadow(color: Theme.ink.opacity(0.06), radius: 4, y: 2)
+        .rotationEffect(.degrees(tilt))
+        .matchedGeometryEffect(id: "cloud-arch-\(c.id)", in: archiveNS)
     }
 
     private func localRow(_ w: ArchivedWorld) -> some View {

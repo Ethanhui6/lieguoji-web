@@ -1423,6 +1423,11 @@ struct ChronicleSheet: View {
                 openReplay(day)
             }
             .padding(.horizontal, Theme.Layout.pageInset)
+
+            if let opening = tl.frames.first, let latest = tl.frames.last, opening.day != latest.day {
+                ChronicleEraCompareCard(timeline: tl, opening: opening, latest: latest)
+                    .padding(.horizontal, Theme.Layout.pageInset)
+            }
         } else {
             Group2 {
                 Row(label: "兴衰长卷", value: "推演满 30 天并留存历史帧后自动生成")
@@ -1958,5 +1963,88 @@ struct ChronicleDynastyScroll: View {
             EditorialDivider()
         }
         .padding(.vertical, 6)
+    }
+}
+
+/// v38.6.7 古今疆域势力对比卡：基于真实回放首尾帧，左右拖拽弹性中轴直览开局与当世强权消长。
+private struct ChronicleEraCompareCard: View {
+    let timeline: ReplayTimelineData
+    let opening: ReplayTimelineData.Frame
+    let latest: ReplayTimelineData.Frame
+
+    private func formatYear(_ y: Int) -> String {
+        y > 0 ? "\(y)年" : "前\(y < 0 ? -y : 1)年"
+    }
+
+    private func nationName(_ idx: Int, fallback: String) -> String {
+        guard idx >= 0, idx < timeline.nations.count else { return fallback }
+        return MapLayers.stateLabel(timeline.nations[idx].name, full: false)
+    }
+
+    private func nationColor(_ idx: Int) -> Color {
+        guard idx >= 0, idx < timeline.nations.count else { return Theme.ink2 }
+        return Names.color(timeline.nations[idx].color)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("古今版图消长")
+                    .font(Theme.serif(15))
+                    .foregroundStyle(Theme.ink)
+                    .tracking(1.0)
+                Spacer(minLength: 4)
+                Text("左右拖拽对比 · 双击复位")
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
+            }
+            ElasticImageCompare(
+                leadingLabel: "开局 · \(formatYear(opening.year))",
+                trailingLabel: "今世 · \(formatYear(latest.year))",
+                height: 146
+            ) {
+                eraBoard(frame: opening, bgTint: Theme.paper)
+            } trailing: {
+                eraBoard(frame: latest, bgTint: Theme.paperLight)
+            }
+        }
+    }
+
+    private func eraBoard(frame: ReplayTimelineData.Frame, bgTint: Color) -> some View {
+        let slices = Array((frame.topPowers ?? [ReplayTimelineData.PowerSlice(i: frame.topNation, p: max(1, frame.topProvinces))]).prefix(4))
+        let maxP = max(1, slices.map(\.p).max() ?? 1)
+        return VStack(alignment: .leading, spacing: 6) {
+            Spacer(minLength: 22)
+            ForEach(slices) { sl in
+                let label = nationName(sl.i, fallback: MapLayers.stateLabel(frame.topName, full: false))
+                let frac = max(0.08, min(1.0, CGFloat(sl.p) / CGFloat(maxP)))
+                HStack(spacing: 8) {
+                    Text(label)
+                        .font(Theme.sans(11))
+                        .foregroundStyle(Theme.ink)
+                        .lineLimit(1)
+                        .frame(width: 60, alignment: .leading)
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(Theme.ink.opacity(0.07))
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(nationColor(sl.i).opacity(0.84))
+                                .frame(width: geo.size.width * frac)
+                        }
+                    }
+                    .frame(height: 11)
+                    Text("\(sl.p)州")
+                        .font(Theme.numeral(10.8))
+                        .foregroundStyle(Theme.ink2)
+                        .frame(width: 38, alignment: .trailing)
+                }
+            }
+            Spacer(minLength: 2)
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(bgTint)
     }
 }

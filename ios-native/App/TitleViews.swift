@@ -1167,8 +1167,88 @@ struct NewWorldSheet: View {
             terrainCard
                 .padding(.horizontal, Theme.Layout.pageInset)
         }
+        inlineQuickSentenceBar
+            .padding(.horizontal, Theme.Layout.pageInset)
         presetRail(inset: Theme.Layout.pageInset)
         standardControlsOnly
+    }
+
+    /// v38.6.7 句内轻量速选条：轻点词块即可流畅循环切换山河格局、初始国数与州郡规模。
+    private var inlineQuickSentenceBar: some View {
+        let tplName = Names.templates.first(where: { $0.id == options.template })?.name ?? options.template
+        let nationChoices = [6, 8, 12, 16, 24, 32].filter { $0 <= selectedTier.maxNations }
+        let presetProvs = selectedTier.scalePresets.map(\.provinces)
+        let provChoices = Array(Set(presetProvs.isEmpty ? [80, 120, 180, 260] : presetProvs))
+            .filter { $0 >= options.nations && $0 <= selectedTier.maxProvinces }
+            .sorted()
+
+        return HStack(spacing: 5) {
+            Text("在").font(Theme.caption).foregroundStyle(Theme.ink2)
+            inlineMorphPill(tplName, tint: Theme.seal) {
+                let ids = Names.templates.map(\.id)
+                let curIdx = ids.firstIndex(of: options.template) ?? 0
+                let nextId = ids[(curIdx + 1) % max(1, ids.count)]
+                immediateRoll = true
+                withAnimation(Motion.tap) {
+                    selectedPreset = nil
+                    options.template = nextId
+                }
+            }
+            Text("置").font(Theme.caption).foregroundStyle(Theme.ink2)
+            inlineMorphPill("\(options.nations)国", tint: Theme.gold, numeric: true) {
+                guard !nationChoices.isEmpty else { return }
+                let next = nationChoices.first(where: { $0 > options.nations }) ?? nationChoices[0]
+                immediateRoll = true
+                withAnimation(Motion.tap) {
+                    selectedPreset = nil
+                    options.nations = next
+                    if options.provinceCount < next { options.provinces = String(next) }
+                }
+            }
+            Text("·").font(Theme.caption).foregroundStyle(Theme.ink2)
+            inlineMorphPill("\(options.provinceCount)州", tint: Theme.jade, numeric: true) {
+                guard !provChoices.isEmpty else { return }
+                let next = provChoices.first(where: { $0 > options.provinceCount }) ?? provChoices[0]
+                immediateRoll = true
+                withAnimation(Motion.tap) {
+                    selectedPreset = nil
+                    options.provinces = String(next)
+                }
+            }
+            Text("启幕").font(Theme.caption).foregroundStyle(Theme.ink2)
+            Spacer(minLength: 0)
+            Text("点词切换")
+                .font(Theme.sans(10))
+                .foregroundStyle(Theme.ink2.opacity(0.7))
+        }
+        .padding(.horizontal, 11)
+        .frame(height: 34)
+        .background(Theme.paperLight.opacity(0.92), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                .strokeBorder(Theme.hairline, lineWidth: 0.7)
+        )
+    }
+
+    private func inlineMorphPill(_ text: String, tint: Color, numeric: Bool = false, action: @escaping () -> Void) -> some View {
+        Button {
+            GameFeel.shared.tap()
+            action()
+        } label: {
+            Text(text)
+                .font(numeric ? Theme.numeral(11.6) : Theme.serif(12.2))
+                .foregroundStyle(tint)
+                .contentTransition(numeric ? .numericText() : .opacity)
+                .lineLimit(1)
+                .padding(.horizontal, 7.5)
+                .padding(.vertical, 3)
+                .background(tint.opacity(0.095), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(tint.opacity(0.36), lineWidth: 0.65)
+                )
+        }
+        .buttonStyle(PressStyle())
     }
 
     @ViewBuilder

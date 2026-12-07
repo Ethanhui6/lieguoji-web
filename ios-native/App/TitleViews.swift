@@ -647,7 +647,7 @@ func terrainThumbnailStage1(
     previewNations: Int,
     cities: Int,
     mode: PreviewWorld.PreviewMode,
-    width: Int = 480
+    width: Int = 512
 ) -> (image: UIImage, stats: PreviewWorld.ThumbnailStats, isExactPolitical: Bool)? {
     let t = PreviewWorld.fastPreviewStage1(
         inputs,
@@ -669,7 +669,7 @@ func terrainThumbnailStage2(
     template: String,
     previewNations: Int,
     cities: Int,
-    width: Int = 520
+    width: Int = 512
 ) -> (image: UIImage, stats: PreviewWorld.ThumbnailStats)? {
     let t = PreviewWorld.exactPoliticalStage2(
         inputs,
@@ -774,14 +774,6 @@ struct NewWorldSheet: View {
         var starred: Bool
     }
 
-    struct PrefetchedSeed {
-        let signature: String
-        let seed: String
-        let image: UIImage
-        let stats: PreviewWorld.ThumbnailStats
-        let isExactPolitical: Bool
-    }
-
     let start: (GameModel.NewWorld) -> Void
     /// 自绘地图 with these options.
     var draw: ((GameModel.NewWorld) -> Void)? = nil
@@ -812,21 +804,17 @@ struct NewWorldSheet: View {
     /// The seed used while the field is left blank, so the land shown is the land founded.
     @State private var rolled = String(UInt32.random(in: 0...UInt32.max))
     @State private var terrain: UIImage?
-    @State private var previousTerrain: UIImage?
-    @State private var terrainSerial: Int = 0
     @State private var terrainStats: PreviewWorld.ThumbnailStats?
-    @State private var previewTab: PreviewTab = .nations
+    /// v38.7.3：默认先呈纯净「地貌」视图，消除开窗瞬间闪现势力色块；切到「势力」时直出 1:1 精确疆界。
+    @State private var previewTab: PreviewTab = .relief
     @State private var renderingTerrain = false
     @State private var refiningExact = false
     @State private var immediateRoll = true
-    @State private var skipNextRender = false
     @State private var refreshSpin: Double = 0
     @State private var seedCopied = false
     @State private var seedCopySerial = 0
     @State private var selectedPreset: String? = nil
     @State private var seedHistory: [SeedBookEntry] = []
-    @State private var prefetchQueue: [PrefetchedSeed] = []
-    @State private var prefetchNonce: Int = 0
     @State private var showFullPreview = false
     @State private var showSeedBook = false
     @State private var showMapChartImport = false
@@ -843,10 +831,6 @@ struct NewWorldSheet: View {
         o.provinces = String(max(o.nations, min(cap, o.provinceCount)))
         o.launchPreview = terrain
         return o
-    }
-
-    private var prefetchSignature: String {
-        "\(previewRevision)|\(selectedTier.rawValue)|\(options.template)|\(previewTab.rawValue)|\(options.nations)|\(options.provinceCount)"
     }
 
     struct ScenarioPreset: Identifiable {
@@ -1088,21 +1072,9 @@ struct NewWorldSheet: View {
                 options.provinces = String(newVal)
             }
         }
-        .onChange(of: prefetchSignature) { _, _ in
-            prefetchQueue.removeAll()
-            prefetchNonce &+= 1
-        }
         .task(id: "\(launchMode.rawValue)|\(previewRevision)|\(selectedTier.rawValue)|\(seed)|\(options.template)|\(options.provinceCount)|\(previewTab.rawValue)|\(previewTab == .nations ? options.nations : 0)") {
             guard launchMode == .standard else { return }
-            if skipNextRender {
-                skipNextRender = false
-                return
-            }
             await drawTerrainProgressive()
-        }
-        .task(id: "\(launchMode.rawValue)|\(prefetchSignature)|\(prefetchNonce)") {
-            guard launchMode == .standard else { return }
-            await fillPrefetchQueue()
         }
         .task(id: seedCopySerial) {
             guard seedCopySerial > 0 else { return }
@@ -1584,16 +1556,8 @@ struct NewWorldSheet: View {
             ZStack(alignment: .bottomTrailing) {
                 ZStack {
                     // 暖宣海洋底色（对齐 MapPalette.Ocean.warmPaper，杜绝闪烁纯白或荧光蓝）
+                    // v38.7.3：单层原子 Image 原地换帧（移除双层叠放与 .id 强制重建），彻底根治闪白与重影。
                     Color(red: 0.32, green: 0.49, blue: 0.53)
-                    if let previousTerrain {
-                        Image(uiImage: previousTerrain)
-                            .resizable()
-                            .interpolation(.high)
-                            .scaledToFit()
-                            .scaleEffect(inlineZoomScale)
-                            .offset(inlinePanOffset)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
                     if let terrain {
                         Image(uiImage: terrain)
                             .resizable()
@@ -1602,8 +1566,6 @@ struct NewWorldSheet: View {
                             .scaleEffect(inlineZoomScale)
                             .offset(inlinePanOffset)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .id(terrainSerial)
-                            .transition(.opacity)
                     }
                     if renderingTerrain && terrain == nil {
                         HStack(spacing: 6) {
@@ -1821,28 +1783,6 @@ struct NewWorldSheet: View {
         withAnimation(.snappy(duration: 0.34, extraBounce: 0.10)) {
             refreshSpin += 180
         }
-        let sig = prefetchSignature
-        if let idx = prefetchQueue.firstIndex(where: { $0.signature == sig }) {
-            let ready = prefetchQueue.remove(at: idx)
-            options.seed = ""
-            skipNextRender = ready.isExactPolitical || previewTab != .nations
-            immediateRoll = true
-            rolled = ready.seed
-            previousTerrain = terrain
-            withAnimation(Motion.fade) {
-                terrain = ready.image
-                terrainSerial &+= 1
-                terrainStats = ready.stats
-                renderingTerrain = false
-            }
-            recordSeedHistory(seed: ready.seed, template: options.template, stats: ready.stats)
-            prefetchNonce &+= 1
-            // 若命中第一阶段预摇但尚未精确分州，则在后台无缝补精
-            if !ready.isExactPolitical && previewTab == .nations {
-                skipNextRender = false
-            }
-            return
-        }
         immediateRoll = true
         options.seed = ""
         rolled = String(UInt32.random(in: 0...UInt32.max))
@@ -1900,14 +1840,15 @@ struct NewWorldSheet: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    /// 两阶段渐进渲染：Stage 1 瞬出真实地形/水系（< 80ms 命中缓存几乎 0ms），Stage 2 后台静默补全 1:1 精确国界。
+    /// v38.7.3 统一 512px 单阶段无闪烁预览：
+    /// - 地貌/水系直出纯净山河；
+    /// - 势力视图跳过假随机 Voronoi 预演，直接绘制 1:1 精确州郡疆界（首次无图时先衬纯净地貌，绝不闪现假势力色块）。
     private func drawTerrainProgressive() async {
         guard let inputs else { return }
         let fast = immediateRoll || terrain == nil
         immediateRoll = false
         if !fast {
-            // 滑块/步进器 80ms 智能防抖，连续拨动零浪费算力
-            try? await Task.sleep(nanoseconds: 80_000_000)
+            try? await Task.sleep(nanoseconds: 90_000_000)
             guard !Task.isCancelled else { return }
         }
         renderingTerrain = true
@@ -1917,77 +1858,44 @@ struct NewWorldSheet: View {
         let n = options.nations
         let cities = max(n, min(selectedTier.maxProvinces, options.provinceCount))
         let mode = previewTab.mode
+        let previewWidth = 512
 
-        // Stage 1：瞬出真实地形 + 树状水系（若命中政区缓存则一步到位！）
-        let s1 = await Task.detached(priority: .userInitiated) {
-            terrainThumbnailStage1(inputs, seed: seed, template: template, previewNations: n, cities: cities, mode: mode, width: 480)
-        }.value
-        guard !Task.isCancelled else { return }
-        if let res = s1 {
-            previousTerrain = terrain
-            withAnimation(Motion.fade) {
-                terrain = res.image
-                terrainSerial &+= 1
-                terrainStats = res.stats
-                renderingTerrain = false
-            }
-            recordSeedHistory(seed: seed, template: template, stats: res.stats)
-            if res.isExactPolitical || mode != .nations {
-                return
-            }
-        } else {
+        if mode != .nations {
+            let res = await Task.detached(priority: .userInitiated) {
+                terrainThumbnailStage1(inputs, seed: seed, template: template, previewNations: 0, cities: cities, mode: mode, width: previewWidth)
+            }.value
+            guard !Task.isCancelled else { return }
             renderingTerrain = false
+            if let res {
+                terrain = res.image
+                terrainStats = res.stats
+                recordSeedHistory(seed: seed, template: template, stats: res.stats)
+            }
             return
         }
 
-        // Stage 2：仅在势力视图未命中政区缓存时，后台计算 1:1 精确州郡与国界并柔和溶入
+        // 势力视图：若当前尚无底图，先衬纯净地貌（nations=0，绝不闪出假势力）
+        if terrain == nil {
+            let relief = await Task.detached(priority: .userInitiated) {
+                terrainThumbnailStage1(inputs, seed: seed, template: template, previewNations: 0, cities: cities, mode: .relief, width: previewWidth)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let relief {
+                terrain = relief.image
+                terrainStats = relief.stats
+            }
+        }
         refiningExact = true
-        let s2 = await Task.detached(priority: .utility) {
-            terrainThumbnailStage2(inputs, seed: seed, template: template, previewNations: n, cities: cities, width: 520)
+        let exact = await Task.detached(priority: .userInitiated) {
+            terrainThumbnailStage2(inputs, seed: seed, template: template, previewNations: n, cities: cities, width: previewWidth)
         }.value
         guard !Task.isCancelled else { return }
         refiningExact = false
-        if let res2 = s2 {
-            previousTerrain = terrain
-            withAnimation(Motion.fade) {
-                terrain = res2.image
-                terrainSerial &+= 1
-                terrainStats = res2.stats
-            }
-        }
-    }
-
-    /// 后台预摇下 2 张随机种子预览队列（仅在空闲时低优执行，确保点击「换一方山河」0ms 瞬切）。
-    private func fillPrefetchQueue() async {
-        guard let inputs else { return }
-        let sig = prefetchSignature
-        let template = options.template
-        let n = options.nations
-        let cities = max(n, min(selectedTier.maxProvinces, options.provinceCount))
-        let mode = previewTab.mode
-
-        try? await Task.sleep(nanoseconds: 280_000_000)
-        guard !Task.isCancelled else { return }
-
-        while !Task.isCancelled {
-            let currentCount = prefetchQueue.filter { $0.signature == sig }.count
-            guard currentCount < 2 else { break }
-            let nextSeed = String(UInt32.random(in: 0...UInt32.max))
-            let built = await Task.detached(priority: .background) {
-                terrainThumbnailStage1(inputs, seed: nextSeed, template: template, previewNations: n, cities: cities, mode: mode, width: 480)
-            }.value
-            guard !Task.isCancelled, prefetchSignature == sig else { break }
-            if let built {
-                prefetchQueue.append(PrefetchedSeed(
-                    signature: sig,
-                    seed: nextSeed,
-                    image: built.image,
-                    stats: built.stats,
-                    isExactPolitical: built.isExactPolitical
-                ))
-            } else {
-                break
-            }
+        renderingTerrain = false
+        if let exact {
+            terrain = exact.image
+            terrainStats = exact.stats
+            recordSeedHistory(seed: seed, template: template, stats: exact.stats)
         }
     }
 

@@ -1249,10 +1249,15 @@ import LieguojiCore
         controller.activeHistoricalRegion = ""
         editorOptions = options
         let seed = options.seed.isEmpty ? String(UInt32.random(in: 0...UInt32.max)) : options.seed
-        let heights = PreviewWorld.cachedHeights(activeInputs, seed: seed, template: options.template, citiesHint: options.provinceCount)
-        let ed = MapEditor(inputs: activeInputs, heights: heights, seed: seed, template: options.template, controller: controller)
+        // v38.7.3：零主线程地形阻塞开窗——先以极轻量占位底图进入编辑器，再离主线程生成地形/水系与空间桶；
+        // 若由历史剧本唤起（调用方紧接着 `applyHistoricalScenario`），直接跳过多余的随机高程生成。
+        let placeholderHeights = [UInt8](repeating: 6, count: activeInputs.grid.points.count)
+        let ed = MapEditor(inputs: activeInputs, heights: placeholderHeights, seed: seed, template: options.template, controller: controller, deferInitialRecompute: true)
         ed.nations = min(ed.maxNations, options.nations)
         ed.provinces = min(ed.maxProvinces, options.provinceCount)
+        if options.historicalScenario == nil {
+            ed.loadSeedHeightsAsync(citiesHint: options.provinceCount)
+        }
         editor = ed; switchWorld(to: ed.map)
         controller.drifting = false; controller.mode = .terrain; controller.reveal = 1; controller.interactive = true
         controller.terrainBrush = true
@@ -1821,8 +1826,8 @@ import LieguojiCore
                     }
                 }
             }
-            // v24.0.0 加载前完整展示「副本卷首导览」：若非 CI 巡览且有副本导览卡片，先展示就绪状态，支持随时轻触「启卷展图」或 5 秒后自动墨晕展卷！
-            if !ShotTour.on, launchingBackdrop != nil {
+            // v38.7.3：默认跳过 5 秒强制导览停留与 260ms 空白等待，疾速展卷入局；玩家可在设置中随时开启「开局停留卷首导览卡」。
+            if !ShotTour.on, GameFeel.shared.showLaunchBriefing, launchingBackdrop != nil {
                 launchStore.readyToEnter = true
                 generationNote = "山河舆图已就绪"
                 if let cur = launchingBackdrop {
@@ -1859,9 +1864,8 @@ import LieguojiCore
                 guard epoch == worldEpoch else { return }
             }
             launchStore.revealStarted = true
-            // 卷首导览轻柔淡出至空白温润生宣，再展开经典全屏水墨晕染（彻底杜绝遮挡前 25% 墨晕！）
-            if !ShotTour.on {
-                try? await Task.sleep(nanoseconds: 260_000_000)
+            if !ShotTour.on && GameFeel.shared.showLaunchBriefing {
+                try? await Task.sleep(nanoseconds: 220_000_000)
                 guard epoch == worldEpoch else { return }
             }
             await rise(epoch)
@@ -1917,11 +1921,15 @@ import LieguojiCore
         }
     }
 
-    /// v24.0.0 经典生宣墨晕展开：3.2s 完整无遮挡水墨浸润海陆山川与列国色块，轻触屏幕任意位置或右上角「跳过展卷」即刻入局！
+    /// 生宣墨晕展开：默认 0.6s 轻快展卷入局（开启卷首导览卡时为 1.4s）；`ShotTour.on` 严格保留逐帧截图节点。
     private func rise(_ epoch: Int) async {
         controller.interactive = false
         controller.reveal = 0
-        if !ShotTour.on { await playReveal(from: 0.01, duration: 3.2, push: true, publishProgress: false, while: { self.worldEpoch == epoch }); return }
+        if !ShotTour.on {
+            let revealDuration = GameFeel.shared.showLaunchBriefing ? 1.4 : 0.6
+            await playReveal(from: 0.01, duration: revealDuration, push: true, publishProgress: false, while: { self.worldEpoch == epoch })
+            return
+        }
         if ShotTour.capturingScenario { controller.reveal = 1; return }
         // CI waits on these frames: the clock is pinned to each stage in turn while its shot is taken.
         let shots: [(at: Float, name: String)] = [(0.03, "02-founding"), (0.10, "02a-sea"), (0.24, "02b-rise"), (0.36, "02c-ink"), (0.62, "02d-states"), (0.80, "02e-borders")]

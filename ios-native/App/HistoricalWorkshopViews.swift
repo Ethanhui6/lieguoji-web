@@ -4,11 +4,77 @@ import LieguojiCore
 
 // MARK: - 历史舆图微缩图离主线程缓存（120fps 顺滑滚动）
 
+/// 并发缩略图渲染限流器：严格限制同时最多 2 路后台光栅化，防止快速滑过 24 部剧本时 CPU 抢占卡顿。
+private actor ScenarioThumbLimiter {
+    static let shared = ScenarioThumbLimiter()
+    private let maxConcurrent = 2
+    private var active = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func acquire() async {
+        if active < maxConcurrent {
+            active += 1
+            return
+        }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            waiters.append(cont)
+        }
+    }
+
+    func release() {
+        if !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.resume()
+        } else {
+            active = max(0, active - 1)
+        }
+    }
+}
+
 @MainActor
 final class HistoricalThumbnailCache {
     static let shared = HistoricalThumbnailCache()
-    nonisolated static let defaultWidth: Int = 1080
+    /// v38.7.3：统一 512px 缩略图宽度（较 1080px 像素量降至 22%，提速 4.4× 且显存大减，冷启走磁盘秒载）。
+    nonisolated static let defaultWidth: Int = 512
+    private static let maxMemoryEntries = 32
+    nonisolated private static let maxDiskEntries = 48
     private var cache: [String: UIImage] = [:]
+    private var accessOrder: [String] = []
+
+    nonisolated private static let schemaPrefix: String = {
+        let info = Bundle.main.infoDictionary
+        let short = (info?["CFBundleShortVersionString"] as? String) ?? "38.7"
+        let build = (info?["CFBundleVersion"] as? String) ?? "0"
+        let safe = "v\(short)_b\(build)_w\(defaultWidth)".unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : "_" }.joined()
+        return safe
+    }()
+
+    nonisolated private static let purgeOldOnce: Void = {
+        guard let dir = diskDirectoryURL else { return }
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else { return }
+        let prefix = "\(schemaPrefix)_"
+        for u in urls where !u.lastPathComponent.hasPrefix(prefix) {
+            try? fm.removeItem(at: u)
+        }
+    }()
+
+    nonisolated private static var diskDirectoryURL: URL? {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let dir = caches.appendingPathComponent("ScenarioThumbs", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
+    nonisolated private static func diskFileURL(for key: String) -> URL? {
+        _ = purgeOldOnce
+        guard let dir = diskDirectoryURL else { return nil }
+        var h: UInt64 = 14695981039346656037
+        for b in key.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        return dir.appendingPathComponent("\(schemaPrefix)_\(String(h, radix: 16)).jpg")
+    }
 
     /// 统一历史剧本缩略图缓存键，确保选图页、标题页、菜单页与启动过渡页 100% 命中同一份缓存。
     nonisolated static func cacheKey(for scenario: HistoricalScenario, width: Int = defaultWidth) -> String {
@@ -17,15 +83,60 @@ final class HistoricalThumbnailCache {
     }
 
     func image(for key: String) -> UIImage? {
-        cache[key]
+        guard let img = cache[key] else { return nil }
+        touchLRU(key)
+        return img
     }
 
-    func store(_ image: UIImage, for key: String) {
-        if cache.count > 64 { cache.removeAll() }
+    func store(_ image: UIImage, for key: String, writeToDisk: Bool = true) {
         cache[key] = image
+        touchLRU(key)
+        while accessOrder.count > Self.maxMemoryEntries {
+            let evicted = accessOrder.removeFirst()
+            cache.removeValue(forKey: evicted)
+        }
+        if writeToDisk {
+            DispatchQueue.global(qos: .utility).async {
+                guard let url = Self.diskFileURL(for: key),
+                      let data = image.jpegData(compressionQuality: 0.88) else { return }
+                try? data.write(to: url, options: .atomic)
+                Self.pruneDiskLRU()
+            }
+        }
     }
 
-    nonisolated static func renderScenario(_ scenario: HistoricalScenario, inputs: PreviewWorld.Inputs) -> UIImage? {
+    nonisolated static func loadFromDisk(for key: String) -> UIImage? {
+        guard let url = diskFileURL(for: key),
+              FileManager.default.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              let img = UIImage(data: data) else { return nil }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        return img
+    }
+
+    private func touchLRU(_ key: String) {
+        if let idx = accessOrder.firstIndex(of: key) {
+            accessOrder.remove(at: idx)
+        }
+        accessOrder.append(key)
+    }
+
+    nonisolated private static func pruneDiskLRU() {
+        guard let dir = diskDirectoryURL else { return }
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles),
+              urls.count > maxDiskEntries else { return }
+        let sorted = urls.sorted { a, b in
+            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return da > db
+        }
+        for old in sorted.dropFirst(maxDiskEntries) {
+            try? fm.removeItem(at: old)
+        }
+    }
+
+    nonisolated static func renderScenario(_ scenario: HistoricalScenario, inputs: PreviewWorld.Inputs, width: Int = defaultWidth) -> UIImage? {
         HistoricalBasemaps.ensureAtlasLoaded()
         let w = Double(inputs.base.width), h = Double(inputs.base.height)
         let colors = scenario.nations.map(\.color)
@@ -43,7 +154,7 @@ final class HistoricalThumbnailCache {
             overlayRealDEM: scenario.customOverlayRealDEM ?? true
            ) {
             let hU8 = projected.heights.map { UInt8(max(0, min(100, $0))) }
-            let thumb = PreviewWorld.thumbnail(inputs, heights: hU8, width: 1080, nations: scenario.nations.count, seed: scenario.id, ownerMask: projected.ownerMask.map(Int.init), nationColors: colors, capitals: caps)
+            let thumb = PreviewWorld.thumbnail(inputs, heights: hU8, width: width, nations: scenario.nations.count, seed: scenario.id, ownerMask: projected.ownerMask.map(Int.init), nationColors: colors, capitals: caps)
             return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
         }
         let heights: [UInt8]
@@ -53,14 +164,14 @@ final class HistoricalThumbnailCache {
         } else {
             heights = HistoricalBasemaps.generateHeights(region: scenario.region, graph: inputs.grid)
         }
-        // v18.0.0：升级至 1080px 高清渲染（支持剧本卡片内展幅 + 1×–10× 捏合放大查细节），按烘焙真实历史版图上色与标都城
+        // 按烘焙真实历史版图上色与标都城（统一 width 复用单一 pixelMap 缓存）
         if let gis = HistoricalBasemaps.bakedScenarioGIS(id: scenario.id, expectedCount: inputs.grid.points.count),
            gis.ownerMask.count == inputs.grid.points.count,
            gis.nationCount == scenario.nations.count {
-            let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: 1080, nations: scenario.nations.count, seed: scenario.id, ownerMask: gis.ownerMask.map(Int.init), nationColors: colors, capitals: caps)
+            let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: width, nations: scenario.nations.count, seed: scenario.id, ownerMask: gis.ownerMask.map(Int.init), nationColors: colors, capitals: caps)
             return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
         }
-        // v24.0.0：全部 12 部资料片与工坊历史剧本同步使用测地线山川阻隔真实国界合成缩略图，告别随机假 Voronoi 预览！
+        // 全部资料片与工坊历史剧本同步使用测地线山川阻隔真实国界合成缩略图
         if scenario.region != .custom && !scenario.nations.isEmpty && scenario.nations.count <= 120 {
             let synthMask = AuthoredProvinceTopology.synthesizeAnchorOwnerMask(
                 for: scenario,
@@ -68,12 +179,12 @@ final class HistoricalThumbnailCache {
                 elevations: heights.map(Int.init)
             )
             if synthMask.count == inputs.grid.points.count {
-                let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: 1080, nations: scenario.nations.count, seed: scenario.id, ownerMask: synthMask.map(Int.init), nationColors: colors, capitals: caps)
+                let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: width, nations: scenario.nations.count, seed: scenario.id, ownerMask: synthMask.map(Int.init), nationColors: colors, capitals: caps)
                 return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
             }
         }
         let nationCount = max(2, min(100, scenario.nations.count))
-        let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: 1080, nations: nationCount, seed: scenario.id)
+        let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: width, nations: nationCount, seed: scenario.id)
         return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
     }
 
@@ -197,18 +308,34 @@ private struct HistoricalScenarioThumb: View {
             }
         }
         .task(id: cacheKey) {
-            if let hit = HistoricalThumbnailCache.shared.image(for: cacheKey) {
+            let key = cacheKey
+            if let hit = HistoricalThumbnailCache.shared.image(for: key) {
                 image = hit
                 onLoaded?(hit)
                 return
             }
-            guard let inputs else { return }
+            if let diskHit = await Task.detached(priority: .utility, operation: {
+                HistoricalThumbnailCache.loadFromDisk(for: key)
+            }).value {
+                guard !Task.isCancelled else { return }
+                HistoricalThumbnailCache.shared.store(diskHit, for: key, writeToDisk: false)
+                image = diskHit
+                onLoaded?(diskHit)
+                return
+            }
+            guard !Task.isCancelled, let inputs else { return }
             let sc = scenario
+            await ScenarioThumbLimiter.shared.acquire()
+            if Task.isCancelled {
+                await ScenarioThumbLimiter.shared.release()
+                return
+            }
             let rendered = await Task.detached(priority: .utility) {
                 HistoricalThumbnailCache.renderScenario(sc, inputs: inputs)
             }.value
+            await ScenarioThumbLimiter.shared.release()
             guard !Task.isCancelled, let rendered else { return }
-            HistoricalThumbnailCache.shared.store(rendered, for: cacheKey)
+            HistoricalThumbnailCache.shared.store(rendered, for: key)
             image = rendered
             onLoaded?(rendered)
         }

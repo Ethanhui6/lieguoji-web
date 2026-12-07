@@ -161,6 +161,8 @@ import LieguojiCore
     @Published var activeProvinceId: Int = 0
     @Published private(set) var provincePaletteIds: [Int] = []
     @Published private(set) var busy = false
+    /// v38.7.3：首帧地形水系与空间桶索引改为离主线程异步构建，`ready == false` 时显示轻量勘绘提示且拦截画笔误触。
+    @Published private(set) var ready = false
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
     @Published private(set) var canUndoProvince = false
@@ -209,23 +211,74 @@ import LieguojiCore
     private var lastFlush = Date.distantPast
     private var dirty = Set<Int>()
     private let neighbors: [[Int]]
-    private let buckets: [Int64: [Int]]
+    private var buckets: [Int64: [Int]] = [:]
     private let bucket: Float = 24
     private var sculptSerial = 0
 
-    init(inputs: PreviewWorld.Inputs, heights: [UInt8], seed: String, template: String, controller: MapController) {
+    init(inputs: PreviewWorld.Inputs, heights: [UInt8], seed: String, template: String, controller: MapController, deferInitialRecompute: Bool = false) {
         self.inputs = inputs; self.heights = heights; self.seed = seed; self.template = template; self.controller = controller
-        map = PreviewWorld.terrain(inputs, heights: heights).map
-        neighbors = inputs.grid.neighbors
-        var b = [Int64: [Int]]()
-        let n = min(heights.count, map.cellCount)
+        self.neighbors = inputs.grid.neighbors
+        // 轻量首帧占位底图（仅填充 quickColor，零气候/水系/海面主线程阻塞，毫秒级开窗）
+        var placeholder = inputs.base
+        let n = min(placeholder.cellCount, heights.count)
+        placeholder.elevation = (0..<placeholder.cellCount).map { $0 < n ? Int16(heights[$0]) : 0 }
+        var rgb = [UInt8](repeating: 0, count: placeholder.cellCount * 3)
         for c in 0..<n {
-            let x = map.sites[c * 2], y = map.sites[c * 2 + 1]
-            b[Int64(floor(x / 24)) << 32 | (Int64(floor(y / 24)) & 0xFFFF_FFFF), default: []].append(c)
+            let col = PreviewWorld.quickColor(Int(heights[c]))
+            rgb[c * 3] = col.0; rgb[c * 3 + 1] = col.1; rgb[c * 3 + 2] = col.2
         }
-        buckets = b
+        placeholder.biomeRGB = rgb
+        placeholder.coast = []
+        placeholder.rivers = []
+        placeholder.meta.economy = nil
+        placeholder.province = [Int32](repeating: -1, count: placeholder.cellCount)
+        placeholder.meta.provinces = []; placeholder.meta.nations = []; placeholder.meta.cities = []; placeholder.meta.labels = []
+        self.map = placeholder
+        self.busy = true
+        self.ready = false
         controller.brushRadius = radius
         measureLand()
+
+        // 后台异步构建 20K–120K 空间桶索引，避免 @MainActor init 卡顿
+        let sites = placeholder.sites
+        let siteCount = n
+        Task.detached(priority: .userInitiated) { [weak self] in
+            var b = [Int64: [Int]]()
+            b.reserveCapacity(max(64, siteCount / 12))
+            for c in 0..<siteCount {
+                let x = sites[c * 2], y = sites[c * 2 + 1]
+                b[Int64(floor(x / 24)) << 32 | (Int64(floor(y / 24)) & 0xFFFF_FFFF), default: []].append(c)
+            }
+            let builtBuckets = b
+            await MainActor.run {
+                self?.buckets = builtBuckets
+            }
+        }
+        if !deferInitialRecompute {
+            recompute()
+        }
+    }
+
+    /// 离主线程载入默认随机种子高程并刷新气候水系（避免 `openEditor` 在主线程同步算 60K/120K 地形）。
+    func loadSeedHeightsAsync(citiesHint: Int) {
+        computing += 1
+        let ticket = computing
+        let input = inputs, seedStr = seed, tmpl = template
+        busy = true
+        ready = false
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let generated = PreviewWorld.cachedHeights(input, seed: seedStr, template: tmpl, citiesHint: citiesHint)
+            let built = PreviewWorld.terrain(input, heights: generated).map
+            await MainActor.run {
+                guard let self, ticket == self.computing else { return }
+                self.heights = generated
+                self.map = built
+                self.busy = false
+                self.ready = true
+                self.measureLand()
+                self.show(built, sea: true)
+            }
+        }
     }
 
     private func measureLand() {
@@ -264,6 +317,7 @@ import LieguojiCore
 
     private var strokeSerial = 0
     func stamp(x: Double, y: Double) {
+        guard ready && !buckets.isEmpty else { return }
         if step == .provinces && provinceMode == .manual {
             stampProvince(x: x, y: y)
             return
@@ -933,7 +987,7 @@ import LieguojiCore
             let finalBuilt = built
             await MainActor.run {
                 guard ticket == self.computing else { return }
-                self.map = finalBuilt; self.busy = false
+                self.map = finalBuilt; self.busy = false; self.ready = true
                 if step == .provinces && finalBuilt.meta.provinces.isEmpty { self.message = "陆地太少，无法划分州郡" } else if self.message == "陆地太少，无法划分州郡" { self.message = "" }
                 self.show(finalBuilt, sea: true)
             }
@@ -1249,6 +1303,18 @@ struct EditorView: View {
 
     var body: some View {
         ZStack {
+            if !editor.ready {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).tint(Theme.seal)
+                    Text("正在勘绘山河画布…").font(Theme.label).foregroundStyle(Theme.ink)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Theme.paperLight.opacity(0.95), in: Capsule())
+                .overlay(Capsule().stroke(Theme.line, lineWidth: 0.75))
+                .zIndex(20)
+                .allowsHitTesting(false)
+            }
             // v17.9.0 半透明临摹底图叠层（#249：不拦截画笔触控，方便对照 MapChart 或历史古图临摹海岸与疆界）
             if editor.referenceVisible, let refImg = editor.referenceImage {
                 Image(uiImage: refImg)

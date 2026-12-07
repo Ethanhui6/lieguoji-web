@@ -18,6 +18,7 @@ import LieguojiCore
     @Published var particles: Bool { didSet { store(); EffectsView.particles = particles } }
     /// Opening a big panel pauses the world (and the map redraws at 30 fps) until it closes.
     @Published var pauseInMenus: Bool { didSet { store() } }
+    @Published var showLaunchBriefing: Bool { didSet { store() } }
     @Published private(set) var track = ""
 
     enum InkSound: String, CaseIterable {
@@ -146,6 +147,7 @@ import LieguojiCore
         haptics = d.object(forKey: "feel.haptics") as? Bool ?? true
         particles = d.object(forKey: "feel.particles") as? Bool ?? true
         pauseInMenus = d.object(forKey: "feel.pauseInMenus") as? Bool ?? true
+        showLaunchBriefing = d.object(forKey: "feel.showLaunchBriefing") as? Bool ?? false
         super.init()
         EffectsView.particles = particles
     }
@@ -155,6 +157,7 @@ import LieguojiCore
         d.set(sfx, forKey: "feel.sfx"); d.set(sfxVolume, forKey: "feel.sfxVolume")
         d.set(audioProfile, forKey: "feel.audioProfile")
         d.set(haptics, forKey: "feel.haptics"); d.set(particles, forKey: "feel.particles"); d.set(pauseInMenus, forKey: "feel.pauseInMenus")
+        d.set(showLaunchBriefing, forKey: "feel.showLaunchBriefing")
     }
 
     // MARK: music
@@ -561,6 +564,8 @@ struct FeelSettings: View {
             PaperSwitch(title: "粒子特效（烟雾、火光）", on: $feel.particles)
             Divider2()
             PaperSwitch(title: "打开面板时暂停（更流畅）", on: $feel.pauseInMenus)
+            Divider2()
+            PaperSwitch(title: "开局停留卷首导览卡（关闭则疾速进图）", on: $feel.showLaunchBriefing)
         }
         .padding(.horizontal, 16)
     }

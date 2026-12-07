@@ -245,7 +245,6 @@ public enum TradeRoutes {
                 return pa != pb ? pa > pb : a < b
             }
 
-        let era = HistoricalEra.current(r)
         let eraTradeScale: Double
         switch era {
         case .antiquity: eraTradeScale = 0.85

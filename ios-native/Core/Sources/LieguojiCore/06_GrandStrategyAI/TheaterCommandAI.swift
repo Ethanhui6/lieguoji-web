@@ -432,7 +432,7 @@ public enum TheaterCommandAI {
         for pt in Naval.sea?.ports ?? [] { portProvs.insert(pt.provinceId) }
 
         var spaceById = [String: Armies.Located](minimumCapacity: space.count)
-        for loc in space { spaceById[loc.id] = loc }
+        for loc in space { spaceById[loc.army.fieldString("id")] = loc }
 
         // 按州汇总各国现役兵力
         var troopsByProvNation = [Int: [String: Double]]()

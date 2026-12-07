@@ -707,7 +707,7 @@ public enum SeaZoneControl {
                 composition: comp,
                 hullRatio: hullRatio,
                 foodRatio: foodRatio,
-                admiralBonusPct: meta.admiralBonus,
+                admiralBonusPct: Double(meta.admiralBonus),
                 navTech: navTech,
                 atFriendlyPort: atFriendlyPort
             ))

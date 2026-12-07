@@ -265,6 +265,45 @@ public enum UnitKinds {
         }
     }
 
+    /// v38.6.1：统一解析内置兵种或玩家自定义 6 槽兵种（`"custom:<id>"`）。
+    public static func resolvedKind(_ r: JS, key: String) -> Kind? {
+        if let hit = byKey[key] { return hit }
+        if key.hasPrefix("custom:"), let tmpl = CustomUnitTemplates.template(r, unitKey: key) {
+            return CustomUnitTemplates.asUnitKind(tmpl)
+        }
+        return nil
+    }
+
+    /// v38.6.1：支持自定义兵种按其 `role` 参与完整相克矩阵结算。
+    public static func counter(_ r: JS, attacker: String, victim: String) -> Double {
+        if !attacker.hasPrefix("custom:") && !victim.hasPrefix("custom:") {
+            return counter(attacker, victim)
+        }
+        guard let a = resolvedKind(r, key: attacker)?.role, let v = resolvedKind(r, key: victim)?.role else { return 1 }
+        return counterByRole(a, v)
+    }
+
+    private static func counterByRole(_ a: Role, _ v: Role) -> Double {
+        switch (a, v) {
+        case (.spear, .cavalry), (.spear, .heavy), (.spear, .horseArcher): return 1.4
+        case (.spear, .elephant): return 1.25
+        case (.cavalry, .archer), (.cavalry, .crossbow), (.heavy, .archer), (.heavy, .crossbow): return 1.35
+        case (.cavalry, .infantry), (.heavy, .infantry), (.heavy, .shield): return 1.1
+        case (.cavalry, .spear), (.heavy, .spear): return 0.75
+        case (.archer, .infantry), (.archer, .spear), (.archer, .elephant): return 1.2
+        case (.archer, .shield), (.horseArcher, .shield): return 0.8
+        case (.crossbow, .heavy), (.crossbow, .elephant): return 1.35
+        case (.crossbow, .cavalry), (.crossbow, .shield): return 1.1
+        case (.horseArcher, .infantry), (.horseArcher, .spear), (.horseArcher, .elephant): return 1.2
+        case (.horseArcher, .crossbow): return 0.85
+        case (.infantry, .spear), (.infantry, .archer), (.infantry, .crossbow): return 1.15
+        case (.shield, .infantry), (.shield, .archer): return 1.05
+        case (.elephant, .infantry), (.elephant, .spear), (.elephant, .shield): return 1.25
+        case (.elephant, .cavalry), (.elephant, .heavy), (.elephant, .horseArcher): return 1.15
+        default: return 1
+        }
+    }
+
     /// Switched on with the app rules; the original's runs never see the new kinds.
     public static var enabled = false
 }

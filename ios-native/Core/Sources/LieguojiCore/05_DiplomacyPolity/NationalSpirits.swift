@@ -802,8 +802,84 @@ public enum NationalSpirits {
         return v
     }
 
+    /// v38.6.1：支持玩家与 MOD 按局自定义国家精神（持久化于 `r.regimes.customSpiritSpecs`，零跨世界静态污染）。
+    public static func registerCustomSpec(_ r: JS, spec: Spec) {
+        guard !r.regimes.isNull, !spec.id.isEmpty else { return }
+        if r.regimes.customSpiritSpecs.isNull { r.regimes.customSpiritSpecs = .object() }
+        let o = JS.object()
+        o.id = JS(spec.id)
+        o.name = JS(String(spec.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(22)))
+        o.badge = JS(String(spec.badge.prefix(6)))
+        o.category = JS(spec.category.rawValue)
+        o.isNegative = JS(spec.isNegative)
+        o.description = JS(String(spec.description.prefix(120)))
+        o.attackPct = JS(max(-40.0, min(60.0, spec.attackPct)))
+        o.defensePct = JS(max(-40.0, min(60.0, spec.defensePct)))
+        o.speedMult = JS(max(0.65, min(1.60, spec.speedMult)))
+        o.siegeMult = JS(max(0.60, min(1.80, spec.siegeMult)))
+        o.fortResistMult = JS(max(0.60, min(1.80, spec.fortResistMult)))
+        o.navalPct = JS(max(-40.0, min(60.0, spec.navalPct)))
+        o.supplyDrainMult = JS(max(0.45, min(1.80, spec.supplyDrainMult)))
+        o.enemySupplyDrainMult = JS(max(0.60, min(2.00, spec.enemySupplyDrainMult)))
+        o.icMult = JS(max(0.60, min(1.80, spec.icMult)))
+        o.manpowerMult = JS(max(0.60, min(2.00, spec.manpowerMult)))
+        o.taxMult = JS(max(0.60, min(1.80, spec.taxMult)))
+        o.moraleRecoveryDelta = JS(max(-10.0, min(15.0, spec.moraleRecoveryDelta)))
+        o.moraleCap = JS(max(60.0, min(120.0, spec.moraleCap)))
+        o.researchMult = JS(max(0.60, min(1.80, spec.researchMult)))
+        o.surrenderResistPct = JS(max(-30.0, min(50.0, spec.surrenderResistPct)))
+        r.regimes.customSpiritSpecs[spec.id] = o
+        bumpCacheGen()
+    }
+
+    public static func removeCustomSpec(_ r: JS, id: String) {
+        guard !r.regimes.isNull, !r.regimes.customSpiritSpecs.isNull else { return }
+        r.regimes.customSpiritSpecs.delete(id)
+        bumpCacheGen()
+    }
+
+    public static func customSpecs(_ r: JS) -> [Spec] {
+        guard !r.regimes.isNull, !r.regimes.customSpiritSpecs.isNull else { return [] }
+        return r.regimes.customSpiritSpecs.objectKeys.sorted().compactMap { decodeCustomSpec(r.regimes.customSpiritSpecs[$0]) }
+    }
+
+    private static func decodeCustomSpec(_ js: JS) -> Spec? {
+        guard !js.isNull, let id = js.id.optionalString, !id.isEmpty,
+              let name = js.name.optionalString, !name.isEmpty else { return nil }
+        return Spec(
+            id: id,
+            name: name,
+            badge: js.badge.optionalString ?? "自",
+            category: Category(rawValue: js.category.optionalString ?? "political") ?? .political,
+            isNegative: js.isNegative.isTruthy,
+            description: js.description.optionalString ?? "",
+            attackPct: js.attackPct.optionalNumber ?? 0,
+            defensePct: js.defensePct.optionalNumber ?? 0,
+            speedMult: js.speedMult.optionalNumber ?? 1.0,
+            siegeMult: js.siegeMult.optionalNumber ?? 1.0,
+            fortResistMult: js.fortResistMult.optionalNumber ?? 1.0,
+            navalPct: js.navalPct.optionalNumber ?? 0,
+            supplyDrainMult: js.supplyDrainMult.optionalNumber ?? 1.0,
+            enemySupplyDrainMult: js.enemySupplyDrainMult.optionalNumber ?? 1.0,
+            icMult: js.icMult.optionalNumber ?? 1.0,
+            manpowerMult: js.manpowerMult.optionalNumber ?? 1.0,
+            taxMult: js.taxMult.optionalNumber ?? 1.0,
+            moraleRecoveryDelta: js.moraleRecoveryDelta.optionalNumber ?? 0,
+            moraleCap: js.moraleCap.optionalNumber ?? 100,
+            researchMult: js.researchMult.optionalNumber ?? 1.0,
+            surrenderResistPct: js.surrenderResistPct.optionalNumber ?? 0
+        )
+    }
+
+    /// 统一解析内置或本局自定义国家精神定义。
+    public static func resolveSpec(_ r: JS, id: String) -> Spec? {
+        if let builtIn = byId[id] { return builtIn }
+        guard !r.regimes.isNull, !r.regimes.customSpiritSpecs.isNull else { return nil }
+        return decodeCustomSpec(r.regimes.customSpiritSpecs[id])
+    }
+
     public static func grant(_ r: JS, nationId: String, spiritId: String, durationDays: Int = 0) {
-        guard !r.regimes.isNull, byId[spiritId] != nil else { return }
+        guard !r.regimes.isNull, resolveSpec(r, id: spiritId) != nil else { return }
         if r.regimes.nationalSpirits.isNull { r.regimes.nationalSpirits = .object() }
         let nowDay = r.world.day.safeOptionalInt ?? 0
         let existing = r.regimes.nationalSpirits[nationId]
@@ -856,7 +932,7 @@ public enum NationalSpirits {
         let nowDay = r.world.day.safeOptionalInt ?? 0
         var out: [(Spec, Int?)] = []
         for item in existing.asArray {
-            guard let sid = item.id.optionalString, let sp = byId[sid] else { continue }
+            guard let sid = item.id.optionalString, let sp = resolveSpec(r, id: sid) else { continue }
             let until = item.untilDay.safeOptionalInt ?? 0
             if until > 0 {
                 if nowDay > until { continue }

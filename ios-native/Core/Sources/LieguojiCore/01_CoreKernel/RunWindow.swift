@@ -382,8 +382,15 @@ public enum RunWindow {
                                                       tacticalScale *= (defEncDays >= 8 ? 1.32 : 1.16)
                                                   }
                                               }
+                                              // v38.6.1 自定义 6 槽兵种模板实战加成（战力/地形适应/破城）
+                                              if atkUnitKey.hasPrefix("custom:"), let tmpl = CustomUnitTemplates.template(r, unitKey: atkUnitKey) {
+                                                  tacticalScale *= tmpl.power * tmpl.terrainMultiplier(for: battleTerrain) * tmpl.siegeMultiplier(defenseLevel: defLevel)
+                                              }
                                           }
-                                          return UnitKinds.counter(atkUnitKey, defUnitKey) * bonus * ArmyLedger.veterancy(r, attacker: a.id, victim: b.id) * power * terrainFit * landmarkDef * tacticalScale
+                                          let counterMult = (atkUnitKey.hasPrefix("custom:") || defUnitKey.hasPrefix("custom:"))
+                                              ? UnitKinds.counter(r, attacker: atkUnitKey, victim: defUnitKey)
+                                              : UnitKinds.counter(atkUnitKey, defUnitKey)
+                                          return counterMult * bonus * ArmyLedger.veterancy(r, attacker: a.id, victim: b.id) * power * terrainFit * landmarkDef * tacticalScale
                                       } : nil)
         let armyKeys = Dictionary(uniqueKeysWithValues: forces.filter { $0.kind == .army }.map { ($0.key, $0.id) })
         // creditArmyKills47.

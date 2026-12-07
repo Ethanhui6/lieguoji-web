@@ -477,6 +477,31 @@ public enum PixelHydrology {
         return lastHydro
     }
 
+    /// v38.7.6：将规则/Voronoi 格网高程桥接至 `PixelMapAtlas` 执行内陆水文侵蚀（雕河谷 + 锐山脊），严格保留原有海陆分布。
+    public static func erodeGridHeights(
+        _ heights: [UInt8],
+        cols: Int,
+        rows: Int,
+        iterations: Int = 2,
+        carveStrength: Float = 0.32,
+        ridgeLift: Float = 0.16
+    ) -> [UInt8] {
+        guard cols >= 8, rows >= 8, heights.count >= cols * rows else { return heights }
+        var atlas = PixelMapAtlas(width: cols, height: rows, defaultElevation: 10)
+        let total = cols * rows
+        for i in 0..<total {
+            atlas.elevations[i] = min(100, heights[i])
+        }
+        _ = erodeInland(atlas: &atlas, iterations: iterations, carveStrength: carveStrength, ridgeLift: ridgeLift)
+        var out = heights
+        for i in 0..<total {
+            let orig = heights[i]
+            let eroded = atlas.elevations[i]
+            out[i] = orig >= PixelMapAtlas.seaLevel ? max(PixelMapAtlas.seaLevel, eroded) : min(PixelMapAtlas.seaLevel - 1, orig)
+        }
+        return out
+    }
+
     // MARK: - 4. 3D Hillshade & Hypsometric Contours (Warm Parchment Palette)
 
     /// 烘焙 3D 法线地形晕渲 + 可选等高线 RGBA 纹理（可直接上传 Metal `.rgba8Unorm` 叠加宣纸地貌）。

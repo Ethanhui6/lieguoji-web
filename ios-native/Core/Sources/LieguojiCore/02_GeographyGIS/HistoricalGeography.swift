@@ -379,7 +379,246 @@ public enum HistoricalGeography {
         RiverSpec("内格罗河", tier: 2, [
             (-67.10, 1.90), (-65.02, -0.42), (-62.90, -1.00), (-61.00, -2.50), (-60.02, -3.12)
         ]),
+        // ================= v38.7.6 增补战略干支流（华夏/东亚/日本/欧洲/中亚/世界） =================
+        RiverSpec("大渡河", tier: 1, [
+            (101.85, 31.70), (102.05, 30.85), (102.23, 29.92), (102.35, 29.22), (103.25, 29.32), (103.77, 29.56)
+        ]),
+        RiverSpec("资水", tier: 1, [
+            (110.65, 26.28), (111.12, 26.85), (111.47, 27.25), (111.30, 27.78), (111.95, 28.32), (112.36, 28.60)
+        ]),
+        RiverSpec("漓江", tier: 1, [
+            (110.42, 25.88), (110.29, 25.27), (110.49, 24.78), (110.82, 24.20), (111.28, 23.48)
+        ]),
+        RiverSpec("韩江", tier: 1, [
+            (116.45, 25.30), (116.65, 24.65), (116.62, 23.66), (116.72, 23.38)
+        ]),
+        RiverSpec("浑河", tier: 1, [
+            (124.85, 42.08), (123.95, 41.88), (123.43, 41.76), (122.75, 41.35), (122.42, 41.02)
+        ]),
+        RiverSpec("滦河", tier: 1, [
+            (116.15, 41.55), (117.15, 41.92), (117.95, 40.95), (118.45, 40.15), (118.80, 39.68), (119.18, 39.25)
+        ]),
+        RiverSpec("漳河", tier: 1, [
+            (113.10, 36.85), (113.55, 36.45), (114.15, 36.28), (114.78, 36.26), (115.22, 36.50)
+        ]),
+        RiverSpec("泗水", tier: 1, [
+            (117.48, 35.72), (117.02, 35.62), (116.62, 35.42), (116.68, 35.02), (117.18, 34.48)
+        ]),
+        RiverSpec("弱水", tier: 1, [
+            (99.55, 38.42), (100.45, 38.94), (99.85, 39.42), (99.45, 40.25), (100.12, 41.05), (100.98, 41.95)
+        ]),
+        RiverSpec("怒江", tier: 2, [
+            (93.80, 31.85), (96.55, 30.80), (98.55, 28.95), (98.85, 26.85), (98.95, 24.75), (98.45, 22.10), (97.62, 16.52)
+        ]),
+        RiverSpec("大同江", tier: 1, [
+            (126.85, 40.22), (126.32, 39.62), (125.76, 39.02), (125.38, 38.72)
+        ]),
+        RiverSpec("洛东江", tier: 1, [
+            (128.98, 37.05), (128.72, 36.55), (128.35, 36.12), (128.50, 35.75), (128.62, 35.38), (128.95, 35.08)
+        ]),
+        RiverSpec("天龙川", tier: 1, [
+            (138.08, 36.04), (137.95, 35.62), (137.85, 35.22), (137.82, 34.78), (137.80, 34.65)
+        ]),
+        RiverSpec("最上川", tier: 1, [
+            (140.12, 37.85), (140.15, 38.35), (140.32, 38.72), (139.98, 38.80), (139.82, 38.92)
+        ]),
+        RiverSpec("吉野川", tier: 1, [
+            (133.42, 33.76), (133.78, 33.86), (133.95, 34.02), (134.35, 34.08), (134.60, 34.08)
+        ]),
+        RiverSpec("马恩河", tier: 1, [
+            (5.35, 47.82), (4.95, 48.62), (4.36, 48.95), (3.42, 49.04), (2.42, 48.82)
+        ]),
+        RiverSpec("索姆河", tier: 1, [
+            (3.38, 49.90), (2.94, 49.92), (2.30, 49.89), (1.83, 50.10), (1.62, 50.19)
+        ]),
+        RiverSpec("默兹河", tier: 2, [
+            (5.65, 48.02), (5.38, 49.16), (4.72, 49.77), (4.87, 50.46), (5.58, 50.64), (5.70, 50.86), (5.92, 51.37), (4.78, 51.72)
+        ]),
+        RiverSpec("威悉河", tier: 1, [
+            (9.65, 51.42), (9.38, 51.85), (8.92, 52.30), (9.18, 52.72), (8.80, 53.08), (8.55, 53.55)
+        ]),
+        RiverSpec("内卡河", tier: 1, [
+            (8.52, 48.05), (9.05, 48.52), (9.22, 48.80), (9.21, 49.15), (8.70, 49.41), (8.45, 49.50)
+        ]),
+        RiverSpec("阿迪杰河", tier: 1, [
+            (10.55, 46.80), (11.15, 46.66), (11.34, 46.48), (11.12, 46.07), (10.99, 45.44), (11.78, 45.10), (12.32, 45.16)
+        ]),
+        RiverSpec("塞文河", tier: 1, [
+            (-3.72, 52.49), (-3.15, 52.66), (-2.75, 52.71), (-2.22, 52.19), (-2.25, 51.86), (-2.68, 51.55)
+        ]),
+        RiverSpec("普鲁特河", tier: 1, [
+            (24.55, 48.16), (25.95, 48.30), (26.92, 48.20), (27.62, 47.20), (28.15, 46.20), (28.21, 45.46)
+        ]),
+        RiverSpec("瓦尔塔河", tier: 1, [
+            (19.45, 50.52), (19.12, 50.82), (18.75, 51.55), (17.85, 52.20), (16.94, 52.41), (15.22, 52.73), (14.62, 52.59)
+        ]),
+        RiverSpec("约旦河", tier: 1, [
+            (35.65, 33.24), (35.60, 32.80), (35.56, 32.35), (35.54, 31.95), (35.55, 31.76)
+        ]),
+        RiverSpec("阿姆河", tier: 2, [
+            (72.60, 37.02), (68.90, 37.15), (67.25, 37.22), (65.20, 38.30), (63.60, 39.10), (61.50, 41.20), (59.55, 42.55), (59.10, 43.75)
+        ]),
+        RiverSpec("锡尔河", tier: 2, [
+            (72.10, 40.90), (69.62, 40.28), (68.45, 40.95), (67.65, 42.90), (65.48, 44.84), (62.10, 45.80), (60.98, 46.08)
+        ]),
+        RiverSpec("乌拉尔河", tier: 2, [
+            (59.45, 54.68), (58.95, 53.35), (58.55, 51.20), (55.10, 51.76), (51.38, 51.22), (51.88, 48.65), (51.85, 47.08)
+        ]),
+        RiverSpec("鄂毕河", tier: 3, [
+            (84.95, 52.45), (83.75, 53.35), (82.92, 55.02), (83.45, 57.60), (76.55, 60.92), (69.02, 61.02), (65.50, 64.20), (66.62, 66.52)
+        ]),
+        RiverSpec("叶尼塞河", tier: 3, [
+            (94.45, 51.72), (91.45, 53.72), (92.85, 56.01), (92.15, 58.45), (89.10, 61.60), (87.95, 65.78), (86.18, 69.40)
+        ]),
+        RiverSpec("哥伦比亚河", tier: 2, [
+            (-115.85, 50.25), (-118.20, 51.00), (-117.70, 49.02), (-119.52, 47.42), (-119.22, 46.22), (-121.18, 45.62), (-122.68, 45.64), (-123.95, 46.24)
+        ]),
+        RiverSpec("科罗拉多河", tier: 2, [
+            (-105.82, 40.42), (-108.55, 39.06), (-110.22, 37.82), (-111.55, 36.85), (-114.72, 36.02), (-114.62, 32.72), (-114.82, 31.82)
+        ]),
+        RiverSpec("赞比西河", tier: 2, [
+            (24.30, -11.36), (23.22, -14.85), (24.25, -17.48), (25.85, -17.92), (28.82, -16.52), (32.70, -15.60), (33.58, -16.15), (36.25, -18.82)
+        ]),
     ]
+
+    // MARK: - 真实历史内陆湖泊库（24 座，多瓣有机湖盆三角网，非直线）
+
+    public struct LakeSpec: Sendable {
+        public let name: String
+        public let lon: Double
+        public let lat: Double
+        public let radiusLon: Double
+        public let radiusLat: Double
+        public let angleDeg: Double
+        public init(_ name: String, lon: Double, lat: Double, radiusLon: Double, radiusLat: Double, angleDeg: Double = 0) {
+            self.name = name; self.lon = lon; self.lat = lat
+            self.radiusLon = radiusLon; self.radiusLat = radiusLat; self.angleDeg = angleDeg
+        }
+    }
+
+    public static let realLakes: [LakeSpec] = [
+        // 中国 · 东亚 · 日本
+        LakeSpec("洞庭湖", lon: 112.88, lat: 29.18, radiusLon: 0.42, radiusLat: 0.28, angleDeg: 18),
+        LakeSpec("鄱阳湖", lon: 116.28, lat: 29.08, radiusLon: 0.30, radiusLat: 0.46, angleDeg: -12),
+        LakeSpec("太湖", lon: 120.22, lat: 31.22, radiusLon: 0.28, radiusLat: 0.26, angleDeg: 8),
+        LakeSpec("洪泽湖", lon: 118.68, lat: 33.30, radiusLon: 0.28, radiusLat: 0.22, angleDeg: -22),
+        LakeSpec("青海湖", lon: 100.18, lat: 36.88, radiusLon: 0.56, radiusLat: 0.34, angleDeg: -20),
+        LakeSpec("呼伦湖", lon: 117.42, lat: 48.95, radiusLon: 0.26, radiusLat: 0.42, angleDeg: 24),
+        LakeSpec("兴凯湖", lon: 132.42, lat: 45.00, radiusLon: 0.36, radiusLat: 0.44, angleDeg: 10),
+        LakeSpec("琵琶湖", lon: 136.08, lat: 35.28, radiusLon: 0.14, radiusLat: 0.28, angleDeg: 20),
+        // 欧亚 · 俄罗斯 · 中亚
+        LakeSpec("贝加尔湖", lon: 107.80, lat: 53.45, radiusLon: 0.58, radiusLat: 2.35, angleDeg: 32),
+        LakeSpec("巴尔喀什湖", lon: 75.50, lat: 46.20, radiusLon: 1.95, radiusLat: 0.36, angleDeg: 14),
+        LakeSpec("咸海", lon: 59.80, lat: 45.00, radiusLon: 0.95, radiusLat: 1.18, angleDeg: 12),
+        LakeSpec("拉多加湖", lon: 31.50, lat: 60.85, radiusLon: 0.78, radiusLat: 0.88, angleDeg: -18),
+        LakeSpec("奥涅加湖", lon: 35.40, lat: 61.70, radiusLon: 0.62, radiusLat: 0.92, angleDeg: -28),
+        LakeSpec("楚德湖", lon: 27.55, lat: 58.65, radiusLon: 0.28, radiusLat: 0.48, angleDeg: 6),
+        // 欧洲 · 地中海 · 中东
+        LakeSpec("维纳恩湖", lon: 13.30, lat: 58.92, radiusLon: 0.62, radiusLat: 0.44, angleDeg: 32),
+        LakeSpec("韦特恩湖", lon: 14.58, lat: 58.38, radiusLon: 0.18, radiusLat: 0.54, angleDeg: 14),
+        LakeSpec("日内瓦湖", lon: 6.55, lat: 46.44, radiusLon: 0.36, radiusLat: 0.10, angleDeg: 15),
+        LakeSpec("博登湖", lon: 9.38, lat: 47.62, radiusLon: 0.28, radiusLat: 0.10, angleDeg: -26),
+        LakeSpec("巴拉顿湖", lon: 17.75, lat: 46.84, radiusLon: 0.38, radiusLat: 0.10, angleDeg: 28),
+        LakeSpec("凡湖", lon: 42.90, lat: 38.62, radiusLon: 0.52, radiusLat: 0.28, angleDeg: 22),
+        LakeSpec("乌尔米耶湖", lon: 45.35, lat: 37.68, radiusLon: 0.28, radiusLat: 0.56, angleDeg: -12),
+        LakeSpec("死海", lon: 35.48, lat: 31.50, radiusLon: 0.11, radiusLat: 0.32, angleDeg: 4),
+        // 非洲 · 北美
+        LakeSpec("维多利亚湖", lon: 32.90, lat: -1.10, radiusLon: 1.15, radiusLat: 1.25, angleDeg: 6),
+        LakeSpec("苏必利尔湖", lon: -87.40, lat: 47.72, radiusLon: 2.45, radiusLat: 0.92, angleDeg: 8),
+        LakeSpec("密歇根湖", lon: -87.00, lat: 43.90, radiusLon: 0.65, radiusLat: 1.95, angleDeg: 8),
+        LakeSpec("休伦湖", lon: -82.45, lat: 44.82, radiusLon: 1.18, radiusLat: 1.15, angleDeg: -18),
+    ]
+
+    // MARK: - DEM 河谷下切雕刻（严格锁死海岸线 >= 20，赋予山影浮雕真实谷地立体感）
+
+    /// 参考水文侵蚀原理：沿当前战区内所有真实干支流与内陆湖盆温和下切高程，
+    /// 使 Metal 山影晕渲呈现出三峡、莱茵河谷、铁门峡谷、尼罗河谷等真实河谷起伏；
+    /// 严格保护海陆边界（原陆格永不跌破 20，原海格保持不变），零破坏海岸与海峡通行拓扑。
+    public static func carveRiverValleys(
+        region: HistoricalRegion,
+        elevations h: inout [Int],
+        graph g: TerrainGraph
+    ) {
+        guard region != .custom, !h.isEmpty, g.points.count == h.count else { return }
+        let w = max(1.0, g.width), hh = max(1.0, g.height)
+        let cols = max(1, g.cellsX), rows = max(1, g.cellsY)
+        let n = h.count
+        let lonMin = region.lonMin - 2.0, lonMax = region.lonMax + 2.0
+        let latMin = region.latMin - 2.0, latMax = region.latMax + 2.0
+
+        var carveDepth = [Float](repeating: 0, count: n)
+        @inline(__always)
+        func cellAt(_ x: Double, _ y: Double) -> Int? {
+            guard x >= 0 && x <= w && y >= 0 && y <= hh else { return nil }
+            let cx = max(0, min(cols - 1, Int((x / w) * Double(cols))))
+            let cy = max(0, min(rows - 1, Int((y / hh) * Double(rows))))
+            let idx = cy * cols + cx
+            return idx < n ? idx : nil
+        }
+
+        // 1. 沿真实 WGS-84 河道标记中心下切深度
+        for river in realRivers {
+            guard river.points.count >= 2 else { continue }
+            let touches = river.points.contains { $0.lon >= lonMin && $0.lon <= lonMax && $0.lat >= latMin && $0.lat <= latMax }
+            guard touches else { continue }
+            let baseCut: Float = river.tier >= 3 ? 7.5 : (river.tier == 2 ? 5.0 : 3.2)
+            for i in 0..<(river.points.count - 1) {
+                let a = river.points[i], b = river.points[i + 1]
+                let segDeg = hypot(b.lon - a.lon, b.lat - a.lat)
+                let steps = max(2, Int((segDeg / 0.14).rounded(.up)))
+                for s in 0...steps {
+                    let u = Double(s) / Double(steps)
+                    let tGlobal = (Double(i) + u) / Double(max(1, river.points.count - 1))
+                    let xy = HistoricalBasemaps.project(lon: a.lon + (b.lon - a.lon) * u, lat: a.lat + (b.lat - a.lat) * u, region: region, width: w, height: hh)
+                    if let c = cellAt(xy.x, xy.y), h[c] >= 22 {
+                        // 中上游山谷峡切更深，入海三角洲渐平缓
+                        let canyonFactor: Float = h[c] >= 48 ? 1.15 : Float(0.65 + 0.35 * sin(tGlobal * Double.pi))
+                        let cut = baseCut * canyonFactor
+                        if cut > carveDepth[c] { carveDepth[c] = cut }
+                    }
+                }
+            }
+        }
+
+        // 2. 向一环邻格柔和展宽河谷坡肩（形成自然 V/U 型谷而非单像素锯齿）
+        var shoulder = carveDepth
+        for c in 0..<n where carveDepth[c] > 0.5 && c < g.neighbors.count {
+            let sCut = carveDepth[c] * 0.46
+            for nb in g.neighbors[c] where nb >= 0 && nb < n && h[nb] >= 22 {
+                if sCut > shoulder[nb] { shoulder[nb] = sCut }
+            }
+        }
+
+        // 3. 应用河谷下切（紧邻海格保守下限 21，所有原陆格永不低于 20）
+        for c in 0..<n where shoulder[c] > 0.25 && h[c] >= 22 {
+            var nearSea = false
+            if c < g.neighbors.count {
+                for nb in g.neighbors[c] where nb >= 0 && nb < n && h[nb] < 20 {
+                    nearSea = true; break
+                }
+            }
+            let floorH = nearSea ? 21 : 20
+            let maxAllowedCut = Float(h[c] - floorH) * 0.48
+            let cut = min(shoulder[c], maxAllowedCut)
+            if cut >= 0.5 {
+                h[c] = max(floorH, h[c] - Int(cut.rounded()))
+            }
+        }
+
+        // 4. 温和整平真实内陆湖泊盆地
+        for lake in realLakes where lake.lon >= lonMin && lake.lon <= lonMax && lake.lat >= latMin && lake.lat <= latMax {
+            let center = HistoricalBasemaps.project(lon: lake.lon, lat: lake.lat, region: region, width: w, height: hh)
+            if let cc = cellAt(center.x, center.y), h[cc] >= 24 {
+                let target = max(21, h[cc] - 4)
+                h[cc] = target
+                if cc < g.neighbors.count {
+                    for nb in g.neighbors[cc] where nb >= 0 && nb < n && h[nb] > target + 2 {
+                        h[nb] = max(21, (h[nb] * 2 + target) / 3)
+                    }
+                }
+            }
+        }
+    }
 
     // MARK: - 实时水系网格投影（替换历史底图的伪随机河流）
 
@@ -433,7 +672,50 @@ public enum HistoricalGeography {
         }
 
         var out = [Float]()
-        out.reserveCapacity(16_000)
+        out.reserveCapacity(28_000)
+        // 记录所有真实主干/支流经过的网格单元，供下游 DEM 树状自然溪流精准汇入
+        var mainRiverCells = [Bool](repeating: false, count: h.count)
+
+        @inline(__always)
+        func elevAt(_ x: Double, _ y: Double) -> Int {
+            let cx = max(0, min(cols - 1, Int((x / max(1.0, w)) * Double(cols))))
+            let cy = max(0, min(rows - 1, Int((y / max(1.0, hh)) * Double(rows))))
+            let idx = cy * cols + cx
+            return (idx >= 0 && idx < h.count) ? h[idx] : 10
+        }
+
+        @inline(__always)
+        func localSlopeAt(_ x: Double, _ y: Double) -> Double {
+            let cx = max(0, min(cols - 1, Int((x / max(1.0, w)) * Double(cols))))
+            let cy = max(0, min(rows - 1, Int((y / max(1.0, hh)) * Double(rows))))
+            let eL = h[max(0, min(h.count - 1, cy * cols + max(0, cx - 1)))]
+            let eR = h[max(0, min(h.count - 1, cy * cols + min(cols - 1, cx + 1)))]
+            let eU = h[max(0, min(h.count - 1, max(0, cy - 1) * cols + cx))]
+            let eD = h[max(0, min(h.count - 1, min(rows - 1, cy + 1) * cols + cx))]
+            return hypot(Double(eR - eL), Double(eD - eU)) * 0.5
+        }
+
+        @inline(__always)
+        func hashNoise(_ s: Double, seed: UInt64) -> Double {
+            let k = Int64(floor(s))
+            let f = s - Double(k)
+            let u = f * f * (3.0 - 2.0 * f)
+            func rnd(_ n: Int64) -> Double {
+                var x = UInt64(bitPattern: n) ^ seed
+                x = (x ^ (x >> 30)) &* 0xbf58476d1ce4e5b9
+                x = (x ^ (x >> 27)) &* 0x94d049bb133111eb
+                x ^= (x >> 31)
+                return Double(x & 0xFFFF) / 32767.5 - 1.0
+            }
+            return rnd(k) * (1.0 - u) + rnd(k + 1) * u
+        }
+
+        // v38.7.6：先绘制真实历史内陆湖泊有机盆地（闭合环带 quad，严格 % 12 == 0，使大江自然穿湖出入）
+        if region != .world {
+            appendRealLakes(region: region, width: w, height: hh, minX: minX, maxX: maxX, minY: minY, maxY: maxY, isLandAt: isLandAt, into: &out)
+        } else {
+            appendRealLakes(region: region, width: w, height: hh, minX: minX, maxX: maxX, minY: minY, maxY: maxY, isLandAt: isLandAt, minRadiusDeg: 0.45, into: &out)
+        }
 
         for river in realRivers {
             var touchesRegion = false
@@ -445,13 +727,11 @@ public enum HistoricalGeography {
             }
             guard touchesRegion, river.points.count >= 2 else { continue }
 
-            // v16.0.0：向心 Catmull-Rom 样条 + 确定性自然河谷微曲折（彻底根除直线折角与生硬人工感）
+            // v38.7.6：向心 Catmull-Rom + 坡度自适应 3 频段 fBm 自然曲流（平原蜿蜒、峡谷劲直，告别机械正弦波！）
             var densePts = [(lon: Double, lat: Double, t: Double)]()
             let totalVerts = river.points.count
             var seedHash: UInt64 = 1469598103934665603
             for b in river.name.utf8 { seedHash = (seedHash ^ UInt64(b)) &* 1099511628211 }
-            let phaseA = Double(seedHash & 0xFFFF) / 65535.0 * Double.pi * 2.0
-            let phaseB = Double((seedHash >> 16) & 0xFFFF) / 65535.0 * Double.pi * 2.0
 
             for i in 0..<(totalVerts - 1) {
                 let p0 = river.points[max(0, i - 1)]
@@ -459,16 +739,14 @@ public enum HistoricalGeography {
                 let p2 = river.points[i + 1]
                 let p3 = river.points[min(totalVerts - 1, i + 2)]
                 let segDeg = hypot(p2.lon - p1.lon, p2.lat - p1.lat)
-                let steps = max(3, Int((segDeg / 0.16).rounded(.up)))
+                let steps = max(4, Int((segDeg / 0.12).rounded(.up)))
                 let dx = p2.lon - p1.lon, dy = p2.lat - p1.lat
                 let dLen = max(1e-6, segDeg)
                 let nx = -dy / dLen, ny = dx / dLen
-                // 河谷微曲折幅度：中下游平原较婉转，源头与入海口收敛归顺
-                let meanderAmp = min(0.11, segDeg * 0.055)
+                let baseAmp = min(0.14, segDeg * 0.068)
                 for s in 0..<steps {
                     let u = Double(s) / Double(steps)
                     let u2 = u * u, u3 = u2 * u
-                    // Catmull-Rom cubic interpolation
                     let lonCR = 0.5 * ((2.0 * p1.lon) + (-p0.lon + p2.lon) * u
                         + (2.0 * p0.lon - 5.0 * p1.lon + 4.0 * p2.lon - p3.lon) * u2
                         + (-p0.lon + 3.0 * p1.lon - 3.0 * p2.lon + p3.lon) * u3)
@@ -476,28 +754,39 @@ public enum HistoricalGeography {
                         + (2.0 * p0.lat - 5.0 * p1.lat + 4.0 * p2.lat - p3.lat) * u2
                         + (-p0.lat + 3.0 * p1.lat - 3.0 * p2.lat + p3.lat) * u3)
                     let tGlobal = (Double(i) + u) / Double(max(1, totalVerts - 1))
-                    let env = sin(tGlobal * Double.pi) // 0 at source and mouth, 1 in mid-valley
-                    let w1 = sin(tGlobal * Double(totalVerts) * 2.4 + phaseA)
-                    let w2 = sin(tGlobal * Double(totalVerts) * 5.7 + phaseB) * 0.42
-                    let offset = (w1 + w2) * meanderAmp * env
+                    let env = sin(tGlobal * Double.pi)
+                    // 依据该处真实 DEM 坡度动态调制曲流：冲积平原（slope<3）自然蛇曲，高山峡谷（slope>8）紧贴深涧
+                    let proj = HistoricalBasemaps.project(lon: lonCR, lat: latCR, region: region, width: w, height: hh)
+                    let slope = (proj.x >= 0 && proj.x <= w && proj.y >= 0 && proj.y <= hh) ? localSlopeAt(proj.x, proj.y) : 3.0
+                    let flatness = max(0.28, min(1.35, 1.32 - slope * 0.10))
+                    let elevBonus = (proj.x >= 0 && proj.x <= w && proj.y >= 0 && proj.y <= hh && elevAt(proj.x, proj.y) <= 32) ? 1.18 : 0.85
+                    let coord = tGlobal * Double(totalVerts)
+                    let fbm = hashNoise(coord * 1.45, seed: seedHash) * 0.62
+                        + hashNoise(coord * 3.35, seed: seedHash ^ 0x9e3779b9) * 0.28
+                        + hashNoise(coord * 7.10, seed: seedHash ^ 0x517cc1b7) * 0.10
+                    let offset = fbm * baseAmp * env * flatness * elevBonus
                     densePts.append((lonCR + nx * offset, latCR + ny * offset, tGlobal))
                 }
             }
             let lastPt = river.points[totalVerts - 1]
             densePts.append((lastPt.lon, lastPt.lat, 1.0))
 
-            // v17.2.0 谷底贴合微调：将投影内陆点轻柔吸向邻近更低海拔陆格，避免真实大河爬上高山主峰
+            // v38.7.6 全海拔双环谷底贴合：丘陵/高原/山地均柔和吸附至真实 DEM 最低谷道（不再只管 >=52 的极高山）
             func valleySnap(_ x: Double, _ y: Double, t: Double) -> (Double, Double) {
-                guard t > 0.04 && t < 0.96 else { return (x, y) }
+                guard t > 0.03 && t < 0.97 else { return (x, y) }
                 let cx = max(0, min(cols - 1, Int((x / max(1.0, w)) * Double(cols))))
                 let cy = max(0, min(rows - 1, Int((y / max(1.0, hh)) * Double(rows))))
                 let idx = cy * cols + cx
-                guard idx >= 0 && idx < h.count && h[idx] >= 52 else { return (x, y) }
+                guard idx >= 0 && idx < h.count && h[idx] >= 24 else { return (x, y) }
+                let radius = h[idx] >= 46 ? 2 : 1
                 var bestH = h[idx]
                 var bestIdx = idx
-                for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
-                    let nx = cx + dx, ny = cy + dy
-                    if nx >= 0 && nx < cols && ny >= 0 && ny < rows {
+                for dy in -radius...radius {
+                    let ny = cy + dy
+                    guard ny >= 0 && ny < rows else { continue }
+                    for dx in -radius...radius where dx != 0 || dy != 0 {
+                        let nx = cx + dx
+                        guard nx >= 0 && nx < cols else { continue }
                         let ni = ny * cols + nx
                         if ni >= 0 && ni < h.count && h[ni] >= 20 && h[ni] < bestH {
                             bestH = h[ni]
@@ -506,8 +795,10 @@ public enum HistoricalGeography {
                     }
                 }
                 if bestIdx != idx && bestIdx < g.points.count {
+                    let drop = Double(h[idx] - bestH)
+                    let pull = min(0.48, 0.14 + drop * 0.025)
                     let bx = g.points[bestIdx].0, by = g.points[bestIdx].1
-                    return (x * 0.62 + bx * 0.38, y * 0.62 + by * 0.38)
+                    return (x * (1.0 - pull) + bx * pull, y * (1.0 - pull) + by * pull)
                 }
                 return (x, y)
             }
@@ -520,14 +811,17 @@ public enum HistoricalGeography {
                 let inFrame = rawXY.x >= minX && rawXY.x <= maxX && rawXY.y >= minY && rawXY.y <= maxY
                 if inFrame && isLandAt(rawXY.x, rawXY.y) {
                     let xy = valleySnap(rawXY.x, rawXY.y, t: pt.t)
+                    let mcx = max(0, min(cols - 1, Int((xy.0 / max(1.0, w)) * Double(cols))))
+                    let mcy = max(0, min(rows - 1, Int((xy.1 / max(1.0, hh)) * Double(rows))))
+                    let midx = mcy * cols + mcx
+                    if midx >= 0 && midx < mainRiverCells.count { mainRiverCells[midx] = true }
                     if let prev = current.last {
-                        if hypot(xy.0 - prev.x, xy.1 - prev.y) > 1.6 { current.append((xy.0, xy.1, pt.t)) }
+                        if hypot(xy.0 - prev.x, xy.1 - prev.y) > 1.3 { current.append((xy.0, xy.1, pt.t)) }
                     } else {
                         current.append((xy.0, xy.1, pt.t))
                     }
                 } else {
                     if inFrame && !current.isEmpty {
-                        // 自然延伸至海岸水线处优雅入海（避免半途突兀截断，同时绝不穿海伸入公海）
                         let prev = current[current.count - 1]
                         let ex = prev.x + (rawXY.x - prev.x) * 0.42
                         let ey = prev.y + (rawXY.y - prev.y) * 0.42
@@ -540,15 +834,28 @@ public enum HistoricalGeography {
             }
             if current.count >= 2 { segments.append(current) }
 
-            let tierScale: Double = river.tier >= 3 ? 1.24 : (river.tier == 2 ? 0.90 : 0.62)
+            let tierScale: Double = river.tier >= 3 ? 1.24 : (river.tier == 2 ? 0.90 : 0.60)
             for (segIdx, seg) in segments.enumerated() {
-                let rawXY = seg.map { ($0.x, $0.y) }
+                var rawXY = seg.map { ($0.x, $0.y) }
+                // 两轮温和拉普拉斯松弛，保留河谷蜿蜒并消除吸附折角
+                if rawXY.count >= 4 {
+                    for _ in 0..<2 {
+                        var relaxed = rawXY
+                        for k in 1..<(rawXY.count - 1) {
+                            relaxed[k] = (
+                                rawXY[k - 1].0 * 0.22 + rawXY[k].0 * 0.56 + rawXY[k + 1].0 * 0.22,
+                                rawXY[k - 1].1 * 0.22 + rawXY[k].1 * 0.56 + rawXY[k + 1].1 * 0.22
+                            )
+                        }
+                        rawXY = relaxed
+                    }
+                }
                 let smooth = CreationMap.riverPath(rawXY)
                 let tStart = seg.first?.t ?? 0.0
                 let tEnd = seg.last?.t ?? 1.0
                 appendScaledRiverRibbon(smooth, tStart: tStart, tEnd: tEnd, widthScale: tierScale * regionWidthScale, into: &out)
 
-                // Tier-3 大江入海口三角洲双侧分汊（长江/黄河/尼罗河/恒河/密西西比/伏尔加/多瑙等）
+                // Tier-3 大江入海口三角洲分汊
                 if river.tier >= 3 && endedInSea && segIdx == segments.count - 1 && smooth.count >= 10 && region != .world {
                     let split = smooth[smooth.count - 8]
                     let mouth = smooth[smooth.count - 1]
@@ -568,7 +875,202 @@ public enum HistoricalGeography {
                 }
             }
         }
+
+        // v38.7.6：从真实高山分水岭沿 DEM 最陡下坡自动生长树状天然支流，精准汇入真实大江干流（彻底告别孤零零手绘线条！）
+        if region != .world {
+            appendHydrologicalTributaries(
+                elevations: h, graph: g, cols: cols, rows: rows,
+                mainRiverCells: mainRiverCells,
+                minX: minX, maxX: maxX, minY: minY, maxY: maxY,
+                widthScale: regionWidthScale * 0.44,
+                into: &out
+            )
+        }
         return out
+    }
+
+    /// 将真实内陆湖泊栅格化为多瓣有机水体环带（严格按 6 顶点 × 2 坐标 = 12 浮点对齐）。
+    private static func appendRealLakes(
+        region: HistoricalRegion,
+        width w: Double,
+        height hh: Double,
+        minX: Double,
+        maxX: Double,
+        minY: Double,
+        maxY: Double,
+        isLandAt: (Double, Double) -> Bool,
+        minRadiusDeg: Double = 0.0,
+        into out: inout [Float]
+    ) {
+        let segs = 18
+        for lake in realLakes {
+            guard max(lake.radiusLon, lake.radiusLat) >= minRadiusDeg else { continue }
+            guard lake.lon >= region.lonMin && lake.lon <= region.lonMax && lake.lat >= region.latMin && lake.lat <= region.latMax else { continue }
+            let c = HistoricalBasemaps.project(lon: lake.lon, lat: lake.lat, region: region, width: w, height: hh)
+            guard c.x >= minX && c.x <= maxX && c.y >= minY && c.y <= maxY && isLandAt(c.x, c.y) else { continue }
+            let ex = HistoricalBasemaps.project(lon: lake.lon + lake.radiusLon, lat: lake.lat, region: region, width: w, height: hh)
+            let ey = HistoricalBasemaps.project(lon: lake.lon, lat: lake.lat + lake.radiusLat, region: region, width: w, height: hh)
+            let rx = max(1.8, min(w * 0.045, abs(ex.x - c.x)))
+            let ry = max(1.5, min(hh * 0.045, abs(ey.y - c.y)))
+            guard rx >= 2.0 || ry >= 2.0 else { continue }
+            let swapped = ry > rx
+            let major = swapped ? ry : rx
+            let minor = swapped ? rx : ry
+            let rad = (swapped ? lake.angleDeg + 90.0 : lake.angleDeg) * Double.pi / 180.0
+            let cs = cos(rad), sn = sin(rad)
+            var hSeed: UInt64 = 1469598103934665603
+            for b in lake.name.utf8 { hSeed = (hSeed ^ UInt64(b)) &* 1099511628211 }
+            let p1 = Double(hSeed & 0xFF) / 255.0 * Double.pi * 2.0
+            let p2 = Double((hSeed >> 8) & 0xFF) / 255.0 * Double.pi * 2.0
+            let p3 = Double((hSeed >> 16) & 0xFF) / 255.0 * Double.pi * 2.0
+
+            var leftPts = [(Double, Double)]()
+            var rightPts = [(Double, Double)]()
+            leftPts.reserveCapacity(segs + 1)
+            rightPts.reserveCapacity(segs + 1)
+            // 沿湖泊长轴由一端扫向另一端生成左岸/右岸河带 quad：
+            // 保证 stylizedRiverMesh 的 across=0 落在深水湖心、across=±1 落在柔和羽化湖岸，且两端自然收尖无甜甜圈空心！
+            for k in 0...segs {
+                let frac = Double(k) / Double(segs) // 0...1
+                let theta = frac * Double.pi        // 0...pi
+                let axial = -cos(theta) * major     // -major...+major
+                let env = sin(theta)                // 0 at tips, 1 at belly
+                let lobeL = 1.0 + 0.22 * sin(theta * 2.0 + p1) + 0.13 * cos(theta * 3.0 + p2) + 0.06 * sin(theta * 5.0 + p3)
+                let lobeR = 1.0 + 0.22 * cos(theta * 2.0 + p2) + 0.13 * sin(theta * 3.0 + p3) + 0.06 * cos(theta * 5.0 + p1)
+                let halfL = max(0.08, minor * env * max(0.45, lobeL) * 0.78)
+                let halfR = max(0.08, minor * env * max(0.45, lobeR) * 0.78)
+                let camber = sin(theta * 1.5 + p1) * minor * 0.14 * env
+                let lx = axial, ly = camber + halfL
+                let rxp = axial, ryp = camber - halfR
+                leftPts.append((c.x + lx * cs - ly * sn, c.y + lx * sn + ly * cs))
+                rightPts.append((c.x + rxp * cs - ryp * sn, c.y + rxp * sn + ryp * cs))
+            }
+            for k in 0..<segs {
+                for p in [leftPts[k], rightPts[k], leftPts[k + 1], rightPts[k], rightPts[k + 1], leftPts[k + 1]] {
+                    out.append(Float(p.0))
+                    out.append(Float(p.1))
+                }
+            }
+        }
+    }
+
+    /// 基于真实 DEM 最陡下坡汇流自动提取次级树状山溪支流（仅保留汇入真实干流或海岸的高流量清晰支流，上限 42 条）。
+    private static func appendHydrologicalTributaries(
+        elevations h: [Int],
+        graph g: TerrainGraph,
+        cols: Int,
+        rows: Int,
+        mainRiverCells: [Bool],
+        minX: Double,
+        maxX: Double,
+        minY: Double,
+        maxY: Double,
+        widthScale: Double,
+        into out: inout [Float]
+    ) {
+        let n = min(h.count, g.points.count)
+        guard n > 100 else { return }
+        // 1. D8 / Voronoi 邻接最陡下坡流向
+        var flowTo = [Int](repeating: -1, count: n)
+        for c in 0..<n where h[c] >= 22 && !mainRiverCells[c] && c < g.neighbors.count {
+            let hc = h[c]
+            var bestNb = -1
+            var bestDrop = 0
+            for nb in g.neighbors[c] where nb >= 0 && nb < n {
+                if mainRiverCells[nb] && h[nb] <= hc + 1 {
+                    bestNb = nb
+                    bestDrop = max(bestDrop, 1000)
+                    break
+                }
+                let drop = hc - h[nb]
+                if drop > bestDrop {
+                    bestDrop = drop
+                    bestNb = nb
+                }
+            }
+            flowTo[c] = bestNb
+        }
+
+        // 2. 按高程降序累计汇水面积
+        var buckets = [[Int]](repeating: [], count: 101)
+        for c in 0..<n where h[c] >= 22 {
+            buckets[min(100, max(0, h[c]))].append(c)
+        }
+        var acc = [Int](repeating: 1, count: n)
+        for elev in stride(from: 100, through: 22, by: -1) {
+            for c in buckets[elev] {
+                let dst = flowTo[c]
+                if dst >= 0 && dst < n {
+                    acc[dst] = min(10_000, acc[dst] + acc[c])
+                }
+            }
+        }
+
+        // 3. 选取汇入真实干流的高流量支流出口，逆流追溯主溪脊线
+        let minAcc = max(8, n / 1900)
+        var candidates = [(mouth: Int, target: Int, flow: Int)]()
+        for c in 0..<n where !mainRiverCells[c] && h[c] >= 22 && acc[c] >= minAcc {
+            let dst = flowTo[c]
+            if dst >= 0 && dst < n && mainRiverCells[dst] {
+                let pt = g.points[c]
+                if pt.0 >= minX && pt.0 <= maxX && pt.1 >= minY && pt.1 <= maxY {
+                    candidates.append((c, dst, acc[c]))
+                }
+            }
+        }
+        candidates.sort { a, b in a.flow == b.flow ? a.mouth < b.mouth : a.flow > b.flow }
+
+        var usedCell = [Bool](repeating: false, count: n)
+        var emitted = 0
+        let maxTributaries = min(44, max(20, (cols + rows) / 7))
+        for cand in candidates {
+            if emitted >= maxTributaries { break }
+            if usedCell[cand.mouth] { continue }
+            // 确保相邻支流汇口保持疏朗间距，避免糊成一团
+            var tooClose = false
+            if cand.mouth < g.neighbors.count {
+                for nb in g.neighbors[cand.mouth] where nb >= 0 && nb < n && usedCell[nb] {
+                    tooClose = true; break
+                }
+            }
+            if tooClose { continue }
+
+            var revChain = [cand.target, cand.mouth]
+            var cur = cand.mouth
+            var guardSteps = 0
+            while guardSteps < 20 {
+                guardSteps += 1
+                var bestUp = -1
+                var bestFlow = 2
+                if cur < g.neighbors.count {
+                    for nb in g.neighbors[cur] where nb >= 0 && nb < n && !usedCell[nb] && !mainRiverCells[nb] {
+                        if flowTo[nb] == cur && acc[nb] > bestFlow {
+                            bestFlow = acc[nb]
+                            bestUp = nb
+                        }
+                    }
+                }
+                if bestUp < 0 { break }
+                revChain.append(bestUp)
+                cur = bestUp
+            }
+            guard revChain.count >= 5 else { continue }
+            revChain.reverse()
+            var pts = [(Double, Double)]()
+            pts.reserveCapacity(revChain.count)
+            var ok = true
+            for cid in revChain {
+                let p = g.points[cid]
+                if p.0 < minX || p.0 > maxX || p.1 < minY || p.1 > maxY { ok = false; break }
+                pts.append(p)
+            }
+            guard ok else { continue }
+            for cid in revChain { usedCell[cid] = true }
+            let smooth = CreationMap.riverPath(pts)
+            let flowBoost = min(1.22, 0.72 + log2(Double(max(2, cand.flow))) * 0.08)
+            appendScaledRiverRibbon(smooth, tStart: 0.0, tEnd: 0.68, widthScale: widthScale * flowBoost, into: &out)
+            emitted += 1
+        }
     }
 
     private static func appendScaledRiverRibbon(_ path: [(Double, Double)], tStart: Double, tEnd: Double, widthScale: Double, into out: inout [Float]) {

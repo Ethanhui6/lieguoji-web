@@ -107,9 +107,20 @@ final class V172OverhaulTests: XCTestCase {
 
     func testHistoricalGeographyIncludesExpandedTributariesAndValidMesh() throws {
         let x = try Self.loadInputs()
-        XCTAssertGreaterThanOrEqual(HistoricalGeography.realRivers.count, 85, "expanded historical rivers & tributaries")
+        XCTAssertGreaterThanOrEqual(HistoricalGeography.realRivers.count, 110, "expanded historical rivers & tributaries")
+        XCTAssertGreaterThanOrEqual(HistoricalGeography.realLakes.count, 24, "real historical inland lakes")
         let hU8 = HistoricalBasemaps.generateHeights(region: .china, graph: x.grid)
-        let mesh = HistoricalGeography.buildRiverMesh(region: .china, elevations: hU8.map(Int.init), graph: x.grid)
+        let baseH = hU8.map(Int.init)
+        var carvedH = baseH
+        HistoricalGeography.carveRiverValleys(region: .china, elevations: &carvedH, graph: x.grid)
+        XCTAssertEqual(carvedH.count, baseH.count)
+        var lowered = 0
+        for i in baseH.indices {
+            XCTAssertEqual(baseH[i] >= 20, carvedH[i] >= 20, "carveRiverValleys must preserve coastline")
+            if carvedH[i] < baseH[i] { lowered += 1 }
+        }
+        XCTAssertGreaterThan(lowered, 40, "carveRiverValleys should incise inland valley cells")
+        let mesh = HistoricalGeography.buildRiverMesh(region: .china, elevations: carvedH, graph: x.grid)
         XCTAssertGreaterThan(mesh.count, 500)
         XCTAssertEqual(mesh.count % 12, 0)
         XCTAssertFalse(mesh.contains(where: { !$0.isFinite }))

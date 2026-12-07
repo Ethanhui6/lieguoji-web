@@ -668,6 +668,34 @@ import LieguojiCore
         measureLand(); recompute()
     }
 
+    /// v38.7.6：调用 `PixelHydrology` 内陆流功率水文侵蚀，自动雕刻真实河谷并锐化分水岭山脊（锁死海岸线，支持撤销）。
+    func applyHydrologicErosion() {
+        guard ready && !busy else { return }
+        let snap = heights
+        pushTerrainUndo(snap)
+        let cols = inputs.grid.cellsX, rows = inputs.grid.cellsY
+        busy = true
+        computing += 1
+        let ticket = computing
+        let input = inputs
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let eroded = PixelHydrology.erodeGridHeights(snap, cols: cols, rows: rows, iterations: 2, carveStrength: 0.34, ridgeLift: 0.18)
+            let built = PreviewWorld.terrain(input, heights: eroded).map
+            await MainActor.run {
+                guard let self, ticket == self.computing else { return }
+                self.heights = eroded
+                self.customProvinceCells = nil
+                self.map = built
+                self.busy = false
+                self.ready = true
+                self.measureLand()
+                self.show(built, sea: true)
+                self.message = "已完成水文侵蚀雕谷：沿流域下切河谷并锐化山脊"
+                GameFeel.shared.notify(.success)
+            }
+        }
+    }
+
     func roughenCoasts() {
         pushTerrainUndo(heights)
         strokeSerial &+= 1
@@ -1948,6 +1976,7 @@ private struct EditorTerrainDeck: View {
                         quickChip("退海-5", glyph: .island) { editor.applySeaLevelShift(-5) }
                         quickChip("陨石坑", glyph: .trench) { editor.applyMeteorCrater() }
                         quickChip("重算生态", glyph: .refresh) { editor.regenerateEcology() }
+                        quickChip("水文雕谷", glyph: .river) { editor.applyHydrologicErosion() }
                         quickChip("整图平滑", glyph: .smooth) { editor.smoothWholeMap() }
                         quickChip("海岸崎岖", glyph: .hill) { editor.roughenCoasts() }
                         quickChip("随机新图", glyph: .refresh) { editor.randomizeCurrentTemplate() }

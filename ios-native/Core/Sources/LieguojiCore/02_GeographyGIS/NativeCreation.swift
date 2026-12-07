@@ -147,7 +147,11 @@ public enum NativeCreation {
         // 陆地太碎（岛屿、湖泊）放不下所选州数时，州数按网页的步长增加直到放得下。
         var found: (run: JS, travel: CreationGeography.Graph, sea: SeaGraph, provinceNames: [String]?, popDensities: [UInt8]?, wastelandCells: [Bool]?)?
         // App 新世界（organicBorders == true）清理极小孤立礁石，避免 80 城模板被 1%–3% 边角微岛占掉名额（手绘自定布局/手绘州郡、历史底图与网页基准测试保持原地形不变）。
-        let effectiveHeights = (o.historicalScenario == nil && o.layout == nil && o.customProvinces == nil && o.organicBorders) ? Regions.cleanTinyIslets(doc, elevations: heights, cities: cityCount) : heights
+        var effectiveHeights = (o.historicalScenario == nil && o.layout == nil && o.customProvinces == nil && o.organicBorders) ? Regions.cleanTinyIslets(doc, elevations: heights, cities: cityCount) : heights
+        // v38.7.6：历史剧本按真实 WGS-84 干支流与内陆湖盆温和下切河谷高程（严格锁死海岸线 >= 20，赋予山影浮雕真实谷地立体感）。
+        if let sc = o.historicalScenario, sc.region != .custom, sc.customHeightsBase64 == nil {
+            HistoricalGeography.carveRiverValleys(region: sc.region, elevations: &effectiveHeights, graph: x.grid)
+        }
         // v38.7.5：整局建世仅计算一次 `Climate.surface`，跨分州、州郡地理与面群系 100% 无损复用（逐位等价）。
         let cachedSurface = Climate.surface(doc, elevations: effectiveHeights)
         let hasCustomProvinces = o.customProvinces != nil || o.historicalScenario?.customProvinceCells != nil

@@ -32,6 +32,8 @@ final class V384PureValueMultiCoreTests: XCTestCase {
         DeclarationEngine.pact = nil
         DeclarationEngine.stance = nil
         ArmyAutonomy.temper = nil
+        Armies.bridge = nil
+        Armies.homeCells = [:]
         Naval.sea = nil
         Naval.cellsCache = nil
         ForceMotion.invalidateSpeedContextCache()

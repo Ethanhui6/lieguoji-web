@@ -486,7 +486,7 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
     /// - 追踪每支被围军团的连续断供天数 `r.regimes.encircledDays[aid]`，恢复补给后立即清零；
     /// - 接通现代空军「运输机空投补给桥」：若己方航程内机场具备 ≥12 架飞机且制空权 ≥55%，衰减减缓 55%；
     /// - 四阶段递进结算：
-    ///   Stage 1（1–3 日）：消耗随身口粮（补给 −3.0 / 士气 −1.5，无非战逃散）；
+    ///   Stage 1（1–3 日）：消耗随身口粮（补给 −3.5 / 士气 −2.2，无非战逃散）；
     ///   Stage 2（4–7 日）：组织度骤降（补给 −5.0 / 士气 −3.8 / 日逃散 1.2%）；
     ///   Stage 3（8–12 日）：弹尽粮绝（补给 −7.5 / 士气 −6.2 / 日减员 3.2%）；
     ///   Stage 4（≥13 日且士气 <22 / 补给 <8）：孤军缴械溃散（日解体 12%，残部 <250 人或士气 ≤6 彻底投降清围）。
@@ -553,7 +553,7 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
             let desertRate: Double
             switch stage {
             case 1:
-                supDrop = 3.0 * cushion; morDrop = 1.5 * cushion; desertRate = 0.0
+                supDrop = 3.5 * cushion; morDrop = 2.2 * cushion; desertRate = 0.0
             case 2:
                 supDrop = 5.0 * cushion; morDrop = 3.8 * cushion; desertRate = 0.012 * cushion
             case 3:

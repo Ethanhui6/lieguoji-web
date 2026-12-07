@@ -1928,7 +1928,7 @@ import LieguojiCore
         return data.starts(with: Array(("{" + quote + "format" + quote + ":" + quote + NativeEngine.saveFormat + quote).utf8))
     }
 
-    private nonisolated static var backupSaveURL: URL {
+    private static var backupSaveURL: URL {
         saveURL.deletingLastPathComponent().appendingPathComponent("current.lgj.bak")
     }
 

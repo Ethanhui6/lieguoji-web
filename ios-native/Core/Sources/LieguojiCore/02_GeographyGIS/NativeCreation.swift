@@ -185,11 +185,18 @@ public enum NativeCreation {
                 War26.install()
                 warEngine = Session.engine
             } else {
-                // v38.4.0 根治跨剧本残留污染：即使开局无既成战事（如 china_1931 / ww2_eve_1936），
-                // 也必须在 applyDiplomacy（部署驻沪第十九路军/中央教导总队与海军前沿集结）前先挂载本局真实 homeCells 与 sea，
-                // 彻底杜绝冷启动漏刷或切剧本时误用上一局格号把精锐瞬移到境外合围！
+                // v38.4.0/v38.6.0 根治跨剧本残留污染：即使开局无既成战事（如 china_1931 / ww2_eve_1936），
+                // 也必须在 applyDiplomacy（部署驻沪第十九路军/中央教导总队与海军前沿集结）前先挂载本局真实 TravelGraph/bridge、homeCells 与 sea，
+                // 彻底杜绝冷启动 Armies.bridge == nil 或切剧本时误用上一局 TravelGraph 导致第三舰队首航路径污染与多核/单核分叉！
+                if let bytes = Data(base64Encoded: statics.travel.asString),
+                   let graph = try? TravelGraph(data: bytes) {
+                    Armies.bridge = ForceBridge(graph: graph)
+                }
+                ArmyOrders.cache = nil
                 Armies.homeCells = [:]
                 for (k, v) in statics.homeCells.objectEntries { Armies.homeCells[k] = v.asInt }
+                CombatReader.borders = statics.borders.asArray.map { $0.asArray.map(\.asInt) }
+                War26.ports = statics.seaPorts.asArray.map { ($0[0].asString, $0[1].asInt) }
                 Naval.sea = statics.sea.isNull ? nil : Naval.Sea(statics.sea)
                 Naval.cellsCache = nil
             }

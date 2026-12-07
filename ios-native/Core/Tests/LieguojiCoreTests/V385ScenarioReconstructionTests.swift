@@ -102,16 +102,21 @@ final class V385ScenarioReconstructionTests: XCTestCase {
         let r31 = eng31.run
         let jpnId = try XCTUnwrap(HistoricalEvents.nationId(r31, specId: "japan"))
         let neId = try XCTUnwrap(HistoricalEvents.nationId(r31, specId: "northeast"))
-        let worldW = max(1.0, r31.world.width.optionalNumber ?? 1600.0)
-        let worldH = max(1.0, r31.world.height.optionalNumber ?? 900.0)
+        let scale31 = max(0.001, r31.scale.optionalNumber ?? (1000.0 / 1600.0))
+        let worldW = max(1.0, r31.world.width.optionalNumber ?? (1000.0 / scale31))
+        let worldH = max(1.0, r31.world.height.optionalNumber ?? (worldW * 9.0 / 16.0))
 
         // 模拟九一八事变后日军占领整个东北地区（同时保留华北北平/天津给东北军）
         var expectedNeInManchuria = Set<String>()
         for p in r31.world.provinces.asArray where p.controller.optionalString == neId {
-            let g = HistoricalBasemaps.unproject(x: p.center.x.asNumber, y: p.center.y.asNumber, region: .china, width: worldW, height: worldH)
+            let g = HistoricalBasemaps.unproject(x: p.center.x.asNumber / scale31, y: p.center.y.asNumber / scale31, region: .china, width: worldW, height: worldH)
             let inManchuria = g.lon >= 115.5 && g.lon <= 134.9 && g.lat >= 38.6 && g.lat <= 53.6
                 && !(g.lon < 119.6 && g.lat < 40.45)
+                && !(g.lon < 116.8 && g.lat < 41.2)
                 && !(g.lon >= 124.45 && g.lat < 40.35)
+                && !(g.lon >= 126.2 && g.lat < 41.35)
+                && !(g.lon >= 128.8 && g.lat < 42.35)
+                && !(g.lon > 131.3 && g.lat < 45.0)
             if inManchuria {
                 p.controller = JS(jpnId)
                 expectedNeInManchuria.insert(p.id.asString)
@@ -247,8 +252,9 @@ final class V385ScenarioReconstructionTests: XCTestCase {
             let engine = try launchScenario(scId, seed: "v385-names-\(scId)")
             let r = engine.run
             let sc = try XCTUnwrap(HistoricalScenarios.scenario(id: scId))
-            let w = max(1.0, r.world.width.optionalNumber ?? 1600.0)
-            let h = max(1.0, r.world.height.optionalNumber ?? 900.0)
+            let scale = max(0.001, r.scale.optionalNumber ?? (1000.0 / 1600.0))
+            let w = max(1.0, r.world.width.optionalNumber ?? (1000.0 / scale))
+            let h = max(1.0, r.world.height.optionalNumber ?? (w * 9.0 / 16.0))
             let chinaNations: Set<String> = Set(["roc", "cpc", "northeast", "manchukuo", "yanan", "shanxi", "guangxi", "sichuan", "yunnan", "ma_clique", "xinjiang", "tibet"].compactMap {
                 HistoricalEvents.nationId(r, specId: $0)
             })
@@ -261,7 +267,7 @@ final class V385ScenarioReconstructionTests: XCTestCase {
                 XCTAssertFalse(nm.unicodeScalars.contains { ($0.value >= 0x30 && $0.value <= 0x39) || ($0.value >= 0x41 && $0.value <= 0x5A) || ($0.value >= 0x61 && $0.value <= 0x7A) }, "\(scId) 含非法数字或字母：\(nm)")
 
                 let ctrl = p.controller.optionalString ?? ""
-                let g = HistoricalBasemaps.unproject(x: p.center.x.asNumber, y: p.center.y.asNumber, region: sc.region, width: w, height: h)
+                let g = HistoricalBasemaps.unproject(x: p.center.x.asNumber / scale, y: p.center.y.asNumber / scale, region: sc.region, width: w, height: h)
 
                 // 中国/东北政权境内绝不允许出现外国/日本名城
                 if chinaNations.contains(ctrl) {

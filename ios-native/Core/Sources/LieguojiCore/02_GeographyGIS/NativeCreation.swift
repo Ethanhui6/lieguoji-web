@@ -239,7 +239,8 @@ public enum NativeCreation {
                 }
                 if !r.upperCombat.isNull && !r.upperCombat.provinces[pid].isNull {
                     let cur = r.upperCombat.provinces[pid].storedDefense.optionalNumber ?? 1.0
-                    r.upperCombat.provinces[pid].storedDefense = JS(min(3.0, cur + 0.35))
+                    // v38.5.0 修复：大河渡河防御增益封顶 3.0，但绝不压低已筑成的高级历史要塞（如马奇诺 Lv.9 / 齐格菲 Lv.6）！
+                    r.upperCombat.provinces[pid].storedDefense = JS(max(cur, min(3.0, cur + 0.35)))
                 }
             }
         } else if o.realisticGeography {
@@ -315,7 +316,7 @@ public enum NativeCreation {
                 if !r.upperCombat.isNull && !r.upperCombat.provinces[pid].isNull {
                     let cur = r.upperCombat.provinces[pid].storedDefense.optionalNumber ?? 1.0
                     let addDef = info.order >= 3 ? 0.36 : 0.24
-                    r.upperCombat.provinces[pid].storedDefense = JS(min(3.0, cur + addDef))
+                    r.upperCombat.provinces[pid].storedDefense = JS(max(cur, min(3.0, cur + addDef)))
                 }
                 if let sp = scProvIndex[pid] {
                     let fertMul = info.order >= 3 ? 1.24 : 1.15

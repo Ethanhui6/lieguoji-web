@@ -2348,9 +2348,16 @@ public enum HistoricalEvents {
     private static func isProvinceInManchuriaGeo(_ r: JS, province p: JS) -> Bool {
         guard let scId = r.regimes.historicalScenarioId.optionalString,
               let sc = HistoricalScenarios.scenario(id: scId) else { return false }
-        let w = max(1.0, r.world.width.optionalNumber ?? 1600.0)
-        let h = max(1.0, r.world.height.optionalNumber ?? 900.0)
-        let geo = HistoricalBasemaps.unproject(x: p.center.x.asNumber, y: p.center.y.asNumber, region: sc.region, width: w, height: h)
+        let scale = max(0.001, r.scale.optionalNumber ?? (1000.0 / 1600.0))
+        let w = max(1.0, r.world.width.optionalNumber ?? (1000.0 / scale))
+        let h = max(1.0, r.world.height.optionalNumber ?? (w * 9.0 / 16.0))
+        let geo = HistoricalBasemaps.unproject(
+            x: p.center.x.asNumber / scale,
+            y: p.center.y.asNumber / scale,
+            region: sc.region,
+            width: w,
+            height: h
+        )
         let lon = geo.lon, lat = geo.lat
         // 严格框定东北四省 + 呼伦贝尔（lon 115.4..135.1, lat 38.5..53.7）
         guard lon >= 115.4 && lon <= 135.1 && lat >= 38.5 && lat <= 53.7 else { return false }

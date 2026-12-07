@@ -298,6 +298,18 @@ public enum RunWindow {
         if !r.navy.fleets.isNull {
             for fl in r.navy.fleets.asArray { fleetsById[fl.id.asString] = fl }
         }
+        // v38.5.8（App 模式）：按州汇总各阵营同场兵力，供战场宽度（Combat Width）窄正面预备队轮换计算
+        var provNationTroops = [Int: [Int: Double]]()
+        let regimesActive = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+        if regimesActive {
+            for f in forces where f.kind == .army {
+                if let pidx = provinceIndex(bridge, f.travel), let aJS = armies[f.id] {
+                    provNationTroops[pidx, default: [:]][f.nation, default: 0] += max(0.0, aJS.troops.asNumber)
+                }
+            }
+        }
+        let upperProvsJS = regimesActive && !r.upperCombat.isNull ? r.upperCombat.provinces : JS.null
+        let encDaysJS = regimesActive ? r.regimes.encircledDays : JS.null
         var volleySupplyCtx: ArmyTactics.SupplyContext? = nil
         let hits = Volley.hits(forces: forces, contacts: bridge.contacts(r), due: due, enemy: { a, b in a >= 0 && b >= 0 && a < nCount && b < nCount && warMat[a * nCount + b] },
                                       onLand: { provinceIndex(bridge, $0.travel) != nil }, elite: { $0.kind == .army && r.units[$0.id].optionalString == "Elite" },
@@ -340,7 +352,38 @@ public enum RunWindow {
                                                     let lm = HistoricalDepthV176.landmark(in: r, province: provsArr[pidx]) else { return 1.0 }
                                               return 1.0 / (1.0 + lm.defenseBonusPct * 0.008)
                                           }()
-                                          return UnitKinds.counter(atkUnitKey, defUnitKey) * bonus * ArmyLedger.veterancy(r, attacker: a.id, victim: b.id) * power * terrainFit * landmarkDef
+                                          // v38.5.8 战场宽度（窄正面预备队轮换）+ 炮兵破城修正 + 四阶段合围断供战力衰退
+                                          var tacticalScale = 1.0
+                                          if regimesActive {
+                                              let targetPidx = provinceIndex(bridge, b.travel)
+                                              let defLevel: Double
+                                              let hasRiver: Bool
+                                              if let pidx = targetPidx, provsArr.indices.contains(pidx) {
+                                                  let pid = provsArr[pidx].id.asString
+                                                  defLevel = upperProvsJS.isNull ? 1.0 : (upperProvsJS[pid].storedDefense.optionalNumber ?? 1.0)
+                                                  hasRiver = provsArr[pidx].hasRiver.isTruthy || (provsArr[pidx].riverBonus.optionalNumber ?? 0) > 0
+                                              } else {
+                                                  defLevel = 1.0
+                                                  hasRiver = false
+                                              }
+                                              let width = CombatWidth.maxDeployedTroops(terrain: battleTerrain, defenseLevel: defLevel, riverCrossing: hasRiver)
+                                              if let apidx = provinceIndex(bridge, a.travel), let sideTotal = provNationTroops[apidx]?[a.nation] {
+                                                  tacticalScale *= CombatWidth.stackingEfficiency(totalSideTroops: sideTotal, maxWidth: width)
+                                              }
+                                              tacticalScale *= CombatWidth.siegeBreakerBonus(unitKey: atkUnitKey, defenseLevel: defLevel)
+                                              if !encDaysJS.isNull {
+                                                  let atkEncDays = encDaysJS[a.id].safeOptionalInt ?? 0
+                                                  if atkEncDays > 0 {
+                                                      tacticalScale *= CombatWidth.encirclementCombatPenalty(days: atkEncDays)
+                                                  }
+                                                  let defEncDays = encDaysJS[b.id].safeOptionalInt ?? 0
+                                                  if defEncDays >= 4 {
+                                                      // 敌方陷入深度合围（≥4日）防御组织瓦解，我方打击效率显著提高
+                                                      tacticalScale *= (defEncDays >= 8 ? 1.32 : 1.16)
+                                                  }
+                                              }
+                                          }
+                                          return UnitKinds.counter(atkUnitKey, defUnitKey) * bonus * ArmyLedger.veterancy(r, attacker: a.id, victim: b.id) * power * terrainFit * landmarkDef * tacticalScale
                                       } : nil)
         let armyKeys = Dictionary(uniqueKeysWithValues: forces.filter { $0.kind == .army }.map { ($0.key, $0.id) })
         // creditArmyKills47.

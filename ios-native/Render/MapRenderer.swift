@@ -902,14 +902,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 params: SIMD4(4, 30.0, stablePhase(fl.id), 0.85)
             ))
         }
-        // v38.1.7：被合围断供军团红色警示脉冲圈（纯 GPU Instancing 零 CA 图层）
+        // v38.5.8：被合围断供军团专属精致脉冲虚线合围口袋框（kind == 5，取代旧版刺眼粗红实圈）
         for (idx, pt) in encircledPoints.prefix(32).enumerated() {
             guard pt.x.isFinite, pt.y.isFinite else { continue }
             instances.append(GPUFxInstance(
                 worldPos: pt,
                 extra: SIMD2(0.85, 1.0),
-                color: SIMD4(0.88, 0.16, 0.14, 1.0),
-                params: SIMD4(1, 24.0, Float(idx) * 0.7, 0.96)
+                color: SIMD4(0.84, 0.20, 0.16, 1.0),
+                params: SIMD4(5, 25.0, Float(idx) * 0.7, 0.92)
             ))
         }
 

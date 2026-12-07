@@ -482,20 +482,103 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
         return cachedSupplyReport ?? SupplyReport(day: 0, encircledArmyIds: [], suppliedProvinceMask: [])
     }
 
-    /// v38.1.7 / v38.3.3 App 模式每日合围断补给真实衰减（严格隔离在 App 模式，零触碰旧网页 Golden 测试）：
-    /// 被敌彻底切断陆海补给线的孤军每日额外损耗补给 −3.5、士气 −2.2，使「口袋阵/钳形合围」真正打得出来！
+    /// v38.5.8 App 模式四阶段真实断供合围结算（严格隔离在 App 模式，零触碰网页 Golden 测试）：
+    /// - 追踪每支被围军团的连续断供天数 `r.regimes.encircledDays[aid]`，恢复补给后立即清零；
+    /// - 接通现代空军「运输机空投补给桥」：若己方航程内机场具备 ≥12 架飞机且制空权 ≥55%，衰减减缓 55%；
+    /// - 四阶段递进结算：
+    ///   Stage 1（1–3 日）：消耗随身口粮（补给 −3.0 / 士气 −1.5，无非战逃散）；
+    ///   Stage 2（4–7 日）：组织度骤降（补给 −5.0 / 士气 −3.8 / 日逃散 1.2%）；
+    ///   Stage 3（8–12 日）：弹尽粮绝（补给 −7.5 / 士气 −6.2 / 日减员 3.2%）；
+    ///   Stage 4（≥13 日且士气 <22 / 补给 <8）：孤军缴械溃散（日解体 12%，残部 <250 人或士气 ≤6 彻底投降清围）。
     public static func applyDailyEncirclementAttrition(_ r: JS, soa existingSoA: WorldSoA? = nil, space existingSpace: [Armies.Located]? = nil) {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
         let kernel = shared(for: r, soa: existingSoA, space: existingSpace)
         let encircled = kernel.supplyReport().encircledArmyIds
+        if r.regimes.encircledDays.isNull { r.regimes.encircledDays = .object() }
+        let encDays = r.regimes.encircledDays
+
+        // 清理已突围/解围/阵亡军团的断供计数
+        for key in encDays.objectKeys where !encircled.contains(key) {
+            encDays.delete(key)
+        }
         guard !encircled.isEmpty else { return }
+
+        // 现代航空时代预收集具备空投补给桥能力的友好机场（航程覆盖 + ≥12 架飞机 + ≥55% 制空权）
+        let year = (r.world.year.optionalNumber ?? Double(HistoricalEra.current(r).startYear))
+        let era = HistoricalEra.from(year: Int(year.rounded()))
+        var airliftBases = [(nationId: String, x: Double, y: Double, range: Double)]()
+        var provCenterById = [String: (Double, Double)]()
+        if AirForceKernel.isAirWarfareEnabled(era: era), !r.regimes.airBases.isNull, r.regimes.airBases.objectCount > 0 {
+            for p in r.world.provinces.asArray {
+                provCenterById[p.fieldString("id")] = (p.center.x.asNumber, p.center.y.asNumber)
+            }
+            for pid in r.regimes.airBases.objectKeys {
+                let b = r.regimes.airBases[pid]
+                guard let nid = b.nationId.optionalString,
+                      (b.aircraft.optionalNumber ?? 0) >= 12,
+                      (b.superiority.optionalNumber ?? 0) >= 0.55,
+                      let ctr = provCenterById[pid] else { continue }
+                let rng = max(40.0, b.range.optionalNumber ?? 140.0)
+                airliftBases.append((nid, ctr.0, ctr.1, rng))
+            }
+        }
+
+        let day = r.world.day.asInt
         for a in r.world.armies.asArray {
             let aid = a.fieldString("id")
             guard encircled.contains(aid) else { continue }
-            let sup = a.fieldNumber("supplies")
-            let mor = a.fieldNumber("morale")
-            a.supplies = JS.num(max(0.0, sup - 3.5))
-            a.morale = JS.num(max(5.0, mor - 2.2))
+            let troops = a.fieldNumber("troops")
+            guard troops > 0, a.fieldString("status") != "destroyed" else {
+                encDays.delete(aid)
+                continue
+            }
+            let nid = a.fieldString("nationId")
+            let pid = a.fieldString("provinceId")
+            var hasAirlift = false
+            if !airliftBases.isEmpty, let ctr = provCenterById[pid] {
+                for ab in airliftBases where ab.nationId == nid {
+                    let dist = hypot(ctr.0 - ab.x, ctr.1 - ab.y)
+                    if dist <= ab.range * 1.05 { hasAirlift = true; break }
+                }
+            }
+            let prevDays = encDays[aid].safeOptionalInt ?? 0
+            // 拥有空投补给桥时，每隔一日才递增断供阶段天数且损耗减缓 55%
+            let nextDays = hasAirlift ? (day % 2 == 0 ? prevDays + 1 : max(1, prevDays)) : (prevDays + 1)
+            encDays[aid] = JS(nextDays)
+
+            let cushion = hasAirlift ? 0.45 : 1.0
+            let stage = CombatWidth.encirclementStage(days: nextDays)
+            let supDrop: Double
+            let morDrop: Double
+            let desertRate: Double
+            switch stage {
+            case 1:
+                supDrop = 3.0 * cushion; morDrop = 1.5 * cushion; desertRate = 0.0
+            case 2:
+                supDrop = 5.0 * cushion; morDrop = 3.8 * cushion; desertRate = 0.012 * cushion
+            case 3:
+                supDrop = 7.5 * cushion; morDrop = 6.2 * cushion; desertRate = 0.032 * cushion
+            default:
+                supDrop = 9.0 * cushion; morDrop = 8.0 * cushion; desertRate = 0.12 * cushion
+            }
+
+            let nextSup = max(0.0, a.fieldNumber("supplies") - supDrop)
+            let nextMor = max(4.0, a.fieldNumber("morale") - morDrop)
+            a.supplies = JS.num(nextSup)
+            a.morale = JS.num(nextMor)
+
+            if desertRate > 0 {
+                let loss = max(1, Int((troops * desertRate).rounded()))
+                let rem = max(0, Int(troops) - loss)
+                if stage >= 4 && nextSup < 8.0 && nextMor < 22.0 && (rem < 250 || nextMor <= 6.0) {
+                    // 第四阶段彻底断粮溃散缴械，避免死血孤军在口袋里卡死半年
+                    a.troops = JS(0)
+                    a.status = JS("destroyed")
+                    encDays.delete(aid)
+                } else {
+                    a.troops = JS(rem)
+                }
+            }
         }
     }
 
@@ -534,15 +617,34 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
         }
 
         var arcs = [StrategicFlowExport.RouteArc]()
-        arcs.reserveCapacity(min(48, tradeSnap.routes.count))
+        arcs.reserveCapacity(min(64, tradeSnap.routes.count + 16))
+        var seenPairs = Set<String>()
         for rt in tradeSnap.routes.prefix(48) {
             guard let a = hubXY[rt.fromNationId], let b = hubXY[rt.toNationId] else { continue }
+            let key = rt.fromNationId < rt.toNationId ? "\(rt.fromNationId)|\(rt.toNationId)" : "\(rt.toNationId)|\(rt.fromNationId)"
+            seenPairs.insert(key)
             let disrupted = (rt.statusLabel == "破交袭扰" || rt.statusLabel == "封锁断航")
             arcs.append(StrategicFlowExport.RouteArc(
                 ax: a.x, ay: a.y, bx: b.x, by: b.y,
                 isSea: rt.kind == .sea,
                 disrupted: disrupted
             ))
+        }
+        // v38.5.8 同步并入实时实体商队（九大战略商品 + 潜艇/轻舰破交状态）流光航迹
+        if !r.regimes.isNull && !r.regimes.caravans.isNull && r.regimes.caravans.isArray {
+            for cv in r.regimes.caravans.asArray.prefix(24) {
+                guard let fromId = cv.from.optionalString, let toId = cv.to.optionalString,
+                      let a = hubXY[fromId], let b = hubXY[toId] else { continue }
+                let key = fromId < toId ? "\(fromId)|\(toId)" : "\(toId)|\(fromId)"
+                if seenPairs.contains(key) { continue }
+                seenPairs.insert(key)
+                arcs.append(StrategicFlowExport.RouteArc(
+                    ax: a.x, ay: a.y, bx: b.x, by: b.y,
+                    isSea: cv.isSea.isTruthy,
+                    disrupted: cv.raided.isTruthy
+                ))
+                if arcs.count >= 64 { break }
+            }
         }
 
         var cuts = [StrategicFlowExport.SupplyCut]()

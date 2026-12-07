@@ -681,4 +681,65 @@ public enum AirForceKernel {
         }
         return (bases, sorties)
     }
+
+    /// v38.5.8 真实运行态伞兵空降前检桥：校验目标州在当前航程内的我方机场飞机总数（≥12 架）与局部制空权（≥60%）。
+    public static func validateLiveAirborneDrop(
+        _ r: JS,
+        nationId: String,
+        targetProvinceId: String
+    ) -> AirborneDropVerdict {
+        let year = Int((r.world.year.optionalNumber ?? Double(HistoricalEra.current(r).startYear)).rounded())
+        let era = HistoricalEra.from(year: year)
+        guard isAirWarfareEnabled(era: era) else {
+            return validateAirborneDrop(era: era, airSuperiority: 0, transportAircraft: 0, targetDefenseLevel: 1)
+        }
+        var targetXY: (Double, Double)? = nil
+        var provCenter = [String: (Double, Double)]()
+        for p in r.world.provinces.asArray {
+            let pid = p.fieldString("id")
+            let xy = (p.center.x.asNumber, p.center.y.asNumber)
+            provCenter[pid] = xy
+            if pid == targetProvinceId { targetXY = xy }
+        }
+        guard let txy = targetXY else {
+            return AirborneDropVerdict(allowed: false, reason: "目标州不存在", initialSupplyDays: 0, expectedDropLossRatio: 0)
+        }
+        var friendlyPower = 0.0
+        var enemyPower = 0.0
+        var transportAircraft = 0
+        let warSet: Set<String> = {
+            var s = Set<String>()
+            for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" {
+                let a = rel.a.asString, b = rel.b.asString
+                if a == nationId { s.insert(b) } else if b == nationId { s.insert(a) }
+            }
+            return s
+        }()
+        if !r.regimes.isNull && !r.regimes.airBases.isNull {
+            for pid in r.regimes.airBases.objectKeys {
+                guard let bxy = provCenter[pid] else { continue }
+                let b = r.regimes.airBases[pid]
+                guard let bnid = b.nationId.optionalString else { continue }
+                let ac = b.aircraft.safeOptionalInt ?? 0
+                let rng = max(40.0, b.range.optionalNumber ?? 140.0)
+                let dist = hypot(txy.0 - bxy.0, txy.1 - bxy.1)
+                guard ac > 0 && dist <= rng * 1.15 else { continue }
+                let rad = 1.0 + (b.radar.optionalNumber ?? 0.0) * 0.22
+                if bnid == nationId {
+                    friendlyPower += Double(ac) * rad
+                    transportAircraft += ac
+                } else if warSet.contains(bnid) {
+                    enemyPower += Double(ac) * rad
+                }
+            }
+        }
+        let sup = (friendlyPower + enemyPower) > 0 ? (friendlyPower / (friendlyPower + enemyPower)) : 0.0
+        let targetDef = r.upperCombat.isNull ? 1.0 : (r.upperCombat.provinces[targetProvinceId].storedDefense.optionalNumber ?? 1.0)
+        return validateAirborneDrop(
+            era: era,
+            airSuperiority: sup,
+            transportAircraft: transportAircraft,
+            targetDefenseLevel: targetDef
+        )
+    }
 }

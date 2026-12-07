@@ -747,3 +747,70 @@ public enum Volley {
         return out
     }
 }
+
+/// v38.5.8 军队逻辑全面重构核心算子（App 模式专用，100% 确定性，零影响网页 Golden Test）：
+/// 1. 战场宽度（Combat Width）与窄正面预备队轮换：山地/渡河/城池高防限制同场可展开兵力，超宽叠罗汉自动转预备队按递减效率支援；
+/// 2. 兵种攻坚/破城修正：炮兵/重炮/火箭炮拆高防要塞享显著加成，纯骑兵强冲高等级要塞受阻；
+/// 3. 四阶段真实断供合围战力衰退曲线（口粮消耗 → 组织度骤降 → 战力腰斩 → 孤军溃散）。
+public enum CombatWidth {
+    /// 计算指定地形、防御等级与渡河状态下的单侧主力展开宽度（人）。
+    public static func maxDeployedTroops(terrain: String, defenseLevel: Double, riverCrossing: Bool) -> Double {
+        let base: Double
+        switch terrain {
+        case "mountain": base = 38_000.0
+        case "forest":   base = 58_000.0
+        case "desert":   base = 75_000.0
+        default:         base = 90_000.0
+        }
+        var width = base
+        if riverCrossing { width *= 0.78 }
+        if defenseLevel >= 4.0 {
+            let fortNarrow = max(0.56, 1.0 - (defenseLevel - 3.0) * 0.065)
+            width *= fortNarrow
+        }
+        return max(24_000.0, width)
+    }
+
+    /// 超宽兵力堆叠效率系数：宽度内 100% 展开，超宽部分以 34% 预备队轮换效率支援（下限 0.42），彻底根除无限叠罗汉瞬秒。
+    public static func stackingEfficiency(totalSideTroops: Double, maxWidth: Double) -> Double {
+        guard totalSideTroops > maxWidth, totalSideTroops > 1.0, maxWidth > 1.0 else { return 1.0 }
+        let effective = maxWidth + (totalSideTroops - maxWidth) * 0.34
+        return max(0.42, min(1.0, effective / totalSideTroops))
+    }
+
+    /// 攻防兵种对城防/要塞的破城修正：炮兵与重火力拆要塞大幅增益，纯骑兵硬冲高级要塞明显折损。
+    public static func siegeBreakerBonus(unitKey: String, defenseLevel: Double) -> Double {
+        guard defenseLevel >= 3.0 else { return 1.0 }
+        let excess = min(7.0, defenseLevel - 2.0)
+        switch unitKey {
+        case "HeavyArtillery", "RocketArtillery":
+            return min(1.34, 1.12 + excess * 0.032)
+        case "FieldArtillery", "Stormtrooper", "MarineDiv":
+            return min(1.24, 1.08 + excess * 0.024)
+        case "Cavalry", "HeavyCavalry", "HorseArcher", "Cuirassier", "Hussar", "Keshig":
+            return defenseLevel >= 5.0 ? max(0.76, 0.94 - (defenseLevel - 4.0) * 0.035) : 0.95
+        default:
+            return 1.0
+        }
+    }
+
+    /// 按连续断供合围天数返回合围阶段（0=补给正常，1=1..3日随身口粮，2=4..7日组织崩溃，3=8..12日弹尽粮绝，4=13日+缴械溃散）。
+    public static func encirclementStage(days: Int) -> Int {
+        if days <= 0 { return 0 }
+        if days <= 3 { return 1 }
+        if days <= 7 { return 2 }
+        if days <= 12 { return 3 }
+        return 4
+    }
+
+    /// 四阶段断供合围实战战力系数。
+    public static func encirclementCombatPenalty(days: Int) -> Double {
+        switch encirclementStage(days: days) {
+        case 0: return 1.0
+        case 1: return 0.92
+        case 2: return 0.76
+        case 3: return 0.55
+        default: return 0.38
+        }
+    }
+}

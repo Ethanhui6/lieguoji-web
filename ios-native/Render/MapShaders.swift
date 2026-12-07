@@ -652,7 +652,7 @@ extension MapRenderer {
         float ang = atan2(p.y, p.x);
 
         if (kind == 0) {
-            // 战火脉冲环 + 6 簇旋转飞溅火星 + 炽热内核（海战偏青白水花炮火，陆战偏朱砂金焰）
+            // 战火脉冲环 + 6 簇旋转飞溅火星 + 炽热内核；v38.5.8 海战新增双侧舰炮弹道微弧与青白浪花水柱
             float isNaval = in.extra.x;
             float pulse = fract(tm * 0.95 + phase * 0.15915);
             float ring = exp(-pow((r - (0.28 + pulse * 0.66)) / 0.065, 2.0)) * (1.0 - pulse) * 0.65;
@@ -660,10 +660,23 @@ extension MapRenderer {
             float sparkAng = ang * 6.0 - tm * 4.2 + phase;
             float sparkRad = 0.26 + fract(tm * 1.45 + phase * 0.37) * 0.62;
             float sparks = pow(max(0.0, cos(sparkAng)), 10.0) * exp(-pow((r - sparkRad) / 0.11, 2.0)) * (1.0 - r * 0.7);
-            float3 hotCol = mix(float3(1.0, 0.78, 0.30), float3(0.86, 0.95, 1.0), isNaval * 0.65);
+            float salvo = 0.0;
+            if (isNaval > 0.5) {
+                // 双轨对称舰炮弹道抛物微弧 + 移动炮弹曳光点
+                float arc1Y = -0.34 * (1.0 - p.x * p.x * 1.85);
+                float arc2Y = 0.28 * (1.0 - p.x * p.x * 1.85);
+                float dArc1 = abs(p.y - arc1Y);
+                float dArc2 = abs(p.y - arc2Y);
+                float xMask = smoothstep(0.76, 0.56, abs(p.x));
+                float shell1 = exp(-pow((p.x - (-0.64 + fract(tm * 1.15 + phase) * 1.28)) / 0.12, 2.0));
+                float shell2 = exp(-pow((p.x - (0.64 - fract(tm * 1.05 + phase * 0.7) * 1.28)) / 0.12, 2.0));
+                salvo = (exp(-pow(dArc1 / 0.045, 2.0)) * (0.28 + 0.72 * shell1)
+                       + exp(-pow(dArc2 / 0.045, 2.0)) * (0.24 + 0.68 * shell2)) * xMask;
+            }
+            float3 hotCol = mix(float3(1.0, 0.78, 0.30), float3(0.88, 0.96, 1.0), isNaval * 0.65);
             float3 outerCol = mix(float3(0.86, 0.24, 0.14), in.color.rgb, 0.38);
-            float3 rgb = mix(outerCol, hotCol, clamp(core + sparks * 0.85, 0.0, 1.0));
-            float alpha = clamp((core * 0.62 + ring * 0.72 + sparks * 0.80) * intensity, 0.0, 0.92);
+            float3 rgb = mix(outerCol, hotCol, clamp(core + sparks * 0.85 + salvo * 0.9, 0.0, 1.0));
+            float alpha = clamp((core * 0.62 + ring * 0.72 + sparks * 0.80 + salvo * 0.78) * intensity, 0.0, 0.94);
             if (alpha < 0.015) discard_fragment();
             return float4(rgb, alpha);
         }
@@ -700,6 +713,21 @@ extension MapRenderer {
             float fireFlash = in.extra.x * exp(-r * r * 14.0) * (0.55 + 0.45 * sin(tm * 12.0 + phase));
             float3 rgb = mix(float3(0.92, 0.96, 1.0), float3(1.0, 0.66, 0.26), clamp(fireFlash, 0.0, 1.0));
             float alpha = clamp(((r1 + r2) * 0.72 + fireFlash * 0.75) * intensity, 0.0, 0.90);
+            if (alpha < 0.015) discard_fragment();
+            return float4(rgb, alpha);
+        }
+        if (kind == 5) {
+            // v38.5.8 精致脉冲虚线合围口袋框：象牙白微晕护边 + 12 段旋转朱砂战术虚线 + 四向内缩钳形箭头刻度（清透不遮挡军牌）
+            float breathe = 0.76 + 0.24 * sin(tm * 3.4 + phase);
+            float dash = smoothstep(0.05, 0.42, cos(ang * 12.0 - tm * 1.8 + phase));
+            float outerHalo = exp(-pow((r - 0.74) / 0.085, 2.0)) * dash * 0.42;
+            float dashLine = exp(-pow((r - 0.74) / 0.040, 2.0)) * dash * 0.94;
+            // 四向内收钳形刻度（东西南北四点短尖标）
+            float card = pow(max(0.0, cos(ang * 4.0)), 18.0);
+            float tick = card * exp(-pow((r - 0.56) / 0.075, 2.0)) * 0.72;
+            float3 ivory = float3(0.98, 0.96, 0.92);
+            float3 rgb = mix(ivory, in.color.rgb, clamp((dashLine + tick) / max(0.001, dashLine + tick + outerHalo), 0.0, 1.0));
+            float alpha = clamp((outerHalo + dashLine + tick) * breathe * intensity, 0.0, 0.88);
             if (alpha < 0.015) discard_fragment();
             return float4(rgb, alpha);
         }

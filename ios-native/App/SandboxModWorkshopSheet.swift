@@ -16,7 +16,7 @@ struct SandboxModWorkshopSheet: View {
     @State private var nationAIdx: Int = 0
     @State private var nationBIdx: Int = 1
     @State private var disaster: GodPowersEngine.DisasterKind = .drought
-    @State private var selectedIdeology: IdeologySystem.Ideology = .imperialism
+    @State private var selectedIdeology: IdeologySystem.Ideology = .absolutism
     @State private var districts: [DistrictTopology.DistrictStats] = []
     @State private var busy = false
     @State private var exported: ExportFile? = nil

@@ -636,18 +636,29 @@ struct StatisticsSheet: View {
                                             .font(Theme.kai(i < 3 ? 20 : 16))
                                             .foregroundStyle(i < 3 ? Theme.seal : Theme.ink2)
                                             .frame(width: 34)
-                                        VStack(alignment: .leading, spacing: 5) {
+                                        let parts = row.text.components(separatedBy: " · ")
+                                        let primaryMetric = parts.first ?? row.text
+                                        let subMetric = parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : nil
+                                        VStack(alignment: .leading, spacing: 4) {
                                             HStack(spacing: 6) {
                                                 if let c = row.color {
                                                     RoundedRectangle(cornerRadius: 3, style: .continuous)
                                                         .fill(Names.color(c))
                                                         .frame(width: 10, height: 10)
                                                 }
-                                                Text(row.name).font(Theme.section).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.8)
+                                                Text(row.name).font(Theme.section).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.82)
                                                 Spacer(minLength: 6)
-                                                Text(row.text)
+                                                Text(primaryMetric)
                                                     .font(Theme.label)
-                                                    .foregroundStyle(row.value < 0 ? Theme.seal : Theme.ink2)
+                                                    .foregroundStyle(row.value < 0 ? Theme.seal : Theme.ink)
+                                                    .monospacedDigit()
+                                                    .lineLimit(1)
+                                                    .minimumScaleFactor(0.85)
+                                            }
+                                            if let subMetric {
+                                                Text(subMetric)
+                                                    .font(Theme.sans(10.5))
+                                                    .foregroundStyle(Theme.ink2)
                                                     .monospacedDigit()
                                                     .lineLimit(1)
                                                     .minimumScaleFactor(0.8)
@@ -713,15 +724,24 @@ struct StatisticsSheet: View {
                         RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                             .fill(tint)
                             .frame(width: m.rank == 0 ? 30 : 22, height: 3.5)
+                        let pParts = row.text.components(separatedBy: " · ")
+                        let pPrimary = pParts.first ?? row.text
+                        let pDetail = pParts.count > 1 ? pParts.dropFirst().joined(separator: " ") : nil
                         Text(row.name)
                             .font(m.rank == 0 ? Theme.section : Theme.body)
                             .foregroundStyle(Theme.ink)
-                            .lineLimit(1).minimumScaleFactor(0.75)
-                        Text(row.text)
+                            .lineLimit(1).minimumScaleFactor(0.76)
+                        Text(pPrimary)
                             .font(Theme.caption)
-                            .foregroundStyle(m.rank == 0 ? Theme.seal : Theme.ink2)
-                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.72)
+                            .foregroundStyle(m.rank == 0 ? Theme.seal : Theme.ink)
+                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
                             .contentTransition(.numericText())
+                        if let pDetail {
+                            Text(pDetail)
+                                .font(Theme.sans(9.5))
+                                .foregroundStyle(Theme.ink2)
+                                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.68)
+                        }
                         InkBar(fraction: entered ? share : 0, color: tint, height: 3.5, gradient: true)
                             .padding(.top, 2)
                             .animation(reduceMotion ? nil : Motion.drift.delay(m.delay + 0.06), value: entered)

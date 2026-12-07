@@ -158,8 +158,8 @@ final class MetalLabelRenderer {
         // v15.0.0：屏幕空间导数自适应抗锯齿（fwidth），任意缩放倍率下皆锐利通透、零糊块！
         float fw = clamp(fwidth(smp.r) * 1.10, 0.05, 0.24);
         float ink = smoothstep(0.42 - fw, 0.42 + fw, smp.r);
-        float hfw = clamp(fwidth(smp.g) * 1.25, 0.08, 0.28);
-        float halo = smoothstep(0.22 - hfw, 0.36 + hfw, smp.g) * in.extra.x;
+        float hfw = clamp(fwidth(smp.g) * 1.20, 0.07, 0.26);
+        float halo = smoothstep(0.18 - hfw, 0.32 + hfw, smp.g) * min(1.0, in.extra.x * 1.12);
         float outA = max(ink, halo) * aMaster;
         if (outA <= 0.004) discard_fragment();
         // 温润古宣外晕 (#F8F0DF) 托底 + 正楷松烟/朱砂墨芯

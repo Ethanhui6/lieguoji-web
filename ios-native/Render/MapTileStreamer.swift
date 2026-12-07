@@ -92,7 +92,8 @@ final class MapTileStreamer: @unchecked Sendable {
     }
 
     /// 扫描并挂载 `HotPackManager.rootURL/ReliefTiles/` 下全部 `.lgtr` 真实卫星地貌瓦片包（只读头部索引，耗时 < 2ms）。
-    func mountDirectory(_ dirURL: URL) {
+    /// `excludedRegions` 用于剔除经纬度画幅升级后与当前底图错位的旧版瓦片（如 v9 版 china / east_asia_japan）。
+    func mountDirectory(_ dirURL: URL, excludedRegions: Set<String> = []) {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(at: dirURL, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]) else {
             return
@@ -102,6 +103,7 @@ final class MapTileStreamer: @unchecked Sendable {
         var tilesSum = 0
         for url in files where url.pathExtension.lowercased() == "lgtr" {
             if let arch = Self.parseHeader(url: url) {
+                if excludedRegions.contains(arch.region) { continue }
                 if var existing = parsed[arch.region] {
                     existing.maxZoom = max(existing.maxZoom, arch.maxZoom)
                     for (k, v) in arch.records { existing.records[k] = v }

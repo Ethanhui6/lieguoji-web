@@ -142,12 +142,18 @@ public enum MeshCatalog {
             let grid = try TerrainGraph(data: Data(contentsOf: dir.appendingPathComponent("grid\(s).bin")))
             let doc = try TerrainDocument(data: Data(contentsOf: dir.appendingPathComponent("doc\(s).bin")))
             let edges = try CreationMap.GridEdges(data: Data(contentsOf: dir.appendingPathComponent("edges\(s).bin")))
+            if !HistoricalBasemaps.hasReference20KPoints(),
+               let doc20Data = try? Data(contentsOf: bundleWorldURL.appendingPathComponent("doc20k.bin")),
+               let doc20 = try? TerrainDocument(data: doc20Data) {
+                HistoricalBasemaps.registerReference20KPoints(doc20.points, width: doc20.width, height: doc20.height)
+            }
             return (CreationMap.Inputs(base: base, grid: grid, edges: edges, document: doc), tier)
         }
         let base = try WorldMap.load(directory: bundleWorldURL)
         let grid = try TerrainGraph(data: Data(contentsOf: bundleWorldURL.appendingPathComponent("grid20k.bin")))
         let doc = try TerrainDocument(data: Data(contentsOf: bundleWorldURL.appendingPathComponent("doc20k.bin")))
         let edges = try CreationMap.GridEdges(data: Data(contentsOf: bundleWorldURL.appendingPathComponent("edges20k.bin")))
+        HistoricalBasemaps.registerReference20KPoints(doc.points, width: doc.width, height: doc.height)
         return (CreationMap.Inputs(base: base, grid: grid, edges: edges, document: doc), .standard20K)
     }
 

@@ -388,6 +388,9 @@ struct GameView: View {
     /// A map pick or a bottom tab starts a fresh docket (no trail); an open sheet slides to it.
     private func show(_ next: Panel) {
         guard next != panel else { return }
+        if model.pendingHistoricalModal != nil && !model.eventModalMinimized {
+            model.minimizeHistoricalEventModal(focusProvince: nil)
+        }
         GameFeel.shared.scrollOpen()
         backward = false
         let wantHigh: Bool = {

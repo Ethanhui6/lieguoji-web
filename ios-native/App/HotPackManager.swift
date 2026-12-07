@@ -1702,10 +1702,15 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         let encModVer = UserDefaults.standard.integer(forKey: "hotpack.moduleVersion.encyclopedia")
         let allowRelief = (activePackVer >= 9 || reliefModVer >= 9)
         let allowEncyclopedia = (activePackVer >= 10 || encModVer >= 10)
+        // v38.7.0：v38.5.0 起 china 东界扩展至 146.5°E、east_asia_japan 北界扩展至 54.0°N，
+        // 拦截旧版(<13)未重烘的 china/east_asia_japan 卫星浮雕瓦片，杜绝山影漂移错位！
+        let staleReliefRegions: Set<String> = (activePackVer < 13 && reliefModVer < 13)
+            ? ["china", "east_asia_japan"]
+            : []
         DispatchQueue.global(qos: .userInitiated).async {
             let tilesDir = root.appendingPathComponent("ReliefTiles", isDirectory: true)
             if allowRelief && fm.fileExists(atPath: tilesDir.path) {
-                MapTileStreamer.shared.mountDirectory(tilesDir)
+                MapTileStreamer.shared.mountDirectory(tilesDir, excludedRegions: staleReliefRegions)
             } else {
                 MapTileStreamer.shared.clearGPUCache()
             }

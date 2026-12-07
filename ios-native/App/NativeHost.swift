@@ -1776,6 +1776,7 @@ actor NativeHost {
         if let cached {
             let edges = try CreationMap.GridEdges(data: Data(contentsOf: world.appendingPathComponent("edges20k.bin")))
             x = CreationMap.Inputs(base: cached.base, grid: cached.grid, edges: edges, document: cached.document)
+            HistoricalBasemaps.registerReference20KPoints(cached.document.points, width: cached.document.width, height: cached.document.height)
         } else {
             let loaded = try MeshCatalog.loadInputs(tier: wanted, hotPackRoot: HotPackManager.rootURL, bundleWorldURL: world)
             x = loaded.inputs

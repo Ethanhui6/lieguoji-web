@@ -168,13 +168,13 @@ public enum NuclearWarfare {
             case .antiquity: return 0.65
             case .medieval:  return 0.78
             case .gunpowder: return 1.00
-            case .ww1:       return 1.25
-            case .ww2:       return 1.55
-            case .modern:    return 1.75
+            case .ww1:       return 1.12
+            case .ww2:       return 1.24
+            case .modern:    return 1.40
             }
         }()
 
-        let incomeIC = goldPerMonth.squareRoot() * 2.15
+        let incomeIC = goldPerMonth.squareRoot() * 1.85
         let rawIC = hp.ic.optionalNumber
             ?? hp.industrialCapacity.optionalNumber
             ?? legacyHoi.industrialCapacity.optionalNumber

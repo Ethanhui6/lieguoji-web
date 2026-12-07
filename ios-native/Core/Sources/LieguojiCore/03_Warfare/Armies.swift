@@ -159,8 +159,8 @@ public enum Armies {
         let indIdx = NuclearWarfare.industryIndex(r, nationId: id)
         let mpScale = NuclearWarfare.manpowerScale(r, nationId: id)
         let mobMult = NuclearWarfare.mobilization(r, nationId: id).milProdMult
-        let greatPowerBoost = indIdx >= 1.8 ? 1.25 : (indIdx >= 1.35 ? 1.12 : 1.0)
-        let powerFactor = max(0.45, min(2.85, (0.55 + 0.45 * indIdx) * mpScale * mobMult * greatPowerBoost))
+        let greatPowerBoost = indIdx >= 1.8 ? 1.20 : (indIdx >= 1.35 ? 1.10 : 1.0)
+        let powerFactor = max(0.45, min(1.60, (0.55 + 0.45 * indIdx) * mpScale * mobMult * greatPowerBoost))
         let scale = min(1, (80 / Double(max(80, totalProvinces))).squareRoot())
         return max(1, Int((dampedLand * f(Tuning.current.armiesPerProvince * scale) * powerFactor).rounded(.down)))
     }

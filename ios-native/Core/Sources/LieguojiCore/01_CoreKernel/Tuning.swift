@@ -26,9 +26,9 @@ public struct Tuning: Codable, Sendable, Equatable {
     public var calmMonths = 18
     public var unrest = 0.35
     /// Standing armies: per province in all, per province at home, in the whole world.
-    public var armiesPerProvince = 1.25
+    public var armiesPerProvince = 0.9
     public var armiesAtHome = 2
-    public var armyCap = 520
+    public var armyCap = 360
     /// Share of a state's fleets that put to sea against the enemy in war.
     public var navyAttackShare = 0.6
     /// Ships of each opening fleet.

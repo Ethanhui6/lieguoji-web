@@ -427,8 +427,19 @@ public enum NativeCreation {
             }
         } else if let sc = o.historicalScenario,
                   o.layout == nil,
-                  HistoricalBasemaps.bakedHeights(region: sc.region, expectedCount: doc.points.count) != nil,
-                  let gis = HistoricalBasemaps.bakedScenarioGIS(id: sc.id, expectedCount: doc.points.count),
+                  (HistoricalBasemaps.bakedHeights(region: sc.region, expectedCount: doc.points.count) != nil
+                      || HistoricalBasemaps.bakedHeights(region: sc.region, expectedCount: 19_928) != nil),
+                  let gis = (HistoricalBasemaps.bakedScenarioGIS(id: sc.id, expectedCount: doc.points.count)
+                      ?? (doc.points.count != 19_928
+                          ? HistoricalBasemaps.upsampleScenarioGISFrom20K(
+                              id: sc.id,
+                              region: sc.region,
+                              points: doc.points,
+                              targetElevations: heights,
+                              width: doc.width,
+                              height: doc.height
+                          )
+                          : nil)),
                   gis.ownerMask.count == doc.points.count,
                   gis.nationCount == sc.nations.count,
                   let borderPart = Regions.partitionWithinBordersWithFaces(

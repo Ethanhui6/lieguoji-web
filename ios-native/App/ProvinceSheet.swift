@@ -40,6 +40,7 @@ struct ProvinceSheet: View {
     @State private var pickingCapitalRole = false
     @State private var nukeAttackers: [(nation: Int, nukes: Int)] = []
     @State private var confirmingNuke = false
+    @State private var bodyReady = false
 
     private func report(_ e: String?, _ ok: String) {
         flash = e ?? ok
@@ -166,13 +167,15 @@ struct ProvinceSheet: View {
                     ChipPicker(items: Tab.allCases.map { ($0, $0.rawValue) }, selection: $tab)
                         .padding(.horizontal, Theme.Layout.pageInset)
 
-                    switch tab {
-                    case .overview:
-                        ViewBoundary { overviewSection(map: map, p: p, owner: owner, nation: nation, lex: lex, armies: armies, port: port, holyOf: holyOf) }
-                    case .military:
-                        ViewBoundary { militarySection(map: map, owner: owner) }
-                    case .admin:
-                        ViewBoundary { adminSection(map: map, p: p, owner: owner, nation: nation, port: port, isCapital: isCapital, holyOf: holyOf) }
+                    if bodyReady {
+                        switch tab {
+                        case .overview:
+                            ViewBoundary { overviewSection(map: map, p: p, owner: owner, nation: nation, lex: lex, armies: armies, port: port, holyOf: holyOf) }
+                        case .military:
+                            ViewBoundary { militarySection(map: map, owner: owner) }
+                        case .admin:
+                            ViewBoundary { adminSection(map: map, p: p, owner: owner, nation: nation, port: port, isCapital: isCapital, holyOf: holyOf) }
+                        }
                     }
                 }
                 .padding(.bottom, 36)
@@ -184,6 +187,14 @@ struct ProvinceSheet: View {
             .sheet(isPresented: $showingBreakdown) {
                 ProvinceBreakdownSheet(model: model, province: province, provinceName: p.name)
                     .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
+            }
+            .onAppear {
+                if !bodyReady {
+                    Task { @MainActor in
+                        await Task.yield()
+                        bodyReady = true
+                    }
+                }
             }
             .task(id: "\(province)-\((model.state?.day ?? 0) / 30)-\(refreshNonce)") {
                 if owner >= 0 { model.prefetchNationInfo(owner) }

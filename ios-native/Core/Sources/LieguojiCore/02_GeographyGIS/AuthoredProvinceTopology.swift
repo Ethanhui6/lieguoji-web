@@ -866,9 +866,10 @@ public enum AuthoredProvinceTopology {
             }
         }
 
-        // 4. 组装最终掩膜：海格 -1，超战区可达半径且为地域剧本的边疆荒漠/无锚点远岛标 -2（不可通行荒地）
+        // 4. 组装最终掩膜：海格 -1，仅上古华夏(.huaxia)与古典地中海(.mediterranean)保留剧本外边疆无人区(-2)；
+        // 全幅大区(.china/.europe/.eastAsiaJapan/.japanDetail/.world)100%涂满陆地边缘，杜绝四周残留大片灰白缺口！
         var mask = [Int8](repeating: -1, count: points.count)
-        let enableWastelandCutoff = (scenario.region != .world && scenario.region != .custom)
+        let enableWastelandCutoff = (scenario.region == .huaxia || scenario.region == .mediterranean)
         for i in 0..<n {
             guard elevations[i] >= 20 else { continue }
             if let locked = lockedSeedOwner[i] {

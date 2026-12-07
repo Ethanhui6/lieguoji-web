@@ -2727,7 +2727,7 @@ import LieguojiCore
                 // 2) 已自动结算的历史快报/演义新闻（resolved == true）默认以顶部非阻塞快报横幅呈现并后台自动确认，绝不打断推演！（仅当玩家主动开启「大事暂停」`controller.play.pauseOnNews` 时才停表）。
                 let isResolvedNews = (modal.resolved == true)
                 let pauseForResolvedNews = controller.play.pauseOnNews && !UserDefaults.standard.bool(forKey: "events.expressBanner")
-                if isResolvedNews && !pauseForResolvedNews && !ShotTour.on {
+                if isResolvedNews && !pauseForResolvedNews && (!ShotTour.on || ShotTour.capturingScenario) {
                     recentlyResolvedEventIds[modal.id] = Date()
                     expressEventToast = modal
                     expressEventTask?.cancel()

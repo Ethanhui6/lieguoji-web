@@ -684,7 +684,7 @@ struct GameLandscapeRail: View {
         }
         .padding(.vertical, 5).padding(.horizontal, 4)
         .glass(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .padding(.leading, max(leadSafe, 10))
+        .padding(.leading, 8)
         .padding(.top, 50)
         .animation(reduceMotion ? nil : Motion.tap, value: activeTab)
         .offset(x: hudVisible ? 0 : -80)

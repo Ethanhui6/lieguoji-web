@@ -348,8 +348,8 @@ struct DisplaySettings: Codable, Equatable {
     var cityNames = true
     var cityIcons = true
     var vegetation = true
-    /// State colours over the terrain: balanced so hills, forests, deserts, marshes and glaciers read clearly.
-    var colorDensity = 0.66
+    /// State colours over the terrain: high political clarity while preserving rivers, coasts and hillshade relief.
+    var colorDensity = 0.86
     /// Sea routes between harbours. Default on.
     var seaRoutes = true
     /// Scroll-edge darkening. Default on (IsEnableDarkBorder).
@@ -381,7 +381,14 @@ struct DisplaySettings: Codable, Equatable {
     var nationLabelLayout: String? = nil
     static let key = "displaySettings.v4"
     static func load() -> DisplaySettings {
-        if let data = UserDefaults.standard.data(forKey: key), let v = try? JSONDecoder().decode(DisplaySettings.self, from: data) {
+        if let data = UserDefaults.standard.data(forKey: key), var v = try? JSONDecoder().decode(DisplaySettings.self, from: data) {
+            if !UserDefaults.standard.bool(forKey: "displaySettings.colorDensity3870") {
+                UserDefaults.standard.set(true, forKey: "displaySettings.colorDensity3870")
+                if abs(v.colorDensity - 0.66) < 0.03 {
+                    v.colorDensity = 0.86
+                    v.save()
+                }
+            }
             return v
         }
         // 平滑迁移旧版 v3 偏好并自动升级刺眼默认海蓝至宋韵暖宣海色

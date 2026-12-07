@@ -167,7 +167,7 @@ struct NationSheet: View {
                     ])
                     NationTabs(tab: $tab, courtTitle: lex.courtTabTitle)
                     if let shownInfo {
-                        if bodyReady || ShotTour.on || model.cachedNationInfo(nation) != nil {
+                        if bodyReady {
                             ViewBoundary { tabContent(shownInfo, map, state) }
                         }
                     } else {
@@ -212,7 +212,6 @@ struct NationSheet: View {
                 Self.pendingRelationClearTask = nil
                 if info == nil, let cached = model.cachedNationInfo(nation) {
                     info = cached
-                    bodyReady = true
                 }
                 if spiritsSnapshot == nil, let cachedSp = model.cachedNationalSpirits(nation) {
                     spiritsSnapshot = cachedSp
@@ -228,13 +227,9 @@ struct NationSheet: View {
                     confirmNukeProvince = pending.province
                 }
                 if !bodyReady {
-                    if ShotTour.on || model.cachedNationInfo(nation) != nil {
+                    Task { @MainActor in
+                        await Task.yield()
                         bodyReady = true
-                    } else {
-                        Task { @MainActor in
-                            await Task.yield()
-                            bodyReady = true
-                        }
                     }
                 }
                 // v16.1.0/v26.0.0：延后 0.36s（待抽屉弹簧完全落稳后）再触发地图外交着色/加粗边线与飞镜（可随关闭自动取消），彻底消除打开国家抽屉的掉帧抖动！

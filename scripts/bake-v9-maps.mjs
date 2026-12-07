@@ -1233,11 +1233,11 @@ function buildScenarioGIS(sc, grid20, mesh60, mesh120, bm20, bm60, bm120) {
       ['british raj', idxOf('uk_india')],
       ['nepal', idxOf('uk_india')],
       ['bhutan', idxOf('uk_india')],
-      ['afghanistan', WASTELAND],
+      ['afghanistan', idxOf('uk_india')],
       ['hong kong', idxOf('uk_india')],
       ['annam', idxOf('indochina')],
       ['french indo-china', idxOf('indochina')],
-      ['rattanakosin kingdom', WASTELAND],
+      ['rattanakosin kingdom', idxOf('indochina')],
       ['philippines', WASTELAND],
     ]);
     rasterizePolygons(getYearPolys(1930), frame, CW, CH, canvas, (props) => {
@@ -1245,17 +1245,13 @@ function buildScenarioGIS(sc, grid20, mesh60, mesh120, bm20, bm60, bm120) {
       if (n === 'chinese warlords') return 999;
       return exact1930.has(n) ? exact1930.get(n) : null;
     });
-    // 仅将最西侧信德/塔尔沙漠与德干半岛南端设为无人之地，完整保留新德里 (77.21, 28.61) + 恒河平原 + 孟加拉 + 缅甸连片归英属印度！
-    const polyChina31WestIndiaWaste = [
-      [40.0,10.0],[82.0,10.0],[81.5,21.5],[78.0,23.5],[75.2,25.5],[74.5,29.5],[73.5,33.0],[40.0,37.0]
-    ];
+    // v38.7.0：完整保留 1931 年全印度次大陆（含信德/旁遮普/德干）归英属印度，西南暹罗边缘归邻域，彻底消除地图左缘与下缘大块未涂满灰白荒地！
     for (let y = 0; y < CH; y++) {
       const row = y * CW;
       for (let x = 0; x < CW; x++) {
         const tag = canvas[row + x];
         const [lon, lat] = unprojectPt(x + 0.5, y + 0.5, frame);
         if (lat < 20.4 && lon > 118.5) { canvas[row + x] = WASTELAND; continue; }
-        if (pointInRing(lon, lat, polyChina31WestIndiaWaste)) { canvas[row + x] = WASTELAND; continue; }
         if (tag === 999) {
           canvas[row + x] = classifyChina1931Warlord(lon, lat, idxOf);
         } else if (tag === idxOf('northeast')) {
@@ -1285,8 +1281,8 @@ function buildScenarioGIS(sc, grid20, mesh60, mesh120, bm20, bm60, bm120) {
       ['australia', idxOf('usa_pacific')],
       ['guam', idxOf('usa_pacific')],
       ['saipan', idxOf('usa_pacific')],
-      ['tibet', WASTELAND],
-      ['xinjiang', WASTELAND],
+      ['tibet', idxOf('roc')],
+      ['xinjiang', idxOf('roc')],
     ]);
     rasterizePolygons(getYearPolys(1938), frame, CW, CH, canvas, (props) => {
       const n = String(props.NAME || '').trim().toLowerCase();
@@ -1298,9 +1294,6 @@ function buildScenarioGIS(sc, grid20, mesh60, mesh120, bm20, bm60, bm120) {
       const n = String(props.NAME || '').trim().toLowerCase();
       return n === 'manchuria' ? idxOf('manchukuo') : null;
     });
-    const polyAsia41NW = [
-      [40.0,33.5],[79.5,33.5],[88.0,36.0],[91.5,40.0],[92.8,44.5],[94.5,48.5],[99.5,52.0],[112.0,53.5],[40.0,58.0]
-    ];
     // v38.4.2：伪满洲国热河+辽西+呼伦贝尔完整边界补全多边形（确保承德/赤峰/山海关外/辽东半岛 100% 归伪满洲国，零空洞零缺口！）
     const polyManchukuoRehe = [
       [116.4, 40.3], [119.8, 40.1], [122.9, 38.5], [124.3, 39.8], [126.2, 41.5],
@@ -1311,7 +1304,6 @@ function buildScenarioGIS(sc, grid20, mesh60, mesh120, bm20, bm60, bm120) {
       for (let x = 0; x < CW; x++) {
         const tag = canvas[row + x];
         const [lon, lat] = unprojectPt(x + 0.5, y + 0.5, frame);
-        if (pointInRing(lon, lat, polyAsia41NW)) { canvas[row + x] = WASTELAND; continue; }
         // 明确归属印尼外围群岛（苏拉威西/摩鹿加/明打威/小巽他），杜绝被菲律宾或马来跨海吃掉！
         if (tag === -1 && lat <= 2.2 && lon >= 94.0 && lon <= 135.0 && !(lon >= 108.0 && lon <= 119.5 && lat >= 0.8 && lat <= 7.5)) {
           canvas[row + x] = idxOf('dutch_ei');

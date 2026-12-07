@@ -178,6 +178,41 @@ public enum HistoricalBasemaps {
             && abs(bm.latMax - region.latMax) <= 0.06
     }
 
+    private struct RefPt: Sendable {
+        let x: Double
+        let y: Double
+    }
+
+    private struct Ref20KGrid: Sendable {
+        let points: [RefPt]
+        let width: Double
+        let height: Double
+        let cols: Int
+        let rows: Int
+        let buckets: [[Int]]
+
+        init(points: [(Double, Double)], width: Double, height: Double) {
+            self.points = points.map { RefPt(x: $0.0, y: $0.1) }
+            let w = max(1.0, width)
+            let h = max(1.0, height)
+            self.width = w
+            self.height = h
+            let c = 160
+            let r = 90
+            self.cols = c
+            self.rows = r
+            var b = Array(repeating: [Int](), count: c * r)
+            let invW = Double(c) / w
+            let invH = Double(r) / h
+            for i in points.indices {
+                let gx = max(0, min(c - 1, Int(points[i].0 * invW)))
+                let gy = max(0, min(r - 1, Int(points[i].1 * invH)))
+                b[gy * c + gx].append(i)
+            }
+            self.buckets = b
+        }
+    }
+
     private final class AtlasStore: @unchecked Sendable {
         private let lock = NSLock()
         private var basemaps: [String: BakedBasemap] = [:]
@@ -185,6 +220,7 @@ public enum HistoricalBasemaps {
         private var cities: [GazetteerCity] = []
         private var scenarioAnchorsMap: [String: [GISPackLoader.StrategicAnchor]] = [:]
         private var straitCorridorsList: [GISPackLoader.StraitCorridor] = []
+        private var ref20KGrid: Ref20KGrid?
 
         func mergeBasemaps(_ map: [String: BakedBasemap]) {
             lock.lock(); defer { lock.unlock() }
@@ -395,6 +431,20 @@ public enum HistoricalBasemaps {
             lock.lock(); defer { lock.unlock() }
             return !basemaps.isEmpty
         }
+
+        func setReference20KPoints(_ points: [(Double, Double)], width: Double, height: Double) {
+            guard points.count == 19_928 else { return }
+            lock.lock()
+            if ref20KGrid == nil {
+                ref20KGrid = Ref20KGrid(points: points, width: width, height: height)
+            }
+            lock.unlock()
+        }
+
+        func getReference20KGrid() -> Ref20KGrid? {
+            lock.lock(); defer { lock.unlock() }
+            return ref20KGrid
+        }
     }
 
     private static let store = AtlasStore()
@@ -566,10 +616,188 @@ public enum HistoricalBasemaps {
         return store.hasBasemaps()
     }
 
+    public static func registerReference20KPoints(_ points: [(Double, Double)], width: Double, height: Double) {
+        store.setReference20KPoints(points, width: width, height: height)
+    }
+
+    public static func hasReference20KPoints() -> Bool {
+        store.getReference20KGrid() != nil
+    }
+
     public static func bakedHeights(region: HistoricalRegion, expectedCount: Int) -> [UInt8]? {
         ensureAtlasLoaded()
-        guard let bm = store.basemap(for: region.rawValue, expectedCount: expectedCount), bm.heights.count == expectedCount else { return nil }
+        guard let bm = store.basemap(for: region.rawValue, expectedCount: expectedCount),
+              bm.heights.count == expectedCount,
+              isCompatibleBounds(bm, for: region) else { return nil }
         return bm.heights
+    }
+
+    /// v38.7.0：当 60K / 120K 热更包底图缺失或经纬度范围过旧被拦截时，直接从内置 20K 1:10m Natural Earth 真地形
+    /// 通过 O(N) 空间桶反距离加权高保真上采样至目标高精网格，彻底杜绝退化为 20 顶点粗手绘多边形！
+    public static func upsampleHeightsFrom20K(
+        region: HistoricalRegion,
+        points: [(Double, Double)],
+        width: Double,
+        height: Double
+    ) -> [UInt8]? {
+        guard !points.isEmpty, points.count != 19_928 else { return nil }
+        ensureAtlasLoaded()
+        guard let srcHeights = bakedHeights(region: region, expectedCount: 19_928),
+              let grid = store.getReference20KGrid(),
+              grid.points.count == srcHeights.count else { return nil }
+
+        let sx = grid.width / max(1.0, width)
+        let sy = grid.height / max(1.0, height)
+        let cols = grid.cols, rows = grid.rows
+        let invW = Double(cols) / grid.width
+        let invH = Double(rows) / grid.height
+        let srcPts = grid.points
+        let buckets = grid.buckets
+
+        var out = [UInt8](repeating: 4, count: points.count)
+        for i in points.indices {
+            let rx = points[i].0 * sx
+            let ry = points[i].1 * sy
+            let gx = max(0, min(cols - 1, Int(rx * invW)))
+            let gy = max(0, min(rows - 1, Int(ry * invH)))
+
+            var i0 = -1, i1 = -1, i2 = -1
+            var d0 = Double.infinity, d1 = Double.infinity, d2 = Double.infinity
+
+            for radius in [1, 2, 4, 8] {
+                let x0 = max(0, gx - radius), x1 = min(cols - 1, gx + radius)
+                let y0 = max(0, gy - radius), y1 = min(rows - 1, gy + radius)
+                for by in y0...y1 {
+                    let rowOff = by * cols
+                    for bx in x0...x1 {
+                        for idx in buckets[rowOff + bx] {
+                            let dx = srcPts[idx].x - rx
+                            let dy = srcPts[idx].y - ry
+                            let d2v = dx * dx + dy * dy
+                            if d2v < d0 {
+                                d2 = d1; i2 = i1
+                                d1 = d0; i1 = i0
+                                d0 = d2v; i0 = idx
+                            } else if d2v < d1 {
+                                d2 = d1; i2 = i1
+                                d1 = d2v; i1 = idx
+                            } else if d2v < d2 {
+                                d2 = d2v; i2 = idx
+                            }
+                        }
+                    }
+                }
+                if i2 >= 0 { break }
+            }
+
+            if i0 < 0 { continue }
+            var landW = 0.0, seaW = 0.0
+            var landSum = 0.0, seaSum = 0.0
+            let cands: [(Int, Double)] = [(i0, d0), (i1, d1), (i2, d2)]
+            for (idx, distSq) in cands where idx >= 0 {
+                let w = 1.0 / (distSq + 0.35)
+                let h = Double(srcHeights[idx])
+                if h >= 20.0 {
+                    landW += w
+                    landSum += h * w
+                } else {
+                    seaW += w
+                    seaSum += h * w
+                }
+            }
+            if landW >= seaW && landW > 0 {
+                let avg = Int((landSum / landW).rounded())
+                out[i] = UInt8(max(20, min(100, avg)))
+            } else if seaW > 0 {
+                let avg = Int((seaSum / seaW).rounded())
+                out[i] = UInt8(max(0, min(19, avg)))
+            } else {
+                out[i] = srcHeights[i0]
+            }
+        }
+        return out
+    }
+
+    /// v38.7.0：将内置 20K 1:10m 权威历史剧本国界与人口密度掩膜无损上采样至 60K / 120K 高精网格，
+    /// 彻底消灭旧版热更包错位/缺失时回落测地线 Voronoi 导致四边被截成大片空白无人区！
+    public static func upsampleScenarioGISFrom20K(
+        id: String,
+        region: HistoricalRegion,
+        points: [(Double, Double)],
+        targetElevations: [Int],
+        width: Double,
+        height: Double
+    ) -> BakedScenarioGIS? {
+        guard !points.isEmpty, points.count == targetElevations.count, points.count != 19_928 else { return nil }
+        ensureAtlasLoaded()
+        guard let src = bakedScenarioGIS(id: id, expectedCount: 19_928),
+              let grid = store.getReference20KGrid(),
+              grid.points.count == src.ownerMask.count else { return nil }
+
+        let sx = grid.width / max(1.0, width)
+        let sy = grid.height / max(1.0, height)
+        let cols = grid.cols, rows = grid.rows
+        let invW = Double(cols) / grid.width
+        let invH = Double(rows) / grid.height
+        let srcPts = grid.points
+        let buckets = grid.buckets
+        let srcOwners = src.ownerMask
+        let srcPop = src.popDensity
+
+        var outMask = [Int8](repeating: -1, count: points.count)
+        var outPop = [UInt8](repeating: 0, count: points.count)
+
+        for i in points.indices {
+            guard targetElevations[i] >= 20 else { continue }
+            let rx = points[i].0 * sx
+            let ry = points[i].1 * sy
+            let gx = max(0, min(cols - 1, Int(rx * invW)))
+            let gy = max(0, min(rows - 1, Int(ry * invH)))
+
+            var bestIdx = -1
+            var bestD = Double.infinity
+            for radius in [1, 2, 4, 8, 16] {
+                let x0 = max(0, gx - radius), x1 = min(cols - 1, gx + radius)
+                let y0 = max(0, gy - radius), y1 = min(rows - 1, gy + radius)
+                for by in y0...y1 {
+                    let rowOff = by * cols
+                    for bx in x0...x1 {
+                        for idx in buckets[rowOff + bx] where srcOwners[idx] != -1 {
+                            let dx = srcPts[idx].x - rx
+                            let dy = srcPts[idx].y - ry
+                            let d2v = dx * dx + dy * dy
+                            if d2v < bestD {
+                                bestD = d2v
+                                bestIdx = idx
+                            }
+                        }
+                    }
+                }
+                if bestIdx >= 0 { break }
+            }
+            if bestIdx < 0 {
+                for idx in srcOwners.indices where srcOwners[idx] != -1 {
+                    let dx = srcPts[idx].x - rx
+                    let dy = srcPts[idx].y - ry
+                    let d2v = dx * dx + dy * dy
+                    if d2v < bestD {
+                        bestD = d2v
+                        bestIdx = idx
+                    }
+                }
+            }
+            if bestIdx >= 0 {
+                outMask[i] = srcOwners[bestIdx]
+                outPop[i] = bestIdx < srcPop.count ? srcPop[bestIdx] : 80
+            }
+        }
+        return BakedScenarioGIS(
+            id: src.id,
+            region: region.rawValue,
+            nationCount: src.nationCount,
+            ownerMask: outMask,
+            popDensity: outPop
+        )
     }
 
     private static func readUInt16LE(_ bytes: [UInt8], at offset: inout Int) -> UInt16? {
@@ -853,6 +1081,10 @@ public enum HistoricalBasemaps {
         }
         if let baked = bakedHeights(region: region, expectedCount: points.count) {
             return baked
+        }
+        if points.count != 19_928,
+           let upsampled = upsampleHeightsFrom20K(region: region, points: points, width: width, height: height) {
+            return upsampled
         }
         let geom = geometry(for: region)
         let f = frame(region: region, width: width, height: height)

@@ -137,7 +137,12 @@ final class V9OverhaulTests: XCTestCase {
             for (i, c) in counts.enumerated() {
                 XCTAssertGreaterThanOrEqual(c, 6, "\(sc.id) 国家 \(sc.nations[i].id) 领土过小（\(c) 格）")
             }
-            XCTAssertGreaterThan(wastelandCount, 100, "\(sc.id) 应包含真实剧本外无人之地（实际 \(wastelandCount) 格）")
+            let fullTheaterEdgeFilled: Set<String> = ["china_1931", "ww2_asia_1941"]
+            if fullTheaterEdgeFilled.contains(sc.id) {
+                XCTAssertLessThan(wastelandCount, 50, "\(sc.id) 全幅战区地图边缘应涂满，不应残留大片未涂色无人区（实际 \(wastelandCount) 格）")
+            } else {
+                XCTAssertGreaterThan(wastelandCount, 100, "\(sc.id) 应包含真实剧本外无人之地（实际 \(wastelandCount) 格）")
+            }
         }
 
         // 实机端到端生成含无人之地的典型历史剧本（1936 欧洲 + 1560 日本战国 + 208 三国），验证无人之地彻底独立于州郡与行军图之外
@@ -201,5 +206,64 @@ final class V9OverhaulTests: XCTestCase {
         let classicReforms = Regimes.reforms(for: HistoricalEra.current(engSg.run))
         XCTAssertTrue(classicReforms.contains { $0.id == "keju" }, "古典剧本应包含科举取士")
         XCTAssertFalse(classicReforms.contains { $0.id == "econ_war" }, "古典剧本不应出现现代战时经济")
+    }
+
+    // MARK: - 4. v38.7.0 高精 60K/120K 实景底图上采样校验（杜绝旧热更包失效时回退粗多边形与边缘未涂满）
+
+    func testHighResUpsamplingPreservesRealChina1931Detail() throws {
+        defer { cleanup() }
+        let inputs = try loadInputsAndAtlas()
+        let doc20 = inputs.document
+        HistoricalBasemaps.registerReference20KPoints(doc20.points, width: doc20.width, height: doc20.height)
+        XCTAssertTrue(HistoricalBasemaps.hasReference20KPoints())
+
+        guard let sc918 = HistoricalScenarios.scenario(id: "china_1931"),
+              let base20 = HistoricalBasemaps.bakedHeights(region: .china, expectedCount: doc20.points.count) else {
+            XCTFail("缺少 china_1931 基准 20K 底图")
+            return
+        }
+
+        // 构造 60,000 点规则抖动高精网格（模拟 60K 档位但热更包旧版被拦截的场景）
+        let cols = 300, rows = 200
+        var pts60 = [(Double, Double)]()
+        pts60.reserveCapacity(cols * rows)
+        for ry in 0..<rows {
+            for rx in 0..<cols {
+                let px = (Double(rx) + 0.5) * (doc20.width / Double(cols))
+                let py = (Double(ry) + 0.5) * (doc20.height / Double(rows))
+                pts60.append((px, py))
+            }
+        }
+
+        let upHeights = HistoricalBasemaps.generateHeights(region: .china, points: pts60, width: doc20.width, height: doc20.height)
+        XCTAssertEqual(upHeights.count, pts60.count)
+        let landRatio20 = Double(base20.filter { $0 >= 20 }.count) / Double(base20.count)
+        let landRatio60 = Double(upHeights.filter { $0 >= 20 }.count) / Double(upHeights.count)
+        XCTAssertEqual(landRatio60, landRatio20, accuracy: 0.03, "60K 上采样海岸线陆海比应与 1:10m 20K 基准一致（实际 \(landRatio60) vs \(landRatio20)）")
+
+        let elevs60 = upHeights.map(Int.init)
+        guard let upGIS = HistoricalBasemaps.upsampleScenarioGISFrom20K(
+            id: sc918.id,
+            region: sc918.region,
+            points: pts60,
+            targetElevations: elevs60,
+            width: doc20.width,
+            height: doc20.height
+        ) else {
+            XCTFail("60K china_1931 GIS 上采样返回 nil")
+            return
+        }
+        XCTAssertEqual(upGIS.nationCount, sc918.nations.count)
+        var counts = [Int](repeating: 0, count: sc918.nations.count)
+        var wl = 0
+        for o in upGIS.ownerMask {
+            if o == -2 { wl += 1 }
+            else if o >= 0 && Int(o) < counts.count { counts[Int(o)] += 1 }
+        }
+        let landTotal = elevs60.filter { $0 >= 20 }.count
+        XCTAssertLessThan(Double(wl) / Double(max(1, landTotal)), 0.005, "60K 九一八全幅地图边缘应涂满（无人区占比过高：\(wl)/\(landTotal)）")
+        for (i, c) in counts.enumerated() {
+            XCTAssertGreaterThanOrEqual(c, 15, "60K 九一八国家 \(sc918.nations[i].id) 领土格数不足：\(c)")
+        }
     }
 }

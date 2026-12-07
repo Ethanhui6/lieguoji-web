@@ -4038,7 +4038,7 @@ public enum HistoricalScenarios {
         provinceCount: 360,
         nations: [
             HistoricalNationSpec(
-                id: "roc", name: "中华民国国民政府", shortName: "国", color: "#2B6CB0",
+                id: "roc", name: "中华民国国民政府", shortName: "国", color: "#2E6DA4",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "presidential",
                 capitalLon: 118.8, capitalLat: 32.1, capitalName: "南京",
                 anchors: [
@@ -4062,7 +4062,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Stubborn", "IronFist", "Diplomatic"]
             ),
             HistoricalNationSpec(
-                id: "northeast", name: "东北政务委员会", shortName: "奉", color: "#5C7BA6",
+                id: "northeast", name: "东北政务委员会", shortName: "奉", color: "#7C6899",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
                 capitalLon: 123.43, capitalLat: 41.80, capitalName: "沈阳",
                 anchors: [
@@ -5047,7 +5047,7 @@ public enum HistoricalScenarios {
         provinceCount: 320,
         nations: [
             HistoricalNationSpec(
-                id: "roc", name: "中华民国国民政府", shortName: "国", color: "#2B6CB0",
+                id: "roc", name: "中华民国国民政府", shortName: "国", color: "#2E6DA4",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "presidential",
                 capitalLon: 106.5, capitalLat: 29.5, capitalName: "重庆",
                 anchors: [

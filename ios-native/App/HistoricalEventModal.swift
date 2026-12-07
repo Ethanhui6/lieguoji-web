@@ -974,7 +974,7 @@ struct HistoricalEventModalOverlay: View {
                 }
                 .padding(.horizontal, 11)
                 .padding(.top, 10)
-                .frame(maxHeight: .infinity, alignment: .top)
+                .frame(height: height, alignment: .top)
             }
 
             VStack(alignment: .leading, spacing: 3) {
@@ -1082,6 +1082,7 @@ struct HistoricalEventModalOverlay: View {
                                 .monospacedDigit()
                                 .foregroundStyle(Theme.ink2)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                         }
                     }
                 }
@@ -1112,6 +1113,7 @@ struct HistoricalEventModalOverlay: View {
                                 .monospacedDigit()
                                 .foregroundStyle(Theme.ink2)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                         }
                     }
                 }
@@ -1142,8 +1144,8 @@ struct HistoricalEventModalOverlay: View {
         var segs: [String] = []
         if troops > 0 { segs.append("\(Names.wan(troops))兵") }
         if prov > 0 { segs.append("\(prov)州") }
-        if ic > 0 { segs.append("工业 \(ic)") }
-        return segs.joined(separator: " · ")
+        if ic > 0 { segs.append("工\(ic)") }
+        return segs.joined(separator: "·")
     }
 
     // MARK: - 4. 史实叙事与已生效后果区（抉择模式去冗余，直达核心分支）

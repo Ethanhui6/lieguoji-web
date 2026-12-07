@@ -415,4 +415,154 @@ public enum HistoricalChronicleAtlas {
             r.regimes.chronicleLastDay = JS(day)
         }
     }
+
+    // MARK: - 5. v38.6.2 一键导出《列国编年史》Markdown / 纯文本长卷（M7）
+
+    /// 将当前世界的纪年概况、列国综合排行、世界政权谱系树、行省大区、蝴蝶效应分支与历史大事记导出为结构化 Markdown 长卷。
+    public static func exportMarkdownChronicle(_ r: JS, worldTitle: String = "列国纪", maxEvents: Int = 200) -> String {
+        let day = r.world.day.safeOptionalInt ?? 0
+        let year = HistoricalEra.displayYear(r)
+        let month = max(1, min(12, r.life.currentDate.month.safeOptionalInt ?? 1))
+        let dom = max(1, min(31, r.life.currentDate.day.safeOptionalInt ?? 1))
+        let yearLabel = year < 0 ? "公元前 \(-year) 年" : "公元 \(year) 年"
+        let era = HistoricalEra.current(r)
+
+        var provCount = [String: Int]()
+        var provCtrl = [String: String]()
+        for p in r.world.provinces.asArray {
+            let pid = p.fieldString("id")
+            let ctrl = p.fieldString("controller")
+            provCtrl[pid] = ctrl
+            if !ctrl.isEmpty { provCount[ctrl, default: 0] += 1 }
+        }
+        var popByNation = [String: Int]()
+        if !r.world.statecraft.isNull && !r.world.statecraft.provinces.isNull {
+            for sp in r.world.statecraft.provinces.asArray {
+                let pid = sp.fieldString("provinceId")
+                if let ctrl = provCtrl[pid], !ctrl.isEmpty {
+                    popByNation[ctrl, default: 0] += Int(max(0, sp.fieldNumber("population")).rounded())
+                }
+            }
+        }
+        var troopsByNation = [String: Int]()
+        for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" {
+            troopsByNation[a.fieldString("nationId"), default: 0] += Int(a.fieldNumber("troops").rounded())
+        }
+
+        var lines = [String]()
+        lines.append("# \(worldTitle) · 列国编年史")
+        lines.append("")
+        lines.append("- **当前纪年**：\(yearLabel) \(month) 月 \(dom) 日（第 \(day) 推演日）")
+        lines.append("- **历史时代**：\(era.title)")
+        if !r.regimes.isNull, let modTitle = r.regimes.activeCultureModTitle.optionalString, !modTitle.isEmpty {
+            lines.append("- **已载入文化包**：\(modTitle)")
+        }
+
+        struct RankRow { let id: String; let name: String; let provs: Int; let pop: Int; let troops: Int; let gold: Int; let ideology: String }
+        var rows = [RankRow]()
+        for n in r.world.nations.asArray {
+            let nid = n.fieldString("id")
+            let pc = provCount[nid] ?? 0
+            guard pc > 0 else { continue }
+            let gold = Int((r.finance.isNull ? 0.0 : (r.finance.nations[nid].gold.optionalNumber ?? 0.0)).rounded())
+            rows.append(RankRow(
+                id: nid,
+                name: n.name.optionalString ?? nid,
+                provs: pc,
+                pop: popByNation[nid] ?? 0,
+                troops: troopsByNation[nid] ?? 0,
+                gold: gold,
+                ideology: IdeologySystem.current(r, nationId: nid).label
+            ))
+        }
+        rows.sort { a, b in
+            if a.provs != b.provs { return a.provs > b.provs }
+            if a.pop != b.pop { return a.pop > b.pop }
+            return a.id < b.id
+        }
+        lines.append("- **存续政权**：\(rows.count) 国 · **全图州郡**：\(r.world.provinces.length) 州")
+        lines.append("")
+
+        lines.append("## 一、列国版图与国力榜")
+        lines.append("")
+        lines.append("| 名次 | 国家 | 意识形态 | 州郡 | 人口 | 现役兵力 | 国库 |")
+        lines.append("|---:|---|---|---:|---:|---:|---:|")
+        for (idx, row) in rows.prefix(40).enumerated() {
+            lines.append("| \(idx + 1) | \(row.name) | \(row.ideology) | \(row.provs) | \(row.pop) | \(row.troops) | \(row.gold) |")
+        }
+        lines.append("")
+
+        // 行省大区概览（如有）
+        let districts = DistrictTopology.all(r)
+        if !districts.isEmpty {
+            lines.append("## 二、行省大区与战区编组")
+            lines.append("")
+            for d in districts {
+                let st = DistrictTopology.evaluateStats(r, district: d)
+                lines.append("- **\(d.name)**（\(d.doctrine.label)）：\(st.provinceCount) 州 · 人口 \(st.totalPopulation) · 驻军 \(st.stationedTroops) · 工业 \(st.totalIndustryIC)")
+            }
+            lines.append("")
+        }
+
+        // 世界政权谱系树
+        if !r.regimes.isNull && !r.regimes.genealogy.isNull && r.regimes.genealogy.objectCount > 0 {
+            lines.append("## 三、王朝兴亡与政权谱系")
+            lines.append("")
+            for nid in r.regimes.genealogy.objectKeys.sorted() {
+                let g = r.regimes.genealogy[nid]
+                let gName = g.name.optionalString ?? nid
+                let fy = g.foundedYear.safeOptionalInt ?? year
+                let peak = g.peakProvinces.safeOptionalInt ?? 0
+                let status: String
+                if let ey = g.endedYear.safeOptionalInt {
+                    status = "立国 \(fy) → 亡于 \(ey)（极盛 \(peak) 州）"
+                } else {
+                    status = "立国 \(fy) 至今（极盛 \(peak) 州）"
+                }
+                lines.append("- **\(gName)**：\(status)")
+            }
+            lines.append("")
+        }
+
+        // 蝴蝶效应逆转史实记录
+        if !r.regimes.isNull && !r.regimes.butterflyEvents.isNull && r.regimes.butterflyEvents.objectCount > 0 {
+            lines.append("## 四、逆转史实 · 蝴蝶效应分支")
+            lines.append("")
+            for eid in r.regimes.butterflyEvents.objectKeys.sorted() {
+                let rec = r.regimes.butterflyEvents[eid]
+                let bDay = rec.day.safeOptionalInt ?? 0
+                let bTitle = rec.title.optionalString ?? eid
+                lines.append("- 第 \(bDay) 日：\(bTitle)")
+            }
+            lines.append("")
+        }
+
+        // 大事编年
+        lines.append("## 五、历代大事记")
+        lines.append("")
+        let rawEvents = (!r.world.events.isNull && r.world.events.isArray) ? r.world.events.asArray : []
+        let cap = max(1, min(1000, maxEvents))
+        let slice = rawEvents.suffix(cap)
+        if slice.isEmpty {
+            lines.append("（暂无重大战报与诏令记录）")
+        } else {
+            for ev in slice {
+                let text = ev.text.optionalString ?? ev.title.optionalString ?? ""
+                guard !text.isEmpty else { continue }
+                let evDay = ev.day.safeOptionalInt ?? 0
+                let kind = ev.kind.optionalString ?? "event"
+                lines.append("- [第 \(evDay) 日 · \(kind)] \(text)")
+            }
+        }
+        lines.append("")
+        return lines.joined(separator: "\n")
+    }
+
+    /// 导出无 Markdown 符号的纯文本《列国编年史》（便于直接粘贴至视频文案/文游/备忘录）。
+    public static func exportPlainTextChronicle(_ r: JS, worldTitle: String = "列国纪", maxEvents: Int = 200) -> String {
+        exportMarkdownChronicle(r, worldTitle: worldTitle, maxEvents: maxEvents)
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "## ", with: "")
+            .replacingOccurrences(of: "# ", with: "")
+    }
 }

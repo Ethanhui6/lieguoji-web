@@ -2309,6 +2309,131 @@ actor NativeHost {
     func setPlayerNation(_ nation: Int) async -> (ok: Bool, reason: String, state: Data?) {
         await command("setPlayerNation", ["n": nation])
     }
+
+    // MARK: - v38.6.1 / v38.6.2 第四战役 FMS 热门 MOD 精华与沙盘工具桥接（全 Sendable 零跨 Actor 泄漏）
+
+    func exportChronicleMarkdown(worldTitle: String, maxEvents: Int = 200) -> String? {
+        guard let engine = service.engine else { return nil }
+        return HistoricalChronicleAtlas.exportMarkdownChronicle(engine.run, worldTitle: worldTitle, maxEvents: maxEvents)
+    }
+
+    func exportChroniclePlainText(worldTitle: String, maxEvents: Int = 200) -> String? {
+        guard let engine = service.engine else { return nil }
+        return HistoricalChronicleAtlas.exportPlainTextChronicle(engine.run, worldTitle: worldTitle, maxEvents: maxEvents)
+    }
+
+    func evaluateDirectorSpotlight(
+        mode: DirectorCameraEngine.Mode,
+        followedNationId: String?,
+        previous: DirectorCameraEngine.SpotlightTarget?
+    ) -> DirectorCameraEngine.SpotlightTarget? {
+        guard let engine = service.engine else { return nil }
+        return DirectorCameraEngine.evaluateSpotlight(engine.run, mode: mode, followedNationId: followedNationId, previous: previous)
+    }
+
+    func upsertCustomUnitTemplate(scope: String, template: CustomUnitTemplates.SlotTemplate) -> Bool {
+        guard let engine = service.engine else { return false }
+        let ok = CustomUnitTemplates.upsert(engine.run, scope: scope, template: template)
+        if ok { invalidateReadCache() }
+        return ok
+    }
+
+    func applyCustomUnitPreset(scope: String, presetId: String) -> Bool {
+        guard let engine = service.engine else { return false }
+        let ok = CustomUnitTemplates.applyPreset(engine.run, scope: scope, presetId: presetId)
+        if ok { invalidateReadCache() }
+        return ok
+    }
+
+    func upsertDistrict(_ district: DistrictTopology.District) -> Bool {
+        guard let engine = service.engine else { return false }
+        let ok = DistrictTopology.upsert(engine.run, district: district)
+        if ok { invalidateReadCache() }
+        return ok
+    }
+
+    func autoPartitionDistricts(nationId: String, maxDistricts: Int = 4) -> [DistrictTopology.District] {
+        guard let engine = service.engine else { return [] }
+        let created = DistrictTopology.autoPartitionNation(engine.run, nationId: nationId, maxDistricts: maxDistricts)
+        if !created.isEmpty { invalidateReadCache() }
+        return created
+    }
+
+    func districtStats() -> [DistrictTopology.DistrictStats] {
+        guard let engine = service.engine else { return [] }
+        return DistrictTopology.all(engine.run).map { DistrictTopology.evaluateStats(engine.run, district: $0) }
+    }
+
+    func setNationIdeology(nationId: String, ideology: IdeologySystem.Ideology) -> Bool {
+        guard let engine = service.engine else { return false }
+        IdeologySystem.set(engine.run, nationId: nationId, ideology: ideology)
+        invalidateReadCache()
+        return true
+    }
+
+    func registerAndGrantCustomSpirit(nationId: String, spec: NationalSpirits.Spec, durationDays: Int = 0) -> Bool {
+        guard let engine = service.engine else { return false }
+        NationalSpirits.registerCustomSpec(engine.run, spec: spec)
+        NationalSpirits.grant(engine.run, nationId: nationId, spiritId: spec.id, durationDays: durationDays)
+        invalidateReadCache()
+        return true
+    }
+
+    func applyCultureModPack(_ pack: CultureModPack, seed: String = "mod") -> (renamedNations: Int, renamedCities: Int, installedSpirits: Int)? {
+        guard let engine = service.engine else { return nil }
+        let out = CultureModPack.applyToWorld(engine.run, pack: pack, seed: seed)
+        invalidateReadCache()
+        return out
+    }
+
+    func godForceWar(attacker: String, defender: String) -> GodPowersEngine.ActionResult? {
+        guard let engine = service.engine else { return nil }
+        let res = GodPowersEngine.forceDeclareWar(engine.run, attacker: attacker, defender: defender)
+        if res.ok { invalidateReadCache() }
+        return res
+    }
+
+    func godForcePeace(nationA: String, nationB: String, keepOccupied: Bool = true) -> GodPowersEngine.ActionResult? {
+        guard let engine = service.engine else { return nil }
+        let res = GodPowersEngine.forcePeace(engine.run, nationA: nationA, nationB: nationB, keepOccupied: keepOccupied)
+        if res.ok { invalidateReadCache() }
+        return res
+    }
+
+    func godForceAlliance(nationA: String, nationB: String) -> GodPowersEngine.ActionResult? {
+        guard let engine = service.engine else { return nil }
+        let res = GodPowersEngine.forceAlliance(engine.run, nationA: nationA, nationB: nationB)
+        if res.ok { invalidateReadCache() }
+        return res
+    }
+
+    func godTransferProvinces(_ provinceIds: [String], to nationId: String) -> GodPowersEngine.ActionResult? {
+        guard let engine = service.engine else { return nil }
+        let res = GodPowersEngine.transferProvinces(engine.run, provinceIds: provinceIds, to: nationId)
+        if res.ok { invalidateReadCache() }
+        return res
+    }
+
+    func godAnnexNation(annexer: String, victim: String) -> GodPowersEngine.ActionResult? {
+        guard let engine = service.engine else { return nil }
+        let res = GodPowersEngine.annexNation(engine.run, annexer: annexer, victim: victim)
+        if res.ok { invalidateReadCache() }
+        return res
+    }
+
+    func godInstallPuppet(overlord: String, vassal: String, tributeRate: Double = 0.18) -> GodPowersEngine.ActionResult? {
+        guard let engine = service.engine else { return nil }
+        let res = GodPowersEngine.installPuppet(engine.run, overlord: overlord, vassal: vassal, tributeRate: tributeRate)
+        if res.ok { invalidateReadCache() }
+        return res
+    }
+
+    func godTriggerDisaster(_ kind: GodPowersEngine.DisasterKind, centerProvinceId: String?, radius: Int = 1, months: Int = 6) -> GodPowersEngine.ActionResult? {
+        guard let engine = service.engine else { return nil }
+        let res = GodPowersEngine.triggerDisaster(engine.run, kind: kind, centerProvinceId: centerProvinceId, radius: radius, months: months)
+        if res.ok { invalidateReadCache() }
+        return res
+    }
 }
 
 /// A channel to LieguojiServer: direct full-duplex TCP (LAN / Cloud VPS), persistent WebSocket Push relay, or HTTP/2 fallback.

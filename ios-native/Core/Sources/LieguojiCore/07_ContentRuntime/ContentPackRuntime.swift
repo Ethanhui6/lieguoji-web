@@ -69,6 +69,7 @@ public enum ContentPackRuntime {
     private static var cachedEvents: (core: [HistoricalEvents.EventSpec], v23: [HistoricalEvents.EventSpec])? = nil
     private static var cachedRosters: [String: [HistoricalNationRoster]]? = nil
     private static var modRosterOverrides: [String: [HistoricalNationRoster]] = [:]
+    private static var modCulturePacks: [String: CultureModPack] = [:]
     private static var installedModList: [InstalledModInfo] = []
 
     /// 注册额外的内容包目录（如 App 沙盒热更目录、玩家 Mod 目录或单元测试自定义目录）。
@@ -345,6 +346,24 @@ public enum ContentPackRuntime {
             recordInstalledMod(info)
             return (true, res.reason, info)
 
+        case CultureModPack.lgcpKind:
+            guard let pack = try? JSONDecoder().decode(CultureModPack.self, from: decoded.jsonData),
+                  !pack.packId.isEmpty else {
+                return (false, "文化命名包 JSON 解析失败或缺少 packId。", nil)
+            }
+            lock.lock()
+            modCulturePacks[pack.packId] = pack
+            lock.unlock()
+            let items = pack.nationNames.count + pack.surnames.count + pack.cityNames.count + pack.customUnits.count + pack.customSpirits.count
+            let info = InstalledModInfo(
+                packId: pack.packId,
+                kind: CultureModPack.lgcpKind,
+                sha256Hex: decoded.header.sha256Hex,
+                itemCount: items
+            )
+            recordInstalledMod(info)
+            return (true, "已载入文化命名包「\(pack.title)」（含 \(items) 项词条/编制）。", info)
+
         default:
             return (false, "暂不支持的内容包类型：\(decoded.header.kind)", nil)
         }
@@ -357,9 +376,17 @@ public enum ContentPackRuntime {
         lock.unlock()
     }
 
+    public static func installedCulturePacks() -> [CultureModPack] {
+        lock.lock()
+        let list = modCulturePacks.keys.sorted().compactMap { modCulturePacks[$0] }
+        lock.unlock()
+        return list
+    }
+
     public static func resetModPacks() {
         lock.lock()
         modRosterOverrides.removeAll()
+        modCulturePacks.removeAll()
         installedModList.removeAll()
         lock.unlock()
         HistoricalEvents.resetExternalEvents()

@@ -1435,4 +1435,89 @@ public enum MapChartImporter {
         }
         return "新城"
     }
+
+    // MARK: - v38.6.2 手绘/PNG 转标准舆图去噪与海岸平滑增强（M9）
+
+    /// 清除栅格归属图中的微小孤立噪点连通域（像素数 `< minComponentPixels`），自动并入接触边最长的邻接大区（或海洋 `-1`）。
+    public static func denoiseSmallComponents(
+        _ input: [Int16],
+        width: Int,
+        height: Int,
+        minComponentPixels: Int = 6
+    ) -> [Int16] {
+        let total = width * height
+        guard width >= 3, height >= 3, input.count == total, minComponentPixels > 1 else { return input }
+        var out = input
+        var visited = [UInt8](repeating: 0, count: total)
+        var queue = [Int]()
+        var comp = [Int]()
+        let dirs = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+
+        for start in 0..<total where visited[start] == 0 {
+            let label = out[start]
+            visited[start] = 1
+            queue.removeAll(keepingCapacity: true)
+            comp.removeAll(keepingCapacity: true)
+            queue.append(start)
+            var head = 0
+            var borderCounts = [Int16: Int]()
+            while head < queue.count {
+                let idx = queue[head]; head += 1
+                comp.append(idx)
+                let x = idx % width, y = idx / width
+                for (dx, dy) in dirs {
+                    let nx = x + dx, ny = y + dy
+                    guard nx >= 0 && nx < width && ny >= 0 && ny < height else { continue }
+                    let nIdx = ny * width + nx
+                    let nLab = out[nIdx]
+                    if nLab == label {
+                        if visited[nIdx] == 0 {
+                            visited[nIdx] = 1
+                            queue.append(nIdx)
+                        }
+                    } else {
+                        borderCounts[nLab, default: 0] += 1
+                    }
+                }
+            }
+            if comp.count < minComponentPixels,
+               let bestNeighbor = borderCounts.sorted(by: { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }).first?.key {
+                for idx in comp { out[idx] = bestNeighbor }
+            }
+        }
+        return out
+    }
+
+    /// 对手绘 PNG 的 8 邻域海岸线执行温和多数滤波，消除 1 像素锯齿与孤立水点。
+    public static func smoothCoastalMask(_ input: [Int16], width: Int, height: Int, passes: Int = 1) -> [Int16] {
+        let total = width * height
+        guard width >= 3, height >= 3, input.count == total, passes > 0 else { return input }
+        var cur = input
+        for _ in 0..<min(4, passes) {
+            var next = cur
+            for y in 1..<(height - 1) {
+                for x in 1..<(width - 1) {
+                    let idx = y * width + x
+                    let c = cur[idx]
+                    var seaCount = 0
+                    var landCounts = [Int16: Int]()
+                    for dy in -1...1 {
+                        for dx in -1...1 where !(dx == 0 && dy == 0) {
+                            let v = cur[(y + dy) * width + (x + dx)]
+                            if v < 0 { seaCount += 1 }
+                            else { landCounts[v, default: 0] += 1 }
+                        }
+                    }
+                    if c >= 0 && seaCount >= 6 {
+                        next[idx] = -1
+                    } else if c < 0 && seaCount <= 2,
+                              let bestLand = landCounts.sorted(by: { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }).first?.key {
+                        next[idx] = bestLand
+                    }
+                }
+            }
+            cur = next
+        }
+        return cur
+    }
 }

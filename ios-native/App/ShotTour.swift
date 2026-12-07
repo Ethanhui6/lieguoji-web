@@ -387,8 +387,21 @@ enum ShotTour {
         }
         let after = await model.native.save()
         let engineDay = await model.native.localDayForTour() ?? -1
-        let frozen = stable >= 3 && !model.playing && day == engineDay && model.state?.day == day
-            && before != nil && before == after
+        // v38.6.2：SaveFormatV4（LGC4）文件头包含真实落盘毫秒时间戳 savedAtUnixMs，
+        // 校验冻结世界时比对确定性世界负载（staticsHash / day / dynamicPayload / staticsPayload），消除墙钟差异误报。
+        let sameWorld: Bool = {
+            guard let b = before, let a = after else { return false }
+            if b == a { return true }
+            if SaveFormatV4.isLGC4(b), SaveFormatV4.isLGC4(a),
+               let db = try? SaveFormatV4.decode(b), let da = try? SaveFormatV4.decode(a) {
+                return db.header.day == da.header.day
+                    && db.header.staticsHash == da.header.staticsHash
+                    && db.dynamicPayload == da.dynamicPayload
+                    && db.staticsPayload == da.staticsPayload
+            }
+            return false
+        }()
+        let frozen = stable >= 3 && !model.playing && day == engineDay && model.state?.day == day && sameWorld
         let digest = before.map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() } ?? ""
         let report: [String: Any] = ["version": 1, "frozen": frozen, "day": day, "endDay": engineDay,
                                      "worldSHA256": digest, "panels": rows]

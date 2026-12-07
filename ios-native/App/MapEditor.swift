@@ -559,6 +559,47 @@ import LieguojiCore
         measureLand(); recompute()
     }
 
+    /// v38.6.2（M3）：海平面升降整活（`delta > 0` 上升淹没低地，`delta < 0` 下降露出海峡陆桥），自动入撤销栈并播报淹没/露出格数。
+    func applySeaLevelShift(_ delta: Int) {
+        pushTerrainUndo(heights)
+        let rep = GodPowersEngine.shiftSeaLevel(heights: heights, seaLevelDelta: delta)
+        heights = rep.heights
+        customProvinceCells = nil
+        if rep.delta > 0 {
+            message = "海平面上升 +\(rep.delta)：淹没 \(rep.submergedCells) 格低地（剩余陆地 \(rep.nextLandCells) 格）"
+        } else if rep.delta < 0 {
+            message = "海平面下降 \(rep.delta)：露出 \(rep.emergedCells) 格浅海陆桥（当前陆地 \(rep.nextLandCells) 格）"
+        }
+        GameFeel.shared.tap()
+        measureLand(); recompute()
+    }
+
+    /// v38.6.2（M3）：一键重算生态、气候与水系河网（保留当前陆海地形轮廓与撤销栈）。
+    func regenerateEcology() {
+        pushTerrainUndo(heights)
+        customProvinceCells = nil
+        measureLand()
+        recompute()
+        message = "已按当前地形重新生成生物群系、气候与水系河网"
+        GameFeel.shared.notify(.success)
+    }
+
+    /// v38.6.2（M3）：在地图中心或指定坐标炸出环形陨石坑与外缘山脊（支持撤销）。
+    func applyMeteorCrater(centerX: Float? = nil, centerY: Float? = nil, radius: Float = 85) {
+        let pts = inputs.grid.points
+        guard pts.count == heights.count, !pts.isEmpty else { return }
+        pushTerrainUndo(heights)
+        let xs = pts.map { Float($0.0) }
+        let ys = pts.map { Float($0.1) }
+        let cx = centerX ?? (map.width * 0.5)
+        let cy = centerY ?? (map.height * 0.5)
+        heights = GodPowersEngine.carveMeteorCrater(heights: heights, xs: xs, ys: ys, centerX: cx, centerY: cy, radius: radius)
+        customProvinceCells = nil
+        message = "天降陨石：已在目标区域凿出环形陨石湖与隆起山脊"
+        GameFeel.shared.notify(.warning)
+        measureLand(); recompute()
+    }
+
     func smoothWholeMap() {
         pushTerrainUndo(heights)
         var next = heights

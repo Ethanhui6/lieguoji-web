@@ -233,6 +233,8 @@ public final class EngineService {
         public var points: [[Double]]?
         /// v25.0.0：进程内零序列化直传 `GameState`（本机指令与单元测试可直接读取，不参与网络线协议）。
         public var gameState: GameState?
+        /// v38.7.5：进程内零 JSON/Base64 直传 `WorldMap`（仅本机 `adopt` 使用，不参与网络线协议）。
+        public var directMap: WorldMap?
         public init(ok: Bool = true, reason: String = "", data: Data? = nil) { self.ok = ok; self.reason = reason; self.data = data }
 
         public func header() -> Data {
@@ -594,7 +596,13 @@ public final class EngineService {
     /// 采用本机刚建好的世界（NativeCreation，不经 JSON），回复与 "open" 相同：首个状态与地图。
     public func adopt(_ e: NativeEngine) -> Reply {
         engine = e; lastOwners = []; lastNationSig = []; resetSlimStaticCache()
-        var r = Reply(data: state()); r.map = e.mapJSON; return r
+        var r = Reply(data: state())
+        if let dm = e.directMap {
+            r.directMap = dm
+        } else {
+            r.map = e.mapJSON
+        }
+        return r
     }
 
     /// Runs one request. `payload` carries the world for `open` and the catalogues for `catalogs`.

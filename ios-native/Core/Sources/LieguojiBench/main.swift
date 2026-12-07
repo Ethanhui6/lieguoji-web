@@ -102,6 +102,7 @@ func runScenarioAudit(cfg: BenchConfig, resources: URL) throws {
             fputs("LieguojiBench: unknown scenario '\(id)'\n", stderr)
             continue
         }
+        let t0 = Date()
         let report = try ScenarioBalanceAuditor.audit(
             scenario: sc,
             days: cfg.days,
@@ -109,7 +110,8 @@ func runScenarioAudit(cfg: BenchConfig, resources: URL) throws {
             route: "historical",
             inputs: inputs
         )
-        print(report.summaryLine)
+        let wallMs = Date().timeIntervalSince(t0) * 1000.0
+        print(String(format: "%@ wallMs=%.1f", report.summaryLine, wallMs))
     }
 }
 

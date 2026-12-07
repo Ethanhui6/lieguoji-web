@@ -1787,7 +1787,7 @@ actor NativeHost {
         return x
     }
 
-    typealias Made = (map: Data?, state: Data, revision: UInt64, cityCount: Int)
+    typealias Made = (map: Data?, directMap: WorldMap?, state: Data, revision: UInt64, cityCount: Int)
     func create(_ options: NativeCreation.Options, world: Int, progress: @escaping @Sendable (String) -> Void) async throws -> Made {
         guard let revision = advances.replaceWorld(world: world) else { throw EngineError.message("世界已经切换，忽略旧的建世界请求") }
         let x = try Self.loadCreationInputs()
@@ -1824,7 +1824,7 @@ actor NativeHost {
             worldSyncedToRemote = true
         }
         invalidateReadCache()
-        return (r.map, r.data ?? Data(), revision, built.cityCount)
+        return (r.map, r.directMap, r.data ?? Data(), revision, built.cityCount)
     }
 
     private func syncCreatedWorldToRemoteInBackground(expectedWorldId: String, expectedRevision: UInt64) async {

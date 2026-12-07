@@ -81,8 +81,8 @@ public enum OpeningGovernment {
     }
 
     /// terrainContext, finance cells (cellBiomes, seaNeighbor) and upperCombat provinces, keyed by province id in world order.
-    public static func provinceGeography(_ d: TerrainDocument, elevations h: [Int], provinces: [JS], scale: Double) -> (terrain: JS, cells: [String: JS], combat: JS, order: [String]) {
-        let ids = Climate.surface(d, elevations: h).ids
+    public static func provinceGeography(_ d: TerrainDocument, elevations h: [Int], provinces: [JS], scale: Double, surface known: Climate.Surface? = nil) -> (terrain: JS, cells: [String: JS], combat: JS, order: [String]) {
+        let ids = (known ?? Climate.surface(d, elevations: h)).ids
         let groups = scan(d, elevations: h, ids: ids, provinces: provinces, scale: scale)
         let terrain = JS.object(); terrain.version = JS(1); terrain.algorithm = JS("clipped-face-biome-area-v1")
         let tp = JS.object(), combat = JS.object(); var cells = [String: JS]()
@@ -175,7 +175,7 @@ extension OpeningGovernment {
 
     /// attachGovernment47 without the army positions (part 3). Mutates `r` (world, statecraft, armies,
     /// events) and adds units, tactics, upperCombat, finance, economy, destiny and governmentOpening.
-    public static func attach(_ r: JS, terrain: JS, cells: [String: JS], combat: JS) {
+    public static func attach(_ r: JS, terrain: JS, cells: [String: JS], combat: JS, skipFoundingArmies: Bool = false) {
         let w = r.world, seed = w.custom.seed.asString
         let upper = JS.object(); upper.version = JS(1); upper.initialization = JS("native-combat-web-inputs-v1")
         let un = JS.object()
@@ -200,9 +200,16 @@ extension OpeningGovernment {
         }
         // initialEconomy47 (every nation on terrain choice).
         let economy = JS.object(); economy.version = JS(1); economy.rule = JS("terrain-or-player-livelihood-v1"); economy.revision = JS(0)
+        var ownedProvsByNation = [String: [JS]]()
+        for p in w.provinces.asArray {
+            let ctrl = p.controller.asString
+            if ctrl == p.legalOwner.asString {
+                ownedProvsByNation[ctrl, default: []].append(p)
+            }
+        }
         let en = JS.object()
         for n in w.nations.asArray {
-            let id = n.id.asString, ids = w.provinces.asArray.filter { $0.controller.asString == id && $0.legalOwner.asString == id }.map(\.id.asString)
+            let id = n.id.asString, ids = (ownedProvsByNation[id] ?? []).map(\.id.asString)
             let o = JS.object(); o.ethnic = JS(livelihood(ids, cells)); o.source = JS("terrain-start"); o.provinceIds = .array(ids.map { JS($0) }); en[id] = o
         }
         economy.nations = en
@@ -211,35 +218,58 @@ extension OpeningGovernment {
         let tactics = JS.object(); tactics.version = JS(1); tactics.nextArmyId = JS(1); tactics.seed = JS(147901); tactics.rounds = .object(); tactics.unopposed = JS("takeover"); tactics.forces = .object()
         let mob = JS.object(); for n in w.nations.asArray { let m = JS.object(); m.lastMonth = .null; m.recent = .array(); mob[n.id.asString] = m }
         tactics.mobilizations = mob; r.tactics = tactics
-        var next = 1
-        for n in w.nations.asArray {
-            let id = n.id.asString
-            let land = w.provinces.asArray.filter { $0.controller.asString == id && $0.legalOwner.asString == id }
-            let target = land.isEmpty ? 0 : max(1, Int((Double(land.count) * f(2.0 / 3)).rounded(.down)))
-            var formed = 0, costs = 0
-            for p in land {
-                if formed >= target || w.armies.length >= 500 { break }
-                let pid = p.id.asString, d = data[pid]!
-                let pops = w.statecraft.provinces.asArray.map(\.population.asNumber).sorted(), mid = pops.count >> 1
-                let median = pops.count % 2 == 1 ? pops[mid] : (pops[mid - 1] + pops[mid]) / 2
-                let troops = Muster.legionStrength(d.population.asNumber, median: median), cost = Int((Double(troops) / 10).rounded(.toNearestOrAwayFromZero))
-                if d.population.asNumber < Double(cost) { continue }
-                let armyId = "force-\(next)"; next += 1
-                let unit = (next - 2) % 5
-                let name = (w.cities.asArray.first { $0.provinceId.asString == pid }?.name.asString ?? p.name.asString) + unitNames[unit]
-                let a = JS.object(); a.id = JS(armyId); a.name = JS(name); a.nationId = JS(id); a.provinceId = JS(pid); a.originId = JS(pid); a.troops = JS(troops)
-                a.morale = JS(80); a.supplies = JS(100); a.status = JS("idle"); a.route = .array(); a.progress = JS(0)
-                w.armies.push(a)
-                r.units[armyId] = JS(unitKeys[unit])
-                let force = JS.object(); force.homeId = JS(pid); force.kind = JS("regular"); force.fullStrength = JS(troops); tactics.forces[armyId] = force
-                d.population = JS(d.population.asNumber - Double(cost)); formed += 1; costs += cost
-                let rc = JS.object(); rc.armyId = JS(armyId); rc.nationId = JS(id); rc.homeId = JS(pid); rc.troops = JS(troops); rc.populationCost = JS(cost); opening.recruitments.push(rc)
-                tactics.nextArmyId = JS(next)
+        if !skipFoundingArmies {
+            var cityNameByPid = [String: String]()
+            for c in w.cities.asArray {
+                let cpid = c.provinceId.asString
+                if cityNameByPid[cpid] == nil { cityNameByPid[cpid] = c.name.asString }
             }
-            if formed > 0 {
-                let e = JS.object(); e.id = w.nextEventId.clone(); w.nextEventId = JS(w.nextEventId.asNumber + 1); e.day = JS(0); e.kind = JS("system")
-                e.text = JS("\(n.name.asString)新编\(formed)支常备军"); e.reason = JS("按领土三分之二目标与故乡编制征集；显示兵力为内部值×10，本次扣内部人口\(costs)。粮储未扣；持续供给仍按网页经济结算。")
-                w.events.push(e); let all = w.events.asArray; if all.count > 160 { w.events = .array(Array(all.suffix(160))) }
+            var sortedPops = w.statecraft.provinces.asArray.map(\.population.asNumber).sorted()
+            func lowerBound(_ a: [Double], _ x: Double) -> Int {
+                var lo = 0, hi = a.count
+                while lo < hi {
+                    let mid = (lo + hi) >> 1
+                    if a[mid] < x { lo = mid + 1 } else { hi = mid }
+                }
+                return lo
+            }
+            var next = 1
+            for n in w.nations.asArray {
+                let id = n.id.asString
+                let land = ownedProvsByNation[id] ?? []
+                let target = land.isEmpty ? 0 : max(1, Int((Double(land.count) * f(2.0 / 3)).rounded(.down)))
+                var formed = 0, costs = 0
+                for p in land {
+                    if formed >= target || w.armies.length >= 500 { break }
+                    let pid = p.id.asString, d = data[pid]!
+                    let mid = sortedPops.count >> 1
+                    let median = sortedPops.count % 2 == 1 ? sortedPops[mid] : (sortedPops[mid - 1] + sortedPops[mid]) / 2
+                    let oldPop = d.population.asNumber
+                    let troops = Muster.legionStrength(oldPop, median: median), cost = Int((Double(troops) / 10).rounded(.toNearestOrAwayFromZero))
+                    if oldPop < Double(cost) { continue }
+                    let armyId = "force-\(next)"; next += 1
+                    let unit = (next - 2) % 5
+                    let name = (cityNameByPid[pid] ?? p.name.asString) + unitNames[unit]
+                    let a = JS.object(); a.id = JS(armyId); a.name = JS(name); a.nationId = JS(id); a.provinceId = JS(pid); a.originId = JS(pid); a.troops = JS(troops)
+                    a.morale = JS(80); a.supplies = JS(100); a.status = JS("idle"); a.route = .array(); a.progress = JS(0)
+                    w.armies.push(a)
+                    r.units[armyId] = JS(unitKeys[unit])
+                    let force = JS.object(); force.homeId = JS(pid); force.kind = JS("regular"); force.fullStrength = JS(troops); tactics.forces[armyId] = force
+                    let newPop = oldPop - Double(cost)
+                    d.population = JS(newPop); formed += 1; costs += cost
+                    let rmIdx = lowerBound(sortedPops, oldPop)
+                    if rmIdx < sortedPops.count && sortedPops[rmIdx] == oldPop {
+                        sortedPops.remove(at: rmIdx)
+                        sortedPops.insert(newPop, at: lowerBound(sortedPops, newPop))
+                    }
+                    let rc = JS.object(); rc.armyId = JS(armyId); rc.nationId = JS(id); rc.homeId = JS(pid); rc.troops = JS(troops); rc.populationCost = JS(cost); opening.recruitments.push(rc)
+                    tactics.nextArmyId = JS(next)
+                }
+                if formed > 0 {
+                    let e = JS.object(); e.id = w.nextEventId.clone(); w.nextEventId = JS(w.nextEventId.asNumber + 1); e.day = JS(0); e.kind = JS("system")
+                    e.text = JS("\(n.name.asString)新编\(formed)支常备军"); e.reason = JS("按领土三分之二目标与故乡编制征集；显示兵力为内部值×10，本次扣内部人口\(costs)。粮储未扣；持续供给仍按网页经济结算。")
+                    w.events.push(e); let all = w.events.asArray; if all.count > 160 { w.events = .array(Array(all.suffix(160))) }
+                }
             }
         }
         for a in w.armies.asArray { let o = JS.object(); o.base = JS(1.25); o.initializedTick = JS(0); upper.armies[a.id.asString] = o }

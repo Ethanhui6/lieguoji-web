@@ -73,16 +73,26 @@ public enum CreationStatics {
     }
 
     /// nativeStatics（不含 labelGrid 与 map）。`r` 为建好海陆编制后的整局。
-    public static func build(_ r: JS, _ d: TerrainDocument, elevations: [Int], sea: SeaGraph, travel g: CreationGeography.Graph, wastelandCells: [Bool]? = nil) -> JS {
+    public static func build(_ r: JS, _ d: TerrainDocument, elevations: [Int], sea: SeaGraph, travel g: CreationGeography.Graph, wastelandCells: [Bool]? = nil, precomputedCellProvinces: [Int]? = nil) -> JS {
+        buildWithBinary(r, d, elevations: elevations, sea: sea, travel: g, wastelandCells: wastelandCells, precomputedCellProvinces: precomputedCellProvinces).statics
+    }
+
+    /// v38.7.5：同步返回原始 `travelBinary`（`Data`），供进程内直接构造 `TravelGraph`，跳过重复 Base64 解码。
+    static func buildWithBinary(_ r: JS, _ d: TerrainDocument, elevations: [Int], sea: SeaGraph, travel g: CreationGeography.Graph, wastelandCells: [Bool]? = nil, precomputedCellProvinces: [Int]? = nil) -> (statics: JS, travelBinary: Data) {
         let w = r.world, provinces = w.provinces.asArray, scale = r.scale.asNumber
         var provinceIndex = [String: Int](); for (i, p) in provinces.enumerated() { provinceIndex[p.id.asString] = i }
         let ctx = r.terrainContext.provinces, cities = w.cities.asArray
-        let targets = provinces.map { p -> TravelPoint in let v = cities.first { $0.provinceId.asString == p.id.asString }?.position ?? p.center; return TravelPoint(x: v.x.asNumber, y: v.y.asNumber) }
+        var cityPosByProvince = [String: JS]()
+        for c in cities {
+            let pid = c.provinceId.asString
+            if cityPosByProvince[pid] == nil { cityPosByProvince[pid] = c.position }
+        }
+        let targets = provinces.map { p -> TravelPoint in let v = cityPosByProvince[p.id.asString] ?? p.center; return TravelPoint(x: v.x.asNumber, y: v.y.asNumber) }
         let faces = r.forceSpeed.biomePolicy.optionalString == "native-biome-face-v1" ? r.forceSpeed.faceBiomes.asArray.map { UInt8($0.asInt) } : []
         let bin = CreationGeography.travelBinary(g, scale: scale, mountain: provinces.map { ctx[$0.id.asString].mountain.isTruthy },
                                                  plateau: provinces.map { ctx[$0.id.asString].plateau.isTruthy }, targets: targets, faceBiomes: faces)
-        // borders：nativeFilterProvinceCells53 的外缘邻格所属辖区。
-        let owners = cellProvinces(d, elevations: elevations, provinces: provinces, scale: scale, wastelandCells: wastelandCells)
+        // borders：nativeFilterProvinceCells53 的外缘邻格所属辖区（复用预计算 cellProvinces 避免全网格重复点在多边形内判定）。
+        let owners = precomputedCellProvinces ?? cellProvinces(d, elevations: elevations, provinces: provinces, scale: scale, wastelandCells: wastelandCells)
         var cellsOf = [[Int]](repeating: [], count: provinces.count)
         for (cell, o) in owners.enumerated() where o >= 0 { cellsOf[o].append(cell) }
         let borders = JS.array()
@@ -106,7 +116,7 @@ public enum CreationStatics {
         let ports = sites.map { s -> JS in let c = sea.nodes[s.anchor.asInt]!.center; return .array([s.id.clone(), s.provinceId.clone(), s.anchor.clone(), JS(c.x), JS(c.y)]) }
         let seaObject = JS.object(); seaObject.components = .array(components.map { JS($0) }); seaObject.ports = .array(ports)
         o.sea = seaObject
-        return o
+        return (o, bin)
     }
 
     /// diplomacyStatic：陆地辖区（编号 1…）与水域辖区的邻接、位置，陆地辖区的陆邻与相接海块。

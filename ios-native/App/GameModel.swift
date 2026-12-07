@@ -2069,7 +2069,9 @@ import LieguojiCore
     /// 先启用云端调校与本作规则（NameVariety / NationColors / 兵种 / 叛乱模式），再将最终国名与国色写入 WorldMap，
     /// 保证开卷前后的国家名称与颜色 100% 统一，绝不中途跳变。
     private func decodeFinalNative(_ made: NativeHost.Made, epoch: Int, prepareLayers: Bool, rebelMode: String? = nil) async throws -> (world: WorldMap, state: GameState, layers: MapLayers.Prepared?) {
-        guard let mapData = made.map else { throw EngineError.message("新世界缺少地图") }
+        guard made.directMap != nil || made.map != nil else { throw EngineError.message("新世界缺少地图") }
+        let directMap = made.directMap
+        let mapData = made.map
         nativeRevision = made.revision
         await applyCloud()
         try checkWorld(epoch)
@@ -2085,10 +2087,17 @@ import LieguojiCore
         try checkWorld(epoch)
         return try await Task.detached(priority: .userInitiated) { () throws -> (WorldMap, GameState, MapLayers.Prepared?) in
             try autoreleasepool {
-                struct Saved: Decodable { let bin: String; let meta: WorldMeta }
-                let m = try JSONDecoder().decode(Saved.self, from: mapData)
-                guard let bin = Data(base64Encoded: m.bin) else { throw EngineError.message("地图数据损坏") }
-                var world = try WorldMap(binary: bin, meta: m.meta)
+                var world: WorldMap
+                if let direct = directMap {
+                    world = direct
+                } else if let mapData {
+                    struct Saved: Decodable { let bin: String; let meta: WorldMeta }
+                    let m = try JSONDecoder().decode(Saved.self, from: mapData)
+                    guard let bin = Data(base64Encoded: m.bin) else { throw EngineError.message("地图数据损坏") }
+                    world = try WorldMap(binary: bin, meta: m.meta)
+                } else {
+                    throw EngineError.message("新世界缺少地图")
+                }
                 let finalState: GameState
                 if let directSt = EngineService.takeDirectState(finalStateData) { finalState = directSt }
                 else if let binSt = BinaryStateWire.decode(finalStateData) { finalState = binSt }

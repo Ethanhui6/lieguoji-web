@@ -22,6 +22,8 @@ public final class NativeEngine {
     }
     /// v13.0.0：直接持有的二进制行军图（避免 LGC2 编解码再绕道 48 MB Base64 JSON）。
     var travelGraph: TravelGraph?
+    /// v38.7.5：进程内直传的已解码地图对象（跳过 `adopt` 阶段 8–24MB JSON/Base64 往返）。
+    public var directMap: WorldMap?
     private var cachedStaticsHash: String?
     /// v25.0.0：LZ4 压缩态静态几何块缓存（云端 LGST v2 / 本机含图 LGST v3，仅 ~4–5MB RAM，将自动存盘耗时直降 80%+ 且零 66MB JSON 峰值！）。
     private var cachedComputeStaticsCompressed: (data: Data, isCompressed: Bool)?
@@ -198,10 +200,14 @@ public final class NativeEngine {
     /// A run whose statics are already installed (module tests).
     init(run: JS) { self.run = run; statics = .object() }
     /// 纯 Swift 建好的新世界（NativeCreation.generate）。
-    public convenience init(created world: NativeCreation.World) throws { try self.init(created: world.run, statics: world.statics) }
+    public convenience init(created world: NativeCreation.World) throws {
+        try self.init(created: world.run, statics: world.statics, travelGraph: world.travelGraph, directMap: world.directWorldMap)
+    }
     /// 建新世界：Swift 刚生成的整局与静态几何（NativeCreation）。
-    init(created run: JS, statics: JS) throws {
+    init(created run: JS, statics: JS, travelGraph: TravelGraph? = nil, directMap: WorldMap? = nil) throws {
         self.run = run; self.statics = statics
+        self.travelGraph = travelGraph
+        self.directMap = directMap
         UnitKinds.enabled = false
         DeclarationEngine.temper = nil; DeclarationEngine.pact = nil; DeclarationEngine.opinionBias = nil; DeclarationEngine.stance = nil; ArmyAutonomy.temper = nil
         try install()
@@ -237,6 +243,7 @@ public final class NativeEngine {
         let built = CreationMap.build(x, run: run, elevations: old.elevation.map(Int.init), seed: meta.seed.optionalString ?? "", template: meta.template.optionalString ?? "")
         let map = JS.object(); map.bin = built.map.bin; map.meta = meta
         statics.map = map
+        directMap = nil
         cachedStaticsHash = nil
         cachedComputeStaticsCompressed = nil
         cachedFullStaticsCompressed = nil

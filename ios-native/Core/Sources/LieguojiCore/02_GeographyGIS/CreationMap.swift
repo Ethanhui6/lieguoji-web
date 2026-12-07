@@ -39,10 +39,15 @@ public enum CreationMap {
 
     /// originalClimate + originalBiomeIds：格网自身的降水、气温与河流，按原作 Biomes.define 定群系。
     /// 历史剧本模式下（`historicalRegion != nil && != .custom`）叠加真实大河流域冲积平原水源，避免尼罗河谷/长江/莱茵河流域误判荒漠。
-    static func biomes(_ x: Inputs, elevations h: [Int], historicalRegion: HistoricalRegion? = nil, realisticHydrology: Climate.Hydrology? = nil) -> (ids: [UInt8], paths: [[Int]]) {
+    static func biomes(_ x: Inputs, elevations h: [Int], historicalRegion: HistoricalRegion? = nil, realisticHydrology: Climate.Hydrology? = nil, precomputedGrid: (temperature: [Int8], precipitation: [UInt8])? = nil) -> (ids: [UInt8], paths: [[Int]]) {
         let g = x.grid, d = x.document
-        let heights = h.map { UInt8(min(100, max(0, $0))) }
-        let climate = Climate.grid(heights, g.cellsX, g.cellsY)
+        let climate: (temperature: [Int8], precipitation: [UInt8])
+        if let precomputedGrid {
+            climate = precomputedGrid
+        } else {
+            let heights = h.map { UInt8(min(100, max(0, $0))) }
+            climate = Climate.grid(heights, g.cellsX, g.cellsY)
+        }
         let useRealRivers = (historicalRegion != nil && historicalRegion != .custom)
         let useHydro = (!useRealRivers && realisticHydrology != nil)
         let rivers: Climate.Rivers? = (useRealRivers || useHydro) ? nil : Climate.rivers(points: d.points, triangles: d.triangles, neighbors: g.neighbors, h, climate.precipitation)
@@ -727,9 +732,27 @@ public enum CreationMap {
 
     /// buildWorldMap：`{bin, meta}`（bin 为 base64）与格子所属辖区（labelGrid 用）。
     public static func build(_ x: Inputs, run r: JS, elevations h: [Int], seed: String, template: String, historicalRegion: HistoricalRegion? = nil, wastelandCells: [Bool]? = nil, realisticHydrology: Climate.Hydrology? = nil) -> (map: JS, cells: [Int]) {
+        let res = buildWithDirect(x, run: r, elevations: h, seed: seed, template: template, historicalRegion: historicalRegion, wastelandCells: wastelandCells, realisticHydrology: realisticHydrology, wantDirectWorldMap: false)
+        return (res.map, res.cells)
+    }
+
+    /// v38.7.5：复用预计算 `cellProvinces` / `gridClimate` 并直接由内存二进制构造 `WorldMap`，消除 8–24MB JSON/Base64 往返。
+    static func buildWithDirect(
+        _ x: Inputs,
+        run r: JS,
+        elevations h: [Int],
+        seed: String,
+        template: String,
+        historicalRegion: HistoricalRegion? = nil,
+        wastelandCells: [Bool]? = nil,
+        realisticHydrology: Climate.Hydrology? = nil,
+        precomputedCellProvinces: [Int]? = nil,
+        precomputedGrid: (temperature: [Int8], precipitation: [UInt8])? = nil,
+        wantDirectWorldMap: Bool = true
+    ) -> (map: JS, cells: [Int], worldMap: WorldMap?) {
         let g = x.grid, w = r.world, sc = r.scale.asNumber
-        let province = CreationStatics.cellProvinces(x.document, elevations: h, provinces: w.provinces.asArray, scale: sc, wastelandCells: wastelandCells)
-        let (ids, paths) = biomes(x, elevations: h, historicalRegion: historicalRegion, realisticHydrology: realisticHydrology)
+        let province = precomputedCellProvinces ?? CreationStatics.cellProvinces(x.document, elevations: h, provinces: w.provinces.asArray, scale: sc, wastelandCells: wastelandCells)
+        let (ids, paths) = biomes(x, elevations: h, historicalRegion: historicalRegion, realisticHydrology: realisticHydrology, precomputedGrid: precomputedGrid)
         let rgb = biomeRGB(g, ids)
         let coastSegments = coast(x, elevations: h)
         let hiRes = h.count > 25_000
@@ -806,6 +829,11 @@ public enum CreationMap {
                                                                       ("fontMax", JS(b.fontMax)), ("fontMin", JS(b.fontMin))]) })
         }
         func object(_ pairs: [(String, JS)]) -> JS { CreationForces.object(pairs) }
+        var cityIndexById = [String: Int]()
+        for (idx, c) in cities.enumerated() {
+            let cid = c.id.asString
+            if cityIndexById[cid] == nil { cityIndexById[cid] = idx }
+        }
         let meta = object([
             ("format", JS("lieguoji-native-world")), ("version", JS(1)), ("seed", JS(seed)), ("template", JS(template)), ("grid", JS("20k")),
             ("provinces", .array(provinces.map { p in object([("id", p.id.clone()), ("name", p.name.clone()), ("x", JS(p.center.x.asNumber / sc)), ("y", JS(p.center.y.asNumber / sc)),
@@ -813,7 +841,7 @@ public enum CreationMap {
             ("nations", .array(nations.map { n in
                 let color = nationColor(n), id = n.id.asString, civ = r.civilization.nations[id]
                 return object([("id", n.id.clone()), ("name", n.name.clone()), ("color", JS(color)), ("line", JS(NativeEngine.stateLineColor(color))),
-                               ("capital", JS(cities.firstIndex { $0.id.asString == n.capitalId.asString } ?? -1)), ("culture", civ.cultureId.clone()), ("polity", civ.polity.clone()),
+                               ("capital", JS(cityIndexById[n.capitalId.asString] ?? -1)), ("culture", civ.cultureId.clone()), ("polity", civ.polity.clone()),
                                ("religion", civ.religionId.clone())]) })),
             ("labels", labelsJS),
             ("parchment", { let pw = 249.3 / worldPerMap, ph = 137.2 / worldPerMap
@@ -823,7 +851,14 @@ public enum CreationMap {
                                                         ("province", JS(provinceIndex[c.provinceId.asString] ?? -1))]) })),
             ("source", .object()),
         ])
-        return (object([("bin", JS(out.base64EncodedString())), ("meta", meta)]), province)
+        let directWorld: WorldMap?
+        if wantDirectWorldMap,
+           let decodedMeta = try? JSONDecoder().decode(WorldMeta.self, from: meta.jsonData(reserveCapacity: 65_536)) {
+            directWorld = try? WorldMap(binary: out, meta: decodedMeta)
+        } else {
+            directWorld = nil
+        }
+        return (object([("bin", JS(out.base64EncodedString())), ("meta", meta)]), province, directWorld)
     }
 
     /// nativeWorld 的 labelGrid：格网列数、站点坐标与每格陆地辖区（海为 −1）。

@@ -69,10 +69,11 @@ final class V384PureValueMultiCoreTests: XCTestCase {
     func testBatchParallelCorridorPathfindingBitExactParityAndBoundedLRU() throws {
         defer { cleanup() }
         let engine = try makeTestEngine(seed: "v384-path", scenarioId: "china_1931", enableApp: true)
-        guard let bridge = Armies.bridge else {
-            return XCTFail("missing TravelGraph bridge")
-        }
-        let g = bridge.graph
+        withExtendedLifetime(engine) {
+            guard let bridge = Armies.bridge else {
+                return XCTFail("missing TravelGraph bridge")
+            }
+            let g = bridge.graph
         let pCount = g.provinceNeighbors.count
         XCTAssertGreaterThan(pCount, 24)
 
@@ -125,9 +126,10 @@ final class V384PureValueMultiCoreTests: XCTestCase {
             }
         }
 
-        let stats = g.flowCacheStats()
-        XCTAssertLessThanOrEqual(stats.flows, 512, "流场缓存必须受双代 LRU 严格封顶")
-        XCTAssertLessThanOrEqual(stats.routes, 4096, "路线缓存必须受双代 LRU 严格封顶")
+            let stats = g.flowCacheStats()
+            XCTAssertLessThanOrEqual(stats.flows, 512, "流场缓存必须受双代 LRU 严格封顶")
+            XCTAssertLessThanOrEqual(stats.routes, 4096, "路线缓存必须受双代 LRU 严格封顶")
+        }
     }
 
     // MARK: - 38.3.3 AuthoritativeWorldKernel Split-Sync & Instant Invalidation
@@ -293,6 +295,12 @@ final class V384PureValueMultiCoreTests: XCTestCase {
         XCTAssertEqual(multiCoreState.owners, singleCoreState.owners, "多核与单核推进 20 日后全图领土归属必须 100% 逐位一致")
         XCTAssertEqual(multiCoreState.armies, singleCoreState.armies, "多核与单核推进 20 日后全部军团状态/坐标/兵力/航路契约必须 100% 一致")
         XCTAssertEqual(multiCoreState.nations, singleCoreState.nations, "多核与单核推进 20 日后全部国家人口/财政/兵力/外交必须 100% 一致")
+
+        // 回归锁死：从甲午 1894 切换至无开局战事的九一八 1931 时，驻沪第十九路军与中央教导总队必须准确落位本土且零误合围
+        for name in ["驻沪第十九路军", "中央教导总队"] {
+            let army = try XCTUnwrap(singleCoreState.armies.first(where: { $0.name == name }), "缺少开局战略驻军 \(name)")
+            XCTAssertNil(army.encircled, "\(name) 切剧本后必须落位本国实控州，严禁因残留 homeCells 被瞬移至境外误判合围")
+        }
     }
 
     // MARK: - 38.4.0 Protocol Alignment

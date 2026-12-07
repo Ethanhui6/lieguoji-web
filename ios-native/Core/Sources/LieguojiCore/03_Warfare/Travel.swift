@@ -434,7 +434,7 @@ public struct TravelGraph: Sendable {
 
         // Phase B: 多核确定性并行解算每条未命中细粒度走廊路线（只读共享图与流场快照 + 线程私有 PathScratch）
         let readOnlyFlows = existingFlows
-        let solved = ParallelEngine.deterministicMap(jobs, minItems: 2) { _, job -> (nodes: [Int], cost: Double)? in
+        let solved = ParallelEngine.deterministicMap(jobs, minItems: 3) { _, job -> (nodes: [Int], cost: Double)? in
             let req = job.req
             let allowTable = job.allowTable
             let start = req.start, end = req.end, terrainCost = req.terrainCost
@@ -481,13 +481,11 @@ public struct TravelGraph: Sendable {
                 ?? path0WithScratch(scratch, from: start, to: end, allowSea: false, canEnterProvince: { _ in false }, embark: nil, aStar: true, seaRate: 1, terrainCost: terrainCost, corridorGen: 0, allowTable: allowTable)
         }
 
-        // 按确定性顺序一次性批量写入 FlowFieldStore（单次加锁）
+        // 按确定性顺序一次性批量写入 FlowFieldStore（单次加锁；仅写精确路径不捏造近似后缀，确保 100% 顺序无关逐位一致！）
         var batchStore = [(FlowFieldStore.RouteKey, (nodes: [Int], cost: Double)?, Bool)]()
         batchStore.reserveCapacity(jobs.count)
         for i in 0..<jobs.count {
-            let val = solved[i]
-            let isFallbackSmall = !(pCount > 24 && !isSea(jobs[i].req.start) && !isSea(jobs[i].req.end))
-            batchStore.append((jobs[i].key, val, val != nil && !isFallbackSmall))
+            batchStore.append((jobs[i].key, solved[i], false))
         }
         flowStore.storeRoutesBatch(batchStore)
         return jobs.count

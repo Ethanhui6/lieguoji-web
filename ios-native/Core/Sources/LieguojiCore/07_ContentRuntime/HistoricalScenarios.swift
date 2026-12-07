@@ -1981,11 +1981,6 @@ public enum HistoricalScenarios {
                 }
             }
         }
-        // v38.4.5 九一八开局预置日本海军第三舰队面向长江口/东海的前沿战备态势
-        if scenario.id == "china_1931",
-           let jp = HistoricalEvents.nationId(r, specId: "japan") {
-            HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "上海", ships: 8, fleetName: "帝国海军第三舰队")
-        }
     }
 
     /// v9.0.0：为一战/二战/冷战剧本的真实国家预置开局 HOI4 级经济动员、征兵、贸易、治理体制与国家专属专项国策。
@@ -2137,6 +2132,10 @@ public enum HistoricalScenarios {
             // v18.1.0 史实校准：1931 年九一八前夕东北军十余万精锐主力驻防关内平津，关外奉吉黑仅余留守守备旅，而关东军沿南满铁路蓄谋已久重兵压境！
             deploy("northeast", cityHint: "沈阳/长春/锦州", troops: 14000, name: "东北边防军关外留守旅")
             deploy("japan", cityHint: "旅大/平壤/汉城", troops: 34000, name: "日本关东军先遣突击师团")
+            // v38.4.0：在本局真实 Naval.sea 挂载完毕后预置日本海军第三舰队面向长江口/东海的前沿战备态势（冷启动与切剧本均 100% 稳定生效）
+            if let jp = specIdToNationId["japan"] {
+                HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "上海", ships: 8, fleetName: "帝国海军第三舰队")
+            }
         case "napoleon_1812":
             deploy("france", cityHint: "华沙/柯尼斯堡/维尔纽斯", troops: 34000, name: "法兰西大军团先锋军")
             deploy("russia", cityHint: "莫斯科/斯摩棱斯克", troops: 30000, name: "俄罗斯帝国西部第一集团军")

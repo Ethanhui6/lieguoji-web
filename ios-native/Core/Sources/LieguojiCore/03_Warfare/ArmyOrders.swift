@@ -989,9 +989,9 @@ public enum ArmyOrders {
             alliedOf[nation] = out
             return out
         }
-        // v38.3.2：App 模式多核批量寻路预热——在串行发令循环前一次性搜集本批所有军机/驻防同陆块陆路请求，
-        // 交由 `TravelGraph.precomputeCorridorsBatch` 跨 CPU 核心并行算完并按确定性键序入库，随后主循环 O(1) 直接命中缓存！
-        if UnitKinds.enabled && r.regimes.enabled.isTruthy && ids.count >= 2 && ParallelEngine.coreCount >= 2 {
+        // v38.3.2：App 模式多核批量寻路预热——仅对本批确实即将触发寻路的待命/改道同陆块军团搜集请求，
+        // 跳过行军中无需改道的部队与投机次选目标，交由 `TravelGraph.precomputeCorridorsBatch` 多核并行算完后主循环 O(1) 命中！
+        if UnitKinds.enabled && r.regimes.enabled.isTruthy && ids.count >= 3 && ParallelEngine.coreCount >= 2 {
             let originalPaths = !r.originalArmy47.isNull && r.originalArmy47.paths.optionalNumber == 1
             let reorgActiveObj = r.reorganization.active
             let hasReorgActive = !reorgActiveObj.isNull && reorgActiveObj.objectCount > 0
@@ -1007,17 +1007,29 @@ public enum ArmyOrders {
                 let row = state.armies[id]
                 if tick < row.nextTick.asInt { continue }
                 let nation = a.fieldString("nationId")
+                let nationIdx = soaNationIdx[nation] ?? -1
                 let startCell = here.cell
                 guard startCell >= 0 && startCell < g.count && !g.isSea(startCell) && geo.cellFeature.indices.contains(startCell) else { continue }
                 let startFeat = geo.cellFeature[startCell]
                 let hereProvIdx = (startCell < gProvs.count) ? Int(gProvs[startCell]) : -1
+                // 已身处敌境时先由主循环按撤退/攻城判定，不投机预寻路
+                if hereProvIdx >= 0 && hereProvIdx < pCount && nationIdx >= 0 && batchSoA.isAtWar(nationIdx, Int(soaProvCtrl[hereProvIdx])) {
+                    continue
+                }
+
+                let ongoing = here.travel.fieldString("status") == "moving"
+                let curTargetStr = row.optFieldString("targetId")
+                let curTargetIdx = curTargetStr.flatMap { provinceAt[$0] }
+                let duty = plans[nation]?[id]
+                if ongoing {
+                    // 行军中的部队绝大多数会在主循环保留既有路线（line 1187），仅在军机明确召回改道时才预热新路
+                    guard let d = duty, d.replaces(target: curTargetIdx, decision: row.fieldString("decision")) else { continue }
+                }
 
                 var targetProv: Int = -1
-                var fallbackProv: Int = -1
-                if let duty = plans[nation]?[id] {
-                    if case .stage(let at, let goal) = duty {
+                if let duty {
+                    if case .stage(let at, _) = duty {
                         targetProv = at
-                        fallbackProv = goal
                     } else {
                         targetProv = duty.province
                     }
@@ -1027,25 +1039,19 @@ public enum ArmyOrders {
                     }
                 }
                 guard targetProv >= 0 && targetProv < pCount && targetProv != hereProvIdx else { continue }
+                if ongoing && curTargetStr == soaProvIds[targetProv] { continue }
                 let anchor: String? = {
                     guard originalPaths, let idx = provinceAt[a.fieldString("provinceId")], idx >= 0 && idx < pCount else { return nil }
                     let ci = Int(soaProvCtrl[idx])
                     return (ci >= 0 && ci < nCount) ? soaNationIds[ci] : provinceList[idx].fieldString("controller")
                 }()
                 let allowEntry = cachedTraverseTable(r, nation: nation, anchor: anchor, retreat: false, soa: batchSoA)
-                func enqueueIfLand(_ provIdx: Int) {
-                    guard provIdx >= 0 && provIdx < pCount && provIdx != hereProvIdx,
-                          let tc = g.targetCell(province: provIdx),
-                          tc != startCell && !g.isSea(tc) && geo.cellFeature.indices.contains(tc),
-                          geo.cellFeature[tc] == startFeat else { return }
-                    prepathReqs.append((TravelGraph.CorridorBatchRequest(start: startCell, end: tc, allowHash: allowEntry.hash, terrainCost: true), allowEntry.table))
-                }
-                enqueueIfLand(targetProv)
-                if fallbackProv >= 0 && fallbackProv != targetProv {
-                    enqueueIfLand(fallbackProv)
-                }
+                guard let tc = g.targetCell(province: targetProv),
+                      tc != startCell && !g.isSea(tc) && geo.cellFeature.indices.contains(tc),
+                      geo.cellFeature[tc] == startFeat else { continue }
+                prepathReqs.append((TravelGraph.CorridorBatchRequest(start: startCell, end: tc, allowHash: allowEntry.hash, terrainCost: true), allowEntry.table))
             }
-            if prepathReqs.count >= 2 {
+            if prepathReqs.count >= 3 {
                 Profile.measure("o.prepath") {
                     _ = g.precomputeCorridorsBatch(prepathReqs)
                 }

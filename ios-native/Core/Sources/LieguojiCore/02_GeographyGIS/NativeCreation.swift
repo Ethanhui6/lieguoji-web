@@ -184,6 +184,14 @@ public enum NativeCreation {
                 _ = try NativeEngine(created: r, statics: statics)
                 War26.install()
                 warEngine = Session.engine
+            } else {
+                // v38.4.0 根治跨剧本残留污染：即使开局无既成战事（如 china_1931 / ww2_eve_1936），
+                // 也必须在 applyDiplomacy（部署驻沪第十九路军/中央教导总队与海军前沿集结）前先挂载本局真实 homeCells 与 sea，
+                // 彻底杜绝冷启动漏刷或切剧本时误用上一局格号把精锐瞬移到境外合围！
+                Armies.homeCells = [:]
+                for (k, v) in statics.homeCells.objectEntries { Armies.homeCells[k] = v.asInt }
+                Naval.sea = statics.sea.isNull ? nil : Naval.Sea(statics.sea)
+                Naval.cellsCache = nil
             }
             HistoricalScenarios.applyDiplomacy(run: r, scenario: sc, engine: warEngine, route: o.historicalRoute)
             if !r.regimes.isNull {

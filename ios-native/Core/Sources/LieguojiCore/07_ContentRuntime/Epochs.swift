@@ -4,14 +4,14 @@ import Foundation
 extension Regimes {
     // MARK: 兵力悬殊
 
-    static var armyTotals: (world: ObjectIdentifier, day: Double, troops: [String: Double])?
+    static var armyTotals: (world: WeakBox<JS>, day: Double, troops: [String: Double])?
     /// A state's standing troops, counted once a day.
     static func troops(_ r: JS, _ id: String) -> Double {
-        let day = r.world.day.optionalNumber ?? 0, world = ObjectIdentifier(r)
-        if armyTotals?.world != world || armyTotals?.day != day {
+        let day = r.world.day.optionalNumber ?? 0
+        if armyTotals?.world.ref !== r || armyTotals?.day != day {
             var t = [String: Double]()
             for a in (r.world.armies.isNull ? [] : r.world.armies.asArray) { if let n = a.nationId.optionalString, let v = a.troops.optionalNumber, v > 0 { t[n, default: 0] += v } }
-            armyTotals = (world, day, t)
+            armyTotals = (WeakBox(r), day, t)
         }
         return armyTotals?.troops[id] ?? 0
     }

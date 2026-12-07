@@ -45,7 +45,8 @@ public enum War26 {
         let legacyReactors = r.regimes.isNull || r.regimes.nuclear.isNull ? 0.0 : max(0.0, r.regimes.nuclear[id].reactors.optionalNumber ?? 0.0)
         let reactors = max(Double(NuclearWarfare.reactors(r, nationId: id)), legacyReactors)
         let indCore: Double = pow(max(0.15, indIdx), 1.42) * 46.0
-        let indCash: Double = min(28.0, (income + 1.0).squareRoot() * 1.45) + min(10.0, (gold + 1.0).squareRoot() * 0.10)
+        let cashScale: Double = max(0.42, min(2.0, indIdx))
+        let indCash: Double = (min(56.0, log2(1.0 + income / 90.0) * 7.8) + min(24.0, log2(1.0 + gold / 1200.0) * 3.0)) * cashScale
         let industryScore: Double = indCore + indCash + reactors * 8.0
 
         // 2. 四线科技现代化水平（陆军/经济/治国/海军 1..6 级，平方阶梯体现科技代差）
@@ -186,7 +187,8 @@ public enum War26 {
             let legacyReactors = hasLegacyNuc ? max(0.0, r.regimes.nuclear[id].reactors.optionalNumber ?? 0.0) : 0.0
             let reactors = max(Double(NuclearWarfare.reactors(r, nationId: id)), legacyReactors)
             let indCore: Double = pow(max(0.15, indIdx), 1.42) * 46.0
-            let indCash: Double = min(28.0, (income + 1.0).squareRoot() * 1.45) + min(10.0, (gold + 1.0).squareRoot() * 0.10)
+            let cashScale: Double = max(0.42, min(2.0, indIdx))
+            let indCash: Double = (min(56.0, log2(1.0 + income / 90.0) * 7.8) + min(24.0, log2(1.0 + gold / 1200.0) * 3.0)) * cashScale
             let industryScore: Double = indCore + indCash + reactors * 8.0
 
             let tMil: Int = WorldDepth.techLevel(r, nation: id, branch: .military)

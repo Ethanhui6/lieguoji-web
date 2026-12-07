@@ -913,7 +913,11 @@ struct GameActionLabel: View {
         switch symbol {
         case "flag.2.crossed", "flag.2.crossed.fill": return .military
         case "map", "mountain.2", "mountain.2.fill", "globe.asia.australia": return .views
-        case "doc.text", "doc.text.fill", "scroll", "scroll.fill", "doc.text.magnifyingglass": return .diplomacy
+        case "doc.text", "doc.text.fill", "doc.text.magnifyingglass": return .diplomacy
+        case "scroll", "scroll.fill": return .edict
+        case "wand.and.stars": return .strategy
+        case "antenna.radiowaves.left.and.right": return .compass
+        case "icloud.and.arrow.up": return .export
         case "flag", "flag.fill": return .command
         case "house", "house.fill", "person.3", "person.3.fill", "person.3.sequence": return .house
         case "crown", "crown.fill": return .crown

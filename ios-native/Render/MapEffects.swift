@@ -387,7 +387,7 @@ final class EffectsView: UIView {
         strength.addSublayer(CALayer()); strength.addSublayer(CALayer()); root.addSublayer(strength)
 
         let badge = CATextLayer(); badge.name = "gapBadge"
-        badge.font = UIFont.systemFont(ofSize: 8.5, weight: .bold)
+        badge.font = UIFont(name: "TW-Kai-98_1", size: 9.0) ?? UIFont.systemFont(ofSize: 8.5, weight: .bold)
         badge.fontSize = 8.5; badge.alignmentMode = .center; badge.contentsScale = DisplayScreenMetrics.scale
         badge.foregroundColor = UIColor(red: 1.0, green: 0.95, blue: 0.80, alpha: 1).cgColor
         badge.backgroundColor = UIColor(red: 0.62, green: 0.14, blue: 0.10, alpha: 0.88).cgColor

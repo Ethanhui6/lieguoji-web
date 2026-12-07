@@ -182,7 +182,7 @@ final class BannerToastStore {
 @Observable
 final class MapOverlayStore {
     var activeModeRaw: String = "state"
-    var showStrategicFlows: Bool = true
+    var showStrategicFlows: Bool = false
     var maritimeEnabled: Bool = true
     var encircledArmyCount: Int = 0
     var activeTradeRouteCount: Int = 0

@@ -1016,15 +1016,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var items = [GPUAirInstance]()
         items.reserveCapacity(min(64, bases.count + sorties.count * 2))
 
-        // 1) 航程圈与雷达扫频：选中机场高亮展示；空战/军事图层展示全部主力机场；常规看海态下仅在有活跃空战时轻透呈现核心机场（最多 10 座，绝不糊图）
-        let showAllAmbient = emphasizeAir || !sorties.isEmpty
+        // 1) 航程圈与雷达扫频：仅在玩家选中含机场的州郡或切入军事/空战图层时显示，常规政局看海图绝不糊屏！
+        let showAllAmbient = emphasizeAir
         var emittedBases = 0
         for (idx, b) in bases.enumerated() {
             let isSel = (selectedProvince != nil && b.province == selectedProvince)
             if !isSel && !showAllAmbient { continue }
-            if !isSel && emittedBases >= (emphasizeAir ? 16 : 8) { continue }
+            if !isSel && emittedBases >= 12 { continue }
             guard b.pos.x.isFinite, b.pos.y.isFinite, b.rangeWorld.isFinite, b.rangeWorld > 4 else { continue }
-            let intensity: Float = isSel ? 0.95 : (emphasizeAir ? 0.78 : 0.44)
+            let intensity: Float = isSel ? 0.85 : 0.52
             items.append(GPUAirInstance(
                 p0: b.pos,
                 p1: SIMD2(b.rangeWorld, 0),
@@ -2854,7 +2854,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 ml.drawCities(encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size)
                 if stage >= 0.99 && showArmies && showTroopBadges && !lastEvaluatedSprites.isEmpty {
                     let iconPx = Float(Self.iconPoints(camera.scale, iconScale: Double(iconScale)))
-                    if iconPx >= 17.5 {
+                    if iconPx >= 14.5 {
                         var badges: [MetalLabelRenderer.TroopBadgeInput] = []
                         badges.reserveCapacity(min(lastEvaluatedSprites.count, 160))
                         let badgeVis = currentVisibleWorldRect(paddingMultiplier: 1.12)

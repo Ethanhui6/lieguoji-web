@@ -30,10 +30,8 @@ struct EditorialValueText: View {
         HStack(alignment: .firstTextBaseline, spacing: 1.5) {
             ForEach(Array(parts.enumerated()), id: \.offset) { _, seg in
                 if seg.isNum {
-                    Text(seg.text)
-                        .font(Theme.numeral(size))
+                    Self.tightNumText(seg.text, size: size)
                         .foregroundStyle(color)
-                        .monospacedDigit()
                 } else {
                     Text(seg.text)
                         .font(Theme.sans(max(11.5, size * 0.74), weight: .regular))
@@ -44,6 +42,23 @@ struct EditorialValueText: View {
         .lineLimit(1)
         .minimumScaleFactor(0.74)
         .fixedSize(horizontal: true, vertical: false)
+    }
+
+    /// 收紧 `TW-Kai.ttf` ASCII 小数点 `.`（`adv = 0.500em, lsb = 0.038em`）右侧多余空白，保持 100% 纯正楷体零混搭。
+    private static func tightNumText(_ s: String, size: CGFloat) -> Text {
+        let f = Theme.numeral(size)
+        guard s.contains(".") else { return Text(s).font(f) }
+        let pieces = s.split(separator: ".", omittingEmptySubsequences: false)
+        var acc = Text("")
+        for (i, piece) in pieces.enumerated() {
+            if i > 0 {
+                acc = acc + Text(".").font(f).kerning(-size * 0.25)
+            }
+            if !piece.isEmpty {
+                acc = acc + Text(String(piece)).font(f)
+            }
+        }
+        return acc
     }
 
     private struct Seg { let text: String; let isNum: Bool }

@@ -31,7 +31,7 @@ extension GameModel {
     /// 建世界耗时（CI 巡游写到 Documents/founding-time.json，含同一世界用网页引擎建的对照耗时）。
     func noteFounding(_ path: String, _ seconds: Double, cityCount: Int?, error: String?) {
         lastFounding = (path, seconds)
-        guard ShotTour.on else { return }
+        guard ShotTour.on, !ShotTour.capturingScenario else { return }
         let docDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
         let url = docDir.appendingPathComponent("founding-time.json")
         var o = (try? JSONSerialization.jsonObject(with: Data(contentsOf: url))) as? [String: Any] ?? [:]

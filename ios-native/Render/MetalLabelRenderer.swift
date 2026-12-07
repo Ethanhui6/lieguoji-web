@@ -1299,18 +1299,29 @@ final class MetalLabelRenderer {
         viewport: CGSize,
         iconPixels: Float
     ) {
-        guard revealAlpha > 0.95, !items.isEmpty, camera.scale >= 0.48 else { return }
+        guard revealAlpha > 0.95, !items.isEmpty, camera.scale >= 0.36 else { return }
         scratchVerts.removeAll(keepingCapacity: true)
         let scale = Float(camera.scale)
         let halfW = Float(viewport.width) * 0.5 / max(0.001, scale) + 60
         let halfH = Float(viewport.height) * 0.5 / max(0.001, scale) + 60
         let cx = Float(camera.centerX), cy = Float(camera.centerY)
         let baseLiftY = iconPixels * 0.56 + 6.5
+        let vpHalfW = Float(viewport.width) * 0.5
+        let vpHalfH = Float(viewport.height) * 0.5
+        var occupied = Set<Int64>()
+        occupied.reserveCapacity(min(items.count, 128))
 
         for it in items {
             if abs(it.worldX - cx) > halfW || abs(it.worldY - cy) > halfH { continue }
             guard !it.text.isEmpty else { continue }
-            let fontPx: Float = 9.0
+            let sx = vpHalfW + (it.worldX - cx) * scale + it.spreadPxX
+            let sy = vpHalfH + (it.worldY - cy) * scale + it.spreadPxY + baseLiftY
+            guard sx.isFinite && sy.isFinite else { continue }
+            let gx = Int64((sx / 30.0).rounded(.down))
+            let gy = Int64((sy / 14.0).rounded(.down))
+            let cellKey = (gx &<< 32) ^ (gy & 0xffff_ffff)
+            if !occupied.insert(cellKey).inserted { continue }
+            let fontPx: Float = 9.8
             let cached: (entries: [GlyphEntry], widthEm: Float)
             if let hit = troopGlyphCache[it.text] {
                 cached = hit

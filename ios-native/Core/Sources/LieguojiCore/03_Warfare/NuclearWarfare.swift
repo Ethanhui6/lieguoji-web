@@ -174,10 +174,11 @@ public enum NuclearWarfare {
             }
         }()
 
+        let incomeIC = goldPerMonth.squareRoot() * 2.15
         let rawIC = hp.ic.optionalNumber
             ?? hp.industrialCapacity.optionalNumber
             ?? legacyHoi.industrialCapacity.optionalNumber
-            ?? ((14.0 + goldPerMonth * 0.38 + Double(techEco) * 12.0 + effectiveProvs * 3.8) * indIdx * eraICMult)
+            ?? ((14.0 + incomeIC + Double(techEco) * 10.5 + effectiveProvs * 3.4) * indIdx * eraICMult)
         let ic = clamp(rawIC, 10.0, 500.0)
 
         let defaultWS: Double = atWar ? 64.0 : (era == .ww2 || era == .ww1 ? 52.0 : 44.0)
@@ -293,19 +294,24 @@ public enum NuclearWarfare {
         }
         let h = r.regimes.hoi4
         if h.worldTension.isNull {
-            let activeWars: Int = {
-                guard !r.world.isNull, !r.world.statecraft.isNull, !r.world.statecraft.relations.isNull else { return 0 }
-                return r.world.statecraft.relations.asArray.reduce(0) { $0 + ($1.status.optionalString == "war" ? 1 : 0) }
-            }()
+            var warring = Set<String>()
+            if !r.world.isNull, !r.world.statecraft.isNull, !r.world.statecraft.relations.isNull {
+                for rel in r.world.statecraft.relations.asArray where rel.status.optionalString == "war" {
+                    if let a = rel.a.optionalString { warring.insert(a) }
+                    if let b = rel.b.optionalString { warring.insert(b) }
+                }
+            }
+            let totalNations = max(2, r.world.isNull ? 2 : r.world.nations.length)
+            let warRatio = min(1.0, Double(warring.count) / Double(totalNations))
             let baseTension: Double = {
                 switch era {
-                case .ww2:    return 35.0
-                case .modern: return 40.0
-                case .ww1:    return 25.0
-                default:      return 5.0
+                case .ww2:    return 28.0
+                case .modern: return 32.0
+                case .ww1:    return 20.0
+                default:      return 4.0
                 }
             }()
-            h.worldTension = JS(clamp(baseTension + Double(activeWars) * 8.0, 0.0, 100.0))
+            h.worldTension = JS((clamp(baseTension + warRatio * 54.0, 0.0, 92.0) * 10).rounded() / 10)
         }
         if h.lastNukeProvince.isNull { h.lastNukeProvince = JS(-1) }
         if h.lastNukeDay.isNull { h.lastNukeDay = JS(0) }
@@ -450,15 +456,22 @@ public enum NuclearWarfare {
             }
         }
         let siegeCount = (!r.occupation.isNull && !r.occupation.sieges.isNull) ? r.occupation.sieges.length : 0
-        var tension = h.worldTension.optionalNumber ?? 0.0
-        if activeWars > 0 {
-            let rise = min(4.5, Double(activeWars) * 0.65 + Double(min(8, siegeCount)) * 0.22)
-            tension = clamp(tension + rise, 0.0, 100.0)
-        } else {
-            let floor: Double = (era == .modern) ? 18.0 : (era == .ww2 ? 12.0 : 0.0)
-            tension = max(floor, tension - 1.2)
+        var aliveCount = 0
+        for n in r.world.nations.asArray where Vassals.alive(r, n.id.asString) { aliveCount += 1 }
+        let warRatio = min(1.0, Double(warringNations.count) / Double(max(2, aliveCount)))
+        let floor: Double = (era == .modern) ? 16.0 : (era == .ww2 ? 12.0 : (era == .ww1 ? 8.0 : 0.0))
+        let targetTension = clamp(
+            floor + warRatio * 68.0 + min(12.0, Double(activeWars) * 1.4) + min(10.0, Double(siegeCount) * 0.9),
+            floor,
+            100.0
+        )
+        var tension = h.worldTension.optionalNumber ?? targetTension
+        if targetTension > tension {
+            tension = min(targetTension, tension + min(4.2, max(0.4, (targetTension - tension) * 0.22)))
+        } else if targetTension < tension {
+            tension = max(targetTension, tension - min(3.6, max(0.5, (tension - targetTension) * 0.16)))
         }
-        h.worldTension = JS((tension * 10).rounded() / 10)
+        h.worldTension = JS((clamp(tension, 0.0, 100.0) * 10).rounded() / 10)
 
         // 2. 核辐射月度衰减与受污染州郡供给压制
         if !h.fallout.isNull {

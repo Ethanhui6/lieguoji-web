@@ -514,7 +514,10 @@ public enum WorldDepth {
         let row = tb[branch.rawValue]
         let lvl = max(1, min(6, row.level.safeOptionalInt ?? 1))
         guard lvl < 6 else { row.progress = JS(100); return }
-        let nextP = (row.progress.safeOptionalInt ?? 0) + points
+        // v38.6.9 合理化高阶科技爬坡阻力（lvl 1 保持 100%，2/3/4+ 逐阶递减，杜绝开局 3 年全员飙至 T5·震天火器）
+        let damp: Double = lvl >= 4 ? 0.42 : (lvl == 3 ? 0.58 : (lvl == 2 ? 0.76 : 1.0))
+        let effPoints = points > 0 ? max(1, Int((Double(points) * damp).rounded())) : points
+        let nextP = (row.progress.safeOptionalInt ?? 0) + effPoints
         if nextP >= 100 {
             let nextLvl = lvl + 1
             row.level = JS(nextLvl)

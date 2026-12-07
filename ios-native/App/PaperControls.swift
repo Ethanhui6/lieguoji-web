@@ -212,9 +212,6 @@ struct StatTile: View {
                 Text(label)
                     .font(Theme.sans(12)).foregroundStyle(Theme.ink2)
                     .lineLimit(1).minimumScaleFactor(0.68).layoutPriority(1)
-                if edit != nil {
-                    Circle().fill(Theme.seal.opacity(0.55)).frame(width: 4, height: 4)
-                }
             }
             .frame(height: 16, alignment: .leading)
             EditorialValueText(value, size: 20, color: warn ? Theme.seal : Theme.ink)

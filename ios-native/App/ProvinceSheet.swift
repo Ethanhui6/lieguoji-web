@@ -374,13 +374,15 @@ struct ProvinceSheet: View {
             ) {
                 GameFeel.shared.scrollOpen(); showingBreakdown = true
             }
+            let grainDays = info.population > 0 ? Int((info.grain / Double(max(1, info.population))).rounded()) : 0
+            let grainHeadline = info.population > 0 ? (grainDays >= 999 ? "999+天" : "\(grainDays)天") : Names.wan(Int(info.grain))
             kpiCard(
                 icon: .goods,
-                label: "存粮",
-                value: Names.wan(Int(info.grain)),
-                sub: "补给 \(Int(info.supply.rounded()))",
-                fraction: nil,
-                warn: info.grain < Double(max(1, info.population)) * 0.12
+                label: "余粮",
+                value: grainHeadline,
+                sub: "仓\(Names.wan(Int(info.grain))) · 补\(Int(info.supply.rounded()))",
+                fraction: info.population > 0 ? min(1, Double(grainDays) / 120.0) : nil,
+                warn: info.population > 0 ? grainDays < 15 : info.grain < 100
             ) {
                 GameFeel.shared.scrollOpen(); showingBreakdown = true
             }
@@ -429,12 +431,7 @@ struct ProvinceSheet: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 }
-                Text(value)
-                    .font(Theme.serif(19))
-                    .foregroundStyle(warn ? Theme.seal : Theme.ink)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.78)
+                EditorialValueText(value, size: 19, color: warn ? Theme.seal : Theme.ink)
                     .contentTransition(.numericText())
                 if let fraction {
                     InkBar(fraction: fraction, color: warn ? Theme.seal : Theme.ink.opacity(0.58), track: Theme.hairline, height: 3)

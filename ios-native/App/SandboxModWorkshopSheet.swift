@@ -19,6 +19,7 @@ struct SandboxModWorkshopSheet: View {
     @State private var selectedIdeology: IdeologySystem.Ideology = .absolutism
     @State private var districts: [DistrictTopology.DistrictStats] = []
     @State private var busy = false
+    @State private var confirmAnnex = false
     @State private var exported: ExportFile? = nil
     @State private var directorSpot: DirectorCameraEngine.SpotlightTarget? = nil
 
@@ -116,6 +117,17 @@ struct SandboxModWorkshopSheet: View {
         .sheet(item: $exported) { file in
             ShareSheet(items: [file.url])
         }
+        .confirmationDialog(
+            "确认将「\(nationName(nationBIdx))」全部疆土并入「\(nationName(nationAIdx))」？",
+            isPresented: $confirmAnnex,
+            titleVisibility: .visible
+        ) {
+            Button("确认整国吞并", role: .destructive) {
+                guard let a = nationId(nationAIdx), let b = nationId(nationBIdx) else { return }
+                Task { await runGodAction { await model.native.godAnnexNation(annexer: a, victim: b) } }
+            }
+            Button("取消", role: .cancel) {}
+        }
     }
 
     // MARK: - 1. 御笔天命
@@ -158,15 +170,8 @@ struct SandboxModWorkshopSheet: View {
             }
             .padding(.horizontal, Theme.Layout.pageInset)
 
-            HoldToBurnConfirmButton(
-                title: "整国吞并",
-                note: "将 \(nationName(nationBIdx)) 全部疆土并入 \(nationName(nationAIdx))",
-                disabled: busy || same
-            ) {
-                guard let a = nationId(nationAIdx), let b = nationId(nationBIdx) else { return }
-                Task {
-                    await runGodAction { await model.native.godAnnexNation(annexer: a, victim: b) }
-                }
+            godActionTile(title: "整国吞并", note: "将 \(nationName(nationBIdx)) 全部疆土并入 \(nationName(nationAIdx))（二次确认）", accent: true, disabled: busy || same) {
+                confirmAnnex = true
             }
             .padding(.horizontal, Theme.Layout.pageInset)
 
@@ -761,71 +766,23 @@ struct SandboxModWorkshopSheet: View {
     }
 }
 
-/// v38.6.4 / v38.6.8 古籍邮票齿孔典藏卡（矢量虚线内框 + 左右半圆纸槽 + 触控弹簧三维微倾与斜向绢光，零离屏模糊）。
+/// v38.6.4 / v38.6.9 古籍邮票齿孔典藏卡（纯矢量虚线内框 + 左右半圆纸槽，稳重不晃动、不干扰列表滚动）。
 struct StampNotchCard<Content: View>: View {
     let content: () -> Content
     init(@ViewBuilder content: @escaping () -> Content) { self.content = content }
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var cardSize: CGSize = CGSize(width: 320, height: 84)
-    @State private var tiltX: Double = 0
-    @State private var tiltY: Double = 0
-    @State private var sheenShift: CGFloat = -0.5
-    @State private var active = false
 
     var body: some View {
         content()
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                GeometryReader { g in
-                    Theme.paperLight
-                        .onAppear { cardSize = g.size }
-                        .onChange(of: g.size) { _, next in cardSize = next }
-                }
-            )
-            .overlay {
-                if active && !reduceMotion {
-                    LinearGradient(
-                        colors: [.clear, Theme.goldRim.opacity(0.18), .clear],
-                        startPoint: UnitPoint(x: 0.25 + sheenShift, y: 0),
-                        endPoint: UnitPoint(x: 0.75 + sheenShift, y: 1)
-                    )
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-                }
-            }
-            .clipShape(StampTicketShape())
-            .overlay(StampTicketShape().stroke(active ? Theme.gold.opacity(0.75) : Theme.line, lineWidth: active ? 0.95 : 0.8))
+            .background(Theme.paperLight, in: StampTicketShape())
+            .overlay(StampTicketShape().stroke(Theme.line, lineWidth: 0.8))
             .overlay(
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .stroke(Theme.goldRim.opacity(0.55), style: StrokeStyle(lineWidth: 0.7, dash: [3, 3]))
                     .padding(4)
                     .allowsHitTesting(false)
-            )
-            .rotation3DEffect(.degrees(reduceMotion ? 0 : tiltX), axis: (x: 1, y: 0, z: 0), perspective: 0.65)
-            .rotation3DEffect(.degrees(reduceMotion ? 0 : tiltY), axis: (x: 0, y: 1, z: 0), perspective: 0.65)
-            .shadow(color: Theme.ink.opacity(active ? 0.11 : 0.04), radius: active ? 7 : 3, y: active ? 3 : 1)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        guard !reduceMotion else { return }
-                        let nx = max(-1, min(1, Double((value.location.x / max(1, cardSize.width) - 0.5) * 2.0)))
-                        let ny = max(-1, min(1, Double((value.location.y / max(1, cardSize.height) - 0.5) * 2.0)))
-                        if !active { active = true }
-                        tiltY = nx * 4.2
-                        tiltX = -ny * 3.0
-                        sheenShift = CGFloat(nx) * 0.42
-                    }
-                    .onEnded { _ in
-                        withAnimation(reduceMotion ? nil : Motion.metadataSpring) {
-                            active = false
-                            tiltX = 0
-                            tiltY = 0
-                            sheenShift = -0.5
-                        }
-                    }
             )
     }
 }

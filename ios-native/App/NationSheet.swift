@@ -2626,14 +2626,14 @@ struct NationSheet: View {
         }
         if tab == .court { postList = await model.posts(nation) }
     }
-    /// StateRelationsHighlighter colours.
+    /// StateRelationsHighlighter colours（克制古典矿物色：朱砂 / 靛蓝 / 黛绿 / 紫檀，拒绝刺眼纯霓虹色）。
     private func relationColors() -> [Int: UInt32] {
         guard let info else { return [:] }
         var out = [Int: UInt32]()
-        for e in info.enemies where e >= 0 { out[e] = 0xff0000 }
-        for m in info.alliance?.members ?? [] where m >= 0 && m != nation { out[m] = 0x0000ff }
-        for v in info.vassals where v >= 0 { out[v] = 0x00ff00 }
-        if info.overlord >= 0 { out[info.overlord] = 0xff00ff }
+        for e in info.enemies where e >= 0 { out[e] = 0xb53a2d }
+        for m in info.alliance?.members ?? [] where m >= 0 && m != nation { out[m] = 0x3a648f }
+        for v in info.vassals where v >= 0 { out[v] = 0x45735c }
+        if info.overlord >= 0 { out[info.overlord] = 0x7c5070 }
         return out
     }
     private func names(_ list: [Int], _ map: WorldMap) -> String { list.filter { $0 >= 0 && $0 < map.meta.nations.count }.map { map.meta.nations[$0].name }.joined(separator: "、") }

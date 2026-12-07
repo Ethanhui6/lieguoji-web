@@ -4103,7 +4103,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Genius", "Strategist", "Visionary", "Beloved"]
             ),
             HistoricalNationSpec(
-                id: "japan", name: "大日本帝国", shortName: "日", color: "#A92B2B",
+                id: "japan", name: "大日本帝国", shortName: "日", color: "#D48166",
                 culture: "japanese", religion: "shinto", polity: "Empire", style: "dualMonarchy",
                 capitalLon: 139.69, capitalLat: 35.69, capitalName: "东京",
                 anchors: [
@@ -4217,7 +4217,7 @@ public enum HistoricalScenarios {
             ),
             // v9.0.0 补齐 1931 中国全图四境真实势力（追加在末尾 11..14，完整保留 0..10 名将花名册索引）
             HistoricalNationSpec(
-                id: "tibet", name: "西藏地方政府", shortName: "藏", color: "#B85C38",
+                id: "tibet", name: "西藏地方政府", shortName: "藏", color: "#55828B",
                 culture: "tibetan", religion: "tantric", polity: "Theocracy", style: "lamaism",
                 capitalLon: 91.13, capitalLat: 29.65, capitalName: "拉萨",
                 anchors: [
@@ -4231,7 +4231,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Patient", "Just"]
             ),
             HistoricalNationSpec(
-                id: "yunnan", name: "云南地方", shortName: "滇", color: "#3D8B6E",
+                id: "yunnan", name: "云南地方", shortName: "滇", color: "#6A8E4E",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
                 capitalLon: 102.71, capitalLat: 25.04, capitalName: "昆明",
                 anchors: [
@@ -5078,7 +5078,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Genius", "Strategist", "Visionary", "Beloved"]
             ),
             HistoricalNationSpec(
-                id: "japan", name: "大日本帝国", shortName: "日", color: "#A92B2B",
+                id: "japan", name: "大日本帝国", shortName: "日", color: "#D48166",
                 culture: "japanese", religion: "shinto", polity: "Empire", style: "dualMonarchy",
                 capitalLon: 139.7, capitalLat: 35.7, capitalName: "东京",
                 anchors: [

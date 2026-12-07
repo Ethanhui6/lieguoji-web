@@ -1833,7 +1833,7 @@ import LieguojiCore
                 }
                 await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
                     guard self.worldEpoch == epoch else { cont.resume(); return }
-                    if self.launchStore.revealStarted { cont.resume(); return }
+                    if self.launchStore.revealStarted || ShotTour.capturingScenario { cont.resume(); return }
                     self.briefingContinuation = cont
                     self.briefingAutoTask?.cancel()
                     self.briefingAutoTask = Task { @MainActor [weak self] in
@@ -1914,6 +1914,7 @@ import LieguojiCore
         controller.interactive = false
         controller.reveal = 0
         if !ShotTour.on { await playReveal(from: 0.01, duration: 3.2, push: true, publishProgress: false, while: { self.worldEpoch == epoch }); return }
+        if ShotTour.capturingScenario { controller.reveal = 1; return }
         // CI waits on these frames: the clock is pinned to each stage in turn while its shot is taken.
         let shots: [(at: Float, name: String)] = [(0.03, "02-founding"), (0.10, "02a-sea"), (0.24, "02b-rise"), (0.36, "02c-ink"), (0.62, "02d-states"), (0.80, "02e-borders")]
         for shot in shots {

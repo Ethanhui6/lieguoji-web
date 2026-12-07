@@ -23,7 +23,7 @@
 
 ---
 
-## 二、字体与排版五阶表（`v38.6.3` 修订：中文正楷 `TW-Kai-98_1` + 紧凑等宽数字 `Theme.numeral`）
+## 二、字体与排版五阶表（`v38.6.9` 修订：全站纯正楷 `TW-Kai-98_1` 统一，数字原生等宽 + 小数点紧排）
 
 | 阶梯 | Swift API | 实证字号 | 字距 `tracking` | 使用场景 | 铁律 |
 |---|---|---|---|---|---|
@@ -33,7 +33,7 @@
 | 标准正文 | `Theme.body`（`sans(14.8)`） | `14.8pt` | `0.2–0.5` | 列表主文、事件正文、按钮文案 | 长文行距 `lineSpacing(5)` |
 | 控件标签 | `Theme.label`（`sans(13.2)`） | `13.2pt` | `0.4` | 芯片按钮、表单项名、紧凑按钮 | 单行不换行，必要时精简中文 |
 | 注释副标 | `Theme.caption`（`sans(12.2)`） | `12.2pt` | `0.2` | 副标题、日期、辅助说明 | 全站字号下限原则上 ≥ `11pt` |
-| 数值混排 | `EditorialValueText` + `Theme.numeral(size)` | `11–22pt` | `0` | 兵力、国库、年份、百分比、小数 | `Theme.numeral` 使用紧凑等宽 Lining 数字（`.monospacedDigit()`）消除 `TW-Kai` 小数点过宽；中文单位仍用 `TW-Kai` 并按 `firstTextBaseline` 对齐 |
+| 数值混排 | `EditorialValueText` + `Theme.numeral(size)` | `11–22pt` | `0` | 兵力、国库、年份、百分比、小数 | 全站统一 `TW-Kai-98_1`（数字 `0–9` 原生半角等宽 `512/1024 em`）；`EditorialValueText` 仅对 ASCII 小数点 `.` 施加 `kerning(-size * 0.25)` 消除过宽空隙，严禁混入 `.system(...)` 黑体数字 |
 
 ---
 
@@ -103,7 +103,7 @@
 
 ```markdown
 你正在为 iOS 原生游戏《列国纪》（新中式极简古籍宣纸舆图美学）开发新功能或重构界面。动工前必须读取 `docs/UI_DESIGN_SPEC.md`，并严格遵守以下 10 条铁律：
-1. 【中楷数齐】中文标题、页签、正文与地图地名一律使用 `Theme.title/section/body/label/caption/serif/sans`（`TW-Kai`）；纯数值、百分比与小数统一走 `EditorialValueText` / `Theme.numeral(size)`（紧凑等宽 `.monospacedDigit()`），业务视图严禁散写 `.font(.system(...))`。
+1. 【全站纯楷】标题、页签、正文、数值与地图地名一律统一使用 `TW-Kai-98_1`（`Theme.title/section/body/label/caption/serif/sans/numeral`）；纯数值、百分比与小数走 `EditorialValueText` 自动收紧小数点间距，全站 `App/` 严禁出现任何 `.font(.system(...))` 混排黑体。
 2. 【严格三色】只允许使用 Theme.paper(#F5F0E6) / paperLight(#FAF7F0) / wash / ink(#241D17) / ink2(#5E564E) / hairline / seal(#A83226) / gold(#755B2E) / jade(#3F5549)；严禁纯黑、纯白、毛玻璃白边、深色卡片或高饱和霓虹色。
 3. 【底面材质】所有页面与面板底层统一使用 MemorialPaper，严禁裸色背景与卡片多层套娃。
 4. 【对齐标尺】遵循 Theme.Layout（pageInset=22, cardPadding=18, stackGap=18, sectionGap=28, iconGutter=22）与 Theme.Control（cornerSheet=26, cornerCard=10, cornerControl=8, cornerChip=6），热区 ≥ 44×44pt。

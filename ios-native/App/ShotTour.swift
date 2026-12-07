@@ -128,7 +128,20 @@ enum ShotTour {
     }
 
     /// In the world: let the war run, look at the fronts up close, then open each panel.
+    static var capturingScenario = false
+    private static var scenarioStage = 0
+    private static var scenarioWatchdog: Task<Void, Never>? = nil
+
     @MainActor static func play(_ model: GameModel, show: @escaping (Panel?) -> Void, views: @escaping (Bool) -> Void) async {
+        if scenarioStage == 1 {
+            await runScenario918Tour(model, show: show)
+            return
+        }
+        if scenarioStage == 2 {
+            await runScenarioWW2Tour(model, show: show)
+            return
+        }
+        if scenarioStage >= 3 { return }
         await wait(3)
         await shoot("03-world")
         await checkWarRules(model)
@@ -228,6 +241,69 @@ enum ShotTour {
         }
         await wait(1.0)
         show(nil); await wait(1)
+        if let sc918 = HistoricalScenarios.scenario(id: "china_1931") {
+            capturingScenario = true
+            scenarioStage = 1
+            scenarioWatchdog?.cancel()
+            scenarioWatchdog = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 180_000_000_000)
+                guard !Task.isCancelled, scenarioStage < 3 else { return }
+                scenarioStage = 3
+                capturingScenario = false
+                await shoot("done")
+            }
+            model.launchHistoricalScenario(sc918)
+            return
+        }
+        await shoot("done")
+    }
+
+    @MainActor private static func waitReveal(_ model: GameModel, timeout: TimeInterval = 12) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline && model.controller.reveal < 1 {
+            await wait(0.15)
+        }
+        await wait(1.6)
+    }
+
+    @MainActor private static func runScenario918Tour(_ model: GameModel, show: @escaping (Panel?) -> Void) async {
+        await waitReveal(model)
+        await shoot("50-scenario-918")
+        model.play()
+        await wait(8.0)
+        model.pause(saving: false)
+        await wait(1.0)
+        await shoot("51-scenario-918-war")
+        if let map = model.map {
+            let focusCity = map.meta.cities.first(where: { $0.name.contains("沈阳") || $0.name.contains("奉天") })
+                ?? map.meta.cities.first(where: { $0.name.contains("南京") })
+                ?? map.meta.cities.first
+            if let c = focusCity {
+                model.controller.showPlace(x: Double(c.x), y: Double(c.y))
+                await wait(1.6)
+                await shoot("52-scenario-918-closeup")
+            }
+        }
+        show(.nation(0)); await wait(1.5); await shoot("53-scenario-918-nation")
+        show(nil); await wait(0.5)
+        if let scWW2 = HistoricalScenarios.scenario(id: "ww2_europe_1939") {
+            scenarioStage = 2
+            model.launchHistoricalScenario(scWW2)
+            return
+        }
+        scenarioStage = 3
+        capturingScenario = false
+        scenarioWatchdog?.cancel()
+        await shoot("done")
+    }
+
+    @MainActor private static func runScenarioWW2Tour(_ model: GameModel, show: @escaping (Panel?) -> Void) async {
+        await waitReveal(model)
+        await shoot("54-scenario-ww2")
+        show(nil); await wait(0.4)
+        scenarioStage = 3
+        capturingScenario = false
+        scenarioWatchdog?.cancel()
         await shoot("done")
     }
 

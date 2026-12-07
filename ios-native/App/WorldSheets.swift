@@ -1259,7 +1259,7 @@ struct ChronicleSheet: View {
             EditorialDivider(inset: Theme.Layout.pageInset)
         }
 
-        if groups.count >= 2 {
+        if groups.count >= 5 {
             SailingChronicleTOC(
                 years: groups.map(\.id),
                 selectedYear: $sailingYear,

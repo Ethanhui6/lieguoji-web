@@ -121,25 +121,16 @@ struct GameTopChrome: View {
                 .padding(.leading, leadSafe)
                 .padding(.trailing, trailSafe)
                 .transition(.move(edge: .top).combined(with: .opacity))
-            } else if hudVisible && ((hasWeather && weatherDrawerOpen) || (!viewsOpen && !controller.activeHistoricalRegion.isEmpty)) {
-                HStack(alignment: .center, spacing: 6) {
-                    if hasWeather && weatherDrawerOpen {
-                        GameWeatherOverflowBar(
-                            model: model,
-                            controller: controller,
-                            weatherDrawerOpen: $weatherDrawerOpen,
-                            say: say
-                        )
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                    Spacer(minLength: 4)
-                    if !viewsOpen && !controller.activeHistoricalRegion.isEmpty {
-                        GameEventControlPill(model: model, say: say)
-                            .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
-                    }
-                }
+            } else if hudVisible && hasWeather && weatherDrawerOpen {
+                GameWeatherOverflowBar(
+                    model: model,
+                    controller: controller,
+                    weatherDrawerOpen: $weatherDrawerOpen,
+                    say: say
+                )
                 .padding(.leading, leadSafe)
                 .padding(.trailing, trailSafe)
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(cloudPickerOpen ? Motion.popupOpen : Motion.popupClose, value: cloudPickerOpen)
@@ -191,9 +182,8 @@ struct GameTopBar: View {
     var body: some View {
         let h = barHeight
         let hasWars = (model.state?.wars.count ?? 0) > 0
-        let hasWT = (model.state?.worldTension ?? 0) > 0
-        let tightPortrait = !landscape && (hasWars || hasWT)
-        let toolW: CGFloat = tightPortrait ? 29 : (landscape ? 33 : 33)
+        let tightPortrait = !landscape && hasWars && compactDateText.count >= 10
+        let toolW: CGFloat = tightPortrait ? 32 : 34
         let rtsActive = controller.boxSelecting || !controller.groupArmies.isEmpty
 
         HStack(spacing: tightPortrait ? 5 : 7) {
@@ -243,14 +233,6 @@ struct GameTopBar: View {
                 GameToolDivider()
                 GameTopToolButton(glyph: .eye, active: false, landscape: landscape, width: toolW, height: h) {
                     withAnimation(GameView.hudSpring) { cleanMap = true; viewsOpen = false; weatherDrawerOpen = false; cloudPickerOpen = false }
-                }
-                GameToolDivider()
-                GameCloudStatusDot(model: model, active: cloudPickerOpen, height: h) {
-                    let next = !cloudPickerOpen
-                    withAnimation(next ? Motion.popupOpen : Motion.popupClose) {
-                        cloudPickerOpen = next
-                        viewsOpen = false
-                    }
                 }
                 GameToolDivider()
                 GameTopToolButton(glyph: .menu, active: panel == .menu, landscape: landscape, width: toolW, height: h) {
@@ -328,64 +310,11 @@ struct GameTopDateCapsule: View {
                 .buttonStyle(PressStyle())
                 .transition(.scale(scale: 0.86).combined(with: .opacity))
             }
-
-            if clock.worldTension > 0 {
-                let wt = clock.worldTension
-                let wtColor: Color = wt >= 60 ? Theme.seal : (wt >= 25 ? Theme.gold : Theme.ink2)
-                Rectangle().fill(Theme.ink.opacity(0.15)).frame(width: 0.75, height: 13)
-                Button {
-                    GameFeel.shared.tap()
-                    show(.diplomacy)
-                } label: {
-                    HStack(spacing: 2) {
-                        Circle().fill(wtColor).frame(width: 4.5, height: 4.5)
-                        Text(cramped ? "\(wt)%" : "危\(wt)%")
-                            .font(Theme.sans(cramped ? 10.0 : 10.5, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(wtColor)
-                    }
-                    .padding(.horizontal, cramped ? 4.5 : 5.5)
-                    .padding(.vertical, 2)
-                    .background(wtColor.opacity(0.11), in: Capsule())
-                    .fixedSize(horizontal: true, vertical: false)
-                    .frame(height: height)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PressStyle())
-                .transition(.scale(scale: 0.86).combined(with: .opacity))
-            }
-
-            if let wxBind = weatherDrawerOpen, let wxCount = model.state?.weatherZones?.count, wxCount > 0 {
-                Rectangle().fill(Theme.ink.opacity(0.15)).frame(width: 0.75, height: 13)
-                Button {
-                    GameFeel.shared.tap()
-                    withAnimation(Motion.panel) { wxBind.wrappedValue.toggle() }
-                } label: {
-                    HStack(spacing: 2) {
-                        Circle()
-                            .fill(wxBind.wrappedValue ? Theme.seal : Theme.gold)
-                            .frame(width: 4.5, height: 4.5)
-                        Text("天\(wxCount)")
-                            .font(Theme.numeral(cramped ? 10.5 : 11.2))
-                            .foregroundStyle(wxBind.wrappedValue ? Theme.seal : Theme.gold)
-                    }
-                    .padding(.horizontal, cramped ? 4 : 5)
-                    .padding(.vertical, 2)
-                    .background((wxBind.wrappedValue ? Theme.seal : Theme.gold).opacity(0.10), in: Capsule())
-                    .fixedSize(horizontal: true, vertical: false)
-                    .frame(height: height)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel("当前 \(wxCount) 处天灾气候")
-                .transition(.scale(scale: 0.86).combined(with: .opacity))
-            }
         }
-        .padding(.horizontal, cramped ? 7.5 : 10)
+        .padding(.horizontal, cramped ? 8 : 11)
         .frame(height: height)
         .glass(Capsule())
         .animation(Motion.panel, value: clock.warCount > 0)
-        .animation(Motion.panel, value: clock.worldTension > 0)
     }
 }
 

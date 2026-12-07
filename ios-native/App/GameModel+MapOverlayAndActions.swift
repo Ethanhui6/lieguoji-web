@@ -8,8 +8,9 @@ import LieguojiCore
 extension GameModel {
     func refreshMaritimeOverlay(owners: [Int]? = nil, wars: [GameState.War]? = nil, force: Bool = false) {
         guard let world = controller.world ?? map else { return }
+        // v38.6.9 常规政局/地形等视图保持纯净青绿古海面，仅切入「海疆」图层时绘制海上领海界线与红虚线
         let emphasized = (mapView == .maritime)
-        if mapView == .terrain {
+        if !emphasized {
             if !controller.maritimeOverlayKey.isEmpty {
                 controller.maritimeFillVertices = []
                 controller.maritimeBorderVertices = []
@@ -63,7 +64,8 @@ extension GameModel {
     /// v38.1.6 / v38.1.9：异步拉取实体海陆商路与合围断供连线，在后台 `RenderPrepPipeline` 编织 8-float SDF 网格，0ms 阻塞主线程。
     func refreshStrategicFlows(force: Bool = false) {
         guard let world = controller.world ?? map else { return }
-        if mapView == .terrain || !mapOverlay.showStrategicFlows {
+        let autoFlowView = (mapView == .maritime || mapView == .economy || mapView == .goods)
+        if mapView == .terrain || (!autoFlowView && !mapOverlay.showStrategicFlows) {
             if !controller.strategicFlowKey.isEmpty {
                 controller.strategicFlowVertices = []
                 controller.strategicFlowKey = ""

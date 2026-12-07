@@ -275,58 +275,51 @@ enum MapViewMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// v38.6.3 四分组宣纸图层弹出盘（非对称轻弹进出 + 滑动朱砂选块 + 快捷战场开关条，彻底消灭孤立尾项）。
+/// v38.6.9 紧凑宣纸图层弹出盘（3×4 扁平网格 + 快捷叠层开关，历史剧本附带事件节拍一键切换，不遮挡半屏地图）。
 struct MapViewSwitcher: View {
     @Binding var mode: MapViewMode
     @Binding var open: Bool
     var controller: MapController? = nil
+    var model: GameModel? = nil
     @Namespace private var marker
     @Environment(\.verticalSizeClass) private var vertical
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private struct LayerGroup: Identifiable {
-        let id: String
-        let title: String
-        let modes: [MapViewMode]
-    }
-
-    private static let groups: [LayerGroup] = [
-        LayerGroup(id: "politics", title: "政局外交", modes: [.state, .alliance, .polity]),
-        LayerGroup(id: "theater", title: "海疆地理", modes: [.maritime, .region, .terrain]),
-        LayerGroup(id: "economy", title: "经济人文", modes: [.economy, .goods, .culture]),
-        LayerGroup(id: "lineage", title: "宗族信仰", modes: [.family, .religion]),
+    private static let rows: [[MapViewMode]] = [
+        [.state, .alliance, .polity],
+        [.maritime, .region, .terrain],
+        [.economy, .goods, .culture],
+        [.family, .religion],
     ]
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerCard + 2, style: .continuous)
         let compact = vertical == .compact
-        VStack(alignment: .leading, spacing: compact ? 6 : 8) {
+        VStack(alignment: .leading, spacing: compact ? 5 : 6) {
             if compact {
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        groupSection(Self.groups[0], compact: true)
-                        groupSection(Self.groups[1], compact: true)
-                    }
-                    Rectangle().fill(Theme.hairline).frame(width: 0.75)
-                    VStack(alignment: .leading, spacing: 6) {
-                        groupSection(Self.groups[2], compact: true)
-                        groupSection(Self.groups[3], compact: true)
-                    }
+                let all: [MapViewMode] = [.state, .alliance, .polity, .maritime, .region, .terrain, .economy, .goods, .culture, .family, .religion]
+                VStack(spacing: 4) {
+                    HStack(spacing: 4) { ForEach(all.prefix(6)) { m in cell(m, compact: true) } }
+                    HStack(spacing: 4) { ForEach(all.dropFirst(6)) { m in cell(m, compact: true) } }
                 }
             } else {
-                ForEach(Array(Self.groups.enumerated()), id: \.element.id) { idx, grp in
-                    groupSection(grp, compact: false)
-                    if idx < Self.groups.count - 1 {
-                        Rectangle().fill(Theme.hairline).frame(height: 0.65)
+                VStack(spacing: 4) {
+                    ForEach(0..<Self.rows.count, id: \.self) { rIdx in
+                        let row = Self.rows[rIdx]
+                        HStack(spacing: 4) {
+                            ForEach(row) { m in
+                                cell(m, compact: false, wide: row.count == 2)
+                            }
+                        }
                     }
                 }
             }
             if let ctrl = controller {
                 Rectangle().fill(Theme.hairline).frame(height: 0.65)
-                MapOverlayQuickToggles(controller: ctrl, compact: compact)
+                MapOverlayQuickToggles(controller: ctrl, model: model, compact: compact)
             }
         }
-        .padding(compact ? 8 : 10)
+        .padding(compact ? 7 : 8)
         .glass(shape)
         .fixedSize()
         .offset(y: open ? 0 : -4)
@@ -335,41 +328,24 @@ struct MapViewSwitcher: View {
         .animation(reduceMotion ? nil : (open ? Motion.popupOpen : Motion.popupClose), value: open)
     }
 
-    @ViewBuilder
-    private func groupSection(_ group: LayerGroup, compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 3.5) {
-            Text(group.title)
-                .font(Theme.sans(compact ? 9.5 : 10.5))
-                .foregroundStyle(Theme.ink2)
-                .tracking(0.8)
-                .padding(.horizontal, 3)
-            HStack(spacing: 4) {
-                ForEach(group.modes) { m in
-                    cell(m, compact: compact, wide: group.modes.count == 2)
-                }
-            }
-        }
-    }
-
     @ViewBuilder private func cell(_ m: MapViewMode, compact: Bool, wide: Bool = false) -> some View {
         let on = (mode == m)
-        let baseW: CGFloat = compact ? 50 : 58
+        let baseW: CGFloat = compact ? 48 : 56
         let w: CGFloat = wide ? (baseW * 1.5 + 2) : baseW
         Button {
             GameFeel.shared.tap()
             withAnimation(reduceMotion ? nil : Motion.tap) { mode = m }
         } label: {
-            VStack(spacing: 2.5) {
-                InkIcon(glyph: m.glyph, size: compact ? 15 : 16.5, weight: on ? 1.95 : 1.55, filled: on,
+            VStack(spacing: 2) {
+                InkIcon(glyph: m.glyph, size: compact ? 14 : 15.5, weight: on ? 1.95 : 1.55, filled: on,
                         accent: on ? Theme.paper2.opacity(0.32) : Theme.seal.opacity(0.24))
-                    .scaleEffect(on && !reduceMotion ? 1.05 : 1)
                 Text(m.title)
-                    .font(Theme.kai(compact ? 10.8 : 11.4))
+                    .font(Theme.kai(compact ? 10.2 : 11.0))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
             .foregroundStyle(on ? Theme.paper2 : Theme.ink)
-            .frame(width: w, height: compact ? 38 : 42)
+            .frame(width: w, height: compact ? 34 : 38)
             .background {
                 if on {
                     RoundedRectangle(cornerRadius: Theme.Control.cornerChip + 1, style: .continuous)
@@ -392,51 +368,71 @@ struct MapViewSwitcher: View {
     }
 }
 
-/// 宣纸图层盘底部的快捷战场视觉叠层开关（直接同步 `controller.play`）。
+/// 宣纸图层盘底部的快捷战场叠层开关（箭头 / 商路 / 兵牌 + 历史剧本事件模式）。
 private struct MapOverlayQuickToggles: View {
     @ObservedObject var controller: MapController
+    var model: GameModel? = nil
     let compact: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3.5) {
-            Text("战区叠层")
-                .font(Theme.sans(compact ? 9.5 : 10.5))
-                .foregroundStyle(Theme.ink2)
-                .tracking(0.8)
-                .padding(.horizontal, 3)
+        VStack(spacing: 4) {
             HStack(spacing: 4) {
-                toggleChip(title: "箭头", on: $controller.play.warArrows)
-                toggleChip(title: "飘字", on: $controller.play.showBattleFloats)
-                toggleChip(title: "导演镜", on: $controller.play.directorCruise)
+                toggleChip(title: "箭头", active: controller.play.warArrows) {
+                    controller.play.warArrows.toggle()
+                }
+                if let model {
+                    toggleChip(title: "商路", active: model.mapOverlay.showStrategicFlows) {
+                        model.mapOverlay.showStrategicFlows.toggle()
+                        model.refreshStrategicFlows(force: true)
+                    }
+                }
+                toggleChip(title: "兵牌", active: controller.play.showTroopBars) {
+                    controller.play.showTroopBars.toggle()
+                }
+            }
+            if let model, !controller.activeHistoricalRegion.isEmpty {
+                let cur = model.activeEventControl
+                let modeLabel = cur == "decide" ? "亲手抉择" : (cur == "random" ? "自由演义" : "史实自动")
+                Button {
+                    GameFeel.shared.tap()
+                    let next = cur == "decide" ? "historical" : (cur == "historical" ? "random" : "decide")
+                    Task { await model.setEventControl(next) }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("剧本事件").font(Theme.sans(10.2)).foregroundStyle(Theme.ink2)
+                        Spacer(minLength: 4)
+                        Text(modeLabel).font(Theme.sans(10.4)).foregroundStyle(Theme.seal)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: compact ? 24 : 26)
+                    .background(Theme.wash.opacity(0.48), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
+                }
+                .buttonStyle(PressStyle())
             }
         }
     }
 
-    private func toggleChip(title: String, on: Binding<Bool>) -> some View {
-        let active = on.wrappedValue
-        return Button {
+    private func toggleChip(title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button {
             GameFeel.shared.tap()
-            withAnimation(Motion.tap) { on.wrappedValue.toggle() }
+            withAnimation(Motion.tap) { action() }
         } label: {
-            HStack(spacing: 3) {
-                Circle()
-                    .fill(active ? Theme.seal : Theme.ink2.opacity(0.32))
-                    .frame(width: 4.5, height: 4.5)
-                Text(title)
-                    .font(Theme.sans(compact ? 10 : 10.6))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(active ? Theme.seal : Theme.ink2)
-            .frame(maxWidth: .infinity)
-            .frame(height: compact ? 26 : 28)
-            .background(
-                active ? Theme.seal.opacity(0.10) : Theme.wash.opacity(0.36),
-                in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                    .strokeBorder(active ? Theme.seal.opacity(0.42) : Theme.hairline, lineWidth: 0.65)
-            )
+            Text(title)
+                .font(Theme.sans(compact ? 10 : 10.6))
+                .lineLimit(1)
+                .foregroundStyle(active ? Theme.seal : Theme.ink2)
+                .frame(maxWidth: .infinity)
+                .frame(height: compact ? 24 : 26)
+                .background(
+                    active ? Theme.seal.opacity(0.11) : Theme.wash.opacity(0.36),
+                    in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                        .strokeBorder(active ? Theme.seal.opacity(0.42) : Theme.hairline, lineWidth: 0.65)
+                )
         }
         .buttonStyle(PressStyle())
     }

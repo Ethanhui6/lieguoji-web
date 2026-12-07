@@ -87,18 +87,34 @@ final class V330StageA3SaveAndReadCacheTests: XCTestCase {
 
         // 3. 读回离 Actor 压缩存档并继续推演 10 日，与原引擎 100% 确定性一致
         // 先跑完 engineA 并落盘结果，再清理全局 App 规则钩子并载入 reloaded，避免两实例共享静态钩子互相污染！
-        engineA.advance(days: 10)
+        var traceA: [[String]] = []
+        for _ in 0..<10 {
+            engineA.advance(days: 1)
+            let s = engineA.gameState(includeLabels: false, slim: true)
+            traceA.append(s.armies.map { "\($0.id):\($0.province):\($0.troops):\($0.status):\($0.travel):\($0.unit)" })
+        }
         let stA = engineA.gameState(includeLabels: false, slim: true)
 
         cleanup()
         let reloaded = try NativeEngine(world: packedWarm.archive)
         reloaded.enableAppRules()
-        reloaded.advance(days: 10)
+        var firstDiffNote = ""
+        for stepIdx in 0..<10 {
+            reloaded.advance(days: 1)
+            if firstDiffNote.isEmpty {
+                let s = reloaded.gameState(includeLabels: false, slim: true)
+                let rowB = s.armies.map { "\($0.id):\($0.province):\($0.troops):\($0.status):\($0.travel):\($0.unit)" }
+                if rowB != traceA[stepIdx] {
+                    let diffs = zip(traceA[stepIdx], rowB).filter { $0 != $1 }.prefix(6).map { "A=\($0.0) vs B=\($0.1)" }.joined(separator: "; ")
+                    firstDiffNote = "firstDiffDay=\(s.day) countA=\(traceA[stepIdx].count) countB=\(rowB.count) [\(diffs)]"
+                }
+            }
+        }
         let stB = reloaded.gameState(includeLabels: false, slim: true)
         XCTAssertEqual(stA.day, stB.day)
-        XCTAssertEqual(stA.owners, stB.owners)
+        XCTAssertEqual(stA.owners, stB.owners, firstDiffNote)
         XCTAssertEqual(stA.armies.map { "\($0.id):\($0.province):\($0.troops)" },
-                       stB.armies.map { "\($0.id):\($0.province):\($0.troops)" })
+                       stB.armies.map { "\($0.id):\($0.province):\($0.troops)" }, firstDiffNote)
     }
 
     func testEngineReadCacheEpochAndConcurrencySafety() {

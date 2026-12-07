@@ -79,6 +79,8 @@ extension Session {
         TradeRoutes.clearCache()
         Rebellion.clearCache()
         Daily.clearFrameCaches()
+        RunWindow.occupyStamp = nil
+        Armies.spaceCache.removeAll(keepingCapacity: false)
         ArmyOrders.clearWarPlanCache()
         ArmyAutonomy.troopMemo = nil
         Regimes.gritCache = nil

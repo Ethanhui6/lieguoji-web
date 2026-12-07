@@ -614,6 +614,7 @@ public enum RunWindow {
         let previous = Profile.measure("m.contacts") { bridge.contacts(r) }
         let out = Profile.measure("m.advance") { ContactMotion(graph: g).advance(&moving, previous: previous, seconds: seconds, rules: rules, stopAtEvent: true, known: Daily.knownFrame(r, moving.count, soa: soa)) }
         if !activeMovers.isEmpty {
+            var wroteAnyTravel = false
             Profile.measure("m.write") {
                 for item in activeMovers {
                     let m = moving[item.idx]
@@ -627,11 +628,13 @@ public enum RunWindow {
                         bridge.write(m.travel, to: t)
                     }
                     book.records[m.id] = t
+                    wroteAnyTravel = true
                     // 新记录的解析结果与所在格已知：先存入缓存，下一次读取不必重新解析、定位。
                     bridge.remember(t, m.travel)
                     if m.kind == .army { Armies.spaceCache[m.id] = (t, g.location(m.travel).cell) }
                 }
             }
+            if wroteAnyTravel { noteTravelRecordMutation() }
         }
         if !out.contacts.isEmpty || r.forceContacts.pairs.length != 0 {
             r.forceContacts.pairs = .array(out.contacts.map(ForceBridge.json))
@@ -695,6 +698,7 @@ public enum RunWindow {
     /// v16.5.0/v25.0.0：零堆分配值类型占领跳过印记（带 WeakBox 世界引用，防止跨世界误命中！）
     struct OccupyStamp: Equatable {
         let aRev: Double
+        let travelEpoch: UInt64
         let sieges: Int
         let armies: Int
         let nations: Int
@@ -748,6 +752,7 @@ public enum RunWindow {
                     // App worlds: with no one moved and no volley since the last pass, occupation has nothing new to do.
                     let curStamp: OccupyStamp? = UnitKinds.enabled ? OccupyStamp(
                         aRev: r.armyPositions.revision.asNumber,
+                        travelEpoch: travelRecordEpoch,
                         sieges: r.occupation.sieges.length,
                         armies: r.world.armies.length,
                         nations: r.world.nations.length,

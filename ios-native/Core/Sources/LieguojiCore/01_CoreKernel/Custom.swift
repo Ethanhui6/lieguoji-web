@@ -1102,7 +1102,9 @@ extension NativeEngine {
             }
         }
         // Enforce strict era-locked military units and initialize HOI4 industry/nuclear state on every open/creation.
-        EraMilitarySystem.enforceEraUnits(r)
+        if !wasAlreadyApp || r.regimes.eraUnitsEnforced.optionalString != HistoricalEra.current(r).rawValue {
+            EraMilitarySystem.enforceEraUnits(r)
+        }
         NuclearWarfare.ensureInitialized(r)
         DeclarationEngine.nationIds = r.world.nations.asArray.map(\.id.asString)
         // Amphibious landing/sea crossing speed boost (+40% when naval tech >= 4).

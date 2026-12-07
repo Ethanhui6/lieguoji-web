@@ -432,13 +432,27 @@ public enum Regions {
             sqrtWeights[o] = w
             sumSqrt += w
         }
+        let totalActiveFaces = nationFaceCount.values.reduce(0, +)
+        let avgFacesPerProv = max(4.0, Double(totalActiveFaces) / Double(max(1, requestedTotal)))
+        var nationProvCap = [Int: Int](minimumCapacity: activeOwners.count)
+        for o in activeOwners {
+            let fc = nationFaceCount[o] ?? 1
+            let floorM = targetPerNation[o] ?? 1
+            if fc <= 28 {
+                // v38.8.2：袖珍城邦/港口飞地（如 1946 英属香港等 ≤16 格飞地）防止因 sqrt 权重与高人口密度被切碎为十余个单三角微州
+                let sensible = max(1, Int((Double(fc) / max(5.0, avgFacesPerProv * 0.25)).rounded(.up)))
+                nationProvCap[o] = min(fc, max(floorM, min(3, sensible)))
+            } else {
+                nationProvCap[o] = fc
+            }
+        }
         var currentTotal = minTotal
         while currentTotal < requestedTotal {
             var bestOwner = -1
             var bestPriority = -Double.infinity
             for o in activeOwners {
                 let cur = targetPerNation[o] ?? 1
-                let cap = nationFaceCount[o] ?? 1
+                let cap = nationProvCap[o] ?? (nationFaceCount[o] ?? 1)
                 guard cur < cap else { continue }
                 let ideal = Double(requestedTotal) * ((sqrtWeights[o] ?? 1.0) / max(1e-9, sumSqrt))
                 let priority = ideal / Double(cur)

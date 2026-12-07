@@ -32,9 +32,6 @@ public final class ForceBridge {
     @inline(__always)
     private func travelLocked(_ t: JS) -> ArmyTravel {
         let id = ObjectIdentifier(t)
-        if UnitKinds.enabled, let c = parsed[id], c.record === t {
-            return c.travel
-        }
         let leg = t.fieldInt("leg"), offset = t.fieldNumber("offset"), nodeLen = t.nodes.length, statusStr = t.fieldString("status")
         if let c = parsed[id], c.record === t, c.travel.leg == leg, c.travel.offset == offset, c.nodes == nodeLen, c.status == statusStr {
             return c.travel

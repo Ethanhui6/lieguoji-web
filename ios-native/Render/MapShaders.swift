@@ -122,7 +122,7 @@ extension MapRenderer {
             float2 mapUV = clamp(in.world / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight)), 0.0, 1.0);
             rgb *= studioLight(mapUV, k * 0.94);
 
-            // v18.0.0 钢铁雄心级单 Pass 零卡顿高倍战术地形重构（L3/L4/L5 放大越近越精细，零额外 Draw Call！）：
+            // v18.0.0 单 Pass 零卡顿高倍战术地形重构（L3/L4/L5 放大越近越精细，零额外 Draw Call！）：
             // 1) fwidth 抗锯齿等高线微浮雕；2) 多尺度微地貌肌理；3) 双尺度战术经纬格网
             float tactZoom = smoothstep(1.35, 3.20, in.scale);
             if (tactZoom > 0.01) {

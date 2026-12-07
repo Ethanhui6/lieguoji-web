@@ -507,12 +507,12 @@ public enum MapChartImporter {
         ),
         OfflineTemplate(
             id: "mc_ww2_europe",
-            title: "欧陆风云精图（MapChart Europe / HOI4）",
+            title: "欧洲全境精图（MapChart Europe）",
             subtitle: "英法德苏意波奥西瑞等 14 国欧陆版图，直通一战/二战/拿破仑",
             region: .europe,
             badge: "欧陆",
             sampleConfigJSON: """
-            {"title":"欧陆风云精图","groups":{"#5e646e":{"label":"德意志","paths":["DE","AT","CZ"]},"#2d6fb2":{"label":"法兰西","paths":["FR"]},"#e05b54":{"label":"不列颠","paths":["GB"]},"#a83226":{"label":"苏联","paths":["RU","UA"]},"#2d8c52":{"label":"意大利","paths":["IT"]},"#d578cc":{"label":"波兰","paths":["PL"]},"#e8b84b":{"label":"西班牙","paths":["ES"]},"#38b8b0":{"label":"瑞典","paths":["SE"]},"#6b96ee":{"label":"芬兰","paths":["FI"]},"#c46233":{"label":"奥斯曼土耳其","paths":["TR"]},"#8dcdf2":{"label":"希腊","paths":["GR"]},"#9c82e8":{"label":"罗马尼亚","paths":["RO"]},"#a6c64d":{"label":"匈牙利","paths":["HU"]},"#f2b688":{"label":"尼德兰","paths":["NL","BE"]}}}
+            {"title":"欧洲全境精图","groups":{"#5e646e":{"label":"德意志","paths":["DE","AT","CZ"]},"#2d6fb2":{"label":"法兰西","paths":["FR"]},"#e05b54":{"label":"不列颠","paths":["GB"]},"#a83226":{"label":"苏联","paths":["RU","UA"]},"#2d8c52":{"label":"意大利","paths":["IT"]},"#d578cc":{"label":"波兰","paths":["PL"]},"#e8b84b":{"label":"西班牙","paths":["ES"]},"#38b8b0":{"label":"瑞典","paths":["SE"]},"#6b96ee":{"label":"芬兰","paths":["FI"]},"#c46233":{"label":"奥斯曼土耳其","paths":["TR"]},"#8dcdf2":{"label":"希腊","paths":["GR"]},"#9c82e8":{"label":"罗马尼亚","paths":["RO"]},"#a6c64d":{"label":"匈牙利","paths":["HU"]},"#f2b688":{"label":"尼德兰","paths":["NL","BE"]}}}
             """
         ),
         OfflineTemplate(

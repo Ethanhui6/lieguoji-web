@@ -74,7 +74,7 @@ final class MetalLabelRenderer {
         LabelOut o;
         float4 fill = float4(lv.fill);
         if (lv.extra.y > 1.5 && lv.extra.y < 2.5) {
-            // mode == 2: 静态烘焙世界空间曲线国名，GPU 零 CPU 实时计算 HOI4 缩放渐显与 L3/L4 近景宣纸底纹柔化（#191）
+            // mode == 2: 静态烘焙世界空间曲线国名，GPU 零 CPU 实时计算缩放渐显与 L3/L4 近景宣纸底纹柔化（#191）
             float rawPx = lv.zoomMeta.x * u.scale * p.nameScale;
             float minPx = lv.zoomMeta.y;
             float fadeIn = clamp((rawPx - minPx) / 3.8, 0.0, 1.0);

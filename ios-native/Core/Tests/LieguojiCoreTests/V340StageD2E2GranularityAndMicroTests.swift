@@ -74,16 +74,16 @@ final class V340StageD2E2GranularityAndMicroTests: XCTestCase {
 
             XCTAssertEqual(tFine, tDefault, "默认粒度必须与 .fine 100% 数值一致")
             XCTAssertLessThan(tStd, tFine, "\(sc.id) 标准粒度目标州数应小于精细粒度")
-            XCTAssertLessThan(tFine, tUltra, "\(sc.id) 钢铁雄心级目标州数应大于精细粒度")
+            XCTAssertLessThan(tFine, tUltra, "\(sc.id) 极细州郡目标州数应大于精细粒度")
         }
 
-        // 真实建世验证：标准 vs 钢铁雄心级均能零错误生成且州数拉开差距
+        // 真实建世验证：标准 vs 极细州郡均能零错误生成且州数拉开差距
         let engStd = try makeTestEngine(seed: "v34-gran", scenarioId: "sengoku_1560", granularity: .standard)
         let engUltra = try makeTestEngine(seed: "v34-gran", scenarioId: "sengoku_1560", granularity: .ultraFine)
         let countStd = engStd.run.world.provinces.length
         let countUltra = engUltra.run.world.provinces.length
         XCTAssertGreaterThan(countStd, 40)
-        XCTAssertGreaterThan(countUltra, countStd, "钢铁雄心级实际生成州数应明显高于标准档")
+        XCTAssertGreaterThan(countUltra, countStd, "极细州郡实际生成州数应明显高于标准档")
     }
 
     func testMultiWaypointMarchAutoChainAndHaltClear() throws {

@@ -514,7 +514,7 @@ struct GameEventControlPill: View {
             }()
             Task {
                 await model.setEventControl(next)
-                say(next == "decide" ? "历史事件：亲手抉择（钢铁雄心模式）" : (next == "historical" ? "历史事件：按史实自动推进" : "历史事件：列国自由演义"))
+                say(next == "decide" ? "历史事件：亲手抉择（御批模式）" : (next == "historical" ? "历史事件：按史实自动推进" : "历史事件：列国自由演义"))
             }
         } label: {
             HStack(spacing: 4) {

@@ -26,8 +26,17 @@ on:
 permissions:
   contents: write
 jobs:
+  quality-gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node scripts/check-quality-gates.mjs
+      - run: node scripts/secret-scan.mjs
   core-linux:
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.run_tests)
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.run_tests)
     runs-on: ubuntu-latest
     container: swift:5.10
     steps:

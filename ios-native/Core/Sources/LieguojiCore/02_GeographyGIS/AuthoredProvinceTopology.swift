@@ -417,7 +417,7 @@ public enum AuthoredProvinceTopology {
             switch self {
             case .standard: return "标准州郡"
             case .fine: return "精细州郡"
-            case .ultraFine: return "钢铁雄心级"
+            case .ultraFine: return "极细州郡"
             }
         }
 
@@ -433,7 +433,7 @@ public enum AuthoredProvinceTopology {
             switch self {
             case .standard: return "轻快流畅 · 适合百年长局"
             case .fine: return "均衡默认 · 兼顾战线与速度"
-            case .ultraFine: return "HoI4 级密布要隘 · 深度微操"
+            case .ultraFine: return "高密要隘 · 深度战线微操"
             }
         }
 

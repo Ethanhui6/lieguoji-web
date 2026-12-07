@@ -3561,7 +3561,7 @@ public enum HistoricalScenarios {
         openingVassals: [
             HistoricalVassalSpec(overlordId: "imagawa", vassalId: "matsudaira", tributeRate: 0.15),
         ],
-        tags: ["日本战国", "桶狭间", "24家大名", "AoH3级精图"],
+        tags: ["日本战国", "桶狭间", "24家大名", "高精全图"],
         rebelMode: "historical",
         eraOverride: "gunpowder"
     )
@@ -4307,7 +4307,7 @@ public enum HistoricalScenarios {
     // 剧本 9：二战前夜 · 欧陆风云（公元 1936 年 · 欧洲精图 · 28 国完整还原奥地利/捷克斯洛伐克/低地三国）
     private static let ww2Eve1936 = HistoricalScenario(
         id: "ww2_eve_1936",
-        title: "二战前夜 · 欧陆风云",
+        title: "二战前夜 · 战云密布",
         subtitle: "1936年 · 德奥合并·慕尼黑·闪击波兰全史实链",
         region: .europe,
         year: 1936,

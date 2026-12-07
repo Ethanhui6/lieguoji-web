@@ -306,7 +306,7 @@ struct HistoricalAtlasBrowserView: View {
     }
 
     private static let routePresets: [RoutePreset] = [
-        RoutePreset(id: "decide", title: "亲手抉择 · 钢铁雄心", route: "historical", ctrl: "decide"),
+        RoutePreset(id: "decide", title: "亲手抉择 · 御批", route: "historical", ctrl: "decide"),
         RoutePreset(id: "historical", title: "史实自动 · 锁盟", route: "historical", ctrl: "historical"),
         RoutePreset(id: "sandbox", title: "架空自由 · 演义", route: "sandbox", ctrl: "decide"),
     ]
@@ -1582,7 +1582,7 @@ struct HistoricalScenarioPublishSheet: View {
         EraPreset(id: "sengoku", label: "日本战国 1560", year: 1560, eraName: "永禄三年"),
         EraPreset(id: "napoleon", label: "拿破仑 1812", year: 1812, eraName: "法兰西第一帝国"),
         EraPreset(id: "ww1", label: "一战 1914", year: 1914, eraName: "欧陆大战"),
-        EraPreset(id: "ww2", label: "二战 1939", year: 1939, eraName: "欧陆风云"),
+        EraPreset(id: "ww2", label: "二战 1939", year: 1939, eraName: "大战爆发"),
         EraPreset(id: "coldwar", label: "冷战 1950", year: 1950, eraName: "东西对峙"),
         EraPreset(id: "modern", label: "现代 2026", year: 2026, eraName: "现代格局"),
     ]
@@ -1657,7 +1657,7 @@ struct HistoricalScenarioPublishSheet: View {
                 SectionLabel("舆图卷首")
                 Group2 {
                     VStack(spacing: 10) {
-                        labeledField("地图名称", placeholder: "例：1939 欧陆风云 / 我的架空战国", text: $title)
+                        labeledField("地图名称", placeholder: "例：1939 欧陆战火 / 我的架空战国", text: $title)
                         Divider2()
                         labeledField("副题简语", placeholder: "一句话概括格局亮点", text: $subtitle)
                         Divider2()

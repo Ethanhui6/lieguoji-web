@@ -109,7 +109,7 @@ struct SplashView: View {
                         SealMark(size: 42).rotationEffect(.degrees(-6))
                             .scaleEffect(stamped ? 1 : 1.75).opacity(stamped ? 1 : 0)
                     }
-                    VerticalText("架空世界列国兴衰", size: 14).foregroundStyle(Theme.ink2)
+                    VerticalText("山河万象列国兴衰", size: 14).foregroundStyle(Theme.ink2)
                         .opacity(motto ? 1 : 0).offset(y: motto ? 0 : -8)
                 }
                 .padding(.top, 12)
@@ -314,7 +314,7 @@ struct TitleView: View {
                 Spacer()
                 VStack(spacing: 12) {
                     HotpatchSyncBanner(platform: platform, hotPack: hotPack)
-                    Text("架空世界 · 列国兴衰").font(Theme.body).tracking(6).foregroundStyle(Theme.ink2)
+                    Text("山河万象 · 列国兴衰").font(Theme.body).tracking(6).foregroundStyle(Theme.ink2)
                     Button {
                         initialCreateMode = .standard
                         creating = true

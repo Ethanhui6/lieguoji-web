@@ -83,6 +83,11 @@ public enum AuthoredProvinceTopology {
             ("northeast", "吉林", 126.55, 43.84),
             ("northeast", "哈尔滨", 126.64, 45.75),
             ("northeast", "齐齐哈尔", 123.92, 47.35),
+            ("northeast", "佳木斯", 130.36, 46.80),
+            ("northeast", "牡丹江", 129.63, 44.55),
+            ("northeast", "海拉尔", 119.76, 49.21),
+            ("northeast", "黑河", 127.53, 50.24),
+            ("northeast", "承德", 117.96, 40.95),
             ("roc", "南京", 118.78, 32.06),
             ("roc", "上海", 121.47, 31.23),
             ("roc", "北平", 116.40, 39.90),
@@ -95,6 +100,10 @@ public enum AuthoredProvinceTopology {
             ("roc", "济南", 117.00, 36.65),
             ("roc", "郑州", 113.62, 34.75),
             ("shanxi", "太原", 112.55, 37.87),
+            ("japan", "东京", 139.69, 35.69),
+            ("japan", "大阪", 135.50, 34.69),
+            ("japan", "福冈", 130.40, 33.59),
+            ("japan", "汉城", 126.98, 37.57),
             ("japan", "旅大", 121.61, 38.91),
             ("japan", "台北", 121.56, 25.03),
         ],
@@ -102,6 +111,7 @@ public enum AuthoredProvinceTopology {
             ("germany", "柏林", 13.40, 52.52),
             ("germany", "柯尼斯堡", 20.51, 54.71),
             ("germany", "科隆", 6.96, 50.94),
+            ("germany", "法兰克福", 8.68, 50.11),
             ("germany", "慕尼黑", 11.58, 48.14),
             ("poland", "华沙", 21.01, 52.23),
             ("poland", "但泽", 18.65, 54.35),
@@ -109,6 +119,9 @@ public enum AuthoredProvinceTopology {
             ("poland", "克拉科夫", 19.94, 50.06),
             ("france", "巴黎", 2.35, 48.86),
             ("france", "梅斯", 6.18, 49.12),
+            ("france", "斯特拉斯堡", 7.75, 48.57),
+            ("france", "南锡", 6.18, 48.69),
+            ("france", "色当", 4.94, 49.70),
             ("france", "敦刻尔克", 2.38, 51.03),
             ("france", "里尔", 3.06, 50.63),
             ("france", "里昂", 4.83, 45.76),
@@ -126,10 +139,13 @@ public enum AuthoredProvinceTopology {
             ("germany", "柏林", 13.40, 52.52),
             ("germany", "柯尼斯堡", 20.51, 54.71),
             ("germany", "科隆", 6.96, 50.94),
+            ("germany", "法兰克福", 8.68, 50.11),
             ("poland", "华沙", 21.01, 52.23),
             ("poland", "但泽", 18.65, 54.35),
             ("france", "巴黎", 2.35, 48.86),
             ("france", "梅斯", 6.18, 49.12),
+            ("france", "斯特拉斯堡", 7.75, 48.57),
+            ("france", "色当", 4.94, 49.70),
             ("ussr", "莫斯科", 37.62, 55.75),
             ("ussr", "列宁格勒", 30.31, 59.93),
             ("ussr", "基辅", 30.52, 50.45),
@@ -149,9 +165,18 @@ public enum AuthoredProvinceTopology {
         "ww2_asia_1941": [
             ("japan", "东京", 139.69, 35.69),
             ("japan", "大阪", 135.50, 34.69),
+            ("japan", "福冈", 130.40, 33.59),
             ("manchukuo", "长春", 125.32, 43.82),
-            ("manchukuo", "沈阳", 123.43, 41.80),
+            ("manchukuo", "奉天", 123.43, 41.80),
             ("manchukuo", "哈尔滨", 126.64, 45.75),
+            ("manchukuo", "齐齐哈尔", 123.92, 47.35),
+            ("manchukuo", "大连", 121.61, 38.91),
+            ("manchukuo", "锦州", 121.13, 41.11),
+            ("manchukuo", "牡丹江", 129.63, 44.55),
+            ("manchukuo", "佳木斯", 130.36, 46.80),
+            ("manchukuo", "海拉尔", 119.76, 49.21),
+            ("manchukuo", "黑河", 127.53, 50.24),
+            ("manchukuo", "承德", 117.96, 40.95),
             ("uk_malaya", "新加坡", 103.82, 1.35),
             ("uk_malaya", "吉隆坡", 101.69, 3.14),
             ("roc", "重庆", 106.55, 29.56),
@@ -309,6 +334,8 @@ public enum AuthoredProvinceTopology {
     public static func inferMacroRegion(lon: Double, lat: Double, region: HistoricalRegion) -> String {
         switch region {
         case .china, .huaxia:
+            if lon >= 129.6 && lat >= 30.0 && lat <= 45.8 { return "jp_home" } // 日本列岛本土
+            if lon >= 124.4 && lon < 129.6 && lat >= 33.8 && lat < 40.2 { return "kr_peninsula" } // 朝鲜半岛
             if lon >= 120.0 && lat >= 43.2 { return "cn_jihei" }         // 吉黑
             if lon >= 119.2 && lat >= 38.5 { return "cn_liaodong" }      // 辽东辽西
             if lon < 102.0 && lat >= 36.5 { return "cn_xiyu" }           // 西域河西

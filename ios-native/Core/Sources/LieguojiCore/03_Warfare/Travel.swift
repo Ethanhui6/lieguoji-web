@@ -588,7 +588,8 @@ public struct TravelGraph: Sendable {
     }
 
     /// 从 `endProv` 出发的单源反向州级 Dijkstra 流场（835 州 < 0.03ms，为全图所有州生成指向 `endProv` 的最优下一跳）。
-    /// 语义严格等价于正向通行：允许自任意 `startP` 出发（即便该州刚丧失通行权需撤离），中间州必须满足 `allowTable[v] == 1`。
+    /// 语义严格等价于正向通行：允许自任意 `startP` 出发（即便该州刚丧失通行权需撤离），中间州必须满足 `allowTable[v] != 0`。
+    /// v38.4.6：`allowTable[u] >= 4` 编码敌方高防要塞等级（4..10），对过境敌堡施加高额绕行代价（如马奇诺 Lv.9 = ×9.1），引导主力自然经平原翼侧迂回！
     private func buildProvinceFlowField(endProv: Int, allowTable: [UInt8], terrainCost: Bool, scratch: PathScratch) -> FlowFieldStore.ProvinceFlowField {
         let pCount = provinceNeighbors.count
         var nextProv = ContiguousArray<Int32>(repeating: -1, count: pCount)
@@ -607,7 +608,7 @@ public struct TravelGraph: Sendable {
             reachable[u] = 1
             nextProv[u] = Int32(scratch.provPrev[u])
             // 仅从 endProv 或可通行中间州继续向后展开（保证路线不会穿越不可通行中间州，但允许从不可通行起点州撤出进入 u）
-            if u != endProv && (u >= allowTable.count || allowTable[u] != 1) { continue }
+            if u != endProv && (u >= allowTable.count || allowTable[u] == 0) { continue }
             guard u < targets.count else { continue }
             let cu = scratch.provCost[u]
             let ux = targets[u].x, uy = targets[u].y
@@ -615,6 +616,9 @@ public struct TravelGraph: Sendable {
             if terrainCost {
                 if u < mountain.count && mountain[u] { stepMult = 1.85 }
                 else if u < plateau.count && plateau[u] { stepMult = 1.32 }
+            }
+            if u != endProv && u < allowTable.count && allowTable[u] >= 4 {
+                stepMult *= 1.0 + Double(allowTable[u] - 3) * 1.35
             }
             for v in provinceNeighbors[u] {
                 guard v >= 0 && v < pCount && v < targets.count else { continue }
@@ -897,7 +901,7 @@ public struct TravelGraph: Sendable {
             let q = Int(provinces[i]); if q < 0 { return allowSea }
             if useCorridor && scratch.corridorStamp[q] != corridorGen { return false }
             if let tbl = allowTable {
-                return q < tbl.count && tbl[q] == 1
+                return q < tbl.count && tbl[q] != 0
             }
             if scratch.allowedStamp[q] != gen {
                 scratch.allowedStamp[q] = gen
@@ -945,7 +949,15 @@ public struct TravelGraph: Sendable {
                 let bProv = provinces[b]
                 if seaRate != 1, aProv < 0, bProv < 0 { step *= seaRate }
                 if fastAppTerrain {
-                    if bProv >= 0 { step *= appCellTerrainMult[b] }
+                    if bProv >= 0 {
+                        step *= appCellTerrainMult[b]
+                        if let tbl = allowTable {
+                            let qb = Int(bProv)
+                            if qb != Int(provinces[end]) && qb < tbl.count && tbl[qb] >= 4 {
+                                step *= 1.0 + Double(tbl[qb] - 3) * 1.15
+                            }
+                        }
+                    }
                 } else if terrainCost, bProv >= 0 {
                     let qb = Int(bProv)
                     if mountain.indices.contains(qb), mountain[qb] {

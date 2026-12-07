@@ -78,12 +78,19 @@ final class V9OverhaulTests: XCTestCase {
                         let parts = rawCmd.split(separator: ":").map(String.init)
                         guard let op = parts.first else { continue }
                         switch op {
-                        case "annex", "war", "ally", "peace", "vassal", "pact", "cede", "cede_east", "cede_region", "lend_lease", "puppet_split", "create_puppet", "lock_war", "unlock_war", "annex_if_controlled", "form_union", "assault_city":
+                        case "annex", "war", "ally", "peace", "vassal", "pact", "cede", "cede_east", "cede_region", "lend_lease", "puppet_split", "create_puppet", "create_puppet_region", "lock_war", "unlock_war", "annex_if_controlled", "form_union", "assault_city", "amphibious_assault":
                             if parts.count >= 3 {
                                 XCTAssertTrue(nationIds.contains(parts[1]), "事件 \(ev.id) (\(sid)) 效果 \(rawCmd) 的 \(parts[1]) 不存在")
                                 XCTAssertTrue(nationIds.contains(parts[2]), "事件 \(ev.id) (\(sid)) 效果 \(rawCmd) 的 \(parts[2]) 不存在")
                             }
-                        case "buff", "gold", "gold_months", "morale", "law", "ic", "nuke", "spawn_army", "stability", "war_support", "fortify", "neutral", "tech", "rename", "manpower", "deploy_army", "transfer_front_army", "space":
+                        case "fortify_line":
+                            if parts.count >= 5 {
+                                XCTAssertTrue(nationIds.contains(parts[1]), "事件 \(ev.id) (\(sid)) 效果 \(rawCmd) 的 \(parts[1]) 不存在")
+                                if parts[2] != "*" && !parts[2].isEmpty {
+                                    XCTAssertTrue(nationIds.contains(parts[2]), "事件 \(ev.id) (\(sid)) 效果 \(rawCmd) 的 \(parts[2]) 不存在")
+                                }
+                            }
+                        case "buff", "gold", "gold_months", "morale", "law", "ic", "nuke", "spawn_army", "stability", "war_support", "fortify", "neutral", "tech", "rename", "manpower", "deploy_army", "transfer_front_army", "space", "naval_stage":
                             if parts.count >= 2 {
                                 XCTAssertTrue(nationIds.contains(parts[1]), "事件 \(ev.id) (\(sid)) 效果 \(rawCmd) 的 \(parts[1]) 不存在")
                             }

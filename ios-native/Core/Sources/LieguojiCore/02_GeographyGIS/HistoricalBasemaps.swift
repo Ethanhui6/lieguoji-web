@@ -73,7 +73,7 @@ public enum HistoricalRegion: String, Codable, CaseIterable, Sendable, Identifia
     public var lonMax: Double {
         switch self {
         case .huaxia: return 129.0
-        case .china: return 136.0
+        case .china: return 146.5
         case .europe: return 46.5
         case .eastAsiaJapan: return 150.0
         case .japanDetail: return 143.0
@@ -101,7 +101,7 @@ public enum HistoricalRegion: String, Codable, CaseIterable, Sendable, Identifia
         case .huaxia: return 44.5
         case .china: return 54.0
         case .europe: return 67.5
-        case .eastAsiaJapan: return 50.5
+        case .eastAsiaJapan: return 54.0
         case .japanDetail: return 42.6
         case .mediterranean: return 56.0
         case .world: return 72.0
@@ -1019,6 +1019,22 @@ public enum HistoricalBasemaps {
             (130.8, 33.9), (131.7, 33.2), (131.5, 31.8), (130.6, 31.1),
             (129.8, 31.8), (129.6, 33.1), (130.2, 33.7),
         ]
+        let shikoku: [(Double, Double)] = [
+            (132.1, 33.4), (133.5, 34.3), (134.7, 34.2), (134.3, 33.2),
+            (133.0, 32.8), (132.3, 33.0),
+        ]
+        let honshu: [(Double, Double)] = [
+            (130.9, 34.0), (132.2, 34.4), (134.5, 34.6), (135.7, 34.5),
+            (136.9, 34.8), (138.8, 35.0), (139.9, 35.5), (140.8, 36.1),
+            (141.0, 38.2), (141.8, 39.7), (141.4, 41.4), (140.1, 41.2),
+            (139.8, 39.0), (138.7, 37.6), (137.0, 36.9), (135.4, 35.7),
+            (133.0, 35.5), (131.2, 34.5),
+        ]
+        let hokkaido: [(Double, Double)] = [
+            (140.2, 41.5), (141.4, 42.2), (143.3, 42.0), (145.6, 43.3),
+            (144.8, 44.3), (143.0, 44.9), (141.7, 45.4), (141.2, 43.8),
+            (140.0, 42.6),
+        ]
         let qinghaiLake: [(Double, Double)] = [
             (99.6, 37.2), (100.7, 37.1), (100.8, 36.6), (99.8, 36.5),
         ]
@@ -1054,7 +1070,7 @@ public enum HistoricalBasemaps {
             MountainRange(lon: 121.1, lat: 23.7, radiusLon: 0.6, radiusLat: 1.3, peak: 26),
         ]
         return RegionGeometry(
-            landPolygons: [GeoPolygon(mainland), GeoPolygon(taiwan), GeoPolygon(hainan), GeoPolygon(kyushu)],
+            landPolygons: [GeoPolygon(mainland), GeoPolygon(taiwan), GeoPolygon(hainan), GeoPolygon(kyushu), GeoPolygon(shikoku), GeoPolygon(honshu), GeoPolygon(hokkaido)],
             seaHolePolygons: [GeoPolygon(qinghaiLake), GeoPolygon(baikal)],
             mountainRanges: mountains,
             coastBandDeg: 3.6,

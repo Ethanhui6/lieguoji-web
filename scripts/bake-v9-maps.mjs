@@ -43,10 +43,10 @@ const SKIP_RELIEF = process.argv.includes('--skip-relief');
 const SCENARIOS_ONLY = process.argv.includes('--scenarios-only');
 
 const REGIONS = [
-  { name: 'china',           lonMin: 73.0,   lonMax: 136.0, latMin: 17.5,  latMax: 54.0, pad: 0.025, z5Shards: 3 },
+  { name: 'china',           lonMin: 73.0,   lonMax: 146.5, latMin: 17.5,  latMax: 54.0, pad: 0.025, z5Shards: 3 },
   { name: 'huaxia',          lonMin: 95.5,   lonMax: 129.0, latMin: 18.0,  latMax: 44.5, pad: 0.025, z5Shards: 3 },
   { name: 'europe',          lonMin: -11.5,  lonMax: 46.5,  latMin: 34.5,  latMax: 67.5, pad: 0.025, z5Shards: 3 },
-  { name: 'east_asia_japan', lonMin: 88.0,   lonMax: 150.0, latMin: -8.5,  latMax: 50.5, pad: 0.025, z5Shards: 3 },
+  { name: 'east_asia_japan', lonMin: 88.0,   lonMax: 150.0, latMin: -8.5,  latMax: 54.0, pad: 0.025, z5Shards: 3 },
   { name: 'japan_detail',    lonMin: 129.0,  lonMax: 143.0, latMin: 30.6,  latMax: 42.6, pad: 0.020, z5Shards: 2 },
   { name: 'mediterranean',   lonMin: -10.0,  lonMax: 55.0,  latMin: 24.0,  latMax: 56.0, pad: 0.025, z5Shards: 2 },
   { name: 'world',           lonMin: -168.0, lonMax: 176.0, latMin: -55.0, latMax: 72.0, pad: 0.020, z5Shards: 2 },
@@ -194,7 +194,7 @@ function writeLGHS(entries, cellCount, outPath) {
 // Swift HistoricalScenarios & HistoricalGeography 解析
 // =========================================================================
 function parseSwiftRealRivers() {
-  const src = fs.readFileSync(path.join(SWIFT_CORE_DIR, 'HistoricalGeography.swift'), 'utf8');
+  const src = fs.readFileSync(path.join(SWIFT_CORE_DIR, '02_GeographyGIS/HistoricalGeography.swift'), 'utf8');
   const rivers = [];
   const re = /RiverSpec\(\s*"([^"]+)",\s*tier:\s*(\d+),\s*\[([\s\S]*?)\]\s*\)/g;
   let m;
@@ -209,7 +209,7 @@ function parseSwiftRealRivers() {
 }
 
 function parseSwiftOfficialScenarios() {
-  const src = fs.readFileSync(path.join(SWIFT_CORE_DIR, 'HistoricalScenarios.swift'), 'utf8');
+  const src = fs.readFileSync(path.join(SWIFT_CORE_DIR, '07_ContentRuntime/HistoricalScenarios.swift'), 'utf8');
   const parts = src.split(/private static let \w+\s*=\s*HistoricalScenario\(/).slice(1);
   const scenarios = [];
   for (const part of parts) {
@@ -582,8 +582,8 @@ async function rebuildChangedBasemaps(grid20, mesh60, mesh120, swiftRivers) {
   }
 
   const RW = 5760, RH = 3240;
-  // v10.0.0：仅重烘焙边界已放大的 japan_detail（20K/60K/120K 底图 + ReliefTiles 金字塔），保留未改动战区加速构建
-  for (const regName of ['japan_detail']) {
+  // v38.4.2：同步重烘焙已扩展边界的 china（东扩至 146.5°E 完整包含东京与日本全岛）与 east_asia_japan（北扩至 54.0°N 完整包含黑龙江/黑河与伊尔库茨克）
+  for (const regName of ['china', 'east_asia_japan']) {
     const reg = REGIONS.find(r => r.name === regName);
     const t0 = Date.now();
     const frame = makeProjectionFrame(reg, MAP_W, MAP_H);
@@ -1301,6 +1301,11 @@ function buildScenarioGIS(sc, grid20, mesh60, mesh120, bm20, bm60, bm120) {
     const polyAsia41NW = [
       [40.0,33.5],[79.5,33.5],[88.0,36.0],[91.5,40.0],[92.8,44.5],[94.5,48.5],[99.5,52.0],[112.0,53.5],[40.0,58.0]
     ];
+    // v38.4.2：伪满洲国热河+辽西+呼伦贝尔完整边界补全多边形（确保承德/赤峰/山海关外/辽东半岛 100% 归伪满洲国，零空洞零缺口！）
+    const polyManchukuoRehe = [
+      [116.4, 40.3], [119.8, 40.1], [122.9, 38.5], [124.3, 39.8], [126.2, 41.5],
+      [129.8, 42.6], [134.8, 48.2], [123.5, 53.6], [115.5, 49.8], [115.8, 43.2],
+    ];
     for (let y = 0; y < CH; y++) {
       const row = y * CW;
       for (let x = 0; x < CW; x++) {
@@ -1315,11 +1320,10 @@ function buildScenarioGIS(sc, grid20, mesh60, mesh120, bm20, bm60, bm120) {
         if (tag === 999) {
           canvas[row + x] = classifyChina1941Front(lon, lat, idxOf);
         } else if (tag === 993) {
-          canvas[row + x] = idxOf('japan');
+          // world_1938 将伪满合并于 Empire of Japan 中，凡落于完整东北+热河范围内且在鸭绿江/图们江以西者统一归伪满洲国（不挖辽东洞）
+          canvas[row + x] = pointInRing(lon, lat, polyManchukuoRehe) ? idxOf('manchukuo') : idxOf('japan');
         } else if (tag === idxOf('manchukuo')) {
-          if (lon >= 121.0 && lon <= 122.7 && lat >= 38.6 && lat <= 39.55) {
-            canvas[row + x] = idxOf('japan');
-          }
+          canvas[row + x] = idxOf('manchukuo');
         }
       }
     }
@@ -1389,7 +1393,7 @@ function buildScenarioGIS(sc, grid20, mesh60, mesh120, bm20, bm60, bm120) {
       const row = y * CW;
       for (let x = 0; x < CW; x++) {
         const [lon, lat] = unprojectPt(x + 0.5, y + 0.5, frame);
-        if ((lon > 129.6 && lat < 38.8) || (lon > 135.8 && lat < 45.8)) { canvas[row + x] = WASTELAND; continue; }
+        if ((lon > 129.6 && lat < 46.5) || (lon > 137.0 && lat < 54.0)) { canvas[row + x] = WASTELAND; continue; }
         if (lon > 119.5 && lon < 123.2 && lat < 25.8) { canvas[row + x] = WASTELAND; continue; }
         if (lon > 123.2 && lat < 30.0) { canvas[row + x] = WASTELAND; continue; }
         if (lat < 20.5 && lon > 118.5) { canvas[row + x] = WASTELAND; continue; }

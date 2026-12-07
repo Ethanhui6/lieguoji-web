@@ -1098,6 +1098,19 @@ public enum HistoricalEvents {
                 if p.count >= 3, let lvl = Int(p[2]) {
                     out.append(EffectBadge(text: "边防筑垒 \(lvl)级", tone: "good"))
                 }
+            case "fortify_line":
+                if p.count >= 5, let lvl = Int(p[4]) {
+                    out.append(EffectBadge(text: "定向要塞防线 \(lvl)级", tone: "good"))
+                }
+            case "naval_stage":
+                if p.count >= 4, let ships = Int(p[3]) {
+                    let fname = (p.count >= 5 && !p[4].isEmpty) ? p[4] : "特遣舰队"
+                    out.append(EffectBadge(text: "\(fname)备战\(p[2])(\(ships)舰)", tone: "spirit"))
+                }
+            case "amphibious_assault":
+                if p.count >= 5, let tr = Int(p[4]) {
+                    out.append(EffectBadge(text: "海军护航登陆\(p[3])(\(tr / 1000)k)", tone: "war"))
+                }
             case "tech":
                 if p.count >= 4, let pts = Int(p[3]) {
                     let bName: String = {
@@ -1125,9 +1138,9 @@ public enum HistoricalEvents {
                 out.append(EffectBadge(text: "缔结同盟", tone: "good"))
             case "peace":
                 out.append(EffectBadge(text: "停战议和", tone: "neutral"))
-            case "create_puppet":
+            case "create_puppet", "create_puppet_region":
                 if p.count >= 5 {
-                    out.append(EffectBadge(text: "建立傀儡【\(p[4])】", tone: "war"))
+                    out.append(EffectBadge(text: op == "create_puppet_region" ? "整区建立【\(p[4])】" : "建立傀儡【\(p[4])】", tone: "war"))
                 }
             case "cede_region":
                 if p.count >= 5 {
@@ -1504,9 +1517,10 @@ public enum HistoricalEvents {
                     // v14.0.0 修复：同步切换 NuclearWarfare 真实动员法案，杜绝法令与经济动员脱节！
                     NuclearWarfare.syncMobilizationFromReform(r, nationId: nid, reformId: parts[2])
                 }
-            case "create_puppet":
-                // v17.1.0 因果建国算子：在地图上真实划地成立傀儡政权（如伪满洲国、斯洛伐克、维希法国、克罗地亚独立国等）
+            case "create_puppet", "create_puppet_region":
+                // v17.1.0 / v38.4.3 因果与整区建国算子：在地图上真实划地成立傀儡政权（如伪满洲国整片东北、斯洛伐克、维希法国、克罗地亚独立国等）
                 // 语法：create_puppet:overlordSpec:sourceSpec:newSpec:name:hexColor:capitalHint:pct:rulerName:rulerTitle
+                // 或：  create_puppet_region:overlordSpec:sourceSpec:newSpec:name:hexColor:capitalHint:regionTag:rulerName:rulerTitle
                 if parts.count >= 8,
                    let overlord = nationId(r, specId: parts[1]),
                    let source = nationId(r, specId: parts[2]),
@@ -1515,7 +1529,9 @@ public enum HistoricalEvents {
                     let puppetName = parts[4]
                     let hexColor = parts[5]
                     let capHint = parts[6]
-                    let pct = max(15, min(85, Int(parts[7]) ?? 55))
+                    let isRegionOp = (op == "create_puppet_region")
+                    let pct = isRegionOp ? 100 : max(15, min(100, Int(parts[7]) ?? 55))
+                    let regionTag = isRegionOp ? parts[7] : (newSpec == "manchukuo" ? "manchuria" : "")
                     let rulerName = parts.count >= 9 ? parts[8] : ""
                     let rulerTitle = parts.count >= 10 ? parts[9] : "执政"
                     if let createdId = createHistoricalPuppetState(
@@ -1527,6 +1543,7 @@ public enum HistoricalEvents {
                         color: hexColor,
                         capitalHint: capHint,
                         percent: pct,
+                        regionTag: regionTag,
                         rulerName: rulerName,
                         rulerTitle: rulerTitle,
                         reason: ev.title
@@ -1547,6 +1564,38 @@ public enum HistoricalEvents {
                 // v17.1.0 边防/要塞工事修筑：fortify:specId:level（马奇诺防线、齐格菲防线、大西洋壁垒、曼纳海姆防线、长城抗战工事）
                 if parts.count >= 3, let nid = nationId(r, specId: parts[1]), let lvl = Int(parts[2]), Vassals.alive(r, nid) {
                     fortifyBorderProvinces(r, nationId: nid, level: max(2, min(10, lvl)))
+                }
+            case "fortify_line":
+                // v38.4.6 定向历史防线算子：fortify_line:specId:facingSpec:cityHints:level
+                // 精准在面向指定敌国（如法国对德阿尔萨斯-洛林马奇诺防线）或指定要塞城名列表上修筑高防工事，绝不误给法比平原筑堡！
+                if parts.count >= 5, let nid = nationId(r, specId: parts[1]), let lvl = Int(parts[4]), Vassals.alive(r, nid) {
+                    let facingNid = parts[2].isEmpty || parts[2] == "*" ? nil : nationId(r, specId: parts[2])
+                    let hints = parts[3].split(separator: "/").map(String.init).filter { !$0.isEmpty }
+                    fortifyBorderFacing(r, nationId: nid, facingNationId: facingNid, cityHints: hints, level: max(2, min(10, lvl)))
+                }
+            case "naval_stage":
+                // v38.4.5 海军战前筹备/巡弋集结算子：naval_stage:specId:cityHint:ships:fleetName
+                if parts.count >= 4, let nid = nationId(r, specId: parts[1]), Vassals.alive(r, nid) {
+                    let hint = parts[2]
+                    let ships = max(2, min(20, Int(parts[3]) ?? 6))
+                    let fleetName = parts.count >= 5 ? parts[4] : ""
+                    stageNavalTaskForce(r, nationId: nid, cityHint: hint, ships: ships, fleetName: fleetName)
+                }
+            case "amphibious_assault":
+                // v38.4.5 真实海军护航两栖登陆算子：amphibious_assault:attackerSpec:defenderSpec:cityHint:troops:unitKey:armyName
+                // 绝不在敌城内部空降陆军！必须在己方军港登船、由舰队护航经海路抢滩登陆！
+                if parts.count >= 5,
+                   let atk = nationId(r, specId: parts[1]),
+                   let def = nationId(r, specId: parts[2]),
+                   atk != def, Vassals.alive(r, atk), Vassals.alive(r, def) {
+                    let hint = parts[3]
+                    let tr = max(2000, min(80000, Int(parts[4]) ?? 18000))
+                    let unitKey = parts.count >= 6 ? parts[5] : "Infantry"
+                    let armyName = parts.count >= 7 ? parts[6] : ""
+                    if Wars.relation(r, atk, def)?.status.asString != "war" {
+                        forceHistoricalWar(r, attacker: atk, defender: def, callAllies: false, reason: ev.title)
+                    }
+                    _ = executeAmphibiousAssault(r, attackerId: atk, defenderId: def, cityHint: hint, troops: tr, unitKey: unitKey, customName: armyName)
                 }
             case "neutral":
                 // v17.1.0 永久中立声明/解除：neutral:specId:1|0
@@ -1962,7 +2011,9 @@ public enum HistoricalEvents {
     }
 
     /// v18.0.0 真实强袭登陆部署（用于一·二八淞沪抗战、八一三淞沪会战、长城抗战等）：
-    /// 直接将突击师团部署至敌方目标要城（两栖登陆直扑上海）或紧邻前沿州，并写入 `armyAutonomy.targetId` 触发实时交锋！
+    /// v38.4.5 彻底废除「空降敌城刷兵」：
+    /// - 陆路接壤目标：在紧邻目标的己方前沿州集结并下达真实行军进攻指令；
+    /// - 隔海不接壤目标：自动转交 `executeAmphibiousAssault` 走「己方海港登船 + 海军护航渡海登陆」，严禁在敌城内凭空生成陆军！
     @discardableResult
     public static func deployAssaultArmyAtCity(
         _ r: JS,
@@ -1977,12 +2028,47 @@ public enum HistoricalEvents {
             ?? locateProvinceByHint(r, nationId: atk, cityHint: cityHint, allowAnyController: true)
         guard let targetProv else { return nil }
         let targetPid = targetProv.id.asString
+        let allProvs = r.world.provinces.asArray
+        let provById = Dictionary(uniqueKeysWithValues: allProvs.map { ($0.id.asString, $0) })
+        let provIdxById = RunWindow.provinceIndexById(r)
+        let targetCtrl = targetProv.controller.optionalString ?? ""
+
+        // 1. 若目标已由进攻方控制，则直接原地增兵；否则查找与目标陆路接壤（或 2 跳内）的己方/友军前沿州！
+        var stagingProv: JS? = (targetCtrl == atk) ? targetProv : nil
+        if stagingProv == nil {
+            let directNeighbors = targetProv.neighbors.asArray.compactMap { provById[$0.asString] }
+            let friendlyAdj = directNeighbors.filter { p in
+                let c = p.controller.optionalString ?? ""
+                return c == atk || RunWindow.access(r, atk, c)
+            }
+            if !friendlyAdj.isEmpty {
+                let tx = targetProv.center.x.asNumber, ty = targetProv.center.y.asNumber
+                stagingProv = friendlyAdj.min {
+                    hypot($0.center.x.asNumber - tx, $0.center.y.asNumber - ty) < hypot($1.center.x.asNumber - tx, $1.center.y.asNumber - ty)
+                }
+            }
+        }
+
+        // 2. 若无紧邻陆路前沿州，判定是否隔海跨海作战 → 自动走真实海军两栖登陆（绝不空降敌城！）
+        if stagingProv == nil {
+            if let ampId = executeAmphibiousAssault(r, attackerId: atk, defenderId: def, cityHint: cityHint, troops: troops, unitKey: unitKey, customName: customName) {
+                return ampId
+            }
+            // 内陆无海路时，在距目标最近的己方州（陆路出发地）部署并发起真实陆路进军
+            let tx = targetProv.center.x.asNumber, ty = targetProv.center.y.asNumber
+            let owned = allProvs.filter { $0.controller.optionalString == atk }
+            stagingProv = owned.min {
+                hypot($0.center.x.asNumber - tx, $0.center.y.asNumber - ty) < hypot($1.center.x.asNumber - tx, $1.center.y.asNumber - ty)
+            }
+        }
+        guard let deployProv = stagingProv else { return nil }
+        let deployPid = deployProv.id.asString
         let beforeCount = r.world.armies.length
-        _ = Armies.create(r, nation: atk, home: targetPid, kind: "emergency")
+        _ = Armies.create(r, nation: atk, home: deployPid, kind: "emergency")
         guard r.world.armies.length > beforeCount else { return nil }
         let a = r.world.armies[r.world.armies.length - 1]
         let aid = a.id.asString
-        a.provinceId = JS(targetPid)
+        a.provinceId = JS(deployPid)
         a.troops = JS(troops)
         a.morale = JS(92.0)
         a.supplies = JS(100.0)
@@ -1994,9 +2080,9 @@ public enum HistoricalEvents {
             if r.units.isNull { r.units = .object() }
             r.units[aid] = JS(unitKey)
         }
-        if let cell = Armies.homeCells[targetPid], !r.armyPositions.isNull && !r.armyPositions.records.isNull {
+        if let cell = Armies.homeCells[deployPid], !r.armyPositions.isNull && !r.armyPositions.records.isNull {
             let t = JS.object()
-            t.version = JS(1); t.armyId = JS(aid); t.origin = targetProv.center.clone(); t.nodes = .array([JS(cell)])
+            t.version = JS(1); t.armyId = JS(aid); t.origin = deployProv.center.clone(); t.nodes = .array([JS(cell)])
             t.leg = JS(0); t.offset = JS(0); t.crossed = JS(false); t.status = JS("arrived")
             r.armyPositions.records[aid] = t
             Vassals.bump(r.armyPositions)
@@ -2006,6 +2092,200 @@ public enum HistoricalEvents {
             r.armyAutonomy.armies[aid].targetId = JS(targetPid)
             r.armyAutonomy.armies[aid].decision = JS("attacking")
         }
+        if deployPid != targetPid, let targetIdx = provIdxById[targetPid] {
+            _ = ArmyOrders.issue(r, aid, .move(province: targetIdx, retreat: false))
+        }
+        MilitaryDoctrines.assignHistoricalCommanders(r)
+        return aid
+    }
+
+    /// v38.4.5 战前海军集结与前出巡弋（如日军第三舰队在东海/长江口外海及佐世保/旅大前进军港提前布防待命）：
+    /// 真实调动或编组特遣舰队，并在 `r.regimes.navalStaging` 登记战区海域指令供海军 AI 持续响应。
+    public static func stageNavalTaskForce(
+        _ r: JS,
+        nationId nid: String,
+        cityHint: String,
+        ships: Int,
+        fleetName: String = ""
+    ) {
+        guard let sea = Naval.sea, !sea.ports.isEmpty else { return }
+        Regimes.enable(r)
+        let allProvs = r.world.provinces.asArray
+        let provById = Dictionary(uniqueKeysWithValues: allProvs.map { ($0.id.asString, $0) })
+        let targetProv = locateProvinceByHint(r, nationId: nid, cityHint: cityHint, allowAnyController: true)
+        let tx = targetProv?.center.x.asNumber ?? 0
+        let ty = targetProv?.center.y.asNumber ?? 0
+
+        // 目标城池对应的目标海港（如上海港）
+        let targetPort: Naval.Port? = {
+            if let tp = targetProv, let exact = sea.ports.first(where: { $0.provinceId == tp.id.asString }) {
+                return exact
+            }
+            guard targetProv != nil else { return nil }
+            return sea.ports.min { hypot($0.center.x - tx, $0.center.y - ty) < hypot($1.center.x - tx, $1.center.y - ty) }
+        }()
+
+        // 距离目标最近的己方/友军前进军港（如佐世保/福冈/旅大/台北）
+        let friendlyPorts = sea.ports.filter { p in
+            guard let land = provById[p.provinceId] else { return false }
+            let c = land.controller.optionalString ?? ""
+            return c == nid || RunWindow.access(r, nid, c)
+        }
+        guard !friendlyPorts.isEmpty else { return }
+        let forwardPort = friendlyPorts.min {
+            hypot($0.center.x - (targetPort?.center.x ?? tx), $0.center.y - (targetPort?.center.y ?? ty))
+                < hypot($1.center.x - (targetPort?.center.x ?? tx), $1.center.y - (targetPort?.center.y ?? ty))
+        } ?? friendlyPorts[0]
+
+        // 若该国暂无同名舰队或活跃舰队不足，于前进军港编组特遣舰队；否则调动距离最近的现役舰队前出集结
+        let activeFleets = Naval.fleets(r).filter { $0.nationId.optionalString == nid && $0.status.asString != "lost" }
+        var taskFleet = (!fleetName.isEmpty ? activeFleets.first(where: { $0.name.optionalString == fleetName }) : nil)
+            ?? activeFleets.first
+        if taskFleet == nil {
+            let h = max(1, ships / 3)
+            let l = max(1, ships / 2)
+            let g = max(0, ships - h - l)
+            taskFleet = SeaDominion.launchNewFleet(r, nation: nid, port: forwardPort, heavy: h, light: l, gunboats: g, customName: fleetName.isEmpty ? nil : fleetName)
+        } else if let fl = taskFleet {
+            let fid = fl.id.asString
+            if fl.ships.asInt < ships {
+                fl.ships = JS(ships)
+                fl.crew = JS(ships * SeaDominion.crewPerShip)
+                fl.food = JS(max(fl.food.asNumber, Double(ships * SeaDominion.foodPerShip)))
+                if !r.maritime.isNull && !r.maritime.hulls.isNull {
+                    r.maritime.hulls[fid] = JS(Double(ships * 100))
+                }
+            }
+            if !fleetName.isEmpty && fl.name.optionalString != fleetName {
+                fl.name = JS(fleetName)
+            }
+        }
+
+        // 记录战前/战时海军集结指令，供 Naval.orders 持续保持第三舰队在目标海区前沿游弋与护航
+        if r.regimes.navalStaging.isNull { r.regimes.navalStaging = .object() }
+        let st = JS.object()
+        st.forwardPortId = JS(forwardPort.id)
+        st.targetPortId = targetPort.map { JS($0.id) } ?? .null
+        st.targetProvinceId = targetProv.map { JS($0.id.asString) } ?? .null
+        st.fleetId = taskFleet.map { JS($0.id.asString) } ?? .null
+        st.untilDay = JS(r.world.day.asInt + 365 * 6)
+        r.regimes.navalStaging[nid] = st
+
+        if let fl = taskFleet {
+            let fid = fl.id.asString
+            if !r.regimes.fleetMeta.isNull && !r.regimes.fleetMeta[fid].isNull {
+                r.regimes.fleetMeta[fid].mission = JS("escort")
+            }
+            // 若已处于交战且目标港为敌港，立刻直抵目标港外海护航；和平期则前出至最近己方前沿军港待命
+            if let tp = targetPort,
+               let tCtrl = provById[tp.provinceId]?.controller.optionalString,
+               Wars.relation(r, nid, tCtrl)?.status.asString == "war" {
+                _ = Naval.issue(r, fid, .sail(port: tp.id))
+            } else {
+                _ = Naval.issue(r, fid, .sail(port: forwardPort.id))
+            }
+        }
+    }
+
+    /// v38.4.5 真实海军护航两栖登陆作战（彻底取代上海空降陆军！）：
+    /// 1) 核验进攻方必须拥有活跃海军舰队与己方/友军出发海港（若海军被消灭则无法神奇跨海空降）；
+    /// 2) 在距离目标滩头最近的**己方出发海港**（如佐世保/福冈/旅大/台北）组建两栖登船兵团（绝不在敌城内部刷兵！）；
+    /// 3) 调动护航特遣舰队启航掩护目标滩头海港，并向登陆师团下达真实 `ArmyOrders.issue` 跨海航渡进攻指令！
+    @discardableResult
+    public static func executeAmphibiousAssault(
+        _ r: JS,
+        attackerId atk: String,
+        defenderId def: String,
+        cityHint: String,
+        troops: Int,
+        unitKey: String = "Infantry",
+        customName: String = ""
+    ) -> String? {
+        guard let sea = Naval.sea, !sea.ports.isEmpty else { return nil }
+        guard let targetProv = locateProvinceByHint(r, nationId: def, cityHint: cityHint, allowAnyController: true) else { return nil }
+        let targetPid = targetProv.id.asString
+        let allProvs = r.world.provinces.asArray
+        let provById = Dictionary(uniqueKeysWithValues: allProvs.map { ($0.id.asString, $0) })
+        let provIdxById = RunWindow.provinceIndexById(r)
+        guard let targetIdx = provIdxById[targetPid] else { return nil }
+
+        // 1. 核验进攻方具备真实海军实力与出发军港（无舰无港绝不允许凭空空降！）
+        let atkFleets = Naval.fleets(r).filter {
+            $0.nationId.optionalString == atk && $0.status.asString != "lost" && $0.ships.asInt > 0
+        }
+        let friendlyPorts = sea.ports.filter { p in
+            guard let land = provById[p.provinceId] else { return false }
+            let ctrl = land.controller.optionalString ?? ""
+            return ctrl == atk || RunWindow.access(r, atk, ctrl)
+        }
+        guard !atkFleets.isEmpty, !friendlyPorts.isEmpty else {
+            let w = r.world, eid = w.nextEventId.asNumber, e = JS.object()
+            e.id = JS(eid); e.day = w.day.clone(); e.kind = JS("system")
+            e.text = JS("缺乏海军舰队或出发海港，针对\(targetProv.name.asString)的跨海登陆行动被迫中止")
+            e.reason = JS("真实两栖登陆需要己方军港登船与舰队护航，无法在丧失制海权时凭空空降陆军。")
+            w.nextEventId = JS(eid + 1); w.events.push(e)
+            return nil
+        }
+
+        let tx = targetProv.center.x.asNumber, ty = targetProv.center.y.asNumber
+        let targetPort = sea.ports.first(where: { $0.provinceId == targetPid })
+            ?? sea.ports.min { hypot($0.center.x - tx, $0.center.y - ty) < hypot($1.center.x - tx, $1.center.y - ty) }
+
+        // 优先选择与目标海港同一连通海域、未遭封锁且最近的己方海港作为出发港（如佐世保/福冈/旅大/台北）
+        let targetComp = targetPort.map { sea.component($0.node) } ?? -1
+        let sameSeaPorts = targetComp >= 0 ? friendlyPorts.filter { sea.component($0.node) == targetComp } : friendlyPorts
+        let poolPorts = sameSeaPorts.isEmpty ? friendlyPorts : sameSeaPorts
+        let unblockedPorts = poolPorts.filter { !MaritimeWarfare.isPortBlockaded(r, provinceId: $0.provinceId, landOwner: provById[$0.provinceId]?.controller.optionalString ?? atk) }
+        let embarkPort = (unblockedPorts.isEmpty ? poolPorts : unblockedPorts).min {
+            hypot($0.center.x - tx, $0.center.y - ty) < hypot($1.center.x - tx, $1.center.y - ty)
+        } ?? poolPorts[0]
+
+        guard let embarkProv = provById[embarkPort.provinceId] else { return nil }
+        let embarkPid = embarkProv.id.asString
+
+        // 2. 在出发港组建两栖登陆兵团（100% 落位在己方海港，绝不瞬移到敌城内！）
+        let beforeCount = r.world.armies.length
+        _ = Armies.create(r, nation: atk, home: embarkPid, kind: "emergency")
+        guard r.world.armies.length > beforeCount else { return nil }
+        let a = r.world.armies[r.world.armies.length - 1]
+        let aid = a.id.asString
+        a.provinceId = JS(embarkPid)
+        a.troops = JS(troops)
+        a.morale = JS(92.0)
+        a.supplies = JS(100.0)
+        if !customName.isEmpty { a.name = JS(customName) }
+        if !r.tactics.isNull && !r.tactics.forces[aid].isNull {
+            r.tactics.forces[aid].fullStrength = JS(troops)
+        }
+        if !unitKey.isEmpty, UnitKinds.byKey[unitKey] != nil {
+            if r.units.isNull { r.units = .object() }
+            r.units[aid] = JS(unitKey)
+        }
+        if let cell = Armies.homeCells[embarkPid], !r.armyPositions.isNull && !r.armyPositions.records.isNull {
+            let t = JS.object()
+            t.version = JS(1); t.armyId = JS(aid); t.origin = embarkProv.center.clone(); t.nodes = .array([JS(cell)])
+            t.leg = JS(0); t.offset = JS(0); t.crossed = JS(false); t.status = JS("arrived")
+            r.armyPositions.records[aid] = t
+            Vassals.bump(r.armyPositions)
+        }
+        if !r.armyAutonomy.isNull {
+            if r.armyAutonomy.armies[aid].isNull { r.armyAutonomy.armies[aid] = JS.object() }
+            r.armyAutonomy.armies[aid].targetId = JS(targetPid)
+            r.armyAutonomy.armies[aid].decision = JS("attacking")
+        }
+
+        // 3. 调遣护航主力舰队前出掩护目标滩头，并令登陆兵团经真实海路启航抢滩登陆
+        if let tp = targetPort {
+            let escortFleets = atkFleets.sorted { $0.ships.asInt > $1.ships.asInt }
+            for fl in escortFleets.prefix(2) {
+                let fid = fl.id.asString
+                if !r.regimes.fleetMeta.isNull && !r.regimes.fleetMeta[fid].isNull {
+                    r.regimes.fleetMeta[fid].mission = JS("escort")
+                }
+                _ = Naval.issue(r, fid, .sail(port: tp.id))
+            }
+        }
+        _ = ArmyOrders.issue(r, aid, .move(province: targetIdx, retreat: false))
         MilitaryDoctrines.assignHistoricalCommanders(r)
         return aid
     }
@@ -2064,10 +2344,34 @@ public enum HistoricalEvents {
         }
     }
 
-    /// v17.4.0 彻底重构真实傀儡建国（#073 / #075 / #100）：
-    /// 1. 优先吸纳宗主国已占领的源国失地（`controller == overlord && legalOwner == source`）与锚点要城；
-    /// 2. 强制确保首州含城池（满足 `Founding.foundState` 首都校验，绝不静默返回 nil！）；
-    /// 3. 建国前统一划拨 `controller` 与 `legalOwner` 至 `parentId`，建国后同步全部城池归属、首都标与即时战线重算；
+    /// v38.4.3 精确地理包络判定：判断州郡是否位于中国东北全境（辽/吉/黑/热河/呼伦贝尔兴安），严格排除朝鲜半岛、日本列岛、苏联远东与华北关内。
+    private static func isProvinceInManchuriaGeo(_ r: JS, province p: JS) -> Bool {
+        guard let scId = r.regimes.historicalScenarioId.optionalString,
+              let sc = HistoricalScenarios.scenario(id: scId) else { return false }
+        let w = max(1.0, r.world.width.optionalNumber ?? 1600.0)
+        let h = max(1.0, r.world.height.optionalNumber ?? 900.0)
+        let geo = HistoricalBasemaps.unproject(x: p.center.x.asNumber, y: p.center.y.asNumber, region: sc.region, width: w, height: h)
+        let lon = geo.lon, lat = geo.lat
+        // 严格框定东北四省 + 呼伦贝尔（lon 115.4..135.1, lat 38.5..53.7）
+        guard lon >= 115.4 && lon <= 135.1 && lat >= 38.5 && lat <= 53.7 else { return false }
+        // 严格排除日本列岛（lon > 129.6 且 lat < 45.8 日本海以东）
+        if lon > 134.9 { return false }
+        // 严格排除朝鲜半岛（鸭绿江/图们江以南）
+        if lon >= 124.45 && lat < 40.35 { return false }
+        if lon >= 126.2 && lat < 41.35 { return false }
+        if lon >= 128.8 && lat < 42.35 { return false }
+        // 严格排除俄滨海边疆区东侧沿海（乌苏里江以东）
+        if lon > 131.3 && lat < 45.0 { return false }
+        // 严格排除华北关内（山海关/长城以南：北平/天津/唐山/河北腹地）
+        if lon < 119.6 && lat < 40.45 { return false }
+        if lon < 116.8 && lat < 41.2 { return false }
+        return true
+    }
+
+    /// v17.4.0 / v38.4.3 彻底重构真实傀儡建国（含整区建国，彻底解决伪满洲国画不满整个东北）：
+    /// 1. 对 `manchukuo` 或 `regionTag == "manchuria"` 启用地理全境包络，一次性选中整个东北（辽吉黑热河兴安）100% 全部州郡，零空洞、零残缺；
+    /// 2. 严格排除宗主国首都、日本本土与朝鲜半岛，绝不误割他国领土；
+    /// 3. 强制确保首州含城池（满足 `Founding.foundState` 首都校验）；
     /// 4. 绝不令宗主国与源国异常停战，新傀儡自动继承宗主国对源国及同战区敌国的战争状态！
     @discardableResult
     private static func createHistoricalPuppetState(
@@ -2079,6 +2383,7 @@ public enum HistoricalEvents {
         color: String,
         capitalHint: String,
         percent: Int,
+        regionTag: String = "",
         rulerName: String,
         rulerTitle: String,
         reason: String
@@ -2121,20 +2426,34 @@ public enum HistoricalEvents {
             }
         }
 
-        // 核心池（v18.0.0 修复东北被日完全吞并后 legalOwner 改变导致无法建立伪满洲国的缺陷）：
-        // 同时匹配 legalOwner == source 与开局初始归属 initialProvOwner[pid] == source！
         let initOwnerObj = r.regimes.isNull ? JS.null : r.regimes.initialProvOwner
-        let historicalNortheastKeywords = ["长春", "沈阳", "哈尔滨", "吉林", "锦州", "齐齐哈尔", "牡丹江", "佳木斯", "安东", "丹东", "四平", "抚顺", "通辽", "承德", "辽阳", "营口", "黑河", "绥化", "白城", "延吉"]
-        let isManchukuo = (newSpecId == "manchukuo")
+        let historicalNortheastKeywords: [String] = [
+            "长春", "新京", "沈阳", "奉天", "哈尔滨", "吉林", "锦州", "齐齐哈尔", "牡丹江", "佳木斯",
+            "安东", "丹东", "四平", "抚顺", "通辽", "承德", "辽阳", "营口", "黑河", "绥化", "白城",
+            "延吉", "海拉尔", "满洲里", "赤峰", "朝阳", "阜新", "本溪", "鞍山", "铁岭", "葫芦岛",
+            "盘锦", "通化", "辽源", "白山", "松原", "大庆", "伊春", "鹤岗", "双鸭山", "鸡西", "七台河",
+            "漠河", "敦化", "珲春", "图们", "梅河口", "公主岭", "扎兰屯", "牙克石", "乌兰浩特",
+            "海城", "开原", "瓦房店", "庄河", "凌源", "北安", "嫩江", "富锦", "绥芬河", "大连", "旅大"
+        ]
+        let isManchukuo = (newSpecId == "manchukuo" || regionTag == "manchuria")
+        let fullRegionTakeover = isManchukuo || percent >= 95
+
         let occupiedFromSource = allProvs.filter { p in
             let pid = p.id.asString
-            guard pid != overlordCapProv, p.controller.optionalString == overlord else { return false }
-            if p.legalOwner.optionalString == source { return true }
-            if !initOwnerObj.isNull && initOwnerObj[pid].optionalString == source { return true }
+            guard pid != overlordCapProv else { return false }
+            let ctrl = p.controller.optionalString ?? ""
+            let isOverlordHeld = (ctrl == overlord)
+            let isSourceHeld = (ctrl == source)
+            guard isOverlordHeld || (isManchukuo && isSourceHeld) else { return false }
             if isManchukuo {
+                // 伪满洲国：精确地理东北全境包络优先，绝不漏掉任何东北一州，绝不误割朝鲜/日本/关内！
+                if isProvinceInManchuriaGeo(r, province: p) { return true }
                 let pn = p.name.optionalString ?? ""
                 if historicalNortheastKeywords.contains(where: { pn.contains($0) }) { return true }
+                return false
             }
+            if p.legalOwner.optionalString == source { return true }
+            if !initOwnerObj.isNull && initOwnerObj[pid].optionalString == source { return true }
             return false
         }
         let overlordNonCap = allProvs.filter {
@@ -2149,21 +2468,19 @@ public enum HistoricalEvents {
                 combinedPool.append(p)
             }
         }
-        // 优先用宗主国已占领的原源国领土建立傀儡（即使源国已被全境吞并也能精准划出整个东三省建伪满洲国！）
         addToPool(occupiedFromSource)
         if let anchor, anchor.id.optionalString != overlordCapProv {
             let aCtrl = anchor.controller.optionalString ?? ""
-            if aCtrl == overlord || (aCtrl == source && sourceProvs.count >= 2) {
+            if aCtrl == overlord || (aCtrl == source && (isManchukuo || sourceProvs.count >= 2)) {
                 addToPool([anchor])
             }
         }
-        if combinedPool.count < 3 {
+        if !isManchukuo && combinedPool.count < 3 {
             if sourceProvs.count >= 2 {
                 addToPool(sourceNonCap)
             }
         }
         if combinedPool.isEmpty {
-            // 仅在完全找不到原源国领土时，才回退到锚点最近的宗主非都城州（严禁把日本本土划给伪满洲国！）
             if let anchor {
                 let ax = anchor.center.x.asNumber, ay = anchor.center.y.asNumber
                 let nearOverlord = overlordNonCap.filter { hypot($0.center.x.asNumber - ax, $0.center.y.asNumber - ay) < 220.0 }
@@ -2198,16 +2515,28 @@ public enum HistoricalEvents {
             return hypot(a.center.x.asNumber - refX, a.center.y.asNumber - refY) < hypot(b.center.x.asNumber - refX, b.center.y.asNumber - refY)
         }
 
-        let targetBasis = max(occupiedFromSource.count, combinedPool.count)
-        let desiredCount = max(2, min(sorted.count, Int((Double(targetBasis) * Double(percent) / 100.0).rounded())))
-        var chosenProvs = Array(sorted.prefix(max(1, desiredCount)))
-        // 保护源国：若从源国现控领土划地且源国仍存，确保保留源国至少 1 州（避免误触发全境沦陷灭国停战！）
-        if sourceProvs.count >= 2 {
+        var chosenProvs: [JS]
+        if fullRegionTakeover {
+            // 整区建国（如伪满洲国覆盖完整东北四省）：100% 完整移交，绝不按 75% 截断留空洞！
+            chosenProvs = sorted
+        } else {
+            let targetBasis = max(occupiedFromSource.count, combinedPool.count)
+            let desiredCount = max(2, min(sorted.count, Int((Double(targetBasis) * Double(percent) / 100.0).rounded())))
+            chosenProvs = Array(sorted.prefix(max(1, desiredCount)))
+        }
+        // 保护源国：若源国尚有关外领土以外（如华北平津）或非整区建国，绝不因误删而留东北空洞；仅在非伪满且会误灭源国时保留 1 州
+        if !isManchukuo && sourceProvs.count >= 2 {
             let sourceChosen = chosenProvs.filter { $0.controller.optionalString == source }
             if sourceChosen.count >= sourceProvs.count {
                 if let keepOne = sourceChosen.last {
                     chosenProvs.removeAll { $0.id.asString == keepOne.id.asString }
                 }
+            }
+        } else if isManchukuo && sourceProvs.count >= 2 {
+            // 东北军若仍保有华北（北平/天津等非东北州），东北全境 100% 移交伪满；仅当东北军无任何关内领土且仍有残部时也保证东北 100% 完整划归伪满（不留残洞）
+            let guanneiHeld = sourceProvs.filter { !isProvinceInManchuriaGeo(r, province: $0) }
+            if !guanneiHeld.isEmpty {
+                // 关内仍在，东北 100% 划出无须克扣一格！
             }
         }
         // 绝对保障：所选州列表必须至少包含 1 个拥有真实城池的州放在首位，否则 Founding.foundState 会静默返回空对象！
@@ -2387,6 +2716,50 @@ public enum HistoricalEvents {
                     fortified += 1
                     if fortified >= 10 { break }
                 }
+            }
+        }
+    }
+
+    /// v38.4.6 定向历史防线修筑（如马奇诺防线只修在法德边界阿尔萨斯-洛林，法比边界保持轻防！）：
+    /// 精准定位 `nationId` 实控州中面向 `facingNationId` 的所有接壤州 + 命中 `cityHints` 的要塞城池，提升防御至 `level`。
+    public static func fortifyBorderFacing(
+        _ r: JS,
+        nationId nid: String,
+        facingNationId: String?,
+        cityHints: [String],
+        level: Int
+    ) {
+        guard !r.upperCombat.isNull, !r.upperCombat.provinces.isNull else { return }
+        let allProvs = r.world.provinces.asArray
+        let owned = allProvs.filter { $0.controller.optionalString == nid }
+        guard !owned.isEmpty else { return }
+        let ownerByPid = Dictionary(uniqueKeysWithValues: allProvs.map { ($0.id.asString, $0.controller.optionalString ?? "") })
+        var cityNamesByPid = [String: [String]]()
+        for c in r.world.cities.asArray {
+            if let pid = c.provinceId.optionalString, let nm = c.name.optionalString {
+                cityNamesByPid[pid, default: []].append(nm)
+            }
+        }
+        var targets = [JS]()
+        for p in owned {
+            let pid = p.id.asString
+            let facesTarget = facingNationId.map { fId in
+                p.neighbors.asArray.contains { ownerByPid[$0.asString] == fId }
+            } ?? false
+            let pn = p.name.optionalString ?? ""
+            let matchesHint = !cityHints.isEmpty && cityHints.contains { h in
+                pn.contains(h) || (cityNamesByPid[pid]?.contains(where: { $0.contains(h) }) == true)
+            }
+            if facesTarget || matchesHint {
+                targets.append(p)
+            }
+        }
+        for p in targets {
+            let pid = p.id.asString
+            let row = r.upperCombat.provinces[pid]
+            if !row.isNull {
+                let cur = row.storedDefense.optionalNumber ?? 1.0
+                row.storedDefense = JS(max(cur, Double(level)))
             }
         }
     }

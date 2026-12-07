@@ -745,7 +745,24 @@ extension ArmyOrders {
             let knockoutBonus = (!homeCrisis && !overseasSet.contains(n)) ? max(0.0, (24.0 - provsN) * average * 0.22) : 0.0
             // v21.0.0（M2-03）濒溃敌国收尾锁定：敌国仅剩 ≤3 州时坚决集火清盘，避免多线来回摇摆导致残血国久拖不决。
             let finishOffBonus = (c.unitKindsEnabled && !homeCrisis && !overseasSet.contains(n) && provsN <= 3.0) ? (average * 2.4) : 0.0
-            return commitScore + invadeScore + lostScore + capScore + knockoutBonus + finishOffBonus - strength(n) * 0.48
+            // v38.4.6 马奇诺级超级要塞战线规避：若与该敌国接壤的前线全线为 Lv.6+ 超级要塞，且存在其他低防陆路敌国（如波兰/低地三国），
+            // 优先集中主力先扫平薄弱侧翼打开绕行通道，不要全军硬撞马奇诺防线！
+            var fortWallPenalty = 0.0
+            if c.unitKindsEnabled && !overseasSet.contains(n), let frontProvs = frontier[n], !frontProvs.isEmpty {
+                let minFrontDef = frontProvs.reduce(Double.infinity) { acc, pi in
+                    min(acc, c.provDefense.indices.contains(pi) ? c.provDefense[pi] : 1.0)
+                }
+                if minFrontDef >= 5.5 {
+                    let hasSoftOtherLandFront = frontier.keys.contains { other in
+                        guard other != n, !overseasSet.contains(other), let oFront = frontier[other], !oFront.isEmpty else { return false }
+                        return oFront.contains { pi in (c.provDefense.indices.contains(pi) ? c.provDefense[pi] : 1.0) < 4.5 }
+                    }
+                    if hasSoftOtherLandFront {
+                        fortWallPenalty = average * (1.8 + min(2.0, (minFrontDef - 5.0) * 0.45))
+                    }
+                }
+            }
+            return commitScore + invadeScore + lostScore + capScore + knockoutBonus + finishOffBonus - fortWallPenalty - strength(n) * 0.48
         }
         let order = frontier.keys.sorted { x, y in standing(x) != standing(y) ? standing(x) > standing(y) : x < y }
 
@@ -810,6 +827,13 @@ extension ArmyOrders {
             let heart = enemyCapitalIdx.map { center($0) }
             let targeted = Set(bound.compactMap(\.target))
             let fastShare = Double(mySnaps.filter(\.isFast).count) / Double(max(1, mySnaps.count))
+            let hasLowFortBreach = list.contains { pi in
+                (c.provDefense.indices.contains(pi) ? c.provDefense[pi] : 1.0) < 4.5
+            }
+            let hasOtherSoftLandEnemy = offensiveOrder.contains { other in
+                guard other != enemy, !overseasSet.contains(other), let oList = frontier[other] else { return false }
+                return oList.contains { pi in (c.provDefense.indices.contains(pi) ? c.provDefense[pi] : 1.0) < 4.5 }
+            }
             func value(_ p: Int) -> Double {
                 let at = center(p)
                 let pid = c.provIds[p]
@@ -821,9 +845,14 @@ extension ArmyOrders {
                 if targeted.contains(p) { v -= 60 * max(0.5, focusW) }
                 if c.protrudingFlags[p] { v -= 42 * focusW }
                 if c.provLegalOwners[p] == nation { v -= 55 * max(0.7, focusW) }
-                // v17.1.0 装甲/机动部队优先绕开高防要塞与山地防线（如避开马奇诺防线走平原翼侧），寻机突破薄弱节点！
+                // v38.4.6 深度要塞绕行评估（终结德军强撞马奇诺）：
+                // - 中等工事 (2.5..4.5) 适度规避；
+                // - 马奇诺级高防要塞 (>= 4.5) 在存在低防突破口或可绕道侧翼时施加重罚（装甲/快反部队加倍惩罚），引导主力走平原翼侧/低地阿登迂回！
                 let defLv = c.provDefense.indices.contains(p) ? c.provDefense[p] : 1.0
-                if defLv >= 2.5 && p != enemyCapitalIdx {
+                if defLv >= 4.5 && p != enemyCapitalIdx {
+                    let bypassScale = (hasLowFortBreach || hasOtherSoftLandEnemy) ? 2.85 : 1.35
+                    v += (defLv - 2.0) * (95.0 + fastShare * 90.0) * bypassScale * max(0.7, focusW)
+                } else if defLv >= 2.5 && p != enemyCapitalIdx {
                     v += (defLv - 1.5) * (58.0 + fastShare * 45.0) * max(0.6, focusW)
                 }
                 if c.provMountain.indices.contains(p) && c.provMountain[p] && p != enemyCapitalIdx {
@@ -876,7 +905,11 @@ extension ArmyOrders {
                 var nearby = 0.0
                 for qi in c.provNeighbors[item.p] where enemySet.contains(c.provControllers[qi]) { nearby += foes(qi) }
                 let defLv = c.provDefense.indices.contains(item.p) ? c.provDefense[item.p] : 1.0
-                let fortScale = defLv > 1.5 ? (1.0 + min(1.2, (defLv - 1.0) * 0.22)) : 1.0
+                // v38.4.6 严禁主力强撞马奇诺级超级要塞：当存在无超级要塞的突破口或他线软肋时，跳过正面强攻 Lv.6+ 超级要塞，留待 hold 驻防牵制！
+                if c.unitKindsEnabled && !isOverseasFront && defLv >= 6.0 && item.p != enemyCapitalIdx && (hasLowFortBreach || hasOtherSoftLandEnemy) {
+                    continue
+                }
+                let fortScale = defLv > 1.5 ? (1.0 + min(1.6, (defLv - 1.0) * 0.28)) : 1.0
                 let oddsScale = ((iq?.tier ?? 0) >= 1 ? 1.55 : ((iq?.tier ?? 0) <= -1 ? 1.05 : 1.40)) * fortScale
                 let need = max((foes(item.p) + nearby * 0.5) * (isOverseasFront ? 1.65 : oddsScale), isOverseasFront ? max(siege * 1.6, mine * 0.28) : siege * min(1.8, fortScale))
                 let skipLimit = (iq?.tier ?? 0) <= -2 ? 2.4 : 1.1

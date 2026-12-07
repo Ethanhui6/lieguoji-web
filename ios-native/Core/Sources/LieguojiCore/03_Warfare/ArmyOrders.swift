@@ -158,6 +158,18 @@ public enum ArmyOrders {
         let key = "\(nation)|\(retreat ? 1 : 0)|\(anchor ?? "")"
         if let hit = traverseTableCache?.tables[key] { return hit }
         let regimesOn = r.regimes.enabled.isTruthy
+        let encodeEnemyForts = UnitKinds.enabled && regimesOn && !retreat && !r.upperCombat.isNull && !r.upperCombat.provinces.isNull
+        let provsForFort: [JS]? = encodeEnemyForts ? r.world.provinces.asArray : nil
+        @inline(__always)
+        func hostilePassCode(_ i: Int) -> UInt8 {
+            guard encodeEnemyForts, let provsForFort, i < provsForFort.count else { return 1 }
+            let pid = provsForFort[i].fieldString("id")
+            let rawDef = r.upperCombat.provinces[pid].storedDefense.optionalNumber ?? 1.0
+            if rawDef >= 4.0 && rawDef.isFinite {
+                return UInt8(min(10, max(4, Int(rawDef.rounded()))))
+            }
+            return 1
+        }
         var table = [UInt8](repeating: 0, count: provCount)
         if let soa, let nIdx = soa.nationIndex[nation], soa.provinceCount == provCount {
             let anchorIdx: Int? = anchor.flatMap { soa.nationIndex[$0] }
@@ -170,7 +182,9 @@ public enum ArmyOrders {
                         table[i] = 1
                     } else {
                         let hostile = soa.isAtWar(nIdx, cIdx)
-                        if retreat ? (regimesOn && !hostile) : hostile { table[i] = 1 }
+                        if retreat ? (regimesOn && !hostile) : hostile {
+                            table[i] = hostile ? hostilePassCode(i) : 1
+                        }
                     }
                 } else {
                     if hasUnindexedAnchor, let provsArr, provsArr[i].fieldString("controller") == anchor {
@@ -206,7 +220,9 @@ public enum ArmyOrders {
                     table[i] = 1
                 } else {
                     let hostile = warNations.contains(ctrl)
-                    if retreat ? (regimesOn && !hostile) : hostile { table[i] = 1 }
+                    if retreat ? (regimesOn && !hostile) : hostile {
+                        table[i] = hostile ? hostilePassCode(i) : 1
+                    }
                 }
             }
         }
@@ -332,7 +348,7 @@ public enum ArmyOrders {
                     foundPath = g.corridorPathCached(from: here.cell, to: target, allowTable: allowTbl, allowHash: allowEntry.hash, terrainCost: true)
                 } else {
                     foundPath = g.path(from: here.cell, to: target, allowSea: false, canEnterProvince: { q in
-                        q >= 0 && q < allowTbl.count && allowTbl[q] == 1
+                        q >= 0 && q < allowTbl.count && allowTbl[q] != 0
                     }, embark: nil, aStar: true, seaRate: 1, terrainCost: true)
                 }
             }
@@ -352,7 +368,7 @@ public enum ArmyOrders {
                         foundPath = g.pathCached(from: here.cell, to: target, allowSea: allowSea, allowTable: allowTbl, allowHash: allowEntry.hash, embark: embark, embarkHash: embarkEntry.hash, aStar: true, seaRate: 0.5, terrainCost: true)
                     } else {
                         foundPath = g.path(from: here.cell, to: target, allowSea: allowSea, canEnterProvince: { q in
-                            q >= 0 && q < allowTbl.count && allowTbl[q] == 1
+                            q >= 0 && q < allowTbl.count && allowTbl[q] != 0
                         }, embark: embark, aStar: appFast, seaRate: appFast ? 0.5 : 1, terrainCost: appFast)
                     }
                 }

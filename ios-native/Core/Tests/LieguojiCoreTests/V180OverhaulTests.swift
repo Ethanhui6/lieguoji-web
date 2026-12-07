@@ -224,8 +224,10 @@ final class V180OverhaulTests: XCTestCase {
         let marcoPolo = try XCTUnwrap(HistoricalEvents.allEvents.first(where: { $0.id == "marco_polo_1937" }))
 
         XCTAssertTrue(jan28.choices[0].effectCode.contains("war:japan:roc"), "一二八事变必须确保中日开战")
-        XCTAssertTrue(jan28.choices[0].effectCode.contains("assault_city:japan:roc:上海"), "一二八事变必须使用 assault_city 在上海触发实打")
-        XCTAssertTrue(songhu.choices[0].effectCode.contains("assault_city:japan:roc:上海"), "淞沪会战必须使用 assault_city 在上海展开实打")
+        XCTAssertTrue(jan28.choices[0].effectCode.contains("naval_stage:japan:上海"), "一二八事变必须先期部署海军舰队筹备")
+        XCTAssertTrue(jan28.choices[0].effectCode.contains("amphibious_assault:japan:roc:上海"), "一二八事变必须走海军护航两栖登陆而非空降陆军")
+        XCTAssertTrue(songhu.choices[0].effectCode.contains("naval_stage:japan:上海"), "淞沪会战必须具备海军舰队护航筹备")
+        XCTAssertTrue(songhu.choices[0].effectCode.contains("amphibious_assault:japan:roc:上海"), "淞沪会战必须走真实海军两栖登陆而非空降陆军")
         XCTAssertTrue(greatWall.choices[0].effectCode.contains("war:japan:roc"), "长城抗战必须点燃日军南下对国府攻势")
         XCTAssertTrue(marcoPolo.choices[0].effectCode.contains("assault_city:japan:roc:"), "七七事变必须在华北一线投入实打兵力")
 

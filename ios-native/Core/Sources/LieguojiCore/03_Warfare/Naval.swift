@@ -513,6 +513,11 @@ public enum Naval {
             }
         }
         Shipyards.remember(r)
+        // v38.4.5 九一八开局预置日本帝国海军第三舰队面向上海/东海的战前前沿战备部署（绝不再临战空降陆军！）
+        if !r.regimes.isNull && r.regimes.historicalScenarioId.optionalString == "china_1931",
+           let jp = HistoricalEvents.nationId(r, specId: "japan") {
+            HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "上海", ships: 8, fleetName: "帝国海军第三舰队")
+        }
     }
 
     // MARK: Ports (civilization47-ports)
@@ -1161,14 +1166,60 @@ public enum Naval {
                     }
                     return false
                 }
+                func tryStagingEscort() -> Bool {
+                    guard appNaval, !r.regimes.navalStaging.isNull else { return false }
+                    let st = r.regimes.navalStaging[nation]
+                    guard !st.isNull else { return false }
+                    if let untilDay = st.untilDay.safeOptionalInt, r.world.day.asInt > untilDay { return false }
+                    guard let tpId = st.targetPortId.optionalString,
+                          let tp = candidates.first(where: { $0.id == tpId }),
+                          let tCtrl = landById[tp.provinceId]?.controller.optionalString,
+                          enemy(tCtrl) else { return false }
+                    let preferredFleet = st.fleetId.optionalString
+                    guard preferredFleet == nil || preferredFleet == id || activeMission == .escort else { return false }
+                    if atAnchor(tp) {
+                        setOrderStr("targetId", tp.provinceId)
+                        row.assignedPortId = JS(tp.id)
+                        note("attacking", "特遣舰队已抵目标近海，实施制海封锁与两栖登陆护航。")
+                        return true
+                    }
+                    let p = preview(r, id, .sail(port: tp.id), heldOverride: view.held, landById: landById)
+                    if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood * 0.6 {
+                        setOrderStr("targetId", tp.provinceId)
+                        start(tp.id, "attacking", "依战前两栖筹备令驰赴敌港外海，夺取制海权并掩护陆军抢滩登陆。")
+                        return true
+                    }
+                    return false
+                }
                 let dispatched: Bool
                 switch activeMission {
-                case .escort:   dispatched = tryBreakStrandedBlockade() || tryEscort() || tryContestStrategicStrait() || tryShoreSupport() || tryIntercept() || tryPortAttack()
-                case .blockade: dispatched = tryBreakStrandedBlockade() || tryPortAttack() || tryContestStrategicStrait() || tryShoreSupport() || tryIntercept() || tryEscort()
+                case .escort:   dispatched = tryBreakStrandedBlockade() || tryStagingEscort() || tryEscort() || tryContestStrategicStrait() || tryShoreSupport() || tryIntercept() || tryPortAttack()
+                case .blockade: dispatched = tryBreakStrandedBlockade() || tryStagingEscort() || tryPortAttack() || tryContestStrategicStrait() || tryShoreSupport() || tryIntercept() || tryEscort()
                 case .raid:     dispatched = tryBreakStrandedBlockade() || tryIntercept() || tryHuntFleet() || tryPortAttack() || tryEscort()
-                case .patrol, .refit: dispatched = tryBreakStrandedBlockade() || tryIntercept() || tryContestStrategicStrait() || tryHuntFleet() || tryShoreSupport() || tryEscort() || tryPortAttack()
+                case .patrol, .refit: dispatched = tryBreakStrandedBlockade() || tryStagingEscort() || tryIntercept() || tryContestStrategicStrait() || tryHuntFleet() || tryShoreSupport() || tryEscort() || tryPortAttack()
                 }
                 if dispatched { continue }
+            }
+            // v38.4.5 和平期战前前沿港待命（如九一八后日本帝国海军第三舰队提前进驻佐世保/旅大/台北前沿军港备战东海）
+            if !low && !atWarNow && appNaval && !r.regimes.navalStaging.isNull {
+                let st = r.regimes.navalStaging[nation]
+                if !st.isNull,
+                   (st.untilDay.safeOptionalInt ?? Int.max) >= r.world.day.asInt,
+                   (st.fleetId.optionalString == nil || st.fleetId.optionalString == id),
+                   let fpId = st.forwardPortId.optionalString,
+                   let fp = safe.first(where: { $0.id == fpId }) {
+                    if !order.targetId.isNull { order.targetId = .null; portControlDirty = true }
+                    if atAnchor(fp) {
+                        row.assignedPortId = JS(fp.id)
+                        note("guarding", "特遣舰队已按战前部署进驻前沿军港待命，随时支援两栖作战。")
+                        continue
+                    }
+                    let p = preview(r, id, .sail(port: fp.id), heldOverride: view.held, landById: landById)
+                    if p.valid && food >= rationNow * (days(p.distance) + 3) {
+                        start(fp.id, "guarding", "奉战前海权集结令移驻前沿军港，为近海两栖行动预先布势。")
+                        continue
+                    }
+                }
             }
             var available = [(port: Port, distance: Double)]()
             let safePool: [Port]

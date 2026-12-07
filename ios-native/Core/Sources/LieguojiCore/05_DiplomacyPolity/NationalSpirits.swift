@@ -812,7 +812,7 @@ public enum NationalSpirits {
         o.badge = JS(String(spec.badge.prefix(6)))
         o.category = JS(spec.category.rawValue)
         o.isNegative = JS(spec.isNegative)
-        o.description = JS(String(spec.description.prefix(120)))
+        o["description"] = JS(String(spec.description.prefix(120)))
         o.attackPct = JS(max(-40.0, min(60.0, spec.attackPct)))
         o.defensePct = JS(max(-40.0, min(60.0, spec.defensePct)))
         o.speedMult = JS(max(0.65, min(1.60, spec.speedMult)))
@@ -852,7 +852,7 @@ public enum NationalSpirits {
             badge: js.badge.optionalString ?? "自",
             category: Category(rawValue: js.category.optionalString ?? "political") ?? .political,
             isNegative: js.isNegative.isTruthy,
-            description: js.description.optionalString ?? "",
+            description: js["description"].optionalString ?? "",
             attackPct: js.attackPct.optionalNumber ?? 0,
             defensePct: js.defensePct.optionalNumber ?? 0,
             speedMult: js.speedMult.optionalNumber ?? 1.0,

@@ -136,7 +136,7 @@ public enum CustomUnitTemplates {
             slots: [
                 SlotTemplate(id: "sf_archer", slot: 0, name: "星辉长弓手", role: .archer, power: 1.34, speed: 1.12, weight: 32, colorHex: "#2D6A4F", forestBonus: 0.38, note: "密林百步穿杨，伏击克制步骑"),
                 SlotTemplate(id: "sf_treant", slot: 1, name: "古树守卫", role: .elephant, power: 1.70, speed: 0.76, weight: 14, colorHex: "#5C4033", forestBonus: 0.30, siegeBonus: 0.32, note: "撼地巨盾，攻城拔寨"),
-                SlotTemplate(id: "sf_rider", slot: 2, name: "林风轻骑", role: .horseArcher, power: 1.32, speed: 1.52, weight: 24, colorHex: "#52B788", forestBonus: 0.20, plainBonus: 0.16, note: "疾驰如风的林原游骑"),
+                SlotTemplate(id: "sf_rider", slot: 2, name: "林风轻骑", role: .horseArcher, power: 1.32, speed: 1.52, weight: 24, colorHex: "#52B788", plainBonus: 0.16, forestBonus: 0.20, note: "疾驰如风的林原游骑"),
                 SlotTemplate(id: "sf_blade", slot: 3, name: "银叶剑舞者", role: .elite, power: 1.52, speed: 1.24, weight: 18, colorHex: "#74C69D", mountainBonus: 0.14, note: "灵动近战精锐，破阵先驱"),
                 SlotTemplate(id: "sf_warden", slot: 4, name: "藤甲枪卫", role: .spear, power: 1.22, speed: 1.02, weight: 12, colorHex: "#40916C", forestBonus: 0.24, note: "拒止重骑突袭林地边界")
             ]

@@ -156,7 +156,7 @@ final class V381EpicOverhaulTests: XCTestCase {
         XCTAssertEqual(pack.version, 2)
         XCTAssertEqual(pack.cellCount, 19_928)
         XCTAssertEqual(pack.basemaps.count, 7)
-        XCTAssertGreaterThanOrEqual(pack.scenarios.count, 12)
+        XCTAssertGreaterThanOrEqual(pack.scenarios.count, 24)
         XCTAssertGreaterThanOrEqual(pack.straits.count, 18)
 
         let straitIds = Set(pack.straits.map(\.id))

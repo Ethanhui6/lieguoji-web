@@ -170,7 +170,7 @@ extension GameModel {
         guard epoch == worldEpoch else { return "世界已经切换。" }
         return result.ok ? nil : result.reason
     }
-    private func applyNewWorldWarRules(_ epoch: Int) async throws {
+    func applyNewWorldWarRules(_ epoch: Int) async throws {
         let values = NewWorldWarRules.values
         for key in Regimes.ruleKeys {
             guard let value = values[key] else { continue }

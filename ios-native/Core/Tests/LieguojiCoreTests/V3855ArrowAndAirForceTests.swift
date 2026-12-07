@@ -54,7 +54,8 @@ final class V3855ArrowAndAirForceTests: XCTestCase {
     func testModernScenarioPopulatesAirbasesAndActiveSortiesInWar() throws {
         defer { cleanup() }
         let engine = try launchScenario("ww2_europe_1939", seed: "v3855-ww2-air")
-        let st = engine.advance(days: 6)
+        engine.advance(days: 6)
+        let st = engine.gameState(includeLabels: false)
 
         let bases = st.airbases ?? []
         XCTAssertGreaterThanOrEqual(bases.count, 4, "1939 二战欧陆开局推演后应自动布设多国战略机场")
@@ -75,7 +76,8 @@ final class V3855ArrowAndAirForceTests: XCTestCase {
     func testAncientScenarioHasZeroAirbasesAndZeroSorties() throws {
         defer { cleanup() }
         let engine = try launchScenario("sanguo_208", seed: "v3855-ancient-no-air")
-        let st = engine.advance(days: 10)
+        engine.advance(days: 10)
+        let st = engine.gameState(includeLabels: false)
 
         XCTAssertTrue((st.airbases ?? []).isEmpty, "古代三国剧本绝不应生成空军机场")
         XCTAssertTrue((st.airSorties ?? []).isEmpty, "古代三国剧本绝不应生成空军出击")
@@ -84,11 +86,13 @@ final class V3855ArrowAndAirForceTests: XCTestCase {
     func testAirForceBridgeIsDeterministicAcrossIdenticalSeeds() throws {
         defer { cleanup() }
         let e1 = try launchScenario("china_1931", seed: "v3855-det-air")
-        let s1 = e1.advance(days: 12)
+        e1.advance(days: 12)
+        let s1 = e1.gameState(includeLabels: false)
         cleanup()
 
         let e2 = try launchScenario("china_1931", seed: "v3855-det-air")
-        let s2 = e2.advance(days: 12)
+        e2.advance(days: 12)
+        let s2 = e2.gameState(includeLabels: false)
 
         XCTAssertEqual(s1.airbases ?? [], s2.airbases ?? [], "同种子两次推演的机场布设与制空权快照必须 100% 一致")
         XCTAssertEqual(s1.airSorties ?? [], s2.airSorties ?? [], "同种子两次推演的空军出击航线必须 100% 一致")

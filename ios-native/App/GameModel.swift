@@ -2927,16 +2927,19 @@ import LieguojiCore
                 if let c = cityByProv[p] { return SIMD2(c.x, c.y) }
                 return SIMD2(meta.provinces[p].x, meta.provinces[p].y)
             }
+            func airRGB(_ n: Int) -> SIMD4<Float> {
+                let c = n >= 0 && n < meta.nations.count ? (RGB(css: meta.nations[n].color) ?? RGB(0.6, 0.6, 0.6)) : RGB(0.6, 0.6, 0.6)
+                return SIMD4(Float(c.r), Float(c.g), Float(c.b), 1.0)
+            }
             var airBaseItems = [MapRenderer.AirbaseRenderItem]()
             if let bases = next.airbases, !bases.isEmpty {
                 airBaseItems.reserveCapacity(bases.count)
                 for b in bases {
                     guard let pt = airPin(b.province), b.range.isFinite, b.range > 4 else { continue }
-                    let c = rgb(b.nation)
                     airBaseItems.append(MapRenderer.AirbaseRenderItem(
                         province: b.province,
                         pos: pt,
-                        color: SIMD4(Float(c.0), Float(c.1), Float(c.2), 1.0),
+                        color: airRGB(b.nation),
                         level: b.level,
                         radar: b.radar,
                         rangeWorld: Float(b.range),
@@ -2949,12 +2952,11 @@ import LieguojiCore
                 airSortieItems.reserveCapacity(sorties.count)
                 for s in sorties {
                     guard let p0 = airPin(s.from), let p1 = airPin(s.to) else { continue }
-                    let c = rgb(s.nation)
                     let phase = Float((s.from &* 31 &+ s.to &* 17 &+ s.nation &* 7) & 0x3FF) / 160.0
                     airSortieItems.append(MapRenderer.AirSortieRenderItem(
                         from: p0,
                         to: p1,
-                        color: SIMD4(Float(c.0), Float(c.1), Float(c.2), 1.0),
+                        color: airRGB(s.nation),
                         kind: s.kind,
                         intensity: Float(s.intensity),
                         phase: phase

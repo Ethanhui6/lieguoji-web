@@ -1878,6 +1878,10 @@ private struct EditorTerrainDeck: View {
                         quickChip("环陆内海", glyph: .island) { editor.carveStrait(inlandSea: true) }
                         quickChip("抬海陆", glyph: .raise) { editor.shiftElevation(4) }
                         quickChip("降海面", glyph: .lower) { editor.shiftElevation(-4) }
+                        quickChip("涨海+5", glyph: .sea) { editor.applySeaLevelShift(5) }
+                        quickChip("退海-5", glyph: .island) { editor.applySeaLevelShift(-5) }
+                        quickChip("陨石坑", glyph: .trench) { editor.applyMeteorCrater() }
+                        quickChip("重算生态", glyph: .refresh) { editor.regenerateEcology() }
                         quickChip("整图平滑", glyph: .smooth) { editor.smoothWholeMap() }
                         quickChip("海岸崎岖", glyph: .hill) { editor.roughenCoasts() }
                         quickChip("随机新图", glyph: .refresh) { editor.randomizeCurrentTemplate() }

@@ -3014,14 +3014,19 @@ struct FoundingView: View {
                     .padding(.bottom, 26)
                 } else {
                 VStack(alignment: .leading, spacing: 11) {
-                    FoundingCartoucheHeader(
-                        meta: headerMeta,
-                        inPrepPhase: inPrepPhase,
-                        stepIndex: stepIndex,
-                        stepTotal: stepTotal,
-                        prevTitle: prevTitle
-                    )
-                    .equatable()
+                    HStack(alignment: .center, spacing: 10) {
+                        if inPrepPhase {
+                            InkDotMatrixLoader(gridSize: 7, side: 34, tint: Theme.ink)
+                        }
+                        FoundingCartoucheHeader(
+                            meta: headerMeta,
+                            inPrepPhase: inPrepPhase,
+                            stepIndex: stepIndex,
+                            stepTotal: stepTotal,
+                            prevTitle: prevTitle
+                        )
+                        .equatable()
+                    }
 
                     // 双阶段进度条：准备阶段叠加流动活墨提示，展卷阶段 60fps 丝滑朱砂进度
                     if inPrepPhase {

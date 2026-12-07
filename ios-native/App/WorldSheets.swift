@@ -1024,6 +1024,8 @@ struct ChronicleSheet: View {
     @State private var encResults: [EncyclopediaIndex.Entry] = []
     @State private var encStats: EncyclopediaIndex.IndexStats = EncyclopediaIndex.shared.stats
     @State private var encReady: Bool = false
+    @State private var sailingYear: Int? = nil
+    @State private var exportedChronicle: ExportFile? = nil
 
     private enum HistoricalFreedomOption: String, CaseIterable, Identifiable {
         case strict
@@ -1090,6 +1092,7 @@ struct ChronicleSheet: View {
     }
 
     var body: some View {
+        ScrollViewReader { scrollProxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
                 SheetHeader(title: "史记", subtitle: model.state?.dateText, seal: "史")
@@ -1098,7 +1101,13 @@ struct ChronicleSheet: View {
                     .padding(.horizontal, Theme.Layout.pageInset)
 
                 if page == "annals" {
-                    ViewBoundary { annalsBody }
+                    ViewBoundary {
+                        annalsBody { yr in
+                            withAnimation(Motion.drift) {
+                                scrollProxy.scrollTo("chronicle-year-\(yr)", anchor: .top)
+                            }
+                        }
+                    }
                 } else if page == "tracker" {
                     ViewBoundary { trackerBody }
                 } else if page == "encyclopedia" {
@@ -1109,7 +1118,11 @@ struct ChronicleSheet: View {
             }
             .padding(.bottom, 40)
         }
+        }
         .scrollIndicators(.hidden)
+        .sheet(item: $exportedChronicle) { file in
+            ShareSheet(items: [file.url])
+        }
         .onAppear {
             if let n = Self.openNation { nationFilter = n; Self.openNation = nil }
         }
@@ -1138,7 +1151,7 @@ struct ChronicleSheet: View {
     }
 
     @ViewBuilder
-    private var annalsBody: some View {
+    private func annalsBody(onJumpYear: @escaping (Int) -> Void) -> some View {
         let allShown = shown
         let visible = Array(allShown.prefix(limit))
         let groups = grouped(visible)
@@ -1168,19 +1181,42 @@ struct ChronicleSheet: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Button {
-                    GameFeel.shared.tap()
-                    openReplay(nil)
-                } label: {
-                    HStack(spacing: 5) {
-                        PhosphorIcon(glyph: .replay, size: 13, weight: .light)
-                        Text("回放").font(Theme.sans(13, weight: .regular))
+                HStack(spacing: 6) {
+                    Button {
+                        GameFeel.shared.tap()
+                        Task {
+                            if let md = await model.native.exportChronicleMarkdown(worldTitle: "列国纪", maxEvents: 240) {
+                                let day = model.state?.day ?? 0
+                                let url = FileManager.default.temporaryDirectory.appendingPathComponent("lieguoji-chronicle-d\(day).md")
+                                if (try? md.write(to: url, atomically: true, encoding: .utf8)) != nil {
+                                    exportedChronicle = ExportFile(url: url)
+                                }
+                            }
+                        }
+                    } label: {
+                        Text("导出")
+                            .font(Theme.sans(12.5, weight: .regular))
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 10).frame(height: 34)
+                            .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.7))
                     }
-                    .foregroundStyle(Theme.paperLight)
-                    .padding(.horizontal, 14).frame(height: 34)
-                    .background(Theme.seal, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .buttonStyle(PressStyle())
+
+                    Button {
+                        GameFeel.shared.tap()
+                        openReplay(nil)
+                    } label: {
+                        HStack(spacing: 5) {
+                            PhosphorIcon(glyph: .replay, size: 13, weight: .light)
+                            Text("回放").font(Theme.sans(13, weight: .regular))
+                        }
+                        .foregroundStyle(Theme.paperLight)
+                        .padding(.horizontal, 13).frame(height: 34)
+                        .background(Theme.seal, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(PressStyle())
                 }
-                .buttonStyle(PressStyle())
             }
             .padding(.vertical, 14)
             EditorialDivider()
@@ -1219,6 +1255,16 @@ struct ChronicleSheet: View {
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
             EditorialDivider(inset: Theme.Layout.pageInset)
+        }
+
+        if groups.count >= 2 {
+            SailingChronicleTOC(
+                years: groups.map(\.id),
+                selectedYear: $sailingYear,
+                formatYear: { y in y <= 0 ? "前\(y < 0 ? -y : 1)年" : "\(y)年" },
+                onSelect: { yr in onJumpYear(yr) }
+            )
+            .padding(.horizontal, Theme.Layout.pageInset)
         }
 
         if groups.isEmpty {
@@ -1261,6 +1307,7 @@ struct ChronicleSheet: View {
                     EditorialDivider()
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
+                .id("chronicle-year-\(y)")
             }
 
             if allShown.count > limit {

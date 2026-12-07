@@ -21,14 +21,14 @@ struct GameTopChrome: View {
     let show: (Panel) -> Void
     let say: (String) -> Void
 
+    @State private var cloudPickerOpen = false
+    @State private var routeSheetOpen = false
+
     private var hasWeather: Bool { !(model.state?.weatherZones?.isEmpty ?? true) }
     private var hasBanner: Bool {
         controller.marchingArmy != nil || controller.marchingFleet != nil ||
         controller.paintNation != nil || controller.pickPrompt != nil ||
         !controller.groupArmies.isEmpty || (hudVisible && model.hasAnyControlGroup)
-    }
-    private var showOnlineSignalPill: Bool {
-        hudVisible && !viewsOpen
     }
 
     var body: some View {
@@ -42,6 +42,7 @@ struct GameTopChrome: View {
                 trailInset: trailSafe,
                 viewsOpen: $viewsOpen,
                 weatherDrawerOpen: $weatherDrawerOpen,
+                cloudPickerOpen: $cloudPickerOpen,
                 cleanMap: $cleanMap,
                 show: show,
                 say: say
@@ -52,9 +53,24 @@ struct GameTopChrome: View {
             .allowsHitTesting(hudVisible)
             .animation(GameView.hudSpring, value: hudVisible)
 
-            // v38.0.1 顶栏防叠罗汉（严格 ≤ 2 层）：按优先级仅显示 1 条二级悬浮条，把大面积战区还给地图！
-            // 优先级：1. 待批历史奏折 → 2. 自动重连横幅 → 3. 军事/编辑操作横幅 → 4. 历史快讯条 → 5. 天气/在线状态胶囊条
-            if let minimized = model.pendingHistoricalModal, model.eventModalMinimized {
+            // v38.6.3 顶栏防叠罗汉与零悬空药丸：常驻「云服待命」已收编为顶栏状态圆点（点按轻弹 3 态浮层）；
+            // 天气警报已收编进日期胶囊微徽标，仅在点开时展开天气条，把 92%+ 干净海面还给玩家！
+            if cloudPickerOpen && hudVisible && !viewsOpen {
+                HStack {
+                    Spacer(minLength: 0)
+                    GameCloudStatusPopover(
+                        model: model,
+                        open: $cloudPickerOpen,
+                        routeSheetOpen: $routeSheetOpen,
+                        say: say
+                    )
+                }
+                .padding(.trailing, trailSafe)
+                .transition(.asymmetric(
+                    insertion: .opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)).combined(with: .offset(y: -4)),
+                    removal: .opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)).combined(with: .offset(y: -4))
+                ))
+            } else if let minimized = model.pendingHistoricalModal, model.eventModalMinimized {
                 MinimizedHistoricalEventBanner(
                     modal: minimized,
                     onRestore: {
@@ -105,9 +121,9 @@ struct GameTopChrome: View {
                 .padding(.leading, leadSafe)
                 .padding(.trailing, trailSafe)
                 .transition(.move(edge: .top).combined(with: .opacity))
-            } else if (hudVisible && hasWeather) || showOnlineSignalPill {
+            } else if hudVisible && ((hasWeather && weatherDrawerOpen) || (!viewsOpen && !controller.activeHistoricalRegion.isEmpty)) {
                 HStack(alignment: .center, spacing: 6) {
-                    if hudVisible && hasWeather {
+                    if hasWeather && weatherDrawerOpen {
                         GameWeatherOverflowBar(
                             model: model,
                             controller: controller,
@@ -117,28 +133,37 @@ struct GameTopChrome: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                     }
                     Spacer(minLength: 4)
-                    HStack(spacing: 5) {
-                        if showOnlineSignalPill && !controller.activeHistoricalRegion.isEmpty {
-                            GameEventControlPill(model: model, say: say)
-                                .transition(.scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity))
-                        }
-                        if showOnlineSignalPill {
-                            GameOnlineSignalPill(model: model, say: say)
-                                .transition(.scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity))
-                        }
+                    if !viewsOpen && !controller.activeHistoricalRegion.isEmpty {
+                        GameEventControlPill(model: model, say: say)
+                            .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
                     }
-                    .layoutPriority(2)
                 }
                 .padding(.leading, leadSafe)
                 .padding(.trailing, trailSafe)
             }
         }
+        .animation(cloudPickerOpen ? Motion.popupOpen : Motion.popupClose, value: cloudPickerOpen)
+        .animation(Motion.panel, value: weatherDrawerOpen)
         .animation(Motion.panel, value: panel?.id)
         .animation(GameView.hudSpring, value: model.remoteReconnecting)
         .animation(GameView.hudSpring, value: model.remoteOfflineManual)
         .animation(GameView.hudSpring, value: model.remoteAddress != nil)
         .animation(GameView.hudSpring, value: model.eventModalMinimized)
         .animation(GameView.hudSpring, value: model.expressEventToast?.id)
+        .onChange(of: viewsOpen) { _, isOpen in
+            if isOpen && cloudPickerOpen { cloudPickerOpen = false }
+        }
+        .onChange(of: hudVisible) { _, visible in
+            if !visible && cloudPickerOpen { cloudPickerOpen = false }
+        }
+        .sheet(isPresented: $routeSheetOpen) {
+            ComputeRouteSheet(model: model, say: say, onClose: { routeSheetOpen = false })
+                .presentationDetents([.medium, .fraction(0.82)])
+                .presentationCornerRadius(Theme.Control.cornerSheet)
+                .presentationBackground { MemorialPaper() }
+                .presentationDragIndicator(.hidden)
+                .font(Theme.section)
+        }
         .opacity(hiddenByMode ? 0 : 1)
         .allowsHitTesting(!hiddenByMode)
     }
@@ -154,6 +179,7 @@ struct GameTopBar: View {
     let trailInset: CGFloat
     @Binding var viewsOpen: Bool
     @Binding var weatherDrawerOpen: Bool
+    @Binding var cloudPickerOpen: Bool
     @Binding var cleanMap: Bool
     let show: (Panel) -> Void
     let say: (String) -> Void
@@ -164,21 +190,21 @@ struct GameTopBar: View {
 
     var body: some View {
         let h = barHeight
-        let tightLandscape = landscape && panel != nil
         let hasWars = (model.state?.wars.count ?? 0) > 0
         let hasWT = (model.state?.worldTension ?? 0) > 0
         let tightPortrait = !landscape && (hasWars || hasWT)
-        let toolW: CGFloat = tightLandscape ? 29 : (tightPortrait ? 31 : (landscape ? 33 : 34))
+        let toolW: CGFloat = tightPortrait ? 29 : (landscape ? 33 : 33)
         let rtsActive = controller.boxSelecting || !controller.groupArmies.isEmpty
 
-        HStack(spacing: (tightLandscape || tightPortrait) ? 5 : 7) {
+        HStack(spacing: tightPortrait ? 5 : 7) {
             GameTopDateCapsule(
                 model: model,
                 compactDateText: compactDateText,
-                tightLandscape: tightLandscape,
+                tightLandscape: false,
                 tightPortrait: tightPortrait,
                 landscape: landscape,
                 height: h,
+                weatherDrawerOpen: $weatherDrawerOpen,
                 show: show
             )
             .layoutPriority(1)
@@ -195,10 +221,16 @@ struct GameTopBar: View {
 
             HStack(spacing: 0) {
                 GameTopToolButton(glyph: viewsOpen ? .close : .views, active: viewsOpen, landscape: landscape, width: toolW, height: h) {
-                    withAnimation(Motion.panel) { viewsOpen.toggle(); weatherDrawerOpen = false }
+                    let next = !viewsOpen
+                    withAnimation(next ? Motion.popupOpen : Motion.popupClose) {
+                        viewsOpen = next
+                        weatherDrawerOpen = false
+                        cloudPickerOpen = false
+                    }
                 }
                 GameToolDivider()
                 GameTopToolButton(glyph: rtsActive ? .close : .command, active: rtsActive, landscape: landscape, width: toolW, height: h) {
+                    cloudPickerOpen = false
                     if rtsActive {
                         controller.boxSelecting = false
                         controller.clearGroupSelection()
@@ -210,10 +242,19 @@ struct GameTopBar: View {
                 }
                 GameToolDivider()
                 GameTopToolButton(glyph: .eye, active: false, landscape: landscape, width: toolW, height: h) {
-                    withAnimation(GameView.hudSpring) { cleanMap = true; viewsOpen = false; weatherDrawerOpen = false }
+                    withAnimation(GameView.hudSpring) { cleanMap = true; viewsOpen = false; weatherDrawerOpen = false; cloudPickerOpen = false }
+                }
+                GameToolDivider()
+                GameCloudStatusDot(model: model, active: cloudPickerOpen, height: h) {
+                    let next = !cloudPickerOpen
+                    withAnimation(next ? Motion.popupOpen : Motion.popupClose) {
+                        cloudPickerOpen = next
+                        viewsOpen = false
+                    }
                 }
                 GameToolDivider()
                 GameTopToolButton(glyph: .menu, active: panel == .menu, landscape: landscape, width: toolW, height: h) {
+                    cloudPickerOpen = false
                     show(.menu)
                 }
             }
@@ -237,6 +278,7 @@ struct GameTopDateCapsule: View {
     let tightPortrait: Bool
     let landscape: Bool
     let height: CGFloat
+    var weatherDrawerOpen: Binding<Bool>? = nil
     let show: (Panel) -> Void
 
     var body: some View {
@@ -312,12 +354,182 @@ struct GameTopDateCapsule: View {
                 .buttonStyle(PressStyle())
                 .transition(.scale(scale: 0.86).combined(with: .opacity))
             }
+
+            if let wxBind = weatherDrawerOpen, let wxCount = model.state?.weatherZones?.count, wxCount > 0 {
+                Rectangle().fill(Theme.ink.opacity(0.15)).frame(width: 0.75, height: 13)
+                Button {
+                    GameFeel.shared.tap()
+                    withAnimation(Motion.panel) { wxBind.wrappedValue.toggle() }
+                } label: {
+                    HStack(spacing: 2) {
+                        Circle()
+                            .fill(wxBind.wrappedValue ? Theme.seal : Theme.gold)
+                            .frame(width: 4.5, height: 4.5)
+                        Text("天\(wxCount)")
+                            .font(Theme.numeral(cramped ? 10.5 : 11.2))
+                            .foregroundStyle(wxBind.wrappedValue ? Theme.seal : Theme.gold)
+                    }
+                    .padding(.horizontal, cramped ? 4 : 5)
+                    .padding(.vertical, 2)
+                    .background((wxBind.wrappedValue ? Theme.seal : Theme.gold).opacity(0.10), in: Capsule())
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(height: height)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityLabel("当前 \(wxCount) 处天灾气候")
+                .transition(.scale(scale: 0.86).combined(with: .opacity))
+            }
         }
         .padding(.horizontal, cramped ? 7.5 : 10)
         .frame(height: height)
         .glass(Capsule())
         .animation(Motion.panel, value: clock.warCount > 0)
         .animation(Motion.panel, value: clock.worldTension > 0)
+    }
+}
+
+/// v38.6.3 顶栏极简云服/本机算力状态圆点（取代旧版悬空「• 云服待命」药丸，把海面完全留给舆图）。
+struct GameCloudStatusDot: View {
+    let model: GameModel
+    let active: Bool
+    let height: CGFloat
+    let action: () -> Void
+
+    private var dotColor: Color {
+        let cloud = model.cloudLink
+        if cloud.address != nil {
+            if let rtt = cloud.rttMs, rtt >= 320 { return Theme.gold }
+            return Theme.jade
+        }
+        if cloud.reconnecting { return Theme.seal }
+        if cloud.offlineManual { return Theme.jade }
+        return Theme.gold
+    }
+
+    var body: some View {
+        Button {
+            GameFeel.shared.tap()
+            action()
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(dotColor.opacity(active ? 0.22 : 0.12))
+                    .frame(width: active ? 16 : 13, height: active ? 16 : 13)
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6.5, height: 6.5)
+            }
+            .frame(width: 23, height: height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("算力引擎与云服状态")
+        .animation(Motion.statusBubble, value: active)
+    }
+}
+
+/// v38.6.3 状态圆点轻弹三态浮层（一键切本机 0ms / 连最快云服 / 打开完整线路测速面板）。
+struct GameCloudStatusPopover: View {
+    @ObservedObject var model: GameModel
+    @Binding var open: Bool
+    @Binding var routeSheetOpen: Bool
+    let say: (String) -> Void
+    @Namespace private var activeNS
+
+    private var activeId: String {
+        if model.cloudLink.address != nil { return "cloud" }
+        if model.cloudLink.offlineManual { return "local" }
+        return "standby"
+    }
+
+    private var statusSummary: String {
+        let c = model.cloudLink
+        if c.address != nil {
+            return c.rttMs.map { "云服在线 · \($0)ms" } ?? "云服在线"
+        }
+        if c.reconnecting { return "正在续连云服…" }
+        if c.offlineManual { return "本机推演 · 0ms" }
+        return "云服待命 · 本机 0ms"
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(activeId == "standby" ? Theme.gold : Theme.jade)
+                    .frame(width: 6, height: 6)
+                Text(statusSummary)
+                    .font(Theme.sans(11.5))
+                    .foregroundStyle(Theme.ink2)
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 6)
+            .padding(.bottom, 1)
+
+            Rectangle().fill(Theme.hairline).frame(height: 0.65)
+
+            optionRow(id: "local", title: "本机原生推演", badge: "0ms", tint: Theme.jade, selected: activeId == "local" || activeId == "standby") {
+                model.switchToOfflineLocal()
+                say("已切为本机 0ms 原生推演")
+                withAnimation(Motion.popupClose) { open = false }
+            }
+            optionRow(id: "cloud", title: "接入最快云服", badge: model.cloudLink.rttMs.map { "\($0)ms" } ?? "自动", tint: Theme.seal, selected: activeId == "cloud") {
+                withAnimation(Motion.popupClose) { open = false }
+                Task {
+                    await model.probeAllRoutes()
+                    model.reconnectFastestRoute()
+                }
+                say("正在测速并接入最快云服专线…")
+            }
+            optionRow(id: "routes", title: "线路测速与详情…", badge: nil, tint: Theme.ink2, selected: false) {
+                withAnimation(Motion.popupClose) { open = false }
+                routeSheetOpen = true
+                Task { await model.probeAllRoutes() }
+            }
+        }
+        .padding(8)
+        .frame(width: 196)
+        .glass(shape)
+    }
+
+    private func optionRow(id: String, title: String, badge: String?, tint: Color, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            GameFeel.shared.tap()
+            action()
+        } label: {
+            HStack(spacing: 7) {
+                Circle()
+                    .fill(selected ? tint : Theme.ink2.opacity(0.28))
+                    .frame(width: 5.5, height: 5.5)
+                Text(title)
+                    .font(Theme.label)
+                    .foregroundStyle(selected ? Theme.ink : Theme.ink2)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if let badge {
+                    Text(badge)
+                        .font(Theme.numeral(11))
+                        .foregroundStyle(selected ? tint : Theme.ink2)
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 32)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                        .fill(tint.opacity(0.10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                                .strokeBorder(tint.opacity(0.32), lineWidth: 0.65)
+                        )
+                        .matchedGeometryEffect(id: "cloudSel", in: activeNS)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
     }
 }
 

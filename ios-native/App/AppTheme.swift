@@ -58,10 +58,10 @@ enum Theme {
         return Color(red: Double(c.r), green: Double(c.g), blue: Double(c.b))
     }
 
-    /// 全局统一古典正楷字体（TW-Kai）：标题、页签、正文与核心数字共享同一古籍笔韵，
-    /// 彻底消除点击页签或标题时的字体跳变割裂感，并回归旧版清秀等高数字字形。
+    /// 全局古典正楷（TW-Kai）负责全部中文标题、页签、正文与地图地名；
+    /// `numeral` 采用紧凑等宽 Lining 数字（`.monospacedDigit()`），零安装包增量根治 TW-Kai 小数点过宽（`120. 8万` → `120.8万`）。
     static func serif(_ size: CGFloat) -> Font { .custom(fontName, size: size + (size <= 16 ? 0.6 : 0.4)) }
-    static func numeral(_ size: CGFloat) -> Font { .custom(fontName, size: size) }
+    static func numeral(_ size: CGFloat) -> Font { .system(size: size * 0.88, weight: .medium, design: .default).monospacedDigit() }
     static func sans(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
         let boost: CGFloat = size <= 13 ? 1.1 : (size <= 15 ? 0.8 : 0.4)
         return .custom(fontName, size: size + boost)

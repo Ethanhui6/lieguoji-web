@@ -226,7 +226,8 @@ struct FoldSection: View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
                 GameFeel.shared.tap()
-                withAnimation(reduceMotion ? nil : Motion.panel) { expanded.toggle() }
+                let next = !expanded
+                withAnimation(reduceMotion ? nil : (next ? Motion.categoryOpen : Motion.categoryClose)) { expanded = next }
                 UserDefaults.standard.set(expanded, forKey: key)
             } label: {
                 HStack(spacing: 8) {

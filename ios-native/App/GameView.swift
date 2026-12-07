@@ -514,8 +514,14 @@ private struct GameRootStage: View {
     let onEntered: () -> Void
     let onTourShow: (Panel?) -> Void
 
+    @State private var customSideWidth: CGFloat? = nil
+
     private var panelW: CGFloat {
-        GameView.sidePanelWidth(for: size.width, landscape: landscape, hasPanel: panel != nil)
+        guard landscape, panel != nil else { return 0 }
+        let base = GameView.sidePanelWidth(for: size.width, landscape: true, hasPanel: true)
+        guard let custom = customSideWidth else { return base }
+        let maxW = max(320, min(460, size.width * 0.54))
+        return min(maxW, max(308, custom))
     }
     private var trailSafe: CGFloat { (landscape && panel != nil) ? (panelW + 20) : 12 }
     private var leadSafe: CGFloat { landscape ? 62 : 12 }
@@ -554,8 +560,11 @@ private struct GameRootStage: View {
                 model: model,
                 controller: controller,
                 landscape: landscape,
+                barHeight: barHeight,
+                totalWidth: size.width,
                 panel: panel,
                 panelWidth: panelW,
+                customWidth: $customSideWidth,
                 lastTrail: trail.last,
                 backward: backward,
                 actions: actions
@@ -629,7 +638,7 @@ private struct GameHudCanvas: View {
                     hudVisible: hudVisible,
                     hiddenByMode: hiddenByMode,
                     leadSafe: leadSafe,
-                    trailSafe: trailSafe,
+                    trailSafe: 12,
                     panel: panel,
                     viewsOpen: $viewsOpen,
                     cleanMap: $cleanMap,
@@ -722,10 +731,11 @@ private struct GameHudCanvas: View {
             .overlay {
                 GameViewSwitcherOverlay(
                     model: model,
+                    controller: controller,
                     viewsOpen: $viewsOpen,
                     landscape: landscape,
                     barHeight: barHeight,
-                    trailSafe: trailSafe,
+                    trailSafe: 12,
                     hideSwitcher: hiddenByMode || !hudVisible
                 )
             }
@@ -803,6 +813,7 @@ private struct GameLegendOverlay: View {
 
 private struct GameViewSwitcherOverlay: View {
     @ObservedObject var model: GameModel
+    @ObservedObject var controller: MapController
     @Binding var viewsOpen: Bool
     let landscape: Bool
     let barHeight: CGFloat
@@ -814,14 +825,13 @@ private struct GameViewSwitcherOverlay: View {
             if viewsOpen && !hideSwitcher {
                 Color.black.opacity(0.001)
                     .ignoresSafeArea()
-                    .onTapGesture { withAnimation(Motion.panel) { viewsOpen = false } }
+                    .onTapGesture { withAnimation(Motion.popupClose) { viewsOpen = false } }
             }
-            MapViewSwitcher(mode: $model.mapView, open: $viewsOpen)
+            MapViewSwitcher(mode: $model.mapView, open: $viewsOpen, controller: controller)
                 .opacity(hideSwitcher ? 0 : 1)
                 .allowsHitTesting(viewsOpen && !hideSwitcher)
                 .padding(.top, barHeight + (landscape ? 10 : 12))
                 .padding(.trailing, trailSafe)
-                .animation(Motion.panel, value: trailSafe)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
@@ -916,51 +926,144 @@ private struct GamePanelBackRow: View {
     }
 }
 
+/// v38.6.3 横屏右侧弹性侧栏：顶部严格位于顶栏之下 `barHeight + 10pt`（彻底根治压盖右上角 `≡` 按钮），
+/// 左缘配隐形弹性拉伸把手（拖动同向弯曲、超宽阻尼拉伸回弹、右甩快速收折还海）。
 private struct GameSidePanelOverlay: View {
     @ObservedObject var model: GameModel
     @ObservedObject var controller: MapController
     let landscape: Bool
+    let barHeight: CGFloat
+    let totalWidth: CGFloat
     let panel: Panel?
     let panelWidth: CGFloat
+    @Binding var customWidth: CGFloat?
     let lastTrail: Panel?
     let backward: Bool
     let actions: GamePanelActions
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dragDelta: CGFloat = 0
+    @State private var dragging = false
+
+    private var minW: CGFloat { 308 }
+    private var maxW: CGFloat { max(320, min(460, totalWidth * 0.54)) }
+
+    private var effectiveWidth: CGFloat {
+        let raw = panelWidth - dragDelta
+        if raw < minW {
+            return max(264, minW - (minW - raw) * 0.28)
+        }
+        if raw > maxW {
+            return maxW + (raw - maxW) * 0.22
+        }
+        return raw
+    }
+
+    private var handleBend: CGFloat {
+        guard dragging, !reduceMotion else { return 0 }
+        return max(-6, min(6, dragDelta * 0.08))
+    }
+
     var body: some View {
         if landscape, let panel {
-            let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
             let hasBack = lastTrail != nil
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                VStack(spacing: 0) {
-                    if let lastTrail {
-                        GamePanelBackRow(last: lastTrail, current: panel, isSidePanel: true, onBack: actions.back, onClose: actions.closePage)
+                ZStack(alignment: .leading) {
+                    VStack(spacing: 0) {
+                        if let lastTrail {
+                            GamePanelBackRow(last: lastTrail, current: panel, isSidePanel: true, onBack: actions.back, onClose: actions.closePage)
+                        }
+                        ZStack(alignment: .top) {
+                            GamePanelRouter(model: model, controller: controller, panel: panel, actions: actions)
+                                .id(panel.id)
+                                .environment(\.inSidePanel, true)
+                                .environment(\.hasBackBar, hasBack)
+                                .environment(\.sidePanelClose, actions.closePage)
+                                .transition(.asymmetric(
+                                    insertion: .move(edge: backward ? .leading : .trailing).combined(with: .opacity),
+                                    removal: .move(edge: backward ? .trailing : .leading).combined(with: .opacity)
+                                ))
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .clipped()
                     }
-                    ZStack(alignment: .top) {
-                        GamePanelRouter(model: model, controller: controller, panel: panel, actions: actions)
-                            .id(panel.id)
-                            .environment(\.inSidePanel, true)
-                            .environment(\.hasBackBar, hasBack)
-                            .environment(\.sidePanelClose, actions.closePage)
-                            .transition(.asymmetric(
-                                insertion: .move(edge: backward ? .leading : .trailing).combined(with: .opacity),
-                                removal: .move(edge: backward ? .trailing : .leading).combined(with: .opacity)
-                            ))
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .clipped()
+                    .font(Theme.section)
+                    .frame(width: effectiveWidth)
+                    .frame(maxHeight: .infinity)
+                    .background(MemorialPaper(rules: true, fullBleed: false))
+                    .clipShape(shape)
+                    .overlay(shape.stroke(Theme.ink.opacity(dragging ? 0.28 : 0.16), lineWidth: dragging ? 1.0 : 0.8).allowsHitTesting(false))
+                    .shadow(color: Color(red: 0.12, green: 0.09, blue: 0.05).opacity(0.18), radius: 14, x: -2, y: 3)
+
+                    // 左缘弹性拉伸把手（平时极淡隐匿，触碰显现并随拖拽同向微弯）
+                    ElasticSideHandle(bend: handleBend, active: dragging)
+                        .frame(width: 18, height: 84)
+                        .contentShape(Rectangle())
+                        .offset(x: -5)
+                        .gesture(
+                            DragGesture(minimumDistance: 3)
+                                .onChanged { value in
+                                    if !dragging { dragging = true }
+                                    dragDelta = value.translation.width
+                                }
+                                .onEnded { value in
+                                    let predictedRight = value.predictedEndTranslation.width
+                                    let nextW = panelWidth - value.translation.width
+                                    withAnimation(reduceMotion ? nil : Motion.categoryOpen) {
+                                        dragging = false
+                                        dragDelta = 0
+                                        if value.translation.width > 110 || predictedRight > 210 {
+                                            GameFeel.shared.tap()
+                                            actions.closePage()
+                                        } else {
+                                            customWidth = min(maxW, max(minW, nextW))
+                                        }
+                                    }
+                                }
+                        )
+                        .accessibilityLabel("拖动调整侧栏宽度或向右滑关闭")
                 }
-                .font(Theme.section)
-                .frame(width: panelWidth)
-                .frame(maxHeight: .infinity)
-                .background(MemorialPaper(rules: true, fullBleed: false))
-                .clipShape(shape)
-                .overlay(shape.stroke(Theme.ink.opacity(0.18), lineWidth: 0.85).allowsHitTesting(false))
-                .shadow(color: Color(red: 0.12, green: 0.09, blue: 0.05).opacity(0.22), radius: 16, x: -3, y: 3)
-                .padding(.trailing, 8).padding(.vertical, 8)
+                .padding(.top, barHeight + 10)
+                .padding(.bottom, 8)
+                .padding(.trailing, 8)
             }
             .transition(.move(edge: .trailing).combined(with: .opacity))
         }
+    }
+}
+
+private struct ElasticSideHandle: View {
+    let bend: CGFloat
+    let active: Bool
+
+    var body: some View {
+        ElasticHandleCurve(bend: bend)
+            .stroke(
+                active ? Theme.seal.opacity(0.75) : Theme.ink.opacity(0.24),
+                style: StrokeStyle(lineWidth: active ? 3.5 : 2.8, lineCap: .round)
+            )
+            .frame(width: 14, height: active ? 46 : 34)
+            .animation(Motion.tap, value: active)
+    }
+}
+
+private struct ElasticHandleCurve: Shape {
+    var bend: CGFloat
+    var animatableData: CGFloat {
+        get { bend }
+        set { bend = newValue }
+    }
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let midX = rect.midX
+        p.move(to: CGPoint(x: midX, y: rect.minY))
+        p.addQuadCurve(
+            to: CGPoint(x: midX, y: rect.maxY),
+            control: CGPoint(x: midX + bend, y: rect.midY)
+        )
+        return p
     }
 }
 

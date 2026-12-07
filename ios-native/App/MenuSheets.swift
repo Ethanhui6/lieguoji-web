@@ -439,14 +439,16 @@ struct MenuRow: View {
     }
 }
 
-/// 苹果质感微弹按压反馈：按下时自然微缩（0.965），松开时由 `.snappy` 流体弹簧回弹。
+/// v38.6.3 实体微压按压反馈：按下轻缩（0.968）并微沉 0.8pt，松开流体弹簧回弹；降动效模式仅保留轻度明暗反馈。
 struct PressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.965 : 1)
-            .opacity(configuration.isPressed ? 0.88 : 1)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.18, extraBounce: 0.04), value: configuration.isPressed)
+            .scaleEffect(pressed && !reduceMotion ? 0.968 : 1)
+            .offset(y: pressed && !reduceMotion ? 0.8 : 0)
+            .opacity(pressed ? 0.88 : 1)
+            .animation(reduceMotion ? nil : (pressed ? .timingCurve(0.2, 0, 0.2, 1, duration: 0.09) : .snappy(duration: 0.20, extraBounce: 0.05)), value: pressed)
     }
 }
 

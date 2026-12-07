@@ -59,6 +59,64 @@ enum Motion {
     static let reveal = Animation.easeOut(duration: 0.36)
     /// 落印确认（标题印、宣战印、警报跃动）：饱满弹性，如朱印压纸。
     static let stamp = Animation.bouncy(duration: 0.30, extraBounce: 0.18)
+    /// v38.6.3 非对称浮层轻弹展开（280ms 轻微过冲回稳，配合 scale 0.96→1 / offset ±4pt）。
+    static let popupOpen = Animation.timingCurve(0.34, 1.56, 0.64, 1, duration: 0.28)
+    /// v38.6.3 非对称浮层加速收起（160ms，比展开快 43%，退场干脆利落）。
+    static let popupClose = Animation.timingCurve(0.4, 0, 1, 1, duration: 0.16)
+    /// v38.6.3 折叠栏/分类展开（可打断欠阻尼弹簧，约 5% 轻回弹后停稳）。
+    static let categoryOpen = Animation.interpolatingSpring(mass: 1.0, stiffness: 210, damping: 21)
+    /// v38.6.3 折叠栏/分类收起（平滑收拢不拖尾）。
+    static let categoryClose = Animation.timingCurve(0.45, 0, 0.55, 1, duration: 0.24)
+    /// v38.6.3 元数据标签展开欠阻尼弹簧（ζ ≈ 0.756，单次柔和回稳）。
+    static let metadataSpring = Animation.interpolatingSpring(mass: 1.0, stiffness: 175, damping: 20)
+    /// v38.6.3 竖轨流体提示气泡连续滑移（expo.out，支持快速跨项接续）。
+    static let tooltipGlide = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.34)
+    /// v38.6.3 顶栏状态点气泡展开曲线。
+    static let statusBubble = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.23)
+    /// v38.6.3 环形微操盘顺时针错峰步长（18ms）。
+    static let radialStaggerStep: Double = 0.018
+}
+
+/// v38.6.3 克制墨点矩阵呼吸加载器（纯矢量 Canvas 绘制，零 `.blur()` 离屏开销，自动响应减少动态效果）。
+struct InkDotMatrixLoader: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var gridSize: Int = 10
+    var side: CGFloat = 56
+    var tint: Color = Theme.ink
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: reduceMotion ? 0.6 : 1.0 / 30.0, paused: reduceMotion)) { ctx in
+            let t = reduceMotion ? 0.0 : ctx.date.timeIntervalSinceReferenceDate
+            Canvas { g, sz in
+                let n = max(4, gridSize)
+                let step = min(sz.width, sz.height) / CGFloat(n)
+                let maxR = step * 0.34
+                let minScale: Double = 0.34
+                let f1x = 0.5 + 0.31 * cos(t * 1.15)
+                let f1y = 0.5 + 0.29 * sin(t * 0.87)
+                let f2x = 0.5 - 0.30 * sin(t * 0.94 + 1.1)
+                let f2y = 0.5 + 0.32 * cos(t * 1.28 + 0.6)
+                for row in 0..<n {
+                    let ny = (Double(row) + 0.5) / Double(n)
+                    for col in 0..<n {
+                        let nx = (Double(col) + 0.5) / Double(n)
+                        let d1 = (nx - f1x) * (nx - f1x) + (ny - f1y) * (ny - f1y)
+                        let d2 = (nx - f2x) * (nx - f2x) + (ny - f2y) * (ny - f2y)
+                        let pulse = max(exp(-d1 * 11.5), exp(-d2 * 11.5) * 0.86)
+                        let scale = minScale + (1.0 - minScale) * pulse
+                        let r = maxR * CGFloat(scale)
+                        let cx = (CGFloat(col) + 0.5) * step
+                        let cy = (CGFloat(row) + 0.5) * step
+                        let rect = CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)
+                        let alpha = 0.14 + 0.58 * pulse
+                        g.fill(Path(ellipseIn: rect), with: .color(tint.opacity(alpha)))
+                    }
+                }
+            }
+        }
+        .frame(width: side, height: side)
+        .accessibilityHidden(true)
+    }
 }
 
 /// 印面：兜底朱文细刻方印（与 7 枚真朱砂篆章保持一致的透底红框白文风格，彻底淘汰旧版实心红块）。
@@ -217,61 +275,168 @@ enum MapViewMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// A strip of paper tabs that glides cleanly from the top-right button without colliding with the bottom dock.
-/// 竖屏改为 2×6 紧凑双列宫格（高度克制，绝不砸穿底栏）；横屏为 6×2 横排宫格。
+/// v38.6.3 四分组宣纸图层弹出盘（非对称轻弹进出 + 滑动朱砂选块 + 快捷战场开关条，彻底消灭孤立尾项）。
 struct MapViewSwitcher: View {
     @Binding var mode: MapViewMode
     @Binding var open: Bool
+    var controller: MapController? = nil
     @Namespace private var marker
     @Environment(\.verticalSizeClass) private var vertical
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct LayerGroup: Identifiable {
+        let id: String
+        let title: String
+        let modes: [MapViewMode]
+    }
+
+    private static let groups: [LayerGroup] = [
+        LayerGroup(id: "politics", title: "政局外交", modes: [.state, .alliance, .polity]),
+        LayerGroup(id: "theater", title: "海疆地理", modes: [.maritime, .region, .terrain]),
+        LayerGroup(id: "economy", title: "经济人文", modes: [.economy, .goods, .culture]),
+        LayerGroup(id: "lineage", title: "宗族信仰", modes: [.family, .religion]),
+    ]
+
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerCard + 2, style: .continuous)
         let compact = vertical == .compact
-        let all = MapViewMode.allCases
-        let colCount = compact ? 6 : 2
-        let rowCount = (all.count + colCount - 1) / colCount
-        VStack(spacing: 3) {
-            ForEach(0..<rowCount, id: \.self) { r in
-                HStack(spacing: 3) {
-                    ForEach(0..<colCount, id: \.self) { c in
-                        let idx = r * colCount + c
-                        if idx < all.count {
-                            cell(all[idx], compact: compact)
-                        }
+        VStack(alignment: .leading, spacing: compact ? 6 : 8) {
+            if compact {
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        groupSection(Self.groups[0], compact: true)
+                        groupSection(Self.groups[1], compact: true)
+                    }
+                    Rectangle().fill(Theme.hairline).frame(width: 0.75)
+                    VStack(alignment: .leading, spacing: 6) {
+                        groupSection(Self.groups[2], compact: true)
+                        groupSection(Self.groups[3], compact: true)
+                    }
+                }
+            } else {
+                ForEach(Array(Self.groups.enumerated()), id: \.element.id) { idx, grp in
+                    groupSection(grp, compact: false)
+                    if idx < Self.groups.count - 1 {
+                        Rectangle().fill(Theme.hairline).frame(height: 0.65)
                     }
                 }
             }
+            if let ctrl = controller {
+                Rectangle().fill(Theme.hairline).frame(height: 0.65)
+                MapOverlayQuickToggles(controller: ctrl, compact: compact)
+            }
         }
-        .padding(6)
+        .padding(compact ? 8 : 10)
         .glass(shape)
         .fixedSize()
-        .offset(y: open ? 0 : -10)
-        .scaleEffect(open ? 1 : 0.92, anchor: .topTrailing)
+        .offset(y: open ? 0 : -4)
+        .scaleEffect(open ? 1 : 0.96, anchor: .topTrailing)
         .opacity(open ? 1 : 0)
-        .animation(Motion.panel, value: open)
+        .animation(reduceMotion ? nil : (open ? Motion.popupOpen : Motion.popupClose), value: open)
     }
-    @ViewBuilder private func cell(_ m: MapViewMode, compact: Bool) -> some View {
+
+    @ViewBuilder
+    private func groupSection(_ group: LayerGroup, compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3.5) {
+            Text(group.title)
+                .font(Theme.sans(compact ? 9.5 : 10.5))
+                .foregroundStyle(Theme.ink2)
+                .tracking(0.8)
+                .padding(.horizontal, 3)
+            HStack(spacing: 4) {
+                ForEach(group.modes) { m in
+                    cell(m, compact: compact, wide: group.modes.count == 2)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func cell(_ m: MapViewMode, compact: Bool, wide: Bool = false) -> some View {
+        let on = (mode == m)
+        let baseW: CGFloat = compact ? 50 : 58
+        let w: CGFloat = wide ? (baseW * 1.5 + 2) : baseW
         Button {
             GameFeel.shared.tap()
-            withAnimation(Motion.tap) { mode = m }
+            withAnimation(reduceMotion ? nil : Motion.tap) { mode = m }
         } label: {
             VStack(spacing: 2.5) {
-                InkIcon(glyph: m.glyph, size: compact ? 16 : 17, weight: mode == m ? 1.9 : 1.55, filled: mode == m,
-                        accent: mode == m ? Theme.paper2.opacity(0.32) : Theme.seal.opacity(0.28))
-                    .scaleEffect(mode == m ? 1.06 : 1)
-                Text(m.title).font(Theme.kai(11.5)).lineLimit(1).minimumScaleFactor(0.8)
+                InkIcon(glyph: m.glyph, size: compact ? 15 : 16.5, weight: on ? 1.95 : 1.55, filled: on,
+                        accent: on ? Theme.paper2.opacity(0.32) : Theme.seal.opacity(0.24))
+                    .scaleEffect(on && !reduceMotion ? 1.05 : 1)
+                Text(m.title)
+                    .font(Theme.kai(compact ? 10.8 : 11.4))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            .foregroundStyle(mode == m ? Theme.paper2 : Theme.ink)
-            .frame(width: compact ? 48 : 54, height: compact ? 42 : 44)
+            .foregroundStyle(on ? Theme.paper2 : Theme.ink)
+            .frame(width: w, height: compact ? 38 : 42)
             .background {
-                if mode == m {
-                    RoundedRectangle(cornerRadius: Theme.Control.cornerCard - 5, style: .continuous)
+                if on {
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip + 1, style: .continuous)
                         .fill(Theme.seal)
                         .matchedGeometryEffect(id: "seal", in: marker)
-                        .shadow(color: Theme.seal.opacity(0.26), radius: 4, y: 1.5)
+                } else {
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip + 1, style: .continuous)
+                        .fill(Theme.wash.opacity(0.42))
+                }
+            }
+            .overlay {
+                if !on {
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip + 1, style: .continuous)
+                        .strokeBorder(Theme.hairline, lineWidth: 0.55)
                 }
             }
             .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
+/// 宣纸图层盘底部的快捷战场视觉叠层开关（直接同步 `controller.play`）。
+private struct MapOverlayQuickToggles: View {
+    @ObservedObject var controller: MapController
+    let compact: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3.5) {
+            Text("战区叠层")
+                .font(Theme.sans(compact ? 9.5 : 10.5))
+                .foregroundStyle(Theme.ink2)
+                .tracking(0.8)
+                .padding(.horizontal, 3)
+            HStack(spacing: 4) {
+                toggleChip(title: "箭头", on: $controller.play.warArrows)
+                toggleChip(title: "飘字", on: $controller.play.showBattleFloats)
+                toggleChip(title: "导演镜", on: $controller.play.directorCruise)
+            }
+        }
+    }
+
+    private func toggleChip(title: String, on: Binding<Bool>) -> some View {
+        let active = on.wrappedValue
+        return Button {
+            GameFeel.shared.tap()
+            withAnimation(Motion.tap) { on.wrappedValue.toggle() }
+        } label: {
+            HStack(spacing: 3) {
+                Circle()
+                    .fill(active ? Theme.seal : Theme.ink2.opacity(0.32))
+                    .frame(width: 4.5, height: 4.5)
+                Text(title)
+                    .font(Theme.sans(compact ? 10 : 10.6))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(active ? Theme.seal : Theme.ink2)
+            .frame(maxWidth: .infinity)
+            .frame(height: compact ? 26 : 28)
+            .background(
+                active ? Theme.seal.opacity(0.10) : Theme.wash.opacity(0.36),
+                in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                    .strokeBorder(active ? Theme.seal.opacity(0.42) : Theme.hairline, lineWidth: 0.65)
+            )
         }
         .buttonStyle(PressStyle())
     }

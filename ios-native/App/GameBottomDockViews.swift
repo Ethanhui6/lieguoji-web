@@ -629,43 +629,100 @@ struct GamePortraitBottomBar: View {
     }
 }
 
+/// v38.6.3 横屏左侧极窄 44pt 竖轨 + 单胶囊流体提示气泡（切换时沿 Y 轴 `expo.out` 连续滑移，1.1 秒自动隐去还海）。
 struct GameLandscapeRail: View {
     let activeTab: String?
     let hudVisible: Bool
     let hiddenByMode: Bool
     let show: (Panel) -> Void
 
-    private static let items: [(id: String, glyph: InkGlyph, panel: Panel)] = [
-        ("nations", .nation, .nations),
-        ("military", .military, .military),
-        ("diplomacy", .diplomacy, .diplomacy),
-        ("chronicle", .chronicle, .chronicle),
-        ("statistics", .ranking, .statistics)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var railNS
+    @State private var tipIndex: Int? = nil
+    @State private var tipVisible = false
+    @State private var hideTask: Task<Void, Never>? = nil
+
+    private struct RailItem: Identifiable {
+        let id: String
+        let title: String
+        let glyph: InkGlyph
+        let panel: Panel
+    }
+
+    private static let items: [RailItem] = [
+        RailItem(id: "nations", title: "列国", glyph: .nation, panel: .nations),
+        RailItem(id: "military", title: "军事", glyph: .military, panel: .military),
+        RailItem(id: "diplomacy", title: "外交", glyph: .diplomacy, panel: .diplomacy),
+        RailItem(id: "chronicle", title: "纪事", glyph: .chronicle, panel: .chronicle),
+        RailItem(id: "statistics", title: "排行", glyph: .ranking, panel: .statistics)
     ]
 
-    var body: some View {
-        VStack(spacing: 4) {
-            ForEach(Self.items, id: \.id) { item in
-                let active = activeTab == item.id
-                Button {
-                    GameFeel.shared.tap()
-                    show(item.panel)
-                } label: {
-                    InkIcon(glyph: item.glyph, size: 16.5, weight: active ? 2.0 : 1.65, filled: active,
-                            accent: active ? Theme.seal.opacity(0.28) : Theme.seal.opacity(0.12))
-                        .foregroundStyle(active ? Theme.seal : Theme.ink)
-                        .frame(width: 34, height: 32)
-                        .background(active ? Theme.seal.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PressStyle())
+    private let rowHeight: CGFloat = 32
+    private let rowGap: CGFloat = 4
+
+    private func flashTip(index: Int) {
+        hideTask?.cancel()
+        if !tipVisible {
+            tipIndex = index
+            withAnimation(reduceMotion ? nil : Motion.fade) { tipVisible = true }
+        } else {
+            withAnimation(reduceMotion ? nil : Motion.tooltipGlide) { tipIndex = index }
+        }
+        hideTask = Task {
+            try? await Task.sleep(nanoseconds: 1_100_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                withAnimation(reduceMotion ? nil : Motion.fade) { tipVisible = false }
             }
         }
-        .padding(.vertical, 5).padding(.horizontal, 4)
-        .glass(Capsule())
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            VStack(spacing: rowGap) {
+                ForEach(Array(Self.items.enumerated()), id: \.element.id) { idx, item in
+                    let active = activeTab == item.id
+                    Button {
+                        GameFeel.shared.tap()
+                        flashTip(index: idx)
+                        show(item.panel)
+                    } label: {
+                        InkIcon(glyph: item.glyph, size: 16.5, weight: active ? 2.0 : 1.65, filled: active,
+                                accent: active ? Theme.seal.opacity(0.28) : Theme.seal.opacity(0.12))
+                            .foregroundStyle(active ? Theme.seal : Theme.ink)
+                            .frame(width: 34, height: rowHeight)
+                            .background {
+                                if active {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(Theme.seal.opacity(0.13))
+                                        .matchedGeometryEffect(id: "railActive", in: railNS)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel(item.title)
+                }
+            }
+            .padding(.vertical, 5).padding(.horizontal, 4)
+            .glass(Capsule())
+
+            if let idx = tipIndex, Self.items.indices.contains(idx) {
+                let yOff = 5 + CGFloat(idx) * (rowHeight + rowGap) + (rowHeight - 26) * 0.5
+                Text(Self.items[idx].title)
+                    .font(Theme.label)
+                    .foregroundStyle(Theme.paperLight)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(Theme.ink.opacity(0.92), in: Capsule())
+                    .offset(y: yOff)
+                    .opacity(tipVisible ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+        }
         .padding(.leading, 10)
-        .padding(.top, 44)
-        .animation(Motion.tap, value: activeTab)
+        .padding(.top, 52)
+        .animation(reduceMotion ? nil : Motion.tap, value: activeTab)
         .offset(x: hudVisible ? 0 : -76)
         .scaleEffect(hudVisible ? 1 : 0.94, anchor: .leading)
         .opacity(hudVisible ? 1 : 0)

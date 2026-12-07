@@ -984,6 +984,7 @@ public enum Daily {
             Profile.measure("d.theater") { TheaterCommandAI.dailyBridgeTick(r, soa: daySoA, space: daySpace) }
             Profile.measure("d.dynasty") { DynastyLineageEngine.monthlyBridgeTick(r, soa: daySoA) }
             Profile.measure("d.atlas") { HistoricalChronicleAtlas.dailyBridgeTick(r, soa: daySoA) }
+            Profile.measure("d.guerrilla") { HistoricalEvents.applyOccupiedGuerrillaResistance(r, soa: daySoA) }
         }
         if appFast {
             let provsCount = r.world.provinces.length

@@ -350,7 +350,7 @@ extension HistoricalScenarios {
                 rulerName: "高从诲", rulerTitle: "南平王", rulerMilitary: 66, rulerAdmin: 78, rulerDiplo: 88, rulerCharisma: 76
             ),
             HistoricalNationSpec(
-                id: "dingnan_936", name: "定难政权", shortName: "夏", color: "#C87D2F",
+                id: "dingnan_936", name: "定难军", shortName: "夏", color: "#C87D2F",
                 culture: "tibetan", religion: "buddhism", polity: "Kingdom", style: "feudal",
                 capitalLon: 106.27, capitalLat: 38.47, capitalName: "灵州",
                 anchors: [

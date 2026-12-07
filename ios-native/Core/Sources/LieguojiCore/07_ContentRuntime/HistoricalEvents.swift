@@ -607,6 +607,12 @@ public enum HistoricalEvents {
                 guard allMet else { continue }
             }
 
+            // v38.6.0 史实行为引擎「形势合理性 + 玩家偏史蝴蝶效应容错」守卫：
+            // 绝不出现“法国稳守巴黎反推莱茵河却弹维希投降”或“上海未失却强行扣地迁都”的荒诞脚本杀！
+            if checkButterflyEffectAndSanity(r, ev: ev, actorNid: actorNid, targetNid: targetNid, evalCtx: &evalCtx, curDay: curDay) {
+                continue
+            }
+
             // 标记触发
             r.regimes.firedEvents[ev.id] = JS(curDay)
             firedThisTick += 1
@@ -647,9 +653,124 @@ public enum HistoricalEvents {
         }
     }
 
+    // MARK: - v38.6.0 玩家偏史蝴蝶效应容错守卫 + 近现代敌后游击抵抗系统
+
+    /// 校验含强制割地/迁都/投降/瓜分效果的历史事件是否与当前实时地图战局严重背离。
+    /// 若目标国实控完整、首都无虞或已主动打破史实反推对手，则淘汰该僵化脚本并触发「逆转史实 · 蝴蝶效应」嘉奖分支，返回 `true` 跳过原脚本。
+    @discardableResult
+    static func checkButterflyEffectAndSanity(
+        _ r: JS,
+        ev: EventSpec,
+        actorNid: String,
+        targetNid: String?,
+        evalCtx: inout ConditionEvalContext,
+        curDay: Int
+    ) -> Bool {
+        guard let tNid = targetNid, Vassals.alive(r, tNid) else { return false }
+        let histEffect = (ev.choices.first(where: \.isHistorical) ?? ev.choices.first)?.effectCode ?? ""
+        let lowerEff = histEffect.lowercased()
+        let isDefeatOrCedeScript = lowerEff.contains("cede") || lowerEff.contains("annex")
+            || lowerEff.contains("puppet") || lowerEff.contains("vassal")
+            || ev.title.contains("投降") || ev.title.contains("维希") || ev.title.contains("迁都")
+            || ev.title.contains("瓜分") || ev.title.contains("流亡") || ev.title.contains("沦陷")
+        guard isDefeatOrCedeScript else { return false }
+        // 开局起爆点事件（如九一八第 1–30 天）不拦截
+        guard curDay > 30 else { return false }
+
+        let targetRatio = evalCtx.controlRatio(tNid)
+        let targetProvs = evalCtx.controlCount(tNid)
+        let actorProvs = evalCtx.controlCount(actorNid)
+        let capPid = Rebellion.capitalProvince(r, tNid)
+        var capSafe = false
+        if let capPid, let capProv = evalCtx.ensureProvs()[capPid], capProv.controller.optionalString == tNid {
+            let capNbs = capProv.neighbors.asArray.map(\.asString)
+            let provMap = evalCtx.ensureProvs()
+            let enemyAtGate = capNbs.contains { nb in provMap[nb]?.controller.optionalString == actorNid }
+            capSafe = !enemyAtGate
+        }
+
+        let isSurrenderOrRelocation = ev.title.contains("投降") || ev.title.contains("维希")
+            || ev.title.contains("迁都") || ev.title.contains("流亡")
+        let playerNation = r.regimes.playerNationId.optionalString ?? ""
+        let targetIsPlayer = (!playerNation.isEmpty && playerNation == tNid)
+
+        // 判定条件：
+        // 1) 投降/维希/迁都/流亡事件，但目标国首都安全无敌压境且实控率 >= 68%（历史危机并未发生）；
+        // 2) 目标国（尤其是玩家）已彻底反推：自身实控 >= 88% 且领土规模大于发难方、或发难方本身领土跌破 55%。
+        let actorRatio = evalCtx.controlRatio(actorNid)
+        let overturned = (isSurrenderOrRelocation && capSafe && targetRatio >= 0.68)
+            || (targetIsPlayer && targetRatio >= 0.85 && capSafe && (targetProvs > actorProvs || actorRatio < 0.72))
+            || (targetRatio >= 0.92 && actorRatio < 0.55)
+        guard overturned else { return false }
+
+        r.regimes.obsoleteEvents[ev.id] = JS(curDay)
+        if r.regimes.butterflyEvents.isNull { r.regimes.butterflyEvents = .object() }
+        let rec = JS.object()
+        rec.day = JS(curDay)
+        rec.title = JS("逆转史实：\(ev.title)未曾发生")
+        rec.target = JS(tNid)
+        r.regimes.butterflyEvents[ev.id] = rec
+
+        // 给予破局方国运、军费与三军士气嘉奖，并写入编年史
+        if !r.finance.nations[tNid].isNull {
+            r.finance.nations[tNid].gold = JS((r.finance.nations[tNid].gold.optionalNumber ?? 0) + 220.0)
+        }
+        if !r.upperCombat.nations[tNid].isNull {
+            let curD = r.upperCombat.nations[tNid].destiny.optionalNumber ?? 50.0
+            r.upperCombat.nations[tNid].destiny = JS(min(100.0, curD + 10.0))
+        }
+        for a in r.world.armies.asArray where a.fieldString("nationId") == tNid && a.fieldNumber("troops") > 0 {
+            a.morale = JS(min(100.0, (a.morale.optionalNumber ?? 70.0) + 12.0))
+        }
+        let targetName = r.world.nations.asArray.first(where: { $0.fieldString("id") == tNid })?.fieldString("name") ?? tNid
+        _ = People.announce(
+            r,
+            kind: "event",
+            text: "蝴蝶效应：\(targetName)稳守疆土打破宿命，「\(ev.title)」未能上演，全军士气大振！",
+            reason: "历史分支改写",
+            nations: [tNid, actorNid]
+        )
+        return true
+    }
+
+    /// v38.6.0 近现代史实剧本敌后游击抵抗（每 5 日）：
+    /// 替代泛滥的杂牌独立起义国，在战时被占领的异国领土上持续消耗占领军补给与小额兵力，还原真实敌后抗战与游击牵制。
+    public static func applyOccupiedGuerrillaResistance(_ r: JS, soa: WorldSoA) {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
+        let day = r.world.day.asInt
+        guard day > 0 && day % 5 == 0 else { return }
+        guard Rebellion.rebelMode(r) == "historical", HistoricalEra.current(r).isModernEra else { return }
+
+        var occupiedHostile = [String: String]() // provinceId -> legalOwner
+        for p in r.world.provinces.asArray {
+            let pid = p.fieldString("id")
+            let ctrl = p.fieldString("controller")
+            guard let legal = p.legalOwner.optionalString, !legal.isEmpty, legal != ctrl else { continue }
+            guard let ci = soa.nationIndex[ctrl], let li = soa.nationIndex[legal], soa.isAtWar(ci, li) else { continue }
+            occupiedHostile[pid] = legal
+        }
+        guard !occupiedHostile.isEmpty else { return }
+        if r.regimes.guerrillaActivity.isNull { r.regimes.guerrillaActivity = .object() }
+
+        for a in r.world.armies.asArray {
+            let troops = a.fieldNumber("troops")
+            guard troops > 200, a.fieldString("status") != "destroyed" else { continue }
+            let pid = a.fieldString("provinceId")
+            guard occupiedHostile[pid] != nil else { continue }
+            let nid = a.fieldString("nationId")
+            guard let pi = soa.provIndex[pid], Int(soa.provController[pi]) == soa.nationIndex[nid] else { continue }
+            // 敌后破袭：降低补给与微量战损，不凭空刷出无关杂牌政权
+            a.supplies = JS.num(max(8.0, a.fieldNumber("supplies") - 2.2))
+            let wear = max(1, Int((troops * 0.0045).rounded()))
+            a.troops = JS(max(120, Int(troops) - wear))
+            let prev = r.regimes.guerrillaActivity[pid].safeOptionalInt ?? 0
+            r.regimes.guerrillaActivity[pid] = JS(min(100, prev + 1))
+        }
+    }
+
     // MARK: - v17.4.0 形势条件求值器与「史实风云推演台」进度查询（#069 / #090 / #079）
 
-    private struct ConditionEvalContext {
+    struct ConditionEvalContext {
         let r: JS
         let curYear: Int
         let curMonth: Int

@@ -537,7 +537,8 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
             var hasAirlift = false
             if !airliftBases.isEmpty, let ctr = provCenterById[pid] {
                 for ab in airliftBases where ab.nationId == nid {
-                    let dist = hypot(ctr.0 - ab.x, ctr.1 - ab.y)
+                    let dx = ctr.0 - ab.x, dy = ctr.1 - ab.y
+                    let dist = (dx * dx + dy * dy).squareRoot()
                     if dist <= ab.range * 1.05 { hasAirlift = true; break }
                 }
             }

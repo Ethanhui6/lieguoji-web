@@ -115,9 +115,12 @@ extension Regimes {
             for m in People.ids(r.kin.families[key].memberIds) { People.person(r, m)?.religionId = JS(creed) }
         }
     }
-    /// 检查当前世界是否关闭叛乱 / 政变机制。
+    /// 检查当前世界是否关闭叛乱 / 政变机制（v38.6.0：近现代史实剧本统一走敌后游击抵抗，严禁刷出宗教杂牌起义国）。
     private static func rebelsDisabled(_ r: JS) -> Bool {
         if rule(r, "rebel") <= 0 { return true }
+        if UnitKinds.enabled && !r.regimes.isNull && Rebellion.rebelMode(r) == "historical" && HistoricalEra.current(r).isModernEra {
+            return true
+        }
         if !r.regimes.isNull {
             if r.regimes.rebelMode.optionalString == "off" { return true }
             if !r.regimes.world.isNull && r.regimes.world.rebelMode.optionalString == "off" { return true }

@@ -31,6 +31,8 @@ public enum ScenarioBalanceAuditor {
         public let initialEnclaveCount: Int
         public let endEnclaveCount: Int
         public let largestEmpireShare: Double
+        public let splinterRebelCount: Int
+        public let butterflyEventsCount: Int
         public let warnings: [String]
 
         public var summaryLine: String {
@@ -38,10 +40,11 @@ public enum ScenarioBalanceAuditor {
             let sharePct = Int((largestEmpireShare * 100.0).rounded())
             let warnText = warnings.isEmpty ? "none" : warnings.joined(separator: ";")
             return String(
-                format: "SCENARIO_AUDIT id=%@ provs=%d anchors=%d/%d(%d%%) dup=%d dirty=%d nations=%d->%d wars=%d changed=%d events=%d enclaves=%d->%d topShare=%d%% build=%.0fms ms/day=%.2f warnings=%@",
+                format: "SCENARIO_AUDIT id=%@ provs=%d anchors=%d/%d(%d%%) dup=%d dirty=%d nations=%d->%d wars=%d changed=%d events=%d splinters=%d butterfly=%d enclaves=%d->%d topShare=%d%% build=%.0fms ms/day=%.2f warnings=%@",
                 scenarioId, provinceCount, hardAnchorPreserved, hardAnchorTotal, covPct,
                 duplicateNameCount, dirtyNameCount, initialNations, survivingNations,
                 openWarsAtEnd, provincesChanged, eventsFiredCount,
+                splinterRebelCount, butterflyEventsCount,
                 initialEnclaveCount, endEnclaveCount, sharePct,
                 buildMs, msPerDay, warnText
             )
@@ -176,6 +179,7 @@ public enum ScenarioBalanceAuditor {
         let initialState = engine.gameState(includeLabels: false, slim: false)
         let prevOwners = initialState.owners
         let initialNations = Set(prevOwners.filter { $0 >= 0 }).count
+        let initialNationIds = Set(engine.run.world.nations.asArray.map { $0.fieldString("id") })
 
         var provincesChanged = 0
         let tSim0 = Date()
@@ -204,8 +208,18 @@ public enum ScenarioBalanceAuditor {
         let largestShare = endState.owners.isEmpty ? 0.0 : Double(maxOwned) / Double(endState.owners.count)
         let endEnclaves = countLandlockedEnclaves(engine.run)
         let firedCount = !engine.run.regimes.firedEvents.isNull ? engine.run.regimes.firedEvents.objectKeys.count : 0
+        let butterflyCount = (!engine.run.regimes.isNull && !engine.run.regimes.butterflyEvents.isNull) ? engine.run.regimes.butterflyEvents.objectKeys.count : 0
+        let eventSpecIds = (!engine.run.regimes.isNull && !engine.run.regimes.historicalSpecIds.isNull) ? Set(engine.run.regimes.historicalSpecIds.objectKeys) : Set<String>()
+        let splinterRebels = engine.run.world.nations.asArray.reduce(0) { acc, n in
+            let nid = n.fieldString("id")
+            if initialNationIds.contains(nid) || eventSpecIds.contains(nid) { return acc }
+            return acc + 1
+        }
 
         var warnings = [String]()
+        if splinterRebels > 0 && route == "historical" && HistoricalEra.current(engine.run).isModernEra {
+            warnings.append("splinter_rebels=\(splinterRebels)")
+        }
         if !topo.duplicateNames.isEmpty {
             warnings.append("dup_names=\(topo.duplicateNames.count)")
         }
@@ -245,6 +259,8 @@ public enum ScenarioBalanceAuditor {
             initialEnclaveCount: initEnclaves,
             endEnclaveCount: endEnclaves,
             largestEmpireShare: largestShare,
+            splinterRebelCount: splinterRebels,
+            butterflyEventsCount: butterflyCount,
             warnings: warnings
         )
     }

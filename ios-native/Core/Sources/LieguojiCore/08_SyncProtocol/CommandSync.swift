@@ -1,10 +1,10 @@
 import Foundation
 
-/// v38.0.4 客户端与计算服统一协议版本契约（共享于 `LieguojiCore`，彻底终结 App v38 连 v23 云服的脱节）。
+/// v38.0.4 / v38.4.0 客户端与计算服统一协议版本契约（共享于 `LieguojiCore`，彻底终结 App 与云服版本脱节）。
 public enum EngineProtocolVersion {
-    public static let protocolRevision: Int = 40
-    public static let serverVersionTag: String = "lieguoji-server/v38.3"
-    public static let serverEngineBuild: Int = 255
+    public static let protocolRevision: Int = 41
+    public static let serverVersionTag: String = "lieguoji-server/v38.4"
+    public static let serverEngineBuild: Int = 256
     public static let minimumCompatibleServerBuild: Int = 226
 }
 

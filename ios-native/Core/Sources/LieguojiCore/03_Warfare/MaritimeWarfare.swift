@@ -347,13 +347,13 @@ public enum MaritimeWarfare {
         return power
     }
 
-    /// 每日海战、海域制海权、海峡/咽喉封锁截杀、运兵船队护航反击、两栖抢滩登陆与天时战损结算（v16.6.0 复用 WorldSoA 位图矩阵）。
-    public static func dailyTick(_ r: JS, soa existingSoA: WorldSoA? = nil) {
+    /// 每日海战、海域制海权、海峡/咽喉封锁截杀、运兵船队护航反击、两栖抢滩登陆与天时战损结算（v16.6.0/v38.3.5 复用 WorldSoA 位图矩阵与预构建 `space`）。
+    public static func dailyTick(_ r: JS, soa existingSoA: WorldSoA? = nil, space existingSpace: [Armies.Located]? = nil) {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
         guard let bridge = Armies.bridge else { return }
         let g = bridge.graph
-        let space = Armies.space(r)
-        let soa = existingSoA ?? WorldSoA(r)
+        let space = existingSpace ?? Armies.space(r)
+        let soa = existingSoA ?? WorldSoA.shared(for: r)
 
         if r.regimes.wasAtSea.isNull { r.regimes.wasAtSea = .object() }
         if r.regimes.landingDays.isNull { r.regimes.landingDays = .object() }
@@ -363,7 +363,7 @@ public enum MaritimeWarfare {
         r.regimes.blockadedPorts = .object()
         r.regimes.seaSupremacy = .object()
 
-        let hasAnyWar = soa.hasAnyWar.contains(where: { $0 != 0 })
+        let hasAnyWar = soa.warCount > 0
         @inline(__always) func fastWar(_ a: String, _ b: String) -> Bool { soa.isAtWar(a, b) }
         @inline(__always) func fastAccess(_ a: String, _ b: String) -> Bool { soa.hasAccess(a, b) }
         var docCache = [String: MilitaryDoctrines.Spec]()
@@ -537,23 +537,46 @@ public enum MaritimeWarfare {
         }
 
         // 3. 逐军更新登船、护航、敌舰海上截杀、两栖抢滩登陆与海外封锁断补、以及天时恶劣天气损耗
-        var liveArmyIds = Set<String>(minimumCapacity: space.count)
+        // v38.3.5：提升空表短路标志与纯整型本土判定，陆地和平常规驻军跳过全部 JS 字典查询与无谓清理循环！
+        let wasAtSeaObj = r.regimes.wasAtSea
+        let landingDaysObj = r.regimes.landingDays
+        let seaSupplyCutObj = r.regimes.seaSupplyCut
+        let hasWasAtSea = wasAtSeaObj.objectCount > 0
+        let hasLandingDays = landingDaysObj.objectCount > 0
+        let hasSeaSupplyCut = seaSupplyCutObj.objectCount > 0
+        let hasDisasters = !r.regimes.disasters.isNull && r.regimes.disasters.length > 0
+        let needLiveTracking = hasWasAtSea || hasLandingDays || hasSeaSupplyCut
+        var liveArmyIds = needLiveTracking ? Set<String>(minimumCapacity: space.count) : Set<String>()
         var blockadeCache = [String: (ports: Int, held: Int)]()
+        let gProvs = g.provinces
+        let pCount = soa.provinceCount
+        let soaCtrl = soa.provController
+        let soaNationIdx = soa.nationIndex
+
         for v in space {
             let a = v.army
-            let aid = a.id.asString
-            guard a.troops.asNumber > 0 && a.status.asString != "destroyed" else { continue }
-            liveArmyIds.insert(aid)
-            let nation = a.nationId.asString
+            guard a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" else { continue }
+            let aid = a.fieldString("id")
+            if needLiveTracking { liveArmyIds.insert(aid) }
             let atSea = v.province == nil
-            let wasSea = r.regimes.wasAtSea[aid].isTruthy
+            let wasSea = hasWasAtSea && wasAtSeaObj[aid].isTruthy
+            let nation = a.fieldString("nationId")
+
+            if !atSea && !wasSea && !hasLandingDays && !hasSeaSupplyCut && !hasDisasters {
+                if v.cell >= 0 && v.cell < gProvs.count {
+                    let q = Int(gProvs[v.cell])
+                    if q >= 0 && q < pCount, let nIdx = soaNationIdx[nation], Int(soaCtrl[q]) == nIdx {
+                        continue
+                    }
+                }
+            }
 
             if atSea {
                 let loc = g.location(bridge.travel(v.travel))
                 let ax = loc.point.x, ay = loc.point.y
-                r.regimes.wasAtSea[aid] = JS(true)
-                r.regimes.landingDays.delete(aid)
-                r.regimes.seaSupplyCut.delete(aid)
+                wasAtSeaObj[aid] = JS(true)
+                if hasLandingDays { landingDaysObj.delete(aid) }
+                if hasSeaSupplyCut { seaSupplyCutObj.delete(aid) }
 
                 var escorts = [LiveFleet]()
                 var firstRaider: LiveFleet?
@@ -637,14 +660,14 @@ public enum MaritimeWarfare {
                                         hasFire ? "近海友军舰队提供舰炮火力支援，大幅减轻抢滩登陆战损！" : "无舰队岸轰掩护，抢滩部队三日内承受两栖登陆减益。")
                         }
                     }
-                } else if let remRaw = r.regimes.landingDays[aid].optionalNumber, remRaw.isFinite, Int(remRaw) > 0 {
+                } else if hasLandingDays, let remRaw = landingDaysObj[aid].optionalNumber, remRaw.isFinite, Int(remRaw) > 0 {
                     let rem = Int(remRaw)
-                    if rem <= 1 { r.regimes.landingDays.delete(aid) } else { r.regimes.landingDays[aid] = JS.int(rem - 1) }
+                    if rem <= 1 { landingDaysObj.delete(aid) } else { landingDaysObj[aid] = JS.int(rem - 1) }
                 }
 
                 // 港口全封锁导致的海外补给线切断（按国缓存 Naval.blockade）
                 if let p = v.province {
-                    let pCtrl = p.controller.asString
+                    let pCtrl = p.fieldString("controller")
                     if pCtrl != nation {
                         let blk = blockadeCache[nation] ?? {
                             let b = Naval.blockade(r, nation)
@@ -652,47 +675,55 @@ public enum MaritimeWarfare {
                             return b
                         }()
                         if blk.ports > 0 && blk.held >= blk.ports {
-                            r.regimes.seaSupplyCut[aid] = JS(true)
-                            a.supplies = JS(max(0, (a.supplies.optionalNumber ?? 50) - 8))
-                            a.morale = JS(max(10, (a.morale.optionalNumber ?? 60) - 3))
-                        } else if !r.regimes.seaSupplyCut[aid].isNull {
-                            r.regimes.seaSupplyCut.delete(aid)
+                            seaSupplyCutObj[aid] = JS(true)
+                            a.supplies = JS(max(0, (a.optFieldNumber("supplies") ?? 50) - 8))
+                            a.morale = JS(max(10, (a.optFieldNumber("morale") ?? 60) - 3))
+                        } else if hasSeaSupplyCut && !seaSupplyCutObj[aid].isNull {
+                            seaSupplyCutObj.delete(aid)
                         }
                         if fastWar(nation, pCtrl) {
                             let enemyDoc = fastDoc(pCtrl)
                             if enemyDoc.enemySupplyDrainMult > 1.05 {
                                 let extraDrain = (enemyDoc.enemySupplyDrainMult - 1.0) * 3.5
-                                a.supplies = JS(max(0, (a.supplies.optionalNumber ?? 50) - extraDrain))
+                                a.supplies = JS(max(0, (a.optFieldNumber("supplies") ?? 50) - extraDrain))
                             }
                         }
-                    } else if !r.regimes.seaSupplyCut[aid].isNull {
-                        r.regimes.seaSupplyCut.delete(aid)
+                    } else if hasSeaSupplyCut && !seaSupplyCutObj[aid].isNull {
+                        seaSupplyCutObj.delete(aid)
                     }
 
                     // 天时天气联动：暴雪与大旱对滞留战区军队造成真实补给消耗（大纵深/严寒适应学说减免寒冬损耗）
-                    if let dis = Regimes.disasterAt(r, p.id.asString) {
+                    if hasDisasters, let dis = Regimes.disasterAt(r, p.fieldString("id")) {
                         if dis == "snow" {
                             let docSelf = fastDoc(nation)
                             let snowLoss = 3.0 * max(0.35, min(1.5, docSelf.winterAttritionMult))
-                            a.supplies = JS(max(0, (a.supplies.optionalNumber ?? 50) - snowLoss))
+                            a.supplies = JS(max(0, (a.optFieldNumber("supplies") ?? 50) - snowLoss))
                         } else if dis == "drought" {
-                            a.supplies = JS(max(0, (a.supplies.optionalNumber ?? 50) - 4))
+                            a.supplies = JS(max(0, (a.optFieldNumber("supplies") ?? 50) - 4))
                         }
                     }
                 }
             }
         }
 
-        // 清理已亡军队的残留键
-        for k in r.regimes.wasAtSea.objectKeys where !liveArmyIds.contains(k) { r.regimes.wasAtSea.delete(k) }
-        for k in r.regimes.landingDays.objectKeys where !liveArmyIds.contains(k) { r.regimes.landingDays.delete(k) }
-        for k in r.regimes.seaSupplyCut.objectKeys where !liveArmyIds.contains(k) { r.regimes.seaSupplyCut.delete(k) }
+        // 清理已亡军队的残留键（空表直接跳过，零 objectKeys 分配）
+        if needLiveTracking {
+            if wasAtSeaObj.objectCount > 0 {
+                for k in wasAtSeaObj.objectKeys where !liveArmyIds.contains(k) { wasAtSeaObj.delete(k) }
+            }
+            if landingDaysObj.objectCount > 0 {
+                for k in landingDaysObj.objectKeys where !liveArmyIds.contains(k) { landingDaysObj.delete(k) }
+            }
+            if seaSupplyCutObj.objectCount > 0 {
+                for k in seaSupplyCutObj.objectKeys where !liveArmyIds.contains(k) { seaSupplyCutObj.delete(k) }
+            }
+        }
 
         // v18.0.0 海战系统进阶：
         // 1) 濒危 AI 舰队自动转入「归港修整（refit）」避免残血硬冲送死，船体修至 ≥ 85% 后重返战区巡弋；
         // 2) 主力战舰/航母近海真实岸轰：炮击交战敌国沿海要塞，持续削弱敌海岸工事防御度与守军士气！
-        let manualFleets = Set(r.voyages.isNull ? [] : r.voyages.manualFleets.asArray.map(\.asString))
-        if !r.maritime.isNull && !r.maritime.hulls.isNull {
+        if !liveFleets.isEmpty && !r.maritime.isNull && !r.maritime.hulls.isNull {
+            let manualFleets = (r.voyages.isNull || r.voyages.manualFleets.length == 0) ? Set<String>() : Set(r.voyages.manualFleets.asArray.map(\.asString))
             for fl in liveFleets where !manualFleets.contains(fl.id) {
                 let maxHull = Double(max(1, fl.ships)) * 100.0
                 let curHull = r.maritime.hulls[fl.id].optionalNumber ?? maxHull

@@ -506,7 +506,10 @@ public enum RunWindow {
             let unitsObj = r.units
             let forceSpeedArmies = r.forceSpeed.armies
             let reorgActive = r.reorganization.active
-            entry.reserveCapacity(activeArmyIds.count)
+            let hasReorg = !reorgActive.isNull && reorgActive.objectCount > 0
+            let needCount = activeArmyIds.count
+            var foundCount = 0
+            entry.reserveCapacity(needCount)
             for a in r.world.armies.asArray {
                 let id = a.fieldString("id")
                 guard activeArmyIds.contains(id) else { continue }
@@ -535,8 +538,10 @@ public enum RunWindow {
                     speedCtx: speedCtx
                 )
                 entry[id] = (nIdx, anchorIdx, statusStr == "retreating",
-                             reorgActive[id].isNull, safeBase,
+                             !hasReorg || reorgActive[id].isNull, safeBase,
                              unitMul)
+                foundCount += 1
+                if foundCount >= needCount { break }
             }
         }
         Profile.since("m.entry", tEntry)

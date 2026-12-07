@@ -830,8 +830,8 @@ extension NativeEngine {
             armyViewCache.removeAll(keepingCapacity: true)
         }
         let soaProvController: ContiguousArray<Int32>? = stateSoA?.provController
-        // v38.1.7：复用 AuthoritativeWorldKernel 预解的陆海连通补给孤军集合（O(1) 哈希查询，精准覆盖敌后与本土飞地断供）
-        let kernelEncircled: Set<String> = appTechActive ? AuthoritativeWorldKernel.shared(for: r, soa: stateSoA).supplyReport().encircledArmyIds : []
+        // v38.1.7/v38.3.7：复用 AuthoritativeWorldKernel 预解的陆海连通补给孤军集合（透传已构建 `space`，O(1) 零重复解析）
+        let kernelEncircled: Set<String> = appTechActive ? AuthoritativeWorldKernel.shared(for: r, soa: stateSoA, space: space).supplyReport().encircledArmyIds : []
         let armyRows = space.map { v -> GameState.Army in
             let a = v.army, id = a.fieldString("id"), nid = a.fieldString("nationId")
             let travelObjId = ObjectIdentifier(v.travel)
@@ -1029,23 +1029,25 @@ extension NativeEngine {
                     let curCell = tr.nodes.indices.contains(curLeg) ? tr.nodes[curLeg] : 0
                     let endCell = tr.nodes.last ?? curCell
                     let midCell = tr.nodes.indices.contains(curLeg + remLegs / 2) ? tr.nodes[curLeg + remLegs / 2] : curCell
-                    let sampleCells = [curCell, midCell, endCell]
                     var seaHits = 0, mtnHits = 0, roughHits = 0
                     var avgSpd = 0.0
-                    for c in sampleCells where g.provinces.indices.contains(c) {
+                    @inline(__always) func sampleCell(_ c: Int) {
+                        guard c >= 0 && c < g.provinces.count else { return }
                         let q = Int(g.provinces[c])
                         if q < 0 { seaHits += 1 }
-                        else if g.mountain.indices.contains(q) && g.mountain[q] { mtnHits += 1 }
-                        else if g.plateau.indices.contains(q) && g.plateau[q] { roughHits += 1 }
-                        else if g.faces.indices.contains(c) {
-                            let bi = g.faceBiomes.indices.contains(Int(g.faces[c])) ? Int(g.faceBiomes[Int(g.faces[c])]) : 4
-                            if [1, 2, 10, 11, 12].contains(bi) { roughHits += 1 }
+                        else if q < g.mountain.count && g.mountain[q] { mtnHits += 1 }
+                        else if q < g.plateau.count && g.plateau[q] { roughHits += 1 }
+                        else if c < g.faces.count {
+                            let fi = Int(g.faces[c])
+                            let bi = (fi >= 0 && fi < g.faceBiomes.count) ? Int(g.faceBiomes[fi]) : 4
+                            if bi == 1 || bi == 2 || bi >= 10 { roughHits += 1 }
                         }
                         avgSpd += ForceMotion.armySpeed(base: baseSp, unitSpeed: unitSp, cell: c, graph: g, secondsPerTick: secPerTick)
                     }
-                    avgSpd /= Double(max(1, sampleCells.count))
+                    sampleCell(curCell); sampleCell(midCell); sampleCell(endCell)
+                    avgSpd /= 3.0
                     let curPt = g.location(tr).point
-                    let dstPt = tr.destination ?? (g.centers.indices.contains(endCell) ? g.centers[endCell] : curPt)
+                    let dstPt = tr.destination ?? (endCell >= 0 && endCell < g.centers.count ? g.centers[endCell] : curPt)
                     let directDist = jsHypot(dstPt.x - curPt.x, dstPt.y - curPt.y)
                     let estDist = max(directDist * 1.15, Double(remLegs) * 4.2 * sc)
                     let ticks = avgSpd > 1e-6 ? estDist / avgSpd : 120.0
@@ -1104,9 +1106,9 @@ extension NativeEngine {
                 let tickSpd = ForceMotion.armySpeed(base: baseSp, unitSpeed: unitSp, cell: curCell, graph: g, secondsPerTick: secPerTick)
                 let unitsPerDay = Float((tickSpd * 120.0) / safeScale)
                 if unitsPerDay.isFinite && unitsPerDay > 0.02 {
-                    let recId = ObjectIdentifier(v.travel)
+                    let routeSig = Self.travelRouteSig(tr)
                     let spdBucket = Int((unitsPerDay * 20.0).rounded())
-                    if let hit = pathContractCache[id], hit.recId == recId, hit.leg == curLeg, hit.spdBucket == spdBucket {
+                    if let hit = pathContractCache[id], hit.routeSig == routeSig, hit.leg == curLeg, hit.spdBucket == spdBucket {
                         x.pathHash = hit.hash
                         x.pathSpeed = hit.speed
                         x.pathPoints = hit.points
@@ -1116,7 +1118,7 @@ extension NativeEngine {
                         x.pathSpeed = contract.speed
                         x.pathPoints = contract.points
                         if pathContractCache.count > 2048 { pathContractCache.removeAll(keepingCapacity: true) }
-                        pathContractCache[id] = (recId, curLeg, spdBucket, contract.hash, contract.speed, contract.points)
+                        pathContractCache[id] = (routeSig, curLeg, spdBucket, contract.hash, contract.speed, contract.points)
                     }
                 }
             }
@@ -1283,10 +1285,22 @@ extension NativeEngine {
                         let fleetTickSpd = Native.fr(2.2) * ForceMotion.mapUnitsPerNativeUnit * secPerTick
                         let fleetUnitsPerDay = Float((max(0.05, fleetTickSpd) * 120.0) / safeScale)
                         if fleetUnitsPerDay.isFinite && fleetUnitsPerDay > 0.02 {
-                            let contract = Self.extractPathContract(travel: fTravel, graph: bridge.graph, safeScale: safeScale, unitsPerDay: fleetUnitsPerDay)
-                            flRow.pathHash = contract.hash
-                            flRow.pathSpeed = contract.speed
-                            flRow.pathPoints = contract.points
+                            let fKey = "f|" + id
+                            let routeSig = Self.travelRouteSig(fTravel)
+                            let curLeg = max(0, min(fTravel.nodes.count - 1, fTravel.leg))
+                            let spdBucket = Int((fleetUnitsPerDay * 20.0).rounded())
+                            if let hit = pathContractCache[fKey], hit.routeSig == routeSig, hit.leg == curLeg, hit.spdBucket == spdBucket {
+                                flRow.pathHash = hit.hash
+                                flRow.pathSpeed = hit.speed
+                                flRow.pathPoints = hit.points
+                            } else {
+                                let contract = Self.extractPathContract(travel: fTravel, graph: bridge.graph, safeScale: safeScale, unitsPerDay: fleetUnitsPerDay)
+                                flRow.pathHash = contract.hash
+                                flRow.pathSpeed = contract.speed
+                                flRow.pathPoints = contract.points
+                                if pathContractCache.count > 2048 { pathContractCache.removeAll(keepingCapacity: true) }
+                                pathContractCache[fKey] = (routeSig, curLeg, spdBucket, contract.hash, contract.speed, contract.points)
+                            }
                         }
                     }
                 }
@@ -1528,6 +1542,25 @@ extension NativeEngine {
             }
         }
         return out
+    }
+
+    /// v38.3.7：航路骨架结构指纹（与 `shallowClone()` 分配的新 `JS` 对象地址解耦，同路径行军沿同 leg 100% 命中 `pathContractCache`！）。
+    @inline(__always)
+    private static func travelRouteSig(_ tr: ArmyTravel) -> UInt64 {
+        let n = tr.nodes.count
+        var h: UInt64 = 14695981039346656037
+        @inline(__always) func mix(_ v: UInt64) { h = (h ^ v) &* 1099511628211 }
+        mix(UInt64(n))
+        if n > 0 {
+            mix(UInt64(bitPattern: Int64(tr.nodes[0])))
+            mix(UInt64(bitPattern: Int64(tr.nodes[n >> 1])))
+            mix(UInt64(bitPattern: Int64(tr.nodes[n - 1])))
+        }
+        if let d = tr.destination {
+            mix(d.x.bitPattern)
+            mix(d.y.bitPattern)
+        }
+        return h == 0 ? 1 : h
     }
 
     /// v16.4.0 航路参数化同步合同提取器：

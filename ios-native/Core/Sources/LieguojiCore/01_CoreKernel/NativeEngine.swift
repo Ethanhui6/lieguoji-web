@@ -30,8 +30,8 @@ public final class NativeEngine {
     var nationTechCache: (key: Int, rows: [String: (milTech: Int, navTech: Int, ic: Int, airPower: Int, doctrine: String, compositePower: Double, quality: Double, techSig: UInt64)])?
     /// v24.0.0/v30.0.0：国家静态展示元数据缓存（附按国内容指纹 `dispSig`，供 `armyViewCache` 跨越 3 日周期零误失命中！）。
     var nationDisplayCache: (key: Int, rows: [String: (culture: String?, polity: String?, styleId: String, isRepublican: Bool, warGodText: String?, activeCmd: Regimes.ActiveCommander?, dispSig: UInt64)], branchLabels: [String: String])?
-    /// v24.0.0：行军航路契约 O(1) 缓存（沿同路径同一 leg 推进时免重复提取折点与哈希）。
-    var pathContractCache: [String: (recId: ObjectIdentifier, leg: Int, spdBucket: Int, hash: UInt32, speed: Float, points: [Float])] = [:]
+    /// v24.0.0 / v38.3.7：行军航路契约 O(1) 缓存（按不可变路线骨架指纹 `routeSig` + `leg` + 速度档命中，修复 `shallowClone()` 换对象导致每帧误失！）。
+    var pathContractCache: [String: (routeSig: UInt64, leg: Int, spdBucket: Int, hash: UInt32, speed: Float, points: [Float])] = [:]
     /// v25.0.0 / v28.0.0 / v29.0.0 / v30.0.0：驻防静止军团视图静态键（按国真实内容指纹 `nationViewSig` 取代 3/5 日周期键，命中率由 ~53% 跃升至 ~98%+！）+ 数值增量修补缓存项。
     struct ArmyViewStaticKey: Equatable {
         let travelId: ObjectIdentifier

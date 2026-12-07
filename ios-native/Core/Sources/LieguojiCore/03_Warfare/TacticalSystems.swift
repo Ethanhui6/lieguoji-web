@@ -308,58 +308,85 @@ public enum ArmyTactics {
     }
 
     /// 每日结算：战场军令（急行军士气/粮耗、扎营休整回复、焦土坚壁消耗同州敌军）、多跳粮道消耗、隆冬/荒漠围城补给衰减与断粮孤军消耗。
+    /// v38.3.5：惰性构造 `SupplyContext` + 纯整型 `g.provinces[v.cell]` 查州 + `objectCount > 0` 短路焦土/断补表，本土满粮日零堆分配！
     public static func dailyTick(_ r: JS, soa existingSoA: WorldSoA? = nil, space existingSpace: [Armies.Located]? = nil) {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
         guard let bridge = Armies.bridge else { return }
         let space = existingSpace ?? Armies.space(r)
         let soa = existingSoA ?? WorldSoA.shared(for: r)
-        var supplyCtx = SupplyContext(r, soa: soa, space: space)
+        var lazySupplyCtx: SupplyContext? = nil
+        func ensureSupplyCtx() -> SupplyContext {
+            if let existing = lazySupplyCtx { return existing }
+            let built = SupplyContext(r, soa: soa, space: space)
+            lazySupplyCtx = built
+            return built
+        }
         let pidToIndex = soa.provIndex
         var grainHoldingsByNation = [String: Int]()
         let season = WorldSeason.of(month: r.life.currentDate.month.asInt)
         let g = bridge.graph
+        let gProvs = g.provinces
+        let pCount = soa.provinceCount
+        let soaCtrl = soa.provController
+        let soaNationIdx = soa.nationIndex
 
         // 统计正在围城的州索引（用于在恶劣天气/断粮时结算真实围城损耗）
         var siegedProvIdx = Set<Int>()
-        for sg in r.occupation.sieges.asArray where sg.resistance.asNumber < sg.maximum.asNumber {
-            if let pi = pidToIndex[sg.provinceId.asString] { siegedProvIdx.insert(pi) }
-        }
-
-        // 统计执行「焦土坚壁」的驻军所在州
-        var scorchedProvinces = [Int: Set<Int>]() // provIdx -> nationIdx set
-        for v in space where v.army.troops.asNumber > 0 && v.army.status.asString != "destroyed" {
-            let aid = v.army.id.asString
-            if fieldOrder(r, armyId: aid) == .scorched,
-               let pid = v.province?.id.asString, let pIdx = pidToIndex[pid],
-               let nIdx = soa.nationIndex[v.army.nationId.asString] {
-                scorchedProvinces[pIdx, default: []].insert(nIdx)
+        if r.occupation.sieges.length > 0 {
+            for sg in r.occupation.sieges.asArray where sg.fieldNumber("resistance") < sg.fieldNumber("maximum") {
+                if let pi = pidToIndex[sg.fieldString("provinceId")] { siegedProvIdx.insert(pi) }
             }
         }
+        let hasAnySiege = !siegedProvIdx.isEmpty
 
-        // v24.0.0：若整张表无任何军团设置非默认战阵/军令，零字典查询快路径
-        let hasTacticsTable = !r.regimes.armyTactics.isNull && !r.regimes.armyTactics.objectKeys.isEmpty
+        // v24.0.0/v38.3.5：仅当存在非空战阵/军令表时才扫描焦土驻军，消除常规日 500 次空表查询！
+        let tacticsObj = r.regimes.armyTactics
+        let hasTacticsTable = !tacticsObj.isNull && tacticsObj.objectCount > 0
+        var scorchedProvinces = [Int: Set<Int>]() // provIdx -> nationIdx set
+        if hasTacticsTable {
+            for v in space where v.army.fieldNumber("troops") > 0 && v.army.fieldString("status") != "destroyed" {
+                let aid = v.army.fieldString("id")
+                if fieldOrder(r, armyId: aid) == .scorched {
+                    let q: Int? = (v.cell >= 0 && v.cell < gProvs.count && gProvs[v.cell] >= 0) ? Int(gProvs[v.cell]) : v.province.flatMap { pidToIndex[$0.fieldString("id")] }
+                    if let pIdx = q, let nIdx = soaNationIdx[v.army.fieldString("nationId")] {
+                        scorchedProvinces[pIdx, default: []].insert(nIdx)
+                    }
+                }
+            }
+        }
+        let hasAnyScorch = !scorchedProvinces.isEmpty
+        let seaCutObj = r.regimes.seaSupplyCut
+        let hasSeaCutTable = !seaCutObj.isNull && seaCutObj.objectCount > 0
+
         for v in space {
             let a = v.army
-            guard a.troops.asNumber > 0 && a.status.asString != "destroyed" else { continue }
-            let aid = a.id.asString
-            let nation = a.nationId.asString
-            let nIdx = soa.nationIndex[nation] ?? -1
+            guard a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" else { continue }
+            let aid = a.fieldString("id")
+            let nation = a.fieldString("nationId")
+            let nIdx = soaNationIdx[nation] ?? -1
             let form: Formation = hasTacticsTable ? formation(r, armyId: aid) : .standard
             let order: FieldOrder = hasTacticsTable ? fieldOrder(r, armyId: aid) : .normal
-            let pIdx = v.province.flatMap { pidToIndex[$0.id.asString] }
-            let moving = v.travel.status.asString == "moving"
+            let pIdx: Int?
+            if v.cell >= 0 && v.cell < gProvs.count {
+                let raw = Int(gProvs[v.cell])
+                pIdx = (raw >= 0 && raw < pCount) ? raw : nil
+            } else {
+                pIdx = v.province.flatMap { pidToIndex[$0.fieldString("id")] }
+            }
 
-            var supplies = a.supplies.optionalNumber ?? 100
-            var morale = a.morale.optionalNumber ?? 100
+            var supplies = a.optFieldNumber("supplies") ?? 100
+            var morale = a.optFieldNumber("morale") ?? 100
 
-            // v24.0.0 零 BFS 本土满粮早退：停驻己方实控领土、无焦土/围城/特殊战阵军令且粮草充沛时，hops 必为 0、补给必为 full，直接跳过全图 BFS！
-            let onOwnLand = (pIdx != nil && nIdx >= 0 && pIdx! < soa.provinceCount && Int(soa.provController[pIdx!]) == nIdx)
-            let hasLocalScorch = pIdx.map { scorchedProvinces[$0] != nil } ?? false
-            let hasLocalSiege = pIdx.map { siegedProvIdx.contains($0) } ?? false
-            let hasSeaCut = !r.regimes.seaSupplyCut.isNull && r.regimes.seaSupplyCut[aid].isTruthy
+            // v24.0.0/v38.3.5 零 BFS 本土满粮早退：停驻己方实控领土、无焦土/围城/特殊战阵军令且粮草充沛时，hops 必为 0、补给必为 full，直接跳过全图 BFS！
+            let onOwnLand = (pIdx != nil && nIdx >= 0 && Int(soaCtrl[pIdx!]) == nIdx)
+            let hasLocalScorch = hasAnyScorch && (pIdx.map { scorchedProvinces[$0] != nil } ?? false)
+            let hasLocalSiege = hasAnySiege && (pIdx.map { siegedProvIdx.contains($0) } ?? false)
+            let hasSeaCut = hasSeaCutTable && seaCutObj[aid].isTruthy
             if onOwnLand && !hasLocalScorch && !hasLocalSiege && !hasSeaCut && form == .standard && order == .normal && supplies >= 25.0 {
                 continue
             }
+            let moving = v.travel.fieldString("status") == "moving"
+            var supplyCtx = ensureSupplyCtx()
             let sup = supplyStatus(r, army: a, provinceIndex: pIdx, ctx: &supplyCtx)
 
             // 战阵粮耗差异
@@ -374,7 +401,7 @@ public enum ArmyTactics {
                     morale = max(18, morale - 2.0)
                 }
             case .entrench:
-                if !moving && a.status.asString != "fighting" {
+                if !moving && a.fieldString("status") != "fighting" {
                     morale = min(100, morale + 6.0)
                     supplies = min(100, supplies + 8.0)
                 }
@@ -387,7 +414,7 @@ public enum ArmyTactics {
             }
 
             // 遭敌军「焦土清野」消耗（O(1) 位图交战判定）
-            if let pIdx, let scorchers = scorchedProvinces[pIdx], nIdx >= 0 {
+            if hasLocalScorch, let pIdx, let scorchers = scorchedProvinces[pIdx], nIdx >= 0 {
                 if scorchers.contains(where: { soa.isAtWar(nIdx, $0) }) {
                     supplies = max(0, supplies - 12.0)
                     morale = max(12, morale - 4.0)
@@ -404,14 +431,14 @@ public enum ArmyTactics {
                     // 3–5 跳拉长粮道：补给运输损耗随距离递增
                     supplies = max(0, supplies - Double(hops - 2) * (season == .winter ? 1.8 : 1.1))
                 }
-                if siegedProvIdx.contains(pIdx) && hops >= 1 && a.status.asString != "retreating" {
+                if hasLocalSiege && hops >= 1 && a.fieldString("status") != "retreating" {
                     let faceIdx = g.faces.indices.contains(v.cell) ? Int(g.faces[v.cell]) : -1
                     let bi = (faceIdx >= 0 && g.faceBiomes.indices.contains(faceIdx)) ? Int(g.faceBiomes[faceIdx]) : 4
                     let isHarsh = (season == .winter) || bi == 1 || bi == 2 || bi == 10 || bi == 11
                     if isHarsh {
                         supplies = max(0, supplies - (season == .winter ? 2.4 : 1.6))
                         if supplies < 35 {
-                            let cur = a.troops.asNumber
+                            let cur = a.fieldNumber("troops")
                             let full = max(cur, r.tactics.forces[aid].fullStrength.optionalNumber ?? cur)
                             let floorT = max(80.0, (full * 0.25).rounded(.down))
                             if cur > floorT {
@@ -426,14 +453,15 @@ public enum ArmyTactics {
 
             // 陷入合围孤军：四周无友邻退路且断绝海援，耗粮加倍、士气陡降
             let encircled = isEncircled(r, army: a, provinceIndex: pIdx, ctx: &supplyCtx)
-            if encircled && a.status.asString != "retreating" {
+            lazySupplyCtx = supplyCtx
+            if encircled && a.fieldString("status") != "retreating" {
                 supplies = max(0, supplies - 9.0)
                 morale = max(8, morale - 5.0)
             }
 
             // 断粮孤军真实减员与士气滑坡（保留 25% 最低残部防无故蒸发）
-            if sup.state == .cut && a.status.asString != "retreating" {
-                let cur = a.troops.asNumber
+            if sup.state == .cut && a.fieldString("status") != "retreating" {
+                let cur = a.fieldNumber("troops")
                 let full = max(cur, r.tactics.forces[aid].fullStrength.optionalNumber ?? cur)
                 let floorTroops = max(80.0, (full * (encircled ? 0.15 : 0.25)).rounded(.down))
                 if cur > floorTroops {
@@ -444,7 +472,7 @@ public enum ArmyTactics {
             }
 
             // 特产「粮食」提升全军在己境补给恢复（按国缓存避免重复全图扫描）
-            if let q = pIdx, q >= 0, q < soa.provinceCount, Int(soa.provController[q]) == nIdx {
+            if onOwnLand {
                 let grain = grainHoldingsByNation[nation] ?? {
                     let g = Trade.holdings(r, nation)[0, default: 0]
                     grainHoldingsByNation[nation] = g

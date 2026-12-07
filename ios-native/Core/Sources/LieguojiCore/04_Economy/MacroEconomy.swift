@@ -132,7 +132,7 @@ public enum MacroEconomy {
         return "AA"
     }
 
-    /// 评估国家当前实时宏观经济指标（纯读、可用于财政面板展示或月度结算）。
+    /// 评估国家当前实时宏观经济指标（纯读、可用于财政面板展示或月度结算；v38.3.4 支持月结共享预聚合人口/舰队/商路/海权快照，将 O(N·P) 降为 O(P + N)！）。
     public static func evaluate(
         _ r: JS,
         nationId: String,
@@ -141,27 +141,48 @@ public enum MacroEconomy {
         openingGold: Int,
         production: Double,
         ethnic: String,
-        updateInflation: Bool
+        updateInflation: Bool,
+        precomputedPop: Double? = nil,
+        precomputedFleetCrew: Double? = nil,
+        soa existingSoA: WorldSoA? = nil,
+        store existingStore: NativeWorldStore? = nil,
+        tradeSnap existingTradeSnap: TradeRoutes.WorldTradeSnapshot? = nil,
+        maritimeSnap existingMaritimeSnap: MaritimeTerritory.WorldMaritimeSnapshot? = nil
     ) -> MacroBreakdown {
         let indMode = mode(r, nationId: nationId)
         let era = HistoricalEra.current(r)
 
         // 1. 人口与现役军力劳动力挤占计算
-        var totalPop = 0.0
-        let ownedProvs = Regimes.monthLand(r, nationId)
-        var popByProv = [String: Double]()
-        for s in r.world.statecraft.provinces.asArray {
-            popByProv[s.provinceId.asString] = s.population.optionalNumber ?? 0
+        let soa = existingSoA ?? WorldSoA.shared(for: r)
+        let store = existingStore ?? NativeWorldStore.shared(for: r, soa: soa)
+        let nIdx = soa.nationIndex[nationId]
+        let totalPop: Double
+        if let pre = precomputedPop {
+            totalPop = pre
+        } else {
+            var sum = 0.0
+            let ownedProvs = Regimes.monthLand(r, nationId)
+            var popByProv = [String: Double]()
+            for s in r.world.statecraft.provinces.asArray {
+                popByProv[s.provinceId.asString] = s.population.optionalNumber ?? 0
+            }
+            for p in ownedProvs {
+                sum += max(0.0, popByProv[p.id.asString] ?? 0)
+            }
+            totalPop = sum
         }
-        for p in ownedProvs {
-            totalPop += max(0.0, popByProv[p.id.asString] ?? 0)
+        let metrics = nIdx.map { store.metrics(forNationIndex: $0) }
+        let activeTroops = Double(metrics?.totalTroops ?? 0)
+        let activeFleetCrew: Double
+        if let preCrew = precomputedFleetCrew {
+            activeFleetCrew = preCrew
+        } else if let m = metrics {
+            activeFleetCrew = Double(m.fleetShips) * 120.0
+        } else {
+            activeFleetCrew = Naval.fleets(r)
+                .filter { $0.nationId.optionalString == nationId && $0.status.asString != "lost" }
+                .reduce(0.0) { $0 + Double(max(0, $1.ships.asInt)) * 120.0 }
         }
-        let soa = WorldSoA.shared(for: r)
-        let store = NativeWorldStore.shared(for: r, soa: soa)
-        let activeTroops = Double(soa.nationIndex[nationId].map { store.metrics(forNationIndex: $0).totalTroops } ?? 0)
-        let activeFleetCrew = Naval.fleets(r)
-            .filter { $0.nationId.optionalString == nationId && $0.status.asString != "lost" }
-            .reduce(0.0) { $0 + Double(max(0, $1.ships.asInt)) * 120.0 }
         let laborPool = max(12_000.0, totalPop * 0.42)
         let mobRatio = max(0.0, min(0.65, (activeTroops + activeFleetCrew) / laborPool))
         let mobilizationPct = (mobRatio * 1000.0).rounded() / 10.0
@@ -193,13 +214,13 @@ public enum MacroEconomy {
         let agricultureIncome = (baseTax * agriShare * workforceEff * indMode.civilMultiplier).rounded()
         let industryIncome = (baseTax * indShare * (0.85 + econTech * 0.09) * indMode.industryMultiplier * (0.45 + 0.55 * workforceEff)).rounded()
 
-        let tradeNet = TradeRoutes.evaluate(r).networks[nationId]
+        let tradeNet = (existingTradeSnap ?? TradeRoutes.evaluate(r, soa: soa)).networks[nationId]
         let tradeRate = Trade.share(r, nationId).rate
         let routeGold = (tradeNet?.landRouteIncome ?? 0) + (tradeNet?.seaRouteIncome ?? 0)
         let tariffGold = baseTax * tradeRate * 0.55
         let commerceIncome = ((routeGold + tariffGold) * indMode.civilMultiplier).rounded()
 
-        let maritimeStatus = MaritimeTerritory.evaluate(r).nations[nationId]
+        let maritimeStatus = (existingMaritimeSnap ?? MaritimeTerritory.evaluate(r, soa: soa)).nations[nationId]
         let fisheryAndOffshore = (maritimeStatus?.fisheryYield ?? 0) + (maritimeStatus?.offshoreYield ?? 0)
         let straitTolls = tradeNet?.straitTollIncome ?? 0
         let raidingPrize = tradeNet?.raidingPrizeIncome ?? 0

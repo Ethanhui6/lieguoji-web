@@ -57,32 +57,41 @@ public enum TradeRoutes {
 
     private final class CacheBox: @unchecked Sendable {
         private let lock = NSLock()
-        private var runId: ObjectIdentifier?
-        private var day: Int = -1
-        private var sig: Int = -1
+        private var world: WeakBox<JS>?
+        private var sig: UInt64 = 0
         private var snapshot: WorldTradeSnapshot?
+        private var rebuilds: Int = 0
 
-        func get(runId: ObjectIdentifier, day: Int, sig: Int) -> WorldTradeSnapshot? {
+        func get(run: JS, sig: UInt64, day: Int) -> WorldTradeSnapshot? {
             lock.lock(); defer { lock.unlock() }
-            if self.runId == runId && self.day == day && self.sig == sig { return snapshot }
+            if world?.ref === run && self.sig == sig, let snap = snapshot {
+                if snap.day == day { return snap }
+                return WorldTradeSnapshot(day: day, networks: snap.networks, routes: snap.routes)
+            }
             return nil
         }
 
-        func set(runId: ObjectIdentifier, day: Int, sig: Int, snapshot: WorldTradeSnapshot) {
+        func set(run: JS, sig: UInt64, snapshot: WorldTradeSnapshot) {
             lock.lock()
-            self.runId = runId
-            self.day = day
+            self.world = WeakBox(run)
             self.sig = sig
             self.snapshot = snapshot
+            self.rebuilds += 1
             lock.unlock()
+        }
+
+        func rebuildCount() -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return rebuilds
         }
 
         func clear() {
             lock.lock()
-            runId = nil
-            day = -1
-            sig = -1
+            world = nil
+            sig = 0
             snapshot = nil
+            rebuilds = 0
             lock.unlock()
         }
     }
@@ -93,77 +102,127 @@ public enum TradeRoutes {
         cache.clear()
     }
 
-    /// 评估当前世界的完整实体海陆商路网、海峡过路费与战时舰队破交战果（确定性、按日缓存）。
-    public static func evaluate(_ r: JS) -> WorldTradeSnapshot {
+    /// v38.3.4：诊断计数（验证内容指纹缓存在无变化日零重建、领土/战局/商约/舰队变动时立即失效）。
+    public static func cacheRebuildCount() -> Int {
+        cache.rebuildCount()
+    }
+
+    /// 评估当前世界的完整实体海陆商路网、海峡过路费与战时舰队破交战果（v38.3.4：WeakBox + 内容指纹缓存 + WorldSoA CSR 纯整型邻国解算）。
+    public static func evaluate(_ r: JS, soa existingSoA: WorldSoA? = nil) -> WorldTradeSnapshot {
         let day = Int(r.world.day.optionalNumber ?? 0)
+        let soa = existingSoA ?? WorldSoA.shared(for: r)
         let fleets = Naval.fleets(r)
         let nations = r.world.nations.asArray
-        let sig = nations.count &* 97 &+ fleets.count &* 31 &+ r.world.statecraft.relations.length
-        let rid = ObjectIdentifier(r)
-        if let hit = cache.get(runId: rid, day: day, sig: sig) {
+        let portRev = r.portControl.isNull ? 0.0 : r.portControl.revision.asNumber
+        let blkCnt = (!r.regimes.isNull && !r.regimes.blockadedPorts.isNull) ? r.regimes.blockadedPorts.objectCount : 0
+        let fRev = r.fleetPositions.isNull ? 0.0 : r.fleetPositions.revision.asNumber
+        let pactCount = (!r.regimes.isNull && !r.regimes.pacts.isNull) ? r.regimes.pacts.length : 0
+        let era = HistoricalEra.current(r)
+
+        var sig: UInt64 = 14695981039346656037
+        @inline(__always) func mix(_ v: UInt64) { sig = (sig ^ v) &* 1099511628211 }
+        mix(soa.provControllerHash)
+        mix(soa.warSig)
+        mix(UInt64(nations.count))
+        mix(UInt64(fleets.count))
+        mix(portRev.bitPattern)
+        mix(UInt64(blkCnt))
+        mix(fRev.bitPattern)
+        mix(UInt64(pactCount))
+        for b in era.rawValue.utf8 { mix(UInt64(b)) }
+        if pactCount > 0 {
+            let curMonth = r.life.currentDate.year.asInt * 12 + r.life.currentDate.month.asInt - 1
+            for p in r.regimes.pacts.asArray where p.kind.optionalString == "trade" {
+                mix(p.until.asInt > curMonth ? 0x9e3779b97f4a7c15 : 0x517cc1b727220a95)
+            }
+        }
+        if sig == 0 { sig = 1 }
+
+        if let hit = cache.get(run: r, sig: sig, day: day) {
             return hit
         }
 
-        let maritime = MaritimeTerritory.evaluate(r)
+        let maritime = MaritimeTerritory.evaluate(r, soa: soa)
         let provinces = r.world.provinces.asArray
 
-        // 1. 预建国家名、首府/主港坐标、邻国集合、交战表与各州特产
-        var nationName = [String: String]()
-        var nationLandCount = [String: Int]()
-        var provOwner = [String: String]()
-        var provByNation = [String: [JS]]()
-        var nationGoods = [String: Set<Int>]()
+        // 1. 预建国家名、首府/主港坐标、邻国集合、交战表与各州特产（优先复用 WorldSoA 连续表与 CSR 邻接表）
+        var nationName = [String: String](minimumCapacity: nations.count)
+        var nationLandCount = [String: Int](minimumCapacity: nations.count)
+        var hubPoint = [String: (name: String, x: Double, y: Double, isPort: Bool)](minimumCapacity: nations.count)
+        var nationGoods = [String: Set<Int>](minimumCapacity: nations.count)
         let customSpec = (!r.regimes.isNull && !r.regimes.specialty.isNull) ? r.regimes.specialty : JS.null
         let terrProvs = r.terrainContext.isNull ? JS.null : r.terrainContext.provinces
 
         for n in nations {
             nationName[n.id.asString] = n.name.optionalString ?? n.id.asString
         }
-        for p in provinces {
-            let pid = p.id.asString
-            let own = p.controller.optionalString ?? ""
-            guard !own.isEmpty else { continue }
-            provOwner[pid] = own
+        let pCount = soa.provinceCount
+        let pCtrl = soa.provController
+        let nIds = soa.nationIds
+        let pIds = soa.provIds
+        let pNames = soa.provNames
+        let pIsPort = soa.provIsPort
+        let pCx = soa.provCenterX
+        let pCy = soa.provCenterY
+        for i in 0..<pCount {
+            let cIdx = Int(pCtrl[i])
+            guard cIdx >= 0 && cIdx < nIds.count else { continue }
+            let own = nIds[cIdx]
+            let pid = pIds[i]
             nationLandCount[own, default: 0] += 1
-            provByNation[own, default: []].append(p)
             let g = Trade.ofFast(provinceId: pid, customSpec: customSpec, terrProvs: terrProvs)
             nationGoods[own, default: []].insert(g)
+            let isPort = pIsPort[i] != 0
+            if let existing = hubPoint[own] {
+                if !existing.isPort && isPort {
+                    let pname = pNames[i].isEmpty ? (nationName[own] ?? own) : pNames[i]
+                    hubPoint[own] = (name: pname, x: pCx[i], y: pCy[i], isPort: true)
+                }
+            } else {
+                let pname = pNames[i].isEmpty ? (nationName[own] ?? own) : pNames[i]
+                hubPoint[own] = (name: pname, x: pCx[i], y: pCy[i], isPort: isPort)
+            }
         }
 
-        // 各国贸易枢纽点（优先沿海港口州，否则都城/首州）
-        var hubPoint = [String: (name: String, x: Double, y: Double, isPort: Bool)]()
-        var portProvinces = Set<String>()
-        if let sea = Naval.sea {
-            for pt in sea.ports { portProvinces.insert(pt.provinceId) }
-        }
-        for (nid, list) in provByNation {
-            guard !list.isEmpty else { continue }
-            let portPick = list.first(where: { portProvinces.contains($0.id.asString) })
-            let pick = portPick ?? list[0]
-            hubPoint[nid] = (
-                name: pick.name.optionalString ?? (nationName[nid] ?? nid),
-                x: pick.center.x.optionalNumber ?? 500,
-                y: pick.center.y.optionalNumber ?? 300,
-                isPort: portPick != nil
-            )
-        }
-
-        // 交战关系与陆上邻国
+        // 交战关系与陆上邻国（直接从 WorldSoA 位图与 CSR 压缩邻接表提取，零 JS neighbors 遍历！）
         var warEnemies = [String: Set<String>]()
-        for rel in r.world.statecraft.relations.asArray where rel.status.optionalString == "war" {
-            let a = rel.a.asString, b = rel.b.asString
-            warEnemies[a, default: []].insert(b)
-            warEnemies[b, default: []].insert(a)
+        if soa.warCount > 0 {
+            let stride = soa.wordStride
+            for aIdx in 0..<soa.nationCount where soa.hasAnyWar[aIdx] != 0 {
+                var set = Set<String>()
+                let base = aIdx * stride
+                for w in 0..<stride {
+                    var bits = soa.warBits[base + w]
+                    while bits != 0 {
+                        let tz = bits.trailingZeroBitCount
+                        let bIdx = (w << 6) + tz
+                        if bIdx < soa.nationCount && bIdx != aIdx { set.insert(nIds[bIdx]) }
+                        bits &= bits &- 1
+                    }
+                }
+                if !set.isEmpty { warEnemies[nIds[aIdx]] = set }
+            }
         }
         var landNeighbors = [String: Set<String>]()
-        for p in provinces {
-            guard let own = provOwner[p.id.asString], !own.isEmpty else { continue }
-            for nb in p.neighbors.asArray {
-                if let o = provOwner[nb.asString], !o.isEmpty, o != own {
-                    landNeighbors[own, default: []].insert(o)
+        let adjOff = soa.adjOffsets, adjList = soa.adjList
+        for i in 0..<pCount {
+            let cA = Int(pCtrl[i])
+            guard cA >= 0 && cA < nIds.count else { continue }
+            let ownA = nIds[cA]
+            let lo = Int(adjOff[i]), hi = Int(adjOff[i + 1])
+            if lo < hi {
+                for e in lo..<hi {
+                    let nb = Int(adjList[e])
+                    if nb >= 0 && nb < pCount {
+                        let cB = Int(pCtrl[nb])
+                        if cB >= 0 && cB != cA && cB < nIds.count {
+                            landNeighbors[ownA, default: []].insert(nIds[cB])
+                        }
+                    }
                 }
             }
         }
+        _ = provinces
 
         // 统计各国破交/封锁舰队实力
         var raiderPower = [String: Double]()
@@ -381,7 +440,7 @@ public enum TradeRoutes {
         }
 
         let snap = WorldTradeSnapshot(day: day, networks: networks, routes: allRoutes)
-        cache.set(runId: rid, day: day, sig: sig, snapshot: snap)
+        cache.set(run: r, sig: sig, snapshot: snap)
         return snap
     }
 }

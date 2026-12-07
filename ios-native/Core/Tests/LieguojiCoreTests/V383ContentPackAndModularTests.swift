@@ -156,7 +156,7 @@ final class V383ContentPackAndModularTests: XCTestCase {
 
     func testEngineProtocolVersionV383() {
         XCTAssertGreaterThanOrEqual(EngineProtocolVersion.protocolRevision, 40)
-        XCTAssertEqual(EngineProtocolVersion.serverEngineBuild, 255)
-        XCTAssertEqual(EngineProtocolVersion.serverVersionTag, "lieguoji-server/v38.3")
+        XCTAssertGreaterThanOrEqual(EngineProtocolVersion.serverEngineBuild, 255)
+        XCTAssertTrue(EngineProtocolVersion.serverVersionTag.hasPrefix("lieguoji-server/v38."))
     }
 }

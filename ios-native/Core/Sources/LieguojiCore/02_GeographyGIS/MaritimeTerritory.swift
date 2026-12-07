@@ -85,6 +85,12 @@ public enum MaritimeTerritory {
     public static func clearCache() {
         topologyCache.clear()
         simCache.clear()
+        straitAnchorCache.clear()
+    }
+
+    /// v38.3.4：诊断计数（验证内容指纹缓存在无变化日零重建、领土/战局/舰队变动时瞬间失效）。
+    public static func cacheRebuildCount() -> Int {
+        simCache.rebuildCount()
     }
 
     /// 预构世界地图 Voronoi 海域拓扑图（每张地图仅构图一次，耗时 ~1–2 ms）。
@@ -409,95 +415,255 @@ public enum MaritimeTerritory {
         public let straits: [StraitControlStatus]
     }
 
-    private final class SimCacheBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var runId: ObjectIdentifier?
-        private var day: Int = -1
-        private var sig: Int = -1
-        private var snapshot: WorldMaritimeSnapshot?
-
-        func get(runId: ObjectIdentifier, day: Int, sig: Int) -> WorldMaritimeSnapshot? {
-            lock.lock(); defer { lock.unlock() }
-            if self.runId == runId && self.day == day && self.sig == sig { return snapshot }
-            return nil
+    private final class StraitAnchorCacheBox: @unchecked Sendable {
+        struct StraitAnchor: Sendable {
+            let strait: GISPackLoader.StraitCorridor
+            let midX: Double
+            let midY: Double
+            let ax: Double
+            let ay: Double
+            let bx: Double
+            let by: Double
+            /// 距海峡 A/B 两岸最近的最多 4 个州索引（距离升序），正常局首项即命中，免除每次评估 18 × 560 次 hypot()！
+            let nearA: [Int]
+            let nearB: [Int]
+            let valid: Bool
         }
+        private let lock = NSLock()
+        private var key: UInt64 = 0
+        private var anchors: [StraitAnchor] = []
 
-        func set(runId: ObjectIdentifier, day: Int, sig: Int, snapshot: WorldMaritimeSnapshot) {
+        func anchors(
+            region: HistoricalRegion,
+            worldW: Double,
+            worldH: Double,
+            scale: Double,
+            soa: WorldSoA
+        ) -> [StraitAnchor] {
+            var h: UInt64 = 14695981039346656037
+            @inline(__always) func mix(_ v: UInt64) { h = (h ^ v) &* 1099511628211 }
+            for b in region.rawValue.utf8 { mix(UInt64(b)) }
+            mix(UInt64(soa.provinceCount))
+            mix(worldW.bitPattern)
+            mix(worldH.bitPattern)
+            mix(scale.bitPattern)
+            if soa.provinceCount > 0 {
+                mix(soa.provCenterX[0].bitPattern)
+                mix(soa.provCenterX[soa.provinceCount - 1].bitPattern)
+            }
             lock.lock()
-            self.runId = runId
-            self.day = day
-            self.sig = sig
-            self.snapshot = snapshot
+            if key == h && !anchors.isEmpty {
+                let hit = anchors
+                lock.unlock()
+                return hit
+            }
             lock.unlock()
+
+            let corridors = HistoricalBasemaps.straitCorridors(region: region)
+            let pCount = soa.provinceCount
+            let px = soa.provCenterX, py = soa.provCenterY
+            var built = [StraitAnchor]()
+            built.reserveCapacity(corridors.count)
+            for st in corridors {
+                let ptA = HistoricalBasemaps.project(lon: st.lonA, lat: st.latA, region: region, width: worldW, height: worldH)
+                let ptB = HistoricalBasemaps.project(lon: st.lonB, lat: st.latB, region: region, width: worldW, height: worldH)
+                let midX = (ptA.x + ptB.x) * 0.5 * scale
+                let midY = (ptA.y + ptB.y) * 0.5 * scale
+                let inBounds = midX >= 0 && midX <= worldW * scale && midY >= 0 && midY <= worldH * scale
+                let ax = ptA.x * scale, ay = ptA.y * scale
+                let bx = ptB.x * scale, by = ptB.y * scale
+                if !inBounds || pCount == 0 {
+                    built.append(StraitAnchor(strait: st, midX: midX, midY: midY, ax: ax, ay: ay, bx: bx, by: by, nearA: [], nearB: [], valid: false))
+                    continue
+                }
+                var topA = [(idx: Int, d2: Double)]()
+                var topB = [(idx: Int, d2: Double)]()
+                topA.reserveCapacity(5); topB.reserveCapacity(5)
+                @inline(__always) func insertTop4(_ list: inout [(idx: Int, d2: Double)], idx: Int, d2: Double) {
+                    if list.count < 4 {
+                        list.append((idx, d2))
+                        var k = list.count - 1
+                        while k > 0 && list[k].d2 < list[k - 1].d2 {
+                            list.swapAt(k, k - 1); k -= 1
+                        }
+                    } else if d2 < list[3].d2 {
+                        list[3] = (idx, d2)
+                        var k = 3
+                        while k > 0 && list[k].d2 < list[k - 1].d2 {
+                            list.swapAt(k, k - 1); k -= 1
+                        }
+                    }
+                }
+                for i in 0..<pCount {
+                    let dxA = px[i] - ax, dyA = py[i] - ay
+                    insertTop4(&topA, idx: i, d2: dxA * dxA + dyA * dyA)
+                    let dxB = px[i] - bx, dyB = py[i] - by
+                    insertTop4(&topB, idx: i, d2: dxB * dxB + dyB * dyB)
+                }
+                built.append(StraitAnchor(
+                    strait: st, midX: midX, midY: midY, ax: ax, ay: ay, bx: bx, by: by,
+                    nearA: topA.map(\.idx), nearB: topB.map(\.idx), valid: true
+                ))
+            }
+            lock.lock()
+            key = h
+            anchors = built
+            lock.unlock()
+            return built
         }
 
         func clear() {
             lock.lock()
-            runId = nil
-            day = -1
-            sig = -1
-            snapshot = nil
+            key = 0
+            anchors.removeAll(keepingCapacity: false)
             lock.unlock()
         }
     }
 
+    private final class SimCacheBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var world: WeakBox<JS>?
+        private var sig: UInt64 = 0
+        private var snapshot: WorldMaritimeSnapshot?
+        private var rebuilds: Int = 0
+
+        func get(run: JS, sig: UInt64, day: Int) -> WorldMaritimeSnapshot? {
+            lock.lock(); defer { lock.unlock() }
+            if world?.ref === run && self.sig == sig, let snap = snapshot {
+                if snap.day == day { return snap }
+                return WorldMaritimeSnapshot(day: day, nations: snap.nations, straits: snap.straits)
+            }
+            return nil
+        }
+
+        func set(run: JS, sig: UInt64, snapshot: WorldMaritimeSnapshot) {
+            lock.lock()
+            self.world = WeakBox(run)
+            self.sig = sig
+            self.snapshot = snapshot
+            self.rebuilds += 1
+            lock.unlock()
+        }
+
+        func rebuildCount() -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return rebuilds
+        }
+
+        func clear() {
+            lock.lock()
+            world = nil
+            sig = 0
+            snapshot = nil
+            rebuilds = 0
+            lock.unlock()
+        }
+    }
+
+    private static let straitAnchorCache = StraitAnchorCacheBox()
     private static let simCache = SimCacheBox()
 
     /// 根据当前世界状态实时评估各国领海实力、港口封锁率、制海权百分比与 18 大战略海峡实控归属。
-    /// 按 `(run, day, fleetCount+portCount)` 自动缓存，零重复开销，100% 确定性。
-    public static func evaluate(_ r: JS) -> WorldMaritimeSnapshot {
+    /// v38.3.4：改用 `WeakBox<JS>` + 真实状态内容指纹（领土归属哈希 + 交战签名 + 港口控制版本 + 舰队位置与规模 + 时代/航海科技），
+    /// 无变化跨日 O(1) 零重算命中，任意州郡易主、宣战/停战、舰队调动或封锁立即失效！
+    public static func evaluate(_ r: JS, soa existingSoA: WorldSoA? = nil) -> WorldMaritimeSnapshot {
         let day = Int(r.world.day.optionalNumber ?? 0)
+        let soa = existingSoA ?? WorldSoA.shared(for: r)
         let fleets = Naval.fleets(r)
-        let portEntries = (!r.portControl.isNull && !r.portControl.ports.isNull) ? r.portControl.ports.objectEntries : []
-        let sig = fleets.count &* 131 &+ portEntries.count &* 17 &+ r.world.provinces.length
-        let rid = ObjectIdentifier(r)
-        if let hit = simCache.get(runId: rid, day: day, sig: sig) {
+        let portRev = r.portControl.isNull ? 0.0 : r.portControl.revision.asNumber
+        let portCnt = (!r.portControl.isNull && !r.portControl.ports.isNull) ? r.portControl.ports.objectCount : 0
+        let blkCnt = (!r.regimes.isNull && !r.regimes.blockadedPorts.isNull) ? r.regimes.blockadedPorts.objectCount : 0
+        let fRev = r.fleetPositions.isNull ? 0.0 : r.fleetPositions.revision.asNumber
+        let era = HistoricalEra.current(r)
+
+        var sig: UInt64 = 14695981039346656037
+        @inline(__always) func mix(_ v: UInt64) { sig = (sig ^ v) &* 1099511628211 }
+        mix(soa.provControllerHash)
+        mix(soa.warSig)
+        mix(UInt64(soa.nationCount))
+        mix(UInt64(soa.provinceCount))
+        mix(portRev.bitPattern)
+        mix(UInt64(portCnt))
+        mix(UInt64(blkCnt))
+        mix(fRev.bitPattern)
+        mix(UInt64(fleets.count))
+        for b in era.rawValue.utf8 { mix(UInt64(b)) }
+        for fl in fleets where fl.status.asString != "lost" {
+            let sh = fl.ships.asInt
+            if sh > 0 { mix(UInt64(sh) &* 131 &+ UInt64(bitPattern: Int64(ObjectIdentifier(fl).hashValue))) }
+        }
+        if !r.regimes.isNull && !r.regimes.tech.isNull {
+            r.regimes.tech.forEachEntry { _, row in
+                mix(UInt64(row["naval"].safeOptionalInt ?? 0) &+ 1)
+            }
+        }
+        if sig == 0 { sig = 1 }
+
+        if let hit = simCache.get(run: r, sig: sig, day: day) {
             return hit
         }
 
         let provinces = r.world.provinces.asArray
         let nations = r.world.nations.asArray
-        let provIndex = RunWindow.provinceIndexById(r)
+        let provIndex = soa.provIndex
+        let portEntries = (!r.portControl.isNull && !r.portControl.ports.isNull) ? r.portControl.ports.objectEntries : []
 
-        // 1. 交战关系表
+        // 1. 交战关系表（直接复用 WorldSoA 交战位图，零重复扫描全图关系数组）
         var warEnemies = [String: Set<String>]()
-        for rel in r.world.statecraft.relations.asArray where rel.status.optionalString == "war" {
-            let a = rel.a.asString, b = rel.b.asString
-            warEnemies[a, default: []].insert(b)
-            warEnemies[b, default: []].insert(a)
+        if soa.warCount > 0 {
+            let stride = soa.wordStride
+            let nIds = soa.nationIds
+            for aIdx in 0..<soa.nationCount where soa.hasAnyWar[aIdx] != 0 {
+                var set = Set<String>()
+                let base = aIdx * stride
+                for w in 0..<stride {
+                    var bits = soa.warBits[base + w]
+                    while bits != 0 {
+                        let tz = bits.trailingZeroBitCount
+                        let bIdx = (w << 6) + tz
+                        if bIdx < soa.nationCount && bIdx != aIdx { set.insert(nIds[bIdx]) }
+                        bits &= bits &- 1
+                    }
+                }
+                if !set.isEmpty { warEnemies[nIds[aIdx]] = set }
+            }
         }
 
-        // 2. 沿海州与港口封锁统计
+        // 2. 沿海州与港口封锁统计（直接使用 WorldSoA 连续归属数组）
         var coastalProvs = [String: Int]()
         var totalPorts = [String: Int]()
         var unblockedPorts = [String: Int]()
-        var provCenter = [String: (x: Double, y: Double, owner: String)]()
-        for p in provinces {
-            let pid = p.id.asString
-            let owner = p.controller.optionalString ?? ""
-            let cx = p.center.x.optionalNumber ?? 0
-            let cy = p.center.y.optionalNumber ?? 0
-            provCenter[pid] = (cx, cy, owner)
+        let pCtrl = soa.provController
+        let nIds = soa.nationIds
+        let pCount = soa.provinceCount
+        @inline(__always) func ownerOfProvIdx(_ idx: Int) -> String {
+            guard idx >= 0 && idx < pCount else { return "" }
+            let ci = Int(pCtrl[idx])
+            return (ci >= 0 && ci < nIds.count) ? nIds[ci] : (idx < provinces.count ? (provinces[idx].controller.optionalString ?? "") : "")
         }
 
         if let sea = Naval.sea {
-            var seenCoastal = Set<String>()
+            var seenCoastal = Set<Int>()
             for port in sea.ports {
-                guard let info = provCenter[port.provinceId], !info.owner.isEmpty else { continue }
-                if seenCoastal.insert(port.provinceId).inserted {
-                    coastalProvs[info.owner, default: 0] += 1
+                guard let idx = provIndex[port.provinceId] else { continue }
+                let own = ownerOfProvIdx(idx)
+                guard !own.isEmpty else { continue }
+                if seenCoastal.insert(idx).inserted {
+                    coastalProvs[own, default: 0] += 1
                 }
             }
         }
+        let blockadedObj = (!r.regimes.isNull && !r.regimes.blockadedPorts.isNull) ? r.regimes.blockadedPorts : JS.null
         for (pid, pc) in portEntries {
-            let landOwner = pc.landOwnerId.optionalString ?? (provIndex[pid].flatMap { provinces[$0].controller.optionalString } ?? "")
+            let landOwner = pc.landOwnerId.optionalString ?? (provIndex[pid].map { ownerOfProvIdx($0) } ?? "")
             guard !landOwner.isEmpty else { continue }
             let occ = pc.occupierId.optionalString ?? landOwner
             totalPorts[landOwner, default: 0] += 1
             if coastalProvs[landOwner, default: 0] < totalPorts[landOwner, default: 0] {
                 coastalProvs[landOwner] = totalPorts[landOwner, default: 0]
             }
-            let isWarBlocked = (occ != landOwner) && (warEnemies[landOwner]?.contains(occ) ?? false)
+            let isWarBlocked = ((occ != landOwner) && soa.isAtWar(landOwner, occ)) || (!blockadedObj.isNull && blockadedObj[pid].isTruthy)
             if !isWarBlocked {
                 unblockedPorts[landOwner, default: 0] += 1
             }
@@ -525,7 +691,7 @@ public enum MaritimeTerritory {
             fleetList.append(FleetPos(nation: nid, power: pwr, x: fx, y: fy, mission: meta.mission))
         }
 
-        // 4. 映射 18 大战略海峡通道（来自 LGG2 离线 GIS 包或内置权威海峡清单）
+        // 4. 映射 18 大战略海峡通道（使用预投影静态海峡-两岸州锚点表，O(1) 读取两岸实控国取代 18 × 560 次 hypot！）
         let region: HistoricalRegion
         if !r.regimes.isNull, let scId = r.regimes.historicalScenarioId.optionalString,
            let spec = HistoricalScenarios.scenario(id: scId) {
@@ -542,30 +708,53 @@ public enum MaritimeTerritory {
         var nationContestedStraits = [String: [String]]()
 
         if region != .custom {
-            let corridors = HistoricalBasemaps.straitCorridors(region: region)
+            let anchors = straitAnchorCache.anchors(region: region, worldW: worldW, worldH: worldH, scale: scale, soa: soa)
             let searchRadius = 110.0 // 归一化 1000 坐标尺下的海峡控制辐射半径
-            for st in corridors {
-                let ptA = HistoricalBasemaps.project(lon: st.lonA, lat: st.latA, region: region, width: worldW, height: worldH)
-                let ptB = HistoricalBasemaps.project(lon: st.lonB, lat: st.latB, region: region, width: worldW, height: worldH)
-                let midX = (ptA.x + ptB.x) * 0.5 * scale
-                let midY = (ptA.y + ptB.y) * 0.5 * scale
-                guard midX >= 0 && midX <= worldW * scale && midY >= 0 && midY <= worldH * scale else { continue }
+            let maxShoreDist = searchRadius * 1.4
+            let px = soa.provCenterX, py = soa.provCenterY
 
-                // 寻找海峡两岸最近陆地州归属
+            for anchor in anchors where anchor.valid {
+                let st = anchor.strait
+                let midX = anchor.midX, midY = anchor.midY
+
                 var bestDistA = Double.greatestFiniteMagnitude
                 var ownerA: String?
+                for idx in anchor.nearA {
+                    let own = ownerOfProvIdx(idx)
+                    if !own.isEmpty {
+                        bestDistA = hypot(px[idx] - anchor.ax, py[idx] - anchor.ay)
+                        ownerA = own
+                        break
+                    }
+                }
+                if ownerA == nil {
+                    for idx in 0..<pCount {
+                        let own = ownerOfProvIdx(idx)
+                        if own.isEmpty { continue }
+                        let d = hypot(px[idx] - anchor.ax, py[idx] - anchor.ay)
+                        if d < bestDistA { bestDistA = d; ownerA = own }
+                    }
+                }
+
                 var bestDistB = Double.greatestFiniteMagnitude
                 var ownerB: String?
-                let ax = ptA.x * scale, ay = ptA.y * scale
-                let bx = ptB.x * scale, by = ptB.y * scale
-
-                for (_, info) in provCenter where !info.owner.isEmpty {
-                    let da = hypot(info.x - ax, info.y - ay)
-                    if da < bestDistA { bestDistA = da; ownerA = info.owner }
-                    let db = hypot(info.x - bx, info.y - by)
-                    if db < bestDistB { bestDistB = db; ownerB = info.owner }
+                for idx in anchor.nearB {
+                    let own = ownerOfProvIdx(idx)
+                    if !own.isEmpty {
+                        bestDistB = hypot(px[idx] - anchor.bx, py[idx] - anchor.by)
+                        ownerB = own
+                        break
+                    }
                 }
-                guard bestDistA < searchRadius * 1.4 || bestDistB < searchRadius * 1.4 else { continue }
+                if ownerB == nil {
+                    for idx in 0..<pCount {
+                        let own = ownerOfProvIdx(idx)
+                        if own.isEmpty { continue }
+                        let d = hypot(px[idx] - anchor.bx, py[idx] - anchor.by)
+                        if d < bestDistB { bestDistB = d; ownerB = own }
+                    }
+                }
+                guard bestDistA < maxShoreDist || bestDistB < maxShoreDist else { continue }
 
                 var shoreSet = [String]()
                 if let a = ownerA, !shoreSet.contains(a) { shoreSet.append(a) }
@@ -588,11 +777,11 @@ public enum MaritimeTerritory {
                 let sortedPower = localPower.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
                 let leader = sortedPower.first?.key
                 var contested = false
-                if shoreSet.count >= 2, warEnemies[shoreSet[0]]?.contains(shoreSet[1]) == true {
+                if shoreSet.count >= 2, soa.isAtWar(shoreSet[0], shoreSet[1]) {
                     contested = true
                 }
                 if let lead = leader {
-                    for (other, pwr) in localPower where other != lead && pwr >= 4.0 && warEnemies[lead]?.contains(other) == true {
+                    for (other, pwr) in localPower where other != lead && pwr >= 4.0 && soa.isAtWar(lead, other) {
                         contested = true
                         break
                     }
@@ -624,7 +813,6 @@ public enum MaritimeTerritory {
 
         // 5. 汇总各国海权状态
         let totalCoastalAll = max(1, coastalProvs.values.reduce(0, +))
-        let era = HistoricalEra.current(r)
         let eraOffshoreMult: Double
         switch era {
         case .antiquity: eraOffshoreMult = 0.65
@@ -684,7 +872,7 @@ public enum MaritimeTerritory {
         }
 
         let snap = WorldMaritimeSnapshot(day: day, nations: result, straits: straitStatuses)
-        simCache.set(runId: rid, day: day, sig: sig, snapshot: snap)
+        simCache.set(run: r, sig: sig, snapshot: snap)
         return snap
     }
 

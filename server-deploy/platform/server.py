@@ -103,17 +103,17 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "38.3.0"
-DEFAULT_LATEST_BUILD = 255
+DEFAULT_LATEST_VERSION = "38.4.0"
+DEFAULT_LATEST_BUILD = 256
 DEFAULT_RELEASE_NOTES: list[str] = [
-    "【流畅与不卡顿】近 500 条历史事件与 12 部官方剧本 183 国史实人物名录全面转为按需加载的离线内容包，启动更轻快、内存占用更低；山河回放界面改为独立局部刷新，快速拖拉时间轴不再连带卡顿。",
-    "【新玩法与大改动】统一官方内容包与玩家工坊模组格式，自制历史事件链、人物名录与自定义剧本现采用同一套带防篡改校验的内容包引擎加载，为后续完整工坊生态打通底层通道。",
-    "【架构全面重组】将核心模拟引擎、地图界面、国家详情与云端计算服按功能领域彻底拆分为清晰模块，大幅降低后续版本迭代出错率并提升整体运行稳定性。",
-    "【联机与兼容性】云端计算服同步升级至新版协议并完整随包携带离线内容包，确保本机与云端推演事件和人物名录 100% 严格一致。",
+    "【流畅与不卡顿】汇总 38.3.1 至 38.3.9 多核极速推演总成：多支军团同时调兵的陆上寻路正式改为多核并行计算，百团大战、高倍速推进与大地图百年长局更丝滑、不卡顿。",
+    "【后勤与海贸算得更快更准】后勤补给网、领海海峡与海陆商路全部改为随领土、战局、港口和舰队真实变化精准触发，平静年份不再空耗手机电量，一旦破城封港或开战立刻实时响应。",
+    "【月结与战区行军去顿挫】彻底理顺月末各国大账结算、和平期行军相遇判断、行军预估与集团军编制汇总，消除月底瞬间卡一下和长局偶发掉帧。",
+    "【联机与长局更稳】同步升级联机版本协议并全面加固长期推演内存上限控制，确保多核与单核推演结果严格一致、云端与本机体验无缝衔接。",
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
-    "version": 40,
+    "version": 41,
     "notice": "",
     "computeHost": COMPUTE_HOST,
     "assetCDNBase": ASSET_CDN_BASE,
@@ -624,7 +624,7 @@ DEFAULT_RELEASE: dict[str, Any] = {
     "webDownloadUrl": f"http://{PUBLIC_HOST}/download",
     "releaseNotes": list(DEFAULT_RELEASE_NOTES),
     "hotpatch": {
-        "patchVersion": 40,
+        "patchVersion": 41,
         "updatedAt": int(time.time() * 1000),
         "summary": "v23.0.0 24部全史诗剧本 × 跨时代古今地名 × 广州直连 2.07 GB 专线",
         "sha256": compute_hotpatch_sha(DEFAULT_HOTPATCH_CONFIG),

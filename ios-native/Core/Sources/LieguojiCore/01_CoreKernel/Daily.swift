@@ -806,6 +806,24 @@ public enum Daily {
             }
         }
         let civNations = r.civilization.nations
+        // v38.3.4：月结财政单次预聚合各国人口/海权/商路/纯值军力表，彻底消除 `MacroEconomy.evaluate` 逐国重复扫 560 州 O(N·P) 尖刺！
+        let fiscalSoA: WorldSoA? = appTerrain ? (existingSoA ?? WorldSoA.shared(for: r)) : existingSoA
+        let fiscalStore: NativeWorldStore? = appTerrain ? NativeWorldStore.shared(for: r, soa: fiscalSoA) : nil
+        let fiscalMaritimeSnap: MaritimeTerritory.WorldMaritimeSnapshot? = appTerrain ? MaritimeTerritory.evaluate(r, soa: fiscalSoA) : nil
+        let fiscalTradeSnap: TradeRoutes.WorldTradeSnapshot? = appTerrain ? TradeRoutes.evaluate(r, soa: fiscalSoA) : nil
+        var popByNationIdx = ContiguousArray<Double>()
+        if appTerrain, let soa = fiscalSoA {
+            popByNationIdx = ContiguousArray<Double>(repeating: 0, count: soa.nationCount)
+            let pCtrl = soa.provController
+            for (pid, s) in stockById {
+                if let pi = provIdxMap[pid], pi >= 0 && pi < soa.provinceCount {
+                    let ci = Int(pCtrl[pi])
+                    if ci >= 0 && ci < soa.nationCount {
+                        popByNationIdx[ci] += max(0.0, s.population.optionalNumber ?? 0)
+                    }
+                }
+            }
+        }
         for nation in r.world.nations.asArray {
             let id = nation.fieldString("id"), n = r.finance.nations[id], u = r.upperCombat.nations[id]
             let orderArr = u.provinceOrder.asArray
@@ -850,6 +868,7 @@ public enum Daily {
                 var rawSum = 0.0
                 for inc in incomes { rawSum += Double(inc) }
                 let taxScaled = rawSum * taxMultiplier(r, id) * (hasOffices ? Offices.centralIncome(r, id) : 1.0)
+                let prePop: Double? = fiscalSoA?.nationIndex[id].flatMap { $0 < popByNationIdx.count ? popByNationIdx[$0] : nil }
                 let macro = MacroEconomy.evaluate(
                     r,
                     nationId: id,
@@ -858,7 +877,12 @@ public enum Daily {
                     openingGold: openingGold,
                     production: goldProduction[u.polity.asString] ?? 1.0,
                     ethnic: ethnic,
-                    updateInflation: true
+                    updateInflation: true,
+                    precomputedPop: prePop,
+                    soa: fiscalSoA,
+                    store: fiscalStore,
+                    tradeSnap: fiscalTradeSnap,
+                    maritimeSnap: fiscalMaritimeSnap
                 )
                 n.gold = JS.num(Double(macro.finalGold))
                 n.goldPerMonth = JS.num(Double(macro.netBeforeArmy))
@@ -941,7 +965,7 @@ public enum Daily {
         Profile.measure("d.fleets") { Naval.settleFleetFood(r) }
         let daySoA = WorldSoA.shared(for: r)
         let daySpace = Armies.space(r)
-        Profile.measure("d.maritime") { MaritimeWarfare.dailyTick(r, soa: daySoA) }
+        Profile.measure("d.maritime") { MaritimeWarfare.dailyTick(r, soa: daySoA, space: daySpace) }
         Profile.measure("d.tactics") { ArmyTactics.dailyTick(r, soa: daySoA, space: daySpace) }
         Profile.measure("d.economy") { economy(r, soa: daySoA, space: daySpace) }
         _ = Profile.measure("d.armyDay") { originalArmyDay(r, soa: daySoA, space: daySpace) }
@@ -954,7 +978,7 @@ public enum Daily {
         Profile.measure("d.muster") { Armies.muster(r, soa: daySoA) }; Profile.measure("d.destiny") { destinyMonth(r) }
         if appFast {
             Profile.measure("d.merge") { _ = MotionSmoothingV178.advancePendingMerges(r) }
-            Profile.measure("d.encircle") { AuthoritativeWorldKernel.applyDailyEncirclementAttrition(r) }
+            Profile.measure("d.encircle") { AuthoritativeWorldKernel.applyDailyEncirclementAttrition(r, soa: daySoA, space: daySpace) }
         }
         if appFast && r.world.day.asInt % 5 == 0 {
             let liveCount = r.world.armies.asArray.reduce(0) { $0 + ($1.fieldNumber("troops") > 0 && $1.fieldString("status") != "destroyed" ? 1 : 0) }

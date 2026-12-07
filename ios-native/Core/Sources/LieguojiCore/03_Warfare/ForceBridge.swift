@@ -165,8 +165,10 @@ public final class ForceBridge {
     /// The motion rules of the run: war between nations, water province of a sea face, province ids.
     public func rules(_ r: JS, soa existingSoA: WorldSoA? = nil, canEnter: @escaping (MovingForce, Int) -> Bool = { _, _ in false }, speed: @escaping (MovingForce, Int) -> Double = { _, _ in 0 }) -> ContactMotion.Rules {
         let enemyFn: (Int, Int) -> Bool
+        let anyWarNow: Bool
         if let soa = existingSoA {
             enemyFn = { a, b in soa.isAtWar(a, b) }
+            anyWarNow = soa.warCount > 0
         } else {
             let nations = r.world.nations.asArray
             let nCount = nations.count
@@ -177,12 +179,15 @@ public final class ForceBridge {
             }
             // v14.0.0：扁平 N×N Bool 交战矩阵 + 扁平海域表数组，消灭 contacts 内层 Set/Dictionary 哈希开销！
             var warMatrix = [Bool](repeating: false, count: nCount * nCount)
+            var foundWar = false
             for p in r.world.statecraft.relations.asArray where p.status.asString == "war" {
                 if let a = nationAt[p.a.asString], let b = nationAt[p.b.asString], a != b {
                     warMatrix[a * nCount + b] = true
                     warMatrix[b * nCount + a] = true
+                    foundWar = true
                 }
             }
+            anyWarNow = foundWar
             enemyFn = { a, b in a >= 0 && b >= 0 && a < nCount && b < nCount && warMatrix[a * nCount + b] }
         }
         // The water region of each sea face and the province ids are fixed for a world.
@@ -213,6 +218,7 @@ public final class ForceBridge {
         )
         rules.physicalContact = r.regimes.enabled.isTruthy
         rules.reach = Self.engageReach(r)
+        rules.hasAnyWar = anyWarNow
         return rules
     }
     /// reconcileForceContactsOwned47 + the status update of reconcileDiplomaticForces47.

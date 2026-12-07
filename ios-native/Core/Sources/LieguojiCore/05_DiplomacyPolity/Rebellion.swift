@@ -212,29 +212,73 @@ public enum Rebellion {
         }
         process(r, id)
     }
+    /// v38.3.7：按世界缓存 `conquered` 领土哈希与当月 `updateDays` 按日分桶（100% 保持 Golden 原省序与随机数调用序列，免除每日 2×全图 560–835 州 JS 字典扫描！）。
+    private static var conqueredSyncCache: (world: WeakBox<JS>, provHash: UInt64, count: Int)?
+    private static var updateDaysBucketCache: (world: WeakBox<JS>, updatesObj: WeakBox<JS>, month: Int, provCount: Int, byDay: [[String]])?
+
+    public static func clearCache() {
+        conqueredSyncCache = nil
+        updateDaysBucketCache = nil
+        provLookupCache = nil
+    }
+
     /// advanceRebellion47 (daily).
     public static func advance(_ r: JS) {
         let s = r.foundings
         if s.isNull { return }
-        for p in r.world.provinces.asArray {
-            let c = s.conquered[p.id.asString]
-            if c.controller.asString != p.controller.asString { let o = JS.object(); o.controller = p.controller.clone(); o.time = r.life.gameTime.clone(); s.conquered[p.id.asString] = o }
+        let soa = WorldSoA.shared(for: r)
+        let provsArr = r.world.provinces.asArray
+        let pHash = soa.provControllerHash
+        if conqueredSyncCache?.world.ref !== r || conqueredSyncCache?.provHash != pHash || conqueredSyncCache?.count != provsArr.count {
+            let conqueredObj = s.conquered
+            for p in provsArr {
+                let pid = p.fieldString("id")
+                let ctrl = p.fieldString("controller")
+                let c = conqueredObj[pid]
+                if c.isNull || c.fieldString("controller") != ctrl {
+                    let o = JS.object(); o.controller = JS.str(ctrl); o.time = r.life.gameTime.clone(); conqueredObj[pid] = o
+                }
+            }
+            conqueredSyncCache = (WeakBox(r), pHash, provsArr.count)
         }
         let date = r.life.currentDate, month = date.year.asInt * 12 + date.month.asInt - 1
         if month != s.month.asInt {
-            s.month = JS(month)
+            s.month = JS.int(month)
             if People.yearSince(r, s.recalTime.asNumber) > 10 {
                 s.recalTime = r.life.gameTime.clone(); s.destinyToRebelConnected = JS(range(s, 5, 10)); s.destinyToRebel = JS(s.destinyToRebelConnected.asNumber + 10)
             }
             let days = DiplomacyCalendar.monthLength(date.year.asInt, date.month.asInt)
             let updates = JS.object()
-            for p in r.world.provinces.asArray { updates[p.id.asString] = JS(range(s, 1, days + 1)) }
+            var buckets = [[String]](repeating: [], count: 33)
+            for p in provsArr {
+                let pid = p.fieldString("id")
+                let d = range(s, 1, days + 1)
+                updates[pid] = JS.int(d)
+                if d >= 0 && d < buckets.count { buckets[d].append(pid) }
+            }
             s.updateDays = updates
+            updateDaysBucketCache = (WeakBox(r), WeakBox(updates), month, provsArr.count, buckets)
+        }
+        let updatesObj = s.updateDays
+        let byDay: [[String]]
+        if let c = updateDaysBucketCache, c.world.ref === r, c.updatesObj.ref === updatesObj, c.month == month, c.provCount == provsArr.count {
+            byDay = c.byDay
+        } else {
+            var buckets = [[String]](repeating: [], count: 33)
+            for p in provsArr {
+                let pid = p.fieldString("id")
+                let d = updatesObj[pid].asInt
+                if d >= 0 && d < buckets.count { buckets[d].append(pid) }
+            }
+            updateDaysBucketCache = (WeakBox(r), WeakBox(updatesObj), month, provsArr.count, buckets)
+            byDay = buckets
         }
         let day = date.day.asInt, even = date.month.asInt % 2 == 0
-        for p in r.world.provinces.asArray where s.updateDays[p.id.asString].asInt == day {
-            updateCoreMonths(r, s, p.id.asString)
-            if even && tryRebel(r, p.id.asString, force: false) { Wars.reconcileLosses(r); Vassals.reconcileAlliances(r); DiplomacyBridge.reconcile(r) }
+        if day >= 0 && day < byDay.count {
+            for pid in byDay[day] {
+                updateCoreMonths(r, s, pid)
+                if even && tryRebel(r, pid, force: false) { Wars.reconcileLosses(r); Vassals.reconcileAlliances(r); DiplomacyBridge.reconcile(r) }
+            }
         }
     }
 }

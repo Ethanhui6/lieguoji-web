@@ -75,6 +75,7 @@ extension Session {
         AuthoritativeWorldKernel.clearSharedCache()
         MaritimeTerritory.clearCache()
         TradeRoutes.clearCache()
+        Rebellion.clearCache()
         Daily.clearFrameCaches()
     }
 }

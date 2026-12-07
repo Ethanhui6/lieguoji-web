@@ -481,33 +481,66 @@ extension Regimes {
     }
     private static let groupLock = NSLock()
     private static var groupCacheTick: Int = -1
+    private static var groupCacheSig: UInt64 = 0
     private static var groupCacheWorld: WeakBox<JS>?
     private static var groupCacheMap: [String: ArmyGroupInfo] = [:]
+
+    /// v38.3.7：快速计算活军部署与兵力内容指纹（免去跨日但军团未变/未转州时重复构造集团军字典与字符串拼接）。
+    private static func armyGroupsContentSig(_ r: JS, soa: WorldSoA?) -> UInt64 {
+        var h: UInt64 = 14695981039346656037
+        @inline(__always) func mix(_ v: UInt64) { h = (h ^ v) &* 1099511628211 }
+        if let soa {
+            mix(soa.provControllerHash)
+        } else {
+            mix(UInt64(r.world.provinces.length))
+        }
+        let branchCnt = (!r.regimes.isNull && !r.regimes.armyBranches.isNull) ? r.regimes.armyBranches.objectCount : 0
+        mix(UInt64(branchCnt))
+        for a in r.world.armies.asArray {
+            let tr = a.fieldNumber("troops")
+            if tr <= 0 || a.fieldString("status") == "destroyed" { continue }
+            mix(UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue)))
+            mix(UInt64(clamping: Int(max(0.0, min(1e12, tr.isFinite ? tr.rounded() : 0.0)))))
+            for b in a.fieldString("provinceId").utf8 { mix(UInt64(b)) }
+            mix(0x1e)
+        }
+        return h == 0 ? 1 : h
+    }
 
     public static func armyGroup(_ r: JS, armyId: String) -> ArmyGroupInfo? {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return nil }
         let tick = r.clock.tick.asInt
         groupLock.lock()
         defer { groupLock.unlock() }
-        if groupCacheTick != tick || groupCacheWorld?.ref !== r {
+        if groupCacheWorld?.ref === r && groupCacheTick == tick {
+            return groupCacheMap[armyId]
+        }
+        let sig = armyGroupsContentSig(r, soa: nil)
+        if groupCacheWorld?.ref !== r || groupCacheSig != sig {
             rebuildArmyGroups(r, soa: nil)
-            groupCacheTick = tick
+            groupCacheSig = sig
             groupCacheWorld = WeakBox(r)
         }
+        groupCacheTick = tick
         return groupCacheMap[armyId]
     }
 
-    /// v25.0.0：单帧整表快照（`NativeView.gameState` 仅加锁 1 次取代每帧 240–500 次 NSLock 加解锁，并复用 `WorldSoA` 缓存坐标！）。
+    /// v25.0.0 / v38.3.7：单帧整表快照（同 tick O(1) 直返；跨日时先比对活军位置与兵力指纹，未变则 0 分配复用！）。
     public static func armyGroupsSnapshot(_ r: JS, soa: WorldSoA? = nil) -> [String: ArmyGroupInfo] {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return [:] }
         let tick = r.clock.tick.asInt
         groupLock.lock()
         defer { groupLock.unlock() }
-        if groupCacheTick != tick || groupCacheWorld?.ref !== r {
+        if groupCacheWorld?.ref === r && groupCacheTick == tick {
+            return groupCacheMap
+        }
+        let sig = armyGroupsContentSig(r, soa: soa)
+        if groupCacheWorld?.ref !== r || groupCacheSig != sig {
             rebuildArmyGroups(r, soa: soa)
-            groupCacheTick = tick
+            groupCacheSig = sig
             groupCacheWorld = WeakBox(r)
         }
+        groupCacheTick = tick
         return groupCacheMap
     }
 

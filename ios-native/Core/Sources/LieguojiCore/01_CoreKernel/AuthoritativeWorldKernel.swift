@@ -65,14 +65,29 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
 
     public private(set) var provinces: ContiguousArray<ProvinceRow> = []
     public private(set) var armies: ContiguousArray<ArmyRow> = []
-    /// 静态整数邻接表（每世界仅构建一次，彻底消灭运行期 `String` 邻省查表）。
+    /// 静态整数邻接表与城市→州缓存（每世界仅构建一次，彻底消灭运行期 `String` 邻省与 560 城重复查表）。
     private var adjStart: ContiguousArray<Int32> = []
     private var adjTo: ContiguousArray<Int32> = []
+    private var cachedCityToProvIdx: [String: Int] = [:]
+    private var cachedCityCount: Int = -1
     private var topologyProvCount: Int = -1
+    /// v38.3.3：阶段一（州级补给图 + 多源 BFS）与阶段二（军团纯值表 + 合围判定）彻底解耦：
+    /// 州级补给网仅在领土归属/交战/同盟通行/海港控制发生真实变更时才重算，常规无战事或疆界未动日 0 次全图 BFS！
+    private var lastSupplyProvHash: UInt64 = 0
+    private var lastSupplyWarSig: UInt64 = 0
+    private var lastSupplyAccessSig: UInt64 = 0
+    private var lastSupplyPortRev: Double = -1
+    private var lastSupplyPortCount: Int = -1
+    private var lastSupplyBlockadedCount: Int = -1
+    private var lastSupplyNationCount: Int = -1
+    private var cachedSuppliedMask: [Bool] = []
+    private var cachedEncircledIds: Set<String> = []
     private var lastSyncedDay: Int = -1
-    private var lastProvHash: UInt64 = 0
-    private var lastWarSig: UInt64 = 0
+    private var lastSyncedArmyRev: Double = -1
+    private var lastSyncedTravelEpoch: UInt64 = UInt64.max
     private var lastArmyCount: Int = -1
+    private var supplyRebuildCount: Int = 0
+    private var armyRebuildCount: Int = 0
     private var cachedSupplyReport: SupplyReport?
     private let lock = NSLock()
 
@@ -85,7 +100,7 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
         poolLock.unlock()
     }
 
-    public static func shared(for r: JS, soa existingSoA: WorldSoA? = nil) -> AuthoritativeWorldKernel {
+    public static func shared(for r: JS, soa existingSoA: WorldSoA? = nil, space existingSpace: [Armies.Located]? = nil) -> AuthoritativeWorldKernel {
         let rid = ObjectIdentifier(r)
         poolLock.lock()
         var hit: AuthoritativeWorldKernel?
@@ -110,263 +125,355 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
             pool.append((rid, WeakBox(r), kernel))
         }
         poolLock.unlock()
-        kernel.syncIfNeeded(from: r, soa: existingSoA)
+        kernel.syncIfNeeded(from: r, soa: existingSoA, space: existingSpace)
         return kernel
     }
 
-    /// 增量原位同步纯值结构体表（仅当模拟日、领土哈希或军团数变化时刷新，零动态堆数组重建）。
-    public func syncIfNeeded(from r: JS, soa existingSoA: WorldSoA? = nil) {
+    /// v38.3.3：诊断统计（核验拆分同步：州级补给 BFS 重建次数 vs 军团扫描次数）。
+    public func stats() -> (provinces: Int, armies: Int, supplyRebuilds: Int, armyRebuilds: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (provinces.count, armies.count, supplyRebuildCount, armyRebuildCount)
+    }
+
+    /// 增量原位同步纯值结构体表：
+    /// - 阶段一（州级补给网与多源 BFS）仅随真实领土/战争/通行/港口指纹失效，绝不因普通跨日空跑全图扫描；
+    /// - 阶段二（军团纯值表与合围判定）仅随行军位置版本/兵籍变更/补给网更新而刷新，支持零开销复用 `Armies.Located`！
+    public func syncIfNeeded(from r: JS, soa existingSoA: WorldSoA? = nil, space existingSpace: [Armies.Located]? = nil) {
         let soa = existingSoA ?? WorldSoA.shared(for: r)
         let day = r.world.day.asInt
         let pHash = soa.provControllerHash
         let wSig = soa.warSig
+        let nCount = soa.nationCount
+        let pCount = soa.provinceCount
         let aLen = r.world.armies.length
+        let aRev = r.armyPositions.isNull ? 0 : r.armyPositions.revision.asNumber
+        let tEpoch = RunWindow.travelRecordEpoch
+        let portRev = r.portControl.isNull ? 0 : r.portControl.revision.asNumber
+        let portCnt = (!r.portControl.isNull && !r.portControl.ports.isNull) ? r.portControl.ports.objectCount : (Naval.sea?.ports.count ?? 0)
+        let blkCnt = (!r.regimes.isNull && !r.regimes.blockadedPorts.isNull) ? r.regimes.blockadedPorts.objectCount : 0
+        var accessSig: UInt64 = 1469598103934665603
+        for w in soa.accessBits { accessSig = (accessSig ^ w) &* 1099511628211 }
 
         lock.lock()
         defer { lock.unlock() }
-        if lastSyncedDay == day && lastProvHash == pHash && lastWarSig == wSig && lastArmyCount == aLen && topologyProvCount == soa.provinceCount {
+
+        let supplyDirty = (topologyProvCount != pCount
+            || lastSupplyProvHash != pHash
+            || lastSupplyWarSig != wSig
+            || lastSupplyAccessSig != accessSig
+            || lastSupplyPortRev != portRev
+            || lastSupplyPortCount != portCnt
+            || lastSupplyBlockadedCount != blkCnt
+            || lastSupplyNationCount != nCount)
+
+        let bridge = Armies.bridge
+        // 有路网桥接的正常推演中，军队位置变动必推进 aRev / tEpoch / aLen；仅在无 bridge 的合成单元测试里按 day 复检
+        let positionsMoved = (lastSyncedArmyRev != aRev || lastSyncedTravelEpoch != tEpoch || lastArmyCount != aLen || (bridge == nil && lastSyncedDay != day))
+        if !supplyDirty && !positionsMoved {
+            if lastSyncedDay != day {
+                lastSyncedDay = day
+                cachedSupplyReport = SupplyReport(day: day, encircledArmyIds: cachedEncircledIds, suppliedProvinceMask: cachedSuppliedMask)
+            }
             return
         }
 
-        let provArr = r.world.provinces.asArray
-        let pCount = provArr.count
         let provIndex = soa.provIndex
         let nationIndex = soa.nationIndex
 
-        // 1. 静态邻接 CSR 图（全生命周期只建一次）
-        if topologyProvCount != pCount {
-            adjStart.removeAll(keepingCapacity: true)
-            adjTo.removeAll(keepingCapacity: true)
-            adjStart.reserveCapacity(pCount + 1)
-            adjTo.reserveCapacity(pCount * 6)
-            for p in provArr {
+        if supplyDirty {
+            let provArr = r.world.provinces.asArray
+            let actualPCount = provArr.count
+            // 1. 静态邻接 CSR 图（全生命周期只建一次）
+            if topologyProvCount != actualPCount {
+                adjStart.removeAll(keepingCapacity: true)
+                adjTo.removeAll(keepingCapacity: true)
+                adjStart.reserveCapacity(actualPCount + 1)
+                adjTo.reserveCapacity(actualPCount * 6)
+                for p in provArr {
+                    adjStart.append(Int32(adjTo.count))
+                    for nb in p.neighbors.asArray {
+                        if let ni = provIndex[nb.asString] {
+                            adjTo.append(Int32(ni))
+                        }
+                    }
+                }
                 adjStart.append(Int32(adjTo.count))
-                for nb in p.neighbors.asArray {
-                    if let ni = provIndex[nb.asString] {
-                        adjTo.append(Int32(ni))
+                topologyProvCount = actualPCount
+                cachedCityCount = -1
+            }
+
+            // 2. 城市→州索引缓存（仅当城市数变动时重建，通常全生命周期仅建一次）
+            let citiesArr = r.world.cities.asArray
+            if cachedCityCount != citiesArr.count {
+                cachedCityToProvIdx.removeAll(keepingCapacity: true)
+                cachedCityToProvIdx.reserveCapacity(citiesArr.count)
+                for c in citiesArr {
+                    if let cid = c.id.optionalString, let pid = c.provinceId.optionalString, let pi = provIndex[pid] {
+                        cachedCityToProvIdx[cid] = pi
+                    }
+                }
+                cachedCityCount = citiesArr.count
+            }
+
+            // 收集各国首都与未封锁海港
+            var capitalProvs = Set<Int>()
+            var nationsWithCapital = Set<Int>()
+            let nationsArr = r.world.nations.asArray
+            for (nIdx, n) in nationsArr.enumerated() {
+                if let capCid = n.capitalId.optionalString, let ci = cachedCityToProvIdx[capCid] {
+                    capitalProvs.insert(ci)
+                    nationsWithCapital.insert(nIdx)
+                } else if let capPid = n.capitalProvinceId.optionalString, let ci = provIndex[capPid] {
+                    capitalProvs.insert(ci)
+                    nationsWithCapital.insert(nIdx)
+                }
+            }
+            var openPortProvs = Set<Int>()
+            let blockadedObj = (!r.regimes.isNull && !r.regimes.blockadedPorts.isNull) ? r.regimes.blockadedPorts : JS.null
+            if !r.portControl.isNull && !r.portControl.ports.isNull {
+                for (pid, pc) in r.portControl.ports.objectEntries {
+                    guard let pi = provIndex[pid] else { continue }
+                    if !blockadedObj.isNull && blockadedObj[pid].isTruthy { continue }
+                    let land = pc.landOwnerId.optionalString ?? ""
+                    let occ = pc.occupierId.optionalString ?? land
+                    if !land.isEmpty && (occ == land || !soa.isAtWar(land, occ)) {
+                        openPortProvs.insert(pi)
+                    }
+                }
+            } else if let sea = Naval.sea {
+                for pt in sea.ports {
+                    if let pi = provIndex[pt.provinceId] { openPortProvs.insert(pi) }
+                }
+            }
+
+            // 3. 同步州郡纯值连续表（仅在存在无都城标记国时才按需读取人口）
+            let needPopFallback = nationsWithCapital.count < nationsArr.count
+            var popByIdx = ContiguousArray<Int32>()
+            if needPopFallback {
+                popByIdx = ContiguousArray<Int32>(repeating: 0, count: actualPCount)
+                for s in r.world.statecraft.provinces.asArray {
+                    if let pi = provIndex[s.fieldString("provinceId")], pi >= 0 && pi < actualPCount {
+                        let pop = s.population.optionalNumber ?? 0
+                        popByIdx[pi] = Int32(clamping: Int(max(0, pop)))
                     }
                 }
             }
-            adjStart.append(Int32(adjTo.count))
-            topologyProvCount = pCount
-        }
-
-        // 2. 收集各国首都（经 world.cities.capitalId 解析为州索引）与未封锁海港
-        var cityToProv = [String: String]()
-        let citiesArr = r.world.cities.asArray
-        cityToProv.reserveCapacity(citiesArr.count)
-        for c in citiesArr {
-            if let cid = c.id.optionalString, let pid = c.provinceId.optionalString {
-                cityToProv[cid] = pid
-            }
-        }
-        var capitalProvs = Set<Int>()
-        var nationsWithCapital = Set<Int>()
-        for (nIdx, n) in r.world.nations.asArray.enumerated() {
-            if let capCid = n.capitalId.optionalString,
-               let pid = cityToProv[capCid],
-               let ci = provIndex[pid] {
-                capitalProvs.insert(ci)
-                nationsWithCapital.insert(nIdx)
-            } else if let capPid = n.capitalProvinceId.optionalString, let ci = provIndex[capPid] {
-                capitalProvs.insert(ci)
-                nationsWithCapital.insert(nIdx)
-            }
-        }
-        var openPortProvs = Set<Int>()
-        if !r.portControl.isNull && !r.portControl.ports.isNull {
-            for (pid, pc) in r.portControl.ports.objectEntries {
-                guard let pi = provIndex[pid] else { continue }
-                let land = pc.landOwnerId.optionalString ?? ""
-                let occ = pc.occupierId.optionalString ?? land
-                if !land.isEmpty && (occ == land || !RunWindow.atWar(r, land, occ)) {
-                    openPortProvs.insert(pi)
+            let soaCtrl = soa.provController
+            if provinces.count != actualPCount {
+                provinces.removeAll(keepingCapacity: true)
+                provinces.reserveCapacity(actualPCount)
+                for (idx, p) in provArr.enumerated() {
+                    let ownIdx: Int32 = idx < soaCtrl.count ? soaCtrl[idx] : Int32(nationIndex[p.controller.optionalString ?? ""] ?? -1)
+                    let cx = Float(p.center.x.optionalNumber ?? 0)
+                    let cy = Float(p.center.y.optionalNumber ?? 0)
+                    provinces.append(ProvinceRow(
+                        index: Int32(idx),
+                        ownerNation: ownIdx,
+                        population: needPopFallback ? popByIdx[idx] : 0,
+                        x: cx,
+                        y: cy,
+                        hasOpenPort: openPortProvs.contains(idx),
+                        isCapital: capitalProvs.contains(idx),
+                        supplied: false
+                    ))
+                }
+            } else {
+                for idx in 0..<actualPCount {
+                    provinces[idx].ownerNation = idx < soaCtrl.count ? soaCtrl[idx] : -1
+                    if needPopFallback { provinces[idx].population = popByIdx[idx] }
+                    provinces[idx].hasOpenPort = openPortProvs.contains(idx)
+                    provinces[idx].isCapital = capitalProvs.contains(idx)
+                    provinces[idx].supplied = false
                 }
             }
-        } else if let sea = Naval.sea {
-            for pt in sea.ports {
-                if let pi = provIndex[pt.provinceId] { openPortProvs.insert(pi) }
-            }
-        }
 
-        // 3. 同步州郡纯值连续表
-        var popByProv = [String: Int32]()
-        popByProv.reserveCapacity(pCount)
-        for s in r.world.statecraft.provinces.asArray {
-            let pop = s.population.optionalNumber ?? 0
-            popByProv[s.provinceId.asString] = Int32(clamping: Int(max(0, pop)))
-        }
-        if provinces.count != pCount {
-            provinces.removeAll(keepingCapacity: true)
-            provinces.reserveCapacity(pCount)
-            for (idx, p) in provArr.enumerated() {
-                let pid = p.id.asString
-                let ownId = p.controller.optionalString ?? ""
-                let ownIdx = Int32(nationIndex[ownId] ?? -1)
-                let cx = Float(p.center.x.optionalNumber ?? 0)
-                let cy = Float(p.center.y.optionalNumber ?? 0)
-                provinces.append(ProvinceRow(
-                    index: Int32(idx),
-                    ownerNation: ownIdx,
-                    population: popByProv[pid] ?? 0,
-                    x: cx,
-                    y: cy,
-                    hasOpenPort: openPortProvs.contains(idx),
-                    isCapital: capitalProvs.contains(idx),
-                    supplied: false
-                ))
-            }
-        } else {
-            for (idx, p) in provArr.enumerated() {
-                let pid = p.id.asString
-                let ownId = p.controller.optionalString ?? ""
-                provinces[idx].ownerNation = Int32(nationIndex[ownId] ?? -1)
-                provinces[idx].population = popByProv[pid] ?? 0
-                provinces[idx].hasOpenPort = openPortProvs.contains(idx)
-                provinces[idx].isCapital = capitalProvs.contains(idx)
-                provinces[idx].supplied = false
-            }
-        }
-
-        // 若存在尚未设都城记录的存活国家，兜底以其人口最高实控州作为补给中枢，防止无都城标记国误判孤军
-        if nationsWithCapital.count < r.world.nations.length {
-            var bestProvByNation = [Int: (prov: Int, pop: Int32)]()
-            for idx in 0..<pCount {
-                let own = Int(provinces[idx].ownerNation)
-                guard own >= 0, !nationsWithCapital.contains(own) else { continue }
-                let pop = provinces[idx].population
-                if let prev = bestProvByNation[own] {
-                    if pop > prev.pop { bestProvByNation[own] = (idx, pop) }
-                } else {
-                    bestProvByNation[own] = (idx, pop)
+            // 若存在尚未设都城记录的存活国家，兜底以其人口最高实控州作为补给中枢，防止无都城标记国误判孤军
+            if needPopFallback {
+                var bestProvByNation = [Int: (prov: Int, pop: Int32)]()
+                for idx in 0..<actualPCount {
+                    let own = Int(provinces[idx].ownerNation)
+                    guard own >= 0, !nationsWithCapital.contains(own) else { continue }
+                    let pop = provinces[idx].population
+                    if let prev = bestProvByNation[own] {
+                        if pop > prev.pop { bestProvByNation[own] = (idx, pop) }
+                    } else {
+                        bestProvByNation[own] = (idx, pop)
+                    }
+                }
+                for (_, best) in bestProvByNation {
+                    provinces[best.prov].isCapital = true
+                    capitalProvs.insert(best.prov)
                 }
             }
-            for (_, best) in bestProvByNation {
-                provinces[best.prov].isCapital = true
-                capitalProvs.insert(best.prov)
-            }
-        }
 
-        // 4. 多源整数 BFS 计算每个州郡是否连通本国首都/未封锁港口补给源（O(P + E) 亚毫秒）
-        var queue = [Int]()
-        queue.reserveCapacity(pCount)
-        for idx in 0..<pCount {
-            let own = provinces[idx].ownerNation
-            guard own >= 0 else { continue }
-            if provinces[idx].isCapital || provinces[idx].hasOpenPort {
-                provinces[idx].supplied = true
-                queue.append(idx)
+            // 4. 多源整数 BFS 计算每个州郡是否连通本国首都/未封锁港口补给源（O(P + E) 亚毫秒）
+            var queue = [Int]()
+            queue.reserveCapacity(actualPCount)
+            for idx in 0..<actualPCount {
+                let own = provinces[idx].ownerNation
+                guard own >= 0 else { continue }
+                if provinces[idx].isCapital || provinces[idx].hasOpenPort {
+                    provinces[idx].supplied = true
+                    queue.append(idx)
+                }
             }
-        }
-        var head = 0
-        while head < queue.count {
-            let cur = queue[head]
-            head += 1
-            let own = provinces[cur].ownerNation
-            let start = Int(adjStart[cur])
-            let end = Int(adjStart[cur + 1])
-            if start < end {
-                for ei in start..<end {
-                    let nb = Int(adjTo[ei])
-                    guard !provinces[nb].supplied else { continue }
-                    let nbOwn = provinces[nb].ownerNation
-                    if nbOwn == own {
-                        provinces[nb].supplied = true
-                        queue.append(nb)
+            var head = 0
+            while head < queue.count {
+                let cur = queue[head]
+                head += 1
+                let own = provinces[cur].ownerNation
+                let start = Int(adjStart[cur])
+                let end = Int(adjStart[cur + 1])
+                if start < end {
+                    for ei in start..<end {
+                        let nb = Int(adjTo[ei])
+                        guard !provinces[nb].supplied else { continue }
+                        if provinces[nb].ownerNation == own {
+                            provinces[nb].supplied = true
+                            queue.append(nb)
+                        }
                     }
                 }
             }
+
+            cachedSuppliedMask = provinces.map(\.supplied)
+            lastSupplyProvHash = pHash
+            lastSupplyWarSig = wSig
+            lastSupplyAccessSig = accessSig
+            lastSupplyPortRev = portRev
+            lastSupplyPortCount = portCnt
+            lastSupplyBlockadedCount = blkCnt
+            lastSupplyNationCount = nCount
+            supplyRebuildCount += 1
         }
 
-        // 5. 同步军团纯值连续表并标记真正被合围断补给的孤军
+        // 5. 同步军团纯值连续表并标记真正被合围断补给的孤军（若调用方传入已缓存 `space`，跳过重复 travel 解析！）
+        let actualPCount = provinces.count
         armies.removeAll(keepingCapacity: true)
         armies.reserveCapacity(aLen)
-        let bridge = Armies.bridge
         let graphProvs = bridge?.graph.provinces
         let recs = r.armyPositions.records
         var encircledSet = Set<String>()
 
-        for a in r.world.armies.asArray {
-            let troopsD = a.fieldNumber("troops")
-            if troopsD <= 0 { continue }
-            let st = a.fieldString("status")
-            if st == "destroyed" { continue }
-            let aid = a.fieldString("id")
-            let nid = a.fieldString("nationId")
-            let nIdx = Int32(nationIndex[nid] ?? -1)
-            var pIdx: Int32 = -1
-            var ax: Float = 0, ay: Float = 0
-            var embarked = false
-            if let b = bridge, let gp = graphProvs {
-                let rec = recs[aid]
-                if !rec.isNull {
-                    let tr = b.travel(rec)
-                    let loc = b.graph.location(tr)
-                    ax = Float(loc.point.x)
-                    ay = Float(loc.point.y)
-                    if loc.cell >= 0 && loc.cell < gp.count {
-                        pIdx = Int32(gp[loc.cell])
-                        if pIdx < 0 { embarked = true }
-                    }
+        @inline(__always)
+        func checkEncircled(nIdx: Int32, pIdx: Int32, embarked: Bool) -> Bool {
+            guard !embarked && nIdx >= 0 && pIdx >= 0 && Int(pIdx) < actualPCount else { return false }
+            let ni = Int(nIdx)
+            @inline(__always) func friendlySupplied(_ row: ProvinceRow) -> Bool {
+                guard row.supplied && row.ownerNation >= 0 else { return false }
+                let own = Int(row.ownerNation)
+                return own == ni || soa.hasAccess(ni, own)
+            }
+            let curProv = provinces[Int(pIdx)]
+            if friendlySupplied(curProv) { return false }
+            let s = Int(adjStart[Int(pIdx)])
+            let e = Int(adjStart[Int(pIdx) + 1])
+            if s < e {
+                for ei in s..<e {
+                    if friendlySupplied(provinces[Int(adjTo[ei])]) { return false }
                 }
             }
-            if pIdx < 0, let pid = a.provinceId.optionalString, let q = provIndex[pid] {
-                pIdx = Int32(q)
-                if ax == 0 && ay == 0 && q < provinces.count {
-                    ax = provinces[q].x; ay = provinces[q].y
-                }
-            }
-
-            // 判定是否合围断补给：非渡海军团所在州既非本国/盟友已连通补给州，周边也无任一己方/盟友已连通补给州
-            var isEncircled = false
-            if !embarked && nIdx >= 0 && pIdx >= 0 && Int(pIdx) < pCount {
-                let ni = Int(nIdx)
-                @inline(__always) func friendlySupplied(_ row: ProvinceRow) -> Bool {
-                    guard row.supplied && row.ownerNation >= 0 else { return false }
-                    let own = Int(row.ownerNation)
-                    return own == ni || soa.hasAccess(ni, own)
-                }
-                let curProv = provinces[Int(pIdx)]
-                if !friendlySupplied(curProv) {
-                    var hasAdjacentSupply = false
-                    let s = Int(adjStart[Int(pIdx)])
-                    let e = Int(adjStart[Int(pIdx) + 1])
-                    if s < e {
-                        for ei in s..<e {
-                            let nb = provinces[Int(adjTo[ei])]
-                            if friendlySupplied(nb) {
-                                hasAdjacentSupply = true
-                                break
-                            }
-                        }
-                    }
-                    if !hasAdjacentSupply {
-                        isEncircled = true
-                        encircledSet.insert(aid)
-                    }
-                }
-            }
-
-            armies.append(ArmyRow(
-                id: aid,
-                nationIndex: nIdx,
-                provinceIndex: pIdx,
-                troops: Int32(clamping: Int(max(0, troopsD))),
-                supplies: Float(a.fieldNumber("supplies")),
-                morale: Float(a.fieldNumber("morale")),
-                x: ax,
-                y: ay,
-                embarked: embarked,
-                encircled: isEncircled
-            ))
+            return true
         }
 
-        let mask = provinces.map(\.supplied)
-        cachedSupplyReport = SupplyReport(day: day, encircledArmyIds: encircledSet, suppliedProvinceMask: mask)
+        if let space = existingSpace, let gp = graphProvs {
+            for v in space {
+                let a = v.army
+                let troopsD = a.fieldNumber("troops")
+                if troopsD <= 0 { continue }
+                let st = a.fieldString("status")
+                if st == "destroyed" { continue }
+                let aid = a.fieldString("id")
+                let nid = a.fieldString("nationId")
+                let nIdx = Int32(nationIndex[nid] ?? -1)
+                var pIdx: Int32 = -1
+                var embarked = false
+                if v.cell >= 0 && v.cell < gp.count {
+                    pIdx = Int32(gp[v.cell])
+                    if pIdx < 0 { embarked = true }
+                }
+                if pIdx < 0 && !embarked, let pid = v.province?.fieldString("id") ?? a.provinceId.optionalString, let q = provIndex[pid] {
+                    pIdx = Int32(q)
+                }
+                let ax: Float
+                let ay: Float
+                if pIdx >= 0 && Int(pIdx) < actualPCount {
+                    ax = provinces[Int(pIdx)].x
+                    ay = provinces[Int(pIdx)].y
+                } else {
+                    ax = 0; ay = 0
+                }
+                let isEncircled = checkEncircled(nIdx: nIdx, pIdx: pIdx, embarked: embarked)
+                if isEncircled { encircledSet.insert(aid) }
+                armies.append(ArmyRow(
+                    id: aid,
+                    nationIndex: nIdx,
+                    provinceIndex: pIdx,
+                    troops: Int32(clamping: Int(max(0, troopsD))),
+                    supplies: Float(a.fieldNumber("supplies")),
+                    morale: Float(a.fieldNumber("morale")),
+                    x: ax,
+                    y: ay,
+                    embarked: embarked,
+                    encircled: isEncircled
+                ))
+            }
+        } else {
+            for a in r.world.armies.asArray {
+                let troopsD = a.fieldNumber("troops")
+                if troopsD <= 0 { continue }
+                let st = a.fieldString("status")
+                if st == "destroyed" { continue }
+                let aid = a.fieldString("id")
+                let nid = a.fieldString("nationId")
+                let nIdx = Int32(nationIndex[nid] ?? -1)
+                var pIdx: Int32 = -1
+                var ax: Float = 0, ay: Float = 0
+                var embarked = false
+                if let b = bridge, let gp = graphProvs {
+                    let rec = recs[aid]
+                    if !rec.isNull {
+                        let tr = b.travel(rec)
+                        let loc = b.graph.location(tr)
+                        ax = Float(loc.point.x)
+                        ay = Float(loc.point.y)
+                        if loc.cell >= 0 && loc.cell < gp.count {
+                            pIdx = Int32(gp[loc.cell])
+                            if pIdx < 0 { embarked = true }
+                        }
+                    }
+                }
+                if pIdx < 0 && !embarked, let pid = a.provinceId.optionalString, let q = provIndex[pid] {
+                    pIdx = Int32(q)
+                    if ax == 0 && ay == 0 && q < actualPCount {
+                        ax = provinces[q].x; ay = provinces[q].y
+                    }
+                }
+                let isEncircled = checkEncircled(nIdx: nIdx, pIdx: pIdx, embarked: embarked)
+                if isEncircled { encircledSet.insert(aid) }
+                armies.append(ArmyRow(
+                    id: aid,
+                    nationIndex: nIdx,
+                    provinceIndex: pIdx,
+                    troops: Int32(clamping: Int(max(0, troopsD))),
+                    supplies: Float(a.fieldNumber("supplies")),
+                    morale: Float(a.fieldNumber("morale")),
+                    x: ax,
+                    y: ay,
+                    embarked: embarked,
+                    encircled: isEncircled
+                ))
+            }
+        }
+
+        cachedEncircledIds = encircledSet
+        cachedSupplyReport = SupplyReport(day: day, encircledArmyIds: encircledSet, suppliedProvinceMask: cachedSuppliedMask)
         lastSyncedDay = day
-        lastProvHash = pHash
-        lastWarSig = wSig
+        lastSyncedArmyRev = aRev
+        lastSyncedTravelEpoch = tEpoch
         lastArmyCount = aLen
+        armyRebuildCount += 1
     }
 
     public func supplyReport() -> SupplyReport {
@@ -375,11 +482,11 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
         return cachedSupplyReport ?? SupplyReport(day: 0, encircledArmyIds: [], suppliedProvinceMask: [])
     }
 
-    /// v38.1.7 App 模式每日合围断补给真实衰减（严格隔离在 App 模式，零触碰旧网页 Golden 测试）：
+    /// v38.1.7 / v38.3.3 App 模式每日合围断补给真实衰减（严格隔离在 App 模式，零触碰旧网页 Golden 测试）：
     /// 被敌彻底切断陆海补给线的孤军每日额外损耗补给 −3.5、士气 −2.2，使「口袋阵/钳形合围」真正打得出来！
-    public static func applyDailyEncirclementAttrition(_ r: JS) {
+    public static func applyDailyEncirclementAttrition(_ r: JS, soa existingSoA: WorldSoA? = nil, space existingSpace: [Armies.Located]? = nil) {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
-        let kernel = shared(for: r)
+        let kernel = shared(for: r, soa: existingSoA, space: existingSpace)
         let encircled = kernel.supplyReport().encircledArmyIds
         guard !encircled.isEmpty else { return }
         for a in r.world.armies.asArray {

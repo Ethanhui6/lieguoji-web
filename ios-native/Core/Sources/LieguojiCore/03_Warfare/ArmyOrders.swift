@@ -973,6 +973,68 @@ public enum ArmyOrders {
             alliedOf[nation] = out
             return out
         }
+        // v38.3.2：App 模式多核批量寻路预热——在串行发令循环前一次性搜集本批所有军机/驻防同陆块陆路请求，
+        // 交由 `TravelGraph.precomputeCorridorsBatch` 跨 CPU 核心并行算完并按确定性键序入库，随后主循环 O(1) 直接命中缓存！
+        if UnitKinds.enabled && r.regimes.enabled.isTruthy && ids.count >= 2 && ParallelEngine.coreCount >= 2 {
+            let originalPaths = !r.originalArmy47.isNull && r.originalArmy47.paths.optionalNumber == 1
+            let reorgActiveObj = r.reorganization.active
+            let hasReorgActive = !reorgActiveObj.isNull && reorgActiveObj.objectCount > 0
+            var prepathReqs = [(request: TravelGraph.CorridorBatchRequest, allowTable: [UInt8])]()
+            prepathReqs.reserveCapacity(ids.count)
+            for id in ids {
+                if manual.contains(id) { continue }
+                guard let a = armyById[id], let here = spaceById[id] else { continue }
+                let aStatus = a.fieldString("status")
+                if aStatus == "retreating" || aStatus == "fighting" { continue }
+                if !held.isEmpty && held.contains(Daily.key("army", id)) { continue }
+                if hasReorgActive && !reorgActiveObj[id].isNull { continue }
+                let row = state.armies[id]
+                if tick < row.nextTick.asInt { continue }
+                let nation = a.fieldString("nationId")
+                let startCell = here.cell
+                guard startCell >= 0 && startCell < g.count && !g.isSea(startCell) && geo.cellFeature.indices.contains(startCell) else { continue }
+                let startFeat = geo.cellFeature[startCell]
+                let hereProvIdx = (startCell < gProvs.count) ? Int(gProvs[startCell]) : -1
+
+                var targetProv: Int = -1
+                var fallbackProv: Int = -1
+                if let duty = plans[nation]?[id] {
+                    if case .stage(let at, let goal) = duty {
+                        targetProv = at
+                        fallbackProv = goal
+                    } else {
+                        targetProv = duty.province
+                    }
+                } else if !hasAnyWarGlobal || enemiesOf(nation).isEmpty {
+                    if let gidStr = row.optFieldString("garrisonId"), let gid = provinceAt[gidStr], gid != hereProvIdx {
+                        targetProv = gid
+                    }
+                }
+                guard targetProv >= 0 && targetProv < pCount && targetProv != hereProvIdx else { continue }
+                let anchor: String? = {
+                    guard originalPaths, let idx = provinceAt[a.fieldString("provinceId")], idx >= 0 && idx < pCount else { return nil }
+                    let ci = Int(soaProvCtrl[idx])
+                    return (ci >= 0 && ci < nCount) ? soaNationIds[ci] : provinceList[idx].fieldString("controller")
+                }()
+                let allowEntry = cachedTraverseTable(r, nation: nation, anchor: anchor, retreat: false, soa: batchSoA)
+                func enqueueIfLand(_ provIdx: Int) {
+                    guard provIdx >= 0 && provIdx < pCount && provIdx != hereProvIdx,
+                          let tc = g.targetCell(province: provIdx),
+                          tc != startCell && !g.isSea(tc) && geo.cellFeature.indices.contains(tc),
+                          geo.cellFeature[tc] == startFeat else { return }
+                    prepathReqs.append((TravelGraph.CorridorBatchRequest(start: startCell, end: tc, allowHash: allowEntry.hash, terrainCost: true), allowEntry.table))
+                }
+                enqueueIfLand(targetProv)
+                if fallbackProv >= 0 && fallbackProv != targetProv {
+                    enqueueIfLand(fallbackProv)
+                }
+            }
+            if prepathReqs.count >= 2 {
+                Profile.measure("o.prepath") {
+                    _ = g.precomputeCorridorsBatch(prepathReqs)
+                }
+            }
+        }
         for id in ids {
             guard let a = armyById[id] else { continue }
             let row = state.armies[id], nation = a.fieldString("nationId")

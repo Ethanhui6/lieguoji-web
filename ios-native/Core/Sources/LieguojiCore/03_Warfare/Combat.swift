@@ -60,6 +60,8 @@ public struct ContactMotion {
         public var physicalContact = false
         /// With physical contact: the distance at which enemies engage (engine units).
         public var reach = EncounterGeometry.epsilon
+        /// v38.3.6：全局交战状态快路径标记（默认 true 保持向后兼容；`ForceBridge` 依据 `WorldSoA.warCount > 0` 注入，和平期零接触检测分配！）。
+        public var hasAnyWar = true
         public init(enemy: @escaping (Int, Int) -> Bool, canEnter: @escaping (MovingForce, Int) -> Bool, speed: @escaping (MovingForce, Int) -> Double,
                     seaRegion: @escaping (Int) -> Int, provinceID: @escaping (Int) -> String) {
             self.enemy = enemy; self.canEnter = canEnter; self.speed = speed; self.seaRegion = seaRegion; self.provinceID = provinceID
@@ -126,6 +128,9 @@ public struct ContactMotion {
     /// v14.0.0：UInt64 整型对键去重 + 零内层 JSON 字符串转义拼接 + 预容分区字典，保持 100% 确定性与网页逐字节黄金一致！
     func contacts(_ forces: [MovingForce], _ old: [ForceContact], _ rules: Rules, _ ready: [String: Position]? = nil) -> (contacts: [ForceContact], held: Set<String>, positions: [String: Position]) {
         let p = ready ?? positions(forces)
+        if !rules.hasAnyWar && old.isEmpty {
+            return ([], [], p)
+        }
         let n = forces.count
         var pts = [TravelPoint]()
         var cells = [Int]()
@@ -260,6 +265,7 @@ public struct ContactMotion {
 
     /// Whether two forces of states at war stand in one area (a province or sea region).
     func hostileShare(_ p: [String: Position], _ forces: [MovingForce], _ rules: Rules) -> Bool {
+        if !rules.hasAnyWar { return false }
         var byArea = [Int: [Int]]()
         for (i, f) in forces.enumerated() { if let c = p[f.key]?.cell { byArea[areaKey(c, rules), default: []].append(i) } }
         for list in byArea.values where list.count > 1 {
@@ -342,6 +348,7 @@ public struct ContactMotion {
         let quantum = rules.physicalContact ? (forces.count >= 180 ? seconds / 3 : seconds / 6) : 0
         var credit = rules.physicalContact ? [Double](repeating: 0, count: forces.count) : []
         var movingAreasBuf = Set<Int>()
+        var areaNationTagBuf = [Int: Int]()
         var meetGroupsBuf = [Int: [Int]]()
         while remaining > 0 {
             events += 1; if events > 100_000 { break }
@@ -394,28 +401,47 @@ public struct ContactMotion {
             if dt < quantum { dt = min(remaining, quantum) }
             var meetingHit = false
             let t1 = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0
-            if rules.physicalContact && dt > 0 {
-                // v13.0.0/v26.0.0：扁平数组化相遇求解（零 String 哈希字典查询；仅在存在敌对同区时分配 hotFlags），杜绝千军交错热点。
+            if rules.physicalContact && rules.hasAnyWar && dt > 0 {
+                // v13.0.0/v26.0.0/v38.3.6：先 O(F) 筛出同区含 ≥2 个不同国家的战区（跳过 ~90% 单国行军州），仅对多国重叠区建桶求相遇！
                 let positions = current.positions
                 let zero = TravelPoint(x: 0, y: 0)
                 movingAreasBuf.removeAll(keepingCapacity: true)
                 for m in movers { movingAreasBuf.insert(areaOf[m.f]) }
-                meetGroupsBuf.removeAll(keepingCapacity: true)
+                areaNationTagBuf.removeAll(keepingCapacity: true)
+                var hasMultiNationArea = false
                 for i in forces.indices {
                     let ar = areaOf[i]
-                    if movingAreasBuf.contains(ar) { meetGroupsBuf[ar, default: []].append(i) }
+                    guard movingAreasBuf.contains(ar) else { continue }
+                    let nat = forces[i].nation
+                    if let existing = areaNationTagBuf[ar] {
+                        if existing != -2 && existing != nat {
+                            areaNationTagBuf[ar] = -2
+                            hasMultiNationArea = true
+                        }
+                    } else {
+                        areaNationTagBuf[ar] = nat
+                    }
                 }
                 var hotGroups = [[Int]]()
-                for list in meetGroupsBuf.values where list.count > 1 {
-                    var hasWar = false
-                    outer: for k in 0..<(list.count - 1) {
-                        let na = forces[list[k]].nation
-                        for l in (k + 1)..<list.count {
-                            if rules.enemy(na, forces[list[l]].nation) { hasWar = true; break outer }
+                if hasMultiNationArea {
+                    meetGroupsBuf.removeAll(keepingCapacity: true)
+                    for i in forces.indices {
+                        let ar = areaOf[i]
+                        if areaNationTagBuf[ar] == -2 {
+                            meetGroupsBuf[ar, default: []].append(i)
                         }
                     }
-                    if hasWar {
-                        hotGroups.append(list)
+                    for list in meetGroupsBuf.values where list.count > 1 {
+                        var hasWar = false
+                        outer: for k in 0..<(list.count - 1) {
+                            let na = forces[list[k]].nation
+                            for l in (k + 1)..<list.count {
+                                if rules.enemy(na, forces[list[l]].nation) { hasWar = true; break outer }
+                            }
+                        }
+                        if hasWar {
+                            hotGroups.append(list)
+                        }
                     }
                 }
                 if !hotGroups.isEmpty {
@@ -495,16 +521,18 @@ public struct ContactMotion {
             var admitted = [Mover]()
             for m in requests { if rules.canEnter(forces[m.f], m.seg.b) { admitted.append(m) } else { forces[m.f].travel.status = .blocked } }
             var stopped = Set<String>(), meetings = [(a: String, b: String, area: String)]()
-            for i in admitted.indices { for j in (i + 1)..<max(i + 1, admitted.count) {
-                let a = admitted[i], b = admitted[j], fa = forces[a.f], fb = forces[b.f]
-                if a.seg.a == b.seg.b && a.seg.b == b.seg.a && !fa.withdrawing && !fb.withdrawing && rules.enemy(fa.nation, fb.nation) {
-                    stopped.insert(fa.key); stopped.insert(fb.key)
-                    let ids = [Int(graph.ids[a.seg.a]), Int(graph.ids[a.seg.b])].sorted()
-                    meetings.append((fa.key, fb.key, "gate/\(ids[0])/\(ids[1])"))
-                }
-            } }
+            if rules.hasAnyWar && admitted.count >= 2 {
+                for i in admitted.indices { for j in (i + 1)..<max(i + 1, admitted.count) {
+                    let a = admitted[i], b = admitted[j], fa = forces[a.f], fb = forces[b.f]
+                    if a.seg.a == b.seg.b && a.seg.b == b.seg.a && !fa.withdrawing && !fb.withdrawing && rules.enemy(fa.nation, fb.nation) {
+                        stopped.insert(fa.key); stopped.insert(fb.key)
+                        let ids = [Int(graph.ids[a.seg.a]), Int(graph.ids[a.seg.b])].sorted()
+                        meetings.append((fa.key, fb.key, "gate/\(ids[0])/\(ids[1])"))
+                    }
+                } }
+            }
             // v36.0.0 Stage B2：原版过门相遇改用整型 `areaKey` 预分桶（零整表拷贝、零 O(M×N) 字符串拼接，100% Golden 逐字节等价）。
-            if !rules.physicalContact && !admitted.isEmpty {
+            if !rules.physicalContact && rules.hasAnyWar && !admitted.isEmpty {
                 var beforeArea = areaOf
                 for m in movers {
                     let l = graph.location(forces[m.f].travel)
@@ -589,26 +617,30 @@ public struct ContactMotion {
                     }
                 }
                 var shifted = false
-                for j in 0..<movers.count {
-                    let fIdx = movers[j].f
-                    if !members.isEmpty && members.contains(forces[fIdx].key) {
-                        shifted = true
-                        break
-                    }
-                    if oldArea[j] != areaOf[fIdx] {
-                        let newAr = areaOf[fIdx]
-                        if hasSeaContact && newAr < 0 {
+                if rules.hasAnyWar || !members.isEmpty || hasSeaContact {
+                    for j in 0..<movers.count {
+                        let fIdx = movers[j].f
+                        if !members.isEmpty && members.contains(forces[fIdx].key) {
                             shifted = true
                             break
                         }
-                        let myNat = forces[fIdx].nation
-                        for k in 0..<forces.count where k != fIdx && areaOf[k] == newAr {
-                            if rules.enemy(myNat, forces[k].nation) {
+                        if oldArea[j] != areaOf[fIdx] {
+                            let newAr = areaOf[fIdx]
+                            if hasSeaContact && newAr < 0 {
                                 shifted = true
                                 break
                             }
+                            if rules.hasAnyWar {
+                                let myNat = forces[fIdx].nation
+                                for k in 0..<forces.count where k != fIdx && areaOf[k] == newAr {
+                                    if rules.enemy(myNat, forces[k].nation) {
+                                        shifted = true
+                                        break
+                                    }
+                                }
+                            }
+                            if shifted { break }
                         }
-                        if shifted { break }
                     }
                 }
                 if Profile.enabled { Profile.add("a.shift", Date.timeIntervalSinceReferenceDate - tS) }

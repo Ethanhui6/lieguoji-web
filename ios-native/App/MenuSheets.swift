@@ -19,6 +19,8 @@ struct MenuSheet: View {
     @State private var notes = false
     @State private var hubOpen = false
     @State private var authOpen = false
+    @State private var workshopOpen = false
+    @State private var routeSheetOpen = false
     @State private var exported: ExportFile?
     @State private var importing = false
     /// 菜单的游戏、画面、推演与战争四个分组。
@@ -144,6 +146,14 @@ struct MenuSheet: View {
 
                 SectionLabel("世局工具")
                 Group2 {
+                    Button { GameFeel.shared.tap(); workshopOpen = true } label: { MenuRow(symbol: "wand.and.stars", title: "沙盘与工坊（天命·兵种·大区·MOD·年表）") }.buttonStyle(.plain)
+                    Divider2()
+                    Button {
+                        GameFeel.shared.tap()
+                        routeSheetOpen = true
+                        Task { await model.probeAllRoutes() }
+                    } label: { MenuRow(symbol: "antenna.radiowaves.left.and.right", title: "算力引擎与云服线路") }.buttonStyle(.plain)
+                    Divider2()
                     Button { openEdicts() } label: { MenuRow(symbol: "scroll.fill", title: "天下诏令与规则") }.buttonStyle(.plain)
                     Divider2()
                     Button {
@@ -223,6 +233,14 @@ struct MenuSheet: View {
         .sheet(isPresented: $archive) {
             WorldArchiveSheet(model: model, open: { world in archive = false; close(); Task { await model.openArchived(world) } }, onCloudOpened: { archive = false; close() })
                 .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
+        }
+        .sheet(isPresented: $workshopOpen) {
+            SandboxModWorkshopSheet(model: model, controller: controller, say: say, close: { workshopOpen = false })
+                .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
+        }
+        .sheet(isPresented: $routeSheetOpen) {
+            ComputeRouteSheet(model: model, say: say, onClose: { routeSheetOpen = false })
+                .presentationDetents([.medium, .fraction(0.82)]).presentationCornerRadius(Theme.Control.cornerSheet).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
         }
         .sheet(item: $exported) { file in ShareSheet(items: [file.url]) }
         .sheet(isPresented: $calendar) {

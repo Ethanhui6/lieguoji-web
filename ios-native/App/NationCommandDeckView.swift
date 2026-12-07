@@ -15,6 +15,10 @@ struct NationCommandDeckView: View {
     @State private var finance: FinanceOverview?
     @State private var activeDeckTab: Int = 0
     @State private var busy = false
+    @Namespace private var deckNS
+    @Namespace private var taxNS
+    @Namespace private var indNS
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let taxOptions: [(key: String, title: String)] = [
         ("light", "轻税"), ("normal", "常税"), ("heavy", "重税"),
@@ -58,11 +62,11 @@ struct NationCommandDeckView: View {
                 diplomacyDeck
             }
         }
-        .padding(14)
+        .padding(12)
         .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
-                .strokeBorder(Theme.line, lineWidth: 0.75)
+                .strokeBorder(Theme.hairline, lineWidth: 0.75)
         )
         .padding(.horizontal, 16)
         .task(id: "\(nationIndex)-\(day / 15)") {
@@ -74,7 +78,7 @@ struct NationCommandDeckView: View {
         let active = (activeDeckTab == index)
         return Button {
             GameFeel.shared.tap()
-            withAnimation(Motion.tap) { activeDeckTab = index }
+            withAnimation(reduceMotion ? nil : Motion.tap) { activeDeckTab = index }
         } label: {
             HStack(spacing: 4) {
                 InkIcon(glyph: glyph, size: 13, weight: active ? 1.9 : 1.5, filled: active)
@@ -83,44 +87,51 @@ struct NationCommandDeckView: View {
                     .lineLimit(1)
             }
             .foregroundStyle(active ? Theme.paperLight : Theme.ink)
-            .frame(maxWidth: .infinity, minHeight: 38)
-            .background(
-                active ? Theme.seal : Theme.wash,
-                in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-            )
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .background {
+                if active {
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                        .fill(Theme.seal)
+                        .matchedGeometryEffect(id: "deckSel", in: deckNS)
+                } else {
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                        .fill(Theme.wash.opacity(0.62))
+                }
+            }
         }
         .buttonStyle(PressStyle())
     }
 
     @ViewBuilder
     private var polityMilitaryDeck: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text("税制").font(Theme.caption).foregroundStyle(Theme.ink2).frame(width: 34, alignment: .leading)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 5) {
+                Text("税制").font(Theme.caption).foregroundStyle(Theme.ink2).frame(width: 32, alignment: .leading)
                 ForEach(taxOptions.indices, id: \.self) { i in
                     let item = taxOptions[i]
                     let on = (finance?.policy == item.key)
-                    quickPill(title: item.title, active: on) {
+                    quickPill(title: item.title, active: on, groupNS: taxNS, matchId: "taxSel") {
                         await applyTax(item.key, label: item.title)
                     }
                 }
             }
-            HStack(spacing: 6) {
-                Text("工业").font(Theme.caption).foregroundStyle(Theme.ink2).frame(width: 34, alignment: .leading)
+            HStack(spacing: 5) {
+                Text("工业").font(Theme.caption).foregroundStyle(Theme.ink2).frame(width: 32, alignment: .leading)
                 ForEach(indOptions.indices, id: \.self) { i in
                     let item = indOptions[i]
                     let on = ((finance?.industrialMode ?? "balanced") == item.key)
-                    quickPill(title: item.title, active: on) {
+                    quickPill(title: item.title, active: on, groupNS: indNS, matchId: "indSel") {
                         await applyIndustrial(item.key, label: item.title)
                     }
                 }
             }
             if let mob = finance?.mobilizationPct, let eff = finance?.workforceEff {
-                HStack(spacing: 8) {
-                    Text("兵役占劳力 \(String(format: "%.1f", mob))% · 民用效率 \(Int((eff * 100).rounded()))%")
-                        .font(Theme.caption)
-                        .foregroundStyle(eff < 0.85 ? Theme.seal : Theme.ink2)
-                        .monospacedDigit()
+                let effColor = eff < 0.85 ? Theme.seal : Theme.ink2
+                HStack(spacing: 4) {
+                    Text("兵役占劳力").font(Theme.caption).foregroundStyle(effColor)
+                    EditorialValueText(String(format: "%.1f%%", mob), size: 12.5, color: effColor)
+                    Text("· 民用效率").font(Theme.caption).foregroundStyle(effColor)
+                    EditorialValueText("\(Int((eff * 100).rounded()))%", size: 12.5, color: effColor)
                     Spacer(minLength: 4)
                     Button {
                         GameFeel.shared.tap()
@@ -213,7 +224,8 @@ struct NationCommandDeckView: View {
         }
     }
 
-    private func quickPill(title: String, active: Bool, action: @escaping () async -> Void) -> some View {
+    /// v38.6.4 统一朱砂淡底 + 朱砂细框次级激活态（彻底废除与顶部朱砂主签打架的纯黑实块），配滑动选块反馈。
+    private func quickPill(title: String, active: Bool, groupNS: Namespace.ID, matchId: String, action: @escaping () async -> Void) -> some View {
         Button {
             guard !busy && !active else { return }
             GameFeel.shared.tap()
@@ -225,25 +237,36 @@ struct NationCommandDeckView: View {
         } label: {
             Text(title)
                 .font(Theme.caption)
-                .foregroundStyle(active ? Theme.paperLight : Theme.ink)
-                .frame(maxWidth: .infinity, minHeight: 34)
-                .background(
-                    active ? Theme.ink : Theme.wash,
-                    in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                )
+                .foregroundStyle(active ? Theme.seal : Theme.ink2)
+                .frame(maxWidth: .infinity, minHeight: 31)
+                .background {
+                    if active {
+                        RoundedRectangle(cornerRadius: Theme.Control.cornerChip + 1, style: .continuous)
+                            .fill(Theme.seal.opacity(0.11))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: Theme.Control.cornerChip + 1, style: .continuous)
+                                    .strokeBorder(Theme.seal.opacity(0.52), lineWidth: 0.95)
+                            )
+                            .matchedGeometryEffect(id: matchId, in: groupNS)
+                    } else {
+                        RoundedRectangle(cornerRadius: Theme.Control.cornerChip + 1, style: .continuous)
+                            .fill(Theme.wash.opacity(0.50))
+                    }
+                }
         }
         .buttonStyle(PressStyle())
+        .animation(reduceMotion ? nil : Motion.tap, value: active)
     }
 
     private func metricChip(title: String, value: String, accent: Color) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(Theme.caption).foregroundStyle(Theme.ink2)
-            Text(value).font(Theme.label).foregroundStyle(accent).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+            EditorialValueText(value, size: 14, color: accent)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Theme.wash, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+        .padding(.vertical, 6)
+        .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
     }
 
     private func applyTax(_ key: String, label: String) async {

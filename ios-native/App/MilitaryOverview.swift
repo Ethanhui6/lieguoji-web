@@ -18,6 +18,7 @@ struct MilitaryOverview: View {
     var onFocusProvince: ((Int) -> Void)? = nil
 
     @State private var strategicNation: Int = -1
+    @State private var expandedPowerId: Int? = nil
 
     struct Power: Identifiable { let id: Int; let troops: Int; let armies: Int }
     struct Share: Identifiable { let id: String; let troops: Int }
@@ -97,7 +98,7 @@ struct MilitaryOverview: View {
     var body: some View {
         let powers = self.powers, kinds = self.kinds, clashes = self.clashes, troubled = self.troubled
         let stratList = strategicPowers
-        LazyVStack(alignment: .leading, spacing: 14) {
+        LazyVStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
                 ForEach(counts, id: \.0) { c in CountTile(title: c.title, value: c.value, hot: c.hot) }
             }
@@ -116,7 +117,12 @@ struct MilitaryOverview: View {
                                     withAnimation(Motion.tap) { strategicNation = nid }
                                 } label: {
                                     HStack(spacing: 5) {
-                                        Circle().fill(Names.color(meta.color)).frame(width: 7, height: 7)
+                                        Circle()
+                                            .fill(Names.color(meta.color))
+                                            .frame(width: 7.5, height: 7.5)
+                                            .overlay(
+                                                Circle().stroke(on ? Theme.paperLight.opacity(0.92) : Color.clear, lineWidth: 1.2)
+                                            )
                                         Text(MapLayers.stateLabel(meta.name, full: false))
                                             .font(Theme.caption)
                                             .foregroundStyle(on ? Theme.paperLight : Theme.ink)
@@ -153,11 +159,26 @@ struct MilitaryOverview: View {
             }
 
             if !powers.isEmpty {
+                let totalPowerTroops = max(1, powers.reduce(0) { $0 + $1.troops })
                 SectionLabel("列国兵势")
                 VStack(spacing: 9) {
                     ForEach(powers) { p in
-                        ShareBar(color: color(p.id), title: name(p.id), value: Names.wan(p.troops) + " · \(p.armies) 军",
-                                 share: Double(p.troops) / Double(max(1, powers[0].troops)))
+                        let pct = Int((Double(p.troops) * 100.0 / Double(totalPowerTroops)).rounded())
+                        let avg = p.armies > 0 ? p.troops / p.armies : 0
+                        ShareBar(
+                            color: color(p.id),
+                            title: name(p.id),
+                            value: Names.wan(p.troops) + " · \(p.armies) 军",
+                            share: Double(p.troops) / Double(max(1, powers[0].troops)),
+                            tags: ["占比 \(pct)%", "\(p.armies) 支军团", "均编 \(Names.wan(avg))"],
+                            expanded: expandedPowerId == p.id,
+                            onTap: {
+                                GameFeel.shared.tap()
+                                withAnimation(Motion.metadataSpring) {
+                                    expandedPowerId = (expandedPowerId == p.id) ? nil : p.id
+                                }
+                            }
+                        )
                     }
                 }
                 .padding(12).paperCard().padding(.horizontal, Theme.Layout.pageInset)
@@ -335,21 +356,57 @@ struct CountTile: View {
 }
 
 /// A named bar: the name and the figure on one line, the share as a bar under them.
+/// v38.6.4 支持 `stacked-metadata` 欠阻尼弹簧标签展开（平时叠放不挤占国名，轻点展开兵力占比/军团/均编明细）。
 private struct ShareBar: View {
     let color: Color
     let title: String
     let value: String
     let share: Double
+    var tags: [String] = []
+    var expanded: Bool = false
+    var onTap: (() -> Void)? = nil
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 10, height: 10)
                 Text(title).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.8)
                 Spacer(minLength: 6)
-                Text(value).font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                if !tags.isEmpty && !expanded {
+                    HStack(spacing: -5) {
+                        ForEach(0..<min(3, tags.count), id: \.self) { i in
+                            Circle()
+                                .fill(i == 0 ? color.opacity(0.75) : Theme.ink2.opacity(0.28 + Double(i) * 0.12))
+                                .frame(width: 7, height: 7)
+                                .overlay(Circle().stroke(Theme.paperLight, lineWidth: 1))
+                        }
+                    }
+                    .padding(.trailing, 2)
+                }
+                EditorialValueText(value, size: 13.5, color: Theme.ink2)
             }
             InkBar(fraction: share, color: color.opacity(0.9), track: Theme.ink.opacity(0.08), height: 6)
+            if expanded && !tags.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(Array(tags.enumerated()), id: \.offset) { idx, tag in
+                        Text(tag)
+                            .font(Theme.numeral(10.8))
+                            .foregroundStyle(idx == 0 ? Theme.seal : Theme.ink2)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(
+                                idx == 0 ? Theme.seal.opacity(0.09) : Theme.wash.opacity(0.65),
+                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            )
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 2)
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
+            }
         }
+        .contentShape(Rectangle())
+        .onTapGesture { onTap?() }
     }
 }
 
@@ -513,39 +570,46 @@ private struct MilitaryDoctrineQuickCard: View {
                 Spacer()
                 Text(eraSubtitle).font(Theme.caption).foregroundStyle(Theme.ink2)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 7) {
-                    ForEach(specs, id: \.id) { sp in
-                        let on = selectedId == sp.id.rawValue
-                        Button {
-                            guard !busy else { return }
-                            GameFeel.shared.tap()
-                            busy = true
-                            selectedId = sp.id.rawValue
-                            Task {
-                                let err = await model.setMilitaryDoctrine(nation: nation, doctrineId: sp.id.rawValue)
-                                busy = false
-                                onToast?(err ?? "已切换军事学说：\(sp.name)")
-                            }
-                        } label: {
+            let cols = [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)]
+            LazyVGrid(columns: cols, spacing: 7) {
+                ForEach(specs, id: \.id) { sp in
+                    let on = selectedId == sp.id.rawValue
+                    Button {
+                        guard !busy else { return }
+                        GameFeel.shared.tap()
+                        busy = true
+                        selectedId = sp.id.rawValue
+                        Task {
+                            let err = await model.setMilitaryDoctrine(nation: nation, doctrineId: sp.id.rawValue)
+                            busy = false
+                            onToast?(err ?? "已切换军事学说：\(sp.name)")
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(sp.shortTag)
                                     .font(Theme.serif(13))
                                     .foregroundStyle(on ? Theme.paperLight : Theme.ink)
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.82)
                                 Text("速×\(String(format: "%.2f", sp.marchSpeedMult)) · 攻+\(Int(sp.attackBonusPct))%")
-                                    .font(Theme.sans(10))
-                                    .monospacedDigit()
-                                    .foregroundStyle(on ? Theme.paperLight.opacity(0.88) : Theme.ink2)
+                                    .font(Theme.numeral(10.8))
+                                    .foregroundStyle(on ? Theme.paperLight.opacity(0.90) : Theme.ink2)
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.7))
+                            Spacer(minLength: 0)
+                            if on {
+                                Circle().fill(Theme.paperLight).frame(width: 5, height: 5)
+                            }
                         }
-                        .buttonStyle(PressStyle())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.7))
                     }
+                    .buttonStyle(PressStyle())
                 }
             }
         }

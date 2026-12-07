@@ -717,6 +717,19 @@ private struct GameHudCanvas: View {
                     }
                 }
             }
+            .overlay(alignment: .topLeading) {
+                if hudVisible && !hiddenByMode {
+                    DossierDockWorkspace(store: model.dossierDock) { tab in
+                        if tab.kind == .nation, let idx = Int(tab.entityId) {
+                            show(.nation(idx))
+                        } else if tab.kind == .province, let idx = Int(tab.entityId) {
+                            show(.province(idx))
+                        }
+                    }
+                    .padding(.leading, landscape ? 62 : 10)
+                    .padding(.top, barHeight + 18)
+                }
+            }
             .overlay(alignment: .bottomLeading) {
                 GameLegendOverlay(
                     model: model,

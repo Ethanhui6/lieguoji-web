@@ -144,7 +144,7 @@ struct NationSheet: View {
             let s = state.nations[nation]
             let shownInfo = info ?? model.cachedNationInfo(nation)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     if let focus {
                         ViewBoundary { focusPage(focus, info: shownInfo, map: map, state: state, meta: meta) }
                     } else {
@@ -566,7 +566,7 @@ struct NationSheet: View {
             return "四境承平 · 拥兵 \(Names.wan(sNat.troops))\(navy)"
         }()
 
-        LazyVStack(alignment: .leading, spacing: 18) {
+        LazyVStack(alignment: .leading, spacing: 12) {
             if let sub = overviewSub {
                 EditorialSubPageBar(parentTitle: "概览", title: sub.title) {
                     withAnimation(Motion.tap) { overviewSub = nil }
@@ -661,6 +661,47 @@ struct NationSheet: View {
                             .padding(.vertical, 6)
                             .overlay(Rectangle().fill(Theme.hairline).frame(height: 0.75), alignment: .top)
                             .overlay(Rectangle().fill(Theme.hairline).frame(height: 0.75), alignment: .bottom)
+
+                            HStack(spacing: 8) {
+                                let nMeta = map.meta.nations.indices.contains(nation) ? map.meta.nations[nation] : nil
+                                let nId = nMeta?.id ?? "n-\(nation)"
+                                let nTitle = nMeta?.name ?? info.name
+                                let pinned = model.dossierDock.tabs.contains(where: { $0.id == "nation:\(nId)" })
+                                Button {
+                                    GameFeel.shared.tap()
+                                    if pinned {
+                                        model.dossierDock.remove("nation:\(nId)")
+                                        say("已从左侧竖签取下「\(nTitle)」")
+                                    } else {
+                                        model.dossierDock.pin(DossierTabItem(
+                                            id: "nation:\(nId)",
+                                            kind: .nation,
+                                            entityId: "\(nation)",
+                                            title: MapLayers.stateLabel(nTitle, full: false),
+                                            subtitle: "\(sNat.provinces)\(ovLex.adminUnit) · \(Names.wan(sNat.troops))兵",
+                                            accentHex: nMeta?.color,
+                                            summaryLines: [
+                                                "人口 \(Names.wan(sNat.population)) · 兵力 \(Names.wan(sNat.troops))",
+                                                "国运 \(Int(info.destiny)) · 安定 \(stab)% · 信誉 \(rep)"
+                                            ],
+                                            customLore: nil
+                                        ), expand: false)
+                                        say("已钉入左侧竖签：收起抽屉可随时对比查看")
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        PhosphorIcon(glyph: pinned ? .check : .plus, size: 12, weight: .light)
+                                        Text(pinned ? "已钉入竖签" : "钉入左侧竖签对比")
+                                            .font(Theme.caption)
+                                    }
+                                    .foregroundStyle(pinned ? Theme.seal : Theme.ink2)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(pinned ? Theme.seal.opacity(0.08) : Theme.wash.opacity(0.45), in: Capsule())
+                                }
+                                .buttonStyle(PressStyle())
+                                Spacer(minLength: 0)
+                            }
 
                             if let h = heir {
                                 let mil = h.skills.count > 1 ? Int(h.skills[1]) : 50
@@ -1021,7 +1062,7 @@ struct NationSheet: View {
                 }
             }
         case .financeTrade:
-            LazyVStack(alignment: .leading, spacing: 18) {
+            LazyVStack(alignment: .leading, spacing: 12) {
                 SectionLabel("财政收支与国债")
                 FinanceSection(model: model, nation: nation, day: state.day, say: { flash = $0 })
                 SectionLabel("特产与对外商贸")
@@ -2110,7 +2151,7 @@ struct NationSheet: View {
     /// 概览顶部国政简报四格单元（纯宣纸平铺，轻量化零负担）。
     private func miniBriefCell(title: String, value: String, warn: Bool) -> some View {
         VStack(spacing: 2) {
-            Text(value).font(Theme.serif(14.5)).foregroundStyle(warn ? Theme.seal : Theme.ink).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+            EditorialValueText(value, size: 14.5, color: warn ? Theme.seal : Theme.ink)
             Text(title).font(Theme.caption).foregroundStyle(Theme.ink2)
         }
         .frame(maxWidth: .infinity)

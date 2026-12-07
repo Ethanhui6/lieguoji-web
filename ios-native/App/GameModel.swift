@@ -1102,6 +1102,8 @@ import LieguojiCore
 
     /// 纯 Swift 核心引擎：建世、每日推演、指令、外交、政令与存档全部在本机 Swift（或远程 LieguojiServer）运行。
     let native = NativeHost()
+    /// v38.6.4 多对象「竖签卷宗」工作台状态（默认空，零界面占用；钉入国家/州郡后悬浮左侧可快速横切对比）。
+    let dossierDock = DossierDockStore()
     let controller = MapController()
     private var loop: Task<Void, Never>? { didSet { lifecycle.setLoop(loop) } }
     private var loopToken: UUID?
@@ -4058,6 +4060,16 @@ import LieguojiCore
             if pageOpen { forcePublishForAction() }
         }
         return result.ok ? nil : result.reason
+    }
+
+    /// v38.6.4 沙盘敕令/MOD 包修改 `NativeHost` 后立即刷新主界面状态与地图颜色缓存。
+    func refreshLiveStateAfterSandboxEdit() async {
+        nationInfoCache.removeAll(keepingCapacity: true)
+        if let data = await native.state(), let next = await Self.decode(GameState.self, from: data) {
+            apply(next)
+            if pageOpen { forcePublishForAction() }
+        }
+        await refreshView()
     }
 
     // MARK: map views and statistics

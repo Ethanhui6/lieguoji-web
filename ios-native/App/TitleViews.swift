@@ -445,8 +445,7 @@ struct TitleView: View {
                     }
                 },
                 startScenario: { scenario in
-                    let customHash = scenario.customHeightsBase64?.count ?? 0
-                    let cacheKey = "\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(customHash)"
+                    let cacheKey = HistoricalThumbnailCache.cacheKey(for: scenario)
                     let cachedPreview = HistoricalThumbnailCache.shared.image(for: cacheKey)
                     creating = false
                     pendingLaunchTask?.cancel()

@@ -50,6 +50,17 @@ final class V176OverhaulTests: XCTestCase {
         XCTAssertEqual(HistoricalDepthV176.dualCalendarLabel(year: 1560, scenarioId: "sengoku_1560"), "公元1560年·永禄3年")
         XCTAssertEqual(HistoricalDepthV176.dualCalendarLabel(year: -260, scenarioId: "zhanguo_260bce"), "公元前260年·秦昭襄王47年")
         XCTAssertEqual(HistoricalDepthV176.dualCalendarLabel(year: 1939, scenarioId: "ww2_europe_1939"), "公元1939年")
+        // v38.7.2 回归：盛唐/战国/宋金年号顺延不溢出
+        XCTAssertEqual(HistoricalDepthV176.dualCalendarLabel(year: 759, scenarioId: "tang_755"), "公元759年·唐乾元2年")
+        XCTAssertEqual(HistoricalDepthV176.dualCalendarLabel(year: 760, scenarioId: "tang_755"), "公元760年·唐上元1年")
+        XCTAssertEqual(HistoricalDepthV176.dualCalendarLabel(year: 762, scenarioId: "tang_755"), "公元762年·唐宝应1年")
+        XCTAssertEqual(HistoricalDepthV176.dualCalendarLabel(year: 785, scenarioId: "tang_755"), "公元785年")
+        XCTAssertEqual(HistoricalDepthV176.dualCalendarLabel(year: -251, scenarioId: "zhanguo_260bce"), "公元前251年·秦昭襄王56年")
+        XCTAssertEqual(HistoricalDepthV176.dualCalendarLabel(year: -250, scenarioId: "zhanguo_260bce"), "公元前250年·秦孝文王1年")
+        XCTAssertEqual(HistoricalDepthV176.dualCalendarLabel(year: -246, scenarioId: "zhanguo_260bce"), "公元前246年·秦王政1年")
+        XCTAssertEqual(HistoricalDepthV176.dualCalendarLabel(year: -221, scenarioId: "zhanguo_260bce"), "公元前221年·秦始皇26年")
+        XCTAssertEqual(HistoricalDepthV176.dualCalendarLabel(year: -200, scenarioId: "zhanguo_260bce"), "公元前200年")
+        XCTAssertEqual(HistoricalDepthV176.dualCalendarLabel(year: 1165, scenarioId: "song_jin_1142"), "公元1165年·宋乾道1年")
 
         // 历史名城地标 ≥ 40 座
         XCTAssertGreaterThanOrEqual(HistoricalDepthV176.landmarks.count, 40)

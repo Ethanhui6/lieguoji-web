@@ -16,6 +16,15 @@ enum ScenarioSnapshotCache {
         let safe = "v\(short)_b\(build)".unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : "_" }.joined()
         return safe
     }()
+    private static let contentPackFingerprint: String = {
+        guard let url = Bundle.main.url(forResource: "manifest", withExtension: "json", subdirectory: "ContentPacks"),
+              let data = try? Data(contentsOf: url), !data.isEmpty else {
+            return "nocp"
+        }
+        var h: UInt64 = 14695981039346656037
+        for b in data { h = (h ^ UInt64(b)) &* 1099591628211 }
+        return String(h, radix: 16)
+    }()
     private static let maxEntries = 12
     private static let magic: [UInt8] = [0x4C, 0x47, 0x53, 0x31] // "LGS1"
     private static let purgeOnce: Void = {
@@ -46,18 +55,24 @@ enum ScenarioSnapshotCache {
     ) -> String? {
         guard scenario.customHeightsBase64 == nil,
               scenario.customProvinceCells == nil,
+              scenario.customOwnerGridBase64 == nil,
               !scenario.id.isEmpty else { return nil }
         let route = scenario.historicalRoute ?? "historical"
         let control = scenario.eventControl ?? "historical"
         let rebel = rebelMode ?? scenario.rebelMode ?? "historical"
         let gran = scenario.provinceGranularity ?? NativeHost.selectedProvinceGranularity.rawValue
-        let raw = "\(schemaVersion)|\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(scenario.provinceCount)|\(tier.rawValue)|\(gran)|\(route)|\(control)|\(rebel)|\(relations)"
+        let raw = "\(schemaVersion)|\(contentPackFingerprint)|\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(scenario.provinceCount)|\(tier.rawValue)|\(gran)|\(route)|\(control)|\(rebel)|\(relations)"
         // FNV-1a 64-bit 安全文件名摘要，彻底消除特殊字符或过长路径隐患
         var h: UInt64 = 14695981039346656037
         for b in raw.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
         let safeId = scenario.id.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-" }.map(String.init).joined()
         _ = purgeOnce
         return "\(schemaVersion)_\(safeId.prefix(24))_\(String(h, radix: 16)).lgs"
+    }
+
+    static func exists(key: String) -> Bool {
+        guard let dir = directoryURL else { return false }
+        return FileManager.default.fileExists(atPath: dir.appendingPathComponent(key).path)
     }
 
     static func load(key: String) -> Data? {

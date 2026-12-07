@@ -7,7 +7,14 @@ import LieguojiCore
 @MainActor
 final class HistoricalThumbnailCache {
     static let shared = HistoricalThumbnailCache()
+    nonisolated static let defaultWidth: Int = 1080
     private var cache: [String: UIImage] = [:]
+
+    /// 统一历史剧本缩略图缓存键，确保选图页、标题页、菜单页与启动过渡页 100% 命中同一份缓存。
+    nonisolated static func cacheKey(for scenario: HistoricalScenario, width: Int = defaultWidth) -> String {
+        let customHash = (scenario.customHeightsBase64?.count ?? 0) ^ (scenario.customOwnerGridBase64?.count ?? 0)
+        return "\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(customHash)|\(width)"
+    }
 
     func image(for key: String) -> UIImage? {
         cache[key]
@@ -112,8 +119,7 @@ private struct HistoricalScenarioThumb: View {
     @State private var lastPanOffset: CGSize = .zero
 
     private var cacheKey: String {
-        let customHash = (scenario.customHeightsBase64?.count ?? 0) ^ (scenario.customOwnerGridBase64?.count ?? 0)
-        return "\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(customHash)|1080"
+        HistoricalThumbnailCache.cacheKey(for: scenario)
     }
 
     var body: some View {

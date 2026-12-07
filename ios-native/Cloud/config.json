@@ -1,7 +1,7 @@
 {
-  "version": 41,
+  "version": 42,
   "notice": "",
-  "computeHost": "111.230.153.235:443",
+  "computeHost": "111.230.153.235:8765",
   "assetCDNBase": "http://111.230.153.235/api/v1/hotpack/download",
   "pace": {
     "1": 1,

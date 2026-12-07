@@ -158,9 +158,9 @@ import LieguojiCore
         get { cloudLink.connectionDetail }
         set { if cloudLink.connectionDetail != newValue { cloudLink.connectionDetail = newValue } }
     }
-    /// 5 条内置推流专线实时测速与活跃状态（443 运营商防限速 / 8765 原生主线 / 8443 容灾专线 / 局域网 / Cloudflare 边缘）。
+    /// 4 条内置推流专线实时测速与活跃状态（8765 原生主线 / 8443 容灾专线 / 443 穿透备用 / 局域网电脑端）。
     @Published var computeRoutes: [ComputeRouteInfo] = ComputeRouteInfo.builtInRoutes
-    /// 是否正在并发竞速探测全 5 条推流专线延迟。
+    /// 是否正在并发竞速探测全部推流专线延迟。
     @Published var probingRoutes = false {
         didSet { if cloudLink.probingRoutes != probingRoutes { cloudLink.probingRoutes = probingRoutes } }
     }
@@ -284,9 +284,6 @@ import LieguojiCore
                             return ProbeResult(id: route.id, rttMs: rtt, addressOverride: lanAddr)
                         }
                         return ProbeResult(id: route.id, rttMs: nil, addressOverride: nil)
-                    case "cf-relay":
-                        let rtt = await NativeHost.probeRelayRoute(roomCode: roomCode, timeout: 1.4)
-                        return ProbeResult(id: route.id, rttMs: rtt, addressOverride: nil)
                     default:
                         return ProbeResult(id: route.id, rttMs: nil, addressOverride: nil)
                     }
@@ -428,10 +425,8 @@ import LieguojiCore
             let ranked = self.computeRoutes
                 .filter { $0.rttMs != nil }
                 .sorted { a, b in
-                    // 同局域网 <40ms 绝对优先，其次 443/8765/8443 直连优于中继
-                    let penaltyA = a.id == "cf-relay" ? 60 : 0
-                    let penaltyB = b.id == "cf-relay" ? 60 : 0
-                    return ((a.rttMs ?? Int.max) + penaltyA) < ((b.rttMs ?? Int.max) + penaltyB)
+                    // 同局域网低延迟优先，其余按真实 RTT 从低到高择优直连
+                    (a.rttMs ?? Int.max) < (b.rttMs ?? Int.max)
                 }
             if let best = ranked.first {
                 let curId = await self.native.activeRouteId
@@ -1580,8 +1575,7 @@ import LieguojiCore
     }
 
     func prepareLaunch(forScenario sc: HistoricalScenario, preview: UIImage? = nil) {
-        let customHash = (sc.customHeightsBase64?.count ?? 0) ^ (sc.customOwnerGridBase64?.count ?? 0)
-        let cacheKey = "\(sc.id)|\(sc.region.rawValue)|\(sc.nations.count)|\(customHash)|1080"
+        let cacheKey = HistoricalThumbnailCache.cacheKey(for: sc)
         let resolvedPreview = preview ?? HistoricalThumbnailCache.shared.image(for: cacheKey)
         let routeTag = (sc.eventControl == "decide") ? "亲手抉择" : ((sc.historicalRoute == "sandbox") ? "架空演义" : "史实路线")
         let brief = HistoricalScenarios.briefing(for: sc.id)
@@ -1813,6 +1807,20 @@ import LieguojiCore
             await waitForMapMount(after: mountBefore)
             guard epoch == worldEpoch else { return }
             CrashBreadcrumb.mark("gen.mounted")
+            // v38.7.2：趁卷首导览/墨晕展卷期间（此时仍在开局首日且未推演）在后台静默落盘纯净首日剧本快照，
+            // 彻底修复此前等待 6 秒且要求 !playing 导致玩家一进图点开始便永不缓存的问题。
+            let openingDay = self.state?.day ?? 0
+            let shouldCacheSnapshot = !ShotTour.on && !loadedFromScenarioCache && scenarioCacheKey != nil
+            if shouldCacheSnapshot, let key = scenarioCacheKey, self.remoteAddress == nil {
+                Task { @MainActor [weak self] in
+                    guard let self, self.worldEpoch == epoch, self.remoteAddress == nil else { return }
+                    guard !self.playing, (self.state?.day ?? openingDay) == openingDay else { return }
+                    if let snapData = await self.native.save() {
+                        guard self.worldEpoch == epoch, (self.state?.day ?? openingDay) == openingDay else { return }
+                        ScenarioSnapshotCache.storeAsync(key: key, rawSaveData: snapData)
+                    }
+                }
+            }
             // v24.0.0 加载前完整展示「副本卷首导览」：若非 CI 巡览且有副本导览卡片，先展示就绪状态，支持随时轻触「启卷展图」或 5 秒后自动墨晕展卷！
             if !ShotTour.on, launchingBackdrop != nil {
                 launchStore.readyToEnter = true
@@ -1874,9 +1882,7 @@ import LieguojiCore
             controller.interactive = true
             controller.wakeForPlay(clearModal: true)
             ensureCloudConnectedNow()
-            // v24.0.0 根治开局 1.5s 双次 66MB 序列化堵死「开始」按钮：
-            // 延后至开局 6 秒且仅在非推演态执行**单次**压缩落盘并复用同一份 Data 给快照缓存与主存档，0ms 绝不抢占玩家首次点击「开始」！
-            let shouldCacheSnapshot = !loadedFromScenarioCache && scenarioCacheKey != nil
+            // 开局 6 秒后静默补写主存档；首日剧本快照已于展卷阶段提前异步落盘，若仍处首日未命中则顺带兜底。
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 6_000_000_000)
                 guard let self, self.worldEpoch == epoch, self.phase == .playing else { return }
@@ -1885,7 +1891,9 @@ import LieguojiCore
                 guard !self.playing else { return }
                 if let snapData = await self.native.save() {
                     guard self.worldEpoch == epoch, self.phase == .playing else { return }
-                    if shouldCacheSnapshot, let key = scenarioCacheKey {
+                    if shouldCacheSnapshot, let key = scenarioCacheKey,
+                       (self.state?.day ?? openingDay) == openingDay,
+                       !ScenarioSnapshotCache.exists(key: key) {
                         ScenarioSnapshotCache.storeAsync(key: key, rawSaveData: snapData)
                     }
                     let url = Self.saveURL, card = Self.currentCardURL, info = self.currentCard()

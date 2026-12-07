@@ -226,7 +226,11 @@ public final class ForceBridge {
         let result = ContactMotion(graph: graph).contacts(forces(r), contacts(r), rules(r))
         r.forceContacts.pairs = .array(result.contacts.map(Self.json))
         for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" && a.status.asString != "retreating" {
-            a.status = JS.str(result.held.contains("[\"army\",\"\(a.id.asString)\"]") ? "fighting" : "idle")
+            if result.held.contains("[\"army\",\"\(a.id.asString)\"]") {
+                a.status = JS.str("fighting")
+            } else if a.status.asString == "fighting" {
+                a.status = JS.str("idle")
+            }
         }
     }
 }

@@ -700,7 +700,6 @@ actor NativeHost {
         if let matched = EndpointDirectory.routeIdentifier(for: address) { return matched }
         let lower = address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if lower == "lan" || transport.contains("局域网") { return "lan-udp" }
-        if lower == "relay" || transport.contains("云端") { return "cf-relay" }
         if lower.hasSuffix(":443") { return "tencent-443" }
         if lower.hasSuffix(":8443") { return "tencent-8443" }
         if lower.hasSuffix(":8765") { return "tencent-8765" }

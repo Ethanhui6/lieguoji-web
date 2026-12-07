@@ -103,17 +103,16 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "38.4.0"
-DEFAULT_LATEST_BUILD = 256
+DEFAULT_LATEST_VERSION = "38.7.2"
+DEFAULT_LATEST_BUILD = 271
 DEFAULT_RELEASE_NOTES: list[str] = [
-    "【流畅与不卡顿】汇总 38.3.1 至 38.3.9 多核极速推演总成：多支军团同时调兵的陆上寻路正式改为多核并行计算，百团大战、高倍速推进与大地图百年长局更丝滑、不卡顿。",
-    "【后勤与海贸算得更快更准】后勤补给网、领海海峡与海陆商路全部改为随领土、战局、港口和舰队真实变化精准触发，平静年份不再空耗手机电量，一旦破城封港或开战立刻实时响应。",
-    "【月结与战区行军去顿挫】彻底理顺月末各国大账结算、和平期行军相遇判断、行军预估与集团军编制汇总，消除月底瞬间卡一下和长局偶发掉帧。",
-    "【联机与长局更稳】同步升级联机版本协议并全面加固长期推演内存上限控制，确保多核与单核推演结果严格一致、云端与本机体验无缝衔接。",
+    "【流畅与不卡顿】修复历史剧本开局 6 秒内点开始导致永远无法写入快速重开快照的问题，再次游玩同一剧本可真正秒开。",
+    "【问题修复】修复一键战争规则预设漏掉战斗烈度的问题；统一标题页、菜单页与选图页的缩略图缓存；对齐云端默认直连端口与军团数量上限，防止刷出过多零散小军。",
+    "【问题修复】修正盛唐、战国、三国、宋金与日本战国推演多年后的年号顺延，不再出现超长在位年号。",
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
-    "version": 41,
+    "version": 42,
     "notice": "",
     "computeHost": COMPUTE_HOST,
     "assetCDNBase": ASSET_CDN_BASE,
@@ -141,9 +140,9 @@ DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
         "wearySpan": 24,
         "warRestMonths": 2,
         "warEagerness": 3.4,
-        "armiesPerProvince": 2.2,
-        "armiesAtHome": 3,
-        "armyCap": 900,
+        "armiesPerProvince": 0.9,
+        "armiesAtHome": 2,
+        "armyCap": 360,
         "navyAttackShare": 0.6,
         "openingShips": 3,
         "rebelMinProvinces": 24,

@@ -329,50 +329,88 @@ public enum HistoricalDepthV176 {
         guard let sid = scenarioId else { return base }
         switch sid {
         case "zhanguo_260bce":
-            let regnal = max(1, 47 + (year - (-260)))
-            return "\(base)·秦昭襄王\(regnal)年"
+            if year <= -251 {
+                let regnal = max(1, 47 + (year - (-260)))
+                return "\(base)·秦昭襄王\(regnal)年"
+            } else if year == -250 {
+                return "\(base)·秦孝文王1年"
+            } else if year <= -247 {
+                return "\(base)·秦庄襄王\(year - (-250))年"
+            } else if year <= -222 {
+                return "\(base)·秦王政\(year - (-247))年"
+            } else if year <= -210 {
+                return "\(base)·秦始皇\(26 + (year - (-221)))年"
+            } else {
+                return base
+            }
         case "sanguo_208":
             if year < 220 {
                 let n = max(1, 13 + (year - 208))
                 return "\(base)·汉建安\(n)年"
+            } else if year <= 226 {
+                return "\(base)·黄初\(year - 219)年"
+            } else if year <= 232 {
+                return "\(base)·太和\(year - 226)年"
+            } else if year <= 236 {
+                return "\(base)·青龙\(year - 232)年"
+            } else if year <= 239 {
+                return "\(base)·景初\(year - 236)年"
             } else {
-                let n = max(1, 1 + (year - 220))
-                return "\(base)·黄初\(n)年"
+                return base
             }
         case "tang_755":
             if year <= 755 {
                 return "\(base)·唐天宝十四载"
-            } else if year < 758 {
-                let n = max(1, year - 755)
-                return "\(base)·唐至德\(n)载"
-            } else if year < 763 {
-                let n = max(1, year - 757)
-                return "\(base)·唐乾元\(n)年"
+            } else if year <= 757 {
+                return "\(base)·唐至德\(year - 755)载"
+            } else if year <= 759 {
+                return "\(base)·唐乾元\(year - 757)年"
+            } else if year <= 761 {
+                return "\(base)·唐上元\(year - 759)年"
+            } else if year == 762 {
+                return "\(base)·唐宝应1年"
+            } else if year <= 764 {
+                return "\(base)·唐广德\(year - 762)年"
+            } else if year == 765 {
+                return "\(base)·唐永泰1年"
+            } else if year <= 779 {
+                return "\(base)·唐大历\(year - 765)年"
+            } else if year <= 783 {
+                return "\(base)·唐建中\(year - 779)年"
             } else {
-                let n = max(1, year - 762)
-                return "\(base)·唐广德\(n)年"
+                return base
             }
         case "song_jin_1142":
             if year < 1163 {
                 let n = max(1, 12 + (year - 1142))
                 return "\(base)·宋绍兴\(n)年"
-            } else if year < 1190 {
-                let n = max(1, year - 1162)
-                return "\(base)·宋隆兴/乾道\(n)年"
+            } else if year <= 1164 {
+                return "\(base)·宋隆兴\(year - 1162)年"
+            } else if year <= 1173 {
+                return "\(base)·宋乾道\(year - 1164)年"
+            } else if year <= 1189 {
+                return "\(base)·宋淳熙\(year - 1173)年"
+            } else if year <= 1194 {
+                return "\(base)·宋绍熙\(year - 1189)年"
+            } else if year <= 1200 {
+                return "\(base)·宋庆元\(year - 1194)年"
             } else {
-                let n = max(1, year - 1189)
-                return "\(base)·宋庆元\(n)年"
+                return base
             }
         case "sengoku_1560":
             if year < 1570 {
                 let n = max(1, 3 + (year - 1560))
                 return "\(base)·永禄\(n)年"
             } else if year < 1573 {
-                let n = max(1, year - 1569)
-                return "\(base)·元龟\(n)年"
+                return "\(base)·元龟\(year - 1569)年"
+            } else if year <= 1591 {
+                return "\(base)·天正\(year - 1572)年"
+            } else if year <= 1595 {
+                return "\(base)·文禄\(year - 1591)年"
+            } else if year <= 1614 {
+                return "\(base)·庆长\(year - 1595)年"
             } else {
-                let n = max(1, year - 1572)
-                return "\(base)·天正\(n)年"
+                return base
             }
         case "napoleon_1812":
             let n = max(1, 8 + (year - 1812))

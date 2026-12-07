@@ -35,13 +35,7 @@ struct WarRuleSettings: View {
                     ForEach(MotionSmoothingV178.WarRulePreset.allCases) { preset in
                         Button {
                             GameFeel.shared.tap()
-                            let warPct = Int((preset.warRate * 100.0).rounded())
-                            let dmgPct = Int((preset.damageRate * 100.0).rounded())
-                            change("war", warPct)
-                            change("damage", dmgPct)
-                            if let model {
-                                Task { await model.setHistoricalFreedom(preset.historicalFreedom) }
-                            }
+                            applyPreset(preset)
                         } label: {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(preset.title).font(Theme.serif(14.5)).foregroundStyle(Theme.ink)
@@ -96,6 +90,35 @@ struct WarRuleSettings: View {
             rates = current
         } else {
             rates = NewWorldWarRules.values
+        }
+    }
+
+    private func applyPreset(_ preset: MotionSmoothingV178.WarRulePreset) {
+        guard !writing else { return }
+        let warPct = Int((preset.warRate * 100.0).rounded())
+        let dmgPct = Int((preset.damageRate * 100.0).rounded())
+        if let model {
+            writing = true
+            issue = nil
+            Task {
+                defer { writing = false }
+                if let err = await model.setWorldRule("war", Double(warPct)) {
+                    issue = err
+                    return
+                }
+                rates?["war"] = warPct
+                if let err = await model.setWorldRule("damage", Double(dmgPct)) {
+                    issue = err
+                    return
+                }
+                rates?["damage"] = dmgPct
+                await model.setHistoricalFreedom(preset.historicalFreedom)
+            }
+        } else {
+            NewWorldWarRules.set("war", to: warPct)
+            NewWorldWarRules.set("damage", to: dmgPct)
+            rates?["war"] = warPct
+            rates?["damage"] = dmgPct
         }
     }
 

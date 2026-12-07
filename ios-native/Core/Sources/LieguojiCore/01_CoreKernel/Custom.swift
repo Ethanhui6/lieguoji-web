@@ -1053,6 +1053,7 @@ extension NativeEngine {
     }
 
     public func enableAppRules() {
+        let wasAlreadyApp = !run.regimes.isNull && run.regimes.enabled.isTruthy
         Regimes.enable(run)
         let r = run
         UnitKinds.enabled = true
@@ -1062,9 +1063,12 @@ extension NativeEngine {
         Regimes.registerCustomCultures(r)
         NameVariety.apply(r)
         NationColors.apply(r)
-        Armies.bridge?.reconcileContacts(r)  // Drop obsolete province-wide contacts before the first volley.
+        // 仅在首次将经典局切入 App 规则时清理旧版全州接敌；重开已启用 App 规则的存档时绝不重置进行中的接敌与行军状态！
+        if !wasAlreadyApp {
+            Armies.bridge?.reconcileContacts(r)  // Drop obsolete province-wide contacts before the first volley.
+        }
         // 推演帧长 (Tuning.frameTicks): set at a day's start, so every day is a whole number of frames.
-        if !r.frameLoop.isNull && r.clock.tick.asInt % 120 == 0 { r.frameLoop.ticks = JS(Tuning.current.frameTicks) }
+        if !wasAlreadyApp && !r.frameLoop.isNull && r.clock.tick.asInt % 120 == 0 { r.frameLoop.ticks = JS(Tuning.current.frameTicks) }
         // Once per world: the opening fleets sail with three ships (one ship of forty hands made sea
         // battles all but invisible); hull, crew and stores follow.
         if !r.regimes.isNull && !r.regimes.navyMustered.isTruthy {

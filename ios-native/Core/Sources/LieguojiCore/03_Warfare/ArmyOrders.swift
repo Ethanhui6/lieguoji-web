@@ -10,7 +10,16 @@ public enum ArmyOrders {
     final class WeakRun { weak var ref: JS?; init(_ r: JS) { self.ref = r } }
     final class WeakBridge { weak var ref: ForceBridge?; init(_ b: ForceBridge) { self.ref = b } }
     private static var warPlanCache: (weakRun: WeakRun, dayBucket: Int, byNation: [String: (sig: String, plan: [String: WarCouncil.Duty])])?
-    public static func clearWarPlanCache() { warPlanCache = nil }
+    public static func clearWarPlanCache() {
+        warPlanCache = nil
+        lastResolve = nil
+        engagedCache = nil
+        embarkPortCache = nil
+        traverseTableCache = nil
+        cityProvIdxCache = nil
+        embarkCache = nil
+        portCache = nil
+    }
     private static func encodeDuty(_ d: WarCouncil.Duty) -> String {
         switch d {
         case .defend(let p): return "d:\(p)"

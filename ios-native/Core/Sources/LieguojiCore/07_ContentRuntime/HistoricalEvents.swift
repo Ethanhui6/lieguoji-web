@@ -586,11 +586,15 @@ public enum HistoricalEvents {
             }
             guard dateReached else { continue }
 
-            // 月度节流：编年背景事件每月最多 2 条，总事件每月平滑封顶（首日危机序幕 `minDay <= 10` 不受月度节流阻塞）
+            // 月度节流：交互弹窗模式（decide）严格按月封顶并每日至多 1 条，避免连环弹窗刷屏；
+            // 自动推演模式（顶部非阻塞快报）保留单日最多 2 条平滑节奏，且不阻断跨月跳转后的逾期史实事件补发。
             let isPrologue = (ev.minDay <= 10 && ev.triggerYear == scenarioStartYear && ev.triggerMonth <= scenarioStartMonth)
-            if !isPrologue {
+            let isOverdueBacklog = (ev.triggerYear * 12 + ev.triggerMonth) < (monthKey - 1)
+            if !isPrologue && isInteractiveMode {
                 if monthTotal >= maxMonthTotal { break }
                 if !hasSituationGate && ev.requiresEvent == nil && monthChronicle >= maxMonthChronicle { continue }
+            } else if !isPrologue && !isInteractiveMode && !isOverdueBacklog && firedThisTick >= 2 {
+                break
             }
 
             guard let actorNid = nationId(r, specId: ev.actorSpecId), Vassals.alive(r, actorNid) else { continue }

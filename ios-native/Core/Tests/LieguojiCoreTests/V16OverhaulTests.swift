@@ -91,15 +91,16 @@ final class V16OverhaulTests: XCTestCase {
         let r = eng.run
         XCTAssertEqual(HistoricalEvents.eventControlMode(r), "decide")
 
+        // v38.7.9 起 ww2_eve_1936 从真实历史 1936 年 1 月 1 日启程，莱茵兰进军按史实于 1936 年 3 月（约第 60 日）触发
         var modal: HistoricalEvents.PendingModal? = nil
-        for _ in 0..<25 {
+        for _ in 0..<75 {
             eng.advance(days: 1)
             if let m = HistoricalEvents.pendingModal(r) {
                 modal = m
                 break
             }
         }
-        XCTAssertNotNil(modal, "亲手抉择模式下推进 25 日内应弹出首个可交互历史事件（莱茵兰进军）")
+        XCTAssertNotNil(modal, "亲手抉择模式下推进至 1936 年 3 月（75 日内）应弹出首个可交互历史事件（莱茵兰进军）")
         XCTAssertEqual(modal?.resolved, false, "亲手抉择模式下事件绝不能静默自动生效，必须交由玩家选择史实或架空分支")
         XCTAssertGreaterThanOrEqual(modal?.choices.count ?? 0, 2, "交互事件弹窗应完整提供史实与架空选项")
 

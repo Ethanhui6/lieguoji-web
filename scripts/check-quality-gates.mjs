@@ -555,8 +555,15 @@ function checkContentPacks() {
       if (typeof entry.v23EventCount === 'number' && v23.length !== entry.v23EventCount) {
         fail('lgcp', `${entry.file} v23EventCount 不匹配: actual=${v23.length}, manifest=${entry.v23EventCount}`);
       }
+      const eventArtDir = path.join(ROOT, 'ios-native/Resources/EventArt');
       for (const ev of [...core, ...v23]) {
         const eid = ev.id ?? 'unknown';
+        if (typeof ev.illustration === 'string' && ev.illustration.length > 0) {
+          const artPath = path.join(eventArtDir, `${ev.illustration}.jpg`);
+          if (!fs.existsSync(artPath)) {
+            fail('event-art', `${entry.file}:${eid} 引用了未打包的事件配图: EventArt/${ev.illustration}.jpg`);
+          }
+        }
         if (typeof ev.title === 'string') checkForbiddenText(`${entry.file}:${eid}.title`, ev.title);
         if (typeof ev.description === 'string') checkForbiddenText(`${entry.file}:${eid}.description`, ev.description);
         if (typeof ev.summary === 'string') checkForbiddenText(`${entry.file}:${eid}.summary`, ev.summary);

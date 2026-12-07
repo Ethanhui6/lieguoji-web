@@ -80,7 +80,9 @@ extension Session {
         Rebellion.clearCache()
         Daily.clearFrameCaches()
         ArmyOrders.clearWarPlanCache()
-        ArmyOrders.portCache = nil
+        ArmyAutonomy.troopMemo = nil
+        Regimes.gritCache = nil
+        SovereignAI.endMonth()
         NationalSpirits.clearCache()
         Offices.clearCache()
     }

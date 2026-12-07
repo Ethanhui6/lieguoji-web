@@ -305,6 +305,7 @@ function bakeScenarioMask(sc, bm, grid, cities) {
   const cellWeight = new Float64Array(n).fill(1.0);
 
   // 先锁定各国都城，保证每国至少拥有唯一陆地核心格
+  const enclaveNations = new Set();
   for (let ni = 0; ni < sc.nations.length; ni += 1) {
     const nat = sc.nations[ni];
     const cp = project(nat.capLon, nat.capLat);
@@ -313,7 +314,8 @@ function bakeScenarioMask(sc, bm, grid, cities) {
     if (c < 0) continue;
     lockedCap.add(c);
     const isEnclave = nat.anchors.length === 0 && COMPACT_ENCLAVES.has(nat.capName);
-    const w = isEnclave ? 0.58 : 1.45;
+    if (isEnclave) enclaveNations.add(ni);
+    const w = isEnclave ? 0.28 : 1.45;
     bestDist[c] = 0;
     owner[c] = ni;
     cellWeight[c] = w;
@@ -335,11 +337,13 @@ function bakeScenarioMask(sc, bm, grid, cities) {
     }
   }
 
-  // 多源地形阻隔测地线 Dijkstra（山脊最高 3.1× 阻力、跨海 8.0× + 渡海惩罚）
+  // 多源地形阻隔测地线 Dijkstra（山脊最高 3.1× 阻力、跨海 8.0× + 渡海惩罚；飞地城邦严格限制扩张半径防吞并周边行省）
   const seaHopPenalty = minDim * 0.045;
+  const enclaveMaxDist = minDim * 0.026;
   while (heap.size > 0) {
     const { d, c, o } = heap.pop();
     if (d > bestDist[c] + 1e-9) continue;
+    if (enclaveNations.has(o) && d >= enclaveMaxDist) continue;
     const wSeed = cellWeight[c];
     const hc = h[c];
     const isLandC = hc >= 20;
@@ -366,7 +370,8 @@ function bakeScenarioMask(sc, bm, grid, cities) {
         mult = 5.5;
         extra = seaHopPenalty;
       }
-      const nd = d + (step * mult + extra) / Math.max(0.5, wSeed);
+      const nd = d + (step * mult + extra) / Math.max(0.25, wSeed);
+      if (enclaveNations.has(o) && nd > enclaveMaxDist) continue;
       if (nd < bestDist[nb]) {
         bestDist[nb] = nd;
         owner[nb] = o;
@@ -439,6 +444,32 @@ function bakeScenarioMask(sc, bm, grid, cities) {
           counts[ni] += 1;
         }
         queue.push(nb);
+      }
+    }
+  }
+
+  // v38.8.1：世界全图剧本（如 coldwar_1950）保留真实极地冰原、格陵兰腹地与撒哈拉无人区（-2），绝不覆盖任何都城或压低小国保底格数
+  if (sc.id === 'coldwar_1950' && bm.name === 'world') {
+    const cosScale = 0.86;
+    const spanX = Math.max(1e-6, (bm.lonMax - bm.lonMin) * cosScale);
+    const spanY = Math.max(1e-6, bm.latMax - bm.latMin);
+    const availW = Math.max(1, width - width * bm.pad * 2);
+    const availH = Math.max(1, height - height * bm.pad * 2);
+    const scScale = Math.min(availW / spanX, availH / spanY);
+    const originX = (width - spanX * scScale) * 0.5;
+    const originY = (height - spanY * scScale) * 0.5;
+    for (let i = 0; i < n; i += 1) {
+      if (h[i] < 20 || lockedCap.has(i)) continue;
+      const cur = smoothed[i];
+      if (cur < 0 || counts[cur] <= minNationCells + 24) continue;
+      const lon = bm.lonMin + (px[i] - originX) / (cosScale * scScale);
+      const lat = bm.latMax - (py[i] - originY) / scScale;
+      const isArcticOrAntarctic = lat >= 68.5 || lat <= -56.0;
+      const isGreenlandIce = lon >= -58 && lon <= -16 && lat >= 61.5;
+      const isDeepSahara = lon >= -6 && lon <= 25 && lat >= 18.5 && lat <= 26.5;
+      if (isArcticOrAntarctic || isGreenlandIce || isDeepSahara) {
+        smoothed[i] = -2;
+        counts[cur] -= 1;
       }
     }
   }

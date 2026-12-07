@@ -806,23 +806,10 @@ public struct TravelGraph: Sendable {
                 routesPrev = routesCurrent
                 routesCurrent.removeAll(keepingCapacity: true)
             }
+            // v38.8.1：仅缓存精确 `(start, end, policyHash, flags)` 真实结果；禁止写入基于 `val.cost * frac` 估算与父走廊切片的后缀子路径，
+            // 确保热缓存持续推演与冷缓存读档重算 100% 参照透明、零路径/代价漂移。
+            _ = indexSuffixes
             routesCurrent[key] = CachedRoute(value: value)
-            if indexSuffixes, let val = value, val.nodes.count >= 6 {
-                // 后缀子路径复用：沿长行军路线每 4 格登记子路径，后继同路纵队 O(1) 零搜索直取！
-                let n = val.nodes.count
-                let totalSteps = Double(max(1, n - 1))
-                var i = 4
-                var added = 0
-                while i + 2 < n && added < 4 {
-                    let subKey = RouteKey(start: val.nodes[i], end: key.end, policyHash: key.policyHash, flags: key.flags)
-                    if routesCurrent[subKey] == nil && routesPrev[subKey] == nil {
-                        let frac = Double(n - 1 - i) / totalSteps
-                        routesCurrent[subKey] = CachedRoute(value: (Array(val.nodes[i..<n]), val.cost * frac))
-                        added += 1
-                    }
-                    i += 4
-                }
-            }
         }
 
         func storeRoute(_ key: RouteKey, value: (nodes: [Int], cost: Double)?, indexSuffixes: Bool = false) {

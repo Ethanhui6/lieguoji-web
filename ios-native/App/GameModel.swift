@@ -1142,6 +1142,8 @@ import LieguojiCore
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.nationInfoCache.removeAll(keepingCapacity: false)
+                self?.nationalSpiritsCache.removeAll(keepingCapacity: false)
+                self?.financeInfoCache.removeAll(keepingCapacity: false)
                 MapTileStreamer.shared.clearGPUCache()
                 UnitArt.clearCache()
                 MapLabelsView.clearImages()
@@ -4055,6 +4057,7 @@ import LieguojiCore
     /// v16.1.0：将全部 71 处玩家指令回包的大体积 GameState JSON 解码移出 @MainActor 后台线程，彻底消除下令/宣战/划疆/颁诏瞬间的 15–50ms 主线程卡顿！
     func finish(_ result: (ok: Bool, reason: String, state: Data?)) async -> String? {
         nationInfoCache.removeAll(keepingCapacity: true)
+        financeInfoCache.removeAll(keepingCapacity: true)
         if let data = result.state, let next = await Self.decode(GameState.self, from: data) {
             apply(next)
             if pageOpen { forcePublishForAction() }
@@ -4065,6 +4068,8 @@ import LieguojiCore
     /// v38.6.4 沙盘敕令/MOD 包修改 `NativeHost` 后立即刷新主界面状态与地图颜色缓存。
     func refreshLiveStateAfterSandboxEdit() async {
         nationInfoCache.removeAll(keepingCapacity: true)
+        nationalSpiritsCache.removeAll(keepingCapacity: true)
+        financeInfoCache.removeAll(keepingCapacity: true)
         if let data = await native.state(), let next = await Self.decode(GameState.self, from: data) {
             apply(next)
             if pageOpen { forcePublishForAction() }
@@ -4102,5 +4107,6 @@ import LieguojiCore
     let baseCulture = Names.culture, baseReligion = Names.religion, baseCultureIds = Names.cultureIds
     var nationInfoCache: [String: (day: Int, info: NationInfo)] = [:]
     var nationalSpiritsCache: [String: (day: Int, snap: NationalSpirits.NationSpiritsSnapshot)] = [:]
+    var financeInfoCache: [String: (day: Int, overview: FinanceOverview)] = [:]
     var prefetchingNations: Set<String> = []
 }

@@ -27,21 +27,26 @@ struct NationCommandDeckView: View {
         ("civilian", "民生"), ("balanced", "均衡"), ("war", "战时"), ("total", "总动员"),
     ]
 
+    private var activeFinance: FinanceOverview? {
+        finance ?? model.cachedFinanceInfo(nationIndex)
+    }
+
     var body: some View {
+        let curFinance = activeFinance
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Text("一屏治国总台")
                     .font(Theme.section)
                     .foregroundStyle(Theme.ink)
                 Spacer(minLength: 4)
-                if let rating = finance?.creditRating, !rating.isEmpty {
+                if let rating = curFinance?.creditRating, !rating.isEmpty {
                     PaperTag(
                         text: "信用 \(rating)",
                         color: (rating == "D" || rating == "CCC" || rating == "B") ? Theme.seal : Theme.jade,
                         size: 10
                     )
                 }
-                if let sea = finance?.seaControlPct, sea > 0 {
+                if let sea = curFinance?.seaControlPct, sea > 0 {
                     PaperTag(text: "制海 \(sea)%", color: Theme.jade, size: 10)
                 }
             }
@@ -70,6 +75,10 @@ struct NationCommandDeckView: View {
         )
         .padding(.horizontal, 16)
         .task(id: "\(nationIndex)-\(day / 15)") {
+            if let exact = model.cachedFinanceInfo(nationIndex, maxAgeDays: 0) {
+                if finance == nil { finance = exact }
+                return
+            }
             finance = await model.financeInfo(nationIndex)
         }
     }
@@ -109,7 +118,7 @@ struct NationCommandDeckView: View {
                 Text("税制").font(Theme.caption).foregroundStyle(Theme.ink2).frame(width: 32, alignment: .leading)
                 ForEach(taxOptions.indices, id: \.self) { i in
                     let item = taxOptions[i]
-                    let on = (finance?.policy == item.key)
+                    let on = (activeFinance?.policy == item.key)
                     quickPill(title: item.title, active: on, groupNS: taxNS, matchId: "taxSel") {
                         await applyTax(item.key, label: item.title)
                     }
@@ -119,13 +128,13 @@ struct NationCommandDeckView: View {
                 Text("工业").font(Theme.caption).foregroundStyle(Theme.ink2).frame(width: 32, alignment: .leading)
                 ForEach(indOptions.indices, id: \.self) { i in
                     let item = indOptions[i]
-                    let on = ((finance?.industrialMode ?? "balanced") == item.key)
+                    let on = ((activeFinance?.industrialMode ?? "balanced") == item.key)
                     quickPill(title: item.title, active: on, groupNS: indNS, matchId: "indSel") {
                         await applyIndustrial(item.key, label: item.title)
                     }
                 }
             }
-            if let mob = finance?.mobilizationPct, let eff = finance?.workforceEff {
+            if let mob = activeFinance?.mobilizationPct, let eff = activeFinance?.workforceEff {
                 let effColor = eff < 0.85 ? Theme.seal : Theme.ink2
                 HStack(spacing: 4) {
                     Text("兵役占劳力").font(Theme.caption).foregroundStyle(effColor)
@@ -147,7 +156,7 @@ struct NationCommandDeckView: View {
 
     @ViewBuilder
     private var financeMaritimeDeck: some View {
-        if let f = finance {
+        if let f = activeFinance {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     metricChip(title: "国库", value: Names.wan(Int(f.gold)), accent: f.gold < 0 ? Theme.seal : Theme.ink)

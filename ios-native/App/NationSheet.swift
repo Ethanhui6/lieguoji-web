@@ -227,13 +227,24 @@ struct NationSheet: View {
                     tab = .military
                     confirmNukeProvince = pending.province
                 }
-                if !bodyReady { bodyReady = true }
+                if !bodyReady {
+                    if ShotTour.on || model.cachedNationInfo(nation) != nil {
+                        bodyReady = true
+                    } else {
+                        Task { @MainActor in
+                            await Task.yield()
+                            bodyReady = true
+                        }
+                    }
+                }
                 // v16.1.0/v26.0.0：延后 0.36s（待抽屉弹簧完全落稳后）再触发地图外交着色/加粗边线与飞镜（可随关闭自动取消），彻底消除打开国家抽屉的掉帧抖动！
                 appearWorkTask?.cancel()
                 appearWorkTask = Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 360_000_000)
                     guard !Task.isCancelled else { return }
-                    model.controller.relationsNation = nation
+                    if model.controller.relationsNation != nation {
+                        model.controller.relationsNation = nation
+                    }
                     let nextRel = relationColors()
                     if !nextRel.isEmpty && model.controller.relations != nextRel {
                         model.controller.relations = nextRel
@@ -566,7 +577,7 @@ struct NationSheet: View {
             return "四境承平 · 拥兵 \(Names.wan(sNat.troops))\(navy)"
         }()
 
-        LazyVStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             if let sub = overviewSub {
                 EditorialSubPageBar(parentTitle: "概览", title: sub.title) {
                     withAnimation(Motion.tap) { overviewSub = nil }

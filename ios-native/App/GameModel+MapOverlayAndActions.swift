@@ -508,8 +508,21 @@ extension GameModel {
         return (await Self.decode([StatisticsRow].self, from: data)) ?? []
     }
 
+    func cachedFinanceInfo(_ index: Int, maxAgeDays: Int = 15) -> FinanceOverview? {
+        let key = "\(controller.worldRevision)-\(index)"
+        guard let hit = financeInfoCache[key] else { return nil }
+        let curDay = state?.day ?? hit.day
+        return abs(curDay - hit.day) <= maxAgeDays ? hit.overview : nil
+    }
+
     func financeInfo(_ index: Int) async -> FinanceOverview? {
-        await query(FinanceOverview.self) { await native.financeInfo(index) }
+        let rev = controller.worldRevision
+        let fetched = await query(FinanceOverview.self) { await native.financeInfo(index) }
+        if let fetched, controller.worldRevision == rev {
+            if financeInfoCache.count > 24 { financeInfoCache.removeAll(keepingCapacity: true) }
+            financeInfoCache["\(rev)-\(index)"] = (day: state?.day ?? 0, overview: fetched)
+        }
+        return fetched
     }
     func changeDebt(_ n: Int, borrow: Bool) async -> String? { await finish(native.changeDebt(n, borrow: borrow)) }
     func changeCorruption(_ n: Int, lower: Bool) async -> String? { await finish(native.changeCorruption(n, lower: lower)) }
@@ -566,7 +579,7 @@ extension GameModel {
 
     func prefetchNationInfo(_ index: Int) {
         guard index >= 0 else { return }
-        if cachedNationInfo(index) != nil && cachedNationalSpirits(index) != nil { return }
+        if cachedNationInfo(index) != nil && cachedNationalSpirits(index) != nil && cachedFinanceInfo(index) != nil { return }
         let key = "\(controller.worldRevision)-\(index)"
         guard !prefetchingNations.contains(key) else { return }
         prefetchingNations.insert(key)
@@ -574,7 +587,8 @@ extension GameModel {
             guard let self else { return }
             async let iTask = self.nationInfo(index)
             async let sTask = self.nationalSpirits(index)
-            _ = await (iTask, sTask)
+            async let fTask = self.financeInfo(index)
+            _ = await (iTask, sTask, fTask)
             self.prefetchingNations.remove(key)
         }
     }

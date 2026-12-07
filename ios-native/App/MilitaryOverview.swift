@@ -566,11 +566,22 @@ private struct MilitaryDoctrineQuickCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 InkIcon(glyph: .military, size: 14, weight: 1.8).foregroundStyle(Theme.seal)
-                Text("军事学说 · 战场战术切换").font(Theme.serif(14.5)).foregroundStyle(Theme.ink)
-                Spacer()
-                Text(eraSubtitle).font(Theme.caption).foregroundStyle(Theme.ink2)
+                Text("军事学说 · 战术切换")
+                    .font(Theme.serif(14.5))
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+                Spacer(minLength: 6)
+                Text(eraSubtitle)
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            let cols = [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)]
+            let threeCol = specs.count == 3
+            let cols = threeCol
+                ? [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
+                : [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)]
             LazyVGrid(columns: cols, spacing: 7) {
                 ForEach(specs, id: \.id) { sp in
                     let on = selectedId == sp.id.rawValue
@@ -585,25 +596,27 @@ private struct MilitaryDoctrineQuickCard: View {
                             onToast?(err ?? "已切换军事学说：\(sp.name)")
                         }
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: threeCol ? 3 : 6) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(sp.shortTag)
-                                    .font(Theme.serif(13))
+                                    .font(Theme.serif(threeCol ? 12.6 : 13))
                                     .foregroundStyle(on ? Theme.paperLight : Theme.ink)
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.82)
-                                Text("速×\(String(format: "%.2f", sp.marchSpeedMult)) · 攻+\(Int(sp.attackBonusPct))%")
-                                    .font(Theme.numeral(10.8))
+                                    .minimumScaleFactor(0.76)
+                                Text(threeCol
+                                     ? "×\(String(format: "%.2f", sp.marchSpeedMult)) 攻+\(Int(sp.attackBonusPct))%"
+                                     : "速×\(String(format: "%.2f", sp.marchSpeedMult)) · 攻+\(Int(sp.attackBonusPct))%")
+                                    .font(Theme.numeral(threeCol ? 10.2 : 10.8))
                                     .foregroundStyle(on ? Theme.paperLight.opacity(0.90) : Theme.ink2)
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
+                                    .minimumScaleFactor(0.74)
                             }
                             Spacer(minLength: 0)
                             if on {
-                                Circle().fill(Theme.paperLight).frame(width: 5, height: 5)
+                                Circle().fill(Theme.paperLight).frame(width: 4.5, height: 4.5)
                             }
                         }
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, threeCol ? 8 : 10)
                         .padding(.vertical, 7)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))

@@ -146,7 +146,7 @@ struct MenuSheet: View {
 
                 SectionLabel("世局工具")
                 Group2 {
-                    Button { GameFeel.shared.tap(); workshopOpen = true } label: { MenuRow(symbol: "wand.and.stars", title: "沙盘与工坊（天命·兵种·大区·MOD·年表）") }.buttonStyle(.plain)
+                    Button { GameFeel.shared.tap(); workshopOpen = true } label: { MenuRow(symbol: "wand.and.stars", title: "沙盘与工坊 · 天命与 MOD") }.buttonStyle(.plain)
                     Divider2()
                     Button {
                         GameFeel.shared.tap()

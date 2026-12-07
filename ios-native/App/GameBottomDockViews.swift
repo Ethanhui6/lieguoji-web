@@ -18,6 +18,7 @@ struct GameBottomChrome: View {
     let show: (Panel) -> Void
     let say: (String) -> Void
     let onEntered: () -> Void
+    var onOpenArmyWheel: (() -> Void)? = nil
 
     private var showMicroDock: Bool {
         panel == nil && !model.replayActive && !hiddenByMode && (controller.selectedArmy != nil || controller.selectedFleet != nil)
@@ -63,7 +64,8 @@ struct GameBottomChrome: View {
                     trailSafe: trailSafe,
                     marchRetreat: $marchRetreat,
                     show: show,
-                    say: say
+                    say: say,
+                    onOpenArmyWheel: onOpenArmyWheel
                 )
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -97,6 +99,7 @@ struct GameTacticalMicroDock: View {
     @Binding var marchRetreat: Bool
     let show: (Panel) -> Void
     let say: (String) -> Void
+    var onOpenArmyWheel: (() -> Void)? = nil
 
     @State private var busy = false
 
@@ -218,6 +221,21 @@ struct GameTacticalMicroDock: View {
                     }
                 }
                 Spacer(minLength: 4)
+                if let onOpenArmyWheel {
+                    Button {
+                        GameFeel.shared.tap()
+                        onOpenArmyWheel()
+                    } label: {
+                        InkIcon(glyph: .compass, size: 13.5, weight: 1.75)
+                            .foregroundStyle(Theme.seal)
+                            .frame(width: 28, height: 28)
+                            .background(Theme.seal.opacity(0.10), in: Circle())
+                            .overlay(Circle().stroke(Theme.seal.opacity(0.35), lineWidth: 0.7))
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel("快捷军令轮盘")
+                }
+
                 Button {
                     GameFeel.shared.tap()
                     controller.marchingArmy = nil

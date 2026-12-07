@@ -1171,11 +1171,13 @@ struct ChronicleSheet: View {
                     Seal(text: "溯", size: 32)
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("山河回放 · 时光倒流")
+                    Text("山河回放")
                         .font(Theme.serif(16))
                         .foregroundStyle(Theme.ink)
                         .tracking(1.0)
-                    Text("纵览版图兴替 · 回溯历史节点")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                    Text("纵览版图兴替")
                         .font(Theme.caption)
                         .foregroundStyle(Theme.ink2)
                         .lineLimit(1)

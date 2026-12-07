@@ -619,6 +619,74 @@ private struct GameHudCanvas: View {
     let onEntered: () -> Void
     let onTourShow: (Panel?) -> Void
 
+    @State private var armyWheelOpen = false
+
+    private var armyWheelActions: [RadialWheelAction] {
+        guard controller.selectedArmy != nil,
+              let resolved = model.resolveArmy(id: controller.selectedArmyId, fallback: controller.selectedArmy) else {
+            return []
+        }
+        let idx = resolved.index
+        let a = resolved.army
+        let fighting = a.status == "fighting"
+        let marchingThis = controller.marchingArmy == idx && !marchRetreat
+        let retreatingThis = controller.marchingArmy == idx && marchRetreat
+        return [
+            RadialWheelAction(id: "march", title: "行军", glyph: .march, accent: marchingThis) {
+                guard !fighting else { say("交战中无法直接进军"); return }
+                if marchingThis {
+                    controller.marchingArmy = nil
+                } else {
+                    marchRetreat = false
+                    controller.marchingArmy = idx
+                    say("点选地图州郡即刻调兵")
+                }
+                model.refreshArmies()
+            },
+            RadialWheelAction(id: "retreat", title: "撤退", glyph: .retreat, accent: retreatingThis) {
+                if retreatingThis {
+                    controller.marchingArmy = nil
+                    marchRetreat = false
+                } else {
+                    marchRetreat = true
+                    controller.marchingArmy = idx
+                    say("点选撤退目标州郡（途中避战）")
+                }
+                model.refreshArmies()
+            },
+            RadialWheelAction(id: "hold", title: a.travel == "moving" ? "止步" : "驻守", glyph: .fortress) {
+                Task {
+                    if a.travel == "moving" {
+                        if let err = await model.order(army: idx, to: nil) { say(err) }
+                        else { say("\(a.name)已原地止步待命") }
+                    } else {
+                        let out = await model.armyAction("holdArmy", armyId: a.id)
+                        say(out.message)
+                    }
+                    controller.marchingArmy = nil
+                    marchRetreat = false
+                    model.refreshArmies()
+                }
+            },
+            RadialWheelAction(id: "focus", title: "聚焦", glyph: .locate) {
+                controller.fly(to: a.province)
+            },
+            RadialWheelAction(id: "nation", title: "国家", glyph: .nation) {
+                show(.nation(a.nation))
+            },
+            RadialWheelAction(id: "box", title: "协同", glyph: .command) {
+                let count = model.selectSameProvinceArmiesForRTS(province: a.province, nation: a.nation)
+                if count > 0 {
+                    controller.marchingArmy = nil
+                    say("已选中本州 \(count) 支友军，点选目标州郡协同进军")
+                } else {
+                    controller.boxSelecting = true
+                    say("在地图拖出方框选择多支军团")
+                }
+            },
+        ]
+    }
+
     var body: some View {
         Color.clear
             .statusBarHidden()
@@ -696,8 +764,23 @@ private struct GameHudCanvas: View {
                     tabMarker: tabMarker,
                     show: show,
                     say: say,
-                    onEntered: onEntered
+                    onEntered: onEntered,
+                    onOpenArmyWheel: {
+                        withAnimation(Motion.popupOpen) { armyWheelOpen.toggle() }
+                    }
                 )
+            }
+            .overlay {
+                if armyWheelOpen || !armyWheelActions.isEmpty {
+                    RadialActionWheel(actions: armyWheelActions, open: $armyWheelOpen)
+                        .allowsHitTesting(armyWheelOpen)
+                }
+            }
+            .onChange(of: controller.selectedArmy) { _, next in
+                if next == nil && armyWheelOpen { armyWheelOpen = false }
+            }
+            .onChange(of: panel) { _, next in
+                if next != nil && armyWheelOpen { armyWheelOpen = false }
             }
             .overlay(alignment: .leading) {
                 if landscape {

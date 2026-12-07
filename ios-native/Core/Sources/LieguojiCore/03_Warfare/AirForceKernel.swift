@@ -722,16 +722,24 @@ public enum AirForceKernel {
         nationId: String,
         targetProvinceId: String
     ) -> AirborneDropVerdict {
-        let year = Int((r.world.year.optionalNumber ?? Double(HistoricalEra.current(r).startYear)).rounded())
-        let era = HistoricalEra.from(year: year)
+        let era = HistoricalEra.current(r)
         guard isAirWarfareEnabled(era: era) else {
-            return validateAirborneDrop(era: era, airSuperiority: 0, transportAircraft: 0, targetDefenseLevel: 1)
+            return validateAirborneDrop(
+                era: era,
+                transportWings: [],
+                baseCoords: [:],
+                targetX: 0,
+                targetY: 0,
+                localAirSuperiority: 0,
+                defenderAALevel: 0,
+                techLevel: 1
+            )
         }
-        var targetXY: (Double, Double)? = nil
-        var provCenter = [String: (Double, Double)]()
+        var targetXY: (x: Double, y: Double)? = nil
+        var provCenter = [String: (x: Double, y: Double)]()
         for p in r.world.provinces.asArray {
             let pid = p.fieldString("id")
-            let xy = (p.center.x.asNumber, p.center.y.asNumber)
+            let xy = (x: p.center.x.asNumber, y: p.center.y.asNumber)
             provCenter[pid] = xy
             if pid == targetProvinceId { targetXY = xy }
         }
@@ -740,7 +748,8 @@ public enum AirForceKernel {
         }
         var friendlyPower = 0.0
         var enemyPower = 0.0
-        var transportAircraft = 0
+        var transportWings = [AirWing]()
+        var inRangeBaseCoords = [String: (x: Double, y: Double)]()
         let warSet: Set<String> = {
             var s = Set<String>()
             for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" {
@@ -750,30 +759,46 @@ public enum AirForceKernel {
             return s
         }()
         if !r.regimes.isNull && !r.regimes.airBases.isNull {
-            for pid in r.regimes.airBases.objectKeys {
+            for pid in r.regimes.airBases.objectKeys.sorted() {
                 guard let bxy = provCenter[pid] else { continue }
                 let b = r.regimes.airBases[pid]
                 guard let bnid = b.nationId.optionalString else { continue }
                 let ac = b.aircraft.safeOptionalInt ?? 0
                 let rng = max(40.0, b.range.optionalNumber ?? 140.0)
-                let dist = hypot(txy.0 - bxy.0, txy.1 - bxy.1)
+                let dist = hypot(txy.x - bxy.x, txy.y - bxy.y)
                 guard ac > 0 && dist <= rng * 1.15 else { continue }
                 let rad = 1.0 + (b.radar.optionalNumber ?? 0.0) * 0.22
                 if bnid == nationId {
                     friendlyPower += Double(ac) * rad
-                    transportAircraft += ac
+                    transportWings.append(AirWing(
+                        id: "live-tr-\(pid)",
+                        nationId: nationId,
+                        name: "空运联队",
+                        homeProvinceId: pid,
+                        type: .transport,
+                        aircraft: ac,
+                        maxAircraft: max(40, ac),
+                        mission: .airborneDrop,
+                        targetZoneId: targetProvinceId
+                    ))
+                    inRangeBaseCoords[pid] = txy
                 } else if warSet.contains(bnid) {
                     enemyPower += Double(ac) * rad
                 }
             }
         }
         let sup = (friendlyPower + enemyPower) > 0 ? (friendlyPower / (friendlyPower + enemyPower)) : 0.0
-        let targetDef = r.upperCombat.isNull ? 1.0 : (r.upperCombat.provinces[targetProvinceId].storedDefense.optionalNumber ?? 1.0)
+        let defAA = r.regimes.airBases.isNull ? 0 : (r.regimes.airBases[targetProvinceId].aa.safeOptionalInt ?? 0)
+        let milTech = WorldDepth.techLevel(r, nation: nationId, branch: .military)
         return validateAirborneDrop(
             era: era,
-            airSuperiority: sup,
-            transportAircraft: transportAircraft,
-            targetDefenseLevel: targetDef
+            transportWings: transportWings,
+            baseCoords: inRangeBaseCoords,
+            targetX: txy.x,
+            targetY: txy.y,
+            localAirSuperiority: sup,
+            defenderAALevel: defAA,
+            techLevel: milTech
         )
     }
 }

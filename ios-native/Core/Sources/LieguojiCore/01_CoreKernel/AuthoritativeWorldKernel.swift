@@ -504,8 +504,7 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
         guard !encircled.isEmpty else { return }
 
         // 现代航空时代预收集具备空投补给桥能力的友好机场（航程覆盖 + ≥12 架飞机 + ≥55% 制空权）
-        let year = (r.world.year.optionalNumber ?? Double(HistoricalEra.current(r).startYear))
-        let era = HistoricalEra.from(year: Int(year.rounded()))
+        let era = HistoricalEra.current(r)
         var airliftBases = [(nationId: String, x: Double, y: Double, range: Double)]()
         var provCenterById = [String: (Double, Double)]()
         if AirForceKernel.isAirWarfareEnabled(era: era), !r.regimes.airBases.isNull, r.regimes.airBases.objectCount > 0 {

@@ -728,7 +728,8 @@ public enum HistoricalEvents {
             kind: "event",
             text: "蝴蝶效应：\(targetName)稳守疆土打破宿命，「\(ev.title)」未能上演，全军士气大振！",
             reason: "历史分支改写",
-            nations: [tNid, actorNid]
+            nations: [tNid, actorNid],
+            province: capPid
         )
         return true
     }

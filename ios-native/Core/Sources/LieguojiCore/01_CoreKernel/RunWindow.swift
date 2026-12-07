@@ -366,7 +366,7 @@ public enum RunWindow {
                                                   defLevel = 1.0
                                                   hasRiver = false
                                               }
-                                              let width = CombatWidth.maxDeployedTroops(terrain: battleTerrain, defenseLevel: defLevel, riverCrossing: hasRiver)
+                                              let width = CombatWidth.maxDeployedTroops(terrain: battleTerrain ?? "plain", defenseLevel: defLevel, riverCrossing: hasRiver)
                                               if let apidx = provinceIndex(bridge, a.travel), let sideTotal = provNationTroops[apidx]?[a.nation] {
                                                   tacticalScale *= CombatWidth.stackingEfficiency(totalSideTroops: sideTotal, maxWidth: width)
                                               }

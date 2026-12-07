@@ -577,7 +577,42 @@ enum LANDiscovery {
 /// with 远程计算, on a computer / dedicated cloud server running LieguojiServer (the phone then only draws).
 actor NativeHost {
     private let service = EngineService()
+    /// v38.5.7：不可变三缓冲渲染快照环（自动折叠 32×/64× 高速推演冗余帧，供 120Hz 渲染层零阻塞读数）。
+    nonisolated let snapshotRing = RenderSnapshotRing<CompactWorldSnapshot>()
+    private var snapshotOwnersCache: [Int] = []
     private var remote: EngineLink?
+
+    private static var worldStaticsDirectory: URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = docs.appendingPathComponent("WorldStatics", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private static func worldStaticURL(hash: String) -> URL {
+        let safe = hash.filter { $0.isHexDigit || $0 == "_" || $0 == "-" }
+        return worldStaticsDirectory.appendingPathComponent("static_\(safe.isEmpty ? "default" : safe).lgc4")
+    }
+
+    private func ensureLocalStaticsHooksInstalled() {
+        if service.staticsResolver == nil {
+            service.staticsResolver = { hash in
+                let url = Self.worldStaticURL(hash: hash)
+                return try? Data(contentsOf: url)
+            }
+        }
+        if service.onStaticsDecoded == nil {
+            service.onStaticsDecoded = { hash, rawBlob in
+                guard !hash.isEmpty, !rawBlob.isEmpty else { return }
+                let url = Self.worldStaticURL(hash: hash)
+                if !FileManager.default.fileExists(atPath: url.path) {
+                    let comp = WireCodec.compress(rawBlob)
+                    try? comp.write(to: url, options: .atomic)
+                }
+            }
+        }
+    }
     private(set) var remoteAddress: String?
     private(set) var remoteTransport: String = ""
     private(set) var activeRouteId: String = ""
@@ -1649,6 +1684,9 @@ actor NativeHost {
         lost = false
         parked = false
         baselineOwners.removeAll(keepingCapacity: true)
+        snapshotOwnersCache.removeAll(keepingCapacity: true)
+        snapshotRing.reset()
+        ensureLocalStaticsHooksInstalled()
         streamBuffer.resetDay()
         lastWorld = data
         streamEpoch &+= 1; streamBuffer.reset(epoch: streamEpoch)
@@ -1762,6 +1800,9 @@ actor NativeHost {
         lost = false
         parked = false
         baselineOwners.removeAll(keepingCapacity: true)
+        snapshotOwnersCache.removeAll(keepingCapacity: true)
+        snapshotRing.reset()
+        ensureLocalStaticsHooksInstalled()
         streamBuffer.resetDay()
         streamEpoch &+= 1; streamBuffer.reset(epoch: streamEpoch)
         // v8.0.0 零等待瞬开：新世界永远 0ms 载入本机即可开玩；若已连云服则后台同步，失败不阻塞开局！
@@ -1933,6 +1974,7 @@ actor NativeHost {
             }
             invalidateReadCache()
             currentKnownDay = max(currentKnownDay, s.day)
+            snapshotRing.publish(CompactWorldSnapshot.from(state: s, previousOwners: &snapshotOwnersCache))
             return StepPacket(result: .success(s), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil, syncingToRemote: false)
         }
         if !worldSyncedToRemote {
@@ -1942,6 +1984,7 @@ actor NativeHost {
             }
             invalidateReadCache()
             currentKnownDay = max(currentKnownDay, s.day)
+            snapshotRing.publish(CompactWorldSnapshot.from(state: s, previousOwners: &snapshotOwnersCache))
             return StepPacket(result: .success(s), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: liveRTTMs ?? lastRTTMs, syncingToRemote: true)
         }
         let op = serverSupportsStream ? "pullLatest" : "step"
@@ -1977,7 +2020,10 @@ actor NativeHost {
             }
             return decoded
         }
-        if case .success(let decoded) = res { currentKnownDay = max(currentKnownDay, decoded.day) }
+        if case .success(let decoded) = res {
+            currentKnownDay = max(currentKnownDay, decoded.day)
+            snapshotRing.publish(CompactWorldSnapshot.from(state: decoded, previousOwners: &snapshotOwnersCache))
+        }
         return StepPacket(result: res, lost: lost, isRemote: remote != nil, serverSupportsLZ4: serverSupportsLZ4, rttMs: liveRTTMs ?? lastRTTMs)
     }
     func currentLocalState() -> GameState? {
@@ -2090,19 +2136,50 @@ actor NativeHost {
     func annex(_ target: Int, by annexer: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("annex", ["target": target, "annexer": annexer]) }
     func setAutoDiplomacy(_ n: Int, _ enabled: Bool) async -> (ok: Bool, reason: String, state: Data?) { await command("setAutoDiplomacy", ["n": n, "enabled": enabled]) }
     func route(armyId: String) async -> [[Double]] { await call("route", ["armyId": armyId]).points ?? [] }
-    func save() async -> Data? {
-        // v33.0.0 阶段 A3：本机/后台同步期保存改为「Actor 内抓原始字节快照 + .utility 后台线程离 Actor 压 LZ4」，
-        // 压缩期间立即释放 NativeHost actor，彻底消除自动存盘阻塞推演与面板查询！
+    func save(
+        isAutosave: Bool = false,
+        embedStatics: Bool = true,
+        title: String = "",
+        dateText: String = ""
+    ) async -> Data? {
+        ensureLocalStaticsHooksInstalled()
+        // v38.5.7：`SaveFormatV4`（`LGC4`）增量异步秒存（FNV-64 完整性校验 + 静态地形按 `staticsHash` 仅落盘一次，
+        // 自动存盘仅写压缩动态运行态，离 Actor 在 `.utility` 线程压缩，彻底消灭史诗图自动存盘冻结）。
         if isLocalAuthoritative,
-           let engine = service.engine,
-           let snap = engine.captureCompactSaveSnapshot() {
-            let packed = await Task.detached(priority: .utility) {
-                NativeEngine.finalizeCompactSave(snap)
-            }.value
-            if let fresh = packed.freshStatics, let cur = service.engine, cur === engine {
-                cur.installCachedFullStaticsCompressed(data: fresh.data, isCompressed: fresh.isCompressed, forHash: snap.hashBytes)
+           let engine = service.engine {
+            let staticURL = Self.worldStaticURL(hash: engine.computeStaticsHash)
+            let onDisk = FileManager.default.fileExists(atPath: staticURL.path)
+            if let v4Snap = engine.captureV4SaveSnapshot(
+                title: title,
+                dateText: dateText,
+                isAutosave: isAutosave,
+                embedStatics: embedStatics,
+                staticsAlreadyOnDisk: onDisk
+            ) {
+                let packed = await Task.detached(priority: .utility) { () -> (archive: Data, hash: String, extStatics: Data?)? in
+                    guard let res = try? NativeEngine.finalizeV4Save(v4Snap) else { return nil }
+                    if let ext = res.externalStaticsBlob, !ext.isEmpty {
+                        let url = Self.worldStaticURL(hash: res.staticsHash)
+                        if !FileManager.default.fileExists(atPath: url.path) {
+                            let comp = WireCodec.compress(ext)
+                            try? comp.write(to: url, options: .atomic)
+                        }
+                    }
+                    return (res.archive, res.staticsHash, res.externalStaticsBlob)
+                }.value
+                if let packed {
+                    return packed.archive
+                }
             }
-            return packed.archive
+            if let snap = engine.captureCompactSaveSnapshot() {
+                let packed = await Task.detached(priority: .utility) {
+                    NativeEngine.finalizeCompactSave(snap)
+                }.value
+                if let fresh = packed.freshStatics, let cur = service.engine, cur === engine {
+                    cur.installCachedFullStaticsCompressed(data: fresh.data, isCompressed: fresh.isCompressed, forHash: snap.hashBytes)
+                }
+                return packed.archive
+            }
         }
         let d = await call("save", ["compressed": true]).data
         if remote != nil, let d {

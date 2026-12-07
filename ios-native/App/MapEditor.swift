@@ -1947,29 +1947,10 @@ private struct EditorProvinceDeck: View {
     @ObservedObject var editor: MapEditor
     let onFound: () -> Void
 
-    private struct ScalePreset: Identifiable { let id: String; let title: String; let provinces: Int; let nations: Int }
-    private var scalePresets: [ScalePreset] {
-        if editor.maxProvinces >= 2400 {
-            return [
-                ScalePreset(id: "std", title: "标准", provinces: 240, nations: 14),
-                ScalePreset(id: "grand", title: "宏大", provinces: 600, nations: 28),
-                ScalePreset(id: "hoi", title: "精图", provinces: 1200, nations: 42),
-                ScalePreset(id: "epic", title: "史诗", provinces: 2000, nations: 60),
-            ]
-        } else if editor.maxProvinces >= 1200 {
-            return [
-                ScalePreset(id: "tiny", title: "轻巧", provinces: 160, nations: 10),
-                ScalePreset(id: "std", title: "标准", provinces: 360, nations: 18),
-                ScalePreset(id: "grand", title: "宏大", provinces: 720, nations: 32),
-                ScalePreset(id: "epic", title: "史诗", provinces: 1100, nations: 48),
-            ]
-        }
-        return [
-            ScalePreset(id: "tiny", title: "袖珍", provinces: 60, nations: 6),
-            ScalePreset(id: "std", title: "标准", provinces: 100, nations: 10),
-            ScalePreset(id: "grand", title: "宏大", provinces: 220, nations: 18),
-            ScalePreset(id: "epic", title: "史诗", provinces: 420, nations: 32),
-        ]
+    private var scalePresets: [MapResolutionTier.ScalePreset] {
+        if editor.maxProvinces >= 2400 { return MapResolutionTier.ultra120K.scalePresets }
+        if editor.maxProvinces >= 1200 { return MapResolutionTier.high60K.scalePresets }
+        return MapResolutionTier.standard20K.scalePresets
     }
 
     var body: some View {
@@ -2020,7 +2001,7 @@ private struct EditorProvinceDeck: View {
                             editor.recompute()
                         } label: {
                             VStack(spacing: 1) {
-                                Text(p.title).font(Theme.label).foregroundStyle(active ? Theme.paperLight : Theme.ink)
+                                Text(p.shortTitle).font(Theme.label).foregroundStyle(active ? Theme.paperLight : Theme.ink)
                                 Text("\(p.provinces)州·\(p.nations)国").font(Theme.caption).foregroundStyle(active ? Theme.paperLight.opacity(0.88) : Theme.ink2).lineLimit(1)
                             }
                             .frame(maxWidth: .infinity).frame(height: 42)

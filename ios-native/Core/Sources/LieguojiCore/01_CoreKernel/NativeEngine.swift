@@ -76,12 +76,66 @@ public final class NativeEngine {
     var engineLineColorCache: [String: String] = [:]
     /// 同盟图：每个同盟用过的墨色序号（只供显示，不入存档）。同一局里同盟颜色不因别的同盟解散或成立而改变。
     var allianceInk = [String: Int]()
+    /// v38.5.7：省际宏观平滑样条寻路内核（按当前局懒建，亚 0.05ms 省际双向 A* + 绕堡阻力）。
+    private var cachedMacroSpline: (provCount: Int, kernel: SplineMovementKernel)?
 
     public static func isCompactComputeFormat(_ data: Data) -> Bool {
         guard data.count >= 12 else { return false }
         let s = data.startIndex
         return data[s] == compactMagic[0] && data[s + 1] == compactMagic[1]
             && data[s + 2] == compactMagic[2] && data[s + 3] == compactMagic[3]
+    }
+
+    public static func isV4SaveFormat(_ data: Data) -> Bool {
+        SaveFormatV4.isLGC4(data)
+    }
+
+    /// v38.5.7：获取或懒建当前局的省际宏观 `SplineMovementKernel`（仅 80–2,400 州级节点，比 120K 网格小 50–400 倍）。
+    public func macroSplineKernel(soa preSoA: WorldSoA? = nil) -> SplineMovementKernel {
+        let soa = preSoA ?? WorldSoA.shared(for: run)
+        if let hit = cachedMacroSpline, hit.provCount == soa.provinceCount {
+            return hit.kernel
+        }
+        let provs = run.world.provinces.asArray
+        let pCount = min(provs.count, soa.provinceCount)
+        var nodes = [SplineMovementKernel.NodeInput]()
+        nodes.reserveCapacity(pCount)
+        for pi in 0..<pCount {
+            let p = provs[pi]
+            let elev = p.elevation.optionalNumber ?? 35.0
+            let isMtn = elev >= 70.0 || p.terrain.optionalString == "mountain"
+            let tMult: Float = isMtn ? 0.58 : (elev >= 55.0 ? 0.78 : 1.0)
+            nodes.append(.init(
+                x: Float(p.center.x.asNumber),
+                y: Float(p.center.y.asNumber),
+                isSea: false,
+                baseTerrainMult: tMult
+            ))
+        }
+        var edges = [SplineMovementKernel.EdgeInput]()
+        edges.reserveCapacity(pCount * 5)
+        for pi in 0..<pCount {
+            let start = Int(soa.adjOffsets[pi]), end = Int(soa.adjOffsets[pi + 1])
+            let ax = nodes[pi].x, ay = nodes[pi].y
+            let pRiver = provs[pi].hasRiver.isTruthy || (provs[pi].riverBonus.optionalNumber ?? 0) > 0
+            for eIdx in start..<end {
+                let nb = Int(soa.adjList[eIdx])
+                guard nb > pi && nb < pCount else { continue }
+                let bx = nodes[nb].x, by = nodes[nb].y
+                let nRiver = provs[nb].hasRiver.isTruthy || (provs[nb].riverBonus.optionalNumber ?? 0) > 0
+                edges.append(.init(
+                    from: pi,
+                    to: nb,
+                    gateX: (ax + bx) * 0.5,
+                    gateY: (ay + by) * 0.5,
+                    hasMajorRiver: pRiver && nRiver,
+                    isSeaCrossing: false
+                ))
+            }
+        }
+        let kernel = SplineMovementKernel(nodes: nodes, edges: edges)
+        cachedMacroSpline = (pCount, kernel)
+        return kernel
     }
 
     /// Catalogs shared by every world: native character traits, family naming by culture and the
@@ -103,7 +157,21 @@ public final class NativeEngine {
     ) throws {
         let data = WireCodec.decompressIfNeeded(rawData)
         guard !data.isEmpty else { throw NativeEngineError.message("存档数据损坏或解压失败。") }
-        if Self.isCompactComputeFormat(data) {
+        if SaveFormatV4.isLGC4(data) {
+            let parsed = try Self.decodeV4Envelope(
+                data,
+                staticsResolver: staticsResolver,
+                onStaticsDecoded: onStaticsDecoded,
+                decodedStaticsResolver: decodedStaticsResolver,
+                onStaticsParsed: onStaticsParsed
+            )
+            self.run = parsed.run
+            self.statics = parsed.statics
+            self.travelGraph = parsed.graph
+            self.labelGridCache = parsed.labelGrid
+            self.cachedStaticsHash = parsed.hash.isEmpty ? nil : parsed.hash
+            self.cachedFullStaticsCompressed = parsed.fullStaticsCompressed
+        } else if Self.isCompactComputeFormat(data) {
             let parsed = try Self.decodeCompactEnvelope(
                 data,
                 staticsResolver: staticsResolver,
@@ -299,6 +367,107 @@ public final class NativeEngine {
         cachedFullStaticsCompressed = (data, isCompressed)
     }
 
+    /// v38.5.7 `SaveFormatV4`（`LGC4`）增量异步存盘快照：
+    /// 自动存档仅落盘压缩后的动态运行态（`< 400 KB`），静态几何 `LGST v3` 按 `staticsHash` 一次落盘终身复用；
+    /// 手动导出（`embedStatics: true`）自动内嵌静态块保证单文件 `.lgj` 跨设备可携。
+    public struct V4SaveSnapshot: Sendable {
+        public let header: SaveFormatV4.SaveHeader
+        public let rawRun: Data
+        public let rawStaticsForDiskOrEmbed: Data?
+        public let embedStatics: Bool
+    }
+
+    public func captureV4SaveSnapshot(
+        title: String = "",
+        scenarioId: String = "",
+        dateText: String = "",
+        isAutosave: Bool = false,
+        embedStatics: Bool = true,
+        staticsAlreadyOnDisk: Bool = false
+    ) -> V4SaveSnapshot? {
+        if statics.travel.isNull && travelGraph != nil && statics.map.isNull {
+            return nil
+        }
+        let hash = computeStaticsHash
+        let rawRun = run.jsonData(reserveCapacity: 1_048_576)
+        let worldId = run.world.custom.id.optionalString ?? run.id.optionalString ?? run.world.custom.seed.optionalString ?? hash
+        let resolvedScenario = scenarioId.isEmpty ? (run.regimes.scenarioId.optionalString ?? "") : scenarioId
+        let day = run.world.day.asInt
+        let nCount = run.world.nations.asArray.reduce(0) { $0 + ($1.isEliminated.isTruthy ? 0 : 1) }
+        let pCount = run.world.provinces.length
+        let aCount = run.world.armies.asArray.reduce(0) { $0 + ($1.fieldNumber("troops") > 0 && $1.fieldString("status") != "destroyed" ? 1 : 0) }
+        let fCount = run.navy.fleets.asArray.reduce(0) { $0 + ($1.ships.asInt > 0 && $1.status.asString != "lost" ? 1 : 0) }
+        let header = SaveFormatV4.SaveHeader(
+            worldId: worldId,
+            title: title.isEmpty ? (resolvedScenario.isEmpty ? "架空世界" : resolvedScenario) : title,
+            scenarioId: resolvedScenario,
+            dateText: dateText.isEmpty ? "第 \(day) 日" : dateText,
+            staticsHash: hash,
+            day: day,
+            nationCount: nCount,
+            provinceCount: pCount,
+            armyCount: aCount,
+            fleetCount: fCount,
+            isAutosave: isAutosave,
+            hasEmbeddedStatics: embedStatics,
+            hasThumbnail: false
+        )
+        let needStaticsBytes = embedStatics || !staticsAlreadyOnDisk
+        let rawStatics: Data?
+        if needStaticsBytes {
+            if let hit = cachedFullStaticsCompressed {
+                rawStatics = hit.isCompressed ? WireCodec.decompressIfNeeded(hit.data) : hit.data
+            } else {
+                rawStatics = encodeStaticsBlob(includeMap: true)
+            }
+        } else {
+            rawStatics = nil
+        }
+        return V4SaveSnapshot(
+            header: header,
+            rawRun: rawRun,
+            rawStaticsForDiskOrEmbed: rawStatics,
+            embedStatics: embedStatics
+        )
+    }
+
+    public static func finalizeV4Save(
+        _ snap: V4SaveSnapshot,
+        thumbnail: Data? = nil
+    ) throws -> (archive: Data, staticsHash: String, externalStaticsBlob: Data?) {
+        let embedded = snap.embedStatics ? snap.rawStaticsForDiskOrEmbed : nil
+        let external = snap.embedStatics ? nil : snap.rawStaticsForDiskOrEmbed
+        let archive = try SaveFormatV4.encode(
+            header: snap.header,
+            dynamicPayload: snap.rawRun,
+            staticsPayload: embedded,
+            thumbnail: thumbnail
+        )
+        return (archive, snap.header.staticsHash, external)
+    }
+
+    /// 同步产出 `SaveFormatV4`（`LGC4`）存档（带 FNV-64 完整性校验与极速无解压头）。
+    public func saveV4(
+        title: String = "",
+        scenarioId: String = "",
+        dateText: String = "",
+        isAutosave: Bool = false,
+        embedStatics: Bool = true,
+        thumbnail: Data? = nil
+    ) throws -> (archive: Data, staticsHash: String, externalStaticsBlob: Data?) {
+        guard let snap = captureV4SaveSnapshot(
+            title: title,
+            scenarioId: scenarioId,
+            dateText: dateText,
+            isAutosave: isAutosave,
+            embedStatics: embedStatics,
+            staticsAlreadyOnDisk: false
+        ) else {
+            throw NativeEngineError.message("当前引擎不含完整本机地图，无法生成 LGC4 存档。")
+        }
+        return try Self.finalizeV4Save(snap, thumbnail: thumbnail)
+    }
+
     /// v25.0.0/v33.0.0 含完整地图的 `LGC2` + `LGST v3` 极速本地存档（与异步快照路径单一数据源、逐字节一致）。
     private func saveFullCompact() -> Data {
         guard let snap = captureCompactSaveSnapshot() else { return saveForCompute() }
@@ -472,7 +641,10 @@ public final class NativeEngine {
     public func replaceRun(fromRemoteSave rawData: Data) throws {
         let data = WireCodec.decompressIfNeeded(rawData)
         guard !data.isEmpty else { throw NativeEngineError.message("远程存档解压失败。") }
-        if Self.isCompactComputeFormat(data) {
+        if SaveFormatV4.isLGC4(data) {
+            let decoded = try SaveFormatV4.decode(data)
+            self.run = try JS.parse(decoded.dynamicPayload)
+        } else if Self.isCompactComputeFormat(data) {
             let newRun = try Self.extractRunFromCompactEnvelope(data)
             self.run = newRun
         } else {
@@ -649,6 +821,102 @@ public final class NativeEngine {
         }
         let cachedFull = (lgstVer == 3) ? rawStWireSlice : nil
         return (runObj, staticsObj, graph, labelGrid, hash, cachedFull)
+    }
+
+    /// v38.5.7：解码 `SaveFormatV4`（`LGC4`）增量/自包含存档（内置 FNV-64 防坏档校验 + 外部 `world_static_<hash>.lgc4` 复用）。
+    private static func decodeV4Envelope(
+        _ data: Data,
+        staticsResolver: ((String) -> Data?)?,
+        onStaticsDecoded: ((String, Data) -> Void)?,
+        decodedStaticsResolver: ((String) -> DecodedStatics?)?,
+        onStaticsParsed: ((String, DecodedStatics) -> Void)?
+    ) throws -> (run: JS, statics: JS, graph: TravelGraph, labelGrid: (cellsX: Int, points: [Double], cells: [Int])?, hash: String, fullStaticsCompressed: (data: Data, isCompressed: Bool)?) {
+        let decoded = try SaveFormatV4.decode(data)
+        let hash = decoded.header.staticsHash
+        let runObj = try JS.parse(decoded.dynamicPayload)
+
+        if !hash.isEmpty, let hit = decodedStaticsResolver?(hash) {
+            return (runObj, hit.statics, hit.graph, hit.labelGrid, hash, nil)
+        }
+
+        let rawStaticsBlob: Data
+        if let embedded = decoded.staticsPayload, !embedded.isEmpty {
+            rawStaticsBlob = embedded
+            if !hash.isEmpty { onStaticsDecoded?(hash, rawStaticsBlob) }
+        } else if !hash.isEmpty, let cached = staticsResolver?(hash), !cached.isEmpty {
+            rawStaticsBlob = WireCodec.decompressIfNeeded(cached)
+        } else {
+            throw NativeEngineError.message("statics_miss:\(hash)")
+        }
+
+        // 复用 LGST v1/v2/v3 静态几何块解码
+        guard rawStaticsBlob.count >= 13 else { throw NativeEngineError.message("LGST 静态块损坏。") }
+        let bs = rawStaticsBlob.startIndex
+        let lgstVer = rawStaticsBlob[bs + 4]
+        guard rawStaticsBlob[bs] == staticsMagic[0], rawStaticsBlob[bs + 1] == staticsMagic[1],
+              rawStaticsBlob[bs + 2] == staticsMagic[2], rawStaticsBlob[bs + 3] == staticsMagic[3],
+              (lgstVer == 1 || lgstVer == 2 || lgstVer == 3) else {
+            throw NativeEngineError.message("LGST 魔数或版本无效。")
+        }
+        let travelLen = Int(try readU32LE(rawStaticsBlob, at: 5))
+        let travelStart = 9
+        guard travelStart + travelLen + 4 <= rawStaticsBlob.count else { throw NativeEngineError.message("LGST 行军图截断。") }
+        let travelBytes = rawStaticsBlob.subdata(in: (bs + travelStart)..<(bs + travelStart + travelLen))
+        let restLenOff = travelStart + travelLen
+        let restLen = Int(try readU32LE(rawStaticsBlob, at: restLenOff))
+        let restStart = restLenOff + 4
+        guard restStart + restLen <= rawStaticsBlob.count else { throw NativeEngineError.message("LGST 元数据截断。") }
+        let restJSON = rawStaticsBlob.subdata(in: (bs + restStart)..<(bs + restStart + restLen))
+
+        let graph = try TravelGraph(data: travelBytes)
+        let staticsObj = try JS.parse(restJSON)
+        var labelGrid: (cellsX: Int, points: [Double], cells: [Int])? = nil
+        if lgstVer == 2 || lgstVer == 3 {
+            let lgOff = restStart + restLen
+            var tailOff = lgOff
+            if lgOff + 12 <= rawStaticsBlob.count {
+                let cellsX = Int(try readU32LE(rawStaticsBlob, at: lgOff))
+                let ptCount = Int(try readU32LE(rawStaticsBlob, at: lgOff + 4))
+                let cellCount = Int(try readU32LE(rawStaticsBlob, at: lgOff + 8))
+                let dataOff = lgOff + 12
+                let needBytes = ptCount * 4 + cellCount * 4
+                tailOff = dataOff
+                if cellsX > 0 && ptCount > 0 && cellCount > 0 && dataOff + needBytes <= rawStaticsBlob.count {
+                    var pts = [Double](); var cls = [Int]()
+                    pts.reserveCapacity(ptCount); cls.reserveCapacity(cellCount)
+                    rawStaticsBlob.withUnsafeBytes { buf in
+                        var pOff = dataOff
+                        for _ in 0..<ptCount {
+                            let bits = UInt32(littleEndian: buf.loadUnaligned(fromByteOffset: pOff, as: UInt32.self))
+                            pts.append(Double(Float(bitPattern: bits)))
+                            pOff += 4
+                        }
+                        for _ in 0..<cellCount {
+                            let bits = UInt32(littleEndian: buf.loadUnaligned(fromByteOffset: pOff, as: UInt32.self))
+                            cls.append(Int(Int32(bitPattern: bits)))
+                            pOff += 4
+                        }
+                    }
+                    labelGrid = (cellsX, pts, cls)
+                    tailOff = dataOff + needBytes
+                }
+            }
+            if lgstVer == 3 && tailOff + 4 <= rawStaticsBlob.count {
+                let mapLen = Int(try readU32LE(rawStaticsBlob, at: tailOff))
+                let mapStart = tailOff + 4
+                if mapLen > 0 && mapStart + mapLen <= rawStaticsBlob.count {
+                    let mapSlice = rawStaticsBlob.subdata(in: (bs + mapStart)..<(bs + mapStart + mapLen))
+                    staticsObj.map = try JS.parse(mapSlice)
+                }
+            }
+        } else if !staticsObj.labelGrid.isNull {
+            let g = staticsObj.labelGrid
+            labelGrid = (g.cellsX.asInt, g.points.asArray.map(\.asNumber), g.cells.asArray.map(\.asInt))
+        }
+        if !hash.isEmpty {
+            onStaticsParsed?(hash, DecodedStatics(graph: graph, statics: staticsObj, labelGrid: labelGrid))
+        }
+        return (runObj, staticsObj, graph, labelGrid, hash, nil)
     }
 }
 

@@ -18,11 +18,23 @@ public enum MapResolutionTier: String, Codable, CaseIterable, Sendable, Identifi
         }
     }
 
+    public struct ScalePreset: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let title: String
+        public let shortTitle: String
+        public let nations: Int
+        public let provinces: Int
+        public init(id: String, title: String, shortTitle: String, nations: Int, provinces: Int) {
+            self.id = id; self.title = title; self.shortTitle = shortTitle
+            self.nations = nations; self.provinces = provinces
+        }
+    }
+
     public var subtitle: String {
         switch self {
-        case .standard20K: return "2 万多边形 · 至多 480 州 · 极速生成"
-        case .high60K:     return "6 万多边形 · 至多 1,200 州 · 精细半岛与岸线"
-        case .ultra120K:   return "12 万多边形 · 至多 2,400 州 · HOI4 级微观地形"
+        case .standard20K: return "2 万多边形 · 至多 480 州 / 24 国 · 轻快满帧"
+        case .high60K:     return "6 万多边形 · 至多 1,200 州 / 42 国 · 推荐均衡"
+        case .ultra120K:   return "12 万多边形 · 至多 2,400 州 / 60 国 · 旗舰史诗"
         }
     }
 
@@ -42,11 +54,46 @@ public enum MapResolutionTier: String, Codable, CaseIterable, Sendable, Identifi
         }
     }
 
+    public var maxNations: Int {
+        switch self {
+        case .standard20K: return 24
+        case .high60K:     return 42
+        case .ultra120K:   return 60
+        }
+    }
+
+    /// v38.5.7 统一平滑四档规模梯度（建世页、地图编辑器共享同一数据源，彻底消灭旧版 240→2000 的 8.3× 断崖）。
+    public var scalePresets: [ScalePreset] {
+        switch self {
+        case .standard20K:
+            return [
+                ScalePreset(id: "compact", title: "袖珍 · 6国", shortTitle: "袖珍", nations: 6, provinces: 80),
+                ScalePreset(id: "standard", title: "标准 · 12国", shortTitle: "标准", nations: 12, provinces: 160),
+                ScalePreset(id: "grand", title: "宏大 · 18国", shortTitle: "宏大", nations: 18, provinces: 260),
+                ScalePreset(id: "epic", title: "极密 · 24国", shortTitle: "极密", nations: 24, provinces: 400),
+            ]
+        case .high60K:
+            return [
+                ScalePreset(id: "compact", title: "轻快 · 12国", shortTitle: "轻快", nations: 12, provinces: 240),
+                ScalePreset(id: "standard", title: "精致 · 20国", shortTitle: "精致", nations: 20, provinces: 480),
+                ScalePreset(id: "grand", title: "宏图 · 30国", shortTitle: "宏图", nations: 30, provinces: 760),
+                ScalePreset(id: "epic", title: "大局 · 42国", shortTitle: "大局", nations: 42, provinces: 1050),
+            ]
+        case .ultra120K:
+            return [
+                ScalePreset(id: "compact", title: "战区 · 20国", shortTitle: "战区", nations: 20, provinces: 480),
+                ScalePreset(id: "standard", title: "宏图 · 32国", shortTitle: "宏图", nations: 32, provinces: 900),
+                ScalePreset(id: "grand", title: "史诗 · 48国", shortTitle: "史诗", nations: 48, provinces: 1400),
+                ScalePreset(id: "epic", title: "超图 · 60国", shortTitle: "超图", nations: 60, provinces: 1900),
+            ]
+        }
+    }
+
     public var defaultHistoricalProvinces: Int {
         switch self {
-        case .standard20K: return 155
-        case .high60K:     return 340
-        case .ultra120K:   return 560
+        case .standard20K: return 160
+        case .high60K:     return 380
+        case .ultra120K:   return 680
         }
     }
 

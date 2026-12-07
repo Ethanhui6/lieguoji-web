@@ -273,6 +273,22 @@ public enum HistoricalBasemaps {
             lock.lock(); loadedDefaultAtlas = true; lock.unlock()
         }
 
+        func hasCompatibleBasemap(region: HistoricalRegion, expectedCount: Int) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            if region == .custom { return true }
+            guard let bm = basemaps["\(region.rawValue)@\(expectedCount)"] else { return false }
+            return HistoricalBasemaps.isCompatibleBounds(bm, for: region)
+        }
+
+        func hasCompatibleScenario(id: String, region: HistoricalRegion, expectedCount: Int, nationCount: Int) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            guard region == .custom || (basemaps["\(region.rawValue)@\(expectedCount)"].map({ HistoricalBasemaps.isCompatibleBounds($0, for: region) }) ?? false) else {
+                return false
+            }
+            guard let sc = scenarios["\(id)@\(expectedCount)"] else { return false }
+            return sc.nationCount == nationCount
+        }
+
         func hasCompatibleResolution(_ expectedCount: Int) -> Bool {
             lock.lock(); defer { lock.unlock() }
             for reg in HistoricalRegion.allCases where reg != .custom {
@@ -398,6 +414,18 @@ public enum HistoricalBasemaps {
     public static func hasCompatibleAtlas(expectedCellCount: Int) -> Bool {
         ensureAtlasLoaded()
         return store.hasCompatibleResolution(expectedCellCount)
+    }
+
+    /// v38.5.7：按单个历史地理大区查询预烘焙高精底图是否可用（不再因某一无关大区边界升级而一票否决整档 60K/120K）。
+    public static func hasCompatibleBasemap(region: HistoricalRegion, expectedCellCount: Int) -> Bool {
+        ensureAtlasLoaded()
+        return store.hasCompatibleBasemap(region: region, expectedCount: expectedCellCount)
+    }
+
+    /// v38.5.7：按单部历史剧本查询预烘焙高精疆域掩膜是否可用；不可用时上层自动在当前 60K/120K 网格上实时测地线投影合成，绝不静默回退 20K。
+    public static func hasCompatibleScenario(_ scenario: HistoricalScenario, expectedCellCount: Int) -> Bool {
+        ensureAtlasLoaded()
+        return store.hasCompatibleScenario(id: scenario.id, region: scenario.region, expectedCount: expectedCellCount, nationCount: scenario.nations.count)
     }
 
     /// 过滤旧版热更包中由机械音译生成的 `iso == "XX"` 乱码地名（如 `什阿恩哈`/`贝伊吉恩`/`卡瓦萨基`）。

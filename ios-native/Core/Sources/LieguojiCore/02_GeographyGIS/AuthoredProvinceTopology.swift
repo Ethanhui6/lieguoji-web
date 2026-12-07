@@ -472,11 +472,12 @@ public enum AuthoredProvinceTopology {
         let authoredFloor = max(scenario.nations.count * 2, max(scenario.provinceCount, hardAnchorCount + scenario.nations.count * 2))
         let tierScale: Double = meshPoints > 80_000 ? 2.2 : (meshPoints > 25_000 ? 1.55 : 1.0)
         let authoredScaled = Int((Double(authoredFloor) * tierScale * scale).rounded())
+        // v38.5.7 移动端流畅天花板：将 120K 自动划州收束至健康平滑区间（标准/精细 ≤1,800、极细 ≤2,200），避免默认塞入 3,600 州拖垮帧率
         let meshCap: Int
         if granularity == .ultraFine {
-            meshCap = meshPoints > 80_000 ? 3600 : (meshPoints > 25_000 ? 1900 : 720)
+            meshCap = meshPoints > 80_000 ? 2200 : (meshPoints > 25_000 ? 1400 : 640)
         } else {
-            meshCap = meshPoints > 80_000 ? 2800 : (meshPoints > 25_000 ? 1500 : 560)
+            meshCap = meshPoints > 80_000 ? 1800 : (meshPoints > 25_000 ? 1100 : 520)
         }
         let minCellsPerProv = (granularity == .ultraFine) ? 6 : 8
         // 取自然地理细分数与剧本基线的较高值，并严格限制在当前网格的健康几何上限内（每州 >= 6–8 格）

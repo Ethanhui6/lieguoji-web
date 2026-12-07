@@ -427,7 +427,7 @@ public enum Armies {
         guard UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy else { return 0 }
         let provCount = r.world.provinces.length
         guard force || provCount >= 160 else { return 0 }
-        let maxCorpsTroops: Double = provCount >= 300 ? 45_000.0 : 32_000.0
+        let maxCorpsTroops: Double = provCount >= 600 ? 65_000.0 : (provCount >= 300 ? 45_000.0 : 32_000.0)
         let manual = r.voyages.manualArmies.length == 0 ? Set<String>() : Set(r.voyages.manualArmies.asArray.map(\.asString))
         let sp = existingSpace ?? space(r)
         guard sp.count >= 2 else { return 0 }

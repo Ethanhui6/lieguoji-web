@@ -1921,11 +1921,15 @@ import LieguojiCore
         controller.reveal = 1
     }
 
-    /// 判定一段磁盘存档字节是否为原生 Swift 存档（支持未压缩 JSON、`LGJ v3` LZ4 压缩头 `LGCZ` 与紧凑二进制 `LGC2`）。
+    /// 判定一段磁盘存档字节是否为原生 Swift 存档（支持未压缩 JSON、`LGJ v3` LZ4 压缩头 `LGCZ`、紧凑二进制 `LGC2` 与 `v38.5.7` 增量二进制 `LGC4`）。
     private nonisolated static func isNativeSwiftSave(_ data: Data) -> Bool {
-        if WireCodec.isCompressed(data) || NativeEngine.isCompactComputeFormat(data) { return true }
+        if SaveFormatV4.isLGC4(data) || WireCodec.isCompressed(data) || NativeEngine.isCompactComputeFormat(data) { return true }
         let quote = "\""
         return data.starts(with: Array(("{" + quote + "format" + quote + ":" + quote + NativeEngine.saveFormat + quote).utf8))
+    }
+
+    private nonisolated static var backupSaveURL: URL {
+        saveURL.deletingLastPathComponent().appendingPathComponent("current.lgj.bak")
     }
 
     func continueGame() async {
@@ -1946,7 +1950,19 @@ import LieguojiCore
         let mountBefore = controller.mapMountToken
         do {
             let saveURL = Self.saveURL
-            let data = try await Task.detached(priority: .userInitiated) { try Data(contentsOf: saveURL) }.value
+            let backupURL = Self.backupSaveURL
+            let data = try await Task.detached(priority: .userInitiated) { () throws -> Data in
+                if let primary = try? Data(contentsOf: saveURL), !primary.isEmpty {
+                    // 若主档为 LGC4，先快速校验完整性，防止意外掉电导致坏档无法进入
+                    if !SaveFormatV4.isLGC4(primary) || (try? SaveFormatV4.decode(primary)) != nil {
+                        return primary
+                    }
+                }
+                if let bak = try? Data(contentsOf: backupURL), !bak.isEmpty {
+                    return bak
+                }
+                return try Data(contentsOf: saveURL)
+            }.value
             let world: WorldMap
             if Self.isNativeSwiftSave(data) {
                 // A Swift save: the full run and its geometry, no replay.
@@ -3623,13 +3639,22 @@ import LieguojiCore
 
     func save() {
         guard state != nil else { return }
-        Task { [weak self] in await self?.saveNow() }
+        Task { [weak self] in await self?.saveNow(isAutosave: true, embedStatics: false) }
     }
-    /// Saves and waits for the file (export needs it on disk).
-    @discardableResult func saveNow() async -> Bool {
-        guard state != nil, let data = await native.save() else { return false }
-        let url = Self.saveURL, card = Self.currentCardURL, info = currentCard()
+    /// Saves and waits for the file (export needs a self-contained single-file archive on disk).
+    @discardableResult func saveNow(isAutosave: Bool = false, embedStatics: Bool = false) async -> Bool {
+        guard let st = state else { return false }
+        let info = currentCard()
+        let title = info?.title ?? ""
+        let dateText = st.dateText
+        guard let data = await native.save(isAutosave: isAutosave, embedStatics: embedStatics, title: title, dateText: dateText) else { return false }
+        let url = Self.saveURL, backup = Self.backupSaveURL, card = Self.currentCardURL
         return await Task.detached(priority: .utility) { () -> Bool in
+            // v38.5.7 双槽原子热备：写入新档前将已存在的旧档备份至 `current.lgj.bak`，意外杀进程或断电绝不丢档
+            if FileManager.default.fileExists(atPath: url.path) {
+                try? FileManager.default.removeItem(at: backup)
+                try? FileManager.default.copyItem(at: url, to: backup)
+            }
             guard (try? data.write(to: url, options: .atomic)) != nil else { return false }
             if let info, let raw = try? JSONEncoder().encode(info) { try? raw.write(to: card, options: .atomic) }
             return true
@@ -3638,7 +3663,7 @@ import LieguojiCore
     /// 导出存档: a dated copy of the current save for the share sheet (Files, AirDrop…), a backup
     /// against the 7-day expiry of a self-signed install.
     func exportCopy() async -> URL? {
-        if state != nil { await saveNow() }
+        if state != nil { await saveNow(isAutosave: false, embedStatics: true) }
         guard hasSave else { return nil }
         let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmm"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("列国纪存档-\(f.string(from: Date())).lgj")

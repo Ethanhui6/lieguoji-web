@@ -680,6 +680,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         if let start = map.meta.economy {
             setArmies(start.armies.filter { $0.troops > 0 }.enumerated().map { ArmySprite(army: $0.offset, x: $0.element.x, y: $0.element.y, unit: $0.element.unit, nation: $0.element.nation, selected: false) }, route: [])
         }
+        // v38.5.7：开局后台预热州格索引与增量国界缓存，120K 史诗图首次领土易主直接命中 O(脏州) 极速通道
+        let warmMap = map
+        let warmWork = workRevision.replaceMap()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let idx = CellMesh.provinceCellsIndex(map: warmMap)
+            let fc = MapLayers.IncrementalFrontierCache(map: warmMap)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.released, self.workRevision.acceptsGeometry(warmWork) else { return }
+                if self.cellsByProvince.isEmpty { self.cellsByProvince = idx }
+                if self.incrementalFrontierCache == nil { self.incrementalFrontierCache = fc }
+            }
+        }
     }
 
     /// 热更下载完成或切换时代时清理共享管线里的旧兵模贴图缓存，确保新 `EraUnits/` 即刻生效。
@@ -1242,6 +1254,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let nextOwners = next.meta.provinces.map(\.nation)
         let nextLineKey = next.meta.nations.map(\.line)
         var changedProvinces: [Int]? = nil
+        // v38.5.7：将脏州增量着色上限由 32 放宽至 256，史诗图大型会战/和谈割地不再跌回 12 万格全量重算
+        let incrementalCap = 256
         if isCleanPolitical,
            reveal >= 1,
            baseCleanPoliticalDensity == density,
@@ -1253,16 +1267,20 @@ final class MapRenderer: NSObject, MTKViewDelegate {
            tb.count == pb.land.count,
            prevShade.count == next.vertices.count / 2 {
             var diff: [Int] = []
-            diff.reserveCapacity(16)
+            diff.reserveCapacity(24)
             for p in 0..<nextOwners.count where pb.owners[p] != nextOwners[p] {
                 diff.append(p)
-                if diff.count > 32 { break }
+                if diff.count > incrementalCap { break }
             }
-            if diff.count <= 32 {
+            if diff.count <= incrementalCap {
                 changedProvinces = diff
             }
         }
         let frontierUnchanged = (changedProvinces?.isEmpty == true) && prevBase?.palette == nationColors && lastFrontierLineKey == nextLineKey && frontierOutlines != nil
+        if changedProvinces?.isEmpty == true && frontierUnchanged && !rebuildIcons {
+            onOutlines?()
+            return
+        }
         let existingFrontierCache = self.incrementalFrontierCache
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard self != nil else { return }
@@ -1440,11 +1458,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let work = workRevision.changeOutlines()
         let next = map
         let nextLineKey = next.meta.nations.map(\.line)
+        let existingCache = self.incrementalFrontierCache
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard self != nil else { return }
-            let vertices = MapLayers.sdfFrontierOutlines(next, wide: wide).vertices
+            let cache = existingCache ?? MapLayers.IncrementalFrontierCache(map: next)
+            let vertices = cache.update(map: next, changedProvinces: nil, wide: wide)
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.released, self.workRevision.acceptsOutlineGeometry(work) else { return }
+                if self.incrementalFrontierCache == nil { self.incrementalFrontierCache = cache }
                 self.frontierOutlines = self.buffer(vertices, stride: 8)
                 self.lastFrontierLineKey = nextLineKey
                 self.onOutlines?()

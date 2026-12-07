@@ -985,10 +985,15 @@ public enum Daily {
             Profile.measure("d.dynasty") { DynastyLineageEngine.monthlyBridgeTick(r, soa: daySoA) }
             Profile.measure("d.atlas") { HistoricalChronicleAtlas.dailyBridgeTick(r, soa: daySoA) }
         }
-        if appFast && r.world.day.asInt % 5 == 0 {
-            let liveCount = r.world.armies.asArray.reduce(0) { $0 + ($1.fieldNumber("troops") > 0 && $1.fieldString("status") != "destroyed" ? 1 : 0) }
-            if liveCount > 260 {
-                Profile.measure("d.corps") { _ = Armies.consolidateCorps(r) }
+        if appFast {
+            let provsCount = r.world.provinces.length
+            let cadence = provsCount >= 600 ? 3 : 5
+            let threshold = provsCount >= 600 ? 180 : 260
+            if r.world.day.asInt % cadence == 0 {
+                let liveCount = r.world.armies.asArray.reduce(0) { $0 + ($1.fieldNumber("troops") > 0 && $1.fieldString("status") != "destroyed" ? 1 : 0) }
+                if liveCount > threshold {
+                    Profile.measure("d.corps") { _ = Armies.consolidateCorps(r) }
+                }
             }
         }
         if !appFast || r.armyPositions.revision.asNumber != aRevBefore || r.world.armies.length != armiesBefore {

@@ -174,6 +174,21 @@ func main() {
             cfg.mode, openMs, cfg.days, lastState.owners.count, lastState.armies.count, lastState.wars.count, changes,
             elapsed, msPerDay, totalPayloadBytes / max(1, cfg.days)
         ))
+        // v38.5.7 实测 SaveFormatV4（LGC4）增量秒存与全量导出耗时/体积
+        if let incStart = Optional(Date()),
+           let inc = try? engine.saveV4(isAutosave: true, embedStatics: false) {
+            let incMs = Date().timeIntervalSince(incStart) * 1000.0
+            let tHdr = Date()
+            _ = try? SaveFormatV4.readHeaderOnly(inc.archive, includeThumbnail: false)
+            let hdrMs = Date().timeIntervalSince(tHdr) * 1000.0
+            let tFull = Date()
+            let full = try? engine.saveV4(isAutosave: false, embedStatics: true)
+            let fullMs = Date().timeIntervalSince(tFull) * 1000.0
+            print(String(
+                format: "LGC4_BENCH incBytes=%d incMs=%.2f fullBytes=%d fullMs=%.2f headerMs=%.3f",
+                inc.archive.count, incMs, full?.archive.count ?? 0, fullMs, hdrMs
+            ))
+        }
         print("--- TOP 20 PHASES ---")
         for line in Profile.report.split(separator: "\n").prefix(20) {
             print("  \(line)")

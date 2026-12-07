@@ -393,7 +393,14 @@ struct HistoricalAtlasBrowserView: View {
                                 .font(Theme.label)
                                 .foregroundStyle(Theme.ink)
                             Spacer(minLength: 4)
-                            Text(selectedTier.subtitle)
+                            let activeTag: String = {
+                                if selectedTier == .standard20K { return selectedTier.subtitle }
+                                if HistoricalBasemaps.hasCompatibleAtlas(expectedCellCount: selectedTier.expectedCells) {
+                                    return "\(selectedTier.subtitle) · 预烘焙"
+                                }
+                                return "\(selectedTier.subtitle) · 实时高精投影"
+                            }()
+                            Text(activeTag)
                                 .font(Theme.caption)
                                 .foregroundStyle(Theme.ink2)
                                 .lineLimit(1)

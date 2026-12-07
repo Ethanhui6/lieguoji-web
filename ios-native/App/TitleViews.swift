@@ -1288,7 +1288,7 @@ struct NewWorldSheet: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 7) {
-                    ForEach(Self.scalePresets) { sp in
+                    ForEach(selectedTier.scalePresets) { sp in
                         let on = options.nations == sp.nations && options.provinceCount == sp.provinces
                         Button {
                             GameFeel.shared.tap()
@@ -1327,8 +1327,14 @@ struct NewWorldSheet: View {
                                     if installed {
                                         selectedTier = tier
                                         NativeHost.selectedResolutionTier = tier
+                                        if options.nations > tier.maxNations {
+                                            options.nations = tier.maxNations
+                                        }
                                         if options.provinceCount > tier.maxProvinces {
                                             options.provinces = String(tier.maxProvinces)
+                                        } else if let def = tier.scalePresets.dropFirst().first, options.provinceCount < tier.scalePresets.first!.provinces {
+                                            options.nations = def.nations
+                                            options.provinces = String(def.provinces)
                                         }
                                         immediateRoll = true
                                         onTierChanged?()
@@ -1356,7 +1362,7 @@ struct NewWorldSheet: View {
                     }
 
                     EditorialDivider(inset: 0)
-                    PaperStepper(title: "国家数", value: $options.nations, range: 2...24, unit: "国")
+                    PaperStepper(title: "国家数", value: $options.nations, range: 2...selectedTier.maxNations, unit: "国")
                     EditorialDivider(inset: 0)
                     PaperStepper(
                         title: "州郡数",

@@ -1679,17 +1679,17 @@ actor NativeHost {
     private static var sharedGrid: (base: WorldMap, grid: TerrainGraph, document: TerrainDocument)?
     private static var creationInputsCache: [MapResolutionTier: CreationMap.Inputs] = [:]
 
-    /// 当前选中的地图拓扑分辨率档位（支持 20K 标准 / 60K 高精 / 120K 史诗；仅当高精热更底图边界与当前版本权威 GIS 吻合时才启用 60K/120K，防止旧版热更包错位）。
+    /// 当前选中的地图拓扑分辨率档位（支持 20K 标准 / 60K 高精 / 120K 史诗；
+    /// v38.5.6：彻底移除旧版全剧本强制 `hasCompatibleAtlas` 一票否决，只要对应高精网格包已安装即严格尊重玩家选择，
+    /// 随机架空图直接跑 60K/120K，历史剧本缺新版预烘焙掩膜时自动在当前高精网格上实时投影合成，绝不再静默回退 20K 标准！）。
     nonisolated static var selectedResolutionTier: MapResolutionTier {
         get {
             if let raw = UserDefaults.standard.string(forKey: "map.resolutionTier"),
                let tier = MapResolutionTier(rawValue: raw),
-               MeshCatalog.isAvailable(tier, hotPackRoot: HotPackManager.rootURL),
-               (tier == .standard20K || HistoricalBasemaps.hasCompatibleAtlas(expectedCellCount: tier.expectedCells)) {
+               MeshCatalog.isAvailable(tier, hotPackRoot: HotPackManager.rootURL) {
                 return tier
             }
-            if MeshCatalog.isAvailable(.high60K, hotPackRoot: HotPackManager.rootURL),
-               HistoricalBasemaps.hasCompatibleAtlas(expectedCellCount: MapResolutionTier.high60K.expectedCells) {
+            if MeshCatalog.isAvailable(.high60K, hotPackRoot: HotPackManager.rootURL) {
                 return .high60K
             }
             return .standard20K

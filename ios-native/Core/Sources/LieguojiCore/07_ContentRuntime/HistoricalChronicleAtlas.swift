@@ -296,4 +296,123 @@ public enum HistoricalChronicleAtlas {
             rulerTitles["\(cultureId):\(polityId)"] ?? fallback
         }
     }
+
+    // MARK: - v38.5.6 App 模式史册六维半年走势与世界政权谱系树主循环桥（有界 400 点，100% 确定性）
+
+    /// 定期记录世界政权谱系树节点（建国/巅峰州数/灭亡年份）与每半年（180 日）六维国力走势。
+    public static func dailyBridgeTick(_ r: JS, soa: WorldSoA) {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
+        let day = r.world.day.asInt
+        let needGenealogy = (day == 1 || day % 15 == 1 || r.regimes.genealogy.isNull)
+        let lastSampled = r.regimes.chronicleLastDay.safeOptionalInt ?? -sampleIntervalDays
+        let needSeries = (day == 1 || (day - lastSampled) >= sampleIntervalDays || r.regimes.chronicleSeries.isNull)
+        guard needGenealogy || needSeries else { return }
+
+        let year = HistoricalEra.displayYear(r)
+        let month = max(1, min(12, r.life.currentDate.month.safeOptionalInt ?? 1))
+
+        // 统计各国实控州数
+        var provCountByNation = [String: Int]()
+        for pi in 0..<soa.provinceCount {
+            let ci = Int(soa.provController[pi])
+            if ci >= 0 && ci < soa.nationCount {
+                provCountByNation[soa.nationIds[ci], default: 0] += 1
+            }
+        }
+
+        // 1) 更新世界政权谱系树（开国/峰值疆域/灭亡年份）
+        if needGenealogy {
+            if r.regimes.genealogy.isNull { r.regimes.genealogy = .object() }
+            let genObj = r.regimes.genealogy
+            for n in r.world.nations.asArray {
+                let nid = n.fieldString("id")
+                guard !nid.isEmpty else { continue }
+                let held = provCountByNation[nid] ?? 0
+                if genObj[nid].isNull {
+                    guard held > 0 else { continue }
+                    let node = JS.object()
+                    node.name = JS(n.name.optionalString ?? nid)
+                    node.colorHex = JS(n.color.optionalString ?? "#888888")
+                    node.parentId = n.parentId.isNull ? .null : n.parentId.clone()
+                    node.originKind = JS(day <= 2 ? LineageEventKind.founding.rawValue : LineageEventKind.secession.rawValue)
+                    node.foundedYear = JS(year)
+                    node.endedYear = .null
+                    node.peakProvinces = JS(held)
+                    genObj[nid] = node
+                } else {
+                    let node = genObj[nid]
+                    node.name = JS(n.name.optionalString ?? nid)
+                    let prevPeak = node.peakProvinces.safeOptionalInt ?? 1
+                    if held > prevPeak { node.peakProvinces = JS(held) }
+                    if held == 0 && node.endedYear.isNull {
+                        node.endedYear = JS(year)
+                    } else if held > 0 && !node.endedYear.isNull {
+                        node.endedYear = .null
+                    }
+                }
+            }
+        }
+
+        // 2) 每半年（及开局第 1 日）记录六维国力采样（有界环形上限 400 点 = 200 年）
+        if needSeries {
+            var popByNation = [String: Int]()
+            if !r.world.statecraft.isNull && !r.world.statecraft.provinces.isNull {
+                var provCtrl = [String: String]()
+                for p in r.world.provinces.asArray { provCtrl[p.fieldString("id")] = p.fieldString("controller") }
+                for sp in r.world.statecraft.provinces.asArray {
+                    let pid = sp.fieldString("provinceId")
+                    if let ctrl = provCtrl[pid], !ctrl.isEmpty {
+                        popByNation[ctrl, default: 0] += Int(sp.fieldNumber("population").rounded())
+                    }
+                }
+            }
+            var troopsByNation = [String: Int]()
+            for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" {
+                troopsByNation[a.fieldString("nationId"), default: 0] += Int(a.fieldNumber("troops").rounded())
+            }
+            var seaAirByNation = [String: Double]()
+            if !r.navy.isNull && !r.navy.fleets.isNull {
+                for fl in r.navy.fleets.asArray where fl.status.asString != "lost" && fl.ships.asInt > 0 {
+                    seaAirByNation[fl.nationId.asString, default: 0] += Double(fl.ships.asInt) * 10.0
+                }
+            }
+            if !r.regimes.airBases.isNull {
+                for pid in r.regimes.airBases.objectKeys.sorted() {
+                    let b = r.regimes.airBases[pid]
+                    if let nid = b.nationId.optionalString, !nid.isEmpty {
+                        seaAirByNation[nid, default: 0] += (b.aircraft.optionalNumber ?? 0) * 1.5
+                    }
+                }
+            }
+
+            if r.regimes.chronicleSeries.isNull { r.regimes.chronicleSeries = .object() }
+            let seriesObj = r.regimes.chronicleSeries
+            let half: Int = month <= 6 ? 1 : 2
+            for n in r.world.nations.asArray {
+                let nid = n.fieldString("id")
+                let held = provCountByNation[nid] ?? 0
+                guard held > 0 else { continue }
+                let treasury = r.finance.isNull ? 0.0 : (r.finance.nations[nid].gold.optionalNumber ?? 0.0)
+                let ic = NuclearWarfare.ic(r, nationId: nid)
+                let pt = JS.object()
+                pt.day = JS(day)
+                pt.year = JS(year)
+                pt.halfYear = JS(half)
+                pt.provinces = JS(held)
+                pt.population = JS(popByNation[nid] ?? 0)
+                pt.troops = JS(troopsByNation[nid] ?? 0)
+                pt.treasury = JS((treasury * 10.0).rounded() / 10.0)
+                pt.ic = JS((ic * 10.0).rounded() / 10.0)
+                pt.seaAir = JS(((seaAirByNation[nid] ?? 0) * 10.0).rounded() / 10.0)
+
+                var arr = seriesObj[nid].isArray ? seriesObj[nid].asArray : []
+                arr.append(pt)
+                if arr.count > maxSamplesPerNation {
+                    arr.removeFirst(arr.count - maxSamplesPerNation)
+                }
+                seriesObj[nid] = .array(arr)
+            }
+            r.regimes.chronicleLastDay = JS(day)
+        }
+    }
 }

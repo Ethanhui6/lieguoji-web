@@ -90,7 +90,7 @@ final class V9OverhaulTests: XCTestCase {
                                     XCTAssertTrue(nationIds.contains(parts[2]), "事件 \(ev.id) (\(sid)) 效果 \(rawCmd) 的 \(parts[2]) 不存在")
                                 }
                             }
-                        case "buff", "gold", "gold_months", "morale", "law", "ic", "nuke", "spawn_army", "stability", "war_support", "fortify", "neutral", "tech", "rename", "manpower", "deploy_army", "transfer_front_army", "space", "naval_stage":
+                        case "buff", "gold", "gold_months", "morale", "law", "ic", "nuke", "spawn_army", "stability", "war_support", "fortify", "neutral", "tech", "rename", "manpower", "deploy_army", "transfer_front_army", "mobilize_front", "space", "naval_stage":
                             if parts.count >= 2 {
                                 XCTAssertTrue(nationIds.contains(parts[1]), "事件 \(ev.id) (\(sid)) 效果 \(rawCmd) 的 \(parts[1]) 不存在")
                             }

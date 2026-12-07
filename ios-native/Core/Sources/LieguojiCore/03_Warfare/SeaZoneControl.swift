@@ -604,4 +604,159 @@ public enum SeaZoneControl {
             return AmphibiousStepOutput(phase: op.phase, seaAttritionRatio: 0, fortSuppression: 0, seaSupplyIntact: op.phase == .completed && ctrl >= 0.35)
         }
     }
+
+    // MARK: - 6. v38.5.6 App 模式战略海区制海权与特遣舰队返坞接线桥（100% 确定性，零影响 Golden Tests）
+
+    /// 将坐标 `(x, y)`（模拟归一化尺度）映射至规范战略海区 ID。
+    public static func resolveZoneId(_ r: JS, simX: Double, simY: Double) -> String {
+        let scale = max(0.001, r.scale.optionalNumber ?? (1000.0 / 1600.0))
+        let worldW = max(200.0, r.world.width.optionalNumber ?? (1000.0 / scale))
+        let worldH = max(120.0, r.world.height.optionalNumber ?? (worldW * 9.0 / 16.0))
+        if !r.regimes.historicalScenarioId.isNull,
+           let scId = r.regimes.historicalScenarioId.optionalString,
+           let sc = HistoricalScenarios.scenario(id: scId),
+           sc.region != .custom {
+            let geo = HistoricalBasemaps.unproject(
+                x: simX / scale,
+                y: simY / scale,
+                region: sc.region,
+                width: worldW,
+                height: worldH
+            )
+            return zoneId(forLon: geo.lon, lat: geo.lat)
+        }
+        let simW = max(1.0, worldW * scale)
+        let simH = max(1.0, worldH * scale)
+        let lon = max(-180.0, min(180.0, (simX / simW) * 360.0 - 180.0))
+        let lat = max(-60.0, min(60.0, 60.0 - (simY / simH) * 120.0))
+        return zoneId(forLon: lon, lat: lat)
+    }
+
+    /// 每日海区制海权汇总与受损舰队返坞状态机同步（每 2 日运行一次，含岸基航空兵近海支援）。
+    public static func dailyBridgeTick(_ r: JS, soa: WorldSoA) {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
+        let day = r.world.day.asInt
+        guard day == 1 || day % 2 == 0 || r.regimes.seaZones.isNull else { return }
+        guard let bridge = Armies.bridge, !r.navy.isNull, !r.navy.fleets.isNull else { return }
+
+        let era = HistoricalEra.current(r)
+        let g = bridge.graph
+        let seaPorts = Naval.sea?.ports ?? []
+        var taskForces = [TaskForceInput]()
+
+        for fl in r.navy.fleets.asArray where fl.status.asString != "lost" && fl.ships.asInt > 0 {
+            let fid = fl.id.asString
+            let rec = r.fleetPositions.records[fid]
+            guard !rec.isNull else { continue }
+            let loc = g.location(bridge.travel(rec))
+            let pt = loc.point
+            let nid = fl.nationId.asString
+            let meta = MaritimeWarfare.fleetMeta(r, fleet: fl)
+            let comp = FleetComposition.from(meta: meta, era: era)
+            let maxHull = max(100.0, Double(fl.ships.asInt) * 100.0)
+            let curHull = r.maritime.hulls[fid].optionalNumber ?? maxHull
+            let hullRatio = max(0.0, min(1.0, curHull / maxHull))
+            let foodRatio = max(0.0, min(1.0, (fl.food.optionalNumber ?? 100.0) / 100.0))
+
+            var atFriendlyPort = false
+            for port in seaPorts {
+                let dx = pt.x - port.center.x, dy = pt.y - port.center.y
+                if abs(dx) <= 24 && abs(dy) <= 24 && dx * dx + dy * dy <= 576 {
+                    if let pc = r.portControl.isNull ? nil : r.portControl.ports[port.provinceId],
+                       !pc.isNull, pc.landOwnerId.optionalString == nid,
+                       !MaritimeWarfare.isPortBlockaded(r, provinceId: port.provinceId, landOwner: nid) {
+                        atFriendlyPort = true
+                        break
+                    }
+                }
+            }
+
+            let curState: TaskForceState
+            switch meta.mission {
+            case .patrol:   curState = .patrol
+            case .escort:   curState = .escortingConvoy
+            case .blockade: curState = .blockadePort
+            case .raid:     curState = .convoyRaiding
+            case .refit:    curState = atFriendlyPort ? .repairing : .returningToDock
+            }
+            let desiredActive: TaskForceState = (curState == .repairing || curState == .returningToDock) ? .patrol : curState
+            let nextState = stepTaskForceState(
+                current: curState,
+                desiredActive: desiredActive,
+                hullRatio: hullRatio,
+                foodRatio: foodRatio,
+                atFriendlyPort: atFriendlyPort
+            )
+            // 非玩家手动锁定时，受损舰队（船体 < 42% 或缺粮 < 18%）自动切换返坞维修，修满 >= 88% 自动恢复战备巡弋
+            let playerLocked = !r.regimes.fleetMeta.isNull && r.regimes.fleetMeta[fid].playerMission.isTruthy
+            if !playerLocked, !r.regimes.fleetMeta.isNull, !r.regimes.fleetMeta[fid].isNull {
+                if (nextState == .returningToDock || nextState == .repairing) && meta.mission != .refit {
+                    r.regimes.fleetMeta[fid].mission = JS("refit")
+                } else if nextState != .returningToDock && nextState != .repairing && meta.mission == .refit {
+                    r.regimes.fleetMeta[fid].mission = JS("patrol")
+                }
+            }
+
+            let zid = resolveZoneId(r, simX: pt.x, simY: pt.y)
+            let navTech = WorldDepth.techLevel(r, nation: nid, branch: .naval)
+            taskForces.append(TaskForceInput(
+                fleetId: fid,
+                nationId: nid,
+                zoneId: zid,
+                state: nextState,
+                composition: comp,
+                hullRatio: hullRatio,
+                foodRatio: foodRatio,
+                admiralBonusPct: meta.admiralBonus,
+                navTech: navTech,
+                atFriendlyPort: atFriendlyPort
+            ))
+        }
+
+        // 近现代航空时代：将岸基战略机场的海空侦察/制空投影折入所在海域制海权
+        var airSupport = [String: [String: Double]]()
+        if AirForceKernel.isAirWarfareEnabled(era: era), !r.regimes.airBases.isNull, r.regimes.airBases.objectCount > 0 {
+            var provCenter = [String: (Double, Double)]()
+            for p in r.world.provinces.asArray {
+                provCenter[p.fieldString("id")] = (p.center.x.asNumber, p.center.y.asNumber)
+            }
+            for pid in r.regimes.airBases.objectKeys.sorted() {
+                guard let ctr = provCenter[pid] else { continue }
+                let b = r.regimes.airBases[pid]
+                guard let nid = b.nationId.optionalString, !nid.isEmpty else { continue }
+                let ac = b.aircraft.optionalNumber ?? 0
+                let sup = b.superiority.optionalNumber ?? 0.5
+                guard ac > 0 else { continue }
+                let zid = resolveZoneId(r, simX: ctr.0, simY: ctr.1)
+                airSupport[zid, default: [:]][nid, default: 0] += ac * 0.20 * max(0.25, sup)
+            }
+        }
+
+        let evaluated = evaluateZones(taskForces: taskForces, airSupportByZoneNation: airSupport)
+        let zonesObj = JS.object()
+        for zid in evaluated.keys.sorted() {
+            guard let z = evaluated[zid] else { continue }
+            let entry = JS.object()
+            entry.name = JS(zoneName(for: zid))
+            entry.dominantNation = z.dominantNationId.map(JS.init) ?? .null
+            entry.dominantShare = JS((z.dominantShare * 1000.0).rounded() / 1000.0)
+            entry.contested = JS(z.contested)
+            entry.totalPower = JS((z.totalPower * 10.0).rounded() / 10.0)
+            let sh = JS.object()
+            for nid in z.shareByNation.keys.sorted() {
+                sh[nid] = JS(((z.shareByNation[nid] ?? 0) * 1000.0).rounded() / 1000.0)
+            }
+            entry.shares = sh
+            zonesObj[zid] = entry
+        }
+        r.regimes.seaZones = zonesObj
+    }
+
+    /// 查询某国在指定战略海区的实时制海权占比（0...1）。
+    public static func nationSeaControl(_ r: JS, zoneId: String, nationId: String) -> Double {
+        guard !r.regimes.isNull, !r.regimes.seaZones.isNull else { return 0.5 }
+        let z = r.regimes.seaZones[zoneId]
+        guard !z.isNull, !z.shares.isNull else { return 0.5 }
+        return max(0.0, min(1.0, z.shares[nationId].optionalNumber ?? 0.0))
+    }
 }

@@ -1589,12 +1589,13 @@ import LieguojiCore
             }
             return sc.nations.prefix(3).map { "\($0.name) · 都\($0.capitalName)" }
         }()
-        let granTitle = (sc.provinceGranularity.flatMap(AuthoredProvinceTopology.ProvinceGranularity.init(rawValue:)) ?? .fine).title
+        let granTitle = (sc.provinceGranularity.flatMap(AuthoredProvinceTopology.ProvinceGranularity.init(rawValue:)) ?? NativeHost.selectedProvinceGranularity).title
+        let tierTag = NativeHost.selectedResolutionTier == .ultra120K ? "120K 史诗" : (NativeHost.selectedResolutionTier == .high60K ? "60K 高精" : "20K 标准")
         prepareLaunch(
             title: sc.title,
             subtitle: "\(sc.yearDisplayText) · \(sc.eraName) · \(routeTag)",
             seal: "史",
-            badge: "\(sc.nations.count) 政权 · \(granTitle) · \(sc.region.title)",
+            badge: "\(sc.nations.count) 政权 · \(tierTag) · \(granTitle)",
             preview: resolvedPreview,
             phase: .founding,
             overview: overviewText,
@@ -1814,11 +1815,12 @@ import LieguojiCore
                 generationNote = "山河舆图已就绪"
                 if let cur = launchingBackdrop {
                     let actualProvCount = world.meta.provinces.count
+                    let actualMeshTag = world.cellCount >= 90_000 ? "120K 史诗" : (world.cellCount >= 40_000 ? "60K 高精" : "20K 标准")
                     let updatedBadge: String
                     if let sc = options.historicalScenario {
-                        updatedBadge = "\(sc.nations.count) 政权 · \(actualProvCount) 州郡 · \(sc.region.title)"
+                        updatedBadge = "\(sc.nations.count) 政权 · \(actualProvCount) 州郡 · \(actualMeshTag)"
                     } else {
-                        updatedBadge = "\(world.meta.nations.count) 国 · \(actualProvCount) 州郡"
+                        updatedBadge = "\(world.meta.nations.count) 国 · \(actualProvCount) 州郡 · \(actualMeshTag)"
                     }
                     launchingBackdrop = LaunchingBackdrop(
                         image: cur.image, title: cur.title, subtitle: cur.subtitle, seal: cur.seal,

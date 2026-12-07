@@ -281,4 +281,123 @@ public enum DynastyLineageEngine {
             trail.remove(at: 1)
         }
     }
+
+    // MARK: - v38.5.6 App 模式家族与军政派系实权月度监控桥（100% 确定性，零影响 Golden Tests）
+
+    /// 每月（及开局第 1 日）评估各国门阀/军政派系实权占比、继承法与尾大不掉预警，写入 `r.regimes.factionPower`。
+    public static func monthlyBridgeTick(_ r: JS, soa: WorldSoA) {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
+        let day = r.world.day.asInt
+        guard day == 1 || day % 30 == 0 || r.regimes.factionPower.isNull else { return }
+
+        let era = HistoricalEra.current(r)
+        let isModern = era.isModernEra
+        let year = HistoricalEra.displayYear(r)
+
+        // 统计各国当前实控州数
+        var provCountByNation = [String: Int]()
+        for pi in 0..<soa.provinceCount {
+            let ci = Int(soa.provController[pi])
+            if ci >= 0 && ci < soa.nationCount {
+                provCountByNation[soa.nationIds[ci], default: 0] += 1
+            }
+        }
+
+        // 收集在世人物与家族映射
+        var membersByNation = [String: [LineageMember]]()
+        if !r.kin.isNull && !r.kin.persons.isNull {
+            let stateNationById: [Int: String] = {
+                var m = [Int: String]()
+                for n in r.world.nations.asArray {
+                    let sid = n.stateId.safeOptionalInt ?? 0
+                    if sid > 0 { m[sid] = n.fieldString("id") }
+                }
+                return m
+            }()
+            for key in r.kin.persons.objectKeys.sorted() {
+                let p = r.kin.persons[key]
+                guard p.isAlive.isTruthy else { continue }
+                let sid = p.stateId.safeOptionalInt ?? 0
+                let nid = stateNationById[sid] ?? p.nationId.optionalString ?? ""
+                guard !nid.isEmpty else { continue }
+                let fid = p.familyId.safeOptionalInt ?? 0
+                guard fid > 0 else { continue }
+                let pid = p.id.safeOptionalInt ?? 0
+                var officeRole: String? = nil
+                if !p.roles.isNull && p.roles.isArray {
+                    for role in p.roles.asArray where role.endTime.isNull {
+                        let rt = role.roleType.optionalString ?? ""
+                        if rt.contains("general") || rt.contains("army") { officeRole = "general"; break }
+                        if rt.contains("admiral") || rt.contains("fleet") { officeRole = "admiral"; break }
+                        if rt.contains("leader") || rt.contains("chancellor") || rt.contains("minister") { officeRole = "chancellor"; break }
+                        if rt.contains("governor") { officeRole = "governor"; break }
+                    }
+                }
+                let sk = p.base
+                membersByNation[nid, default: []].append(LineageMember(
+                    id: pid,
+                    familyId: fid,
+                    name: p.identity.name.optionalString ?? "",
+                    gender: p.gender.safeOptionalInt ?? 0,
+                    generation: p.generation.safeOptionalInt ?? 1,
+                    fatherId: p.fatherId.safeOptionalInt,
+                    motherId: p.motherId.safeOptionalInt,
+                    isLegitimate: true,
+                    birthYear: year - max(18, min(75, p.age.safeOptionalInt ?? 32)),
+                    alive: true,
+                    military: Int(sk.military.optionalNumber ?? 50),
+                    administrative: Int(sk.administrative.optionalNumber ?? 50),
+                    diplomatic: Int(sk.diplomatic.optionalNumber ?? 50),
+                    charisma: Int(sk.charisma.optionalNumber ?? 50),
+                    officeRole: officeRole
+                ))
+            }
+        }
+
+        let powerObj = JS.object()
+        for n in r.world.nations.asArray {
+            let nid = n.fieldString("id")
+            guard (provCountByNation[nid] ?? 0) > 0 else { continue }
+            let polity = n.polity.optionalString ?? "Kingdom"
+            let law: SuccessionLaw = (isModern || polity == "Republic" || polity == "Federation") ? .meritFaction : .agnaticPrimogeniture
+            let rulingFam = People.rulingFamilyId(r, nid)
+            let members = membersByNation[nid] ?? []
+            var loyaltyMap = [Int: Double]()
+            if !r.kin.isNull && !r.kin.families.isNull {
+                for m in members {
+                    if loyaltyMap[m.familyId] == nil {
+                        let fam = r.kin.families[String(m.familyId)]
+                        let loy = fam.loyalty.optionalNumber ?? (m.familyId == rulingFam ? 85.0 : 58.0)
+                        loyaltyMap[m.familyId] = loy
+                    }
+                }
+            }
+            let reports = evaluatePowerBalance(members: members, loyaltyByFamily: loyaltyMap, rulingFamilyId: rulingFam)
+            let top = reports.max { a, b in
+                if abs(a.powerShare - b.powerShare) > 1e-6 { return a.powerShare < b.powerShare }
+                return a.familyId > b.familyId
+            }
+            let worstRisk: CoupRiskLevel = reports.contains { $0.coupRisk == .mutinyImminent } ? .mutinyImminent
+                : (reports.contains { $0.coupRisk == .coupWarning } ? .coupWarning
+                   : (reports.contains { $0.coupRisk == .restless } ? .restless : .stable))
+
+            // 古代/火器时代尾大不掉时温和施压国运（绝不在近现代史实剧本乱刷杂牌分裂政权）
+            if !isModern && (worstRisk == .coupWarning || worstRisk == .mutinyImminent),
+               !r.destiny.isNull && !r.destiny.nations[nid].isNull {
+                let curDest = r.destiny.nations[nid].destiny.optionalNumber ?? 50.0
+                let delta = worstRisk == .mutinyImminent ? 1.2 : 0.5
+                r.destiny.nations[nid].destiny = JS(max(15.0, curDest - delta))
+            }
+
+            let rec = JS.object()
+            rec.rulingFamilyId = JS(rulingFam)
+            rec.topFamilyId = JS(top?.familyId ?? rulingFam)
+            rec.topShare = JS(((top?.powerShare ?? 1.0) * 1000.0).rounded() / 1000.0)
+            rec.coupRisk = JS(worstRisk.rawValue)
+            rec.successionLaw = JS(law.rawValue)
+            rec.familyCount = JS(reports.count)
+            powerObj[nid] = rec
+        }
+        r.regimes.factionPower = powerObj
+    }
 }

@@ -181,7 +181,23 @@ public enum Trade {
             gro += pr.growth * mult
             sta += pr.stability * mult * 0.65
         }
-        return (min(15, atk), min(13, def), min(20, inc), min(3.8, gro), min(10, sta), monopolies)
+        // v38.5.6：叠加大商贸九大战略物资供需修正（缺铁/缺钢削弱攻防，珍货盈余与共和/联邦提振商贸岁入）
+        if UnitKinds.enabled && !r.regimes.strategicSupply.isNull && !r.regimes.strategicSupply[id].isNull {
+            let sup = r.regimes.strategicSupply[id]
+            let cMult = sup.combatMult.optionalNumber ?? 1.0
+            if cMult < 0.995 {
+                let pen = (1.0 - cMult) * 60.0 // 缺铁/钢 0.90 → -6% 攻防压力
+                atk = max(-8.0, atk - pen)
+                def = max(-8.0, def - pen * 0.8)
+            }
+            let incMult = sup.incomeMult.optionalNumber ?? 1.0
+            if incMult > 1.01 {
+                inc += (incMult - 1.0) * 14.0
+            }
+            let stabB = sup.stabilityBonus.optionalNumber ?? 0.0
+            sta += stabB * 0.6
+        }
+        return (min(15, atk), min(13, def), min(24, inc), min(3.8, gro), min(12, sta), monopolies)
     }
 
     /// The monthly share of a state's income its trade adds: weighted by good rarity + bought goods + wartime naval blockade disruption.

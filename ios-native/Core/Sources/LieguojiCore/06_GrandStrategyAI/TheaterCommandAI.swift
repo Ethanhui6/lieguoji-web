@@ -402,4 +402,191 @@ public enum TheaterCommandAI {
         let dx = a.x - b.x, dy = a.y - b.y
         return (dx * dx + dy * dy).squareRoot()
     }
+
+    // MARK: - 5. v38.5.6 App 模式三层战区指挥部主循环桥（马奇诺要塞绕行识别 + 口袋突出部自动保命撤退，100% 确定性）
+
+    /// 在交战态下每 3 日为所有参战国构建三层战区方案：
+    /// 1. 识别敌方 Lv.6+ 超级要塞线（如马奇诺）与最佳低防翼侧突破口/合围颈部，写入 `r.regimes.theaterPlans`；
+    /// 2. 对陷入突出部即将被断供合围的非玩家/非战役锁定军团，实时下达有序后撤军令（`retreatToSupply`）保住主力。
+    public static func dailyBridgeTick(_ r: JS, soa: WorldSoA, space: [Armies.Located]) {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
+        guard soa.warCount > 0 else {
+            if !r.regimes.theaterPlans.isNull && r.regimes.theaterPlans.objectCount > 0 {
+                r.regimes.theaterPlans = .object()
+            }
+            return
+        }
+        let day = r.world.day.asInt
+        guard day == 1 || day % 3 == 0 || r.regimes.theaterPlans.isNull else { return }
+
+        let provs = r.world.provinces.asArray
+        let pCount = min(provs.count, soa.provinceCount)
+        guard pCount > 0 else { return }
+
+        var capitalProvs = Set<String>()
+        for c in r.world.cities.asArray where c.isCapital.isTruthy {
+            let pid = c.fieldString("provinceId")
+            if !pid.isEmpty { capitalProvs.insert(pid) }
+        }
+        var portProvs = Set<String>()
+        for pt in Naval.sea?.ports ?? [] { portProvs.insert(pt.provinceId) }
+
+        var spaceById = [String: Armies.Located](minimumCapacity: space.count)
+        for loc in space { spaceById[loc.id] = loc }
+
+        // 按州汇总各国现役兵力
+        var troopsByProvNation = [Int: [String: Double]]()
+        var armiesByNation = [String: [ArmySnapshot]]()
+        var armyJSById = [String: JS]()
+        for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" {
+            let aid = a.fieldString("id")
+            let nid = a.fieldString("nationId")
+            let pid = a.fieldString("provinceId")
+            guard let pi = soa.provIndex[pid], pi >= 0 && pi < pCount else { continue }
+            let tr = a.fieldNumber("troops")
+            troopsByProvNation[pi, default: [:]][nid, default: 0] += tr
+            let uKey = r.units.isNull ? "Infantry" : (r.units[aid].optionalString ?? "Infantry")
+            let kind = UnitKinds.byKey[uKey]
+            let isFast = (kind?.role == .cavalry || kind?.role == .heavy || kind?.role == .horseArcher || (kind?.speed ?? 1.0) >= 1.25)
+            let isArt = (kind?.role == .crossbow)
+            armiesByNation[nid, default: []].append(ArmySnapshot(
+                id: aid,
+                provinceIndex: pi,
+                troops: tr,
+                isFast: isFast,
+                isArtillery: isArt,
+                morale: a.morale.optionalNumber ?? 75.0,
+                supplies: a.supplies.optionalNumber ?? 80.0
+            ))
+            armyJSById[aid] = a
+        }
+
+        // 预构静态地形/邻接元数据（每个参战国仅做 O(P) 敌我兵力视图映射）
+        struct BaseProv {
+            let index: Int
+            let pid: String
+            let owner: String
+            let def: Double
+            let isMountain: Bool
+            let hasRiver: Bool
+            let isCapital: Bool
+            let isPort: Bool
+            let x: Double
+            let y: Double
+            let neighbors: [Int]
+        }
+        var baseProvs = [BaseProv]()
+        baseProvs.reserveCapacity(pCount)
+        let upperProvs = r.upperCombat.isNull ? JS.null : r.upperCombat.provinces
+        for pi in 0..<pCount {
+            let p = provs[pi]
+            let pid = p.fieldString("id")
+            let ci = Int(soa.provController[pi])
+            let owner = (ci >= 0 && ci < soa.nationCount) ? soa.nationIds[ci] : p.fieldString("controller")
+            let def = upperProvs.isNull ? 1.0 : (upperProvs[pid].storedDefense.optionalNumber ?? 1.0)
+            let elev = p.elevation.optionalNumber ?? 35.0
+            let isMtn = elev >= 70.0 || p.terrain.optionalString == "mountain"
+            let hasRiv = p.hasRiver.isTruthy || (p.riverBonus.optionalNumber ?? 0) > 0
+            let start = Int(soa.adjOffsets[pi]), end = Int(soa.adjOffsets[pi + 1])
+            var nbs = [Int]()
+            nbs.reserveCapacity(max(0, end - start))
+            for eIdx in start..<end {
+                let nb = Int(soa.adjList[eIdx])
+                if nb >= 0 && nb < pCount { nbs.append(nb) }
+            }
+            baseProvs.append(BaseProv(
+                index: pi,
+                pid: pid,
+                owner: owner,
+                def: def,
+                isMountain: isMtn,
+                hasRiver: hasRiv,
+                isCapital: capitalProvs.contains(pid),
+                isPort: portProvs.contains(pid),
+                x: p.center.x.asNumber,
+                y: p.center.y.asNumber,
+                neighbors: nbs
+            ))
+        }
+
+        let manualSet: Set<String> = {
+            if r.regimes.isNull || r.regimes.manualArmies.isNull { return [] }
+            return Set(r.regimes.manualArmies.objectKeys)
+        }()
+        let campOrders = r.regimes.campaignOrders
+        let playerNation = r.regimes.playerNationId.optionalString ?? ""
+
+        let plansObj = JS.object()
+        let sortedNationPairs = (0..<soa.nationCount).map { ($0, soa.nationIds[$0]) }.sorted { $0.1 < $1.1 }
+        for (ni, nid) in sortedNationPairs {
+            guard soa.hasAnyWar[ni] != 0 else { continue }
+            var enemySet = Set<String>()
+            for ej in 0..<soa.nationCount where soa.isAtWar(ni, ej) {
+                enemySet.insert(soa.nationIds[ej])
+            }
+            guard !enemySet.isEmpty else { continue }
+            let myArmies = armiesByNation[nid] ?? []
+            guard !myArmies.isEmpty else { continue }
+
+            var provSnaps = [ProvinceSnapshot]()
+            provSnaps.reserveCapacity(pCount)
+            for bp in baseProvs {
+                let tally = troopsByProvNation[bp.index]
+                let fTr = tally?[nid] ?? 0.0
+                var eTr = 0.0
+                if let tally {
+                    for (tn, tv) in tally where enemySet.contains(tn) { eTr += tv }
+                }
+                let supplied = bp.owner == nid ? (bp.isCapital || bp.isPort || bp.neighbors.contains { baseProvs[$0].owner == nid }) : true
+                provSnaps.append(ProvinceSnapshot(
+                    index: bp.index,
+                    ownerNationId: bp.owner,
+                    defenseLevel: bp.def,
+                    isMountain: bp.isMountain,
+                    hasMajorRiver: bp.hasRiver,
+                    isCapital: bp.isCapital,
+                    isPort: bp.isPort,
+                    supplied: supplied,
+                    x: bp.x,
+                    y: bp.y,
+                    neighbors: bp.neighbors,
+                    enemyTroops: eTr,
+                    friendlyTroops: fTr
+                ))
+            }
+
+            let plan = buildTheaterPlan(
+                nationId: nid,
+                enemyNations: enemySet,
+                provinces: provSnaps,
+                armies: myArmies
+            )
+
+            // 仅对非玩家操控、非战役锁定、未在交锋中的濒危突出部军团执行战术保命后撤
+            var retreatsIssued = 0
+            if nid != playerNation {
+                for ord in plan.orders where ord.kind == .retreatToSupply {
+                    if manualSet.contains(ord.armyId) { continue }
+                    if !campOrders.isNull && !campOrders[ord.armyId].isNull { continue }
+                    guard let aJS = armyJSById[ord.armyId],
+                          aJS.fieldString("status") != "fighting",
+                          aJS.fieldString("status") != "retreating",
+                          let loc = spaceById[ord.armyId] else { continue }
+                    if ArmyOrders.issue(r, ord.armyId, .move(province: ord.targetProvince, retreat: true), space: space, here: loc, soa: soa) {
+                        retreatsIssued += 1
+                    }
+                }
+            }
+
+            let superForts = plan.borderClasses.compactMap { $0.value == .superFortress ? $0.key : nil }.sorted()
+            let rec = JS.object()
+            rec.primaryBreach = plan.primaryBreachProvince.map { JS(baseProvs[$0].pid) } ?? .null
+            rec.pinchTargets = .array(plan.encirclementPinchProvinces.prefix(6).map { JS(baseProvs[$0].pid) })
+            rec.superFortTargets = .array(superForts.prefix(8).map { JS(baseProvs[$0].pid) })
+            rec.retreatCount = JS(retreatsIssued)
+            rec.orderCount = JS(plan.orders.count)
+            plansObj[nid] = rec
+        }
+        r.regimes.theaterPlans = plansObj
+    }
 }

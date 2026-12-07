@@ -1107,6 +1107,12 @@ extension NativeEngine {
             guard ids.indices.contains(index) else { return 1.0 }
             return Naval.amphibiousSpeedFactor(r, nation: ids[index])
         }
+        // v38.5.6：战略物资（战马/燃油）供应对陆军行军机动的实时倍率（0.88x..1.06x，仅 App 规则启用）。
+        ContactMotion.supplyMobilityMultiplier = { index in
+            let ids = DeclarationEngine.nationIds
+            guard ids.indices.contains(index) else { return 1.0 }
+            return TradeGoodsCatalog.mobilityMultiplier(r, nationId: ids[index])
+        }
         // A state's temper, times the world's war frequency (天下规则) and its grand strategy posture.
         DeclarationEngine.temper = { id in
             Regimes.temper(r, id) * Regimes.rule(r, "war") * Tuning.current.warEagerness * HistoricalDepthV176.grandStrategy(r, nationId: id).warTemperMultiplier

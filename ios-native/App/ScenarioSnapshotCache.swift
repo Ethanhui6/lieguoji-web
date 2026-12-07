@@ -50,7 +50,7 @@ enum ScenarioSnapshotCache {
         let route = scenario.historicalRoute ?? "historical"
         let control = scenario.eventControl ?? "historical"
         let rebel = rebelMode ?? scenario.rebelMode ?? "historical"
-        let gran = scenario.provinceGranularity ?? "fine"
+        let gran = scenario.provinceGranularity ?? NativeHost.selectedProvinceGranularity.rawValue
         let raw = "\(schemaVersion)|\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(scenario.provinceCount)|\(tier.rawValue)|\(gran)|\(route)|\(control)|\(rebel)|\(relations)"
         // FNV-1a 64-bit 安全文件名摘要，彻底消除特殊字符或过长路径隐患
         var h: UInt64 = 14695981039346656037

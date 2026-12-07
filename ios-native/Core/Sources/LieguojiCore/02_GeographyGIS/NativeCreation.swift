@@ -420,6 +420,7 @@ public enum NativeCreation {
             }
         } else if let sc = o.historicalScenario,
                   o.layout == nil,
+                  HistoricalBasemaps.bakedHeights(region: sc.region, expectedCount: doc.points.count) != nil,
                   let gis = HistoricalBasemaps.bakedScenarioGIS(id: sc.id, expectedCount: doc.points.count),
                   gis.ownerMask.count == doc.points.count,
                   gis.nationCount == sc.nations.count,

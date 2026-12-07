@@ -72,6 +72,8 @@ public struct ContactMotion {
     nonisolated(unsafe) static var orderCache: (keys: [String], order: [Int])?
     /// App-only hook: amphibious sea crossing / landing speed multiplier by nation index (e.g. +40% when navTech >= 4).
     public nonisolated(unsafe) static var amphibiousSpeedMultiplier: ((Int) -> Double)?
+    /// v38.5.6 App-only hook: strategic trade supply mobility multiplier (oil/horses shortage = 0.88x, surplus up to 1.06x).
+    public nonisolated(unsafe) static var supplyMobilityMultiplier: ((Int) -> Double)?
 
     let graph: TravelGraph
     public init(graph: TravelGraph) { self.graph = graph }
@@ -381,10 +383,14 @@ public struct ContactMotion {
                 if left != 0 {
                     if speedAt[i].cell == over { v = speedAt[i].v } else {
                         v = rules.speed(forces[i], over)
-                        if rules.physicalContact, forces[i].kind == .army,
-                           graph.provinces.indices.contains(over), graph.provinces[over] < 0,
-                           let mult = ContactMotion.amphibiousSpeedMultiplier?(forces[i].nation) {
-                            v *= mult
+                        if rules.physicalContact, forces[i].kind == .army {
+                            if let supMult = ContactMotion.supplyMobilityMultiplier?(forces[i].nation) {
+                                v *= supMult
+                            }
+                            if graph.provinces.indices.contains(over), graph.provinces[over] < 0,
+                               let mult = ContactMotion.amphibiousSpeedMultiplier?(forces[i].nation) {
+                                v *= mult
+                            }
                         }
                         speedAt[i] = (over, v)
                     }

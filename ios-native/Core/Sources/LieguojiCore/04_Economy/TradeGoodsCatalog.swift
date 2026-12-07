@@ -331,4 +331,231 @@ public enum TradeGoodsCatalog {
             lostGoodsByNation: lostGoods
         )
     }
+
+    // MARK: - v38.5.6 App 模式大商贸九大战略物资与实体商队破交主循环桥（100% 确定性，零影响 Golden Tests）
+
+    /// 读取某国当前的陆军战略机动倍率（缺战马/缺燃油 0.88x，充足 1.00..1.06x）。
+    public static func mobilityMultiplier(_ r: JS, nationId: String) -> Double {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy,
+              !r.regimes.strategicSupply.isNull else { return 1.0 }
+        let m = r.regimes.strategicSupply[nationId].mobilityMult.optionalNumber ?? 1.0
+        return (m.isFinite && m > 0.5 && m < 1.5) ? m : 1.0
+    }
+
+    /// 读取某国当前的钢铁/铁料战斗修正倍率（缺铁/缺钢 0.90x，充足 1.00..1.06x）。
+    public static func combatMultiplier(_ r: JS, nationId: String) -> Double {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy,
+              !r.regimes.strategicSupply.isNull else { return 1.0 }
+        let m = r.regimes.strategicSupply[nationId].combatMult.optionalNumber ?? 1.0
+        return (m.isFinite && m > 0.5 && m < 1.5) ? m : 1.0
+    }
+
+    /// 每日商贸供需结算（每 15 日更新九大物资修正，每 5 日推进实体陆海商队与敌潜艇/舰队破交截杀）。
+    public static func dailyBridgeTick(_ r: JS, soa: WorldSoA) {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
+        let day = r.world.day.asInt
+        let era = HistoricalEra.current(r)
+
+        // 1) 每 15 日（含第 1 日）结算全国九大战略商品供需修正（含近期破交损失扣减）
+        if day == 1 || day % 15 == 1 || r.regimes.strategicSupply.isNull {
+            var producedByNation = [String: [StrategicGood: Int]]()
+            var provCountByNation = [String: Int]()
+            for p in r.world.provinces.asArray {
+                let ctrl = p.fieldString("controller")
+                guard !ctrl.isEmpty else { continue }
+                provCountByNation[ctrl, default: 0] += 1
+                let g = StrategicGood.fromLegacyTradeIndex(Trade.of(r, p.fieldString("id")))
+                producedByNation[ctrl, default: [:]][g, default: 0] += 1
+            }
+
+            let supplyObj = JS.object()
+            let raidLossRoot = r.regimes.caravanRaidLoss
+            for n in r.world.nations.asArray {
+                let nid = n.fieldString("id")
+                let pCnt = provCountByNation[nid] ?? 0
+                guard pCnt > 0 else { continue }
+                let prod = producedByNation[nid] ?? [:]
+                var imp = [StrategicGood: Int]()
+                for partner in Trade.partners(r, nid) {
+                    let pProd = producedByNation[partner] ?? [:]
+                    for g in StrategicGood.allCases where (pProd[g] ?? 0) > 0 && (prod[g] ?? 0) == 0 {
+                        imp[g, default: 0] += 1
+                    }
+                }
+                var raided = [StrategicGood: Int]()
+                if !raidLossRoot.isNull && !raidLossRoot[nid].isNull {
+                    for g in StrategicGood.allCases {
+                        let lost = raidLossRoot[nid][g.rawValue].safeOptionalInt ?? 0
+                        if lost > 0 { raided[g] = lost }
+                    }
+                }
+                let polity = n.polity.optionalString ?? "Kingdom"
+                let mods = evaluateSupply(
+                    produced: prod,
+                    imported: imp,
+                    raidedLoss: raided,
+                    provinceCount: pCnt,
+                    polity: polity,
+                    era: era
+                )
+                let rec = JS.object()
+                rec.combatMult = JS((mods.combatMultiplier * 1000.0).rounded() / 1000.0)
+                rec.mobilityMult = JS((mods.mobilityMultiplier * 1000.0).rounded() / 1000.0)
+                rec.navalAirMult = JS((mods.navalAirMobility * 1000.0).rounded() / 1000.0)
+                rec.popCapBonus = JS((mods.populationCapBonus * 1000.0).rounded() / 1000.0)
+                rec.stabilityBonus = JS(mods.stabilityBonus)
+                rec.incomeMult = JS((mods.tradeIncomeMultiplier * 1000.0).rounded() / 1000.0)
+                rec.shortages = .array(mods.shortages.map { JS($0.rawValue) })
+                rec.surpluses = .array(mods.surpluses.map { JS($0.rawValue) })
+                supplyObj[nid] = rec
+            }
+            r.regimes.strategicSupply = supplyObj
+            r.regimes.caravanRaidLoss = .object()
+        }
+
+        // 2) 每 5 日维护并推进实体陆海商队，结算抵达贸易税与敌破交舰队/潜艇截杀战利品
+        guard day == 1 || day % 5 == 0 || r.regimes.caravans.isNull else { return }
+
+        // 读取或初始化持久化商队列表
+        var caravans = [CaravanUnit]()
+        if !r.regimes.caravans.isNull && r.regimes.caravans.isArray {
+            for item in r.regimes.caravans.asArray {
+                let id = item.fieldString("id")
+                let own = item.fieldString("owner")
+                let ptr = item.fieldString("partner")
+                guard !id.isEmpty, !own.isEmpty, !ptr.isEmpty else { continue }
+                let cargo = StrategicGood(rawValue: item.fieldString("cargo")) ?? .grain
+                let retCargo = StrategicGood(rawValue: item.fieldString("retCargo")) ?? .iron
+                let pts = item.waypoints.asArray.map { Float($0.asNumber) }
+                guard pts.count >= 4 else { continue }
+                var cu = CaravanUnit(
+                    id: id,
+                    agreementId: id,
+                    ownerNationId: own,
+                    partnerNationId: ptr,
+                    isSea: item.isSea.isTruthy,
+                    cargo: cargo,
+                    returnCargo: retCargo,
+                    cargoValue: max(4.0, item.cargoValue.optionalNumber ?? 12.0),
+                    speedPerDay: Float(item.speed.optionalNumber ?? 0.08),
+                    waypoints: pts,
+                    escorted: item.escorted.isTruthy
+                )
+                cu.progress = Float(item.progress.optionalNumber ?? 0.0)
+                cu.direction = (item.direction.safeOptionalInt ?? 1) >= 0 ? 1 : -1
+                cu.intercepted = item.intercepted.isTruthy
+                cu.cooldownDays = item.cooldown.safeOptionalInt ?? 0
+                caravans.append(cu)
+            }
+        }
+
+        // 周期性补充活跃贸易伙伴商队（上限 36 支，保证 O(1) 开销与 100% 确定性）
+        if caravans.count < 24 || day % 30 == 1 {
+            var capPos = [String: (x: Float, y: Float, feat: Int)]()
+            var provFeat = [String: (x: Float, y: Float, feat: Int)]()
+            for p in r.world.provinces.asArray {
+                provFeat[p.fieldString("id")] = (Float(p.center.x.asNumber), Float(p.center.y.asNumber), p.landFeature.safeOptionalInt ?? 0)
+            }
+            for c in r.world.cities.asArray where c.isCapital.isTruthy {
+                let nid = c.fieldString("nationId"), pid = c.fieldString("provinceId")
+                if let pf = provFeat[pid], !nid.isEmpty { capPos[nid] = pf }
+            }
+            var seenPairs = Set(caravans.map { $0.ownerNationId < $0.partnerNationId ? "\($0.ownerNationId)|\($0.partnerNationId)" : "\($0.partnerNationId)|\($0.ownerNationId)" })
+            let nationIds = r.world.nations.asArray.map { $0.fieldString("id") }.sorted()
+            for nid in nationIds {
+                if caravans.count >= 36 { break }
+                guard let aPos = capPos[nid] else { continue }
+                for ptr in Trade.partners(r, nid).prefix(2) {
+                    if caravans.count >= 36 { break }
+                    guard let bPos = capPos[ptr], nid != ptr else { continue }
+                    let pairKey = nid < ptr ? "\(nid)|\(ptr)" : "\(ptr)|\(nid)"
+                    guard seenPairs.insert(pairKey).inserted else { continue }
+                    let isSea = (aPos.feat != bPos.feat)
+                    let midX = (aPos.x + bPos.x) * 0.5
+                    let midY = (aPos.y + bPos.y) * 0.5
+                    let cu = CaravanUnit(
+                        id: "cv-\(pairKey)",
+                        agreementId: "ag-\(pairKey)",
+                        ownerNationId: nid,
+                        partnerNationId: ptr,
+                        isSea: isSea,
+                        cargo: isSea ? .silkSpice : .iron,
+                        returnCargo: isSea ? .horses : .grain,
+                        cargoValue: isSea ? 18.0 : 12.0,
+                        speedPerDay: isSea ? 0.065 : 0.08,
+                        waypoints: [aPos.x, aPos.y, midX, midY, bPos.x, bPos.y],
+                        escorted: false
+                    )
+                    caravans.append(cu)
+                }
+            }
+        }
+
+        // 收集战时敌方破交/封锁舰队作为海上破交 Raider
+        var raiders = [RaiderUnit]()
+        if soa.warCount > 0, let bridge = Armies.bridge, !r.navy.isNull, !r.navy.fleets.isNull {
+            let g = bridge.graph
+            for fl in r.navy.fleets.asArray where fl.status.asString != "lost" && fl.ships.asInt > 0 {
+                let fid = fl.id.asString
+                let meta = MaritimeWarfare.fleetMeta(r, fleet: fl)
+                guard meta.mission == .raid || meta.mission == .blockade || meta.gunboats >= 2 else { continue }
+                let rec = r.fleetPositions.records[fid]
+                guard !rec.isNull else { continue }
+                let pt = g.location(bridge.travel(rec)).point
+                raiders.append(RaiderUnit(
+                    nationId: fl.nationId.asString,
+                    x: Float(pt.x),
+                    y: Float(pt.y),
+                    radius: meta.mission == .raid ? 44.0 : 30.0,
+                    isSubmarineOrFleet: true
+                ))
+            }
+        }
+
+        let report = stepCaravans(&caravans, dtDays: 5.0, raiders: raiders) { a, b in soa.isAtWar(a, b) }
+
+        // 将实体商队抵港关税与破交战利品入账国库（按稳定键序）
+        if !r.finance.isNull && !r.finance.nations.isNull {
+            for nid in report.deliveredGoldByNation.keys.sorted() {
+                let incMult = r.regimes.strategicSupply[nid].incomeMult.optionalNumber ?? 1.0
+                let add = (report.deliveredGoldByNation[nid] ?? 0) * max(0.8, min(1.65, incMult))
+                if add > 0, !r.finance.nations[nid].isNull {
+                    let cur = r.finance.nations[nid].gold.optionalNumber ?? 0
+                    r.finance.nations[nid].gold = JS(cur + add)
+                }
+            }
+            for nid in report.prizeGoldByRaider.keys.sorted() {
+                let prize = report.prizeGoldByRaider[nid] ?? 0
+                if prize > 0, !r.finance.nations[nid].isNull {
+                    let cur = r.finance.nations[nid].gold.optionalNumber ?? 0
+                    r.finance.nations[nid].gold = JS(cur + prize)
+                }
+            }
+        }
+        if !report.lostGoodsByNation.isEmpty {
+            if r.regimes.caravanRaidLoss.isNull { r.regimes.caravanRaidLoss = .object() }
+            for nid in report.lostGoodsByNation.keys.sorted() {
+                if r.regimes.caravanRaidLoss[nid].isNull { r.regimes.caravanRaidLoss[nid] = .object() }
+                for (good, cnt) in report.lostGoodsByNation[nid] ?? [:] {
+                    let prev = r.regimes.caravanRaidLoss[nid][good.rawValue].safeOptionalInt ?? 0
+                    r.regimes.caravanRaidLoss[nid][good.rawValue] = JS(prev + cnt)
+                }
+            }
+        }
+
+        // 回写持久化商队状态
+        var saved = [JS]()
+        saved.reserveCapacity(caravans.count)
+        for c in caravans {
+            let o = JS.object()
+            o.id = JS(c.id); o.owner = JS(c.ownerNationId); o.partner = JS(c.partnerNationId)
+            o.isSea = JS(c.isSea); o.cargo = JS(c.cargo.rawValue); o.retCargo = JS(c.returnCargo.rawValue)
+            o.cargoValue = JS(c.cargoValue); o.speed = JS(Double(c.speedPerDay))
+            o.progress = JS(Double(c.progress)); o.direction = JS(Int(c.direction))
+            o.escorted = JS(c.escorted); o.intercepted = JS(c.intercepted); o.cooldown = JS(c.cooldownDays)
+            o.waypoints = .array(c.waypoints.map { JS(Double($0)) })
+            saved.append(o)
+        }
+        r.regimes.caravans = .array(saved)
+    }
 }

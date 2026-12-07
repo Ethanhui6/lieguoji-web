@@ -49,7 +49,7 @@ extension GameModel {
         o.historicalScenario = historicalScenario
         o.historicalRoute = historicalScenario?.historicalRoute ?? "historical"
         o.eventControl = historicalScenario?.eventControl ?? (historicalScenario != nil ? "historical" : nil)
-        o.provinceGranularity = historicalScenario?.provinceGranularity.flatMap(AuthoredProvinceTopology.ProvinceGranularity.init(rawValue:)) ?? .fine
+        o.provinceGranularity = historicalScenario?.provinceGranularity.flatMap(AuthoredProvinceTopology.ProvinceGranularity.init(rawValue:)) ?? NativeHost.selectedProvinceGranularity
         return o
     }
 

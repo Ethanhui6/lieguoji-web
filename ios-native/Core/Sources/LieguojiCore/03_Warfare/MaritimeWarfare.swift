@@ -766,5 +766,7 @@ public enum MaritimeWarfare {
                 }
             }
         }
+        // v38.5.6：同步规范战略海区制海权与受损舰队返坞状态机
+        SeaZoneControl.dailyBridgeTick(r, soa: soa)
     }
 }

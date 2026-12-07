@@ -21,7 +21,7 @@ struct RadialActionWheel: View {
     var body: some View {
         ZStack {
             if open {
-                Color.black.opacity(0.08)
+                Theme.ink.opacity(0.08)
                     .ignoresSafeArea()
                     .transition(.opacity)
                     .onTapGesture {

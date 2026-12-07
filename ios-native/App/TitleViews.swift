@@ -1109,7 +1109,7 @@ struct NewWorldSheet: View {
                             .minimumScaleFactor(0.84)
                     }
                     .frame(maxWidth: .infinity)
-                    .frame(height: 36)
+                    .frame(height: 40)
                     .background {
                         if on {
                             RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)

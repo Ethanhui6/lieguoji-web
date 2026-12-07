@@ -154,7 +154,7 @@ struct EditorAllianceTab: View {
     @State private var list: [GameModel.AllianceRow] = []
     @State private var open: Int?
     @State private var name = ""
-    @State private var color = Color.gray
+    @State private var color = Theme.ink2
     @State private var picking = false
     @State private var target = -1
     private func reload() async { list = await model.allianceList() }

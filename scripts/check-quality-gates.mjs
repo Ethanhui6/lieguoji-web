@@ -26,7 +26,7 @@ const MAX_RAW_COLORS = args.has('--strict-colors')
   ? 0
   : rawColorArg
     ? Number.parseInt(rawColorArg.split('=')[1], 10)
-    : 6;
+    : 0;
 
 const errors = [];
 const warnings = [];

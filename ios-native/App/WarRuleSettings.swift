@@ -164,22 +164,30 @@ struct WarRateRows: View {
                 Text(rate.title).font(Theme.body).foregroundStyle(Theme.ink)
                 Spacer(minLength: 6)
                 Button { GameFeel.shared.tap(); change(rate.id, max(lo, value - 25)) } label: {
-                    InkIcon(glyph: .minus, size: 13, weight: 1.8).frame(width: 34, height: 30)
+                    InkIcon(glyph: .minus, size: 13, weight: 1.8)
+                        .frame(width: 38, height: 32)
+                        .background(Theme.paper2, in: Capsule())
+                        .overlay(Capsule().stroke(Theme.line))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle()).foregroundStyle(Theme.ink)
-                .background(Theme.paper2, in: Capsule()).overlay(Capsule().stroke(Theme.line))
                 .disabled(value <= lo)
                 Text(value == 0 ? "关闭" : "\(value)%").font(Theme.body).monospacedDigit()
                     .foregroundStyle(value == 100 ? Theme.ink : Theme.seal)
                     .frame(minWidth: 50).contentTransition(.numericText())
                 Button { GameFeel.shared.tap(); change(rate.id, min(hi, value + 25)) } label: {
-                    InkIcon(glyph: .plus, size: 13, weight: 1.8).frame(width: 34, height: 30)
+                    InkIcon(glyph: .plus, size: 13, weight: 1.8)
+                        .frame(width: 38, height: 32)
+                        .background(Theme.paper2, in: Capsule())
+                        .overlay(Capsule().stroke(Theme.line))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle()).foregroundStyle(Theme.ink)
-                .background(Theme.paper2, in: Capsule()).overlay(Capsule().stroke(Theme.line))
                 .disabled(value >= hi)
             }
-            .padding(.horizontal, 16).padding(.vertical, 8)
+            .padding(.horizontal, 16).padding(.vertical, 3)
             if rate.id != Self.rates.last?.id { Divider2() }
         }
     }

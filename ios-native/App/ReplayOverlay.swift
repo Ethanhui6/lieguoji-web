@@ -1407,7 +1407,7 @@ struct ReplayOverlay: View {
     @ViewBuilder
     private func rollbackConfirmCard(_ cp: WorldCheckpoint) -> some View {
         ZStack {
-            Color.black.opacity(0.36)
+            Theme.ink.opacity(0.36)
                 .ignoresSafeArea()
                 .onTapGesture {
                     withAnimation(Motion.panel) { confirmRollback = nil }

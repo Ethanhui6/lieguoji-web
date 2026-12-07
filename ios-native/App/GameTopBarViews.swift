@@ -623,6 +623,8 @@ struct ComputeRouteSheet: View {
     let say: (String) -> Void
     let onClose: () -> Void
     @State private var switchingId: String? = nil
+    @State private var customHost = NativeHost.savedDirectAddress
+    @State private var customBusy = false
 
     private func rttStyle(_ route: ComputeRouteInfo) -> (text: String, color: Color, bars: Int) {
         guard let ms = route.rttMs else {
@@ -637,17 +639,17 @@ struct ComputeRouteSheet: View {
 
     private var statusSubtitle: String {
         if model.remoteAddress != nil {
-            let transport = model.remoteTransport.isEmpty ? "九州云服 v20" : model.remoteTransport
+            let transport = model.remoteTransport.isEmpty ? "九州云服" : model.remoteTransport
             let rttPart = model.remoteRTTMs.map { " · \($0)ms" } ?? ""
-            return "当前云端推流：\(transport)\(rttPart) · 断线不跳时间"
+            return "当前云端推演：\(transport)\(rttPart) · 断线不丢进度"
         }
         if model.remoteReconnecting {
-            return "正在自动多端口续连云服 v20（进度已锁定不回退）"
+            return "正在自动续连云端服务器（本机进度已锁定）"
         }
         if !model.remoteOfflineManual {
-            return "云服待命中（已锁定当前进度，点下方一键接入最快专线）"
+            return "云端待命中（点下方一键接入最快线路）"
         }
-        return "当前：本机 Apple Silicon 0ms 推演（离线单机）"
+        return "当前：本机单机演算（零延迟离线）"
     }
 
     var body: some View {
@@ -655,7 +657,7 @@ struct ComputeRouteSheet: View {
         let lanRoutes = model.computeRoutes.filter { $0.id == "lan-udp" }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
-                SheetHeader(title: "算力引擎与推流线路", subtitle: statusSubtitle, seal: "算")
+                SheetHeader(title: "计算引擎与服务器线路", subtitle: statusSubtitle, seal: "算")
 
                 // v12.0.0 内联清晰错误提示：切线失败时直接在面板内展示精确原因，不再被弹窗遮挡！
                 if let err = model.lastRouteSwitchError, !err.isEmpty {
@@ -673,7 +675,7 @@ struct ComputeRouteSheet: View {
                         } label: {
                             InkIcon(glyph: .close, size: 11, weight: 1.8)
                                 .foregroundStyle(Theme.ink2)
-                                .frame(width: 28, height: 28)
+                                .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -692,12 +694,12 @@ struct ComputeRouteSheet: View {
                             .frame(width: Theme.Layout.iconGutter, alignment: .center)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
-                                Text("本机 Apple Silicon 原生演算")
+                                Text("本机单机原生演算")
                                     .font(Theme.serif(14.5))
                                     .foregroundStyle(model.remoteAddress == nil ? Theme.jade : Theme.ink)
                                 PaperTag(text: "0ms 推荐", color: Theme.jade, size: 10)
                             }
-                            Text("纯本机零延迟 · 无公网带宽瓶颈 · 滑屏与 64× 推演最丝滑")
+                            Text("纯本机零延迟 · 离线可用 · 滑屏与高倍速响应最快")
                                 .font(Theme.sans(11.5))
                                 .foregroundStyle(Theme.ink2)
                                 .lineLimit(2)
@@ -715,7 +717,7 @@ struct ComputeRouteSheet: View {
                                 GameFeel.shared.tap()
                                 model.lastRouteSwitchError = nil
                                 model.switchToOfflineLocal()
-                                say("已切回本机 Apple Silicon 0ms 原生演算")
+                                say("已切回本机单机零延迟演算")
                                 onClose()
                             } label: {
                                 Text("切回本机")
@@ -723,6 +725,8 @@ struct ComputeRouteSheet: View {
                                     .foregroundStyle(Theme.paperLight)
                                     .frame(width: 72, height: 34)
                                     .background(Theme.jade, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(PressStyle())
                         }
@@ -790,6 +794,36 @@ struct ComputeRouteSheet: View {
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
                 }
+
+                SectionLabel("自定义服务器直连")
+                Group2 {
+                    HStack(spacing: 8) {
+                        TextField("", text: $customHost, prompt: Text("IP:8765 或 域名:端口").foregroundColor(Theme.ink2.opacity(0.6)))
+                            .paperField()
+                            .keyboardType(.asciiCapable)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                        EditorialTactileButton(title: customBusy ? "连接中…" : "直连", solid: true, compact: true, disabled: customBusy || customHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                            customBusy = true
+                            model.lastRouteSwitchError = nil
+                            Task {
+                                let err = await model.connectDirectServer(customHost)
+                                customBusy = false
+                                if let err {
+                                    model.lastRouteSwitchError = err
+                                    GameFeel.shared.notify(.error)
+                                } else {
+                                    say("已接通自定义服务器 \(customHost)")
+                                    GameFeel.shared.notify(.success)
+                                    onClose()
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
 
                 HStack(spacing: 10) {
                     if model.remoteAddress != nil {
@@ -884,6 +918,8 @@ struct ComputeRouteSheet: View {
                             (switchingId != nil && !isBusy) ? Theme.wash : Theme.seal.opacity(isBusy ? 0.72 : 1),
                             in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                         )
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle())
                 .disabled(switchingId != nil || model.routeSwitchBusy)

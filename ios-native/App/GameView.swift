@@ -840,7 +840,7 @@ private struct GameViewSwitcherOverlay: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             if viewsOpen && !hideSwitcher {
-                Color.black.opacity(0.001)
+                Theme.ink.opacity(0.001)
                     .ignoresSafeArea()
                     .onTapGesture { withAnimation(Motion.popupClose) { viewsOpen = false } }
             }

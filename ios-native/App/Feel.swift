@@ -325,40 +325,41 @@ import LieguojiCore
 }
 
 /// 在线计算服务器与云端存档（v9 真·网游级微步主动推流架构）：
-/// 支持 ① 纯本机满帧直演（默认推荐看海，0ms 零延迟）、
-/// ② 专属国内云服务器 / 局域网毫秒级推流 v9（省电挂机，LZ4 精简帧 5–10 KB/帧）、③ 退后台无感重连与一键云端存档。
+/// 统一服务器与云端设置面板（v38.7.4：去除内部协议术语，整合本机离线/云端托管、多线路测速、自定义计算服、自定义平台地址与连通诊断）。
 struct RemoteSettings: View {
     @ObservedObject var model: GameModel
     @State private var directAddress = NativeHost.savedDirectAddress
+    @State private var platformURL = UserDefaults.standard.string(forKey: "platform.baseURL") ?? ""
     @State private var roomCode = UserDefaults.standard.string(forKey: "remote.roomCode") ?? ""
     @State private var busy = false
+    @State private var diagnosing = false
     @State private var cloudUploading = false
     @State private var message = ""
     @State private var messageGood = false
     @State private var advanced = false
+    @State private var showRoutesSheet = false
 
     private var statusTitle: String {
         if model.remoteAddress != nil {
             let rtt = model.remoteRTTMs.map { " · \($0)ms" } ?? ""
-            let kb = (model.remoteFrameKB ?? 0) > 0 ? String(format: " · %.2fKB/帧", model.remoteFrameKB ?? 0) : ""
-            return "九州云服 v20 在线（\(model.remoteTransport.isEmpty ? "TCP MUX" : model.remoteTransport)\(rtt)\(kb)）"
+            return "云端推演已连接\(rtt)"
         }
-        if model.remoteReconnecting { return "正在后台静默续连九州云服 v20（本机零中断畅玩）" }
-        return model.autoRemote ? "正在待命连接九州云服 v20" : "本机满帧直演 · 0ms 零延迟"
+        if model.remoteReconnecting { return "正在后台重连云端（本机正常游玩）" }
+        return model.autoRemote ? "云端推演待命中" : "本机单机模式 · 零延迟"
     }
     private var statusSubtitle: String {
         if let addr = model.remoteAddress {
-            return "\(addr) · v20 纯有序 TCP MUX + LGB3 全二进制 + 无锁双缓冲 SnapshotVault，断线自动无感续连永不跳时"
+            return "当前节点：\(addr) · 断线自动无感续连，进度不丢失"
         }
-        if model.remoteReconnecting { return "后台自动重连期间本机照常 0ms 推演与操作，绝无需手动干预" }
-        return model.autoRemote ? "LGB3 全二进制差量推流 + 120Hz 路径推演，畅享 25–40ms 低耗挂机" : "当前为本机单机模式：零等待直进地图，随时一键切换至广州九州云服 v20 省电挂机"
+        if model.remoteReconnecting { return "重连期间自动由手机本地顺畅推演，无需手动等待" }
+        return model.autoRemote ? "大地图可交由服务器分担运算，省电低发热挂机" : "当前完全在本机离线运算，操作即时响应，可随时切至云端托管"
     }
 
     var body: some View {
         Group2 {
             HStack(spacing: 10) {
                 Circle()
-                    .fill(model.remoteAddress != nil ? Theme.jade : (model.remoteReconnecting || model.autoRemote) ? Color.orange.opacity(0.75) : Theme.ink.opacity(0.25))
+                    .fill(model.remoteAddress != nil ? Theme.jade : (model.remoteReconnecting || model.autoRemote) ? Theme.gold.opacity(0.85) : Theme.ink.opacity(0.25))
                     .frame(width: 9, height: 9)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(statusTitle).font(Theme.body).foregroundStyle(Theme.ink).monospacedDigit()
@@ -367,52 +368,73 @@ struct RemoteSettings: View {
                 Spacer(minLength: 6)
                 if busy { InkBusy().frame(width: 48) }
                 else if model.remoteAddress == nil {
-                    Button("立即连接") {
+                    Button {
+                        GameFeel.shared.tap()
                         busy = true; message = ""
                         Task {
                             let ok = await model.findComputerNow()
                             busy = false
                             messageGood = ok
-                            message = ok ? "已接通在线服务器（九州云服 v20 LGB3 全二进制极速推流模式），大地图由服务器全速承担。" : "未发现服务器在线：可填入专属云服务器 IP:8765，或在电脑运行「列国纪远程计算 v20」（配对码 \(NativeHost.activeRoomCode)）。"
+                            message = ok ? "已接通在线计算服务器，大地图将由服务器分担运算。" : "暂未连上服务器：可在下方展开「自定义服务器」填写地址，或保持本机单机运行。"
                             GameFeel.shared.notify(ok ? .success : .warning)
                         }
+                    } label: {
+                        Text("立即连接")
+                            .font(Theme.body).foregroundStyle(Theme.seal)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .font(Theme.body).foregroundStyle(Theme.seal)
+                    .buttonStyle(.plain)
                 } else {
-                    HStack(spacing: 12) {
-                        Button("测速") {
+                    HStack(spacing: 8) {
+                        Button {
+                            GameFeel.shared.tap()
                             busy = true
                             Task {
                                 let ms = await model.refreshRemoteRTT()
                                 busy = false
                                 messageGood = ms != nil
-                                let kbText = (model.remoteFrameKB ?? 0) > 0 ? String(format: "，单帧 %.1f KB", model.remoteFrameKB ?? 0) : ""
-                                message = ms.map { "实时网络延迟 \($0) ms\(kbText)，链路稳固。" } ?? "测速超时，已触发自动重连。"
+                                message = ms.map { "实时网络延迟 \($0) ms，连接稳定。" } ?? "测速超时，已尝试自动重连。"
                             }
+                        } label: {
+                            Text("测速")
+                                .font(Theme.label).foregroundStyle(Theme.jade)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
-                        .font(Theme.label).foregroundStyle(Theme.jade)
-                        Button("断开") { busy = true; Task { await model.disconnectRemote(); busy = false; message = "" } }
-                            .font(Theme.label).foregroundStyle(Theme.seal)
+                        .buttonStyle(.plain)
+                        Button {
+                            GameFeel.shared.tap()
+                            busy = true
+                            Task { await model.disconnectRemote(); busy = false; message = "" }
+                        } label: {
+                            Text("断开")
+                                .font(Theme.label).foregroundStyle(Theme.seal)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 12)
+            .padding(.horizontal, 16).padding(.vertical, 8)
 
             if !message.isEmpty {
                 Text(message).font(Theme.label).foregroundStyle(messageGood ? Theme.jade : Theme.seal)
                     .padding(.horizontal, 16).padding(.bottom, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Divider2()
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("算力与运行模式").font(Theme.body).foregroundStyle(Theme.ink)
+                    Text("运行模式").font(Theme.body).foregroundStyle(Theme.ink)
                     Spacer()
-                    Text(model.autoRemote ? "九州云服 v20 · 零发热挂机" : "本机引擎 · 0ms 满帧直演")
+                    Text(model.autoRemote ? "云端托管 · 省电挂机" : "本机单机 · 零延迟")
                         .font(Theme.caption).foregroundStyle(Theme.ink2)
                 }
                 ChipPicker(
-                    items: [(false, "本机满帧 0ms"), (true, "云服 v20（零发热托管）")],
+                    items: [(false, "本机单机（推荐）"), (true, "云端托管（省电）")],
                     selection: Binding(
                         get: { model.autoRemote },
                         set: { on in
@@ -430,28 +452,37 @@ struct RemoteSettings: View {
                         }
                     )
                 )
-                Text("「云服 v20」采用 LGB3 全二进制 + 无锁双缓冲与 120Hz 本地路径推演，零发热挂机不跳时；需要离线单机可一键切至「本机满帧 0ms」。")
-                    .font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    EditorialTactileButton(title: "多线路测速与切换", icon: .lightning, compact: true, fullWidth: true) {
+                        showRoutesSheet = true
+                    }
+                }
             }
             .padding(.horizontal, 16).padding(.vertical, 11)
             Divider2()
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("专属云服务器 / 局域网直连（推荐 · 2–35ms）").font(Theme.body).foregroundStyle(Theme.ink)
+                    Text("自定义计算服务器（可选）").font(Theme.body).foregroundStyle(Theme.ink)
                     Spacer()
                     if !directAddress.isEmpty && model.remoteAddress == nil {
-                        Button("清除") {
+                        Button {
+                            GameFeel.shared.tap()
                             directAddress = ""
                             model.clearDirectServer()
                             messageGood = true
-                            message = "已清除固定直连地址，将自动通过局域网发现或云端中转连接。"
+                            message = "已恢复默认服务器线路。"
+                        } label: {
+                            Text("恢复默认")
+                                .font(Theme.caption).foregroundStyle(Theme.ink2)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
-                        .font(Theme.caption).foregroundStyle(Theme.ink2)
+                        .buttonStyle(.plain)
                     }
                 }
-                Text("填写国内轻量云服务器或电脑内网地址（例 120.55.x.x:8765），永久记住、跳过海外中转直达满帧丝滑。").font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                Text("填写自建服务器或同局域网电脑地址（例 120.55.x.x:8765），留空则使用官方默认节点。").font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    TextField("", text: $directAddress, prompt: Text("云服务器或局域网 IP:8765").foregroundColor(Theme.ink2.opacity(0.6)))
+                    TextField("", text: $directAddress, prompt: Text("IP:8765 或 域名:端口").foregroundColor(Theme.ink2.opacity(0.6)))
                         .paperField().keyboardType(.asciiCapable).autocorrectionDisabled().textInputAutocapitalization(.never)
                     EditorialTactileButton(title: "直连", solid: true, compact: true) {
                         busy = true; message = ""
@@ -459,7 +490,7 @@ struct RemoteSettings: View {
                             let error = await model.connectDirectServer(directAddress)
                             busy = false
                             messageGood = (error == nil)
-                            message = error ?? "已成功接通专属直连推流服务器（已永久记住，下次打开秒连）。"
+                            message = error ?? "已成功接通自定义计算服务器并记住该地址。"
                             GameFeel.shared.notify(error == nil ? .success : .error)
                         }
                     }
@@ -471,7 +502,7 @@ struct RemoteSettings: View {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("云端存档即时同步").font(Theme.body).foregroundStyle(Theme.ink)
-                    Text("房间码 \(NativeHost.activeRoomCode) · 无需电脑开机，换设备随时下载").font(Theme.caption).foregroundStyle(Theme.ink2)
+                    Text("配对码 \(NativeHost.activeRoomCode) · 换设备随时拉取存档").font(Theme.caption).foregroundStyle(Theme.ink2)
                 }
                 Spacer(minLength: 6)
                 EditorialTactileButton(title: cloudUploading ? "上传中…" : "上传云端", solid: false, compact: true) {
@@ -496,31 +527,142 @@ struct RemoteSettings: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 11)
             Divider2()
-            Button { withAnimation(Motion.tap) { advanced.toggle() } } label: {
+            Button {
+                GameFeel.shared.tap()
+                withAnimation(Motion.tap) { advanced.toggle() }
+            } label: {
                 HStack {
-                    Text("高级：自定家用电脑配对码").font(Theme.label).foregroundStyle(Theme.ink2)
+                    Text("高级：平台接口地址、配对码与连通诊断").font(Theme.label).foregroundStyle(Theme.ink2)
                     Spacer()
                     InkIcon(glyph: .chevronDown, size: 11, weight: 1.7).foregroundStyle(Theme.ink2).rotationEffect(.degrees(advanced ? 180 : 0))
                 }
-                .padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if advanced {
-                HStack {
-                    TextField("", text: $roomCode, prompt: Text("专属房间码（默认 \(RemoteRoom.personal)）").foregroundColor(Theme.ink2.opacity(0.6)))
-                        .paperField().keyboardType(.asciiCapable).autocorrectionDisabled().textInputAutocapitalization(.characters)
-                    Button("保存") {
-                        let clean = roomCode.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "-", with: "").uppercased()
-                        UserDefaults.standard.set(clean, forKey: "remote.roomCode")
-                        messageGood = true
-                        message = "房间码已更新为 \(NativeHost.activeRoomCode)（电脑端 pairing.txt 或环境变量 LGJ_PAIRING_CODE 填相同码即可）"
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text("平台服务地址（账号 / 工坊 / 云更新）").font(Theme.caption).foregroundStyle(Theme.ink2)
+                            Spacer()
+                            if !platformURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Button {
+                                    GameFeel.shared.tap()
+                                    platformURL = ""
+                                    UserDefaults.standard.removeObject(forKey: "platform.baseURL")
+                                    messageGood = true
+                                    message = "已恢复默认平台服务地址（\(EndpointDirectory.defaultPlatformBase)）。"
+                                } label: {
+                                    Text("恢复默认").font(Theme.caption).foregroundStyle(Theme.ink2)
+                                        .frame(minWidth: 44, minHeight: 36).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        HStack {
+                            TextField("", text: $platformURL, prompt: Text(EndpointDirectory.defaultPlatformBase).foregroundColor(Theme.ink2.opacity(0.6)))
+                                .paperField().keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
+                            EditorialTactileButton(title: "保存", compact: true) {
+                                savePlatformBaseURL()
+                            }
+                        }
                     }
-                    .font(Theme.body).foregroundStyle(Theme.seal)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("局域网电脑端配对码").font(Theme.caption).foregroundStyle(Theme.ink2)
+                        HStack {
+                            TextField("", text: $roomCode, prompt: Text("默认 \(RemoteRoom.personal)").foregroundColor(Theme.ink2.opacity(0.6)))
+                                .paperField().keyboardType(.asciiCapable).autocorrectionDisabled().textInputAutocapitalization(.characters)
+                            EditorialTactileButton(title: "保存", compact: true) {
+                                let clean = roomCode.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "-", with: "").uppercased()
+                                UserDefaults.standard.set(clean, forKey: "remote.roomCode")
+                                messageGood = true
+                                message = "配对码已更新为 \(NativeHost.activeRoomCode)，电脑端填写相同配对码即可自动发现。"
+                                GameFeel.shared.notify(.success)
+                            }
+                        }
+                    }
+
+                    EditorialTactileButton(title: diagnosing ? "正在检测连通性…" : "一键连通诊断（计算服 + 平台服）", compact: true, fullWidth: true, disabled: diagnosing) {
+                        Task { await runConnectivityDiagnosis() }
+                    }
                 }
-                .padding(.horizontal, 16).padding(.bottom, 12)
+                .padding(.horizontal, 16).padding(.bottom, 14)
             }
         }
         .padding(.horizontal, 16)
+        .sheet(isPresented: $showRoutesSheet) {
+            ComputeRouteSheet(
+                model: model,
+                say: { text in
+                    messageGood = true
+                    message = text
+                },
+                onClose: { showRoutesSheet = false }
+            )
+            .presentationDetents([.medium, .fraction(0.84)])
+            .presentationCornerRadius(Theme.Control.cornerSheet)
+            .background(MemorialPaper().ignoresSafeArea())
+            .presentationBackground { MemorialPaper() }
+            .presentationDragIndicator(.hidden)
+        }
+    }
+
+    private func savePlatformBaseURL() {
+        let trimmed = platformURL.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if trimmed.isEmpty {
+            UserDefaults.standard.removeObject(forKey: "platform.baseURL")
+            messageGood = true
+            message = "已恢复默认平台服务地址（\(EndpointDirectory.defaultPlatformBase)）。"
+            return
+        }
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = url.host, !host.isEmpty else {
+            messageGood = false
+            message = "平台地址格式无效，请以 http:// 或 https:// 开头（例 http://127.0.0.1:8080）。"
+            GameFeel.shared.notify(.warning)
+            return
+        }
+        UserDefaults.standard.set(trimmed, forKey: "platform.baseURL")
+        platformURL = trimmed
+        messageGood = true
+        message = "已保存自定义平台地址：\(trimmed)"
+        GameFeel.shared.notify(.success)
+    }
+
+    private func runConnectivityDiagnosis() async {
+        diagnosing = true
+        defer { diagnosing = false }
+        let targetCompute = directAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? EndpointDirectory.defaultComputeHost
+            : directAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let computeRTT = await NativeHost.probeDirectTCP(targetCompute, timeout: 2.2)
+
+        let baseStr = OnlinePlatform.apiBase
+        var apiText = "未配置"
+        var apiOK = false
+        if let url = URL(string: "\(baseStr)/api/v1/health") ?? URL(string: baseStr) {
+            var req = URLRequest(url: url)
+            req.httpMethod = "GET"
+            req.timeoutInterval = 3.0
+            let t0 = Date().timeIntervalSinceReferenceDate
+            if let (_, resp) = try? await URLSession.shared.data(for: req),
+               let http = resp as? HTTPURLResponse {
+                let ms = max(1, Int(((Date().timeIntervalSinceReferenceDate - t0) * 1000.0).rounded()))
+                apiOK = (200..<500).contains(http.statusCode)
+                apiText = apiOK ? "可达（\(ms)ms）" : "异常（状态 \(http.statusCode)）"
+            } else {
+                apiText = "超时或不可达"
+            }
+        }
+        let computeText = computeRTT.map { "可达（\($0)ms）" } ?? "超时或不可达"
+        messageGood = (computeRTT != nil) || apiOK
+        message = "诊断结果 · 计算服(\(targetCompute))：\(computeText)；平台服(\(baseStr))：\(apiText)。"
+        GameFeel.shared.notify(messageGood ? .success : .warning)
     }
 }
 
@@ -553,9 +695,9 @@ struct FeelSettings: View {
             }
             Divider2()
             VStack(alignment: .leading, spacing: 6) {
-                Text("音画风格方案（v8 物理建模重制 / 经典原作古风）")
+                Text("音画风格方案（重制交响 / 经典古风）")
                     .font(Theme.caption).foregroundStyle(Theme.ink2)
-                ChipPicker(items: [("studio", "重制交响 · 物理拟音"), ("classic", "经典原作 · 纯净古风")], selection: $feel.audioProfile)
+                ChipPicker(items: [("studio", "重制交响 · 拟真音效"), ("classic", "经典古风 · 纯净原声")], selection: $feel.audioProfile)
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
             Divider2()

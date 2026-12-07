@@ -1458,7 +1458,7 @@ private struct PressMenuHost: ViewModifier {
         content.overlay {
             ZStack {
                 if let m = menu {
-                    Color.black.opacity(max(0.04, 0.34 * (1 - Double(dragProgress) * 0.8))).ignoresSafeArea()
+                    Theme.ink.opacity(max(0.04, 0.34 * (1 - Double(dragProgress) * 0.8))).ignoresSafeArea()
                         .onTapGesture { dismiss() }.transition(.opacity)
                     PressMenuCard(menu: m, close: dismiss, dragProgress: $dragProgress).id(m.id)
                         .transition(.scale(scale: 0.90).combined(with: .opacity))

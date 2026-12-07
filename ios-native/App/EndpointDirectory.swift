@@ -8,16 +8,16 @@ enum EndpointDirectory {
     private static var dynamicPlatformBase: String?
     private static var dynamicComputeHosts: [String] = []
 
-    /// 默认云端行宫平台基址（可在设置或云端下发配置中覆盖）。
+    /// 默认云端行宫平台基址（玩家手动设置的自定义地址优先，其次云端热更覆写，最后内置默认地址）。
     static var defaultPlatformBase: String {
+        if let saved = UserDefaults.standard.string(forKey: "platform.baseURL")?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !saved.isEmpty {
+            return saved.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        }
         lock.lock()
         let dyn = dynamicPlatformBase
         lock.unlock()
-        if let dyn, !dyn.isEmpty { return dyn }
-        if let saved = UserDefaults.standard.string(forKey: "platform.baseURL")?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !saved.isEmpty {
-            return saved
-        }
+        if let dyn, !dyn.isEmpty { return dyn.trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
         return "http://111.230.153.235"
     }
 

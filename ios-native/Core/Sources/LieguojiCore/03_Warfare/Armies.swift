@@ -162,7 +162,8 @@ public enum Armies {
         let greatPowerBoost = indIdx >= 1.8 ? 1.20 : (indIdx >= 1.35 ? 1.10 : 1.0)
         let powerFactor = max(0.45, min(1.60, (0.55 + 0.45 * indIdx) * mpScale * mobMult * greatPowerBoost))
         let scale = min(1, (80 / Double(max(80, totalProvinces))).squareRoot())
-        return max(1, Int((dampedLand * f(Tuning.current.armiesPerProvince * scale) * powerFactor).rounded(.down)))
+        let effPerProv = min(1.05, Tuning.current.armiesPerProvince)
+        return max(1, Int((dampedLand * f(effPerProv * scale) * powerFactor).rounded(.down)))
     }
     /// 核算某国常备军团编制上限（App 模式以工业指数、人口密度与动员法案取代纯领土面积，彻底避免俄/苏西伯利亚面积碾压）。
     public static func maxArmiesCap(_ r: JS, nationId id: String) -> Int {
@@ -341,8 +342,9 @@ public enum Armies {
             let land = legalOwnedByNation[id] ?? []
             let warNow = soa.isNationAtWar(id)
             let isIndPower = bigAppMap && NuclearWarfare.industryIndex(r, nationId: id) >= 1.65
-            let perHome = bigAppMap ? ((warNow && isIndPower) ? 2 : 1) : (app ? Tuning.current.armiesAtHome : 1)
-            let baseGlobalCap = bigAppMap ? min(Tuning.current.armyCap, 320) : (app ? Tuning.current.armyCap : 500)
+            let perHome = bigAppMap ? ((warNow && isIndPower) ? 2 : 1) : (app ? min(2, Tuning.current.armiesAtHome) : 1)
+            let appHardCap = bigAppMap ? 320 : min(340, max(160, allProvinces.count * 2))
+            let baseGlobalCap = app ? min(Tuning.current.armyCap, appHardCap) : 500
             let globalCap = (bigAppMap && warNow) ? min(Tuning.current.armyCap, baseGlobalCap + 90) : baseGlobalCap
             let cap: Int
             if regimesOn {
@@ -395,7 +397,8 @@ public enum Armies {
             }
             let q = Muster.emergencyQuantity(destiny: r.destiny.nations[id].destiny.asNumber, traits: traits)
             let places = (cores.isEmpty ? owned : cores).filter { safeProv($0.id.asString, nationIdx: nIdx) }
-            if !q.allowed || q.count < 0 || places.isEmpty || totalArmies + q.count > 500 { continue }
+            let emergencyCap = app ? globalCap : 500
+            if !q.allowed || q.count < 0 || places.isEmpty || totalArmies + q.count > emergencyCap { continue }
             history.lastMonth = JS.int(month); history.recent = .array(Array((history.recent.asArray.map(\.asInt) + [month]).suffix(3)).map { JS.int($0) })
             for _ in 0..<q.count {
                 if Regimes.isBlank(r, id) { break }
@@ -426,7 +429,7 @@ public enum Armies {
     public static func consolidateCorps(_ r: JS, force: Bool = false, existingSpace: [Located]? = nil) -> Int {
         guard UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy else { return 0 }
         let provCount = r.world.provinces.length
-        guard force || provCount >= 160 else { return 0 }
+        guard force || provCount >= 100 else { return 0 }
         let maxCorpsTroops: Double = provCount >= 600 ? 65_000.0 : (provCount >= 300 ? 45_000.0 : 32_000.0)
         let manual = r.voyages.manualArmies.length == 0 ? Set<String>() : Set(r.voyages.manualArmies.asArray.map(\.asString))
         let sp = existingSpace ?? space(r)

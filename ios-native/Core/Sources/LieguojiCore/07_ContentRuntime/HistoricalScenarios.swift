@@ -722,6 +722,31 @@ public enum HistoricalScenarios {
         let globalCities = HistoricalBasemaps.globalCities()
 
         var usedNames = Set<String>()
+        // 古今同名异称互斥表（如汉城/首尔、奉天/沈阳、北平/北京等），防止相邻两州同时出现同一城市的古今两个名字
+        let cityAliasGroups: [[String]] = [
+            ["汉城", "首尔", "京城"],
+            ["奉天", "沈阳"],
+            ["北平", "北京"],
+            ["君士坦丁堡", "伊斯坦布尔"],
+            ["列宁格勒", "圣彼得堡", "彼得格勒"],
+            ["斯大林格勒", "伏尔加格勒", "察里津"],
+            ["柯尼斯堡", "加里宁格勒"],
+            ["但泽", "格但斯克"],
+            ["西贡", "胡志明市"],
+            ["仰光", "大光"],
+        ]
+        var aliasMap = [String: [String]]()
+        for grp in cityAliasGroups {
+            for nm in grp { aliasMap[nm] = grp }
+        }
+        @inline(__always)
+        func claimName(_ raw: String) -> Bool {
+            guard !raw.isEmpty, usedNames.insert(raw).inserted else { return false }
+            if let aliases = aliasMap[raw] {
+                for a in aliases { usedNames.insert(a) }
+            }
+            return true
+        }
         var finalNames = [String](repeating: "", count: regions.count)
         var seedSet = Set<Int>()
 
@@ -747,7 +772,7 @@ public enum HistoricalScenarios {
             guard regions.indices.contains(s) else { continue }
             seedSet.insert(s)
             let cap = NamingCatalog.sanitizeMapCityName(activeSpecs[ni].capitalName)
-            if !cap.isEmpty && usedNames.insert(cap).inserted {
+            if claimName(cap) {
                 finalNames[s] = cap
             }
         }
@@ -757,7 +782,7 @@ public enum HistoricalScenarios {
             for ri in regions.indices where finalNames[ri].isEmpty {
                 if let raw = anchoredNames[ri] {
                     let clean = NamingCatalog.sanitizeMapCityName(raw)
-                    if !clean.isEmpty && usedNames.insert(clean).inserted {
+                    if claimName(clean) {
                         finalNames[ri] = clean
                     }
                 }
@@ -803,7 +828,7 @@ public enum HistoricalScenarios {
         }
         anchorCandidates.sort { a, b in a.dist != b.dist ? a.dist < b.dist : a.ri < b.ri }
         for cand in anchorCandidates where finalNames[cand.ri].isEmpty {
-            if usedNames.insert(cand.name).inserted {
+            if claimName(cand.name) {
                 finalNames[cand.ri] = cand.name
             }
         }
@@ -1016,7 +1041,7 @@ public enum HistoricalScenarios {
                 pairs.sort { a, b in a.dist != b.dist ? a.dist < b.dist : a.ri < b.ri }
                 var assigned = 0
                 for p in pairs where finalNames[p.ri].isEmpty {
-                    if usedNames.insert(p.name).inserted {
+                    if claimName(p.name) {
                         finalNames[p.ri] = p.name
                         assigned += 1
                     }
@@ -1080,7 +1105,7 @@ public enum HistoricalScenarios {
                 pairs.sort { a, b in a.score != b.score ? a.score < b.score : a.ri < b.ri }
                 var assigned = 0
                 for p in pairs where finalNames[p.ri].isEmpty {
-                    if usedNames.insert(p.name).inserted {
+                    if claimName(p.name) {
                         finalNames[p.ri] = p.name
                         assigned += 1
                     }

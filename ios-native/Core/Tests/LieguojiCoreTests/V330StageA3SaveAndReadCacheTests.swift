@@ -86,12 +86,14 @@ final class V330StageA3SaveAndReadCacheTests: XCTestCase {
         XCTAssertEqual(packedWarm.archive, syncArchive, "热路径离 Actor 压包必须与 saveCompressed 逐字节一致")
 
         // 3. 读回离 Actor 压缩存档并继续推演 10 日，与原引擎 100% 确定性一致
+        // 先跑完 engineA 并落盘结果，再清理全局 App 规则钩子并载入 reloaded，避免两实例共享静态钩子互相污染！
+        engineA.advance(days: 10)
+        let stA = engineA.gameState(includeLabels: false, slim: true)
+
+        cleanup()
         let reloaded = try NativeEngine(world: packedWarm.archive)
         reloaded.enableAppRules()
-        engineA.advance(days: 10)
         reloaded.advance(days: 10)
-
-        let stA = engineA.gameState(includeLabels: false, slim: true)
         let stB = reloaded.gameState(includeLabels: false, slim: true)
         XCTAssertEqual(stA.day, stB.day)
         XCTAssertEqual(stA.owners, stB.owners)

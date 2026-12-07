@@ -10,6 +10,63 @@ public enum ArmyOrders {
     final class WeakRun { weak var ref: JS?; init(_ r: JS) { self.ref = r } }
     final class WeakBridge { weak var ref: ForceBridge?; init(_ b: ForceBridge) { self.ref = b } }
     private static var warPlanCache: (weakRun: WeakRun, dayBucket: Int, byNation: [String: (sig: String, plan: [String: WarCouncil.Duty])])?
+    public static func clearWarPlanCache() { warPlanCache = nil }
+    private static func encodeDuty(_ d: WarCouncil.Duty) -> String {
+        switch d {
+        case .defend(let p): return "d:\(p)"
+        case .hold(let p): return "h:\(p)"
+        case .attack(let p): return "a:\(p)"
+        case .stage(at: let a, goal: let g): return "s:\(a):\(g)"
+        }
+    }
+    private static func decodeDuty(_ s: String) -> WarCouncil.Duty? {
+        let parts = s.split(separator: ":")
+        guard parts.count >= 2, let p = Int(parts[1]) else { return nil }
+        switch parts[0] {
+        case "d": return .defend(p)
+        case "h": return .hold(p)
+        case "a": return .attack(p)
+        case "s":
+            guard parts.count >= 3, let g = Int(parts[2]) else { return nil }
+            return .stage(at: p, goal: g)
+        default: return nil
+        }
+    }
+    private static func restoreWarPlanCache(_ r: JS, dayBucket: Int) -> [String: (sig: String, plan: [String: WarCouncil.Duty])] {
+        guard UnitKinds.enabled, !r.regimes.isNull else { return [:] }
+        let snap = r.regimes.warPlanSnap
+        guard !snap.isNull, snap.bucket.asInt == dayBucket, !snap.nations.isNull else { return [:] }
+        var restored = [String: (sig: String, plan: [String: WarCouncil.Duty])]()
+        for (nid, entry) in snap.nations.objectEntries {
+            guard let sig = entry.sig.optionalString, !entry.plan.isNull else { continue }
+            var map = [String: WarCouncil.Duty]()
+            for (aid, raw) in entry.plan.objectEntries {
+                if let str = raw.optionalString, let duty = decodeDuty(str) {
+                    map[aid] = duty
+                }
+            }
+            restored[nid] = (sig, map)
+        }
+        return restored
+    }
+    private static func persistWarPlanEntry(_ r: JS, dayBucket: Int, nation: String, sig: String, plan: [String: WarCouncil.Duty]) {
+        guard UnitKinds.enabled, !r.regimes.isNull else { return }
+        var snap = r.regimes.warPlanSnap
+        if snap.isNull || snap.bucket.asInt != dayBucket || snap.nations.isNull {
+            snap = JS.object()
+            snap.bucket = JS.int(dayBucket)
+            snap.nations = JS.object()
+            r.regimes.warPlanSnap = snap
+        }
+        let entry = JS.object()
+        entry.sig = JS(sig)
+        let pObj = JS.object()
+        for aid in plan.keys.sorted() {
+            if let duty = plan[aid] { pObj[aid] = JS(encodeDuty(duty)) }
+        }
+        entry.plan = pObj
+        snap.nations[nation] = entry
+    }
 
     // MARK: Geography (travelFeatures47, provinceGeography47)
     struct Geography { let cellFeature: [Int]; let coasts: Set<Int>; let provinceFeature: [String: Int] }
@@ -872,7 +929,11 @@ public enum ArmyOrders {
         var councilContext: CouncilContext?
         let dayBucket = r.world.day.asInt / 3
         if Self.warPlanCache?.weakRun.ref !== r || Self.warPlanCache?.dayBucket != dayBucket {
-            Self.warPlanCache = (WeakRun(r), dayBucket, [:])
+            let restored = Self.restoreWarPlanCache(r, dayBucket: dayBucket)
+            if restored.isEmpty, UnitKinds.enabled, !r.regimes.isNull, !r.regimes.warPlanSnap.isNull, r.regimes.warPlanSnap.bucket.asInt != dayBucket {
+                r.regimes.warPlanSnap = .null
+            }
+            Self.warPlanCache = (WeakRun(r), dayBucket, restored)
         }
         if r.regimes.enabled.isTruthy {
             var missingJobs = [(nation: String, enemySet: Set<String>, sig: String)]()
@@ -929,7 +990,10 @@ public enum ArmyOrders {
                 for (i, job) in missingJobs.enumerated() {
                     let v = computed[i]
                     plans[job.nation] = v
-                    if UnitKinds.enabled { Self.warPlanCache?.byNation[job.nation] = (job.sig, v) }
+                    if UnitKinds.enabled {
+                        Self.warPlanCache?.byNation[job.nation] = (job.sig, v)
+                        Self.persistWarPlanEntry(r, dayBucket: dayBucket, nation: job.nation, sig: job.sig, plan: v)
+                    }
                 }
             }
         }
@@ -953,7 +1017,10 @@ public enum ArmyOrders {
             guard let ctx = councilContext else { return [:] }
             let v = Profile.measure("o.plan") { warPlanPure(nation: nation, enemies: enemySet, ctx) }
             plans[nation] = v
-            if UnitKinds.enabled { Self.warPlanCache?.byNation[nation] = (sig, v) }
+            if UnitKinds.enabled {
+                Self.warPlanCache?.byNation[nation] = (sig, v)
+                Self.persistWarPlanEntry(r, dayBucket: dayBucket, nation: nation, sig: sig, plan: v)
+            }
             return v
         }
         // 协助盟友 (app worlds): allied land where an enemy of ours stands or that an enemy holds.

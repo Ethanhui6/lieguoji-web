@@ -47,9 +47,12 @@ test('bundled official historical_events_v1.lgcp and historical_roster_v1.lgcp d
       assert.equal(decoded.payload.coreEvents.length, 435);
       assert.equal(decoded.payload.v23Events.length, 40);
     } else if (entry.kind === 'roster') {
-      assert.equal(Object.keys(decoded.payload.scenarios).length, 12);
+      assert.equal(Object.keys(decoded.payload.scenarios).length, 24);
       assert.equal(decoded.payload.scenarios.ww2_eve_1936.length, 28);
       assert.equal(decoded.payload.scenarios.sengoku_1560.length, 24);
+      assert.equal(decoded.payload.scenarios.coldwar_1950.length, 28);
+      assert.equal(decoded.payload.scenarios.rome_218bce.length, 10);
+      assert.equal(decoded.payload.scenarios.cuban_1962.length, 14);
     }
   }
 });

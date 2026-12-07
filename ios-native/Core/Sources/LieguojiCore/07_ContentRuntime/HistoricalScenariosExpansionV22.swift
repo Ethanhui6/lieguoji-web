@@ -161,6 +161,8 @@ extension HistoricalScenarios {
         subtitle: "汉尼拔翻越阿尔卑斯 · 地中海争霸",
         region: .mediterranean,
         year: -218,
+        startMonth: 5,
+        startDay: 1,
         eraName: "罗马执政官纪元前218年",
         description: "公元前218年，迦太基统帅汉尼拔率步骑战象跨越伊比利亚与阿尔卑斯雪岭直插意大利腹地；罗马共和国凭借顽强元老院与公民军团誓死抵抗，马其顿、塞琉古与托勒密埃及三大希腊化帝国虎视东地中海。",
         author: "列国纪 M3 资料片",
@@ -169,7 +171,7 @@ extension HistoricalScenarios {
         nations: [
             HistoricalNationSpec(
                 id: "rome", name: "罗马共和国", shortName: "罗马", color: "#B83B2A",
-                culture: "roman", religion: "catholic", polity: "Republic", style: "parliamentary",
+                culture: "roman", religion: "grecoRoman", polity: "Republic", style: "parliamentary",
                 capitalLon: 12.50, capitalLat: 41.90, capitalName: "罗马",
                 anchors: [
                     HistoricalAnchor(lon: 14.27, lat: 40.85, provinceName: "卡普阿", weight: 1.3),
@@ -182,7 +184,7 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "carthage", name: "迦太基帝国", shortName: "迦太基", color: "#4D3D7A",
-                culture: "arab", religion: "islam", polity: "Republic", style: "confederation",
+                culture: "arab", religion: "indigenous", polity: "Republic", style: "confederation",
                 capitalLon: 10.32, capitalLat: 36.85, capitalName: "迦太基",
                 anchors: [
                     HistoricalAnchor(lon: -0.99, lat: 37.60, provinceName: "新迦太基", weight: 1.4),
@@ -194,7 +196,7 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "macedon", name: "马其顿王国", shortName: "马其顿", color: "#3D6C94",
-                culture: "greek", religion: "orthodox", polity: "Kingdom", style: "absolute",
+                culture: "greek", religion: "grecoRoman", polity: "Kingdom", style: "absolute",
                 capitalLon: 22.52, capitalLat: 40.76, capitalName: "佩拉",
                 anchors: [
                     HistoricalAnchor(lon: 23.73, lat: 37.98, provinceName: "雅典", weight: 1.2),
@@ -204,7 +206,7 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "seleucid", name: "塞琉古帝国", shortName: "塞琉古", color: "#C89D3C",
-                culture: "greek", religion: "orthodox", polity: "Empire", style: "empire",
+                culture: "greek", religion: "grecoRoman", polity: "Empire", style: "empire",
                 capitalLon: 36.16, capitalLat: 36.20, capitalName: "安条克",
                 anchors: [
                     HistoricalAnchor(lon: 44.42, lat: 33.10, provinceName: "塞琉西亚", weight: 1.3),
@@ -215,7 +217,7 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "ptolemy", name: "托勒密埃及", shortName: "埃及", color: "#2D7B68",
-                culture: "greek", religion: "orthodox", polity: "Kingdom", style: "dynasty",
+                culture: "greek", religion: "kemetic", polity: "Kingdom", style: "dynasty",
                 capitalLon: 29.92, capitalLat: 31.20, capitalName: "亚历山大",
                 anchors: [
                     HistoricalAnchor(lon: 31.24, lat: 30.04, provinceName: "孟菲斯", weight: 1.3),
@@ -226,17 +228,17 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "gaul", name: "高卢诸部", shortName: "高卢", color: "#5C8344",
-                culture: "french", religion: "catholic", polity: "Tribal", style: "chiefdom",
+                culture: "french", religion: "indigenous", polity: "Tribal", style: "chiefdom",
                 capitalLon: 3.10, capitalLat: 46.99, capitalName: "阿莱西亚",
                 anchors: [
                     HistoricalAnchor(lon: 4.83, lat: 45.76, provinceName: "卢格杜努姆", weight: 1.2),
                     HistoricalAnchor(lon: 5.37, lat: 43.30, provinceName: "马赛", weight: 1.1),
                 ],
-                rulerName: "布伦努斯", rulerTitle: "大酋长", rulerMilitary: 80, rulerAdmin: 60, rulerDiplo: 66, rulerCharisma: 82
+                rulerName: "阿尼奥罗斯特斯", rulerTitle: "大酋长", rulerMilitary: 80, rulerAdmin: 60, rulerDiplo: 66, rulerCharisma: 82
             ),
             HistoricalNationSpec(
                 id: "iberia", name: "伊比利亚诸部", shortName: "伊比利亚", color: "#B56F3C",
-                culture: "spanish", religion: "catholic", polity: "Tribal", style: "chiefdom",
+                culture: "spanish", religion: "indigenous", polity: "Tribal", style: "chiefdom",
                 capitalLon: -3.70, capitalLat: 40.42, capitalName: "托莱多",
                 anchors: [
                     HistoricalAnchor(lon: -0.88, lat: 41.65, provinceName: "萨拉戈萨", weight: 1.1),
@@ -246,7 +248,7 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "numidia", name: "努米底亚王国", shortName: "努米底亚", color: "#B8984C",
-                culture: "arab", religion: "islam", polity: "Kingdom", style: "chiefdom",
+                culture: "arab", religion: "indigenous", polity: "Kingdom", style: "chiefdom",
                 capitalLon: 6.61, capitalLat: 36.37, capitalName: "锡尔塔",
                 anchors: [
                     HistoricalAnchor(lon: -0.64, lat: 35.70, provinceName: "西加", weight: 1.1),
@@ -255,7 +257,7 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "pergamon", name: "帕加马王国", shortName: "帕加马", color: "#9C5B7A",
-                culture: "greek", religion: "orthodox", polity: "Kingdom", style: "principality",
+                culture: "greek", religion: "grecoRoman", polity: "Kingdom", style: "principality",
                 capitalLon: 27.18, capitalLat: 39.12, capitalName: "帕加马",
                 anchors: [
                     HistoricalAnchor(lon: 27.14, lat: 38.42, provinceName: "士麦那", weight: 1.1),
@@ -265,12 +267,12 @@ extension HistoricalScenarios {
             ),
             HistoricalNationSpec(
                 id: "parthia", name: "帕提亚安息", shortName: "安息", color: "#7E4B6E",
-                culture: "turkic", religion: "islam", polity: "Empire", style: "empire",
+                culture: "turkic", religion: "zoroastrian", polity: "Empire", style: "empire",
                 capitalLon: 54.35, capitalLat: 36.17, capitalName: "赫卡托姆皮洛斯",
                 anchors: [
                     HistoricalAnchor(lon: 51.39, lat: 35.69, provinceName: "拉格斯", weight: 1.2),
                 ],
-                rulerName: "阿尔萨息二世", rulerTitle: "万王之王", rulerMilitary: 84, rulerAdmin: 76, rulerDiplo: 74, rulerCharisma: 80
+                rulerName: "阿尔萨息一世", rulerTitle: "万王之王", rulerMilitary: 84, rulerAdmin: 76, rulerDiplo: 74, rulerCharisma: 80
             ),
         ],
         openingWars: [
@@ -288,11 +290,13 @@ extension HistoricalScenarios {
     private static let crusades1187 = HistoricalScenario(
         id: "crusades_1187",
         title: "赫丁风云 · 十字军东征",
-        subtitle: "萨拉丁光复圣城 · 狮心王东征",
+        subtitle: "萨拉丁光复圣城 · 第三次东征前夜",
         region: .mediterranean,
         year: 1187,
+        startMonth: 7,
+        startDay: 4,
         eraName: "公元1187年 · 赫丁之役",
-        description: "公元1187年，阿尤布苏丹萨拉丁于赫丁大破十字军主力并兵临耶路撒冷；英王狮心王理查、法王腓力二世与神圣罗马皇帝红胡子巴巴罗萨誓师东征，地中海东西文明迎来史诗碰撞。",
+        description: "公元1187年夏，阿尤布苏丹萨拉丁于赫丁大破十字军主力并兵临耶路撒冷；英王亨利二世（王储理查即将继位）、法王腓力二世与神圣罗马皇帝红胡子巴巴罗萨誓师东征，地中海东西文明迎来史诗碰撞。",
         author: "列国纪 M3 资料片",
         isOfficial: true,
         provinceCount: 240,
@@ -369,7 +373,8 @@ extension HistoricalScenarios {
                 anchors: [
                     HistoricalAnchor(lon: -0.58, lat: 44.84, provinceName: "波尔多", weight: 1.2),
                 ],
-                rulerName: "狮心王理查一世", rulerTitle: "国王", rulerMilitary: 96, rulerAdmin: 70, rulerDiplo: 76, rulerCharisma: 94
+                rulerName: "亨利二世", rulerTitle: "国王", rulerMilitary: 86, rulerAdmin: 88, rulerDiplo: 84, rulerCharisma: 84,
+                headOfGovernment: "理查（阿基坦公爵）", headOfGovernmentTitle: "王储统帅"
             ),
             HistoricalNationSpec(
                 id: "venice", name: "威尼斯共和国", shortName: "威尼斯", color: "#3D8A9C",
@@ -379,7 +384,7 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 12.50, lat: 41.90, provinceName: "罗马", weight: 1.1),
                     HistoricalAnchor(lon: 15.23, lat: 44.12, provinceName: "扎拉", weight: 1.0),
                 ],
-                rulerName: "恩里科·丹多洛", rulerTitle: "总督", rulerMilitary: 82, rulerAdmin: 92, rulerDiplo: 94, rulerCharisma: 86
+                rulerName: "奥里奥·马斯特罗皮耶罗", rulerTitle: "总督", rulerMilitary: 76, rulerAdmin: 88, rulerDiplo: 90, rulerCharisma: 82
             ),
             HistoricalNationSpec(
                 id: "sicily", name: "西西里王国", shortName: "西西里", color: "#C46E3D",
@@ -418,8 +423,10 @@ extension HistoricalScenarios {
         subtitle: "山海关决战 · 江南江防 · 逐鹿神州",
         region: .china,
         year: 1644,
-        eraName: "明崇祯十七年 · 清顺治元年",
-        description: "公元1644年春，大顺军破燕京、崇祯帝殉国，山海关风云突变。摄政王多尔衮率八旗铁骑虎视关内，李自成坐镇京畿与关中，南明弘光朝廷偏安南京筹谋江防，张献忠据巴蜀，漠西准噶尔与东南郑氏水师各成一极。",
+        startMonth: 5,
+        startDay: 20,
+        eraName: "明崇祯十七年五月 · 清顺治元年",
+        description: "公元1644年5月，大顺军破燕京、崇祯帝殉国未满一月，山海关风云突变。摄政王多尔衮率八旗铁骑虎视关内，李自成坐镇京畿与关中，福王朱由崧监国南京筹建弘光朝廷，张献忠据巴蜀，漠西准噶尔与奉明正朔的东南郑氏水师各成一极。",
         author: "列国纪 M3 资料片",
         isOfficial: true,
         provinceCount: 280,
@@ -529,6 +536,7 @@ extension HistoricalScenarios {
         ],
         openingVassals: [
             HistoricalVassalSpec(overlordId: "qing", vassalId: "joseon", tributeRate: 0.12),
+            HistoricalVassalSpec(overlordId: "nanming", vassalId: "zheng_fleet", tributeRate: 0.10),
         ],
         tags: ["明清", "中国", "火药时代", "甲申之变", "M3资料片"],
         rebelMode: "historical",
@@ -542,6 +550,8 @@ extension HistoricalScenarios {
         subtitle: "色当决战 · 镜厅加冕 · 德意志统一",
         region: .europe,
         year: 1870,
+        startMonth: 7,
+        startDay: 19,
         eraName: "公元1870年 · 埃姆斯密电",
         description: "公元1870年夏，埃姆斯密电引爆普法战争。俾斯麦与老毛奇统率北德意志联邦及南德诸邦以铁路总动员与后装克虏伯大炮直指阿尔萨斯—洛林；法兰西第二帝国孤注一掷，英俄奥意四大列强冷眼旁观欧陆新霸主诞生。",
         author: "列国纪 M3 资料片",
@@ -558,7 +568,8 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 20.51, lat: 54.71, provinceName: "柯尼斯堡", weight: 1.2),
                     HistoricalAnchor(lon: 8.68, lat: 50.11, provinceName: "法兰克福", weight: 1.2),
                 ],
-                rulerName: "奥托·冯·俾斯麦", rulerTitle: "铁血宰相", rulerMilitary: 94, rulerAdmin: 95, rulerDiplo: 98, rulerCharisma: 90
+                rulerName: "威廉一世", rulerTitle: "普鲁士国王", rulerMilitary: 88, rulerAdmin: 86, rulerDiplo: 88, rulerCharisma: 88,
+                headOfGovernment: "奥托·冯·俾斯麦", headOfGovernmentTitle: "联邦宰相"
             ),
             HistoricalNationSpec(
                 id: "bavaria_1870", name: "巴伐利亚王国", shortName: "巴伐利亚", color: "#4B86B4",

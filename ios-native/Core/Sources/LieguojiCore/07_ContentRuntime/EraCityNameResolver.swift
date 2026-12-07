@@ -247,11 +247,12 @@ public enum EraCityNameResolver {
         CityLineage(
             modernName: "乌鲁木齐",
             spans: [
-                EraSpan(from: -9999, to: 1754, name: "庭州"),
+                EraSpan(from: -9999, to: 639, name: "车师后庭"),
+                EraSpan(from: 640, to: 1754, name: "庭州"),
                 EraSpan(from: 1755, to: 1953, name: "迪化"),
                 EraSpan(from: 1954, to: 9999, name: "乌鲁木齐"),
             ],
-            note: "天山北麓西域枢纽，唐代北庭与清民国迪化。"
+            note: "天山北麓西域枢纽，汉车师后庭、唐代北庭与清民国迪化。"
         ),
         CityLineage(
             modernName: "石家庄",
@@ -373,7 +374,9 @@ public enum EraCityNameResolver {
         CityLineage(
             modernName: "首尔",
             spans: [
-                EraSpan(from: -9999, to: 1393, name: "汉阳"),
+                EraSpan(from: -9999, to: 474, name: "慰礼城"),
+                EraSpan(from: 475, to: 1066, name: "汉山"),
+                EraSpan(from: 1067, to: 1393, name: "汉阳"),
                 EraSpan(from: 1394, to: 1909, name: "汉城"),
                 EraSpan(from: 1910, to: 1945, name: "京城"),
                 EraSpan(from: 1946, to: 2004, name: "汉城"),

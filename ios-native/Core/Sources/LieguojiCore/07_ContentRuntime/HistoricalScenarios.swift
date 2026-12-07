@@ -41,6 +41,12 @@ public struct HistoricalNationSpec: Codable, Equatable, Sendable, Identifiable {
     public var rulerDiplo: Int
     public var rulerCharisma: Int
     public var rulerTraits: [String]
+    /// v38.7.8 可选政府首脑/实权摄政姓名与头衔（如君主立宪制首相、摄政王、委员长，向后兼容旧存档）。
+    public var headOfGovernment: String?
+    public var headOfGovernmentTitle: String?
+    /// v38.7.8 可选史实人口/兵力校准倍率（`nil` 时完全沿用默认 GIS 密度与名录编制）。
+    public var historicalPopScale: Double?
+    public var historicalArmyScale: Double?
 
     public init(
         id: String,
@@ -61,7 +67,11 @@ public struct HistoricalNationSpec: Codable, Equatable, Sendable, Identifiable {
         rulerAdmin: Int = 65,
         rulerDiplo: Int = 65,
         rulerCharisma: Int = 65,
-        rulerTraits: [String] = []
+        rulerTraits: [String] = [],
+        headOfGovernment: String? = nil,
+        headOfGovernmentTitle: String? = nil,
+        historicalPopScale: Double? = nil,
+        historicalArmyScale: Double? = nil
     ) {
         self.id = id
         self.name = name
@@ -82,6 +92,10 @@ public struct HistoricalNationSpec: Codable, Equatable, Sendable, Identifiable {
         self.rulerDiplo = rulerDiplo
         self.rulerCharisma = rulerCharisma
         self.rulerTraits = rulerTraits
+        self.headOfGovernment = headOfGovernment
+        self.headOfGovernmentTitle = headOfGovernmentTitle
+        self.historicalPopScale = historicalPopScale
+        self.historicalArmyScale = historicalArmyScale
     }
 }
 
@@ -129,6 +143,9 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
     public var subtitle: String
     public var region: HistoricalRegion
     public var year: Int
+    /// v38.7.8 精确史实开局月份（1–12，缺省 nil 表示 1 月）与日期（1–31，缺省 nil 表示 1 日）。
+    public var startMonth: Int?
+    public var startDay: Int?
     public var eraName: String
     public var description: String
     public var author: String
@@ -153,9 +170,9 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
     public var eraOverride: String?
     /// v8.0.0 历史剧本推演路线：`"historical"`（严格史实事件+锁盟，默认）或 `"sandbox"`（多分支架空推演）。
     public var historicalRoute: String?
-    /// v16.0.0 钢铁雄心级历史事件主导权：`"decide"`（亲手抉择全部历史分支）/ `"historical"`（史实自动推演）/ `"random"`（AI 自由演义）。
+    /// v16.0.0 历史事件主导权：`"decide"`（亲手抉择全部历史分支）/ `"historical"`（史实自动推演）/ `"random"`（AI 自由演义）。
     public var eventControl: String?
-    /// v34.0.0 阶段 D2 州郡细分粒度：`"standard"`（标准）/ `"fine"`（精细，默认）/ `"ultraFine"`（钢铁雄心级）。
+    /// v34.0.0 阶段 D2 州郡细分粒度：`"standard"`（标准）/ `"fine"`（精细，默认）/ `"ultraFine"`（极细州郡）。
     public var provinceGranularity: String?
 
     public init(
@@ -164,6 +181,8 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
         subtitle: String,
         region: HistoricalRegion,
         year: Int,
+        startMonth: Int? = nil,
+        startDay: Int? = nil,
         eraName: String,
         description: String,
         author: String = "列国纪官方",
@@ -192,6 +211,8 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
         self.subtitle = subtitle
         self.region = region
         self.year = year
+        self.startMonth = startMonth
+        self.startDay = startDay
         self.eraName = eraName
         self.description = description
         self.author = author
@@ -1518,6 +1539,14 @@ public enum HistoricalScenarios {
         let cal = JS.object()
         cal.era = JS("")
         cal.offset = JS(yearOffset)
+        if let sm = scenario.startMonth, (1...12).contains(sm) {
+            cal.startMonth = JS(sm)
+            r.regimes.startMonth = JS(sm)
+        }
+        if let sd = scenario.startDay, (1...31).contains(sd) {
+            cal.startDay = JS(sd)
+            r.regimes.startDay = JS(sd)
+        }
         r.regimes.calendar = cal
         r.regimes.era = JS("")
         r.regimes.yearOffset = JS(yearOffset)
@@ -1557,6 +1586,24 @@ public enum HistoricalScenarios {
         }
         r.regimes.initialProvOwner = initProvOwners
 
+        // v38.7.8 记录各国可选政府首脑与人口缩放倍率（nil 时完全保持原值）
+        var popScaleByNid = [String: Double]()
+        let hogBook = JS.object()
+        for (ni, n) in r.world.nations.asArray.enumerated() where ni < scenario.nations.count {
+            let nid = n.id.asString
+            let spec = scenario.nations[ni]
+            if let ps = spec.historicalPopScale, ps.isFinite {
+                popScaleByNid[nid] = max(0.4, min(2.5, ps))
+            }
+            if let hog = spec.headOfGovernment, !hog.isEmpty {
+                let row = JS.object()
+                row.name = JS(hog)
+                row.title = JS(spec.headOfGovernmentTitle ?? "政府首脑")
+                hogBook[nid] = row
+            }
+        }
+        if hogBook.objectCount > 0 { r.regimes.historicalHeadOfGov = hogBook }
+
         for (i, p) in provinces.enumerated() {
             let pid = p.id.asString
             if i < provinceNames.count {
@@ -1579,7 +1626,8 @@ public enum HistoricalScenarios {
             }
             if let densities = popDensities, i < densities.count {
                 let d = Double(max(10, Int(densities[i])))
-                let factor = 0.22 + pow(d / 128.0, 1.35) * 1.15
+                let popScale = p.controller.optionalString.flatMap { popScaleByNid[$0] } ?? 1.0
+                let factor = (0.22 + pow(d / 128.0, 1.35) * 1.15) * popScale
                 var maxCap = 60_000.0
                 if !r.finance.isNull && !r.finance.provinces.isNull && !r.finance.provinces[pid].isNull {
                     let oldMax = max(5000.0, r.finance.provinces[pid].maxPopulation.optionalNumber ?? 40_000.0)
@@ -1747,12 +1795,16 @@ public enum HistoricalScenarios {
         var specIdByNationId = [String: String]()
         var nationIdBySpecId = [String: String]()
         var capitalNameByNationId = [String: String]()
+        var armyScaleByNationId = [String: Double]()
         for (i, n) in nations.enumerated() where i < scenario.nations.count {
             let nid = n.id.asString
             let sid = scenario.nations[i].id
             specIdByNationId[nid] = sid
             nationIdBySpecId[sid] = nid
             capitalNameByNationId[nid] = scenario.nations[i].capitalName
+            if let ascl = scenario.nations[i].historicalArmyScale, ascl.isFinite {
+                armyScaleByNationId[nid] = max(0.5, min(2.0, ascl))
+            }
         }
 
         var warEnemies = [String: Set<String>]()
@@ -1859,6 +1911,9 @@ public enum HistoricalScenarios {
                 let raw = max(1, Int((Double(maxCap) * ratio).rounded()))
                 let ownedLimit = max(2, owned.count * 2)
                 targetArmies = max(1, min(22, min(raw, ownedLimit)))
+            }
+            if let ascl = armyScaleByNationId[nid], abs(ascl - 1.0) > 0.01 {
+                targetArmies = max(1, min(26, Int((Double(targetArmies) * ascl).rounded())))
             }
             // 袖珍小国（1–2 州）开局严格限制常备军数，杜绝单州小国叠出 4–5 支大军
             if owned.count == 1 {
@@ -2639,6 +2694,8 @@ public enum HistoricalScenarios {
         subtitle: "长平决战 · 合纵连横",
         region: .huaxia,
         year: -260,
+        startMonth: 4,
+        startDay: 1,
         eraName: "周赧王五十五年",
         description: "公元前260年，秦昭襄王远交近攻、白起陈兵上党，与赵国爆发决定天下命运的长平之战。三晋合纵岌岌可危，齐楚燕虎视关东，漠北匈奴、岭南百越与西陲羌戎各据一方。",
         author: "列国纪官方",
@@ -2696,8 +2753,9 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "chu", name: "楚国", shortName: "楚", color: "#2D8C52",
                 culture: "chinese", religion: "chineseFolk", polity: "Kingdom", style: "feudal",
-                capitalLon: 116.8, capitalLat: 32.6, capitalName: "寿春",
+                capitalLon: 114.89, capitalLat: 33.73, capitalName: "陈郢",
                 anchors: [
+                    HistoricalAnchor(lon: 116.8, lat: 32.6, provinceName: "寿春", weight: 1.15),
                     HistoricalAnchor(lon: 112.2, lat: 30.3, provinceName: "江陵", weight: 1.15),
                     HistoricalAnchor(lon: 113.0, lat: 28.2, provinceName: "长沙", weight: 1.25),
                     HistoricalAnchor(lon: 120.6, lat: 31.3, provinceName: "吴郡", weight: 1.2),
@@ -2748,21 +2806,21 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 118.7, lat: 40.9, provinceName: "右北平", weight: 1.1),
                     HistoricalAnchor(lon: 125.8, lat: 39.0, provinceName: "乐浪", weight: 1.25),
                 ],
-                rulerName: "姬喜", rulerTitle: "燕王喜",
-                rulerMilitary: 62, rulerAdmin: 60, rulerDiplo: 65, rulerCharisma: 62,
+                rulerName: "燕武成王", rulerTitle: "燕王",
+                rulerMilitary: 66, rulerAdmin: 64, rulerDiplo: 68, rulerCharisma: 66,
                 rulerTraits: ["Ambitious", "Stubborn"]
             ),
             HistoricalNationSpec(
                 id: "xiongnu", name: "匈奴", shortName: "匈奴", color: "#B87333",
                 culture: "mongol", religion: "tengri", polity: "Tribal", style: "khanate",
-                capitalLon: 109.8, capitalLat: 41.2, capitalName: "头曼城",
+                capitalLon: 109.8, capitalLat: 41.2, capitalName: "阴山王庭",
                 anchors: [
                     HistoricalAnchor(lon: 108.3, lat: 41.1, provinceName: "五原", weight: 1.25),
                     HistoricalAnchor(lon: 110.1, lat: 41.0, provinceName: "阴山", weight: 1.2),
                     HistoricalAnchor(lon: 101.1, lat: 42.0, provinceName: "居延", weight: 1.3),
                     HistoricalAnchor(lon: 119.0, lat: 43.2, provinceName: "大宁", weight: 1.3),
                 ],
-                rulerName: "头曼", rulerTitle: "单于",
+                rulerName: "匈奴诸部单于", rulerTitle: "单于",
                 rulerMilitary: 84, rulerAdmin: 58, rulerDiplo: 62, rulerCharisma: 78,
                 rulerTraits: ["Hawkish", "Brave", "Conqueror"]
             ),
@@ -2777,7 +2835,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 105.8, lat: 21.0, provinceName: "交趾", weight: 1.3),
                     HistoricalAnchor(lon: 121.0, lat: 23.8, provinceName: "夷洲", weight: 1.2),
                 ],
-                rulerName: "无诸", rulerTitle: "闽越王",
+                rulerName: "百越君长", rulerTitle: "越君",
                 rulerMilitary: 72, rulerAdmin: 66, rulerDiplo: 68, rulerCharisma: 74,
                 rulerTraits: ["NavalMastery", "BattleHardened"]
             ),
@@ -2792,7 +2850,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 100.2, lat: 25.6, provinceName: "大理", weight: 1.3),
                     HistoricalAnchor(lon: 102.7, lat: 25.0, provinceName: "滇池", weight: 1.25),
                 ],
-                rulerName: "无弋爰剑", rulerTitle: "羌豪",
+                rulerName: "研种羌豪", rulerTitle: "羌豪",
                 rulerMilitary: 78, rulerAdmin: 56, rulerDiplo: 58, rulerCharisma: 72,
                 rulerTraits: ["Brave", "BattleHardened"]
             ),
@@ -2815,6 +2873,8 @@ public enum HistoricalScenarios {
         subtitle: "曹操南下 · 孙刘合纵",
         region: .huaxia,
         year: 208,
+        startMonth: 10,
+        startDay: 1,
         eraName: "建安十三年",
         description: "建安十三年，曹操平定河北后挥师南下荆州，舳舻千里直指江东。孙权、刘备结盟于柴桑，赤壁烈火一触即发；益州刘璋、西凉马腾、汉中张鲁、辽东公孙、塞北鲜卑与交州士燮各守一方。",
         author: "列国纪官方",
@@ -2844,9 +2904,9 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "sunwu", name: "孙吴", shortName: "吴", color: "#C84038",
                 culture: "chinese", religion: "chineseFolk", polity: "Kingdom", style: "feudal",
-                capitalLon: 118.8, capitalLat: 32.1, capitalName: "建业",
+                capitalLon: 120.62, capitalLat: 31.30, capitalName: "吴县",
                 anchors: [
-                    HistoricalAnchor(lon: 120.6, lat: 31.3, provinceName: "吴郡", weight: 1.15),
+                    HistoricalAnchor(lon: 118.8, lat: 32.1, provinceName: "建业", weight: 1.25),
                     HistoricalAnchor(lon: 120.6, lat: 30.0, provinceName: "会稽", weight: 1.2),
                     HistoricalAnchor(lon: 116.0, lat: 29.7, provinceName: "柴桑", weight: 1.05),
                     HistoricalAnchor(lon: 115.9, lat: 28.7, provinceName: "豫章", weight: 1.15),
@@ -2861,9 +2921,9 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "liubei", name: "刘备", shortName: "汉", color: "#2E8B57",
                 culture: "chinese", religion: "confucian", polity: "Kingdom", style: "feudal",
-                capitalLon: 112.2, capitalLat: 30.3, capitalName: "江陵",
+                capitalLon: 114.28, capitalLat: 30.56, capitalName: "夏口",
                 anchors: [
-                    HistoricalAnchor(lon: 114.2, lat: 30.5, provinceName: "夏口", weight: 0.9),
+                    HistoricalAnchor(lon: 112.23, lat: 30.06, provinceName: "公安", weight: 0.95),
                     HistoricalAnchor(lon: 111.7, lat: 29.0, provinceName: "武陵", weight: 1.05),
                     HistoricalAnchor(lon: 111.6, lat: 26.4, provinceName: "零陵", weight: 1.1),
                     HistoricalAnchor(lon: 113.0, lat: 28.2, provinceName: "长沙", weight: 1.05),
@@ -2937,7 +2997,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 108.3, lat: 41.1, provinceName: "五原", weight: 1.25),
                     HistoricalAnchor(lon: 101.1, lat: 42.0, provinceName: "居延", weight: 1.3),
                 ],
-                rulerName: "轲比能", rulerTitle: "大人",
+                rulerName: "魁头", rulerTitle: "大人",
                 rulerMilitary: 86, rulerAdmin: 68, rulerDiplo: 72, rulerCharisma: 82,
                 rulerTraits: ["Brave", "Hawkish", "Tactician"]
             ),
@@ -2975,6 +3035,8 @@ public enum HistoricalScenarios {
         subtitle: "万国来朝 · 边疆风云",
         region: .china,
         year: 755,
+        startMonth: 12,
+        startDay: 16,
         eraName: "天宝十四载",
         description: "公元755年，开元天宝盛世已臻极盛，大唐西域安西四镇远播葱岭，然吐蕃强盛于青藏、南诏崛起于滇中、黑衣大食虎视西域、回纥雄踞漠北、渤海与新罗拱卫海东。",
         author: "列国纪官方",
@@ -3086,7 +3148,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 73.5, lat: 42.6, provinceName: "怛罗斯", weight: 1.15),
                     HistoricalAnchor(lon: 73.6, lat: 39.2, provinceName: "葱岭西道", weight: 1.00),
                 ],
-                rulerName: "阿布·穆斯林", rulerTitle: "呼罗珊总督",
+                rulerName: "阿布·贾法尔·曼苏尔", rulerTitle: "哈里发",
                 rulerMilitary: 88, rulerAdmin: 78, rulerDiplo: 74, rulerCharisma: 84,
                 rulerTraits: ["Tactician", "Hawkish", "IronFist"]
             ),
@@ -3109,6 +3171,8 @@ public enum HistoricalScenarios {
         subtitle: "划淮为界 · 九州鼎立",
         region: .huaxia,
         year: 1142,
+        startMonth: 1,
+        startDay: 1,
         eraName: "绍兴十二年",
         description: "公元1142年，宋金绍兴和议初定，大金铁骑雄踞中原燕云，南宋偏安临安坐拥江南巴蜀富庶之地；西夏雄守河西、大理据守西南、蒙古诸部兴起于漠北草原，高丽、吐蕃诸部与大越环峙四方。",
         author: "列国纪官方",
@@ -3118,8 +3182,9 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "jin", name: "金朝", shortName: "金", color: "#C99327",
                 culture: "chinese", religion: "confucian", polity: "Empire", style: "dynasty",
-                capitalLon: 116.4, capitalLat: 39.9, capitalName: "燕京",
+                capitalLon: 126.90, capitalLat: 44.10, capitalName: "上京会宁府",
                 anchors: [
+                    HistoricalAnchor(lon: 116.4, lat: 39.9, provinceName: "燕京", weight: 1.35),
                     HistoricalAnchor(lon: 114.3, lat: 34.8, provinceName: "汴京", weight: 1.2),
                     HistoricalAnchor(lon: 108.9, lat: 34.3, provinceName: "长安", weight: 1.15),
                     HistoricalAnchor(lon: 112.5, lat: 37.9, provinceName: "太原", weight: 1.15),
@@ -3137,7 +3202,7 @@ public enum HistoricalScenarios {
                 culture: "chinese", religion: "confucian", polity: "Empire", style: "dynasty",
                 capitalLon: 120.2, capitalLat: 30.3, capitalName: "临安",
                 anchors: [
-                    HistoricalAnchor(lon: 118.8, lat: 32.1, provinceName: "金陵", weight: 1.2),
+                    HistoricalAnchor(lon: 118.8, lat: 32.1, provinceName: "建康", weight: 1.2),
                     HistoricalAnchor(lon: 119.4, lat: 32.4, provinceName: "扬州", weight: 1.15),
                     HistoricalAnchor(lon: 112.1, lat: 32.0, provinceName: "襄阳", weight: 1.1),
                     HistoricalAnchor(lon: 114.3, lat: 30.5, provinceName: "鄂州", weight: 1.15),
@@ -3194,7 +3259,7 @@ public enum HistoricalScenarios {
                 capitalLon: 126.6, capitalLat: 38.0, capitalName: "开京",
                 anchors: [
                     HistoricalAnchor(lon: 125.8, lat: 39.0, provinceName: "平壤", weight: 1.1),
-                    HistoricalAnchor(lon: 127.0, lat: 37.6, provinceName: "汉城", weight: 1.05),
+                    HistoricalAnchor(lon: 127.0, lat: 37.6, provinceName: "汉阳", weight: 1.05),
                     HistoricalAnchor(lon: 129.2, lat: 35.8, provinceName: "庆州", weight: 1.1),
                 ],
                 rulerName: "王楷", rulerTitle: "高丽仁宗",
@@ -3210,7 +3275,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 100.0, lat: 31.6, provinceName: "甘孜", weight: 1.2),
                     HistoricalAnchor(lon: 101.8, lat: 36.6, provinceName: "湟中", weight: 1.15),
                 ],
-                rulerName: "贡嘎宁波", rulerTitle: "萨迦法王",
+                rulerName: "多吉杰布", rulerTitle: "康藏诸部首领",
                 rulerMilitary: 70, rulerAdmin: 76, rulerDiplo: 74, rulerCharisma: 82,
                 rulerTraits: ["Just", "Patient"]
             ),
@@ -3238,13 +3303,15 @@ public enum HistoricalScenarios {
         eraOverride: "medieval"
     )
 
-    // 剧本 5：日本战国 · 桶狭间（公元 1560 年 · 永禄三年 · AoH3 级日本列岛放大精图 · 24 家战国大名）
+    // 剧本 5：日本战国 · 桶狭间（公元 1560 年 · 永禄三年 · 日本列岛放大精图 · 24 家战国大名）
     private static let sengoku1560 = HistoricalScenario(
         id: "sengoku_1560",
         title: "日本战国 · 桶狭间",
         subtitle: "永禄三年 · 24 家大名令制国超细精图 · 群雄上洛",
         region: .japanDetail,
         year: 1560,
+        startMonth: 5,
+        startDay: 19,
         eraName: "永禄三年",
         description: "永禄三年五月，东海道第一弓取今川义元率大军携三河松平元康上洛，织田信长于尾张清洲奇袭桶狭间。足利幕府坐镇京都、三好/浅井/六角/北畠/朝仓/斋藤雄踞近畿美浓，甲斐武田与越后上杉决战川中岛，关东北条与常陆佐竹对峙，中国毛利与尼子、宇喜多争霸山阴山阳，四国长宗我部、九州岛津大友龙造寺与奥羽伊达最上南部二十四家大名纵横扶桑！",
         author: "列国纪官方",
@@ -3297,7 +3364,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 139.33, lat: 37.95, provinceName: "新发田", weight: 1.0),
                     HistoricalAnchor(lon: 137.21, lat: 36.70, provinceName: "富山", weight: 0.95),
                 ],
-                rulerName: "上杉谦信", rulerTitle: "关东管领",
+                rulerName: "长尾景虎", rulerTitle: "越后守",
                 rulerMilitary: 98, rulerAdmin: 76, rulerDiplo: 72, rulerCharisma: 88,
                 rulerTraits: ["Brave", "Just", "Tactician", "BattleHardened"]
             ),
@@ -3330,8 +3397,9 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "miyoshi", name: "三好家", shortName: "三好", color: "#D68910",
                 culture: "japanese", religion: "buddhism", polity: "Kingdom", style: "feudal",
-                capitalLon: 135.48, capitalLat: 34.57, capitalName: "堺",
+                capitalLon: 135.64, capitalLat: 34.72, capitalName: "饭盛山",
                 anchors: [
+                    HistoricalAnchor(lon: 135.48, lat: 34.57, provinceName: "堺港", weight: 0.90),
                     HistoricalAnchor(lon: 134.55, lat: 34.07, provinceName: "德岛", weight: 0.95),
                     HistoricalAnchor(lon: 134.69, lat: 34.84, provinceName: "姬路", weight: 0.95),
                     HistoricalAnchor(lon: 135.53, lat: 34.69, provinceName: "大坂", weight: 0.85),
@@ -3477,7 +3545,7 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "kitabatake", name: "北畠家", shortName: "北畠", color: "#D35400",
                 culture: "japanese", religion: "shinto", polity: "Kingdom", style: "feudal",
-                capitalLon: 136.53, capitalLat: 34.58, capitalName: "松坂",
+                capitalLon: 136.32, capitalLat: 34.51, capitalName: "多艺御所",
                 anchors: [
                     HistoricalAnchor(lon: 136.51, lat: 34.72, provinceName: "津城", weight: 0.85),
                     HistoricalAnchor(lon: 135.17, lat: 34.23, provinceName: "和歌山", weight: 0.95),
@@ -3539,7 +3607,7 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "nanbu", name: "南部家", shortName: "南部", color: "#1E8449",
                 culture: "japanese", religion: "shinto", polity: "Kingdom", style: "feudal",
-                capitalLon: 141.15, capitalLat: 39.70, capitalName: "盛冈",
+                capitalLon: 141.26, capitalLat: 40.38, capitalName: "三户",
                 anchors: [
                     HistoricalAnchor(lon: 141.49, lat: 40.51, provinceName: "八户", weight: 1.0),
                     HistoricalAnchor(lon: 140.46, lat: 40.60, provinceName: "弘前", weight: 1.0),
@@ -3573,6 +3641,8 @@ public enum HistoricalScenarios {
         subtitle: "法兰西帝国巅峰 · 大军东征",
         region: .europe,
         year: 1812,
+        startMonth: 6,
+        startDay: 24,
         eraName: "法兰西第一帝国",
         description: "1812年夏，拿破仑率六十万大军强渡涅曼河远征莫斯科。法兰西第一帝国及其莱茵邦联、华沙大公国与意大利诸邦雄踞欧陆，大英帝国以制海权与西班牙半岛战线牵制法军，俄、奥、普、奥斯曼与北欧诸王各自博弈。",
         author: "列国纪官方",
@@ -3667,16 +3737,18 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "spain", name: "西班牙王国", shortName: "西", color: "#E09F1F",
                 culture: "spanish", religion: "catholic", polity: "Kingdom", style: "constitutional",
-                capitalLon: -3.7, capitalLat: 40.4, capitalName: "马德里",
+                capitalLon: -6.29, capitalLat: 36.53, capitalName: "加的斯",
                 anchors: [
+                    HistoricalAnchor(lon: -3.7, lat: 40.4, provinceName: "马德里", weight: 1.15),
                     HistoricalAnchor(lon: -6.0, lat: 37.4, provinceName: "塞维利亚", weight: 1.2),
                     HistoricalAnchor(lon: 2.2, lat: 41.4, provinceName: "巴塞罗那", weight: 1.1),
                     HistoricalAnchor(lon: -0.4, lat: 39.5, provinceName: "瓦伦西亚", weight: 1.1),
                     HistoricalAnchor(lon: -5.6, lat: 42.6, provinceName: "莱昂", weight: 1.15),
                 ],
-                rulerName: "费尔南多七世", rulerTitle: "国王",
-                rulerMilitary: 64, rulerAdmin: 60, rulerDiplo: 66, rulerCharisma: 68,
-                rulerTraits: ["Brave", "Stubborn"]
+                rulerName: "加的斯摄政团", rulerTitle: "最高摄政委员会",
+                rulerMilitary: 66, rulerAdmin: 64, rulerDiplo: 70, rulerCharisma: 72,
+                rulerTraits: ["Brave", "Stubborn"],
+                headOfGovernment: "华金·德·莫斯奎拉", headOfGovernmentTitle: "摄政主席"
             ),
             HistoricalNationSpec(
                 id: "portugal", name: "葡萄牙王国", shortName: "葡", color: "#1E8449",
@@ -3756,6 +3828,8 @@ public enum HistoricalScenarios {
         subtitle: "1914年8月 · 同盟国 vs 协约国 · 20国欧洲精图",
         region: .europe,
         year: 1914,
+        startMonth: 8,
+        startDay: 1,
         eraName: "一战欧洲",
         description: "1914年8月，萨拉热窝枪声引爆欧陆大战。德军按施里芬计划经低地三国突击法国，奥匈挥师塞尔维亚与俄国，奥斯曼封锁海峡；20国细化局部欧洲战区，告别粗略世界大地图，精准呈现西线堑壕、东线坦能堡、巴尔干与阿尔卑斯山脉防线。",
         author: "列国纪官方",
@@ -4056,6 +4130,8 @@ public enum HistoricalScenarios {
         subtitle: "1931年9月 · 柳条湖风雷与全民族觉醒 · 15势力精绘",
         region: .china,
         year: 1931,
+        startMonth: 9,
+        startDay: 18,
         eraName: "民国二十年",
         description: "1931年9月，日本关东军蓄谋制造柳条湖事件，铁蹄踏碎白山黑水。南京国民政府、张学良东北军、瑞金红军、晋绥、新桂、川军、滇军、西北马家军、新疆与西藏各据一方，周边英属印缅、法属印支、苏联远东与外蒙古环峙四境。",
         author: "列国纪官方",
@@ -4198,8 +4274,8 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 106.27, lat: 38.47, provinceName: "银川", weight: 1.15),
                     HistoricalAnchor(lon: 98.49, lat: 39.73, provinceName: "酒泉", weight: 1.25),
                 ],
-                rulerName: "马鸿逵", rulerTitle: "青宁军政长官",
-                rulerMilitary: 80, rulerAdmin: 72, rulerDiplo: 72, rulerCharisma: 76,
+                rulerName: "马鸿宾", rulerTitle: "甘肃省代主席",
+                rulerMilitary: 80, rulerAdmin: 74, rulerDiplo: 74, rulerCharisma: 76,
                 rulerTraits: ["BattleHardened", "IronFist"]
             ),
             HistoricalNationSpec(
@@ -4234,10 +4310,10 @@ public enum HistoricalScenarios {
                 capitalLon: 106.91, capitalLat: 47.92, capitalName: "乌兰巴托",
                 anchors: [
                     HistoricalAnchor(lon: 91.64, lat: 48.0, provinceName: "科布多", weight: 1.4),
-                    HistoricalAnchor(lon: 114.5, lat: 48.07, provinceName: "乔巴山", weight: 1.4),
+                    HistoricalAnchor(lon: 114.5, lat: 48.07, provinceName: "巴彦图门", weight: 1.4),
                 ],
-                rulerName: "霍尔洛·乔巴山", rulerTitle: "元帅",
-                rulerMilitary: 82, rulerAdmin: 78, rulerDiplo: 76, rulerCharisma: 80,
+                rulerName: "曾格勒廷·吉格吉德扎布", rulerTitle: "总理",
+                rulerMilitary: 74, rulerAdmin: 78, rulerDiplo: 76, rulerCharisma: 74,
                 rulerTraits: ["IronFist", "Veteran"]
             ),
             // v9.0.0 补齐 1931 中国全图四境真实势力（追加在末尾 11..14，完整保留 0..10 名将花名册索引）
@@ -4276,7 +4352,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 96.08, lat: 21.95, provinceName: "曼德勒", weight: 1.00),
                     HistoricalAnchor(lon: 74.35, lat: 31.55, provinceName: "拉合尔", weight: 1.10),
                 ],
-                rulerName: "威灵顿勋爵", rulerTitle: "印度总督",
+                rulerName: "威林登勋爵", rulerTitle: "印度总督",
                 rulerMilitary: 78, rulerAdmin: 84, rulerDiplo: 82, rulerCharisma: 78,
                 rulerTraits: ["Administrator", "Financier"]
             ),
@@ -4311,6 +4387,8 @@ public enum HistoricalScenarios {
         subtitle: "1936年 · 德奥合并·慕尼黑·闪击波兰全史实链",
         region: .europe,
         year: 1936,
+        startMonth: 1,
+        startDay: 1,
         eraName: "大战前夜",
         description: "1936年，凡尔赛体系摇摇欲坠：莱茵兰非军事区、西班牙内战、德奥合并、慕尼黑协定、苏德密约、白色方案闪击波兰、威瑟演习、黄色方案绕道低地三国直至巴巴罗萨全面爆发——28国细化欧洲局部地图，支持严格史实路线或自由架空推演！",
         author: "列国纪官方",
@@ -4361,9 +4439,10 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: -5.9, lat: 54.6, provinceName: "贝尔法斯特", weight: 0.85),
                     HistoricalAnchor(lon: 33.4, lat: 35.2, provinceName: "尼科西亚", weight: 1.1),
                 ],
-                rulerName: "乔治六世", rulerTitle: "国王",
-                rulerMilitary: 74, rulerAdmin: 82, rulerDiplo: 86, rulerCharisma: 90,
-                rulerTraits: ["Brave", "Just", "Beloved"]
+                rulerName: "乔治五世", rulerTitle: "国王",
+                rulerMilitary: 72, rulerAdmin: 82, rulerDiplo: 88, rulerCharisma: 90,
+                rulerTraits: ["Brave", "Just", "Beloved"],
+                headOfGovernment: "斯坦利·鲍德温", headOfGovernmentTitle: "首相"
             ),
             HistoricalNationSpec(
                 id: "france", name: "法兰西第三共和国", shortName: "法", color: "#265DA6",
@@ -4432,9 +4511,10 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 25.5, lat: 65.0, provinceName: "奥卢", weight: 1.25),
                     HistoricalAnchor(lon: 28.7, lat: 60.7, provinceName: "维堡", weight: 0.9),
                 ],
-                rulerName: "曼纳海姆", rulerTitle: "元帅",
-                rulerMilitary: 92, rulerAdmin: 80, rulerDiplo: 82, rulerCharisma: 88,
-                rulerTraits: ["Tactician", "Veteran", "Beloved"]
+                rulerName: "佩尔·埃温德·斯温胡武德", rulerTitle: "总统",
+                rulerMilitary: 78, rulerAdmin: 84, rulerDiplo: 82, rulerCharisma: 84,
+                rulerTraits: ["Veteran", "Stubborn", "Just"],
+                headOfGovernment: "卡尔·古斯塔夫·曼纳海姆", headOfGovernmentTitle: "国防委员会主席"
             ),
             HistoricalNationSpec(
                 id: "sweden", name: "瑞典王国", shortName: "瑞", color: "#2E75B6",
@@ -4566,9 +4646,9 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 8.54, lat: 47.37, provinceName: "苏黎世", weight: 0.72),
                     HistoricalAnchor(lon: 6.14, lat: 46.20, provinceName: "日内瓦", weight: 0.72),
                 ],
-                rulerName: "亨利·吉桑", rulerTitle: "联邦总司令",
-                rulerMilitary: 86, rulerAdmin: 88, rulerDiplo: 88, rulerCharisma: 88,
-                rulerTraits: ["Patient", "Strategist", "Just"]
+                rulerName: "阿尔贝特·迈耶", rulerTitle: "联邦主席",
+                rulerMilitary: 70, rulerAdmin: 88, rulerDiplo: 88, rulerCharisma: 82,
+                rulerTraits: ["Patient", "Administrator", "Just"]
             ),
             HistoricalNationSpec(
                 id: "denmark", name: "丹麦王国", shortName: "丹", color: "#B83B4B",
@@ -4687,6 +4767,8 @@ public enum HistoricalScenarios {
         subtitle: "1939年9月 · 闪电战降临 · 27国细化欧洲",
         region: .europe,
         year: 1939,
+        startMonth: 9,
+        startDay: 1,
         eraName: "二战欧洲",
         description: "1939年9月1日，德军闪击波兰，英法对德宣战，第二次世界大战欧洲战场全面爆发。欧陆二十七国完整拆分（荷兰/比利时/卢森堡/瑞士/丹麦/葡萄牙/爱尔兰/保加利亚/斯洛伐克/波罗的海三国），真实还原苏德瓜分波兰、威瑟演习、黄色方案绕道低地三国与巴巴罗萨！",
         author: "列国纪官方",
@@ -4741,7 +4823,8 @@ public enum HistoricalScenarios {
                 ],
                 rulerName: "乔治六世", rulerTitle: "国王",
                 rulerMilitary: 74, rulerAdmin: 82, rulerDiplo: 86, rulerCharisma: 90,
-                rulerTraits: ["Brave", "Just", "Beloved"]
+                rulerTraits: ["Brave", "Just", "Beloved"],
+                headOfGovernment: "内维尔·张伯伦", headOfGovernmentTitle: "首相"
             ),
             HistoricalNationSpec(
                 id: "france", name: "法兰西第三共和国", shortName: "法", color: "#265DA6",
@@ -4815,9 +4898,10 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 28.7, lat: 60.7, provinceName: "维堡", weight: 0.95),
                     HistoricalAnchor(lon: 25.7, lat: 66.5, provinceName: "罗瓦涅米", weight: 1.2),
                 ],
-                rulerName: "曼纳海姆", rulerTitle: "元帅",
-                rulerMilitary: 92, rulerAdmin: 80, rulerDiplo: 82, rulerCharisma: 88,
-                rulerTraits: ["Tactician", "Veteran", "Beloved"]
+                rulerName: "屈厄斯蒂·卡利奥", rulerTitle: "总统",
+                rulerMilitary: 76, rulerAdmin: 82, rulerDiplo: 84, rulerCharisma: 86,
+                rulerTraits: ["Patient", "Beloved", "Just"],
+                headOfGovernment: "卡尔·古斯塔夫·曼纳海姆", headOfGovernmentTitle: "国防军总司令"
             ),
             HistoricalNationSpec(
                 id: "sweden", name: "瑞典王国", shortName: "瑞", color: "#2E75B6",
@@ -4977,7 +5061,7 @@ public enum HistoricalScenarios {
                 rulerTraits: ["Financier", "Patient", "Administrator"]
             ),
             HistoricalNationSpec(
-                id: "ireland", name: "爱尔兰自由邦", shortName: "爱", color: "#3CB371",
+                id: "ireland", name: "爱尔兰", shortName: "爱", color: "#3CB371",
                 culture: "english", religion: "catholic", polity: "Republic", style: "parliamentary",
                 capitalLon: -6.26, capitalLat: 53.35, capitalName: "都柏林",
                 anchors: [
@@ -5065,6 +5149,8 @@ public enum HistoricalScenarios {
         subtitle: "1941年12月 · 全民族抗战与太平洋战火 · 13国细化",
         region: .eastAsiaJapan,
         year: 1941,
+        startMonth: 12,
+        startDay: 1,
         eraName: "二战亚太",
         description: "1941年12月，太平洋战争爆发，日军南下香港、马来、新加坡、荷属东印度与菲律宾；正面战场国民政府死守西南大后方，延安抗日根据地深入敌后牵制华北，关东军与苏联远东、外蒙古陈兵百万对峙，美军太平洋舰队严阵以待！",
         author: "列国纪官方",
@@ -5085,9 +5171,10 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 103.8, lat: 36.1, provinceName: "兰州", weight: 1.5),
                     HistoricalAnchor(lon: 114.9, lat: 25.8, provinceName: "赣州", weight: 1.15),
                 ],
-                rulerName: "蒋中正", rulerTitle: "国民政府主席",
-                rulerMilitary: 80, rulerAdmin: 78, rulerDiplo: 84, rulerCharisma: 82,
-                rulerTraits: ["BattleHardened", "Diplomatic", "IronFist"]
+                rulerName: "林森", rulerTitle: "国民政府主席",
+                rulerMilitary: 68, rulerAdmin: 82, rulerDiplo: 84, rulerCharisma: 86,
+                rulerTraits: ["Patient", "Scholar", "Just"],
+                headOfGovernment: "蒋中正", headOfGovernmentTitle: "军事委员会委员长"
             ),
             HistoricalNationSpec(
                 id: "yanan", name: "陕甘宁边区政府", shortName: "边区", color: "#C82829",
@@ -5175,7 +5262,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 93.9, lat: 24.8, provinceName: "英帕尔", weight: 1.15),
                     HistoricalAnchor(lon: 114.2, lat: 22.3, provinceName: "香港", weight: 0.48),
                 ],
-                rulerName: "阿奇博尔德·韦维尔", rulerTitle: "远东总司令",
+                rulerName: "罗伯特·布鲁克-波帕姆", rulerTitle: "远东总司令",
                 rulerMilitary: 80, rulerAdmin: 78, rulerDiplo: 80, rulerCharisma: 78,
                 rulerTraits: ["Veteran", "Patient"]
             ),
@@ -5268,7 +5355,8 @@ public enum HistoricalScenarios {
                 ],
                 rulerName: "富兰克林·罗斯福", rulerTitle: "总统",
                 rulerMilitary: 92, rulerAdmin: 94, rulerDiplo: 92, rulerCharisma: 94,
-                rulerTraits: ["Genius", "NavalMastery", "Strategist"]
+                rulerTraits: ["Genius", "NavalMastery", "Strategist"],
+                headOfGovernment: "道格拉斯·麦克阿瑟", headOfGovernmentTitle: "远东陆军总司令"
             ),
         ],
         openingWars: [
@@ -5290,15 +5378,17 @@ public enum HistoricalScenarios {
         eraOverride: "ww2"
     )
 
-    // 剧本 12：冷战铁幕 · 1950（公元 1950 年 · 世界全图 · 12 大阵营/强国）
+    // 剧本 12：冷战铁幕 · 1950（公元 1950 年 6 月 · 世界全图 · 28 国细化）
     private static let coldwar1950 = HistoricalScenario(
         id: "coldwar_1950",
         title: "冷战铁幕 · 1950",
-        subtitle: "两大阵营 · 核威慑时代（全球总图）",
+        subtitle: "两大阵营 · 核威慑时代（28国全球精图）",
         region: .world,
         year: 1950,
+        startMonth: 6,
+        startDay: 1,
         eraName: "冷战时代",
-        description: "1950年，铁幕横贯欧陆、新中国屹立东方，美苏两大超级大国进入原子弹与战略导弹威慑时代。北大西洋公约组织与东方阵营剑拔弩张，印度、不结盟国家与拉美各国在两极格局中寻求自立。",
+        description: "1950年6月，铁幕横贯欧陆、新中国屹立东方，美苏两大超级大国进入原子弹与战略导弹威慑时代。二十八个主要国家完整呈现北美、西欧、东德波兰、朝鲜半岛、中东、南亚、东南亚与拉美冷战格局。",
         author: "列国纪官方",
         isOfficial: true,
         provinceCount: 340,
@@ -5309,11 +5399,10 @@ public enum HistoricalScenarios {
                 capitalLon: -77.0, capitalLat: 38.9, capitalName: "华盛顿",
                 anchors: [
                     HistoricalAnchor(lon: -74.0, lat: 40.7, provinceName: "纽约", weight: 1.4),
-                    HistoricalAnchor(lon: -87.6, lat: 41.9, provinceName: "芝加哥", weight: 1.55),
-                    HistoricalAnchor(lon: -118.2, lat: 34.1, provinceName: "洛杉矶", weight: 1.65),
-                    HistoricalAnchor(lon: -75.7, lat: 45.4, provinceName: "渥太华", weight: 1.65),
-                    HistoricalAnchor(lon: -149.9, lat: 61.2, provinceName: "安克雷奇", weight: 1.65),
-                    HistoricalAnchor(lon: -99.1, lat: 19.4, provinceName: "墨西哥城", weight: 1.45),
+                    HistoricalAnchor(lon: -87.6, lat: 41.9, provinceName: "芝加哥", weight: 1.5),
+                    HistoricalAnchor(lon: -118.2, lat: 34.1, provinceName: "洛杉矶", weight: 1.55),
+                    HistoricalAnchor(lon: -95.4, lat: 29.8, provinceName: "休斯敦", weight: 1.35),
+                    HistoricalAnchor(lon: -149.9, lat: 61.2, provinceName: "安克雷奇", weight: 1.45),
                 ],
                 rulerName: "哈里·杜鲁门", rulerTitle: "总统",
                 rulerMilitary: 88, rulerAdmin: 88, rulerDiplo: 88, rulerCharisma: 84,
@@ -5349,7 +5438,8 @@ public enum HistoricalScenarios {
                 ],
                 rulerName: "毛泽东", rulerTitle: "主席",
                 rulerMilitary: 96, rulerAdmin: 90, rulerDiplo: 88, rulerCharisma: 96,
-                rulerTraits: ["Genius", "Strategist", "Visionary", "Unifier"]
+                rulerTraits: ["Genius", "Strategist", "Visionary", "Unifier"],
+                headOfGovernment: "周恩来", headOfGovernmentTitle: "政务院总理"
             ),
             HistoricalNationSpec(
                 id: "uk", name: "大英帝国", shortName: "英", color: "#C84B52",
@@ -5357,13 +5447,13 @@ public enum HistoricalScenarios {
                 capitalLon: -0.1, capitalLat: 51.5, capitalName: "伦敦",
                 anchors: [
                     HistoricalAnchor(lon: -3.2, lat: 55.9, provinceName: "爱丁堡", weight: 1.15),
-                    HistoricalAnchor(lon: 18.4, lat: -33.9, provinceName: "开普敦", weight: 1.65),
                     HistoricalAnchor(lon: 36.8, lat: -1.3, provinceName: "内罗毕", weight: 1.45),
-                    HistoricalAnchor(lon: 103.8, lat: 1.3, provinceName: "新加坡", weight: 1.45),
+                    HistoricalAnchor(lon: 103.8, lat: 1.3, provinceName: "新加坡", weight: 1.25),
                 ],
                 rulerName: "乔治六世", rulerTitle: "国王",
                 rulerMilitary: 70, rulerAdmin: 82, rulerDiplo: 86, rulerCharisma: 90,
-                rulerTraits: ["Brave", "Just", "Beloved"]
+                rulerTraits: ["Brave", "Just", "Beloved"],
+                headOfGovernment: "克莱门特·艾德礼", headOfGovernmentTitle: "首相"
             ),
             HistoricalNationSpec(
                 id: "france", name: "法兰西第四共和国", shortName: "法", color: "#2E5FA8",
@@ -5371,8 +5461,6 @@ public enum HistoricalScenarios {
                 capitalLon: 2.3, capitalLat: 48.9, capitalName: "巴黎",
                 anchors: [
                     HistoricalAnchor(lon: 5.4, lat: 43.3, provinceName: "马赛", weight: 1.1),
-                    HistoricalAnchor(lon: -3.7, lat: 40.4, provinceName: "马德里", weight: 1.15),
-                    HistoricalAnchor(lon: 12.5, lat: 41.9, provinceName: "罗马", weight: 1.15),
                     HistoricalAnchor(lon: 3.0, lat: 36.7, provinceName: "阿尔及尔", weight: 1.4),
                     HistoricalAnchor(lon: -17.4, lat: 14.7, provinceName: "达喀尔", weight: 1.75),
                     HistoricalAnchor(lon: 15.3, lat: -4.3, provinceName: "布拉柴维尔", weight: 1.55),
@@ -5390,7 +5478,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 10.0, lat: 53.55, provinceName: "汉堡", weight: 1.05),
                     HistoricalAnchor(lon: 11.58, lat: 48.14, provinceName: "慕尼黑", weight: 1.05),
                     HistoricalAnchor(lon: 8.68, lat: 50.11, provinceName: "法兰克福", weight: 1.0),
-                    HistoricalAnchor(lon: 13.40, lat: 52.52, provinceName: "柏林", weight: 1.0),
+                    HistoricalAnchor(lon: 6.96, lat: 50.94, provinceName: "科隆", weight: 0.95),
                 ],
                 rulerName: "康拉德·阿登纳", rulerTitle: "总理",
                 rulerMilitary: 76, rulerAdmin: 90, rulerDiplo: 88, rulerCharisma: 84,
@@ -5433,20 +5521,19 @@ public enum HistoricalScenarios {
                 ],
                 rulerName: "裕仁", rulerTitle: "天皇",
                 rulerMilitary: 64, rulerAdmin: 78, rulerDiplo: 82, rulerCharisma: 84,
-                rulerTraits: ["Patient", "Dovish", "Just"]
+                rulerTraits: ["Patient", "Dovish", "Just"],
+                headOfGovernment: "吉田茂", headOfGovernmentTitle: "内阁总理大臣"
             ),
             HistoricalNationSpec(
                 id: "yugo_mideast", name: "南斯拉夫联邦", shortName: "南", color: "#3D9970",
                 culture: "slavic", religion: "orthodox", polity: "Republic", style: "socialist",
                 capitalLon: 20.5, capitalLat: 44.8, capitalName: "贝尔格莱德",
                 anchors: [
-                    HistoricalAnchor(lon: 31.2, lat: 30.0, provinceName: "开罗", weight: 1.35),
-                    HistoricalAnchor(lon: 32.9, lat: 39.9, provinceName: "安卡拉", weight: 1.3),
-                    HistoricalAnchor(lon: 44.4, lat: 33.3, provinceName: "巴格达", weight: 1.4),
-                    HistoricalAnchor(lon: 51.4, lat: 35.7, provinceName: "德黑兰", weight: 1.45),
-                    HistoricalAnchor(lon: 46.7, lat: 24.7, provinceName: "利雅得", weight: 1.5),
+                    HistoricalAnchor(lon: 16.0, lat: 45.8, provinceName: "萨格勒布", weight: 1.05),
+                    HistoricalAnchor(lon: 18.4, lat: 43.9, provinceName: "萨拉热窝", weight: 1.0),
+                    HistoricalAnchor(lon: 21.4, lat: 42.0, provinceName: "斯科普里", weight: 0.95),
                 ],
-                rulerName: "约瑟普·铁托", rulerTitle: "总统",
+                rulerName: "约瑟普·铁托", rulerTitle: "总理",
                 rulerMilitary: 86, rulerAdmin: 82, rulerDiplo: 88, rulerCharisma: 88,
                 rulerTraits: ["Charismatic", "BattleHardened", "Diplomatic"]
             ),
@@ -5455,14 +5542,14 @@ public enum HistoricalScenarios {
                 culture: "portuguese", religion: "catholic", polity: "Federation", style: "federal",
                 capitalLon: -43.2, capitalLat: -22.9, capitalName: "里约热内卢",
                 anchors: [
-                    HistoricalAnchor(lon: -58.4, lat: -34.6, provinceName: "布宜诺斯艾利斯", weight: 1.55),
-                    HistoricalAnchor(lon: -70.7, lat: -33.4, provinceName: "圣地亚哥", weight: 1.45),
-                    HistoricalAnchor(lon: -77.0, lat: -12.0, provinceName: "利马", weight: 1.45),
-                    HistoricalAnchor(lon: -74.1, lat: 4.6, provinceName: "波哥大", weight: 1.5),
+                    HistoricalAnchor(lon: -46.6, lat: -23.6, provinceName: "圣保罗", weight: 1.4),
+                    HistoricalAnchor(lon: -38.5, lat: -13.0, provinceName: "萨尔瓦多", weight: 1.35),
+                    HistoricalAnchor(lon: -60.0, lat: -3.1, provinceName: "马瑙斯", weight: 1.45),
+                    HistoricalAnchor(lon: -74.1, lat: 4.6, provinceName: "波哥大", weight: 1.35),
                 ],
-                rulerName: "热图利奥·瓦加斯", rulerTitle: "总统",
-                rulerMilitary: 72, rulerAdmin: 82, rulerDiplo: 80, rulerCharisma: 82,
-                rulerTraits: ["Reformer", "Administrator", "Financier"]
+                rulerName: "尤里科·加斯帕尔·杜特拉", rulerTitle: "总统",
+                rulerMilitary: 74, rulerAdmin: 78, rulerDiplo: 78, rulerCharisma: 76,
+                rulerTraits: ["Veteran", "Administrator", "Patient"]
             ),
             HistoricalNationSpec(
                 id: "australia", name: "澳大利亚联邦", shortName: "澳", color: "#5B9BD5",
@@ -5478,13 +5565,205 @@ public enum HistoricalScenarios {
                 rulerMilitary: 74, rulerAdmin: 84, rulerDiplo: 84, rulerCharisma: 80,
                 rulerTraits: ["NavalMastery", "Financier", "Diplomatic"]
             ),
+            // v38.7.8 细化全球 16 个 1950 年主要主权国家（追加在索引 12..27，完整保留 0..11 既有索引与单测契约）
+            HistoricalNationSpec(
+                id: "canada", name: "加拿大", shortName: "加", color: "#D96B52",
+                culture: "english", religion: "protestant", polity: "Kingdom", style: "constitutional",
+                capitalLon: -75.7, capitalLat: 45.4, capitalName: "渥太华",
+                anchors: [
+                    HistoricalAnchor(lon: -79.4, lat: 43.7, provinceName: "多伦多", weight: 1.35),
+                    HistoricalAnchor(lon: -73.6, lat: 45.5, provinceName: "蒙特利尔", weight: 1.35),
+                    HistoricalAnchor(lon: -123.1, lat: 49.3, provinceName: "温哥华", weight: 1.55),
+                ],
+                rulerName: "路易·圣洛朗", rulerTitle: "总理",
+                rulerMilitary: 72, rulerAdmin: 86, rulerDiplo: 88, rulerCharisma: 80,
+                rulerTraits: ["Diplomatic", "Financier"]
+            ),
+            HistoricalNationSpec(
+                id: "mexico", name: "墨西哥合众国", shortName: "墨", color: "#3A8D5E",
+                culture: "spanish", religion: "catholic", polity: "Federation", style: "federal",
+                capitalLon: -99.1, capitalLat: 19.4, capitalName: "墨西哥城",
+                anchors: [
+                    HistoricalAnchor(lon: -100.3, lat: 25.7, provinceName: "蒙特雷", weight: 1.3),
+                    HistoricalAnchor(lon: -103.3, lat: 20.7, provinceName: "瓜达拉哈拉", weight: 1.25),
+                ],
+                rulerName: "米格尔·阿莱曼", rulerTitle: "总统",
+                rulerMilitary: 68, rulerAdmin: 82, rulerDiplo: 80, rulerCharisma: 78,
+                rulerTraits: ["Reformer", "Financier"]
+            ),
+            HistoricalNationSpec(
+                id: "italy", name: "意大利共和国", shortName: "意", color: "#4E9A51",
+                culture: "italian", religion: "catholic", polity: "Republic", style: "parliamentary",
+                capitalLon: 12.5, capitalLat: 41.9, capitalName: "罗马",
+                anchors: [
+                    HistoricalAnchor(lon: 9.2, lat: 45.5, provinceName: "米兰", weight: 1.1),
+                    HistoricalAnchor(lon: 14.3, lat: 40.8, provinceName: "那不勒斯", weight: 1.05),
+                ],
+                rulerName: "阿尔契德·加斯贝利", rulerTitle: "总理",
+                rulerMilitary: 68, rulerAdmin: 86, rulerDiplo: 88, rulerCharisma: 80,
+                rulerTraits: ["Diplomatic", "Reformer"]
+            ),
+            HistoricalNationSpec(
+                id: "spain", name: "西班牙", shortName: "西", color: "#D4A024",
+                culture: "spanish", religion: "catholic", polity: "Republic", style: "dictatorship",
+                capitalLon: -3.7, capitalLat: 40.4, capitalName: "马德里",
+                anchors: [
+                    HistoricalAnchor(lon: 2.2, lat: 41.4, provinceName: "巴塞罗那", weight: 1.15),
+                    HistoricalAnchor(lon: -6.0, lat: 37.4, provinceName: "塞维利亚", weight: 1.15),
+                ],
+                rulerName: "弗朗西斯科·佛朗哥", rulerTitle: "考迪罗",
+                rulerMilitary: 78, rulerAdmin: 76, rulerDiplo: 76, rulerCharisma: 72,
+                rulerTraits: ["IronFist", "Patient", "Veteran"]
+            ),
+            HistoricalNationSpec(
+                id: "turkey", name: "土耳其共和国", shortName: "土", color: "#B84A39",
+                culture: "turkic", religion: "islam", polity: "Republic", style: "parliamentary",
+                capitalLon: 32.9, capitalLat: 39.9, capitalName: "安卡拉",
+                anchors: [
+                    HistoricalAnchor(lon: 29.0, lat: 41.0, provinceName: "伊斯坦布尔", weight: 1.25),
+                    HistoricalAnchor(lon: 27.1, lat: 38.4, provinceName: "伊兹密尔", weight: 1.1),
+                ],
+                rulerName: "杰拉勒·拜亚尔", rulerTitle: "总统",
+                rulerMilitary: 76, rulerAdmin: 82, rulerDiplo: 84, rulerCharisma: 78,
+                rulerTraits: ["Administrator", "Diplomatic"],
+                headOfGovernment: "阿德南·曼德列斯", headOfGovernmentTitle: "总理"
+            ),
+            HistoricalNationSpec(
+                id: "egypt", name: "埃及王国", shortName: "埃", color: "#C8A44D",
+                culture: "egyptian", religion: "islam", polity: "Kingdom", style: "constitutional",
+                capitalLon: 31.2, capitalLat: 30.0, capitalName: "开罗",
+                anchors: [
+                    HistoricalAnchor(lon: 29.9, lat: 31.2, provinceName: "亚历山大", weight: 1.2),
+                    HistoricalAnchor(lon: 32.5, lat: 15.6, provinceName: "喀土穆", weight: 1.35),
+                ],
+                rulerName: "法鲁克一世", rulerTitle: "国王",
+                rulerMilitary: 62, rulerAdmin: 64, rulerDiplo: 72, rulerCharisma: 68,
+                rulerTraits: ["Stubborn"]
+            ),
+            HistoricalNationSpec(
+                id: "iran", name: "伊朗帝国", shortName: "伊", color: "#6A8F4E",
+                culture: "persian", religion: "islam", polity: "Empire", style: "constitutional",
+                capitalLon: 51.4, capitalLat: 35.7, capitalName: "德黑兰",
+                anchors: [
+                    HistoricalAnchor(lon: 51.7, lat: 32.7, provinceName: "伊斯法罕", weight: 1.25),
+                    HistoricalAnchor(lon: 46.3, lat: 38.1, provinceName: "大不里士", weight: 1.15),
+                ],
+                rulerName: "穆罕默德-礼萨·巴列维", rulerTitle: "沙阿",
+                rulerMilitary: 74, rulerAdmin: 78, rulerDiplo: 82, rulerCharisma: 76,
+                rulerTraits: ["Reformer", "Ambitious"]
+            ),
+            HistoricalNationSpec(
+                id: "saudi", name: "沙特阿拉伯王国", shortName: "沙", color: "#2D7A4F",
+                culture: "arab", religion: "islam", polity: "Kingdom", style: "absolute",
+                capitalLon: 46.7, capitalLat: 24.7, capitalName: "利雅得",
+                anchors: [
+                    HistoricalAnchor(lon: 39.2, lat: 21.5, provinceName: "吉达", weight: 1.25),
+                    HistoricalAnchor(lon: 44.4, lat: 33.3, provinceName: "巴格达", weight: 1.25),
+                ],
+                rulerName: "伊本·沙特", rulerTitle: "国王",
+                rulerMilitary: 82, rulerAdmin: 80, rulerDiplo: 84, rulerCharisma: 86,
+                rulerTraits: ["Unifier", "Financier", "Patient"]
+            ),
+            HistoricalNationSpec(
+                id: "pakistan", name: "巴基斯坦自治领", shortName: "巴基", color: "#228B5A",
+                culture: "indian", religion: "islam", polity: "Republic", style: "parliamentary",
+                capitalLon: 67.0, capitalLat: 24.9, capitalName: "卡拉奇",
+                anchors: [
+                    HistoricalAnchor(lon: 74.3, lat: 31.5, provinceName: "拉合尔", weight: 1.2),
+                    HistoricalAnchor(lon: 90.4, lat: 23.8, provinceName: "达卡", weight: 1.1),
+                ],
+                rulerName: "利亚格特·阿里·汗", rulerTitle: "总理",
+                rulerMilitary: 72, rulerAdmin: 80, rulerDiplo: 82, rulerCharisma: 80,
+                rulerTraits: ["Administrator", "Diplomatic"]
+            ),
+            HistoricalNationSpec(
+                id: "indonesia", name: "印度尼西亚共和国", shortName: "印尼", color: "#C45B3B",
+                culture: "indian", religion: "islam", polity: "Republic", style: "presidential",
+                capitalLon: 106.8, capitalLat: -6.2, capitalName: "雅加达",
+                anchors: [
+                    HistoricalAnchor(lon: 112.7, lat: -7.3, provinceName: "泗水", weight: 1.2),
+                    HistoricalAnchor(lon: 98.7, lat: 3.6, provinceName: "棉兰", weight: 1.25),
+                ],
+                rulerName: "苏加诺", rulerTitle: "总统",
+                rulerMilitary: 74, rulerAdmin: 76, rulerDiplo: 86, rulerCharisma: 92,
+                rulerTraits: ["Charismatic", "Visionary", "Unifier"]
+            ),
+            HistoricalNationSpec(
+                id: "korea_north", name: "朝鲜民主主义人民共和国", shortName: "朝", color: "#C0392B",
+                culture: "korean", religion: "confucian", polity: "Republic", style: "communist",
+                capitalLon: 125.8, capitalLat: 39.0, capitalName: "平壤",
+                anchors: [
+                    HistoricalAnchor(lon: 127.5, lat: 39.9, provinceName: "咸兴", weight: 0.9),
+                ],
+                rulerName: "金日成", rulerTitle: "内阁首相",
+                rulerMilitary: 82, rulerAdmin: 76, rulerDiplo: 76, rulerCharisma: 82,
+                rulerTraits: ["IronFist", "Hawkish"]
+            ),
+            HistoricalNationSpec(
+                id: "korea_south", name: "大韩民国", shortName: "韩", color: "#3B74B8",
+                culture: "korean", religion: "confucian", polity: "Republic", style: "presidential",
+                capitalLon: 127.0, capitalLat: 37.6, capitalName: "汉城",
+                anchors: [
+                    HistoricalAnchor(lon: 129.1, lat: 35.2, provinceName: "釜山", weight: 0.9),
+                ],
+                rulerName: "李承晚", rulerTitle: "总统",
+                rulerMilitary: 68, rulerAdmin: 72, rulerDiplo: 80, rulerCharisma: 76,
+                rulerTraits: ["Stubborn", "Diplomatic"]
+            ),
+            HistoricalNationSpec(
+                id: "vietnam", name: "越南民主共和国", shortName: "越", color: "#B83B28",
+                culture: "vietnamese", religion: "confucian", polity: "Republic", style: "communist",
+                capitalLon: 105.8, capitalLat: 21.0, capitalName: "河内",
+                anchors: [
+                    HistoricalAnchor(lon: 106.7, lat: 10.8, provinceName: "西贡", weight: 1.1),
+                ],
+                rulerName: "胡志明", rulerTitle: "国家主席",
+                rulerMilitary: 86, rulerAdmin: 84, rulerDiplo: 88, rulerCharisma: 92,
+                rulerTraits: ["Charismatic", "Strategist", "Patient"]
+            ),
+            HistoricalNationSpec(
+                id: "argentina", name: "阿根廷共和国", shortName: "阿", color: "#5FA8D3",
+                culture: "spanish", religion: "catholic", polity: "Federation", style: "presidential",
+                capitalLon: -58.4, capitalLat: -34.6, capitalName: "布宜诺斯艾利斯",
+                anchors: [
+                    HistoricalAnchor(lon: -70.7, lat: -33.4, provinceName: "圣地亚哥", weight: 1.35),
+                    HistoricalAnchor(lon: -77.0, lat: -12.0, provinceName: "利马", weight: 1.35),
+                ],
+                rulerName: "胡安·庇隆", rulerTitle: "总统",
+                rulerMilitary: 76, rulerAdmin: 78, rulerDiplo: 78, rulerCharisma: 88,
+                rulerTraits: ["Charismatic", "Reformer"]
+            ),
+            HistoricalNationSpec(
+                id: "south_africa", name: "南非联邦", shortName: "南非", color: "#8C6D3F",
+                culture: "english", religion: "protestant", polity: "Kingdom", style: "parliamentary",
+                capitalLon: 28.2, capitalLat: -25.7, capitalName: "比勒陀利亚",
+                anchors: [
+                    HistoricalAnchor(lon: 18.4, lat: -33.9, provinceName: "开普敦", weight: 1.45),
+                ],
+                rulerName: "丹尼尔·马兰", rulerTitle: "总理",
+                rulerMilitary: 72, rulerAdmin: 76, rulerDiplo: 66, rulerCharisma: 70,
+                rulerTraits: ["Stubborn", "Administrator"]
+            ),
+            HistoricalNationSpec(
+                id: "east_germany", name: "德意志民主共和国", shortName: "东德", color: "#7B3A42",
+                culture: "german", religion: "protestant", polity: "Republic", style: "communist",
+                capitalLon: 13.4, capitalLat: 52.5, capitalName: "东柏林",
+                anchors: [
+                    HistoricalAnchor(lon: 12.4, lat: 51.3, provinceName: "莱比锡", weight: 0.92),
+                    HistoricalAnchor(lon: 13.7, lat: 51.0, provinceName: "德累斯顿", weight: 0.90),
+                ],
+                rulerName: "威廉·皮克", rulerTitle: "总统",
+                rulerMilitary: 72, rulerAdmin: 78, rulerDiplo: 72, rulerCharisma: 72,
+                rulerTraits: ["Administrator", "Patient"],
+                headOfGovernment: "奥托·格罗提渥", headOfGovernmentTitle: "总理"
+            ),
         ],
         openingWars: [],
         openingAlliances: [
-            HistoricalAllianceSpec(name: "北大西洋公约组织", memberIds: ["usa", "uk", "france", "west_europe", "japan", "australia"]),
-            HistoricalAllianceSpec(name: "东方社会主义阵营", memberIds: ["ussr", "prc", "warsaw_east"]),
+            HistoricalAllianceSpec(name: "北大西洋公约组织", memberIds: ["usa", "uk", "france", "canada", "italy", "west_europe", "japan", "australia"]),
+            HistoricalAllianceSpec(name: "东方社会主义阵营", memberIds: ["ussr", "prc", "warsaw_east", "east_germany", "korea_north", "vietnam"]),
         ],
-        tags: ["冷战", "世界全图", "核威慑", "现代"],
+        tags: ["冷战", "世界全图", "核威慑", "现代", "28国细化"],
         rebelMode: "historical",
         eraOverride: "modern"
     )

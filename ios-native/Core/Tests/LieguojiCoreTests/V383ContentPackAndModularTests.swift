@@ -70,14 +70,18 @@ final class V383ContentPackAndModularTests: XCTestCase {
         XCTAssertNotNil(url, "必须能够自动定位 historical_roster_v1.lgcp")
 
         let all = HistoricalRoster.scenarios
-        XCTAssertEqual(all.count, 12, "必须包含全部 12 部官方历史剧本名录")
+        XCTAssertEqual(all.count, 24, "必须包含全部 24 部官方与扩展历史剧本名录")
         let totalNations = all.values.reduce(0) { $0 + $1.count }
-        XCTAssertEqual(totalNations, 183)
+        XCTAssertEqual(totalNations, 314)
 
         XCTAssertEqual(all["zhanguo_260bce"]?.count, 10)
         XCTAssertEqual(all["sengoku_1560"]?.count, 24)
         XCTAssertEqual(all["ww2_europe_1939"]?.count, 27)
         XCTAssertEqual(all["ww2_eve_1936"]?.count, 28)
+        XCTAssertEqual(all["coldwar_1950"]?.count, 28)
+        XCTAssertEqual(all["rome_218bce"]?.count, 10)
+        XCTAssertEqual(all["jiawu_1894"]?.count, 7)
+        XCTAssertEqual(all["cuban_1962"]?.count, 14)
 
         // 核对跨时代关键史实人物与 1936 衍生覆写无损一致
         XCTAssertEqual(HistoricalRoster.nationRoster(scenarioId: "zhanguo_260bce", nationIndex: 0)?.founder.name, "嬴稷")

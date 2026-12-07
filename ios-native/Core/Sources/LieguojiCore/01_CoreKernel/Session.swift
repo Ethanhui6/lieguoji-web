@@ -79,5 +79,6 @@ extension Session {
         TradeRoutes.clearCache()
         Rebellion.clearCache()
         Daily.clearFrameCaches()
+        ArmyOrders.clearWarPlanCache()
     }
 }

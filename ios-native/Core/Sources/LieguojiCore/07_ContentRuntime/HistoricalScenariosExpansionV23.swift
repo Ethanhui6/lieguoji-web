@@ -30,6 +30,8 @@ extension HistoricalScenarios {
         subtitle: "晋文复国退避三舍 · 晋楚争霸中原",
         region: .huaxia,
         year: -632,
+        startMonth: 4,
+        startDay: 1,
         eraName: "周襄王二十年",
         description: "公元前632年，重耳历尽十九年流亡归国即位晋文公，值楚成王令子玉大举围宋。晋军履行诺言退避三舍诱敌深入，于城濮与楚军展开决定百年中原霸权的决战；秦穆公虎视关中，齐宋郑鲁燕吴越各怀经略。",
         author: "列国纪 M3+ 资料片",
@@ -67,7 +69,7 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 117.00, lat: 36.65, provinceName: "历下", weight: 1.2),
                     HistoricalAnchor(lon: 120.38, lat: 36.07, provinceName: "即墨", weight: 1.1),
                 ],
-                rulerName: "姜昭", rulerTitle: "齐孝公", rulerMilitary: 76, rulerAdmin: 80, rulerDiplo: 80, rulerCharisma: 78
+                rulerName: "姜潘", rulerTitle: "齐昭公", rulerMilitary: 76, rulerAdmin: 78, rulerDiplo: 78, rulerCharisma: 76
             ),
             HistoricalNationSpec(
                 id: "qin_632", name: "秦国", shortName: "秦", color: "#363E4A",
@@ -116,11 +118,11 @@ extension HistoricalScenarios {
             HistoricalNationSpec(
                 id: "wu_632", name: "吴国", shortName: "吴", color: "#2E6F95",
                 culture: "chinese", religion: "confucian", polity: "Kingdom", style: "feudal",
-                capitalLon: 120.62, capitalLat: 31.30, capitalName: "姑苏",
+                capitalLon: 120.43, capitalLat: 31.54, capitalName: "梅里",
                 anchors: [
                     HistoricalAnchor(lon: 118.78, lat: 32.06, provinceName: "金陵", weight: 1.15),
                 ],
-                rulerName: "姬去齐", rulerTitle: "吴王", rulerMilitary: 78, rulerAdmin: 76, rulerDiplo: 72, rulerCharisma: 76
+                rulerName: "姬去齐", rulerTitle: "吴君", rulerMilitary: 78, rulerAdmin: 76, rulerDiplo: 72, rulerCharisma: 76
             ),
             HistoricalNationSpec(
                 id: "yue_632", name: "越国", shortName: "越", color: "#4D8B55",
@@ -152,6 +154,8 @@ extension HistoricalScenarios {
         subtitle: "马邑启衅卫霍出塞 · 凿空西域大汉天威",
         region: .china,
         year: -133,
+        startMonth: 6,
+        startDay: 1,
         eraName: "汉武帝元光二年",
         description: "公元前133年，历经文景之治积蓄七十年国力的大汉帝国终结和亲屈辱，汉武帝刘彻发兵马邑揭开汉匈百年战略决战序幕。卫青、霍去病将星璀璨，张骞西使凿空丝路，南越、闽越与卫满朝鲜皆在汉家视野之中。",
         author: "列国纪 M3+ 资料片",
@@ -215,7 +219,7 @@ extension HistoricalScenarios {
                 culture: "korean", religion: "confucian", polity: "Kingdom", style: "feudal",
                 capitalLon: 125.76, capitalLat: 39.04, capitalName: "王险城",
                 anchors: [
-                    HistoricalAnchor(lon: 126.98, lat: 37.57, provinceName: "汉阳", weight: 1.1),
+                    HistoricalAnchor(lon: 126.98, lat: 37.57, provinceName: "慰礼", weight: 1.1),
                 ],
                 rulerName: "卫右渠", rulerTitle: "朝鲜王", rulerMilitary: 76, rulerAdmin: 76, rulerDiplo: 72, rulerCharisma: 74
             ),
@@ -224,7 +228,7 @@ extension HistoricalScenarios {
                 culture: "mongol", religion: "tengri", polity: "Tribal", style: "horde",
                 capitalLon: 81.32, capitalLat: 43.92, capitalName: "赤谷城",
                 anchors: [
-                    HistoricalAnchor(lon: 87.62, lat: 43.82, provinceName: "庭州", weight: 1.2),
+                    HistoricalAnchor(lon: 87.62, lat: 43.82, provinceName: "车师后庭", weight: 1.2),
                 ],
                 rulerName: "猎骄靡", rulerTitle: "大昆莫", rulerMilitary: 82, rulerAdmin: 74, rulerDiplo: 84, rulerCharisma: 80
             ),
@@ -256,8 +260,10 @@ extension HistoricalScenarios {
         subtitle: "石敬瑭割燕云十六州 · 中原乱世十国并立",
         region: .huaxia,
         year: 936,
+        startMonth: 11,
+        startDay: 1,
         eraName: "后晋天福元年",
-        description: "公元936年，河东节度使石敬瑭借契丹铁骑入主中原建号后晋，割让燕云十六州致使华北门户洞开。江南南唐富甲天下，巴蜀后蜀安居天府，钱氏吴越保境安民，契丹辽朝正雄视中原。",
+        description: "公元936年冬，河东节度使石敬瑭借契丹铁骑入主中原建号后晋，割让燕云十六州致使华北门户洞开。江南杨吴由徐知诰（李昪）摄政即将禅代为南唐，巴蜀后蜀安居天府，钱氏吴越保境安民，契丹正雄视中原。",
         author: "列国纪 M3+ 资料片",
         isOfficial: true,
         provinceCount: 240,
@@ -275,18 +281,18 @@ extension HistoricalScenarios {
                 rulerName: "石敬瑭", rulerTitle: "高祖皇帝", rulerMilitary: 80, rulerAdmin: 72, rulerDiplo: 66, rulerCharisma: 72
             ),
             HistoricalNationSpec(
-                id: "liao_936", name: "大辽帝国", shortName: "辽", color: "#B8860B",
+                id: "liao_936", name: "契丹", shortName: "契丹", color: "#B8860B",
                 culture: "mongol", religion: "buddhism", polity: "Empire", style: "empire",
-                capitalLon: 116.38, capitalLat: 39.90, capitalName: "燕京",
+                capitalLon: 118.96, capitalLat: 42.26, capitalName: "上京临潢府",
                 anchors: [
+                    HistoricalAnchor(lon: 116.38, lat: 39.90, provinceName: "燕京", weight: 1.35),
                     HistoricalAnchor(lon: 113.30, lat: 40.08, provinceName: "云州", weight: 1.3),
-                    HistoricalAnchor(lon: 118.96, lat: 42.26, provinceName: "临潢", weight: 1.35),
                     HistoricalAnchor(lon: 123.43, lat: 41.80, provinceName: "辽阳", weight: 1.2),
                 ],
-                rulerName: "耶律德光", rulerTitle: "辽太宗", rulerMilitary: 92, rulerAdmin: 82, rulerDiplo: 84, rulerCharisma: 88
+                rulerName: "耶律德光", rulerTitle: "太宗皇帝", rulerMilitary: 92, rulerAdmin: 82, rulerDiplo: 84, rulerCharisma: 88
             ),
             HistoricalNationSpec(
-                id: "southern_tang_936", name: "南唐", shortName: "南唐", color: "#2D6A4F",
+                id: "southern_tang_936", name: "南吴", shortName: "吴", color: "#2D6A4F",
                 culture: "chinese", religion: "confucian", polity: "Kingdom", style: "dynasty",
                 capitalLon: 118.78, capitalLat: 32.06, capitalName: "江宁",
                 anchors: [
@@ -294,7 +300,8 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 115.86, lat: 28.68, provinceName: "洪州", weight: 1.2),
                     HistoricalAnchor(lon: 117.28, lat: 31.86, provinceName: "庐州", weight: 1.15),
                 ],
-                rulerName: "李昪", rulerTitle: "烈祖皇帝", rulerMilitary: 78, rulerAdmin: 90, rulerDiplo: 86, rulerCharisma: 86
+                rulerName: "杨溥", rulerTitle: "睿皇帝", rulerMilitary: 62, rulerAdmin: 70, rulerDiplo: 76, rulerCharisma: 74,
+                headOfGovernment: "徐知诰", headOfGovernmentTitle: "齐王摄政"
             ),
             HistoricalNationSpec(
                 id: "later_shu_936", name: "后蜀", shortName: "蜀", color: "#7F4F24",
@@ -352,9 +359,9 @@ extension HistoricalScenarios {
             HistoricalNationSpec(
                 id: "dingnan_936", name: "定难军", shortName: "夏", color: "#C87D2F",
                 culture: "tibetan", religion: "buddhism", polity: "Kingdom", style: "feudal",
-                capitalLon: 106.27, capitalLat: 38.47, capitalName: "灵州",
+                capitalLon: 109.73, capitalLat: 38.29, capitalName: "夏州",
                 anchors: [
-                    HistoricalAnchor(lon: 109.73, lat: 38.29, provinceName: "夏州", weight: 1.2),
+                    HistoricalAnchor(lon: 106.27, lat: 38.47, provinceName: "灵州", weight: 1.15),
                 ],
                 rulerName: "李彝殷", rulerTitle: "定难节度使", rulerMilitary: 82, rulerAdmin: 78, rulerDiplo: 80, rulerCharisma: 80
             ),
@@ -375,6 +382,8 @@ extension HistoricalScenarios {
         subtitle: "虎门销烟与坚船利炮 · 三千年未有之大变局",
         region: .eastAsiaJapan,
         year: 1840,
+        startMonth: 6,
+        startDay: 1,
         eraName: "清道光二十年",
         description: "公元1840年，林则徐虎门销烟震动中外，大英帝国派遣东方舰队封锁珠江口并北上定海、大沽口。绵延两千年的东亚朝贡秩序遭遇工业时代海权帝国的剧烈冲击，清廷、江户幕府、朝鲜王朝与周边诸国皆立于历史十字路口。",
         author: "列国纪 M3+ 资料片",
@@ -487,6 +496,8 @@ extension HistoricalScenarios {
         subtitle: "铁甲巨舰决战大东沟 · 东亚近代霸权易手",
         region: .eastAsiaJapan,
         year: 1894,
+        startMonth: 7,
+        startDay: 25,
         eraName: "清光绪二十年 · 明治二十七年",
         description: "公元1894年夏，朝鲜东学党起事引燃中日积怨。三十载洋务新政练就的北洋水师与明治维新后的联合舰队在黄海大东沟正面交锋，平壤、旅顺、威海卫战云密布，俄英法德列强环伺远东。",
         author: "列国纪 M3+ 资料片",
@@ -544,7 +555,7 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 135.07, lat: 48.48, provinceName: "伯力", weight: 1.25),
                     HistoricalAnchor(lon: 104.28, lat: 52.29, provinceName: "伊尔库茨克", weight: 1.2),
                 ],
-                rulerName: "尼古拉二世", rulerTitle: "全俄沙皇", rulerMilitary: 86, rulerAdmin: 82, rulerDiplo: 84, rulerCharisma: 82
+                rulerName: "亚历山大三世", rulerTitle: "全俄沙皇", rulerMilitary: 88, rulerAdmin: 84, rulerDiplo: 86, rulerCharisma: 84
             ),
             HistoricalNationSpec(
                 id: "uk_1894", name: "大英帝国", shortName: "英", color: "#B83B2A",
@@ -592,6 +603,8 @@ extension HistoricalScenarios {
         subtitle: "铁军挥师渡江北上 · 民国军阀纵横中原",
         region: .china,
         year: 1927,
+        startMonth: 4,
+        startDay: 1,
         eraName: "民国十六年",
         description: "公元1927年，北伐铁军击破吴佩孚、孙传芳主力推进至长江流域，南京与武汉旗帜高举；京津奉系安国军政府尚握重兵，阎锡山稳守三晋，冯玉祥蓄势关中，川滇桂疆各派力量合纵连横。",
         author: "列国纪 M3+ 资料片",
@@ -710,6 +723,8 @@ extension HistoricalScenarios {
         subtitle: "战略防御转入三大战役 · 百万雄师过大江",
         region: .china,
         year: 1946,
+        startMonth: 6,
+        startDay: 26,
         eraName: "1946年夏",
         description: "公元1946年6月，全面内战爆发。中国共产党领导人民解放军在陕北、华东、东北与中原灵活机动作战，从粉碎全面与重点进攻转向千里跃进大别山，进而展开辽沈、淮海、平津三大战略决战。",
         author: "列国纪 M3+ 资料片",
@@ -801,6 +816,8 @@ extension HistoricalScenarios {
         subtitle: "加勒比海核对峙 · 美苏冷战巅峰大博弈",
         region: .world,
         year: 1962,
+        startMonth: 10,
+        startDay: 16,
         eraName: "1962年10月",
         description: "公元1962年10月，U-2侦察机拍下古巴圣克里斯托瓦尔中程弹道导弹阵地，肯尼迪下令海上封锁加勒比海，美苏两强在核大战边缘对峙整整十三日。欧陆北约与华约枕戈待旦，中国正加速突破两弹一星，中印边境与全球冷战格局风云激荡。",
         author: "列国纪 M3+ 资料片",

@@ -44,8 +44,8 @@ test('bundled official historical_events_v1.lgcp and historical_roster_v1.lgcp d
     assert.equal(decoded.sha256, entry.sha256);
     assert.equal(decoded.kind, entry.kind);
     if (entry.kind === 'events') {
-      assert.equal(decoded.payload.coreEvents.length, 435);
-      assert.equal(decoded.payload.v23Events.length, 40);
+      assert.equal(decoded.payload.coreEvents.length, 443);
+      assert.equal(decoded.payload.v23Events.length, 56);
     } else if (entry.kind === 'roster') {
       assert.equal(Object.keys(decoded.payload.scenarios).length, 24);
       assert.equal(decoded.payload.scenarios.ww2_eve_1936.length, 28);

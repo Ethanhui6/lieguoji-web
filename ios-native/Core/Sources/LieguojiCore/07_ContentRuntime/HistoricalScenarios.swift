@@ -1542,8 +1542,26 @@ public enum HistoricalScenarios {
         if let sm = scenario.startMonth, (1...12).contains(sm) {
             cal.startMonth = JS(sm)
             r.regimes.startMonth = JS(sm)
-        }
-        if let sd = scenario.startDay, (1...31).contains(sd) {
+            let rawDay = scenario.startDay ?? 1
+            let maxD = DiplomacyCalendar.monthLength(max(1, scenario.year), sm)
+            let sd = max(1, min(maxD, rawDay))
+            cal.startDay = JS(sd)
+            r.regimes.startDay = JS(sd)
+            if !r.life.isNull {
+                if !r.life.startDate.isNull {
+                    r.life.startDate.month = JS(sm)
+                    r.life.startDate.day = JS(sd)
+                }
+                if !r.life.currentDate.isNull {
+                    r.life.currentDate.month = JS(sm)
+                    r.life.currentDate.day = JS(sd)
+                }
+            }
+            if !r.world.isNull && !r.world.date.isNull {
+                r.world.date.month = JS(sm)
+                r.world.date.day = JS(sd)
+            }
+        } else if let sd = scenario.startDay, (1...31).contains(sd) {
             cal.startDay = JS(sd)
             r.regimes.startDay = JS(sd)
         }

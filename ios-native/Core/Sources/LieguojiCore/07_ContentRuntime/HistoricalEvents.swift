@@ -16,12 +16,15 @@ public enum HistoricalEvents {
         public let subtitle: String
         public let isHistorical: Bool
         public let effectCode: String
+        /// v38.7.9 可选 AI 自由演义基础权重（向后兼容旧内容包，缺省 nil 时由引擎按史实/架空默认权重计算）。
+        public let aiWeight: Double?
 
-        public init(title: String, subtitle: String, isHistorical: Bool, effectCode: String) {
+        public init(title: String, subtitle: String, isHistorical: Bool, effectCode: String, aiWeight: Double? = nil) {
             self.title = title
             self.subtitle = subtitle
             self.isHistorical = isHistorical
             self.effectCode = effectCode
+            self.aiWeight = aiWeight
         }
     }
 
@@ -136,7 +139,7 @@ public enum HistoricalEvents {
         public let actorSpecId: String
         public let targetSpecId: String?
         public let choices: [Choice]
-        // MARK: v14.0.0 钢铁雄心级局势前置条件（全部默认 nil，保持目录定义向后兼容）
+        // MARK: v14.0.0 局势前置条件（全部默认 nil，保持目录定义向后兼容）
         /// 必须已触发过某前置历史事件
         public let requiresEvent: String?
         /// 若某事件已触发则本事件不再触发（互斥分支）
@@ -272,7 +275,7 @@ public enum HistoricalEvents {
         isHistoricalRoute(r) ? "史实路线" : "架空路线"
     }
 
-    /// v16.0.0 钢铁雄心级事件主导权模式：`"decide"`（亲手掌控全部历史分支）/ `"historical"`（严格按史实自动推演）/ `"random"`（AI 自由架空演义）。
+    /// v16.0.0 事件主导权模式：`"decide"`（亲手掌控全部历史分支）/ `"historical"`（严格按史实自动推演）/ `"random"`（AI 自由架空演义）。
     public static func eventControlMode(_ r: JS) -> String {
         guard !r.regimes.isNull else { return "historical" }
         if let explicit = r.regimes.eventControl.optionalString,
@@ -535,8 +538,25 @@ public enum HistoricalEvents {
         }
 
         let interactiveSandbox = r.regimes.playerInteractiveEvents.isTruthy
-        let scenarioStartYear = HistoricalScenarios.scenario(id: scId)?.year ?? curYear
+        let scenarioDef = HistoricalScenarios.scenario(id: scId)
+        let scenarioStartYear = scenarioDef?.year ?? curYear
+        let scenarioStartMonth = scenarioDef?.startMonth ?? 1
         var evalCtx = ConditionEvalContext(r: r, curYear: curYear, curMonth: curMonth)
+
+        // v38.7.9 月度事件节流账本：将 1940-5 等单月扎堆 4–7 条事件的波峰平滑分散至相邻数日/次月，避免玩家被连环弹窗淹没且绝不丢事件。
+        let monthKey = curYear * 12 + curMonth
+        if r.regimes.eventMonthKey.safeOptionalInt != monthKey {
+            r.regimes.eventMonthKey = JS(monthKey)
+            r.regimes.eventMonthChronicle = JS(0)
+            r.regimes.eventMonthTotal = JS(0)
+        }
+        var monthChronicle = r.regimes.eventMonthChronicle.safeOptionalInt ?? 0
+        var monthTotal = r.regimes.eventMonthTotal.safeOptionalInt ?? 0
+        let isInteractiveMode = (controlMode == "decide" || (interactiveSandbox && !historical))
+        let maxMonthChronicle = (curYear == scenarioStartYear && curMonth == scenarioStartMonth) ? 3 : 2
+        let maxMonthTotal = isInteractiveMode
+            ? ((curYear == scenarioStartYear && curMonth == scenarioStartMonth) ? 3 : 2)
+            : ((curYear == scenarioStartYear && curMonth == scenarioStartMonth) ? 4 : 4)
 
         var firedThisTick = 0
         for ev in scenarioEvents {
@@ -553,21 +573,25 @@ public enum HistoricalEvents {
                 continue
             }
 
-            // v17.4.0 灵活形势窗口（#071）：
-            // - 带 `conditions` 的形势驱动事件：满足 minDay 且位于合理年代窗口（最早允许比史实提前 1 年触发），只要实时战局条件全部达成即刻触发，未达成则顺延待命！
-            // - 无 `conditions` 的编年序幕事件：沿用年月与 minDay 门槛。
+            // v38.7.9 精确史实年月门控（废除旧版 minDay <= 45 跳过月份的权宜逻辑；剧本时钟已于真实开局月日启程）：
+            // - 带 `conditions` 的形势驱动事件：满足 minDay 且位于合理年代窗口（非严格史实下最早提前 1 年），战局达成即发；
+            // - 编年事件：严格校验 `(curYear, curMonth) >= (triggerYear, triggerMonth)` 且 `curDay >= minDay`。
             let hasSituationGate = !ev.conditions.isEmpty
-            let isOpeningEvent = (ev.minDay <= 45 && ev.triggerYear == scenarioStartYear)
             let dateReached: Bool
             if hasSituationGate && freedom != "strict" {
                 dateReached = curYear >= (ev.triggerYear - 1) && curDay >= ev.minDay
             } else {
-                dateReached = (isOpeningEvent
-                    ? (curYear >= ev.triggerYear)
-                    : ((curYear > ev.triggerYear) || (curYear == ev.triggerYear && curMonth >= ev.triggerMonth)))
-                    && curDay >= ev.minDay
+                let calendarReached = (curYear > ev.triggerYear) || (curYear == ev.triggerYear && curMonth >= ev.triggerMonth)
+                dateReached = calendarReached && curDay >= ev.minDay
             }
             guard dateReached else { continue }
+
+            // 月度节流：编年背景事件每月最多 2 条，总事件每月平滑封顶（首日危机序幕 `minDay <= 10` 不受月度节流阻塞）
+            let isPrologue = (ev.minDay <= 10 && ev.triggerYear == scenarioStartYear && ev.triggerMonth <= scenarioStartMonth)
+            if !isPrologue {
+                if monthTotal >= maxMonthTotal { break }
+                if !hasSituationGate && ev.requiresEvent == nil && monthChronicle >= maxMonthChronicle { continue }
+            }
 
             guard let actorNid = nationId(r, specId: ev.actorSpecId), Vassals.alive(r, actorNid) else { continue }
             let targetNid = ev.targetSpecId.flatMap { nationId(r, specId: $0) }
@@ -613,38 +637,65 @@ public enum HistoricalEvents {
                 continue
             }
 
-            // 标记触发
+            // 标记触发并更新月度节流计数
             r.regimes.firedEvents[ev.id] = JS(curDay)
             firedThisTick += 1
-
-            // v16.0.0 / v17.4.0 / v38.5.4：仅在玩家明确选择「亲手抉择」或沙盒交互模式时才弹出未批阅暂停模态；
-            // 选择「史实自动 / 自由演义」时即使涉及玩家国家也顺畅自动推演并走顶部非阻塞快报，彻底消除动不动自动暂停！
-            if (controlMode == "decide" || (interactiveSandbox && !historical)) && ev.choices.count > 1 {
-                enqueueOrShowPendingModal(r, ev: ev, historical: historical)
-                if firedThisTick >= 3 { return }
-                continue
+            monthTotal += 1
+            r.regimes.eventMonthTotal = JS(monthTotal)
+            if !hasSituationGate && ev.requiresEvent == nil {
+                monthChronicle += 1
+                r.regimes.eventMonthChronicle = JS(monthChronicle)
             }
 
-            // 自动结算分支：史实自动遵循史实分支；自由演义按综合国力对比加权抉择（强国进取、弱国避战务实）！
+            // v16.0.0 / v17.4.0 / v38.5.4 / v38.7.9：仅在玩家明确选择「亲手抉择」或沙盒交互模式时才弹出未批阅暂停模态（每日至多 1 条，杜绝连环轰炸）；
+            // 选择「史实自动 / 自由演义」时即使涉及玩家国家也顺畅自动推演并走顶部非阻塞快报，彻底消除动不动自动暂停！
+            if isInteractiveMode && ev.choices.count > 1 {
+                enqueueOrShowPendingModal(r, ev: ev, historical: historical)
+                return
+            }
+
+            // 自动结算分支：史实自动遵循史实分支；自由演义结合 Choice.aiWeight、双方综合国力比与进攻/避战倾向确定性加权抉择！
             let pickedIndex: Int
             let autoFollowHistorical = (controlMode == "historical") || (historical && controlMode != "random")
             if autoFollowHistorical || ev.choices.count <= 1 {
                 pickedIndex = ev.choices.firstIndex(where: \.isHistorical) ?? 0
             } else {
                 let seed = "\(r.world.custom.seed.optionalString ?? "")|\(ev.id)|\(curDay)"
-                let roll = Int(Opening.hash(seed) % 100)
-                var histWeight = 62
+                let altCount = max(1, ev.choices.filter { !$0.isHistorical }.count)
+                var powerRatio = 1.0
                 if let tNid = targetNid, Vassals.alive(r, tNid) {
-                    let ratio = max(1.0, War26.compositePower(r, actorNid).total) / max(1.0, War26.compositePower(r, tNid).total)
-                    if ratio < 0.75 { histWeight = 32 }
-                    else if ratio > 1.65 { histWeight = 78 }
+                    powerRatio = max(1.0, War26.compositePower(r, actorNid).total) / max(1.0, War26.compositePower(r, tNid).total)
                 }
-                if roll < histWeight {
-                    pickedIndex = ev.choices.firstIndex(where: \.isHistorical) ?? 0
-                } else {
-                    let alts = ev.choices.indices.filter { !ev.choices[$0].isHistorical }
-                    pickedIndex = alts.isEmpty ? 0 : alts[roll % alts.count]
+                var weights = [Double]()
+                weights.reserveCapacity(ev.choices.count)
+                var totalW = 0.0
+                for ch in ev.choices {
+                    var w = max(0.02, ch.aiWeight ?? (ch.isHistorical ? 0.64 : 0.36 / Double(altCount)))
+                    let code = ch.effectCode
+                    let isAggressive = code.contains("war:") || code.contains("annex:") || code.contains("amphibious_assault:")
+                    let isConciliatory = code.contains("peace:") || code.contains("pact:") || code == "ack"
+                    if powerRatio < 0.75 {
+                        if ch.isHistorical { w *= 0.62 }
+                        if isAggressive { w *= 0.55 }
+                        if isConciliatory { w *= 1.55 }
+                    } else if powerRatio > 1.65 {
+                        if ch.isHistorical { w *= 1.25 }
+                        if isAggressive { w *= 1.35 }
+                    }
+                    weights.append(w)
+                    totalW += w
                 }
+                let threshold = (Double(Opening.hash(seed) % 10_000) / 10_000.0) * max(0.0001, totalW)
+                var acc = 0.0
+                var chosen = ev.choices.firstIndex(where: \.isHistorical) ?? 0
+                for (ci, w) in weights.enumerated() {
+                    acc += w
+                    if threshold <= acc {
+                        chosen = ci
+                        break
+                    }
+                }
+                pickedIndex = chosen
             }
             let choice = ev.choices[pickedIndex]
             applyEffectCode(r, code: choice.effectCode, ev: ev, chosenTitle: choice.title)

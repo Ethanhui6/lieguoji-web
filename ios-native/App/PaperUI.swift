@@ -389,6 +389,9 @@ private struct MapOverlayQuickToggles: View {
                 toggleChip(title: "兵牌", active: controller.play.showTroopBars) {
                     controller.play.showTroopBars.toggle()
                 }
+                toggleChip(title: "观海", active: controller.play.directorCruise) {
+                    controller.play.directorCruise.toggle()
+                }
             }
             if let model, !controller.activeHistoricalRegion.isEmpty {
                 let cur = model.activeEventControl

@@ -3221,8 +3221,7 @@ import LieguojiCore
                 controller.airRevision &+= 1
             }
         }
-        let ports = (next.ports ?? []).map { SIMD2<Float>($0.x, $0.y) }
-        if ports != controller.seaPorts { controller.seaPorts = ports }
+        // seaPorts 统一由 refreshArmies() 计算沿海城徽避让坐标后同步，避免同帧往返重建航线
         let changedForts = next.forts != previous?.forts ? next.forts : nil
         let changedHoly = next.holy != previous?.holy ? next.holy : nil
         let changedWonders = next.wonders != previous?.wonders ? next.wonders : nil
@@ -3295,29 +3294,38 @@ import LieguojiCore
         maybeRecordCheckpoint(next)
     }
 
-    /// 观战巡弋导演镜头：开启后在推演期间自动、平滑地巡礼天下最激烈的大战、危急围城或海战前线；玩家触碰地图后自动礼让 12 秒。
+    /// 大势观海台（观战巡弋导演镜头）：推演期间自动平滑运镜至合围歼灭饺子圈、焦灼主力会战、危急围城或海战前线；玩家触碰地图后自动礼让 12 秒。
     private func maybeDirectorCruise(_ next: GameState) {
         guard playing, controller.play.directorCruise, !pageOpen, !replayActive, let map else { return }
         let now = CACurrentMediaTime()
-        guard now - controller.lastUserTouchTime > 12.0, now - lastDirectorCruiseTime > 7.5 else { return }
+        guard now - controller.lastUserTouchTime > 12.0, now - lastDirectorCruiseTime > 7.0 else { return }
         var targets = [(x: Double, y: Double)]()
-        // 1. 激战中的陆战接触点
-        for pair in (next.contacts ?? []).prefix(3) where pair.count == 2 && next.armies.indices.contains(pair[0]) && next.armies.indices.contains(pair[1]) {
+        // 1. 最高戏剧性焦点：深陷合围断供的敌我军团（饺子圈绞杀）
+        for a in next.armies where a.encircled == true && a.troops > 0 && a.x.isFinite && a.y.isFinite {
+            targets.append((Double(a.x), Double(a.y)))
+            if targets.count >= 2 { break }
+        }
+        // 2. 规模最大的焦灼陆战主力会战
+        var clashes = [(power: Int, x: Double, y: Double)]()
+        for pair in (next.contacts ?? []) where pair.count == 2 && next.armies.indices.contains(pair[0]) && next.armies.indices.contains(pair[1]) {
             let a = next.armies[pair[0]], b = next.armies[pair[1]]
             if a.troops > 0 && b.troops > 0 {
-                targets.append((Double(a.x + b.x) * 0.5, Double(a.y + b.y) * 0.5))
+                clashes.append((a.troops + b.troops, Double(a.x + b.x) * 0.5, Double(a.y + b.y) * 0.5))
             }
         }
-        // 2. 进度过半的危城围困
+        for c in clashes.sorted(by: { $0.power > $1.power }).prefix(3) {
+            targets.append((c.x, c.y))
+        }
+        // 3. 危急围城攻坚
         for s in next.sieges.sorted(by: { $0.progress > $1.progress }).prefix(2) where map.meta.provinces.indices.contains(s.province) {
             let p = map.meta.provinces[s.province]
             targets.append((Double(p.x), Double(p.y)))
         }
-        // 3. 海战前线
-        for sb in (next.seaBattles ?? []).prefix(1) where sb.count >= 2 {
+        // 4. 海战前线
+        for sb in (next.seaBattles ?? []).prefix(2) where sb.count >= 2 {
             targets.append((sb[0], sb[1]))
         }
-        // 4. 兜底：当前最大交战强国都城
+        // 5. 兜底：当前最大交战强国都城
         if targets.isEmpty, let w = next.wars.first, map.meta.nations.indices.contains(w.defender) {
             let cap = map.meta.nations[w.defender].capital
             if map.meta.cities.indices.contains(cap) {
@@ -3691,6 +3699,12 @@ import LieguojiCore
                     e.bursts.append(.init(id: "x\(a.id)", x: Double(at.x), y: Double(at.y), kind: .merged, r: c.0, g: c.1, b: c.2, unit: a.unit, culture: cultureOf(a.nation)))
                     if noticeFloats.count < 3 {
                         noticeFloats.append((x: at.x, y: at.y, text: "随国瓦解", naval: false))
+                    }
+                case "encircled":
+                    let c = rgb(a.nation)
+                    e.bursts.append(.init(id: "enc\(a.id)", x: Double(at.x), y: Double(at.y), kind: .encircled, r: c.0, g: c.1, b: c.2, unit: a.unit, culture: cultureOf(a.nation)))
+                    if noticeFloats.count < 5 {
+                        noticeFloats.append((x: at.x, y: at.y, text: "合围全歼", naval: false))
                     }
                 case "starved":
                     fallen.append((a, "d\(a.id)", at, reason))
@@ -4070,9 +4084,30 @@ import LieguojiCore
                                           pathPoints: Self.unpackPathPoints(a.pathPoints))
         }
         // Harbour anchors in the occupier's colour (not tappable; the province panel lists them), then fleets.
+        // v39.1.0：若海港锚点距本州城池圆点过近（< 10 图格），柔和向港湾外侧错开，彻底避免港口图标与沿海城徽重叠！
         let choosing = controller.marchingFleet ?? controller.selectedFleet
+        var adjustedPorts = [SIMD2<Float>]()
+        adjustedPorts.reserveCapacity(state.ports?.count ?? 0)
         for (i, p) in (state.ports ?? []).enumerated() {
-            sprites.append(MapRenderer.ArmySprite(army: -100_000 - i, x: p.x, y: p.y, unit: "Port", nation: p.occupier, selected: false, key: "port-\(p.province)"))
+            var px = p.x, py = p.y
+            if let city = cityByProvCache[p.province] {
+                let dx = px - city.x, dy = py - city.y
+                let dist = hypot(dx, dy)
+                if dist < 10.0 {
+                    if dist > 0.5 {
+                        px = city.x + (dx / dist) * 10.5
+                        py = city.y + (dy / dist) * 10.5
+                    } else {
+                        px = city.x + 7.5
+                        py = city.y + 6.5
+                    }
+                }
+            }
+            adjustedPorts.append(SIMD2<Float>(px, py))
+            sprites.append(MapRenderer.ArmySprite(army: -100_000 - i, x: px, y: py, unit: "Port", nation: p.occupier, selected: false, key: "port-\(p.province)"))
+        }
+        if adjustedPorts != controller.seaPorts {
+            controller.seaPorts = adjustedPorts
         }
         for (i, f) in (state.fleets ?? []).enumerated() {
             // One to three ships on the map for one, two to three, and four or more hulls.

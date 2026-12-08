@@ -353,11 +353,10 @@ extension MapLayers {
                 // 大漠流沙新月纹
                 let dSpan: Float = 3.6
                 m.smoothPolyline([x - dSpan, y + 0.7, x, y - 0.65, x + dSpan, y + 0.55], width: 0.52, duneInk, alpha: 0.26)
-            } else if h >= 22 && h <= 40 && (bio == 3 || bio == 4) && (hsh % 7 == 0) {
-                // 沃野草原轻墨点缀
-                m.segment(x - 1.4, y + 0.6, x - 0.8, y - 0.8, width: 0.42, grassInk, alpha: 0.22)
-                m.segment(x + 0.2, y + 0.7, x + 0.6, y - 0.9, width: 0.42, grassInk, alpha: 0.20)
-                m.segment(x + 1.5, y + 0.6, x + 2.0, y - 0.6, width: 0.42, grassInk, alpha: 0.18)
+            } else if h >= 22 && h <= 40 && (bio == 3 || bio == 4) && (hsh % 11 == 0) {
+                // v39.1.0：沃野草原改用单笔柔弧淡墨点苔（彻底根除与官道虚线叠成“十十”错觉的僵硬短竖线）
+                let gSpan: Float = 2.4
+                m.smoothPolyline([x - gSpan, y + 0.35, x, y - 0.32, x + gSpan, y + 0.28], width: 0.36, grassInk, alpha: 0.13)
             }
         }
 

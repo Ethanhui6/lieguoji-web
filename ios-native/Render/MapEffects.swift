@@ -34,7 +34,7 @@ struct MapEffects: Equatable {
         var culture = ""
     }
     struct Burst: Equatable {
-        enum Kind { case destroyed, merged, founded, shock, harvest, disaster, drought, snow, flood, talent, plague, trade, regime, coup }
+        enum Kind { case destroyed, encircled, merged, founded, shock, harvest, disaster, drought, snow, flood, talent, plague, trade, regime, coup }
         let id: String; let x: Double; let y: Double; let kind: Kind; let r: Double; let g: Double; let b: Double; var unit = ""
         var culture = ""
         /// 何时开始（秒，自收到这一步起）：一步里相继阵亡的军队错开播放。
@@ -352,6 +352,31 @@ final class EffectsView: UIView {
         sheet.magnificationFilter = .linear
         sheet.configure(spec: .atlasNaval36, state: .combat, fps: 18.0, phaseOffset: phase)
         root.addSublayer(sheet)
+
+        // v39.1.0：双舷舰炮齐射流金火闪（左右错峰脉冲，零 CAEmitterLayer 开销）
+        let flashGold = UIColor(red: 1.0, green: 0.82, blue: 0.32, alpha: 0.96).cgColor
+        for (idx, fx) in [(0, CGFloat(12.0)), (1, CGFloat(44.0))] {
+            let muzzle = CAShapeLayer()
+            muzzle.bounds = CGRect(x: 0, y: 0, width: 12, height: 12)
+            muzzle.position = CGPoint(x: fx, y: 27)
+            let mp = UIBezierPath()
+            mp.move(to: CGPoint(x: 6, y: 0.5)); mp.addLine(to: CGPoint(x: 7.6, y: 4.4))
+            mp.addLine(to: CGPoint(x: 11.5, y: 6)); mp.addLine(to: CGPoint(x: 7.6, y: 7.6))
+            mp.addLine(to: CGPoint(x: 6, y: 11.5)); mp.addLine(to: CGPoint(x: 4.4, y: 7.6))
+            mp.addLine(to: CGPoint(x: 0.5, y: 6)); mp.addLine(to: CGPoint(x: 4.4, y: 4.4)); mp.close()
+            muzzle.path = mp.cgPath
+            muzzle.fillColor = flashGold
+            muzzle.opacity = 0
+            let sc = CAKeyframeAnimation(keyPath: "transform.scale")
+            sc.values = [0.25, 1.25, 0.35, 0.25]; sc.keyTimes = [0, 0.14, 0.34, 1.0]
+            let op = CAKeyframeAnimation(keyPath: "opacity")
+            op.values = [0.0, 0.95, 0.0, 0.0]; op.keyTimes = [0, 0.12, 0.36, 1.0]
+            let grp = CAAnimationGroup()
+            grp.animations = [sc, op]; grp.duration = 1.15; grp.repeatCount = .infinity
+            grp.timeOffset = Double(idx) * 0.56 + phase * 0.35
+            muzzle.add(Self.calm(grp), forKey: "muzzleFlash")
+            root.addSublayer(muzzle)
+        }
         return root
     }
     private func battleSmoke() -> CAEmitterLayer {
@@ -460,12 +485,12 @@ final class EffectsView: UIView {
         badge.isHidden = true
         root.addSublayer(badge)
 
-        // v38.9.6：回归原作 40 帧经典刀刃交叉（battle-sword.png 5×8 序列帧），配淡烟火星粒子；若资源缺失则回退 36 帧战火图集。
+        // v38.9.6 / v39.1.0：回归原作 40 帧经典刀刃交叉（battle-sword.png 5×8 序列帧），方形画幅配 `.resize` 避免整张图集 5:8 纵横比挤压拉伸！
         if let swordImage = Self.swords {
             let swordLayer = CALayer()
-            swordLayer.frame = CGRect(x: 2, y: 4, width: 44, height: 34)
+            swordLayer.frame = CGRect(x: 5, y: 3, width: 38, height: 38)
             swordLayer.contents = swordImage
-            swordLayer.contentsGravity = .resizeAspect
+            swordLayer.contentsGravity = .resize
             swordLayer.contentsRect = Self.swordFrames[0].cgRectValue
             swordLayer.minificationFilter = .trilinear
             swordLayer.magnificationFilter = .linear
@@ -985,6 +1010,54 @@ final class EffectsView: UIView {
                 root.addSublayer(mark)
             }
             // v9.0.0：取消逐个 burst 创建 CAEmitterLayer，保持 60fps 零 CoreAnimation 粒子合批卡顿
+        case .encircled:
+            // v39.1.0 合围全歼战役印记：朱砂合围锁环向心骤缩 + 宋版朱印「歼」落印震波（零粒子卡顿）
+            let sealRed = UIColor(red: 0.72, green: 0.16, blue: 0.12, alpha: 1)
+            let paperIvory = UIColor(red: 0.98, green: 0.96, blue: 0.91, alpha: 0.96)
+            let begin = CACurrentMediaTime() + b.delay
+
+            let choke = CAShapeLayer(); choke.frame = root.bounds
+            choke.path = UIBezierPath(ovalIn: CGRect(x: 34, y: 34, width: 52, height: 52)).cgPath
+            choke.fillColor = nil; choke.strokeColor = sealRed.withAlphaComponent(0.90).cgColor
+            choke.lineWidth = 2.4; choke.lineDashPattern = [5, 3]; choke.opacity = 0
+            let cScale = CAKeyframeAnimation(keyPath: "transform.scale")
+            cScale.values = [1.45, 0.72, 0.58]; cScale.keyTimes = [0, 0.42, 1.0]
+            let cRot = CABasicAnimation(keyPath: "transform.rotation.z")
+            cRot.fromValue = 0.0; cRot.toValue = Double.pi * 0.45
+            let cFade = CAKeyframeAnimation(keyPath: "opacity")
+            cFade.values = [0, 0.96, 0.85, 0]; cFade.keyTimes = [0, 0.12, 0.65, 1.0]
+            let cg = CAAnimationGroup(); cg.animations = [cScale, cRot, cFade]; cg.duration = 1.90; cg.beginTime = begin
+            cg.timingFunction = CAMediaTimingFunction(controlPoints: 0.18, 0.82, 0.28, 1); cg.fillMode = .both; cg.isRemovedOnCompletion = false
+            choke.add(Self.calm(cg), forKey: "encircleChoke"); root.addSublayer(choke)
+
+            root.addSublayer(inkRing(sealRed))
+
+            let stamp = CALayer()
+            stamp.bounds = CGRect(x: 0, y: 0, width: 22, height: 22)
+            stamp.position = CGPoint(x: 60, y: 60)
+            stamp.backgroundColor = sealRed.withAlphaComponent(0.92).cgColor
+            stamp.cornerRadius = 4.0
+            stamp.borderWidth = 1.15
+            stamp.borderColor = paperIvory.cgColor
+            stamp.opacity = 0
+
+            let glyph = CATextLayer()
+            glyph.frame = CGRect(x: 0, y: 2.5, width: 22, height: 18)
+            glyph.alignmentMode = .center
+            glyph.contentsScale = DisplayScreenMetrics.scale
+            glyph.string = NSAttributedString(string: "歼", attributes: [
+                .font: MapLabelsView.font(13.5),
+                .foregroundColor: paperIvory
+            ])
+            stamp.addSublayer(glyph)
+
+            let sDrop = CAKeyframeAnimation(keyPath: "transform.scale")
+            sDrop.values = [1.85, 0.90, 1.04, 1.0]; sDrop.keyTimes = [0, 0.20, 0.34, 1.0]
+            let sFade = CAKeyframeAnimation(keyPath: "opacity")
+            sFade.values = [0, 1.0, 0.96, 0]; sFade.keyTimes = [0, 0.12, 0.72, 1.0]
+            let sg = CAAnimationGroup(); sg.animations = [sDrop, sFade]; sg.duration = 1.95; sg.beginTime = begin + 0.10
+            sg.fillMode = .both; sg.isRemovedOnCompletion = false
+            stamp.add(Self.calm(sg), forKey: "encircleStamp"); root.addSublayer(stamp)
         case .merged:
             // v38.9.9 友军合编：温润鎏金收束墨环（绝不误播阵亡爆炸或倒旗！）
             let gold = UIColor(red: 0.78, green: 0.62, blue: 0.28, alpha: 0.92)
@@ -1040,6 +1113,7 @@ final class EffectsView: UIView {
         case .regime:    return UIColor(red: 0.72, green: 0.50, blue: 0.16, alpha: 1)
         case .coup:      return UIColor(red: 0.76, green: 0.18, blue: 0.12, alpha: 1)
         case .destroyed: return UIColor(white: 0.22, alpha: 1)
+        case .encircled: return UIColor(red: 0.72, green: 0.16, blue: 0.12, alpha: 1)
         case .merged:    return UIColor(red: 0.78, green: 0.62, blue: 0.28, alpha: 1)
         }
     }
@@ -1225,7 +1299,7 @@ final class EffectsView: UIView {
                 markSeenImmediately(b.id)
                 continue
             }
-            if b.kind != .destroyed && b.kind != .merged {
+            if b.kind != .destroyed && b.kind != .merged && b.kind != .encircled {
                 if sealIDs.count >= 2 {
                     markSeenImmediately(b.id)
                     continue
@@ -1234,7 +1308,7 @@ final class EffectsView: UIView {
             }
             let l = burstLayer(b); layer.addSublayer(l); burstLayers[b.id] = (l, b.x, b.y)
             let id = b.id
-            let ttl: Double = b.kind == .merged ? 0.65 : (b.kind == .destroyed ? 1.65 : 2.15)
+            let ttl: Double = b.kind == .merged ? 0.65 : (b.kind == .destroyed ? 1.65 : (b.kind == .encircled ? 2.10 : 2.15))
             once(id, after: ttl + b.delay) { [weak self] in self?.burstLayers[id]?.layer.removeFromSuperlayer(); self?.burstLayers[id] = nil; self?.sealIDs.remove(id) }
         }
         for d in effects.declarations where !seen.contains(d.id) {

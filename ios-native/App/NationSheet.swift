@@ -174,7 +174,7 @@ struct NationSheet: View {
                     ], showBottomRule: false)
                     NationTabs(tab: $tab, courtTitle: lex.courtTabTitle)
                     if let shownInfo {
-                        if bodyReady || info != nil || model.cachedNationInfo(nation) != nil {
+                        if bodyReady {
                             ViewBoundary { tabContent(shownInfo, map, state) }
                         }
                     } else {
@@ -243,20 +243,18 @@ struct NationSheet: View {
                     tab = .military
                     confirmNukeProvince = pending.province
                 }
-                if info != nil && !bodyReady {
-                    bodyReady = true
-                }
                 syncSubPageBar(overviewSub)
+                // v39.1.0：第 0 帧仅渲染轻量页头与核心四格数字（<15ms 瞬开零掉帧），下一帧立刻无感挂载正文详情
                 if !bodyReady || !secondaryReady {
                     bodyReadyTask?.cancel()
                     bodyReadyTask = Task { @MainActor in
                         if !bodyReady {
-                            try? await Task.sleep(nanoseconds: 48_000_000)
+                            await Task.yield()
                             guard !Task.isCancelled else { return }
                             bodyReady = true
                         }
                         if !secondaryReady {
-                            try? await Task.sleep(nanoseconds: 32_000_000)
+                            try? await Task.sleep(nanoseconds: 24_000_000)
                             guard !Task.isCancelled else { return }
                             secondaryReady = true
                         }

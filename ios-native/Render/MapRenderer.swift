@@ -195,8 +195,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private let landOnlyDepthState: MTLDepthStencilState?
     private let seaDepthState: MTLDepthStencilState?
     private let noDepthState: MTLDepthStencilState?
-    /// 当前激活的真实地理分区（用于流式挂载 HotPack v6 `ReliefTiles/{region}.lgtr` 8K–16K 卫星地貌瓦片）。
-    var activeHistoricalRegion: String = ""
+    /// 当前激活的真实地理分区（用于流式挂载 HotPack v6 `ReliefTiles/{region}.lgtr` 8K–16K 卫星地貌瓦片与名山大川注记）。
+    var activeHistoricalRegion: String = "" {
+        didSet {
+            if activeHistoricalRegion != oldValue {
+                metalLabels?.setHistoricalRegion(activeHistoricalRegion)
+            }
+        }
+    }
     private var loadedUnitEra: String = ""
     private var loadedUnitRootPath: String = ""
 
@@ -641,6 +647,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             prebuiltPipeline: assets.labelPipeline
         )
         metalLabels?.setWorld(map: map, fullNames: true, animated: false)
+        metalLabels?.setHistoricalRegion(activeHistoricalRegion)
         sweepPipeline = assets.sweepPipeline
         inkPipes = assets.inkPipes
         landDepthState = assets.landDepthState
@@ -1193,6 +1200,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     @discardableResult func setSeaPorts(_ ports: [SIMD2<Float>]) -> Bool {
         guard ports != seaLaneKey else { return false }
         seaLaneKey = ports
+        metalLabels?.seaPorts = ports
         seaLanes = buffer(MapLayers.seaLanes(map, ports: ports.map { (x: $0.x, y: $0.y) }).vertices, stride: 6)
         rebuildInfraLandmarks()
         return true

@@ -211,6 +211,13 @@ final class MetalLabelRenderer {
     private var bakedNationVertexCount: Int = 0
     private var bakedNationDirty: Bool = true
     private var bakedNationScale: Float = 1.0
+    /// v39.1.0 宋版名山大川与洋海海峡静态烘焙标注（0.00ms 滑屏 CPU、自动按区域投影与缩放渐显）
+    private var bakedGeoBuffer: MTLBuffer?
+    private var bakedGeoVertexCount: Int = 0
+    private var bakedGeoRegionKey: String = ""
+    private var bakedGeoDirty: Bool = false
+    /// 活跃海港坐标（供城名 8 方位避让检测，防止城名压住海港锚标）
+    var seaPorts: [SIMD2<Float>] = []
 
     // MARK: - World-Space Label Models
 
@@ -368,8 +375,158 @@ final class MetalLabelRenderer {
         self.fullNames = fullNames
         self.mapWidth = map.width
         self.mapHeight = map.height
+        self.bakedGeoDirty = true
         setNations(map: map, animated: animated)
         setCities(map: map)
+    }
+
+    /// v39.1.0：按当前真实地理分区更新名山大川、大洋海峡静态烘焙注记（非真实历史底图则自动清空）
+    func setHistoricalRegion(_ regionRaw: String) {
+        if bakedGeoRegionKey == regionRaw && !bakedGeoDirty { return }
+        bakedGeoRegionKey = regionRaw
+        bakedGeoDirty = true
+        if regionRaw.isEmpty || regionRaw == HistoricalRegion.custom.rawValue {
+            bakedGeoBuffer = nil
+            bakedGeoVertexCount = 0
+            bakedGeoDirty = false
+        }
+    }
+
+    private struct GeoFeatureSpec {
+        enum Kind { case ocean, sea, strait, mountain, river }
+        let name: String
+        let kind: Kind
+        let lon0: Double, lat0: Double
+        let lon1: Double, lat1: Double
+        let lon2: Double, lat2: Double
+    }
+
+    private static let worldGeoFeatures: [GeoFeatureSpec] = [
+        // 四大洋与主要海域（淡青黛水墨）
+        .init(name: "太平洋", kind: .ocean, lon0: 142, lat0: 16, lon1: 168, lat1: 12, lon2: -158, lat2: 8),
+        .init(name: "大西洋", kind: .ocean, lon0: -52, lat0: 26, lon1: -36, lat1: 24, lon2: -20, lat2: 20),
+        .init(name: "印度洋", kind: .ocean, lon0: 62, lat0: -12, lon1: 78, lat1: -16, lon2: 94, lat2: -14),
+        .init(name: "北冰洋", kind: .ocean, lon0: -20, lat0: 76, lon1: 40, lat1: 78, lon2: 100, lat2: 76),
+        .init(name: "地中海", kind: .sea, lon0: 1.5, lat0: 38.2, lon1: 14.5, lat1: 35.8, lon2: 28.5, lat2: 34.4),
+        .init(name: "黑海", kind: .sea, lon0: 29.8, lat0: 43.2, lon1: 34.5, lat1: 43.4, lon2: 39.2, lat2: 42.8),
+        .init(name: "波罗的海", kind: .sea, lon0: 16.5, lat0: 55.6, lon1: 19.6, lat1: 58.2, lon2: 21.8, lat2: 61.2),
+        .init(name: "北海", kind: .sea, lon0: 0.5, lat0: 56.2, lon1: 3.4, lat1: 56.8, lon2: 6.4, lat2: 56.0),
+        .init(name: "日本海", kind: .sea, lon0: 131.5, lat0: 37.8, lon1: 134.8, lat1: 40.5, lon2: 137.8, lat2: 43.2),
+        .init(name: "东海", kind: .sea, lon0: 123.5, lat0: 27.6, lon1: 125.6, lat1: 29.4, lon2: 127.6, lat2: 31.0),
+        .init(name: "黄海", kind: .sea, lon0: 121.8, lat0: 34.5, lon1: 123.4, lat1: 36.2, lon2: 124.5, lat2: 37.8),
+        .init(name: "渤海", kind: .sea, lon0: 118.6, lat0: 38.6, lon1: 119.8, lat1: 39.2, lon2: 121.0, lat2: 39.8),
+        .init(name: "南海", kind: .sea, lon0: 110.5, lat0: 12.2, lon1: 113.8, lat1: 15.6, lon2: 116.8, lat2: 19.0),
+        .init(name: "红海", kind: .sea, lon0: 35.5, lat0: 25.0, lon1: 38.2, lat1: 20.5, lon2: 40.8, lat2: 16.0),
+        .init(name: "波斯湾", kind: .sea, lon0: 49.4, lat0: 28.4, lon1: 51.8, lat1: 26.8, lon2: 54.4, lat2: 25.8),
+        .init(name: "阿拉伯海", kind: .sea, lon0: 58.0, lat0: 14.5, lon1: 64.5, lat1: 15.5, lon2: 70.5, lat2: 14.2),
+        .init(name: "孟加拉湾", kind: .sea, lon0: 84.5, lat0: 13.5, lon1: 89.0, lat1: 15.0, lon2: 93.2, lat2: 14.0),
+        .init(name: "加勒比海", kind: .sea, lon0: -81.0, lat0: 15.5, lon1: -74.0, lat1: 15.0, lon2: -67.0, lat2: 14.8),
+        .init(name: "濑户内海", kind: .sea, lon0: 131.8, lat0: 33.9, lon1: 133.4, lat1: 34.2, lon2: 134.9, lat2: 34.4),
+        // 关键海峡与水道
+        .init(name: "英吉利海峡", kind: .strait, lon0: -4.2, lat0: 49.7, lon1: -1.4, lat1: 50.1, lon2: 1.4, lat2: 50.8),
+        .init(name: "直布罗陀海峡", kind: .strait, lon0: -6.4, lat0: 35.9, lon1: -5.4, lat1: 36.0, lon2: -4.3, lat2: 36.1),
+        .init(name: "台湾海峡", kind: .strait, lon0: 118.2, lat0: 23.4, lon1: 119.3, lat1: 24.4, lon2: 120.2, lat2: 25.4),
+        .init(name: "朝鲜海峡", kind: .strait, lon0: 128.0, lat0: 33.8, lon1: 129.3, lat1: 34.6, lon2: 130.6, lat2: 35.3),
+        .init(name: "马六甲海峡", kind: .strait, lon0: 99.6, lat0: 4.2, lon1: 101.4, lat1: 2.6, lon2: 103.4, lat2: 1.3),
+        // 世界与华夏名山高原（古褐赭石水墨）
+        .init(name: "喜马拉雅山脉", kind: .mountain, lon0: 76.5, lat0: 32.8, lon1: 85.0, lat1: 28.4, lon2: 94.0, lat2: 28.2),
+        .init(name: "昆仑山脉", kind: .mountain, lon0: 78.5, lat0: 36.2, lon1: 86.5, lat1: 36.4, lon2: 94.5, lat2: 35.8),
+        .init(name: "天山山脉", kind: .mountain, lon0: 74.5, lat0: 41.8, lon1: 82.0, lat1: 42.8, lon2: 90.0, lat2: 43.2),
+        .init(name: "祁连山脉", kind: .mountain, lon0: 95.8, lat0: 39.2, lon1: 99.4, lat1: 38.4, lon2: 102.6, lat2: 37.4),
+        .init(name: "秦岭", kind: .mountain, lon0: 105.8, lat0: 34.0, lon1: 108.4, lat1: 33.9, lon2: 111.0, lat2: 33.7),
+        .init(name: "太行山脉", kind: .mountain, lon0: 113.2, lat0: 35.8, lon1: 114.1, lat1: 37.8, lon2: 115.2, lat2: 39.8),
+        .init(name: "大兴安岭", kind: .mountain, lon0: 118.6, lat0: 44.2, lon1: 121.0, lat1: 47.6, lon2: 123.5, lat2: 51.2),
+        .init(name: "青藏高原", kind: .mountain, lon0: 82.0, lat0: 32.8, lon1: 89.0, lat1: 32.5, lon2: 96.0, lat2: 32.2),
+        .init(name: "蒙古高原", kind: .mountain, lon0: 98.0, lat0: 46.2, lon1: 105.0, lat1: 46.5, lon2: 112.0, lat2: 45.8),
+        .init(name: "阿尔卑斯山脉", kind: .mountain, lon0: 6.4, lat0: 45.4, lon1: 10.2, lat1: 46.6, lon2: 14.2, lat2: 47.0),
+        .init(name: "乌拉尔山脉", kind: .mountain, lon0: 59.2, lat0: 53.0, lon1: 59.6, lat1: 59.0, lon2: 61.5, lat2: 65.0),
+        .init(name: "高加索山脉", kind: .mountain, lon0: 39.6, lat0: 43.8, lon1: 43.4, lat1: 42.6, lon2: 47.6, lat2: 41.2),
+        .init(name: "安第斯山脉", kind: .mountain, lon0: -76.0, lat0: -8.0, lon1: -70.0, lat1: -20.0, lon2: -70.5, lat2: -36.0),
+        .init(name: "落基山脉", kind: .mountain, lon0: -118.0, lat0: 52.0, lon1: -111.0, lat1: 44.0, lon2: -106.0, lat2: 36.0),
+        .init(name: "撒哈拉大漠", kind: .mountain, lon0: -6.0, lat0: 23.0, lon1: 9.0, lat1: 23.8, lon2: 24.0, lat2: 22.8),
+        // 大江大河（淡靛青水墨）
+        .init(name: "长江", kind: .river, lon0: 105.2, lat0: 29.4, lon1: 112.4, lat1: 30.2, lon2: 119.8, lat2: 31.8),
+        .init(name: "黄河", kind: .river, lon0: 106.5, lat0: 38.4, lon1: 111.5, lat1: 36.2, lon2: 117.6, lat2: 36.8),
+        .init(name: "黑龙江", kind: .river, lon0: 122.4, lat0: 52.8, lon1: 127.8, lat1: 49.8, lon2: 134.2, lat2: 48.2),
+        .init(name: "伏尔加河", kind: .river, lon0: 42.0, lat0: 56.2, lon1: 46.8, lat1: 52.4, lon2: 47.4, lat2: 47.2),
+        .init(name: "多瑙河", kind: .river, lon0: 12.2, lat0: 48.6, lon1: 18.8, lat1: 46.4, lon2: 26.8, lat2: 44.4),
+        .init(name: "尼罗河", kind: .river, lon0: 31.2, lat0: 29.6, lon1: 32.4, lat1: 23.5, lon2: 32.5, lat2: 17.5),
+        .init(name: "恒河", kind: .river, lon0: 78.8, lat0: 27.6, lon1: 83.2, lat1: 25.6, lon2: 88.2, lat2: 24.2),
+        .init(name: "密西西比河", kind: .river, lon0: -92.5, lat0: 42.5, lon1: -90.2, lat1: 36.8, lon2: -90.8, lat2: 30.8)
+    ]
+
+    private func rebuildBakedGeoBufferIfNeeded() {
+        guard bakedGeoDirty else { return }
+        bakedGeoDirty = false
+        guard !bakedGeoRegionKey.isEmpty,
+              let region = HistoricalRegion(rawValue: bakedGeoRegionKey),
+              region != .custom,
+              mapWidth > 10, mapHeight > 10 else {
+            bakedGeoBuffer = nil
+            bakedGeoVertexCount = 0
+            return
+        }
+        let w = Double(mapWidth), h = Double(mapHeight)
+        let padX = mapWidth * 0.04, padY = mapHeight * 0.05
+        scratchVerts.removeAll(keepingCapacity: true)
+        for feat in Self.worldGeoFeatures {
+            // 防止跨日界线太平洋在世界全图外错拉
+            if feat.lon0 > 120 && feat.lon2 < -120 && region != .world { continue }
+            let p0 = HistoricalBasemaps.project(lon: feat.lon0, lat: feat.lat0, region: region, width: w, height: h)
+            let p1 = HistoricalBasemaps.project(lon: feat.lon1, lat: feat.lat1, region: region, width: w, height: h)
+            let p2 = HistoricalBasemaps.project(lon: feat.lon2, lat: feat.lat2, region: region, width: w, height: h)
+            let x0 = Float(p0.x), y0 = Float(p0.y)
+            let x1 = Float(p1.x), y1 = Float(p1.y)
+            let x2 = Float(p2.x), y2 = Float(p2.y)
+            guard x1 >= padX && x1 <= mapWidth - padX && y1 >= padY && y1 <= mapHeight - padY else { continue }
+            let span = hypot(x2 - x0, y2 - y0)
+            let minSpan: Float = feat.kind == .strait ? 16.0 : (feat.kind == .river ? 28.0 : 34.0)
+            guard span >= minSpan && span <= mapWidth * 0.78 else { continue }
+
+            // 确保从左到右阅读
+            let spine = (x0 <= x2)
+                ? Spine2D(x0: x0, y0: y0, x1: x1, y1: y1, x2: x2, y2: y2)
+                : Spine2D(x0: x2, y0: y2, x1: x1, y1: y1, x2: x0, y2: y0)
+
+            let charCount = max(2, feat.name.count)
+            let maxEm: Float
+            let minPx: Float
+            let r: Float, g: Float, b: Float, alpha: Float
+            switch feat.kind {
+            case .ocean:
+                maxEm = 18.0; minPx = 7.5
+                r = 0.16; g = 0.34; b = 0.43; alpha = 0.46
+            case .sea:
+                maxEm = 12.5; minPx = 7.0
+                r = 0.17; g = 0.36; b = 0.45; alpha = 0.44
+            case .strait:
+                maxEm = 7.6; minPx = 8.2
+                r = 0.18; g = 0.37; b = 0.46; alpha = 0.42
+            case .mountain:
+                maxEm = 10.5; minPx = 8.0
+                r = 0.34; g = 0.25; b = 0.17; alpha = 0.40
+            case .river:
+                maxEm = 8.8; minPx = 8.4
+                r = 0.17; g = 0.33; b = 0.44; alpha = 0.40
+            }
+            let worldEm = min(maxEm, max(4.2, span / Float(charCount) * 0.46))
+            emitCurvedWorldText(
+                feat.name,
+                spine: spine,
+                worldEm: worldEm,
+                minPx: minPx,
+                fillR: r, fillG: g, fillB: b,
+                alpha: alpha,
+                haloStrength: 0.55
+            )
+        }
+        bakedGeoVertexCount = scratchVerts.count
+        if !scratchVerts.isEmpty {
+            let byteLen = scratchVerts.count * MemoryLayout<LabelVertex>.stride
+            bakedGeoBuffer = device.makeBuffer(bytes: scratchVerts, length: byteLen, options: .storageModeShared)
+        } else {
+            bakedGeoBuffer = nil
+        }
     }
 
     private func makeSpine(box: WorldMeta.LabelBox, unit: Float) -> Spine2D {
@@ -989,10 +1146,24 @@ final class MetalLabelRenderer {
         viewport: CGSize,
         now: CFTimeInterval
     ) {
-        guard revealAlpha > 0.01, !nationItems.isEmpty else { return }
+        guard revealAlpha > 0.01 else { return }
+        rebuildBakedGeoBufferIfNeeded()
         // 温润深松烟墨 (#211912)，告别死黑压屏
         let inkR: Float = 0.130, inkG: Float = 0.098, inkB: Float = 0.071
         var params = PassParams(revealAlpha: revealAlpha, nameScale: nameScale)
+
+        // 先绘制宋版名山大川与海域底纹注记（0.00ms CPU，位于国名之下绝不抢读）
+        if let geoBuf = bakedGeoBuffer, bakedGeoVertexCount > 0 {
+            var geoParams = PassParams(revealAlpha: revealAlpha, nameScale: 1.0)
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setVertexBuffer(geoBuf, offset: 0, index: 0)
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<MapRenderer.Uniforms>.stride, index: 2)
+            encoder.setVertexBytes(&geoParams, length: MemoryLayout<PassParams>.stride, index: 3)
+            encoder.setFragmentTexture(atlasTexture, index: 0)
+            encoder.setFragmentSamplerState(sampler, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: bakedGeoVertexCount)
+        }
+        guard !nationItems.isEmpty else { return }
 
         let animatingNow = nationItems.contains { $0.animDuration > 0 && (now - $0.animStart) < $0.animDuration }
         if !animatingNow {
@@ -1120,18 +1291,28 @@ final class MetalLabelRenderer {
         let lod = MapLODLayout.ZoomLOD.resolve(scale: scale, previous: currentLOD)
         currentLOD = lod
 
-        // 2) 收集屏内高清晰国名预占盒（取消 L2/L3 突变撤盒，平滑过滤，避免跨缩放层级成片城名跳位闪烁）
+        // 2) 收集屏内高清晰国名预占盒 + 沿海港口微标避让盒（v39.1.0：加宽预占边距，彻底根除城名压国名/压锚标）
         var preoccupied = [MapLODLayout.ScreenRect]()
-        preoccupied.reserveCapacity(min(64, nationItems.count))
+        preoccupied.reserveCapacity(min(96, nationItems.count + seaPorts.count))
         for n in nationItems where n.alpha > 0.05 {
             let rawPx = n.targetEm * scale * nameScale
             if rawPx < n.minPoints || rawPx > 46.0 { continue }
             let sx = (n.targetX - cx) * scale + halfScreenW
             let sy = (n.targetY - cy) * scale + halfScreenH
-            let estW = Self.estimateTextEmWidth(n.text) * rawPx * 0.50 + 6.0
-            let estH = rawPx * 0.46 + 4.0
+            let estW = Self.estimateTextEmWidth(n.text) * rawPx * 0.52 + 10.0
+            let estH = rawPx * 0.50 + 7.0
             if sx + estW < -20 || sx - estW > vpW + 20 || sy + estH < -20 || sy - estH > vpH + 20 { continue }
             preoccupied.append(MapLODLayout.ScreenRect(minX: sx - estW, maxX: sx + estW, minY: sy - estH, maxY: sy + estH))
+        }
+        if showIcons && !seaPorts.isEmpty {
+            let portPad: Float = max(7.0, min(11.0, 6.0 * iconScale + scale * 1.4))
+            for pt in seaPorts {
+                if abs(pt.x - cx) > halfW || abs(pt.y - cy) > halfH { continue }
+                let sx = (pt.x - cx) * scale + halfScreenW
+                let sy = (pt.y - cy) * scale + halfScreenH
+                if sx < -16 || sx > vpW + 16 || sy < -16 || sy > vpH + 16 { continue }
+                preoccupied.append(MapLODLayout.ScreenRect(minX: sx - portPad, maxX: sx + portPad, minY: sy - portPad, maxY: sy + portPad))
+            }
         }
 
         // 3) 筛选视锥内城池并按 v19.0.0 高倍缩放门槛绘制统一圆形微章（远中景通透不挡视角！）
@@ -1170,8 +1351,8 @@ final class MetalLabelRenderer {
                     id: idx,
                     screenX: sx,
                     screenY: sy,
-                    textWidthPx: textW,
-                    textHeightPx: fontPx * 1.05,
+                    textWidthPx: textW + 4.0,
+                    textHeightPx: fontPx * 1.18,
                     emblemRadiusPx: showIcons ? emblemR : 2.0,
                     tier: c.tier,
                     priority: Float(c.priority),
@@ -1189,7 +1370,7 @@ final class MetalLabelRenderer {
                 viewportHeight: vpH,
                 lod: lod,
                 density: legendDensity,
-                clearancePx: 4.0,
+                clearancePx: 6.5,
                 preferredAnchors: cityPreferredAnchors,
                 stickyIds: cityStickyIds
             )

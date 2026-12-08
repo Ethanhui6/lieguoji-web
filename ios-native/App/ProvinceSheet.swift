@@ -120,56 +120,55 @@ struct ProvinceSheet: View {
                         seal: lex.adminUnit
                     )
 
-                    // 1. 置顶主权国家大卡：点击任意处立即直达「国家详情」，再也不用翻到最底找入口
+                    // 1. 置顶主权国家大卡：第 0 帧即呈现，点击任意处直达「国家详情」
                     ViewBoundary { sovereignHeroCard(map: map, provinceName: p.name, owner: owner, nation: nation, info: info) }
                         .padding(.horizontal, Theme.Layout.pageInset)
 
-                    // 2. 2×2 严丝合缝宋版宣纸核心 KPI 宫格（人口 / 存粮 / 城防 / 税赋）
-                    if let info {
-                        provinceKpiGrid(info: info, armiesCount: armies.count, siege: siege)
-                            .padding(.horizontal, Theme.Layout.pageInset)
-                    }
-
-                    // 3. 紧急战况 / 围城告警（有战事才显现，承平之时保持极简）
-                    if let s = model.state {
-                        BattleBoard(province: province, state: s, map: map, openArmy: openArmy)
-                    }
-                    if let port, port.blockaded == true {
-                        Group2 {
-                            HStack(spacing: 8) {
-                                InkIcon(glyph: .anchor, size: 16, weight: 1.85).foregroundStyle(Theme.seal)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("海港遭敌舰封锁 · 禁止登船渡海").font(Theme.body).foregroundStyle(Theme.seal)
-                                    Text("敌军战舰控制港外航道，跨海贸易受阻且陆军无法从此港登船，需派水师驱逐封锁舰队。").font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
-                                }
-                                Spacer(minLength: 4)
-                            }
-                            .padding(.horizontal, 14).padding(.vertical, 10)
-                        }
-                        .padding(.horizontal, Theme.Layout.pageInset)
-                    }
-                    if let siege {
-                        Group2 {
-                            HStack(spacing: 8) {
-                                ArtEmblem(image: BundleArt.fxSiegeFlame, size: 24, fallback: .war)
-                                Text("敌军围城中").font(Theme.body).foregroundStyle(Theme.seal)
-                                Spacer()
-                                NationChip(map: map, nation: siege.nation)
-                                let pct = Int((min(1.0, max(0.0, siege.progress)) * 100).rounded())
-                                Text("\(pct)%").font(Theme.label).foregroundStyle(Theme.seal).monospacedDigit()
-                            }
-                            .padding(.horizontal, 14).padding(.top, 11)
-                            InkBar(fraction: min(1.0, max(0.0, siege.progress)), color: Theme.seal, track: Theme.ink.opacity(0.08), height: 6)
-                                .padding(.horizontal, 14).padding(.top, 7).padding(.bottom, 12)
-                        }
-                        .padding(.horizontal, Theme.Layout.pageInset)
-                    }
-
-                    // 4. 三页签清晰分层：概览与快捷 / 地利战况 / 政区编辑
+                    // 2. 三页签清晰分层：概览与快捷 / 地利战况 / 政区编辑
                     ChipPicker(items: Tab.allCases.map { ($0, $0.rawValue) }, selection: $tab)
                         .padding(.horizontal, Theme.Layout.pageInset)
 
+                    // v39.1.0：将重型 KPI 宫格、战况面板与页签正文统一延后 1 帧无感挂载，消除初开州郡抽屉主线程卡顿
                     if bodyReady {
+                        if let info {
+                            provinceKpiGrid(info: info, armiesCount: armies.count, siege: siege)
+                                .padding(.horizontal, Theme.Layout.pageInset)
+                        }
+
+                        if let s = model.state {
+                            BattleBoard(province: province, state: s, map: map, openArmy: openArmy)
+                        }
+                        if let port, port.blockaded == true {
+                            Group2 {
+                                HStack(spacing: 8) {
+                                    InkIcon(glyph: .anchor, size: 16, weight: 1.85).foregroundStyle(Theme.seal)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("海港遭敌舰封锁 · 禁止登船渡海").font(Theme.body).foregroundStyle(Theme.seal)
+                                        Text("敌军战舰控制港外航道，跨海贸易受阻且陆军无法从此港登船，需派水师驱逐封锁舰队。").font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    Spacer(minLength: 4)
+                                }
+                                .padding(.horizontal, 14).padding(.vertical, 10)
+                            }
+                            .padding(.horizontal, Theme.Layout.pageInset)
+                        }
+                        if let siege {
+                            Group2 {
+                                HStack(spacing: 8) {
+                                    ArtEmblem(image: BundleArt.fxSiegeFlame, size: 24, fallback: .war)
+                                    Text("敌军围城中").font(Theme.body).foregroundStyle(Theme.seal)
+                                    Spacer()
+                                    NationChip(map: map, nation: siege.nation)
+                                    let pct = Int((min(1.0, max(0.0, siege.progress)) * 100).rounded())
+                                    Text("\(pct)%").font(Theme.label).foregroundStyle(Theme.seal).monospacedDigit()
+                                }
+                                .padding(.horizontal, 14).padding(.top, 11)
+                                InkBar(fraction: min(1.0, max(0.0, siege.progress)), color: Theme.seal, track: Theme.ink.opacity(0.08), height: 6)
+                                    .padding(.horizontal, 14).padding(.top, 7).padding(.bottom, 12)
+                            }
+                            .padding(.horizontal, Theme.Layout.pageInset)
+                        }
+
                         switch tab {
                         case .overview:
                             ViewBoundary { overviewSection(map: map, p: p, owner: owner, nation: nation, lex: lex, armies: armies, port: port, holyOf: holyOf) }

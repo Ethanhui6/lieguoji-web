@@ -26,9 +26,11 @@ enum InkGlyph: String, CaseIterable {
     case trench, hill, plateau, peak
     // 17.2.0 专业舆图制图 3 枚新笔刷图标（分支河流笔、地质山脊笔、自然海岸雕琢笔）
     case river, ridge, coast
-    // 17.3.0 建世舆图与战略 16 枚工笔细墨图标（大陆/列岛/内海/海峡/种子簿/星标/导入/战略/合兵/放大/罗盘/航道/边疆/附庸/盟约/时代）
+    // 17.3.0 建世舆图与战略 16 枚图标（v38.9.6 全部统一迁移至官方 Phosphor Icons 矢量体系）
     case continent, archipelago, inlandSea, strait, seedBook, star, mapImport, strategy
     case mergeArmy, zoomIn, compass, waterway, frontier, puppet, treaty, era
+    // 38.9.6 全站统一新增 Phosphor 语义图标（云服广播、云端上传、星辉更新、性能脉搏、佣兵盾星、霸业勋章、纯净观影、天象气象、地球仪）
+    case broadcast, cloudUpload, sparkle, pulse, mercenary, medal, cinema, weather, globe
 }
 
 struct InkIcon: View {
@@ -99,10 +101,33 @@ struct InkIcon: View {
         case .chevronDown: return .chevronDown
         case .chevronRight: return .chevronRight
         case .computer: return .computer
-        // 地形工坊 15 枚专用几何地貌笔刷 + 17.3.0 16 枚舆图与战略工笔矢量图标
-        case .sea, .trench, .lake, .plain, .hill, .plateau, .mountain, .peak, .island, .raise, .lower, .smooth, .river, .ridge, .coast,
-             .continent, .archipelago, .inlandSea, .strait, .seedBook, .star, .mapImport, .strategy,
-             .mergeArmy, .zoomIn, .compass, .waterway, .frontier, .puppet, .treaty, .era:
+        // v38.9.6：将 16 枚建世/战略图标与新增世局工具/大战略图标全部统一至官方 Phosphor Icons，仅保留 13 枚地形画笔专用轮廓。
+        case .continent: return .mountains
+        case .archipelago, .island: return .island
+        case .inlandSea, .waterway, .lake: return .waves
+        case .strait: return .bridge
+        case .seedBook: return .books
+        case .star: return .star
+        case .mapImport: return .fileArrowDown
+        case .strategy: return .magicWand
+        case .mergeArmy: return .splitArmy
+        case .zoomIn: return .zoomIn
+        case .compass: return .compass
+        case .frontier: return .flagPennant
+        case .puppet: return .userCheck
+        case .treaty: return .sealCheck
+        case .era: return .hourglass
+        case .broadcast: return .broadcast
+        case .cloudUpload: return .cloudArrowUp
+        case .sparkle: return .sparkle
+        case .pulse: return .pulse
+        case .mercenary: return .shieldStar
+        case .medal: return .medal
+        case .cinema: return .filmSlate
+        case .weather: return .cloudRain
+        case .globe: return .globe
+        // 地形工坊 13 枚专用几何地貌笔刷
+        case .sea, .trench, .plain, .hill, .plateau, .mountain, .peak, .raise, .lower, .smooth, .river, .ridge, .coast:
             return nil
         }
     }
@@ -404,7 +429,8 @@ struct InkAccentPath: Shape {
              .plus, .minus, .trash, .swap, .calendar, .save, .export, .sound, .speed, .person, .peace,
              .chevronDown, .chevronRight,
              .continent, .archipelago, .inlandSea, .strait, .seedBook, .star, .mapImport, .strategy,
-             .mergeArmy, .zoomIn, .compass, .waterway, .frontier, .puppet, .treaty, .era:
+             .mergeArmy, .zoomIn, .compass, .waterway, .frontier, .puppet, .treaty, .era,
+             .broadcast, .cloudUpload, .sparkle, .pulse, .mercenary, .medal, .cinema, .weather, .globe:
             break
         }
         return p
@@ -900,6 +926,8 @@ struct InkPath: Shape {
             p.addRoundedRect(in: CGRect(origin: pt(4.2, 5.0), size: CGSize(width: 15.6 * k, height: 11.0 * k)), cornerSize: CGSize(width: 2.0 * k, height: 2.0 * k))
             p.move(to: pt(12.0, 16.0)); p.addLine(to: pt(12.0, 19.2))
             p.move(to: pt(7.6, 19.2)); p.addLine(to: pt(16.4, 19.2))
+        case .broadcast, .cloudUpload, .sparkle, .pulse, .mercenary, .medal, .cinema, .weather, .globe:
+            break
         }
         return p
     }
@@ -912,12 +940,14 @@ struct GameActionLabel: View {
     static func glyph(for symbol: String) -> InkGlyph? {
         switch symbol {
         case "flag.2.crossed", "flag.2.crossed.fill": return .military
-        case "map", "mountain.2", "mountain.2.fill", "globe.asia.australia": return .views
+        case "map", "mountain.2", "mountain.2.fill": return .views
+        case "globe.asia.australia": return .globe
         case "doc.text", "doc.text.fill", "doc.text.magnifyingglass": return .diplomacy
         case "scroll", "scroll.fill": return .edict
         case "wand.and.stars": return .strategy
-        case "antenna.radiowaves.left.and.right": return .compass
-        case "icloud.and.arrow.up": return .export
+        case "antenna.radiowaves.left.and.right": return .broadcast
+        case "icloud.and.arrow.up": return .cloudUpload
+        case "waveform.path.ecg": return .pulse
         case "flag", "flag.fill": return .command
         case "house", "house.fill", "person.3", "person.3.fill", "person.3.sequence": return .house
         case "crown", "crown.fill": return .crown
@@ -950,7 +980,9 @@ struct GameActionLabel: View {
         case "arrow.uturn.backward", "arrow.uturn.left": return .retreat
         case "arrow.triangle.turn.up.right.diamond", "arrow.up.right", "figure.walk": return .march
         case "drop", "drop.fill", "water.waves": return .lake
-        case "circle.hexagongrid", "sparkles", "aqi.medium", "moon.stars": return .religion
+        case "circle.hexagongrid", "aqi.medium", "moon.stars": return .religion
+        case "sparkles": return .sparkle
+        case "cloud.rain": return .weather
         case "plus", "plus.circle", "plus.circle.fill", "person.badge.plus": return .plus
         case "minus", "minus.circle", "person.badge.minus", "person.2.slash", "person.fill.xmark": return .minus
         case "trash", "trash.fill", "xmark.bin", "eraser", "hammer", "xmark.octagon", "xmark.shield": return .trash

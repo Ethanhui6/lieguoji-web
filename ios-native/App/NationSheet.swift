@@ -971,7 +971,7 @@ struct NationSheet: View {
                         subtitle: wonderSub,
                         badge: wonderBadge,
                         accentBadge: (gs?.wonderBuilding.isEmpty == false) || (gs?.wondersOwned ?? 0) > 0,
-                        icon: .polity
+                        icon: .sparkle
                     ) { withAnimation(Motion.tap) { overviewSub = .wonders } }
                     Divider2()
                     EditorialSubMenuRow(
@@ -979,7 +979,7 @@ struct NationSheet: View {
                         subtitle: expSub,
                         badge: expBadge,
                         accentBadge: !expActive.isEmpty || expDone > 0,
-                        icon: .views
+                        icon: .compass
                     ) { withAnimation(Motion.tap) { overviewSub = .exploration } }
                     Divider2()
                     EditorialSubMenuRow(
@@ -987,7 +987,7 @@ struct NationSheet: View {
                         subtitle: missionSub,
                         badge: missionBadge,
                         accentBadge: missionClaimable > 0 || (gs?.goldenAgeCanStart ?? false) || (gs?.goldenAgeLeft ?? 0) > 0,
-                        icon: .crown
+                        icon: .medal
                     ) { withAnimation(Motion.tap) { overviewSub = .ambitions } }
                     Divider2()
                     EditorialSubMenuRow(
@@ -995,7 +995,7 @@ struct NationSheet: View {
                         subtitle: "6 支百战精锐佣兵，重金直募都城即刻投入实战",
                         badge: "应急精兵",
                         accentBadge: !info.wars.isEmpty,
-                        icon: .military
+                        icon: .shieldStar
                     ) { withAnimation(Motion.tap) { overviewSub = .mercenaries } }
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
@@ -1845,7 +1845,7 @@ struct NationSheet: View {
                         subtitle: "6 支百战精锐佣兵 · 即刻集结都城投入实战",
                         badge: "重金直募",
                         accentBadge: !info.wars.isEmpty,
-                        icon: .military
+                        icon: .shieldStar
                     ) {
                         withAnimation(Motion.tap) {
                             overviewSub = .mercenaries

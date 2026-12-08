@@ -187,7 +187,13 @@ struct NationWondersSubPage: View {
     private func wonderRow(_ w: GrandInfoData.WonderRow, hasBuilding: Bool, gold: Double, hasPort: Bool) -> some View {
         let canBuild = alive && w.status == "available" && !hasBuilding && gold >= Double(w.cost) && (!w.coastalOnly || hasPort)
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                PhosphorIcon(
+                    glyph: w.coastalOnly ? .anchor : (w.status == "done" ? .sparkle : .fortress),
+                    size: 16,
+                    weight: w.mine ? .fill : .light
+                )
+                .foregroundStyle(w.mine ? Theme.seal : Theme.ink2)
                 Text(w.name)
                     .font(Theme.serif(16))
                     .foregroundStyle(w.mine ? Theme.seal : Theme.ink)
@@ -289,6 +295,7 @@ struct NationAmbitionsSubPage: View {
                         EditorialInkButton(
                             title: data.goldenAgeCooldown > 0 ? "蓄势冷却中（余 \(data.goldenAgeCooldown) 月）" : "颁诏开启黄金盛世",
                             consequence: "60 月 · 岁入+25% 攻+16%",
+                            icon: data.goldenAgeCooldown > 0 ? .hourglass : .star,
                             disabled: busy || !data.goldenAgeEligible
                         ) {
                             guard !busy else { return }
@@ -334,7 +341,13 @@ struct NationAmbitionsSubPage: View {
         let frac = Double(min(m.target, max(0, m.current))) / Double(max(1, m.target))
         let canClaim = alive && m.done && !m.claimed
         return VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                PhosphorIcon(
+                    glyph: m.claimed ? .trophy : (canClaim ? .crown : .medal),
+                    size: 16,
+                    weight: (canClaim || m.claimed) ? .fill : .light
+                )
+                .foregroundStyle(canClaim ? Theme.seal : (m.claimed ? Theme.jade : Theme.ink2))
                 Text(m.title)
                     .font(Theme.serif(15.5))
                     .foregroundStyle(canClaim ? Theme.seal : Theme.ink)
@@ -444,6 +457,8 @@ struct NationMercenariesSubPage: View {
                 .frame(width: 40, height: 40)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
+                    PhosphorIcon(glyph: .shieldStar, size: 15, weight: canHire ? .fill : .light)
+                        .foregroundStyle(canHire ? Theme.seal : Theme.ink2)
                     Text(m.name)
                         .font(Theme.serif(15.5))
                         .foregroundStyle(Theme.ink)
@@ -457,6 +472,7 @@ struct NationMercenariesSubPage: View {
             Spacer(minLength: 6)
             EditorialTactileButton(
                 title: onCD ? "余 \(m.cooldownDays) 日" : "\(m.cost) 金招募",
+                icon: onCD ? .hourglass : .shieldStar,
                 accent: canHire,
                 solid: canHire,
                 compact: true,
@@ -558,7 +574,13 @@ struct NationExplorationSubPage: View {
     private func expeditionRow(_ s: GrandInfoData.ExpeditionRow, hasActive: Bool, gold: Double) -> some View {
         let canSend = alive && s.status == "available" && !hasActive && gold >= Double(s.cost)
         return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                PhosphorIcon(
+                    glyph: s.status == "done" ? .sparkle : .compass,
+                    size: 16,
+                    weight: s.mine ? .fill : .light
+                )
+                .foregroundStyle(s.mine ? Theme.seal : Theme.ink2)
                 Text(s.name)
                     .font(Theme.serif(16))
                     .foregroundStyle(s.mine ? Theme.seal : Theme.ink)
@@ -589,7 +611,7 @@ struct NationExplorationSubPage: View {
                 if s.status == "available" {
                     EditorialTactileButton(
                         title: hasActive ? "已有远征队在外" : (gold < Double(s.cost) ? "国库不足（需 \(s.cost) 金）" : "派遣远征 · \(s.cost) 金"),
-                        icon: .views,
+                        icon: .compass,
                         accent: canSend,
                         solid: canSend,
                         compact: true,

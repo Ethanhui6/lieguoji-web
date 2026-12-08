@@ -152,26 +152,26 @@ struct SandboxModWorkshopSheet: View {
             SectionLabel("外交与疆域敕令")
             let same = (nationAIdx == nationBIdx)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                godActionTile(title: "敕令宣战", note: "\(nationName(nationAIdx)) 伐 \(nationName(nationBIdx))", accent: true, disabled: busy || same) {
+                godActionTile(title: "敕令宣战", note: "\(nationName(nationAIdx)) 伐 \(nationName(nationBIdx))", icon: .war, accent: true, disabled: busy || same) {
                     guard let a = nationId(nationAIdx), let b = nationId(nationBIdx) else { return }
                     await runGodAction { await model.native.godForceWar(attacker: a, defender: b) }
                 }
-                godActionTile(title: "停火割地", note: "按实控线即刻议和", accent: false, disabled: busy || same) {
+                godActionTile(title: "停火割地", note: "按实控线即刻议和", icon: .peace, accent: false, disabled: busy || same) {
                     guard let a = nationId(nationAIdx), let b = nationId(nationBIdx) else { return }
                     await runGodAction { await model.native.godForcePeace(nationA: a, nationB: b, keepOccupied: true) }
                 }
-                godActionTile(title: "敕封会盟", note: "两国缔结同盟协防", accent: false, disabled: busy || same) {
+                godActionTile(title: "敕封会盟", note: "两国缔结同盟协防", icon: .alliance, accent: false, disabled: busy || same) {
                     guard let a = nationId(nationAIdx), let b = nationId(nationBIdx) else { return }
                     await runGodAction { await model.native.godForceAlliance(nationA: a, nationB: b) }
                 }
-                godActionTile(title: "册封傀儡", note: "\(nationName(nationBIdx)) 称臣纳贡", accent: false, disabled: busy || same) {
+                godActionTile(title: "册封傀儡", note: "\(nationName(nationBIdx)) 称臣纳贡", icon: .userCheck, accent: false, disabled: busy || same) {
                     guard let a = nationId(nationAIdx), let b = nationId(nationBIdx) else { return }
                     await runGodAction { await model.native.godInstallPuppet(overlord: a, vassal: b, tributeRate: 0.18) }
                 }
             }
             .padding(.horizontal, Theme.Layout.pageInset)
 
-            godActionTile(title: "整国吞并", note: "将 \(nationName(nationBIdx)) 全部疆土并入 \(nationName(nationAIdx))（二次确认）", accent: true, disabled: busy || same) {
+            godActionTile(title: "整国吞并", note: "将 \(nationName(nationBIdx)) 全部疆土并入 \(nationName(nationAIdx))（二次确认）", icon: .crown, accent: true, disabled: busy || same) {
                 confirmAnnex = true
             }
             .padding(.horizontal, Theme.Layout.pageInset)
@@ -206,6 +206,7 @@ struct SandboxModWorkshopSheet: View {
                 EditorialInkButton(
                     title: "在\(nationName(nationAIdx))境降下「\(disaster.label)」",
                     consequence: disaster == .iceAge ? "波及全域" : "持续 6 月",
+                    icon: .cloudRain,
                     disabled: busy
                 ) {
                     Task {
@@ -268,7 +269,7 @@ struct SandboxModWorkshopSheet: View {
                             }
                         }
                         Spacer(minLength: 4)
-                        EditorialTactileButton(title: "套用", accent: true, compact: true, disabled: busy || alive.isEmpty) {
+                        EditorialTactileButton(title: "套用", icon: .shieldStar, accent: true, compact: true, disabled: busy || alive.isEmpty) {
                             guard let nid = nationId(nationAIdx) else { return }
                             Task {
                                 busy = true
@@ -343,7 +344,7 @@ struct SandboxModWorkshopSheet: View {
             sliderRow(label: "征募权重", valueText: "\(Int(unitWeight.rounded()))%", value: $unitWeight, range: 0...100, step: 5)
             sliderRow(label: "破城加成", valueText: "\(unitSiege >= 0 ? "+" : "")\(Int((unitSiege * 100).rounded()))%", value: $unitSiege, range: -0.25...0.55, step: 0.05)
 
-            EditorialTactileButton(title: "写入「\(nationName(nationAIdx))」第 \(unitSlot + 1) 槽兵种", accent: true, fullWidth: true, disabled: busy || alive.isEmpty) {
+            EditorialTactileButton(title: "写入「\(nationName(nationAIdx))」第 \(unitSlot + 1) 槽兵种", icon: .edit, accent: true, fullWidth: true, disabled: busy || alive.isEmpty) {
                 guard let nid = nationId(nationAIdx) else { return }
                 let trimmed = unitName.trimmingCharacters(in: .whitespacesAndNewlines)
                 let finalName = trimmed.isEmpty ? "自定军团\(unitSlot + 1)" : String(trimmed.prefix(18))
@@ -440,7 +441,7 @@ struct SandboxModWorkshopSheet: View {
                 }
             }
 
-            EditorialTactileButton(title: "敕封予「\(nationName(nationAIdx))」", solid: true, fullWidth: true, disabled: busy || alive.isEmpty) {
+            EditorialTactileButton(title: "敕封予「\(nationName(nationAIdx))」", icon: .sparkle, solid: true, fullWidth: true, disabled: busy || alive.isEmpty) {
                 guard let nid = nationId(nationAIdx) else { return }
                 let trimmed = spiritName.trimmingCharacters(in: .whitespacesAndNewlines)
                 let finalTitle = trimmed.isEmpty ? "御赐国策" : String(trimmed.prefix(16))
@@ -509,7 +510,7 @@ struct SandboxModWorkshopSheet: View {
                 }
             }
             Text(selectedIdeology.summary).font(Theme.caption).foregroundStyle(Theme.ink2)
-            EditorialTactileButton(title: "设为「\(nationName(nationAIdx))」现行思潮", solid: true, fullWidth: true, disabled: busy || alive.isEmpty) {
+            EditorialTactileButton(title: "设为「\(nationName(nationAIdx))」现行思潮", icon: .sealCheck, solid: true, fullWidth: true, disabled: busy || alive.isEmpty) {
                 guard let nid = nationId(nationAIdx) else { return }
                 Task {
                     busy = true
@@ -534,7 +535,7 @@ struct SandboxModWorkshopSheet: View {
         if !alive.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 nationStrip(label: "划分目标", alive: alive, selection: $nationAIdx)
-                EditorialInkButton(title: "一键自动划分「\(nationName(nationAIdx))」战区大区", consequence: "最多 4 区", disabled: busy) {
+                EditorialInkButton(title: "一键自动划分「\(nationName(nationAIdx))」战区大区", consequence: "最多 4 区", icon: .region, disabled: busy) {
                     guard let nid = nationId(nationAIdx) else { return }
                     Task {
                         busy = true
@@ -563,6 +564,7 @@ struct SandboxModWorkshopSheet: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
+                                PhosphorIcon(glyph: .flagPennant, size: 15, weight: .light).foregroundStyle(Theme.ink2)
                                 Text(d.name).font(Theme.serif(15)).foregroundStyle(Theme.ink)
                                 PaperTag(text: d.isContiguous ? "连通" : "飞地", color: d.isContiguous ? Theme.jade : Theme.gold, size: 9.5)
                             }
@@ -597,7 +599,7 @@ struct SandboxModWorkshopSheet: View {
                             Text(pack.title).font(Theme.serif(15.5)).foregroundStyle(Theme.ink)
                             PaperTag(text: "v\(pack.version)", color: Theme.jade, size: 9.5)
                             Spacer()
-                            EditorialTactileButton(title: "套用此世", accent: true, compact: true, disabled: busy) {
+                            EditorialTactileButton(title: "套用此世", icon: .books, accent: true, compact: true, disabled: busy) {
                                 Task {
                                     busy = true
                                     let res = await model.native.applyCultureModPack(pack, seed: "world-\(model.state?.day ?? 1)")
@@ -633,7 +635,7 @@ struct SandboxModWorkshopSheet: View {
                             Text(recipe.title).font(Theme.serif(15.2)).foregroundStyle(Theme.ink)
                             PaperTag(text: "\(recipe.erosionIterations)轮冲刷", color: isActive ? Theme.seal : Theme.jade, size: 9.5)
                             Spacer()
-                            EditorialTactileButton(title: isActive ? "已启用" : "启用配方", accent: !isActive, compact: true, disabled: busy) {
+                            EditorialTactileButton(title: isActive ? "已启用" : "启用配方", icon: isActive ? .check : .mountains, accent: !isActive, compact: true, disabled: busy) {
                                 if isActive {
                                     ContentPackRuntime.setActiveTerrainRecipe(nil)
                                     activeTerrainRecipeId = nil
@@ -680,7 +682,7 @@ struct SandboxModWorkshopSheet: View {
                             Text(pack.title).font(Theme.serif(15.2)).foregroundStyle(Theme.ink)
                             PaperTag(text: pack.durationDays > 0 ? "\(pack.durationDays / 365)年" : "常驻", color: Theme.jade, size: 9.5)
                             Spacer()
-                            EditorialTactileButton(title: "载入敕封", accent: true, compact: true, disabled: busy || alive.isEmpty) {
+                            EditorialTactileButton(title: "载入敕封", icon: .sealCheck, accent: true, compact: true, disabled: busy || alive.isEmpty) {
                                 guard let nid = nationId(nationAIdx),
                                       let encoded = try? pack.encodeLGCP(compress: true) else { return }
                                 Task {
@@ -719,7 +721,7 @@ struct SandboxModWorkshopSheet: View {
         SectionLabel("史官导演镜")
         VStack(alignment: .leading, spacing: 8) {
             PaperSwitch(title: "观战自动巡弋镜头", on: $controller.play.directorCruise)
-            EditorialTactileButton(title: "立刻聚焦当前最热战区", icon: .locate, accent: false, fullWidth: true, disabled: busy) {
+            EditorialTactileButton(title: "立刻聚焦当前最热战区", icon: .filmSlate, accent: false, fullWidth: true, disabled: busy) {
                 Task {
                     let spot = await model.native.evaluateDirectorSpotlight(mode: .warSpotlight, followedNationId: nil, previous: directorSpot)
                     directorSpot = spot
@@ -753,7 +755,7 @@ struct SandboxModWorkshopSheet: View {
                     }
                 }
             }
-            EditorialTactileButton(title: "导出纯文本", icon: .chronicle, accent: false, fullWidth: true) {
+            EditorialTactileButton(title: "导出纯文本", icon: .export, accent: false, fullWidth: true) {
                 Task {
                     if let txt = await model.native.exportChroniclePlainText(worldTitle: "列国纪", maxEvents: 240) {
                         exportText(txt, ext: "txt")
@@ -817,15 +819,19 @@ struct SandboxModWorkshopSheet: View {
         }
     }
 
-    private func godActionTile(title: String, note: String, accent: Bool, disabled: Bool, action: @escaping () async -> Void) -> some View {
+    private func godActionTile(title: String, note: String, icon: PhosphorGlyph, accent: Bool, disabled: Bool, action: @escaping () async -> Void) -> some View {
         Button {
             GameFeel.shared.tap()
             Task { await action() }
         } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(Theme.serif(14.5))
-                    .foregroundStyle(accent ? Theme.seal : Theme.ink)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    PhosphorIcon(glyph: icon, size: 15, weight: accent ? .fill : .light)
+                        .foregroundStyle(accent ? Theme.seal : Theme.ink)
+                    Text(title)
+                        .font(Theme.serif(14.5))
+                        .foregroundStyle(accent ? Theme.seal : Theme.ink)
+                }
                 Text(note)
                     .font(Theme.sans(11))
                     .foregroundStyle(Theme.ink2)

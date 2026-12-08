@@ -1717,6 +1717,38 @@ struct MapView: UIViewRepresentable {
                 if map.province[cell] >= 0 { province = Int(map.province[cell]) }
                 else if map.isLand(cell) { tappedWasteland = true }
             }
+            // Wave 2（v38.9.6）：小飞地（香港、澳门、新加坡、直布罗陀、马耳他等）与微小海岛触屏点选兜底：
+            // 1) 若点击落入近岸水域（province == nil 且非无人之地），在 20pt 屏幕半径内吸附至最近实控州郡；
+            // 2) 若在缩远视图点中大型邻国，但距袖珍飞地（全国 ≤ 2 州）州心不足 11pt，则优先命中该袖珍飞地。
+            if !tappedWasteland && !map.meta.provinces.isEmpty {
+                if province == nil {
+                    var bestP: Int? = nil
+                    var bestDist = 20.0
+                    for (idx, pr) in map.meta.provinces.enumerated() where pr.nation >= 0 && pr.x.isFinite && pr.y.isFinite {
+                        let sp = camera.toScreen(x: Double(pr.x), y: Double(pr.y), viewport: viewport)
+                        guard sp.x.isFinite && sp.y.isFinite else { continue }
+                        let d = hypot(sp.x - Double(p.x), sp.y - Double(p.y))
+                        if d < bestDist { bestDist = d; bestP = idx }
+                    }
+                    if let bestP { province = bestP }
+                } else if let hitIdx = province, camera.scale < 2.4, map.meta.provinces.indices.contains(hitIdx) {
+                    let hitNation = map.meta.provinces[hitIdx].nation
+                    var counts = [Int: Int]()
+                    for pr in map.meta.provinces where pr.nation >= 0 { counts[pr.nation, default: 0] += 1 }
+                    if hitNation < 0 || (counts[hitNation] ?? 0) > 4 {
+                        var bestEnclave: Int? = nil
+                        var bestDist = 11.0
+                        for (idx, pr) in map.meta.provinces.enumerated() where pr.nation >= 0 && pr.nation != hitNation && (counts[pr.nation] ?? 99) <= 2 {
+                            guard pr.x.isFinite && pr.y.isFinite else { continue }
+                            let sp = camera.toScreen(x: Double(pr.x), y: Double(pr.y), viewport: viewport)
+                            guard sp.x.isFinite && sp.y.isFinite else { continue }
+                            let d = hypot(sp.x - Double(p.x), sp.y - Double(p.y))
+                            if d < bestDist { bestDist = d; bestEnclave = idx }
+                        }
+                        if let bestEnclave { province = bestEnclave }
+                    }
+                }
+            }
             if controller.pickPrompt != nil {
                 if let province { impact.impactOccurred(); controller.onPick?(province) }
                 return

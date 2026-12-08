@@ -419,7 +419,7 @@ public enum HistoricalScenarios {
         ("郴州", 113.01, 25.77), ("怀化", 110.00, 27.57), ("湘潭", 112.94, 27.83), ("永州", 111.61, 26.42),
         ("广州", 113.26, 23.13), ("汕头", 116.68, 23.35), ("湛江", 110.36, 21.27), ("韶关", 113.60, 24.81),
         ("梅州", 116.12, 24.29), ("惠州", 114.42, 23.11), ("江门", 113.08, 22.58), ("佛山", 113.12, 23.02),
-        ("肇庆", 112.47, 23.05), ("茂名", 110.92, 21.66), ("香港", 114.17, 22.32), ("海口", 110.32, 20.04),
+        ("肇庆", 112.47, 23.05), ("茂名", 110.92, 21.66), ("香港", 114.17, 22.32), ("澳门", 113.54, 22.19), ("海口", 110.32, 20.04),
         ("三亚", 109.51, 18.25), ("南宁", 108.37, 22.82), ("桂林", 110.29, 25.27), ("柳州", 109.41, 24.33),
         ("梧州", 111.28, 23.48), ("北海", 109.12, 21.48), ("百色", 106.62, 23.90), ("玉林", 110.18, 22.65),
         // 西南与川滇黔藏
@@ -927,20 +927,22 @@ public enum HistoricalScenarios {
             if nid == "france_1894" { return ["VN", "LA", "KH", "FR"] }
             if nid == "france_crusade" { return ["FR", "SY", "LB", "IL", "PS", "JO", "CY"] }
             if nid.contains("france") { return ["FR", "DZ", "TN", "MA"] }
-            if nid == "uk_1946" { return ["HK", "MO", "CN"] }
+            if nid == "uk_1946" { return ["HK", "MO", "SG", "MY", "CN"] }
             if nid == "uk_1840" || nid == "uk_1894" { return ["HK", "IN", "PK", "BD", "MM", "MY", "SG", "BN"] }
             if nid == "uk_india" || nid == "uk_burma" { return ["IN", "PK", "BD", "MM", "NP", "BT", "HK"] }
             if nid == "uk_malaya" { return ["MY", "SG", "BN"] }
             if nid == "england_crusade" { return ["GB", "IE", "CY", "IL", "PS"] }
             if idTokens.contains("uk") || nid.contains("brit") || nid.contains("england") {
-                return scenario.region == .world ? ["GB", "IE", "CY", "HK", "SG", "MY"] : ["GB", "IE", "CY"]
+                return scenario.region == .world ? ["GB", "IE", "CY", "GI", "MT", "HK", "SG", "MY"] : ["GB", "IE", "CY", "GI", "MT"]
             }
             if nid.contains("ireland") { return ["IE"] }
             if nid.contains("poland") { return ["PL", "LT", "BY", "UA"] }
             if nid.contains("ussr") || nid.contains("russia") { return ["RU", "UA", "BY", "KZ", "GE", "AZ", "AM"] }
             if nid.contains("italy") || nid.contains("rome") || nid.contains("venice") { return ["IT", "LY"] }
             if nid.contains("spain") { return ["ES"] }
-            if nid.contains("portugal") { return ["PT"] }
+            if nid.contains("portugal") {
+                return (scenario.region == .china || scenario.region == .eastAsiaJapan || scenario.region == .world) ? ["PT", "MO", "TL", "IN"] : ["PT"]
+            }
             if nid.contains("netherland") { return ["NL"] }
             if nid == "dutch_ei" { return ["ID"] }
             if nid.contains("belgium") { return ["BE"] }
@@ -963,7 +965,8 @@ public enum HistoricalScenarios {
             if nid == "usa_pacific" { return ["PG", "GU", "MP", "AU", "FM", "PW", "SB", "US"] }
             if idTokens.contains("usa") { return ["US"] }
             if nid.contains("australia") { return ["AU", "NZ", "PG"] }
-            if nid.contains("japan") || nid.contains("tokugawa") || isSengokuJapan || cul == "japanese" { return ["JP", "KR", "KP", "TW", "CN"] }
+            // v38.9.6：日占中国境内已由下方 isGeoChinaDomain 硬锁走 .modernChina，此处剔除 "CN" 防止日本本土/南洋/太平洋岛屿误借中国地名。
+            if nid.contains("japan") || nid.contains("tokugawa") || isSengokuJapan || cul == "japanese" { return ["JP", "KR", "KP", "TW"] }
             if nid.contains("korea") || nid.contains("joseon") || nid.contains("silla") || nid.contains("goryeo") || cul == "korean" { return ["KR", "KP"] }
             if nid.contains("mongol") || nid.contains("uyghur") || nid.contains("xiongnu") || nid.contains("xianbei") { return ["MN", "CN"] }
             if nid.contains("india") { return ["IN", "PK", "BD", "LK"] }

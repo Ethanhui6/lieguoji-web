@@ -11,6 +11,8 @@ import Foundation
 public enum SaveFormatV4 {
     public static let magic: [UInt8] = [0x4C, 0x47, 0x43, 0x34] // "LGC4"
     public static let currentVersion: UInt8 = 1
+    /// Wave 2（v38.9.6）：省界拓扑修订号（旧档缺失该键解码为 nil，100% 向后兼容已有 LGC4 存档）。
+    public static let currentTopologyRevision: Int = 2
 
     public struct SaveHeader: Codable, Equatable, Sendable {
         public let worldId: String
@@ -27,7 +29,8 @@ public enum SaveFormatV4 {
         public let isAutosave: Bool
         public let hasEmbeddedStatics: Bool
         public let hasThumbnail: Bool
-        // WAVE2-RESERVE: `public let topologyRevision: Int?`（Wave 1 保持 LGC4 v1 二进制头 100% 不变，Wave 2 切离线固定省界时按可选字段向后兼容扩展）
+        /// Wave 2：省界与地理拓扑修订号（nil 表示旧版 LGC4 存档，读档时自动锁用存档内旧拓扑）。
+        public let topologyRevision: Int?
 
         public init(
             worldId: String,
@@ -43,7 +46,8 @@ public enum SaveFormatV4 {
             savedAtUnixMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000.0),
             isAutosave: Bool = false,
             hasEmbeddedStatics: Bool = false,
-            hasThumbnail: Bool = false
+            hasThumbnail: Bool = false,
+            topologyRevision: Int? = SaveFormatV4.currentTopologyRevision
         ) {
             self.worldId = worldId
             self.title = title
@@ -59,6 +63,7 @@ public enum SaveFormatV4 {
             self.isAutosave = isAutosave
             self.hasEmbeddedStatics = hasEmbeddedStatics
             self.hasThumbnail = hasThumbnail
+            self.topologyRevision = topologyRevision
         }
     }
 
@@ -139,7 +144,8 @@ public enum SaveFormatV4 {
             savedAtUnixMs: rawHeader.savedAtUnixMs,
             isAutosave: rawHeader.isAutosave,
             hasEmbeddedStatics: staticsPayload != nil && !(staticsPayload!.isEmpty),
-            hasThumbnail: !thumbBytes.isEmpty
+            hasThumbnail: !thumbBytes.isEmpty,
+            topologyRevision: rawHeader.topologyRevision
         )
         let headerJSON = try JSONEncoder().encode(header)
         let dynSum = fnv64(dynamicPayload)

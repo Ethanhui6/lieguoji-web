@@ -160,8 +160,13 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         return nil
     }
 
-    /// 优先返回随新版本内置的最新 20K 权威 GIS 图集（防止旧版 v5 残留目录覆盖新版 12 剧本无人之地与国界），60K/120K 仍由 `HDMeshes/` 自动叠加生效。
+    /// Wave 2（v38.9.6）：优先检查高版本安全热更图集（仅当已安装的 schemaVersion >= 2 且通过完整性校验时覆盖内置包），
+    /// 旧版 v5/v7 残留目录继续由内置 20K 权威 GIS 图集兜底保护，60K/120K 仍由 `HDMeshes/` 自动叠加生效。
     nonisolated static func bestAtlasDirectoryURL() -> URL? {
+        let installedSchema = UserDefaults.standard.integer(forKey: "hotpack.installedSchemaVersion")
+        if installedSchema >= 2, let downloaded = downloadedAtlasDirectoryURL() {
+            return downloaded
+        }
         if let bundled = Bundle.main.url(forResource: "HistoricalAtlas", withExtension: nil) {
             return bundled
         }
@@ -227,11 +232,74 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         }
     }
 
+    /// Wave 2（v38.9.6）：1 步热更回滚暂存目录（覆盖前备份关键 GIS/网格/目录文件，异常时可一键原子回退）。
+    nonisolated static var rollbackRootURL: URL {
+        rootURL.appendingPathComponent(".rollback", isDirectory: true)
+    }
+
+    nonisolated private static func backupForRollbackIfNeeded(_ dst: URL) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: dst.path) else { return }
+        let rootPath = rootURL.standardizedFileURL.path
+        let dstPath = dst.standardizedFileURL.path
+        guard dstPath.hasPrefix(rootPath + "/") else { return }
+        let rel = String(dstPath.dropFirst(rootPath.count + 1))
+        guard !rel.hasPrefix(".rollback/") else { return }
+        if let attrs = try? fm.attributesOfItem(atPath: dstPath),
+           let sz = (attrs[.size] as? NSNumber)?.int64Value,
+           sz > 120_000_000 {
+            return
+        }
+        let backupURL = rollbackRootURL.appendingPathComponent(rel)
+        try? fm.createDirectory(at: backupURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if fm.fileExists(atPath: backupURL.path) { try? fm.removeItem(at: backupURL) }
+        if (try? fm.linkItem(at: dst, to: backupURL)) == nil {
+            try? fm.copyItem(at: dst, to: backupURL)
+        }
+    }
+
+    var canRollbackHotUpdate: Bool {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(atPath: Self.rollbackRootURL.path) else { return false }
+        return !items.isEmpty
+    }
+
+    @discardableResult
+    func rollbackLastHotUpdate() -> Bool {
+        guard !updating else { return false }
+        let fm = FileManager.default
+        let rbRoot = Self.rollbackRootURL
+        guard let enumerator = fm.enumerator(at: rbRoot, includingPropertiesForKeys: [.isRegularFileKey]) else { return false }
+        var restored = 0
+        let rbPrefix = rbRoot.standardizedFileURL.path + "/"
+        for case let fileURL as URL in enumerator {
+            guard (try? fileURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            let full = fileURL.standardizedFileURL.path
+            guard full.hasPrefix(rbPrefix) else { continue }
+            let rel = String(full.dropFirst(rbPrefix.count))
+            let target = Self.rootURL.appendingPathComponent(rel)
+            do {
+                try Self.atomicMoveTemp(fileURL, to: target)
+                restored += 1
+            } catch {
+                continue
+            }
+        }
+        try? fm.removeItem(at: rbRoot)
+        if restored > 0 {
+            reloadHotContent()
+            statusMessage = "已回滚上次热更覆盖的 \(restored) 项资源并重新挂载"
+            return true
+        }
+        return false
+    }
+
     nonisolated private static func atomicMoveTemp(_ tmp: URL, to dst: URL) throws {
         let fm = FileManager.default
         let dir = dst.deletingLastPathComponent()
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         if fm.fileExists(atPath: dst.path) {
+            backupForRollbackIfNeeded(dst)
             _ = try fm.replaceItemAt(dst, withItemAt: tmp)
         } else {
             try fm.moveItem(at: tmp, to: dst)
@@ -623,6 +691,9 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         }
         manifestURLStrings.append(contentsOf: [
             OnlinePlatform.apiBase + "/api/v1/hotpack/manifest",
+            // Wave 2（v38.9.6）：前向探测独立 hotpack-v8-manifest.json（schemaVersion <= 2），绝不覆写存量 hotpack-v7；未发布时自动回落 v7。
+            "https://cdn.jsdelivr.net/gh/Ethanhui6/lieguoji-web@main/server-deploy/platform/hotpack-v8-manifest.json",
+            "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-v8-manifest.json",
             "https://cdn.jsdelivr.net/gh/Ethanhui6/lieguoji-web@main/server-deploy/platform/hotpack-v7-manifest.json",
             "https://cdn.gh-proxy.org/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-v7-manifest.json",
             "https://edgeone.gh-proxy.com/https://raw.githubusercontent.com/Ethanhui6/lieguoji-web/main/server-deploy/platform/hotpack-v7-manifest.json",
@@ -1621,6 +1692,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                     self.installedTag = m.releaseTag
                     self.installedTotalBytes = m.totalBytes
                     UserDefaults.standard.set(m.packVersion, forKey: "hotpack.installedVersion")
+                    UserDefaults.standard.set(m.schemaVersion ?? 1, forKey: "hotpack.installedSchemaVersion")
                     UserDefaults.standard.set(m.releaseTag, forKey: "hotpack.installedTag")
                     UserDefaults.standard.set(Int(min(Int64(Int.max), m.totalBytes)), forKey: "hotpack.installedBytes")
                     self.statusMessage = "热更新已完成（\(m.releaseTag) · \(Self.formatBytes(m.totalBytes))），高精网格、25.6K 卫星地貌瓦片、纯净中文城市大典与时代音画已全部实时挂载生效"

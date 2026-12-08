@@ -221,15 +221,41 @@ public enum HistoricalBasemaps {
         private var scenarioAnchorsMap: [String: [GISPackLoader.StrategicAnchor]] = [:]
         private var straitCorridorsList: [GISPackLoader.StraitCorridor] = []
         private var ref20KGrid: Ref20KGrid?
+        private var discardLogger: (@Sendable (String) -> Void)?
+
+        func setDiscardLogger(_ logger: (@Sendable (String) -> Void)?) {
+            lock.lock(); discardLogger = logger; lock.unlock()
+        }
+
+        func evictNonActiveTiers(keeping tier: MapResolutionTier) {
+            let keepCount = tier.expectedCells
+            lock.lock()
+            basemaps = basemaps.filter { key, val in
+                if !key.contains("@") { return true }
+                return val.heights.count == 19_928 || val.heights.count == keepCount
+            }
+            scenarios = scenarios.filter { key, val in
+                if !key.contains("@") { return true }
+                return val.ownerMask.count == 19_928 || val.ownerMask.count == keepCount
+            }
+            lock.unlock()
+        }
 
         func mergeBasemaps(_ map: [String: BakedBasemap]) {
-            lock.lock(); defer { lock.unlock() }
+            var discarded = [String]()
+            lock.lock()
+            let logger = discardLogger
             for (k, v) in map {
                 if let reg = HistoricalRegion(rawValue: k), !HistoricalBasemaps.isCompatibleBounds(v, for: reg) {
+                    discarded.append("atlas.drop.\(k)@\(v.heights.count)")
                     continue
                 }
                 basemaps["\(k)@\(v.heights.count)"] = v
                 if basemaps[k] == nil || v.heights.count == 19_928 { basemaps[k] = v }
+            }
+            lock.unlock()
+            if let logger {
+                for msg in discarded { logger(msg) }
             }
         }
 
@@ -492,15 +518,46 @@ public enum HistoricalBasemaps {
         return true
     }
 
+    /// 登记 `isCompatibleBounds` 丢弃底图时的诊断回调（v38.9.2，避免静默连带丢弃高精剧本掩膜）。
+    public static func setBoundsDiscardLogger(_ logger: (@Sendable (String) -> Void)?) {
+        store.setDiscardLogger(logger)
+    }
+
+    /// 驱逐非活跃高精分辨率（60K/120K）的底图与剧本掩膜，保留轻量的 20K 权威基准与当前活跃档位（v38.9.2）。
+    public static func evictNonActiveTiers(keeping tier: MapResolutionTier) {
+        store.evictNonActiveTiers(keeping: tier)
+    }
+
     /// 安全读取 `HistoricalAtlas` / `HDMeshes` / `Encyclopedia` 目录下的多分辨率底图、剧本 GIS 与 7,400+ 纯正中文真实城市地名库。
     public static func loadAtlasDirectory(_ dirURL: URL) {
-        for bmFile in ["basemaps.bin", "basemaps_60k.bin", "basemaps_120k.bin"] {
+        loadAtlasDirectory(dirURL, forTier: nil)
+    }
+
+    /// v38.9.2：按活跃分辨率档位按需加载底图与剧本掩膜（传入 `nil` 时保持全量加载以兼容既有测试与工具）。
+    public static func loadAtlasDirectory(_ dirURL: URL, forTier tier: MapResolutionTier?) {
+        let bmFiles: [String]
+        let scFiles: [String]
+        switch tier {
+        case .standard20K:
+            bmFiles = ["basemaps.bin"]
+            scFiles = ["scenarios_gis.bin"]
+        case .high60K:
+            bmFiles = ["basemaps.bin", "basemaps_60k.bin"]
+            scFiles = ["scenarios_gis.bin", "scenarios_gis_60k.bin"]
+        case .ultra120K:
+            bmFiles = ["basemaps.bin", "basemaps_120k.bin"]
+            scFiles = ["scenarios_gis.bin", "scenarios_gis_120k.bin"]
+        case nil:
+            bmFiles = ["basemaps.bin", "basemaps_60k.bin", "basemaps_120k.bin"]
+            scFiles = ["scenarios_gis.bin", "scenarios_gis_60k.bin", "scenarios_gis_120k.bin"]
+        }
+        for bmFile in bmFiles {
             let url = dirURL.appendingPathComponent(bmFile)
             if let data = try? Data(contentsOf: url), let parsed = parseBasemaps(data) {
                 store.mergeBasemaps(parsed)
             }
         }
-        for scFile in ["scenarios_gis.bin", "scenarios_gis_60k.bin", "scenarios_gis_120k.bin"] {
+        for scFile in scFiles {
             let url = dirURL.appendingPathComponent(scFile)
             if let data = try? Data(contentsOf: url), let parsed = parseScenariosGIS(data) {
                 store.mergeScenarios(parsed)
@@ -731,7 +788,8 @@ public enum HistoricalBasemaps {
         points: [(Double, Double)],
         targetElevations: [Int],
         width: Double,
-        height: Double
+        height: Double,
+        cancelFlag: CancellationFlag? = nil
     ) -> BakedScenarioGIS? {
         guard !points.isEmpty, points.count == targetElevations.count, points.count != 19_928 else { return nil }
         ensureAtlasLoaded()
@@ -751,8 +809,36 @@ public enum HistoricalBasemaps {
 
         var outMask = [Int8](repeating: -1, count: points.count)
         var outPop = [UInt8](repeating: 0, count: points.count)
+        var nearestBucketCache: [Int]? = nil
+
+        func ensureNearestBucketTable() -> [Int] {
+            if let existing = nearestBucketCache { return existing }
+            let totalB = cols * rows
+            var nearest = [Int](repeating: -1, count: totalB)
+            var q = [Int]()
+            q.reserveCapacity(totalB)
+            for b in 0..<totalB {
+                if buckets[b].contains(where: { srcOwners[$0] != -1 }) {
+                    nearest[b] = b
+                    q.append(b)
+                }
+            }
+            var head = 0
+            while head < q.count {
+                let cur = q[head]; head += 1
+                let cx = cur % cols, cy = cur / cols
+                let srcB = nearest[cur]
+                if cx > 0, nearest[cur - 1] < 0 { nearest[cur - 1] = srcB; q.append(cur - 1) }
+                if cx + 1 < cols, nearest[cur + 1] < 0 { nearest[cur + 1] = srcB; q.append(cur + 1) }
+                if cy > 0, nearest[cur - cols] < 0 { nearest[cur - cols] = srcB; q.append(cur - cols) }
+                if cy + 1 < rows, nearest[cur + cols] < 0 { nearest[cur + cols] = srcB; q.append(cur + cols) }
+            }
+            nearestBucketCache = nearest
+            return nearest
+        }
 
         for i in points.indices {
+            if let cf = cancelFlag, (i & 1023) == 0, cf.isCancelled { return nil }
             guard targetElevations[i] >= 20 else { continue }
             let rx = points[i].0 * sx
             let ry = points[i].1 * sy
@@ -781,13 +867,24 @@ public enum HistoricalBasemaps {
                 if bestIdx >= 0 { break }
             }
             if bestIdx < 0 {
-                for idx in srcOwners.indices where srcOwners[idx] != -1 {
-                    let dx = srcPts[idx].x - rx
-                    let dy = srcPts[idx].y - ry
-                    let d2v = dx * dx + dy * dy
-                    if d2v < bestD {
-                        bestD = d2v
-                        bestIdx = idx
+                // v38.9.2：以 160×90 桶多源 BFS 替代 `O(N × 20,000)` 全表暴力扫，O(1) 定位最近非空桶
+                let table = ensureNearestBucketTable()
+                let hitB = table[gy * cols + gx]
+                if hitB >= 0 {
+                    let hx = hitB % cols, hy = hitB / cols
+                    for by in max(0, hy - 1)...min(rows - 1, hy + 1) {
+                        let rowOff = by * cols
+                        for bx in max(0, hx - 1)...min(cols - 1, hx + 1) {
+                            for idx in buckets[rowOff + bx] where srcOwners[idx] != -1 {
+                                let dx = srcPts[idx].x - rx
+                                let dy = srcPts[idx].y - ry
+                                let d2v = dx * dx + dy * dy
+                                if d2v < bestD || (bestIdx >= 0 && d2v == bestD && idx < bestIdx) {
+                                    bestD = d2v
+                                    bestIdx = idx
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -39,14 +39,14 @@ public enum CreationMap {
 
     /// originalClimate + originalBiomeIds：格网自身的降水、气温与河流，按原作 Biomes.define 定群系。
     /// 历史剧本模式下（`historicalRegion != nil && != .custom`）叠加真实大河流域冲积平原水源，避免尼罗河谷/长江/莱茵河流域误判荒漠。
-    static func biomes(_ x: Inputs, elevations h: [Int], historicalRegion: HistoricalRegion? = nil, realisticHydrology: Climate.Hydrology? = nil, precomputedGrid: (temperature: [Int8], precipitation: [UInt8])? = nil) -> (ids: [UInt8], paths: [[Int]]) {
+    static func biomes(_ x: Inputs, elevations h: [Int], historicalRegion: HistoricalRegion? = nil, realisticHydrology: Climate.Hydrology? = nil, precomputedGrid: (temperature: [Int8], precipitation: [UInt8])? = nil, climateConfig: CreationClimateConfig? = nil) -> (ids: [UInt8], paths: [[Int]]) {
         let g = x.grid, d = x.document
         let climate: (temperature: [Int8], precipitation: [UInt8])
         if let precomputedGrid {
             climate = precomputedGrid
         } else {
             let heights = h.map { UInt8(min(100, max(0, $0))) }
-            climate = Climate.grid(heights, g.cellsX, g.cellsY)
+            climate = Climate.grid(heights, g.cellsX, g.cellsY, config: climateConfig)
         }
         let useRealRivers = (historicalRegion != nil && historicalRegion != .custom)
         let useHydro = (!useRealRivers && realisticHydrology != nil)
@@ -762,7 +762,8 @@ public enum CreationMap {
         return (res.map, res.cells)
     }
 
-    /// v38.7.5：复用预计算 `cellProvinces` / `gridClimate` 并直接由内存二进制构造 `WorldMap`，消除 8–24MB JSON/Base64 往返。
+    /// v38.7.5 / v38.9.2：复用预计算 `cellProvinces` / `gridClimate` 并直接由内存二进制构造 `WorldMap`（直填 `WorldMeta`，零 JSON 往返）；
+    /// `deferBase64 == true` 时跳过首帧前的 18–24MB Base64 字符串编码，由 `NativeEngine` 在存盘/重算气候时惰性编码。
     static func buildWithDirect(
         _ x: Inputs,
         run r: JS,
@@ -774,11 +775,13 @@ public enum CreationMap {
         realisticHydrology: Climate.Hydrology? = nil,
         precomputedCellProvinces: [Int]? = nil,
         precomputedGrid: (temperature: [Int8], precipitation: [UInt8])? = nil,
-        wantDirectWorldMap: Bool = true
-    ) -> (map: JS, cells: [Int], worldMap: WorldMap?) {
+        climateConfig: CreationClimateConfig? = nil,
+        wantDirectWorldMap: Bool = true,
+        deferBase64: Bool = false
+    ) -> (map: JS, cells: [Int], worldMap: WorldMap?, rawBinary: Data?, metaJS: JS) {
         let g = x.grid, w = r.world, sc = r.scale.asNumber
         let province = precomputedCellProvinces ?? CreationStatics.cellProvinces(x.document, elevations: h, provinces: w.provinces.asArray, scale: sc, wastelandCells: wastelandCells)
-        let (ids, paths) = biomes(x, elevations: h, historicalRegion: historicalRegion, realisticHydrology: realisticHydrology, precomputedGrid: precomputedGrid)
+        let (ids, paths) = biomes(x, elevations: h, historicalRegion: historicalRegion, realisticHydrology: realisticHydrology, precomputedGrid: precomputedGrid, climateConfig: climateConfig)
         let rgb = biomeRGB(g, ids)
         let coastSegments = coast(x, elevations: h)
         let hiRes = h.count > 25_000
@@ -860,8 +863,12 @@ public enum CreationMap {
             let cid = c.id.asString
             if cityIndexById[cid] == nil { cityIndexById[cid] = idx }
         }
+        let gridLabel = cells > 80_000 ? "120k" : (cells > 25_000 ? "60k" : "20k")
+        let pw = 249.3 / worldPerMap, ph = 137.2 / worldPerMap
+        let parchX = g.width / 2 - pw / 2, parchY = g.height / 2 - ph / 2
+        let eventSlice = Array(r.chronicle.entries.asArray.prefix(12))
         let meta = object([
-            ("format", JS("lieguoji-native-world")), ("version", JS(1)), ("seed", JS(seed)), ("template", JS(template)), ("grid", JS("20k")),
+            ("format", JS("lieguoji-native-world")), ("version", JS(1)), ("seed", JS(seed)), ("template", JS(template)), ("grid", JS(gridLabel)),
             ("provinces", .array(provinces.map { p in object([("id", p.id.clone()), ("name", p.name.clone()), ("x", JS(p.center.x.asNumber / sc)), ("y", JS(p.center.y.asNumber / sc)),
                                                                ("nation", JS(nationIndex[p.controller.asString] ?? -1)), ("terrain", p.terrain.clone())]) })),
             ("nations", .array(nations.map { n in
@@ -870,21 +877,108 @@ public enum CreationMap {
                                ("capital", JS(cityIndexById[n.capitalId.asString] ?? -1)), ("culture", civ.cultureId.clone()), ("polity", civ.polity.clone()),
                                ("religion", civ.religionId.clone())]) })),
             ("labels", labelsJS),
-            ("parchment", { let pw = 249.3 / worldPerMap, ph = 137.2 / worldPerMap
-                return object([("x", JS(g.width / 2 - pw / 2)), ("y", JS(g.height / 2 - ph / 2)), ("width", JS(pw)), ("height", JS(ph))]) }()),
-            ("events", .array(r.chronicle.entries.asArray.prefix(12).map { e in object([("day", e.day.clone()), ("text", e.text.clone()), ("reason", e.reason.clone())]) })),
+            ("parchment", object([("x", JS(parchX)), ("y", JS(parchY)), ("width", JS(pw)), ("height", JS(ph))])),
+            ("events", .array(eventSlice.map { e in object([("day", e.day.clone()), ("text", e.text.clone()), ("reason", e.reason.clone())]) })),
             ("cities", .array(cities.map { c in object([("id", c.id.clone()), ("name", c.name.clone()), ("x", JS(c.position.x.asNumber / sc)), ("y", JS(c.position.y.asNumber / sc)),
                                                         ("province", JS(provinceIndex[c.provinceId.asString] ?? -1))]) })),
             ("source", .object()),
         ])
         let directWorld: WorldMap?
-        if wantDirectWorldMap,
-           let decodedMeta = try? JSONDecoder().decode(WorldMeta.self, from: meta.jsonData(reserveCapacity: 65_536)) {
-            directWorld = try? WorldMap(binary: out, meta: decodedMeta)
+        if wantDirectWorldMap {
+            let directProvinces = provinces.map { p in
+                WorldMeta.Province(
+                    id: p.id.asString,
+                    name: p.name.asString,
+                    x: Float(p.center.x.asNumber / sc),
+                    y: Float(p.center.y.asNumber / sc),
+                    nation: nationIndex[p.controller.asString] ?? -1,
+                    terrain: p.terrain.asString
+                )
+            }
+            let directNations = nations.map { n in
+                let color = nationColor(n), id = n.id.asString, civ = r.civilization.nations[id]
+                return WorldMeta.Nation(
+                    id: id,
+                    name: n.name.asString,
+                    color: color,
+                    line: NativeEngine.stateLineColor(color),
+                    capital: cityIndexById[n.capitalId.asString] ?? -1,
+                    culture: civ.cultureId.asString,
+                    polity: civ.polity.asString,
+                    religion: civ.religionId.asString
+                )
+            }
+            let directCities = cities.map { c in
+                WorldMeta.City(
+                    id: c.id.asString,
+                    name: c.name.asString,
+                    x: Float(c.position.x.asNumber / sc),
+                    y: Float(c.position.y.asNumber / sc),
+                    province: provinceIndex[c.provinceId.asString] ?? -1
+                )
+            }
+            let directLabels = labelsJS.asArray.map { b in
+                WorldMeta.LabelBox(
+                    nation: b.nation.asInt,
+                    x: Float(b.x.asNumber),
+                    y: Float(b.y.asNumber),
+                    width: Float(b.width.asNumber),
+                    height: Float(b.height.asNumber),
+                    fontMax: Float(b.fontMax.asNumber),
+                    fontMin: Float(b.fontMin.asNumber),
+                    angle: b.angle.optionalNumber.map(Float.init),
+                    sx0: b.sx0.optionalNumber.map(Float.init),
+                    sy0: b.sy0.optionalNumber.map(Float.init),
+                    sx1: b.sx1.optionalNumber.map(Float.init),
+                    sy1: b.sy1.optionalNumber.map(Float.init),
+                    sx2: b.sx2.optionalNumber.map(Float.init),
+                    sy2: b.sy2.optionalNumber.map(Float.init)
+                )
+            }
+            let directEvents = eventSlice.map { e in
+                WorldMeta.Event(day: e.day.asInt, text: e.text.asString, reason: e.reason.asString)
+            }
+            let directMeta = WorldMeta(
+                format: "lieguoji-native-world",
+                version: 1,
+                seed: seed,
+                template: template,
+                grid: gridLabel,
+                provinces: directProvinces,
+                nations: directNations,
+                cities: directCities,
+                labels: directLabels,
+                events: directEvents,
+                parchment: WorldMeta.Rect(x: Float(parchX), y: Float(parchY), width: Float(pw), height: Float(ph)),
+                source: [:]
+            )
+            directWorld = try? WorldMap(binary: out, meta: directMeta)
         } else {
             directWorld = nil
         }
-        return (object([("bin", JS(out.base64EncodedString())), ("meta", meta)]), province, directWorld)
+        if deferBase64 && directWorld != nil {
+            return (.null, province, directWorld, out, meta)
+        }
+        return (object([("bin", JS(out.base64EncodedString())), ("meta", meta)]), province, directWorld, nil, meta)
+    }
+
+    /// 紧凑原生 labelGrid 元组（零 JS 盒装，直接灌入 `NativeEngine.labelGridCache`）。
+    public static func compactLabelGrid(_ g: TerrainGraph, elevations h: [Int], cells: [Int]) -> (cellsX: Int, points: [Double], cells: [Int]) {
+        var pts = [Double]()
+        pts.reserveCapacity(g.points.count * 2)
+        for p in g.points { pts.append(p.0); pts.append(p.1) }
+        var land = [Int]()
+        land.reserveCapacity(cells.count)
+        for i in cells.indices { land.append(h[i] >= 20 && cells[i] >= 0 ? cells[i] : -1) }
+        return (g.cellsX, pts, land)
+    }
+
+    static func labelGridJS(from compact: (cellsX: Int, points: [Double], cells: [Int])) -> JS {
+        let o = JS.object()
+        o.cellsX = JS(compact.cellsX)
+        o.points = .array(compact.points.map(JS.init))
+        o.cells = .array(compact.cells.map(JS.init))
+        return o
     }
 
     /// nativeWorld 的 labelGrid：格网列数、站点坐标与每格陆地辖区（海为 −1）。

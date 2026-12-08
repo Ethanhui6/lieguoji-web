@@ -16,6 +16,12 @@ enum CrashBreadcrumb {
     private(set) static var previousStage: String = ""
     private(set) static var previousTrail: String = ""
     private(set) static var previousException: String = ""
+    private(set) static var previousMemoryMB: Int = 0
+
+    private static var breadcrumbFileURL: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("lgj_last_breadcrumb.txt")
+    }
 
     static func install() {
         lock.lock()
@@ -26,6 +32,20 @@ enum CrashBreadcrumb {
         previousStage = d.string(forKey: stageKey) ?? ""
         previousTrail = d.string(forKey: trailKey) ?? ""
         previousException = d.string(forKey: excKey) ?? ""
+        // v38.9.2：Jetsam 强杀时 UserDefaults 可能来不及落盘，优先以原子小文件回补最后阶段与内存水位。
+        if let url = breadcrumbFileURL,
+           let raw = try? String(contentsOf: url, encoding: .utf8) {
+            let parts = raw.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "|")
+            if let fileStage = parts.first, !fileStage.isEmpty {
+                let s = String(fileStage)
+                if previousStage.isEmpty || s != previousStage {
+                    previousStage = s
+                }
+                if parts.count >= 2, let mb = Int(parts[1]) {
+                    previousMemoryMB = mb
+                }
+            }
+        }
         d.removeObject(forKey: excKey)
         NSSetUncaughtExceptionHandler { ex in
             let info = "\(ex.name.rawValue): \(ex.reason ?? "unknown")"
@@ -47,6 +67,11 @@ enum CrashBreadcrumb {
         let d = UserDefaults.standard
         d.set(stage, forKey: stageKey)
         d.set(joined, forKey: trailKey)
+        if let url = breadcrumbFileURL {
+            let safeStage = String(stage.prefix(72)).replacingOccurrences(of: "|", with: "_")
+            let line = "\(safeStage)|\(currentMemoryMB)|\(Int(Date().timeIntervalSince1970))"
+            try? Data(line.utf8).write(to: url, options: .atomic)
+        }
     }
 
     static var currentMemoryMB: Int {
@@ -84,7 +109,8 @@ enum CrashBreadcrumb {
             "本次轨迹：\(cur.isEmpty ? "无" : cur)"
         ]
         if !previousStage.isEmpty {
-            lines.append("上次末态：\(previousStage)")
+            let memNote = previousMemoryMB > 0 ? "（\(previousMemoryMB) MB）" : ""
+            lines.append("上次末态：\(previousStage)\(memNote)")
         }
         if !previousTrail.isEmpty {
             lines.append("上次轨迹：\(previousTrail)")

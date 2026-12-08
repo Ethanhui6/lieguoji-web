@@ -74,6 +74,35 @@ public final class NativeEngine {
     var armyViewCache: [String: ArmyViewCacheEntry] = [:]
     /// The statics' label grid as arrays (NativeView.labels; v14.0.0 同时保存 cellsX 以支持 LGST v2 二进制 labelGrid).
     var labelGridCache: (cellsX: Int, points: [Double], cells: [Int])?
+    /// v38.9.2：惰性 Base64 编码缓冲——建图首帧阶段不生成 24MB+ Base64 字符串，仅在存盘/重算气候/读取 `mapJSON` 时按需物化。
+    private var deferredMapBinary: Data?
+    private var deferredMapMeta: JS?
+    private var hasMapData: Bool { !statics.map.isNull || (deferredMapBinary != nil && deferredMapMeta != nil) }
+    private func materializeStaticsMapIfNeeded() {
+        guard statics.map.isNull, let bin = deferredMapBinary, let meta = deferredMapMeta else { return }
+        let obj = JS.object()
+        obj.bin = JS(bin.base64EncodedString())
+        obj.meta = meta
+        statics.map = obj
+        deferredMapBinary = nil
+        deferredMapMeta = nil
+    }
+    func attachBuiltMap(
+        directMap: WorldMap?,
+        labelGrid: (cellsX: Int, points: [Double], cells: [Int])?,
+        rawMapBinary: Data?,
+        rawMapMeta: JS?
+    ) {
+        self.directMap = directMap
+        if let labelGrid { self.labelGridCache = labelGrid }
+        if let rawMapBinary, let rawMapMeta, statics.map.isNull {
+            self.deferredMapBinary = rawMapBinary
+            self.deferredMapMeta = rawMapMeta
+        }
+        self.cachedStaticsHash = nil
+        self.cachedComputeStaticsCompressed = nil
+        self.cachedFullStaticsCompressed = nil
+    }
     /// v15.0.0：按国家增量缓存国名框与曲线中轴线（疆域易主时仅重算发生边界变化的 1–2 国，消除 60 国全图 BFS 重算！）。
     var nationLabelCache: (fit: Bool, cellsCount: Int, byGroup: [Int: (sig: UInt64, boxes: [JS])])?
     /// v26.0.0：引擎级无锁国界线色缓存（消除 gameState 每帧 60 次全局 NSLock 加解锁）。
@@ -203,13 +232,40 @@ public final class NativeEngine {
     init(run: JS) { self.run = run; statics = .object() }
     /// 纯 Swift 建好的新世界（NativeCreation.generate）。
     public convenience init(created world: NativeCreation.World) throws {
-        try self.init(created: world.run, statics: world.statics, travelGraph: world.travelGraph, directMap: world.directWorldMap)
+        try self.init(
+            created: world.run,
+            statics: world.statics,
+            travelGraph: world.travelGraph,
+            directMap: world.directWorldMap,
+            labelGrid: world.labelGrid,
+            rawMapBinary: world.rawMapBinary,
+            rawMapMeta: world.rawMapMeta
+        )
     }
     /// 建新世界：Swift 刚生成的整局与静态几何（NativeCreation）。
-    init(created run: JS, statics: JS, travelGraph: TravelGraph? = nil, directMap: WorldMap? = nil) throws {
+    init(
+        created run: JS,
+        statics: JS,
+        travelGraph: TravelGraph? = nil,
+        directMap: WorldMap? = nil,
+        labelGrid: (cellsX: Int, points: [Double], cells: [Int])? = nil,
+        rawMapBinary: Data? = nil,
+        rawMapMeta: JS? = nil
+    ) throws {
         self.run = run; self.statics = statics
         self.travelGraph = travelGraph
         self.directMap = directMap
+        self.labelGridCache = labelGrid
+        if statics.map.isNull, let rawMapBinary, let rawMapMeta {
+            self.deferredMapBinary = rawMapBinary
+            self.deferredMapMeta = rawMapMeta
+        }
+        UnitKinds.enabled = false
+        DeclarationEngine.temper = nil; DeclarationEngine.pact = nil; DeclarationEngine.opinionBias = nil; DeclarationEngine.stance = nil; ArmyAutonomy.temper = nil
+        try install()
+    }
+    /// v38.9.2：复用建世期已实例化的 `prebuiltEngine` 时，在主宿主 Actor 接管前重新绑定全局引擎表与行军图桥接。
+    public func reinstallGlobals() throws {
         UnitKinds.enabled = false
         DeclarationEngine.temper = nil; DeclarationEngine.pact = nil; DeclarationEngine.opinionBias = nil; DeclarationEngine.stance = nil; ArmyAutonomy.temper = nil
         try install()
@@ -234,10 +290,14 @@ public final class NativeEngine {
         RunWindow.afterOccupation = nil
     }
     /// The world map (`{bin, meta}` of the bridge) the statics carry, as JSON.
-    public var mapJSON: Data? { statics.map.isNull ? nil : statics.map.jsonData(reserveCapacity: 1_048_576) }
+    public var mapJSON: Data? {
+        materializeStaticsMapIfNeeded()
+        return statics.map.isNull ? nil : statics.map.jsonData(reserveCapacity: 1_048_576)
+    }
     /// 重算气候：同一片陆地按新的气候重画生物群系、群系色与河流（网页 engine.ts reclimate）；国家与规则不动。
     /// 新地图写回静态几何（存档带新地图），返回 `{bin, meta}` JSON。
     public func reclimate(_ x: CreationMap.Inputs, precipitation: Double, temperatureOffset: Double, north: Double, south: Double) throws -> Data {
+        materializeStaticsMapIfNeeded()
         guard !statics.map.isNull, let bin = Data(base64Encoded: statics.map.bin.asString) else { throw NativeEngineError.message("这局没有地图数据，无法重算气候。") }
         let meta = statics.map.meta
         let old = try WorldMap(binary: bin, meta: try JSONDecoder().decode(WorldMeta.self, from: meta.jsonData(reserveCapacity: 65_536)))
@@ -245,6 +305,8 @@ public final class NativeEngine {
         let built = CreationMap.build(x, run: run, elevations: old.elevation.map(Int.init), seed: meta.seed.optionalString ?? "", template: meta.template.optionalString ?? "")
         let map = JS.object(); map.bin = built.map.bin; map.meta = meta
         statics.map = map
+        deferredMapBinary = nil
+        deferredMapMeta = nil
         directMap = nil
         cachedStaticsHash = nil
         cachedComputeStaticsCompressed = nil
@@ -273,7 +335,11 @@ public final class NativeEngine {
     public func save() -> Data {
         // 紧凑 LGC2 实例不含 Base64 statics.travel，保留地图时输出完整 LGST v3，云端无图实例输出 LGST v2
         if statics.travel.isNull && travelGraph != nil {
-            return statics.map.isNull ? saveForCompute() : saveFullCompact()
+            return hasMapData ? saveFullCompact() : saveForCompute()
+        }
+        materializeStaticsMapIfNeeded()
+        if statics.labelGrid.isNull, let lg = labelGridCache {
+            statics.labelGrid = CreationMap.labelGridJS(from: lg)
         }
         let o = JS.object(); o.format = JS(Self.saveFormat); o.run = run; o.statics = statics
         return o.jsonData(reserveCapacity: 4_194_304)
@@ -284,7 +350,7 @@ public final class NativeEngine {
     /// - 后续每次自动存盘与暂停存盘仅序列化压缩 `run`（~1MB -> ~10ms），彻底告别 66MB 全量静态几何重复序列化与 LZ4 压缩卡顿；
     /// - `NativeEngine.init(world:)` 与 `replaceRun` 100% 透明兼容旧版 JSON / `LGJ v3` / `LGC2 v2` / `LGC2 v3`！
     public func saveCompressed() -> Data {
-        if statics.travel.isNull && travelGraph != nil && statics.map.isNull {
+        if statics.travel.isNull && travelGraph != nil && !hasMapData {
             return saveForCompute()
         }
         #if canImport(ObjectiveC)
@@ -309,7 +375,7 @@ public final class NativeEngine {
 
     /// 捕获完整本地压缩存档（`LGC2` + `LGST v3`）所需原始字节；无地图的纯云端精简实例返回 `nil`。
     public func captureCompactSaveSnapshot() -> CompactSaveSnapshot? {
-        if statics.travel.isNull && travelGraph != nil && statics.map.isNull {
+        if statics.travel.isNull && travelGraph != nil && !hasMapData {
             return nil
         }
         let hash = computeStaticsHash
@@ -394,7 +460,7 @@ public final class NativeEngine {
         embedStatics: Bool = true,
         staticsAlreadyOnDisk: Bool = false
     ) -> V4SaveSnapshot? {
-        if statics.travel.isNull && travelGraph != nil && statics.map.isNull {
+        if statics.travel.isNull && travelGraph != nil && !hasMapData {
             return nil
         }
         let hash = computeStaticsHash
@@ -563,6 +629,7 @@ public final class NativeEngine {
             rest[k] = v
         }
         let restJSON = rest.jsonData(reserveCapacity: 262_144)
+        if includeMap { materializeStaticsMapIfNeeded() }
         let mapData: Data = (includeMap && !statics.map.isNull) ? statics.map.jsonData(reserveCapacity: 1_048_576) : Data()
         let lgCap = lgTuple.map { 12 + $0.points.count * 4 + $0.cells.count * 4 } ?? 12
         let mapCap = includeMap ? (4 + mapData.count) : 0

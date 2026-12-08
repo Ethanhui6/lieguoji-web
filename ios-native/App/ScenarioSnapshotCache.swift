@@ -51,7 +51,8 @@ enum ScenarioSnapshotCache {
         scenario: HistoricalScenario,
         tier: MapResolutionTier,
         rebelMode: String?,
-        relations: String
+        relations: String,
+        hotPackFingerprint: String = ""
     ) -> String? {
         guard scenario.customHeightsBase64 == nil,
               scenario.customProvinceCells == nil,
@@ -61,7 +62,8 @@ enum ScenarioSnapshotCache {
         let control = scenario.eventControl ?? "historical"
         let rebel = rebelMode ?? scenario.rebelMode ?? "historical"
         let gran = scenario.provinceGranularity ?? NativeHost.selectedProvinceGranularity.rawValue
-        let raw = "\(schemaVersion)|\(contentPackFingerprint)|\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(scenario.provinceCount)|\(tier.rawValue)|\(gran)|\(route)|\(control)|\(rebel)|\(relations)"
+        let fpPart = hotPackFingerprint.isEmpty ? "" : "|\(hotPackFingerprint)"
+        let raw = "\(schemaVersion)|\(contentPackFingerprint)\(fpPart)|\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(scenario.provinceCount)|\(tier.rawValue)|\(gran)|\(route)|\(control)|\(rebel)|\(relations)"
         // FNV-1a 64-bit 安全文件名摘要，彻底消除特殊字符或过长路径隐患
         var h: UInt64 = 14695981039346656037
         for b in raw.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }

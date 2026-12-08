@@ -40,7 +40,7 @@ public struct SeaGraph: @unchecked Sendable {
     static func mid(_ a: TravelPoint, _ b: TravelPoint) -> TravelPoint { TravelPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2) }
     static func point(_ v: JS) -> TravelPoint { TravelPoint(x: v.x.asNumber, y: v.y.asNumber) }
 
-    public init(_ d: TerrainDocument, elevations: [Int], provinces: [JS], blockedRegion: HistoricalRegion? = nil) {
+    public init(_ d: TerrainDocument, elevations: [Int], provinces: [JS], blockedRegion: HistoricalRegion? = nil, cancelFlag: CancellationFlag? = nil) {
         let f = Native.fr, scale = 1000 / max(d.width, d.height)
         let pts = d.points.map { TravelPoint(x: f($0.0), y: f($0.1)) }, h = elevations.map { f(Double($0)) }
         var nodes = [Int: SeaNode](), order = [Int]()
@@ -57,6 +57,10 @@ public struct SeaGraph: @unchecked Sendable {
         let tr = d.triangles
         var off = 0
         while off < tr.count {
+            if let cf = cancelFlag, ((off / 3) & 1023) == 0, cf.isCancelled {
+                self.order = []; self.nodes = [:]; self.ports = []; self.blockedSeaIds = []
+                return
+            }
             let ids = [tr[off], tr[off + 1], tr[off + 2]], id = off / 3
             var ring = [(p: TravelPoint, shore: Bool)]()
             for i in 0..<3 {
@@ -115,15 +119,36 @@ public struct SeaGraph: @unchecked Sendable {
     }
 
     /// buildHarbors46 for 'capital-neighbor-v1' / 'capital-neighbor-v2'.
-    public func harbors(_ d: TerrainDocument, provinces: [JS], cities: [JS], method: String) -> [HarborSite] {
+    public func harbors(_ d: TerrainDocument, provinces: [JS], cities: [JS], method: String, cancelFlag: CancellationFlag? = nil) -> [HarborSite] {
         let f = Native.fr, scale = 1000 / max(d.width, d.height), tr = d.triangles, n = d.points.count
-        var faces = [[TravelPoint]](), owners = [Int: Int](), near = [Set<Int>](), uses = [Int: Int]()
+        let triCount = tr.count / 3
+        var faces = [[TravelPoint]](); faces.reserveCapacity(triCount)
+        var faceBoxes = [(minX: Double, minY: Double, maxX: Double, maxY: Double)](); faceBoxes.reserveCapacity(triCount)
+        var gMinX = Double.infinity, gMinY = Double.infinity, gMaxX = -Double.infinity, gMaxY = -Double.infinity
+        var owners = [Int: Int](), near = [Set<Int>](), uses = [Int: Int]()
+        near.reserveCapacity(triCount)
         var off = 0
         while off < tr.count {
-            let id = off / 3, ids = [tr[off], tr[off + 1], tr[off + 2]]
-            faces.append(ids.map { TravelPoint(x: f(d.points[$0].0) * scale, y: f(d.points[$0].1) * scale) }); near.append([id])
-            for j in 0..<3 { let a = ids[j], b = ids[(j + 1) % 3], k = min(a, b) * n + max(a, b); uses[k, default: 0] += 1
-                if let other = owners[k] { near[id].insert(other); near[other].insert(id) } else { owners[k] = id } }
+            let id = off / 3
+            if let cf = cancelFlag, (id & 1023) == 0, cf.isCancelled { return [] }
+            let i0 = tr[off], i1 = tr[off + 1], i2 = tr[off + 2]
+            let p0 = TravelPoint(x: f(d.points[i0].0) * scale, y: f(d.points[i0].1) * scale)
+            let p1 = TravelPoint(x: f(d.points[i1].0) * scale, y: f(d.points[i1].1) * scale)
+            let p2 = TravelPoint(x: f(d.points[i2].0) * scale, y: f(d.points[i2].1) * scale)
+            faces.append([p0, p1, p2]); near.append([id])
+            let pad = 1e-5
+            let bx0 = min(p0.x, min(p1.x, p2.x)) - pad, bx1 = max(p0.x, max(p1.x, p2.x)) + pad
+            let by0 = min(p0.y, min(p1.y, p2.y)) - pad, by1 = max(p0.y, max(p1.y, p2.y)) + pad
+            faceBoxes.append((bx0, by0, bx1, by1))
+            if bx0 < gMinX { gMinX = bx0 }; if bx1 > gMaxX { gMaxX = bx1 }
+            if by0 < gMinY { gMinY = by0 }; if by1 > gMaxY { gMaxY = by1 }
+            let ids = (i0, i1, i2)
+            for j in 0..<3 {
+                let a = j == 0 ? ids.0 : (j == 1 ? ids.1 : ids.2)
+                let b = j == 0 ? ids.1 : (j == 1 ? ids.2 : ids.0)
+                let k = min(a, b) * n + max(a, b); uses[k, default: 0] += 1
+                if let other = owners[k] { near[id].insert(other); near[other].insert(id) } else { owners[k] = id }
+            }
             off += 3
         }
         let v2 = method == "capital-neighbor-v2"
@@ -141,16 +166,40 @@ public struct SeaGraph: @unchecked Sendable {
         var coasts = [String: [(node: Int, shore: TravelPoint)]](), sizes = [Int: Int]()
         for id in order { let nd = nodes[id]!; sizes[nd.component, default: 0] += 1
             for i in 0..<nd.polygon.count { let a = nd.polygon[i], b = nd.polygon[(i + 1) % nd.polygon.count]; if let o = shoreOwners[EdgeKey(a, b)] { coasts[o, default: []].append((id, SeaGraph.mid(a, b))) } } }
+        @inline(__always)
         func inside(_ p: TravelPoint, _ ring: [TravelPoint]) -> Bool {
-            let s = (0..<3).map { i -> Double in let a = ring[i], b = ring[(i + 1) % 3]; return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) }
-            return s.allSatisfy { $0 >= -1e-8 } || s.allSatisfy { $0 <= 1e-8 }
+            let a = ring[0], b = ring[1], c = ring[2]
+            let s0 = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+            let s1 = (c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x)
+            let s2 = (a.x - c.x) * (p.y - c.y) - (a.y - c.y) * (p.x - c.x)
+            return (s0 >= -1e-8 && s1 >= -1e-8 && s2 >= -1e-8) || (s0 <= 1e-8 && s1 <= 1e-8 && s2 <= 1e-8)
+        }
+        let faceGrid = UniformGrid2D(
+            boxes: faceBoxes,
+            minX: gMinX.isFinite ? gMinX : 0,
+            minY: gMinY.isFinite ? gMinY : 0,
+            maxX: gMaxX.isFinite ? gMaxX : 1000,
+            maxY: gMaxY.isFinite ? gMaxY : 1000
+        )
+        var firstCityByProvince = [String: JS](minimumCapacity: cities.count)
+        for c in cities {
+            let cpid = c.provinceId.asString
+            if firstCityByProvince[cpid] == nil { firstCityByProvince[cpid] = c }
         }
         var sites = [HarborSite]()
-        for province in provinces {
+        for (pIdx, province) in provinces.enumerated() {
+            if let cf = cancelFlag, (pIdx & 1023) == 0, cf.isCancelled { return [] }
             let pid = province.id.asString
-            guard let city = cities.first(where: { $0.provinceId.asString == pid }) else { continue }
+            guard let city = firstCityByProvince[pid] else { continue }
             let pos = SeaGraph.point(city.position)
-            guard let cell = faces.firstIndex(where: { inside(pos, $0) }) else { continue }
+            var matchedCell = -1
+            faceGrid.forEachInCell(x: pos.x, y: pos.y) { fi in
+                if (matchedCell < 0 || fi < matchedCell) && inside(pos, faces[fi]) {
+                    matchedCell = fi
+                }
+            }
+            guard matchedCell >= 0 else { continue }
+            let cell = matchedCell
             let candidates = (coasts[pid] ?? []).filter { near[cell].contains($0.node) && open($0.node) && (sizes[nodes[$0.node]!.component] ?? 0) >= 20 }
             guard let first = candidates.first else { continue }
             let component = nodes[first.node]!.component

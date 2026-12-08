@@ -32,6 +32,9 @@ struct HotPackManifest: Codable, Equatable, Sendable {
     let updatedAt: Double
     let modules: [HotPackModule]
     let files: [HotPackFile]
+    /// Wave 2 预留：热更包最低 App 版本与数据结构版本（v7 缺省为 nil，向前兼容）。
+    var minAppVersion: String? = nil
+    var schemaVersion: Int? = nil
 }
 
 /// 可热更精选剧本模型（服务器随时下发新剧本，免换包直接出现在「新世界 › 精选剧本」）
@@ -134,6 +137,47 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             return bundled
         }
         return downloadedAtlasDirectoryURL()
+    }
+
+    /// v38.9.2：计算当前活跃分辨率档位对应的 GIS/热更底图元数据指纹（仅 stat 大小与修改时间，<0.2ms），
+    /// 供 `ScenarioSnapshotCache` 在热更包升级或替换后自动失效旧快照。
+    nonisolated static func activeGISFingerprint(for tier: MapResolutionTier) -> String {
+        let fm = FileManager.default
+        let hdDir = rootURL.appendingPathComponent("HDMeshes", isDirectory: true)
+        var urls: [URL] = []
+        if let atlas = bestAtlasDirectoryURL() {
+            urls.append(atlas.appendingPathComponent("basemaps.bin"))
+            urls.append(atlas.appendingPathComponent("scenarios_gis.bin"))
+            urls.append(atlas.appendingPathComponent("ne10m_hydro.bin"))
+        }
+        switch tier {
+        case .standard20K:
+            break
+        case .high60K:
+            urls.append(hdDir.appendingPathComponent("basemaps_60k.bin"))
+            urls.append(hdDir.appendingPathComponent("scenarios_gis_60k.bin"))
+            urls.append(hdDir.appendingPathComponent("60k/doc60k.bin"))
+        case .ultra120K:
+            urls.append(hdDir.appendingPathComponent("basemaps_120k.bin"))
+            urls.append(hdDir.appendingPathComponent("scenarios_gis_120k.bin"))
+            urls.append(hdDir.appendingPathComponent("120k/doc120k.bin"))
+        }
+        var h: UInt64 = 14695981039346656037
+        func mix(_ s: String) {
+            for b in s.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        }
+        let packVer = UserDefaults.standard.integer(forKey: "hotpack.installedVersion")
+        mix("hp:\(packVer)|tier:\(tier.rawValue)")
+        for u in urls {
+            if let attrs = try? fm.attributesOfItem(atPath: u.path) {
+                let sz = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+                let mt = Int64((attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
+                mix("|\(u.lastPathComponent):\(sz):\(mt)")
+            } else {
+                mix("|\(u.lastPathComponent):0")
+            }
+        }
+        return String(h, radix: 16)
     }
 
     nonisolated private static func atomicWrite(_ data: Data, to dst: URL) throws {
@@ -1714,16 +1758,17 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             } else {
                 MapTileStreamer.shared.clearGPUCache()
             }
+            let activeTier = NativeHost.selectedResolutionTier
             if let atlasURL = atlasFallback {
-                HistoricalBasemaps.loadAtlasDirectory(atlasURL)
+                HistoricalBasemaps.loadAtlasDirectory(atlasURL, forTier: activeTier)
             }
             let hdMeshDir = root.appendingPathComponent("HDMeshes", isDirectory: true)
             if fm.fileExists(atPath: hdMeshDir.path) {
-                HistoricalBasemaps.loadAtlasDirectory(hdMeshDir)
+                HistoricalBasemaps.loadAtlasDirectory(hdMeshDir, forTier: activeTier)
             }
             let encDir = root.appendingPathComponent("Encyclopedia", isDirectory: true)
             if allowEncyclopedia && fm.fileExists(atPath: encDir.path) {
-                HistoricalBasemaps.loadAtlasDirectory(encDir)
+                HistoricalBasemaps.loadAtlasDirectory(encDir, forTier: activeTier)
             }
             let erasDir = root.appendingPathComponent("Eras45", isDirectory: true)
             if fm.fileExists(atPath: erasDir.path) {

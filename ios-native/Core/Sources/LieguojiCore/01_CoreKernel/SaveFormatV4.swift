@@ -27,6 +27,7 @@ public enum SaveFormatV4 {
         public let isAutosave: Bool
         public let hasEmbeddedStatics: Bool
         public let hasThumbnail: Bool
+        // WAVE2-RESERVE: `public let topologyRevision: Int?`（Wave 1 保持 LGC4 v1 二进制头 100% 不变，Wave 2 切离线固定省界时按可选字段向后兼容扩展）
 
         public init(
             worldId: String,

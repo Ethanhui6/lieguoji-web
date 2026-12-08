@@ -358,12 +358,24 @@ public enum MapLayers {
         }
         // 避开主要城池中心，免得高山或密林遮挡王都城圈与城名
         let cityPts: [(Float, Float)] = map.meta.cities.map { ($0.x, $0.y) }
+        let cityGrid = UniformGrid2D(
+            points: cityPts.map { (Double($0.0), Double($0.1)) },
+            minX: 0, minY: 0,
+            maxX: Double(max(1, map.width)), maxY: Double(max(1, map.height)),
+            targetCellCount: max(64, cityPts.count)
+        )
         func nearCity(_ x: Float, _ y: Float, _ r2: Float) -> Bool {
-            for c in cityPts {
+            if cityPts.isEmpty { return false }
+            let r = Double(r2.squareRoot())
+            let xd = Double(x), yd = Double(y)
+            var hit = false
+            cityGrid.forEachInBox(minX: xd - r, minY: yd - r, maxX: xd + r, maxY: yd + r) { idx in
+                if hit { return }
+                let c = cityPts[idx]
                 let dx = x - c.0, dy = y - c.1
-                if dx * dx + dy * dy < r2 { return true }
+                if dx * dx + dy * dy < r2 { hit = true }
             }
-            return false
+            return hit
         }
         func gridKey(_ x: Float, _ y: Float, _ step: Float) -> Int64 {
             Int64(floor(x / step)) << 32 | Int64(Int32(floor(y / step))) & 0xFFFF_FFFF
@@ -455,12 +467,24 @@ public enum MapLayers {
             if map.elevation[a] < WorldMap.seaLevel { touchesSea[b] = true }
         }
         let cityPts: [(Float, Float)] = map.meta.cities.map { ($0.x, $0.y) }
+        let cityGrid = UniformGrid2D(
+            points: cityPts.map { (Double($0.0), Double($0.1)) },
+            minX: 0, minY: 0,
+            maxX: Double(max(1, map.width)), maxY: Double(max(1, map.height)),
+            targetCellCount: max(64, cityPts.count)
+        )
         func nearCity(_ x: Float, _ y: Float, _ r2: Float) -> Bool {
-            for c in cityPts {
+            if cityPts.isEmpty { return false }
+            let r = Double(r2.squareRoot())
+            let xd = Double(x), yd = Double(y)
+            var hit = false
+            cityGrid.forEachInBox(minX: xd - r, minY: yd - r, maxX: xd + r, maxY: yd + r) { idx in
+                if hit { return }
+                let c = cityPts[idx]
                 let dx = x - c.0, dy = y - c.1
-                if dx * dx + dy * dy < r2 { return true }
+                if dx * dx + dy * dy < r2 { hit = true }
             }
-            return false
+            return hit
         }
         func gridKey(_ x: Float, _ y: Float, _ step: Float) -> Int64 {
             Int64(floor(x / step)) << 32 | Int64(Int32(floor(y / step))) & 0xFFFF_FFFF
@@ -1423,10 +1447,18 @@ public enum MapLayers {
             + map.meta.provinces.map { String($0.nation) }.joined(separator: ",") + "|" + map.meta.nations.map(\.line).joined(separator: ",")
     }
     public static func prepare(_ map: WorldMap) -> Prepared {
+        // swiftlint:disable:next force_try
+        return try! prepare(map, cancelFlag: nil)
+    }
+
+    public static func prepare(_ map: WorldMap, cancelFlag: CancellationFlag?) throws -> Prepared {
+        try cancelFlag?.throwIfCancelled()
         let k = key(map)
         // 先单次预热共享边界与海岸拓扑缓存，避免多线程竞态重复构建
         _ = boundaries(map)
+        try cancelFlag?.throwIfCancelled()
         _ = cachedCoasts(map)
+        try cancelFlag?.throwIfCancelled()
         #if canImport(Darwin)
         let lock = NSLock()
         var pLines: [Float] = []
@@ -1441,6 +1473,7 @@ public enum MapLayers {
         var riv: [Float] = []
         var frame: [Float] = []
         DispatchQueue.concurrentPerform(iterations: 11) { idx in
+            if cancelFlag?.isCancelled == true { return }
             switch idx {
             case 0:
                 let v = provinceLines(map).vertices
@@ -1477,22 +1510,34 @@ public enum MapLayers {
                 lock.lock(); frontiersSdf = v; lock.unlock()
             }
         }
+        try cancelFlag?.throwIfCancelled()
         return Prepared(key: k, provinceLines: pLines, relief: rel, outlines: [], icons: ico, sdfCoasts: coastsSdf, sdfFrontiers: frontiersSdf, ornaments: orn, fine: fin, sea: seaMask, reveal: rev, rivers: riv, scrollFrame: frame)
         #else
+        let pLines = provinceLines(map).vertices; try cancelFlag?.throwIfCancelled()
+        let rel = relief(map).vertices; try cancelFlag?.throwIfCancelled()
+        let ico = cityIcons(map).vertices; try cancelFlag?.throwIfCancelled()
+        let coastsSdf = sdfCoastOutlines(map).vertices; try cancelFlag?.throwIfCancelled()
+        let frontiersSdf = sdfFrontierOutlines(map).vertices; try cancelFlag?.throwIfCancelled()
+        let orn = ornaments(map).vertices; try cancelFlag?.throwIfCancelled()
+        let fin = fineDetail(map).vertices; try cancelFlag?.throwIfCancelled()
+        let seaMask = waterlines(map); try cancelFlag?.throwIfCancelled()
+        let rev = revealFields(map); try cancelFlag?.throwIfCancelled()
+        let riv = map.rivers.isEmpty ? [] : stylizedRiverMesh(from: map.rivers); try cancelFlag?.throwIfCancelled()
+        let frame = scrollFrame(width: map.width, height: map.height).vertices
         return Prepared(
             key: k,
-            provinceLines: provinceLines(map).vertices,
-            relief: relief(map).vertices,
+            provinceLines: pLines,
+            relief: rel,
             outlines: [],
-            icons: cityIcons(map).vertices,
-            sdfCoasts: sdfCoastOutlines(map).vertices,
-            sdfFrontiers: sdfFrontierOutlines(map).vertices,
-            ornaments: ornaments(map).vertices,
-            fine: fineDetail(map).vertices,
-            sea: waterlines(map),
-            reveal: revealFields(map),
-            rivers: map.rivers.isEmpty ? [] : stylizedRiverMesh(from: map.rivers),
-            scrollFrame: scrollFrame(width: map.width, height: map.height).vertices
+            icons: ico,
+            sdfCoasts: coastsSdf,
+            sdfFrontiers: frontiersSdf,
+            ornaments: orn,
+            fine: fin,
+            sea: seaMask,
+            reveal: rev,
+            rivers: riv,
+            scrollFrame: frame
         )
         #endif
     }

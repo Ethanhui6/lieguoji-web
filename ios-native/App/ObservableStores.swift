@@ -89,6 +89,13 @@ final class LaunchStore {
     var backdrop: GameModel.LaunchingBackdrop? = nil
     var note: String = ""
     var foundingStage: Int = 0
+    /// v38.9.2：细粒度 6 阶段进度、单调启动令牌与档位/起始时间（供取消隔离与慢加载降级提示使用）。
+    var activeToken: UInt64 = 0
+    var stageIndex: Int = 0
+    var stageTotal: Int = CreationProgress.totalStages
+    var stageCode: String = ""
+    var currentTier: MapResolutionTier = .standard20K
+    var startedAt: Date? = nil
     var launchInFlight: Bool = false
     /// v24.0.0 双阶段入局：地图在后台就绪后允许玩家先细览副本导览，点击「启卷展图」再展开经典生宣墨晕动画。
     var readyToEnter: Bool = false
@@ -96,10 +103,15 @@ final class LaunchStore {
     var autoCountdown: Int = 0
     var briefingPinned: Bool = false
 
-    func reset() {
+    func reset(expectedToken: UInt64? = nil) {
+        if let expectedToken, activeToken != expectedToken { return }
         backdrop = nil
         note = ""
         foundingStage = 0
+        stageIndex = 0
+        stageTotal = CreationProgress.totalStages
+        stageCode = ""
+        startedAt = nil
         launchInFlight = false
         readyToEnter = false
         revealStarted = false

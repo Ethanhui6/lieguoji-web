@@ -119,8 +119,14 @@ public struct WorldMeta: Codable, Sendable {
             self.sx0 = sx0; self.sy0 = sy0; self.sx1 = sx1; self.sy1 = sy1; self.sx2 = sx2; self.sy2 = sy2
         }
     }
-    public struct Event: Codable, Sendable { public let day: Int; public let text: String; public let reason: String }
-    public struct Rect: Codable, Sendable { public let x: Float; public let y: Float; public let width: Float; public let height: Float }
+    public struct Event: Codable, Sendable {
+        public let day: Int; public let text: String; public let reason: String
+        public init(day: Int, text: String, reason: String) { self.day = day; self.text = text; self.reason = reason }
+    }
+    public struct Rect: Codable, Sendable {
+        public let x: Float; public let y: Float; public let width: Float; public let height: Float
+        public init(x: Float, y: Float, width: Float, height: Float) { self.x = x; self.y = y; self.width = width; self.height = height }
+    }
     public struct City: Codable, Sendable { public let id: String; public var name: String; public let x: Float; public let y: Float; public let province: Int
         public init(id: String, name: String, x: Float, y: Float, province: Int) { self.id = id; self.name = name; self.x = x; self.y = y; self.province = province } }
     public let format: String
@@ -147,6 +153,31 @@ public struct WorldMeta: Codable, Sendable {
     /// Where the parchment texture lies over the map (originalParchmentRect).
     public let parchment: Rect
     public let source: [String: String]?
+
+    public init(
+        format: String,
+        version: Int,
+        seed: String,
+        template: String,
+        grid: String,
+        provinces: [Province],
+        nations: [Nation],
+        cities: [City],
+        labels: [LabelBox],
+        events: [Event],
+        economy: EconomyStart? = nil,
+        monthly: [MonthlyStart]? = nil,
+        travel: TravelStart? = nil,
+        diplomacy: DiplomacyStart? = nil,
+        armyAi: ArmyAIStart? = nil,
+        parchment: Rect,
+        source: [String: String]? = nil
+    ) {
+        self.format = format; self.version = version; self.seed = seed; self.template = template; self.grid = grid
+        self.provinces = provinces; self.nations = nations; self.cities = cities; self.labels = labels
+        self.events = events; self.economy = economy; self.monthly = monthly; self.travel = travel
+        self.diplomacy = diplomacy; self.armyAi = armyAi; self.parchment = parchment; self.source = source
+    }
 }
 
 struct ByteReader {

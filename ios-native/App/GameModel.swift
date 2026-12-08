@@ -38,6 +38,9 @@ import LieguojiCore
     let bannerToast = BannerToastStore()
     let mapOverlay = MapOverlayStore()
     private var launchTask: Task<Void, Never>?
+    private var activeCancelFlag: CancellationFlag?
+    private var nextLaunchToken: UInt64 = 0
+    private(set) var lastAttemptedNewWorld: NewWorld?
     private var publishGeneration: UInt64 = 0
 
     private(set) var state: GameState? {
@@ -948,7 +951,14 @@ import LieguojiCore
     func autoConnect() {
         ensureCloudConnectedNow()
     }
+    struct LaunchFailureContext {
+        let tier: MapResolutionTier
+        let stageCode: String
+        let message: String
+        let options: NewWorld
+    }
     @Published var failure: String?
+    @Published var lastLaunchFailure: LaunchFailureContext?
     var generationNote: String {
         get { launchStore.note }
         set { if launchStore.note != newValue { launchStore.note = newValue } }
@@ -1297,7 +1307,10 @@ import LieguojiCore
         made.customProvinces = ed.customProvinceCells
         if let layout = ed.layout, let seeds = layout["seeds"], let owners = layout["owners"] { made.layout = (seeds, owners); made.count = seeds.count }
         do {
-            let founded = try await found(made, webOptions: text, epoch: epoch)
+            activeCancelFlag?.cancel()
+            let editorCancel = CancellationFlag()
+            activeCancelFlag = editorCancel
+            let founded = try await found(made, webOptions: text, epoch: epoch, cancelFlag: editorCancel)
             guard epoch == worldEpoch else { return }
             let world: WorldMap
             switch founded {
@@ -1340,25 +1353,45 @@ import LieguojiCore
     func checkWorld(_ epoch: Int) throws {
         guard epoch == worldEpoch else { throw CancellationError() }
     }
-    /// v16.2.0 由 GameModel 统一托管开局协程，彻底修复 TitleView.onDisappear 误杀刚触发的剧本加载任务，并防快速连点重入。
+    /// v16.2.0 / v38.9.2 由 GameModel 统一托管开局协程，绑定单调 `launchToken`，杜绝旧任务退出误清新一轮 `launchInFlight`。
     func launchNewWorld(_ options: NewWorld) {
         guard !launchStore.launchInFlight else { return }
+        nextLaunchToken &+= 1
+        let token = nextLaunchToken
+        launchStore.activeToken = token
         launchStore.launchInFlight = true
+        launchStore.currentTier = NativeHost.selectedResolutionTier
+        launchStore.startedAt = Date()
         prepareLaunch(for: options)
+        activeCancelFlag?.cancel()
         launchTask?.cancel()
         launchTask = Task { @MainActor [weak self] in
-            defer { self?.launchStore.launchInFlight = false }
+            defer {
+                if let self, self.launchStore.activeToken == token {
+                    self.launchStore.launchInFlight = false
+                }
+            }
             await self?.generate(options)
         }
     }
 
     func launchHistoricalScenario(_ scenario: HistoricalScenario, preview: UIImage? = nil) {
         guard !launchStore.launchInFlight else { return }
+        nextLaunchToken &+= 1
+        let token = nextLaunchToken
+        launchStore.activeToken = token
         launchStore.launchInFlight = true
+        launchStore.currentTier = NativeHost.selectedResolutionTier
+        launchStore.startedAt = Date()
         prepareLaunch(forScenario: scenario, preview: preview)
+        activeCancelFlag?.cancel()
         launchTask?.cancel()
         launchTask = Task { @MainActor [weak self] in
-            defer { self?.launchStore.launchInFlight = false }
+            defer {
+                if let self, self.launchStore.activeToken == token {
+                    self.launchStore.launchInFlight = false
+                }
+            }
             await self?.generateHistorical(scenario, preview: preview)
         }
     }
@@ -1391,12 +1424,18 @@ import LieguojiCore
 
     /// 放弃: the founding is abandoned, the busy engine replaced, and the title comes back.
     func cancelGeneration() {
+        CrashBreadcrumb.mark("gen.cancel")
         releaseBriefingContinuation()
+        nextLaunchToken &+= 1
+        launchStore.activeToken = nextLaunchToken
         worldEpoch &+= 1
         publishGeneration &+= 1
         publishPending = false
+        activeCancelFlag?.cancel()
+        activeCancelFlag = nil
         launchTask?.cancel()
         launchTask = nil
+        MapRenderer.prepared = nil
         launchStore.reset()
         hudClock.reset()
         pendingHistoricalModal = nil
@@ -1408,12 +1447,19 @@ import LieguojiCore
     }
     private func toTitle() {
         releaseBriefingContinuation()
+        MapRenderer.prepared = nil
         launchStore.reset()
         pendingHistoricalModal = nil
         eventModalMinimized = false
         controller.modalOpen = false
         controller.interactive = false; controller.drifting = true; controller.reveal = 1
         phase = .title
+        if map == nil && !ShotTour.on {
+            Task { @MainActor [weak self] in
+                guard let self, self.phase == .title, self.map == nil else { return }
+                await self.loadBackdrop()
+            }
+        }
     }
 
     /// A fresh random world for the title backdrop, generated on the device by the Swift ports.
@@ -1644,10 +1690,16 @@ import LieguojiCore
     /// 新世界由 Swift 本机一次性建成，并在开卷动画前就启用本作规则（名号多样与国色分明），
     /// 令开卷阶段浮现的每一处版图色块、国号与疆界和进入推演后完全一致，彻底杜绝生成途中变名变色。
     func generate(_ options: NewWorld) async {
-        CrashBreadcrumb.mark("gen.start.\(options.template)")
+        let activeTier = NativeHost.selectedResolutionTier
+        CrashBreadcrumb.mark("gen.start.\(options.historicalScenario?.id ?? options.template).\(activeTier.rawValue)")
         pause(saving: false, fetchFullState: false)
         releaseBriefingContinuation()
         failure = nil
+        lastLaunchFailure = nil
+        lastAttemptedNewWorld = options
+        activeCancelFlag?.cancel()
+        let cancelFlag = CancellationFlag()
+        activeCancelFlag = cancelFlag
         pendingHistoricalModal = nil
         eventModalMinimized = false
         wasPlayingBeforeModal = false
@@ -1660,10 +1712,16 @@ import LieguojiCore
         launchStore.revealStarted = false
         launchStore.briefingPinned = false
         launchStore.autoCountdown = 0
+        launchStore.currentTier = activeTier
+        launchStore.stageIndex = 0
+        launchStore.stageTotal = CreationProgress.totalStages
+        launchStore.stageCode = CreationProgress.loadInputs.code
+        if launchStore.startedAt == nil { launchStore.startedAt = Date() }
         worldEpoch &+= 1
         let epoch = worldEpoch
         controller.foundingStage = 0
-        generationNote = "正在生成地形"
+        launchStore.foundingStage = 0
+        generationNote = CreationProgress.loadInputs.note
         controller.drifting = false
         controller.reveal = 0
         controller.armies = []
@@ -1691,15 +1749,24 @@ import LieguojiCore
             EventScrollImageCache.prewarm(keys: upcomingIllustrations)
         }
         phase = .founding
+        // v38.9.2：进入 120K 史诗冷建图前先释放标题页 20K 背景底图与预览输入，压低真机内存峰值。
+        if activeTier == .ultra120K && state == nil && launchingBackdrop != nil {
+            MapRenderer.prepared = nil
+            controller.world = nil
+            map = nil
+            previewInputs = nil
+        }
         let seed = options.seed.isEmpty ? String(UInt32.random(in: 0...UInt32.max)) : options.seed
-        // v16.3.0 官方历史剧本 LZFSE 磁盘快照秒载快路径：命中本地快照跳过 100% 地形网格生成、4200 城投影匹配与路网构建（加载耗时直降 ≥80%）！
+        // v16.3.0 / v38.9.2 官方历史剧本 LZFSE 磁盘快照秒载快路径（附带热更包 GIS 指纹，热更升级后自动失效旧快照）。
         let scenarioCacheKey: String? = {
             guard options.seed.isEmpty, let sc = options.historicalScenario else { return nil }
+            let fp = HotPackManager.activeGISFingerprint(for: activeTier)
             return ScenarioSnapshotCache.cacheKey(
                 scenario: sc,
-                tier: NativeHost.selectedResolutionTier,
+                tier: activeTier,
                 rebelMode: options.rebelMode,
-                relations: options.relations
+                relations: options.relations,
+                hotPackFingerprint: fp
             )
         }()
         do {
@@ -1750,7 +1817,8 @@ import LieguojiCore
                                 if i < w.meta.nations.count { w.meta.nations[i] = entry } else { w.meta.nations.append(entry) }
                             }
                             if let labels = st.labels { w.meta.labels = labels }
-                            return (w, st, MapLayers.prepare(w))
+                            try cancelFlag.throwIfCancelled()
+                            return (w, st, try MapLayers.prepare(w, cancelFlag: cancelFlag))
                         }
                     }.value
                     try checkWorld(epoch)
@@ -1771,7 +1839,7 @@ import LieguojiCore
                     world = loaded.0
                     loadedFromScenarioCache = true
                 } else {
-                let founded = try await found(made, webOptions: text, epoch: epoch)
+                let founded = try await found(made, webOptions: text, epoch: epoch, tier: activeTier, cancelFlag: cancelFlag)
                 guard epoch == worldEpoch else { return }
                 CrashBreadcrumb.mark("gen.founded")
                 switch founded {
@@ -1779,7 +1847,7 @@ import LieguojiCore
                     MapLabelsView.clearImages()
                     BundleArt.clearCache()
                     InkPlayerHostView.clearCache()
-                    let loaded = try await decodeFinalNative(created, epoch: epoch, prepareLayers: true, rebelMode: options.rebelMode)
+                    let loaded = try await decodeFinalNative(created, epoch: epoch, prepareLayers: true, rebelMode: options.rebelMode, cancelFlag: cancelFlag)
                     guard epoch == worldEpoch else { return }
                     CrashBreadcrumb.mark("gen.decoded")
                     if let layers = loaded.layers { MapRenderer.prepared = layers }
@@ -1870,6 +1938,7 @@ import LieguojiCore
             }
             await rise(epoch)
             guard epoch == worldEpoch else { return }
+            if activeCancelFlag === cancelFlag { activeCancelFlag = nil }
             CrashBreadcrumb.mark("play.enter")
             generationNote = ""
             launchingBackdrop = nil
@@ -1914,9 +1983,18 @@ import LieguojiCore
                 CrashBreadcrumb.mark("play.autosave")
             }
         } catch {
+            if activeCancelFlag === cancelFlag { activeCancelFlag = nil }
+            MapRenderer.prepared = nil
             guard epoch == worldEpoch else { return }
-            CrashBreadcrumb.mark("gen.error")
-            failure = error.localizedDescription
+            if error is CancellationError || cancelFlag.isCancelled {
+                toTitle()
+                return
+            }
+            let failedStage = launchStore.stageCode.isEmpty ? "unknown" : launchStore.stageCode
+            CrashBreadcrumb.mark("gen.error.\(failedStage)")
+            let msg = error.localizedDescription
+            lastLaunchFailure = LaunchFailureContext(tier: activeTier, stageCode: failedStage, message: msg, options: options)
+            failure = msg
             toTitle()
         }
     }
@@ -2068,7 +2146,7 @@ import LieguojiCore
     }
     /// 先启用云端调校与本作规则（NameVariety / NationColors / 兵种 / 叛乱模式），再将最终国名与国色写入 WorldMap，
     /// 保证开卷前后的国家名称与颜色 100% 统一，绝不中途跳变。
-    private func decodeFinalNative(_ made: NativeHost.Made, epoch: Int, prepareLayers: Bool, rebelMode: String? = nil) async throws -> (world: WorldMap, state: GameState, layers: MapLayers.Prepared?) {
+    private func decodeFinalNative(_ made: NativeHost.Made, epoch: Int, prepareLayers: Bool, rebelMode: String? = nil, cancelFlag: CancellationFlag? = nil) async throws -> (world: WorldMap, state: GameState, layers: MapLayers.Prepared?) {
         guard made.directMap != nil || made.map != nil else { throw EngineError.message("新世界缺少地图") }
         let directMap = made.directMap
         let mapData = made.map
@@ -2113,7 +2191,8 @@ import LieguojiCore
                     else { world.meta.nations.append(entry) }
                 }
                 if let labels = finalState.labels { world.meta.labels = labels }
-                return (world, finalState, prepareLayers ? MapLayers.prepare(world) : nil)
+                try cancelFlag?.throwIfCancelled()
+                return (world, finalState, prepareLayers ? try MapLayers.prepare(world, cancelFlag: cancelFlag) : nil)
             }
         }.value
     }

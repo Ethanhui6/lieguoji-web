@@ -79,21 +79,23 @@ public enum Climate {
     }
 
     /// generateFmsClimateGrid with the default options (north 0.9, south −0.9, precipitation 80, seed 1337).
-    static func grid(_ heights: [UInt8], _ columns: Int, _ rows: Int) -> (temperature: [Int8], precipitation: [UInt8]) {
+    static func grid(_ heights: [UInt8], _ columns: Int, _ rows: Int, config: CreationClimateConfig? = nil) -> (temperature: [Int8], precipitation: [UInt8]) {
+        let cfg = config ?? .currentLegacy
+        let nLat = cfg.north, sLat = cfg.south, precipIn = cfg.precipitationInput, tempOff = cfg.temperatureOffset
         var temps = [Int8](repeating: 0, count: heights.count), precipitation = [UInt8](repeating: 0, count: heights.count)
-        let span = north - south
+        let span = nLat - sLat
         for y in 0..<rows {
-            let latitude = north - (Double(y) + 0.5) / Double(rows) * span
-            for x in 0..<columns { let id = y * columns + x; temps[id] = Int8(Climate.temperature(height: Double(heights[id]), latitude: latitude)) }
+            let latitude = nLat - (Double(y) + 0.5) / Double(rows) * span
+            for x in 0..<columns { let id = y * columns + x; temps[id] = Int8(Climate.temperature(height: Double(heights[id]), latitude: latitude, offset: tempOff)) }
         }
         var random = Alea("1337")
-        let modifier = pow(4, 0.25) * precipitationInput / 100
+        let modifier = pow(4, 0.25) * precipIn / 100
         let latitudeModifiers: [Double] = [4, 2, 2, 2, 1, 1, 2, 2, 2, 2, 3, 3, 2, 2, 1, 1, 1, 0.5]
         let winds: [Double] = [225, 45, 225, 315, 135, 315]
         var west = [(Int, Double)](), east = [(Int, Double)](), northCount = 0, southCount = 0
         func latModifier(_ latitude: Double) -> Double { latitudeModifiers[Int(clamp(((abs(latitude) - 1) / 5).rounded(.towardZero), 0, 17))] }
         for y in 0..<rows {
-            let latitude = north - Double(y) / Double(rows) * span, angle = winds[Int(clamp((abs(latitude - 89) / 30).rounded(.towardZero), 0, 5))]
+            let latitude = nLat - Double(y) / Double(rows) * span, angle = winds[Int(clamp((abs(latitude - 89) / 30).rounded(.towardZero), 0, 5))]
             if angle > 40 && angle < 140 { west.append((y * columns, latModifier(latitude))) }
             if angle > 220 && angle < 320 { east.append((y * columns + columns - 1, latModifier(latitude))) }
             if angle > 100 && angle < 260 { northCount += 1 }
@@ -125,8 +127,8 @@ public enum Climate {
         for (id, lat) in west { pass(id, min(120 * modifier * lat, 255), 1, columns) }
         for (id, lat) in east { pass(id, min(120 * modifier * lat, 255), -1, columns) }
         let total = Double(northCount + southCount), mean = latitudeModifiers.reduce(0, +) / Double(latitudeModifiers.count)
-        if northCount > 0 { let m = Double(northCount) / total * 60 * modifier * (span > 60 ? mean : latModifier(north)); for x in 0..<columns { pass(x, m, columns, rows) } }
-        if southCount > 0 { let m = Double(southCount) / total * 60 * modifier * (span > 60 ? mean : latModifier(south)); for x in 0..<columns { pass((rows - 1) * columns + x, m, -columns, rows) } }
+        if northCount > 0 { let m = Double(northCount) / total * 60 * modifier * (span > 60 ? mean : latModifier(nLat)); for x in 0..<columns { pass(x, m, columns, rows) } }
+        if southCount > 0 { let m = Double(southCount) / total * 60 * modifier * (span > 60 ? mean : latModifier(sLat)); for x in 0..<columns { pass((rows - 1) * columns + x, m, -columns, rows) } }
         return (temps, precipitation)
     }
 
@@ -221,13 +223,14 @@ public enum Climate {
     public struct Surface: Sendable { public let ids: [UInt8]; public let precipitation: [UInt8]; public let temperatures: [Int8]; public let rivers: Rivers }
 
     /// settlementBiomeData.
-    public static func surface(_ d: TerrainDocument, elevations: [Int]) -> Surface {
+    public static func surface(_ d: TerrainDocument, elevations: [Int], config: CreationClimateConfig? = nil) -> Surface {
+        let cfg = config ?? .currentLegacy
         let longest = max(d.width, d.height)
         let columns = max(2, Int(jsRound(d.width / longest * 192))), rows = max(2, Int(jsRound(d.height / longest * 192)))
-        let heights = sampleHeights(d, elevations, columns, rows), climate = grid(heights, columns, rows)
+        let heights = sampleHeights(d, elevations, columns, rows), climate = grid(heights, columns, rows, config: cfg)
         let precipitation = d.points.map { p in climate.precipitation[min(rows - 1, Int((p.1 / d.height * Double(rows)).rounded(.down))) * columns + min(columns - 1, Int((p.0 / d.width * Double(columns)).rounded(.down)))] }
         // 网页 deriveFmsBiomeSurface 逐点气温不带气温偏移（recoveredTemperature 默认 offset 0）。
-        let temperatures = elevations.indices.map { i in Int8(Climate.temperature(height: Double(min(100, max(0, elevations[i]))), latitude: north - d.points[i].1 / d.height * (north - south), offset: 0)) }
+        let temperatures = elevations.indices.map { i in Int8(Climate.temperature(height: Double(min(100, max(0, elevations[i]))), latitude: cfg.north - d.points[i].1 / d.height * (cfg.north - cfg.south), offset: 0)) }
         let r = rivers(d, elevations, precipitation)
         let ids = elevations.indices.map { i -> UInt8 in
             var sum = Double(precipitation[i]) + (r.riverIds[i] != 0 ? max(Double(r.flux[i]) / 10, 2) : 0), n = 1.0

@@ -79,56 +79,134 @@ public enum CreationGeography {
         return inside
     }
 
+    /// 结构化行军图构建失败码（v38.9.2），供诊断与降级弹窗使用。
+    public enum TravelBuildFailure: String, Error, Sendable {
+        case unassignedFace
+        case ambiguousFace
+        case emptyProvince
+        case areaMismatch
+        case nonManifoldEdge
+        case cancelled
+    }
+
+    private struct TriKey: Hashable {
+        let a: UInt32
+        let b: UInt32
+        let c: UInt32
+        @inline(__always) init(_ x0: Int, _ x1: Int, _ x2: Int) {
+            var a = UInt32(truncatingIfNeeded: x0)
+            var b = UInt32(truncatingIfNeeded: x1)
+            var c = UInt32(truncatingIfNeeded: x2)
+            if a > b { swap(&a, &b) }
+            if b > c { swap(&b, &c) }
+            if a > b { swap(&a, &b) }
+            self.a = a; self.b = b; self.c = c
+        }
+    }
+
     public static func travelGraph(_ d: TerrainDocument, elevations: [Int], provinces: [JS], sea: SeaGraph, allowWasteland: Bool = false) -> Graph { buildTravel(d, elevations: elevations, provinces: provinces, sea: sea, allowWasteland: allowWasteland)! }
     /// 同上；陆面无法唯一归属辖区或面积不符时为 nil（网页抛出含“辖区”的错误，建世界时加州数重试）。
     /// v9.0.0：`allowWasteland = true` 时，剧本外无人之地陆面不纳入行军图，物理杜绝任何陆海部队进入、穿越或登岸！
-    public static func buildTravel(_ d: TerrainDocument, elevations: [Int], provinces: [JS], sea: SeaGraph, allowWasteland: Bool = false) -> Graph? {
+    public static func buildTravel(_ d: TerrainDocument, elevations: [Int], provinces: [JS], sea: SeaGraph, allowWasteland: Bool = false, precomputedFaces: [Regions.Face]? = nil, cancelFlag: CancellationFlag? = nil) -> Graph? {
+        if case .success(let g) = buildTravelDetailed(d, elevations: elevations, provinces: provinces, sea: sea, allowWasteland: allowWasteland, precomputedFaces: precomputedFaces, cancelFlag: cancelFlag) {
+            return g
+        }
+        return nil
+    }
+
+    /// v38.9.2：复用预计算 `faces`、使用值类型 `TriKey` 与自适应网格桶（32/64/128），并返回结构化失败原因。
+    public static func buildTravelDetailed(
+        _ d: TerrainDocument,
+        elevations: [Int],
+        provinces: [JS],
+        sea: SeaGraph,
+        allowWasteland: Bool = false,
+        precomputedFaces: [Regions.Face]? = nil,
+        cancelFlag: CancellationFlag? = nil
+    ) -> Result<Graph, TravelBuildFailure> {
         let scale = 1000 / max(d.width, d.height)
         struct Group { let poly: [TravelPoint]; let minX: Double, maxX: Double, minY: Double, maxY: Double }
         let groups = provinces.map { p -> Group in
             let poly = p.polygon.asArray.map { TravelPoint(x: $0.x.asNumber, y: $0.y.asNumber) }
-            return Group(poly: poly, minX: poly.map(\.x).min()!, maxX: poly.map(\.x).max()!, minY: poly.map(\.y).min()!, maxY: poly.map(\.y).max()!)
+            var x0 = Double.infinity, x1 = -Double.infinity, y0 = Double.infinity, y1 = -Double.infinity
+            for pt in poly {
+                if pt.x < x0 { x0 = pt.x }; if pt.x > x1 { x1 = pt.x }
+                if pt.y < y0 { y0 = pt.y }; if pt.y > y1 { y1 = pt.y }
+            }
+            return Group(poly: poly, minX: x0, maxX: x1, minY: y0, maxY: y1)
         }
-        func bin(_ v: Double) -> Int { min(31, max(0, Int((v / 1000 * 32).rounded(.down)))) }
-        var bins = [Int: [Int]]()
-        for (k, g) in groups.enumerated() { for y in bin(g.minY)...bin(g.maxY) { for x in bin(g.minX)...bin(g.maxX) { bins[y * 32 + x, default: []].append(k) } } }
-        var sources = [[Int]: Int]()
+        let gridDim = provinces.count > 1600 ? 128 : (provinces.count > 480 ? 64 : 32)
+        let gridDimD = Double(gridDim)
+        @inline(__always) func bin(_ v: Double) -> Int { min(gridDim - 1, max(0, Int((v / 1000 * gridDimD).rounded(.down)))) }
+        var bins = [[Int]](repeating: [], count: gridDim * gridDim)
+        for (k, g) in groups.enumerated() {
+            let y0 = bin(g.minY), y1 = bin(g.maxY), x0 = bin(g.minX), x1 = bin(g.maxX)
+            for y in y0...y1 {
+                let rowOff = y * gridDim
+                for x in x0...x1 { bins[rowOff + x].append(k) }
+            }
+        }
+        var sources = [TriKey: Int](minimumCapacity: d.triangles.count / 3)
         var t = 0
-        while t < d.triangles.count { sources[[d.triangles[t], d.triangles[t + 1], d.triangles[t + 2]].sorted()] = t / 3; t += 3 }
-        var cells = [Int: Cell](), order = [Int](), byProvince = [[Int]](repeating: [], count: provinces.count), areas = [Double](repeating: 0, count: provinces.count)
-        for face in Regions.landFaces(d, elevations) {
-            let id = sources[face.source.sorted()]!
-            let polygon = face.ring.map { TravelPoint(x: $0.x * scale, y: $0.y * scale) }
-            var sx = 0.0, sy = 0.0; for p in polygon { sx += p.x }; for p in polygon { sy += p.y }
-            let center = TravelPoint(x: sx / Double(polygon.count), y: sy / Double(polygon.count))
-            let matches = (bins[bin(center.y) * 32 + bin(center.x)] ?? []).filter { k in
-                let g = groups[k]; if center.x < g.minX || center.x > g.maxX || center.y < g.minY || center.y > g.maxY { return false }
-                return contains(g.poly, center)
-            }
-            if matches.isEmpty {
-                if allowWasteland { continue }
-                return nil
-            }
-            if matches.count != 1 { return nil }
-            areas[matches[0]] += CreationForces.polygonArea(polygon)
-            let cell = Cell(id: id * 2, face: id, land: true, province: matches[0], center: center, polygon: polygon)
-            cells[cell.id] = cell; order.append(cell.id); byProvince[matches[0]].append(cell.id)
+        while t < d.triangles.count {
+            if let cf = cancelFlag, ((t / 3) & 1023) == 0, cf.isCancelled { return .failure(.cancelled) }
+            sources[TriKey(d.triangles[t], d.triangles[t + 1], d.triangles[t + 2])] = t / 3
+            t += 3
         }
-        for (k, g) in groups.enumerated() where byProvince[k].isEmpty || abs(areas[k] - CreationForces.polygonArea(g.poly)) > max(1e-7, areas[k] * 1e-7) { return nil }
+        let landFaces = precomputedFaces ?? Regions.landFaces(d, elevations, cancelFlag: cancelFlag)
+        if cancelFlag?.isCancelled == true { return .failure(.cancelled) }
+        var cells = [Int: Cell](minimumCapacity: landFaces.count + sea.order.count)
+        var order = [Int](); order.reserveCapacity(landFaces.count + sea.order.count)
+        var byProvince = [[Int]](repeating: [], count: provinces.count)
+        var areas = [Double](repeating: 0, count: provinces.count)
+        for (fi, face) in landFaces.enumerated() {
+            if let cf = cancelFlag, (fi & 1023) == 0, cf.isCancelled { return .failure(.cancelled) }
+            guard face.source.count == 3, let id = sources[TriKey(face.source[0], face.source[1], face.source[2])] else {
+                return .failure(.unassignedFace)
+            }
+            let polygon = face.ring.map { TravelPoint(x: $0.x * scale, y: $0.y * scale) }
+            var sx = 0.0, sy = 0.0; for p in polygon { sx += p.x; sy += p.y }
+            let center = TravelPoint(x: sx / Double(polygon.count), y: sy / Double(polygon.count))
+            let bucket = bins[bin(center.y) * gridDim + bin(center.x)]
+            var matched = -1
+            var matchCount = 0
+            for k in bucket {
+                let g = groups[k]
+                if center.x < g.minX || center.x > g.maxX || center.y < g.minY || center.y > g.maxY { continue }
+                if contains(g.poly, center) {
+                    matched = k
+                    matchCount += 1
+                    if matchCount > 1 { break }
+                }
+            }
+            if matchCount == 0 {
+                if allowWasteland { continue }
+                return .failure(.unassignedFace)
+            }
+            if matchCount != 1 { return .failure(.ambiguousFace) }
+            areas[matched] += CreationForces.polygonArea(polygon)
+            let cell = Cell(id: id * 2, face: id, land: true, province: matched, center: center, polygon: polygon)
+            cells[cell.id] = cell; order.append(cell.id); byProvince[matched].append(cell.id)
+        }
+        for (k, g) in groups.enumerated() {
+            if byProvince[k].isEmpty { return .failure(.emptyProvince) }
+            if abs(areas[k] - CreationForces.polygonArea(g.poly)) > max(1e-7, areas[k] * 1e-7) { return .failure(.areaMismatch) }
+        }
         for nid in sea.order {
             let n = sea.nodes[nid]!
             let cell = Cell(id: n.id * 2 + 1, face: n.id, land: false, province: -1, center: n.center, polygon: n.polygon)
             cells[cell.id] = cell; order.append(cell.id)
         }
-        var edges = [SeaGraph.EdgeKey: (cell: Cell, paired: Bool)]()
-        for id in order {
+        var edges = [SeaGraph.EdgeKey: (cell: Cell, paired: Bool)](minimumCapacity: order.count * 2)
+        for (oi, id) in order.enumerated() {
+            if let cf = cancelFlag, (oi & 1023) == 0, cf.isCancelled { return .failure(.cancelled) }
             let cell = cells[id]!
             for i in 0..<cell.polygon.count {
                 let a = cell.polygon[i], b = cell.polygon[(i + 1) % cell.polygon.count]
                 if jsHypot(a.x - b.x, a.y - b.y) <= 0 { continue }
                 let k = SeaGraph.EdgeKey(a, b)
                 guard let old = edges[k] else { edges[k] = (cell, false); continue }
-                guard !old.paired && old.cell.id != cell.id else { return nil }
+                guard !old.paired && old.cell.id != cell.id else { return .failure(.nonManifoldEdge) }
                 edges[k] = (old.cell, true)
                 if !old.cell.land && !cell.land && !sea.nodes[old.cell.face]!.links.contains(where: { $0.to == cell.face }) { continue }
                 // v8.0.0 区域历史剧本外缘禁航边界：严禁陆地格与边缘禁航水域相连，彻底杜绝从地图边缘假海岸下海偷渡！
@@ -144,7 +222,7 @@ public enum CreationGeography {
         }
         // 稳定排序（与 JS Array.sort 一致）。
         for c in cells.values { c.links = c.links.enumerated().sorted { $0.element.to != $1.element.to ? $0.element.to < $1.element.to : $0.offset < $1.offset }.map(\.element) }
-        return Graph(order: order, cells: cells, byProvince: byProvince)
+        return .success(Graph(order: order, cells: cells, byProvince: byProvince))
     }
 
     /// insideTravelCell47：多边形内或边上（1e-8）。

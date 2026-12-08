@@ -1712,9 +1712,13 @@ actor NativeHost {
         return (localReply.map, localReply.data ?? Data(), revision)
     }
 
-    private static let inputsLock = NSLock()
+    private static let inputsCond = NSCondition()
+    private static var inFlightInputTiers: Set<MapResolutionTier> = []
     private static var sharedGrid: (base: WorldMap, grid: TerrainGraph, document: TerrainDocument)?
+    /// v38.9.2：单槽缓存（仅常驻当前活跃 1 个档位，切档前立即驱逐旧档网格与底图，杜绝 20K+60K+120K 并存爆内存）。
     private static var creationInputsCache: [MapResolutionTier: CreationMap.Inputs] = [:]
+    private var activeBuildCancelFlag: CancellationFlag?
+    private var activeBuildDrainTask: Task<Void, Never>?
 
     /// 当前选中的地图拓扑分辨率档位（支持 20K 标准 / 60K 高精 / 120K 史诗；
     /// v38.5.6：彻底移除旧版全剧本强制 `hasCompatibleAtlas` 一票否决，只要对应高精网格包已安装即严格尊重玩家选择，
@@ -1751,22 +1755,47 @@ actor NativeHost {
     }
 
     nonisolated static func invalidateCreationInputsCache() {
-        inputsLock.lock()
+        inputsCond.lock()
         creationInputsCache.removeAll()
-        inputsLock.unlock()
+        inputsCond.unlock()
     }
 
     nonisolated static func seedSharedInputs(base: WorldMap, grid: TerrainGraph, document: TerrainDocument) {
-        inputsLock.lock()
+        inputsCond.lock()
         if sharedGrid == nil { sharedGrid = (base, grid, document) }
-        inputsLock.unlock()
+        inputsCond.unlock()
     }
-    static func loadCreationInputs(tier: MapResolutionTier? = nil) throws -> CreationMap.Inputs {
+    /// v38.9.2：单飞（single-flight）+ 单槽（single-slot）网格加载：
+    /// 启动预热与玩家点击同档位共享同一次加载，切换档位时先驱逐非活跃档位网格与历史底图。
+    nonisolated static func loadCreationInputs(tier: MapResolutionTier? = nil) throws -> CreationMap.Inputs {
         let wanted = tier ?? selectedResolutionTier
-        inputsLock.lock()
-        if let existing = creationInputsCache[wanted] { inputsLock.unlock(); return existing }
+        inputsCond.lock()
+        while inFlightInputTiers.contains(wanted) {
+            inputsCond.wait()
+        }
+        if let existing = creationInputsCache[wanted] {
+            inputsCond.unlock()
+            return existing
+        }
         let cached = (wanted == .standard20K) ? sharedGrid : nil
-        inputsLock.unlock()
+        creationInputsCache.removeAll()
+        if wanted != .standard20K { sharedGrid = nil }
+        inFlightInputTiers.insert(wanted)
+        inputsCond.unlock()
+        defer {
+            inputsCond.lock()
+            inFlightInputTiers.remove(wanted)
+            inputsCond.broadcast()
+            inputsCond.unlock()
+        }
+
+        HistoricalBasemaps.evictNonActiveTiers(keeping: wanted)
+        if wanted != .standard20K {
+            let hdMeshDir = HotPackManager.rootURL.appendingPathComponent("HDMeshes", isDirectory: true)
+            if FileManager.default.fileExists(atPath: hdMeshDir.path) {
+                HistoricalBasemaps.loadAtlasDirectory(hdMeshDir, forTier: wanted)
+            }
+        }
         try loadCatalogs()
         guard let world = Bundle.main.url(forResource: "World", withExtension: nil),
               let resources = Bundle.main.url(forResource: "biome-resources", withExtension: "json", subdirectory: "Catalog") else { throw EngineError.message("安装包缺少建世界数据") }
@@ -1780,22 +1809,40 @@ actor NativeHost {
             let loaded = try MeshCatalog.loadInputs(tier: wanted, hotPackRoot: HotPackManager.rootURL, bundleWorldURL: world)
             x = loaded.inputs
         }
-        inputsLock.lock()
+        inputsCond.lock()
+        creationInputsCache.removeAll()
         creationInputsCache[wanted] = x
         if wanted == .standard20K { sharedGrid = nil }
-        inputsLock.unlock()
+        inputsCond.unlock()
         return x
     }
 
-    typealias Made = (map: Data?, directMap: WorldMap?, state: Data, revision: UInt64, cityCount: Int)
-    func create(_ options: NativeCreation.Options, world: Int, progress: @escaping @Sendable (String) -> Void) async throws -> Made {
-        guard let revision = advances.replaceWorld(world: world) else { throw EngineError.message("世界已经切换，忽略旧的建世界请求") }
-        let x = try Self.loadCreationInputs()
-        let runId = "fms-" + UUID().uuidString.lowercased()
-        let built = try autoreleasepool {
-            try NativeCreation.generate(options, inputs: x, worldId: UUID().uuidString.lowercased(), runId: runId, progress: progress)
+    private struct BuiltWorldBox: @unchecked Sendable {
+        let world: NativeCreation.World
+        let runId: String
+    }
+
+    private func beginWorldCreation(world: Int, cancelFlag: CancellationFlag?) throws -> (revision: UInt64, previousDrain: Task<Void, Never>?) {
+        guard let revision = advances.replaceWorld(world: world) else {
+            throw EngineError.message("世界已经切换，忽略旧的建世界请求")
         }
+        activeBuildCancelFlag?.cancel()
+        activeBuildCancelFlag = cancelFlag
+        let prev = activeBuildDrainTask
+        return (revision, prev)
+    }
+
+    private func registerBuildDrainTask(_ task: Task<Void, Never>?, revision: UInt64) {
+        if advances.revision == revision {
+            activeBuildDrainTask = task
+        }
+    }
+
+    private func adoptCreated(_ builtBox: BuiltWorldBox, revision: UInt64, cancelFlag: CancellationFlag?) throws -> Made {
+        try cancelFlag?.throwIfCancelled()
         guard advances.revision == revision else { throw EngineError.message("世界已经切换，忽略旧的建世界结果") }
+        let built = builtBox.world
+        let runId = builtBox.runId
         lastResumedState = nil
         lost = false
         parked = false
@@ -1805,8 +1852,17 @@ actor NativeHost {
         ensureLocalStaticsHooksInstalled()
         streamBuffer.resetDay()
         streamEpoch &+= 1; streamBuffer.reset(epoch: streamEpoch)
-        // v8.0.0 零等待瞬开：新世界永远 0ms 载入本机即可开玩；若已连云服则后台同步，失败不阻塞开局！
-        let r = try autoreleasepool { service.adopt(try NativeEngine(created: built)) }
+        // v8.0.0 / v38.9.2：优先复用开局战事期已构造的 `prebuiltEngine`，避免二次全量安装行军图与外交表。
+        let r = try autoreleasepool { () -> EngineService.Reply in
+            let eng: NativeEngine
+            if let reused = built.prebuiltEngine {
+                try reused.reinstallGlobals()
+                eng = reused
+            } else {
+                eng = try NativeEngine(created: built)
+            }
+            return service.adopt(eng)
+        }
         guard advances.revision == revision else { throw EngineError.message("世界已经切换，忽略旧的建世界结果") }
         guard r.ok else { throw EngineError.message(r.reason) }
         currentWorldId = runId
@@ -1825,6 +1881,87 @@ actor NativeHost {
         }
         invalidateReadCache()
         return (r.map, r.directMap, r.data ?? Data(), revision, built.cityCount)
+    }
+
+    /// v38.9.2：离 Actor 纯后台建世，绝不独占 `NativeHost` 串行执行器。
+    private nonisolated static func buildWorldOffActor(
+        _ options: NativeCreation.Options,
+        tier: MapResolutionTier,
+        cancelFlag: CancellationFlag?,
+        progress: @escaping @Sendable (String) -> Void,
+        stageProgress: (@Sendable (CreationProgress) -> Void)?
+    ) async throws -> BuiltWorldBox {
+        let task = Task.detached(priority: .userInitiated) { () throws -> BuiltWorldBox in
+            try cancelFlag?.throwIfCancelled()
+            stageProgress?(.loadInputs)
+            let x = try Self.loadCreationInputs(tier: tier)
+            try cancelFlag?.throwIfCancelled()
+            let runId = "fms-" + UUID().uuidString.lowercased()
+            let climate = CreationClimateConfig(
+                north: options.north,
+                south: options.south,
+                precipitationInput: options.precipitation,
+                temperatureOffset: options.temperatureOffset
+            )
+            let built = try autoreleasepool {
+                try NativeCreation.generate(
+                    options,
+                    inputs: x,
+                    worldId: UUID().uuidString.lowercased(),
+                    runId: runId,
+                    progress: progress,
+                    climate: climate,
+                    cancelFlag: cancelFlag,
+                    topologyProvider: EmptyScenarioTopologyProvider(),
+                    deferStaticsEncoding: true,
+                    stageProgress: stageProgress
+                )
+            }
+            try cancelFlag?.throwIfCancelled()
+            return BuiltWorldBox(world: built, runId: runId)
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            cancelFlag?.cancel()
+            task.cancel()
+        }
+    }
+
+    typealias Made = (map: Data?, directMap: WorldMap?, state: Data, revision: UInt64, cityCount: Int)
+    nonisolated func create(
+        _ options: NativeCreation.Options,
+        world: Int,
+        tier: MapResolutionTier? = nil,
+        cancelFlag: CancellationFlag? = nil,
+        progress: @escaping @Sendable (String) -> Void,
+        stageProgress: (@Sendable (CreationProgress) -> Void)? = nil
+    ) async throws -> Made {
+        let flag = cancelFlag ?? CancellationFlag()
+        let activeTier = tier ?? Self.selectedResolutionTier
+        let (revision, prevDrain) = try await beginWorldCreation(world: world, cancelFlag: flag)
+        // 等待上一轮已取消的建图任务快速退出，杜绝双份 120K 内存峰值叠加与全局表竞态。
+        if let prevDrain { await prevDrain.value }
+        try flag.throwIfCancelled()
+        let buildTask = Task<BuiltWorldBox, Error> {
+            try await Self.buildWorldOffActor(options, tier: activeTier, cancelFlag: flag, progress: progress, stageProgress: stageProgress)
+        }
+        let drain = Task<Void, Never> { _ = try? await buildTask.value }
+        await registerBuildDrainTask(drain, revision: revision)
+        let builtBox: BuiltWorldBox
+        do {
+            builtBox = try await withTaskCancellationHandler {
+                try await buildTask.value
+            } onCancel: {
+                flag.cancel()
+                buildTask.cancel()
+            }
+        } catch {
+            await registerBuildDrainTask(nil, revision: revision)
+            throw error
+        }
+        await registerBuildDrainTask(nil, revision: revision)
+        return try await adoptCreated(builtBox, revision: revision, cancelFlag: flag)
     }
 
     private func syncCreatedWorldToRemoteInBackground(expectedWorldId: String, expectedRevision: UInt64) async {

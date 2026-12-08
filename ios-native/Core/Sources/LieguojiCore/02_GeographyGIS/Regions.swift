@@ -4,13 +4,53 @@ import Foundation
 /// settlement47-regions perimeter unions): land is clipped at h = 20 into faces, then merged into the
 /// requested number of compact provinces along natural divides; each province picks its city site.
 public enum Regions {
-    public struct Vertex: Sendable { public let key: String; public let x: Double; public let y: Double }
+    public struct Vertex: Sendable {
+        public let id: UInt64
+        public let x: Double
+        public let y: Double
+        /// 惰性兼容字符串键（内部拓扑运算一律使用 `id` / `EdgeID`，零堆分配）。
+        public var key: String {
+            if (id >> 63) == 0 { return "p\(id)" }
+            let a = (id >> 31) & 0xFFFF_FFFF
+            let b = id & 0x7FFF_FFFF
+            return "e\(a):\(b)"
+        }
+        @inline(__always) static func pointId(_ index: Int) -> UInt64 { UInt64(bitPattern: Int64(index)) }
+        @inline(__always) static func crossingId(_ a: Int, _ b: Int) -> UInt64 {
+            (UInt64(1) << 63) | (UInt64(a) << 31) | UInt64(b)
+        }
+        public init(id: UInt64, x: Double, y: Double) { self.id = id; self.x = x; self.y = y }
+        public init(key: String, x: Double, y: Double) {
+            if key.hasPrefix("p"), let p = Int(key.dropFirst()) {
+                self.id = Self.pointId(p)
+            } else if key.hasPrefix("e") {
+                let parts = key.dropFirst().split(separator: ":")
+                if parts.count == 2, let a = Int(parts[0]), let b = Int(parts[1]) {
+                    self.id = Self.crossingId(min(a, b), max(a, b))
+                } else {
+                    self.id = 0
+                }
+            } else {
+                self.id = 0
+            }
+            self.x = x; self.y = y
+        }
+    }
+    struct EdgeID: Hashable, Sendable {
+        let lo: UInt64
+        let hi: UInt64
+        @inline(__always) init(_ a: UInt64, _ b: UInt64) {
+            if a <= b { lo = a; hi = b } else { lo = b; hi = a }
+        }
+    }
     public struct Face: Sendable { public var ring: [Vertex]; public var neighbors: [Int]; public let height: Double; public let source: [Int] }
     public struct Region: Sendable {
         public let ring: [Vertex]; public let area: Double; public let center: (Double, Double); public let height: Double
         public let members: [Int]; public let neighbors: [Int]
     }
 
+    @inline(__always) static func edgeId(_ a: Vertex, _ b: Vertex) -> EdgeID { EdgeID(a.id, b.id) }
+    @inline(__always) static func pointEdgeId(_ a: Int, _ b: Int) -> EdgeID { EdgeID(Vertex.pointId(a), Vertex.pointId(b)) }
     static func edgeKey(_ a: Vertex, _ b: Vertex) -> String { a.key.utf16.lexicographicallyPrecedes(b.key.utf16) ? a.key + "/" + b.key : b.key + "/" + a.key }
     static func polygonArea(_ p: [Vertex]) -> Double {
         var sum = 0.0; for i in p.indices { let a = p[i], b = p[(i + 1) % p.count]; sum = sum + a.x * b.y - b.x * a.y }
@@ -22,68 +62,145 @@ public enum Regions {
     }
 
     /// landFaces: triangles clipped at the h = 20 contour, uniformly oriented, with shared-edge neighbours.
-    public static func landFaces(_ d: TerrainDocument, _ elevations: [Int]) -> [Face] {
-        let points = d.points.enumerated().map { Vertex(key: "p\($0.offset)", x: Native.fr($0.element.0), y: Native.fr($0.element.1)) }
-        var crossings = [String: Vertex](), faces = [Face]()
+    public static func landFaces(_ d: TerrainDocument, _ elevations: [Int], cancelFlag: CancellationFlag? = nil) -> [Face] {
+        var points = [Vertex]()
+        points.reserveCapacity(d.points.count)
+        for i in d.points.indices {
+            points.append(Vertex(id: Vertex.pointId(i), x: Native.fr(d.points[i].0), y: Native.fr(d.points[i].1)))
+        }
+        var crossings = [UInt64: Vertex]()
+        var faces = [Face]()
+        faces.reserveCapacity(d.triangles.count / 6)
+        @inline(__always)
         func crossing(_ a0: Int, _ b0: Int) -> Vertex {
             let a = min(a0, b0), b = max(a0, b0)
             if elevations[a] == 20 { return points[a] }
             if elevations[b] == 20 { return points[b] }
-            let key = "e\(a):\(b)"; if let old = crossings[key] { return old }
+            let cid = Vertex.crossingId(a, b)
+            if let old = crossings[cid] { return old }
             let t = Double(20 - elevations[a]) / Double(elevations[b] - elevations[a])
-            let v = Vertex(key: key, x: points[a].x + t * (points[b].x - points[a].x), y: points[a].y + t * (points[b].y - points[a].y))
-            crossings[key] = v; return v
+            let v = Vertex(id: cid, x: points[a].x + t * (points[b].x - points[a].x), y: points[a].y + t * (points[b].y - points[a].y))
+            crossings[cid] = v; return v
         }
         var offset = 0
+        var ring = [Vertex]()
+        ring.reserveCapacity(6)
+        var unique = [Vertex]()
+        unique.reserveCapacity(6)
         while offset < d.triangles.count {
-            let ids = [d.triangles[offset], d.triangles[offset + 1], d.triangles[offset + 2]]; offset += 3
-            if !ids.contains(where: { elevations[$0] > 20 }) { continue }
-            var ring = [Vertex]()
+            if let cf = cancelFlag, ((offset / 3) & 1023) == 0, cf.isCancelled { return [] }
+            let i0 = d.triangles[offset], i1 = d.triangles[offset + 1], i2 = d.triangles[offset + 2]; offset += 3
+            let e0 = elevations[i0], e1 = elevations[i1], e2 = elevations[i2]
+            if e0 <= 20 && e1 <= 20 && e2 <= 20 { continue }
+            ring.removeAll(keepingCapacity: true)
+            let ids = [i0, i1, i2]
             for i in 0..<3 {
                 let a = ids[i], b = ids[(i + 1) % 3], insideA = elevations[a] >= 20, insideB = elevations[b] >= 20
                 if insideA { ring.append(points[a]) }
                 if insideA != insideB { ring.append(crossing(a, b)) }
             }
-            var unique = [Vertex](), at = [String: Int]()
-            for v in ring { if let i = at[v.key] { unique[i] = v } else { at[v.key] = unique.count; unique.append(v) } }
+            unique.removeAll(keepingCapacity: true)
+            for v in ring {
+                if let existing = unique.firstIndex(where: { $0.id == v.id }) {
+                    unique[existing] = v
+                } else {
+                    unique.append(v)
+                }
+            }
             if unique.count < 3 || polygonArea(unique) < 1e-7 { continue }
             var signed = 0.0; for i in unique.indices { let a = unique[i], b = unique[(i + 1) % unique.count]; signed = signed + a.x * b.y - b.x * a.y }
             if signed < 0 { unique.reverse() }
-            faces.append(Face(ring: unique, neighbors: [], height: Double(ids.reduce(0) { $0 + elevations[$1] }) / 3, source: ids))
+            faces.append(Face(ring: unique, neighbors: [], height: Double(e0 + e1 + e2) / 3, source: ids))
         }
-        var owners = [String: Int]()
-        for i in faces.indices { for j in faces[i].ring.indices {
-            let key = edgeKey(faces[i].ring[j], faces[i].ring[(j + 1) % faces[i].ring.count])
-            if let other = owners[key] { faces[other].neighbors.append(i); faces[i].neighbors.append(other) } else { owners[key] = i }
-        } }
+        var owners = [EdgeID: Int](minimumCapacity: faces.count * 2)
+        for i in faces.indices {
+            if let cf = cancelFlag, (i & 1023) == 0, cf.isCancelled { return [] }
+            let r = faces[i].ring
+            let rc = r.count
+            for j in 0..<rc {
+                let key = edgeId(r[j], r[(j + 1) % rc])
+                if let other = owners[key] { faces[other].neighbors.append(i); faces[i].neighbors.append(other) } else { owners[key] = i }
+            }
+        }
         return faces
     }
 
     /// mergeRing: union along shared edges; nil for holes, point contacts or more than `maxVertices` vertices (200 for 20K parity, 480 for 60K/120K high-res meshes).
     static func mergeRing(_ a: [Vertex], _ b: [Vertex], maxVertices: Int = 200) -> [Vertex]? {
-        var keys = [String](), edges = [String: (Vertex, Vertex)](), shared = 0
-        for ring in [a, b] { for i in ring.indices {
-            let from = ring[i], to = ring[(i + 1) % ring.count], key = edgeKey(from, to)
-            if edges[key] != nil { edges[key] = nil; shared += 1 } else { edges[key] = (from, to); keys.append(key) }
-        } }
-        let live = keys.filter { edges[$0] != nil }
-        if shared == 0 || live.count < 3 || live.count > maxVertices { return nil }
-        var outgoing = [String: (Vertex, Vertex)]()
-        for k in live { let e = edges[k]!; if outgoing[e.0.key] != nil { return nil }; outgoing[e.0.key] = e }
-        let start = edges[live[0]]!.0
-        var ring = [Vertex](), next = start
-        while let e = outgoing[next.key] { ring.append(next); outgoing[next.key] = nil; next = e.1 }
-        return next.key == start.key && outgoing.isEmpty ? ring : nil
+        let cap = a.count + b.count
+        var keys = [EdgeID](); keys.reserveCapacity(cap)
+        var edges = [EdgeID: (Vertex, Vertex)](minimumCapacity: cap)
+        var shared = 0
+        for i in a.indices {
+            let from = a[i], to = a[(i + 1) % a.count], key = edgeId(from, to)
+            if edges.removeValue(forKey: key) != nil { shared += 1 } else { edges[key] = (from, to); keys.append(key) }
+        }
+        for i in b.indices {
+            let from = b[i], to = b[(i + 1) % b.count], key = edgeId(from, to)
+            if edges.removeValue(forKey: key) != nil { shared += 1 } else { edges[key] = (from, to); keys.append(key) }
+        }
+        let liveCount = edges.count
+        if shared == 0 || liveCount < 3 || liveCount > maxVertices { return nil }
+        var outgoing = [UInt64: (Vertex, Vertex)](minimumCapacity: liveCount)
+        var firstStart: Vertex? = nil
+        for k in keys {
+            guard let e = edges[k] else { continue }
+            if firstStart == nil { firstStart = e.0 }
+            if outgoing[e.0.id] != nil { return nil }
+            outgoing[e.0.id] = e
+        }
+        guard let start = firstStart else { return nil }
+        var ring = [Vertex](); ring.reserveCapacity(liveCount)
+        var next = start
+        while let e = outgoing.removeValue(forKey: next.id) { ring.append(next); next = e.1 }
+        return next.id == start.id && outgoing.isEmpty ? ring : nil
     }
 
     struct Border { var length: Double; var resistance: Double; var edges: Int }
     /// A JavaScript Map<number, Border>: insertion order, delete-then-set appends.
+    /// v38.9.2：采用 `-1` 墓碑 + 过半压缩，保持与 JS Map 严格一致的插入序同时消除 `removeAll` 线性开销。
     struct Adjacency {
-        var keys: [Int] = []; var values: [Int: Border] = [:]
+        private var rawKeys: [Int] = []
+        private var indexByKey: [Int: Int] = [:]
+        private var tombstones = 0
+        var values: [Int: Border] = [:]
+        var keys: [Int] { tombstones == 0 ? rawKeys : rawKeys.filter { $0 >= 0 } }
+        @inline(__always)
+        func forEachKey(_ body: (Int) -> Void) {
+            for k in rawKeys where k >= 0 { body(k) }
+        }
         subscript(_ k: Int) -> Border? { values[k] }
-        mutating func set(_ k: Int, _ v: Border) { if values[k] == nil { keys.append(k) }; values[k] = v }
-        mutating func delete(_ k: Int) { if values.removeValue(forKey: k) != nil { keys.removeAll { $0 == k } } }
-        mutating func clear() { keys = []; values = [:] }
+        mutating func set(_ k: Int, _ v: Border) {
+            if values[k] == nil {
+                indexByKey[k] = rawKeys.count
+                rawKeys.append(k)
+            }
+            values[k] = v
+        }
+        mutating func delete(_ k: Int) {
+            guard values.removeValue(forKey: k) != nil else { return }
+            if let pos = indexByKey.removeValue(forKey: k) {
+                rawKeys[pos] = -1
+                tombstones += 1
+                if tombstones > 8 && tombstones * 2 >= rawKeys.count {
+                    compact()
+                }
+            }
+        }
+        private mutating func compact() {
+            var w = 0
+            for r in 0..<rawKeys.count {
+                let k = rawKeys[r]
+                if k >= 0 {
+                    rawKeys[w] = k
+                    indexByKey[k] = w
+                    w += 1
+                }
+            }
+            rawKeys.removeLast(rawKeys.count - w)
+            tombstones = 0
+        }
+        mutating func clear() { rawKeys = []; indexByKey = [:]; tombstones = 0; values = [:] }
     }
     struct Cluster {
         var ring: [Vertex]
@@ -165,16 +282,18 @@ public enum Regions {
 
     /// settlementRegions47: the established unions (with the cut fallback), and if they stall the
     /// perimeter-aware unions. Nil when the web also fails.
-    public static func partition(_ d: TerrainDocument, elevations: [Int], cities: Int, surface known: Climate.Surface? = nil, balanceAreas: Bool = false) -> (regions: [Region], perimeter: Bool, faces: [Face])? {
-        let faces = landFaces(d, elevations)
+    public static func partition(_ d: TerrainDocument, elevations: [Int], cities: Int, surface known: Climate.Surface? = nil, balanceAreas: Bool = false, cancelFlag: CancellationFlag? = nil) -> (regions: [Region], perimeter: Bool, faces: [Face])? {
+        let faces = landFaces(d, elevations, cancelFlag: cancelFlag)
+        if cancelFlag?.isCancelled == true || faces.isEmpty { return nil }
         let surface = known ?? Climate.surface(d, elevations: elevations)
         // Only the explicit stall of the established unions falls back to the perimeter unions.
-        switch unions(d, elevations, faces, surface, cities, perimeter: false, balanceAreas: balanceAreas) {
+        switch unions(d, elevations, faces, surface, cities, perimeter: false, balanceAreas: balanceAreas, cancelFlag: cancelFlag) {
         case .ok(let r): return (r, false, faces)
         case .failed: return nil
         case .stalled: break
         }
-        if case .ok(let r) = unions(d, elevations, faces, surface, cities, perimeter: true, balanceAreas: balanceAreas) { return (r, true, faces) }
+        if cancelFlag?.isCancelled == true { return nil }
+        if case .ok(let r) = unions(d, elevations, faces, surface, cities, perimeter: true, balanceAreas: balanceAreas, cancelFlag: cancelFlag) { return (r, true, faces) }
         return nil
     }
 
@@ -204,10 +323,11 @@ public enum Regions {
         surface known: Climate.Surface? = nil,
         historicalRegion: HistoricalRegion? = nil,
         popDensity: [UInt8]? = nil,
-        authoredAnchors: [AuthoredProvinceTopology.AuthoredProvinceAnchor] = []
+        authoredAnchors: [AuthoredProvinceTopology.AuthoredProvinceAnchor] = [],
+        cancelFlag: CancellationFlag? = nil
     ) -> (regions: [Region], owners: [Int], faces: [Face], anchoredNames: [String?])? {
-        let faces = landFaces(d, elevations)
-        guard !faces.isEmpty, !ownerMask.isEmpty else { return nil }
+        let faces = landFaces(d, elevations, cancelFlag: cancelFlag)
+        guard !faces.isEmpty, !ownerMask.isEmpty, cancelFlag?.isCancelled != true else { return nil }
         let surface = known ?? Climate.surface(d, elevations: elevations)
         let pointCount = min(elevations.count, ownerMask.count)
 
@@ -255,17 +375,22 @@ public enum Regions {
                 queue.append(nb)
             }
         }
+        // WAVE2-RETIRE: 历史剧本迁为离线固定 `cellProvince` 后退役此处未命中陆面最近邻索引
         if faceOwner.contains(where: { $0 == -1 }) {
             let ownedCells = (0..<pointCount).filter { elevations[$0] >= 20 && (ownerMask[$0] >= 0 || ownerMask[$0] == -2) }
+            let ownedPts = ownedCells.map { d.points[$0] }
+            let ownedGrid = UniformGrid2D(points: ownedPts, minX: 0, minY: 0, maxX: max(1.0, d.width), maxY: max(1.0, d.height))
             for fi in faces.indices where faceOwner[fi] == -1 {
+                if let cf = cancelFlag, (fi & 1023) == 0, cf.isCancelled { return nil }
                 let c = middle(faces[fi].ring)
-                var bestO = 0, bestD = Double.infinity
-                for cell in ownedCells {
-                    let dx = d.points[cell].0 - c.0, dy = d.points[cell].1 - c.1
-                    let dd = dx * dx + dy * dy
-                    if dd < bestD { bestD = dd; bestO = Int(ownerMask[cell]) }
+                if let hit = ownedGrid.nearest(toX: c.0, y: c.1, distanceSq: { oi in
+                    let dx = ownedPts[oi].0 - c.0, dy = ownedPts[oi].1 - c.1
+                    return dx * dx + dy * dy
+                }) {
+                    faceOwner[fi] = Int(ownerMask[ownedCells[hit]])
+                } else {
+                    faceOwner[fi] = 0
                 }
-                faceOwner[fi] = bestO
             }
         }
 
@@ -363,10 +488,12 @@ public enum Regions {
         var faceAnchorPri = [Int](repeating: 0, count: faces.count)
         var faceRegionHash = [UInt32](repeating: 0, count: faces.count)
         var hardAnchorsByOwner = [Int: Int]()
+        // WAVE2-RETIRE: 历史剧本迁为离线固定 `cellProvince` 后退役此处锚点网格吸附
         if !authoredAnchors.isEmpty {
             var faceCenters = [(Double, Double)]()
             faceCenters.reserveCapacity(faces.count)
             for f in faces { faceCenters.append(middle(f.ring)) }
+            let faceGrid = UniformGrid2D(points: faceCenters, minX: 0, minY: 0, maxX: max(1.0, d.width), maxY: max(1.0, d.height))
             let minDim = max(1.0, min(d.width, d.height))
             let maxSnapDistSq = pow(minDim * 0.085, 2)
             let orderedAnchors = authoredAnchors.enumerated().sorted { a, b in
@@ -375,19 +502,24 @@ public enum Regions {
                 }
                 return a.offset < b.offset
             }
-            for (aIdx, anc) in orderedAnchors {
-                var bestFace = -1
-                var bestD2 = (anc.tier == .capital) ? Double.infinity : maxSnapDistSq
-                for fi in faces.indices where faceOwner[fi] >= 0 && faceAnchorIdx[fi] < 0 {
-                    if anc.ownerIndex >= 0 && faceOwner[fi] != anc.ownerIndex { continue }
-                    let fc = faceCenters[fi]
-                    let dx = fc.0 - anc.x, dy = fc.1 - anc.y
-                    let d2 = dx * dx + dy * dy
-                    if d2 < bestD2 {
-                        bestD2 = d2
-                        bestFace = fi
+            for (step, pair) in orderedAnchors.enumerated() {
+                if let cf = cancelFlag, (step & 255) == 0, cf.isCancelled { return nil }
+                let (aIdx, anc) = pair
+                let limit = (anc.tier == .capital) ? Double.infinity : maxSnapDistSq
+                let ancOwner = anc.ownerIndex
+                let bestFace = faceGrid.nearest(
+                    toX: anc.x,
+                    y: anc.y,
+                    maxDistSq: limit,
+                    filter: { fi in
+                        faceOwner[fi] >= 0 && faceAnchorIdx[fi] < 0 && (ancOwner < 0 || faceOwner[fi] == ancOwner)
+                    },
+                    distanceSq: { fi in
+                        let fc = faceCenters[fi]
+                        let dx = fc.0 - anc.x, dy = fc.1 - anc.y
+                        return dx * dx + dy * dy
                     }
-                }
+                ) ?? -1
                 if bestFace >= 0 {
                     faceAnchorIdx[bestFace] = aIdx
                     faceAnchorPri[bestFace] = anc.tier.rawValue
@@ -467,11 +599,11 @@ public enum Regions {
         }
 
         // 4. 初始化聚簇与全图邻接（保留跨国邻接以准确构建 Region.neighbors，但入队合并严格禁止跨国！）
-        var rivers = Set<String>()
+        var rivers = Set<EdgeID>(minimumCapacity: surface.rivers.segments.count)
         for (a, b) in surface.rivers.segments {
-            rivers.insert(edgeKey(Vertex(key: "p\(a)", x: 0, y: 0), Vertex(key: "p\(b)", x: 0, y: 0)))
+            rivers.insert(pointEdgeId(a, b))
         }
-        // v9.0.0：投影真实地理大河线段，为跨河/贴河相邻三角面施加自然河道分界阻力（仿 HOI4 沿河划州）
+        // WAVE2-RETIRE: 历史剧本迁为离线固定 `cellProvince` 后退役此处大河线段网格阻力
         struct RiverSeg2D { let x1: Double, y1: Double, x2: Double, y2: Double, minX: Double, maxX: Double, minY: Double, maxY: Double, tier: Double }
         var realRiverSegs = [RiverSeg2D]()
         if let hreg = historicalRegion, hreg != .custom {
@@ -493,14 +625,20 @@ public enum Regions {
                 }
             }
         }
+        let riverGrid: UniformGrid2D? = realRiverSegs.isEmpty ? nil : UniformGrid2D(
+            boxes: realRiverSegs.map { ($0.minX, $0.minY, $0.maxX, $0.maxY) },
+            minX: -10, minY: -10, maxX: max(1.0, d.width) + 10, maxY: max(1.0, d.height) + 10,
+            targetCellCount: max(256, realRiverSegs.count * 2)
+        )
         func riverResistance(_ mx: Double, _ my: Double, _ c1: (Double, Double), _ c2: (Double, Double)) -> Double {
-            guard !realRiverSegs.isEmpty else { return 0 }
+            guard let rGrid = riverGrid else { return 0 }
             var best = 0.0
-            for s in realRiverSegs {
-                if mx < s.minX || mx > s.maxX || my < s.minY || my > s.maxY { continue }
+            rGrid.forEachInCell(x: mx, y: my) { sIdx in
+                let s = realRiverSegs[sIdx]
+                if mx < s.minX || mx > s.maxX || my < s.minY || my > s.maxY { return }
                 let vx = s.x2 - s.x1, vy = s.y2 - s.y1
                 let l2 = vx * vx + vy * vy
-                guard l2 > 1e-6 else { continue }
+                guard l2 > 1e-6 else { return }
                 let t = max(0.0, min(1.0, ((mx - s.x1) * vx + (my - s.y1) * vy) / l2))
                 let px = s.x1 + t * vx, py = s.y1 + t * vy
                 let distSq = (mx - px) * (mx - px) + (my - py) * (my - py)
@@ -534,12 +672,13 @@ public enum Regions {
             nationTargetEffArea[o] = (nationEffArea[o] ?? nationArea[o] ?? 1.0) / Double(max(1, targetPerNation[o] ?? 1))
         }
 
-        var edgeOwner = [String: Int]()
+        var edgeOwner = [EdgeID: Int](minimumCapacity: faces.count * 2)
         for i in faces.indices where faceOwner[i] >= 0 {
+            if let cf = cancelFlag, (i & 1023) == 0, cf.isCancelled { return nil }
             let f = faces[i]
             for k in f.ring.indices {
                 let a = f.ring[k], b = f.ring[(k + 1) % f.ring.count]
-                let key = edgeKey(a, b)
+                let key = edgeId(a, b)
                 let length = jsHypot(a.x - b.x, a.y - b.y)
                 if let j = edgeOwner[key] {
                     let realRv = realRiverSegs.isEmpty ? 0.0 : riverResistance((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, (clusters[i].x, clusters[i].y), (clusters[j].x, clusters[j].y))
@@ -588,12 +727,15 @@ public enum Regions {
         }
 
         for i in clusters.indices {
-            for j in clusters[i].adjacent.keys where i < j && clusterOwner[i] == clusterOwner[j] {
-                offer(i, j)
+            clusters[i].adjacent.forEachKey { j in
+                if i < j && clusterOwner[i] == clusterOwner[j] { offer(i, j) }
             }
         }
 
+        var mergeSteps = 0
         while let e = heap.pop() {
+            mergeSteps &+= 1
+            if let cf = cancelFlag, (mergeSteps & 1023) == 0, cf.isCancelled { return nil }
             let a = clusters[e.a], b = clusters[e.b]
             if !a.live || !b.live || a.revision != e.ar || b.revision != e.br { continue }
             let owner = clusterOwner[e.a]
@@ -622,8 +764,8 @@ public enum Regions {
             liveCount[owner, default: 1] -= 1
 
             clusters[e.a].adjacent.delete(e.b)
-            for j in b.adjacent.keys where j != e.a {
-                guard let border = b.adjacent[j] else { continue }
+            b.adjacent.forEachKey { j in
+                guard j != e.a, let border = b.adjacent[j] else { return }
                 let next = clusters[e.a].adjacent[j].map {
                     Border(length: $0.length + border.length, resistance: $0.resistance + border.resistance, edges: $0.edges + border.edges)
                 } ?? border
@@ -633,8 +775,8 @@ public enum Regions {
             }
             clusters[e.b].adjacent.clear()
             if (liveCount[owner] ?? 0) > (targetPerNation[owner] ?? 1) {
-                for j in clusters[e.a].adjacent.keys where clusterOwner[j] == owner {
-                    offer(e.a, j)
+                clusters[e.a].adjacent.forEachKey { j in
+                    if clusterOwner[j] == owner { offer(e.a, j) }
                 }
             }
         }
@@ -690,7 +832,7 @@ public enum Regions {
     }
 
     enum Outcome { case ok([Region]), stalled, failed }
-    static func unions(_ d: TerrainDocument, _ elevations: [Int], _ faces: [Face], _ surface: Climate.Surface, _ cities: Int, perimeter: Bool, balanceAreas: Bool = false) -> Outcome {
+    static func unions(_ d: TerrainDocument, _ elevations: [Int], _ faces: [Face], _ surface: Climate.Surface, _ cities: Int, perimeter: Bool, balanceAreas: Bool = false, cancelFlag: CancellationFlag? = nil) -> Outcome {
         let scale = 1000 / max(d.width, d.height)
         if !perimeter {
             if faces.count < cities { return .failed }
@@ -701,19 +843,23 @@ public enum Regions {
             }
             if components > cities { return .failed }
         }
-        var rivers = Set<String>()
-        for (a, b) in surface.rivers.segments { rivers.insert(edgeKey(Vertex(key: "p\(a)", x: 0, y: 0), Vertex(key: "p\(b)", x: 0, y: 0))) }
+        var rivers = Set<EdgeID>(minimumCapacity: surface.rivers.segments.count)
+        for (a, b) in surface.rivers.segments { rivers.insert(pointEdgeId(a, b)) }
         var clusters = faces.enumerated().map { i, f -> Cluster in let p = middle(f.ring); return Cluster(ring: f.ring, area: polygonArea(f.ring), x: p.0, y: p.1, height: f.height, members: [i]) }
         let targetArea = clusters.reduce(0.0) { $0 + $1.area } / Double(max(1, cities))
-        var edges = [String: Int]()
-        for i in faces.indices { let f = faces[i]; for k in f.ring.indices {
-            let a = f.ring[k], b = f.ring[(k + 1) % f.ring.count], key = edgeKey(a, b), length = jsHypot(a.x - b.x, a.y - b.y)
-            if let j = edges[key] {
-                let resistance = 1 + max(0, (f.height + faces[j].height) / 2 - 55) / 18 + abs(f.height - faces[j].height) / 15 + (rivers.contains(key) ? 3 : 0)
-                let border = Border(length: length, resistance: length * resistance, edges: 1)
-                clusters[i].adjacent.set(j, border); clusters[j].adjacent.set(i, border)
-            } else { edges[key] = i }
-        } }
+        var edges = [EdgeID: Int](minimumCapacity: faces.count * 2)
+        for i in faces.indices {
+            if let cf = cancelFlag, (i & 1023) == 0, cf.isCancelled { return .failed }
+            let f = faces[i]
+            for k in f.ring.indices {
+                let a = f.ring[k], b = f.ring[(k + 1) % f.ring.count], key = edgeId(a, b), length = jsHypot(a.x - b.x, a.y - b.y)
+                if let j = edges[key] {
+                    let resistance = 1 + max(0, (f.height + faces[j].height) / 2 - 55) / 18 + abs(f.height - faces[j].height) / 15 + (rivers.contains(key) ? 3 : 0)
+                    let border = Border(length: length, resistance: length * resistance, edges: 1)
+                    clusters[i].adjacent.set(j, border); clusters[j].adjacent.set(i, border)
+                } else { edges[key] = i }
+            }
+        }
         var heap = Queue()
         func offer(_ aa: Int, _ bb: Int) {
             let a = min(aa, bb), b = max(aa, bb), x = clusters[a], y = clusters[b]
@@ -737,10 +883,13 @@ public enum Regions {
             }
             heap.push(Entry(a: a, b: b, ar: x.revision, br: y.revision, cost: cost))
         }
-        for i in clusters.indices { for j in clusters[i].adjacent.keys where i < j { offer(i, j) } }
+        for i in clusters.indices { clusters[i].adjacent.forEachKey { j in if i < j { offer(i, j) } } }
         let ringVertexCap = d.points.count > 25_000 ? 480 : 200
         var count = clusters.count
+        var unionSteps = 0
         while count > cities {
+            unionSteps &+= 1
+            if let cf = cancelFlag, (unionSteps & 1023) == 0, cf.isCancelled { return .failed }
             guard let e = heap.pop() else {
                 if perimeter { return .failed }
                 guard let alternative = cuts(faces, cities) else { return .stalled }
@@ -764,14 +913,15 @@ public enum Regions {
             clusters[e.a].area = area; clusters[e.a].ring = ring; clusters[e.a].members.append(contentsOf: b.members)
             clusters[e.a].revision += 1; clusters[e.b].live = false; count -= 1
             clusters[e.a].adjacent.delete(e.b)
-            for j in b.adjacent.keys where j != e.a {
+            b.adjacent.forEachKey { j in
+                guard j != e.a else { return }
                 let border = b.adjacent[j]!
                 let next = clusters[e.a].adjacent[j].map { Border(length: $0.length + border.length, resistance: $0.resistance + border.resistance, edges: $0.edges + border.edges) } ?? border
                 clusters[e.a].adjacent.set(j, next)
                 clusters[j].adjacent.delete(e.b); clusters[j].adjacent.set(e.a, next)
             }
             clusters[e.b].adjacent.clear()
-            for j in clusters[e.a].adjacent.keys { offer(e.a, j) }
+            clusters[e.a].adjacent.forEachKey { j in offer(e.a, j) }
         }
         let ids = clusters.indices.filter { clusters[$0].live }
         var index = [Int: Int](); for (k, id) in ids.enumerated() { index[id] = k }
@@ -809,10 +959,11 @@ public enum Regions {
         _ d: TerrainDocument,
         elevations: [Int],
         cellProvinces: [Int],
-        surface known: Climate.Surface? = nil
+        surface known: Climate.Surface? = nil,
+        cancelFlag: CancellationFlag? = nil
     ) -> (regions: [Region], faces: [Face])? {
-        let faces = landFaces(d, elevations)
-        guard !faces.isEmpty else { return nil }
+        let faces = landFaces(d, elevations, cancelFlag: cancelFlag)
+        guard !faces.isEmpty, cancelFlag?.isCancelled != true else { return nil }
         let surface = known ?? Climate.surface(d, elevations: elevations)
 
         // 1. 逐面按源格多数表决初始州编号，未涂色陆面用最近邻 BFS 自动归属，确保零孤立陆面
@@ -865,26 +1016,28 @@ public enum Regions {
             groups.append(q)
         }
         func simpleRing(_ ids: [Int]) -> [Vertex]? {
-            var keys = [String](), edges = [String: (Vertex, Vertex)]()
+            var keys = [EdgeID](), edges = [EdgeID: (Vertex, Vertex)]()
             for id in ids {
                 let r = faces[id].ring
                 for i in r.indices {
-                    let a = r[i], b = r[(i + 1) % r.count], key = edgeKey(a, b)
-                    if edges[key] != nil { edges[key] = nil } else { edges[key] = (a, b); keys.append(key) }
+                    let a = r[i], b = r[(i + 1) % r.count], key = edgeId(a, b)
+                    if edges.removeValue(forKey: key) != nil { continue }
+                    edges[key] = (a, b); keys.append(key)
                 }
             }
-            let live = keys.filter { edges[$0] != nil }
-            if live.count < 3 { return nil }
-            var out = [String: (Vertex, Vertex)]()
-            for k in live {
-                let e = edges[k]!
-                if out[e.0.key] != nil { return nil }
-                out[e.0.key] = e
+            if edges.count < 3 { return nil }
+            var out = [UInt64: (Vertex, Vertex)](minimumCapacity: edges.count)
+            var firstStart: Vertex? = nil
+            for k in keys {
+                guard let e = edges[k] else { continue }
+                if firstStart == nil { firstStart = e.0 }
+                if out[e.0.id] != nil { return nil }
+                out[e.0.id] = e
             }
-            let start = edges[live[0]]!.0
+            guard let start = firstStart else { return nil }
             var result = [Vertex](), p = start
-            while let e = out[p.key] { result.append(e.0); out[p.key] = nil; p = e.1 }
-            return p.key == start.key && out.isEmpty ? result : nil
+            while let e = out.removeValue(forKey: p.id) { result.append(e.0); p = e.1 }
+            return p.id == start.id && out.isEmpty ? result : nil
         }
         func mergeSmallOrHoled() {
             var changed = true, passes = 0
@@ -983,19 +1136,25 @@ public enum Regions {
             return out
         }
         func ring(_ ids: [Int]) -> [Vertex]? {
-            var keys = [String](), edges = [String: (Vertex, Vertex)]()
+            var keys = [EdgeID](), edges = [EdgeID: (Vertex, Vertex)]()
             for id in ids { let r = faces[id].ring; for i in r.indices {
-                let a = r[i], b = r[(i + 1) % r.count], key = edgeKey(a, b)
-                if edges[key] != nil { edges[key] = nil } else { edges[key] = (a, b); keys.append(key) }
+                let a = r[i], b = r[(i + 1) % r.count], key = edgeId(a, b)
+                if edges.removeValue(forKey: key) != nil { continue }
+                edges[key] = (a, b); keys.append(key)
             } }
-            let live = keys.filter { edges[$0] != nil }
-            if live.count < 3 || live.count > 200 { return nil }
-            var out = [String: (Vertex, Vertex)]()
-            for k in live { let e = edges[k]!; if out[e.0.key] != nil { return nil }; out[e.0.key] = e }
-            let start = edges[live[0]]!.0
+            if edges.count < 3 || edges.count > 200 { return nil }
+            var out = [UInt64: (Vertex, Vertex)](minimumCapacity: edges.count)
+            var firstStart: Vertex? = nil
+            for k in keys {
+                guard let e = edges[k] else { continue }
+                if firstStart == nil { firstStart = e.0 }
+                if out[e.0.id] != nil { return nil }
+                out[e.0.id] = e
+            }
+            guard let start = firstStart else { return nil }
             var result = [Vertex](), p = start
-            while let e = out[p.key] { result.append(e.0); out[p.key] = nil; p = e.1 }
-            return p.key == start.key && out.isEmpty ? result : nil
+            while let e = out.removeValue(forKey: p.id) { result.append(e.0); p = e.1 }
+            return p.id == start.id && out.isEmpty ? result : nil
         }
         var work = 0
         func weight(_ g: [Int]) -> Double { g.reduce(0) { $0 + areas[$1] } }

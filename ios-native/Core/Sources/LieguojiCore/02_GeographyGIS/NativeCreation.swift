@@ -38,12 +38,45 @@ public enum NativeCreation {
         /// v38.7.5：进程内直传的 `TravelGraph` 与 `WorldMap`（跳过重复 Base64 / JSON 往返，不改变 `.json` 输出）。
         public let travelGraph: TravelGraph?
         public let directWorldMap: WorldMap?
-        public init(run: JS, statics: JS, cityCount: Int, travelGraph: TravelGraph? = nil, directWorldMap: WorldMap? = nil) {
+        /// v38.9.2：原生直传 `labelGrid`、惰性 `map` 原始字节与开局战事阶段复用的 `NativeEngine`（零 `.json` 语义变化）。
+        public let labelGrid: (cellsX: Int, points: [Double], cells: [Int])?
+        public let rawMapBinary: Data?
+        public let rawMapMeta: JS?
+        public let prebuiltEngine: NativeEngine?
+        public init(
+            run: JS,
+            statics: JS,
+            cityCount: Int,
+            travelGraph: TravelGraph? = nil,
+            directWorldMap: WorldMap? = nil,
+            labelGrid: (cellsX: Int, points: [Double], cells: [Int])? = nil,
+            rawMapBinary: Data? = nil,
+            rawMapMeta: JS? = nil,
+            prebuiltEngine: NativeEngine? = nil
+        ) {
             self.run = run; self.statics = statics; self.cityCount = cityCount
             self.travelGraph = travelGraph; self.directWorldMap = directWorldMap
+            self.labelGrid = labelGrid; self.rawMapBinary = rawMapBinary
+            self.rawMapMeta = rawMapMeta; self.prebuiltEngine = prebuiltEngine
         }
-        /// `{run, statics}` 的 JSON（与网页 nativeWorld() 逐字节相同）。
-        public var json: String { let o = JS.object(); o.run = run; o.statics = statics; return o.json }
+        /// `{run, statics}` 的 JSON（与网页 nativeWorld() 逐字节相同；惰性模式下按需物化 `labelGrid` 与 `map.bin`）。
+        public var json: String {
+            let o = JS.object()
+            o.run = run
+            if (statics.labelGrid.isNull && labelGrid != nil) || (statics.map.isNull && rawMapBinary != nil && rawMapMeta != nil) {
+                let s = JS.object()
+                for (k, v) in statics.objectEntries { s[k] = v }
+                if s.labelGrid.isNull, let lg = labelGrid { s.labelGrid = CreationMap.labelGridJS(from: lg) }
+                if s.map.isNull, let bin = rawMapBinary, let meta = rawMapMeta {
+                    let m = JS.object(); m.bin = JS(bin.base64EncodedString()); m.meta = meta
+                    s.map = m
+                }
+                o.statics = s
+            } else {
+                o.statics = statics
+            }
+            return o.json
+        }
     }
     public enum CreationError: LocalizedError {
         case message(String)
@@ -61,8 +94,20 @@ public enum NativeCreation {
                              "egyptian", "spanish", "italian", "vietnamese", "tibetan", "hungarian", "polish", "portuguese", "dutch", "aztec", "inca"]
 
     /// 建一个新世界。目录（NativeEngine.loadCatalogs、OpeningGovernment.loadResources）须已载入。
-    /// `worldId` 为地形文档编号（世界种子），`runId` 为局号（"fms-…"）；`progress` 报告阶段（people、armies、map）。
-    public static func generate(_ o: Options, inputs x: CreationMap.Inputs, worldId: String, runId: String, progress: ((String) -> Void)? = nil) throws -> World {
+    /// `worldId` 为地形文档编号（世界种子），`runId` 为局号（"fms-…"）；`progress` 报告旧版三段，`stageProgress` 报告 v38.9.2 六段细粒度进度。
+    public static func generate(
+        _ o: Options,
+        inputs x: CreationMap.Inputs,
+        worldId: String,
+        runId: String,
+        progress: ((String) -> Void)? = nil,
+        climate: CreationClimateConfig? = nil,
+        cancelFlag: CancellationFlag? = nil,
+        topologyProvider: (any ScenarioTopologyProvider)? = nil,
+        deferStaticsEncoding: Bool = false,
+        stageProgress: ((CreationProgress) -> Void)? = nil
+    ) throws -> World {
+        try cancelFlag?.throwIfCancelled()
         // v25.0.0 跨局确定性修复：建世阶段统一以纯净初始态（UnitKinds.enabled = false）构建基础世界，
         // 避免上一局残留的 `UnitKinds.enabled = true` 污染同种子第二局的初始军队/人物生成！
         let prevUnitKinds = UnitKinds.enabled
@@ -92,7 +137,16 @@ public enum NativeCreation {
             return authored
         }()
         var cityCount = max(count, min(provCap, baseCityTarget))
-        Climate.precipitationInput = o.precipitation; Climate.temperatureOffset = o.temperatureOffset; Climate.north = o.north; Climate.south = o.south
+        let climateCfg = climate ?? CreationClimateConfig(
+            north: o.north,
+            south: o.south,
+            precipitationInput: o.precipitation,
+            temperatureOffset: o.temperatureOffset
+        )
+        if climate == nil {
+            Climate.precipitationInput = o.precipitation; Climate.temperatureOffset = o.temperatureOffset; Climate.north = o.north; Climate.south = o.south
+        }
+        stageProgress?(.terrain)
         let heights: [Int]
         var importedOwnerMask: [Int8]? = nil
         var importedPopDensity: [UInt8]? = nil
@@ -143,8 +197,12 @@ public enum NativeCreation {
                 cityCount = max(count, min(healthyMax, max(cityCount, adaptiveTarget)))
             }
         }
+        try cancelFlag?.throwIfCancelled()
         progress?("people")
-        // 陆地太碎（岛屿、湖泊）放不下所选州数时，州数按网页的步长增加直到放得下。
+        stageProgress?(.partition)
+        // Wave 2 离线固定省界拓扑协议预留（Wave 1 默认返回 nil，走运行时分州路径）
+        _ = o.historicalScenario.flatMap { topologyProvider?.cellAssignment(for: $0.id, cellCount: doc.points.count) }
+        // 陆地太碎（岛屿、湖泊）放不下所选州数时，州数按网页的步长增加直到放得下；历史剧本重试上限 2 次并透出结构化失败码。
         var found: (run: JS, travel: CreationGeography.Graph, sea: SeaGraph, provinceNames: [String]?, popDensities: [UInt8]?, wastelandCells: [Bool]?)?
         // App 新世界（organicBorders == true）清理极小孤立礁石，避免 80 城模板被 1%–3% 边角微岛占掉名额（手绘自定布局/手绘州郡、历史底图与网页基准测试保持原地形不变）。
         var effectiveHeights = (o.historicalScenario == nil && o.layout == nil && o.customProvinces == nil && o.organicBorders) ? Regions.cleanTinyIslets(doc, elevations: heights, cities: cityCount) : heights
@@ -152,31 +210,88 @@ public enum NativeCreation {
         if let sc = o.historicalScenario, sc.region != .custom, sc.customHeightsBase64 == nil {
             HistoricalGeography.carveRiverValleys(region: sc.region, elevations: &effectiveHeights, graph: x.grid)
         }
+        try cancelFlag?.throwIfCancelled()
         // v38.7.5：整局建世仅计算一次 `Climate.surface`，跨分州、州郡地理与面群系 100% 无损复用（逐位等价）。
-        let cachedSurface = Climate.surface(doc, elevations: effectiveHeights)
+        let cachedSurface = Climate.surface(doc, elevations: effectiveHeights, config: climateCfg)
+        try cancelFlag?.throwIfCancelled()
         let hasCustomProvinces = o.customProvinces != nil || o.historicalScenario?.customProvinceCells != nil
+        // v38.9.2：将历史剧本 GIS 掩膜读取/20K 上采样与测地线回落掩膜提升到重试循环外，避免重试时重复 O(N) 构建。
+        var precomputedScenarioGIS: HistoricalBasemaps.BakedScenarioGIS? = nil
+        if let sc = o.historicalScenario, o.layout == nil, importedOwnerMask == nil, !hasCustomProvinces,
+           (HistoricalBasemaps.bakedHeights(region: sc.region, expectedCount: doc.points.count) != nil
+               || HistoricalBasemaps.bakedHeights(region: sc.region, expectedCount: 19_928) != nil) {
+            if let direct = HistoricalBasemaps.bakedScenarioGIS(id: sc.id, expectedCount: doc.points.count),
+               direct.ownerMask.count == doc.points.count,
+               direct.nationCount == sc.nations.count {
+                precomputedScenarioGIS = direct
+            } else if doc.points.count != 19_928,
+                      let up = HistoricalBasemaps.upsampleScenarioGISFrom20K(
+                        id: sc.id,
+                        region: sc.region,
+                        points: doc.points,
+                        targetElevations: effectiveHeights,
+                        width: doc.width,
+                        height: doc.height,
+                        cancelFlag: cancelFlag
+                      ),
+                      up.ownerMask.count == doc.points.count,
+                      up.nationCount == sc.nations.count {
+                precomputedScenarioGIS = up
+            }
+            try cancelFlag?.throwIfCancelled()
+        }
+        var precomputedSynthMask: [Int8]? = nil
+        if let sc = o.historicalScenario, o.layout == nil, importedOwnerMask == nil, precomputedScenarioGIS == nil,
+           !hasCustomProvinces, sc.region != .custom, !sc.nations.isEmpty, sc.nations.count <= 120 {
+            let m = AuthoredProvinceTopology.synthesizeAnchorOwnerMask(
+                for: sc, document: doc, elevations: effectiveHeights
+            )
+            if m.count == doc.points.count { precomputedSynthMask = m }
+            try cancelFlag?.throwIfCancelled()
+        }
+        var retryCount = 0
+        let maxHistoricalRetries = 2
+        var lastTravelFailure: CreationGeography.TravelBuildFailure? = nil
         while found == nil {
+            try cancelFlag?.throwIfCancelled()
+            if retryCount > 0 { stageProgress?(.partition) }
             found = try openingWithNames(
                 o, doc: doc, heights: effectiveHeights, count: count, cityCount: cityCount,
                 enabled: enabled, worldId: worldId, runId: runId,
                 surface: cachedSurface,
-                importedOwnerMask: importedOwnerMask, importedPopDensity: importedPopDensity
+                importedOwnerMask: importedOwnerMask, importedPopDensity: importedPopDensity,
+                precomputedScenarioGIS: precomputedScenarioGIS,
+                precomputedSynthMask: precomputedSynthMask,
+                climateConfig: climateCfg,
+                cancelFlag: cancelFlag,
+                stageProgress: stageProgress,
+                lastFailure: &lastTravelFailure
             )
             if found == nil {
+                try cancelFlag?.throwIfCancelled()
+                if o.historicalScenario != nil && retryCount >= maxHistoricalRetries {
+                    let reason = lastTravelFailure?.rawValue ?? "partition_failed"
+                    throw CreationError.message("当前舆图精度下无法完成州郡与路网划分（\(reason)），建议降低舆图精度后重试。")
+                }
                 if o.layout != nil || hasCustomProvinces || cityCount >= provCap { throw CreationError.message("这片陆地放不下 \(cityCount) 个州郡，请编辑陆地或减少州郡。") }
+                retryCount += 1
                 cityCount = raised(cityCount, cap: provCap)
             }
         }
         guard let (r, travel, sea, historicalProvinceNames, historicalPopDensities, wastelandCells) = found else {
             throw CreationError.message("无法生成有效世界地图。")
         }
+        try cancelFlag?.throwIfCancelled()
         progress?("armies")
-        CreationForces.attach(r, doc, elevations: effectiveHeights, sea: sea, faceBiomes: CreationForces.faceBiomes(doc, elevations: effectiveHeights, ids: cachedSurface.ids), method: "capital-neighbor-v2")
+        stageProgress?(.forces)
+        CreationForces.attach(r, doc, elevations: effectiveHeights, sea: sea, faceBiomes: CreationForces.faceBiomes(doc, elevations: effectiveHeights, ids: cachedSurface.ids), method: "capital-neighbor-v2", cancelFlag: cancelFlag)
+        try cancelFlag?.throwIfCancelled()
         CreationPolitics.attach(r)
         r.id = JS(runId); r.world.custom.id = JS(runId)
         let statics: JS
         let sharedCellProvinces: [Int]
         let builtTravelGraph: TravelGraph?
+        var prebuiltEngine: NativeEngine? = nil
         if let sc = o.historicalScenario {
             // v6.0.0 CRITICAL: 先执行历史覆写与史实名臣名将注入（不提前采样回放第 0 帧），
             // 再启用规则、构建静态几何与开局同盟/战事，最后重置并采样真实历史第 0 帧与构建地图！
@@ -200,7 +315,7 @@ public enum NativeCreation {
             builtTravelGraph = try? TravelGraph(data: builtStatics.travelBinary)
             var warEngine: DeclarationEngine? = nil
             if !sc.openingWars.isEmpty || o.relations == "war" {
-                _ = try NativeEngine(created: r, statics: statics, travelGraph: builtTravelGraph)
+                prebuiltEngine = try NativeEngine(created: r, statics: statics, travelGraph: builtTravelGraph)
                 War26.install()
                 warEngine = Session.engine
             } else {
@@ -242,7 +357,7 @@ public enum NativeCreation {
             statics = builtStatics.statics
             builtTravelGraph = try? TravelGraph(data: builtStatics.travelBinary)
             if o.relations == "war" {
-                _ = try NativeEngine(created: r, statics: statics, travelGraph: builtTravelGraph)
+                prebuiltEngine = try NativeEngine(created: r, statics: statics, travelGraph: builtTravelGraph)
                 War26.install()
                 guard let engine = Session.engine else { throw CreationError.message("外交数据尚未载入。") }
                 CreationPolitics.openingWars(r, engine: engine)
@@ -250,7 +365,9 @@ public enum NativeCreation {
             CreationRules.enable(r)
             CreationNames.vary(r, seed: o.seed)
         }
+        try cancelFlag?.throwIfCancelled()
         progress?("map")
+        stageProgress?(.layers)
         var procHydrology: Climate.Hydrology? = nil
         var cachedGridClimate: (temperature: [Int8], precipitation: [UInt8])? = nil
         if let sc = o.historicalScenario, sc.region != .custom {
@@ -275,7 +392,7 @@ public enum NativeCreation {
         } else if o.realisticGeography {
             // v17.2.0 架空/自绘世界真实树状水系：Priority-Flood + Strahler 支流 + 文化江河命名 + 冲积肥沃度与渡河天险
             let hU8 = effectiveHeights.map { UInt8(min(100, max(0, $0))) }
-            let gridClimate = Climate.grid(hU8, x.grid.cellsX, x.grid.cellsY)
+            let gridClimate = Climate.grid(hU8, x.grid.cellsX, x.grid.cellsY, config: climateCfg)
             cachedGridClimate = gridClimate
             let hydro = Climate.realisticHydrology(
                 points: x.grid.points,
@@ -359,6 +476,7 @@ public enum NativeCreation {
                 }
             }
         }
+        try cancelFlag?.throwIfCancelled()
         let map = CreationMap.buildWithDirect(
             x, run: r, elevations: effectiveHeights, seed: o.seed, template: o.template,
             historicalRegion: o.historicalScenario?.region,
@@ -366,16 +484,36 @@ public enum NativeCreation {
             realisticHydrology: procHydrology,
             precomputedCellProvinces: sharedCellProvinces,
             precomputedGrid: cachedGridClimate,
-            wantDirectWorldMap: true
+            climateConfig: climateCfg,
+            wantDirectWorldMap: true,
+            deferBase64: deferStaticsEncoding
         )
+        try cancelFlag?.throwIfCancelled()
+        if deferStaticsEncoding && map.worldMap != nil {
+            let compactLG = CreationMap.compactLabelGrid(x.grid, elevations: effectiveHeights, cells: map.cells)
+            prebuiltEngine?.attachBuiltMap(directMap: map.worldMap, labelGrid: compactLG, rawMapBinary: map.rawBinary, rawMapMeta: map.metaJS)
+            return World(
+                run: r,
+                statics: statics,
+                cityCount: r.world.provinces.length,
+                travelGraph: builtTravelGraph,
+                directWorldMap: map.worldMap,
+                labelGrid: compactLG,
+                rawMapBinary: map.rawBinary,
+                rawMapMeta: map.metaJS,
+                prebuiltEngine: prebuiltEngine
+            )
+        }
         statics.labelGrid = CreationMap.labelGrid(x.grid, elevations: effectiveHeights, cells: map.cells)
         statics.map = map.map
-        return World(run: r, statics: statics, cityCount: r.world.provinces.length, travelGraph: builtTravelGraph, directWorldMap: map.worldMap)
+        prebuiltEngine?.attachBuiltMap(directMap: map.worldMap, labelGrid: nil, rawMapBinary: nil, rawMapMeta: nil)
+        return World(run: r, statics: statics, cityCount: r.world.provinces.length, travelGraph: builtTravelGraph, directWorldMap: map.worldMap, prebuiltEngine: prebuiltEngine)
     }
 
     /// createCivilizationWorld47 + attachGovernment47（含开局军队位置）。nil：这片陆地放不下 `cityCount` 个州。
     static func opening(_ o: Options, doc: TerrainDocument, heights: [Int], count: Int, cityCount: Int, enabled: [String], worldId: String, runId: String) throws -> (run: JS, travel: CreationGeography.Graph, sea: SeaGraph)? {
-        guard let res = try openingWithNames(o, doc: doc, heights: heights, count: count, cityCount: cityCount, enabled: enabled, worldId: worldId, runId: runId) else { return nil }
+        var ignoredFailure: CreationGeography.TravelBuildFailure? = nil
+        guard let res = try openingWithNames(o, doc: doc, heights: heights, count: count, cityCount: cityCount, enabled: enabled, worldId: worldId, runId: runId, lastFailure: &ignoredFailure) else { return nil }
         return (res.run, res.travel, res.sea)
     }
 
@@ -390,18 +528,27 @@ public enum NativeCreation {
         runId: String,
         surface knownSurface: Climate.Surface? = nil,
         importedOwnerMask: [Int8]? = nil,
-        importedPopDensity: [UInt8]? = nil
+        importedPopDensity: [UInt8]? = nil,
+        precomputedScenarioGIS: HistoricalBasemaps.BakedScenarioGIS? = nil,
+        precomputedSynthMask: [Int8]? = nil,
+        climateConfig: CreationClimateConfig? = nil,
+        cancelFlag: CancellationFlag? = nil,
+        stageProgress: ((CreationProgress) -> Void)? = nil,
+        lastFailure: inout CreationGeography.TravelBuildFailure?
     ) throws -> (run: JS, travel: CreationGeography.Graph, sea: SeaGraph, provinceNames: [String]?, popDensities: [UInt8]?, wastelandCells: [Bool]?)? {
-        let surface = knownSurface ?? Climate.surface(doc, elevations: heights)
+        try cancelFlag?.throwIfCancelled()
+        let surface = knownSurface ?? Climate.surface(doc, elevations: heights, config: climateConfig)
         let regions: [Regions.Region]
+        let partFaces: [Regions.Face]
         let layout: (seeds: [Int], owners: [Int])
         var historicalProvinceNames: [String]? = nil
         var historicalPopDensities: [UInt8]? = nil
         var wastelandCells: [Bool]? = nil
 
         let customCells = o.customProvinces ?? o.historicalScenario?.customProvinceCells
-        if let customCells, let customPart = Regions.fromCellAssignment(doc, elevations: heights, cellProvinces: customCells, surface: surface) {
+        if let customCells, let customPart = Regions.fromCellAssignment(doc, elevations: heights, cellProvinces: customCells, surface: surface, cancelFlag: cancelFlag) {
             regions = customPart.regions
+            partFaces = customPart.faces
             let effCount = max(2, min(count, regions.count))
             if let l = o.layout {
                 layout = l
@@ -420,10 +567,12 @@ public enum NativeCreation {
                     doc, elevations: heights, ownerMask: mask, cities: cityCount,
                     surface: surface,
                     historicalRegion: sc.region, popDensity: importedPopDensity,
-                    authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height)
+                    authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height),
+                    cancelFlag: cancelFlag
                   ) {
             // v18.0.0 外部导入舆图（MapChart / PNG / GeoJSON / SVG）真实按导入边界切分州郡与归属，不再丢弃导入地图！
             regions = borderPart.regions
+            partFaces = borderPart.faces
             if mask.contains(-2) {
                 wastelandCells = mask.map { $0 == -2 }
             }
@@ -463,29 +612,35 @@ public enum NativeCreation {
             }
         } else if let sc = o.historicalScenario,
                   o.layout == nil,
-                  (HistoricalBasemaps.bakedHeights(region: sc.region, expectedCount: doc.points.count) != nil
-                      || HistoricalBasemaps.bakedHeights(region: sc.region, expectedCount: 19_928) != nil),
-                  let gis = (HistoricalBasemaps.bakedScenarioGIS(id: sc.id, expectedCount: doc.points.count)
-                      .flatMap { ($0.ownerMask.count == doc.points.count && $0.nationCount == sc.nations.count) ? $0 : nil }
-                      ?? (doc.points.count != 19_928
-                          ? HistoricalBasemaps.upsampleScenarioGISFrom20K(
-                              id: sc.id,
-                              region: sc.region,
-                              points: doc.points,
-                              targetElevations: heights,
-                              width: doc.width,
-                              height: doc.height
-                          )
-                          : nil)),
+                  let gis = precomputedScenarioGIS ?? (
+                    (HistoricalBasemaps.bakedHeights(region: sc.region, expectedCount: doc.points.count) != nil
+                        || HistoricalBasemaps.bakedHeights(region: sc.region, expectedCount: 19_928) != nil)
+                    ? (HistoricalBasemaps.bakedScenarioGIS(id: sc.id, expectedCount: doc.points.count)
+                        .flatMap { ($0.ownerMask.count == doc.points.count && $0.nationCount == sc.nations.count) ? $0 : nil }
+                        ?? (doc.points.count != 19_928
+                            ? HistoricalBasemaps.upsampleScenarioGISFrom20K(
+                                id: sc.id,
+                                region: sc.region,
+                                points: doc.points,
+                                targetElevations: heights,
+                                width: doc.width,
+                                height: doc.height,
+                                cancelFlag: cancelFlag
+                            )
+                            : nil))
+                    : nil
+                  ),
                   gis.ownerMask.count == doc.points.count,
                   gis.nationCount == sc.nations.count,
                   let borderPart = Regions.partitionWithinBordersWithFaces(
                     doc, elevations: heights, ownerMask: gis.ownerMask, cities: cityCount,
                     surface: surface,
                     historicalRegion: sc.region, popDensity: gis.popDensity,
-                    authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height, targetProvinceCount: cityCount)
+                    authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height, targetProvinceCount: cityCount),
+                    cancelFlag: cancelFlag
                   ) {
             regions = borderPart.regions
+            partFaces = borderPart.faces
             if gis.ownerMask.contains(-2) {
                 wastelandCells = gis.ownerMask.map { $0 == -2 }
             }
@@ -533,7 +688,7 @@ public enum NativeCreation {
                   sc.region != .custom,
                   !sc.nations.isEmpty,
                   sc.nations.count <= 120,
-                  let synthMask = {
+                  let synthMask = precomputedSynthMask ?? {
                       let m = AuthoredProvinceTopology.synthesizeAnchorOwnerMask(
                           for: sc, document: doc, elevations: heights
                       )
@@ -548,10 +703,12 @@ public enum NativeCreation {
                       }(),
                       surface: surface,
                       historicalRegion: sc.region,
-                      authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height, targetProvinceCount: cityCount)
+                      authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height, targetProvinceCount: cityCount),
+                      cancelFlag: cancelFlag
                   ) {
             // v24.0.0：全资料片与工坊历史剧本接入「地貌/山脉/大河/跨海阻隔测地线真实国界 + 无人区(-2) + HoI4级动态细致分州」！
             regions = borderPart.regions
+            partFaces = borderPart.faces
             if synthMask.contains(-2) {
                 wastelandCells = synthMask.map { $0 == -2 }
             }
@@ -574,8 +731,9 @@ public enum NativeCreation {
                 anchoredNames: borderPart.anchoredNames
             )
         } else {
-            guard let part = Regions.partition(doc, elevations: heights, cities: cityCount, surface: surface, balanceAreas: o.layout == nil && (o.organicBorders || o.historicalScenario != nil)) else { return nil }
+            guard let part = Regions.partition(doc, elevations: heights, cities: cityCount, surface: surface, balanceAreas: o.layout == nil && (o.organicBorders || o.historicalScenario != nil), cancelFlag: cancelFlag) else { return nil }
             regions = part.regions
+            partFaces = part.faces
             let effCount = max(2, min(count, regions.count))
             if let l = o.layout {
                 layout = l
@@ -598,9 +756,22 @@ public enum NativeCreation {
         let scale = r.scale.asNumber
         let g = OpeningGovernment.provinceGeography(doc, elevations: heights, provinces: r.world.provinces.asArray, scale: scale, surface: surface)
         OpeningGovernment.attach(r, terrain: g.terrain, cells: g.cells, combat: g.combat, skipFoundingArmies: o.historicalScenario != nil)
+        try cancelFlag?.throwIfCancelled()
+        stageProgress?(.travel)
         let provinces = r.world.provinces.asArray
-        let sea = SeaGraph(doc, elevations: heights, provinces: provinces, blockedRegion: o.historicalScenario?.region)
-        guard let travel = CreationGeography.buildTravel(doc, elevations: heights, provinces: provinces, sea: sea, allowWasteland: wastelandCells != nil) else { return nil }
+        let sea = SeaGraph(doc, elevations: heights, provinces: provinces, blockedRegion: o.historicalScenario?.region, cancelFlag: cancelFlag)
+        try cancelFlag?.throwIfCancelled()
+        let travel: CreationGeography.Graph
+        switch CreationGeography.buildTravelDetailed(doc, elevations: heights, provinces: provinces, sea: sea, allowWasteland: wastelandCells != nil, precomputedFaces: partFaces, cancelFlag: cancelFlag) {
+        case .success(let g):
+            travel = g
+        case .failure(.cancelled):
+            throw CancellationError()
+        case .failure(let reason):
+            lastFailure = reason
+            return nil
+        }
+        try cancelFlag?.throwIfCancelled()
         let positions = CreationGeography.armyPositions(r, graph: travel, binding: CreationGeography.binding(doc, elevations: heights, provinces: provinces))
         // 政府段各字段按网页的顺序排在整局末尾。
         let staged: [(String, JS)] = [("units", r.units), ("tactics", r.tactics), ("terrainContext", r.terrainContext), ("upperCombat", r.upperCombat), ("finance", r.finance),

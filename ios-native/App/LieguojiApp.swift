@@ -15,6 +15,9 @@ import LieguojiCore
         // v12.0.0：同步先登记图集目录，保证玩家启动 0.2 秒内点进剧本时 ensureAtlasLoaded() 100% 命中真实 GIS 底图！
         let initialAtlasURL = HotPackManager.bestAtlasDirectoryURL()
             ?? Bundle.main.url(forResource: "HistoricalAtlas", withExtension: nil)
+        HistoricalBasemaps.setBoundsDiscardLogger { msg in
+            CrashBreadcrumb.mark("gis.discard.\(msg)")
+        }
         if let initialAtlasURL {
             HistoricalBasemaps.registerDefaultAtlasDirectory(initialAtlasURL)
         }
@@ -24,11 +27,12 @@ import LieguojiCore
         DispatchQueue.global(qos: .utility).async {
             MemorialPaper.prewarm()
             PhosphorPathCache.prewarmCore()
+            let activeTier = NativeHost.selectedResolutionTier
             if let atlasURL = initialAtlasURL {
-                HistoricalBasemaps.loadAtlasDirectory(atlasURL)
+                HistoricalBasemaps.loadAtlasDirectory(atlasURL, forTier: activeTier)
             }
-            // v16.3.0 启动后台静默预热建世拓扑网格与目录，点开剧本零磁盘冷读等待！
-            _ = try? NativeHost.loadCreationInputs()
+            // v16.3.0 / v38.9.2 启动后台静默预热建世拓扑网格与目录（与玩家点击共享单飞加载，绝不重复占内存）。
+            _ = try? NativeHost.loadCreationInputs(tier: activeTier)
         }
     }
     var body: some Scene { WindowGroup { RootView().font(Theme.body).preferredColorScheme(.light).environment(\.colorScheme, .light) } }

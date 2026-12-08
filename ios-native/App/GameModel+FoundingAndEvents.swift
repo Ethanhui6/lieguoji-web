@@ -7,19 +7,61 @@ extension GameModel {
     func noteFoundingStage(_ stage: String) {
         guard let index = ["people": 0, "armies": 1, "map": 2][stage] else { return }
         controller.foundingStage = index
+        launchStore.foundingStage = index
+    }
+    /// v38.9.2：6 阶段真实细粒度建世进度 → 同步更新提示文案、阶段序号与持久化诊断面包屑。
+    func noteCreationProgress(_ progress: CreationProgress, epoch: Int) {
+        guard epoch == worldEpoch else { return }
+        launchStore.stageIndex = progress.stageIndex
+        launchStore.stageTotal = progress.stageTotal
+        launchStore.stageCode = progress.code
+        launchStore.note = progress.note
+        let mapped: Int
+        switch progress.stageIndex {
+        case 0, 1, 2: mapped = 0
+        case 3, 4: mapped = 1
+        default: mapped = 2
+        }
+        launchStore.foundingStage = mapped
+        controller.foundingStage = mapped
+        CrashBreadcrumb.mark("gen.\(progress.code)")
     }
     /// 建好的世界：本机 Swift 建成，或（Swift 失败时）网页引擎建成后交接。
     enum Founded { case native(NativeHost.Made), web(String) }
-    /// 先用 Swift 建世界；失败（且世界未切换）才退回网页引擎。记录耗时与所走的路。
-    func found(_ options: NativeCreation.Options, webOptions: String, epoch: Int) async throws -> Founded {
+    /// 先用 Swift 建世界；仅 20K 标准架空模式且未取消时才允许回退网页引擎，60K/120K 高精网格禁止回退 WKWebView 防止爆内存。
+    func found(
+        _ options: NativeCreation.Options,
+        webOptions: String,
+        epoch: Int,
+        tier: MapResolutionTier? = nil,
+        cancelFlag: CancellationFlag? = nil
+    ) async throws -> Founded {
+        let activeTier = tier ?? NativeHost.selectedResolutionTier
         let started = Date()
         do {
-            let made = try await native.create(options, world: epoch, progress: { stage in Task { @MainActor [weak self] in self?.noteFoundingStage(stage) } })
+            let made = try await native.create(
+                options,
+                world: epoch,
+                tier: activeTier,
+                cancelFlag: cancelFlag,
+                progress: { stage in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.worldEpoch == epoch else { return }
+                        self.noteFoundingStage(stage)
+                    }
+                },
+                stageProgress: { p in
+                    Task { @MainActor [weak self] in
+                        self?.noteCreationProgress(p, epoch: epoch)
+                    }
+                }
+            )
             noteFounding("swift", Date().timeIntervalSince(started), cityCount: made.cityCount, error: nil)
             return .native(made)
         } catch {
+            if error is CancellationError || cancelFlag?.isCancelled == true { throw CancellationError() }
             guard epoch == worldEpoch else { throw error }
-            if options.historicalScenario != nil { throw error }
+            if options.historicalScenario != nil || activeTier != .standard20K { throw error }
             let reason = error.localizedDescription
             let webHost = ensureLegacyEngine()
             await Task.yield()

@@ -20,10 +20,11 @@ public enum CreationForces {
 
     /// attachFoundingForces47（开局总是和平）。`sea` 为 seaGraph，`faceBiomes` 为
     /// forceFaceBiomes47。`r` 被就地改写：world（事件、粮秣人口）并按网页顺序追加各字段。
-    public static func attach(_ r: JS, _ d: TerrainDocument, elevations: [Int], sea: SeaGraph, faceBiomes: [Int], method: String) {
+    public static func attach(_ r: JS, _ d: TerrainDocument, elevations: [Int], sea: SeaGraph, faceBiomes: [Int], method: String, cancelFlag: CancellationFlag? = nil) {
         let w = r.world, tick = r.clock.tick.asNumber, seed = w.custom.seed.asString
         let provinces = w.provinces.asArray
-        let sites = sea.harbors(d, provinces: provinces, cities: w.cities.asArray, method: method)
+        let sites = sea.harbors(d, provinces: provinces, cities: w.cities.asArray, method: method, cancelFlag: cancelFlag)
+        if cancelFlag?.isCancelled == true { return }
         let harbors = object([("version", JS(1)), ("method", JS(method)), ("sites", .array(sites.map(\.js)))])
         let ports = sites.map { Port(id: $0.id, provinceId: $0.provinceId, node: $0.anchor, shore: $0.shore) }
         let firstEventId = w.nextEventId.asNumber

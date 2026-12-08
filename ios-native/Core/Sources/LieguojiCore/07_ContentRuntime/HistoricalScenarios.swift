@@ -369,6 +369,14 @@ public enum HistoricalScenarios {
             return ["tibet"]
         case "china_1937":
             return ["tibet", "portugal_macau"]
+        case "barbarossa_1941":
+            return ["switzerland_1941", "sweden_1941", "ireland_1941", "portugal_1941", "spain_1941", "turkey_1941"]
+        case "europe_1944":
+            return ["switzerland_1944", "sweden_1944", "spain_1944", "turkey_1944"]
+        case "warlords_1920":
+            return ["tibet_1920"]
+        case "pacific_1941":
+            return ["tibet_1941"]
         default:
             return []
         }

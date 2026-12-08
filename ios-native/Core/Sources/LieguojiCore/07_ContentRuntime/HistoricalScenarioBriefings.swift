@@ -301,6 +301,6 @@ extension HistoricalScenarios {
                 ]
             ),
         ]
-        return Dictionary(uniqueKeysWithValues: items.map { ($0.scenarioId, $0) })
+        return Dictionary(uniqueKeysWithValues: (items + expansionBriefingsV39).map { ($0.scenarioId, $0) })
     }()
 }

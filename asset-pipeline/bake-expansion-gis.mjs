@@ -675,6 +675,7 @@ const swiftFiles = [
   path.join(CORE_CONTENT_DIR, 'HistoricalScenarios.swift'),
   path.join(CORE_CONTENT_DIR, 'HistoricalScenariosExpansionV22.swift'),
   path.join(CORE_CONTENT_DIR, 'HistoricalScenariosExpansionV23.swift'),
+  path.join(CORE_CONTENT_DIR, 'HistoricalScenariosExpansionV39.swift'),
 ];
 const allSwiftScenarios = swiftFiles.flatMap(extractScenariosFromSwift);
 const swiftById = new Map(allSwiftScenarios.map((s) => [s.id, s]));

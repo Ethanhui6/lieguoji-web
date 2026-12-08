@@ -38,7 +38,8 @@ final class V230M3PlusOverhaulTests: XCTestCase {
         XCTAssertEqual(HistoricalScenarios.officialScenarios.count, 12)
         XCTAssertEqual(HistoricalScenarios.expansionScenarios.count, 4)
         XCTAssertEqual(HistoricalScenarios.expansionScenariosV23.count, 9)
-        XCTAssertEqual(HistoricalScenarios.allScenarios.count, 25, "内置历史剧本应完整达到 25 部")
+        XCTAssertEqual(HistoricalScenarios.expansionScenariosV39.count, 13)
+        XCTAssertEqual(HistoricalScenarios.allScenarios.count, 38, "内置历史剧本应完整达到 38 部")
 
         let forbiddenRegimeSubstrings = ["关东军", "舰队", "边防军", "苏联远东", "黑衣大食西域", "西欧北约", "东欧华约", "巴西与拉美", "川军与西南"]
         var seenScenarioIds = Set<String>()

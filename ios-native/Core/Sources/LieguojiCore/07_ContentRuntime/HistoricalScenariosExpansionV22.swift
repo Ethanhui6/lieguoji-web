@@ -44,12 +44,12 @@ extension HistoricalScenarios {
         return externalScenarioOverrides.count
     }
 
-    /// 全部可玩历史剧本：12 部核心 GIS 精绘剧本 + 4 部 v22 旗舰剧本 + 8 部 v23 旗舰剧本（共 24 部内置）+ 热更外部剧本。
+    /// 全部可玩历史剧本：12 部核心 GIS 精绘剧本 + 4 部 v22 + 9 部 v23 + 13 部 v39 史诗剧本（共 38 部内置）+ 热更外部剧本。
     public static var allScenarios: [HistoricalScenario] {
         externalScenariosLock.lock()
         let ext = externalScenarioOverrides
         externalScenariosLock.unlock()
-        var out = officialScenarios + expansionScenarios + expansionScenariosV23
+        var out = officialScenarios + expansionScenarios + expansionScenariosV23 + expansionScenariosV39
         guard !ext.isEmpty else { return out }
         var idxById = Dictionary(uniqueKeysWithValues: out.enumerated().map { ($0.element.id, $0.offset) })
         for sid in ext.keys.sorted() {

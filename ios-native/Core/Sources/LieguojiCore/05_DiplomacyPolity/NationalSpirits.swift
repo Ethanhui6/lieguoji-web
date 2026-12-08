@@ -2081,10 +2081,10 @@ public enum NationalSpirits {
             give("cpc", "spirit_protracted_war_guerrilla", days: 0)
             give("shanxi", "spirit_fortress_homeland", days: 240)
 
-        case "china_1946":
-            give("cpc", "spirit_chinese_liberation_momentum", days: 0)
-            give("roc", "spirit_roc_hyperinflation_1946", days: 420)
-            give("roc", "spirit_arsenal_of_democracy", days: 240)
+        case "liberation_1946", "china_1946":
+            give("cpc_1946", "spirit_chinese_liberation_momentum", days: 0)
+            give("roc_1946", "spirit_roc_hyperinflation_1946", days: 420)
+            give("roc_1946", "spirit_arsenal_of_democracy", days: 240)
 
         case "chu_han_206bce":
             give("xichu", "spirit_chu_overlord_ferocity", days: 0)
@@ -2103,17 +2103,17 @@ public enum NationalSpirits {
             give("zhu_ming", "spirit_hongwu_peasant_uprising", days: 0)
             give("yuan", "spirit_late_yuan_hyperinflation", days: 420)
 
-        case "ming_1618":
-            give("qing_manchu", "spirit_manchu_eight_banners", days: 0)
-            give("ming", "spirit_late_ming_double_front", days: 360)
+        case "ming_qing_1644", "ming_1618":
+            give("qing_1644", "spirit_manchu_eight_banners", days: 0)
+            give("ming_south", "spirit_late_ming_double_front", days: 360)
 
-        case "roman_117":
+        case "rome_218bce", "roman_117":
             give("rome", "spirit_roman_legion_discipline", days: 0)
 
-        case "crusade_1099":
+        case "crusades_1187", "crusade_1099":
             give("byzantium", "spirit_byzantine_greek_fire", days: 0)
             give("jerusalem", "spirit_crusader_zeal", days: 0)
-            give("seljuk", "spirit_islamic_golden_science", days: 0)
+            give("ayyubid", "spirit_islamic_golden_science", days: 0)
 
         case "thirty_years_1618":
             give("sweden", "spirit_swedish_lion_of_north", days: 0)

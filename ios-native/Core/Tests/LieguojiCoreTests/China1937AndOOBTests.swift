@@ -27,7 +27,7 @@ final class China1937AndOOBTests: XCTestCase {
     }
 
     func testAll25ScenariosHaveFullRosterAndStartingArmiesOOB() {
-        XCTAssertEqual(HistoricalScenarios.allScenarios.count, 25)
+        XCTAssertEqual(HistoricalScenarios.allScenarios.count, 38)
         for sc in HistoricalScenarios.allScenarios {
             let roster = HistoricalRoster.roster(scenarioId: sc.id)
             XCTAssertEqual(roster.count, sc.nations.count, "剧本 \(sc.id) 名录国家数应与剧本一致")

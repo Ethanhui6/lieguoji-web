@@ -46,7 +46,7 @@ final class V240OverhaulTests: XCTestCase {
             "grecoRoman", "norse", "tengri", "kemetic", "aztecFaith", "incaFaith", "sunni", "shia", "indigenous"
         ]
 
-        XCTAssertEqual(HistoricalScenarios.allScenarios.count, 25)
+        XCTAssertEqual(HistoricalScenarios.allScenarios.count, 38)
         for sc in HistoricalScenarios.allScenarios {
             for n in sc.nations {
                 XCTAssertTrue(validPolities.contains(n.polity), "剧本 \(sc.id) 国家 \(n.name) 使用了非法政体键：\(n.polity)")

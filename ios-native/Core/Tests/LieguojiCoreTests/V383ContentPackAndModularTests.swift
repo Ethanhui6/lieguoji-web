@@ -70,9 +70,9 @@ final class V383ContentPackAndModularTests: XCTestCase {
         XCTAssertNotNil(url, "必须能够自动定位 historical_roster_v1.lgcp")
 
         let all = HistoricalRoster.scenarios
-        XCTAssertEqual(all.count, 25, "必须包含全部 25 部官方与扩展历史剧本名录")
+        XCTAssertEqual(all.count, 38, "必须包含全部 38 部官方与扩展历史剧本名录")
         let totalNations = all.values.reduce(0) { $0 + $1.count }
-        XCTAssertEqual(totalNations, 333)
+        XCTAssertEqual(totalNations, 537)
 
         XCTAssertEqual(all["zhanguo_260bce"]?.count, 10)
         XCTAssertEqual(all["sengoku_1560"]?.count, 24)

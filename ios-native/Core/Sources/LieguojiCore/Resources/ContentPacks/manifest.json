@@ -15,10 +15,11 @@
       "file": "historical_roster_v1.lgcp",
       "kind": "roster",
       "packId": "official_roster_v1",
-      "scenarioCount": 25,
-      "nationCount": 333,
-      "bytes": 637507,
-      "sha256": "39ecee485ff25713e07c798eabc42d8a004b4591046ac850f9f520eaba6cdbed"
+      "scenarioCount": 38,
+      "nationCount": 537,
+      "bytes": 1128565,
+      "sha256": "18bf0a4f3c80a203e08a9e39f5c7fd370c95723448e9d1340490a107d0043f72"
     }
-  ]
+  ],
+  "generatedAt": "2026-12-08T23:39:43.799Z"
 }

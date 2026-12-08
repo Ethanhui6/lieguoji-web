@@ -506,6 +506,11 @@ public enum HistoricalBasemaps {
                 store.mergeScenarios(parsed)
             }
         }
+        // v38.8.8：加载 Natural Earth 1:10M 实测水系与湖泊多边形二进制包（1,860 条河流 + 1,021 个真实湖泊，离线毫秒瞬载）
+        let hydroURL = dirURL.appendingPathComponent("ne10m_hydro.bin")
+        if FileManager.default.fileExists(atPath: hydroURL.path) {
+            _ = HistoricalGeography.loadHydroPack(from: hydroURL)
+        }
         // v38.0.0 Stage D1：支持离线编译器生成的版本化多分辨率 LGG2 二进制 GIS 包（含 SHA-256 校验、战略锚点与海峡通道）
         if let entries = try? FileManager.default.contentsOfDirectory(at: dirURL, includingPropertiesForKeys: nil) {
             let lgg2Files = entries

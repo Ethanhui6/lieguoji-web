@@ -88,17 +88,17 @@ extension MapRenderer {
         float fw = max(0.032, fwidth(a) * 1.15);
         float outerEdge = 1.0 - smoothstep(0.95 - fw, 0.96 + fw, a);
         if (outerEdge <= 0.004) discard_fragment();
-        float waterMask = 1.0 - smoothstep(0.68 - fw, 0.72 + fw, a);
-        float centerDepth = 1.0 - smoothstep(0.04, 0.68, a);
-        float3 waterRGB = mix(rp.shallowColor.rgb, rp.deepColor.rgb, centerDepth * 0.86);
+        float waterMask = 1.0 - smoothstep(0.64 - fw, 0.72 + fw, a);
+        float centerDepth = 1.0 - smoothstep(0.0, 0.68, a);
+        float3 waterRGB = mix(rp.shallowColor.rgb, rp.deepColor.rgb, pow(centerDepth, 0.85) * 0.82);
         float detail = clamp((in.scale - 0.52) / 1.80, 0.0, 1.0);
-        float flow1 = sin(in.uv.y * 0.42 - u.time * 1.35 + sin(in.uv.x * 3.1) * 0.55);
-        float flow2 = sin(in.uv.y * 0.86 - u.time * 2.05 + in.uv.x * 2.1);
-        float shimmer = (flow1 * 0.5 + flow2 * 0.5) * 0.052 * centerDepth * (0.30 + 0.70 * detail) * u.lighting;
-        waterRGB = clamp(waterRGB + float3(0.76, 0.92, 0.98) * shimmer, 0.0, 1.0);
+        float flow1 = sin(in.uv.y * 0.42 - u.time * 1.15 + sin(in.uv.x * 3.1) * 0.45);
+        float flow2 = sin(in.uv.y * 0.86 - u.time * 1.75 + in.uv.x * 2.1);
+        float shimmer = (flow1 * 0.5 + flow2 * 0.5) * 0.038 * centerDepth * (0.25 + 0.75 * detail) * u.lighting;
+        waterRGB = clamp(waterRGB + float3(0.76, 0.90, 0.96) * shimmer, 0.0, 1.0);
         float bankRing = clamp(outerEdge - waterMask, 0.0, 1.0);
         float3 finalRGB = mix(rp.bankColor.rgb, waterRGB, clamp(waterMask / max(0.001, outerEdge), 0.0, 1.0));
-        float finalAlpha = (waterMask * 0.94 + bankRing * 0.44) * in.alpha;
+        float finalAlpha = (waterMask * 0.90 + bankRing * 0.28) * in.alpha;
         return float4(finalRGB, finalAlpha);
     }
     // 陆地浮雕光影、过饱和暖纸柔化、高倍经纬细线、鲜明四季地域风貌与局部天时着染（v17.7.0 #178 / #179 / #182）

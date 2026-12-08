@@ -23,6 +23,415 @@ public enum HistoricalGeography {
         }
     }
 
+    // MARK: - v38.8.8 Natural Earth 1:10M 实测水系与湖泊多边形二进制库 (`LGH1`)
+
+    public struct NE10mRiver: Sendable {
+        public let scaleRank: UInt8
+        public let flags: UInt8 // bit0 = intermittent, bit1 = delta
+        public let minLon: Double
+        public let maxLon: Double
+        public let minLat: Double
+        public let maxLat: Double
+        public let points: [(lon: Double, lat: Double)]
+    }
+
+    public struct NE10mLake: Sendable {
+        public let scaleRank: UInt8
+        public let flags: UInt8 // bit0 = reservoir
+        public let minLon: Double
+        public let maxLon: Double
+        public let minLat: Double
+        public let maxLat: Double
+        public let ring: [(lon: Double, lat: Double)]
+    }
+
+    private final class HydroPackStore: @unchecked Sendable {
+        private let lock = NSLock()
+        private var rivers: [NE10mRiver] = []
+        private var lakes: [NE10mLake] = []
+        func set(rivers: [NE10mRiver], lakes: [NE10mLake]) {
+            lock.lock()
+            self.rivers = rivers
+            self.lakes = lakes
+            lock.unlock()
+        }
+        func snapshot() -> (rivers: [NE10mRiver], lakes: [NE10mLake]) {
+            lock.lock()
+            let r = rivers, l = lakes
+            lock.unlock()
+            return (r, l)
+        }
+    }
+
+    private static let hydroStore = HydroPackStore()
+    private static let hydroQuant: Double = 150.0
+
+    @discardableResult
+    public static func loadHydroPack(from url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url),
+              let parsed = parseHydroPack(data) else { return false }
+        hydroStore.set(rivers: parsed.rivers, lakes: parsed.lakes)
+        return true
+    }
+
+    public static func hydroPackCounts() -> (rivers: Int, lakes: Int) {
+        let s = hydroStore.snapshot()
+        return (s.rivers.count, s.lakes.count)
+    }
+
+    public static func parseHydroPack(_ data: Data) -> (rivers: [NE10mRiver], lakes: [NE10mLake])? {
+        guard data.count >= 16 else { return nil }
+        return data.withUnsafeBytes { raw -> (rivers: [NE10mRiver], lakes: [NE10mLake])? in
+            guard let base = raw.baseAddress else { return nil }
+            let m0 = raw[0], m1 = raw[1], m2 = raw[2], m3 = raw[3]
+            guard m0 == 0x4C, m1 == 0x47, m2 == 0x48, m3 == 0x31 else { return nil } // "LGH1"
+            func u32(_ off: Int) -> UInt32 {
+                var v: UInt32 = 0
+                memcpy(&v, base.advanced(by: off), 4)
+                return UInt32(littleEndian: v)
+            }
+            func u16(_ off: Int) -> UInt16 {
+                var v: UInt16 = 0
+                memcpy(&v, base.advanced(by: off), 2)
+                return UInt16(littleEndian: v)
+            }
+            func i16(_ off: Int) -> Int16 {
+                var v: Int16 = 0
+                memcpy(&v, base.advanced(by: off), 2)
+                return Int16(littleEndian: v)
+            }
+            guard u32(4) == 1 else { return nil }
+            let rCount = Int(u32(8))
+            let lCount = Int(u32(12))
+            guard rCount <= 20_000, lCount <= 20_000 else { return nil }
+            var off = 16
+            let invQ = 1.0 / hydroQuant
+
+            var rivers = [NE10mRiver]()
+            rivers.reserveCapacity(rCount)
+            for _ in 0..<rCount {
+                guard off + 12 <= data.count else { return nil }
+                let sr = raw[off]
+                let flags = raw[off + 1]
+                let pCnt = Int(u16(off + 2))
+                let minLon = Double(i16(off + 4)) * invQ
+                let maxLon = Double(i16(off + 6)) * invQ
+                let minLat = Double(i16(off + 8)) * invQ
+                let maxLat = Double(i16(off + 10)) * invQ
+                off += 12
+                guard pCnt >= 2, off + pCnt * 4 <= data.count else { return nil }
+                var pts = [(lon: Double, lat: Double)]()
+                pts.reserveCapacity(pCnt)
+                for _ in 0..<pCnt {
+                    pts.append((lon: Double(i16(off)) * invQ, lat: Double(i16(off + 2)) * invQ))
+                    off += 4
+                }
+                rivers.append(NE10mRiver(scaleRank: sr, flags: flags, minLon: minLon, maxLon: maxLon, minLat: minLat, maxLat: maxLat, points: pts))
+            }
+
+            var lakes = [NE10mLake]()
+            lakes.reserveCapacity(lCount)
+            for _ in 0..<lCount {
+                guard off + 12 <= data.count else { return nil }
+                let sr = raw[off]
+                let flags = raw[off + 1]
+                let pCnt = Int(u16(off + 2))
+                let minLon = Double(i16(off + 4)) * invQ
+                let maxLon = Double(i16(off + 6)) * invQ
+                let minLat = Double(i16(off + 8)) * invQ
+                let maxLat = Double(i16(off + 10)) * invQ
+                off += 12
+                guard pCnt >= 3, off + pCnt * 4 <= data.count else { return nil }
+                var ring = [(lon: Double, lat: Double)]()
+                ring.reserveCapacity(pCnt)
+                for _ in 0..<pCnt {
+                    ring.append((lon: Double(i16(off)) * invQ, lat: Double(i16(off + 2)) * invQ))
+                    off += 4
+                }
+                lakes.append(NE10mLake(scaleRank: sr, flags: flags, minLon: minLon, maxLon: maxLon, minLat: minLat, maxLat: maxLat, ring: ring))
+            }
+            return (rivers, lakes)
+        }
+    }
+
+    /// 按历史战区比例尺返回 Natural Earth 1:10M 真实河流与湖泊子集（供实时地图与缩略图共享同一数据源）。
+    public static func ne10mFeatures(for region: HistoricalRegion, forThumbnail: Bool = false) -> (rivers: [NE10mRiver], lakes: [NE10mLake]) {
+        guard region != .custom else { return ([], []) }
+        HistoricalBasemaps.ensureAtlasLoaded()
+        let snap = hydroStore.snapshot()
+        guard !snap.rivers.isEmpty else { return ([], []) }
+        let (maxRiverSR, maxLakeSR): (UInt8, UInt8)
+        switch region {
+        case .japanDetail:
+            (maxRiverSR, maxLakeSR) = forThumbnail ? (9, 8) : (10, 9)
+        case .huaxia:
+            (maxRiverSR, maxLakeSR) = forThumbnail ? (7, 7) : (9, 8)
+        case .china, .europe, .mediterranean, .eastAsiaJapan:
+            (maxRiverSR, maxLakeSR) = forThumbnail ? (6, 6) : (8, 7)
+        case .world:
+            (maxRiverSR, maxLakeSR) = forThumbnail ? (4, 3) : (5, 4)
+        case .custom:
+            return ([], [])
+        }
+        let padLon = region == .world ? 0.5 : 2.0
+        let padLat = region == .world ? 0.5 : 2.0
+        let rMinLon = region.lonMin - padLon, rMaxLon = region.lonMax + padLon
+        let rMinLat = region.latMin - padLat, rMaxLat = region.latMax + padLat
+        let filteredRivers = snap.rivers.filter { r in
+            guard r.scaleRank <= maxRiverSR else { return false }
+            if (region == .world || forThumbnail) && (r.flags & 1) != 0 { return false }
+            return r.maxLon >= rMinLon && r.minLon <= rMaxLon && r.maxLat >= rMinLat && r.minLat <= rMaxLat
+        }
+        let filteredLakes = snap.lakes.filter { l in
+            guard l.scaleRank <= maxLakeSR else { return false }
+            return l.maxLon >= rMinLon && l.minLon <= rMaxLon && l.maxLat >= rMinLat && l.minLat <= rMaxLat
+        }
+        return (filteredRivers, filteredLakes)
+    }
+
+    /// 确定性凹多边形耳切三角化（用于 Natural Earth 1:10M 真实湖泊卫星岸线填充）。
+    private static func earClipPolygon(_ inputRing: [(Double, Double)]) -> [(Int, Int, Int)] {
+        let m = inputRing.count
+        guard m >= 3 else { return [] }
+        if m == 3 { return [(0, 1, 2)] }
+        var area2 = 0.0
+        for i in 0..<m {
+            let a = inputRing[i], b = inputRing[(i + 1) % m]
+            area2 += a.0 * b.1 - b.0 * a.1
+        }
+        guard abs(area2) > 1e-4 else { return [] }
+        let ccw = area2 > 0
+        var idxs = ccw ? Array(0..<m) : Array((0..<m).reversed())
+
+        @inline(__always)
+        func cross(_ a: (Double, Double), _ b: (Double, Double), _ c: (Double, Double)) -> Double {
+            (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+        }
+        @inline(__always)
+        func pointInTri(_ p: (Double, Double), _ a: (Double, Double), _ b: (Double, Double), _ c: (Double, Double)) -> Bool {
+            let c1 = cross(a, b, p), c2 = cross(b, c, p), c3 = cross(c, a, p)
+            return c1 >= -1e-6 && c2 >= -1e-6 && c3 >= -1e-6
+        }
+
+        var tris = [(Int, Int, Int)]()
+        tris.reserveCapacity(m - 2)
+        var guardBudget = m * m
+        var i = 0
+        while idxs.count > 3 && guardBudget > 0 {
+            guardBudget -= 1
+            let cnt = idxs.count
+            let prev = idxs[(i + cnt - 1) % cnt]
+            let cur = idxs[i % cnt]
+            let next = idxs[(i + 1) % cnt]
+            let pa = inputRing[prev], pb = inputRing[cur], pc = inputRing[next]
+            if cross(pa, pb, pc) > 1e-6 {
+                var containsOther = false
+                for j in 0..<cnt {
+                    let v = idxs[j]
+                    if v == prev || v == cur || v == next { continue }
+                    if pointInTri(inputRing[v], pa, pb, pc) {
+                        containsOther = true
+                        break
+                    }
+                }
+                if !containsOther {
+                    tris.append((prev, cur, next))
+                    idxs.remove(at: i % cnt)
+                    i = max(0, i - 1)
+                    continue
+                }
+            }
+            i = (i + 1) % cnt
+        }
+        if idxs.count == 3 {
+            tris.append((idxs[0], idxs[1], idxs[2]))
+        }
+        return tris
+    }
+
+    private static func appendNE10mHydroMesh(
+        region: HistoricalRegion,
+        rivers: [NE10mRiver],
+        lakes: [NE10mLake],
+        elevations h: [Int],
+        width w: Double,
+        height hh: Double,
+        cols: Int,
+        rows: Int,
+        minX: Double,
+        maxX: Double,
+        minY: Double,
+        maxY: Double,
+        regionWidthScale: Double,
+        isLandAt: (Double, Double) -> Bool,
+        elevAt: (Double, Double) -> Int,
+        into out: inout [Float]
+    ) {
+        // 1. 渲染 Natural Earth 1:10M 真实湖泊卫星多边形（跳过已由海陆网格直接挖成海洋的大海盆）
+        let shoreBase = (Native.fr(0.11) / CreationMap.worldPerMap) * regionWidthScale * 0.55
+        for lake in lakes {
+            var ring = [(Double, Double)]()
+            let src = lake.ring
+            let strideStep = src.count > 220 ? max(2, src.count / 180) : 1
+            ring.reserveCapacity(src.count / strideStep + 1)
+            var minLX = Double.infinity, maxLX = -Double.infinity
+            var minLY = Double.infinity, maxLY = -Double.infinity
+            var landHits = 0
+            for idx in stride(from: 0, to: src.count, by: strideStep) {
+                let p = HistoricalBasemaps.project(lon: src[idx].lon, lat: src[idx].lat, region: region, width: w, height: hh)
+                if let last = ring.last, hypot(p.x - last.0, p.y - last.1) < 0.45 { continue }
+                ring.append((p.x, p.y))
+                if p.x < minLX { minLX = p.x }; if p.x > maxLX { maxLX = p.x }
+                if p.y < minLY { minLY = p.y }; if p.y > maxLY { maxLY = p.y }
+                if p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY && isLandAt(p.x, p.y) {
+                    landHits += 1
+                }
+            }
+            guard ring.count >= 3 else { continue }
+            guard maxLX >= minX && minLX <= maxX && maxLY >= minY && minLY <= maxY else { continue }
+            guard (maxLX - minLX) >= 1.4 || (maxLY - minLY) >= 1.4 else { continue }
+            // 若该湖中心与绝大多数岸点均在陆地网格之上（未在 basemaps 挖出独立水体），绘制完整无缝湖面 + 柔羽湖岸
+            let cx = (minLX + maxLX) * 0.5, cy = (minLY + maxLY) * 0.5
+            let landFrac = Double(landHits) / Double(ring.count)
+            guard landFrac >= 0.45 || isLandAt(cx, cy) else { continue }
+            // 裁剪越出外框的点以防伸出卷轴边栏
+            for k in ring.indices {
+                ring[k] = (max(minX, min(maxX, ring[k].0)), max(minY, min(maxY, ring[k].1)))
+            }
+            let tris = earClipPolygon(ring)
+            for (ia, ib, ic) in tris {
+                let a = ring[ia], b = ring[ib], c = ring[ic]
+                // 哨兵编码 [A, B, C, A, B, C] → stylizedRiverMesh 识别为无缝湖心深水三角
+                out.append(Float(a.0)); out.append(Float(a.1))
+                out.append(Float(b.0)); out.append(Float(b.1))
+                out.append(Float(c.0)); out.append(Float(c.1))
+                out.append(Float(a.0)); out.append(Float(a.1))
+                out.append(Float(b.0)); out.append(Float(b.1))
+                out.append(Float(c.0)); out.append(Float(c.1))
+            }
+            // 柔和羽化湖岸细带
+            var shoreClosed = ring
+            shoreClosed.append(ring[0])
+            let shoreW = max(0.32, min(1.35, shoreBase))
+            appendUniformRibbon(shoreClosed, halfWidth: shoreW, into: &out)
+        }
+
+        // 2. 渲染 Natural Earth 1:10M 真实河流折线（保留每一道真实卫星河曲，零人工正弦假波！）
+        for river in rivers {
+            let src = river.points
+            guard src.count >= 2 else { continue }
+            let firstXY = HistoricalBasemaps.project(lon: src[0].lon, lat: src[0].lat, region: region, width: w, height: hh)
+            let lastXY = HistoricalBasemaps.project(lon: src[src.count - 1].lon, lat: src[src.count - 1].lat, region: region, width: w, height: hh)
+            let firstIn = firstXY.x >= 0 && firstXY.x <= w && firstXY.y >= 0 && firstXY.y <= hh
+            let lastIn = lastXY.x >= 0 && lastXY.x <= w && lastXY.y >= 0 && lastXY.y <= hh
+            let eFirst = firstIn ? elevAt(firstXY.x, firstXY.y) : 35
+            let eLast = lastIn ? elevAt(lastXY.x, lastXY.y) : 35
+            // 自动顺坡定向：确保 t=0 在高海拔上游河源、t=1 在低海拔下游/入海口
+            let reverseDir = (eFirst < eLast - 2) || (eFirst < 20 && eLast >= 20)
+            let count = src.count
+
+            var segments = [[(x: Double, y: Double, t: Double)]]()
+            var current = [(x: Double, y: Double, t: Double)]()
+            var endedInSea = false
+            let minStep = region == .world ? 0.55 : 0.75
+
+            for k in 0..<count {
+                let idx = reverseDir ? (count - 1 - k) : k
+                let t = Double(k) / Double(max(1, count - 1))
+                let xy = HistoricalBasemaps.project(lon: src[idx].lon, lat: src[idx].lat, region: region, width: w, height: hh)
+                let inFrame = xy.x >= minX && xy.x <= maxX && xy.y >= minY && xy.y <= maxY
+                let strictLand: Bool
+                if inFrame {
+                    let gx = max(0, min(cols - 1, Int((xy.x / max(1.0, w)) * Double(cols))))
+                    let gy = max(0, min(rows - 1, Int((xy.y / max(1.0, hh)) * Double(rows))))
+                    let gi = gy * cols + gx
+                    strictLand = (gi >= 0 && gi < h.count) ? (h[gi] >= 20) : false
+                } else {
+                    strictLand = false
+                }
+                if strictLand {
+                    if let prev = current.last {
+                        if hypot(xy.x - prev.x, xy.y - prev.y) >= minStep || k == count - 1 {
+                            current.append((xy.x, xy.y, t))
+                        }
+                    } else {
+                        current.append((xy.x, xy.y, t))
+                    }
+                } else {
+                    if inFrame && !current.isEmpty {
+                        // 自然延伸至海岸线水陆交界处，既不悬空断头也不飘入外海
+                        let prev = current[current.count - 1]
+                        let ex = prev.x + (xy.x - prev.x) * 0.48
+                        let ey = prev.y + (xy.y - prev.y) * 0.48
+                        current.append((ex, ey, t))
+                        if t > 0.72 { endedInSea = true }
+                    }
+                    if current.count >= 2 { segments.append(current) }
+                    current.removeAll(keepingCapacity: true)
+                }
+            }
+            if current.count >= 2 { segments.append(current) }
+            guard !segments.isEmpty else { continue }
+
+            let isIntermittent = (river.flags & 1) != 0
+            let sr = Int(river.scaleRank)
+            let rankScale: Double
+            switch sr {
+            case 0...1: rankScale = 1.24
+            case 2...3: rankScale = 0.96
+            case 4...5: rankScale = 0.74
+            case 6...7: rankScale = 0.54
+            default:    rankScale = 0.38
+            }
+            let widthScale = rankScale * regionWidthScale * (isIntermittent ? 0.55 : 1.0)
+
+            for (segIdx, seg) in segments.enumerated() {
+                var pts = seg.map { ($0.x, $0.y) }
+                // 仅作一次轻微 Chaikin 切角平滑，消除高倍放大下的折线棱角，同时 100% 忠于真实河曲
+                if pts.count >= 3 {
+                    var smooth = [pts[0]]
+                    smooth.reserveCapacity(pts.count * 2)
+                    for i in 0..<(pts.count - 1) {
+                        let a = pts[i], b = pts[i + 1]
+                        if hypot(b.0 - a.0, b.1 - a.1) > 1.8 {
+                            smooth.append((a.0 * 0.75 + b.0 * 0.25, a.1 * 0.75 + b.1 * 0.25))
+                            smooth.append((a.0 * 0.25 + b.0 * 0.75, a.1 * 0.25 + b.1 * 0.75))
+                        } else {
+                            smooth.append(b)
+                        }
+                    }
+                    if let last = pts.last, let sLast = smooth.last, hypot(last.0 - sLast.0, last.1 - sLast.1) > 0.2 {
+                        smooth.append(last)
+                    }
+                    pts = smooth
+                }
+                let tStart = seg.first?.t ?? 0.0
+                let tEnd = (endedInSea && segIdx == segments.count - 1) ? max(seg.last?.t ?? 1.0, 0.96) : (seg.last?.t ?? 1.0)
+                appendScaledRiverRibbon(pts, tStart: tStart, tEnd: tEnd, widthScale: widthScale, into: &out)
+            }
+        }
+    }
+
+    private static func appendUniformRibbon(_ path: [(Double, Double)], halfWidth r: Double, into out: inout [Float]) {
+        let n = path.count
+        guard n >= 2 else { return }
+        var left = [(Double, Double)](), right = [(Double, Double)]()
+        left.reserveCapacity(n); right.reserveCapacity(n)
+        for i in 0..<n {
+            let a = path[max(0, i - 1)], b = path[min(n - 1, i + 1)]
+            let dx = b.0 - a.0, dy = b.1 - a.1
+            let d = max(1e-5, hypot(dx, dy))
+            let nx = -dy / d * r, ny = dx / d * r
+            left.append((path[i].0 + nx, path[i].1 + ny))
+            right.append((path[i].0 - nx, path[i].1 - ny))
+        }
+        for i in 0..<(n - 1) {
+            for p in [left[i], right[i], left[i + 1], right[i], right[i + 1], left[i + 1]] {
+                out.append(Float(p.0)); out.append(Float(p.1))
+            }
+        }
+    }
+
     // MARK: - 真实地理大江大河 WGS-84 折线库（68 条）
 
     public static let realRivers: [RiverSpec] = [
@@ -710,7 +1119,31 @@ public enum HistoricalGeography {
             return rnd(k) * (1.0 - u) + rnd(k + 1) * u
         }
 
-        // v38.7.6：先绘制真实历史内陆湖泊有机盆地（闭合环带 quad，严格 % 12 == 0，使大江自然穿湖出入）
+        // v38.8.8：优先使用 Natural Earth 1:10M 实测全球水系与湖泊多边形（1,860 河 + 1,021 湖），彻底告别稀疏手绘折线与假椭圆湖！
+        let ne10m = ne10mFeatures(for: region, forThumbnail: false)
+        if !ne10m.rivers.isEmpty {
+            appendNE10mHydroMesh(
+                region: region,
+                rivers: ne10m.rivers,
+                lakes: ne10m.lakes,
+                elevations: h,
+                width: w,
+                height: hh,
+                cols: cols,
+                rows: rows,
+                minX: minX,
+                maxX: maxX,
+                minY: minY,
+                maxY: maxY,
+                regionWidthScale: regionWidthScale,
+                isLandAt: isLandAt,
+                elevAt: elevAt,
+                into: &out
+            )
+            return out
+        }
+
+        // 兜底（无离线水系包时）：使用内置 WGS-84 折线与有机湖泊
         if region != .world {
             appendRealLakes(region: region, width: w, height: hh, minX: minX, maxX: maxX, minY: minY, maxY: maxY, isLandAt: isLandAt, into: &out)
         } else {

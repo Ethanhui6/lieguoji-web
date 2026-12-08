@@ -121,6 +121,26 @@ final class V381EpicOverhaulTests: XCTestCase {
         XCTAssertEqual(sharedInc.count, sharedFull.count, "内陆湖由单国全包切换为跨国共享时增量边界缓存必须与全量完全一致")
     }
 
+    func testNE10mHydroPackLoadsAndBuildsValidRiverAndLakeMesh() throws {
+        let inp = try loadInputsAndAtlas()
+        let counts = HistoricalGeography.hydroPackCounts()
+        XCTAssertGreaterThanOrEqual(counts.rivers, 1500, "ne10m_hydro.bin 应载入 1500+ 条 Natural Earth 1:10M 真实河流")
+        XCTAssertGreaterThanOrEqual(counts.lakes, 800, "ne10m_hydro.bin 应载入 800+ 个 Natural Earth 1:10M 真实湖泊多边形")
+
+        for region in [HistoricalRegion.china, .europe, .world] {
+            let h = HistoricalBasemaps.generateHeights(region: region, graph: inp.grid).map(Int.init)
+            let raw = HistoricalGeography.buildRiverMesh(region: region, elevations: h, graph: inp.grid)
+            XCTAssertGreaterThan(raw.count, 1200, "\(region.rawValue) 应产出高密真实河流与湖泊顶点")
+            XCTAssertEqual(raw.count % 12, 0, "原始河湖网格必须保持 12 浮点对齐兼容 world.bin")
+            XCTAssertTrue(raw.allSatisfy(\.isFinite))
+
+            let styled = MapLayers.stylizedRiverMesh(from: raw)
+            XCTAssertGreaterThan(styled.count, 0)
+            XCTAssertEqual(styled.count % 12, 0, "解析水系着色顶点流必须严格 3 顶点 × 4 浮点对齐")
+            XCTAssertTrue(styled.allSatisfy(\.isFinite))
+        }
+    }
+
     // MARK: - 38.0.3 NativeWorldStore Spatial Hash Contact Parity
 
     func testSpatialPhysicalPairsMatchesBruteForceExact() {

@@ -229,7 +229,21 @@ public enum MapLayers {
             let l0 = SIMD2<Float>(raw[base + 0], raw[base + 1])
             let r0 = SIMD2<Float>(raw[base + 2], raw[base + 3])
             let l1 = SIMD2<Float>(raw[base + 4], raw[base + 5])
+            let v3 = SIMD2<Float>(raw[base + 6], raw[base + 7])
             let r1 = SIMD2<Float>(raw[base + 8], raw[base + 9])
+            let v5 = SIMD2<Float>(raw[base + 10], raw[base + 11])
+
+            // v38.8.8：耳切真实湖泊内部三角哨兵 [A, B, C, A, B, C] → 零接缝深水中心 (across = 0.0)
+            if l0 == v3 && r0 == r1 && l1 == v5 && l0 != r0 && r0 != l1 && l0 != l1 {
+                out.append(l0.x); out.append(l0.y); out.append(0.0); out.append(0.0)
+                out.append(r0.x); out.append(r0.y); out.append(0.0); out.append(0.0)
+                out.append(l1.x); out.append(l1.y); out.append(0.0); out.append(0.0)
+                prevL1 = SIMD2<Float>(.nan, .nan)
+                prevR1 = SIMD2<Float>(.nan, .nan)
+                along = 0
+                segInRun = 0
+                continue
+            }
 
             let connected: Bool
             if prevL1.x.isFinite {

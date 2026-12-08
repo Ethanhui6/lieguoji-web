@@ -2420,6 +2420,150 @@ private struct TerrainSilhouette: View {
     }
 }
 
+/// v38.9.3：统一加载顶栏操作胶囊（位于真实系统安全区之内，视觉高 36pt、触控热区 ≥44×44pt），
+/// 统一用于 `LaunchingBackdropView`、`GeneratingView` 与 `FoundingView`，彻底杜绝贴顶压入灵动岛/刘海。
+struct LoadingTopBar: View {
+    var isSkip: Bool = false
+    let action: () -> Void
+    var onFrameMeasured: ((CGRect) -> Void)? = nil
+
+    var body: some View {
+        HStack {
+            Spacer(minLength: 0)
+            Button {
+                GameFeel.shared.tap()
+                action()
+            } label: {
+                HStack(spacing: 4) {
+                    if isSkip {
+                        InkIcon(glyph: .play, size: 11, weight: 1.8)
+                            .foregroundStyle(Theme.paperLight)
+                    } else {
+                        PhosphorIcon(glyph: .chevronLeft, size: 12, weight: .light)
+                            .foregroundStyle(Theme.ink2)
+                    }
+                    Text(isSkip ? "跳过展卷" : "返回标题")
+                        .font(Theme.sans(12.5, weight: .medium))
+                        .foregroundStyle(isSkip ? Theme.paperLight : Theme.ink)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .background(isSkip ? Theme.seal : Theme.paperLight.opacity(0.95), in: Capsule())
+                .overlay(Capsule().stroke(isSkip ? Theme.goldRim.opacity(0.45) : Theme.hairline, lineWidth: 0.75))
+                .shadow(color: Theme.ink.opacity(0.10), radius: 5, y: 2)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityIdentifier("loading.top.action")
+            .accessibilityLabel(isSkip ? "跳过展卷" : "返回标题")
+            .background {
+                if let onFrameMeasured {
+                    GeometryReader { g in
+                        Color.clear
+                            .onAppear { onFrameMeasured(g.frame(in: .global)) }
+                            .onChange(of: g.frame(in: .global)) { _, next in onFrameMeasured(next) }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
+        .padding(.top, 8)
+    }
+}
+
+/// v38.9.3：慢加载自救条（仅 1 Hz 轻量周期刷新；加载满 8 秒后温和淡入，提供已用时、取消与一键降档）。
+struct LoadingSlowRecoveryBar: View {
+    let launchStore: LaunchStore
+    let maxWidth: CGFloat
+    let onCancel: () -> Void
+    let onDowngrade: ((MapResolutionTier) -> Void)?
+
+    var body: some View {
+        if !ShotTour.on, let started = launchStore.startedAt {
+            TimelineView(.periodic(from: started, by: 1.0)) { context in
+                let elapsed = max(0, context.date.timeIntervalSince(started))
+                let show = elapsed >= 8.0 && !launchStore.readyToEnter && !launchStore.revealStarted
+                if show {
+                    let tier = launchStore.currentTier
+                    let can60 = onDowngrade != nil && tier == .ultra120K && MeshCatalog.isAvailable(.high60K, hotPackRoot: HotPackManager.rootURL)
+                    let can20 = onDowngrade != nil && tier != .standard20K
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Text("已用时 \(Int(elapsed)) 秒 · 超大图首次划界耗时较长")
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.ink2)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Spacer(minLength: 4)
+                        }
+                        HStack(spacing: 8) {
+                            if can60, let onDowngrade {
+                                Button {
+                                    GameFeel.shared.tap()
+                                    onDowngrade(.high60K)
+                                } label: {
+                                    Text("改用 6 万高精")
+                                        .font(Theme.caption)
+                                        .foregroundStyle(Theme.paperLight)
+                                        .padding(.horizontal, 11)
+                                        .frame(height: 32)
+                                        .background(Theme.seal, in: Capsule())
+                                        .frame(minHeight: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(PressStyle())
+                            }
+                            if can20, let onDowngrade {
+                                Button {
+                                    GameFeel.shared.tap()
+                                    onDowngrade(.standard20K)
+                                } label: {
+                                    Text("改用 2 万标准")
+                                        .font(Theme.caption)
+                                        .foregroundStyle(Theme.ink)
+                                        .padding(.horizontal, 11)
+                                        .frame(height: 32)
+                                        .background(Theme.paperLight, in: Capsule())
+                                        .overlay(Capsule().stroke(Theme.line, lineWidth: 0.75))
+                                        .frame(minHeight: 44)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(PressStyle())
+                            }
+                            Spacer(minLength: 0)
+                            Button {
+                                GameFeel.shared.tap()
+                                onCancel()
+                            } label: {
+                                Text("取消")
+                                    .font(Theme.caption)
+                                    .foregroundStyle(Theme.ink2)
+                                    .padding(.horizontal, 10)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: maxWidth, alignment: .leading)
+                    .background(Theme.paperLight.opacity(0.92), in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+                            .stroke(Theme.hairline, lineWidth: 0.75)
+                            .allowsHitTesting(false)
+                    )
+                    .transition(.opacity)
+                }
+            }
+        }
+    }
+}
+
 /// v24.0.0 宋韵「卷首御览 · 副本导览」两段式入局页：
 /// - 阶段一（加载前 / 建图就绪）：全幅宋韵宣纸呈现真实国界缩略舆图、时代印鉴、剧本史话背景、战略脉络与推荐势力导览，
 ///   地图在后台建成后立刻亮起朱砂「启卷展图 · 墨晕入局」印钮（并支持「细览卷首」驻留细读，不再 0.5 秒一闪而过！）；
@@ -2431,6 +2575,7 @@ struct LaunchingBackdropView: View {
     var onEnterMap: () -> Void = {}
     var onPinBriefing: () -> Void = {}
     var onCancel: () -> Void = {}
+    var onDowngrade: ((MapResolutionTier) -> Void)? = nil
 
     private func opacityForReveal(_ reveal: Float) -> Double {
         if ShotTour.on && reveal >= 0.025 { return 0 }
@@ -2446,14 +2591,10 @@ struct LaunchingBackdropView: View {
             let ready = launchStore.readyToEnter
             let note = launchStore.note
 
-            GeometryReader { geo in
-                let isCompactH = geo.size.height < 580
-                let cardMaxW = min(geo.size.width - Theme.Layout.pageInset * 2, 580)
-
+            ZStack {
+                // 纯装饰底纸与远山独立铺满屏幕边缘，不剥夺前景交互控件的系统安全区。
                 ZStack {
                     MemorialPaper(rules: false)
-                        .ignoresSafeArea()
-
                     RadialGradient(
                         colors: [
                             Theme.paperLight.opacity(0.76),
@@ -2462,49 +2603,31 @@ struct LaunchingBackdropView: View {
                         ],
                         center: .center,
                         startRadius: 24,
-                        endRadius: max(geo.size.width, geo.size.height) * 0.78
+                        endRadius: 680
                     )
-                    .ignoresSafeArea()
-
-                    // 底部典雅静态水墨远山剪影（0% 持续 CPU 重绘）
                     VStack(spacing: 0) {
                         Spacer()
                         ZStack(alignment: .bottom) {
                             InkHills(seed: 19)
                                 .fill(LinearGradient(colors: [Theme.ink.opacity(0.09), Theme.ink.opacity(0.03), .clear], startPoint: .top, endPoint: .bottom))
-                                .frame(height: isCompactH ? 90 : 148)
+                                .frame(height: 128)
                             InkHills(seed: 7)
                                 .fill(LinearGradient(colors: [Theme.ink.opacity(0.14), Theme.ink.opacity(0.05), Theme.ink.opacity(0.01)], startPoint: .top, endPoint: .bottom))
-                                .frame(height: isCompactH ? 60 : 94)
+                                .frame(height: 82)
                         }
                     }
-                    .ignoresSafeArea()
                     .allowsHitTesting(false)
+                }
+                .ignoresSafeArea()
+
+                GeometryReader { geo in
+                    let isCompactH = geo.size.height < 520
+                    let cardMaxW = min(geo.size.width - Theme.Layout.pageInset * 2, 580)
 
                     VStack(spacing: 0) {
-                        // 顶部返回标题栏（留足灵动岛安全区）
-                        HStack {
-                            Spacer()
-                            if !ShotTour.on {
-                                Button {
-                                    GameFeel.shared.tap()
-                                    onCancel()
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        InkIcon(glyph: .close, size: 11, weight: 1.8).foregroundStyle(Theme.ink2)
-                                        Text("返回标题").font(Theme.caption).foregroundStyle(Theme.ink)
-                                    }
-                                    .padding(.horizontal, 12)
-                                    .frame(minHeight: 36)
-                                    .background(Theme.paperLight.opacity(0.95), in: Capsule())
-                                    .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.75))
-                                }
-                                .buttonStyle(PressStyle())
-                                .frame(minHeight: 44)
-                            }
+                        if !ShotTour.on {
+                            LoadingTopBar(isSkip: false, action: onCancel)
                         }
-                        .padding(.horizontal, Theme.Layout.pageInset)
-                        .padding(.top, max(12, geo.safeAreaInsets.top + 8))
 
                         ScrollView(.vertical, showsIndicators: false) {
                             VStack(spacing: isCompactH ? 10 : 14) {
@@ -2530,7 +2653,7 @@ struct LaunchingBackdropView: View {
                                 // 2. 真实国界宋韵画框预览（不再糊成 14% 隐形底图！）
                                 if let img = backdrop.image {
                                     ZStack(alignment: .bottomLeading) {
-                                        Color(red: 0.32, green: 0.49, blue: 0.53)
+                                        Theme.seaColor(ocean)
                                             .frame(maxWidth: cardMaxW)
                                             .frame(height: isCompactH ? 124 : 184)
                                         Image(uiImage: img)
@@ -2679,11 +2802,14 @@ struct LaunchingBackdropView: View {
                                         Text("细览卷首介绍（暂停自动展卷）")
                                             .font(Theme.caption)
                                             .foregroundStyle(Theme.ink2)
-                                            .frame(minHeight: 30)
+                                            .frame(minHeight: 44)
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                 }
                             } else {
+                                let totalSteps = max(1, launchStore.stageTotal)
+                                let shownStep = min(totalSteps, max(1, launchStore.stageIndex + 1))
                                 VStack(spacing: 7) {
                                     HStack(spacing: 8) {
                                         Text(note.isEmpty ? "正在依真实地貌与山川勘舆分州…" : note)
@@ -2691,7 +2817,7 @@ struct LaunchingBackdropView: View {
                                             .foregroundStyle(Theme.ink)
                                             .lineLimit(1)
                                         Spacer()
-                                        Text("筹算阶段 \(min(4, max(1, controller.foundingStage + 1)))/4")
+                                        Text("筹算阶段 \(shownStep)/\(totalSteps)")
                                             .font(Theme.caption)
                                             .foregroundStyle(Theme.seal)
                                             .monospacedDigit()
@@ -2708,20 +2834,23 @@ struct LaunchingBackdropView: View {
                                         .stroke(Theme.line, lineWidth: 0.75)
                                         .allowsHitTesting(false)
                                 )
+                                LoadingSlowRecoveryBar(
+                                    launchStore: launchStore,
+                                    maxWidth: cardMaxW,
+                                    onCancel: onCancel,
+                                    onDowngrade: onDowngrade
+                                )
                             }
                         }
                         .padding(.horizontal, Theme.Layout.pageInset)
                         .padding(.top, 6)
-                        .padding(.bottom, max(18, geo.safeAreaInsets.bottom + 14))
+                        .padding(.bottom, 14)
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
                 }
-                .frame(width: geo.size.width, height: geo.size.height)
-                .clipped()
-                .opacity(alpha)
-                .animation(.easeOut(duration: 0.32), value: alpha)
             }
-            .ignoresSafeArea()
+            .opacity(alpha)
+            .animation(.easeOut(duration: 0.32), value: alpha)
         }
     }
 }
@@ -2729,6 +2858,7 @@ struct LaunchingBackdropView: View {
 // 引擎建世铺卷过场：宣纸暖光水墨晕圈 + 鎏金经纬微环 + 书法朱印「开卷」，零离屏模糊。
 struct GeneratingView: View {
     let launchStore: LaunchStore
+    var onCancel: (() -> Void)? = nil
     @State private var pulse = false
     @State private var spin = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2778,6 +2908,13 @@ struct GeneratingView: View {
                 }
             }
             .padding(.horizontal, 28)
+
+            if let onCancel, !ShotTour.on {
+                VStack {
+                    LoadingTopBar(isSkip: false, action: onCancel)
+                    Spacer()
+                }
+            }
         }
         .onAppear {
             guard !reduceMotion else { return }
@@ -2800,6 +2937,7 @@ struct FoundingView: View {
     @ObservedObject var controller: MapController
     let launchStore: LaunchStore
     let cancel: () -> Void
+    var onDowngrade: ((MapResolutionTier) -> Void)? = nil
     private var liveReveal: Float { controller.revealNow ?? controller.reveal }
 
     struct StageMeta: Equatable {
@@ -2838,11 +2976,11 @@ struct FoundingView: View {
             let inPrepPhase = (controller.revealClock == nil && reveal < 0.05)
             let canSkip = !inPrepPhase && controller.revealClock != nil && reveal > 0.06 && !ShotTour.on
 
-            // Phase 1 (0% -> 32%): 实时根据 foundingStage (0..3) 与平滑计时推进，让玩家看得见每一步真实计算，绝不假死在 1%
-            let stageFloor = Double(min(3, max(0, controller.foundingStage))) * 0.075
+            // Phase 1 (0% -> 32%): 实时根据 LaunchStore 单一真相源阶段（6 段 / 4 档映射）与平滑计时推进
+            let stageFloor = Double(min(3, max(0, launchStore.foundingStage))) * 0.075
             let prepCreep = (1.0 - exp(-elapsed / 1.8)) * 0.24
             let prepProgress = min(0.31, max(0.04, max(stageFloor + 0.05, prepCreep)))
-            let prepIndex = min(Self.prepStages.count - 1, max(controller.foundingStage, Int(prepProgress / 0.08)))
+            let prepIndex = min(Self.prepStages.count - 1, max(launchStore.foundingStage, Int(prepProgress / 0.08)))
 
             // Phase 2 (32% -> 100%): 4.8s 柔和分段展卷动画，每笔清晰可见
             let revealStageIdx = Self.stages.firstIndex { reveal < $0.until } ?? (Self.stages.count - 1)
@@ -2860,41 +2998,19 @@ struct FoundingView: View {
                 }
                 return Self.stages[revealStageIdx]
             }()
-            let stepIndex = inPrepPhase ? prepIndex : revealStageIdx
-            let stepTotal = inPrepPhase ? Self.prepStages.count : Self.stages.count
+            let stepIndex = inPrepPhase ? min(max(0, launchStore.stageTotal - 1), max(0, launchStore.stageIndex)) : revealStageIdx
+            let stepTotal = inPrepPhase ? max(1, launchStore.stageTotal) : Self.stages.count
             let prevTitle: String? = (!inPrepPhase && revealStageIdx > 0) ? Self.stages[revealStageIdx - 1].title : nil
 
             VStack {
                 if !ShotTour.on {
-                    HStack {
-                        Spacer()
-                        Button {
-                            GameFeel.shared.tap()
-                            if canSkip {
-                                controller.skipReveal()
-                            } else {
-                                cancel()
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                InkIcon(glyph: canSkip ? .play : .close, size: 11, weight: 1.8)
-                                    .foregroundStyle(canSkip ? Theme.paperLight : Theme.ink2)
-                                Text(canSkip ? "跳过展卷" : "返回标题")
-                                    .font(Theme.sans(12, weight: .medium))
-                                    .foregroundStyle(canSkip ? Theme.paperLight : Theme.ink)
-                                    .lineLimit(1)
-                            }
-                            .padding(.horizontal, 12)
-                            .frame(height: 34)
-                            .background(canSkip ? Theme.seal : Theme.paperLight.opacity(0.95), in: Capsule())
-                            .overlay(Capsule().stroke(canSkip ? Theme.goldRim.opacity(0.45) : Theme.hairline, lineWidth: 0.75))
-                            .shadow(color: Theme.ink.opacity(0.10), radius: 5, y: 2)
-                            .contentShape(Rectangle())
+                    LoadingTopBar(isSkip: canSkip) {
+                        if canSkip {
+                            controller.skipReveal()
+                        } else {
+                            cancel()
                         }
-                        .buttonStyle(PressStyle())
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 10)
                 }
                 Spacer()
                 if !inPrepPhase && launchStore.revealStarted && !ShotTour.on {
@@ -2949,6 +3065,12 @@ struct FoundingView: View {
                             .frame(height: 4)
                             InkBusy(tint: Theme.seal.opacity(0.65), track: Theme.ink.opacity(0.06))
                                 .frame(height: 3)
+                            LoadingSlowRecoveryBar(
+                                launchStore: launchStore,
+                                maxWidth: .infinity,
+                                onCancel: cancel,
+                                onDowngrade: onDowngrade
+                            )
                         }
                     } else {
                         ZStack(alignment: .leading) {

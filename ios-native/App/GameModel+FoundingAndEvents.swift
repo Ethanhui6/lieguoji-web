@@ -3,13 +3,12 @@ import Foundation
 import LieguojiCore
 
 extension GameModel {
-    /// 建世界进度（people、armies、map）→ 开创画面的阶段说明。
+    /// 建世界进度（people、armies、map）→ 开创画面的阶段说明（统一写入 `LaunchStore`）。
     func noteFoundingStage(_ stage: String) {
         guard let index = ["people": 0, "armies": 1, "map": 2][stage] else { return }
-        controller.foundingStage = index
         launchStore.foundingStage = index
     }
-    /// v38.9.2：6 阶段真实细粒度建世进度 → 同步更新提示文案、阶段序号与持久化诊断面包屑。
+    /// v38.9.2 / v38.9.3：6 阶段真实细粒度建世进度 → 同步更新提示文案、阶段序号与持久化诊断面包屑。
     func noteCreationProgress(_ progress: CreationProgress, epoch: Int) {
         guard epoch == worldEpoch else { return }
         launchStore.stageIndex = progress.stageIndex
@@ -23,7 +22,6 @@ extension GameModel {
         default: mapped = 2
         }
         launchStore.foundingStage = mapped
-        controller.foundingStage = mapped
         CrashBreadcrumb.mark("gen.\(progress.code)")
     }
     /// 建好的世界：本机 Swift 建成，或（Swift 失败时）网页引擎建成后交接。

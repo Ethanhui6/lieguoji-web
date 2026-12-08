@@ -1287,7 +1287,11 @@ import LieguojiCore
         failure = nil
         worldEpoch &+= 1
         let epoch = worldEpoch
-        controller.foundingStage = 0
+        launchStore.foundingStage = 0
+        launchStore.stageIndex = 0
+        launchStore.mode = .founding
+        launchStore.currentTier = NativeHost.selectedResolutionTier
+        launchStore.startedAt = Date()
         let o = editorOptions
         o.climate.apply()
         var json: [String: Any] = ["climate": o.climate.json, "template": ed.template, "count": ed.nations, "cityCount": max(ed.nations, ed.provinces), "seed": ed.seed,
@@ -1322,7 +1326,8 @@ import LieguojiCore
                 try checkWorld(epoch)
                 // The engine's world (rivers, cities, names) replaces the drawn preview in place.
                 controller.editorMap = world; controller.editorSeaDirty = true; controller.editorRevision &+= 1
-                controller.foundingStage = 3
+                launchStore.foundingStage = 3
+                launchStore.stageIndex = max(0, launchStore.stageTotal - 1)
                 try await handOver(applyNewWorldRules: true, rebelMode: o.rebelMode)
             }
             guard epoch == worldEpoch else { return }
@@ -1410,9 +1415,28 @@ import LieguojiCore
     }
 
     func beginInkReveal() {
+        launchStore.mode = .revealing
         launchStore.revealStarted = true
         launchStore.autoCountdown = 0
         releaseBriefingContinuation()
+    }
+
+    /// v38.9.3：慢加载或建世失败时一键切换较低地图精度并安全重启本次开局。
+    func retryLaunchWithDowngradedTier(_ targetTier: MapResolutionTier) {
+        guard targetTier != .ultra120K else { return }
+        let savedOptions = lastLaunchFailure?.options ?? lastAttemptedNewWorld
+        failure = nil
+        lastLaunchFailure = nil
+        cancelGeneration()
+        NativeHost.selectedResolutionTier = targetTier
+        NativeHost.invalidateCreationInputsCache()
+        HistoricalBasemaps.evictNonActiveTiers(keeping: targetTier)
+        guard var opts = savedOptions else { return }
+        if opts.historicalScenario == nil, let num = Int(opts.provinces), num > targetTier.maxProvinces {
+            opts.provinces = String(targetTier.maxProvinces)
+        }
+        CrashBreadcrumb.mark("gen.downgrade.\(targetTier.rawValue)")
+        launchNewWorld(opts)
     }
 
     func pinLaunchBriefing() {
@@ -1568,10 +1592,13 @@ import LieguojiCore
         )
         controller.drifting = false
         if targetPhase == .founding {
-            controller.foundingStage = 0
+            launchStore.mode = .founding
+            launchStore.foundingStage = 0
+            launchStore.stageIndex = 0
             controller.reveal = 0
             generationNote = "正在勘测所选山河模板"
         } else {
+            launchStore.mode = .generating
             generationNote = "正在展开历史卷宗"
         }
         phase = targetPhase
@@ -1719,7 +1746,7 @@ import LieguojiCore
         if launchStore.startedAt == nil { launchStore.startedAt = Date() }
         worldEpoch &+= 1
         let epoch = worldEpoch
-        controller.foundingStage = 0
+        launchStore.mode = .founding
         launchStore.foundingStage = 0
         generationNote = CreationProgress.loadInputs.note
         controller.drifting = false
@@ -1785,7 +1812,8 @@ import LieguojiCore
                 if let cacheKey = scenarioCacheKey,
                    let cachedData = await Task.detached(priority: .userInitiated, operation: { ScenarioSnapshotCache.load(key: cacheKey) }).value {
                     generationNote = "命中高精剧本快照 · 极速展卷"
-                    controller.foundingStage = 2
+                    launchStore.foundingStage = 2
+                    launchStore.stageIndex = 4
                     let opened = try await native.open(cachedData, world: epoch)
                     try checkWorld(epoch)
                     nativeRevision = opened.revision
@@ -1833,7 +1861,8 @@ import LieguojiCore
                     controller.snapArmies = true
                     apply(loaded.1)
                     lastSavedDay = loaded.1.day
-                    controller.foundingStage = 3
+                    launchStore.foundingStage = 3
+                    launchStore.stageIndex = max(0, launchStore.stageTotal - 1)
                     generationNote = ""
                     phase = .founding
                     world = loaded.0
@@ -1858,7 +1887,8 @@ import LieguojiCore
                     controller.snapArmies = true
                     apply(loaded.state)
                     lastSavedDay = loaded.state.day
-                    controller.foundingStage = 3
+                    launchStore.foundingStage = 3
+                    launchStore.stageIndex = max(0, launchStore.stageTotal - 1)
                     generationNote = ""
                     phase = .founding
                     world = loaded.world
@@ -1869,7 +1899,8 @@ import LieguojiCore
                     mountBefore = controller.mapMountToken
                     world = try await open(built)
                     try checkWorld(epoch)
-                    controller.foundingStage = 3
+                    launchStore.foundingStage = 3
+                    launchStore.stageIndex = max(0, launchStore.stageTotal - 1)
                     try await handOver(applyNewWorldRules: true, rebelMode: options.rebelMode)
                     guard epoch == worldEpoch else { return }
                     generationNote = ""
@@ -1896,6 +1927,7 @@ import LieguojiCore
             }
             // v38.7.3：默认跳过 5 秒强制导览停留与 260ms 空白等待，疾速展卷入局；玩家可在设置中随时开启「开局停留卷首导览卡」。
             if !ShotTour.on, GameFeel.shared.showLaunchBriefing, launchingBackdrop != nil {
+                launchStore.mode = .briefing
                 launchStore.readyToEnter = true
                 generationNote = "山河舆图已就绪"
                 if let cur = launchingBackdrop {
@@ -1931,6 +1963,7 @@ import LieguojiCore
                 }
                 guard epoch == worldEpoch else { return }
             }
+            launchStore.mode = .revealing
             launchStore.revealStarted = true
             if !ShotTour.on && GameFeel.shared.showLaunchBriefing {
                 try? await Task.sleep(nanoseconds: 220_000_000)
@@ -1940,6 +1973,7 @@ import LieguojiCore
             guard epoch == worldEpoch else { return }
             if activeCancelFlag === cancelFlag { activeCancelFlag = nil }
             CrashBreadcrumb.mark("play.enter")
+            launchStore.mode = .idle
             generationNote = ""
             launchingBackdrop = nil
             launchStore.readyToEnter = false
@@ -2046,6 +2080,8 @@ import LieguojiCore
         worldEpoch &+= 1
         let epoch = worldEpoch
         phase = .generating; failure = nil; generationNote = "正在读取存档"
+        launchStore.mode = .generating
+        launchStore.startedAt = Date()
         let mountBefore = controller.mapMountToken
         do {
             let saveURL = Self.saveURL
@@ -2205,7 +2241,8 @@ import LieguojiCore
         controller.snapArmies = true
         state = nil
         let world = show(loaded.world, loaded.state, layers: loaded.layers)
-        controller.foundingStage = 3
+        launchStore.foundingStage = 3
+        launchStore.stageIndex = max(0, launchStore.stageTotal - 1)
         return world
     }
     /// The decoded world on screen (shared by open and adoptNative).

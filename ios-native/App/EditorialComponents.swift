@@ -440,6 +440,7 @@ struct EditorialSubPageBar: View {
                     }
                     .foregroundStyle(Theme.seal)
                     .padding(.vertical, 6)
+                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -451,7 +452,7 @@ struct EditorialSubPageBar: View {
                     .lineLimit(1)
             }
             .padding(.horizontal, Theme.Layout.pageInset)
-            .padding(.vertical, 8)
+            .padding(.vertical, 2)
             EditorialDivider(inset: Theme.Layout.pageInset)
         }
     }

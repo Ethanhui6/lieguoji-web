@@ -231,6 +231,7 @@ struct StatTile: View {
 /// 平铺于宣纸上的四列核心数值栏（回归 4.3 极简直铺 + 经典正楷等宽数字 + 1px 淡墨纵线分割，零底盒套娃）。
 struct StatStrip: View {
     let tiles: [StatTile]
+    var showBottomRule: Bool = true
     private func tile(_ i: Int, _ bars: Bool, _ uniformIcons: Bool) -> StatTile {
         var t = tiles[i]
         t.reserveBar = bars
@@ -248,7 +249,9 @@ struct StatStrip: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-            Rectangle().fill(Theme.hairline).frame(height: 0.75)
+            if showBottomRule {
+                Rectangle().fill(Theme.hairline).frame(height: 0.75)
+            }
         }
         .padding(.horizontal, Theme.Layout.pageInset)
     }

@@ -86,10 +86,19 @@ final class HUDClockStore {
 @MainActor
 @Observable
 final class LaunchStore {
+    enum Mode: Equatable {
+        case idle
+        case generating
+        case founding
+        case briefing
+        case revealing
+    }
+
+    var mode: Mode = .idle
     var backdrop: GameModel.LaunchingBackdrop? = nil
     var note: String = ""
     var foundingStage: Int = 0
-    /// v38.9.2：细粒度 6 阶段进度、单调启动令牌与档位/起始时间（供取消隔离与慢加载降级提示使用）。
+    /// v38.9.2 / v38.9.3：单一真相源 6 阶段进度、单调启动令牌与档位/起始时间（供取消隔离与慢加载降级提示使用）。
     var activeToken: UInt64 = 0
     var stageIndex: Int = 0
     var stageTotal: Int = CreationProgress.totalStages
@@ -105,6 +114,7 @@ final class LaunchStore {
 
     func reset(expectedToken: UInt64? = nil) {
         if let expectedToken, activeToken != expectedToken { return }
+        mode = .idle
         backdrop = nil
         note = ""
         foundingStage = 0
@@ -117,6 +127,28 @@ final class LaunchStore {
         revealStarted = false
         autoCountdown = 0
         briefingPinned = false
+    }
+}
+
+/// v38.9.3：二级子页顶栏代理（当外部 `GamePanelBackRow` 已存在时，由国家页等二级子页就地接管返回动作，消除双层返回栏堆叠）。
+@MainActor
+@Observable
+final class PanelSubPageStore {
+    var parentTitle: String = ""
+    var title: String = ""
+    var onBack: (() -> Void)? = nil
+    var isActive: Bool { onBack != nil }
+
+    func set(parentTitle: String, title: String, onBack: @escaping () -> Void) {
+        self.parentTitle = parentTitle
+        self.title = title
+        self.onBack = onBack
+    }
+
+    func clear() {
+        parentTitle = ""
+        title = ""
+        onBack = nil
     }
 }
 

@@ -58,27 +58,14 @@ struct RootView: View {
                     .id(model.worldID)
                     .ignoresSafeArea()
             }
-            if (model.phase == .founding || model.phase == .generating) {
-                LaunchingBackdropView(
-                    launchStore: model.launchStore,
-                    controller: model.controller,
-                    ocean: model.controller.display.ocean,
-                    onEnterMap: { model.beginInkReveal() },
-                    onPinBriefing: { model.pinLaunchBriefing() },
-                    onCancel: { model.cancelGeneration() }
-                )
-                .ignoresSafeArea()
-                .allowsHitTesting(!model.launchStore.revealStarted)
-                .transition(.opacity)
+            if model.phase == .founding || model.phase == .generating {
+                LaunchOverlayHost(model: model)
+                    .transition(.opacity)
             }
             switch model.phase {
             case .splash: EmptyView()
             case .title: TitleView(model: model).transition(.opacity)
-            case .generating: GeneratingView(launchStore: model.launchStore).transition(.opacity)
-            case .founding:
-                if model.launchStore.revealStarted || model.launchStore.backdrop == nil || ShotTour.on {
-                    FoundingView(controller: model.controller, launchStore: model.launchStore, cancel: { model.cancelGeneration() }).transition(.opacity)
-                }
+            case .generating, .founding: EmptyView()
             case .playing:
                 GameView(model: model)
                     .environment(\.verticalSizeClass, model.tourLandscape ? .compact : sysVerticalClass)
@@ -140,10 +127,67 @@ struct RootView: View {
                 .presentationBackground { MemorialPaper() }
                 .presentationDragIndicator(.hidden)
         }
-        .sheet(isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
-            VStack(alignment: .leading, spacing: 16) {
+        .sheet(isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil; model.lastLaunchFailure = nil } })) {
+            let launchFail = model.lastLaunchFailure
+            let canUse60K = launchFail?.tier == .ultra120K && MeshCatalog.isAvailable(.high60K, hotPackRoot: HotPackManager.rootURL)
+            let canUse20K = launchFail != nil && launchFail?.tier != .standard20K
+            VStack(alignment: .leading, spacing: 14) {
                 SheetHeader(title: "出了点问题", subtitle: model.failure, seal: "误")
-                SealButton(title: "知道了") { model.failure = nil }.padding(.horizontal, Theme.Layout.pageInset)
+                if let lf = launchFail, canUse20K {
+                    let tierLabel = lf.tier == .ultra120K ? "12 万史诗" : "6 万高精"
+                    Text("当前所选为「\(tierLabel)」地图，可改用较低精度立即重试本次开局。")
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink2)
+                        .padding(.horizontal, Theme.Layout.pageInset)
+                }
+                VStack(spacing: 10) {
+                    if canUse60K {
+                        SealButton(title: "改用 6 万高精重试") {
+                            model.retryLaunchWithDowngradedTier(.high60K)
+                        }
+                    }
+                    if canUse20K {
+                        if canUse60K {
+                            Button {
+                                GameFeel.shared.tap()
+                                model.retryLaunchWithDowngradedTier(.standard20K)
+                            } label: {
+                                Text("改用 2 万标准重试")
+                                    .font(Theme.serif(15))
+                                    .foregroundStyle(Theme.ink)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(minHeight: 44)
+                                    .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.line, lineWidth: 0.8))
+                            }
+                            .buttonStyle(PressStyle())
+                        } else {
+                            SealButton(title: "改用 2 万标准重试") {
+                                model.retryLaunchWithDowngradedTier(.standard20K)
+                            }
+                        }
+                    }
+                    if canUse20K {
+                        Button {
+                            GameFeel.shared.tap()
+                            model.failure = nil
+                            model.lastLaunchFailure = nil
+                        } label: {
+                            Text("知道了")
+                                .font(Theme.label)
+                                .foregroundStyle(Theme.ink2)
+                                .frame(maxWidth: .infinity)
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        SealButton(title: "知道了") {
+                            model.failure = nil
+                            model.lastLaunchFailure = nil
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
             }
             .padding(.bottom, 24)
             .background(MemorialPaper().ignoresSafeArea())
@@ -373,6 +417,7 @@ struct TabButton: View {
 private struct InSidePanelKey: EnvironmentKey { static let defaultValue = false }
 private struct HasBackBarKey: EnvironmentKey { static let defaultValue = false }
 private struct SidePanelCloseKey: EnvironmentKey { static let defaultValue: (() -> Void)? = nil }
+private struct PanelSubPageKey: EnvironmentKey { static let defaultValue: PanelSubPageStore? = nil }
 extension EnvironmentValues {
     /// 横屏右侧悬浮奏折内：隐藏底部弹窗拖拽手柄，由面板顶栏统一提供返回与关闭按钮。
     var inSidePanel: Bool {
@@ -384,10 +429,55 @@ extension EnvironmentValues {
         get { self[HasBackBarKey.self] }
         set { self[HasBackBarKey.self] = newValue }
     }
-    /// 横屏侧栏顶层页面内嵌关闭回调（消除冗余「国家 ×」外框条，直接与标题朱印同行对齐）。
+    /// 横屏侧栏顶层页面内嵌关闭回调（v38.9.3 起由 `GameSidePanelOverlay` 顶部常驻锚点栏统一承载）。
     var sidePanelClose: (() -> Void)? {
         get { self[SidePanelCloseKey.self] }
         set { self[SidePanelCloseKey.self] = newValue }
+    }
+    /// 二级子页顶栏代理（当 `hasBackBar == true` 时由子页复用外部返回栏，杜绝双层返回栏）。
+    var panelSubPage: PanelSubPageStore? {
+        get { self[PanelSubPageKey.self] }
+        set { self[PanelSubPageKey.self] = newValue }
+    }
+}
+
+/// v38.9.3：统一加载叠层宿主——严禁外层 `.ignoresSafeArea()` 吃掉系统顶部安全区，
+/// 由内部各视图仅对纯装饰背景层全屏铺满，确保右上角「返回标题 / 跳过展卷」稳居灵动岛与刘海之下。
+private struct LaunchOverlayHost: View {
+    @ObservedObject var model: GameModel
+
+    var body: some View {
+        ZStack {
+            if model.launchStore.backdrop != nil {
+                LaunchingBackdropView(
+                    launchStore: model.launchStore,
+                    controller: model.controller,
+                    ocean: model.controller.display.ocean,
+                    onEnterMap: { model.beginInkReveal() },
+                    onPinBriefing: { model.pinLaunchBriefing() },
+                    onCancel: { model.cancelGeneration() },
+                    onDowngrade: { tier in model.retryLaunchWithDowngradedTier(tier) }
+                )
+                .allowsHitTesting(model.phase == .founding && !model.launchStore.revealStarted)
+                .transition(.opacity)
+            }
+            if model.phase == .generating {
+                GeneratingView(
+                    launchStore: model.launchStore,
+                    onCancel: { model.cancelGeneration() }
+                )
+                .transition(.opacity)
+            } else if model.phase == .founding,
+                      model.launchStore.revealStarted || model.launchStore.backdrop == nil || ShotTour.on {
+                FoundingView(
+                    controller: model.controller,
+                    launchStore: model.launchStore,
+                    cancel: { model.cancelGeneration() },
+                    onDowngrade: { tier in model.retryLaunchWithDowngradedTier(tier) }
+                )
+                .transition(.opacity)
+            }
+        }
     }
 }
 
@@ -444,9 +534,6 @@ struct SheetHeader: View {
                 }
                 Spacer(minLength: 8)
                 Seal(text: seal, size: inSidePanel ? 32 : 36)
-                if inSidePanel, !hasBackBar, let close = sidePanelClose {
-                    CardCloseButton(action: close)
-                }
             }
             .padding(.horizontal, Theme.Layout.sectionInset)
             .padding(.top, grabberVisible ? 10 : 16)
@@ -472,15 +559,19 @@ struct ViewBoundary: View {
 /// 极简古籍平铺区块（回归 4.3 纯宣纸直铺：零卡片盒、零灰底、零阴影，仅以 1px 淡墨分割线界定呼吸感）。
 /// 非泛型设计：同时切断内页向父视图传播的巨型 `ModifiedContent` 泛型类型膨胀。
 struct Group2: View {
+    private let showTopRule: Bool
+    private let showBottomRule: Bool
     private let content: AnyView
-    init<Content: View>(@ViewBuilder content: () -> Content) {
+    init<Content: View>(showTopRule: Bool = true, showBottomRule: Bool = true, @ViewBuilder content: () -> Content) {
+        self.showTopRule = showTopRule
+        self.showBottomRule = showBottomRule
         self.content = AnyView(content())
     }
     var body: some View {
         VStack(spacing: 0) {
-            Rectangle().fill(Theme.hairline).frame(height: 0.75)
+            if showTopRule { Rectangle().fill(Theme.hairline).frame(height: 0.75) }
             content
-            Rectangle().fill(Theme.hairline).frame(height: 0.75)
+            if showBottomRule { Rectangle().fill(Theme.hairline).frame(height: 0.75) }
         }
     }
 }
@@ -511,7 +602,7 @@ struct NationChip: View {
     let map: WorldMap; let nation: Int
     var body: some View {
         HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(nation >= 0 && nation < map.meta.nations.count ? Names.color(map.meta.nations[nation].color) : .gray).frame(width: 12, height: 12)
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(nation >= 0 && nation < map.meta.nations.count ? Names.color(map.meta.nations[nation].color) : Theme.ink2.opacity(0.45)).frame(width: 12, height: 12)
             Text(nation >= 0 && nation < map.meta.nations.count ? map.meta.nations[nation].name : "无主").font(Theme.section).foregroundStyle(Theme.ink)
         }
     }

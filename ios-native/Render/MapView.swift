@@ -319,8 +319,6 @@ import LieguojiCore
     var replayScrubbing = false
     /// Slow drift of the title backdrop.
     @Published var drifting = false
-    /// How far the engine has got once the map has risen (FoundingView.later).
-    @Published var foundingStage = 0
     func fly(to province: Int) { focus = (province, UUID()) }
     /// 聚焦整个国家核心疆域与国名中心（避免国家大字被底部抽屉顶边截断）。
     var focusNation: (nation: Int, id: UUID)? { didSet { scheduleSync() } }

@@ -895,50 +895,62 @@ private struct GamePanelBackRow: View {
     let last: Panel?
     let current: Panel
     let isSidePanel: Bool
+    var subPage: PanelSubPageStore? = nil
     let onBack: () -> Void
     let onClose: () -> Void
 
     var body: some View {
+        let subActive = subPage?.isActive == true
+        let backLabel: String? = subActive ? ("返回" + (subPage?.parentTitle ?? "")) : last.map { "返回" + $0.title }
+        let displayTitle = subActive ? (subPage?.title ?? current.title) : current.title
         VStack(spacing: 0) {
             if !isSidePanel {
                 Capsule()
                     .fill(Theme.ink.opacity(0.22))
                     .frame(width: 38, height: 4)
-                    .padding(.top, 8).padding(.bottom, 4)
+                    .padding(.top, 8).padding(.bottom, 2)
                     .accessibilityHidden(true)
             }
             HStack(spacing: 8) {
-                if let last {
+                if let backLabel {
                     Button {
                         GameFeel.shared.tap()
-                        onBack()
+                        if subActive, let subBack = subPage?.onBack {
+                            subBack()
+                        } else {
+                            onBack()
+                        }
                     } label: {
                         HStack(spacing: 4) {
                             PhosphorIcon(glyph: .chevronLeft, size: 12, weight: .light)
-                            Text("返回" + last.title).font(Theme.sans(13.5)).lineLimit(1)
+                            Text(backLabel).font(Theme.sans(13.5)).lineLimit(1)
                         }
                         .foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 11).frame(height: 30)
+                        .padding(.horizontal, 11).frame(height: 32)
                         .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.line, lineWidth: 0.9))
                         .shadow(color: Theme.ink.opacity(0.06), radius: 0, y: 1)
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
                 } else if isSidePanel {
-                    Text(current.title).font(Theme.kai(13.5)).foregroundStyle(Theme.ink2)
+                    Text(displayTitle).font(Theme.kai(13.5)).foregroundStyle(Theme.ink2)
                 }
                 Spacer(minLength: 6)
-                if !isSidePanel, last != nil {
-                    Text(current.title).font(Theme.caption).foregroundStyle(Theme.ink2)
+                if !isSidePanel, backLabel != nil {
+                    Text(displayTitle).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
                 }
                 if isSidePanel {
                     CardCloseButton { onClose() }
                 }
             }
-            .padding(.horizontal, 14)
-            .frame(height: isSidePanel ? 42 : 36)
-            .padding(.bottom, isSidePanel ? 0 : 4)
-            Rectangle().fill(Theme.ink.opacity(0.11)).frame(height: 0.75)
+            .padding(.horizontal, Theme.Layout.pageInset)
+            .frame(height: 44)
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(height: 0.75)
+                .padding(.horizontal, Theme.Layout.pageInset)
         }
     }
 }
@@ -961,6 +973,7 @@ private struct GameSidePanelOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragDelta: CGFloat = 0
     @State private var dragging = false
+    @State private var subPageStore = PanelSubPageStore()
 
     private var minW: CGFloat { 308 }
     private var maxW: CGFloat { max(320, min(460, totalWidth * 0.54)) }
@@ -984,20 +997,19 @@ private struct GameSidePanelOverlay: View {
     var body: some View {
         if landscape, let panel {
             let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-            let hasBack = lastTrail != nil
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
                 ZStack(alignment: .leading) {
                     VStack(spacing: 0) {
-                        if let lastTrail {
-                            GamePanelBackRow(last: lastTrail, current: panel, isSidePanel: true, onBack: actions.back, onClose: actions.closePage)
-                        }
+                        // v38.9.3：横屏侧栏顶部常驻锚点栏，关闭键位置在顶层/二级/子页间全程固定不跳动。
+                        GamePanelBackRow(last: lastTrail, current: panel, isSidePanel: true, subPage: subPageStore, onBack: actions.back, onClose: actions.closePage)
                         ZStack(alignment: .top) {
                             GamePanelRouter(model: model, controller: controller, panel: panel, actions: actions)
                                 .id(panel.id)
                                 .environment(\.inSidePanel, true)
-                                .environment(\.hasBackBar, hasBack)
-                                .environment(\.sidePanelClose, actions.closePage)
+                                .environment(\.hasBackBar, true)
+                                .environment(\.sidePanelClose, nil)
+                                .environment(\.panelSubPage, subPageStore)
                                 .transition(.asymmetric(
                                     insertion: .move(edge: backward ? .leading : .trailing).combined(with: .opacity),
                                     removal: .move(edge: backward ? .trailing : .leading).combined(with: .opacity)
@@ -1006,13 +1018,14 @@ private struct GameSidePanelOverlay: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .clipped()
                     }
+                    .onChange(of: panel.id) { _, _ in subPageStore.clear() }
                     .font(Theme.section)
                     .frame(width: effectiveWidth)
                     .frame(maxHeight: .infinity)
                     .background(MemorialPaper(rules: true, fullBleed: false))
                     .clipShape(shape)
                     .overlay(shape.stroke(Theme.ink.opacity(dragging ? 0.28 : 0.16), lineWidth: dragging ? 1.0 : 0.8).allowsHitTesting(false))
-                    .shadow(color: Color(red: 0.12, green: 0.09, blue: 0.05).opacity(0.18), radius: 14, x: -2, y: 3)
+                    .shadow(color: Theme.ink.opacity(0.18), radius: 14, x: -2, y: 3)
 
                     // 左缘弹性拉伸把手（平时极淡隐匿，触碰显现并随拖拽同向微弯）
                     ElasticSideHandle(bend: handleBend, active: dragging)
@@ -1092,19 +1105,21 @@ private struct GamePortraitSheetHost: View {
     let backward: Bool
     @Binding var sheetDetent: PresentationDetent
     let actions: GamePanelActions
+    @State private var subPageStore = PanelSubPageStore()
 
     var body: some View {
         let hasBack = lastTrail != nil
         VStack(spacing: 0) {
             SheetTopSafeClearance()
             if let lastTrail {
-                GamePanelBackRow(last: lastTrail, current: active, isSidePanel: false, onBack: actions.back, onClose: actions.closePage)
+                GamePanelBackRow(last: lastTrail, current: active, isSidePanel: false, subPage: subPageStore, onBack: actions.back, onClose: actions.closePage)
             }
             ZStack(alignment: .top) {
                 GamePanelRouter(model: model, controller: controller, panel: active, actions: actions)
                     .id(active.id)
                     .environment(\.inSidePanel, false)
                     .environment(\.hasBackBar, hasBack)
+                    .environment(\.panelSubPage, hasBack ? subPageStore : nil)
                     .transition(.asymmetric(
                         insertion: .opacity.combined(with: .offset(x: backward ? -24 : 24)),
                         removal: .opacity.combined(with: .offset(x: backward ? 24 : -24))
@@ -1113,6 +1128,7 @@ private struct GamePortraitSheetHost: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .clipped()
         }
+        .onChange(of: active.id) { _, _ in subPageStore.clear() }
         .animation(Motion.sheetSwap, value: active.id)
         .simultaneousGesture(
             DragGesture(minimumDistance: 28)

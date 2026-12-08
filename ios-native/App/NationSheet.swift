@@ -25,6 +25,8 @@ struct NationSheet: View {
     /// A secondary page opened from the nation sheet. Nil is the nation sheet itself.
     var focus: Focus? = nil
     enum Focus { case people, wars, talks }
+    @Environment(\.hasBackBar) private var hasBackBar
+    @Environment(\.panelSubPage) private var panelSubPage
     @State private var editing: NationInfo.Person?
     @State private var pickingLivelihood = false
     @State private var tree: TreePick?
@@ -80,7 +82,7 @@ struct NationSheet: View {
     static var tourFamily = false
     @State private var nameText = ""
     @State private var capitalProvince = -1
-    @State private var customColor = Color(red: 0.6, green: 0.3, blue: 0.2)
+    @State private var customColor = Theme.seal
     @State private var temperValue = 1.0
     @State private var temperSet = false
     @State private var provinceChoice = -1
@@ -167,10 +169,10 @@ struct NationSheet: View {
                                 numberEdit = NumberEdit(title: "国库", unit: "金", value: cur.gold) { v in await model.editNation(nation, gold: v, destiny: nil, polity: nil) }
                             }
                         } : nil),
-                    ])
+                    ], showBottomRule: false)
                     NationTabs(tab: $tab, courtTitle: lex.courtTabTitle)
                     if let shownInfo {
-                        if bodyReady {
+                        if bodyReady || info != nil || model.cachedNationInfo(nation) != nil {
                             ViewBoundary { tabContent(shownInfo, map, state) }
                         }
                     } else {
@@ -206,9 +208,13 @@ struct NationSheet: View {
                 if tab == .govern && governSub == "history" { await ensureHistoryAndRegimeLoaded() }
             }
             .task(id: "\(overviewSub?.rawValue ?? "")-\(governSub)") {
+                syncSubPageBar(overviewSub)
                 if overviewSub == .profile || (tab == .govern && governSub == "history") {
                     await ensureHistoryAndRegimeLoaded()
                 }
+            }
+            .onChange(of: overviewSub) { _, next in
+                syncSubPageBar(next)
             }
             .onAppear {
                 Self.pendingRelationClearTask?.cancel()
@@ -229,9 +235,10 @@ struct NationSheet: View {
                     tab = .military
                     confirmNukeProvince = pending.province
                 }
-                if info != nil && spiritsSnapshot != nil && !bodyReady {
+                if info != nil && !bodyReady {
                     bodyReady = true
                 }
+                syncSubPageBar(overviewSub)
                 if !bodyReady || !secondaryReady {
                     bodyReadyTask?.cancel()
                     bodyReadyTask = Task { @MainActor in
@@ -271,6 +278,7 @@ struct NationSheet: View {
             }
             // Pages slide: defer clearing map relation colours until the sheet dismiss animation finishes so closing never hitches.
             .onDisappear {
+                panelSubPage?.clear()
                 bodyReadyTask?.cancel()
                 bodyReadyTask = nil
                 appearWorkTask?.cancel()
@@ -666,8 +674,10 @@ struct NationSheet: View {
 
         VStack(alignment: .leading, spacing: 12) {
             if let sub = overviewSub {
-                EditorialSubPageBar(parentTitle: "概览", title: sub.title) {
-                    withAnimation(Motion.tap) { overviewSub = nil }
+                if !(hasBackBar && panelSubPage != nil) {
+                    EditorialSubPageBar(parentTitle: "概览", title: sub.title) {
+                        withAnimation(Motion.tap) { overviewSub = nil }
+                    }
                 }
                 ViewBoundary { overviewSubContent(sub, info: info, map: map, state: state, ovLex: ovLex) }
             } else {
@@ -758,7 +768,6 @@ struct NationSheet: View {
                             }
                             .padding(.vertical, 6)
                             .overlay(Rectangle().fill(Theme.hairline).frame(height: 0.75), alignment: .top)
-                            .overlay(Rectangle().fill(Theme.hairline).frame(height: 0.75), alignment: .bottom)
 
                             HStack(spacing: 8) {
                                 let nMeta = map.meta.nations.indices.contains(nation) ? map.meta.nations[nation] : nil
@@ -1106,7 +1115,7 @@ struct NationSheet: View {
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.8)
                                             .frame(maxWidth: .infinity)
-                                            .frame(height: 36)
+                                            .frame(minHeight: 44)
                                             .background(active ? Theme.seal : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                                             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(active ? Theme.seal : Theme.line, lineWidth: 0.75))
                                     }
@@ -3594,6 +3603,17 @@ struct NationSheet: View {
         case "抉择", "诏令", "军备": return Theme.seal
         case "工程", "基建", "科技": return Theme.jade
         default: return Theme.ink2
+        }
+    }
+
+    private func syncSubPageBar(_ sub: OverviewSub?) {
+        guard hasBackBar, let bar = panelSubPage else { return }
+        if let sub {
+            bar.set(parentTitle: "概览", title: sub.title) {
+                withAnimation(Motion.tap) { overviewSub = nil }
+            }
+        } else {
+            bar.clear()
         }
     }
 

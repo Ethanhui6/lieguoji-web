@@ -18,6 +18,10 @@ public enum Finance {
         let p = policy(r, id)
         if p.income != 0 { addGold(p.income) }
         if p.destiny != 0 { addDestiny(p.destiny) }
+        // 海港功能③：港口遭封锁或敌占时，按受阻港口比例真实削减沿岸产出/海贸税赋并加剧厌战国运下滑
+        let portImpact = MaritimeWarfare.portEconomicImpact(r, nation: id)
+        if portImpact.incomePenalty > 0 { addGold(-portImpact.incomePenalty) }
+        if portImpact.destinyDrain > 0 { addDestiny(-portImpact.destinyDrain) }
         // v17.1.0 性能与人口真实度修复：优先复用月度预索引避免 O(N×P) 扫描；加入州郡承载上限阻尼与 NaN 防护，杜绝轻税人口无限指数爆炸或重税人口跌穿底线！
         let landProvs: [JS] = {
             if let idx = Regimes.currentMonthIndex, idx.matches(r) {

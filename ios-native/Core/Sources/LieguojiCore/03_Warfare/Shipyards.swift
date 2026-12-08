@@ -54,6 +54,8 @@ public enum Shipyards {
             guard !h.isNull, Vassals.alive(r, nation),
                   let port = sea.ports.first(where: { $0.id == h.dockId.asString }),
                   provinces.first(where: { $0.id.asString == port.provinceId })?.controller.asString == nation else { s.progress.delete(id); continue }
+            // 海港功能⑤：港口被敌封锁或占领期间冻结沉舰重建进度
+            if UnitKinds.enabled && MaritimeWarfare.isPortBlockaded(r, provinceId: port.provinceId, landOwner: nation) { continue }
             let done = (s.progress[id].optionalNumber ?? 0) + 1
             let needed = buildMonths(r, nation, provinceId: port.provinceId)
             if done < needed { s.progress[id] = JS(done); continue }
@@ -82,6 +84,8 @@ public enum Shipyards {
             let id = fl.id.asString, nation = fl.nationId.asString, key = "grow:" + id
             guard let dock = fl.dockId.optionalString, let port = sea.ports.first(where: { $0.id == dock }),
                   provinces.first(where: { $0.id.asString == port.provinceId })?.controller.asString == nation else { s.progress.delete(key); continue }
+            // 海港功能⑤：港口遭敌封锁或占领期间冻结在港扩编造舰
+            if appMode && MaritimeWarfare.isPortBlockaded(r, provinceId: port.provinceId, landOwner: nation) { continue }
             let cap = UnitKinds.enabled ? SeaDominion.maxShipsForPort(r, provinceId: port.provinceId) : maxShips
             guard fl.ships.asInt < cap else { continue }
             let done = (s.progress[key].optionalNumber ?? 0) + 1

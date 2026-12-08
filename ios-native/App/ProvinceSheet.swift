@@ -788,20 +788,52 @@ struct ProvinceSheet: View {
         }
 
         if let port {
-            SectionLabel("海港控制")
+            let isEnemyOccupied = port.occupier != port.owner
+            let isBlocked = port.blockaded == true
+            let stateLabel = isEnemyOccupied ? "被敌夺占" : (isBlocked ? "海上封锁" : "畅通完好")
+            let stateColor = isEnemyOccupied ? Theme.seal : (isBlocked ? Theme.gold : Theme.jade)
+            SectionLabel("海港控制与五大战略效能")
             Group2 {
-                AlignedMetaRow(
-                    label: "海港状态",
-                    value: port.occupier == port.owner ? "本国控制" : "被占领",
-                    icon: .anchor,
-                    valueColor: port.occupier == port.owner ? Theme.ink : Theme.seal
-                )
+                AlignedMetaRow(label: "海港状态", value: stateLabel, icon: .anchor, valueColor: stateColor)
                 Divider2()
                 if port.occupier >= 0, port.occupier < map.meta.nations.count {
-                    AlignedMetaRow(label: "港口控制", value: map.meta.nations[port.occupier].name, icon: .nation)
+                    AlignedMetaRow(label: "港口实控", value: "\(map.meta.nations[port.occupier].name) · 控制度 \(Int(port.value))%", icon: .nation)
                     Divider2()
                 }
-                AlignedMetaRow(label: "控制度", value: "\(Int(port.value))", icon: .command)
+                AlignedMetaRow(
+                    label: "① 两栖桥头堡",
+                    value: isEnemyOccupied ? "占领方免抢滩罚值登岸" : "敌军强登承受 −45% 罚值",
+                    icon: .command,
+                    valueColor: isEnemyOccupied ? Theme.seal : Theme.ink2
+                )
+                Divider2()
+                AlignedMetaRow(
+                    label: "② 海外补给线",
+                    value: (isEnemyOccupied || isBlocked) ? "中断（孤军攻防 −16%）" : "畅通（维系跨海粮道）",
+                    icon: .goods,
+                    valueColor: (isEnemyOccupied || isBlocked) ? Theme.seal : Theme.jade
+                )
+                Divider2()
+                AlignedMetaRow(
+                    label: "③ 海贸与税赋",
+                    value: (isEnemyOccupied || isBlocked) ? "关税 −80% · 沿岸产出 −35%" : "全额征缴海贸关税",
+                    icon: .economy,
+                    valueColor: (isEnemyOccupied || isBlocked) ? Theme.seal : Theme.ink2
+                )
+                Divider2()
+                AlignedMetaRow(
+                    label: "④ 前沿修整港",
+                    value: isEnemyOccupied ? (port.value >= 15 ? "供占领舰队抢修补粮（守备慢衰）" : "守备薄弱，亟待稳固") : (isBlocked ? "封锁中无法安全修整" : "可停泊修舰与补员"),
+                    icon: .fortress,
+                    valueColor: isEnemyOccupied ? Theme.gold : Theme.ink2
+                )
+                Divider2()
+                AlignedMetaRow(
+                    label: "⑤ 造舰与登船",
+                    value: (isEnemyOccupied || isBlocked) ? "已冻结（禁造舰与陆军登船）" : "正常造舰、扩编与启航",
+                    icon: .anchor,
+                    valueColor: (isEnemyOccupied || isBlocked) ? Theme.seal : Theme.jade
+                )
             }
             .padding(.horizontal, Theme.Layout.pageInset)
         }

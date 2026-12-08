@@ -656,6 +656,11 @@ public enum SeaDominion {
             let pid = order.provinceId.asString
             guard Vassals.alive(r, nation),
                   provinces.first(where: { $0.id.asString == pid })?.controller.asString == nation else { continue }
+            // 海港功能⑤：遭封锁或敌占的港口暂停造舰排产（保留队列，解封后复工）
+            if MaritimeWarfare.isPortBlockaded(r, provinceId: pid, landOwner: nation) {
+                remaining.append(order)
+                continue
+            }
             let left = (order.monthsLeft.optionalNumber ?? 1) - 1.0
             if left > 0.05 {
                 order.monthsLeft = JS(left)

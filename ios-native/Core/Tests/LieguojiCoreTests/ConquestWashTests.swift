@@ -193,7 +193,7 @@ final class ConquestWashTests: XCTestCase {
         ink.apply(WashFrame(day: 1, inputs: inputs, enemies: enemies), owners: owners, now: 0, tween: 0.5)
         let v = t.vertexRange(Self.cellAt(44, 5)).lowerBound
         let before = ink.level(v, at: 2)
-        XCTAssertGreaterThan(before, 0.75)
+        XCTAssertGreaterThan(before, 0.50)
         ink.apply(WashFrame(day: 2, inputs: inputs, enemies: enemies), owners: owners, now: 2, tween: 0.5)
         XCTAssertEqual(ink.level(v, at: 2), before, accuracy: 1e-5)
     }

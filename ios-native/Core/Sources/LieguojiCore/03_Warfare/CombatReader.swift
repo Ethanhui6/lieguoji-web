@@ -200,19 +200,19 @@ public enum CombatReader {
                 }
             }
             if !r.regimes.landingDays.isNull, (r.regimes.landingDays[aid].optionalNumber ?? 0) > 0, attacking {
-                // 无舰炮支援时抢滩罚值 -28%（0.72）；满编主力舰队掩护可压降至 -6%（0.94）并附加 +28% 破城轰击
-                let landingMul = 0.72 + offshorePower * 0.22
+                // 海港功能①：无港强行抢滩承受 −45% 登陆罚值（0.55）；满编主力舰队岸轰掩护可压降至 −8%（0.92）并附加 +35% 破城轰击
+                let landingMul = 0.55 + offshorePower * 0.37
                 polAtk = f(polAtk * f(landingMul))
-                if offshorePower > 0.05 { dmgProv = f(dmgProv * f(1.0 + offshorePower * 0.28)) }
+                if offshorePower > 0.05 { dmgProv = f(dmgProv * f(1.0 + offshorePower * 0.35)) }
             } else if offshorePower > 0.05, attacking, let pObj = p, let sea = Naval.sea,
                       sea.ports.contains(where: { $0.provinceId == pObj.id.asString }) {
-                polAtk = f(polAtk * f(1.0 + offshorePower * 0.14))
-                dmgProv = f(dmgProv * f(1.0 + offshorePower * 0.28))
+                polAtk = f(polAtk * f(1.0 + offshorePower * 0.18))
+                dmgProv = f(dmgProv * f(1.0 + offshorePower * 0.35))
             }
-            // 海外补给线遭敌舰封锁切断：攻防各降 12%
+            // 海港功能②：海外补给线遭敌舰封锁或无港孤悬切断：攻防各降 16%
             if !r.regimes.seaSupplyCut.isNull, r.regimes.seaSupplyCut[aid].isTruthy {
-                polAtk = f(polAtk * f(0.88))
-                polDef = f(polDef * f(0.88))
+                polAtk = f(polAtk * f(0.84))
+                polDef = f(polDef * f(0.84))
             }
             // v14.0.0/v25.0.0 跨军团复用单次 SupplyContext + WorldSoA（占领/齐射全轮共享同一 835 州补给图，彻底消除重复 BFS！）
             var supply = sharedSupply ?? ArmyTactics.SupplyContext(r, soa: soa)

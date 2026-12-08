@@ -94,13 +94,21 @@ public enum Naval {
         let delta = f(f(f(f(min(1, max(0, f(strength)))) + f(0.6)) * 15) * f(dt))
         if occ == actor { p.value = JS(min(100, f(p.value.asNumber + delta))); return false }
         p.value = JS(f(p.value.asNumber - delta)); if p.value.asNumber > 0 { return false }
-        p.occupierId = JS(actor); p.value = JS(10); return true
+        p.occupierId = JS(actor); p.value = JS(UnitKinds.enabled ? 38 : 10); return true
     }
-    static func portRecovery(_ p: JS, _ landOwner: String, _ holderPresent: Bool, _ otherPresent: Bool, _ dt: Double) {
+    static func portRecovery(_ p: JS, _ landOwner: String, _ holderPresent: Bool, _ otherPresent: Bool, _ dt: Double, ownerPresent: Bool = false) {
         if p.landOwnerId.asString != landOwner { p.landOwnerId = JS(landOwner); p.occupierId = JS(landOwner); p.value = JS(100); return }
         if p.occupierId.asString != landOwner {
-            if holderPresent { p.value = JS(min(100, f(p.value.asNumber + f(dt)))) }
-            else { p.value = JS(f(p.value.asNumber - f(f(dt) * 2))); if p.value.asNumber <= 0 { p.occupierId = JS(landOwner); p.value = JS(5) } }
+            if holderPresent { p.value = JS(min(100, f(p.value.asNumber + f(dt * (UnitKinds.enabled ? 1.5 : 1.0))))) }
+            else if UnitKinds.enabled {
+                // v39.0.3 前沿海军陆战守备队：舰队暂离补给/护航后控制度仅缓慢衰减（0.18/s），不再 5 秒瞬间丢港；敌舰返港强夺时才加速衰减（1.8/s）。
+                let rate: Double = ownerPresent ? 1.8 : 0.18
+                p.value = JS(f(p.value.asNumber - f(f(dt) * rate)))
+                if p.value.asNumber <= 0 { p.occupierId = JS(landOwner); p.value = JS(8) }
+            } else {
+                p.value = JS(f(p.value.asNumber - f(f(dt) * 2)))
+                if p.value.asNumber <= 0 { p.occupierId = JS(landOwner); p.value = JS(5) }
+            }
         } else if !otherPresent { p.value = JS(min(100, f(p.value.asNumber + f(f(dt) * 2)))) }
     }
     static func attackCount(_ count: Int) -> Int {
@@ -159,18 +167,89 @@ public enum Naval {
     public static func historicalNavalBonus(_ r: JS, nation: String) -> Double {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return 0 }
         if !r.regimes.historicalFleets.isNull, let v = r.regimes.historicalFleets[nation].navalPowerBonus.optionalNumber, v.isFinite {
-            return max(-0.30, min(0.85, v))
+            return max(-0.45, min(1.45, v))
         }
         if !r.regimes.historicalPower.isNull, let v = r.regimes.historicalPower[nation].navalPowerBonus.optionalNumber, v.isFinite {
-            return max(-0.30, min(0.85, v))
+            return max(-0.45, min(1.45, v))
         }
         return 0
     }
-    /// 两栖跨海登陆与渡海航速加成：航海科技 ≥ 4 阶的海洋强国获得 +40% 跨海登陆速度！
+    /// 两栖跨海登陆与渡海航速加成：航海科技 + 已占海港桥头堡最高提速至 2.0×！
     public static func amphibiousSpeedFactor(_ r: JS, nation: String) -> Double {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return 1.0 }
         let navTech = WorldDepth.techLevel(r, nation: nation, branch: .naval)
-        return navTech >= 4 ? 1.40 : 1.0
+        var factor = navTech >= 6 ? 1.65 : (navTech >= 4 ? 1.45 : (navTech >= 2 ? 1.15 : 1.0))
+        if !r.portControl.isNull, !r.portControl.ports.isNull {
+            let hasOccupiedBridgehead = r.portControl.ports.objectEntries.contains { _, pc in
+                let occ = pc.occupierId.optionalString ?? ""
+                let land = pc.landOwnerId.optionalString ?? ""
+                return occ == nation && !land.isEmpty && land != nation
+            }
+            if hasOccupiedBridgehead { factor = min(2.0, factor * 1.28) }
+        }
+        return factor
+    }
+
+    // MARK: - v39.0.3 多路并行跨海护航与岸轰队列（每国最多同时维护 5 项独立登陆/渡海护航请求）
+
+    public static let maxEscortRequestsPerNation = 5
+    public static let escortRequestTTL = 21
+
+    public static func enqueueEscortRequest(
+        _ r: JS,
+        nation: String,
+        embarkProvId: String?,
+        targetProvId: String,
+        seaComp: Int,
+        priority: Int = 1
+    ) {
+        guard !r.regimes.isNull, !nation.isEmpty, !targetProvId.isEmpty else { return }
+        if r.regimes.navalEscortRequests.isNull { r.regimes.navalEscortRequests = JS.object() }
+        let nowDay = r.world.day.safeOptionalInt ?? 0
+        var existing = activeEscortRequests(r, nation: nation, seaComp: nil)
+        existing.removeAll { row in
+            row.seaComp.safeOptionalInt == seaComp && row.targetProvId.optionalString == targetProvId
+        }
+        let req = JS.object()
+        req.embarkProvId = embarkProvId.map(JS.init) ?? .null
+        req.targetProvId = JS(targetProvId)
+        req.seaComp = JS(seaComp)
+        req.day = JS(nowDay)
+        req.priority = JS(priority)
+        existing.append(req)
+        existing.sort { a, b in
+            let pa = a.priority.safeOptionalInt ?? 1, pb = b.priority.safeOptionalInt ?? 1
+            if pa != pb { return pa > pb }
+            let da = a.day.safeOptionalInt ?? 0, db = b.day.safeOptionalInt ?? 0
+            if da != db { return da > db }
+            return Collate.less(a.targetProvId.optionalString ?? "", b.targetProvId.optionalString ?? "")
+        }
+        if existing.count > maxEscortRequestsPerNation {
+            existing = Array(existing.prefix(maxEscortRequestsPerNation))
+        }
+        r.regimes.navalEscortRequests[nation] = .array(existing)
+    }
+
+    /// 兼容旧存档单对象格式与新版多路数组队列，返回未过期（≤ 21 天）的护航请求列表。
+    public static func activeEscortRequests(_ r: JS, nation: String, seaComp: Int? = nil) -> [JS] {
+        guard !r.regimes.isNull, !r.regimes.navalEscortRequests.isNull else { return [] }
+        let raw = r.regimes.navalEscortRequests[nation]
+        guard !raw.isNull else { return [] }
+        let nowDay = r.world.day.safeOptionalInt ?? 0
+        let list: [JS]
+        if let arr = raw.optionalArray {
+            list = arr
+        } else if raw.targetProvId.optionalString != nil || raw.embarkProvId.optionalString != nil {
+            list = [raw]
+        } else {
+            return []
+        }
+        return list.filter { row in
+            let age = nowDay - (row.day.safeOptionalInt ?? -999)
+            guard age >= -1 && age <= escortRequestTTL else { return false }
+            if let sc = seaComp, row.seaComp.safeOptionalInt != sc { return false }
+            return true
+        }
     }
     /// The fleet's national destiny, maritime livelihood, its living leader's naval modifier,
     /// historical naval power bonus, and naval tech advantage vs active naval enemies.
@@ -423,12 +502,12 @@ public enum Naval {
             let hp = hasPowerTable ? r.regimes.historicalPower[nid] : .null
             let rawTargetFleets = hf.fleetCount.optionalNumber ?? hp.fleetCount.optionalNumber ?? 0
             let rawShipsPerFleet = hf.shipsPerFleet.optionalNumber ?? hp.shipsPerFleet.optionalNumber ?? 0
-            let targetFleets = rawTargetFleets.isFinite ? max(0, min(10, Int(rawTargetFleets.rounded()))) : 0
-            let shipsPerFleet = rawShipsPerFleet.isFinite ? max(0, min(12, Int(rawShipsPerFleet.rounded()))) : 0
+            let targetFleets = rawTargetFleets.isFinite ? max(0, min(14, Int(rawTargetFleets.rounded()))) : 0
+            let shipsPerFleet = rawShipsPerFleet.isFinite ? max(0, min(18, Int(rawShipsPerFleet.rounded()))) : 0
             let navBonus = max(0.0, hf.navalPowerBonus.optionalNumber ?? hp.navalPowerBonus.optionalNumber ?? 0.0)
             guard targetFleets > 0 || shipsPerFleet > 0 else { continue }
 
-            let desiredShips = max(3, min(12, shipsPerFleet > 0 ? shipsPerFleet : 6))
+            let desiredShips = max(3, min(18, shipsPerFleet > 0 ? shipsPerFleet : 6))
             let desiredFleets = max(1, targetFleets)
             let culture = r.civilization.isNull ? "" : (r.civilization.nations[nid].cultureId.optionalString ?? "")
             let fallback = defaultHistoricalFleetProfile(nationName: n.name.asString, culture: culture, era: era)
@@ -554,7 +633,7 @@ public enum Naval {
             let p = s.ports[port.provinceId]; if p.isNull { continue }
             let present = view.atPort(port.id), land = p.landOwnerId.asString, occ = p.occupierId.asString
             let prevVal = p.value.asNumber, prevOcc = occ
-            portRecovery(p, land, present.contains { $0.fleet.nationId.asString == occ }, present.contains { $0.fleet.nationId.asString != land }, seconds)
+            portRecovery(p, land, present.contains { $0.fleet.nationId.asString == occ }, present.contains { $0.fleet.nationId.asString != land }, seconds, ownerPresent: present.contains { $0.fleet.nationId.asString == land })
             if p.value.asNumber != prevVal || p.occupierId.asString != prevOcc { changed = true }
         }
         var cityNameByProv: [String: String]?
@@ -898,6 +977,7 @@ public enum Naval {
                 }
             }
         }
+        var escortDispatchCursor = [String: Int]()
         for fl in all {
             let id = fl.id.asString, nation = fl.nationId.asString, row = s.fleets[id], order = r.portControl.fleets[id]
             let enemy = { (x: String) in atWar(r, nation, x) }, atWarNow = war(nation), actual = actualById[id]
@@ -963,10 +1043,9 @@ public enum Naval {
             let safeSpeed = max(1e-6, speed.isFinite ? speed : 0.08)
             func days(_ d: Double) -> Double { d.isFinite && d >= 0 ? (d / safeSpeed / 120).rounded(.up) : 1e9 }
             // v24.0.0：修复旧版 `.patrol` 巡弋舰队战时被门控在港发呆的缺陷（除显式 `.refit` 修整外，战时全部舰队均可响应破封锁与制海调度）！
-            let escortReqObj: JS = (appNaval && !r.regimes.navalEscortRequests.isNull) ? r.regimes.navalEscortRequests[nation] : .null
-            let hasEscortRequest = !escortReqObj.isNull
-                && escortReqObj.seaComp.safeOptionalInt == component
-                && (r.world.day.asInt - (escortReqObj.day.safeOptionalInt ?? -999)) <= 21
+            // v39.0.3：读取多路并行跨海护航与岸轰队列，按舰队轮转分派至不同登陆轴线（最多 5 路并发！）
+            let activeEscorts: [JS] = appNaval ? activeEscortRequests(r, nation: nation, seaComp: component) : []
+            let hasEscortRequest = !activeEscorts.isEmpty
             let missionActive = appNaval && activeMission != .refit
             if !low && atWarNow && (attackFleetSet.contains(id) || homeLost || goalAttack || missionActive || urgentRescue || hasEscortRequest || (UnitKinds.enabled && (seaArmiesByComp[component]?.contains { enemy($0.nation) } ?? false))) {
                 func tryBreakStrandedBlockade() -> Bool {
@@ -1041,22 +1120,30 @@ public enum Naval {
                             return true
                         }
                     }
-                    // Wave 3（v38.9.6）：响应陆军渡海前置护航请求，即使运兵船尚未离港也提前前出清剿航道与登陆口！
+                    // v39.0.3：轮转分派多支舰队分别护航与岸轰不同登陆轴线（上海/广州/香港/青岛等同步推进）
                     if hasEscortRequest {
-                        let reqTargetPid = escortReqObj.targetProvId.optionalString ?? ""
-                        let reqEmbarkPid = escortReqObj.embarkProvId.optionalString ?? ""
-                        let pickPort = candidates.first(where: { $0.provinceId == reqTargetPid })
-                            ?? candidates.first(where: { $0.provinceId == reqEmbarkPid })
-                        if let pickPort {
-                            order.targetId = enemy(landById[pickPort.provinceId]?.controller.asString ?? "") ? JS(pickPort.provinceId) : .null; portControlDirty = true
+                        let ck = "\(nation)|\(component)"
+                        let baseSlot = escortDispatchCursor[ck] ?? 0
+                        for offset in 0..<activeEscorts.count {
+                            let req = activeEscorts[(baseSlot + offset) % activeEscorts.count]
+                            let reqTargetPid = req.targetProvId.optionalString ?? ""
+                            let reqEmbarkPid = req.embarkProvId.optionalString ?? ""
+                            let pickPort = candidates.first(where: { $0.provinceId == reqTargetPid })
+                                ?? candidates.first(where: { $0.provinceId == reqEmbarkPid })
+                            guard let pickPort else { continue }
+                            let isHostileTarget = enemy(landById[pickPort.provinceId]?.controller.asString ?? "")
                             if atAnchor(pickPort) {
+                                order.targetId = isHostileTarget ? JS(pickPort.provinceId) : .null; portControlDirty = true
                                 row.assignedPortId = JS(pickPort.id)
-                                note("guarding", "已就位于陆军渡海护航锚位，清剿敌舰掩护两栖登陆。")
+                                escortDispatchCursor[ck] = baseSlot + offset + 1
+                                note("guarding", isHostileTarget ? "已就位目标敌港外海，压制岸防并掩护陆军抢滩登陆！" : "已就位于陆军渡海护航锚位，清剿敌舰掩护启航。")
                                 return true
                             }
                             let p = preview(r, id, .sail(port: pickPort.id), heldOverride: view.held, landById: landById)
-                            if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood * 0.7 {
-                                start(pickPort.id, "guarding", "奉陆军渡海护航请求，全速前出夺取航道制海权！")
+                            if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood * 0.65 {
+                                order.targetId = isHostileTarget ? JS(pickPort.provinceId) : .null; portControlDirty = true
+                                escortDispatchCursor[ck] = baseSlot + offset + 1
+                                start(pickPort.id, "guarding", isHostileTarget ? "奉联合作战令全速驰往目标敌港夺港并实施岸轰支援！" : "奉陆军渡海护航请求，全速前出夺取航道制海权！")
                                 return true
                             }
                         }

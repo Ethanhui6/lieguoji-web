@@ -699,5 +699,243 @@ public enum TheaterCommandAI {
             plansObj[nid] = rec
         }
         r.regimes.theaterPlans = plansObj
+        planJointAmphibiousOperations(r, soa: soa, space: space, day: day, playerNation: playerNation, manualSet: manualSet, capitalProvs: capitalProvs)
+    }
+
+    // MARK: - 6. v39.0.3 四阶段陆海联合两栖登陆规划器（AmphibiousOperationPlanner）
+
+    private static let strategicLandingPortKeywords: [(String, Double)] = [
+        ("上海", 95), ("淞沪", 95), ("广州", 88), ("香港", 85), ("青岛", 82),
+        ("厦门", 76), ("天津", 78), ("福州", 72), ("宁波", 70), ("杭州", 72),
+        ("威海", 76), ("旅顺", 78), ("大连", 76), ("海口", 66), ("汕头", 68),
+        ("新加坡", 92), ("马尼拉", 84), ("雅加达", 78), ("仰光", 76), ("西贡", 72),
+        ("诺曼底", 92), ("瑟堡", 88), ("加莱", 86), ("马赛", 78), ("西西里", 84),
+        ("那不勒斯", 80), ("巴勒莫", 78), ("雅典", 74), ("亚历山大", 82),
+        ("釜山", 80), ("仁川", 82), ("长崎", 78), ("横滨", 82), ("大阪", 80), ("神户", 76),
+        ("东京", 88), ("伦敦", 86), ("台北", 76), ("高雄", 72),
+    ]
+
+    /// 评估敌方沿海港口的两栖突袭战略价值（名港权重 + 已夺港桥头堡加成 + 守军/城防阻尼）。
+    public static func scoreAmphibiousPortTarget(
+        name: String,
+        enemyTroops: Double,
+        defenseLevel: Int,
+        isCapital: Bool,
+        portAlreadyHeldByAttacker: Bool
+    ) -> Double {
+        var score = 28.0
+        for (kw, bonus) in strategicLandingPortKeywords where name.contains(kw) {
+            score += bonus
+            break
+        }
+        if isCapital { score += 32.0 }
+        if portAlreadyHeldByAttacker { score += 42.0 }
+        let garrisonPenalty = min(55.0, enemyTroops / 1800.0)
+        let fortPenalty = Double(max(0, defenseLevel - 1)) * 5.5
+        return max(5.0, score - garrisonPenalty - fortPenalty)
+    }
+
+    /// 每 6 日为拥有制海权优势的交战海军强国自动编排最多 3 条并发两栖登陆轴线：
+    /// ① 择定敌方高价值沿海名港（如上海/广州/香港/青岛/厦门/新加坡/诺曼底/西西里）；
+    /// ② 写入多路护航队列触发舰队前出夺港与岸轰；
+    /// ③ 当同海域制海权 ≥ 60%（或敌舰力极弱）时，自动抽调空闲远征军登船实施多点两栖登陆；
+    /// ④ 已夺占港口后自动续派增援梯队借桥头堡免罚登岸。
+    private static func planJointAmphibiousOperations(
+        _ r: JS,
+        soa: WorldSoA,
+        space: [Armies.Located],
+        day: Int,
+        playerNation: String?,
+        manualSet: Set<String>,
+        capitalProvs: Set<String>
+    ) {
+        guard day % 6 == 0, let sea = Naval.sea, let bridge = Armies.bridge,
+              !r.portControl.isNull, !r.portControl.ports.isNull else { return }
+        let fleets = Naval.fleets(r)
+        guard !fleets.isEmpty else { return }
+        let g = bridge.graph
+        let provinces = r.world.provinces.asArray
+
+        // 统计各国各连通海域舰队战力（含历史海军加成）与总舰数
+        var powerByComp = [Int: [String: Double]]()
+        var fleetCountByNation = [String: Int]()
+        var shipsByNation = [String: Int]()
+        for fl in fleets where fl.status.asString != "lost" && fl.ships.asInt > 0 {
+            let fid = fl.id.asString
+            let nid = fl.nationId.asString
+            let rec = r.fleetPositions.records[fid]
+            guard !rec.isNull else { continue }
+            let loc = g.location(bridge.travel(rec))
+            let face = g.faces.indices.contains(loc.cell) ? Int(g.faces[loc.cell]) : -1
+            guard face >= 0 else { continue }
+            let comp = sea.component(face)
+            guard comp >= 0 else { continue }
+            let sh = fl.ships.asInt
+            let hull = min(1.0, max(0.15, (r.maritime.hulls[fid].optionalNumber ?? Double(sh * 100)) / Double(sh * 100)))
+            let histMul = 1.0 + max(-0.45, Naval.historicalNavalBonus(r, nation: nid))
+            let pow = Double(sh) * hull * histMul
+            powerByComp[comp, default: [:]][nid, default: 0] += pow
+            fleetCountByNation[nid, default: 0] += 1
+            shipsByNation[nid, default: 0] += sh
+        }
+
+        // 预统计各州敌我驻军兵力
+        var troopsByProv = [String: [String: Double]]()
+        var armiesByNation = [String: [Armies.Located]]()
+        for v in space where v.army.fieldString("status") != "destroyed" && v.army.troops.asNumber > 0 {
+            let nid = v.army.fieldString("nationId")
+            armiesByNation[nid, default: []].append(v)
+            if let p = v.province {
+                troopsByProv[p.fieldString("id"), default: [:]][nid, default: 0] += v.army.troops.asNumber
+            }
+        }
+
+        let plansOut = JS.object()
+        if r.regimes.campaignOrders.isNull { r.regimes.campaignOrders = JS.object() }
+
+        for n in r.world.nations.asArray {
+            let nid = n.id.asString
+            guard nid != playerNation else { continue }
+            let totalShips = shipsByNation[nid] ?? 0
+            let totalFleets = fleetCountByNation[nid] ?? 0
+            guard totalShips >= 5, totalFleets >= 1 else { continue }
+
+            // 确认该国正处于对外战争
+            var enemies = Set<String>()
+            for other in r.world.nations.asArray {
+                let oid = other.id.asString
+                if oid != nid && soa.isAtWar(nid, oid) { enemies.insert(oid) }
+            }
+            guard !enemies.isEmpty else { continue }
+
+            // 收集本国/友军可用的未封锁出发港（按海域分组）
+            var embarkByComp = [Int: [Naval.Port]]()
+            for pt in sea.ports {
+                let comp = sea.component(pt.node)
+                guard comp >= 0, let pi = soa.provIndex[pt.provinceId], pi < provinces.count else { continue }
+                let ctrl = provinces[pi].fieldString("controller")
+                if (ctrl == nid || soa.hasAccess(nid, ctrl))
+                    && !MaritimeWarfare.isPortBlockaded(r, provinceId: pt.provinceId, landOwner: ctrl) {
+                    embarkByComp[comp, default: []].append(pt)
+                }
+            }
+            guard !embarkByComp.isEmpty else { continue }
+
+            let maxAxes = (totalFleets >= 3 && totalShips >= 16) ? 3 : ((totalFleets >= 2 && totalShips >= 10) ? 2 : 1)
+            struct TargetCand {
+                let port: Naval.Port
+                let provIdx: Int
+                let comp: Int
+                let embarkPid: String
+                let score: Double
+                let seaRatio: Double
+                let enemySeaPow: Double
+                let bridgeheadHeld: Bool
+            }
+            var cands = [TargetCand]()
+            for pt in sea.ports {
+                let comp = sea.component(pt.node)
+                guard let embarks = embarkByComp[comp], let firstEmbark = embarks.first,
+                      let pi = soa.provIndex[pt.provinceId], pi < provinces.count else { continue }
+                let pr = provinces[pi]
+                let ctrl = pr.fieldString("controller")
+                guard enemies.contains(ctrl) else { continue }
+                let table = powerByComp[comp] ?? [:]
+                let myPow = table[nid] ?? 0
+                guard myPow > 0 else { continue }
+                var foePow = 0.0
+                for (fn, fv) in table where enemies.contains(fn) { foePow += fv }
+                let ratio = (myPow + foePow) > 0 ? (myPow / (myPow + foePow)) : 0
+                let pc = r.portControl.ports[pt.provinceId]
+                let portOcc = pc.occupierId.optionalString ?? ""
+                let held = portOcc == nid || (!portOcc.isEmpty && soa.hasAccess(nid, portOcc))
+                let defLv = max(1, pr.defenseLevel.safeOptionalInt ?? 1)
+                let isCap = capitalProvs.contains(pt.provinceId)
+                var foeTroops = 0.0
+                if let tally = troopsByProv[pt.provinceId] {
+                    for (tn, tv) in tally where enemies.contains(tn) { foeTroops += tv }
+                }
+                let sc = scoreAmphibiousPortTarget(
+                    name: pr.name.asString,
+                    enemyTroops: foeTroops,
+                    defenseLevel: defLv,
+                    isCapital: isCap,
+                    portAlreadyHeldByAttacker: held
+                )
+                cands.append(TargetCand(
+                    port: pt, provIdx: pi, comp: comp, embarkPid: firstEmbark.provinceId,
+                    score: sc, seaRatio: ratio, enemySeaPow: foePow, bridgeheadHeld: held
+                ))
+            }
+            guard !cands.isEmpty else { continue }
+            cands.sort { a, b in
+                if abs(a.score - b.score) > 1e-4 { return a.score > b.score }
+                return Collate.less(a.port.provinceId, b.port.provinceId)
+            }
+            let chosen = Array(cands.prefix(maxAxes))
+
+            // 选出可派出的空闲远征陆军（保留至少 1-2 支留守本土，跳过交战/撤退/玩家手操/已在渡海部队）
+            let allMyArmies = armiesByNation[nid] ?? []
+            let homeReserve = max(1, min(3, allMyArmies.count / 3))
+            let seaCap = max(0, MaritimeWarfare.seaTransportCapacity(r, nation: nid))
+            var inUse = MaritimeWarfare.activeSeaTransports(r, nation: nid)
+            var available = allMyArmies.filter { v in
+                guard let pr = v.province else { return false }
+                let aid = v.army.fieldString("id")
+                let st = v.army.fieldString("status")
+                if st == "fighting" || st == "retreating" || manualSet.contains(aid) { return false }
+                if v.army.troops.asNumber < 1800 { return false }
+                let ctrl = pr.fieldString("controller")
+                guard ctrl == nid || soa.hasAccess(nid, ctrl) else { return false }
+                // 跳过已在执行有效两栖战役军令的部队
+                let co = r.regimes.campaignOrders[aid]
+                if !co.isNull && co.amphibious.isTruthy && (day - (co.day.safeOptionalInt ?? -999)) <= 18 { return false }
+                return true
+            }
+            available.sort { a, b in a.army.troops.asNumber > b.army.troops.asNumber }
+            var usableCount = max(0, available.count - homeReserve)
+
+            let opArr = JS.array()
+            for tgt in chosen {
+                // Phase 2: 始终为每条登陆轴线推送高优先级海军护航与岸轰请求
+                Naval.enqueueEscortRequest(
+                    r,
+                    nation: nid,
+                    embarkProvId: tgt.embarkPid,
+                    targetProvId: tgt.port.provinceId,
+                    seaComp: tgt.comp,
+                    priority: tgt.bridgeheadHeld ? 4 : 3
+                )
+                let ready = tgt.seaRatio >= 0.60 || tgt.enemySeaPow < 1.5
+                var phase = ready ? (tgt.bridgeheadHeld ? "reinforcing" : "launching") : "securing_sea"
+                var launchedArmyId = ""
+                if ready && usableCount > 0 && inUse < seaCap, let pick = available.first {
+                    let aid = pick.army.fieldString("id")
+                    let co = JS.object()
+                    co.target = JS(tgt.port.provinceId)
+                    co.amphibious = JS(true)
+                    co.day = JS(day)
+                    r.regimes.campaignOrders[aid] = co
+                    if ArmyOrders.issue(r, aid, .move(province: tgt.provIdx, retreat: false), space: space, here: pick, soa: soa) {
+                        launchedArmyId = aid
+                        available.removeFirst()
+                        usableCount -= 1
+                        inUse += 1
+                    } else {
+                        r.regimes.campaignOrders.delete(aid)
+                        phase = "staging"
+                    }
+                }
+                let op = JS.object()
+                op.targetPid = JS(tgt.port.provinceId)
+                op.phase = JS(phase)
+                op.seaControl = JS((tgt.seaRatio * 100.0).rounded() / 100.0)
+                op.bridgehead = JS(tgt.bridgeheadHeld)
+                if !launchedArmyId.isEmpty { op.armyId = JS(launchedArmyId) }
+                opArr.push(op)
+            }
+            plansOut[nid] = opArr
+        }
+        r.regimes.amphibiousPlans = plansOut
     }
 }

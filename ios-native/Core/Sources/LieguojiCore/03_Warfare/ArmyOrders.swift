@@ -486,14 +486,16 @@ public enum ArmyOrders {
                                     enemyPower += power
                                 }
                             }
-                            if r.regimes.navalEscortRequests.isNull { r.regimes.navalEscortRequests = JS.object() }
-                            let req = JS.object()
                             let provs = r.world.provinces.asArray
-                            req.embarkProvId = embarkProv >= 0 && embarkProv < provs.count ? provs[embarkProv].id.clone() : .null
-                            req.targetProvId = p.id.clone()
-                            req.seaComp = JS(seaComp)
-                            req.day = JS(r.world.day.asInt)
-                            r.regimes.navalEscortRequests[nation] = req
+                            let embarkPid = (embarkProv >= 0 && embarkProv < provs.count) ? provs[embarkProv].id.optionalString : nil
+                            Naval.enqueueEscortRequest(
+                                r,
+                                nation: nation,
+                                embarkProvId: embarkPid,
+                                targetProvId: p.id.asString,
+                                seaComp: seaComp,
+                                priority: 2
+                            )
                             if enemyPower > max(2.0, friendlyPower * 1.45) {
                                 return .failure(Refused(reason: "敌方主力舰队控海，已通知己方水师前出护航清剿后再行渡海。"))
                             }

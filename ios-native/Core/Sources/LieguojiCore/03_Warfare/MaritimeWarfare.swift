@@ -266,6 +266,51 @@ public enum MaritimeWarfare {
         return false
     }
 
+    /// 海港功能③：封锁与敌占港对国家海贸关税（−80%）、沿岸产出（−35%）与国运厌战的月度真实经济绞杀。
+    public struct PortEconomicImpact: Sendable, Equatable {
+        public let totalPorts: Int
+        public let blockadedOrOccupied: Int
+        public let occupiedByEnemy: Int
+        public let tariffMultiplier: Double   // 0.20 ... 1.0
+        public let incomePenalty: Double      // 0.0 ... 0.42
+        public let destinyDrain: Double       // 0.0 ... 0.45
+    }
+
+    public static func portEconomicImpact(_ r: JS, nation: String) -> PortEconomicImpact {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy,
+              !r.portControl.isNull, !r.portControl.ports.isNull else {
+            return PortEconomicImpact(totalPorts: 0, blockadedOrOccupied: 0, occupiedByEnemy: 0, tariffMultiplier: 1.0, incomePenalty: 0, destinyDrain: 0)
+        }
+        var total = 0, affected = 0, occEnemy = 0
+        for (pid, pc) in r.portControl.ports.objectEntries {
+            guard pc.landOwnerId.optionalString == nation else { continue }
+            total += 1
+            let occ = pc.occupierId.optionalString ?? nation
+            if occ != nation {
+                affected += 1
+                occEnemy += 1
+            } else if !r.regimes.blockadedPorts.isNull && r.regimes.blockadedPorts[pid].isTruthy {
+                affected += 1
+            }
+        }
+        guard total > 0, affected > 0 else {
+            return PortEconomicImpact(totalPorts: total, blockadedOrOccupied: 0, occupiedByEnemy: 0, tariffMultiplier: 1.0, incomePenalty: 0, destinyDrain: 0)
+        }
+        let ratio = Double(affected) / Double(total)
+        let occExtra = Double(occEnemy) / Double(total) * 0.07
+        let tariffMult = max(0.20, 1.0 - ratio * 0.80)
+        let incomePen = min(0.42, ratio * 0.35 + occExtra)
+        let destDrain = min(0.45, ratio * 0.35 + occExtra)
+        return PortEconomicImpact(
+            totalPorts: total,
+            blockadedOrOccupied: affected,
+            occupiedByEnemy: occEnemy,
+            tariffMultiplier: tariffMult,
+            incomePenalty: incomePen,
+            destinyDrain: destDrain
+        )
+    }
+
     /// 国家当前跨海海运运力上限（未封锁海港 × 5 + 现役战船 × 2 + 船坞/科技/政令加成 + 全局跨海运力规则倍率）。
     /// 无沿海海港的内陆国运力为 0（严禁陆军徒步踏海）；若拥有海港但全港暂遭敌舰封锁，仍保留 2 支应急突围运力（并承受封锁与拦截战损），彻底杜绝岛国二十万大军彻底冻死。
     public static func seaTransportCapacity(_ r: JS, nation: String) -> Int {
@@ -401,7 +446,7 @@ public enum MaritimeWarfare {
                     seaPowerByComp[comp, default: [:]][nationId, default: 0] += spow
                 }
 
-                // 船坞实时修缮与水兵补员：停泊在本国未封锁港口时自动修复受损舰体（归港修整指令下双倍速）
+                // 船坞实时修缮与水兵补员：停泊在本国未封锁港口或已夺占的前沿敌港基地（控制度 ≥ 15）时自动修缮补给
                 let st = rec.status.asString
                 if (st == "arrived" || st == "halted"), let sea = Naval.sea,
                    let dockedPort = sea.ports.first(where: {
@@ -409,29 +454,40 @@ public enum MaritimeWarfare {
                        return abs(dx) <= 22 && abs(dy) <= 22 && dx * dx + dy * dy <= 484
                    }),
                    let pc = r.portControl.isNull ? nil : r.portControl.ports[dockedPort.provinceId],
-                   !pc.isNull, pc.landOwnerId.optionalString == fl.nationId.asString,
-                   !isPortBlockaded(r, provinceId: dockedPort.provinceId, landOwner: fl.nationId.asString) {
-                    let maxHull = Double(fl.ships.asInt) * 100.0
-                    let curHull = r.maritime.hulls[fid].optionalNumber ?? maxHull
-                    let maxCrew = fl.ships.asInt * 200
-                    let curCrew = fl.crew.asInt
-                    if curHull < maxHull - 0.5 || curCrew < maxCrew {
-                        r.regimes.repairingFleets[fid] = JS(true)
-                        let dockLvl = SeaDominion.shipyardLevel(r, provinceId: dockedPort.provinceId)
-                        let dockSpeed = dockLvl >= 3 ? 1.70 : dockLvl == 2 ? 1.35 : 1.0
-                        let rate = (meta.mission == .refit ? 0.065 : 0.025) * dockSpeed
-                        let nextHull = min(maxHull, curHull + maxHull * rate)
-                        r.maritime.hulls[fid] = JS(nextHull)
-                        if curCrew < maxCrew {
-                            let addCrew = min(maxCrew - curCrew, Int((Double(meta.mission == .refit ? 24 : 10) * dockSpeed).rounded()))
-                            fl.crew = JS(curCrew + addCrew)
+                   !pc.isNull,
+                   let myNation = fl.nationId.optionalString {
+                    let isHomeDock = pc.landOwnerId.optionalString == myNation && !isPortBlockaded(r, provinceId: dockedPort.provinceId, landOwner: myNation)
+                    let isForwardBase = pc.occupierId.optionalString == myNation && pc.landOwnerId.optionalString != myNation && (pc.value.optionalNumber ?? 0) >= 15
+                    if isHomeDock || isForwardBase {
+                        let maxHull = Double(fl.ships.asInt) * 100.0
+                        let curHull = r.maritime.hulls[fid].optionalNumber ?? maxHull
+                        let maxCrew = fl.ships.asInt * 200
+                        let curCrew = fl.crew.asInt
+                        let baseScale = isHomeDock ? 1.0 : 0.65
+                        if isForwardBase {
+                            let minStore = Double(fl.crew.asInt) * 32.0
+                            if fl.food.asNumber < minStore {
+                                fl.food = JS(min(minStore, fl.food.asNumber + Double(fl.crew.asInt) * 4.0))
+                            }
                         }
-                        if meta.mission == .refit && nextHull >= maxHull * 0.90 && fl.crew.asInt >= Int(Double(maxCrew) * 0.85) {
+                        if curHull < maxHull - 0.5 || curCrew < maxCrew {
+                            r.regimes.repairingFleets[fid] = JS(true)
+                            let dockLvl = isHomeDock ? SeaDominion.shipyardLevel(r, provinceId: dockedPort.provinceId) : 1
+                            let dockSpeed = (dockLvl >= 3 ? 1.70 : dockLvl == 2 ? 1.35 : 1.0) * baseScale
+                            let rate = (meta.mission == .refit ? 0.065 : 0.025) * dockSpeed
+                            let nextHull = min(maxHull, curHull + maxHull * rate)
+                            r.maritime.hulls[fid] = JS(nextHull)
+                            if curCrew < maxCrew {
+                                let addCrew = min(maxCrew - curCrew, Int((Double(meta.mission == .refit ? 24 : 10) * dockSpeed).rounded()))
+                                fl.crew = JS(curCrew + addCrew)
+                            }
+                            if meta.mission == .refit && nextHull >= maxHull * 0.90 && fl.crew.asInt >= Int(Double(maxCrew) * 0.85) {
+                                r.regimes.fleetMeta[fid].mission = JS("patrol")
+                            }
+                        } else if meta.mission == .refit {
+                            // 修缮满编后自动切回制海巡弋，避免舰队永远停在船坞发呆
                             r.regimes.fleetMeta[fid].mission = JS("patrol")
                         }
-                    } else if meta.mission == .refit {
-                        // 修缮满编后自动切回制海巡弋，避免舰队永远停在船坞发呆
-                        r.regimes.fleetMeta[fid].mission = JS("patrol")
                     }
                 }
             }
@@ -650,15 +706,27 @@ public enum MaritimeWarfare {
                     if let p = v.province {
                         let ctrl = p.controller.asString
                         if fastWar(nation, ctrl) {
-                            let loc = g.location(bridge.travel(v.travel))
-                            r.regimes.landingDays[aid] = JS.int(3)
-                            let hasFire = liveFleets.contains { fl in
-                                let range = (fl.meta.mission == .escort || fl.meta.heavy >= 2) ? 140.0 : 120.0
-                                let dx = fl.x - loc.point.x, dy = fl.y - loc.point.y
-                                return abs(dx) <= range && abs(dy) <= range && dx * dx + dy * dy <= range * range && fastAccess(nation, fl.nation)
+                            let pid = p.fieldString("id")
+                            let portOcc = (!r.portControl.isNull && !r.portControl.ports.isNull)
+                                ? (r.portControl.ports[pid].occupierId.optionalString ?? "") : ""
+                            let hasPortBridgehead = !portOcc.isEmpty && (portOcc == nation || fastAccess(nation, portOcc))
+                            if hasPortBridgehead {
+                                // 海港功能①：从己方或盟友已夺占的港口桥头堡登岸，免除 −45% 抢滩减益！
+                                if hasLandingDays { landingDaysObj.delete(aid) }
+                                Daily.event(r, "war", "\(a.name.asString)经\(p.name.asString)海港桥头堡平稳登岸",
+                                            "海军已预先夺占该港，陆军免除抢滩战损并获畅通海上补给！")
+                            } else {
+                                let loc = g.location(bridge.travel(v.travel))
+                                r.regimes.landingDays[aid] = JS.int(4)
+                                if (a.optFieldNumber("supplies") ?? 50) > 35 { a.supplies = JS(35) }
+                                let hasFire = liveFleets.contains { fl in
+                                    let range = (fl.meta.mission == .escort || fl.meta.heavy >= 2) ? 140.0 : 120.0
+                                    let dx = fl.x - loc.point.x, dy = fl.y - loc.point.y
+                                    return abs(dx) <= range && abs(dy) <= range && dx * dx + dy * dy <= range * range && fastAccess(nation, fl.nation)
+                                }
+                                Daily.event(r, "war", "\(a.name.asString)于\(p.name.asString)发起强行抢滩登陆",
+                                            hasFire ? "近海主力舰队实施猛烈舰炮岸轰掩护，大幅削减抢滩惩罚！" : "无已占海港与岸轰掩护，抢滩部队承受 −45% 登陆减益且补给封顶 35%。")
                             }
-                            Daily.event(r, "war", "\(a.name.asString)于\(p.name.asString)发起两栖抢滩登陆",
-                                        hasFire ? "近海友军舰队提供舰炮火力支援，大幅减轻抢滩登陆战损！" : "无舰队岸轰掩护，抢滩部队三日内承受两栖登陆减益。")
                         }
                     }
                 } else if hasLandingDays, let remRaw = landingDaysObj[aid].optionalNumber, remRaw.isFinite, Int(remRaw) > 0 {
@@ -670,15 +738,29 @@ public enum MaritimeWarfare {
                 if let p = v.province {
                     let pCtrl = p.fieldString("controller")
                     if pCtrl != nation {
+                        let pid = p.fieldString("id")
                         let blk = blockadeCache[nation] ?? {
                             let b = Naval.blockade(r, nation)
                             blockadeCache[nation] = b
                             return b
                         }()
-                        if blk.ports > 0 && blk.held >= blk.ports {
+                        let portOcc = (!r.portControl.isNull && !r.portControl.ports.isNull)
+                            ? (r.portControl.ports[pid].occupierId.optionalString ?? "") : ""
+                        let hasLocalPortBridgehead = !portOcc.isEmpty && (portOcc == nation || fastAccess(nation, portOcc))
+                            && !isPortBlockaded(r, provinceId: pid, landOwner: portOcc)
+                        let hasFriendlyNeighbor = p.neighbors.asArray.contains { nb in
+                            guard let ni = soa.provIndex[nb.asString] else { return false }
+                            let nc = r.world.provinces[ni].fieldString("controller")
+                            return nc == nation || (!nc.isEmpty && fastAccess(nation, nc))
+                        }
+                        let isolatedUnportedBeachhead = fastWar(nation, pCtrl) && !hasLocalPortBridgehead && !hasFriendlyNeighbor
+                        let homeAllBlocked = blk.ports > 0 && blk.held >= blk.ports
+                        if homeAllBlocked || isolatedUnportedBeachhead {
                             seaSupplyCutObj[aid] = JS(true)
-                            a.supplies = JS(max(0, (a.optFieldNumber("supplies") ?? 50) - 8))
-                            a.morale = JS(max(10, (a.optFieldNumber("morale") ?? 60) - 3))
+                            let capSup = isolatedUnportedBeachhead ? 35.0 : 100.0
+                            let drained = max(0, min(capSup, (a.optFieldNumber("supplies") ?? 50) - (homeAllBlocked ? 9 : 6)))
+                            a.supplies = JS(drained)
+                            a.morale = JS(max(10, (a.optFieldNumber("morale") ?? 60) - 3.5))
                         } else if hasSeaSupplyCut && !seaSupplyCutObj[aid].isNull {
                             seaSupplyCutObj.delete(aid)
                         }

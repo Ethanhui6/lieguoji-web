@@ -3,18 +3,11 @@ import XCTest
 
 final class China1937AndOOBTests: XCTestCase {
 
-    private func loadInputsAndAtlas() throws -> NativeCreation.Inputs {
+    private func loadInputsAndAtlas() throws -> CreationMap.Inputs {
         let inputs = try NativeCreationTests.inputs()
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let atlasDir = root.appendingPathComponent("Resources/HistoricalAtlas")
-        let lgg2 = atlasDir.appendingPathComponent("atlas_core_v2.lgg2")
-        if FileManager.default.fileExists(atPath: lgg2.path) {
-            _ = HistoricalBasemaps.registerCoreAtlasV2(url: lgg2)
-        }
+        let atlasDir = NativeCreationTests.resources.appendingPathComponent("HistoricalAtlas")
+        HistoricalBasemaps.registerDefaultAtlasDirectory(atlasDir)
+        HistoricalBasemaps.loadAtlasDirectory(atlasDir)
         let lga1 = atlasDir.appendingPathComponent("admin_atlas_v1.lga1")
         if FileManager.default.fileExists(atPath: lga1.path) {
             _ = AdminContourAtlas.register(url: lga1)
@@ -70,11 +63,12 @@ final class China1937AndOOBTests: XCTestCase {
         engine.enableAppRules()
         let r = engine.run
 
-        // 1. 核心名城与袖珍飞地全部存在
+        // 1. 核心名城与袖珍飞地全部存在（1937 年代长春按史实可写作「新京」或「长春」）
         let names = Set(r.world.provinces.asArray.map { $0.name.asString })
-        for hub in ["南京", "北平", "上海", "延安", "长春", "广州", "武汉", "太原", "东京"] {
+        for hub in ["南京", "北平", "上海", "延安", "广州", "武汉", "太原", "东京"] {
             XCTAssertTrue(names.contains(hub), "china_1937 应保留核心名城 \(hub)")
         }
+        XCTAssertTrue(names.contains("长春") || names.contains("新京"), "china_1937 应保留长春/新京枢纽")
 
         // 2. 抗日民族统一战线开局生效且成员共享军通
         XCTAssertFalse(UnitedFront.activeFronts(r).isEmpty, "china_1937 开局应激活抗日民族统一战线")
@@ -96,7 +90,7 @@ final class China1937AndOOBTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(upcoming.count, 8, "china_1937 应配置完整抗战专属事件链")
 
         for _ in 0..<30 {
-            _ = engine.step(days: 1)
+            engine.advance(days: 1)
         }
         XCTAssertGreaterThanOrEqual(r.world.day.asInt, 30)
         // 验证开局 30 日无任何国家白嫖霸业

@@ -41,7 +41,7 @@ public enum PreviewWorld {
             width: input.grid.width,
             height: input.grid.height
         )
-        m.rivers = Self.previewRiverMesh(grid: input.grid, elevations: elevations, hydrology: hydro)
+        m.rivers = Self.previewRiverMesh(map: m, grid: input.grid, elevations: elevations, hydrology: hydro)
         // The bundled map's armies belong to its own land: on this one they would stand in the open sea.
         m.meta.economy = nil
         m.province = [Int32](repeating: -1, count: m.cellCount)
@@ -1197,26 +1197,31 @@ public enum PreviewWorld {
                 }
             }
         }
-        // 内陆湖泊柔和点染
-        for lake in hydro.lakes {
-            let cx = Float(lake.center.0 * sx), cy = Float(lake.center.1 * sy)
-            let rad = max(1.6, min(6.5, Float(lake.radius * sx * 0.78))) * widthBoost
+        // 内陆湖泊有机轮廓点染（v39.0.5：按真实洼地格簇逐格柔化绘制，告别缩略图圆形色点）
+        let cellStep = max(1.0, min(3.2, Float(sqrt(Double(w * h) / Double(max(1, grid.points.count)))) * 0.72)) * widthBoost
+        for lake in hydro.lakes where !lake.cells.isEmpty {
+            let rad = max(1.1, cellStep)
             let iRad = Int(rad.rounded(.up))
-            let icx = Int(cx.rounded()), icy = Int(cy.rounded())
-            for dy in -iRad...iRad {
-                for dx in -iRad...iRad {
-                    let ddx = Float(icx + dx) - cx, ddy = Float(icy + dy) - cy
-                    let d = (ddx * ddx + ddy * ddy).squareRoot()
-                    if d <= rad {
-                        blendPixel(icx + dx, icy + dy, alpha: max(0.35, 0.82 * (1 - d / (rad + 0.4))) * alphaBoost)
+            for c in lake.cells where c >= 0 && c < grid.points.count {
+                let pt = grid.points[c]
+                let cx = Float(pt.0 * sx), cy = Float(pt.1 * sy)
+                let icx = Int(cx.rounded()), icy = Int(cy.rounded())
+                for dy in -iRad...iRad {
+                    for dx in -iRad...iRad {
+                        let ddx = Float(icx + dx) - cx, ddy = Float(icy + dy) - cy
+                        let d = (ddx * ddx + ddy * ddy).squareRoot()
+                        if d <= rad + 0.35 {
+                            let aa = max(0.30, 0.80 * (1 - d / (rad + 0.55))) * alphaBoost
+                            blendPixel(icx + dx, icy + dy, alpha: aa)
+                        }
                     }
                 }
             }
         }
     }
 
-    /// 为自绘地图实时预览构建轻量树状水系三角网（无需 GridEdges，直接由 TerrainGraph 驱动）。
-    private static func previewRiverMesh(grid: TerrainGraph, elevations h: [Int], hydrology: Climate.Hydrology) -> [Float] {
+    /// 为自绘地图实时预览与标题背景舆图构建轻量树状水系与真实有机湖泊三角网。
+    private static func previewRiverMesh(map: WorldMap, grid: TerrainGraph, elevations h: [Int], hydrology: Climate.Hydrology) -> [Float] {
         let densityScale = max(0.75, Double(h.count) / 20000.0)
         let baseUnit = Native.fr(0.125) / CreationMap.worldPerMap
         var out = [Float]()
@@ -1256,19 +1261,76 @@ public enum PreviewWorld {
                 }
             }
         }
-        // v38.9.1：自绘地图实时预览同步渲染无缝深水内陆湖泊（复用湖心三角哨兵，消除预览缺湖）
-        let sectors = 14
-        for lake in hydrology.lakes {
-            let cx = lake.center.0, cy = lake.center.1
-            let rad = max(2.2, min(18.0, lake.radius))
-            let center = (cx, cy)
-            for s in 0..<sectors {
-                let a0 = Double(s) / Double(sectors) * Double.pi * 2.0
-                let a1 = Double(s + 1) / Double(sectors) * Double.pi * 2.0
-                let p0 = (cx + cos(a0) * rad, cy + sin(a0) * rad)
-                let p1 = (cx + cos(a1) * rad, cy + sin(a1) * rad)
-                for p in [center, p0, p1, center, p0, p1] {
-                    out.append(Float(p.0)); out.append(Float(p.1))
+        // v39.0.5：标题背景舆图与自绘预览同步启用有机真实 Voronoi 湖岸线（彻底废除 14 扇区圆饼假湖）
+        var lakeOfCell = [Int: Int]()
+        for (li, lake) in hydrology.lakes.enumerated() where lake.cells.count >= 4 {
+            for c in lake.cells where c >= 0 && c < map.cellCount {
+                lakeOfCell[c] = li
+            }
+        }
+        if !lakeOfCell.isEmpty {
+            for lake in hydrology.lakes where lake.cells.count >= 4 {
+                for c in lake.cells where c >= 0 && c < map.cellCount {
+                    let s0 = Int(map.offsets[c]), s1 = Int(map.offsets[c + 1])
+                    guard s1 - s0 >= 3 else { continue }
+                    let cx = map.sites[c * 2], cy = map.sites[c * 2 + 1]
+                    for v in s0..<s1 {
+                        let nxt = (v + 1 < s1) ? (v + 1) : s0
+                        let x0 = map.vertices[v * 2], y0 = map.vertices[v * 2 + 1]
+                        let x1 = map.vertices[nxt * 2], y1 = map.vertices[nxt * 2 + 1]
+                        let cross = (x0 - cx) * (y1 - cy) - (y0 - cy) * (x1 - cx)
+                        let ax = cross >= 0 ? x0 : x1, ay = cross >= 0 ? y0 : y1
+                        let bx = cross >= 0 ? x1 : x0, by = cross >= 0 ? y1 : y0
+                        out.append(cx); out.append(cy); out.append(ax); out.append(ay); out.append(bx); out.append(by)
+                        out.append(cx); out.append(cy); out.append(ax); out.append(ay); out.append(bx); out.append(by)
+                    }
+                }
+            }
+            var boundarySegs = [[CreationMap.Segment]](repeating: [], count: hydrology.lakes.count)
+            for e in map.edges where e.a >= 0 && e.b >= 0 {
+                let la = lakeOfCell[Int(e.a)]
+                let lb = lakeOfCell[Int(e.b)]
+                if la == lb { continue }
+                let seg: CreationMap.Segment = (Double(e.x1), Double(e.y1), Double(e.x2), Double(e.y2))
+                if let la { boundarySegs[la].append(seg) }
+                if let lb { boundarySegs[lb].append(seg) }
+            }
+            let sentinel: Float = -99_999.0
+            for (li, segs) in boundarySegs.enumerated() where segs.count >= 3 {
+                let lake = hydrology.lakes[li]
+                let shoreHalfW = max(0.36, min(1.08, sqrt(max(4.0, Double(lake.cells.count))) * 0.15))
+                for raw in CreationMap.chains(segs) where raw.count >= 3 {
+                    var base = raw
+                    if base.count > 3, let f = base.first, let l = base.last, hypot(f.0 - l.0, f.1 - l.1) < 1e-4 {
+                        base.removeLast()
+                    }
+                    let m = base.count
+                    guard m >= 3 else { continue }
+                    var ring = [(Double, Double)]()
+                    ring.reserveCapacity(m * 2)
+                    for i in 0..<m {
+                        let a = base[i], b = base[(i + 1) % m]
+                        ring.append((a.0 * 0.75 + b.0 * 0.25, a.1 * 0.75 + b.1 * 0.25))
+                        ring.append((a.0 * 0.25 + b.0 * 0.75, a.1 * 0.25 + b.1 * 0.75))
+                    }
+                    let rn = ring.count
+                    for _ in 0..<12 { out.append(sentinel) }
+                    var left = [(Double, Double)](), right = [(Double, Double)]()
+                    left.reserveCapacity(rn); right.reserveCapacity(rn)
+                    for s in 0..<rn {
+                        let prev = ring[(s + rn - 1) % rn], next = ring[(s + 1) % rn]
+                        let dx = next.0 - prev.0, dy = next.1 - prev.1
+                        let d = max(1e-5, hypot(dx, dy))
+                        let nx = -dy / d * shoreHalfW, ny = dx / d * shoreHalfW
+                        left.append((ring[s].0 + nx, ring[s].1 + ny))
+                        right.append((ring[s].0 - nx, ring[s].1 - ny))
+                    }
+                    for s in 0..<rn {
+                        let nxt = (s + 1) % rn
+                        for p in [left[s], right[s], left[nxt], right[s], right[nxt], left[nxt]] {
+                            out.append(Float(p.0)); out.append(Float(p.1))
+                        }
+                    }
                 }
             }
         }

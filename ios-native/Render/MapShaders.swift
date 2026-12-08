@@ -186,7 +186,7 @@ extension MapRenderer {
                 float northBelt = smoothstep(mix(0.56, 0.76, isTerrain), 0.05, mapUV.y);
                 float highlandBelt = smoothstep(mix(0.56, 0.46, isTerrain), 0.82, lum);
                 float organic = (sin(in.world.x * 0.024 + sin(in.world.y * 0.019) * 1.4) * 0.5 + 0.5) * 0.14;
-                float winterCap = mix(0.17, 0.62, isTerrain);
+                float winterCap = mix(0.25, 0.68, isTerrain);
                 float snowCover = wWinter * smoothstep(mix(0.32, 0.18, isTerrain), 0.84, northBelt * 0.64 + highlandBelt * 0.42 + organic) * winterCap * k;
                 rgb = mix(rgb, float3(0.955, 0.976, 1.0), snowCover);
             }

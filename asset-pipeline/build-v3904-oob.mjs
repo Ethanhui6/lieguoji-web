@@ -1142,7 +1142,7 @@ function buildChina1931OpeningChoice() {
         title: '立即停战 · 提前全民族抗战（架空）',
         subtitle: '当下结成【抗日民族统一战线】，诸省出兵驰援东北与华北！',
         isHistorical: false,
-        effectCode: 'remove_spirit:northeast:spirit_non_resistance|remove_spirit:roc:spirit_warlord_fragmentation_1931|united_front:uf_china_1931:抗日民族统一战线:roc:japan:roc,northeast,cpc,shanxi,guangxi,sichuan,yunnan,ma_clique|lock_war:japan:roc:1945|naval_stage:japan:上海:12:帝国海军第三舰队|buff:roc:提前全面抗战:12:18:1.06:0:220|tension:28',
+        effectCode: 'remove_spirit:northeast:spirit_non_resistance_1931|remove_spirit:roc:spirit_warlord_fragmentation_1931|united_front:uf_china_1931:抗日民族统一战线:roc:japan:roc,northeast,cpc,shanxi,guangxi,sichuan,yunnan,ma_clique|lock_war:japan:roc:1945|naval_stage:japan:上海:12:帝国海军第三舰队|buff:roc:提前全面抗战:12:18:1.06:0:220|tension:28',
         aiWeight: 0.35,
       },
     ],

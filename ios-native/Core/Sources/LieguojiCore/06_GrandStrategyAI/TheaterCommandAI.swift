@@ -109,6 +109,85 @@ public enum TheaterCommandAI {
         public let orders: [TheaterOrder]
     }
 
+    /// Wave 3（v38.9.6）声明式史实战役目标：按国家标识与真实地名关键字驱动史实战略重心，
+    /// 当超过衰减时限、不再交战或本土都城受玩家反击威胁时自动失活并平滑回退通用战区防线 AI。
+    public struct HistoricalCampaignObjective: Sendable, Equatable {
+        public let id: String
+        public let attackerTokens: [String]
+        public let targetKeywords: [String]
+        public let priorityBoost: Double
+        public let maxActiveDays: Int
+
+        public init(id: String, attackerTokens: [String], targetKeywords: [String], priorityBoost: Double, maxActiveDays: Int) {
+            self.id = id
+            self.attackerTokens = attackerTokens
+            self.targetKeywords = targetKeywords
+            self.priorityBoost = priorityBoost
+            self.maxActiveDays = maxActiveDays
+        }
+    }
+
+    public static let historicalCampaignCatalog: [HistoricalCampaignObjective] = [
+        // 近现代东亚与抗战主轴
+        HistoricalCampaignObjective(id: "jp_north_china_axis", attackerTokens: ["japan", "kanto"], targetKeywords: ["沈阳", "北平", "天津", "上海", "南京", "武汉", "长春", "哈尔滨"], priorityBoost: 42.0, maxActiveDays: 900),
+        HistoricalCampaignObjective(id: "jp_sea_south_axis", attackerTokens: ["japan"], targetKeywords: ["香港", "新加坡", "马尼拉", "仰光", "河内", "吉隆坡"], priorityBoost: 38.0, maxActiveDays: 720),
+        HistoricalCampaignObjective(id: "cn_counter_axis", attackerTokens: ["roc", "prc", "china", "nra"], targetKeywords: ["上海", "南京", "北平", "武汉", "沈阳", "广州"], priorityBoost: 40.0, maxActiveDays: 1080),
+        // 欧洲大战主轴（西线低地迂回绕开马奇诺 + 东线重点突破 + 斯大林格勒/柏林反攻）
+        HistoricalCampaignObjective(id: "de_western_flank", attackerTokens: ["germany", "prussia"], targetKeywords: ["华沙", "布鲁塞尔", "阿姆斯特丹", "巴黎", "色当", "敦刻尔克"], priorityBoost: 44.0, maxActiveDays: 720),
+        HistoricalCampaignObjective(id: "de_barbarossa", attackerTokens: ["germany"], targetKeywords: ["明斯克", "基辅", "列宁格勒", "莫斯科", "斯大林格勒"], priorityBoost: 42.0, maxActiveDays: 900),
+        HistoricalCampaignObjective(id: "ussr_west_counter", attackerTokens: ["ussr", "russia"], targetKeywords: ["基辅", "明斯克", "华沙", "柏林", "布达佩斯", "维也纳"], priorityBoost: 42.0, maxActiveDays: 1200),
+        HistoricalCampaignObjective(id: "allies_liberation", attackerTokens: ["france", "uk", "brit", "usa"], targetKeywords: ["巴黎", "布鲁塞尔", "罗马", "科隆", "柏林"], priorityBoost: 38.0, maxActiveDays: 1200),
+        // 古典史诗大战（三国/战国/拿破仑/中世纪）
+        HistoricalCampaignObjective(id: "sanguo_jingzhou_axis", attackerTokens: ["wei", "cao", "shu", "liu", "wu", "sun"], targetKeywords: ["襄阳", "江陵", "汉中", "洛阳", "长安", "建业", "合肥"], priorityBoost: 36.0, maxActiveDays: 1200),
+        HistoricalCampaignObjective(id: "sengoku_kyoto_axis", attackerTokens: ["oda", "takeda", "uesugi", "tokugawa", "mori", "shimazu"], targetKeywords: ["京都", "岐阜", "安土", "大阪", "江户", "小田原"], priorityBoost: 36.0, maxActiveDays: 1200),
+        HistoricalCampaignObjective(id: "napoleon_central_axis", attackerTokens: ["france", "napoleon"], targetKeywords: ["维也纳", "柏林", "米兰", "华沙", "莫斯科"], priorityBoost: 40.0, maxActiveDays: 900),
+    ]
+
+    /// 评估当前参战国的有效史实战役目标权重；若本国都城受敌逼近（玩家破局反推）或超出窗口，立即自动退回通用防线 AI。
+    public static func evaluateHistoricalCampaignObjectives(
+        nationId: String,
+        day: Int,
+        enemyNations: Set<String>,
+        provinces: [ProvinceSnapshot],
+        provinceNames: [Int: String]
+    ) -> [Int: Double] {
+        guard !enemyNations.isEmpty, day >= 0 else { return [:] }
+        let nid = nationId.lowercased()
+        let matching = historicalCampaignCatalog.filter { obj in
+            day <= obj.maxActiveDays && obj.attackerTokens.contains { nid.contains($0) }
+        }
+        guard !matching.isEmpty else { return [:] }
+
+        var byIndex = [Int: ProvinceSnapshot](minimumCapacity: provinces.count)
+        for p in provinces { byIndex[p.index] = p }
+
+        // 玩家破局自动回退条件：若本国都城正遭敌军压境或紧邻敌控州，立刻放弃脚本进攻偏好，全力回防本土！
+        for p in provinces where p.ownerNationId == nationId && p.isCapital {
+            if p.enemyTroops > 0 { return [:] }
+            for nbIdx in p.neighbors {
+                if let nb = byIndex[nbIdx], enemyNations.contains(nb.ownerNationId) {
+                    return [:]
+                }
+            }
+        }
+
+        var boosts = [Int: Double]()
+        for p in provinces where enemyNations.contains(p.ownerNationId) {
+            guard let name = provinceNames[p.index], !name.isEmpty else { continue }
+            for obj in matching {
+                if obj.targetKeywords.contains(where: { name.contains($0) }) {
+                    // 随时间温和衰减（窗口后半段从 100% 降至 55%），避免后期僵化
+                    let decay = day <= obj.maxActiveDays / 2 ? 1.0 : max(0.55, 1.0 - 0.45 * Double(day - obj.maxActiveDays / 2) / Double(max(1, obj.maxActiveDays / 2)))
+                    let val = obj.priorityBoost * decay
+                    if val > (boosts[p.index] ?? 0) {
+                        boosts[p.index] = val
+                    }
+                }
+            }
+        }
+        return boosts
+    }
+
     /// 玩家触屏单指战线/箭头/两栖/空域指挥计划（1/2/3/4 战区编组）。
     public struct TouchBattlePlan: Codable, Sendable, Equatable, Identifiable {
         public let id: String
@@ -196,7 +275,8 @@ public enum TheaterCommandAI {
         nationId: String,
         enemyNations: Set<String>,
         provinces: [ProvinceSnapshot],
-        armies: [ArmySnapshot]
+        armies: [ArmySnapshot],
+        campaignPriorityProvinces: [Int: Double] = [:]
     ) -> TheaterPlan {
         var byIndex = [Int: ProvinceSnapshot](minimumCapacity: provinces.count)
         for p in provinces { byIndex[p.index] = p }
@@ -260,6 +340,9 @@ public enum TheaterCommandAI {
             s -= min(80.0, ep.enemyTroops / 1000.0 * 1.4)
             if ep.isCapital { s += 40.0 }
             if pinchSet.contains(ep.index) { s += 48.0 }
+            if let campBoost = campaignPriorityProvinces[ep.index], cls != .superFortress {
+                s += campBoost
+            }
             return s
         }
         let rankedTargets = enemyFrontier.sorted { a, b in
@@ -515,6 +598,10 @@ public enum TheaterCommandAI {
         }()
         let campOrders = r.regimes.campaignOrders
         let playerNation = r.regimes.playerNationId.optionalString ?? ""
+        var provNameByIdx = [Int: String](minimumCapacity: pCount)
+        for pi in 0..<pCount {
+            provNameByIdx[pi] = pi < soa.provNames.count ? soa.provNames[pi] : provs[pi].fieldString("name")
+        }
 
         let plansObj = JS.object()
         let sortedNationPairs = (0..<soa.nationCount).map { ($0, soa.nationIds[$0]) }.sorted { $0.1 < $1.1 }
@@ -528,6 +615,13 @@ public enum TheaterCommandAI {
             let myArmies = armiesByNation[nid] ?? []
             guard !myArmies.isEmpty else { continue }
 
+            // Wave 3（v38.9.6）：接入真实多跳 CSR BFS `WorldSoA.supplyField` 与港口封锁状态，取代原有 1 跳邻格粗判！
+            var friendlyOccupiedMask = ContiguousArray<UInt8>(repeating: 0, count: pCount)
+            for a in myArmies where a.provinceIndex >= 0 && a.provinceIndex < pCount {
+                friendlyOccupiedMask[a.provinceIndex] = 1
+            }
+            let sField = soa.supplyField(r, nationIdx: ni, friendlyOccupiedMask: friendlyOccupiedMask)
+
             var provSnaps = [ProvinceSnapshot]()
             provSnaps.reserveCapacity(pCount)
             for bp in baseProvs {
@@ -537,7 +631,14 @@ public enum TheaterCommandAI {
                 if let tally {
                     for (tn, tv) in tally where enemySet.contains(tn) { eTr += tv }
                 }
-                let supplied = bp.owner == nid ? (bp.isCapital || bp.isPort || bp.neighbors.contains { baseProvs[$0].owner == nid }) : true
+                let portUnblocked = bp.isPort && !soa.isPortBlockaded(r, provIdx: bp.index)
+                let fieldSupplied = bp.index < sField.hops.count && sField.hops[bp.index] < Int16.max
+                let supplied: Bool
+                if bp.owner == nid {
+                    supplied = fieldSupplied && (bp.isCapital || portUnblocked || bp.neighbors.contains { baseProvs[$0].owner == nid })
+                } else {
+                    supplied = fieldSupplied
+                }
                 provSnaps.append(ProvinceSnapshot(
                     index: bp.index,
                     ownerNationId: bp.owner,
@@ -545,7 +646,7 @@ public enum TheaterCommandAI {
                     isMountain: bp.isMountain,
                     hasMajorRiver: bp.hasRiver,
                     isCapital: bp.isCapital,
-                    isPort: bp.isPort,
+                    isPort: portUnblocked,
                     supplied: supplied,
                     x: bp.x,
                     y: bp.y,
@@ -555,11 +656,20 @@ public enum TheaterCommandAI {
                 ))
             }
 
+            let campBoosts = evaluateHistoricalCampaignObjectives(
+                nationId: nid,
+                day: day,
+                enemyNations: enemySet,
+                provinces: provSnaps,
+                provinceNames: provNameByIdx
+            )
+
             let plan = buildTheaterPlan(
                 nationId: nid,
                 enemyNations: enemySet,
                 provinces: provSnaps,
-                armies: myArmies
+                armies: myArmies,
+                campaignPriorityProvinces: campBoosts
             )
 
             // 仅对非玩家操控、非战役锁定、未在交锋中的濒危突出部军团执行战术保命后撤
@@ -583,6 +693,7 @@ public enum TheaterCommandAI {
             rec.primaryBreach = plan.primaryBreachProvince.map { JS(baseProvs[$0].pid) } ?? .null
             rec.pinchTargets = .array(plan.encirclementPinchProvinces.prefix(6).map { JS(baseProvs[$0].pid) })
             rec.superFortTargets = .array(superForts.prefix(8).map { JS(baseProvs[$0].pid) })
+            rec.campaignTargets = .array(campBoosts.keys.sorted().prefix(6).map { JS(baseProvs[$0].pid) })
             rec.retreatCount = JS(retreatsIssued)
             rec.orderCount = JS(plan.orders.count)
             plansObj[nid] = rec

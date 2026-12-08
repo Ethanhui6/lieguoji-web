@@ -963,8 +963,12 @@ public enum Naval {
             let safeSpeed = max(1e-6, speed.isFinite ? speed : 0.08)
             func days(_ d: Double) -> Double { d.isFinite && d >= 0 ? (d / safeSpeed / 120).rounded(.up) : 1e9 }
             // v24.0.0：修复旧版 `.patrol` 巡弋舰队战时被门控在港发呆的缺陷（除显式 `.refit` 修整外，战时全部舰队均可响应破封锁与制海调度）！
+            let escortReqObj: JS = (appNaval && !r.regimes.navalEscortRequests.isNull) ? r.regimes.navalEscortRequests[nation] : .null
+            let hasEscortRequest = !escortReqObj.isNull
+                && escortReqObj.seaComp.safeOptionalInt == component
+                && (r.world.day.asInt - (escortReqObj.day.safeOptionalInt ?? -999)) <= 21
             let missionActive = appNaval && activeMission != .refit
-            if !low && atWarNow && (attackFleetSet.contains(id) || homeLost || goalAttack || missionActive || urgentRescue || (UnitKinds.enabled && (seaArmiesByComp[component]?.contains { enemy($0.nation) } ?? false))) {
+            if !low && atWarNow && (attackFleetSet.contains(id) || homeLost || goalAttack || missionActive || urgentRescue || hasEscortRequest || (UnitKinds.enabled && (seaArmiesByComp[component]?.contains { enemy($0.nation) } ?? false))) {
                 func tryBreakStrandedBlockade() -> Bool {
                     guard appNaval, !rescueList.isEmpty else { return false }
                     for tgt in rescueList {
@@ -1013,27 +1017,51 @@ public enum Naval {
                     return true
                 }
                 func tryEscort() -> Bool {
-                    guard UnitKinds.enabled, let convoys = seaArmiesByComp[component]?.filter({ $0.nation == nation }), !convoys.isEmpty else { return false }
-                    var ranked = [(port: Port, df: Double)]()
-                    for port in candidates {
-                        let df = convoys.reduce(Double.infinity) { min($0, jsHypot(port.center.x - $1.point.x, port.center.y - $1.point.y)) }
-                        ranked.append((port, df))
-                    }
-                    ranked.sort { $0.df < $1.df }
-                    var escortPick: (port: Port, distToConvoy: Double)?
-                    for cand in ranked.prefix(3) {
-                        if atAnchor(cand.port) { escortPick = (cand.port, cand.df); break }
-                        let p = preview(r, id, .sail(port: cand.port.id), heldOverride: view.held, landById: landById)
-                        if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood {
-                            escortPick = (cand.port, cand.df)
-                            break
+                    guard UnitKinds.enabled else { return false }
+                    if let convoys = seaArmiesByComp[component]?.filter({ $0.nation == nation }), !convoys.isEmpty {
+                        var ranked = [(port: Port, df: Double)]()
+                        for port in candidates {
+                            let df = convoys.reduce(Double.infinity) { min($0, jsHypot(port.center.x - $1.point.x, port.center.y - $1.point.y)) }
+                            ranked.append((port, df))
+                        }
+                        ranked.sort { $0.df < $1.df }
+                        var escortPick: (port: Port, distToConvoy: Double)?
+                        for cand in ranked.prefix(3) {
+                            if atAnchor(cand.port) { escortPick = (cand.port, cand.df); break }
+                            let p = preview(r, id, .sail(port: cand.port.id), heldOverride: view.held, landById: landById)
+                            if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood {
+                                escortPick = (cand.port, cand.df)
+                                break
+                            }
+                        }
+                        if let escortPick {
+                            order.targetId = enemy(landById[escortPick.port.provinceId]?.controller.asString ?? "") ? JS(escortPick.port.provinceId) : .null; portControlDirty = true
+                            if atAnchor(escortPick.port) { row.assignedPortId = JS(escortPick.port.id); note("guarding", "在渡海航道锚位护航己方运兵船队与两栖登陆。") }
+                            else { start(escortPick.port.id, "guarding", "驰往渡海航道为己方运兵船队护航并提供岸轰支援。") }
+                            return true
                         }
                     }
-                    guard let escortPick else { return false }
-                    order.targetId = enemy(landById[escortPick.port.provinceId]?.controller.asString ?? "") ? JS(escortPick.port.provinceId) : .null; portControlDirty = true
-                    if atAnchor(escortPick.port) { row.assignedPortId = JS(escortPick.port.id); note("guarding", "在渡海航道锚位护航己方运兵船队与两栖登陆。") }
-                    else { start(escortPick.port.id, "guarding", "驰往渡海航道为己方运兵船队护航并提供岸轰支援。") }
-                    return true
+                    // Wave 3（v38.9.6）：响应陆军渡海前置护航请求，即使运兵船尚未离港也提前前出清剿航道与登陆口！
+                    if hasEscortRequest {
+                        let reqTargetPid = escortReqObj.targetProvId.optionalString ?? ""
+                        let reqEmbarkPid = escortReqObj.embarkProvId.optionalString ?? ""
+                        let pickPort = candidates.first(where: { $0.provinceId == reqTargetPid })
+                            ?? candidates.first(where: { $0.provinceId == reqEmbarkPid })
+                        if let pickPort {
+                            order.targetId = enemy(landById[pickPort.provinceId]?.controller.asString ?? "") ? JS(pickPort.provinceId) : .null; portControlDirty = true
+                            if atAnchor(pickPort) {
+                                row.assignedPortId = JS(pickPort.id)
+                                note("guarding", "已就位于陆军渡海护航锚位，清剿敌舰掩护两栖登陆。")
+                                return true
+                            }
+                            let p = preview(r, id, .sail(port: pickPort.id), heldOverride: view.held, landById: landById)
+                            if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood * 0.7 {
+                                start(pickPort.id, "guarding", "奉陆军渡海护航请求，全速前出夺取航道制海权！")
+                                return true
+                            }
+                        }
+                    }
+                    return false
                 }
                 func tryPortAttack() -> Bool {
                     var best: (port: Port, control: JS, distance: Double)?

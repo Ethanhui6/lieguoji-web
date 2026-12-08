@@ -199,11 +199,11 @@ public enum ArmyOrders {
         return retreat ? r.regimes.enabled.isTruthy && !hostile : hostile
     }
     /// resolve(): the travel record and target name of an order, or the refusal.
-    static func resolve(_ r: JS, _ id: String, _ action: Action, space: [Armies.Located]? = nil, here: Armies.Located? = nil, soa: WorldSoA? = nil) -> Result<(travel: JS, name: String), Refused> {
+    static func resolve(_ r: JS, _ id: String, _ action: Action, player: Bool = false, space: [Armies.Located]? = nil, here: Armies.Located? = nil, soa: WorldSoA? = nil) -> Result<(travel: JS, name: String), Refused> {
         // 先 reason() 检查、紧接着 issue() 下达同一道军令时，第二次直接用第一次的寻路结果（只给紧随其后的一次调用用）。
         let memo = lastResolve; lastResolve = nil
         if let memo, memo.weakRun.ref === r, memo.id == id, memo.action == action, memo.revision == r.armyPositions.revision.asNumber, memo.tick == r.clock.tick.asNumber { return memo.value }
-        return Profile.measure("o.resolve") { resolve0(r, id, action, space: space, here: here, soa: soa) }
+        return Profile.measure("o.resolve") { resolve0(r, id, action, player: player, space: space, here: here, soa: soa) }
     }
     nonisolated(unsafe) static var lastResolve: (weakRun: WeakRun, id: String, action: Action, revision: Double, tick: Double, value: Result<(travel: JS, name: String), Refused>)?
     /// v13.0.0/v16.6.0：WeakRun 防 ARC 地址复用 + 附带 64 位策略指纹供 TravelGraph 战区共享流场与路线 LRU 直接复用！
@@ -345,7 +345,7 @@ public enum ArmyOrders {
         embarkPortCache?.byNation[cacheKey] = entry
         return entry
     }
-    static func resolve0(_ r: JS, _ id: String, _ action: Action, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil, soa: WorldSoA? = nil) -> Result<(travel: JS, name: String), Refused> {
+    static func resolve0(_ r: JS, _ id: String, _ action: Action, player: Bool = false, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil, soa: WorldSoA? = nil) -> Result<(travel: JS, name: String), Refused> {
         guard let bridge = Armies.bridge else { return .failure(Refused(reason: "地图路网尚未就绪。")) }
         let g = bridge.graph, space = preSpace ?? Armies.space(r)
         guard let here = preHere ?? space.first(where: { $0.army.id.asString == id }) else { return .failure(Refused(reason: "这支军队不存在或已失去战斗力。")) }
@@ -458,6 +458,47 @@ public enum ArmyOrders {
                     if inUse >= seaCap {
                         return .failure(Refused(reason: "跨海海运运力已满（当前 \(inUse)/\(seaCap) 支船队），请扩建船坞、增造战舰或调高跨海运力规则。"))
                     }
+                    // Wave 3（v38.9.6）陆海协同护航契约（App 模式，仅约束 AI 渡海）：
+                    // 跨海登船前评估目标连通海域敌我制海战力；记录护航需求供 `Naval.swift` 水师前出护航，
+                    // 若敌方舰队占据明显海权优势且非撤退，拒绝 AI 无护航自杀渡海，待水师清剿航道后再启航！
+                    if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy && !player && !v && !isCampaignAmphibious,
+                       let sea = Naval.sea {
+                        let waterCell = path.nodes[firstWaterIdx]
+                        let waterFace = g.faces.indices.contains(waterCell) ? Int(g.faces[waterCell]) : -1
+                        let seaComp = waterFace >= 0 ? sea.component(waterFace) : -1
+                        if seaComp >= 0 {
+                            var friendlyPower = 0.0
+                            var enemyPower = 0.0
+                            for fl in Naval.fleets(r) where fl.status.asString != "lost" && fl.ships.asNumber > 0 {
+                                let fid = fl.id.asString
+                                let fNat = fl.nationId.asString
+                                let rec = r.fleetPositions.records[fid]
+                                guard !rec.isNull else { continue }
+                                let fLoc = g.location(bridge.travel(rec))
+                                let fFace = g.faces.indices.contains(fLoc.cell) ? Int(g.faces[fLoc.cell]) : -1
+                                guard fFace >= 0, sea.component(fFace) == seaComp else { continue }
+                                let ships = max(1.0, fl.ships.asNumber)
+                                let hull = min(1.0, max(0.15, (r.maritime.hulls[fid].optionalNumber ?? ships * 100.0) / (ships * 100.0)))
+                                let power = ships * hull
+                                if fNat == nation {
+                                    friendlyPower += power
+                                } else if soa?.isAtWar(nation, fNat) ?? RunWindow.atWar(r, nation, fNat) {
+                                    enemyPower += power
+                                }
+                            }
+                            if r.regimes.navalEscortRequests.isNull { r.regimes.navalEscortRequests = JS.object() }
+                            let req = JS.object()
+                            let provs = r.world.provinces.asArray
+                            req.embarkProvId = embarkProv >= 0 && embarkProv < provs.count ? provs[embarkProv].id.clone() : .null
+                            req.targetProvId = p.id.clone()
+                            req.seaComp = JS(seaComp)
+                            req.day = JS(r.world.day.asInt)
+                            r.regimes.navalEscortRequests[nation] = req
+                            if enemyPower > max(2.0, friendlyPower * 1.45) {
+                                return .failure(Refused(reason: "敌方主力舰队控海，已通知己方水师前出护航清剿后再行渡海。"))
+                            }
+                        }
+                    }
                 }
             }
             let point = g.location(travel).point
@@ -474,7 +515,7 @@ public enum ArmyOrders {
     /// issueArmyOrderOwned47 (autonomous source). Returns whether the order was valid.
     @discardableResult
     static func issue(_ r: JS, _ id: String, _ action: Action, player: Bool = false, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil, soa: WorldSoA? = nil) -> Bool {
-        guard case .success(let value) = resolve(r, id, action, space: preSpace, here: preHere, soa: soa) else { return false }
+        guard case .success(let value) = resolve(r, id, action, player: player, space: preSpace, here: preHere, soa: soa) else { return false }
         guard let a = preHere?.army ?? r.world.armies.asArray.first(where: { $0.id.asString == id }) else { return false }
         r.armyPositions.records[id] = value.travel
         a.route = .array(); a.progress = JS(0)

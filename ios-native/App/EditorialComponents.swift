@@ -90,7 +90,7 @@ struct EditorialValueText: View {
     }
 }
 
-/// 古籍分节标题：思源宋体 + 疏朗字距 + 左侧极细 Phosphor 图标 + 底部 1px 淡墨线。
+/// 古籍分节标题：正楷（TW-Kai-98_1）+ 疏朗字距 + 左侧极细 Phosphor 图标 + 底部 1px 淡墨线。
 struct EditorialSectionHeader: View {
     let title: String
     var icon: PhosphorGlyph? = nil

@@ -1127,6 +1127,7 @@ struct InkBusy: View {
             guard !reduceMotion else { return }
             withAnimation(Motion.reveal.repeatForever(autoreverses: true)) { slide = true }
         }
+        .onDisappear { slide = false }
     }
 }
 
@@ -1507,7 +1508,7 @@ struct StabilityRiskMeter: View {
     @State private var pulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var tone: Color {
-        risk >= 68 ? Theme.seal : risk >= 44 ? Color(red: 0.78, green: 0.42, blue: 0.14) : Theme.jade
+        risk >= 68 ? Theme.seal : risk >= 44 ? Theme.gold : Theme.jade
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1525,9 +1526,10 @@ struct StabilityRiskMeter: View {
                 .animation(Motion.panel, value: risk)
         }
         .onAppear {
-            guard !reduceMotion else { return }
+            guard !reduceMotion, risk >= 44 else { return }
             withAnimation(.easeInOut(duration: 1.15).repeatForever(autoreverses: true)) { pulse = true }
         }
+        .onDisappear { pulse = false }
     }
 }
 

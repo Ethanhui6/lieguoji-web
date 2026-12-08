@@ -797,7 +797,7 @@ struct ReplayOverlay: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
                         .glass(Capsule())
-                        .padding(.top, Theme.Control.topHeight + 12)
+                        .padding(.top, max(Theme.Control.topHeight, 44) + 10)
                         .padding(.horizontal, 24)
                         .allowsHitTesting(false)
                         .transition(.opacity.combined(with: .move(edge: .top)))
@@ -807,7 +807,7 @@ struct ReplayOverlay: View {
                 .overlay(alignment: .topLeading) {
                     if !cinematicMode && showDetails {
                         ViewBoundary { frameDetailCard(timeline: timeline, idx: shownIdx, frame: frame) }
-                            .padding(.top, Theme.Control.topHeight + 10)
+                            .padding(.top, max(Theme.Control.topHeight, 44) + 10)
                             .padding(.leading, Theme.Control.screenInset)
                             .transition(.opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.96, anchor: .topLeading)))
                             .zIndex(18)
@@ -918,7 +918,7 @@ struct ReplayOverlay: View {
                 }
             }
             .padding(.horizontal, 12)
-            .frame(height: 36)
+            .frame(height: 44)
             .glass(Capsule())
 
             Spacer(minLength: 6)
@@ -1089,7 +1089,7 @@ struct ReplayOverlay: View {
                                     Text("上一史变").font(Theme.caption)
                                 }
                                 .foregroundStyle(hasPrevMajor ? Theme.ink : Theme.ink2.opacity(0.36))
-                                .padding(.horizontal, 9).frame(height: 28)
+                                .padding(.horizontal, 10).frame(minHeight: 44)
                                 .contentShape(Capsule())
                             }
                             .buttonStyle(PressStyle()).disabled(!hasPrevMajor)
@@ -1102,7 +1102,7 @@ struct ReplayOverlay: View {
                                     InkIcon(glyph: .stepForward, size: 11, weight: 1.8)
                                 }
                                 .foregroundStyle(hasNextMajor ? Theme.ink : Theme.ink2.opacity(0.36))
-                                .padding(.horizontal, 9).frame(height: 28)
+                                .padding(.horizontal, 10).frame(minHeight: 44)
                                 .contentShape(Capsule())
                             }
                             .buttonStyle(PressStyle()).disabled(!hasNextMajor)
@@ -1123,7 +1123,7 @@ struct ReplayOverlay: View {
                                 Text("回溯此年").font(Theme.caption)
                             }
                             .foregroundStyle(Theme.jade)
-                            .padding(.horizontal, 11).frame(height: 28)
+                            .padding(.horizontal, 12).frame(minHeight: 44)
                             .glass(Capsule())
                             .overlay(Capsule().strokeBorder(Theme.jade.opacity(0.35), lineWidth: 0.8))
                         }
@@ -1333,7 +1333,7 @@ struct ReplayOverlay: View {
                     .font(Theme.caption)
                     .foregroundStyle(model.replayComparingOpening ? Theme.paper2 : Theme.jade)
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity).frame(height: 28)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .background(model.replayComparingOpening ? Theme.jade : Theme.paper2.opacity(0.72), in: barInner)
                     .contentShape(barInner)
                     .gesture(
@@ -1351,7 +1351,7 @@ struct ReplayOverlay: View {
                         Text("追焦").font(Theme.caption).lineLimit(1)
                     }
                     .foregroundStyle(model.replayAutoFocus ? Theme.paper2 : Theme.ink)
-                    .frame(maxWidth: .infinity).frame(height: 28)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .background(model.replayAutoFocus ? Theme.seal : Theme.paper2.opacity(0.72), in: barInner)
                     .contentShape(barInner)
                 }
@@ -1366,7 +1366,7 @@ struct ReplayOverlay: View {
                         Text("循环").font(Theme.caption).lineLimit(1)
                     }
                     .foregroundStyle(model.replayLoop ? Theme.paper2 : Theme.ink)
-                    .frame(maxWidth: .infinity).frame(height: 28)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .background(model.replayLoop ? Theme.seal : Theme.paper2.opacity(0.72), in: barInner)
                     .contentShape(barInner)
                 }
@@ -1382,7 +1382,7 @@ struct ReplayOverlay: View {
                         Text("战火").font(Theme.caption).lineLimit(1)
                     }
                     .foregroundStyle(replayFXOn ? Theme.paper2 : Theme.ink)
-                    .frame(maxWidth: .infinity).frame(height: 28)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                     .background(replayFXOn ? Theme.seal : Theme.paper2.opacity(0.72), in: barInner)
                     .contentShape(barInner)
                 }
@@ -1517,7 +1517,7 @@ struct ReplayOverlay: View {
                             Spacer()
                             CardCloseButton { withAnimation(Motion.panel) { showNodes = false } }
                         }
-                        .padding(.horizontal, 14).frame(height: 40)
+                        .padding(.horizontal, 14).frame(height: 44)
                         .background(Theme.paper.opacity(0.96))
                         Rectangle().fill(Theme.ink.opacity(0.10)).frame(height: 0.7)
                     }
@@ -1666,7 +1666,7 @@ private struct ReplayTimelineTrack: View {
                     }
             )
         }
-        .frame(height: 36)
+        .frame(height: 44)
     }
 
     private func targetIndex(at locationX: CGFloat, width: CGFloat) -> Int {

@@ -27,10 +27,10 @@ const MAX_RAW_COLORS = args.has('--strict-colors')
   : rawColorArg
     ? Number.parseInt(rawColorArg.split('=')[1], 10)
     : 0;
-// v38.9.5 棘轮上限（只许降不许升：standaloneSysColors 与 overDetents 已全站清零，inlineRgb 139→111）
-const MAX_INLINE_RGB_COLORS = 111;
+// v38.9.6 棘轮上限（只许降不许升：standaloneSysColors 与 overDetents 保持清零，inlineRgb 111→110，smallInteractiveFrames 319→312）
+const MAX_INLINE_RGB_COLORS = 110;
 const MAX_STANDALONE_SYS_COLORS = 0;
-const MAX_SMALL_INTERACTIVE_FRAMES = 319;
+const MAX_SMALL_INTERACTIVE_FRAMES = 312;
 const MAX_OVER_DETENTS = 0;
 
 const errors = [];

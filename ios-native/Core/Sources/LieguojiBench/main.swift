@@ -29,6 +29,17 @@ struct BenchConfig {
     var scenarioIds: [String] = ["china_1931", "ww2_europe_1939", "sanguo_208", "sengoku_1560"]
 }
 
+#if os(Linux)
+@_silgen_name("malloc_trim")
+private func linuxMallocTrim(_ pad: UInt) -> Int32
+#endif
+
+private func trimAllocatorBetweenBenchCases() {
+    #if os(Linux)
+    _ = linuxMallocTrim(0)
+    #endif
+}
+
 func peakMemoryMB() -> Int {
     #if os(Linux)
     if let status = try? String(contentsOfFile: "/proc/self/status", encoding: .utf8) {
@@ -225,6 +236,7 @@ func runCreateBench(cfg: BenchConfig, resources: URL) throws {
 
     func measureCase(label: String, options: NativeCreation.Options) throws {
         Session.releaseWorldGlobals()
+        trimAllocatorBetweenBenchCases()
         var stageStarts: [(String, Date)] = []
         let t0 = Date()
         var provCount = 0
@@ -259,6 +271,7 @@ func runCreateBench(cfg: BenchConfig, resources: URL) throws {
             prepMs = Date().timeIntervalSince(tPrep0) * 1000.0
         }
         Session.releaseWorldGlobals()
+        trimAllocatorBetweenBenchCases()
         let createEnd = t0.addingTimeInterval(createSec)
         var stageSummary: [String] = []
         for idx in stageStarts.indices {

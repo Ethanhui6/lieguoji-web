@@ -22,22 +22,58 @@ public enum CreationStatics {
             return -1
         }
         let n = d.points.count
-        var best = [Int](repeating: -1, count: n), count = [Int](repeating: 0, count: n)
-        var tallies = [[Int: Int]](repeating: [:], count: n)
+        // v38.9.6：120K 网格下原 `[[Int: Int]](repeating: [:], count: n)` 会分配 12 万个独立字典堆对象
+        // （约 25MB+ 且导致 glibc arena 碎片化）。绝大多数顶点仅接触 1–3 个州郡，使用 3 槽位平铺数组 + 极少溢出字典
+        // 可将峰值降至 ~2.2MB，且按州号升序平局裁决与原字典版 100% 逐位等价。
+        var k0 = [Int32](repeating: -1, count: n), c0 = [Int16](repeating: 0, count: n)
+        var k1 = [Int32](repeating: -1, count: n), c1 = [Int16](repeating: 0, count: n)
+        var k2 = [Int32](repeating: -1, count: n), c2 = [Int16](repeating: 0, count: n)
+        var overflow = [Int: [Int32: Int16]]()
         var t = 0
         while t < d.triangles.count {
             let a = d.points[d.triangles[t]], b = d.points[d.triangles[t + 1]], c = d.points[d.triangles[t + 2]]
             let owner = locate((a.0 + b.0 + c.0) / 3, (a.1 + b.1 + c.1) / 3)
-            if owner >= 0 { for k in 0..<3 { let cell = d.triangles[t + k]; if elevations[cell] < 20 { continue }; tallies[cell][owner, default: 0] += 1 } }
+            if owner >= 0 {
+                let o32 = Int32(owner)
+                for k in 0..<3 {
+                    let cell = d.triangles[t + k]
+                    if elevations[cell] < 20 { continue }
+                    if k0[cell] == o32 { c0[cell] &+= 1 }
+                    else if k0[cell] < 0 { k0[cell] = o32; c0[cell] = 1 }
+                    else if k1[cell] == o32 { c1[cell] &+= 1 }
+                    else if k1[cell] < 0 { k1[cell] = o32; c1[cell] = 1 }
+                    else if k2[cell] == o32 { c2[cell] &+= 1 }
+                    else if k2[cell] < 0 { k2[cell] = o32; c2[cell] = 1 }
+                    else { overflow[cell, default: [:]][o32, default: 0] &+= 1 }
+                }
+            }
             t += 3
         }
+        buckets.removeAll(keepingCapacity: false)
         var result = [Int](repeating: -1, count: n)
-        for cell in 0..<n where !tallies[cell].isEmpty {
+        for cell in 0..<n where k0[cell] >= 0 {
             if let wl = wastelandCells, cell < wl.count, wl[cell] { continue }
-            for (owner, v) in tallies[cell] where v > count[cell] || v == count[cell] && owner < best[cell] { best[cell] = owner; count[cell] = v }
-            result[cell] = best[cell]
+            var bestOwner = Int(k0[cell]), bestVotes = Int(c0[cell])
+            if k1[cell] >= 0 {
+                let o1 = Int(k1[cell]), v1 = Int(c1[cell])
+                if v1 > bestVotes || (v1 == bestVotes && o1 < bestOwner) { bestOwner = o1; bestVotes = v1 }
+            }
+            if k2[cell] >= 0 {
+                let o2 = Int(k2[cell]), v2 = Int(c2[cell])
+                if v2 > bestVotes || (v2 == bestVotes && o2 < bestOwner) { bestOwner = o2; bestVotes = v2 }
+            }
+            if let extra = overflow[cell] {
+                for (o, v) in extra {
+                    let oi = Int(o), vi = Int(v)
+                    if vi > bestVotes || (vi == bestVotes && oi < bestOwner) { bestOwner = oi; bestVotes = vi }
+                }
+            }
+            result[cell] = bestOwner
         }
-        tallies.removeAll(keepingCapacity: false)
+        k0.removeAll(keepingCapacity: false); c0.removeAll(keepingCapacity: false)
+        k1.removeAll(keepingCapacity: false); c1.removeAll(keepingCapacity: false)
+        k2.removeAll(keepingCapacity: false); c2.removeAll(keepingCapacity: false)
+        overflow.removeAll(keepingCapacity: false)
         let owned = Set(result)
         for (index, ring) in rings.enumerated() where !owned.contains(index) && !ring.isEmpty {
             var sx = 0.0, sy = 0.0; for v in ring { sx += v.x }; for v in ring { sy += v.y }

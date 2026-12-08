@@ -830,4 +830,37 @@ public enum AirForceKernel {
             techLevel: milTech
         )
     }
+
+    /// v39.0.9：实时局部空域制空权加成（根据覆盖战区州郡的双方机场飞机数、雷达链与高炮实时解算，返回 0.84...1.26）。
+    public static func localAirSuperiorityBonus(
+        _ r: JS,
+        nationId: String,
+        enemyId: String,
+        at province: JS,
+        terrain: String? = nil
+    ) -> Double {
+        guard UnitKinds.enabled, !r.regimes.isNull, !r.regimes.airBases.isNull, r.regimes.airBases.objectCount > 0 else { return 1.0 }
+        let era = HistoricalEra.current(r)
+        guard isAirWarfareEnabled(era: era) else { return 1.0 }
+        let tx = province.center.x.asNumber, ty = province.center.y.asNumber
+        let soa = WorldSoA.shared(for: r)
+        var myPow = 0.0, foePow = 0.0
+        r.regimes.airBases.forEachEntry { pid, b in
+            guard let bnid = b.optFieldString("nationId"), bnid == nationId || bnid == enemyId else { return }
+            let ac = b.optFieldNumber("aircraft") ?? 0
+            guard ac > 0 else { return }
+            guard let pi = soa.provIndex[pid], pi >= 0 && pi < soa.provCenterX.count else { return }
+            let rng = max(40.0, b.optFieldNumber("range") ?? 140.0)
+            let dx = tx - soa.provCenterX[pi], dy = ty - soa.provCenterY[pi]
+            guard abs(dx) <= rng * 1.15 && abs(dy) <= rng * 1.15 && (dx * dx + dy * dy) <= (rng * 1.15) * (rng * 1.15) else { return }
+            let rad = 1.0 + (b.optFieldNumber("radar") ?? 0) * 0.22
+            let powVal = ac * rad
+            if bnid == nationId { myPow += powVal } else { foePow += powVal }
+        }
+        guard myPow + foePow >= 6.0 else { return 1.0 }
+        let share = myPow / (myPow + foePow)
+        let terrainFactor: Double = terrain == "mountain" ? 0.55 : (terrain == "forest" ? 0.75 : 1.0)
+        let delta = (share - 0.5) * 0.52 * terrainFactor
+        return max(0.84, min(1.26, 1.0 + delta))
+    }
 }

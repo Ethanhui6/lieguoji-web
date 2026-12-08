@@ -96,9 +96,10 @@ public enum CombatReader {
             // 仅将天然地利温和叠加到防御修正（最大 ±20%），与兵种地形表协同发挥战略纵深
             let factor = 1.0 + (bonus - 1.0) * 0.65
             provinceDefense = min(10, max(0.85, f(provinceDefense * f(factor))))
-            // v17.2.0 大河天堑渡河防御修正：强渡大江大河时守军获得真实渡河天险加成（高军科工程架桥可部分抵消）
-            if land.hasMajorRiver.isTruthy {
-                let ord = land.riverOrder.safeOptionalInt ?? 2
+            // v17.2.0/v39.0.9 大河天堑强渡修正：守军据江固守获城防加成，同时攻方强渡大江大河承受真实渡河折损（−22%/−14%，随军科工程架桥缓解）
+            let hasMajorRiverFlag = land.hasMajorRiver.isTruthy || (p?.hasRiver.isTruthy == true)
+            if hasMajorRiverFlag {
+                let ord = land.riverOrder.safeOptionalInt ?? (land.hasMajorRiver.isTruthy ? 3 : 2)
                 let rawRiverBonus = ord >= 3 ? 0.20 : 0.13
                 let milTech = WorldDepth.techLevel(r, nation: nation, branch: .military)
                 let bridgeMitigation = attacking ? min(0.08, Double(max(0, milTech - 2)) * 0.02) : 0.0
@@ -214,13 +215,24 @@ public enum CombatReader {
                 polAtk = f(polAtk * f(0.84))
                 polDef = f(polDef * f(0.84))
             }
-            // v14.0.0/v25.0.0 跨军团复用单次 SupplyContext + WorldSoA（占领/齐射全轮共享同一 835 州补给图，彻底消除重复 BFS！）
+            // v39.0.9 真实大河强渡进攻折损（大江 ≥3 级河 −22%、支流 −14%，工程军科最高缓解 +12%）
+            if attacking, let land, (land.hasMajorRiver.isTruthy || (p?.hasRiver.isTruthy == true)) {
+                let ord = land.riverOrder.safeOptionalInt ?? (land.hasMajorRiver.isTruthy ? 3 : 2)
+                let basePen = ord >= 3 ? 0.22 : 0.14
+                let milLvlNow = WorldDepth.techLevel(r, nation: nation, branch: .military)
+                let engMit = min(0.12, Double(max(0, milLvlNow - 2)) * 0.025)
+                let riverMul = max(0.76, 1.0 - max(0.04, basePen - engMit))
+                polAtk = f(polAtk * f(riverMul))
+            }
+            // v14.0.0/v25.0.0/v39.0.9 跨军团复用单次 SupplyContext + WorldSoA，并按合围断供阶段递增战力折损（−15% → −40%）
             var supply = sharedSupply ?? ArmyTactics.SupplyContext(r, soa: soa)
             defer { sharedSupply = supply }
-            // 合围断道战力重挫（−22%）：孤军被敌包围且无海路接济时陷入绝境
-            if ArmyTactics.isEncircled(r, army: a, provinceIndex: index, ctx: &supply) {
-                polAtk = f(polAtk * f(0.78))
-                polDef = f(polDef * f(0.78))
+            let encDaysNow = !r.regimes.encircledDays.isNull ? (r.regimes.encircledDays[aid].safeOptionalInt ?? 0) : 0
+            if encDaysNow > 0 || ArmyTactics.isEncircled(r, army: a, provinceIndex: index, ctx: &supply) {
+                let stage = CombatWidth.encirclementStage(days: max(1, encDaysNow))
+                let encMul: Double = stage >= 4 ? 0.60 : (stage == 3 ? 0.70 : (stage == 2 ? 0.78 : 0.85))
+                polAtk = f(polAtk * f(encMul))
+                polDef = f(polDef * f(encMul))
             }
             // 真实士气杠杆：高昂士气（≥80）激发至高 +12% 突击锐气；士气崩塌（<35）导致至多 −25% 战力溃散
             let rawMorale = a.morale.optionalNumber ?? 80.0
@@ -307,8 +319,10 @@ public enum CombatReader {
                 let eraNow = HistoricalEra.current(r)
                 if eraNow.isModernAirEra {
                     let terrainKey = isMountain ? "mountain" : (p?.terrain.optionalString ?? "plain")
-                    let rawAirMul = NuclearWarfare.airSuperiorityBonus(r, attacker: nation, victim: enemyId, terrain: terrainKey)
-                    let clampedAir = max(0.84, min(1.26, rawAirMul.isFinite ? rawAirMul : 1.0))
+                    let globalAirMul = NuclearWarfare.airSuperiorityBonus(r, attacker: nation, victim: enemyId, terrain: terrainKey)
+                    let localAirMul = p.map { AirForceKernel.localAirSuperiorityBonus(r, nationId: nation, enemyId: enemyId, at: $0, terrain: terrainKey) } ?? 1.0
+                    let rawAirMul = (abs(localAirMul - 1.0) > 0.005) ? (globalAirMul * 0.45 + localAirMul * 0.55) : globalAirMul
+                    let clampedAir = max(0.82, min(1.28, rawAirMul.isFinite ? rawAirMul : 1.0))
                     if attacking {
                         polAtk = f(polAtk * f(clampedAir))
                         if clampedAir > 1.02 {

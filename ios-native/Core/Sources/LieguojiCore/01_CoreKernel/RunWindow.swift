@@ -511,7 +511,13 @@ public enum RunWindow {
             if a.troops.asInt == 0 {
                 anyForceRemovedOrMoved = true
                 if !reorganize(r, a) {
-                    Daily.recordArmyRemoval(r, army: a, reason: "combat")
+                    let encPocket = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+                        && ((!r.regimes.encircledDays.isNull && (r.regimes.encircledDays[force.id].safeOptionalInt ?? 0) > 0)
+                            || (volleySupplyCtx != nil && ArmyTactics.isEncircled(r, army: a, provinceIndex: provinceIndex(bridge, force.travel), ctx: &volleySupplyCtx!)))
+                    Daily.recordArmyRemoval(r, army: a, reason: encPocket ? "encircled" : "combat")
+                    if encPocket && before >= 1000 {
+                        Daily.event(r, "battle", "【合围全歼】\(a.fieldString("name"))陷入包围圈全军覆没", "部队退路与补给线均遭截断，在决战围歼中全军覆没。")
+                    }
                     a.status = JS("destroyed"); a.morale = JS(0); a.route = .array(); a.progress = JS(0)
                     let t = r.armyPositions.records[force.id].clone(); t.status = JS("halted"); r.armyPositions.records[force.id] = t
                     RunWindow.noteTravelRecordMutation()

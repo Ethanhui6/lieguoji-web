@@ -1474,7 +1474,25 @@ public enum ForceMotion {
                     let pen = min(eraCap, ((deficit - 20.0) / 80.0) * eraCap) * terrainCover
                     airMul = max(0.80, 1.0 - pen)
                 }
-                eraLogisticsMul = max(0.70, min(1.22, railMul * airMul))
+                let weatherMul: Double = {
+                    let m = r.life.isNull ? 6 : (r.life.currentDate.month.safeOptionalInt ?? 6)
+                    let land = provinceIndex >= 0 ? r.terrainContext.provinces[provinceId] : .null
+                    let isMtn = !land.isNull && land.mountain.isTruthy
+                    let isPlat = (Armies.bridge?.graph.plateau.indices.contains(provinceIndex) == true) && (Armies.bridge?.graph.plateau[provinceIndex] == true)
+                    let mainBiome: Int = {
+                        guard !land.isNull, !land.biomes.isNull else { return 4 }
+                        let arr = land.biomes.asArray
+                        var bestI = 4, bestV = -1.0
+                        for i in 0..<arr.count { let v = arr[i].asNumber; if v > bestV { bestV = v; bestI = i } }
+                        return bestI
+                    }()
+                    let mapH = max(1.0, r.world.custom.height.optionalNumber ?? 1000.0)
+                    let latRatio = (soa != nil && provinceIndex >= 0 && provinceIndex < soa!.provCenterY.count)
+                        ? max(0.0, min(1.0, soa!.provCenterY[provinceIndex] / mapH))
+                        : 0.5
+                    return WorldSeason.mudAndSnowMarchMultiplier(month: m, biome: mainBiome, mountain: isMtn, plateau: isPlat, latitudeRatio: latRatio)
+                }()
+                eraLogisticsMul = max(0.62, min(1.22, railMul * airMul * weatherMul))
             }
             let nFac = ctx.nationFactor[nationId] ?? (ctx.ruleMarch * appMarch * ctx.eraMechPace)
             let combined = baseMul * nFac * eraLogisticsMul
@@ -1609,6 +1627,26 @@ public enum WorldSeason: Int, Sendable {
         guard self == .winter else { return 0 }
         if mountain || biome == 10 || biome == 11 || biome == 2 { return 0.010 }
         return 0.004
+    }
+
+    /// v39.0.9：隆冬高纬/高原积雪阻道 + 春季泥泞期（4 月东欧/温带融雪泥潭）+ 盛夏季风梅雨（7–8 月热带/亚热带雨林）真实行军阻力。
+    public static func mudAndSnowMarchMultiplier(month: Int, biome: Int, mountain: Bool, plateau: Bool, latitudeRatio: Double) -> Double {
+        let m = ((month - 1) % 12 + 12) % 12 + 1
+        let season = WorldSeason.of(month: m)
+        if season == .winter {
+            if mountain || biome == 11 || biome == 12 { return 0.74 }
+            if latitudeRatio < 0.28 || latitudeRatio > 0.82 || plateau || biome == 10 { return 0.82 }
+            return 0.94
+        }
+        if m == 4 && latitudeRatio < 0.42 && !mountain && biome != 1 && biome != 2 {
+            // 春季融雪泥泞期（翻浆阻滞机械化与重炮行军）
+            return 0.86
+        }
+        if (m == 7 || m == 8) && (biome == 7 || biome == 8 || biome == 9) {
+            // 热带/亚热带季风强降雨泥泞
+            return 0.88
+        }
+        return 1.0
     }
 }
 

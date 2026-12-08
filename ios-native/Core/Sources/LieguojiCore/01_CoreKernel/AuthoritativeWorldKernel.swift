@@ -307,7 +307,7 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
                 }
             }
 
-            // 4. 多源整数 BFS 计算每个州郡是否连通本国首都/未封锁港口补给源（O(P + E) 亚毫秒）
+            // 4. 多源整数 BFS 计算每个州郡是否连通本国或同盟军通走廊的首都/未封锁港口补给源（O(P + E) 亚毫秒）
             var queue = [Int]()
             queue.reserveCapacity(actualPCount)
             for idx in 0..<actualPCount {
@@ -322,14 +322,15 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
             while head < queue.count {
                 let cur = queue[head]
                 head += 1
-                let own = provinces[cur].ownerNation
+                let own = Int(provinces[cur].ownerNation)
                 let start = Int(adjStart[cur])
                 let end = Int(adjStart[cur + 1])
                 if start < end {
                     for ei in start..<end {
                         let nb = Int(adjTo[ei])
                         guard !provinces[nb].supplied else { continue }
-                        if provinces[nb].ownerNation == own {
+                        let nbOwn = Int(provinces[nb].ownerNation)
+                        if nbOwn == own || (own >= 0 && nbOwn >= 0 && soa.hasAccess(nbOwn, own) && !soa.isAtWar(nbOwn, own)) {
                             provinces[nb].supplied = true
                             queue.append(nb)
                         }
@@ -553,13 +554,13 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
             let desertRate: Double
             switch stage {
             case 1:
-                supDrop = 3.5 * cushion; morDrop = 2.2 * cushion; desertRate = 0.0
+                supDrop = 4.0 * cushion; morDrop = 2.4 * cushion; desertRate = 0.0
             case 2:
-                supDrop = 5.0 * cushion; morDrop = 3.8 * cushion; desertRate = 0.012 * cushion
+                supDrop = 6.5 * cushion; morDrop = 4.2 * cushion; desertRate = 0.015 * cushion
             case 3:
-                supDrop = 7.5 * cushion; morDrop = 6.2 * cushion; desertRate = 0.032 * cushion
+                supDrop = 9.0 * cushion; morDrop = 6.8 * cushion; desertRate = 0.040 * cushion
             default:
-                supDrop = 9.0 * cushion; morDrop = 8.0 * cushion; desertRate = 0.12 * cushion
+                supDrop = 12.0 * cushion; morDrop = 9.0 * cushion; desertRate = 0.14 * cushion
             }
 
             let nextSup = max(0.0, a.fieldNumber("supplies") - supDrop)
@@ -571,11 +572,11 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
                 let loss = max(1, Int((troops * desertRate).rounded()))
                 let rem = max(0, Int(troops) - loss)
                 if stage >= 4 && nextSup < 8.0 && nextMor < 22.0 && (rem < 250 || nextMor <= 6.0) {
-                    // 第四阶段彻底断粮溃散缴械，避免死血孤军在口袋里卡死半年（v38.9.9 记入离场原因与编年史简报）
-                    Daily.recordArmyRemoval(r, army: a, reason: "starved")
+                    // 第四阶段彻底断粮溃散缴械，避免死血孤军在口袋里卡死半年（v39.0.9 记入合围歼灭离场原因与编年史大事件）
+                    Daily.recordArmyRemoval(r, army: a, reason: "encircled")
                     let aName = a.fieldString("name")
                     if !aName.isEmpty {
-                        Daily.event(r, "war", "\(aName)因长期合围断粮溃散缴械", "孤军被断绝海陆补给且无空投支援，士气崩塌后全军溃散。")
+                        Daily.event(r, "war", "【合围歼灭】\(aName)断粮弹尽全军溃散缴械", "孤军被彻底切断陆海补给线且无空投接济，陷入死地后士气崩塌全军覆没。")
                     }
                     a.troops = JS(0)
                     a.status = JS("destroyed")

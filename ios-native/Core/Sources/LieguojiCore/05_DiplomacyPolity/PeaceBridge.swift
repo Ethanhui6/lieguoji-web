@@ -553,8 +553,9 @@ public enum PeaceBridge {
             }
         }
     }
-    /// v21.0.0（M2-03）战后单州内陆孤岛治愈：停战划界后，若交战方留有非首都、非港口的单州内陆飞地，
-    /// 且四周 ≥2 个邻州 100% 为同一停战对手实控（自身 0 邻州且本国尚有其他疆土），顺势并入包围方，消除碎裂飞地。
+    /// v21.0.0 / v39.0.9 零飞地和约后处理：停战划界后按连通分量扫描参战国疆域，
+    /// 凡非首都、非港口的 1–2 州内陆孤立飞地（与本国首都/主体版图彻底断联，且周边邻州 100% 由停战对手合围），
+    /// 自动顺势划归接壤边数最多的停战对手（确定性按编号消歧），根治单州与双州战后碎裂飞地！
     @discardableResult
     static func healPostWarLandlockedEnclaves(_ r: JS, endedEnemies: [String: Set<String>]) -> Int {
         let provinces = r.world.provinces.asArray
@@ -563,50 +564,81 @@ public enum PeaceBridge {
         var ownerCounts = [String: Int]()
         var provById = [String: JS](minimumCapacity: provinces.count)
         for p in provinces {
-            let pid = p.id.asString
+            let pid = p.fieldString("id")
             provById[pid] = p
-            ownerCounts[p.controller.asString, default: 0] += 1
+            ownerCounts[p.fieldString("controller"), default: 0] += 1
         }
         let portIds = Set((Naval.sea?.ports ?? []).map(\.provinceId))
+        var capByNation = [String: String]()
+        for owner in endedEnemies.keys {
+            if let cp = Rebellion.capitalProvince(r, owner) { capByNation[owner] = cp }
+        }
+        var visited = Set<String>()
         var healed = 0
         for p in provinces {
-            let pid = p.id.asString
-            let owner = p.controller.asString
+            let startPid = p.fieldString("id")
+            guard !visited.contains(startPid) else { continue }
+            let owner = p.fieldString("controller")
             guard let opponents = endedEnemies[owner], !opponents.isEmpty else { continue }
-            guard (ownerCounts[owner] ?? 0) > 1 else { continue }
-            if Rebellion.capitalProvince(r, owner) == pid { continue }
-            if portIds.contains(pid) { continue }
-            let nbs = p.neighbors.asArray
-            if nbs.count < 2 { continue }
-            var surrounder: String? = nil
-            var uniformEnemy = true
-            var validNeighbors = 0
-            for nb in nbs {
-                guard let np = provById[nb.asString] else { continue }
-                validNeighbors += 1
-                let nCtrl = np.controller.asString
-                if nCtrl == owner || !opponents.contains(nCtrl) {
-                    uniformEnemy = false
-                    break
-                }
-                if let prev = surrounder {
-                    if prev != nCtrl {
-                        uniformEnemy = false
-                        break
+            // BFS 提取该国在该处的连通分量
+            var comp = [JS]()
+            var queue = [p]
+            visited.insert(startPid)
+            var head = 0
+            while head < queue.count {
+                let cur = queue[head]; head += 1
+                comp.append(cur)
+                for nb in cur.neighbors.asArray {
+                    let nbid = nb.asString
+                    if !visited.contains(nbid), let np = provById[nbid], np.fieldString("controller") == owner {
+                        visited.insert(nbid)
+                        queue.append(np)
                     }
-                } else {
-                    surrounder = nCtrl
                 }
             }
-            guard uniformEnemy, validNeighbors >= 2, let target = surrounder else { continue }
-            transferEconomy(r, pid, owner, target)
-            p.controller = JS(target)
-            p.legalOwner = JS(target)
-            let num = Wars.provinceNumber(s, pid)
-            if num > 0 { stripOffice(r, num) }
-            ownerCounts[owner, default: 1] -= 1
-            ownerCounts[target, default: 0] += 1
-            healed += 1
+            // 仅处理 1–2 州的内陆孤立飞地，且原主尚保留其他主体疆土
+            guard comp.count >= 1 && comp.count <= 2 else { continue }
+            guard (ownerCounts[owner] ?? 0) > comp.count else { continue }
+            let capPid = capByNation[owner]
+            var hasCapOrPort = false
+            for cp in comp {
+                let cpid = cp.fieldString("id")
+                if cpid == capPid || portIds.contains(cpid) { hasCapOrPort = true; break }
+            }
+            if hasCapOrPort { continue }
+            var enemyEdgeCount = [String: Int]()
+            var totalForeignEdges = 0
+            var allForeignAreOpponents = true
+            for cp in comp {
+                for nb in cp.neighbors.asArray {
+                    guard let np = provById[nb.asString] else { continue }
+                    let nCtrl = np.fieldString("controller")
+                    if nCtrl == owner { continue }
+                    totalForeignEdges += 1
+                    if !opponents.contains(nCtrl) {
+                        allForeignAreOpponents = false
+                        break
+                    }
+                    enemyEdgeCount[nCtrl, default: 0] += 1
+                }
+                if !allForeignAreOpponents { break }
+            }
+            guard allForeignAreOpponents, totalForeignEdges >= 2, !enemyEdgeCount.isEmpty else { continue }
+            let sortedTargets = enemyEdgeCount.sorted { a, b in
+                a.value != b.value ? a.value > b.value : a.key < b.key
+            }
+            guard let target = sortedTargets.first?.key else { continue }
+            for cp in comp {
+                let cpid = cp.fieldString("id")
+                transferEconomy(r, cpid, owner, target)
+                cp.controller = JS(target)
+                cp.legalOwner = JS(target)
+                let num = Wars.provinceNumber(s, cpid)
+                if num > 0 { stripOffice(r, num) }
+                ownerCounts[owner, default: 1] -= 1
+                ownerCounts[target, default: 0] += 1
+                healed += 1
+            }
         }
         return healed
     }

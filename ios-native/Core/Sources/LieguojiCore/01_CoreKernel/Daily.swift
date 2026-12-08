@@ -521,21 +521,29 @@ public enum Daily {
                         let hostile = ctrlIdx >= 0 && nationIdx >= 0 && soa.isAtWar(nationIdx, ctrlIdx)
                         let mySpirit = spirit(nid)
                         if hostile {
-                            // 深入敌境：地形 × 节气 × 双方国家精神联动消耗随军粮秣；隆冬苦寒与游击持久战将触发真实非战斗减员与士气滑坡。
+                            // 深入敌境：地形 × 节气 × 高纬/高原严寒 × 双方国家精神联动消耗随军粮秣；
+                            // v39.0.9：隆冬深入高纬北境（纬度比 < 0.28）或高山冻原将触发真实冬季冻伤减员（1.5%–3.5%/日），防止严冬无视补给线长驱直入。
                             let enemyCtrlId = (ctrlIdx >= 0 && ctrlIdx < soa.nationIds.count) ? soa.nationIds[ctrlIdx] : ""
                             let enemyDrain = enemyCtrlId.isEmpty ? 1.0 : spirit(enemyCtrlId).enemySupplyDrainMult
-                            let totalDrain = prof.supplyDrain * season.supplyDrainMultiplier * mySpirit.supplyDrainMult * enemyDrain
+                            let mapH = max(1.0, r.world.custom.height.optionalNumber ?? 1000.0)
+                            let latRatio = (q < soa.provCenterY.count) ? max(0.0, min(1.0, soa.provCenterY[q] / mapH)) : 0.5
+                            let isHighLat = (latRatio < 0.28 || latRatio > 0.82)
+                            let isPlat = g.plateau.indices.contains(q) && g.plateau[q]
+                            let winterHarshMul = (season == .winter && (isHighLat || isMtn || isPlat)) ? 1.32 : 1.0
+                            let totalDrain = prof.supplyDrain * season.supplyDrainMultiplier * winterHarshMul * mySpirit.supplyDrainMult * enemyDrain
                             supplies = max(0, supplies - totalDrain)
-                            let effAttrition = (prof.attrition + season.winterColdBonus(biome: bi, mountain: isMtn)) * mySpirit.attritionMult
-                            if supplies < 26 && effAttrition > 0 && a.status.asString != "retreating" {
+                            let extraHighLatCold = (season == .winter && (isHighLat || isPlat)) ? 0.015 : 0.0
+                            let effAttrition = min(0.035, (prof.attrition + season.winterColdBonus(biome: bi, mountain: isMtn) + extraHighLatCold) * mySpirit.attritionMult)
+                            let coldTrigger = (season == .winter && (isHighLat || isMtn || isPlat)) ? 42.0 : 26.0
+                            if supplies < coldTrigger && effAttrition > 0 && a.status.asString != "retreating" {
                                 let cur = a.troops.asNumber
                                 let full = max(cur, r.tactics.forces[id].fullStrength.optionalNumber ?? cur)
-                                let floorTroops = max(80, (full * 0.25).rounded(.down))
+                                let floorTroops = max(80, (full * 0.22).rounded(.down))
                                 if cur > floorTroops {
                                     let loss = max(1, (cur * effAttrition).rounded(.down))
                                     a.troops = JS.num(max(floorTroops, cur - loss))
                                 }
-                                morale = max(22, morale - (season == .winter ? 2.2 : 1.5))
+                                morale = max(20, morale - (season == .winter ? 2.6 : 1.5))
                             }
                         } else {
                             // 己方或友邦境内：春耕与秋收季节恢复显著加快，隆冬略缓，并受国家精神士气恢复与上限约束。
@@ -648,11 +656,14 @@ public enum Daily {
             }
         }
         let appRecover = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+        let encDaysObj = (appRecover && !r.regimes.encircledDays.isNull && r.regimes.encircledDays.objectCount > 0) ? r.regimes.encircledDays : JS.null
         let maxDailyRecruits: Double = appRecover ? 1800 : 120
         let minDailyRecruits: Double = appRecover ? 80 : 40
         for item in needy.sorted(by: { $0.id.utf16.lexicographicallyPrecedes($1.id.utf16) }) {
             let a = item.v.army, formation = item.formation, province = item.province
             let nation = a.fieldString("nationId"), pid = province.fieldString("id")
+            // v39.0.9：合围断粮口袋内的孤军严禁凭空补员，须突围或打通补给线后方可整补
+            if !encDaysObj.isNull && (encDaysObj[item.id].safeOptionalInt ?? 0) > 0 { continue }
             if let ni = soa.nationIndex[nation], soa.hasAnyWar[ni] != 0,
                let present = holdersByProv[pid], present.contains(where: { soa.isAtWar(ni, $0) }) { continue }
             let missing = max(0, formation.fieldNumber("fullStrength") - a.fieldNumber("troops"))

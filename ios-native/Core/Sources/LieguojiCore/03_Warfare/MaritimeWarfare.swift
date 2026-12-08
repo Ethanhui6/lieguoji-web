@@ -541,6 +541,48 @@ public enum MaritimeWarfare {
             }
         }
 
+        // 1c. v39.0.9 航母特混舰队超视距海空突击（二战/现代时代，重舰 ≥2 且海科 ≥4 的特混舰队每 3 日对 175 单位内同海域敌舰发动舰载机空袭，并压制 155 单位内敌港控制度）
+        let eraNow = HistoricalEra.current(r)
+        if eraNow.isModernAirEra && hasAnyWar && day % 3 == 1 && !liveFleets.isEmpty {
+            var navTechCache = [String: Int]()
+            func navTech(_ nid: String) -> Int {
+                if let t = navTechCache[nid] { return t }
+                let t = WorldDepth.techLevel(r, nation: nid, branch: .naval)
+                navTechCache[nid] = t
+                return t
+            }
+            for cf in liveFleets where cf.meta.heavy >= 2 && navTech(cf.nation) >= 4 {
+                let airStrikeRange2 = 175.0 * 175.0
+                for ef in liveFleets where ef.id != cf.id && ef.seaComp == cf.seaComp && fastWar(cf.nation, ef.nation) {
+                    let dx = cf.x - ef.x, dy = cf.y - ef.y
+                    guard abs(dx) <= 175.0 && abs(dy) <= 175.0 && dx * dx + dy * dy <= airStrikeRange2 else { continue }
+                    let enemyHasCarrier = ef.meta.heavy >= 2 && navTech(ef.nation) >= 4
+                    let baseDmg = Double(cf.meta.heavy) * (enemyHasCarrier ? 10.0 : 18.0)
+                    let curHull = r.maritime.hulls[ef.id].optionalNumber ?? Double(ef.ships * 100)
+                    let minSurvive = max(12.0, Double(ef.ships) * 8.0)
+                    if curHull > minSurvive {
+                        r.maritime.hulls[ef.id] = JS.num(max(minSurvive, curHull - baseDmg))
+                        let curXp = r.regimes.fleetMeta[cf.id].xp.optionalNumber ?? 0
+                        r.regimes.fleetMeta[cf.id].xp = JS.num(curXp + 1.5)
+                    }
+                    break
+                }
+                if let sea = Naval.sea, !r.portControl.isNull, !r.portControl.ports.isNull {
+                    for port in sea.ports {
+                        let dx = cf.x - port.center.x, dy = cf.y - port.center.y
+                        guard abs(dx) <= 155.0 && abs(dy) <= 155.0 && dx * dx + dy * dy <= 24025.0 else { continue }
+                        let pc = r.portControl.ports[port.provinceId]
+                        guard !pc.isNull, let owner = pc.landOwnerId.optionalString, fastWar(cf.nation, owner) else { continue }
+                        let curVal = pc.value.optionalNumber ?? 100.0
+                        if curVal > 20.0 {
+                            pc.value = JS.num(max(20.0, curVal - Double(cf.meta.heavy) * 2.5))
+                        }
+                        break
+                    }
+                }
+            }
+        }
+
         // 2. 判定近海港口封锁：仅在全局有战事且有舰队落入端口包围盒时结算（零无谓全图扫！）
         if hasAnyWar, !liveFleets.isEmpty, let sea = Naval.sea, !r.portControl.isNull, !r.portControl.ports.isNull {
             for port in sea.ports {

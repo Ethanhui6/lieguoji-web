@@ -192,6 +192,8 @@ public enum CreationGeography {
             if byProvince[k].isEmpty { return .failure(.emptyProvince) }
             if abs(areas[k] - CreationForces.polygonArea(g.poly)) > max(1e-7, areas[k] * 1e-7) { return .failure(.areaMismatch) }
         }
+        sources.removeAll(keepingCapacity: false)
+        bins.removeAll(keepingCapacity: false)
         for nid in sea.order {
             let n = sea.nodes[nid]!
             let cell = Cell(id: n.id * 2 + 1, face: n.id, land: false, province: -1, center: n.center, polygon: n.polygon)
@@ -220,6 +222,7 @@ public enum CreationGeography {
                 cell.links.append(Link(to: old.cell.id, gate: gate, distance: left + right, toGate: right))
             }
         }
+        edges.removeAll(keepingCapacity: false)
         // 稳定排序（与 JS Array.sort 一致）。
         for c in cells.values { c.links = c.links.enumerated().sorted { $0.element.to != $1.element.to ? $0.element.to < $1.element.to : $0.offset < $1.offset }.map(\.element) }
         return .success(Graph(order: order, cells: cells, byProvince: byProvince))

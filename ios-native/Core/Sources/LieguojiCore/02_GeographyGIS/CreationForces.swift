@@ -164,11 +164,25 @@ public enum CreationForces {
 
     // MARK: 外交海域（buildDiplomaticGeography）
 
+    /// v38.9.6：单数组紧凑邻接表（保持严格插入顺序与逐位等价合并，消除 120K 海域 ~11.5 万个 `[Int: Double]` 堆字典）。
     struct Adjacency {
-        var keys = [Int](), values = [Int: Double]()
-        subscript(_ k: Int) -> Double? { values[k] }
-        mutating func set(_ k: Int, _ v: Double) { if values[k] == nil { keys.append(k) }; values[k] = v }
-        mutating func delete(_ k: Int) { if values.removeValue(forKey: k) != nil { keys.removeAll { $0 == k } } }
+        var entries = [(key: Int, value: Double)]()
+        subscript(_ k: Int) -> Double? {
+            for e in entries where e.key == k { return e.value }
+            return nil
+        }
+        mutating func set(_ k: Int, _ v: Double) {
+            for idx in entries.indices where entries[idx].key == k {
+                entries[idx].value = v
+                return
+            }
+            entries.append((k, v))
+        }
+        mutating func delete(_ k: Int) {
+            if let idx = entries.firstIndex(where: { $0.key == k }) {
+                entries.remove(at: idx)
+            }
+        }
     }
     static func wetArea(_ p: [TravelPoint]) -> Double {
         let o = p[0]; var s = 0.0
@@ -198,6 +212,7 @@ public enum CreationForces {
                 } else { wetEdges[key] = i }
             }
         }
+        wetEdges.removeAll(keepingCapacity: false)
         let components = Set(nodes.map(\.component)).count
         var total = 0.0; for c in clusters { total += c.area }
         let countGoal = min(nodes.count, max(components, Int((total / targetArea).rounded(.up))))
@@ -209,7 +224,7 @@ public enum CreationForces {
             let ward = (dx * dx + dy * dy) * x.area * y.area / (x.area + y.area), neck = 1 + min(4, min(x.area, y.area).squareRoot() / length)
             heap.push(Regions.Entry(a: a, b: b, ar: x.revision, br: y.revision, cost: ward * neck))
         }
-        for i in clusters.indices { for j in clusters[i].adjacent.keys where i < j { offer(i, j) } }
+        for i in clusters.indices { for entry in clusters[i].adjacent.entries where i < entry.key { offer(i, entry.key) } }
         var count = nodes.count
         while count > countGoal {
             guard let e = heap.pop() else { break }
@@ -217,16 +232,20 @@ public enum CreationForces {
             if !a.live || !b.live || a.revision != e.ar || b.revision != e.br { continue }
             let area = a.area + b.area
             clusters[e.a].x = (a.x * a.area + b.x * b.area) / area; clusters[e.a].y = (a.y * a.area + b.y * b.area) / area; clusters[e.a].area = area
-            clusters[e.a].faces.append(contentsOf: b.faces); clusters[e.a].revision += 1; clusters[e.b].live = false; count -= 1
+            clusters[e.a].faces.append(contentsOf: b.faces); clusters[e.a].revision += 1; clusters[e.b].live = false
+            clusters[e.b].faces.removeAll(keepingCapacity: false)
+            count -= 1
             clusters[e.a].adjacent.delete(e.b)
-            for j in b.adjacent.keys {
+            for entry in b.adjacent.entries {
+                let j = entry.key
                 if j == e.a { continue }
-                let length = b.adjacent[j]!, sum = (clusters[e.a].adjacent[j] ?? 0) + length
+                let length = entry.value, sum = (clusters[e.a].adjacent[j] ?? 0) + length
                 clusters[e.a].adjacent.set(j, sum); clusters[j].adjacent.delete(e.b); clusters[j].adjacent.set(e.a, sum)
             }
             clusters[e.b].adjacent = Adjacency()
-            for j in clusters[e.a].adjacent.keys { offer(e.a, j) }
+            for entry in clusters[e.a].adjacent.entries { offer(e.a, entry.key) }
         }
+        heap = Regions.Queue()
         // contacts：海面边若是陆面边界，记其所属辖区。
         var owners = [SeaGraph.EdgeKey: String]()
         for (i, poly) in polygons.enumerated() { for k in 0..<poly.count { let key = SeaGraph.EdgeKey(poly[k], poly[(k + 1) % poly.count]); if owners[key] != nil { owners[key] = nil } else { owners[key] = landIds[i] } } }
@@ -249,13 +268,15 @@ public enum CreationForces {
                 if !(coast[n.id]?.contains(id) ?? false) { coast[n.id, default: []].append(id) }
             }
         }
+        owners.removeAll(keepingCapacity: false)
+        boundary.removeAll(keepingCapacity: false)
         let ids = clusters.indices.filter { clusters[$0].live }
         var number = [Int: Int](); for (i, id) in ids.enumerated() { number[id] = landIds.count + i + 1 }
         let water = JS.array()
         for id in ids {
             let c = clusters[id], first = nodes[indices[c.faces[0]]!]
             var land = Set<String>(); for face in c.faces { for x in coast[face] ?? [] { land.insert(x) } }
-            water.push(object([("id", JS(number[id]!)), ("faces", .array(c.faces.sorted().map { JS($0) })), ("neighbors", .array(c.adjacent.keys.map { number[$0]! }.sorted().map { JS($0) })),
+            water.push(object([("id", JS(number[id]!)), ("faces", .array(c.faces.sorted().map { JS($0) })), ("neighbors", .array(c.adjacent.entries.map { number[$0.key]! }.sorted().map { JS($0) })),
                                ("landIds", .array(land.sorted { $0.utf16.lexicographicallyPrecedes($1.utf16) }.map { JS($0) })), ("area", JS(c.area)), ("center", object([("x", JS(c.x)), ("y", JS(c.y))])),
                                ("component", JS(first.component)), ("ocean", JS(first.ocean))]))
         }

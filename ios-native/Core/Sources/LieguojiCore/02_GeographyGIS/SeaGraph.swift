@@ -29,11 +29,18 @@ public struct SeaGraph: @unchecked Sendable {
     public let blockedSeaIds: Set<Int>
 
     /// Point-pair key equal iff the web's `${x},${y}` string key is equal (-0 prints as 0).
-    struct EdgeKey: Hashable { let a: [UInt64], b: [UInt64]
+    /// v38.9.6：4×UInt64 扁平值类型替代双 `[UInt64]` 堆数组，120K 网格建图直接削减 ~100MB 堆碎片与 70 万+ 次 ARC 分配。
+    struct EdgeKey: Hashable {
+        let ax: UInt64, ay: UInt64, bx: UInt64, by: UInt64
+        @inline(__always)
         init(_ p: TravelPoint, _ q: TravelPoint) {
-            func bits(_ v: Double) -> UInt64 { (v == 0 ? 0.0 : v).bitPattern }
-            let x = [bits(p.x), bits(p.y)], y = [bits(q.x), bits(q.y)]
-            if x.lexicographicallyPrecedes(y) { a = x; b = y } else { a = y; b = x }
+            @inline(__always) func bits(_ v: Double) -> UInt64 { (v == 0 ? 0.0 : v).bitPattern }
+            let x0 = bits(p.x), y0 = bits(p.y), x1 = bits(q.x), y1 = bits(q.y)
+            if x0 < x1 || (x0 == x1 && y0 < y1) {
+                ax = x0; ay = y0; bx = x1; by = y1
+            } else {
+                ax = x1; ay = y1; bx = x0; by = y0
+            }
         }
     }
     static func dist(_ a: TravelPoint, _ b: TravelPoint) -> Double { jsHypot(a.x - b.x, a.y - b.y) }
@@ -45,7 +52,9 @@ public struct SeaGraph: @unchecked Sendable {
         let pts = d.points.map { TravelPoint(x: f($0.0), y: f($0.1)) }, h = elevations.map { f(Double($0)) }
         var nodes = [Int: SeaNode](), order = [Int]()
         var blockedSeaIds = Set<Int>()
-        var edgeIndex = [Int: Int](), edges = [(ids: [Int], a: Int, b: Int)](), coasts = [(node: Int, a: TravelPoint, b: TravelPoint)]()
+        struct RawEdge { var id0: Int32; var id1: Int32; var count: UInt8; let a: Int32; let b: Int32 }
+        var edgeIndex = [Int: Int](), edges = [RawEdge](), coasts = [(node: Int, a: TravelPoint, b: TravelPoint)]()
+        edges.reserveCapacity(d.triangles.count / 2)
         let n = pts.count
         func scaled(_ p: TravelPoint) -> TravelPoint { TravelPoint(x: p.x * scale, y: p.y * scale) }
         func crossing(_ a0: Int, _ b0: Int) -> TravelPoint {
@@ -61,11 +70,20 @@ public struct SeaGraph: @unchecked Sendable {
                 self.order = []; self.nodes = [:]; self.ports = []; self.blockedSeaIds = []
                 return
             }
-            let ids = [tr[off], tr[off + 1], tr[off + 2]], id = off / 3
+            let i0 = tr[off], i1 = tr[off + 1], i2 = tr[off + 2], id = off / 3
             var ring = [(p: TravelPoint, shore: Bool)]()
+            ring.reserveCapacity(4)
             for i in 0..<3 {
-                let a = ids[i], b = ids[(i + 1) % 3], k = min(a, b) * n + max(a, b)
-                if let e = edgeIndex[k] { edges[e].ids.append(id) } else { edgeIndex[k] = edges.count; edges.append((ids: [id], a: a, b: b)) }
+                let a = i == 0 ? i0 : (i == 1 ? i1 : i2)
+                let b = i == 0 ? i1 : (i == 1 ? i2 : i0)
+                let k = min(a, b) * n + max(a, b)
+                if let e = edgeIndex[k] {
+                    if edges[e].count == 1 { edges[e].id1 = Int32(id) }
+                    if edges[e].count < 2 { edges[e].count &+= 1 }
+                } else {
+                    edgeIndex[k] = edges.count
+                    edges.append(RawEdge(id0: Int32(id), id1: -1, count: 1, a: Int32(a), b: Int32(b)))
+                }
                 if h[a] < 20 { ring.append((pts[a], false)) }
                 if (h[a] < 20) != (h[b] < 20) { ring.append((crossing(a, b), true)) }
             }
@@ -84,21 +102,24 @@ public struct SeaGraph: @unchecked Sendable {
             }
             for i in 0..<ring.count { let a = ring[i], b = ring[(i + 1) % ring.count]; if a.shore && b.shore && SeaGraph.dist(a.p, b.p) > 0 { coasts.append((id, scaled(a.p), scaled(b.p))) } }
         }
+        edgeIndex.removeAll(keepingCapacity: false)
         var exterior = Set<Int>()
         let w = f(d.width), ht = f(d.height)
         for e in edges {
-            if h[e.a] >= 20 && h[e.b] >= 20 { continue }
-            let a = h[e.a] < 20 ? pts[e.a] : crossing(e.a, e.b), b = h[e.b] < 20 ? pts[e.b] : crossing(e.a, e.b)
+            let ea = Int(e.a), eb = Int(e.b)
+            if h[ea] >= 20 && h[eb] >= 20 { continue }
+            let a = h[ea] < 20 ? pts[ea] : crossing(ea, eb), b = h[eb] < 20 ? pts[eb] : crossing(ea, eb)
             if SeaGraph.dist(a, b) <= 0 { continue }
-            let gate = scaled(SeaGraph.mid(a, b)), left = nodes[e.ids[0]], right = e.ids.count > 1 ? nodes[e.ids[1]] : nil
+            let gate = scaled(SeaGraph.mid(a, b)), left = nodes[Int(e.id0)], right = e.count > 1 ? nodes[Int(e.id1)] : nil
             let onBoundary = (a.x == 0 && b.x == 0) || (a.y == 0 && b.y == 0) || (a.x == w && b.x == w) || (a.y == ht && b.y == ht)
-            if e.ids.count == 1, let l = left, onBoundary { exterior.insert(l.id) }
+            if e.count == 1, let l = left, onBoundary { exterior.insert(l.id) }
             guard let l = left, let r = right else { continue }
             // v8.0.0 区域历史剧本边缘禁航带：切断边缘假海域链路，杜绝舰队与部队绕着地图边缘下海偷渡！
             if blockedSeaIds.contains(l.id) || blockedSeaIds.contains(r.id) { continue }
             let cost = SeaGraph.dist(l.center, gate) + SeaGraph.dist(gate, r.center)
             l.links.append(SeaLink(to: r.id, gate: gate, distance: cost)); r.links.append(SeaLink(to: l.id, gate: gate, distance: cost))
         }
+        edges.removeAll(keepingCapacity: false)
         var component = 0
         for sid in order where nodes[sid]!.component < 0 {
             let start = nodes[sid]!; var queue = [start]; start.component = component; var ocean = false, i = 0
@@ -107,6 +128,7 @@ public struct SeaGraph: @unchecked Sendable {
             let navigable = blockedRegion != nil ? (!blockedSeaIds.contains(start.id) && queue.count >= 18) : ocean
             for x in queue { x.ocean = navigable }; component += 1
         }
+        exterior.removeAll(keepingCapacity: false)
         var owners = [EdgeKey: String]()
         for p in provinces { let poly = p.polygon.asArray.map(SeaGraph.point); for i in 0..<poly.count { owners[EdgeKey(poly[i], poly[(i + 1) % poly.count])] = p.id.asString } }
         var best = [String: (port: SeaPort, length: Double)](), bestOrder = [String]()
@@ -119,14 +141,37 @@ public struct SeaGraph: @unchecked Sendable {
     }
 
     /// buildHarbors46 for 'capital-neighbor-v1' / 'capital-neighbor-v2'.
+    /// v38.9.6：使用扁平 `TriFace` + 3 槽位邻接数组 + 单字典 `edgeOwner`（替代 24 万个 `[TravelPoint]`/`Set<Int>` 堆对象与 `uses` 字典），120K 削减 ~90MB 峰值内存。
     public func harbors(_ d: TerrainDocument, provinces: [JS], cities: [JS], method: String, cancelFlag: CancellationFlag? = nil) -> [HarborSite] {
+        struct TriFace { let p0: TravelPoint; let p1: TravelPoint; let p2: TravelPoint }
         let f = Native.fr, scale = 1000 / max(d.width, d.height), tr = d.triangles, n = d.points.count
         let triCount = tr.count / 3
-        var faces = [[TravelPoint]](); faces.reserveCapacity(triCount)
+        var faces = [TriFace](); faces.reserveCapacity(triCount)
         var faceBoxes = [(minX: Double, minY: Double, maxX: Double, maxY: Double)](); faceBoxes.reserveCapacity(triCount)
         var gMinX = Double.infinity, gMinY = Double.infinity, gMaxX = -Double.infinity, gMaxY = -Double.infinity
-        var owners = [Int: Int](), near = [Set<Int>](), uses = [Int: Int]()
-        near.reserveCapacity(triCount)
+        var near0 = [Int32](repeating: -1, count: triCount)
+        var near1 = [Int32](repeating: -1, count: triCount)
+        var near2 = [Int32](repeating: -1, count: triCount)
+        var nearOverflow = [Int: [Int]]()
+        func addNear(_ a: Int, _ b: Int) {
+            if a == b { return }
+            let b32 = Int32(b)
+            if near0[a] == b32 || near1[a] == b32 || near2[a] == b32 { return }
+            if near0[a] < 0 { near0[a] = b32; return }
+            if near1[a] < 0 { near1[a] = b32; return }
+            if near2[a] < 0 { near2[a] = b32; return }
+            var arr = nearOverflow[a] ?? []
+            if !arr.contains(b) { arr.append(b); nearOverflow[a] = arr }
+        }
+        @inline(__always)
+        func isNear(_ cell: Int, _ node: Int) -> Bool {
+            if node == cell { return true }
+            let n32 = Int32(node)
+            if near0[cell] == n32 || near1[cell] == n32 || near2[cell] == n32 { return true }
+            return nearOverflow[cell]?.contains(node) ?? false
+        }
+        // 单字典同时承担原 owners 与 uses：首次见边存非负 Int32(id)（即 uses == 1），二次及以上存 ~raw（负值，仍保留首三角 id）。
+        var edgeOwner = [Int: Int32](minimumCapacity: triCount * 3 / 2)
         var off = 0
         while off < tr.count {
             let id = off / 3
@@ -135,25 +180,48 @@ public struct SeaGraph: @unchecked Sendable {
             let p0 = TravelPoint(x: f(d.points[i0].0) * scale, y: f(d.points[i0].1) * scale)
             let p1 = TravelPoint(x: f(d.points[i1].0) * scale, y: f(d.points[i1].1) * scale)
             let p2 = TravelPoint(x: f(d.points[i2].0) * scale, y: f(d.points[i2].1) * scale)
-            faces.append([p0, p1, p2]); near.append([id])
+            faces.append(TriFace(p0: p0, p1: p1, p2: p2))
             let pad = 1e-5
             let bx0 = min(p0.x, min(p1.x, p2.x)) - pad, bx1 = max(p0.x, max(p1.x, p2.x)) + pad
             let by0 = min(p0.y, min(p1.y, p2.y)) - pad, by1 = max(p0.y, max(p1.y, p2.y)) + pad
             faceBoxes.append((bx0, by0, bx1, by1))
             if bx0 < gMinX { gMinX = bx0 }; if bx1 > gMaxX { gMaxX = bx1 }
             if by0 < gMinY { gMinY = by0 }; if by1 > gMaxY { gMaxY = by1 }
-            let ids = (i0, i1, i2)
             for j in 0..<3 {
-                let a = j == 0 ? ids.0 : (j == 1 ? ids.1 : ids.2)
-                let b = j == 0 ? ids.1 : (j == 1 ? ids.2 : ids.0)
-                let k = min(a, b) * n + max(a, b); uses[k, default: 0] += 1
-                if let other = owners[k] { near[id].insert(other); near[other].insert(id) } else { owners[k] = id }
+                let a = j == 0 ? i0 : (j == 1 ? i1 : i2)
+                let b = j == 0 ? i1 : (j == 1 ? i2 : i0)
+                let k = min(a, b) * n + max(a, b)
+                if let raw = edgeOwner[k] {
+                    let other: Int
+                    if raw >= 0 {
+                        other = Int(raw)
+                        edgeOwner[k] = ~raw
+                    } else {
+                        other = Int(~raw)
+                    }
+                    addNear(id, other)
+                    addNear(other, id)
+                } else {
+                    edgeOwner[k] = Int32(id)
+                }
             }
             off += 3
         }
         let v2 = method == "capital-neighbor-v2"
         var openComponents = Set<Int>()
-        if v2 { off = 0; while off < tr.count { for j in 0..<3 { let a = tr[off + j], b = tr[off + (j + 1) % 3]; if uses[min(a, b) * n + max(a, b)] == 1, let nd = nodes[off / 3] { openComponents.insert(nd.component) } }; off += 3 } }
+        if v2 {
+            off = 0
+            while off < tr.count {
+                for j in 0..<3 {
+                    let a = tr[off + j], b = tr[off + (j + 1) % 3]
+                    if let raw = edgeOwner[min(a, b) * n + max(a, b)], raw >= 0, let nd = nodes[off / 3] {
+                        openComponents.insert(nd.component)
+                    }
+                }
+                off += 3
+            }
+        }
+        edgeOwner.removeAll(keepingCapacity: false)
         func open(_ id: Int) -> Bool {
             let nd = nodes[id]!
             // v11.0.0 致命修复：区域历史剧本将地图外框 2.6% 切入 blockedSeaIds 后，原 openComponents 仅收外框孤格，
@@ -166,9 +234,10 @@ public struct SeaGraph: @unchecked Sendable {
         var coasts = [String: [(node: Int, shore: TravelPoint)]](), sizes = [Int: Int]()
         for id in order { let nd = nodes[id]!; sizes[nd.component, default: 0] += 1
             for i in 0..<nd.polygon.count { let a = nd.polygon[i], b = nd.polygon[(i + 1) % nd.polygon.count]; if let o = shoreOwners[EdgeKey(a, b)] { coasts[o, default: []].append((id, SeaGraph.mid(a, b))) } } }
+        shoreOwners.removeAll(keepingCapacity: false)
         @inline(__always)
-        func inside(_ p: TravelPoint, _ ring: [TravelPoint]) -> Bool {
-            let a = ring[0], b = ring[1], c = ring[2]
+        func inside(_ p: TravelPoint, _ tri: TriFace) -> Bool {
+            let a = tri.p0, b = tri.p1, c = tri.p2
             let s0 = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
             let s1 = (c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x)
             let s2 = (a.x - c.x) * (p.y - c.y) - (a.y - c.y) * (p.x - c.x)
@@ -181,6 +250,7 @@ public struct SeaGraph: @unchecked Sendable {
             maxX: gMaxX.isFinite ? gMaxX : 1000,
             maxY: gMaxY.isFinite ? gMaxY : 1000
         )
+        faceBoxes.removeAll(keepingCapacity: false)
         var firstCityByProvince = [String: JS](minimumCapacity: cities.count)
         for c in cities {
             let cpid = c.provinceId.asString
@@ -200,7 +270,7 @@ public struct SeaGraph: @unchecked Sendable {
             }
             guard matchedCell >= 0 else { continue }
             let cell = matchedCell
-            let candidates = (coasts[pid] ?? []).filter { near[cell].contains($0.node) && open($0.node) && (sizes[nodes[$0.node]!.component] ?? 0) >= 20 }
+            let candidates = (coasts[pid] ?? []).filter { isNear(cell, $0.node) && open($0.node) && (sizes[nodes[$0.node]!.component] ?? 0) >= 20 }
             guard let first = candidates.first else { continue }
             let component = nodes[first.node]!.component
             var seeds = [Int](), seen = Set<Int>()

@@ -52,7 +52,7 @@ final class V3896QualityAndFixTests: XCTestCase {
         var opt = NativeCreation.Options(seed: "v3896-grand", template: "continents", count: 8, cityCount: 80)
         opt.organicBorders = true
         let built = try NativeCreation.generate(opt, inputs: inputs, worldId: "w-v3896-g", runId: "r-v3896-g", deferStaticsEncoding: true)
-        let engine = try NativeEngine(created: built.run, statics: built.statics, travelGraph: built.travelGraph)
+        let engine = try NativeEngine(created: built)
         engine.enableAppRules()
 
         // 正常状态严格解码：奇观 12 / 霸业 8 / 雇佣兵团 6 / 远征 10 全数非空
@@ -150,7 +150,7 @@ final class V3896QualityAndFixTests: XCTestCase {
             var opt = NativeCreation.Options(seed: "v3896-det-60d", template: "continents", count: 8, cityCount: 72, relations: "war")
             opt.organicBorders = true
             let built = try NativeCreation.generate(opt, inputs: inputs, worldId: "w-det", runId: "r-det", deferStaticsEncoding: true)
-            let engine = try NativeEngine(created: built.run, statics: built.statics, travelGraph: built.travelGraph)
+            let engine = try NativeEngine(created: built)
             engine.enableAppRules()
             engine.advance(days: 60)
             let st = engine.gameState(includeLabels: false, slim: false)

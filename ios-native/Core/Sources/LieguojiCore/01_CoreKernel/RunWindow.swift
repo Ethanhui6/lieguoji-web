@@ -17,7 +17,8 @@ public enum RunWindow {
     /// militaryAccess46.
     static func access(_ r: JS, _ a: String, _ b: String) -> Bool {
         a == b || !atWar(r, a, b) && (r.alliances.records.asArray.contains { $0.endedTick.isNull && $0.members.asArray.contains { $0.asString == a } && $0.members.asArray.contains { $0.asString == b } }
-            || r.vassals.records.asArray.contains { $0.endedTick.isNull && $0.overlordId.asString == a && $0.vassalId.asString == b })
+            || r.vassals.records.asArray.contains { $0.endedTick.isNull && $0.overlordId.asString == a && $0.vassalId.asString == b }
+            || (UnitKinds.enabled && UnitedFront.shareFront(r, a, b)))
     }
     static func provinceIndex(_ bridge: ForceBridge, _ travel: ArmyTravel) -> Int? {
         let q = Int(bridge.graph.provinces[bridge.graph.location(travel).cell]); return q >= 0 ? q : nil

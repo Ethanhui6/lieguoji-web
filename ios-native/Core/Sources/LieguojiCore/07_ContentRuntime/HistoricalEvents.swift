@@ -1177,6 +1177,18 @@ public enum HistoricalEvents {
             } else if specId == "northeast" {
                 hints.append(contentsOf: ["沈阳", "长春", "锦州", "哈尔滨"])
             }
+        case "china_1937":
+            if specId == "roc" {
+                hints.append(contentsOf: ["北平", "天津", "上海", "南京", "徐州", "武汉", "广州"])
+            } else if specId == "cpc" {
+                hints.append(contentsOf: ["延安", "太原", "大同"])
+            } else if specId == "japan" {
+                hints.append(contentsOf: ["旅大", "山海关", "上海", "青岛", "台北", "广州"])
+            } else if specId == "shanxi" {
+                hints.append(contentsOf: ["太原", "大同", "忻州"])
+            } else if specId == "shandong" {
+                hints.append(contentsOf: ["济南", "青岛", "烟台"])
+            }
         case "ww2_eve_1936":
             if specId == "germany" { hints.append(contentsOf: ["柏林", "柯尼斯堡", "科隆"]) }
             if specId == "poland" { hints.append(contentsOf: ["华沙", "克拉科夫", "波兹南"]) }
@@ -1318,6 +1330,9 @@ public enum HistoricalEvents {
                 out.append(EffectBadge(text: "全面宣战", tone: "war"))
             case "ally":
                 out.append(EffectBadge(text: "缔结同盟", tone: "good"))
+            case "united_front":
+                let fname = p.count >= 3 && !p[2].isEmpty ? p[2] : "统一战线"
+                out.append(EffectBadge(text: "结成【\(fname)】", tone: "good"))
             case "peace":
                 out.append(EffectBadge(text: "停战议和", tone: "neutral"))
             case "create_puppet", "create_puppet_region":
@@ -1602,6 +1617,14 @@ public enum HistoricalEvents {
                    let b = nationId(r, specId: parts[2]),
                    a != b, Vassals.alive(r, a), Vassals.alive(r, b) {
                     joinOrCreateHistoricalAlliance(r, leader: a, joiner: b, locked: isHistoricalRoute(r))
+                }
+            case "united_front":
+                // united_front:<id>:<name>:<leaderSpec>:<aggressorSpec>:<member1,member2,...>
+                if parts.count >= 6,
+                   let leader = nationId(r, specId: parts[3]),
+                   let agg = nationId(r, specId: parts[4]) {
+                    let members = parts[5].split(separator: ",").compactMap { nationId(r, specId: String($0)) }
+                    _ = UnitedFront.form(r, id: parts[1], name: parts[2], leaderId: leader, aggressorId: agg, memberIds: members)
                 }
             case "buff":
                 // buff:specId:label:atk:def:spd:nav:days

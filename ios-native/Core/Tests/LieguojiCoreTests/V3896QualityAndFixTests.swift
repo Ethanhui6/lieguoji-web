@@ -55,11 +55,11 @@ final class V3896QualityAndFixTests: XCTestCase {
         let engine = try NativeEngine(created: built)
         engine.enableAppRules()
 
-        // 正常状态严格解码：奇观 12 / 霸业 8 / 雇佣兵团 6 / 远征 10 全数非空
+        // 正常状态严格解码：奇观 12 / 霸业 10 / 雇佣兵团 6 / 远征 10 全数非空
         let normalData = try XCTUnwrap(engine.grandInfo(0))
         let decoded = try JSONDecoder().decode(GrandInfoPayload.self, from: normalData)
         XCTAssertEqual(decoded.wonders.count, 12)
-        XCTAssertEqual(decoded.missions.count, 8)
+        XCTAssertEqual(decoded.missions.count, 10)
         XCTAssertEqual(decoded.mercenaries.count, 6)
         XCTAssertEqual(decoded.expeditions?.count, 10)
 
@@ -71,7 +71,7 @@ final class V3896QualityAndFixTests: XCTestCase {
         let decodedAfterNaN = try JSONDecoder().decode(GrandInfoPayload.self, from: resilientData)
         XCTAssertTrue(decodedAfterNaN.gold.isFinite)
         XCTAssertEqual(decodedAfterNaN.mercenaries.count, 6)
-        XCTAssertEqual(decodedAfterNaN.missions.count, 8)
+        XCTAssertEqual(decodedAfterNaN.missions.count, 10)
     }
 
     func testSaveFormatV4TopologyRevisionBackwardCompatible() throws {

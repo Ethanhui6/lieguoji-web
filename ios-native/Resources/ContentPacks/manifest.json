@@ -6,19 +6,19 @@
       "file": "historical_events_v1.lgcp",
       "kind": "events",
       "packId": "official_events_v1",
-      "coreEventCount": 443,
+      "coreEventCount": 454,
       "v23EventCount": 96,
-      "bytes": 736755,
-      "sha256": "3f6922b9ed929c7f61e8f2810a9fb2619389501dd71906c2829ac49cfe913bb1"
+      "bytes": 751286,
+      "sha256": "7ce8d93a874e57c046fe21fdb7b4850e161ef8709ec161b9f99103acb5298375"
     },
     {
       "file": "historical_roster_v1.lgcp",
       "kind": "roster",
       "packId": "official_roster_v1",
-      "scenarioCount": 24,
-      "nationCount": 314,
-      "bytes": 563681,
-      "sha256": "a7c10b61e27a33a8c6c23d82b0f825e572f017140454ff733bfe797ceed18736"
+      "scenarioCount": 25,
+      "nationCount": 333,
+      "bytes": 637507,
+      "sha256": "6948c5f71067c864f781eb0f580048858e2be53d7267ef72a3e47a302cfc143a"
     }
   ]
 }

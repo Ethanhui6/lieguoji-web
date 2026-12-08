@@ -367,6 +367,8 @@ public enum HistoricalScenarios {
             return ["switzerland_1870", "belgium_1870", "netherlands_1870", "sweden_1870", "denmark_1870"]
         case "china_1931":
             return ["tibet"]
+        case "china_1937":
+            return ["tibet", "portugal_macau"]
         default:
             return []
         }
@@ -851,6 +853,26 @@ public enum HistoricalScenarios {
         for cand in anchorCandidates where finalNames[cand.ri].isEmpty {
             if claimName(cand.name) {
                 finalNames[cand.ri] = cand.name
+            }
+        }
+        // v39.0.4：锚点优先补救通道——真实政区轮廓对齐后若某重要枢纽（如北平/上海/香港）最近州心被相邻锚点先占，
+        // 按锚点逐一为尚未落名的剧本锚点指派最近的同国（≤2.8°）或紧邻（≤0.6°）未命名州，确保核心名城 100% 保留。
+        for a in anchorEntries where !usedNames.contains(a.name) {
+            var bestRi = -1
+            var bestDist = Double.infinity
+            for ri in regions.indices where finalNames[ri].isEmpty {
+                let own = owners.indices.contains(ri) ? owners[ri] : -1
+                let g = provGeo[ri]
+                let d = geoDist(g.lon, g.lat, a.lon, a.lat)
+                if a.nationIndex != own && d > 0.60 { continue }
+                let adj = a.nationIndex == own ? d : (d + 0.45)
+                if d <= 2.8 && adj < bestDist {
+                    bestDist = adj
+                    bestRi = ri
+                }
+            }
+            if bestRi >= 0 && claimName(a.name) {
+                finalNames[bestRi] = a.name
             }
         }
 
@@ -2123,7 +2145,8 @@ public enum HistoricalScenarios {
             laws.append("econ_war")
         } else if (is1936 && ["germany", "ussr", "italy"].contains(sid))
             || ["ussr", "ussr_fe", "prc", "usa_pacific", "philippines", "uk_burma", "uk_malaya", "dutch_ei", "northeast"].contains(sid)
-            || (scenarioId == "china_1931" && ["roc", "cpc", "japan", "northeast"].contains(sid)) {
+            || (scenarioId == "china_1931" && ["roc", "cpc", "japan", "northeast"].contains(sid))
+            || (scenarioId == "china_1937" && ["roc", "cpc", "japan", "manchukuo", "shanxi", "guangxi", "sichuan"].contains(sid)) {
             laws.append("econ_partial")
         } else {
             laws.append("econ_civilian")
@@ -2226,6 +2249,7 @@ public enum HistoricalScenarios {
         applyOpeningAlliances(run: r, scenario: scenario, specIdToNationId: specIdToNationId, locked: route != "sandbox")
         applyOpeningVassals(run: r, scenario: scenario, specIdToNationId: specIdToNationId)
         applyOpeningWars(run: r, scenario: scenario, specIdToNationId: specIdToNationId, engine: engine ?? Session.engine)
+        applyOpeningUnitedFronts(run: r, scenario: scenario, specIdToNationId: specIdToNationId)
         deployOpeningStrategicGarrisons(run: r, scenario: scenario, specIdToNationId: specIdToNationId)
         MilitaryDoctrines.assignHistoricalCommanders(r)
     }
@@ -2272,26 +2296,188 @@ public enum HistoricalScenarios {
             _ = HistoricalEvents.deployHistoricalArmyAtCity(r, nationId: nid, cityHint: cityHint, troops: troops, customName: name)
         }
         switch scenario.id {
+        case "china_1937":
+            // 正面与地方抗日部队真实部署
+            deploy("roc", cityHint: "北平/天津/保定", troops: 28000, name: "第二十九军")
+            deploy("roc", cityHint: "上海/苏州", troops: 26000, name: "第八十七·八十八德械师")
+            deploy("roc", cityHint: "南京/镇江", troops: 26000, name: "中央教导总队")
+            deploy("roc", cityHint: "武汉/长沙", troops: 24000, name: "第九战区主力军团")
+            deploy("roc", cityHint: "徐州/郑州", troops: 22000, name: "第五战区津浦兵团")
+            deploy("roc", cityHint: "广州/汕头", troops: 18000, name: "第四战区粤军集群")
+            deploy("cpc", cityHint: "延安/绥德", troops: 18000, name: "八路军第一一五师")
+            deploy("cpc", cityHint: "延安/榆林", troops: 15000, name: "八路军第一二〇师")
+            deploy("shanxi", cityHint: "太原/大同", troops: 22000, name: "晋绥第二战区主力")
+            deploy("shandong", cityHint: "济南/青岛", troops: 18000, name: "第三集团军")
+            deploy("guangxi", cityHint: "桂林/梧州", troops: 20000, name: "新桂系北上抗日纵队")
+            deploy("sichuan", cityHint: "重庆/成都", troops: 20000, name: "川军出川抗日兵团")
+            deploy("yunnan", cityHint: "昆明/大理", troops: 16000, name: "滇军第六十军")
+            // 日军陆海多路实景编制 + 三支前沿两栖舰队（上海/青岛/华南）
+            deploy("japan", cityHint: "唐山/山海关/旅大", troops: 36000, name: "日本华北方面军")
+            deploy("japan", cityHint: "旅大/汉城", troops: 30000, name: "关东军机动兵团")
+            deploy("japan", cityHint: "台北/高雄", troops: 24000, name: "台湾混成旅团·华南派遣军")
+            deploy("japan", cityHint: "佐世保/福冈/大阪", troops: 28000, name: "上海派遣军")
+            deploy("manchukuo", cityHint: "长春/沈阳", troops: 18000, name: "伪满治安军")
+            if let jp = specIdToNationId["japan"] {
+                HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "上海", ships: 14, fleetName: "帝国海军第三舰队")
+                HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "青岛", ships: 12, fleetName: "帝国海军第四舰队")
+                HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "广州", ships: 10, fleetName: "华南特遣舰队")
+            }
         case "china_1931":
             deploy("roc", cityHint: "上海/苏州", troops: 18000, name: "驻沪第十九路军")
             deploy("roc", cityHint: "武汉/南京", troops: 20000, name: "中央教导总队")
-            // v18.1.0 史实校准：1931 年九一八前夕东北军十余万精锐主力驻防关内平津，关外奉吉黑仅余留守守备旅，而关东军沿南满铁路蓄谋已久重兵压境！
             deploy("northeast", cityHint: "沈阳/长春/锦州", troops: 14000, name: "东北边防军关外留守旅")
+            deploy("cpc", cityHint: "瑞金/赣州", troops: 14000, name: "中央红军第一方面军")
             deploy("japan", cityHint: "旅大/平壤/汉城", troops: 34000, name: "日本关东军先遣突击师团")
-            // v38.4.0：在本局真实 Naval.sea 挂载完毕后预置日本海军第三舰队面向长江口/东海的前沿战备态势（冷启动与切剧本均 100% 稳定生效）
             if let jp = specIdToNationId["japan"] {
-                HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "上海", ships: 8, fleetName: "帝国海军第三舰队")
+                HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "上海", ships: 12, fleetName: "帝国海军第三舰队")
+                HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "旅大", ships: 10, fleetName: "联合舰队旅顺分遣队")
             }
-        case "napoleon_1812":
-            deploy("france", cityHint: "华沙/柯尼斯堡/维尔纽斯", troops: 34000, name: "法兰西大军团先锋军")
-            deploy("russia", cityHint: "莫斯科/斯摩棱斯克", troops: 30000, name: "俄罗斯帝国西部第一集团军")
+        case "ww2_eve_1936":
+            deploy("germany", cityHint: "柏林/科隆", troops: 28000, name: "国防军第一装甲师")
+            deploy("france", cityHint: "巴黎/斯特拉斯堡", troops: 24000, name: "莱茵边防集群")
+            deploy("ussr", cityHint: "莫斯科/基辅", troops: 30000, name: "红军基辅特别军区")
+            deploy("uk", cityHint: "伦敦/曼彻斯特", troops: 18000, name: "英国远征军")
+            if let uk = specIdToNationId["uk"] {
+                HistoricalEvents.stageNavalTaskForce(r, nationId: uk, cityHint: "伦敦", ships: 14, fleetName: "皇家海军本土舰队")
+            }
         case "ww2_europe_1939":
-            deploy("germany", cityHint: "柏林/柯尼斯堡/布雷斯劳", troops: 32000, name: "古德里安第十九装甲军")
+            deploy("germany", cityHint: "柏林/柯尼斯堡/布雷斯劳", troops: 34000, name: "古德里安第十九装甲军")
+            deploy("germany", cityHint: "布雷斯劳/慕尼黑", troops: 30000, name: "南方集团军群")
             deploy("france", cityHint: "梅斯/斯特拉斯堡/巴黎", troops: 26000, name: "马奇诺防线第一集团军")
             deploy("poland", cityHint: "华沙/克拉科夫", troops: 22000, name: "波兰波兹南集群")
+            deploy("ussr", cityHint: "明斯克/基辅/莫斯科", troops: 34000, name: "红军西部方面军")
+            deploy("uk", cityHint: "伦敦/爱丁堡", troops: 20000, name: "英国远征军主力")
+            if let uk = specIdToNationId["uk"] {
+                HistoricalEvents.stageNavalTaskForce(r, nationId: uk, cityHint: "伦敦", ships: 16, fleetName: "皇家海军本土舰队")
+            }
         case "ww2_asia_1941":
-            deploy("roc", cityHint: "重庆/长沙/武汉", troops: 24000, name: "第九战区长沙守备军")
-            deploy("japan", cityHint: "上海/广州/台北", troops: 24000, name: "日军中国派遣军主力")
+            deploy("roc", cityHint: "重庆/长沙/武汉", troops: 28000, name: "第九战区长沙守备军")
+            deploy("cpc", cityHint: "延安/太原", troops: 20000, name: "八路军敌后野战纵队")
+            deploy("japan", cityHint: "上海/广州/台北", troops: 32000, name: "日军中国派遣军主力")
+            deploy("japan", cityHint: "台北/西贡/海口", troops: 26000, name: "日本南方军先遣集团")
+            if let jp = specIdToNationId["japan"] {
+                HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "新加坡", ships: 16, fleetName: "联合舰队第一航空舰队")
+                HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "马尼拉", ships: 12, fleetName: "南遣舰队主力")
+            }
+            if let us = specIdToNationId["usa_pacific"] {
+                HistoricalEvents.stageNavalTaskForce(r, nationId: us, cityHint: "马尼拉", ships: 16, fleetName: "美国太平洋舰队")
+            }
+        case "liberation_1946":
+            deploy("cpc_1946", cityHint: "哈尔滨/齐齐哈尔/佳木斯", troops: 28000, name: "东北民主联军")
+            deploy("cpc_1946", cityHint: "延安/太原/石家庄", troops: 24000, name: "晋冀鲁豫野战军")
+            deploy("cpc_1946", cityHint: "临沂/济南/徐州", troops: 24000, name: "华东野战军")
+            deploy("roc_1946", cityHint: "南京/徐州/上海", troops: 30000, name: "整编第七十四师兵团")
+            deploy("roc_1946", cityHint: "沈阳/锦州/北平", troops: 28000, name: "东北保安司令部主力")
+            deploy("roc_1946", cityHint: "西安/郑州", troops: 24000, name: "西安绥靖公署兵团")
+        case "ww1_1914":
+            deploy("germany", cityHint: "科隆/柏林", troops: 34000, name: "德意志第一集团军")
+            deploy("germany", cityHint: "柯尼斯堡/布雷斯劳", troops: 26000, name: "兴登堡第八集团军")
+            deploy("france", cityHint: "巴黎/里昂/梅斯", troops: 30000, name: "霞飞法国第五集团军")
+            deploy("russia", cityHint: "华沙/莫斯科/圣彼得堡", troops: 34000, name: "俄军西北方面军")
+            deploy("austria", cityHint: "维也纳/布达佩斯", troops: 26000, name: "奥匈加利西亚集群")
+            if let uk = specIdToNationId["uk"] {
+                HistoricalEvents.stageNavalTaskForce(r, nationId: uk, cityHint: "伦敦", ships: 16, fleetName: "皇家海军大舰队")
+            }
+            if let de = specIdToNationId["germany"] {
+                HistoricalEvents.stageNavalTaskForce(r, nationId: de, cityHint: "汉堡", ships: 12, fleetName: "德意志公海舰队")
+            }
+        case "jiawu_1894":
+            deploy("qing_1894", cityHint: "天津/沈阳/平壤", troops: 24000, name: "清军毅军与淮军主力")
+            deploy("qing_1894", cityHint: "威海/旅顺", troops: 18000, name: "北洋旅威守备军")
+            deploy("japan_1894", cityHint: "釜山/汉城/广岛", troops: 28000, name: "日本第一军")
+            deploy("japan_1894", cityHint: "广岛/佐世保", troops: 22000, name: "日本第二军")
+            if let qing = specIdToNationId["qing_1894"] {
+                HistoricalEvents.stageNavalTaskForce(r, nationId: qing, cityHint: "威海", ships: 10, fleetName: "大清北洋水师")
+            }
+            if let jp = specIdToNationId["japan_1894"] {
+                HistoricalEvents.stageNavalTaskForce(r, nationId: jp, cityHint: "威海", ships: 14, fleetName: "日本联合舰队")
+            }
+        case "opium_1840":
+            deploy("qing_1840", cityHint: "广州/虎门/南京", troops: 22000, name: "两广绿营水陆守军")
+            deploy("uk_1840", cityHint: "香港/广州/加尔各答", troops: 18000, name: "大英东方远征军")
+            if let uk = specIdToNationId["uk_1840"] {
+                HistoricalEvents.stageNavalTaskForce(r, nationId: uk, cityHint: "广州", ships: 14, fleetName: "皇家海军东方舰队")
+            }
+        case "sanguo_208":
+            deploy("caowei", cityHint: "许昌/襄阳/南郡", troops: 32000, name: "曹魏虎豹骑南征军")
+            deploy("sunwu", cityHint: "建业/柴桑/江夏", troops: 22000, name: "周瑜江东大都督水军")
+            deploy("liubei", cityHint: "江夏/樊口/新野", troops: 18000, name: "刘备荆州精锐")
+            if let wu = specIdToNationId["sunwu"] {
+                HistoricalEvents.stageNavalTaskForce(r, nationId: wu, cityHint: "建业", ships: 10, fleetName: "江东艨艟水师")
+            }
+        case "tang_755":
+            deploy("tang", cityHint: "长安/洛阳", troops: 26000, name: "朔方节度使郭子仪军")
+            deploy("anlushan", cityHint: "范阳/北京/洛阳", troops: 34000, name: "范阳曳落河铁骑")
+        case "zhanguo_260bce":
+            deploy("qin", cityHint: "咸阳/长安/上党", troops: 34000, name: "白起秦国锐士主力")
+            deploy("zhao", cityHint: "邯郸/上党/太原", troops: 30000, name: "廉颇赵国边骑军")
+            deploy("chu", cityHint: "寿春/郢都/荆州", troops: 24000, name: "楚国申息之师")
+        case "sengoku_1560":
+            deploy("oda", cityHint: "清洲/名古屋", troops: 14000, name: "织田信长马廻众")
+            deploy("imagawa", cityHint: "骏府/静冈/滨松", troops: 22000, name: "今川义元上洛大军")
+            deploy("takeda", cityHint: "甲府", troops: 18000, name: "武田赤备骑马队")
+            deploy("uesugi", cityHint: "春日山/新潟", troops: 18000, name: "越后毘沙门天军")
+        case "song_jin_1142":
+            deploy("song", cityHint: "临安/杭州/襄阳", troops: 26000, name: "南宋岳家军·荆襄劲旅")
+            deploy("jin", cityHint: "开封/中都/北京", troops: 30000, name: "金国铁浮屠拐子马")
+        case "napoleon_1812":
+            deploy("france", cityHint: "华沙/柯尼斯堡/维尔纽斯", troops: 36000, name: "法兰西大军团近卫军")
+            deploy("russia", cityHint: "莫斯科/斯摩棱斯克", troops: 32000, name: "俄罗斯西部第一集团军")
+            if let uk = specIdToNationId["uk"] {
+                HistoricalEvents.stageNavalTaskForce(r, nationId: uk, cityHint: "伦敦", ships: 14, fleetName: "皇家海军海峡舰队")
+            }
+        case "coldwar_1950":
+            deploy("usa", cityHint: "华盛顿/纽约", troops: 30000, name: "美军战略远征集团")
+            deploy("ussr", cityHint: "莫斯科/柏林", troops: 34000, name: "苏军驻德近卫坦克集群")
+            deploy("prc", cityHint: "北京/沈阳", troops: 32000, name: "中国人民解放军东北边防集群")
+        case "rome_218bce":
+            deploy("rome", cityHint: "罗马/那不勒斯", troops: 28000, name: "罗马执政官主力军团")
+            deploy("carthage", cityHint: "迦太基/巴塞罗那/瓦伦西亚", troops: 26000, name: "汉尼拔远征战象军")
+        case "crusades_1187":
+            deploy("ayyubid", cityHint: "大马士革/开罗", troops: 28000, name: "萨拉丁马穆鲁克精锐")
+            deploy("jerusalem", cityHint: "耶路撒冷", troops: 18000, name: "圣殿医院骑士团")
+        case "ming_qing_1644":
+            deploy("qing_1644", cityHint: "沈阳/山海关", troops: 32000, name: "满洲八旗铁骑")
+            deploy("dashun_1644", cityHint: "北京/西安", troops: 28000, name: "大顺闯王老营军")
+            deploy("nanming_1644", cityHint: "南京/扬州", troops: 22000, name: "南明江北四镇兵团")
+        case "europe_1870":
+            deploy("prussia_1870", cityHint: "柏林/科隆", troops: 32000, name: "毛奇普鲁士第二军团")
+            deploy("france_1870", cityHint: "巴黎/梅斯/斯特拉斯堡", troops: 28000, name: "法兰西莱茵军团")
+        case "chunqiu_632bce":
+            deploy("jin_632", cityHint: "太原/临汾", troops: 22000, name: "晋文公三军战车师")
+            deploy("chu_632", cityHint: "荆州/武汉", troops: 22000, name: "楚国子玉中军精锐")
+        case "hanwu_133bce":
+            deploy("han_133", cityHint: "长安/西安/洛阳", troops: 32000, name: "卫青羽林漠南铁骑")
+            deploy("xiongnu_133", cityHint: "乌兰巴托/呼和浩特", troops: 28000, name: "单于控弦控骑主力")
+        case "wudai_936":
+            deploy("liao_936", cityHint: "沈阳/赤峰/北京", troops: 26000, name: "契丹皮室铁骑")
+            deploy("houjin_936", cityHint: "太原/开封", troops: 22000, name: "河东牙军")
+        case "beifa_1927":
+            deploy("nra_1927", cityHint: "广州/武汉/南昌", troops: 26000, name: "国民革命军第四军铁军")
+            deploy("fengtian_1927", cityHint: "北京/沈阳/天津", troops: 28000, name: "安国军奉系主力")
+        case "cuban_1962":
+            deploy("usa_1962", cityHint: "华盛顿/迈阿密", troops: 30000, name: "美军大西洋战备集群")
+            deploy("ussr_1962", cityHint: "莫斯科", troops: 32000, name: "苏军战略近卫集群")
+        default:
+            break
+        }
+    }
+
+    private static func applyOpeningUnitedFronts(
+        run r: JS,
+        scenario: HistoricalScenario,
+        specIdToNationId: [String: String]
+    ) {
+        switch scenario.id {
+        case "china_1937":
+            guard let leader = specIdToNationId["roc"], let agg = specIdToNationId["japan"] else { return }
+            let members = ["roc", "cpc", "shanxi", "shandong", "guangxi", "sichuan", "yunnan", "ma_clique"]
+                .compactMap { specIdToNationId[$0] }
+            _ = UnitedFront.form(r, id: "uf_china_1937", name: "抗日民族统一战线", leaderId: leader, aggressorId: agg, memberIds: members, silent: true)
+        case "ww2_asia_1941":
+            guard let leader = specIdToNationId["roc"], let agg = specIdToNationId["japan"] else { return }
+            let members = ["roc", "cpc"].compactMap { specIdToNationId[$0] }
+            _ = UnitedFront.form(r, id: "uf_china_1941", name: "中华抗日统一战线", leaderId: leader, aggressorId: agg, memberIds: members, silent: true)
         default:
             break
         }
@@ -2323,6 +2509,14 @@ public enum HistoricalScenarios {
             rec.time = now.clone()
             rec.tick = r.clock.tick.clone()
             rec.updateDay = JS(1)
+            // v39.0.4：记录傀儡/附庸国开局核心宣称州集合（供 v39.0.2 零飞地解析器使用：如伪满仅保留东北热河，进关攻城自动移交日本！）
+            if !r.regimes.isNull {
+                if r.regimes.vassalClaims.isNull { r.regimes.vassalClaims = JS.object() }
+                let ownPids = r.world.provinces.asArray
+                    .filter { $0.controller.optionalString == vassalId }
+                    .map { JS($0.id.asString) }
+                if !ownPids.isEmpty { r.regimes.vassalClaims[vassalId] = .array(ownPids) }
+            }
             rec.endedTick = .null
             rec.endReason = .null
             r.vassals.records.push(rec)

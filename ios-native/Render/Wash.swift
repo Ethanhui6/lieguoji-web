@@ -126,10 +126,12 @@ extension MapRenderer {
                             }
                         }
                         if touchesAttacker {
-                            let d2 = washDistance2(t.site[c], ref)
+                            let dd = t.site[c] - ref
+                            let d2 = dd.x * dd.x + dd.y * dd.y
                             if d2 < bestD2 { bestD2 = d2; bestBorder = t.site[c] }
                         } else if touchesSea {
-                            let d2 = washDistance2(t.site[c], ref)
+                            let dd = t.site[c] - ref
+                            let d2 = dd.x * dd.x + dd.y * dd.y
                             if d2 < bestCoastD2 { bestCoastD2 = d2; bestCoast = t.site[c] }
                         }
                     }

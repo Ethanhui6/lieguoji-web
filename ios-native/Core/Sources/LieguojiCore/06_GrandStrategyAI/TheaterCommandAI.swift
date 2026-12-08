@@ -699,6 +699,7 @@ public enum TheaterCommandAI {
             plansObj[nid] = rec
         }
         r.regimes.theaterPlans = plansObj
+        UnitedFront.dailyTick(r, soa: soa, space: space)
         planJointAmphibiousOperations(r, soa: soa, space: space, day: day, playerNation: playerNation, manualSet: manualSet, capitalProvs: capitalProvs)
     }
 

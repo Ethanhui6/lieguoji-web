@@ -471,11 +471,11 @@ final class V4RefactorTests: XCTestCase {
         let n0 = nations[0].id.asString
         let n1 = nations[1].id.asString
 
-        // 1. grandInfo 完整导出 12 奇观 / 8 霸业 / 6 佣兵
+        // 1. grandInfo 完整导出 12 奇观 / 10 霸业 / 6 佣兵
         let raw0 = try XCTUnwrap(engine.grandInfo(0))
         let json0 = try XCTUnwrap(JSONSerialization.jsonObject(with: raw0) as? [String: Any])
         XCTAssertEqual((json0["wonders"] as? [[String: Any]])?.count, 12)
-        XCTAssertEqual((json0["missions"] as? [[String: Any]])?.count, 8)
+        XCTAssertEqual((json0["missions"] as? [[String: Any]])?.count, 10)
         XCTAssertEqual((json0["mercenaries"] as? [[String: Any]])?.count, 6)
 
         // 2. 天下奇观：动工扣金、防重复与防并行、逐月推进竣工、真实 Leverage 加成、攻占所在州即易主
@@ -504,11 +504,13 @@ final class V4RefactorTests: XCTestCase {
             p.controller = oldCtrl
         }
 
-        // 3. 国家霸业使命：未达标拒绝 → 达标领赏 → 禁止重复领取
+        // 3. 国家霸业使命（v39.0.2）：首日零白嫖拒绝 → 满 180 天且相对开局净增达标后领赏 → 禁止重复领取
         r.finance.nations[n0].gold = JS(800.0)
         XCTAssertFalse(engine.claimMission(0, missionId: "richTreasury").ok)
         Finance.setCorruption(r, n0, 30.0)
-        r.finance.nations[n0].gold = JS(3200.0)
+        r.finance.nations[n0].gold = JS(15000.0)
+        XCTAssertFalse(engine.claimMission(0, missionId: "richTreasury").ok, "未满 180 天门槛不得提前领赏")
+        r.world.day = JS(185)
         let claim = engine.claimMission(0, missionId: "richTreasury")
         XCTAssertTrue(claim.ok, claim.reason)
         XCTAssertLessThan(Finance.corruption(r, n0), 22.0)

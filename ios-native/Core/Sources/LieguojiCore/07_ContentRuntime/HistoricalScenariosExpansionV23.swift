@@ -13,6 +13,7 @@ import Foundation
 extension HistoricalScenarios {
 
     public static let expansionScenariosV23: [HistoricalScenario] = [
+        china1937,
         chunqiu632BCE,
         hanwu133BCE,
         wudai936,
@@ -22,6 +23,317 @@ extension HistoricalScenarios {
         liberation1946,
         cuban1962,
     ]
+
+    // 剧本 25（v39.0.4 旗舰）：全面抗战 · 卢沟桥事变（1937年7月7日 · 中国精图 · 19势力全实景还原）
+    private static let china1937 = HistoricalScenario(
+        id: "china_1937",
+        title: "全面抗战 · 卢沟桥事变",
+        subtitle: "1937年7月7日 · 全民族统一战线与多路海陆大会战 · 19势力精绘",
+        region: .china,
+        year: 1937,
+        startMonth: 7,
+        startDay: 7,
+        eraName: "民国二十六年",
+        description: "1937年7月7日，卢沟桥炮声震撼中华。南京国民政府、延安陕甘宁边区与晋绥、山东、新桂、川康、云南、西北马氏停止内争结成抗日民族统一战线；日本凭华北方面军、关东军、伪满洲国、蒙疆政权及庞大联合舰队自华北陆路与上海、青岛、厦门、广州、香港多路跨海猛扑！",
+        author: "列国纪官方",
+        isOfficial: true,
+        provinceCount: 380,
+        nations: [
+            HistoricalNationSpec(
+                id: "roc", name: "中华民国国民政府", shortName: "国", color: "#2E6DA4",
+                culture: "chinese", religion: "confucian", polity: "Republic", style: "presidential",
+                capitalLon: 118.80, capitalLat: 32.06, capitalName: "南京",
+                anchors: [
+                    HistoricalAnchor(lon: 121.47, lat: 31.23, provinceName: "上海", weight: 1.18),
+                    HistoricalAnchor(lon: 120.15, lat: 30.28, provinceName: "杭州", weight: 1.06),
+                    HistoricalAnchor(lon: 121.55, lat: 29.87, provinceName: "宁波", weight: 0.96),
+                    HistoricalAnchor(lon: 117.18, lat: 34.26, provinceName: "徐州", weight: 1.08),
+                    HistoricalAnchor(lon: 117.28, lat: 31.86, provinceName: "合肥", weight: 1.02),
+                    HistoricalAnchor(lon: 115.86, lat: 28.68, provinceName: "南昌", weight: 1.06),
+                    HistoricalAnchor(lon: 114.30, lat: 30.59, provinceName: "武汉", weight: 1.22),
+                    HistoricalAnchor(lon: 112.94, lat: 28.23, provinceName: "长沙", weight: 1.15),
+                    HistoricalAnchor(lon: 112.57, lat: 26.89, provinceName: "衡阳", weight: 1.02),
+                    HistoricalAnchor(lon: 113.65, lat: 34.76, provinceName: "郑州", weight: 1.14),
+                    HistoricalAnchor(lon: 116.40, lat: 39.90, provinceName: "北平", weight: 1.08),
+                    HistoricalAnchor(lon: 117.20, lat: 39.12, provinceName: "天津", weight: 1.02),
+                    HistoricalAnchor(lon: 115.46, lat: 38.87, provinceName: "保定", weight: 0.98),
+                    HistoricalAnchor(lon: 114.51, lat: 38.04, provinceName: "石家庄", weight: 0.98),
+                    HistoricalAnchor(lon: 108.94, lat: 34.27, provinceName: "西安", weight: 1.12),
+                    HistoricalAnchor(lon: 119.30, lat: 26.07, provinceName: "福州", weight: 1.08),
+                    HistoricalAnchor(lon: 118.09, lat: 24.48, provinceName: "厦门", weight: 0.98),
+                    HistoricalAnchor(lon: 113.26, lat: 23.13, provinceName: "广州", weight: 1.14),
+                    HistoricalAnchor(lon: 116.68, lat: 23.35, provinceName: "汕头", weight: 0.98),
+                    HistoricalAnchor(lon: 110.32, lat: 20.03, provinceName: "海口", weight: 0.96),
+                    HistoricalAnchor(lon: 106.71, lat: 26.57, provinceName: "贵阳", weight: 1.04),
+                ],
+                rulerName: "蒋中正", rulerTitle: "军事委员会委员长",
+                rulerMilitary: 82, rulerAdmin: 80, rulerDiplo: 85, rulerCharisma: 84,
+                rulerTraits: ["Stubborn", "IronFist", "Diplomatic"],
+                historicalPopScale: 1.38
+            ),
+            HistoricalNationSpec(
+                id: "cpc", name: "陕甘宁边区", shortName: "共", color: "#C82829",
+                culture: "chinese", religion: "chineseFolk", polity: "Republic", style: "communist",
+                capitalLon: 109.49, capitalLat: 36.59, capitalName: "延安",
+                anchors: [
+                    HistoricalAnchor(lon: 109.73, lat: 38.29, provinceName: "榆林", weight: 0.88),
+                    HistoricalAnchor(lon: 107.64, lat: 35.73, provinceName: "庆阳", weight: 0.84),
+                    HistoricalAnchor(lon: 110.26, lat: 37.51, provinceName: "绥德", weight: 0.82),
+                ],
+                rulerName: "毛泽东", rulerTitle: "中央军委主席",
+                rulerMilitary: 96, rulerAdmin: 92, rulerDiplo: 88, rulerCharisma: 96,
+                rulerTraits: ["Genius", "Strategist", "Visionary", "Beloved"]
+            ),
+            HistoricalNationSpec(
+                id: "japan", name: "大日本帝国", shortName: "日", color: "#D48166",
+                culture: "japanese", religion: "shinto", polity: "Empire", style: "dualMonarchy",
+                capitalLon: 139.69, capitalLat: 35.69, capitalName: "东京",
+                anchors: [
+                    HistoricalAnchor(lon: 135.50, lat: 34.69, provinceName: "大阪", weight: 1.25),
+                    HistoricalAnchor(lon: 136.91, lat: 35.18, provinceName: "名古屋", weight: 1.12),
+                    HistoricalAnchor(lon: 132.46, lat: 34.39, provinceName: "广岛", weight: 1.12),
+                    HistoricalAnchor(lon: 130.40, lat: 33.59, provinceName: "福冈", weight: 1.24),
+                    HistoricalAnchor(lon: 129.72, lat: 33.16, provinceName: "佐世保", weight: 1.08),
+                    HistoricalAnchor(lon: 140.87, lat: 38.27, provinceName: "仙台", weight: 1.15),
+                    HistoricalAnchor(lon: 141.35, lat: 43.06, provinceName: "札幌", weight: 1.25),
+                    HistoricalAnchor(lon: 127.00, lat: 37.57, provinceName: "汉城", weight: 1.20),
+                    HistoricalAnchor(lon: 125.75, lat: 39.02, provinceName: "平壤", weight: 1.14),
+                    HistoricalAnchor(lon: 129.04, lat: 35.18, provinceName: "釜山", weight: 1.16),
+                    HistoricalAnchor(lon: 121.62, lat: 38.91, provinceName: "旅大", weight: 0.90),
+                    HistoricalAnchor(lon: 118.18, lat: 39.63, provinceName: "唐山", weight: 0.82),
+                    HistoricalAnchor(lon: 121.56, lat: 25.03, provinceName: "台北", weight: 1.22),
+                    HistoricalAnchor(lon: 120.30, lat: 22.63, provinceName: "高雄", weight: 1.08),
+                ],
+                rulerName: "裕仁", rulerTitle: "天皇",
+                rulerMilitary: 76, rulerAdmin: 80, rulerDiplo: 72, rulerCharisma: 84,
+                rulerTraits: ["Stubborn", "Patient", "NaturalLeader"],
+                headOfGovernment: "近卫文麿", headOfGovernmentTitle: "内阁总理大臣",
+                historicalArmyScale: 1.38
+            ),
+            HistoricalNationSpec(
+                id: "manchukuo", name: "伪满洲国", shortName: "满", color: "#D9B44A",
+                culture: "chinese", religion: "confucian", polity: "Empire", style: "protectorate",
+                capitalLon: 125.32, capitalLat: 43.88, capitalName: "长春",
+                anchors: [
+                    HistoricalAnchor(lon: 123.43, lat: 41.80, provinceName: "沈阳", weight: 1.14),
+                    HistoricalAnchor(lon: 126.55, lat: 43.84, provinceName: "吉林", weight: 1.02),
+                    HistoricalAnchor(lon: 126.64, lat: 45.75, provinceName: "哈尔滨", weight: 1.24),
+                    HistoricalAnchor(lon: 129.63, lat: 44.55, provinceName: "牡丹江", weight: 1.02),
+                    HistoricalAnchor(lon: 130.36, lat: 46.80, provinceName: "佳木斯", weight: 1.02),
+                    HistoricalAnchor(lon: 123.95, lat: 47.34, provinceName: "齐齐哈尔", weight: 1.20),
+                    HistoricalAnchor(lon: 127.53, lat: 50.25, provinceName: "黑河", weight: 1.02),
+                    HistoricalAnchor(lon: 119.76, lat: 49.21, provinceName: "海拉尔", weight: 1.06),
+                    HistoricalAnchor(lon: 121.13, lat: 41.11, provinceName: "锦州", weight: 1.04),
+                    HistoricalAnchor(lon: 118.96, lat: 42.26, provinceName: "赤峰", weight: 0.96),
+                    HistoricalAnchor(lon: 117.93, lat: 40.97, provinceName: "承德", weight: 0.96),
+                ],
+                rulerName: "爱新觉罗·溥仪", rulerTitle: "傀儡皇帝",
+                rulerMilitary: 42, rulerAdmin: 50, rulerDiplo: 52, rulerCharisma: 54,
+                rulerTraits: ["Timid", "Stubborn"],
+                headOfGovernment: "张景惠", headOfGovernmentTitle: "国务总理"
+            ),
+            HistoricalNationSpec(
+                id: "mengjiang", name: "蒙疆政权", shortName: "蒙疆", color: "#A48654",
+                culture: "mongol", religion: "buddhism", polity: "Republic", style: "protectorate",
+                capitalLon: 114.88, capitalLat: 40.82, capitalName: "张家口",
+                anchors: [
+                    HistoricalAnchor(lon: 116.09, lat: 43.93, provinceName: "锡林浩特", weight: 1.02),
+                    HistoricalAnchor(lon: 113.11, lat: 41.03, provinceName: "集宁", weight: 0.92),
+                ],
+                rulerName: "德穆楚克栋鲁普", rulerTitle: "德王",
+                rulerMilitary: 58, rulerAdmin: 62, rulerDiplo: 66, rulerCharisma: 64,
+                rulerTraits: ["Ambitious", "Diplomatic"]
+            ),
+            HistoricalNationSpec(
+                id: "shanxi", name: "晋绥地方", shortName: "晋", color: "#8B6C42",
+                culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
+                capitalLon: 112.55, capitalLat: 37.87, capitalName: "太原",
+                anchors: [
+                    HistoricalAnchor(lon: 113.30, lat: 40.08, provinceName: "大同", weight: 0.98),
+                    HistoricalAnchor(lon: 111.67, lat: 40.84, provinceName: "归绥", weight: 1.04),
+                    HistoricalAnchor(lon: 109.84, lat: 40.66, provinceName: "包头", weight: 1.02),
+                    HistoricalAnchor(lon: 111.52, lat: 36.09, provinceName: "临汾", weight: 0.96),
+                ],
+                rulerName: "阎锡山", rulerTitle: "第二战区司令长官",
+                rulerMilitary: 80, rulerAdmin: 86, rulerDiplo: 84, rulerCharisma: 78,
+                rulerTraits: ["Financier", "Administrator", "Patient"]
+            ),
+            HistoricalNationSpec(
+                id: "shandong", name: "山东地方", shortName: "鲁", color: "#4D829E",
+                culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
+                capitalLon: 117.00, capitalLat: 36.67, capitalName: "济南",
+                anchors: [
+                    HistoricalAnchor(lon: 120.38, lat: 36.07, provinceName: "青岛", weight: 0.98),
+                    HistoricalAnchor(lon: 121.45, lat: 37.46, provinceName: "烟台", weight: 0.96),
+                    HistoricalAnchor(lon: 116.59, lat: 35.41, provinceName: "济宁", weight: 0.92),
+                ],
+                rulerName: "韩复榘", rulerTitle: "山东省主席",
+                rulerMilitary: 68, rulerAdmin: 72, rulerDiplo: 66, rulerCharisma: 68,
+                rulerTraits: ["Stubborn", "Veteran"]
+            ),
+            HistoricalNationSpec(
+                id: "guangxi", name: "新桂系地方", shortName: "桂", color: "#2D8A68",
+                culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
+                capitalLon: 110.29, capitalLat: 25.27, capitalName: "桂林",
+                anchors: [
+                    HistoricalAnchor(lon: 108.37, lat: 22.82, provinceName: "南宁", weight: 1.06),
+                    HistoricalAnchor(lon: 109.41, lat: 24.33, provinceName: "柳州", weight: 1.00),
+                    HistoricalAnchor(lon: 111.30, lat: 23.48, provinceName: "梧州", weight: 0.95),
+                ],
+                rulerName: "李宗仁", rulerTitle: "第五战区司令长官",
+                rulerMilitary: 92, rulerAdmin: 84, rulerDiplo: 84, rulerCharisma: 90,
+                rulerTraits: ["Tactician", "BattleHardened", "NaturalLeader"]
+            ),
+            HistoricalNationSpec(
+                id: "sichuan", name: "川康地方", shortName: "川", color: "#C68B2C",
+                culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
+                capitalLon: 104.07, capitalLat: 30.67, capitalName: "成都",
+                anchors: [
+                    HistoricalAnchor(lon: 106.55, lat: 29.56, provinceName: "重庆", weight: 1.12),
+                    HistoricalAnchor(lon: 104.64, lat: 28.75, provinceName: "宜宾", weight: 1.00),
+                    HistoricalAnchor(lon: 101.96, lat: 30.05, provinceName: "康定", weight: 1.06),
+                ],
+                rulerName: "刘湘", rulerTitle: "第七战区司令长官",
+                rulerMilitary: 84, rulerAdmin: 80, rulerDiplo: 78, rulerCharisma: 86,
+                rulerTraits: ["BattleHardened", "Brave", "Veteran"]
+            ),
+            HistoricalNationSpec(
+                id: "yunnan", name: "云南地方", shortName: "滇", color: "#6A8E4E",
+                culture: "chinese", religion: "confucian", polity: "Republic", style: "junta",
+                capitalLon: 102.71, capitalLat: 25.04, capitalName: "昆明",
+                anchors: [
+                    HistoricalAnchor(lon: 100.23, lat: 25.60, provinceName: "大理", weight: 1.18),
+                    HistoricalAnchor(lon: 99.16, lat: 25.11, provinceName: "保山", weight: 1.15),
+                ],
+                rulerName: "龙云", rulerTitle: "云南省主席",
+                rulerMilitary: 83, rulerAdmin: 82, rulerDiplo: 80, rulerCharisma: 84,
+                rulerTraits: ["BattleHardened", "Veteran", "Stubborn"]
+            ),
+            HistoricalNationSpec(
+                id: "ma_clique", name: "甘宁青马氏", shortName: "马", color: "#A85632",
+                culture: "chinese", religion: "islam", polity: "Republic", style: "junta",
+                capitalLon: 103.83, capitalLat: 36.06, capitalName: "兰州",
+                anchors: [
+                    HistoricalAnchor(lon: 101.78, lat: 36.62, provinceName: "西宁", weight: 1.22),
+                    HistoricalAnchor(lon: 106.27, lat: 38.47, provinceName: "银川", weight: 1.15),
+                    HistoricalAnchor(lon: 98.49, lat: 39.73, provinceName: "酒泉", weight: 1.26),
+                ],
+                rulerName: "马步芳", rulerTitle: "青海省主席",
+                rulerMilitary: 82, rulerAdmin: 74, rulerDiplo: 72, rulerCharisma: 76,
+                rulerTraits: ["BattleHardened", "IronFist"]
+            ),
+            HistoricalNationSpec(
+                id: "xinjiang", name: "新疆地方", shortName: "新", color: "#8E5A9E",
+                culture: "chinese", religion: "islam", polity: "Republic", style: "junta",
+                capitalLon: 87.62, capitalLat: 43.82, capitalName: "迪化",
+                anchors: [
+                    HistoricalAnchor(lon: 75.99, lat: 39.47, provinceName: "喀什", weight: 1.35),
+                    HistoricalAnchor(lon: 81.33, lat: 43.92, provinceName: "伊犁", weight: 1.25),
+                    HistoricalAnchor(lon: 93.51, lat: 42.82, provinceName: "哈密", weight: 1.25),
+                ],
+                rulerName: "盛世才", rulerTitle: "新疆边防督办",
+                rulerMilitary: 76, rulerAdmin: 78, rulerDiplo: 76, rulerCharisma: 72,
+                rulerTraits: ["Paranoid", "Administrator", "Stubborn"]
+            ),
+            HistoricalNationSpec(
+                id: "tibet", name: "西藏地方政府", shortName: "藏", color: "#55828B",
+                culture: "tibetan", religion: "tantric", polity: "Theocracy", style: "lamaism",
+                capitalLon: 91.13, capitalLat: 29.65, capitalName: "拉萨",
+                anchors: [
+                    HistoricalAnchor(lon: 88.88, lat: 29.27, provinceName: "日喀则", weight: 1.32),
+                    HistoricalAnchor(lon: 94.36, lat: 29.65, provinceName: "林芝", weight: 1.25),
+                    HistoricalAnchor(lon: 97.17, lat: 31.14, provinceName: "昌都", weight: 1.20),
+                    HistoricalAnchor(lon: 80.10, lat: 32.50, provinceName: "阿里", weight: 1.35),
+                ],
+                rulerName: "热振呼图克图", rulerTitle: "西藏摄政",
+                rulerMilitary: 60, rulerAdmin: 76, rulerDiplo: 76, rulerCharisma: 82,
+                rulerTraits: ["Patient", "Just"]
+            ),
+            HistoricalNationSpec(
+                id: "uk_hk", name: "英属香港", shortName: "港", color: "#D65A5A",
+                culture: "english", religion: "protestant", polity: "Republic", style: "protectorate",
+                capitalLon: 114.22, capitalLat: 22.34, capitalName: "香港",
+                anchors: [],
+                rulerName: "郝德杰", rulerTitle: "香港总督",
+                rulerMilitary: 68, rulerAdmin: 82, rulerDiplo: 80, rulerCharisma: 76,
+                rulerTraits: ["Financier", "Administrator"]
+            ),
+            HistoricalNationSpec(
+                id: "portugal_macau", name: "葡属澳门", shortName: "澳", color: "#3A7D5C",
+                culture: "portuguese", religion: "catholic", polity: "Republic", style: "protectorate",
+                capitalLon: 113.48, capitalLat: 22.12, capitalName: "澳门",
+                anchors: [],
+                rulerName: "巴波沙", rulerTitle: "澳门总督",
+                rulerMilitary: 58, rulerAdmin: 74, rulerDiplo: 78, rulerCharisma: 70,
+                rulerTraits: ["Patient", "Diplomatic"]
+            ),
+            HistoricalNationSpec(
+                id: "uk_india", name: "英属印缅", shortName: "英印", color: "#C95252",
+                culture: "english", religion: "hinduism", polity: "Republic", style: "protectorate",
+                capitalLon: 77.21, capitalLat: 28.61, capitalName: "新德里",
+                anchors: [
+                    HistoricalAnchor(lon: 88.36, lat: 22.57, provinceName: "加尔各答", weight: 1.08),
+                    HistoricalAnchor(lon: 96.08, lat: 21.95, provinceName: "曼德勒", weight: 1.04),
+                    HistoricalAnchor(lon: 96.16, lat: 16.84, provinceName: "仰光", weight: 1.02),
+                    HistoricalAnchor(lon: 74.35, lat: 31.55, provinceName: "拉合尔", weight: 1.12),
+                ],
+                rulerName: "林利思戈勋爵", rulerTitle: "印度总督",
+                rulerMilitary: 78, rulerAdmin: 84, rulerDiplo: 82, rulerCharisma: 78,
+                rulerTraits: ["Administrator", "Financier"]
+            ),
+            HistoricalNationSpec(
+                id: "indochina", name: "法属印度支那", shortName: "印支", color: "#4A74B4",
+                culture: "vietnamese", religion: "catholic", polity: "Republic", style: "protectorate",
+                capitalLon: 105.84, capitalLat: 21.03, capitalName: "河内",
+                anchors: [
+                    HistoricalAnchor(lon: 102.63, lat: 17.97, provinceName: "万象", weight: 1.12),
+                    HistoricalAnchor(lon: 107.59, lat: 16.46, provinceName: "顺化", weight: 1.06),
+                ],
+                rulerName: "儒勒·布雷维耶", rulerTitle: "印支总督",
+                rulerMilitary: 66, rulerAdmin: 76, rulerDiplo: 74, rulerCharisma: 70,
+                rulerTraits: ["Administrator", "Patient"]
+            ),
+            HistoricalNationSpec(
+                id: "ussr_fe", name: "苏联", shortName: "苏", color: "#9B1C1C",
+                culture: "slavic", religion: "orthodox", polity: "Republic", style: "communist",
+                capitalLon: 131.90, capitalLat: 43.12, capitalName: "海参崴",
+                anchors: [
+                    HistoricalAnchor(lon: 135.10, lat: 48.50, provinceName: "伯力", weight: 1.40),
+                    HistoricalAnchor(lon: 113.50, lat: 52.00, provinceName: "赤塔", weight: 1.60),
+                    HistoricalAnchor(lon: 104.30, lat: 52.30, provinceName: "伊尔库茨克", weight: 1.60),
+                ],
+                rulerName: "约瑟夫·斯大林", rulerTitle: "最高领袖",
+                rulerMilitary: 90, rulerAdmin: 88, rulerDiplo: 82, rulerCharisma: 86,
+                rulerTraits: ["IronFist", "BattleHardened", "Strategist"]
+            ),
+            HistoricalNationSpec(
+                id: "mongolia", name: "蒙古人民共和国", shortName: "蒙", color: "#B7950B",
+                culture: "mongol", religion: "buddhism", polity: "Republic", style: "communist",
+                capitalLon: 106.91, capitalLat: 47.92, capitalName: "乌兰巴托",
+                anchors: [
+                    HistoricalAnchor(lon: 91.64, lat: 48.00, provinceName: "科布多", weight: 1.40),
+                    HistoricalAnchor(lon: 114.50, lat: 48.07, provinceName: "巴彦图门", weight: 1.40),
+                ],
+                rulerName: "霍尔洛·乔巴山", rulerTitle: "大元帅",
+                rulerMilitary: 78, rulerAdmin: 78, rulerDiplo: 76, rulerCharisma: 78,
+                rulerTraits: ["IronFist", "Veteran"]
+            ),
+        ],
+        openingWars: [
+            HistoricalWarSpec(attackerId: "japan", defenderId: "roc", casusBelli: "七七卢沟桥事变 · 全民族抗战"),
+        ],
+        openingAlliances: [
+            HistoricalAllianceSpec(name: "抗日民族统一战线", memberIds: ["roc", "cpc", "shanxi", "shandong", "guangxi", "sichuan", "yunnan", "ma_clique"]),
+            HistoricalAllianceSpec(name: "苏蒙互助协定", memberIds: ["ussr_fe", "mongolia"]),
+        ],
+        openingVassals: [
+            HistoricalVassalSpec(overlordId: "japan", vassalId: "manchukuo", tributeRate: 0.20),
+            HistoricalVassalSpec(overlordId: "japan", vassalId: "mengjiang", tributeRate: 0.18),
+        ],
+        tags: ["民国", "全面抗战", "统一战线", "两栖登陆", "19势力精绘"],
+        rebelMode: "historical",
+        eraOverride: "ww2"
+    )
 
     // 剧本 17：春秋争霸 · 城濮之战（公元前 632 年 · 华夏精图 · 10 国）
     private static let chunqiu632BCE = HistoricalScenario(

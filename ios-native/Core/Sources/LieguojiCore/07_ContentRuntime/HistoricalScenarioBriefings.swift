@@ -27,6 +27,17 @@ extension HistoricalScenarios {
     private static let briefingsById: [String: ScenarioBriefing] = {
         let items: [ScenarioBriefing] = [
             ScenarioBriefing(
+                scenarioId: "china_1937",
+                preface: "1937年7月7日宛平枪响，全民族抗日统一战线正式铸就！平津、淞沪、太原、徐州、武汉与东南沿海烽火齐燃，日本联合舰队与多路派遣军步步紧逼。",
+                keyFocus: "全民族统一战线 · 日军多路两栖登陆（沪/青/厦/粤/港） · 伪满宗藩零飞地 · 持久抗战",
+                difficultyStars: 4,
+                recommended: [
+                    RecommendedFaction(id: "roc", name: "中华民国国民政府", tag: "正面主力", difficulty: 4, tip: "统率各战区与地方援军抗击多路海陆攻势，收复失地自动归还法理主权"),
+                    RecommendedFaction(id: "cpc", name: "陕甘宁边区", tag: "敌后纵队", difficulty: 4, tip: "八路军东渡黄河协同晋绥作战，开辟敌后根据地持续消耗日军"),
+                    RecommendedFaction(id: "japan", name: "大日本帝国", tag: "海陆钳击", difficulty: 3, tip: "发挥联合舰队制海优势抢夺上海、青岛、广州等良港建立补给桥头堡"),
+                ]
+            ),
+            ScenarioBriefing(
                 scenarioId: "china_1931",
                 preface: "九一八柳条湖炮声打破民国脆弱平衡，十四年浴血抗战从局部抵御走向全民族觉醒。",
                 keyFocus: "东北沦陷门控 · 淞沪保卫战 · 迁厂重庆 · 敌后游击破袭",

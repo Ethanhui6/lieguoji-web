@@ -210,9 +210,10 @@ struct ArmySheet: View {
                         } label: {
                             InkIcon(glyph: .locate, size: 18, weight: 1.8, accent: Theme.seal.opacity(0.24))
                                 .foregroundStyle(Theme.seal)
-                                .frame(width: 40, height: 40)
+                                .frame(width: 44, height: 44)
                                 .background(Theme.paper2.opacity(0.92), in: Circle())
                                 .overlay(Circle().stroke(Theme.seal.opacity(0.32), lineWidth: 0.9))
+                                .contentShape(Circle())
                         }
                         .buttonStyle(PressStyle()).accessibilityLabel("定位")
                         if inSidePanel, !hasBackBar, let close = sidePanelClose {
@@ -230,7 +231,7 @@ struct ArmySheet: View {
                         StatTile(label: "兵力", value: Names.wan(a.troops)),
                         StatTile(label: "士气", value: "\(moraleClamped)", fraction: Double(moraleClamped) / 100.0, warn: moraleClamped < 30),
                         StatTile(label: isModernEra ? "补给" : "粮草", value: "\(supplyClamped)", fraction: Double(supplyClamped) / 100.0, warn: supplyClamped <= 10),
-                    ])
+                    ], showBottomRule: false)
 
                     // 3. 顶置三页签：军令调度 / 整编队伍（一触直达！） / 履历战绩
                     ChipPicker(items: Tab.allCases.map { ($0, $0.rawValue) }, selection: $tab)
@@ -311,7 +312,7 @@ struct ArmySheet: View {
         // 状态、行军路线、补给粮道与当令节气综合战备卡
         let curSeason = WorldSeason.of(month: model.state?.date.month ?? 4)
         let supplyState: (text: String, color: Color) = a.supplies <= 15 ? ("断粮危殆（非战斗减员）", Theme.seal)
-            : a.supplies <= 45 ? ("粮草吃紧（宜回师补给）", Color(red: 0.72, green: 0.45, blue: 0.15))
+            : a.supplies <= 45 ? ("粮草吃紧（宜回师补给）", Theme.gold)
             : ("粮道充盈", Theme.jade)
         let readiness: (text: String, color: Color) = {
             if a.morale >= 85 && a.supplies >= 70 && a.troops >= 4000 { return ("锐气鼎盛", Theme.jade) }
@@ -326,8 +327,12 @@ struct ArmySheet: View {
                     Text(map.meta.provinces.indices.contains(a.province) ? map.meta.provinces[a.province].name : "途中")
                         .font(Theme.body).foregroundStyle(Theme.ink)
                     if let d = a.destination, d >= 0, d < map.meta.provinces.count {
-                        InkIcon(glyph: .chevronRight, size: 11, weight: 1.7).foregroundStyle(Theme.ink2)
-                        Text(map.meta.provinces[d].name).font(Theme.body).foregroundStyle(Theme.seal)
+                        if d != a.province {
+                            InkIcon(glyph: .chevronRight, size: 11, weight: 1.7).foregroundStyle(Theme.ink2)
+                            Text(map.meta.provinces[d].name).font(Theme.body).foregroundStyle(Theme.seal)
+                        } else if a.travel == "moving" {
+                            Text("本州调动").font(Theme.caption).foregroundStyle(Theme.ink2)
+                        }
                     }
                     Spacer(minLength: 4)
                     Text(ArmyRow.command(a)).font(Theme.caption).foregroundStyle(Theme.ink2)
@@ -343,7 +348,7 @@ struct ArmySheet: View {
                     PaperTag(text: readiness.text, color: readiness.color, size: 11)
                     Text(supplyState.text).font(Theme.caption).foregroundStyle(supplyState.color)
                     Spacer(minLength: 4)
-                    PaperTag(text: curSeason.fullName, color: curSeason == .winter ? Color(red: 0.24, green: 0.44, blue: 0.62) : curSeason == .autumn ? Color(red: 0.74, green: 0.42, blue: 0.12) : Theme.jade, size: 11)
+                    PaperTag(text: curSeason.fullName, color: curSeason == .winter ? Theme.ink2 : curSeason == .autumn ? Theme.gold : Theme.jade, size: 11)
                 }
                 if let tier = a.equipTier, tier >= 1 {
                     let eff = a.effectivePower ?? Double(a.troops)

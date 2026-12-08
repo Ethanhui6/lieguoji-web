@@ -187,7 +187,7 @@ struct EditorAllianceTab: View {
                             editorToolButton("解散同盟", glyph: .trash, destructive: true) { Task { say(await model.edit("disbandAlliance", ["i": a.id]), "同盟已解散"); open = nil; await reload() } }
                         }
                     } else {
-                        Button { open = a.id; name = a.name; color = a.color.isEmpty ? .gray : Names.color(a.color) } label: {
+                        Button { open = a.id; name = a.name; color = a.color.isEmpty ? Theme.ink2 : Names.color(a.color) } label: {
                             HStack {
                                 Text("\(a.members.count) 国\(a.unbreakable ? " · 铁盟" : "")").font(Theme.body).foregroundStyle(Theme.ink2).monospacedDigit()
                                 Spacer()

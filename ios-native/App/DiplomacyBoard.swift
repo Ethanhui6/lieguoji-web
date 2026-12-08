@@ -59,7 +59,7 @@ struct DiplomacyBoard: View {
 
     private func relations(_ info: DiplomacyOverview) -> [Relation] {
         var rows = [Int: Relation]()
-        let warmGold = Color(red: 0.66, green: 0.46, blue: 0.14)
+        let warmGold = Theme.gold
         func add(_ n: Int, _ text: String, _ color: Color, rank: Int, note: String = "", war: Bool = false, treaty: Bool = false) {
             guard n != nation, n >= 0, n < state.nations.count, state.nations[n].alive else { return }
             var r = rows[n] ?? Relation(id: n)
@@ -117,7 +117,7 @@ struct DiplomacyBoard: View {
     }
 
     var body: some View {
-        let warmGold = Color(red: 0.66, green: 0.46, blue: 0.14)
+        let warmGold = Theme.gold
         LazyVStack(alignment: .leading, spacing: 14) {
             // 1. 集成「切换观察国」的鸿胪邦交态势卡（统一 Group2 卡片语言与手绘图标）
             Group2 {
@@ -378,7 +378,7 @@ private struct RelationRow: View {
     }
 
     var body: some View {
-        let warmGold = Color(red: 0.66, green: 0.46, blue: 0.14)
+        let warmGold = Theme.gold
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Button(action: toggleExpand) {
@@ -390,7 +390,9 @@ private struct RelationRow: View {
                                 if let op = relation.opinion {
                                     PaperTag(text: "\(op.stance) \(op.score > 0 ? "+" : "")\(op.score)", color: stanceColor, size: 11)
                                 }
-                                ForEach(relation.tags.prefix(2)) { t in PaperTag(text: t.text, color: t.color, size: 11) }
+                                let stanceText = relation.opinion?.stance
+                                let dedupTags = relation.tags.filter { $0.text != stanceText }
+                                ForEach(dedupTags.prefix(2)) { t in PaperTag(text: t.text, color: t.color, size: 11) }
                             }
                             if let op = relation.opinion {
                                 OpinionGauge(score: op.score, height: 5).frame(maxWidth: 165)

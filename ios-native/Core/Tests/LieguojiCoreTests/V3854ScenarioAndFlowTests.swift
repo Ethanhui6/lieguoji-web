@@ -244,5 +244,13 @@ final class V3854ScenarioAndFlowTests: XCTestCase {
         let hkId = try XCTUnwrap(HistoricalEvents.nationId(r46, specId: "uk_1946"))
         let hkProvs = r46.world.provinces.asArray.filter { $0.controller.optionalString == hkId }
         XCTAssertLessThanOrEqual(hkProvs.count, 3, "1946 解放战争英属香港不得越界吞并大片广东，实际=\(hkProvs.count)州")
+        let badEuropeanHK: Set<String> = ["伦敦", "都柏林", "尼科西亚", "曼彻斯特", "利物浦", "贝尔法斯特", "爱丁堡", "伯明翰"]
+        for prov in hkProvs {
+            let nm = prov.name.optionalString ?? ""
+            XCTAssertFalse(badEuropeanHK.contains(nm), "v38.9.5: uk_1946 英属香港不得错配英伦/塞浦路斯地名，实际=\(nm)")
+        }
+        // v38.9.5：核验清理核心缓存时关系索引同步安全重置
+        Wars.clearCoreCache()
+        _ = Wars.relation(r46, hkId, hkId)
     }
 }

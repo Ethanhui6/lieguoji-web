@@ -131,7 +131,7 @@ struct BrushReveal: ViewModifier {
     func body(content: Content) -> some View {
         content.mask(alignment: .leading) {
             GeometryReader { g in
-                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: max(0, progress - 0.15)), .init(color: .clear, location: progress)],
+                LinearGradient(stops: [.init(color: Theme.ink, location: 0), .init(color: Theme.ink, location: max(0, progress - 0.15)), .init(color: .clear, location: progress)],
                                startPoint: .leading, endPoint: .trailing)
                     .frame(width: g.size.width * 1.2, height: g.size.height).offset(x: -g.size.width * 0.1)
             }

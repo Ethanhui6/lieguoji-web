@@ -2849,8 +2849,8 @@ struct NationSheet: View {
                     ("territory", "疆土"),
                     ("history", "史册"),
                     ("custom", "定制"),
-                ], selection: $governSub)
-                .padding(.horizontal, 16)
+                ], selection: $governSub, style: .pill)
+                .padding(.horizontal, Theme.Layout.pageInset)
                 switch governSub {
                 case "territory":
                     NationTerritoryTab(

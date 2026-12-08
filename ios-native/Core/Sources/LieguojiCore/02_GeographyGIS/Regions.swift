@@ -596,12 +596,14 @@ public enum Regions {
         }
         let totalActiveFaces = nationFaceCount.values.reduce(0, +)
         let avgFacesPerProv = max(4.0, Double(totalActiveFaces) / Double(max(1, requestedTotal)))
+        // v38.9.5：按网格密度同比缩放袖珍飞地阈值（20K=28 保持逐位兼容，60K≈84，120K≈168），防止香港/直布罗陀/澳门等高精下被切碎
+        let enclaveFaceLimit = max(28, Int((28.0 * max(1.0, Double(d.points.count) / 20_000.0)).rounded()))
         var nationProvCap = [Int: Int](minimumCapacity: activeOwners.count)
         for o in activeOwners {
             let fc = nationFaceCount[o] ?? 1
             let floorM = targetPerNation[o] ?? 1
-            if fc <= 28 {
-                // v38.8.2：袖珍城邦/港口飞地（如 1946 英属香港等 ≤16 格飞地）防止因 sqrt 权重与高人口密度被切碎为十余个单三角微州
+            if fc <= enclaveFaceLimit {
+                // v38.8.2：袖珍城邦/港口飞地（如 1946 英属香港等）防止因 sqrt 权重与高人口密度被切碎为十余个单三角微州
                 let sensible = max(1, Int((Double(fc) / max(5.0, avgFacesPerProv * 0.25)).rounded(.up)))
                 nationProvCap[o] = min(fc, max(floorM, min(3, sensible)))
             } else {

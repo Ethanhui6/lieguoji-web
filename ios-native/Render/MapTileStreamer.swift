@@ -23,6 +23,7 @@ final class MapTileStreamer: @unchecked Sendable {
 
     private struct TileArchive {
         let region: String
+        let version: UInt32
         var maxZoom: Int
         let tileSize: Int
         var records: [UInt64: TileRecord] // key: (z << 32) | (x << 16) | y
@@ -92,8 +93,14 @@ final class MapTileStreamer: @unchecked Sendable {
     }
 
     /// 扫描并挂载 `HotPackManager.rootURL/ReliefTiles/` 下全部 `.lgtr` 真实卫星地貌瓦片包（只读头部索引，耗时 < 2ms）。
-    /// `excludedRegions` 用于剔除经纬度画幅升级后与当前底图错位的旧版瓦片（如 v9 版 china / east_asia_japan）。
-    func mountDirectory(_ dirURL: URL, excludedRegions: Set<String> = []) {
+    /// - `excludedRegions`：无条件屏蔽的地理分区。
+    /// - `excludedV1Regions`：仅屏蔽缺少内嵌经纬度头部的旧版 `LGTR v1` 瓦片（如 `v38.5.0` 扩界前烘焙的 `china` / `east_asia_japan`）；
+    ///   重烘为携带经纬度画幅的 `LGTR v2` 并通过 `HistoricalRegion` 边界校验后自动放行，杜绝重影漂移。
+    func mountDirectory(
+        _ dirURL: URL,
+        excludedRegions: Set<String> = [],
+        excludedV1Regions: Set<String> = []
+    ) {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(at: dirURL, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]) else {
             return
@@ -104,14 +111,25 @@ final class MapTileStreamer: @unchecked Sendable {
         for url in files where url.pathExtension.lowercased() == "lgtr" {
             if let arch = Self.parseHeader(url: url) {
                 if excludedRegions.contains(arch.region) { continue }
+                if arch.version == 1 && excludedV1Regions.contains(arch.region) { continue }
                 if var existing = parsed[arch.region] {
-                    existing.maxZoom = max(existing.maxZoom, arch.maxZoom)
-                    for (k, v) in arch.records { existing.records[k] = v }
-                    parsed[arch.region] = existing
+                    if arch.version > existing.version {
+                        // 高版本带边界校验的 v2 瓦片直接取代同区旧 v1，避免混拼错位
+                        tilesSum -= existing.records.count
+                        parsed[arch.region] = arch
+                        tilesSum += arch.records.count
+                    } else if arch.version == existing.version {
+                        existing.maxZoom = max(existing.maxZoom, arch.maxZoom)
+                        for (k, v) in arch.records { existing.records[k] = v }
+                        parsed[arch.region] = existing
+                        tilesSum += arch.records.count
+                    } else {
+                        continue
+                    }
                 } else {
                     parsed[arch.region] = arch
+                    tilesSum += arch.records.count
                 }
-                tilesSum += arch.records.count
                 if let sz = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
                     bytesSum += Int64(sz)
                 }
@@ -143,6 +161,21 @@ final class MapTileStreamer: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return archives[region] != nil
+    }
+
+    func unmountAll() {
+        lock.lock()
+        archives.removeAll()
+        regionIds.removeAll()
+        totalArchiveBytes = 0
+        totalTileCount = 0
+        textures.removeAll()
+        lruStamps.removeAll()
+        lruClock = 0
+        inflight.removeAll()
+        cachedLoader = nil
+        cachedLoaderDeviceID = nil
+        lock.unlock()
     }
 
     func clearGPUCache() {
@@ -329,21 +362,58 @@ final class MapTileStreamer: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// 解析 `.lgtr` 索引瓦片包头部：`"LGTR"` + version(u32) + maxZoom(u16) + tileSize(u16) + regionLen(u8) + regionUTF8 + count(u32) + count × (z:u8, x:u16, y:u16, offset:u64, length:u32)
+    @inline(__always)
+    private static func readDoubleLE(_ bytes: [UInt8], at offset: Int) -> Double {
+        var bits: UInt64 = 0
+        for k in 0..<8 { bits |= UInt64(bytes[offset + k]) << UInt64(k * 8) }
+        return Double(bitPattern: bits)
+    }
+
+    /// 解析 `.lgtr` 索引瓦片包头部：
+    /// - v1：`"LGTR"` + version(u32=1) + maxZoom(u16) + tileSize(u16) + regionLen(u8) + regionUTF8 + count(u32) + records
+    /// - v2：`"LGTR"` + version(u32=2) + maxZoom(u16) + tileSize(u16) + lonMin/lonMax/latMin/latMax/pad(5×f64) + regionLen(u8) + regionUTF8 + count(u32) + records
+    ///   v2 会与 `HistoricalRegion` 当前权威画幅严格核对（经纬度误差 ≤ 0.05°、边距 ≤ 0.005），不符即拒载，杜绝底图重影。
     private static func parseHeader(url: URL) -> TileArchive? {
         guard let fh = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? fh.close() }
-        guard let head = try? fh.read(upToCount: 64), head.count >= 16 else { return nil }
+        guard let head = try? fh.read(upToCount: 112), head.count >= 18 else { return nil }
         let hb = [UInt8](head)
         guard hb[0] == 0x4C, hb[1] == 0x47, hb[2] == 0x54, hb[3] == 0x52 else { return nil } // "LGTR"
         let version = UInt32(hb[4]) | (UInt32(hb[5]) << 8) | (UInt32(hb[6]) << 16) | (UInt32(hb[7]) << 24)
-        guard version == 1 else { return nil }
+        guard version == 1 || version == 2 else { return nil }
         let maxZoom = max(0, min(10, Int(UInt16(hb[8]) | (UInt16(hb[9]) << 8))))
         let tileSize = max(64, min(4096, Int(UInt16(hb[10]) | (UInt16(hb[11]) << 8))))
-        let rLen = Int(hb[12])
-        guard rLen > 0, 13 + rLen + 4 <= hb.count else { return nil }
-        let region = String(decoding: hb[13..<(13 + rLen)], as: UTF8.self)
-        let cntOff = 13 + rLen
+        let regionLenOffset: Int
+        let embeddedBounds: (lonMin: Double, lonMax: Double, latMin: Double, latMax: Double, pad: Double)?
+        if version == 2 {
+            guard hb.count >= 58 else { return nil }
+            embeddedBounds = (
+                lonMin: readDoubleLE(hb, at: 12),
+                lonMax: readDoubleLE(hb, at: 20),
+                latMin: readDoubleLE(hb, at: 28),
+                latMax: readDoubleLE(hb, at: 36),
+                pad: readDoubleLE(hb, at: 44)
+            )
+            regionLenOffset = 52
+        } else {
+            embeddedBounds = nil
+            regionLenOffset = 12
+        }
+        let rLen = Int(hb[regionLenOffset])
+        let regionStart = regionLenOffset + 1
+        guard rLen > 0, rLen <= 40, regionStart + rLen + 4 <= hb.count else { return nil }
+        let region = String(decoding: hb[regionStart..<(regionStart + rLen)], as: UTF8.self)
+        if let b = embeddedBounds, let reg = HistoricalRegion(rawValue: region), reg != .custom {
+            guard b.lonMin.isFinite, b.lonMax.isFinite, b.latMin.isFinite, b.latMax.isFinite, b.pad.isFinite,
+                  abs(b.lonMin - reg.lonMin) <= 0.05,
+                  abs(b.lonMax - reg.lonMax) <= 0.05,
+                  abs(b.latMin - reg.latMin) <= 0.05,
+                  abs(b.latMax - reg.latMax) <= 0.05,
+                  abs(b.pad - reg.pad) <= 0.005 else {
+                return nil
+            }
+        }
+        let cntOff = regionStart + rLen
         let count = Int(UInt32(hb[cntOff]) | (UInt32(hb[cntOff + 1]) << 8) | (UInt32(hb[cntOff + 2]) << 16) | (UInt32(hb[cntOff + 3]) << 24))
         guard count > 0, count <= 100_000 else { return nil }
         let tableOffset = UInt64(cntOff + 4)
@@ -364,7 +434,7 @@ final class MapTileStreamer: @unchecked Sendable {
                 let len = UInt32(tb[p + 13]) | (UInt32(tb[p + 14]) << 8) | (UInt32(tb[p + 15]) << 16) | (UInt32(tb[p + 16]) << 24)
                 records[tileKey(z: z, x: x, y: y)] = TileRecord(z: z, x: x, y: y, offset: off, length: len, url: url)
             }
-            return TileArchive(region: region, maxZoom: maxZoom, tileSize: tileSize, records: records)
+            return TileArchive(region: region, version: version, maxZoom: maxZoom, tileSize: tileSize, records: records)
         } catch {
             return nil
         }

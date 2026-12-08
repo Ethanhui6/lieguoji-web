@@ -4,37 +4,80 @@ import UniformTypeIdentifiers
 import LieguojiCore
 
 struct ChipPicker<T: Hashable>: View {
+    enum Style {
+        case underline
+        case pill
+    }
     let items: [(T, String)]
     @Binding var selection: T
+    var style: Style = .underline
     @Namespace private var pill
     var body: some View {
-        let useScroll = items.count > 5 || (items.count == 5 && items.contains { $0.1.count > 4 })
-        VStack(spacing: 0) {
-            if useScroll {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 20) {
-                            ForEach(items.indices, id: \.self) { i in
-                                chip(items[i], segmented: false)
-                                    .id(items[i].0)
-                            }
-                        }
-                        .padding(.horizontal, 2)
-                    }
-                    .onAppear { proxy.scrollTo(selection, anchor: .center) }
-                    .onChange(of: selection) { _, next in
-                        withAnimation(Motion.tap) { proxy.scrollTo(next, anchor: .center) }
-                    }
-                }
-            } else {
-                HStack(spacing: 0) {
-                    ForEach(items.indices, id: \.self) { i in
-                        chip(items[i], segmented: true)
-                    }
+        if style == .pill {
+            HStack(spacing: 3) {
+                ForEach(items.indices, id: \.self) { i in
+                    pillChip(items[i])
                 }
             }
-            Rectangle().fill(Theme.hairline).frame(height: 0.75)
+            .padding(3)
+            .background(Theme.wash.opacity(0.72), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+        } else {
+            let useScroll = items.count > 5 || (items.count == 5 && items.contains { $0.1.count > 4 })
+            VStack(spacing: 0) {
+                if useScroll {
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 20) {
+                                ForEach(items.indices, id: \.self) { i in
+                                    chip(items[i], segmented: false)
+                                        .id(items[i].0)
+                                }
+                            }
+                            .padding(.horizontal, 2)
+                        }
+                        .onAppear { proxy.scrollTo(selection, anchor: .center) }
+                        .onChange(of: selection) { _, next in
+                            withAnimation(Motion.tap) { proxy.scrollTo(next, anchor: .center) }
+                        }
+                    }
+                } else {
+                    HStack(spacing: 0) {
+                        ForEach(items.indices, id: \.self) { i in
+                            chip(items[i], segmented: true)
+                        }
+                    }
+                }
+                Rectangle().fill(Theme.hairline).frame(height: 0.75)
+            }
         }
+    }
+    private func pillChip(_ item: (T, String)) -> some View {
+        let on = item.0 == selection
+        return Button {
+            GameFeel.shared.tap()
+            withAnimation(Motion.tap) { selection = item.0 }
+        } label: {
+            Text(item.1)
+                .font(Theme.sans(13.2))
+                .tracking(0.4)
+                .foregroundStyle(on ? Theme.seal : Theme.ink2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+                .padding(.vertical, 6)
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity)
+                .background {
+                    if on {
+                        RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                            .fill(Theme.paperLight)
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
+                            .matchedGeometryEffect(id: "chip-pill", in: pill)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
     private func chip(_ item: (T, String), segmented: Bool) -> some View {
         let on = item.0 == selection
@@ -145,7 +188,7 @@ struct PaperSwitch: View {
                         .fill(Theme.paper2)
                         .frame(width: 24, height: 24)
                         .padding(3)
-                        .shadow(color: Color(red: 0.14, green: 0.10, blue: 0.05).opacity(0.20), radius: 2.5, y: 1.2)
+                        .shadow(color: Theme.ink.opacity(0.20), radius: 2.5, y: 1.2)
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())

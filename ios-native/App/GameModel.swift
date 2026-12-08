@@ -1279,7 +1279,7 @@ import LieguojiCore
         controller.terrainBrush = false; controller.onTerrainStroke = nil; controller.onTerrainStrokeEnd = nil; editor?.releasePaint()
         editor = nil
     }
-    func closeEditor() { detachEditor(); controller.editorMap = nil; controller.mode = .political; phase = .title }
+    func closeEditor() { detachEditor(); controller.editorMap = nil; controller.activeHistoricalRegion = ""; controller.mode = .political; phase = .title }
 
     /// Founds the world on the drawn terrain: the engine runs its climate, rivers, settlement and
     /// opening on these heights; the drawn map stays on screen while it does.
@@ -1757,7 +1757,11 @@ import LieguojiCore
         controller.troopRatios = [:]
         controller.troopBarColors = [:]
         controller.effects = MapEffects()
-        controller.activeHistoricalRegion = options.historicalScenario?.region.rawValue ?? ""
+        if let sc = options.historicalScenario, sc.region != .custom, sc.customHeightsBase64 == nil {
+            controller.activeHistoricalRegion = sc.region.rawValue
+        } else {
+            controller.activeHistoricalRegion = ""
+        }
         activeHistoricalRoute = options.historicalScenario?.historicalRoute ?? "historical"
         activeHistoricalFreedom = (activeHistoricalRoute == "sandbox") ? "sandbox" : "dynamic"
         activeEventControl = options.historicalScenario?.eventControl ?? "historical"
@@ -2079,6 +2083,7 @@ import LieguojiCore
         expressEventToast = nil
         controller.modalOpen = false
         controller.drifting = false
+        controller.activeHistoricalRegion = ""
         worldEpoch &+= 1
         let epoch = worldEpoch
         phase = .generating; failure = nil; generationNote = "正在读取存档"

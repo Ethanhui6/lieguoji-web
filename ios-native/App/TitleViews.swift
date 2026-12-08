@@ -497,7 +497,7 @@ struct TitleView: View {
                 },
                 onDismiss: { directMapChartOpen = false }
             )
-            .presentationDetents([.fraction(0.93), .large])
+            .presentationDetents([.fraction(0.89)])
             .presentationCornerRadius(Theme.Control.cornerSheet)
             .presentationBackground { MemorialPaper() }
             .presentationDragIndicator(.hidden)
@@ -555,7 +555,7 @@ struct TitleView: View {
                 hubTab = "profile"
                 hubOpen = true
             })
-            .presentationDetents([.fraction(0.92)])
+            .presentationDetents([.fraction(0.89)])
             .presentationCornerRadius(Theme.Control.cornerSheet)
             .presentationBackground { MemorialPaper() }
             .presentationDragIndicator(.hidden)
@@ -569,7 +569,7 @@ struct TitleView: View {
                     archive = true
                 }
             })
-            .presentationDetents([.fraction(0.92)])
+            .presentationDetents([.fraction(0.89)])
             .presentationCornerRadius(Theme.Control.cornerSheet)
             .presentationBackground { MemorialPaper() }
             .presentationDragIndicator(.hidden)
@@ -1047,7 +1047,7 @@ struct NewWorldSheet: View {
                 },
                 onDismiss: { showMapChartImport = false }
             )
-            .presentationDetents([.fraction(0.93), .large])
+            .presentationDetents([.fraction(0.89)])
             .presentationCornerRadius(Theme.Control.cornerSheet)
             .presentationBackground { MemorialPaper() }
             .presentationDragIndicator(.hidden)
@@ -2654,41 +2654,39 @@ struct LaunchingBackdropView: View {
                                 }
                                 .frame(maxWidth: cardMaxW)
 
-                                // 2. 真实国界宋韵画框预览（不再糊成 14% 隐形底图！）
+                                // 2. 真实国界宋韵画框预览（v38.9.5：严格按原图比例紧贴裁角，消除左右青绿留边条且零裁切版图）
                                 if let img = backdrop.image {
-                                    ZStack(alignment: .bottomLeading) {
-                                        Theme.seaColor(ocean)
-                                            .frame(maxWidth: cardMaxW)
-                                            .frame(height: isCompactH ? 124 : 184)
-                                        Image(uiImage: img)
-                                            .resizable()
-                                            .interpolation(.high)
-                                            .scaledToFit()
-                                            .frame(maxWidth: cardMaxW)
-                                            .frame(height: isCompactH ? 124 : 184)
-                                            .clipped()
-                                        LinearGradient(
-                                            colors: [.clear, Theme.ink.opacity(0.32)],
-                                            startPoint: .center,
-                                            endPoint: .bottom
-                                        )
-                                        .allowsHitTesting(false)
-                                        Text(backdrop.badge)
-                                            .font(Theme.label)
-                                            .foregroundStyle(Theme.paperLight)
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 4)
-                                            .background(Theme.ink.opacity(0.68), in: Capsule())
-                                            .padding(10)
-                                    }
-                                    .frame(maxWidth: cardMaxW)
-                                    .clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
-                                            .stroke(Theme.gold.opacity(0.55), lineWidth: 1.0)
+                                    let imgAspect = img.size.height > 1 ? (img.size.width / img.size.height) : (16.0 / 9.0)
+                                    Image(uiImage: img)
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .aspectRatio(imgAspect, contentMode: .fit)
+                                        .overlay {
+                                            LinearGradient(
+                                                colors: [.clear, Theme.ink.opacity(0.32)],
+                                                startPoint: .center,
+                                                endPoint: .bottom
+                                            )
                                             .allowsHitTesting(false)
-                                    )
-                                    .shadow(color: Theme.ink.opacity(0.12), radius: 8, y: 3)
+                                        }
+                                        .overlay(alignment: .bottomLeading) {
+                                            Text(backdrop.badge)
+                                                .font(Theme.label)
+                                                .foregroundStyle(Theme.paperLight)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 4)
+                                                .background(Theme.ink.opacity(0.68), in: Capsule())
+                                                .padding(10)
+                                        }
+                                        .background(Theme.seaColor(ocean))
+                                        .clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+                                                .stroke(Theme.gold.opacity(0.55), lineWidth: 1.0)
+                                                .allowsHitTesting(false)
+                                        )
+                                        .shadow(color: Theme.ink.opacity(0.12), radius: 8, y: 3)
+                                        .frame(maxWidth: cardMaxW, maxHeight: isCompactH ? 132 : 210)
                                 } else {
                                     HStack(spacing: 8) {
                                         Rectangle().fill(Theme.goldRim.opacity(0.7)).frame(width: 22, height: 0.75)

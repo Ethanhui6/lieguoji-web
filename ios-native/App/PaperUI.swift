@@ -918,7 +918,7 @@ struct ScrollRod: View {
             RoundedRectangle(cornerRadius: 5, style: .continuous).fill(LinearGradient(colors: [Color(red: 0.42, green: 0.22, blue: 0.12), Color(red: 0.22, green: 0.1, blue: 0.05), Color(red: 0.36, green: 0.18, blue: 0.09)], startPoint: .top, endPoint: .bottom)).frame(height: 14)
             Capsule().fill(LinearGradient(colors: [Color(red: 0.72, green: 0.56, blue: 0.25), Color(red: 0.45, green: 0.32, blue: 0.12)], startPoint: .top, endPoint: .bottom)).frame(width: 14, height: 20)
         }
-        .shadow(color: .black.opacity(0.25), radius: 3, y: 2)
+        .shadow(color: Theme.ink.opacity(0.25), radius: 3, y: 2)
     }
 }
 
@@ -1419,7 +1419,7 @@ private struct PressMenuCard: View {
         .background(MemorialPaper(rules: false, fullBleed: false).clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous)))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.ink.opacity(0.2), lineWidth: 1))
         .overlay(alignment: .top) { Capsule().fill(Theme.seal.opacity(0.7)).frame(width: 40, height: 4).padding(.top, 7) }
-        .shadow(color: .black.opacity(0.24), radius: 22, y: 10)
+        .shadow(color: Theme.ink.opacity(0.24), radius: 22, y: 10)
         .padding(.horizontal, 32)
         // 手势物理（Emil Kowalski /gestures）：下滑 1:1 跟手关闭，上拉橡皮筋阻尼回弹
         .offset(y: dragY)
@@ -1710,7 +1710,7 @@ private struct PaperToastHost: ViewModifier {
                         .padding(.horizontal, 12).padding(.vertical, 9)
                         .background(MemorialPaper(rules: false, fullBleed: false).clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)))
                         .paperCard()
-                        .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
+                        .shadow(color: Theme.ink.opacity(0.2), radius: 10, y: 4)
                         .padding(.horizontal, 28).padding(.top, 10)
                         .id(text)
                         .transition(.move(edge: .top).combined(with: .opacity))

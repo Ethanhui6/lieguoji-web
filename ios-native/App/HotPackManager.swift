@@ -61,6 +61,35 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
 @MainActor final class HotPackManager: ObservableObject {
     static let shared = HotPackManager()
 
+    /// Wave 2（v38.9.5）：当前客户端支持的最高热更包数据结构版本（v7 缺省为 nil 视为 1，v8 预留为 2）。
+    nonisolated static let maxSupportedSchemaVersion = 2
+
+    /// 校验远端热更清单的 `schemaVersion` 与 `minAppVersion`，阻止不兼容的高版本热更包覆盖旧客户端。
+    nonisolated static func isManifestCompatible(_ manifest: HotPackManifest) -> Bool {
+        if let schema = manifest.schemaVersion, schema > maxSupportedSchemaVersion {
+            return false
+        }
+        if let minVer = manifest.minAppVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !minVer.isEmpty {
+            let cur = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.0.0"
+            if compareSemver(cur, minVer) < 0 {
+                return false
+            }
+        }
+        return true
+    }
+
+    nonisolated private static func compareSemver(_ a: String, _ b: String) -> Int {
+        let pa = a.split(separator: ".").map { Int($0) ?? 0 }
+        let pb = b.split(separator: ".").map { Int($0) ?? 0 }
+        let n = max(pa.count, pb.count)
+        for i in 0..<n {
+            let va = i < pa.count ? pa[i] : 0
+            let vb = i < pb.count ? pb[i] : 0
+            if va != vb { return va < vb ? -1 : 1 }
+        }
+        return 0
+    }
+
     /// 持久化热更资源目录（位于 Application Support/LieguojiHotPack，系统永不自动清理，并自动标记不纳入 iCloud 备份）
     nonisolated static var rootURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -611,7 +640,8 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                     guard let (data, resp) = try? await sess.data(for: req),
                           (resp as? HTTPURLResponse)?.statusCode == 200,
                           let decoded = try? JSONDecoder().decode(HotPackManifest.self, from: data),
-                          decoded.ok, !decoded.files.isEmpty else {
+                          decoded.ok, !decoded.files.isEmpty,
+                          Self.isManifestCompatible(decoded) else {
                         return nil
                     }
                     return decoded
@@ -1746,17 +1776,16 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         let encModVer = UserDefaults.standard.integer(forKey: "hotpack.moduleVersion.encyclopedia")
         let allowRelief = (activePackVer >= 9 || reliefModVer >= 9)
         let allowEncyclopedia = (activePackVer >= 10 || encModVer >= 10)
-        // v38.7.0：v38.5.0 起 china 东界扩展至 146.5°E、east_asia_japan 北界扩展至 54.0°N，
-        // 拦截旧版(<13)未重烘的 china/east_asia_japan 卫星浮雕瓦片，杜绝山影漂移错位！
-        let staleReliefRegions: Set<String> = (activePackVer < 13 && reliefModVer < 13)
-            ? ["china", "east_asia_japan"]
-            : []
+        // v38.9.5：v38.5.0 起 china 东界扩至 146.5°E、east_asia_japan 北界扩至 54.0°N，
+        // 而 hotpack-v7（packVersion 7–16）内全部 china / east_asia_japan.lgtr 均为缺少经纬度头部的旧版 LGTR v1（导致 24.7% 海域错位重影）。
+        // 改为无条件拦截这两区的旧版 v1 瓦片（待后续 hotpack-v8 重烘为带画幅校验的 LGTR v2 后自动启用）。
+        let staleV1ReliefRegions: Set<String> = ["china", "east_asia_japan"]
         DispatchQueue.global(qos: .userInitiated).async {
             let tilesDir = root.appendingPathComponent("ReliefTiles", isDirectory: true)
             if allowRelief && fm.fileExists(atPath: tilesDir.path) {
-                MapTileStreamer.shared.mountDirectory(tilesDir, excludedRegions: staleReliefRegions)
+                MapTileStreamer.shared.mountDirectory(tilesDir, excludedV1Regions: staleV1ReliefRegions)
             } else {
-                MapTileStreamer.shared.clearGPUCache()
+                MapTileStreamer.shared.unmountAll()
             }
             let activeTier = NativeHost.selectedResolutionTier
             if let atlasURL = atlasFallback {

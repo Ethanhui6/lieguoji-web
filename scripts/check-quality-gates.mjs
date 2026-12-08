@@ -27,11 +27,11 @@ const MAX_RAW_COLORS = args.has('--strict-colors')
   : rawColorArg
     ? Number.parseInt(rawColorArg.split('=')[1], 10)
     : 0;
-// v38.9.4 棘轮上限（初始化为 v38.9.3 实测存量，只许降不许升，Wave 4 逐步清零）
-const MAX_INLINE_RGB_COLORS = 139;
-const MAX_STANDALONE_SYS_COLORS = 7;
+// v38.9.5 棘轮上限（只许降不许升：standaloneSysColors 与 overDetents 已全站清零，inlineRgb 139→111）
+const MAX_INLINE_RGB_COLORS = 111;
+const MAX_STANDALONE_SYS_COLORS = 0;
 const MAX_SMALL_INTERACTIVE_FRAMES = 319;
-const MAX_OVER_DETENTS = 9;
+const MAX_OVER_DETENTS = 0;
 
 const errors = [];
 const warnings = [];
@@ -497,6 +497,12 @@ function checkSwiftSources() {
       if (rp === 'ios-native/App/LieguojiApp.swift') {
         if (/(?:LaunchOverlayHost|LaunchingBackdropView)\s*\([^)]*\)\s*(?:\.[a-zA-Z0-9_]+\([^)]*\)\s*)*\.ignoresSafeArea\s*\(/m.test(text)) {
           fail('ui-safe-area', `${rp}: 严禁在 LaunchOverlayHost / LaunchingBackdropView 外层调用 .ignoresSafeArea()，否则顶部返回按钮会压入灵动岛/刘海`);
+        }
+      }
+      // v38.9.5 硬门禁：防止旧版无画幅头部的 china / east_asia_japan LGTR v1 错位瓦片重新挂载产生底图重影
+      if (rp === 'ios-native/App/HotPackManager.swift') {
+        if (!text.includes('excludedV1Regions') || !text.includes('"china"') || !text.includes('"east_asia_japan"')) {
+          fail('map-relief-guard', `${rp}: 必须保留 excludedV1Regions 拦截 china / east_asia_japan 旧版 LGTR v1 错位瓦片`);
         }
       }
       const lines = text.split(/\r?\n/);

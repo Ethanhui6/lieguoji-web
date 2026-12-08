@@ -598,10 +598,11 @@ import LieguojiCore
         if undo.count > 40 { undo.removeFirst() }
         redo.removeAll()
         canUndo = !undo.isEmpty; canRedo = false
+        controller.activeHistoricalRegion = ""
     }
 
-    func undoStroke() { guard let prev = undo.popLast() else { return }; redo.append(heights); heights = prev; customProvinceCells = nil; canUndo = !undo.isEmpty; canRedo = true; GameFeel.shared.tap(); measureLand(); recompute() }
-    func redoStroke() { guard let next = redo.popLast() else { return }; undo.append(heights); heights = next; customProvinceCells = nil; canUndo = true; canRedo = !redo.isEmpty; GameFeel.shared.tap(); measureLand(); recompute() }
+    func undoStroke() { guard let prev = undo.popLast() else { return }; redo.append(heights); heights = prev; customProvinceCells = nil; controller.activeHistoricalRegion = ""; canUndo = !undo.isEmpty; canRedo = true; GameFeel.shared.tap(); measureLand(); recompute() }
+    func redoStroke() { guard let next = redo.popLast() else { return }; undo.append(heights); heights = next; customProvinceCells = nil; controller.activeHistoricalRegion = ""; canUndo = true; canRedo = !redo.isEmpty; GameFeel.shared.tap(); measureLand(); recompute() }
 
     // MARK: 一键地形与空白底图
 
@@ -720,6 +721,8 @@ import LieguojiCore
     /// 切换空白底图（纯白海洋 / 纯陆平原 / 单岛起步）。
     func resetToBlank(_ canvas: BaseCanvas) {
         pushTerrainUndo(heights)
+        historicalRegion = .custom
+        activeHistoricalScenario = nil
         let n = inputs.grid.points.count
         switch canvas {
         case .blankOcean:
@@ -758,7 +761,7 @@ import LieguojiCore
         activeHistoricalScenario = nil
         heights = HistoricalBasemaps.generateHeights(region: region, graph: inputs.grid)
         customProvinceCells = nil
-        controller.activeHistoricalRegion = region.rawValue
+        controller.activeHistoricalRegion = (region != .custom) ? region.rawValue : ""
         message = "已铺展真实历史底图：\(region.title)（\(meshTierLabel)）"
         GameFeel.shared.notify(.success)
         measureLand(); recompute()
@@ -782,7 +785,9 @@ import LieguojiCore
         } else {
             customProvinceCells = nil
         }
-        controller.activeHistoricalRegion = scenario.region.rawValue
+        controller.activeHistoricalRegion = (scenario.region != .custom && scenario.customHeightsBase64 == nil)
+            ? scenario.region.rawValue
+            : ""
         message = "已载入剧本「\(scenario.title)」（\(scenario.region.title) · \(scenario.yearDisplayText) · \(meshTierLabel)）"
         GameFeel.shared.notify(.success)
         measureLand(); recompute()
@@ -1526,7 +1531,7 @@ struct EditorView: View {
                 },
                 onDismiss: { importingMapChart = false }
             )
-            .presentationDetents([.fraction(0.93), .large])
+            .presentationDetents([.fraction(0.89)])
             .presentationCornerRadius(Theme.Control.cornerSheet)
             .presentationBackground { MemorialPaper() }
             .presentationDragIndicator(.hidden)
@@ -1561,7 +1566,7 @@ struct EditorView: View {
                 },
                 onDismiss: { publishingWorkshop = false }
             )
-            .presentationDetents([.fraction(0.92)])
+            .presentationDetents([.fraction(0.89)])
             .presentationCornerRadius(Theme.Control.cornerSheet)
             .presentationBackground { MemorialPaper() }
             .presentationDragIndicator(.hidden)

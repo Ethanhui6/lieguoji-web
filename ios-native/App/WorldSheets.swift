@@ -41,7 +41,7 @@ struct NationsSheet: View {
                         .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.line, lineWidth: 0.85))
                         ChipPicker(items: [("power", "综合国力"), ("provinces", "疆土州郡"), ("troops", "常备兵力")], selection: $sortBy)
-                        ChipPicker(items: [(true, "现存"), (false, "全部（含已亡）")], selection: $livingOnly)
+                        ChipPicker(items: [(true, "现存"), (false, "全部（含已亡）")], selection: $livingOnly, style: .pill)
                         if order.isEmpty { Text("没有符合条件的国家").font(Theme.label).foregroundStyle(Theme.ink2) }
                     }.padding(.horizontal, Theme.Layout.pageInset)
                     Group2 {
@@ -608,7 +608,7 @@ struct DiplomacyOverviewView: View {
         .task(id: "\(nation)-\(day / 30)-\(attempt)") { info = await model.diplomacyInfo(nation); failed = info == nil }
     }
     private func name(_ n: Int) -> String { n >= 0 && n < map.meta.nations.count ? map.meta.nations[n].name : "无主" }
-    private func color(_ n: Int) -> Color { n >= 0 && n < map.meta.nations.count ? Names.color(map.meta.nations[n].color) : .gray }
+    private func color(_ n: Int) -> Color { n >= 0 && n < map.meta.nations.count ? Names.color(map.meta.nations[n].color) : Theme.ink2 }
     private func row(_ title: String, _ nations: [Int], empty: String, warn: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(title).font(Theme.body).foregroundStyle(Theme.ink2).frame(width: 44, alignment: .leading)

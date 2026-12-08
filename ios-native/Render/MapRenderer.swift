@@ -188,6 +188,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var troopBadgeColors: [String: RGB] = [:]
     var showTroopBadges = true
     private let landDepthState: MTLDepthStencilState?
+    private let landOnlyDepthState: MTLDepthStencilState?
     private let seaDepthState: MTLDepthStencilState?
     private let noDepthState: MTLDepthStencilState?
     /// 当前激活的真实地理分区（用于流式挂载 HotPack v6 `ReliefTiles/{region}.lgtr` 8K–16K 卫星地貌瓦片）。
@@ -317,6 +318,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let sweepPipeline: MTLRenderPipelineState
         let inkPipes: InkPipelines
         let landDepthState: MTLDepthStencilState?
+        let landOnlyDepthState: MTLDepthStencilState?
         let seaDepthState: MTLDepthStencilState?
         let noDepthState: MTLDepthStencilState?
         let parchment: MTLTexture?
@@ -440,6 +442,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 landDSDesc.depthCompareFunction = .always
                 landDSDesc.isDepthWriteEnabled = true
                 let landDS = device.makeDepthStencilState(descriptor: landDSDesc)
+                let landOnlyDSDesc = MTLDepthStencilDescriptor()
+                landOnlyDSDesc.depthCompareFunction = .equal
+                landOnlyDSDesc.isDepthWriteEnabled = false
+                let landOnlyDS = device.makeDepthStencilState(descriptor: landOnlyDSDesc)
                 let seaDSDesc = MTLDepthStencilDescriptor()
                 seaDSDesc.depthCompareFunction = .less
                 seaDSDesc.isDepthWriteEnabled = false
@@ -568,6 +574,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         recordDescriptor: shouldSerializeArchive ? { recordedDescriptors.append($0) } : nil
                     ),
                     landDepthState: landDS,
+                    landOnlyDepthState: landOnlyDS,
                     seaDepthState: seaDS,
                     noDepthState: noDS,
                     parchment: pTex,
@@ -629,6 +636,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         sweepPipeline = assets.sweepPipeline
         inkPipes = assets.inkPipes
         landDepthState = assets.landDepthState
+        landOnlyDepthState = assets.landOnlyDepthState
         seaDepthState = assets.seaDepthState
         noDepthState = assets.noDepthState
         parchment = assets.parchment
@@ -2666,8 +2674,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 drawLandPass()
             }
 
-            // 2.5. 8K–16K 真实卫星地貌与海深 GPU 瓦片金字塔叠层（v11.0.0 管线与采样器提至循环外单次绑定，消除 16–36 次重复状态切换）
-            if stage >= 0.95 && !activeHistoricalRegion.isEmpty && (display.mapDetail ?? true) {
+            // 2.5. 8K–16K 真实卫星地貌 GPU 瓦片金字塔叠层（v38.9.5：复用 Early-Z 陆地深度严格裁切于实绘陆面内，绝不溢出海域投出重影）
+            if stage >= 1 && canDrawLand && !activeHistoricalRegion.isEmpty && (display.mapDetail ?? true),
+               let landOnlyDepthState {
                 let tiles = MapTileStreamer.shared.visibleTiles(
                     region: activeHistoricalRegion,
                     device: device,
@@ -2677,7 +2686,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     mapHeight: map.height
                 )
                 if !tiles.isEmpty {
-                    u.alpha = isTerrainMode ? 0.56 : (fills == nil ? 0.24 : 0.14)
+                    u.alpha = isTerrainMode ? 0.48 : (fills == nil ? 0.20 : 0.12)
+                    encoder.setDepthStencilState(landOnlyDepthState)
                     encoder.setRenderPipelineState(reliefTilePipeline)
                     encoder.setVertexBytes(&u, length: uniformLength, index: 2)
                     encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
@@ -2688,6 +2698,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         encoder.setFragmentTexture(tile.texture, index: 0)
                         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
                     }
+                    if let noDepthState { encoder.setDepthStencilState(noDepthState) }
                     u.alpha = 1
                 }
             }

@@ -258,6 +258,19 @@ final class HistoricalThumbnailCache {
     }
 }
 
+/// 剧本微缩图画幅修饰：默认 `fixedHeight <= 0` 时严格按 `16:9` 铺满卡片宽（零裁切、零左右青绿留边条）；
+/// 展开「展幅 / 巨幅」时采用显式高度以支持手势缩放细览。
+private struct ScenarioThumbFrameModifier: ViewModifier {
+    let fixedHeight: CGFloat
+    func body(content: Content) -> some View {
+        if fixedHeight > 0 {
+            content.frame(height: fixedHeight)
+        } else {
+            content.aspectRatio(16.0 / 9.0, contentMode: .fit)
+        }
+    }
+}
+
 /// 离主线程渲染并缓存的真实地理微缩舆图（v18.0.0 支持内联缩放拖拽与可变画幅高度）。
 private struct HistoricalScenarioThumb: View {
     let scenario: HistoricalScenario
@@ -278,7 +291,7 @@ private struct HistoricalScenarioThumb: View {
 
     var body: some View {
         ZStack {
-            Color(red: 0.32, green: 0.49, blue: 0.53)
+            Theme.seaColor("warmPaper")
             if let img = image ?? HistoricalThumbnailCache.shared.image(for: cacheKey) {
                 Color.clear
                     .overlay {
@@ -329,7 +342,7 @@ private struct HistoricalScenarioThumb: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: height)
+        .modifier(ScenarioThumbFrameModifier(fixedHeight: height))
         .clipped()
         .overlay(alignment: .bottomTrailing) {
             if interactiveZoom && zoomScale > 1.04 {
@@ -786,7 +799,7 @@ private struct HistoricalScenarioCard: View {
         switch frameTier {
         case 1: return 296
         case 2: return 436
-        default: return expanded ? 248 : 176
+        default: return expanded ? 248 : 0
         }
     }
 
@@ -1482,7 +1495,7 @@ struct PlayerWorkshopBrowserView: View {
     private func localScenarioCard(_ sc: HistoricalScenario) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if inputs != nil {
-                HistoricalScenarioThumb(scenario: sc, inputs: inputs, height: 118)
+                HistoricalScenarioThumb(scenario: sc, inputs: inputs, height: 0)
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -2503,7 +2516,7 @@ private struct HistoricalScenarioFullPreviewSheet: View {
             EditorialDivider(inset: 0)
 
             ZStack {
-                Color(red: 0.32, green: 0.49, blue: 0.53)
+                Theme.seaColor("warmPaper")
                 if let image {
                     Image(uiImage: image)
                         .resizable()

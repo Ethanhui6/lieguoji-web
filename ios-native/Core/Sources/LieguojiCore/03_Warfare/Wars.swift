@@ -34,6 +34,7 @@ public enum Wars {
     static func clearCoreCache() {
         coreCacheLock.lock()
         coreCache = nil
+        relationIndex = (nil, -1, [:])
         coreCacheLock.unlock()
     }
 
@@ -158,12 +159,16 @@ public enum Wars {
         if list.isNull { return nil }
         if a == b { return list.asArray.first { let x = $0.a.asString, y = $0.b.asString; return (x == a || y == a) && (x == b || y == b) } }
         let all = list.asArray
+        let key = pairKey(a, b)
+        coreCacheLock.lock()
         if relationIndex.list !== list || relationIndex.count != all.count {
-            var map = [String: JS]()
+            var map = [String: JS](minimumCapacity: all.count)
             for x in all { let k = pairKey(x.a.asString, x.b.asString); if map[k] == nil { map[k] = x } }
             relationIndex = (list, all.count, map)
         }
-        return relationIndex.map[pairKey(a, b)]
+        let hit = relationIndex.map[key]
+        coreCacheLock.unlock()
+        return hit
     }
     private static var relationIndex: (list: JS?, count: Int, map: [String: JS]) = (nil, -1, [:])
     private static func pairKey(_ a: String, _ b: String) -> String { a < b ? a + "|" + b : b + "|" + a }

@@ -262,7 +262,7 @@ struct SecondaryLabel: View {
 extension View {
     /// 极简温润宣纸悬浮条（回归 4.3 轻盈单层构型：无多余叠框与重渐变，降低离屏合成负担）。
     func glass<S: InsettableShape>(_ shape: S) -> some View {
-        background(shape.fill(Theme.paper.opacity(0.96)).shadow(color: Color(red: 0.14, green: 0.10, blue: 0.05).opacity(0.11), radius: 6, y: 2))
+        background(shape.fill(Theme.paper.opacity(0.96)).shadow(color: Theme.ink.opacity(0.11), radius: 6, y: 2))
             .overlay(shape.strokeBorder(Theme.ink.opacity(0.15), lineWidth: 0.8).allowsHitTesting(false))
     }
 }

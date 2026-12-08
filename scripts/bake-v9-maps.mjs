@@ -457,16 +457,28 @@ function rasterizeRivers(neLines, swiftRivers, frame, W, H, dst) {
     }
   }
 }
-function writeLGTRArchive(regionName, maxZoom, tileSize, records, outPath) {
+function writeLGTRArchive(region, maxZoom, tileSize, records, outPath) {
+  const regionName = typeof region === 'string' ? region : region.name;
+  const hasBounds = typeof region === 'object' && region && Number.isFinite(region.lonMin);
   const rb = Buffer.from(regionName, 'utf8');
-  const headerSize = 4 + 4 + 1 + rb.length + 1 + 2 + 4 + records.length * 17;
+  // LGTR v2：修复旧版 v9 字段错序，并写入 5×float64 画幅边界供 MapTileStreamer 严格核验，杜绝重影漂移
+  const version = hasBounds ? 2 : 1;
+  const boundsBytes = hasBounds ? 40 : 0;
+  const headerSize = 4 + 4 + 2 + 2 + boundsBytes + 1 + rb.length + 4 + records.length * 17;
   const headerBuf = Buffer.alloc(headerSize);
   let o = 0;
   headerBuf.write('LGTR', o, 'ascii'); o += 4;
-  headerBuf.writeUInt32LE(1, o); o += 4;
-  headerBuf[o++] = rb.length; rb.copy(headerBuf, o); o += rb.length;
-  headerBuf[o++] = maxZoom;
+  headerBuf.writeUInt32LE(version, o); o += 4;
+  headerBuf.writeUInt16LE(maxZoom, o); o += 2;
   headerBuf.writeUInt16LE(tileSize, o); o += 2;
+  if (hasBounds) {
+    headerBuf.writeDoubleLE(region.lonMin, o); o += 8;
+    headerBuf.writeDoubleLE(region.lonMax, o); o += 8;
+    headerBuf.writeDoubleLE(region.latMin, o); o += 8;
+    headerBuf.writeDoubleLE(region.latMax, o); o += 8;
+    headerBuf.writeDoubleLE(region.pad, o); o += 8;
+  }
+  headerBuf[o++] = rb.length; rb.copy(headerBuf, o); o += rb.length;
   headerBuf.writeUInt32LE(records.length, o); o += 4;
   let dataOff = BigInt(headerSize);
   for (const t of records) {
@@ -519,7 +531,7 @@ async function writeRegionReliefPyramids(reg, rgbBuf, masterW, masterH) {
     baseTiles = await encodeTileBatch(baseSharp, masterW, masterH, baseTasks, 1280, 720, qBase);
     payload = baseTiles.reduce((s, r) => s + r.data.length, 0);
   }
-  const bBytes = writeLGTRArchive(reg.name, 4, 1280, baseTiles, path.join(OUT_DIR, 'ReliefTiles', `${reg.name}.lgtr`));
+  const bBytes = writeLGTRArchive(reg, 4, 1280, baseTiles, path.join(OUT_DIR, 'ReliefTiles', `${reg.name}.lgtr`));
   console.log(`[LGTR ${reg.name}] z=0..4 (Q${qBase}) -> ${(bBytes / 1048576).toFixed(1)} MB`);
   if (reg.z5Shards > 0) {
     const grid = 32, z5Tasks = [];
@@ -536,7 +548,7 @@ async function writeRegionReliefPyramids(reg, rgbBuf, masterW, masterH) {
         recs = await encodeTileBatch(baseSharp, masterW, masterH, slice, 960, 540, q5);
         bytes = recs.reduce((s, r) => s + r.data.length, 0);
       }
-      const wBytes = writeLGTRArchive(reg.name, 5, 960, recs, path.join(OUT_DIR, 'ReliefTiles', `${reg.name}_z5_${si}.lgtr`));
+      const wBytes = writeLGTRArchive(reg, 5, 960, recs, path.join(OUT_DIR, 'ReliefTiles', `${reg.name}_z5_${si}.lgtr`));
       console.log(`[LGTR ${reg.name}_z5_${si}] z=5 (Q${q5}) -> ${(wBytes / 1048576).toFixed(1)} MB`);
     }
   }

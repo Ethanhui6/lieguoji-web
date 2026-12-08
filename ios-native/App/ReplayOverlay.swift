@@ -1397,7 +1397,7 @@ struct ReplayOverlay: View {
                 .background(MemorialPaper(rules: true, fullBleed: false))
                 .clipShape(shape)
                 .overlay(shape.stroke(Theme.ink.opacity(0.18), lineWidth: 0.85).allowsHitTesting(false))
-                .shadow(color: Color(red: 0.12, green: 0.09, blue: 0.05).opacity(0.22), radius: 16, x: -3, y: 3)
+                .shadow(color: Theme.ink.opacity(0.22), radius: 16, x: -3, y: 3)
                 .padding(.trailing, 8).padding(.vertical, 8)
             }
         }
@@ -1448,7 +1448,7 @@ struct ReplayOverlay: View {
             .frame(maxWidth: 380)
             .background(MemorialPaper(rules: false, fullBleed: false).clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)))
             .paperCard(tint: Theme.jade)
-            .shadow(color: .black.opacity(0.24), radius: 20, y: 8)
+            .shadow(color: Theme.ink.opacity(0.24), radius: 20, y: 8)
             .padding(.horizontal, 28)
         }
     }

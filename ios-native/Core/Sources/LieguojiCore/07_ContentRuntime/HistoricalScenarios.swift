@@ -835,8 +835,8 @@ public enum HistoricalScenarios {
             var bestDist = Double.infinity
             for a in anchorEntries {
                 let d = geoDist(g.lon, g.lat, a.lon, a.lat)
-                // 不同国家仅在极近同城交界（<= 1.1°）才允许借用锚点，防止跨海峡抢占邻国城名
-                if a.nationIndex != own && d > 1.1 { continue }
+                // v38.9.5：收紧跨国锚点借用半径（1.1° → 0.55°），防止跨海峡或邻近飞地（如香港/直布罗陀）抢占他国城名
+                if a.nationIndex != own && d > 0.55 { continue }
                 let adj = a.nationIndex == own ? d : (d + 0.45)
                 if d <= 2.5 && adj < bestDist {
                     bestDist = adj
@@ -918,14 +918,23 @@ public enum HistoricalScenarios {
         func nationISOs(forNationIndex ni: Int) -> Set<String> {
             guard activeSpecs.indices.contains(ni) else { return [] }
             let nid = activeSpecs[ni].id.lowercased()
+            let idTokens = Set(nid.split(separator: "_").map(String.init))
             let cul = activeSpecs[ni].culture.lowercased()
             if nid.contains("germany") || nid.contains("prussia") || nid.contains("bavaria") || nid == "hre" { return ["DE", "AT"] }
             if nid.contains("austria") { return ["AT", "HU", "CZ", "SK", "HR", "SI"] }
             if nid.contains("czech") { return ["CZ", "SK"] }
+            if nid == "jerusalem" { return ["IL", "PS", "JO", "LB", "SY"] }
+            if nid == "france_1894" { return ["VN", "LA", "KH", "FR"] }
+            if nid == "france_crusade" { return ["FR", "SY", "LB", "IL", "PS", "JO", "CY"] }
             if nid.contains("france") { return ["FR", "DZ", "TN", "MA"] }
+            if nid == "uk_1946" { return ["HK", "MO", "CN"] }
+            if nid == "uk_1840" || nid == "uk_1894" { return ["HK", "IN", "PK", "BD", "MM", "MY", "SG", "BN"] }
             if nid == "uk_india" || nid == "uk_burma" { return ["IN", "PK", "BD", "MM", "NP", "BT", "HK"] }
             if nid == "uk_malaya" { return ["MY", "SG", "BN"] }
-            if nid.contains("uk") || nid.contains("brit") || nid.contains("england") { return ["GB", "IE", "CY"] }
+            if nid == "england_crusade" { return ["GB", "IE", "CY", "IL", "PS"] }
+            if idTokens.contains("uk") || nid.contains("brit") || nid.contains("england") {
+                return scenario.region == .world ? ["GB", "IE", "CY", "HK", "SG", "MY"] : ["GB", "IE", "CY"]
+            }
             if nid.contains("ireland") { return ["IE"] }
             if nid.contains("poland") { return ["PL", "LT", "BY", "UA"] }
             if nid.contains("ussr") || nid.contains("russia") { return ["RU", "UA", "BY", "KZ", "GE", "AZ", "AM"] }
@@ -952,7 +961,7 @@ public enum HistoricalScenarios {
             if nid.contains("burma") { return ["MM"] }
             if nid.contains("philippines") { return ["PH"] }
             if nid == "usa_pacific" { return ["PG", "GU", "MP", "AU", "FM", "PW", "SB", "US"] }
-            if nid.contains("usa") { return ["US"] }
+            if idTokens.contains("usa") { return ["US"] }
             if nid.contains("australia") { return ["AU", "NZ", "PG"] }
             if nid.contains("japan") || nid.contains("tokugawa") || isSengokuJapan || cul == "japanese" { return ["JP", "KR", "KP", "TW", "CN"] }
             if nid.contains("korea") || nid.contains("joseon") || nid.contains("silla") || nid.contains("goryeo") || cul == "korean" { return ["KR", "KP"] }

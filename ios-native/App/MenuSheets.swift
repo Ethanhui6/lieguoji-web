@@ -267,7 +267,7 @@ struct MenuSheet: View {
         .sheet(isPresented: $notes) { ReleaseNotesSheet().presentationDetents([.fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).background(MemorialPaper().ignoresSafeArea()).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden) }
         .sheet(isPresented: $authOpen) {
             AuthPortalSheet(platform: platform, onAuthenticated: { hubOpen = true })
-                .presentationDetents([.fraction(0.92)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
+                .presentationDetents([.fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
         }
         .sheet(isPresented: $hubOpen) {
             OnlineHubSheet(platform: platform, model: model, initialTab: "profile", onOpenArchive: {
@@ -276,7 +276,7 @@ struct MenuSheet: View {
                     archive = true
                 }
             })
-            .presentationDetents([.fraction(0.92)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
+            .presentationDetents([.fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
         }
     }
 

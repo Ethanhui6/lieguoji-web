@@ -410,14 +410,17 @@ extension MapRenderer {
         return float4(clamp(rgb, 0.0, 1.0), 1.0);
     }
 
-    // 8K–16K 真实地球卫星地貌与水深瓦片叠层着色器（HotPack v6 ReliefTiles/*.lgtr 流式采样，零全量显存占用）
+    // 8K–16K 真实地球卫星地貌瓦片叠层着色器（v38.9.5：剔除旧版瓦片内预烘蓝色海面/湖泊/旧河道像素，避免与 1:10M 实测矢量河湖叠加成双影）
     fragment float4 reliefTileFragment(SeaOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Uniforms& u [[buffer(2)]]) {
         float3 rgb = t.sample(s, in.uv).rgb;
+        float waterness = smoothstep(0.015, 0.085, rgb.b - rgb.r);
+        float a = clamp(u.alpha, 0.0, 1.0) * (1.0 - waterness);
+        if (a <= 0.004) discard_fragment();
         if (u.lighting > 0.01) {
             float2 mapUV = clamp(in.world / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight)), 0.0, 1.0);
             rgb *= studioLight(mapUV, u.lighting * 0.52);
         }
-        return float4(clamp(rgb, 0.0, 1.0), clamp(u.alpha, 0.0, 1.0));
+        return float4(clamp(rgb, 0.0, 1.0), a);
     }
 
     // 高倍缩放无缝古宣纸肌理正片叠底：远景单纹理保留古卷明暗，近景渐进混入双尺度无缝宣纸纤维（零糊块、零色偏）

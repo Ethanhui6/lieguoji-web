@@ -428,7 +428,7 @@ struct WorldArchiveSheet: View {
             AuthPortalSheet(platform: platform, onAuthenticated: {
                 Task { await refreshCloud() }
             })
-            .presentationDetents([.fraction(0.92)])
+            .presentationDetents([.fraction(0.89)])
             .presentationCornerRadius(Theme.Control.cornerSheet)
             .presentationBackground { MemorialPaper() }
             .presentationDragIndicator(.hidden)

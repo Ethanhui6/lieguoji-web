@@ -1101,11 +1101,12 @@ extension NativeEngine {
                 if name.hasSuffix(old) { a.name = JS(String(name.dropLast(old.count)) + k.name) }
             }
         }
-        // Enforce strict era-locked military units and initialize HOI4 industry/nuclear state on every open/creation.
+        // Enforce strict era-locked military units and initialize industry/nuclear state on every open/creation.
         if !wasAlreadyApp || r.regimes.eraUnitsEnforced.optionalString != HistoricalEra.current(r).rawValue {
             EraMilitarySystem.enforceEraUnits(r)
         }
         NuclearWarfare.ensureInitialized(r)
+        GrandSystems.captureBaselineIfNeeded(r)
         DeclarationEngine.nationIds = r.world.nations.asArray.map(\.id.asString)
         // Amphibious landing/sea crossing speed boost (+40% when naval tech >= 4).
         ContactMotion.amphibiousSpeedMultiplier = { index in

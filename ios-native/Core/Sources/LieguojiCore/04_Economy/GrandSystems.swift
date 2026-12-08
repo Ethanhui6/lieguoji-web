@@ -80,26 +80,96 @@ public enum GrandSystems {
 
     public static let wonderById: [String: WonderSpec] = Dictionary(uniqueKeysWithValues: wonders.map { ($0.id, $0) })
 
-    // MARK: - 2. 国家霸业使命（8 条可追踪可领赏历史目标）
+    // MARK: - 2. 国家霸业使命（10 条三阶动态使命树：立基 → 兴盛 → 霸业，基于开局基线相对增长 + 最低耗时，杜绝开局白嫖）
 
     public struct MissionSpec: Sendable, Identifiable {
         public let id: String
+        public let tier: Int       // 1 = 立基, 2 = 兴盛, 3 = 霸业
+        public let minDays: Int    // 最短经过天数（180 / 365 / 730 / 1095）
         public let title: String
         public let category: String
         public let goalText: String
         public let rewardText: String
+
+        public init(id: String, tier: Int, minDays: Int, title: String, category: String, goalText: String, rewardText: String) {
+            self.id = id
+            self.tier = tier
+            self.minDays = minDays
+            self.title = title
+            self.category = category
+            self.goalText = goalText
+            self.rewardText = rewardText
+        }
     }
 
     public static let missions: [MissionSpec] = [
-        MissionSpec(id: "expandRealm", title: "开疆拓土", category: "扩张", goalText: "实控州郡达到 10 州以上", rewardText: "国库 +900 金 · 国运 +10 · 全军历练 +18"),
-        MissionSpec(id: "mightyArmy", title: "虎狼之师", category: "军事", goalText: "现役总兵力达 3.0 万或拥有 5 支大军", rewardText: "全军满士气 · 统帅武略 +6 · 国库 +600 金"),
-        MissionSpec(id: "richTreasury", title: "府库充盈", category: "经济", goalText: "国库积蓄达 2,500 金", rewardText: "腐化 −12 · 全境存粮 +30% · 国运 +8"),
-        MissionSpec(id: "seaDominion", title: "四海扬帆", category: "海权", goalText: "拥现役战船 8 艘或海港 3 处以上", rewardText: "跨海运力 +3 · 国库 +800 金 · 信誉 +10"),
-        MissionSpec(id: "cleanCourt", title: "海晏河清", category: "内治", goalText: "腐化低于 18 且国运不低于 70", rewardText: "四线科技各 +40 进度 · 国库 +500 金"),
-        MissionSpec(id: "diplomaticLead", title: "纵横天下", category: "外交", goalText: "缔结同盟或拥有附庸，或国际信誉 ≥ 68", rewardText: "诸国好感 +15 · 国库 +600 金 · 国运 +8"),
-        MissionSpec(id: "wonderBuilder", title: "千秋伟业", category: "工程", goalText: "建成并控制至少 1 座天下奇观", rewardText: "国库 +1,200 金 · 国际信誉 +15 · 国运 +12"),
-        MissionSpec(id: "worldHegemon", title: "天下共主", category: "霸业", goalText: "跻身天下疆域前二强且实控 ≥ 12 州", rewardText: "免费开启 5 年黄金盛世 · 国库 +1,500 金"),
+        // 第Ⅰ阶 · 立基（至少历时 180 天）
+        MissionSpec(id: "expandRealm", tier: 1, minDays: 180, title: "开疆拓土", category: "立基 · 扩张",
+                    goalText: "较开局净增疆域（≥ 3 州且 ≥ 开局 22%）", rewardText: "国库 +900 金 · 国运 +10 · 全军历练 +18"),
+        MissionSpec(id: "mightyArmy", tier: 1, minDays: 180, title: "整军经武", category: "立基 · 军事",
+                    goalText: "扩编常备军（较开局净增 35% 或胜战 ≥ 1 场）", rewardText: "全军满士气 · 统帅武略 +6 · 国库 +600 金"),
+        MissionSpec(id: "richTreasury", tier: 1, minDays: 180, title: "府库充盈", category: "立基 · 经济",
+                    goalText: "国库蓄积较开局大幅充实（净增 ≥ 1,800 金）", rewardText: "腐化 −12 · 全境存粮 +30% · 国运 +8"),
+        MissionSpec(id: "cleanCourt", tier: 1, minDays: 360, title: "海晏河清", category: "立基 · 内治",
+                    goalText: "累计维持「腐化 < 18 且国运 ≥ 72」满 12 个月", rewardText: "四线科技各 +40 进度 · 国库 +500 金"),
+        // 第Ⅱ阶 · 兴盛（至少历时 365 天）
+        MissionSpec(id: "seaDominion", tier: 2, minDays: 365, title: "四海扬帆", category: "兴盛 · 海权",
+                    goalText: "净增战船 ≥ 6 艘（总 ≥ 10）或净增海港 ≥ 2 处（总 ≥ 4）", rewardText: "跨海运力 +3 · 国库 +800 金 · 信誉 +10"),
+        MissionSpec(id: "diplomaticLead", tier: 2, minDays: 365, title: "纵横天下", category: "兴盛 · 外交",
+                    goalText: "净增盟友/附庸 ≥ 1 国且信誉 ≥ 66，或高誉结盟满 12 月", rewardText: "诸国好感 +15 · 国库 +600 金 · 国运 +8"),
+        MissionSpec(id: "victoriousCampaign", tier: 2, minDays: 365, title: "百战扬威", category: "兴盛 · 军功",
+                    goalText: "开局以来赢得 ≥ 2 场对外战争并净增疆域", rewardText: "全军历练 +22 · 国库 +1,000 金 · 国运 +10"),
+        MissionSpec(id: "wonderBuilder", tier: 2, minDays: 365, title: "千秋伟业", category: "兴盛 · 工程",
+                    goalText: "较开局新掌控至少 1 座天下奇观（新建或攻夺）", rewardText: "国库 +1,200 金 · 国际信誉 +15 · 国运 +12"),
+        // 第Ⅲ阶 · 霸业（至少历时 730 / 1095 天）
+        MissionSpec(id: "regionalSupremacy", tier: 3, minDays: 730, title: "雄踞一方", category: "霸业 · 争锋",
+                    goalText: "疆域大拓（占天下 ≥ 14% 且净增 ≥ 45%）并胜战 ≥ 2 场", rewardText: "全军攻守历练 +25 · 信誉 +18 · 国库 +1,300 金"),
+        MissionSpec(id: "worldHegemon", tier: 3, minDays: 1095, title: "天下共主", category: "霸业 · 绝顶",
+                    goalText: "登顶至少 1 席世界霸主（或领土占天下 ≥ 28%）且完成 ≥ 4 项使命", rewardText: "免费开启 5 年黄金盛世 · 国库 +1,800 金"),
     ]
+
+    // MARK: - 2B. 世界四大动态争夺霸主席位（领先第二名 ≥ 25% 持续 18 个月登顶；失势 6 个月后易主）
+
+    public struct HegemonySeatSpec: Sendable, Identifiable {
+        public let id: String          // "land" | "naval" | "economic" | "diplomatic"
+        public let title: String
+        public let metricLabel: String
+        public let buffText: String
+    }
+
+    public static let hegemonySeats: [HegemonySeatSpec] = [
+        HegemonySeatSpec(id: "land", title: "陆权霸主", metricLabel: "军力与版图", buffText: "全军攻 +10% · 守 +8%"),
+        HegemonySeatSpec(id: "naval", title: "海权霸主", metricLabel: "舰队与良港", buffText: "跨海运力 +3 · 岁入 +8% · 攻 +4%"),
+        HegemonySeatSpec(id: "economic", title: "财权霸主", metricLabel: "财赋与奇观", buffText: "全国岁入 +15% · 腐化 −6"),
+        HegemonySeatSpec(id: "diplomatic", title: "万邦盟主", metricLabel: "宗藩与威望", buffText: "全国安定 +10 · 守 +6%"),
+    ]
+
+    public static let hegemonyLeadRatio: Double = 1.25
+    public static let hegemonyClaimMonthsRequired: Int = 18
+    public static let hegemonyGraceMonthsLimit: Int = 6
+
+    public struct HegemonySeatStatus: Sendable, Identifiable {
+        public let id: String
+        public let title: String
+        public let buffText: String
+        public let holderId: String
+        public let holderName: String
+        public let contenderId: String
+        public let contenderName: String
+        public let claimMonths: Int
+        public let requiredMonths: Int
+        public let graceMonths: Int
+        public let leadPercent: Int
+        public let leaderScore: Int
+        public let runnerUpScore: Int
+    }
+
+    public struct AIStrategicFocus: Sendable {
+        public let expandBias: Double
+        public let navyBias: Double
+        public let economyBias: Double
+        public let diplomacyBias: Double
+    }
 
     // MARK: - 3. 天下雇佣兵团（6 支传世特色佣兵）
 
@@ -200,6 +270,329 @@ public enum GrandSystems {
         if r.regimes.missions.isNull { r.regimes.missions = JS.object() }
         if r.regimes.mercCooldown.isNull { r.regimes.mercCooldown = JS.object() }
         if r.regimes.expeditions.isNull { r.regimes.expeditions = JS.object() }
+        if r.regimes.hegemonyBaseline.isNull { r.regimes.hegemonyBaseline = JS.object() }
+        if r.regimes.hegemonies.isNull { r.regimes.hegemonies = JS.object() }
+        if r.regimes.warsWon.isNull { r.regimes.warsWon = JS.object() }
+        if r.regimes.missionStreaks.isNull { r.regimes.missionStreaks = JS.object() }
+    }
+
+    private static func countAllyLinks(_ r: JS, nationId: String) -> Int {
+        var links = 0
+        if !r.alliances.isNull, !r.alliances.records.isNull, let al = Vassals.allianceOf(r, nationId) {
+            links += max(0, al.members.length - 1)
+        }
+        if !r.vassals.isNull, !r.vassals.records.isNull {
+            for rec in r.vassals.records.asArray where rec.endedTick.isNull && rec.overlordId.optionalString == nationId {
+                links += 1
+            }
+        }
+        return links
+    }
+
+    /// 捕获开局（或新立国当日）各国实力基线，保证任何大国与新立国均无法在首日白嫖霸业奖励。
+    public static func captureBaselineIfNeeded(_ r: JS, singleNationId: String? = nil) {
+        guard !r.regimes.isNull else { return }
+        if r.regimes.hegemonyBaseline.isNull { r.regimes.hegemonyBaseline = JS.object() }
+        let bl = r.regimes.hegemonyBaseline
+        let nowDay = r.world.day.safeOptionalInt ?? 0
+        let provinces = r.world.provinces.asArray
+        if bl.worldProvs.isNull {
+            bl.worldProvs = JS(max(1, provinces.count))
+            bl.worldStartDay = JS(nowDay)
+        }
+        if bl.nations.isNull { bl.nations = JS.object() }
+        let targets: [String]
+        if let single = singleNationId {
+            guard bl.nations[single].isNull else { return }
+            targets = [single]
+        } else {
+            let missing = r.world.nations.asArray.map(\.id.asString).filter { bl.nations[$0].isNull }
+            guard !missing.isEmpty else { return }
+            targets = missing
+        }
+        var provCount = [String: Int]()
+        for p in provinces {
+            if let c = p.controller.optionalString, !c.isEmpty { provCount[c, default: 0] += 1 }
+        }
+        var troopsBy = [String: Int]()
+        var armiesBy = [String: Int]()
+        for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
+            if let nid = a.nationId.optionalString {
+                troopsBy[nid, default: 0] += max(0, a.troops.asInt)
+                armiesBy[nid, default: 0] += 1
+            }
+        }
+        var shipsBy = [String: Int]()
+        for fl in Naval.fleets(r) where fl.status.asString != "lost" {
+            if let nid = fl.nationId.optionalString {
+                shipsBy[nid, default: 0] += max(0, fl.ships.asInt)
+            }
+        }
+        for nid in targets {
+            let row = JS.object()
+            row.startDay = JS(nowDay)
+            row.provs = JS(provCount[nid] ?? 0)
+            row.troops = JS(troopsBy[nid] ?? 0)
+            row.armies = JS(armiesBy[nid] ?? 0)
+            row.ships = JS(shipsBy[nid] ?? 0)
+            row.ports = JS(MaritimeWarfare.unblockedFriendlyPortIndices(r, nation: nid).count)
+            let g = Int(safeFinite(r.finance.nations[nid].gold.optionalNumber, fallback: 0).rounded())
+            row.gold = JS(max(0, g))
+            row.allies = JS(countAllyLinks(r, nationId: nid))
+            row.wonders = JS(controlledWonders(r, nationId: nid).count)
+            bl.nations[nid] = row
+        }
+    }
+
+    /// 返回指定国家当前持有的世界霸主席位 ID 列表。
+    public static func heldHegemonySeats(_ r: JS, nationId: String) -> [String] {
+        guard !r.regimes.isNull, !r.regimes.hegemonies.isNull else { return [] }
+        var out = [String]()
+        for seat in hegemonySeats {
+            let row = r.regimes.hegemonies[seat.id]
+            if !row.isNull && row.holderId.optionalString == nationId {
+                out.append(seat.id)
+            }
+        }
+        return out
+    }
+
+    /// 每月全图统一评估一次四大世界霸主席位（领先第二名 ≥ 25% 持续 18 个月登顶；失势 6 个月后摘冠）。
+    public static func evaluateWorldHegemonies(_ r: JS, monthKey: Int) {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
+        ensureStore(r)
+        let store = r.regimes.hegemonies
+        if let prev = store.lastMonthKey.safeOptionalInt, prev == monthKey { return }
+        store.lastMonthKey = JS(monthKey)
+
+        let provinces = r.world.provinces.asArray
+        var provCount = [String: Int]()
+        for p in provinces {
+            if let c = p.controller.optionalString, !c.isEmpty { provCount[c, default: 0] += 1 }
+        }
+        var popByNation = [String: Double]()
+        if !r.world.statecraft.isNull, !r.world.statecraft.provinces.isNull {
+            var ctrlByPid = [String: String](minimumCapacity: provinces.count)
+            for p in provinces { ctrlByPid[p.id.asString] = p.controller.optionalString ?? "" }
+            for sp in r.world.statecraft.provinces.asArray {
+                let pid = sp.provinceId.optionalString ?? ""
+                if let c = ctrlByPid[pid], !c.isEmpty {
+                    popByNation[c, default: 0] += max(0, sp.population.optionalNumber ?? 0)
+                }
+            }
+        }
+        var troopsBy = [String: Int]()
+        for a in r.world.armies.asArray where a.troops.asNumber > 0 && a.status.asString != "destroyed" {
+            if let nid = a.nationId.optionalString { troopsBy[nid, default: 0] += max(0, a.troops.asInt) }
+        }
+        var shipsBy = [String: Int]()
+        for fl in Naval.fleets(r) where fl.status.asString != "lost" {
+            if let nid = fl.nationId.optionalString { shipsBy[nid, default: 0] += max(0, fl.ships.asInt) }
+        }
+        var friendlyPortsBy = [String: Int]()
+        var enemyOccPortsBy = [String: Int]()
+        if !r.portControl.isNull, !r.portControl.ports.isNull {
+            for (_, pc) in r.portControl.ports.objectEntries {
+                let land = pc.landOwnerId.optionalString ?? ""
+                let occ = pc.occupierId.optionalString ?? land
+                if !occ.isEmpty {
+                    if occ == land { friendlyPortsBy[occ, default: 0] += 1 }
+                    else { enemyOccPortsBy[occ, default: 0] += 1 }
+                }
+            }
+        }
+        var vassalsBy = [String: Int]()
+        if !r.vassals.isNull, !r.vassals.records.isNull {
+            for rec in r.vassals.records.asArray where rec.endedTick.isNull {
+                if let l = rec.overlordId.optionalString, !l.isEmpty { vassalsBy[l, default: 0] += 1 }
+            }
+        }
+        var allyPeersBy = [String: Int]()
+        if !r.alliances.isNull, !r.alliances.records.isNull {
+            for al in r.alliances.records.asArray where al.endedTick.isNull {
+                let cnt = max(0, al.members.length - 1)
+                for m in al.members.asArray {
+                    if let nid = m.optionalString { allyPeersBy[nid, default: 0] = max(allyPeersBy[nid] ?? 0, cnt) }
+                }
+            }
+        }
+
+        var nameById = [String: String]()
+        var aliveIds = [String]()
+        for n in r.world.nations.asArray {
+            let nid = n.id.asString
+            nameById[nid] = n.name.asString
+            if (provCount[nid] ?? 0) > 0 && !Regimes.isBlank(r, nid) { aliveIds.append(nid) }
+        }
+        guard aliveIds.count >= 2 else { return }
+
+        var landScores = [(String, Double)]()
+        var navalScores = [(String, Double)]()
+        var econScores = [(String, Double)]()
+        var diploScores = [(String, Double)]()
+
+        for nid in aliveIds {
+            let pCnt = provCount[nid] ?? 0
+            let tr = troopsBy[nid] ?? 0
+            let won = r.regimes.warsWon[nid].safeOptionalInt ?? 0
+            let sh = shipsBy[nid] ?? 0
+            let fp = friendlyPortsBy[nid] ?? 0
+            let ep = enemyOccPortsBy[nid] ?? 0
+            let gold = max(0, safeFinite(r.finance.nations[nid].gold.optionalNumber, fallback: 0))
+            let inc = max(0, safeFinite(r.finance.nations[nid].income.optionalNumber ?? r.finance.nations[nid].lastIncome.optionalNumber, fallback: 0))
+            let pop = popByNation[nid] ?? 0
+            let wCnt = controlledWonders(r, nationId: nid).count
+            let vas = vassalsBy[nid] ?? 0
+            let alp = allyPeersBy[nid] ?? 0
+            let rep = Double(WorldDepth.reputation(r, nation: nid))
+
+            landScores.append((nid, Double(tr) + Double(pCnt) * 2800.0 + Double(won) * 15000.0))
+            let navFloorOk = sh >= 8
+            navalScores.append((nid, navFloorOk ? (Double(sh) * 1200.0 + Double(fp) * 2200.0 + Double(ep) * 3000.0) : Double(sh) * 400.0))
+            econScores.append((nid, gold + inc * 24.0 + pop * 0.004 + Double(wCnt) * 4000.0))
+            let dipFloorOk = vas >= 1 || alp >= 2
+            diploScores.append((nid, dipFloorOk ? (Double(vas) * 5000.0 + Double(alp) * 2500.0 + rep * 100.0 + Double(won) * 1500.0) : rep * 40.0))
+        }
+
+        let rankedBySeat: [(HegemonySeatSpec, [(String, Double)], (String) -> Bool)] = [
+            (hegemonySeats[0], landScores, { (provCount[$0] ?? 0) >= 6 }),
+            (hegemonySeats[1], navalScores, { (shipsBy[$0] ?? 0) >= 8 }),
+            (hegemonySeats[2], econScores, { (provCount[$0] ?? 0) >= 4 }),
+            (hegemonySeats[3], diploScores, { (vassalsBy[$0] ?? 0) >= 1 || (allyPeersBy[$0] ?? 0) >= 2 }),
+        ]
+
+        for (spec, rawScores, meetsFloor) in rankedBySeat {
+            let sorted = rawScores.sorted { a, b in abs(a.1 - b.1) > 1e-6 ? a.1 > b.1 : Collate.less(a.0, b.0) }
+            guard let top = sorted.first else { continue }
+            let secondScore = sorted.count >= 2 ? sorted[1].1 : 0.0
+            let qualifiedLead = top.1 > 0 && meetsFloor(top.0) && (secondScore <= 0 || top.1 >= secondScore * hegemonyLeadRatio)
+            let leadPct = secondScore > 1 ? Int((((top.1 / secondScore) - 1.0) * 100.0).rounded()) : (top.1 > 0 ? 100 : 0)
+
+            let row = store[spec.id].isNull ? JS.object() : store[spec.id]
+            var holder = row.holderId.optionalString ?? ""
+            var contender = row.contenderId.optionalString ?? ""
+            var claimM = row.claimMonths.safeOptionalInt ?? 0
+            var graceM = row.graceMonths.safeOptionalInt ?? 0
+
+            if !holder.isEmpty && (provCount[holder] ?? 0) == 0 {
+                let hName = nameById[holder] ?? holder
+                _ = People.announce(r, kind: "culture", text: "\(hName)失去「\(spec.title)」席位",
+                                    reason: "旧霸主覆灭，天下「\(spec.title)」虚席以待群雄逐鹿。", nations: [holder], province: nil)
+                holder = ""; graceM = 0
+            }
+
+            if !holder.isEmpty {
+                let holderAliveAndTop = (top.0 == holder && meetsFloor(holder) && (secondScore <= 0 || top.1 >= secondScore * 1.05))
+                if holderAliveAndTop {
+                    graceM = 0
+                } else {
+                    graceM += 1
+                    if graceM >= hegemonyGraceMonthsLimit {
+                        let hName = nameById[holder] ?? holder
+                        _ = People.announce(r, kind: "culture", text: "\(hName)失落「\(spec.title)」霸权！",
+                                            reason: "连续 \(hegemonyGraceMonthsLimit) 个月未能守住领先优势，\(spec.title)席位重归群雄竞逐。", nations: [holder], province: nil)
+                        holder = ""; graceM = 0; contender = ""; claimM = 0
+                    }
+                }
+            }
+
+            if holder.isEmpty {
+                if qualifiedLead {
+                    if contender == top.0 {
+                        claimM += 1
+                    } else {
+                        contender = top.0
+                        claimM = 1
+                    }
+                    if claimM >= hegemonyClaimMonthsRequired {
+                        holder = top.0
+                        contender = ""
+                        claimM = hegemonyClaimMonthsRequired
+                        graceM = 0
+                        let hName = nameById[holder] ?? holder
+                        _ = People.announce(r, kind: "culture", text: "\(hName)加冕天下「\(spec.title)」！",
+                                            reason: "连续 \(hegemonyClaimMonthsRequired) 个月在\(spec.metricLabel)领先次席 ≥ 25%，荣膺世界霸主席位（\(spec.buffText)）。",
+                                            nations: [holder], province: nil)
+                    }
+                } else {
+                    if contender == top.0 && claimM > 0 {
+                        claimM = max(0, claimM - 1)
+                    } else {
+                        contender = top.0
+                        claimM = 0
+                    }
+                }
+            } else {
+                contender = top.0
+            }
+
+            row.holderId = JS(holder)
+            row.contenderId = JS(contender)
+            row.claimMonths = JS(claimM)
+            row.graceMonths = JS(graceM)
+            row.leadPercent = JS(max(0, leadPct))
+            row.leaderScore = JS(Int(top.1.rounded()))
+            row.runnerUpScore = JS(Int(secondScore.rounded()))
+            store[spec.id] = row
+        }
+    }
+
+    public static func hegemonyStatuses(_ r: JS) -> [HegemonySeatStatus] {
+        var nameById = [String: String]()
+        for n in r.world.nations.asArray { nameById[n.id.asString] = n.name.asString }
+        let store = (!r.regimes.isNull && !r.regimes.hegemonies.isNull) ? r.regimes.hegemonies : .null
+        return hegemonySeats.map { spec in
+            let row = store.isNull ? .null : store[spec.id]
+            let hid = row.holderId.optionalString ?? ""
+            let cid = row.contenderId.optionalString ?? ""
+            return HegemonySeatStatus(
+                id: spec.id,
+                title: spec.title,
+                buffText: spec.buffText,
+                holderId: hid,
+                holderName: hid.isEmpty ? "" : (nameById[hid] ?? hid),
+                contenderId: cid,
+                contenderName: cid.isEmpty ? "" : (nameById[cid] ?? cid),
+                claimMonths: row.claimMonths.safeOptionalInt ?? 0,
+                requiredMonths: hegemonyClaimMonthsRequired,
+                graceMonths: row.graceMonths.safeOptionalInt ?? 0,
+                leadPercent: row.leadPercent.safeOptionalInt ?? 0,
+                leaderScore: row.leaderScore.safeOptionalInt ?? 0,
+                runnerUpScore: row.runnerUpScore.safeOptionalInt ?? 0
+            )
+        }
+    }
+
+    /// 供 AI 读取的战略倾向权重（驱动 AI 主动朝最接近达成的霸业与世界席位发力）。
+    public static func aiStrategicFocus(_ r: JS, nationId: String) -> AIStrategicFocus {
+        let list = evaluateMissions(r, nationId: nationId).filter { !$0.claimed }
+        var exp = 1.0, nav = 1.0, eco = 1.0, dip = 1.0
+        for mp in list {
+            let ratio = Double(mp.current) / Double(max(1, mp.target))
+            let boost = ratio >= 0.55 ? 0.28 : 0.10
+            switch mp.spec.id {
+            case "expandRealm", "victoriousCampaign", "regionalSupremacy", "worldHegemon": exp += boost
+            case "seaDominion": nav += boost * 1.4
+            case "richTreasury", "cleanCourt", "wonderBuilder": eco += boost
+            case "diplomaticLead": dip += boost * 1.3
+            default: break
+            }
+        }
+        return AIStrategicFocus(expandBias: min(1.8, exp), navyBias: min(1.8, nav), economyBias: min(1.8, eco), diplomacyBias: min(1.8, dip))
+    }
+
+    public static func elapsedDaysSinceBaseline(_ r: JS, nationId: String) -> Int {
+        let nowDay = r.world.day.safeOptionalInt ?? 0
+        guard !r.regimes.isNull, !r.regimes.hegemonyBaseline.isNull else { return 0 }
+        let bl = r.regimes.hegemonyBaseline
+        let start = bl.nations[nationId].startDay.safeOptionalInt ?? bl.worldStartDay.safeOptionalInt ?? nowDay
+        return max(0, nowDay - start)
+    }
+
+    public static func isGoldenAgeEligible(_ r: JS, nationId: String, destiny: Int, claimed: Int, wonders: Int) -> Bool {
+        let elapsed = elapsedDaysSinceBaseline(r, nationId: nationId)
+        let seats = heldHegemonySeats(r, nationId: nationId).count
+        return (destiny >= 74 && elapsed >= 180) || claimed >= 2 || wonders >= 1 || seats >= 1
     }
 
     /// 确定性锚定每个探索古迹对应的世界州郡索引（让每个世界都有可定位的真实地理奇遇）。
@@ -290,13 +683,28 @@ public enum GrandSystems {
             l.stability += 15
             l.corruption -= 10
         }
+        for seat in heldHegemonySeats(r, nationId: nationId) {
+            switch seat {
+            case "land":
+                l.attack += 10; l.defense += 8
+            case "naval":
+                l.attack += 4; l.income += 8
+            case "economic":
+                l.income += 15; l.corruption -= 6
+            case "diplomatic":
+                l.defense += 6; l.stability += 10
+            default: break
+            }
+        }
         return l
     }
 
-    /// 奇观与远洋探索带来的额外跨海运力加成（宝船大船坞 +3、沧溟大灯塔 +2、远洋奇遇 +1）。
+    /// 奇观、远洋探索与海权霸主席位带来的额外跨海运力加成。
     public static func seaTransportBonus(_ r: JS, nation: String) -> Int {
-        controlledWonders(r, nationId: nation).reduce(0) { $0 + $1.seaTransport }
+        let seatBonus = heldHegemonySeats(r, nationId: nation).contains("naval") ? 3 : 0
+        return controlledWonders(r, nationId: nation).reduce(0) { $0 + $1.seaTransport }
             + discoveredExpeditions(r, nationId: nation).reduce(0) { $0 + $1.seaTransport }
+            + seatBonus
     }
 
     // MARK: - 霸业使命进度评估
@@ -316,15 +724,38 @@ public enum GrandSystems {
         return v
     }
 
+    private static func localizedMissionTitle(_ base: MissionSpec, era: HistoricalEra, nationName: String) -> String {
+        let isChina = nationName.contains("中华") || nationName.contains("国民") || nationName.contains("中共") || nationName.contains("汉") || nationName.contains("唐") || nationName.contains("宋") || nationName.contains("明") || nationName.contains("清") || nationName.contains("秦")
+        let isJapan = nationName.contains("日本") || nationName.contains("幕府") || nationName.contains("织田") || nationName.contains("德川")
+        switch (base.id, era) {
+        case ("expandRealm", .ww2) where isChina: return "收复失地"
+        case ("mightyArmy", .ww2) where isChina: return "抗战建军"
+        case ("regionalSupremacy", .ww2) where isChina: return "山河重光"
+        case ("worldHegemon", .ww2) where isChina: return "复兴中华"
+        case ("expandRealm", .ww2) where isJapan: return "经略东亚"
+        case ("seaDominion", .ww2) where isJapan: return "联合舰队"
+        case ("mightyArmy", .ww2): return "钢铁洪流"
+        case ("mightyArmy", .modern): return "强军重器"
+        case ("mightyArmy", .antiquity), ("mightyArmy", .medieval): return "虎狼之师"
+        case ("seaDominion", .gunpowder): return "远洋拓海"
+        case ("seaDominion", .ww1), ("seaDominion", .ww2), ("seaDominion", .modern): return "远洋制海"
+        case ("regionalSupremacy", .antiquity), ("regionalSupremacy", .medieval) where isChina: return "问鼎中原"
+        case ("regionalSupremacy", .ww2), ("regionalSupremacy", .ww1): return "列强争锋"
+        default: return base.title
+        }
+    }
+
     public static func evaluateMissions(_ r: JS, nationId: String) -> [MissionProgress] {
+        captureBaselineIfNeeded(r, singleNationId: nationId)
+
         let myProvs: Int
         let top2Threshold: Int
         let myArmyCount: Int
         let totalTroops: Int
         let ships: Int
         let ports: Int
-        let hasAllyOrVassal: Bool
         let myWonders: Int
+        let worldProvs = max(1, r.regimes.hegemonyBaseline.worldProvs.safeOptionalInt ?? r.world.provinces.length)
 
         if let cache = SovereignAI.activeCache(r) {
             myProvs = cache.provinceCountByNation[nationId] ?? 0
@@ -334,7 +765,6 @@ public enum GrandSystems {
             totalTroops = cache.troopsByNation[nationId] ?? myArmies.reduce(0) { $0 + $1.troops.asInt }
             ships = cache.shipsByNation[nationId] ?? 0
             ports = cache.portsByNation[nationId]?.count ?? 0
-            hasAllyOrVassal = cache.hasAllianceOrVassal.contains(nationId)
             myWonders = cache.wondersOwnedByNation[nationId] ?? 0
         } else {
             let provinces = r.world.provinces.asArray
@@ -351,48 +781,148 @@ public enum GrandSystems {
             totalTroops = myArmies.reduce(0) { $0 + $1.troops.asInt }
             ships = Naval.fleets(r).filter { $0.nationId.optionalString == nationId && $0.status.asString != "lost" }.reduce(0) { $0 + max(0, $1.ships.asInt) }
             ports = MaritimeWarfare.unblockedFriendlyPortIndices(r, nation: nationId).count
-            let hasVassal = r.vassals.records.asArray.contains { $0.endedTick.isNull && $0.overlordId.optionalString == nationId }
-            hasAllyOrVassal = (Vassals.allianceOf(r, nationId) != nil) || hasVassal
             myWonders = controlledWonders(r, nationId: nationId).count
         }
 
+        let allyLinks = countAllyLinks(r, nationId: nationId)
         let gold = Int(safeFinite(r.finance.nations[nationId].gold.optionalNumber, fallback: 0).rounded())
         let corrupt = Int(safeFinite(Finance.corruption(r, nationId), fallback: 0).rounded())
         let destiny = Int(safeFinite(r.destiny.nations[nationId].destiny.optionalNumber, fallback: 50).rounded())
         let rep = WorldDepth.reputation(r, nation: nationId)
+        let warsWon = (!r.regimes.isNull && !r.regimes.warsWon.isNull) ? (r.regimes.warsWon[nationId].safeOptionalInt ?? 0) : 0
+        let heldSeats = heldHegemonySeats(r, nationId: nationId).count
+
+        let blRow = (!r.regimes.isNull && !r.regimes.hegemonyBaseline.isNull && !r.regimes.hegemonyBaseline.nations.isNull)
+            ? r.regimes.hegemonyBaseline.nations[nationId] : .null
+        let p0 = blRow.provs.safeOptionalInt ?? myProvs
+        let t0 = blRow.troops.safeOptionalInt ?? totalTroops
+        let s0 = blRow.ships.safeOptionalInt ?? ships
+        let h0 = blRow.ports.safeOptionalInt ?? ports
+        let g0 = blRow.gold.safeOptionalInt ?? max(0, gold)
+        let al0 = blRow.allies.safeOptionalInt ?? allyLinks
+        let w0 = blRow.wonders.safeOptionalInt ?? myWonders
+        let elapsed = elapsedDaysSinceBaseline(r, nationId: nationId)
+
+        let streakRow = (!r.regimes.isNull && !r.regimes.missionStreaks.isNull) ? r.regimes.missionStreaks[nationId] : .null
+        let cleanMonths = streakRow.cleanMonths.safeOptionalInt ?? 0
+        let highRepMonths = streakRow.highRepMonths.safeOptionalInt ?? 0
 
         let claimedObj = (!r.regimes.isNull && !r.regimes.missions.isNull) ? r.regimes.missions[nationId] : .null
+        var claimedSoFar = 0
+        if !claimedObj.isNull {
+            for m in missions where claimedObj[m.id].isTruthy { claimedSoFar += 1 }
+        }
 
-        return missions.map { m in
-            let isClaimed = !claimedObj.isNull && claimedObj[m.id].isTruthy
-            switch m.id {
+        let era = HistoricalEra.current(r)
+        let nationName = r.world.nations.asArray.first { $0.id.asString == nationId }?.name.optionalString ?? ""
+
+        func dayHint(_ minD: Int) -> String {
+            elapsed >= minD ? "" : " · 尚需 \(minD - elapsed) 天"
+        }
+
+        return missions.map { raw in
+            let isClaimed = !claimedObj.isNull && claimedObj[raw.id].isTruthy
+            let timeReady = elapsed >= raw.minDays
+            let title = localizedMissionTitle(raw, era: era, nationName: nationName)
+
+            func makeSpec(goal: String) -> MissionSpec {
+                MissionSpec(id: raw.id, tier: raw.tier, minDays: raw.minDays, title: title, category: raw.category, goalText: goal, rewardText: raw.rewardText)
+            }
+
+            switch raw.id {
             case "expandRealm":
-                let ok = myProvs >= 10
-                return MissionProgress(spec: m, current: min(10, myProvs), target: 10, done: ok, claimed: isClaimed, statusLine: "实控 \(myProvs) / 10 州")
+                let needGain = max(3, Int((Double(p0) * 0.22).rounded(.up)))
+                let targetP = min(worldProvs, p0 + needGain)
+                let gained = max(0, myProvs - p0)
+                let effectiveNeed = max(1, targetP - p0)
+                let ok = timeReady && myProvs >= targetP
+                let goal = "实控达 \(targetP) 州（较开局 \(p0) 州净增 \(effectiveNeed) 州，满 \(raw.minDays) 天）"
+                let line = "净增 \(gained)/\(effectiveNeed) 州（现 \(myProvs)）\(dayHint(raw.minDays))"
+                return MissionProgress(spec: makeSpec(goal: goal), current: min(effectiveNeed, gained), target: effectiveNeed, done: ok, claimed: isClaimed, statusLine: line)
+
             case "mightyArmy":
-                let ok = totalTroops >= 30_000 || myArmyCount >= 5
-                let cur = ok ? 100 : max(min(99, totalTroops * 100 / 30_000), min(99, myArmyCount * 20))
-                return MissionProgress(spec: m, current: cur, target: 100, done: ok, claimed: isClaimed, statusLine: "兵力 \(totalTroops) · \(myArmyCount) 支")
+                let troopGain = max(12_000, Int((Double(t0) * 0.35).rounded(.up)))
+                let targetT = max(35_000, t0 + troopGain)
+                let cond = totalTroops >= targetT || warsWon >= 1
+                let ok = timeReady && cond
+                let curPct = cond ? 100 : min(99, max(0, (totalTroops - t0) * 100 / max(1, targetT - t0)))
+                let goal = "现役兵力达 \(targetT / 1000)k（或胜战 ≥ 1 场），满 \(raw.minDays) 天"
+                let line = "兵力 \(totalTroops / 1000)k/\(targetT / 1000)k · \(myArmyCount) 军 · 胜 \(warsWon) 战\(dayHint(raw.minDays))"
+                return MissionProgress(spec: makeSpec(goal: goal), current: curPct, target: 100, done: ok, claimed: isClaimed, statusLine: line)
+
             case "richTreasury":
-                let ok = gold >= 2500
-                return MissionProgress(spec: m, current: min(2500, max(0, gold)), target: 2500, done: ok, claimed: isClaimed, statusLine: "国库 \(gold) / 2,500 金")
-            case "seaDominion":
-                let ok = ships >= 8 || ports >= 3
-                let cur = ok ? 8 : max(min(7, ships), min(7, ports * 2))
-                return MissionProgress(spec: m, current: cur, target: 8, done: ok, claimed: isClaimed, statusLine: "战船 \(ships) 艘 · 海港 \(ports) 处")
+                let targetG = max(3200, max(g0 + 1800, Int((Double(g0) * 1.65).rounded(.up))))
+                let gained = max(0, gold - g0)
+                let need = max(1, targetG - g0)
+                let ok = timeReady && gold >= targetG
+                let goal = "国库积蓄达 \(targetG) 金（较开局 \(g0) 金净增 \(need) 金，满 \(raw.minDays) 天）"
+                let line = "国库 \(gold) / \(targetG) 金\(dayHint(raw.minDays))"
+                return MissionProgress(spec: makeSpec(goal: goal), current: min(need, gained), target: need, done: ok, claimed: isClaimed, statusLine: line)
+
             case "cleanCourt":
-                let ok = corrupt < 18 && destiny >= 70
-                let cur = ok ? 2 : ((corrupt < 18 ? 1 : 0) + (destiny >= 70 ? 1 : 0))
-                return MissionProgress(spec: m, current: cur, target: 2, done: ok, claimed: isClaimed, statusLine: "腐化 \(corrupt)(<18) · 国运 \(destiny)(≥70)")
+                let ok = cleanMonths >= 12
+                let goal = "维持腐化 < 18 且国运 ≥ 72 累计满 12 个月"
+                let line = "已维持 \(cleanMonths)/12 月（腐 \(corrupt) · 运 \(destiny)）"
+                return MissionProgress(spec: makeSpec(goal: goal), current: min(12, cleanMonths), target: 12, done: ok, claimed: isClaimed, statusLine: line)
+
+            case "seaDominion":
+                let needShips = max(10, s0 + max(6, Int((Double(s0) * 0.40).rounded(.up))))
+                let needPorts = max(4, h0 + max(2, Int((Double(h0) * 0.30).rounded(.up))))
+                let cond = ships >= needShips || ports >= needPorts
+                let ok = timeReady && cond
+                let sPct = max(0, (ships - s0) * 100 / max(1, needShips - s0))
+                let hPct = max(0, (ports - h0) * 100 / max(1, needPorts - h0))
+                let curPct = cond ? 100 : min(99, max(sPct, hPct))
+                let goal = "战船达 \(needShips) 艘或良港达 \(needPorts) 处（满 1 年）"
+                let line = "船 \(ships)/\(needShips) · 港 \(ports)/\(needPorts)\(dayHint(raw.minDays))"
+                return MissionProgress(spec: makeSpec(goal: goal), current: curPct, target: 100, done: ok, claimed: isClaimed, statusLine: line)
+
             case "diplomaticLead":
-                let ok = hasAllyOrVassal || rep >= 68
-                return MissionProgress(spec: m, current: ok ? 1 : 0, target: 1, done: ok, claimed: isClaimed, statusLine: hasAllyOrVassal ? "已成盟/宗主" : "信誉 \(rep) / 68")
+                let targetLinks = al0 + 1
+                let condNew = allyLinks >= targetLinks && rep >= 66
+                let condSust = highRepMonths >= 12
+                let ok = timeReady && (condNew || condSust)
+                let cur = ok ? 12 : max(highRepMonths, allyLinks >= targetLinks ? min(11, rep * 11 / 66) : min(6, highRepMonths))
+                let goal = "盟友/附庸达 \(targetLinks) 国且信誉 ≥ 66，或高誉结盟满 12 月"
+                let line = "邦交 \(allyLinks)/\(targetLinks) · 信誉 \(rep) · 维持 \(highRepMonths)/12 月\(dayHint(raw.minDays))"
+                return MissionProgress(spec: makeSpec(goal: goal), current: min(12, cur), target: 12, done: ok, claimed: isClaimed, statusLine: line)
+
+            case "victoriousCampaign":
+                let needGain = max(3, Int((Double(p0) * 0.15).rounded(.up)))
+                let gained = max(0, myProvs - p0)
+                let ok = timeReady && warsWon >= 2 && gained >= needGain
+                let cur = min(50, warsWon * 25) + min(50, gained * 50 / max(1, needGain))
+                let goal = "赢得 ≥ 2 场对外战争并净增 \(needGain) 州（满 1 年）"
+                let line = "胜战 \(warsWon)/2 · 净增 \(gained)/\(needGain) 州\(dayHint(raw.minDays))"
+                return MissionProgress(spec: makeSpec(goal: goal), current: cur, target: 100, done: ok, claimed: isClaimed, statusLine: line)
+
             case "wonderBuilder":
-                let ok = myWonders >= 1
-                return MissionProgress(spec: m, current: min(1, myWonders), target: 1, done: ok, claimed: isClaimed, statusLine: "实控奇观 \(myWonders) / 1 座")
-            default:
-                let ok = myProvs >= 12 && myProvs >= top2Threshold
-                return MissionProgress(spec: m, current: ok ? 1 : 0, target: 1, done: ok, claimed: isClaimed, statusLine: "实控 \(myProvs) 州（前二门槛 \(max(12, top2Threshold)) 州）")
+                let targetW = w0 + 1
+                let ok = timeReady && myWonders >= targetW
+                let goal = "实控奇观达 \(targetW) 座（较开局新控 1 座，满 1 年）"
+                let line = "实控 \(myWonders) / \(targetW) 座\(dayHint(raw.minDays))"
+                return MissionProgress(spec: makeSpec(goal: goal), current: min(1, max(0, myWonders - w0)), target: 1, done: ok, claimed: isClaimed, statusLine: line)
+
+            case "regionalSupremacy":
+                let shareTarget = max(10, Int((Double(worldProvs) * 0.14).rounded(.up)))
+                let growTarget = min(worldProvs, p0 + max(8, Int((Double(p0) * 0.45).rounded(.up))))
+                let targetP = min(worldProvs, max(shareTarget, growTarget))
+                let ok = timeReady && myProvs >= targetP && warsWon >= 2
+                let pPct = min(60, max(0, (myProvs - p0) * 60 / max(1, targetP - p0)))
+                let wPct = min(40, warsWon * 20)
+                let goal = "实控 ≥ \(targetP) 州且胜战 ≥ 2 场（满 2 年）"
+                let line = "实控 \(myProvs)/\(targetP) 州 · 胜 \(warsWon)/2 战\(dayHint(raw.minDays))"
+                return MissionProgress(spec: makeSpec(goal: goal), current: ok ? 100 : min(99, pPct + wPct), target: 100, done: ok, claimed: isClaimed, statusLine: line)
+
+            default: // worldHegemon
+                let share28 = max(16, Int((Double(worldProvs) * 0.28).rounded(.up)))
+                let leadDominant = myProvs >= share28 && myProvs >= Int((Double(max(1, top2Threshold)) * 1.25).rounded(.up))
+                let ok = timeReady && (heldSeats >= 1 || leadDominant) && claimedSoFar >= 4
+                let seatPct = (heldSeats >= 1 || leadDominant) ? 50 : min(45, myProvs * 45 / max(1, share28))
+                let misPct = min(50, claimedSoFar * 50 / 4)
+                let goal = "登顶 ≥ 1 席世界霸主（或控 ≥ \(share28) 州领先次席 25%）且完成 ≥ 4 项使命（满 3 年）"
+                let line = "霸主 \(heldSeats) 席 · 使命 \(claimedSoFar)/4 · 控 \(myProvs)/\(share28) 州\(dayHint(raw.minDays))"
+                return MissionProgress(spec: makeSpec(goal: goal), current: ok ? 100 : min(99, seatPct + misPct), target: 100, done: ok, claimed: isClaimed, statusLine: line)
             }
         }
     }
@@ -418,7 +948,7 @@ public enum GrandSystems {
         let gaRem = goldenAgeRemaining(r, nationId: nationId)
         let gaCD = goldenAgeCooldownRemaining(r, nationId: nationId)
         let destiny = Int((r.destiny.nations[nationId].destiny.optionalNumber ?? 50).rounded())
-        let canGA = gaRem == 0 && gaCD == 0 && (destiny >= 68 || claimed >= 2 || !ownedWonders.isEmpty)
+        let canGA = gaRem == 0 && gaCD == 0 && isGoldenAgeEligible(r, nationId: nationId, destiny: destiny, claimed: claimed, wonders: ownedWonders.count)
 
         o.wondersOwned = JS(ownedWonders.count)
         o.wonderBuilding = JS(buildingName)
@@ -447,6 +977,26 @@ public enum GrandSystems {
     public static func month(_ r: JS, _ n: JS, _ id: String, _ key: Int, addGold: (Double) -> Void, addDestiny: (Double) -> Void) {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
         ensureStore(r)
+        captureBaselineIfNeeded(r, singleNationId: id)
+        evaluateWorldHegemonies(r, monthKey: key)
+
+        // 0. 累计「海晏河清」与「高誉结盟」月度持续记录（偶发波动仅回退 1 月，不惨烈归零）
+        let stRow = r.regimes.missionStreaks[id].isNull ? JS.object() : r.regimes.missionStreaks[id]
+        let corruptNow = safeFinite(Finance.corruption(r, id), fallback: 25)
+        let destinyNow = safeFinite(r.destiny.nations[id].destiny.optionalNumber, fallback: 50)
+        let prevClean = stRow.cleanMonths.safeOptionalInt ?? 0
+        stRow.cleanMonths = JS((corruptNow < 18 && destinyNow >= 72) ? min(120, prevClean + 1) : max(0, prevClean - 1))
+        let repNow = WorldDepth.reputation(r, nation: id)
+        let linksNow = countAllyLinks(r, nationId: id)
+        let prevRepM = stRow.highRepMonths.safeOptionalInt ?? 0
+        stRow.highRepMonths = JS((repNow >= 78 && linksNow >= 1) ? min(120, prevRepM + 1) : max(0, prevRepM - 1))
+        r.regimes.missionStreaks[id] = stRow
+
+        // 万邦盟主席位每季度微幅增国运
+        if key % 3 == 0 && heldHegemonySeats(r, nationId: id).contains("diplomatic") {
+            addDestiny(1.5)
+        }
+
         let provinces = r.world.provinces.asArray
         let ownerByPid = (Regimes.currentMonthIndex?.matches(r) == true) ? Regimes.currentMonthIndex?.ownerByPid : nil
         func findProvince(_ pid: String) -> JS? {
@@ -596,11 +1146,26 @@ public enum GrandSystems {
                 guard oid != id, Vassals.alive(r, oid), !RunWindow.atWar(r, id, oid) else { continue }
                 DiplomacyDeep.adjustOpinionMod(r, id, oid, delta: 15)
             }
+        case "victoriousCampaign":
+            giveGold(1000); giveDestiny(10)
+            if r.regimes.armyXP.isNull { r.regimes.armyXP = JS.object() }
+            for a in Regimes.monthArmies(r, id) {
+                let aid = a.id.asString
+                r.regimes.armyXP[aid] = JS(min(100, (r.regimes.armyXP[aid].optionalNumber ?? 0) + 22))
+            }
         case "wonderBuilder":
             giveGold(1200); giveDestiny(12)
             WorldDepth.adjustReputation(r, nation: id, delta: 15)
+        case "regionalSupremacy":
+            giveGold(1300); giveDestiny(12)
+            WorldDepth.adjustReputation(r, nation: id, delta: 18)
+            if r.regimes.armyXP.isNull { r.regimes.armyXP = JS.object() }
+            for a in Regimes.monthArmies(r, id) {
+                let aid = a.id.asString
+                r.regimes.armyXP[aid] = JS(min(100, (r.regimes.armyXP[aid].optionalNumber ?? 0) + 25))
+            }
         case "worldHegemon":
-            giveGold(1500); giveDestiny(15)
+            giveGold(1800); giveDestiny(15)
             if r.regimes.goldenAge.isNull { r.regimes.goldenAge = JS.object() }
             let nowM = r.regimes.month.safeOptionalInt ?? 0
             let row = JS.object()
@@ -630,8 +1195,8 @@ public enum GrandSystems {
         let destiny = Int((r.destiny.nations[id].destiny.optionalNumber ?? 50).rounded())
         let claimed = evaluateMissions(r, nationId: id).filter(\.claimed).count
         let wonders = controlledWonders(r, nationId: id).count
-        guard destiny >= 68 || claimed >= 2 || wonders >= 1 else {
-            return (false, "尚未达到盛世门槛：需国运 ≥ 68、完成 2 项霸业或实控 1 座天下奇观。")
+        guard isGoldenAgeEligible(r, nationId: id, destiny: destiny, claimed: claimed, wonders: wonders) else {
+            return (false, "尚未达到盛世门槛：需开局满 180 天且国运 ≥ 74、完成 2 项霸业、实控 1 座奇观或登顶世界霸主。")
         }
         let nowM = r.regimes.month.safeOptionalInt ?? 0
         let row = JS.object()
@@ -787,8 +1352,10 @@ extension NativeEngine {
         let mProgress = GrandSystems.evaluateMissions(r, nationId: id)
         let claimedCnt = mProgress.filter(\.claimed).count
         let destiny = Int(GrandSystems.safeFinite(r.destiny.nations[id].destiny.optionalNumber, fallback: 50).rounded())
-        o.goldenAgeEligible = JS(o.goldenAgeLeft.asInt == 0 && o.goldenAgeCooldown.asInt == 0 && (destiny >= 68 || claimedCnt >= 2 || ownedCnt >= 1))
-        o.goldenAgeRequirement = JS("需满足任一条件：国运 ≥ 68（现 \(destiny)）、完成 2 项霸业（现 \(claimedCnt)）或拥有 1 座奇观（现 \(ownedCnt)）")
+        let elapsed = GrandSystems.elapsedDaysSinceBaseline(r, nationId: id)
+        let heldSeats = GrandSystems.heldHegemonySeats(r, nationId: id).count
+        o.goldenAgeEligible = JS(o.goldenAgeLeft.asInt == 0 && o.goldenAgeCooldown.asInt == 0 && GrandSystems.isGoldenAgeEligible(r, nationId: id, destiny: destiny, claimed: claimedCnt, wonders: ownedCnt))
+        o.goldenAgeRequirement = JS("需满足任一：满 180 天且国运 ≥ 74（现 \(elapsed)天/运\(destiny)）、完成 2 项霸业（现 \(claimedCnt)）、实控 1 座奇观（现 \(ownedCnt)）或持霸主席位（现 \(heldSeats)）")
 
         let wonderRows = JS.array()
         for spec in GrandSystems.wonders {
@@ -824,12 +1391,27 @@ extension NativeEngine {
         for mp in mProgress {
             let row = JS.object()
             row.id = JS(mp.spec.id); row.title = JS(mp.spec.title); row.category = JS(mp.spec.category)
+            row.tier = JS(mp.spec.tier); row.minDays = JS(mp.spec.minDays)
             row.goalText = JS(mp.spec.goalText); row.rewardText = JS(mp.spec.rewardText)
             row.current = JS(mp.current); row.target = JS(mp.target)
             row.done = JS(mp.done); row.claimed = JS(mp.claimed); row.statusLine = JS(mp.statusLine)
             missionRows.push(row)
         }
         o.missions = missionRows
+
+        let seatRows = JS.array()
+        for seat in GrandSystems.hegemonyStatuses(r) {
+            let row = JS.object()
+            row.id = JS(seat.id); row.title = JS(seat.title); row.buffText = JS(seat.buffText)
+            row.holderId = JS(seat.holderId); row.holderName = JS(seat.holderName)
+            row.mine = JS(!seat.holderId.isEmpty && seat.holderId == id)
+            row.contenderName = JS(seat.contenderName)
+            row.contendingMine = JS(!seat.contenderId.isEmpty && seat.contenderId == id)
+            row.claimMonths = JS(seat.claimMonths); row.requiredMonths = JS(seat.requiredMonths)
+            row.graceMonths = JS(seat.graceMonths); row.leadPercent = JS(seat.leadPercent)
+            seatRows.push(row)
+        }
+        o.hegemonies = seatRows
 
         let mercRows = JS.array()
         for m in GrandSystems.mercenaries {

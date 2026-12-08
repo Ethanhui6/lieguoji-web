@@ -179,7 +179,7 @@ public enum RunWindow {
                 for a in group.filter({ armyDue.contains($0.fieldString("id")) }).sorted(by: { Collate.less($0.fieldString("id"), $1.fieldString("id")) }) {
                     let c = combat(a), base = f(c.damageToProvince * c.efficiency), damage = c.multiplier == 2 ? f(f(base) * 2) : base
                     let n = a.fieldString("nationId")
-                    // App worlds: a siege falls faster; coastal port blockade collapses 35% faster; unopposed armored/tech breakthrough sweeps rapidly like HOI4!
+                    // App worlds: a siege falls faster; coastal port blockade collapses 35% faster; unopposed armored/tech breakthrough sweeps rapidly.
                     let appActive = UnitKinds.enabled && !r.regimes.isNull && regimesOn
                     let blockadeCollapse: Double = (appActive && MaritimeWarfare.isPortBlockaded(r, provinceId: pid, landOwner: ctrl)) ? 1.35 : 1.0
                     let unopposedBreakthrough: Double
@@ -194,23 +194,55 @@ public enum RunWindow {
                     }
                     let assault = UnitKinds.enabled ? damage * Tuning.current.siege * Regimes.siegeOdds(r, n, ctrl) * blockadeCollapse * unopposedBreakthrough : damage
                     if n == ctrl { s.resistance = JS.num(min(s.maximum.asNumber, s.resistance.asNumber + damage)) }
-                    else if war(n, ctrl) { s.attacker = JS.str(n); s.resistance = JS.num(max(0, s.resistance.asNumber - assault)) }
+                    else if war(n, ctrl) {
+                        s.attacker = JS.str(n)
+                        s.resistance = JS.num(max(0, s.resistance.asNumber - assault))
+                        if appActive && assault > 0 {
+                            if s.contrib.isNull { s.contrib = JS.object() }
+                            s.contrib[n] = JS.num((s.contrib[n].optionalNumber ?? 0) + assault)
+                        }
+                    }
                     s.pulse = JS.num(tick)
                     if s.resistance.asNumber == 0 { conqueror = n; captor = a.fieldString("id"); break }
                 }
             }
-            if s.resistance.asNumber == 0, let next = conqueror {
+            if s.resistance.asNumber == 0, let rawNext = conqueror {
                 if previous == nil { previous = provinces.map { $0.fieldString("controller") } }
                 anyCaptured = true
                 let old = ctrl
+                let resolution: OccupationBeneficiary.Resolution
+                if UnitKinds.enabled && !r.regimes.isNull && regimesOn {
+                    resolution = OccupationBeneficiary.resolveForRun(
+                        r, province: p, provinceId: pid, oldController: old,
+                        captorNation: rawNext, captorArmyId: captor, siege: s,
+                        provinces: provinces, provIndex: provinceIds, soa: soa
+                    )
+                } else {
+                    resolution = OccupationBeneficiary.Resolution(beneficiary: rawNext, reason: .direct)
+                }
+                let next = resolution.beneficiary
                 PeaceBridge.transferEconomy(r, pid, old, next); p.controller = JS.str(next)
                 // 领土易主后使共享补给图失效，下一州按需重建，保证 100% 精确一致
                 sharedSupplyCtx = nil
                 if let captor, !r.nobility.isNull { Nobility.conquestMerit(r, captor) }
                 Wars.reconcileCore(r)
                 let name = w.nations.asArray.first { $0.fieldString("id") == next }?.name.optionalString ?? next
-                log(r, "occupation", "\(name)\(immediate ? "接管" : "攻下")\(p.name.asString)",
-                    immediate ? "驻军已实际抵达，本地区没有敌军，按空城接管规则立即换旗；只改变本地区实控，不吞并全国。" : "实际军队攻击耗尽地区抵抗；只改变本地区实控，法理归属和其他领土保留。")
+                if next != rawNext {
+                    let rawName = w.nations.asArray.first { $0.fieldString("id") == rawNext }?.name.optionalString ?? rawNext
+                    let note: String
+                    switch resolution.reason {
+                    case .legalRestoration: note = "\(rawName)协助收复\(p.name.asString)，依盟战归属直接归还法理主权方\(name)。"
+                    case .overlordFromVassal: note = "附庸\(rawName)在核心区外攻克\(p.name.asString)，依宗藩协定移交宗主\(name)军管。"
+                    case .assistedWarLeader: note = "援军\(rawName)攻克\(p.name.asString)，依联军战区规则移交受助主战国\(name)，避免零散飞地。"
+                    case .adjacentAlly: note = "\(rawName)攻克孤悬城池\(p.name.asString)，为避免飞地移交接壤友邦\(name)接管。"
+                    case .highestSiegeContribution: note = "联军合围攻克\(p.name.asString)，按累计围城战功由\(name)接管。"
+                    case .direct: note = "实际军队攻击耗尽地区抵抗；只改变本地区实控，法理归属保留。"
+                    }
+                    log(r, "occupation", "\(name)接管\(p.name.asString)（\(rawName)协同攻克）", note)
+                } else {
+                    log(r, "occupation", "\(name)\(immediate ? "接管" : "攻下")\(p.name.asString)",
+                        immediate ? "驻军已实际抵达，本地区没有敌军，按空城接管规则立即换旗；只改变本地区实控，不吞并全国。" : "实际军队攻击耗尽地区抵抗；只改变本地区实控，法理归属和其他领土保留。")
+                }
                 r.occupation.sieges = .array(r.occupation.sieges.asArray.filter { $0 !== s })
                 siegeOf[pid] = r.occupation.sieges.asArray.first { $0.fieldString("provinceId") == pid }
             } else if attacker == nil && s.resistance.asNumber == s.maximum.asNumber {

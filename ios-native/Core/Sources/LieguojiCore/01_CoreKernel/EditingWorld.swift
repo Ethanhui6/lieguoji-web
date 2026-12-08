@@ -108,6 +108,44 @@ extension NativeEngine {
         return (true, "同盟已解散")
     }
 
+    // MARK: 移交战时占领权（仅移交实控权 controller，保留法理归属 legalOwner）
+    public func transferOccupation(_ provinceIndex: Int, to nationIndex: Int) -> (ok: Bool, reason: String) {
+        let r = run
+        guard let p = at(provinceIndex), let targetId = nid(nationIndex) else {
+            return (false, "州郡或目标国家不存在。")
+        }
+        let pid = p.id.asString
+        let oldCtrl = p.controller.optionalString ?? ""
+        guard !oldCtrl.isEmpty else { return (false, "该地尚无控制政权。") }
+        guard targetId != oldCtrl else { return (false, "该州已由目标国家实际控制。") }
+        guard Vassals.alive(r, targetId) else { return (false, "目标国家已灭亡。") }
+        guard !RunWindow.atWar(r, oldCtrl, targetId) else { return (false, "不能将占领权直接移交给交战敌国。") }
+        let legal = p.legalOwner.optionalString ?? oldCtrl
+        let sameOverlord = Vassals.overlord(r, oldCtrl) != nil && Vassals.overlord(r, oldCtrl) == Vassals.overlord(r, targetId)
+        let isKinOrAlly = targetId == legal
+            || Alliances.areAllies(r, oldCtrl, targetId)
+            || Vassals.overlord(r, oldCtrl) == targetId
+            || Vassals.overlord(r, targetId) == oldCtrl
+            || sameOverlord
+            || RunWindow.access(r, oldCtrl, targetId)
+        guard legal != oldCtrl || isKinOrAlly else {
+            return (false, "仅可移交战时占领州，或移交给同盟、宗主、附庸与有军通的友邦。")
+        }
+        let oldName = Vassals.name(r, oldCtrl)
+        let newName = Vassals.name(r, targetId)
+        PeaceBridge.transferEconomy(r, pid, oldCtrl, targetId)
+        p.controller = JS(targetId)
+        Wars.reconcileCore(r)
+        Naval.reconcileLandOwners(r)
+        Government.reconcileContinuity(r)
+        let note = targetId == legal
+            ? "\(oldName)将占领的\(p.name.asString)归还法理主权方\(newName)。"
+            : "\(oldName)将\(p.name.asString)的战时实控权移交友邦\(newName)军管（法理归属保留至和约裁定）。"
+        _ = People.announce(r, kind: "occupation", text: "\(oldName)将\(p.name.asString)占领权移交\(newName)", reason: note, nations: [oldCtrl, targetId], province: pid)
+        afterGlobalOrder()
+        return (true, "已将\(p.name.asString)占领权移交\(newName)")
+    }
+
     // MARK: 行政区
     public func districtList() -> Data {
         let r = run

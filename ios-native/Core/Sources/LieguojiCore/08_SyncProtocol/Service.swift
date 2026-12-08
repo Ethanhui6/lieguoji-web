@@ -944,6 +944,7 @@ public final class EngineService {
         case "provinceBreakdown": return data(engine?.provinceBreakdown(int("province")))
         case "warCompare": return data(engine?.warCompare(attacker: int("a"), defender: int("b")))
         case "grandInfo": return data(engine?.grandInfo(int("n")))
+        case "transferOccupation": lastOwners = []; return command(engine?.transferOccupation(int("province"), to: int("to")))
         case "startWonder": return command(engine?.startWonder(int("n"), wonderId: str("wonder"), provinceIndex: optInt("province")))
         case "claimMission": return command(engine?.claimMission(int("n"), missionId: str("mission")))
         case "startGoldenAge": return command(engine?.startGoldenAge(int("n")))

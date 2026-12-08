@@ -22,6 +22,8 @@ struct GrandInfoData: Decodable {
     }
     struct MissionRow: Decodable, Identifiable {
         let id: String
+        var tier: Int? = nil
+        var minDays: Int? = nil
         let title: String
         let category: String
         let goalText: String
@@ -31,6 +33,20 @@ struct GrandInfoData: Decodable {
         let done: Bool
         let claimed: Bool
         let statusLine: String
+    }
+    struct HegemonySeatRow: Decodable, Identifiable {
+        let id: String
+        let title: String
+        let buffText: String
+        let holderId: String
+        let holderName: String
+        let mine: Bool
+        let contenderName: String
+        let contendingMine: Bool
+        let claimMonths: Int
+        let requiredMonths: Int
+        let graceMonths: Int
+        let leadPercent: Int
     }
     struct MercRow: Decodable, Identifiable {
         let id: String
@@ -66,6 +82,7 @@ struct GrandInfoData: Decodable {
     let goldenAgeRequirement: String
     let wonders: [WonderRow]
     let missions: [MissionRow]
+    var hegemonies: [HegemonySeatRow]? = nil
     let mercenaries: [MercRow]
     var expeditions: [ExpeditionRow]? = nil
 }
@@ -266,6 +283,7 @@ struct NationAmbitionsSubPage: View {
     let onRefreshParent: () async -> Void
 
     @State private var data: GrandInfoData?
+    @State private var tierFilter = "all"
     @State private var busy = false
     @State private var failed = false
 
@@ -313,18 +331,44 @@ struct NationAmbitionsSubPage: View {
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
 
-                // 2. 八大霸业使命清单
+                // 2. 天下四大动态争夺霸主席位（领先次席 ≥25% 持续 18 月登顶，失势 6 月易主）
+                if let seats = data.hegemonies, !seats.isEmpty {
+                    let mySeats = seats.filter(\.mine).count
+                    SectionLabel(mySeats > 0 ? "世界四大霸主席位（本国持 \(mySeats) 席）" : "世界四大霸主席位（动态争夺）")
+                    Group2 {
+                        VStack(spacing: 0) {
+                            ForEach(Array(seats.enumerated()), id: \.element.id) { idx, seat in
+                                hegemonySeatRow(seat)
+                                if idx < seats.count - 1 { Divider2() }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, Theme.Layout.pageInset)
+                }
+
+                // 3. 三阶霸业使命树（按开局基线相对增长 + 最低耗时，杜绝首日白嫖）
                 let claimedCount = data.missions.filter(\.claimed).count
                 SectionLabel("国家霸业使命（已完成 \(claimedCount)/\(data.missions.count)）")
-                if data.missions.isEmpty {
-                    Text("当前暂无可追踪的霸业使命。").font(Theme.body).foregroundStyle(Theme.ink2)
+                ChipPicker(items: [("all", "全部"), ("1", "Ⅰ·立基"), ("2", "Ⅱ·兴盛"), ("3", "Ⅲ·霸业")], selection: $tierFilter)
+                    .padding(.horizontal, Theme.Layout.pageInset)
+
+                let shownMissions = data.missions.filter { m in
+                    switch tierFilter {
+                    case "1": return (m.tier ?? 1) == 1
+                    case "2": return (m.tier ?? 1) == 2
+                    case "3": return (m.tier ?? 1) == 3
+                    default: return true
+                    }
+                }
+                if shownMissions.isEmpty {
+                    Text("当前阶段暂无可追踪的霸业使命。").font(Theme.body).foregroundStyle(Theme.ink2)
                         .padding(.horizontal, Theme.Layout.pageInset)
                 } else {
                     Group2 {
                         VStack(spacing: 0) {
-                            ForEach(Array(data.missions.enumerated()), id: \.element.id) { idx, m in
+                            ForEach(Array(shownMissions.enumerated()), id: \.element.id) { idx, m in
                                 missionRow(m)
-                                if idx < data.missions.count - 1 { Divider2() }
+                                if idx < shownMissions.count - 1 { Divider2() }
                             }
                         }
                     }
@@ -335,6 +379,49 @@ struct NationAmbitionsSubPage: View {
             }
         }
         .task(id: nation) { await reload() }
+    }
+
+    private func hegemonySeatRow(_ s: GrandInfoData.HegemonySeatRow) -> some View {
+        let occupied = !s.holderName.isEmpty
+        let frac = occupied
+            ? Double(max(0, 6 - s.graceMonths)) / 6.0
+            : Double(min(s.requiredMonths, max(0, s.claimMonths))) / Double(max(1, s.requiredMonths))
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                PhosphorIcon(
+                    glyph: occupied ? .crown : .trophy,
+                    size: 15,
+                    weight: s.mine ? .fill : .light
+                )
+                .foregroundStyle(s.mine ? Theme.seal : (occupied ? Theme.gold : Theme.ink2))
+                Text(s.title)
+                    .font(Theme.serif(15))
+                    .foregroundStyle(s.mine ? Theme.seal : Theme.ink)
+                PaperTag(text: s.buffText, color: Theme.ink2, size: 10)
+                Spacer(minLength: 4)
+                if occupied {
+                    PaperTag(
+                        text: s.graceMonths > 0 ? "\(s.holderName) · 动摇 \(s.graceMonths)/6月" : "\(s.holderName)在位",
+                        color: s.mine ? Theme.seal : (s.graceMonths > 0 ? Theme.gold : Theme.jade),
+                        size: 10.5
+                    )
+                } else if !s.contenderName.isEmpty {
+                    Text("\(s.contenderName) +\(s.leadPercent)% · \(s.claimMonths)/\(s.requiredMonths)月")
+                        .font(Theme.sans(11.5))
+                        .foregroundStyle(s.contendingMine ? Theme.seal : Theme.ink2)
+                        .monospacedDigit()
+                } else {
+                    PaperTag(text: "虚席以待", color: Theme.ink2, size: 10)
+                }
+            }
+            if !occupied && s.claimMonths > 0 {
+                InkBar(fraction: frac, color: s.contendingMine ? Theme.seal : Theme.gold, track: Theme.hairline, height: 2.5)
+            } else if occupied && s.graceMonths > 0 {
+                InkBar(fraction: frac, color: Theme.seal.opacity(0.75), track: Theme.hairline, height: 2.5)
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 11)
     }
 
     private func missionRow(_ m: GrandInfoData.MissionRow) -> some View {

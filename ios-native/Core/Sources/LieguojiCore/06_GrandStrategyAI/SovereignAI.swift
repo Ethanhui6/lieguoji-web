@@ -2176,7 +2176,7 @@ public enum SovereignAI {
         guard gaLeft == 0 && gaCD == 0 else { return }
 
         let ownedWonders = activeCache(r)?.wondersOwnedByNation[id] ?? GrandSystems.controlledWonders(r, nationId: id).count
-        let eligible = Int(ctx.destiny.rounded()) >= 68 || claimedCount >= 2 || ownedWonders >= 1
+        let eligible = GrandSystems.isGoldenAgeEligible(r, nationId: id, destiny: Int(ctx.destiny.rounded()), claimed: claimedCount, wonders: ownedWonders)
         guard eligible else { return }
 
         // 战略择时：大胜期 / 奇观建成 / 盛世国运高涨 / 完成 3+ 霸业 / 铁血雄主战时冲锋

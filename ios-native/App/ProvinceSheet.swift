@@ -19,6 +19,8 @@ struct ProvinceSheet: View {
     @State private var tab: Tab = .overview
     @State private var granting = false
     @State private var grantTarget = -1
+    @State private var transferringOcc = false
+    @State private var transferOccTarget = -1
     @State private var info: ProvinceInfo?
     @State private var pickingGood = false
     @State private var pickingCulture = false
@@ -363,6 +365,43 @@ struct ProvinceSheet: View {
                 }
                 .presentationDetents([.medium]).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).presentationCornerRadius(Theme.Control.cornerSheet).font(Theme.section)
             }
+            .sheet(isPresented: $transferringOcc) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        SheetHeader(title: "移交占领权", subtitle: "仅移交\(p.name)战时实控权，法理归属保留至和约裁定", seal: "交")
+                        if let state = model.state {
+                            let enemies: Set<Int> = (owner >= 0 && state.nations.indices.contains(owner)) ? Set(state.nations[owner].enemies) : []
+                            let candidates = state.nations.indices.filter {
+                                state.nations[$0].alive && $0 != owner && !enemies.contains($0) && $0 < map.meta.nations.count
+                            }
+                            Group2 {
+                                NationGrid(map: map, nations: candidates, selection: $transferOccTarget).padding(14)
+                                Divider2()
+                                Button {
+                                    let t = transferOccTarget; transferringOcc = false
+                                    Task {
+                                        let err = await model.edit("transferOccupation", ["province": province, "to": t])
+                                        report(err, "已移交占领权")
+                                        await reloadNow()
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        InkIcon(glyph: .brush, size: 15, weight: 1.8)
+                                        Text("确认移交占领权")
+                                    }
+                                    .font(Theme.section)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 13)
+                                    .foregroundStyle(transferOccTarget < 0 ? Theme.ink2 : Theme.seal)
+                                }
+                                .buttonStyle(.plain).disabled(transferOccTarget < 0)
+                            }
+                            .padding(.horizontal, Theme.Layout.pageInset)
+                        }
+                    }
+                    .padding(.bottom, 24)
+                }
+                .presentationDetents([.medium]).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).presentationCornerRadius(Theme.Control.cornerSheet).font(Theme.section)
+            }
         }
     }
 
@@ -496,6 +535,17 @@ struct ProvinceSheet: View {
             }
             .padding(.vertical, 12)
             .paperCard()
+            if let info, info.owner != info.controller {
+                HStack(spacing: 8) {
+                    PaperTag(text: "战时占领", color: Theme.gold, size: 10.5)
+                    Spacer(minLength: 4)
+                    EditorialTactileButton(title: "移交占领权", icon: .crown, compact: true) {
+                        transferOccTarget = (info.owner >= 0 && info.owner != owner) ? info.owner : -1
+                        transferringOcc = true
+                    }
+                }
+                .padding(.top, 2)
+            }
         } else {
             HStack(spacing: 12) {
                 Seal(text: "邑", size: 32)

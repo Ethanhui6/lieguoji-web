@@ -312,6 +312,10 @@ public enum PeaceBridge {
             for t in result.applied { cededBy[t.from, default: 0] += 1 }
             for p in pw.participants {
                 let nid = nation(r, p.stateId)
+                if let ws = result.winnerSide, ws == p.side {
+                    if r.regimes.warsWon.isNull { r.regimes.warsWon = JS.object() }
+                    r.regimes.warsWon[nid] = JS((r.regimes.warsWon[nid].safeOptionalInt ?? 0) + 1)
+                }
                 let lostWar = result.winnerSide.map { $0 != p.side } ?? false
                 let ceded = cededBy[p.stateId] ?? 0
                 guard lostWar || ceded > 0 else { continue }

@@ -3832,14 +3832,19 @@ import LieguojiCore
             let p = map.meta.provinces[s.province], c = rgb(s.nation)
             e.sieges.append(.init(key: "s\(s.province)", x: Double(p.x), y: Double(p.y), progress: s.progress, r: c.0, g: c.1, b: c.2))
         }
-        // 海港争夺与海上封锁圈：港控度低于 100% 或已被敌国舰队封锁占领时，在海港锚点绘制海港争夺进度圈与旋转朱墨封锁锁链环
+        // v39.0.0 清晰四态海港视觉：不再给已封锁/已占领海港误叠「烧城烈焰」；仅在港口正在被夺取途中显示进度，封锁/敌占分别使用拦港链与占领旗标。
         for port in state.ports ?? [] where port.blockaded == true || port.value < 99.5 || (port.occupier >= 0 && port.owner >= 0 && port.occupier != port.owner) {
-            let attacker = port.occupier >= 0 && port.occupier != port.owner ? port.occupier : (state.fleets?.first(where: { ($0.blockading == true || $0.decision == "attacking") && hypot($0.x - port.x, $0.y - port.y) < 72 })?.nation ?? port.occupier)
+            let isOccupied = (port.occupier >= 0 && port.owner >= 0 && port.occupier != port.owner)
+            let isBlockaded = (port.blockaded == true)
+            let attacker = isOccupied ? port.occupier : (state.fleets?.first(where: { ($0.blockading == true || $0.decision == "attacking") && hypot($0.x - port.x, $0.y - port.y) < 72 })?.nation ?? port.occupier)
             let c = rgb(attacker)
-            let prog = port.occupier != port.owner ? 1.0 : max(0.08, 1.0 - port.value / 100.0)
-            e.sieges.append(.init(key: "port-\(port.province)", x: Double(port.x), y: Double(port.y), progress: prog, r: c.0, g: c.1, b: c.2))
-            if port.blockaded == true || (port.occupier >= 0 && port.owner >= 0 && port.occupier != port.owner) {
-                e.blockades.append(.init(key: "blk-\(port.province)", x: Double(port.x), y: Double(port.y), r: c.0, g: c.1, b: c.2))
+            if !isOccupied && !isBlockaded && port.value < 99.5 {
+                let prog = max(0.08, 1.0 - port.value / 100.0)
+                e.sieges.append(.init(key: "port-\(port.province)", x: Double(port.x), y: Double(port.y), progress: prog, r: c.0, g: c.1, b: c.2))
+            }
+            if isOccupied || isBlockaded {
+                let stateKey = isOccupied ? "occ-\(port.province)-\(attacker)" : "blk-\(port.province)-\(attacker)"
+                e.blockades.append(.init(key: stateKey, x: Double(port.x), y: Double(port.y), r: c.0, g: c.1, b: c.2, occupied: isOccupied, value: port.value))
             }
         }
         // 两栖抢滩登陆滩头阵地与近海舰炮岸轰弹道弧

@@ -173,6 +173,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var gpuWeatherMode: Float = 0
     private var gpuWeatherIntensity: Float = 0
     private var gpuWeatherActive: Bool = false
+    /// 当前剧本/推演历史时代（用于区分一战双翼机 / 二战活塞与轰炸机 / 现代喷气机剪影）。
+    var activeEra: String = ""
     var hasActiveGPUAir: Bool {
         gpuAirCount > 0 || (gpuArrows?.count ?? 0) > 0
     }
@@ -898,9 +900,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 guard bk.x.isFinite, bk.y.isFinite else { continue }
                 instances.append(GPUFxInstance(
                     worldPos: SIMD2(Float(bk.x), Float(bk.y)),
-                    extra: SIMD2(0, 0),
+                    extra: SIMD2(bk.occupied ? 1.0 : 0.0, Float(max(0, min(1, bk.value / 100.0)))),
                     color: SIMD4(Float(bk.r), Float(bk.g), Float(bk.b), 1.0),
-                    params: SIMD4(2, 23.0, stablePhase(bk.key), 0.90)
+                    params: SIMD4(2, 22.0, stablePhase(bk.key), 0.90)
                 ))
             }
         }
@@ -1055,7 +1057,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             if !isSel { emittedBases += 1 }
         }
 
-        // 2) 活跃空军编队曲线出击（附地面投影与凝结尾迹）+ 轰炸/支援目标高炮防空爆闪
+        // 2) 活跃空军编队曲线出击（附时代剪影、地面投影与双丝凝结尾迹）+ 轰炸/支援目标高炮防空烟团
+        let airEraCode: Float = {
+            if activeEra == "ww1" { return 0 }
+            if activeEra == "modern" || activeEra == "coldwar" { return 2 }
+            return 1 // 默认二战螺旋桨战机 / 轰炸机
+        }()
+        let showStaticRoute: Float = (mode == "full" || emphasizeAir) ? 1.0 : 0.0
         var seenFlak = Set<Int>()
         for s in sorties.prefix(16) {
             guard s.from.x.isFinite, s.from.y.isFinite, s.to.x.isFinite, s.to.y.isFinite else { continue }
@@ -1064,7 +1072,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 p1: s.to,
                 color: s.color,
                 params: SIMD4(1, Float(s.kind), s.phase, max(0.55, s.intensity)),
-                extra: SIMD4(1, 0, 0, 0)
+                extra: SIMD4(1, airEraCode, showStaticRoute, 0)
             ))
             if s.kind >= 1 {
                 let key = Int(s.to.x.rounded()) &* 73856093 ^ Int(s.to.y.rounded()) &* 19349663
@@ -1103,30 +1111,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             gpuWeatherIntensity = 0
             return
         }
-        var hasBlizzard = false, hasDrought = false, hasFlood = false
-        for z in zones {
-            if z.kind == 1 { hasBlizzard = true }
-            else if z.kind == 2 { hasDrought = true }
-            else if z.kind == 3 { hasFlood = true }
-        }
-        if hasBlizzard {
-            gpuWeatherMode = 6
-            gpuWeatherIntensity = 1.0 * thermalScale
-        } else if hasFlood {
-            gpuWeatherMode = 7
-            gpuWeatherIntensity = 0.95 * thermalScale
+        // v39.0.0 彻底修复「一州暴雪/洪涝就全屏下暴雪暴雨」缺陷：
+        // gpuWeatherMode 仅代表四季清雅氛围，局部暴雪/洪涝/大旱由 gpuWeatherFragment 读取 weatherZones 在真实发生区域有机羽化渲染。
+        let p = phase - floor(phase)
+        let hasActiveZone = zones.contains { $0.kind == 1 || $0.kind == 2 || $0.kind == 3 }
+        if p < 0.16 || p >= 0.88 {
+            gpuWeatherMode = 5; gpuWeatherIntensity = (hasActiveZone ? 0.82 : 0.56) * thermalScale // 隆冬（仅高纬与雪区飘雪）
+        } else if p < 0.42 {
+            gpuWeatherMode = 1; gpuWeatherIntensity = (hasActiveZone ? 0.78 : 0.50) * thermalScale // 仲春樱瓣
+        } else if p < 0.67 {
+            gpuWeatherMode = 2; gpuWeatherIntensity = (hasActiveZone ? 0.78 : 0.42) * thermalScale // 盛夏清曦（旱区叠加局部热浪）
         } else {
-            let p = phase - floor(phase)
-            if p < 0.16 || p >= 0.88 {
-                gpuWeatherMode = 5; gpuWeatherIntensity = 0.72 * thermalScale // 隆冬飞雪
-            } else if p < 0.42 {
-                gpuWeatherMode = 1; gpuWeatherIntensity = 0.58 * thermalScale // 仲春花瓣
-            } else if p < 0.67 {
-                gpuWeatherMode = hasDrought ? 3 : 2
-                gpuWeatherIntensity = (hasDrought ? 0.76 : 0.44) * thermalScale // 盛夏/大旱
-            } else {
-                gpuWeatherMode = 4; gpuWeatherIntensity = 0.62 * thermalScale // 金秋丹枫
-            }
+            gpuWeatherMode = 4; gpuWeatherIntensity = (hasActiveZone ? 0.80 : 0.52) * thermalScale // 金秋五裂丹枫
         }
     }
 
@@ -2941,6 +2937,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 )
                 encoder.setRenderPipelineState(gpuWeatherPipeline)
                 encoder.setFragmentBytes(&wu, length: MemoryLayout<GPUWeatherUniforms>.stride, index: 0)
+                encoder.setFragmentBytes(&weatherUniforms, length: weatherUniforms.count * MemoryLayout<SIMD4<Float>>.stride, index: 1)
+                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             }
         }

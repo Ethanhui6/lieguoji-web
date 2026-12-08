@@ -64,9 +64,11 @@ struct MapEffects: Equatable {
         let key: String; let fromX: Double; let fromY: Double; let toX: Double; let toY: Double
         let kind: Kind; var severed: Bool = false
     }
-    /// 近海港口封锁警戒圈（旋转朱墨锁链环 + 警示波纹）。
+    /// 近海港口封锁 / 被占领微标（v39.0.0：区分封锁拦港链与港被敌占旗标）。
     struct Blockade: Equatable {
         let key: String; let x: Double; let y: Double; let r: Double; let g: Double; let b: Double
+        var occupied: Bool = false
+        var value: Double = 100.0
     }
     /// 两栖抢滩登陆波浪与近海舰炮支援弹道。
     struct Landing: Equatable {
@@ -475,11 +477,7 @@ final class EffectsView: UIView {
             anim.timeOffset = Double.random(in: 0..<anim.duration)
             swordLayer.add(Self.calm(anim), forKey: "swordClash")
             root.addSublayer(swordLayer)
-            if Self.particles && !highLoadCombat && !Energy.hot {
-                let smoke = battleSmoke()
-                smoke.emitterPosition = CGPoint(x: 24, y: 20)
-                root.addSublayer(smoke)
-            }
+            // v39.0.0：硝烟交由纯 Metal 卷曲域扭曲着色器（kind==0）渲染，不再叠加粗糙 CAEmitterLayer 灰块。
         } else {
             let phase = Double.random(in: 0..<1.2)
             let sheet = SpriteSheetLayer(spec: .atlasBattle36)
@@ -493,77 +491,108 @@ final class EffectsView: UIView {
     }
 
     private func siegeLayer(color: UIColor) -> (CALayer, CAShapeLayer) {
-        // 无圆框纯净攻城烽烟（36 帧 6×6 @ 18fps 烈焰浓烟）＋城下纤细水平围城进度条（零多余粒子发射器）
+        // v39.0.0：烧城火舌与松烟柱已统一交由纯 Metal 着色器（kind==1）丝滑绘制，
+        // CoreAnimation 层仅保留城下极简象牙描边围城进度条，彻底消除双层叠画与圆圈糊屏。
         let side: CGFloat = 38
         let root = CALayer(); root.bounds = CGRect(x: 0, y: 0, width: side, height: side)
 
-        let siegeAnim = SpriteSheetLayer(spec: .atlasSiege36)
-        siegeAnim.frame = CGRect(x: 4, y: 1, width: 30, height: 30)
-        siegeAnim.minificationFilter = .trilinear
-        siegeAnim.magnificationFilter = .linear
-        siegeAnim.configure(spec: .atlasSiege36, state: .siege, fps: 18.0, phaseOffset: Double.random(in: 0..<1.2))
-        root.addSublayer(siegeAnim)
-
         let barPath = UIBezierPath()
-        barPath.move(to: CGPoint(x: 5, y: 33.5))
-        barPath.addLine(to: CGPoint(x: 33, y: 33.5))
+        barPath.move(to: CGPoint(x: 5, y: 31.5))
+        barPath.addLine(to: CGPoint(x: 33, y: 31.5))
+
+        let rim = CAShapeLayer(); rim.frame = root.bounds; rim.path = barPath.cgPath
+        rim.fillColor = nil; rim.strokeColor = UIColor(red: 0.97, green: 0.95, blue: 0.90, alpha: 0.90).cgColor
+        rim.lineWidth = 4.6; rim.lineCap = .round
 
         let track = CAShapeLayer(); track.frame = root.bounds; track.path = barPath.cgPath
-        track.fillColor = nil; track.strokeColor = UIColor(red: 0.14, green: 0.10, blue: 0.08, alpha: 0.65).cgColor
-        track.lineWidth = 3.2; track.lineCap = .round
+        track.fillColor = nil; track.strokeColor = UIColor(red: 0.16, green: 0.13, blue: 0.10, alpha: 0.72).cgColor
+        track.lineWidth = 2.8; track.lineCap = .round
 
         let bar = CAShapeLayer(); bar.frame = root.bounds; bar.path = barPath.cgPath
         bar.fillColor = nil; bar.strokeColor = color.cgColor
-        bar.lineWidth = 2.2; bar.lineCap = .round; bar.strokeEnd = 0
+        bar.lineWidth = 2.0; bar.lineCap = .round; bar.strokeEnd = 0
 
+        root.addSublayer(rim)
         root.addSublayer(track)
         root.addSublayer(bar)
         return (root, bar)
     }
 
-    /// 近海港口封锁徽记：无圆框精细朱砂铁锚锁链微标 + 轻柔海波浮沉动效（彻底去除三重旋转虚线圆圈）。
-    private func blockadeLayer(color: UIColor) -> CALayer {
-        let side: CGFloat = 34
+    /// v39.0.0 精工海图港口状态微标（废除丑陋粗黑五线锚与闪烁红斜杠）：
+    /// - `occupied == true`：占领方国色小燕尾旗插于双色海港微盘上，一眼识别敌占滩头军港；
+    /// - `occupied == false`（封锁）：象牙宣纸底微盘配藏青细锚与右上角小封锁三角旗（配合 GPU 8 段浮标铁链拦港弧）。
+    private func blockadeLayer(color: UIColor, occupied: Bool) -> CALayer {
+        let side: CGFloat = 30
         let root = CALayer(); root.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-        let crimson = UIColor(red: 0.78, green: 0.17, blue: 0.13, alpha: 0.96)
-        let ink = UIColor(red: 0.16, green: 0.12, blue: 0.09, alpha: 0.88)
+        let paper = UIColor(red: 0.97, green: 0.95, blue: 0.90, alpha: 0.95)
+        let ink = UIColor(red: 0.16, green: 0.13, blue: 0.10, alpha: 0.88)
 
-        // 精细铁锚轮廓
-        let anchor = CAShapeLayer(); anchor.frame = root.bounds
-        let ap = UIBezierPath()
-        ap.move(to: CGPoint(x: 17, y: 7)); ap.addLine(to: CGPoint(x: 17, y: 24))
-        ap.move(to: CGPoint(x: 12, y: 12)); ap.addLine(to: CGPoint(x: 22, y: 12))
-        ap.move(to: CGPoint(x: 10, y: 19))
-        ap.addQuadCurve(to: CGPoint(x: 17, y: 25), controlPoint: CGPoint(x: 11.5, y: 24.5))
-        ap.addQuadCurve(to: CGPoint(x: 24, y: 19), controlPoint: CGPoint(x: 22.5, y: 24.5))
-        anchor.path = ap.cgPath; anchor.fillColor = nil
-        anchor.strokeColor = ink.cgColor; anchor.lineWidth = 1.9; anchor.lineCap = .round; anchor.lineJoin = .round
-        anchor.shadowPath = ap.cgPath
-        anchor.shadowColor = UIColor(red: 0.99, green: 0.97, blue: 0.91, alpha: 1).cgColor
-        anchor.shadowOpacity = 0.85; anchor.shadowRadius = 1.5; anchor.shadowOffset = .zero
-        root.addSublayer(anchor)
+        let disc = CAShapeLayer(); disc.frame = root.bounds
+        disc.path = UIBezierPath(ovalIn: CGRect(x: 8, y: 12, width: 14, height: 14)).cgPath
+        disc.fillColor = paper.cgColor
+        disc.strokeColor = (occupied ? color : ink).withAlphaComponent(0.85).cgColor
+        disc.lineWidth = 1.25
+        root.addSublayer(disc)
 
-        // 朱砂封锁斜封条
-        let slash = CAShapeLayer(); slash.frame = root.bounds
-        let sp = UIBezierPath()
-        sp.move(to: CGPoint(x: 8.5, y: 25.5)); sp.addLine(to: CGPoint(x: 25.5, y: 8.5))
-        slash.path = sp.cgPath; slash.fillColor = nil
-        slash.strokeColor = crimson.cgColor; slash.lineWidth = 2.1; slash.lineCap = .round
-        let pulse = CAKeyframeAnimation(keyPath: "opacity"); pulse.values = [0.65, 1.0, 0.65]; pulse.duration = 1.6; pulse.repeatCount = .infinity
-        slash.add(Self.calm(pulse), forKey: "blkPulse")
-        root.addSublayer(slash)
+        if occupied {
+            // 占领军港：半圆国色底 + 迎风小军旗
+            let half = CAShapeLayer(); half.frame = root.bounds
+            let hp = UIBezierPath(arcCenter: CGPoint(x: 15, y: 19), radius: 5.4, startAngle: -.pi * 0.5, endAngle: .pi * 0.5, clockwise: true)
+            hp.close()
+            half.path = hp.cgPath
+            half.fillColor = color.withAlphaComponent(0.92).cgColor
+            root.addSublayer(half)
 
-        // 轻盈国色双波尾迹
-        let wake = CAShapeLayer(); wake.frame = root.bounds
-        let wp = UIBezierPath()
-        wp.move(to: CGPoint(x: 9, y: 28)); wp.addQuadCurve(to: CGPoint(x: 17, y: 27), controlPoint: CGPoint(x: 13, y: 29.5))
-        wp.addQuadCurve(to: CGPoint(x: 25, y: 28), controlPoint: CGPoint(x: 21, y: 29.5))
-        wake.path = wp.cgPath; wake.fillColor = nil
-        wake.strokeColor = color.withAlphaComponent(0.88).cgColor; wake.lineWidth = 1.5; wake.lineCap = .round
-        root.addSublayer(wake)
+            let pole = CAShapeLayer(); pole.frame = root.bounds
+            let pp = UIBezierPath()
+            pp.move(to: CGPoint(x: 15, y: 18.5)); pp.addLine(to: CGPoint(x: 15, y: 4.5))
+            pole.path = pp.cgPath; pole.strokeColor = ink.cgColor; pole.lineWidth = 1.25; pole.lineCap = .round
+            root.addSublayer(pole)
+
+            let flag = CAShapeLayer(); flag.frame = root.bounds
+            let fp = UIBezierPath()
+            fp.move(to: CGPoint(x: 15.4, y: 4.8))
+            fp.addLine(to: CGPoint(x: 25.2, y: 7.4))
+            fp.addLine(to: CGPoint(x: 22.8, y: 9.6))
+            fp.addLine(to: CGPoint(x: 25.0, y: 11.8))
+            fp.addLine(to: CGPoint(x: 15.4, y: 11.4))
+            fp.close()
+            flag.path = fp.cgPath
+            flag.fillColor = color.cgColor
+            flag.strokeColor = paper.cgColor
+            flag.lineWidth = 0.65
+            let flutter = CAKeyframeAnimation(keyPath: "transform.scale.x")
+            flutter.values = [1.0, 0.88, 1.04, 0.92, 1.0]; flutter.duration = 1.8; flutter.repeatCount = .infinity
+            flag.anchorPoint = CGPoint(x: 0.5, y: 0.28); flag.position = CGPoint(x: 15, y: 8.4)
+            flag.add(Self.calm(flutter), forKey: "flagWave")
+            root.addSublayer(flag)
+        } else {
+            // 封锁海港：极简藏青细锚 + 底部弧形拦港链 + 右上角封锁方小旗
+            let navy = UIColor(red: 0.16, green: 0.30, blue: 0.42, alpha: 0.92)
+            let anchor = CAShapeLayer(); anchor.frame = root.bounds
+            let ap = UIBezierPath()
+            ap.move(to: CGPoint(x: 15, y: 15.2)); ap.addLine(to: CGPoint(x: 15, y: 22.4))
+            ap.move(to: CGPoint(x: 12.6, y: 17.6)); ap.addLine(to: CGPoint(x: 17.4, y: 17.6))
+            ap.move(to: CGPoint(x: 12.0, y: 20.4))
+            ap.addQuadCurve(to: CGPoint(x: 15, y: 22.8), controlPoint: CGPoint(x: 12.8, y: 22.8))
+            ap.addQuadCurve(to: CGPoint(x: 18.0, y: 20.4), controlPoint: CGPoint(x: 17.2, y: 22.8))
+            anchor.path = ap.cgPath; anchor.fillColor = nil
+            anchor.strokeColor = navy.cgColor; anchor.lineWidth = 1.15; anchor.lineCap = .round; anchor.lineJoin = .round
+            root.addSublayer(anchor)
+
+            let pennant = CAShapeLayer(); pennant.frame = root.bounds
+            let bp = UIBezierPath()
+            bp.move(to: CGPoint(x: 19.5, y: 13.5)); bp.addLine(to: CGPoint(x: 19.5, y: 7.5))
+            bp.addLine(to: CGPoint(x: 25.5, y: 9.8)); bp.addLine(to: CGPoint(x: 19.5, y: 12.0))
+            pennant.path = bp.cgPath
+            pennant.fillColor = color.withAlphaComponent(0.92).cgColor
+            pennant.strokeColor = ink.withAlphaComponent(0.75).cgColor
+            pennant.lineWidth = 0.65
+            root.addSublayer(pennant)
+        }
 
         let bob = CAKeyframeAnimation(keyPath: "transform.translation.y")
-        bob.values = [0, -1.6, 0, 1.2, 0]; bob.duration = 2.2; bob.repeatCount = .infinity
+        bob.values = [0, -1.1, 0, 0.9, 0]; bob.duration = 2.6; bob.repeatCount = .infinity
         bob.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         root.add(Self.calm(bob), forKey: "blkBob")
         return root
@@ -1266,7 +1295,7 @@ final class EffectsView: UIView {
                 blockadeLayers[blk.key] = (old.layer, blk.x, blk.y)
             } else {
                 let col = UIColor(red: blk.r, green: blk.g, blue: blk.b, alpha: 1)
-                let l = blockadeLayer(color: col)
+                let l = blockadeLayer(color: col, occupied: blk.occupied)
                 layer.addSublayer(l)
                 blockadeLayers[blk.key] = (l, blk.x, blk.y)
             }

@@ -2307,6 +2307,9 @@ struct MapView: UIViewRepresentable {
                 if !controller.activeHistoricalEra.isEmpty && UnitArt.activeEra != controller.activeHistoricalEra {
                     UnitArt.activeEra = controller.activeHistoricalEra
                 }
+                if renderer.activeEra != controller.activeHistoricalEra {
+                    renderer.activeEra = controller.activeHistoricalEra
+                }
                 if renderer.reloadUnitTexturesIfNeeded() {
                     dirty = true
                 }

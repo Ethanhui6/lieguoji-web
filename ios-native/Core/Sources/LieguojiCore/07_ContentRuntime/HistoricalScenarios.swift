@@ -1021,31 +1021,34 @@ public enum HistoricalScenarios {
             }
         }()
 
-        // 预建按 ISO 分桶的洁净全球城市库，预解析时代城名与得分加权并按战区外扩包络裁剪，消除内层 3000 万次哈希/log10/hypot！
+        // 预建按 ISO 分桶的洁净全球城市库，预解析时代城名/清洗名/得分加权，消除内层数千万次哈希/字符串清洗/log10/hypot！
         struct PreparedCity {
+            let iso: String
             let resolved: String
+            let sanitized: String
             let lon: Double
             let lat: Double
             let bonus: Double
         }
-        let maxSearchPad = maxGlobalDeg * 2.2 + 2.0
-        let boxLonMin = scenario.region.lonMin - maxSearchPad * 4.0
-        let boxLonMax = scenario.region.lonMax + maxSearchPad * 4.0
-        let boxLatMin = scenario.region.latMin - maxSearchPad
-        let boxLatMax = scenario.region.latMax + maxSearchPad
-        let filterByBox = (scenario.region != .world && scenario.region != .custom)
 
         var globalByISO = [String: [PreparedCity]]()
         var allCleanGlobal = [PreparedCity]()
         allCleanGlobal.reserveCapacity(globalCities.count)
         for c in globalCities {
             guard !c.n.isEmpty else { continue }
-            if filterByBox && (c.lat < boxLatMin || c.lat > boxLatMax || c.lon < boxLonMin || c.lon > boxLonMax) { continue }
             let iso = c.iso.uppercased()
             if iso.isEmpty || iso == "XX" || iso == "-99" { continue }
             let popBoost = max(0.0, log10(max(1000.0, c.pop)) - 3.0) * 0.045
             let capBoost = c.cap > 0 ? 0.10 : 0.0
-            let pc = PreparedCity(resolved: eraCity(c.n), lon: c.lon, lat: c.lat, bonus: min(0.24, popBoost + capBoost))
+            let resolved = eraCity(c.n)
+            let pc = PreparedCity(
+                iso: iso,
+                resolved: resolved,
+                sanitized: NamingCatalog.sanitizeMapCityName(resolved),
+                lon: c.lon,
+                lat: c.lat,
+                bonus: min(0.24, popBoost + capBoost)
+            )
             allCleanGlobal.append(pc)
             globalByISO[iso, default: []].append(pc)
         }
@@ -1323,7 +1326,7 @@ public enum HistoricalScenarios {
                 var bestD = Double.infinity
                 for iso in ["CN", "TW", "HK", "MO"] {
                     for c in (globalByISO[iso] ?? []) {
-                        let nm = NamingCatalog.sanitizeMapCityName(eraCity(c.n))
+                        let nm = c.sanitized
                         guard !nm.isEmpty && !usedNames.contains(nm) else { continue }
                         let d = geoDist(g.lon, g.lat, c.lon, c.lat)
                         if d < bestD { bestD = d; picked = nm }
@@ -1334,7 +1337,7 @@ public enum HistoricalScenarios {
                 // 100% 仅从日本城市库 + 日本令制国城下町 + 日本真实市町池选取，绝不出现中国/朝鲜地名！
                 var bestD = Double.infinity
                 for c in (globalByISO["JP"] ?? []) {
-                    let nm = NamingCatalog.sanitizeMapCityName(eraCity(c.n))
+                    let nm = c.sanitized
                     guard !nm.isEmpty && !usedNames.contains(nm) else { continue }
                     let d = geoDist(g.lon, g.lat, c.lon, c.lat)
                     if d < bestD { bestD = d; picked = nm }
@@ -1350,7 +1353,7 @@ public enum HistoricalScenarios {
                 var bestD = Double.infinity
                 for iso in ["KR", "KP"] {
                     for c in (globalByISO[iso] ?? []) {
-                        let nm = NamingCatalog.sanitizeMapCityName(eraCity(c.n))
+                        let nm = c.sanitized
                         guard !nm.isEmpty && !usedNames.contains(nm) else { continue }
                         let d = geoDist(g.lon, g.lat, c.lon, c.lat)
                         if d < bestD { bestD = d; picked = nm }
@@ -1363,7 +1366,7 @@ public enum HistoricalScenarios {
                     var bestD = Double.infinity
                     for iso in allowed {
                         for c in (globalByISO[iso] ?? []) {
-                            let nm = NamingCatalog.sanitizeMapCityName(eraCity(c.n))
+                            let nm = c.sanitized
                             guard !nm.isEmpty && !usedNames.contains(nm) else { continue }
                             let d = geoDist(g.lon, g.lat, c.lon, c.lat)
                             if d < bestD { bestD = d; picked = nm }
@@ -1383,11 +1386,14 @@ public enum HistoricalScenarios {
                 // 末级：仅在同一经纬度邻域（<= 14°）找最近未用真实城市，且严格禁止把中/日城名混入对方
                 if picked == nil {
                     var bestD = 14.0
+                    let inChina = isGeoChinaDomain(g.lon, g.lat)
+                    let inJapan = isGeoJapanArchipelago(g.lon, g.lat)
                     for c in allCleanGlobal {
-                        let iso = c.iso.uppercased()
-                        if isGeoChinaDomain(g.lon, g.lat) && !["CN", "TW", "HK", "MO"].contains(iso) { continue }
-                        if isGeoJapanArchipelago(g.lon, g.lat) && iso != "JP" { continue }
-                        let nm = NamingCatalog.sanitizeMapCityName(eraCity(c.n))
+                        if abs(g.lat - c.lat) >= bestD { continue }
+                        let iso = c.iso
+                        if inChina && !["CN", "TW", "HK", "MO"].contains(iso) { continue }
+                        if inJapan && iso != "JP" { continue }
+                        let nm = c.sanitized
                         guard !nm.isEmpty && !usedNames.contains(nm) else { continue }
                         let d = geoDist(g.lon, g.lat, c.lon, c.lat)
                         if d < bestD { bestD = d; picked = nm }

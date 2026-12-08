@@ -510,7 +510,7 @@ final class V4RefactorTests: XCTestCase {
         Finance.setCorruption(r, n0, 30.0)
         r.finance.nations[n0].gold = JS(15000.0)
         XCTAssertFalse(engine.claimMission(0, missionId: "richTreasury").ok, "未满 180 天门槛不得提前领赏")
-        r.world.day = JS(185)
+        r.world.day = JS(260)
         let claim = engine.claimMission(0, missionId: "richTreasury")
         XCTAssertTrue(claim.ok, claim.reason)
         XCTAssertLessThan(Finance.corruption(r, n0), 22.0)

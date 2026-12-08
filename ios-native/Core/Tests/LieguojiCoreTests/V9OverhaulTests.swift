@@ -99,6 +99,15 @@ final class V9OverhaulTests: XCTestCase {
                                 XCTAssertTrue(nationIds.contains(parts[1]), "事件 \(ev.id) (\(sid)) 效果 \(rawCmd) 的 \(parts[1]) 不存在")
                                 XCTAssertNotNil(NationalSpirits.byId[parts[2]], "事件 \(ev.id) (\(sid)) 效果 \(rawCmd) 引用了未注册国家精神 \(parts[2])")
                             }
+                        case "united_front":
+                            // united_front:<id>:<name>:<leader>:<enemy>:<m1,m2,...>
+                            if parts.count >= 6 {
+                                XCTAssertTrue(nationIds.contains(parts[3]), "事件 \(ev.id) (\(sid)) 效果 \(rawCmd) 的盟主 \(parts[3]) 不存在")
+                                XCTAssertTrue(nationIds.contains(parts[4]), "事件 \(ev.id) (\(sid)) 效果 \(rawCmd) 的共敌 \(parts[4]) 不存在")
+                                for m in parts[5].split(separator: ",").map(String.init) where !m.isEmpty {
+                                    XCTAssertTrue(nationIds.contains(m), "事件 \(ev.id) (\(sid)) 效果 \(rawCmd) 的成员 \(m) 不存在")
+                                }
+                            }
                         case "tension", "none", "scorch_province":
                             break
                         default:

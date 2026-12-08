@@ -675,7 +675,7 @@ const POWER_PATCHES = {
     12: { startingArmies: 10, maxArmies: 26, fleetCount: 8, shipsPerFleet: 16, navalPowerBonus: 1.38 },// usa pacific
   },
   ww2_europe_1939: {
-    0: { startingArmies: 16, maxArmies: 30, fleetCount: 4, shipsPerFleet: 10, navalPowerBonus: 0.65 }, // germany
+    0: { startingArmies: 18, maxArmies: 32, fleetCount: 4, shipsPerFleet: 10, navalPowerBonus: 0.65 }, // germany
     1: { startingArmies: 16, maxArmies: 30, fleetCount: 4, shipsPerFleet: 9, navalPowerBonus: 0.40 },  // ussr
     2: { startingArmies: 8, maxArmies: 18, fleetCount: 8, shipsPerFleet: 16, navalPowerBonus: 1.35 },  // uk Royal Navy
     3: { startingArmies: 12, maxArmies: 22, fleetCount: 5, shipsPerFleet: 11, navalPowerBonus: 0.72 }, // france
@@ -683,7 +683,7 @@ const POWER_PATCHES = {
     5: { startingArmies: 8, maxArmies: 16, fleetCount: 5, shipsPerFleet: 11, navalPowerBonus: 0.68 },  // italy Regia Marina
   },
   ww2_eve_1936: {
-    0: { startingArmies: 12, maxArmies: 28, fleetCount: 3, shipsPerFleet: 9, navalPowerBonus: 0.55 },  // germany
+    0: { startingArmies: 15, maxArmies: 28, fleetCount: 3, shipsPerFleet: 9, navalPowerBonus: 0.55 },  // germany
     1: { startingArmies: 14, maxArmies: 28, fleetCount: 4, shipsPerFleet: 8, navalPowerBonus: 0.35 },  // ussr
     2: { startingArmies: 7, maxArmies: 18, fleetCount: 8, shipsPerFleet: 15, navalPowerBonus: 1.30 },  // uk
     3: { startingArmies: 11, maxArmies: 22, fleetCount: 5, shipsPerFleet: 10, navalPowerBonus: 0.68 }, // france
@@ -1121,7 +1121,7 @@ function buildChina1931OpeningChoice() {
     scenarioIds: ['china_1931'],
     triggerYear: 1931,
     triggerMonth: 10,
-    minDay: 22,
+    minDay: 18,
     title: '国难抉择 · 抗战方略定策',
     headline: '白山黑水告急！全国抗日救亡浪潮席卷南北',
     dateLabel: '1931 年 10 月',
@@ -1146,7 +1146,7 @@ function buildChina1931OpeningChoice() {
         aiWeight: 0.35,
       },
     ],
-    maxYear: 1933,
+    maxYear: 1931,
   };
 }
 

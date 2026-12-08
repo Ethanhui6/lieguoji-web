@@ -53,11 +53,11 @@ final class V383ContentPackAndModularTests: XCTestCase {
         XCTAssertNotNil(url, "必须能够从 Bundle.module / Bundle.main / 内容包目录自动定位 historical_events_v1.lgcp")
 
         let loaded = ContentPackRuntime.loadOfficialEventsPack()
-        XCTAssertEqual(loaded.core.count, 443, "核心与扩充历史事件包必须完整载入 443 条事件")
+        XCTAssertEqual(loaded.core.count, 454, "核心与扩充历史事件包必须完整载入 454 条事件")
         XCTAssertEqual(loaded.v23.count, 96, "V22/V23 资料片扩展事件必须完整载入 96 条事件")
 
         let report = HistoricalEvents.validateCatalog()
-        XCTAssertEqual(report.totalEvents, 563, "全库事件总数应与 v38.8.5 扩容后完全一致（443 + 96 + 24 = 563）")
+        XCTAssertEqual(report.totalEvents, 574, "全库事件总数应与 v39.0.4 扩容后完全一致（454 + 96 + 24 = 574）")
         XCTAssertTrue(report.isValid, "DAG 静态校验存在错误：\(report.errors)")
         XCTAssertEqual(report.errors.count, 0)
         XCTAssertEqual(report.warnings.count, 0, "DAG 静态校验存在警告：\(report.warnings)")
@@ -70,9 +70,9 @@ final class V383ContentPackAndModularTests: XCTestCase {
         XCTAssertNotNil(url, "必须能够自动定位 historical_roster_v1.lgcp")
 
         let all = HistoricalRoster.scenarios
-        XCTAssertEqual(all.count, 24, "必须包含全部 24 部官方与扩展历史剧本名录")
+        XCTAssertEqual(all.count, 25, "必须包含全部 25 部官方与扩展历史剧本名录")
         let totalNations = all.values.reduce(0) { $0 + $1.count }
-        XCTAssertEqual(totalNations, 314)
+        XCTAssertEqual(totalNations, 333)
 
         XCTAssertEqual(all["zhanguo_260bce"]?.count, 10)
         XCTAssertEqual(all["sengoku_1560"]?.count, 24)
@@ -143,7 +143,7 @@ final class V383ContentPackAndModularTests: XCTestCase {
         let rpcReply = svc.handle("installContentPack", [:], payload: evLGCP)
         XCTAssertTrue(rpcReply.ok, "installContentPack RPC 应成功载入合法 LGCP 模组包: \(rpcReply.reason)")
         XCTAssertNotNil(HistoricalEvents.eventById["mod_383_custom_treaty"])
-        XCTAssertEqual(HistoricalEvents.allEvents.count, 564)
+        XCTAssertEqual(HistoricalEvents.allEvents.count, 575)
 
         let statsReply = svc.handle("contentPackStats", [:], payload: nil)
         XCTAssertTrue(statsReply.ok)
@@ -153,7 +153,7 @@ final class V383ContentPackAndModularTests: XCTestCase {
 
         ContentPackRuntime.resetModPacks()
         XCTAssertNil(HistoricalEvents.eventById["mod_383_custom_treaty"])
-        XCTAssertEqual(HistoricalEvents.allEvents.count, 563)
+        XCTAssertEqual(HistoricalEvents.allEvents.count, 574)
     }
 
     // MARK: - 38.3.0 Protocol Alignment

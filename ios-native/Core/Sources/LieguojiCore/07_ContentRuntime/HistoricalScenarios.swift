@@ -800,13 +800,14 @@ public enum HistoricalScenarios {
             }
         }
 
-        // 2.5 v21.0.0（M2-01）真实行政拓扑直绑锚点城名
+        // 2.5 v21.0.0（M2-01）真实行政拓扑直绑锚点城名（v39.0.6 接入时代地名映射，避免现代图集“北京”抢占 1937/1946 史实“北平”）
         if let anchoredNames, anchoredNames.count == regions.count {
             for ri in regions.indices where finalNames[ri].isEmpty {
                 if let raw = anchoredNames[ri] {
                     let clean = NamingCatalog.sanitizeMapCityName(raw)
-                    if claimName(clean) {
-                        finalNames[ri] = clean
+                    let eraResolved = EraCityNameResolver.resolve(clean, year: scenario.year)
+                    if claimName(eraResolved) {
+                        finalNames[ri] = eraResolved
                     }
                 }
             }

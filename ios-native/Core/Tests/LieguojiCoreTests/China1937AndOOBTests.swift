@@ -3,6 +3,17 @@ import XCTest
 
 final class China1937AndOOBTests: XCTestCase {
 
+    private func cleanup() {
+        HistoricalEvents.resetExternalEvents()
+        HistoricalScenarios.resetExternalScenarios()
+        Session.uninstall()
+        UnitKinds.enabled = false
+        DeclarationEngine.temper = nil
+        DeclarationEngine.pact = nil
+        DeclarationEngine.stance = nil
+        ArmyAutonomy.temper = nil
+    }
+
     private func loadInputsAndAtlas() throws -> CreationMap.Inputs {
         let inputs = try NativeCreationTests.inputs()
         let atlasDir = NativeCreationTests.resources.appendingPathComponent("HistoricalAtlas")
@@ -43,6 +54,7 @@ final class China1937AndOOBTests: XCTestCase {
     }
 
     func testChina1937LaunchesWithUnitedFrontVassalClaimsAndObserverRun() throws {
+        defer { cleanup() }
         let inputs = try loadInputsAndAtlas()
         let sc = try XCTUnwrap(HistoricalScenarios.scenario(id: "china_1937"))
         XCTAssertNotNil(HistoricalScenarios.briefing(for: "china_1937"))

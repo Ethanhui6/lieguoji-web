@@ -1185,21 +1185,24 @@ extension MapRenderer {
             o.uv = corner;
             o.arcMeta = float4(rW, u.scale, 0.0, 0.0);
         } else if (kind == 1) {
-            // 沿出击航线定向展开的曲线包围盒，零裁剪完整呈现机群与凝结尾迹
+            // v38.8.7：始终向屏幕上空（-Y）优雅拱起的往返出击航线包围盒（杜绝东飞倒挂下垂与阴影裁剪）
             float2 p0 = float2(air.p0);
             float2 p1 = float2(air.p1);
             float2 d = p1 - p0;
             float L = max(length(d), 1.0);
             float2 fwd = d / L;
-            float2 right = float2(-fwd.y, fwd.x);
-            float archW = clamp(L * 0.20, 8.0, 68.0);
-            float padW = 28.0 / max(u.scale, 0.06);
+            float2 perp = float2(-fwd.y, fwd.x);
+            float2 up = (abs(perp.y) >= 0.18)
+                ? ((perp.y < 0.0) ? perp : -perp)
+                : ((perp.x >= 0.0) ? perp : -perp);
+            float archW = clamp(L * 0.22, 10.0, 74.0);
+            float padW = max(36.0 / max(u.scale, 0.06), archW * 0.20);
             float along = mix(-padW, L + padW, corner.x * 0.5 + 0.5);
             float across = mix(-padW, archW + padW, corner.y * 0.5 + 0.5);
-            float2 wPos = p0 + fwd * along + right * across;
+            float2 wPos = p0 + fwd * along + up * across;
             o.position = clip(wPos, u, float2(0.0));
             o.uv = float2(along / L, across / L);
-            float spd = (air.params.y < 0.5) ? 0.28 : ((air.params.y < 1.5) ? 0.23 : 0.18);
+            float spd = (air.params.y < 0.5) ? 0.16 : ((air.params.y < 1.5) ? 0.13 : 0.105);
             o.arcMeta = float4(L, archW / L, u.scale, spd);
         } else {
             // 目标战区防空高炮烟团与曳光爆闪（屏幕空间定尺）
@@ -1266,68 +1269,114 @@ extension MapRenderer {
         }
 
         if (kind == 1) {
-            // 活跃空军出击：精致白虚弧线 + 凝结尾迹 + 地面微影 + 战机编队动态掠飞
+            // v38.8.7：真实等宽法向距离往返航线（去程高弧突击 + 返航低弧归巢 + 沿地面弦投落的真实凌空微影）
             float s = in.uv.x;
             float h = in.uv.y;
             float L = in.arcMeta.x;
             float archR = in.arcMeta.y;
+            float retR = archR * 0.46;
             float sc = max(0.05, in.arcMeta.z);
             float spd = in.arcMeta.w;
             float sClamped = clamp(s, 0.0, 1.0);
-            float yC = archR * 4.0 * sClamped * (1.0 - sClamped);
-            float dCurvePx = length(float2((s - sClamped) * L, (h - yC) * L)) * sc;
+
+            float yOut = archR * 4.0 * sClamped * (1.0 - sClamped);
+            float slopeOut = archR * 4.0 * (1.0 - 2.0 * sClamped);
+            float dOutPx = (abs(s - sClamped) > 1e-4)
+                ? length(float2((s - sClamped) * L, (h - yOut) * L)) * sc
+                : abs(h - yOut) * L * sc / sqrt(1.0 + slopeOut * slopeOut);
+
+            float yRet = retR * 4.0 * sClamped * (1.0 - sClamped);
+            float slopeRet = retR * 4.0 * (1.0 - 2.0 * sClamped);
+            float dRetPx = (abs(s - sClamped) > 1e-4)
+                ? length(float2((s - sClamped) * L, (h - yRet) * L)) * sc
+                : abs(h - yRet) * L * sc / sqrt(1.0 + slopeRet * slopeRet);
 
             float4 outCol = float4(0.0);
 
-            // 1) 纤细象牙白虚线航迹
-            if (s >= 0.02 && s <= 0.98) {
-                float lineMask = 1.0 - smoothstep(0.55, 1.35, dCurvePx);
-                float arcDash = smoothstep(-0.05, 0.25, sin(s * L * sc * 0.52 - tm * 2.8));
-                float fadeEnds = smoothstep(0.02, 0.12, s) * smoothstep(0.98, 0.88, s);
-                float aArc = lineMask * arcDash * fadeEnds * 0.42;
-                outCol = lmOver(outCol, float3(0.97, 0.95, 0.90), aArc);
+            // 1) 去程高弧象牙白等宽虚线航迹 + 极淡返航低弧虚线
+            if (s >= 0.015 && s <= 0.985) {
+                float fadeEnds = smoothstep(0.015, 0.10, s) * smoothstep(0.985, 0.90, s);
+                float lineOut = 1.0 - smoothstep(0.55, 1.35, dOutPx);
+                float dashOut = smoothstep(-0.08, 0.24, sin(s * L * sc * 0.46 - tm * 2.4));
+                outCol = lmOver(outCol, float3(0.97, 0.95, 0.90), lineOut * dashOut * fadeEnds * 0.44);
+
+                float lineRet = 1.0 - smoothstep(0.45, 1.15, dRetPx);
+                float dashRet = smoothstep(0.10, 0.38, sin(s * L * sc * 0.42 + tm * 2.0));
+                outCol = lmOver(outCol, float3(0.90, 0.89, 0.85), lineRet * dashRet * fadeEnds * 0.16);
             }
 
-            // 2) 飞机当前出击位置 + 凝结尾迹 + 地面微影 + 双机/三机编队
-            float tFly = fract(tm * spd + phase * 0.15915);
-            float trailSpan = 0.24;
-            if (s <= tFly && s >= max(0.0, tFly - trailSpan)) {
-                float trailT = 1.0 - (tFly - s) / trailSpan;
-                float trailMask = (1.0 - smoothstep(0.45, 2.1, dCurvePx)) * trailT * trailT;
-                outCol = lmOver(outCol, float3(0.98, 0.99, 1.0), trailMask * 0.55);
+            // 2) 完整往返周期：0..0.50 去程突击 → 0.50..0.55 目标上空盘旋转向 → 0.55..1.00 低弧返航归巢
+            float cyc = fract(tm * spd + phase * 0.15915);
+            bool returning = (cyc >= 0.54);
+            float tFly = returning
+                ? (1.0 - clamp((cyc - 0.54) / 0.46, 0.0, 1.0))
+                : clamp(cyc / 0.50, 0.0, 1.0);
+            float curArchR = returning ? retR : archR;
+            float yFly = curArchR * 4.0 * tFly * (1.0 - tFly);
+
+            // 凝结尾迹严格跟随当前去/返航弧线与机尾方向
+            if (!returning && cyc <= 0.52) {
+                float trailSpan = 0.24;
+                if (s <= tFly && s >= max(0.0, tFly - trailSpan)) {
+                    float trailT = 1.0 - (tFly - s) / trailSpan;
+                    float trailMask = (1.0 - smoothstep(0.42, 2.05, dOutPx)) * trailT * trailT;
+                    outCol = lmOver(outCol, float3(0.98, 0.99, 1.0), trailMask * 0.56);
+                }
+            } else if (returning) {
+                float trailSpan = 0.18;
+                if (s >= tFly && s <= min(1.0, tFly + trailSpan)) {
+                    float trailT = 1.0 - (s - tFly) / trailSpan;
+                    float trailMask = (1.0 - smoothstep(0.38, 1.75, dRetPx)) * trailT * trailT;
+                    outCol = lmOver(outCol, float3(0.94, 0.96, 0.98), trailMask * 0.34);
+                }
             }
 
-            float2 posFly = float2(tFly, archR * 4.0 * tFly * (1.0 - tFly));
-            float2 tanRaw = float2(1.0, archR * 4.0 * (1.0 - 2.0 * tFly));
+            float2 posFly = float2(tFly, yFly);
+            float slopeFly = curArchR * 4.0 * (1.0 - 2.0 * tFly);
+            float2 tanRaw = returning ? float2(-1.0, -slopeFly) : float2(1.0, slopeFly);
             float2 fwd2 = normalize(tanRaw);
             float2 perp2 = float2(-fwd2.y, fwd2.x);
             float2 dpPx = (in.uv - posFly) * L * sc;
 
             float planeRad = (in.params.y >= 1.5) ? 8.2 : 6.8;
-            float flyFade = smoothstep(0.0, 0.08, tFly) * smoothstep(1.0, 0.92, tFly);
-
-            // 地面微影（向右下偏移 4.5pt/6.0pt 制造凌空飞行纵深感）
-            float2 shPx = dpPx - float2(4.2, 5.5);
-            float2 qSh = float2(dot(shPx, fwd2), dot(shPx, perp2)) / (planeRad * 0.92);
-            if (length(qSh) < 1.35) {
-                float dSh = airPlaneSDF(qSh);
-                outCol = lmOver(outCol, float3(0.08, 0.07, 0.06), (1.0 - smoothstep(-0.08, 0.14, dSh)) * 0.26 * flyFade);
+            float bankFade = (cyc > 0.49 && cyc < 0.55) ? (0.45 + 0.55 * abs(cyc - 0.52) / 0.03) : 1.0;
+            float flyFade = smoothstep(0.0, 0.06, tFly) * smoothstep(1.0, 0.94, tFly) * bankFade;
+            if (cyc > 0.46 && cyc < 0.58) {
+                flyFade = max(flyFade, 0.55 * bankFade);
             }
 
-            // 长机 + 编队僚机
-            float3 planeRGB = mix(in.color.rgb, float3(0.16, 0.26, 0.30), 0.22);
+            // 真实地面投影：沿机场—目标地面直线弦（h=0 方向）垂直投落，起降汇合、高空分离（上限 22pt 防特写脱节）
+            float altPx = min(22.0, yFly * L * sc);
+            float2 shPx = (in.uv - float2(tFly, yFly - altPx / max(1.0, L * sc))) * L * sc;
+            float2 shFwd = float2(returning ? -1.0 : 1.0, 0.0);
+            float2 shPerp = float2(0.0, 1.0);
+            float shScale = max(0.68, 0.94 - altPx * 0.008);
+            float2 qSh = float2(dot(shPx, shFwd), dot(shPx, shPerp)) / (planeRad * shScale);
+            if (length(qSh) < 1.35) {
+                float dSh = airPlaneSDF(qSh);
+                float shAlpha = (1.0 - smoothstep(-0.08, 0.16, dSh)) * max(0.14, 0.28 - altPx * 0.005) * flyFade;
+                outCol = lmOver(outCol, float3(0.08, 0.07, 0.06), shAlpha);
+            }
+
+            // 长机 + 编队僚机（轰炸任务额外紧凑双僚机 V 字编队）
+            float3 planeRGB = mix(in.color.rgb, float3(0.16, 0.26, 0.30), returning ? 0.34 : 0.20);
             float3 rimRGB = float3(0.98, 0.96, 0.91);
-            for (int m = 0; m < 2; m++) {
-                float2 formOff = (m == 0) ? float2(0.0, 0.0) : (fwd2 * (-9.0) + perp2 * 6.5);
+            int wingCount = (in.params.y >= 1.5) ? 3 : 2;
+            for (int m = 0; m < 3; m++) {
+                if (m >= wingCount) break;
+                float2 formOff = (m == 0)
+                    ? float2(0.0, 0.0)
+                    : ((m == 1) ? (fwd2 * (-9.2) + perp2 * 6.4) : (fwd2 * (-9.2) - perp2 * 6.4));
                 float2 pLocal = dpPx - formOff;
-                float radM = (m == 0) ? planeRad : (planeRad * 0.78);
+                float radM = (m == 0) ? planeRad : (planeRad * 0.74);
                 float2 qP = float2(dot(pLocal, fwd2), dot(pLocal, perp2)) / radM;
                 if (length(qP) < 1.35) {
                     float dP = airPlaneSDF(qP);
                     float rimM = 1.0 - smoothstep(0.06, 0.20, dP);
                     float bodyM = 1.0 - smoothstep(-0.06, 0.06, dP);
-                    outCol = lmOver(outCol, rimRGB, rimM * 0.92 * flyFade);
-                    outCol = lmOver(outCol, planeRGB, bodyM * 0.98 * flyFade);
+                    float mAlpha = returning ? 0.80 : 0.98;
+                    outCol = lmOver(outCol, rimRGB, rimM * 0.90 * mAlpha * flyFade);
+                    outCol = lmOver(outCol, planeRGB, bodyM * mAlpha * flyFade);
                 }
             }
 

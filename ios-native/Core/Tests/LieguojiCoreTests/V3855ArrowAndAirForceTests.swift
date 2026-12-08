@@ -67,9 +67,17 @@ final class V3855ArrowAndAirForceTests: XCTestCase {
 
         let sorties = st.airSorties ?? []
         XCTAssertFalse(sorties.isEmpty, "1939 欧陆开战期间应实时生成活跃空军出击航线")
+        let baseByProv = Dictionary(uniqueKeysWithValues: bases.map { ($0.province, $0) })
+        let provArr = engine.run.world.provinces.asArray
+        let scVal = max(0.001, engine.run.scale.asNumber)
         for s in sorties {
             XCTAssertNotEqual(s.from, s.to)
             XCTAssertGreaterThan(s.intensity, 0.2)
+            let b = try XCTUnwrap(baseByProv[s.from], "每条空军出击航线必须起飞自真实存在的己方机场")
+            XCTAssertEqual(b.nation, s.nation, "严禁从已被敌国占领的机场发出旧归属航线")
+            let p0 = provArr[s.from].center, p1 = provArr[s.to].center
+            let distW = hypot(p1.x.asNumber - p0.x.asNumber, p1.y.asNumber - p0.y.asNumber) / scVal
+            XCTAssertLessThanOrEqual(distW, b.range * 1.02, "出击目标必须严格落在机场航程圈内")
         }
     }
 

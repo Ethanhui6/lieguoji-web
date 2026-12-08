@@ -576,7 +576,7 @@ public enum AirForceKernel {
                     guard let tp = provById[tPid], let tpi = soa.provIndex[tPid] else { continue }
                     let tci = Int(soa.provController[tpi])
                     guard tci >= 0 && tci < soa.nationCount && (soa.isAtWar(base.nationIdx, tci) || tci == base.nationIdx) else { continue }
-                    if hypot(tp.center.x.asNumber - base.x, tp.center.y.asNumber - base.y) <= base.range * 1.12 {
+                    if hypot(tp.center.x.asNumber - base.x, tp.center.y.asNumber - base.y) <= base.range * 0.98 {
                         hasHotInRange.insert(base.pid)
                         break
                     }
@@ -618,7 +618,7 @@ public enum AirForceKernel {
                 let isOwnFront = (tci == base.nationIdx) && ((hotTargetPids[tPid] ?? 0) >= 2)
                 guard isEnemyLand || isOwnFront else { continue }
                 let dist = hypot(tp.center.x.asNumber - base.x, tp.center.y.asNumber - base.y)
-                guard dist > 6.0 && dist <= base.range * 1.12 else { continue }
+                guard dist > 6.0 && dist <= base.range * 0.98 else { continue }
                 let prio = Double(hotTargetPids[tPid] ?? 1)
                 let sc = prio * 100.0 - dist * 0.15 + (isEnemyLand ? 25.0 : 0.0)
                 let kind: Int = isOwnFront ? 0 : (prio >= 2.0 ? 1 : 2)
@@ -682,11 +682,15 @@ public enum AirForceKernel {
               isAirWarfareEnabled(era: HistoricalEra.current(r)) else { return ([], []) }
         let safeScale = max(0.001, scale)
         var bases = [GameState.AirbaseOverlay]()
+        let provArr = r.world.provinces.asArray
+        var liveBaseRange = [Int: (nation: Int, rangeWorld: Double, x: Double, y: Double)]()
         if !r.regimes.airBases.isNull {
             for pid in r.regimes.airBases.objectKeys.sorted() {
-                guard let pIdx = pi[pid] else { continue }
+                guard let pIdx = pi[pid], provArr.indices.contains(pIdx) else { continue }
                 let b = r.regimes.airBases[pid]
-                guard let nid = b.nationId.optionalString, let nIdx = ni[nid] else { continue }
+                let liveCtrl = provArr[pIdx].fieldString("controller")
+                let nid = !liveCtrl.isEmpty ? liveCtrl : (b.nationId.optionalString ?? "")
+                guard let nIdx = ni[nid] else { continue }
                 let rngWorld = (b.range.optionalNumber ?? 140.0) / safeScale
                 bases.append(GameState.AirbaseOverlay(
                     province: pIdx,
@@ -697,19 +701,43 @@ public enum AirForceKernel {
                     range: rngWorld,
                     superiority: b.superiority.optionalNumber ?? 0.55
                 ))
+                liveBaseRange[pIdx] = (nIdx, rngWorld, provArr[pIdx].center.x.asNumber / safeScale, provArr[pIdx].center.y.asNumber / safeScale)
             }
         }
         var sorties = [GameState.AirSortieOverlay]()
         if !r.regimes.airSorties.isNull && r.regimes.airSorties.isArray {
+            var warPairs = Set<String>()
+            if !r.world.statecraft.isNull && !r.world.statecraft.relations.isNull {
+                for rel in r.world.statecraft.relations.asArray where rel.status.asString == "war" {
+                    let a = rel.a.asString, b = rel.b.asString
+                    warPairs.insert(a < b ? "\(a)|\(b)" : "\(b)|\(a)")
+                }
+            }
             for s in r.regimes.airSorties.asArray {
                 guard let fPid = s.from.optionalString, let tPid = s.to.optionalString,
                       let nid = s.nationId.optionalString,
-                      let fIdx = pi[fPid], let tIdx = pi[tPid], let nIdx = ni[nid] else { continue }
+                      let fIdx = pi[fPid], let tIdx = pi[tPid], fIdx != tIdx,
+                      provArr.indices.contains(fIdx), provArr.indices.contains(tIdx),
+                      let nIdx = ni[nid] else { continue }
+                // v38.8.7：实时拦截易手机场、超航程圈越界或停战后的僵尸出击航线
+                guard let baseInfo = liveBaseRange[fIdx], baseInfo.nation == nIdx else { continue }
+                let kind = s.kind.safeOptionalInt ?? 1
+                let tCtrl = provArr[tIdx].fieldString("controller")
+                if kind >= 1 {
+                    let key = nid < tCtrl ? "\(nid)|\(tCtrl)" : "\(tCtrl)|\(nid)"
+                    guard warPairs.contains(key) else { continue }
+                } else {
+                    guard tCtrl == nid else { continue }
+                }
+                let tx = provArr[tIdx].center.x.asNumber / safeScale
+                let ty = provArr[tIdx].center.y.asNumber / safeScale
+                let distWorld = hypot(tx - baseInfo.x, ty - baseInfo.y)
+                guard distWorld > 1.0 && distWorld <= baseInfo.rangeWorld * 1.02 else { continue }
                 sorties.append(GameState.AirSortieOverlay(
                     from: fIdx,
                     to: tIdx,
                     nation: nIdx,
-                    kind: s.kind.safeOptionalInt ?? 1,
+                    kind: kind,
                     intensity: s.intensity.optionalNumber ?? 0.75
                 ))
             }

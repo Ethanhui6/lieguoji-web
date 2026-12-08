@@ -59,6 +59,68 @@ final class V381EpicOverhaulTests: XCTestCase {
         XCTAssertTrue(incrementalVerts.allSatisfy(\.isFinite))
     }
 
+    func testInlandLakeSuppressesSingleOwnerEmphasisAndKeepsSharedLakeParity() throws {
+        let base = try WorldMap.load(directory: v381ResourcesDirectory().appendingPathComponent("World"))
+        let eps: Float = max(1.0, min(base.width, base.height) * 0.002)
+        var adj = [[Int]](repeating: [], count: base.cellCount)
+        var onOuter = [Bool](repeating: false, count: base.cellCount)
+        for e in base.edges {
+            let a = Int(e.a), b = Int(e.b)
+            let edgeFrame = e.x1 <= eps || e.x2 <= eps || e.x1 >= base.width - eps || e.x2 >= base.width - eps
+                || e.y1 <= eps || e.y2 <= eps || e.y1 >= base.height - eps || e.y2 >= base.height - eps
+            if a >= 0 && a < base.cellCount {
+                if b < 0 || b >= base.cellCount || edgeFrame { onOuter[a] = true } else { adj[a].append(b) }
+            }
+            if b >= 0 && b < base.cellCount {
+                if a < 0 || a >= base.cellCount || edgeFrame { onOuter[b] = true } else { adj[b].append(a) }
+            }
+        }
+        var chosenCell = -1
+        var neighborProvs = [Int]()
+        for c in 0..<base.cellCount where base.isLand(c) && !onOuter[c] && adj[c].count >= 3 {
+            if adj[c].allSatisfy({ base.isLand($0) && !onOuter[$0] }) {
+                let pSet = Array(Set(adj[c].compactMap { nb -> Int? in
+                    let p = Int(base.province[nb]); return p >= 0 ? p : nil
+                })).sorted()
+                if pSet.count >= 2 {
+                    chosenCell = c
+                    neighborProvs = pSet
+                    break
+                }
+            }
+        }
+        XCTAssertGreaterThanOrEqual(chosenCell, 0, "测试地图应存在跨州内陆陆地格用于构造封闭湖泊")
+        guard chosenCell >= 0 else { return }
+
+        var allZeroBase = base
+        for p in 0..<allZeroBase.meta.provinces.count {
+            allZeroBase.meta.provinces[p].nation = 0
+        }
+        var singleOwnerMap = allZeroBase
+        singleOwnerMap.elevation[chosenCell] = WorldMap.seaLevel - 10
+        singleOwnerMap.province[chosenCell] = -1
+        let pairs = MapLayers.boundaries(singleOwnerMap)
+        XCTAssertTrue(pairs.contains(where: { min($0.a, $0.b) <= -2 }), "封闭内陆湖应产出 <= -2 的独立哨兵边界")
+        XCTAssertFalse(pairs.contains(where: { $0.a < 0 && $0.b < 0 }), "严禁产出水体对水体伪边界")
+
+        let cache = MapLayers.IncrementalFrontierCache(map: singleOwnerMap)
+        let singleInc = cache.update(map: singleOwnerMap, changedProvinces: nil, wide: [0])
+        let singleFull = MapLayers.sdfFrontierOutlines(singleOwnerMap, wide: [0]).vertices
+        XCTAssertEqual(singleInc.count, singleFull.count)
+        let baseNoLakeWide = MapLayers.sdfFrontierOutlines(allZeroBase, wide: [0]).vertices.count
+        let baseNoLakePlain = MapLayers.sdfFrontierOutlines(allZeroBase, wide: []).vertices.count
+        let singleWideDelta = singleFull.count - baseNoLakeWide
+        let singlePlainDelta = MapLayers.sdfFrontierOutlines(singleOwnerMap, wide: []).vertices.count - baseNoLakePlain
+        XCTAssertEqual(singleWideDelta, singlePlainDelta, "单国全包内陆湖选中时不得额外生成朱红/金晕粗强调顶点")
+
+        var sharedLakeMap = singleOwnerMap
+        let flippedProv = neighborProvs[0]
+        sharedLakeMap.meta.provinces[flippedProv].nation = 1
+        let sharedInc = cache.update(map: sharedLakeMap, changedProvinces: [flippedProv], wide: [0])
+        let sharedFull = MapLayers.sdfFrontierOutlines(sharedLakeMap, wide: [0]).vertices
+        XCTAssertEqual(sharedInc.count, sharedFull.count, "内陆湖由单国全包切换为跨国共享时增量边界缓存必须与全量完全一致")
+    }
+
     // MARK: - 38.0.3 NativeWorldStore Spatial Hash Contact Parity
 
     func testSpatialPhysicalPairsMatchesBruteForceExact() {

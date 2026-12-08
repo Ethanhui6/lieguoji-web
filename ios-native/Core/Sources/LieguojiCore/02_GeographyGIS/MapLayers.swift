@@ -673,6 +673,7 @@ public enum MapLayers {
         }
 
         let allPairs = boundaries(map)
+        let internalLakes = singleOwnerLakes(in: allPairs, map: map)
         var landFrontierLines: [[Float]] = []
         var wastelandFrontierLines: [[Float]] = []
         var emphasisLines: [(lines: [[Float]], color: RGB)] = []
@@ -703,27 +704,30 @@ public enum MapLayers {
             guard oa != ob else { continue }
             let isLandBorder = oa != nil && ob != nil
             let isWastelandBorder = !isLandBorder && pair.a >= 0 && pair.b >= 0
+            let isInternalLake = (pair.a <= -2 && internalLakes.contains(pair.a)) || (pair.b <= -2 && internalLakes.contains(pair.b))
             if isLandBorder {
                 landFrontierLines.append(contentsOf: pair.lines)
             } else if isWastelandBorder {
                 wastelandFrontierLines.append(contentsOf: pair.lines)
             }
             if let na = oa, na < lineColors.count {
-                if wide.contains(na) { emphasisLines.append((pair.lines, lineColors[na])) }
+                if wide.contains(na) && !isInternalLake { emphasisLines.append((pair.lines, lineColors[na])) }
                 let rc = ribbonColor(na)
-                let wRim = isLandBorder ? lineWidth * 2.05 : lineWidth * 1.15
+                let wRim = isLandBorder ? lineWidth * 2.05 : (isInternalLake ? lineWidth * 0.55 : lineWidth * 1.15)
+                let alphaRim: Float = isLandBorder ? 0.46 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
                     let sgn = sideSign(line, toward: pair.a)
-                    if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: isLandBorder ? 0.46 : 0.24, innerAlpha: 0.0) }
+                    if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim, innerAlpha: 0.0) }
                 }
             }
             if let nb = ob, nb < lineColors.count {
-                if wide.contains(nb) { emphasisLines.append((pair.lines, lineColors[nb])) }
+                if wide.contains(nb) && !isInternalLake { emphasisLines.append((pair.lines, lineColors[nb])) }
                 let rc = ribbonColor(nb)
-                let wRim = isLandBorder ? lineWidth * 2.05 : lineWidth * 1.15
+                let wRim = isLandBorder ? lineWidth * 2.05 : (isInternalLake ? lineWidth * 0.55 : lineWidth * 1.15)
+                let alphaRim: Float = isLandBorder ? 0.46 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
                     let sgn = sideSign(line, toward: pair.b)
-                    if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: isLandBorder ? 0.46 : 0.24, innerAlpha: 0.0) }
+                    if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim, innerAlpha: 0.0) }
                 }
             }
         }
@@ -920,6 +924,7 @@ public enum MapLayers {
         var m = BorderRibbonMesh()
 
         let allPairs = boundaries(map)
+        let internalLakes = singleOwnerLakes(in: allPairs, map: map)
         var landFrontierLines: [[Float]] = []
         var wastelandFrontierLines: [[Float]] = []
         var emphasisLines: [(lines: [[Float]], color: RGB)] = []
@@ -947,27 +952,30 @@ public enum MapLayers {
             guard oa != ob else { continue }
             let isLandBorder = oa != nil && ob != nil
             let isWastelandBorder = !isLandBorder && pair.a >= 0 && pair.b >= 0
+            let isInternalLake = (pair.a <= -2 && internalLakes.contains(pair.a)) || (pair.b <= -2 && internalLakes.contains(pair.b))
             if isLandBorder {
                 landFrontierLines.append(contentsOf: pair.lines)
             } else if isWastelandBorder {
                 wastelandFrontierLines.append(contentsOf: pair.lines)
             }
             if let na = oa, na < lineColors.count {
-                if wide.contains(na) { emphasisLines.append((pair.lines, lineColors[na])) }
+                if wide.contains(na) && !isInternalLake { emphasisLines.append((pair.lines, lineColors[na])) }
                 let rc = ribbonColor(na)
-                let wRim = isLandBorder ? lineWidth * 2.05 : lineWidth * 1.15
+                let wRim = isLandBorder ? lineWidth * 2.05 : (isInternalLake ? lineWidth * 0.55 : lineWidth * 1.15)
+                let alphaRim: Float = isLandBorder ? 0.46 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
                     let sgn = sideSign(line, toward: pair.a)
-                    if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: isLandBorder ? 0.46 : 0.24) }
+                    if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim) }
                 }
             }
             if let nb = ob, nb < lineColors.count {
-                if wide.contains(nb) { emphasisLines.append((pair.lines, lineColors[nb])) }
+                if wide.contains(nb) && !isInternalLake { emphasisLines.append((pair.lines, lineColors[nb])) }
                 let rc = ribbonColor(nb)
-                let wRim = isLandBorder ? lineWidth * 2.05 : lineWidth * 1.15
+                let wRim = isLandBorder ? lineWidth * 2.05 : (isInternalLake ? lineWidth * 0.55 : lineWidth * 1.15)
+                let alphaRim: Float = isLandBorder ? 0.46 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
                     let sgn = sideSign(line, toward: pair.b)
-                    if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: isLandBorder ? 0.46 : 0.24) }
+                    if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim) }
                 }
             }
         }
@@ -1002,6 +1010,8 @@ public enum MapLayers {
     public final class IncrementalFrontierCache: @unchecked Sendable {
         private let pairs: [(a: Int, b: Int, lines: [[Float]])]
         private let pairsByProvince: [[Int]]
+        private let pairsByLake: [Int: [Int]]
+        private let lakePairIndices: [Int]
         private var landSegments: [[Float]]
         private var wasteSegments: [[Float]]
         private var ribbonSegments: [[Float]]
@@ -1009,6 +1019,7 @@ public enum MapLayers {
         private var owners: [Int]
         private var lineKey: [String]
         private var wide: Set<Int>
+        private var internalLakes: Set<Int> = []
         private var initialized = false
 
         public init(map: WorldMap) {
@@ -1016,11 +1027,22 @@ public enum MapLayers {
             self.pairs = all
             let pCount = map.meta.provinces.count
             var byProv = [[Int]](repeating: [], count: pCount)
+            var byLake = [Int: [Int]]()
+            var lakeIdxs = [Int]()
             for (idx, pair) in all.enumerated() {
                 if pair.a >= 0 && pair.a < pCount { byProv[pair.a].append(idx) }
                 if pair.b >= 0 && pair.b < pCount { byProv[pair.b].append(idx) }
+                if pair.a <= -2 && pair.b >= 0 {
+                    byLake[pair.a, default: []].append(idx)
+                    lakeIdxs.append(idx)
+                } else if pair.b <= -2 && pair.a >= 0 {
+                    byLake[pair.b, default: []].append(idx)
+                    lakeIdxs.append(idx)
+                }
             }
             self.pairsByProvince = byProv
+            self.pairsByLake = byLake
+            self.lakePairIndices = lakeIdxs
             self.landSegments = [[Float]](repeating: [], count: all.count)
             self.wasteSegments = [[Float]](repeating: [], count: all.count)
             self.ribbonSegments = [[Float]](repeating: [], count: all.count)
@@ -1030,7 +1052,7 @@ public enum MapLayers {
             self.wide = []
         }
 
-        private func buildPair(_ idx: Int, map: WorldMap, lineColors: [RGB], fillColors: [RGB], wide: Set<Int>) {
+        private func buildPair(_ idx: Int, map: WorldMap, lineColors: [RGB], fillColors: [RGB], wide: Set<Int>, internalLakes: Set<Int>) {
             let pair = pairs[idx]
             let oa = MapLayers.owner(map, pair.a), ob = MapLayers.owner(map, pair.b)
             guard oa != ob else {
@@ -1045,6 +1067,7 @@ public enum MapLayers {
             let frontierIvory = RGB(hex: 0xF7EFE0)
             let isLandBorder = oa != nil && ob != nil
             let isWastelandBorder = !isLandBorder && pair.a >= 0 && pair.b >= 0
+            let isInternalLake = (pair.a <= -2 && internalLakes.contains(pair.a)) || (pair.b <= -2 && internalLakes.contains(pair.b))
 
             @inline(__always)
             func ribbonColor(_ n: Int) -> RGB {
@@ -1072,12 +1095,13 @@ public enum MapLayers {
             let seal = RGB(0.76, 0.17, 0.12)
             if let na = oa, na < lineColors.count {
                 let rc = ribbonColor(na)
-                let wRim = isLandBorder ? MapLayers.lineWidth * 2.05 : MapLayers.lineWidth * 1.15
+                let wRim = isLandBorder ? MapLayers.lineWidth * 2.05 : (isInternalLake ? MapLayers.lineWidth * 0.55 : MapLayers.lineWidth * 1.15)
+                let alphaRim: Float = isLandBorder ? 0.46 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
                     let sgn = sideSign(line, toward: pair.a)
-                    if sgn != 0 { rib.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: isLandBorder ? 0.46 : 0.24) }
+                    if sgn != 0 { rib.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim) }
                 }
-                if wide.contains(na) {
+                if wide.contains(na) && !isInternalLake {
                     let col = lineColors[na]
                     let c = RGB(col.r * 0.35 + seal.r * 0.65, col.g * 0.35 + seal.g * 0.65, col.b * 0.35 + seal.b * 0.65)
                     for line in pair.lines { emp.strokePolyline(line, width: MapLayers.lineWidth * 4.5, halo, alpha: 0.80) }
@@ -1086,12 +1110,13 @@ public enum MapLayers {
             }
             if let nb = ob, nb < lineColors.count {
                 let rc = ribbonColor(nb)
-                let wRim = isLandBorder ? MapLayers.lineWidth * 2.05 : MapLayers.lineWidth * 1.15
+                let wRim = isLandBorder ? MapLayers.lineWidth * 2.05 : (isInternalLake ? MapLayers.lineWidth * 0.55 : MapLayers.lineWidth * 1.15)
+                let alphaRim: Float = isLandBorder ? 0.46 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
                     let sgn = sideSign(line, toward: pair.b)
-                    if sgn != 0 { rib.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: isLandBorder ? 0.46 : 0.24) }
+                    if sgn != 0 { rib.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim) }
                 }
-                if wide.contains(nb) {
+                if wide.contains(nb) && !isInternalLake {
                     let col = lineColors[nb]
                     let c = RGB(col.r * 0.35 + seal.r * 0.65, col.g * 0.35 + seal.g * 0.65, col.b * 0.35 + seal.b * 0.65)
                     for line in pair.lines { emp.strokePolyline(line, width: MapLayers.lineWidth * 4.5, halo, alpha: 0.80) }
@@ -1121,6 +1146,9 @@ public enum MapLayers {
             let fillColors = map.meta.nations.map { RGB(css: $0.color) ?? RGB(0.55, 0.50, 0.45) }
             let nextLineKey = map.meta.nations.map { "\($0.line)|\($0.color)" }
             let nextOwners = map.meta.provinces.map(\.nation)
+            let nextInternalLakes = lakePairIndices.isEmpty
+                ? Set<Int>()
+                : MapLayers.singleOwnerLakes(in: pairs, indices: lakePairIndices, map: map)
             let fullRebuild = !initialized
                 || changedProvinces == nil
                 || nextLineKey != lineKey
@@ -1130,7 +1158,7 @@ public enum MapLayers {
 
             if fullRebuild {
                 for idx in pairs.indices {
-                    buildPair(idx, map: map, lineColors: lineColors, fillColors: fillColors, wide: nextWide)
+                    buildPair(idx, map: map, lineColors: lineColors, fillColors: fillColors, wide: nextWide, internalLakes: nextInternalLakes)
                 }
                 initialized = true
             } else if let dirty = changedProvinces, !dirty.isEmpty {
@@ -1139,13 +1167,19 @@ public enum MapLayers {
                 for p in dirty where p >= 0 && p < pairsByProvince.count {
                     for pidx in pairsByProvince[p] { touched.insert(pidx) }
                 }
+                if nextInternalLakes != internalLakes {
+                    for lake in internalLakes.symmetricDifference(nextInternalLakes) {
+                        for pidx in pairsByLake[lake] ?? [] { touched.insert(pidx) }
+                    }
+                }
                 for pidx in touched {
-                    buildPair(pidx, map: map, lineColors: lineColors, fillColors: fillColors, wide: nextWide)
+                    buildPair(pidx, map: map, lineColors: lineColors, fillColors: fillColors, wide: nextWide, internalLakes: nextInternalLakes)
                 }
             }
             owners = nextOwners
             lineKey = nextLineKey
             wide = nextWide
+            internalLakes = nextInternalLakes
 
             var totalFloats = 0
             for i in pairs.indices {
@@ -1165,28 +1199,121 @@ public enum MapLayers {
         let n = map.meta.provinces[province].nation
         return n >= 0 && n < map.meta.nations.count ? n : nil
     }
-    /// Every boundary between two provinces (or a province and the sea, −1), joined and smoothed once
-    /// with the original's curve, by the pair it separates. Province lines and state borders are both
-    /// drawn from these, so a border never strays from the province line under it. Cached per
-    /// geometry (the land and its provinces), not per owner.
+    /// v38.8.3：统计仅由单一国家（或无主地）包围的封闭内陆湖哨兵值（`<= -2`）。
+    /// 单国全包内陆湖（太湖/鄱阳湖/洞庭湖/青海湖等）选中时不画粗朱红国界强调圈，跨国共享湖（里海/五大湖等）仍保留高亮。
+    private static func singleOwnerLakes(in pairs: [(a: Int, b: Int, lines: [[Float]])], map: WorldMap) -> Set<Int> {
+        singleOwnerLakes(in: pairs, indices: pairs.indices, map: map)
+    }
+
+    private static func singleOwnerLakes<C: Collection>(
+        in pairs: [(a: Int, b: Int, lines: [[Float]])],
+        indices: C,
+        map: WorldMap
+    ) -> Set<Int> where C.Element == Int {
+        var lakeState = [Int: Int]()
+        for idx in indices {
+            let pair = pairs[idx]
+            let lake: Int
+            let landProv: Int
+            if pair.a <= -2 && pair.b >= 0 {
+                lake = pair.a; landProv = pair.b
+            } else if pair.b <= -2 && pair.a >= 0 {
+                lake = pair.b; landProv = pair.a
+            } else {
+                continue
+            }
+            guard let o = owner(map, landProv) else {
+                if lakeState[lake] == nil { lakeState[lake] = -1 }
+                continue
+            }
+            if let prev = lakeState[lake] {
+                if prev == -1 { lakeState[lake] = o }
+                else if prev != o { lakeState[lake] = -2 }
+            } else {
+                lakeState[lake] = o
+            }
+        }
+        var out = Set<Int>()
+        for (lake, state) in lakeState where state != -2 {
+            out.insert(lake)
+        }
+        return out
+    }
+
+    /// Every boundary between two provinces (or a province and open sea `−1`, or an enclosed inland lake `<= −2`),
+    /// joined and smoothed once with the original's curve, by the pair it separates. Cached purely per geometry.
     public static func boundaries(_ map: WorldMap) -> [(a: Int, b: Int, lines: [[Float]])] {
         var h: UInt64 = 1469598103934665603
-        for (i, p) in map.province.enumerated() where i % 7 == 0 { h = (h ^ UInt64(UInt32(bitPattern: p)) ^ (map.isLand(i) ? 1 << 40 : 0)) &* 1099511628211 }
+        for (i, p) in map.province.enumerated() {
+            h = (h ^ UInt64(UInt32(bitPattern: p)) ^ (map.isLand(i) ? 1 << 40 : 0)) &* 1099511628211
+        }
         let key = "\(map.cellCount)|\(map.edges.count)|\(map.meta.provinces.count)|\(h)"
         boundaryLock.lock()
         if let c = boundaryCache, c.key == key { boundaryLock.unlock(); return c.value }
         boundaryLock.unlock()
+
+        // 识别完全被陆地包围、未触碰地图外框且格数 <= 64 的封闭内陆湖（哨兵值 `-(2 + lakeIdx)`，外海仍为 `-1`）
+        let edgeEps: Float = max(1.0, min(map.width, map.height) * 0.002)
+        var waterAdj = [[Int]](repeating: [], count: map.cellCount)
+        var touchesOuter = [Bool](repeating: false, count: map.cellCount)
+        for e in map.edges {
+            let a = Int(e.a), b = Int(e.b)
+            let aValid = a >= 0 && a < map.cellCount
+            let bValid = b >= 0 && b < map.cellCount
+            let onFrame = e.x1 <= edgeEps || e.x2 <= edgeEps || e.x1 >= map.width - edgeEps || e.x2 >= map.width - edgeEps
+                || e.y1 <= edgeEps || e.y2 <= edgeEps || e.y1 >= map.height - edgeEps || e.y2 >= map.height - edgeEps
+            if aValid && !map.isLand(a) {
+                if !bValid || onFrame { touchesOuter[a] = true }
+                else if !map.isLand(b) { waterAdj[a].append(b) }
+            }
+            if bValid && !map.isLand(b) {
+                if !aValid || onFrame { touchesOuter[b] = true }
+                else if !map.isLand(a) { waterAdj[b].append(a) }
+            }
+        }
+        var compOf = [Int](repeating: -1, count: map.cellCount)
+        var compSize = [Int]()
+        var compOuter = [Bool]()
+        var maxWaterSize = 0
+        for c in 0..<map.cellCount where !map.isLand(c) && compOf[c] < 0 {
+            let cid = compSize.count
+            var q = [c], head = 0
+            var outer = touchesOuter[c]
+            compOf[c] = cid
+            while head < q.count {
+                let cur = q[head]; head += 1
+                if touchesOuter[cur] { outer = true }
+                for nb in waterAdj[cur] where compOf[nb] < 0 {
+                    compOf[nb] = cid
+                    q.append(nb)
+                }
+            }
+            compSize.append(q.count)
+            compOuter.append(outer)
+            if q.count > maxWaterSize { maxWaterSize = q.count }
+        }
+        var compToLake = [Int](repeating: -1, count: compSize.count)
+        var nextLakeId = 0
+        for cid in 0..<compSize.count where !compOuter[cid] && compSize[cid] < maxWaterSize && compSize[cid] <= 64 {
+            compToLake[cid] = nextLakeId
+            nextLakeId += 1
+        }
+
         func side(_ cell: Int32) -> Int {
             let c = Int(cell)
-            guard c >= 0, c < map.cellCount, map.isLand(c) else { return -1 }
-            return Int(map.province[c])
+            guard c >= 0, c < map.cellCount else { return -1 }
+            if map.isLand(c) { return Int(map.province[c]) }
+            let cid = compOf[c]
+            if cid >= 0, compToLake[cid] >= 0 { return -(2 + compToLake[cid]) }
+            return -1
         }
         var groups = [Int64: [BorderCurve.Segment]]()
         for edge in map.edges {
             let a = side(edge.a), b = side(edge.b)
-            guard a != b else { continue }
+            guard a != b, a >= 0 || b >= 0 else { continue }
             let lo = min(a, b), hi = max(a, b)
-            groups[Int64(lo) << 32 | Int64(hi & 0xFFFF_FFFF), default: []].append(.init(edge.x1, edge.y1, edge.x2, edge.y2))
+            let packed = (Int64(Int32(lo)) << 32) | Int64(UInt32(bitPattern: Int32(hi)))
+            groups[packed, default: []].append(.init(edge.x1, edge.y1, edge.x2, edge.y2))
         }
         let value = groups.keys.sorted().map { k -> (a: Int, b: Int, lines: [[Float]]) in
             (Int(Int32(truncatingIfNeeded: k >> 32)), Int(Int32(truncatingIfNeeded: k & 0xFFFF_FFFF)), BorderCurve.smooth(BorderCurve.chain(groups[k] ?? [])))

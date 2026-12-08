@@ -847,7 +847,7 @@ public enum HistoricalBasemaps {
 
             var bestIdx = -1
             var bestD = Double.infinity
-            for radius in [1, 2, 4, 8, 16] {
+            for radius in [1, 2, 4] {
                 let x0 = max(0, gx - radius), x1 = min(cols - 1, gx + radius)
                 let y0 = max(0, gy - radius), y1 = min(rows - 1, gy + radius)
                 for by in y0...y1 {

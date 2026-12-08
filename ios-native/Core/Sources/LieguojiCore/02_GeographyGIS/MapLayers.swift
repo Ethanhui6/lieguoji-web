@@ -1380,6 +1380,14 @@ public enum MapLayers {
     private static var coastCache: (key: String, value: (main: [[Float]], islets: [[Float]]))?
     private static let boundaryLock = NSLock()
 
+    /// 显式清空静态边界与海岸线几何缓存（切世界/取消建图/进入 120K 冷建图前调用，压低峰值内存）。
+    public static func clearStaticCaches() {
+        boundaryLock.lock()
+        boundaryCache = nil
+        coastCache = nil
+        boundaryLock.unlock()
+    }
+
     /// 按地形拓扑缓存大陆与海岛海岸线曲线（仅在海陆网格变化时重建，领土变动/选中列国时 O(1) 命中）。
     private static func cachedCoasts(_ map: WorldMap) -> (main: [[Float]], islets: [[Float]]) {
         var h: UInt64 = 1469598103934665603

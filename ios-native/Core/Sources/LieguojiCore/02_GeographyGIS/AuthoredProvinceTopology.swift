@@ -698,42 +698,49 @@ public enum AuthoredProvinceTopology {
                 }
             }
         }
+        let riverGrid: UniformGrid2D? = riverSegs.isEmpty ? nil : UniformGrid2D(
+            boxes: riverSegs.map { ($0.minX, $0.minY, $0.maxX, $0.maxY) },
+            minX: -10, minY: -10, maxX: max(1.0, width) + 10, maxY: max(1.0, height) + 10,
+            targetCellCount: max(256, riverSegs.count * 2)
+        )
         @inline(__always)
         func crossesMajorRiver(_ ax: Double, _ ay: Double, _ bx: Double, _ by: Double) -> Bool {
-            guard !riverSegs.isEmpty else { return false }
+            guard let rGrid = riverGrid else { return false }
             let mx = (ax + bx) * 0.5, my = (ay + by) * 0.5
-            for s in riverSegs {
-                if mx < s.minX || mx > s.maxX || my < s.minY || my > s.maxY { continue }
+            var hit = false
+            rGrid.forEachInCell(x: mx, y: my) { sIdx in
+                if hit { return }
+                let s = riverSegs[sIdx]
+                if mx < s.minX || mx > s.maxX || my < s.minY || my > s.maxY { return }
                 let vx = s.x2 - s.x1, vy = s.y2 - s.y1
                 let s1 = (ax - s.x1) * vy - (ay - s.y1) * vx
                 let s2 = (bx - s.x1) * vy - (by - s.y1) * vx
                 if s1 * s2 <= 0 {
                     let l2 = vx * vx + vy * vy
-                    guard l2 > 1e-6 else { continue }
+                    guard l2 > 1e-6 else { return }
                     let t = ((mx - s.x1) * vx + (my - s.y1) * vy) / l2
-                    if t >= -0.05 && t <= 1.05 { return true }
+                    if t >= -0.05 && t <= 1.05 { hit = true }
                 }
             }
-            return false
+            return hit
         }
 
-        // 2. 将全部都城与战略锚点精确落位到最近陆地网格单元（带小半径优先匹配，确保每国至少拥有 1 颗陆地种子）
+        // 2. 将全部都城与战略锚点精确落位到最近陆地网格单元（UniformGrid2D 加速，与线性扫逐位等价）
         let landCells = (0..<n).filter { elevations[$0] >= 20 }
         guard !landCells.isEmpty else { return [] }
+        let landPts = landCells.map { points[$0] }
+        let landGrid = UniformGrid2D(points: landPts, minX: 0, minY: 0, maxX: max(1.0, width), maxY: max(1.0, height))
         struct SeedNode { let cell: Int; let owner: Int8; let weight: Double; let isCapital: Bool }
         var seeds = [SeedNode]()
         seeds.reserveCapacity(scenario.nations.count * 5)
         var lockedSeedOwner = [Int: Int8]()
 
         func nearestLandCell(x: Double, y: Double, maxDistSq: Double) -> Int? {
-            var bestCell = -1
-            var bestD2 = maxDistSq
-            for i in landCells {
-                let dx = points[i].0 - x, dy = points[i].1 - y
-                let d2 = dx * dx + dy * dy
-                if d2 < bestD2 { bestD2 = d2; bestCell = i }
-            }
-            return bestCell >= 0 ? bestCell : nil
+            guard let hit = landGrid.nearest(toX: x, y: y, maxDistSq: maxDistSq, distanceSq: { li in
+                let dx = landPts[li].0 - x, dy = landPts[li].1 - y
+                return dx * dx + dy * dy
+            }) else { return nil }
+            return landCells[hit]
         }
 
         let compactEnclaveCaps: Set<String> = ["香港", "澳门", "直布罗陀", "新加坡", "卢森堡", "马耳他", "但泽"]

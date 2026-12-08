@@ -1460,6 +1460,7 @@ import LieguojiCore
         launchTask?.cancel()
         launchTask = nil
         MapRenderer.prepared = nil
+        MapLayers.clearStaticCaches()
         launchStore.reset()
         hudClock.reset()
         pendingHistoricalModal = nil
@@ -1776,9 +1777,10 @@ import LieguojiCore
             EventScrollImageCache.prewarm(keys: upcomingIllustrations)
         }
         phase = .founding
-        // v38.9.2：进入 120K 史诗冷建图前先释放标题页 20K 背景底图与预览输入，压低真机内存峰值。
+        // v38.9.2：进入 120K 史诗冷建图前先释放标题页 20K 背景底图与静态边界缓存，压低真机内存峰值。
         if activeTier == .ultra120K && state == nil && launchingBackdrop != nil {
             MapRenderer.prepared = nil
+            MapLayers.clearStaticCaches()
             controller.world = nil
             map = nil
             previewInputs = nil

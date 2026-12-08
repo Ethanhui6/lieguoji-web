@@ -32,34 +32,59 @@ public enum OpeningGovernment {
             let poly = p.polygon.asArray.map { ($0.x.asNumber, $0.y.asNumber) }
             return Group(id: p.id.asString, polygon: poly, minX: poly.map(\.0).min()!, maxX: poly.map(\.0).max()!, minY: poly.map(\.1).min()!, maxY: poly.map(\.1).max()!)
         }
-        func cell(_ n: Double) -> Int { min(31, max(0, Int((n / 1000 * 32).rounded(.down)))) }
-        var bins = [Int: [Int]]()
-        for (k, g) in groups.enumerated() { for y in cell(g.minY)...cell(g.maxY) { for x in cell(g.minX)...cell(g.maxX) { bins[y * 32 + x, default: []].append(k) } } }
+        let gridDim = groups.count > 400 ? 128 : (groups.count > 120 ? 64 : 32)
+        let gridScale = Double(gridDim) / 1000.0
+        @inline(__always) func cell(_ n: Double) -> Int { min(gridDim - 1, max(0, Int((n * gridScale).rounded(.down)))) }
+        var bins = [[Int]](repeating: [], count: gridDim * gridDim)
+        for (k, g) in groups.enumerated() {
+            let y0 = cell(g.minY), y1 = cell(g.maxY), x0 = cell(g.minX), x1 = cell(g.maxX)
+            for y in y0...y1 {
+                let rowOff = y * gridDim
+                for x in x0...x1 { bins[rowOff + x].append(k) }
+            }
+        }
+        var ring = [(Double, Double)]()
+        ring.reserveCapacity(6)
         var t = 0
         while t < d.triangles.count {
-            let tri = [d.triangles[t], d.triangles[t + 1], d.triangles[t + 2]]; t += 3
-            guard tri.contains(where: { h[$0] > 20 }) else { continue }
-            var ring = [(Double, Double)]()
-            for i in 0..<3 {
-                let a = tri[i], b = tri[(i + 1) % 3], ha = h[a], hb = h[b]
+            let t0 = d.triangles[t], t1 = d.triangles[t + 1], t2 = d.triangles[t + 2]; t += 3
+            let h0 = h[t0], h1 = h[t1], h2 = h[t2]
+            if h0 <= 20 && h1 <= 20 && h2 <= 20 { continue }
+            ring.removeAll(keepingCapacity: true)
+            @inline(__always) func clipEdge(_ a: Int, _ b: Int, _ ha: Int, _ hb: Int) {
                 if ha >= 20 { ring.append(points[a]) }
                 if (ha >= 20) != (hb >= 20) {
                     let lo = min(a, b), hi = max(a, b), u = Double(20 - h[lo]) / Double(h[hi] - h[lo])
                     ring.append((points[lo].0 + u * (points[hi].0 - points[lo].0), points[lo].1 + u * (points[hi].1 - points[lo].1)))
                 }
             }
+            clipEdge(t0, t1, h0, h1)
+            clipEdge(t1, t2, h1, h2)
+            clipEdge(t2, t0, h2, h0)
             let a = area(ring); if a < 1e-7 { continue }
             var sx = 0.0, sy = 0.0; for p in ring { sx += p.0; sy += p.1 }
             let center = (sx / Double(ring.count) * scale, sy / Double(ring.count) * scale)
-            let matches = (bins[cell(center.1) * 32 + cell(center.0)] ?? []).filter { k in
-                let g = groups[k]; if center.0 < g.minX || center.0 > g.maxX || center.1 < g.minY || center.1 > g.maxY { return false }
-                return contains(g.polygon, center)
+            let bucket = bins[cell(center.1) * gridDim + cell(center.0)]
+            var matchIdx = -1
+            var matchCount = 0
+            for k in bucket {
+                let g = groups[k]
+                if center.0 < g.minX || center.0 > g.maxX || center.1 < g.minY || center.1 > g.maxY { continue }
+                if contains(g.polygon, center) {
+                    matchIdx = k
+                    matchCount += 1
+                    if matchCount > 1 { break }
+                }
             }
-            guard matches.count == 1 else { continue }
-            let k = matches[0], land = tri.filter { h[$0] >= 20 }
+            guard matchCount == 1 else { continue }
+            let k = matchIdx
+            let landCount = (h0 >= 20 ? 1 : 0) + (h1 >= 20 ? 1 : 0) + (h2 >= 20 ? 1 : 0)
+            let share = a / Double(landCount)
             groups[k].area += a * scale * scale
-            for v in land { groups[k].counts[Int(ids[v])] += a / Double(land.count); if groups[k].landSeen.insert(v).inserted { groups[k].land.append(v) } }
-            for v in tri { groups[k].all.insert(v) }
+            if h0 >= 20 { groups[k].counts[Int(ids[t0])] += share; if groups[k].landSeen.insert(t0).inserted { groups[k].land.append(t0) } }
+            if h1 >= 20 { groups[k].counts[Int(ids[t1])] += share; if groups[k].landSeen.insert(t1).inserted { groups[k].land.append(t1) } }
+            if h2 >= 20 { groups[k].counts[Int(ids[t2])] += share; if groups[k].landSeen.insert(t2).inserted { groups[k].land.append(t2) } }
+            groups[k].all.insert(t0); groups[k].all.insert(t1); groups[k].all.insert(t2)
         }
         return groups
     }

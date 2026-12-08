@@ -1021,16 +1021,33 @@ public enum HistoricalScenarios {
             }
         }()
 
-        // 预建按 ISO 分桶的洁净全球城市库，查询提速 8× 且天然硬隔离！
-        var globalByISO = [String: [HistoricalBasemaps.GazetteerCity]]()
-        var allCleanGlobal = [HistoricalBasemaps.GazetteerCity]()
+        // 预建按 ISO 分桶的洁净全球城市库，预解析时代城名与得分加权并按战区外扩包络裁剪，消除内层 3000 万次哈希/log10/hypot！
+        struct PreparedCity {
+            let resolved: String
+            let lon: Double
+            let lat: Double
+            let bonus: Double
+        }
+        let maxSearchPad = maxGlobalDeg * 2.2 + 2.0
+        let boxLonMin = scenario.region.lonMin - maxSearchPad * 4.0
+        let boxLonMax = scenario.region.lonMax + maxSearchPad * 4.0
+        let boxLatMin = scenario.region.latMin - maxSearchPad
+        let boxLatMax = scenario.region.latMax + maxSearchPad
+        let filterByBox = (scenario.region != .world && scenario.region != .custom)
+
+        var globalByISO = [String: [PreparedCity]]()
+        var allCleanGlobal = [PreparedCity]()
         allCleanGlobal.reserveCapacity(globalCities.count)
         for c in globalCities {
             guard !c.n.isEmpty else { continue }
+            if filterByBox && (c.lat < boxLatMin || c.lat > boxLatMax || c.lon < boxLonMin || c.lon > boxLonMax) { continue }
             let iso = c.iso.uppercased()
             if iso.isEmpty || iso == "XX" || iso == "-99" { continue }
-            allCleanGlobal.append(c)
-            globalByISO[iso, default: []].append(c)
+            let popBoost = max(0.0, log10(max(1000.0, c.pop)) - 3.0) * 0.045
+            let capBoost = c.cap > 0 ? 0.10 : 0.0
+            let pc = PreparedCity(resolved: eraCity(c.n), lon: c.lon, lat: c.lat, bonus: min(0.24, popBoost + capBoost))
+            allCleanGlobal.append(pc)
+            globalByISO[iso, default: []].append(pc)
         }
 
         // 5. 分域最近对匹配（严格按每个州自身的 DomainBucket 匹配，零跨国污染！）
@@ -1039,19 +1056,25 @@ public enum HistoricalScenarios {
             maxDeg: Double,
             predicate: (DomainBucket) -> Bool
         ) {
+            let prepared = list.map { (resolved: eraCity($0.name), lon: $0.lon, lat: $0.lat) }
             for _ in 0..<2 {
                 var pairs = [(ri: Int, name: String, dist: Double)]()
                 for ri in regions.indices where finalNames[ri].isEmpty && predicate(provDomains[ri]) {
                     let g = provGeo[ri]
+                    let invCos = 1.0 / max(0.25, cos(min(89.0, abs(g.lat) + maxDeg) * Double.pi / 180.0))
                     var bestName = ""
                     var bestDist = maxDeg
-                    for item in list {
-                        let resolved = eraCity(item.name)
-                        guard !usedNames.contains(resolved) else { continue }
+                    var maxLonDiff = bestDist * invCos + 0.5
+                    for item in prepared {
+                        let dLat = abs(g.lat - item.lat)
+                        if dLat >= bestDist { continue }
+                        if abs(g.lon - item.lon) >= maxLonDiff { continue }
+                        guard !usedNames.contains(item.resolved) else { continue }
                         let d = geoDist(g.lon, g.lat, item.lon, item.lat)
                         if d < bestDist {
                             bestDist = d
-                            bestName = resolved
+                            bestName = item.resolved
+                            maxLonDiff = bestDist * invCos + 0.5
                         }
                     }
                     if !bestName.isEmpty {
@@ -1091,19 +1114,21 @@ public enum HistoricalScenarios {
                     var bestName = ""
                     var bestScore = Double.infinity
 
-                    func consider(_ candidates: [HistoricalBasemaps.GazetteerCity], radius: Double) {
+                    func consider(_ candidates: [PreparedCity], radius: Double) {
+                        let invCos = 1.0 / max(0.25, cos(min(89.0, abs(g.lat) + radius) * Double.pi / 180.0))
+                        let lonBound = radius * invCos + 0.5
                         for c in candidates {
-                            let resolved = eraCity(c.n)
-                            guard !usedNames.contains(resolved) else { continue }
+                            let dLat = abs(g.lat - c.lat)
+                            if dLat > radius { continue }
+                            if abs(g.lon - c.lon) > lonBound { continue }
+                            if dLat - 0.24 >= bestScore { continue }
                             let d = geoDist(g.lon, g.lat, c.lon, c.lat)
                             guard d <= radius else { continue }
-                            let popBoost = max(0.0, log10(max(1000.0, c.pop)) - 3.0) * 0.045
-                            let capBoost = c.cap > 0 ? 0.10 : 0.0
-                            let score = d - min(0.24, popBoost + capBoost)
-                            if score < bestScore {
-                                bestScore = score
-                                bestName = resolved
-                            }
+                            let score = d - c.bonus
+                            guard score < bestScore else { continue }
+                            guard !usedNames.contains(c.resolved) else { continue }
+                            bestScore = score
+                            bestName = c.resolved
                         }
                     }
 

@@ -125,35 +125,53 @@ public enum Regions {
         return faces
     }
 
+    /// 可复用 `mergeRing` 临时哈希缓冲，避免 120K 聚簇合并期间产生 ~50 万次临时字典/数组堆分配。
+    struct MergeRingScratch {
+        var keys = [EdgeID]()
+        var edges = [EdgeID: (Vertex, Vertex)]()
+        var outgoing = [UInt64: (Vertex, Vertex)]()
+        init() {
+            keys.reserveCapacity(64)
+            edges.reserveCapacity(64)
+            outgoing.reserveCapacity(64)
+        }
+    }
+
     /// mergeRing: union along shared edges; nil for holes, point contacts or more than `maxVertices` vertices (200 for 20K parity, 480 for 60K/120K high-res meshes).
     static func mergeRing(_ a: [Vertex], _ b: [Vertex], maxVertices: Int = 200) -> [Vertex]? {
+        var scratch = MergeRingScratch()
+        return mergeRing(a, b, maxVertices: maxVertices, scratch: &scratch)
+    }
+
+    static func mergeRing(_ a: [Vertex], _ b: [Vertex], maxVertices: Int = 200, scratch: inout MergeRingScratch) -> [Vertex]? {
         let cap = a.count + b.count
-        var keys = [EdgeID](); keys.reserveCapacity(cap)
-        var edges = [EdgeID: (Vertex, Vertex)](minimumCapacity: cap)
+        scratch.keys.removeAll(keepingCapacity: true)
+        scratch.edges.removeAll(keepingCapacity: true)
+        if scratch.keys.capacity < cap { scratch.keys.reserveCapacity(cap) }
         var shared = 0
         for i in a.indices {
             let from = a[i], to = a[(i + 1) % a.count], key = edgeId(from, to)
-            if edges.removeValue(forKey: key) != nil { shared += 1 } else { edges[key] = (from, to); keys.append(key) }
+            if scratch.edges.removeValue(forKey: key) != nil { shared += 1 } else { scratch.edges[key] = (from, to); scratch.keys.append(key) }
         }
         for i in b.indices {
             let from = b[i], to = b[(i + 1) % b.count], key = edgeId(from, to)
-            if edges.removeValue(forKey: key) != nil { shared += 1 } else { edges[key] = (from, to); keys.append(key) }
+            if scratch.edges.removeValue(forKey: key) != nil { shared += 1 } else { scratch.edges[key] = (from, to); scratch.keys.append(key) }
         }
-        let liveCount = edges.count
+        let liveCount = scratch.edges.count
         if shared == 0 || liveCount < 3 || liveCount > maxVertices { return nil }
-        var outgoing = [UInt64: (Vertex, Vertex)](minimumCapacity: liveCount)
+        scratch.outgoing.removeAll(keepingCapacity: true)
         var firstStart: Vertex? = nil
-        for k in keys {
-            guard let e = edges[k] else { continue }
+        for k in scratch.keys {
+            guard let e = scratch.edges[k] else { continue }
             if firstStart == nil { firstStart = e.0 }
-            if outgoing[e.0.id] != nil { return nil }
-            outgoing[e.0.id] = e
+            if scratch.outgoing[e.0.id] != nil { return nil }
+            scratch.outgoing[e.0.id] = e
         }
         guard let start = firstStart else { return nil }
         var ring = [Vertex](); ring.reserveCapacity(liveCount)
         var next = start
-        while let e = outgoing.removeValue(forKey: next.id) { ring.append(next); next = e.1 }
-        return next.id == start.id && outgoing.isEmpty ? ring : nil
+        while let e = scratch.outgoing.removeValue(forKey: next.id) { ring.append(next); next = e.1 }
+        return next.id == start.id && scratch.outgoing.isEmpty ? ring : nil
     }
 
     struct Border { var length: Double; var resistance: Double; var edges: Int }
@@ -331,34 +349,45 @@ public enum Regions {
         let surface = known ?? Climate.surface(d, elevations: elevations)
         let pointCount = min(elevations.count, ownerMask.count)
 
-        // 1. 为每个陆地三角面按其 3 个源顶点的 ownerMask 多数表决确定所属历史国家（-2 = 剧本外无人之地，不可通行与占领）
+        // 1. 为每个陆地三角面按其 3 个源顶点的 ownerMask 多数表决确定所属历史国家（零堆分配 3 槽栈投票；-2 = 无人之地）
         var faceOwner = [Int](repeating: -1, count: faces.count)
         for (fi, f) in faces.enumerated() {
-            var votes = [Int: Int]()
+            var k0 = -1, c0 = 0, k1 = -1, c1 = 0, k2 = -1, c2 = 0
             var wastelandVotes = 0
+            @inline(__always)
+            func addVote(_ o: Int) {
+                if o >= 0 {
+                    if k0 == o || k0 < 0 { k0 = o; c0 += 1 }
+                    else if k1 == o || k1 < 0 { k1 = o; c1 += 1 }
+                    else if k2 == o || k2 < 0 { k2 = o; c2 += 1 }
+                } else if o == -2 {
+                    wastelandVotes += 1
+                }
+            }
             for v in f.source where v >= 0 && v < pointCount && elevations[v] >= 20 {
-                let o = Int(ownerMask[v])
-                if o >= 0 { votes[o, default: 0] += 1 }
-                else if o == -2 { wastelandVotes += 1 }
+                addVote(Int(ownerMask[v]))
             }
-            if votes.isEmpty && wastelandVotes == 0 {
+            if c0 == 0 && wastelandVotes == 0 {
                 for v in f.source where v >= 0 && v < pointCount {
-                    let o = Int(ownerMask[v])
-                    if o >= 0 { votes[o, default: 0] += 1 }
-                    else if o == -2 { wastelandVotes += 1 }
+                    addVote(Int(ownerMask[v]))
                 }
             }
-            if let best = votes.max(by: {
-                if $0.value != $1.value { return $0.value < $1.value }
-                let ha = UInt32(truncatingIfNeeded: fi &* 2654435761 ^ ($0.key &* 2246822519))
-                let hb = UInt32(truncatingIfNeeded: fi &* 2654435761 ^ ($1.key &* 2246822519))
-                return ha < hb
-            }) {
-                if wastelandVotes > best.value {
-                    faceOwner[fi] = -2
-                } else {
-                    faceOwner[fi] = best.key
+            if c0 > 0 {
+                var bestKey = k0, bestCnt = c0
+                @inline(__always)
+                func considerVote(_ k: Int, _ c: Int) {
+                    guard c > 0 else { return }
+                    if c > bestCnt {
+                        bestKey = k; bestCnt = c
+                    } else if c == bestCnt {
+                        let ha = UInt32(truncatingIfNeeded: fi &* 2654435761 ^ (bestKey &* 2246822519))
+                        let hb = UInt32(truncatingIfNeeded: fi &* 2654435761 ^ (k &* 2246822519))
+                        if hb > ha { bestKey = k }
+                    }
                 }
+                considerVote(k1, c1)
+                considerVote(k2, c2)
+                faceOwner[fi] = (wastelandVotes > bestCnt) ? -2 : bestKey
             } else if wastelandVotes > 0 {
                 faceOwner[fi] = -2
             }
@@ -505,8 +534,9 @@ public enum Regions {
             for (step, pair) in orderedAnchors.enumerated() {
                 if let cf = cancelFlag, (step & 255) == 0, cf.isCancelled { return nil }
                 let (aIdx, anc) = pair
-                let limit = (anc.tier == .capital) ? Double.infinity : maxSnapDistSq
                 let ancOwner = anc.ownerIndex
+                if ancOwner >= 0 && (nationFaceCount[ancOwner] ?? 0) == 0 { continue }
+                let limit = (anc.tier == .capital) ? Double.infinity : maxSnapDistSq
                 let bestFace = faceGrid.nearest(
                     toX: anc.x,
                     y: anc.y,
@@ -733,50 +763,67 @@ public enum Regions {
         }
 
         var mergeSteps = 0
+        var ringScratch = MergeRingScratch()
         while let e = heap.pop() {
             mergeSteps &+= 1
             if let cf = cancelFlag, (mergeSteps & 1023) == 0, cf.isCancelled { return nil }
-            let a = clusters[e.a], b = clusters[e.b]
-            if !a.live || !b.live || a.revision != e.ar || b.revision != e.br { continue }
-            let owner = clusterOwner[e.a]
-            if owner != clusterOwner[e.b] { continue }
+            let ia = e.a, ib = e.b
+            guard clusters[ia].live, clusters[ib].live,
+                  clusters[ia].revision == e.ar, clusters[ib].revision == e.br else { continue }
+            let owner = clusterOwner[ia]
+            if owner != clusterOwner[ib] { continue }
             if (liveCount[owner] ?? 0) <= (targetPerNation[owner] ?? 1) { continue }
-            guard let ring = mergeRing(a.ring, b.ring, maxVertices: ringVertexCap) else { continue }
+            guard let ring = mergeRing(clusters[ia].ring, clusters[ib].ring, maxVertices: ringVertexCap, scratch: &ringScratch) else { continue }
 
-            let area = a.area + b.area
-            clusters[e.a].x = (a.x * a.area + b.x * b.area) / max(1e-9, area)
-            clusters[e.a].y = (a.y * a.area + b.y * b.area) / max(1e-9, area)
-            clusters[e.a].height = (a.height * a.area + b.height * b.area) / max(1e-9, area)
-            clusters[e.a].area = area
-            clusters[e.a].effArea = a.effArea + b.effArea
-            clusters[e.a].ring = ring
-            clusters[e.a].members.append(contentsOf: b.members)
+            // 仅拷贝标量字段并立即腾空 dead cluster 的 ring/members/adjacent，彻底避免 Swift CoW 整数组/整字典二次复制！
+            let aArea = clusters[ia].area, bArea = clusters[ib].area
+            let aEffArea = clusters[ia].effArea, bEffArea = clusters[ib].effArea
+            let aX = clusters[ia].x, bX = clusters[ib].x
+            let aY = clusters[ia].y, bY = clusters[ib].y
+            let aHeight = clusters[ia].height, bHeight = clusters[ib].height
+            let aAncIdx = clusters[ia].anchorIdx, bAncIdx = clusters[ib].anchorIdx
+            let aAncPri = clusters[ia].anchorPriority, bAncPri = clusters[ib].anchorPriority
+            let aRegHash = clusters[ia].adminRegionHash, bRegHash = clusters[ib].adminRegionHash
+            var bMembers = [Int]()
+            swap(&bMembers, &clusters[ib].members)
+            var bAdj = Adjacency()
+            swap(&bAdj, &clusters[ib].adjacent)
+            clusters[ib].ring = []
+            clusters[ib].live = false
+
+            let area = aArea + bArea
+            let invArea = 1.0 / max(1e-9, area)
+            clusters[ia].x = (aX * aArea + bX * bArea) * invArea
+            clusters[ia].y = (aY * aArea + bY * bArea) * invArea
+            clusters[ia].height = (aHeight * aArea + bHeight * bArea) * invArea
+            clusters[ia].area = area
+            clusters[ia].effArea = aEffArea + bEffArea
+            clusters[ia].ring = ring
+            clusters[ia].members.append(contentsOf: bMembers)
             // 保留高优先级行政锚点与对应大区标签
-            if b.anchorPriority > a.anchorPriority || (b.anchorPriority == a.anchorPriority && a.anchorIdx < 0 && b.anchorIdx >= 0) {
-                clusters[e.a].anchorIdx = b.anchorIdx
-                clusters[e.a].anchorPriority = b.anchorPriority
-                if b.adminRegionHash != 0 { clusters[e.a].adminRegionHash = b.adminRegionHash }
-            } else if a.adminRegionHash == 0 && b.adminRegionHash != 0 {
-                clusters[e.a].adminRegionHash = b.adminRegionHash
+            if bAncPri > aAncPri || (bAncPri == aAncPri && aAncIdx < 0 && bAncIdx >= 0) {
+                clusters[ia].anchorIdx = bAncIdx
+                clusters[ia].anchorPriority = bAncPri
+                if bRegHash != 0 { clusters[ia].adminRegionHash = bRegHash }
+            } else if aRegHash == 0 && bRegHash != 0 {
+                clusters[ia].adminRegionHash = bRegHash
             }
-            clusters[e.a].revision += 1
-            clusters[e.b].live = false
+            clusters[ia].revision += 1
             liveCount[owner, default: 1] -= 1
 
-            clusters[e.a].adjacent.delete(e.b)
-            b.adjacent.forEachKey { j in
-                guard j != e.a, let border = b.adjacent[j] else { return }
-                let next = clusters[e.a].adjacent[j].map {
+            clusters[ia].adjacent.delete(ib)
+            bAdj.forEachKey { j in
+                guard j != ia, let border = bAdj[j] else { return }
+                let next = clusters[ia].adjacent[j].map {
                     Border(length: $0.length + border.length, resistance: $0.resistance + border.resistance, edges: $0.edges + border.edges)
                 } ?? border
-                clusters[e.a].adjacent.set(j, next)
-                clusters[j].adjacent.delete(e.b)
-                clusters[j].adjacent.set(e.a, next)
+                clusters[ia].adjacent.set(j, next)
+                clusters[j].adjacent.delete(ib)
+                clusters[j].adjacent.set(ia, next)
             }
-            clusters[e.b].adjacent.clear()
             if (liveCount[owner] ?? 0) > (targetPerNation[owner] ?? 1) {
-                clusters[e.a].adjacent.forEachKey { j in
-                    if clusterOwner[j] == owner { offer(e.a, j) }
+                clusters[ia].adjacent.forEachKey { j in
+                    if clusterOwner[j] == owner { offer(ia, j) }
                 }
             }
         }
@@ -887,6 +934,7 @@ public enum Regions {
         let ringVertexCap = d.points.count > 25_000 ? 480 : 200
         var count = clusters.count
         var unionSteps = 0
+        var unionScratch = MergeRingScratch()
         while count > cities {
             unionSteps &+= 1
             if let cf = cancelFlag, (unionSteps & 1023) == 0, cf.isCancelled { return .failed }
@@ -903,25 +951,34 @@ public enum Regions {
                 for i in faces.indices { for j in faces[i].neighbors where owner[i] != owner[j] { clusters[owner[i]].adjacent.set(owner[j], Border(length: 1, resistance: 1, edges: 1)) } }
                 break
             }
-            let a = clusters[e.a], b = clusters[e.b]
-            if !a.live || !b.live || a.revision != e.ar || b.revision != e.br { continue }
-            guard let ring = mergeRing(a.ring, b.ring, maxVertices: ringVertexCap) else { continue }
-            let area = a.area + b.area
-            clusters[e.a].x = (a.x * a.area + b.x * b.area) / area
-            clusters[e.a].y = (a.y * a.area + b.y * b.area) / area
-            clusters[e.a].height = (a.height * a.area + b.height * b.area) / area
-            clusters[e.a].area = area; clusters[e.a].ring = ring; clusters[e.a].members.append(contentsOf: b.members)
-            clusters[e.a].revision += 1; clusters[e.b].live = false; count -= 1
-            clusters[e.a].adjacent.delete(e.b)
-            b.adjacent.forEachKey { j in
-                guard j != e.a else { return }
-                let border = b.adjacent[j]!
-                let next = clusters[e.a].adjacent[j].map { Border(length: $0.length + border.length, resistance: $0.resistance + border.resistance, edges: $0.edges + border.edges) } ?? border
-                clusters[e.a].adjacent.set(j, next)
-                clusters[j].adjacent.delete(e.b); clusters[j].adjacent.set(e.a, next)
+            let ia = e.a, ib = e.b
+            if !clusters[ia].live || !clusters[ib].live || clusters[ia].revision != e.ar || clusters[ib].revision != e.br { continue }
+            guard let ring = mergeRing(clusters[ia].ring, clusters[ib].ring, maxVertices: ringVertexCap, scratch: &unionScratch) else { continue }
+            let aArea = clusters[ia].area, bArea = clusters[ib].area
+            let aX = clusters[ia].x, bX = clusters[ib].x
+            let aY = clusters[ia].y, bY = clusters[ib].y
+            let aHeight = clusters[ia].height, bHeight = clusters[ib].height
+            var bMembers = [Int]()
+            swap(&bMembers, &clusters[ib].members)
+            var bAdj = Adjacency()
+            swap(&bAdj, &clusters[ib].adjacent)
+            clusters[ib].ring = []
+            clusters[ib].live = false
+            let area = aArea + bArea
+            clusters[ia].x = (aX * aArea + bX * bArea) / area
+            clusters[ia].y = (aY * aArea + bY * bArea) / area
+            clusters[ia].height = (aHeight * aArea + bHeight * bArea) / area
+            clusters[ia].area = area; clusters[ia].ring = ring; clusters[ia].members.append(contentsOf: bMembers)
+            clusters[ia].revision += 1; count -= 1
+            clusters[ia].adjacent.delete(ib)
+            bAdj.forEachKey { j in
+                guard j != ia else { return }
+                let border = bAdj[j]!
+                let next = clusters[ia].adjacent[j].map { Border(length: $0.length + border.length, resistance: $0.resistance + border.resistance, edges: $0.edges + border.edges) } ?? border
+                clusters[ia].adjacent.set(j, next)
+                clusters[j].adjacent.delete(ib); clusters[j].adjacent.set(ia, next)
             }
-            clusters[e.b].adjacent.clear()
-            clusters[e.a].adjacent.forEachKey { j in offer(e.a, j) }
+            clusters[ia].adjacent.forEachKey { j in offer(ia, j) }
         }
         let ids = clusters.indices.filter { clusters[$0].live }
         var index = [Int: Int](); for (k, id) in ids.enumerated() { index[id] = k }

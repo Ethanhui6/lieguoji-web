@@ -2,6 +2,8 @@ import Foundation
 import LieguojiCore
 #if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
 #endif
 
 /// v20.0.0（M1-01）/ v21.0.0（M2-03）离线确定性性能基准 & 多剧本平衡审计 CLI：
@@ -173,6 +175,22 @@ func runScenarioAudit(cfg: BenchConfig, resources: URL) throws {
     }
 }
 
+func currentMemoryMB() -> Int {
+    #if os(Linux)
+    if let status = try? String(contentsOfFile: "/proc/self/status", encoding: .utf8) {
+        for line in status.split(separator: "\n") where line.hasPrefix("VmRSS:") {
+            let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            if parts.count >= 2, let kb = Int(parts[1]) {
+                return (kb + 511) / 1024
+            }
+        }
+    }
+    return 0
+    #else
+    return peakMemoryMB()
+    #endif
+}
+
 func runCreateBench(cfg: BenchConfig, resources: URL) throws {
     try NativeEngine.loadCatalogs(
         traits: Data(contentsOf: resources.appendingPathComponent("Catalog/traits.json")),
@@ -206,44 +224,57 @@ func runCreateBench(cfg: BenchConfig, resources: URL) throws {
     let scenarios = cfg.scenariosExplicit ? cfg.scenarioIds : ["china_1931", "ww2_europe_1939"]
 
     func measureCase(label: String, options: NativeCreation.Options) throws {
+        MapLayers.clearStaticCaches()
         var stageStarts: [(String, Date)] = []
         let t0 = Date()
-        let world = try NativeCreation.generate(
-            options,
-            inputs: inputs,
-            worldId: "bench-\(label)",
-            runId: "fms-bench-\(label)",
-            climate: CreationClimateConfig(
-                north: options.north,
-                south: options.south,
-                precipitationInput: options.precipitation,
-                temperatureOffset: options.temperatureOffset
-            ),
-            cancelFlag: nil,
-            topologyProvider: EmptyScenarioTopologyProvider(),
-            deferStaticsEncoding: true,
-            stageProgress: { p in stageStarts.append((p.code, Date())) }
-        )
-        let createEnd = Date()
-        let createSec = createEnd.timeIntervalSince(t0)
+        var provCount = 0
+        var gridTag = "nil"
+        var createSec = 0.0
+        var prepMs = 0.0
+        do {
+            let world = try NativeCreation.generate(
+                options,
+                inputs: inputs,
+                worldId: "bench-\(label)",
+                runId: "fms-bench-\(label)",
+                climate: CreationClimateConfig(
+                    north: options.north,
+                    south: options.south,
+                    precipitationInput: options.precipitation,
+                    temperatureOffset: options.temperatureOffset
+                ),
+                cancelFlag: nil,
+                topologyProvider: EmptyScenarioTopologyProvider(),
+                deferStaticsEncoding: true,
+                stageProgress: { p in stageStarts.append((p.code, Date())) }
+            )
+            let createEnd = Date()
+            createSec = createEnd.timeIntervalSince(t0)
+            provCount = world.cityCount
+            gridTag = world.directWorldMap?.meta.grid ?? "nil"
+            let tPrep0 = Date()
+            if let dm = world.directWorldMap {
+                _ = try MapLayers.prepare(dm, cancelFlag: nil)
+            }
+            prepMs = Date().timeIntervalSince(tPrep0) * 1000.0
+        }
+        MapLayers.clearStaticCaches()
+        let createEnd = t0.addingTimeInterval(createSec)
         var stageSummary: [String] = []
         for idx in stageStarts.indices {
             let nextT = (idx + 1 < stageStarts.count) ? stageStarts[idx + 1].1 : createEnd
             let ms = nextT.timeIntervalSince(stageStarts[idx].1) * 1000.0
             stageSummary.append(String(format: "%@=%.0fms", stageStarts[idx].0, ms))
         }
-        let tPrep0 = Date()
-        if let dm = world.directWorldMap {
-            _ = try MapLayers.prepare(dm, cancelFlag: nil)
-        }
-        let prepMs = Date().timeIntervalSince(tPrep0) * 1000.0
         let rss = peakMemoryMB()
+        let cur = currentMemoryMB()
         print(String(
-            format: "BENCH_CREATE case=%@ tier=%@ cells=%d provinces=%d grid=%@ createSec=%.3f prepareMs=%.1f peakMB=%d stages=[%@]",
-            label, cfg.tier.rawValue, inputs.document.points.count, world.cityCount,
-            world.directWorldMap?.meta.grid ?? "nil", createSec, prepMs, rss,
+            format: "BENCH_CREATE case=%@ tier=%@ cells=%d provinces=%d grid=%@ createSec=%.3f prepareMs=%.1f curMB=%d peakMB=%d stages=[%@]",
+            label, cfg.tier.rawValue, inputs.document.points.count, provCount,
+            gridTag, createSec, prepMs, cur, rss,
             stageSummary.joined(separator: ",")
         ))
+        fflush(stdout)
         if cfg.maxCreateSec > 0 && createSec > cfg.maxCreateSec {
             fputs("FAIL: \(label) createSec=\(String(format: "%.3f", createSec))s exceeded limit \(cfg.maxCreateSec)s\n", stderr)
             failed = true

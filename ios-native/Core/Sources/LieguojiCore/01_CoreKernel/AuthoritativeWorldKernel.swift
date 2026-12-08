@@ -571,7 +571,12 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
                 let loss = max(1, Int((troops * desertRate).rounded()))
                 let rem = max(0, Int(troops) - loss)
                 if stage >= 4 && nextSup < 8.0 && nextMor < 22.0 && (rem < 250 || nextMor <= 6.0) {
-                    // 第四阶段彻底断粮溃散缴械，避免死血孤军在口袋里卡死半年
+                    // 第四阶段彻底断粮溃散缴械，避免死血孤军在口袋里卡死半年（v38.9.9 记入离场原因与编年史简报）
+                    Daily.recordArmyRemoval(r, army: a, reason: "starved")
+                    let aName = a.fieldString("name")
+                    if !aName.isEmpty {
+                        Daily.event(r, "war", "\(aName)因长期合围断粮溃散缴械", "孤军被断绝海陆补给且无空投支援，士气崩塌后全军溃散。")
+                    }
                     a.troops = JS(0)
                     a.status = JS("destroyed")
                     encDays.delete(aid)

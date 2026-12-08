@@ -188,6 +188,23 @@ public struct GameState: Codable, Equatable, Sendable {
     /// v14 LGB2 军团差量推流标志：为 true 时 `armies` 仅携带变动军团，客户端按 ID 合并并移除 `removedArmyIds`。
     public var armyDeltaMode: Bool? = nil
     public var removedArmyIds: [String]? = nil
+    /// v38.9.9 军团离场原因环形记录（combat / merged / disbanded / sunk / starved / annexed / rebel / nuke）：
+    /// 彻底杜绝军团合编、遣散、断粮或沉船时无提示凭空消失或误播战死爆炸。
+    public struct ArmyRemoval: Codable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let nation: Int
+        public let unit: String
+        public let province: Int
+        public let day: Int
+        public let reason: String
+        public var targetName: String? = nil
+        public init(id: String, name: String, nation: Int, unit: String, province: Int, day: Int, reason: String, targetName: String? = nil) {
+            self.id = id; self.name = name; self.nation = nation; self.unit = unit
+            self.province = province; self.day = day; self.reason = reason; self.targetName = targetName
+        }
+    }
+    public var removedArmies: [ArmyRemoval]? = nil
     /// v17 LGB2 舰队差量推流标志：为 true 时 `fleets` 仅携带变动舰队，客户端按 ID 合并并移除 `removedFleetIds`。
     public var fleetDeltaMode: Bool? = nil
     public var removedFleetIds: [String]? = nil

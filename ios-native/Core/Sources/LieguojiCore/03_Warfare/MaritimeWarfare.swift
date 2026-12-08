@@ -635,6 +635,7 @@ public enum MaritimeWarfare {
                         }
                     }
                     if nextTroops <= 0 {
+                        Daily.recordArmyRemoval(r, army: a, reason: "sunk")
                         a.status = JS.str("destroyed")
                         Daily.event(r, "war", "\(raider.js.name.asString)海上截沉\(a.name.asString)运兵船队",
                                     escorted ? "虽有友军战舰护航，运兵船队仍在激烈海战中倾覆。" : "无舰队护航的运兵船队遭敌水师截杀覆没于海上！")

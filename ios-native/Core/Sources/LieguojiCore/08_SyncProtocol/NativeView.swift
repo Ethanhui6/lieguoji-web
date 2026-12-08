@@ -1543,6 +1543,27 @@ extension NativeEngine {
             let airSnap = AirForceKernel.snapshotOverlays(r, provIndex: pi, nationIndex: ni, scale: safeScale)
             out.airbases = airSnap.bases.isEmpty ? nil : airSnap.bases
             out.airSorties = airSnap.sorties.isEmpty ? nil : airSnap.sorties
+            if !r.regimes.armyRemovals.isNull {
+                let cutoffDay = w.day.asInt - 10
+                var rows = [GameState.ArmyRemoval]()
+                for item in r.regimes.armyRemovals.asArray {
+                    let d = item.day.asInt
+                    guard d >= cutoffDay else { continue }
+                    let nid = item.nationId.optionalString ?? ""
+                    let pid = item.provinceId.optionalString ?? ""
+                    rows.append(GameState.ArmyRemoval(
+                        id: item.id.asString,
+                        name: item.name.optionalString ?? "",
+                        nation: ni[nid] ?? -1,
+                        unit: item.unit.optionalString ?? "Infantry",
+                        province: pi[pid] ?? -1,
+                        day: d,
+                        reason: item.reason.optionalString ?? "combat",
+                        targetName: item.targetName.optionalString
+                    ))
+                }
+                if !rows.isEmpty { out.removedArmies = Array(rows.suffix(36)) }
+            }
         }
         return out
     }

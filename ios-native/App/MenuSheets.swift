@@ -64,6 +64,14 @@ struct MenuSheet: View {
                     Divider2()
                     PaperSwitch(title: "战况伤亡飘字", on: $controller.play.showBattleFloats)
                     Divider2()
+                    PaperSwitch(title: "自动合编同州小军团", on: Binding(
+                        get: { UserDefaults.standard.object(forKey: "world.autoConsolidate") as? Bool ?? true },
+                        set: { on in
+                            UserDefaults.standard.set(on, forKey: "world.autoConsolidate")
+                            Task { _ = await model.setWorldRule("autoConsolidate", on ? 100 : 0) }
+                        }
+                    ))
+                    Divider2()
                     PaperSwitch(title: "海面动态波浪", on: $controller.play.seaWaves)
                     Divider2()
                     PaperSwitch(title: "观战巡弋导演镜头", on: $controller.play.directorCruise)

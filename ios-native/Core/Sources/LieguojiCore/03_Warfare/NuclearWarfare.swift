@@ -795,6 +795,7 @@ public enum NuclearWarfare {
                 Wars.recordLoss(r, victimNation, "combat", killed)
             }
             if left <= 0 {
+                Daily.recordArmyRemoval(r, army: a, reason: "nuke")
                 a.status = JS("destroyed")
                 a.morale = JS(0)
                 a.route = .array()

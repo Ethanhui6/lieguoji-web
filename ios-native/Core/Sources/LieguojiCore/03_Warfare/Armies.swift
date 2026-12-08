@@ -376,6 +376,7 @@ public enum Armies {
                 let limit = Int((Double(emergTotal) * 0.1).rounded(.up))
                 for v in eligible.prefix(limit) {
                     let a = v.army
+                    Daily.recordArmyRemoval(r, army: a, reason: "disbanded")
                     a.troops = JS.int(0); a.status = JS.str("destroyed"); a.morale = JS.int(0); a.supplies = JS.int(0); a.route = .array(); a.progress = JS.int(0)
                     let t = v.travel.clone(); t.status = JS.str("halted"); r.armyPositions.records[a.id.asString] = t
                     RunWindow.noteTravelRecordMutation()
@@ -428,6 +429,7 @@ public enum Armies {
     @discardableResult
     public static func consolidateCorps(_ r: JS, force: Bool = false, existingSpace: [Located]? = nil) -> Int {
         guard UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy else { return 0 }
+        if !force && Regimes.rule(r, "autoConsolidate") < 0.5 { return 0 }
         let provCount = r.world.provinces.length
         guard force || provCount >= 100 else { return 0 }
         let maxCorpsTroops: Double = provCount >= 600 ? 65_000.0 : (provCount >= 300 ? 45_000.0 : 32_000.0)

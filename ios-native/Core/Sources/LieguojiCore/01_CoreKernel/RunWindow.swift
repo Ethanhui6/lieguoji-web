@@ -478,6 +478,7 @@ public enum RunWindow {
             if a.troops.asInt == 0 {
                 anyForceRemovedOrMoved = true
                 if !reorganize(r, a) {
+                    Daily.recordArmyRemoval(r, army: a, reason: "combat")
                     a.status = JS("destroyed"); a.morale = JS(0); a.route = .array(); a.progress = JS(0)
                     let t = r.armyPositions.records[force.id].clone(); t.status = JS("halted"); r.armyPositions.records[force.id] = t
                     RunWindow.noteTravelRecordMutation()

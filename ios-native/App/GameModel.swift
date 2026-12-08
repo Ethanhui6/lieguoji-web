@@ -3655,41 +3655,83 @@ import LieguojiCore
         // One-shot bursts: an army destroyed, a state founded, a war declared (shockwave at the defender).
         e.bursts = controller.effects.bursts
         if let previous {
-            // 阵亡：每支被消灭的军队（覆灭离场，或打光后回本土重整）在它的图标此刻画出的位置倒下——不是引擎上一步的坐标
-            // （图标正走在半路、或在城下排成小圆环时差得很远）。引擎按天结算，一步里相继覆灭的几支按兵力由弱到强错开，
-            // 图标停在原处到自己的那一刻、与动画同时消失；同处扎堆的几支合为一处，墨团随之变大，不满屏乱炸。
+            // v38.9.9 军团离场原因精确分流 + 零跨战区延迟即时阵亡动效：
+            // - merged（友军合编）：播鎏金收束脉冲 + 短飘字「并入XX」，绝不误播阵亡爆炸；
+            // - disbanded（和平遣散）：播极轻中性提示「整编遣散」，不占阵亡池；
+            // - starved（断粮溃散）/ sunk（渡海沉没）/ annexed（随国瓦解）/ combat / rebel / nuke：立即播放对应倒旗/沉船动效（取消 0.8s 跨战区人为延迟）。
             let alive = Set(state.armies.map(\.id))
             let prior = Dictionary(previous.armies.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            let removalById = Dictionary((state.removedArmies ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
             let hasDeadOrReorg = previous.armies.contains(where: { !alive.contains($0.id) }) || state.armies.contains(where: { a in a.reorganizing == true && prior[a.id]?.reorganizing != true })
             var placed = [String: SIMD2<Float>]()
             if hasDeadOrReorg {
                 for p in controller.renderer?()?.placedSprites() ?? [] where !p.sprite.key.isEmpty { placed[p.sprite.key] = SIMD2(p.x, p.y) }
             }
-            var fallen = [(army: GameState.Army, id: String, at: SIMD2<Float>)]()
-            for a in previous.armies where !alive.contains(a.id) { fallen.append((a, "d\(a.id)", placed[a.id] ?? SIMD2(a.x, a.y))) }
+            var fallen = [(army: GameState.Army, id: String, at: SIMD2<Float>, reason: String)]()
+            var noticeFloats = [(x: Float, y: Float, text: String, naval: Bool)]()
+            for a in previous.armies where !alive.contains(a.id) {
+                let at = placed[a.id] ?? SIMD2(a.x, a.y)
+                let rec = removalById[a.id]
+                let reason = rec?.reason ?? "combat"
+                switch reason {
+                case "merged":
+                    let c = rgb(a.nation)
+                    e.bursts.append(.init(id: "m\(a.id)", x: Double(at.x), y: Double(at.y), kind: .merged, r: c.0, g: c.1, b: c.2, unit: a.unit, culture: cultureOf(a.nation)))
+                    if noticeFloats.count < 4 {
+                        let shortTarget = (rec?.targetName ?? "").prefix(6)
+                        let label = shortTarget.isEmpty ? "合编主力" : "并入\(shortTarget)"
+                        noticeFloats.append((x: at.x, y: at.y, text: label, naval: false))
+                    }
+                case "disbanded":
+                    if noticeFloats.count < 4 {
+                        noticeFloats.append((x: at.x, y: at.y, text: "整编遣散", naval: false))
+                    }
+                case "annexed":
+                    let c = rgb(a.nation)
+                    e.bursts.append(.init(id: "x\(a.id)", x: Double(at.x), y: Double(at.y), kind: .merged, r: c.0, g: c.1, b: c.2, unit: a.unit, culture: cultureOf(a.nation)))
+                    if noticeFloats.count < 3 {
+                        noticeFloats.append((x: at.x, y: at.y, text: "随国瓦解", naval: false))
+                    }
+                case "starved":
+                    fallen.append((a, "d\(a.id)", at, reason))
+                    if noticeFloats.count < 5 {
+                        noticeFloats.append((x: at.x, y: at.y, text: "断粮溃散", naval: false))
+                    }
+                case "sunk":
+                    fallen.append((a, "d\(a.id)", at, reason))
+                    if noticeFloats.count < 5 {
+                        noticeFloats.append((x: at.x, y: at.y, text: "渡海沉没", naval: true))
+                    }
+                default:
+                    fallen.append((a, "d\(a.id)", at, reason))
+                }
+            }
             for a in state.armies {
                 guard let old = prior[a.id], a.reorganizing == true, old.reorganizing != true else { continue }
-                fallen.append((old, "d\(a.id)-\(state.day)", placed[a.id] ?? SIMD2(old.x, old.y)))
+                fallen.append((old, "d\(a.id)-\(state.day)", placed[a.id] ?? SIMD2(old.x, old.y), "combat"))
+            }
+            if !noticeFloats.isEmpty && controller.play.showBattleFloats && !controller.highSpeed {
+                controller.onHits?(noticeFloats)
             }
             fallen.sort { $0.army.troops != $1.army.troops ? $0.army.troops < $1.army.troops : $0.id < $1.id }
             var groups = [(key: SIMD2<Int32>, members: [Int])]()
             for (i, f) in fallen.enumerated() {
-                guard let x = Int32(exactly: (f.at.x / 24).rounded(.down)),
-                      let y = Int32(exactly: (f.at.y / 24).rounded(.down)) else { continue }
+                guard let x = Int32(exactly: (f.at.x / 18).rounded(.down)),
+                      let y = Int32(exactly: (f.at.y / 18).rounded(.down)) else { continue }
                 let key = SIMD2(x, y)
                 if let k = groups.firstIndex(where: { $0.key == key }) { groups[k].members.append(i) } else { groups.append((key, [i])) }
             }
-            let span = min(0.8, max(0, controller.tween * 0.8))
             var delays = [String: Double]()
-            for (g, group) in groups.enumerated() {
-                let delay = groups.count > 1 ? span * Double(g) / Double(groups.count - 1) : 0
+            for group in groups {
                 let lead = fallen[group.members[0]]
                 let at = group.members.reduce(SIMD2<Float>(0, 0)) { $0 + fallen[$1].at } / Float(group.members.count)
                 let c = rgb(lead.army.nation)
-                var burst = MapEffects.Burst(id: lead.id, x: Double(at.x), y: Double(at.y), kind: .destroyed, r: c.0, g: c.1, b: c.2, unit: lead.army.unit, culture: cultureOf(lead.army.nation))
-                burst.delay = delay; burst.count = group.members.count
+                let unitKey = lead.reason == "sunk" ? "Fleet" : lead.army.unit
+                var burst = MapEffects.Burst(id: lead.id, x: Double(at.x), y: Double(at.y), kind: .destroyed, r: c.0, g: c.1, b: c.2, unit: unitKey, culture: cultureOf(lead.army.nation))
+                burst.delay = 0.0
+                burst.count = group.members.count
                 e.bursts.append(burst)
-                for m in group.members { delays[fallen[m].army.id] = delay }
+                for (mi, m) in group.members.enumerated() { delays[fallen[m].army.id] = min(0.06, Double(mi) * 0.02) }
             }
             controller.deathDelays = delays
             // 战舰覆没：舰队沉没时在海面绽开碎船与水柱波纹
@@ -3748,7 +3790,7 @@ import LieguojiCore
                 if kind == .regime || kind == .coup, !ripples.contains(n) { ripples.append(n) }
             }
             if !ripples.isEmpty, !controller.washDemo { controller.washes.ripples = ripples.sorted() }
-            e.bursts = Array(e.bursts.suffix(30))
+            e.bursts = Array(e.bursts.suffix(56))
         }
         // Declarations, claimed provinces and peace (WarEffects47): one-shot, keyed by war.
         func pole(_ n: Int) -> (Double, Double)? {

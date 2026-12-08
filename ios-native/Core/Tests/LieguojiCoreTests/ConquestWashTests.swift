@@ -367,6 +367,29 @@ final class ConquestWashTests: XCTestCase {
         XCTAssertTrue(sweep.isEmpty)
     }
 
+    func testDirectedCaptureSweepFollowsAttackDirection() {
+        let t = Self.wide(), sweep = FlipSweep(topology: t)
+        // 从西侧 (4, 3) 向东 (1, 0) 进攻占领州 0（x 4..11）：西缘必须明显早于东缘被墨晕覆盖
+        let taken = sweep.startDirected([([0], [SIMD2(4, 3)], SIMD2(1, 0))], recolour: true, now: 2)
+        XCTAssertEqual(taken, [0])
+        let west = Self.vertex(t, near: SIMD2(4, 3), in: 0)
+        let mid = Self.vertex(t, near: SIMD2(8, 3), in: 0)
+        let east = Self.vertex(t, near: SIMD2(11, 3), in: 0)
+        XCTAssertLessThan(sweep.arrive[west], sweep.arrive[mid])
+        XCTAssertLessThan(sweep.arrive[mid], sweep.arrive[east])
+    }
+
+    func testSiegeDoesNotPaintUnwalkedDistantBorder() {
+        let (t, owners) = Self.front()
+        let ink = InkCells(topology: t)
+        // 州 3（x 30..39, y 0..9）西缘紧邻进攻方国 0；进攻军仅位于南端 (30.5, 0.5)，
+        // 低进度围城绝不应把北端 (30, 9) 未踏足的公共省界染成假围城环。
+        let low = WashInput(province: 3, attacker: 0, kind: .siege, progress: 0.18, day: 1, armies: [SIMD2(30.5, 0.5)])
+        ink.apply(WashFrame(day: 1, inputs: [low], enemies: [0: [1]]), owners: owners, now: 0, tween: 0.5)
+        XCTAssertEqual(ink.nation[Self.cellAt(30, 0)], 0, "进攻军真实站位应落墨")
+        XCTAssertEqual(ink.nation[Self.cellAt(30, 9)], -1, "未踏足的远端省界不应出现假围城墨环")
+    }
+
     // MARK: 推演状态 → 输入
 
     static func army(_ id: String, nation: Int, province: Int, x: Float, y: Float, troops: Int = 100) -> GameState.Army {

@@ -34,7 +34,7 @@ struct MapEffects: Equatable {
         var culture = ""
     }
     struct Burst: Equatable {
-        enum Kind { case destroyed, founded, shock, harvest, disaster, drought, snow, flood, talent, plague, trade, regime, coup }
+        enum Kind { case destroyed, merged, founded, shock, harvest, disaster, drought, snow, flood, talent, plague, trade, regime, coup }
         let id: String; let x: Double; let y: Double; let kind: Kind; let r: Double; let g: Double; let b: Double; var unit = ""
         var culture = ""
         /// 何时开始（秒，自收到这一步起）：一步里相继阵亡的军队错开播放。
@@ -956,6 +956,38 @@ final class EffectsView: UIView {
                 root.addSublayer(mark)
             }
             // v9.0.0：取消逐个 burst 创建 CAEmitterLayer，保持 60fps 零 CoreAnimation 粒子合批卡顿
+        case .merged:
+            // v38.9.9 友军合编：温润鎏金收束墨环（绝不误播阵亡爆炸或倒旗！）
+            let gold = UIColor(red: 0.78, green: 0.62, blue: 0.28, alpha: 0.92)
+            let ring = CAShapeLayer(); ring.frame = root.bounds
+            ring.path = UIBezierPath(ovalIn: CGRect(x: 42, y: 42, width: 36, height: 36)).cgPath
+            ring.fillColor = UIColor.clear.cgColor
+            ring.strokeColor = gold.cgColor
+            ring.lineWidth = 1.8
+            ring.opacity = 0
+            let shrink = CABasicAnimation(keyPath: "transform.scale")
+            shrink.fromValue = 1.35; shrink.toValue = 0.45
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = [0, 0.92, 0.75, 0]; fade.keyTimes = [0, 0.18, 0.68, 1]
+            let grp = CAAnimationGroup()
+            grp.animations = [shrink, fade]; grp.duration = 0.56
+            grp.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            grp.fillMode = .both; grp.isRemovedOnCompletion = false
+            ring.add(Self.calm(grp), forKey: "merge")
+            root.addSublayer(ring)
+            let dot = CAShapeLayer(); dot.frame = root.bounds
+            dot.path = UIBezierPath(ovalIn: CGRect(x: 54, y: 54, width: 12, height: 12)).cgPath
+            dot.fillColor = color.withAlphaComponent(0.75).cgColor
+            dot.opacity = 0
+            let pop = CABasicAnimation(keyPath: "transform.scale")
+            pop.fromValue = 0.4; pop.toValue = 1.45
+            let dFade = CAKeyframeAnimation(keyPath: "opacity")
+            dFade.values = [0, 0.85, 0]; dFade.keyTimes = [0, 0.35, 1]
+            let dGrp = CAAnimationGroup()
+            dGrp.animations = [pop, dFade]; dGrp.duration = 0.50
+            dGrp.fillMode = .both; dGrp.isRemovedOnCompletion = false
+            dot.add(Self.calm(dGrp), forKey: "mergeDot")
+            root.addSublayer(dot)
         default:
             // 融图水墨大气荡纹（纯墨晕涟漪融于山河，零 CAEmitterLayer 阻塞）
             let accent = Self.eventColor(b.kind, nation: color)
@@ -979,6 +1011,7 @@ final class EffectsView: UIView {
         case .regime:    return UIColor(red: 0.72, green: 0.50, blue: 0.16, alpha: 1)
         case .coup:      return UIColor(red: 0.76, green: 0.18, blue: 0.12, alpha: 1)
         case .destroyed: return UIColor(white: 0.22, alpha: 1)
+        case .merged:    return UIColor(red: 0.78, green: 0.62, blue: 0.28, alpha: 1)
         }
     }
 
@@ -1075,9 +1108,25 @@ final class EffectsView: UIView {
                 let arrowCap = highLoadCombat ? 4 : 8
                 effects.arrows = showArrows ? Array(incoming.arrows.filter { inView($0.sx, $0.sy) || inView($0.ex, $0.ey) }.prefix(arrowCap)) : []
             }
-            let burstCap = highLoadCombat ? 2 : 5
+            // v38.9.9 即时阵亡动效：先立即将视口外与超额的旧 burst 标入 seen，杜绝几秒后拖图时延迟补炸！
+            // 同屏视口内阵亡/合编动效池由 5（高负载 2）提升至 20（高负载 10），大战同时覆灭不再漏播。
+            let burstCap = highLoadCombat ? 10 : 20
             let claimCap = highLoadCombat ? 4 : 8
-            effects.bursts = showDeathFX ? Array(incoming.bursts.filter { inView($0.x, $0.y) }.prefix(burstCap)) : []
+            if showDeathFX {
+                var visibleBursts = [MapEffects.Burst]()
+                visibleBursts.reserveCapacity(min(incoming.bursts.count, burstCap))
+                for b in incoming.bursts where !seen.contains(b.id) {
+                    if inView(b.x, b.y) && visibleBursts.count < burstCap {
+                        visibleBursts.append(b)
+                    } else {
+                        markSeenImmediately(b.id)
+                    }
+                }
+                effects.bursts = visibleBursts
+            } else {
+                for b in incoming.bursts where !seen.contains(b.id) { markSeenImmediately(b.id) }
+                effects.bursts = []
+            }
             effects.claims = Array(incoming.claims.filter { inView($0.x, $0.y) }.prefix(claimCap))
             effects.declarations = Array(incoming.declarations.prefix(highLoadCombat ? 2 : 4))
             effects.peaces = Array(incoming.peaces.filter { inView($0.x, $0.y) }.prefix(highLoadCombat ? 2 : 4))
@@ -1141,12 +1190,23 @@ final class EffectsView: UIView {
             if let old = battleArrows[a.key] { battleArrows[a.key] = (old.root, old.fill, old.gradient, old.outline, old.head, old.reveal, a) }
             else { let l = arrowLayer(a); layer.insertSublayer(l.0, at: 0); battleArrows[a.key] = (l.0, l.1, l.2, l.3, l.4, l.5, a) }
         }
+        let liveBurstCap = highLoadCombat ? 12 : 24
         for b in effects.bursts where !seen.contains(b.id) {
-            guard burstLayers.count < 5 else { continue }
-            if b.kind != .destroyed { if sealIDs.count >= 2 { continue }; sealIDs.insert(b.id) }
+            if burstLayers.count >= liveBurstCap {
+                markSeenImmediately(b.id)
+                continue
+            }
+            if b.kind != .destroyed && b.kind != .merged {
+                if sealIDs.count >= 2 {
+                    markSeenImmediately(b.id)
+                    continue
+                }
+                sealIDs.insert(b.id)
+            }
             let l = burstLayer(b); layer.addSublayer(l); burstLayers[b.id] = (l, b.x, b.y)
             let id = b.id
-            once(id, after: 2.6 + b.delay) { [weak self] in self?.burstLayers[id]?.layer.removeFromSuperlayer(); self?.burstLayers[id] = nil; self?.sealIDs.remove(id) }
+            let ttl: Double = b.kind == .merged ? 0.65 : (b.kind == .destroyed ? 1.65 : 2.15)
+            once(id, after: ttl + b.delay) { [weak self] in self?.burstLayers[id]?.layer.removeFromSuperlayer(); self?.burstLayers[id] = nil; self?.sealIDs.remove(id) }
         }
         for d in effects.declarations where !seen.contains(d.id) {
             guard arrowLayers.count < 4 else { continue }
@@ -1232,6 +1292,13 @@ final class EffectsView: UIView {
         CATransaction.commit()
         battleOrder = battleLayers.keys.sorted()
         if let camera { update(camera: camera, viewport: viewport, effectsChanged: true) }
+    }
+
+    private func markSeenImmediately(_ id: String) {
+        if seen.insert(id).inserted {
+            seenOrder.append(id)
+            if seenOrder.count > 320 { seen.remove(seenOrder.removeFirst()) }
+        }
     }
 
     private func visibility(_ item: CALayer, visible: Bool) {

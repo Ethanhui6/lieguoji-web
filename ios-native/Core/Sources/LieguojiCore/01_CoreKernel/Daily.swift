@@ -553,6 +553,35 @@ public enum Daily {
         }
         return true
     }
+    /// v38.9.9 记录军团离场真实原因（仅 App 模式启用，保持网页 Golden Tests 零差异）。
+    static func recordArmyRemoval(_ r: JS, army: JS, reason: String, targetName: String? = nil) {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
+        let id = army.id.asString
+        guard !id.isEmpty else { return }
+        if r.regimes.armyRemovalTags.isNull { r.regimes.armyRemovalTags = .object() }
+        if !r.regimes.armyRemovalTags[id].isNull { return }
+        let day = r.world.day.asInt
+        let entry = JS.object()
+        entry.id = JS(id)
+        entry.name = JS(army.name.optionalString ?? id)
+        entry.nationId = JS(army.nationId.optionalString ?? "")
+        entry.unit = JS(r.units[id].optionalString ?? "Infantry")
+        entry.provinceId = JS(army.provinceId.optionalString ?? "")
+        entry.day = JS(day)
+        entry.reason = JS(reason)
+        if let targetName, !targetName.isEmpty { entry.targetName = JS(targetName) }
+        r.regimes.armyRemovalTags[id] = JS(reason)
+        if r.regimes.armyRemovals.isNull { r.regimes.armyRemovals = .array() }
+        var list = r.regimes.armyRemovals.asArray
+        list.append(entry)
+        let cutoff = day - 14
+        if list.count > 48 {
+            list = list.filter { $0.day.asInt >= cutoff }
+            if list.count > 48 { list = Array(list.suffix(48)) }
+        }
+        r.regimes.armyRemovals = .array(list)
+    }
+
     /// retireArmiesOwned47.
     static func retire(_ r: JS) {
         let s = r.armyRetirement
@@ -562,6 +591,7 @@ public enum Daily {
         let ids = Set(retired.map(\.id.asString))
         let manual = r.voyages.manualArmies.asArray.filter { !ids.contains($0.asString) }, manualChanged = manual.count != r.voyages.manualArmies.length
         for army in retired {
+            recordArmyRemoval(r, army: army, reason: "combat")
             let id = army.id.asString, k = key("army", id)
             let rec = JS.object()
             rec.army = army; rec.unit = r.units[id]; rec.formation = r.tactics.forces[id]; rec.travel = r.armyPositions.records[id]; rec.speed = r.forceSpeed.armies[id]
@@ -570,6 +600,7 @@ public enum Daily {
             rec.completedReorganizations = JS(r.reorganization.completed[id].optionalNumber ?? 0); rec.archivedTick = r.clock.tick.clone(); rec.archivedDay = r.world.day.clone()
             s.records[id] = rec.clone()
             for table in [r.units, r.tactics.forces, r.tactics.rounds, r.armyPositions.records, r.forceSpeed.armies, r.combatPersonnel.armies, r.upperCombat.armies, r.armyAutonomy.armies, r.reorganization.completed, r.battles.plans] { table.delete(id) }
+            if !r.regimes.isNull && !r.regimes.armyRemovalTags.isNull { r.regimes.armyRemovalTags.delete(id) }
             r.forceDamage.losses.delete(k); r.forceDamage.carry.delete(k); r.forceClock.deadlines.delete(k)
         }
         let keys = Set(retired.map { key("army", $0.id.asString) })

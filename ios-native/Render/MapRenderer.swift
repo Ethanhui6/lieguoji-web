@@ -93,7 +93,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var sweepMeshCache: (revision: Int, vertices: MTLBuffer, indices: MTLBuffer, count: Int)?
     let sweepVertexPool = MapBufferPool()
     let sweepIndexPool = MapBufferPool()
-    var washCaptures: [Int: (nation: Int, armies: [SIMD2<Float>], time: Float)] = [:]
+    var washCaptures: [Int: (nation: Int, armies: [SIMD2<Float>], direction: SIMD2<Float>?, time: Float)] = [:]
     var washRegimes: [Int: Float] = [:]
     var washOld: [Float] = []
 

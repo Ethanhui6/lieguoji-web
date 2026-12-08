@@ -130,6 +130,7 @@ public enum MotionSmoothingV178 {
             if !r.regimes.mergingInto.isNull { r.regimes.mergingInto.delete(donorId) }
         }
 
+        Daily.recordArmyRemoval(r, army: donor, reason: "merged", targetName: anchor.name.optionalString ?? anchorId)
         donor.troops = JS(0)
         donor.status = JS("destroyed")
         donor.morale = JS(0)

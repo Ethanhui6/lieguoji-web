@@ -60,7 +60,7 @@ extension MapRenderer {
         let now = clock()
         washCaptures = washCaptures.filter { now - $0.value.time < 3 }
         washRegimes = washRegimes.filter { now - $0.value < 4 }
-        for i in frame.inputs where i.kind == .capture { washCaptures[i.province] = (i.attacker, i.armies, now) }
+        for i in frame.inputs where i.kind == .capture { washCaptures[i.province] = (i.attacker, i.armies, i.attackDir, now) }
         let topology = readyTopology()
         inkFrame(frame, topology: topology)
         // 政变、复辟、改制：从首都扫过全国的一道墨圈（颜色若因此变了，安装颜色时按换色扫）。
@@ -81,7 +81,8 @@ extension MapRenderer {
         guard let sweep, let t = washTopology, display.battleGround ?? true, landFade.to.count == next.count else { return [] }
         let previousOwners = ink?.lastProvinceOwners ?? [], shown = landFade.to
         func owner(_ p: Int) -> Int { owners.indices.contains(p) ? owners[p] : -1 }
-        var captured = [(provinces: [Int], seeds: [SIMD2<Float>])](), byOwner = [Int: [Int]]()
+        var captured = [(provinces: [Int], seeds: [SIMD2<Float>], direction: SIMD2<Float>?)](), byOwner = [Int: [Int]]()
+        let inkSnapshot = ink?.snapshot
         for p in t.provinceCells.indices where !t.provinceCells[p].isEmpty {
             let n = owner(p)
             guard n >= 0 else { continue }
@@ -96,11 +97,57 @@ extension MapRenderer {
                 }
             }
             guard changed else { continue }
-            if let cap = washCaptures[p], cap.nation == n, !cap.armies.isEmpty { captured.append(([p], cap.armies)) }
-            else { byOwner[n, default: []].append(p) }
+            if let cap = washCaptures[p], cap.nation == n, !cap.armies.isEmpty {
+                // v38.9.9：攻占扫色方向推导 —— 优先用进攻军移动来向；若军队围城驻定，则自动取距进攻军最近的己方/已染墨省界入口或海岸登陆侧 -> 州心向量。
+                var seeds = cap.armies
+                var dir = cap.direction
+                if dir == nil {
+                    let ctr = t.centroid(p)
+                    let ref = cap.armies[0]
+                    var bestBorder: SIMD2<Float>? = nil
+                    var bestD2: Float = .infinity
+                    var bestCoast: SIMD2<Float>? = nil
+                    var bestCoastD2: Float = .infinity
+                    for c32 in t.provinceCells[p] {
+                        let c = Int(c32)
+                        var touchesAttacker = false
+                        var touchesSea = false
+                        for nb32 in t.neighbors(c) {
+                            let nb = Int(nb32)
+                            if !t.land[nb] { touchesSea = true; continue }
+                            let np = Int(t.province[nb])
+                            if np != p && np >= 0 {
+                                let prevOwn = previousOwners.indices.contains(np) ? previousOwners[np] : -1
+                                if prevOwn == n || owner(np) == n {
+                                    touchesAttacker = true
+                                } else if let snap = inkSnapshot, nb < snap.nation.count, snap.nation[nb] == Int32(n), snap.leave[nb] >= InkCells.never {
+                                    touchesAttacker = true
+                                }
+                            }
+                        }
+                        if touchesAttacker {
+                            let d2 = washDistance2(t.site[c], ref)
+                            if d2 < bestD2 { bestD2 = d2; bestBorder = t.site[c] }
+                        } else if touchesSea {
+                            let d2 = washDistance2(t.site[c], ref)
+                            if d2 < bestCoastD2 { bestCoastD2 = d2; bestCoast = t.site[c] }
+                        }
+                    }
+                    if let entry = bestBorder ?? bestCoast {
+                        let v = ctr - entry
+                        let len = (v.x * v.x + v.y * v.y).squareRoot()
+                        if len > 0.25 {
+                            dir = v / len
+                            seeds = [entry]
+                        }
+                    }
+                }
+                captured.append(([p], seeds, dir))
+            } else {
+                byOwner[n, default: []].append(p)
+            }
         }
         var groups = captured
-        let inkSnapshot = ink?.snapshot
         for n in byOwner.keys.sorted() {
             guard let list = byOwner[n] else { continue }
             var frontSeeds = [SIMD2<Float>]()
@@ -129,11 +176,11 @@ extension MapRenderer {
                 let step = max(1, frontSeeds.count / 8)
                 frontSeeds = stride(from: 0, to: frontSeeds.count, by: step).map { frontSeeds[$0] }
             }
-            groups.append((list, frontSeeds.isEmpty ? (capitalPoint(n).map { [$0] } ?? []) : frontSeeds))
+            groups.append((list, frontSeeds.isEmpty ? (capitalPoint(n).map { [$0] } ?? []) : frontSeeds, nil))
         }
         guard !groups.isEmpty else { return [] }
         let prevSweepModes = sweep.mode, prevSweepArrive = sweep.arrive, prevOld = washOld
-        let taken = sweep.start(groups, recolour: true, now: now)
+        let taken = sweep.startDirected(groups, recolour: true, now: now)
         if washOld.count != t.vertexCount * 3 { washOld = [Float](repeating: 0, count: t.vertexCount * 3) }
         for p in taken where p >= 0 && p < t.provinceCells.count {
             washCaptures[p] = nil

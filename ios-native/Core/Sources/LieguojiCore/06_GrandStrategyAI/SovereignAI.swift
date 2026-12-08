@@ -2369,6 +2369,7 @@ public enum SovereignAI {
                 if let victim = demobCandidates.first {
                     let returnedTroops = victim.fieldNumber("troops")
                     let homePid = victim.fieldString("provinceId")
+                    Daily.recordArmyRemoval(r, army: victim, reason: "disbanded")
                     victim.troops = JS(0)
                     victim.status = JS("destroyed")
                     if !r.world.statecraft.isNull && !r.world.statecraft.provinces.isNull {

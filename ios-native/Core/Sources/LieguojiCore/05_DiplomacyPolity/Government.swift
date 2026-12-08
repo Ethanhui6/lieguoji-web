@@ -161,6 +161,7 @@ public enum Government {
         guard !r.world.provinces.asArray.contains(where: { $0.controller.asString == nationId }) else { return }
         for a in r.world.armies.asArray where a.nationId.asString == nationId && a.troops.asNumber > 0 && a.status.asString != "destroyed" {
             let id = a.id.asString
+            Daily.recordArmyRemoval(r, army: a, reason: "annexed")
             a.troops = JS(0); a.status = JS("destroyed"); a.morale = JS(0); a.supplies = JS(0); a.route = .array(); a.progress = JS(0)
             if !r.armyPositions.isNull {
                 let t = r.armyPositions.records[id]

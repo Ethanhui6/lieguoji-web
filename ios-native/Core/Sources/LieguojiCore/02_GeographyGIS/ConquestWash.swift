@@ -165,8 +165,10 @@ public struct WashInput: Equatable, Sendable {
     public var troops: Float
     /// 军队标识（行军、守军）：渲染端按它取图标此刻画出的位置。
     public var key: String
-    public init(province: Int, attacker: Int, kind: Kind, progress: Float = 0, day: Int, armies: [SIMD2<Float>] = [], troops: Float = 0, key: String = "") {
-        self.province = province; self.attacker = attacker; self.kind = kind; self.progress = progress; self.day = day; self.armies = armies; self.troops = troops; self.key = key
+    /// v38.9.9 攻占进攻方向单位向量（从入侵来向指向城心），用于让攻城后的墨晕沿进攻方向推展而非原地画圆。
+    public var attackDir: SIMD2<Float>?
+    public init(province: Int, attacker: Int, kind: Kind, progress: Float = 0, day: Int, armies: [SIMD2<Float>] = [], troops: Float = 0, key: String = "", attackDir: SIMD2<Float>? = nil) {
+        self.province = province; self.attacker = attacker; self.kind = kind; self.progress = progress; self.day = day; self.armies = armies; self.troops = troops; self.key = key; self.attackDir = attackDir
     }
 }
 
@@ -233,9 +235,30 @@ public struct WashFrame: Equatable, Sendable {
             for p in owners.indices where previous.owners[p] != owners[p] && owners[p] >= 0 {
                 let n = owners[p]
                 let besieged = previous.sieges.contains { $0.province == p && $0.nation == n }
-                var at = armies(next, n, p); if at.isEmpty { at = armies(previous, n, p) }
-                guard besieged || !at.isEmpty else { continue }
-                inputs.append(WashInput(province: p, attacker: n, kind: .capture, progress: 1, day: next.day, armies: at))
+                let nowHere = next.armies.filter { $0.nation == n && $0.province == p && $0.troops > 0 }
+                let prevHere = previous.armies.filter { $0.nation == n && $0.province == p && $0.troops > 0 }
+                let active = nowHere.isEmpty ? prevHere : nowHere
+                guard besieged || !active.isEmpty else { continue }
+                // v38.9.9：优先记录进攻方上一步的入侵来向与入口坐标，让攻下城池后的墨晕从进攻方向舒展过去
+                var entrySeeds = [SIMD2<Float>]()
+                var dirSum = SIMD2<Float>(0, 0)
+                for a in active {
+                    let curPos = SIMD2(a.x, a.y)
+                    if let prevA = before[a.id] {
+                        let prevPos = SIMD2(prevA.x, prevA.y)
+                        let d = curPos - prevPos
+                        let len = (d.x * d.x + d.y * d.y).squareRoot()
+                        if len > 0.25 && len <= jump {
+                            dirSum += d / len
+                            entrySeeds.append(prevPos)
+                            continue
+                        }
+                    }
+                    entrySeeds.append(curPos)
+                }
+                let dirLen = (dirSum.x * dirSum.x + dirSum.y * dirSum.y).squareRoot()
+                let attackDir: SIMD2<Float>? = dirLen > 0.05 ? (dirSum / dirLen) : nil
+                inputs.append(WashInput(province: p, attacker: n, kind: .capture, progress: 1, day: next.day, armies: entrySeeds, attackDir: attackDir))
             }
         }
         var enemies = [Int: [Int]]()
@@ -287,27 +310,55 @@ public final class FlipSweep {
     /// 返回接手的州。
     @discardableResult
     public func start(_ groups: [(provinces: [Int], seeds: [SIMD2<Float>])], recolour: Bool, now: Float) -> [Int] {
+        startDirected(groups.map { ($0.provinces, $0.seeds, nil) }, recolour: recolour, now: now)
+    }
+
+    /// v38.9.9 有向易主扫色：若提供进攻方向单位向量 `direction`，结合入口种子距离与沿进攻方向的投影推进，
+    /// 让攻下城池后的新国色墨晕如潮水般从进攻来向推过全州，并保留轻微地形/格序有机弧度。
+    @discardableResult
+    public func startDirected(_ groups: [(provinces: [Int], seeds: [SIMD2<Float>], direction: SIMD2<Float>?)], recolour: Bool, now: Float) -> [Int] {
         let t = topology
         var taken = [Int]()
         for g in groups {
             let list = g.provinces.filter { t.provinceCells.indices.contains($0) && !t.provinceCells[$0].isEmpty }.filter { recolour || ends[$0] == nil }
             guard !list.isEmpty else { continue }
             let seeds = g.seeds.isEmpty ? [t.centroid(list[0])] : g.seeds
-            var dist = [(Int, Float)](), lo = Float.infinity, hi: Float = 0
+            let dir: SIMD2<Float>? = {
+                guard let raw = g.direction, raw.x.isFinite, raw.y.isFinite else { return nil }
+                let len = (raw.x * raw.x + raw.y * raw.y).squareRoot()
+                return len > 1e-3 ? (raw / len) : nil
+            }()
+            var origin = SIMD2<Float>(0, 0)
+            for s in seeds { origin += s }
+            origin /= Float(max(1, seeds.count))
+
+            var dist = [(Int, Float)](), lo = Float.infinity, hi: Float = -.infinity
             for p in list {
                 for c in t.provinceCells[p] {
                     for v in t.vertexRange(Int(c)) {
                         let x = t.position(v)
-                        var d = Float.infinity
-                        for s in seeds { d = min(d, washDistance2(x, s)) }
-                        d = d.squareRoot()
-                        dist.append((v, d)); lo = min(lo, d); hi = max(hi, d)
+                        var euclid2 = Float.infinity
+                        for s in seeds { euclid2 = min(euclid2, washDistance2(x, s)) }
+                        let euclid = euclid2.squareRoot()
+                        let metric: Float
+                        if let dir {
+                            let rel = x - origin
+                            let along = rel.x * dir.x + rel.y * dir.y
+                            let cross = abs(rel.x * (-dir.y) + rel.y * dir.x)
+                            // 76% 沿进攻方向波前推进 + 24% 柔和扇形扩散（跨侧略滞后形成自然水墨弧锋）
+                            metric = along * 0.76 + cross * 0.14 + euclid * 0.24
+                        } else {
+                            metric = euclid
+                        }
+                        dist.append((v, metric)); lo = min(lo, metric); hi = max(hi, metric)
                     }
                 }
             }
-            let speed = max(self.speed, (hi - lo) / Self.maxSeconds)
+            guard lo.isFinite && hi.isFinite else { continue }
+            let span = max(0, hi - lo)
+            let speed = max(self.speed, span / Self.maxSeconds)
             for (v, d) in dist { arrive[v] = now + (d - lo) / speed; mode[v] = recolour ? 1 : 0 }
-            let end = now + (hi - lo) / speed + Self.edge + Self.after + 0.05
+            let end = now + span / speed + Self.edge + Self.after + 0.05
             for p in list { ends[p] = end; taken.append(p) }
         }
         guard !taken.isEmpty else { return [] }

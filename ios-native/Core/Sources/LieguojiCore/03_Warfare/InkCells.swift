@@ -172,8 +172,8 @@ public final class InkCells: @unchecked Sendable {
         return best >= 0 ? best : nil
     }
 
-    /// 兵力系数：四千兵为 1，合计兵力越多墨越宽（开方增长、有上限）。
-    public static func width(troops: Float) -> Float { min(1.8, max(0.75, (max(100, troops) / 4000).squareRoot())) }
+    /// 兵力系数：四千兵为 1，开方温和增长并收紧上限（v38.9.9：由 1.80 收束至 1.35，杜绝多军扎堆把未踏足的城周整圈染成假围城）。
+    public static func width(troops: Float) -> Float { min(1.35, max(0.75, (max(100, troops) / 4000).squareRoot())) }
 
     /// 一步推演：按这一步的输入落墨、清墨，更新顶点数据。`owners`：各州此刻的主人；`now`：渲染时钟；`tween`：这一步动画时长。
     public func apply(_ frame: WashFrame, owners: [Int], now: Float, tween: Float) {
@@ -305,21 +305,24 @@ public final class InkCells: @unchecked Sendable {
             }
             setCell(c, nation: n, arrive: start, leave: Self.never)
         }
-        // 二、行军与驻扎：按进攻国分桶聚合邻近友军兵力，避免军队数量多时 O(N²) 全量比对与重复驻留搜索。
+        // 二、行军与驻扎（v38.9.9 精确足迹修复）：
+        // 仅聚合相距 <= 0.42 * scale 的贴身并肩友军，收紧单军染墨半径（0.58 -> 0.34）与驻留上限（+50% -> +30%），
+        // 确保“军队真正走过哪里，哪里才洇墨”，彻底消除大军压境时远隔半州却把城池围出一圈假围城墨晕的倒退。
         let marches = frame.inputs.filter { $0.kind == .march && $0.armies.count == 2 }
         var byAttacker = [Int: [Int]]()
         for (i, m) in marches.enumerated() {
             byAttacker[m.attacker, default: []].append(i)
         }
         var keys = Set<String>()
+        let nearR = t.scale * 0.42
+        let nearR2 = nearR * nearR
         for (i, m) in marches.enumerated() {
             let key = m.key.isEmpty ? "\(m.attacker)-\(i)" : m.key
             keys.insert(key)
             let from = m.armies[0], to = m.armies[1]
             var troops = m.troops
-            let scale2 = t.scale * t.scale
             for j in byAttacker[m.attacker] ?? [] where j != i {
-                if washDistance2(marches[j].armies[1], to) < scale2 { troops += marches[j].troops }
+                if washDistance2(marches[j].armies[1], to) < nearR2 { troops += marches[j].troops }
             }
             let prevStay = dwelt[key]
             var stay = prevStay ?? (to, 0)
@@ -333,7 +336,7 @@ public final class InkCells: @unchecked Sendable {
                 touched[sc] = Int32(frame.day)
                 continue
             }
-            let budget = t.scale * 0.58 * Self.width(troops: troops) * (1 + 0.5 * min(1, stay.days / 20))
+            let budget = t.scale * 0.34 * Self.width(troops: troops) * (1 + 0.30 * min(1, stay.days / 20))
             // 路线上的起点格：每隔约 0.2 格距取一点，显出时刻随军队图标在这一步里走到那里。
             let length = washDistance(from, to)
             let steps = max(1, min(32, Int(ceil(length / (t.scale * 0.22)))))
@@ -347,28 +350,24 @@ public final class InkCells: @unchecked Sendable {
             }
         }
         dwelt = dwelt.filter { keys.contains($0.key) }
-        // 三、围城：多源跨界种子（从进攻军位置与已控/已染墨的公共省界同步渗入）+ 守军阻滞接敌前沿。
+        // 三、围城（v38.9.9）：严格仅从进攻军当前真实站位落种扩散（废除 1.45*scale 整段公共省界自动铺种），
+        // 让未到部队一侧的城郊保持原国色，不再凭空围城一圈。
         for s in frame.inputs where s.kind == .siege {
             guard t.provinceCells.indices.contains(s.province), !t.provinceCells[s.province].isEmpty else { continue }
             var seeds = [(cell: Int, delay: Float)]()
             var seeded = Set<Int>()
             for pos in s.armies {
-                if let c = cell(at: pos), Int(t.province[c]) == s.province, seeded.insert(c).inserted {
-                    seeds.append((c, 0))
-                }
-            }
-            let maxEdgeDist2 = (t.scale * 1.45) * (t.scale * 1.45)
-            for c32 in t.provinceCells[s.province] {
-                let c = Int(c32)
-                guard !seeded.contains(c) else { continue }
-                let touchesAttacker = t.neighbors(c).contains { nb32 in
-                    let nb = Int(nb32), np = Int(t.province[nb])
-                    guard np != s.province, t.land[nb] else { return false }
-                    return owner(nb) == s.attacker || (nation[nb] == Int32(s.attacker) && leave[nb] >= Self.never)
-                }
-                guard touchesAttacker else { continue }
-                if s.armies.isEmpty || s.armies.contains(where: { washDistance2(t.site[c], $0) <= maxEdgeDist2 }) {
+                if let c = cell(at: pos), Int(t.province[c]) == s.province {
                     if seeded.insert(c).inserted { seeds.append((c, 0)) }
+                } else {
+                    // 军队刚抵省界外沿时，吸附到该州内距其最近的单个入口格
+                    var bestC = -1, bestD = Float.infinity
+                    for c32 in t.provinceCells[s.province] {
+                        let c = Int(c32)
+                        let d2 = washDistance2(t.site[c], pos)
+                        if d2 < bestD { bestD = d2; bestC = c }
+                    }
+                    if bestC >= 0, seeded.insert(bestC).inserted { seeds.append((bestC, 0)) }
                 }
             }
             if seeds.isEmpty {

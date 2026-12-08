@@ -19,6 +19,7 @@ public enum RebelWar {
     static func destroyArmies(_ r: JS, _ nation: String, _ province: String) {
         for v in Armies.space(r) where v.army.nationId.asString == nation && v.province?.id.asString == province {
             let a = v.army
+            Daily.recordArmyRemoval(r, army: a, reason: "rebel")
             a.troops = JS(0); a.status = JS("destroyed"); a.morale = JS(0); a.supplies = JS(0); a.route = .array(); a.progress = JS(0)
             let t = v.travel.clone(); t.status = JS("halted"); r.armyPositions.records[a.id.asString] = t
             RunWindow.noteTravelRecordMutation()

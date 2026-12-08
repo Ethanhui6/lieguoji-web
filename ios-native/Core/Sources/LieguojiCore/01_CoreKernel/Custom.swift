@@ -529,11 +529,11 @@ public enum Regimes {
 
     /// 天下规则 (自定义): world-wide rates in percent of normal — war frequency, combat intensity, march
     /// speed, levy size, shipbuilding speed, navy scale and sea transport capacity. 100 (or unset) is normal.
-    public static let ruleKeys = ["war", "damage", "march", "levy", "ships", "navyScale", "seaTransport", "rebel", "event"]
-    public static let ruleRanges: [String: ClosedRange<Double>] = ["war": 0...300, "damage": 25...400, "march": 25...300, "levy": 25...400, "ships": 25...400, "navyScale": 25...400, "seaTransport": 50...400, "rebel": 0...400, "event": 0...400]
+    public static let ruleKeys = ["war", "damage", "march", "levy", "ships", "navyScale", "seaTransport", "rebel", "event", "autoConsolidate"]
+    public static let ruleRanges: [String: ClosedRange<Double>] = ["war": 0...300, "damage": 25...400, "march": 25...300, "levy": 25...400, "ships": 25...400, "navyScale": 25...400, "seaTransport": 50...400, "rebel": 0...400, "event": 0...400, "autoConsolidate": 0...100]
     public static func rule(_ r: JS, _ key: String) -> Double {
         guard !r.regimes.isNull, let v = r.regimes.world[key].optionalNumber else { return 1 }
-        if key == "war" || key == "rebel" || key == "event" { return max(0, v / 100) }
+        if key == "war" || key == "rebel" || key == "event" || key == "autoConsolidate" { return max(0, v / 100) }
         return max(0.05, v / 100)
     }
 

@@ -2530,10 +2530,13 @@ struct LaunchingBackdropView: View {
                                 // 2. 真实国界宋韵画框预览（不再糊成 14% 隐形底图！）
                                 if let img = backdrop.image {
                                     ZStack(alignment: .bottomLeading) {
+                                        Color(red: 0.32, green: 0.49, blue: 0.53)
+                                            .frame(maxWidth: cardMaxW)
+                                            .frame(height: isCompactH ? 124 : 184)
                                         Image(uiImage: img)
                                             .resizable()
                                             .interpolation(.high)
-                                            .scaledToFill()
+                                            .scaledToFit()
                                             .frame(maxWidth: cardMaxW)
                                             .frame(height: isCompactH ? 124 : 184)
                                             .clipped()

@@ -76,10 +76,26 @@ final class HistoricalThumbnailCache {
         return dir.appendingPathComponent("\(schemaPrefix)_\(String(h, radix: 16)).jpg")
     }
 
-    /// 统一历史剧本缩略图缓存键，确保选图页、标题页、菜单页与启动过渡页 100% 命中同一份缓存。
+    /// 统一历史剧本缩略图缓存键（v38.8.9 改为全内容 FNV-1a 哈希：覆盖自定义地形、归属栅格、国色与都城坐标，杜绝编辑后缩略图不刷新）。
     nonisolated static func cacheKey(for scenario: HistoricalScenario, width: Int = defaultWidth) -> String {
-        let customHash = (scenario.customHeightsBase64?.count ?? 0) ^ (scenario.customOwnerGridBase64?.count ?? 0)
-        return "\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(customHash)|\(width)"
+        var h: UInt64 = 14695981039346656037
+        @inline(__always)
+        func mixStr(_ s: String?) {
+            guard let s else { h = (h ^ 0xFF) &* 1099511628211; return }
+            for b in s.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+            h = (h ^ 0xFE) &* 1099511628211
+        }
+        mixStr(scenario.customHeightsBase64)
+        mixStr(scenario.customOwnerGridBase64)
+        h = (h ^ UInt64(scenario.customOwnerGridW ?? 0)) &* 1099511628211
+        h = (h ^ UInt64(scenario.customOwnerGridH ?? 0)) &* 1099511628211
+        h = (h ^ UInt64((scenario.customOverlayRealDEM ?? true) ? 1 : 0)) &* 1099511628211
+        for n in scenario.nations {
+            mixStr(n.color)
+            h = (h ^ UInt64(bitPattern: Int64((n.capitalLon * 100).rounded()))) &* 1099511628211
+            h = (h ^ UInt64(bitPattern: Int64((n.capitalLat * 100).rounded()))) &* 1099511628211
+        }
+        return "\(scenario.id)|\(scenario.region.rawValue)|\(scenario.nations.count)|\(String(h, radix: 16))|\(width)"
     }
 
     func image(for key: String) -> UIImage? {
@@ -154,21 +170,43 @@ final class HistoricalThumbnailCache {
             overlayRealDEM: scenario.customOverlayRealDEM ?? true
            ) {
             let hU8 = projected.heights.map { UInt8(max(0, min(100, $0))) }
-            let thumb = PreviewWorld.thumbnail(inputs, heights: hU8, width: width, nations: scenario.nations.count, seed: scenario.id, ownerMask: projected.ownerMask.map(Int.init), nationColors: colors, capitals: caps)
+            let regOpt: HistoricalRegion? = (scenario.customOverlayRealDEM ?? true) && scenario.region != .custom ? scenario.region : nil
+            let thumb = PreviewWorld.thumbnail(inputs, heights: hU8, width: width, nations: scenario.nations.count, seed: scenario.id, ownerMask: projected.ownerMask.map(Int.init), nationColors: colors, capitals: caps, historicalRegion: regOpt)
             return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
         }
         let heights: [UInt8]
+        let elevInt: [Int]
         if let b64 = scenario.customHeightsBase64,
            let decoded = HistoricalScenarios.decodeHeights(b64, expectedCount: inputs.grid.points.count) {
             heights = decoded
+            elevInt = decoded.map(Int.init)
         } else {
-            heights = HistoricalBasemaps.generateHeights(region: scenario.region, graph: inputs.grid)
+            let raw = HistoricalBasemaps.generateHeights(region: scenario.region, graph: inputs.grid)
+            var carved = raw.map(Int.init)
+            if scenario.region != .custom {
+                HistoricalGeography.carveRiverValleys(region: scenario.region, elevations: &carved, graph: inputs.grid)
+            }
+            elevInt = carved
+            heights = carved.map { UInt8(max(0, min(100, $0))) }
         }
-        // 按烘焙真实历史版图上色与标都城（统一 width 复用单一 pixelMap 缓存）
-        if let gis = HistoricalBasemaps.bakedScenarioGIS(id: scenario.id, expectedCount: inputs.grid.points.count),
+        // v38.8.9：优先精确匹配当前分辨率烘焙掩膜；若 60K/120K 缺少扩展剧本或国家数陈旧（如 coldwar_1950 12→28），自动从 20K 权威掩膜上采样对齐实玩！
+        let directGIS = HistoricalBasemaps.bakedScenarioGIS(id: scenario.id, expectedCount: inputs.grid.points.count)
+            .flatMap { ($0.ownerMask.count == inputs.grid.points.count && $0.nationCount == scenario.nations.count) ? $0 : nil }
+        let resolvedGIS = directGIS ?? (inputs.grid.points.count != 19_928
+            ? HistoricalBasemaps.upsampleScenarioGISFrom20K(
+                id: scenario.id,
+                region: scenario.region,
+                points: inputs.document.points,
+                targetElevations: elevInt,
+                width: inputs.document.width,
+                height: inputs.document.height
+            )
+            : nil)
+        let regionHint: HistoricalRegion? = scenario.region != .custom ? scenario.region : nil
+        if let gis = resolvedGIS,
            gis.ownerMask.count == inputs.grid.points.count,
            gis.nationCount == scenario.nations.count {
-            let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: width, nations: scenario.nations.count, seed: scenario.id, ownerMask: gis.ownerMask.map(Int.init), nationColors: colors, capitals: caps)
+            let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: width, nations: scenario.nations.count, seed: scenario.id, ownerMask: gis.ownerMask.map(Int.init), nationColors: colors, capitals: caps, historicalRegion: regionHint)
             return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
         }
         // 全部资料片与工坊历史剧本同步使用测地线山川阻隔真实国界合成缩略图
@@ -176,22 +214,27 @@ final class HistoricalThumbnailCache {
             let synthMask = AuthoredProvinceTopology.synthesizeAnchorOwnerMask(
                 for: scenario,
                 document: inputs.document,
-                elevations: heights.map(Int.init)
+                elevations: elevInt
             )
             if synthMask.count == inputs.grid.points.count {
-                let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: width, nations: scenario.nations.count, seed: scenario.id, ownerMask: synthMask.map(Int.init), nationColors: colors, capitals: caps)
+                let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: width, nations: scenario.nations.count, seed: scenario.id, ownerMask: synthMask.map(Int.init), nationColors: colors, capitals: caps, historicalRegion: regionHint)
                 return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
             }
         }
         let nationCount = max(2, min(100, scenario.nations.count))
-        let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: width, nations: nationCount, seed: scenario.id)
+        let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: width, nations: nationCount, seed: scenario.id, historicalRegion: regionHint)
         return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
     }
 
     nonisolated static func renderRegion(_ region: HistoricalRegion, inputs: PreviewWorld.Inputs) -> UIImage? {
         HistoricalBasemaps.ensureAtlasLoaded()
-        let heights = HistoricalBasemaps.generateHeights(region: region, graph: inputs.grid)
-        let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: 320, nations: 0, seed: "region-\(region.rawValue)")
+        let raw = HistoricalBasemaps.generateHeights(region: region, graph: inputs.grid)
+        var carved = raw.map(Int.init)
+        if region != .custom {
+            HistoricalGeography.carveRiverValleys(region: region, elevations: &carved, graph: inputs.grid)
+        }
+        let heights = carved.map { UInt8(max(0, min(100, $0))) }
+        let thumb = PreviewWorld.thumbnail(inputs, heights: heights, width: 320, nations: 0, seed: "region-\(region.rawValue)", historicalRegion: region != .custom ? region : nil)
         return makeUIImage(rgba: thumb.rgba, width: thumb.width, height: thumb.height)
     }
 
@@ -242,7 +285,7 @@ private struct HistoricalScenarioThumb: View {
                         Image(uiImage: img)
                             .resizable()
                             .interpolation(.high)
-                            .scaledToFill()
+                            .scaledToFit()
                             .scaleEffect(zoomScale)
                             .offset(panOffset)
                     }

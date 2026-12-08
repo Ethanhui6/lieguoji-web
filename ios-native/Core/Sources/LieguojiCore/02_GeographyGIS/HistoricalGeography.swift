@@ -965,25 +965,51 @@ public enum HistoricalGeography {
             return idx < n ? idx : nil
         }
 
-        // 1. 沿真实 WGS-84 河道标记中心下切深度
-        for river in realRivers {
-            guard river.points.count >= 2 else { continue }
-            let touches = river.points.contains { $0.lon >= lonMin && $0.lon <= lonMax && $0.lat >= latMin && $0.lat <= latMax }
-            guard touches else { continue }
-            let baseCut: Float = river.tier >= 3 ? 7.5 : (river.tier == 2 ? 5.0 : 3.2)
-            for i in 0..<(river.points.count - 1) {
-                let a = river.points[i], b = river.points[i + 1]
-                let segDeg = hypot(b.lon - a.lon, b.lat - a.lat)
-                let steps = max(2, Int((segDeg / 0.14).rounded(.up)))
-                for s in 0...steps {
-                    let u = Double(s) / Double(steps)
-                    let tGlobal = (Double(i) + u) / Double(max(1, river.points.count - 1))
-                    let xy = HistoricalBasemaps.project(lon: a.lon + (b.lon - a.lon) * u, lat: a.lat + (b.lat - a.lat) * u, region: region, width: w, height: hh)
-                    if let c = cellAt(xy.x, xy.y), h[c] >= 22 {
-                        // 中上游山谷峡切更深，入海三角洲渐平缓
-                        let canyonFactor: Float = h[c] >= 48 ? 1.15 : Float(0.65 + 0.35 * sin(tGlobal * Double.pi))
-                        let cut = baseCut * canyonFactor
-                        if cut > carveDepth[c] { carveDepth[c] = cut }
+        // 1. 沿真实 WGS-84 河道标记中心下切深度（优先使用 1:10M 实测水系与渲染河曲 1:1 对齐，缺库时回退 legacy realRivers）
+        let maxCarveSR: UInt8 = region == .world ? 3 : 5
+        let neRivers = ne10mFeatures(for: region, forThumbnail: true).rivers.filter { $0.scaleRank <= maxCarveSR }
+        if !neRivers.isEmpty {
+            for river in neRivers {
+                guard river.points.count >= 2 else { continue }
+                let baseCut: Float = river.scaleRank <= 2 ? 7.2 : (river.scaleRank <= 4 ? 4.8 : 3.0)
+                let totalSegs = Double(max(1, river.points.count - 1))
+                for i in 0..<(river.points.count - 1) {
+                    let a = river.points[i], b = river.points[i + 1]
+                    let segDeg = hypot(b.lon - a.lon, b.lat - a.lat)
+                    if segDeg > 25.0 { continue }
+                    let steps = max(1, Int((segDeg / 0.16).rounded(.up)))
+                    for s in 0...steps {
+                        let u = Double(s) / Double(steps)
+                        let tGlobal = (Double(i) + u) / totalSegs
+                        let xy = HistoricalBasemaps.project(lon: a.lon + (b.lon - a.lon) * u, lat: a.lat + (b.lat - a.lat) * u, region: region, width: w, height: hh)
+                        if let c = cellAt(xy.x, xy.y), h[c] >= 22 {
+                            let canyonFactor: Float = h[c] >= 48 ? 1.15 : Float(0.65 + 0.35 * sin(tGlobal * Double.pi))
+                            let cut = baseCut * canyonFactor
+                            if cut > carveDepth[c] { carveDepth[c] = cut }
+                        }
+                    }
+                }
+            }
+        } else {
+            for river in realRivers {
+                guard river.points.count >= 2 else { continue }
+                let touches = river.points.contains { $0.lon >= lonMin && $0.lon <= lonMax && $0.lat >= latMin && $0.lat <= latMax }
+                guard touches else { continue }
+                let baseCut: Float = river.tier >= 3 ? 7.5 : (river.tier == 2 ? 5.0 : 3.2)
+                for i in 0..<(river.points.count - 1) {
+                    let a = river.points[i], b = river.points[i + 1]
+                    let segDeg = hypot(b.lon - a.lon, b.lat - a.lat)
+                    let steps = max(2, Int((segDeg / 0.14).rounded(.up)))
+                    for s in 0...steps {
+                        let u = Double(s) / Double(steps)
+                        let tGlobal = (Double(i) + u) / Double(max(1, river.points.count - 1))
+                        let xy = HistoricalBasemaps.project(lon: a.lon + (b.lon - a.lon) * u, lat: a.lat + (b.lat - a.lat) * u, region: region, width: w, height: hh)
+                        if let c = cellAt(xy.x, xy.y), h[c] >= 22 {
+                            // 中上游山谷峡切更深，入海三角洲渐平缓
+                            let canyonFactor: Float = h[c] >= 48 ? 1.15 : Float(0.65 + 0.35 * sin(tGlobal * Double.pi))
+                            let cut = baseCut * canyonFactor
+                            if cut > carveDepth[c] { carveDepth[c] = cut }
+                        }
                     }
                 }
             }

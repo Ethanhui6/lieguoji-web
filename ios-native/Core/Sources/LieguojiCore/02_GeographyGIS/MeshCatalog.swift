@@ -33,8 +33,8 @@ public enum MapResolutionTier: String, Codable, CaseIterable, Sendable, Identifi
     public var subtitle: String {
         switch self {
         case .standard20K: return "2 万多边形 · 至多 480 州 / 24 国 · 轻快满帧"
-        case .high60K:     return "6 万多边形 · 至多 1,200 州 / 42 国 · 推荐均衡"
-        case .ultra120K:   return "12 万多边形 · 至多 2,400 州 / 60 国 · 旗舰史诗"
+        case .high60K:     return "6 万多边形 · 至多 1,600 州 / 56 国 · 推荐均衡"
+        case .ultra120K:   return "12 万多边形 · 至多 3,200 州 / 80 国 · 旗舰史诗"
         }
     }
 
@@ -49,16 +49,16 @@ public enum MapResolutionTier: String, Codable, CaseIterable, Sendable, Identifi
     public var maxProvinces: Int {
         switch self {
         case .standard20K: return 480
-        case .high60K:     return 1200
-        case .ultra120K:   return 2400
+        case .high60K:     return 1600
+        case .ultra120K:   return 3200
         }
     }
 
     public var maxNations: Int {
         switch self {
         case .standard20K: return 24
-        case .high60K:     return 42
-        case .ultra120K:   return 60
+        case .high60K:     return 56
+        case .ultra120K:   return 80
         }
     }
 
@@ -74,17 +74,17 @@ public enum MapResolutionTier: String, Codable, CaseIterable, Sendable, Identifi
             ]
         case .high60K:
             return [
-                ScalePreset(id: "compact", title: "轻快 · 12国", shortTitle: "轻快", nations: 12, provinces: 240),
-                ScalePreset(id: "standard", title: "精致 · 20国", shortTitle: "精致", nations: 20, provinces: 480),
-                ScalePreset(id: "grand", title: "宏图 · 30国", shortTitle: "宏图", nations: 30, provinces: 760),
-                ScalePreset(id: "epic", title: "大局 · 42国", shortTitle: "大局", nations: 42, provinces: 1050),
+                ScalePreset(id: "compact", title: "轻快 · 12国", shortTitle: "轻快", nations: 12, provinces: 280),
+                ScalePreset(id: "standard", title: "精致 · 24国", shortTitle: "精致", nations: 24, provinces: 560),
+                ScalePreset(id: "grand", title: "宏图 · 38国", shortTitle: "宏图", nations: 38, provinces: 960),
+                ScalePreset(id: "epic", title: "大局 · 56国", shortTitle: "大局", nations: 56, provinces: 1450),
             ]
         case .ultra120K:
             return [
-                ScalePreset(id: "compact", title: "战区 · 20国", shortTitle: "战区", nations: 20, provinces: 480),
-                ScalePreset(id: "standard", title: "宏图 · 32国", shortTitle: "宏图", nations: 32, provinces: 900),
-                ScalePreset(id: "grand", title: "史诗 · 48国", shortTitle: "史诗", nations: 48, provinces: 1400),
-                ScalePreset(id: "epic", title: "超图 · 60国", shortTitle: "超图", nations: 60, provinces: 1900),
+                ScalePreset(id: "compact", title: "战区 · 24国", shortTitle: "战区", nations: 24, provinces: 520),
+                ScalePreset(id: "standard", title: "宏图 · 40国", shortTitle: "宏图", nations: 40, provinces: 1040),
+                ScalePreset(id: "grand", title: "史诗 · 60国", shortTitle: "史诗", nations: 60, provinces: 1800),
+                ScalePreset(id: "epic", title: "超图 · 80国", shortTitle: "超图", nations: 80, provinces: 2800),
             ]
         }
     }

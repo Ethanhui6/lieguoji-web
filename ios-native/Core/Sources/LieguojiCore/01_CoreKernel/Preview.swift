@@ -418,13 +418,13 @@ public enum PreviewWorld {
     }
 
     private static func cachedTerrainEntry(_ input: Inputs, seed: String, template: String, citiesHint: Int) -> CachedTerrain {
-        let bucket = max(20, (max(2, citiesHint) / 40) * 40)
-        let key = "\(input.grid.points.count)|\(seed)|\(template)|\(bucket)"
+        let targetCities = max(2, citiesHint)
+        let key = "\(input.grid.points.count)|\(seed)|\(template)|\(targetCities)"
         if let hit = PreviewCacheStore.shared.terrain(key: key) {
             return hit
         }
         let rawHeights = TerrainGenerator.generateRealistic(graph: input.grid, seed: seed, template: template)
-        let cleaned = Regions.cleanTinyIslets(input.document, elevations: rawHeights.map(Int.init), cities: bucket)
+        let cleaned = Regions.cleanTinyIslets(input.document, elevations: rawHeights.map(Int.init), cities: targetCities)
         let effHeights = cleaned.map { UInt8(max(0, min(100, $0))) }
         let gridClim = Climate.grid(effHeights, input.grid.cellsX, input.grid.cellsY)
         let hydro = Climate.realisticHydrology(
@@ -479,7 +479,8 @@ public enum PreviewWorld {
         nationColors: [String]? = nil,
         capitals: [(x: Float, y: Float)]? = nil,
         precomputedHydrology: Climate.Hydrology? = nil,
-        hydrologyEmphasis: Bool = false
+        hydrologyEmphasis: Bool = false,
+        historicalRegion: HistoricalRegion? = nil
     ) -> (rgba: [UInt8], width: Int, height: Int, stats: ThumbnailStats) {
         let map = input.base
         let w = max(2, width), h = max(2, Int(Float(w) * map.height / map.width))
@@ -560,8 +561,9 @@ public enum PreviewWorld {
             (32, RGB(hex: 0xB3C37D)),
             (46, RGB(hex: 0x99AD6A)),
             (60, RGB(hex: 0xBD9F6A)),
-            (74, RGB(hex: 0x8F7550)),
-            (86, RGB(hex: 0xF2ECE0)),
+            (73, RGB(hex: 0x957B56)),
+            (84, RGB(hex: 0xB5A48B)),
+            (94, RGB(hex: 0xDAD2C3)),
         ]
         func mix3(_ a: RGB, _ b: RGB, _ t: Float) -> (Float, Float, Float) {
             (a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t)
@@ -673,9 +675,40 @@ public enum PreviewWorld {
                 out[i * 4 + 2] = UInt8(max(0, min(1, (c.2 + grain) * vig)) * 255)
             }
         }
-        // v17.3.0 优先复用已缓存树状水系（零重复 Priority-Flood），并支持水系模式高亮脉络
+        // v38.8.9：历史战区缩略图直接光栅化 Natural Earth 1:10M 真实河流与凹多边形湖泊（免跑随机 D8 假河且更快）；
+        // 随机/自绘地图继续复用已缓存树状水系。
         var riverCount = precomputedHydrology?.branches.count ?? 0
-        if landPixels > 0 && heights.count == input.grid.cellsX * input.grid.cellsY {
+        if landPixels > 0, let reg = historicalRegion, reg != .custom {
+            let ne = HistoricalGeography.ne10mFeatures(for: reg, forThumbnail: true)
+            if !ne.rivers.isEmpty || !ne.lakes.isEmpty {
+                riverCount = ne.rivers.count
+                Self.rasterizeNE10mHydro(
+                    rivers: ne.rivers,
+                    lakes: ne.lakes,
+                    region: reg,
+                    mapWidth: Double(map.width),
+                    mapHeight: Double(map.height),
+                    field: field,
+                    width: w,
+                    height: h,
+                    emphasized: hydrologyEmphasis,
+                    into: &out
+                )
+            } else if heights.count == input.grid.cellsX * input.grid.cellsY {
+                let elevInt = heights.map(Int.init)
+                let gridClim = Climate.grid(heights, input.grid.cellsX, input.grid.cellsY)
+                let hydro = precomputedHydrology ?? Climate.realisticHydrology(
+                    points: input.grid.points,
+                    neighbors: input.grid.neighbors,
+                    elevations: elevInt,
+                    precipitation: gridClim.precipitation,
+                    width: input.grid.width,
+                    height: input.grid.height
+                )
+                riverCount = hydro.branches.count
+                Self.rasterizeHydrology(hydro, grid: input.grid, field: field, width: w, height: h, emphasized: hydrologyEmphasis, into: &out)
+            }
+        } else if landPixels > 0 && heights.count == input.grid.cellsX * input.grid.cellsY {
             let hydro: Climate.Hydrology
             if let pre = precomputedHydrology {
                 hydro = pre
@@ -915,6 +948,130 @@ public enum PreviewWorld {
         return out
     }
 
+    /// v38.8.9：将 Natural Earth 1:10M 真实河流与凹多边形湖泊直接光栅化至历史剧本缩略图（零假河、零 GPU 依赖）。
+    private static func rasterizeNE10mHydro(
+        rivers: [HistoricalGeography.NE10mRiver],
+        lakes: [HistoricalGeography.NE10mLake],
+        region: HistoricalRegion,
+        mapWidth: Double,
+        mapHeight: Double,
+        field: [Float],
+        width w: Int,
+        height h: Int,
+        emphasized: Bool,
+        into out: inout [UInt8]
+    ) {
+        let sx = Double(w) / max(1.0, mapWidth)
+        let sy = Double(h) / max(1.0, mapHeight)
+        let rCol: (Float, Float, Float) = emphasized ? (0.16, 0.44, 0.60) : (0.25, 0.46, 0.55)
+        let lCol: (Float, Float, Float) = emphasized ? (0.14, 0.41, 0.58) : (0.23, 0.44, 0.53)
+        let widthBoost: Float = emphasized ? 1.32 : 1.0
+        let alphaBoost: Float = emphasized ? 1.18 : 1.0
+        let wrapLimit = Double(w) * 0.45
+
+        @inline(__always)
+        func blend(_ px: Int, _ py: Int, col: (Float, Float, Float), alpha: Float, minElev: Float) {
+            guard px >= 0 && px < w && py >= 0 && py < h else { return }
+            let idx = py * w + px
+            guard field[idx] >= minElev else { return }
+            let o = idx * 4
+            let a = max(0, min(1, alpha))
+            out[o]     = UInt8(max(0, min(255, Float(out[o]) * (1 - a) + col.0 * 255 * a)))
+            out[o + 1] = UInt8(max(0, min(255, Float(out[o + 1]) * (1 - a) + col.1 * 255 * a)))
+            out[o + 2] = UInt8(max(0, min(255, Float(out[o + 2]) * (1 - a) + col.2 * 255 * a)))
+        }
+
+        // 1. 扫描线偶奇填充真实凹多边形湖泊
+        var xs = [Double]()
+        xs.reserveCapacity(32)
+        for lake in lakes {
+            guard lake.ring.count >= 3 else { continue }
+            var pts = [(Double, Double)]()
+            pts.reserveCapacity(lake.ring.count)
+            var minY = Double.infinity, maxY = -Double.infinity
+            var minX = Double.infinity, maxX = -Double.infinity
+            var hasWrap = false
+            for p in lake.ring {
+                let xy = HistoricalBasemaps.project(lon: p.lon, lat: p.lat, region: region, width: mapWidth, height: mapHeight)
+                let gx = xy.x * sx, gy = xy.y * sy
+                if let prev = pts.last, abs(gx - prev.0) > wrapLimit { hasWrap = true; break }
+                pts.append((gx, gy))
+                if gx < minX { minX = gx }; if gx > maxX { maxX = gx }
+                if gy < minY { minY = gy }; if gy > maxY { maxY = gy }
+            }
+            if hasWrap || pts.count < 3 || maxX < 0 || minX >= Double(w) || maxY < 0 || minY >= Double(h) { continue }
+            if maxX - minX < 0.7 && maxY - minY < 0.7 {
+                blend(Int(((minX + maxX) * 0.5).rounded()), Int(((minY + maxY) * 0.5).rounded()), col: lCol, alpha: 0.55 * alphaBoost, minElev: 18.0)
+                continue
+            }
+            let y0 = max(0, Int(minY.rounded(.down)))
+            let y1 = min(h - 1, Int(maxY.rounded(.up)))
+            guard y0 <= y1 else { continue }
+            let fillA = min(0.92, 0.80 * alphaBoost)
+            for py in y0...y1 {
+                let syLine = Double(py) + 0.5
+                xs.removeAll(keepingCapacity: true)
+                var prev = pts[pts.count - 1]
+                for cur in pts {
+                    if (cur.1 > syLine) != (prev.1 > syLine) {
+                        let t = (syLine - prev.1) / (cur.1 - prev.1)
+                        xs.append(prev.0 + t * (cur.0 - prev.0))
+                    }
+                    prev = cur
+                }
+                if xs.count >= 2 {
+                    xs.sort()
+                    var k = 0
+                    while k + 1 < xs.count {
+                        let ix0 = max(0, Int(xs[k].rounded(.down)))
+                        let ix1 = min(w - 1, Int(xs[k + 1].rounded(.up)))
+                        if ix0 <= ix1 {
+                            for px in ix0...ix1 {
+                                blend(px, py, col: lCol, alpha: fillA, minElev: 18.0)
+                            }
+                        }
+                        k += 2
+                    }
+                }
+            }
+        }
+
+        // 2. 按 scaleRank 分级绘制真实实测河道折线
+        for river in rivers {
+            guard river.points.count >= 2 else { continue }
+            let sr = river.scaleRank
+            let baseRad: Float = (sr <= 2 ? 1.05 : (sr <= 4 ? 0.72 : (sr <= 6 ? 0.48 : 0.34))) * widthBoost
+            let baseAlpha: Float = (sr <= 2 ? 0.84 : (sr <= 4 ? 0.72 : (sr <= 6 ? 0.56 : 0.42))) * alphaBoost
+            var prev = HistoricalBasemaps.project(lon: river.points[0].lon, lat: river.points[0].lat, region: region, width: mapWidth, height: mapHeight)
+            var px0 = prev.x * sx, py0 = prev.y * sy
+            let iRad = Int(baseRad.rounded(.up))
+            for i in 1..<river.points.count {
+                let cur = HistoricalBasemaps.project(lon: river.points[i].lon, lat: river.points[i].lat, region: region, width: mapWidth, height: mapHeight)
+                let px1 = cur.x * sx, py1 = cur.y * sy
+                defer { prev = cur; px0 = px1; py0 = py1 }
+                if abs(px1 - px0) > wrapLimit { continue }
+                if max(px0, px1) < -2 || min(px0, px1) > Double(w) + 2 || max(py0, py1) < -2 || min(py0, py1) > Double(h) + 2 { continue }
+                let dist = hypot(px1 - px0, py1 - py0)
+                let steps = max(1, Int(ceil(dist * 1.4)))
+                for s in 0...steps {
+                    let t = Double(s) / Double(steps)
+                    let fx = Float(px0 + (px1 - px0) * t), fy = Float(py0 + (py1 - py0) * t)
+                    let cx = Int(fx.rounded()), cy = Int(fy.rounded())
+                    for dy in -iRad...iRad {
+                        for dx in -iRad...iRad {
+                            let ddx = Float(cx + dx) - fx, ddy = Float(cy + dy) - fy
+                            let d = (ddx * ddx + ddy * ddy).squareRoot()
+                            if d <= baseRad + 0.42 {
+                                let aa = max(0, min(1, (baseRad + 0.42 - d) / 0.82)) * baseAlpha
+                                blend(cx + dx, cy + dy, col: rCol, alpha: aa, minElev: 19.0)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// 将真实树状流域水系与湖泊光栅化至预览缩略图 RGBA 缓冲（零 GPU 依赖，支流细而干流宽；水系模式下放大脉络对比）。
     private static func rasterizeHydrology(
         _ hydro: Climate.Hydrology,
@@ -927,9 +1084,9 @@ public enum PreviewWorld {
     ) {
         let sx = Double(w) / max(1.0, grid.width)
         let sy = Double(h) / max(1.0, grid.height)
-        let riverR: Float = emphasized ? 0.16 : 0.28
-        let riverG: Float = emphasized ? 0.44 : 0.50
-        let riverB: Float = emphasized ? 0.62 : 0.62
+        let riverR: Float = emphasized ? 0.16 : 0.26
+        let riverG: Float = emphasized ? 0.44 : 0.46
+        let riverB: Float = emphasized ? 0.62 : 0.54
         let widthBoost: Float = emphasized ? 1.38 : 1.0
         let alphaBoost: Float = emphasized ? 1.18 : 1.0
 
@@ -954,13 +1111,14 @@ public enum PreviewWorld {
             }
             guard pts.count >= 2 else { continue }
             let smooth = CreationMap.riverPath(pts)
-            let baseRad: Float = (br.strahlerOrder >= 3 ? 1.25 : (br.strahlerOrder == 2 ? 0.90 : 0.60)) * widthBoost
+            let baseRad: Float = (br.strahlerOrder >= 3 ? 1.05 : (br.strahlerOrder == 2 ? 0.68 : 0.40)) * widthBoost
+            let orderAlpha: Float = br.strahlerOrder >= 3 ? 0.78 : (br.strahlerOrder == 2 ? 0.62 : 0.46)
             for i in 0..<(smooth.count - 1) {
                 let a = smooth[i], b = smooth[i + 1]
                 let dist = hypot(b.0 - a.0, b.1 - a.1)
                 let steps = max(1, Int(ceil(dist * 1.4)))
                 let prog = Float(i) / Float(max(1, smooth.count - 1))
-                let rad = baseRad * (0.45 + 0.72 * prog)
+                let rad = baseRad * (0.22 + 0.78 * prog)
                 let iRad = Int(rad.rounded(.up))
                 for s in 0...steps {
                     let t = Double(s) / Double(steps)
@@ -970,8 +1128,8 @@ public enum PreviewWorld {
                         for dx in -iRad...iRad {
                             let ddx = Float(cx + dx) - fx, ddy = Float(cy + dy) - fy
                             let d = (ddx * ddx + ddy * ddy).squareRoot()
-                            if d <= rad + 0.45 {
-                                let aa = max(0, min(1, (rad + 0.45 - d) / 0.85)) * (br.isTributary ? 0.72 : 0.86) * alphaBoost
+                            if d <= rad + 0.42 {
+                                let aa = max(0, min(1, (rad + 0.42 - d) / 0.85)) * orderAlpha * alphaBoost
                                 blendPixel(cx + dx, cy + dy, alpha: aa)
                             }
                         }

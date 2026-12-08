@@ -120,7 +120,7 @@ enum Names {
     static func status(_ s: String) -> String { ["idle": "待命", "fighting": "交战", "retreating": "撤退", "sieging": "围城", "destroyed": "覆灭"][s] ?? s }
     static let templates: [(id: String, name: String)] = [
         ("continents", "多大陆"), ("pangea", "联合大陆"), ("archipelago", "群岛"), ("highIsland", "高山大岛"),
-        ("inlandSea", "内海环陆"), ("twinStrait", "双陆夹峡"),
+        ("inlandSea", "内海环陆"), ("twinStrait", "双陆夹峡"), ("tectonic", "板块造山"),
     ]
     static func color(_ css: String) -> Color {
         let c = RGB(css: css) ?? RGB(0.6, 0.6, 0.6)

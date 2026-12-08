@@ -137,10 +137,15 @@ function makeProjector(bm, width, height) {
   const scale = Math.min(availW / spanX, availH / spanY);
   const originX = (width - spanX * scale) * 0.5;
   const originY = (height - spanY * scale) * 0.5;
-  return (lon, lat) => ({
+  const fn = (lon, lat) => ({
     x: originX + (lon - bm.lonMin) * cosScale * scale,
     y: originY + (bm.latMax - lat) * scale,
   });
+  fn.unproject = (x, y) => ({
+    lon: bm.lonMin + (x - originX) / (cosScale * scale),
+    lat: bm.latMax - (y - originY) / scale,
+  });
+  return fn;
 }
 
 function findMatchingDelim(src, openIdx, openCh, closeCh) {
@@ -420,8 +425,9 @@ function bakeScenarioMask(sc, bm, grid, cities) {
     }
   }
 
-  // 保证每个国家（含香港/卢森堡/古巴等袖珍政权）至少拥有 8 个相邻陆地格，避免三角面多数表决丢失整国！
-  const minNationCells = 8;
+  // 保证每个国家（含香港/卢森堡/古巴等袖珍政权）至少拥有 8×分辨率倍率 个相邻陆地格，避免三角面多数表决丢失整国！
+  const gridScaleMul = Math.max(1, Math.round(n / 20000));
+  const minNationCells = 8 * gridScaleMul;
   for (let ni = 0; ni < sc.nations.length; ni += 1) {
     if (counts[ni] >= minNationCells) continue;
     const queue = [];
@@ -438,7 +444,7 @@ function bakeScenarioMask(sc, bm, grid, cities) {
         if (visited.has(nb) || h[nb] < 20) continue;
         visited.add(nb);
         const prev = smoothed[nb];
-        if (!lockedCap.has(nb) && prev !== ni && (prev < 0 || counts[prev] > minNationCells + 4)) {
+        if (!lockedCap.has(nb) && prev !== ni && (prev < 0 || counts[prev] > minNationCells + 4 * gridScaleMul)) {
           if (prev >= 0) counts[prev] -= 1;
           smoothed[nb] = ni;
           counts[ni] += 1;
@@ -448,29 +454,115 @@ function bakeScenarioMask(sc, bm, grid, cities) {
     }
   }
 
-  // v38.8.1：世界全图剧本（如 coldwar_1950）保留真实极地冰原、格陵兰腹地与撒哈拉无人区（-2），绝不覆盖任何都城或压低小国保底格数
-  if (sc.id === 'coldwar_1950' && bm.name === 'world') {
-    const cosScale = 0.86;
-    const spanX = Math.max(1e-6, (bm.lonMax - bm.lonMin) * cosScale);
-    const spanY = Math.max(1e-6, bm.latMax - bm.latMin);
-    const availW = Math.max(1, width - width * bm.pad * 2);
-    const availH = Math.max(1, height - height * bm.pad * 2);
-    const scScale = Math.min(availW / spanX, availH / spanY);
-    const originX = (width - spanX * scScale) * 0.5;
-    const originY = (height - spanY * scScale) * 0.5;
-    for (let i = 0; i < n; i += 1) {
-      if (h[i] < 20 || lockedCap.has(i)) continue;
-      const cur = smoothed[i];
-      if (cur < 0 || counts[cur] <= minNationCells + 24) continue;
-      const lon = bm.lonMin + (px[i] - originX) / (cosScale * scScale);
-      const lat = bm.latMax - (py[i] - originY) / scScale;
-      const isArcticOrAntarctic = lat >= 68.5 || lat <= -56.0;
-      const isGreenlandIce = lon >= -58 && lon <= -16 && lat >= 61.5;
-      const isDeepSahara = lon >= -6 && lon <= 25 && lat >= 18.5 && lat <= 26.5;
-      if (isArcticOrAntarctic || isGreenlandIce || isDeepSahara) {
-        smoothed[i] = -2;
-        counts[cur] -= 1;
-      }
+  // v38.8.9：全 12 部扩展剧本 + 世界剧本真实历史无人区 / 剧本外留白（-2），严格保护都城、袖珍飞地与小国保底格数
+  const isWastelandCell = (sid, lon, lat, elev, dist) => {
+    switch (sid) {
+      case 'coldwar_1950':
+        return (
+          lat >= 68.5 || lat <= -56.0
+          || (lon >= -58 && lon <= -16 && lat >= 61.5)
+          || (lon >= -6 && lon <= 25 && lat >= 18.5 && lat <= 26.5)
+        );
+      case 'cuban_1962':
+        return (
+          lat >= 68.5 || lat <= -56.0
+          || (lon >= -58 && lon <= -16 && lat >= 61.5)
+          || (lon >= -8 && lon <= 27 && lat >= 18.0 && lat <= 27.0)
+          || (lon >= 45 && lon <= 56 && lat >= 17.0 && lat <= 23.2)
+          || (lon >= 79 && lon <= 95 && lat >= 32.0 && lat <= 37.0 && elev >= 64)
+        );
+      case 'rome_218bce':
+        return (
+          (lat < 28.8 && (lon < 29.5 || lon > 33.2))
+          || (lon >= 36.8 && lon <= 52.0 && lat < 29.8)
+          || lat > 51.8
+          || (lon > 28.5 && lat > 47.8)
+          || dist > minDim * 0.44
+        );
+      case 'crusades_1187':
+        return (
+          (lat < 29.0 && (lon < 29.5 || lon > 33.2))
+          || (lon >= 39.5 && lat < 29.5)
+          || (lon < -5.2 && lat < 42.5)
+          || (lon < 21.0 && lat < 33.8)
+          || (lon > 44.5 && lat > 44.0)
+          || (lat > 54.5 && lon > 14.0)
+        );
+      case 'chunqiu_632bce':
+        return (
+          lon > 124.0
+          || lat > 41.6
+          || lat < 23.0
+          || (lon > 119.8 && lat < 26.2)
+          || lon < 101.2
+          || (lon < 103.8 && elev >= 58)
+        );
+      case 'wudai_936':
+        return (
+          lon > 125.2
+          || lon < 99.5
+          || (lon < 102.2 && elev >= 60)
+          || (lat > 43.4 && lon < 114.0)
+          || (lon > 120.0 && lat < 25.4)
+          || (lat < 20.5 && lon < 108.0)
+        );
+      case 'hanwu_133bce':
+        return (
+          (lon > 129.8 && lat < 46.0)
+          || lat > 50.8
+          || (lon > 132.5 && lat > 43.0)
+          || (lon >= 78.0 && lon <= 99.5 && lat >= 27.5 && lat <= 36.2 && elev >= 56)
+          || (lon > 119.8 && lat < 25.5)
+          || (lat < 27.5 && lon < 96.5)
+        );
+      case 'ming_qing_1644':
+        return (
+          (lon > 129.8 && lat < 46.0)
+          || lat > 51.2
+          || (lat < 27.2 && lon < 96.0)
+          || (lat < 20.5 && lon < 107.0)
+        );
+      case 'europe_1870':
+        return (
+          (lat < 36.8 && lon < 24.0)
+          || lat > 65.8
+          || (lon < -10.5 && lat > 62.0)
+        );
+      case 'opium_1840':
+      case 'jiawu_1894':
+        return (
+          (lat > 52.8 && lon > 118.0)
+          || (lon >= 88.0 && lon <= 95.5 && lat >= 32.5 && lat <= 36.5 && elev >= 66)
+          || (lon > 130.0 && lat < 2.0)
+          || lat < -7.5
+        );
+      case 'beifa_1927':
+        return (
+          (lon > 129.8 && lat < 46.0)
+          || (lon > 124.8 && lat >= 34.0 && lat <= 40.0)
+          || lat > 50.5
+          || (lat < 27.2 && lon < 96.0)
+          || (lon >= 78.5 && lon <= 95.5 && lat >= 28.0 && lat <= 36.0 && elev >= 58)
+        );
+      case 'liberation_1946':
+        return (
+          (lon > 129.8 && lat < 45.5)
+          || (lat < 27.0 && lon < 95.5)
+          || (lon > 119.5 && lat < 21.0)
+        );
+      default:
+        return false;
+    }
+  };
+  const wastelandGuard = minNationCells + 24 * gridScaleMul;
+  for (let i = 0; i < n; i += 1) {
+    if (h[i] < 20 || lockedCap.has(i)) continue;
+    const cur = smoothed[i];
+    if (cur < 0 || enclaveNations.has(cur) || counts[cur] <= wastelandGuard) continue;
+    const { lon, lat } = project.unproject(px[i], py[i]);
+    if (isWastelandCell(sc.id, lon, lat, h[i], bestDist[i])) {
+      smoothed[i] = -2;
+      counts[cur] -= 1;
     }
   }
 
@@ -545,11 +637,25 @@ function bakeScenarioMask(sc, bm, grid, cities) {
 
 const rebakeArg = process.argv.find((a) => a.startsWith('--rebake='));
 const rebakeIds = new Set(rebakeArg ? rebakeArg.slice('--rebake='.length).split(',').filter(Boolean) : []);
+const tierArg = process.argv.find((a) => a.startsWith('--tier='));
+const tier = tierArg ? tierArg.slice('--tier='.length) : '20k';
 
-const grid = parseGrid20k(fs.readFileSync(path.join(WORLD_DIR, 'grid20k.bin')));
-const { cellCount, basemaps } = parseLGAB(fs.readFileSync(path.join(ATLAS_DIR, 'basemaps.bin')));
+let gridPath = path.join(WORLD_DIR, 'grid20k.bin');
+let basemapPath = path.join(ATLAS_DIR, 'basemaps.bin');
+let scenariosPath = path.join(ATLAS_DIR, 'scenarios_gis.bin');
+if (tier === '60k' || tier === '120k') {
+  const hdRoot = path.join(REPO_ROOT, '.autopilot', 'hotpack-v7-build', 'HDMeshes');
+  gridPath = path.join(hdRoot, tier, `grid${tier}.bin`);
+  basemapPath = path.join(hdRoot, `basemaps_${tier}.bin`);
+  scenariosPath = path.join(hdRoot, `scenarios_gis_${tier}.bin`);
+} else if (tier !== '20k') {
+  throw new Error(`Unsupported --tier=${tier} (expected 20k|60k|120k)`);
+}
+
+const grid = parseGrid20k(fs.readFileSync(gridPath));
+const { cellCount, basemaps } = parseLGAB(fs.readFileSync(basemapPath));
 if (grid.n !== cellCount) throw new Error(`Grid count ${grid.n} != basemap count ${cellCount}`);
-const existing = parseLGHS(fs.readFileSync(path.join(ATLAS_DIR, 'scenarios_gis.bin')));
+const existing = parseLGHS(fs.readFileSync(scenariosPath));
 const cities = JSON.parse(fs.readFileSync(path.join(ATLAS_DIR, 'cities_zh.json'), 'utf8'));
 
 const swiftFiles = [
@@ -608,5 +714,5 @@ for (const sw of allSwiftScenarios) {
 const outBuf = encodeLGHS(cellCount, outScenarios);
 const verify = parseLGHS(outBuf);
 if (verify.scenarios.length !== outScenarios.length) throw new Error('LGHS verify count mismatch');
-fs.writeFileSync(path.join(ATLAS_DIR, 'scenarios_gis.bin'), outBuf);
-console.log(`TOTAL scenarios_gis.bin: ${outScenarios.length} scenarios, ${(outBuf.length / 1024).toFixed(1)} KB`);
+fs.writeFileSync(scenariosPath, outBuf);
+console.log(`TOTAL ${path.basename(scenariosPath)} [${tier}]: ${outScenarios.length} scenarios, ${(outBuf.length / 1024).toFixed(1)} KB`);

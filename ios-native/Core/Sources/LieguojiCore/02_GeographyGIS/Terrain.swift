@@ -66,6 +66,9 @@ public enum TerrainGenerator {
     static func jsNumber(_ s: Substring) -> Double { s.isEmpty ? 0 : Double(s) ?? .nan }
 
     public static func generate(graph g: TerrainGraph, seed: String, template: String) -> [UInt8] {
+        if template == "tectonic" {
+            return generateRealistic(graph: g, seed: seed, template: template)
+        }
         let n = g.points.count, points = g.points, neighbors = g.neighbors
         let W = g.width, H = g.height, center = (W / 2, H / 2)
         var alea = Alea(seed)
@@ -525,6 +528,9 @@ public enum TerrainGenerator {
     public static func generateRealistic(graph g: TerrainGraph, seed: String, template: String) -> [UInt8] {
         let n = g.points.count
         guard n > 0 else { return [] }
+        if template == "tectonic" {
+            return generateTectonic(graph: g, seed: seed)
+        }
         guard let recipe = fmsOrganicRecipes[template] else {
             return generate(graph: g, seed: seed, template: template)
         }
@@ -542,6 +548,66 @@ public enum TerrainGenerator {
             let score = (stats.landRatio > 0.18 && stats.landRatio < 0.72 ? 1.0 : 0.0)
                 + (template == "archipelago" ? Double(min(20, stats.componentCount)) * 0.05 : stats.largestComponentShare * 0.5)
             if score > bestScore || bestHeights.isEmpty {
+                bestScore = score
+                bestHeights = candidate
+            }
+        }
+        return bestHeights
+    }
+
+    /// v38.8.9：板块碰撞造山 + 河流侵蚀模板（桥接 `PixelHydrology.generateTectonicHeights` 与 `erodeGridHeights`，
+    /// 20K 原生 1:1 采样，60K/120K 限幅光栅双线性映射确保 <20ms 出图与跨分辨率一致大陆格局）。
+    private static func generateTectonic(graph g: TerrainGraph, seed: String) -> [UInt8] {
+        let n = g.points.count
+        let W = max(1.0, g.width), H = max(1.0, g.height)
+        let baseCols = max(32, g.cellsX), baseRows = max(24, g.cellsY)
+        let capScale = min(1.0, 260.0 / Double(max(baseCols, baseRows)))
+        let rw = max(32, Int((Double(baseCols) * capScale).rounded()))
+        let rh = max(24, Int((Double(baseRows) * capScale).rounded()))
+        var bestHeights = [UInt8](repeating: 8, count: n)
+        var bestScore = -1.0
+
+        for attempt in 0..<8 {
+            let effSeed = attempt == 0 ? seed : "\(seed)#tec\(attempt)"
+            let raw = PixelHydrology.generateTectonicHeights(
+                width: rw,
+                height: rh,
+                seed: effSeed,
+                plateCount: 12,
+                continentalRatio: 0.48
+            )
+            let eroded = PixelHydrology.erodeGridHeights(
+                Array(raw),
+                cols: rw,
+                rows: rh,
+                iterations: 2,
+                carveStrength: 0.30,
+                ridgeLift: 0.16
+            )
+            var candidate = [UInt8](repeating: 0, count: n)
+            let sx = Double(rw - 1) / W
+            let sy = Double(rh - 1) / H
+            for i in 0..<n {
+                let fx = max(0.0, min(Double(rw - 1), g.points[i].0 * sx))
+                let fy = max(0.0, min(Double(rh - 1), g.points[i].1 * sy))
+                let x0 = Int(fx), y0 = Int(fy)
+                let x1 = min(rw - 1, x0 + 1), y1 = min(rh - 1, y0 + 1)
+                let tx = fx - Double(x0), ty = fy - Double(y0)
+                let h00 = Double(eroded[y0 * rw + x0])
+                let h10 = Double(eroded[y0 * rw + x1])
+                let h01 = Double(eroded[y1 * rw + x0])
+                let h11 = Double(eroded[y1 * rw + x1])
+                let top = h00 + (h10 - h00) * tx
+                let bot = h01 + (h11 - h01) * tx
+                let val = top + (bot - top) * ty
+                candidate[i] = u8(min(100.0, max(0.0, val.rounded())))
+            }
+            let stats = validate(graph: g, heights: candidate, template: "tectonic")
+            if stats.passed && stats.landRatio >= 0.24 && stats.landRatio <= 0.64 {
+                return candidate
+            }
+            let score = 1.0 - abs(stats.landRatio - 0.42) + min(0.25, stats.mountainRatio)
+            if score > bestScore {
                 bestScore = score
                 bestHeights = candidate
             }

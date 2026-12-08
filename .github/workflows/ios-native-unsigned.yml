@@ -66,6 +66,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/fetch-ci-120k-meshes.mjs --out .ci-cache/hotpack-120k
+      - name: Publish ephemeral 120K mesh artifact for swift:5.10 container
+        uses: actions/upload-artifact@v4
+        with:
+          name: hotpack-120k-meshes
+          path: .ci-cache/hotpack-120k
+          retention-days: 1
+          compression-level: 0
   core-linux:
     needs: [fetch-120k-meshes]
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.run_tests)
@@ -74,25 +81,32 @@ jobs:
     container: swift:5.10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - name: Download verified 120K hotpack meshes into container
+        uses: actions/download-artifact@v4
         with:
+          name: hotpack-120k-meshes
           path: .ci-cache/hotpack-120k
-          key: hotpack-120k-${{ hashFiles('server-deploy/platform/hotpack-v7-manifest.json') }}
+      - name: Assert 120K meshes present before building
+        run: |
+          ls -lh .ci-cache/hotpack-120k/HDMeshes .ci-cache/hotpack-120k/HDMeshes/120k
+          for f in doc120k.bin edges120k.bin grid120k.bin world120k.bin; do
+            test -s ".ci-cache/hotpack-120k/HDMeshes/120k/$f"
+          done
       - uses: actions/cache@v4
         with:
           path: ios-native/Core/.build
           key: core-linux-swift510-${{ hashFiles('ios-native/Core/Package.swift', 'ios-native/Core/Sources/**/*.swift') }}
           restore-keys: |
             core-linux-swift510-
+      # Build and run real 120K create benchmark fail-fast before the full 497-test suite.
+      - run: swift build -c release --product LieguojiBench --package-path ios-native/Core
+      - name: Run real 120K creation benchmark & VmHWM check
+        run: ios-native/Core/.build/release/LieguojiBench --bench-create --tier 120k --hotpack-root "$(pwd)/.ci-cache/hotpack-120k" --scenarios china_1931,ww2_europe_1939 --max-rss-mb 700 --max-create-sec 30
+      - run: ios-native/Core/.build/release/LieguojiBench --days 60 --mode native
+      - run: swift build -c release --product LieguojiServer --package-path ios-native/Core
       # Optimized build: the golden tests replay large run states through the JS model.
       - name: Run Swift Core tests (incl. gated real 120K smoke)
-        env:
-          LGJ_CI_HOTPACK_ROOT: ${{ github.workspace }}/.ci-cache/hotpack-120k
-        run: swift test -c release -Xswiftc -enable-testing --package-path ios-native/Core
-      - run: swift build -c release --product LieguojiServer --package-path ios-native/Core
-      - run: swift build -c release --product LieguojiBench --package-path ios-native/Core
-      - run: ios-native/Core/.build/release/LieguojiBench --days 60 --mode native
-      - run: ios-native/Core/.build/release/LieguojiBench --bench-create --tier 120k --hotpack-root .ci-cache/hotpack-120k --scenarios china_1931,ww2_europe_1939 --max-rss-mb 700 --max-create-sec 30
+        run: LGJ_CI_HOTPACK_ROOT="$(pwd)/.ci-cache/hotpack-120k" swift test -c release -Xswiftc -enable-testing --package-path ios-native/Core
       - run: ios-native/Core/.build/release/LieguojiBench --audit-scenarios --days 90 --scenarios china_1931,ww2_europe_1939,sanguo_208,sengoku_1560,rome_218bce,ming_qing_1644
   # 远程计算服务器 for Windows: only built on manual workflow_dispatch when requested.
   server-windows:

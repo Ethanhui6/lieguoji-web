@@ -182,6 +182,7 @@ final class V3857EpicMapAndSmoothnessTests: XCTestCase {
             hotPackRoot: hotRoot,
             bundleWorldURL: res.appendingPathComponent("World")
         )
+        defer { Session.releaseWorldGlobals() }
         XCTAssertEqual(loaded.actualTier, .ultra120K)
         XCTAssertGreaterThan(loaded.inputs.document.points.count, 80_000)
 

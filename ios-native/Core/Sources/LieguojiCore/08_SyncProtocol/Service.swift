@@ -85,6 +85,14 @@ public final class EngineService {
         engine?.run.world.day.asInt ?? 0
     }
 
+    /// 显式释放当前引擎实例并重置推流增量缓存（切入 120K 史诗冷建图前调用，防止新旧双份世界同时驻留内存）。
+    public func releaseEngine() {
+        engine = nil
+        lastOwners.removeAll(keepingCapacity: false)
+        lastNationSig.removeAll(keepingCapacity: false)
+        resetSlimStaticCache()
+    }
+
     /// 重置精简推流帧的静态数组与疆域/军队/舰队/事件增量缓存（开新流、读档或前台恢复后确保首帧发送完整基线）。
     public func resetSlimStaticCache() {
         slimStaticInitialized = false

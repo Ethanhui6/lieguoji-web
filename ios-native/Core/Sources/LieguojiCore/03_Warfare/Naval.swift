@@ -22,6 +22,12 @@ public enum Naval {
     /// The running world's sea facts (nil for a world without them: no ports, no fleets).
     public static var sea: Sea?
     static var cellsCache: (key: String, value: [String: Set<Int>])?
+    static func clearCaches() {
+        cellsCache = nil
+        shoreCache = nil
+        lastFleetPathCache = nil
+        seaPathCache = nil
+    }
     /// harborCells46 from the harbour layout of the run.
     static func harborCells(_ r: JS) -> [String: Set<Int>] {
         let sites = r.harbors.isNull ? [] : r.harbors.sites.asArray, key = sites.map(\.id.asString).joined(separator: "|") + "#\(sites.count)"

@@ -59,6 +59,13 @@ public final class WorldSoA {
         sharedLock.unlock()
     }
 
+    public static func clearTopologyCache() {
+        topoLock.lock()
+        cachedTopo = nil
+        cachedTopoFast = nil
+        topoLock.unlock()
+    }
+
     /// v35.0.0 阶段 B1：获取当前 `run` 的持久化共享 `WorldSoA` 并执行零堆分配原位同步：
     /// - 同局跨 `RunWindow` / `ArmyOrders` / `Daily` / `Naval` / `NativeView` 复用同一份连续内存缓冲区；
     /// - 国家表、同盟通行矩阵与 `protrudingCache` 在无对应变更时整日零重算保留；

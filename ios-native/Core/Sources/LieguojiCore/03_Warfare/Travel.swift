@@ -1268,6 +1268,13 @@ public enum ForceMotion {
         speedCtxLock.unlock()
     }
 
+    static func clearSpeedContextCache() {
+        speedCtxLock.lock()
+        speedCtxCache = nil
+        speedCtxGen &+= 1
+        speedCtxLock.unlock()
+    }
+
     /// v20.0.0 单步/单帧按国预计算行军速度上下文：
     /// 将原先每支军队重复查询的 12+ 项国家层 `JS` 字段（时代、规则、加成、学说、国家精神、战神光环、空权差、经济科技与铁路时代）
     /// 收敛为按国一次性预计算（16 次取代 247–480 次），同时与 `effectiveAppUnitSpeed` 逐位严格等价！

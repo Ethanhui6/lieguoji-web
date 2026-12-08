@@ -224,7 +224,7 @@ func runCreateBench(cfg: BenchConfig, resources: URL) throws {
     let scenarios = cfg.scenariosExplicit ? cfg.scenarioIds : ["china_1931", "ww2_europe_1939"]
 
     func measureCase(label: String, options: NativeCreation.Options) throws {
-        MapLayers.clearStaticCaches()
+        Session.releaseWorldGlobals()
         var stageStarts: [(String, Date)] = []
         let t0 = Date()
         var provCount = 0
@@ -258,7 +258,7 @@ func runCreateBench(cfg: BenchConfig, resources: URL) throws {
             }
             prepMs = Date().timeIntervalSince(tPrep0) * 1000.0
         }
-        MapLayers.clearStaticCaches()
+        Session.releaseWorldGlobals()
         let createEnd = t0.addingTimeInterval(createSec)
         var stageSummary: [String] = []
         for idx in stageStarts.indices {

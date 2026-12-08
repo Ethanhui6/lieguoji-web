@@ -37,6 +37,7 @@ public enum CreationStatics {
             for (owner, v) in tallies[cell] where v > count[cell] || v == count[cell] && owner < best[cell] { best[cell] = owner; count[cell] = v }
             result[cell] = best[cell]
         }
+        tallies.removeAll(keepingCapacity: false)
         let owned = Set(result)
         for (index, ring) in rings.enumerated() where !owned.contains(index) && !ring.isEmpty {
             var sx = 0.0, sy = 0.0; for v in ring { sx += v.x }; for v in ring { sy += v.y }
@@ -77,8 +78,8 @@ public enum CreationStatics {
         buildWithBinary(r, d, elevations: elevations, sea: sea, travel: g, wastelandCells: wastelandCells, precomputedCellProvinces: precomputedCellProvinces).statics
     }
 
-    /// v38.7.5：同步返回原始 `travelBinary`（`Data`），供进程内直接构造 `TravelGraph`，跳过重复 Base64 解码。
-    static func buildWithBinary(_ r: JS, _ d: TerrainDocument, elevations: [Int], sea: SeaGraph, travel g: CreationGeography.Graph, wastelandCells: [Bool]? = nil, precomputedCellProvinces: [Int]? = nil) -> (statics: JS, travelBinary: Data) {
+    /// v38.7.5 / v38.9.4：同步返回原始 `travelBinary`（`Data`），供进程内直接构造 `TravelGraph`；`encodeTravelBase64 == false` 时跳过约 48MB 死 Base64 分配（`NativeEngine` 存盘直出 `travelGraph` 二进制）。
+    static func buildWithBinary(_ r: JS, _ d: TerrainDocument, elevations: [Int], sea: SeaGraph, travel g: CreationGeography.Graph, wastelandCells: [Bool]? = nil, precomputedCellProvinces: [Int]? = nil, encodeTravelBase64: Bool = true) -> (statics: JS, travelBinary: Data) {
         let w = r.world, provinces = w.provinces.asArray, scale = r.scale.asNumber
         var provinceIndex = [String: Int](); for (i, p) in provinces.enumerated() { provinceIndex[p.id.asString] = i }
         let ctx = r.terrainContext.provinces, cities = w.cities.asArray
@@ -101,13 +102,14 @@ public enum CreationStatics {
             for cell in cellsOf[i] { for next in d.neighbors[cell] { let o = owners[next]; if o == i || o < 0 { continue }; row.append(JS(o)) } }
             borders.push(.array(row))
         }
+        cellsOf.removeAll(keepingCapacity: false)
         let homeCells = JS.object()
         for (i, p) in provinces.enumerated() {
             let c = TravelPoint(x: p.center.x.asNumber, y: p.center.y.asNumber)
             homeCells[p.id.asString] = JS(CreationGeography.locate(g, c, province: i)!.id)
         }
         let o = JS.object()
-        o.travel = JS(bin.base64EncodedString()); o.borders = borders; o.homeCells = homeCells
+        o.travel = encodeTravelBase64 ? JS(bin.base64EncodedString()) : .null; o.borders = borders; o.homeCells = homeCells
         o.diplomacy = diplomacy(r, travel: g, provinceIndex: provinceIndex)
         let sites = r.harbors.sites.asArray
         o.seaPorts = .array(sites.map { .array([$0.provinceId.clone(), JS(sea.nodes[$0.anchor.asInt]!.component)]) })

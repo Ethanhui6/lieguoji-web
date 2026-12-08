@@ -1838,6 +1838,18 @@ actor NativeHost {
         }
     }
 
+    /// v38.9.4：上一轮建图排空完成后、启动 120K 重型冷建图前释放旧引擎与全局静态桥接，避免新旧双份世界峰值叠加。
+    private func releaseActiveEngineForHeavyBuild(revision: UInt64) {
+        guard advances.revision == revision else { return }
+        service.releaseEngine()
+        lastResumedState = nil
+        baselineOwners.removeAll(keepingCapacity: false)
+        snapshotOwnersCache.removeAll(keepingCapacity: false)
+        snapshotRing.reset()
+        Session.releaseWorldGlobals()
+        invalidateReadCache()
+    }
+
     private func adoptCreated(_ builtBox: BuiltWorldBox, revision: UInt64, cancelFlag: CancellationFlag?) throws -> Made {
         try cancelFlag?.throwIfCancelled()
         guard advances.revision == revision else { throw EngineError.message("世界已经切换，忽略旧的建世界结果") }
@@ -1943,6 +1955,9 @@ actor NativeHost {
         // 等待上一轮已取消的建图任务快速退出，杜绝双份 120K 内存峰值叠加与全局表竞态。
         if let prevDrain { await prevDrain.value }
         try flag.throwIfCancelled()
+        if activeTier == .ultra120K {
+            await releaseActiveEngineForHeavyBuild(revision: revision)
+        }
         let buildTask = Task<BuiltWorldBox, Error> {
             try await Self.buildWorldOffActor(options, tier: activeTier, cancelFlag: flag, progress: progress, stageProgress: stageProgress)
         }

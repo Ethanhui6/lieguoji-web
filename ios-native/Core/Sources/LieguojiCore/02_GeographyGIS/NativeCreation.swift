@@ -212,7 +212,7 @@ public enum NativeCreation {
         }
         try cancelFlag?.throwIfCancelled()
         // v38.7.5：整局建世仅计算一次 `Climate.surface`，跨分州、州郡地理与面群系 100% 无损复用（逐位等价）。
-        let cachedSurface = Climate.surface(doc, elevations: effectiveHeights, config: climateCfg)
+        var cachedSurface: Climate.Surface? = Climate.surface(doc, elevations: effectiveHeights, config: climateCfg)
         try cancelFlag?.throwIfCancelled()
         let hasCustomProvinces = o.customProvinces != nil || o.historicalScenario?.customProvinceCells != nil
         // v38.9.2：将历史剧本 GIS 掩膜读取/20K 上采样与测地线回落掩膜提升到重试循环外，避免重试时重复 O(N) 构建。
@@ -258,7 +258,7 @@ public enum NativeCreation {
             found = try openingWithNames(
                 o, doc: doc, heights: effectiveHeights, count: count, cityCount: cityCount,
                 enabled: enabled, worldId: worldId, runId: runId,
-                surface: cachedSurface,
+                surface: cachedSurface!,
                 importedOwnerMask: importedOwnerMask, importedPopDensity: importedPopDensity,
                 precomputedScenarioGIS: precomputedScenarioGIS,
                 precomputedSynthMask: precomputedSynthMask,
@@ -278,18 +278,36 @@ public enum NativeCreation {
                 cityCount = raised(cityCount, cap: provCap)
             }
         }
-        guard let (r, travel, sea, historicalProvinceNames, historicalPopDensities, wastelandCells) = found else {
-            throw CreationError.message("无法生成有效世界地图。")
+        let r: JS
+        var travelOpt: CreationGeography.Graph?
+        var seaOpt: SeaGraph?
+        var historicalProvinceNames: [String]?
+        var historicalPopDensities: [UInt8]?
+        let wastelandCells: [Bool]?
+        do {
+            guard let unpacked = found else {
+                throw CreationError.message("无法生成有效世界地图。")
+            }
+            r = unpacked.run
+            travelOpt = unpacked.travel
+            seaOpt = unpacked.sea
+            historicalProvinceNames = unpacked.provinceNames
+            historicalPopDensities = unpacked.popDensities
+            wastelandCells = unpacked.wastelandCells
         }
+        found = nil
+        precomputedScenarioGIS = nil
+        precomputedSynthMask = nil
         try cancelFlag?.throwIfCancelled()
         progress?("armies")
         stageProgress?(.forces)
-        CreationForces.attach(r, doc, elevations: effectiveHeights, sea: sea, faceBiomes: CreationForces.faceBiomes(doc, elevations: effectiveHeights, ids: cachedSurface.ids), method: "capital-neighbor-v2", cancelFlag: cancelFlag)
+        CreationForces.attach(r, doc, elevations: effectiveHeights, sea: seaOpt!, faceBiomes: CreationForces.faceBiomes(doc, elevations: effectiveHeights, ids: cachedSurface!.ids), method: "capital-neighbor-v2", cancelFlag: cancelFlag)
+        cachedSurface = nil
         try cancelFlag?.throwIfCancelled()
         CreationPolitics.attach(r)
         r.id = JS(runId); r.world.custom.id = JS(runId)
         let statics: JS
-        let sharedCellProvinces: [Int]
+        var sharedCellProvinces: [Int]
         let builtTravelGraph: TravelGraph?
         var prebuiltEngine: NativeEngine? = nil
         if let sc = o.historicalScenario {
@@ -301,8 +319,10 @@ public enum NativeCreation {
                 provinceNames: historicalProvinceNames ?? [],
                 popDensities: historicalPopDensities,
                 engine: nil,
-                travel: travel
+                travel: travelOpt!
             )
+            historicalProvinceNames = nil
+            historicalPopDensities = nil
             let savedOffices = r.offices47.isNull ? nil : r.offices47.clone()
             CreationRules.enable(r)
             if let savedOffices {
@@ -310,9 +330,21 @@ public enum NativeCreation {
             }
             if !r.regimes.isNull { r.regimes.replay = .null }
             sharedCellProvinces = CreationStatics.cellProvinces(doc, elevations: effectiveHeights, provinces: r.world.provinces.asArray, scale: r.scale.asNumber, wastelandCells: wastelandCells)
-            let builtStatics = CreationStatics.buildWithBinary(r, doc, elevations: effectiveHeights, sea: sea, travel: travel, wastelandCells: wastelandCells, precomputedCellProvinces: sharedCellProvinces)
-            statics = builtStatics.statics
-            builtTravelGraph = try? TravelGraph(data: builtStatics.travelBinary)
+            do {
+                let builtStatics = CreationStatics.buildWithBinary(
+                    r, doc, elevations: effectiveHeights, sea: seaOpt!, travel: travelOpt!,
+                    wastelandCells: wastelandCells, precomputedCellProvinces: sharedCellProvinces,
+                    encodeTravelBase64: !deferStaticsEncoding
+                )
+                statics = builtStatics.statics
+                builtTravelGraph = try? TravelGraph(data: builtStatics.travelBinary)
+                if deferStaticsEncoding && builtTravelGraph == nil {
+                    statics.travel = JS(builtStatics.travelBinary.base64EncodedString())
+                }
+            }
+            // v38.9.4：立即释放 120K 临时路网字典与海格字典，避免与后续外交部署/地图装配峰值叠加。
+            travelOpt = nil
+            seaOpt = nil
             var warEngine: DeclarationEngine? = nil
             if !sc.openingWars.isEmpty || o.relations == "war" {
                 prebuiltEngine = try NativeEngine(created: r, statics: statics, travelGraph: builtTravelGraph)
@@ -352,10 +384,23 @@ public enum NativeCreation {
                 ReplayEngine.capture(r, force: true)
             }
         } else {
+            historicalProvinceNames = nil
+            historicalPopDensities = nil
             sharedCellProvinces = CreationStatics.cellProvinces(doc, elevations: effectiveHeights, provinces: r.world.provinces.asArray, scale: r.scale.asNumber)
-            let builtStatics = CreationStatics.buildWithBinary(r, doc, elevations: effectiveHeights, sea: sea, travel: travel, precomputedCellProvinces: sharedCellProvinces)
-            statics = builtStatics.statics
-            builtTravelGraph = try? TravelGraph(data: builtStatics.travelBinary)
+            do {
+                let builtStatics = CreationStatics.buildWithBinary(
+                    r, doc, elevations: effectiveHeights, sea: seaOpt!, travel: travelOpt!,
+                    precomputedCellProvinces: sharedCellProvinces,
+                    encodeTravelBase64: !deferStaticsEncoding
+                )
+                statics = builtStatics.statics
+                builtTravelGraph = try? TravelGraph(data: builtStatics.travelBinary)
+                if deferStaticsEncoding && builtTravelGraph == nil {
+                    statics.travel = JS(builtStatics.travelBinary.base64EncodedString())
+                }
+            }
+            travelOpt = nil
+            seaOpt = nil
             if o.relations == "war" {
                 prebuiltEngine = try NativeEngine(created: r, statics: statics, travelGraph: builtTravelGraph)
                 War26.install()
@@ -488,6 +533,9 @@ public enum NativeCreation {
             wantDirectWorldMap: true,
             deferBase64: deferStaticsEncoding
         )
+        sharedCellProvinces.removeAll(keepingCapacity: false)
+        procHydrology = nil
+        cachedGridClimate = nil
         try cancelFlag?.throwIfCancelled()
         if deferStaticsEncoding && map.worldMap != nil {
             let compactLG = CreationMap.compactLabelGrid(x.grid, elevations: effectiveHeights, cells: map.cells)

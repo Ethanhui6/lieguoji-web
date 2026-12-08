@@ -88,4 +88,22 @@ extension Session {
         NationalSpirits.clearCache()
         Offices.clearCache()
     }
+
+    /// 释放上一局残留在全局静态表中的强引用世界对象与几何缓存（切世界/取消建图/120K 冷建图前调用，杜绝双份世界峰值叠加）。
+    public static func releaseWorldGlobals() {
+        uninstall()
+        Armies.bridge = nil
+        Armies.homeCells.removeAll(keepingCapacity: false)
+        Armies.spaceWorld = nil
+        ArmyOrders.cache = nil
+        CombatReader.borders.removeAll(keepingCapacity: false)
+        War26.ports.removeAll(keepingCapacity: false)
+        Naval.sea = nil
+        Naval.clearCaches()
+        Session.engine = nil
+        Wars.clearCoreCache()
+        WorldSoA.clearTopologyCache()
+        ForceMotion.clearSpeedContextCache()
+        MapLayers.clearStaticCaches()
+    }
 }

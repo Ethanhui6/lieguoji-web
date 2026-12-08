@@ -139,10 +139,10 @@ public enum ArmyOrders {
     }
     /// The provinces with a harbour, kept until the harbour list changes (every candidate route the
     /// army AI checks asked for it).
-    static var portCache: (sites: JS?, count: Int, set: Set<Int>, ids: Set<String>)?
+    static var portCache: (sites: WeakRun, count: Int, set: Set<Int>, ids: Set<String>)?
     static func portProvinces(_ r: JS) -> Set<Int> {
         let sites = r.harbors.sites
-        if let c = portCache, c.sites === sites, c.count == sites.length { return c.set }
+        if let c = portCache, c.sites.ref === sites, c.count == sites.length { return c.set }
         let index = RunWindow.provinceIndexById(r)
         var set = Set<Int>()
         var ids = Set<String>()
@@ -151,12 +151,12 @@ public enum ArmyOrders {
             ids.insert(pid)
             if let q = index[pid] { set.insert(q) }
         }
-        portCache = (sites, sites.length, set, ids)
+        portCache = (WeakRun(sites), sites.length, set, ids)
         return set
     }
     static func portProvinceIds(_ r: JS) -> Set<String> {
         let sites = r.harbors.sites
-        if let c = portCache, c.sites === sites, c.count == sites.length { return c.ids }
+        if let c = portCache, c.sites.ref === sites, c.count == sites.length { return c.ids }
         _ = portProvinces(r)
         return portCache?.ids ?? []
     }
@@ -202,10 +202,10 @@ public enum ArmyOrders {
     static func resolve(_ r: JS, _ id: String, _ action: Action, space: [Armies.Located]? = nil, here: Armies.Located? = nil, soa: WorldSoA? = nil) -> Result<(travel: JS, name: String), Refused> {
         // 先 reason() 检查、紧接着 issue() 下达同一道军令时，第二次直接用第一次的寻路结果（只给紧随其后的一次调用用）。
         let memo = lastResolve; lastResolve = nil
-        if let memo, memo.run === r, memo.id == id, memo.action == action, memo.revision == r.armyPositions.revision.asNumber, memo.tick == r.clock.tick.asNumber { return memo.value }
+        if let memo, memo.weakRun.ref === r, memo.id == id, memo.action == action, memo.revision == r.armyPositions.revision.asNumber, memo.tick == r.clock.tick.asNumber { return memo.value }
         return Profile.measure("o.resolve") { resolve0(r, id, action, space: space, here: here, soa: soa) }
     }
-    nonisolated(unsafe) static var lastResolve: (run: JS, id: String, action: Action, revision: Double, tick: Double, value: Result<(travel: JS, name: String), Refused>)?
+    nonisolated(unsafe) static var lastResolve: (weakRun: WeakRun, id: String, action: Action, revision: Double, tick: Double, value: Result<(travel: JS, name: String), Refused>)?
     /// v13.0.0/v16.6.0：WeakRun 防 ARC 地址复用 + 附带 64 位策略指纹供 TravelGraph 战区共享流场与路线 LRU 直接复用！
     private static var embarkPortCache: (weakRun: WeakRun, tick: Double, rev: Double, byNation: [String: (ports: Set<Int>, hash: UInt64)])?
     private static var traverseTableCache: (weakRun: WeakRun, tick: Double, provCount: Int, relCount: Int, tables: [String: (table: [UInt8], hash: UInt64)])?
@@ -513,7 +513,7 @@ public enum ArmyOrders {
     }
     static func reason(_ r: JS, _ id: String, _ action: Action, space: [Armies.Located]? = nil, here: Armies.Located? = nil, soa: WorldSoA? = nil) -> String? {
         let value = resolve(r, id, action, space: space, here: here, soa: soa)
-        lastResolve = (r, id, action, r.armyPositions.revision.asNumber, r.clock.tick.asNumber, value)
+        lastResolve = (WeakRun(r), id, action, r.armyPositions.revision.asNumber, r.clock.tick.asNumber, value)
         if case .failure(let e) = value { return e.reason }
         return nil
     }

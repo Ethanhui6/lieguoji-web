@@ -49,10 +49,23 @@ public enum Government {
 
     // MARK: Capitals (relocateLostCapitals47)
     public static func relocateLostCapitals(_ r: JS) {
-        var provinces = [String: JS](); for p in r.world.provinces.asArray { provinces[p.id.asString] = p }
+        let soa = WorldSoA.shared(for: r)
+        let cityProvIdx = soa.cityToProvinceIndex(r)
+        let pCtrl = soa.provController
+        let pCount = soa.provinceCount
+        let nationsArr = r.world.nations.asArray
+        var needRelocate = [Int]()
+        for (ni, nation) in nationsArr.enumerated() {
+            guard ni < soa.nationProvCount.count, soa.nationProvCount[ni] > 0 else { continue }
+            guard let capId = nation.optFieldString("capitalId"), let capProv = cityProvIdx[capId], capProv >= 0 && capProv < pCount else { continue }
+            if Int(pCtrl[capProv]) != ni { needRelocate.append(ni) }
+        }
+        guard !needRelocate.isEmpty else { return }
+        var provinces = [String: JS](minimumCapacity: pCount); for p in r.world.provinces.asArray { provinces[p.fieldString("id")] = p }
         var changed = false
-        for nation in r.world.nations.asArray {
-            let id = nation.id.asString
+        for ni in needRelocate {
+            let nation = nationsArr[ni]
+            let id = nation.fieldString("id")
             guard let previous = r.world.cities.asArray.first(where: { $0.id.optionalString == nation.capitalId.optionalString }), provinces[previous.provinceId.asString]?.controller.asString != id else { continue }
             let owned = r.world.provinces.asArray.filter { $0.controller.asString == id }
             if owned.isEmpty { continue }
@@ -100,40 +113,51 @@ public enum Government {
     public static func reconcileContinuity(_ r: JS) {
         var changed = false
         let appMode = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
-        // 大图性能优化（每帧必走）：单次 O(P) 预分桶各国家实控与法理州郡，取代 O(N × P) 全图遍历（结果逐字节一致）。
-        var landByNation = [String: [JS]]()
-        var legalOwners = Set<String>()
-        for p in r.world.provinces.asArray {
-            landByNation[p.controller.asString, default: []].append(p)
-            if appMode, let leg = p.legalOwner.optionalString { legalOwners.insert(leg) }
-        }
-        for n in r.world.nations.asArray {
-            let id = n.id.asString, land = landByNation[id] ?? [], ended = r.chronicle.ended.has(id)
-            let history = r.chronicle.leaders[id]
+        // v39.0.8：零字典分配复读持久化 WorldSoA 整型实控州数与法理归属，消灭每帧 3–8 次 560 州字符串分桶！
+        let soa = WorldSoA.shared(for: r)
+        let nCount = soa.nationCount
+        let pCtrl = soa.provController
+        let pLegal = soa.provLegalOwner
+        let nProvCnt = soa.nationProvCount
+        let chronEnded = r.chronicle.ended
+        let chronLeaders = r.chronicle.leaders
+        let nationsArr = r.world.nations.asArray
+        for (ni, n) in nationsArr.enumerated() {
+            let hasLand = ni < nProvCnt.count ? (nProvCnt[ni] > 0) : false
+            let id = n.fieldString("id")
+            let ended = chronEnded.has(id)
+            if hasLand && !ended { continue }
+            if !hasLand && ended { continue }
+            let history = chronLeaders[id]
             guard !history.isNull, let last = history.asArray.last else { continue }
-            if land.isEmpty && !ended {
+            if !hasLand && !ended {
                 // App 模式修复：战时全境暂被占领但仍握有法理州郡且尚在交战时，暂不提前判定“覆亡”，
                 // 待和约正式割地或全吞后再定存亡，彻底杜绝“战时判亡 → 和谈归还占领地 → 第二XX国”无限死循环。
                 if appMode {
-                    let hasLegalLand = legalOwners.contains(id)
-                    let inWar = Wars.activeCampaignCount(r, for: id) > 0
-                    if hasLegalLand && inWar { continue }
+                    let ni32 = Int32(ni)
+                    var hasLegalLand = false
+                    for leg in pLegal { if leg == ni32 { hasLegalLand = true; break } }
+                    if hasLegalLand && Wars.activeCampaignCount(r, for: id) > 0 { continue }
                 }
-                closeLeaderRole(r, id, "extinction"); r.chronicle.ended[id] = r.world.day.clone()
-                // Last province removed this tick: a dead state does not keep field armies.
-                // Positive-strength armies are cleared here (DestroyArmy), not left idle and not sent to allies.
+                closeLeaderRole(r, id, "extinction"); chronEnded[id] = r.world.day.clone()
                 clearCollapsedArmies(r, id)
                 if last.endedDay.isNull { last.endedDay = r.world.day.clone() }
                 r.people.nations[id].leaderId = .null; r.people.revision = JS(r.people.revision.asNumber + 1); r.kin.lifecycle.vacancies.delete(id); r.kin.revision = JS(r.kin.revision.asNumber + 1); changed = true
                 People.announce(r, kind: "extinction", text: "\(n.name.asString)失去全部领土，国家覆亡", reason: "实控领土归零，结束当前任期；人物、家族、城市与历史保留。", nations: [id], province: nil, people: [last])
-            } else if !land.isEmpty && ended {
-                let endedDay = r.chronicle.ended[id].optionalNumber ?? -9999
+            } else if hasLand && ended {
+                var firstLandPid = ""
+                let ni32 = Int32(ni)
+                for pi in 0..<pCtrl.count where pCtrl[pi] == ni32 {
+                    firstLandPid = soa.provIds[pi]
+                    break
+                }
+                let endedDay = chronEnded[id].optionalNumber ?? -9999
                 let peaceReturned = appMode && !r.sovereignty.peaceReturn.isNull && !r.sovereignty.peaceReturn[id].isNull
                 let briefOccupation = appMode && (peaceReturned || (r.world.day.asNumber - endedDay) < 360)
                 if peaceReturned { r.sovereignty.peaceReturn.delete(id) }
                 let prevKey = r.sovereignty.reigns[last.id.asString].asInt.description
                 let previous = r.kin.persons[prevKey], polity = r.civilization.nations[id].polity.optionalString ?? "Kingdom"
-                r.chronicle.ended.delete(id)
+                chronEnded.delete(id)
                 if !previous.isNull && previous.isAlive.asBool && (!["Republic", "Federation"].contains(polity) || previous.age.asInt >= 25) && (polity != "Tribal" || previous.age.asInt >= 12) {
                     People.appointKnownPerson(r, id, previous, cause: briefOccupation ? "treaty_return" : "restoration", requestedName: last.regnalName.optionalString)
                 } else if !previous.isNull { People.resolveKnownSuccession(r, id, previous, cause: briefOccupation ? "treaty_return" : "restoration") }
@@ -143,10 +167,10 @@ public enum Government {
                     Regimes.retitleRestored(r, id)
                     let reign = history.asArray.last ?? last, active = reign.endedDay.isNull
                     let tail = active ? "，\(reign.name.asString)\(!previous.isNull && r.sovereignty.reigns[reign.id.asString].asInt == previous.id.asInt ? "复位" : "接任")" : "，领袖暂缺"
-                    People.announce(r, kind: "restoration", text: "\(n.name.asString)重获领土\(tail)", reason: "故国亡后经年光复，符合本政体年龄资格的在世前任复位；否则按政体选已知候选，没有合法候选则保持空位。", nations: [id], province: land[0].id.asString, people: active ? [reign] : [])
+                    People.announce(r, kind: "restoration", text: "\(n.name.asString)重获领土\(tail)", reason: "故国亡后经年光复，符合本政体年龄资格的在世前任复位；否则按政体选已知候选，没有合法候选则保持空位。", nations: [id], province: firstLandPid, people: active ? [reign] : [])
                 } else {
                     let reign = history.asArray.last ?? last, active = reign.endedDay.isNull
-                    People.announce(r, kind: "diplomacy", text: "\(n.name.asString)依和约收回失地、重理国政", reason: "战时沦陷州郡随和约归还，国祚延续未断，不另起复国序数。", nations: [id], province: land[0].id.asString, people: active ? [reign] : [])
+                    People.announce(r, kind: "diplomacy", text: "\(n.name.asString)依和约收回失地、重理国政", reason: "战时沦陷州郡随和约归还，国祚延续未断，不另起复国序数。", nations: [id], province: firstLandPid, people: active ? [reign] : [])
                 }
             }
         }
@@ -178,45 +202,51 @@ public enum Government {
         let ledger = r.reigns47
         if ledger.isNull { return }
         let app = !r.regimes.isNull && r.regimes.enabled.isTruthy
-        var provinceCounts = [String: Int](), vassalCounts = [String: Int]()
-        for p in r.world.provinces.asArray { if let c = p.controller.optionalString { provinceCounts[c, default: 0] += 1 } }
-        for v in r.vassals.records.asArray where v.endedTick.isNull { if let o = v.overlordId.optionalString { vassalCounts[o, default: 0] += 1 } }
+        let soa = WorldSoA.shared(for: r)
+        var vassalCounts = [String: Int]()
+        for v in r.vassals.records.asArray where v.endedTick.isNull { if let o = v.optFieldString("overlordId") { vassalCounts[o, default: 0] += 1 } }
+        func provCount(_ nationId: String) -> Int {
+            guard let ni = soa.nationIndex[nationId], ni >= 0 && ni < soa.nationProvCount.count else { return 0 }
+            return Int(soa.nationProvCount[ni])
+        }
         func counts(_ nationId: String) -> JS {
-            .array([JS(provinceCounts[nationId] ?? 0), JS(vassalCounts[nationId] ?? 0)])
+            .array([JS.int(provCount(nationId)), JS.int(vassalCounts[nationId] ?? 0)])
         }
         var capitalByNation = [String: String](), nameByNation = [String: String]()
         if app {
-            var cityProv = [String: String]()
-            for c in r.world.cities.asArray { if let cid = c.id.optionalString, let pid = c.provinceId.optionalString { cityProv[cid] = pid } }
+            let cityProvIdx = soa.cityToProvinceIndex(r)
             for n in r.world.nations.asArray {
-                let nid = n.id.asString
-                nameByNation[nid] = n.name.optionalString ?? ""
-                if let cid = n.capitalId.optionalString, let pid = cityProv[cid] { capitalByNation[nid] = pid }
+                let nid = n.fieldString("id")
+                nameByNation[nid] = n.optFieldString("name") ?? ""
+                if let cid = n.optFieldString("capitalId"), let pi = cityProvIdx[cid], pi >= 0 && pi < soa.provIds.count {
+                    capitalByNation[nid] = soa.provIds[pi]
+                }
             }
         }
-        for (nationId, reigns) in r.chronicle.leaders.objectEntries {
-            let curLand = provinceCounts[nationId] ?? 0
+        let civNations = r.civilization.nations
+        r.chronicle.leaders.forEachEntry { nationId, reigns in
+            let curLand = provCount(nationId)
             for reign in reigns.asArray {
-                let rid = reign.id.asString
+                let rid = reign.fieldString("id")
                 let row = ledger[rid]
                 if row.isNull {
                     if reign.endedDay.isNull {
                         let o = JS.object(); o.start = counts(nationId); o.end = .null
                         if app {
-                            o.peak = JS(curLand)
+                            o.peak = JS.int(curLand)
                             if let cp = capitalByNation[nationId] { o.capital = JS(cp) }
                             if let sn = nameByNation[nationId], !sn.isEmpty { o.stateName = JS(sn) }
-                            if let pol = r.civilization.nations[nationId].polity.optionalString { o.polity = JS(pol) }
+                            if let pol = civNations[nationId].optFieldString("polity") { o.polity = JS(pol) }
                         }
                         ledger[rid] = o
                     }
                 } else {
                     if app && reign.endedDay.isNull {
                         let prevPeak = row.peak.safeOptionalInt ?? (row.start[0].safeOptionalInt ?? 0)
-                        if curLand > prevPeak { row.peak = JS(curLand) }
+                        if curLand > prevPeak { row.peak = JS.int(curLand) }
                         if row.capital.isNull, let cp = capitalByNation[nationId] { row.capital = JS(cp) }
                         if row.stateName.isNull, let sn = nameByNation[nationId], !sn.isEmpty { row.stateName = JS(sn) }
-                        if row.polity.isNull, let pol = r.civilization.nations[nationId].polity.optionalString { row.polity = JS(pol) }
+                        if row.polity.isNull, let pol = civNations[nationId].optFieldString("polity") { row.polity = JS(pol) }
                     }
                     if row.end.isNull && !reign.endedDay.isNull { row.end = counts(nationId) }
                 }
@@ -234,23 +264,78 @@ public enum Government {
     public static func recordStateTraits(_ r: JS) {
         let ledger = r.stateTraits47
         if ledger.isNull { return }
+        let upperNations = r.upperCombat.nations
+        let persNations = r.combatPersonnel.nations
+        let dstNations = r.destiny.nations
+        var seedStr: String? = nil
         for n in r.world.nations.asArray {
-            let id = n.id.asString
-            if ledger[id].isNull { ledger[id] = .array(generateStateTraits(r.world.custom.seed.asString, id).map { JS($0) }) }
-            let traits = ledger[id].asArray.map(\.asString), combat = r.upperCombat.nations[id]
+            let id = n.fieldString("id")
+            var entry = ledger[id]
+            if entry.isNull {
+                let seed = seedStr ?? { let s = r.world.custom.seed.asString; seedStr = s; return s }()
+                entry = .array(generateStateTraits(seed, id).map { JS($0) })
+                ledger[id] = entry
+            }
+            let combat = upperNations[id]
             if combat.isNull { continue }
-            let want = combatTraits.filter { traits.contains($0) }
-            if want != combat.traits.asArray.map(\.asString) { combat.traits = .array(want.map { JS($0) }) }
-            let personnel = r.combatPersonnel.nations[id]
-            if !personnel.isNull { personnel.damageTraits = .array(["FieldCombatElite", "SiegeCapture"].filter { traits.contains($0) }.map { JS($0) }) }
-            let destiny = r.destiny.nations[id], manifest = traits.contains("ManifestDestiny")
+            let rawArr = entry.asArray
+            var hasField = false, hasSiege = false, manifest = false
+            var wantCount = 0
+            var combatMask: UInt8 = 0
+            for item in rawArr {
+                switch item.asString {
+                case "WellTrained":      combatMask |= 1
+                case "CoreDefense":      combatMask |= 2
+                case "HomelandDefense":  combatMask |= 4
+                case "Conqueror":        combatMask |= 8
+                case "StrengthenCore":   combatMask |= 16
+                case "FieldCombatElite": hasField = true
+                case "SiegeCapture":     hasSiege = true
+                case "ManifestDestiny":  manifest = true
+                default: break
+                }
+            }
+            for bit in 0..<5 where (combatMask & (1 << bit)) != 0 { wantCount += 1 }
+            let curCombatArr = combat.traits.asArray
+            var combatMatches = (curCombatArr.count == wantCount)
+            if combatMatches && wantCount > 0 {
+                var idx = 0
+                for bit in 0..<5 where (combatMask & (1 << bit)) != 0 {
+                    if curCombatArr[idx].asString != combatTraits[bit] { combatMatches = false; break }
+                    idx += 1
+                }
+            }
+            if !combatMatches {
+                var want = [JS]()
+                want.reserveCapacity(wantCount)
+                for bit in 0..<5 where (combatMask & (1 << bit)) != 0 { want.append(JS(combatTraits[bit])) }
+                combat.traits = .array(want)
+            }
+            let personnel = persNations[id]
+            if !personnel.isNull {
+                let wantDmgCount = (hasField ? 1 : 0) + (hasSiege ? 1 : 0)
+                let curDmg = personnel.damageTraits.asArray
+                var dmgMatches = (curDmg.count == wantDmgCount)
+                if dmgMatches {
+                    var idx = 0
+                    if hasField { if curDmg[idx].asString != "FieldCombatElite" { dmgMatches = false }; idx += 1 }
+                    if dmgMatches && hasSiege { if curDmg[idx].asString != "SiegeCapture" { dmgMatches = false } }
+                }
+                if !dmgMatches {
+                    var out = [JS]()
+                    if hasField { out.append(JS("FieldCombatElite")) }
+                    if hasSiege { out.append(JS("SiegeCapture")) }
+                    personnel.damageTraits = .array(out)
+                }
+            }
+            let destiny = dstNations[id]
             if !destiny.isNull && destiny.manifest.asBool != manifest {
-                destiny.manifest = JS(manifest)
+                destiny.manifest = JS.bool(manifest)
                 if manifest {
                     var rng = Destiny.Random(seed: UInt32(truncatingIfNeeded: Int64(destiny.seed.asNumber)))
-                    destiny.manifestCount = JS(rng.intRange(2, 5)); destiny.seed = JS(Double(rng.seed))
+                    destiny.manifestCount = JS.int(rng.intRange(2, 5)); destiny.seed = JS.num(Double(rng.seed))
                 }
-                r.destiny.revision = JS(r.destiny.revision.asNumber + 1)
+                r.destiny.revision = JS.num(r.destiny.revision.asNumber + 1)
             }
         }
     }

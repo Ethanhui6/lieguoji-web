@@ -702,6 +702,18 @@ public enum RunWindow {
             }
         }
         let hasSafe = !safe.isEmpty
+        var heldArmyIds = Set<String>()
+        if hasHeld {
+            heldArmyIds.reserveCapacity(out.held.count)
+            for hk in out.held {
+                if hk.hasPrefix("[\"army\",\"") && hk.hasSuffix("\"]") {
+                    let sIdx = hk.index(hk.startIndex, offsetBy: 9)
+                    let eIdx = hk.index(hk.endIndex, offsetBy: -2)
+                    if sIdx <= eIdx { heldArmyIds.insert(String(hk[sIdx..<eIdx])) }
+                }
+            }
+        }
+        let hasHeldArmies = !heldArmyIds.isEmpty
         for a in armiesArr where a.fieldNumber("troops") > 0 {
             let was = a.fieldString("status")
             if was == "destroyed" { continue }
@@ -711,7 +723,7 @@ public enum RunWindow {
                 next = "idle"
             } else if was == "retreating" {
                 next = "retreating"
-            } else if hasHeld && out.held.contains(key("army", id)) {
+            } else if hasHeldArmies && heldArmyIds.contains(id) {
                 next = "fighting"
             } else {
                 next = "idle"
@@ -790,7 +802,7 @@ public enum RunWindow {
                         sieges: r.occupation.sieges.length,
                         armies: r.world.armies.length,
                         nations: r.world.nations.length,
-                        wars: boundarySoA?.warCount ?? r.world.statecraft.relations.asArray.reduce(0) { $1.fieldString("status") == "war" ? $0 + 1 : $0 }
+                        wars: getBoundarySoA().warCount
                     ) : nil
                     let stampHit = (curStamp != nil && occupyStamp?.run.ref === r && occupyStamp?.stamp == curStamp)
                     if !stampHit {

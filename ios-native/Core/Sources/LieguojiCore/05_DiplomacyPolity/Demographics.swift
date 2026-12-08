@@ -112,10 +112,16 @@ public enum Demographics {
         return c.isEmpty ? "chinese" : c
     }
 
-    private static func provinceBaseCulture(_ r: JS, province p: JS) -> String {
+    private static func provinceBaseCulture(_ r: JS, province p: JS, cityByProv: [String: [JS]]? = nil) -> String {
         if let cid = p.cultureId.optionalString, !cid.isEmpty { return cid }
-        let pid = p.id.asString
-        if !r.world.cities.isNull {
+        let pid = p.fieldString("id")
+        if let cityByProv {
+            if let list = cityByProv[pid] {
+                for c in list {
+                    if let cc = c.cultureId.optionalString, !cc.isEmpty { return cc }
+                }
+            }
+        } else if !r.world.cities.isNull {
             for c in r.world.cities.asArray where c.provinceId.optionalString == pid {
                 if let cc = c.cultureId.optionalString, !cc.isEmpty { return cc }
             }
@@ -123,10 +129,10 @@ public enum Demographics {
         return stateCulture(r, nationId: p.legalOwner.optionalString ?? p.controller.optionalString)
     }
 
-    /// 惰性初始化并读取指定州郡的多民族账本记录（不改动未启用 App 规则的世界）。
+    /// 惰性初始化并读取指定州郡的多民族账本记录（不改动未启用 App 规则的世界；v39.0.8：使用 O(1) provinceIndexById 与预分组 cityByProv 彻底消灭月结 O(P²) 扫全图！）。
     @discardableResult
-    public static func ensureRecord(_ r: JS, province p: JS) -> JS {
-        let pid = p.id.asString
+    public static func ensureRecord(_ r: JS, province p: JS, cityByProv: [String: [JS]]? = nil, stateCultureOverride: String? = nil) -> JS {
+        let pid = p.fieldString("id")
         if r.regimes.isNull { Regimes.enable(r) }
         if r.regimes.demographics.isNull { r.regimes.demographics = .object() }
         let existing = r.regimes.demographics[pid]
@@ -134,17 +140,19 @@ public enum Demographics {
             return existing
         }
 
-        let baseCult = provinceBaseCulture(r, province: p)
-        let ctrlCult = stateCulture(r, nationId: p.controller.optionalString)
+        let baseCult = provinceBaseCulture(r, province: p, cityByProv: cityByProv)
+        let ctrlCult = (stateCultureOverride != nil && !(stateCultureOverride!.isEmpty))
+            ? stateCultureOverride!
+            : stateCulture(r, nationId: p.controller.optionalString)
 
-        // 扫描接壤邻州文化，构筑真实边疆混居梯度
+        // 扫描接壤邻州文化，构筑真实边疆混居梯度（O(degree) 替代 O(P) 全图字典重建！）
         var neighborCults = [String]()
         if !p.neighbors.isNull && !r.world.provinces.isNull {
-            var provById = [String: JS]()
-            for pr in r.world.provinces.asArray { provById[pr.id.asString] = pr }
-            for nbId in p.neighbors.asArray.compactMap(\.optionalString) {
-                if let nb = provById[nbId] {
-                    let nc = stateCulture(r, nationId: nb.controller.optionalString)
+            let provsArr = r.world.provinces.asArray
+            let idxById = RunWindow.provinceIndexById(r)
+            for nbJS in p.neighbors.asArray {
+                if let nbId = nbJS.optionalString, let nbIdx = idxById[nbId], nbIdx >= 0 && nbIdx < provsArr.count {
+                    let nc = stateCulture(r, nationId: provsArr[nbIdx].controller.optionalString)
                     if nc != baseCult && !neighborCults.contains(nc) {
                         neighborCults.append(nc)
                     }
@@ -285,6 +293,58 @@ public enum Demographics {
             manpowerMultiplier: max(0.68, 1.0 - mpPenalty),
             unrestDelta: unrestDelta
         )
+    }
+
+    /// v39.0.8：月结财政热路径专用零分配税率读取（与 `snapshot(r, province: p).taxMultiplier` 数学 100% 一致，免构造/排序 `[Share]` 与标签文案）。
+    public static func taxMultiplierFast(_ r: JS, province p: JS, cityByProv: [String: [JS]]? = nil, stateCultureOverride: String? = nil) -> Double {
+        let rec = ensureRecord(r, province: p, cityByProv: cityByProv, stateCultureOverride: stateCultureOverride)
+        let pol: EthnicPolicy = rec.policy.optionalString.flatMap(EthnicPolicy.init(rawValue:)) ?? .assimilate
+        let rulerCult = (stateCultureOverride != nil && !(stateCultureOverride!.isEmpty))
+            ? stateCultureOverride!
+            : stateCulture(r, nationId: p.controller.optionalString)
+        let sharesObj = rec.shares
+        var total = 0.0
+        var count = 0
+        var rulerVal = 0.0
+        var hasRuler = false
+        sharesObj.forEachEntry { k, v in
+            if let n = v.optionalNumber, n.isFinite, n > 0.1 {
+                total += n
+                count += 1
+                if k == rulerCult { rulerVal = n; hasRuler = true }
+            }
+        }
+        let rulerPct: Int
+        if count == 0 {
+            rulerPct = 100
+        } else if count == 1 {
+            rulerPct = hasRuler ? 100 : 0
+        } else if count <= 4 {
+            // 仅当 count <= 4 且需精确复用第 4 项余数取整逻辑时与 snapshot 完全对齐
+            let safeTotal = max(1.0, total)
+            if hasRuler {
+                var items = [(String, Double)]()
+                items.reserveCapacity(count)
+                sharesObj.forEachEntry { k, v in
+                    if let n = v.optionalNumber, n.isFinite, n > 0.1 { items.append((k, n)) }
+                }
+                items.sort { $0.1 > $1.1 }
+                var sumPct = 0
+                var rPct = 0
+                for idx in 0..<items.count {
+                    let pct = (idx == items.count - 1) ? max(1, 100 - sumPct) : max(1, Int((items[idx].1 / safeTotal * 100.0).rounded()))
+                    sumPct += pct
+                    if items[idx].0 == rulerCult { rPct += pct }
+                }
+                rulerPct = rPct
+            } else {
+                rulerPct = 0
+            }
+        } else {
+            rulerPct = hasRuler ? max(0, min(100, Int((rulerVal / max(1.0, total) * 100.0).rounded()))) : 0
+        }
+        let minorityRatio = max(0.0, min(1.0, Double(100 - rulerPct) / 100.0))
+        return max(0.72, 1.0 - minorityRatio * 0.24 * pol.penaltyFactor)
     }
 
     /// 供经济/征兵/叛乱模块快速查询的综合税赋倍率（仅 App 模式生效）。

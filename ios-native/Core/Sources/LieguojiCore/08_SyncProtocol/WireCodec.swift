@@ -32,24 +32,27 @@ public enum WireCodec {
             }
         }
 
-        var out = [UInt8]()
-        out.reserveCapacity(srcLen / 2 + 16)
-        out.append(contentsOf: magic)
-        let lenBE = UInt32(srcLen).bigEndian
-        withUnsafeBytes(of: lenBE) { out.append(contentsOf: $0) }
+        let maxOut = 8 + srcLen + (srcLen / 255) + 64
+        let rawDst = UnsafeMutableRawPointer.allocate(byteCount: maxOut, alignment: 1)
+        let dst = rawDst.assumingMemoryBound(to: UInt8.self)
+        dst[0] = magic[0]; dst[1] = magic[1]; dst[2] = magic[2]; dst[3] = magic[3]
+        dst[4] = UInt8((srcLen >> 24) & 0xFF)
+        dst[5] = UInt8((srcLen >> 16) & 0xFF)
+        dst[6] = UInt8((srcLen >> 8) & 0xFF)
+        dst[7] = UInt8(srcLen & 0xFF)
+        var outPos = 8
+        let rejectLimit = (srcLen * 9) / 10
 
         let ok: Bool = data.withUnsafeBytes { raw in
             guard let src = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
-            var hashTable = [Int](repeating: -1, count: hashSize)
+            var hashTable = ContiguousArray<Int32>(repeating: -1, count: hashSize)
             let matchLimit = srcLen - lastLiterals
             let mflimitPos = srcLen - mfLimit
+            let safeOutLimit = maxOut - 32
 
             @inline(__always)
             func hash4(_ pos: Int) -> Int {
-                let v = UInt32(src[pos])
-                    | (UInt32(src[pos + 1]) << 8)
-                    | (UInt32(src[pos + 2]) << 16)
-                    | (UInt32(src[pos + 3]) << 24)
+                let v = UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: pos, as: UInt32.self))
                 return Int((v &* 2654435761) >> (32 - hashBits)) & hashMask
             }
 
@@ -63,14 +66,11 @@ public enum WireCodec {
 
                 while ip <= mflimitPos {
                     let h = hash4(ip)
-                    let candidate = hashTable[h]
-                    hashTable[h] = ip
+                    let candidate = Int(hashTable[h])
+                    hashTable[h] = Int32(ip)
                     if candidate >= 0,
                        ip - candidate <= maxDistance,
-                       src[candidate] == src[ip],
-                       src[candidate + 1] == src[ip + 1],
-                       src[candidate + 2] == src[ip + 2],
-                       src[candidate + 3] == src[ip + 3] {
+                       raw.loadUnaligned(fromByteOffset: candidate, as: UInt32.self) == raw.loadUnaligned(fromByteOffset: ip, as: UInt32.self) {
                         matchPos = candidate
                         break
                     }
@@ -91,9 +91,14 @@ public enum WireCodec {
                 let litLen = ip - anchor
                 let offset = ip - matchPos
 
-                // 向右扩展匹配长度
+                // 向右扩展匹配长度（8 字节批量比对加速）
                 var matchEnd = ip + minMatch
                 var refEnd = matchPos + minMatch
+                while matchEnd + 8 <= matchLimit &&
+                      raw.loadUnaligned(fromByteOffset: matchEnd, as: UInt64.self) == raw.loadUnaligned(fromByteOffset: refEnd, as: UInt64.self) {
+                    matchEnd += 8
+                    refEnd += 8
+                }
                 while matchEnd < matchLimit && src[matchEnd] == src[refEnd] {
                     matchEnd += 1
                     refEnd += 1
@@ -101,58 +106,66 @@ public enum WireCodec {
                 let matchLen = matchEnd - ip
                 let mlCode = matchLen - minMatch
 
-                let tokenIndex = out.count
-                out.append(0)
+                if outPos + litLen + 16 >= safeOutLimit { return false }
+                let tokenIndex = outPos
+                outPos += 1
                 if litLen >= 15 {
-                    out[tokenIndex] = 0xF0
+                    dst[tokenIndex] = 0xF0
                     var rem = litLen - 15
-                    while rem >= 255 { out.append(255); rem -= 255 }
-                    out.append(UInt8(rem))
+                    while rem >= 255 { dst[outPos] = 255; outPos += 1; rem -= 255 }
+                    dst[outPos] = UInt8(rem); outPos += 1
                 } else {
-                    out[tokenIndex] = UInt8(litLen << 4)
+                    dst[tokenIndex] = UInt8(litLen << 4)
                 }
 
                 if litLen > 0 {
-                    out.append(contentsOf: UnsafeBufferPointer(start: src.advanced(by: anchor), count: litLen))
+                    rawDst.advanced(by: outPos).copyMemory(from: UnsafeRawPointer(src.advanced(by: anchor)), byteCount: litLen)
+                    outPos += litLen
                 }
 
-                out.append(UInt8(offset & 0xFF))
-                out.append(UInt8((offset >> 8) & 0xFF))
+                dst[outPos] = UInt8(offset & 0xFF)
+                dst[outPos + 1] = UInt8((offset >> 8) & 0xFF)
+                outPos += 2
 
                 if mlCode >= 15 {
-                    out[tokenIndex] |= 0x0F
+                    dst[tokenIndex] |= 0x0F
                     var rem = mlCode - 15
-                    while rem >= 255 { out.append(255); rem -= 255 }
-                    out.append(UInt8(rem))
+                    while rem >= 255 { dst[outPos] = 255; outPos += 1; rem -= 255 }
+                    dst[outPos] = UInt8(rem); outPos += 1
                 } else {
-                    out[tokenIndex] |= UInt8(mlCode)
+                    dst[tokenIndex] |= UInt8(mlCode)
                 }
 
                 ip = matchEnd
                 anchor = ip
                 if ip <= mflimitPos && ip >= 2 {
-                    hashTable[hash4(ip - 2)] = ip - 2
+                    hashTable[hash4(ip - 2)] = Int32(ip - 2)
                 }
             }
 
             // 末尾字面量块
             let lastLit = srcLen - anchor
+            if outPos + lastLit + (lastLit / 255) + 4 >= maxOut { return false }
             if lastLit >= 15 {
-                out.append(0xF0)
+                dst[outPos] = 0xF0; outPos += 1
                 var rem = lastLit - 15
-                while rem >= 255 { out.append(255); rem -= 255 }
-                out.append(UInt8(rem))
+                while rem >= 255 { dst[outPos] = 255; outPos += 1; rem -= 255 }
+                dst[outPos] = UInt8(rem); outPos += 1
             } else {
-                out.append(UInt8(lastLit << 4))
+                dst[outPos] = UInt8(lastLit << 4); outPos += 1
             }
             if lastLit > 0 {
-                out.append(contentsOf: UnsafeBufferPointer(start: src.advanced(by: anchor), count: lastLit))
+                rawDst.advanced(by: outPos).copyMemory(from: UnsafeRawPointer(src.advanced(by: anchor)), byteCount: lastLit)
+                outPos += lastLit
             }
             return true
         }
 
-        guard ok, out.count < (srcLen * 9) / 10 else { return data }
-        return Data(out)
+        guard ok, outPos < rejectLimit else {
+            rawDst.deallocate()
+            return data
+        }
+        return Data(bytesNoCopy: rawDst, count: outPos, deallocator: .custom { ptr, _ in ptr.deallocate() })
     }
 
     /// 自动识别并解压 LZ4 帧；未带魔数的旧版原始字节直接零拷贝透传。

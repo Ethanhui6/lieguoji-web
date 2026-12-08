@@ -336,78 +336,176 @@ public final class JS: CustomStringConvertible {
 
     /// JSON.stringify: escaped strings, shortest round-trip numbers, non-finite numbers as null.
     public var json: String { var out = ""; write(&out); return out }
-    /// 流式 UTF-8 序列化为 Data：跳过 20MB 级中间 String 与每个键的临时 JS 对象堆分配，存盘与建世内存峰值直降 60%+，且与 `Data(json.utf8)` 逐字节一致。
-    public func jsonData(reserveCapacity cap: Int = 256) -> Data {
-        var bytes = [UInt8]()
-        bytes.reserveCapacity(max(64, cap))
-        writeUTF8(&bytes)
-        return Data(bytes)
+    /// 流式 UTF-8 序列化为 Data：零二次拷贝裸指针缓冲直出 `Data(bytesNoCopy:)`，跳过 20MB 级中间 String 与 Swift Array CoW 检查，与 `Data(json.utf8)` 逐字节一致。
+    private struct UTF8Writer {
+        var raw: UnsafeMutableRawPointer
+        var buf: UnsafeMutablePointer<UInt8>
+        var count: Int = 0
+        var capacity: Int
+        init(capacity cap: Int) {
+            let c = max(64, cap)
+            let p = UnsafeMutableRawPointer.allocate(byteCount: c, alignment: 1)
+            self.raw = p
+            self.buf = p.assumingMemoryBound(to: UInt8.self)
+            self.capacity = c
+        }
+        @inline(never)
+        mutating func grow(for extra: Int) {
+            let needed = count + extra
+            var newCap = capacity
+            while newCap < needed { newCap &*= 2 }
+            let newRaw = UnsafeMutableRawPointer.allocate(byteCount: newCap, alignment: 1)
+            if count > 0 { newRaw.copyMemory(from: raw, byteCount: count) }
+            raw.deallocate()
+            raw = newRaw
+            buf = newRaw.assumingMemoryBound(to: UInt8.self)
+            capacity = newCap
+        }
+        @inline(__always)
+        mutating func ensure(_ extra: Int) {
+            if count &+ extra > capacity { grow(for: extra) }
+        }
+        @inline(__always)
+        mutating func append(_ b: UInt8) {
+            if count == capacity { grow(for: 1) }
+            buf[count] = b
+            count &+= 1
+        }
+        @inline(__always)
+        mutating func appendCopy(_ src: UnsafeRawPointer, count n: Int) {
+            if n <= 0 { return }
+            ensure(n)
+            raw.advanced(by: count).copyMemory(from: src, byteCount: n)
+            count &+= n
+        }
+        @inline(__always)
+        mutating func appendNull() {
+            ensure(4)
+            buf[count] = 110; buf[count &+ 1] = 117; buf[count &+ 2] = 108; buf[count &+ 3] = 108
+            count &+= 4
+        }
+        @inline(__always)
+        mutating func appendBool(_ b: Bool) {
+            if b {
+                ensure(4)
+                buf[count] = 116; buf[count &+ 1] = 114; buf[count &+ 2] = 117; buf[count &+ 3] = 101
+                count &+= 4
+            } else {
+                ensure(5)
+                buf[count] = 102; buf[count &+ 1] = 97; buf[count &+ 2] = 108; buf[count &+ 3] = 115; buf[count &+ 4] = 101
+                count &+= 5
+            }
+        }
+        func finish() -> Data {
+            Data(bytesNoCopy: raw, count: count, deallocator: .custom { ptr, _ in ptr.deallocate() })
+        }
     }
-    private static func writeEscapedUTF8(_ s: String, into out: inout [UInt8]) {
+    public func jsonData(reserveCapacity cap: Int = 256) -> Data {
+        var writer = UTF8Writer(capacity: cap)
+        writeUTF8(&writer)
+        return writer.finish()
+    }
+    private static func writeEscapedUTF8(_ s: String, into out: inout UTF8Writer) {
+        let fastDone: Bool = s.utf8.withContiguousStorageIfAvailable { span in
+            let n = span.count
+            guard let base = span.baseAddress else {
+                out.ensure(2)
+                out.buf[out.count] = 0x22; out.buf[out.count &+ 1] = 0x22
+                out.count &+= 2
+                return true
+            }
+            for i in 0..<n {
+                let b = base[i]
+                if b == 0x22 || b == 0x5C || b < 0x20 { return false }
+            }
+            out.ensure(n &+ 2)
+            out.buf[out.count] = 0x22
+            if n > 0 {
+                out.raw.advanced(by: out.count &+ 1).copyMemory(from: UnsafeRawPointer(base), byteCount: n)
+            }
+            out.buf[out.count &+ 1 &+ n] = 0x22
+            out.count &+= n &+ 2
+            return true
+        } ?? false
+        if fastDone { return }
         out.append(0x22) // "
         var needsEscape = false
         for b in s.utf8 {
             if b == 0x22 || b == 0x5C || b < 0x20 { needsEscape = true; break }
         }
         if !needsEscape {
-            out.append(contentsOf: s.utf8)
-            out.append(0x22)
+            let utf8Count = s.utf8.count
+            out.ensure(utf8Count &+ 1)
+            for b in s.utf8 { out.buf[out.count] = b; out.count &+= 1 }
+            out.buf[out.count] = 0x22; out.count &+= 1
             return
         }
         for u in s.unicodeScalars {
             switch u {
-            case "\"": out.append(0x5C); out.append(0x22)
-            case "\\": out.append(0x5C); out.append(0x5C)
-            case "\n": out.append(0x5C); out.append(0x6E)
-            case "\r": out.append(0x5C); out.append(0x72)
-            case "\t": out.append(0x5C); out.append(0x74)
+            case "\"": out.ensure(2); out.buf[out.count] = 0x5C; out.buf[out.count &+ 1] = 0x22; out.count &+= 2
+            case "\\": out.ensure(2); out.buf[out.count] = 0x5C; out.buf[out.count &+ 1] = 0x5C; out.count &+= 2
+            case "\n": out.ensure(2); out.buf[out.count] = 0x5C; out.buf[out.count &+ 1] = 0x6E; out.count &+= 2
+            case "\r": out.ensure(2); out.buf[out.count] = 0x5C; out.buf[out.count &+ 1] = 0x72; out.count &+= 2
+            case "\t": out.ensure(2); out.buf[out.count] = 0x5C; out.buf[out.count &+ 1] = 0x74; out.count &+= 2
             default:
                 if u.value < 0x20 {
-                    out.append(contentsOf: String(format: "\\u%04x", u.value).utf8)
+                    let hex = String(format: "\\u%04x", u.value)
+                    for b in hex.utf8 { out.append(b) }
                 } else {
-                    out.append(contentsOf: u.utf8)
+                    for b in u.utf8 { out.append(b) }
                 }
             }
         }
         out.append(0x22)
     }
     @inline(__always)
-    private static func writeInt64UTF8(_ value: Int64, into out: inout [UInt8]) {
+    private static func writeInt64UTF8(_ value: Int64, into out: inout UTF8Writer) {
         if value == 0 { out.append(0x30); return }
+        out.ensure(21)
         var v: UInt64
         if value < 0 {
-            out.append(0x2D) // '-'
+            out.buf[out.count] = 0x2D
+            out.count &+= 1
             v = UInt64(bitPattern: 0 &- value)
         } else {
             v = UInt64(value)
         }
-        var buf: (UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8,
-                  UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8) =
-            (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-        withUnsafeMutableBytes(of: &buf) { raw in
-            var i = 20
-            while v > 0 {
-                i -= 1
-                raw[i] = UInt8(0x30 + (v % 10))
-                v /= 10
-            }
-            for k in i..<20 { out.append(raw[k]) }
+        let start = out.count
+        var p = start
+        while v > 0 {
+            out.buf[p] = UInt8(0x30 &+ (v % 10))
+            v /= 10
+            p &+= 1
+        }
+        out.count = p
+        var lo = start
+        var hi = p &- 1
+        while lo < hi {
+            let tmp = out.buf[lo]
+            out.buf[lo] = out.buf[hi]
+            out.buf[hi] = tmp
+            lo &+= 1
+            hi &-= 1
         }
     }
-    func writeUTF8(_ out: inout [UInt8]) {
+    private func writeUTF8(_ out: inout UTF8Writer) {
         switch storage {
         case .null:
-            out.append(110); out.append(117); out.append(108); out.append(108) // null
+            out.appendNull()
         case .bool(let b):
-            if b { out.append(116); out.append(114); out.append(117); out.append(101) }
-            else { out.append(102); out.append(97); out.append(108); out.append(115); out.append(101) }
+            out.appendBool(b)
         case .number(let n):
             if !n.isFinite {
-                out.append(110); out.append(117); out.append(108); out.append(108)
+                out.appendNull()
             } else if n == n.rounded() && abs(n) < 1e15 {
                 Self.writeInt64UTF8(Int64(n), into: &out)
             } else {
-                out.append(contentsOf: "\(n)".utf8)
+                let str = "\(n)"
+                let copied: Bool = str.utf8.withContiguousStorageIfAvailable { span in
+                    if let base = span.baseAddress { out.appendCopy(UnsafeRawPointer(base), count: span.count) }
+                    return true
+                } ?? false
+                if !copied { for b in str.utf8 { out.append(b) } }
             }
         case .string(let s):
             Self.writeEscapedUTF8(s, into: &out)

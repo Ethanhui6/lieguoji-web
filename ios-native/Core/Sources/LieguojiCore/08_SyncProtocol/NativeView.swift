@@ -501,24 +501,57 @@ extension NativeEngine {
         // Per-state totals in one pass over provinces, cities, armies and relations (each state used
         // to filter all of them again, every step).
         let cities = w.cities.asArray
-        var cityIndex = [String: Int](minimumCapacity: cities.count)
         var ownCount = [Int](repeating: 0, count: nations.count), cityCount = ownCount
         var population = [Double](repeating: 0, count: nations.count), grain = population, troops = population
-        for owner in owners where owner >= 0 && owner < nations.count {
-            ownCount[owner] += 1
+        if let soa = stateSoA {
+            let nLim = min(nations.count, soa.nationProvCount.count)
+            for i in 0..<nLim { ownCount[i] = Int(soa.nationProvCount[i]) }
+        } else {
+            for owner in owners where owner >= 0 && owner < nations.count {
+                ownCount[owner] += 1
+            }
         }
-        for s in scProvs {
-            if let p = pi[s.fieldString("provinceId")], p >= 0 && p < owners.count {
+        let scProvIndices: ContiguousArray<Int32>
+        if let hit = viewScProvCache, hit.count == scProvs.count {
+            scProvIndices = hit.scProvIdx
+        } else {
+            var arr = ContiguousArray<Int32>()
+            arr.reserveCapacity(scProvs.count)
+            for s in scProvs { arr.append(Int32(pi[s.fieldString("provinceId")] ?? -1)) }
+            viewScProvCache = (scProvs.count, arr)
+            scProvIndices = arr
+        }
+        for i in 0..<scProvs.count {
+            let p = Int(scProvIndices[i])
+            if p >= 0 && p < owners.count {
                 let owner = owners[p]
                 if owner >= 0 && owner < nations.count {
+                    let s = scProvs[i]
                     population[owner] += s.optFieldNumber("population") ?? 0
                     grain[owner] += s.optFieldNumber("grain") ?? 0
                 }
             }
         }
-        for (i, c) in cities.enumerated() {
-            if let cid = c.optFieldString("id"), cityIndex[cid] == nil { cityIndex[cid] = i }
-            if let p = pi[c.fieldString("provinceId")], p >= 0 && p < owners.count {
+        let cityIndex: [String: Int]
+        let cityProvIndices: ContiguousArray<Int32>
+        if let hit = viewCityCache, hit.count == cities.count {
+            cityIndex = hit.cityIndex
+            cityProvIndices = hit.cityProvIdx
+        } else {
+            var ciMap = [String: Int](minimumCapacity: cities.count)
+            var cpArr = ContiguousArray<Int32>()
+            cpArr.reserveCapacity(cities.count)
+            for (i, c) in cities.enumerated() {
+                if let cid = c.optFieldString("id"), ciMap[cid] == nil { ciMap[cid] = i }
+                cpArr.append(Int32(pi[c.fieldString("provinceId")] ?? -1))
+            }
+            viewCityCache = (cities.count, ciMap, cpArr)
+            cityIndex = ciMap
+            cityProvIndices = cpArr
+        }
+        for p32 in cityProvIndices {
+            let p = Int(p32)
+            if p >= 0 && p < owners.count {
                 let owner = owners[p]
                 if owner >= 0 && owner < nations.count { cityCount[owner] += 1 }
             }
@@ -861,7 +894,8 @@ extension NativeEngine {
             let safeMorale = morale.isFinite ? Int(min(100, max(0, morale.rounded()))) : 80
             let autoRow = armyAutoArmies[id]
             let orderDec = autoRow.isNull ? "" : (autoRow.optFieldString("decision") ?? "")
-            let autoReason = (!moving && !slim && !autoRow.isNull) ? (autoRow.optFieldString("reason") ?? "") : ""
+            let needAutoReason = !moving && !slim && !autoRow.isNull && (travelStatus == "blocked" || orderDec == "no-route" || orderDec == "guarding")
+            let autoReason = needAutoReason ? (autoRow.optFieldString("reason") ?? "") : ""
             let isManual = hasManualArmies && manualArmies.contains(id)
             let isReorg = hasReorg && !reorgActive[id].isNull
             let missionStr = hasMissions ? (missionOf[id] ?? "") : ""
@@ -1014,9 +1048,9 @@ extension NativeEngine {
                 if let last = tr.nodes.last, g.provinces.indices.contains(last) {
                     let q = Int(g.provinces[last]); if q >= 0 && q < provinces.count { dest = q }
                 }
-                let baseSp = forceSpeedArmies[id].base.optionalNumber ?? 0
-                let provId = a.fieldString("provinceId")
-                let pIdx = pi[provId] ?? -1
+                let baseSp = forceSpeedArmies[id].optFieldNumber("base") ?? 0
+                let provId = (provIdx >= 0 && provIdx < provinces.count) ? (stateSoA?.provIds[provIdx] ?? a.fieldString("provinceId")) : a.fieldString("provinceId")
+                let pIdx = provIdx >= 0 ? provIdx : (pi[provId] ?? -1)
                 let unitSp = ForceMotion.effectiveAppUnitSpeed(
                     r, armyId: id, nationId: nid, unitKey: unitKey,
                     provinceId: provId, provinceIndex: pIdx, soa: stateSoA, speedCtx: ensureSpeedCtx()
@@ -1025,40 +1059,51 @@ extension NativeEngine {
                 cachedBaseSp = baseSp
                 if !slim {
                     let curLeg = max(0, min(max(0, tr.nodes.count - 1), tr.leg))
-                    let remLegs = max(1, tr.nodes.count - 1 - curLeg)
-                    let curCell = tr.nodes.indices.contains(curLeg) ? tr.nodes[curLeg] : 0
-                    let endCell = tr.nodes.last ?? curCell
-                    let midCell = tr.nodes.indices.contains(curLeg + remLegs / 2) ? tr.nodes[curLeg + remLegs / 2] : curCell
-                    var seaHits = 0, mtnHits = 0, roughHits = 0
-                    var avgSpd = 0.0
-                    @inline(__always) func sampleCell(_ c: Int) {
-                        guard c >= 0 && c < g.provinces.count else { return }
-                        let q = Int(g.provinces[c])
-                        if q < 0 { seaHits += 1 }
-                        else if q < g.mountain.count && g.mountain[q] { mtnHits += 1 }
-                        else if q < g.plateau.count && g.plateau[q] { roughHits += 1 }
-                        else if c < g.faces.count {
-                            let fi = Int(g.faces[c])
-                            let bi = (fi >= 0 && fi < g.faceBiomes.count) ? Int(g.faceBiomes[fi]) : 4
-                            if bi == 1 || bi == 2 || bi >= 10 { roughHits += 1 }
-                        }
-                        avgSpd += ForceMotion.armySpeed(base: baseSp, unitSpeed: unitSp, cell: c, graph: g, secondsPerTick: secPerTick)
-                    }
-                    sampleCell(curCell); sampleCell(midCell); sampleCell(endCell)
-                    avgSpd /= 3.0
-                    let curPt = g.location(tr).point
-                    let dstPt = tr.destination ?? (endCell >= 0 && endCell < g.centers.count ? g.centers[endCell] : curPt)
-                    let directDist = jsHypot(dstPt.x - curPt.x, dstPt.y - curPt.y)
-                    let estDist = max(directDist * 1.15, Double(remLegs) * 4.2 * sc)
-                    let ticks = avgSpd > 1e-6 ? estDist / avgSpd : 120.0
-                    let rawDays = (ticks / 120.0).rounded(.up)
-                    let etaDays = rawDays.isFinite ? Int(max(1, min(9999, rawDays))) : 1
-                    if statusStr == "retreating" {
-                        let prefix = seaHits > 0 ? "渡海撤回" : "撤退休整"
-                        routeNote = "\(prefix) · 约 \(etaDays) 日\(seaHits > 0 ? "返港" : "抵达")"
+                    let rSig = Self.travelRouteSig(tr)
+                    let spdBkt = Int((baseSp * unitSp * 10.0).rounded())
+                    let isRet = (statusStr == "retreating")
+                    if let rnHit = routeNoteCache[id], rnHit.routeSig == rSig, rnHit.legBucket == curLeg, rnHit.spdBucket == spdBkt, rnHit.retreating == isRet {
+                        routeNote = rnHit.note
                     } else {
-                        let prefix = seaHits > 0 ? "渡海航行" : mtnHits > 0 ? "翻越关山险隘" : roughHits > 0 ? "跋涉荒漠险途" : "沿平畴谷道行军"
-                        routeNote = "\(prefix) · 约 \(etaDays) 日\(seaHits > 0 ? "登陆" : "抵达")"
+                        let remLegs = max(1, tr.nodes.count - 1 - curLeg)
+                        let curCell = tr.nodes.indices.contains(curLeg) ? tr.nodes[curLeg] : 0
+                        let endCell = tr.nodes.last ?? curCell
+                        let midCell = tr.nodes.indices.contains(curLeg + remLegs / 2) ? tr.nodes[curLeg + remLegs / 2] : curCell
+                        var seaHits = 0, mtnHits = 0, roughHits = 0
+                        var avgSpd = 0.0
+                        @inline(__always) func sampleCell(_ c: Int) {
+                            guard c >= 0 && c < g.provinces.count else { return }
+                            let q = Int(g.provinces[c])
+                            if q < 0 { seaHits += 1 }
+                            else if q < g.mountain.count && g.mountain[q] { mtnHits += 1 }
+                            else if q < g.plateau.count && g.plateau[q] { roughHits += 1 }
+                            else if c < g.faces.count {
+                                let fi = Int(g.faces[c])
+                                let bi = (fi >= 0 && fi < g.faceBiomes.count) ? Int(g.faceBiomes[fi]) : 4
+                                if bi == 1 || bi == 2 || bi >= 10 { roughHits += 1 }
+                            }
+                            avgSpd += ForceMotion.armySpeed(base: baseSp, unitSpeed: unitSp, cell: c, graph: g, secondsPerTick: secPerTick)
+                        }
+                        sampleCell(curCell); sampleCell(midCell); sampleCell(endCell)
+                        avgSpd /= 3.0
+                        let curPt = g.location(tr).point
+                        let dstPt = tr.destination ?? (endCell >= 0 && endCell < g.centers.count ? g.centers[endCell] : curPt)
+                        let directDist = jsHypot(dstPt.x - curPt.x, dstPt.y - curPt.y)
+                        let estDist = max(directDist * 1.15, Double(remLegs) * 4.2 * sc)
+                        let ticks = avgSpd > 1e-6 ? estDist / avgSpd : 120.0
+                        let rawDays = (ticks / 120.0).rounded(.up)
+                        let etaDays = rawDays.isFinite ? Int(max(1, min(9999, rawDays))) : 1
+                        let builtNote: String
+                        if isRet {
+                            let prefix = seaHits > 0 ? "渡海撤回" : "撤退休整"
+                            builtNote = "\(prefix) · 约 \(etaDays) 日\(seaHits > 0 ? "返港" : "抵达")"
+                        } else {
+                            let prefix = seaHits > 0 ? "渡海航行" : mtnHits > 0 ? "翻越关山险隘" : roughHits > 0 ? "跋涉荒漠险途" : "沿平畴谷道行军"
+                            builtNote = "\(prefix) · 约 \(etaDays) 日\(seaHits > 0 ? "登陆" : "抵达")"
+                        }
+                        routeNote = builtNote
+                        if routeNoteCache.count > 2048 { routeNoteCache.removeAll(keepingCapacity: true) }
+                        routeNoteCache[id] = (rSig, curLeg, spdBkt, isRet, builtNote)
                     }
                 }
             } else if !slim && travelStatus == "blocked" {
@@ -1177,11 +1222,17 @@ extension NativeEngine {
                 if isKernelEncircled {
                     x.encircled = true
                 } else if !onOwnLand && x.province >= 0 {
-                    var ctx = ensureSupplyCtx()
-                    if ArmyTactics.isEncircled(r, army: a, provinceIndex: x.province, ctx: &ctx) {
-                        x.encircled = true
+                    if let soa = stateSoA, nationIdxVal >= 0 && nationIdxVal < soa.nationCount && x.province < soa.provinceCount {
+                        if soa.isProvinceEncircled(r, nationIdx: nationIdxVal, provIdx: x.province) {
+                            x.encircled = true
+                        }
+                    } else {
+                        var ctx = ensureSupplyCtx()
+                        if ArmyTactics.isEncircled(r, army: a, provinceIndex: x.province, ctx: &ctx) {
+                            x.encircled = true
+                        }
+                        lazySupplyCtx = ctx
                     }
-                    lazySupplyCtx = ctx
                 }
                 if !slim {
                     let ns = nationStatic[nid]
@@ -1360,11 +1411,19 @@ extension NativeEngine {
             // 圣地: each faith's holy province.
             holy = Regimes.holyProvinces(r, soa: stateSoA).map { GameState.Holy(religion: $0.religion, province: $0.province) }
             // 要塞: provinces whose city defence is level three or more (a fortress mark on the map).
-            let upperProvs = r.upperCombat.provinces
             var fortList = [Int]()
-            for i in 0..<provinces.count {
-                let pid = stateSoA?.provIds[i] ?? provinces[i].fieldString("id")
-                if (upperProvs[pid].storedDefense.optionalNumber ?? 1) >= 3 { fortList.append(i) }
+            if let soa = stateSoA {
+                let upperRefs = soa.ensureDiplomacyProvRefs(r).upperProvs
+                let lim = min(provinces.count, upperRefs.count)
+                for i in 0..<lim {
+                    if (upperRefs[i].optFieldNumber("storedDefense") ?? 1) >= 3 { fortList.append(i) }
+                }
+            } else {
+                let upperProvs = r.upperCombat.provinces
+                for i in 0..<provinces.count {
+                    let pid = provinces[i].fieldString("id")
+                    if (upperProvs[pid].storedDefense.optionalNumber ?? 1) >= 3 { fortList.append(i) }
+                }
             }
             forts = fortList
             // 已建成奇观与已发掘古迹所在州索引（在舆图上绘制金顶古阁与古铜青玉星碑）

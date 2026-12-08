@@ -122,6 +122,21 @@ public enum Offices {
         var nationPolity: String? = nil
         var nationCulture: String? = nil
         var nationReligion: String? = nil
+        /// v39.0.8：同月同 `Ctx` 内多空缺（如 4 个 Governor）复用单人静态底座分，消除重复 skills/family/traits/fnv/JS 查表。
+        struct PersonScoreBase {
+            let pid: Int
+            let fid: Int
+            let fidStr: String?
+            let fam: JS?
+            let weightComp: Double
+            let cr: Double
+            let gov: Double
+            let traits: Double
+            let gender: Double
+            let noise: Double
+            let baseFam: Double
+        }
+        var scoreBaseByOffice = [String: [Int: PersonScoreBase]]()
     }
     private static func ensureAssignments(_ ctx: inout Ctx) {
         if ctx.assignmentsLoaded { return }
@@ -237,15 +252,13 @@ public enum Offices {
         let pCount = r.kin.persons.objectCount
         let nCount = r.world.nations.length
         let pRev = r.people.revision.asNumber
-        let nRev = r.nobility.isNull ? -1.0 : r.nobility.revision.asNumber
         holderCacheLock.lock()
         let hit = (eligibleCacheWorld?.ref === r
                    && eligibleCacheDay == day
                    && eligibleCacheTick == tick
                    && eligibleCacheCount == pCount
                    && eligibleCacheNations == nCount
-                   && eligibleCachePeopleRev == pRev
-                   && eligibleCacheNobRev == nRev)
+                   && eligibleCachePeopleRev == pRev)
         if hit {
             let bucket = eligibleCacheByState[sid] ?? []
             holderCacheLock.unlock()
@@ -271,7 +284,6 @@ public enum Offices {
         eligibleCacheCount = pCount
         eligibleCacheNations = nCount
         eligibleCachePeopleRev = pRev
-        eligibleCacheNobRev = nRev
         eligibleCacheByState = grouped
         holderCacheLock.unlock()
         return grouped[sid] ?? []
@@ -450,35 +462,84 @@ public enum Offices {
         return f(f(clamp(f(f(a - 55) / 20), 0, 1) * f(-0.35)) + 1)
     }
     static func score(_ ctx: inout Ctx, _ p: JS, _ office: String, _ scopeId: Int) -> Double {
-        let r = ctx.r, s = People.skills(p)
-        let competence = f(suitabilityScore(s, defs[office]!.w) * ageFactor(p.age.asInt))
-        let family = nobleFamily(r, p), kin = p.fieldInt("familyId") > 0 ? r.kin.families[String(p.fieldInt("familyId"))] : JS.null
-        let culture = p.cultureName.optionalString.flatMap { $0.isEmpty ? nil : $0 } ?? kin.cultureName.optionalString ?? ""
-        let religion = p.religionId.optionalString.flatMap { $0.isEmpty ? nil : $0 } ?? family?.1.religionId.optionalString ?? ""
-        ensureNationCiv(&ctx)
-        let polity = ctx.nationPolity
-        var cr = 0.0
-        if let c = ctx.nationCulture, !c.isEmpty, c == culture { cr = 8 }
-        if let g = ctx.nationReligion, !g.isEmpty, g == religion { cr = f(cr + (polity == "Theocracy" ? 15 : 5)) }
-        let fam = familyAdjustment(&ctx, family, office, scopeId)
-        var gov = 0.0
-        switch polity {
-        case "Kingdom": if let family { gov = clamp(f(family.1.influence.asNumber / 200), 0, 5) }
-        case "Empire": if s.administrative >= 65 { gov = 5 }
-        case "Federation": if let family, !family.1.ruling.asBool { gov = 4 }
-        case "Republic": if office != "Marshal" { if s.administrative >= 65 { gov = 4 } } else if let family { gov = clamp(f(People.warMerit(family.1) / 40), 0, 8) }
-        case "Tribal": gov = f(f(f(s.military + s.charisma) - 100) * f(0.08))
-        case "Theocracy": if s.charisma >= 65 { gov = 5 }
-        default: break
+        let r = ctx.r
+        let pid = p.fieldInt("id")
+        let base: Ctx.PersonScoreBase
+        if let hit = ctx.scoreBaseByOffice[office]?[pid] {
+            base = hit
+        } else {
+            let s = People.skills(p)
+            let competence = f(suitabilityScore(s, defs[office]!.w) * ageFactor(p.fieldInt("age")))
+            let fid = p.fieldInt("familyId")
+            let fidStr: String? = fid > 0 ? String(fid) : nil
+            let rawFam = fidStr.map { r.nobility.families[$0] }
+            let fam: JS? = (rawFam != nil && !rawFam!.isNull) ? rawFam! : nil
+            let kin = fidStr.map { r.kin.families[$0] } ?? JS.null
+            let culture = p.optFieldString("cultureName").flatMap { $0.isEmpty ? nil : $0 } ?? kin.optFieldString("cultureName") ?? ""
+            let religion = p.optFieldString("religionId").flatMap { $0.isEmpty ? nil : $0 } ?? fam?.optFieldString("religionId") ?? ""
+            ensureNationCiv(&ctx)
+            let polity = ctx.nationPolity
+            var cr = 0.0
+            if let c = ctx.nationCulture, !c.isEmpty, c == culture { cr = 8 }
+            if let g = ctx.nationReligion, !g.isEmpty, g == religion { cr = f(cr + (polity == "Theocracy" ? 15 : 5)) }
+            var baseFam = 0.0
+            if let id = fidStr, let famObj = fam {
+                var v = clamp(f(famObj.influence.asNumber / 100), 0, 10)
+                if let ruling = ctx.rulingFamily {
+                    if ruling == id { v = f(v + 8) }
+                    else {
+                        let rel: Double
+                        if let cached = ctx.relations[id] { rel = cached } else { rel = clamp(f(Nobility.relation(r, id, ruling) / 10), -10, 10); ctx.relations[id] = rel }
+                        v = f(rel + v)
+                    }
+                }
+                baseFam = v
+            }
+            var gov = 0.0
+            switch polity {
+            case "Kingdom": if let famObj = fam { gov = clamp(f(famObj.influence.asNumber / 200), 0, 5) }
+            case "Empire": if s.administrative >= 65 { gov = 5 }
+            case "Federation": if let famObj = fam, !famObj.ruling.asBool { gov = 4 }
+            case "Republic": if office != "Marshal" { if s.administrative >= 65 { gov = 4 } } else if let famObj = fam { gov = clamp(f(People.warMerit(famObj) / 40), 0, 8) }
+            case "Tribal": gov = f(f(f(s.military + s.charisma) - 100) * f(0.08))
+            case "Theocracy": if s.charisma >= 65 { gov = 5 }
+            default: break
+            }
+            let traits = traitAdjustment(p, office), gender: Double = p.fieldInt("gender") == 1 ? -30 : 0
+            let g = ctx.governance, weight = f(f(g * f(0.6)) + f(0.4))
+            var noise = 0.0
+            if g < 1 {
+                let h = fnv(fnv(fnvStart(UInt32(truncatingIfNeeded: ctx.stateId)), UInt32(truncatingIfNeeded: ctx.leaderId)), UInt32(truncatingIfNeeded: pid))
+                noise = f(f(f(f(Double(h % 1000)) / 999) * 30) * f(1 - g))
+            }
+            let built = Ctx.PersonScoreBase(
+                pid: pid, fid: fid, fidStr: fidStr, fam: fam,
+                weightComp: f(weight * competence), cr: cr, gov: gov,
+                traits: traits, gender: gender, noise: noise, baseFam: baseFam
+            )
+            ctx.scoreBaseByOffice[office, default: [:]][pid] = built
+            base = built
         }
-        let load = workload(&ctx, p, office, scopeId), traits = traitAdjustment(p, office), gender: Double = p.fieldInt("gender") == 1 ? -30 : 0
-        let g = ctx.governance, weight = f(f(g * f(0.6)) + f(0.4)), famEff = fam > 0 ? f(f(f(f(1 - g) * f(1.5)) + 1) * fam) : fam
-        var noise = 0.0
-        if g < 1 {
-            let h = fnv(fnv(fnvStart(UInt32(truncatingIfNeeded: ctx.stateId)), UInt32(truncatingIfNeeded: ctx.leaderId)), UInt32(truncatingIfNeeded: p.fieldInt("id")))
-            noise = f(f(f(f(Double(h % 1000)) / 999) * 30) * f(1 - g))
+        var famVal = base.baseFam
+        if let famObj = base.fam {
+            if office == "Governor", scopeId >= 1, scopeId - 1 < r.world.provinces.length {
+                let provPid = r.world.provinces[scopeId - 1].fieldString("id")
+                if famObj.controlledProvinces.length > 0 && famObj.controlledProvinces.asArray.contains(where: { $0.asString == provPid }) { famVal = f(famVal + 15) }
+                if famObj.optFieldString("homeProvinceId") == provPid || famObj.optFieldString("originalHomeProvinceId") == provPid { famVal = f(famVal + 8) }
+            }
+            if office == "Marshal" { famVal = f(famVal + clamp(f(People.warMerit(famObj) / 25), 0, 12)) }
+            ensureAssignments(&ctx)
+            let held = base.fid > 0 ? (ctx.heldByFamily[base.fid] ?? 0) : 0
+            if held > 1 {
+                ensureNationCiv(&ctx)
+                let polity = ctx.nationPolity
+                famVal = f(famVal - f(Double((held - 1) * (polity == "Federation" || polity == "Republic" ? 10 : 6))))
+            }
         }
-        return f(f(f(f(f(f(f(f(weight * competence) + cr) + famEff) + gov) + load) + traits) + noise) + gender)
+        let g = ctx.governance
+        let famEff = famVal > 0 ? f(f(f(f(1 - g) * f(1.5)) + 1) * famVal) : famVal
+        let load = workload(&ctx, p, office, scopeId)
+        return f(f(f(f(f(f(f(base.weightComp + base.cr) + famEff) + base.gov) + load) + base.traits) + base.noise) + base.gender)
     }
     static func candidates(_ ctx: inout Ctx, _ office: String, _ scopeId: Int, exclude: Int = -1) -> [(p: JS, score: Double)] {
         if !ctx.eligibleLoaded {

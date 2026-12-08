@@ -454,14 +454,12 @@ public enum PeaceBridge {
         let s = r.nativeWars
         let openIds = s.campaigns.asArray.filter({ $0.endedTick.isNull }).map(\.id.asInt)
         if !openIds.isEmpty {
-            var living = Set<String>()
-            for p in r.world.provinces.asArray { living.insert(p.controller.asString) }
+            var soa = WorldSoA.shared(for: r)
             for id in openIds {
                 guard let c = s.campaigns.asArray.first(where: { $0.id.asInt == id }), c.endedTick.isNull else { continue }
-                if c.nations.asArray.contains(where: { !living.contains($0.asString) }) {
+                if c.nations.asArray.contains(where: { !soa.isNationAlive($0.asString) }) {
                     if settle(r, c, reason: 2) {
-                        living.removeAll(keepingCapacity: true)
-                        for p in r.world.provinces.asArray { living.insert(p.controller.asString) }
+                        soa = WorldSoA.shared(for: r)
                     }
                 }
             }

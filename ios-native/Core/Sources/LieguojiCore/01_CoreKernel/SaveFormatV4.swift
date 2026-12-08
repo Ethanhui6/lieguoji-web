@@ -88,10 +88,16 @@ public enum SaveFormatV4 {
         return data[s] == magic[0] && data[s + 1] == magic[1] && data[s + 2] == magic[2] && data[s + 3] == magic[3]
     }
 
-    private static func fnv64(_ data: Data) -> UInt64 {
+    public static func fnv64(_ data: Data) -> UInt64 {
         var h: UInt64 = 14695981039346656037
         data.withUnsafeBytes { raw in
-            for b in raw { h = (h ^ UInt64(b)) &* 1099511628211 }
+            guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return }
+            let n = raw.count
+            var i = 0
+            while i < n {
+                h = (h ^ UInt64(ptr[i])) &* 1099511628211
+                i &+= 1
+            }
         }
         return h
     }
@@ -122,14 +128,17 @@ public enum SaveFormatV4 {
         return UInt64(littleEndian: v)
     }
 
-    /// 编码增量 `LGC4` 存档包（日常自动存档 `staticsPayload = nil`，仅保存压缩后的动态态 + 可选缩略图）。
+    /// 编码增量 `LGC4` 存档包（日常自动存档 `staticsPayload = nil`，仅保存压缩后的动态态 + 可选缩略图；完整存盘支持直通已压缩静态块免重复解压/重压）。
     public static func encode(
         header rawHeader: SaveHeader,
         dynamicPayload: Data,
         staticsPayload: Data? = nil,
+        precompressedStatics: (data: Data, isCompressed: Bool, fnv64: UInt64)? = nil,
         thumbnail: Data? = nil
     ) throws -> Data {
         let thumbBytes = (thumbnail?.isEmpty == false) ? thumbnail! : Data()
+        let hasStatics = (precompressedStatics != nil && !precompressedStatics!.data.isEmpty)
+            || (staticsPayload != nil && !(staticsPayload!.isEmpty))
         let header = SaveHeader(
             worldId: rawHeader.worldId,
             title: rawHeader.title,
@@ -143,7 +152,7 @@ public enum SaveFormatV4 {
             fleetCount: rawHeader.fleetCount,
             savedAtUnixMs: rawHeader.savedAtUnixMs,
             isAutosave: rawHeader.isAutosave,
-            hasEmbeddedStatics: staticsPayload != nil && !(staticsPayload!.isEmpty),
+            hasEmbeddedStatics: hasStatics,
             hasThumbnail: !thumbBytes.isEmpty,
             topologyRevision: rawHeader.topologyRevision
         )
@@ -155,7 +164,11 @@ public enum SaveFormatV4 {
         var compStat = Data()
         var statSum: UInt64 = 0
         var statCompFlag = false
-        if let st = staticsPayload, !st.isEmpty {
+        if let pre = precompressedStatics, !pre.data.isEmpty {
+            compStat = pre.data
+            statSum = pre.fnv64
+            statCompFlag = pre.isCompressed
+        } else if let st = staticsPayload, !st.isEmpty {
             statSum = fnv64(st)
             compStat = WireCodec.compress(st)
             statCompFlag = WireCodec.isCompressed(compStat)

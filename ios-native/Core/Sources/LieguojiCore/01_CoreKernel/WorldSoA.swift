@@ -12,6 +12,8 @@ public final class WorldSoA {
 
     public private(set) var nationIds: ContiguousArray<String>
     public private(set) var nationIndex: [String: Int]
+    /// v39.0.8：按国家整型下标 O(1) 实时实控州数（与 provController 单遍同步，供 Vassals.alive / Government / PeaceBridge 零遍历直读）。
+    public private(set) var nationProvCount: ContiguousArray<Int32>
 
     public let provIds: ContiguousArray<String>
     public let provNames: ContiguousArray<String>
@@ -48,6 +50,9 @@ public final class WorldSoA {
     private var dipUpperOwner: WeakBox<JS>? = nil
     private var sovProvRefs: ContiguousArray<JS> = []
     private var upperProvRefs: ContiguousArray<JS> = []
+    private var cityProvMapOwner: WeakBox<JS>? = nil
+    private var cityProvMapCount: Int = -1
+    private var cityProvMap: [String: Int] = [:]
     private let syncLock = NSLock()
     private static let sharedLock = NSLock()
     private static var sharedPool: [(id: ObjectIdentifier, run: WeakBox<JS>, soa: WorldSoA)] = []
@@ -261,14 +266,18 @@ public final class WorldSoA {
         }
 
         var ctrlHash: UInt64 = 1469598103934665603
+        var nProvCnt = ContiguousArray<Int32>(repeating: 0, count: nCount)
         if let hit = hitTopo {
             for p in provsArr {
                 let ctrlStr = p.fieldString("controller")
                 for u in ctrlStr.utf8 { ctrlHash = (ctrlHash ^ UInt64(u)) &* 1099511628211 }
                 ctrlHash = (ctrlHash ^ 0x2c) &* 1099511628211
-                pCtrl.append(Int32(nIdx[ctrlStr] ?? -1))
+                let ci = nIdx[ctrlStr] ?? -1
+                if ci >= 0 && ci < nCount { nProvCnt[ci] &+= 1 }
+                pCtrl.append(Int32(ci))
                 pLegal.append(Int32(nIdx[p.fieldString("legalOwner")] ?? -1))
             }
+            self.nationProvCount = nProvCnt
             self.provIds = hit.provIds
             self.provNames = hit.provNames
             self.provIndex = hit.provIndex
@@ -306,7 +315,9 @@ public final class WorldSoA {
                 pIds.append(pid)
                 pNames.append(pname)
                 pIdx[pid] = i
-                pCtrl.append(Int32(nIdx[ctrlStr] ?? -1))
+                let ci = nIdx[ctrlStr] ?? -1
+                if ci >= 0 && ci < nCount { nProvCnt[ci] &+= 1 }
+                pCtrl.append(Int32(ci))
                 pLegal.append(Int32(nIdx[p.fieldString("legalOwner")] ?? -1))
                 let cx = p.center.x.asNumber, cy = p.center.y.asNumber
                 pCx.append(cx.isFinite ? cx : 0)
@@ -324,6 +335,7 @@ public final class WorldSoA {
             self.provIds = pIds
             self.provNames = pNames
             self.provIndex = pIdx
+            self.nationProvCount = nProvCnt
             self.provController = pCtrl
             self.provLegalOwner = pLegal
             self.provCenterX = pCx
@@ -411,6 +423,7 @@ public final class WorldSoA {
             warBits = ContiguousArray<UInt64>(repeating: 0, count: totalWords)
             accessBits = ContiguousArray<UInt64>(repeating: 0, count: totalWords)
             hasAnyWar = ContiguousArray<UInt8>(repeating: 0, count: nCount)
+            nationProvCount = ContiguousArray<Int32>(repeating: 0, count: nCount)
         }
 
         // 1. 原位更新交战位图（零分配）
@@ -480,16 +493,21 @@ public final class WorldSoA {
             lastAccessVassalsCnt = vCnt
         }
 
-        // 3. 原位刷新州实控/法理归属与 FNV-1a 哈希（零数组分配）
+        // 3. 原位刷新州实控/法理归属、各国实控州数与 FNV-1a 哈希（零数组分配）
         let provsArr = world.provinces.asArray
         var ctrlHash: UInt64 = 1469598103934665603
+        if !nationsChanged {
+            for i in 0..<nationProvCount.count { nationProvCount[i] = 0 }
+        }
         let pLimit = min(provinceCount, min(provsArr.count, min(provController.count, provLegalOwner.count)))
         for i in 0..<pLimit {
             let p = provsArr[i]
             let ctrlStr = p.fieldString("controller")
             for u in ctrlStr.utf8 { ctrlHash = (ctrlHash ^ UInt64(u)) &* 1099511628211 }
             ctrlHash = (ctrlHash ^ 0x2c) &* 1099511628211
-            provController[i] = Int32(nationIndex[ctrlStr] ?? -1)
+            let ci = nationIndex[ctrlStr] ?? -1
+            if ci >= 0 && ci < nationProvCount.count { nationProvCount[ci] &+= 1 }
+            provController[i] = Int32(ci)
             provLegalOwner[i] = Int32(nationIndex[p.fieldString("legalOwner")] ?? -1)
         }
         let ctrlChanged = nationsChanged || ctrlHash != provControllerHash
@@ -502,6 +520,36 @@ public final class WorldSoA {
         if !supplyFields.isEmpty { supplyFields.removeAll(keepingCapacity: true) }
         if !unblockedPortsCache.isEmpty { unblockedPortsCache.removeAll(keepingCapacity: true) }
         if !blockadedPortCache.isEmpty { blockadedPortCache.removeAll(keepingCapacity: true) }
+    }
+
+    @inline(__always)
+    public func isNationAliveIndex(_ idx: Int) -> Bool {
+        idx >= 0 && idx < nationProvCount.count && nationProvCount[idx] > 0
+    }
+    @inline(__always)
+    public func isNationAlive(_ id: String) -> Bool {
+        guard let idx = nationIndex[id] else { return false }
+        return idx >= 0 && idx < nationProvCount.count && nationProvCount[idx] > 0
+    }
+    /// v39.0.8：缓存 `cityId -> provinceIndex` 映射（消除 `Government.relocateLostCapitals` 与 `recordReigns` 每日多轮 O(N×C) 扫城）。
+    public func cityToProvinceIndex(_ r: JS) -> [String: Int] {
+        let citiesJS = r.world.cities
+        let count = citiesJS.isNull ? 0 : citiesJS.length
+        if let owner = cityProvMapOwner?.ref, owner === citiesJS, cityProvMapCount == count {
+            return cityProvMap
+        }
+        var map = [String: Int](minimumCapacity: count)
+        if !citiesJS.isNull {
+            for c in citiesJS.asArray {
+                if let cid = c.optFieldString("id"), let pid = c.optFieldString("provinceId"), let pi = provIndex[pid] {
+                    map[cid] = pi
+                }
+            }
+        }
+        cityProvMapOwner = WeakBox(citiesJS)
+        cityProvMapCount = count
+        cityProvMap = map
+        return map
     }
 
     /// v36.0.0 阶段 B2：惰性按省索引缓存 `r.finance.provinces[pid]` 引用与不可变地形粮产倍率（消除每日 560 次字符串字典查表）。

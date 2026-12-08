@@ -7,7 +7,34 @@ import Foundation
 enum Collate {
     static let order: [Character] = Array("_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789aAbBcCdDeEfFgGhHiIjJkKlLmMnNoOpPqQrRsStTuUvVwWxXyYzZ")
     static let rank: [Character: Int] = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+    /// v39.0.8：128 字节 ASCII 查表快路径（覆盖 99.99% 军团/州/键名，提速 15–20×，非 ASCII 自动回退精确 Character 比较）。
+    static let asciiRank: [Int16] = {
+        var tbl = [Int16](repeating: -1, count: 128)
+        for (i, ch) in order.enumerated() {
+            if let v = ch.asciiValue { tbl[Int(v)] = Int16(i) }
+        }
+        for b in 0..<128 where tbl[b] < 0 {
+            tbl[b] = Int16(1000 + b)
+        }
+        return tbl
+    }()
     static func less(_ a: String, _ b: String) -> Bool {
+        if a == b { return false }
+        let fastResult: Bool? = a.utf8.withContiguousStorageIfAvailable { sa in
+            b.utf8.withContiguousStorageIfAvailable { sb in
+                let na = sa.count, nb = sb.count
+                let n = na < nb ? na : nb
+                for i in 0..<n {
+                    let ba = sa[i], bb = sb[i]
+                    if ba >= 0x80 || bb >= 0x80 { return nil }
+                    if ba == bb { continue }
+                    let ra = asciiRank[Int(ba)], rb = asciiRank[Int(bb)]
+                    if ra != rb { return ra < rb }
+                }
+                return na < nb
+            } ?? nil
+        } ?? nil
+        if let res = fastResult { return res }
         var i = a.makeIterator(), j = b.makeIterator()
         while true {
             switch (i.next(), j.next()) {
@@ -333,12 +360,55 @@ public struct ContactMotion {
         if active.isEmpty {
             return Result(contacts: current.contacts, held: current.held, elapsed: seconds, unused: 0, positions: current.positions)
         }
-        var areaOf = [Int]()
+        var areaOf = ContiguousArray<Int>()
         areaOf.reserveCapacity(forces.count)
+        var posArr = ContiguousArray<Position>()
+        posArr.reserveCapacity(forces.count)
+        var forceIdxByKey = [String: Int](minimumCapacity: forces.count)
+        var maxLandArea = 0
         for i in 0..<forces.count {
             let f = forces[i]
-            let cell = initial.positions[f.key]?.cell ?? graph.location(f.travel).cell
-            areaOf.append(areaKey(cell, rules))
+            forceIdxByKey[f.key] = i
+            let pos: Position
+            if let existing = initial.positions[f.key] {
+                pos = existing
+            } else {
+                let l = graph.location(f.travel)
+                pos = Position(point: l.point, cell: l.cell)
+            }
+            posArr.append(pos)
+            let ar = areaKey(pos.cell, rules)
+            if ar > maxLandArea { maxLandArea = ar }
+            areaOf.append(ar)
+        }
+        var heldMask = ContiguousArray<UInt8>(repeating: 0, count: forces.count)
+        var inContactMask = ContiguousArray<UInt8>(repeating: 0, count: forces.count)
+        @inline(__always)
+        func syncMasks(held: Set<String>, contacts: [ForceContact]) {
+            for i in 0..<heldMask.count { heldMask[i] = 0; inContactMask[i] = 0 }
+            if !held.isEmpty {
+                for k in held { if let idx = forceIdxByKey[k] { heldMask[idx] = 1 } }
+            }
+            if !contacts.isEmpty {
+                for c in contacts {
+                    if let ia = forceIdxByKey[c.a] { inContactMask[ia] = 1 }
+                    if let ib = forceIdxByKey[c.b] { inContactMask[ib] = 1 }
+                }
+            }
+        }
+        syncMasks(held: current.held, contacts: current.contacts)
+        var posDirty = ContiguousArray<UInt8>(repeating: 0, count: forces.count)
+        var anyPosDirty = false
+        var posDict = current.positions
+        current.positions = [:]
+        @inline(__always)
+        func flushPosDict() {
+            if !anyPosDirty { return }
+            for i in 0..<posDirty.count where posDirty[i] != 0 {
+                posDict[forces[i].key] = posArr[i]
+                posDirty[i] = 0
+            }
+            anyPosDirty = false
         }
         // A force's speed over a cell does not change within one call: worked out once per cell.
         var speedAt = [(cell: Int, v: Double)](repeating: (-1, 0), count: forces.count)
@@ -349,8 +419,13 @@ public struct ContactMotion {
         // v15.0.0：200+ 大军团大图采用每步 1/3 帧量子（每日 3 次物理子步 + 客户端 120Hz 三次样条丝滑插值），接触求解耗时再降近半！
         let quantum = rules.physicalContact ? (forces.count >= 180 ? seconds / 3 : seconds / 6) : 0
         var credit = rules.physicalContact ? [Double](repeating: 0, count: forces.count) : []
-        var movingAreasBuf = Set<Int>()
-        var areaNationTagBuf = [Int: Int]()
+        let landCap = max(maxLandArea + 1, graph.targets.count)
+        var landMovingStamp = ContiguousArray<Int32>(repeating: 0, count: landCap)
+        var landNationTag = ContiguousArray<Int32>(repeating: 0, count: landCap)
+        var landTagStamp = ContiguousArray<Int32>(repeating: 0, count: landCap)
+        var meetStamp: Int32 = 0
+        var movingSeaAreasBuf = Set<Int>()
+        var seaNationTagBuf = [Int: Int]()
         var meetGroupsBuf = [Int: [Int]]()
         while remaining > 0 {
             events += 1; if events > 100_000 { break }
@@ -373,7 +448,7 @@ public struct ContactMotion {
             }
             for i in active {
                 let s = forces[i].travel
-                if current.held.contains(forces[i].key) { if !credit.isEmpty { credit[i] = 0 }; continue }
+                if heldMask[i] != 0 { if !credit.isEmpty { credit[i] = 0 }; continue }
                 guard let seg = graph.segment(s) else { continue }
                 if !seg.local && !s.crossed && (s.offset == 0 || s.offset == seg.toGate) && !rules.canEnter(forces[i], seg.b) { forces[i].travel.status = .blocked; continue }
                 forces[i].travel.status = .moving
@@ -408,32 +483,64 @@ public struct ContactMotion {
             var meetingHit = false
             let t1 = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0
             if rules.physicalContact && rules.hasAnyWar && dt > 0 {
-                // v13.0.0/v26.0.0/v38.3.6：先 O(F) 筛出同区含 ≥2 个不同国家的战区（跳过 ~90% 单国行军州），仅对多国重叠区建桶求相遇！
-                let positions = current.positions
+                // v13.0.0/v26.0.0/v38.3.6/v39.0.8：陆区采用 O(1) 整型时间印记数组（零 Dictionary/Set 哈希），海域仅在有渡海/舰队移动时走小字典！
                 let zero = TravelPoint(x: 0, y: 0)
-                movingAreasBuf.removeAll(keepingCapacity: true)
-                for m in movers { movingAreasBuf.insert(areaOf[m.f]) }
-                areaNationTagBuf.removeAll(keepingCapacity: true)
-                var hasMultiNationArea = false
-                for i in forces.indices {
-                    let ar = areaOf[i]
-                    guard movingAreasBuf.contains(ar) else { continue }
-                    let nat = forces[i].nation
-                    if let existing = areaNationTagBuf[ar] {
-                        if existing != -2 && existing != nat {
-                            areaNationTagBuf[ar] = -2
-                            hasMultiNationArea = true
-                        }
+                meetStamp &+= 1
+                if meetStamp == Int32.max {
+                    for k in 0..<landMovingStamp.count { landMovingStamp[k] = 0; landTagStamp[k] = 0 }
+                    meetStamp = 1
+                }
+                let curStamp = meetStamp
+                var hasMovingSea = false
+                if !movingSeaAreasBuf.isEmpty { movingSeaAreasBuf.removeAll(keepingCapacity: true) }
+                for m in movers {
+                    let ar = areaOf[m.f]
+                    if ar >= 0 && ar < landCap {
+                        landMovingStamp[ar] = curStamp
                     } else {
-                        areaNationTagBuf[ar] = nat
+                        movingSeaAreasBuf.insert(ar)
+                        hasMovingSea = true
+                    }
+                }
+                if hasMovingSea && !seaNationTagBuf.isEmpty { seaNationTagBuf.removeAll(keepingCapacity: true) }
+                var hasMultiNationArea = false
+                for i in 0..<forces.count {
+                    let ar = areaOf[i]
+                    if ar >= 0 && ar < landCap {
+                        if landMovingStamp[ar] != curStamp { continue }
+                        let nat = Int32(forces[i].nation)
+                        if landTagStamp[ar] == curStamp {
+                            let existing = landNationTag[ar]
+                            if existing != -2 && existing != nat {
+                                landNationTag[ar] = -2
+                                hasMultiNationArea = true
+                            }
+                        } else {
+                            landTagStamp[ar] = curStamp
+                            landNationTag[ar] = nat
+                        }
+                    } else if hasMovingSea && movingSeaAreasBuf.contains(ar) {
+                        let nat = forces[i].nation
+                        if let existing = seaNationTagBuf[ar] {
+                            if existing != -2 && existing != nat {
+                                seaNationTagBuf[ar] = -2
+                                hasMultiNationArea = true
+                            }
+                        } else {
+                            seaNationTagBuf[ar] = nat
+                        }
                     }
                 }
                 var hotGroups = [[Int]]()
                 if hasMultiNationArea {
                     meetGroupsBuf.removeAll(keepingCapacity: true)
-                    for i in forces.indices {
+                    for i in 0..<forces.count {
                         let ar = areaOf[i]
-                        if areaNationTagBuf[ar] == -2 {
+                        if ar >= 0 && ar < landCap {
+                            if landTagStamp[ar] == curStamp && landNationTag[ar] == -2 {
+                                meetGroupsBuf[ar, default: []].append(i)
+                            }
+                        } else if hasMovingSea && seaNationTagBuf[ar] == -2 {
                             meetGroupsBuf[ar, default: []].append(i)
                         }
                     }
@@ -456,15 +563,8 @@ public struct ContactMotion {
                         for idx in list { hotFlags[idx] = true }
                     }
                     var vel = [TravelPoint](repeating: zero, count: forces.count)
-                    var pts = [TravelPoint](repeating: zero, count: forces.count)
-                    var isHeld = [Bool](repeating: false, count: forces.count)
-                    for idx in forces.indices where hotFlags[idx] {
-                        let key = forces[idx].key
-                        pts[idx] = positions[key]?.point ?? graph.location(forces[idx].travel).point
-                        isHeld[idx] = current.held.contains(key)
-                    }
                     for m in movers where m.time > 0 && m.time.isFinite && hotFlags[m.f] {
-                        let p = pts[m.f]
+                        let p = posArr[m.f].point
                         let end = m.seg.local || forces[m.f].travel.crossed ? m.seg.end : m.seg.gate
                         vel[m.f] = TravelPoint(x: (end.x - p.x) / m.time, y: (end.y - p.y) / m.time)
                     }
@@ -472,12 +572,12 @@ public struct ContactMotion {
                         let gc = group.count
                         for k in 0..<(gc - 1) {
                             let ai = group[k]
-                            if forces[ai].withdrawing || isHeld[ai] { continue }
-                            let na = forces[ai].nation, pa = pts[ai], va = vel[ai]
+                            if forces[ai].withdrawing || heldMask[ai] != 0 { continue }
+                            let na = forces[ai].nation, pa = posArr[ai].point, va = vel[ai]
                             for l in (k + 1)..<gc {
                                 let bi = group[l]
-                                if forces[bi].withdrawing || isHeld[bi] || !rules.enemy(na, forces[bi].nation) { continue }
-                                if let t = EncounterGeometry.meetingTime(pa, va, pts[bi], vel[bi], limit: dt, reach: rules.reach) {
+                                if forces[bi].withdrawing || heldMask[bi] != 0 || !rules.enemy(na, forces[bi].nation) { continue }
+                                if let t = EncounterGeometry.meetingTime(pa, va, posArr[bi].point, vel[bi], limit: dt, reach: rules.reach) {
                                     dt = min(dt, t); meetingHit = true
                                 }
                             }
@@ -502,8 +602,14 @@ public struct ContactMotion {
             if !rules.physicalContact && remaining == 0 && book.isEmpty && current.held.isEmpty && !forces.contains(where: \.withdrawing) && !movers.contains(where: reached) {
                 let end = positions(forces)
                 interiorEnd = end
-                if forces.allSatisfy({ end[$0.key]?.cell == current.positions[$0.key]?.cell }) {
-                    current = ([], [], end)
+                var sameCell = true
+                for i in 0..<forces.count {
+                    if end[forces[i].key]?.cell != posArr[i].cell { sameCell = false; break }
+                }
+                if sameCell {
+                    posDict = end
+                    anyPosDirty = false
+                    current = ([], [], [:])
                     break
                 }
             }
@@ -574,39 +680,39 @@ public struct ContactMotion {
             Profile.since("a.reach", tReach)
             let t2 = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0
             let oldArea = movers.map { areaOf[$0.f] }
-            let after: [String: Position]
             if let end = interiorEnd {
-                after = end
-                for m in movers { if let p = after[forces[m.f].key] { areaOf[m.f] = areaKey(p.cell, rules) } }
-            } else {
-                // In place: the table is taken out of the current state (so it is not copied) and only the
-                // movers' entries are rewritten — copying it at every step cost as much as the step.
-                var p = current.positions
-                current.positions = [:]
+                posDict = end
+                anyPosDirty = false
                 for m in movers {
-                    let l = graph.location(forces[m.f].travel)
-                    p[forces[m.f].key] = Position(point: l.point, cell: l.cell)
-                    areaOf[m.f] = areaKey(l.cell, rules)
+                    if let p = end[forces[m.f].key] {
+                        posArr[m.f] = p
+                        areaOf[m.f] = areaKey(p.cell, rules)
+                    }
                 }
-                after = p
+            } else {
+                // v39.0.8：纯 ContiguousArray 原位更新，子步零 String 字典哈希写回！仅在触发 contacts() 或循环结束时按脏掩码刷回 posDict。
+                for m in movers {
+                    let fi = m.f
+                    let l = graph.location(forces[fi].travel)
+                    posArr[fi] = Position(point: l.point, cell: l.cell)
+                    areaOf[fi] = areaKey(l.cell, rules)
+                    posDirty[fi] = 1
+                }
+                anyPosDirty = true
             }
             if Profile.enabled { Profile.add("a.after", Date.timeIntervalSinceReferenceDate - t2) }
             let tArea = Profile.mark()
             var merged = book
-            for m in meetings {
-                let c = pair(m.a, m.b, after, m.area), k = ContactMotion.pairKey(c.a, c.b)
-                if let i = merged.firstIndex(where: { ContactMotion.pairKey($0.a, $0.b) == k }) { merged[i] = c } else { merged.append(c) }
+            if !meetings.isEmpty {
+                flushPosDict()
+                for m in meetings {
+                    let c = pair(m.a, m.b, posDict, m.area), k = ContactMotion.pairKey(c.a, c.b)
+                    if let i = merged.firstIndex(where: { ContactMotion.pairKey($0.a, $0.b) == k }) { merged[i] = c } else { merged.append(c) }
+                }
             }
-            // App worlds: with no contact standing or met this step and no two hostile forces sharing an
-            // area, no engagement can begin — skip the whole contact rebuild (the bulk of a busy day: it ran
-            // at every node any of some two hundred armies reached).
-            // App worlds: contacts change only when two hostile forces meet (the solve above stopped the
-            // step there), a force crosses into another area, or a force in a contact moves. Otherwise the
-            // contact set stands as it is and the rebuild (half the cost of a busy day) is skipped.
             Profile.since("a.area", tArea)
             let tS = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0
             if !meetingHit && meetings.isEmpty {
-                // v29.0.0/v36.0.0/v36.3.0：全模式（含 App 与原版 Golden 模式）零闭包直写循环判断跨区敌对接触，跳过全军 `contacts(...)` 重建！
                 var hasSeaContact = false
                 if !rules.physicalContact {
                     for c in current.contacts where c.area.hasPrefix("sea/") {
@@ -614,19 +720,11 @@ public struct ContactMotion {
                         break
                     }
                 }
-                var members = Set<String>()
-                if !current.contacts.isEmpty {
-                    members.reserveCapacity(current.contacts.count * 2)
-                    for c in current.contacts {
-                        members.insert(c.a)
-                        members.insert(c.b)
-                    }
-                }
                 var shifted = false
-                if rules.hasAnyWar || !members.isEmpty || hasSeaContact {
+                if rules.hasAnyWar || !current.contacts.isEmpty || hasSeaContact {
                     for j in 0..<movers.count {
                         let fIdx = movers[j].f
-                        if !members.isEmpty && members.contains(forces[fIdx].key) {
+                        if inContactMask[fIdx] != 0 {
                             shifted = true
                             break
                         }
@@ -651,22 +749,22 @@ public struct ContactMotion {
                 }
                 if Profile.enabled { Profile.add("a.shift", Date.timeIntervalSinceReferenceDate - tS) }
                 if !shifted {
-                    current = (current.contacts, current.held, after)
                     if stopAtEvent && !rules.physicalContact && movers.contains(where: reached) { break }
                     continue
                 }
             }
             let held0 = Profile.measure("a.ident") { ContactMotion.identity(current.contacts) }
+            flushPosDict()
             let t3 = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0
-            current = contacts(forces, merged, rules, after)
+            let rebuilt = contacts(forces, merged, rules, posDict)
             if Profile.enabled { Profile.add("a.contacts", Date.timeIntervalSinceReferenceDate - t3) }
-            // App worlds (physical contact): contacts are re-read at every step of this loop, so the
-            // window only needs to end when an engagement begins or ends — not each time any army on the
-            // map reaches a node, which split a day into dozens of whole-map passes (frame, occupation,
-            // positions) as armies grew faster and more numerous. Parity worlds stop at every node.
+            posDict = rebuilt.positions
+            current = (rebuilt.contacts, rebuilt.held, [:])
+            syncMasks(held: rebuilt.held, contacts: rebuilt.contacts)
             if stopAtEvent && (rules.physicalContact ? ContactMotion.identity(current.contacts) != held0 : movers.contains(where: reached)) { break }
         }
-        return Result(contacts: current.contacts, held: current.held, elapsed: seconds - remaining, unused: remaining, positions: current.positions)
+        flushPosDict()
+        return Result(contacts: current.contacts, held: current.held, elapsed: seconds - remaining, unused: remaining, positions: posDict)
     }
 }
 

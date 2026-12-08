@@ -96,8 +96,8 @@ public enum WorldDepth {
         return min(1.35, eraBase + techExtra)
     }
 
-    /// v26.0.0：支持传入预定位 `province` 与预缓存 `grandStrategyMult`，消除月结 560×560 线性查省与重复大战略查表！
-    public static func provinceTaxMultiplier(_ r: JS, provinceId: String, province preProv: JS? = nil, grandStrategyMult: Double? = nil) -> Double {
+    /// v26.0.0/v39.0.8：支持传入预定位 `province`、预缓存 `grandStrategyMult`、`cityByProv` 与 `stateCultureOverride`，彻底消除月结 560×560 扫描与 `[Share]` 临时分配！
+    public static func provinceTaxMultiplier(_ r: JS, provinceId: String, province preProv: JS? = nil, grandStrategyMult: Double? = nil, cityByProv: [String: [JS]]? = nil, stateCultureOverride: String? = nil) -> Double {
         let mkt = infraLevel(r, provinceId: provinceId, slot: .market)
         let acad = infraLevel(r, provinceId: provinceId, slot: .academy)
         var mult = 1.0 + Double(mkt) * 0.16 + Double(acad) * 0.04
@@ -114,7 +114,7 @@ public enum WorldDepth {
                 resolvedProv = nil
             }
             if let prov = resolvedProv {
-                mult *= Demographics.snapshot(r, province: prov).taxMultiplier
+                mult *= Demographics.taxMultiplierFast(r, province: prov, cityByProv: cityByProv, stateCultureOverride: stateCultureOverride)
                 if let lm = HistoricalDepthV176.landmark(in: r, province: prov) {
                     mult *= (1.0 + lm.taxBonusPct / 100.0)
                 }

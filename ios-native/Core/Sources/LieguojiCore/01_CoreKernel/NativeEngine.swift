@@ -30,12 +30,16 @@ public final class NativeEngine {
     /// v25.0.0：LZ4 压缩态静态几何块缓存（云端 LGST v2 / 本机含图 LGST v3，仅 ~4–5MB RAM，将自动存盘耗时直降 80%+ 且零 66MB JSON 峰值！）。
     private var cachedComputeStaticsCompressed: (data: Data, isCompressed: Bool)?
     private var cachedFullStaticsCompressed: (data: Data, isCompressed: Bool)?
+    private var cachedFullStaticsFnv64: UInt64?
     /// v13.0.0/v24.0.0/v30.0.0：国家科技/工业/空优/综合国力缓存（附按国内容指纹 `techSig`，供 `armyViewCache` 跨越 5 日周期零误失命中！）。
     var nationTechCache: (key: Int, rows: [String: (milTech: Int, navTech: Int, ic: Int, airPower: Int, doctrine: String, compositePower: Double, quality: Double, techSig: UInt64)])?
     /// v24.0.0/v30.0.0：国家静态展示元数据缓存（附按国内容指纹 `dispSig`，供 `armyViewCache` 跨越 3 日周期零误失命中！）。
     var nationDisplayCache: (key: Int, rows: [String: (culture: String?, polity: String?, styleId: String, isRepublican: Bool, warGodText: String?, activeCmd: Regimes.ActiveCommander?, dispSig: UInt64)], branchLabels: [String: String])?
-    /// v24.0.0 / v38.3.7：行军航路契约 O(1) 缓存（按不可变路线骨架指纹 `routeSig` + `leg` + 速度档命中，修复 `shallowClone()` 换对象导致每帧误失！）。
+    /// v24.0.0 / v38.3.7 / v39.0.8：行军航路契约、行军文案与静态州城索引 O(1) 缓存。
     var pathContractCache: [String: (routeSig: UInt64, leg: Int, spdBucket: Int, hash: UInt32, speed: Float, points: [Float])] = [:]
+    var routeNoteCache: [String: (routeSig: UInt64, legBucket: Int, spdBucket: Int, retreating: Bool, note: String)] = [:]
+    var viewCityCache: (count: Int, cityIndex: [String: Int], cityProvIdx: ContiguousArray<Int32>)?
+    var viewScProvCache: (count: Int, scProvIdx: ContiguousArray<Int32>)?
     /// v25.0.0 / v28.0.0 / v29.0.0 / v30.0.0：驻防静止军团视图静态键（按国真实内容指纹 `nationViewSig` 取代 3/5 日周期键，命中率由 ~53% 跃升至 ~98%+！）+ 数值增量修补缓存项。
     struct ArmyViewStaticKey: Equatable {
         let travelId: ObjectIdentifier
@@ -102,6 +106,7 @@ public final class NativeEngine {
         self.cachedStaticsHash = nil
         self.cachedComputeStaticsCompressed = nil
         self.cachedFullStaticsCompressed = nil
+        self.cachedFullStaticsFnv64 = nil
     }
     /// v15.0.0：按国家增量缓存国名框与曲线中轴线（疆域易主时仅重算发生边界变化的 1–2 国，消除 60 国全图 BFS 重算！）。
     var nationLabelCache: (fit: Bool, cellsCount: Int, byGroup: [Int: (sig: UInt64, boxes: [JS])])?
@@ -311,6 +316,7 @@ public final class NativeEngine {
         cachedStaticsHash = nil
         cachedComputeStaticsCompressed = nil
         cachedFullStaticsCompressed = nil
+        cachedFullStaticsFnv64 = nil
         return map.jsonData(reserveCapacity: 1_048_576)
     }
     /// Whole days.
@@ -440,6 +446,7 @@ public final class NativeEngine {
         guard cachedFullStaticsCompressed == nil else { return }
         guard Array(computeStaticsHash.utf8) == hashBytes else { return }
         cachedFullStaticsCompressed = (data, isCompressed)
+        cachedFullStaticsFnv64 = nil
     }
 
     /// v38.5.7 `SaveFormatV4`（`LGC4`）增量异步存盘快照：
@@ -449,6 +456,7 @@ public final class NativeEngine {
         public let header: SaveFormatV4.SaveHeader
         public let rawRun: Data
         public let rawStaticsForDiskOrEmbed: Data?
+        public let precompressedStatics: (data: Data, isCompressed: Bool, fnv64: UInt64)?
         public let embedStatics: Bool
     }
 
@@ -488,20 +496,40 @@ public final class NativeEngine {
             hasThumbnail: false
         )
         let needStaticsBytes = embedStatics || !staticsAlreadyOnDisk
-        let rawStatics: Data?
+        var rawStatics: Data? = nil
+        var preComp: (data: Data, isCompressed: Bool, fnv64: UInt64)? = nil
         if needStaticsBytes {
-            if let hit = cachedFullStaticsCompressed {
+            if embedStatics, let hit = cachedFullStaticsCompressed {
+                let sum: UInt64
+                if let cachedSum = cachedFullStaticsFnv64 {
+                    sum = cachedSum
+                } else {
+                    let dec = hit.isCompressed ? WireCodec.decompressIfNeeded(hit.data) : hit.data
+                    sum = SaveFormatV4.fnv64(dec)
+                    cachedFullStaticsFnv64 = sum
+                }
+                preComp = (hit.data, hit.isCompressed, sum)
+            } else if let hit = cachedFullStaticsCompressed {
                 rawStatics = hit.isCompressed ? WireCodec.decompressIfNeeded(hit.data) : hit.data
             } else {
-                rawStatics = encodeStaticsBlob(includeMap: true)
+                let raw = encodeStaticsBlob(includeMap: true)
+                let sum = SaveFormatV4.fnv64(raw)
+                let comp = WireCodec.compress(raw)
+                let isComp = WireCodec.isCompressed(comp)
+                cachedFullStaticsCompressed = (comp, isComp)
+                cachedFullStaticsFnv64 = sum
+                if embedStatics {
+                    preComp = (comp, isComp, sum)
+                } else {
+                    rawStatics = raw
+                }
             }
-        } else {
-            rawStatics = nil
         }
         return V4SaveSnapshot(
             header: header,
             rawRun: rawRun,
             rawStaticsForDiskOrEmbed: rawStatics,
+            precompressedStatics: preComp,
             embedStatics: embedStatics
         )
     }
@@ -516,6 +544,7 @@ public final class NativeEngine {
             header: snap.header,
             dynamicPayload: snap.rawRun,
             staticsPayload: embedded,
+            precompressedStatics: snap.embedStatics ? snap.precompressedStatics : nil,
             thumbnail: thumbnail
         )
         return (archive, snap.header.staticsHash, external)

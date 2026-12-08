@@ -5,7 +5,13 @@ import Foundation
 /// alliance reconcile, civilization47-vassal and civilization47-vassal-manager).
 public enum Vassals {
     static let f = Native.fr
-    static func alive(_ r: JS, _ id: String) -> Bool { r.world.provinces.asArray.contains { $0.controller.asString == id } }
+    static func alive(_ r: JS, _ id: String) -> Bool {
+        let soa = WorldSoA.shared(for: r)
+        if let idx = soa.nationIndex[id] {
+            return soa.isNationAliveIndex(idx)
+        }
+        return r.world.provinces.asArray.contains { $0.controller.asString == id }
+    }
     static func name(_ r: JS, _ id: String) -> String { r.world.nations.asArray.first { $0.id.asString == id }!.name.asString }
     public static func allianceOf(_ r: JS, _ id: String) -> JS? { r.alliances.records.asArray.first { $0.endedTick.isNull && $0.members.asArray.contains { $0.asString == id } } }
     public static func overlord(_ r: JS, _ id: String) -> String? { r.vassals.records.asArray.first { $0.vassalId.asString == id && $0.endedTick.isNull }?.overlordId.asString }
@@ -63,10 +69,18 @@ public enum Vassals {
         bump(r.alliances); return true
     }
     public static func reconcileAlliances(_ r: JS) {
-        for n in r.world.nations.asArray where !r.alliances.lastAction.has(n.id.asString) { r.alliances.lastAction[n.id.asString] = JS(-100); bump(r.alliances) }
-        let live = Set(r.world.provinces.asArray.map(\.controller.asString))
-        for v in r.alliances.records.asArray where v.endedTick.isNull {
-            let members = v.members.asArray.filter { live.contains($0.asString) }
+        let lastAct = r.alliances.lastAction
+        for n in r.world.nations.asArray {
+            let nid = n.fieldString("id")
+            if !lastAct.has(nid) { lastAct[nid] = JS(-100); bump(r.alliances) }
+        }
+        let records = r.alliances.records.asArray
+        var hasOpen = false
+        for v in records where v.endedTick.isNull { hasOpen = true; break }
+        guard hasOpen else { return }
+        let soa = WorldSoA.shared(for: r)
+        for v in records where v.endedTick.isNull {
+            let members = v.members.asArray.filter { soa.isNationAlive($0.asString) }
             if members.count != v.members.length { v.members = .array(members); bump(r.alliances) }
             if v.members.length < 2 { _ = dissolve(r, v, actor: nil, force: true) }
         }
@@ -93,9 +107,15 @@ public enum Vassals {
         return true
     }
     public static func reconcileVassals(_ r: JS) {
-        for v in r.vassals.records.asArray where v.endedTick.isNull {
-            if !alive(r, v.vassalId.asString) { v.endedTick = r.clock.tick.clone(); v.endReason = JS("vassal-destroyed"); bump(r.vassals) }
-            else if !alive(r, v.overlordId.asString) { release(r, v.vassalId.asString, reason: "overlord-destroyed") }
+        let records = r.vassals.records.asArray
+        var hasOpen = false
+        for v in records where v.endedTick.isNull { hasOpen = true; break }
+        guard hasOpen else { return }
+        let soa = WorldSoA.shared(for: r)
+        for v in records where v.endedTick.isNull {
+            let vid = v.fieldString("vassalId")
+            if !soa.isNationAlive(vid) { v.endedTick = r.clock.tick.clone(); v.endReason = JS("vassal-destroyed"); bump(r.vassals) }
+            else if !soa.isNationAlive(v.fieldString("overlordId")) { release(r, vid, reason: "overlord-destroyed") }
         }
     }
 

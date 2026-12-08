@@ -185,13 +185,19 @@ public enum Daily {
             return motion.contacts(forces, old, rules)
         }
         let sig: ContactsFrameSig = preSig ?? contactsSig(r, forces.count, soa: soa)
+        var frameHit = false
         let result = Profile.measure("f.contacts") { () -> (contacts: [ForceContact], held: Set<String>, positions: [String: ContactMotion.Position]) in
-            if let c = frameCache, c.weakRun.ref === r, c.key == sig { return c.value }
+            if let c = frameCache, c.weakRun.ref === r, c.key == sig {
+                frameHit = true
+                return c.value
+            }
             let v = computeFrame()
             frameCache = (WeakRun(r), sig, v)
             return v
         }
-        Profile.measure("f.write") { r.forceContacts.pairs = .array(result.contacts.map(ForceBridge.json)) }
+        if !frameHit && !(result.contacts.isEmpty && r.forceContacts.pairs.length == 0) {
+            Profile.measure("f.write") { r.forceContacts.pairs = .array(result.contacts.map(ForceBridge.json)) }
+        }
         let postSig = ContactsFrameSig(aRev: sig.aRev, fRev: sig.fRev, travelEpoch: RunWindow.travelRecordEpoch, pairs: r.forceContacts.pairs.length, wars: sig.wars, warSig: sig.warSig, back: sig.back, forces: forces.count, forceHash: sig.forceHash)
         frameCache = (WeakRun(r), postSig, result)
         var eligible = Set<String>()
@@ -206,18 +212,21 @@ public enum Daily {
         }
         let hasSieging = !sieging.isEmpty
         let hasHeld = !result.held.isEmpty
-        for force in forces where !force.withdrawing {
-            let k = force.key
-            if hasHeld && result.held.contains(k) { eligible.insert(k); continue }
-            guard force.kind == .army else { continue }
-            let cell = bridge.graph.location(force.travel).cell
-            guard bridge.graph.provinces.indices.contains(cell) else { continue }
-            let q = Int(bridge.graph.provinces[cell])
-            guard q >= 0 && q < soa.provinceCount && force.nation >= 0 && force.nation < soa.nationCount else { continue }
-            let ctrlIdx = Int(soa.provController[q])
-            if (ctrlIdx >= 0 && soa.isAtWar(force.nation, ctrlIdx))
-                || (hasSieging && sieging.contains((Int64(q) << 32) | Int64(UInt32(bitPattern: Int32(force.nation))))) {
-                eligible.insert(k)
+        let hasAnyWar = soa.warCount > 0
+        if hasHeld || hasAnyWar || hasSieging {
+            for force in forces where !force.withdrawing {
+                let k = force.key
+                if hasHeld && result.held.contains(k) { eligible.insert(k); continue }
+                guard force.kind == .army, hasAnyWar || hasSieging else { continue }
+                let cell = result.positions[k]?.cell ?? bridge.graph.location(force.travel).cell
+                guard bridge.graph.provinces.indices.contains(cell) else { continue }
+                let q = Int(bridge.graph.provinces[cell])
+                guard q >= 0 && q < soa.provinceCount && force.nation >= 0 && force.nation < soa.nationCount else { continue }
+                let ctrlIdx = Int(soa.provController[q])
+                if (ctrlIdx >= 0 && soa.isAtWar(force.nation, ctrlIdx))
+                    || (hasSieging && sieging.contains((Int64(q) << 32) | Int64(UInt32(bitPattern: Int32(force.nation))))) {
+                    eligible.insert(k)
+                }
             }
         }
         return (eligible, result.held)
@@ -889,7 +898,7 @@ public enum Daily {
                 }
                 if appTerrain {
                     local *= (meta?.terrainTax ?? 1.0) * seasonTax
-                    local *= WorldDepth.provinceTaxMultiplier(r, provinceId: pid, province: provObj, grandStrategyMult: (ctrl == id ? gsMult : nil))
+                    local *= WorldDepth.provinceTaxMultiplier(r, provinceId: pid, province: provObj, grandStrategyMult: (ctrl == id ? gsMult : nil), cityByProv: cityByProv, stateCultureOverride: (ctrl == id ? stateCulture : nil))
                     local *= CultureDoctrines.provinceTaxFactor(r, nationId: id, provinceId: pid, cityByProv: cityByProv, stateCultureOverride: stateCulture)
                 }
                 return Treasury.provinceIncome(Treasury.ProvinceInput(population: data.population.asInt, capacity: p.maxPopulation.asInt, cells: cellCount, resources: resources,

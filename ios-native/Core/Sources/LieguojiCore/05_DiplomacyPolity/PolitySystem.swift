@@ -410,6 +410,26 @@ extension Regimes {
         }
     }
 
+    /// v38.8.4：读取开局史实双轨政府首脑（仅在首任统治者仍在位、未改制且不与现君主同名时生效，避免换君或改朝换代后残留）。
+    public static func activeHistoricalHeadOfGov(
+        _ r: JS,
+        nationId id: String,
+        currentLeaderId: Int?,
+        currentRulerName: String
+    ) -> (name: String, title: String)? {
+        guard !r.regimes.isNull, !r.regimes.historicalHeadOfGov.isNull else { return nil }
+        let row = r.regimes.historicalHeadOfGov[id]
+        guard !row.isNull, let nm = row.name.optionalString, !nm.isEmpty, nm != currentRulerName else { return nil }
+        if !r.chronicle.isNull, !r.chronicle.leaders.isNull, !r.chronicle.leaders[id].isNull {
+            if let ord = r.chronicle.leaders[id].asArray.last?.order.safeOptionalInt, ord > 1 { return nil }
+        }
+        if let openLid = row.leaderId.safeOptionalInt, let curLid = currentLeaderId, openLid != curLid {
+            return nil
+        }
+        let title = row.title.optionalString.flatMap { $0.isEmpty ? nil : $0 } ?? "政府首脑"
+        return (nm, title)
+    }
+
     /// 统一执行一次真实政体更迭／政变：
     /// 自动校验文化合理性、适配地道国名、处理统治者交接（可选指定发动政变的真实将领）、按新政体清理封建封地并写入国史！
     @discardableResult
@@ -438,6 +458,9 @@ extension Regimes {
         b.style = JS(targetStyle.id)
         b.parties = .null
         b.calm = JS(0)
+        if !r.regimes.historicalHeadOfGov.isNull {
+            r.regimes.historicalHeadOfGov[id] = .null
+        }
         b.history.push(JS(targetStyle.base))
         if targetStyle.base == "Empire" && oldPolity != "Empire" { b.empires = JS(b.empires.asInt + 1) }
 

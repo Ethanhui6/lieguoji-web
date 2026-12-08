@@ -408,7 +408,8 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 108.94, lat: 34.27, provinceName: "西安", weight: 1.3),
                     HistoricalAnchor(lon: 106.90, lat: 47.92, provinceName: "库伦", weight: 1.2),
                 ],
-                rulerName: "爱新觉罗·旻宁", rulerTitle: "道光皇帝", rulerMilitary: 68, rulerAdmin: 76, rulerDiplo: 68, rulerCharisma: 74
+                rulerName: "爱新觉罗·旻宁", rulerTitle: "道光皇帝", rulerMilitary: 68, rulerAdmin: 76, rulerDiplo: 68, rulerCharisma: 74,
+                historicalPopScale: 1.35
             ),
             HistoricalNationSpec(
                 id: "uk_1840", name: "大英帝国", shortName: "英", color: "#C0392B",
@@ -420,7 +421,9 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 96.16, lat: 16.84, provinceName: "仰光", weight: 1.1),
                     HistoricalAnchor(lon: 114.17, lat: 22.28, provinceName: "香港", weight: 0.58),
                 ],
-                rulerName: "维多利亚", rulerTitle: "大英女王", rulerMilitary: 92, rulerAdmin: 92, rulerDiplo: 94, rulerCharisma: 90
+                rulerName: "维多利亚", rulerTitle: "大英女王", rulerMilitary: 92, rulerAdmin: 92, rulerDiplo: 94, rulerCharisma: 90,
+                headOfGovernment: "墨尔本子爵", headOfGovernmentTitle: "首相",
+                historicalArmyScale: 1.25
             ),
             HistoricalNationSpec(
                 id: "tokugawa_1840", name: "江户幕府", shortName: "日", color: "#3B5998",
@@ -522,7 +525,9 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 108.94, lat: 34.27, provinceName: "西安", weight: 1.3),
                     HistoricalAnchor(lon: 106.90, lat: 47.92, provinceName: "库伦", weight: 1.2),
                 ],
-                rulerName: "爱新觉罗·载湉", rulerTitle: "光绪皇帝", rulerMilitary: 74, rulerAdmin: 76, rulerDiplo: 74, rulerCharisma: 78
+                rulerName: "爱新觉罗·载湉", rulerTitle: "光绪皇帝", rulerMilitary: 74, rulerAdmin: 76, rulerDiplo: 74, rulerCharisma: 78,
+                headOfGovernment: "李鸿章", headOfGovernmentTitle: "北洋大臣",
+                historicalPopScale: 1.30
             ),
             HistoricalNationSpec(
                 id: "japan_1894", name: "大日本帝国", shortName: "日", color: "#C93B4B",
@@ -535,7 +540,9 @@ extension HistoricalScenarios {
                     HistoricalAnchor(lon: 141.35, lat: 43.06, provinceName: "札幌", weight: 1.2),
                     HistoricalAnchor(lon: 127.68, lat: 26.21, provinceName: "那霸", weight: 1.0),
                 ],
-                rulerName: "睦仁", rulerTitle: "明治天皇", rulerMilitary: 92, rulerAdmin: 90, rulerDiplo: 88, rulerCharisma: 90
+                rulerName: "睦仁", rulerTitle: "明治天皇", rulerMilitary: 92, rulerAdmin: 90, rulerDiplo: 88, rulerCharisma: 90,
+                headOfGovernment: "伊藤博文", headOfGovernmentTitle: "内阁总理大臣",
+                historicalArmyScale: 1.25
             ),
             HistoricalNationSpec(
                 id: "joseon_1894", name: "朝鲜王朝", shortName: "朝鲜", color: "#4A89DC",

@@ -126,5 +126,9 @@ enum Names {
         let c = RGB(css: css) ?? RGB(0.6, 0.6, 0.6)
         return Color(red: Double(c.r), green: Double(c.g), blue: Double(c.b))
     }
-    static func wan(_ n: Int) -> String { n >= 10_000 ? String(format: "%.1f万", Double(n) / 10_000) : "\(n)" }
+    static func wan(_ n: Int) -> String {
+        if n >= 100_000_000 { return String(format: "%.2f亿", Double(n) / 100_000_000) }
+        if n >= 10_000 { return String(format: "%.1f万", Double(n) / 10_000) }
+        return "\(n)"
+    }
 }

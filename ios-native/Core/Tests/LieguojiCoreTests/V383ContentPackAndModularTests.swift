@@ -251,4 +251,54 @@ final class V383ContentPackAndModularTests: XCTestCase {
         XCTAssertEqual(garrisonRow.contributions.count, 2)
         XCTAssertEqual(garrisonRow.totalText, "+20%")
     }
+
+    func testHistoricalHeadOfGovHandoffAndZeroSelfCollisionAcrossScenarios() {
+        // 1. 校验全部 24 部官方剧本不存在「元首与政府首脑同名」或越界倍率
+        var hogCount = 0
+        var scaledCount = 0
+        for sc in HistoricalScenarios.allScenarios {
+            for n in sc.nations {
+                if let hog = n.headOfGovernment, !hog.isEmpty {
+                    hogCount += 1
+                    XCTAssertNotEqual(hog, n.rulerName, "\(sc.id)/\(n.id) 元首与政府首脑撞名：\(hog)")
+                }
+                if let ps = n.historicalPopScale {
+                    scaledCount += 1
+                    XCTAssertTrue((0.4...2.5).contains(ps), "\(sc.id)/\(n.id) 人口倍率越界：\(ps)")
+                }
+                if let ascl = n.historicalArmyScale {
+                    scaledCount += 1
+                    XCTAssertTrue((0.5...2.0).contains(ascl), "\(sc.id)/\(n.id) 军力倍率越界：\(ascl)")
+                }
+            }
+        }
+        XCTAssertGreaterThanOrEqual(hogCount, 24)
+        XCTAssertGreaterThanOrEqual(scaledCount, 8)
+
+        // 2. 校验开局命中、同名屏蔽、换君自动交接与朝代序数 > 1 自动失效
+        let r = JS.object()
+        r.regimes = JS.object()
+        let book = JS.object()
+        let row = JS.object()
+        row.name = JS("周恩来")
+        row.title = JS("政务院总理")
+        row.leaderId = JS(101)
+        book["n0"] = row
+        r.regimes.historicalHeadOfGov = book
+        r.chronicle = JS.object()
+        r.chronicle.leaders = JS.object()
+        let reign1 = JS.object()
+        reign1.order = JS(1)
+        r.chronicle.leaders["n0"] = .array([reign1])
+
+        let active = Regimes.activeHistoricalHeadOfGov(r, nationId: "n0", currentLeaderId: 101, currentRulerName: "毛泽东")
+        XCTAssertEqual(active?.name, "周恩来")
+        XCTAssertEqual(active?.title, "政务院总理")
+        XCTAssertNil(Regimes.activeHistoricalHeadOfGov(r, nationId: "n0", currentLeaderId: 101, currentRulerName: "周恩来"))
+        XCTAssertNil(Regimes.activeHistoricalHeadOfGov(r, nationId: "n0", currentLeaderId: 202, currentRulerName: "继任者"))
+        let reign2 = JS.object()
+        reign2.order = JS(2)
+        r.chronicle.leaders["n0"] = .array([reign1, reign2])
+        XCTAssertNil(Regimes.activeHistoricalHeadOfGov(r, nationId: "n0", currentLeaderId: 101, currentRulerName: "毛泽东"))
+    }
 }

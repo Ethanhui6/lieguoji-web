@@ -1780,6 +1780,13 @@ public enum HistoricalScenarios {
 
         // 5. 注入史实名君年龄保护、历史顺位继承人、名将元帅/海军上将/内阁大臣、政党世家、时代科技、工业产能与主力舰队
         HistoricalRoster.apply(run: r, scenarioId: scenario.id)
+        // v38.8.4：在名录覆写开局君主后回填 opening leaderId，供双轨首脑在换君/改朝后自动交接给动态内阁
+        if !r.regimes.isNull, !r.regimes.historicalHeadOfGov.isNull {
+            for (nid, row) in r.regimes.historicalHeadOfGov.objectEntries {
+                let lid = r.people.nations[nid].leaderId
+                if !lid.isNull { row.leaderId = lid }
+            }
+        }
 
         // 5.5 v10.0.0：按真实历史编制与战略要冲重部署开局常备军（彻底废除按省份数 2/3 在西伯利亚/荒原无脑爆兵的痼疾！）
         deployHistoricalStartingArmies(run: r, scenario: scenario, popDensities: popDensities, travel: travel)
@@ -3870,7 +3877,8 @@ public enum HistoricalScenarios {
                 ],
                 rulerName: "威廉二世", rulerTitle: "德皇",
                 rulerMilitary: 84, rulerAdmin: 82, rulerDiplo: 66, rulerCharisma: 80,
-                rulerTraits: ["Hawkish", "Ambitious", "NavalMastery"]
+                rulerTraits: ["Hawkish", "Ambitious", "NavalMastery"],
+                headOfGovernment: "特奥巴尔德·冯·贝特曼-霍尔韦格", headOfGovernmentTitle: "帝国宰相"
             ),
             HistoricalNationSpec(
                 id: "austria_hungary", name: "奥匈帝国", shortName: "奥匈", color: "#D4A017",
@@ -3918,7 +3926,8 @@ public enum HistoricalScenarios {
                 ],
                 rulerName: "乔治五世", rulerTitle: "国王",
                 rulerMilitary: 82, rulerAdmin: 88, rulerDiplo: 90, rulerCharisma: 86,
-                rulerTraits: ["NavalMastery", "SeaVision", "Financier"]
+                rulerTraits: ["NavalMastery", "SeaVision", "Financier"],
+                headOfGovernment: "赫伯特·亨利·阿斯奎斯", headOfGovernmentTitle: "首相"
             ),
             HistoricalNationSpec(
                 id: "france", name: "法兰西第三共和国", shortName: "法", color: "#2B5C9E",
@@ -3935,7 +3944,8 @@ public enum HistoricalScenarios {
                 ],
                 rulerName: "雷蒙·普恩加莱", rulerTitle: "总统",
                 rulerMilitary: 78, rulerAdmin: 82, rulerDiplo: 84, rulerCharisma: 80,
-                rulerTraits: ["BattleHardened", "Diplomatic"]
+                rulerTraits: ["BattleHardened", "Diplomatic"],
+                headOfGovernment: "勒内·维维亚尼", headOfGovernmentTitle: "总理"
             ),
             HistoricalNationSpec(
                 id: "russia", name: "俄罗斯帝国", shortName: "俄", color: "#2E8B57",
@@ -3955,7 +3965,8 @@ public enum HistoricalScenarios {
                 ],
                 rulerName: "尼古拉二世", rulerTitle: "沙皇",
                 rulerMilitary: 68, rulerAdmin: 64, rulerDiplo: 72, rulerCharisma: 74,
-                rulerTraits: ["Stubborn", "Just"]
+                rulerTraits: ["Stubborn", "Just"],
+                headOfGovernment: "伊万·戈列梅金", headOfGovernmentTitle: "大臣会议主席"
             ),
             HistoricalNationSpec(
                 id: "italy", name: "意大利王国", shortName: "意", color: "#3E8E41",
@@ -3969,7 +3980,8 @@ public enum HistoricalScenarios {
                 ],
                 rulerName: "维托里奥·埃马努埃莱三世", rulerTitle: "国王",
                 rulerMilitary: 70, rulerAdmin: 74, rulerDiplo: 78, rulerCharisma: 74,
-                rulerTraits: ["Diplomatic", "Patient"]
+                rulerTraits: ["Diplomatic", "Patient"],
+                headOfGovernment: "安东尼奥·萨兰德拉", headOfGovernmentTitle: "首相"
             ),
             HistoricalNationSpec(
                 id: "serbia", name: "塞尔维亚王国", shortName: "塞", color: "#6A5ACD",
@@ -4178,7 +4190,8 @@ public enum HistoricalScenarios {
                 ],
                 rulerName: "蒋中正", rulerTitle: "国民政府主席",
                 rulerMilitary: 82, rulerAdmin: 80, rulerDiplo: 84, rulerCharisma: 84,
-                rulerTraits: ["Stubborn", "IronFist", "Diplomatic"]
+                rulerTraits: ["Stubborn", "IronFist", "Diplomatic"],
+                historicalPopScale: 1.35
             ),
             HistoricalNationSpec(
                 id: "northeast", name: "东北政务委员会", shortName: "奉", color: "#7C6899",
@@ -4241,7 +4254,9 @@ public enum HistoricalScenarios {
                 ],
                 rulerName: "裕仁", rulerTitle: "天皇",
                 rulerMilitary: 74, rulerAdmin: 78, rulerDiplo: 74, rulerCharisma: 82,
-                rulerTraits: ["Stubborn", "Patient", "NaturalLeader"]
+                rulerTraits: ["Stubborn", "Patient", "NaturalLeader"],
+                headOfGovernment: "若槻礼次郎", headOfGovernmentTitle: "内阁总理大臣",
+                historicalArmyScale: 1.25
             ),
             HistoricalNationSpec(
                 id: "shanxi", name: "晋绥地方", shortName: "晋", color: "#8B6C42",
@@ -4445,7 +4460,8 @@ public enum HistoricalScenarios {
                 ],
                 rulerName: "约瑟夫·斯大林", rulerTitle: "总书记",
                 rulerMilitary: 86, rulerAdmin: 88, rulerDiplo: 80, rulerCharisma: 84,
-                rulerTraits: ["IronFist", "Paranoid", "BattleHardened"]
+                rulerTraits: ["IronFist", "Paranoid", "BattleHardened"],
+                historicalPopScale: 1.25
             ),
             HistoricalNationSpec(
                 id: "uk", name: "大英帝国", shortName: "英", color: "#D34848",
@@ -5229,7 +5245,9 @@ public enum HistoricalScenarios {
                 ],
                 rulerName: "裕仁", rulerTitle: "天皇",
                 rulerMilitary: 74, rulerAdmin: 78, rulerDiplo: 74, rulerCharisma: 82,
-                rulerTraits: ["Stubborn", "Patient", "NaturalLeader"]
+                rulerTraits: ["Stubborn", "Patient", "NaturalLeader"],
+                headOfGovernment: "东条英机", headOfGovernmentTitle: "内阁总理大臣",
+                historicalArmyScale: 1.20
             ),
             HistoricalNationSpec(
                 id: "manchukuo", name: "伪满洲国", shortName: "满", color: "#B7950B",
@@ -5457,7 +5475,8 @@ public enum HistoricalScenarios {
                 rulerName: "毛泽东", rulerTitle: "主席",
                 rulerMilitary: 96, rulerAdmin: 90, rulerDiplo: 88, rulerCharisma: 96,
                 rulerTraits: ["Genius", "Strategist", "Visionary", "Unifier"],
-                headOfGovernment: "周恩来", headOfGovernmentTitle: "政务院总理"
+                headOfGovernment: "周恩来", headOfGovernmentTitle: "政务院总理",
+                historicalPopScale: 1.40
             ),
             HistoricalNationSpec(
                 id: "uk", name: "大英帝国", shortName: "英", color: "#C84B52",
@@ -5486,7 +5505,8 @@ public enum HistoricalScenarios {
                 ],
                 rulerName: "樊尚·奥里奥尔", rulerTitle: "总统",
                 rulerMilitary: 76, rulerAdmin: 80, rulerDiplo: 84, rulerCharisma: 78,
-                rulerTraits: ["Diplomatic", "Patient"]
+                rulerTraits: ["Diplomatic", "Patient"],
+                headOfGovernment: "乔治·比多", headOfGovernmentTitle: "总理"
             ),
             HistoricalNationSpec(
                 id: "west_europe", name: "德意志联邦共和国", shortName: "西德", color: "#4A89C8",
@@ -5527,7 +5547,8 @@ public enum HistoricalScenarios {
                 ],
                 rulerName: "贾瓦哈拉尔·尼赫鲁", rulerTitle: "总理",
                 rulerMilitary: 72, rulerAdmin: 84, rulerDiplo: 90, rulerCharisma: 86,
-                rulerTraits: ["MasterDiplomat", "Scholar", "Visionary"]
+                rulerTraits: ["MasterDiplomat", "Scholar", "Visionary"],
+                historicalPopScale: 1.30
             ),
             HistoricalNationSpec(
                 id: "japan", name: "日本", shortName: "日", color: "#D46A7E",

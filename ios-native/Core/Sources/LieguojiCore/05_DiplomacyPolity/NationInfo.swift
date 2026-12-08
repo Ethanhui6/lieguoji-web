@@ -254,16 +254,36 @@ extension NativeEngine {
         } else { o.ruler = .null }
         if !r.regimes.isNull {
             let seat = Regimes.seats(r, id)
-            if let title = seat.premier {
+            let curRulerName = o.ruler.isNull ? "" : (o.ruler.name.optionalString ?? "")
+            let histHog = Regimes.activeHistoricalHeadOfGov(
+                r,
+                nationId: id,
+                currentLeaderId: leaderId.safeOptionalInt,
+                currentRulerName: curRulerName
+            )
+            if seat.premier != nil || histHog != nil {
                 let h = JS.object()
-                var effectiveTitle = title
+                var effectiveTitle = seat.premier ?? histHog?.title ?? "政府首脑"
+                var matchedHistoricalDynamic = false
+                var dynPremierName: String? = nil
                 if let p = Regimes.premier(r, id) {
+                    let pn = Regimes.personName(p)
+                    dynPremierName = pn
                     if let ht = p.historicalTitle.optionalString, !ht.isEmpty, ht.count <= 10 {
                         effectiveTitle = ht
+                        matchedHistoricalDynamic = true
                     }
-                    h.premierName = JS(Regimes.personName(p))
+                    h.premierName = JS(pn)
                     h.premierId = JS(p.id.asInt)
                     if p.familyId.asInt > 0 { h.premierHouseId = JS(String(p.familyId.asInt)) }
+                }
+                if !matchedHistoricalDynamic, let hog = histHog {
+                    h.premierName = JS(hog.name)
+                    effectiveTitle = hog.title
+                    if dynPremierName != hog.name {
+                        h.premierId = .null
+                        h.premierHouseId = .null
+                    }
                 }
                 h.premierTitle = JS(effectiveTitle); h.premierRules = JS(seat.premierRules); h.elected = JS(seat.elected)
                 o.heads = h

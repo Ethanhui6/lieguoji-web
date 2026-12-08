@@ -301,7 +301,9 @@ public enum NativeCreation {
         try cancelFlag?.throwIfCancelled()
         progress?("armies")
         stageProgress?(.forces)
-        CreationForces.attach(r, doc, elevations: effectiveHeights, sea: seaOpt!, faceBiomes: CreationForces.faceBiomes(doc, elevations: effectiveHeights, ids: cachedSurface!.ids), method: "capital-neighbor-v2", cancelFlag: cancelFlag)
+        let rawFaceBiomes = CreationForces.faceBiomes(doc, elevations: effectiveHeights, ids: cachedSurface!.ids)
+        let preFaceBiomesU8 = rawFaceBiomes.map { UInt8($0) }
+        CreationForces.attach(r, doc, elevations: effectiveHeights, sea: seaOpt!, faceBiomes: rawFaceBiomes, method: "capital-neighbor-v2", cancelFlag: cancelFlag)
         cachedSurface = nil
         try cancelFlag?.throwIfCancelled()
         CreationPolitics.attach(r)
@@ -334,6 +336,7 @@ public enum NativeCreation {
                 let builtStatics = CreationStatics.buildWithBinary(
                     r, doc, elevations: effectiveHeights, sea: seaOpt!, travel: travelOpt!,
                     wastelandCells: wastelandCells, precomputedCellProvinces: sharedCellProvinces,
+                    precomputedFaceBiomes: preFaceBiomesU8,
                     encodeTravelBase64: !deferStaticsEncoding
                 )
                 statics = builtStatics.statics
@@ -391,6 +394,7 @@ public enum NativeCreation {
                 let builtStatics = CreationStatics.buildWithBinary(
                     r, doc, elevations: effectiveHeights, sea: seaOpt!, travel: travelOpt!,
                     precomputedCellProvinces: sharedCellProvinces,
+                    precomputedFaceBiomes: preFaceBiomesU8,
                     encodeTravelBase64: !deferStaticsEncoding
                 )
                 statics = builtStatics.statics
@@ -814,8 +818,14 @@ public enum NativeCreation {
         let provinces = r.world.provinces.asArray
         let sea = SeaGraph(doc, elevations: heights, provinces: provinces, blockedRegion: o.historicalScenario?.region, cancelFlag: cancelFlag)
         try cancelFlag?.throwIfCancelled()
+        var preFaceProvince = [Int](repeating: -1, count: partFaces.count)
+        for (ri, reg) in regions.enumerated() {
+            for fi in reg.members where fi >= 0 && fi < preFaceProvince.count {
+                preFaceProvince[fi] = ri
+            }
+        }
         let travel: CreationGeography.Graph
-        switch CreationGeography.buildTravelDetailed(doc, elevations: heights, provinces: provinces, sea: sea, allowWasteland: wastelandCells != nil, precomputedFaces: partFaces, cancelFlag: cancelFlag) {
+        switch CreationGeography.buildTravelDetailed(doc, elevations: heights, provinces: provinces, sea: sea, allowWasteland: wastelandCells != nil, precomputedFaces: partFaces, precomputedFaceProvince: preFaceProvince, cancelFlag: cancelFlag) {
         case .success(let g):
             travel = g
         case .failure(.cancelled):

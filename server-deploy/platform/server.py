@@ -103,8 +103,8 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "39.0.6"
-DEFAULT_LATEST_BUILD = 305
+DEFAULT_LATEST_VERSION = "39.0.7"
+DEFAULT_LATEST_BUILD = 306
 DEFAULT_RELEASE_NOTES: list[str] = [
     "【新玩法与大改动 · 全新旗舰剧本《全面抗战 1937》】19 股真实势力、115 位抗战名将提督与 10 大战役链，日本联合舰队多路两栖进攻上海、青岛、厦门、广州与香港。",
     "【新玩法与大改动 · 通用抗敌统一战线】成员国自动停内战、共享军通海港并出兵驰援前线，收复失地自动归还法理原主，伪满/蒙疆锁定核心宣称区告别碎飞地。",

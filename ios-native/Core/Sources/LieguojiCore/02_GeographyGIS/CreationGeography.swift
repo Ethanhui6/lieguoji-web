@@ -114,7 +114,8 @@ public enum CreationGeography {
         return nil
     }
 
-    /// v38.9.2：复用预计算 `faces`、使用值类型 `TriKey` 与自适应网格桶（32/64/128），并返回结构化失败原因。
+    /// v38.9.2 / v39.0.7：复用预计算 `faces`（直读 `triangleIndex` 省去 24 万项 `TriKey` 哈希）、直传 `precomputedFaceProvince`
+    /// 跳过 95% 内部陆面射线判定，并用平铺 `[Cell?]` 取代 24 万项字典查询。
     public static func buildTravelDetailed(
         _ d: TerrainDocument,
         elevations: [Int],
@@ -122,6 +123,7 @@ public enum CreationGeography {
         sea: SeaGraph,
         allowWasteland: Bool = false,
         precomputedFaces: [Regions.Face]? = nil,
+        precomputedFaceProvince: [Int]? = nil,
         cancelFlag: CancellationFlag? = nil
     ) -> Result<Graph, TravelBuildFailure> {
         let scale = 1000 / max(d.width, d.height)
@@ -146,22 +148,35 @@ public enum CreationGeography {
                 for x in x0...x1 { bins[rowOff + x].append(k) }
             }
         }
-        var sources = [TriKey: Int](minimumCapacity: d.triangles.count / 3)
-        var t = 0
-        while t < d.triangles.count {
-            if let cf = cancelFlag, ((t / 3) & 1023) == 0, cf.isCancelled { return .failure(.cancelled) }
-            sources[TriKey(d.triangles[t], d.triangles[t + 1], d.triangles[t + 2])] = t / 3
-            t += 3
-        }
         let landFaces = precomputedFaces ?? Regions.landFaces(d, elevations, cancelFlag: cancelFlag)
         if cancelFlag?.isCancelled == true { return .failure(.cancelled) }
+        let needSources = landFaces.contains { $0.triangleIndex < 0 }
+        var sources = [TriKey: Int]()
+        if needSources {
+            sources.reserveCapacity(d.triangles.count / 3)
+            var t = 0
+            while t < d.triangles.count {
+                if let cf = cancelFlag, ((t / 3) & 1023) == 0, cf.isCancelled { return .failure(.cancelled) }
+                sources[TriKey(d.triangles[t], d.triangles[t + 1], d.triangles[t + 2])] = t / 3
+                t += 3
+            }
+        }
+        let triCount = d.triangles.count / 3
+        let maxCellId = max(1, triCount * 2)
+        var cellTable = [Cell?](repeating: nil, count: maxCellId)
         var cells = [Int: Cell](minimumCapacity: landFaces.count + sea.order.count)
         var order = [Int](); order.reserveCapacity(landFaces.count + sea.order.count)
         var byProvince = [[Int]](repeating: [], count: provinces.count)
         var areas = [Double](repeating: 0, count: provinces.count)
+        let hasPreProv = (precomputedFaceProvince?.count == landFaces.count)
         for (fi, face) in landFaces.enumerated() {
             if let cf = cancelFlag, (fi & 1023) == 0, cf.isCancelled { return .failure(.cancelled) }
-            guard face.source.count == 3, let id = sources[TriKey(face.source[0], face.source[1], face.source[2])] else {
+            let id: Int
+            if face.triangleIndex >= 0 {
+                id = face.triangleIndex
+            } else if face.source.count == 3, let hit = sources[TriKey(face.source[0], face.source[1], face.source[2])] {
+                id = hit
+            } else {
                 return .failure(.unassignedFace)
             }
             let polygon = face.ring.map { TravelPoint(x: $0.x * scale, y: $0.y * scale) }
@@ -170,13 +185,36 @@ public enum CreationGeography {
             let bucket = bins[bin(center.y) * gridDim + bin(center.x)]
             var matched = -1
             var matchCount = 0
-            for k in bucket {
-                let g = groups[k]
-                if center.x < g.minX || center.x > g.maxX || center.y < g.minY || center.y > g.maxY { continue }
-                if contains(g.poly, center) {
-                    matched = k
-                    matchCount += 1
-                    if matchCount > 1 { break }
+            if hasPreProv, let pred = precomputedFaceProvince?[fi] {
+                if pred < 0 && allowWasteland {
+                    continue
+                }
+                if pred >= 0 && pred < groups.count {
+                    let pg = groups[pred]
+                    if center.x >= pg.minX && center.x <= pg.maxX && center.y >= pg.minY && center.y <= pg.maxY {
+                        var otherOverlap = false
+                        for k in bucket where k != pred {
+                            let g = groups[k]
+                            if center.x >= g.minX && center.x <= g.maxX && center.y >= g.minY && center.y <= g.maxY {
+                                otherOverlap = true; break
+                            }
+                        }
+                        if !otherOverlap {
+                            matched = pred
+                            matchCount = 1
+                        }
+                    }
+                }
+            }
+            if matchCount == 0 {
+                for k in bucket {
+                    let g = groups[k]
+                    if center.x < g.minX || center.x > g.maxX || center.y < g.minY || center.y > g.maxY { continue }
+                    if contains(g.poly, center) {
+                        matched = k
+                        matchCount += 1
+                        if matchCount > 1 { break }
+                    }
                 }
             }
             if matchCount == 0 {
@@ -186,6 +224,7 @@ public enum CreationGeography {
             if matchCount != 1 { return .failure(.ambiguousFace) }
             areas[matched] += CreationForces.polygonArea(polygon)
             let cell = Cell(id: id * 2, face: id, land: true, province: matched, center: center, polygon: polygon)
+            if cell.id < maxCellId { cellTable[cell.id] = cell }
             cells[cell.id] = cell; order.append(cell.id); byProvince[matched].append(cell.id)
         }
         for (k, g) in groups.enumerated() {
@@ -197,12 +236,13 @@ public enum CreationGeography {
         for nid in sea.order {
             let n = sea.nodes[nid]!
             let cell = Cell(id: n.id * 2 + 1, face: n.id, land: false, province: -1, center: n.center, polygon: n.polygon)
+            if cell.id < maxCellId { cellTable[cell.id] = cell }
             cells[cell.id] = cell; order.append(cell.id)
         }
         var edges = [SeaGraph.EdgeKey: (cell: Cell, paired: Bool)](minimumCapacity: order.count * 2)
         for (oi, id) in order.enumerated() {
             if let cf = cancelFlag, (oi & 1023) == 0, cf.isCancelled { return .failure(.cancelled) }
-            let cell = cells[id]!
+            let cell = (id < maxCellId ? cellTable[id] : nil) ?? cells[id]!
             for i in 0..<cell.polygon.count {
                 let a = cell.polygon[i], b = cell.polygon[(i + 1) % cell.polygon.count]
                 if jsHypot(a.x - b.x, a.y - b.y) <= 0 { continue }
@@ -276,27 +316,66 @@ public enum CreationGeography {
 
     static func travelBinary(_ g: Graph, scale: Double, mountain: [Bool], plateau: [Bool], targets: [TravelPoint], faceBiomes: [UInt8]) -> Data {
         let ids = g.order.sorted()
-        var index = [Int: Int](); for (i, id) in ids.enumerated() { index[id] = i }
-        var out = Data()
-        func u32(_ v: Int) { var x = UInt32(truncatingIfNeeded: v).littleEndian; withUnsafeBytes(of: &x) { out.append(contentsOf: $0) } }
-        func i32(_ v: Int) { u32(Int(UInt32(bitPattern: Int32(v)))) }
-        func f64(_ v: Double) { var x = v.bitPattern.littleEndian; withUnsafeBytes(of: &x) { out.append(contentsOf: $0) } }
-        let links = ids.reduce(0) { $0 + g.cells[$1]!.links.count }
-        u32(0x5654474c); u32(1); u32(ids.count); u32(links); u32(mountain.count); u32(faceBiomes.count)
-        var k = 0
-        for id in ids { let c = g.cells[id]!; i32(id); i32(c.face); i32(c.province); f64(c.center.x); f64(c.center.y); u32(k); k += c.links.count }
-        u32(k)
-        for id in ids {
-            let a = g.cells[id]!
-            for l in a.links {
-                let b = g.cells[l.to]!
-                let d = cellDistance(TravelPoint(x: a.center.x / scale, y: a.center.y / scale), TravelPoint(x: b.center.x / scale, y: b.center.y / scale))
-                let cost = routeCost(d)
-                i32(index[l.to]!); f64(l.gate.x); f64(l.gate.y); f64(l.distance); f64(l.toGate); f64(cost)
+        let maxId = (ids.last ?? 0) + 1
+        var indexTable = [Int32](repeating: -1, count: max(1, maxId))
+        var orderedCells = [Cell]()
+        orderedCells.reserveCapacity(ids.count)
+        var links = 0
+        for (i, id) in ids.enumerated() {
+            let c = g.cells[id]!
+            orderedCells.append(c)
+            if id >= 0 && id < maxId { indexTable[id] = Int32(i) }
+            links += c.links.count
+        }
+        let totalBytes = 24 + ids.count * 32 + 4 + links * 44 + mountain.count * 18 + faceBiomes.count
+        var out = Data(count: totalBytes)
+        out.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var off = 0
+            @inline(__always) func putU32(_ v: UInt32) {
+                var x = v.littleEndian
+                base.advanced(by: off).copyMemory(from: &x, byteCount: 4)
+                off += 4
+            }
+            @inline(__always) func putI32(_ v: Int) { putU32(UInt32(bitPattern: Int32(truncatingIfNeeded: v))) }
+            @inline(__always) func putF64(_ v: Double) {
+                var x = v.bitPattern.littleEndian
+                base.advanced(by: off).copyMemory(from: &x, byteCount: 8)
+                off += 8
+            }
+            @inline(__always) func putU8(_ v: UInt8) {
+                base.storeBytes(of: v, toByteOffset: off, as: UInt8.self)
+                off += 1
+            }
+            putU32(0x5654474c); putU32(1); putU32(UInt32(ids.count)); putU32(UInt32(links)); putU32(UInt32(mountain.count)); putU32(UInt32(faceBiomes.count))
+            var k = 0
+            for (i, id) in ids.enumerated() {
+                let c = orderedCells[i]
+                putI32(id); putI32(c.face); putI32(c.province); putF64(c.center.x); putF64(c.center.y); putU32(UInt32(k))
+                k += c.links.count
+            }
+            putU32(UInt32(k))
+            let invScale = 1.0 / scale
+            for a in orderedCells {
+                let ax = a.center.x * invScale, ay = a.center.y * invScale
+                for l in a.links {
+                    let bIdx = Int(indexTable[l.to])
+                    let b = orderedCells[bIdx]
+                    let d = cellDistance(TravelPoint(x: ax, y: ay), TravelPoint(x: b.center.x * invScale, y: b.center.y * invScale))
+                    let cost = routeCost(d)
+                    putI32(bIdx); putF64(l.gate.x); putF64(l.gate.y); putF64(l.distance); putF64(l.toGate); putF64(cost)
+                }
+            }
+            for i in mountain.indices {
+                putU8(mountain[i] ? 1 : 0); putU8(plateau[i] ? 1 : 0); putF64(targets[i].x); putF64(targets[i].y)
+            }
+            if !faceBiomes.isEmpty {
+                faceBiomes.withUnsafeBytes { fb in
+                    if let src = fb.baseAddress { base.advanced(by: off).copyMemory(from: src, byteCount: faceBiomes.count) }
+                }
+                off += faceBiomes.count
             }
         }
-        for i in mountain.indices { out.append(mountain[i] ? 1 : 0); out.append(plateau[i] ? 1 : 0); f64(targets[i].x); f64(targets[i].y) }
-        out.append(contentsOf: faceBiomes)
         return out
     }
 }

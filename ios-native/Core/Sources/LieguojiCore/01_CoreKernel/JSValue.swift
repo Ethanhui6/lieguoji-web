@@ -371,17 +371,41 @@ public final class JS: CustomStringConvertible {
         }
         out.append(0x22)
     }
+    @inline(__always)
+    private static func writeInt64UTF8(_ value: Int64, into out: inout [UInt8]) {
+        if value == 0 { out.append(0x30); return }
+        var v: UInt64
+        if value < 0 {
+            out.append(0x2D) // '-'
+            v = UInt64(bitPattern: 0 &- value)
+        } else {
+            v = UInt64(value)
+        }
+        var buf: (UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8,
+                  UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8) =
+            (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        withUnsafeMutableBytes(of: &buf) { raw in
+            var i = 20
+            while v > 0 {
+                i -= 1
+                raw[i] = UInt8(0x30 + (v % 10))
+                v /= 10
+            }
+            for k in i..<20 { out.append(raw[k]) }
+        }
+    }
     func writeUTF8(_ out: inout [UInt8]) {
         switch storage {
-        case .null: out.append(contentsOf: [110, 117, 108, 108]) // null
+        case .null:
+            out.append(110); out.append(117); out.append(108); out.append(108) // null
         case .bool(let b):
-            if b { out.append(contentsOf: [116, 114, 117, 101]) }
-            else { out.append(contentsOf: [102, 97, 108, 115, 101]) }
+            if b { out.append(116); out.append(114); out.append(117); out.append(101) }
+            else { out.append(102); out.append(97); out.append(108); out.append(115); out.append(101) }
         case .number(let n):
             if !n.isFinite {
-                out.append(contentsOf: [110, 117, 108, 108])
+                out.append(110); out.append(117); out.append(108); out.append(108)
             } else if n == n.rounded() && abs(n) < 1e15 {
-                out.append(contentsOf: String(Int64(n)).utf8)
+                Self.writeInt64UTF8(Int64(n), into: &out)
             } else {
                 out.append(contentsOf: "\(n)".utf8)
             }

@@ -50,14 +50,17 @@ public struct SeaGraph: @unchecked Sendable {
     public init(_ d: TerrainDocument, elevations: [Int], provinces: [JS], blockedRegion: HistoricalRegion? = nil, cancelFlag: CancellationFlag? = nil) {
         let f = Native.fr, scale = 1000 / max(d.width, d.height)
         let pts = d.points.map { TravelPoint(x: f($0.0), y: f($0.1)) }, h = elevations.map { f(Double($0)) }
-        var nodes = [Int: SeaNode](), order = [Int]()
+        let triCount = d.triangles.count / 3
+        var nodes = [Int: SeaNode](minimumCapacity: triCount / 2), order = [Int]()
+        order.reserveCapacity(triCount / 2)
+        var nodeTable = [SeaNode?](repeating: nil, count: max(1, triCount))
         var blockedSeaIds = Set<Int>()
         struct RawEdge { var id0: Int32; var id1: Int32; var count: UInt8; let a: Int32; let b: Int32 }
-        var edgeIndex = [Int: Int](), edges = [RawEdge](), coasts = [(node: Int, a: TravelPoint, b: TravelPoint)]()
-        edges.reserveCapacity(d.triangles.count / 2)
+        var edgeIndex = [Int: Int](minimumCapacity: triCount), edges = [RawEdge](), coasts = [(node: Int, a: TravelPoint, b: TravelPoint)]()
+        edges.reserveCapacity(triCount)
         let n = pts.count
-        func scaled(_ p: TravelPoint) -> TravelPoint { TravelPoint(x: p.x * scale, y: p.y * scale) }
-        func crossing(_ a0: Int, _ b0: Int) -> TravelPoint {
+        @inline(__always) func scaled(_ p: TravelPoint) -> TravelPoint { TravelPoint(x: p.x * scale, y: p.y * scale) }
+        @inline(__always) func crossing(_ a0: Int, _ b0: Int) -> TravelPoint {
             var a = a0, b = b0; if a > b { swap(&a, &b) }
             if h[a] == 20 { return pts[a] }; if h[b] == 20 { return pts[b] }
             let t = (20 - h[a]) / (h[b] - h[a])
@@ -65,29 +68,35 @@ public struct SeaGraph: @unchecked Sendable {
         }
         let tr = d.triangles
         var off = 0
+        var ring = [(p: TravelPoint, shore: Bool)]()
+        ring.reserveCapacity(6)
         while off < tr.count {
             if let cf = cancelFlag, ((off / 3) & 1023) == 0, cf.isCancelled {
                 self.order = []; self.nodes = [:]; self.ports = []; self.blockedSeaIds = []
                 return
             }
             let i0 = tr[off], i1 = tr[off + 1], i2 = tr[off + 2], id = off / 3
-            var ring = [(p: TravelPoint, shore: Bool)]()
-            ring.reserveCapacity(4)
+            off += 3
+            let w0 = h[i0] < 20, w1 = h[i1] < 20, w2 = h[i2] < 20
+            if !w0 && !w1 && !w2 { continue }
+            ring.removeAll(keepingCapacity: true)
             for i in 0..<3 {
                 let a = i == 0 ? i0 : (i == 1 ? i1 : i2)
                 let b = i == 0 ? i1 : (i == 1 ? i2 : i0)
-                let k = min(a, b) * n + max(a, b)
-                if let e = edgeIndex[k] {
-                    if edges[e].count == 1 { edges[e].id1 = Int32(id) }
-                    if edges[e].count < 2 { edges[e].count &+= 1 }
-                } else {
-                    edgeIndex[k] = edges.count
-                    edges.append(RawEdge(id0: Int32(id), id1: -1, count: 1, a: Int32(a), b: Int32(b)))
+                let wa = h[a] < 20, wb = h[b] < 20
+                if wa || wb {
+                    let k = min(a, b) * n + max(a, b)
+                    if let e = edgeIndex[k] {
+                        if edges[e].count == 1 { edges[e].id1 = Int32(id) }
+                        if edges[e].count < 2 { edges[e].count &+= 1 }
+                    } else {
+                        edgeIndex[k] = edges.count
+                        edges.append(RawEdge(id0: Int32(id), id1: -1, count: 1, a: Int32(a), b: Int32(b)))
+                    }
                 }
-                if h[a] < 20 { ring.append((pts[a], false)) }
-                if (h[a] < 20) != (h[b] < 20) { ring.append((crossing(a, b), true)) }
+                if wa { ring.append((pts[a], false)) }
+                if wa != wb { ring.append((crossing(a, b), true)) }
             }
-            off += 3
             if ring.count < 3 { continue }
             let polygon = ring.map { scaled($0.p) }, o = polygon[0]
             var area = 0.0
@@ -95,7 +104,8 @@ public struct SeaGraph: @unchecked Sendable {
             if abs(area) <= 0 { continue }
             var sx = 0.0, sy = 0.0; for p in polygon { sx += p.x }; for p in polygon { sy += p.y }
             let centerPt = TravelPoint(x: sx / Double(polygon.count), y: sy / Double(polygon.count))
-            nodes[id] = SeaNode(id: id, center: centerPt, polygon: polygon); order.append(id)
+            let nd = SeaNode(id: id, center: centerPt, polygon: polygon)
+            nodes[id] = nd; nodeTable[id] = nd; order.append(id)
             if let reg = blockedRegion,
                HistoricalBasemaps.isBlockedTheaterSea(region: reg, x: centerPt.x / scale, y: centerPt.y / scale, width: d.width, height: d.height) {
                 blockedSeaIds.insert(id)
@@ -110,7 +120,7 @@ public struct SeaGraph: @unchecked Sendable {
             if h[ea] >= 20 && h[eb] >= 20 { continue }
             let a = h[ea] < 20 ? pts[ea] : crossing(ea, eb), b = h[eb] < 20 ? pts[eb] : crossing(ea, eb)
             if SeaGraph.dist(a, b) <= 0 { continue }
-            let gate = scaled(SeaGraph.mid(a, b)), left = nodes[Int(e.id0)], right = e.count > 1 ? nodes[Int(e.id1)] : nil
+            let gate = scaled(SeaGraph.mid(a, b)), left = nodeTable[Int(e.id0)], right = e.count > 1 ? nodeTable[Int(e.id1)] : nil
             let onBoundary = (a.x == 0 && b.x == 0) || (a.y == 0 && b.y == 0) || (a.x == w && b.x == w) || (a.y == ht && b.y == ht)
             if e.count == 1, let l = left, onBoundary { exterior.insert(l.id) }
             guard let l = left, let r = right else { continue }
@@ -121,22 +131,24 @@ public struct SeaGraph: @unchecked Sendable {
         }
         edges.removeAll(keepingCapacity: false)
         var component = 0
-        for sid in order where nodes[sid]!.component < 0 {
-            let start = nodes[sid]!; var queue = [start]; start.component = component; var ocean = false, i = 0
-            while i < queue.count { let x = queue[i]; i += 1; if exterior.contains(x.id) { ocean = true }; for l in x.links { let nx = nodes[l.to]!; if nx.component < 0 { nx.component = component; queue.append(nx) } } }
+        for sid in order {
+            guard let start = nodeTable[sid], start.component < 0 else { continue }
+            var queue = [start]; start.component = component; var ocean = false, i = 0
+            while i < queue.count { let x = queue[i]; i += 1; if exterior.contains(x.id) { ocean = true }; for l in x.links { if let nx = nodeTable[l.to], nx.component < 0 { nx.component = component; queue.append(nx) } } }
             // 区域历史剧本中，处于内部真实海域且规模 >= 18 格的水域视为可航行海（如地中海/黑海/波罗的海/日本海），而被封堵的边缘禁航带强制标记不可航行！
             let navigable = blockedRegion != nil ? (!blockedSeaIds.contains(start.id) && queue.count >= 18) : ocean
             for x in queue { x.ocean = navigable }; component += 1
         }
         exterior.removeAll(keepingCapacity: false)
-        var owners = [EdgeKey: String]()
+        var owners = [EdgeKey: String](minimumCapacity: provinces.count * 10)
         for p in provinces { let poly = p.polygon.asArray.map(SeaGraph.point); for i in 0..<poly.count { owners[EdgeKey(poly[i], poly[(i + 1) % poly.count])] = p.id.asString } }
         var best = [String: (port: SeaPort, length: Double)](), bestOrder = [String]()
         for c in coasts {
-            let nd = nodes[c.node]!; guard let pid = owners[EdgeKey(c.a, c.b)], nd.ocean, !blockedSeaIds.contains(nd.id) else { continue }
+            guard let nd = nodeTable[c.node], let pid = owners[EdgeKey(c.a, c.b)], nd.ocean, !blockedSeaIds.contains(nd.id) else { continue }
             let id = "port-\(pid)-\(nd.component)", length = SeaGraph.dist(c.a, c.b)
             if length > (best[id]?.length ?? 0) { if best[id] == nil { bestOrder.append(id) }; best[id] = (SeaPort(id: id, provinceId: pid, node: nd.id, shore: SeaGraph.mid(c.a, c.b)), length) }
         }
+        nodeTable.removeAll(keepingCapacity: false)
         self.order = order; self.nodes = nodes; self.ports = bestOrder.map { best[$0]!.port }; self.blockedSeaIds = blockedSeaIds
     }
 

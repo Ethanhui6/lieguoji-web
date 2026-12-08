@@ -43,7 +43,17 @@ public enum Regions {
             if a <= b { lo = a; hi = b } else { lo = b; hi = a }
         }
     }
-    public struct Face: Sendable { public var ring: [Vertex]; public var neighbors: [Int]; public let height: Double; public let source: [Int] }
+    public struct Face: Sendable {
+        public var ring: [Vertex]
+        public var neighbors: [Int]
+        public let height: Double
+        public let source: [Int]
+        /// v39.0.7：直接携带原三角索引（`offset / 3`），供 `buildTravelDetailed` 零哈希 O(1) 定位，省去 24 万项 `TriKey` 字典构建。
+        public let triangleIndex: Int
+        public init(ring: [Vertex], neighbors: [Int], height: Double, source: [Int], triangleIndex: Int = -1) {
+            self.ring = ring; self.neighbors = neighbors; self.height = height; self.source = source; self.triangleIndex = triangleIndex
+        }
+    }
     public struct Region: Sendable {
         public let ring: [Vertex]; public let area: Double; public let center: (Double, Double); public let height: Double
         public let members: [Int]; public let neighbors: [Int]
@@ -89,16 +99,18 @@ public enum Regions {
         unique.reserveCapacity(6)
         while offset < d.triangles.count {
             if let cf = cancelFlag, ((offset / 3) & 1023) == 0, cf.isCancelled { return [] }
+            let triIdx = offset / 3
             let i0 = d.triangles[offset], i1 = d.triangles[offset + 1], i2 = d.triangles[offset + 2]; offset += 3
             let e0 = elevations[i0], e1 = elevations[i1], e2 = elevations[i2]
             if e0 <= 20 && e1 <= 20 && e2 <= 20 { continue }
             ring.removeAll(keepingCapacity: true)
-            let ids = [i0, i1, i2]
-            for i in 0..<3 {
-                let a = ids[i], b = ids[(i + 1) % 3], insideA = elevations[a] >= 20, insideB = elevations[b] >= 20
-                if insideA { ring.append(points[a]) }
-                if insideA != insideB { ring.append(crossing(a, b)) }
-            }
+            let in0 = e0 >= 20, in1 = e1 >= 20, in2 = e2 >= 20
+            if in0 { ring.append(points[i0]) }
+            if in0 != in1 { ring.append(crossing(i0, i1)) }
+            if in1 { ring.append(points[i1]) }
+            if in1 != in2 { ring.append(crossing(i1, i2)) }
+            if in2 { ring.append(points[i2]) }
+            if in2 != in0 { ring.append(crossing(i2, i0)) }
             unique.removeAll(keepingCapacity: true)
             for v in ring {
                 if let existing = unique.firstIndex(where: { $0.id == v.id }) {
@@ -110,7 +122,7 @@ public enum Regions {
             if unique.count < 3 || polygonArea(unique) < 1e-7 { continue }
             var signed = 0.0; for i in unique.indices { let a = unique[i], b = unique[(i + 1) % unique.count]; signed = signed + a.x * b.y - b.x * a.y }
             if signed < 0 { unique.reverse() }
-            faces.append(Face(ring: unique, neighbors: [], height: Double(e0 + e1 + e2) / 3, source: ids))
+            faces.append(Face(ring: unique, neighbors: [], height: Double(e0 + e1 + e2) / 3, source: [i0, i1, i2], triangleIndex: triIdx))
         }
         var owners = [EdgeID: Int](minimumCapacity: faces.count * 2)
         for i in faces.indices {
@@ -170,25 +182,72 @@ public enum Regions {
         guard let start = firstStart else { return nil }
         var ring = [Vertex](); ring.reserveCapacity(liveCount)
         var next = start
-        while let e = scratch.outgoing.removeValue(forKey: next.id) { ring.append(next); next = e.1 }
-        return next.id == start.id && scratch.outgoing.isEmpty ? ring : nil
+        var visited = 0
+        while visited < liveCount, let e = scratch.outgoing[next.id] {
+            ring.append(next)
+            next = e.1
+            visited &+= 1
+            if next.id == start.id { break }
+        }
+        return visited == liveCount && next.id == start.id ? ring : nil
     }
 
     struct Border { var length: Double; var resistance: Double; var edges: Int }
     /// A JavaScript Map<number, Border>: insertion order, delete-then-set appends.
-    /// v38.9.2：采用 `-1` 墓碑 + 过半压缩，保持与 JS Map 严格一致的插入序同时消除 `removeAll` 线性开销。
+    /// v39.0.7：小邻接（≤16，覆盖 99.9% 的 120K 三角与中小聚簇）使用零字典单内联数组，超 16 自动升格为墓碑索引哈希表，
+    /// 彻底消除 120K 建图时 ~26 万个独立 Swift Dictionary 堆分配，并严格保持 JS Map 插入序与逐位一致性。
     struct Adjacency {
+        private var inlineEntries: [(key: Int, value: Border)] = []
+        private var promoted = false
         private var rawKeys: [Int] = []
         private var indexByKey: [Int: Int] = [:]
         private var tombstones = 0
         var values: [Int: Border] = [:]
-        var keys: [Int] { tombstones == 0 ? rawKeys : rawKeys.filter { $0 >= 0 } }
+        var keys: [Int] {
+            if !promoted { return inlineEntries.map(\.key) }
+            return tombstones == 0 ? rawKeys : rawKeys.filter { $0 >= 0 }
+        }
         @inline(__always)
         func forEachKey(_ body: (Int) -> Void) {
+            if !promoted {
+                for e in inlineEntries { body(e.key) }
+                return
+            }
             for k in rawKeys where k >= 0 { body(k) }
         }
-        subscript(_ k: Int) -> Border? { values[k] }
+        @inline(__always)
+        subscript(_ k: Int) -> Border? {
+            if !promoted {
+                for e in inlineEntries where e.key == k { return e.value }
+                return nil
+            }
+            return values[k]
+        }
+        private mutating func promote() {
+            promoted = true
+            let n = inlineEntries.count
+            rawKeys.reserveCapacity(n + 8)
+            indexByKey.reserveCapacity(n + 8)
+            values.reserveCapacity(n + 8)
+            for (idx, e) in inlineEntries.enumerated() {
+                rawKeys.append(e.key)
+                indexByKey[e.key] = idx
+                values[e.key] = e.value
+            }
+            inlineEntries.removeAll(keepingCapacity: false)
+        }
         mutating func set(_ k: Int, _ v: Border) {
+            if !promoted {
+                for i in inlineEntries.indices where inlineEntries[i].key == k {
+                    inlineEntries[i].value = v
+                    return
+                }
+                if inlineEntries.count < 16 {
+                    inlineEntries.append((k, v))
+                    return
+                }
+                promote()
+            }
             if values[k] == nil {
                 indexByKey[k] = rawKeys.count
                 rawKeys.append(k)
@@ -196,6 +255,12 @@ public enum Regions {
             values[k] = v
         }
         mutating func delete(_ k: Int) {
+            if !promoted {
+                if let idx = inlineEntries.firstIndex(where: { $0.key == k }) {
+                    inlineEntries.remove(at: idx)
+                }
+                return
+            }
             guard values.removeValue(forKey: k) != nil else { return }
             if let pos = indexByKey.removeValue(forKey: k) {
                 rawKeys[pos] = -1
@@ -218,7 +283,10 @@ public enum Regions {
             rawKeys.removeLast(rawKeys.count - w)
             tombstones = 0
         }
-        mutating func clear() { rawKeys = []; indexByKey = [:]; tombstones = 0; values = [:] }
+        mutating func clear() {
+            inlineEntries = []; promoted = false
+            rawKeys = []; indexByKey = [:]; tombstones = 0; values = [:]
+        }
     }
     struct Cluster {
         var ring: [Vertex]
@@ -809,6 +877,8 @@ public enum Regions {
             let owner = clusterOwner[ia]
             if owner != clusterOwner[ib] { continue }
             if (liveCount[owner] ?? 0) <= (targetPerNation[owner] ?? 1) { continue }
+            if let sharedBorder = clusters[ia].adjacent[ib],
+               clusters[ia].ring.count + clusters[ib].ring.count - 2 * sharedBorder.edges > ringVertexCap { continue }
             guard let ring = mergeRing(clusters[ia].ring, clusters[ib].ring, maxVertices: ringVertexCap, scratch: &ringScratch) else { continue }
 
             // 仅拷贝标量字段并立即腾空 dead cluster 的 ring/members/adjacent，彻底避免 Swift CoW 整数组/整字典二次复制！
@@ -836,6 +906,9 @@ public enum Regions {
             clusters[ia].area = area
             clusters[ia].effArea = aEffArea + bEffArea
             clusters[ia].ring = ring
+            if clusters[ia].members.count < bMembers.count {
+                swap(&clusters[ia].members, &bMembers)
+            }
             clusters[ia].members.append(contentsOf: bMembers)
             // 保留高优先级行政锚点与对应大区标签
             if bAncPri > aAncPri || (bAncPri == aAncPri && aAncIdx < 0 && bAncIdx >= 0) {

@@ -973,6 +973,17 @@ import LieguojiCore
         var month: Int = 1
         var dateText: String = ""
         enum Kind { case war, peace, capture, uprising, restoration, extinction, capital, marriage, house, coup, regime, succession, treaty, ultimatum, blizzard, drought, flood, harvest, plague }
+        /// 重大历史转折（宣战、亡国、改朝、政变、复辟、起义、最后通牒、统一战线）展开双轴御卷；其余常规简报走 32pt 宣纸细条。
+        var isMajor: Bool {
+            switch kind {
+            case .war, .extinction, .regime, .coup, .restoration, .uprising, .ultimatum:
+                return true
+            case .treaty:
+                return text.contains("抗战") || text.contains("统一战线") || text.contains("包围网") || text.contains("联军")
+            default:
+                return false
+            }
+        }
     }
     @Published var herald: Herald?
     private var heraldQueue: [Herald] = []
@@ -1134,7 +1145,7 @@ import LieguojiCore
             UserDefaults.standard.set(true, forKey: "v1010.localFirstNoMarquee")
             UserDefaults.standard.set(true, forKey: "v1400.cloudFirstResilient")
         }
-        controller.play.showHeralds = false
+        // 顶部事件传报开关交由 PlaySettings.load() 持久化管理（v38.9.8 恢复双轨事件传报默认开启）。
         if UserDefaults.standard.object(forKey: "remote.auto") == nil {
             UserDefaults.standard.set(true, forKey: "remote.auto")
         }
@@ -3395,7 +3406,7 @@ import LieguojiCore
                 enqueue(makeHerald(.house, e.text, nats))
             } else if e.text.contains("联姻") || e.text.contains("结为秦晋之好") {
                 enqueue(makeHerald(.marriage, e.text, nats))
-            } else if e.text.contains("包围网") || e.text.contains("共同防御") || e.text.contains("通商协定") || e.text.contains("斡旋") {
+            } else if e.text.contains("包围网") || e.text.contains("共同防御") || e.text.contains("通商协定") || e.text.contains("斡旋") || e.text.contains("统一战线") || e.text.contains("全面抗战") || e.text.contains("联军") {
                 enqueue(makeHerald(.treaty, e.text, nats))
             } else if e.text.contains("革命") || e.text.contains("立宪") || e.text.contains("改称") || e.text.contains("改制") || e.text.contains("禅位") || e.text.contains("改建") || e.text.contains("改行") || e.text.contains("复辟") || e.text.contains("还政于民") {
                 enqueue(makeHerald(.regime, e.text, nats))
@@ -3457,6 +3468,11 @@ import LieguojiCore
     private func enqueue(_ h: Herald) {
         if controller.play.pauseOnNews, playing, [Herald.Kind.war, .uprising, .extinction].contains(h.kind) { pause(saving: false) }
         guard controller.play.showHeralds else { return }
+        if !ShotTour.on {
+            let style = controller.play.heraldStyle
+            if style == "off" { return }
+            if style == "major" && !h.isMajor { return }
+        }
         guard !pageOpen || ShotTour.on else { return }
         if let s = state, !Self.isHeraldTimely(h, state: s) { return }
         if herald?.text == h.text || heraldQueue.contains(where: { $0.text == h.text }) { return }

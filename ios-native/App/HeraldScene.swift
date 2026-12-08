@@ -38,10 +38,10 @@ struct HeraldBanner: View {
     private var accent: Color {
         switch herald.kind {
         case .war, .uprising, .house, .coup, .ultimatum: return Theme.seal
-        case .peace, .capital, .treaty, .marriage: return Theme.ink
-        case .restoration, .regime, .succession, .harvest: return Color(red: 0.62, green: 0.42, blue: 0.14)
+        case .peace, .treaty, .marriage: return Theme.jade
+        case .restoration, .regime, .succession, .harvest, .capital: return Theme.gold
         case .blizzard, .drought, .flood, .plague: return Theme.ink2
-        case .capture, .extinction: return Theme.ink
+        case .capture, .extinction: return Theme.seal
         }
     }
 
@@ -69,9 +69,9 @@ struct HeraldBanner: View {
     }
     private var rollerColors: [Color] {
         switch form {
-        case .warDispatch: return [Color(red: 0.44, green: 0.13, blue: 0.10), Theme.seal, Color(red: 0.34, green: 0.10, blue: 0.08)]
-        case .imperialEdict: return [Color(red: 0.28, green: 0.21, blue: 0.15), Color(red: 0.46, green: 0.35, blue: 0.23), Color(red: 0.20, green: 0.15, blue: 0.10)]
-        case .peaceScroll, .weatherScroll: return [Color(red: 0.25, green: 0.20, blue: 0.16), Color(red: 0.40, green: 0.32, blue: 0.25), Color(red: 0.19, green: 0.15, blue: 0.11)]
+        case .warDispatch: return [Theme.seal.opacity(0.76), Theme.seal, Theme.ink.opacity(0.82)]
+        case .imperialEdict: return [Theme.gold.opacity(0.84), Theme.goldRim, Theme.ink.opacity(0.80)]
+        case .peaceScroll, .weatherScroll: return [Theme.ink.opacity(0.76), Theme.ink2, Theme.ink.opacity(0.86)]
         case .fieldSlip: return []
         }
     }
@@ -138,17 +138,17 @@ struct HeraldBanner: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: max(2, corner - 2.5), style: .continuous)
-                    .strokeBorder(Color(red: 0.78, green: 0.62, blue: 0.30).opacity(form == .fieldSlip ? 0.18 : 0.36), lineWidth: 0.6)
+                    .strokeBorder(Theme.goldRim.opacity(form == .fieldSlip ? 0.26 : 0.48), lineWidth: 0.65)
                     .padding(3)
             )
 
             if form != .fieldSlip { scrollRoller }
         }
         .frame(maxWidth: bannerWidth).frame(height: bannerHeight)
-        .shadow(color: Theme.ink.opacity(0.14), radius: 5, y: 2)
+        .shadow(color: Theme.ink.opacity(0.11), radius: 4, y: 2)
         .padding(.horizontal, 16)
-        .scaleEffect(x: showContent ? 1 : 0.92, y: showContent ? 1 : 0.95)
-        .offset(y: (showContent ? 0 : -10) + min(0, dragY))
+        .scaleEffect(x: showContent ? 1 : 0.84, y: showContent ? 1 : 0.96, anchor: .center)
+        .offset(y: (showContent ? 0 : -8) + min(0, dragY))
         .opacity(showContent ? Double(max(0.25, 1 + min(0, dragY) / 48)) : 0)
         .contentShape(Rectangle())
         .onTapGesture {
@@ -170,7 +170,7 @@ struct HeraldBanner: View {
             if reduceMotion || ShotTour.on {
                 appeared = true
             } else {
-                withAnimation(.snappy(duration: 0.24, extraBounce: 0.04)) { appeared = true }
+                withAnimation(Motion.popupOpen) { appeared = true }
             }
         }
         .onChange(of: herald.id) { _, _ in
@@ -179,7 +179,7 @@ struct HeraldBanner: View {
                 appeared = true
             } else {
                 appeared = false
-                withAnimation(.snappy(duration: 0.22, extraBounce: 0.04)) { appeared = true }
+                withAnimation(Motion.popupOpen) { appeared = true }
             }
         }
         .accessibilityElement(children: .ignore)
@@ -189,13 +189,13 @@ struct HeraldBanner: View {
     private var scrollRoller: some View {
         VStack(spacing: 0) {
             Capsule()
-                .fill(Color(red: 0.80, green: 0.64, blue: 0.34))
+                .fill(Theme.goldRim)
                 .frame(width: 7, height: 3.5)
             Rectangle()
                 .fill(LinearGradient(colors: rollerColors, startPoint: .leading, endPoint: .trailing))
                 .frame(width: 5, height: max(12, bannerHeight - 10))
             Capsule()
-                .fill(Color(red: 0.80, green: 0.64, blue: 0.34))
+                .fill(Theme.goldRim)
                 .frame(width: 7, height: 3.5)
         }
     }
@@ -373,5 +373,121 @@ struct HeraldBanner: View {
         case .harvest: return "金秋丰登"
         case .plague: return "疾疫蔓延"
         }
+    }
+}
+
+/// 32pt 紧凑宣纸顶部事件简报条（v38.9.8 双轨事件体系常规态）：
+/// 视觉胶囊严格遵循 `Theme.Control.tickerHeight`（32pt），外层保有 44pt 垂直触控热区；
+/// 轻点直飞事发国都，上滑即收，不遮挡核心海陆视野。
+struct HeraldTickerBar: View {
+    let herald: GameModel.Herald
+    private let leadColor: Color
+    private let onTap: (() -> Void)?
+    private let onDismiss: (() -> Void)?
+    @State private var appeared = false
+    @State private var dragY: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(herald: GameModel.Herald, map: WorldMap, onTap: (() -> Void)? = nil, onDismiss: (() -> Void)? = nil) {
+        self.herald = herald
+        self.onTap = onTap
+        self.onDismiss = onDismiss
+        if let first = herald.nations.first, map.meta.nations.indices.contains(first) {
+            leadColor = Names.color(map.meta.nations[first].color)
+        } else {
+            leadColor = Theme.gold
+        }
+    }
+
+    private var accent: Color {
+        switch herald.kind {
+        case .war, .uprising, .coup, .ultimatum, .extinction, .capture, .house: return Theme.seal
+        case .peace, .treaty, .marriage: return Theme.jade
+        case .regime, .restoration, .succession, .capital, .harvest: return Theme.gold
+        case .blizzard, .drought, .flood, .plague: return Theme.ink2
+        }
+    }
+
+    private var glyph: InkGlyph {
+        switch herald.kind {
+        case .war, .ultimatum: return .war
+        case .capture: return .fortress
+        case .extinction, .uprising, .coup: return .fire
+        case .peace: return .peace
+        case .treaty: return .treaty
+        case .marriage: return .marriage
+        case .house: return .house
+        case .regime, .restoration, .succession, .capital: return .crown
+        case .blizzard, .drought, .flood, .harvest, .plague: return .weather
+        }
+    }
+
+    var body: some View {
+        let visible = appeared || reduceMotion || ShotTour.on
+        HStack(spacing: 8) {
+            Capsule()
+                .fill(leadColor)
+                .frame(width: 3, height: 15)
+            InkIcon(glyph: glyph, size: 13.5, weight: 1.75)
+                .foregroundStyle(accent)
+            Text(herald.text)
+                .font(Theme.kai(12.8))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            if !herald.dateText.isEmpty {
+                Text(herald.dateText)
+                    .font(Theme.kai(10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.ink2)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Theme.wash.opacity(0.82), in: Capsule())
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(maxWidth: 360)
+        .background(Theme.paperLight.opacity(0.95), in: Capsule())
+        .overlay(Capsule().strokeBorder(accent.opacity(0.28), lineWidth: 0.75))
+        .shadow(color: Theme.ink.opacity(0.08), radius: 3, y: 1.5)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 44, alignment: .top)
+        .contentShape(Rectangle())
+        .scaleEffect(visible ? 1 : 0.96, anchor: .top)
+        .offset(y: (visible ? 0 : -6) + min(0, dragY))
+        .opacity(visible ? Double(max(0.2, 1 + min(0, dragY) / 40)) : 0)
+        .onTapGesture {
+            GameFeel.shared.tap()
+            if let onTap { onTap() } else { onDismiss?() }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 8)
+                .onChanged { v in dragY = v.translation.height < 0 ? v.translation.height : 0 }
+                .onEnded { v in
+                    if v.translation.height < -14 || v.predictedEndTranslation.height < -26 {
+                        GameFeel.shared.tap(); onDismiss?()
+                    } else {
+                        withAnimation(Motion.tap) { dragY = 0 }
+                    }
+                }
+        )
+        .onAppear {
+            if reduceMotion || ShotTour.on { appeared = true }
+            else { withAnimation(Motion.popupOpen) { appeared = true } }
+        }
+        .onChange(of: herald.id) { _, _ in
+            dragY = 0
+            if reduceMotion || ShotTour.on { appeared = true }
+            else {
+                appeared = false
+                withAnimation(Motion.popupOpen) { appeared = true }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(herald.text)
     }
 }

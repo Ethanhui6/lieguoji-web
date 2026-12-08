@@ -442,9 +442,12 @@ struct GameHeraldHost: View {
     let trailInset: CGFloat
 
     var body: some View {
+        let style = controller.play.heraldStyle
+        let enabled = controller.play.showHeralds && (style != "off" || ShotTour.on)
         ZStack(alignment: .top) {
-            if hudVisible, !panelOpen, !model.pageOpen, !viewsOpen, controller.play.showHeralds, let h = model.herald, let map = model.map {
-                HeraldBanner(herald: h, map: map, playVideo: false, onTap: {
+            if hudVisible, !panelOpen, !model.pageOpen, !viewsOpen, enabled, let h = model.herald, let map = model.map {
+                let useScroll = ShotTour.on || style == "major" || (style == "dual" && h.isMajor)
+                let flyAndDismiss: () -> Void = {
                     guard model.herald?.id == h.id else { return }
                     if let map = model.map, let n = h.nations.first, map.meta.nations.indices.contains(n) {
                         let cap = map.meta.nations[n].capital
@@ -454,15 +457,22 @@ struct GameHeraldHost: View {
                         }
                     }
                     model.dismissHerald()
-                }, onDismiss: {
+                }
+                let dismiss: () -> Void = {
                     if model.herald?.id == h.id { model.dismissHerald() }
-                })
-                .id(h.id)
-                .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .top)))
+                }
+                if useScroll {
+                    HeraldBanner(herald: h, map: map, playVideo: false, onTap: flyAndDismiss, onDismiss: dismiss)
+                        .id(h.id)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
+                } else {
+                    HeraldTickerBar(herald: h, map: map, onTap: flyAndDismiss, onDismiss: dismiss)
+                        .id(h.id)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .top)
-        .clipped()
         .padding(.leading, leadInset).padding(.trailing, trailInset)
         .animation(Motion.panel, value: model.herald?.id)
         .animation(GameView.hudSpring, value: hudVisible)

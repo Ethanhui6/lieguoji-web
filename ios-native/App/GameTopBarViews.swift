@@ -131,6 +131,16 @@ struct GameTopChrome: View {
                 .padding(.leading, leadSafe)
                 .padding(.trailing, trailSafe)
                 .transition(.move(edge: .top).combined(with: .opacity))
+            } else if hudVisible && model.herald != nil && model.pendingHistoricalModal == nil {
+                GameHeraldHost(
+                    model: model,
+                    controller: controller,
+                    hudVisible: hudVisible,
+                    panelOpen: panel != nil,
+                    viewsOpen: viewsOpen,
+                    leadInset: leadSafe,
+                    trailInset: trailSafe
+                )
             }
         }
         .animation(cloudPickerOpen ? Motion.popupOpen : Motion.popupClose, value: cloudPickerOpen)

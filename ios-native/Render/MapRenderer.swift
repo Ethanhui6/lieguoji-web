@@ -289,6 +289,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var seaTint: SIMD4<Float> = SIMD4(1, 1, 1, 1)
         /// CPU 预计算四季权重 `(winter, spring, summer, autumn)`，片元零三角函数运算。
         var seasonWeights: SIMD4<Float> = SIMD4(0, 0, 0, 0)
+        /// v38.9.8 画面微调参数 1：`(hillshadeDepth, bathymetryOn, cloudShadowsOn, borderWidthScale)`。
+        var fxParams: SIMD4<Float> = SIMD4(1, 1, 1, 1)
+        /// v38.9.8 画面微调参数 2：`(borderHaloStrength, weatherIntensity, 0, 0)`。
+        var fxParams2: SIMD4<Float> = SIMD4(1, 1, 0, 0)
     }
 
     /// 跨世界复用的 11 条精简单 Pass Metal 管线、Early-Z 深度状态与共享贴图（启动编译一次，后续切换世界零编译耗时）。
@@ -864,35 +868,41 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             return Float(h & 0xFFFF) / 65536.0 * Float.pi * 2.0
         }
 
-        for b in effects.battles.prefix(48) {
-            guard b.x.isFinite, b.y.isFinite else { continue }
-            let c: SIMD4<Float> = b.left.map { SIMD4(Float($0.r), Float($0.g), Float($0.b), 1.0) } ?? SIMD4(0.92, 0.34, 0.16, 1.0)
-            let isNaval: Float = b.key.hasPrefix("s") ? 1.0 : 0.0
-            instances.append(GPUFxInstance(
-                worldPos: SIMD2(Float(b.x), Float(b.y)),
-                extra: SIMD2(isNaval, Float(min(1.0, max(0.35, Double(b.leftTroops + b.rightTroops) / 30_000.0)))),
-                color: c,
-                params: SIMD4(0, 26.0, stablePhase(b.key), 1.0)
-            ))
+        if display.showWarSmoke ?? true {
+            for b in effects.battles.prefix(48) {
+                guard b.x.isFinite, b.y.isFinite else { continue }
+                let c: SIMD4<Float> = b.left.map { SIMD4(Float($0.r), Float($0.g), Float($0.b), 1.0) } ?? SIMD4(0.92, 0.34, 0.16, 1.0)
+                let isNaval: Float = b.key.hasPrefix("s") ? 1.0 : 0.0
+                instances.append(GPUFxInstance(
+                    worldPos: SIMD2(Float(b.x), Float(b.y)),
+                    extra: SIMD2(isNaval, Float(min(1.0, max(0.35, Double(b.leftTroops + b.rightTroops) / 30_000.0)))),
+                    color: c,
+                    params: SIMD4(0, 26.0, stablePhase(b.key), 1.0)
+                ))
+            }
         }
-        for s in effects.sieges.prefix(48) {
-            guard s.x.isFinite, s.y.isFinite else { continue }
-            let prog = Float(max(0.05, min(1.0, s.progress.isFinite ? s.progress : 0.25)))
-            instances.append(GPUFxInstance(
-                worldPos: SIMD2(Float(s.x), Float(s.y)),
-                extra: SIMD2(prog, 0),
-                color: SIMD4(Float(s.r), Float(s.g), Float(s.b), 1.0),
-                params: SIMD4(1, 22.0, stablePhase(s.key), 0.95)
-            ))
+        if display.showSiegeBurn ?? true {
+            for s in effects.sieges.prefix(48) {
+                guard s.x.isFinite, s.y.isFinite else { continue }
+                let prog = Float(max(0.05, min(1.0, s.progress.isFinite ? s.progress : 0.25)))
+                instances.append(GPUFxInstance(
+                    worldPos: SIMD2(Float(s.x), Float(s.y)),
+                    extra: SIMD2(prog, 0),
+                    color: SIMD4(Float(s.r), Float(s.g), Float(s.b), 1.0),
+                    params: SIMD4(1, 22.0, stablePhase(s.key), 0.95)
+                ))
+            }
         }
-        for bk in effects.blockades.prefix(32) {
-            guard bk.x.isFinite, bk.y.isFinite else { continue }
-            instances.append(GPUFxInstance(
-                worldPos: SIMD2(Float(bk.x), Float(bk.y)),
-                extra: SIMD2(0, 0),
-                color: SIMD4(Float(bk.r), Float(bk.g), Float(bk.b), 1.0),
-                params: SIMD4(2, 23.0, stablePhase(bk.key), 0.90)
-            ))
+        if display.showPortBlockadeFX ?? true {
+            for bk in effects.blockades.prefix(32) {
+                guard bk.x.isFinite, bk.y.isFinite else { continue }
+                instances.append(GPUFxInstance(
+                    worldPos: SIMD2(Float(bk.x), Float(bk.y)),
+                    extra: SIMD2(0, 0),
+                    color: SIMD4(Float(bk.r), Float(bk.g), Float(bk.b), 1.0),
+                    params: SIMD4(2, 23.0, stablePhase(bk.key), 0.90)
+                ))
+            }
         }
         for ld in effects.landings.prefix(24) {
             guard ld.x.isFinite, ld.y.isFinite else { continue }
@@ -1017,8 +1027,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
 
     /// v38.5.5：将实体空军机场航程范围圈、旋转预警雷达扫频、活跃出击战机编队曲线掠飞与目标高炮爆闪提交至纯 GPU Instanced 缓冲。
-    func setAirOverlay(bases: [AirbaseRenderItem], sorties: [AirSortieRenderItem], selectedProvince: Int?, emphasizeAir: Bool) {
-        guard !bases.isEmpty || !sorties.isEmpty else {
+    func setAirOverlay(bases: [AirbaseRenderItem], sorties: [AirSortieRenderItem], selectedProvince: Int?, emphasizeAir: Bool, mode: String = "contrail") {
+        guard mode != "off", !bases.isEmpty || !sorties.isEmpty else {
             gpuAirBuffer = nil
             gpuAirCount = 0
             return
@@ -2515,7 +2525,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             pad4: 0,
             landTint: tints.land,
             seaTint: tints.sea,
-            seasonWeights: tints.weights
+            seasonWeights: tints.weights,
+            fxParams: SIMD4(
+                Float(max(0.0, min(1.6, display.hillshadeDepth ?? 1.0))),
+                (display.bathymetryLines ?? true) ? 1.0 : 0.0,
+                (display.cloudShadows ?? true) ? 1.0 : 0.0,
+                Float(max(0.6, min(1.6, display.borderWidthScale ?? 1.0)))
+            ),
+            fxParams2: SIMD4(
+                Float(max(0.0, min(1.6, display.borderHaloStrength ?? 1.0))),
+                Float(max(0.2, min(1.5, display.weatherIntensity ?? 1.0))),
+                0,
+                0
+            )
         )
         let uniformLength = MemoryLayout<Uniforms>.stride
         let fullScissor = MTLScissorRect(x: 0, y: 0, width: dw, height: dh)
@@ -2590,6 +2612,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             encoder.setRenderPipelineState(borderSdfPipeline)
             encoder.setVertexBuffer(layer.buffer, offset: 0, index: 0)
             encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+            encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: layer.count)
             u.alpha = 1
         }
@@ -2831,8 +2854,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 gpuFxPool.recordRead(in: buffer)
             }
 
-            // 5.3. v38.5.5 纯 Metal GPU Instanced 立体空军（航程刻度圈 + 旋转雷达扫频 + 战机编队曲线掠飞/地面投影 + 目标高炮爆闪）
-            if stage >= 0.96, let airBuf = gpuAirBuffer, gpuAirCount > 0 {
+            // 5.3. v38.5.5 / v38.9.8 纯 Metal GPU Instanced 立体空军（受 airRouteMode 开关控制）
+            if (display.airRouteMode ?? "contrail") != "off", stage >= 0.96, let airBuf = gpuAirBuffer, gpuAirCount > 0 {
                 encoder.setRenderPipelineState(gpuAirPipeline)
                 encoder.setVertexBuffer(airBuf, offset: 0, index: 0)
                 encoder.setVertexBytes(&u, length: uniformLength, index: 2)
@@ -2905,11 +2928,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     }
                 }
             }
-            // 6.8. v16.3.0 / v38.9.6 全屏程序化四季大气与天象渲染（受海浪与天象动效及精简动效开关控制）
-            if !(display.reducedMapFX ?? false) && (display.ambientMapFX ?? true), stage >= 0.98 && gpuWeatherActive && gpuWeatherMode > 0.5 && gpuWeatherIntensity > 0.01 {
+            // 6.8. v16.3.0 / v38.9.8 程序化四季大气与天象渲染（受天象开关、雨雪粒子开关与强度滑块控制）
+            let wScale = Float(max(0.2, min(1.5, display.weatherIntensity ?? 1.0)))
+            if !(display.reducedMapFX ?? false) && (display.ambientMapFX ?? true) && (display.showRainSnowHeat ?? true), stage >= 0.98 && gpuWeatherActive && gpuWeatherMode > 0.5 && gpuWeatherIntensity * wScale > 0.01 {
                 var wu = GPUWeatherUniforms(
                     mode: gpuWeatherMode,
-                    intensity: gpuWeatherIntensity,
+                    intensity: min(1.4, gpuWeatherIntensity * wScale),
                     time: Float(frameTime.truncatingRemainder(dividingBy: 3600)),
                     scale: Float(camera.scale),
                     viewport: SIMD2(Float(size.width), Float(size.height)),

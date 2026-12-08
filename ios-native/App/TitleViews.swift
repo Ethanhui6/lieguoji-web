@@ -4,18 +4,15 @@ import CoreText
 import UniformTypeIdentifiers
 import LieguojiCore
 
-/// The launch animation on the game's own rice paper (the system launch screen is the same paper
-/// colour, so the hand-over from the home screen does not flash): a drop of ink soaks into the sheet,
-/// far hills wash in along the bottom, 列國紀 is brushed stroke-down one character at a time, the
-/// vermilion seal is pressed beside it, then the ink fades and the blank sheet becomes the world's
-/// own paper, on which the title map is painted (its reveal starts from blank paper too). Shapes and
-/// gradients only (no blur, no offscreen blend), so it holds the frame rate while the backdrop is built.
+/// 宋画宣纸三拍冷启动开卷动画（v38.9.8 重铸）：
+/// 与系统启动底色 `LaunchPaper`（#F5F0E6）完全同色零闪屏：
+/// 1) 淡墨远山自下轻落，单道细鎏金竖丝舒展；
+/// 2) 竖排正楷「列·國·紀」逐字自上而下运笔显墨；
+/// 3) 朱砂印章落印激起一圈极轻水纹，副题淡现后整体柔化入标题舆图。
+/// 全程纯矢量与轻渐变（零离屏模糊、零旋转虚线杂环），原生 120Hz 满帧，轻触即可直接跳过。
 struct SplashView: View {
     let done: () -> Void
-    @State private var soaked = false
-    @State private var contours = false
-    @State private var hills = false
-    @State private var compassSpin = false
+    @State private var settled = false
     @State private var brushed = 0
     @State private var stamped = false
     @State private var stampRing = false
@@ -24,18 +21,16 @@ struct SplashView: View {
     @State private var dried = false
     @State private var finished = false
     @State private var finishTask: Task<Void, Never>?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     static let title = ["列", "國", "紀"]
-    static let night = Color(red: 0.035, green: 0.09, blue: 0.11)
-    static let gold = Color(red: 0.86, green: 0.74, blue: 0.5)
-    static let sea = Color(red: 0.07, green: 0.2, blue: 0.24)
 
     private func finishNow() {
         guard !finished else { return }
         finished = true
-        withAnimation(.easeOut(duration: 0.22)) { dried = true }
+        withAnimation(Motion.fade) { dried = true }
         finishTask?.cancel()
         finishTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 210_000_000)
+            try? await Task.sleep(nanoseconds: 170_000_000)
             guard !Task.isCancelled else { return }
             done()
         }
@@ -44,90 +39,83 @@ struct SplashView: View {
     var body: some View {
         ZStack {
             MemorialPaper(rules: false).ignoresSafeArea()
-            // 舆图鎏金经纬仪环：纯矢量轻旋，零离屏模糊，营造大战略舆图开卷仪式感
-            ZStack {
-                Circle()
-                    .stroke(Self.gold.opacity(0.24), style: StrokeStyle(lineWidth: 0.9, dash: [3, 6]))
-                    .frame(width: 310, height: 310)
-                    .rotationEffect(.degrees(compassSpin ? 28 : 0))
-                Circle()
-                    .stroke(Self.gold.opacity(0.16), lineWidth: 0.7)
-                    .frame(width: 244, height: 244)
-                Circle()
-                    .stroke(Theme.seal.opacity(0.11), style: StrokeStyle(lineWidth: 0.8, dash: [8, 8]))
-                    .frame(width: 376, height: 376)
-                    .rotationEffect(.degrees(compassSpin ? -20 : 0))
-            }
-            .offset(y: -40)
-            .scaleEffect(soaked ? 1.0 : 0.76)
-            .opacity(soaked && !dried ? 1 : 0)
 
-            // 舆图金墨等高线：在宣纸上轻轻铺展，不耗离屏渲染。
-            InkContours()
-                .trim(from: 0, to: contours ? 1 : 0)
-                .stroke(Self.gold.opacity(0.36), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
-                .ignoresSafeArea()
-                .opacity(dried ? 0 : 1)
-            // The ink drop: two soft rings spreading behind the title.
-            ZStack {
-                Circle().fill(RadialGradient(colors: [Theme.ink.opacity(0.14), Theme.ink.opacity(0.05), .clear], center: .center, startRadius: 0, endRadius: 190))
-                    .frame(width: 380, height: 380).scaleEffect(soaked ? 1 : 0.15)
-                Circle().fill(RadialGradient(colors: [Self.gold.opacity(0.14), Theme.seal.opacity(0.07), .clear], center: .center, startRadius: 0, endRadius: 130))
-                    .frame(width: 260, height: 260).offset(x: 34, y: -24).scaleEffect(soaked ? 1 : 0.3)
-            }
-            .opacity(soaked && !dried ? 1 : 0).offset(y: -40)
-            // 远近两重水墨远山：底部采用竖向柔化墨韵渐变，彻底消除椭圆白块与横线断层。
+            // 四周极淡古籍绫边呼吸暗角（零黑块，保持宣纸通透）
+            RadialGradient(
+                colors: [Theme.paperLight.opacity(0.32), .clear, Theme.ink.opacity(0.055)],
+                center: .center,
+                startRadius: 90,
+                endRadius: 560
+            )
+            .ignoresSafeArea()
+            .opacity(dried ? 0 : 1)
+
+            // 远近两重水墨远山：低沉静谧，仅作底部托景
             VStack(spacing: 0) {
                 Spacer()
                 ZStack(alignment: .bottom) {
                     InkHills(seed: 11)
-                        .fill(LinearGradient(colors: [Theme.ink.opacity(0.085), Theme.ink.opacity(0.03), .clear], startPoint: .top, endPoint: .bottom))
-                        .frame(height: 195)
+                        .fill(LinearGradient(colors: [Theme.ink.opacity(0.06), Theme.ink.opacity(0.02), .clear], startPoint: .top, endPoint: .bottom))
+                        .frame(height: 156)
                     InkHills(seed: 4)
-                        .fill(LinearGradient(colors: [Theme.ink.opacity(0.13), Theme.ink.opacity(0.06), Theme.ink.opacity(0.02)], startPoint: .top, endPoint: .bottom))
-                        .frame(height: 122)
+                        .fill(LinearGradient(colors: [Theme.ink.opacity(0.095), Theme.ink.opacity(0.04), .clear], startPoint: .top, endPoint: .bottom))
+                        .frame(height: 94)
                 }
-                .offset(y: hills ? 0 : 38).opacity(hills && !dried ? 1 : 0)
+                .offset(y: settled ? 0 : 18)
+                .opacity(settled && !dried ? 1 : 0)
             }
             .ignoresSafeArea()
+
+            // 主标题题款区：单道细金丝 + 竖排楷书 + 朱砂落印
             HStack(alignment: .top, spacing: 18) {
-                VStack(spacing: 6) {
+                VStack(spacing: 4) {
                     ForEach(0..<3, id: \.self) { i in
-                        // Each character is uncovered from the top down, as a brush writes it.
-                        Text(Self.title[i]).font(Theme.kai(66)).foregroundStyle(Theme.ink)
+                        Text(Self.title[i])
+                            .font(Theme.kai(66))
+                            .foregroundStyle(Theme.ink)
                             .mask(alignment: .top) {
-                                Rectangle().scaleEffect(x: 1, y: brushed > i ? 1 : 0.001, anchor: .top)
+                                Rectangle().scaleEffect(x: 1, y: (reduceMotion || brushed > i) ? 1 : 0.001, anchor: .top)
                             }
                     }
                 }
+
+                Rectangle()
+                    .fill(Theme.goldRim.opacity(0.55))
+                    .frame(width: 0.75, height: 196)
+                    .scaleEffect(x: 1, y: (reduceMotion || settled) ? 1 : 0.001, anchor: .top)
+                    .padding(.top, 12)
+
                 VStack(spacing: 14) {
                     ZStack {
                         Circle()
-                            .stroke(Theme.seal.opacity(stampRing ? 0 : (stamped ? 0.55 : 0)), lineWidth: 2)
-                            .frame(width: 52, height: 52)
-                            .scaleEffect(stampRing ? 2.1 : 0.75)
-                        SealMark(size: 42).rotationEffect(.degrees(-6))
-                            .scaleEffect(stamped ? 1 : 1.75).opacity(stamped ? 1 : 0)
+                            .stroke(Theme.seal.opacity(stampRing ? 0 : (stamped ? 0.36 : 0)), lineWidth: 1.2)
+                            .frame(width: 48, height: 48)
+                            .scaleEffect(stampRing ? 1.85 : 0.85)
+                        SealMark(size: 40)
+                            .rotationEffect(.degrees(-5))
+                            .scaleEffect((reduceMotion || stamped) ? 1 : 1.42)
+                            .opacity((reduceMotion || stamped) ? 1 : 0)
                     }
-                    VerticalText("山河万象列国兴衰", size: 14).foregroundStyle(Theme.ink2)
-                        .opacity(motto ? 1 : 0).offset(y: motto ? 0 : -8)
+                    VerticalText("山河万象列国兴衰", size: 13.5)
+                        .foregroundStyle(Theme.ink2)
+                        .opacity((reduceMotion || motto) ? 1 : 0)
+                        .offset(y: (reduceMotion || motto) ? 0 : -6)
                 }
-                .padding(.top, 12)
+                .padding(.top, 10)
             }
-            .offset(y: -40)
-            .opacity(dried ? 0 : 1).scaleEffect(dried ? 1.03 : 1)
+            .offset(y: -34)
+            .opacity(dried ? 0 : 1)
+            .scaleEffect(dried ? 1.015 : 1)
 
-            // 轻触跳过提示（0.55s 后柔淡浮现，绝不阻塞急于入局的玩家）
+            // 轻触跳过提示（0.45s 后轻柔浮现）
             VStack {
                 Spacer()
-                Text("轻触屏幕直接开卷")
-                    .font(Theme.sans(11.5, weight: .medium))
-                    .foregroundStyle(Theme.ink2.opacity(0.68))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(Theme.paperLight.opacity(0.55), in: Capsule())
+                Text("轻触开卷")
+                    .font(Theme.caption)
+                    .tracking(2.2)
+                    .foregroundStyle(Theme.ink2.opacity(0.62))
                     .opacity(canSkipHint && !dried ? 1 : 0)
-                    .padding(.bottom, 34)
+                    .padding(.bottom, 36)
             }
         }
         .contentShape(Rectangle())
@@ -136,25 +124,29 @@ struct SplashView: View {
             finishNow()
         }
         .task {
-            withAnimation(.easeOut(duration: 1.0)) { soaked = true }
-            withAnimation(.easeOut(duration: 1.3)) { contours = true }
-            withAnimation(.linear(duration: 4.5)) { compassSpin = true }
-            withAnimation(.easeOut(duration: 1.15).delay(0.12)) { hills = true }
-            withAnimation(.easeOut(duration: 0.4).delay(0.55)) { canSkipHint = true }
-            try? await Task.sleep(nanoseconds: 220_000_000)
+            if reduceMotion {
+                settled = true; brushed = 3; stamped = true; motto = true; canSkipHint = true
+                try? await Task.sleep(nanoseconds: 520_000_000)
+                guard !Task.isCancelled && !finished else { return }
+                finishNow()
+                return
+            }
+            withAnimation(Motion.drift) { settled = true }
+            withAnimation(Motion.fade.delay(0.45)) { canSkipHint = true }
+            try? await Task.sleep(nanoseconds: 130_000_000)
             guard !Task.isCancelled && !finished else { return }
             for i in 1...3 {
-                withAnimation(Motion.reveal) { brushed = i }
-                try? await Task.sleep(nanoseconds: 220_000_000)
+                withAnimation(.easeOut(duration: 0.24)) { brushed = i }
+                try? await Task.sleep(nanoseconds: 145_000_000)
                 guard !Task.isCancelled && !finished else { return }
             }
-            try? await Task.sleep(nanoseconds: 120_000_000)
+            try? await Task.sleep(nanoseconds: 70_000_000)
             guard !Task.isCancelled && !finished else { return }
             withAnimation(Motion.stamp) { stamped = true }
-            withAnimation(.easeOut(duration: 0.55)) { stampRing = true }
+            withAnimation(.easeOut(duration: 0.42)) { stampRing = true }
             GameFeel.shared.tap()
-            withAnimation(Motion.reveal.delay(0.12)) { motto = true }
-            try? await Task.sleep(nanoseconds: 780_000_000)
+            withAnimation(Motion.reveal.delay(0.08)) { motto = true }
+            try? await Task.sleep(nanoseconds: 560_000_000)
             guard !Task.isCancelled && !finished else { return }
             finishNow()
         }
@@ -162,22 +154,6 @@ struct SplashView: View {
             finishTask?.cancel()
             finishTask = nil
         }
-    }
-}
-
-/// 宣纸背后的舆图等高波线（纯矢量路径，零离屏模糊，保持开场 60 帧）。
-private struct InkContours: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        for i in 0..<4 {
-            let y = rect.height * (0.24 + CGFloat(i) * 0.14)
-            let amp = CGFloat(14 + i * 6)
-            p.move(to: CGPoint(x: -10, y: y))
-            p.addCurve(to: CGPoint(x: rect.width + 10, y: y - amp * 0.4),
-                       control1: CGPoint(x: rect.width * 0.32, y: y - amp),
-                       control2: CGPoint(x: rect.width * 0.68, y: y + amp))
-        }
-        return p
     }
 }
 
@@ -244,18 +220,17 @@ struct TitleView: View {
     @ObservedObject private var hotPack = HotPackManager.shared
     var body: some View {
         ZStack {
-            // Ink at the top, paper at the bottom: the title and the actions read over any world.
-            // A soft ink wash from the very top edge (no band under the status bar): it fades out over a third.
-            LinearGradient(stops: [.init(color: SplashView.night.opacity(0.5), location: 0), .init(color: SplashView.night.opacity(0.22), location: 0.16), .init(color: SplashView.night.opacity(0), location: 0.4),
-                                   .init(color: Theme.paper.opacity(0), location: 0.5), .init(color: Theme.paper.opacity(0.96), location: 0.74)],
+            // 暖宣上下留白过渡（v38.9.8 废除深黑冷墨顶罩，与冷启动 SplashView 无缝衔接为同一卷宋画舆图）
+            LinearGradient(stops: [.init(color: Theme.paper.opacity(0.86), location: 0), .init(color: Theme.paper.opacity(0.42), location: 0.18), .init(color: Theme.paper.opacity(0), location: 0.39),
+                                   .init(color: Theme.paper.opacity(0), location: 0.52), .init(color: Theme.paper.opacity(0.96), location: 0.74)],
                            startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea().allowsHitTesting(false)
-            // 左上角题名墨晕衬底：改用纯径向渐变替代全屏 .mask 离屏合成，彻底消除主页 Metal 地图上方的离屏合成掉帧。
+            // 左上角题名宣纸云气衬底：纯径向渐变零离屏合成，确保墨书「列國紀」在任何地貌色块上皆清晰可读。
             RadialGradient(
-                colors: [SplashView.night.opacity(0.68), SplashView.night.opacity(0.28), SplashView.night.opacity(0)],
+                colors: [Theme.paper.opacity(0.88), Theme.paper.opacity(0.52), Theme.paper.opacity(0)],
                 center: .topLeading,
-                startRadius: 20,
-                endRadius: 340
+                startRadius: 24,
+                endRadius: 310
             )
             .ignoresSafeArea().allowsHitTesting(false)
             VStack(spacing: 0) {
@@ -263,17 +238,23 @@ struct TitleView: View {
                 HStack(alignment: .top, spacing: 14) {
                     VStack(spacing: 4) {
                         ForEach(Array(SplashView.title.enumerated()), id: \.offset) { i, ch in
-                            Text(ch).font(Theme.kai(56)).foregroundStyle(Theme.paper)
-                                .opacity(shown ? 1 : 0).offset(y: shown ? 0 : -12)
-                                .animation(Motion.panel.delay(Double(i) * 0.08), value: shown)
+                            Text(ch).font(Theme.kai(56)).foregroundStyle(Theme.ink)
+                                .opacity(shown ? 1 : 0).offset(y: shown ? 0 : -8)
+                                .animation(Motion.panel.delay(Double(i) * 0.06), value: shown)
                         }
                     }
-                    VStack(alignment: .center, spacing: 12) {
-                        SealMark(size: 30).rotationEffect(.degrees(-6))
-                        VerticalText(motto, size: 13).foregroundStyle(SplashView.gold)
+                    Rectangle()
+                        .fill(Theme.goldRim.opacity(0.62))
+                        .frame(width: 0.75, height: 158)
+                        .padding(.top, 10)
+                        .opacity(shown ? 1 : 0)
+                        .animation(Motion.reveal.delay(0.14), value: shown)
+                    VStack(alignment: .center, spacing: 10) {
+                        SealMark(size: 30).rotationEffect(.degrees(-5))
+                        VerticalText(motto, size: 13).foregroundStyle(Theme.gold)
                     }
                     .padding(.top, 8)
-                    .opacity(shown ? 1 : 0).animation(Motion.reveal.delay(0.3), value: shown)
+                    .opacity(shown ? 1 : 0).animation(Motion.reveal.delay(0.22), value: shown)
                     Spacer(minLength: 8)
                     VStack(alignment: .trailing, spacing: 6) {
                         TitleOnlineHeader(
@@ -407,7 +388,7 @@ struct TitleView: View {
             model.controller.sheetOpen = anySheetOpen
             model.controller.sheetBottomFraction = anySheetOpen ? 0.89 : 0
             shown = false
-            withAnimation(Motion.drift.delay(model.controller.reveal < 1 ? 0.9 : 0.1)) { shown = true }
+            withAnimation(Motion.drift.delay(model.controller.reveal < 1 ? 0.32 : 0.06)) { shown = true }
         }
         .onDisappear {
             model.controller.sheetOpen = false
@@ -2858,57 +2839,46 @@ struct LaunchingBackdropView: View {
     }
 }
 
-// 引擎建世铺卷过场：宣纸暖光水墨晕圈 + 鎏金经纬微环 + 书法朱印「开卷」，零离屏模糊。
+// 引擎建世铺卷过场（v38.9.8 极简宣纸静雅构型：取消无限旋转虚线杂环，统一 InkDotMatrixLoader + 细金框朱印）
 struct GeneratingView: View {
     let launchStore: LaunchStore
     var onCancel: (() -> Void)? = nil
-    @State private var pulse = false
-    @State private var spin = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         let note = launchStore.note
         let hasBackdrop = launchStore.backdrop?.image != nil
         ZStack {
             if hasBackdrop {
-                Theme.paper.opacity(0.52).ignoresSafeArea()
+                Theme.paper.opacity(0.64).ignoresSafeArea()
             } else {
                 MemorialPaper(rules: false).ignoresSafeArea()
             }
             VStack(spacing: 18) {
-                ZStack {
-                    // 宣纸微暖水墨晕环（纯渐变，零离屏开销）
-                    ForEach(0..<3, id: \.self) { i in
-                        Circle()
-                            .stroke(
-                                i == 0 ? Theme.seal.opacity(0.38) : SplashView.gold.opacity(0.45),
-                                lineWidth: i == 0 ? 1.4 : 1.0
-                            )
-                            .frame(width: 58, height: 58)
-                            .scaleEffect(pulse && !reduceMotion ? 2.35 : 0.72)
-                            .opacity(pulse && !reduceMotion ? 0 : 0.82)
-                            .animation(
-                                reduceMotion ? nil : .easeOut(duration: 2.2).repeatForever(autoreverses: false).delay(Double(i) * 0.72),
-                                value: pulse
-                            )
+                VStack(spacing: 16) {
+                    HStack(spacing: 14) {
+                        InkDotMatrixLoader(gridSize: 7, side: 38, tint: Theme.ink)
+                        SealFace(text: "开卷", size: 44)
                     }
-                    // 细金经纬虚线仪环
-                    Circle()
-                        .stroke(SplashView.gold.opacity(0.55), style: StrokeStyle(lineWidth: 1.0, dash: [4, 5]))
-                        .frame(width: 84, height: 84)
-                        .rotationEffect(.degrees(spin && !reduceMotion ? 360 : 0))
-                        .animation(reduceMotion ? nil : .linear(duration: 18).repeatForever(autoreverses: false), value: spin)
-                    SealFace(text: "开卷", size: 48)
-                        .shadow(color: Theme.seal.opacity(0.28), radius: 10, y: 4)
+                    VStack(spacing: 5) {
+                        Text(note.isEmpty ? "铺宣勘舆，请稍候" : note)
+                            .font(Theme.serif(19))
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Text("山川海陆、江河州郡与列国邦交依次成形")
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .lineLimit(1)
+                    }
+                    InkBusy(tint: Theme.seal.opacity(0.72), track: Theme.hairline)
+                        .frame(width: 196, height: 3)
                 }
-                .frame(height: 136)
-                VStack(spacing: 6) {
-                    Text(note.isEmpty ? "铺宣勘舆，请稍候" : note)
-                        .font(Theme.kai(20))
-                        .foregroundStyle(Theme.ink)
-                    Text("山川海陆、江河州郡与列国邦交依次成形")
-                        .font(Theme.kai(13))
-                        .foregroundStyle(Theme.ink2)
-                }
+                .padding(.horizontal, 28)
+                .padding(.vertical, 24)
+                .background(Theme.paperLight.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard + 4, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerCard + 4, style: .continuous)
+                        .stroke(Theme.goldRim.opacity(0.55), lineWidth: 0.85)
+                )
             }
             .padding(.horizontal, 28)
 
@@ -2918,15 +2888,6 @@ struct GeneratingView: View {
                     Spacer()
                 }
             }
-        }
-        .onAppear {
-            guard !reduceMotion else { return }
-            pulse = true
-            spin = true
-        }
-        .onDisappear {
-            pulse = false
-            spin = false
         }
     }
 }
@@ -3135,7 +3096,7 @@ struct FoundingView: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 15, style: .continuous)
-                        .stroke(SplashView.gold.opacity(0.55), lineWidth: 1.1)
+                        .stroke(Theme.goldRim.opacity(0.62), lineWidth: 1.0)
                         .allowsHitTesting(false)
                 )
                 .overlay(

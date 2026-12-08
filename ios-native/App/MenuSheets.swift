@@ -316,13 +316,74 @@ struct MenuSheet: View {
     }
 }
 
-/// 精简清晰的地图显示设置：含模块三「界面显隐模式」双模开关（默认常驻 + 右上角净图钮 / 可选静置自动隐去）。
+/// 地图画面与显示设置（v38.9.8 扩容：一键视觉预设 + 双轨顶部事件 + 4 大折叠分节，每项均实装联动着色器与特效层）。
 struct MapDisplaySettings: View {
     @ObservedObject var controller: MapController
     @AppStorage("hud.autoHide") private var hudAutoHide = false
+
+    private var activeVisualPreset: String {
+        DisplaySettings.detectVisualPreset(display: controller.display, play: controller.play)
+    }
+
+    private var oceanSummary: String {
+        switch controller.display.ocean {
+        case "qinglv": return "青绿山水"
+        case "parchment": return "羊皮古卷"
+        case "inkSea": return "松烟墨海"
+        case "original": return "原作蔚蓝"
+        default: return "宋韵暖海"
+        }
+    }
+
+    private var heraldModeBinding: Binding<String> {
+        Binding(
+            get: { controller.play.showHeralds ? controller.play.heraldStyle : "off" },
+            set: { next in
+                if next == "off" {
+                    controller.play.showHeralds = false
+                    controller.play.heraldStyle = "off"
+                } else {
+                    controller.play.showHeralds = true
+                    controller.play.heraldStyle = next
+                }
+            }
+        )
+    }
+
     var body: some View {
+        let reduced = controller.display.reducedMapFX ?? false
+        let hillDepth = Int(((controller.display.hillshadeDepth ?? 1.0) * 100).rounded())
+        let densityPct = Int((controller.display.colorDensity * 100).rounded())
+        let fxSummary = reduced ? "精简省电" : ((controller.display.ambientMapFX ?? true) ? "战场与天象全开" : "仅战场动效")
+        let armySummary = controller.play.showArmies ? String(format: "%.1f× 军标", controller.play.iconScale) : "已隐藏"
+
         VStack(alignment: .leading, spacing: 14) {
-            SectionLabel("界面与净图")
+            SectionLabel("一键画面预设")
+            Group2 {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("舆图风格方案").font(Theme.body).foregroundStyle(Theme.ink)
+                        Spacer()
+                        Text(activeVisualPreset == "custom" ? "已自定微调" : "一键套用").font(Theme.caption).foregroundStyle(Theme.ink2)
+                    }
+                    ChipPicker(items: [
+                        ("minimal", "极简赏图"),
+                        ("balanced", "均衡典雅"),
+                        ("epic", "史诗全开"),
+                        ("saver", "省电高帧"),
+                    ] + (activeVisualPreset == "custom" ? [("custom", "自定")] : []), selection: Binding(
+                        get: { activeVisualPreset },
+                        set: { key in
+                            guard key != "custom" else { return }
+                            DisplaySettings.applyVisualPreset(key, to: &controller.display, play: &controller.play)
+                        }
+                    ))
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+
+            SectionLabel("界面与顶部事件")
             Group2 {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -332,133 +393,234 @@ struct MapDisplaySettings: View {
                     }
                     ChipPicker(items: [(false, "常驻 · 右上角净图"), (true, "静置自动隐去")], selection: $hudAutoHide)
                 }
-                .padding(.horizontal, 4).padding(.vertical, 12)
-            }
-            .padding(.horizontal, Theme.Layout.pageInset)
-
-            SectionLabel("军队与舰队")
-            Group2 {
-                PaperSwitch(title: "显示军队与舰队", on: $controller.play.showArmies)
-                Divider2()
-                PaperSwitch(title: "放大时显示军队血条", on: $controller.play.showTroopBars)
-                Divider2()
-                PaperSlider(title: "图标大小", value: $controller.play.iconScale, range: 0.7...1.5, step: 0.1) { String(format: "%.1f×", $0) }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-            }
-            .padding(.horizontal, Theme.Layout.pageInset)
-
-            SectionLabel("地图元素")
-            Group2 {
-                PaperSwitch(title: "国界线", on: $controller.display.borders)
-                Divider2()
-                PaperSwitch(title: "行省边界", on: $controller.display.provinceLines)
-                Divider2()
-                PaperSwitch(title: "海上航线", on: $controller.display.seaRoutes)
-                Divider2()
-                PaperSwitch(title: "经纬线", on: Binding(get: { controller.display.gridLines == true }, set: { controller.display.gridLines = $0 }))
-                Divider2()
-                PaperSwitch(title: "城池名称", on: $controller.display.cityNames)
-                Divider2()
-                PaperSwitch(title: "城池图标", on: $controller.display.cityIcons)
-                Divider2()
-                PaperSwitch(title: "地貌与植被", on: $controller.display.vegetation)
-            }
-            .padding(.horizontal, Theme.Layout.pageInset)
-
-            SectionLabel("视觉与装裱")
-            Group2 {
-                PaperSwitch(title: "羊皮纸底纹", on: $controller.display.parchment)
-                Divider2()
-                PaperSwitch(title: "卷轴装裱", on: Binding(
-                    get: { controller.display.scrollMount ?? controller.display.darkEdges },
-                    set: { controller.display.scrollMount = $0; controller.display.darkEdges = $0 }
-                ))
-                Divider2()
-                PaperSwitch(title: "光影氛围", on: Binding(get: { controller.display.lighting ?? true }, set: { controller.display.lighting = $0 }))
-                Divider2()
-                PaperSwitch(title: "战场刀兵与攻城动画（刀刃交叉、占旗）", on: Binding(
-                    get: { !(controller.display.reducedMapFX ?? false) && (controller.display.battleAnimations ?? true) },
-                    set: { on in
-                        controller.display.battleAnimations = on
-                        if on { controller.display.reducedMapFX = false }
-                    }
-                ))
-                Divider2()
-                PaperSwitch(title: "海浪与四季天象动效", on: Binding(
-                    get: { !(controller.display.reducedMapFX ?? false) && (controller.display.ambientMapFX ?? true) },
-                    set: { on in
-                        controller.display.ambientMapFX = on
-                        if on { controller.display.reducedMapFX = false }
-                    }
-                ))
-                Divider2()
-                PaperSwitch(title: "精简地图动效（高帧省电）", on: Binding(get: { controller.display.reducedMapFX ?? false }, set: { controller.display.reducedMapFX = $0 }))
-                Divider2()
-                PaperSwitch(title: "舆图细节（水线、罗盘与田亩）", on: Binding(get: { controller.display.mapDetail ?? true }, set: { controller.display.mapDetail = $0 }))
-                Divider2()
-                PaperSwitch(title: "战争晕染", on: Binding(get: { controller.display.battleGround ?? true }, set: { controller.display.battleGround = $0 }))
+                .padding(.horizontal, 16).padding(.vertical, 10)
                 Divider2()
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("战力代差提示").font(Theme.body).foregroundStyle(Theme.ink)
+                    HStack {
+                        Text("顶部事件传报").font(Theme.body).foregroundStyle(Theme.ink)
+                        Spacer()
+                        Text(heraldModeBinding.wrappedValue == "dual" ? "简报 + 大事御卷" : "").font(Theme.caption).foregroundStyle(Theme.ink2)
+                    }
                     ChipPicker(items: [
-                        ("chevron", "仅微标"),
-                        ("zoom", "近景数值"),
+                        ("dual", "双轨推荐"),
+                        ("ticker", "仅简报"),
+                        ("major", "仅大事卷"),
                         ("off", "关闭"),
-                    ], selection: Binding(
-                        get: { controller.display.gapBadgeStyle ?? "zoom" },
-                        set: { controller.display.gapBadgeStyle = $0 }
-                    ))
-                }
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                Divider2()
-                PaperSwitch(title: "显示完整国名", on: $controller.display.fullNationNames)
-                Divider2()
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("国名排布方式").font(Theme.body).foregroundStyle(Theme.ink)
-                    ChipPicker(items: [
-                        ("curved", "领土弯曲"),
-                        ("horizontal", "水平腹地"),
-                        ("dual_line", "直线双行"),
-                        ("arch", "腹地弧形"),
-                    ], selection: Binding(
-                        get: { controller.display.nationLabelLayout ?? "curved" },
-                        set: { controller.display.nationLabelLayout = $0 }
-                    ))
-                }
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                Divider2()
-                PaperSlider(title: "国名字号", value: $controller.display.nationNameScale, range: 0.5...2, step: 0.05) { String(format: "%.2f", $0) }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                Divider2()
-                PaperSlider(title: "国色浓度", value: $controller.display.colorDensity, range: 0.2...1, step: 0.1) { "\(Int($0 * 100))%" }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                Divider2()
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("海面色调").font(Theme.body).foregroundStyle(Theme.ink)
-                    ChipPicker(items: [
-                        ("warm", "宋韵暖海"),
-                        ("qinglv", "青绿山水"),
-                        ("parchment", "羊皮古卷"),
-                        ("inkSea", "松烟墨海"),
-                        ("original", "原作蔚蓝"),
-                    ], selection: $controller.display.ocean)
-                }
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                Divider2()
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("舆图图例密度").font(Theme.body).foregroundStyle(Theme.ink)
-                    ChipPicker(items: [
-                        ("minimal", "极简赏图"),
-                        ("standard", "标准舆图"),
-                        ("detailed", "详尽战略"),
-                    ], selection: Binding(
-                        get: { controller.display.legendDensity ?? "standard" },
-                        set: { controller.display.legendDensity = $0 }
-                    ))
+                    ], selection: heraldModeBinding)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
             }
             .padding(.horizontal, Theme.Layout.pageInset)
+
+            FoldSection("地形与海图", expanded: true, summary: "\(oceanSummary) · 浮雕 \(hillDepth)%") {
+                Group2 {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("海面色调").font(Theme.body).foregroundStyle(Theme.ink)
+                        ChipPicker(items: [
+                            ("warm", "宋韵暖海"),
+                            ("qinglv", "青绿山水"),
+                            ("parchment", "羊皮古卷"),
+                            ("inkSea", "松烟墨海"),
+                            ("original", "原作蔚蓝"),
+                        ], selection: $controller.display.ocean)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    Divider2()
+                    PaperSlider(title: "山体浮雕深度", value: Binding(
+                        get: { controller.display.hillshadeDepth ?? 1.0 },
+                        set: { controller.display.hillshadeDepth = $0 }
+                    ), range: 0.0...1.6, step: 0.1) { "\(Int(($0 * 100).rounded()))%" }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                    Divider2()
+                    PaperSwitch(title: "海图五道等深线", on: Binding(
+                        get: { controller.display.bathymetryLines ?? true },
+                        set: { controller.display.bathymetryLines = $0 }
+                    ))
+                    Divider2()
+                    PaperSwitch(title: "流云投影", on: Binding(
+                        get: { controller.display.cloudShadows ?? true },
+                        set: { controller.display.cloudShadows = $0 }
+                    ))
+                    Divider2()
+                    PaperSwitch(title: "光影氛围", on: Binding(get: { controller.display.lighting ?? true }, set: { controller.display.lighting = $0 }))
+                    Divider2()
+                    PaperSwitch(title: "羊皮纸底纹", on: $controller.display.parchment)
+                    Divider2()
+                    PaperSwitch(title: "卷轴装裱", on: Binding(
+                        get: { controller.display.scrollMount ?? controller.display.darkEdges },
+                        set: { controller.display.scrollMount = $0; controller.display.darkEdges = $0 }
+                    ))
+                    Divider2()
+                    PaperSwitch(title: "地貌与植被", on: $controller.display.vegetation)
+                    Divider2()
+                    PaperSwitch(title: "舆图细节（水线、罗盘与田亩）", on: Binding(get: { controller.display.mapDetail ?? true }, set: { controller.display.mapDetail = $0 }))
+                    Divider2()
+                    PaperSwitch(title: "海上航线", on: $controller.display.seaRoutes)
+                    Divider2()
+                    PaperSwitch(title: "经纬线", on: Binding(get: { controller.display.gridLines == true }, set: { controller.display.gridLines = $0 }))
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+            }
+
+            FoldSection("疆界与标识", expanded: true, summary: "国色 \(densityPct)%") {
+                Group2 {
+                    PaperSlider(title: "国色浓度", value: $controller.display.colorDensity, range: 0.2...1, step: 0.05) { "\(Int(($0 * 100).rounded()))%" }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                    Divider2()
+                    PaperSwitch(title: "国界线", on: $controller.display.borders)
+                    Divider2()
+                    PaperSlider(title: "国界线粗细", value: Binding(
+                        get: { controller.display.borderWidthScale ?? 1.0 },
+                        set: { controller.display.borderWidthScale = $0 }
+                    ), range: 0.6...1.6, step: 0.1) { String(format: "%.1f×", $0) }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                    Divider2()
+                    PaperSlider(title: "国界内晕强度", value: Binding(
+                        get: { controller.display.borderHaloStrength ?? 1.0 },
+                        set: { controller.display.borderHaloStrength = $0 }
+                    ), range: 0.0...1.6, step: 0.1) { "\(Int(($0 * 100).rounded()))%" }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                    Divider2()
+                    PaperSwitch(title: "行省边界", on: $controller.display.provinceLines)
+                    Divider2()
+                    PaperSwitch(title: "城池名称", on: $controller.display.cityNames)
+                    Divider2()
+                    PaperSwitch(title: "城池图标", on: $controller.display.cityIcons)
+                    Divider2()
+                    PaperSwitch(title: "显示完整国名", on: $controller.display.fullNationNames)
+                    Divider2()
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("国名排布方式").font(Theme.body).foregroundStyle(Theme.ink)
+                        ChipPicker(items: [
+                            ("curved", "领土弯曲"),
+                            ("horizontal", "水平腹地"),
+                            ("dual_line", "直线双行"),
+                            ("arch", "腹地弧形"),
+                        ], selection: Binding(
+                            get: { controller.display.nationLabelLayout ?? "curved" },
+                            set: { controller.display.nationLabelLayout = $0 }
+                        ))
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    Divider2()
+                    PaperSlider(title: "国名字号", value: $controller.display.nationNameScale, range: 0.5...2, step: 0.05) { String(format: "%.2f", $0) }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                    Divider2()
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("舆图图例密度").font(Theme.body).foregroundStyle(Theme.ink)
+                        ChipPicker(items: [
+                            ("minimal", "极简赏图"),
+                            ("standard", "标准舆图"),
+                            ("detailed", "详尽战略"),
+                        ], selection: Binding(
+                            get: { controller.display.legendDensity ?? "standard" },
+                            set: { controller.display.legendDensity = $0 }
+                        ))
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+            }
+
+            FoldSection("战场与天象特效", expanded: false, summary: fxSummary) {
+                Group2 {
+                    PaperSwitch(title: "精简地图动效（高帧省电）", on: Binding(get: { controller.display.reducedMapFX ?? false }, set: { controller.display.reducedMapFX = $0 }))
+                    Divider2()
+                    PaperSwitch(title: "战争墨晕", on: Binding(get: { controller.display.battleGround ?? true }, set: { controller.display.battleGround = $0 }))
+                    Divider2()
+                    PaperSlider(title: "墨晕显色强度", value: Binding(
+                        get: { controller.display.inkWashIntensity ?? 1.0 },
+                        set: { controller.display.inkWashIntensity = $0 }
+                    ), range: 0.3...1.4, step: 0.1) { "\(Int(($0 * 100).rounded()))%" }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                    Divider2()
+                    PaperSwitch(title: "战场刀兵与攻城总开关", on: Binding(
+                        get: { !reduced && (controller.display.battleAnimations ?? true) },
+                        set: { on in
+                            controller.display.battleAnimations = on
+                            if on { controller.display.reducedMapFX = false }
+                        }
+                    ))
+                    Divider2()
+                    PaperSwitch(title: "战火与硝烟", on: Binding(
+                        get: { controller.display.showWarSmoke ?? true },
+                        set: { controller.display.showWarSmoke = $0 }
+                    ))
+                    Divider2()
+                    PaperSwitch(title: "攻城与烧城动效", on: Binding(
+                        get: { controller.display.showSiegeBurn ?? true },
+                        set: { controller.display.showSiegeBurn = $0 }
+                    ))
+                    Divider2()
+                    PaperSwitch(title: "港口封锁与占港动效", on: Binding(
+                        get: { controller.display.showPortBlockadeFX ?? true },
+                        set: { controller.display.showPortBlockadeFX = $0 }
+                    ))
+                    Divider2()
+                    PaperSwitch(title: "军团阵亡与沉船动效", on: Binding(
+                        get: { controller.display.showDeathFX ?? true },
+                        set: { controller.display.showDeathFX = $0 }
+                    ))
+                    Divider2()
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("战力代差提示").font(Theme.body).foregroundStyle(Theme.ink)
+                        ChipPicker(items: [
+                            ("chevron", "仅微标"),
+                            ("zoom", "近景数值"),
+                            ("off", "关闭"),
+                        ], selection: Binding(
+                            get: { controller.display.gapBadgeStyle ?? "zoom" },
+                            set: { controller.display.gapBadgeStyle = $0 }
+                        ))
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    Divider2()
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("空军航线与航程圈").font(Theme.body).foregroundStyle(Theme.ink)
+                        ChipPicker(items: [
+                            ("off", "关闭"),
+                            ("contrail", "仅尾迹"),
+                            ("full", "完整航圈"),
+                        ], selection: Binding(
+                            get: { controller.display.airRouteMode ?? "contrail" },
+                            set: { controller.display.airRouteMode = $0 }
+                        ))
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    Divider2()
+                    PaperSwitch(title: "海浪与四季天象总开关", on: Binding(
+                        get: { !reduced && (controller.display.ambientMapFX ?? true) },
+                        set: { on in
+                            controller.display.ambientMapFX = on
+                            if on { controller.display.reducedMapFX = false }
+                        }
+                    ))
+                    Divider2()
+                    PaperSwitch(title: "雨雪炎热天象粒子", on: Binding(
+                        get: { controller.display.showRainSnowHeat ?? true },
+                        set: { controller.display.showRainSnowHeat = $0 }
+                    ))
+                    Divider2()
+                    PaperSlider(title: "天象视觉强度", value: Binding(
+                        get: { controller.display.weatherIntensity ?? 1.0 },
+                        set: { controller.display.weatherIntensity = $0 }
+                    ), range: 0.2...1.5, step: 0.1) { "\(Int(($0 * 100).rounded()))%" }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+            }
+
+            FoldSection("军队与舰队", expanded: false, summary: armySummary) {
+                Group2 {
+                    PaperSwitch(title: "显示军队与舰队", on: $controller.play.showArmies)
+                    Divider2()
+                    PaperSwitch(title: "放大时显示军队血条", on: $controller.play.showTroopBars)
+                    Divider2()
+                    PaperSlider(title: "图标大小", value: $controller.play.iconScale, range: 0.7...1.5, step: 0.1) { String(format: "%.1f×", $0) }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+            }
         }
     }
 }

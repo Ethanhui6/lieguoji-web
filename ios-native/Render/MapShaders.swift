@@ -23,6 +23,8 @@ extension MapRenderer {
         float4 landTint;
         float4 seaTint;
         float4 seasonWeights;
+        float4 fxParams;
+        float4 fxParams2;
     };
     struct QuadUniforms { float2 origin; float2 size; };
     struct ColorOut { float4 position [[position]]; float4 color; };
@@ -115,10 +117,11 @@ extension MapRenderer {
         if (u.lighting > 0.01) {
             float k = u.lighting;
             float reliefMask = smoothstep(0.20, 0.80, lum);
-            // 强化西北斜照山川立体浮雕（政区图温润浮雕 + 地形图 100% 立体，#179）
+            // 强化西北斜照山川立体浮雕（受 fxParams.x 山体浮雕深度滑块实时调节）
+            float hillK = k * clamp(u.fxParams.x, 0.0, 1.6);
             float3 warmSun = float3(1.078, 1.042, 0.972);
             float3 coolValley = float3(0.905, 0.938, 1.018);
-            rgb *= mix(float3(1.0), mix(coolValley, warmSun, reliefMask), k);
+            rgb *= mix(float3(1.0), mix(coolValley, warmSun, reliefMask), clamp(hillK, 0.0, 1.5));
             float2 mapUV = clamp(in.world / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight)), 0.0, 1.0);
             rgb *= studioLight(mapUV, k * 0.94);
 
@@ -188,11 +191,13 @@ extension MapRenderer {
                 rgb = mix(rgb, float3(0.955, 0.976, 1.0), snowCover);
             }
 
-            // 极轻量解析流云投影（仅 2 次正弦，零噪声，为大陆赋予呼吸流动感）
-            float c1 = sin(in.world.x * 0.0085 + in.world.y * 0.0045 - u.time * 0.14);
-            float c2 = sin(in.world.x * 0.0052 - in.world.y * 0.0092 - u.time * 0.09);
-            float cloudShadow = smoothstep(0.32, 0.94, (c1 + c2) * 0.5);
-            rgb *= 1.0 - cloudShadow * mix(0.045, 0.072, isTerrain) * k;
+            // 极轻量解析流云投影（受 fxParams.z 流云投影开关控制）
+            if (u.fxParams.z > 0.5) {
+                float c1 = sin(in.world.x * 0.0085 + in.world.y * 0.0045 - u.time * 0.14);
+                float c2 = sin(in.world.x * 0.0052 - in.world.y * 0.0092 - u.time * 0.09);
+                float cloudShadow = smoothstep(0.32, 0.94, (c1 + c2) * 0.5);
+                rgb *= 1.0 - cloudShadow * mix(0.045, 0.072, isTerrain) * k;
+            }
         }
 
         // 局部天时灾异与丰年地貌实景着染（政区模式下保持半透清雅，既见天象又不淹没国家色块）
@@ -354,17 +359,19 @@ extension MapRenderer {
         float3 rgb = base * mix(deepTint, shallowTint, shallowMask);
         rgb += float3(0.015, 0.048, 0.042) * shallowMask;
 
-        // 缩放无关高清解析 5 道宋画「海图等深水线」+ 浅水玉带（v17.7.0 #181）
-        float fw = max(0.012, fwidth(shallowMask) * 1.45);
-        float iso1 = 1.0 - smoothstep(0.0, fw * 1.20, abs(shallowMask - 0.84));
-        float iso2 = 1.0 - smoothstep(0.0, fw * 1.30, abs(shallowMask - 0.66));
-        float iso3 = 1.0 - smoothstep(0.0, fw * 1.38, abs(shallowMask - 0.48));
-        float iso4 = 1.0 - smoothstep(0.0, fw * 1.46, abs(shallowMask - 0.30));
-        float iso5 = 1.0 - smoothstep(0.0, fw * 1.54, abs(shallowMask - 0.14));
-        float isoLine = iso1 * 0.38 + iso2 * 0.30 + iso3 * 0.22 + iso4 * 0.15 + iso5 * 0.10;
-        float jadeBelt = smoothstep(0.76, 0.94, shallowMask) * 0.12;
-        rgb = mix(rgb, float3(0.84, 0.93, 0.91), jadeBelt);
-        rgb = mix(rgb, float3(0.86, 0.94, 0.94), clamp(isoLine * (0.56 + 0.44 * detail), 0.0, 0.50));
+        // 缩放无关高清解析 5 道宋画「海图等深水线」+ 浅水玉带（受 fxParams.y 等深线开关控制）
+        if (u.fxParams.y > 0.5) {
+            float fw = max(0.012, fwidth(shallowMask) * 1.45);
+            float iso1 = 1.0 - smoothstep(0.0, fw * 1.20, abs(shallowMask - 0.84));
+            float iso2 = 1.0 - smoothstep(0.0, fw * 1.30, abs(shallowMask - 0.66));
+            float iso3 = 1.0 - smoothstep(0.0, fw * 1.38, abs(shallowMask - 0.48));
+            float iso4 = 1.0 - smoothstep(0.0, fw * 1.46, abs(shallowMask - 0.30));
+            float iso5 = 1.0 - smoothstep(0.0, fw * 1.54, abs(shallowMask - 0.14));
+            float isoLine = iso1 * 0.38 + iso2 * 0.30 + iso3 * 0.22 + iso4 * 0.15 + iso5 * 0.10;
+            float jadeBelt = smoothstep(0.76, 0.94, shallowMask) * 0.12;
+            rgb = mix(rgb, float3(0.84, 0.93, 0.91), jadeBelt);
+            rgb = mix(rgb, float3(0.86, 0.94, 0.94), clamp(isoLine * (0.56 + 0.44 * detail), 0.0, 0.50));
+        }
 
         // 宋画古海图双频铜版细浪刻纹（纯解析零噪声：中近景呈现清锐鱼鳞细浪与日光波光，绝不发糊）
         float p1 = w.x * 0.20 + w.y * 0.62 - tm * 0.62;
@@ -403,9 +410,11 @@ extension MapRenderer {
                 float iceRim = wWinter * northSea * (0.22 + 0.24 * shallowMask) * k;
                 rgb = mix(rgb, float3(0.86, 0.93, 0.99), iceRim);
             }
-            float sc1 = sin(w.x * 0.0085 + w.y * 0.0045 - tm * 0.14);
-            float sc2 = sin(w.x * 0.0052 - w.y * 0.0092 - tm * 0.09);
-            rgb *= 1.0 - smoothstep(0.32, 0.94, (sc1 + sc2) * 0.5) * 0.055 * k;
+            if (u.fxParams.z > 0.5) {
+                float sc1 = sin(w.x * 0.0085 + w.y * 0.0045 - tm * 0.14);
+                float sc2 = sin(w.x * 0.0052 - w.y * 0.0092 - tm * 0.09);
+                rgb *= 1.0 - smoothstep(0.32, 0.94, (sc1 + sc2) * 0.5) * 0.055 * k;
+            }
         }
         return float4(clamp(rgb, 0.0, 1.0), 1.0);
     }
@@ -870,20 +879,23 @@ extension MapRenderer {
         o.color.a *= u.alpha;
         return o;
     }
-    fragment float4 borderSdfFragment(BorderSdfOut in [[stage_in]]) {
+    fragment float4 borderSdfFragment(BorderSdfOut in [[stage_in]], constant Uniforms& u [[buffer(2)]]) {
         float alpha = in.color.a;
         if (in.param.y < 0.5) {
-            float d = abs(in.param.x);
+            float wScale = clamp(u.fxParams.w, 0.6, 1.6);
+            float d = abs(in.param.x) / wScale;
             float fw = max(fwidth(d) * 1.15, 0.025);
             float cov = 1.0 - smoothstep(1.0 - fw, 1.0 + fw * 0.25, d);
-            alpha *= cov;
+            alpha *= cov * clamp(0.72 + 0.28 * wScale, 0.72, 1.22);
         } else {
+            float haloK = clamp(u.fxParams2.x, 0.0, 1.6);
             float t = clamp(in.param.x, 0.0, 1.0);
             float fw = max(fwidth(t) * 1.15, 0.015);
             float edgeIn = smoothstep(0.0, fw, t);
             float falloff = (1.0 - t) * (1.0 - t * 0.65);
-            alpha *= edgeIn * falloff;
+            alpha *= edgeIn * falloff * haloK;
         }
+        alpha = clamp(alpha, 0.0, 1.0);
         if (alpha < 0.004) discard_fragment();
         return float4(in.color.rgb, alpha);
     }

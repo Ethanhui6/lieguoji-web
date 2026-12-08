@@ -72,7 +72,8 @@ struct InkPipelines {
         float reached = smoothstep(thresh - soft * 0.35, thresh + soft, level);
         // 水先墨行：推进锋面外缘极轻的润纸水痕
         float waterRim = smoothstep(thresh - soft * 1.15, thresh - soft * 0.25, level) * (1.0 - reached) * (1.0 - show * 0.65) * fade;
-        float outAlpha = clamp(reached * (0.86 + 0.14 * show) * (0.24 + 0.76 * fade) + waterRim * 0.12, 0.0, 1.0);
+        float intensity = clamp(k.pad.x > 0.01 ? k.pad.x : 1.0, 0.25, 1.45);
+        float outAlpha = clamp((reached * (0.86 + 0.14 * show) * (0.24 + 0.76 * fade) + waterRim * 0.12) * intensity, 0.0, 1.0);
         if (outAlpha < 0.004) discard_fragment();
         float3 e = colours[in.nation].rgb;
         float3 lin = float3(inkToLinear(e.r), inkToLinear(e.g), inkToLinear(e.b));
@@ -300,8 +301,10 @@ extension MapRenderer {
               indexCount > 0, reveal >= 1, display.battleGround ?? true else { return }
         let scale = max(Float(0.05), washTopology?.scale ?? 30)
         let density = mode == .political ? Float(max(0, min(1, display.colorDensity))) : 1
+        let inkInt = Float(max(0.3, min(1.4, display.inkWashIntensity ?? 1.0)))
         var look = InkField.Look(now: now, reveal: InkCells.revealSeconds, fade: InkCells.fadeSeconds, visible: 0.38, soft: 0.062, noise: 0.265,
-                                 freq: 1 / (scale * 1.92), stateAlpha: MapPalette.stateAlpha, density: density, nations: Float(ink.colourValues.count))
+                                 freq: 1 / (scale * 1.92), stateAlpha: MapPalette.stateAlpha, density: density, nations: Float(ink.colourValues.count),
+                                 pad: SIMD2<Float>(inkInt, 0))
         encoder.setRenderPipelineState(inkPipes.composite)
         encoder.setVertexBuffer(positions, offset: 0, index: 0)
         encoder.setVertexBuffer(owners, offset: 0, index: 1)

@@ -113,6 +113,11 @@ final class EffectsView: UIView {
     var showArrows = true
     /// v38.9.7 战场代差提示样式：`chevron`（仅微标）/ `zoom`（近景无底小字）/ `off`（关闭）。
     var gapBadgeStyle: String = "zoom"
+    /// v38.9.8 细分战场特效开关（均实时联动画面设置）。
+    var showWarSmoke = true
+    var showSiegeBurn = true
+    var showPortBlockadeFX = true
+    var showDeathFX = true
     private var siegeLayers: [String: (layer: CALayer, ring: CAShapeLayer, x: Double, y: Double)] = [:]
     private var flashLayers: [String: (layer: CALayer, x: Double, y: Double)] = [:]
     private var arrowLayers: [String: (layer: CAShapeLayer, head: CAShapeLayer, d: MapEffects.Declaration)] = [:]
@@ -1059,10 +1064,10 @@ final class EffectsView: UIView {
             let battleCap = highLoadCombat ? 8 : 14
             let siegeCap = highLoadCombat ? 8 : 12
             let flashCap = highLoadCombat ? 5 : 10
-            effects.battles = Array(incoming.battles.filter { inView($0.x, $0.y) }.prefix(battleCap))
-            effects.sieges = Array(incoming.sieges.filter { inView($0.x, $0.y) }.prefix(siegeCap))
+            effects.battles = showWarSmoke ? Array(incoming.battles.filter { inView($0.x, $0.y) }.prefix(battleCap)) : []
+            effects.sieges = showSiegeBurn ? Array(incoming.sieges.filter { inView($0.x, $0.y) }.prefix(siegeCap)) : []
             effects.flashes = Array(incoming.flashes.filter { inView($0.x, $0.y) }.prefix(flashCap))
-            effects.blockades = Array(incoming.blockades.filter { inView($0.x, $0.y) }.prefix(6))
+            effects.blockades = showPortBlockadeFX ? Array(incoming.blockades.filter { inView($0.x, $0.y) }.prefix(6)) : []
             effects.landings = Array(incoming.landings.filter { inView($0.x, $0.y) }.prefix(4))
             if Self.useMetalCoreFX {
                 effects.arrows = []
@@ -1072,7 +1077,7 @@ final class EffectsView: UIView {
             }
             let burstCap = highLoadCombat ? 2 : 5
             let claimCap = highLoadCombat ? 4 : 8
-            effects.bursts = Array(incoming.bursts.filter { inView($0.x, $0.y) }.prefix(burstCap))
+            effects.bursts = showDeathFX ? Array(incoming.bursts.filter { inView($0.x, $0.y) }.prefix(burstCap)) : []
             effects.claims = Array(incoming.claims.filter { inView($0.x, $0.y) }.prefix(claimCap))
             effects.declarations = Array(incoming.declarations.prefix(highLoadCombat ? 2 : 4))
             effects.peaces = Array(incoming.peaces.filter { inView($0.x, $0.y) }.prefix(highLoadCombat ? 2 : 4))

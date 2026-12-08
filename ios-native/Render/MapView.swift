@@ -385,6 +385,165 @@ struct DisplaySettings: Codable, Equatable {
     var nationLabelLayout: String? = nil
     /// v38.9.7 战场代差提示样式（chevron 仅微标 / zoom 近景无底小字 / off 关闭；nil 默认 zoom）。
     var gapBadgeStyle: String? = nil
+    /// v38.9.8 山体浮雕深度（0.0...1.6；nil 默认 1.0）。
+    var hillshadeDepth: Double? = nil
+    /// v38.9.8 海图五道等深线（nil 默认 true）。
+    var bathymetryLines: Bool? = nil
+    /// v38.9.8 流云投影（nil 默认 true）。
+    var cloudShadows: Bool? = nil
+    /// v38.9.8 国界线粗细倍率（0.6...1.6；nil 默认 1.0）。
+    var borderWidthScale: Double? = nil
+    /// v38.9.8 国界内晕强度（0.0...1.6；nil 默认 1.0）。
+    var borderHaloStrength: Double? = nil
+    /// v38.9.8 战争墨晕显色强度（0.3...1.4；nil 默认 1.0）。
+    var inkWashIntensity: Double? = nil
+    /// v38.9.8 天象粒子视觉强度（0.2...1.5；nil 默认 1.0）。
+    var weatherIntensity: Double? = nil
+    /// v38.9.8 雨雪炎热天象粒子开关（nil 默认 true）。
+    var showRainSnowHeat: Bool? = nil
+    /// v38.9.8 战火与硝烟动效（nil 默认 true）。
+    var showWarSmoke: Bool? = nil
+    /// v38.9.8 攻城与烧城动效（nil 默认 true）。
+    var showSiegeBurn: Bool? = nil
+    /// v38.9.8 港口封锁与占港动效（nil 默认 true）。
+    var showPortBlockadeFX: Bool? = nil
+    /// v38.9.8 军团阵亡与沉船动效（nil 默认 true）。
+    var showDeathFX: Bool? = nil
+    /// v38.9.8 空军航线模式（off 关闭 / contrail 仅尾迹 / full 完整航圈；nil 默认 contrail）。
+    var airRouteMode: String? = nil
+
+    static func detectVisualPreset(display d: DisplaySettings, play p: PlaySettings) -> String {
+        let reduced = d.reducedMapFX ?? false
+        let hill = d.hillshadeDepth ?? 1.0
+        let wInt = d.weatherIntensity ?? 1.0
+        let ambient = d.ambientMapFX ?? true
+        let battle = d.battleAnimations ?? true
+        let cloud = d.cloudShadows ?? true
+        let bathy = d.bathymetryLines ?? true
+        let legend = d.legendDensity ?? "standard"
+        if reduced && !battle && !ambient && p.preset == "cool" { return "saver" }
+        if !reduced && !d.provinceLines && legend == "minimal" && !cloud && abs(d.colorDensity - 0.78) < 0.03 { return "minimal" }
+        if !reduced && battle && ambient && cloud && bathy && abs(hill - 1.3) < 0.06 && abs(wInt - 1.2) < 0.06 && (d.airRouteMode ?? "contrail") == "full" { return "epic" }
+        if !reduced && battle && ambient && cloud && bathy && abs(hill - 1.0) < 0.06 && abs(wInt - 1.0) < 0.06 && legend == "standard" && d.provinceLines && abs(d.colorDensity - 0.86) < 0.03 { return "balanced" }
+        return "custom"
+    }
+
+    static func applyVisualPreset(_ preset: String, to d: inout DisplaySettings, play p: inout PlaySettings) {
+        switch preset {
+        case "minimal":
+            d.reducedMapFX = false
+            d.borders = true
+            d.provinceLines = false
+            d.seaRoutes = false
+            d.gridLines = false
+            d.cityIcons = true
+            d.vegetation = true
+            d.parchment = true
+            d.scrollMount = true
+            d.darkEdges = true
+            d.lighting = true
+            d.hillshadeDepth = 0.8
+            d.bathymetryLines = true
+            d.cloudShadows = false
+            d.borderWidthScale = 0.9
+            d.borderHaloStrength = 0.7
+            d.colorDensity = 0.78
+            d.mapDetail = false
+            d.battleGround = true
+            d.inkWashIntensity = 0.8
+            d.battleAnimations = true
+            d.ambientMapFX = false
+            d.showRainSnowHeat = false
+            d.showWarSmoke = false
+            d.showSiegeBurn = true
+            d.showPortBlockadeFX = true
+            d.showDeathFX = true
+            d.airRouteMode = "off"
+            d.gapBadgeStyle = "chevron"
+            d.legendDensity = "minimal"
+        case "epic":
+            d.reducedMapFX = false
+            d.borders = true
+            d.provinceLines = true
+            d.seaRoutes = true
+            d.cityIcons = true
+            d.cityNames = true
+            d.vegetation = true
+            d.parchment = true
+            d.scrollMount = true
+            d.darkEdges = true
+            d.lighting = true
+            d.hillshadeDepth = 1.3
+            d.bathymetryLines = true
+            d.cloudShadows = true
+            d.borderWidthScale = 1.1
+            d.borderHaloStrength = 1.2
+            d.colorDensity = 0.86
+            d.mapDetail = true
+            d.battleGround = true
+            d.inkWashIntensity = 1.1
+            d.battleAnimations = true
+            d.ambientMapFX = true
+            d.showRainSnowHeat = true
+            d.weatherIntensity = 1.2
+            d.showWarSmoke = true
+            d.showSiegeBurn = true
+            d.showPortBlockadeFX = true
+            d.showDeathFX = true
+            d.airRouteMode = "full"
+            d.gapBadgeStyle = "zoom"
+            d.legendDensity = "detailed"
+            p.preset = "smooth"
+        case "saver":
+            d.reducedMapFX = true
+            d.battleAnimations = false
+            d.ambientMapFX = false
+            d.showRainSnowHeat = false
+            d.cloudShadows = false
+            d.showWarSmoke = false
+            d.showSiegeBurn = false
+            d.showPortBlockadeFX = false
+            d.showDeathFX = false
+            d.airRouteMode = "off"
+            d.lighting = false
+            d.mapDetail = false
+            p.preset = "cool"
+        default: // "balanced"
+            d.reducedMapFX = false
+            d.borders = true
+            d.provinceLines = true
+            d.seaRoutes = true
+            d.gridLines = false
+            d.cityIcons = true
+            d.cityNames = true
+            d.vegetation = true
+            d.parchment = true
+            d.scrollMount = true
+            d.darkEdges = true
+            d.lighting = true
+            d.hillshadeDepth = 1.0
+            d.bathymetryLines = true
+            d.cloudShadows = true
+            d.borderWidthScale = 1.0
+            d.borderHaloStrength = 1.0
+            d.colorDensity = 0.86
+            d.mapDetail = true
+            d.battleGround = true
+            d.inkWashIntensity = 1.0
+            d.battleAnimations = true
+            d.ambientMapFX = true
+            d.showRainSnowHeat = true
+            d.weatherIntensity = 1.0
+            d.showWarSmoke = true
+            d.showSiegeBurn = true
+            d.showPortBlockadeFX = true
+            d.showDeathFX = true
+            d.airRouteMode = "contrail"
+            d.gapBadgeStyle = "zoom"
+            d.legendDensity = "standard"
+            p.preset = "balanced"
+        }
+    }
     static let key = "displaySettings.v4"
     static func load() -> DisplaySettings {
         if let data = UserDefaults.standard.data(forKey: key), var v = try? JSONDecoder().decode(DisplaySettings.self, from: data) {
@@ -446,14 +605,16 @@ struct PlaySettings: Codable, Equatable {
     var showScrollPlacard = false
     var showReplayPlacard = true
     var directorCruise = false
-    var showHeralds = false
+    var showHeralds = true
+    /// v38.9.8 双轨顶部事件样式：dual（32pt简报+重大御卷）/ ticker（仅简报）/ major（仅重大御卷）/ off（关闭）。
+    var heraldStyle = "dual"
     var showBattleFloats = true
     var seaWaves = false
     /// v24.0.0：默认关闭「打开面板自动暂停」，避免查看州郡/军队/国家或地图微操时反复意外停表。
     var pauseOnSheet = false
     static let key = "playSettings.v1"
     init() {}
-    private enum Keys: String, CodingKey { case showArmies, showTroopBars, warArrows, iconScale, highFrameRate, mapFPS, marchFPS, effectFPS, renderScale, simLoad, autoCool, introCamera, easeReveal, autosave, pauseOnNews, showTacticalPill, showScrollPlacard, showReplayPlacard, directorCruise, showHeralds, showBattleFloats, seaWaves, pauseOnSheet }
+    private enum Keys: String, CodingKey { case showArmies, showTroopBars, warArrows, iconScale, highFrameRate, mapFPS, marchFPS, effectFPS, renderScale, simLoad, autoCool, introCamera, easeReveal, autosave, pauseOnNews, showTacticalPill, showScrollPlacard, showReplayPlacard, directorCruise, showHeralds, heraldStyle, showBattleFloats, seaWaves, pauseOnSheet }
     // Every field is optional in a stored setting: older versions saved fewer (and a 高帧率 switch).
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -475,7 +636,8 @@ struct PlaySettings: Codable, Equatable {
         showScrollPlacard = false
         showReplayPlacard = try c.decodeIfPresent(Bool.self, forKey: .showReplayPlacard) ?? true
         directorCruise = try c.decodeIfPresent(Bool.self, forKey: .directorCruise) ?? false
-        showHeralds = try c.decodeIfPresent(Bool.self, forKey: .showHeralds) ?? false
+        showHeralds = try c.decodeIfPresent(Bool.self, forKey: .showHeralds) ?? true
+        heraldStyle = try c.decodeIfPresent(String.self, forKey: .heraldStyle) ?? "dual"
         showBattleFloats = try c.decodeIfPresent(Bool.self, forKey: .showBattleFloats) ?? true
         seaWaves = try c.decodeIfPresent(Bool.self, forKey: .seaWaves) ?? false
         pauseOnSheet = try c.decodeIfPresent(Bool.self, forKey: .pauseOnSheet) ?? false
@@ -489,7 +651,7 @@ struct PlaySettings: Codable, Equatable {
         try c.encode(autosave, forKey: .autosave); try c.encode(pauseOnNews, forKey: .pauseOnNews)
         try c.encode(showTacticalPill, forKey: .showTacticalPill); try c.encode(showScrollPlacard, forKey: .showScrollPlacard)
         try c.encode(showReplayPlacard, forKey: .showReplayPlacard); try c.encode(directorCruise, forKey: .directorCruise)
-        try c.encode(showHeralds, forKey: .showHeralds)
+        try c.encode(showHeralds, forKey: .showHeralds); try c.encode(heraldStyle, forKey: .heraldStyle)
         try c.encode(showBattleFloats, forKey: .showBattleFloats); try c.encode(seaWaves, forKey: .seaWaves)
         try c.encode(pauseOnSheet, forKey: .pauseOnSheet)
     }
@@ -509,8 +671,13 @@ struct PlaySettings: Codable, Equatable {
     }
     static func load() -> PlaySettings {
         guard let data = UserDefaults.standard.data(forKey: key), var v = try? JSONDecoder().decode(PlaySettings.self, from: data) else { return PlaySettings() }
-        // v11.0.0 强制关闭旧版顶部横幅/跑马灯，彻底净化主屏视野
-        v.showHeralds = false
+        // v38.9.8 一次性迁移：解除旧版强制关闭硬编码，恢复双轨顶部事件传报（此后完全尊重玩家手动开关）。
+        if !UserDefaults.standard.bool(forKey: "playSettings.restoreHeralds3898") {
+            UserDefaults.standard.set(true, forKey: "playSettings.restoreHeralds3898")
+            v.showHeralds = true
+            v.heraldStyle = "dual"
+            v.save()
+        }
         return v
     }
     func save() { if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: Self.key) } }
@@ -2231,6 +2398,10 @@ struct MapView: UIViewRepresentable {
             }
             mtk?.isUserInteractionEnabled = controller.interactive
             effects.gapBadgeStyle = controller.display.gapBadgeStyle ?? "zoom"
+            effects.showWarSmoke = controller.display.showWarSmoke ?? true
+            effects.showSiegeBurn = controller.display.showSiegeBurn ?? true
+            effects.showPortBlockadeFX = controller.display.showPortBlockadeFX ?? true
+            effects.showDeathFX = controller.display.showDeathFX ?? true
             if !controller.interactive {
                 panning = false
                 pinching = false
@@ -2346,12 +2517,14 @@ struct MapView: UIViewRepresentable {
                 shownAirRevision = controller.airRevision
                 shownAirSelected = controller.selectedProvince
                 shownAirViewKey = controller.viewKey
-                let emphasizeAir = (controller.viewKey == "military" || controller.viewKey == "air")
+                let airMode = controller.display.airRouteMode ?? "contrail"
+                let emphasizeAir = (controller.viewKey == "military" || controller.viewKey == "air") || airMode == "full"
                 renderer?.setAirOverlay(
                     bases: controller.airbases,
                     sorties: controller.airSorties,
                     selectedProvince: controller.selectedProvince,
-                    emphasizeAir: emphasizeAir
+                    emphasizeAir: emphasizeAir,
+                    mode: airMode
                 )
                 if !controller.sheetOpen && !mapFrozenForSheet && renderer?.hasActiveGPUAir == true && controller.simDaysPerSecond > 0.001 {
                     startLink()
@@ -2415,8 +2588,17 @@ struct MapView: UIViewRepresentable {
                 EffectsView.battleAnimations = !red && (controller.display.battleAnimations ?? true) && (!controller.replayLocked || controller.replayShowFX)
                 EffectsView.ambientFX = !red && (controller.display.ambientMapFX ?? true)
                 if !mapFrozenForSheet {
+                    effects.showWarSmoke = controller.display.showWarSmoke ?? true
+                    effects.showSiegeBurn = controller.display.showSiegeBurn ?? true
+                    effects.showPortBlockadeFX = controller.display.showPortBlockadeFX ?? true
+                    effects.showDeathFX = controller.display.showDeathFX ?? true
+                    renderer.setGPUEffects(shownEffects, encircledPoints: controller.encircledPoints, showArrows: shownWarArrows)
+                    let airMode = controller.display.airRouteMode ?? "contrail"
+                    let emphasizeAir = (controller.viewKey == "military" || controller.viewKey == "air") || airMode == "full"
+                    renderer.setAirOverlay(bases: controller.airbases, sorties: controller.airSorties, selectedProvince: controller.selectedProvince, emphasizeAir: emphasizeAir, mode: airMode)
                     effects.set(shownEffects)
                     syncWaves()
+                    syncWeather()
                 }
                 dirty = true
             }

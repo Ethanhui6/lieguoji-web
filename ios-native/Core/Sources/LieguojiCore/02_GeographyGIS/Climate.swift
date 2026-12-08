@@ -437,36 +437,58 @@ public enum Climate {
             }
         }
 
-        // 4. 识别内陆淡水湖与深洼内流咸水湖
+        // 4. v39.0.1 识别内陆淡水湖、狭长裂谷湖与尾闾咸水湖（各向异性河谷优先洪泛，打破 42 格各向同性圆团）
         let densityScale = max(0.75, Double(count) / 20000.0)
         let streamThreshold = 46.0 * densityScale
         var lakeVisited = [Bool](repeating: false, count: count)
         var lakes = [LakeCluster]()
         var endorheicSinkCells = Set<Int>()
-        let minLakeCells = max(5, Int((6.0 * densityScale).rounded()))
-        let maxLakeCells = max(24, Int((42.0 * densityScale).rounded()))
+        let minLakeCells = max(5, Int((5.0 * densityScale).rounded()))
 
-        for i in landCells where depressionDepth[i] >= 3.2 && !lakeVisited[i] && flux[i] >= streamThreshold * 0.45 {
-            var q = [i]
+        for i in landCells where depressionDepth[i] >= 2.8 && !lakeVisited[i] && flux[i] >= streamThreshold * 0.36 && lakes.count < 18 {
+            // 按确定性哈希赋予多样湖泊尺寸档位与裂谷主轴方向：高山小湖 / 盆地中湖 / 罕见大裂谷湖（最高 125*density 格）
+            let seedH = UInt32(truncatingIfNeeded: i &* 2654435761 ^ 0x9E3779B9)
+            let tierRoll = seedH % 10
+            let rawCap: Double = tierRoll == 0 ? 125.0 : (tierRoll <= 3 ? 68.0 : 34.0)
+            let maxLakeCells = max(20, Int((rawCap * densityScale).rounded()))
+            let axisAng = Double(seedH & 0xFF) / 256.0 * Double.pi
+            let axisX = cos(axisAng), axisY = sin(axisAng)
+            let originX = points[i].0, originY = points[i].1
+
+            var q = [Int]()
+            q.reserveCapacity(min(maxLakeCells, 160))
+            var frontier: [(cell: Int, score: Double)] = [(i, 0.0)]
             lakeVisited[i] = true
-            var head = 0
             var maxDepth = depressionDepth[i]
             var outlet: Int? = nil
             var bestOutletFlux = -1.0
-            while head < q.count && q.count < maxLakeCells {
-                let u = q[head]; head += 1
+            while !frontier.isEmpty && q.count < maxLakeCells {
+                // 优先淹没更深且顺着河谷/裂谷轴线延伸的洼地（小前沿直接线性选优，确定性零抖动）
+                var bestIdx = 0
+                for fi in 1..<frontier.count where frontier[fi].score < frontier[bestIdx].score {
+                    bestIdx = fi
+                }
+                let u = frontier.remove(at: bestIdx).cell
+                q.append(u)
                 if depressionDepth[u] > maxDepth { maxDepth = depressionDepth[u] }
                 for nb in neighbors[u] where nb < count && elevations[nb] >= 20 {
-                    if depressionDepth[nb] >= 1.8 && !lakeVisited[nb] {
+                    let nbDep = depressionDepth[nb]
+                    if nbDep >= 1.35 && !lakeVisited[nb] {
                         lakeVisited[nb] = true
-                        q.append(nb)
-                    } else if depressionDepth[nb] < 1.8 && filled[nb] <= filled[u] + 0.02 && flux[u] > bestOutletFlux {
+                        let dx = points[nb].0 - originX, dy = points[nb].1 - originY
+                        let along = abs(dx * axisX + dy * axisY)
+                        let cross = abs(-dx * axisY + dy * axisX)
+                        // 沿主轴阻力低、横切阻力高 + 优先低洼深谷 + 保留偶发高丘作天然湖心岛
+                        let jitter = Double((UInt32(truncatingIfNeeded: nb &* 2246822519) >> 16) & 0xFF) / 255.0
+                        let sc = Double(elevations[nb]) * 0.55 - nbDep * 1.45 + cross * 0.24 + along * 0.06 + jitter * 1.6
+                        frontier.append((nb, sc))
+                    } else if nbDep < 1.35 && filled[nb] <= filled[u] + 0.02 && flux[u] > bestOutletFlux {
                         bestOutletFlux = flux[u]
                         outlet = nb
                     }
                 }
             }
-            if q.count >= minLakeCells && lakes.count < 12 {
+            if q.count >= minLakeCells {
                 var sx = 0.0, sy = 0.0
                 for c in q { sx += points[c].0; sy += points[c].1 }
                 let cx = sx / Double(q.count), cy = sy / Double(q.count)
@@ -475,7 +497,7 @@ public enum Climate {
                     let d = hypot(points[c].0 - cx, points[c].1 - cy)
                     if d > maxR { maxR = d }
                 }
-                let avgPrecip = q.reduce(0.0) { $0 + ( $1 < precipCount ? Double(precipitation[$1]) : 10.0 ) } / Double(q.count)
+                let avgPrecip = q.reduce(0.0) { $0 + ($1 < precipCount ? Double(precipitation[$1]) : 10.0) } / Double(q.count)
                 let isSalt = (maxDepth >= 7.5 && avgPrecip < 12.0) || outlet == nil
                 let lake = LakeCluster(id: lakes.count + 1, cells: q, center: (cx, cy), radius: maxR, isSalt: isSalt, outletCell: isSalt ? nil : outlet)
                 lakes.append(lake)

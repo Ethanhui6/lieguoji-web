@@ -235,6 +235,8 @@ public enum Regions {
         var anchorIdx: Int = -1
         var anchorPriority: Int = 0
         var adminRegionHash: UInt32 = 0
+        /// v39.0.1 真实地级市/省州行政多边形 ID（来自 `admin_atlas_v1.lga1`，0 表示无标注）
+        var adminUnitId: UInt16 = 0
     }
     struct Entry { let a: Int, b: Int, ar: Int, br: Int, cost: Double }
     struct Queue {
@@ -342,6 +344,7 @@ public enum Regions {
         historicalRegion: HistoricalRegion? = nil,
         popDensity: [UInt8]? = nil,
         authoredAnchors: [AuthoredProvinceTopology.AuthoredProvinceAnchor] = [],
+        adminUnitIds: [UInt16]? = nil,
         cancelFlag: CancellationFlag? = nil
     ) -> (regions: [Region], owners: [Int], faces: [Face], anchoredNames: [String?])? {
         let faces = landFaces(d, elevations, cancelFlag: cancelFlag)
@@ -685,17 +688,46 @@ public enum Regions {
             return best
         }
 
-        var clusters = faces.enumerated().map { i, f -> Cluster in
+        // v39.0.1：为每个陆地三角面按 3 个源顶点的真实行政区划 ID 栈投票（零堆分配），使州界贴合真实城市/州县轮廓
+        var faceUnitId = [UInt16](repeating: 0, count: faces.count)
+        if let adminUnitIds, !adminUnitIds.isEmpty {
+            let uLimit = adminUnitIds.count
+            for fi in faces.indices {
+                let src = faces[fi].source
+                var u0: UInt16 = 0, c0 = 0
+                var u1: UInt16 = 0, c1 = 0
+                var u2: UInt16 = 0, c2 = 0
+                for v in src where v >= 0 && v < uLimit {
+                    let uid = adminUnitIds[v]
+                    if uid == 0 { continue }
+                    if u0 == 0 || u0 == uid { u0 = uid; c0 += 1 }
+                    else if u1 == 0 || u1 == uid { u1 = uid; c1 += 1 }
+                    else if u2 == 0 || u2 == uid { u2 = uid; c2 += 1 }
+                }
+                if c0 > 0 {
+                    var best = u0, bestC = c0
+                    if c1 > bestC { best = u1; bestC = c1 }
+                    if c2 > bestC { best = u2 }
+                    faceUnitId[fi] = best
+                }
+            }
+        }
+
+        var clusters = [Cluster]()
+        clusters.reserveCapacity(faces.count)
+        for i in faces.indices {
+            let f = faces[i]
             let p = middle(f.ring)
             var cl = Cluster(
                 ring: f.ring, area: faceAreas[i], effArea: faceEffAreas[i],
                 x: p.0, y: p.1, height: f.height, members: [i],
                 anchorIdx: faceAnchorIdx[i],
                 anchorPriority: faceAnchorPri[i],
-                adminRegionHash: faceRegionHash[i]
+                adminRegionHash: faceRegionHash[i],
+                adminUnitId: faceUnitId[i]
             )
             if faceOwner[i] < 0 { cl.live = false }
-            return cl
+            clusters.append(cl)
         }
         let clusterOwner = faceOwner
         var liveCount = nationFaceCount
@@ -754,7 +786,9 @@ public enum Regions {
                 anchorPenalty = 1.0
             }
             let regionPenalty: Double = (x.adminRegionHash != 0 && y.adminRegionHash != 0 && x.adminRegionHash != y.adminRegionHash) ? 2.8 : 1.0
-            let cost = ward * neck * border.resistance / max(border.length, 1e-9) * (1 + r * r) * smallFactor * anchorPenalty * regionPenalty
+            // v39.0.1 真实城郡/省州轮廓强吸附：同城同县优先聚合成完整真实多边形，跨真实行政界施加 12.5× 合并阻力
+            let unitPenalty: Double = (x.adminUnitId != 0 && y.adminUnitId != 0 && x.adminUnitId != y.adminUnitId) ? 12.5 : 1.0
+            let cost = ward * neck * border.resistance / max(border.length, 1e-9) * (1 + r * r) * smallFactor * anchorPenalty * regionPenalty * unitPenalty
             heap.push(Entry(a: a, b: b, ar: x.revision, br: y.revision, cost: cost))
         }
 
@@ -786,6 +820,7 @@ public enum Regions {
             let aAncIdx = clusters[ia].anchorIdx, bAncIdx = clusters[ib].anchorIdx
             let aAncPri = clusters[ia].anchorPriority, bAncPri = clusters[ib].anchorPriority
             let aRegHash = clusters[ia].adminRegionHash, bRegHash = clusters[ib].adminRegionHash
+            let aUnitId = clusters[ia].adminUnitId, bUnitId = clusters[ib].adminUnitId
             var bMembers = [Int]()
             swap(&bMembers, &clusters[ib].members)
             var bAdj = Adjacency()
@@ -809,6 +844,11 @@ public enum Regions {
                 if bRegHash != 0 { clusters[ia].adminRegionHash = bRegHash }
             } else if aRegHash == 0 && bRegHash != 0 {
                 clusters[ia].adminRegionHash = bRegHash
+            }
+            if aUnitId == 0 {
+                clusters[ia].adminUnitId = bUnitId
+            } else if bUnitId != 0 && bArea > aArea && bAncPri >= aAncPri {
+                clusters[ia].adminUnitId = bUnitId
             }
             clusters[ia].revision += 1
             liveCount[owner, default: 1] -= 1

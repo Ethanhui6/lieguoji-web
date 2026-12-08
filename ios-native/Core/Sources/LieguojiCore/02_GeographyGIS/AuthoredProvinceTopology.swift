@@ -456,28 +456,27 @@ public enum AuthoredProvinceTopology {
     ) -> Int {
         let hardAnchorCount = scenario.nations.count + scenario.nations.reduce(0) { $0 + $1.anchors.count }
             + (supplementalStrategicHubs[scenario.id]?.count ?? 0)
-        // 目标单州平均陆地格数：20K 下战区精细到 ~18–24 格/州，60K 下 ~34–46 格/州，120K 下 ~54–72 格/州
+        // v39.0.1：提高 20K 离线底图的城郡细粒度（约 15–18 格/州），配合 LGA1 真实城郡边界让主要城市独立成州；60K/120K 保持流畅且严守 700MB 内存红线
         let baseCellsPerProv: Double
         switch scenario.region {
         case .japanDetail, .huaxia:
-            baseCellsPerProv = meshPoints > 80_000 ? 52.0 : (meshPoints > 25_000 ? 34.0 : 19.0)
+            baseCellsPerProv = meshPoints > 80_000 ? 50.0 : (meshPoints > 25_000 ? 32.0 : 15.5)
         case .europe, .china, .mediterranean, .eastAsiaJapan:
-            baseCellsPerProv = meshPoints > 80_000 ? 58.0 : (meshPoints > 25_000 ? 38.0 : 21.0)
+            baseCellsPerProv = meshPoints > 80_000 ? 56.0 : (meshPoints > 25_000 ? 36.0 : 17.0)
         case .world, .custom:
-            baseCellsPerProv = meshPoints > 80_000 ? 64.0 : (meshPoints > 25_000 ? 42.0 : 22.0)
+            baseCellsPerProv = meshPoints > 80_000 ? 62.0 : (meshPoints > 25_000 ? 40.0 : 18.5)
         }
         let scale = granularity.densityScale
-        let cellsPerProv = max(8.0, baseCellsPerProv / scale)
+        let cellsPerProv = max(7.0, baseCellsPerProv / scale)
         let naturalFromLand = Int((Double(max(120, playableLandCells)) / cellsPerProv).rounded())
         let authoredFloor = max(scenario.nations.count * 2, max(scenario.provinceCount, hardAnchorCount + scenario.nations.count * 2))
-        let tierScale: Double = meshPoints > 80_000 ? 2.2 : (meshPoints > 25_000 ? 1.55 : 1.0)
+        let tierScale: Double = meshPoints > 80_000 ? 2.2 : (meshPoints > 25_000 ? 1.6 : 1.08)
         let authoredScaled = Int((Double(authoredFloor) * tierScale * scale).rounded())
-        // v38.5.7 移动端流畅天花板：将 120K 自动划州收束至健康平滑区间（标准/精细 ≤1,800、极细 ≤2,200），避免默认塞入 3,600 州拖垮帧率
         let meshCap: Int
         if granularity == .ultraFine {
-            meshCap = meshPoints > 80_000 ? 2200 : (meshPoints > 25_000 ? 1400 : 640)
+            meshCap = meshPoints > 80_000 ? 2400 : (meshPoints > 25_000 ? 1550 : 680)
         } else {
-            meshCap = meshPoints > 80_000 ? 1800 : (meshPoints > 25_000 ? 1100 : 520)
+            meshCap = meshPoints > 80_000 ? 1850 : (meshPoints > 25_000 ? 1200 : 560)
         }
         let minCellsPerProv = (granularity == .ultraFine) ? 6 : 8
         // 取自然地理细分数与剧本基线的较高值，并严格限制在当前网格的健康几何上限内（每州 >= 6–8 格）

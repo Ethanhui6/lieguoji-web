@@ -165,11 +165,11 @@ public enum HistoricalGeography {
         case .japanDetail:
             (maxRiverSR, maxLakeSR) = forThumbnail ? (9, 8) : (10, 9)
         case .huaxia:
-            (maxRiverSR, maxLakeSR) = forThumbnail ? (7, 7) : (9, 8)
+            (maxRiverSR, maxLakeSR) = forThumbnail ? (8, 8) : (10, 9)
         case .china, .europe, .mediterranean, .eastAsiaJapan:
-            (maxRiverSR, maxLakeSR) = forThumbnail ? (6, 6) : (8, 7)
+            (maxRiverSR, maxLakeSR) = forThumbnail ? (7, 7) : (9, 8)
         case .world:
-            (maxRiverSR, maxLakeSR) = forThumbnail ? (4, 3) : (5, 4)
+            (maxRiverSR, maxLakeSR) = forThumbnail ? (5, 4) : (6, 6)
         case .custom:
             return ([], [])
         }

@@ -121,7 +121,8 @@ function main() {
     const isIntermittent = fcla.toLowerCase().includes('intermittent') ? 1 : 0;
     const isDelta = String(props.name || '').toLowerCase().includes('delta') ? 2 : 0;
     const flags = isIntermittent | isDelta;
-    const eps = sr <= 3 ? 0.012 : (sr <= 6 ? 0.018 : 0.028);
+    // v39.0.1 高精度 1:10m 水系精简：主干流 ~650m、一级支流 ~1.1km，保留真实河曲与湖岸细节
+    const eps = sr <= 3 ? 0.006 : (sr <= 6 ? 0.010 : 0.016);
     const geom = f.geometry;
     const lines = geom?.type === 'LineString'
       ? [geom.coordinates]
@@ -166,7 +167,7 @@ function main() {
     // 跳过极地冰架/干涸盐滩，保留真实湖泊与水库
     if (fcla.includes('playa') || fcla.includes('alkaline')) continue;
     const sr = Math.max(0, Math.min(9, Math.round(Number(props.scalerank ?? 8))));
-    const eps = sr <= 2 ? 0.015 : (sr <= 5 ? 0.022 : 0.032);
+    const eps = sr <= 2 ? 0.006 : (sr <= 5 ? 0.010 : 0.015);
     const flags = fcla.includes('reservoir') ? 1 : 0;
     const geom = f.geometry;
     const rings = geom?.type === 'Polygon'
@@ -186,8 +187,8 @@ function main() {
       if (qpts.length < 3 || qpts.length > 4096) continue;
       const area = signedArea(qpts);
       const absAreaDeg2 = Math.abs(area) / (QUANT * QUANT);
-      // 跳过微不可见的极小池塘 (< 0.008 deg² ≈ 80 km²) 与里海级超大海盆（里海/黑海已由 basemaps.bin 真实海面网格呈现）
-      if (absAreaDeg2 < 0.008) continue;
+      // v39.0.1 保留 down to 0.0028 deg² (~28 km²) 的中型真实湖泊（覆盖洱海/滇池/巢湖/洪泽湖/琵琶湖/日内瓦湖/科莫湖等），拒绝漏湖与简化成圆
+      if (absAreaDeg2 < 0.0028) continue;
       if (absAreaDeg2 > 22.0) continue; // Caspian Sea (~37 deg²) already sculpted in DEM ocean cells
       // 统一 CCW 绕序便于耳切三角化
       if (area < 0) qpts.reverse();

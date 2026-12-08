@@ -563,10 +563,15 @@ public enum HistoricalBasemaps {
                 store.mergeScenarios(parsed)
             }
         }
-        // v38.8.8：加载 Natural Earth 1:10M 实测水系与湖泊多边形二进制包（1,860 条河流 + 1,021 个真实湖泊，离线毫秒瞬载）
+        // v38.8.8 / v39.0.1：加载 Natural Earth 1:10M 实测水系与湖泊多边形二进制包（1,860 条河流 + 1,191 个真实有机湖泊）
         let hydroURL = dirURL.appendingPathComponent("ne10m_hydro.bin")
         if FileManager.default.fileExists(atPath: hydroURL.path) {
             _ = HistoricalGeography.loadHydroPack(from: hydroURL)
+        }
+        // v39.0.1：注册离线真实城郡/政区轮廓与 1:10m 四阶海洋等深图集（`admin_atlas_v1.lga1`，仅读 ~600B 目录索引，按需懒解压单战区）
+        let adminAtlasURL = dirURL.appendingPathComponent("admin_atlas_v1.lga1")
+        if FileManager.default.fileExists(atPath: adminAtlasURL.path) {
+            _ = AdminContourAtlas.register(url: adminAtlasURL)
         }
         // v38.0.0 Stage D1：支持离线编译器生成的版本化多分辨率 LGG2 二进制 GIS 包（含 SHA-256 校验、战略锚点与海峡通道）
         if let entries = try? FileManager.default.contentsOfDirectory(at: dirURL, includingPropertiesForKeys: nil) {
@@ -1181,11 +1186,13 @@ public enum HistoricalBasemaps {
         if region == .custom {
             return generateCustomCanvasHeights(points: points, width: width, height: height)
         }
-        if let baked = bakedHeights(region: region, expectedCount: points.count) {
+        if var baked = bakedHeights(region: region, expectedCount: points.count) {
+            AdminContourAtlas.applyRealBathymetry(region: region, heights: &baked, points: points, width: width, height: height)
             return baked
         }
         if points.count != 19_928,
-           let upsampled = upsampleHeightsFrom20K(region: region, points: points, width: width, height: height) {
+           var upsampled = upsampleHeightsFrom20K(region: region, points: points, width: width, height: height) {
+            AdminContourAtlas.applyRealBathymetry(region: region, heights: &upsampled, points: points, width: width, height: height)
             return upsampled
         }
         let geom = geometry(for: region)

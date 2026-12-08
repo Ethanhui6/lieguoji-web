@@ -602,64 +602,86 @@ public enum CreationMap {
             }
         }
 
-        // 内陆淡水湖与尾闾咸水湖柔润水带渲染（复用水系着色器自动呈现湖岸柔影）
-        for lake in hydrology.lakes where lake.cells.count >= 4 {
-            let cx = lake.center.0, cy = lake.center.1
-            // 按极角分 16 扇区取外包络半径，生成平滑闭合有机湖面条带
-            let sectors = 16
-            var maxRad = [Double](repeating: max(2.2, lake.radius * 0.45), count: sectors)
+        // v39.0.1 有机真实内陆湖岸线引擎（彻底废除 16 扇区极坐标圆饼包络！）：
+        // 1) 单遍线性扫描共享 Voronoi 边，对每个湖泊格子发出精确凸多边形内三角网（[A,B,C, A,B,C] 湖心无缝哨兵），
+        //    原生支持狭长裂谷湖、分叉峡湾湖、月牙湖与湖心岛屿镂空，零自交零发圆；
+        // 2) 收集全部「湖-陆 / 湖-岛」外/内边界段，经 `chains()` 追踪闭合岸线环 + 1 轮 Chaikin 柔化，输出水墨羽化湖岸带。
+        var lakeOfCell = [Int: Int]()
+        for (li, lake) in hydrology.lakes.enumerated() where lake.cells.count >= 4 {
             for c in lake.cells where c >= 0 && c < g.points.count {
-                let dx = g.points[c].0 - cx, dy = g.points[c].1 - cy
-                let ang = atan2(dy, dx)
-                let norm = ang < 0 ? ang + Double.pi * 2.0 : ang
-                let sec = min(sectors - 1, Int(norm / (Double.pi * 2.0) * Double(sectors)))
-                let r = hypot(dx, dy) + 1.8
-                if r > maxRad[sec] { maxRad[sec] = r }
+                lakeOfCell[c] = li
             }
-            var smoothR = maxRad
-            for s in 0..<sectors {
-                let prev = maxRad[(s + sectors - 1) % sectors]
-                let next = maxRad[(s + 1) % sectors]
-                smoothR[s] = min(22.0, (prev + maxRad[s] * 2.0 + next) * 0.25)
-            }
-            // v38.9.1：使用无缝湖心深水三角哨兵 [A, B, C, A, B, C]（across=0.0）取代旧版径向 quad，
-            // 彻底消除随机/自绘地图湖泊正中镂空与棕褐河岸环；外圈补闭合羽化湖岸带（wrapped 切线 + noTaper 哨兵）。
-            var ring = [(Double, Double)]()
-            ring.reserveCapacity(sectors)
-            var radSum = 0.0
-            for s in 0..<sectors {
-                let ang = Double(s) / Double(sectors) * Double.pi * 2.0
-                let rs = smoothR[s]
-                radSum += rs
-                ring.append((cx + cos(ang) * rs, cy + sin(ang) * rs))
-            }
-            let center = (cx, cy)
-            for s in 0..<sectors {
-                let p0 = ring[s], p1 = ring[(s + 1) % sectors]
-                for p in [center, p0, p1, center, p0, p1] {
-                    out.append(Float(p.0))
-                    out.append(Float(p.1))
+        }
+        if !lakeOfCell.isEmpty {
+            var boundarySegs = [[Segment]](repeating: [], count: hydrology.lakes.count)
+            for k in x.edges.a.indices {
+                let a = x.edges.a[k], b = x.edges.b[k]
+                let la = lakeOfCell[a]
+                let lb = lakeOfCell[b]
+                if la == nil && lb == nil { continue }
+                let s = x.edges.segments[k]
+                let p0 = (s.0, s.1), p1 = (s.2, s.3)
+                if let la {
+                    let ca = g.points[a]
+                    let cross = (p0.0 - ca.0) * (p1.1 - ca.1) - (p0.1 - ca.1) * (p1.0 - ca.0)
+                    let q0 = cross >= 0 ? p0 : p1
+                    let q1 = cross >= 0 ? p1 : p0
+                    for p in [ca, q0, q1, ca, q0, q1] {
+                        out.append(Float(p.0)); out.append(Float(p.1))
+                    }
+                    if lb != la { boundarySegs[la].append(s) }
+                }
+                if let lb {
+                    let cb = g.points[b]
+                    let cross = (p0.0 - cb.0) * (p1.1 - cb.1) - (p0.1 - cb.1) * (p1.0 - cb.0)
+                    let q0 = cross >= 0 ? p0 : p1
+                    let q1 = cross >= 0 ? p1 : p0
+                    for p in [cb, q0, q1, cb, q0, q1] {
+                        out.append(Float(p.0)); out.append(Float(p.1))
+                    }
+                    if la != lb { boundarySegs[lb].append(s) }
                 }
             }
-            let shoreHalfW = max(0.32, min(1.05, (radSum / Double(sectors)) * 0.14))
             let sentinel: Float = -99_999.0
-            for _ in 0..<12 { out.append(sentinel) }
-            var left = [(Double, Double)](), right = [(Double, Double)]()
-            left.reserveCapacity(sectors); right.reserveCapacity(sectors)
-            for s in 0..<sectors {
-                let a = ring[(s + sectors - 1) % sectors]
-                let b = ring[(s + 1) % sectors]
-                let dx = b.0 - a.0, dy = b.1 - a.1
-                let d = max(1e-5, hypot(dx, dy))
-                let nx = -dy / d * shoreHalfW, ny = dx / d * shoreHalfW
-                left.append((ring[s].0 + nx, ring[s].1 + ny))
-                right.append((ring[s].0 - nx, ring[s].1 - ny))
-            }
-            for s in 0..<sectors {
-                let nxt = (s + 1) % sectors
-                for p in [left[s], right[s], left[nxt], right[s], right[nxt], left[nxt]] {
-                    out.append(Float(p.0))
-                    out.append(Float(p.1))
+            for (li, segs) in boundarySegs.enumerated() where segs.count >= 3 {
+                let lake = hydrology.lakes[li]
+                let shoreHalfW = max(0.38, min(1.18, sqrt(max(4.0, Double(lake.cells.count))) * 0.16))
+                let rawRings = Self.chains(segs)
+                for raw in rawRings where raw.count >= 3 {
+                    // 去掉闭合首尾重复点
+                    var base = raw
+                    if base.count > 3, let f = base.first, let l = base.last, hypot(f.0 - l.0, f.1 - l.1) < 1e-4 {
+                        base.removeLast()
+                    }
+                    let m = base.count
+                    guard m >= 3 else { continue }
+                    // 1 轮 Chaikin 闭合柔化（保留真实湾岬与半岛折角，同时消除刚硬六边形棱角）
+                    var ring = [(Double, Double)]()
+                    ring.reserveCapacity(m * 2)
+                    for i in 0..<m {
+                        let a = base[i], b = base[(i + 1) % m]
+                        ring.append((a.0 * 0.75 + b.0 * 0.25, a.1 * 0.75 + b.1 * 0.25))
+                        ring.append((a.0 * 0.25 + b.0 * 0.75, a.1 * 0.25 + b.1 * 0.75))
+                    }
+                    let rn = ring.count
+                    for _ in 0..<12 { out.append(sentinel) }
+                    var left = [(Double, Double)](), right = [(Double, Double)]()
+                    left.reserveCapacity(rn); right.reserveCapacity(rn)
+                    for s in 0..<rn {
+                        let prev = ring[(s + rn - 1) % rn]
+                        let next = ring[(s + 1) % rn]
+                        let dx = next.0 - prev.0, dy = next.1 - prev.1
+                        let d = max(1e-5, hypot(dx, dy))
+                        let nx = -dy / d * shoreHalfW, ny = dx / d * shoreHalfW
+                        left.append((ring[s].0 + nx, ring[s].1 + ny))
+                        right.append((ring[s].0 - nx, ring[s].1 - ny))
+                    }
+                    for s in 0..<rn {
+                        let nxt = (s + 1) % rn
+                        for p in [left[s], right[s], left[nxt], right[s], right[nxt], left[nxt]] {
+                            out.append(Float(p.0)); out.append(Float(p.1))
+                        }
+                    }
                 }
             }
         }

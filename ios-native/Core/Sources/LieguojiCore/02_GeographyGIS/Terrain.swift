@@ -491,17 +491,20 @@ public enum TerrainGenerator {
         Mask 3 0 0 0
         """,
         "inlandSea": """
-        Hill 2 38-50 18-82 10-24
-        Hill 2 38-50 18-82 76-90
-        Hill 2 36-48 10-24 25-75
-        Hill 2 36-48 76-90 25-75
-        Range 1-2 28-40 18-82 12-22
-        Range 1-2 28-40 18-82 78-88
+        Hill 2 38-50 14-86 8-24
+        Hill 2 38-50 14-86 76-92
+        Hill 2 36-48 8-24 24-76
+        Hill 2 36-48 76-92 24-76
+        Hill 2-3 22-34 28-72 30-70
+        Range 1-2 28-40 16-84 12-22
+        Range 1-2 28-40 16-84 78-88
         Multiply 0.72 land 0 0
-        Pit 4-5 52-68 38-62 38-62
-        Trough 2 34-46 34-66 34-66
+        Trough 3-4 44-58 24-76 30-70
+        Trough 2-3 36-48 32-68 22-78
+        Pit 1-2 38-50 28-46 38-62
+        Pit 1-2 38-50 54-72 34-58
         Strait 2 horizontal 0 0
-        Smooth 3 0 0 0
+        Smooth 2 0 0 0
         Mask 3 0 0 0
         """,
         "twinStrait": """

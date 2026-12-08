@@ -688,6 +688,7 @@ public enum NativeCreation {
                     surface: surface,
                     historicalRegion: sc.region, popDensity: gis.popDensity,
                     authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height, targetProvinceCount: cityCount),
+                    adminUnitIds: AdminContourAtlas.sampleAdminUnitIds(region: sc.region, points: doc.points, width: doc.width, height: doc.height)?.unitIds,
                     cancelFlag: cancelFlag
                   ) {
             regions = borderPart.regions
@@ -755,6 +756,7 @@ public enum NativeCreation {
                       surface: surface,
                       historicalRegion: sc.region,
                       authoredAnchors: AuthoredProvinceTopology.projectedAnchors(for: sc, width: doc.width, height: doc.height, targetProvinceCount: cityCount),
+                      adminUnitIds: AdminContourAtlas.sampleAdminUnitIds(region: sc.region, points: doc.points, width: doc.width, height: doc.height)?.unitIds,
                       cancelFlag: cancelFlag
                   ) {
             // v24.0.0：全资料片与工坊历史剧本接入「地貌/山脉/大河/跨海阻隔测地线真实国界 + 无人区(-2) + HoI4级动态细致分州」！

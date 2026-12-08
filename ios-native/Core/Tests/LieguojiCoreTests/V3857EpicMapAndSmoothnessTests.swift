@@ -153,4 +153,69 @@ final class V3857EpicMapAndSmoothnessTests: XCTestCase {
         XCTAssertEqual(ring.stats.consumed, 1)
         XCTAssertNil(ring.readIfNewer(after: consumed.generation))
     }
+
+    /// v38.9.4：CI 真实 120K 热更网格冒烟测试（仅当环境变量 `LGJ_CI_HOTPACK_ROOT` 就绪时执行，本机无大包时 XCTSkip）。
+    func testReal120KHotPackCreationSmokeWhenEnvPresent() throws {
+        guard let rootPath = ProcessInfo.processInfo.environment["LGJ_CI_HOTPACK_ROOT"], !rootPath.isEmpty else {
+            throw XCTSkip("LGJ_CI_HOTPACK_ROOT 未设置，跳过真实 120K 热更网格冒烟测试")
+        }
+        defer { cleanup() }
+        let hotRoot = URL(fileURLWithPath: rootPath, isDirectory: true)
+        XCTAssertTrue(MeshCatalog.isAvailable(.ultra120K, hotPackRoot: hotRoot), "LGJ_CI_HOTPACK_ROOT 缺少完整 120K 网格文件")
+        let res = NativeCreationTests.resources
+        try NativeEngine.loadCatalogs(
+            traits: Data(contentsOf: res.appendingPathComponent("Catalog/traits.json")),
+            nobleCultures: Data(contentsOf: res.appendingPathComponent("Catalog/noble-cultures.json")),
+            cultures: Data(contentsOf: res.appendingPathComponent("World/cultures.json"))
+        )
+        try OpeningGovernment.loadResources(Data(contentsOf: res.appendingPathComponent("Catalog/biome-resources.json")))
+        let atlasDir = res.appendingPathComponent("HistoricalAtlas")
+        HistoricalBasemaps.registerDefaultAtlasDirectory(atlasDir)
+        HistoricalBasemaps.loadAtlasDirectory(atlasDir, forTier: .ultra120K)
+        let hdDir = hotRoot.appendingPathComponent("HDMeshes", isDirectory: true)
+        if FileManager.default.fileExists(atPath: hdDir.path) {
+            HistoricalBasemaps.loadAtlasDirectory(hdDir, forTier: .ultra120K)
+        }
+
+        let loaded = try MeshCatalog.loadInputs(
+            tier: .ultra120K,
+            hotPackRoot: hotRoot,
+            bundleWorldURL: res.appendingPathComponent("World")
+        )
+        XCTAssertEqual(loaded.actualTier, .ultra120K)
+        XCTAssertGreaterThan(loaded.inputs.document.points.count, 80_000)
+
+        let sc = try XCTUnwrap(HistoricalScenarios.scenario(id: "china_1931"))
+        var opt = NativeCreation.Options(seed: "ci-120k-smoke", template: "continents", count: sc.nations.count, cityCount: sc.provinceCount)
+        opt.organicBorders = true
+        opt.realisticGeography = true
+        opt.historicalScenario = sc
+        opt.provinceGranularity = .ultraFine
+
+        var seenStages: [String] = []
+        let built = try NativeCreation.generate(
+            opt,
+            inputs: loaded.inputs,
+            worldId: "smoke-120k",
+            runId: "fms-smoke-120k",
+            climate: CreationClimateConfig(),
+            cancelFlag: nil,
+            topologyProvider: EmptyScenarioTopologyProvider(),
+            deferStaticsEncoding: true,
+            stageProgress: { p in seenStages.append(p.code) }
+        )
+        let dm = try XCTUnwrap(built.directWorldMap)
+        XCTAssertEqual(dm.meta.grid, "120k")
+        XCTAssertGreaterThan(built.cityCount, 200)
+        XCTAssertTrue(seenStages.contains("terrain") && seenStages.contains("partition") && seenStages.contains("travel") && seenStages.contains("forces") && seenStages.contains("layers"))
+        let prepared = try MapLayers.prepare(dm, cancelFlag: nil)
+        XCTAssertFalse(prepared.provinceLines.isEmpty)
+
+        // 验证协作取消立即中断
+        let cf = CancellationFlag()
+        cf.cancel()
+        XCTAssertThrowsError(try NativeCreation.generate(opt, inputs: loaded.inputs, worldId: "smoke-cancel", runId: "fms-cancel", cancelFlag: cf, deferStaticsEncoding: true)) { err in
+            XCTAssertTrue(err is CancellationError)
+        }
+    }
 }

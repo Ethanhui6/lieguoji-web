@@ -1,7 +1,7 @@
 # 《列国纪》Wave 1（v38.9.2–v38.9.4）止血重构设计稿
 
 * **Author:** Ethanhui6
-* **Status:** Proposed（已定稿，待 `/egm-review` 或实施）
+* **Status:** Implemented（Wave 1 已按 `v38.9.2` / `v38.9.3` / `v38.9.4` 三个十进制版本完成实施）
 * **Date:** 2026-12-07
 * **基线版本:** `main @ 4c7c75ce`（`v38.9.1` / Build `290`）
 * **目标版本:** `v38.9.2 – v38.9.4`（Build `291–293`，按 `AGENTS.md` 十进制逐级递增，分 3 个独立可回滚版本交付）

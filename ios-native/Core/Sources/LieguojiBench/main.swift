@@ -1,5 +1,8 @@
 import Foundation
 import LieguojiCore
+#if canImport(Darwin)
+import Darwin
+#endif
 
 /// v20.0.0（M1-01）/ v21.0.0（M2-03）离线确定性性能基准 & 多剧本平衡审计 CLI：
 /// 1. 性能基准模式（默认）：量化 `LieguojiCore` 在真实世界档下的 `ms/day`、状态序列化耗时与分段热点剖析；
@@ -14,7 +17,40 @@ struct BenchConfig {
     var resourcesPath: String? = nil
     var mode: String = "json"
     var auditScenarios: Bool = false
+    var benchCreate: Bool = false
+    var tier: MapResolutionTier = .standard20K
+    var hotpackRoot: String? = nil
+    var granularity: AuthoredProvinceTopology.ProvinceGranularity = .ultraFine
+    var maxRssMB: Int = 0
+    var maxCreateSec: Double = 0
+    var scenariosExplicit: Bool = false
     var scenarioIds: [String] = ["china_1931", "ww2_europe_1939", "sanguo_208", "sengoku_1560"]
+}
+
+func peakMemoryMB() -> Int {
+    #if os(Linux)
+    if let status = try? String(contentsOfFile: "/proc/self/status", encoding: .utf8) {
+        for line in status.split(separator: "\n") where line.hasPrefix("VmHWM:") {
+            let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            if parts.count >= 2, let kb = Int(parts[1]) {
+                return (kb + 511) / 1024
+            }
+        }
+    }
+    return 0
+    #elseif canImport(Darwin)
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size) / 4
+    let kr = withUnsafeMutablePointer(to: &info) { ptr in
+        ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+        }
+    }
+    guard kr == KERN_SUCCESS else { return 0 }
+    return Int(info.phys_footprint / (1024 * 1024))
+    #else
+    return 0
+    #endif
 }
 
 func parseArgs(_ argv: [String]) -> BenchConfig {
@@ -32,8 +68,30 @@ func parseArgs(_ argv: [String]) -> BenchConfig {
             if i + 1 < argv.count { cfg.mode = argv[i + 1]; i += 1 }
         case "--audit-scenarios":
             cfg.auditScenarios = true
+        case "--bench-create":
+            cfg.benchCreate = true
+        case "--tier":
+            if i + 1 < argv.count, let t = MapResolutionTier(rawValue: argv[i + 1].lowercased()) {
+                cfg.tier = t
+                i += 1
+            }
+        case "--hotpack-root":
+            if i + 1 < argv.count { cfg.hotpackRoot = argv[i + 1]; i += 1 }
+        case "--granularity":
+            if i + 1 < argv.count {
+                let raw = argv[i + 1].lowercased()
+                if raw == "standard" { cfg.granularity = .standard }
+                else if raw == "fine" { cfg.granularity = .fine }
+                else if raw == "ultra" || raw == "ultrafine" || raw == "ultra_fine" { cfg.granularity = .ultraFine }
+                i += 1
+            }
+        case "--max-rss-mb":
+            if i + 1 < argv.count, let v = Int(argv[i + 1]) { cfg.maxRssMB = max(0, v); i += 1 }
+        case "--max-create-sec":
+            if i + 1 < argv.count, let v = Double(argv[i + 1]) { cfg.maxCreateSec = max(0, v); i += 1 }
         case "--scenarios":
             if i + 1 < argv.count {
+                cfg.scenariosExplicit = true
                 let raw = argv[i + 1]
                 if raw == "all" {
                     cfg.scenarioIds = HistoricalScenarios.officialScenarios.map(\.id)
@@ -115,6 +173,125 @@ func runScenarioAudit(cfg: BenchConfig, resources: URL) throws {
     }
 }
 
+func runCreateBench(cfg: BenchConfig, resources: URL) throws {
+    try NativeEngine.loadCatalogs(
+        traits: Data(contentsOf: resources.appendingPathComponent("Catalog/traits.json")),
+        nobleCultures: Data(contentsOf: resources.appendingPathComponent("Catalog/noble-cultures.json")),
+        cultures: Data(contentsOf: resources.appendingPathComponent("World/cultures.json"))
+    )
+    try OpeningGovernment.loadResources(Data(contentsOf: resources.appendingPathComponent("Catalog/biome-resources.json")))
+    let atlasDir = resources.appendingPathComponent("HistoricalAtlas")
+    HistoricalBasemaps.registerDefaultAtlasDirectory(atlasDir)
+    HistoricalBasemaps.loadAtlasDirectory(atlasDir, forTier: cfg.tier)
+    let hotpackURL = cfg.hotpackRoot.map { URL(fileURLWithPath: $0, isDirectory: true) }
+    if let hp = hotpackURL {
+        let hdDir = hp.appendingPathComponent("HDMeshes", isDirectory: true)
+        if FileManager.default.fileExists(atPath: hdDir.path) {
+            HistoricalBasemaps.loadAtlasDirectory(hdDir, forTier: cfg.tier)
+        }
+    }
+    let worldDir = resources.appendingPathComponent("World")
+    let tLoad0 = Date()
+    let loaded = try MeshCatalog.loadInputs(tier: cfg.tier, hotPackRoot: hotpackURL, bundleWorldURL: worldDir)
+    let loadMs = Date().timeIntervalSince(tLoad0) * 1000.0
+    if loaded.actualTier != cfg.tier {
+        fputs("LieguojiBench: requested tier '\(cfg.tier.rawValue)' unavailable at hotpack-root '\(cfg.hotpackRoot ?? "<nil>")' (got '\(loaded.actualTier.rawValue)')\n", stderr)
+        exit(1)
+    }
+    let inputs = loaded.inputs
+    print(String(format: "BENCH_CREATE_INPUTS tier=%@ cells=%d loadMs=%.1f peakMB=%d",
+                 cfg.tier.rawValue, inputs.document.points.count, loadMs, peakMemoryMB()))
+
+    var failed = false
+    let scenarios = cfg.scenariosExplicit ? cfg.scenarioIds : ["china_1931", "ww2_europe_1939"]
+
+    func measureCase(label: String, options: NativeCreation.Options) throws {
+        var stageStarts: [(String, Date)] = []
+        let t0 = Date()
+        let world = try NativeCreation.generate(
+            options,
+            inputs: inputs,
+            worldId: "bench-\(label)",
+            runId: "fms-bench-\(label)",
+            climate: CreationClimateConfig(
+                north: options.north,
+                south: options.south,
+                precipitationInput: options.precipitation,
+                temperatureOffset: options.temperatureOffset
+            ),
+            cancelFlag: nil,
+            topologyProvider: EmptyScenarioTopologyProvider(),
+            deferStaticsEncoding: true,
+            stageProgress: { p in stageStarts.append((p.code, Date())) }
+        )
+        let createEnd = Date()
+        let createSec = createEnd.timeIntervalSince(t0)
+        var stageSummary: [String] = []
+        for idx in stageStarts.indices {
+            let nextT = (idx + 1 < stageStarts.count) ? stageStarts[idx + 1].1 : createEnd
+            let ms = nextT.timeIntervalSince(stageStarts[idx].1) * 1000.0
+            stageSummary.append(String(format: "%@=%.0fms", stageStarts[idx].0, ms))
+        }
+        let tPrep0 = Date()
+        if let dm = world.directWorldMap {
+            _ = try MapLayers.prepare(dm, cancelFlag: nil)
+        }
+        let prepMs = Date().timeIntervalSince(tPrep0) * 1000.0
+        let rss = peakMemoryMB()
+        print(String(
+            format: "BENCH_CREATE case=%@ tier=%@ cells=%d provinces=%d grid=%@ createSec=%.3f prepareMs=%.1f peakMB=%d stages=[%@]",
+            label, cfg.tier.rawValue, inputs.document.points.count, world.cityCount,
+            world.directWorldMap?.meta.grid ?? "nil", createSec, prepMs, rss,
+            stageSummary.joined(separator: ",")
+        ))
+        if cfg.maxCreateSec > 0 && createSec > cfg.maxCreateSec {
+            fputs("FAIL: \(label) createSec=\(String(format: "%.3f", createSec))s exceeded limit \(cfg.maxCreateSec)s\n", stderr)
+            failed = true
+        }
+        if cfg.maxRssMB > 0 && rss > cfg.maxRssMB {
+            fputs("FAIL: \(label) peakMB=\(rss)MB exceeded limit \(cfg.maxRssMB)MB\n", stderr)
+            failed = true
+        }
+    }
+
+    for id in scenarios {
+        guard let sc = HistoricalScenarios.scenario(id: id) else {
+            fputs("LieguojiBench: unknown scenario '\(id)'\n", stderr)
+            failed = true
+            continue
+        }
+        var opt = NativeCreation.Options(seed: "ci-bench-\(id)", template: "continents", count: sc.nations.count, cityCount: sc.provinceCount)
+        opt.organicBorders = true
+        opt.realisticGeography = true
+        opt.historicalScenario = sc
+        opt.provinceGranularity = cfg.granularity
+        try measureCase(label: id, options: opt)
+    }
+
+    // 随机架空图代表性压测（120K: 40 国 / 1040 州；60K: 24 国 / 560 州；20K: 12 国 / 160 州）
+    let sandboxNations = cfg.tier == .ultra120K ? 40 : (cfg.tier == .high60K ? 24 : 12)
+    let sandboxProvs = cfg.tier == .ultra120K ? 1040 : (cfg.tier == .high60K ? 560 : 160)
+    var sandboxOpt = NativeCreation.Options(seed: "20261207", template: "continents", count: sandboxNations, cityCount: sandboxProvs)
+    sandboxOpt.organicBorders = true
+    sandboxOpt.realisticGeography = true
+    try measureCase(label: "sandbox_continents", options: sandboxOpt)
+
+    // 协作取消响应校验：预取消后必须毫秒级抛出 CancellationError
+    let cf = CancellationFlag()
+    cf.cancel()
+    let tCancel0 = Date()
+    do {
+        _ = try NativeCreation.generate(sandboxOpt, inputs: inputs, worldId: "cancel", runId: "fms-cancel", cancelFlag: cf, deferStaticsEncoding: true)
+        fputs("FAIL: cancelled generation unexpectedly succeeded\n", stderr)
+        failed = true
+    } catch is CancellationError {
+        let cancelMs = Date().timeIntervalSince(tCancel0) * 1000.0
+        print(String(format: "BENCH_CANCEL tier=%@ abortMs=%.2f", cfg.tier.rawValue, cancelMs))
+    }
+
+    if failed { exit(1) }
+}
+
 func main() {
     let cfg = parseArgs(CommandLine.arguments)
     let defaults = resolveDefaultPaths()
@@ -122,6 +299,10 @@ func main() {
     let worldURL = cfg.worldPath.map { URL(fileURLWithPath: $0) } ?? defaults.world
 
     do {
+        if cfg.benchCreate {
+            try runCreateBench(cfg: cfg, resources: resources)
+            return
+        }
         if cfg.auditScenarios {
             try runScenarioAudit(cfg: cfg, resources: resources)
             return

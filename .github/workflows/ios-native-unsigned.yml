@@ -14,33 +14,70 @@ on:
         description: 'Build Windows remote server'
         type: boolean
         default: false
+      simulator_class:
+        description: 'iOS Simulator device class for screenshot tour'
+        type: choice
+        default: 'pro'
+        options:
+          - 'pro'
+          - 'pro-max'
   push:
     branches: ['main', 'claude/native-*']
     paths:
       - 'ios-native/**'
+      - 'scripts/**'
+      - 'asset-pipeline/**'
       - '.github/workflows/ios-native-unsigned.yml'
   pull_request:
     paths:
       - 'ios-native/**'
+      - 'scripts/**'
+      - 'asset-pipeline/**'
       - '.github/workflows/ios-native-unsigned.yml'
 permissions:
   contents: write
 jobs:
   quality-gates:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node scripts/check-quality-gates.mjs
+      - run: node scripts/check-quality-gates.mjs --strict-colors
+      - run: node --test scripts/check-native-tour.test.mjs
+      - run: node --test asset-pipeline/*.test.mjs
       - run: node scripts/secret-scan.mjs
-  core-linux:
+  fetch-120k-meshes:
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.run_tests)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/cache@v4
+        with:
+          path: .ci-cache/hotpack-120k
+          key: hotpack-120k-${{ hashFiles('server-deploy/platform/hotpack-v7-manifest.json') }}
+      - name: Fetch and verify official 120K hotpack meshes (SHA-256)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/fetch-ci-120k-meshes.mjs --out .ci-cache/hotpack-120k
+  core-linux:
+    needs: [fetch-120k-meshes]
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.run_tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
     container: swift:5.10
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .ci-cache/hotpack-120k
+          key: hotpack-120k-${{ hashFiles('server-deploy/platform/hotpack-v7-manifest.json') }}
       - uses: actions/cache@v4
         with:
           path: ios-native/Core/.build
@@ -48,10 +85,14 @@ jobs:
           restore-keys: |
             core-linux-swift510-
       # Optimized build: the golden tests replay large run states through the JS model.
-      - run: swift test -c release -Xswiftc -enable-testing --package-path ios-native/Core
+      - name: Run Swift Core tests (incl. gated real 120K smoke)
+        env:
+          LGJ_CI_HOTPACK_ROOT: ${{ github.workspace }}/.ci-cache/hotpack-120k
+        run: swift test -c release -Xswiftc -enable-testing --package-path ios-native/Core
       - run: swift build -c release --product LieguojiServer --package-path ios-native/Core
       - run: swift build -c release --product LieguojiBench --package-path ios-native/Core
       - run: ios-native/Core/.build/release/LieguojiBench --days 60 --mode native
+      - run: ios-native/Core/.build/release/LieguojiBench --bench-create --tier 120k --hotpack-root .ci-cache/hotpack-120k --scenarios china_1931,ww2_europe_1939 --max-rss-mb 700 --max-create-sec 30
       - run: ios-native/Core/.build/release/LieguojiBench --audit-scenarios --days 90 --scenarios china_1931,ww2_europe_1939,sanguo_208,sengoku_1560,rome_218bce,ming_qing_1644
   # 远程计算服务器 for Windows: only built on manual workflow_dispatch when requested.
   server-windows:
@@ -230,7 +271,8 @@ jobs:
         run: |
           set -x
           APP=$(find ios-native/build/sim/Build/Products -name '*.app' -maxdepth 2 | head -1)
-          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];c=[x for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')];p=[x for x in c if 'Pro' in x['name'] and 'Max' not in x['name']];print((p or c)[-1]['udid'])")
+          SIM_CLASS="${{ inputs.simulator_class || 'pro' }}"
+          UDID=$(SIM_CLASS="$SIM_CLASS" xcrun simctl list devices available -j | python3 -c "import json,os,sys;cls=os.environ.get('SIM_CLASS','pro');d=json.load(sys.stdin)['devices'];c=[x for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')];p=[x for x in c if ('Pro Max' in x['name'] if cls=='pro-max' else ('Pro' in x['name'] and 'Max' not in x['name']))];print((p or c)[-1]['udid'])")
           xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$APP"
           DATA=$(xcrun simctl get_app_container "$UDID" com.lieguoji.native data)
@@ -293,7 +335,7 @@ jobs:
           done
           xcrun simctl io "$UDID" screenshot shots/zz-last.png || true
           [ "$finished" = 1 ] && printf '{"finished":true}\n' > shots/tour-status.json || printf '{"finished":false}\n' > shots/tour-status.json
-          for name in founding-time.json wash-demo.json name-stability.json name-placement.json color-contrast.json map-unrolled.json advance-ownership.json ci-control-world.lgj ci-control-tuning.json panel-profile.json ci-panel-world.lgj war-rule-settings.json; do
+          for name in founding-time.json loading-chrome.json wash-demo.json name-stability.json name-placement.json color-contrast.json map-unrolled.json advance-ownership.json ci-control-world.lgj ci-control-tuning.json panel-profile.json ci-panel-world.lgj war-rule-settings.json; do
             [ ! -f "$DATA/Documents/$name" ] || cp "$DATA/Documents/$name" shots/
           done
           node scripts/check-native-tour.mjs shots || {

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import CryptoKit
 import Darwin
 import LieguojiCore
@@ -95,7 +96,14 @@ enum ShotTour {
         await wait(0.4)
         var options = GameModel.NewWorld()
         options.seed = "20261101"; options.nations = 12; options.provinces = "140"; options.relations = "war"
-        await timeWebFounding(model, options)
+        // v38.9.4：拍摄真实加载页右上角「返回标题」安全区与 44×44pt 触控热区几何探针（并移除 WKWebView 对照建图）
+        showLoadingChrome = true
+        lastLoadingButtonFrame = .zero
+        model.prepareLaunch(for: options)
+        await wait(0.6)
+        await shoot("02-loading-chrome")
+        writeLoadingChromeTelemetry()
+        showLoadingChrome = false
         // 02-founding and 02b-rise are taken inside the rise itself, while those lines are on screen.
         let previousDamage = NewWorldWarRules.values["damage"] ?? 100
         NewWorldWarRules.set("damage", to: 175)
@@ -103,28 +111,33 @@ enum ShotTour {
         await model.generate(options)
     }
 
-    /// 改前对照：同一世界用网页引擎建一次（WebKit 启动、generate、nativeWorld 交接、Swift 解析各计时），写进
-    /// founding-time.json；随后 model.generate 走 Swift 并写入 swift 一项。
-    @MainActor static func timeWebFounding(_ model: GameModel, _ options: GameModel.NewWorld) async {
-        let json: [String: Any] = ["climate": options.climate.json, "template": options.template, "count": options.nations, "cityCount": options.provinceCount, "seed": options.seed,
-                                   "relations": options.relations, "naming": options.naming, "cultures": Names.cultureIds.filter { options.cultures.contains($0) }]
-        guard let text = String(data: (try? JSONSerialization.data(withJSONObject: json)) ?? Data(), encoding: .utf8) else { return }
-        var t = Date()
-        let webHost = model.ensureLegacyEngine()
-        await wait(0.1)
-        do { try await webHost.start() } catch { model.noteFounding("web-startup", Date().timeIntervalSince(t), cityCount: nil, error: error.localizedDescription); return }
-        model.noteFounding("web-startup", Date().timeIntervalSince(t), cityCount: nil, error: nil)
-        t = Date()
-        do {
-            _ = try await webHost.call("generate(options)", ["options": text], timeout: 180)
-            model.noteFounding("web-generate", Date().timeIntervalSince(t), cityCount: nil, error: nil)
-            t = Date()
-            let world = try await webHost.call("nativeWorld()", timeout: 90)
-            model.noteFounding("web-handover", Date().timeIntervalSince(t), cityCount: nil, error: nil)
-            t = Date()
-            let parsed = await Task.detached(priority: .userInitiated) { (try? JS.parse(Data(world.utf8))) != nil }.value
-            model.noteFounding("web-handover-parse", Date().timeIntervalSince(t), cityCount: nil, error: parsed ? nil : "解析失败")
-        } catch { model.noteFounding("web-generate", Date().timeIntervalSince(t), cityCount: nil, error: error.localizedDescription) }
+    /// v38.9.4：仅在拍摄 `02-loading-chrome` 瞬间显露加载顶栏，用于采集真实系统安全区与 44×44pt 热区坐标。
+    @MainActor static var showLoadingChrome = false
+    @MainActor static var lastLoadingButtonFrame: CGRect = .zero
+
+    @MainActor static func writeLoadingChromeTelemetry() {
+        let docDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        let url = docDir.appendingPathComponent("loading-chrome.json")
+        let windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let keyWindow = windowScene?.windows.first(where: \.isKeyWindow) ?? windowScene?.windows.first
+        let safeTop = Double(keyWindow?.safeAreaInsets.top ?? 0)
+        let f = lastLoadingButtonFrame
+        let minY = Double(f.minY)
+        let hitW = Double(f.width)
+        let hitH = Double(f.height)
+        let passed = hitW >= 44 && hitH >= 44 && minY >= safeTop + 4
+        let payload: [String: Any] = [
+            "version": 1,
+            "passed": passed,
+            "buttonMinY": (minY * 100).rounded() / 100,
+            "safeAreaTop": (safeTop * 100).rounded() / 100,
+            "hitWidth": (hitW * 100).rounded() / 100,
+            "hitHeight": (hitH * 100).rounded() / 100,
+            "deviceName": UIDevice.current.name,
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .prettyPrinted]) {
+            try? data.write(to: url)
+        }
     }
 
     /// In the world: let the war run, look at the fronts up close, then open each panel.

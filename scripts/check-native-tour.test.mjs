@@ -9,7 +9,7 @@ import {checkNativeTour,requiredShots} from './check-native-tour.mjs';
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(),'lieguoji-tour-'));
   t.after(() => {
-    for(const name of ['tour-status.json','founding-time.json','advance-ownership.json','panel-profile.json','name-stability.json','name-placement.json','color-contrast.json','map-unrolled.json','wash-demo.json','war-rule-settings.json',...requiredShots.map(name => `${name}.png`)]) {
+    for(const name of ['tour-status.json','founding-time.json','loading-chrome.json','advance-ownership.json','panel-profile.json','name-stability.json','name-placement.json','color-contrast.json','map-unrolled.json','wash-demo.json','war-rule-settings.json',...requiredShots.map(name => `${name}.png`)]) {
       try { unlinkSync(join(directory,name)); } catch(error) { if(error.code !== 'ENOENT') throw error; }
     }
     rmdirSync(directory);
@@ -18,7 +18,8 @@ function fixture(t) {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jVf8AAAAASUVORK5CYII=','base64');
   for(const name of requiredShots) writeFileSync(join(directory,`${name}.png`),png);
   writeFileSync(join(directory,'tour-status.json'),JSON.stringify({finished:true}));
-  writeFileSync(join(directory,'founding-time.json'),JSON.stringify({swift:{seconds:2.1,cityCount:140,error:null},'web-generate':{seconds:30,cityCount:null,error:null}}));
+  writeFileSync(join(directory,'founding-time.json'),JSON.stringify({swift:{seconds:2.1,cityCount:140,error:null}}));
+  writeFileSync(join(directory,'loading-chrome.json'),JSON.stringify({version:1,passed:true,buttonMinY:67,safeAreaTop:59,hitWidth:88,hitHeight:44,deviceName:'iPhone 16 Pro'}));
   writeFileSync(join(directory,'war-rule-settings.json'),JSON.stringify({newWorld:175,live:125,restored:100}));
   writeFileSync(join(directory,'advance-ownership.json'),JSON.stringify({version:2,passed:true,manualDrain:true,controls:40,samples:12,startDay:0,endDay:10,authoritativeDay:10,backwards:0}));
   writeFileSync(join(directory,'panel-profile.json'),JSON.stringify({version:1,frozen:true,day:10,endDay:10,worldSHA256:'a'.repeat(64),
@@ -34,7 +35,7 @@ function fixture(t) {
   return directory;
 }
 
-test('a completed tour with every required screen passes',t => {
+test('a completed tour with every required screen passes (without web-generate)',t => {
   assert.equal(checkNativeTour(fixture(t)),requiredShots.length);
 });
 test('a timeout fails even when screenshots exist',t => {
@@ -111,4 +112,18 @@ test('misplaced or overly tilted state names fail the tour',t => {
   const d = fixture(t);
   writeFileSync(join(d,'name-placement.json'),JSON.stringify({version:1,passed:false,total:12,inside:8,insideRatio:0.66,horizontalCount:5,maxAngleDeg:28.0}));
   assert.throws(() => checkNativeTour(d),/国名排版回归失败/);
+});
+test('missing loading-chrome telemetry fails the tour',t => {
+  const d = fixture(t); unlinkSync(join(d,'loading-chrome.json'));
+  assert.throws(() => checkNativeTour(d),/loading-chrome\.json/);
+});
+test('loading return button intruding into top safe area fails the tour',t => {
+  const d = fixture(t);
+  writeFileSync(join(d,'loading-chrome.json'),JSON.stringify({version:1,passed:false,buttonMinY:12,safeAreaTop:59,hitWidth:88,hitHeight:44,deviceName:'iPhone 16 Pro'}));
+  assert.throws(() => checkNativeTour(d),/安全区/);
+});
+test('loading return button below 44pt hit height fails the tour',t => {
+  const d = fixture(t);
+  writeFileSync(join(d,'loading-chrome.json'),JSON.stringify({version:1,passed:true,buttonMinY:70,safeAreaTop:59,hitWidth:80,hitHeight:34,deviceName:'iPhone 16 Pro'}));
+  assert.throws(() => checkNativeTour(d),/安全区|热区/);
 });

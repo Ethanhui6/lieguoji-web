@@ -27,6 +27,11 @@ const MAX_RAW_COLORS = args.has('--strict-colors')
   : rawColorArg
     ? Number.parseInt(rawColorArg.split('=')[1], 10)
     : 0;
+// v38.9.4 棘轮上限（初始化为 v38.9.3 实测存量，只许降不许升，Wave 4 逐步清零）
+const MAX_INLINE_RGB_COLORS = 139;
+const MAX_STANDALONE_SYS_COLORS = 7;
+const MAX_SMALL_INTERACTIVE_FRAMES = 319;
+const MAX_OVER_DETENTS = 9;
 
 const errors = [];
 const warnings = [];
@@ -34,7 +39,11 @@ const stats = {
   swiftFiles: 0,
   stringLiterals: 0,
   rawColors: [],
+  inlineRgbColors: [],
+  standaloneSysColors: [],
   smallFrames: 0,
+  smallInteractiveFrames: 0,
+  overDetents: [],
   packsChecked: 0,
   releaseNotesCount: 0,
 };
@@ -463,7 +472,10 @@ function checkSwiftSources() {
   stats.swiftFiles = files.length;
 
   const rawColorRe = /\bColor\.(black|white|gray|orange|red|blue|green|yellow|purple|pink)\b/g;
+  const inlineRgbRe = /\bColor\s*\(\s*(?:red:|hue:|white:)|\bUIColor\s*\(\s*(?:red:|hue:|white:)/g;
+  const sysColorRe = /(?:fill|foregroundStyle|foregroundColor|tint|stroke|color|background)\s*\([^)]*\.(black|white|gray|orange|red|blue|green|yellow|purple|pink)\b|:\s*\.(black|white|gray|orange|red|blue|green|yellow|purple|pink)\b/g;
   const smallFrameRe = /\.frame\([^)]*(?:width|height)\s*:\s*([1-3]?\d(?:\.\d+)?)\b/g;
+  const detentFractionRe = /\.fraction\(\s*(0\.\d+|1(?:\.0+)?)\s*\)/g;
 
   for (const f of files) {
     const rp = rel(f);
@@ -471,6 +483,7 @@ function checkSwiftSources() {
     stats.stringLiterals += literals.length;
 
     const isApp = rp.startsWith('ios-native/App/');
+    const isThemeFile = rp === 'ios-native/App/AppTheme.swift';
     const isBenchOrServer = rp.includes('/LieguojiBench/') || rp.includes('/LieguojiServer/');
 
     if (!isBenchOrServer) {
@@ -480,6 +493,12 @@ function checkSwiftSources() {
     }
 
     if (isApp) {
+      // v38.9.4 硬门禁：禁止对 LaunchOverlayHost / LaunchingBackdropView 外层施加 .ignoresSafeArea() 吃掉顶部安全区
+      if (rp === 'ios-native/App/LieguojiApp.swift') {
+        if (/(?:LaunchOverlayHost|LaunchingBackdropView)\s*\([^)]*\)\s*(?:\.[a-zA-Z0-9_]+\([^)]*\)\s*)*\.ignoresSafeArea\s*\(/m.test(text)) {
+          fail('ui-safe-area', `${rp}: 严禁在 LaunchOverlayHost / LaunchingBackdropView 外层调用 .ignoresSafeArea()，否则顶部返回按钮会压入灵动岛/刘海`);
+        }
+      }
       const lines = text.split(/\r?\n/);
       for (let li = 0; li < lines.length; li += 1) {
         const raw = lines[li];
@@ -492,9 +511,31 @@ function checkSwiftSources() {
         while ((cm = rawColorRe.exec(codePart)) !== null) {
           stats.rawColors.push(`${rp}:${li + 1} (${cm[0]})`);
         }
+        if (!isThemeFile) {
+          inlineRgbRe.lastIndex = 0;
+          while (inlineRgbRe.exec(codePart) !== null) {
+            stats.inlineRgbColors.push(`${rp}:${li + 1}`);
+          }
+          sysColorRe.lastIndex = 0;
+          while (sysColorRe.exec(codePart) !== null) {
+            stats.standaloneSysColors.push(`${rp}:${li + 1}`);
+          }
+        }
+        detentFractionRe.lastIndex = 0;
+        let dm;
+        while ((dm = detentFractionRe.exec(codePart)) !== null) {
+          if (Number.parseFloat(dm[1]) > 0.89) {
+            stats.overDetents.push(`${rp}:${li + 1} (${dm[1]})`);
+          }
+        }
         smallFrameRe.lastIndex = 0;
-        while (smallFrameRe.exec(codePart) !== null) {
+        let sm;
+        while ((sm = smallFrameRe.exec(codePart)) !== null) {
           stats.smallFrames += 1;
+          const val = Number.parseFloat(sm[1]);
+          if (val >= 16 && val < 44) {
+            stats.smallInteractiveFrames += 1;
+          }
         }
       }
     }
@@ -506,6 +547,30 @@ function checkSwiftSources() {
       `ios-native/App 裸 Color.* 数量 ${stats.rawColors.length} 超出上限 ${MAX_RAW_COLORS}: ${stats.rawColors.join(', ')}`,
     );
   }
+  if (stats.inlineRgbColors.length > MAX_INLINE_RGB_COLORS) {
+    fail(
+      'ui-color-rgb',
+      `ios-native/App 内联 Color(red:)/UIColor(red:) 数量 ${stats.inlineRgbColors.length} 超出棘轮上限 ${MAX_INLINE_RGB_COLORS}（请使用 Theme.* 色板）`,
+    );
+  }
+  if (stats.standaloneSysColors.length > MAX_STANDALONE_SYS_COLORS) {
+    fail(
+      'ui-color-sys',
+      `ios-native/App 独立系统色（.gray/.red 等）数量 ${stats.standaloneSysColors.length} 超出棘轮上限 ${MAX_STANDALONE_SYS_COLORS}`,
+    );
+  }
+  if (stats.smallInteractiveFrames > MAX_SMALL_INTERACTIVE_FRAMES) {
+    fail(
+      'ui-touch',
+      `ios-native/App 16–43pt 偏小 frame 数量 ${stats.smallInteractiveFrames} 超出棘轮上限 ${MAX_SMALL_INTERACTIVE_FRAMES}（交互控件热区须 ≥44×44pt）`,
+    );
+  }
+  if (stats.overDetents.length > MAX_OVER_DETENTS) {
+    fail(
+      'ui-detent',
+      `ios-native/App 超高弹窗 detent (>0.89) 数量 ${stats.overDetents.length} 超出棘轮上限 ${MAX_OVER_DETENTS}: ${stats.overDetents.join(', ')}`,
+    );
+  }
 }
 
 // 3. LGCP 内容包完整性 + 玩家可见事件文案禁词校验
@@ -515,6 +580,12 @@ function checkContentPacks() {
   if (!fs.existsSync(manifestPath)) {
     fail('lgcp', '缺少 ios-native/Resources/ContentPacks/manifest.json');
     return;
+  }
+  const spmManifestPath = path.join(ROOT, 'ios-native/Core/Sources/LieguojiCore/Resources/ContentPacks/manifest.json');
+  if (!fs.existsSync(spmManifestPath)) {
+    fail('lgcp', '缺少 SPM 镜像 ios-native/Core/Sources/LieguojiCore/Resources/ContentPacks/manifest.json');
+  } else if (!fs.readFileSync(manifestPath).equals(fs.readFileSync(spmManifestPath))) {
+    fail('lgcp', 'App 与 SPM 的 ContentPacks/manifest.json 字节不一致，请同步内容包');
   }
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   if (manifest.format !== 'LGCP' || manifest.version !== 1 || !Array.isArray(manifest.packs)) {
@@ -601,7 +672,7 @@ checkSwiftSources();
 checkContentPacks();
 
 console.log(
-  `[quality-gates] swift=${stats.swiftFiles} literals=${stats.stringLiterals} notes=${stats.releaseNotesCount} packs=${stats.packsChecked} rawColors=${stats.rawColors.length}/${MAX_RAW_COLORS} smallFrames=${stats.smallFrames}`,
+  `[quality-gates] swift=${stats.swiftFiles} literals=${stats.stringLiterals} notes=${stats.releaseNotesCount} packs=${stats.packsChecked} rawColors=${stats.rawColors.length}/${MAX_RAW_COLORS} inlineRgb=${stats.inlineRgbColors.length}/${MAX_INLINE_RGB_COLORS} sysColors=${stats.standaloneSysColors.length}/${MAX_STANDALONE_SYS_COLORS} smallInteract=${stats.smallInteractiveFrames}/${MAX_SMALL_INTERACTIVE_FRAMES} overDetents=${stats.overDetents.length}/${MAX_OVER_DETENTS}`,
 );
 if (warnings.length > 0) {
   console.warn(`WARNINGS (${warnings.length}):`);

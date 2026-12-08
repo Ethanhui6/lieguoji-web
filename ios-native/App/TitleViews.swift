@@ -2625,8 +2625,12 @@ struct LaunchingBackdropView: View {
                     let cardMaxW = min(geo.size.width - Theme.Layout.pageInset * 2, 580)
 
                     VStack(spacing: 0) {
-                        if !ShotTour.on {
-                            LoadingTopBar(isSkip: false, action: onCancel)
+                        if !ShotTour.on || ShotTour.showLoadingChrome {
+                            LoadingTopBar(
+                                isSkip: false,
+                                action: onCancel,
+                                onFrameMeasured: ShotTour.showLoadingChrome ? { ShotTour.lastLoadingButtonFrame = $0 } : nil
+                            )
                         }
 
                         ScrollView(.vertical, showsIndicators: false) {

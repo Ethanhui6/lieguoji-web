@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 
 export const requiredShots = [
   '01-title','01b-settings','01c-new-world','01d-archive',
+  '02-loading-chrome',
   '02-founding','02a-sea','02b-rise','02c-ink','02d-states','02e-borders',
   '03-world','03b-colors-dense','03c-season-winter','04-war-0','04-war-1','04-war-2','04c-capital-spotlight','04d-map-unrolled','07-views',
   '10-nations','11-nation','11e-nation-military','11f-nation-diplomacy','12-military','14-diplomacy','15-chronicle',
@@ -15,9 +16,22 @@ export const requiredShots = [
 export function checkNativeTour(directory) {
   const status = JSON.parse(readFileSync(join(directory,'tour-status.json'),'utf8'));
   if(status.finished !== true) throw Error('原生试玩巡览未到达 done；可能在创建世界、推演或面板中卡住。');
-  // 原生建世界：CI 世界须由 Swift 建成（不退回网页引擎），耗时另有网页引擎的对照。
+  // 原生建世界：CI 世界须由 Swift 建成（不退回网页引擎，v38.9.4 起不再运行 WKWebView 对照）。
   const founding = JSON.parse(readFileSync(join(directory,'founding-time.json'),'utf8'));
   if(!founding.swift || founding.swift.error || !(founding.swift.seconds > 0) || founding.web) throw Error('新世界没有由 Swift 建成：' + JSON.stringify(founding));
+  // v38.9.4：校验加载页右上角「返回标题」安全区与 44×44pt 触控热区几何探针。
+  let chrome;
+  try {
+    chrome = JSON.parse(readFileSync(join(directory,'loading-chrome.json'),'utf8'));
+  } catch { throw Error('加载顶栏安全区探针 loading-chrome.json 缺失或无法读取。'); }
+  if (chrome.version !== 1 || chrome.passed !== true
+    || !Number.isFinite(chrome.buttonMinY) || !Number.isFinite(chrome.safeAreaTop)
+    || !(chrome.buttonMinY >= chrome.safeAreaTop + 4)
+    || !Number.isFinite(chrome.hitWidth) || !Number.isFinite(chrome.hitHeight)
+    || !(chrome.hitWidth >= 44) || !(chrome.hitHeight >= 44)
+    || typeof chrome.deviceName !== 'string' || chrome.deviceName.length === 0) {
+    throw Error(`加载页右上角返回按钮安全区/热区回归失败：${JSON.stringify(chrome)}`);
+  }
   const warRules = JSON.parse(readFileSync(join(directory,'war-rule-settings.json'),'utf8'));
   if(warRules.newWorld !== 175 || warRules.live !== 125 || warRules.restored !== 100) {
     throw Error('战争规则回归失败：新世界默认、局内修改或恢复常态未写入推演。');

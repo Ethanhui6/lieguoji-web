@@ -468,6 +468,7 @@ private struct LaunchOverlayHost: View {
                 )
                 .transition(.opacity)
             } else if model.phase == .founding,
+                      !(ShotTour.showLoadingChrome && model.launchStore.backdrop != nil),
                       model.launchStore.revealStarted || model.launchStore.backdrop == nil || ShotTour.on {
                 FoundingView(
                     controller: model.controller,

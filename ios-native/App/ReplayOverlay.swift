@@ -515,8 +515,10 @@ extension GameModel {
             return
         }
 
-        // 统计各国该帧州郡中心与包围盒，疆域未变的国家直接复用缓存 LabelBox
+        // v38.9.6：统计各国该帧州郡中心与包围盒，将国名锚定至最接近质心的实控州郡（彻底杜绝弧形/群岛国名落海）
+        // 并正确换算至 MapLayers.fontUnit 字体单位（修复此前未除以 6.67 导致回放国名过载放大失真的缺陷）。
         var sumX = [Int: Float](), sumY = [Int: Float](), minX = [Int: Float](), maxX = [Int: Float](), minY = [Int: Float](), maxY = [Int: Float](), cnt = [Int: Int]()
+        var provsByNation = [Int: [WorldMeta.Province]]()
         for i in 0..<min(owners.count, world.meta.provinces.count) {
             let o = owners[i]
             world.meta.provinces[i].nation = o
@@ -526,24 +528,34 @@ extension GameModel {
             sumX[o, default: 0] += p.x; sumY[o, default: 0] += p.y; cnt[o, default: 0] += 1
             minX[o] = min(minX[o] ?? p.x, p.x); maxX[o] = max(maxX[o] ?? p.x, p.x)
             minY[o] = min(minY[o] ?? p.y, p.y); maxY[o] = max(maxY[o] ?? p.y, p.y)
+            provsByNation[o, default: []].append(p)
         }
+        let fontUnit = Float(MapLayers.fontUnit)
         var boxes = [WorldMeta.LabelBox]()
         boxes.reserveCapacity(cnt.count)
         var centroids = [Int: (x: Float, y: Float)]()
         for (n, c) in cnt where c > 0 && world.meta.nations.indices.contains(n) {
             let cx = sumX[n, default: 0] / Float(c)
             let cy = sumY[n, default: 0] / Float(c)
-            centroids[n] = (cx, cy)
-            if let hit = cachedReplayLabelBoxes[n], hit.count == c, abs(hit.cx - cx) < 0.05, abs(hit.cy - cy) < 0.05 {
+            var ax = cx, ay = cy
+            if let owned = provsByNation[n], !owned.isEmpty {
+                var bestD = Float.greatestFiniteMagnitude
+                for p in owned {
+                    let dx = p.x - cx, dy = p.y - cy, d = dx * dx + dy * dy
+                    if d < bestD { bestD = d; ax = p.x; ay = p.y }
+                }
+            }
+            centroids[n] = (ax, ay)
+            if let hit = cachedReplayLabelBoxes[n], hit.count == c, abs(hit.cx - ax) < 0.05, abs(hit.cy - ay) < 0.05 {
                 boxes.append(hit.box)
                 continue
             }
-            let bw = max(24, (maxX[n, default: cx] - minX[n, default: cx]) * 0.85 + 22)
-            let bh = max(16, (maxY[n, default: cy] - minY[n, default: cy]) * 0.55 + 14)
-            let fMax = min(46, max(12, sqrt(Float(c)) * 8.5))
-            let fMin = min(fMax, max(7, fMax * 0.45))
-            let box = WorldMeta.LabelBox(nation: n, x: cx, y: cy, width: bw, height: bh, fontMax: fMax, fontMin: fMin, angle: 0)
-            cachedReplayLabelBoxes[n] = (c, cx, cy, box)
+            let bw = max(14.0, (maxX[n, default: ax] - minX[n, default: ax]) * 0.78 + 18.0) / fontUnit
+            let bh = max(8.0, (maxY[n, default: ay] - minY[n, default: ay]) * 0.52 + 12.0) / fontUnit
+            let fMax = min(38.0, max(12.0, sqrt(Float(c)) * 6.8))
+            let fMin = min(fMax, max(9.0, fMax * 0.48))
+            let box = WorldMeta.LabelBox(nation: n, x: ax, y: ay, width: bw, height: bh, fontMax: fMax, fontMin: fMin, angle: 0)
+            cachedReplayLabelBoxes[n] = (c, ax, ay, box)
             boxes.append(box)
         }
         world.meta.labels = boxes
@@ -608,7 +620,7 @@ extension GameModel {
             }
         }
 
-        if animated && prevOwners.count == owners.count {
+        if animated && prevOwners.count == owners.count && controller.replayShowFX {
             var prevByNation = [Int: [Int]]()
             if !isUltraPlay {
                 for p in prevOwners.indices where prevOwners[p] >= 0 {
@@ -742,6 +754,8 @@ struct ReplayOverlay: View {
     private var landscape: Bool { verticalClass == .compact }
     @State private var showNodes = false
     @State private var showDetails = false
+    @State private var cinematicMode = false
+    @State private var replayFXOn = true
     @State private var scrubIndex: Int? = nil
     @State private var confirmRollback: WorldCheckpoint? = nil
     @State private var localToast: String? = nil
@@ -754,14 +768,44 @@ struct ReplayOverlay: View {
             let nearCP = model.nearestCheckpoint(forDay: frame.day)
             let multiFrame = timeline.frames.count > 1
 
-            // 与 GameView 1:1 对齐的顶栏 + 底栏架构：中间整片舆图 100% 直通 Metal MapView
+            // 与 GameView 1:1 对齐的顶栏 + 底栏架构（含纯净观影模式与重大史事横幅）：中间整片舆图 100% 直通 Metal MapView
             Color.clear
                 .allowsHitTesting(false)
                 .overlay(alignment: .top) {
-                    ViewBoundary { topBar(timeline: timeline, idx: shownIdx, frame: frame) }
+                    if cinematicMode {
+                        ViewBoundary { cinematicWatermarkBar(frame: frame) }
+                            .transition(.opacity)
+                    } else {
+                        ViewBoundary { topBar(timeline: timeline, idx: shownIdx, frame: frame) }
+                            .transition(.opacity)
+                    }
+                }
+                .overlay(alignment: .top) {
+                    if !cinematicMode && frame.major && model.replayPlaying && !showNodes && scrubIndex == nil {
+                        HStack(spacing: 8) {
+                            KindSeal(kind: .of(frame.kind), size: 20)
+                            Text(frame.dateText)
+                                .font(Theme.caption)
+                                .foregroundStyle(Theme.seal)
+                                .monospacedDigit()
+                            Text(frame.headline)
+                                .font(Theme.serif(14))
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .glass(Capsule())
+                        .padding(.top, Theme.Control.topHeight + 12)
+                        .padding(.horizontal, 24)
+                        .allowsHitTesting(false)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .zIndex(15)
+                    }
                 }
                 .overlay(alignment: .topLeading) {
-                    if showDetails {
+                    if !cinematicMode && showDetails {
                         ViewBoundary { frameDetailCard(timeline: timeline, idx: shownIdx, frame: frame) }
                             .padding(.top, Theme.Control.topHeight + 10)
                             .padding(.leading, Theme.Control.screenInset)
@@ -770,7 +814,10 @@ struct ReplayOverlay: View {
                     }
                 }
                 .overlay(alignment: .bottom) {
-                    ViewBoundary { bottomBar(timeline: timeline, idx: shownIdx, frame: frame, nearCP: nearCP, multiFrame: multiFrame) }
+                    if !cinematicMode {
+                        ViewBoundary { bottomBar(timeline: timeline, idx: shownIdx, frame: frame, nearCP: nearCP, multiFrame: multiFrame) }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
                 .overlay {
                     if landscape && showNodes {
@@ -828,9 +875,11 @@ struct ReplayOverlay: View {
                 .statusBarHidden()
                 .onAppear {
                     showDetails = model.controller.play.showReplayPlacard
+                    replayFXOn = model.controller.replayShowFX
                 }
                 .animation(Motion.panel, value: showNodes)
                 .animation(Motion.panel, value: showDetails)
+                .animation(Motion.panel, value: cinematicMode)
                 .animation(Motion.panel, value: confirmRollback)
                 .animation(Motion.tap, value: scrubIndex != nil)
                 .onChange(of: model.notice) { _, text in
@@ -844,11 +893,61 @@ struct ReplayOverlay: View {
         }
     }
 
-    // MARK: - 顶栏（与 GameView.topBar 1:1 对齐：统一 38/36pt 紧凑防碰撞高度 + 整合右侧单胶囊工具条）
+    // MARK: - 纯净观影水印顶栏（隐藏操作栏，全屏沉浸欣赏列国兴亡）
+
+    private func cinematicWatermarkBar(frame: ReplayTimelineData.Frame) -> some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(model.replayPlaying ? (model.replayReversing ? Theme.jade : Theme.seal) : Theme.ink2.opacity(0.42))
+                    .frame(width: 6, height: 6)
+                Text(frame.dateText)
+                    .font(Theme.serif(15))
+                    .foregroundStyle(Theme.ink)
+                    .monospacedDigit()
+                Text("· \(frame.aliveCount)国")
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
+                    .monospacedDigit()
+                if frame.major, !frame.headline.isEmpty {
+                    Rectangle().fill(Theme.ink.opacity(0.15)).frame(width: 0.8, height: 12)
+                    Text(frame.headline)
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.seal)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .glass(Capsule())
+
+            Spacer(minLength: 6)
+
+            Button {
+                GameFeel.shared.tap()
+                withAnimation(Motion.panel) { cinematicMode = false }
+            } label: {
+                HStack(spacing: 5) {
+                    PhosphorIcon(glyph: .filmSlate, size: 15, weight: .fill)
+                    Text("显示控件").font(Theme.caption)
+                }
+                .foregroundStyle(Theme.ink)
+                .padding(.horizontal, 12)
+                .frame(minWidth: 44, minHeight: 44)
+                .glass(Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel("退出纯净观影")
+        }
+        .padding(.horizontal, 12).padding(.top, landscape ? 3 : 4)
+    }
+
+    // MARK: - 顶栏（与 GameView.topBar 1:1 对齐 + ≥44pt 触控热区 + 纯净观影钮）
 
     private func topBar(timeline: ReplayTimelineData, idx: Int, frame: ReplayTimelineData.Frame) -> some View {
-        let barH: CGFloat = landscape ? 36 : 38
-        let btnW: CGFloat = landscape ? 34 : 36
+        let barH: CGFloat = 44
+        let btnW: CGFloat = 44
         return HStack(spacing: 8) {
             Button {
                 GameFeel.shared.tap()
@@ -913,6 +1012,18 @@ struct ReplayOverlay: View {
                         .frame(width: btnW, height: barH).contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle()).accessibilityLabel("当帧天下大势")
+
+                Rectangle().fill(Theme.ink.opacity(0.12)).frame(width: 0.7, height: 15)
+
+                Button {
+                    GameFeel.shared.tap()
+                    withAnimation(Motion.panel) { cinematicMode = true }
+                } label: {
+                    PhosphorIcon(glyph: .filmSlate, size: 16, weight: .light)
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: btnW, height: barH).contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle()).accessibilityLabel("纯净观影模式")
 
                 Rectangle().fill(Theme.ink.opacity(0.12)).frame(width: 0.7, height: 15)
 
@@ -1062,10 +1173,12 @@ struct ReplayOverlay: View {
                         model.controller.unrollRequest = UUID()
                     }
                 } label: {
-                    InkIcon(glyph: .locate, size: 13, weight: 1.8)
+                    InkIcon(glyph: .locate, size: 14, weight: 1.8)
                         .foregroundStyle(Theme.ink2)
-                        .frame(width: 24, height: 24)
+                        .frame(width: 28, height: 28)
                         .background(Theme.ink.opacity(0.06), in: Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityLabel("定位大事发生地")
@@ -1258,6 +1371,22 @@ struct ReplayOverlay: View {
                     .contentShape(barInner)
                 }
                 .buttonStyle(.plain)
+
+                Button {
+                    GameFeel.shared.tap()
+                    replayFXOn.toggle()
+                    model.controller.replayShowFX = replayFXOn
+                } label: {
+                    HStack(spacing: 3) {
+                        PhosphorIcon(glyph: .war, size: 11, weight: replayFXOn ? .fill : .light)
+                        Text("战火").font(Theme.caption).lineLimit(1)
+                    }
+                    .foregroundStyle(replayFXOn ? Theme.paper2 : Theme.ink)
+                    .frame(maxWidth: .infinity).frame(height: 28)
+                    .background(replayFXOn ? Theme.seal : Theme.paper2.opacity(0.72), in: barInner)
+                    .contentShape(barInner)
+                }
+                .buttonStyle(.plain)
             }
             .padding(3)
             .background(Theme.wash.opacity(0.72), in: barOuter)
@@ -1340,6 +1469,7 @@ struct ReplayOverlay: View {
                     .buttonStyle(.plain)
                 }
             }
+            .animation(.easeOut(duration: 0.26), value: idx)
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(width: min(324, max(240, DisplayScreenMetrics.bounds.width - Theme.Control.screenInset * 2)))
@@ -1356,7 +1486,8 @@ struct ReplayOverlay: View {
                 .frame(width: 36, height: 36)
                 .background(active ? tint : Theme.paper2.opacity(0.85), in: Circle())
                 .overlay(Circle().strokeBorder(active ? Color.clear : Theme.ink.opacity(0.14), lineWidth: 0.8))
-                .contentShape(Circle())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
         .opacity(enabled ? 1 : 0.42)

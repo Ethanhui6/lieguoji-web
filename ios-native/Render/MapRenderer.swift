@@ -178,8 +178,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
     var hasActiveGPUFx: Bool {
         if hasActiveGPUAir { return true }
-        if display.reducedMapFX ?? true { return false }
-        return gpuFxCount > 0 || (gpuWeatherActive && gpuWeatherMode > 0.5 && gpuWeatherIntensity > 0.01)
+        if display.reducedMapFX ?? false { return false }
+        let battleOn = display.battleAnimations ?? true
+        let ambientOn = display.ambientMapFX ?? true
+        return (battleOn && gpuFxCount > 0) || (ambientOn && gpuWeatherActive && gpuWeatherMode > 0.5 && gpuWeatherIntensity > 0.01)
     }
     /// v14.0.0：纯 Metal 世界空间国名/城名/军牌渲染器（零滑屏飘移、与羊皮纸光照原生融合、120Hz 锁死军队）
     let metalLabels: MetalLabelRenderer?
@@ -2819,8 +2821,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
             }
 
-            // 5.2. v16.3.0 / v19.0.0 纯 Metal GPU Instanced 战火/围城/海港封锁/两栖登陆特效（精简地图动效默认关闭冗余脉冲，还舆图清雅高帧）
-            if !(display.reducedMapFX ?? true), stage >= 0.96, let fxBuf = gpuFxBuffer, gpuFxCount > 0 {
+            // 5.2. v16.3.0 / v38.9.6 纯 Metal GPU Instanced 战火/围城/海港封锁/两栖登陆特效（受战场动画与精简动效开关控制）
+            if !(display.reducedMapFX ?? false) && (display.battleAnimations ?? true), stage >= 0.96, let fxBuf = gpuFxBuffer, gpuFxCount > 0 {
                 encoder.setRenderPipelineState(gpuFxPipeline)
                 encoder.setVertexBuffer(fxBuf, offset: 0, index: 0)
                 encoder.setVertexBytes(&u, length: uniformLength, index: 2)
@@ -2903,8 +2905,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     }
                 }
             }
-            // 6.8. v16.3.0 / v19.0.0 全屏程序化四季大气与天象渲染（精简地图动效默认关闭，可在设置开启）
-            if !(display.reducedMapFX ?? true), stage >= 0.98 && gpuWeatherActive && gpuWeatherMode > 0.5 && gpuWeatherIntensity > 0.01 {
+            // 6.8. v16.3.0 / v38.9.6 全屏程序化四季大气与天象渲染（受海浪与天象动效及精简动效开关控制）
+            if !(display.reducedMapFX ?? false) && (display.ambientMapFX ?? true), stage >= 0.98 && gpuWeatherActive && gpuWeatherMode > 0.5 && gpuWeatherIntensity > 0.01 {
                 var wu = GPUWeatherUniforms(
                     mode: gpuWeatherMode,
                     intensity: gpuWeatherIntensity,

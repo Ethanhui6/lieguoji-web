@@ -52,6 +52,14 @@ struct MenuSheet: View {
             case "play":
                 SectionLabel("战场与推演")
                 Group2 {
+                    PaperSwitch(title: "战场刀兵与攻城动画（刀刃交叉、烽火、海战）", on: Binding(
+                        get: { !(controller.display.reducedMapFX ?? false) && (controller.display.battleAnimations ?? true) },
+                        set: { on in
+                            controller.display.battleAnimations = on
+                            if on { controller.display.reducedMapFX = false }
+                        }
+                    ))
+                    Divider2()
                     PaperSwitch(title: "显示战争箭头", on: $controller.play.warArrows)
                     Divider2()
                     PaperSwitch(title: "战况伤亡飘字", on: $controller.play.showBattleFloats)
@@ -368,7 +376,23 @@ struct MapDisplaySettings: View {
                 Divider2()
                 PaperSwitch(title: "光影氛围", on: Binding(get: { controller.display.lighting ?? true }, set: { controller.display.lighting = $0 }))
                 Divider2()
-                PaperSwitch(title: "精简地图动效（高帧清雅）", on: Binding(get: { controller.display.reducedMapFX ?? true }, set: { controller.display.reducedMapFX = $0 }))
+                PaperSwitch(title: "战场刀兵与攻城动画（刀刃交叉、占旗）", on: Binding(
+                    get: { !(controller.display.reducedMapFX ?? false) && (controller.display.battleAnimations ?? true) },
+                    set: { on in
+                        controller.display.battleAnimations = on
+                        if on { controller.display.reducedMapFX = false }
+                    }
+                ))
+                Divider2()
+                PaperSwitch(title: "海浪与四季天象动效", on: Binding(
+                    get: { !(controller.display.reducedMapFX ?? false) && (controller.display.ambientMapFX ?? true) },
+                    set: { on in
+                        controller.display.ambientMapFX = on
+                        if on { controller.display.reducedMapFX = false }
+                    }
+                ))
+                Divider2()
+                PaperSwitch(title: "精简地图动效（高帧省电）", on: Binding(get: { controller.display.reducedMapFX ?? false }, set: { controller.display.reducedMapFX = $0 }))
                 Divider2()
                 PaperSwitch(title: "舆图细节（水线、罗盘与田亩）", on: Binding(get: { controller.display.mapDetail ?? true }, set: { controller.display.mapDetail = $0 }))
                 Divider2()

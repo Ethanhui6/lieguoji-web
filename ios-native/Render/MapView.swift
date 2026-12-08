@@ -315,6 +315,8 @@ import LieguojiCore
     @Published var replayLocked = false
     /// 山河回放单步／播放推进时开启墨晕扫色、战役箭头与行军军队动效（快速拖滑条时关闭以保持零延迟跟手）。
     var replayAnimate = false
+    /// v38.9.6：山河回放战火/箭线/刀兵涟漪开关（默认开启，可在回放面板一键开关）。
+    @Published var replayShowFX = true { didSet { scheduleSync() } }
     /// 山河回放快速拖拽时间轴期间为真：仅刷新各州颜色，延后重建国界与国名框，松手时一次性补齐。
     var replayScrubbing = false
     /// Slow drift of the title backdrop.
@@ -373,20 +375,32 @@ struct DisplaySettings: Codable, Equatable {
     var battleGround: Bool? = nil
     /// 光影氛围：统一西北日照立体明暗、柔和浮云投影、海面波光与军团城池落影（nil：默认开）。
     var lighting: Bool? = nil
-    /// v19.0.0 精简地图动效（默认开启：隐藏高频战场光环脉冲与全屏常驻气象粒子，专注 120Hz 丝滑舆图与清晰军情）。
+    /// v19.0.0 / v38.9.6 精简地图动效（默认关闭以保留经典刀刃交叉、攻城烽火与天象动效；开启可一键省电高帧）。
     var reducedMapFX: Bool? = nil
+    /// v38.9.6 经典战场刀兵与攻城动画开关（40 帧刀刃交叉、攻城烽火、海战炮火、两栖登陆与占城王旗，nil 默认开启）。
+    var battleAnimations: Bool? = nil
+    /// v38.9.6 海浪与四季天象动效开关（GPU 四季天象与海面动态波浪，nil 默认开启）。
+    var ambientMapFX: Bool? = nil
     /// v38.5.1 国名排布方式（curved 领土弯曲 / horizontal 水平腹地 / dual_line 直线双行 / arch 腹地弧形；nil 默认 curved）。
     var nationLabelLayout: String? = nil
     static let key = "displaySettings.v4"
     static func load() -> DisplaySettings {
         if let data = UserDefaults.standard.data(forKey: key), var v = try? JSONDecoder().decode(DisplaySettings.self, from: data) {
+            var migrated = false
             if !UserDefaults.standard.bool(forKey: "displaySettings.colorDensity3870") {
                 UserDefaults.standard.set(true, forKey: "displaySettings.colorDensity3870")
                 if abs(v.colorDensity - 0.66) < 0.03 {
                     v.colorDensity = 0.86
-                    v.save()
+                    migrated = true
                 }
             }
+            if !UserDefaults.standard.bool(forKey: "displaySettings.restoreFX3896") {
+                UserDefaults.standard.set(true, forKey: "displaySettings.restoreFX3896")
+                if v.battleAnimations == nil { v.battleAnimations = true; migrated = true }
+                if v.ambientMapFX == nil { v.ambientMapFX = true; migrated = true }
+                if v.reducedMapFX == nil { v.reducedMapFX = false; migrated = true }
+            }
+            if migrated { v.save() }
             return v
         }
         // 平滑迁移旧版 v3 偏好并自动升级刺眼默认海蓝至宋韵暖宣海色
@@ -584,6 +598,7 @@ struct MapView: UIViewRepresentable {
         private var shownAirSelected: Int? = nil
         private var shownAirViewKey: String = ""
         private var shownWarArrows: Bool = true
+        private var shownBattleFX: Bool = true
         private var shownArmiesRevision = -1
         private var shownEditorRevision = 0
         private var shownViewLabels: [GroupLabel]?
@@ -636,7 +651,8 @@ struct MapView: UIViewRepresentable {
             return clipped.isNull ? .zero : clipped
         }
         private func syncWaves() {
-            let want = !controller.drifting && !controller.sheetOpen && !controller.modalOpen && !controller.highSpeed && controller.reveal >= 1 && controller.play.seaWaves && mtk?.window != nil
+            let ambientOn = !(controller.display.reducedMapFX ?? false) && (controller.display.ambientMapFX ?? true)
+            let want = ambientOn && !controller.drifting && !controller.sheetOpen && !controller.modalOpen && !controller.highSpeed && controller.reveal >= 1 && controller.play.seaWaves && mtk?.window != nil
             if want { effects.startWaves() } else { effects.stopWaves() }
         }
         private let metrics = UILabel()
@@ -2253,8 +2269,13 @@ struct MapView: UIViewRepresentable {
                     dirty = true
                 }
             }
-            let wantWarArrows = controller.play.warArrows || controller.replayLocked
-            if !mapFrozenForSheet && (controller.effects != shownEffects || controller.encircledRevision != shownEncircledRevision || wantWarArrows != shownWarArrows) {
+            let reducedFX = controller.display.reducedMapFX ?? false
+            let wantBattleFX = !reducedFX && (controller.display.battleAnimations ?? true) && (!controller.replayLocked || controller.replayShowFX)
+            let wantAmbientFX = !reducedFX && (controller.display.ambientMapFX ?? true)
+            let wantWarArrows = (!reducedFX && controller.play.warArrows && !controller.replayLocked) || (controller.replayLocked && controller.replayShowFX)
+            EffectsView.battleAnimations = wantBattleFX
+            EffectsView.ambientFX = wantAmbientFX
+            if !mapFrozenForSheet && (controller.effects != shownEffects || controller.encircledRevision != shownEncircledRevision || wantWarArrows != shownWarArrows || wantBattleFX != shownBattleFX) {
                 if overlayTransformActive {
                     // v10.0.0：滑屏 GPU 变换期间严禁向已变换的 overlayCanvas 写入新屏幕坐标的特效箭头，松手后一次性原子提交！
                     deferredEffectsUpdate = true
@@ -2262,6 +2283,7 @@ struct MapView: UIViewRepresentable {
                     shownEffects = controller.effects
                     shownEncircledRevision = controller.encircledRevision
                     shownWarArrows = wantWarArrows
+                    shownBattleFX = wantBattleFX
                     effects.showArrows = wantWarArrows
                     effects.highLoadCombat = controller.highSpeed || shownEffects.battles.count > 6 || shownEffects.sieges.count > 6
                     renderer?.setGPUEffects(shownEffects, encircledPoints: controller.encircledPoints, showArrows: wantWarArrows)
@@ -2340,6 +2362,13 @@ struct MapView: UIViewRepresentable {
                 renderer.setDisplay(controller.display)
                 renderer.metalLabels?.showIcons = controller.display.cityIcons
                 renderer.metalLabels?.legendDensity = MapLODLayout.LegendDensity(rawValue: controller.display.legendDensity ?? "standard") ?? .standard
+                let red = controller.display.reducedMapFX ?? false
+                EffectsView.battleAnimations = !red && (controller.display.battleAnimations ?? true) && (!controller.replayLocked || controller.replayShowFX)
+                EffectsView.ambientFX = !red && (controller.display.ambientMapFX ?? true)
+                if !mapFrozenForSheet {
+                    effects.set(shownEffects)
+                    syncWaves()
+                }
                 dirty = true
             }
             if let ml = renderer?.metalLabels {

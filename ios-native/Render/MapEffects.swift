@@ -84,7 +84,11 @@ struct MapEffects: Equatable {
 final class EffectsView: UIView {
     /// Smoke, fire and sparks (设置 › 粒子特效).
     static var particles = true
-    /// v16.3.0：战火脉冲、围城圆环、海港封锁环、两栖登陆波与闪光默认交由纯 Metal GPU Instanced Shader 绘制，彻底拆除重型 CoreAnimation 离屏合成层。
+    /// v38.9.6：经典战场刀兵动画（40 帧原作刀刃交叉、攻城烽火、海战炮火、两栖抢滩、占城王旗与回放涟漪）总开关。
+    static var battleAnimations = true
+    /// v38.9.6：海浪与地图氛围动效开关。
+    static var ambientFX = true
+    /// v16.3.0 / v38.9.6：进攻箭线与地面冲击波由纯 Metal GPU Instanced Shader 绘制，同时保留视锥裁剪后的原作经典刀兵/攻城/海战/王旗精灵动画。
     static var useMetalCoreFX = true
     /// 动画帧率 (推演与画面): 常温丝滑 60fps，微温自动收至 30fps，发热/低电量降至 15fps。
     static var fps = 60
@@ -397,13 +401,37 @@ final class EffectsView: UIView {
         badge.isHidden = true
         root.addSublayer(badge)
 
-        let phase = Double.random(in: 0..<1.2)
-        let sheet = SpriteSheetLayer(spec: .atlasBattle36)
-        sheet.frame = CGRect(x: 1, y: 0, width: 46, height: 46)
-        sheet.minificationFilter = .trilinear
-        sheet.magnificationFilter = .linear
-        sheet.configure(spec: .atlasBattle36, state: .combat, fps: 18.0, phaseOffset: phase)
-        root.addSublayer(sheet)
+        // v38.9.6：回归原作 40 帧经典刀刃交叉（battle-sword.png 5×8 序列帧），配淡烟火星粒子；若资源缺失则回退 36 帧战火图集。
+        if let swordImage = Self.swords {
+            let swordLayer = CALayer()
+            swordLayer.frame = CGRect(x: 2, y: 4, width: 44, height: 34)
+            swordLayer.contents = swordImage
+            swordLayer.contentsGravity = .resizeAspect
+            swordLayer.contentsRect = Self.swordFrames[0].cgRectValue
+            swordLayer.minificationFilter = .trilinear
+            swordLayer.magnificationFilter = .linear
+            let anim = CAKeyframeAnimation(keyPath: "contentsRect")
+            anim.values = Self.swordFrames
+            anim.calculationMode = .discrete
+            anim.duration = 40.0 / 15.0
+            anim.repeatCount = .infinity
+            anim.timeOffset = Double.random(in: 0..<anim.duration)
+            swordLayer.add(Self.calm(anim), forKey: "swordClash")
+            root.addSublayer(swordLayer)
+            if Self.particles && !highLoadCombat && !Energy.hot {
+                let smoke = battleSmoke()
+                smoke.emitterPosition = CGPoint(x: 24, y: 20)
+                root.addSublayer(smoke)
+            }
+        } else {
+            let phase = Double.random(in: 0..<1.2)
+            let sheet = SpriteSheetLayer(spec: .atlasBattle36)
+            sheet.frame = CGRect(x: 1, y: 0, width: 46, height: 46)
+            sheet.minificationFilter = .trilinear
+            sheet.magnificationFilter = .linear
+            sheet.configure(spec: .atlasBattle36, state: .combat, fps: 18.0, phaseOffset: phase)
+            root.addSublayer(sheet)
+        }
         return root
     }
 
@@ -961,27 +989,42 @@ final class EffectsView: UIView {
         let tCA = CACurrentMediaTime()
         defer { PerfLog.stages.record(.caCommit, ms: (CACurrentMediaTime() - tCA) * 1000) }
         var effects = incoming
-        if Self.useMetalCoreFX {
-            // v16.3.0 / v38.1.5：战火、围城、闪光、封锁、抢滩、被合围红圈与进攻箭线全部迁入纯 Metal GPU Instanced / SDF 三缓冲渲染，彻底消灭百层 CALayer 合成卡顿。
+        if !Self.battleAnimations {
+            // 玩家关闭战场动画或开启精简模式时立即平滑退场全部战火、围城、占旗与回放涟漪层。
             effects.battles = []
             effects.sieges = []
             effects.flashes = []
             effects.blockades = []
             effects.landings = []
             effects.arrows = []
+            effects.bursts = []
+            effects.claims = []
+            effects.declarations = []
+            effects.peaces = []
         } else {
-            effects.battles = Array(incoming.battles.filter { inView($0.x, $0.y) }.prefix(14))
-            effects.sieges = Array(incoming.sieges.filter { inView($0.x, $0.y) }.prefix(14))
-            effects.flashes = Array(incoming.flashes.filter { inView($0.x, $0.y) }.prefix(5))
-            let arrowCap = highLoadCombat ? 4 : 8
-            effects.arrows = showArrows ? Array(incoming.arrows.filter { inView($0.sx, $0.sy) || inView($0.ex, $0.ey) }.prefix(arrowCap)) : []
+            // v38.9.6：恢复视锥裁剪后的经典原作刀刃交叉、攻城烽火、海战炮火、两栖登陆与占城王旗/回放涟漪；
+            // 进攻箭线继续交由纯 Metal `gpuArrows` 零延迟绘制，避免与 CoreAnimation 箭头重复叠画。
+            let battleCap = highLoadCombat ? 8 : 14
+            let siegeCap = highLoadCombat ? 8 : 12
+            let flashCap = highLoadCombat ? 5 : 10
+            effects.battles = Array(incoming.battles.filter { inView($0.x, $0.y) }.prefix(battleCap))
+            effects.sieges = Array(incoming.sieges.filter { inView($0.x, $0.y) }.prefix(siegeCap))
+            effects.flashes = Array(incoming.flashes.filter { inView($0.x, $0.y) }.prefix(flashCap))
+            effects.blockades = Array(incoming.blockades.filter { inView($0.x, $0.y) }.prefix(6))
+            effects.landings = Array(incoming.landings.filter { inView($0.x, $0.y) }.prefix(4))
+            if Self.useMetalCoreFX {
+                effects.arrows = []
+            } else {
+                let arrowCap = highLoadCombat ? 4 : 8
+                effects.arrows = showArrows ? Array(incoming.arrows.filter { inView($0.sx, $0.sy) || inView($0.ex, $0.ey) }.prefix(arrowCap)) : []
+            }
+            let burstCap = highLoadCombat ? 2 : 5
+            let claimCap = highLoadCombat ? 4 : 8
+            effects.bursts = Array(incoming.bursts.filter { inView($0.x, $0.y) }.prefix(burstCap))
+            effects.claims = Array(incoming.claims.filter { inView($0.x, $0.y) }.prefix(claimCap))
+            effects.declarations = Array(incoming.declarations.prefix(highLoadCombat ? 2 : 4))
+            effects.peaces = Array(incoming.peaces.filter { inView($0.x, $0.y) }.prefix(highLoadCombat ? 2 : 4))
         }
-        let burstCap = (Self.useMetalCoreFX && highLoadCombat) ? 0 : (highLoadCombat ? 2 : 5)
-        let claimCap = (Self.useMetalCoreFX && highLoadCombat) ? 0 : (highLoadCombat ? 4 : 8)
-        effects.bursts = Array(incoming.bursts.filter { inView($0.x, $0.y) }.prefix(burstCap))
-        effects.claims = Array(incoming.claims.filter { inView($0.x, $0.y) }.prefix(claimCap))
-        effects.declarations = Array(incoming.declarations.prefix(highLoadCombat ? 2 : 4))
-        effects.peaces = Array(incoming.peaces.filter { inView($0.x, $0.y) }.prefix(highLoadCombat ? 2 : 4))
         CATransaction.begin(); CATransaction.setDisableActions(true)
         let battles = Set(effects.battles.map(\.key))
         for (key, v) in battleLayers where !battles.contains(key) { Self.retire(v.layer); battleLayers[key] = nil }
@@ -1026,7 +1069,7 @@ final class EffectsView: UIView {
             CATransaction.setDisableActions(true)
         }
         for f in effects.flashes where !seen.contains(f.id) {
-            guard flashLayers.count < 5 else { continue }
+            guard flashLayers.count < 10 else { continue }
             let col = UIColor(red: f.r, green: f.g, blue: f.b, alpha: 1)
             let l = f.atlasStyle ? atlasRippleLayer(color: col) : flashLayer(color: col, culture: f.culture)
             layer.addSublayer(l)

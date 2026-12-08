@@ -573,7 +573,7 @@ public enum AuthoredProvinceTopology {
         }
 
         // v24.0.0：解除旧版 320 硬封顶，按动态目标州数自动释放全部匹配时代府州治所与全球名城锚点！
-        let softCap = max(96, min(2400, effTarget))
+        let softCap = max(96, min(3200, effTarget))
         if isAncientChina {
             for c in HistoricalScenarios.ancientChinaCities {
                 if out.count >= softCap { break }

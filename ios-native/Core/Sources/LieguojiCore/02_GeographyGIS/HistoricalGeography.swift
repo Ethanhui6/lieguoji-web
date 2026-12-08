@@ -447,8 +447,17 @@ public enum HistoricalGeography {
         guard n >= 2 else { return }
         var left = [(Double, Double)](), right = [(Double, Double)]()
         left.reserveCapacity(n); right.reserveCapacity(n)
+        let isClosed = n >= 3 && hypot(path[n - 1].0 - path[0].0, path[n - 1].1 - path[0].1) < 1e-3
         for i in 0..<n {
-            let a = path[max(0, i - 1)], b = path[min(n - 1, i + 1)]
+            let a: (Double, Double)
+            let b: (Double, Double)
+            if isClosed && (i == 0 || i == n - 1) {
+                a = path[n - 2]
+                b = path[1]
+            } else {
+                a = path[max(0, i - 1)]
+                b = path[min(n - 1, i + 1)]
+            }
             let dx = b.0 - a.0, dy = b.1 - a.1
             let d = max(1e-5, hypot(dx, dy))
             let nx = -dy / d * r, ny = dx / d * r

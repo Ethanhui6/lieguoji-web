@@ -622,16 +622,42 @@ public enum CreationMap {
                 let next = maxRad[(s + 1) % sectors]
                 smoothR[s] = min(22.0, (prev + maxRad[s] * 2.0 + next) * 0.25)
             }
-            // 用多段径向扇形条带填充湖泊（中心作为内岸、轮廓作为外岸）
+            // v38.9.1：使用无缝湖心深水三角哨兵 [A, B, C, A, B, C]（across=0.0）取代旧版径向 quad，
+            // 彻底消除随机/自绘地图湖泊正中镂空与棕褐河岸环；外圈补闭合羽化湖岸带（wrapped 切线 + noTaper 哨兵）。
+            var ring = [(Double, Double)]()
+            ring.reserveCapacity(sectors)
+            var radSum = 0.0
             for s in 0..<sectors {
-                let a0 = Double(s) / Double(sectors) * Double.pi * 2.0
-                let a1 = Double(s + 1) / Double(sectors) * Double.pi * 2.0
-                let r0 = smoothR[s], r1 = smoothR[(s + 1) % sectors]
-                let p0 = (cx + cos(a0) * r0, cy + sin(a0) * r0)
-                let p1 = (cx + cos(a1) * r1, cy + sin(a1) * r1)
-                let m0 = (cx + cos(a0) * 0.12, cy + sin(a0) * 0.12)
-                let m1 = (cx + cos(a1) * 0.12, cy + sin(a1) * 0.12)
-                for p in [p0, m0, p1, m0, m1, p1] {
+                let ang = Double(s) / Double(sectors) * Double.pi * 2.0
+                let rs = smoothR[s]
+                radSum += rs
+                ring.append((cx + cos(ang) * rs, cy + sin(ang) * rs))
+            }
+            let center = (cx, cy)
+            for s in 0..<sectors {
+                let p0 = ring[s], p1 = ring[(s + 1) % sectors]
+                for p in [center, p0, p1, center, p0, p1] {
+                    out.append(Float(p.0))
+                    out.append(Float(p.1))
+                }
+            }
+            let shoreHalfW = max(0.32, min(1.05, (radSum / Double(sectors)) * 0.14))
+            let sentinel: Float = -99_999.0
+            for _ in 0..<12 { out.append(sentinel) }
+            var left = [(Double, Double)](), right = [(Double, Double)]()
+            left.reserveCapacity(sectors); right.reserveCapacity(sectors)
+            for s in 0..<sectors {
+                let a = ring[(s + sectors - 1) % sectors]
+                let b = ring[(s + 1) % sectors]
+                let dx = b.0 - a.0, dy = b.1 - a.1
+                let d = max(1e-5, hypot(dx, dy))
+                let nx = -dy / d * shoreHalfW, ny = dx / d * shoreHalfW
+                left.append((ring[s].0 + nx, ring[s].1 + ny))
+                right.append((ring[s].0 - nx, ring[s].1 - ny))
+            }
+            for s in 0..<sectors {
+                let nxt = (s + 1) % sectors
+                for p in [left[s], right[s], left[nxt], right[s], right[nxt], left[nxt]] {
                     out.append(Float(p.0))
                     out.append(Float(p.1))
                 }

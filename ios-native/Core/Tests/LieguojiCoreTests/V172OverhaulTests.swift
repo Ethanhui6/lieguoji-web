@@ -89,6 +89,11 @@ final class V172OverhaulTests: XCTestCase {
         XCTAssertGreaterThan(mesh.count, 1000, "river ribbon mesh must contain rich triangles")
         XCTAssertEqual(mesh.count % 12, 0, "river mesh must consist of valid 6-vertex quads")
         XCTAssertFalse(mesh.contains(where: { !$0.isFinite }), "river vertices must all be finite")
+        let styled = MapLayers.stylizedRiverMesh(from: mesh)
+        XCTAssertEqual(styled.count % 12, 0, "stylized river+lake mesh must align to 3 vertices × 4 floats")
+        if !hydro.lakes.isEmpty {
+            XCTAssertTrue(stride(from: 2, to: styled.count, by: 4).contains { styled[$0] == 0.0 }, "random map lakes must emit seamless solid deep-water interior (across == 0)")
+        }
     }
 
     func testNativeCreationWithRealisticGeographyPopulatesRiversAndAlluvialBonuses() throws {

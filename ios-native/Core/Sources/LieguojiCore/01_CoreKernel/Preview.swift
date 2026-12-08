@@ -314,6 +314,8 @@ public enum PreviewWorld {
         private var baseOrder: [String] = []
         private var terrains: [String: CachedTerrain] = [:]
         private var terrainOrder: [String] = []
+        private var surfaces: [String: Climate.Surface] = [:]
+        private var surfaceOrder: [String] = []
         private var politicals: [String: CachedPolitical] = [:]
         private var politicalOrder: [String] = []
 
@@ -407,12 +409,37 @@ public enum PreviewWorld {
             }
         }
 
+        func surface(key: String, build: () -> Climate.Surface) -> Climate.Surface {
+            lock.lock()
+            if let hit = surfaces[key] {
+                if let idx = surfaceOrder.firstIndex(of: key) {
+                    surfaceOrder.remove(at: idx)
+                    surfaceOrder.append(key)
+                }
+                lock.unlock()
+                return hit
+            }
+            lock.unlock()
+            let built = build()
+            lock.lock()
+            surfaces[key] = built
+            if let idx = surfaceOrder.firstIndex(of: key) { surfaceOrder.remove(at: idx) }
+            surfaceOrder.append(key)
+            if surfaceOrder.count > 8 {
+                let drop = surfaceOrder.removeFirst()
+                surfaces.removeValue(forKey: drop)
+            }
+            lock.unlock()
+            return built
+        }
+
         func clear() {
             lock.lock()
             defer { lock.unlock() }
             pixelMaps.removeAll(); pixelOrder.removeAll()
             baseTerrains.removeAll(); baseOrder.removeAll()
             terrains.removeAll(); terrainOrder.removeAll()
+            surfaces.removeAll(); surfaceOrder.removeAll()
             politicals.removeAll(); politicalOrder.removeAll()
         }
 
@@ -802,7 +829,10 @@ public enum PreviewWorld {
             return hit
         }
         let nCells = min(input.base.cellCount, terrain.effHeights.count)
-        let surface = Climate.surface(input.document, elevations: terrain.cleanedInt)
+        let surfKey = "\(input.grid.points.count)|\(seed)|\(template)|\(cities)"
+        let surface = PreviewCacheStore.shared.surface(key: surfKey) {
+            Climate.surface(input.document, elevations: terrain.cleanedInt)
+        }
         let provCap = NativeCreation.maxProvinces(for: input.document.points.count)
         var target = max(nations, min(provCap, cities))
         var found = Regions.partition(input.document, elevations: terrain.cleanedInt, cities: target, surface: surface, balanceAreas: true)
@@ -1222,6 +1252,22 @@ public enum PreviewWorld {
             }
             for i in 0..<(n - 1) {
                 for p in [left[i], right[i], left[i + 1], right[i], right[i + 1], left[i + 1]] {
+                    out.append(Float(p.0)); out.append(Float(p.1))
+                }
+            }
+        }
+        // v38.9.1：自绘地图实时预览同步渲染无缝深水内陆湖泊（复用湖心三角哨兵，消除预览缺湖）
+        let sectors = 14
+        for lake in hydrology.lakes {
+            let cx = lake.center.0, cy = lake.center.1
+            let rad = max(2.2, min(18.0, lake.radius))
+            let center = (cx, cy)
+            for s in 0..<sectors {
+                let a0 = Double(s) / Double(sectors) * Double.pi * 2.0
+                let a1 = Double(s + 1) / Double(sectors) * Double.pi * 2.0
+                let p0 = (cx + cos(a0) * rad, cy + sin(a0) * rad)
+                let p1 = (cx + cos(a1) * rad, cy + sin(a1) * rad)
+                for p in [center, p0, p1, center, p0, p1] {
                     out.append(Float(p.0)); out.append(Float(p.1))
                 }
             }

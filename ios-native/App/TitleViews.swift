@@ -862,13 +862,6 @@ struct NewWorldSheet: View {
         ScenarioPreset(id: "silkroad", title: "丝路万邦", note: "高原群山 · 东西汇通", seal: "丝", symbol: "mountain.2", template: "highIsland", nations: 12, provinces: 130, relations: "peace", cultures: ["chinese", "mongol", "turkic", "persian", "arab", "indian", "greek", "italian", "slavic"]),
         ScenarioPreset(id: "myriad", title: "万国演义", note: "二十诸侯 · 乱世纷争", seal: "万", symbol: "globe.asia.australia", template: "continents", nations: 20, provinces: 210, relations: "peace", cultures: Set(Names.cultureIds)),
     ]
-    struct ScalePreset: Identifiable { let id: String; let title: String; let nations: Int; let provinces: Int }
-    static let scalePresets: [ScalePreset] = [
-        ScalePreset(id: "compact", title: "袖珍 · 6国", nations: 6, provinces: 80),
-        ScalePreset(id: "standard", title: "标准 · 12国", nations: 12, provinces: 140),
-        ScalePreset(id: "grand", title: "宏大 · 18国", nations: 18, provinces: 200),
-        ScalePreset(id: "epic", title: "史诗 · 24国", nations: 24, provinces: 260),
-    ]
     struct CultureGroup: Identifiable { let id: String; let title: String; let list: Set<String> }
     static let cultureGroups: [CultureGroup] = [
         CultureGroup(id: "east", title: "东亚", list: ["chinese", "japanese", "korean", "vietnamese", "mongol"]),
@@ -1875,17 +1868,8 @@ struct NewWorldSheet: View {
             return
         }
 
-        // 势力视图：若当前尚无底图，先衬纯净地貌（nations=0，绝不闪出假势力）
-        if terrain == nil {
-            let relief = await Task.detached(priority: .userInitiated) {
-                terrainThumbnailStage1(inputs, seed: seed, template: template, previewNations: 0, cities: cities, mode: .relief, width: previewWidth)
-            }.value
-            guard !Task.isCancelled else { return }
-            if let relief {
-                terrain = relief.image
-                terrainStats = relief.stats
-            }
-        }
+        // v38.9.1：势力视图一步直出精确版图（配合 PreviewCacheStore 两级地形与地表缓存），
+        // 彻底消除「先闪出纯地形/假势力再跳变成真实势力范围」的视觉闪烁！
         refiningExact = true
         let exact = await Task.detached(priority: .userInitiated) {
             terrainThumbnailStage2(inputs, seed: seed, template: template, previewNations: n, cities: cities, width: previewWidth)

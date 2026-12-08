@@ -522,6 +522,8 @@ public enum NativeCreation {
             }
         }
         try cancelFlag?.throwIfCancelled()
+        let wantFitLabels = o.organicBorders || o.realisticGeography || o.historicalScenario != nil
+            || o.heights != nil || o.layout != nil || o.customProvinces != nil || deferStaticsEncoding
         let map = CreationMap.buildWithDirect(
             x, run: r, elevations: effectiveHeights, seed: o.seed, template: o.template,
             historicalRegion: o.historicalScenario?.region,
@@ -531,7 +533,8 @@ public enum NativeCreation {
             precomputedGrid: cachedGridClimate,
             climateConfig: climateCfg,
             wantDirectWorldMap: true,
-            deferBase64: deferStaticsEncoding
+            deferBase64: deferStaticsEncoding,
+            fitLabels: wantFitLabels
         )
         sharedCellProvinces.removeAll(keepingCapacity: false)
         procHydrology = nil

@@ -148,8 +148,10 @@ struct NationSheet: View {
             let meta = nation < map.meta.nations.count ? map.meta.nations[nation] : nil
             let s = state.nations[nation]
             let shownInfo = info ?? model.cachedNationInfo(nation)
+            ScrollViewReader { scrollProxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    Spacer().frame(height: 0).id("nationSheetTop")
                     if let focus {
                         ViewBoundary { focusPage(focus, info: shownInfo, map: map, state: state, meta: meta) }
                     } else {
@@ -215,6 +217,12 @@ struct NationSheet: View {
             }
             .onChange(of: overviewSub) { _, next in
                 syncSubPageBar(next)
+                if next != nil {
+                    withAnimation(Motion.tap) { scrollProxy.scrollTo("nationSheetTop", anchor: .top) }
+                }
+            }
+            .onChange(of: tab) { _, _ in
+                withAnimation(Motion.tap) { scrollProxy.scrollTo("nationSheetTop", anchor: .top) }
             }
             .onAppear {
                 Self.pendingRelationClearTask?.cancel()
@@ -409,6 +417,7 @@ struct NationSheet: View {
                     let oName = (oIdx >= 0 && oIdx < map.meta.nations.count) ? map.meta.nations[oIdx].name : "无主之地"
                     Text("将消耗 1 枚战略核弹打击「\(oName) · \(pName)」，重创守军与城防并推升世界紧张度。")
                 }
+            }
             }
         }
     }

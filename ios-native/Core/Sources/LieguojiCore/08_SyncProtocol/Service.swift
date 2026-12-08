@@ -795,7 +795,12 @@ public final class EngineService {
         case "route":
             var r = Reply(); r.points = engine?.route(armyId: str("armyId")) ?? []; return r
         case "save": return data(bool("compressed") ? engine?.saveCompressed() : engine?.save())
-        case "enableAppRules": engine?.enableAppRules(); return Reply()
+        case "enableAppRules":
+            engine?.enableAppRules()
+            // v38.9.6：启用规则可能重算国名/色系与曲型国名盒，必须清空缓存令首帧 state() 刷新国名标签。
+            lastOwners = []
+            lastNationSig = []
+            return Reply()
         // Where a day goes (Profile.swift): switched on, then read back as text.
         case "profile": Profile.reset(); Profile.enabled = bool("on"); return Reply()
         case "profileReport": return Reply(data: Data(Profile.report.utf8))

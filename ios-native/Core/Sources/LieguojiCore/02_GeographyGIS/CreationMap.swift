@@ -777,7 +777,8 @@ public enum CreationMap {
         precomputedGrid: (temperature: [Int8], precipitation: [UInt8])? = nil,
         climateConfig: CreationClimateConfig? = nil,
         wantDirectWorldMap: Bool = true,
-        deferBase64: Bool = false
+        deferBase64: Bool = false,
+        fitLabels: Bool = false
     ) -> (map: JS, cells: [Int], worldMap: WorldMap?, rawBinary: Data?, metaJS: JS) {
         let g = x.grid, w = r.world, sc = r.scale.asNumber
         let province = precomputedCellProvinces ?? CreationStatics.cellProvinces(x.document, elevations: h, provinces: w.provinces.asArray, scale: sc, wastelandCells: wastelandCells)
@@ -823,7 +824,7 @@ public enum CreationMap {
         var provinceIndex = [String: Int](); for (i, p) in provinces.enumerated() { provinceIndex[p.id.asString] = i }
         let owners = provinces.map(\.controller.asString)
         let ownerIndices = owners.map { nationIndex[$0] ?? -1 }
-        let useFitLabels = historicalRegion != nil || r.regimes.enabled.isTruthy
+        let useFitLabels = fitLabels || historicalRegion != nil || r.regimes.enabled.isTruthy
         let labelsJS: JS
         if useFitLabels {
             // v10.1.0 建世第 0 帧即采用连通域 + 8 邻域不可达极点 + 15 点境内框解算器，彻底根除开局国名落海、漂移邻国与小国丢失！

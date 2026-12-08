@@ -1301,6 +1301,12 @@ import LieguojiCore
         if let layout = ed.layout { json["layout"] = layout; json["count"] = layout["seeds"]?.count ?? ed.nations }
         guard let text = String(data: (try? JSONSerialization.data(withJSONObject: json)) ?? Data(), encoding: .utf8) else { return }
         detachEditor()
+        // v38.9.6：自绘编辑器处于 .terrain 地形模式，开世建图必须重置回政区视图并清空叠加标签/色块，防止开局不显示国名。
+        controller.mode = .political
+        mapView = .state
+        controller.viewLabels = nil
+        controller.viewFills = nil
+        controller.viewKey = ""
         map = ed.map
         controller.reveal = 1
         phase = .founding
@@ -1335,6 +1341,11 @@ import LieguojiCore
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
             guard epoch == worldEpoch else { return }
             controller.editorMap = nil
+            controller.mode = .political
+            mapView = .state
+            controller.viewLabels = nil
+            controller.viewFills = nil
+            controller.viewKey = ""
             phase = .playing; controller.interactive = true
             ensureCloudConnectedNow()
             Task { @MainActor [weak self] in
@@ -1751,6 +1762,11 @@ import LieguojiCore
         launchStore.foundingStage = 0
         generationNote = CreationProgress.loadInputs.note
         controller.drifting = false
+        controller.mode = .political
+        mapView = .state
+        controller.viewLabels = nil
+        controller.viewFills = nil
+        controller.viewKey = ""
         controller.reveal = 0
         controller.armies = []
         controller.troopTexts = [:]
@@ -2233,7 +2249,44 @@ import LieguojiCore
                     if i < world.meta.nations.count { world.meta.nations[i] = entry }
                     else { world.meta.nations.append(entry) }
                 }
-                if let labels = finalState.labels { world.meta.labels = labels }
+                if let labels = finalState.labels, !labels.isEmpty {
+                    world.meta.labels = labels
+                }
+                // v38.9.6 兜底：若随机/自绘开局国名盒意外为空，按各存活国家实控州郡质心立即合成可见国名盒，绝不空白开局。
+                if world.meta.labels.isEmpty && !world.meta.nations.isEmpty {
+                    let unit = Float(MapLayers.fontUnit)
+                    var provsByNation = [Int: [WorldMeta.Province]]()
+                    for p in world.meta.provinces where p.nation >= 0 {
+                        provsByNation[p.nation, default: []].append(p)
+                    }
+                    var fallback: [WorldMeta.LabelBox] = []
+                    fallback.reserveCapacity(provsByNation.count)
+                    for nIdx in 0..<world.meta.nations.count {
+                        guard let list = provsByNation[nIdx], !list.isEmpty else { continue }
+                        var sx: Float = 0, sy: Float = 0
+                        var minX = Float.greatestFiniteMagnitude, maxX = -Float.greatestFiniteMagnitude
+                        var minY = Float.greatestFiniteMagnitude, maxY = -Float.greatestFiniteMagnitude
+                        for p in list {
+                            sx += p.x; sy += p.y
+                            minX = min(minX, p.x); maxX = max(maxX, p.x)
+                            minY = min(minY, p.y); maxY = max(maxY, p.y)
+                        }
+                        let cx = sx / Float(list.count), cy = sy / Float(list.count)
+                        // 锚定至最接近质心的实控州郡中心，避免弧形/群岛国名落海
+                        var anchor = list[0], bestD = Float.greatestFiniteMagnitude
+                        for p in list {
+                            let dx = p.x - cx, dy = p.y - cy, d = dx * dx + dy * dy
+                            if d < bestD { bestD = d; anchor = p }
+                        }
+                        let spanW = max(14.0, (maxX - minX) * 0.72 + 18.0) / unit
+                        let spanH = max(5.0, (maxY - minY) * 0.45 + 10.0) / unit
+                        fallback.append(WorldMeta.LabelBox(
+                            nation: nIdx, x: anchor.x, y: anchor.y,
+                            width: spanW, height: spanH, fontMax: 32, fontMin: 11
+                        ))
+                    }
+                    if !fallback.isEmpty { world.meta.labels = fallback }
+                }
                 try cancelFlag?.throwIfCancelled()
                 return (world, finalState, prepareLayers ? try MapLayers.prepare(world, cancelFlag: cancelFlag) : nil)
             }

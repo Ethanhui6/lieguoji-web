@@ -121,9 +121,13 @@ struct NationWondersSubPage: View {
     @State private var data: GrandInfoData?
     @State private var filter = "all"
     @State private var busy = false
+    @State private var failed = false
 
     private func reload() async {
-        data = await model.grandInfo(nation)
+        failed = false
+        let fetched = await model.grandInfo(nation)
+        data = fetched
+        failed = (fetched == nil)
     }
 
     var body: some View {
@@ -164,7 +168,7 @@ struct NationWondersSubPage: View {
                         .padding(.horizontal, Theme.Layout.pageInset)
                 } else {
                     Group2 {
-                        LazyVStack(spacing: 0) {
+                        VStack(spacing: 0) {
                             ForEach(Array(shown.enumerated()), id: \.element.id) { idx, w in
                                 wonderRow(w, hasBuilding: building != nil, gold: data.gold, hasPort: data.hasPort)
                                 if idx < shown.count - 1 { Divider2() }
@@ -174,10 +178,10 @@ struct NationWondersSubPage: View {
                     .padding(.horizontal, Theme.Layout.pageInset)
                 }
             } else {
-                PanelPending(failed: false, busy: true) { Task { await reload() } }
+                PanelPending(failed: failed, busy: !failed) { Task { await reload() } }
             }
         }
-        .task { await reload() }
+        .task(id: nation) { await reload() }
     }
 
     private func wonderRow(_ w: GrandInfoData.WonderRow, hasBuilding: Bool, gold: Double, hasPort: Bool) -> some View {
@@ -257,9 +261,13 @@ struct NationAmbitionsSubPage: View {
 
     @State private var data: GrandInfoData?
     @State private var busy = false
+    @State private var failed = false
 
     private func reload() async {
-        data = await model.grandInfo(nation)
+        failed = false
+        let fetched = await model.grandInfo(nation)
+        data = fetched
+        failed = (fetched == nil)
     }
 
     var body: some View {
@@ -301,20 +309,25 @@ struct NationAmbitionsSubPage: View {
                 // 2. 八大霸业使命清单
                 let claimedCount = data.missions.filter(\.claimed).count
                 SectionLabel("国家霸业使命（已完成 \(claimedCount)/\(data.missions.count)）")
-                Group2 {
-                    LazyVStack(spacing: 0) {
-                        ForEach(Array(data.missions.enumerated()), id: \.element.id) { idx, m in
-                            missionRow(m)
-                            if idx < data.missions.count - 1 { Divider2() }
+                if data.missions.isEmpty {
+                    Text("当前暂无可追踪的霸业使命。").font(Theme.body).foregroundStyle(Theme.ink2)
+                        .padding(.horizontal, Theme.Layout.pageInset)
+                } else {
+                    Group2 {
+                        VStack(spacing: 0) {
+                            ForEach(Array(data.missions.enumerated()), id: \.element.id) { idx, m in
+                                missionRow(m)
+                                if idx < data.missions.count - 1 { Divider2() }
+                            }
                         }
                     }
+                    .padding(.horizontal, Theme.Layout.pageInset)
                 }
-                .padding(.horizontal, Theme.Layout.pageInset)
             } else {
-                PanelPending(failed: false, busy: true) { Task { await reload() } }
+                PanelPending(failed: failed, busy: !failed) { Task { await reload() } }
             }
         }
-        .task { await reload() }
+        .task(id: nation) { await reload() }
     }
 
     private func missionRow(_ m: GrandInfoData.MissionRow) -> some View {
@@ -379,9 +392,13 @@ struct NationMercenariesSubPage: View {
 
     @State private var data: GrandInfoData?
     @State private var busy = false
+    @State private var failed = false
 
     private func reload() async {
-        data = await model.grandInfo(nation)
+        failed = false
+        let fetched = await model.grandInfo(nation)
+        data = fetched
+        failed = (fetched == nil)
     }
 
     var body: some View {
@@ -398,20 +415,25 @@ struct NationMercenariesSubPage: View {
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
 
-                Group2 {
-                    LazyVStack(spacing: 0) {
-                        ForEach(Array(data.mercenaries.enumerated()), id: \.element.id) { idx, m in
-                            mercRow(m, gold: data.gold)
-                            if idx < data.mercenaries.count - 1 { Divider2() }
+                if data.mercenaries.isEmpty {
+                    Text("当前天下暂无可招募的雇佣兵团。").font(Theme.body).foregroundStyle(Theme.ink2)
+                        .padding(.horizontal, Theme.Layout.pageInset)
+                } else {
+                    Group2 {
+                        VStack(spacing: 0) {
+                            ForEach(Array(data.mercenaries.enumerated()), id: \.element.id) { idx, m in
+                                mercRow(m, gold: data.gold)
+                                if idx < data.mercenaries.count - 1 { Divider2() }
+                            }
                         }
                     }
+                    .padding(.horizontal, Theme.Layout.pageInset)
                 }
-                .padding(.horizontal, Theme.Layout.pageInset)
             } else {
-                PanelPending(failed: false, busy: true) { Task { await reload() } }
+                PanelPending(failed: failed, busy: !failed) { Task { await reload() } }
             }
         }
-        .task { await reload() }
+        .task(id: nation) { await reload() }
     }
 
     private func mercRow(_ m: GrandInfoData.MercRow, gold: Double) -> some View {
@@ -469,9 +491,13 @@ struct NationExplorationSubPage: View {
     @State private var data: GrandInfoData?
     @State private var filter = "all"
     @State private var busy = false
+    @State private var failed = false
 
     private func reload() async {
-        data = await model.grandInfo(nation)
+        failed = false
+        let fetched = await model.grandInfo(nation)
+        data = fetched
+        failed = (fetched == nil)
     }
 
     var body: some View {
@@ -513,7 +539,7 @@ struct NationExplorationSubPage: View {
                         .padding(.horizontal, Theme.Layout.pageInset)
                 } else {
                     Group2 {
-                        LazyVStack(spacing: 0) {
+                        VStack(spacing: 0) {
                             ForEach(Array(shown.enumerated()), id: \.element.id) { idx, site in
                                 expeditionRow(site, hasActive: myActive != nil, gold: data.gold)
                                 if idx < shown.count - 1 { Divider2() }
@@ -523,10 +549,10 @@ struct NationExplorationSubPage: View {
                     .padding(.horizontal, Theme.Layout.pageInset)
                 }
             } else {
-                PanelPending(failed: false, busy: true) { Task { await reload() } }
+                PanelPending(failed: failed, busy: !failed) { Task { await reload() } }
             }
         }
-        .task { await reload() }
+        .task(id: nation) { await reload() }
     }
 
     private func expeditionRow(_ s: GrandInfoData.ExpeditionRow, hasActive: Bool, gold: Double) -> some View {

@@ -310,6 +310,12 @@ public enum GrandSystems {
         public let statusLine: String
     }
 
+    @inline(__always)
+    fileprivate static func safeFinite(_ value: Double?, fallback: Double = 0) -> Double {
+        guard let v = value, v.isFinite else { return fallback }
+        return v
+    }
+
     public static func evaluateMissions(_ r: JS, nationId: String) -> [MissionProgress] {
         let myProvs: Int
         let top2Threshold: Int
@@ -350,9 +356,9 @@ public enum GrandSystems {
             myWonders = controlledWonders(r, nationId: nationId).count
         }
 
-        let gold = Int((r.finance.nations[nationId].gold.optionalNumber ?? 0).rounded())
-        let corrupt = Int(Finance.corruption(r, nationId).rounded())
-        let destiny = Int((r.destiny.nations[nationId].destiny.optionalNumber ?? 50).rounded())
+        let gold = Int(safeFinite(r.finance.nations[nationId].gold.optionalNumber, fallback: 0).rounded())
+        let corrupt = Int(safeFinite(Finance.corruption(r, nationId), fallback: 0).rounded())
+        let destiny = Int(safeFinite(r.destiny.nations[nationId].destiny.optionalNumber, fallback: 50).rounded())
         let rep = WorldDepth.reputation(r, nation: nationId)
 
         let claimedObj = (!r.regimes.isNull && !r.regimes.missions.isNull) ? r.regimes.missions[nationId] : .null
@@ -773,14 +779,14 @@ extension NativeEngine {
         let nowDay = r.world.day.asInt
 
         let o = JS.object()
-        o.gold = JS((r.finance.nations[id].gold.optionalNumber ?? 0).rounded())
+        o.gold = JS(GrandSystems.safeFinite(r.finance.nations[id].gold.optionalNumber, fallback: 0).rounded())
         o.hasPort = JS(hasPort)
         o.goldenAgeLeft = JS(GrandSystems.goldenAgeRemaining(r, nationId: id))
         o.goldenAgeCooldown = JS(GrandSystems.goldenAgeCooldownRemaining(r, nationId: id))
         let ownedCnt = GrandSystems.controlledWonders(r, nationId: id).count
         let mProgress = GrandSystems.evaluateMissions(r, nationId: id)
         let claimedCnt = mProgress.filter(\.claimed).count
-        let destiny = Int((r.destiny.nations[id].destiny.optionalNumber ?? 50).rounded())
+        let destiny = Int(GrandSystems.safeFinite(r.destiny.nations[id].destiny.optionalNumber, fallback: 50).rounded())
         o.goldenAgeEligible = JS(o.goldenAgeLeft.asInt == 0 && o.goldenAgeCooldown.asInt == 0 && (destiny >= 68 || claimedCnt >= 2 || ownedCnt >= 1))
         o.goldenAgeRequirement = JS("需满足任一条件：国运 ≥ 68（现 \(destiny)）、完成 2 项霸业（现 \(claimedCnt)）或拥有 1 座奇观（现 \(ownedCnt)）")
 

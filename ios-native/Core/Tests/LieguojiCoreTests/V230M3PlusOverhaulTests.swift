@@ -59,7 +59,7 @@ final class V230M3PlusOverhaulTests: XCTestCase {
         ]
         for id in newV23Ids {
             let evs = HistoricalScenarios.expansionEventsByScenario[id] ?? []
-            XCTAssertGreaterThanOrEqual(evs.count, 5, "v23 新剧本 \(id) 至少应具备 5 条专属历史事件")
+            XCTAssertGreaterThanOrEqual(evs.count, 10, "v23 新剧本 \(id) 至少应具备 10 条专属历史事件")
         }
 
         let report = HistoricalEvents.validateCatalog()
@@ -159,7 +159,7 @@ final class V230M3PlusOverhaulTests: XCTestCase {
                 XCTAssertTrue(provNames.contains(hub), "v23 新剧本 \(target.id) 应完整保留名城 \(hub)")
             }
             let tracker = HistoricalEvents.upcomingEventStatuses(engine.run)
-            XCTAssertGreaterThanOrEqual(tracker.count, 5, "v23 新剧本 \(target.id) 风云推演台应可见专属事件")
+            XCTAssertGreaterThanOrEqual(tracker.count, 10, "v23 新剧本 \(target.id) 风云推演台应可见至少 10 条专属事件")
         }
     }
 }

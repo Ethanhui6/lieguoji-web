@@ -16,8 +16,8 @@ import { decodeLGCP, encodeLGCP } from './content-pack-compiler.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
-const APP_PACKS = path.join(REPO_ROOT, 'ios-native', 'Resources', 'ContentPacks');
-const SPM_PACKS = path.join(REPO_ROOT, 'ios-native', 'Core', 'Sources', 'LieguojiCore', 'Resources', 'ContentPacks');
+export const APP_PACKS = path.join(REPO_ROOT, 'ios-native', 'Resources', 'ContentPacks');
+export const SPM_PACKS = path.join(REPO_ROOT, 'ios-native', 'Core', 'Sources', 'LieguojiCore', 'Resources', 'ContentPacks');
 const CONTENT_DIR = path.join(REPO_ROOT, 'ios-native', 'Core', 'Sources', 'LieguojiCore', '07_ContentRuntime');
 
 const DYNAMIC_SPECS = new Set([
@@ -26,7 +26,7 @@ const DYNAMIC_SPECS = new Set([
   'north_vietnam', 'south_vietnam', 'mengjiang', 'rsi_italy', 'prc', 'roc',
 ]);
 
-function parseScenarioNationSets() {
+export function parseScenarioNationSets() {
   const files = [
     path.join(CONTENT_DIR, 'HistoricalScenarios.swift'),
     path.join(CONTENT_DIR, 'HistoricalScenariosExpansionV22.swift'),
@@ -63,7 +63,7 @@ function parseScenarioNationSets() {
   return map;
 }
 
-function parseV22EmbeddedEventIds() {
+export function parseV22EmbeddedEventIds() {
   const src = fs.readFileSync(path.join(CONTENT_DIR, 'HistoricalScenariosExpansionV22.swift'), 'utf8');
   const tail = src.slice(src.indexOf('HistoricalEvents.EventSpec('));
   const ids = new Set();
@@ -83,7 +83,7 @@ function defaultSpanYears(ev) {
   return 25; // classical antiquity / medieval
 }
 
-function mkChoice(title, subtitle, isHistorical, effectCode, aiWeight) {
+export function mkChoice(title, subtitle, isHistorical, effectCode, aiWeight) {
   return { title, subtitle, isHistorical, effectCode, aiWeight };
 }
 
@@ -648,7 +648,7 @@ function collectCondRefs(cond, firedDeps, allEventRefs) {
   }
 }
 
-function validateAll(allPackEvents, v22Ids, scenarioNationMap) {
+export function validateAll(allPackEvents, v22Ids, scenarioNationMap) {
   const errors = [];
   const warnings = [];
   const byId = new Map();
@@ -830,4 +830,6 @@ function main() {
   }, null, 2));
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

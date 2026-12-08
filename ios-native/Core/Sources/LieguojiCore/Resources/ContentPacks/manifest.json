@@ -7,9 +7,9 @@
       "kind": "events",
       "packId": "official_events_v1",
       "coreEventCount": 443,
-      "v23EventCount": 56,
-      "bytes": 687580,
-      "sha256": "17cbec011b5ea7b100783d45093774f160c58a9a3f3e21595293520c639e9095"
+      "v23EventCount": 96,
+      "bytes": 736755,
+      "sha256": "3f6922b9ed929c7f61e8f2810a9fb2619389501dd71906c2829ac49cfe913bb1"
     },
     {
       "file": "historical_roster_v1.lgcp",

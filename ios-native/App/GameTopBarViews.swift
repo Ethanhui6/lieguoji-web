@@ -1026,10 +1026,11 @@ struct GameReconnectBanner: View {
             } label: {
                 Text("立即重试")
                     .font(Theme.sans(11.5))
-                    .foregroundStyle(Theme.paperLight)
+                    .foregroundStyle(Theme.seal)
                     .padding(.horizontal, 10)
                     .frame(height: 27)
-                    .background(Theme.seal, in: Capsule())
+                    .background(Theme.seal.opacity(0.10), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.seal.opacity(0.42), lineWidth: 0.7))
             }
             .buttonStyle(PressStyle())
 

@@ -1488,7 +1488,7 @@ import LieguojiCore
         pendingHistoricalModal = nil
         eventModalMinimized = false
         controller.modalOpen = false
-        controller.interactive = false; controller.drifting = true; controller.reveal = 1
+        controller.interactive = false; controller.drifting = false; controller.reveal = 1
         phase = .title
         if map == nil && !ShotTour.on {
             Task { @MainActor [weak self] in
@@ -2330,7 +2330,9 @@ import LieguojiCore
         else { try? await Task.sleep(nanoseconds: 32_000_000) }
         phase = .playing
         await playReveal(from: 0.06, duration: 1.15, push: controller.play.introCamera)
-        controller.interactive = true
+        if phase == .playing {
+            controller.interactive = true
+        }
     }
 
     /// Plays a reveal on the map's display link, smooth at the screen's rate.
@@ -2371,6 +2373,21 @@ import LieguojiCore
         }
         controller.activeHistoricalEra = ""
         GameFeel.shared.setHistoricalEra("")
+        controller.interactive = false
+        controller.drifting = false
+        controller.isInteracting = false
+        controller.selectedProvince = nil
+        controller.selectedArmy = nil
+        controller.selectedArmyId = nil
+        controller.selectedFleet = nil
+        controller.selectedFleetId = nil
+        controller.marchingArmy = nil
+        controller.marchingFleet = nil
+        controller.paintNation = nil
+        controller.pickPrompt = nil
+        controller.terrainBrush = false
+        controller.boxSelecting = false
+        controller.clearGroupSelection()
         controller.armies = []; controller.troopTexts = [:]; controller.troopRatios = [:]; controller.troopBarColors = [:]
         phase = .title
     }
@@ -3586,15 +3603,25 @@ import LieguojiCore
                     let aDiff = abs(aL - aR)
                     if tDiff >= 2 {
                         let ratio = max(1.3, min(3.5, 1.0 + Double(tDiff) * 0.42))
+                        battle.gapSide = tL > tR ? -1 : 1
+                        battle.gapTier = ratio >= 2.5 ? 3 : (ratio >= 1.8 ? 2 : 1)
+                        battle.gapShort = String(format: "×%.1f", ratio)
                         battle.gapBadge = String(format: "装备×%.1f", ratio)
                     } else if isModernFirepower && aDiff >= 30 {
+                        battle.gapSide = aL > aR ? -1 : 1
+                        battle.gapTier = aDiff >= 70 ? 2 : 1
+                        battle.gapShort = "空优"
                         battle.gapBadge = "制空压制"
                     } else if battle.leftTroops > 0 && battle.rightTroops > 0 && battle.leftPower.isFinite && battle.rightPower.isFinite && battle.leftPower > 0 && battle.rightPower > 0 {
                         let qL = battle.leftPower / Double(battle.leftTroops)
                         let qR = battle.rightPower / Double(battle.rightTroops)
                         let qRatio = max(qL, qR) / max(0.01, min(qL, qR))
                         if qRatio.isFinite && qRatio >= 1.45 {
-                            battle.gapBadge = String(format: "代差×%.1f", min(3.5, qRatio))
+                            let clamped = min(3.5, qRatio)
+                            battle.gapSide = qL >= qR ? -1 : 1
+                            battle.gapTier = clamped >= 2.5 ? 3 : (clamped >= 1.85 ? 2 : 1)
+                            battle.gapShort = String(format: "×%.1f", clamped)
+                            battle.gapBadge = String(format: "×%.1f", clamped)
                         }
                     }
                 }

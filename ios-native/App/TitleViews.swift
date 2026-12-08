@@ -296,10 +296,11 @@ struct TitleView: View {
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.76)
                                 }
-                                .foregroundStyle(Theme.paperLight)
+                                .foregroundStyle(Theme.seal)
                                 .padding(.horizontal, 10)
                                 .frame(height: 30)
-                                .background(Theme.seal, in: Capsule())
+                                .glass(Capsule())
+                                .overlay(Capsule().strokeBorder(Theme.seal.opacity(0.46), lineWidth: 0.75))
                             }
                             .buttonStyle(PressStyle())
                         }

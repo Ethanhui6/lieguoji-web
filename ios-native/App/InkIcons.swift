@@ -136,14 +136,14 @@ struct InkIcon: View {
         if let pg = phosphorGlyph {
             PhosphorIcon(glyph: pg, size: size, weight: filled ? .fill : .light)
         } else {
-            let scaleBoost: CGFloat = size <= 16 ? 1.12 : 1.0
+            let scaleBoost: CGFloat = size <= 16 ? 1.08 : 1.0
             let w = weight * (size / 22) * scaleBoost
             ZStack {
                 if let accent {
                     InkAccentPath(glyph: glyph).fill(accent)
                 }
                 InkPath(glyph: glyph)
-                    .stroke(.foreground, style: StrokeStyle(lineWidth: max(1.25, w * 1.04), lineCap: .round, lineJoin: .round))
+                    .stroke(.foreground, style: StrokeStyle(lineWidth: max(1.05, w * 0.84), lineCap: .round, lineJoin: .round))
             }
             .frame(width: size, height: size)
         }

@@ -459,6 +459,24 @@ function checkVersionsAndReleaseNotes() {
       }
     }
   }
+
+  // 校验云端发版服务 server.py 与镜像 release_notes.json 同步，防止更新弹窗显示陈年旧版
+  const srvPath = path.join(ROOT, 'server-deploy/platform/server.py');
+  if (fs.existsSync(srvPath)) {
+    const srvText = fs.readFileSync(srvPath, 'utf8');
+    const srvVer = /DEFAULT_LATEST_VERSION\s*=\s*"([^"]+)"/.exec(srvText)?.[1];
+    const srvBld = /DEFAULT_LATEST_BUILD\s*=\s*(\d+)/.exec(srvText)?.[1];
+    if (srvVer && srvVer !== version) {
+      fail('version', `server-deploy/platform/server.py DEFAULT_LATEST_VERSION (${srvVer}) 与 project.yml (${version}) 不一致`);
+    }
+    if (srvBld && srvBld !== build) {
+      fail('version', `server-deploy/platform/server.py DEFAULT_LATEST_BUILD (${srvBld}) 与 project.yml (${build}) 不一致`);
+    }
+  }
+  const srvRnPath = path.join(ROOT, 'server-deploy/platform/release_notes.json');
+  if (fs.existsSync(srvRnPath) && !fs.readFileSync(rnPath).equals(fs.readFileSync(srvRnPath))) {
+    fail('release-notes', 'server-deploy/platform/release_notes.json 与 ios-native/Resources/Catalog/release_notes.json 不一致，请同步');
+  }
 }
 
 // 2. Swift 源码扫描（括号平衡 + 禁词 + UI 规范）

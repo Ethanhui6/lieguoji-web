@@ -477,8 +477,19 @@ struct CloudUpdateSheet: View {
     var body: some View {
         ViewBoundary {
             if let info = platform.updateInfo {
-                let extraVersions = platform.cloudChangelog
-                    .filter { $0.version != info.latestVersion && !$0.lines.isEmpty }
+                let extraVersions: [CloudChangelogEntry] = {
+                    var byVer: [String: CloudChangelogEntry] = [:]
+                    for item in ReleaseNotesSheet.notes where !item.lines.isEmpty {
+                        byVer[item.version] = CloudChangelogEntry(version: item.version, build: nil, date: nil, lines: item.lines)
+                    }
+                    for entry in platform.cloudChangelog where !entry.lines.isEmpty {
+                        byVer[entry.version] = entry
+                    }
+                    byVer.removeValue(forKey: info.latestVersion)
+                    return byVer.values
+                        .filter { ReleaseNotesSheet.compareSemver($0.version, info.latestVersion) < 0 }
+                        .sorted { ReleaseNotesSheet.compareSemver($0.version, $1.version) > 0 }
+                }()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         SheetHeader(
@@ -550,11 +561,14 @@ struct CloudUpdateSheet: View {
 
                                 if !extraVersions.isEmpty {
                                     let shownExtra = expandedHistory ? Array(extraVersions.prefix(4)) : Array(extraVersions.prefix(1))
-                                    ForEach(shownExtra) { entry in
+                                    ForEach(Array(shownExtra.enumerated()), id: \.element.id) { idx, entry in
+                                        let entryTag: String? = (entry.version == info.currentVersion)
+                                            ? "已装"
+                                            : (idx == 0 ? "上一版" : nil)
                                         changelogCard(
                                             version: entry.version,
                                             date: entry.date ?? "",
-                                            tag: nil,
+                                            tag: entryTag,
                                             lines: entry.lines,
                                             accent: false
                                         )

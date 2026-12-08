@@ -34,8 +34,26 @@ struct ReleaseNotesSheet: View {
     @State private var showArchive = false
     @State private var keyword = ""
 
+    /// 语义版本号比较（a > b 返回正数，忽略前导 v）。
+    static func compareSemver(_ a: String, _ b: String) -> Int {
+        func parts(_ raw: String) -> [Int] {
+            let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let stripped = clean.hasPrefix("v") || clean.hasPrefix("V") ? String(clean.dropFirst()) : clean
+            return stripped.split(separator: ".").map { Int($0) ?? 0 }
+        }
+        let pa = parts(a), pb = parts(b)
+        let n = max(pa.count, pb.count)
+        for i in 0..<n {
+            let va = i < pa.count ? pa[i] : 0
+            let vb = i < pb.count ? pb[i] : 0
+            if va != vb { return va - vb }
+        }
+        return 0
+    }
+
     private var mergedNotes: [DisplayNote] {
         let localVersions = Set(Self.notes.map(\.version))
+        let currentVer = OnlinePlatform.currentVersionString
         var out: [DisplayNote] = []
         for (idx, entry) in platform.cloudChangelog.enumerated() where !entry.lines.isEmpty && !localVersions.contains(entry.version) {
             out.append(DisplayNote(
@@ -43,7 +61,7 @@ struct ReleaseNotesSheet: View {
                 version: entry.version,
                 date: entry.date,
                 lines: entry.lines,
-                isCloudNew: true
+                isCloudNew: Self.compareSemver(entry.version, currentVer) > 0
             ))
         }
         for (idx, item) in Self.notes.enumerated() {
@@ -55,7 +73,10 @@ struct ReleaseNotesSheet: View {
                 isCloudNew: false
             ))
         }
-        return out
+        return out.sorted { lhs, rhs in
+            let cmp = Self.compareSemver(lhs.version, rhs.version)
+            return cmp != 0 ? cmp > 0 : lhs.id < rhs.id
+        }
     }
 
     var body: some View {

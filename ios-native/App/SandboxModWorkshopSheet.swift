@@ -90,9 +90,9 @@ struct SandboxModWorkshopSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                SheetHeader(title: "沙盘与工坊", subtitle: "御笔天命 · 自定编制 · 大区战区 · 文化命名包", seal: "御")
+                SheetHeader(title: "天命工坊", subtitle: "御笔天命 · 兵制思潮 · 战区划分 · 典藏名录", seal: "御")
                 ChipPicker(
-                    items: [("god", "天命"), ("units", "兵种"), ("districts", "大区"), ("mods", "工坊")],
+                    items: [("god", "天命"), ("units", "编制"), ("districts", "战区"), ("mods", "典藏")],
                     selection: $tab
                 )
                 .padding(.horizontal, Theme.Layout.pageInset)
@@ -590,7 +590,7 @@ struct SandboxModWorkshopSheet: View {
 
     @ViewBuilder
     private var modsAndExportSection: some View {
-        SectionLabel("内置文化命名包（.lgjmod 典藏）")
+        SectionLabel("风土名录")
         VStack(spacing: 10) {
             ForEach(CultureModPack.builtInPresets, id: \.packId) { pack in
                 StampNotchCard {
@@ -599,7 +599,7 @@ struct SandboxModWorkshopSheet: View {
                             Text(pack.title).font(Theme.serif(15.5)).foregroundStyle(Theme.ink)
                             PaperTag(text: "v\(pack.version)", color: Theme.jade, size: 9.5)
                             Spacer()
-                            EditorialTactileButton(title: "套用此世", icon: .books, accent: true, compact: true, disabled: busy) {
+                            EditorialTactileButton(title: "启用名录", icon: .books, accent: true, compact: true, disabled: busy) {
                                 Task {
                                     busy = true
                                     let res = await model.native.applyCultureModPack(pack, seed: "world-\(model.state?.day ?? 1)")
@@ -625,7 +625,7 @@ struct SandboxModWorkshopSheet: View {
         }
         .padding(.horizontal, Theme.Layout.pageInset)
 
-        SectionLabel("地形水文配方包（.lgcp 典藏）")
+        SectionLabel("山河配方")
         VStack(spacing: 10) {
             ForEach(TerrainRecipePack.builtInPresets) { recipe in
                 let isActive = (activeTerrainRecipeId == recipe.packId)
@@ -665,7 +665,7 @@ struct SandboxModWorkshopSheet: View {
         }
         .padding(.horizontal, Theme.Layout.pageInset)
 
-        SectionLabel("多维修正扩展包（.lgcp 典藏）")
+        SectionLabel("国运律令")
         VStack(spacing: 10) {
             let alive = aliveIndices
             if !alive.isEmpty {
@@ -682,7 +682,7 @@ struct SandboxModWorkshopSheet: View {
                             Text(pack.title).font(Theme.serif(15.2)).foregroundStyle(Theme.ink)
                             PaperTag(text: pack.durationDays > 0 ? "\(pack.durationDays / 365)年" : "常驻", color: Theme.jade, size: 9.5)
                             Spacer()
-                            EditorialTactileButton(title: "载入敕封", icon: .sealCheck, accent: true, compact: true, disabled: busy || alive.isEmpty) {
+                            EditorialTactileButton(title: "颁行律令", icon: .sealCheck, accent: true, compact: true, disabled: busy || alive.isEmpty) {
                                 guard let nid = nationId(nationAIdx),
                                       let encoded = try? pack.encodeLGCP(compress: true) else { return }
                                 Task {
@@ -746,7 +746,7 @@ struct SandboxModWorkshopSheet: View {
 
         SectionLabel("《列国编年史》长卷导出")
         HStack(spacing: 8) {
-            EditorialTactileButton(title: "导出 Markdown", icon: .chronicle, accent: true, fullWidth: true) {
+            EditorialTactileButton(title: "导出图文卷", icon: .chronicle, accent: true, fullWidth: true) {
                 Task {
                     if let md = await model.native.exportChronicleMarkdown(worldTitle: "列国纪", maxEvents: 240) {
                         exportText(md, ext: "md")

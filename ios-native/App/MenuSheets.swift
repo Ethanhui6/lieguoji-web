@@ -112,7 +112,7 @@ struct MenuSheet: View {
                     } label: {
                         HStack(spacing: 12) {
                             if let u = platform.user, platform.isLoggedIn {
-                                PlayerSealBadge(char: u.sealChar, style: u.sealStyle, size: 38, filled: true)
+                                PlayerSealBadge(char: u.sealChar, style: u.sealStyle, size: 38, filled: false)
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
                                         Text(u.nickname).font(Theme.serif(16)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.78)
@@ -154,7 +154,7 @@ struct MenuSheet: View {
 
                 SectionLabel("世局工具")
                 Group2 {
-                    Button { GameFeel.shared.tap(); workshopOpen = true } label: { MenuRow(symbol: "wand.and.stars", title: "沙盘与工坊 · 天命与 MOD") }.buttonStyle(.plain)
+                    Button { GameFeel.shared.tap(); workshopOpen = true } label: { MenuRow(symbol: "wand.and.stars", title: "天命工坊") }.buttonStyle(.plain)
                     Divider2()
                     Button {
                         GameFeel.shared.tap()
@@ -397,6 +397,19 @@ struct MapDisplaySettings: View {
                 PaperSwitch(title: "舆图细节（水线、罗盘与田亩）", on: Binding(get: { controller.display.mapDetail ?? true }, set: { controller.display.mapDetail = $0 }))
                 Divider2()
                 PaperSwitch(title: "战争晕染", on: Binding(get: { controller.display.battleGround ?? true }, set: { controller.display.battleGround = $0 }))
+                Divider2()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("战力代差提示").font(Theme.body).foregroundStyle(Theme.ink)
+                    ChipPicker(items: [
+                        ("chevron", "仅微标"),
+                        ("zoom", "近景数值"),
+                        ("off", "关闭"),
+                    ], selection: Binding(
+                        get: { controller.display.gapBadgeStyle ?? "zoom" },
+                        set: { controller.display.gapBadgeStyle = $0 }
+                    ))
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
                 Divider2()
                 PaperSwitch(title: "显示完整国名", on: $controller.display.fullNationNames)
                 Divider2()

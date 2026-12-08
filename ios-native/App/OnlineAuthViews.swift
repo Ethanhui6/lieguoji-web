@@ -29,7 +29,11 @@ struct PlayerSealBadge: View {
             text: ch.isEmpty ? "龙" : String(ch),
             size: size,
             color: tint,
-            filled: filled
+            filled: false
+        )
+        .background(
+            RoundedRectangle(cornerRadius: max(3, size * 0.12), style: .continuous)
+                .fill(filled ? tint.opacity(0.10) : Theme.paperLight.opacity(0.88))
         )
         .rotationEffect(.degrees(-2.5))
     }
@@ -54,10 +58,11 @@ struct TitleOnlineHeader: View {
                     } label: {
                         Text("司礼监")
                             .font(Theme.caption)
-                            .foregroundStyle(Theme.paperLight)
+                            .foregroundStyle(Theme.seal)
                             .padding(.horizontal, 9)
                             .frame(height: 34)
-                            .background(Theme.seal, in: Capsule())
+                            .glass(Capsule())
+                            .overlay(Capsule().strokeBorder(Theme.seal.opacity(0.45), lineWidth: 0.75))
                     }
                     .buttonStyle(PressStyle())
                 }
@@ -68,7 +73,7 @@ struct TitleOnlineHeader: View {
                 } label: {
                     HStack(spacing: 7) {
                         if let u = platform.user, platform.isLoggedIn {
-                            PlayerSealBadge(char: u.sealChar, style: u.sealStyle, size: 22, filled: true)
+                            PlayerSealBadge(char: u.sealChar, style: u.sealStyle, size: 22, filled: false)
                             Text(u.nickname)
                                 .font(Theme.label)
                                 .foregroundStyle(Theme.ink)

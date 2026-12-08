@@ -836,10 +836,11 @@ private struct HistoricalScenarioCard: View {
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                        .foregroundStyle(Theme.paperLight)
+                        .foregroundStyle(Theme.seal)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(Theme.seal.opacity(0.94), in: Capsule())
+                        .background(Theme.paperLight.opacity(0.95), in: Capsule())
+                        .overlay(Capsule().stroke(Theme.seal.opacity(0.45), lineWidth: 0.75))
 
                     if !scenario.eraName.isEmpty {
                         Text(scenario.eraName)
@@ -893,9 +894,10 @@ private struct HistoricalScenarioCard: View {
                             InkIcon(glyph: .zoomIn, size: 12, weight: 1.75)
                             Text("详览").font(Theme.caption)
                         }
-                        .foregroundStyle(Theme.paperLight)
+                        .foregroundStyle(Theme.seal)
                         .padding(.horizontal, 9).frame(height: 28)
-                        .background(Theme.seal.opacity(0.92), in: Capsule())
+                        .background(Theme.paperLight.opacity(0.94), in: Capsule())
+                        .overlay(Capsule().stroke(Theme.seal.opacity(0.42), lineWidth: 0.7))
                     }
                     .buttonStyle(PressStyle())
                 }
@@ -1273,7 +1275,7 @@ struct PlayerWorkshopBrowserView: View {
                         .background(Theme.gold.opacity(0.10), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text("MapChart 外部底图与真实政区接入")
+                            Text("外部舆图与政区导入")
                                 .font(Theme.serif(15))
                                 .foregroundStyle(Theme.ink)
                             Text("工坊通道")
@@ -1282,7 +1284,7 @@ struct PlayerWorkshopBrowserView: View {
                                 .padding(.horizontal, 6).padding(.vertical, 1.5)
                                 .background(Theme.gold.opacity(0.12), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                         }
-                        Text("支持导入世界/局部地图，自绘精修山川河流并补全文化政体（MapChart 解析将于 v17.9 实装）")
+                        Text("支持导入世界或局部地图图片与政区文件，自绘精修山川河流并自动补全文化政体")
                             .font(Theme.caption)
                             .foregroundStyle(Theme.ink2)
                             .lineLimit(2)

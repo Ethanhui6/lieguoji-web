@@ -241,9 +241,10 @@ struct ChronicleFilterBar: View {
                         Text(nation).font(Theme.sans(12, weight: .medium)).lineLimit(1)
                         PhosphorIcon(glyph: .close, size: 10, weight: .light)
                     }
-                    .foregroundStyle(Theme.paperLight)
+                    .foregroundStyle(Theme.seal)
                     .padding(.horizontal, 12).frame(height: 40)
-                    .background(Theme.seal, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .background(Theme.seal.opacity(0.11), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.seal.opacity(0.42), lineWidth: 0.75))
                 }
                 .buttonStyle(PressStyle())
             }

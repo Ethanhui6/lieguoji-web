@@ -103,12 +103,13 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "38.7.2"
-DEFAULT_LATEST_BUILD = 271
+DEFAULT_LATEST_VERSION = "38.9.7"
+DEFAULT_LATEST_BUILD = 296
 DEFAULT_RELEASE_NOTES: list[str] = [
-    "【流畅与不卡顿】修复历史剧本开局 6 秒内点开始导致永远无法写入快速重开快照的问题，再次游玩同一剧本可真正秒开。",
-    "【问题修复】修复一键战争规则预设漏掉战斗烈度的问题；统一标题页、菜单页与选图页的缩略图缓存；对齐云端默认直连端口与军团数量上限，防止刷出过多零散小军。",
-    "【问题修复】修正盛唐、战国、三国、宋金与日本战国推演多年后的年号顺延，不再出现超长在位年号。",
+    "【问题修复 · 锁定标题页背景防误触卡死】彻底禁止标题画面与开场过场阶段的背景地图拖拽、缩放与点击，从战局返回标题页时同步清空残留选中态，不再因不小心点到地图导致画面卡死。",
+    "【问题修复 · 更新弹窗准确显示上一版本】修复每次发现新版时更新说明里总是跳出很久以前旧版的问题，现将云端与本机历代更新志按版本号严格倒序合并，清晰标出「上一版」与「已装」并同步服务端版本清单。",
+    "【视觉与动效 · 去除红底代差文字块与刺眼红底徽标】彻底撤掉交战上方挡视角的实心红底代差方块，改为战力对比条旁极简鎏金微尖角，高倍放大近观时再以无底色宣纸描边小字显示倍率；全站玩家御印统一回归透底细刻朱文篆章，并收敛多处实心红底标签。",
+    "【操作更顺手 · 天命工坊纯中文雅化与代差开关】将「沙盘与工坊」更名为干练纯中文的「天命工坊」，清除夹带的外文缩写与文件后缀词，并在「设置 › 画面」新增「战力代差提示」三档切换。",
 ]
 
 DEFAULT_HOTPATCH_CONFIG: dict[str, Any] = {
@@ -607,6 +608,68 @@ CHANGELOG_HISTORY: list[dict[str, Any]] = [
 ]
 
 
+def _semver_key(ver: str) -> tuple[int, ...]:
+    raw = str(ver or "").strip().lstrip("vV")
+    out: list[int] = []
+    for part in raw.split("."):
+        try:
+            out.append(int(part))
+        except ValueError:
+            out.append(0)
+    return tuple(out) if out else (0,)
+
+
+def _hydrate_changelog_from_release_notes(fallback: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.path.join(here, "release_notes.json"),
+        os.path.abspath(os.path.join(here, "..", "..", "ios-native", "Resources", "Catalog", "release_notes.json")),
+    ]
+    merged: dict[str, dict[str, Any]] = {}
+    for item in fallback:
+        v = str(item.get("version") or "").strip().lstrip("vV")
+        lines = [str(x).strip() for x in (item.get("lines") or []) if str(x).strip()]
+        if v and lines:
+            merged[v] = {
+                "version": v,
+                "build": item.get("build"),
+                "date": item.get("date"),
+                "lines": lines,
+            }
+    for path in candidates:
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                rows = json.load(fh)
+            if not isinstance(rows, list):
+                continue
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                v = str(row.get("version") or "").strip().lstrip("vV")
+                lines = [str(x).strip() for x in (row.get("lines") or []) if str(x).strip()]
+                if not v or not lines:
+                    continue
+                prev = merged.get(v) or {}
+                merged[v] = {
+                    "version": v,
+                    "build": row.get("build") or prev.get("build"),
+                    "date": row.get("date") or prev.get("date"),
+                    "lines": lines,
+                }
+            break
+        except Exception:
+            continue
+    ordered = sorted(merged.values(), key=lambda e: _semver_key(e["version"]), reverse=True)
+    return ordered[:60]
+
+
+CHANGELOG_HISTORY = _hydrate_changelog_from_release_notes(CHANGELOG_HISTORY)
+if CHANGELOG_HISTORY and CHANGELOG_HISTORY[0]["version"] == DEFAULT_LATEST_VERSION and CHANGELOG_HISTORY[0].get("lines"):
+    DEFAULT_RELEASE_NOTES = list(CHANGELOG_HISTORY[0]["lines"])
+
+
 DEFAULT_RELEASE: dict[str, Any] = {
     "latestVersion": DEFAULT_LATEST_VERSION,
     "latestBuild": DEFAULT_LATEST_BUILD,
@@ -614,7 +677,7 @@ DEFAULT_RELEASE: dict[str, Any] = {
     "forceUpdate": False,
     "maintenance": False,
     "maintenanceMessage": "九州云服正在例行修缮，稍候片刻即可重登。",
-    "releaseDate": "2026-12-04",
+    "releaseDate": "2026-12-08",
     "ipaSizeMB": 50.55,
     "ipaSha256": "d9d0920d7bfa2caf9b2be28c6b589846f23e852346d5332b7bb1f4cd6b2308fb",
     "downloadUrl": f"https://github.com/Ethanhui6/lieguoji-web/releases/tag/v{DEFAULT_LATEST_VERSION}",
@@ -625,7 +688,7 @@ DEFAULT_RELEASE: dict[str, Any] = {
     "hotpatch": {
         "patchVersion": 41,
         "updatedAt": int(time.time() * 1000),
-        "summary": "v23.0.0 24部全史诗剧本 × 跨时代古今地名 × 广州直连 2.07 GB 专线",
+        "summary": "v38.9.7 标题页防误触锁定 · 纯中文天命工坊 · 历代更新志同步",
         "sha256": compute_hotpatch_sha(DEFAULT_HOTPATCH_CONFIG),
         "config": DEFAULT_HOTPATCH_CONFIG,
     },

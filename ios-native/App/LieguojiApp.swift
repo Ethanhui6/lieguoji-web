@@ -56,6 +56,7 @@ struct RootView: View {
                 IsolatedMapHostView(map: map, controller: model.controller, worldID: model.worldID)
                     .equatable()
                     .id(model.worldID)
+                    .allowsHitTesting(model.phase == .playing || model.phase == .editing)
                     .ignoresSafeArea()
             }
             if model.phase == .founding || model.phase == .generating {
@@ -202,7 +203,7 @@ struct RootView: View {
             return
         }
         model.controller.interactive = false
-        model.controller.drifting = true
+        model.controller.drifting = false
         model.controller.reveal = 0
         CrashBreadcrumb.mark("title")
         model.phase = .title

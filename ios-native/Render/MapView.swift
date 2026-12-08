@@ -309,8 +309,8 @@ import LieguojiCore
     }
     var revealDone: Bool { revealClock.map { CACurrentMediaTime() - $0.start >= $0.duration } ?? true }
     func endReveal() { revealClock = nil }
-    /// Title screen: the map is a backdrop and takes no gestures.
-    @Published var interactive = true
+    /// Title screen: the map is a backdrop and takes no gestures (locked off by default until gameplay starts).
+    @Published var interactive = false
     /// 山河回放期间锁定地图单击与长按（允许自由拖拽缩放舆图，但不弹出州郡/军团/快捷面板干扰回放）。
     @Published var replayLocked = false
     /// 山河回放单步／播放推进时开启墨晕扫色、战役箭头与行军军队动效（快速拖滑条时关闭以保持零延迟跟手）。
@@ -383,6 +383,8 @@ struct DisplaySettings: Codable, Equatable {
     var ambientMapFX: Bool? = nil
     /// v38.5.1 国名排布方式（curved 领土弯曲 / horizontal 水平腹地 / dual_line 直线双行 / arch 腹地弧形；nil 默认 curved）。
     var nationLabelLayout: String? = nil
+    /// v38.9.7 战场代差提示样式（chevron 仅微标 / zoom 近景无底小字 / off 关闭；nil 默认 zoom）。
+    var gapBadgeStyle: String? = nil
     static let key = "displaySettings.v4"
     static func load() -> DisplaySettings {
         if let data = UserDefaults.standard.data(forKey: key), var v = try? JSONDecoder().decode(DisplaySettings.self, from: data) {
@@ -927,6 +929,7 @@ struct MapView: UIViewRepresentable {
             // 地图清晰度 (default 2×): on a 3× screen the map (drawn with 4× multisampling) cost more than twice
             // the GPU work for no visible gain; the names and labels above it stay at full resolution.
             mtkView.contentScaleFactor = min(DisplayScreenMetrics.scale, controller.play.renderScale)
+            mtkView.isUserInteractionEnabled = controller.interactive
             self.mtk = mtkView
             renderer = MapRenderer(view: mtkView, map: map, parchmentURL: Bundle.main.url(forResource: "parchment", withExtension: "jpg", subdirectory: "World"),
                                    unitURL: { Bundle.main.url(forResource: "unit-\($0)", withExtension: "png", subdirectory: "World") })
@@ -1549,7 +1552,11 @@ struct MapView: UIViewRepresentable {
             CATransaction.commit()
         }
         @objc private func handlePan(_ g: UIPanGestureRecognizer) {
-            guard let mtk else { return }
+            guard controller.interactive, let mtk else {
+                panning = false
+                controller.isInteracting = false
+                return
+            }
             if controller.boxSelecting || boxStart != nil { boxSelect(g); return }
             // 自绘地图: one finger draws (two fingers still move and zoom the map).
             if controller.terrainBrush && !pinching && g.numberOfTouches <= 1 {
@@ -1640,7 +1647,11 @@ struct MapView: UIViewRepresentable {
         }
         private var atUnrollFloor = false
         @objc private func handlePinch(_ g: UIPinchGestureRecognizer) {
-            guard let mtk else { return }
+            guard controller.interactive, let mtk else {
+                pinching = false
+                controller.isInteracting = false
+                return
+            }
             let p = g.location(in: mtk)
             guard p.x.isFinite && p.y.isFinite else { return }
             switch g.state {
@@ -1681,14 +1692,14 @@ struct MapView: UIViewRepresentable {
             }
         }
         @objc private func handleDoubleTap(_ g: UITapGestureRecognizer) {
-            guard let mtk else { return }
+            guard controller.interactive, let mtk else { return }
             let p = g.location(in: mtk)
             guard p.x.isFinite && p.y.isFinite else { return }
             impact.impactOccurred()
             animate(to: camera.zoomed(by: 2, anchorX: Double(p.x), anchorY: Double(p.y), viewport: viewport, bounds: bounds))
         }
         @objc private func handleTwoFingerTap(_ g: UITapGestureRecognizer) {
-            guard let mtk else { return }
+            guard controller.interactive, let mtk else { return }
             let p = g.location(in: mtk)
             guard p.x.isFinite && p.y.isFinite else { return }
             animate(to: camera.zoomed(by: 0.5, anchorX: Double(p.x), anchorY: Double(p.y), viewport: viewport, bounds: bounds))
@@ -1696,7 +1707,7 @@ struct MapView: UIViewRepresentable {
         /// A long press ends as a tap too: that tap is not a selection.
         private var pressing = false
         @objc private func handleLongPress(_ g: UILongPressGestureRecognizer) {
-            guard let mtk else { return }
+            guard controller.interactive, let mtk else { return }
             if g.state == .ended || g.state == .cancelled || g.state == .failed { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.pressing = false }; return }
             guard !controller.replayLocked else { return }
             guard g.state == .began, controller.pickPrompt == nil, controller.marchingArmy == nil, controller.marchingFleet == nil, controller.paintNation == nil, !controller.boxSelecting, !controller.terrainBrush else { return }
@@ -1707,7 +1718,7 @@ struct MapView: UIViewRepresentable {
             controller.onLongPress?(Int(map.province[cell]), p)
         }
         @objc private func handleTap(_ g: UITapGestureRecognizer) {
-            guard let mtk else { return }
+            guard controller.interactive, let mtk else { return }
             if pressing || controller.replayLocked { return }
             let p = g.location(in: mtk), w = camera.toWorld(x: Double(p.x), y: Double(p.y), viewport: viewport)
             if controller.terrainBrush { controller.onTerrainStroke?(w.x, w.y); controller.onTerrainStrokeEnd?(); return }
@@ -2219,6 +2230,12 @@ struct MapView: UIViewRepresentable {
                 if !mapFrozenForSheet { syncTroopVisibility(reveal: controller.reveal) }
             }
             mtk?.isUserInteractionEnabled = controller.interactive
+            effects.gapBadgeStyle = controller.display.gapBadgeStyle ?? "zoom"
+            if !controller.interactive {
+                panning = false
+                pinching = false
+                controller.isInteracting = false
+            }
             if controller.drifting && !controller.sheetOpen && !mapFrozenForSheet { startDrift() }
             if !mapFrozenForSheet { syncWaves() }
             let nextApp = (mode: controller.mode, highlight: controller.selectedProvince, relations: controller.relations, fills: controller.viewFills, view: controller.viewKey)

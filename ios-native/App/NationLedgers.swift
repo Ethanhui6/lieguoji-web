@@ -760,9 +760,9 @@ struct FamilyTreeSheet: View {
                 HStack(spacing: 6) {
                     Text(m.name).font(Theme.section).foregroundStyle(m.alive ? Theme.ink : Theme.ink2.opacity(0.6)).lineLimit(1).layoutPriority(1)
                     if m.id == tree.head {
-                        Text("家主").font(Theme.caption).foregroundStyle(Theme.paper2).padding(.horizontal, 5).padding(.vertical, 1).background(Theme.seal, in: Capsule())
+                        Text("家主").font(Theme.caption).foregroundStyle(Theme.seal).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.seal.opacity(0.10), in: Capsule()).overlay(Capsule().strokeBorder(Theme.seal.opacity(0.36), lineWidth: 0.6))
                     } else if m.id == tree.heir {
-                        Text("继承人").font(Theme.caption).foregroundStyle(Theme.paper2).padding(.horizontal, 5).padding(.vertical, 1).background(Theme.jade, in: Capsule())
+                        Text("继承人").font(Theme.caption).foregroundStyle(Theme.jade).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.jade.opacity(0.10), in: Capsule()).overlay(Capsule().strokeBorder(Theme.jade.opacity(0.36), lineWidth: 0.6))
                     }
                     if m.collateral {
                         Text("旁系").font(Theme.caption).foregroundStyle(Theme.ink2).padding(.horizontal, 5).padding(.vertical, 1).overlay(Capsule().stroke(Theme.line))

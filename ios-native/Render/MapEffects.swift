@@ -21,8 +21,13 @@ struct MapEffects: Equatable {
         var leftTroops = 0, rightTroops = 0
         /// v12.0.0 有效综合战力（兵力×科技×工业×空优×兵种）：交锋条按真实战力比而非纯人头比分割！
         var leftPower: Double = 0, rightPower: Double = 0
-        /// 显著装备/科技/空优代差徽记（如「科技×1.8」「空优压制」），仅代差明显时浮显。
+        /// 显著装备/科技/空优代差（v38.9.7：去除刺眼红底方块，改为战力条微标 + 近景无底宣纸描边小字）。
         var gapBadge: String? = nil
+        var gapShort: String? = nil
+        /// 优势方：-1 左侧占优，1 右侧占优，0 均衡。
+        var gapSide: Int = 0
+        /// 优势档位：0 无，1 轻优，2 显优，3 压制。
+        var gapTier: Int = 0
         /// 现代/一战/二战火力时代标志（切炮火闪焰风格）
         var modern: Bool = false
         /// 主战文明标识（自动匹配东亚画戟/楼船、西欧长剑/盖伦舰、北欧维京长船）。
@@ -106,6 +111,8 @@ final class EffectsView: UIView {
     var showClashLines = false
     /// 显示战争箭头 (推演与画面).
     var showArrows = true
+    /// v38.9.7 战场代差提示样式：`chevron`（仅微标）/ `zoom`（近景无底小字）/ `off`（关闭）。
+    var gapBadgeStyle: String = "zoom"
     private var siegeLayers: [String: (layer: CALayer, ring: CAShapeLayer, x: Double, y: Double)] = [:]
     private var flashLayers: [String: (layer: CALayer, x: Double, y: Double)] = [:]
     private var arrowLayers: [String: (layer: CAShapeLayer, head: CAShapeLayer, d: MapEffects.Declaration)] = [:]
@@ -369,15 +376,51 @@ final class EffectsView: UIView {
         defer { CATransaction.setDisableActions(true) }
         subs[0].frame = CGRect(x: 0, y: 0, width: share, height: h); subs[0].backgroundColor = UIColor(red: l.r, green: l.g, blue: l.b, alpha: 1).cgColor
         subs[1].frame = CGRect(x: share, y: 0, width: w - share, height: h); subs[1].backgroundColor = UIColor(red: r.r, green: r.g, blue: r.b, alpha: 1).cgColor
-        if let badge = root.sublayers?.first(where: { $0.name == "gapBadge" }) as? CATextLayer {
-            if let text = b.gapBadge, !text.isEmpty {
-                badge.isHidden = false
-                if (badge.string as? String) != text {
-                    badge.string = text
-                    let bw = max(36, CGFloat(text.count) * 8.2 + 8)
-                    badge.bounds = CGRect(x: 0, y: 0, width: bw, height: 12.5)
+        let mode = gapBadgeStyle
+        let showChevron = mode != "off" && b.gapTier > 0 && b.gapSide != 0
+        if let chev = root.sublayers?.first(where: { $0.name == "gapChevron" }) as? CAShapeLayer {
+            if showChevron {
+                chev.isHidden = false
+                let path = UIBezierPath()
+                let count = min(3, max(1, b.gapTier))
+                let dir: CGFloat = b.gapSide < 0 ? 1 : -1
+                let startX: CGFloat = b.gapSide < 0 ? 4.5 : 43.5
+                let cy: CGFloat = -6.0
+                for idx in 0..<count {
+                    let ox = startX - dir * CGFloat(idx) * 3.1
+                    path.move(to: CGPoint(x: ox - dir * 1.9, y: cy - 2.3))
+                    path.addLine(to: CGPoint(x: ox + dir * 1.0, y: cy))
+                    path.addLine(to: CGPoint(x: ox - dir * 1.9, y: cy + 2.3))
                 }
+                chev.path = path.cgPath
             } else {
+                chev.isHidden = true
+            }
+        }
+        if let badge = root.sublayers?.first(where: { $0.name == "gapBadge" }) as? CATextLayer {
+            let shortText = b.gapShort ?? b.gapBadge
+            let zoomAllow = mode == "zoom" && (camera?.scale ?? 1.0) >= 2.4
+            if let text = shortText, !text.isEmpty, mode != "off" {
+                badge.isHidden = !zoomAllow
+                let prev = (badge.string as? NSAttributedString)?.string
+                if prev != text {
+                    let font = UIFont(name: "TW-Kai-98_1", size: 8.8) ?? UIFont.systemFont(ofSize: 8.5, weight: .semibold)
+                    badge.string = NSAttributedString(
+                        string: text,
+                        attributes: [
+                            .font: font,
+                            .foregroundColor: UIColor(red: 0.46, green: 0.35, blue: 0.17, alpha: 0.96),
+                            .strokeColor: UIColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 0.96),
+                            .strokeWidth: -5.5
+                        ]
+                    )
+                    let bw = max(28, CGFloat(text.count) * 7.0 + 6)
+                    badge.bounds = CGRect(x: 0, y: 0, width: bw, height: 11.5)
+                }
+                let xPos: CGFloat = b.gapSide < 0 ? 14 : (b.gapSide > 0 ? 34 : 24)
+                badge.position = CGPoint(x: xPos, y: -14.2)
+            } else {
+                badge.string = nil
                 badge.isHidden = true
             }
         }
@@ -390,14 +433,23 @@ final class EffectsView: UIView {
         strength.borderColor = UIColor(red: 0.99, green: 0.97, blue: 0.92, alpha: 0.95).cgColor; strength.isHidden = true
         strength.addSublayer(CALayer()); strength.addSublayer(CALayer()); root.addSublayer(strength)
 
+        // v38.9.7：极简鎏金优势微尖角（贴于战力条外侧，零红底零遮挡）
+        let chev = CAShapeLayer(); chev.name = "gapChevron"
+        chev.frame = root.bounds
+        chev.fillColor = nil
+        chev.strokeColor = UIColor(red: 0.78, green: 0.62, blue: 0.28, alpha: 0.96).cgColor
+        chev.lineWidth = 1.35
+        chev.lineCap = .round
+        chev.lineJoin = .round
+        chev.isHidden = true
+        root.addSublayer(chev)
+
+        // v38.9.7：透明底宣纸描边近景小字（仅高倍放大 >=2.4× 且未关闭时柔和显示）
         let badge = CATextLayer(); badge.name = "gapBadge"
-        badge.font = UIFont(name: "TW-Kai-98_1", size: 9.0) ?? UIFont.systemFont(ofSize: 8.5, weight: .bold)
-        badge.fontSize = 8.5; badge.alignmentMode = .center; badge.contentsScale = DisplayScreenMetrics.scale
-        badge.foregroundColor = UIColor(red: 1.0, green: 0.95, blue: 0.80, alpha: 1).cgColor
-        badge.backgroundColor = UIColor(red: 0.62, green: 0.14, blue: 0.10, alpha: 0.88).cgColor
-        badge.cornerRadius = 3; badge.masksToBounds = true
-        badge.bounds = CGRect(x: 0, y: 0, width: 44, height: 12.5)
-        badge.position = CGPoint(x: 24, y: -16.5)
+        badge.alignmentMode = .center; badge.contentsScale = DisplayScreenMetrics.scale
+        badge.backgroundColor = UIColor.clear.cgColor
+        badge.bounds = CGRect(x: 0, y: 0, width: 34, height: 11.5)
+        badge.position = CGPoint(x: 24, y: -14.2)
         badge.isHidden = true
         root.addSublayer(badge)
 
@@ -1347,6 +1399,10 @@ final class EffectsView: UIView {
             guard !crowded else { continue }
             scratchMarks.append(p)
             v.layer.position = p
+            if let badge = v.layer.sublayers?.first(where: { $0.name == "gapBadge" }) as? CATextLayer {
+                let hasText = (badge.string as? NSAttributedString)?.length ?? 0 > 0
+                badge.isHidden = !(hasText && gapBadgeStyle == "zoom" && camera.scale >= 2.4)
+            }
         }
         for v in clashLayers.values {
             let m = screen(v.battle.x, v.battle.y)

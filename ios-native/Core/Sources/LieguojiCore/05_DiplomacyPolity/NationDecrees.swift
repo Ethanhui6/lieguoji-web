@@ -163,7 +163,10 @@ extension Regimes {
                 return !d.isNull && Int((d.storedDefense.optionalNumber ?? 1).rounded()) < 10
             }
             guard !upgradable.isEmpty else { return (false, "边防诸州城防已全部达顶（10 级）。") }
-            let cost = 220.0
+            let buildMult = (UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy)
+                ? NationalSpirits.aggregate(r, nationId: id).buildCostMult
+                : 1.0
+            let cost = max(80.0, (220.0 * buildMult).rounded())
             guard spendGold(cost) else { return (false, "国库不足 \(Int(cost)) 金，难以修缮边塞城防。") }
             var upgraded = 0
             for prov in upgradable {
@@ -186,7 +189,10 @@ extension Regimes {
             let ownedIds = Set(ownedProvs.map(\.id.asString))
             let targets = r.world.cities.asArray.filter { ownedIds.contains($0.provinceId.asString) && !r.civilization.cities[$0.id.asString].isNull && r.civilization.cities[$0.id.asString].cultureId.optionalString != culture }
             guard !targets.isEmpty else { return (false, "境内各城均已归附本国文化。") }
-            let cost = 160.0
+            let coreMult = (UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy)
+                ? NationalSpirits.aggregate(r, nationId: id).coreCostMult
+                : 1.0
+            let cost = max(60.0, (160.0 * coreMult).rounded())
             guard spendGold(cost) else { return (false, "国库不足 \(Int(cost)) 金，难以兴办官学同化。") }
             for city in targets { r.civilization.cities[city.id.asString].cultureId = JS(culture) }
             markDecreeCooldown()
@@ -201,7 +207,10 @@ extension Regimes {
             let diffProvs = ownedProvs.filter { Regimes.provinceFaith(r, $0) != religion }
             let faithName = Regimes.creeds[religion]?.name ?? religion
             guard !diffProvs.isEmpty else { return (false, "境内诸州皆已尊奉\(faithName)，无需重复推行。") }
-            let cost = 160.0
+            let coreMult = (UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy)
+                ? NationalSpirits.aggregate(r, nationId: id).coreCostMult
+                : 1.0
+            let cost = max(60.0, (160.0 * coreMult).rounded())
             guard spendGold(cost) else { return (false, "国库不足 \(Int(cost)) 金，难以遣使宣化国教。") }
             if r.regimes.faith.isNull { r.regimes.faith = .object() }
             for prov in diffProvs { r.regimes.faith[prov.id.asString] = JS(religion) }

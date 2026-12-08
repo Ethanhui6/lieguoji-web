@@ -267,6 +267,15 @@ public enum DiplomacyDeep {
             add(repMod > 0 ? "国际信誉昭著" : "背盟失信受天下忌惮", repMod)
         }
 
+        // v38.8.6：28 维国家精神外交威望修正（严格受 App 规则门控）
+        if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy {
+            let dw = NationalSpirits.aggregate(r, nationId: b).diplomacyWeightPct
+            let dwMod = max(-18, min(18, Int((dw * 0.5).rounded())))
+            if dwMod != 0 {
+                add(dwMod > 0 ? "国家精神外交威望" : "国家精神外交受挫", dwMod)
+            }
+        }
+
         // 王位宣称张力
         if hasThroneClaim(r, claimant: a, target: b) || hasThroneClaim(r, claimant: b, target: a) {
             add("王位宣称牵绊", -8)
@@ -634,7 +643,11 @@ extension NativeEngine {
         }
         finA.gold = JS(goldA - cost)
         let nameA = nations[from].name.asString, nameB = nations[target].name.asString
-        let exposed = Regimes.chance("\(a)|\(b)|\(r.clock.tick.asInt)|covert") < 0.35
+        let targetSpyDef = (UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy)
+            ? NationalSpirits.aggregate(r, nationId: b).spyDefensePct
+            : 0.0
+        let exposeChance = max(0.10, min(0.85, 0.35 + targetSpyDef * 0.005))
+        let exposed = Regimes.chance("\(a)|\(b)|\(r.clock.tick.asInt)|covert") < exposeChance
 
         if kind == "fundRebels" {
             let destinyB = r.destiny.nations[b]

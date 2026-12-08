@@ -227,8 +227,8 @@ final class V383ContentPackAndModularTests: XCTestCase {
 
         let spA = NationalSpirits.Spec(
             id: "test_28_a", name: "海贸兴邦", badge: "贸", category: .economy,
-            description: "测试商贸与动员", tradeIncomeMult: 1.25, garrisonDefensePct: 12,
-            mobilizationSpeedMult: 1.20, unrestDelta: -4
+            description: "测试商贸与动员", tradeIncomeMult: 1.25, diplomacyWeightPct: 20, garrisonDefensePct: 12,
+            mobilizationSpeedMult: 1.20, unrestDelta: -4, buildCostMult: 0.85, spyDefensePct: 24, coreCostMult: 0.80
         )
         let spB = NationalSpirits.Spec(
             id: "test_28_b", name: "坚壁清野", badge: "壁", category: .military,
@@ -245,6 +245,10 @@ final class V383ContentPackAndModularTests: XCTestCase {
         XCTAssertEqual(snap.aggregate.mobilizationSpeedMult, 1.20, accuracy: 0.001)
         XCTAssertEqual(snap.aggregate.unrestDelta, -4.0, accuracy: 0.001)
         XCTAssertEqual(snap.aggregate.attritionMult, 0.80, accuracy: 0.001)
+        XCTAssertEqual(snap.aggregate.diplomacyWeightPct, 20.0, accuracy: 0.001)
+        XCTAssertEqual(snap.aggregate.buildCostMult, 0.85, accuracy: 0.001)
+        XCTAssertEqual(snap.aggregate.spyDefensePct, 24.0, accuracy: 0.001)
+        XCTAssertEqual(snap.aggregate.coreCostMult, 0.80, accuracy: 0.001)
 
         let breakdown = try XCTUnwrap(snap.breakdown)
         let garrisonRow = try XCTUnwrap(breakdown.first(where: { $0.id == "garrison" }))

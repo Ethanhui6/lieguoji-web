@@ -105,6 +105,8 @@ struct NationSheet: View {
     @State private var ultimatumDemand = "tribute"
     @State private var covertKind = "fundRebels"
     @State private var bodyReady = false
+    @State private var secondaryReady = false
+    @State private var bodyReadyTask: Task<Void, Never>? = nil
     @State private var showingBreakdown = false
     @State private var refreshNonce = 0
     @State private var showAllCourtLogs = false
@@ -227,10 +229,19 @@ struct NationSheet: View {
                     tab = .military
                     confirmNukeProvince = pending.province
                 }
-                if !bodyReady {
-                    Task { @MainActor in
-                        await Task.yield()
-                        bodyReady = true
+                if !bodyReady || !secondaryReady {
+                    bodyReadyTask?.cancel()
+                    bodyReadyTask = Task { @MainActor in
+                        if !bodyReady {
+                            try? await Task.sleep(nanoseconds: 48_000_000)
+                            guard !Task.isCancelled else { return }
+                            bodyReady = true
+                        }
+                        if !secondaryReady {
+                            try? await Task.sleep(nanoseconds: 34_000_000)
+                            guard !Task.isCancelled else { return }
+                            secondaryReady = true
+                        }
                     }
                 }
                 // v16.1.0/v26.0.0：延后 0.36s（待抽屉弹簧完全落稳后）再触发地图外交着色/加粗边线与飞镜（可随关闭自动取消），彻底消除打开国家抽屉的掉帧抖动！
@@ -257,6 +268,8 @@ struct NationSheet: View {
             }
             // Pages slide: defer clearing map relation colours until the sheet dismiss animation finishes so closing never hitches.
             .onDisappear {
+                bodyReadyTask?.cancel()
+                bodyReadyTask = nil
                 appearWorkTask?.cancel()
                 appearWorkTask = nil
                 let closingNation = nation
@@ -714,8 +727,8 @@ struct NationSheet: View {
                         }
                     }
 
-                    // v18.1.0 十二维国家精神与综合修正面板（遵循 UI_DESIGN_SPEC.md 宋韵宣纸规范）
-                    if info.alive, let snap = spiritsSnapshot, !snap.spirits.isEmpty {
+                    // v18.1.0/v38.8.6 国家精神与综合修正面板（次帧错峰挂载，打散首开单帧布局峰值）
+                    if secondaryReady, info.alive, let snap = spiritsSnapshot, !snap.spirits.isEmpty {
                         nationalSpiritsOverviewCard(snap)
                     }
 
@@ -778,8 +791,10 @@ struct NationSheet: View {
                                     }
                                     .foregroundStyle(pinned ? Theme.seal : Theme.ink2)
                                     .padding(.horizontal, 9)
-                                    .padding(.vertical, 4)
+                                    .padding(.vertical, 5)
                                     .background(pinned ? Theme.seal.opacity(0.08) : Theme.wash.opacity(0.45), in: Capsule())
+                                    .frame(minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(PressStyle())
                                 Spacer(minLength: 0)
@@ -798,8 +813,8 @@ struct NationSheet: View {
                         }
                     }
 
-                    // 君主治乱与疆域负荷实时脉象（遇昏君庸主直接弹劾废立）
-                    if info.rulerEval != nil || info.realmStrain != nil {
+                    // 君主治乱与疆域负荷实时脉象（遇昏君庸主直接弹劾废立，随次帧挂载避免阻塞入场动画）
+                    if secondaryReady && (info.rulerEval != nil || info.realmStrain != nil) {
                         VStack(alignment: .leading, spacing: 7) {
                             if let re = info.rulerEval, !re.summary.isEmpty {
                                 HStack(alignment: .center, spacing: 8) {
@@ -2693,6 +2708,8 @@ struct NationSheet: View {
             model.controller.relations = nextRel
         }
         if overviewSub == .profile || (tab == .govern && governSub == "history") {
+            await Task.yield()
+            guard !Task.isCancelled else { return }
             await ensureHistoryAndRegimeLoaded(force: true)
         }
         if tab == .court { postList = await model.posts(nation) }

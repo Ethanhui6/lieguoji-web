@@ -188,7 +188,7 @@ struct SandboxModWorkshopSheet: View {
                             Text(kind.label)
                                 .font(Theme.caption)
                                 .foregroundStyle(on ? Theme.seal : Theme.ink2)
-                                .frame(maxWidth: .infinity, minHeight: 32)
+                                .frame(maxWidth: .infinity, minHeight: 36)
                                 .background(
                                     on ? Theme.seal.opacity(0.11) : Theme.wash.opacity(0.55),
                                     in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
@@ -197,6 +197,8 @@ struct SandboxModWorkshopSheet: View {
                                     RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
                                         .strokeBorder(on ? Theme.seal.opacity(0.52) : Theme.hairline, lineWidth: 0.75)
                                 )
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle())
                     }
@@ -296,8 +298,10 @@ struct SandboxModWorkshopSheet: View {
                         Text("槽\(s + 1)")
                             .font(Theme.numeral(11.2))
                             .foregroundStyle(on ? Theme.paperLight : Theme.ink2)
-                            .frame(maxWidth: .infinity, minHeight: 28)
+                            .frame(maxWidth: .infinity, minHeight: 34)
                             .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
                 }
@@ -324,9 +328,11 @@ struct SandboxModWorkshopSheet: View {
                         Text(item.label)
                             .font(Theme.sans(10.8))
                             .foregroundStyle(on ? Theme.seal : Theme.ink2)
-                            .frame(maxWidth: .infinity, minHeight: 27)
+                            .frame(maxWidth: .infinity, minHeight: 34)
                             .background(on ? Theme.seal.opacity(0.11) : Theme.wash.opacity(0.45), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(on ? Theme.seal.opacity(0.48) : Theme.hairline, lineWidth: 0.65))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
                 }
@@ -399,9 +405,11 @@ struct SandboxModWorkshopSheet: View {
                         Text(item.label)
                             .font(Theme.sans(10.8))
                             .foregroundStyle(on ? Theme.seal : Theme.ink2)
-                            .frame(maxWidth: .infinity, minHeight: 27)
+                            .frame(maxWidth: .infinity, minHeight: 34)
                             .background(on ? Theme.seal.opacity(0.11) : Theme.wash.opacity(0.45), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(on ? Theme.seal.opacity(0.48) : Theme.hairline, lineWidth: 0.65))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
                 }
@@ -423,8 +431,10 @@ struct SandboxModWorkshopSheet: View {
                         Text(item.label)
                             .font(Theme.sans(10.8))
                             .foregroundStyle(on ? Theme.paperLight : Theme.ink2)
-                            .frame(maxWidth: .infinity, minHeight: 26)
+                            .frame(maxWidth: .infinity, minHeight: 34)
                             .background(on ? Theme.jade : Theme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
                 }
@@ -482,7 +492,7 @@ struct SandboxModWorkshopSheet: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .frame(maxWidth: .infinity, minHeight: 36)
                         .padding(.horizontal, 4)
                         .background(
                             on ? Theme.seal.opacity(0.11) : Theme.wash.opacity(0.48),
@@ -492,6 +502,8 @@ struct SandboxModWorkshopSheet: View {
                             RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
                                 .strokeBorder(on ? Theme.seal.opacity(0.52) : Theme.hairline, lineWidth: 0.7)
                         )
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(PressStyle())
                 }
@@ -792,9 +804,11 @@ struct SandboxModWorkshopSheet: View {
                                     .foregroundStyle(on ? Theme.paperLight : Theme.ink)
                                     .lineLimit(1)
                             }
-                            .padding(.horizontal, 9)
-                            .frame(height: 28)
+                            .padding(.horizontal, 10)
+                            .frame(height: 32)
                             .background(on ? Theme.seal : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(PressStyle())
                     }

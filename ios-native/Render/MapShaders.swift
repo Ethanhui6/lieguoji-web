@@ -1195,8 +1195,8 @@ extension MapRenderer {
             float2 up = (abs(perp.y) >= 0.18)
                 ? ((perp.y < 0.0) ? perp : -perp)
                 : ((perp.x >= 0.0) ? perp : -perp);
-            float archW = clamp(L * 0.22, 10.0, 74.0);
-            float padW = max(36.0 / max(u.scale, 0.06), archW * 0.20);
+            float archW = min(74.0, max(1.8, L * 0.22));
+            float padW = max(36.0 / max(u.scale, 0.06), archW * 0.26);
             float along = mix(-padW, L + padW, corner.x * 0.5 + 0.5);
             float across = mix(-padW, archW + padW, corner.y * 0.5 + 0.5);
             float2 wPos = p0 + fwd * along + up * across;

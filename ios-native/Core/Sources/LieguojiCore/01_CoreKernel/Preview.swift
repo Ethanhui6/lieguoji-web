@@ -75,7 +75,7 @@ public enum PreviewWorld {
         var province = [Int32](repeating: -1, count: m.cellCount)
         var provinces = [WorldMeta.Province](), owners = [Int](), seeds = [Int]()
         // Too few provinces for this land: the same steps up as the engine, so the two still agree.
-        let provCap = input.document.points.count > 80_000 ? 2400 : (input.document.points.count > 25_000 ? 1200 : 480)
+        let provCap = input.document.points.count > 80_000 ? 3200 : (input.document.points.count > 25_000 ? 1600 : 480)
         var target = cities
         var found = Regions.partition(input.document, elevations: elevations, cities: target, surface: surface, balanceAreas: true)
         while found == nil && target < provCap {
@@ -310,6 +310,8 @@ public enum PreviewWorld {
         private let lock = NSLock()
         private var pixelMaps: [String: [Int32]] = [:]
         private var pixelOrder: [String] = []
+        private var baseTerrains: [String: CachedTerrain] = [:]
+        private var baseOrder: [String] = []
         private var terrains: [String: CachedTerrain] = [:]
         private var terrainOrder: [String] = []
         private var politicals: [String: CachedPolitical] = [:]
@@ -387,10 +389,29 @@ public enum PreviewWorld {
             }
         }
 
+        func baseTerrain(key: String) -> CachedTerrain? {
+            lock.lock()
+            defer { lock.unlock() }
+            return baseTerrains[key]
+        }
+
+        func storeBaseTerrain(_ entry: CachedTerrain, key: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            baseTerrains[key] = entry
+            if let idx = baseOrder.firstIndex(of: key) { baseOrder.remove(at: idx) }
+            baseOrder.append(key)
+            if baseOrder.count > 8 {
+                let drop = baseOrder.removeFirst()
+                baseTerrains.removeValue(forKey: drop)
+            }
+        }
+
         func clear() {
             lock.lock()
             defer { lock.unlock() }
             pixelMaps.removeAll(); pixelOrder.removeAll()
+            baseTerrains.removeAll(); baseOrder.removeAll()
             terrains.removeAll(); terrainOrder.removeAll()
             politicals.removeAll(); politicalOrder.removeAll()
         }
@@ -419,29 +440,38 @@ public enum PreviewWorld {
 
     private static func cachedTerrainEntry(_ input: Inputs, seed: String, template: String, citiesHint: Int) -> CachedTerrain {
         let targetCities = max(2, citiesHint)
-        let key = "\(input.grid.points.count)|\(seed)|\(template)|\(targetCities)"
+        let baseKey = "\(input.grid.points.count)|\(seed)|\(template)"
+        let key = "\(baseKey)|\(targetCities)"
         if let hit = PreviewCacheStore.shared.terrain(key: key) {
             return hit
         }
-        let rawHeights = TerrainGenerator.generateRealistic(graph: input.grid, seed: seed, template: template)
+        // v38.9.0：两级复用 rawHeights 与未变水系，拖动州数步进器零重复造山/填洼，且与开局 cleanTinyIslets 1:1 严格一致
+        let prevBase = PreviewCacheStore.shared.baseTerrain(key: baseKey)
+        let rawHeights = prevBase?.rawHeights ?? TerrainGenerator.generateRealistic(graph: input.grid, seed: seed, template: template)
         let cleaned = Regions.cleanTinyIslets(input.document, elevations: rawHeights.map(Int.init), cities: targetCities)
-        let effHeights = cleaned.map { UInt8(max(0, min(100, $0))) }
-        let gridClim = Climate.grid(effHeights, input.grid.cellsX, input.grid.cellsY)
-        let hydro = Climate.realisticHydrology(
-            points: input.grid.points,
-            neighbors: input.grid.neighbors,
-            elevations: cleaned,
-            precipitation: gridClim.precipitation,
-            width: input.grid.width,
-            height: input.grid.height
-        )
-        let entry = CachedTerrain(
-            rawHeights: rawHeights,
-            effHeights: effHeights,
-            cleanedInt: cleaned,
-            hydrology: hydro,
-            riverCount: hydro.branches.count
-        )
+        let entry: CachedTerrain
+        if let prev = prevBase, prev.cleanedInt == cleaned {
+            entry = prev
+        } else {
+            let effHeights = cleaned.map { UInt8(max(0, min(100, $0))) }
+            let gridClim = Climate.grid(effHeights, input.grid.cellsX, input.grid.cellsY)
+            let hydro = Climate.realisticHydrology(
+                points: input.grid.points,
+                neighbors: input.grid.neighbors,
+                elevations: cleaned,
+                precipitation: gridClim.precipitation,
+                width: input.grid.width,
+                height: input.grid.height
+            )
+            entry = CachedTerrain(
+                rawHeights: rawHeights,
+                effHeights: effHeights,
+                cleanedInt: cleaned,
+                hydrology: hydro,
+                riverCount: hydro.branches.count
+            )
+            PreviewCacheStore.shared.storeBaseTerrain(entry, key: baseKey)
+        }
         PreviewCacheStore.shared.storeTerrain(entry, key: key)
         return entry
     }

@@ -223,6 +223,8 @@ public enum MapLayers {
         var prevR1 = SIMD2<Float>(.nan, .nan)
         var segInRun = 0
         let bankExpand: Float = 1.42
+        var noTaperNextRun = false
+        var noTaperActiveRun = false
 
         for q in 0..<quadCount {
             let base = q * 12
@@ -233,11 +235,24 @@ public enum MapLayers {
             let r1 = SIMD2<Float>(raw[base + 8], raw[base + 9])
             let v5 = SIMD2<Float>(raw[base + 10], raw[base + 11])
 
+            // v38.9.0：闭合湖岸免收尖控制哨兵 [-99999, ...] → 跳过前 3 段河源收尖，消除湖岸起点缺口
+            if l0.x < -90_000 && l0 == r0 && l0 == l1 && l0 == v3 && l0 == r1 && l0 == v5 {
+                noTaperNextRun = true
+                noTaperActiveRun = false
+                prevL1 = SIMD2<Float>(.nan, .nan)
+                prevR1 = SIMD2<Float>(.nan, .nan)
+                along = 0
+                segInRun = 0
+                continue
+            }
+
             // v38.8.8：耳切真实湖泊内部三角哨兵 [A, B, C, A, B, C] → 零接缝深水中心 (across = 0.0)
             if l0 == v3 && r0 == r1 && l1 == v5 && l0 != r0 && r0 != l1 && l0 != l1 {
                 out.append(l0.x); out.append(l0.y); out.append(0.0); out.append(0.0)
                 out.append(r0.x); out.append(r0.y); out.append(0.0); out.append(0.0)
                 out.append(l1.x); out.append(l1.y); out.append(0.0); out.append(0.0)
+                noTaperNextRun = false
+                noTaperActiveRun = false
                 prevL1 = SIMD2<Float>(.nan, .nan)
                 prevR1 = SIMD2<Float>(.nan, .nan)
                 along = 0
@@ -256,6 +271,8 @@ public enum MapLayers {
             if !connected {
                 along = 0
                 segInRun = 0
+                noTaperActiveRun = noTaperNextRun
+                noTaperNextRun = false
             }
             let c0 = (l0 + r0) * 0.5
             let c1 = (l1 + r1) * 0.5
@@ -263,9 +280,9 @@ public enum MapLayers {
             let along0 = along
             let along1 = along + segLen
 
-            // 河源自然收尖（前 3 节从 0.36 平滑过渡至 1.0），并对急弯处作防翻转交叉保护
-            let t0: Float = segInRun < 3 ? (0.36 + 0.64 * Float(segInRun) / 3.0) : 1.0
-            let t1: Float = (segInRun + 1) < 3 ? (0.36 + 0.64 * Float(segInRun + 1) / 3.0) : 1.0
+            // 河源自然收尖（前 3 节从 0.36 平滑过渡至 1.0）；闭合湖岸带保持 1.0 均匀羽化
+            let t0: Float = (!noTaperActiveRun && segInRun < 3) ? (0.36 + 0.64 * Float(segInRun) / 3.0) : 1.0
+            let t1: Float = (!noTaperActiveRun && (segInRun + 1) < 3) ? (0.36 + 0.64 * Float(segInRun + 1) / 3.0) : 1.0
 
             var el0 = c0 + (l0 - c0) * (bankExpand * t0)
             var er0 = c0 + (r0 - c0) * (bankExpand * t0)

@@ -145,6 +145,9 @@ extension Regimes {
         b.premierSeen = now.map { $0.id.clone() } ?? .null
         // The first month under this form only records who sits.
         guard let seen, let before = People.person(r, seen) else { return }
+        if !r.regimes.isNull && !r.regimes.historicalHeadOfGov.isNull {
+            r.regimes.historicalHeadOfGov[id] = .null
+        }
         let state = n.name.asString, old = personName(before)
         let why: String
         if !before.isAlive.asBool { why = "\(title)\(old)卒于任上" }

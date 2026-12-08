@@ -185,14 +185,14 @@ import LieguojiCore
     let inputs: PreviewWorld.Inputs
     let seed: String
     let template: String
-    /// 根据当前加载的 Voronoi 网格分辨率动态决定州郡上限（20K→480、60K→1200、120K→2400）与国家上限（64 国）。
+    /// 根据当前加载的 Voronoi 网格分辨率动态决定州郡上限（20K→480、60K→1600、120K→3200）与国家上限（80 国）。
     var maxProvinces: Int {
         let cells = inputs.grid.points.count
-        if cells >= 90_000 { return 2400 }
-        if cells >= 45_000 { return 1200 }
+        if cells >= 90_000 { return 3200 }
+        if cells >= 45_000 { return 1600 }
         return 480
     }
-    let maxNations: Int = 64
+    let maxNations: Int = 80
     var meshTierLabel: String {
         let cells = inputs.grid.points.count
         if cells >= 90_000 { return "120K 史诗网格" }

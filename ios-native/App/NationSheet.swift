@@ -229,6 +229,9 @@ struct NationSheet: View {
                     tab = .military
                     confirmNukeProvince = pending.province
                 }
+                if info != nil && spiritsSnapshot != nil && !bodyReady {
+                    bodyReady = true
+                }
                 if !bodyReady || !secondaryReady {
                     bodyReadyTask?.cancel()
                     bodyReadyTask = Task { @MainActor in
@@ -238,7 +241,7 @@ struct NationSheet: View {
                             bodyReady = true
                         }
                         if !secondaryReady {
-                            try? await Task.sleep(nanoseconds: 34_000_000)
+                            try? await Task.sleep(nanoseconds: 32_000_000)
                             guard !Task.isCancelled else { return }
                             secondaryReady = true
                         }

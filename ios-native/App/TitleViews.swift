@@ -884,6 +884,7 @@ struct NewWorldSheet: View {
         "highIsland": ("关隘天险", "群山耸立的高原大岛"),
         "inlandSea": ("地中海式", "群陆环抱宽阔内海"),
         "twinStrait": ("咽喉争锋", "东西双陆夹峙中央海峡"),
+        "tectonic": ("地质造山", "板块碰撞与河谷侵蚀大陆"),
     ]
 
     private var cultureSummary: String {
@@ -1196,9 +1197,9 @@ struct NewWorldSheet: View {
 
     @ViewBuilder
     private var standardControlsOnly: some View {
-        // 1. 山河格局（6 套真实地质格局 2 列微缩海图卡）
+        // 1. 山河格局（真实地质格局 2 列微缩海图卡）
         VStack(alignment: .leading, spacing: 10) {
-            EditorialSectionHeader(title: "山河格局", icon: .views, trailing: "6 套真实地貌")
+            EditorialSectionHeader(title: "山河格局", icon: .views, trailing: "\(Names.templates.count) 套真实地貌")
                 .padding(.horizontal, Theme.Layout.pageInset)
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
@@ -2383,6 +2384,21 @@ private struct TerrainSilhouette: View {
                     drawLand([(0.46, 0.44), (0.54, 0.42), (0.55, 0.54), (0.45, 0.55)])
                     drawPeak(0.22, 0.46, 0.055, 0.05)
                     drawPeak(0.78, 0.48, 0.055, 0.05)
+
+                case "tectonic":
+                    // 板块造山：斜向挤压碰撞的双板块大陆 + 绵延雪顶造山带 + 弧后海沟波纹
+                    drawWave(0.10, 0.22, 0.16)
+                    drawWave(0.72, 0.78, 0.18)
+                    drawLand(
+                        [(0.12, 0.46), (0.28, 0.22), (0.56, 0.14), (0.76, 0.24), (0.64, 0.48),
+                         (0.78, 0.62), (0.52, 0.82), (0.24, 0.78), (0.10, 0.62)],
+                        contour: [(0.24, 0.48), (0.40, 0.28), (0.62, 0.26), (0.56, 0.56), (0.34, 0.68)],
+                        high: [(0.34, 0.48), (0.48, 0.34), (0.58, 0.38), (0.44, 0.56)]
+                    )
+                    drawPeak(0.39, 0.48, 0.068, 0.068, snow: true)
+                    drawPeak(0.49, 0.39, 0.072, 0.074, snow: true)
+                    drawPeak(0.57, 0.33, 0.058, 0.058, snow: true)
+                    drawLand([(0.76, 0.38), (0.88, 0.36), (0.91, 0.50), (0.80, 0.52)])
 
                 default: // continents
                     // 多大陆：隔海相望的三大有机大陆 + 曲折海湾 + 海峡波纹 + 内陆高地等高线

@@ -240,8 +240,9 @@ public enum PixelHydrology {
                 let ridge = 1.0 - abs(fbm(nx * 7.8 * aspect + 41.0, ny * 7.8, octaves: 3, salt: salt ^ 0x77) * 2.0 - 1.0)
                 elev += (detail - 0.48) * 24.0 + (a.isContinental ? ridge * ridge * 16.0 : 0)
 
-                // 卷轴四周柔和入海衰减
-                let edgeMargin = min(edgeX / 0.09, edgeY / 0.11)
+                // 卷轴四周有机域翘曲入海衰减（避免死板直线方框海缘）
+                let edgeWarp = (fbm(nx * 6.4 * aspect + 13.7, ny * 6.4 + 29.1, octaves: 2, salt: salt ^ 0x99) - 0.5) * 0.055
+                let edgeMargin = min((edgeX + edgeWarp) / 0.095, (edgeY + edgeWarp) / 0.115)
                 if edgeMargin < 1.0 {
                     let t = max(0, edgeMargin)
                     elev = elev * (t * t * (3 - 2 * t)) + 4.0 * (1 - t)

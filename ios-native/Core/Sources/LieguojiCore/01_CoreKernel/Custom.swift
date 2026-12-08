@@ -1244,6 +1244,9 @@ extension NativeEngine {
         let id = nations[index].id.asString, ctx = Offices.context(r, id)
         guard p.stateId.asInt == ctx.stateId else { return (false, "只能任命本国之人。") }
         Offices.appoint(ctx, target.office, target.kind, target.scope, personId)
+        if target.office == "Chancellor", !r.regimes.isNull, !r.regimes.historicalHeadOfGov.isNull {
+            r.regimes.historicalHeadOfGov[id] = .null
+        }
         return (true, "已任命\(personView(p, role: "").name.asString)")
     }
     /// 朝廷自主任免 on or off: off keeps the player's appointments (the court no longer fills or reviews offices).

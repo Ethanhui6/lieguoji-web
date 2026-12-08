@@ -327,7 +327,8 @@ function bakeScenarioMask(sc, bm, grid, cities) {
     heap.push(0, c, ni);
   }
 
-  // 注入各国战略锚点
+  // 注入各国战略锚点（并记入 lockedAnchor 防止无人区掩膜误删任何史实战略城市）
+  const lockedAnchor = new Set();
   for (let ni = 0; ni < sc.nations.length; ni += 1) {
     const nat = sc.nations[ni];
     for (const a of nat.anchors) {
@@ -338,6 +339,7 @@ function bakeScenarioMask(sc, bm, grid, cities) {
       bestDist[c] = 0.05;
       owner[c] = ni;
       cellWeight[c] = w;
+      lockedAnchor.add(c);
       heap.push(0.05, c, ni);
     }
   }
@@ -477,7 +479,7 @@ function bakeScenarioMask(sc, bm, grid, cities) {
           || (lon >= 36.8 && lon <= 52.0 && lat < 29.8)
           || lat > 51.8
           || (lon > 28.5 && lat > 47.8)
-          || dist > minDim * 0.44
+          || dist > minDim * 0.62
         );
       case 'crusades_1187':
         return (
@@ -554,9 +556,20 @@ function bakeScenarioMask(sc, bm, grid, cities) {
         return false;
     }
   };
+  // 扩展非飞地战略锚点的一环同属陆地邻格保护，避免边疆名城成为单格孤点
+  const protectedCells = new Set([...lockedCap, ...lockedAnchor]);
+  for (const ac of lockedAnchor) {
+    const ao = smoothed[ac];
+    if (ao < 0 || enclaveNations.has(ao)) continue;
+    const s0 = starts[ac], s1 = starts[ac + 1];
+    for (let ei = s0; ei < s1; ei += 1) {
+      const nb = adj[ei];
+      if (h[nb] >= 20 && smoothed[nb] === ao) protectedCells.add(nb);
+    }
+  }
   const wastelandGuard = minNationCells + 24 * gridScaleMul;
   for (let i = 0; i < n; i += 1) {
-    if (h[i] < 20 || lockedCap.has(i)) continue;
+    if (h[i] < 20 || protectedCells.has(i)) continue;
     const cur = smoothed[i];
     if (cur < 0 || enclaveNations.has(cur) || counts[cur] <= wastelandGuard) continue;
     const { lon, lat } = project.unproject(px[i], py[i]);

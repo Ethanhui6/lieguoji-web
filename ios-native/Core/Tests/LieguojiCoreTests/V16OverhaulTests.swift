@@ -139,7 +139,30 @@ final class V16OverhaulTests: XCTestCase {
             XCTAssertEqual(rawMesh.count % 12, 0, "原始河流网格应严格按每段 6 顶点 × 2 坐标对齐")
 
             let stylized = MapLayers.stylizedRiverMesh(from: rawMesh)
-            XCTAssertEqual(stylized.count, (rawMesh.count / 2) * 4, "stylizedRiverMesh 应为每顶点 4 浮点 (x, y, across, along)")
+            // v38.9.0：精确核算河道四边形 (24 float)、耳切湖心三角哨兵 (12 float) 与闭合湖岸免收尖控制哨兵 (0 float)
+            var expectedFloats = 0
+            let slotCount = rawMesh.count / 12
+            for q in 0..<slotCount {
+                let b = q * 12
+                let l0x = rawMesh[b], l0y = rawMesh[b + 1]
+                let r0x = rawMesh[b + 2], r0y = rawMesh[b + 3]
+                let l1x = rawMesh[b + 4], l1y = rawMesh[b + 5]
+                let v3x = rawMesh[b + 6], v3y = rawMesh[b + 7]
+                let r1x = rawMesh[b + 8], r1y = rawMesh[b + 9]
+                let v5x = rawMesh[b + 10], v5y = rawMesh[b + 11]
+                if l0x < -90_000 && l0x == r0x && l0y == r0y && l0x == l1x && l0y == l1y
+                    && l0x == v3x && l0y == v3y && l0x == r1x && l0y == r1y && l0x == v5x && l0y == v5y {
+                    continue
+                }
+                if l0x == v3x && l0y == v3y && r0x == r1x && r0y == r1y && l1x == v5x && l1y == v5y
+                    && (l0x != r0x || l0y != r0y) && (r0x != l1x || r0y != l1y) && (l0x != l1x || l0y != l1y) {
+                    expectedFloats += 12
+                } else {
+                    expectedFloats += 24
+                }
+            }
+            XCTAssertEqual(stylized.count % 12, 0, "stylizedRiverMesh 必须严格按 3 顶点 × 4 浮点三角面对齐")
+            XCTAssertEqual(stylized.count, expectedFloats, "stylizedRiverMesh 应按河道 quad=24 / 湖心三角=12 精确产出每顶点 4 浮点")
             var minAcross: Float = 99, maxAcross: Float = -99
             var minAlong: Float = 99, maxAlong: Float = -99
             var i = 0

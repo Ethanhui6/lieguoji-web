@@ -831,7 +831,11 @@ extension NativeEngine {
         Regimes.enable(r)
         let cur = WorldDepth.infraLevel(r, provinceId: pid, slot: slot)
         guard cur < 3 else { return (false, "\(p.name.asString)「\(slot.label)」已达最高 3 级。") }
-        let cost = slot.cost(nextLevel: cur + 1)
+        let baseCost = slot.cost(nextLevel: cur + 1)
+        let buildMult = (UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy)
+            ? NationalSpirits.aggregate(r, nationId: nid).buildCostMult
+            : 1.0
+        let cost = max(20.0, (baseCost * buildMult).rounded())
         let fin = r.finance.nations[nid]
         let gold = fin.isNull ? 0 : (fin.gold.optionalNumber ?? 0)
         guard gold >= cost else { return (false, "国库不足（修筑 \(cur + 1) 级\(slot.label)需 \(Int(cost)) 金）。") }

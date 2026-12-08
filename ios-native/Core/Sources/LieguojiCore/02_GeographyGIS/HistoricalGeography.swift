@@ -294,13 +294,19 @@ public enum HistoricalGeography {
             let cx = (minLX + maxLX) * 0.5, cy = (minLY + maxLY) * 0.5
             let landFrac = Double(landHits) / Double(ring.count)
             guard landFrac >= 0.45 || isLandAt(cx, cy) else { continue }
-            // 裁剪越出外框的点以防伸出卷轴边栏
-            for k in ring.indices {
-                ring[k] = (max(minX, min(maxX, ring[k].0)), max(minY, min(maxY, ring[k].1)))
-            }
+            // v38.9.0：先对未裁剪原始环做凹多边形耳切（彻底杜绝外框 clamp 制造的共线重叠边与自交破洞），
+            // 再剔除完全越界三角并温和收束外露顶点至卷轴边栏内。
             let tris = earClipPolygon(ring)
             for (ia, ib, ic) in tris {
-                let a = ring[ia], b = ring[ib], c = ring[ic]
+                let ra = ring[ia], rb = ring[ib], rc = ring[ic]
+                let anyIn = (ra.0 >= minX && ra.0 <= maxX && ra.1 >= minY && ra.1 <= maxY)
+                    || (rb.0 >= minX && rb.0 <= maxX && rb.1 >= minY && rb.1 <= maxY)
+                    || (rc.0 >= minX && rc.0 <= maxX && rc.1 >= minY && rc.1 <= maxY)
+                guard anyIn else { continue }
+                let a = (max(minX, min(maxX, ra.0)), max(minY, min(maxY, ra.1)))
+                let b = (max(minX, min(maxX, rb.0)), max(minY, min(maxY, rb.1)))
+                let c = (max(minX, min(maxX, rc.0)), max(minY, min(maxY, rc.1)))
+                if abs((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)) < 1e-4 { continue }
                 // 哨兵编码 [A, B, C, A, B, C] → stylizedRiverMesh 识别为无缝湖心深水三角
                 out.append(Float(a.0)); out.append(Float(a.1))
                 out.append(Float(b.0)); out.append(Float(b.1))
@@ -309,9 +315,11 @@ public enum HistoricalGeography {
                 out.append(Float(b.0)); out.append(Float(b.1))
                 out.append(Float(c.0)); out.append(Float(c.1))
             }
-            // 柔和羽化湖岸细带
-            var shoreClosed = ring
-            shoreClosed.append(ring[0])
+            // 柔和羽化湖岸细带（先发 noTaper 哨兵避免闭合环前 3 段被河源收尖 pinch 出缺口）
+            var shoreClosed = ring.map { (max(minX, min(maxX, $0.0)), max(minY, min(maxY, $0.1))) }
+            shoreClosed.append(shoreClosed[0])
+            let sentinel: Float = -99_999.0
+            for _ in 0..<12 { out.append(sentinel) }
             let shoreW = max(0.32, min(1.35, shoreBase))
             appendUniformRibbon(shoreClosed, halfWidth: shoreW, into: &out)
         }
@@ -320,14 +328,36 @@ public enum HistoricalGeography {
         for river in rivers {
             let src = river.points
             guard src.count >= 2 else { continue }
-            let firstXY = HistoricalBasemaps.project(lon: src[0].lon, lat: src[0].lat, region: region, width: w, height: hh)
-            let lastXY = HistoricalBasemaps.project(lon: src[src.count - 1].lon, lat: src[src.count - 1].lat, region: region, width: w, height: hh)
-            let firstIn = firstXY.x >= 0 && firstXY.x <= w && firstXY.y >= 0 && firstXY.y <= hh
-            let lastIn = lastXY.x >= 0 && lastXY.x <= w && lastXY.y >= 0 && lastXY.y <= hh
-            let eFirst = firstIn ? elevAt(firstXY.x, firstXY.y) : 35
-            let eLast = lastIn ? elevAt(lastXY.x, lastXY.y) : 35
-            // 自动顺坡定向：确保 t=0 在高海拔上游河源、t=1 在低海拔下游/入海口
-            let reverseDir = (eFirst < eLast - 2) || (eFirst < 20 && eLast >= 20)
+            // v38.9.0：首尾各 20% 区间多点采样均值 + 临海检测，避免单格堤岸或出框硬编码导致整条河流倒流
+            let span = max(1, src.count / 5)
+            func sampleEnd(range: Range<Int>) -> (avg: Double, landCount: Int, touchesSea: Bool) {
+                let len = max(1, range.count)
+                let step = max(1, len / 4)
+                var sum = 0.0, lCnt = 0, sea = false
+                var idx = range.lowerBound
+                while idx < range.upperBound {
+                    let pt = HistoricalBasemaps.project(lon: src[idx].lon, lat: src[idx].lat, region: region, width: w, height: hh)
+                    if pt.x >= 0 && pt.x <= w && pt.y >= 0 && pt.y <= hh {
+                        let e = elevAt(pt.x, pt.y)
+                        if e < 20 { sea = true }
+                        else { sum += Double(e); lCnt += 1 }
+                    }
+                    idx += step
+                }
+                return (lCnt > 0 ? sum / Double(lCnt) : 0.0, lCnt, sea)
+            }
+            let headS = sampleEnd(range: 0..<min(src.count, span + 1))
+            let tailS = sampleEnd(range: max(0, src.count - span - 1)..<src.count)
+            let reverseDir: Bool
+            if headS.touchesSea && !tailS.touchesSea {
+                reverseDir = true
+            } else if tailS.touchesSea && !headS.touchesSea {
+                reverseDir = false
+            } else if headS.landCount > 0 && tailS.landCount > 0 {
+                reverseDir = headS.avg < tailS.avg - 2.5
+            } else {
+                reverseDir = false
+            }
             let count = src.count
 
             var segments = [[(x: Double, y: Double, t: Double)]]()
@@ -1108,8 +1138,6 @@ public enum HistoricalGeography {
 
         var out = [Float]()
         out.reserveCapacity(28_000)
-        // 记录所有真实主干/支流经过的网格单元，供下游 DEM 树状自然溪流精准汇入
-        var mainRiverCells = [Bool](repeating: false, count: h.count)
 
         @inline(__always)
         func elevAt(_ x: Double, _ y: Double) -> Int {
@@ -1168,6 +1196,9 @@ public enum HistoricalGeography {
             )
             return out
         }
+
+        // 仅在缺失 1:10M 实测水系包回退手绘河道时才分配，避免 60K/120K 历史建图冗余内存开销
+        var mainRiverCells = [Bool](repeating: false, count: h.count)
 
         // 兜底（无离线水系包时）：使用内置 WGS-84 折线与有机湖泊
         if region != .world {

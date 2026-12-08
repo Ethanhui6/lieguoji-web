@@ -76,6 +76,39 @@ public enum GrandSystems {
                    effectLine: "腐化 −8 · 岁入 +12% · 攻 +6% · 守 +10%",
                    flavor: "推步历象、测绘山海，开启大航海与火器新纪元。",
                    attack: 6, defense: 10, income: 12, growth: 0, stability: 6, corruption: -8, seaTransport: 0),
+        // v39.1.1：新增 8 座全球史诗奇观（总计 20 座，涵盖古典、大航海、工业与近现代战略光环）
+        WonderSpec(id: "colosseum", name: "罗马大斗兽场", category: "朝政", cost: 580, months: 11, coastalOnly: false,
+                   effectLine: "安定 +16 · 攻防 +6% · 岁入 +8% · 民心稳固",
+                   flavor: "百战角斗与凯旋盛典并举，凝结万民尚武与帝国向心力。",
+                   attack: 6, defense: 6, income: 8, growth: 1.0, stability: 16, corruption: -4, seaTransport: 0),
+        WonderSpec(id: "hagiaSophia", name: "圣索菲亚穹殿", category: "文教", cost: 660, months: 13, coastalOnly: false,
+                   effectLine: "安定 +18 · 腐化 −10 · 守御 +10% · 信誉 +12",
+                   flavor: "凌空穹顶光照两洲，千载法统与学术香火绵延不绝。",
+                   attack: 0, defense: 10, income: 10, growth: 1.0, stability: 18, corruption: -10, seaTransport: 0),
+        WonderSpec(id: "angkorWat", name: "吴哥圣殿水渠", category: "经济", cost: 600, months: 12, coastalOnly: false,
+                   effectLine: "人口年增 +3.5% · 安定 +14 · 岁入 +12% · 存粮大增",
+                   flavor: "巨型蓄水池与石砌神庙共生，热带雨林中滋养百万稻乡。",
+                   attack: 0, defense: 6, income: 12, growth: 3.5, stability: 14, corruption: -4, seaTransport: 0),
+        WonderSpec(id: "suezCanal", name: "苏伊士大运河", category: "海权", cost: 760, months: 15, coastalOnly: true,
+                   effectLine: "岁入 +28% · 跨海运力 +3 · 攻防 +6% · 欧亚航运命脉",
+                   flavor: "凿通红海与地中海地峡，万国商船与舰队免绕好望角。",
+                   attack: 6, defense: 6, income: 28, growth: 1.0, stability: 4, corruption: -2, seaTransport: 3),
+        WonderSpec(id: "panamaCanal", name: "巴拿马两洋运河", category: "海权", cost: 780, months: 15, coastalOnly: true,
+                   effectLine: "跨海运力 +4 · 岁入 +26% · 进攻 +8% · 全球机动核心",
+                   flavor: "梯级船闸跨越美洲地峡，两洋舰队瞬息转进支援全球。",
+                   attack: 8, defense: 4, income: 26, growth: 0.5, stability: 4, corruption: 0, seaTransport: 4),
+        WonderSpec(id: "kremlinCitadel", name: "克里姆林铁堡", category: "军事", cost: 700, months: 14, coastalOnly: false,
+                   effectLine: "守御 +22% · 安定 +12 · 腐化 −6 · 全国城防加固",
+                   flavor: "红墙箭楼镇守北国心腹，凛冬铁壁令强敌望而却步。",
+                   attack: 6, defense: 22, income: 4, growth: 0, stability: 12, corruption: -6, seaTransport: 0),
+        WonderSpec(id: "transContinentalRail", name: "横贯大陆大铁路", category: "经济", cost: 740, months: 15, coastalOnly: false,
+                   effectLine: "岁入 +20% · 进攻 +12% · 守御 +8% · 人口年增 +2.5%",
+                   flavor: "钢铁干线横贯万里高原与平原，兵员粮秣朝发夕至。",
+                   attack: 12, defense: 8, income: 20, growth: 2.5, stability: 6, corruption: -4, seaTransport: 0),
+        WonderSpec(id: "manhattanComplex", name: "曼哈顿科研总院", category: "军事", cost: 860, months: 16, coastalOnly: false,
+                   effectLine: "进攻 +24% · 守御 +12% · 腐化 −6 · 全系科研跃升",
+                   flavor: "汇聚天下顶尖理学家与军工实验室，以绝世科技重塑大国秩序。",
+                   attack: 24, defense: 12, income: -4, growth: 0, stability: 4, corruption: -6, seaTransport: 0),
     ]
 
     public static let wonderById: [String: WonderSpec] = Dictionary(uniqueKeysWithValues: wonders.map { ($0.id, $0) })
@@ -1298,8 +1331,8 @@ public enum GrandSystems {
     private static func applyCompletionReward(_ r: JS, nationId: String, provinceId: String, spec: WonderSpec, addDestiny: (Double) -> Void) {
         addDestiny(6)
         if spec.id == "forbiddenPalace" { WorldDepth.adjustReputation(r, nation: nationId, delta: 15) }
-        if spec.id == "silkExchange" { WorldDepth.adjustReputation(r, nation: nationId, delta: 12) }
-        if spec.id == "greatWall" {
+        if spec.id == "silkExchange" || spec.id == "hagiaSophia" { WorldDepth.adjustReputation(r, nation: nationId, delta: 12) }
+        if spec.id == "greatWall" || spec.id == "kremlinCitadel" {
             for p in r.world.provinces.asArray where p.controller.optionalString == nationId {
                 let d = r.upperCombat.provinces[p.id.asString]
                 if !d.isNull {
@@ -1308,11 +1341,14 @@ public enum GrandSystems {
                 }
             }
         }
-        if spec.id == "grandCanal" || spec.id == "everNormalVault" {
+        if spec.id == "grandCanal" || spec.id == "everNormalVault" || spec.id == "angkorWat" {
             let ownedIds = Set(r.world.provinces.asArray.filter { $0.controller.optionalString == nationId }.map(\.id.asString))
             for s in r.world.statecraft.provinces.asArray where ownedIds.contains(s.provinceId.asString) {
                 s.grain = JS(min(50_000_000, ((s.grain.optionalNumber ?? 0) * 1.30).rounded()))
             }
+        }
+        if spec.id == "manhattanComplex" || spec.id == "grandAcademy" {
+            addTechBoost(r, nationId: nationId, delta: spec.id == "manhattanComplex" ? 60 : 30)
         }
     }
 

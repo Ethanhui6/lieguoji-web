@@ -1016,6 +1016,538 @@ public enum NationalSpirits {
             fortResistMult: 1.45,
             surrenderResistPct: 35
         ),
+
+        // === v39.1.1 新增 43 条跨时代史实国家精神（覆盖楚汉、隋唐、蒙宋、元明、三十年/七年战争、维多利亚、民国军阀、巴巴罗萨、太平洋、诺曼底、抗美援朝与当代2025）===
+        Spec(
+            id: "spirit_chu_overlord_ferocity",
+            name: "西楚霸王 · 破釜沉舟",
+            badge: "霸",
+            category: .military,
+            description: "项羽江东八千子弟所向披靡，野战冲锋锐不可当，然不善经营后方粮道与诸侯离心。",
+            attackPct: 36,
+            speedMult: 1.24,
+            siegeMult: 1.25,
+            supplyDrainMult: 1.15,
+            moraleRecoveryDelta: 3.0,
+            diplomacyWeightPct: -12
+        ),
+        Spec(
+            id: "spirit_han_guanzhong_logistics",
+            name: "萧何转饷 · 关中根基",
+            badge: "饷",
+            category: .logistics,
+            description: "据关中沃野设屯转运，屡败屡战而兵粮不绝，终以雄厚后勤拖垮霸王精锐。",
+            defensePct: 14,
+            supplyDrainMult: 0.72,
+            manpowerMult: 1.38,
+            taxMult: 1.24,
+            mobilizationSpeedMult: 1.28,
+            surrenderResistPct: 35
+        ),
+        Spec(
+            id: "spirit_tang_xuanjia_cavalry",
+            name: "天策玄甲 · 铁骑破阵",
+            badge: "玄",
+            category: .military,
+            description: "秦王李世民亲率三千五百黑甲重骑每战必克，虎牢一战定鼎中原。",
+            attackPct: 32,
+            defensePct: 12,
+            speedMult: 1.26,
+            siegeMult: 1.22,
+            moraleRecoveryDelta: 2.5
+        ),
+        Spec(
+            id: "spirit_sui_grand_canal_strain",
+            name: "三征辽东 · 民力竭尽",
+            badge: "竭",
+            category: .crisis,
+            isNegative: true,
+            description: "大兴运河与连年远征耗尽国库民力，各地义军蜂起、军心涣散。",
+            attackPct: -14,
+            defensePct: -16,
+            manpowerMult: 0.72,
+            taxMult: 0.78,
+            unrestDelta: 6,
+            surrenderResistPct: -25
+        ),
+        Spec(
+            id: "spirit_mongol_tumen_horde",
+            name: "黄金家族 · 怯薛万户",
+            badge: "汗",
+            category: .military,
+            description: "十进制万户轻重弓骑大迂回包抄，配以回回炮攻城工匠，横扫欧亚大陆。",
+            attackPct: 34,
+            speedMult: 1.36,
+            siegeMult: 1.40,
+            supplyDrainMult: 0.74,
+            attritionMult: 0.68,
+            moraleRecoveryDelta: 2.5
+        ),
+        Spec(
+            id: "spirit_southern_song_river_forts",
+            name: "山城防御体系 · 钓鱼城铁壁",
+            badge: "城",
+            category: .military,
+            description: "依托襄阳、合川钓鱼城与长江水师构筑纵深堡垒，以弱抗强死守江南半壁数十年。",
+            defensePct: 34,
+            fortResistMult: 1.65,
+            navalPct: 22,
+            garrisonDefensePct: 28,
+            surrenderResistPct: 45
+        ),
+        Spec(
+            id: "spirit_hongwu_peasant_uprising",
+            name: "驱除鞑虏 · 淮西铁军",
+            badge: "明",
+            category: .military,
+            description: "高筑墙、广积粮、缓称王，江淮义师纪律严明且善用水陆协同北伐中原。",
+            attackPct: 24,
+            defensePct: 16,
+            siegeMult: 1.28,
+            manpowerMult: 1.30,
+            taxMult: 1.18,
+            moraleRecoveryDelta: 2.2
+        ),
+        Spec(
+            id: "spirit_late_yuan_hyperinflation",
+            name: "钞法崩坏 · 红巾蜂起",
+            badge: "乱",
+            category: .crisis,
+            isNegative: true,
+            description: "至正钞滥发引发恶性通胀，治河民变席卷江淮，朝廷军政失灵。",
+            attackPct: -16,
+            defensePct: -18,
+            taxMult: 0.70,
+            manpowerMult: 0.76,
+            unrestDelta: 7,
+            surrenderResistPct: -30
+        ),
+        Spec(
+            id: "spirit_manchu_eight_banners",
+            name: "满洲八旗 · 铁骑入关",
+            badge: "旗",
+            category: .military,
+            description: "兵民合一的八旗组织动员迅捷、野战突击凶猛，联合蒙古与汉军火炮所向披靡。",
+            attackPct: 30,
+            speedMult: 1.24,
+            siegeMult: 1.26,
+            mobilizationSpeedMult: 1.32,
+            moraleRecoveryDelta: 2.0
+        ),
+        Spec(
+            id: "spirit_late_ming_double_front",
+            name: "辽饷剿饷 · 两线焦灼",
+            badge: "饷",
+            category: .crisis,
+            isNegative: true,
+            description: "关外后金铁骑与中原流寇夹击，连年加派三饷令国库枯竭、边镇欠饷哗变。",
+            attackPct: -10,
+            defensePct: -8,
+            taxMult: 0.76,
+            supplyDrainMult: 1.22,
+            unrestDelta: 6
+        ),
+        Spec(
+            id: "spirit_roman_legion_discipline",
+            name: "鹰旗军团 · 工程驰道",
+            badge: "鹰",
+            category: .military,
+            description: "职业化罗马军团兼具重步方阵纪律与野战筑垒修路之能，令地中海四境臣服。",
+            attackPct: 22,
+            defensePct: 24,
+            siegeMult: 1.32,
+            fortResistMult: 1.30,
+            supplyDrainMult: 0.84,
+            coreCostMult: 0.80
+        ),
+        Spec(
+            id: "spirit_byzantine_greek_fire",
+            name: "希腊火与塞奥多西铁壁",
+            badge: "火",
+            category: .military,
+            description: "秘制猛火油焚尽敌舰，三重巨墙拱卫金角湾，守望东罗马千年帝国余晖。",
+            defensePct: 30,
+            fortResistMult: 1.60,
+            navalPct: 32,
+            garrisonDefensePct: 25
+        ),
+        Spec(
+            id: "spirit_crusader_zeal",
+            name: "圣战骑士团 · 重甲冲阵",
+            badge: "盾",
+            category: .military,
+            description: "圣殿与医院骑士团身披重甲、士气高昂，在黎凡特与东地中海建立铁血堡垒。",
+            attackPct: 24,
+            defensePct: 16,
+            fortResistMult: 1.35,
+            moraleRecoveryDelta: 2.5
+        ),
+        Spec(
+            id: "spirit_islamic_golden_science",
+            name: "智慧宫星历 · 商道枢纽",
+            badge: "智",
+            category: .economy,
+            description: "贯通丝路与印度洋的金融贸易网络与数学天文典籍，滋养强盛帝国税赋与学术。",
+            taxMult: 1.26,
+            tradeIncomeMult: 1.34,
+            researchMult: 1.28,
+            stabilityMonthlyDelta: 0.5
+        ),
+        Spec(
+            id: "spirit_swedish_lion_of_north",
+            name: "北方雄狮 · 步炮协同革新",
+            badge: "狮",
+            category: .military,
+            description: "古斯塔夫二世首创轻型野战团炮与线性齐射方阵，以小国精兵撼动神圣罗马帝国。",
+            attackPct: 30,
+            defensePct: 14,
+            speedMult: 1.20,
+            siegeMult: 1.30,
+            moraleRecoveryDelta: 2.5,
+            researchMult: 1.16
+        ),
+        Spec(
+            id: "spirit_habsburg_imperial_crown",
+            name: "双头鹰皇冠 · 联姻外交",
+            badge: "冠",
+            category: .political,
+            description: "神圣罗马皇帝正统与遍布欧陆的联姻网络，赋予以势压人的外交筹码与帝国财政。",
+            defensePct: 14,
+            taxMult: 1.18,
+            diplomacyWeightPct: 28,
+            manpowerMult: 1.18
+        ),
+        Spec(
+            id: "spirit_prussian_iron_discipline",
+            name: "普鲁士军国铁纪 · 斜行阵法",
+            badge: "铁",
+            category: .military,
+            description: "腓特烈大帝以严苛操练与机动斜行阵法傲视欧陆，能以一敌三突出重围。",
+            attackPct: 32,
+            defensePct: 22,
+            speedMult: 1.18,
+            siegeMult: 1.26,
+            moraleRecoveryDelta: 3.0,
+            surrenderResistPct: 40
+        ),
+        Spec(
+            id: "spirit_royal_navy_wooden_walls",
+            name: "皇家海军 · 日不落木墙",
+            badge: "帆",
+            category: .military,
+            description: "战列舰队掌控全球海峡与殖民航道，海外贸易源源不断资助欧陆反法/反霸同盟。",
+            navalPct: 38,
+            navalSpeedMult: 1.22,
+            tradeIncomeMult: 1.40,
+            taxMult: 1.22,
+            diplomacyWeightPct: 18
+        ),
+        Spec(
+            id: "spirit_bourbon_continental_hegemony",
+            name: "波旁王权 · 欧陆雄师",
+            badge: "花",
+            category: .political,
+            description: "欧洲人口最众的王权强国，炮兵要塞工兵体系冠绝西欧。",
+            attackPct: 16,
+            defensePct: 14,
+            manpowerMult: 1.26,
+            siegeMult: 1.24,
+            diplomacyWeightPct: 16
+        ),
+        Spec(
+            id: "spirit_ottoman_janissary_corps",
+            name: "新军火枪与巨炮攻城",
+            badge: "月",
+            category: .military,
+            description: "直属苏丹的常备火枪精锐与重型攻城铜炮，横跨欧亚非三洲要冲。",
+            attackPct: 22,
+            siegeMult: 1.42,
+            manpowerMult: 1.24,
+            navalPct: 16
+        ),
+        Spec(
+            id: "spirit_victorian_workshop_of_world",
+            name: "世界工厂 · 蒸汽铁甲霸权",
+            badge: "蒸",
+            category: .economy,
+            description: "工业革命领跑全球，钢铁造船、铁路网与殖民地金融体系支撑全球投放能力。",
+            icMult: 1.42,
+            taxMult: 1.32,
+            tradeIncomeMult: 1.45,
+            navalPct: 34,
+            researchMult: 1.28,
+            buildCostMult: 0.82
+        ),
+        Spec(
+            id: "spirit_qing_celestial_stagnation",
+            name: "闭关锁国 · 绿营朽敝",
+            badge: "滞",
+            category: .crisis,
+            isNegative: true,
+            description: "火器研发停滞、海防空虚、八旗绿营久疏战阵，面对蒸汽铁甲舰队陷入代差危局。",
+            attackPct: -22,
+            defensePct: -14,
+            navalPct: -32,
+            researchMult: 0.72,
+            icMult: 0.80,
+            unrestDelta: 4
+        ),
+        Spec(
+            id: "spirit_meiji_industrial_awakening",
+            name: "富国强兵 · 近代维新",
+            badge: "新",
+            category: .economy,
+            description: "殖产兴业、兴建船坞铁路与新式陆海军校，数十年间跃升东亚工业强权。",
+            icMult: 1.30,
+            researchMult: 1.32,
+            navalPct: 22,
+            mobilizationSpeedMult: 1.26,
+            buildCostMult: 0.86
+        ),
+        Spec(
+            id: "spirit_american_manifest_destiny",
+            name: "大陆拓荒 · 移民洪流",
+            badge: "拓",
+            category: .economy,
+            description: "源源不断的移民与横贯大陆铁路开发释放惊人人口与工业潜能。",
+            manpowerMult: 1.36,
+            icMult: 1.32,
+            taxMult: 1.24,
+            buildCostMult: 0.84,
+            coreCostMult: 0.78
+        ),
+        Spec(
+            id: "spirit_warlord_clique_rivalry",
+            name: "军阀混战 · 派系倾轧",
+            badge: "阀",
+            category: .crisis,
+            isNegative: true,
+            description: "直皖奉桂滇各系互挖墙脚、倒戈频仍，军饷匮乏而税赋外流。",
+            taxMult: 0.82,
+            supplyDrainMult: 1.18,
+            diplomacyWeightPct: -16,
+            unrestDelta: 5
+        ),
+        Spec(
+            id: "spirit_beiyang_new_army",
+            name: "北洋六镇 · 近代陆军底蕴",
+            badge: "洋",
+            category: .military,
+            description: "保定军校与北洋兵工厂体系完整，拥有当时中国最成建制的步炮师旅。",
+            attackPct: 18,
+            defensePct: 14,
+            siegeMult: 1.22,
+            icMult: 1.15
+        ),
+        Spec(
+            id: "spirit_fengtian_arsenal",
+            name: "东三省兵工厂 · 奉军重炮",
+            badge: "奉",
+            category: .economy,
+            description: "亚洲一流的沈阳兵工厂与东北铁路网，支撑奉系空军、海军与重炮集群。",
+            attackPct: 20,
+            siegeMult: 1.32,
+            icMult: 1.28,
+            airAttackPct: 14
+        ),
+        Spec(
+            id: "spirit_whampoa_northern_expedition",
+            name: "黄埔铁军 · 革命北伐锋芒",
+            badge: "伐",
+            category: .military,
+            description: "党代表制度与黄埔军官团凝聚高昂斗志，连战连捷横扫江淮中原。",
+            attackPct: 26,
+            speedMult: 1.22,
+            moraleRecoveryDelta: 3.2,
+            mobilizationSpeedMult: 1.30
+        ),
+        Spec(
+            id: "spirit_barbarossa_operational_shock",
+            name: "巴巴罗萨 · 装甲铁钳突袭",
+            badge: "钳",
+            category: .military,
+            description: "三路集团军群四装甲群高速穿插合围，配以俯冲轰炸机夺取开战初期绝对主动权。",
+            attackPct: 38,
+            speedMult: 1.32,
+            siegeMult: 1.40,
+            airAttackPct: 26,
+            supplyDrainMult: 0.82
+        ),
+        Spec(
+            id: "spirit_red_army_border_confusion",
+            name: "边境仓促应战 · 指挥失调",
+            badge: "骇",
+            category: .crisis,
+            isNegative: true,
+            description: "开战初期前线机场遭毁、通信中断，西部军区仓促反击屡陷装甲合围。",
+            attackPct: -24,
+            defensePct: -26,
+            speedMult: 0.84,
+            airAttackPct: -25,
+            moraleCap: 68
+        ),
+        Spec(
+            id: "spirit_great_patriotic_awakening",
+            name: "莫斯科铁血动员 · 乌拉尔迁厂",
+            badge: "钢",
+            category: .economy,
+            description: "千余座军工厂东迁乌拉尔满负荷量产T-34与喀秋莎，红军于严寒中发起大纵深反攻。",
+            attackPct: 18,
+            defensePct: 26,
+            icMult: 1.40,
+            manpowerMult: 1.45,
+            attritionMult: 0.55,
+            surrenderResistPct: 60
+        ),
+        Spec(
+            id: "spirit_kido_butai_carrier_strike",
+            name: "第一航空舰队 · 机动奇袭",
+            badge: "航",
+            category: .military,
+            description: "六艘主力航母编组集中突击，零式战机与鱼雷机群横扫西太平洋半年无敌手。",
+            navalPct: 40,
+            navalSpeedMult: 1.24,
+            airAttackPct: 28,
+            attackPct: 22,
+            speedMult: 1.18
+        ),
+        Spec(
+            id: "spirit_island_hopping_amphibious",
+            name: "跳岛作战 · 太平洋两栖铁拳",
+            badge: "岛",
+            category: .military,
+            description: "埃塞克斯级航母群、海军陆战队与海上浮动补给基地协同越岛突击直逼本土。",
+            navalPct: 36,
+            airAttackPct: 30,
+            attackPct: 24,
+            siegeMult: 1.32,
+            supplyDrainMult: 0.78
+        ),
+        Spec(
+            id: "spirit_operation_overlord_armada",
+            name: "霸王行动 · 盟军两栖铁流",
+            badge: "盟",
+            category: .military,
+            description: "压倒性制空权、人工桑树港与美英加联军机械化洪流撕裂大西洋壁垒。",
+            attackPct: 30,
+            siegeMult: 1.36,
+            navalPct: 34,
+            airAttackPct: 36,
+            supplyDrainMult: 0.76
+        ),
+        Spec(
+            id: "spirit_atlantic_wall_fortress",
+            name: "大西洋壁垒 · 焦土困兽",
+            badge: "壁",
+            category: .military,
+            description: "精锐装甲预备队与混凝土海岸永备工事依托本土死战不退，然燃料与制空权日渐枯竭。",
+            defensePct: 28,
+            fortResistMult: 1.55,
+            garrisonDefensePct: 24,
+            supplyDrainMult: 1.24,
+            airAttackPct: -18,
+            surrenderResistPct: 50
+        ),
+        Spec(
+            id: "spirit_pva_winter_night_assault",
+            name: "抗美援朝 · 穿插夜战铁军",
+            badge: "志",
+            category: .military,
+            description: "极端严寒下翻越盖马高原昼伏夜行，以大胆穿插迂回与顽强坑道防御抗衡现代化机械化联军。",
+            attackPct: 26,
+            defensePct: 34,
+            speedMult: 1.22,
+            attritionMult: 0.50,
+            enemySupplyDrainMult: 1.50,
+            moraleRecoveryDelta: 3.5,
+            surrenderResistPct: 55
+        ),
+        Spec(
+            id: "spirit_un_air_naval_supremacy",
+            name: "联合制空制海 · 范弗里特弹药量",
+            badge: "联",
+            category: .military,
+            description: "航母舰载机与重炮师倾泻压倒性火力，并可随时发起仁川式侧翼两栖登陆。",
+            attackPct: 24,
+            siegeMult: 1.44,
+            navalPct: 38,
+            airAttackPct: 40,
+            icMult: 1.25
+        ),
+        Spec(
+            id: "spirit_chinese_liberation_momentum",
+            name: "三大战役 · 百万雄师渡江",
+            badge: "胜",
+            category: .military,
+            description: "土地改革激发亿万民工支前小推车奇迹，大兵团运动战与攻坚战势如破竹。",
+            attackPct: 30,
+            speedMult: 1.24,
+            siegeMult: 1.34,
+            manpowerMult: 1.42,
+            supplyDrainMult: 0.72,
+            moraleRecoveryDelta: 3.2
+        ),
+        Spec(
+            id: "spirit_roc_hyperinflation_1946",
+            name: "法币崩盘 · 经济失序",
+            badge: "贬",
+            category: .crisis,
+            isNegative: true,
+            description: "恶性通货膨胀与派系掣肘严重侵蚀前线军饷与民心士气。",
+            taxMult: 0.68,
+            supplyDrainMult: 1.28,
+            moraleRecoveryDelta: -2.4,
+            unrestDelta: 7,
+            surrenderResistPct: -22
+        ),
+        Spec(
+            id: "spirit_modern_information_warfare",
+            name: "信息化联合作战 · 精确打击",
+            badge: "信",
+            category: .military,
+            description: "卫星侦察、隐身战机、无人机蜂群与高超音速精确打击重塑当代立体战局。",
+            attackPct: 32,
+            defensePct: 20,
+            speedMult: 1.28,
+            airAttackPct: 36,
+            navalPct: 26,
+            spyDefensePct: 25
+        ),
+        Spec(
+            id: "spirit_global_supply_chain_hub",
+            name: "全球制造枢纽 · 科技产业链",
+            badge: "链",
+            category: .economy,
+            description: "完整工业门类、超级深水港群与新能源芯片生态提供澎湃财政与动员底气。",
+            icMult: 1.44,
+            taxMult: 1.34,
+            tradeIncomeMult: 1.38,
+            researchMult: 1.32,
+            buildCostMult: 0.80
+        ),
+        Spec(
+            id: "spirit_energy_petro_reserve",
+            name: "能源战略宝库 · 资源底气",
+            badge: "能",
+            category: .logistics,
+            description: "坐拥广袤油气矿产与粮食腹地，长期制裁或封锁下仍能维持军工与后勤运转。",
+            supplyDrainMult: 0.76,
+            taxMult: 1.22,
+            attritionMult: 0.72,
+            warExhaustionDecayMult: 1.25
+        ),
+        Spec(
+            id: "spirit_alliance_collective_shield",
+            name: "集体安全防务 · 多边盟约",
+            badge: "约",
+            category: .political,
+            description: "高度协同的联军防空预警体系与多边外交后盾，威慑任何单边冒险。",
+            defensePct: 20,
+            airAttackPct: 20,
+            diplomacyWeightPct: 30,
+            spyDefensePct: 20,
+            stabilityMonthlyDelta: 0.4
+        ),
     ]
 
     public static let byId: [String: Spec] = Dictionary(uniqueKeysWithValues: allSpecs.map { ($0.id, $0) })
@@ -1540,6 +2072,110 @@ public enum NationalSpirits {
             give("usa", "spirit_cold_war_nuclear_deterrence", days: 0)
             give("ussr", "spirit_cold_war_nuclear_deterrence", days: 0)
             give("prc", "spirit_protracted_war_guerrilla", days: 0)
+
+        case "china_1937":
+            give("japan", "spirit_imperial_staff_corps", days: 0)
+            give("japan", "spirit_kwantung_rail_blitz", days: 240)
+            give("roc", "spirit_united_front_1937", days: 0)
+            give("roc", "spirit_songhu_flesh_wall", days: 300)
+            give("cpc", "spirit_protracted_war_guerrilla", days: 0)
+            give("shanxi", "spirit_fortress_homeland", days: 240)
+
+        case "china_1946":
+            give("cpc", "spirit_chinese_liberation_momentum", days: 0)
+            give("roc", "spirit_roc_hyperinflation_1946", days: 420)
+            give("roc", "spirit_arsenal_of_democracy", days: 240)
+
+        case "chu_han_206bce":
+            give("xichu", "spirit_chu_overlord_ferocity", days: 0)
+            give("han_liu", "spirit_han_guanzhong_logistics", days: 0)
+
+        case "sui_tang_618":
+            give("tang_li", "spirit_tang_xuanjia_cavalry", days: 0)
+            give("sui_remnant", "spirit_sui_grand_canal_strain", days: 360)
+
+        case "mongol_1234":
+            give("mongol", "spirit_mongol_tumen_horde", days: 0)
+            give("nsong", "spirit_southern_song_river_forts", days: 0)
+            give("nsong", "spirit_song_maritime_commerce", days: 0)
+
+        case "yuan_ming_1360":
+            give("zhu_ming", "spirit_hongwu_peasant_uprising", days: 0)
+            give("yuan", "spirit_late_yuan_hyperinflation", days: 420)
+
+        case "ming_1618":
+            give("qing_manchu", "spirit_manchu_eight_banners", days: 0)
+            give("ming", "spirit_late_ming_double_front", days: 360)
+
+        case "roman_117":
+            give("rome", "spirit_roman_legion_discipline", days: 0)
+
+        case "crusade_1099":
+            give("byzantium", "spirit_byzantine_greek_fire", days: 0)
+            give("jerusalem", "spirit_crusader_zeal", days: 0)
+            give("seljuk", "spirit_islamic_golden_science", days: 0)
+
+        case "thirty_years_1618":
+            give("sweden", "spirit_swedish_lion_of_north", days: 0)
+            give("habsburg", "spirit_habsburg_imperial_crown", days: 0)
+            give("france", "spirit_bourbon_continental_hegemony", days: 0)
+            give("ottoman", "spirit_ottoman_janissary_corps", days: 0)
+
+        case "seven_years_1756":
+            give("prussia", "spirit_prussian_iron_discipline", days: 0)
+            give("britain", "spirit_royal_navy_wooden_walls", days: 0)
+            give("france", "spirit_bourbon_continental_hegemony", days: 0)
+            give("austria", "spirit_habsburg_imperial_crown", days: 0)
+            give("russia", "spirit_general_winter_russia", days: 0)
+
+        case "victorian_1836":
+            give("britain", "spirit_victorian_workshop_of_world", days: 0)
+            give("qing", "spirit_qing_celestial_stagnation", days: 720)
+            give("japan", "spirit_meiji_industrial_awakening", days: 0)
+            give("usa", "spirit_american_manifest_destiny", days: 0)
+            give("prussia", "spirit_prussian_iron_discipline", days: 0)
+            give("russia", "spirit_general_winter_russia", days: 0)
+
+        case "warlords_1920":
+            give("zhili", "spirit_beiyang_new_army", days: 0)
+            give("fengtian", "spirit_fengtian_arsenal", days: 0)
+            give("kmt_gz", "spirit_whampoa_northern_expedition", days: 0)
+            give("anhui", "spirit_warlord_clique_rivalry", days: 300)
+
+        case "barbarossa_1941":
+            give("germany", "spirit_barbarossa_operational_shock", days: 200)
+            give("germany", "spirit_wehrmacht_blitzkrieg", days: 0)
+            give("ussr", "spirit_red_army_border_confusion", days: 150)
+            give("ussr", "spirit_general_winter_russia", days: 0)
+            give("uk", "spirit_battle_of_britain_radar", days: 0)
+
+        case "pacific_1941":
+            give("japan", "spirit_kido_butai_carrier_strike", days: 220)
+            give("japan", "spirit_imperial_staff_corps", days: 0)
+            give("usa", "spirit_arsenal_of_democracy", days: 0)
+            give("usa", "spirit_island_hopping_amphibious", days: 0)
+            give("roc", "spirit_chongqing_war_capital", days: 0)
+
+        case "europe_1944":
+            give("usa", "spirit_operation_overlord_armada", days: 240)
+            give("uk", "spirit_operation_overlord_armada", days: 240)
+            give("ussr", "spirit_great_patriotic_awakening", days: 0)
+            give("germany", "spirit_atlantic_wall_fortress", days: 0)
+            give("germany", "spirit_two_front_attrition", days: 0)
+
+        case "korean_1950":
+            give("prc", "spirit_pva_winter_night_assault", days: 0)
+            give("usa_un", "spirit_un_air_naval_supremacy", days: 0)
+            give("ussr", "spirit_cold_war_nuclear_deterrence", days: 0)
+
+        case "modern_2025":
+            give("china", "spirit_global_supply_chain_hub", days: 0)
+            give("china", "spirit_modern_information_warfare", days: 0)
+            give("usa", "spirit_modern_information_warfare", days: 0)
+            give("usa", "spirit_alliance_collective_shield", days: 0)
+            give("russia", "spirit_energy_petro_reserve", days: 0)
+            give("eu", "spirit_alliance_collective_shield", days: 0)
+            give("india", "spirit_economic_boom", days: 0)
 
         default:
             break

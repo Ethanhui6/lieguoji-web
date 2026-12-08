@@ -17,6 +17,13 @@ public enum MilitaryDoctrines {
         case superiorFirepower = "superior_firepower"
         case grandBattleplan = "grand_battleplan"
         case classicalManeuver = "classical_maneuver"
+        // v39.1.1：新增 6 大真实历史军事学说（总计 14 种，全面覆盖草原游骑、重甲冲锋、重炮破垒、全民抗战、跳岛两栖与现代信息化联合作战）
+        case islandHopping = "island_hopping"
+        case siegeArtillery = "siege_artillery"
+        case cataphractShock = "cataphract_shock"
+        case steppeNomadHorde = "steppe_nomad_horde"
+        case peoplesWar = "peoples_war"
+        case airLandBattle = "air_land_battle"
 
         public var id: String { rawValue }
     }
@@ -157,6 +164,90 @@ public enum MilitaryDoctrines {
             enemySupplyDrainMult: 1.0,
             modernOnly: false
         ),
+        .islandHopping: Spec(
+            id: .islandHopping,
+            name: "跳岛两栖 · 越岛夺港学说",
+            shortTag: "跳岛两栖",
+            summary: "绕过敌军孤岛坚垒、以海空优势直取咽喉军港与机场：海战 +32%、攻城夺港 +24%、突击 +20%、行军 +18%。",
+            marchSpeedMult: 1.18,
+            attackBonusPct: 20.0,
+            defenseBonusPct: 10.0,
+            siegeBonusPct: 24.0,
+            navalBonusPct: 32.0,
+            winterAttritionMult: 0.90,
+            enemySupplyDrainMult: 1.10,
+            modernOnly: true
+        ),
+        .siegeArtillery: Spec(
+            id: .siegeArtillery,
+            name: "重炮破垒 · 攻城攻坚学说",
+            shortTag: "重炮破垒",
+            summary: "集中巨炮与坑道工兵轰塌名城壁垒（乌尔班巨炮至重型榴弹炮群）：攻城效率 +48%、进攻 +16%、防御 +16%。",
+            marchSpeedMult: 0.96,
+            attackBonusPct: 16.0,
+            defenseBonusPct: 16.0,
+            siegeBonusPct: 48.0,
+            navalBonusPct: 6.0,
+            winterAttritionMult: 0.92,
+            enemySupplyDrainMult: 1.05,
+            modernOnly: false
+        ),
+        .cataphractShock: Spec(
+            id: .cataphractShock,
+            name: "重甲铁骑 · 破阵决胜学说",
+            shortTag: "重甲冲锋",
+            summary: "玄甲骑、铁浮屠、具装骑兵与重装胸甲骑兵正面碾碎敌阵：野战突击 +30%、行军 +28%、攻城 +10%。",
+            marchSpeedMult: 1.28,
+            attackBonusPct: 30.0,
+            defenseBonusPct: 4.0,
+            siegeBonusPct: 10.0,
+            navalBonusPct: 0.0,
+            winterAttritionMult: 0.88,
+            enemySupplyDrainMult: 1.0,
+            modernOnly: false
+        ),
+        .steppeNomadHorde: Spec(
+            id: .steppeNomadHorde,
+            name: "草原游骑 · 万里大迂回学说",
+            shortTag: "草原大迂回",
+            summary: "多路弓骑高速奔袭、诱敌深入与大纵深合围（蒙古万户/八旗轻骑）：行军 +38%、突击 +24%、寒冬减耗 35%。",
+            marchSpeedMult: 1.38,
+            attackBonusPct: 24.0,
+            defenseBonusPct: 4.0,
+            siegeBonusPct: 12.0,
+            navalBonusPct: -4.0,
+            winterAttritionMult: 0.65,
+            enemySupplyDrainMult: 1.25,
+            modernOnly: false
+        ),
+        .peoplesWar: Spec(
+            id: .peoplesWar,
+            name: "全民抗战 · 敌后破袭学说",
+            shortTag: "全民破袭",
+            summary: "军民一体、依托山川地道与夜战穿插拖垮强敌后勤：本土防御 +42%、敌军补给损耗 ×1.90、寒冬减耗 32%。",
+            marchSpeedMult: 1.14,
+            attackBonusPct: 10.0,
+            defenseBonusPct: 42.0,
+            siegeBonusPct: 8.0,
+            navalBonusPct: 0.0,
+            winterAttritionMult: 0.68,
+            enemySupplyDrainMult: 1.90,
+            modernOnly: false
+        ),
+        .airLandBattle: Spec(
+            id: .airLandBattle,
+            name: "空地一体 · 信息化联合学说",
+            shortTag: "空地一体",
+            summary: "精确制导火力、全天候防空预警与机械化联合突击：突击 +36%、行军 +32%、攻城 +28%、海空协同 +22%。",
+            marchSpeedMult: 1.32,
+            attackBonusPct: 36.0,
+            defenseBonusPct: 14.0,
+            siegeBonusPct: 28.0,
+            navalBonusPct: 22.0,
+            winterAttritionMult: 0.85,
+            enemySupplyDrainMult: 1.15,
+            modernOnly: true
+        ),
     ]
 
     private static let fallbackSpec = Spec(
@@ -187,12 +278,23 @@ public enum MilitaryDoctrines {
     public static func defaultDoctrine(scenarioId: String?, specId: String, culture: String, era: HistoricalEra) -> DoctrineId {
         let sid = specId.lowercased()
         let sc = (scenarioId ?? "").lowercased()
-        if era == .ww2 || era == .modern || sc.contains("ww2") || sc.contains("1936") || sc.contains("1939") || sc.contains("1941") || sc.contains("1931") || sc.contains("1950") {
+        if era == .modern && (sc.contains("modern") || sc.contains("2025")) {
+            if sid.contains("usa") || sid.contains("china") || sid.contains("prc") || sid.contains("eu") || sid.contains("nato") {
+                return .airLandBattle
+            }
+            if sid.contains("russia") { return .deepBattle }
+            if sid.contains("japan") || sid.contains("uk") || sid.contains("australia") { return .islandHopping }
+        }
+        if era == .ww2 || era == .modern || sc.contains("ww2") || sc.contains("1936") || sc.contains("1939") || sc.contains("1941") || sc.contains("1944") || sc.contains("1931") || sc.contains("1950") {
             if sid.contains("germany") || sid.contains("prussia") || sid == "west_germany" { return .blitzkrieg }
             if sid.contains("ussr") || sid.contains("soviet") { return .deepBattle }
+            if (sid.contains("usa") || sid == "us_pacific") && (sc.contains("pacific") || sc.contains("1944")) { return .islandHopping }
             if sid.contains("japan") || sid.contains("kwantung") || sid.contains("usa") || sid == "us_pacific" { return .carrierTaskForce }
             if sid == "northeast" && sc == "china_1931" { return .grandBattleplan }
-            if sid.contains("china") || sid.contains("roc") || sid.contains("cpc") || sid.contains("yanan") || sid.contains("northeast") || sid.contains("soviet_cn") || sid.contains("shanxi") || sid.contains("guangxi") || sid.contains("sichuan") {
+            if sid.contains("yanan") || sid.contains("cpc") || sid == "pva" || sid == "prc" {
+                return .peoplesWar
+            }
+            if sid.contains("china") || sid.contains("roc") || sid.contains("northeast") || sid.contains("soviet_cn") || sid.contains("shanxi") || sid.contains("guangxi") || sid.contains("sichuan") {
                 return .protractedGuerrilla
             }
             if sid.contains("france") || sid.contains("finland") || sid.contains("switz") || sid.contains("czech") || sid.contains("belgium") || sid.contains("netherlands") {
@@ -210,6 +312,15 @@ public enum MilitaryDoctrines {
             if sid.contains("uk") || sid.contains("britain") { return .superiorFirepower }
             if sid.contains("russia") { return .deepBattle }
             return .grandBattleplan
+        }
+        if culture == "mongol" || sid.contains("mongol") || sid.contains("xiongnu") || sid.contains("manchu") || sid.contains("qing_1618") {
+            return .steppeNomadHorde
+        }
+        if sid.contains("ottoman") || sid.contains("ming") || sid.contains("prussia") || sid.contains("sweden") {
+            return .siegeArtillery
+        }
+        if sid.contains("tang") || sid.contains("jin") || sid.contains("chu") || sid.contains("byzantine") || sid.contains("france") {
+            return .cataphractShock
         }
         if culture == "mongol" || culture == "turkic" || culture == "japanese" || culture == "french" || culture == "chinese" || culture == "roman" {
             return .classicalManeuver

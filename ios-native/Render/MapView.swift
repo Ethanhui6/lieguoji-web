@@ -243,8 +243,14 @@ import LieguojiCore
     var customLabels: [GameModel.MapLabel] = [] { didSet { scheduleSync() } }
     var customImages: [GameModel.MapImage] = [] { didSet { scheduleSync() } }
     var customRivers: [[Float]] = [] { didSet { scheduleSync() } }
+    /// 连续长按拖拽阶段（v39.2.6：直通 120Hz 径向轮盘按住扫选，不走 `@Published` 避免重绘整棵 HUD）。
+    enum LongPressPhase {
+        case began, changed, ended, cancelled
+    }
     /// 长按地图: the province and the finger's place in the view.
     var onLongPress: ((Int, CGPoint) -> Void)?
+    /// 长按不松手连续拖动轨迹回调。
+    var onLongPressDrag: ((LongPressPhase, CGPoint) -> Void)?
     /// 地图点选: a page asked for a province (a new capital…): the prompt on the banner and what the tap does.
     @Published var pickPrompt: String?
     var onPick: ((Int) -> Void)?
@@ -1373,7 +1379,8 @@ struct MapView: UIViewRepresentable {
             let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
             tap.require(toFail: double)
             let press = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-            press.minimumPressDuration = 0.42
+            press.minimumPressDuration = 0.30
+            press.allowableMovement = 12
             for g in [pan, pinch, double, twoFinger, tap, press] as [UIGestureRecognizer] { g.delegate = self; mtk.addGestureRecognizer(g) }
         }
 
@@ -1900,15 +1907,35 @@ struct MapView: UIViewRepresentable {
         /// A long press ends as a tap too: that tap is not a selection.
         private var pressing = false
         @objc private func handleLongPress(_ g: UILongPressGestureRecognizer) {
-            guard controller.interactive, let mtk else { return }
-            if g.state == .ended || g.state == .cancelled || g.state == .failed { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.pressing = false }; return }
-            guard !controller.replayLocked else { return }
-            guard g.state == .began, controller.pickPrompt == nil, controller.marchingArmy == nil, controller.marchingFleet == nil, controller.paintNation == nil, !controller.boxSelecting, !controller.terrainBrush else { return }
-            let p = g.location(in: mtk), w = camera.toWorld(x: Double(p.x), y: Double(p.y), viewport: viewport)
-            guard let cell = picker.cell(atX: Float(w.x), y: Float(w.y)), map.province.indices.contains(cell), map.province[cell] >= 0 else { return }
-            pressing = true
-            impact.impactOccurred()
-            controller.onLongPress?(Int(map.province[cell]), p)
+            guard let mtk else { return }
+            let p = g.location(in: mtk)
+            switch g.state {
+            case .began:
+                guard controller.interactive, !controller.replayLocked else { return }
+                guard controller.pickPrompt == nil, controller.marchingArmy == nil, controller.marchingFleet == nil, controller.paintNation == nil, !controller.boxSelecting, !controller.terrainBrush else { return }
+                guard p.x.isFinite && p.y.isFinite else { return }
+                let w = camera.toWorld(x: Double(p.x), y: Double(p.y), viewport: viewport)
+                guard let cell = picker.cell(atX: Float(w.x), y: Float(w.y)), map.province.indices.contains(cell), map.province[cell] >= 0 else { return }
+                pressing = true
+                impact.impactOccurred(intensity: 0.85)
+                controller.onLongPress?(Int(map.province[cell]), p)
+                controller.onLongPressDrag?(.began, p)
+            case .changed:
+                guard pressing, p.x.isFinite && p.y.isFinite else { return }
+                controller.onLongPressDrag?(.changed, p)
+            case .ended:
+                if pressing {
+                    controller.onLongPressDrag?(.ended, p)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.pressing = false }
+                }
+            case .cancelled, .failed:
+                if pressing {
+                    controller.onLongPressDrag?(.cancelled, p)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.pressing = false }
+                }
+            default:
+                break
+            }
         }
         @objc private func handleTap(_ g: UITapGestureRecognizer) {
             guard controller.interactive, let mtk else { return }

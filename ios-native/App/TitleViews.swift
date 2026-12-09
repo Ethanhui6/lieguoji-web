@@ -4,21 +4,16 @@ import CoreText
 import UniformTypeIdentifiers
 import LieguojiCore
 
-/// 宋画宣纸三拍冷启动开卷动画（v38.9.8 重铸）：
-/// 与系统启动底色 `LaunchPaper`（#F5F0E6）完全同色零闪屏：
-/// 1) 淡墨远山自下轻落，单道细鎏金竖丝舒展；
-/// 2) 竖排正楷「列·國·紀」逐字自上而下运笔显墨；
-/// 3) 朱砂印章落印激起一圈极轻水纹，副题淡现后整体柔化入标题舆图。
-/// 全程纯矢量与轻渐变（零离屏模糊、零旋转虚线杂环），原生 120Hz 满帧，轻触即可直接跳过。
+/// UI 3.0 四拍 120Hz 水墨羽化冷启动开卷动画（v39.2.6 重铸）：
 struct SplashView: View {
     let done: () -> Void
-    @State private var settled = false
-    @State private var brushed = 0
+    @State private var horizonShown = false
+    @State private var glyphProgress: [CGFloat] = [0, 0, 0]
+    @State private var ruleProgress: CGFloat = 0
     @State private var stamped = false
-    @State private var stampRing = false
-    @State private var motto = false
+    @State private var mottoShown = false
     @State private var canSkipHint = false
-    @State private var dried = false
+    @State private var exiting = false
     @State private var finished = false
     @State private var finishTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -27,10 +22,10 @@ struct SplashView: View {
     private func finishNow() {
         guard !finished else { return }
         finished = true
-        withAnimation(Motion.fade) { dried = true }
+        withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.28)) { exiting = true }
         finishTask?.cancel()
         finishTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 170_000_000)
+            try? await Task.sleep(nanoseconds: 250_000_000)
             guard !Task.isCancelled else { return }
             done()
         }
@@ -38,84 +33,86 @@ struct SplashView: View {
 
     var body: some View {
         ZStack {
-            MemorialPaper(rules: false).ignoresSafeArea()
+            MemorialPaper(rules: false)
+                .ignoresSafeArea()
+                .opacity(exiting ? 0 : 1)
 
-            // 四周极淡古籍绫边呼吸暗角（零黑块，保持宣纸通透）
             RadialGradient(
-                colors: [Theme.paperLight.opacity(0.32), .clear, Theme.ink.opacity(0.055)],
-                center: .center,
-                startRadius: 90,
-                endRadius: 560
+                colors: [Theme.folioSurface.opacity(0.45), Color.clear, Theme.ink.opacity(0.05)],
+                center: UnitPoint(x: 0.5, y: 0.40),
+                startRadius: 40,
+                endRadius: 520
             )
             .ignoresSafeArea()
-            .opacity(dried ? 0 : 1)
+            .opacity(exiting ? 0 : 1)
 
-            // 远近两重水墨远山：低沉静谧，仅作底部托景
             VStack(spacing: 0) {
                 Spacer()
                 ZStack(alignment: .bottom) {
-                    InkHills(seed: 11)
-                        .fill(LinearGradient(colors: [Theme.ink.opacity(0.06), Theme.ink.opacity(0.02), .clear], startPoint: .top, endPoint: .bottom))
-                        .frame(height: 156)
-                    InkHills(seed: 4)
-                        .fill(LinearGradient(colors: [Theme.ink.opacity(0.095), Theme.ink.opacity(0.04), .clear], startPoint: .top, endPoint: .bottom))
-                        .frame(height: 94)
+                    LayeredRidgeShape(phase: 0.6, amp1: 0.24, amp2: 0.11, baseline: 0.50)
+                        .fill(LinearGradient(colors: [Theme.ink.opacity(0.045), Color.clear], startPoint: .top, endPoint: .bottom))
+                        .frame(height: 196)
+                        .offset(y: exiting ? 18 : (horizonShown ? 0 : 20))
+                    LayeredRidgeShape(phase: 2.1, amp1: 0.20, amp2: 0.09, baseline: 0.44)
+                        .fill(LinearGradient(colors: [Theme.jade.opacity(0.085), Color.clear], startPoint: .top, endPoint: .bottom))
+                        .frame(height: 138)
+                        .offset(y: exiting ? 14 : (horizonShown ? 0 : 14))
+                    LayeredRidgeShape(phase: 2.1, amp1: 0.20, amp2: 0.09, baseline: 0.44, strokeOnly: true)
+                        .stroke(Theme.ink.opacity(0.10), lineWidth: 0.6)
+                        .frame(height: 138)
+                        .offset(y: exiting ? 14 : (horizonShown ? 0 : 14))
+                    LayeredRidgeShape(phase: 4.0, amp1: 0.16, amp2: 0.07, baseline: 0.36)
+                        .fill(LinearGradient(colors: [Theme.ink.opacity(0.08), Theme.ink.opacity(0.015)], startPoint: .top, endPoint: .bottom))
+                        .frame(height: 82)
+                        .offset(y: exiting ? 10 : (horizonShown ? 0 : 10))
                 }
-                .offset(y: settled ? 0 : 18)
-                .opacity(settled && !dried ? 1 : 0)
+                .opacity(horizonShown && !exiting ? 1 : 0)
             }
             .ignoresSafeArea()
 
-            // 主标题题款区：单道细金丝 + 竖排楷书 + 朱砂落印
-            HStack(alignment: .top, spacing: 18) {
-                VStack(spacing: 4) {
+            HStack(alignment: .top, spacing: 20) {
+                VStack(spacing: 6) {
                     ForEach(0..<3, id: \.self) { i in
+                        let p: CGFloat = reduceMotion ? 1.0 : glyphProgress[i]
                         Text(Self.title[i])
                             .font(Theme.kai(66))
                             .foregroundStyle(Theme.ink)
-                            .mask(alignment: .top) {
-                                Rectangle().scaleEffect(x: 1, y: (reduceMotion || brushed > i) ? 1 : 0.001, anchor: .top)
-                            }
+                            .modifier(FeatheredInkReveal(progress: p))
+                            .scaleEffect(1.0 + (1.0 - p) * 0.07)
+                            .offset(y: (1.0 - p) * 8.0)
                     }
                 }
 
                 Rectangle()
-                    .fill(Theme.goldRim.opacity(0.55))
-                    .frame(width: 0.75, height: 196)
-                    .scaleEffect(x: 1, y: (reduceMotion || settled) ? 1 : 0.001, anchor: .top)
-                    .padding(.top, 12)
+                    .fill(Theme.line)
+                    .frame(width: 0.6, height: 192)
+                    .modifier(FeatheredInkReveal(progress: reduceMotion ? 1.0 : ruleProgress))
+                    .padding(.top, 14)
 
-                VStack(spacing: 14) {
-                    ZStack {
-                        Circle()
-                            .stroke(Theme.seal.opacity(stampRing ? 0 : (stamped ? 0.36 : 0)), lineWidth: 1.2)
-                            .frame(width: 48, height: 48)
-                            .scaleEffect(stampRing ? 1.85 : 0.85)
-                        SealMark(size: 40)
-                            .rotationEffect(.degrees(-5))
-                            .scaleEffect((reduceMotion || stamped) ? 1 : 1.42)
-                            .opacity((reduceMotion || stamped) ? 1 : 0)
-                    }
-                    VerticalText("山河万象列国兴衰", size: 13.5)
+                VStack(spacing: 16) {
+                    SealMark(size: 36)
+                        .rotationEffect(.degrees(stamped || reduceMotion ? -3.5 : -9.0))
+                        .scaleEffect(stamped || reduceMotion ? 1.0 : 1.24)
+                        .opacity(stamped || reduceMotion ? 1.0 : 0.0)
+                    VerticalText("山河万象", size: 13.5)
                         .foregroundStyle(Theme.ink2)
-                        .opacity((reduceMotion || motto) ? 1 : 0)
-                        .offset(y: (reduceMotion || motto) ? 0 : -6)
+                        .opacity(mottoShown || reduceMotion ? 1.0 : 0.0)
+                        .offset(y: mottoShown || reduceMotion ? 0 : 5)
                 }
-                .padding(.top, 10)
+                .padding(.top, 14)
             }
-            .offset(y: -34)
-            .opacity(dried ? 0 : 1)
-            .scaleEffect(dried ? 1.015 : 1)
+            .offset(y: -36)
+            .scaleEffect(exiting ? 1.035 : 1.0)
+            .opacity(exiting ? 0 : 1)
 
-            // 轻触跳过提示（0.45s 后轻柔浮现）
             VStack {
                 Spacer()
                 Text("轻触开卷")
                     .font(Theme.caption)
-                    .tracking(2.2)
-                    .foregroundStyle(Theme.ink2.opacity(0.62))
-                    .opacity(canSkipHint && !dried ? 1 : 0)
-                    .padding(.bottom, 36)
+                    .tracking(2.4)
+                    .foregroundStyle(Theme.inkSoft)
+                    .opacity(canSkipHint && !exiting ? 1 : 0)
+                    .padding(.bottom, 38)
             }
         }
         .contentShape(Rectangle())
@@ -125,28 +122,38 @@ struct SplashView: View {
         }
         .task {
             if reduceMotion {
-                settled = true; brushed = 3; stamped = true; motto = true; canSkipHint = true
-                try? await Task.sleep(nanoseconds: 520_000_000)
+                horizonShown = true; glyphProgress = [1, 1, 1]; ruleProgress = 1; stamped = true; mottoShown = true; canSkipHint = true
+                try? await Task.sleep(nanoseconds: 460_000_000)
                 guard !Task.isCancelled && !finished else { return }
                 finishNow()
                 return
             }
-            withAnimation(Motion.drift) { settled = true }
-            withAnimation(Motion.fade.delay(0.45)) { canSkipHint = true }
-            try? await Task.sleep(nanoseconds: 130_000_000)
+            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.56)) {
+                horizonShown = true
+                ruleProgress = 1.0
+            }
+            withAnimation(.easeOut(duration: 0.32).delay(0.42)) {
+                canSkipHint = true
+            }
+            try? await Task.sleep(nanoseconds: 110_000_000)
             guard !Task.isCancelled && !finished else { return }
-            for i in 1...3 {
-                withAnimation(.easeOut(duration: 0.24)) { brushed = i }
-                try? await Task.sleep(nanoseconds: 145_000_000)
+            for i in 0..<3 {
+                withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.46)) {
+                    glyphProgress[i] = 1.0
+                }
+                try? await Task.sleep(nanoseconds: 115_000_000)
                 guard !Task.isCancelled && !finished else { return }
             }
-            try? await Task.sleep(nanoseconds: 70_000_000)
+            try? await Task.sleep(nanoseconds: 130_000_000)
             guard !Task.isCancelled && !finished else { return }
-            withAnimation(Motion.stamp) { stamped = true }
-            withAnimation(.easeOut(duration: 0.42)) { stampRing = true }
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.72)) {
+                stamped = true
+            }
             GameFeel.shared.tap()
-            withAnimation(Motion.reveal.delay(0.08)) { motto = true }
-            try? await Task.sleep(nanoseconds: 560_000_000)
+            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.38).delay(0.07)) {
+                mottoShown = true
+            }
+            try? await Task.sleep(nanoseconds: 460_000_000)
             guard !Task.isCancelled && !finished else { return }
             finishNow()
         }
@@ -154,6 +161,68 @@ struct SplashView: View {
             finishTask?.cancel()
             finishTask = nil
         }
+    }
+}
+
+/// 120Hz 可插值软羽化水墨显影遮罩（告别刚性矩形卷帘切字，零 `.blur()` 离屏性能开销）。
+private struct FeatheredInkReveal: ViewModifier, Animatable {
+    var progress: CGFloat
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let p = max(0, min(1, progress))
+        let feather: CGFloat = 0.36
+        let lead = p * (1.0 + feather)
+        let solidEnd = max(0, min(1, lead - feather))
+        let fadeEnd = max(solidEnd + 0.001, min(1, lead))
+        return content
+            .opacity(Double(min(1.0, p * 1.35)))
+            .mask {
+                LinearGradient(
+                    stops: [
+                        .init(color: Theme.ink, location: 0),
+                        .init(color: Theme.ink, location: solidEnd),
+                        .init(color: Color.clear, location: fadeEnd),
+                        .init(color: Color.clear, location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+    }
+}
+
+/// 连续平滑谐波山脊轮廓（用于冷启动开卷叠嶂托景）。
+private struct LayeredRidgeShape: Shape {
+    let phase: Double
+    let amp1: Double
+    let amp2: Double
+    let baseline: Double
+    var strokeOnly: Bool = false
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let steps = 48
+        for i in 0...steps {
+            let t = Double(i) / Double(steps)
+            let x = rect.minX + rect.width * CGFloat(t)
+            let hNorm = baseline
+                + sin(t * Double.pi * 2.1 + phase) * amp1
+                + sin(t * Double.pi * 4.3 + phase * 1.7) * amp2
+                + cos(t * Double.pi * 1.15 - phase * 0.5) * 0.06
+            let y = rect.maxY - rect.height * CGFloat(max(0.08, min(0.94, hNorm)))
+            if i == 0 { p.move(to: CGPoint(x: x, y: y)) }
+            else { p.addLine(to: CGPoint(x: x, y: y)) }
+        }
+        if !strokeOnly {
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY + 40))
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY + 40))
+            p.closeSubpath()
+        }
+        return p
     }
 }
 
@@ -182,10 +251,10 @@ struct SealMark: View {
     var size: CGFloat
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.14, style: .continuous)
-                .fill(Theme.paperLight.opacity(0.92))
+            RoundedRectangle(cornerRadius: size * 0.16, style: .continuous)
+                .fill(Theme.folioSurface.opacity(0.92))
                 .frame(width: size * 1.08, height: size * 1.08)
-            Seal(text: "龙", size: size)
+            Seal(text: "龍", size: size)
         }
     }
 }

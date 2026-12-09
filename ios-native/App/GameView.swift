@@ -1395,6 +1395,7 @@ private struct GameLifecycleModifier: ViewModifier {
         controller.onMapTap = nil
         controller.onGroupTarget = nil
         controller.onLongPress = nil
+        controller.onLongPressDrag = nil
         controller.onPaint = nil
         controller.onFleetTarget = nil
         controller.onMarchTarget = nil
@@ -1458,16 +1459,18 @@ private struct GameLifecycleModifier: ViewModifier {
             }
         }
         controller.onLongPress = { province, point in
-            ripple = point
             rippleTask?.cancel()
-            rippleTask = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 220_000_000)
-                guard !Task.isCancelled else { return }
+            let useRadial = (UserDefaults.standard.object(forKey: "quick.radialFirst") as? Bool) ?? radialWheelFirst
+            if useRadial {
+                // v39.2.6：零额外延迟即时绽放，手指按住不松即可立刻向四周拖动扫选。
                 ripple = nil
-                let useRadial = (UserDefaults.standard.object(forKey: "quick.radialFirst") as? Bool) ?? radialWheelFirst
-                if useRadial {
-                    radialWheel = (province, point)
-                } else {
+                radialWheel = (province, point)
+            } else {
+                ripple = point
+                rippleTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 160_000_000)
+                    guard !Task.isCancelled else { return }
+                    ripple = nil
                     show(.quick(province))
                 }
             }

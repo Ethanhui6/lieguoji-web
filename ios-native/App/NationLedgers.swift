@@ -444,6 +444,7 @@ struct FamilyTreeSheet: View {
 
     private var tree: FamilyTree? { if case .loaded(let t) = load { return t }; return nil }
     private var displayTitle: String {
+        if let lbl = tree?.displayLabel, !lbl.isEmpty { return lbl }
         if let s = tree?.surname, !s.isEmpty { return NamingCatalog.houseLabel(s) }
         return activeName
     }
@@ -497,10 +498,22 @@ struct FamilyTreeSheet: View {
                     }
                     ForEach(tree.generations.indices, id: \.self) { g in
                         SectionLabel("第\(FamilyTree.numeral(g + 1))代")
+                        let genMembers = tree.generations[g]
+                        let genSet = Set(genMembers.map(\.id))
+                        // 血缘成对展示：外娶/入赘配偶挂接在对应本家血脉旁，不再冒充本族同代兄弟姐妹单独占行
+                        let marriedInHidden = Set(genMembers.compactMap { m -> Int? in
+                            guard m.id != tree.head, !m.natalHouse.isEmpty, m.father == 0, m.mother == 0 else { return nil }
+                            guard m.spouse > 0, genSet.contains(m.spouse) else { return nil }
+                            return m.id
+                        })
+                        let primaryMembers = genMembers.filter { !marriedInHidden.contains($0.id) }
                         Group2 {
-                            ForEach(tree.generations[g]) { m in
+                            ForEach(primaryMembers) { m in
                                 row(m, tree, showParent: g > 0)
-                                if m.id != tree.generations[g].last?.id { Divider2() }
+                                if let sp = tree.spouse(of: m), marriedInHidden.contains(sp.id) {
+                                    spouseCompanionRow(sp, tree)
+                                }
+                                if m.id != primaryMembers.last?.id { Divider2() }
                             }
                         }
                         .padding(.horizontal, 16)
@@ -580,23 +593,32 @@ struct FamilyTreeSheet: View {
         Group2 {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    PaperTag(text: tree.ruling ? "宗室" : (tree.governing ? "掌权世家" : "世家"),
+                    let isModernInst = !tree.allowsFiefs && !tree.isImperialNoSurname && NamingCatalog.isInstitutionalLabel(displayTitle)
+                    PaperTag(text: tree.isImperialNoSurname ? "皇室" : (tree.ruling ? (isModernInst ? "执政阵营" : "宗室") : (tree.governing ? "掌权世家" : (isModernInst ? "政治派系" : "世家"))),
                              color: (tree.ruling || tree.governing) ? Theme.seal : Theme.ink)
-                    if let h = tree.headMember { Text("家主 \(h.name)").font(Theme.label).foregroundStyle(Theme.ink).lineLimit(1) }
+                    if let h = tree.headMember { Text("\(tree.isImperialNoSurname ? "当朝天皇" : (isModernInst ? "领袖" : "家主")) \(h.name)").font(Theme.label).foregroundStyle(Theme.ink).lineLimit(1) }
                     Spacer()
-                    Button {
-                        newSurname = tree.surname
-                        renamingHouse = true
-                    } label: {
-                        HStack(spacing: 3) {
-                            InkIcon(glyph: .brush, size: 12, weight: 1.7)
-                            Text("改族姓").font(Theme.label)
+                    if !tree.isImperialNoSurname && !isModernInst {
+                        Button {
+                            newSurname = tree.surname
+                            renamingHouse = true
+                        } label: {
+                            HStack(spacing: 3) {
+                                InkIcon(glyph: .brush, size: 12, weight: 1.7)
+                                Text("改族姓").font(Theme.label)
+                            }
+                            .foregroundStyle(Theme.seal)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(Theme.sealWash, in: Capsule())
                         }
-                        .foregroundStyle(Theme.seal)
-                        .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(Theme.seal.opacity(0.08), in: Capsule())
+                        .buttonStyle(PressStyle()).disabled(busy)
                     }
-                    .buttonStyle(PressStyle()).disabled(busy)
+                }
+                if tree.isImperialNoSurname {
+                    Text("日本皇室直系无氏姓，以宫号分枝；皇后、皇太子妃与亲王妃保有公卿／华族出身外姓。")
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.gold)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -686,13 +708,15 @@ struct FamilyTreeSheet: View {
                         .buttonStyle(PressStyle()).disabled(busy)
                     }
                 }
-                Divider2()
-                PaperSwitch(title: "允许女性继承（家主／王位）", on: Binding(
-                    get: { tree.allowFemale },
-                    set: { v in
-                        perform { (await model.edit("editFamily", ["family": activeFamily, "surname": NSNull(), "influence": NSNull(), "strip": 0, "allowFemale": v ? 1 : 0]), v ? "已允许女性继承" : "已改为男系优先继承") }
-                    }
-                ))
+                if tree.allowsFiefs || tree.ruling {
+                    Divider2()
+                    PaperSwitch(title: "允许女性继承（家主／王位）", on: Binding(
+                        get: { tree.allowFemale },
+                        set: { v in
+                            perform { (await model.edit("editFamily", ["family": activeFamily, "surname": NSNull(), "influence": NSNull(), "strip": 0, "allowFemale": v ? 1 : 0]), v ? "已允许女性继承" : "已改为男系优先继承") }
+                        }
+                    ))
+                }
             }
             .padding(14)
         }
@@ -747,10 +771,46 @@ struct FamilyTreeSheet: View {
     private static func relationColor(_ rel: FamilyTree.Relation) -> Color {
         if rel.married && rel.score >= 15 { return Theme.jade }
         if rel.score >= 55 { return Theme.jade }
-        if rel.score >= 20 { return Color(red: 0.22, green: 0.48, blue: 0.38) }
-        if rel.score <= -55 { return Color(red: 0.48, green: 0.1, blue: 0.1) }
-        if rel.score <= -20 { return Theme.seal }
-        return rel.married ? Color(red: 0.65, green: 0.34, blue: 0.46) : Theme.ink2
+        if rel.score >= 20 { return Theme.jade.opacity(0.85) }
+        if rel.score <= -55 { return Theme.seal }
+        if rel.score <= -20 { return Theme.seal.opacity(0.88) }
+        return rel.married ? Theme.gold : Theme.ink2
+    }
+    /// 血缘树外戚配偶挂接行（以淡朱砂姻亲引导线紧贴挂于对应本家成员下方，清楚呈现出身外姓）。
+    private func spouseCompanionRow(_ sp: FamilyTree.Member, _ tree: FamilyTree) -> some View {
+        Button {
+            if sp.alive && !busy { pressMenu = actions(sp, tree) }
+        } label: {
+            HStack(spacing: 8) {
+                Rectangle()
+                    .fill(Theme.seal.opacity(0.32))
+                    .frame(width: 2, height: 14)
+                    .padding(.leading, 10)
+                PhosphorIcon(glyph: .marriage, size: 12.5, weight: .light)
+                    .foregroundStyle(Theme.gold)
+                Text(sp.name)
+                    .font(Theme.body)
+                    .foregroundStyle(sp.alive ? Theme.ink : Theme.ink2.opacity(0.6))
+                    .lineLimit(1)
+                if !sp.natalHouse.isEmpty {
+                    Text(tree.isImperialNoSurname ? "外戚 · \(NamingCatalog.houseLabel(sp.natalHouse))" : "出身 \(NamingCatalog.houseLabel(sp.natalHouse))")
+                        .font(Theme.sans(11))
+                        .foregroundStyle(Theme.gold)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Theme.goldWash, in: Capsule())
+                }
+                Spacer(minLength: 4)
+                Text(sp.alive ? "\(sp.female ? "女" : "男") · \(Int(sp.age))" : "已故")
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 7)
+            .background(Theme.paper.opacity(0.45))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
     private func row(_ m: FamilyTree.Member, _ tree: FamilyTree, showParent: Bool) -> some View {
         Button {
@@ -760,11 +820,13 @@ struct FamilyTreeSheet: View {
                 HStack(spacing: 6) {
                     Text(m.name).font(Theme.section).foregroundStyle(m.alive ? Theme.ink : Theme.ink2.opacity(0.6)).lineLimit(1).layoutPriority(1)
                     if m.id == tree.head {
-                        Text("家主").font(Theme.caption).foregroundStyle(Theme.seal).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.seal.opacity(0.10), in: Capsule()).overlay(Capsule().strokeBorder(Theme.seal.opacity(0.36), lineWidth: 0.6))
+                        Text(tree.isImperialNoSurname ? "天皇" : "家主").font(Theme.caption).foregroundStyle(Theme.seal).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.sealWash, in: Capsule()).overlay(Capsule().strokeBorder(Theme.seal.opacity(0.36), lineWidth: 0.6))
                     } else if m.id == tree.heir {
-                        Text("继承人").font(Theme.caption).foregroundStyle(Theme.jade).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.jade.opacity(0.10), in: Capsule()).overlay(Capsule().strokeBorder(Theme.jade.opacity(0.36), lineWidth: 0.6))
+                        Text(tree.isImperialNoSurname ? "皇储" : "继承人").font(Theme.caption).foregroundStyle(Theme.jade).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.jadeWash, in: Capsule()).overlay(Capsule().strokeBorder(Theme.jade.opacity(0.36), lineWidth: 0.6))
                     }
-                    if m.collateral {
+                    if !m.branchTitle.isEmpty {
+                        Text(m.branchTitle).font(Theme.caption).foregroundStyle(Theme.gold).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.goldWash, in: Capsule())
+                    } else if m.collateral {
                         Text("旁系").font(Theme.caption).foregroundStyle(Theme.ink2).padding(.horizontal, 5).padding(.vertical, 1).overlay(Capsule().stroke(Theme.line))
                     }
                     if !m.title.isEmpty { Text(m.title).font(Theme.caption).foregroundStyle(Theme.seal).lineLimit(1) }

@@ -153,11 +153,13 @@ enum NameVariety {
             guard case .object = fam.storage else { continue }
             if let fidInt = Int(key), jpImperialFamilyIds.contains(fidInt) {
                 fam.surname = JS("")
+                fam.isImperialNoSurname = JS(true)
+                if (fam.label.optionalString ?? "").isEmpty { fam.label = JS("日本皇室") }
                 continue
             }
             let nationId = fam.nationId.optionalString ?? ""
             let culture = fam.cultureName.optionalString ?? ""
-            let pool = NamingCatalog.houseNames(culture: culture)
+            let pool = NamingCatalog.houseNames(r, culture: culture)
             var surname = NamingCatalog.cleanSurname(fam.surname.optionalString ?? "")
             var used = usedByNation[nationId] ?? []
             if surname.isEmpty || used.contains(surname) || (!pool.isEmpty && !pool.contains(surname)) {
@@ -203,9 +205,12 @@ enum NameVariety {
             let pid = p.id.asInt
             let culture = p.cultureName.optionalString ?? ""
             let gender = p.gender.asInt
-            let isJPImperialBlood = jpImperialFamilyIds.contains(p.familyId.asInt) && !spouseIds.contains(pid)
+            let isJPImperialFam = jpImperialFamilyIds.contains(p.familyId.asInt)
+            let isJPImperialBlood = isJPImperialFam && !spouseIds.contains(pid)
             let givenPool = NamingCatalog.givenNames(r, culture: culture, gender: gender)
-            let housePool = NamingCatalog.houseNames(culture: culture)
+            let housePool = (isJPImperialFam && culture == "japanese")
+                ? NamingCatalog.japaneseImperialConsortHouses
+                : NamingCatalog.houseNames(r, culture: culture)
             var given = p.firstName.optionalString ?? ""
             if isJPImperialBlood {
                 let impPool = gender == 1 ? MonarchLore.japaneseImperialFemaleNames : MonarchLore.japaneseImperialMaleNames

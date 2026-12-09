@@ -263,18 +263,40 @@ public enum Nobility {
     }
     static func createCollateral(_ r: JS, _ n: JS, _ id: String) {
         let k = r.kin.families[id], random = Random(n: n), gender = random.value() <= f(0.5) ? 1 : 0, culture = k.cultureName.asString, profile = cultures[culture]
-        let pool = givenPool(r, profile, culture, gender: gender), first = pool[random.intRange(0, pool.count)].asString
-        let generatedLast: String
-        if UnitKinds.enabled {
-            let hPool = NamingCatalog.houseNames(culture: culture)
-            generatedLast = hPool[random.intRange(0, hPool.count)]
+        let isJPImperial = UnitKinds.enabled && NamingCatalog.isJapaneseImperialFamily(r, family: k)
+        let first: String
+        let last: String
+        if isJPImperial {
+            let impPool = gender == 1 ? MonarchLore.japaneseImperialFemaleNames : MonarchLore.japaneseImperialMaleNames
+            first = impPool[random.intRange(0, impPool.count)]
+            last = ""
         } else {
-            let houses = profile.houses.asArray
-            generatedLast = houses.isEmpty ? "林" : houses[random.intRange(0, houses.count)].asString
+            let pool = givenPool(r, profile, culture, gender: gender)
+            first = pool[random.intRange(0, pool.count)].asString
+            let generatedLast: String
+            if UnitKinds.enabled {
+                let hPool = NamingCatalog.houseNames(r, culture: culture)
+                generatedLast = hPool[random.intRange(0, hPool.count)]
+            } else {
+                let houses = profile.houses.asArray
+                generatedLast = houses.isEmpty ? "林" : houses[random.intRange(0, houses.count)].asString
+            }
+            last = k.surname.asString.isEmpty ? generatedLast : k.surname.asString
         }
-        let last = k.surname.asString.isEmpty ? generatedLast : k.surname.asString, life = r.life
-        let identity = personName(culture, given: first, house: last, gender: gender), religionId = r.civilization.nations[k.nationId.asString].religionId
+        let life = r.life
+        let identity = isJPImperial
+            ? {
+                let o = JS.object()
+                o.cultureId = JS("japanese"); o.given = JS(first); o.house = JS(""); o.gender = JS(gender); o.name = JS(first); o.mode = JS("imperial")
+                return o
+            }()
+            : personName(culture, given: first, house: last, gender: gender)
+        let religionId = r.civilization.nations[k.nationId.asString].religionId
         let p = createNamed(r, first: first, last: last, gender: gender, culture: culture, source: "collateral", religionId: religionId, identity: identity, random: random)
+        if isJPImperial {
+            let miyakePool = NamingCatalog.japaneseImperialMiyake
+            p.imperialBranch = JS(miyakePool[random.intRange(0, miyakePool.count)])
+        }
         p.familyId = k.id.clone(); p.stateId = k.stateId.clone()
         let age = random.floatRange(20, 40)
         p.birthTime = JS(f(f(f(life.gameTime.asNumber) - f(f(f(age) * f(365.25)) * f(life.secondsPerDay.asNumber)))))
@@ -377,18 +399,33 @@ public enum Nobility {
         let life = r.life, noble = n.families[k.id.asInt.description]
         let religionId = noble.isNull ? r.civilization.nations[k.nationId.asString].religionId : noble.religionId
         let culture = k.cultureName.asString, profile = cultures[culture]
-        let pool = givenPool(r, profile, culture, gender: gender), first = pool[random.intRange(0, pool.count)].asString
+        let isJPImperial = UnitKinds.enabled && NamingCatalog.isJapaneseImperialFamily(r, family: k)
+        let first: String
         var surname: String
-        if UnitKinds.enabled {
-            let hPool = NamingCatalog.houseNames(culture: culture)
-            surname = hPool[random.intRange(0, hPool.count)]
+        if isJPImperial {
+            let impPool = gender == 1 ? MonarchLore.japaneseImperialFemaleNames : MonarchLore.japaneseImperialMaleNames
+            first = impPool[random.intRange(0, impPool.count)]
+            surname = ""
         } else {
-            let houses = profile.houses.asArray
-            surname = houses.isEmpty ? "林" : houses[random.intRange(0, houses.count)].asString
+            let pool = givenPool(r, profile, culture, gender: gender)
+            first = pool[random.intRange(0, pool.count)].asString
+            if UnitKinds.enabled {
+                let hPool = NamingCatalog.houseNames(r, culture: culture)
+                surname = hPool[random.intRange(0, hPool.count)]
+            } else {
+                let houses = profile.houses.asArray
+                surname = houses.isEmpty ? "林" : houses[random.intRange(0, houses.count)].asString
+            }
+            if (matrilineal ? mother.familyId.asInt : father.familyId.asInt) > 0 && !last.isEmpty { surname = last }
+            else if !last.isEmpty { surname = last }
         }
-        if (matrilineal ? mother.familyId.asInt : father.familyId.asInt) > 0 && !last.isEmpty { surname = last }
-        else if !last.isEmpty { surname = last }
-        let identity = personName(culture, given: first, house: surname, gender: gender)
+        let identity: JS = isJPImperial
+            ? {
+                let o = JS.object()
+                o.cultureId = JS("japanese"); o.given = JS(first); o.house = JS(""); o.gender = JS(gender); o.name = JS(first); o.mode = JS("imperial")
+                return o
+            }()
+            : personName(culture, given: first, house: surname, gender: gender)
         let child = createNamed(r, first: first, last: surname, gender: gender, culture: culture, source: "newborn", religionId: religionId, identity: identity, random: random)
         child.familyId = k.id.clone(); child.originalFamilyId = k.id.clone(); child.stateId = k.stateId.clone(); child.fatherId = father.id.clone(); child.motherId = mother.id.clone()
         child.isAlive = JS(true); child.age = JS(0)
@@ -403,7 +440,8 @@ public enum Nobility {
         bump(r.people); bump(r.kin); bump(life)
         let b = JS.object(); b.personId = child.id.clone(); b.familyId = k.id.clone(); b.fatherId = father.id.clone(); b.motherId = mother.id.clone(); b.day = r.world.day.clone(); n.births.push(b)
         if importantBirth(noble, r.kin.families[k.id.asInt.description], child, father, mother, r) {
-            People.recordHistory(r, kind: "family", text: "\(child.identity.name.asString)出生", reason: "\(k.surname.asString)家族的\(father.identity.name.asString)与\(mother.identity.name.asString)之子女出生。", nations: [k.nationId.asString], province: nil)
+            let famLabel = UnitKinds.enabled ? NamingCatalog.familyDisplayName(r, familyId: k.id.asInt.description, long: true) : "\(k.surname.asString)家族"
+            People.recordHistory(r, kind: "family", text: "\(child.identity.name.asString)出生", reason: "\(famLabel)的\(father.identity.name.asString)与\(mother.identity.name.asString)之子女出生。", nations: [k.nationId.asString], province: nil)
         }
     }
     static func inheritTraits(_ child: JS, _ father: JS, _ mother: JS, _ random: Random) {
@@ -581,6 +619,7 @@ public enum Nobility {
             pool = Profile.measure("n.pool") { buildMarriagePool(r, n) }
         }
         let isHistorical = UnitKinds.enabled && !r.regimes.isNull && !r.regimes.historicalScenarioId.isNull
+        let enforceSameCultureMarriage = UnitKinds.enabled && (r.regimes.isNull || !r.regimes.allowCrossCultureMarriage.isTruthy)
         let kinFamilies = r.kin.families
         for p in adults {
             if !unmarried(r, p) || !p.fieldBool("isAlive") { continue }
@@ -652,8 +691,10 @@ public enum Nobility {
                 if c.id == myId { continue }
                 if isHistorical {
                     if c.stateId != myState { continue }
+                }
+                if enforceSameCultureMarriage {
                     let cc = c.culture ?? ""
-                    if !myCulture.isEmpty && !cc.isEmpty && cc != myCulture { continue }
+                    if !NamingCatalog.isMarriageCultureCompatible(myCulture, cc) { continue }
                 }
                 if head && c.isHead { continue }
                 if pFather == c.id || pMother == c.id || c.fatherId == myId || c.motherId == myId
@@ -831,7 +872,10 @@ public enum Nobility {
         var unique = [String](); for v in nations where !unique.contains(v) { unique.append(v) }
         People.recordHistory(r, kind: "family", text: text, reason: reason, nations: unique.filter { r.people.nations.has($0) }, province: nil)
     }
-    static func familyName(_ r: JS, _ id: String) -> String { "\(r.kin.families[id].surname.asString)家族" }
+    static func familyName(_ r: JS, _ id: String) -> String {
+        if UnitKinds.enabled { return NamingCatalog.familyDisplayName(r, familyId: id, long: true) }
+        return "\(r.kin.families[id].surname.asString)家族"
+    }
     static func stateName(_ r: JS, _ id: String) -> String { r.world.nations.asArray.first { $0.id.asString == id }?.name.asString ?? id }
     static func executeFate(_ r: JS, _ id: String, _ fate: String, _ conqueror: String) {
         let n = r.nobility, fam = n.families[id]
@@ -913,11 +957,26 @@ public enum Nobility {
             }
             if target == nil && !valid.isEmpty {
                 if let patriarch = People.person(r, r.kin.families[id].headId.asInt) {
-                    let liked = valid.filter { v in guard let l = leaderOf(r, v), l.familyId.asInt > 0 else { return false }; return (n.relations[id][l.familyId.asInt.description].optionalNumber ?? -.infinity) > 20 }
-                    let same = valid.filter { leaderOf(r, $0)?.cultureName.optionalString == patriarch.cultureName.optionalString }
-                    let pool = !liked.isEmpty ? liked : !same.isEmpty ? same : valid
-                    target = pool[random.intRange(0, pool.count)]
-                } else { target = valid[random.intRange(0, valid.count)] }
+                    let pCult = patriarch.cultureName.optionalString ?? ""
+                    let same = valid.filter { leaderOf(r, $0)?.cultureName.optionalString == pCult }
+                    let liked = valid.filter { v in
+                        guard let l = leaderOf(r, v), l.familyId.asInt > 0 else { return false }
+                        if UnitKinds.enabled && !NamingCatalog.isMarriageCultureCompatible(pCult, l.cultureName.optionalString ?? "") { return false }
+                        return (n.relations[id][l.familyId.asInt.description].optionalNumber ?? -.infinity) > 20
+                    }
+                    let pool: [String]
+                    if UnitKinds.enabled {
+                        // v39.2.0 杜绝跨文化流亡污染：仅流亡至同文化国；若天下已无同文化存活国则留在原土隐退
+                        pool = !liked.isEmpty ? liked : same
+                    } else {
+                        pool = !liked.isEmpty ? liked : !same.isEmpty ? same : valid
+                    }
+                    if !pool.isEmpty {
+                        target = pool[random.intRange(0, pool.count)]
+                    }
+                } else if !UnitKinds.enabled {
+                    target = valid[random.intRange(0, valid.count)]
+                }
             }
         }
         guard let target else { dispossessed(r, id, conqueror, from); return }

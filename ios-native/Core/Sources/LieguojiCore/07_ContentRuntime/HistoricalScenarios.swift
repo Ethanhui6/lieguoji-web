@@ -174,6 +174,14 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
     public var eventControl: String?
     /// v34.0.0 阶段 D2 州郡细分粒度：`"standard"`（标准）/ `"fine"`（精细，默认）/ `"ultraFine"`（极细州郡）。
     public var provinceGranularity: String?
+    /// v39.2.0 剧本卷首长篇背景导读（供开局详览与自定义副本文字编辑使用）。
+    public var longPreface: String?
+    /// v39.2.0 副本战略脉络与核心看点摘要。
+    public var strategicFocus: String?
+    /// v39.2.0 本地烘焙的高清生成地图封面文件名（优先展示真实生成山河政区封面）。
+    public var customCoverFilename: String?
+    /// v39.2.0 各自定义国家/势力的专属传记与入局攻略（按 nation.id 或 nation.name 索引）。
+    public var factionNotes: [String: String]?
 
     public init(
         id: String,
@@ -204,7 +212,11 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
         eraOverride: String? = nil,
         historicalRoute: String? = nil,
         eventControl: String? = nil,
-        provinceGranularity: String? = nil
+        provinceGranularity: String? = nil,
+        longPreface: String? = nil,
+        strategicFocus: String? = nil,
+        customCoverFilename: String? = nil,
+        factionNotes: [String: String]? = nil
     ) {
         self.id = id
         self.title = title
@@ -235,6 +247,10 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
         self.historicalRoute = historicalRoute
         self.eventControl = eventControl
         self.provinceGranularity = provinceGranularity
+        self.longPreface = longPreface
+        self.strategicFocus = strategicFocus
+        self.customCoverFilename = customCoverFilename
+        self.factionNotes = factionNotes
     }
 
     public var yearDisplayText: String {

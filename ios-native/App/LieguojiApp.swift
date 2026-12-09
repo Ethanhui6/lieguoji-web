@@ -65,24 +65,33 @@ struct RootView: View {
             }
             switch model.phase {
             case .splash: EmptyView()
-            case .title: TitleView(model: model).transition(.opacity)
+            case .title:
+                TitleView(model: model)
+                    .transition(.opacity.combined(with: .scale(scale: 0.985)))
             case .generating, .founding: EmptyView()
             case .playing:
                 GameView(model: model)
                     .environment(\.verticalSizeClass, model.tourLandscape ? .compact : sysVerticalClass)
                     .opacity(model.replayActive ? 0 : 1)
                     .allowsHitTesting(!model.replayActive)
-                    .transition(.opacity)
-            case .editing: if let ed = model.editor { EditorView(model: model, editor: ed).transition(.opacity) }
+                    .transition(.opacity.combined(with: .scale(scale: 0.99)))
+            case .editing:
+                if let ed = model.editor {
+                    EditorView(model: model, editor: ed)
+                        .transition(.asymmetric(
+                            insertion: .move(edge: .bottom).combined(with: .opacity),
+                            removal: .opacity.combined(with: .scale(scale: 0.985))
+                        ))
+                }
             }
             if model.phase == .playing && model.replayActive {
                 ReplayOverlay(model: model)
-                    .transition(.opacity)
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     .zIndex(50)
             }
             if model.phase == .splash { SplashView { finishSplash() }.transition(.opacity).zIndex(10) }
         }
-        .animation(Motion.reveal, value: model.phase)
+        .animation(Motion.springBreathe, value: model.phase)
         // 退入后台时优雅暂驻服务器并落盘本地；切回前台自动秒级无感续连并恢复推演（同时监听 scenePhase 与 UIApplication 全套生命周期通知，防 iOS 挂起漏触发）。
         .onChange(of: scenePhase) { _, phase in
             if phase == .background, model.phase == .playing { Task { await model.handleAppBackground() } }
@@ -499,7 +508,7 @@ struct SheetGrabber: View {
     }
 }
 
-/// 新中式极简古籍页头（完整回归 4.3 疏朗单线构型 + 统一全字库正楷 TW-Kai，零套娃双边）。
+/// UI 2.0 统一典藏页头（与 `MemorialHeader` 100% 视觉对齐，含侧栏关闭钮、朱砂篆印与朱墨双收口底线）。
 struct SheetHeader: View {
     let title: String
     var subtitle: String?
@@ -515,20 +524,20 @@ struct SheetHeader: View {
             if grabberVisible { SheetGrabber() }
             HStack(alignment: .center, spacing: 14) {
                 if let color {
-                    Rectangle()
+                    Capsule()
                         .fill(color)
-                        .frame(width: 3, height: inSidePanel ? 34 : 38)
+                        .frame(width: 3.5, height: inSidePanel ? 34 : 38)
                 }
                 VStack(alignment: .leading, spacing: 5) {
                     Text(title)
-                        .font(Theme.serif(inSidePanel ? 23 : 26))
+                        .font(Theme.serif(inSidePanel ? 22.5 : 25.5))
                         .foregroundStyle(Theme.ink)
                         .tracking(2.0)
                         .lineLimit(1)
                         .minimumScaleFactor(0.74)
-                    if let subtitle {
+                    if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(Theme.sans(13))
+                            .font(Theme.sans(12.8))
                             .foregroundStyle(Theme.ink2)
                             .lineLimit(1)
                             .minimumScaleFactor(0.82)
@@ -536,14 +545,22 @@ struct SheetHeader: View {
                 }
                 Spacer(minLength: 8)
                 Seal(text: seal, size: inSidePanel ? 32 : 36)
+                if inSidePanel, !hasBackBar, let close = sidePanelClose {
+                    CardCloseButton(action: close)
+                }
             }
             .padding(.horizontal, Theme.Layout.sectionInset)
-            .padding(.top, grabberVisible ? 10 : 16)
-            .padding(.bottom, 16)
-            Rectangle()
-                .fill(Theme.hairline)
-                .frame(height: 0.75)
-                .padding(.horizontal, Theme.Layout.sectionInset)
+            .padding(.top, grabberVisible ? 8 : 14)
+            .padding(.bottom, 14)
+            HStack(spacing: 0) {
+                Rectangle()
+                    .fill((color ?? Theme.seal).opacity(0.65))
+                    .frame(width: 28, height: 1.5)
+                Rectangle()
+                    .fill(Theme.hairline)
+                    .frame(height: 0.75)
+            }
+            .padding(.horizontal, Theme.Layout.sectionInset)
         }
     }
 }
@@ -558,7 +575,7 @@ struct ViewBoundary: View {
     var body: some View { build() }
 }
 
-/// 极简古籍平铺区块（回归 4.3 纯宣纸直铺：零卡片盒、零灰底、零阴影，仅以 1px 淡墨分割线界定呼吸感）。
+/// UI 2.0 精装宣纸册页容器（全站统一 L2 景深卡片：高纯亮宣面 + 柔润暖墨细框 + 克制环境投影，零双轨割裂）。
 /// 非泛型设计：同时切断内页向父视图传播的巨型 `ModifiedContent` 泛型类型膨胀。
 struct Group2: View {
     private let showTopRule: Bool
@@ -570,11 +587,16 @@ struct Group2: View {
         self.content = AnyView(content())
     }
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
         VStack(spacing: 0) {
-            if showTopRule { Rectangle().fill(Theme.hairline).frame(height: 0.75) }
             content
-            if showBottomRule { Rectangle().fill(Theme.hairline).frame(height: 0.75) }
         }
+        .background(Theme.folioSurface, in: shape)
+        .overlay(
+            shape.strokeBorder(Theme.folioBorder, lineWidth: 0.75)
+                .allowsHitTesting(false)
+        )
+        .shadow(color: Theme.shadowSoft, radius: 6, y: 2.5)
     }
 }
 

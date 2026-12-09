@@ -940,7 +940,7 @@ public enum HistoricalRoster {
         return pid
     }
 
-    /// 将非史实随机生成的家族/旁系/配偶成员 100% 重塑为本国纯正文化姓名，彻底根治「日本派系里混进外国人」问题。
+    /// 将非史实随机生成的家族/旁系/配偶成员 100% 重塑为本国纯正文化姓名，彻底根治「日本派系里混进外国人」与「日本皇室全员无外姓皇后」问题。
     private static func relocalizeMember(
         _ r: JS,
         personId mid: Int,
@@ -948,6 +948,8 @@ public enum HistoricalRoster {
         religion: String,
         familySurname: String,
         isImperialNoSurname: Bool,
+        isMarriedInSpouse: Bool = false,
+        isCollateral: Bool = false,
         seed: String
     ) {
         guard let m = People.person(r, mid) else { return }
@@ -958,30 +960,40 @@ public enum HistoricalRoster {
         }
         let gender = m.gender.asInt == 1 ? 1 : 0
         let givenPool = NamingCatalog.givenNames(r, culture: culture, gender: gender)
-        let housePool = NamingCatalog.houseNames(r, culture: culture)
+        let housePool = (isImperialNoSurname && culture == "japanese")
+            ? NamingCatalog.japaneseImperialConsortHouses
+            : NamingCatalog.houseNames(r, culture: culture)
         let h1 = Opening.hash("\(seed)|g|\(mid)")
         let h2 = Opening.hash("\(seed)|h|\(mid)")
+        let spouseFlag = isMarriedInSpouse || !m.natalSurname.isNull
         let newGiven: String = {
-            if isImperialNoSurname && culture == "japanese" && m.natalSurname.isNull {
+            if isImperialNoSurname && culture == "japanese" && !spouseFlag {
                 return MonarchLore.japaneseImperialGivenName(seed: "\(seed)|imp|\(mid)", female: gender == 1)
             }
             if !givenPool.isEmpty { return givenPool[Int(h1 % UInt32(givenPool.count))] }
             return m.firstName.optionalString ?? "明"
         }()
-        let isMarriedInSpouse = !m.natalSurname.isNull
         let nativeHouse: String = {
-            if isMarriedInSpouse {
-                if !housePool.isEmpty { return housePool[Int(h2 % UInt32(housePool.count))] }
+            if spouseFlag {
+                let filtered = housePool.filter { $0 != familySurname }
+                let pickPool = filtered.isEmpty ? housePool : filtered
+                if !pickPool.isEmpty { return pickPool[Int(h2 % UInt32(pickPool.count))] }
                 return familySurname
             }
             if isImperialNoSurname { return "" }
             if !familySurname.isEmpty { return familySurname }
             return housePool.isEmpty ? "" : housePool[Int(h2 % UInt32(housePool.count))]
         }()
-        let fullName = NamingCatalog.formatPerson(culture: culture, given: newGiven, house: nativeHouse, gender: gender)
+        let fullName = (isImperialNoSurname && !spouseFlag)
+            ? newGiven
+            : NamingCatalog.formatPerson(culture: culture, given: newGiven, house: nativeHouse, gender: gender)
         m.firstName = JS(newGiven)
         m.lastName = JS(nativeHouse)
-        if isMarriedInSpouse { m.natalSurname = JS(nativeHouse) }
+        if spouseFlag && !nativeHouse.isEmpty { m.natalSurname = JS(nativeHouse) }
+        if isImperialNoSurname && isCollateral && !spouseFlag {
+            let miyake = NamingCatalog.japaneseImperialMiyake
+            m.imperialBranch = JS(miyake[Int(h2 % UInt32(miyake.count))])
+        }
         m.cultureName = JS(culture)
         m.religionId = JS(religion)
         let ident = m.identity.isNull ? JS.object() : m.identity
@@ -1035,8 +1047,9 @@ public enum HistoricalRoster {
         if rulingId > 0, !r.kin.families[rulingKey].isNull, let rs = rulingSpec {
             let kf = r.kin.families[rulingKey]
             let isJPImperial = culture == "japanese" && (rs.surname.isEmpty || rs.label.contains("皇室"))
-            kf.surname = JS(rs.surname)
-            kf.label = JS(rs.label)
+            kf.surname = JS(isJPImperial ? "" : rs.surname)
+            kf.label = JS(isJPImperial && rs.label.isEmpty ? "日本皇室" : rs.label)
+            kf.isImperialNoSurname = JS(isJPImperial)
             kf.cultureName = JS(culture)
             if !r.nobility.families[rulingKey].isNull {
                 let nf = r.nobility.families[rulingKey]
@@ -1052,9 +1065,25 @@ public enum HistoricalRoster {
             }
             if !rs.label.isEmpty { byLabel[rs.label] = rulingKey }
             allIds.append(rulingId)
+            // 识别外娶/外嫁配偶（无本族父母、非家主、配偶在族内），确保日本皇室的皇后与亲王妃保留真实公卿/华族外姓！
+            let headId = kf.headId.asInt
+            let directIds = People.ids(kf.memberIds)
+            let directSet = Set(directIds)
+            var marriedInSet = Set<Int>()
+            for pid in directIds {
+                guard pid != headId, !marriedInSet.contains(pid), let p = People.person(r, pid) else { continue }
+                let sid = p.spouseId.asInt
+                guard sid > 0, directSet.contains(sid), p.fatherId.asInt == 0, p.motherId.asInt == 0 else { continue }
+                if sid == headId || (sid < pid && !marriedInSet.contains(sid)) {
+                    marriedInSet.insert(pid)
+                }
+            }
             // 100% 清洗并本土文化化宗室全部直系、配偶与旁系成员，绝不残留任何异族名字
-            for mid in People.ids(kf.memberIds) + People.ids(kf.collateralMemberIds) {
-                relocalizeMember(r, personId: mid, culture: culture, religion: religion, familySurname: rs.surname, isImperialNoSurname: isJPImperial, seed: "\(seed)/\(rulingKey)")
+            for mid in directIds {
+                relocalizeMember(r, personId: mid, culture: culture, religion: religion, familySurname: rs.surname, isImperialNoSurname: isJPImperial, isMarriedInSpouse: marriedInSet.contains(mid), isCollateral: false, seed: "\(seed)/\(rulingKey)")
+            }
+            for mid in People.ids(kf.collateralMemberIds) {
+                relocalizeMember(r, personId: mid, culture: culture, religion: religion, familySurname: rs.surname, isImperialNoSurname: isJPImperial, isMarriedInSpouse: false, isCollateral: true, seed: "\(seed)/\(rulingKey)")
             }
         }
 
@@ -1113,8 +1142,21 @@ public enum HistoricalRoster {
                 kf.surname = JS(fs.surname)
                 kf.label = JS(fs.label)
                 kf.cultureName = JS(culture)
-                for mid in People.ids(kf.memberIds) + People.ids(kf.collateralMemberIds) {
-                    relocalizeMember(r, personId: mid, culture: culture, religion: religion, familySurname: fs.surname, isImperialNoSurname: false, seed: "\(seed)/\(famKey)")
+                let fHead = kf.headId.asInt
+                let fDirect = People.ids(kf.memberIds)
+                let fSet = Set(fDirect)
+                var fSpouses = Set<Int>()
+                for pid in fDirect {
+                    guard pid != fHead, !fSpouses.contains(pid), let p = People.person(r, pid) else { continue }
+                    let sid = p.spouseId.asInt
+                    guard sid > 0, fSet.contains(sid), p.fatherId.asInt == 0, p.motherId.asInt == 0 else { continue }
+                    if sid == fHead || (sid < pid && !fSpouses.contains(sid)) { fSpouses.insert(pid) }
+                }
+                for mid in fDirect {
+                    relocalizeMember(r, personId: mid, culture: culture, religion: religion, familySurname: fs.surname, isImperialNoSurname: false, isMarriedInSpouse: fSpouses.contains(mid), isCollateral: false, seed: "\(seed)/\(famKey)")
+                }
+                for mid in People.ids(kf.collateralMemberIds) {
+                    relocalizeMember(r, personId: mid, culture: culture, religion: religion, familySurname: fs.surname, isImperialNoSurname: false, isMarriedInSpouse: false, isCollateral: true, seed: "\(seed)/\(famKey)")
                 }
             }
             if !nf.isNull {

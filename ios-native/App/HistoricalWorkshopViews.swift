@@ -271,7 +271,7 @@ private struct ScenarioThumbFrameModifier: ViewModifier {
     }
 }
 
-/// 离主线程渲染并缓存的真实地理微缩舆图（v18.0.0 支持内联缩放拖拽与可变画幅高度）。
+/// 离主线程渲染并缓存的真实地理微缩舆图（v39.2.0 彻底移除卡片列表内的拖放手势冲突，确保手指滑过图片时 100% 流畅下滑；优先展示玩家自建副本的高清生成图封面）。
 private struct HistoricalScenarioThumb: View {
     let scenario: HistoricalScenario
     let inputs: PreviewWorld.Inputs?
@@ -280,10 +280,6 @@ private struct HistoricalScenarioThumb: View {
     var onLoaded: ((UIImage) -> Void)? = nil
 
     @State private var image: UIImage?
-    @State private var zoomScale: CGFloat = 1.0
-    @State private var lastZoomScale: CGFloat = 1.0
-    @State private var panOffset: CGSize = .zero
-    @State private var lastPanOffset: CGSize = .zero
 
     private var cacheKey: String {
         HistoricalThumbnailCache.cacheKey(for: scenario)
@@ -292,48 +288,15 @@ private struct HistoricalScenarioThumb: View {
     var body: some View {
         ZStack {
             Theme.seaColor("warmPaper")
-            if let img = image ?? HistoricalThumbnailCache.shared.image(for: cacheKey) {
+            if let img = image ?? LocalWorkshopStore.loadCoverImage(for: scenario) ?? HistoricalThumbnailCache.shared.image(for: cacheKey) {
                 Color.clear
                     .overlay {
                         Image(uiImage: img)
                             .resizable()
                             .interpolation(.high)
-                            .scaledToFit()
-                            .scaleEffect(zoomScale)
-                            .offset(panOffset)
+                            .scaledToFill()
                     }
                     .clipped()
-                    .gesture(
-                        MagnificationGesture()
-                            .onChanged { val in
-                                guard interactiveZoom else { return }
-                                zoomScale = max(1.0, min(6.0, lastZoomScale * val))
-                            }
-                            .onEnded { _ in
-                                guard interactiveZoom else { return }
-                                lastZoomScale = zoomScale
-                                if zoomScale <= 1.03 {
-                                    withAnimation(Motion.tap) {
-                                        zoomScale = 1.0; lastZoomScale = 1.0
-                                        panOffset = .zero; lastPanOffset = .zero
-                                    }
-                                }
-                            }
-                    )
-                    .simultaneousGesture(
-                        DragGesture()
-                            .onChanged { g in
-                                guard interactiveZoom && zoomScale > 1.05 else { return }
-                                panOffset = CGSize(
-                                    width: lastPanOffset.width + g.translation.width,
-                                    height: lastPanOffset.height + g.translation.height
-                                )
-                            }
-                            .onEnded { _ in
-                                guard interactiveZoom else { return }
-                                lastPanOffset = panOffset
-                            }
-                    )
             } else {
                 VStack(spacing: 6) {
                     InkIcon(glyph: .region, size: 20, weight: 1.5).foregroundStyle(Theme.paperLight.opacity(0.75))
@@ -344,26 +307,12 @@ private struct HistoricalScenarioThumb: View {
         .frame(maxWidth: .infinity)
         .modifier(ScenarioThumbFrameModifier(fixedHeight: height))
         .clipped()
-        .overlay(alignment: .bottomTrailing) {
-            if interactiveZoom && zoomScale > 1.04 {
-                Button {
-                    GameFeel.shared.tap()
-                    withAnimation(Motion.tap) {
-                        zoomScale = 1.0; lastZoomScale = 1.0
-                        panOffset = .zero; lastPanOffset = .zero
-                    }
-                } label: {
-                    Text("\(String(format: "%.1f×", zoomScale)) · 复原")
-                        .font(Theme.caption).monospacedDigit()
-                        .foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 9).frame(height: 28)
-                        .background(Theme.paperLight.opacity(0.94), in: Capsule())
-                }
-                .buttonStyle(PressStyle())
-                .padding(10)
+        .task(id: "\(cacheKey)|\(scenario.customCoverFilename ?? "")") {
+            if let customCover = LocalWorkshopStore.loadCoverImage(for: scenario) {
+                image = customCover
+                onLoaded?(customCover)
+                return
             }
-        }
-        .task(id: cacheKey) {
             let key = cacheKey
             if let hit = HistoricalThumbnailCache.shared.image(for: key) {
                 image = hit
@@ -1209,6 +1158,7 @@ struct PlayerWorkshopBrowserView: View {
     @State private var statusBanner: String? = nil
     @State private var refreshNonce = 0
     @State private var deletingLocal: HistoricalScenario? = nil
+    @State private var editingLocalScenario: HistoricalScenario? = nil
 
     private static let regionPills: [(id: String, title: String)] = [
         ("all", "全部"),
@@ -1492,14 +1442,44 @@ struct PlayerWorkshopBrowserView: View {
             }
             Button("取消", role: .cancel) { deletingLocal = nil }
         }
+        .sheet(item: $editingLocalScenario) { sc in
+            CustomScenarioEditorSheet(
+                scenario: sc,
+                inputs: inputs,
+                onSaved: { updated in
+                    localScenarios = LocalWorkshopStore.list()
+                    statusBanner = "已更新自定义副本「\(updated.title)」的文字与封面"
+                },
+                onPlay: { updated in
+                    editingLocalScenario = nil
+                    onPlayScenario(updated)
+                },
+                onEditTerrain: onEditScenario.map { editFn in
+                    { updated in
+                        editingLocalScenario = nil
+                        editFn(updated)
+                    }
+                },
+                onDismiss: { editingLocalScenario = nil }
+            )
+            .presentationDetents([.fraction(0.89)])
+            .presentationCornerRadius(Theme.Control.cornerSheet)
+            .presentationBackground { MemorialPaper() }
+            .presentationDragIndicator(.hidden)
+        }
     }
 
     private func localScenarioCard(_ sc: HistoricalScenario) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if inputs != nil {
+            if inputs != nil || LocalWorkshopStore.loadCoverImage(for: sc) != nil {
                 HistoricalScenarioThumb(scenario: sc, inputs: inputs, height: 0)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        GameFeel.shared.tap()
+                        editingLocalScenario = sc
+                    }
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 9) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(sc.yearDisplayText)
                         .font(Theme.caption)
@@ -1523,8 +1503,14 @@ struct PlayerWorkshopBrowserView: View {
                         .foregroundStyle(Theme.ink2)
                         .lineLimit(2)
                 }
+                if let focus = sc.strategicFocus, !focus.isEmpty {
+                    Text(focus)
+                        .font(Theme.sans(11.5))
+                        .foregroundStyle(Theme.gold)
+                        .lineLimit(1)
+                }
                 HStack(spacing: 8) {
-                    Text("\(sc.nations.count) 国 · 地理密度细分")
+                    Text("\(sc.nations.count) 国 · 真实生成封面")
                         .font(Theme.caption)
                         .monospacedDigit()
                         .foregroundStyle(Theme.ink2)
@@ -1537,55 +1523,37 @@ struct PlayerWorkshopBrowserView: View {
                     Spacer()
                 }
                 HStack(spacing: 8) {
-                    Button {
-                        GameFeel.shared.tap()
+                    EditorialTactileButton(title: "开卷启世", icon: .play, solid: true, compact: false, fullWidth: true) {
                         onPlayScenario(sc)
-                    } label: {
-                        HStack(spacing: 5) {
-                            InkIcon(glyph: .play, size: 12.5, weight: 1.8).foregroundStyle(Theme.paperLight)
-                            Text("开卷启世").font(Theme.label).foregroundStyle(Theme.paperLight)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 36)
-                        .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                     }
-                    .buttonStyle(PressStyle())
-
+                    EditorialTactileButton(title: "编辑副本", icon: .edit, accent: true, compact: false) {
+                        editingLocalScenario = sc
+                    }
                     if let onEditScenario {
-                        Button {
-                            GameFeel.shared.tap()
+                        EditorialTactileButton(title: "改绘", icon: .brush, compact: false) {
                             onEditScenario(sc)
-                        } label: {
-                            Text("微调")
-                                .font(Theme.label)
-                                .foregroundStyle(Theme.ink)
-                                .padding(.horizontal, 12)
-                                .frame(height: 36)
-                                .background(Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
                         }
-                        .buttonStyle(PressStyle())
                     }
-
                     Button {
                         GameFeel.shared.tap()
                         deletingLocal = sc
                     } label: {
-                        InkIcon(glyph: .trash, size: 14, weight: 1.7)
+                        PhosphorIcon(glyph: .trash, size: 15, weight: .light)
                             .foregroundStyle(Theme.seal)
-                            .frame(width: 36, height: 36)
-                            .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .background(Theme.sealWash, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).strokeBorder(Theme.seal.opacity(0.28), lineWidth: 0.7))
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel("删除本机地图")
                 }
             }
-            .padding(12)
-            .background(Theme.paperLight)
+            .padding(14)
+            .background(Theme.folioSurface)
         }
         .clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).strokeBorder(Theme.folioBorder, lineWidth: 0.8))
+        .shadow(color: Theme.shadowSoft, radius: 6, y: 2.5)
     }
 
     private func cloudMapCard(_ item: WorkshopMapSummary) -> some View {
@@ -2481,7 +2449,7 @@ struct HistoricalScenarioPublishSheet: View {
 }
 
 /// v18.0.0 历史剧本全屏舆图详览页（1×–10× 双指缩放拖拽 + 势力图例 + 一键开局）。
-private struct HistoricalScenarioFullPreviewSheet: View {
+struct HistoricalScenarioFullPreviewSheet: View {
     let scenario: HistoricalScenario
     let image: UIImage?
     let onPlay: () -> Void

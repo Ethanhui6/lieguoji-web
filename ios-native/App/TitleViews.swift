@@ -294,93 +294,86 @@ struct TitleView: View {
                 }
                 .padding(.leading, 22).padding(.top, 14)
                 Spacer()
-                VStack(spacing: 12) {
-                    HotpatchSyncBanner(platform: platform, hotPack: hotPack)
-                    Text("山河万象 · 列国兴衰").font(Theme.body).tracking(6).foregroundStyle(Theme.ink2)
-                    Button {
-                        initialCreateMode = .standard
-                        creating = true
-                    } label: {
-                        HeroAction(title: "开创新世界", detail: "生成山河 · 分封列国 · 自观兴衰", symbol: "globe.asia.australia")
-                    }
-                    .rise(shown, 0.05)
+                CloudFloatingDeck(cornerRadius: 22, padding: 14) {
+                    VStack(spacing: 11) {
+                        HotpatchSyncBanner(platform: platform, hotPack: hotPack)
+                        HStack(spacing: 8) {
+                            Rectangle().fill(Theme.goldRim.opacity(0.55)).frame(width: 24, height: 0.75)
+                            Text("山河万象 · 列国兴衰").font(Theme.caption).tracking(5).foregroundStyle(Theme.gold)
+                            Rectangle().fill(Theme.goldRim.opacity(0.55)).frame(width: 24, height: 0.75)
+                        }
+                        .atlasReveal(shown, index: 0)
 
-                    // v18.0.0 开局直达双入口：历史剧本 & 外部舆图（MapChart / PNG / GeoJSON / SVG），无需再层层翻找
-                    HStack(spacing: 10) {
+                        if model.hasSave {
+                            Button { Task { await model.continueGame() } } label: {
+                                HeroAction(title: "续阅山河 · 继续推演", detail: "从上次封存的世界无缝续战", symbol: "book.closed", primary: true)
+                            }
+                            .atlasReveal(shown, index: 1)
+
+                            Button {
+                                initialCreateMode = .standard
+                                creating = true
+                            } label: {
+                                HeroAction(title: "开创新世界", detail: "自由生成山河 · 分封列国 · 自观兴衰", symbol: "globe.asia.australia", primary: false)
+                            }
+                            .atlasReveal(shown, index: 2)
+                        } else {
+                            Button {
+                                initialCreateMode = .standard
+                                creating = true
+                            } label: {
+                                HeroAction(title: "开创新世界", detail: "自由生成山河 · 分封列国 · 自观兴衰", symbol: "globe.asia.australia", primary: true)
+                            }
+                            .atlasReveal(shown, index: 1)
+                        }
+
+                        // 三大秩序典藏直达卡：历史剧本馆 / 我的自建副本 / 外部舆图导入
+                        HStack(spacing: 8) {
+                            FolioActionTile(title: "历史剧本", subtitle: "\(HistoricalScenarios.allScenarios.count) 卷史诗", glyph: .chronicle, tint: Theme.seal) {
+                                initialCreateMode = .historical
+                                creating = true
+                            }
+                            FolioActionTile(title: "自建副本", subtitle: "绘界与编辑", glyph: .brush, tint: Theme.gold) {
+                                initialCreateMode = .workshop
+                                creating = true
+                            }
+                            FolioActionTile(title: "外部舆图", subtitle: "PNG · SVG", glyph: .fileArrowDown, tint: Theme.jade) {
+                                directMapChartOpen = true
+                            }
+                        }
+                        .atlasReveal(shown, index: 3)
+
+                        EditorialDivider(inset: 4)
+
+                        HStack(spacing: 8) {
+                            Button { importing = true } label: { TileAction(title: "导入存档", symbol: "tray.and.arrow.down") }
+                            Button { archive = true } label: { TileAction(title: "世界卷宗", symbol: "books.vertical") }
+                            Button { settings = true } label: { TileAction(title: "游戏设置", symbol: "slider.horizontal.3") }
+                            Button {
+                                hubTab = "update"
+                                hubOpen = true
+                            } label: { TileAction(title: platform.updateInfo?.hasAppUpdate == true ? "有新版" : "云更新", symbol: "book.pages") }
+                        }
+                        .atlasReveal(shown, index: 4)
+
                         Button {
                             GameFeel.shared.tap()
-                            initialCreateMode = .historical
-                            creating = true
-                        } label: {
-                            HStack(spacing: 8) {
-                                InkIcon(glyph: .chronicle, size: 16, weight: 1.75).foregroundStyle(Theme.seal)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text("真实历史剧本").font(Theme.serif(14.5)).foregroundStyle(Theme.ink)
-                                    Text("\(HistoricalScenarios.allScenarios.count) 卷史诗格局").font(Theme.sans(11)).foregroundStyle(Theme.ink2)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 12).frame(height: 52)
-                            .background(Theme.paperLight.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
-                        }
-
-                        Button {
-                            GameFeel.shared.tap()
-                            directMapChartOpen = true
-                        } label: {
-                            HStack(spacing: 8) {
-                                InkIcon(glyph: .mapImport, size: 16, weight: 1.75).foregroundStyle(Theme.jade)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text("接入外部地图").font(Theme.serif(14.5)).foregroundStyle(Theme.ink)
-                                    Text("MapChart · PNG · SVG")
-                                        .font(Theme.sans(11))
-                                        .foregroundStyle(Theme.ink2)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.82)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 12).frame(height: 52)
-                            .background(Theme.paperLight.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
-                        }
-                    }
-                    .rise(shown, 0.08)
-
-                    if model.hasSave {
-                        Button { Task { await model.continueGame() } } label: {
-                            HeroAction(title: "继续上次的世界", detail: "从最近的存档接着推演", symbol: "book.closed", primary: false)
-                        }
-                        .rise(shown, 0.11)
-                    }
-                    HStack(spacing: 10) {
-                        Button { importing = true } label: { TileAction(title: "导入存档", symbol: "tray.and.arrow.down") }
-                        Button { archive = true } label: { TileAction(title: "世界卷宗", symbol: "books.vertical") }
-                        Button { settings = true } label: { TileAction(title: "设置", symbol: "slider.horizontal.3") }
-                        Button {
                             hubTab = "update"
                             hubOpen = true
-                        } label: { TileAction(title: platform.updateInfo?.hasAppUpdate == true ? "有新版" : "云更新", symbol: "book.pages") }
+                        } label: {
+                            let hpVer = max(CloudConfig.shared.version, platform.hotpatchVersion)
+                            let hpPart = hpVer > 0 ? " · 云热更 v\(hpVer)" : ""
+                            let rttPart = platform.apiRTTMs.map { " · \($0)ms" } ?? ""
+                            Text("\(AppVersion.text)\(hpPart)\(rttPart)")
+                                .font(Theme.caption).foregroundStyle(Theme.inkSoft).monospacedDigit()
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 1)
                     }
-                    .rise(shown, 0.16)
-                    Button {
-                        GameFeel.shared.tap()
-                        hubTab = "update"
-                        hubOpen = true
-                    } label: {
-                        let hpVer = max(CloudConfig.shared.version, platform.hotpatchVersion)
-                        let hpPart = hpVer > 0 ? " · 云热更 v\(hpVer)" : ""
-                        let rttPart = platform.apiRTTMs.map { " · \($0)ms" } ?? ""
-                        Text("\(AppVersion.text)\(hpPart)\(rttPart)")
-                            .font(Theme.caption).foregroundStyle(Theme.ink2.opacity(0.78)).monospacedDigit()
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.top, 2)
                 }
                 .buttonStyle(PressStyle())
-                .frame(maxWidth: 440)
-                .padding(.horizontal, Theme.Layout.sectionInset).padding(.bottom, 26)
+                .frame(maxWidth: 448)
+                .padding(.horizontal, Theme.Layout.screenInset).padding(.bottom, 22)
             }
         }
         .statusBarHidden()
@@ -504,32 +497,11 @@ struct TitleView: View {
             .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
         }
         .sheet(isPresented: $settings) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    SheetHeader(title: "设置", subtitle: AppVersion.text, seal: "设")
-                    Group2 {
-                        DisclosureGroup("战争规则", isExpanded: $warRulesOpen) {
-                            WarRuleSettings()
-                                .padding(.top, 8)
-                        }
-                        .font(Theme.section).tint(Theme.seal)
-                        .padding(.horizontal, 16).padding(.vertical, 12)
-                    }
-                    .padding(.horizontal, Theme.Layout.pageInset)
-                    MapDisplaySettings(controller: model.controller)
-                    SectionLabel("性能与帧率")
-                    Group2 {
-                        FrameSettings(controller: model.controller)
-                    }
-                    .padding(.horizontal, Theme.Layout.pageInset)
-                    SectionLabel("声音与触感")
-                    FeelSettings()
-                    SectionLabel("远程计算与云端存档")
-                    RemoteSettings(model: model)
-                }
-                .padding(.bottom, 24)
-            }
-            .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden)
+            UnifiedSettingsSheet(model: model, controller: model.controller, inGame: false)
+                .presentationDetents([.medium, .fraction(0.89)])
+                .presentationCornerRadius(Theme.Control.cornerSheet)
+                .presentationBackground { MemorialPaper() }
+                .presentationDragIndicator(.hidden)
         }
         .sheet(isPresented: $notes) { ReleaseNotesSheet().presentationDetents([.fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden) }
         .sheet(isPresented: $authOpen) {
@@ -951,27 +923,30 @@ struct NewWorldSheet: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Theme.Layout.stackGap) {
-                        switch launchMode {
-                        case .standard:
-                            standardBuilderContent
-                        case .historical:
-                            HistoricalAtlasBrowserView(
-                                inputs: inputs,
-                                onPlayScenario: { sc in startScenario?(sc) },
-                                onEditScenario: drawScenario,
-                                onTierChanged: {
-                                    selectedTier = NativeHost.selectedResolutionTier
-                                    onTierChanged?()
-                                }
-                            )
-                        case .workshop:
-                            PlayerWorkshopBrowserView(
-                                inputs: inputs,
-                                onPlayScenario: { sc in startScenario?(sc) },
-                                onOpenEditor: { draw?(chosen) },
-                                onEditScenario: drawScenario
-                            )
+                        Group {
+                            switch launchMode {
+                            case .standard:
+                                standardBuilderContent
+                            case .historical:
+                                HistoricalAtlasBrowserView(
+                                    inputs: inputs,
+                                    onPlayScenario: { sc in startScenario?(sc) },
+                                    onEditScenario: drawScenario,
+                                    onTierChanged: {
+                                        selectedTier = NativeHost.selectedResolutionTier
+                                        onTierChanged?()
+                                    }
+                                )
+                            case .workshop:
+                                PlayerWorkshopBrowserView(
+                                    inputs: inputs,
+                                    onPlayScenario: { sc in startScenario?(sc) },
+                                    onOpenEditor: { draw?(chosen) },
+                                    onEditScenario: drawScenario
+                                )
+                            }
                         }
+                        .atlasTabTransition(id: launchMode)
                     }
                     .padding(.top, 14)
                     .padding(.bottom, launchMode == .standard ? 24 : 28)
@@ -1555,32 +1530,6 @@ struct NewWorldSheet: View {
                 .modifier(OptionalFrameHeightModifier(height: frameHeight, aspect: mapAspect))
                 .frame(maxWidth: .infinity)
                 .clipped()
-                .gesture(
-                    MagnificationGesture()
-                        .onChanged { val in
-                            inlineZoomScale = max(1.0, min(6.0, inlineLastZoomScale * val))
-                        }
-                        .onEnded { _ in
-                            inlineLastZoomScale = inlineZoomScale
-                            if inlineZoomScale <= 1.03 {
-                                withAnimation(Motion.tap) {
-                                    inlineZoomScale = 1.0; inlineLastZoomScale = 1.0
-                                    inlinePanOffset = .zero; inlineLastPanOffset = .zero
-                                }
-                            }
-                        }
-                )
-                .simultaneousGesture(
-                    DragGesture()
-                        .onChanged { g in
-                            guard inlineZoomScale > 1.05 else { return }
-                            inlinePanOffset = CGSize(
-                                width: inlineLastPanOffset.width + g.translation.width,
-                                height: inlineLastPanOffset.height + g.translation.height
-                            )
-                        }
-                        .onEnded { _ in inlineLastPanOffset = inlinePanOffset }
-                )
                 .overlay(
                     Rectangle()
                         .stroke(Theme.goldRim.opacity(0.45), lineWidth: 0.85)
@@ -1588,16 +1537,9 @@ struct NewWorldSheet: View {
                         .allowsHitTesting(false)
                 )
                 .contentShape(Rectangle())
-                .onTapGesture(count: 2) {
+                .onTapGesture {
                     GameFeel.shared.tap()
-                    withAnimation(Motion.panel) {
-                        if inlineZoomScale > 1.1 {
-                            inlineZoomScale = 1.0; inlineLastZoomScale = 1.0
-                            inlinePanOffset = .zero; inlineLastPanOffset = .zero
-                        } else {
-                            inlineZoomScale = 2.6; inlineLastZoomScale = 2.6
-                        }
-                    }
+                    showFullPreview = true
                 }
                 // 左上：格局与种子复制铭牌
                 .overlay(alignment: .topLeading) {

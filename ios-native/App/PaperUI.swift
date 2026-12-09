@@ -73,8 +73,24 @@ enum Motion {
     static let tooltipGlide = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.34)
     /// v38.6.3 顶栏状态点气泡展开曲线。
     static let statusBubble = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.23)
-    /// v38.6.3 环形微操盘顺时针错峰步长（18ms）。
-    static let radialStaggerStep: Double = 0.018
+    /// v38.6.3 环形微操盘顺时针错峰步长（14ms 紧凑灵动）。
+    static let radialStaggerStep: Double = 0.014
+    /// UI 2.0 抽屉与大面板流体弹簧（柔和有分量，如展卷合匣）。
+    static let springSheet = Animation.spring(response: 0.42, dampingFraction: 0.84)
+    /// UI 2.0 分段器与页签滑块欠阻尼弹簧（跟手微弹，快速切换零抽搐）。
+    static let springSegment = Animation.spring(response: 0.34, dampingFraction: 0.78)
+    /// UI 2.0 卡片展开/折叠与列表重排弹性弹簧。
+    static let springCard = Animation.spring(response: 0.38, dampingFraction: 0.80)
+    /// UI 2.0 按钮松手微过冲弹性回正（与触感刻度同步）。
+    static let springPress = Animation.spring(response: 0.24, dampingFraction: 0.64)
+    /// UI 2.0 长按八方位环形微操盘弹射绽放与扇区磁吸弹簧。
+    static let springWheel = Animation.spring(response: 0.32, dampingFraction: 0.70)
+    /// UI 2.0 卷首封面、标题与景深退让呼吸弹簧。
+    static let springBreathe = Animation.spring(response: 0.52, dampingFraction: 0.86)
+    /// UI 2.0 卡片列表与功能格错峰入场延迟（最多 10 项封顶，防末项滞后）。
+    static func stagger(_ index: Int, step: Double = 0.024) -> Double {
+        Double(min(max(0, index), 10)) * step
+    }
 }
 
 /// v38.6.3 克制墨点矩阵呼吸加载器（纯矢量 Canvas 绘制，零 `.blur()` 离屏开销，自动响应减少动态效果）。
@@ -193,7 +209,7 @@ struct Seal: View {
     }
 }
 
-/// 新中式极简古籍页头：思源宋体标题、1px 淡墨分割线与真实朱砂篆刻印章。
+/// UI 2.0 统一典藏页头：正楷标题、副标题、朱砂篆印与鎏金细墨双收口线。
 struct MemorialHeader: View {
     let title: String
     var subtitle: String?
@@ -207,16 +223,16 @@ struct MemorialHeader: View {
         VStack(spacing: 0) {
             if grabberVisible { SheetGrabber() }
             HStack(alignment: .center, spacing: 14) {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text(title)
-                        .font(Theme.serif(inSidePanel ? 23 : 26))
+                        .font(Theme.serif(inSidePanel ? 22.5 : 25.5))
                         .foregroundStyle(Theme.ink)
-                        .tracking(2.2)
+                        .tracking(2.0)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                    if let subtitle {
+                    if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(Theme.sans(13))
+                            .font(Theme.sans(12.8))
                             .foregroundStyle(Theme.ink2)
                             .lineLimit(1)
                             .minimumScaleFactor(0.82)
@@ -229,12 +245,17 @@ struct MemorialHeader: View {
                 }
             }
             .padding(.horizontal, Theme.Layout.sectionInset)
-            .padding(.top, grabberVisible ? 10 : 16)
-            .padding(.bottom, 16)
-            Rectangle()
-                .fill(Theme.hairline)
-                .frame(height: 0.75)
-                .padding(.horizontal, Theme.Layout.sectionInset)
+            .padding(.top, grabberVisible ? 8 : 14)
+            .padding(.bottom, 14)
+            HStack(spacing: 0) {
+                Rectangle()
+                    .fill(Theme.seal.opacity(0.62))
+                    .frame(width: 28, height: 1.5)
+                Rectangle()
+                    .fill(Theme.hairline)
+                    .frame(height: 0.75)
+            }
+            .padding(.horizontal, Theme.Layout.sectionInset)
         }
     }
 }
@@ -925,17 +946,33 @@ struct ScrollRod: View {
     }
 }
 
-/// 新中式极简古籍分节标题（回归 4.3 疏朗单朱标）。
+/// UI 2.0 典藏分节标题：圆角朱砂锚标 + 正楷疏朗字距 + 右侧渐变延伸淡墨丝线，全站 140+ 处一举统一秩序。
 struct SectionLabel: View {
     let title: String; var inset = true
     init(_ title: String, inset: Bool = true) { self.title = title; self.inset = inset }
     var body: some View {
-        HStack(spacing: 9) {
-            Rectangle().fill(Theme.seal).frame(width: 2, height: 14)
-            Text(title).font(Theme.serif(15.5)).tracking(1.6).foregroundStyle(Theme.ink)
+        HStack(spacing: 8) {
+            Capsule()
+                .fill(Theme.cinnabarGradient)
+                .frame(width: 3, height: 14)
+            Text(title)
+                .font(Theme.serif(15.5))
+                .tracking(1.4)
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+            Rectangle()
+                .fill(
+                    LinearGradient(
+                        colors: [Theme.hairline, Theme.hairline.opacity(0.0)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .frame(height: 0.75)
         }
         .frame(maxWidth: inset ? .infinity : nil, alignment: .leading)
         .padding(.horizontal, inset ? Theme.Layout.sectionInset : 0)
+        .padding(.top, 4)
     }
 }
 
@@ -943,12 +980,13 @@ struct SectionLabel: View {
 // choices and confirmations look the same everywhere.
 
 extension View {
-    /// A paper input field: a cream capsule with a fine ink rule.
+    /// UI 2.0 宣纸精装输入框：亮宣卡面、柔润圆角边线与充足触控高度。
     func paperField(width: CGFloat? = nil) -> some View {
-        self.font(Theme.section).foregroundStyle(Theme.ink).tint(Theme.seal)
-            .padding(.horizontal, 14).frame(width: width, height: 40)
+        self.font(Theme.body).foregroundStyle(Theme.ink).tint(Theme.seal)
+            .padding(.horizontal, 14).frame(width: width, minHeight: 44)
             .frame(maxWidth: width == nil ? .infinity : nil)
-            .background(Theme.paper2, in: Capsule()).overlay(Capsule().stroke(Theme.line))
+            .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.folioBorder, lineWidth: 0.85))
     }
 }
 

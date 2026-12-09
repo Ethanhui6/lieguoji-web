@@ -2345,8 +2345,49 @@ enum LocalWorkshopStore {
         try data.write(to: target, options: .atomic)
     }
 
+    private static var coversDirectoryURL: URL {
+        let dir = directoryURL.appendingPathComponent("covers", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private static func safeCoverName(for id: String) -> String {
+        let base = safeFileName(for: id).replacingOccurrences(of: ".json", with: "")
+        return "\(base)_cover.jpg"
+    }
+
+    @discardableResult
+    static func saveCoverImage(_ image: UIImage, for scenarioId: String) -> String? {
+        guard let data = image.jpegData(compressionQuality: 0.88) else { return nil }
+        let name = safeCoverName(for: scenarioId)
+        let target = coversDirectoryURL.appendingPathComponent(name)
+        do {
+            try data.write(to: target, options: .atomic)
+            return name
+        } catch {
+            return nil
+        }
+    }
+
+    static func loadCoverImage(for scenario: HistoricalScenario) -> UIImage? {
+        let candidates: [String] = [
+            scenario.customCoverFilename,
+            safeCoverName(for: scenario.id),
+        ].compactMap { $0 }.filter { !$0.isEmpty }
+        for name in candidates {
+            let url = coversDirectoryURL.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: url.path),
+               let img = UIImage(contentsOfFile: url.path) {
+                return img
+            }
+        }
+        return nil
+    }
+
     static func delete(id: String) {
         let target = directoryURL.appendingPathComponent(safeFileName(for: id))
         try? FileManager.default.removeItem(at: target)
+        let cover = coversDirectoryURL.appendingPathComponent(safeCoverName(for: id))
+        try? FileManager.default.removeItem(at: cover)
     }
 }

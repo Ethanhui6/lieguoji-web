@@ -294,8 +294,11 @@ extension NativeEngine {
         let r = run, fam = r.kin.families[familyId]
         guard case .object = fam.storage else { return nil }
         let o = JS.object()
-        let famSurname = NamingCatalog.cleanSurname(fam.surname.optionalString ?? "")
+        let isImperial = NamingCatalog.isJapaneseImperialFamily(r, family: fam)
+        let famSurname = isImperial ? "" : NamingCatalog.cleanSurname(fam.surname.optionalString ?? "")
         o.surname = JS(famSurname)
+        o.displayLabel = JS(NamingCatalog.familyDisplayName(r, familyId: familyId, long: false))
+        o.isImperialNoSurname = JS(isImperial)
         o.head = JS(Self.personId(fam.headId))
         o.heir = JS(Self.personId(fam.heirId))
         o.allowFemale = JS(fam.allowFemaleInheritance.optionalBool ?? false)
@@ -349,6 +352,7 @@ extension NativeEngine {
             let natal = NamingCatalog.cleanSurname(p.natalSurname.optionalString ?? (last != famSurname ? last : ""))
             x.natalHouse = JS(natal != famSurname ? natal : "")
             x.collateral = JS(collateral)
+            x.branchTitle = JS(p.imperialBranch.optionalString ?? "")
             return x
         }
         var seen = Set<Int>()

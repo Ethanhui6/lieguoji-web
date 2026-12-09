@@ -61,9 +61,95 @@ public enum NamingCatalog {
                 joined = g.hasSuffix("·" + h) ? g : g + "·" + h
             }
         case .givenFirstDot:
-            joined = g.hasSuffix("·" + h) ? g : g + "·" + h
+            let finalHouse = (culture == "slavic" && gender == 1) ? slavicFemaleSurname(h) : h
+            joined = g.hasSuffix("·" + finalHouse) ? g : g + "·" + finalHouse
         }
         return sanitizePersonName(joined)
+    }
+
+    /// 斯拉夫女性姓氏阴性变格（如 沃尔科夫→沃尔科娃、罗曼诺夫→罗曼诺娃、波托茨基→波托茨卡娅）。
+    public static func slavicFemaleSurname(_ house: String) -> String {
+        guard house.count >= 2 else { return house }
+        if house.hasSuffix("斯基") || house.hasSuffix("茨基") {
+            return String(house.dropLast(1)) + "卡娅"
+        }
+        if house.hasSuffix("夫") {
+            return String(house.dropLast(1)) + "娃"
+        }
+        if house.hasSuffix("因") {
+            return house + "娜"
+        }
+        return house
+    }
+
+    /// 日本皇室真实公卿（五摄家/清华家）与华族外戚姓氏池：用于皇后、皇太子妃、亲王妃的真实出身外姓。
+    public static let japaneseImperialConsortHouses: [String] = [
+        "九条", "近卫", "一条", "二条", "鹰司", "三条", "西园寺", "德大寺",
+        "花山院", "久我", "大炊御门", "醍醐", "广幡", "中山", "柳原", "甘露寺",
+        "冷泉", "劝修寺", "万里小路", "四条", "清闲寺", "梨本", "正田", "小和田", "川岛",
+    ]
+
+    /// 日本皇室真实宫号分支池（用于皇室旁系宗亲，替代错误的大名姓氏）。
+    public static let japaneseImperialMiyake: [String] = [
+        "伏见宫", "桂宫", "有栖川宫", "闲院宫", "久迩宫", "山阶宫", "梨本宫",
+        "贺阳宫", "朝香宫", "东久迩宫", "竹田宫", "秩父宫", "高松宫", "三笠宫",
+        "常陆宫", "秋筱宫",
+    ]
+
+    /// 近现代日本常用姓氏池（明治至现代剧本专用，避免满朝都是战国大名古姓）。
+    private static let modernJapaneseHouses: [String] = [
+        "伊藤", "山县", "松方", "大隈", "西园寺", "桂", "山本", "寺内", "原", "高桥",
+        "加藤", "若槻", "田中", "滨口", "犬养", "斋藤", "冈田", "广田", "林", "近卫",
+        "平沼", "阿部", "米内", "东条", "小矶", "铃木", "币原", "吉田", "片山", "芦田",
+        "鸠山", "石桥", "岸", "池田", "佐藤", "福田", "大平", "中曾根", "竹下", "宫泽",
+        "桥本", "小渊", "森", "小泉", "麻生", "野田", "菅", "岸田", "石破", "东乡",
+        "乃木", "儿玉", "大山", "黑木", "奥", "野津", "秋山", "永野", "古贺", "丰田",
+        "南云", "山口", "井上", "栗田", "小泽", "山下", "本间", "今村", "冈村", "梅津",
+    ]
+
+    /// 唯一真相源：判断某个家族是否为无氏姓的日本皇室。
+    public static func isJapaneseImperialFamily(_ r: JS, family fam: JS) -> Bool {
+        guard case .object = fam.storage else { return false }
+        if fam.isImperialNoSurname.isTruthy { return true }
+        let cult = fam.cultureName.optionalString ?? ""
+        guard cult == "japanese" else { return false }
+        if let lbl = fam.label.optionalString, lbl.contains("皇室") { return true }
+        let nid = fam.nationId.optionalString ?? ""
+        guard !nid.isEmpty else { return false }
+        let fid = fam.id.asInt
+        if fid > 0 && People.rulingFamilyId(r, nid) == fid {
+            let civ = r.civilization.isNull ? JS.null : r.civilization.nations[nid]
+            let pol = civ.polity.optionalString ?? ""
+            let stTitle = r.regimes.isNull ? "" : (Regimes.seats(r, nid).head ?? Regimes.style(r, nid).title ?? "")
+            if MonarchLore.isJapaneseEmperor(culture: cult, title: stTitle, polity: pol) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// 为指定家族生成绝不出现「无名氏」或空姓病句的规范称谓（日本皇室恒称「日本皇室」）。
+    public static func familyDisplayName(_ r: JS, familyId: String, long: Bool = false) -> String {
+        let kf = r.kin.isNull ? JS.null : r.kin.families[familyId]
+        if isJapaneseImperialFamily(r, family: kf) {
+            if let lbl = kf.label.optionalString, !lbl.isEmpty { return lbl }
+            return "日本皇室"
+        }
+        if let lbl = kf.label.optionalString, !lbl.isEmpty, isInstitutionalLabel(lbl) {
+            return lbl
+        }
+        let s = cleanSurname(kf.surname.optionalString ?? "")
+        if s.isEmpty {
+            if let lbl = kf.label.optionalString, !lbl.isEmpty { return lbl }
+            return "宗室"
+        }
+        return houseLabel(s, long: long)
+    }
+
+    /// 判断两个文化是否允许在默认拟真模式下通婚（严防跨文明外来名侵入东亚/各文明家族）。
+    public static func isMarriageCultureCompatible(_ a: String, _ b: String) -> Bool {
+        if a.isEmpty || b.isEmpty || a == b { return true }
+        return false
     }
 
     /// 兜底文化姓名（仅在存档丢失人物名时触发，彻底消除界面出现「无名」）。
@@ -1133,7 +1219,7 @@ public enum NamingCatalog {
                 "可法", "成功", "宗棠", "国藩", "鸿章", "宝桢", "之洞", "嗣同", "思远", "致远",
                 "安国", "定远", "广德", "守正", "敬之", "延年", "仲宣", "永叔", "鲁直", "少游",
                 "去病", "无忌", "德裕", "公权", "希文", "君实", "介甫", "子瞻", "子由", "弃疾",
-                "放翁", "天祥", "世杰", "伯温", "景隆", "于谦", "廷和", "清臣", "元辅", "应龙",
+                "放翁", "天祥", "世杰", "伯温", "景隆", "谦之", "廷和", "清臣", "元辅", "应龙",
                 "承宗", "象升", "煌言", "定国", "廷玉", "敏中", "则徐", "铭传", "启超", "公度",
                 "维新", "仲淹", "道济", "子敬", "公瑾", "伯约", "文若", "奉孝", "仲谋", "元直",
                 "幼安", "士元", "文长", "伯符", "子龙", "翼德", "云长", "孟起", "汉升", "公明",
@@ -1211,17 +1297,17 @@ public enum NamingCatalog {
         "korean": CulturePeople(
             male: [
                 "成桂", "芳远", "祹", "珦", "瑈", "隆", "怿", "珲", "昀", "昇",
-                "熙", "温祚", "朱蒙", "长寿", "文咨", "阶伯", "庾信", "春秋", "弓裔", "甄萱",
-                "道传", "舜臣", "成龙", "滉", "珥", "若镛", "正浩", "浚", "梦周", "邯赞",
-                "莹", "栗", "齐贤", "穑", "承休", "仁任", "宝", "忠宣", "元晓", "文德",
-                "盖苏文", "知讷", "光海", "仁祖", "孝宗", "正祖", "英祖", "肃宗", "世祖", "定宗",
+                "熙", "温祚", "朱蒙", "阶伯", "庾信", "春秋", "弓裔", "甄萱", "道传", "舜臣",
+                "成龙", "滉", "珥", "若镛", "正浩", "浚", "梦周", "邯赞", "莹", "栗",
+                "齐贤", "穑", "承休", "仁任", "元晓", "文德", "知讷", "载勋", "仁范", "仲贤",
+                "景仁", "泰亨", "敏求", "锡源", "永吉", "致远", "允谦", "时烈", "尚宪", "宗瑞",
             ],
             female: [
                 "淑", "贞", "明", "惠", "顺", "英", "善", "美", "恩", "秀",
                 "珍", "玉", "兰", "慧", "敏", "贤", "姬", "媛", "妍", "春香",
                 "善德", "真德", "柳花", "召西奴", "平冈", "善花", "真伊", "兰雪", "师任", "贞熹",
                 "昭宪", "仁粹", "文定", "惠庆", "贞纯", "纯元", "神德", "元敬", "贞显", "仁穆",
-                "庄烈", "仁显", "明成", "端敬", "章敬",
+                "庄烈", "仁显", "端敬", "章敬", "楚姬",
             ],
             houses: [
                 "金", "李", "朴", "崔", "郑", "姜", "赵", "尹", "张", "林",
@@ -1400,9 +1486,9 @@ public enum NamingCatalog {
             male: [
                 "阿尔达希尔", "巴赫拉姆", "大流士", "居鲁士", "库思老", "法尔哈德", "鲁斯塔姆", "米赫尔达德", "沙普尔", "纳迪尔",
                 "阿尔曼", "苏鲁什", "阿尔塔薛西斯", "冈比西斯", "薛西斯", "卑路斯", "卡瓦德", "霍尔米兹德", "亚兹德格尔德", "巴巴克",
-                "萨曼", "伊斯梅尔", "阿拔斯", "胡马雍", "阿契美尼斯", "泰斯佩斯", "巴尔迪亚", "阿尔塔班", "密特拉达梯", "弗拉特斯",
-                "奥罗德斯", "苏雷纳", "阿尔达旺", "伏洛吉斯", "纳塞赫", "霍尔木兹", "瓦赫兰", "贾马斯普", "沙赫巴拉兹", "马赫穆德",
-                "桑贾尔", "贾拉勒丁", "塔赫玛斯普", "萨菲", "卡里姆", "法塔赫", "纳赛尔丁", "菲尔多西", "鲁米", "贾姆希德", "法里东",
+                "萨曼", "伊斯梅尔", "阿契美尼斯", "泰斯佩斯", "巴尔迪亚", "阿尔塔班", "密特拉达梯", "弗拉特斯", "奥罗德斯", "苏雷纳",
+                "阿尔达旺", "伏洛吉斯", "纳塞赫", "霍尔木兹", "瓦赫兰", "贾马斯普", "沙赫巴拉兹", "塔赫玛斯普", "萨菲", "卡里姆",
+                "法塔赫", "纳赛尔丁", "菲尔多西", "鲁米", "贾姆希德", "法里东", "巴赫曼", "达拉布", "帕尔维兹", "沙赫里亚尔",
             ],
             female: [
                 "阿托莎", "希琳", "罗克珊娜", "阿扎德", "达里娅", "米特拉", "帕里莎", "阿娜希塔", "普兰", "鲁达贝",
@@ -1474,11 +1560,11 @@ public enum NamingCatalog {
                 "般度", "坚战", "怖军", "阿克巴", "贾汉吉尔", "奥朗则布", "桑伽", "普拉塔普",
             ],
             female: [
-                "波德摩", "吉祥天", "提毗", "因迪拉", "安贾丽", "米拉", "多罗", "迦摩罗", "高丽", "南迪妮",
-                "珊蒂", "乌莎", "杜尔迦", "娑罗室伐底", "萨维特丽", "悉多", "卢克米妮", "罗陀", "亚肖达", "阿姆丽塔",
-                "伽耶特丽", "玛拉蒂", "苏妮塔", "乌尔米拉", "德罗波蒂", "贡蒂", "甘陀利", "莎恭达罗", "达摩衍蒂", "帕德米妮",
-                "拉克希米", "帕尔瓦蒂", "卡莉", "乌玛", "萨蒂", "阿妮塔", "普丽娅", "卡维塔", "苏米特拉", "曼达维",
-                "拉齐娅", "努尔贾汉", "杰哈纳拉", "阿希利亚",
+                "波德摩", "提毗", "因迪拉", "安贾丽", "米拉", "多罗", "迦摩罗", "南迪妮", "珊蒂", "乌莎",
+                "杜尔迦", "娑罗室伐底", "萨维特丽", "悉多", "卢克米妮", "罗陀", "亚肖达", "阿姆丽塔", "伽耶特丽", "玛拉蒂",
+                "苏妮塔", "乌尔米拉", "德罗波蒂", "贡蒂", "甘陀利", "莎恭达罗", "达摩衍蒂", "帕德米妮", "拉克希米", "帕尔瓦蒂",
+                "卡莉", "乌玛", "萨蒂", "阿妮塔", "普丽娅", "卡维塔", "苏米特拉", "曼达维", "阿希利亚", "维迪娅",
+                "迦雅", "达米妮", "苏芭德拉", "迪维娅",
             ],
             houses: [
                 "笈多", "乔汉", "拉托尔", "遮娄其", "帕拉瓦", "朱罗", "潘地亚", "罗湿陀罗拘陀",
@@ -1548,10 +1634,10 @@ public enum NamingCatalog {
                 "奈弗瑞特", "塔塞特", "赫努特",
             ],
             houses: [
-                "底比斯", "孟斐斯", "赫利奥波利斯", "塞易斯", "塔尼斯", "布巴斯提斯", "阿拜多斯", "阿斯旺",
-                "象岛", "卡纳克", "卢克索", "阿玛尔纳", "法尤姆", "西奈", "努比亚", "库施",
-                "托勒密", "拉美西斯", "图特摩斯", "阿蒙涅姆赫特", "塞索斯特里斯", "普萨美提克", "舍尚克", "奈克塔内布",
-                "阿蒙", "普塔", "托特", "荷鲁斯", "奥西里斯", "阿努比斯", "索贝克", "哈托尔",
+                "底比斯王室", "孟斐斯世家", "赫利奥波利斯", "塞易斯", "塔尼斯", "布巴斯提斯", "阿拜多斯", "阿斯旺",
+                "象岛", "卡纳克", "卢克索", "阿玛尔纳", "法尤姆", "努比亚", "库施", "托勒密",
+                "拉美西斯", "图特摩斯", "阿蒙涅姆赫特", "塞索斯特里斯", "普萨美提克", "舍尚克", "奈克塔内布", "雅赫摩斯",
+                "佩皮", "斯尼弗鲁", "门图霍特普", "沙巴卡",
             ]
         ),
         "spanish": CulturePeople(
@@ -1811,10 +1897,11 @@ public enum NamingCatalog {
         return list
     }
 
-    /// 供 App 世界按时代取某文化家族姓氏池（近现代中华剧本剔除轩辕/拓跋/诸葛/司马等古代复姓）。
+    /// 供 App 世界按时代取某文化家族姓氏池（近现代中华/日本自动切换现代纯净姓氏，剔除古代复姓与战国大名古姓）。
     public static func houseNames(_ r: JS, culture: String) -> [String] {
-        if HistoricalEra.current(r).isModernEra && culture == "chinese" {
-            return modernChineseHouses
+        if HistoricalEra.current(r).isModernEra {
+            if culture == "chinese" { return modernChineseHouses }
+            if culture == "japanese" { return modernJapaneseHouses }
         }
         return houseNames(culture: culture)
     }

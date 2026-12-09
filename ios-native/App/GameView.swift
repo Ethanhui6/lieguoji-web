@@ -115,6 +115,8 @@ struct GameView: View {
     /// 横屏 on a phone: its own layout (a rail down the left, pages beside the map).
     private var landscape: Bool { verticalClass == .compact }
     @State private var ripple: CGPoint?
+    @State private var radialWheel: (province: Int, point: CGPoint)?
+    @AppStorage("quick.radialFirst") private var radialWheelFirst: Bool = true
     /// 入场: the controls settle in a moment after the map is whole.
     @State private var entered = false
     /// 手动「净图」模式：默认 false（HUD 稳定常驻）；仅点击顶栏眼睛钮手动切换净图。
@@ -228,6 +230,7 @@ struct GameView: View {
                 rtsDefend: $rtsDefend,
                 legendMenu: $legendMenu,
                 ripple: ripple,
+                radialWheel: $radialWheel,
                 toast: $toast,
                 toastSerial: toastSerial,
                 tabMarker: tabMarker,
@@ -267,6 +270,8 @@ struct GameView: View {
             sheetDetent: $sheetDetent,
             pausedByPanel: $pausedByPanel,
             ripple: $ripple,
+            radialWheel: $radialWheel,
+            radialWheelFirst: radialWheelFirst,
             marchRetreat: $marchRetreat,
             rtsDefend: $rtsDefend,
             show: show,
@@ -507,6 +512,7 @@ private struct GameRootStage: View {
     @Binding var rtsDefend: Bool
     @Binding var legendMenu: PressMenu?
     let ripple: CGPoint?
+    @Binding var radialWheel: (province: Int, point: CGPoint)?
     @Binding var toast: String?
     let toastSerial: Int
     let tabMarker: Namespace.ID
@@ -577,6 +583,20 @@ private struct GameRootStage: View {
         .overlay {
             if let ripple {
                 PressRipple().position(ripple).ignoresSafeArea()
+            }
+            if let rw = radialWheel {
+                MapRadialQuickOverlay(
+                    model: model,
+                    controller: controller,
+                    province: rw.province,
+                    anchor: rw.point,
+                    canvasSize: size,
+                    onOpenQuickSheet: { p in show(.quick(p)) },
+                    onOpenProvince: { p in show(.province(p)) },
+                    onOpenNation: { n in show(.nation(n)) },
+                    say: actions.say,
+                    onDismiss: { radialWheel = nil }
+                )
             }
         }
         .overlay(alignment: .bottom) {
@@ -1344,6 +1364,8 @@ private struct GameLifecycleModifier: ViewModifier {
     @Binding var sheetDetent: PresentationDetent
     @Binding var pausedByPanel: Bool
     @Binding var ripple: CGPoint?
+    @Binding var radialWheel: (province: Int, point: CGPoint)?
+    let radialWheelFirst: Bool
     @Binding var marchRetreat: Bool
     @Binding var rtsDefend: Bool
     let show: (Panel) -> Void
@@ -1439,10 +1461,15 @@ private struct GameLifecycleModifier: ViewModifier {
             ripple = point
             rippleTask?.cancel()
             rippleTask = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 260_000_000)
+                try? await Task.sleep(nanoseconds: 220_000_000)
                 guard !Task.isCancelled else { return }
                 ripple = nil
-                show(.quick(province))
+                let useRadial = (UserDefaults.standard.object(forKey: "quick.radialFirst") as? Bool) ?? radialWheelFirst
+                if useRadial {
+                    radialWheel = (province, point)
+                } else {
+                    show(.quick(province))
+                }
             }
         }
         controller.onPaint = { province in

@@ -33,7 +33,17 @@ struct MenuSheet: View {
         ScrollView {
         VStack(alignment: .leading, spacing: 14) {
             SheetHeader(title: "菜单", subtitle: AppVersion.text, seal: "典")
-            ChipPicker(items: [("game", "游戏"), ("map", "画面"), ("play", "推演"), ("war", "战争")], selection: $page).padding(.horizontal, Theme.Layout.pageInset)
+            AtlasSegmentBar(
+                items: [
+                    AtlasSegmentItem(value: "game", title: "游戏", glyph: .menu),
+                    AtlasSegmentItem(value: "map", title: "画面", glyph: .views),
+                    AtlasSegmentItem(value: "play", title: "推演", glyph: .command),
+                    AtlasSegmentItem(value: "war", title: "战争", glyph: .war),
+                ],
+                selection: $page
+            )
+            .padding(.horizontal, Theme.Layout.pageInset)
+            Group {
             switch page {
             case "war":
                 WarRuleSettings(model: model)
@@ -162,6 +172,16 @@ struct MenuSheet: View {
 
                 SectionLabel("世局工具")
                 Group2 {
+                    Button {
+                        GameFeel.shared.tap()
+                        if let saved = model.saveCurrentWorldAsCustomScenario() {
+                            GameFeel.shared.notify(.success)
+                            say("已收录为自建副本「\(saved.title)」并生成高清地图封面")
+                        } else {
+                            say("当前尚未加载世界地图")
+                        }
+                    } label: { MenuRow(symbol: "photo.on.rectangle", title: "收录当前世界为自建副本（含地图封面）") }.buttonStyle(.plain)
+                    Divider2()
                     Button { GameFeel.shared.tap(); workshopOpen = true } label: { MenuRow(symbol: "wand.and.stars", title: "天命工坊") }.buttonStyle(.plain)
                     Divider2()
                     Button {
@@ -215,9 +235,10 @@ struct MenuSheet: View {
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
+            }
+            .atlasTabTransition(id: page)
         }
         .padding(.bottom, 24)
-        .animation(Motion.fade, value: page)
         }
         .sheet(isPresented: $creating) {
             NewWorldSheet(
@@ -668,16 +689,19 @@ struct MenuRow: View {
     }
 }
 
-/// v38.6.3 实体微压按压反馈：按下轻缩（0.968）并微沉 0.8pt，松开流体弹簧回弹；降动效模式仅保留轻度明暗反馈。
+/// UI 2.0 物理弹性按压反馈：按下轻缩（0.962）并微沉 1.2pt，松手以欠阻尼弹簧微过冲回正；降动效模式仅保留轻度明暗反馈。
 struct PressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
         configuration.label
-            .scaleEffect(pressed && !reduceMotion ? 0.968 : 1)
-            .offset(y: pressed && !reduceMotion ? 0.8 : 0)
-            .opacity(pressed ? 0.88 : 1)
-            .animation(reduceMotion ? nil : (pressed ? .timingCurve(0.2, 0, 0.2, 1, duration: 0.09) : .snappy(duration: 0.20, extraBounce: 0.05)), value: pressed)
+            .scaleEffect(pressed && !reduceMotion ? 0.962 : 1.0)
+            .offset(y: pressed && !reduceMotion ? 1.2 : 0)
+            .opacity(pressed ? 0.90 : 1.0)
+            .animation(
+                reduceMotion ? nil : (pressed ? .timingCurve(0.2, 0, 0.2, 1, duration: 0.08) : Motion.springPress),
+                value: pressed
+            )
     }
 }
 

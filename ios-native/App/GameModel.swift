@@ -1365,8 +1365,27 @@ import LieguojiCore
             phase = .playing; controller.interactive = true
             ensureCloudConnectedNow()
             Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
                 guard let self, self.worldEpoch == epoch, self.phase == .playing else { return }
+                // v39.2.0：自动将刚生成的自绘地图烘焙为高清 16:9 封面图并收录为「我的自建副本」，玩家可随时重进编辑文字与封面
+                let owners = self.state?.owners
+                let customTitle = o.historicalScenario?.title ?? "自建山河副本 · \(world.meta.nations.count)国"
+                let customSub = o.historicalScenario?.subtitle ?? "由我亲手勘绘并生成的专属世界"
+                let customYear = o.historicalScenario?.year ?? 1
+                let customEra = o.historicalScenario?.eraName ?? "自定纪元"
+                let heightsSnap = made.heights
+                let provCellsSnap = made.customProvinces
+                _ = CustomScenarioCoverRenderer.captureAsCustomScenario(
+                    world: world,
+                    owners: owners,
+                    title: customTitle,
+                    subtitle: customSub,
+                    year: customYear,
+                    eraName: customEra,
+                    heights: heightsSnap,
+                    customProvinceCells: provCellsSnap,
+                    existingId: o.historicalScenario?.isOfficial == false ? o.historicalScenario?.id : nil
+                )
                 await self.archiveCurrent()
                 guard self.worldEpoch == epoch, self.phase == .playing else { return }
                 self.save()
@@ -1514,15 +1533,51 @@ import LieguojiCore
         }
     }
 
-    /// A fresh random world for the title backdrop, generated on the device by the Swift ports.
+    /// 将当前正在游玩的任意世界一键烘焙真实地图作封面并收录为可编辑的自定义副本。
+    @discardableResult
+    func saveCurrentWorldAsCustomScenario(title: String? = nil) -> HistoricalScenario? {
+        guard let world = map else { return nil }
+        let nCount = state?.nations.filter(\.alive).count ?? world.meta.nations.count
+        let yr = state?.displayYear ?? 1
+        let era = (state?.era?.isEmpty == false ? state?.era : nil) ?? "自定纪元"
+        let resolvedTitle = title ?? "我的自建副本 · \(era)\(yr)年（\(nCount)国）"
+        let resolvedSub = "\(nCount) 国并立 · \(world.meta.provinces.count) 州山河 · 真实生成版图"
+        return CustomScenarioCoverRenderer.captureAsCustomScenario(
+            world: world,
+            owners: state?.owners,
+            title: resolvedTitle,
+            subtitle: resolvedSub,
+            year: yr,
+            eraName: era
+        )
+    }
+
+    /// 标题页黄金山河背景生成：严选高陆地比例与多国层次模板，并双重校验全图与中央视口陆地覆盖率，彻底杜绝开屏满屏皆海。
     func loadBackdrop() async {
         guard map == nil, let url = Bundle.main.url(forResource: "World", withExtension: nil) else { return }
         let built = try? await Task.detached(priority: .userInitiated) { () throws -> (PreviewWorld.Inputs, WorldMap) in
             let base = try WorldMap.load(directory: url)
             let inputs = PreviewWorld.Inputs(base: base, grid: try TerrainGraph(data: Data(contentsOf: url.appendingPathComponent("grid20k.bin"))),
                                              document: try TerrainDocument(data: Data(contentsOf: url.appendingPathComponent("doc20k.bin"))))
-            let template = Names.templates.randomElement()?.id ?? "continents"
-            return (inputs, PreviewWorld.build(inputs, seed: String(UInt32.random(in: 0...UInt32.max)), template: template, nations: 8, cities: 80))
+            let scenicTemplates = ["pangea", "continents", "tectonic"]
+            var bestWorld: WorldMap? = nil
+            var bestScore: Double = -1.0
+            for attempt in 0..<6 {
+                let tpl = scenicTemplates[(Int.random(in: 0..<scenicTemplates.count) + attempt) % scenicTemplates.count]
+                let cand = PreviewWorld.build(inputs, seed: String(UInt32.random(in: 0...UInt32.max)), template: tpl, nations: 10, cities: 96)
+                let eval = CustomScenarioCoverRenderer.landscapeScore(of: cand)
+                // 全局陆地 46%–76% 且中央主视口陆地 ≥ 48%，确保开屏铺满锦绣山河与列国疆域
+                let distGlobal = abs(eval.landRatio - 0.58)
+                let distCenter = abs(eval.centerLandRatio - 0.64)
+                let score = max(0, 1.0 - distGlobal * 2.2) + max(0, 1.2 - distCenter * 2.4) + (eval.centerLandRatio >= 0.48 ? 0.8 : 0.0)
+                if score > bestScore {
+                    bestScore = score
+                    bestWorld = cand
+                }
+                if eval.landRatio >= 0.45 && eval.landRatio <= 0.78 && eval.centerLandRatio >= 0.50 { break }
+            }
+            let chosen = bestWorld ?? PreviewWorld.build(inputs, seed: String(UInt32.random(in: 0...UInt32.max)), template: "pangea", nations: 10, cities: 96)
+            return (inputs, chosen)
         }.value
         if let built {
             previewInputs = built.0
@@ -1682,24 +1737,74 @@ import LieguojiCore
 
     func prepareLaunch(forScenario sc: HistoricalScenario, preview: UIImage? = nil) {
         let cacheKey = HistoricalThumbnailCache.cacheKey(for: sc)
-        let resolvedPreview = preview ?? HistoricalThumbnailCache.shared.image(for: cacheKey)
+        let customCover = LocalWorkshopStore.loadCoverImage(for: sc)
+        let resolvedPreview = preview ?? customCover ?? HistoricalThumbnailCache.shared.image(for: cacheKey)
         let routeTag = (sc.eventControl == "decide") ? "亲手抉择" : ((sc.historicalRoute == "sandbox") ? "架空演义" : "史实路线")
         let brief = HistoricalScenarios.briefing(for: sc.id)
-        let overviewText = sc.description.isEmpty ? (brief?.preface ?? sc.subtitle) : sc.description
-        let focusText = brief?.keyFocus ?? sc.subtitle
-        let highlightLines: [String] = {
-            if let rec = brief?.recommended, !rec.isEmpty {
-                return rec.prefix(3).map { "\($0.name)（\($0.tag)）：\($0.tip)" }
+
+        // 拼接详尽的卷首长篇史话（融合自定义长导读、史实前言、开局战火、阵营同盟与宗藩格局）
+        var paragraphs = [String]()
+        if let lp = sc.longPreface?.trimmingCharacters(in: .whitespacesAndNewlines), !lp.isEmpty {
+            paragraphs.append(lp)
+        } else {
+            if let bp = brief?.preface, !bp.isEmpty { paragraphs.append(bp) }
+            if !sc.description.isEmpty && sc.description != brief?.preface {
+                paragraphs.append(sc.description)
             }
-            return sc.nations.prefix(3).map { "\($0.name) · 都\($0.capitalName)" }
+        }
+        let nationNameById = Dictionary(uniqueKeysWithValues: sc.nations.map { ($0.id, $0.name) })
+        if !sc.openingWars.isEmpty {
+            let warPairs = sc.openingWars.prefix(4).map { w -> String in
+                let a = nationNameById[w.attackerId] ?? w.attackerId
+                let b = nationNameById[w.defenderId] ?? w.defenderId
+                return "\(a) ⚔ \(b)"
+            }.joined(separator: "；")
+            let more = sc.openingWars.count > 4 ? " 等共 \(sc.openingWars.count) 场战事" : ""
+            paragraphs.append("【开局烽火】\(warPairs)\(more)。")
+        } else {
+            paragraphs.append("【天下初局】全境暂处和平对峙，各国正整军经武、纵横外交，大战一触即发。")
+        }
+        if !sc.openingAlliances.isEmpty {
+            let camps = sc.openingAlliances.prefix(3).map { al -> String in
+                let members = al.memberIds.prefix(4).map { nationNameById[$0] ?? $0 }.joined(separator: "、")
+                return "\(al.name)（\(members)\(al.memberIds.count > 4 ? "等" : "")）"
+            }.joined(separator: "；")
+            paragraphs.append("【阵营格局】\(camps)。")
+        }
+        if let vassals = sc.openingVassals, !vassals.isEmpty {
+            let vList = vassals.prefix(3).map { v in
+                "\(nationNameById[v.overlordId] ?? v.overlordId)宗主→\(nationNameById[v.vassalId] ?? v.vassalId)"
+            }.joined(separator: "；")
+            paragraphs.append("【宗藩体系】\(vList)。")
+        }
+        let overviewText = paragraphs.isEmpty ? sc.subtitle : paragraphs.joined(separator: "\n")
+        let focusText = (sc.strategicFocus?.isEmpty == false ? sc.strategicFocus! : nil) ?? brief?.keyFocus ?? sc.subtitle
+
+        let highlightLines: [String] = {
+            if let customNotes = sc.factionNotes, !customNotes.isEmpty {
+                let mapped = sc.nations.prefix(5).compactMap { n -> String? in
+                    if let note = customNotes[n.id], !note.isEmpty {
+                        return "\(n.name)（都\(n.capitalName) · \(n.rulerName)）：\(note)"
+                    }
+                    return "\(n.name) · 都\(n.capitalName) · \(n.rulerTitle)\(n.rulerName)"
+                }
+                if !mapped.isEmpty { return mapped }
+            }
+            if let rec = brief?.recommended, !rec.isEmpty {
+                return rec.prefix(5).map { r -> String in
+                    let stars = String(repeating: "★", count: max(1, min(5, r.difficulty)))
+                    return "\(r.name)（\(r.tag) · 难度\(stars)）：\(r.tip)"
+                }
+            }
+            return sc.nations.prefix(5).map { "\($0.name) · 都\($0.capitalName) · \($0.rulerTitle)\($0.rulerName)" }
         }()
         let granTitle = (sc.provinceGranularity.flatMap(AuthoredProvinceTopology.ProvinceGranularity.init(rawValue:)) ?? NativeHost.selectedProvinceGranularity).title
         let tierTag = NativeHost.selectedResolutionTier == .ultra120K ? "120K 史诗" : (NativeHost.selectedResolutionTier == .high60K ? "60K 高精" : "20K 标准")
         prepareLaunch(
             title: sc.title,
             subtitle: "\(sc.yearDisplayText) · \(sc.eraName) · \(routeTag)",
-            seal: "史",
-            badge: "\(sc.nations.count) 政权 · \(tierTag) · \(granTitle)",
+            seal: sc.isOfficial ? "史" : "自",
+            badge: "\(sc.nations.count) 政权 · \(sc.openingWars.count) 战 · \(tierTag) · \(granTitle)",
             preview: resolvedPreview,
             phase: .founding,
             overview: overviewText,

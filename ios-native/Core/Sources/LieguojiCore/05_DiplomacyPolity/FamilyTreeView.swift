@@ -19,16 +19,18 @@ public struct FamilyTree: Decodable, Sendable {
         public let natalHouse: String
         /// 是否为旁系宗亲。
         public let collateral: Bool
+        /// 支系宫号或爵号（如日本皇室旁系「伏见宫」「秋筱宫」）。
+        public let branchTitle: String
 
         public init(id: Int, name: String, female: Bool = false, age: Double = 0, alive: Bool = true, father: Int = 0, mother: Int = 0,
                     spouse: Int = 0, title: String = "", traits: [String] = [], skills: [Double] = [50, 50, 50, 50],
-                    natalHouse: String = "", collateral: Bool = false) {
+                    natalHouse: String = "", collateral: Bool = false, branchTitle: String = "") {
             self.id = id; self.name = name; self.female = female; self.age = age.isFinite ? age : 0; self.alive = alive
             self.father = father; self.mother = mother; self.spouse = spouse; self.title = title; self.traits = traits
             self.skills = skills.count == 4 ? skills.map { $0.isFinite ? $0 : 0 } : [50, 50, 50, 50]
-            self.natalHouse = natalHouse; self.collateral = collateral
+            self.natalHouse = natalHouse; self.collateral = collateral; self.branchTitle = branchTitle
         }
-        enum Keys: String, CodingKey { case id, name, female, age, alive, father, mother, spouse, title, traits, skills, natalHouse, collateral }
+        enum Keys: String, CodingKey { case id, name, female, age, alive, father, mother, spouse, title, traits, skills, natalHouse, collateral, branchTitle }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Keys.self)
             func int(_ k: Keys) -> Int {
@@ -48,7 +50,8 @@ public struct FamilyTree: Decodable, Sendable {
                       traits: (try? c.decodeIfPresent([String].self, forKey: .traits)) ?? [],
                       skills: (try? c.decodeIfPresent([Double].self, forKey: .skills)) ?? [50, 50, 50, 50],
                       natalHouse: (try? c.decodeIfPresent(String.self, forKey: .natalHouse)) ?? "",
-                      collateral: (try? c.decodeIfPresent(Bool.self, forKey: .collateral)) ?? false)
+                      collateral: (try? c.decodeIfPresent(Bool.self, forKey: .collateral)) ?? false,
+                      branchTitle: (try? c.decodeIfPresent(String.self, forKey: .branchTitle)) ?? "")
         }
     }
 
@@ -73,6 +76,10 @@ public struct FamilyTree: Decodable, Sendable {
     }
 
     public let surname: String
+    /// 家族/皇室/现代派系完整显示名（如「日本皇室」「陆军统制派」「李氏」）。
+    public let displayLabel: String
+    /// 是否为无氏姓皇室（日本皇室直系无氏姓、皇后外戚带真实公卿华族外姓）。
+    public let isImperialNoSurname: Bool
     public let head: Int
     public let heir: Int
     public let ruling: Bool
@@ -110,11 +117,15 @@ public struct FamilyTree: Decodable, Sendable {
                 provinces: [String] = [], allowsFiefs: Bool = true, influenceHistory: [Double] = [],
                 fiefCooldown: Int = 0, governing: Bool = false,
                 relations: [Relation] = [], events: [Event] = [],
-                collaterals: [Member] = []) {
+                collaterals: [Member] = [],
+                displayLabel: String = "", isImperialNoSurname: Bool = false) {
         var seen = Set<Int>(), unique = [Member](), uniqueCol = [Member]()
         for m in members where seen.insert(m.id).inserted { unique.append(m) }
         for m in collaterals where seen.insert(m.id).inserted { uniqueCol.append(m) }
-        self.surname = surname; self.head = head; self.heir = heir
+        self.surname = surname
+        self.displayLabel = displayLabel
+        self.isImperialNoSurname = isImperialNoSurname
+        self.head = head; self.heir = heir
         self.ruling = ruling
         self.influence = influence.isFinite ? influence : 0
         self.wealth = wealth.isFinite ? wealth : 0
@@ -129,13 +140,15 @@ public struct FamilyTree: Decodable, Sendable {
         self.byId = byId
         self.generations = Self.generations(unique, byId)
     }
-    enum Keys: String, CodingKey { case surname, head, heir, ruling, influence, wealth, allowFemale, culture, nationId, nationName, provinces, allowsFiefs, influenceHistory, fiefCooldown, governing, relations, events, members, collaterals }
+    enum Keys: String, CodingKey { case surname, displayLabel, isImperialNoSurname, head, heir, ruling, influence, wealth, allowFemale, culture, nationId, nationName, provinces, allowsFiefs, influenceHistory, fiefCooldown, governing, relations, events, members, collaterals }
     private struct Lossy: Decodable {
         let member: Member?
         init(from decoder: Decoder) throws { member = try? Member(from: decoder) }
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
+        let displayLabel = (try? c.decodeIfPresent(String.self, forKey: .displayLabel)) ?? ""
+        let isImperialNoSurname = (try? c.decodeIfPresent(Bool.self, forKey: .isImperialNoSurname)) ?? false
         let head = (try? c.decodeIfPresent(Int.self, forKey: .head)) ?? 0
         let heir = (try? c.decodeIfPresent(Int.self, forKey: .heir)) ?? 0
         let ruling = (try? c.decodeIfPresent(Bool.self, forKey: .ruling)) ?? false
@@ -158,7 +171,8 @@ public struct FamilyTree: Decodable, Sendable {
                   heir: heir, ruling: ruling, influence: influence, wealth: wealth, allowFemale: allowFemale,
                   culture: culture, nationId: nationId, nationName: nationName, provinces: provinces,
                   allowsFiefs: allowsFiefs, influenceHistory: influenceHistory, fiefCooldown: fiefCooldown, governing: governing,
-                  relations: relations, events: events, collaterals: collaterals)
+                  relations: relations, events: events, collaterals: collaterals,
+                  displayLabel: displayLabel, isImperialNoSurname: isImperialNoSurname)
     }
 
     /// 家主（在成员中才算）。

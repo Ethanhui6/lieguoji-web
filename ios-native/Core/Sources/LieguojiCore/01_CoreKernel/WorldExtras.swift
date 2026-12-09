@@ -247,8 +247,13 @@ extension NativeEngine {
             guard !family.isNull else { return (false, "此人不属任何家族。") }
             let random = Nobility.Random(n: r.nobility), gender = p.gender.asInt == 0 ? 1 : 0
             let culture = p.cultureName.optionalString ?? family.cultureName.asString, profile = Nobility.cultures[culture]
+            let isJPImperial = UnitKinds.enabled && NamingCatalog.isJapaneseImperialFamily(r, family: family)
             let givenPool = UnitKinds.enabled ? NamingCatalog.givenNames(r, culture: culture, gender: gender) : (gender == 0 ? profile.givenMale : profile.givenFemale).asArray.map(\.asString)
-            let rawHouses = UnitKinds.enabled ? NamingCatalog.houseNames(culture: culture) : profile.houses.asArray.map(\.asString)
+            let rawHouses: [String] = {
+                if !UnitKinds.enabled { return profile.houses.asArray.map(\.asString) }
+                if isJPImperial && culture == "japanese" { return NamingCatalog.japaneseImperialConsortHouses }
+                return NamingCatalog.houseNames(r, culture: culture)
+            }()
             guard !givenPool.isEmpty, !rawHouses.isEmpty else { return (false, "此人的文化没有人名表。") }
             let famHouse = NamingCatalog.cleanSurname(family.surname.optionalString ?? p.lastName.optionalString ?? "")
             let otherHouses = rawHouses.filter { $0 != famHouse }
@@ -292,7 +297,7 @@ extension NativeEngine {
             let nextHeir = People.findSuccessor(r, family, p)
             family.heirId = JS(nextHeir != nil && nextHeir!.id.asInt != p.id.asInt ? nextHeir!.id.asNumber : 0)
             Nobility.bump(r.kin)
-            let famName = NamingCatalog.houseLabel(family.surname.optionalString ?? "", long: true)
+            let famName = NamingCatalog.familyDisplayName(r, familyId: family.id.asInt.description, long: true)
             People.recordHistory(r, kind: "family", text: "\(name)出任\(famName)家主", reason: "族谱中立为新任家主。", nations: [family.nationId.asString], province: nil)
             return (true, "\(name)已立为家主。")
         case "setHeir":
@@ -328,7 +333,7 @@ extension NativeEngine {
                     extraNote = "；易储之举引得朝中诸族议论（他族关系 −6）"
                 }
             }
-            let famName = NamingCatalog.houseLabel(family.surname.optionalString ?? "", long: true)
+            let famName = NamingCatalog.familyDisplayName(r, familyId: family.id.asInt.description, long: true)
             People.recordHistory(r, kind: "family", text: "\(famName)立\(name)为继承人", reason: "族谱中指定家族继承人\(extraNote)。", nations: [family.nationId.asString], province: nil)
             return (true, "已指定\(name)为继承人\(extraNote)。")
         default:

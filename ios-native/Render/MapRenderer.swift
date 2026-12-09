@@ -515,27 +515,24 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         p.closeSubpath()
                         return p
                     }
-                    // 烘焙柔和东南落影（无需额外 GPU 阴影 Pass）
-                    g.setFillColor(red: 0.08, green: 0.06, blue: 0.04, alpha: 0.30)
-                    g.addPath(shieldPath(inset: -1, dx: 4.5, dy: 5.5)); g.fillPath()
-                    g.setFillColor(red: 0.10, green: 0.10, blue: 0.10, alpha: 1)
+                    // v39.2.7 精修薄边珐琅盾牌军牌：轻柔东南落影 + 收细温墨外廓 + 纤锐象牙倒角
+                    g.setFillColor(red: 0.08, green: 0.06, blue: 0.04, alpha: 0.24)
+                    g.addPath(shieldPath(inset: -0.5, dx: 3.0, dy: 4.0)); g.fillPath()
+                    g.setFillColor(red: 0.14, green: 0.13, blue: 0.12, alpha: 0.96)
                     g.addPath(shieldPath(inset: 0)); g.fillPath()
-                    g.setFillColor(red: 0.68, green: 0.68, blue: 0.68, alpha: 1)
-                    g.addPath(shieldPath(inset: 5.5)); g.fillPath()
-                    let inner = shieldPath(inset: 8.5)
+                    g.setFillColor(red: 0.78, green: 0.77, blue: 0.74, alpha: 1)
+                    g.addPath(shieldPath(inset: 3.2)); g.fillPath()
+                    let inner = shieldPath(inset: 5.6)
                     g.saveGState()
                     g.addPath(inner); g.clip()
-                    if let grad = CGGradient(colorSpace: CGColorSpaceCreateDeviceRGB(), colorComponents: [1.0, 1.0, 1.0, 1.0, 0.93, 0.93, 0.93, 1.0, 0.78, 0.78, 0.78, 1.0], locations: [0.0, 0.52, 1.0], count: 3) {
+                    if let grad = CGGradient(colorSpace: CGColorSpaceCreateDeviceRGB(), colorComponents: [1.0, 0.996, 0.988, 1.0, 0.95, 0.944, 0.932, 1.0, 0.82, 0.81, 0.79, 1.0], locations: [0.0, 0.54, 1.0], count: 3) {
                         g.drawLinearGradient(grad, start: CGPoint(x: 16, y: 12), end: CGPoint(x: 108, y: 112), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
                     } else {
                         g.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1); g.fill(CGRect(x: 0, y: 0, width: 128, height: 128))
                     }
                     g.restoreGState()
-                    g.setStrokeColor(red: 0.36, green: 0.36, blue: 0.36, alpha: 0.50); g.setLineWidth(1.9)
-                    g.addPath(shieldPath(inset: 14.0)); g.strokePath()
-                    g.setFillColor(red: 0.34, green: 0.34, blue: 0.34, alpha: 0.60)
-                    g.fillEllipse(in: CGRect(x: 27, y: 20, width: 5.5, height: 5.5))
-                    g.fillEllipse(in: CGRect(x: 91.5, y: 20, width: 5.5, height: 5.5))
+                    g.setStrokeColor(red: 0.30, green: 0.29, blue: 0.27, alpha: 0.32); g.setLineWidth(1.35)
+                    g.addPath(shieldPath(inset: 10.2)); g.strokePath()
                 }.cgImage
                 if let plateArt { uTex["0plate"] = (try? loader.newTexture(cgImage: plateArt, options: [.SRGB: false, .generateMipmaps: true])) ?? Self.texture(device, plateArt) }
                 let wakeArt = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 128), format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; f.preferredRange = .standard; return f }()).image { ctx in

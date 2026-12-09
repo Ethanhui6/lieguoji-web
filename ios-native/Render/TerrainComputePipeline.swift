@@ -57,8 +57,9 @@ final class TerrainComputePipeline {
 
         if (uint(rawE) < u.seaLevel) {
             float depth = clamp(e / max(1.0f, float(u.seaLevel)), 0.0f, 1.0f);
-            float shade = (206.0f + depth * 38.0f) / 255.0f;
-            outTex.write(float4(shade, shade, min(1.0f, shade + 4.0f / 255.0f), 1.0f), uint2(x, y));
+            float shelf = smoothstep(0.0f, 1.0f, depth);
+            float shade = (204.0f + shelf * 40.0f) / 255.0f;
+            outTex.write(float4(shade * 0.985f, shade, min(1.0f, shade + 4.5f / 255.0f), 1.0f), uint2(x, y));
             return;
         }
 
@@ -67,32 +68,53 @@ final class TerrainComputePipeline {
         uint ym = y > 0 ? (y - 1) : 0;
         uint yp = (y + 1 < u.height) ? (y + 1) : (u.height - 1);
 
-        float eL = float(elevations[y * u.width + xm]);
-        float eR = float(elevations[y * u.width + xp]);
-        float eU = float(elevations[ym * u.width + x]);
-        float eD = float(elevations[yp * u.width + x]);
+        // v39.2.7: 3x3 Sobel isotropic gradient + multi-directional oblique-weighted (MDOW) relief.
+        float eTL = float(elevations[ym * u.width + xm]);
+        float eTC = float(elevations[ym * u.width + x]);
+        float eTR = float(elevations[ym * u.width + xp]);
+        float eML = float(elevations[y * u.width + xm]);
+        float eMR = float(elevations[y * u.width + xp]);
+        float eBL = float(elevations[yp * u.width + xm]);
+        float eBC = float(elevations[yp * u.width + x]);
+        float eBR = float(elevations[yp * u.width + xp]);
 
         float exaggeration = u.lightAndExag.w;
         float ambient = u.toneParams.x;
         float contourInterval = u.toneParams.y;
         float contourStrength = u.toneParams.z;
-        float dzdx = (eR - eL) * 0.5f * exaggeration * 0.08f;
-        float dzdy = (eD - eU) * 0.5f * exaggeration * 0.08f;
+        float dzdx = ((eTR + 2.0f * eMR + eBR) - (eTL + 2.0f * eML + eBL)) * 0.125f * exaggeration * 0.085f;
+        float dzdy = ((eBL + 2.0f * eBC + eBR) - (eTL + 2.0f * eTC + eTR)) * 0.125f * exaggeration * 0.085f;
         float3 n = normalize(float3(-dzdx, -dzdy, 1.0f));
-        float3 l = normalize(u.lightAndExag.xyz);
-        float dotL = max(0.0f, dot(n, l));
-        float lum = ambient + (1.0f - ambient) * (dotL * 1.25f);
+        float3 lMain = normalize(u.lightAndExag.xyz);
+        float3 lWest = normalize(float3(-0.88f, -0.18f, 0.44f));
+        float3 lNorth = normalize(float3(-0.18f, -0.88f, 0.44f));
+        float dotM = max(0.0f, dot(n, lMain)) * 0.52f
+                   + max(0.0f, dot(n, lWest)) * 0.24f
+                   + max(0.0f, dot(n, lNorth)) * 0.16f
+                   + n.z * 0.08f;
 
+        // Gentle ridge highlight / concave valley ambient occlusion for legible mountain chains.
+        float eAvg = (eTL + eTC + eTR + eML + eMR + eBL + eBC + eBR) * 0.125f;
+        float cavity = clamp((e - eAvg) / 14.0f, -1.0f, 1.0f);
+        float shade = clamp(dotM * 1.18f + cavity * 0.058f, 0.0f, 1.24f);
+        float lum = ambient + (1.0f - ambient) * shade;
+
+        // Smooth anti-aliased elevation contours with subtle emphasis on every 5th index band.
         if (u.showContours != 0u && contourInterval >= 2.0f) {
-            float b0 = floor(e / contourInterval);
-            float bR = floor(eR / contourInterval);
-            float bD = floor(eD / contourInterval);
-            if (b0 != bR || b0 != bD) {
-                lum *= (1.0f - clamp(contourStrength, 0.0f, 0.6f));
-            }
+            float gradPx = max(0.35f, length(float2(eMR - eML, eBC - eTC)) * 0.5f);
+            float phase = fract(e / contourInterval);
+            float distToBand = min(phase, 1.0f - phase) * contourInterval;
+            float cLine = 1.0f - smoothstep(0.0f, gradPx * 1.08f, distToBand);
+            float slopeMask = smoothstep(0.45f, 2.25f, gradPx);
+            float bandIdx = floor((e + contourInterval * 0.5f) / contourInterval);
+            float isIndex = (abs(bandIdx - floor(bandIdx / 5.0f) * 5.0f) < 0.5f) ? 1.0f : 0.50f;
+            lum *= 1.0f - cLine * slopeMask * isIndex * clamp(contourStrength * 0.66f, 0.0f, 0.38f);
         }
 
-        float3 paper = clamp(float3(lum * 1.015f, lum * 0.998f, lum * 0.968f), 0.35f, 1.08f) * (238.0f / 255.0f);
+        // Imhof-inspired warm sunlit rag-paper highs balanced against restrained cool slate valleys.
+        float sunT = clamp((dotM - 0.30f) / 0.58f, 0.0f, 1.0f);
+        float3 reliefTint = mix(float3(0.948f, 0.964f, 0.996f), float3(1.036f, 1.012f, 0.962f), sunT);
+        float3 paper = clamp(reliefTint * lum, 0.36f, 1.08f) * (238.0f / 255.0f);
         outTex.write(float4(clamp(paper, 0.0f, 1.0f), 1.0f), uint2(x, y));
     }
     """

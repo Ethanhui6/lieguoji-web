@@ -107,59 +107,51 @@ extension MapRenderer {
     fragment float4 landFragment(LandOut in [[stage_in]], constant Uniforms& u [[buffer(2)]], constant float4* weather [[buffer(3)]]) {
         float3 rgb = in.color.rgb * u.landTint.rgb;
         float lum = dot(rgb, float3(0.299, 0.587, 0.114));
-        // v17.7.0 政区色暖宣纸柔化钳位：防止高饱和霓虹色割裂古舆图审美，地形图保持原貌（#178）
+        // v39.2.7 政区色矿物颜料柔化：降低刺眼饱和度，使国色如印染于棉宣舆图之上，地形图保持原貌
         if (u.pad2 < 0.5) {
             float sat = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
-            float soften = smoothstep(0.42, 0.85, sat) * 0.18;
-            float3 warmGray = float3(lum * 1.02, lum * 0.99, lum * 0.92);
+            float soften = smoothstep(0.30, 0.82, sat) * 0.24;
+            float3 warmGray = float3(lum * 1.022, lum * 0.996, lum * 0.944);
             rgb = mix(rgb, warmGray, soften);
         }
         if (u.lighting > 0.01) {
             float k = u.lighting;
             float reliefMask = smoothstep(0.20, 0.80, lum);
-            // 强化西北斜照山川立体浮雕（受 fxParams.x 山体浮雕深度滑块实时调节）
+            // 克制典雅的西北暖阳与东南淡靛冷谷浮雕平衡（受 fxParams.x 山体浮雕深度滑块实时调节）
             float hillK = k * clamp(u.fxParams.x, 0.0, 1.6);
-            float3 warmSun = float3(1.078, 1.042, 0.972);
-            float3 coolValley = float3(0.905, 0.938, 1.018);
-            rgb *= mix(float3(1.0), mix(coolValley, warmSun, reliefMask), clamp(hillK, 0.0, 1.5));
+            float3 warmSun = float3(1.062, 1.036, 0.978);
+            float3 coolValley = float3(0.916, 0.942, 1.004);
+            rgb *= mix(float3(1.0), mix(coolValley, warmSun, reliefMask), clamp(hillK, 0.0, 1.45));
             float2 mapUV = clamp(in.world / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight)), 0.0, 1.0);
-            rgb *= studioLight(mapUV, k * 0.94);
+            rgb *= studioLight(mapUV, k * 0.90);
+            // 极轻微非周期宣纸纤维起伏，消除中远景大面积平涂塑料感
+            float macroTooth = (fbm2(in.world * 0.048) - 0.5) * 0.022;
+            rgb *= 1.0 + macroTooth * k;
 
-            // v18.0.0 单 Pass 零卡顿高倍战术地形重构（L3/L4/L5 放大越近越精细，零额外 Draw Call！）：
-            // 1) fwidth 抗锯齿等高线微浮雕；2) 多尺度微地貌肌理；3) 双尺度战术经纬格网
-            float tactZoom = smoothstep(1.35, 3.20, in.scale);
+            // v39.2.7 高倍舆图细节精修：
+            // 1) 政区模式去除基于国色亮度推导的伪等高线，仅在地形模式保留柔化等高层次；
+            // 2) 以非周期 fbm2 有机纸纹/地貌肌理替代机械正弦网格噪点；
+            // 3) 移除过密 16u 战术方格，放宽并减淡主经纬参考线（96u）。
+            float tactZoom = smoothstep(1.45, 3.35, in.scale);
             if (tactZoom > 0.01) {
-                // a) 抗锯齿地形等高线（仅由像素微分推导，高倍缩放时清晰勾勒山脊河谷层次）
-                float contourCoord = lum * 15.0;
-                float contourDist = abs(fract(contourCoord - 0.5) - 0.5);
-                float contourFW = max(0.004, fwidth(contourCoord));
-                float contourLine = 1.0 - smoothstep(0.0, contourFW * 1.45, contourDist);
-                float contourAlpha = mix(0.055, 0.145, u.pad2) * tactZoom * smoothstep(0.18, 0.72, lum);
-                rgb = mix(rgb, rgb * 0.74, contourLine * contourAlpha);
+                if (u.pad2 >= 0.5) {
+                    float contourCoord = lum * 13.0;
+                    float contourDist = abs(fract(contourCoord - 0.5) - 0.5);
+                    float contourFW = max(0.005, fwidth(contourCoord));
+                    float contourLine = 1.0 - smoothstep(0.0, contourFW * 1.65, contourDist);
+                    float contourAlpha = 0.095 * tactZoom * smoothstep(0.22, 0.76, lum);
+                    rgb = mix(rgb, rgb * 0.79, contourLine * contourAlpha);
+                }
 
-                // b) 精细微地貌肌理与坡向光影（彻底告别高倍放大后的平涂模糊感）
-                float micro1 = sin(in.world.x * 0.31 + cos(in.world.y * 0.27) * 1.6) * cos(in.world.y * 0.29 - sin(in.world.x * 0.23) * 1.4);
-                float micro2 = sin(in.world.x * 0.87 - in.world.y * 0.79) * 0.5;
-                float grain = (micro1 * 0.65 + micro2 * 0.35);
-                rgb *= 1.0 + grain * mix(0.022, 0.048, u.pad2) * tactZoom;
+                float fineTooth = (fbm2(in.world * 0.19) - 0.5) * mix(0.030, 0.054, u.pad2);
+                rgb *= 1.0 + fineTooth * tactZoom;
 
-                // c) 主经纬格（64u）+ 极近战术细分格（16u）
-                float stepW = 64.0;
+                float stepW = 96.0;
                 float gx = abs(fract(in.world.x / stepW + 0.5) - 0.5) * stepW;
                 float gy = abs(fract(in.world.y / stepW + 0.5) - 0.5) * stepW;
-                float pxW = max(0.18, 0.70 / max(0.5, in.scale));
+                float pxW = max(0.20, 0.68 / max(0.5, in.scale));
                 float ret = max(1.0 - smoothstep(0.0, pxW, gx), 1.0 - smoothstep(0.0, pxW, gy));
-                rgb = mix(rgb, float3(0.141, 0.114, 0.090), ret * 0.065 * tactZoom);
-
-                float deepZoom = smoothstep(3.40, 6.20, in.scale);
-                if (deepZoom > 0.01) {
-                    float subW = 16.0;
-                    float sgx = abs(fract(in.world.x / subW + 0.5) - 0.5) * subW;
-                    float sgy = abs(fract(in.world.y / subW + 0.5) - 0.5) * subW;
-                    float spxW = max(0.09, 0.45 / max(1.0, in.scale));
-                    float sret = max(1.0 - smoothstep(0.0, spxW, sgx), 1.0 - smoothstep(0.0, spxW, sgy));
-                    rgb = mix(rgb, float3(0.141, 0.114, 0.090), sret * 0.032 * deepZoom);
-                }
+                rgb = mix(rgb, float3(0.141, 0.114, 0.090), ret * 0.028 * tactZoom);
             }
 
             // 解析四季地域风貌（u.pad2 == 1 为地形图全强度，政区图采用克制清透微韵，确保四季轮转绝不遮盖或浑浊列国国色）
@@ -362,52 +354,43 @@ extension MapRenderer {
         float lum = dot(base, float3(0.299, 0.587, 0.114));
         float shallowMask = smoothstep(0.40, 0.78, lum);
 
-        // 澄澈古海图层次：深海沉蔚靛青 ↔ 浅海陆棚青碧通透，消除低分辨率底图发灰发糊感
-        float3 shallowTint = float3(0.91, 1.085, 1.072);
-        float3 deepTint = float3(0.84, 0.925, 1.042);
+        // v39.2.7 博物馆静雅矿物海色：深海沉稳青岩靛 ↔ 浅海温润陆棚淡青，突出海岸线与舰队辨识度
+        float3 shallowTint = float3(0.935, 1.046, 1.038);
+        float3 deepTint = float3(0.865, 0.922, 1.008);
         float3 rgb = base * mix(deepTint, shallowTint, shallowMask);
-        rgb += float3(0.015, 0.048, 0.042) * shallowMask;
+        rgb += float3(0.010, 0.032, 0.028) * shallowMask;
 
-        // 缩放无关高清解析 5 道宋画「海图等深水线」+ 浅水玉带（受 fxParams.y 等深线开关控制）
+        // 精简为 3 道柔和渐隐大陆架等深线 + 淡雅沿岸玉带（受 fxParams.y 等深线开关控制）
         if (u.fxParams.y > 0.5) {
-            float fw = max(0.012, fwidth(shallowMask) * 1.45);
-            float iso1 = 1.0 - smoothstep(0.0, fw * 1.20, abs(shallowMask - 0.84));
-            float iso2 = 1.0 - smoothstep(0.0, fw * 1.30, abs(shallowMask - 0.66));
-            float iso3 = 1.0 - smoothstep(0.0, fw * 1.38, abs(shallowMask - 0.48));
-            float iso4 = 1.0 - smoothstep(0.0, fw * 1.46, abs(shallowMask - 0.30));
-            float iso5 = 1.0 - smoothstep(0.0, fw * 1.54, abs(shallowMask - 0.14));
-            float isoLine = iso1 * 0.38 + iso2 * 0.30 + iso3 * 0.22 + iso4 * 0.15 + iso5 * 0.10;
-            float jadeBelt = smoothstep(0.76, 0.94, shallowMask) * 0.12;
-            rgb = mix(rgb, float3(0.84, 0.93, 0.91), jadeBelt);
-            rgb = mix(rgb, float3(0.86, 0.94, 0.94), clamp(isoLine * (0.56 + 0.44 * detail), 0.0, 0.50));
+            float fw = max(0.015, fwidth(shallowMask) * 1.65);
+            float iso1 = 1.0 - smoothstep(0.0, fw * 1.25, abs(shallowMask - 0.82));
+            float iso2 = 1.0 - smoothstep(0.0, fw * 1.40, abs(shallowMask - 0.56));
+            float iso3 = 1.0 - smoothstep(0.0, fw * 1.55, abs(shallowMask - 0.28));
+            float isoLine = iso1 * 0.24 + iso2 * 0.15 + iso3 * 0.08;
+            float jadeBelt = smoothstep(0.80, 0.96, shallowMask) * 0.085;
+            rgb = mix(rgb, float3(0.87, 0.93, 0.91), jadeBelt);
+            rgb = mix(rgb, float3(0.88, 0.94, 0.93), clamp(isoLine * (0.58 + 0.42 * detail), 0.0, 0.26));
         }
 
-        // 宋画古海图双频铜版细浪刻纹（纯解析零噪声：中近景呈现清锐鱼鳞细浪与日光波光，绝不发糊）
-        float p1 = w.x * 0.20 + w.y * 0.62 - tm * 0.62;
-        float p2 = w.x * 0.34 - w.y * 0.48 + tm * 0.44;
-        float waveSlopeX = cos(p1) * 0.20 + cos(p2) * 0.24;
-        float waveSlopeY = cos(p1) * 0.62 - cos(p2) * 0.32;
-        float3 waveN = normalize(float3(-waveSlopeX * 0.36, -waveSlopeY * 0.36, 1.0));
-        float3 halfVec = normalize(float3(-0.34, -0.30, 0.89));
-        float spec = pow(max(0.0, dot(waveN, halfVec)), 16.0);
-        float glint = spec * (0.068 + 0.095 * detail) * u.lighting;
+        // 有机柔缎水纹与克制慢速涌光（以非周期 fbm2 取代重复鱼鳞刻纹与刺眼油光）
+        float driftA = fbm2(w * float2(0.036, 0.068) + float2(-tm * 0.045, tm * 0.028));
+        float driftB = fbm2(w * float2(0.082, 0.145) + float2(tm * 0.032, -tm * 0.040));
+        float swell = (driftA * 0.62 + driftB * 0.38) - 0.5;
+        float fineSatin = (fbm2(w * float2(0.18, 0.34) + float2(-tm * 0.06, 0.02)) - 0.5) * closeZoom;
+        float shimmerMask = smoothstep(0.12, 0.42, driftA * 0.55 + driftB * 0.45 - 0.25);
+        float softGlint = shimmerMask * (0.018 + 0.024 * detail) * u.lighting;
+        float surfPulse = (sin(w.x * 0.09 + w.y * 0.11 - tm * 0.82) * 0.5 + 0.5) * smoothstep(0.55, 0.98, shallowMask) * 0.020 * u.lighting;
+        rgb += swell * (0.024 + 0.020 * detail) + fineSatin * 0.014 + surfPulse;
+        rgb += float3(0.97, 0.95, 0.89) * softGlint;
 
-        float scallop = sin(w.y * 0.86 + sin(w.x * 0.16 + tm * 0.20) * 1.35);
-        float crestEnv = smoothstep(0.15, 0.92, sin(w.x * 0.065 + w.y * 0.042) * sin(w.x * 0.048 - w.y * 0.078) * 0.5 + 0.5);
-        float fineRipple = sin(w.y * 2.15 + sin(w.x * 0.42 - tm * 0.35) * 1.1) * closeZoom;
-        float engraving = scallop * (0.016 + 0.022 * detail) * (0.45 + 0.55 * crestEnv) + fineRipple * 0.016;
-        float surfPulse = (sin(w.x * 0.12 + w.y * 0.14 - tm * 1.10) * 0.5 + 0.5) * shallowMask * 0.042 * u.lighting;
-        rgb += engraving + surfPulse;
-        rgb += float3(1.0, 0.96, 0.86) * glint;
-
-        // 远洋极细古航海经纬刻度暗纹（纯解析 1px 铜版细线，赋予大片海域博物馆海图质感）
-        float gridStep = 112.0;
+        // 远洋疏朗极细航海经纬线（144u 间距，保留古典海图韵味而不割裂大片留白）
+        float gridStep = 144.0;
         float gx = abs(fract(w.x / gridStep + 0.5) - 0.5) * gridStep;
         float gy = abs(fract(w.y / gridStep + 0.5) - 0.5) * gridStep;
-        float pxW = max(0.35, 1.05 / max(0.25, in.scale));
+        float pxW = max(0.32, 0.92 / max(0.25, in.scale));
         float gLine = max(1.0 - smoothstep(0.0, pxW, gx), 1.0 - smoothstep(0.0, pxW, gy));
-        float openOcean = 1.0 - shallowMask * 0.72;
-        rgb = mix(rgb, rgb * 0.84 + float3(0.02, 0.03, 0.04), gLine * openOcean * (0.14 + 0.10 * detail));
+        float openOcean = 1.0 - shallowMask * 0.78;
+        rgb = mix(rgb, rgb * 0.86 + float3(0.02, 0.03, 0.04), gLine * openOcean * (0.075 + 0.055 * detail));
 
         if (u.lighting > 0.01) {
             float k = u.lighting;

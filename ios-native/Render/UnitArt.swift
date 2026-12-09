@@ -75,22 +75,22 @@ enum UnitArt {
 
     // MARK: Drawing (256 grid, y down)
 
-    private static let rim: CGFloat = 17
+    private static let rim: CGFloat = 10.5
     private enum Shape { case rod(CGPath, CGFloat), solid(CGPath) }
 
-    /// 四阶雕漆象牙立体棋子着色：浓墨外轮廓 → 中调刻槽倒角 → 西北来光立体受光面 → 锐利高光脊。
+    /// v39.2.7 精修雕漆象牙立体棋子着色：收细温墨外廓 → 利落浅倒角 → 西北来光温润象牙受光面 → 细锐高光脊。
     private static func render(_ g: CGContext, _ shapes: [Shape]) {
-        g.setFillColor(red: 0.22, green: 0.22, blue: 0.22, alpha: 1)
-        g.setStrokeColor(red: 0.22, green: 0.22, blue: 0.22, alpha: 1)
+        g.setFillColor(red: 0.18, green: 0.17, blue: 0.16, alpha: 1)
+        g.setStrokeColor(red: 0.18, green: 0.17, blue: 0.16, alpha: 1)
         for s in shapes {
             switch s {
             case .rod(let p, let w): g.setLineWidth(w + rim); g.addPath(p); g.strokePath()
             case .solid(let p): g.addPath(p); g.fillPath(); g.setLineWidth(rim); g.addPath(p); g.strokePath()
             }
         }
-        g.setFillColor(red: 0.42, green: 0.42, blue: 0.42, alpha: 1)
-        g.setStrokeColor(red: 0.42, green: 0.42, blue: 0.42, alpha: 1)
-        let innerRim = rim * 0.42
+        g.setFillColor(red: 0.40, green: 0.39, blue: 0.37, alpha: 1)
+        g.setStrokeColor(red: 0.40, green: 0.39, blue: 0.37, alpha: 1)
+        let innerRim = rim * 0.36
         for s in shapes {
             switch s {
             case .rod(let p, let w): g.setLineWidth(w + innerRim); g.addPath(p); g.strokePath()
@@ -99,17 +99,17 @@ enum UnitArt {
         }
         let grad = CGGradient(
             colorSpace: CGColorSpaceCreateDeviceRGB(),
-            colorComponents: [1.0, 1.0, 1.0, 1.0, 0.94, 0.94, 0.94, 1.0, 0.78, 0.78, 0.78, 1.0],
-            locations: [0.0, 0.50, 1.0],
+            colorComponents: [1.0, 0.996, 0.988, 1.0, 0.95, 0.945, 0.935, 1.0, 0.80, 0.79, 0.775, 1.0],
+            locations: [0.0, 0.52, 1.0],
             count: 3
         )
         for s in shapes {
             switch s {
             case .rod(let p, let w):
-                g.setStrokeColor(red: 0.90, green: 0.90, blue: 0.90, alpha: 1)
+                g.setStrokeColor(red: 0.92, green: 0.91, blue: 0.90, alpha: 1)
                 g.setLineWidth(w); g.addPath(p); g.strokePath()
-                g.setStrokeColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1)
-                g.setLineWidth(max(2.5, w * 0.46)); g.addPath(p); g.strokePath()
+                g.setStrokeColor(red: 1.0, green: 0.996, blue: 0.988, alpha: 1)
+                g.setLineWidth(max(2.2, w * 0.42)); g.addPath(p); g.strokePath()
             case .solid(let p):
                 let box = p.boundingBoxOfPath
                 g.saveGState()
@@ -144,10 +144,10 @@ enum UnitArt {
         CGPath(ellipseIn: CGRect(x: x, y: y, width: w, height: h), transform: nil)
     }
     private static func detail(_ g: CGContext, _ p: CGPath, _ w: CGFloat) {
-        g.setStrokeColor(red: 0.28, green: 0.28, blue: 0.28, alpha: 1); g.setLineWidth(w); g.addPath(p); g.strokePath()
+        g.setStrokeColor(red: 0.24, green: 0.23, blue: 0.22, alpha: 0.92); g.setLineWidth(max(3.5, w * 0.82)); g.addPath(p); g.strokePath()
     }
     private static func dot(_ g: CGContext, _ x: CGFloat, _ y: CGFloat, d: CGFloat = 13) {
-        g.setFillColor(red: 0.26, green: 0.26, blue: 0.26, alpha: 1)
+        g.setFillColor(red: 0.22, green: 0.21, blue: 0.20, alpha: 0.94)
         g.fillEllipse(in: CGRect(x: x, y: y, width: d, height: d))
     }
 

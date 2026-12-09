@@ -1621,9 +1621,9 @@ public enum Naval {
             if atAnchor(chosen.port) {
                 row.assignedPortId = JS(chosen.port.id)
                 commitLock(low ? "resupply" : "patrol_ring", score: low ? 115.0 : 40.0, slotCell: actual.cell, tx: chosen.port.center.x, ty: chosen.port.center.y, stateTag: low ? "撤退维修" : "外环警戒", lineKind: low ? 3 : 2)
-                note(low ? "resupply" : "guarding", low ? "等待实际日粮补给。" : "在本国港口外环槽位警戒巡防。")
+                note(low ? "resupply" : "guarding", low ? "等待实际日粮补给。" : (appNaval ? "在本国港口外环槽位警戒巡防。" : "在本国锚点驻防。"))
             } else {
-                start(chosen.port.id, low ? "resupply" : "guarding", low ? "余粮不足，沿真实海路返回最近可补粮港口。" : "按港口双环槽位前往外环警戒泊位驻防。", goalKind: low ? "resupply" : "patrol_ring", score: low ? 115.0 : 40.0, preferOuter: !low, stateTag: low ? "撤退维修" : "外环警戒", lineKind: low ? 3 : 2)
+                start(chosen.port.id, low ? "resupply" : "guarding", low ? "余粮不足，沿真实海路返回最近可补粮港口。" : (appNaval ? "按港口双环槽位前往外环警戒泊位驻防。" : "按原作港口拥挤权重重新部署。"), goalKind: low ? "resupply" : "patrol_ring", score: low ? 115.0 : 40.0, preferOuter: !low, stateTag: low ? "撤退维修" : "外环警戒", lineKind: low ? 3 : 2)
             }
         }
         if portControlDirty { revise(r) }

@@ -3677,6 +3677,11 @@ import LieguojiCore
             }
             var fallen = [(army: GameState.Army, id: String, at: SIMD2<Float>, reason: String)]()
             var noticeFloats = [(x: Float, y: Float, text: String, naval: Bool)]()
+            func appendNotice(x: Float, y: Float, text: String, naval: Bool, cap: Int) {
+                guard noticeFloats.count < cap else { return }
+                let dup = noticeFloats.contains { $0.text == text && hypot($0.x - x, $0.y - y) < 24 }
+                if !dup { noticeFloats.append((x: x, y: y, text: text, naval: naval)) }
+            }
             for a in previous.armies where !alive.contains(a.id) {
                 let at = placed[a.id] ?? SIMD2(a.x, a.y)
                 let rec = removalById[a.id]
@@ -3685,37 +3690,25 @@ import LieguojiCore
                 case "merged":
                     let c = rgb(a.nation)
                     e.bursts.append(.init(id: "m\(a.id)", x: Double(at.x), y: Double(at.y), kind: .merged, r: c.0, g: c.1, b: c.2, unit: a.unit, culture: cultureOf(a.nation)))
-                    if noticeFloats.count < 4 {
-                        let shortTarget = (rec?.targetName ?? "").prefix(6)
-                        let label = shortTarget.isEmpty ? "合编主力" : "并入\(shortTarget)"
-                        noticeFloats.append((x: at.x, y: at.y, text: label, naval: false))
-                    }
+                    let shortTarget = (rec?.targetName ?? "").prefix(6)
+                    let label = shortTarget.isEmpty ? "合编主力" : "并入\(shortTarget)"
+                    appendNotice(x: at.x, y: at.y, text: label, naval: false, cap: 4)
                 case "disbanded":
-                    if noticeFloats.count < 4 {
-                        noticeFloats.append((x: at.x, y: at.y, text: "整编遣散", naval: false))
-                    }
+                    appendNotice(x: at.x, y: at.y, text: "整编遣散", naval: false, cap: 4)
                 case "annexed":
                     let c = rgb(a.nation)
                     e.bursts.append(.init(id: "x\(a.id)", x: Double(at.x), y: Double(at.y), kind: .merged, r: c.0, g: c.1, b: c.2, unit: a.unit, culture: cultureOf(a.nation)))
-                    if noticeFloats.count < 3 {
-                        noticeFloats.append((x: at.x, y: at.y, text: "随国瓦解", naval: false))
-                    }
+                    appendNotice(x: at.x, y: at.y, text: "随国瓦解", naval: false, cap: 3)
                 case "encircled":
                     let c = rgb(a.nation)
                     e.bursts.append(.init(id: "enc\(a.id)", x: Double(at.x), y: Double(at.y), kind: .encircled, r: c.0, g: c.1, b: c.2, unit: a.unit, culture: cultureOf(a.nation)))
-                    if noticeFloats.count < 5 {
-                        noticeFloats.append((x: at.x, y: at.y, text: "合围全歼", naval: false))
-                    }
+                    appendNotice(x: at.x, y: at.y, text: "合围全歼", naval: false, cap: 5)
                 case "starved":
                     fallen.append((a, "d\(a.id)", at, reason))
-                    if noticeFloats.count < 5 {
-                        noticeFloats.append((x: at.x, y: at.y, text: "断粮溃散", naval: false))
-                    }
+                    appendNotice(x: at.x, y: at.y, text: "断粮溃散", naval: false, cap: 5)
                 case "sunk":
                     fallen.append((a, "d\(a.id)", at, reason))
-                    if noticeFloats.count < 5 {
-                        noticeFloats.append((x: at.x, y: at.y, text: "渡海沉没", naval: true))
-                    }
+                    appendNotice(x: at.x, y: at.y, text: "渡海沉没", naval: true, cap: 5)
                 default:
                     fallen.append((a, "d\(a.id)", at, reason))
                 }

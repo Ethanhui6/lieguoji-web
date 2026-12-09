@@ -242,7 +242,7 @@ final class EffectsView: UIView {
     private var waveTimer: Timer?
     /// 战况飘字: a loss rises, swells and fades over the fight (vermilion on land, blue at sea).
     /// 锚定在地图世界坐标 (worldX, worldY) 的容器层上，随镜头拖拽、缩放、惯性滑行逐帧贴地跟随，绝不滞留屏幕原地！
-    private var activeFloats: [(id: UUID, host: CALayer, x: Double, y: Double)] = []
+    private var activeFloats: [(id: UUID, host: CALayer, x: Double, y: Double, text: String)] = []
     /// 飘字放在地名之上的一层（特效本身在地名之下）。
     weak var floatHost: CALayer?
     /// v38.0.2：高倍速或大规模混战期间压制高频 CoreAnimation 飘字与多重墨团图层爆发，把帧预算留给 GPU 战场。
@@ -254,7 +254,18 @@ final class EffectsView: UIView {
               viewport.width > 0, viewport.height > 0 else { return }
         let vp = (width: Double(viewport.width), height: Double(viewport.height))
         let s = camera.toScreen(x: worldX, y: worldY, viewport: vp)
-        guard s.x > -40, s.y > 20, s.x < vp.width + 40, s.y < vp.height + 20 else { return }
+        // v39.1.8：留出左右 26pt 安全边距避免屏幕边缘截断；并对同点重复/近邻飘字自动去重与纵排错位，杜绝叠压乱字！
+        guard s.x > 26, s.y > 28, s.x < vp.width - 26, s.y < vp.height - 24 else { return }
+        var nearbyCount = 0
+        for f in activeFloats {
+            let os = camera.toScreen(x: f.x, y: f.y, viewport: vp)
+            if !os.x.isFinite || !os.y.isFinite { continue }
+            let dx = abs(os.x - s.x), dy = abs(os.y - s.y)
+            if f.text == text && dx < 92 && dy < 42 { return }
+            if dx < 84 && dy < 32 { nearbyCount += 1 }
+        }
+        if nearbyCount >= 2 { return }
+        let yStagger = Double(nearbyCount) * 20.0
         let font = UIFont(name: "TW-Kai-98_1", size: 13.5) ?? .boldSystemFont(ofSize: 13.5)
         let fill = naval ? UIColor(red: 0.12, green: 0.36, blue: 0.72, alpha: 1) : UIColor(red: 0.76, green: 0.14, blue: 0.08, alpha: 1)
         let host = CALayer()
@@ -262,13 +273,14 @@ final class EffectsView: UIView {
         host.position = CGPoint(x: s.x, y: s.y)
         let l = CATextLayer()
         // Filled and outlined in paper, readable over land, sea and borders without a shadow pass.
-        l.string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: fill, .strokeColor: UIColor(red: 0.99, green: 0.97, blue: 0.92, alpha: 1), .strokeWidth: -5])
+        l.string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: fill, .strokeColor: UIColor(red: 0.99, green: 0.97, blue: 0.92, alpha: 1), .strokeWidth: -3.6])
         l.alignmentMode = .center; l.contentsScale = DisplayScreenMetrics.scale
-        l.bounds = CGRect(x: 0, y: 0, width: 108, height: 22); l.position = CGPoint(x: 0, y: -18)
+        let estW = min(136, max(56, ceil((text as NSString).size(withAttributes: [.font: font]).width) + 14))
+        l.bounds = CGRect(x: 0, y: 0, width: estW, height: 22); l.position = CGPoint(x: 0, y: -18 - yStagger)
         host.addSublayer(l)
         (floatHost ?? layer).addSublayer(host)
         // 在世界坐标锚点局部向上柔和浮起、淡出；外层 host 每帧由 camera.toScreen 驱动，平移缩放丝毫不偏移。
-        let up = CABasicAnimation(keyPath: "position.y"); up.fromValue = -18.0; up.toValue = -44.0
+        let up = CABasicAnimation(keyPath: "position.y"); up.fromValue = -18.0 - yStagger; up.toValue = -44.0 - yStagger
         up.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 0.84, 0.3, 1)
         let fade = CAKeyframeAnimation(keyPath: "opacity"); fade.values = [0, 0.96, 0.96, 0]; fade.keyTimes = [0, 0.14, 0.68, 1]
         let pop = CAKeyframeAnimation(keyPath: "transform.scale"); pop.values = [0.82, 1.06, 1, 0.98]; pop.keyTimes = [0, 0.18, 0.36, 1]
@@ -276,7 +288,7 @@ final class EffectsView: UIView {
         l.opacity = 0
         l.add(Self.calm(g), forKey: "float")
         let id = UUID()
-        activeFloats.append((id: id, host: host, x: worldX, y: worldY))
+        activeFloats.append((id: id, host: host, x: worldX, y: worldY, text: text))
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.48) { [weak self, weak host] in
             host?.removeFromSuperlayer()
             self?.activeFloats.removeAll { $0.id == id }
@@ -1468,7 +1480,7 @@ final class EffectsView: UIView {
                 scratchMarks.removeAll(keepingCapacity: true)
                 for key in battleOrder {
                     guard let v = battleLayers[key] else { continue }
-                    var p = screen(v.x, v.y); p.y -= 15 * k
+                    var p = screen(v.x, v.y); p.y -= 19 * k
                     guard p.x.isFinite && p.y.isFinite && visibleRect.contains(p) else {
                         visibility(v.layer, visible: false)
                         continue
@@ -1564,7 +1576,7 @@ final class EffectsView: UIView {
         for key in battleOrder {
             guard let v = battleLayers[key] else { continue }
             v.layer.setAffineTransform(CGAffineTransform(scaleX: k, y: k))
-            var p = screen(v.x, v.y); p.y -= 15 * k
+            var p = screen(v.x, v.y); p.y -= 19 * k
             guard p.x.isFinite && p.y.isFinite && visibleRect.contains(p) else {
                 visibility(v.layer, visible: false)
                 continue

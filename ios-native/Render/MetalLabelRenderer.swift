@@ -503,11 +503,11 @@ final class MetalLabelRenderer {
                 maxEm = 7.6; minPx = 8.2
                 r = 0.18; g = 0.37; b = 0.46; alpha = 0.42
             case .mountain:
-                maxEm = 10.5; minPx = 8.0
-                r = 0.34; g = 0.25; b = 0.17; alpha = 0.40
+                maxEm = 10.8; minPx = 8.0
+                r = 0.25; g = 0.17; b = 0.10; alpha = 0.56
             case .river:
                 maxEm = 8.8; minPx = 8.4
-                r = 0.17; g = 0.33; b = 0.44; alpha = 0.40
+                r = 0.16; g = 0.32; b = 0.44; alpha = 0.46
             }
             let worldEm = min(maxEm, max(4.2, span / Float(charCount) * 0.46))
             emitCurvedWorldText(
@@ -517,7 +517,7 @@ final class MetalLabelRenderer {
                 minPx: minPx,
                 fillR: r, fillG: g, fillB: b,
                 alpha: alpha,
-                haloStrength: 0.55
+                haloStrength: feat.kind == .mountain ? 0.78 : 0.62
             )
         }
         bakedGeoVertexCount = scratchVerts.count
@@ -1291,18 +1291,40 @@ final class MetalLabelRenderer {
         let lod = MapLODLayout.ZoomLOD.resolve(scale: scale, previous: currentLOD)
         currentLOD = lod
 
-        // 2) 收集屏内高清晰国名预占盒 + 沿海港口微标避让盒（v39.1.0：加宽预占边距，彻底根除城名压国名/压锚标）
+        // 2) 收集屏内高清晰国名预占盒（沿真实二次贝塞尔国名脊线分段采点，覆盖弧形/双行/高倍率未淡出大字）+ 沿海港口微标避让盒
         var preoccupied = [MapLODLayout.ScreenRect]()
-        preoccupied.reserveCapacity(min(96, nationItems.count + seaPorts.count))
+        preoccupied.reserveCapacity(min(192, nationItems.count * 4 + seaPorts.count))
         for n in nationItems where n.alpha > 0.05 {
-            let rawPx = n.targetEm * scale * nameScale
-            if rawPx < n.minPoints || rawPx > 46.0 { continue }
-            let sx = (n.targetX - cx) * scale + halfScreenW
-            let sy = (n.targetY - cy) * scale + halfScreenH
-            let estW = Self.estimateTextEmWidth(n.text) * rawPx * 0.52 + 10.0
-            let estH = rawPx * 0.50 + 7.0
-            if sx + estW < -20 || sx - estW > vpW + 20 || sy + estH < -20 || sy - estH > vpH + 20 { continue }
-            preoccupied.append(MapLODLayout.ScreenRect(minX: sx - estW, maxX: sx + estW, minY: sy - estH, maxY: sy + estH))
+            let baseEm = n.targetEm * nameScale
+            let rawPx = baseEm * scale
+            if rawPx < n.minPoints || rawPx > 88.0 { continue }
+            let lines = MapLODLayout.buildNationLabelLines(
+                text: n.text,
+                centerX: n.targetX, centerY: n.targetY,
+                angle: n.targetAngle,
+                worldEm: baseEm,
+                spineX0: n.targetSpine.x0, spineY0: n.targetSpine.y0,
+                spineX1: n.targetSpine.x1, spineY1: n.targetSpine.y1,
+                spineX2: n.targetSpine.x2, spineY2: n.targetSpine.y2,
+                layout: labelLayout
+            )
+            // 随着国名在 46..88px 之间渐退为宣纸底纹，柔和收敛避让边距
+            let fadeFactor: Float = rawPx <= 46.0 ? 1.0 : max(0.55, 1.0 - (rawPx - 46.0) / 84.0)
+            for ln in lines {
+                let linePx = rawPx * ln.emScale
+                let glyphR = min(24.0, linePx * 0.46) * fadeFactor + 4.5
+                let samples = max(1, min(8, ln.text.count))
+                for si in 0..<samples {
+                    let t: Float = samples == 1 ? 0.5 : (0.12 + 0.76 * Float(si) / Float(samples - 1))
+                    let u = 1.0 - t
+                    let wx = u * u * ln.x0 + 2 * u * t * ln.x1 + t * t * ln.x2
+                    let wy = u * u * ln.y0 + 2 * u * t * ln.y1 + t * t * ln.y2
+                    let sx = (wx - cx) * scale + halfScreenW
+                    let sy = (wy - cy) * scale + halfScreenH
+                    if sx + glyphR < -16 || sx - glyphR > vpW + 16 || sy + glyphR < -16 || sy - glyphR > vpH + 16 { continue }
+                    preoccupied.append(MapLODLayout.ScreenRect(minX: sx - glyphR, maxX: sx + glyphR, minY: sy - glyphR, maxY: sy + glyphR))
+                }
+            }
         }
         if showIcons && !seaPorts.isEmpty {
             let portPad: Float = max(7.0, min(11.0, 6.0 * iconScale + scale * 1.4))

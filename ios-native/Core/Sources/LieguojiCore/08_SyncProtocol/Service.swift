@@ -570,16 +570,19 @@ public final class EngineService {
         }
         return Profile.measure("s.bin") { BinaryStateWire.encode(gs) }
     }
-    /// 这一步是否要带国名框（领土易主、新国立国、或国名改称均触发刷新，避免改名或新独立小国漏掉国名）。
+    private var localStaticStepCount = 0
+    /// 这一步是否要带国名框（领土易主、新国立国、或国名改称均触发刷新；v39.2.9 复用 WorldSoA.provController 零字典/零全图字符串扫描）。
     private func labelsDue(_ e: NativeEngine, stepping: Bool) -> Bool {
+        let soa = WorldSoA.shared(for: e.run)
         let nations = e.run.world.nations.asArray
-        var at = [String: Int](); for (i, n) in nations.enumerated() where at[n.id.asString] == nil { at[n.id.asString] = i }
-        let provs = e.run.world.provinces.asArray
-        let owners = provs.map { at[$0.controller.asString] ?? -1 }
-        let sig = nations.map { $0.name.optionalString ?? "" }
+        let pCtrl = soa.provController
+        var owners = [Int]()
+        owners.reserveCapacity(pCtrl.count)
+        for c in pCtrl { owners.append(Int(c)) }
+        let sig = nations.map { $0.optFieldString("name") ?? "" }
         stepsSinceLabels += 1
         let changed = owners != lastOwners || sig != lastNationSig
-        let stride = (provs.count >= 150) ? (cloudTurbo ? 18 : 10) : (cloudTurbo ? 10 : 4)
+        let stride = (pCtrl.count >= 150) ? (cloudTurbo ? 18 : 10) : (cloudTurbo ? 10 : 4)
         let labels = changed && (!stepping || stepsSinceLabels >= stride || sig.count != lastNationSig.count)
         if labels { lastOwners = owners; lastNationSig = sig; stepsSinceLabels = 0 }
         return labels
@@ -589,23 +592,26 @@ public final class EngineService {
     private func advanceDays(_ e: NativeEngine, days: Int) {
         e.advance(days: max(1, days))
     }
-    /// 本机推演一步并直接返回精简界面状态结构体（v11.0.0：启用 `slim: true` 跳过大地图不读的军团文案/详情拼装，零 JSON、提速 3×）。
+    /// 本机推演一步并直接返回精简界面状态结构体（v39.2.9：静态设施按 8 步周期刷新，客户端无缝复用上帧，零 JSON 且再降单帧扫描开销）。
     public func stepState(days: Int) -> GameState? {
         guard let e = engine else { return nil }
         e.advance(days: max(1, days))
-        return e.gameState(includeLabels: labelsDue(e, stepping: true), slim: true)
+        let omitStaticNow = localStaticStepCount > 0 && (localStaticStepCount % 8 != 0)
+        localStaticStepCount &+= 1
+        return e.gameState(includeLabels: labelsDue(e, stepping: true), slim: true, omitStatic: omitStaticNow)
     }
 
     /// 本机执行操作后直接返回结构体状态（零 JSONEncoder / JSONDecoder 往返）。
     public func currentGameState(includeLabels: Bool = true, slim: Bool = false) -> GameState? {
         guard let e = engine else { return nil }
+        localStaticStepCount = 0
         if includeLabels { lastOwners = []; lastNationSig = [] }
         return e.gameState(includeLabels: labelsDue(e, stepping: false), slim: slim)
     }
 
     /// 采用本机刚建好的世界（NativeCreation，不经 JSON），回复与 "open" 相同：首个状态与地图。
     public func adopt(_ e: NativeEngine) -> Reply {
-        engine = e; lastOwners = []; lastNationSig = []; resetSlimStaticCache()
+        engine = e; lastOwners = []; lastNationSig = []; localStaticStepCount = 0; resetSlimStaticCache()
         var r = Reply(data: state())
         if let dm = e.directMap {
             r.directMap = dm

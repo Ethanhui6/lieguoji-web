@@ -813,12 +813,14 @@ extension NativeEngine {
             }
         }
         var nationViewSig = [String: UInt64](minimumCapacity: nations.count)
+        var nationAITalent = [String: Int](minimumCapacity: nations.count)
         if appTechActive {
             for n in nations {
                 let nid = n.fieldString("id")
                 let tSig = nationTechSig[nid] ?? 0
                 let dSig = slim ? 0 : (nationStatic[nid]?.dispSig ?? 0)
                 nationViewSig[nid] = (tSig ^ (dSig &* 1099511628211)) &+ (slim ? 1 : 0)
+                nationAITalent[nid] = Int(AIProfile.evaluate(r, nationId: nid, soa: stateSoA).militaryTalent.rounded())
             }
         }
         let tArmiesGroups = Profile.mark()
@@ -948,27 +950,31 @@ extension NativeEngine {
                 let gBonus = grp?.totalBonusPct ?? 0
                 let gComp = grp?.composition ?? ""
                 let nViewSig = appTechActive ? (nationViewSig[nid] ?? 0) : 0
-                @inline(__always) func syncArmyAIDebug(_ target: inout GameState.Army) {
-                    guard appTechActive else { return }
-                    if !r.armyAutonomy.isNull {
-                        let aRow = r.armyAutonomy.armies[id]
-                        if !aRow.isNull {
-                            let stTag = aRow.optFieldString("aiStateTag")
-                            target.aiStateLabel = (stTag?.isEmpty == false) ? stTag : nil
-                            if let tx = aRow.optFieldNumber("aiTargetX"), let ty = aRow.optFieldNumber("aiTargetY"), tx.isFinite && ty.isFinite {
-                                target.aiTargetX = Float(tx / safeScale)
-                                target.aiTargetY = Float(ty / safeScale)
-                                target.aiLineKind = aRow.aiLineKind.safeOptionalInt ?? 1
-                            } else {
-                                target.aiTargetX = nil; target.aiTargetY = nil; target.aiLineKind = nil
-                            }
-                        } else {
-                            target.aiStateLabel = nil; target.aiTargetX = nil; target.aiTargetY = nil; target.aiLineKind = nil
+                let nTalent: Int? = appTechActive ? nationAITalent[nid] : nil
+                @inline(__always) func syncArmyAIDebug(_ target: inout GameState.Army) -> Bool {
+                    guard appTechActive else { return false }
+                    var newLabel: String? = nil
+                    var newTx: Float? = nil
+                    var newTy: Float? = nil
+                    var newKind: Int? = nil
+                    if !autoRow.isNull {
+                        let stTag = autoRow.optFieldString("aiStateTag")
+                        if let stTag, !stTag.isEmpty { newLabel = stTag }
+                        if let tx = autoRow.optFieldNumber("aiTargetX"), let ty = autoRow.optFieldNumber("aiTargetY"), tx.isFinite && ty.isFinite {
+                            newTx = Float(tx / safeScale)
+                            newTy = Float(ty / safeScale)
+                            newKind = autoRow.aiLineKind.safeOptionalInt ?? 1
                         }
-                    } else {
-                        target.aiStateLabel = nil; target.aiTargetX = nil; target.aiTargetY = nil; target.aiLineKind = nil
                     }
-                    target.aiTalent = Int(AIProfile.evaluate(r, nationId: nid, soa: stateSoA).militaryTalent.rounded())
+                    if target.aiStateLabel == newLabel && target.aiTargetX == newTx && target.aiTargetY == newTy && target.aiLineKind == newKind && target.aiTalent == nTalent {
+                        return false
+                    }
+                    target.aiStateLabel = newLabel
+                    target.aiTargetX = newTx
+                    target.aiTargetY = newTy
+                    target.aiLineKind = newKind
+                    target.aiTalent = nTalent
+                    return true
                 }
                 if var hit = prevHit {
                     let hk = hit.key
@@ -985,8 +991,9 @@ extension NativeEngine {
                         if hit.row.troops == safeTroops && hit.row.full == fullVal
                             && hit.row.supplies == safeSupplies && hit.row.morale == safeMorale
                             && (!appTechActive || hit.rawSupplyLow == rawLow) {
-                            syncArmyAIDebug(&hit.row)
-                            armyViewCache[id] = hit
+                            if syncArmyAIDebug(&hit.row) {
+                                armyViewCache[id] = hit
+                            }
                             armyPoint.append(hit.point)
                             return hit.row
                         }
@@ -1000,7 +1007,7 @@ extension NativeEngine {
                             if !slim && hit.row.province >= 0 && hit.row.seaSupplyCut != true && nationIdxVal >= 0 {
                                 hit.row.supplyState = (rawLow ? ArmyTactics.SupplyState.strained : ArmyTactics.SupplyState.full).rawValue
                             }
-                            syncArmyAIDebug(&hit.row)
+                            _ = syncArmyAIDebug(&hit.row)
                         }
                         hit.rawSupplyLow = rawLow
                         armyViewCache[id] = hit
@@ -1221,21 +1228,18 @@ extension NativeEngine {
                 if hasSeaSupplyCut, seaSupplyCutObj[id].isTruthy {
                     x.seaSupplyCut = true
                 }
-                // v39.1.9 导出 AI 战术调试标签、目标连线终点与军事才能（零开销，供地图调试视图直接渲染）
-                if !r.armyAutonomy.isNull {
-                    let aRow = r.armyAutonomy.armies[id]
-                    if !aRow.isNull {
-                        if let stTag = aRow.optFieldString("aiStateTag"), !stTag.isEmpty {
-                            x.aiStateLabel = stTag
-                        }
-                        if let tx = aRow.optFieldNumber("aiTargetX"), let ty = aRow.optFieldNumber("aiTargetY"), tx.isFinite && ty.isFinite {
-                            x.aiTargetX = Float(tx / safeScale)
-                            x.aiTargetY = Float(ty / safeScale)
-                            x.aiLineKind = aRow.aiLineKind.safeOptionalInt ?? 1
-                        }
+                // v39.2.9：复用前置 autoRow 与按国预计算 nationAITalent，零重复查表与零每军 AIProfile 重算
+                if !autoRow.isNull {
+                    if let stTag = autoRow.optFieldString("aiStateTag"), !stTag.isEmpty {
+                        x.aiStateLabel = stTag
+                    }
+                    if let tx = autoRow.optFieldNumber("aiTargetX"), let ty = autoRow.optFieldNumber("aiTargetY"), tx.isFinite && ty.isFinite {
+                        x.aiTargetX = Float(tx / safeScale)
+                        x.aiTargetY = Float(ty / safeScale)
+                        x.aiLineKind = autoRow.aiLineKind.safeOptionalInt ?? 1
                     }
                 }
-                x.aiTalent = Int(AIProfile.evaluate(r, nationId: nid, soa: stateSoA).militaryTalent.rounded())
+                x.aiTalent = nationAITalent[nid]
                 if hasArmyTactics {
                     let tRec = armyTacticsObj[id]
                     if !tRec.isNull {
@@ -1360,11 +1364,21 @@ extension NativeEngine {
                 portById.reserveCapacity(seaPorts.count)
                 for p in seaPorts { portById[p.id] = p }
             }
-            for fl in r.navy.fleets.asArray where fl.status.asString != "lost" {
-                let id = fl.id.asString, rec = r.fleetPositions.records[id]
+            let fleetPosRecords = r.fleetPositions.records
+            let navalAutoFleets = r.navalAutonomy.isNull ? JS.null : r.navalAutonomy.fleets
+            let maritimeHulls = r.maritime.hulls
+            let escortingFleetsObj = regimesObj.isNull ? JS.null : regimesObj.escortingFleets
+            let blockadingFleetsObj = regimesObj.isNull ? JS.null : regimesObj.blockadingFleets
+            let repairingFleetsObj = regimesObj.isNull ? JS.null : regimesObj.repairingFleets
+            let hasEscortingFleets = !escortingFleetsObj.isNull && escortingFleetsObj.objectCount > 0
+            let hasBlockadingFleets = !blockadingFleetsObj.isNull && blockadingFleetsObj.objectCount > 0
+            let hasRepairingFleets = !repairingFleetsObj.isNull && repairingFleetsObj.objectCount > 0
+            for fl in r.navy.fleets.asArray where fl.fieldString("status") != "lost" {
+                let id = fl.fieldString("id"), rec = fleetPosRecords[id]
                 if rec.isNull { continue }
-                let p = bridge.graph.location(bridge.travel(rec)).point, row = r.navalAutonomy.isNull ? JS.null : r.navalAutonomy.fleets[id]
-                let port = row.isNull ? nil : row.assignedPortId.optionalString.flatMap { portById[$0] }
+                let fTravelParsed = bridge.travel(rec)
+                let p = bridge.graph.location(fTravelParsed).point, row = navalAutoFleets.isNull ? JS.null : navalAutoFleets[id]
+                let port = row.isNull ? nil : row.optFieldString("assignedPortId").flatMap { portById[$0] }
                 var at = (p.x, p.y)
                 let fleetClash = clash.isEmpty ? nil : clash[Daily.key("fleet", id)]
                 if let m = fleetClash {
@@ -1377,32 +1391,34 @@ extension NativeEngine {
                 let fx = rawFx
                 let fy = rawFy
                 fleetPoint.append((fx, fy))
-                let rawDecision = row.isNull ? "" : row.decision.optionalString ?? ""
+                let rawDecision = row.isNull ? "" : row.optFieldString("decision") ?? ""
                 let decision = fleetClash != nil ? "busy" : rawDecision
-                var flRow = GameState.Fleet(id: id, name: fl.name.asString, nation: ni[fl.nationId.asString] ?? -1, ships: Int(fl.ships.asNumber), crew: Int(fl.crew.asNumber), food: Int(fl.food.asNumber),
-                                            hull: fl.ships.asNumber > 0 ? (r.maritime.hulls[id].optionalNumber ?? 0) / (fl.ships.asNumber * 100) : 0,
-                                            status: fl.status.asString, travel: rec.status.asString, x: Float(fx), y: Float(fy),
-                                            decision: decision, reason: slim ? "" : (row.isNull ? "" : row.reason.optionalString ?? ""),
+                let fnid = fl.fieldString("nationId")
+                let fStatusStr = fl.fieldString("status")
+                let recStatusStr = rec.fieldString("status")
+                let fShips = fl.fieldNumber("ships")
+                var flRow = GameState.Fleet(id: id, name: fl.fieldString("name"), nation: ni[fnid] ?? -1, ships: Int(fShips), crew: Int(fl.fieldNumber("crew")), food: Int(fl.fieldNumber("food")),
+                                            hull: fShips > 0 ? (maritimeHulls[id].optionalNumber ?? 0) / (fShips * 100) : 0,
+                                            status: fStatusStr, travel: recStatusStr, x: Float(fx), y: Float(fy),
+                                            decision: decision, reason: slim ? "" : (row.isNull ? "" : row.optFieldString("reason") ?? ""),
                                             port: port.flatMap { pi[$0.provinceId] } ?? -1, manual: manualFleets.contains(id), patrol: fl.patrol.optionalBool ?? false)
-                if rec.status.asString == "moving" && fleetClash == nil {
-                    let fTravel = bridge.travel(rec)
-                    if fTravel.nodes.count > 1 {
+                if recStatusStr == "moving" && fleetClash == nil {
+                    if fTravelParsed.nodes.count > 1 {
                         // v17.1.0 修复：舰队航路契约速度与 RunWindow.swift:491 真实物理速度精确对齐（2.2 × mapUnitsPerNativeUnit × secPerTick × 120 / scale），
                         // 彻底终结旧版误读不存在键回退 24.0 导致舰队以 6.55× 超速狂飙并在回拉阈值处高频闪现的恶性 Bug！
-                        let secPerTick = r.forceClock.secondsPerTick.optionalNumber ?? 0.05
                         let fleetTickSpd = Native.fr(2.2) * ForceMotion.mapUnitsPerNativeUnit * secPerTick
                         let fleetUnitsPerDay = Float((max(0.05, fleetTickSpd) * 120.0) / safeScale)
                         if fleetUnitsPerDay.isFinite && fleetUnitsPerDay > 0.02 {
                             let fKey = "f|" + id
-                            let routeSig = Self.travelRouteSig(fTravel)
-                            let curLeg = max(0, min(fTravel.nodes.count - 1, fTravel.leg))
+                            let routeSig = Self.travelRouteSig(fTravelParsed)
+                            let curLeg = max(0, min(fTravelParsed.nodes.count - 1, fTravelParsed.leg))
                             let spdBucket = Int((fleetUnitsPerDay * 20.0).rounded())
                             if let hit = pathContractCache[fKey], hit.routeSig == routeSig, hit.leg == curLeg, hit.spdBucket == spdBucket {
                                 flRow.pathHash = hit.hash
                                 flRow.pathSpeed = hit.speed
                                 flRow.pathPoints = hit.points
                             } else {
-                                let contract = Self.extractPathContract(travel: fTravel, graph: bridge.graph, safeScale: safeScale, unitsPerDay: fleetUnitsPerDay)
+                                let contract = Self.extractPathContract(travel: fTravelParsed, graph: bridge.graph, safeScale: safeScale, unitsPerDay: fleetUnitsPerDay)
                                 flRow.pathHash = contract.hash
                                 flRow.pathSpeed = contract.speed
                                 flRow.pathPoints = contract.points
@@ -1412,20 +1428,20 @@ extension NativeEngine {
                         }
                     }
                 }
-                if UnitKinds.enabled && !r.regimes.isNull {
-                    if !r.regimes.escortingFleets.isNull && r.regimes.escortingFleets[id].isTruthy { flRow.escorting = true }
-                    if !r.regimes.blockadingFleets.isNull && r.regimes.blockadingFleets[id].isTruthy { flRow.blockading = true }
-                    if !r.regimes.repairingFleets.isNull && r.regimes.repairingFleets[id].isTruthy { flRow.repairActive = true }
+                if UnitKinds.enabled && !regimesObj.isNull {
+                    if hasEscortingFleets && escortingFleetsObj[id].isTruthy { flRow.escorting = true }
+                    if hasBlockadingFleets && blockadingFleetsObj[id].isTruthy { flRow.blockading = true }
+                    if hasRepairingFleets && repairingFleetsObj[id].isTruthy { flRow.repairActive = true }
                     if !row.isNull {
-                        if let stTag = row.aiStateTag.optionalString, !stTag.isEmpty { flRow.aiStateLabel = stTag }
-                        if let rTag = row.aiRoleTag.optionalString, !rTag.isEmpty { flRow.aiRoleTag = rTag }
-                        if let tx = row.aiTargetX.optionalNumber, let ty = row.aiTargetY.optionalNumber, tx.isFinite && ty.isFinite {
+                        if let stTag = row.optFieldString("aiStateTag"), !stTag.isEmpty { flRow.aiStateLabel = stTag }
+                        if let rTag = row.optFieldString("aiRoleTag"), !rTag.isEmpty { flRow.aiRoleTag = rTag }
+                        if let tx = row.optFieldNumber("aiTargetX"), let ty = row.optFieldNumber("aiTargetY"), tx.isFinite && ty.isFinite {
                             flRow.aiTargetX = Float(tx / safeScale)
                             flRow.aiTargetY = Float(ty / safeScale)
                             flRow.aiLineKind = row.aiLineKind.safeOptionalInt ?? 1
                         }
                     }
-                    flRow.aiTalent = Int(AIProfile.evaluate(r, nationId: fl.nationId.asString, soa: stateSoA).militaryTalent.rounded())
+                    flRow.aiTalent = nationAITalent[fnid] ?? Int(AIProfile.evaluate(r, nationId: fnid, soa: stateSoA).militaryTalent.rounded())
                     if !slim {
                         let meta = MaritimeWarfare.fleetMeta(r, fleet: fl)
                         flRow.mission = meta.mission.rawValue

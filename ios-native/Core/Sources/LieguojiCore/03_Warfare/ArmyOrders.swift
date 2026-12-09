@@ -879,10 +879,12 @@ public enum ArmyOrders {
                         }
                     }
                 }
+                let todayDay = r.world.day.asInt
                 for _ in 0..<min(perBatch, live.count) {
                     if cursor >= live.count { cursor = 0 }
                     let aid = live[cursor]
                     cursor += 1
+                    if UnifiedMilitaryDirector.isMovingUnderOperationalLock(r, armyId: aid, day: todayDay) { continue }
                     if picked.insert(aid).inserted { selected.append(aid) }
                 }
             } else {

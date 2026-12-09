@@ -33,6 +33,21 @@ public enum UnifiedMilitaryDirector {
         return r.armyPositions.records[armyId].optFieldString("status") == "moving"
     }
 
+    /// 快速判定部队是否正处于战区/跨海等高级在途承诺锁期内（供 `ArmyOrders.issueBatch` 跳过无效重抽与地理表重建）。
+    @inline(__always)
+    public static func isMovingUnderOperationalLock(_ r: JS, armyId: String, day: Int) -> Bool {
+        guard isAppActive(r) else { return false }
+        let locks = r.regimes.cmdLock
+        guard !locks.isNull else { return false }
+        let entry = locks[armyId]
+        guard !entry.isNull else { return false }
+        let untilDay = entry.u.safeOptionalInt ?? 0
+        guard day < untilDay else { return false }
+        let rank = entry.a.safeOptionalInt ?? 0
+        guard rank >= OrderAuthority.operational.rawValue else { return false }
+        return isArmyMoving(r, armyId: armyId)
+    }
+
     /// 校验在途陆军是否允许接受新的自主急停命令（防止普通批次打断跨海或紧急撤退行军）。
     public static func shouldAcceptHalt(
         _ r: JS,

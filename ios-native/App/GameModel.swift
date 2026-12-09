@@ -3000,7 +3000,7 @@ import LieguojiCore
                 next.armies = order.compactMap { merged[$0] }
                 next.armyDeltaMode = false
                 next.removedArmyIds = nil
-            } else if !previous.armies.isEmpty {
+            } else if !previous.armies.isEmpty, next.armies.contains(where: { ($0.pathHash ?? 0) != 0 && $0.pathPoints == nil }) {
                 let prevById = Dictionary(previous.armies.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                 for i in next.armies.indices {
                     if let ph = next.armies[i].pathHash, ph != 0, next.armies[i].pathPoints == nil,
@@ -3032,7 +3032,7 @@ import LieguojiCore
                 next.fleets = order.compactMap { merged[$0] }
                 next.fleetDeltaMode = false
                 next.removedFleetIds = nil
-            } else if var fl = next.fleets, let prevFleets = previous.fleets, !prevFleets.isEmpty {
+            } else if var fl = next.fleets, let prevFleets = previous.fleets, !prevFleets.isEmpty, fl.contains(where: { ($0.pathHash ?? 0) != 0 && $0.pathPoints == nil }) {
                 let prevById = Dictionary(prevFleets.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                 var patched = false
                 for i in fl.indices {
@@ -3151,15 +3151,18 @@ import LieguojiCore
         if let eraId = next.historicalEra, !eraId.isEmpty {
             if controller.activeHistoricalEra != eraId {
                 controller.activeHistoricalEra = eraId
+                GameFeel.shared.setHistoricalEra(eraId)
             }
-            GameFeel.shared.setHistoricalEra(eraId)
         } else if !controller.activeHistoricalEra.isEmpty {
             controller.activeHistoricalEra = ""
             GameFeel.shared.setHistoricalEra("")
         }
         var newEvents: [GameState.Event] = []
         if let previous {
-            if previous.events != next.events {
+            let eventsQuickSame = previous.events.count == next.events.count
+                && previous.events.last?.day == next.events.last?.day
+                && previous.events.last?.text == next.events.last?.text
+            if !eventsQuickSame && previous.events != next.events {
                 let seen = Set(previous.events.map(\.text))
                 newEvents = next.events.filter { !seen.contains($0.text) }
             }
@@ -3281,8 +3284,9 @@ import LieguojiCore
         if mapOverlay.encircledArmyCount != encircledPts.count {
             mapOverlay.encircledArmyCount = encircledPts.count
         }
-        // v38.5.5：将实体空军机场航程圈、预警雷达与活跃出击战机编队直传 Metal GPU 渲染层
-        if let meta = map?.meta {
+        // v38.5.5 / v39.2.9：仅空军机场或战机编队有变化时重建渲染条目，避免古代/和平每步主线程空转分配
+        let airChanged = previous == nil || next.airbases != previous?.airbases || next.airSorties != previous?.airSorties
+        if airChanged, let meta = map?.meta {
             let cityByProv = cityByProvCache
             func airPin(_ p: Int) -> SIMD2<Float>? {
                 guard meta.provinces.indices.contains(p) else { return nil }
@@ -3360,8 +3364,8 @@ import LieguojiCore
                 if ruins != controller.ruins { controller.ruins = ruins }
             }
         }
-        // 同步活跃四季天气与灾丰州郡至 GPU 着色缓冲与 60fps 大气粒子层。
-        if let meta = map?.meta {
+        // v39.2.9：仅灾丰天时州郡有变化时重建天气渲染区，避免每步主线程重复扫描
+        if (previous == nil || next.weatherZones != previous?.weatherZones), let meta = map?.meta {
             let baseRadius = max(22, Float(min(currentWorld.width, currentWorld.height)) * 0.058)
             var uiZones: [WeatherOverlayView.Zone] = []
             var gpuZones: [(x: Float, y: Float, radius: Float, kind: Float)] = []

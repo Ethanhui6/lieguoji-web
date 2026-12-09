@@ -1002,8 +1002,17 @@ public enum HistoricalScenarios {
             if nid.contains("romania") { return ["RO", "MD"] }
             if nid.contains("hungary") { return ["HU"] }
             if nid.contains("yugoslav") || nid.contains("serbia") { return ["RS", "HR", "BA", "SI", "ME", "MK"] }
-            if nid.contains("greece") || nid.contains("macedon") { return ["GR"] }
+            if nid.contains("greece") || nid.contains("macedon") { return ["GR", "MK", "AL"] }
             if nid.contains("bulgaria") { return ["BG"] }
+            if nid.contains("carthage") { return ["TN", "LY", "DZ", "ES", "MA"] }
+            if nid.contains("numidia") { return ["DZ", "MA", "TN"] }
+            if nid.contains("ptolemy") || nid.contains("ayyubid") { return ["EG", "LY", "PS", "IL", "JO", "SY", "LB", "CY"] }
+            if nid.contains("seleucid") { return ["SY", "IQ", "IR", "TR", "LB", "JO", "IL"] }
+            if nid.contains("pergamon") { return ["TR", "GR"] }
+            if nid.contains("parthia") { return ["IR", "TM", "IQ"] }
+            if nid.contains("gaul") { return ["FR", "BE", "CH"] }
+            if nid.contains("iberia") { return ["ES", "PT"] }
+            if nid.contains("dzungar") { return ["CN", "KZ", "MN"] }
             if nid.contains("turkey") || nid.contains("ottoman") || nid.contains("byzantium") || nid == "rum" { return ["TR", "SY", "IQ", "GR"] }
             if nid.contains("indochina") || nid.contains("vietnam") || nid.contains("daiviet") { return ["VN", "LA", "KH"] }
             if nid.contains("thailand") || nid.contains("siam") { return ["TH"] }
@@ -3048,7 +3057,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 120.6, lat: 31.3, provinceName: "吴郡", weight: 1.2),
                     HistoricalAnchor(lon: 120.6, lat: 30.0, provinceName: "会稽", weight: 1.15),
                     HistoricalAnchor(lon: 119.4, lat: 32.4, provinceName: "广陵", weight: 1.05),
-                    HistoricalAnchor(lon: 112.5, lat: 33.0, provinceName: "宛城", weight: 0.95),
+                    HistoricalAnchor(lon: 113.38, lat: 31.72, provinceName: "随城", weight: 0.95),
                     HistoricalAnchor(lon: 115.9, lat: 28.7, provinceName: "豫章", weight: 1.15),
                     HistoricalAnchor(lon: 117.2, lat: 34.3, provinceName: "彭城", weight: 0.95),
                 ],
@@ -5523,7 +5532,7 @@ public enum HistoricalScenarios {
                     HistoricalAnchor(lon: 121.13, lat: 41.11, provinceName: "锦州", weight: 1.1),
                     HistoricalAnchor(lon: 124.38, lat: 40.13, provinceName: "安东", weight: 1.05),
                     HistoricalAnchor(lon: 123.9, lat: 47.3, provinceName: "齐齐哈尔", weight: 1.25),
-                    HistoricalAnchor(lon: 127.53, lat: 50.24, provinceName: "黑河", weight: 1.15),
+                    HistoricalAnchor(lon: 127.50, lat: 50.14, provinceName: "黑河", weight: 1.15),
                     HistoricalAnchor(lon: 130.36, lat: 46.80, provinceName: "佳木斯", weight: 1.15),
                     HistoricalAnchor(lon: 129.63, lat: 44.55, provinceName: "牡丹江", weight: 1.1),
                     HistoricalAnchor(lon: 119.76, lat: 49.21, provinceName: "海拉尔", weight: 1.15),
@@ -5543,7 +5552,7 @@ public enum HistoricalScenarios {
                 anchors: [
                     HistoricalAnchor(lon: 135.1, lat: 48.5, provinceName: "伯力", weight: 1.45),
                     HistoricalAnchor(lon: 113.5, lat: 52.0, provinceName: "赤塔", weight: 1.65),
-                    HistoricalAnchor(lon: 127.5, lat: 50.3, provinceName: "布拉戈维申斯克", weight: 1.4),
+                    HistoricalAnchor(lon: 127.55, lat: 50.42, provinceName: "布拉戈维申斯克", weight: 1.4),
                 ],
                 rulerName: "约瑟夫·斯大林", rulerTitle: "最高统帅",
                 rulerMilitary: 90, rulerAdmin: 88, rulerDiplo: 82, rulerCharisma: 86,

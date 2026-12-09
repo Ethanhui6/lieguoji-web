@@ -607,40 +607,100 @@ public enum Regions {
             }
         }
 
-        // 2. 清理国界折角处 1–2 个三角面的极细孤立碎角（跳过 -2 无人之地；仅当该国主体在别处且该碎角被邻国包夹时并入邻国）
-        do {
-            var totalByOwner = [Int: Int]()
-            for o in faceOwner where o >= 0 { totalByOwner[o, default: 0] += 1 }
-            var visited = [Bool](repeating: false, count: faces.count)
-            var compCountsByOwner = [Int: Int]()
-            var comps = [(owner: Int, members: [Int])]()
-            for fi in faces.indices where !visited[fi] && faceOwner[fi] >= 0 {
-                let own = faceOwner[fi]
-                var q = [fi]; visited[fi] = true; var h = 0
-                while h < q.count {
-                    let u = q[h]; h += 1
-                    for nb in faces[u].neighbors where !visited[nb] && faceOwner[nb] == own {
-                        visited[nb] = true; q.append(nb)
-                    }
+        // 预计算各陆面中心与海岸标记（供 Step 2 碎角清理与 Step 3 锚点吸附共用，零重复计算）
+        var faceCenters = [(Double, Double)]()
+        faceCenters.reserveCapacity(faces.count)
+        var isCoastalFace = [Bool](repeating: false, count: faces.count)
+        for fi in faces.indices {
+            let f = faces[fi]
+            faceCenters.append(middle(f.ring))
+            if f.neighbors.count < f.ring.count {
+                isCoastalFace[fi] = true
+            } else {
+                for v in f.source where v >= 0 && v < elevations.count && elevations[v] < 20 {
+                    isCoastalFace[fi] = true
+                    break
                 }
-                compCountsByOwner[own, default: 0] += 1
-                comps.append((own, q))
             }
-            for comp in comps where comp.members.count <= 2 {
-                guard (compCountsByOwner[comp.owner] ?? 0) > 1,
-                      (totalByOwner[comp.owner] ?? 0) > comp.members.count * 4 else { continue }
-                var foreignVotes = [Int: Int]()
-                for fi in comp.members {
-                    for nb in faces[fi].neighbors where faceOwner[nb] != comp.owner && faceOwner[nb] >= 0 {
-                        foreignVotes[faceOwner[nb], default: 0] += 1
+        }
+        let minDim = max(1.0, min(d.width, d.height))
+
+        // 2. 清理国界折角处与非史实纯内陆碎块（跳过 -2 无人之地，100% 保护一切海岸/海岛飞地如东普鲁士/香港/澳门/台湾/旅大/西西里及所有 Tier≥2 战略锚点块如瑞金/延安）
+        do {
+            var hardAnchorCoordsByOwner = [Int: [(Double, Double)]]()
+            for anc in authoredAnchors where anc.tier.rawValue >= AuthoredProvinceTopology.Tier.strategicHub.rawValue && anc.ownerIndex >= 0 {
+                hardAnchorCoordsByOwner[anc.ownerIndex, default: []].append((anc.x, anc.y))
+            }
+            let anchorProtectDistSq = pow(minDim * 0.045, 2)
+            let splinterFaceLimit = max(8, Int((Double(d.points.count) / 20_000.0 * 8.0).rounded()))
+
+            for _ in 0..<2 {
+                var totalByOwner = [Int: Int]()
+                for o in faceOwner where o >= 0 { totalByOwner[o, default: 0] += 1 }
+                var visited = [Bool](repeating: false, count: faces.count)
+                var compCountsByOwner = [Int: Int]()
+                var comps = [(owner: Int, members: [Int])]()
+                for fi in faces.indices where !visited[fi] && faceOwner[fi] >= 0 {
+                    let own = faceOwner[fi]
+                    var q = [fi]; visited[fi] = true; var h = 0
+                    while h < q.count {
+                        let u = q[h]; h += 1
+                        for nb in faces[u].neighbors where !visited[nb] && faceOwner[nb] == own {
+                            visited[nb] = true; q.append(nb)
+                        }
+                    }
+                    compCountsByOwner[own, default: 0] += 1
+                    comps.append((own, q))
+                }
+                comps.sort { $0.members.count < $1.members.count }
+                var absorbedAny = false
+                for comp in comps where comp.members.count <= splinterFaceLimit {
+                    guard (compCountsByOwner[comp.owner] ?? 0) > 1,
+                          (totalByOwner[comp.owner] ?? 0) > comp.members.count * 5 else { continue }
+                    // 若该分块包含本国 Tier≥2 史实都城/战略要城，严禁吞并
+                    if let anchors = hardAnchorCoordsByOwner[comp.owner], !anchors.isEmpty {
+                        var protectsAnchor = false
+                        outer: for fi in comp.members {
+                            let fc = faceCenters[fi]
+                            for ap in anchors {
+                                let dx = fc.0 - ap.0, dy = fc.1 - ap.1
+                                if dx * dx + dy * dy <= anchorProtectDistSq {
+                                    protectsAnchor = true
+                                    break outer
+                                }
+                            }
+                        }
+                        if protectsAnchor { continue }
+                    }
+                    let isTinyCorner = comp.members.count <= 2
+                    if !isTinyCorner {
+                        // 大于 2 面的分块仅清理纯内陆、不靠海、不临边疆荒地的假飞地碎块
+                        var touchesCoastOrWasteland = false
+                        for fi in comp.members {
+                            if isCoastalFace[fi] { touchesCoastOrWasteland = true; break }
+                            for nb in faces[fi].neighbors where faceOwner[nb] < 0 {
+                                touchesCoastOrWasteland = true
+                                break
+                            }
+                            if touchesCoastOrWasteland { break }
+                        }
+                        if touchesCoastOrWasteland { continue }
+                    }
+                    var foreignVotes = [Int: Int]()
+                    for fi in comp.members {
+                        for nb in faces[fi].neighbors where faceOwner[nb] != comp.owner && faceOwner[nb] >= 0 {
+                            foreignVotes[faceOwner[nb], default: 0] += 1
+                        }
+                    }
+                    if let targetOwner = foreignVotes.max(by: { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value })?.key {
+                        for fi in comp.members { faceOwner[fi] = targetOwner }
+                        compCountsByOwner[comp.owner, default: 1] -= 1
+                        totalByOwner[comp.owner, default: 0] -= comp.members.count
+                        totalByOwner[targetOwner, default: 0] += comp.members.count
+                        absorbedAny = true
                     }
                 }
-                if let targetOwner = foreignVotes.max(by: { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value })?.key {
-                    for fi in comp.members { faceOwner[fi] = targetOwner }
-                    compCountsByOwner[comp.owner, default: 1] -= 1
-                    totalByOwner[comp.owner, default: 0] -= comp.members.count
-                    totalByOwner[targetOwner, default: 0] += comp.members.count
-                }
+                if !absorbedAny { break }
             }
         }
 
@@ -678,15 +738,19 @@ public enum Regions {
             nationEffArea[o, default: 0] += ea
             nationFaceCount[o, default: 0] += 1
         }
+        var faceCompId = [Int](repeating: -1, count: faces.count)
+        var compOwner = [Int]()
         do {
             var visited = [Bool](repeating: false, count: faces.count)
             for fi in faces.indices where !visited[fi] && faceOwner[fi] >= 0 {
                 let own = faceOwner[fi]
-                var q = [fi]; visited[fi] = true; var h = 0
+                let cid = compOwner.count
+                compOwner.append(own)
+                var q = [fi]; visited[fi] = true; faceCompId[fi] = cid; var h = 0
                 while h < q.count {
                     let u = q[h]; h += 1
                     for nb in faces[u].neighbors where !visited[nb] && faceOwner[nb] == own {
-                        visited[nb] = true; q.append(nb)
+                        visited[nb] = true; faceCompId[nb] = cid; q.append(nb)
                     }
                 }
                 nationCompCount[own, default: 0] += 1
@@ -696,19 +760,16 @@ public enum Regions {
         let activeOwners = nationArea.keys.sorted()
         guard !activeOwners.isEmpty else { return nil }
         var targetPerNation = [Int: Int]()
-        // v21.0.0（M2-01）将行政锚点（都城/战略要城/府州）精确投影绑定至对应国家所属陆地三角面，并沿同国陆地 BFS 扩散历史行政大区标签！
+        // v21.0.0（M2-01）+ v39.3.1 按连通分块精准分配硬锚点配额，彻底消除小海岛挤占大陆名城州额导致的硬锚点吞并！
         var faceAnchorIdx = [Int](repeating: -1, count: faces.count)
         var faceAnchorPri = [Int](repeating: 0, count: faces.count)
         var faceRegionHash = [UInt32](repeating: 0, count: faces.count)
-        var hardAnchorsByOwner = [Int: Int]()
+        var hardAnchorsByComp = [Int: Int]()
         // WAVE2-RETIRE: 历史剧本迁为离线固定 `cellProvince` 后退役此处锚点网格吸附
         if !authoredAnchors.isEmpty {
-            var faceCenters = [(Double, Double)]()
-            faceCenters.reserveCapacity(faces.count)
-            for f in faces { faceCenters.append(middle(f.ring)) }
             let faceGrid = UniformGrid2D(points: faceCenters, minX: 0, minY: 0, maxX: max(1.0, d.width), maxY: max(1.0, d.height))
-            let minDim = max(1.0, min(d.width, d.height))
             let maxSnapDistSq = pow(minDim * 0.085, 2)
+            let maxHubFallbackDistSq = pow(minDim * 0.16, 2)
             let orderedAnchors = authoredAnchors.enumerated().sorted { a, b in
                 if a.element.tier.rawValue != b.element.tier.rawValue {
                     return a.element.tier.rawValue > b.element.tier.rawValue
@@ -721,7 +782,7 @@ public enum Regions {
                 let ancOwner = anc.ownerIndex
                 if ancOwner >= 0 && (nationFaceCount[ancOwner] ?? 0) == 0 { continue }
                 let limit = (anc.tier == .capital) ? Double.infinity : maxSnapDistSq
-                let bestFace = faceGrid.nearest(
+                var bestFace = faceGrid.nearest(
                     toX: anc.x,
                     y: anc.y,
                     maxDistSq: limit,
@@ -734,12 +795,30 @@ public enum Regions {
                         return dx * dx + dy * dy
                     }
                 ) ?? -1
+                if bestFace < 0 && anc.tier == .strategicHub && ancOwner >= 0 {
+                    bestFace = faceGrid.nearest(
+                        toX: anc.x,
+                        y: anc.y,
+                        maxDistSq: maxHubFallbackDistSq,
+                        filter: { fi in
+                            faceOwner[fi] == ancOwner && faceAnchorIdx[fi] < 0
+                        },
+                        distanceSq: { fi in
+                            let fc = faceCenters[fi]
+                            let dx = fc.0 - anc.x, dy = fc.1 - anc.y
+                            return dx * dx + dy * dy
+                        }
+                    ) ?? -1
+                }
                 if bestFace >= 0 {
                     faceAnchorIdx[bestFace] = aIdx
                     faceAnchorPri[bestFace] = anc.tier.rawValue
                     faceRegionHash[bestFace] = anc.adminRegionHash
                     if anc.tier.rawValue >= AuthoredProvinceTopology.Tier.strategicHub.rawValue {
-                        hardAnchorsByOwner[faceOwner[bestFace], default: 0] += 1
+                        let cid = faceCompId[bestFace]
+                        if cid >= 0 {
+                            hardAnchorsByComp[cid, default: 0] += 1
+                        }
                     }
                 }
             }
@@ -759,11 +838,15 @@ public enum Regions {
             }
         }
 
+        var minReqByOwner = [Int: Int]()
+        for cid in compOwner.indices {
+            let own = compOwner[cid]
+            minReqByOwner[own, default: 0] += max(1, hardAnchorsByComp[cid] ?? 0)
+        }
         var minTotal = 0
         for o in activeOwners {
-            let minByComp = max(1, nationCompCount[o] ?? 1)
-            let minByAnchors = hardAnchorsByOwner[o] ?? 0
-            let m = min(nationFaceCount[o] ?? 1, max(minByComp, minByAnchors))
+            let minReq = max(1, minReqByOwner[o] ?? (nationCompCount[o] ?? 1))
+            let m = min(nationFaceCount[o] ?? 1, minReq)
             targetPerNation[o] = m
             minTotal += m
         }
@@ -1015,6 +1098,7 @@ public enum Regions {
                     let ia = e.a, ib = e.b
                     guard localClusters[ia].live, localClusters[ib].live,
                           localClusters[ia].revision == e.ar, localClusters[ib].revision == e.br else { continue }
+                    if localClusters[ia].anchorPriority >= 2 && localClusters[ib].anchorPriority >= 2 { continue }
                     let sharedEdgesCount = localClusters[ia].adjacent[ib]?.edges ?? 0
                     if sharedEdgesCount > 0 && localClusters[ia].ring.count + localClusters[ib].ring.count - 2 * sharedEdgesCount > ringVertexCap { continue }
                     guard let ring = mergeRing(localClusters[ia].ring, localClusters[ib].ring, maxVertices: ringVertexCap, expectedShared: sharedEdgesCount, scratch: &ringScratch) else { continue }

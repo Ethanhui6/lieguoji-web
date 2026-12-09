@@ -87,7 +87,7 @@ public enum ScenarioBalanceAuditor {
         height: Double
     ) -> AuthoredProvinceTopology.TopologyAuditReport {
         let provinces = r.world.provinces.asArray
-        let anchors = AuthoredProvinceTopology.projectedAnchors(for: scenario, width: width, height: height)
+        let anchors = AuthoredProvinceTopology.projectedAnchors(for: scenario, width: width, height: height, targetProvinceCount: provinces.count)
         let hardAnchors = anchors.filter { $0.tier.rawValue >= AuthoredProvinceTopology.Tier.strategicHub.rawValue }
 
         var names = [String]()

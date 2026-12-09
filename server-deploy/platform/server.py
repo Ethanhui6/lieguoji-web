@@ -103,8 +103,8 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "39.3.0"
-DEFAULT_LATEST_BUILD = 329
+DEFAULT_LATEST_VERSION = "39.3.1"
+DEFAULT_LATEST_BUILD = 330
 DEFAULT_RELEASE_NOTES: list[str] = [
     "【流畅与不卡顿 · 大地图每日状态与主线程深度减负】按国单次汇总将领才能、消除静止驻军冗余回写与每步空转重建，高倍速推进与拖放地图更丝滑跟手。",
     "【流畅与不卡顿 · 算力集中前线部队】自主发令跳过已锁定在途主力并优化静态地标同步节奏。",

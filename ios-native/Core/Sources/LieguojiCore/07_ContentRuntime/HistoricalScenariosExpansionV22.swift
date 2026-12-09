@@ -201,8 +201,10 @@ extension HistoricalScenarios {
                 capitalLon: 10.32, capitalLat: 36.85, capitalName: "迦太基",
                 anchors: [
                     HistoricalAnchor(lon: -0.99, lat: 37.60, provinceName: "新迦太基", weight: 1.4),
+                    HistoricalAnchor(lon: -0.28, lat: 39.68, provinceName: "萨贡托", weight: 1.15),
+                    HistoricalAnchor(lon: -4.78, lat: 37.89, provinceName: "科尔多瓦", weight: 1.1),
                     HistoricalAnchor(lon: -6.29, lat: 36.53, provinceName: "加的斯", weight: 1.2),
-                    HistoricalAnchor(lon: 3.06, lat: 36.75, provinceName: "希波", weight: 1.1),
+                    HistoricalAnchor(lon: 7.76, lat: 36.90, provinceName: "希波", weight: 1.1),
                     HistoricalAnchor(lon: 13.19, lat: 32.89, provinceName: "莱普提斯", weight: 1.0),
                 ],
                 rulerName: "汉尼拔·巴卡", rulerTitle: "大统帅", rulerMilitary: 98, rulerAdmin: 80, rulerDiplo: 85, rulerCharisma: 95

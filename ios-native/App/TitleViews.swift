@@ -329,7 +329,7 @@ struct TitleView: View {
 
                         // 三大秩序典藏直达卡：历史剧本馆 / 我的自建副本 / 外部舆图导入
                         HStack(spacing: 8) {
-                            FolioActionTile(title: "历史剧本", subtitle: "\(HistoricalScenarios.allScenarios.count) 卷史诗", glyph: .chronicle, tint: Theme.seal) {
+                            FolioActionTile(title: "历史剧本", subtitle: "\(HistoricalScenarios.coreScenarios.count) 卷精选", glyph: .chronicle, tint: Theme.seal) {
                                 initialCreateMode = .historical
                                 creating = true
                             }

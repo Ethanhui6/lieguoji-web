@@ -25,10 +25,21 @@ public enum PortSlotSystem {
         init(_ bridge: ForceBridge) { self.ref = bridge }
     }
 
+    /// v39.2.3 港口水域拓扑体检报告（用于校验核心剧本港口连通性与泊位完整性）。
+    public struct PortAuditReport: Sendable, Equatable {
+        public let totalPorts: Int
+        public let healthyPorts: Int
+        public let projectedPorts: [String]
+        public let isolatedPorts: [String]
+        public let emptySlotPorts: [String]
+    }
+
     private struct TopologyCache {
         let weakBridge: WeakBridgeBox
         let portRings: [String: [WaterSlot]]
         let provinceCoastalSea: [Int: [(cell: Int, comp: Int, point: TravelPoint)]]
+        let projectedPortIds: [String]
+        let isolatedPortIds: [String]
     }
 
     private static var cache: TopologyCache?
@@ -74,6 +85,8 @@ public enum PortSlotSystem {
         // 2. 为每个港口预生成内环 + 外环分散可通行水域槽位（BFS 严格限定同海域连通分量内的 sea cells）
         var portRings = [String: [WaterSlot]]()
         portRings.reserveCapacity(sea.ports.count)
+        var projectedPortIds = [String]()
+        var isolatedPortIds = [String]()
         let innerTarget = cfg.innerRingSlots
         let outerTarget = cfg.outerRingSlots
         let r1 = cfg.innerRingRadius
@@ -81,9 +94,32 @@ public enum PortSlotSystem {
 
         for port in sea.ports {
             let baseCellId = port.node * 2 + 1
-            guard let rootCell = g.cell(id: baseCellId), g.isSea(rootCell) else { continue }
-            let comp = sea.component(port.node)
-            guard comp >= 0 else { continue }
+            var comp = sea.component(port.node)
+            let rootCell: Int
+            if let direct = g.cell(id: baseCellId), g.isSea(direct), comp >= 0 {
+                rootCell = direct
+            } else {
+                // v39.2.3：港口锚点意外落在陆格或无效水域分量时，自动投影到最近可通行外海水格，杜绝整港零泊位死锁。
+                var fallback: (cell: Int, comp: Int, d2: Double)?
+                for c in 0..<n where g.isSea(c) {
+                    let face = g.faces.indices.contains(c) ? Int(g.faces[c]) : -1
+                    let cComp = sea.component(face)
+                    guard cComp >= 0, (comp < 0 || cComp == comp) else { continue }
+                    let pt = g.centers[c]
+                    let dx = pt.x - port.center.x, dy = pt.y - port.center.y
+                    let d2 = dx * dx + dy * dy
+                    if fallback == nil || d2 < fallback!.d2 || (d2 == fallback!.d2 && c < fallback!.cell) {
+                        fallback = (c, cComp, d2)
+                    }
+                }
+                guard let hit = fallback else {
+                    isolatedPortIds.append(port.id)
+                    continue
+                }
+                rootCell = hit.cell
+                comp = hit.comp
+                projectedPortIds.append(port.id)
+            }
 
             // BFS 收集港口周边 4 跳内的合法同海域水域格
             var visited = Set<Int>([rootCell])
@@ -140,12 +176,41 @@ public enum PortSlotSystem {
 
             pickRing(count: max(1, innerTarget - 1), desiredR: r1, ringId: 0)
             pickRing(count: outerTarget, desiredR: r2, ringId: 1)
+            if visited.count <= 1 {
+                isolatedPortIds.append(port.id)
+            }
             portRings[port.id] = slots
         }
 
-        let built = TopologyCache(weakBridge: WeakBridgeBox(bridge), portRings: portRings, provinceCoastalSea: coastalByProv)
+        let built = TopologyCache(
+            weakBridge: WeakBridgeBox(bridge),
+            portRings: portRings,
+            provinceCoastalSea: coastalByProv,
+            projectedPortIds: projectedPortIds.sorted(),
+            isolatedPortIds: isolatedPortIds.sorted()
+        )
         cache = built
         return built
+    }
+
+    /// 审计当前世界全部港口的合法海格投影与双环泊位覆盖率。
+    public static func auditPorts(bridge: ForceBridge, sea: Naval.Sea) -> PortAuditReport {
+        let topo = ensureCache(bridge, sea: sea)
+        var emptySlots = [String]()
+        for port in sea.ports {
+            if (topo.portRings[port.id] ?? []).isEmpty {
+                emptySlots.append(port.id)
+            }
+        }
+        emptySlots.sort()
+        let broken = Set(topo.isolatedPortIds).union(emptySlots)
+        return PortAuditReport(
+            totalPorts: sea.ports.count,
+            healthyPorts: max(0, sea.ports.count - broken.count),
+            projectedPorts: topo.projectedPortIds,
+            isolatedPorts: topo.isolatedPortIds,
+            emptySlotPorts: emptySlots
+        )
     }
 
     /// 获取指定港口的全部预计算双环水域槽位（按确定性序号排列）。
@@ -166,8 +231,16 @@ public enum PortSlotSystem {
     ) -> WaterSlot {
         let all = slots(for: port.id, bridge: bridge, sea: sea)
         guard !all.isEmpty else {
-            let root = bridge.graph.cell(id: port.node * 2 + 1) ?? 0
-            return WaterSlot(cell: root, point: port.center, ring: 0, index: 0)
+            let comp = sea.component(port.node)
+            if let direct = bridge.graph.cell(id: port.node * 2 + 1), bridge.graph.isSea(direct) {
+                occupiedCells.insert(direct)
+                return WaterSlot(cell: direct, point: bridge.graph.centers[direct], ring: 0, index: 0)
+            }
+            if comp >= 0, let proj = projectToNearestSeaCell(point: port.center, seaComponent: comp, bridge: bridge, sea: sea) {
+                occupiedCells.insert(proj.cell)
+                return WaterSlot(cell: proj.cell, point: proj.point, ring: 0, index: 0)
+            }
+            return WaterSlot(cell: -1, point: port.center, ring: 0, index: 0)
         }
         let primary = preferOuter ? all.filter { $0.ring == 1 } : all.filter { $0.ring == 0 }
         let secondary = preferOuter ? all.filter { $0.ring == 0 } : all.filter { $0.ring == 1 }

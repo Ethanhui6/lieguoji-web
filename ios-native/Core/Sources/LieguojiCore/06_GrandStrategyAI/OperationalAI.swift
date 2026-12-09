@@ -15,9 +15,12 @@ public enum OperationalAI {
     }
 
     public enum AmphibiousPhase: String, Codable, Sendable {
-        case staging = "staging"             // 陆军赴出发港集结并合编
-        case securingSea = "securing_sea"    // 护航舰队与空军先夺取制海/制空权
-        case launching = "launching"         // 运输队在护航掩护下起航渡海
+        case staging = "staging"             // 1. 陆军赴出发港集结并合编
+        case securingSea = "securing_sea"    // 2. 护航舰队与空军先夺取制海/制空权
+        case embarking = "embarking"         // 3. 主力已在港编组并起航登船
+        case crossing = "crossing"           // 4. 运兵船队在护航掩护下渡海
+        case landing = "landing"             // 5. 抵近滩头抢滩卸船并巩固桥头堡
+        case launching = "launching"         // 兼容旧存档/日志编码（等价起航登船）
         case reinforcing = "reinforcing"     // 已建桥头堡，持续增援
     }
 
@@ -146,6 +149,27 @@ public enum OperationalAI {
             }
         }
 
+        // 收集该国现有任务包的创建时间（用于跨海集结超时破僵，防止大军无限期站岸看海）
+        var prevCreatedByTarget = [String: Int]()
+        let prevTF = r.regimes.taskForces[nationId]
+        if prevTF.isArray {
+            for item in prevTF.asArray {
+                if let tp = item.targetProvId.optionalString {
+                    prevCreatedByTarget[tp] = item.createdDay.safeOptionalInt ?? day
+                }
+            }
+        }
+        // 检测该国已在各海域渡海中的远征军团数量（保证渡海全程不断护航请求）
+        var crossingByComp = [Int: Int]()
+        if let sea, let bridge {
+            let g = bridge.graph
+            for v in space where v.province == nil && v.army.fieldString("nationId") == nationId && v.army.fieldNumber("troops") > 0 && v.army.fieldString("status") != "destroyed" {
+                let face = g.faces.indices.contains(v.cell) ? Int(g.faces[v.cell]) : -1
+                let comp = sea.component(face)
+                if comp >= 0 { crossingByComp[comp, default: 0] += 1 }
+            }
+        }
+
         let tfArray = JS.array()
         let airReqArr = JS.array()
         let minExpTroops = AIConfig.current.autoMerge.minExpeditionaryArmyTroops
@@ -204,18 +228,28 @@ public enum OperationalAI {
                 let foeSea = enemySeaPowByComp[matchedComp] ?? 0
                 let seaRatio = (mySea + foeSea) > 0 ? (mySea / (mySea + foeSea)) : (mySea > 0 ? 1.0 : 0.0)
                 let requiredSeaRatio = prof.requiresStrictEscort ? 0.60 : (prof.isLooseCoordination ? 0.22 : 0.45)
-                let seaReady = (mySea > 0 && seaRatio >= requiredSeaRatio) || foeSea < 1.2
+                let prevStart = prevCreatedByTarget[targetPid] ?? day
+                let waitedDays = max(0, day - prevStart)
+                let timedOutBreakout = waitedDays >= 18 && foeSea <= max(2.0, mySea * 1.8)
+                let seaReady = (mySea > 0 && seaRatio >= requiredSeaRatio) || foeSea < 1.2 || timedOutBreakout
+                let hasCrossingConvoy = (crossingByComp[matchedComp] ?? 0) > 0
 
-                // 寻找足够兵力（>= minExpeditionaryArmyTroops）的待命陆军；若全是碎团则先集结到出发港触发合编
+                // 寻找足够兵力（>= minExpeditionaryArmyTroops）的待命陆军；优先挑已在出发港就位的整编军团
                 let embarkIdx = soa.provIndex[embarkPort.provinceId] ?? -1
-                var phase: AmphibiousPhase = seaReady ? .launching : .securingSea
+                var phase: AmphibiousPhase = hasCrossingConvoy ? .crossing : (seaReady ? .embarking : .securingSea)
                 let strongArmy = myLandArmies.first { v in
                     let aid = v.army.fieldString("id")
-                    return !assignedArmyIds.contains(aid) && v.army.troops.asNumber >= minExpTroops
+                    return !assignedArmyIds.contains(aid)
+                        && v.army.fieldNumber("troops") >= minExpTroops
+                        && v.province?.fieldString("id") == embarkPort.provinceId
+                } ?? myLandArmies.first { v in
+                    let aid = v.army.fieldString("id")
+                    return !assignedArmyIds.contains(aid) && v.army.fieldNumber("troops") >= minExpTroops
                 }
                 if let strong = strongArmy {
                     let aid = strong.army.fieldString("id")
-                    if seaReady && inUseSea < seaCap {
+                    let atEmbarkPort = strong.province?.fieldString("id") == embarkPort.provinceId
+                    if seaReady && inUseSea < seaCap && (atEmbarkPort || waitedDays >= 6) {
                         if r.regimes.campaignOrders.isNull { r.regimes.campaignOrders = .object() }
                         let co = JS.object()
                         co.targetId = JS(targetPid)
@@ -240,13 +274,13 @@ public enum OperationalAI {
                         ) {
                             assignedArmyIds.insert(aid)
                             inUseSea += 1
-                            phase = .launching
+                            phase = atEmbarkPort ? .embarking : .landing
                         } else {
                             r.regimes.campaignOrders.delete(aid)
-                            phase = .staging
+                            phase = hasCrossingConvoy ? .crossing : .staging
                         }
-                    } else if embarkIdx >= 0 && strong.province?.fieldString("id") != embarkPort.provinceId {
-                        // 护航未到位：先让主力陆军移动到出发港待命，绝不干等或硬冲！
+                    } else if embarkIdx >= 0 && !atEmbarkPort {
+                        // 先集结到出发港编组并同步等护航清剿航道，杜绝散兵绕远下海裸奔。
                         _ = UnifiedMilitaryDirector.issueCoordinated(
                             r,
                             armyId: aid,
@@ -261,11 +295,13 @@ public enum OperationalAI {
                             soa: soa
                         )
                         assignedArmyIds.insert(aid)
-                        phase = .staging
+                        phase = hasCrossingConvoy ? .crossing : .staging
+                    } else if !seaReady && !hasCrossingConvoy {
+                        phase = .securingSea
                     }
                 } else if embarkIdx >= 0 {
                     // 只有碎小陆军：先召集至少 2 支到出发港合编成整编师团再登船！
-                    phase = .staging
+                    phase = hasCrossingConvoy ? .crossing : .staging
                     var rallied = 0
                     for v in myLandArmies where rallied < 3 {
                         let aid = v.army.fieldString("id")
@@ -298,8 +334,8 @@ public enum OperationalAI {
                 tf.seaComp = JS(matchedComp)
                 tf.phase = JS(phase.rawValue)
                 tf.requiresAir = JS(wantsAir)
-                tf.createdDay = JS(day)
-                tf.expiresDay = JS(day + 20)
+                tf.createdDay = JS(prevStart)
+                tf.expiresDay = JS(day + 24)
                 tfArray.push(tf)
             } else {
                 // 同陆块重点突破任务包：记录主攻轴线并申请空军 CAS 掩护

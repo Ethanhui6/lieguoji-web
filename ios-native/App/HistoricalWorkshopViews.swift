@@ -425,6 +425,7 @@ struct HistoricalAtlasBrowserView: View {
 
     @State private var filter: AtlasRegionFilter = .all
     @State private var expandedId: String? = nil
+    @State private var showArchivedScenarios: Bool = false
     @State private var rebelMode: String = "historical"
     @State private var historicalRoute: String = "historical"
     @State private var eventControl: String = "historical"
@@ -433,7 +434,11 @@ struct HistoricalAtlasBrowserView: View {
     @ObservedObject private var hotPack = HotPackManager.shared
 
     private var filteredScenarios: [HistoricalScenario] {
-        HistoricalScenarios.allScenarios.filter { filter.matches($0.region) }
+        HistoricalScenarios.coreScenarios.filter { filter.matches($0.region) }
+    }
+
+    private var filteredArchivedScenarios: [HistoricalScenario] {
+        HistoricalScenarios.archivedScenarios.filter { filter.matches($0.region) }
     }
 
     private struct RoutePreset: Identifiable {
@@ -463,13 +468,13 @@ struct HistoricalAtlasBrowserView: View {
         let modern = list.filter { $0.year >= 1900 }
         var buckets: [ScenarioEraBucket] = []
         if !modern.isEmpty {
-            buckets.append(ScenarioEraBucket(id: "modern", title: "近现代风云（1914–1962）", subtitle: "一战 · 北伐 · 抗战 · 二战 · 解放 · 古巴危机", items: modern))
+            buckets.append(ScenarioEraBucket(id: "modern", title: "近现代风云（1914–1950）", subtitle: "一战 · 九一八 · 大战前夜 · 欧亚烽火 · 冷战", items: modern))
         }
         if !earlyModern.isEmpty {
-            buckets.append(ScenarioEraBucket(id: "early", title: "列强与鼎革（1560–1894）", subtitle: "战国 · 明清易代 · 拿破仑 · 鸦片 · 普法 · 甲午", items: earlyModern))
+            buckets.append(ScenarioEraBucket(id: "early", title: "列强与鼎革（1560–1812）", subtitle: "日本战国 · 拿破仑远征", items: earlyModern))
         }
         if !ancient.isEmpty {
-            buckets.append(ScenarioEraBucket(id: "ancient", title: "上古与中古卷（前632–1187）", subtitle: "春秋 · 战国 · 布匿 · 汉武 · 三国 · 盛唐 · 五代 · 宋金 · 十字军", items: ancient))
+            buckets.append(ScenarioEraBucket(id: "ancient", title: "上古与中古卷（前260–1142）", subtitle: "战国长平 · 三国赤壁 · 盛唐安史 · 宋金绍兴", items: ancient))
         }
         return buckets
     }
@@ -726,6 +731,76 @@ struct HistoricalAtlasBrowserView: View {
                         }
                     )
                     .padding(.horizontal, Theme.Layout.pageInset)
+                }
+            }
+
+            let archived = filteredArchivedScenarios
+            if !archived.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Button {
+                        GameFeel.shared.tap()
+                        withAnimation(Motion.panel) {
+                            showArchivedScenarios.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            PhosphorIcon(glyph: .chronicle, size: 16, weight: .light)
+                                .foregroundStyle(Theme.ink2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(showArchivedScenarios ? "收起历史归档剧本" : "更多历史归档剧本（\(archived.count) 卷）")
+                                    .font(Theme.label)
+                                    .foregroundStyle(Theme.ink)
+                                Text("主馆优先专注打磨最初 12 部经典，其余扩展完整保留于此")
+                                    .font(Theme.caption)
+                                    .foregroundStyle(Theme.ink2)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
+                            Spacer(minLength: 8)
+                            InkIcon(glyph: .chevronDown, size: 13, weight: 1.7)
+                                .foregroundStyle(Theme.ink2)
+                                .rotationEffect(.degrees(showArchivedScenarios ? 180 : 0))
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .frame(minHeight: 54)
+                        .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+                                .strokeBorder(Theme.folioBorder, lineWidth: 0.75)
+                        )
+                    }
+                    .buttonStyle(PressStyle())
+                    .padding(.horizontal, Theme.Layout.pageInset)
+                    .padding(.top, 8)
+
+                    if showArchivedScenarios {
+                        ForEach(archived) { sc in
+                            HistoricalScenarioCard(
+                                scenario: sc,
+                                inputs: inputs,
+                                expanded: expandedId == sc.id,
+                                onToggleExpand: {
+                                    GameFeel.shared.tap()
+                                    withAnimation(Motion.panel) {
+                                        expandedId = (expandedId == sc.id) ? nil : sc.id
+                                    }
+                                },
+                                onPlay: {
+                                    GameFeel.shared.tap()
+                                    onPlayScenario(scenarioWithRebelMode(sc))
+                                },
+                                onEdit: onEditScenario.map { edit in
+                                    {
+                                        GameFeel.shared.tap()
+                                        edit(scenarioWithRebelMode(sc))
+                                    }
+                                }
+                            )
+                            .padding(.horizontal, Theme.Layout.pageInset)
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
                 }
             }
         }

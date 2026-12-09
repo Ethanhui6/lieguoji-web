@@ -880,9 +880,16 @@ public enum Naval {
         var portControlDirty = false
         Profile.since("n.head", tN)
         var landById = [String: JS](), stockById = [String: JS](), portById = [String: Port]()
+        var cityNameByProv = [String: String]()
         for p in r.world.provinces.asArray where landById[p.id.asString] == nil { landById[p.id.asString] = p }
         for p in r.world.statecraft.provinces.asArray where stockById[p.provinceId.asString] == nil { stockById[p.provinceId.asString] = p }
         for p in sea.ports where portById[p.id] == nil { portById[p.id] = p }
+        for c in r.world.cities.asArray {
+            let pid = c.fieldString("provinceId")
+            if !pid.isEmpty && cityNameByProv[pid] == nil {
+                cityNameByProv[pid] = c.fieldString("name")
+            }
+        }
         // v16.6.0/v35.0.0：单遍预构建各州驻军国别索引 + 持久化 WorldSoA 位图，消除 safeIn / frontline 中 O(Ports × Armies) 嵌套扫描与强解包！
         let soa = WorldSoA.shared(for: r)
         var holdersByProv = [String: [Int]]()
@@ -1206,27 +1213,47 @@ public enum Naval {
                 row.assignedCell = slotCell.map(JS.init) ?? .null
                 markDebug(stateTag, roleTag, tx, ty, lineKind)
             }
-            func start(_ pid: String, _ d: String, _ reason: String, goalKind: String = "port_attack", score: Double = 60.0, preferOuter: Bool = false, stateTag: String = "出海巡弋", lineKind: Int = 1) {
+            @discardableResult
+            func start(_ pid: String, _ d: String, _ reason: String, goalKind: String = "port_attack", score: Double = 60.0, preferOuter: Bool = false, stateTag: String = "出海巡弋", lineKind: Int = 1) -> Bool {
                 if appNaval, let bridge = Armies.bridge, let port = portById[pid] {
                     if curTargetScore > 0 && !low && goalKind != "rescue" && goalKind != "resupply" && score < curTargetScore * aiCfg.antiJitter.hysteresisSwitchRatio && assigned == pid {
                         commitLock(goalKind, score: max(curTargetScore, score), slotCell: row.assignedCell.safeOptionalInt, tx: port.center.x, ty: port.center.y, stateTag: stateTag, lineKind: lineKind)
                         note(d, reason)
-                        return
+                        return true
                     }
                     let slot = PortSlotSystem.allocateSlot(forFleet: id, port: port, preferOuter: preferOuter, occupiedCells: &occupiedSlotCells, bridge: bridge, sea: sea)
-                    let portLabel = (r.world.cities.asArray.first { $0.provinceId.asString == port.provinceId }?.name.asString ?? (landById[port.provinceId]?.name.asString ?? pid)) + "海域"
-                    if issue(r, id, .sailCell(cell: slot.cell, point: slot.point, portId: port.id, label: portLabel)) {
+                    let portLabel = (cityNameByProv[port.provinceId] ?? (landById[port.provinceId]?.fieldString("name") ?? pid)) + "海域"
+                    if slot.cell >= 0 && issue(r, id, .sailCell(cell: slot.cell, point: slot.point, portId: port.id, label: portLabel)) {
                         row.assignedPortId = JS(pid); row.issuedTick = JS(now)
                         commitLock(goalKind, score: score, slotCell: slot.cell, tx: slot.point.x, ty: slot.point.y, stateTag: stateTag, lineKind: lineKind)
                         note(d, reason)
-                        return
+                        return true
                     }
+                    // 首选泊位不可达时顺位尝试该港其余合法槽位，避免直接失败挂假锁发呆。
+                    for alt in PortSlotSystem.slots(for: port.id, bridge: bridge, sea: sea) where alt.cell >= 0 && alt.cell != slot.cell {
+                        if issue(r, id, .sailCell(cell: alt.cell, point: alt.point, portId: port.id, label: portLabel)) {
+                            occupiedSlotCells.insert(alt.cell)
+                            row.assignedPortId = JS(pid); row.issuedTick = JS(now)
+                            commitLock(goalKind, score: score, slotCell: alt.cell, tx: alt.point.x, ty: alt.point.y, stateTag: stateTag, lineKind: lineKind)
+                            note(d, reason)
+                            return true
+                        }
+                    }
+                    if issue(r, id, .sail(port: pid)) {
+                        row.assignedPortId = JS(pid); row.issuedTick = JS(now)
+                        commitLock(goalKind, score: score, slotCell: nil, tx: port.center.x, ty: port.center.y, stateTag: stateTag, lineKind: lineKind)
+                        note(d, reason)
+                        return true
+                    }
+                    row.assignedPortId = .null
+                    row.assignedCell = .null
+                    row.activeGoalKind = .null
+                    row.activeScore = JS.int(0)
+                    return false
                 }
                 issue(r, id, .sail(port: pid)); row.assignedPortId = JS(pid); row.issuedTick = JS(now)
-                if let port = portById[pid] {
-                    commitLock(goalKind, score: score, slotCell: nil, tx: port.center.x, ty: port.center.y, stateTag: stateTag, lineKind: lineKind)
-                }
                 note(d, reason)
+                return true
             }
             func startCoastalCell(_ cell: Int, point: TravelPoint, label: String, decision d: String, reason: String, goalKind: String, score: Double, stateTag: String, lineKind: Int) -> Bool {
                 guard appNaval else { return false }
@@ -1262,17 +1289,20 @@ public enum Naval {
                         // 我方同海域总舰力至少达敌封锁舰力 65%（单舰或合围可破封锁）才出击，避免零星炮舰白送
                         guard mySeaPower >= tgt.enemyStrength * 0.65 else { continue }
                         let port = tgt.port
+                        let rescueScore = tgt.strandedTroops > 0 ? 108.0 : 102.0
                         if atAnchor(port) {
                             setOrderStr("targetId", port.provinceId)
                             row.assignedPortId = JS(port.id)
+                            commitLock("rescue", score: rescueScore, slotCell: actual.cell, tx: port.center.x, ty: port.center.y, stateTag: "破封决战", lineKind: 2)
                             note("attacking", tgt.strandedTroops > 0 ? "就地决战破除敌舰封锁，打通孤岛大军跨海航道！" : "正在本国海港清剿封锁敌舰，重夺制海权。")
                             return true
                         }
                         let p = preview(r, id, .sail(port: port.id), heldOverride: view.held, landById: landById)
                         if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood * 0.6 {
-                            setOrderStr("targetId", port.provinceId)
-                            start(port.id, "attacking", tgt.strandedTroops > 0 ? "孤岛大军受困，主力舰队全速驰援破除敌舰封锁！" : "集结舰队驰援遭封锁本国海港，强行破除海上封锁。")
-                            return true
+                            if start(port.id, "attacking", tgt.strandedTroops > 0 ? "孤岛大军受困，主力舰队全速驰援破除敌舰封锁！" : "集结舰队驰援遭封锁本国海港，强行破除海上封锁。", goalKind: "rescue", score: rescueScore, preferOuter: true, stateTag: "驰援破封", lineKind: 2) {
+                                setOrderStr("targetId", port.provinceId)
+                                return true
+                            }
                         }
                     }
                     return false
@@ -1298,10 +1328,18 @@ public enum Naval {
                         }
                     }
                     guard let intercept else { return false }
-                    order.targetId = enemy(landById[intercept.port.provinceId]?.controller.asString ?? "") ? JS(intercept.port.provinceId) : .null; portControlDirty = true
-                    if atAnchor(intercept.port) { row.assignedPortId = JS(intercept.port.id); note("attacking", activeMission == .raid ? "破交伏击敌方跨海运兵船队。" : "守株待兔，在敌军渡海登陆口截击。") }
-                    else { start(intercept.port.id, "attacking", activeMission == .raid ? "奉破交令全速截杀敌跨海运兵船队。" : "敌军渡海来犯，沿真实海路驰援截击登陆航道。") }
-                    return true
+                    if atAnchor(intercept.port) {
+                        order.targetId = enemy(landById[intercept.port.provinceId]?.controller.asString ?? "") ? JS(intercept.port.provinceId) : .null; portControlDirty = true
+                        row.assignedPortId = JS(intercept.port.id)
+                        commitLock("intercept", score: 86.0, slotCell: actual.cell, tx: intercept.port.center.x, ty: intercept.port.center.y, stateTag: "截击守口", lineKind: 1)
+                        note("attacking", activeMission == .raid ? "破交伏击敌方跨海运兵船队。" : "守株待兔，在敌军渡海登陆口截击。")
+                        return true
+                    }
+                    if start(intercept.port.id, "attacking", activeMission == .raid ? "奉破交令全速截杀敌跨海运兵船队。" : "敌军渡海来犯，沿真实海路驰援截击登陆航道。", goalKind: "intercept", score: 86.0, preferOuter: true, stateTag: "截击运兵", lineKind: 1) {
+                        order.targetId = enemy(landById[intercept.port.provinceId]?.controller.asString ?? "") ? JS(intercept.port.provinceId) : .null; portControlDirty = true
+                        return true
+                    }
+                    return false
                 }
                 func tryEscort() -> Bool {
                     guard UnitKinds.enabled else { return false }
@@ -1322,10 +1360,17 @@ public enum Naval {
                             }
                         }
                         if let escortPick {
-                            order.targetId = enemy(landById[escortPick.port.provinceId]?.controller.asString ?? "") ? JS(escortPick.port.provinceId) : .null; portControlDirty = true
-                            if atAnchor(escortPick.port) { row.assignedPortId = JS(escortPick.port.id); note("guarding", "在渡海航道锚位护航己方运兵船队与两栖登陆。") }
-                            else { start(escortPick.port.id, "guarding", "驰往渡海航道为己方运兵船队护航并提供岸轰支援。") }
-                            return true
+                            if atAnchor(escortPick.port) {
+                                order.targetId = enemy(landById[escortPick.port.provinceId]?.controller.asString ?? "") ? JS(escortPick.port.provinceId) : .null; portControlDirty = true
+                                row.assignedPortId = JS(escortPick.port.id)
+                                commitLock("escort", score: 98.0, slotCell: actual.cell, tx: escortPick.port.center.x, ty: escortPick.port.center.y, stateTag: "伴随护航", lineKind: 2)
+                                note("guarding", "在渡海航道锚位护航己方运兵船队与两栖登陆。")
+                                return true
+                            }
+                            if start(escortPick.port.id, "guarding", "驰往渡海航道为己方运兵船队护航并提供岸轰支援。", goalKind: "escort", score: 98.0, preferOuter: true, stateTag: "伴随护航", lineKind: 2) {
+                                order.targetId = enemy(landById[escortPick.port.provinceId]?.controller.asString ?? "") ? JS(escortPick.port.provinceId) : .null; portControlDirty = true
+                                return true
+                            }
                         }
                     }
                     // v39.0.3：轮转分派多支舰队分别护航与岸轰不同登陆轴线（上海/广州/香港/青岛等同步推进）
@@ -1357,6 +1402,13 @@ public enum Naval {
                             } else if appNaval, let bridge = Armies.bridge, let tIdx = provIdxByIdGlobal[reqTargetPid],
                                       let coastal = PortSlotSystem.resolveCoastalWaterCell(provinceIndex: tIdx, seaComponent: component, near: actual.point, occupiedCells: occupiedSlotCells, bridge: bridge, sea: sea) {
                                 let label = (landById[reqTargetPid]?.name.asString ?? reqTargetPid) + "近海"
+                                if actual.cell == coastal.cell || jsHypot(actual.point.x - coastal.point.x, actual.point.y - coastal.point.y) <= aiCfg.portSlots.berthArrivalTolerance * mapScale {
+                                    clearOrderField("targetId")
+                                    escortDispatchCursor[ck] = baseSlot + offset + 1
+                                    commitLock("escort", score: 90.0, slotCell: actual.cell, tx: coastal.point.x, ty: coastal.point.y, stateTag: "滩头掩护", lineKind: 2)
+                                    note("guarding", "已就位无港敌岛近海，压制守军并掩护陆军抢滩登陆！")
+                                    return true
+                                }
                                 let p = preview(r, id, .sailCell(cell: coastal.cell, point: coastal.point, portId: nil, label: label), heldOverride: view.held, landById: landById)
                                 if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood * 0.65 {
                                     clearOrderField("targetId")
@@ -1417,10 +1469,22 @@ public enum Naval {
                         }
                     }
                     guard let best else { return false }
-                    setOrderStr("targetId", best.port.provinceId)
-                    if atAnchor(best.port) { row.assignedPortId = JS(best.port.id); note("attacking", activeMission == .blockade ? "死锁敌港外海，切断海运并截夺海贸岁入。" : "在实际敌港等待争夺完成。") }
-                    else { start(best.port.id, "attacking", best.control.landOwnerId.asString == nation ? "驰援本国受困海港，破除敌舰封锁。" : (activeMission == .blockade ? "奉封锁令抵近敌港实施海上封锁。" : "前往可在余粮范围内抵达的敌港。")) }
-                    return true
+                    let isHomeRelieve = best.control.landOwnerId.asString == nation
+                    let paKind = isHomeRelieve ? "rescue" : (activeMission == .blockade ? "blockade" : "port_attack")
+                    let paScore = isHomeRelieve ? 96.0 : 72.0
+                    let paTag = isHomeRelieve ? "驰援本港" : (activeMission == .blockade ? "封锁敌港" : "攻夺敌港")
+                    if atAnchor(best.port) {
+                        setOrderStr("targetId", best.port.provinceId)
+                        row.assignedPortId = JS(best.port.id)
+                        commitLock(paKind, score: paScore, slotCell: actual.cell, tx: best.port.center.x, ty: best.port.center.y, stateTag: paTag, lineKind: 1)
+                        note("attacking", activeMission == .blockade ? "死锁敌港外海，切断海运并截夺海贸岁入。" : "在实际敌港等待争夺完成。")
+                        return true
+                    }
+                    if start(best.port.id, "attacking", isHomeRelieve ? "驰援本国受困海港，破除敌舰封锁。" : (activeMission == .blockade ? "奉封锁令抵近敌港实施海上封锁。" : "前往可在余粮范围内抵达的敌港。"), goalKind: paKind, score: paScore, preferOuter: true, stateTag: paTag, lineKind: 1) {
+                        setOrderStr("targetId", best.port.provinceId)
+                        return true
+                    }
+                    return false
                 }
                 func tryHuntFleet() -> Bool {
                     guard appNaval else { return false }
@@ -1449,10 +1513,18 @@ public enum Naval {
                         }
                     }
                     guard let bestPick else { return false }
-                    order.targetId = enemy(landById[bestPick.port.provinceId]?.controller.asString ?? "") ? JS(bestPick.port.provinceId) : .null; portControlDirty = true
-                    if atAnchor(bestPick.port) { row.assignedPortId = JS(bestPick.port.id); note("attacking", "巡弋战区主动寻歼敌国主力舰队。") }
-                    else { start(bestPick.port.id, "attacking", "主动出击猎杀同海域敌国主力舰队，争夺制海权。") }
-                    return true
+                    if atAnchor(bestPick.port) {
+                        order.targetId = enemy(landById[bestPick.port.provinceId]?.controller.asString ?? "") ? JS(bestPick.port.provinceId) : .null; portControlDirty = true
+                        row.assignedPortId = JS(bestPick.port.id)
+                        commitLock("hunt", score: 68.0, slotCell: actual.cell, tx: bestPick.port.center.x, ty: bestPick.port.center.y, stateTag: "战区寻歼", lineKind: 1)
+                        note("attacking", "巡弋战区主动寻歼敌国主力舰队。")
+                        return true
+                    }
+                    if start(bestPick.port.id, "attacking", "主动出击猎杀同海域敌国主力舰队，争夺制海权。", goalKind: "hunt", score: 68.0, preferOuter: true, stateTag: "出击寻歼", lineKind: 1) {
+                        order.targetId = enemy(landById[bestPick.port.provinceId]?.controller.asString ?? "") ? JS(bestPick.port.provinceId) : .null; portControlDirty = true
+                        return true
+                    }
+                    return false
                 }
                 func tryShoreSupport() -> Bool {
                     guard appNaval, let activeSiegePids = activeSiegeByNation[nation], !activeSiegePids.isEmpty else { return false }
@@ -1466,10 +1538,18 @@ public enum Naval {
                         }
                     }
                     guard let bestPort else { return false }
-                    order.targetId = JS(bestPort.port.provinceId); portControlDirty = true
-                    if atAnchor(bestPort.port) { row.assignedPortId = JS(bestPort.port.id); note("attacking", "近海舰炮岸轰，强力支援己方陆军破城！") }
-                    else { start(bestPort.port.id, "attacking", "驰赴友军沿海围城战区，实施近海舰炮岸轰支援。") }
-                    return true
+                    if atAnchor(bestPort.port) {
+                        order.targetId = JS(bestPort.port.provinceId); portControlDirty = true
+                        row.assignedPortId = JS(bestPort.port.id)
+                        commitLock("coastal_strike", score: 78.0, slotCell: actual.cell, tx: bestPort.port.center.x, ty: bestPort.port.center.y, stateTag: "舰炮岸轰", lineKind: 1)
+                        note("attacking", "近海舰炮岸轰，强力支援己方陆军破城！")
+                        return true
+                    }
+                    if start(bestPort.port.id, "attacking", "驰赴友军沿海围城战区，实施近海舰炮岸轰支援。", goalKind: "coastal_strike", score: 78.0, preferOuter: true, stateTag: "驰援岸轰", lineKind: 1) {
+                        order.targetId = JS(bestPort.port.provinceId); portControlDirty = true
+                        return true
+                    }
+                    return false
                 }
                 func tryContestStrategicStrait() -> Bool {
                     guard appNaval else { return false }
@@ -1526,21 +1606,24 @@ public enum Naval {
                     }
                     let p = preview(r, id, .sail(port: tp.id), heldOverride: view.held, landById: landById)
                     if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood * 0.6 {
-                        setOrderStr("targetId", tp.provinceId)
-                        start(tp.id, "attacking", "依战前两栖筹备令驰赴敌港外海，夺取制海权并掩护陆军抢滩登陆。")
-                        return true
+                        if start(tp.id, "attacking", "依战前两栖筹备令驰赴敌港外海，夺取制海权并掩护陆军抢滩登陆。", goalKind: "staging", score: 88.0, preferOuter: true, stateTag: "两栖前出", lineKind: 2) {
+                            setOrderStr("targetId", tp.provinceId)
+                            return true
+                        }
                     }
                     return false
                 }
                 func tryCoastalEnemyStrike() -> Bool {
-                    guard appNaval, let bridge = Armies.bridge else { return false }
+                    guard appNaval, let bridge = Armies.bridge, let myNi = soa.nationIndex[nation] else { return false }
                     let dayNow = r.world.day.asInt
                     var bestTarget: (cell: Int, pt: TravelPoint, label: String, score: Double)?
-                    for pid in landById.keys.sorted() {
-                        guard let land = landById[pid], enemy(land.controller.asString),
-                              let pIdx = provIdxByIdGlobal[pid] else { continue }
+                    for pi in 0..<soa.provinceCount {
+                        let ci = Int(soa.provController[pi])
+                        guard ci >= 0 && ci < soa.nationCount && soa.isAtWar(myNi, ci) else { continue }
+                        let pid = soa.provIds[pi]
+                        guard let land = landById[pid] else { continue }
                         guard let coastal = PortSlotSystem.resolveCoastalWaterCell(
-                            provinceIndex: pIdx,
+                            provinceIndex: pi,
                             seaComponent: component,
                             near: actual.point,
                             occupiedCells: occupiedSlotCells,

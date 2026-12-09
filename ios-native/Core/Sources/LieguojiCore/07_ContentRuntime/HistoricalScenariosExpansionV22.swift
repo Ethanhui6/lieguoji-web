@@ -44,6 +44,19 @@ extension HistoricalScenarios {
         return externalScenarioOverrides.count
     }
 
+    /// v39.2.3 最初 12 部核心基础剧本 ID 集合（主剧本馆默认精选精修入口；其余 26 部保留在归档折叠区，零删档零新增）。
+    public static let coreScenarioIds: Set<String> = Set(officialScenarios.map(\.id))
+
+    /// 主剧本馆精选：最初 12 部基础历史剧本（若存在同名外部覆写则透明替换）。
+    public static var coreScenarios: [HistoricalScenario] {
+        allScenarios.filter { coreScenarioIds.contains($0.id) }
+    }
+
+    /// 折叠归档区：其余扩展历史剧本（26 部内置扩展及额外外部剧本），默认收起以免冲淡主打剧本打磨重心。
+    public static var archivedScenarios: [HistoricalScenario] {
+        allScenarios.filter { !coreScenarioIds.contains($0.id) }
+    }
+
     /// 全部可玩历史剧本：12 部核心 GIS 精绘剧本 + 4 部 v22 + 9 部 v23 + 13 部 v39 史诗剧本（共 38 部内置）+ 热更外部剧本。
     public static var allScenarios: [HistoricalScenario] {
         externalScenariosLock.lock()

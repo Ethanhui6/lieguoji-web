@@ -948,6 +948,28 @@ extension NativeEngine {
                 let gBonus = grp?.totalBonusPct ?? 0
                 let gComp = grp?.composition ?? ""
                 let nViewSig = appTechActive ? (nationViewSig[nid] ?? 0) : 0
+                @inline(__always) func syncArmyAIDebug(_ target: inout GameState.Army) {
+                    guard appTechActive else { return }
+                    if !r.armyAutonomy.isNull {
+                        let aRow = r.armyAutonomy.armies[id]
+                        if !aRow.isNull {
+                            let stTag = aRow.optFieldString("aiStateTag")
+                            target.aiStateLabel = (stTag?.isEmpty == false) ? stTag : nil
+                            if let tx = aRow.optFieldNumber("aiTargetX"), let ty = aRow.optFieldNumber("aiTargetY"), tx.isFinite && ty.isFinite {
+                                target.aiTargetX = Float(tx / safeScale)
+                                target.aiTargetY = Float(ty / safeScale)
+                                target.aiLineKind = aRow.aiLineKind.safeOptionalInt ?? 1
+                            } else {
+                                target.aiTargetX = nil; target.aiTargetY = nil; target.aiLineKind = nil
+                            }
+                        } else {
+                            target.aiStateLabel = nil; target.aiTargetX = nil; target.aiTargetY = nil; target.aiLineKind = nil
+                        }
+                    } else {
+                        target.aiStateLabel = nil; target.aiTargetX = nil; target.aiTargetY = nil; target.aiLineKind = nil
+                    }
+                    target.aiTalent = Int(AIProfile.evaluate(r, nationId: nid, soa: stateSoA).militaryTalent.rounded())
+                }
                 if var hit = prevHit {
                     let hk = hit.key
                     let intsMatch = hk.travelId == travelObjId && hk.cell == v.cell && hk.packedStatic == packedStatic
@@ -963,6 +985,8 @@ extension NativeEngine {
                         if hit.row.troops == safeTroops && hit.row.full == fullVal
                             && hit.row.supplies == safeSupplies && hit.row.morale == safeMorale
                             && (!appTechActive || hit.rawSupplyLow == rawLow) {
+                            syncArmyAIDebug(&hit.row)
+                            armyViewCache[id] = hit
                             armyPoint.append(hit.point)
                             return hit.row
                         }
@@ -976,6 +1000,7 @@ extension NativeEngine {
                             if !slim && hit.row.province >= 0 && hit.row.seaSupplyCut != true && nationIdxVal >= 0 {
                                 hit.row.supplyState = (rawLow ? ArmyTactics.SupplyState.strained : ArmyTactics.SupplyState.full).rawValue
                             }
+                            syncArmyAIDebug(&hit.row)
                         }
                         hit.rawSupplyLow = rawLow
                         armyViewCache[id] = hit

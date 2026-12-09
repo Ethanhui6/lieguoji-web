@@ -1065,12 +1065,21 @@ public enum Naval {
             if let t = order.targetId.optionalString, r.portControl.ports[t].isNull || !portTarget(r.portControl.ports[t], nation, enemy) { clearOrderField("targetId") }
             if order.lastWar.asBool && !atWarNow {
                 setOrderBool("active", false); clearOrderField("targetId"); clearOrderField("forwardBaseId")
-                row.nextTick = JS(now); row.stateLockUntilTick = JS(now); row.activeGoalKind = .null; row.activeScore = JS(0)
+                row.nextTick = JS(now)
+                if appNavalGlobal {
+                    row.stateLockUntilTick = JS(now); row.activeGoalKind = .null; row.activeScore = JS(0)
+                }
             }
             setOrderBool("lastWar", atWarNow)
-            guard let actual else { note("lost", "舰队已经损失，保留部署历史。"); row.assignedPortId = .null; row.assignedCell = .null; setOrderBool("active", false); clearOrderField("targetId"); continue }
+            guard let actual else {
+                note("lost", "舰队已经损失，保留部署历史。"); row.assignedPortId = .null
+                if appNavalGlobal { row.assignedCell = .null }
+                setOrderBool("active", false); clearOrderField("targetId"); continue
+            }
             if manualFleetsSet.contains(id) || !fl.patrol.asBool {
-                row.assignedPortId = .null; row.assignedCell = .null; setOrderBool("active", false); clearOrderField("targetId"); note("manual", "保留玩家军令；恢复自主指挥后再重新评估。"); continue
+                row.assignedPortId = .null
+                if appNavalGlobal { row.assignedCell = .null }
+                setOrderBool("active", false); clearOrderField("targetId"); note("manual", "保留玩家军令；恢复自主指挥后再重新评估。"); continue
             }
             if view.held.contains(fleetKey(id)) || (r.maritime.retreating[id].optionalNumber ?? -.infinity) > now { note("busy", "实际海战或撤离尚未结束，保留当前航向。"); continue }
             let moving = r.fleetPositions.records[id].status.asString == "moving", component = sea.component(actual.face)
@@ -1157,7 +1166,8 @@ public enum Naval {
             }
             if moving {
                 issue(r, id, .halt)
-                row.assignedPortId = .null; row.assignedCell = .null; row.activeGoalKind = .null; row.activeScore = JS(0)
+                row.assignedPortId = .null
+                if appNaval { row.assignedCell = .null; row.activeGoalKind = .null; row.activeScore = JS(0) }
                 clearOrderField("targetId")
             }
             func atAnchor(_ p: Port) -> Bool {

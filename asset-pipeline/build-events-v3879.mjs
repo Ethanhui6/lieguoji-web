@@ -31,6 +31,7 @@ export function parseScenarioNationSets() {
     path.join(CONTENT_DIR, 'HistoricalScenarios.swift'),
     path.join(CONTENT_DIR, 'HistoricalScenariosExpansionV22.swift'),
     path.join(CONTENT_DIR, 'HistoricalScenariosExpansionV23.swift'),
+    path.join(CONTENT_DIR, 'HistoricalScenariosExpansionV39.swift'),
   ];
   const map = new Map();
   for (const f of files) {

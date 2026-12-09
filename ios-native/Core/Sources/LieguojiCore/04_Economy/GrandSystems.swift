@@ -772,7 +772,7 @@ public enum GrandSystems {
         case ("mightyArmy", .antiquity), ("mightyArmy", .medieval): return "虎狼之师"
         case ("seaDominion", .gunpowder): return "远洋拓海"
         case ("seaDominion", .ww1), ("seaDominion", .ww2), ("seaDominion", .modern): return "远洋制海"
-        case ("regionalSupremacy", .antiquity), ("regionalSupremacy", .medieval) where isChina: return "问鼎中原"
+        case ("regionalSupremacy", .antiquity) where isChina, ("regionalSupremacy", .medieval) where isChina: return "问鼎中原"
         case ("regionalSupremacy", .ww2), ("regionalSupremacy", .ww1): return "列强争锋"
         default: return base.title
         }

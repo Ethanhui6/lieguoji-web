@@ -554,7 +554,7 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
             let desertRate: Double
             switch stage {
             case 1:
-                supDrop = 4.0 * cushion; morDrop = 2.4 * cushion; desertRate = 0.0
+                supDrop = 3.5 * cushion; morDrop = 2.2 * cushion; desertRate = 0.0
             case 2:
                 supDrop = 6.5 * cushion; morDrop = 4.2 * cushion; desertRate = 0.015 * cushion
             case 3:

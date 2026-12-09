@@ -172,7 +172,7 @@ public enum Rebellion {
         if !pastCalmPeriod(r) || d > 30 || !superSuperPower(r, id) || !canAllowNew(r, s, id) { return }
         let capital = capitalProvince(r, id)
         let owned = r.upperCombat.nations[id].provinceOrder.asArray.map(\.asString).filter { pid in r.world.provinces.asArray.first { $0.id.asString == pid }?.controller.asString == id }
-        var list = owned.filter { d > 13 ? !isCore(r, $0, id) && !provinceAtWar(r, $0) : !provinceAtWar(r, $0) && $0 != capital }
+        let list = owned.filter { d > 13 ? !isCore(r, $0, id) && !provinceAtWar(r, $0) : !provinceAtWar(r, $0) && $0 != capital }
         if mode == "historical" {
             // v38.5.4 近现代史实剧本严禁大国衰落随机裂出杂牌政权；古代史实剧本仅在 4 年后国运跌破 10 时才允许崩溃
             if !r.regimes.isNull && HistoricalEra.current(r).isModernEra { return }

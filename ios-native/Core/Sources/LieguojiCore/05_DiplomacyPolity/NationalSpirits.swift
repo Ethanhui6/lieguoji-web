@@ -1041,8 +1041,8 @@ public enum NationalSpirits {
             supplyDrainMult: 0.72,
             manpowerMult: 1.38,
             taxMult: 1.24,
-            mobilizationSpeedMult: 1.28,
-            surrenderResistPct: 35
+            surrenderResistPct: 35,
+            mobilizationSpeedMult: 1.28
         ),
         Spec(
             id: "spirit_tang_xuanjia_cavalry",
@@ -1067,8 +1067,8 @@ public enum NationalSpirits {
             defensePct: -16,
             manpowerMult: 0.72,
             taxMult: 0.78,
-            unrestDelta: 6,
-            surrenderResistPct: -25
+            surrenderResistPct: -25,
+            unrestDelta: 6
         ),
         Spec(
             id: "spirit_mongol_tumen_horde",
@@ -1080,8 +1080,8 @@ public enum NationalSpirits {
             speedMult: 1.36,
             siegeMult: 1.40,
             supplyDrainMult: 0.74,
-            attritionMult: 0.68,
-            moraleRecoveryDelta: 2.5
+            moraleRecoveryDelta: 2.5,
+            attritionMult: 0.68
         ),
         Spec(
             id: "spirit_southern_song_river_forts",
@@ -1092,8 +1092,8 @@ public enum NationalSpirits {
             defensePct: 34,
             fortResistMult: 1.65,
             navalPct: 22,
-            garrisonDefensePct: 28,
-            surrenderResistPct: 45
+            surrenderResistPct: 45,
+            garrisonDefensePct: 28
         ),
         Spec(
             id: "spirit_hongwu_peasant_uprising",
@@ -1117,10 +1117,10 @@ public enum NationalSpirits {
             description: "至正钞滥发引发恶性通胀，治河民变席卷江淮，朝廷军政失灵。",
             attackPct: -16,
             defensePct: -18,
-            taxMult: 0.70,
             manpowerMult: 0.76,
-            unrestDelta: 7,
-            surrenderResistPct: -30
+            taxMult: 0.70,
+            surrenderResistPct: -30,
+            unrestDelta: 7
         ),
         Spec(
             id: "spirit_manchu_eight_banners",
@@ -1131,8 +1131,8 @@ public enum NationalSpirits {
             attackPct: 30,
             speedMult: 1.24,
             siegeMult: 1.26,
-            mobilizationSpeedMult: 1.32,
-            moraleRecoveryDelta: 2.0
+            moraleRecoveryDelta: 2.0,
+            mobilizationSpeedMult: 1.32
         ),
         Spec(
             id: "spirit_late_ming_double_front",
@@ -1143,8 +1143,8 @@ public enum NationalSpirits {
             description: "关外后金铁骑与中原流寇夹击，连年加派三饷令国库枯竭、边镇欠饷哗变。",
             attackPct: -10,
             defensePct: -8,
-            taxMult: 0.76,
             supplyDrainMult: 1.22,
+            taxMult: 0.76,
             unrestDelta: 6
         ),
         Spec(
@@ -1189,8 +1189,8 @@ public enum NationalSpirits {
             category: .economy,
             description: "贯通丝路与印度洋的金融贸易网络与数学天文典籍，滋养强盛帝国税赋与学术。",
             taxMult: 1.26,
-            tradeIncomeMult: 1.34,
             researchMult: 1.28,
+            tradeIncomeMult: 1.34,
             stabilityMonthlyDelta: 0.5
         ),
         Spec(
@@ -1213,9 +1213,9 @@ public enum NationalSpirits {
             category: .political,
             description: "神圣罗马皇帝正统与遍布欧陆的联姻网络，赋予以势压人的外交筹码与帝国财政。",
             defensePct: 14,
+            manpowerMult: 1.18,
             taxMult: 1.18,
-            diplomacyWeightPct: 28,
-            manpowerMult: 1.18
+            diplomacyWeightPct: 28
         ),
         Spec(
             id: "spirit_prussian_iron_discipline",
@@ -1237,10 +1237,10 @@ public enum NationalSpirits {
             category: .military,
             description: "战列舰队掌控全球海峡与殖民航道，海外贸易源源不断资助欧陆反法/反霸同盟。",
             navalPct: 38,
-            navalSpeedMult: 1.22,
-            tradeIncomeMult: 1.40,
             taxMult: 1.22,
-            diplomacyWeightPct: 18
+            tradeIncomeMult: 1.40,
+            diplomacyWeightPct: 18,
+            navalSpeedMult: 1.22
         ),
         Spec(
             id: "spirit_bourbon_continental_hegemony",
@@ -1250,8 +1250,8 @@ public enum NationalSpirits {
             description: "欧洲人口最众的王权强国，炮兵要塞工兵体系冠绝西欧。",
             attackPct: 16,
             defensePct: 14,
-            manpowerMult: 1.26,
             siegeMult: 1.24,
+            manpowerMult: 1.26,
             diplomacyWeightPct: 16
         ),
         Spec(
@@ -1262,8 +1262,8 @@ public enum NationalSpirits {
             description: "直属苏丹的常备火枪精锐与重型攻城铜炮，横跨欧亚非三洲要冲。",
             attackPct: 22,
             siegeMult: 1.42,
-            manpowerMult: 1.24,
-            navalPct: 16
+            navalPct: 16,
+            manpowerMult: 1.24
         ),
         Spec(
             id: "spirit_victorian_workshop_of_world",
@@ -1271,11 +1271,11 @@ public enum NationalSpirits {
             badge: "蒸",
             category: .economy,
             description: "工业革命领跑全球，钢铁造船、铁路网与殖民地金融体系支撑全球投放能力。",
+            navalPct: 34,
             icMult: 1.42,
             taxMult: 1.32,
-            tradeIncomeMult: 1.45,
-            navalPct: 34,
             researchMult: 1.28,
+            tradeIncomeMult: 1.45,
             buildCostMult: 0.82
         ),
         Spec(
@@ -1288,8 +1288,8 @@ public enum NationalSpirits {
             attackPct: -22,
             defensePct: -14,
             navalPct: -32,
-            researchMult: 0.72,
             icMult: 0.80,
+            researchMult: 0.72,
             unrestDelta: 4
         ),
         Spec(
@@ -1298,9 +1298,9 @@ public enum NationalSpirits {
             badge: "新",
             category: .economy,
             description: "殖产兴业、兴建船坞铁路与新式陆海军校，数十年间跃升东亚工业强权。",
+            navalPct: 22,
             icMult: 1.30,
             researchMult: 1.32,
-            navalPct: 22,
             mobilizationSpeedMult: 1.26,
             buildCostMult: 0.86
         ),
@@ -1310,8 +1310,8 @@ public enum NationalSpirits {
             badge: "拓",
             category: .economy,
             description: "源源不断的移民与横贯大陆铁路开发释放惊人人口与工业潜能。",
-            manpowerMult: 1.36,
             icMult: 1.32,
+            manpowerMult: 1.36,
             taxMult: 1.24,
             buildCostMult: 0.84,
             coreCostMult: 0.78
@@ -1323,8 +1323,8 @@ public enum NationalSpirits {
             category: .crisis,
             isNegative: true,
             description: "直皖奉桂滇各系互挖墙脚、倒戈频仍，军饷匮乏而税赋外流。",
-            taxMult: 0.82,
             supplyDrainMult: 1.18,
+            taxMult: 0.82,
             diplomacyWeightPct: -16,
             unrestDelta: 5
         ),
@@ -1370,8 +1370,8 @@ public enum NationalSpirits {
             attackPct: 38,
             speedMult: 1.32,
             siegeMult: 1.40,
-            airAttackPct: 26,
-            supplyDrainMult: 0.82
+            supplyDrainMult: 0.82,
+            airAttackPct: 26
         ),
         Spec(
             id: "spirit_red_army_border_confusion",
@@ -1383,8 +1383,8 @@ public enum NationalSpirits {
             attackPct: -24,
             defensePct: -26,
             speedMult: 0.84,
-            airAttackPct: -25,
-            moraleCap: 68
+            moraleCap: 68,
+            airAttackPct: -25
         ),
         Spec(
             id: "spirit_great_patriotic_awakening",
@@ -1396,8 +1396,8 @@ public enum NationalSpirits {
             defensePct: 26,
             icMult: 1.40,
             manpowerMult: 1.45,
-            attritionMult: 0.55,
-            surrenderResistPct: 60
+            surrenderResistPct: 60,
+            attritionMult: 0.55
         ),
         Spec(
             id: "spirit_kido_butai_carrier_strike",
@@ -1405,11 +1405,11 @@ public enum NationalSpirits {
             badge: "航",
             category: .military,
             description: "六艘主力航母编组集中突击，零式战机与鱼雷机群横扫西太平洋半年无敌手。",
+            attackPct: 22,
+            speedMult: 1.18,
             navalPct: 40,
             navalSpeedMult: 1.24,
-            airAttackPct: 28,
-            attackPct: 22,
-            speedMult: 1.18
+            airAttackPct: 28
         ),
         Spec(
             id: "spirit_island_hopping_amphibious",
@@ -1417,11 +1417,11 @@ public enum NationalSpirits {
             badge: "岛",
             category: .military,
             description: "埃塞克斯级航母群、海军陆战队与海上浮动补给基地协同越岛突击直逼本土。",
-            navalPct: 36,
-            airAttackPct: 30,
             attackPct: 24,
             siegeMult: 1.32,
-            supplyDrainMult: 0.78
+            navalPct: 36,
+            supplyDrainMult: 0.78,
+            airAttackPct: 30
         ),
         Spec(
             id: "spirit_operation_overlord_armada",
@@ -1432,8 +1432,8 @@ public enum NationalSpirits {
             attackPct: 30,
             siegeMult: 1.36,
             navalPct: 34,
-            airAttackPct: 36,
-            supplyDrainMult: 0.76
+            supplyDrainMult: 0.76,
+            airAttackPct: 36
         ),
         Spec(
             id: "spirit_atlantic_wall_fortress",
@@ -1443,10 +1443,10 @@ public enum NationalSpirits {
             description: "精锐装甲预备队与混凝土海岸永备工事依托本土死战不退，然燃料与制空权日渐枯竭。",
             defensePct: 28,
             fortResistMult: 1.55,
-            garrisonDefensePct: 24,
             supplyDrainMult: 1.24,
-            airAttackPct: -18,
-            surrenderResistPct: 50
+            surrenderResistPct: 50,
+            garrisonDefensePct: 24,
+            airAttackPct: -18
         ),
         Spec(
             id: "spirit_pva_winter_night_assault",
@@ -1457,10 +1457,10 @@ public enum NationalSpirits {
             attackPct: 26,
             defensePct: 34,
             speedMult: 1.22,
-            attritionMult: 0.50,
             enemySupplyDrainMult: 1.50,
             moraleRecoveryDelta: 3.5,
-            surrenderResistPct: 55
+            surrenderResistPct: 55,
+            attritionMult: 0.50
         ),
         Spec(
             id: "spirit_un_air_naval_supremacy",
@@ -1471,8 +1471,8 @@ public enum NationalSpirits {
             attackPct: 24,
             siegeMult: 1.44,
             navalPct: 38,
-            airAttackPct: 40,
-            icMult: 1.25
+            icMult: 1.25,
+            airAttackPct: 40
         ),
         Spec(
             id: "spirit_chinese_liberation_momentum",
@@ -1483,8 +1483,8 @@ public enum NationalSpirits {
             attackPct: 30,
             speedMult: 1.24,
             siegeMult: 1.34,
-            manpowerMult: 1.42,
             supplyDrainMult: 0.72,
+            manpowerMult: 1.42,
             moraleRecoveryDelta: 3.2
         ),
         Spec(
@@ -1494,11 +1494,11 @@ public enum NationalSpirits {
             category: .crisis,
             isNegative: true,
             description: "恶性通货膨胀与派系掣肘严重侵蚀前线军饷与民心士气。",
-            taxMult: 0.68,
             supplyDrainMult: 1.28,
+            taxMult: 0.68,
             moraleRecoveryDelta: -2.4,
-            unrestDelta: 7,
-            surrenderResistPct: -22
+            surrenderResistPct: -22,
+            unrestDelta: 7
         ),
         Spec(
             id: "spirit_modern_information_warfare",
@@ -1509,8 +1509,8 @@ public enum NationalSpirits {
             attackPct: 32,
             defensePct: 20,
             speedMult: 1.28,
-            airAttackPct: 36,
             navalPct: 26,
+            airAttackPct: 36,
             spyDefensePct: 25
         ),
         Spec(
@@ -1521,8 +1521,8 @@ public enum NationalSpirits {
             description: "完整工业门类、超级深水港群与新能源芯片生态提供澎湃财政与动员底气。",
             icMult: 1.44,
             taxMult: 1.34,
-            tradeIncomeMult: 1.38,
             researchMult: 1.32,
+            tradeIncomeMult: 1.38,
             buildCostMult: 0.80
         ),
         Spec(
@@ -1533,8 +1533,8 @@ public enum NationalSpirits {
             description: "坐拥广袤油气矿产与粮食腹地，长期制裁或封锁下仍能维持军工与后勤运转。",
             supplyDrainMult: 0.76,
             taxMult: 1.22,
-            attritionMult: 0.72,
-            warExhaustionDecayMult: 1.25
+            warExhaustionDecayMult: 1.25,
+            attritionMult: 0.72
         ),
         Spec(
             id: "spirit_alliance_collective_shield",
@@ -1543,10 +1543,10 @@ public enum NationalSpirits {
             category: .political,
             description: "高度协同的联军防空预警体系与多边外交后盾，威慑任何单边冒险。",
             defensePct: 20,
-            airAttackPct: 20,
             diplomacyWeightPct: 30,
-            spyDefensePct: 20,
-            stabilityMonthlyDelta: 0.4
+            airAttackPct: 20,
+            stabilityMonthlyDelta: 0.4,
+            spyDefensePct: 20
         ),
     ]
 

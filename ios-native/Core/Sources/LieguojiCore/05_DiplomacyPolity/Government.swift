@@ -115,7 +115,6 @@ public enum Government {
         let appMode = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
         // v39.0.8：零字典分配复读持久化 WorldSoA 整型实控州数与法理归属，消灭每帧 3–8 次 560 州字符串分桶！
         let soa = WorldSoA.shared(for: r)
-        let nCount = soa.nationCount
         let pCtrl = soa.provController
         let pLegal = soa.provLegalOwner
         let nProvCnt = soa.nationProvCount

@@ -1474,24 +1474,7 @@ public enum ForceMotion {
                     let pen = min(eraCap, ((deficit - 20.0) / 80.0) * eraCap) * terrainCover
                     airMul = max(0.80, 1.0 - pen)
                 }
-                let weatherMul: Double = {
-                    let m = r.life.isNull ? 6 : (r.life.currentDate.month.safeOptionalInt ?? 6)
-                    let land = provinceIndex >= 0 ? r.terrainContext.provinces[provinceId] : .null
-                    let isMtn = !land.isNull && land.mountain.isTruthy
-                    let isPlat = (Armies.bridge?.graph.plateau.indices.contains(provinceIndex) == true) && (Armies.bridge?.graph.plateau[provinceIndex] == true)
-                    let mainBiome: Int = {
-                        guard !land.isNull, !land.biomes.isNull else { return 4 }
-                        let arr = land.biomes.asArray
-                        var bestI = 4, bestV = -1.0
-                        for i in 0..<arr.count { let v = arr[i].asNumber; if v > bestV { bestV = v; bestI = i } }
-                        return bestI
-                    }()
-                    let mapH = max(1.0, r.world.custom.height.optionalNumber ?? 1000.0)
-                    let latRatio = (soa != nil && provinceIndex >= 0 && provinceIndex < soa!.provCenterY.count)
-                        ? max(0.0, min(1.0, soa!.provCenterY[provinceIndex] / mapH))
-                        : 0.5
-                    return WorldSeason.mudAndSnowMarchMultiplier(month: m, biome: mainBiome, mountain: isMtn, plateau: isPlat, latitudeRatio: latRatio)
-                }()
+                let weatherMul = seasonalWeatherMarchMultiplier(r, provinceId: provinceId, provinceIndex: provinceIndex, soa: soa)
                 eraLogisticsMul = max(0.62, min(1.22, railMul * airMul * weatherMul))
             }
             let nFac = ctx.nationFactor[nationId] ?? (ctx.ruleMarch * appMarch * ctx.eraMechPace)
@@ -1523,7 +1506,8 @@ public enum ForceMotion {
                     && (land.biomes[5].optionalNumber ?? 0) + (land.biomes[6].optionalNumber ?? 0) > 0.45
                 return NuclearWarfare.airInterdictionMarchMultiplier(r, nationId: nationId, enemies: foes, isMountain: isMtn, isForest: isFor)
             }()
-            eraLogisticsMul = max(0.70, min(1.22, railMul * airMul))
+            let weatherMul = seasonalWeatherMarchMultiplier(r, provinceId: provinceId, provinceIndex: provinceIndex, soa: soa)
+            eraLogisticsMul = max(0.62, min(1.22, railMul * airMul * weatherMul))
         }
         let bonusSpd = Regimes.bonus(r, nationId, "speed").flatMap { $0.isFinite ? $0 : nil } ?? 0
         let clampedBonus = max(-35.0, min(40.0, bonusSpd))
@@ -1533,6 +1517,32 @@ public enum ForceMotion {
         let combined = baseMul * (1.0 + clampedBonus / 100.0) * ruleMarch * appMarch * eraMechPace * eraLogisticsMul * doctrineMul * spiritSpeedMul
         guard combined.isFinite else { return 1.0 }
         return max(0.18, min(appUnitSpeedCap, combined))
+    }
+
+    private static func seasonalWeatherMarchMultiplier(_ r: JS, provinceId: String, provinceIndex: Int, soa: WorldSoA?) -> Double {
+        let m = r.life.isNull ? 6 : (r.life.currentDate.month.safeOptionalInt ?? 6)
+        let land = provinceIndex >= 0 ? r.terrainContext.provinces[provinceId] : .null
+        let isMtn = !land.isNull && land.mountain.isTruthy
+        let isPlat = (Armies.bridge?.graph.plateau.indices.contains(provinceIndex) == true) && (Armies.bridge?.graph.plateau[provinceIndex] == true)
+        let mainBiome: Int = {
+            guard !land.isNull, !land.biomes.isNull else { return 4 }
+            let arr = land.biomes.asArray
+            var bestI = 4, bestV = -1.0
+            for i in 0..<arr.count { let v = arr[i].asNumber; if v > bestV { bestV = v; bestI = i } }
+            return bestI
+        }()
+        let mapH = max(1.0, r.world.custom.height.optionalNumber ?? 1000.0)
+        let latRatio: Double
+        if let soa, provinceIndex >= 0 && provinceIndex < soa.provCenterY.count {
+            latRatio = max(0.0, min(1.0, soa.provCenterY[provinceIndex] / mapH))
+        } else if provinceIndex >= 0 && provinceIndex < r.world.provinces.length {
+            let cy = r.world.provinces[provinceIndex].center.y.asNumber
+            let rawY = cy.isFinite ? cy : 0.0
+            latRatio = max(0.0, min(1.0, rawY / mapH))
+        } else {
+            latRatio = 0.5
+        }
+        return WorldSeason.mudAndSnowMarchMultiplier(month: m, biome: mainBiome, mountain: isMtn, plateau: isPlat, latitudeRatio: latRatio)
     }
 
     /// actualForceSpeed47 for an army: native Army.GetSpeed (nativeArmyMovementSpeed) per tick, in map units.

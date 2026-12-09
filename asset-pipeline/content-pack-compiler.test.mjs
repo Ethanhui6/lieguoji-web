@@ -45,7 +45,7 @@ test('bundled official historical_events_v1.lgcp and historical_roster_v1.lgcp d
     assert.equal(decoded.kind, entry.kind);
     if (entry.kind === 'events') {
       assert.equal(decoded.payload.coreEvents.length, 454);
-      assert.equal(decoded.payload.v23Events.length, 96);
+      assert.equal(decoded.payload.v23Events.length, 412);
     } else if (entry.kind === 'roster') {
       assert.equal(Object.keys(decoded.payload.scenarios).length, 38);
       assert.equal(decoded.payload.scenarios.china_1937.length, 19);

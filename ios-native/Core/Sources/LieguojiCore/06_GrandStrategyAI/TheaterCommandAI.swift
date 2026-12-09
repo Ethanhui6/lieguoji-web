@@ -824,7 +824,7 @@ public enum TheaterCommandAI {
 
             let maxAxes = (totalFleets >= 3 && totalShips >= 16) ? 3 : ((totalFleets >= 2 && totalShips >= 10) ? 2 : 1)
             struct TargetCand {
-                let port: Naval.Port
+                let targetPid: String
                 let provIdx: Int
                 let comp: Int
                 let embarkPid: String
@@ -832,11 +832,14 @@ public enum TheaterCommandAI {
                 let seaRatio: Double
                 let enemySeaPow: Double
                 let bridgeheadHeld: Bool
+                let hasPort: Bool
             }
+            let bridge = Armies.bridge
             var cands = [TargetCand]()
+            var seenTargetPids = Set<String>()
             for pt in sea.ports {
                 let comp = sea.component(pt.node)
-                guard let embarks = embarkByComp[comp], let firstEmbark = embarks.first,
+                guard let embarks = embarkByComp[comp], !embarks.isEmpty,
                       let pi = soa.provIndex[pt.provinceId], pi < provinces.count else { continue }
                 let pr = provinces[pi]
                 let ctrl = pr.fieldString("controller")
@@ -844,6 +847,12 @@ public enum TheaterCommandAI {
                 let table = powerByComp[comp] ?? [:]
                 let myPow = table[nid] ?? 0
                 guard myPow > 0 else { continue }
+                // 选距离目标最近的未封锁出发港（不再盲选 embarks.first！）
+                let bestEmbark = embarks.min { a, b in
+                    let da = jsHypot(a.center.x - pt.center.x, a.center.y - pt.center.y)
+                    let db = jsHypot(b.center.x - pt.center.x, b.center.y - pt.center.y)
+                    return da != db ? da < db : Collate.less(a.provinceId, b.provinceId)
+                } ?? embarks[0]
                 var foePow = 0.0
                 for (fn, fv) in table where enemies.contains(fn) { foePow += fv }
                 let ratio = (myPow + foePow) > 0 ? (myPow / (myPow + foePow)) : 0
@@ -863,15 +872,61 @@ public enum TheaterCommandAI {
                     isCapital: isCap,
                     portAlreadyHeldByAttacker: held
                 )
+                seenTargetPids.insert(pt.provinceId)
                 cands.append(TargetCand(
-                    port: pt, provIdx: pi, comp: comp, embarkPid: firstEmbark.provinceId,
-                    score: sc, seaRatio: ratio, enemySeaPow: foePow, bridgeheadHeld: held
+                    targetPid: pt.provinceId, provIdx: pi, comp: comp, embarkPid: bestEmbark.provinceId,
+                    score: sc, seaRatio: ratio, enemySeaPow: foePow, bridgeheadHeld: held, hasPort: true
                 ))
+            }
+            // v39.1.9：同步扫描同海域「无港沿海敌岛」（例如岛屿 39），彻底修复岛屿 8 舰船与陆军对邻近无港敌岛视而不见！
+            if let bridge {
+                for pi in 0..<provinces.count {
+                    let pr = provinces[pi]
+                    let pid = pr.fieldString("id")
+                    guard !seenTargetPids.contains(pid) else { continue }
+                    let ctrl = pr.fieldString("controller")
+                    guard enemies.contains(ctrl) else { continue }
+                    for (comp, embarks) in embarkByComp where !embarks.isEmpty {
+                        guard PortSlotSystem.isProvinceCoastal(provinceIndex: pi, seaComponent: comp, bridge: bridge, sea: sea) else { continue }
+                        let table = powerByComp[comp] ?? [:]
+                        let myPow = table[nid] ?? 0
+                        guard myPow > 0 else { continue }
+                        let px = pr.center.x.asNumber, py = pr.center.y.asNumber
+                        let bestEmbark = embarks.min { a, b in
+                            let da = jsHypot(a.center.x - px, a.center.y - py)
+                            let db = jsHypot(b.center.x - px, b.center.y - py)
+                            return da != db ? da < db : Collate.less(a.provinceId, b.provinceId)
+                        } ?? embarks[0]
+                        var foePow = 0.0
+                        for (fn, fv) in table where enemies.contains(fn) { foePow += fv }
+                        let ratio = (myPow + foePow) > 0 ? (myPow / (myPow + foePow)) : 0
+                        let defLv = max(1, pr.defenseLevel.safeOptionalInt ?? 1)
+                        let isCap = capitalProvs.contains(pid)
+                        var foeTroops = 0.0
+                        if let tally = troopsByProv[pid] {
+                            for (tn, tv) in tally where enemies.contains(tn) { foeTroops += tv }
+                        }
+                        let distBonus = max(0.0, 26.0 - jsHypot(bestEmbark.center.x - px, bestEmbark.center.y - py) * 0.06)
+                        let sc = scoreAmphibiousPortTarget(
+                            name: pr.name.asString,
+                            enemyTroops: foeTroops,
+                            defenseLevel: defLv,
+                            isCapital: isCap,
+                            portAlreadyHeldByAttacker: false
+                        ) * 0.92 + distBonus
+                        seenTargetPids.insert(pid)
+                        cands.append(TargetCand(
+                            targetPid: pid, provIdx: pi, comp: comp, embarkPid: bestEmbark.provinceId,
+                            score: sc, seaRatio: ratio, enemySeaPow: foePow, bridgeheadHeld: false, hasPort: false
+                        ))
+                        break
+                    }
+                }
             }
             guard !cands.isEmpty else { continue }
             cands.sort { a, b in
                 if abs(a.score - b.score) > 1e-4 { return a.score > b.score }
-                return Collate.less(a.port.provinceId, b.port.provinceId)
+                return Collate.less(a.targetPid, b.targetPid)
             }
             let chosen = Array(cands.prefix(maxAxes))
 
@@ -880,40 +935,48 @@ public enum TheaterCommandAI {
             let homeReserve = max(1, min(3, allMyArmies.count / 3))
             let seaCap = max(0, MaritimeWarfare.seaTransportCapacity(r, nation: nid))
             var inUse = MaritimeWarfare.activeSeaTransports(r, nation: nid)
+            let minExpTroops = AIConfig.current.autoMerge.minExpeditionaryArmyTroops
             var available = allMyArmies.filter { v in
                 guard let pr = v.province else { return false }
                 let aid = v.army.fieldString("id")
                 let st = v.army.fieldString("status")
                 if st == "fighting" || st == "retreating" || manualSet.contains(aid) { return false }
-                if v.army.troops.asNumber < 1800 { return false }
+                if v.army.troops.asNumber < minExpTroops { return false }
                 let ctrl = pr.fieldString("controller")
                 guard ctrl == nid || soa.hasAccess(nid, ctrl) else { return false }
                 // 跳过已在执行有效两栖战役军令的部队
                 let co = r.regimes.campaignOrders[aid]
-                if !co.isNull && co.amphibious.isTruthy && (day - (co.day.safeOptionalInt ?? -999)) <= 18 { return false }
+                if !co.isNull && co.amphibious.isTruthy && (co.untilDay.safeOptionalInt ?? 0) >= day { return false }
                 return true
             }
             available.sort { a, b in a.army.troops.asNumber > b.army.troops.asNumber }
             var usableCount = max(0, available.count - homeReserve)
+            let prof = AIProfile.evaluate(r, nationId: nid, soa: soa)
 
             let opArr = JS.array()
             for tgt in chosen {
-                // Phase 2: 始终为每条登陆轴线推送高优先级海军护航与岸轰请求
+                // Phase 2: 始终为每条登陆轴线推送高优先级海军护航与岸轰请求（包含无港敌岛）
                 Naval.enqueueEscortRequest(
                     r,
                     nation: nid,
                     embarkProvId: tgt.embarkPid,
-                    targetProvId: tgt.port.provinceId,
+                    targetProvId: tgt.targetPid,
                     seaComp: tgt.comp,
                     priority: tgt.bridgeheadHeld ? 4 : 3
                 )
-                let ready = tgt.seaRatio >= 0.60 || tgt.enemySeaPow < 1.5
+                // 高协同国家严守制海权≥60%才起航；低协同国家可能直接冒险发船
+                let requiredRatio = prof.requiresStrictEscort ? 0.60 : (prof.isLooseCoordination ? 0.25 : 0.45)
+                let ready = tgt.seaRatio >= requiredRatio || tgt.enemySeaPow < 1.5
                 var phase = ready ? (tgt.bridgeheadHeld ? "reinforcing" : "launching") : "securing_sea"
                 var launchedArmyId = ""
                 if ready && usableCount > 0 && inUse < seaCap, let pick = available.first {
                     let aid = pick.army.fieldString("id")
+                    // v39.1.9 修复致命字段名不匹配：同时写入 targetId / untilDay / role（与 ArmyOrders 读取契约完全一致！）
                     let co = JS.object()
-                    co.target = JS(tgt.port.provinceId)
+                    co.targetId = JS(tgt.targetPid)
+                    co.target = JS(tgt.targetPid)
+                    co.untilDay = JS(day + 24)
+                    co.role = JS("assault")
                     co.amphibious = JS(true)
                     co.day = JS(day)
                     r.regimes.campaignOrders[aid] = co
@@ -928,7 +991,7 @@ public enum TheaterCommandAI {
                     }
                 }
                 let op = JS.object()
-                op.targetPid = JS(tgt.port.provinceId)
+                op.targetPid = JS(tgt.targetPid)
                 op.phase = JS(phase)
                 op.seaControl = JS((tgt.seaRatio * 100.0).rounded() / 100.0)
                 op.bridgehead = JS(tgt.bridgeheadHeld)

@@ -27,6 +27,7 @@ public enum Naval {
         shoreCache = nil
         lastFleetPathCache = nil
         seaPathCache = nil
+        PortSlotSystem.clearCache()
     }
     /// harborCells46 from the harbour layout of the run.
     static func harborCells(_ r: JS) -> [String: Set<Int>] {
@@ -674,7 +675,11 @@ public enum Naval {
     }
 
     // MARK: Fleet commands (fleet-commands47)
-    enum Command { case halt; case sail(port: String) }
+    enum Command {
+        case halt
+        case sail(port: String)
+        case sailCell(cell: Int, point: TravelPoint, portId: String?, label: String)
+    }
     struct Resolved { let fleet: JS; let travel: JS; let points: [TravelPoint]; let portId: String?; let name: String }
     static func remainingPoints(_ t: ArmyTravel, _ g: TravelGraph) -> [TravelPoint] {
         var points = [g.location(t).point]
@@ -744,29 +749,72 @@ public enum Naval {
             t.status = JS(pathNodes.count == 1 && jsHypot(at.point.x - destination.x, at.point.y - destination.y) == 0 ? "arrived" : "moving")
             let name = (r.world.cities.asArray.first { $0.provinceId.asString == port.provinceId }?.name.asString ?? land.name.asString) + "港"
             return .success(Resolved(fleet: fl, travel: t, points: remainingPoints(bridge.travel(t), g), portId: port.id, name: name))
+        case .sailCell(let cell, let destination, let portId, let label):
+            guard g.isSea(cell) else { return .failure(.init(reason: "舰队目标必须位于真实海面。")) }
+            if current.status == .moving && current.destination != nil && current.nodes.last == cell && jsHypot(current.destination!.x - destination.x, current.destination!.y - destination.y) <= 0.5 {
+                return .failure(.init(reason: "舰队正在前往这个水域槽位。"))
+            }
+            if (current.status == .arrived || current.status == .halted) && at.cell == cell && jsHypot(at.point.x - destination.x, at.point.y - destination.y) <= 1.0 {
+                return .failure(.init(reason: "舰队已经抵达这个水域槽位。"))
+            }
+            let useAStar = !r.regimes.isNull && r.regimes.enabled.isTruthy
+            let nowTick = r.clock.tick.asNumber
+            let cacheTag = "cell:\(cell)|\(portId ?? "")"
+            let pathNodes: [Int]
+            if useAStar, let cached = lastFleetPathCache, cached.world.ref === r, cached.tick == nowTick, cached.fleetId == id, cached.portId == cacheTag {
+                pathNodes = cached.nodes
+            } else if useAStar {
+                guard let cachedNodes = cachedSeaPath(bridge, from: at.cell, to: cell) else { return .failure(.init(reason: "当前海域与目标水域之间没有相连的水路。")) }
+                pathNodes = cachedNodes
+            } else {
+                guard let path = g.path(from: at.cell, to: cell, allowSea: true, canEnterProvince: { _ in false }, aStar: false) else { return .failure(.init(reason: "当前海域与目标水域之间没有相连的水路。")) }
+                pathNodes = path.nodes
+            }
+            let t = JS.object()
+            t.version = JS(2); t.armyId = JS(id); t.origin = ForceBridge.json(at.point); t.destination = ForceBridge.json(destination)
+            t.nodes = .array(pathNodes.map { JS(Int(g.ids[$0])) }); t.leg = JS(0); t.offset = JS(0); t.crossed = JS(false)
+            t.status = JS(pathNodes.count == 1 && jsHypot(at.point.x - destination.x, at.point.y - destination.y) <= 0.5 ? "arrived" : "moving")
+            return .success(Resolved(fleet: fl, travel: t, points: remainingPoints(bridge.travel(t), g), portId: portId, name: label))
         }
     }
-    /// previewFleetCommand47: validity and actual route length（v13.0.0 App 模式下零 JS 分配直测并缓存路径供 issue() 零重算复用！）.
+    /// previewFleetCommand47: validity and actual route length（v13.0.0/v39.1.9 App 模式下零 JS 分配直测并缓存路径供 issue() 零重算复用！）.
     static func preview(_ r: JS, _ id: String, _ action: Command, heldOverride: Set<String>? = nil, landById: [String: JS]? = nil) -> (valid: Bool, distance: Double) {
-        if !r.regimes.isNull && r.regimes.enabled.isTruthy, case .sail(let portId) = action, let bridge = Armies.bridge, let sea {
+        if !r.regimes.isNull && r.regimes.enabled.isTruthy, let bridge = Armies.bridge, let sea {
             let g = bridge.graph
-            guard let fl = fleets(r).first(where: { $0.id.asString == id && $0.status.asString != "lost" }), fl.crew.asNumber > 0 else { return (false, 0) }
-            if let held = heldOverride, held.contains(fleetKey(id)) { return (false, 0) }
-            if (r.maritime.retreating[id].optionalNumber ?? -.infinity) > r.clock.tick.asNumber { return (false, 0) }
-            guard let port = sea.ports.first(where: { $0.id == portId }) else { return (false, 0) }
-            let cellId = port.node * 2 + 1
-            guard let cell = g.cell(id: cellId), g.isSea(cell) else { return (false, 0) }
-            guard let land = landById?[port.provinceId] ?? r.world.provinces.asArray.first(where: { $0.id.asString == port.provinceId }) else { return (false, 0) }
-            let nation = fl.nationId.asString
-            if !RunWindow.access(r, nation, land.controller.asString) && !atWar(r, nation, land.controller.asString) { return (false, 0) }
-            let record = r.fleetPositions.records[id], current = bridge.travel(record), at = g.location(current)
-            let destination = port.center
-            if current.status == .moving && current.destination != nil && current.nodes.last == cell && current.destination == destination { return (false, 0) }
-            if (current.status == .arrived || current.status == .halted) && at.cell == cell && at.point == destination { return (false, 0) }
-            guard let pathNodes = cachedSeaPath(bridge, from: at.cell, to: cell) else { return (false, 0) }
-            let dist = pathDistance(g, startPoint: at.point, destination: destination, nodes: pathNodes)
-            lastFleetPathCache = (WeakBox(r), r.clock.tick.asNumber, id, portId, pathNodes, dist)
-            return (true, dist)
+            switch action {
+            case .sail(let portId):
+                guard let fl = fleets(r).first(where: { $0.id.asString == id && $0.status.asString != "lost" }), fl.crew.asNumber > 0 else { return (false, 0) }
+                if let held = heldOverride, held.contains(fleetKey(id)) { return (false, 0) }
+                if (r.maritime.retreating[id].optionalNumber ?? -.infinity) > r.clock.tick.asNumber { return (false, 0) }
+                guard let port = sea.ports.first(where: { $0.id == portId }) else { return (false, 0) }
+                let cellId = port.node * 2 + 1
+                guard let cell = g.cell(id: cellId), g.isSea(cell) else { return (false, 0) }
+                guard let land = landById?[port.provinceId] ?? r.world.provinces.asArray.first(where: { $0.id.asString == port.provinceId }) else { return (false, 0) }
+                let nation = fl.nationId.asString
+                if !RunWindow.access(r, nation, land.controller.asString) && !atWar(r, nation, land.controller.asString) { return (false, 0) }
+                let record = r.fleetPositions.records[id], current = bridge.travel(record), at = g.location(current)
+                let destination = port.center
+                if current.status == .moving && current.destination != nil && current.nodes.last == cell && current.destination == destination { return (false, 0) }
+                if (current.status == .arrived || current.status == .halted) && at.cell == cell && at.point == destination { return (false, 0) }
+                guard let pathNodes = cachedSeaPath(bridge, from: at.cell, to: cell) else { return (false, 0) }
+                let dist = pathDistance(g, startPoint: at.point, destination: destination, nodes: pathNodes)
+                lastFleetPathCache = (WeakBox(r), r.clock.tick.asNumber, id, portId, pathNodes, dist)
+                return (true, dist)
+            case .sailCell(let cell, let destination, let portId, _):
+                guard g.isSea(cell) else { return (false, 0) }
+                guard let fl = fleets(r).first(where: { $0.id.asString == id && $0.status.asString != "lost" }), fl.crew.asNumber > 0 else { return (false, 0) }
+                if let held = heldOverride, held.contains(fleetKey(id)) { return (false, 0) }
+                if (r.maritime.retreating[id].optionalNumber ?? -.infinity) > r.clock.tick.asNumber { return (false, 0) }
+                let record = r.fleetPositions.records[id], current = bridge.travel(record), at = g.location(current)
+                if current.status == .moving && current.destination != nil && current.nodes.last == cell && jsHypot(current.destination!.x - destination.x, current.destination!.y - destination.y) <= 0.5 { return (false, 0) }
+                if (current.status == .arrived || current.status == .halted) && at.cell == cell && jsHypot(at.point.x - destination.x, at.point.y - destination.y) <= 1.0 { return (false, 0) }
+                guard let pathNodes = cachedSeaPath(bridge, from: at.cell, to: cell) else { return (false, 0) }
+                let dist = pathDistance(g, startPoint: at.point, destination: destination, nodes: pathNodes)
+                lastFleetPathCache = (WeakBox(r), r.clock.tick.asNumber, id, "cell:\(cell)|\(portId ?? "")", pathNodes, dist)
+                return (true, dist)
+            case .halt:
+                break
+            }
         }
         guard case .success(let v) = resolve(r, id, action, heldOverride: heldOverride, landById: landById) else { return (false, 0) }
         var d = 0.0; for i in 1..<max(1, v.points.count) { d = d + jsHypot(v.points[i].x - v.points[i - 1].x, v.points[i].y - v.points[i - 1].y) }
@@ -978,10 +1026,32 @@ public enum Naval {
             }
         }
         var escortDispatchCursor = [String: Int]()
+        let mapScale = r.scale.optionalNumber ?? 1.0
+        let provIdxByIdGlobal = appNavalGlobal ? RunWindow.provinceIndexById(r) : [:]
+        var occupiedSlotCells = Set<Int>()
+        if appNavalGlobal {
+            for vf in view.fleets {
+                occupiedSlotCells.insert(vf.cell)
+                let fid = vf.fleet.id.asString
+                if let ac = s.fleets[fid].assignedCell.safeOptionalInt, ac >= 0 {
+                    occupiedSlotCells.insert(ac)
+                }
+            }
+        }
         for fl in all {
             let id = fl.id.asString, nation = fl.nationId.asString, row = s.fleets[id], order = r.portControl.fleets[id]
             let enemy = { (x: String) in atWar(r, nation, x) }, atWarNow = war(nation), actual = actualById[id]
             func note(_ d: String, _ reason: String) { row.decision = JS(d); row.reason = JS(reason) }
+            func markDebug(_ stateTag: String, _ roleTag: String, _ tx: Double?, _ ty: Double?, _ lineKind: Int) {
+                guard appNavalGlobal else { return }
+                row.aiStateTag = JS(stateTag)
+                row.aiRoleTag = JS(roleTag)
+                if let tx, let ty, tx.isFinite, ty.isFinite {
+                    row.aiTargetX = JS(tx); row.aiTargetY = JS(ty); row.aiLineKind = JS(lineKind)
+                } else {
+                    row.aiTargetX = .null; row.aiTargetY = .null; row.aiLineKind = JS(0)
+                }
+            }
             func setOrderBool(_ k: String, _ v: Bool) {
                 if order[k].isNull || order[k].asBool != v { order[k] = JS(v); portControlDirty = true }
             }
@@ -993,20 +1063,30 @@ public enum Naval {
             }
             if let fb = order.forwardBaseId.optionalString, r.portControl.ports[fb].occupierId.optionalString != nation { clearOrderField("forwardBaseId") }
             if let t = order.targetId.optionalString, r.portControl.ports[t].isNull || !portTarget(r.portControl.ports[t], nation, enemy) { clearOrderField("targetId") }
-            if order.lastWar.asBool && !atWarNow { setOrderBool("active", false); clearOrderField("targetId"); clearOrderField("forwardBaseId"); row.nextTick = JS(now) }
+            if order.lastWar.asBool && !atWarNow {
+                setOrderBool("active", false); clearOrderField("targetId"); clearOrderField("forwardBaseId")
+                row.nextTick = JS(now); row.stateLockUntilTick = JS(now); row.activeGoalKind = .null; row.activeScore = JS(0)
+            }
             setOrderBool("lastWar", atWarNow)
-            guard let actual else { note("lost", "舰队已经损失，保留部署历史。"); row.assignedPortId = .null; setOrderBool("active", false); clearOrderField("targetId"); continue }
+            guard let actual else { note("lost", "舰队已经损失，保留部署历史。"); row.assignedPortId = .null; row.assignedCell = .null; setOrderBool("active", false); clearOrderField("targetId"); continue }
             if manualFleetsSet.contains(id) || !fl.patrol.asBool {
-                row.assignedPortId = .null; setOrderBool("active", false); clearOrderField("targetId"); note("manual", "保留玩家军令；恢复自主指挥后再重新评估。"); continue
+                row.assignedPortId = .null; row.assignedCell = .null; setOrderBool("active", false); clearOrderField("targetId"); note("manual", "保留玩家军令；恢复自主指挥后再重新评估。"); continue
             }
             if view.held.contains(fleetKey(id)) || (r.maritime.retreating[id].optionalNumber ?? -.infinity) > now { note("busy", "实际海战或撤离尚未结束，保留当前航向。"); continue }
             let moving = r.fleetPositions.records[id].status.asString == "moving", component = sea.component(actual.face)
-            let appNaval = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+            let appNaval = appNavalGlobal
+            let aiCfg = appNaval ? AIConfig.current : AIConfig.defaultConfig
+            let prof = appNaval ? AIProfile.evaluate(r, nationId: nation, soa: soa) : nil
             let maxHull = max(100.0, fl.ships.asNumber * 100.0)
             let curHull = r.maritime.hulls[id].optionalNumber ?? maxHull
-            if appNaval {
-                let initMeta = MaritimeWarfare.fleetMeta(r, fleet: fl)
-                if curHull < maxHull * 0.42 && initMeta.mission != .refit && !r.regimes.fleetMeta[id].playerMission.isTruthy {
+            let fleetMetaNow = appNaval ? MaritimeWarfare.fleetMeta(r, fleet: fl) : nil
+            let roleTag: String = {
+                guard let m = fleetMetaNow else { return "战" }
+                if m.mission == .escort || (m.light >= max(2, m.heavy + 1) && m.heavy <= 1) { return "守" }
+                return "战"
+            }()
+            if appNaval, let initMeta = fleetMetaNow, let prof {
+                if curHull < maxHull * prof.retreatThreshold && initMeta.mission != .refit && !r.regimes.fleetMeta[id].playerMission.isTruthy {
                     r.regimes.fleetMeta[id].mission = JS("refit")
                 }
             }
@@ -1019,7 +1099,6 @@ public enum Naval {
             let goal = assigned.flatMap { a in candidates.first { $0.id == a } }
             let goalAttack = goal.map { g in order.targetId.optionalString == g.provinceId && portTarget(r.portControl.ports[g.provinceId], nation, enemy) } ?? false
             let goalHome = goal.map { g in safe.contains { $0.id == g.id } } ?? false
-            // v24.0.0：同海域有我方海港/孤岛大军遭敌舰封锁且我方有实力破封锁时，立刻唤醒在港休眠舰队驰援解围！
             let rescueList = appNaval ? (rescueTargetsByNationComp["\(nation)|\(component)"] ?? []) : []
             let mySeaPower = appNaval ? (friendlyPowerByNationComp["\(nation)|\(component)"] ?? 0) : 0
             let urgentRescue = appNaval && !low && atWarNow && activeMission != .refit && rescueList.contains { tgt in
@@ -1027,16 +1106,122 @@ public enum Naval {
                     || (mySeaPower >= tgt.enemyStrength * 0.90)
             }
             let alreadyOnRescue = goal.map { g in rescueList.contains { $0.port.id == g.id } } ?? false
-            if assigned != nil && !goalAttack && !goalHome || low && row.decision.asString != "resupply" || (urgentRescue && !alreadyOnRescue) { row.nextTick = JS(now) }
-            if now < row.nextTick.asNumber { continue }
-            row.nextTick = JS(now + Double(scheduleTicks))
-            if moving && (alreadyOnRescue || (goalHome && !urgentRescue) || goalAttack && !low || assigned == nil && !low && !urgentRescue) { continue }
-            if let goal, !moving, goalAttack, !low, view.atPort(goal.id).contains(where: { $0.fleet.id.asString == id }) { note("attacking", "已在目标港湾，按实际存在时间争夺海港。"); continue }
-            if moving { issue(r, id, .halt); row.assignedPortId = .null; clearOrderField("targetId") }
-            func atAnchor(_ p: Port) -> Bool { p.node == actual.face && jsHypot(actual.point.x - p.center.x, actual.point.y - p.center.y) <= 1e-8 }
-            func start(_ pid: String, _ d: String, _ reason: String) { issue(r, id, .sail(port: pid)); row.assignedPortId = JS(pid); row.issuedTick = JS(now); note(d, reason) }
+
+            // v39.1.9 根治公海 40 tick「起航→急停→起航」高频抽动死循环：
+            // 识别所有合法在途任务（护航/猎杀/拦截/扼峡/炮击无港敌岛/封锁/返港补给/外环巡逻），
+            // 在冷却期或最小状态锁未满前严禁中途 halt 覆盖；即便冷却到期，新目标也须高出当前评分 ≥25%（迟滞阈值）才允许切换！
+            let activeGoalKind = appNaval ? (row.activeGoalKind.optionalString ?? "") : ""
+            let stateLockUntil = appNaval ? (row.stateLockUntilTick.optionalNumber ?? 0) : 0
+            let curTargetScore = appNaval ? (row.activeScore.optionalNumber ?? 0) : 0
+            let hasValidAppTransit: Bool = {
+                guard appNaval, moving else { return false }
+                switch activeGoalKind {
+                case "rescue": return atWarNow && !low
+                case "escort", "hunt", "intercept", "strait", "coastal_strike", "blockade", "port_attack":
+                    return atWarNow && !low
+                case "resupply":
+                    return low || !atWarNow
+                case "patrol_ring", "staging":
+                    return !low
+                default:
+                    return goalAttack || goalHome
+                }
+            }()
+
+            if appNaval {
+                if (low && activeGoalKind != "resupply") || (urgentRescue && !alreadyOnRescue && activeGoalKind != "rescue") {
+                    row.nextTick = JS(now)
+                    row.stateLockUntilTick = JS(now)
+                }
+                if now < row.nextTick.asNumber { continue }
+                if moving && hasValidAppTransit && !urgentRescue && !(low && activeGoalKind != "resupply") && now < stateLockUntil {
+                    row.nextTick = JS(now + max(60.0, aiCfg.antiJitter.fleetDecisionCooldownTicks * (prof?.decisionIntervalMult ?? 1.0)))
+                    continue
+                }
+            } else {
+                if assigned != nil && !goalAttack && !goalHome || low && row.decision.asString != "resupply" || (urgentRescue && !alreadyOnRescue) { row.nextTick = JS(now) }
+                if now < row.nextTick.asNumber { continue }
+            }
+
+            let decisionGap = appNaval
+                ? max(60.0, (aiCfg.antiJitter.fleetDecisionCooldownTicks * (prof?.decisionIntervalMult ?? 1.0)).rounded())
+                : Double(scheduleTicks)
+            row.nextTick = JS(now + decisionGap)
+
+            if moving && (alreadyOnRescue || (goalHome && !urgentRescue) || (goalAttack && !low) || (appNaval && hasValidAppTransit && !urgentRescue && !(low && activeGoalKind != "resupply")) || (!appNaval && assigned == nil && !low && !urgentRescue)) {
+                continue
+            }
+            if let goal, !moving, goalAttack, !low, view.atPort(goal.id).contains(where: { $0.fleet.id.asString == id }) {
+                markDebug("封锁夺港", roleTag, goal.center.x, goal.center.y, 1)
+                note("attacking", "已在目标港湾，按实际存在时间争夺海港。"); continue
+            }
+            if moving {
+                issue(r, id, .halt)
+                row.assignedPortId = .null; row.assignedCell = .null; row.activeGoalKind = .null; row.activeScore = JS(0)
+                clearOrderField("targetId")
+            }
+            func atAnchor(_ p: Port) -> Bool {
+                if appNaval, let bridge = Armies.bridge {
+                    return PortSlotSystem.isWithinBerthTolerance(
+                        point: actual.point,
+                        cell: actual.cell,
+                        port: p,
+                        scale: mapScale,
+                        harborCells: view.cells[p.id],
+                        bridge: bridge,
+                        sea: sea
+                    )
+                }
+                return p.node == actual.face && jsHypot(actual.point.x - p.center.x, actual.point.y - p.center.y) <= 1e-8
+            }
+            func commitLock(_ kind: String, score: Double, slotCell: Int?, tx: Double, ty: Double, stateTag: String, lineKind: Int) {
+                guard appNaval else { return }
+                let lockTicks = aiCfg.antiJitter.fleetMinStateDurationTicks
+                row.activeGoalKind = JS(kind)
+                row.activeScore = JS(score)
+                row.stateLockUntilTick = JS(now + lockTicks)
+                row.assignedCell = slotCell.map(JS.init) ?? .null
+                markDebug(stateTag, roleTag, tx, ty, lineKind)
+            }
+            func start(_ pid: String, _ d: String, _ reason: String, goalKind: String = "port_attack", score: Double = 60.0, preferOuter: Bool = false, stateTag: String = "出海巡弋", lineKind: Int = 1) {
+                if appNaval, let bridge = Armies.bridge, let port = portById[pid] {
+                    if curTargetScore > 0 && !low && goalKind != "rescue" && goalKind != "resupply" && score < curTargetScore * aiCfg.antiJitter.hysteresisSwitchRatio && assigned == pid {
+                        commitLock(goalKind, score: max(curTargetScore, score), slotCell: row.assignedCell.safeOptionalInt, tx: port.center.x, ty: port.center.y, stateTag: stateTag, lineKind: lineKind)
+                        note(d, reason)
+                        return
+                    }
+                    let slot = PortSlotSystem.allocateSlot(forFleet: id, port: port, preferOuter: preferOuter, occupiedCells: &occupiedSlotCells, bridge: bridge, sea: sea)
+                    let portLabel = (r.world.cities.asArray.first { $0.provinceId.asString == port.provinceId }?.name.asString ?? (landById[port.provinceId]?.name.asString ?? pid)) + "海域"
+                    if issue(r, id, .sailCell(cell: slot.cell, point: slot.point, portId: port.id, label: portLabel)) {
+                        row.assignedPortId = JS(pid); row.issuedTick = JS(now)
+                        commitLock(goalKind, score: score, slotCell: slot.cell, tx: slot.point.x, ty: slot.point.y, stateTag: stateTag, lineKind: lineKind)
+                        note(d, reason)
+                        return
+                    }
+                }
+                issue(r, id, .sail(port: pid)); row.assignedPortId = JS(pid); row.issuedTick = JS(now)
+                if let port = portById[pid] {
+                    commitLock(goalKind, score: score, slotCell: nil, tx: port.center.x, ty: port.center.y, stateTag: stateTag, lineKind: lineKind)
+                }
+                note(d, reason)
+            }
+            func startCoastalCell(_ cell: Int, point: TravelPoint, label: String, decision d: String, reason: String, goalKind: String, score: Double, stateTag: String, lineKind: Int) -> Bool {
+                guard appNaval else { return false }
+                let ok = issue(r, id, .sailCell(cell: cell, point: point, portId: nil, label: label))
+                if ok {
+                    occupiedSlotCells.insert(cell)
+                    row.assignedPortId = .null; row.issuedTick = JS(now)
+                    commitLock(goalKind, score: score, slotCell: cell, tx: point.x, ty: point.y, stateTag: stateTag, lineKind: lineKind)
+                    note(d, reason)
+                }
+                return ok
+            }
             let here = safe.first(where: atAnchor)
-            if low, let here { row.assignedPortId = JS(here.id); clearOrderField("targetId"); note("resupply", refitNeed ? "已泊入安全船坞，加速抢修舰体与补员。" : "实际停在安全本国锚点，等待日结从当地粮储补给。"); continue }
+            if low, let here {
+                row.assignedPortId = JS(here.id); clearOrderField("targetId")
+                commitLock("resupply", score: 120.0, slotCell: actual.cell, tx: here.center.x, ty: here.center.y, stateTag: refitNeed ? "在港维修" : "泊港补粮", lineKind: 3)
+                note("resupply", refitNeed ? "已泊入安全船坞，加速抢修舰体与补员。" : "实际停在安全本国锚点，等待日结从当地粮储补给。"); continue
+            }
             let home = candidates.first { $0.id == row.homePortId.optionalString }
             let homeLost = home.map { r.portControl.ports[$0.provinceId].occupierId.asString != nation } ?? false
             let rationNow = Double(ration(fl.crew.asInt)), food = fl.food.asNumber
@@ -1128,23 +1313,35 @@ public enum Naval {
                             let req = activeEscorts[(baseSlot + offset) % activeEscorts.count]
                             let reqTargetPid = req.targetProvId.optionalString ?? ""
                             let reqEmbarkPid = req.embarkProvId.optionalString ?? ""
-                            let pickPort = candidates.first(where: { $0.provinceId == reqTargetPid })
-                                ?? candidates.first(where: { $0.provinceId == reqEmbarkPid })
-                            guard let pickPort else { continue }
-                            let isHostileTarget = enemy(landById[pickPort.provinceId]?.controller.asString ?? "")
-                            if atAnchor(pickPort) {
-                                order.targetId = isHostileTarget ? JS(pickPort.provinceId) : .null; portControlDirty = true
-                                row.assignedPortId = JS(pickPort.id)
-                                escortDispatchCursor[ck] = baseSlot + offset + 1
-                                note("guarding", isHostileTarget ? "已就位目标敌港外海，压制岸防并掩护陆军抢滩登陆！" : "已就位于陆军渡海护航锚位，清剿敌舰掩护启航。")
-                                return true
-                            }
-                            let p = preview(r, id, .sail(port: pickPort.id), heldOverride: view.held, landById: landById)
-                            if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood * 0.65 {
-                                order.targetId = isHostileTarget ? JS(pickPort.provinceId) : .null; portControlDirty = true
-                                escortDispatchCursor[ck] = baseSlot + offset + 1
-                                start(pickPort.id, "guarding", isHostileTarget ? "奉联合作战令全速驰往目标敌港夺港并实施岸轰支援！" : "奉陆军渡海护航请求，全速前出夺取航道制海权！")
-                                return true
+                            if let pickPort = candidates.first(where: { $0.provinceId == reqTargetPid })
+                                ?? candidates.first(where: { $0.provinceId == reqEmbarkPid }) {
+                                let isHostileTarget = enemy(landById[pickPort.provinceId]?.controller.asString ?? "")
+                                if atAnchor(pickPort) {
+                                    order.targetId = isHostileTarget ? JS(pickPort.provinceId) : .null; portControlDirty = true
+                                    row.assignedPortId = JS(pickPort.id)
+                                    escortDispatchCursor[ck] = baseSlot + offset + 1
+                                    commitLock("escort", score: 92.0, slotCell: actual.cell, tx: pickPort.center.x, ty: pickPort.center.y, stateTag: "护航压制", lineKind: 2)
+                                    note("guarding", isHostileTarget ? "已就位目标敌港外海，压制岸防并掩护陆军抢滩登陆！" : "已就位于陆军渡海护航锚位，清剿敌舰掩护启航。")
+                                    return true
+                                }
+                                let p = preview(r, id, .sail(port: pickPort.id), heldOverride: view.held, landById: landById)
+                                if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood * 0.65 {
+                                    order.targetId = isHostileTarget ? JS(pickPort.provinceId) : .null; portControlDirty = true
+                                    escortDispatchCursor[ck] = baseSlot + offset + 1
+                                    start(pickPort.id, "guarding", isHostileTarget ? "奉联合作战令全速驰往目标敌港夺港并实施岸轰支援！" : "奉陆军渡海护航请求，全速前出夺取航道制海权！", goalKind: "escort", score: 92.0, preferOuter: true, stateTag: "护航中", lineKind: 2)
+                                    return true
+                                }
+                            } else if appNaval, let bridge = Armies.bridge, let tIdx = provIdxByIdGlobal[reqTargetPid],
+                                      let coastal = PortSlotSystem.resolveCoastalWaterCell(provinceIndex: tIdx, seaComponent: component, near: actual.point, occupiedCells: occupiedSlotCells, bridge: bridge, sea: sea) {
+                                let label = (landById[reqTargetPid]?.name.asString ?? reqTargetPid) + "近海"
+                                let p = preview(r, id, .sailCell(cell: coastal.cell, point: coastal.point, portId: nil, label: label), heldOverride: view.held, landById: landById)
+                                if p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood * 0.65 {
+                                    clearOrderField("targetId")
+                                    escortDispatchCursor[ck] = baseSlot + offset + 1
+                                    if startCoastalCell(coastal.cell, point: coastal.point, label: label, decision: "guarding", reason: "驰赴无港敌岛近海掩护陆军抢滩与岸轰压制！", goalKind: "escort", score: 90.0, stateTag: "护航抢滩", lineKind: 2) {
+                                        return true
+                                    }
+                                }
                             }
                         }
                     }
@@ -1312,12 +1509,48 @@ public enum Naval {
                     }
                     return false
                 }
+                func tryCoastalEnemyStrike() -> Bool {
+                    guard appNaval, let bridge = Armies.bridge else { return false }
+                    let dayNow = r.world.day.asInt
+                    var bestTarget: (cell: Int, pt: TravelPoint, label: String, score: Double)?
+                    for pid in landById.keys.sorted() {
+                        guard let land = landById[pid], enemy(land.controller.asString),
+                              let pIdx = provIdxByIdGlobal[pid] else { continue }
+                        guard let coastal = PortSlotSystem.resolveCoastalWaterCell(
+                            provinceIndex: pIdx,
+                            seaComponent: component,
+                            near: actual.point,
+                            occupiedCells: occupiedSlotCells,
+                            bridge: bridge,
+                            sea: sea
+                        ) else { continue }
+                        let dist = jsHypot(coastal.point.x - actual.point.x, coastal.point.y - actual.point.y)
+                        var baseScore = max(15.0, 95.0 - dist * 0.12) * (prof?.seaControlWeight ?? 1.0)
+                        if activeSiegeByNation[nation]?.contains(pid) == true { baseScore += 35.0 }
+                        if let prof {
+                            baseScore = AIProfile.noisyUtility(baseScore: baseScore, profile: prof, seedKey: "\(id)|coast|\(pid)", day: dayNow)
+                        }
+                        if bestTarget == nil || baseScore > bestTarget!.score || (baseScore == bestTarget!.score && coastal.cell < bestTarget!.cell) {
+                            bestTarget = (coastal.cell, coastal.pt, land.name.asString + "近海", baseScore)
+                        }
+                    }
+                    guard let best = bestTarget else { return false }
+                    if actual.cell == best.cell || jsHypot(actual.point.x - best.pt.x, actual.point.y - best.pt.y) <= aiCfg.portSlots.berthArrivalTolerance * mapScale {
+                        commitLock("coastal_strike", score: best.score, slotCell: actual.cell, tx: best.pt.x, ty: best.pt.y, stateTag: "近海炮击", lineKind: 1)
+                        note("attacking", "已在敌方沿海阵地外海实施封锁与舰炮火力压制！")
+                        return true
+                    }
+                    let p = preview(r, id, .sailCell(cell: best.cell, point: best.pt, portId: nil, label: best.label), heldOverride: view.held, landById: landById)
+                    guard p.valid && food >= rationNow * (days(p.distance) + 3) + reserveFood * 0.7 else { return false }
+                    clearOrderField("targetId")
+                    return startCoastalCell(best.cell, point: best.pt, label: best.label, decision: "attacking", reason: "主力舰队前出敌方沿海岛屿近海封锁并实施炮击支援！", goalKind: "coastal_strike", score: best.score, stateTag: "封锁炮击", lineKind: 1)
+                }
                 let dispatched: Bool
                 switch activeMission {
-                case .escort:   dispatched = tryBreakStrandedBlockade() || tryStagingEscort() || tryEscort() || tryContestStrategicStrait() || tryShoreSupport() || tryIntercept() || tryPortAttack()
-                case .blockade: dispatched = tryBreakStrandedBlockade() || tryStagingEscort() || tryPortAttack() || tryContestStrategicStrait() || tryShoreSupport() || tryIntercept() || tryEscort()
-                case .raid:     dispatched = tryBreakStrandedBlockade() || tryIntercept() || tryHuntFleet() || tryPortAttack() || tryEscort()
-                case .patrol, .refit: dispatched = tryBreakStrandedBlockade() || tryStagingEscort() || tryIntercept() || tryContestStrategicStrait() || tryHuntFleet() || tryShoreSupport() || tryEscort() || tryPortAttack()
+                case .escort:   dispatched = tryBreakStrandedBlockade() || tryStagingEscort() || tryEscort() || tryContestStrategicStrait() || tryShoreSupport() || tryIntercept() || tryPortAttack() || tryCoastalEnemyStrike()
+                case .blockade: dispatched = tryBreakStrandedBlockade() || tryStagingEscort() || tryPortAttack() || tryCoastalEnemyStrike() || tryContestStrategicStrait() || tryShoreSupport() || tryIntercept() || tryEscort()
+                case .raid:     dispatched = tryBreakStrandedBlockade() || tryIntercept() || tryHuntFleet() || tryPortAttack() || tryCoastalEnemyStrike() || tryEscort()
+                case .patrol, .refit: dispatched = tryBreakStrandedBlockade() || tryStagingEscort() || tryIntercept() || tryContestStrategicStrait() || tryHuntFleet() || tryShoreSupport() || tryEscort() || tryPortAttack() || tryCoastalEnemyStrike()
                 }
                 if dispatched { continue }
             }
@@ -1375,8 +1608,13 @@ public enum Naval {
             if !order.targetId.isNull { order.targetId = .null; portControlDirty = true }
             guard let chosen else { row.assignedPortId = .null; note("no-route", low ? "同一海域没有有余粮且可达的安全本国海港；保留实际位置。" : "当前没有满足海路与余粮条件的敌港或本国驻泊港。"); continue }
             row.nextTick = JS(now + (idleDelay(atWarNow) { draw(s) } * Double(scheduleTicks)).rounded(.up))
-            if atAnchor(chosen.port) { row.assignedPortId = JS(chosen.port.id); note(low ? "resupply" : "guarding", low ? "等待实际日粮补给。" : "在本国锚点驻防。") }
-            else { start(chosen.port.id, low ? "resupply" : "guarding", low ? "余粮不足，沿真实海路返回最近可补粮港口。" : "按原作港口拥挤权重重新部署。") }
+            if atAnchor(chosen.port) {
+                row.assignedPortId = JS(chosen.port.id)
+                commitLock(low ? "resupply" : "patrol_ring", score: low ? 115.0 : 40.0, slotCell: actual.cell, tx: chosen.port.center.x, ty: chosen.port.center.y, stateTag: low ? "撤退维修" : "外环警戒", lineKind: low ? 3 : 2)
+                note(low ? "resupply" : "guarding", low ? "等待实际日粮补给。" : "在本国港口外环槽位警戒巡防。")
+            } else {
+                start(chosen.port.id, low ? "resupply" : "guarding", low ? "余粮不足，沿真实海路返回最近可补粮港口。" : "按港口双环槽位前往外环警戒泊位驻防。", goalKind: low ? "resupply" : "patrol_ring", score: low ? 115.0 : 40.0, preferOuter: !low, stateTag: low ? "撤退维修" : "外环警戒", lineKind: low ? 3 : 2)
+            }
         }
         if portControlDirty { revise(r) }
         s.lastTick = JS(now); s.revision = JS(s.revision.asNumber + 1)
@@ -1405,17 +1643,34 @@ public enum Naval {
             warPairs.insert(a + "|" + b); warPairs.insert(b + "|" + a)
         }
         let nowTick = r.clock.tick.asNumber
+        let appMode = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+        let mapScale = r.scale.optionalNumber ?? 1.0
         for fl in all where fl.status.asString != "lost" {
             let id = fl.id.asString, nation = fl.nationId.asString, travel = r.fleetPositions.records[id]
             guard let at = presentById[id] else { continue }
             var port: Port?
             let st = travel.status.asString
-            if (st == "arrived" || st == "halted") && !view.held.contains(fleetKey(id)) && !((r.maritime.retreating[id].optionalNumber ?? -.infinity) > nowTick),
-               let candidates = portsByNode[at.face] {
-                port = candidates.first { p in
+            if (st == "arrived" || st == "halted") && !view.held.contains(fleetKey(id)) && !((r.maritime.retreating[id].optionalNumber ?? -.infinity) > nowTick) {
+                let candidatePorts: [Port] = appMode ? sea.ports : (portsByNode[at.face] ?? [])
+                port = candidatePorts.first { p in
                     guard let land = landById[p.provinceId] else { return false }
-                    guard jsHypot(at.point.x - p.center.x, at.point.y - p.center.y) <= 1e-8 && land.controller.asString == nation && land.legalOwner.asString == nation
+                    guard land.controller.asString == nation && land.legalOwner.asString == nation
                         && r.portControl.ports[p.provinceId].occupierId.optionalString == nation else { return false }
+                    let docked: Bool
+                    if appMode, let bridge = Armies.bridge {
+                        docked = PortSlotSystem.isWithinBerthTolerance(
+                            point: at.point,
+                            cell: at.cell,
+                            port: p,
+                            scale: mapScale,
+                            harborCells: view.cells[p.id],
+                            bridge: bridge,
+                            sea: sea
+                        )
+                    } else {
+                        docked = jsHypot(at.point.x - p.center.x, at.point.y - p.center.y) <= 1e-8
+                    }
+                    guard docked else { return false }
                     if !warPairs.isEmpty, let present = holdersByProv[p.provinceId], present.contains(where: { $0 != nation && warPairs.contains(nation + "|" + $0) }) { return false }
                     return true
                 }
@@ -1458,5 +1713,131 @@ public enum Naval {
             if let o = c.occupierId.optionalString, o != id, atWar(r, id, o) { held += 1 }
         }
         return (ports, held)
+    }
+
+    // MARK: - v39.1.9 碎小舰队自动合编（仅 App 模式，100% 确定性）
+
+    /// 将同国、同海域、距离较近的碎小或受损舰队自动合编为整编主力舰队（上限 `AIConfig.autoMerge.fleetMergeMaxShips` 艘），
+    /// 守恒总舰数、船体、船员、粮秣与舰种构成，保留更高提督加成，彻底消灭港口外碎船扎堆与寻路拥堵。
+    @discardableResult
+    public static func consolidateFleets(_ r: JS) -> Int {
+        guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy,
+              let sea, Armies.bridge != nil else { return 0 }
+        let all = fleets(r)
+        guard all.count >= 2 else { return 0 }
+        let cfg = AIConfig.current.autoMerge
+        let mapScale = max(0.25, r.scale.optionalNumber ?? 1.0)
+        let maxDist = cfg.fleetMergeProximity * mapScale
+        let maxShips = cfg.fleetMergeMaxShips
+        let smallLimit = cfg.fleetMergeSmallShipThreshold
+        let manual = r.voyages.manualFleets.length == 0 ? Set<String>() : Set(r.voyages.manualFleets.asArray.map(\.asString))
+        let nowTick = r.clock.tick.asNumber
+        let view = presence(r)
+        var byIdPresent = [String: Present](minimumCapacity: view.fleets.count)
+        for v in view.fleets { byIdPresent[v.fleet.id.asString] = v }
+
+        struct FleetCand {
+            let fl: JS
+            let id: String
+            let nation: String
+            let ships: Int
+            let comp: Int
+            let pt: TravelPoint
+            let hullRatio: Double
+            let admiralBonus: Int
+        }
+        var groups = [String: [FleetCand]]()
+        for fl in all where fl.status.asString != "lost" && fl.ships.asInt > 0 && fl.crew.asInt > 0 {
+            let id = fl.id.asString
+            guard !manual.contains(id),
+                  fl.patrol.asBool,
+                  !view.held.contains(fleetKey(id)),
+                  !((r.maritime.retreating[id].optionalNumber ?? -.infinity) > nowTick),
+                  let pres = byIdPresent[id] else { continue }
+            let comp = sea.component(pres.face)
+            guard comp >= 0 else { continue }
+            let ships = fl.ships.asInt
+            let maxHull = max(100.0, Double(ships) * 100.0)
+            let curHull = r.maritime.hulls[id].optionalNumber ?? maxHull
+            let meta = MaritimeWarfare.fleetMeta(r, fleet: fl)
+            let key = "\(fl.nationId.asString)|\(comp)"
+            groups[key, default: []].append(FleetCand(
+                fl: fl, id: id, nation: fl.nationId.asString, ships: ships, comp: comp,
+                pt: pres.point, hullRatio: curHull / maxHull, admiralBonus: meta.admiralBonus
+            ))
+        }
+
+        var merged = 0
+        var removedIds = Set<String>()
+        for key in groups.keys.sorted() {
+            guard var list = groups[key], list.count >= 2 else { continue }
+            list.sort { a, b in
+                if a.admiralBonus != b.admiralBonus { return a.admiralBonus > b.admiralBonus }
+                if a.ships != b.ships { return a.ships > b.ships }
+                return a.id < b.id
+            }
+            var absorbed = Set<String>()
+            for i in 0..<list.count {
+                let anchor = list[i]
+                if absorbed.contains(anchor.id) { continue }
+                for j in (i + 1)..<list.count {
+                    let donor = list[j]
+                    if absorbed.contains(donor.id) { continue }
+                    let anchorShips = anchor.fl.ships.asInt
+                    let donorShips = donor.fl.ships.asInt
+                    guard donorShips <= smallLimit || donor.hullRatio < 0.55 || anchorShips <= smallLimit else { continue }
+                    guard anchorShips + donorShips <= maxShips else { continue }
+                    let dist = jsHypot(anchor.pt.x - donor.pt.x, anchor.pt.y - donor.pt.y)
+                    guard dist <= maxDist else { continue }
+
+                    let aHull = r.maritime.hulls[anchor.id].optionalNumber ?? (Double(anchorShips) * 100.0)
+                    let dHull = r.maritime.hulls[donor.id].optionalNumber ?? (Double(donorShips) * 100.0)
+                    let newShips = anchorShips + donorShips
+                    anchor.fl.ships = JS(newShips)
+                    anchor.fl.crew = JS(anchor.fl.crew.asInt + donor.fl.crew.asInt)
+                    anchor.fl.food = JS(anchor.fl.food.asNumber + donor.fl.food.asNumber)
+                    r.maritime.hulls[anchor.id] = JS(min(Double(newShips) * 100.0, aHull + dHull))
+
+                    if !r.regimes.fleetMeta.isNull {
+                        let am = MaritimeWarfare.fleetMeta(r, fleet: anchor.fl)
+                        let dm = MaritimeWarfare.fleetMeta(r, fleet: donor.fl)
+                        let targetMeta = r.regimes.fleetMeta[anchor.id].isNull ? JS.object() : r.regimes.fleetMeta[anchor.id]
+                        targetMeta.heavy = JS(am.heavy + dm.heavy)
+                        targetMeta.light = JS(am.light + dm.light)
+                        targetMeta.gunboats = JS(am.gunboats + dm.gunboats)
+                        if dm.admiralBonus > am.admiralBonus {
+                            targetMeta.admiralBonus = JS(dm.admiralBonus)
+                            if let dAdm = dm.admiralName, !dAdm.isEmpty { targetMeta.admiralName = JS(dAdm) }
+                        }
+                        r.regimes.fleetMeta[anchor.id] = targetMeta
+                        r.regimes.fleetMeta.delete(donor.id)
+                    }
+
+                    r.maritime.hulls[donor.id] = JS(0)
+                    donor.fl.ships = JS(0); donor.fl.crew = JS(0); donor.fl.food = JS(0)
+                    donor.fl.status = JS("lost"); donor.fl.patrol = JS(false)
+                    donor.fl.dockId = .null; donor.fl.targetId = .null; donor.fl.route = .array(); donor.fl.progress = JS(0)
+                    if !r.fleetPositions.records[donor.id].isNull {
+                        let halted = r.fleetPositions.records[donor.id].clone()
+                        halted.status = JS("halted")
+                        r.fleetPositions.records[donor.id] = halted
+                        RunWindow.noteTravelRecordMutation()
+                        Vassals.bump(r.fleetPositions)
+                    }
+                    let dOrder = r.portControl.fleets[donor.id]
+                    if !dOrder.isNull {
+                        dOrder.active = JS(false); dOrder.targetId = .null; dOrder.forwardBaseId = .null
+                    }
+                    absorbed.insert(donor.id)
+                    removedIds.insert(donor.id)
+                    merged += 1
+                }
+            }
+        }
+        if !removedIds.isEmpty {
+            r.portControl.attackFleetIds = .array(r.portControl.attackFleetIds.asArray.filter { !removedIds.contains($0.asString) })
+            revise(r)
+        }
+        return merged
     }
 }

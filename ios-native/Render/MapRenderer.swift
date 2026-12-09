@@ -1770,7 +1770,52 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
 
     private var unitTextures: [String: MTLTexture] = [:]
+    /// v39.1.9 AI 战术调试目标连线条目（kind: 1=进攻/登陆朱印红, 2=护航/防御青玉绿, 3=集结/修整/空援鎏金棕）。
+    struct AIDebugSegment: Equatable {
+        let x0: Float
+        let y0: Float
+        let x1: Float
+        let y1: Float
+        let kind: Int
+    }
     private var route: (buffer: MTLBuffer, count: Int)?
+    private var aiDebugMesh: (buffer: MTLBuffer, count: Int)?
+    private var lastAIDebugSegments: [AIDebugSegment] = []
+    private var lastAIDebugEnabled = false
+
+    func setAIDebugSegments(_ segments: [AIDebugSegment], enabled: Bool) {
+        if !enabled {
+            if lastAIDebugEnabled || aiDebugMesh != nil {
+                lastAIDebugEnabled = false
+                lastAIDebugSegments = []
+                aiDebugMesh = nil
+            }
+            return
+        }
+        if lastAIDebugEnabled && segments == lastAIDebugSegments { return }
+        lastAIDebugEnabled = true
+        lastAIDebugSegments = segments
+        guard !segments.isEmpty else { aiDebugMesh = nil; return }
+        var mesh = ColoredMesh()
+        // 严格遵循 docs/UI_DESIGN_SPEC.md 官定色盘：朱印红 #A83226 / 青玉 #3F5549 / 鎏金 #755B2E
+        let sealRGB = RGB(0.659, 0.196, 0.149)
+        let jadeRGB = RGB(0.247, 0.333, 0.286)
+        let goldRGB = RGB(0.459, 0.357, 0.180)
+        for seg in segments {
+            let color: RGB = seg.kind == 2 ? jadeRGB : (seg.kind == 3 ? goldRGB : sealRGB)
+            let dx = seg.x1 - seg.x0, dy = seg.y1 - seg.y0
+            let len = (dx * dx + dy * dy).squareRoot()
+            guard len > 1.5 else { continue }
+            mesh.segment(seg.x0, seg.y0, seg.x1, seg.y1, width: 0.72, color, alpha: 0.78)
+            // 终点菱形靶标（清晰标示目标坐标/泊位）
+            let r: Float = 1.8
+            mesh.segment(seg.x1 - r, seg.y1, seg.x1, seg.y1 - r, width: 0.72, color, alpha: 0.90)
+            mesh.segment(seg.x1, seg.y1 - r, seg.x1 + r, seg.y1, width: 0.72, color, alpha: 0.90)
+            mesh.segment(seg.x1 + r, seg.y1, seg.x1, seg.y1 + r, width: 0.72, color, alpha: 0.90)
+            mesh.segment(seg.x1, seg.y1 + r, seg.x1 - r, seg.y1, width: 0.72, color, alpha: 0.90)
+        }
+        aiDebugMesh = buffer(mesh.vertices, stride: 6)
+    }
     private(set) var armySprites: [ArmySprite] = []
     private var dying: [ArmySprite] = []
     var deathDelays: [String: Double] = [:]
@@ -2246,7 +2291,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let cullMinX = Float(cullRect.minX), cullMaxX = Float(cullRect.maxX)
         let cullMinY = Float(cullRect.minY), cullMaxY = Float(cullRect.maxY)
 
-        // 2. 平滑阻尼散开偏移 + 0.25s 驻停滞回（v18.0.0：杜绝启停瞬间横跳，单军驻城微微错位不压城标！）
+        // 2. 平滑阻尼散开偏移 + 稳定锚槽（v39.1.9：同一聚类改用单位稳定哈希槽位，彻底杜绝 1 支船启停导致整群角度集体抽搐！）
         var targetSpread = [String: SIMD2<Float>]()
         do {
             let cell = max(0.001, iconSize * iconScale * 0.6)
@@ -2258,7 +2303,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
                 let since = stationarySince[a.key] ?? frameNow
                 if stationarySince[a.key] == nil { stationarySince[a.key] = frameNow }
-                guard (frameNow - since) >= 0.25 || simRate <= 0.01 else { continue }
+                guard (frameNow - since) >= 0.35 || simRate <= 0.01 else { continue }
                 let e = evaluatedPos[i]
                 guard e.x.isFinite && e.y.isFinite else { continue }
                 let gx = max(-1_000_000, min(1_000_000, (e.x / cell).rounded()))
@@ -2268,10 +2313,41 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             for var list in cluster.values {
                 if list.count > 1 {
                     list.sort { sprites[$0].key < sprites[$1].key }
-                    let radius: Float = list.count <= 3 ? 0.44 : list.count <= 6 ? 0.62 : 0.80
-                    for (j, i) in list.enumerated() {
-                        let angle = Float(j) / Float(list.count) * 2 * .pi - .pi / 2
-                        targetSpread[sprites[i].key] = SIMD2(cos(angle) * radius, sin(angle) * radius)
+                    // 固定 8 内槽 + 12 外槽：单位槽位由稳定 key 哈希决定，相邻单位启停不会重排整圈角度！
+                    let innerSlots = 8
+                    let outerSlots = 12
+                    var usedInner = UInt16(0)
+                    var usedOuter = UInt32(0)
+                    for i in list {
+                        let key = sprites[i].key
+                        let h = Int(stableSeed(for: key) * 997.0)
+                        var placed = false
+                        for off in 0..<innerSlots {
+                            let sIdx = (h + off) % innerSlots
+                            if (usedInner & (UInt16(1) << sIdx)) == 0 {
+                                usedInner |= (UInt16(1) << sIdx)
+                                let angle = Float(sIdx) / Float(innerSlots) * 2 * .pi - .pi / 2
+                                targetSpread[key] = SIMD2(cos(angle) * 0.48, sin(angle) * 0.48)
+                                placed = true
+                                break
+                            }
+                        }
+                        if !placed {
+                            for off in 0..<outerSlots {
+                                let sIdx = (h + off) % outerSlots
+                                if (usedOuter & (UInt32(1) << sIdx)) == 0 {
+                                    usedOuter |= (UInt32(1) << sIdx)
+                                    let angle = Float(sIdx) / Float(outerSlots) * 2 * .pi - .pi / 2
+                                    targetSpread[key] = SIMD2(cos(angle) * 0.84, sin(angle) * 0.84)
+                                    placed = true
+                                    break
+                                }
+                            }
+                        }
+                        if !placed {
+                            let angle = stableSeed(for: key) * 2 * .pi - .pi / 2
+                            targetSpread[key] = SIMD2(cos(angle) * 1.05, sin(angle) * 1.05)
+                        }
                     }
                 } else if let only = list.first, !sprites[only].fighting {
                     // 单支陆军驻城时向东南微让 0.24 图标位，让城池徽章完整露出、军队与城名和谐共处
@@ -2832,6 +2908,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // 5. 军队、舰队与行军线（v4.1 雕漆军牌 + 航向踏步倾身冲锋微韵，单 Pass 零重复阴影绘制）
             if stage >= 1 {
                 colored(route)
+                if aiDebugMesh != nil { colored(aiDebugMesh, alpha: 0.92) }
                 if showArmies && !units.isEmpty {
                     var clock = Float(frameTime.truncatingRemainder(dividingBy: 600))
                     encoder.setRenderPipelineState(spritePipeline)

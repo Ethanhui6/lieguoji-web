@@ -699,11 +699,19 @@ public enum RunWindow {
                 for v in space where v.army.fieldString("status") != "retreating" {
                     if let pid = v.province?.fieldString("id"), let ni = soa.nationIndex[v.army.fieldString("nationId")] { standing[pid, default: []].insert(ni) }
                 }
+                let appSeaRelease = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
                 for v in space where v.army.fieldString("status") == "retreating" && (v.travel.fieldString("status") == "arrived" || v.travel.fieldString("status") == "halted") {
-                    guard let p = v.province else { continue }
-                    let mineStr = v.army.fieldString("nationId")
-                    guard let mine = soa.nationIndex[mineStr], let ctrl = soa.nationIndex[p.fieldString("controller")], soa.hasAccess(mine, ctrl) else { continue }
-                    if !(standing[p.fieldString("id")] ?? []).contains(where: { soa.isAtWar(mine, $0) }) { safe.insert(v.army.fieldString("id")) }
+                    if let p = v.province {
+                        let mineStr = v.army.fieldString("nationId")
+                        guard let mine = soa.nationIndex[mineStr], let ctrl = soa.nationIndex[p.fieldString("controller")], soa.hasAccess(mine, ctrl) else { continue }
+                        if !(standing[p.fieldString("id")] ?? []).contains(where: { soa.isAtWar(mine, $0) }) { safe.insert(v.army.fieldString("id")) }
+                    } else if appSeaRelease {
+                        // v39.1.9：海上撤退单位一旦脱离敌方接触并停航，立即解除永久撤退僵直，允许就近返港或海上合编
+                        let aid = v.army.fieldString("id")
+                        if !out.held.contains(Daily.key("army", aid)) {
+                            safe.insert(aid)
+                        }
+                    }
                 }
             }
         }

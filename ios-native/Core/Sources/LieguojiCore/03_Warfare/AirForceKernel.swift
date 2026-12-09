@@ -606,10 +606,69 @@ public enum AirForceKernel {
         var sorties = [JS]()
         sorties.reserveCapacity(18)
         var casHitProvs = [(pid: String, attackerId: String, power: Double)]()
+        var navalStrikes = [(fleetId: String, attackerId: String, power: Double)]()
+
+        // v39.1.9 采集同海域敌舰位置与 L2 战役空援请求（严格保留近现代时代门控，冷兵器时代零运行）
+        let liveFleetLocations: [(id: String, nationIdx: Int, x: Double, y: Double, nearestProvId: String?)] = {
+            guard let bridge = Armies.bridge, !r.navy.isNull, !r.navy.fleets.isNull else { return [] }
+            let g = bridge.graph
+            var list = [(String, Int, Double, Double, String?)]()
+            for fl in r.navy.fleets.asArray where fl.status.asString != "lost" && fl.ships.asInt > 0 {
+                let fid = fl.id.asString
+                guard let fni = soa.nationIndex[fl.nationId.asString], !r.fleetPositions.records[fid].isNull else { continue }
+                let pt = g.location(bridge.travel(r.fleetPositions.records[fid])).point
+                // 找到离该敌舰最近的港口/州用于绘制空袭出击航线
+                var nearPid: String? = nil
+                var bestD = Double.infinity
+                for port in (Naval.sea?.ports ?? []) {
+                    let d = hypot(port.center.x - pt.x, port.center.y - pt.y)
+                    if d < bestD { bestD = d; nearPid = port.provinceId }
+                }
+                list.append((fid, fni, pt.x, pt.y, nearPid))
+            }
+            return list
+        }()
+
+        // 统计战区敌军兵力密度，让对地支援 CAS 优先打击敌军最密集或正在激战的战区
+        var troopsDensityByProv = [String: Double]()
+        for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" {
+            let pid = a.fieldString("provinceId")
+            if !pid.isEmpty { troopsDensityByProv[pid, default: 0] += a.fieldNumber("troops") }
+        }
 
         for base in baseRecs {
-            guard soa.hasAnyWar[base.nationIdx] != 0 else { continue }
+            guard soa.hasAnyWar[base.nationIdx] != 0 else {
+                // 和平/未战时快速恢复机场油弹与整备度
+                let curR = basesObj[base.pid].readiness.optionalNumber ?? 1.0
+                basesObj[base.pid].readiness = JS(min(1.0, curR + 0.20))
+                basesObj[base.pid].aiStateTag = JS(TacticalUtilityAI.AirMissionState.standby.badgeLabel)
+                continue
+            }
             if sorties.count >= 18 { break }
+
+            let prof = AIProfile.evaluate(r, nationId: base.nationId, soa: soa)
+            let prevReadiness = basesObj[base.pid].readiness.optionalNumber ?? 0.90
+            let prevSup = basesObj[base.pid].superiority.optionalNumber ?? 0.55
+
+            // 读取 L2 战役层的空军协同请求（两栖抢滩制空/对海/CAS）
+            var jointTargets = Set<String>()
+            if !r.regimes.airRequests.isNull, r.regimes.airRequests[base.nationId].isArray {
+                for req in r.regimes.airRequests[base.nationId].asArray {
+                    if let tPid = req.targetProvId.optionalString, !tPid.isEmpty {
+                        jointTargets.insert(tPid)
+                    }
+                }
+            }
+
+            // 检查航程内是否存在敌机威胁、激战陆军与敌方舰队
+            let enemyAirInRange = baseRecs.contains { other in
+                other.nationIdx != base.nationIdx && soa.isAtWar(base.nationIdx, other.nationIdx)
+                    && hypot(other.x - base.x, other.y - base.y) <= (base.range + other.range) * 0.75
+            }
+            let enemyFleetTarget = liveFleetLocations.first { fl in
+                soa.isAtWar(base.nationIdx, fl.nationIdx) && hypot(fl.x - base.x, fl.y - base.y) <= base.range * 0.98
+            }
+
             var bestTarget: (pid: String, score: Double, kind: Int)? = nil
             for tPid in sortedTargets {
                 guard let tpi = soa.provIndex[tPid], tpi >= 0 && tpi < soa.provinceCount else { continue }
@@ -621,12 +680,65 @@ public enum AirForceKernel {
                 let dist = hypot(soa.provCenterX[tpi] - base.x, soa.provCenterY[tpi] - base.y)
                 guard dist > 6.0 && dist <= base.range * 0.98 else { continue }
                 let prio = Double(hotTargetPids[tPid] ?? 1)
-                let sc = prio * 100.0 - dist * 0.15 + (isEnemyLand ? 25.0 : 0.0)
+                let densityBonus = min(45.0, (troopsDensityByProv[tPid] ?? 0.0) / 300.0)
+                let jointBonus = jointTargets.contains(tPid) ? 40.0 : 0.0
+                var sc = prio * 100.0 + densityBonus + jointBonus - dist * 0.15 + (isEnemyLand ? 25.0 : 0.0)
+                sc = AIProfile.noisyUtility(baseScore: sc, profile: prof, seedKey: "\(base.pid)|airTgt|\(tPid)", day: day)
                 let kind: Int = isOwnFront ? 0 : (prio >= 2.0 ? 1 : 2)
                 if bestTarget == nil || sc > bestTarget!.score {
                     bestTarget = (tPid, sc, kind)
                 }
             }
+
+            // 用 6 态空军 FSM 决定本轮任务（机场待命 / 夺取制空 / 防空拦截 / 对地支援 / 对海打击 / 返航补给）
+            let airMission = TacticalUtilityAI.evaluateAirBase(
+                context: .init(
+                    baseId: base.pid,
+                    era: era,
+                    atWar: true,
+                    readiness: prevReadiness,
+                    localSuperiority: prevSup,
+                    enemyAirThreat: enemyAirInRange,
+                    activeGroundBattle: bestTarget != nil,
+                    enemyFleetInRange: enemyFleetTarget != nil,
+                    jointAmphibiousRequested: !jointTargets.isEmpty,
+                    day: day
+                ),
+                profile: prof
+            )
+            basesObj[base.pid].aiStateTag = JS(airMission.badgeLabel)
+
+            if airMission == .rtb || airMission == .standby {
+                basesObj[base.pid].readiness = JS(min(1.0, prevReadiness + 0.22))
+                continue
+            }
+
+            // 执行空军出击并扣除整备/油弹（空权至上学说高出击率伴随更快整备损耗 Trade-off）
+            let burn = 0.14 * prof.airReadinessBurnMult
+            basesObj[base.pid].readiness = JS(max(0.05, prevReadiness - burn))
+
+            if airMission == .navalStrike, let fleetTgt = enemyFleetTarget {
+                // 对海打击：直接削弱航程内敌方主力舰船体并生成掠海打击航线！
+                let tx = fleetTgt.x, ty = fleetTgt.y
+                var friendlyPow = base.power, enemyPow = 0.0
+                for other in baseRecs where other.pid != base.pid {
+                    let d = hypot(other.x - tx, other.y - ty)
+                    guard d <= other.range * 1.15 else { continue }
+                    if other.nationIdx == base.nationIdx { friendlyPow += other.power * 0.7 }
+                    else if soa.isAtWar(base.nationIdx, other.nationIdx) { enemyPow += other.power }
+                }
+                let sup = friendlyPow / max(1.0, friendlyPow + enemyPow)
+                basesObj[base.pid].superiority = JS((sup * 100.0).rounded() / 100.0)
+                navalStrikes.append((fleetTgt.id, base.nationId, sup * max(0.6, prof.airStrikeWeight)))
+                if let nearPid = fleetTgt.nearestProvId, nearPid != base.pid {
+                    let s = JS.object()
+                    s.from = JS(base.pid); s.to = JS(nearPid); s.nationId = JS(base.nationId)
+                    s.kind = JS(2); s.intensity = JS(max(0.45, min(1.0, 0.50 + sup * 0.50)))
+                    sorties.append(s)
+                }
+                continue
+            }
+
             guard let target = bestTarget, let targetPi = soa.provIndex[target.pid], targetPi >= 0 && targetPi < soa.provinceCount else { continue }
 
             // 计算目标空域局部制空权（我方航程内机场总战力 vs 敌方航程内机场总战力）
@@ -641,19 +753,29 @@ public enum AirForceKernel {
             let sup = friendlyPow / max(1.0, friendlyPow + enemyPow)
             basesObj[base.pid].superiority = JS((sup * 100.0).rounded() / 100.0)
 
+            let resolvedKind: Int = (airMission == .intercept || airMission == .airSuperiority) ? 0 : (airMission == .cas ? 1 : target.kind)
             let s = JS.object()
             s.from = JS(base.pid)
             s.to = JS(target.pid)
             s.nationId = JS(base.nationId)
-            s.kind = JS(target.kind)
+            s.kind = JS(resolvedKind)
             s.intensity = JS(max(0.35, min(1.0, 0.45 + sup * 0.55)))
             sorties.append(s)
 
-            if target.kind >= 1 && sup >= 0.48 {
+            if resolvedKind >= 1 && sup >= 0.48 {
                 casHitProvs.append((target.pid, base.nationId, sup))
             }
         }
         r.regimes.airSorties = .array(sorties)
+
+        // 对海空袭实际舰船损毁回馈（防止无脑纯海军忽视制空权）
+        if !navalStrikes.isEmpty && !r.maritime.isNull && !r.maritime.hulls.isNull {
+            for hit in navalStrikes {
+                guard let curHull = r.maritime.hulls[hit.fleetId].optionalNumber, curHull > 20.0 else { continue }
+                let dmg = min(curHull * 0.14, 12.0 + hit.power * 18.0)
+                r.maritime.hulls[hit.fleetId] = JS(max(15.0, (curHull - dmg).rounded()))
+            }
+        }
 
         // 每 4 日将实战制空与近距支援 CAS 温和回馈到前线敌军士气/补给，让空军优势真正改变战局！
         if day % 4 == 0 && !casHitProvs.isEmpty {

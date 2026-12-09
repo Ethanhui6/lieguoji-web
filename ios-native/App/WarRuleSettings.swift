@@ -151,7 +151,8 @@ struct WarRateRows: View {
         Rate(id: "march", title: "行军速度"), Rate(id: "levy", title: "征兵规模"),
         Rate(id: "ships", title: "造舰速度"), Rate(id: "navyScale", title: "水师规模"),
         Rate(id: "seaTransport", title: "跨海运力"), Rate(id: "rebel", title: "叛乱频率"),
-        Rate(id: "event", title: "事件频率")
+        Rate(id: "event", title: "事件频率"),
+        Rate(id: "aiDifficulty", title: "AI 智谋难度"), Rate(id: "aiAggression", title: "AI 好战倾向")
     ]
 
     var body: some View {

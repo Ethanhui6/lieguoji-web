@@ -265,7 +265,7 @@ public final class NativeWorldStore: @unchecked Sendable {
                     guard let list = buckets[packCell(cx &+ Int32(dx), cy &+ Int32(dy))] else { continue }
                     for bi in list where bi > ai {
                         if !enemy(na, nations[bi]) { continue }
-                        if !sea && (wa || withdrawing[bi]) { continue }
+                        if wa || withdrawing[bi] { continue }
                         let ddx = pa.x - pts[bi].x
                         let ddy = pa.y - pts[bi].y
                         if ddx * ddx + ddy * ddy > reach2 { continue }

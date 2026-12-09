@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "antiJitter": {
+    "fleetDecisionCooldownTicks": 160,
+    "fleetMinStateDurationTicks": 480,
+    "armyDecisionCooldownTicks": 180,
+    "armyMinStateDurationTicks": 480,
+    "hysteresisSwitchRatio": 1.25
+  },
+  "portSlots": {
+    "innerRingSlots": 6,
+    "outerRingSlots": 10,
+    "innerRingRadius": 14.0,
+    "outerRingRadius": 26.0,
+    "berthArrivalTolerance": 18.0
+  },
+  "autoMerge": {
+    "minExpeditionaryArmyTroops": 1200,
+    "seaTinyTransportTroops": 1000,
+    "seaMergeProximity": 36.0,
+    "fleetMergeSmallShipThreshold": 3,
+    "fleetMergeMaxShips": 10,
+    "fleetMergeProximity": 44.0,
+    "mergeCadenceDays": 2
+  },
+  "talentCurve": {
+    "minTalent": 5.0,
+    "maxTalent": 100.0,
+    "noiseAtLowTalent": 0.35,
+    "noiseAtHighTalent": 0.05,
+    "threatErrAtLowTalent": 0.40,
+    "threatErrAtHighTalent": 0.04,
+    "intervalMultAtLowTalent": 1.65,
+    "intervalMultAtHighTalent": 0.72,
+    "retreatThresholdAtLowTalent": 0.10,
+    "retreatThresholdAtHighTalent": 0.35,
+    "coordinationWaitThreshold": 0.70,
+    "coordinationLooseThreshold": 0.40
+  },
+  "traitTradeOffs": {
+    "blitzkrieg": {
+      "attackWeight": 1.35,
+      "defenseWeight": 0.78,
+      "supplyBurnMult": 1.18,
+      "retreatFloorShift": -0.06
+    },
+    "navalSupremacy": {
+      "seaControlWeight": 1.40,
+      "amphibiousWeight": 1.35,
+      "escortDisciplineBonus": 0.15,
+      "landFocusPenalty": 0.90
+    },
+    "airSuperiority": {
+      "airStrikeWeight": 1.40,
+      "readinessBurnMult": 1.18,
+      "casPriorityBonus": 1.25
+    },
+    "defensive": {
+      "defenseWeight": 1.40,
+      "attackThresholdMult": 1.28,
+      "fortPreferenceBonus": 1.30
+    },
+    "guerrilla": {
+      "raidWeight": 1.45,
+      "frontalAvoidMult": 1.35,
+      "flankBonus": 1.30,
+      "siegePatienceMult": 0.85
+    }
+  },
+  "difficultyAndAggression": {
+    "difficultyTalentDeltaScale": 0.40,
+    "aggressionThresholdScale": 0.35,
+    "maxDifficultyTalentShift": 30.0
+  },
+  "branchBalance": {
+    "idealLandShareAirEra": 0.55,
+    "idealNavyShareAirEra": 0.28,
+    "idealAirShareAirEra": 0.17,
+    "idealLandSharePreAir": 0.68,
+    "idealNavySharePreAir": 0.32,
+    "overBuildPenaltyExp": 1.60
+  },
+  "watchdog": {
+    "unitCheckCadenceDays": 2,
+    "unitStuckDaysThreshold": 8,
+    "unitMaxPathFails": 3,
+    "seaRetreatMaxDays": 10,
+    "nationCheckCadenceDays": 10,
+    "nationWarStallDays": 20
+  },
+  "timeSlicing": {
+    "strategicSliceMod": 8,
+    "strategicMaxPerDay": 4,
+    "operationalSliceMod": 4,
+    "operationalMaxPerDay": 6
+  }
+}

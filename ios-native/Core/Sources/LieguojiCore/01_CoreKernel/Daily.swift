@@ -1033,21 +1033,51 @@ public enum Daily {
         if appFast {
             Profile.measure("d.merge") { _ = MotionSmoothingV178.advancePendingMerges(r) }
             Profile.measure("d.encircle") { AuthoritativeWorldKernel.applyDailyEncirclementAttrition(r, soa: daySoA, space: daySpace) }
+            // v39.1.9 三层指挥体系：L1 国家战略层 → L2 战区战役层（两栖/空海协同）→ 空军 6 态 FSM → 看门狗防卡死
+            Profile.measure("d.stratAI") { StrategicAI.dailyTick(r, soa: daySoA) }
+            Profile.measure("d.opAI") { OperationalAI.dailyTick(r, soa: daySoA, space: daySpace) }
             Profile.measure("d.air") { AirForceKernel.dailyBridgeTick(r, soa: daySoA) }
             Profile.measure("d.trade9") { TradeGoodsCatalog.dailyBridgeTick(r, soa: daySoA) }
             Profile.measure("d.theater") { TheaterCommandAI.dailyBridgeTick(r, soa: daySoA, space: daySpace) }
+            Profile.measure("d.watchdog") { _ = AIWatchdog.dailyTick(r, soa: daySoA, space: daySpace) }
             Profile.measure("d.dynasty") { DynastyLineageEngine.monthlyBridgeTick(r, soa: daySoA) }
             Profile.measure("d.atlas") { HistoricalChronicleAtlas.dailyBridgeTick(r, soa: daySoA) }
             Profile.measure("d.guerrilla") { HistoricalEvents.applyOccupiedGuerrillaResistance(r, soa: daySoA) }
         }
         if appFast {
             let provsCount = r.world.provinces.length
-            let cadence = provsCount >= 600 ? 3 : 5
+            let mergeCfg = AIConfig.current.autoMerge
+            let dayNow = r.world.day.asInt
+            let cadence = min(provsCount >= 600 ? 3 : 5, max(1, mergeCfg.mergeCadenceDays))
             let threshold = provsCount >= 600 ? 180 : 260
-            if r.world.day.asInt % cadence == 0 {
-                let liveCount = r.world.armies.asArray.reduce(0) { $0 + ($1.fieldNumber("troops") > 0 && $1.fieldString("status") != "destroyed" ? 1 : 0) }
-                if liveCount > threshold {
+            if dayNow % cadence == 0 {
+                var liveCount = 0
+                var fragmentedCount = 0
+                for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" {
+                    liveCount += 1
+                    if a.fieldNumber("troops") < mergeCfg.minExpeditionaryArmyTroops {
+                        fragmentedCount += 1
+                    }
+                }
+                if liveCount > threshold || fragmentedCount >= 2 {
                     Profile.measure("d.corps") { _ = Armies.consolidateCorps(r) }
+                }
+                Profile.measure("d.fleetMerge") { _ = Naval.consolidateFleets(r) }
+            }
+            // 学说双向权衡（Trade-offs）：陆权闪击在敌境快速突进时承受额外补给消耗，避免无代价平推
+            if dayNow % 3 == 0 && daySoA.warCount > 0 {
+                for v in daySpace where v.province != nil && v.army.troops.asNumber > 0 && v.army.status.asString != "destroyed" {
+                    let nid = v.army.fieldString("nationId")
+                    guard let ni = daySoA.nationIndex[nid], daySoA.hasAnyWar[ni] != 0,
+                          let p = v.province, let pi = daySoA.provIndex[p.fieldString("id")] else { continue }
+                    let ctrl = Int(daySoA.provController[pi])
+                    guard ctrl >= 0 && daySoA.isAtWar(ni, ctrl) else { continue }
+                    let burnMult = AIProfile.evaluate(r, nationId: nid, soa: daySoA).supplyBurnMult
+                    if burnMult > 1.03 {
+                        let extraBurn = (burnMult - 1.0) * 6.0
+                        let curSup = v.army.supplies.optionalNumber ?? 50.0
+                        v.army.supplies = JS(max(0.0, curSup - extraBurn))
+                    }
                 }
             }
         }

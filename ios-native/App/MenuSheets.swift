@@ -624,6 +624,11 @@ struct MapDisplaySettings: View {
                     Divider2()
                     PaperSwitch(title: "放大时显示军队血条", on: $controller.play.showTroopBars)
                     Divider2()
+                    PaperSwitch(title: "AI 战术调试视图（状态与目标连线）", on: Binding(
+                        get: { controller.display.aiDebugOverlay == true },
+                        set: { controller.display.aiDebugOverlay = $0 }
+                    ))
+                    Divider2()
                     PaperSlider(title: "图标大小", value: $controller.play.iconScale, range: 0.7...1.5, step: 0.1) { String(format: "%.1f×", $0) }
                         .padding(.horizontal, 16).padding(.vertical, 10)
                 }

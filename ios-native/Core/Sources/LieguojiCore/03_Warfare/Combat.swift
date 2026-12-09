@@ -200,7 +200,7 @@ public struct ContactMotion {
         @inline(__always)
         func eligibleIdx(_ ai: Int, _ bi: Int, sea: Bool) -> Bool {
             if !rules.enemy(nations[ai], nations[bi]) { return false }
-            if !sea && (withdrawing[ai] || withdrawing[bi]) { return false }
+            if (!sea || physical) && (withdrawing[ai] || withdrawing[bi]) { return false }
             if physical {
                 let dx = pts[ai].x - pts[bi].x, dy = pts[ai].y - pts[bi].y
                 return dx * dx + dy * dy <= reach2
@@ -252,7 +252,7 @@ public struct ContactMotion {
                     for j in (i + 1)..<gc {
                         let bi = group[j]
                         if !rules.enemy(na, nations[bi]) { continue }
-                        if !sea && (wa || withdrawing[bi]) { continue }
+                        if (!sea || physical) && (wa || withdrawing[bi]) { continue }
                         if physical {
                             let dx = pa.x - pts[bi].x, dy = pa.y - pts[bi].y
                             if dx * dx + dy * dy > reach2 { continue }

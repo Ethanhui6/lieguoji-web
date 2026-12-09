@@ -509,7 +509,10 @@ public enum ArmyOrders {
                                 seaComp: seaComp,
                                 priority: 2
                             )
-                            if enemyPower > max(2.0, friendlyPower * 1.45) {
+                            let prof = AIProfile.evaluate(r, nationId: nation, soa: soa)
+                            let ratioLimit = prof.requiresStrictEscort ? 1.15 : (prof.isLooseCoordination ? 2.40 : 1.45)
+                            let minEnemyFloor = prof.requiresStrictEscort ? 1.5 : (prof.isLooseCoordination ? 4.0 : 2.0)
+                            if enemyPower > max(minEnemyFloor, friendlyPower * ratioLimit) {
                                 return .failure(Refused(reason: "敌方主力舰队控海，已通知己方水师前出护航清剿后再行渡海。"))
                             }
                         }
@@ -1237,6 +1240,13 @@ public enum ArmyOrders {
             let hereProvIdx: Int = (here.cell >= 0 && here.cell < gProvs.count) ? Int(gProvs[here.cell]) : -1
             func halt() { if reason(r, id, .halt, space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) == nil { issue(r, id, .halt, space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) } }
             if manual.contains(id) { row.garrisonId = .null; note("manual", "玩家已接管，自主指挥保留其军令。", clear: true); continue }
+            // v39.1.9：保护正在执行「行军汇合合编」的小部队，绝不被常规 AI 60 tick 后覆盖目标导致港口反复折返抽动！
+            if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy && !r.regimes.mergingInto.isNull,
+               let anchorId = r.regimes.mergingInto[id].optionalString, !anchorId.isEmpty {
+                row.aiStateTag = JS("集结合编")
+                row.nextTick = JS(tick + max(60, nationRetry))
+                continue
+            }
             // v38.5.4 战役级战略调兵与两栖登录目标锁定：确保淞沪会战等重大战役的跨省驰援与渡海强袭军团完成既定集结/抢滩，不被常规 AI 次日随意改派！
             if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy && !r.regimes.campaignOrders.isNull {
                 let camp = r.regimes.campaignOrders[id]
@@ -1294,8 +1304,35 @@ public enum ArmyOrders {
             let targetIdx = row.targetId.isNull ? nil : provinceAt[row.targetId.asString]
             let target = targetIdx.map { provinceList[$0] }
             let originalTargets = !r.regimes.isNull && r.regimes.enabled.isTruthy
+            let aiCfg = originalTargets ? AIConfig.current : AIConfig.defaultConfig
+            let aiProf: AIProfile.Profile? = originalTargets ? AIProfile.evaluate(r, nationId: nation, soa: batchSoA) : nil
             let isHeld = !held.isEmpty && held.contains(Daily.key("army", id))
             let aStatus = a.fieldString("status")
+            let minStateLockUntil = originalTargets ? (row.stateLockUntilTick.safeOptionalInt ?? 0) : 0
+            let antiJitterCooldown = originalTargets
+                ? max(nationRetry, Int((aiCfg.antiJitter.armyDecisionCooldownTicks * (aiProf?.decisionIntervalMult ?? 1.0)).rounded()))
+                : nationRetry
+            // v39.1.9：处于海面但已脱战且停航的陆军运输队，主动就近寻路登岸或回港，绝不永远滞留公海发呆
+            if originalTargets, hereProvIdx < 0, !isHeld, aStatus != "fighting", here.travel.fieldString("status") != "moving" {
+                let atPt = g.location(bridge.travel(here.travel)).point
+                let homes = ownedOf(nation).sorted { x, y in
+                    let dx = jsHypot(soaCenterX[x] - atPt.x, soaCenterY[x] - atPt.y)
+                    let dy = jsHypot(soaCenterX[y] - atPt.x, soaCenterY[y] - atPt.y)
+                    return dx != dy ? dx < dy : x < y
+                }
+                var recovered = false
+                for q in homes.prefix(4) {
+                    if issue(r, id, .move(province: q, retreat: aStatus == "retreating"), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) {
+                        row.targetId = provinceList[q].id.clone(); row.issuedTick = JS(tick)
+                        row.stateLockUntilTick = JS(tick + Int(aiCfg.antiJitter.armyMinStateDurationTicks))
+                        row.aiStateTag = JS("返港修整"); row.aiTargetX = JS(soaCenterX[q]); row.aiTargetY = JS(soaCenterY[q]); row.aiLineKind = JS(3)
+                        note("returning", "海上滞留运输船队返航最近安全港口集结修整。")
+                        recovered = true
+                        break
+                    }
+                }
+                if recovered { continue }
+            }
             // 敌众我寡 / 兵疲粮尽 (app worlds): an army in enemy land that is not yet in the fight checks
             // local odds as well as morale & supplies. Against overwhelming foes OR when exhausted/starving
             // it falls back to our nearest land to resupply and rally instead of melting away.
@@ -1318,10 +1355,13 @@ public enum ArmyOrders {
                         friendsNear += troopsAtIdx(tIdx, ours: true)
                     }
                     let retreatRatio = iq?.retreatRatio ?? 1.6
-                    let retreatMorale = iq?.retreatMorale ?? 24
+                    let profRetreatFloor = aiProf?.retreatThreshold ?? 0.25
+                    let retreatMorale = max(iq?.retreatMorale ?? 24, profRetreatFloor * 95.0)
+                    let fullTroopsEst = max(1.0, r.tactics.forces[id].fullStrength.optionalNumber ?? a.fieldNumber("troops"))
+                    let troopRatio = a.fieldNumber("troops") / fullTroopsEst
                     let supplyFloor: Double = (iq?.tier ?? 0) >= 1 ? 14 : ((iq?.tier ?? 0) <= -1 ? -1 : 0)
                     let outmatched = foesNear > retreatRatio * max(friendsNear, a.fieldNumber("troops"))
-                    let exhausted = a.fieldNumber("morale") < retreatMorale || a.fieldNumber("supplies") <= supplyFloor
+                    let exhausted = a.fieldNumber("morale") < retreatMorale || a.fieldNumber("supplies") <= supplyFloor || troopRatio <= profRetreatFloor
                     if outmatched || exhausted {
                         let at = g.location(bridge.travel(here.travel)).point
                         func far(_ q: Int) -> Double { jsHypot(soaCenterX[q] - at.x, soaCenterY[q] - at.y) }
@@ -1397,8 +1437,8 @@ public enum ArmyOrders {
                 }
             }
             if ongoing && !recalled && !trapAbort && (row.targetId.isNull || targetEnemy != nil || row.fieldString("decision") == "returning" && targetOwned || row.fieldString("decision") == "staging" && targetOwned && !en.isEmpty || row.fieldString("decision") == "guarding" && targetOwned && !en.isEmpty
-                           || garrisonIsTarget && targetOwned && en.isEmpty || aStatus == "retreating") {
-                if garrisonIsTarget && targetOwned && en.isEmpty { note("garrison", "正在沿原定路线前往驻地，保留既有行军进度。") } else { row.nextTick = JS(tick + retry) }
+                           || garrisonIsTarget && targetOwned && en.isEmpty || aStatus == "retreating" || (originalTargets && tick < minStateLockUntil)) {
+                if garrisonIsTarget && targetOwned && en.isEmpty { note("garrison", "正在沿原定路线前往驻地，保留既有行军进度。") } else { row.nextTick = JS(tick + antiJitterCooldown) }
                 continue
             }
             // App worlds: an army in enemy land keeps marching until it reaches the city it besieges.
@@ -1616,9 +1656,28 @@ public enum ArmyOrders {
                     presentAtIdx[p].reduce(0) { $1.fieldString("status") != "retreating" && enemySet.contains($1.fieldString("nationId")) ? $0 + $1.fieldNumber("troops") : $0 }
                 }
                 func friends(_ p: Int) -> Double { let pid = soaProvIds[p]; return max(0, (h[pid] ?? 0) - (ownTarget == pid ? mine : 0)) }
-                let viableRatio = iq?.retreatRatio ?? 1.6
-                let viable = candidates.filter { invadedSet.contains($0.id) || foes($0.id) <= viableRatio * (mine + friends($0.id)) }
+                let curDayNow = r.world.day.asInt
+                let baseViableRatio = iq?.retreatRatio ?? 1.6
+                let viableRatio: Double = {
+                    guard let prof = aiProf else { return baseViableRatio }
+                    // 结合国力×才能耦合与学说进攻门槛，高才/固守不轻易送死，闪击/高好战更果断
+                    return max(0.80, min(2.40, baseViableRatio / max(0.65, prof.attackOddsThreshold)))
+                }()
+                let viable = candidates.filter { cand in
+                    if invadedSet.contains(cand.id) { return true }
+                    let trueFoe = foes(cand.id)
+                    let estFoe = aiProf.map { AIProfile.estimatedEnemyPower(truePower: trueFoe, profile: $0, seedKey: "\(id)|v|\(cand.id)", day: curDayNow) } ?? trueFoe
+                    return estFoe <= viableRatio * (mine + friends(cand.id))
+                }
                 if !viable.isEmpty { candidates = viable }
+                // 优先响应 L1 国家战略层锁定的核心战略目标（若处于可行候选集且本土无紧急受侵）
+                if invadedSet.isEmpty, let sPlan = StrategicAI.currentPlan(r, nationId: nation), !sPlan.primaryTargets.isEmpty {
+                    let sSet = Set(sPlan.primaryTargets)
+                    let stratMatches = candidates.filter { sSet.contains(soaProvIds[$0.id]) }
+                    if !stratMatches.isEmpty && (aiProf?.militaryTalent ?? 50.0) >= 45.0 {
+                        candidates = stratMatches
+                    }
+                }
                 func dist(_ t: ArmyAutonomy.Context.Target) -> Double { ((t.x - location.point.x) * (t.x - location.point.x) + (t.y - location.point.y) * (t.y - location.point.y)).squareRoot() }
                 // 前线分配: our invaded provinces are covered first, each until the troops on their way
                 // outweigh the enemy there; only then do armies mass for the attack.
@@ -1643,6 +1702,35 @@ public enum ArmyOrders {
             // v15.0.0 彻底消灭无路可通时的 O(P) 全图 A* 风暴（实档 7,985 次/30日 → <150 次！）：
             // App 模式下每支军团单次决策最多试探 4 个失败目标，且一旦跨海运力/无港受阻立即跳过其余跨海目标，
             // 避免 50–120 个不可达敌省在同一 tick 连续触发上百次全图寻路！
+            // v39.1.9：禁止零散极小部队（如 225 人）盲目跨海送死，先就近赴港口向主力合编！
+            if originalTargets, !en.isEmpty, aStatus != "retreating", hereProvIdx >= 0 && hereProvIdx < pCount,
+               a.fieldNumber("troops") < aiCfg.autoMerge.minExpeditionaryArmyTroops,
+               let prof = aiProf, prof.militaryTalent >= 35.0 {
+                let myFeat = geo.cellFeature[location.cell]
+                let hasSameLandTarget = candidates.contains { $0.feature == myFeat }
+                if !hasSameLandTarget {
+                    let portSet = portProvinces(r)
+                    let friendlyPorts = owned.filter { portSet.contains($0) && geo.provinceFeature[soaProvIds[$0]] == myFeat }
+                    if let rallyPort = friendlyPorts.min(by: { aIdx, bIdx in
+                        let da = jsHypot(soaCenterX[aIdx] - location.point.x, soaCenterY[aIdx] - location.point.y)
+                        let db = jsHypot(soaCenterX[bIdx] - location.point.x, soaCenterY[bIdx] - location.point.y)
+                        return da != db ? da < db : aIdx < bIdx
+                    }) {
+                        if hereProvIdx == rallyPort {
+                            row.aiStateTag = JS("集结待航"); row.aiTargetX = JS(soaCenterX[rallyPort]); row.aiTargetY = JS(soaCenterY[rallyPort]); row.aiLineKind = JS(3)
+                            row.nextTick = JS(tick + antiJitterCooldown)
+                            note("staging", "小股部队已在己方港口集结，等待整编为主力后再跨海出击。")
+                            continue
+                        } else if issue(r, id, .move(province: rallyPort, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) {
+                            row.targetId = provinces[rallyPort].id.clone(); row.issuedTick = JS(tick)
+                            row.stateLockUntilTick = JS(tick + Int(aiCfg.antiJitter.armyMinStateDurationTicks))
+                            row.aiStateTag = JS("集结待航"); row.aiTargetX = JS(soaCenterX[rallyPort]); row.aiTargetY = JS(soaCenterY[rallyPort]); row.aiLineKind = JS(3)
+                            note("staging", "兵力零散，先赴己方港口集结整编，杜绝添油渡海。")
+                            continue
+                        }
+                    }
+                }
+            }
             var failedAttempts = 0
             var seaBlocked = false
             let myFeature = geo.cellFeature[location.cell]
@@ -1657,7 +1745,8 @@ public enum ArmyOrders {
                     candidates.removeAll { $0.id == p.id }
                     if originalTargets {
                         failedAttempts += 1
-                        if p.feature != myFeature {
+                        // 仅当真正触发全局海运满载/无港/敌舰封锁时才跳过其余跨海目标，避免单座远岛寻路失败误杀近在咫尺的敌岛（如岛屿 39）！
+                        if p.feature != myFeature && (refused.contains("运力已满") || refused.contains("无沿海海港") || refused.contains("控海")) {
                             seaBlocked = true
                             candidates.removeAll { $0.feature != myFeature }
                         }
@@ -1678,7 +1767,18 @@ public enum ArmyOrders {
                     row.campaignId = JS(camp)
                 }
                 row.issuedTick = JS(tick)
+                if originalTargets {
+                    let crossSeaNow = (geo.provinceFeature[soaProvIds[p]] ?? myFeature) != myFeature
+                    row.stateLockUntilTick = JS(tick + Int(aiCfg.antiJitter.armyMinStateDurationTicks))
+                    row.aiTargetX = JS(soaCenterX[p]); row.aiTargetY = JS(soaCenterY[p])
+                    if c == nation || batchSoA.hasAccess(nation, c) {
+                        row.aiStateTag = JS("驰援防守"); row.aiLineKind = JS(2)
+                    } else {
+                        row.aiStateTag = JS(crossSeaNow ? "跨海登陆" : "正面进攻"); row.aiLineKind = JS(1)
+                    }
+                }
                 note(c == nation || batchSoA.hasAccess(nation, c) ? "supporting" : "attacking", "按原目标优先级选定真实陆地，并通过当前外交通行和海陆路径校验。")
+                if originalTargets { row.nextTick = JS(tick + antiJitterCooldown) }
                 continue
             }
             if en.isEmpty, hereProvIdx >= 0 && hereProvIdx < pCount && Int(soaProvCtrl[hereProvIdx]) == nationIdx {

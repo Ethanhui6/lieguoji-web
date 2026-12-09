@@ -656,12 +656,29 @@ public enum SeaZoneControl {
             let maxHull = max(100.0, Double(fl.ships.asInt) * 100.0)
             let curHull = r.maritime.hulls[fid].optionalNumber ?? maxHull
             let hullRatio = max(0.0, min(1.0, curHull / maxHull))
-            let foodRatio = max(0.0, min(1.0, (fl.food.optionalNumber ?? 100.0) / 100.0))
+            let crewMaxFood = max(100.0, Double(max(1, fl.crew.asInt)) * 30.0)
+            let foodRatio = max(0.0, min(1.0, (fl.food.optionalNumber ?? crewMaxFood) / crewMaxFood))
 
             var atFriendlyPort = false
+            let mapScale = r.scale.optionalNumber ?? 1.0
+            let harborMap = Naval.harborCells(r)
             for port in seaPorts {
-                let dx = pt.x - port.center.x, dy = pt.y - port.center.y
-                if abs(dx) <= 24 && abs(dy) <= 24 && dx * dx + dy * dy <= 576 {
+                let nearPort: Bool
+                if let sea = Naval.sea {
+                    nearPort = PortSlotSystem.isWithinBerthTolerance(
+                        point: pt,
+                        cell: loc.cell,
+                        port: port,
+                        scale: mapScale,
+                        harborCells: harborMap[port.id],
+                        bridge: bridge,
+                        sea: sea
+                    )
+                } else {
+                    let dx = pt.x - port.center.x, dy = pt.y - port.center.y
+                    nearPort = abs(dx) <= 24 && abs(dy) <= 24 && dx * dx + dy * dy <= 576
+                }
+                if nearPort {
                     if let pc = r.portControl.isNull ? nil : r.portControl.ports[port.provinceId],
                        !pc.isNull, pc.landOwnerId.optionalString == nid,
                        !MaritimeWarfare.isPortBlockaded(r, provinceId: port.provinceId, landOwner: nid) {
@@ -687,24 +704,30 @@ public enum SeaZoneControl {
                 foodRatio: foodRatio,
                 atFriendlyPort: atFriendlyPort
             )
-            // 非玩家手动锁定时：
-            // 1. 受损舰队（船体 < 42% 或缺粮 < 18%）自动切换返坞维修，修满 >= 88% 自动恢复战备；
-            // 2. v38.5.9 战时海军智能分工：有跨海运兵船在途时优先派 1 支护航编队（escort），轻型快舰对活跃敌商路破交（raid），主力巡弋争制海权（patrol）。
+            // v39.1.9：遵循 Naval 状态锁，不再每日常态覆写正在执行护航/封锁/突袭任务的舰队 mission；
+            // 检查真实登船陆军（province == nil）替代空置旧表 r.transports.cargo。
             let playerLocked = !r.regimes.fleetMeta.isNull && r.regimes.fleetMeta[fid].playerMission.isTruthy
+            let nowTick = r.clock.tick.asNumber
+            let stateLocked = !r.navalAutonomy.isNull && (r.navalAutonomy.fleets[fid].stateLockUntilTick.optionalNumber ?? 0) > nowTick
             if !playerLocked, !r.regimes.fleetMeta.isNull, !r.regimes.fleetMeta[fid].isNull {
-                if (nextState == .returningToDock || nextState == .repairing) && meta.mission != .refit {
+                let retreatFloor = AIProfile.retreatThresholdQuick(r, nationId: nid)
+                if (hullRatio < retreatFloor || foodRatio < 0.22) && meta.mission != .refit {
                     r.regimes.fleetMeta[fid].mission = JS("refit")
-                } else if nextState != .returningToDock && nextState != .repairing {
-                    let hasCargoForMe = !r.transports.isNull && !r.transports.cargo.isNull && r.transports.cargo.asArray.contains {
-                        $0.army.nationId.optionalString == nid
+                } else if meta.mission == .refit && hullRatio >= 0.85 && foodRatio >= 0.45 {
+                    r.regimes.fleetMeta[fid].mission = JS("patrol")
+                } else if !stateLocked && meta.mission != .refit {
+                    let hasEmbarkedArmy = r.world.armies.asArray.contains { a in
+                        guard a.nationId.optionalString == nid, a.troops.asNumber > 0, a.status.asString != "destroyed" else { return false }
+                        let rec = r.armyPositions.records[a.id.asString]
+                        guard !rec.isNull else { return false }
+                        let aLoc = g.location(bridge.travel(rec))
+                        return g.provinces.indices.contains(aLoc.cell) && g.provinces[aLoc.cell] < 0
                     }
                     let atWarNow = soa.nationIndex[nid].map { soa.hasAnyWar[$0] != 0 } ?? false
-                    if hasCargoForMe && meta.heavy >= 1 {
+                    if hasEmbarkedArmy && meta.mission == .patrol {
                         r.regimes.fleetMeta[fid].mission = JS("escort")
-                    } else if atWarNow && meta.light >= max(2, meta.heavy) && !r.regimes.caravans.isNull && r.regimes.caravans.length > 0 {
+                    } else if atWarNow && meta.mission == .patrol && meta.light >= max(2, meta.heavy + 1) && !r.regimes.caravans.isNull && r.regimes.caravans.length > 0 {
                         r.regimes.fleetMeta[fid].mission = JS("raid")
-                    } else if meta.mission == .refit {
-                        r.regimes.fleetMeta[fid].mission = JS("patrol")
                     }
                 }
             }

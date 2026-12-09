@@ -87,6 +87,8 @@ extension Session {
         SovereignAI.endMonth()
         NationalSpirits.clearCache()
         Offices.clearCache()
+        AIProfile.clearCache()
+        PortSlotSystem.clearCache()
     }
 
     /// 释放上一局残留在全局静态表中的强引用世界对象与几何缓存（切世界/取消建图/120K 冷建图前调用，杜绝双份世界峰值叠加）。

@@ -85,7 +85,15 @@ import LieguojiCore
     /// 手势与惯性滑行彻底静稳后回调，通知 GameModel 立即补齐一次暂缓的 HUD 状态刷新。
     var onInteractionEnded: (() -> Void)?
     /// 显示设置 (web 0.5.40 map display options), kept between launches.
-    @Published var display = DisplaySettings.load() { didSet { display.save(); scheduleSync() } }
+    @Published var display = DisplaySettings.load() {
+        didSet {
+            display.save()
+            if oldValue.aiDebugOverlay != display.aiDebugOverlay {
+                onAIDebugOverlayChanged?()
+            }
+            scheduleSync()
+        }
+    }
     /// 推演与画面 settings (armies shown, war arrows, icon size, frame rate, autosave).
     @Published var play = PlaySettings.load() { didSet { play.save(); scheduleSync() } }
     /// Province to fly to; the id makes repeated requests for the same province animate again.
@@ -158,6 +166,10 @@ import LieguojiCore
     var airbases: [MapRenderer.AirbaseRenderItem] = []
     var airSorties: [MapRenderer.AirSortieRenderItem] = []
     var airRevision: UInt64 = 0 { didSet { if oldValue != airRevision { scheduleSync() } } }
+    /// v39.1.9 AI 战术调试视图开关变更回调与目标连线缓存。
+    var onAIDebugOverlayChanged: (() -> Void)?
+    var aiDebugSegments: [MapRenderer.AIDebugSegment] = []
+    var aiDebugRevision: UInt64 = 0 { didSet { if oldValue != aiDebugRevision { scheduleSync() } } }
     /// How long army icons glide to their next positions (the play step interval).
     var tween: Double = 0.3
     /// Troop / ship counts by army or fleet id, shown under the icons when zoomed in.
@@ -411,6 +423,8 @@ struct DisplaySettings: Codable, Equatable {
     var showDeathFX: Bool? = nil
     /// v38.9.8 空军航线模式（off 关闭 / contrail 仅尾迹 / full 完整航圈；nil 默认 contrail）。
     var airRouteMode: String? = nil
+    /// v39.1.9 AI 战术调试视图开关（地图直显部队 FSM 状态、将领才能与目标连线；nil 默认关闭）。
+    var aiDebugOverlay: Bool? = nil
 
     static func detectVisualPreset(display d: DisplaySettings, play p: PlaySettings) -> String {
         let reduced = d.reducedMapFX ?? false
@@ -764,6 +778,8 @@ struct MapView: UIViewRepresentable {
         private var shownStrategicFlowKey: String = ""
         private var shownEncircledRevision: UInt64 = 0
         private var shownAirRevision: UInt64 = 0
+        private var shownAIDebugRevision: UInt64 = 0
+        private var shownAIDebugEnabled = false
         private var shownAirSelected: Int? = nil
         private var shownAirViewKey: String = ""
         private var shownWarArrows: Bool = true
@@ -2532,6 +2548,13 @@ struct MapView: UIViewRepresentable {
                 if !controller.sheetOpen && !mapFrozenForSheet && renderer?.hasActiveGPUAir == true && controller.simDaysPerSecond > 0.001 {
                     startLink()
                 }
+                dirty = true
+            }
+            let debugOn = controller.display.aiDebugOverlay == true
+            if !mapFrozenForSheet && (controller.aiDebugRevision != shownAIDebugRevision || debugOn != shownAIDebugEnabled) {
+                shownAIDebugRevision = controller.aiDebugRevision
+                shownAIDebugEnabled = debugOn
+                renderer?.setAIDebugSegments(controller.aiDebugSegments, enabled: debugOn)
                 dirty = true
             }
             labels?.setSelected(controller.selectedProvince)

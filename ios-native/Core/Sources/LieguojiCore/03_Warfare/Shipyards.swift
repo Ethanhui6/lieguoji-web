@@ -158,7 +158,8 @@ public enum Shipyards {
                 }
                 return 1.5
             }()
-            let targetFleets = min(10, max(isIsland ? 2 : 1, Int((baseTarget * navyScale).rounded())))
+            let branchMult = AIProfile.branchBuildMultiplier(r, nationId: nid, branch: .navy)
+            let targetFleets = min(10, max(isIsland ? 2 : 1, Int((baseTarget * navyScale * branchMult).rounded())))
             let curFleets = aliveFleetsByNation[nid] ?? []
             guard curFleets.count < targetFleets else { continue }
 

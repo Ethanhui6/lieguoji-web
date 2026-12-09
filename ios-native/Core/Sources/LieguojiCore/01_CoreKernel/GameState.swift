@@ -68,6 +68,12 @@ public struct GameState: Codable, Equatable, Sendable {
         public var pathHash: UInt32? = nil
         public var pathSpeed: Float? = nil
         public var pathPoints: [Float]? = nil
+        /// v39.1.9 AI 战术调试可视化元数据（仅调试开关开启或本机 App 模式按需展示：当前 FSM 状态、目标坐标、连线类型与将领才能）。
+        public var aiStateLabel: String? = nil
+        public var aiTargetX: Float? = nil
+        public var aiTargetY: Float? = nil
+        public var aiLineKind: Int? = nil
+        public var aiTalent: Int? = nil
     }
     /// A fleet at its actual sea point (open-sea worlds) and its naval command.
     public struct Fleet: Codable, Equatable, Identifiable, Sendable {
@@ -91,6 +97,13 @@ public struct GameState: Codable, Equatable, Sendable {
         public var pathHash: UInt32? = nil
         public var pathSpeed: Float? = nil
         public var pathPoints: [Float]? = nil
+        /// v39.1.9 海军 AI 战术调试元数据（角色 战/守/运、当前状态、目标坐标、连线类型与军事才能）。
+        public var aiStateLabel: String? = nil
+        public var aiTargetX: Float? = nil
+        public var aiTargetY: Float? = nil
+        public var aiLineKind: Int? = nil
+        public var aiTalent: Int? = nil
+        public var aiRoleTag: String? = nil
     }
     /// A harbour port: its land owner, current occupier and control value.
     public struct Port: Codable, Equatable, Sendable {

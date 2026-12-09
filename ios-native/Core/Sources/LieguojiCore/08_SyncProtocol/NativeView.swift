@@ -1196,6 +1196,21 @@ extension NativeEngine {
                 if hasSeaSupplyCut, seaSupplyCutObj[id].isTruthy {
                     x.seaSupplyCut = true
                 }
+                // v39.1.9 导出 AI 战术调试标签、目标连线终点与军事才能（零开销，供地图调试视图直接渲染）
+                if !r.armyAutonomy.isNull {
+                    let aRow = r.armyAutonomy.armies[id]
+                    if !aRow.isNull {
+                        if let stTag = aRow.optFieldString("aiStateTag"), !stTag.isEmpty {
+                            x.aiStateLabel = stTag
+                        }
+                        if let tx = aRow.optFieldNumber("aiTargetX"), let ty = aRow.optFieldNumber("aiTargetY"), tx.isFinite && ty.isFinite {
+                            x.aiTargetX = Float(tx / safeScale)
+                            x.aiTargetY = Float(ty / safeScale)
+                            x.aiLineKind = aRow.aiLineKind.safeOptionalInt ?? 1
+                        }
+                    }
+                }
+                x.aiTalent = Int(AIProfile.evaluate(r, nationId: nid, soa: stateSoA).militaryTalent.rounded())
                 if hasArmyTactics {
                     let tRec = armyTacticsObj[id]
                     if !tRec.isNull {
@@ -1376,6 +1391,16 @@ extension NativeEngine {
                     if !r.regimes.escortingFleets.isNull && r.regimes.escortingFleets[id].isTruthy { flRow.escorting = true }
                     if !r.regimes.blockadingFleets.isNull && r.regimes.blockadingFleets[id].isTruthy { flRow.blockading = true }
                     if !r.regimes.repairingFleets.isNull && r.regimes.repairingFleets[id].isTruthy { flRow.repairActive = true }
+                    if !row.isNull {
+                        if let stTag = row.aiStateTag.optionalString, !stTag.isEmpty { flRow.aiStateLabel = stTag }
+                        if let rTag = row.aiRoleTag.optionalString, !rTag.isEmpty { flRow.aiRoleTag = rTag }
+                        if let tx = row.aiTargetX.optionalNumber, let ty = row.aiTargetY.optionalNumber, tx.isFinite && ty.isFinite {
+                            flRow.aiTargetX = Float(tx / safeScale)
+                            flRow.aiTargetY = Float(ty / safeScale)
+                            flRow.aiLineKind = row.aiLineKind.safeOptionalInt ?? 1
+                        }
+                    }
+                    flRow.aiTalent = Int(AIProfile.evaluate(r, nationId: fl.nationId.asString, soa: stateSoA).militaryTalent.rounded())
                     if !slim {
                         let meta = MaritimeWarfare.fleetMeta(r, fleet: fl)
                         flRow.mission = meta.mission.rawValue

@@ -529,8 +529,8 @@ public enum Regimes {
 
     /// 天下规则 (自定义): world-wide rates in percent of normal — war frequency, combat intensity, march
     /// speed, levy size, shipbuilding speed, navy scale and sea transport capacity. 100 (or unset) is normal.
-    public static let ruleKeys = ["war", "damage", "march", "levy", "ships", "navyScale", "seaTransport", "rebel", "event", "autoConsolidate"]
-    public static let ruleRanges: [String: ClosedRange<Double>] = ["war": 0...300, "damage": 25...400, "march": 25...300, "levy": 25...400, "ships": 25...400, "navyScale": 25...400, "seaTransport": 50...400, "rebel": 0...400, "event": 0...400, "autoConsolidate": 0...100]
+    public static let ruleKeys = ["war", "damage", "march", "levy", "ships", "navyScale", "seaTransport", "rebel", "event", "autoConsolidate", "aiDifficulty", "aiAggression"]
+    public static let ruleRanges: [String: ClosedRange<Double>] = ["war": 0...300, "damage": 25...400, "march": 25...300, "levy": 25...400, "ships": 25...400, "navyScale": 25...400, "seaTransport": 50...400, "rebel": 0...400, "event": 0...400, "autoConsolidate": 0...100, "aiDifficulty": 50...200, "aiAggression": 50...200]
     public static func rule(_ r: JS, _ key: String) -> Double {
         guard !r.regimes.isNull, let v = r.regimes.world[key].optionalNumber else { return 1 }
         if key == "war" || key == "rebel" || key == "event" || key == "autoConsolidate" { return max(0, v / 100) }
@@ -1389,7 +1389,19 @@ extension NativeEngine {
         if run.regimes.world.isNull { run.regimes.world = JS.object() }
         if let value, value.isFinite { run.regimes.world[key] = JS(min(range.upperBound, max(range.lowerBound, value.rounded()))) } else { run.regimes.world.delete(key) }
         if key == "march" { ForceMotion.invalidateSpeedContextCache() }
+        if key == "aiDifficulty" || key == "aiAggression" { AIProfile.clearCache() }
         return (true, "天下规则已更改。")
+    }
+    /// 盟友/附庸战略倾向引导（v39.1.9 预留接口，接入 L1 战略层与 L2 战役层）。
+    public func setAlliedDirective(_ index: Int, directive: AIProfile.AlliedDirective) -> (ok: Bool, reason: String) {
+        let r = run, nations = r.world.nations.asArray
+        guard nations.indices.contains(index), !r.regimes.isNull else { return (false, "国家不存在。") }
+        let id = nations[index].id.asString
+        AIProfile.setAlliedDirective(r, nationId: id, directive: directive)
+        if !r.regimes.strategicPlans.isNull && !r.regimes.strategicPlans[id].isNull {
+            r.regimes.strategicPlans[id].forceReplan = JS(true)
+        }
+        return (true, "已向该国下达联合作战战略引导。")
     }
     /// The world rates in percent, every key present.
     public func worldRules() -> Data? {

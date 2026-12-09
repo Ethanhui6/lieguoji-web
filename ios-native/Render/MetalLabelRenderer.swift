@@ -365,8 +365,8 @@ final class MetalLabelRenderer {
         scratchHalo.reserveCapacity(144 * 144)
         scratchRG.reserveCapacity(144 * 144 * 2)
         occupiedScratch.reserveCapacity(96)
-        // v16.0.0：预热数字、兵力/舰队军情前缀字形，运行中零 CoreText 阻塞与零图集重建
-        for ch in "0123456789.万千亿+-· 艘战退集守援征行海夺补巡航粮港★" { _ = ensureGlyph(ch) }
+        // v16.0.0/v39.1.9：预热数字、兵力/舰队军情前缀及 AI 战术调试视图字形，运行中零 CoreText 阻塞与零图集重建
+        for ch in "0123456789.万千亿+-·[]T: 艘战退集守援征行海夺补巡航粮港★护中结待撤维修复封锁炮击正面进攻跨陆外环警戒驰防泊抢滩运在打" { _ = ensureGlyph(ch) }
     }
 
     // MARK: - World Setup (Viewport-Independent!)

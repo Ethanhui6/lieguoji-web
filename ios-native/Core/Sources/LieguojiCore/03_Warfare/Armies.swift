@@ -422,43 +422,62 @@ public enum Armies {
         }
     }
 
-    /// v13.0.0 HOI4 集团军整编（仅 App 模式生效）：
-    /// 同国同州休整待命的非手操小团自动合编为高编制主力军团（超大地图上限 45,000 人），
-    /// 100% 守恒总兵力、保留最高战力兵种与历史名将、按兵力加权平均士气粮秣，
-    /// 彻底根除 800 州后期 550+ 碎团导致的 O(N²) 寻路/接触算力雪崩与屏幕堆叠！
+    /// v13.0.0 / v39.1.9 陆海整编（仅 App 模式生效）：
+    /// 1. 解除小图（<100 州）禁用限制，港口集结与常规驻军均可自动合编碎小军团；
+    /// 2. 新增「海上碎小运兵船就近自动合编」（同国同海域 <1000 兵的碎小登船运输队直接于海面整编为主力运兵编队，
+    ///    100% 守恒兵力与加权士气粮秣，彻底根除港口外围二三十条 225 运兵船抽动死锁！）。
     @discardableResult
     public static func consolidateCorps(_ r: JS, force: Bool = false, existingSpace: [Located]? = nil) -> Int {
         guard UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy else { return 0 }
         if !force && Regimes.rule(r, "autoConsolidate") < 0.5 { return 0 }
         let provCount = r.world.provinces.length
-        guard force || provCount >= 100 else { return 0 }
         let maxCorpsTroops: Double = provCount >= 600 ? 65_000.0 : (provCount >= 300 ? 45_000.0 : 32_000.0)
         let manual = r.voyages.manualArmies.length == 0 ? Set<String>() : Set(r.voyages.manualArmies.asArray.map(\.asString))
         let sp = existingSpace ?? space(r)
         guard sp.count >= 2 else { return 0 }
 
+        let mergeCfg = AIConfig.current.autoMerge
+        let mapScale = r.scale.optionalNumber ?? 1.0
+        let seaProximity = mergeCfg.seaMergeProximity * max(0.25, mapScale)
+        let smallLandThreshold = mergeCfg.minExpeditionaryArmyTroops
+        let tinySeaThreshold = mergeCfg.seaTinyTransportTroops
+
         var buckets = [String: [Located]]()
         buckets.reserveCapacity(sp.count)
+        var seaSmallByNation = [String: [Located]]()
+        let bridge = Armies.bridge
+        let g = bridge?.graph
+
         for v in sp {
-            guard let prov = v.province else { continue }
             let a = v.army
             let id = a.id.asString
             let st = a.status.asString
-            guard a.troops.asNumber > 0,
-                  st != "destroyed", st != "fighting", st != "retreating",
+            let troops = a.troops.asNumber
+            guard troops > 0,
+                  st != "destroyed", st != "fighting",
                   !manual.contains(id),
                   r.reorganization.active[id].isNull else { continue }
-            let trStatus = v.travel.status.asString
-            guard trStatus == "arrived" || trStatus == "halted" || (force && st == "idle") else { continue }
-            let bucketKey = a.nationId.asString + "\u{1F}" + prov.id.asString
-            buckets[bucketKey, default: []].append(v)
+
+            if let prov = v.province {
+                guard st != "retreating" else { continue }
+                let trStatus = v.travel.status.asString
+                let isSmallAtPort = troops < smallLandThreshold && Naval.sea?.ports.contains(where: { $0.provinceId == prov.id.asString }) == true
+                // 大图常规整编 + 任意尺寸地图港口/同州碎小部队整编（彻底解决岛屿 8 港口陆军扎堆与小图不合编问题）
+                guard force || provCount >= 100 || isSmallAtPort || troops < smallLandThreshold else { continue }
+                guard trStatus == "arrived" || trStatus == "halted" || isSmallAtPort || (force && st == "idle") else { continue }
+                let bucketKey = a.nationId.asString + "\u{1F}" + prov.id.asString
+                buckets[bucketKey, default: []].append(v)
+            } else {
+                // 海上登船部队（v.province == nil）：收集极小碎船（<1000 兵，含脱战撤退残船）进行海上就近自动合编
+                guard troops < tinySeaThreshold || force else { continue }
+                seaSmallByNation[a.nationId.asString, default: []].append(v)
+            }
         }
 
         var mergedCount = 0
-        // v16.5.0 确定性修复：按排序键遍历桶，消除 Swift Dictionary 随机哈希顺序导致的合编顺序非确定性！
+        // 1) 陆地与港口合编（按排序键遍历保证 100% 确定性）
         for bucketKey in buckets.keys.sorted() {
             guard let group = buckets[bucketKey], group.count >= 2 else { continue }
-            // 有历史名将的军团优先做主心骨，其次按当前兵力从大到小排序，确保名将永不丢失且大团吸收小团
             let sorted = group.sorted { lhs, rhs in
                 let lc = MilitaryDoctrines.commander(r, armyId: lhs.army.id.asString) != nil
                 let rc = MilitaryDoctrines.commander(r, armyId: rhs.army.id.asString) != nil
@@ -476,7 +495,6 @@ public enum Armies {
                 let donorTroops = donor.troops.asNumber
                 let donorHasCmd = MilitaryDoctrines.commander(r, armyId: donorId) != nil
 
-                // 名将所部不并入其他团，保持独立指挥；无将领部队合入首个未满编的同州主力军团
                 var targetIdx: Int? = nil
                 if !donorHasCmd {
                     for i in anchors.indices {
@@ -494,8 +512,6 @@ public enum Armies {
 
                 let anchor = anchors[idx].army
                 let anchorId = anchor.id.asString
-                // v17.8.0（#210）：非强制整编时，若两军尚未物理贴近（dist > mergeContactRadius），
-                // 绝不原地瞬移吸合！改为下达真实行军汇合指令，待物理接触后再并编。
                 if !force && !MotionSmoothingV178.canMergePhysically(r, donorId: donorId, anchorId: anchorId) {
                     _ = MotionSmoothingV178.startConvergenceMarch(r, donorId: donorId, anchorId: anchorId)
                     continue
@@ -505,6 +521,53 @@ public enum Armies {
                 }
             }
         }
+
+        // 2) 海上碎小运输船自动合编（按距离聚簇，同国同海域直接合并成整编运兵编队）
+        if let bridge, let g, !seaSmallByNation.isEmpty {
+            let sea = Naval.sea
+            for nid in seaSmallByNation.keys.sorted() {
+                guard let list = seaSmallByNation[nid], list.count >= 2 else { continue }
+                let sorted = list.sorted { a, b in
+                    let ta = a.army.troops.asNumber, tb = b.army.troops.asNumber
+                    if ta != tb { return ta > tb }
+                    return a.army.id.asString < b.army.id.asString
+                }
+                var seaAnchors = [(item: Located, pt: TravelPoint, comp: Int)]()
+                for item in sorted {
+                    let donor = item.army
+                    let donorId = donor.id.asString
+                    let donorTroops = donor.troops.asNumber
+                    guard donorTroops > 0 else { continue }
+                    let pt = g.location(bridge.travel(item.travel)).point
+                    let face = g.faces.indices.contains(item.cell) ? Int(g.faces[item.cell]) : -1
+                    let comp = sea?.component(face) ?? -1
+                    let donorHasCmd = MilitaryDoctrines.commander(r, armyId: donorId) != nil
+
+                    var matchedAnchor: JS? = nil
+                    if !donorHasCmd {
+                        for cand in seaAnchors {
+                            guard cand.comp == comp else { continue }
+                            guard cand.item.army.troops.asNumber + donorTroops <= maxCorpsTroops else { continue }
+                            if jsHypot(cand.pt.x - pt.x, cand.pt.y - pt.y) <= seaProximity {
+                                matchedAnchor = cand.item.army
+                                break
+                            }
+                        }
+                    }
+                    if let anchor = matchedAnchor {
+                        if MotionSmoothingV178.executePhysicalMerge(r, donor: donor, anchor: anchor, maxCorpsTroops: maxCorpsTroops) {
+                            if anchor.status.asString == "retreating" && anchor.troops.asNumber >= smallLandThreshold {
+                                anchor.status = JS("idle")
+                            }
+                            mergedCount += 1
+                        }
+                    } else {
+                        seaAnchors.append((item, pt, comp))
+                    }
+                }
+            }
+        }
+
         if mergedCount > 0 {
             Daily.retire(r)
         }

@@ -342,13 +342,23 @@ public enum MaritimeWarfare {
     }
 
     /// 统计该国当前已在海上航行或已排定渡海航程的陆军支数（可排除正在重下军令的军队本身）。
+    /// v39.1.9：滞留海面待合编/撤退的极小残兵（如 225 人残部）不再永久挤爆主力军团的跨海运力配额！
     public static func activeSeaTransports(_ r: JS, nation: String, excludingArmyId: String? = nil) -> Int {
         guard let bridge = Armies.bridge else { return 0 }
         let g = bridge.graph
+        let appMode = UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy
+        let tinyFloor = appMode ? AIConfig.current.autoMerge.seaTinyTransportTroops : 0.0
         var count = 0
         for a in r.world.armies.asArray where a.nationId.optionalString == nation && a.troops.asNumber > 0 && a.status.asString != "destroyed" {
             let aid = a.id.asString
             if aid == excludingArmyId { continue }
+            if appMode {
+                let troops = a.troops.asNumber
+                let st = a.status.asString
+                if troops < tinyFloor && (st == "retreating" || troops < 450.0) {
+                    continue
+                }
+            }
             let rec = r.armyPositions.records[aid]
             guard !rec.isNull else { continue }
             let tr = bridge.travel(rec)
@@ -844,16 +854,17 @@ public enum MaritimeWarfare {
             }
         }
 
-        // v18.0.0 海战系统进阶：
-        // 1) 濒危 AI 舰队自动转入「归港修整（refit）」避免残血硬冲送死，船体修至 ≥ 85% 后重返战区巡弋；
-        // 2) 主力战舰/航母近海真实岸轰：炮击交战敌国沿海要塞，持续削弱敌海岸工事防御度与守军士气！
+        // v18.0.0 / v39.1.9 统一海战修整仲裁（与 SeaZoneControl / Naval 共用统一阈值，杜绝三方互相覆写 mission 抖动）：
         if !liveFleets.isEmpty && !r.maritime.isNull && !r.maritime.hulls.isNull {
             let manualFleets = (r.voyages.isNull || r.voyages.manualFleets.length == 0) ? Set<String>() : Set(r.voyages.manualFleets.asArray.map(\.asString))
             for fl in liveFleets where !manualFleets.contains(fl.id) {
+                let playerLocked = !r.regimes.fleetMeta.isNull && r.regimes.fleetMeta[fl.id].playerMission.isTruthy
+                if playerLocked { continue }
                 let maxHull = Double(max(1, fl.ships)) * 100.0
                 let curHull = r.maritime.hulls[fl.id].optionalNumber ?? maxHull
                 let ratio = curHull / maxHull
-                if ratio < 0.35 && fl.meta.mission != .refit {
+                let retreatFloor = AIProfile.retreatThresholdQuick(r, nationId: fl.nation)
+                if ratio < retreatFloor && fl.meta.mission != .refit {
                     r.regimes.fleetMeta[fl.id].mission = JS.str(FleetMission.refit.rawValue)
                 } else if ratio >= 0.85 && fl.meta.mission == .refit {
                     r.regimes.fleetMeta[fl.id].mission = JS.str(FleetMission.patrol.rawValue)

@@ -1531,7 +1531,7 @@ public enum Naval {
                             baseScore = AIProfile.noisyUtility(baseScore: baseScore, profile: prof, seedKey: "\(id)|coast|\(pid)", day: dayNow)
                         }
                         if bestTarget == nil || baseScore > bestTarget!.score || (baseScore == bestTarget!.score && coastal.cell < bestTarget!.cell) {
-                            bestTarget = (coastal.cell, coastal.pt, land.name.asString + "近海", baseScore)
+                            bestTarget = (coastal.cell, coastal.point, land.name.asString + "近海", baseScore)
                         }
                     }
                     guard let best = bestTarget else { return false }

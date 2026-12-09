@@ -573,7 +573,7 @@ struct GameTacticalMicroDock: View {
         let activeBg: Color = isDanger ? Theme.seal : Theme.mark
         let activeFg: Color = isDanger ? Theme.onAccent : Theme.tealInk
         let activeStroke: Color = isDanger ? Theme.seal.opacity(0.6) : Theme.goldRim
-        Button {
+        return Button {
             GameFeel.shared.tap()
             action()
         } label: {

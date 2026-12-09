@@ -178,7 +178,12 @@ public enum RunWindow {
                     : baseCap
                 let s = JS.object(); s.provinceId = JS.str(pid); s.controller = p.controller.clone(); s.attacker = JS.str(attacker); s.maximum = JS.num(m); s.resistance = JS.num(m); s.started = JS.num(tick); s.pulse = JS.num(tick)
                 r.occupation.sieges.push(s); siege = s; siegeOf[pid] = s
-                if !immediate { log(r, "battle", "\(p.name.asString)\(w.cities.asArray.contains { $0.provinceId.optionalString == pid } ? "争夺城防" : "争夺地区")", "对军交锋与城防守备抵抗分别结算；援军抵达时可里应外合解围，城破后须击溃占领守备军方可光复。") }
+                if !immediate {
+                    let battleReason = appActiveHere
+                        ? "对军交锋与城防守备抵抗分别结算；援军抵达时可里应外合解围，城破后须击溃占领守备军方可光复。"
+                        : "对军交锋和地区抵抗分别结算；每军独立计时，守军同时回补抵抗。"
+                    log(r, "battle", "\(p.name.asString)\(w.cities.asArray.contains { $0.provinceId.optionalString == pid } ? "争夺城防" : "争夺地区")", battleReason)
+                }
             }
             guard let s = siege else { continue }
             if let attacker { s.attacker = JS.str(attacker) }
@@ -269,12 +274,15 @@ public enum RunWindow {
                     case .direct: note = "实际军队攻击耗尽地区抵抗；只改变本地区实控，法理归属保留。"
                     }
                     log(r, "occupation", "\(name)接管\(p.name.asString)（\(rawName)协同攻克）", note)
-                } else {
+                } else if appActiveHere {
                     let garNote = detachInfo.detachedTroops > 0
                         ? "已分出 \(detachInfo.detachedTroops) 守备军留驻城防，进入 \(detachInfo.consolidationDays) 天占领巩固期。"
                         : "实际军队攻击耗尽地区抵抗；只改变本地区实控，法理归属和其他领土保留。"
                     log(r, "occupation", "\(name)\(immediate ? "接管空城" : "攻下")\(p.name.asString)",
                         immediate ? "本城已无有效守备军与野战防务，按空城规则立即易帜；\(garNote)" : garNote)
+                } else {
+                    log(r, "occupation", "\(name)\(immediate ? "接管" : "攻下")\(p.name.asString)",
+                        immediate ? "驻军已实际抵达，本地区没有敌军，按空城接管规则立即换旗；只改变本地区实控，不吞并全国。" : "实际军队攻击耗尽地区抵抗；只改变本地区实控，法理归属和其他领土保留。")
                 }
                 r.occupation.sieges = .array(r.occupation.sieges.asArray.filter { $0 !== s })
                 siegeOf[pid] = r.occupation.sieges.asArray.first { $0.fieldString("provinceId") == pid }

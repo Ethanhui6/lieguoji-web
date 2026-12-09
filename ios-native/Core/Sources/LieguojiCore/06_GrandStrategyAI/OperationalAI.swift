@@ -225,7 +225,19 @@ public enum OperationalAI {
                         co.amphibious = JS(true)
                         co.day = JS(day)
                         r.regimes.campaignOrders[aid] = co
-                        if ArmyOrders.issue(r, aid, .move(province: tIdx, retreat: false), space: space, here: strong, soa: soa) {
+                        if UnifiedMilitaryDirector.issueCoordinated(
+                            r,
+                            armyId: aid,
+                            nationIdx: nationIdx,
+                            targetProvinceIdx: tIdx,
+                            retreat: false,
+                            authority: .operational,
+                            score: 82.0,
+                            commitDays: 14,
+                            space: space,
+                            here: strong,
+                            soa: soa
+                        ) {
                             assignedArmyIds.insert(aid)
                             inUseSea += 1
                             phase = .launching
@@ -235,7 +247,19 @@ public enum OperationalAI {
                         }
                     } else if embarkIdx >= 0 && strong.province?.fieldString("id") != embarkPort.provinceId {
                         // 护航未到位：先让主力陆军移动到出发港待命，绝不干等或硬冲！
-                        _ = ArmyOrders.issue(r, aid, .move(province: embarkIdx, retreat: false), space: space, here: strong, soa: soa)
+                        _ = UnifiedMilitaryDirector.issueCoordinated(
+                            r,
+                            armyId: aid,
+                            nationIdx: nationIdx,
+                            targetProvinceIdx: embarkIdx,
+                            retreat: false,
+                            authority: .operational,
+                            score: 72.0,
+                            commitDays: 6,
+                            space: space,
+                            here: strong,
+                            soa: soa
+                        )
                         assignedArmyIds.insert(aid)
                         phase = .staging
                     }
@@ -247,7 +271,19 @@ public enum OperationalAI {
                         let aid = v.army.fieldString("id")
                         guard !assignedArmyIds.contains(aid) else { continue }
                         if v.province?.fieldString("id") != embarkPort.provinceId {
-                            _ = ArmyOrders.issue(r, aid, .move(province: embarkIdx, retreat: false), space: space, here: v, soa: soa)
+                            _ = UnifiedMilitaryDirector.issueCoordinated(
+                                r,
+                                armyId: aid,
+                                nationIdx: nationIdx,
+                                targetProvinceIdx: embarkIdx,
+                                retreat: false,
+                                authority: .operational,
+                                score: 66.0,
+                                commitDays: 6,
+                                space: space,
+                                here: v,
+                                soa: soa
+                            )
                         }
                         assignedArmyIds.insert(aid)
                         rallied += 1

@@ -972,23 +972,37 @@ public enum Daily {
             n.ledger = l
         }
     }
-    static func destinyMonth(_ r: JS) {
+    static func destinyMonth(_ r: JS, soa existingSoA: WorldSoA? = nil) {
         let day = r.world.day.asInt
         if day % 30 != 0 { return }
         let month = day / 30
-        var stockById = [String: JS]()
-        for s in r.world.statecraft.provinces.asArray { stockById[s.provinceId.asString] = s }
-        var totals = [String: (population: Double, capacity: Double)]()
-        for province in r.world.provinces.asArray {
-            let id = province.id.asString, controller = province.controller.asString
-            var total = totals[controller] ?? (population: 0, capacity: 0)
-            total.population += stockById[id]?.population.asNumber ?? 0
-            total.capacity += r.finance.provinces[id].maxPopulation.asNumber
-            totals[controller] = total
+        let soa = existingSoA ?? WorldSoA.shared(for: r)
+        let pCount = soa.provinceCount
+        let nCount = soa.nationCount
+        let provIndex = soa.provIndex
+        var popByProv = ContiguousArray<Double>(repeating: 0, count: pCount)
+        for s in r.world.statecraft.provinces.asArray {
+            if let pi = provIndex[s.fieldString("provinceId")], pi >= 0 && pi < pCount {
+                popByProv[pi] = s.fieldNumber("population")
+            }
+        }
+        var popByNation = ContiguousArray<Double>(repeating: 0, count: nCount)
+        var capByNation = ContiguousArray<Double>(repeating: 0, count: nCount)
+        var hasNationTotal = ContiguousArray<Bool>(repeating: false, count: nCount)
+        let finProvs = r.finance.provinces
+        let provsArr = r.world.provinces.asArray
+        for pi in 0..<min(pCount, provsArr.count) {
+            let ci = Int(soa.provController[pi])
+            guard ci >= 0 && ci < nCount else { continue }
+            popByNation[ci] += popByProv[pi]
+            capByNation[ci] += finProvs[soa.provIds[pi]].fieldNumber("maxPopulation")
+            hasNationTotal[ci] = true
         }
         for n in r.world.nations.asArray {
-            let id = n.id.asString, v = r.destiny.nations[id]
-            guard !v.isNull, v.lastMonth.asInt < month, let total = totals[id] else { continue }
+            let id = n.fieldString("id"), v = r.destiny.nations[id]
+            guard !v.isNull, v.lastMonth.asInt < month,
+                  let ni = soa.nationIndex[id], ni >= 0 && ni < nCount, hasNationTotal[ni] else { continue }
+            let total = (population: popByNation[ni], capacity: capByNation[ni])
             let ratio = total.capacity > 0 ? f(f(total.population) / f(total.capacity)) : 0
             let leaderId = r.people.nations[id].leaderId
             let leader: JS? = Regimes.governor(r, id) ?? (leaderId.isNull ? nil : r.people.persons[leaderId.asInt.description])
@@ -1029,7 +1043,7 @@ public enum Daily {
         Profile.measure("d.forces") { finishForces(r, soa: daySoA); retire(r); recover(r, soa: daySoA, space: daySpace) }
         Profile.measure("d.fiscal") { fiscalMonth(r, soa: daySoA, space: daySpace) }
         dailyOrders?(r)
-        Profile.measure("d.muster") { Armies.muster(r, soa: daySoA) }; Profile.measure("d.destiny") { destinyMonth(r) }
+        Profile.measure("d.muster") { Armies.muster(r, soa: daySoA) }; Profile.measure("d.destiny") { destinyMonth(r, soa: daySoA) }
         if appFast {
             Profile.measure("d.garrison") { SiegeGarrisonEngine.dailyTick(r, soa: daySoA) }
             Profile.measure("d.merge") { _ = MotionSmoothingV178.advancePendingMerges(r) }
@@ -1051,7 +1065,12 @@ public enum Daily {
             let provsCount = r.world.provinces.length
             let mergeCfg = AIConfig.current.autoMerge
             let dayNow = r.world.day.asInt
-            let cadence = min(provsCount >= 600 ? 3 : 5, max(1, mergeCfg.mergeCadenceDays))
+            if dayNow % 10 == 0 {
+                UnifiedMilitaryDirector.pruneExpiredLocks(r, day: dayNow)
+            }
+            let cadence = provsCount >= 400
+                ? max(4, mergeCfg.mergeCadenceDays)
+                : min(5, max(1, mergeCfg.mergeCadenceDays))
             let threshold = provsCount >= 600 ? 180 : 260
             if dayNow % cadence == 0 {
                 var liveCount = 0
@@ -1063,23 +1082,28 @@ public enum Daily {
                     }
                 }
                 if liveCount > threshold || fragmentedCount >= 2 {
-                    Profile.measure("d.corps") { _ = Armies.consolidateCorps(r) }
+                    Profile.measure("d.corps") { _ = Armies.consolidateCorps(r, force: false, existingSpace: daySpace) }
                 }
                 Profile.measure("d.fleetMerge") { _ = Naval.consolidateFleets(r) }
             }
-            // 学说双向权衡（Trade-offs）：陆权闪击在敌境快速突进时承受额外补给消耗，避免无代价平推
+            // 学说双向权衡（Trade-offs）：陆权闪击在敌境快速突进时承受额外补给消耗，避免无代价平推（按国家下标单日缓存 AIProfile）。
             if dayNow % 3 == 0 && daySoA.warCount > 0 {
-                for v in daySpace where v.province != nil && v.army.troops.asNumber > 0 && v.army.status.asString != "destroyed" {
+                var burnMultByNation = ContiguousArray<Double>(repeating: -1.0, count: daySoA.nationCount)
+                for v in daySpace where v.province != nil && v.army.fieldNumber("troops") > 0 && v.army.fieldString("status") != "destroyed" {
                     let nid = v.army.fieldString("nationId")
-                    guard let ni = daySoA.nationIndex[nid], daySoA.hasAnyWar[ni] != 0,
+                    guard let ni = daySoA.nationIndex[nid], ni >= 0 && ni < daySoA.nationCount, daySoA.hasAnyWar[ni] != 0,
                           let p = v.province, let pi = daySoA.provIndex[p.fieldString("id")] else { continue }
                     let ctrl = Int(daySoA.provController[pi])
                     guard ctrl >= 0 && daySoA.isAtWar(ni, ctrl) else { continue }
-                    let burnMult = AIProfile.evaluate(r, nationId: nid, soa: daySoA).supplyBurnMult
+                    var burnMult = burnMultByNation[ni]
+                    if burnMult < 0 {
+                        burnMult = AIProfile.evaluate(r, nationId: nid, soa: daySoA).supplyBurnMult
+                        burnMultByNation[ni] = burnMult
+                    }
                     if burnMult > 1.03 {
                         let extraBurn = (burnMult - 1.0) * 6.0
                         let curSup = v.army.supplies.optionalNumber ?? 50.0
-                        v.army.supplies = JS(max(0.0, curSup - extraBurn))
+                        v.army.supplies = JS.num(max(0.0, curSup - extraBurn))
                     }
                 }
             }

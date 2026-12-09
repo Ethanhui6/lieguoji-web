@@ -74,10 +74,10 @@ public enum AIWatchdog {
                     stuckDays = moved ? 0 : ((prev.stuckDays.safeOptionalInt ?? 0) + delta)
                     seaRetreatDays = (isAtSea && st == "retreating") ? ((prev.seaRetreatDays.safeOptionalInt ?? 0) + delta) : 0
                 }
-                let rec = JS.object()
-                rec.x = JS(pt.x); rec.y = JS(pt.y); rec.day = JS(day)
-                rec.stuckDays = JS(stuckDays); rec.seaRetreatDays = JS(seaRetreatDays)
-                unitsBook[key] = rec
+                let rec = prev.isNull ? JS.object() : prev
+                rec.x = JS.num(pt.x); rec.y = JS.num(pt.y); rec.day = JS.int(day)
+                rec.stuckDays = JS.int(stuckDays); rec.seaRetreatDays = JS.int(seaRetreatDays)
+                if prev.isNull { unitsBook[key] = rec }
 
                 let triggerArmyReset = (stuckDays >= cfg.unitStuckDaysThreshold)
                     || (seaRetreatDays >= cfg.seaRetreatMaxDays)
@@ -85,7 +85,8 @@ public enum AIWatchdog {
 
                 if triggerArmyReset {
                     // 解除僵死撤退/战役锁/冷却，并标记需要碎团合编
-                    if isAtSea && st == "retreating" { a.status = JS("idle") }
+                    if isAtSea && st == "retreating" { a.status = JS.str("idle") }
+                    UnifiedMilitaryDirector.clearCommitment(r, armyId: id)
                     if !r.regimes.campaignOrders.isNull { r.regimes.campaignOrders.delete(id) }
                     if !r.regimes.mergingInto.isNull { r.regimes.mergingInto.delete(id) }
                     if !r.armyAutonomy.isNull && !r.armyAutonomy.armies[id].isNull {
@@ -124,9 +125,9 @@ public enum AIWatchdog {
                         let delta = max(1, day - prevDay)
                         stuckDays = moved ? 0 : ((prev.stuckDays.safeOptionalInt ?? 0) + delta)
                     }
-                    let rec = JS.object()
-                    rec.x = JS(pt.x); rec.y = JS(pt.y); rec.day = JS(day); rec.stuckDays = JS(stuckDays)
-                    unitsBook[key] = rec
+                    let rec = prev.isNull ? JS.object() : prev
+                    rec.x = JS.num(pt.x); rec.y = JS.num(pt.y); rec.day = JS.int(day); rec.stuckDays = JS.int(stuckDays)
+                    if prev.isNull { unitsBook[key] = rec }
 
                     // 若舰队不在维修补给且在战时连续卡住 ≥ threshold 天，释放状态锁与旧槽位，强制重规划
                     let fRow = r.navalAutonomy.isNull ? JS.null : r.navalAutonomy.fleets[id]

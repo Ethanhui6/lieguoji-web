@@ -872,21 +872,25 @@ public enum SovereignAI {
                 if autoGovern { manageNuclearAndIndustry(r, ctx: ctx) }
             }
         }
-        // v39.2.1 经世济民 V2：与「兵法天枢 V2」双向联动的财政/合纵外交/吏治抚绥/五年蓝图月度闭环
+        // v39.2.1/v39.2.2 经世济民 V2：按确定性季度错峰执行（降低月初全图 60+ 国同帧结算尖刺约 2/3）
         if autoGovern {
-            _ = StatecraftCoordinatorV2.month(
-                r,
-                nationId: id,
-                monthKey: key,
-                atWar: ctx.atWar,
-                corruption: ctx.corruption,
-                destiny: ctx.destiny,
-                adminSkill: ctx.profile.administrative,
-                militarySkill: ctx.profile.military,
-                diplomaticSkill: ctx.profile.diplomatic,
-                capitalPid: ctx.capitalPid,
-                addDestiny: addDestiny
-            )
+            var fnv: UInt64 = 1469598103934665603
+            for b in id.utf8 { fnv = (fnv ^ UInt64(b)) &* 1099511628211 }
+            if (key + Int(fnv % 3)) % 3 == 0 {
+                _ = StatecraftCoordinatorV2.month(
+                    r,
+                    nationId: id,
+                    monthKey: key,
+                    atWar: ctx.atWar,
+                    corruption: ctx.corruption,
+                    destiny: ctx.destiny,
+                    adminSkill: ctx.profile.administrative,
+                    militarySkill: ctx.profile.military,
+                    diplomaticSkill: ctx.profile.diplomatic,
+                    capitalPid: ctx.capitalPid,
+                    addDestiny: addDestiny
+                )
+            }
         }
     }
 

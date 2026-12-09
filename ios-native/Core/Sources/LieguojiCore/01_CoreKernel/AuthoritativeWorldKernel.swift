@@ -493,7 +493,10 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
     ///   Stage 4（≥13 日且士气 <22 / 补给 <8）：孤军缴械溃散（日解体 12%，残部 <250 人或士气 ≤6 彻底投降清围）。
     public static func applyDailyEncirclementAttrition(_ r: JS, soa existingSoA: WorldSoA? = nil, space existingSpace: [Armies.Located]? = nil) {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
-        let kernel = shared(for: r, soa: existingSoA, space: existingSpace)
+        let soa = existingSoA ?? WorldSoA.shared(for: r)
+        let hasTracked = !r.regimes.encircledDays.isNull && r.regimes.encircledDays.objectCount > 0
+        if soa.warCount == 0 && !hasTracked { return }
+        let kernel = shared(for: r, soa: soa, space: existingSpace)
         let encircled = kernel.supplyReport().encircledArmyIds
         if r.regimes.encircledDays.isNull { r.regimes.encircledDays = .object() }
         let encDays = r.regimes.encircledDays

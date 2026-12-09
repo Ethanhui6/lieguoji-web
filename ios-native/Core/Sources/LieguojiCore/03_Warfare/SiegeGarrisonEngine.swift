@@ -147,9 +147,9 @@ public enum SiegeGarrisonEngine {
     }
 
     /// 读取州郡守备军快照（纯只读查询，供 AI / UI / 测试使用）。
-    public static func snapshot(_ r: JS, provinceId pid: String) -> GarrisonSnapshot? {
+    public static func snapshot(_ r: JS, provinceId pid: String, day overrideDay: Int? = nil) -> GarrisonSnapshot? {
         guard isEnabled(r) else { return nil }
-        let day = r.world.day.asInt
+        let day = overrideDay ?? r.world.day.asInt
         if !r.regimes.garrisons.isNull {
             let g = r.regimes.garrisons[pid]
             if !g.isNull {
@@ -485,6 +485,8 @@ public enum SiegeGarrisonEngine {
         }
 
         let provs = r.world.provinces.asArray
+        let hasBesieged = !besieged.isEmpty
+        // v39.2.2：各州守备恢复互相完全独立，省去每日全表 Collate.less 排序；满兵满士气满工事的和平州 O(1) 早退，仅缺编时查灾荒。
         for pid in r.regimes.garrisons.objectKeys {
             let g = r.regimes.garrisons[pid]
             guard !g.isNull, let pi = soa.provIndex[pid], pi >= 0 && pi < provs.count else { continue }
@@ -497,25 +499,26 @@ public enum SiegeGarrisonEngine {
             if maxT <= 0.0 { continue }
 
             // 若未被围城，守备军每日稳步恢复并加固战地工事
-            if !besieged.contains(pid) {
+            if !hasBesieged || !besieged.contains(pid) {
                 let cur = max(0.0, g.troops.optionalNumber ?? 0.0)
-                let consUntil = g.consolidationUntilDay.safeOptionalInt ?? 0
-                let isConsolidating = day < consUntil
-                // 若城内已有同国灾荒（瘟疫/饥荒），恢复减半
-                let dis = Regimes.disasterAt(r, pid)
-                let disMult = (dis == "famine" || dis == "plague") ? 0.35 : 1.0
-                let rate = (isConsolidating ? 0.036 : 0.048) * disMult
-                if cur < maxT {
-                    let gain = max(18.0, maxT * rate)
-                    g.troops = JS(min(maxT, (cur + gain).rounded()))
-                }
                 let curMorale = g.morale.optionalNumber ?? 70.0
-                if curMorale < 85.0 {
-                    g.morale = JS(min(85.0, curMorale + 2.0))
-                }
                 let emFort = g.emergencyFort.optionalNumber ?? 1.0
+                if cur >= maxT && curMorale >= 85.0 && emFort >= 1.0 { continue }
+                if cur < maxT {
+                    let consUntil = g.consolidationUntilDay.safeOptionalInt ?? 0
+                    let isConsolidating = day < consUntil
+                    // 若城内已有同国灾荒（瘟疫/饥荒），恢复减半
+                    let dis = Regimes.disasterAt(r, pid)
+                    let disMult = (dis == "famine" || dis == "plague") ? 0.35 : 1.0
+                    let rate = (isConsolidating ? 0.036 : 0.048) * disMult
+                    let gain = max(18.0, maxT * rate)
+                    g.troops = JS.num(min(maxT, (cur + gain).rounded()))
+                }
+                if curMorale < 85.0 {
+                    g.morale = JS.num(min(85.0, curMorale + 2.0))
+                }
                 if emFort < 1.0 {
-                    g.emergencyFort = JS(min(1.0, emFort + 0.035))
+                    g.emergencyFort = JS.num(min(1.0, emFort + 0.035))
                 }
             } else {
                 // 被围且港口遭敌封锁时，城内守备军承受额外断粮损耗
@@ -538,7 +541,7 @@ public enum SiegeGarrisonEngine {
         day: Int
     ) -> (requiredTroops: Double, isRecentlyFlippedHotspot: Bool, isConsolidatingTarget: Bool, garrisonTroops: Double) {
         let defLevel = CombatReader.effectiveProvinceDefense(r.upperCombat.isNull ? JS.null : r.upperCombat.provinces[pid])
-        let snap = snapshot(r, provinceId: pid)
+        let snap = snapshot(r, provinceId: pid, day: day)
         let gar = snap?.troops ?? 650.0
         let cons = snap?.isConsolidating(day: day) ?? false
         let flips = snap?.recentFlipCount ?? 0

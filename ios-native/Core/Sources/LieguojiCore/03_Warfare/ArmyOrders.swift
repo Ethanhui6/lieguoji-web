@@ -532,7 +532,28 @@ public enum ArmyOrders {
     }
     /// issueArmyOrderOwned47 (autonomous source). Returns whether the order was valid.
     @discardableResult
-    static func issue(_ r: JS, _ id: String, _ action: Action, player: Bool = false, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil, soa: WorldSoA? = nil, presentAtIdx: [[JS]]? = nil) -> Bool {
+    static func issue(_ r: JS, _ id: String, _ action: Action, player: Bool = false, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil, soa: WorldSoA? = nil, presentAtIdx: [[JS]]? = nil, bypassLock: Bool = false) -> Bool {
+        let dayNow = (!player && !bypassLock) ? r.world.day.asInt : 0
+        if !player && !bypassLock {
+            switch action {
+            case .halt:
+                if !UnifiedMilitaryDirector.shouldAcceptHalt(r, armyId: id, authority: .tactical, day: dayNow) {
+                    return false
+                }
+            case .move(let targetIdx, let isRetreat):
+                let nationIdx: Int?
+                if let soa, let nid = preHere?.army.fieldString("nationId") {
+                    nationIdx = soa.nationIndex[nid]
+                } else {
+                    nationIdx = nil
+                }
+                let auth: UnifiedMilitaryDirector.OrderAuthority = isRetreat ? .emergency : .tactical
+                let score: Double = isRetreat ? 88.0 : 50.0
+                if !UnifiedMilitaryDirector.shouldAcceptOrder(r, armyId: id, nationIdx: nationIdx, targetProvinceIdx: targetIdx, authority: auth, score: score, soa: soa, day: dayNow) {
+                    return false
+                }
+            }
+        }
         guard case .success(let value) = resolve(r, id, action, player: player, space: preSpace, here: preHere, soa: soa, presentAtIdx: presentAtIdx) else { return false }
         guard let a = preHere?.army ?? r.world.armies.asArray.first(where: { $0.id.asString == id }) else { return false }
         r.armyPositions.records[id] = value.travel
@@ -550,7 +571,26 @@ public enum ArmyOrders {
             a.status = JS(retreat ? "retreating" : "idle")
         }
         r.battles.plans.delete(id)
-        if player { takeover(r, id) }
+        if player {
+            takeover(r, id)
+        } else if !bypassLock {
+            switch action {
+            case .halt:
+                UnifiedMilitaryDirector.clearCommitment(r, armyId: id)
+            case .move(let targetIdx, let isRetreat):
+                if status == "moving" {
+                    UnifiedMilitaryDirector.recordCommitment(
+                        r,
+                        armyId: id,
+                        targetProvinceIdx: targetIdx,
+                        authority: isRetreat ? .emergency : .tactical,
+                        score: isRetreat ? 88.0 : 50.0,
+                        commitDays: isRetreat ? 4 : 3,
+                        day: dayNow
+                    )
+                }
+            }
+        }
         var halt = false; if case .halt = action { halt = true }
         Daily.event(r, "order", "\(a.name.asString)\(halt ? "停止行军" : "前往" + value.name)", "军令从实际海陆位置生效；连续经过相邻地块，停止或改令不回跳旧城市。")
         Vassals.bump(r.armyPositions)
@@ -558,6 +598,7 @@ public enum ArmyOrders {
     }
     /// playerTakeover: the army leaves autonomy; an expedition it carried is released.
     static func takeover(_ r: JS, _ id: String) {
+        UnifiedMilitaryDirector.clearCommitment(r, armyId: id)
         let s = r.voyages
         if !s.manualArmies.asArray.contains(where: { $0.asString == id }) { s.manualArmies.push(JS(id)) }
         for (nation, mission) in s.missions.objectEntries where mission.armyId.optionalString == id {

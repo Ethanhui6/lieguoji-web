@@ -26,6 +26,11 @@ public enum GrandMilitaryCoordinatorV2 {
         public let blockedTrickleCount: Int
     }
 
+    /// v39.2.2：默认关闭 `Daily.settle` 自动串行跑 36+ 层重型 V2 军事评估管线，
+    /// 收拢为 `UnifiedMilitaryDirector` + `StrategicAI` + `OperationalAI` + `TheaterCommandAI` 单一仲裁链路，
+    /// 消除大地图推演卡顿与多头覆写军令；显式传入 `forceNation` 或将本开关置 `true` 时仍完整可执行。
+    public static var enableDailyV2Pipeline: Bool = false
+
     // MARK: - 1. 每日分帧主入口（由 `Daily.settle` 在 `if appFast` 内调用）
 
     public static func dailyTick(
@@ -35,6 +40,7 @@ public enum GrandMilitaryCoordinatorV2 {
         forceNation: String? = nil
     ) {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
+        guard forceNation != nil || enableDailyV2Pipeline else { return }
         guard soa.warCount > 0 else { return }
 
         let day = r.world.day.asInt

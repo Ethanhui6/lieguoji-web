@@ -21,7 +21,7 @@ public enum Naval {
     }
     /// The running world's sea facts (nil for a world without them: no ports, no fleets).
     public static var sea: Sea?
-    static var cellsCache: (key: String, value: [String: Set<Int>])?
+    static var cellsCache: (sites: WeakBox<JS>, count: Int, firstId: String, midId: String, lastId: String, value: [String: Set<Int>])?
     static func clearCaches() {
         cellsCache = nil
         shoreCache = nil
@@ -29,12 +29,24 @@ public enum Naval {
         seaPathCache = nil
         PortSlotSystem.clearCache()
     }
-    /// harborCells46 from the harbour layout of the run.
+    /// harborCells46 from the harbour layout of the run (v39.2.2: O(1) WeakBox + 首中尾指纹，消除全港 ID 长串拼接).
     static func harborCells(_ r: JS) -> [String: Set<Int>] {
-        let sites = r.harbors.isNull ? [] : r.harbors.sites.asArray, key = sites.map(\.id.asString).joined(separator: "|") + "#\(sites.count)"
-        if let c = cellsCache, c.key == key { return c.value }
-        var out = [String: Set<Int>](); for s in sites { out[s.id.asString] = Set(s.cells.asArray.map(\.asInt)) }
-        cellsCache = (key, out); return out
+        guard !r.harbors.isNull, !r.harbors.sites.isNull else { return [:] }
+        let sitesObj = r.harbors.sites
+        let sites = sitesObj.asArray
+        let cnt = sites.count
+        guard cnt > 0 else { return [:] }
+        let firstId = sites[0].fieldString("id")
+        let midId = sites[cnt >> 1].fieldString("id")
+        let lastId = sites[cnt - 1].fieldString("id")
+        if let c = cellsCache, c.sites.ref === sitesObj, c.count == cnt,
+           c.firstId == firstId, c.midId == midId, c.lastId == lastId {
+            return c.value
+        }
+        var out = [String: Set<Int>](minimumCapacity: cnt)
+        for s in sites { out[s.fieldString("id")] = Set(s.cells.asArray.map(\.asInt)) }
+        cellsCache = (WeakBox(sitesObj), cnt, firstId, midId, lastId, out)
+        return out
     }
     static func atWar(_ r: JS, _ a: String, _ b: String) -> Bool { RunWindow.atWar(r, a, b) }
     static func fleetKey(_ id: String) -> String { "[\"fleet\",\"\(id)\"]" }
@@ -885,10 +897,11 @@ public enum Naval {
         }
         let nations = r.world.nations.asArray.map(\.id.asString)
         @inline(__always) func war(_ id: String) -> Bool { soa.isNationAtWar(id) }
-        var byComponent = [Int: [Port]](), safeCache = [String: [Port]]()
+        struct SafePortKey: Hashable { let nation: String; let comp: Int; let low: Bool }
+        var byComponent = [Int: [Port]](), safeCache = [SafePortKey: [Port]]()
         func candidatesIn(_ c: Int) -> [Port] { if let v = byComponent[c] { return v }; let v = sea.ports.filter { sea.component($0.node) == c }; byComponent[c] = v; return v }
         func safeIn(_ nation: String, _ c: Int, _ low: Bool) -> [Port] {
-            let key = "\(nation)|\(c)|\(low)"; if let v = safeCache[key] { return v }
+            let key = SafePortKey(nation: nation, comp: c, low: low); if let v = safeCache[key] { return v }
             let v = candidatesIn(c).filter { p in
                 guard let land = landById[p.provinceId], let stock = stockById[p.provinceId] else { return false }
                 return land.controller.asString == nation && land.legalOwner.asString == nation && r.portControl.ports[p.provinceId].occupierId.asString == nation

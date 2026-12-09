@@ -502,6 +502,34 @@ public enum TheaterCommandAI {
         let day = r.world.day.asInt
         guard day == 1 || day % 3 == 0 || r.regimes.theaterPlans.isNull else { return }
 
+        // v39.2.2 增量分帧刷新战区方案：先剔除已停战国，再仅重算新战国/首周（day <= 6）或当前轮片交战国，
+        // 避免大战期间每 3 天把全部交战国 × 全图州郡快照一次性拷贝在同一帧里造成明显尖刺。
+        let plansObj: JS = r.regimes.theaterPlans.isNull ? JS.object() : r.regimes.theaterPlans
+        if plansObj.objectCount > 0 {
+            var endedNations = [String]()
+            plansObj.forEachEntry { nid, _ in
+                if let ni = soa.nationIndex[nid], ni < soa.hasAnyWar.count, soa.hasAnyWar[ni] != 0 {
+                    return
+                }
+                endedNations.append(nid)
+            }
+            for nid in endedNations { plansObj.delete(nid) }
+        }
+        let sliceBucket = (day / 3) % 3
+        let dueNationPairs = (0..<soa.nationCount).compactMap { ni -> (Int, String)? in
+            guard soa.hasAnyWar[ni] != 0, soa.nationProvCount[ni] > 0 else { return nil }
+            let nid = soa.nationIds[ni]
+            if day <= 6 || plansObj[nid].isNull || (ni % 3 == sliceBucket) {
+                return (ni, nid)
+            }
+            return nil
+        }.sorted { $0.1 < $1.1 }
+        if dueNationPairs.isEmpty {
+            r.regimes.theaterPlans = plansObj
+            UnitedFront.dailyTick(r, soa: soa, space: space)
+            return
+        }
+
         let provs = r.world.provinces.asArray
         let pCount = min(provs.count, soa.provinceCount)
         guard pCount > 0 else { return }
@@ -593,8 +621,14 @@ public enum TheaterCommandAI {
         }
 
         let manualSet: Set<String> = {
-            if r.regimes.isNull || r.regimes.manualArmies.isNull { return [] }
-            return Set(r.regimes.manualArmies.objectKeys)
+            var set = Set<String>()
+            if !r.voyages.isNull && !r.voyages.manualArmies.isNull {
+                for item in r.voyages.manualArmies.asArray { set.insert(item.asString) }
+            }
+            if !r.regimes.isNull && !r.regimes.manualArmies.isNull {
+                for key in r.regimes.manualArmies.objectKeys { set.insert(key) }
+            }
+            return set
         }()
         let campOrders = r.regimes.campaignOrders
         let playerNation = r.regimes.playerNationId.optionalString ?? ""
@@ -603,9 +637,7 @@ public enum TheaterCommandAI {
             provNameByIdx[pi] = pi < soa.provNames.count ? soa.provNames[pi] : provs[pi].fieldString("name")
         }
 
-        let plansObj = JS.object()
-        let sortedNationPairs = (0..<soa.nationCount).map { ($0, soa.nationIds[$0]) }.sorted { $0.1 < $1.1 }
-        for (ni, nid) in sortedNationPairs {
+        for (ni, nid) in dueNationPairs {
             guard soa.hasAnyWar[ni] != 0 else { continue }
             var enemySet = Set<String>()
             for ej in 0..<soa.nationCount where soa.isAtWar(ni, ej) {
@@ -682,7 +714,19 @@ public enum TheaterCommandAI {
                           aJS.fieldString("status") != "fighting",
                           aJS.fieldString("status") != "retreating",
                           let loc = spaceById[ord.armyId] else { continue }
-                    if ArmyOrders.issue(r, ord.armyId, .move(province: ord.targetProvince, retreat: true), space: space, here: loc, soa: soa) {
+                    if UnifiedMilitaryDirector.issueCoordinated(
+                        r,
+                        armyId: ord.armyId,
+                        nationIdx: ni,
+                        targetProvinceIdx: ord.targetProvince,
+                        retreat: true,
+                        authority: .emergency,
+                        score: 94.0,
+                        commitDays: 6,
+                        space: space,
+                        here: loc,
+                        soa: soa
+                    ) {
                         retreatsIssued += 1
                     }
                 }
@@ -700,10 +744,10 @@ public enum TheaterCommandAI {
         }
         r.regimes.theaterPlans = plansObj
         UnitedFront.dailyTick(r, soa: soa, space: space)
-        planJointAmphibiousOperations(r, soa: soa, space: space, day: day, playerNation: playerNation, manualSet: manualSet, capitalProvs: capitalProvs)
+        // v39.2.2：跨海两栖登陆统一归口至 OperationalAI + UnifiedMilitaryDirector，消除重复抢船抢军。
     }
 
-    // MARK: - 6. v39.0.3 四阶段陆海联合两栖登陆规划器（AmphibiousOperationPlanner）
+    // MARK: - 6. v39.0.3 四阶段陆海联合两栖登陆规划器（保留供 v39.2.3 统一五态两栖 FSM 复用）
 
     private static let strategicLandingPortKeywords: [(String, Double)] = [
         ("上海", 95), ("淞沪", 95), ("广州", 88), ("香港", 85), ("青岛", 82),
@@ -741,7 +785,7 @@ public enum TheaterCommandAI {
     /// ② 写入多路护航队列触发舰队前出夺港与岸轰；
     /// ③ 当同海域制海权 ≥ 60%（或敌舰力极弱）时，自动抽调空闲远征军登船实施多点两栖登陆；
     /// ④ 已夺占港口后自动续派增援梯队借桥头堡免罚登岸。
-    private static func planJointAmphibiousOperations(
+    static func planJointAmphibiousOperations(
         _ r: JS,
         soa: WorldSoA,
         space: [Armies.Located],

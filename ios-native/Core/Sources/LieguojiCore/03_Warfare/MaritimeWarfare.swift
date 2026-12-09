@@ -431,10 +431,17 @@ public enum MaritimeWarfare {
         struct LiveFleet { let js: JS; let id: String; let nation: String; let x: Double; let y: Double; let seaComp: Int; let ships: Int; let meta: FleetMeta; let blockadeRad: Double; let blockadeRad2: Double; let escortRad: Double; let escortRad2: Double; let raidRad: Double; let raidRad2: Double }
         var liveFleets = [LiveFleet]()
         var seaPowerByComp = [Int: [String: Double]]()
+        var portsByComp = [Int: [Naval.Port]]()
         r.regimes.repairingFleets = .object()
         let day = r.world.day.asInt
         if !r.navy.isNull, !r.navy.fleets.isNull {
             let allFleets = r.navy.fleets.asArray
+            if !allFleets.isEmpty, let sea = Naval.sea {
+                for pt in sea.ports {
+                    let c = sea.component(pt.node)
+                    if c >= 0 { portsByComp[c, default: []].append(pt) }
+                }
+            }
             liveFleets.reserveCapacity(allFleets.count)
             for fl in allFleets where fl.status.asString != "lost" && fl.ships.asInt > 0 {
                 let fid = fl.id.asString
@@ -458,8 +465,8 @@ public enum MaritimeWarfare {
 
                 // 船坞实时修缮与水兵补员：停泊在本国未封锁港口或已夺占的前沿敌港基地（控制度 ≥ 15）时自动修缮补给
                 let st = rec.status.asString
-                if (st == "arrived" || st == "halted"), let sea = Naval.sea,
-                   let dockedPort = sea.ports.first(where: {
+                if (st == "arrived" || st == "halted"), let compPorts = portsByComp[comp],
+                   let dockedPort = compPorts.first(where: {
                        let dx = pt.x - $0.center.x, dy = pt.y - $0.center.y
                        return abs(dx) <= 22 && abs(dy) <= 22 && dx * dx + dy * dy <= 484
                    }),
@@ -525,9 +532,10 @@ public enum MaritimeWarfare {
         }
 
         // 1b. 破交袭扰舰队主动劫掠敌方海上商路（每 10 日靠近敌国海港 140 单位内即掠夺商税并削弱敌国运）
-        if day % 10 == 5, hasAnyWar, let sea = Naval.sea, !r.portControl.isNull, !r.portControl.ports.isNull {
+        if day % 10 == 5, hasAnyWar, !portsByComp.isEmpty, !r.portControl.isNull, !r.portControl.ports.isNull {
             for rf in liveFleets where rf.meta.mission == .raid {
-                guard let victimPort = sea.ports.first(where: { port in
+                guard let compPorts = portsByComp[rf.seaComp],
+                      let victimPort = compPorts.first(where: { port in
                     let dx = rf.x - port.center.x, dy = rf.y - port.center.y
                     guard abs(dx) <= 140 && abs(dy) <= 140 && dx * dx + dy * dy <= 19600 else { return false }
                     let pc = r.portControl.ports[port.provinceId]

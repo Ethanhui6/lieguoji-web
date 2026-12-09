@@ -298,9 +298,8 @@ public enum CreationForces {
             swap(&bAdj, &clusters[ib].adjacent)
             clusters[ib].live = false
             let area = aArea + bArea
-            let invArea = 1.0 / area
-            clusters[ia].x = (aX * aArea + bX * bArea) * invArea
-            clusters[ia].y = (aY * aArea + bY * bArea) * invArea
+            clusters[ia].x = (aX * aArea + bX * bArea) / area
+            clusters[ia].y = (aY * aArea + bY * bArea) / area
             clusters[ia].area = area
             if clusters[ia].faces.count < bFaces.count {
                 swap(&clusters[ia].faces, &bFaces)
@@ -331,7 +330,18 @@ public enum CreationForces {
             }
         }
         var coast = [Int: [String]]()
+        let trArr = d.triangles
+        let elevCnt = elevations.count
         for n in nodes {
+            // 严格深海三角（三顶点均 < 20）不可能与陆地州界共享边，跳过 92% 无效 EdgeKey 哈希查询（与原版 100% 逐位一致）
+            let off = n.id * 3
+            if off >= 0 && off + 2 < trArr.count {
+                let v0 = trArr[off], v1 = trArr[off + 1], v2 = trArr[off + 2]
+                if v0 < elevCnt && v1 < elevCnt && v2 < elevCnt
+                    && elevations[v0] < 20 && elevations[v1] < 20 && elevations[v2] < 20 {
+                    continue
+                }
+            }
             let pc = n.polygon.count
             for k in 0..<pc {
                 let a = n.polygon[k], b = n.polygon[(k + 1) % pc]

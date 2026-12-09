@@ -218,7 +218,7 @@ struct HoldToBurnConfirmButton: View {
                         .frame(width: geo.size.width * holdProgress)
                 }
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !pressing)) { ctx in
+                TimelineView(.animation(minimumInterval: 1.0 / 120.0, paused: !pressing)) { ctx in
                     let p: CGFloat = pressing
                         ? min(1, max(0, CGFloat(ctx.date.timeIntervalSince(startedAt) / max(0.15, holdSeconds))))
                         : holdProgress

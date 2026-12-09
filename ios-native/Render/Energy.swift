@@ -91,69 +91,69 @@ enum Energy {
         let scales = [1.0, 0.8, 0.55, 0.4]
         return max(0.2, min(1.0, safeLoad) * scales[idx])
     }
-    /// Interactive map pan/pinch/fling frame-rate floor by thermal state:
-    /// - `.nominal` (0): 60–120fps (honours user setting)
-    /// - `.fair` (1): 60fps (never drops to 30fps on `.fair`)
-    /// - `.serious` (2): 60fps during active user gesture, 45fps idle
-    /// - `.critical` (3): 45fps during active user gesture, 30fps idle
+    /// Interactive map pan/pinch/fling frame-rate floor by thermal state (v39.2.4 ProMotion 120Hz 优先):
+    /// - `.nominal` (0): 满血 120fps（遵循玩家设置上限）
+    /// - `.fair` (1): 交互保持 120fps，静置观战保持 80fps（不再刚温热就腰斩至 60fps）
+    /// - `.serious` (2): 交互 60fps，静置 48fps
+    /// - `.critical` (3): 交互 48fps，静置 30fps
     static func mapFPS(preferred: Int, interactive: Bool) -> Int {
         let base = max(30, min(120, preferred))
         switch level {
         case 0: return base
-        case 1: return min(base, 60)
-        case 2: return min(base, interactive ? 60 : 45)
-        default: return min(base, interactive ? 45 : 30)
+        case 1: return min(base, interactive ? 120 : 80)
+        case 2: return min(base, interactive ? 60 : 48)
+        default: return min(base, interactive ? 48 : 30)
         }
     }
-    /// Marching / background animation display-link cadence by thermal state (never drops to 30fps on `.fair`).
+    /// Marching / background animation display-link cadence by thermal state.
     static func glideFPS(preferred: Int) -> Int {
         let base = max(15, min(120, preferred))
         switch level {
         case 0: return base
-        case 1: return min(base, 60)
-        case 2: return min(base, 40)
+        case 1: return min(base, 80)
+        case 2: return min(base, 60)
         default: return min(base, 30)
         }
     }
-    /// v33.0.0 阶段 C3：ProMotion 120Hz ↔ 60/40/30/24Hz 智能自适应行军与极速推演帧率节拍（严格对齐 120Hz 整除因子）：
-    /// - 手指拖拽/缩放/飞镜中（`interactive == true`）：直上满血 `mapFPS`（清凉 120Hz / 温和 60Hz）；
-    /// - 常规观战行军（`highSpeed == false`）：封顶 60Hz（清凉/温和 60、发热 40、过热 30），丝滑且省电；
-    /// - 高倍速快进（`highSpeed == true`）：非触控时锁定 40Hz/30Hz/24Hz 整除档，释放 GPU 功耗预算与散热余量给推演核。
+    /// v39.2.4 ProMotion 120Hz 全链路丝滑自适应节拍（对齐 120Hz/80Hz/60Hz/48Hz/40Hz/30Hz 原生刷新档）：
+    /// - 手指拖拽/缩放/飞镜中（`interactive == true`）：清凉/温和直上满血 `120Hz`，消除松手前后顿差；
+    /// - 常规观战行军（`highSpeed == false`）：正式解锁 `120Hz`（清凉 120、温和 80、发热 60、过热 30）；
+    /// - 高倍速快进（`highSpeed == true`）：保持 `80Hz/60Hz/40Hz/30Hz` 流畅插值（较旧版 40/30/24Hz 翻倍）。
     static func adaptiveGlideFPS(preferred: Int, highSpeed: Bool, interactive: Bool, thermalLevel: Int? = nil) -> Int {
         let lv = max(0, min(3, thermalLevel ?? level))
         if interactive {
             let base = max(30, min(120, preferred))
             switch lv {
             case 0: return base
-            case 1: return min(base, 60)
+            case 1: return min(base, 120)
             case 2: return min(base, 60)
-            default: return min(base, 40)
+            default: return min(base, 48)
             }
         }
         let base = max(15, min(120, preferred))
         if highSpeed {
             switch lv {
-            case 0: return min(base, 40)
-            case 1: return min(base, 30)
-            case 2: return min(base, 30)
-            default: return min(base, 24)
+            case 0: return min(base, 80)
+            case 1: return min(base, 60)
+            case 2: return min(base, 40)
+            default: return min(base, 30)
             }
         }
         switch lv {
-        case 0: return min(base, 60)
-        case 1: return min(base, 60)
-        case 2: return min(base, 40)
+        case 0: return base
+        case 1: return min(base, 80)
+        case 2: return min(base, 60)
         default: return min(base, 30)
         }
     }
     /// Decorative CoreAnimation effect cadence by thermal state.
     static func effectFPS(preferred: Int) -> Int {
-        let base = max(15, min(60, preferred))
+        let base = max(15, min(120, preferred))
         switch level {
         case 0: return base
-        case 1: return min(base, 45)
-        case 2: return min(base, 30)
-        default: return min(base, 15)
+        case 1: return min(base, 60)
+        case 2: return min(base, 40)
+        default: return min(base, 24)
         }
     }
 }

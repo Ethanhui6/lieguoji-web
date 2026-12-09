@@ -769,7 +769,7 @@ struct FrameSettings: View {
                 Divider2()
                 row("拖动地图帧率", "拖拽缩放时", [(30, "30"), (60, "60"), (120, "120")], $controller.play.mapFPS)
                 Divider2()
-                row("行军帧率", "军队移动时", [(15, "15"), (24, "24"), (30, "30"), (60, "60")], $controller.play.marchFPS)
+                row("行军帧率", "军队移动时", [(30, "30"), (60, "60"), (80, "80"), (120, "120")], $controller.play.marchFPS)
                 Divider2()
                 row("动画帧率", "海浪与战场特效", [(15, "15"), (30, "30"), (60, "60")], $controller.play.effectFPS)
                 Divider2()

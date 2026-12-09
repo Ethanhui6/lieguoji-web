@@ -819,6 +819,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         scrollFrameMesh = nil
         route = nil
         simDaysPerSecond = 0
+        smoothedSimDaysPerSecond = 0
+        scratchSprites.removeAll(keepingCapacity: false)
+        scratchGhosts.removeAll(keepingCapacity: false)
+        scratchEvalPos.removeAll(keepingCapacity: false)
+        scratchEvalVel.removeAll(keepingCapacity: false)
+        scratchEvalMoving.removeAll(keepingCapacity: false)
+        scratchTargetSpread.removeAll(keepingCapacity: false)
+        scratchNextSpread.removeAll(keepingCapacity: false)
+        scratchCluster.removeAll(keepingCapacity: false)
+        scratchFarBest.removeAll(keepingCapacity: false)
         culledWorldRect = .null
         pathMotions.removeAll(keepingCapacity: false)
         armySprites.removeAll(keepingCapacity: false)
@@ -1741,6 +1751,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
 
     var simDaysPerSecond: Double = 0
+    /// v39.2.4 双向限斜率阻尼流速：抑制单日推演抖动导致的军队集体顿挫/急窜。
+    private var smoothedSimDaysPerSecond: Double = 0
+    private var scratchSprites: [ArmySprite] = []
+    private var scratchGhosts: Set<String> = []
+    private var scratchEvalPos: [SIMD2<Float>] = []
+    private var scratchEvalVel: [SIMD2<Float>] = []
+    private var scratchEvalMoving: [Bool] = []
+    private var scratchTargetSpread: [String: SIMD2<Float>] = [:]
+    private var scratchNextSpread: [String: SIMD2<Float>] = [:]
+    private var scratchCluster: [SIMD2<Int32>: [Int]] = [:]
+    private var scratchFarBest: [Int64: (idx: Int, tier: Int, key: String)] = [:]
     private var pathMotions: [String: PathMotionState] = [:]
     var hasActivePathMotions: Bool {
         guard simDaysPerSecond > 0.001, !pathMotions.isEmpty else { return false }
@@ -2224,13 +2245,33 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private func rebuildArmies(at frameNow: CFTimeInterval = CACurrentMediaTime()) {
         let tArmies = CACurrentMediaTime()
         defer { PerfLog.stages.record(.armies, ms: (CACurrentMediaTime() - tArmies) * 1000) }
-        let sprites = armySprites + dying
-        let ghosts = Set(dying.map(\.key))
+        scratchSprites.removeAll(keepingCapacity: true)
+        scratchSprites.append(contentsOf: armySprites)
+        scratchSprites.append(contentsOf: dying)
+        let sprites = scratchSprites
+        scratchGhosts.removeAll(keepingCapacity: true)
+        for g in dying { scratchGhosts.insert(g.key) }
+        let ghosts = scratchGhosts
         let iconSize = Float(2.56 * 0.84 * 0.35 * (1600.0 / 240.0) * 0.6)
-        let dt = lastEvalFrameTime > 0 ? min(0.05, max(0.001, frameNow - lastEvalFrameTime)) : (1.0 / 60.0)
+        let dt = lastEvalFrameTime > 0 ? min(0.05, max(0.001, frameNow - lastEvalFrameTime)) : (1.0 / 120.0)
         lastEvalFrameTime = frameNow
-        let dampFactor = Float(1.0 - exp(-dt * 14.0))
+        let dampFactor = Float(1.0 - exp(-dt * 12.0))
         let evalT = frameNow - renderDelay
+
+        // 双向限斜率流速平滑：单日推演偶发尖刺不再引起全图军队集体急刹再猛冲。
+        let rawRate = (simDaysPerSecond.isFinite && simDaysPerSecond > 0) ? simDaysPerSecond : 0.0
+        if rawRate <= 0.001 {
+            let brake = min(1.0, dt * 18.0)
+            smoothedSimDaysPerSecond += (0.0 - smoothedSimDaysPerSecond) * brake
+            if smoothedSimDaysPerSecond < 0.005 { smoothedSimDaysPerSecond = 0.0 }
+        } else if smoothedSimDaysPerSecond <= 0.01 {
+            smoothedSimDaysPerSecond = rawRate
+        } else {
+            let clampedTarget = min(max(rawRate, smoothedSimDaysPerSecond * 0.58), max(smoothedSimDaysPerSecond * 1.55, 1.5))
+            let blend = min(1.0, dt * 8.0)
+            smoothedSimDaysPerSecond += (clampedTarget - smoothedSimDaysPerSecond) * blend
+        }
+        let simRate = smoothedSimDaysPerSecond
 
         for key in armyRoleBuffers.keys {
             armyRoleBuffers[key]?.removeAll(keepingCapacity: true)
@@ -2255,14 +2296,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
         }
 
-        // 1. 逐军评估：有固定路径契约则走 120Hz Path-Parametric Dead Reckoner（零顿挫沿路滑行），其余走 Render-Behind 单调三次 Hermite
-        var evaluatedPos = [SIMD2<Float>]()
-        var evaluatedVel = [SIMD2<Float>]()
-        var evaluatedMoving = [Bool]()
-        evaluatedPos.reserveCapacity(sprites.count)
-        evaluatedVel.reserveCapacity(sprites.count)
-        evaluatedMoving.reserveCapacity(sprites.count)
-        let simRate = simDaysPerSecond
+        // 1. 逐军评估（复用实例级 Scratch 数组，120Hz 零每帧堆分配）
+        scratchEvalPos.removeAll(keepingCapacity: true)
+        scratchEvalVel.removeAll(keepingCapacity: true)
+        scratchEvalMoving.removeAll(keepingCapacity: true)
+        if scratchEvalPos.capacity < sprites.count {
+            scratchEvalPos.reserveCapacity(sprites.count)
+            scratchEvalVel.reserveCapacity(sprites.count)
+            scratchEvalMoving.reserveCapacity(sprites.count)
+        }
         for a in sprites {
             if !a.key.isEmpty, var pm = pathMotions[a.key] {
                 pm.advance(to: frameNow, simDaysPerSec: simRate)
@@ -2270,20 +2312,23 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let sampled = pm.sample(atDist: pm.localDist)
                 let baseVel = pm.speedPerSimDay * Float(max(0, simRate))
                 let moving = simRate > 0.001 && !sampled.reachedEnd && baseVel > 0.01 && (frameNow - pm.lastServerTime) < 6.0
-                evaluatedPos.append(sampled.pos)
-                evaluatedVel.append(moving ? sampled.tangent * baseVel : .zero)
-                evaluatedMoving.append(moving)
+                scratchEvalPos.append(sampled.pos)
+                scratchEvalVel.append(moving ? sampled.tangent * baseVel : .zero)
+                scratchEvalMoving.append(moving)
             } else if let ring = trajectories[a.key] {
                 let s = sampleTrajectory(ring, at: evalT)
-                evaluatedPos.append(s.pos)
-                evaluatedVel.append(s.vel)
-                evaluatedMoving.append(s.moving)
+                scratchEvalPos.append(s.pos)
+                scratchEvalVel.append(s.vel)
+                scratchEvalMoving.append(s.moving)
             } else {
-                evaluatedPos.append(SIMD2(a.x, a.y))
-                evaluatedVel.append(.zero)
-                evaluatedMoving.append(false)
+                scratchEvalPos.append(SIMD2(a.x, a.y))
+                scratchEvalVel.append(.zero)
+                scratchEvalMoving.append(false)
             }
         }
+        let evaluatedPos = scratchEvalPos
+        let evaluatedVel = scratchEvalVel
+        let evaluatedMoving = scratchEvalMoving
         // v16.4.0：世界空间视锥裁剪（大军团近景缩放时跳过屏幕外 60%–85% 无效顶点构建与显存上传）
         let useFrustumCull = sprites.count > 64 && lastViewportSize.width > 1 && lastViewportSize.height > 1
         let cullRect = useFrustumCull ? currentVisibleWorldRect(paddingMultiplier: 1.55) : .null
@@ -2291,11 +2336,41 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let cullMinX = Float(cullRect.minX), cullMaxX = Float(cullRect.maxX)
         let cullMinY = Float(cullRect.minY), cullMaxY = Float(cullRect.maxY)
 
-        // 2. 平滑阻尼散开偏移 + 稳定锚槽（v39.1.9：同一聚类改用单位稳定哈希槽位，彻底杜绝 1 支船启停导致整群角度集体抽搐！）
-        var targetSpread = [String: SIMD2<Float>]()
+        // v39.2.4：洲际极远视角自动聚合重叠的同国非交战零碎陆军（仅保留主力代表牌，既清爽美观又降低远景过绘）。
+        let aggregateFar = camera.scale < 0.38 && sprites.count > 120
+        let farBucketStep = max(Float(12.0), iconSize * iconScale * 1.45)
+        @inline(__always)
+        func farBucketKey(nation: Int, pos: SIMD2<Float>) -> Int64 {
+            let rx = max(-500_000.0, min(500_000.0, (pos.x / farBucketStep).rounded()))
+            let ry = max(-500_000.0, min(500_000.0, (pos.y / farBucketStep).rounded()))
+            let bx = Int64(Int32(rx)) & 0xFFFFF
+            let by = Int64(Int32(ry)) & 0xFFFFF
+            let bn = Int64(max(0, nation) & 0xFFFF)
+            return (bn << 40) | (bx << 20) | by
+        }
+        scratchFarBest.removeAll(keepingCapacity: true)
+        if aggregateFar {
+            for (i, a) in sprites.enumerated() where a.army >= 0 && !a.selected && !a.fighting && !a.embarked && !ghosts.contains(a.key) {
+                let u = a.unit
+                if u == "Fleet" || u == "Transport" || u == "Port" || u == "Merchant" { continue }
+                let e = evaluatedPos[i]
+                guard e.x.isFinite && e.y.isFinite else { continue }
+                let bk = farBucketKey(nation: a.nation, pos: e)
+                if let cur = scratchFarBest[bk] {
+                    if a.tier > cur.tier || (a.tier == cur.tier && a.key < cur.key) {
+                        scratchFarBest[bk] = (i, a.tier, a.key)
+                    }
+                } else {
+                    scratchFarBest[bk] = (i, a.tier, a.key)
+                }
+            }
+        }
+
+        // 2. 平滑阻尼散开偏移 + 稳定锚槽（复用实例级 Scratch 字典消除 120Hz 反复重哈希）
+        scratchTargetSpread.removeAll(keepingCapacity: true)
         do {
             let cell = max(0.001, iconSize * iconScale * 0.6)
-            var cluster = [SIMD2<Int32>: [Int]]()
+            scratchCluster.removeAll(keepingCapacity: true)
             for (i, a) in sprites.enumerated() where a.army >= 0 && !ghosts.contains(a.key) {
                 if evaluatedMoving[i] {
                     stationarySince.removeValue(forKey: a.key)
@@ -2303,14 +2378,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
                 let since = stationarySince[a.key] ?? frameNow
                 if stationarySince[a.key] == nil { stationarySince[a.key] = frameNow }
-                guard (frameNow - since) >= 0.35 || simRate <= 0.01 else { continue }
+                guard (frameNow - since) >= 0.22 || simRate <= 0.01 else { continue }
                 let e = evaluatedPos[i]
                 guard e.x.isFinite && e.y.isFinite else { continue }
                 let gx = max(-1_000_000, min(1_000_000, (e.x / cell).rounded()))
                 let gy = max(-1_000_000, min(1_000_000, (e.y / cell).rounded()))
-                cluster[SIMD2(Int32(gx), Int32(gy)), default: []].append(i)
+                scratchCluster[SIMD2(Int32(gx), Int32(gy)), default: []].append(i)
             }
-            for var list in cluster.values {
+            for var list in scratchCluster.values {
                 if list.count > 1 {
                     list.sort { sprites[$0].key < sprites[$1].key }
                     // 固定 8 内槽 + 12 外槽：单位槽位由稳定 key 哈希决定，相邻单位启停不会重排整圈角度！
@@ -2327,7 +2402,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                             if (usedInner & (UInt16(1) << sIdx)) == 0 {
                                 usedInner |= (UInt16(1) << sIdx)
                                 let angle = Float(sIdx) / Float(innerSlots) * 2 * .pi - .pi / 2
-                                targetSpread[key] = SIMD2(cos(angle) * 0.48, sin(angle) * 0.48)
+                                scratchTargetSpread[key] = SIMD2(cos(angle) * 0.48, sin(angle) * 0.48)
                                 placed = true
                                 break
                             }
@@ -2338,7 +2413,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                                 if (usedOuter & (UInt32(1) << sIdx)) == 0 {
                                     usedOuter |= (UInt32(1) << sIdx)
                                     let angle = Float(sIdx) / Float(outerSlots) * 2 * .pi - .pi / 2
-                                    targetSpread[key] = SIMD2(cos(angle) * 0.84, sin(angle) * 0.84)
+                                    scratchTargetSpread[key] = SIMD2(cos(angle) * 0.84, sin(angle) * 0.84)
                                     placed = true
                                     break
                                 }
@@ -2346,26 +2421,26 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         }
                         if !placed {
                             let angle = stableSeed(for: key) * 2 * .pi - .pi / 2
-                            targetSpread[key] = SIMD2(cos(angle) * 1.05, sin(angle) * 1.05)
+                            scratchTargetSpread[key] = SIMD2(cos(angle) * 1.05, sin(angle) * 1.05)
                         }
                     }
                 } else if let only = list.first, !sprites[only].fighting {
                     // 单支陆军驻城时向东南微让 0.24 图标位，让城池徽章完整露出、军队与城名和谐共处
-                    targetSpread[sprites[only].key] = SIMD2(0.24, 0.18)
+                    scratchTargetSpread[sprites[only].key] = SIMD2(0.24, 0.18)
                 }
             }
         }
-        var nextSpread = [String: SIMD2<Float>]()
-        nextSpread.reserveCapacity(sprites.count)
+        scratchNextSpread.removeAll(keepingCapacity: true)
         for a in sprites where a.army >= 0 && !ghosts.contains(a.key) {
-            let tgt = targetSpread[a.key] ?? .zero
+            let tgt = scratchTargetSpread[a.key] ?? .zero
             let cur = smoothSpread[a.key] ?? tgt
             let blended = cur + (tgt - cur) * dampFactor
             if (blended.x * blended.x + blended.y * blended.y) > 1e-5 {
-                nextSpread[a.key] = blended
+                scratchNextSpread[a.key] = blended
             }
         }
-        smoothSpread = nextSpread
+        swap(&smoothSpread, &scratchNextSpread)
+        let nextSpread = smoothSpread
         self.spread = nextSpread
 
         lastEvaluatedSprites.removeAll(keepingCapacity: true)
@@ -2380,6 +2455,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let at = evaluatedPos[idx]
             if !cullRect.isNull && !a.selected {
                 if at.x < cullMinX || at.x > cullMaxX || at.y < cullMinY || at.y > cullMaxY { continue }
+            }
+            if aggregateFar && a.army >= 0 && !a.selected && !a.fighting && !a.embarked && !isGhost && at.x.isFinite && at.y.isFinite {
+                let u = a.unit
+                if u != "Fleet" && u != "Transport" && u != "Port" && u != "Merchant" {
+                    let bk = farBucketKey(nation: a.nation, pos: at)
+                    if let winner = scratchFarBest[bk], winner.idx != idx { continue }
+                }
             }
             let vel = evaluatedVel[idx]
             let speed = (vel.x * vel.x + vel.y * vel.y).squareRoot()

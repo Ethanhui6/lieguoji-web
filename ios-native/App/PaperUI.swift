@@ -75,6 +75,14 @@ enum Motion {
     static let statusBubble = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.23)
     /// v38.6.3 环形微操盘顺时针错峰步长（14ms 紧凑灵动）。
     static let radialStaggerStep: Double = 0.014
+    /// v39.2.4 权威 6 枚苹果原生可打断物理弹簧 Token（新旧组件统一对齐同一物理手感）。
+    static let snappyPress = Animation.spring(response: 0.22, dampingFraction: 0.76)
+    static let fluidSegment = Animation.spring(response: 0.30, dampingFraction: 0.84)
+    static let cardExpand = Animation.spring(response: 0.34, dampingFraction: 0.86)
+    static let sheetPresent = Animation.spring(response: 0.40, dampingFraction: 0.88)
+    static let radialBloom = Animation.spring(response: 0.28, dampingFraction: 0.78)
+    static let cameraBreathe = Animation.spring(response: 0.48, dampingFraction: 0.90)
+
     /// UI 2.0 抽屉与大面板流体弹簧（柔和有分量，如展卷合匣）。
     static let springSheet = Animation.spring(response: 0.42, dampingFraction: 0.84)
     /// UI 2.0 分段器与页签滑块欠阻尼弹簧（跟手微弹，快速切换零抽搐）。
@@ -101,7 +109,7 @@ struct InkDotMatrixLoader: View {
     var tint: Color = Theme.ink
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: reduceMotion ? 0.6 : 1.0 / 30.0, paused: reduceMotion)) { ctx in
+        TimelineView(.animation(minimumInterval: reduceMotion ? 0.6 : 1.0 / 120.0, paused: reduceMotion)) { ctx in
             let t = reduceMotion ? 0.0 : ctx.date.timeIntervalSinceReferenceDate
             Canvas { g, sz in
                 let n = max(4, gridSize)

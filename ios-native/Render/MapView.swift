@@ -597,14 +597,14 @@ struct PlaySettings: Codable, Equatable {
     var warArrows = true
     var iconScale = 1.0
     /// Frames a second while the map is dragged or zoomed, while armies march, and for
-    /// looping effects (smooth 60fps when cool; automatically steps down to 30/20/15fps if device warms up).
-    var mapFPS = 60
-    var marchFPS = 60
+    /// looping effects (v39.2.4: default 120fps on ProMotion displays, auto-capping to 60fps on 60Hz hardware).
+    var mapFPS = 120
+    var marchFPS = 120
     var effectFPS = 60
     /// Pixels per point the map is drawn at (capped at the screen's own; the names stay sharp).
     var renderScale = 2.0
     /// The share of real time the simulation may keep a core busy, in percent.
-    var simLoad = 60
+    var simLoad = 80
     /// Lower the frames and rest the simulation when the phone runs hot or in Low Power Mode.
     var autoCool = true
     /// 可回退: the entry camera (eases out to the whole world) and the reveal's ease (else linear, as before).
@@ -671,10 +671,10 @@ struct PlaySettings: Codable, Equatable {
     }
     /// 画面档位: 极省电, 省电, 均衡, 流畅 (nil: the values were set one by one).
     static let presets: [(key: String, name: String, mapFPS: Int, marchFPS: Int, effectFPS: Int, renderScale: Double, simLoad: Int)] = [
-        ("cool", "极省电", 30, 20, 15, 1.5, 45),
-        ("saver", "省电", 60, 30, 30, 1.5, 50),
-        ("balanced", "均衡", 60, 60, 60, 2, 60),
-        ("smooth", "流畅", 120, 60, 60, 2.5, 80),
+        ("cool", "极省电", 30, 30, 15, 1.5, 45),
+        ("saver", "省电", 60, 40, 30, 1.5, 55),
+        ("balanced", "均衡", 120, 80, 60, 2, 75),
+        ("smooth", "丝滑 120", 120, 120, 60, 2.5, 90),
     ]
     var preset: String {
         get { Self.presets.first { $0.mapFPS == mapFPS && $0.marchFPS == marchFPS && $0.effectFPS == effectFPS && $0.renderScale == renderScale && $0.simLoad == simLoad }?.key ?? "custom" }
@@ -691,6 +691,16 @@ struct PlaySettings: Codable, Equatable {
             v.showHeralds = true
             v.heraldStyle = "dual"
             v.save()
+        }
+        // v39.2.4 一次性迁移：将原默认 60/60 或旧流畅 120/60 档升级至 ProMotion 120Hz 行军并提升推演算力占比（省电档玩家维持原选）。
+        if !UserDefaults.standard.bool(forKey: "playSettings.unlock120Hz3924") {
+            UserDefaults.standard.set(true, forKey: "playSettings.unlock120Hz3924")
+            if v.mapFPS >= 60 && v.marchFPS >= 60 {
+                v.mapFPS = 120
+                v.marchFPS = 120
+                if v.simLoad < 80 { v.simLoad = 80 }
+                v.save()
+            }
         }
         return v
     }
@@ -1266,7 +1276,7 @@ struct MapView: UIViewRepresentable {
                     effects.setPaused(false)
                     mtk?.isPaused = true
                     mtk?.enableSetNeedsDisplay = true
-                    mtk?.preferredFramesPerSecond = 15
+                    mtk?.preferredFramesPerSecond = 30
                     if let l = link {
                         pace(l, to: cameraInteractive ? .full : .sheetHalf)
                     }
@@ -2060,18 +2070,21 @@ struct MapView: UIViewRepresentable {
             guard let a else { return false }
             return a.minimum == b.minimum && a.maximum == b.maximum && a.preferred == b.preferred
         }
-        private static let halfSheetRange = CAFrameRateRange(minimum: 10, maximum: 15, preferred: 12)
+        private static let halfSheetRange = CAFrameRateRange(minimum: 24, maximum: 60, preferred: 30)
         private static func range(_ fps: Int, interactive: Bool = false) -> CAFrameRateRange {
             let f = Float(max(15, min(120, fps)))
             if interactive {
+                if f >= 80 {
+                    return CAFrameRateRange(minimum: 80, maximum: f, preferred: f)
+                }
                 if f >= 60 {
                     return CAFrameRateRange(minimum: 60, maximum: f, preferred: f)
                 }
                 let lo = min(f, max(30, f - 5))
                 return CAFrameRateRange(minimum: lo, maximum: f, preferred: f)
             }
-            // v14.0.0/v33.0.0：锁齐 ProMotion 精确整除档（120/60/40/30/24/20/15），杜绝非整除下限引发变频微抖
-            let floor: Float = f >= 60 ? 60 : max(15, f)
+            // v39.2.4：对齐 ProMotion 原生档位（120/80/60/48/40/30），观战行军稳定顺滑零变频撕裂。
+            let floor: Float = f >= 120 ? 80 : (f >= 60 ? 60 : max(15, f))
             return CAFrameRateRange(minimum: min(f, floor), maximum: f, preferred: f)
         }
         private var frameRange: CAFrameRateRange {
@@ -2099,9 +2112,9 @@ struct MapView: UIViewRepresentable {
             if controller.sheetOpen && animation == nil && controller.revealClock == nil {
                 return Self.halfSheetRange
             }
-            return Self.range(min(30, Energy.effectFPS(preferred: controller.play.effectFPS)), interactive: false)
+            return Self.range(min(60, Energy.effectFPS(preferred: controller.play.effectFPS)), interactive: false)
         }
-        private var ambientRange: CAFrameRateRange { Self.range(24, interactive: false) }
+        private var ambientRange: CAFrameRateRange { Self.range(30, interactive: false) }
         private enum LinkPace: Equatable { case full, glide, effect, ambient, sheetHalf }
         private var linkPace: LinkPace = .full
         private var appliedFrameRange: CAFrameRateRange?
@@ -2125,7 +2138,7 @@ struct MapView: UIViewRepresentable {
                 if !controller.sheetOpen {
                     mtk?.preferredFramesPerSecond = min(DisplayScreenMetrics.maximumFramesPerSecond, Int((target.preferred ?? target.maximum).rounded()))
                 } else if !mapFrozenForSheet {
-                    mtk?.preferredFramesPerSecond = 15
+                    mtk?.preferredFramesPerSecond = 30
                 }
             }
         }

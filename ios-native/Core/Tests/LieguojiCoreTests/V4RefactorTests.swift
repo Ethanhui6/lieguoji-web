@@ -471,10 +471,10 @@ final class V4RefactorTests: XCTestCase {
         let n0 = nations[0].id.asString
         let n1 = nations[1].id.asString
 
-        // 1. grandInfo 完整导出 12 奇观 / 10 霸业 / 6 佣兵
+        // 1. grandInfo 完整导出 20 奇观 / 10 霸业 / 6 佣兵
         let raw0 = try XCTUnwrap(engine.grandInfo(0))
         let json0 = try XCTUnwrap(JSONSerialization.jsonObject(with: raw0) as? [String: Any])
-        XCTAssertEqual((json0["wonders"] as? [[String: Any]])?.count, 12)
+        XCTAssertEqual((json0["wonders"] as? [[String: Any]])?.count, 20)
         XCTAssertEqual((json0["missions"] as? [[String: Any]])?.count, 10)
         XCTAssertEqual((json0["mercenaries"] as? [[String: Any]])?.count, 6)
 

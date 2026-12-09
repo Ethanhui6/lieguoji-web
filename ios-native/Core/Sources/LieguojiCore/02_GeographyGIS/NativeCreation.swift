@@ -331,7 +331,7 @@ public enum NativeCreation {
                 r.offices47 = savedOffices
             }
             if !r.regimes.isNull { r.regimes.replay = .null }
-            sharedCellProvinces = CreationStatics.cellProvinces(doc, elevations: effectiveHeights, provinces: r.world.provinces.asArray, scale: r.scale.asNumber, wastelandCells: wastelandCells)
+            sharedCellProvinces = CreationStatics.cellProvinces(doc, elevations: effectiveHeights, provinces: r.world.provinces.asArray, scale: r.scale.asNumber, wastelandCells: wastelandCells, precomputedTravel: travelOpt)
             do {
                 let builtStatics = CreationStatics.buildWithBinary(
                     r, doc, elevations: effectiveHeights, sea: seaOpt!, travel: travelOpt!,
@@ -389,7 +389,7 @@ public enum NativeCreation {
         } else {
             historicalProvinceNames = nil
             historicalPopDensities = nil
-            sharedCellProvinces = CreationStatics.cellProvinces(doc, elevations: effectiveHeights, provinces: r.world.provinces.asArray, scale: r.scale.asNumber)
+            sharedCellProvinces = CreationStatics.cellProvinces(doc, elevations: effectiveHeights, provinces: r.world.provinces.asArray, scale: r.scale.asNumber, precomputedTravel: travelOpt)
             do {
                 let builtStatics = CreationStatics.buildWithBinary(
                     r, doc, elevations: effectiveHeights, sea: seaOpt!, travel: travelOpt!,

@@ -31,9 +31,15 @@ export function parseScenarioNationSets() {
     path.join(CONTENT_DIR, 'HistoricalScenarios.swift'),
     path.join(CONTENT_DIR, 'HistoricalScenariosExpansionV22.swift'),
     path.join(CONTENT_DIR, 'HistoricalScenariosExpansionV23.swift'),
-    path.join(CONTENT_DIR, 'HistoricalScenariosExpansionV39.swift'),
   ];
   const map = new Map();
+  const v39JsonPath = path.join(REPO_ROOT, 'ios-native', 'Resources', 'ContentPacks', 'historical_scenarios_v39.json');
+  if (fs.existsSync(v39JsonPath)) {
+    const v39Pack = JSON.parse(fs.readFileSync(v39JsonPath, 'utf8'));
+    for (const sc of v39Pack.scenarios || []) {
+      map.set(sc.id, new Set((sc.nations || []).map((n) => n.id)));
+    }
+  }
   for (const f of files) {
     const src = fs.readFileSync(f, 'utf8');
     const scRe = /private\s+static\s+let\s+\w+\s*=\s*HistoricalScenario\s*\(/g;

@@ -20,7 +20,7 @@ final class V39NextGenEvolutionTests: XCTestCase {
         XCTAssertEqual(Set(GrandSystems.wonders.map(\.id)).count, 20, "世界奇观 ID 必须唯一")
 
         XCTAssertEqual(HistoricalDepthV176.landmarks.count, 72, "世界地理与历史地标应完整扩充至 72 座")
-        XCTAssertEqual(Set(HistoricalDepthV176.landmarks.map(\.id)).count, 72, "历史地标 ID 必须唯一")
+        XCTAssertEqual(Set(HistoricalDepthV176.landmarks.map(\.keyword)).count, 72, "历史地标关键词必须唯一")
 
         XCTAssertEqual(MilitaryDoctrines.catalog.count, 14, "军事学说目录应完整扩充至 14 套")
 

@@ -381,7 +381,7 @@ public enum NationalSpirits {
 
     // MARK: - 64 条史实深度国家精神词典（覆盖民国九一八、二战欧洲/亚太、一战、拿破仑、三国、盛唐、宋金、战国、春秋战国与冷战）
 
-    public static let allSpecs: [Spec] = [
+    private static let coreSpecs: [Spec] = [
         // === 九一八 1931 · 抗日战争与民国危局（真实阶段演进：速占东北 → 华北华东苦战 → 全民族持久相持）===
         Spec(
             id: "spirit_non_resistance_1931",
@@ -1017,6 +1017,9 @@ public enum NationalSpirits {
             surrenderResistPct: 35
         ),
 
+    ]
+
+    private static let expansionSpecsV39A: [Spec] = [
         // === v39.1.1 新增 43 条跨时代史实国家精神（覆盖楚汉、隋唐、蒙宋、元明、三十年/七年战争、维多利亚、民国军阀、巴巴罗萨、太平洋、诺曼底、抗美援朝与当代2025）===
         Spec(
             id: "spirit_chu_overlord_ferocity",
@@ -1316,6 +1319,9 @@ public enum NationalSpirits {
             buildCostMult: 0.84,
             coreCostMult: 0.78
         ),
+    ]
+
+    private static let expansionSpecsV39B: [Spec] = [
         Spec(
             id: "spirit_warlord_clique_rivalry",
             name: "军阀混战 · 派系倾轧",
@@ -1549,6 +1555,8 @@ public enum NationalSpirits {
             spyDefensePct: 20
         ),
     ]
+
+    public static let allSpecs: [Spec] = coreSpecs + expansionSpecsV39A + expansionSpecsV39B
 
     public static let byId: [String: Spec] = Dictionary(uniqueKeysWithValues: allSpecs.map { ($0.id, $0) })
 

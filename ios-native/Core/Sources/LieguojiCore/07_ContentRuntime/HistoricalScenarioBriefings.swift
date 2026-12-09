@@ -4,7 +4,7 @@ import Foundation
 extension HistoricalScenarios {
     // MARK: - v17.5.0 / v17.6.0 全 12 部官方剧本战略简报、难度星级与推荐势力榜（#137 / #167）
 
-    public struct RecommendedFaction: Sendable, Equatable, Identifiable {
+    public struct RecommendedFaction: Codable, Sendable, Equatable, Identifiable {
         public let id: String
         public let name: String
         public let tag: String
@@ -12,7 +12,7 @@ extension HistoricalScenarios {
         public let tip: String
     }
 
-    public struct ScenarioBriefing: Sendable, Equatable {
+    public struct ScenarioBriefing: Codable, Sendable, Equatable {
         public let scenarioId: String
         public let preface: String
         public let keyFocus: String

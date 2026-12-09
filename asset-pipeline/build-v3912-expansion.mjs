@@ -98,110 +98,128 @@ function validateAll(scenarios) {
   }
 }
 
-function generateSwiftSource(scenarios) {
-  const lines = [];
-  lines.push('import Foundation');
-  lines.push('');
-  lines.push('/// v39.1.2 旗舰大资料片（25 → 38 部官方历史剧本，+13 部史诗剧本、+204 国真实地理轮廓与全史实将相名录）');
-  lines.push('/// 由 `asset-pipeline/build-v3912-expansion.mjs` 校验并确定性生成，保留既有 12 部核心剧本与 13 部 v22/v23 剧本 100% 不变。');
-  lines.push('extension HistoricalScenarios {');
-  lines.push('');
-  lines.push('    public static let expansionScenariosV39: [HistoricalScenario] = [');
-  for (const sc of scenarios) {
-    lines.push(`        sc_${sc.id},`);
-  }
-  lines.push('    ]');
-  lines.push('');
-  lines.push('    public static let expansionBriefingsV39: [ScenarioBriefing] = [');
-  for (const sc of scenarios) {
-    const b = sc.briefing;
-    lines.push('        ScenarioBriefing(');
-    lines.push(`            scenarioId: "${escSwift(sc.id)}",`);
-    lines.push(`            preface: "${escSwift(b.preface)}",`);
-    lines.push(`            keyFocus: "${escSwift(b.keyFocus)}",`);
-    lines.push(`            difficultyStars: ${b.difficultyStars},`);
-    lines.push('            recommended: [');
-    for (const r of b.recommended) {
-      lines.push(`                RecommendedFaction(id: "${escSwift(r.id)}", name: "${escSwift(r.name)}", tag: "${escSwift(r.tag)}", difficulty: ${r.difficulty}, tip: "${escSwift(r.tip)}"),`);
-    }
-    lines.push('            ]');
-    lines.push('        ),');
-  }
-  lines.push('    ]');
-  lines.push('');
+const REGION_RAW_VALUE = {
+  huaxia: 'huaxia',
+  china: 'china',
+  europe: 'europe',
+  eastAsiaJapan: 'east_asia_japan',
+  japanDetail: 'japan_detail',
+  mediterranean: 'mediterranean',
+  world: 'world',
+  custom: 'custom',
+};
 
-  for (const sc of scenarios) {
-    lines.push(`    private static let sc_${sc.id} = HistoricalScenario(`);
-    lines.push(`        id: "${escSwift(sc.id)}",`);
-    lines.push(`        title: "${escSwift(sc.title)}",`);
-    lines.push(`        subtitle: "${escSwift(sc.subtitle)}",`);
-    lines.push(`        region: .${sc.region},`);
-    lines.push(`        year: ${sc.year},`);
-    lines.push(`        startMonth: ${sc.startMonth},`);
-    lines.push(`        startDay: ${sc.startDay},`);
-    lines.push(`        eraName: "${escSwift(sc.eraName)}",`);
-    lines.push(`        description: "${escSwift(sc.description)}",`);
-    lines.push('        author: "列国纪官方",');
-    lines.push('        isOfficial: true,');
-    lines.push(`        provinceCount: ${sc.provinceCount},`);
-    lines.push('        nations: [');
-    for (const n of sc.nations) {
-      lines.push('            HistoricalNationSpec(');
-      lines.push(`                id: "${escSwift(n.id)}", name: "${escSwift(n.name)}", shortName: "${escSwift(n.shortName)}", color: "${escSwift(n.color)}",`);
-      lines.push(`                culture: "${escSwift(n.culture)}", religion: "${escSwift(n.religion)}", polity: "${escSwift(n.polity)}", style: "${escSwift(n.style)}",`);
-      lines.push(`                capitalLon: ${n.capLon}, capitalLat: ${n.capLat}, capitalName: "${escSwift(n.capName)}",`);
-      if (n.anchors && n.anchors.length) {
-        lines.push('                anchors: [');
-        for (const a of n.anchors) {
-          lines.push(`                    HistoricalAnchor(lon: ${a[0]}, lat: ${a[1]}, provinceName: "${escSwift(a[2])}", weight: ${a[3]}),`);
+function buildScenariosJSONPayload(scenarios) {
+  return {
+    version: 1,
+    scenarios: scenarios.map((sc) => ({
+      id: sc.id,
+      title: sc.title,
+      subtitle: sc.subtitle,
+      region: REGION_RAW_VALUE[sc.region] || sc.region,
+      year: sc.year,
+      startMonth: sc.startMonth,
+      startDay: sc.startDay,
+      eraName: sc.eraName,
+      description: sc.description,
+      author: '列国纪官方',
+      isOfficial: true,
+      provinceCount: sc.provinceCount,
+      nations: sc.nations.map((n) => ({
+        id: n.id,
+        name: n.name,
+        shortName: n.shortName,
+        color: n.color,
+        culture: n.culture,
+        religion: n.religion,
+        polity: n.polity,
+        style: n.style,
+        capitalLon: n.capLon,
+        capitalLat: n.capLat,
+        capitalName: n.capName,
+        anchors: (n.anchors || []).map((a) => ({
+          lon: a[0],
+          lat: a[1],
+          provinceName: a[2],
+          weight: a[3],
+        })),
+        rulerName: n.ruler.name,
+        rulerTitle: n.ruler.title,
+        rulerMilitary: n.ruler.military,
+        rulerAdmin: n.ruler.administrative,
+        rulerDiplo: n.ruler.diplomatic,
+        rulerCharisma: n.ruler.charisma,
+        rulerTraits: n.ruler.traits || [],
+      })),
+      openingWars: (sc.openingWars || []).map((w) => ({
+        attackerId: w.attackerId,
+        defenderId: w.defenderId,
+        casusBelli: w.casusBelli,
+      })),
+      openingAlliances: (sc.openingAlliances || []).map((al) => ({
+        name: al.name,
+        memberIds: al.memberIds,
+      })),
+      ...(sc.openingVassals?.length
+        ? {
+            openingVassals: sc.openingVassals.map((v) => ({
+              overlordId: v.overlordId,
+              vassalId: v.vassalId,
+              tributeRate: v.tributeRate ?? 0.15,
+            })),
+          }
+        : {}),
+      tags: sc.tags || [],
+      eraOverride: sc.eraOverride,
+    })),
+    briefings: scenarios.map((sc) => ({
+      scenarioId: sc.id,
+      preface: sc.briefing.preface,
+      keyFocus: sc.briefing.keyFocus,
+      difficultyStars: sc.briefing.difficultyStars,
+      recommended: sc.briefing.recommended.map((r) => ({
+        id: r.id,
+        name: r.name,
+        tag: r.tag,
+        difficulty: r.difficulty,
+        tip: r.tip,
+      })),
+    })),
+  };
+}
+
+function generateSwiftSource() {
+  return `import Foundation
+
+/// v39.1.2 / v39.1.5 旗舰大资料片（25 → 38 部官方历史剧本，+13 部史诗剧本、+204 国真实地理轮廓与全史实将相名录）
+/// 数据由 \`asset-pipeline/build-v3912-expansion.mjs\` 校验并编译为离线 \`ContentPacks/historical_scenarios_v39.json\`，
+/// 彻底消除超大嵌套 Swift 字面量引发的编译器指数耗时与二进制膨胀。
+extension HistoricalScenarios {
+
+    private struct ExpansionPackV39: Codable, Sendable {
+        let version: Int
+        let scenarios: [HistoricalScenario]
+        let briefings: [ScenarioBriefing]
+    }
+
+    private static let loadedPackV39: ExpansionPackV39 = {
+        guard let url = ContentPackRuntime.resolvePackURL(named: "historical_scenarios_v39.json"),
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode(ExpansionPackV39.self, from: data) else {
+            return ExpansionPackV39(version: 1, scenarios: [], briefings: [])
         }
-        lines.push('                ],');
-      } else {
-        lines.push('                anchors: [],');
-      }
-      const ru = n.ruler;
-      const traitsStr = (ru.traits || []).map((t) => `"${escSwift(t)}"`).join(', ');
-      lines.push(`                rulerName: "${escSwift(ru.name)}", rulerTitle: "${escSwift(ru.title)}",`);
-      lines.push(`                rulerMilitary: ${ru.military}, rulerAdmin: ${ru.administrative}, rulerDiplo: ${ru.diplomatic}, rulerCharisma: ${ru.charisma},`);
-      lines.push(`                rulerTraits: [${traitsStr}]`);
-      lines.push('            ),');
+        return decoded
+    }()
+
+    public static var expansionScenariosV39: [HistoricalScenario] {
+        loadedPackV39.scenarios
     }
-    lines.push('        ],');
-    if (sc.openingWars?.length) {
-      lines.push('        openingWars: [');
-      for (const w of sc.openingWars) {
-        lines.push(`            HistoricalWarSpec(attackerId: "${escSwift(w.attackerId)}", defenderId: "${escSwift(w.defenderId)}", casusBelli: "${escSwift(w.casusBelli)}"),`);
-      }
-      lines.push('        ],');
-    } else {
-      lines.push('        openingWars: [],');
+
+    public static var expansionBriefingsV39: [ScenarioBriefing] {
+        loadedPackV39.briefings
     }
-    if (sc.openingAlliances?.length) {
-      lines.push('        openingAlliances: [');
-      for (const al of sc.openingAlliances) {
-        const ms = al.memberIds.map((m) => `"${escSwift(m)}"`).join(', ');
-        lines.push(`            HistoricalAllianceSpec(name: "${escSwift(al.name)}", memberIds: [${ms}]),`);
-      }
-      lines.push('        ],');
-    } else {
-      lines.push('        openingAlliances: [],');
-    }
-    if (sc.openingVassals?.length) {
-      lines.push('        openingVassals: [');
-      for (const v of sc.openingVassals) {
-        lines.push(`            HistoricalVassalSpec(overlordId: "${escSwift(v.overlordId)}", vassalId: "${escSwift(v.vassalId)}", tributeRate: ${v.tributeRate ?? 0.15}),`);
-      }
-      lines.push('        ],');
-    }
-    const tagsStr = (sc.tags || []).map((t) => `"${escSwift(t)}"`).join(', ');
-    lines.push(`        tags: [${tagsStr}],`);
-    lines.push(`        eraOverride: "${escSwift(sc.eraOverride)}"`);
-    lines.push('    )');
-    lines.push('');
-  }
-  lines.push('}');
-  lines.push('');
-  return lines.join('\n');
+}
+`;
 }
 
 function buildRosterEntries(sc) {
@@ -268,7 +286,11 @@ function writeBothPacksAndManifest(fileName, kind, packId, payloadObject, extraS
 
 function main() {
   validateAll(ALL_NEW);
-  const swiftSrc = generateSwiftSource(ALL_NEW);
+  const scenariosJson = `${JSON.stringify(buildScenariosJSONPayload(ALL_NEW))}\n`;
+  fs.writeFileSync(path.join(APP_PACKS, 'historical_scenarios_v39.json'), scenariosJson, 'utf8');
+  fs.writeFileSync(path.join(SPM_PACKS, 'historical_scenarios_v39.json'), scenariosJson, 'utf8');
+
+  const swiftSrc = generateSwiftSource();
   const swiftOut = path.join(CORE_CONTENT_DIR, 'HistoricalScenariosExpansionV39.swift');
   fs.writeFileSync(swiftOut, swiftSrc, 'utf8');
 
@@ -295,7 +317,7 @@ function main() {
   });
 
   // 逐字节一致性验证
-  for (const f of ['historical_roster_v1.lgcp', 'manifest.json']) {
+  for (const f of ['historical_scenarios_v39.json', 'historical_roster_v1.lgcp', 'manifest.json']) {
     const a = fs.readFileSync(path.join(APP_PACKS, f));
     const b = fs.readFileSync(path.join(SPM_PACKS, f));
     if (!a.equals(b)) throw new Error(`App/SPM mismatch on ${f}`);

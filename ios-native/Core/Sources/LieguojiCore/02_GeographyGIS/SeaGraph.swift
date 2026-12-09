@@ -56,8 +56,8 @@ public struct SeaGraph: @unchecked Sendable {
         var nodeTable = [SeaNode?](repeating: nil, count: max(1, triCount))
         var blockedSeaIds = Set<Int>()
         struct RawEdge { var id0: Int32; var id1: Int32; var count: UInt8; let a: Int32; let b: Int32 }
-        var edgeIndex = [Int: Int](minimumCapacity: triCount), edges = [RawEdge](), coasts = [(node: Int, a: TravelPoint, b: TravelPoint)]()
-        edges.reserveCapacity(triCount)
+        var edgeIndex = [Int: Int](minimumCapacity: triCount * 3 / 2), edges = [RawEdge](), coasts = [(node: Int, a: TravelPoint, b: TravelPoint)]()
+        edges.reserveCapacity(triCount * 3 / 2)
         let n = pts.count
         @inline(__always) func scaled(_ p: TravelPoint) -> TravelPoint { TravelPoint(x: p.x * scale, y: p.y * scale) }
         @inline(__always) func crossing(_ a0: Int, _ b0: Int) -> TravelPoint {

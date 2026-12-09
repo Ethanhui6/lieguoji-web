@@ -5,7 +5,7 @@ import Foundation
 public enum CreationStatics {
     /// originalCellProvinces：每个 Voronoi 格所属辖区（按其周围三角重心投票，海与无人之地为 −1）。
     /// v39.0.7：预计算每个州郡包围盒 AABB + 16 单元细桶，跳过 ~90% 无关射线判定，100% 逐位等价。
-    public static func cellProvinces(_ d: TerrainDocument, elevations: [Int], provinces: [JS], scale: Double, wastelandCells: [Bool]? = nil) -> [Int] {
+    public static func cellProvinces(_ d: TerrainDocument, elevations: [Int], provinces: [JS], scale: Double, wastelandCells: [Bool]? = nil, precomputedTravel: CreationGeography.Graph? = nil) -> [Int] {
         struct RingBox { let ring: [TravelPoint]; let minX: Double, minY: Double, maxX: Double, maxY: Double }
         let invScale = 1.0 / scale
         var ringBoxes = [RingBox]()
@@ -46,10 +46,34 @@ public enum CreationStatics {
         var k1 = [Int32](repeating: -1, count: n), c1 = [Int16](repeating: 0, count: n)
         var k2 = [Int32](repeating: -1, count: n), c2 = [Int16](repeating: 0, count: n)
         var overflow = [Int: [Int32: Int16]]()
+        let triCount = d.triangles.count / 3
+        var triProv: [Int32]? = nil
+        if let g = precomputedTravel {
+            var tp = [Int32](repeating: -2, count: triCount)
+            for id in g.order {
+                guard let c = g.cells[id], c.land, c.face >= 0 && c.face < triCount else { continue }
+                tp[c.face] = Int32(c.province)
+            }
+            triProv = tp
+        }
         var t = 0
         while t < d.triangles.count {
-            let a = d.points[d.triangles[t]], b = d.points[d.triangles[t + 1]], c = d.points[d.triangles[t + 2]]
-            let owner = locate((a.0 + b.0 + c.0) / 3, (a.1 + b.1 + c.1) / 3)
+            let i0 = d.triangles[t], i1 = d.triangles[t + 1], i2 = d.triangles[t + 2]
+            let e0 = elevations[i0], e1 = elevations[i1], e2 = elevations[i2]
+            if e0 < 20 && e1 < 20 && e2 < 20 { t += 3; continue }
+            let owner: Int
+            if let tp = triProv, e0 >= 20 && e1 >= 20 && e2 >= 20 {
+                let fast = tp[t / 3]
+                if fast >= 0 {
+                    owner = Int(fast)
+                } else {
+                    let a = d.points[i0], b = d.points[i1], c = d.points[i2]
+                    owner = locate((a.0 + b.0 + c.0) / 3, (a.1 + b.1 + c.1) / 3)
+                }
+            } else {
+                let a = d.points[i0], b = d.points[i1], c = d.points[i2]
+                owner = locate((a.0 + b.0 + c.0) / 3, (a.1 + b.1 + c.1) / 3)
+            }
             if owner >= 0 {
                 let o32 = Int32(owner)
                 for k in 0..<3 {

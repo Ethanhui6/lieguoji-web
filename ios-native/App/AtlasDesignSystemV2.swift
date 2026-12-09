@@ -17,7 +17,7 @@ struct FolioCard<Content: View>: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerNote, style: .continuous)
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -25,16 +25,15 @@ struct FolioCard<Content: View>: View {
             .clipShape(shape)
             .overlay(
                 shape.strokeBorder(
-                    accent != nil ? accent!.opacity(0.45) : Theme.folioBorder,
+                    accent != nil ? accent!.opacity(0.62) : Theme.folioBorder,
                     lineWidth: 0.9
                 )
                 .allowsHitTesting(false)
             )
-            .shadow(color: Theme.shadowSoft, radius: 10, y: 4)
     }
 }
 
-// MARK: - 金线卷首山河盾徽（FrontispieceShieldEmblem，1pt 纯淡金线描，绝不填色、绝不投影）
+// MARK: - 金线卷首山河盾徽（FrontispieceShieldEmblem，1pt 纯淡金线描，零填充、零投影，透底适配任意背景）
 
 struct FrontispieceShieldEmblem: View {
     var width: CGFloat = 76
@@ -60,29 +59,36 @@ struct FrontispieceShieldEmblem: View {
             let bounds = CGRect(origin: .zero, size: size).insetBy(dx: strokeW, dy: strokeW)
             let outer = Self.shieldPath(in: bounds)
             let gold = GraphicsContext.Shading.color(Theme.goldRim)
-            let goldFine = GraphicsContext.Shading.color(Theme.goldRim.opacity(0.68))
+            let goldFine = GraphicsContext.Shading.color(Theme.goldRim.opacity(0.72))
 
             ctx.drawLayer { layer in
                 layer.clip(to: outer)
                 if mini {
-                    let inner = Self.shieldPath(in: bounds, inset: 3.2)
-                    layer.stroke(inner, with: goldFine, lineWidth: 0.7)
-                    let midY = bounds.minY + bounds.height * 0.56
+                    let inner = Self.shieldPath(in: bounds, inset: 2.8)
+                    layer.stroke(inner, with: goldFine, lineWidth: 0.65)
+                    let midY = bounds.minY + bounds.height * 0.57
                     var peak = Path()
-                    peak.move(to: CGPoint(x: bounds.minX + 4, y: midY))
+                    peak.move(to: CGPoint(x: bounds.minX + 4.5, y: midY))
                     peak.addLine(to: CGPoint(x: bounds.midX, y: bounds.minY + bounds.height * 0.30))
-                    peak.addLine(to: CGPoint(x: bounds.maxX - 4, y: midY))
-                    layer.stroke(peak, with: gold, lineWidth: 0.8)
+                    peak.addLine(to: CGPoint(x: bounds.maxX - 4.5, y: midY))
+                    layer.stroke(peak, with: gold, style: StrokeStyle(lineWidth: 0.8, lineCap: .round, lineJoin: .round))
+                    var wave = Path()
+                    wave.move(to: CGPoint(x: bounds.minX + 5.5, y: midY + bounds.height * 0.12))
+                    wave.addQuadCurve(
+                        to: CGPoint(x: bounds.maxX - 5.5, y: midY + bounds.height * 0.12),
+                        control: CGPoint(x: bounds.midX, y: midY + bounds.height * 0.07)
+                    )
+                    layer.stroke(wave, with: goldFine, style: StrokeStyle(lineWidth: 0.65, lineCap: .round))
                     return
                 }
 
-                // 13 道卷首隐日细芒（居中略低于中线，向盾顶扇形放射）
-                let sun = CGPoint(x: bounds.midX, y: bounds.minY + bounds.height * 0.54)
-                let rayLen = max(bounds.width, bounds.height) * 0.92
+                // 17 道卷首隐日细芒（遵循 Gilt Frontispiece 110×150 盾徽构图，居中略低于中线向上扇形放射）
+                let sun = CGPoint(x: bounds.midX, y: bounds.minY + bounds.height * 0.56)
+                let rayLen = max(bounds.width, bounds.height) * 0.96
                 var rays = Path()
-                for i in 0..<13 {
-                    let t = Double(i) / 12.0
-                    let ang = -Double.pi * 0.94 + t * Double.pi * 0.88
+                for i in 0..<17 {
+                    let t = Double(i) / 16.0
+                    let ang = -Double.pi * 0.95 + t * Double.pi * 0.90
                     rays.move(to: sun)
                     rays.addLine(to: CGPoint(
                         x: sun.x + CGFloat(cos(ang)) * rayLen,
@@ -91,7 +97,7 @@ struct FrontispieceShieldEmblem: View {
                 }
                 layer.stroke(rays, with: goldFine, style: StrokeStyle(lineWidth: 0.65, lineCap: .round))
 
-                // 远近双叠古舆山脊（以微淡纸面遮去山后放射线，保持纯线雕通透感）
+                // 使用 destinationOut 擦除山峦与水域背后的光芒，使盾徽 100% 纯线透底、零白块灰块！
                 let shoreY = bounds.minY + bounds.height * 0.59
                 var farRidge = Path()
                 farRidge.move(to: CGPoint(x: bounds.minX - 2, y: shoreY))
@@ -100,7 +106,9 @@ struct FrontispieceShieldEmblem: View {
                 farRidge.addLine(to: CGPoint(x: bounds.minX + bounds.width * 0.68, y: bounds.minY + bounds.height * 0.37))
                 farRidge.addLine(to: CGPoint(x: bounds.maxX + 2, y: shoreY))
                 farRidge.closeSubpath()
-                layer.fill(farRidge, with: .color(Theme.paper))
+                layer.blendMode = .destinationOut
+                layer.fill(farRidge, with: .color(Theme.ink))
+                layer.blendMode = .normal
                 layer.stroke(farRidge, with: gold, style: StrokeStyle(lineWidth: strokeW * 0.88, lineJoin: .round))
 
                 var nearPeak = Path()
@@ -108,7 +116,9 @@ struct FrontispieceShieldEmblem: View {
                 nearPeak.addLine(to: CGPoint(x: bounds.midX, y: bounds.minY + bounds.height * 0.33))
                 nearPeak.addLine(to: CGPoint(x: bounds.minX + bounds.width * 0.86, y: shoreY))
                 nearPeak.closeSubpath()
-                layer.fill(nearPeak, with: .color(Theme.paper))
+                layer.blendMode = .destinationOut
+                layer.fill(nearPeak, with: .color(Theme.ink))
+                layer.blendMode = .normal
                 layer.stroke(nearPeak, with: gold, style: StrokeStyle(lineWidth: strokeW, lineJoin: .round))
 
                 var spine = Path()
@@ -116,10 +126,12 @@ struct FrontispieceShieldEmblem: View {
                 spine.addLine(to: CGPoint(x: bounds.midX - bounds.width * 0.04, y: shoreY))
                 layer.stroke(spine, with: goldFine, lineWidth: 0.7)
 
-                // 盾底江海错列细波（致敬 Gilt Frontispiece 盾底水纹）
+                // 盾底江海错列细波（纯透明擦除 + 淡金波纹）
                 var waterFill = Path()
                 waterFill.addRect(CGRect(x: bounds.minX - 2, y: shoreY, width: bounds.width + 4, height: bounds.maxY - shoreY + 2))
-                layer.fill(waterFill, with: .color(Theme.paper))
+                layer.blendMode = .destinationOut
+                layer.fill(waterFill, with: .color(Theme.ink))
+                layer.blendMode = .normal
 
                 var waves = Path()
                 waves.move(to: CGPoint(x: bounds.minX, y: shoreY))
@@ -167,6 +179,93 @@ struct GiltOutlinedCard<Content: View>: View {
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(shape.strokeBorder(Theme.goldRim, lineWidth: 1.0).allowsHitTesting(false))
+    }
+}
+
+// MARK: - 刊印书架行（GiltShelfRow：迷你淡金双框盾徽 + 齐字左缩进 1pt 分割线 + 交互青尾标）
+
+struct GiltShelfRow: View {
+    let title: String
+    let subtitle: String
+    var trailing: String? = nil
+    var showDivider: Bool = true
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            GameFeel.shared.tap()
+            action()
+        } label: {
+            VStack(spacing: 0) {
+                HStack(alignment: .center, spacing: 14) {
+                    FrontispieceShieldEmblem(width: 26, height: 35, mini: true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title)
+                            .font(Theme.serif(15.5))
+                            .tracking(1.1)
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                        Text(subtitle)
+                            .font(Theme.caption)
+                            .foregroundStyle(Theme.ink2)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    if let trailing, !trailing.isEmpty {
+                        HStack(spacing: 3) {
+                            Text(trailing)
+                                .font(Theme.sans(12.5))
+                                .foregroundStyle(Theme.tealInk)
+                            PhosphorIcon(glyph: .chevronRight, size: 11, weight: .light)
+                                .foregroundStyle(Theme.teal)
+                        }
+                        .fixedSize()
+                    }
+                }
+                .frame(minHeight: 56)
+                .contentShape(Rectangle())
+                if showDivider {
+                    Rectangle()
+                        .fill(Theme.hairline)
+                        .frame(height: 0.9)
+                        .padding(.leading, 40)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - 刊印三列大号数值条（GiltStatTrio：44pt 垂直 1pt 细线分隔，零底盒零阴影）
+
+struct GiltStatTrio: View {
+    struct Item: Identifiable {
+        let id: String
+        let value: String
+        let caption: String
+        var warn: Bool = false
+    }
+    let items: [Item]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                if idx > 0 {
+                    Rectangle()
+                        .fill(Theme.hairline)
+                        .frame(width: 0.9, height: 44)
+                }
+                VStack(spacing: 4) {
+                    EditorialValueText(item.value, size: 24, color: item.warn ? Theme.seal : Theme.ink)
+                    Text(item.caption)
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink2)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.vertical, 8)
     }
 }
 
@@ -367,7 +466,7 @@ struct AtlasSectionHeader: View {
     let title: String
     var glyph: PhosphorGlyph? = nil
     var trailing: String? = nil
-    var accent: Color = Theme.seal
+    var accent: Color = Theme.goldDeep
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -441,13 +540,13 @@ struct FolioActionTile: View {
     let action: () -> Void
 
     var body: some View {
-        let accentColor = destructive ? Theme.seal : (active ? Theme.ink : tint)
+        let accentColor = destructive ? Theme.seal : (active ? Theme.tealInk : tint)
         let fillColor: Color = destructive
             ? Theme.sealWash
             : (active ? Theme.mark : Theme.folioSurface)
         let strokeColor: Color = destructive
             ? Theme.seal.opacity(0.45)
-            : (active ? Theme.goldRim : Theme.folioBorder)
+            : (active ? Theme.goldRim : Theme.hairline)
         Button {
             GameFeel.shared.tap()
             action()

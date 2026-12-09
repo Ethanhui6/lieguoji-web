@@ -33,94 +33,60 @@ struct SplashView: View {
 
     var body: some View {
         ZStack {
-            MemorialPaper(rules: false)
+            Theme.folioSurface
                 .ignoresSafeArea()
                 .opacity(exiting ? 0 : 1)
 
-            RadialGradient(
-                colors: [Theme.folioSurface.opacity(0.45), Color.clear, Theme.ink.opacity(0.05)],
-                center: UnitPoint(x: 0.5, y: 0.40),
-                startRadius: 40,
-                endRadius: 520
-            )
-            .ignoresSafeArea()
-            .opacity(exiting ? 0 : 1)
-
             VStack(spacing: 0) {
                 Spacer()
-                ZStack(alignment: .bottom) {
-                    LayeredRidgeShape(phase: 0.6, amp1: 0.24, amp2: 0.11, baseline: 0.50)
-                        .fill(LinearGradient(colors: [Theme.ink.opacity(0.045), Color.clear], startPoint: .top, endPoint: .bottom))
-                        .frame(height: 196)
-                        .offset(y: exiting ? 18 : (horizonShown ? 0 : 20))
-                    LayeredRidgeShape(phase: 2.1, amp1: 0.20, amp2: 0.09, baseline: 0.44)
-                        .fill(LinearGradient(colors: [Theme.jade.opacity(0.085), Color.clear], startPoint: .top, endPoint: .bottom))
-                        .frame(height: 138)
-                        .offset(y: exiting ? 14 : (horizonShown ? 0 : 14))
-                    LayeredRidgeShape(phase: 2.1, amp1: 0.20, amp2: 0.09, baseline: 0.44, strokeOnly: true)
-                        .stroke(Theme.goldRim.opacity(0.46), lineWidth: 0.75)
-                        .frame(height: 138)
-                        .offset(y: exiting ? 14 : (horizonShown ? 0 : 14))
-                    LayeredRidgeShape(phase: 4.0, amp1: 0.16, amp2: 0.07, baseline: 0.36)
-                        .fill(LinearGradient(colors: [Theme.ink.opacity(0.08), Theme.ink.opacity(0.015)], startPoint: .top, endPoint: .bottom))
-                        .frame(height: 82)
-                        .offset(y: exiting ? 10 : (horizonShown ? 0 : 10))
-                }
-                .opacity(horizonShown && !exiting ? 1 : 0)
-            }
-            .ignoresSafeArea()
 
-            VStack(spacing: 26) {
-                FrontispieceShieldEmblem(width: 58, height: 78)
+                // Gilt Frontispiece 卷首纯金线山河盾徽（104×142pt，110:150 典籍原比例，零填充零投影）
+                FrontispieceShieldEmblem(width: 104, height: 142)
                     .opacity(horizonShown || reduceMotion ? 1.0 : 0.0)
-                    .scaleEffect(horizonShown || reduceMotion ? 1.0 : 0.94)
-                    .offset(y: horizonShown || reduceMotion ? 0 : 6)
+                    .scaleEffect(horizonShown || reduceMotion ? 1.0 : 0.96)
+                    .offset(y: horizonShown || reduceMotion ? 0 : 8)
 
-                HStack(alignment: .top, spacing: 20) {
-                    VStack(spacing: 6) {
-                        ForEach(0..<3, id: \.self) { i in
-                            let p: CGFloat = reduceMotion ? 1.0 : glyphProgress[i]
-                            Text(Self.title[i])
-                                .font(Theme.kai(64))
-                                .foregroundStyle(Theme.ink)
-                                .modifier(FeatheredInkReveal(progress: p))
-                                .scaleEffect(1.0 + (1.0 - p) * 0.07)
-                                .offset(y: (1.0 - p) * 8.0)
-                        }
+                Spacer().frame(height: 44)
+
+                // 居中小字距柔炭墨书名（Gilt Frontispiece 书名留白节奏）
+                HStack(spacing: 14) {
+                    ForEach(0..<3, id: \.self) { i in
+                        let p: CGFloat = reduceMotion ? 1.0 : glyphProgress[i]
+                        Text(Self.title[i])
+                            .font(Theme.serif(34))
+                            .foregroundStyle(Theme.ink)
+                            .modifier(FeatheredInkReveal(progress: p))
+                            .offset(y: (1.0 - p) * 6.0)
                     }
-
-                    Rectangle()
-                        .fill(Theme.goldRim)
-                        .frame(width: 0.85, height: 186)
-                        .modifier(FeatheredInkReveal(progress: reduceMotion ? 1.0 : ruleProgress))
-                        .padding(.top, 14)
-
-                    VStack(spacing: 16) {
-                        SealMark(size: 35)
-                            .rotationEffect(.degrees(stamped || reduceMotion ? -3.5 : -9.0))
-                            .scaleEffect(stamped || reduceMotion ? 1.0 : 1.24)
-                            .opacity(stamped || reduceMotion ? 1.0 : 0.0)
-                        VerticalText("山河万象", size: 13.5)
-                            .foregroundStyle(Theme.ink2)
-                            .opacity(mottoShown || reduceMotion ? 1.0 : 0.0)
-                            .offset(y: mottoShown || reduceMotion ? 0 : 5)
-                    }
-                    .padding(.top, 14)
                 }
-            }
-            .offset(y: -26)
-            .scaleEffect(exiting ? 1.035 : 1.0)
-            .opacity(exiting ? 0 : 1)
 
-            VStack {
+                Spacer().frame(height: 14)
+
+                Rectangle()
+                    .fill(Theme.goldRim)
+                    .frame(width: reduceMotion ? 44 : 44 * ruleProgress, height: 0.9)
+                    .opacity(horizonShown || reduceMotion ? 1 : 0)
+
+                Spacer().frame(height: 14)
+
+                Text("山河万象 · 列国兴衰")
+                    .font(Theme.sans(13.5))
+                    .tracking(2.4)
+                    .foregroundStyle(Theme.ink2)
+                    .opacity(mottoShown || reduceMotion ? 1.0 : 0.0)
+                    .offset(y: mottoShown || reduceMotion ? 0 : 4)
+
                 Spacer()
+
                 Text("轻触开卷 ›")
                     .font(Theme.caption)
-                    .tracking(2.6)
+                    .tracking(2.4)
                     .foregroundStyle(Theme.goldDeep)
                     .opacity(canSkipHint && !exiting ? 1 : 0)
-                    .padding(.bottom, 38)
+                    .padding(.bottom, 42)
             }
+            .scaleEffect(exiting ? 1.025 : 1.0)
+            .opacity(exiting ? 0 : 1)
         }
         .contentShape(Rectangle())
         .onTapGesture {
@@ -202,37 +168,6 @@ private struct FeatheredInkReveal: ViewModifier, Animatable {
     }
 }
 
-/// 连续平滑谐波山脊轮廓（用于冷启动开卷叠嶂托景）。
-private struct LayeredRidgeShape: Shape {
-    let phase: Double
-    let amp1: Double
-    let amp2: Double
-    let baseline: Double
-    var strokeOnly: Bool = false
-
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        let steps = 48
-        for i in 0...steps {
-            let t = Double(i) / Double(steps)
-            let x = rect.minX + rect.width * CGFloat(t)
-            let hNorm = baseline
-                + sin(t * Double.pi * 2.1 + phase) * amp1
-                + sin(t * Double.pi * 4.3 + phase * 1.7) * amp2
-                + cos(t * Double.pi * 1.15 - phase * 0.5) * 0.06
-            let y = rect.maxY - rect.height * CGFloat(max(0.08, min(0.94, hNorm)))
-            if i == 0 { p.move(to: CGPoint(x: x, y: y)) }
-            else { p.addLine(to: CGPoint(x: x, y: y)) }
-        }
-        if !strokeOnly {
-            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY + 40))
-            p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY + 40))
-            p.closeSubpath()
-        }
-        return p
-    }
-}
-
 /// A ridge of ink-wash mountains across the bottom of a frame (seeded peaks).
 struct InkHills: Shape {
     let seed: Int
@@ -296,40 +231,39 @@ struct TitleView: View {
     @ObservedObject private var hotPack = HotPackManager.shared
     var body: some View {
         ZStack {
-            // 暖宣上下留白过渡（v38.9.8 废除深黑冷墨顶罩，与冷启动 SplashView 无缝衔接为同一卷宋画舆图）
-            LinearGradient(stops: [.init(color: Theme.paper.opacity(0.86), location: 0), .init(color: Theme.paper.opacity(0.42), location: 0.18), .init(color: Theme.paper.opacity(0), location: 0.39),
-                                   .init(color: Theme.paper.opacity(0), location: 0.52), .init(color: Theme.paper.opacity(0.96), location: 0.74)],
+            // Gilt Frontispiece 素白/青岩上下呼吸留白过渡，让中段实时山河舆图自然显露
+            LinearGradient(stops: [.init(color: Theme.folioSurface.opacity(0.92), location: 0), .init(color: Theme.folioSurface.opacity(0.50), location: 0.18), .init(color: Theme.folioSurface.opacity(0), location: 0.39),
+                                   .init(color: Theme.folioSurface.opacity(0), location: 0.50), .init(color: Theme.folioSurface.opacity(0.97), location: 0.72)],
                            startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea().allowsHitTesting(false)
-            // 左上角题名宣纸云气衬底：纯径向渐变零离屏合成，确保墨书「列國紀」在任何地貌色块上皆清晰可读。
             RadialGradient(
-                colors: [Theme.paper.opacity(0.88), Theme.paper.opacity(0.52), Theme.paper.opacity(0)],
+                colors: [Theme.folioSurface.opacity(0.90), Theme.folioSurface.opacity(0.55), Theme.folioSurface.opacity(0)],
                 center: .topLeading,
                 startRadius: 24,
                 endRadius: 310
             )
             .ignoresSafeArea().allowsHitTesting(false)
             VStack(spacing: 0) {
-                // The inscription: the title brushed top to bottom, the seal, and a line of the classics.
+                // 卷首题名与淡金盾徽
                 HStack(alignment: .top, spacing: 14) {
                     VStack(spacing: 4) {
                         ForEach(Array(SplashView.title.enumerated()), id: \.offset) { i, ch in
-                            Text(ch).font(Theme.kai(56)).foregroundStyle(Theme.ink)
+                            Text(ch).font(Theme.kai(52)).foregroundStyle(Theme.ink)
                                 .opacity(shown ? 1 : 0).offset(y: shown ? 0 : -8)
                                 .animation(Motion.panel.delay(Double(i) * 0.06), value: shown)
                         }
                     }
                     Rectangle()
-                        .fill(Theme.goldRim.opacity(0.62))
-                        .frame(width: 0.75, height: 158)
+                        .fill(Theme.goldRim)
+                        .frame(width: 0.9, height: 148)
                         .padding(.top, 10)
                         .opacity(shown ? 1 : 0)
                         .animation(Motion.reveal.delay(0.14), value: shown)
                     VStack(alignment: .center, spacing: 10) {
-                        SealMark(size: 30).rotationEffect(.degrees(-5))
-                        VerticalText(motto, size: 13).foregroundStyle(Theme.gold)
+                        FrontispieceShieldEmblem(width: 34, height: 46)
+                        VerticalText(motto, size: 12.5).foregroundStyle(Theme.ink2)
                     }
-                    .padding(.top, 8)
+                    .padding(.top, 6)
                     .opacity(shown ? 1 : 0).animation(Motion.reveal.delay(0.22), value: shown)
                     Spacer(minLength: 8)
                     VStack(alignment: .trailing, spacing: 6) {
@@ -346,18 +280,18 @@ struct TitleView: View {
                                 updateSheetOpen = true
                             } label: {
                                 HStack(spacing: 4) {
-                                    PhosphorIcon(glyph: .lightning, size: 11, weight: .fill)
+                                    PhosphorIcon(glyph: .lightning, size: 11, weight: .light)
                                     Text("新版 v\(upd.latestVersion) · 更新")
                                         .font(Theme.caption)
                                         .monospacedDigit()
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.76)
                                 }
-                                .foregroundStyle(Theme.seal)
+                                .foregroundStyle(Theme.tealInk)
                                 .padding(.horizontal, 10)
                                 .frame(height: 30)
                                 .glass(Capsule())
-                                .overlay(Capsule().strokeBorder(Theme.seal.opacity(0.46), lineWidth: 0.75))
+                                .overlay(Capsule().strokeBorder(Theme.goldRim, lineWidth: 0.85))
                             }
                             .buttonStyle(PressStyle())
                         }
@@ -370,27 +304,50 @@ struct TitleView: View {
                 }
                 .padding(.leading, 22).padding(.top, 14)
                 Spacer()
-                CloudFloatingDeck(cornerRadius: Theme.Control.cornerDeck, padding: 14) {
-                    VStack(spacing: 11) {
+                CloudFloatingDeck(cornerRadius: Theme.Control.cornerDeck, padding: 16) {
+                    VStack(spacing: 12) {
                         HotpatchSyncBanner(platform: platform, hotPack: hotPack)
                         HStack(spacing: 10) {
-                            Rectangle().fill(Theme.goldRim).frame(width: 26, height: 0.85)
-                            Text("山河万象 · 列国兴衰").font(Theme.caption).tracking(4.5).foregroundStyle(Theme.goldDeep)
-                            Rectangle().fill(Theme.goldRim).frame(width: 26, height: 0.85)
+                            Rectangle().fill(Theme.goldRim).frame(width: 24, height: 0.9)
+                            Text("山河万象 · 列国兴衰").font(Theme.caption).tracking(3.6).foregroundStyle(Theme.goldDeep)
+                            Rectangle().fill(Theme.goldRim).frame(width: 24, height: 0.9)
                         }
                         .atlasReveal(shown, index: 0)
 
+                        // 每屏唯一 1pt 淡金空心重点卡（GiltOutlinedCard：零填充零阴影 + 交互青动作提示）
                         if model.hasSave {
                             Button { Task { await model.continueGame() } } label: {
-                                HeroAction(title: "续阅山河 · 继续推演", detail: "从上次封存的世界无缝续战", symbol: "book.closed", primary: true)
+                                GiltOutlinedCard(padding: 14) {
+                                    HStack(spacing: 14) {
+                                        FrontispieceShieldEmblem(width: 28, height: 38, mini: true)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text("续阅山河 · 继续推演")
+                                                .font(Theme.serif(18.5))
+                                                .tracking(1.4)
+                                                .foregroundStyle(Theme.ink)
+                                            Text("从上次封存的世界无缝续战")
+                                                .font(Theme.caption)
+                                                .foregroundStyle(Theme.ink2)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 6)
+                                        HStack(spacing: 3) {
+                                            Text("继续")
+                                                .font(Theme.sans(13.5))
+                                                .foregroundStyle(Theme.tealInk)
+                                            PhosphorIcon(glyph: .chevronRight, size: 12, weight: .light)
+                                                .foregroundStyle(Theme.teal)
+                                        }
+                                        .fixedSize()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
                             }
                             .atlasReveal(shown, index: 1)
 
-                            Button {
+                            GiltShelfRow(title: "开创新世界", subtitle: "自由生成山河 · 分封列国 · 自观兴衰", trailing: "启卷", showDivider: true) {
                                 initialCreateMode = .standard
                                 creating = true
-                            } label: {
-                                HeroAction(title: "开创新世界", detail: "自由生成山河 · 分封列国 · 自观兴衰", symbol: "globe.asia.australia", primary: false)
                             }
                             .atlasReveal(shown, index: 2)
                         } else {
@@ -398,30 +355,56 @@ struct TitleView: View {
                                 initialCreateMode = .standard
                                 creating = true
                             } label: {
-                                HeroAction(title: "开创新世界", detail: "自由生成山河 · 分封列国 · 自观兴衰", symbol: "globe.asia.australia", primary: true)
+                                GiltOutlinedCard(padding: 14) {
+                                    HStack(spacing: 14) {
+                                        FrontispieceShieldEmblem(width: 28, height: 38, mini: true)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text("开创新世界")
+                                                .font(Theme.serif(19))
+                                                .tracking(1.4)
+                                                .foregroundStyle(Theme.ink)
+                                            Text("自由生成山河 · 分封列国 · 自观兴衰")
+                                                .font(Theme.caption)
+                                                .foregroundStyle(Theme.ink2)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer(minLength: 6)
+                                        HStack(spacing: 3) {
+                                            Text("启卷")
+                                                .font(Theme.sans(13.5))
+                                                .foregroundStyle(Theme.tealInk)
+                                            PhosphorIcon(glyph: .chevronRight, size: 12, weight: .light)
+                                                .foregroundStyle(Theme.teal)
+                                        }
+                                        .fixedSize()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
                             }
                             .atlasReveal(shown, index: 1)
                         }
 
-                        // 三大秩序典藏直达卡：历史剧本馆 / 我的自建副本 / 外部舆图导入
-                        HStack(spacing: 8) {
-                            FolioActionTile(title: "历史剧本", subtitle: "\(HistoricalScenarios.coreScenarios.count) 卷精选", glyph: .chronicle, tint: Theme.seal) {
+                        // 三栏细线分隔直达书架（零色块堆积：1pt 竖线分隔 + 炭墨标题 + 交互青副标）
+                        HStack(spacing: 0) {
+                            titleShelfEntry(title: "历史剧本", subtitle: "\(HistoricalScenarios.coreScenarios.count) 卷精选", glyph: .chronicle) {
                                 initialCreateMode = .historical
                                 creating = true
                             }
-                            FolioActionTile(title: "自建副本", subtitle: "绘界与编辑", glyph: .brush, tint: Theme.goldDeep) {
+                            Rectangle().fill(Theme.hairline).frame(width: 0.9, height: 44)
+                            titleShelfEntry(title: "自建副本", subtitle: "绘界与编辑", glyph: .brush) {
                                 initialCreateMode = .workshop
                                 creating = true
                             }
-                            FolioActionTile(title: "外部舆图", subtitle: "PNG · SVG", glyph: .fileArrowDown, tint: Theme.tealInk) {
+                            Rectangle().fill(Theme.hairline).frame(width: 0.9, height: 44)
+                            titleShelfEntry(title: "外部舆图", subtitle: "PNG · SVG", glyph: .fileArrowDown) {
                                 directMapChartOpen = true
                             }
                         }
                         .atlasReveal(shown, index: 3)
 
-                        EditorialDivider(inset: 4)
+                        EditorialDivider(inset: 0)
 
-                        HStack(spacing: 8) {
+                        HStack(spacing: 0) {
                             Button { importing = true } label: { TileAction(title: "导入存档", symbol: "tray.and.arrow.down") }
                             Button { archive = true } label: { TileAction(title: "世界卷宗", symbol: "books.vertical") }
                             Button { settings = true } label: { TileAction(title: "游戏设置", symbol: "slider.horizontal.3") }
@@ -449,7 +432,7 @@ struct TitleView: View {
                 }
                 .buttonStyle(PressStyle())
                 .frame(maxWidth: 448)
-                .padding(.horizontal, Theme.Control.screenInset).padding(.bottom, 22)
+                .padding(.horizontal, Theme.Control.screenInset).padding(.bottom, 20)
             }
         }
         .statusBarHidden()
@@ -625,6 +608,33 @@ struct TitleView: View {
             .presentationDragIndicator(.hidden)
         }
     }
+
+    @ViewBuilder
+    private func titleShelfEntry(title: String, subtitle: String, glyph: PhosphorGlyph, action: @escaping () -> Void) -> some View {
+        Button {
+            GameFeel.shared.tap()
+            action()
+        } label: {
+            VStack(spacing: 4) {
+                PhosphorIcon(glyph: glyph, size: 17, weight: .light)
+                    .foregroundStyle(Theme.ink)
+                Text(title)
+                    .font(Theme.serif(14))
+                    .tracking(0.8)
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(Theme.sans(11))
+                    .foregroundStyle(Theme.tealInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 54)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
 }
 
 /// 将 PreviewWorld 输出的 RGBA 字节数组转为 UIImage（零额外拷贝）。
@@ -713,49 +723,49 @@ func terrainThumbnailStage2(
     return (img, t.stats)
 }
 
-/// 标题页主操作钮（与游戏内 4.3 极简宣纸风 100% 统一：纯净扁平朱砂主钮 / 亮宣细墨次钮，零厚影零杂边）。
+/// 标题页主操作钮（Gilt Frontispiece 素净金线/炭墨风：零刺眼红块，主态 1pt 淡金空心重点框 + 交互青箭头）。
 struct HeroAction: View {
     let title: String; let detail: String; let symbol: String
     var primary = true
     var body: some View {
         HStack(spacing: 14) {
-            InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: 20, weight: 1.65, filled: false)
-                .foregroundStyle(primary ? Theme.onAccent : Theme.seal)
-                .frame(width: 40, height: 40)
-                .background(primary ? Theme.onAccent.opacity(0.15) : Theme.sealWash, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            if primary {
+                FrontispieceShieldEmblem(width: 26, height: 36, mini: true)
+            } else {
+                InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: 19, weight: 1.5, filled: false)
+                    .foregroundStyle(Theme.ink)
+                    .frame(width: 26)
+            }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(Theme.serif(20)).tracking(1.4).foregroundStyle(primary ? Theme.onAccent : Theme.ink)
-                Text(detail).font(Theme.caption).foregroundStyle(primary ? Theme.onAccent.opacity(0.84) : Theme.ink2).lineLimit(1)
+                Text(title).font(Theme.serif(18.5)).tracking(1.3).foregroundStyle(Theme.ink)
+                Text(detail).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
             }
             Spacer(minLength: 6)
-            PhosphorIcon(glyph: .chevronRight, size: 14, weight: .light)
-                .foregroundStyle(primary ? Theme.onAccent.opacity(0.82) : Theme.ink2)
+            PhosphorIcon(glyph: .chevronRight, size: 13, weight: .light)
+                .foregroundStyle(Theme.teal)
         }
-        .padding(.horizontal, 14).frame(height: 66)
-        // 严格同心：位于 CloudFloatingDeck(24, padding 12) 内时可平滑嵌套；内部图标盒 r=10 匹配垂直边距 (66-40)/2=13
-        .background(primary ? Theme.seal : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl + 2, style: .continuous))
+        .padding(.horizontal, 14).frame(height: 62)
+        .background(primary ? Color.clear : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: Theme.Control.cornerControl + 2, style: .continuous)
-                .strokeBorder(primary ? Color.clear : Theme.folioBorder, lineWidth: 0.55)
+            RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                .strokeBorder(primary ? Theme.goldRim : Theme.hairline, lineWidth: primary ? 1.0 : 0.85)
         )
-        .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerControl + 2, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
     }
 }
 
-/// 标题页底排四枚极简宣纸功钮（与游戏内 4.3 留白统一，零阴影零多余套边）。
+/// 标题页底排四枚无框单色工具钮（遵循 Gilt Frontispiece Tab Bar 无底盒、无彩晕法则）。
 struct TileAction: View {
     let title: String; let symbol: String
     var body: some View {
-        VStack(spacing: 6) {
-            InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: 19, weight: 1.6)
+        VStack(spacing: 5) {
+            InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: 18.5, weight: 1.45)
                 .foregroundStyle(Theme.ink).frame(height: 22)
-            Text(title).font(Theme.label).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.8)
+            Text(title).font(Theme.sans(11.5)).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.8)
         }
-        .frame(maxWidth: .infinity).frame(height: 60)
-        .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
-        .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+        .frame(maxWidth: .infinity).frame(minHeight: 48)
+        .contentShape(Rectangle())
     }
 }
 

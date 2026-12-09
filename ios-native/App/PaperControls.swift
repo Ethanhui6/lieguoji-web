@@ -61,7 +61,7 @@ struct ChipPicker<T: Hashable>: View {
             Text(item.1)
                 .font(Theme.sans(13.2))
                 .tracking(0.4)
-                .foregroundStyle(on ? Theme.seal : Theme.ink2)
+                .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
                 .padding(.vertical, 6)
@@ -70,8 +70,8 @@ struct ChipPicker<T: Hashable>: View {
                 .background {
                     if on {
                         RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                            .fill(Theme.paperLight)
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
+                            .fill(Theme.folioSurface)
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.85))
                             .matchedGeometryEffect(id: "chip-pill", in: pill)
                     }
                 }
@@ -89,15 +89,15 @@ struct ChipPicker<T: Hashable>: View {
                 Text(item.1)
                     .font(Theme.serif(15))
                     .tracking(0.8)
-                    .foregroundStyle(on ? Theme.seal : Theme.ink2)
+                    .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
                 ZStack {
-                    Color.clear.frame(height: 1.8)
+                    Color.clear.frame(height: 2.0)
                     if on {
                         Rectangle()
-                            .fill(Theme.seal)
-                            .frame(height: 1.8)
+                            .fill(Theme.teal)
+                            .frame(height: 2.0)
                             .matchedGeometryEffect(id: "chip-underline", in: pill)
                     }
                 }
@@ -181,14 +181,14 @@ struct PaperSwitch: View {
                 Spacer()
                 ZStack(alignment: on ? .trailing : .leading) {
                     Capsule()
-                        .fill(on ? Theme.seal : Theme.wash)
-                        .overlay(Capsule().stroke(on ? Color.clear : Theme.ink.opacity(0.14), lineWidth: 0.8))
+                        .fill(on ? Theme.teal : Theme.wash)
+                        .overlay(Capsule().stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.9))
                         .frame(width: 50, height: 30)
                     Circle()
-                        .fill(Theme.paper2)
+                        .fill(Theme.folioSurface)
                         .frame(width: 24, height: 24)
                         .padding(3)
-                        .shadow(color: Theme.ink.opacity(0.20), radius: 2.5, y: 1.2)
+                        .shadow(color: Theme.shadowSoft, radius: 2, y: 1)
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())
@@ -212,8 +212,8 @@ struct NationGrid: View {
                         Text(map.meta.nations[n].name).font(Theme.body).lineLimit(1).minimumScaleFactor(0.7)
                     }
                     .foregroundStyle(Theme.ink).frame(maxWidth: .infinity).frame(minHeight: 40)
-                    .background(on ? Theme.wash : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Theme.seal : Theme.hairline, lineWidth: on ? 1.5 : 0.75))
+                    .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: on ? 1.1 : 0.8))
                 }
                 .buttonStyle(PressStyle())
             }
@@ -261,9 +261,9 @@ struct StatTile: View {
                 .frame(height: 26, alignment: .leading)
                 .contentTransition(.numericText()).animation(Motion.tap, value: value)
             if let fraction {
-                InkBar(fraction: fraction, color: warn ? Theme.seal : Theme.ink.opacity(0.62), height: 2.5)
+                InkBar(fraction: fraction, color: warn ? Theme.seal : Theme.goldDeep, height: 2.0)
                     .animation(Motion.panel, value: fraction)
-            } else if reserveBar { Color.clear.frame(height: 2.5) }
+            } else if reserveBar { Color.clear.frame(height: 4) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 6).padding(.vertical, 12)

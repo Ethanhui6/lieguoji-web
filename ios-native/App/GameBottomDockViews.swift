@@ -182,17 +182,14 @@ struct GameTacticalMicroDock: View {
                             .foregroundStyle(Theme.ink)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
-                        Text(Names.wan(a.troops))
-                            .font(Theme.numeral(12))
-                            .foregroundStyle(Theme.seal)
-                            .fixedSize()
+                        EditorialValueText(Names.wan(a.troops), size: 12.5, color: Theme.ink)
                         Text("士\(a.morale)")
                             .font(Theme.numeral(11.2))
                             .foregroundStyle(a.morale < 35 ? Theme.seal : Theme.ink2)
                             .fixedSize()
                         Text("粮\(a.supplies)")
                             .font(Theme.numeral(11.2))
-                            .foregroundStyle(a.supplies < 25 ? Theme.seal : Theme.jade)
+                            .foregroundStyle(a.supplies < 25 ? Theme.seal : Theme.goldDeep)
                             .fixedSize()
                     }
                     HStack(spacing: 5) {
@@ -202,7 +199,7 @@ struct GameTacticalMicroDock: View {
                         if let destName {
                             Text("→ \(destName)")
                                 .font(Theme.kai(10.5))
-                                .foregroundStyle(Theme.seal)
+                                .foregroundStyle(Theme.tealInk)
                                 .lineLimit(1)
                         }
                         if a.seaSupplyCut == true {
@@ -268,6 +265,7 @@ struct GameTacticalMicroDock: View {
                         title: retreatingThis ? "点地图撤退" : "撤退",
                         glyph: .retreat,
                         accent: retreatingThis,
+                        tint: Theme.seal,
                         disabled: busy
                     ) {
                         if retreatingThis {
@@ -567,26 +565,30 @@ struct GameTacticalMicroDock: View {
         title: String,
         glyph: InkGlyph,
         accent: Bool,
-        tint: Color = Theme.seal,
+        tint: Color = Theme.tealInk,
         disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
+        let isDanger = (tint == Theme.seal)
+        let activeBg: Color = isDanger ? Theme.seal : Theme.mark
+        let activeFg: Color = isDanger ? Theme.onAccent : Theme.tealInk
+        let activeStroke: Color = isDanger ? Theme.seal.opacity(0.6) : Theme.goldRim
         Button {
             GameFeel.shared.tap()
             action()
         } label: {
             HStack(spacing: 4) {
-                InkIcon(glyph: glyph, size: 12.5, weight: accent ? 1.9 : 1.65)
-                    .foregroundStyle(accent ? Theme.onAccent : tint)
+                InkIcon(glyph: glyph, size: 12.5, weight: accent ? 1.85 : 1.55)
+                    .foregroundStyle(accent ? activeFg : tint)
                 Text(title)
                     .font(Theme.kai(12))
-                    .foregroundStyle(accent ? Theme.onAccent : Theme.ink)
+                    .foregroundStyle(accent ? activeFg : Theme.ink)
                     .lineLimit(1)
             }
             .padding(.horizontal, 10)
             .frame(height: 32)
-            .background(accent ? tint : Theme.paperLight.opacity(0.92), in: Capsule())
-            .overlay(Capsule().stroke(accent ? tint.opacity(0.55) : Theme.hairline, lineWidth: 0.75))
+            .background(accent ? activeBg : Theme.folioSurface.opacity(0.92), in: Capsule())
+            .overlay(Capsule().stroke(accent ? activeStroke : Theme.hairline, lineWidth: 0.85))
         }
         .buttonStyle(PressStyle())
         .disabled(disabled)
@@ -661,18 +663,19 @@ struct GameLandscapeRail: View {
                     show(item.panel)
                 } label: {
                     VStack(spacing: 1.5) {
-                        InkIcon(glyph: item.glyph, size: 15.5, weight: active ? 2.0 : 1.6, filled: active,
-                                accent: active ? Theme.seal.opacity(0.28) : Theme.seal.opacity(0.12))
+                        InkIcon(glyph: item.glyph, size: 15.5, weight: active ? 1.9 : 1.5, filled: active,
+                                accent: active ? Theme.teal.opacity(0.24) : Theme.inkSoft.opacity(0.12))
                         Text(item.title)
                             .font(Theme.kai(9.5))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(active ? Theme.seal : Theme.ink)
+                    .foregroundStyle(active ? Theme.ink : Theme.inkSoft)
                     .frame(width: 42, height: 39)
-                    .background {
+                    .overlay(alignment: .leading) {
                         if active {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(Theme.seal.opacity(0.13))
+                            Rectangle()
+                                .fill(Theme.teal)
+                                .frame(width: 2.0, height: 18)
                                 .matchedGeometryEffect(id: "railActive", in: railNS)
                         }
                     }

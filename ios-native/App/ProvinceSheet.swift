@@ -497,20 +497,20 @@ struct ProvinceSheet: View {
                 EditorialValueText(value, size: 19, color: warn ? Theme.seal : Theme.ink)
                     .contentTransition(.numericText())
                 if let fraction {
-                    InkBar(fraction: fraction, color: warn ? Theme.seal : Theme.ink.opacity(0.58), track: Theme.hairline, height: 3)
+                    GiltRuledProgress(progress: fraction, tint: warn ? Theme.seal : Theme.goldDeep)
                 } else {
-                    Rectangle().fill(Color.clear).frame(height: 3)
+                    Rectangle().fill(Color.clear).frame(height: 4)
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: 76)
-            .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+            .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
-                    .stroke(warn ? Theme.seal.opacity(0.38) : Theme.hairline, lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                    .stroke(warn ? Theme.seal.opacity(0.45) : Theme.hairline, lineWidth: 0.85)
             )
-            .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
         }
         .buttonStyle(PressStyle())
     }
@@ -521,36 +521,54 @@ struct ProvinceSheet: View {
     private func sovereignHeroCard(map: WorldMap, provinceName: String, owner: Int, nation: WorldMeta.Nation?, info: ProvinceInfo?) -> some View {
         if let n = nation {
             let tint = Names.color(n.color)
-            HStack(spacing: 12) {
-                Rectangle()
-                    .fill(tint)
-                    .frame(width: 4, height: 42)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 7) {
-                        Text(n.name).font(Theme.serif(19)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
-                        if let info, info.core == true {
-                            PaperTag(text: "核心", color: Theme.ink2, size: 10.5)
+            Button {
+                GameFeel.shared.tap()
+                openNation(owner)
+            } label: {
+                GiltOutlinedCard(padding: 13) {
+                    HStack(spacing: 12) {
+                        Rectangle()
+                            .fill(tint)
+                            .frame(width: 3, height: 38)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 7) {
+                                Text(n.name).font(Theme.serif(18.5)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
+                                if let info, info.core == true {
+                                    Text("核心")
+                                        .font(Theme.sans(10.8))
+                                        .foregroundStyle(Theme.ink2)
+                                        .giltMarkHighlight()
+                                }
+                            }
+                            let legalNote: String = {
+                                if let info, info.owner != info.controller, info.owner >= 0, info.owner < map.meta.nations.count {
+                                    return " · 法理属\(map.meta.nations[info.owner].name)"
+                                }
+                                return ""
+                            }()
+                            Text("\(Names.polity[n.polity] ?? n.polity) · \(Names.culture[n.culture] ?? n.culture)\(legalNote)")
+                                .font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
                         }
+                        Spacer(minLength: 6)
+                        HStack(spacing: 3) {
+                            Text("国家详情")
+                                .font(Theme.sans(12.8))
+                                .foregroundStyle(Theme.tealInk)
+                            PhosphorIcon(glyph: .chevronRight, size: 11, weight: .light)
+                                .foregroundStyle(Theme.teal)
+                        }
+                        .fixedSize()
                     }
-                    let legalNote: String = {
-                        if let info, info.owner != info.controller, info.owner >= 0, info.owner < map.meta.nations.count {
-                            return " · 法理属\(map.meta.nations[info.owner].name)"
-                        }
-                        return ""
-                    }()
-                    Text("\(Names.polity[n.polity] ?? n.polity) · \(Names.culture[n.culture] ?? n.culture)\(legalNote)")
-                        .font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
-                }
-                Spacer(minLength: 6)
-                EditorialTactileButton(title: "国家详情", icon: .chevronRight, solid: true, compact: true) {
-                    openNation(owner)
+                    .contentShape(Rectangle())
                 }
             }
-            .padding(.vertical, 12)
-            .paperCard()
+            .buttonStyle(.plain)
             if let info, info.owner != info.controller {
                 HStack(spacing: 8) {
-                    PaperTag(text: "战时占领", color: Theme.gold, size: 10.5)
+                    Text("战时占领")
+                        .font(Theme.sans(11))
+                        .foregroundStyle(Theme.goldDeep)
+                        .giltMarkHighlight()
                     Spacer(minLength: 4)
                     EditorialTactileButton(title: "移交占领权", icon: .crown, compact: true) {
                         transferOccTarget = (info.owner >= 0 && info.owner != owner) ? info.owner : -1
@@ -560,19 +578,26 @@ struct ProvinceSheet: View {
                 .padding(.top, 2)
             }
         } else {
-            HStack(spacing: 12) {
-                Seal(text: "邑", size: 32)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("无主之地").font(Theme.serif(16)).foregroundStyle(Theme.ink)
-                    Text("尚未归属政权，可在此立国").font(Theme.caption).foregroundStyle(Theme.ink2)
-                }
-                Spacer()
-                EditorialTactileButton(title: "在此立国", solid: true, compact: true) {
-                    Task { report(await model.foundNation(province, war: false), "新国已立"); await reloadNow() }
+            GiltOutlinedCard(padding: 13) {
+                HStack(spacing: 12) {
+                    FrontispieceShieldEmblem(width: 24, height: 33, mini: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("无主之地").font(Theme.serif(16)).foregroundStyle(Theme.ink)
+                        Text("尚未归属政权，可在此立国").font(Theme.caption).foregroundStyle(Theme.ink2)
+                    }
+                    Spacer()
+                    Button {
+                        GameFeel.shared.tap()
+                        Task { report(await model.foundNation(province, war: false), "新国已立"); await reloadNow() }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("在此立国").font(Theme.sans(13)).foregroundStyle(Theme.tealInk)
+                            PhosphorIcon(glyph: .chevronRight, size: 11, weight: .light).foregroundStyle(Theme.teal)
+                        }
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-            .padding(.vertical, 12)
-            .paperCard()
         }
     }
 

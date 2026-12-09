@@ -143,8 +143,10 @@ struct EditorialTactileButton: View {
     let action: () -> Void
 
     var body: some View {
-        let fg: Color = solid ? Theme.onAccent : (accent ? Theme.seal : Theme.ink)
-        let stroke: Color = solid ? Color.clear : (accent ? Theme.seal.opacity(0.42) : Theme.line)
+        let isDangerSolid = solid && accent
+        let fg: Color = isDangerSolid ? Theme.onAccent : (solid ? Theme.folioSurface : (accent ? Theme.tealInk : Theme.ink))
+        let bg: Color = isDangerSolid ? Theme.seal : (solid ? Theme.ink : (accent ? Theme.mark : Theme.folioSurface))
+        let stroke: Color = isDangerSolid ? Color.clear : (solid ? Theme.goldRim.opacity(0.55) : (accent ? Theme.goldRim : Theme.hairline))
         Button {
             GameFeel.shared.tap()
             action()
@@ -164,12 +166,12 @@ struct EditorialTactileButton: View {
             .frame(height: compact ? 34 : 40)
             .padding(.horizontal, compact ? 11 : 14)
             .background(
-                solid ? Theme.seal : (accent ? Theme.seal.opacity(0.055) : Theme.paperLight.opacity(0.84)),
-                in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                bg,
+                in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                    .stroke(stroke, lineWidth: 0.7)
+                RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                    .stroke(stroke, lineWidth: 0.85)
             )
             .opacity(disabled ? 0.42 : 1.0)
         }
@@ -209,17 +211,17 @@ struct EditorialInkButton: View {
                         .monospacedDigit()
                 }
             }
-            .foregroundStyle(disabled ? Theme.ink2 : Theme.onAccent)
+            .foregroundStyle(disabled ? Theme.ink2 : (emphasized ? Theme.onAccent : Theme.folioSurface))
             .frame(maxWidth: .infinity)
             .frame(minHeight: 44)
             .padding(.horizontal, 16)
             .background(
-                disabled ? Theme.wash : Theme.seal,
-                in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                disabled ? Theme.wash : (emphasized ? Theme.seal : Theme.ink),
+                in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                    .stroke(disabled ? Theme.line : Color.clear, lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                    .stroke(disabled ? Theme.line : (emphasized ? Color.clear : Theme.goldRim.opacity(0.65)), lineWidth: 0.9)
             )
         }
         .buttonStyle(PressStyle())
@@ -246,13 +248,13 @@ struct EditorialActionRow: View {
         } label: {
             HStack(alignment: .center, spacing: 12) {
                 PhosphorIcon(glyph: icon, size: 17, weight: active ? .fill : .light)
-                    .foregroundStyle(active ? Theme.seal : Theme.ink)
+                    .foregroundStyle(active ? Theme.tealInk : Theme.ink)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(title)
                             .font(Theme.serif(15))
-                            .foregroundStyle(active ? Theme.seal : Theme.ink)
+                            .foregroundStyle(active ? Theme.tealInk : Theme.ink)
                         if let consequence, !consequence.isEmpty {
                             Text(consequence)
                                 .font(Theme.sans(12.5, weight: .regular))
@@ -273,18 +275,18 @@ struct EditorialActionRow: View {
                 if active {
                     Text("施行中")
                         .font(Theme.sans(12, weight: .regular))
-                        .foregroundStyle(Theme.seal)
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(Theme.seal.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .foregroundStyle(Theme.tealInk)
+                        .padding(.horizontal, 8).padding(.vertical, 3.5)
+                        .background(Theme.mark, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
                 } else {
                     HStack(spacing: 3) {
                         Text(actionLabel)
                             .font(Theme.sans(12.5, weight: .regular))
                         PhosphorIcon(glyph: .chevronRight, size: 11, weight: .light)
                     }
-                    .foregroundStyle(accentConsequence ? Theme.seal : Theme.ink2)
-                    .padding(.horizontal, 9).padding(.vertical, 5)
-                    .background(accentConsequence ? Theme.seal.opacity(0.07) : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .foregroundStyle(accentConsequence ? Theme.seal : Theme.tealInk)
+                    .padding(.horizontal, 8).padding(.vertical, 4.5)
                 }
             }
             .padding(.vertical, 13)
@@ -315,12 +317,12 @@ struct EditorialTabStrip<Value: Hashable>: View {
                             Text(item.1)
                                 .font(Theme.serif(15))
                                 .tracking(0.8)
-                                .foregroundStyle(active ? Theme.seal : Theme.ink2)
+                                .foregroundStyle(active ? Theme.tealInk : Theme.ink2)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                             Rectangle()
-                                .fill(active ? Theme.seal : Color.clear)
-                                .frame(height: 1.8)
+                                .fill(active ? Theme.teal : Color.clear)
+                                .frame(height: 2.0)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.top, 10)

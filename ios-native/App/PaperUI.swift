@@ -8,28 +8,14 @@ import LieguojiCore
 // a warm wash, faint vermilion column rules, a double border, brush (TW-Kai) headings with a
 // vermilion seal, Chinese numerals for ranks, and ink that unfolds rather than pops.
 
-/// 极简古籍宣纸底面（#F5F0E6 暖白宣底 + 轻量 256×256 无缝细宣纤维，内存仅 ~256KB 较旧双 1024×1024 降 32 倍）。
-/// 彻底清除旧版杂乱红竖格与重渐变，让排版呼吸感与墨字层次成为绝对主角。
+/// Gilt Frontispiece 素净书页底面（浅色纯白 `#FFFFFF` / 深色青岩 `#141516` + 顶部极淡冷雾），零厚重杂纹。
 struct MemorialPaper: View {
     var rules = true
     var fullBleed = true
     @Environment(\.colorScheme) private var colorScheme
-    static func prewarm() { _ = grainTexture }
-    private static let grainTexture: UIImage? = {
-        guard let url = Bundle.main.url(forResource: "parchment", withExtension: "jpg", subdirectory: "World"),
-              let parchment = UIImage(contentsOfFile: url.path) else { return nil }
-        let size = CGSize(width: 256, height: 256), rect = CGRect(origin: .zero, size: size)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
-            UIColor(red: 0.973, green: 0.973, blue: 0.965, alpha: 1.0).setFill()
-            ctx.fill(rect)
-            parchment.draw(in: rect, blendMode: .multiply, alpha: 0.05)
-        }
-    }()
+    static func prewarm() {}
     var body: some View {
-        let paper = Theme.paper
+        let paper = Theme.folioSurface
             .overlay {
                 if colorScheme == .dark {
                     RadialGradient(
@@ -39,11 +25,6 @@ struct MemorialPaper: View {
                         endRadius: 560
                     )
                     .allowsHitTesting(false)
-                } else if let t = Self.grainTexture {
-                    Image(uiImage: t)
-                        .resizable(resizingMode: .tile)
-                        .opacity(0.28)
-                        .allowsHitTesting(false)
                 }
             }
             .clipped()
@@ -239,35 +220,35 @@ struct MemorialHeader: View {
         let grabberVisible = showGrabber && !inSidePanel && !hasBackBar
         VStack(spacing: 0) {
             if grabberVisible { SheetGrabber() }
-            HStack(alignment: .center, spacing: 14) {
-                VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .center, spacing: 12) {
+                FrontispieceShieldEmblem(width: 22, height: 30, mini: true)
+                VStack(alignment: .leading, spacing: 4) {
                     Text(title)
-                        .font(Theme.serif(inSidePanel ? 22.5 : 25.5))
+                        .font(Theme.serif(inSidePanel ? 21.5 : 23.5))
                         .foregroundStyle(Theme.ink)
-                        .tracking(2.0)
+                        .tracking(1.6)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(Theme.sans(12.8))
+                            .font(Theme.sans(12.5))
                             .foregroundStyle(Theme.ink2)
                             .lineLimit(1)
                             .minimumScaleFactor(0.82)
                     }
                 }
                 Spacer(minLength: 8)
-                Seal(text: seal, size: inSidePanel ? 32 : 36)
+                SealFace(text: seal, size: inSidePanel ? 28 : 30, color: Theme.goldRim, filled: false)
                 if inSidePanel, !hasBackBar, let close = sidePanelClose {
                     CardCloseButton(action: close)
                 }
             }
             .padding(.horizontal, Theme.Layout.sectionInset)
             .padding(.top, grabberVisible ? 8 : 14)
-            .padding(.bottom, 14)
+            .padding(.bottom, 13)
             Rectangle()
                 .fill(Theme.hairline)
-                .frame(height: 0.55)
-            .padding(.horizontal, Theme.Layout.sectionInset)
+                .frame(height: 0.9)
         }
     }
 }
@@ -370,29 +351,33 @@ struct MapViewSwitcher: View {
             withAnimation(reduceMotion ? nil : Motion.tap) { mode = m }
         } label: {
             VStack(spacing: 2) {
-                InkIcon(glyph: m.glyph, size: compact ? 14 : 15.5, weight: on ? 1.95 : 1.55, filled: on,
-                        accent: on ? Theme.paper2.opacity(0.32) : Theme.seal.opacity(0.24))
+                InkIcon(glyph: m.glyph, size: compact ? 14 : 15.5, weight: on ? 1.9 : 1.5, filled: on,
+                        accent: on ? Theme.teal.opacity(0.22) : Theme.ink2.opacity(0.16))
                 Text(m.title)
                     .font(Theme.kai(compact ? 10.2 : 11.0))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-            .foregroundStyle(on ? Theme.paper2 : Theme.ink)
+            .foregroundStyle(on ? Theme.tealInk : Theme.ink)
             .frame(width: w, height: compact ? 34 : 38)
             .background {
                 if on {
-                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip + 1, style: .continuous)
-                        .fill(Theme.seal)
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                        .fill(Theme.mark)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                                .strokeBorder(Theme.goldRim, lineWidth: 0.95)
+                        )
                         .matchedGeometryEffect(id: "seal", in: marker)
                 } else {
-                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip + 1, style: .continuous)
-                        .fill(Theme.wash.opacity(0.42))
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                        .fill(Theme.folioSurface.opacity(0.65))
                 }
             }
             .overlay {
                 if !on {
-                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip + 1, style: .continuous)
-                        .strokeBorder(Theme.hairline, lineWidth: 0.55)
+                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                        .strokeBorder(Theme.hairline, lineWidth: 0.65)
                 }
             }
             .contentShape(Rectangle())
@@ -437,7 +422,7 @@ private struct MapOverlayQuickToggles: View {
                     HStack(spacing: 4) {
                         Text("剧本事件").font(Theme.sans(10.2)).foregroundStyle(Theme.ink2)
                         Spacer(minLength: 4)
-                        Text(modeLabel).font(Theme.sans(10.4)).foregroundStyle(Theme.seal)
+                        Text(modeLabel).font(Theme.sans(10.4)).foregroundStyle(Theme.tealInk)
                     }
                     .padding(.horizontal, 8)
                     .frame(maxWidth: .infinity)
@@ -458,16 +443,16 @@ private struct MapOverlayQuickToggles: View {
             Text(title)
                 .font(Theme.sans(compact ? 10 : 10.6))
                 .lineLimit(1)
-                .foregroundStyle(active ? Theme.seal : Theme.ink2)
+                .foregroundStyle(active ? Theme.tealInk : Theme.ink2)
                 .frame(maxWidth: .infinity)
                 .frame(height: compact ? 24 : 26)
                 .background(
-                    active ? Theme.seal.opacity(0.11) : Theme.wash.opacity(0.36),
+                    active ? Theme.tealWash : Theme.folioSurface.opacity(0.55),
                     in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                        .strokeBorder(active ? Theme.seal.opacity(0.42) : Theme.hairline, lineWidth: 0.65)
+                        .strokeBorder(active ? Theme.teal.opacity(0.55) : Theme.hairline, lineWidth: 0.75)
                 )
         }
         .buttonStyle(PressStyle())
@@ -622,19 +607,20 @@ struct StatisticsSheet: View {
                                         withAnimation(Motion.tap) { category = c.id }
                                     } label: {
                                         HStack(spacing: 5) {
-                                            InkIcon(glyph: GameActionLabel.glyph(for: Self.categoryIcon[c.id] ?? "") ?? .ranking, size: 15, weight: on ? 1.85 : 1.55, filled: on)
-                                                .foregroundStyle(on ? Theme.onAccent : Theme.ink)
-                                            Text(c.title).font(Theme.body).foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                            InkIcon(glyph: GameActionLabel.glyph(for: Self.categoryIcon[c.id] ?? "") ?? .ranking, size: 14.5, weight: on ? 1.85 : 1.5, filled: on)
+                                                .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
+                                            Text(c.title).font(Theme.body).foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                                         }
-                                        .padding(.horizontal, 13).frame(height: 36)
+                                        .padding(.horizontal, 12).frame(height: 36)
                                         .background {
-                                            let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                                            let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
                                             if on {
-                                                shape.fill(Theme.seal)
+                                                shape.fill(Theme.mark)
+                                                    .overlay(shape.stroke(Theme.goldRim, lineWidth: 0.95))
                                                     .matchedGeometryEffect(id: "stat-cat", in: catPill)
                                             } else {
-                                                shape.fill(Theme.wash.opacity(0.55))
-                                                    .overlay(shape.stroke(Theme.hairline, lineWidth: 0.65))
+                                                shape.fill(Theme.folioSurface)
+                                                    .overlay(shape.stroke(Theme.hairline, lineWidth: 0.75))
                                             }
                                         }
                                     }
@@ -670,7 +656,7 @@ struct StatisticsSheet: View {
                                     HStack(spacing: 12) {
                                         Text(ChineseNumeral.of(i + 1))
                                             .font(Theme.kai(i < 3 ? 20 : 16))
-                                            .foregroundStyle(i < 3 ? Theme.seal : Theme.ink2)
+                                            .foregroundStyle(i < 3 ? Theme.goldDeep : Theme.ink2)
                                             .frame(width: 34)
                                         let parts = row.text.components(separatedBy: " · ")
                                         let primaryMetric = parts.first ?? row.text
@@ -1171,21 +1157,24 @@ struct InkBusy: View {
     }
 }
 
-/// 核心主操作按钮：纯净扁平朱砂红 `#A83226` + 宣纸白字，零渐变零阴影极速渲染。
+/// 核心主确认钮（Gilt Frontispiece 炭墨印章风：10.6:1 高对比度炭墨底 + 1pt 淡金线边，告别全屏刺眼红块）。
 struct SealButton: View {
     let title: String
     var busy = false
     var disabled = false
+    var destructive = false
     let action: () -> Void
     var body: some View {
+        let bg: Color = disabled ? Theme.wash : (destructive ? Theme.seal : Theme.ink)
+        let fg: Color = disabled ? Theme.ink2 : (destructive ? Theme.onAccent : Theme.folioSurface)
         Button(action: action) {
             HStack(spacing: 8) {
-                if busy { InkBusy(tint: Theme.paperLight, track: Theme.paperLight.opacity(0.35)).frame(width: 44) }
-                Text(title).font(Theme.serif(15.5)).tracking(1.2)
+                if busy { InkBusy(tint: fg, track: fg.opacity(0.35)).frame(width: 44) }
+                Text(title).font(Theme.serif(15.5)).tracking(1.4)
             }
-            .foregroundStyle(disabled ? Theme.ink2 : Theme.onAccent).frame(maxWidth: .infinity).frame(height: 46)
-            .background(disabled ? Theme.wash : Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(disabled ? Theme.line : Color.clear, lineWidth: 0.75))
+            .foregroundStyle(fg).frame(maxWidth: .infinity).frame(height: 46)
+            .background(bg, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(disabled ? Theme.line : (destructive ? Color.clear : Theme.goldRim.opacity(0.7)), lineWidth: 0.9))
         }
         .buttonStyle(PressStyle()).disabled(disabled || busy)
     }
@@ -1238,18 +1227,17 @@ struct PaperTrack: View {
             let thumb: CGFloat = 15
             let x = (width - thumb) * CGFloat(fraction)
             ZStack(alignment: .leading) {
-                Capsule().fill(Theme.ink.opacity(0.11)).frame(height: dragging ? 5.5 : 4)
-                Capsule().fill(Theme.seal).frame(width: x + thumb / 2, height: dragging ? 5.5 : 4)
+                Rectangle().fill(Theme.hairline).frame(height: dragging ? 2.5 : 1.5)
+                Rectangle().fill(Theme.teal).frame(width: x + thumb / 2, height: dragging ? 3.5 : 2.5)
                 ZStack {
                     Circle()
-                        .fill(Theme.seal.opacity(dragging ? 0.22 : 0))
+                        .fill(Theme.teal.opacity(dragging ? 0.22 : 0))
                         .frame(width: dragging ? 26 : 15, height: dragging ? 26 : 15)
                     Circle()
-                        .fill(Theme.seal)
+                        .fill(Theme.teal)
                         .frame(width: thumb, height: thumb)
-                        .overlay(Circle().stroke(Theme.paper2, lineWidth: 2))
-                        .shadow(color: Theme.seal.opacity(dragging ? 0.34 : 0.16), radius: dragging ? 4 : 2, y: 1)
-                        .scaleEffect(dragging ? 1.18 : 1.0)
+                        .overlay(Circle().stroke(Theme.folioSurface, lineWidth: 2))
+                        .scaleEffect(dragging ? 1.15 : 1.0)
                 }
                 .frame(width: thumb, height: thumb)
                 .offset(x: x)
@@ -1343,30 +1331,26 @@ private struct PaperTrackTouchOverlay: UIViewRepresentable {
 
 // MARK: 统一卡片、轻量进度条与标签
 
-/// 零 GeometryReader 的轻量墨条：用缩放矩形配胶囊裁剪，滚动列表内零二次布局抖动。
+/// Gilt Frontispiece 刊印刻线进度条（1pt `#E3E2DD` 轨道 + 2pt 齐头深哑金/语义细线，零粗厚圆管与二次布局抖动）。
 struct InkBar: View {
     let fraction: Double
-    var color: Color = Theme.ink.opacity(0.65)
-    var track: Color = Theme.ink.opacity(0.1)
-    var height: CGFloat = 5
+    var color: Color = Theme.goldDeep
+    var track: Color = Theme.hairline
+    var height: CGFloat = 2.5
     var gradient = false
     var body: some View {
         let clamped = min(1, max(0, fraction.isFinite ? fraction : 0))
+        let fillHeight = max(2.0, min(height, 3.0))
         ZStack(alignment: .leading) {
-            Capsule().fill(track)
+            Rectangle().fill(track).frame(height: 1.0)
             if clamped > 0.001 {
-                Group {
-                    if gradient {
-                        Rectangle().fill(LinearGradient(colors: [color.opacity(0.95), color.opacity(0.48)], startPoint: .leading, endPoint: .trailing))
-                    } else {
-                        Rectangle().fill(color)
-                    }
-                }
-                .scaleEffect(x: max(0.015, clamped), y: 1, anchor: .leading)
+                Rectangle()
+                    .fill(color)
+                    .frame(height: fillHeight)
+                    .scaleEffect(x: max(0.015, clamped), y: 1, anchor: .leading)
             }
         }
-        .frame(height: height)
-        .clipShape(Capsule())
+        .frame(height: max(fillHeight, 4))
     }
 }
 

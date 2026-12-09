@@ -860,11 +860,11 @@ private struct HistoricalScenarioCard: View {
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                        .foregroundStyle(Theme.seal)
+                        .foregroundStyle(Theme.goldDeep)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
-                        .background(Theme.paperLight.opacity(0.95), in: Capsule())
-                        .overlay(Capsule().stroke(Theme.seal.opacity(0.45), lineWidth: 0.75))
+                        .background(Theme.folioSurface.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.85))
 
                     if !scenario.eraName.isEmpty {
                         Text(scenario.eraName)
@@ -915,13 +915,13 @@ private struct HistoricalScenarioCard: View {
                         showFullMapPreview = true
                     } label: {
                         HStack(spacing: 3) {
-                            InkIcon(glyph: .zoomIn, size: 12, weight: 1.75)
+                            InkIcon(glyph: .zoomIn, size: 12, weight: 1.65)
                             Text("详览").font(Theme.caption)
                         }
-                        .foregroundStyle(Theme.seal)
+                        .foregroundStyle(Theme.tealInk)
                         .padding(.horizontal, 9).frame(height: 28)
-                        .background(Theme.paperLight.opacity(0.94), in: Capsule())
-                        .overlay(Capsule().stroke(Theme.seal.opacity(0.42), lineWidth: 0.7))
+                        .background(Theme.folioSurface.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
                     }
                     .buttonStyle(PressStyle())
                 }
@@ -931,7 +931,7 @@ private struct HistoricalScenarioCard: View {
                 HStack(spacing: 4) {
                     Text(scenario.region.badge)
                         .font(Theme.caption)
-                        .foregroundStyle(Theme.seal)
+                        .foregroundStyle(Theme.goldDeep)
                         .lineLimit(1)
                     Text("·")
                         .font(Theme.caption)
@@ -972,7 +972,7 @@ private struct HistoricalScenarioCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 Button(action: onToggleExpand) {
                     HStack(alignment: .top, spacing: 10) {
-                        SealFace(text: historicalRegionSeal(scenario.region), size: 32, color: Theme.seal, filled: false)
+                        FrontispieceShieldEmblem(width: 24, height: 34, mini: true)
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Text(scenario.title)
@@ -996,16 +996,16 @@ private struct HistoricalScenarioCard: View {
 
                 // 核心规模与格局标签条（v10.0.0：开放式地理密度细分，不再把真实历史剧本写死为固定州数）
                 HStack(spacing: 6) {
-                    scenarioChip("\(scenario.nations.count) 列国", tint: Theme.seal)
-                    scenarioChip("真实地理细分", tint: Theme.ink)
+                    scenarioChip("\(scenario.nations.count) 列国", tint: Theme.ink)
+                    scenarioChip("真实地理细分", tint: Theme.ink2)
                     if !scenario.openingAlliances.isEmpty {
-                        scenarioChip("\(scenario.openingAlliances.count) 阵营同盟", tint: Theme.jade)
+                        scenarioChip("\(scenario.openingAlliances.count) 阵营同盟", tint: Theme.goldDeep)
                     }
                     Spacer(minLength: 0)
                     Button(action: onToggleExpand) {
                         Text(expanded ? "收起列国" : "列国名录 ›")
                             .font(Theme.caption)
-                            .foregroundStyle(Theme.seal)
+                            .foregroundStyle(Theme.tealInk)
                     }
                     .buttonStyle(.plain)
                 }
@@ -1030,13 +1030,14 @@ private struct HistoricalScenarioCard: View {
                             Text(brief.keyFocus)
                                 .font(Theme.sans(11.5))
                                 .foregroundStyle(Theme.ink)
+                                .giltMarkHighlight()
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.76)
                             Spacer(minLength: 4)
                             HStack(spacing: 1.5) {
                                 ForEach(0..<5, id: \.self) { idx in
                                     InkIcon(glyph: .star, size: 10, weight: 1.6, filled: idx < brief.difficultyStars)
-                                        .foregroundStyle(idx < brief.difficultyStars ? Theme.seal : Theme.ink2.opacity(0.32))
+                                        .foregroundStyle(idx < brief.difficultyStars ? Theme.goldDeep : Theme.hairline)
                                 }
                             }
                             .accessibilityLabel("剧本难度 \(brief.difficultyStars) 星")
@@ -1060,10 +1061,10 @@ private struct HistoricalScenarioCard: View {
                                             .lineLimit(1)
                                         Text(rec.tag)
                                             .font(Theme.sans(10.5))
-                                            .foregroundStyle(Theme.seal)
+                                            .foregroundStyle(Theme.tealInk)
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 1.5)
-                                            .background(Theme.seal.opacity(0.09), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                            .background(Theme.mark, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                                         Text(rec.tip)
                                             .font(Theme.sans(11.5))
                                             .foregroundStyle(Theme.ink2)
@@ -1076,8 +1077,8 @@ private struct HistoricalScenarioCard: View {
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.wash.opacity(0.42), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
+                    .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.85))
                 }
 
                 if expanded {

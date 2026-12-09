@@ -449,11 +449,14 @@ struct HeraldTickerBar: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.vertical, 7)
         .frame(maxWidth: 360)
-        .background(Theme.paperLight.opacity(0.95), in: Capsule())
-        .overlay(Capsule().strokeBorder(accent.opacity(0.28), lineWidth: 0.75))
-        .shadow(color: Theme.ink.opacity(0.08), radius: 3, y: 1.5)
+        .background(Theme.folioSurface.opacity(0.96), in: RoundedRectangle(cornerRadius: Theme.Control.cornerNote, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Control.cornerNote, style: .continuous)
+                .strokeBorder(Theme.goldRim, lineWidth: 1.0)
+        )
+        .shadow(color: Theme.shadowLift, radius: 14, y: 5)
         .padding(.horizontal, 16)
         .frame(minHeight: 44, alignment: .top)
         .contentShape(Rectangle())

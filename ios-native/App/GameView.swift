@@ -1640,27 +1640,21 @@ struct PlaySealButton: View {
         Button(action: action) {
             ZStack {
                 Circle()
-                    .strokeBorder(Theme.seal.opacity(sealPulse ? 0 : 0.46), lineWidth: 1.4)
+                    .strokeBorder(Theme.teal.opacity(sealPulse ? 0 : 0.44), lineWidth: 1.1)
                     .frame(width: size, height: size)
-                    .scaleEffect(sealPulse ? 1.38 : 0.96)
+                    .scaleEffect(sealPulse ? 1.36 : 0.96)
                     .allowsHitTesting(false)
                 Circle()
-                    .fill(playing ? Theme.seal : Theme.paper2)
+                    .fill(playing ? Theme.ink : Theme.folioSurface)
                     .overlay(
                         Circle()
-                            .strokeBorder(playing ? Theme.paper2.opacity(0.32) : Theme.seal.opacity(0.72), lineWidth: playing ? 0.9 : 1.35)
-                            .padding(playing ? 2.5 : 0.8)
+                            .strokeBorder(playing ? Theme.goldRim.opacity(0.75) : Theme.teal.opacity(0.82), lineWidth: playing ? 0.95 : 1.2)
+                            .padding(playing ? 2.0 : 0.6)
                     )
-                    .overlay(
-                        Circle()
-                            .strokeBorder(playing ? Color.clear : Theme.seal.opacity(0.22), lineWidth: 0.6)
-                            .padding(3.5)
-                    )
-                    .shadow(color: Theme.seal.opacity(playing ? 0.24 : 0.12), radius: 4, y: 1.5)
                     .frame(width: size, height: size)
-                InkIcon(glyph: playing ? .pause : .play, size: size * 0.39, weight: 1.95,
-                        accent: (playing ? Theme.paper2 : Theme.seal).opacity(0.88))
-                    .foregroundStyle(playing ? Theme.paper2 : Theme.seal)
+                InkIcon(glyph: playing ? .pause : .play, size: size * 0.38, weight: 1.85,
+                        accent: (playing ? Theme.folioSurface : Theme.tealInk).opacity(0.85))
+                    .foregroundStyle(playing ? Theme.folioSurface : Theme.tealInk)
                     .offset(x: playing ? 0 : 1)
             }
             .frame(minWidth: max(size, 44), minHeight: max(size, 38))

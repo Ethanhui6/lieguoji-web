@@ -1157,19 +1157,10 @@ struct ChronicleSheet: View {
         let groups = grouped(visible)
         let newestId = allShown.first?.id
 
-        // 顶部山河回放极简导览条：真实「溯」朱砂篆刻章 + 深墨主按钮（无红边卡片套娃）
-        VStack(alignment: .leading, spacing: 0) {
-            EditorialDivider()
-            HStack(alignment: .center, spacing: 14) {
-                if let stamp = BundleArt.sealStampTrace {
-                    Image(uiImage: stamp)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFit()
-                        .frame(width: 34, height: 34)
-                } else {
-                    Seal(text: "溯", size: 32)
-                }
+        // Gilt Frontispiece 史册顶部唯一 1pt 淡金空心重点卡（零填充零投影 + 迷你金线盾徽 + 交互青回放入口）
+        GiltOutlinedCard(padding: 13) {
+            HStack(alignment: .center, spacing: 12) {
+                FrontispieceShieldEmblem(width: 24, height: 33, mini: true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("山河回放")
                         .font(Theme.serif(16))
@@ -1183,7 +1174,7 @@ struct ChronicleSheet: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                HStack(spacing: 6) {
+                HStack(spacing: 12) {
                     Button {
                         GameFeel.shared.tap()
                         Task {
@@ -1198,30 +1189,27 @@ struct ChronicleSheet: View {
                     } label: {
                         Text("导出")
                             .font(Theme.sans(12.5, weight: .regular))
-                            .foregroundStyle(Theme.ink)
-                            .padding(.horizontal, 10).frame(height: 34)
-                            .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.line, lineWidth: 0.7))
+                            .foregroundStyle(Theme.ink2)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(PressStyle())
+                    .buttonStyle(.plain)
 
                     Button {
                         GameFeel.shared.tap()
                         openReplay(nil)
                     } label: {
-                        HStack(spacing: 5) {
-                            PhosphorIcon(glyph: .replay, size: 13, weight: .light)
-                            Text("回放").font(Theme.sans(13, weight: .regular))
+                        HStack(spacing: 3) {
+                            Text("回放").font(Theme.sans(13.5, weight: .regular))
+                            PhosphorIcon(glyph: .chevronRight, size: 11, weight: .light)
                         }
-                        .foregroundStyle(Theme.onAccent)
-                        .padding(.horizontal, 13).frame(height: 34)
-                        .background(Theme.seal, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .foregroundStyle(Theme.tealInk)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(PressStyle())
+                    .buttonStyle(.plain)
                 }
             }
-            .padding(.vertical, 14)
-            EditorialDivider()
         }
         .padding(.horizontal, Theme.Layout.pageInset)
 
@@ -1242,11 +1230,11 @@ struct ChronicleSheet: View {
                             VStack(spacing: 7) {
                                 Text(c.1)
                                     .font(on ? Theme.serif(14) : Theme.sans(13.5))
-                                    .foregroundStyle(on ? Theme.seal : Theme.ink2)
+                                    .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                                     .tracking(on ? 0.6 : 0)
                                 Rectangle()
-                                    .fill(on ? Theme.seal : Color.clear)
-                                    .frame(height: 1.75)
+                                    .fill(on ? Theme.teal : Color.clear)
+                                    .frame(height: 2.0)
                             }
                             .padding(.top, 4)
                             .contentShape(Rectangle())
@@ -1288,7 +1276,7 @@ struct ChronicleSheet: View {
                                 .foregroundStyle(Theme.ink)
                                 .tracking(1.2)
                             Text("\(absY)")
-                                .font(Theme.numeral(19))
+                                .font(Theme.numeral(28))
                                 .foregroundStyle(Theme.ink)
                                 .monospacedDigit()
                             Text((isBCE && era != "公元") || (!isBCE && eraEnded) ? "年）" : "年")
@@ -1296,7 +1284,7 @@ struct ChronicleSheet: View {
                                 .foregroundStyle(Theme.ink2)
                         }
                         Spacer()
-                        EditorialValueText("\(group.items.count) 记", size: 13, color: Theme.ink2)
+                        EditorialValueText("\(group.items.count) 记", size: 12.5, color: Theme.inkSoft)
                     }
                     .padding(.top, 6)
                     .padding(.bottom, 10)

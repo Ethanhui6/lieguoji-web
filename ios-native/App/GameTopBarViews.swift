@@ -284,7 +284,7 @@ struct GameTopDateCapsule: View {
             } label: {
                 HStack(alignment: .center, spacing: cramped ? 3.5 : 5) {
                     Circle()
-                        .fill(clock.playing ? Theme.seal : Theme.ink2.opacity(0.42))
+                        .fill(clock.playing ? Theme.teal : Theme.inkSoft.opacity(0.5))
                         .frame(width: 5.5, height: 5.5)
                         .animation(Motion.panel, value: clock.playing)
                     // v16.1.0：移除贪婪的 maxWidth: 162（消除横屏巨幅空白），并赋予最高排版优先级+适度缩放，彻底根治竖屏日期被挤压成「1…」「4年…」！
@@ -297,6 +297,8 @@ struct GameTopDateCapsule: View {
                         .fixedSize(horizontal: true, vertical: false)
                     if !dateShown.isEmpty {
                         GameSeasonBadge(month: clock.month, tight: cramped)
+                        PhosphorIcon(glyph: .chevronDown, size: 9.5, weight: .light)
+                            .foregroundStyle(Theme.teal)
                     }
                 }
                 .frame(height: height)
@@ -1097,10 +1099,15 @@ struct GameTopToolButton: View {
             GameFeel.shared.tap()
             action()
         } label: {
-            InkIcon(glyph: glyph, size: landscape ? 16 : 17.5, weight: active ? 2.0 : 1.7, filled: active,
-                    accent: active ? Theme.seal.opacity(0.28) : nil)
-                .foregroundStyle(active ? Theme.seal : Theme.ink)
+            InkIcon(glyph: glyph, size: landscape ? 16 : 17.5, weight: active ? 1.9 : 1.55, filled: active,
+                    accent: active ? Theme.teal.opacity(0.24) : nil)
+                .foregroundStyle(active ? Theme.tealInk : Theme.ink)
                 .frame(width: width, height: height)
+                .overlay(alignment: .bottom) {
+                    if active {
+                        Rectangle().fill(Theme.teal).frame(width: 14, height: 1.8).offset(y: -3)
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())

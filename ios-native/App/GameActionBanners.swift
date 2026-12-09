@@ -150,13 +150,13 @@ struct GameMarchBanner: View {
     let retreat: Bool
     var body: some View {
         HStack(spacing: 8) {
-            InkIcon(glyph: .march, size: 15, weight: 1.75).foregroundStyle(Theme.seal)
+            InkIcon(glyph: .march, size: 15, weight: 1.65).foregroundStyle(retreat ? Theme.seal : Theme.tealInk)
             Text(retreat ? "撤退：点选目的地" : "调兵：点选目的地").font(Theme.kai(13.5)).foregroundStyle(Theme.ink).lineLimit(1)
             Button("取消") {
                 controller.marchingArmy = nil
                 model.refreshArmies()
             }
-            .font(Theme.kai(13.5)).foregroundStyle(Theme.seal).fixedSize()
+            .font(Theme.kai(13.5)).foregroundStyle(Theme.tealInk).fixedSize()
         }
         .padding(.horizontal, 14).frame(height: barHeight).glass(Capsule())
     }
@@ -168,13 +168,13 @@ struct GameFleetBanner: View {
     let barHeight: CGFloat
     var body: some View {
         HStack(spacing: 8) {
-            InkIcon(glyph: .anchor, size: 15, weight: 1.75).foregroundStyle(Theme.seal)
+            InkIcon(glyph: .anchor, size: 15, weight: 1.65).foregroundStyle(Theme.tealInk)
             Text("舰队：点选目标海港").font(Theme.kai(13.5)).foregroundStyle(Theme.ink).lineLimit(1)
             Button("取消") {
                 controller.marchingFleet = nil
                 model.refreshArmies()
             }
-            .font(Theme.kai(13.5)).foregroundStyle(Theme.seal).fixedSize()
+            .font(Theme.kai(13.5)).foregroundStyle(Theme.tealInk).fixedSize()
         }
         .padding(.horizontal, 14).frame(height: barHeight).glass(Capsule())
     }
@@ -491,7 +491,7 @@ struct GameCleanMapChip: View {
                     onExpand()
                 } label: {
                     HStack(spacing: 5) {
-                        InkIcon(glyph: .eye, size: 13.5, weight: 1.85).foregroundStyle(Theme.seal)
+                        InkIcon(glyph: .eye, size: 13.5, weight: 1.65).foregroundStyle(Theme.tealInk)
                         Text("展开").font(Theme.kai(12)).foregroundStyle(Theme.ink)
                     }
                     .padding(.horizontal, 11).frame(height: 32)
@@ -536,7 +536,7 @@ struct GameTransportPill: View {
                 VStack(spacing: 1.5) {
                     Text("\(clock.speed)×")
                         .font(landscape ? Theme.kai(12) : Theme.kai(13))
-                        .foregroundStyle(isUltra ? Theme.onAccent : (clock.speed > 1 ? Theme.seal : Theme.ink))
+                        .foregroundStyle(isUltra ? Theme.folioSurface : (clock.speed > 1 ? Theme.tealInk : Theme.ink))
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -544,20 +544,23 @@ struct GameTransportPill: View {
                     HStack(spacing: 1.8) {
                         ForEach(0..<5, id: \.self) { i in
                             let lit = i < pips
-                            RoundedRectangle(cornerRadius: 0.8)
+                            Rectangle()
                                 .fill(
                                     isUltra
-                                        ? (lit ? Theme.onAccent : Theme.onAccent.opacity(0.30))
-                                        : (lit ? (clock.playing ? Theme.seal : Theme.ink2.opacity(0.68)) : Theme.ink.opacity(0.16))
+                                        ? (lit ? Theme.goldRim : Theme.folioSurface.opacity(0.28))
+                                        : (lit ? (clock.playing ? Theme.teal : Theme.goldDeep) : Theme.hairline)
                                 )
-                                .frame(width: 4.0, height: 2.0)
+                                .frame(width: 4.0, height: 1.8)
                         }
                     }
                 }
                 .frame(width: landscape ? 38 : 44, height: sealSize)
                 .background(
-                    isUltra ? Theme.seal : (clock.speed > 1 ? Theme.seal.opacity(0.11) : Color.clear),
+                    isUltra ? Theme.ink : (clock.speed > 1 ? Theme.tealWash : Color.clear),
                     in: Capsule()
+                )
+                .overlay(
+                    Capsule().strokeBorder(isUltra ? Theme.goldRim.opacity(0.7) : Color.clear, lineWidth: 0.8)
                 )
                 .contentShape(Capsule())
                 .animation(Motion.tap, value: clock.speed)

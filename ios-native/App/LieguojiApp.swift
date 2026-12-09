@@ -471,32 +471,24 @@ struct TabButton: View {
         Button(action: action) {
             VStack(spacing: compact ? 1.5 : 2) {
                 if let glyph {
-                    InkIcon(glyph: glyph, size: compact ? 17 : 20, weight: active ? 2.0 : 1.65, filled: active,
-                            accent: active ? Theme.seal.opacity(0.28) : Theme.seal.opacity(0.14))
-                        .scaleEffect(active ? 1.05 : 1)
+                    InkIcon(glyph: glyph, size: compact ? 17 : 19.5, weight: active ? 1.85 : 1.5, filled: active,
+                            accent: active ? Theme.teal.opacity(0.22) : Theme.inkSoft.opacity(0.12))
                         .animation(Motion.tap, value: active)
                 }
-                else if let icon { Image(uiImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: compact ? 17 : 20, height: compact ? 17 : 20) }
-                else { InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: compact ? 17 : 20, weight: active ? 2.0 : 1.65, filled: active) }
-                Text(title).font(Theme.kai(compact ? 10 : 11)).lineLimit(1)
+                else if let icon { Image(uiImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: compact ? 17 : 19.5, height: compact ? 17 : 19.5) }
+                else { InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: compact ? 17 : 19.5, weight: active ? 1.85 : 1.5, filled: active) }
+                Text(title).font(Theme.kai(compact ? 10 : 10.8)).lineLimit(1)
             }
-            .foregroundStyle(active ? Theme.seal : Theme.ink)
+            .foregroundStyle(active ? Theme.ink : Theme.inkSoft)
             .frame(maxWidth: flexible ? .infinity : (compact ? 44 : 48)).frame(height: compact ? 36 : 40)
-            .background {
-                if compact && active, let marker {
-                    RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                        .fill(Theme.seal.opacity(0.11))
-                        .matchedGeometryEffect(id: "tab-bg", in: marker)
-                }
-            }
             .contentShape(Rectangle())
             .overlay(alignment: compact ? .leading : .bottom) {
-                // 选中标：竖屏为底部短朱囊，横屏侧栏为左侧竖朱标
+                // Gilt Frontispiece 选中刻度：极简 2pt 交互青细线（无彩底药丸、无红斑）
                 if active, let marker {
                     if compact {
-                        Capsule().fill(Theme.seal).frame(width: 2.6, height: 16).offset(x: 1).matchedGeometryEffect(id: "tab", in: marker)
+                        Rectangle().fill(Theme.teal).frame(width: 2.0, height: 16).offset(x: 1).matchedGeometryEffect(id: "tab", in: marker)
                     } else {
-                        Capsule().fill(Theme.seal).frame(width: 16, height: 2.4).offset(y: 1).matchedGeometryEffect(id: "tab", in: marker)
+                        Rectangle().fill(Theme.teal).frame(width: 18, height: 2.0).offset(y: 1).matchedGeometryEffect(id: "tab", in: marker)
                     }
                 }
             }
@@ -605,40 +597,41 @@ struct SheetHeader: View {
         let grabberVisible = showGrabber && !inSidePanel && !hasBackBar
         VStack(spacing: 0) {
             if grabberVisible { SheetGrabber() }
-            HStack(alignment: .center, spacing: 14) {
+            HStack(alignment: .center, spacing: 12) {
                 if let color {
-                    Capsule()
+                    Rectangle()
                         .fill(color)
-                        .frame(width: 3.5, height: inSidePanel ? 34 : 38)
+                        .frame(width: 2.5, height: inSidePanel ? 32 : 36)
+                } else {
+                    FrontispieceShieldEmblem(width: 22, height: 30, mini: true)
                 }
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(title)
-                        .font(Theme.serif(inSidePanel ? 22.5 : 25.5))
+                        .font(Theme.serif(inSidePanel ? 21.5 : 23.5))
                         .foregroundStyle(Theme.ink)
-                        .tracking(2.0)
+                        .tracking(1.6)
                         .lineLimit(1)
                         .minimumScaleFactor(0.74)
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(Theme.sans(12.8))
+                            .font(Theme.sans(12.5))
                             .foregroundStyle(Theme.ink2)
                             .lineLimit(1)
                             .minimumScaleFactor(0.82)
                     }
                 }
                 Spacer(minLength: 8)
-                Seal(text: seal, size: inSidePanel ? 32 : 36)
+                SealFace(text: seal, size: inSidePanel ? 28 : 30, color: Theme.goldRim, filled: false)
                 if inSidePanel, !hasBackBar, let close = sidePanelClose {
                     CardCloseButton(action: close)
                 }
             }
             .padding(.horizontal, Theme.Layout.sectionInset)
             .padding(.top, grabberVisible ? 8 : 14)
-            .padding(.bottom, 14)
+            .padding(.bottom, 13)
             Rectangle()
                 .fill(Theme.hairline)
-                .frame(height: 0.85)
-                .padding(.horizontal, Theme.Layout.sectionInset)
+                .frame(height: 0.9)
         }
     }
 }
@@ -665,16 +658,15 @@ struct Group2: View {
         self.content = AnyView(content())
     }
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerNote, style: .continuous)
         VStack(spacing: 0) {
             content
         }
         .background(Theme.folioSurface, in: shape)
         .overlay(
-            shape.strokeBorder(Theme.folioBorder, lineWidth: 0.9)
+            shape.strokeBorder(Theme.hairline, lineWidth: 0.9)
                 .allowsHitTesting(false)
         )
-        .shadow(color: Theme.shadowSoft, radius: 8, y: 3)
     }
 }
 

@@ -869,20 +869,28 @@ public enum ArmyOrders {
         let ports = portProvinceIds(r)
         // Only the states of this batch's armies (v15.0.0/v30.0.0/v35.0.0：持久化 WorldSoA + 整型索引免字符串字典堆分配！).
         let hasAnyWarGlobal = batchSoA.warCount > 0
+        let appRegimesEnabled = !r.regimes.isNull && r.regimes.enabled.isTruthy
+        var warMapsBuilt = false
         var warIdToNation = [Int: String]()
         var warNationToId = [String: Int]()
-        if hasAnyWarGlobal {
+        func ensureWarMaps() {
+            if warMapsBuilt { return }
+            warMapsBuilt = true
             for row in r.nativeWars.nationIds.asArray {
                 let sid = row[0].asInt, nid = row[1].asString
                 if warIdToNation[sid] == nil { warIdToNation[sid] = nid }
                 if warNationToId[nid] == nil { warNationToId[nid] = sid }
             }
         }
+        let soaNationIdxEarly = batchSoA.nationIndex
+        let soaHasAnyWarEarly = batchSoA.hasAnyWar
         var enemyMaps = [String: [(nation: String, campaign: Int)]]()
         var enemySets = [String: Set<String>]()
         func enemiesOf(_ n: String) -> [(nation: String, campaign: Int)] {
             if !hasAnyWarGlobal { return [] }
+            if let ni = soaNationIdxEarly[n], ni < soaHasAnyWarEarly.count, soaHasAnyWarEarly[ni] == 0 { return [] }
             if let v = enemyMaps[n] { return v }
+            ensureWarMaps()
             let v = enemies(r, n, idToNation: warIdToNation, nationToId: warNationToId, soa: batchSoA)
             enemyMaps[n] = v
             return v
@@ -937,7 +945,7 @@ public enum ArmyOrders {
                 if let gid = xrow.optFieldString("garrisonId"), let gpi = provinceAt[gid] {
                     batchGarrisonCountIdx[gpi] += 1
                 }
-                if hasAnyWarGlobal, let tid = xrow.optFieldString("targetId") {
+                if appRegimesEnabled && hasAnyWarGlobal, let tid = xrow.optFieldString("targetId") {
                     batchHeadingOf[xn, default: [:]][tid, default: 0] += xt
                     if xrow.optFieldString("decision") == "guarding" {
                         batchGuardingTarget[xn + "|" + tid, default: []].insert(xid)
@@ -957,26 +965,33 @@ public enum ArmyOrders {
             }
         }
         let manual = r.voyages.manualArmies.length == 0 ? Set<String>() : Set(r.voyages.manualArmies.asArray.map(\.asString))
-        var ownedByIdx = [[Int]](repeating: [], count: nCount)
-        for i in 0..<pCount {
-            let cIdx = Int(soaProvCtrl[i])
-            if cIdx >= 0 && cIdx < nCount {
-                ownedByIdx[cIdx].append(i)
+        var lazyOwnedByIdx: [[Int]]? = nil
+        func ensureOwnedByIdx() -> [[Int]] {
+            if let existing = lazyOwnedByIdx { return existing }
+            var built = [[Int]](repeating: [], count: nCount)
+            for i in 0..<pCount {
+                let cIdx = Int(soaProvCtrl[i])
+                if cIdx >= 0 && cIdx < nCount {
+                    built[cIdx].append(i)
+                }
             }
+            lazyOwnedByIdx = built
+            return built
         }
         var lazyOwnedByDict: [String: [Int]]? = nil
         func ownedByDict() -> [String: [Int]] {
             if let d = lazyOwnedByDict { return d }
+            let byIdx = ensureOwnedByIdx()
             var d = [String: [Int]](minimumCapacity: nCount)
-            for ni in 0..<nCount where !ownedByIdx[ni].isEmpty {
-                d[soaNationIds[ni]] = ownedByIdx[ni]
+            for ni in 0..<nCount where !byIdx[ni].isEmpty {
+                d[soaNationIds[ni]] = byIdx[ni]
             }
             lazyOwnedByDict = d
             return d
         }
         func ownedOf(_ nation: String) -> [Int] {
             guard let ni = soaNationIdx[nation] else { return [] }
-            return ownedByIdx[ni]
+            return ensureOwnedByIdx()[ni]
         }
         func nationTroopsOf(_ nation: String) -> Double {
             guard let ni = soaNationIdx[nation] else { return 0 }
@@ -1036,7 +1051,7 @@ public enum ArmyOrders {
                         let en = enemiesOf(nid)
                         guard !en.isEmpty else { continue }
                         let enemySet = enemySetOf(nid, en)
-                        let ownCnt = ownedByIdx[i].count
+                        let ownCnt = ensureOwnedByIdx()[i].count
                         let sig = "\(nid)|\(enemySet.count)|\(ownCnt)|\(Self.warPlanTroopBand(batchNationTroopsIdx[i]))"
                         if let cached = Self.warPlanCache?.byNation[nid], cached.sig == sig {
                             plans[nid] = cached.plan

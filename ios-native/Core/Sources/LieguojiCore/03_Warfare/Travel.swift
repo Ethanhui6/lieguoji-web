@@ -1465,10 +1465,17 @@ public enum ForceMotion {
                 }
                 var airMul = 1.0
                 if let deficit = ctx.airDeficitByNation[nationId], deficit >= 25.0 {
-                    let land = provinceIndex >= 0 ? r.terrainContext.provinces[provinceId] : .null
-                    let isMtn = !land.isNull && land.mountain.isTruthy
-                    let isFor = !land.isNull && !land.biomes.isNull
-                        && (land.biomes[5].optionalNumber ?? 0) + (land.biomes[6].optionalNumber ?? 0) > 0.45
+                    let isMtn: Bool
+                    let isFor: Bool
+                    if let soa, provinceIndex >= 0 && provinceIndex < soa.provIsMountain.count {
+                        isMtn = soa.provIsMountain[provinceIndex] != 0
+                        isFor = soa.provIsForest[provinceIndex] != 0
+                    } else {
+                        let land = provinceIndex >= 0 ? r.terrainContext.provinces[provinceId] : .null
+                        isMtn = !land.isNull && land.mountain.isTruthy
+                        isFor = !land.isNull && !land.biomes.isNull
+                            && (land.biomes[5].optionalNumber ?? 0) + (land.biomes[6].optionalNumber ?? 0) > 0.45
+                    }
                     let terrainCover = isMtn ? 0.45 : (isFor ? 0.65 : 1.0)
                     let eraCap = ctx.era == .ww1 ? 0.09 : 0.18
                     let pen = min(eraCap, ((deficit - 20.0) / 80.0) * eraCap) * terrainCover
@@ -1521,26 +1528,33 @@ public enum ForceMotion {
 
     private static func seasonalWeatherMarchMultiplier(_ r: JS, provinceId: String, provinceIndex: Int, soa: WorldSoA?) -> Double {
         let m = r.life.isNull ? 6 : (r.life.currentDate.month.safeOptionalInt ?? 6)
-        let land = provinceIndex >= 0 ? r.terrainContext.provinces[provinceId] : .null
-        let isMtn = !land.isNull && land.mountain.isTruthy
         let isPlat = (Armies.bridge?.graph.plateau.indices.contains(provinceIndex) == true) && (Armies.bridge?.graph.plateau[provinceIndex] == true)
-        let mainBiome: Int = {
-            guard !land.isNull, !land.biomes.isNull else { return 4 }
-            let arr = land.biomes.asArray
-            var bestI = 4, bestV = -1.0
-            for i in 0..<arr.count { let v = arr[i].asNumber; if v > bestV { bestV = v; bestI = i } }
-            return bestI
-        }()
-        let mapH = max(1.0, r.world.custom.height.optionalNumber ?? 1000.0)
+        let isMtn: Bool
+        let mainBiome: Int
         let latRatio: Double
-        if let soa, provinceIndex >= 0 && provinceIndex < soa.provCenterY.count {
+        let mapH = max(1.0, r.world.custom.height.optionalNumber ?? 1000.0)
+        if let soa, provinceIndex >= 0 && provinceIndex < soa.provMainBiome.count {
+            isMtn = soa.provIsMountain[provinceIndex] != 0
+            mainBiome = Int(soa.provMainBiome[provinceIndex])
             latRatio = max(0.0, min(1.0, soa.provCenterY[provinceIndex] / mapH))
-        } else if provinceIndex >= 0 && provinceIndex < r.world.provinces.length {
-            let cy = r.world.provinces[provinceIndex].center.y.asNumber
-            let rawY = cy.isFinite ? cy : 0.0
-            latRatio = max(0.0, min(1.0, rawY / mapH))
         } else {
-            latRatio = 0.5
+            let land = provinceIndex >= 0 ? r.terrainContext.provinces[provinceId] : .null
+            isMtn = !land.isNull && land.mountain.isTruthy
+            if !land.isNull, !land.biomes.isNull {
+                let arr = land.biomes.asArray
+                var bestI = 4, bestV = -1.0
+                for i in 0..<arr.count { let v = arr[i].asNumber; if v > bestV { bestV = v; bestI = i } }
+                mainBiome = bestI
+            } else {
+                mainBiome = 4
+            }
+            if provinceIndex >= 0 && provinceIndex < r.world.provinces.length {
+                let cy = r.world.provinces[provinceIndex].center.y.asNumber
+                let rawY = cy.isFinite ? cy : 0.0
+                latRatio = max(0.0, min(1.0, rawY / mapH))
+            } else {
+                latRatio = 0.5
+            }
         }
         return WorldSeason.mudAndSnowMarchMultiplier(month: m, biome: mainBiome, mountain: isMtn, plateau: isPlat, latitudeRatio: latRatio)
     }

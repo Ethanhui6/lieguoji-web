@@ -818,27 +818,71 @@ public enum CreationMap {
         } else {
             riverFloats = rivers(x, elevations: h, paths: paths)
         }
-        // world.bin 版本 2。
+        // world.bin 版本 2（v39.1.4 预计算总字节直写缓冲，将 420 万次单字节 Data.append 收敛为批量内存拷贝）。
         let base = x.base, cells = h.count
-        var out = Data(); out.reserveCapacity(hiRes ? 18_000_000 : 6_000_000)
-        func u32(_ v: UInt32) { var y = v.littleEndian; withUnsafeBytes(of: &y) { out.append(contentsOf: $0) } }
-        func i32(_ v: Int) { u32(UInt32(bitPattern: Int32(v))) }
-        func f32(_ v: Float) { u32(v.bitPattern) }
-        func pad() { while out.count % 4 != 0 { out.append(0) } }
-        u32(0x574a474c); u32(2); f32(Float(g.width)); f32(Float(g.height)); u32(UInt32(cells)); u32(UInt32(base.vertices.count / 2)); u32(UInt32(x.edges.a.count))
-        for v in base.offsets { u32(v) }
-        for v in base.vertices { f32(v) }
-        for c in 0..<cells { var e = Int16(truncatingIfNeeded: h[c]).littleEndian; withUnsafeBytes(of: &e) { out.append(contentsOf: $0) } }
-        out.append(contentsOf: ids)
-        pad()
-        for c in 0..<cells { i32(h[c] >= 20 ? province[c] : -1) }
-        out.append(contentsOf: rgb)
-        pad()
-        for k in x.edges.a.indices { let s = x.edges.segments[k]; i32(x.edges.a[k]); i32(x.edges.b[k]); f32(Float(s.0)); f32(Float(s.1)); f32(Float(s.2)); f32(Float(s.3)) }
-        for p in g.points { f32(Float(p.0)); f32(Float(p.1)) }
-        u32(UInt32(seaW)); u32(UInt32(seaH)); out.append(contentsOf: seaRGBA)
-        u32(UInt32(coastSegments.count)); for s in coastSegments { f32(Float(s.0)); f32(Float(s.1)); f32(Float(s.2)); f32(Float(s.3)) }
-        u32(UInt32(riverFloats.count / 2)); for v in riverFloats { f32(v) }
+        let edgeCount = x.edges.a.count
+        let padIds = (4 - ((cells * 2 + ids.count) & 3)) & 3
+        let padRgb = (4 - (rgb.count & 3)) & 3
+        let totalBinBytes = 28
+            + base.offsets.count * 4
+            + base.vertices.count * 4
+            + cells * 2
+            + ids.count + padIds
+            + cells * 4
+            + rgb.count + padRgb
+            + edgeCount * 24
+            + g.points.count * 8
+            + 8 + seaRGBA.count
+            + 4 + coastSegments.count * 16
+            + 4 + riverFloats.count * 4
+        var out = Data(count: totalBinBytes)
+        out.withUnsafeMutableBytes { rawBuf in
+            guard let ptr = rawBuf.baseAddress else { return }
+            var off = 0
+            @inline(__always) func putU32(_ v: UInt32) {
+                ptr.storeBytes(of: v.littleEndian, toByteOffset: off, as: UInt32.self); off &+= 4
+            }
+            @inline(__always) func putI32(_ v: Int) {
+                putU32(UInt32(bitPattern: Int32(v)))
+            }
+            @inline(__always) func putF32(_ v: Float) {
+                putU32(v.bitPattern)
+            }
+            @inline(__always) func copyRaw(_ src: UnsafeRawBufferPointer) {
+                if let sBase = src.baseAddress, src.count > 0 {
+                    ptr.advanced(by: off).copyMemory(from: sBase, byteCount: src.count)
+                    off &+= src.count
+                }
+            }
+            putU32(0x574a474c); putU32(2); putF32(Float(g.width)); putF32(Float(g.height))
+            putU32(UInt32(cells)); putU32(UInt32(base.vertices.count / 2)); putU32(UInt32(edgeCount))
+            base.offsets.withUnsafeBytes { copyRaw($0) }
+            base.vertices.withUnsafeBytes { copyRaw($0) }
+            for c in 0..<cells {
+                ptr.storeBytes(of: Int16(truncatingIfNeeded: h[c]).littleEndian, toByteOffset: off, as: Int16.self)
+                off &+= 2
+            }
+            ids.withUnsafeBytes { copyRaw($0) }
+            off &+= padIds
+            for c in 0..<cells {
+                putI32(h[c] >= 20 ? province[c] : -1)
+            }
+            rgb.withUnsafeBytes { copyRaw($0) }
+            off &+= padRgb
+            let ea = x.edges.a, eb = x.edges.b, es = x.edges.segments
+            for k in 0..<edgeCount {
+                let s = es[k]
+                putI32(ea[k]); putI32(eb[k])
+                putF32(Float(s.0)); putF32(Float(s.1)); putF32(Float(s.2)); putF32(Float(s.3))
+            }
+            for p in g.points { putF32(Float(p.0)); putF32(Float(p.1)) }
+            putU32(UInt32(seaW)); putU32(UInt32(seaH))
+            seaRGBA.withUnsafeBytes { copyRaw($0) }
+            putU32(UInt32(coastSegments.count))
+            for s in coastSegments { putF32(Float(s.0)); putF32(Float(s.1)); putF32(Float(s.2)); putF32(Float(s.3)) }
+            putU32(UInt32(riverFloats.count / 2))
+            riverFloats.withUnsafeBytes { copyRaw($0) }
+        }
 
         // 元数据。
         let provinces = w.provinces.asArray, nations = w.nations.asArray, cities = w.cities.asArray

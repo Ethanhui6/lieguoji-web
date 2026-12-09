@@ -164,24 +164,59 @@ public enum CreationForces {
 
     // MARK: 外交海域（buildDiplomaticGeography）
 
-    /// v38.9.6：单数组紧凑邻接表（保持严格插入顺序与逐位等价合并，消除 120K 海域 ~11.5 万个 `[Int: Double]` 堆字典）。
+    /// v39.1.4：内联≤12 + 升格字典邻接表，彻底消除 120K 海域聚簇后期大簇线性扫描。
     struct Adjacency {
-        var entries = [(key: Int, value: Double)]()
+        private var inlineEntries = [(key: Int, value: Double)]()
+        private var promoted = false
+        private var map = [Int: Double]()
+        @inline(__always)
         subscript(_ k: Int) -> Double? {
-            for e in entries where e.key == k { return e.value }
-            return nil
+            if !promoted {
+                for e in inlineEntries where e.key == k { return e.value }
+                return nil
+            }
+            return map[k]
         }
-        mutating func set(_ k: Int, _ v: Double) {
-            for idx in entries.indices where entries[idx].key == k {
-                entries[idx].value = v
+        @inline(__always)
+        func forEachEntry(_ body: (Int, Double) -> Void) {
+            if !promoted {
+                for e in inlineEntries { body(e.key, e.value) }
                 return
             }
-            entries.append((k, v))
+            for (k, v) in map { body(k, v) }
+        }
+        var keys: [Int] {
+            if !promoted { return inlineEntries.map(\.key) }
+            return Array(map.keys)
+        }
+        private mutating func promote() {
+            promoted = true
+            map.reserveCapacity(inlineEntries.count + 8)
+            for e in inlineEntries { map[e.key] = e.value }
+            inlineEntries.removeAll(keepingCapacity: false)
+        }
+        mutating func set(_ k: Int, _ v: Double) {
+            if !promoted {
+                for idx in inlineEntries.indices where inlineEntries[idx].key == k {
+                    inlineEntries[idx].value = v
+                    return
+                }
+                if inlineEntries.count < 12 {
+                    inlineEntries.append((k, v))
+                    return
+                }
+                promote()
+            }
+            map[k] = v
         }
         mutating func delete(_ k: Int) {
-            if let idx = entries.firstIndex(where: { $0.key == k }) {
-                entries.remove(at: idx)
+            if !promoted {
+                if let idx = inlineEntries.firstIndex(where: { $0.key == k }) {
+                    inlineEntries.remove(at: idx)
+                }
+                return
             }
+            map.removeValue(forKey: k)
         }
     }
     static func wetArea(_ p: [TravelPoint]) -> Double {
@@ -202,53 +237,86 @@ public enum CreationForces {
         var indices = [Int: Int](); for (i, n) in nodes.enumerated() { indices[n.id] = i }
         struct Cluster { var live = true; var revision = 0; var faces: [Int]; var area: Double; var x: Double; var y: Double; var adjacent = Adjacency() }
         var clusters = nodes.map { Cluster(faces: [$0.id], area: wetArea($0.polygon), x: $0.center.x, y: $0.center.y) }
-        var wetEdges = [SeaGraph.EdgeKey: Int]()
+        // v39.1.4：直接沿 SeaNode.links 构建海格邻接与公共边长（省去 17 万项 wetEdges 哈希字典与 ~30MB 峰值）
+        @inline(__always)
+        func sharedEdgeLength(_ pa: [TravelPoint], _ pb: [TravelPoint]) -> Double {
+            var p0: TravelPoint? = nil
+            for a in pa {
+                let ax = a.x == 0 ? 0.0 : a.x, ay = a.y == 0 ? 0.0 : a.y
+                for b in pb {
+                    let bx = b.x == 0 ? 0.0 : b.x, by = b.y == 0 ? 0.0 : b.y
+                    if ax == bx && ay == by {
+                        if let first = p0 {
+                            if first.x != a.x || first.y != a.y {
+                                return jsHypot(first.x - a.x, first.y - a.y)
+                            }
+                        } else {
+                            p0 = a
+                        }
+                        break
+                    }
+                }
+            }
+            return 0
+        }
         for (i, n) in nodes.enumerated() {
-            for k in 0..<n.polygon.count {
-                let a = n.polygon[k], b = n.polygon[(k + 1) % n.polygon.count], key = SeaGraph.EdgeKey(a, b)
-                if let old = wetEdges[key] {
-                    let length = jsHypot(a.x - b.x, a.y - b.y)
-                    if length > 0 && n.links.contains(where: { $0.to == nodes[old].id }) { clusters[i].adjacent.set(old, length); clusters[old].adjacent.set(i, length) }
-                } else { wetEdges[key] = i }
+            for lk in n.links where n.id < lk.to {
+                guard let j = indices[lk.to] else { continue }
+                let length = sharedEdgeLength(n.polygon, nodes[j].polygon)
+                if length > 0 {
+                    clusters[i].adjacent.set(j, length)
+                    clusters[j].adjacent.set(i, length)
+                }
             }
         }
-        wetEdges.removeAll(keepingCapacity: false)
         let components = Set(nodes.map(\.component)).count
         var total = 0.0; for c in clusters { total += c.area }
         let countGoal = min(nodes.count, max(components, Int((total / targetArea).rounded(.up))))
         var heap = Regions.Queue()
         func offer(_ aa: Int, _ bb: Int) {
-            let a = min(aa, bb), b = max(aa, bb), x = clusters[a], y = clusters[b]
-            guard x.live, y.live, let length = x.adjacent[b], length != 0 else { return }
-            let dx = x.x - y.x, dy = x.y - y.y
-            let ward = (dx * dx + dy * dy) * x.area * y.area / (x.area + y.area), neck = 1 + min(4, min(x.area, y.area).squareRoot() / length)
-            heap.push(Regions.Entry(a: a, b: b, ar: x.revision, br: y.revision, cost: ward * neck))
+            let a = min(aa, bb), b = max(aa, bb)
+            guard clusters[a].live, clusters[b].live, let length = clusters[a].adjacent[b], length != 0 else { return }
+            let ax = clusters[a].x, ay = clusters[a].y, aArea = clusters[a].area, aRev = clusters[a].revision
+            let bx = clusters[b].x, by = clusters[b].y, bArea = clusters[b].area, bRev = clusters[b].revision
+            let dx = ax - bx, dy = ay - by
+            let ward = (dx * dx + dy * dy) * aArea * bArea / (aArea + bArea), neck = 1 + min(4, min(aArea, bArea).squareRoot() / length)
+            heap.push(Regions.Entry(a: a, b: b, ar: aRev, br: bRev, cost: ward * neck))
         }
-        for i in clusters.indices { for entry in clusters[i].adjacent.entries where i < entry.key { offer(i, entry.key) } }
+        for i in clusters.indices { clusters[i].adjacent.forEachEntry { k, _ in if i < k { offer(i, k) } } }
         var count = nodes.count
         while count > countGoal {
             guard let e = heap.pop() else { break }
-            let a = clusters[e.a], b = clusters[e.b]
-            if !a.live || !b.live || a.revision != e.ar || b.revision != e.br { continue }
-            let area = a.area + b.area
-            clusters[e.a].x = (a.x * a.area + b.x * b.area) / area; clusters[e.a].y = (a.y * a.area + b.y * b.area) / area; clusters[e.a].area = area
+            let ia = e.a, ib = e.b
+            if !clusters[ia].live || !clusters[ib].live || clusters[ia].revision != e.ar || clusters[ib].revision != e.br { continue }
+            // v39.1.4 根治 Swift CoW O(N²) 深拷贝：只读标量并 swap 移出 dead cluster，彻底消灭 11 万次 faces/adjacent 全数组复制！
+            let aArea = clusters[ia].area, bArea = clusters[ib].area
+            let aX = clusters[ia].x, bX = clusters[ib].x
+            let aY = clusters[ia].y, bY = clusters[ib].y
             var bFaces = [Int]()
-            swap(&bFaces, &clusters[e.b].faces)
-            if clusters[e.a].faces.count < bFaces.count {
-                swap(&clusters[e.a].faces, &bFaces)
+            swap(&bFaces, &clusters[ib].faces)
+            var bAdj = Adjacency()
+            swap(&bAdj, &clusters[ib].adjacent)
+            clusters[ib].live = false
+            let area = aArea + bArea
+            let invArea = 1.0 / area
+            clusters[ia].x = (aX * aArea + bX * bArea) * invArea
+            clusters[ia].y = (aY * aArea + bY * bArea) * invArea
+            clusters[ia].area = area
+            if clusters[ia].faces.count < bFaces.count {
+                swap(&clusters[ia].faces, &bFaces)
             }
-            clusters[e.a].faces.append(contentsOf: bFaces)
-            clusters[e.a].revision += 1; clusters[e.b].live = false
+            clusters[ia].faces.append(contentsOf: bFaces)
+            clusters[ia].revision += 1
             count -= 1
-            clusters[e.a].adjacent.delete(e.b)
-            for entry in b.adjacent.entries {
-                let j = entry.key
-                if j == e.a { continue }
-                let length = entry.value, sum = (clusters[e.a].adjacent[j] ?? 0) + length
-                clusters[e.a].adjacent.set(j, sum); clusters[j].adjacent.delete(e.b); clusters[j].adjacent.set(e.a, sum)
+            clusters[ia].adjacent.delete(ib)
+            bAdj.forEachEntry { j, length in
+                if j == ia { return }
+                let sum = (clusters[ia].adjacent[j] ?? 0) + length
+                clusters[ia].adjacent.set(j, sum)
+                clusters[j].adjacent.delete(ib)
+                clusters[j].adjacent.set(ia, sum)
             }
-            clusters[e.b].adjacent = Adjacency()
-            for entry in clusters[e.a].adjacent.entries { offer(e.a, entry.key) }
+            clusters[ia].adjacent.forEachEntry { k, _ in offer(ia, k) }
         }
         heap = Regions.Queue()
         // contacts：海面边若是陆面外边界（省内相邻边已在 owners 中成对抵消），记其所属辖区。
@@ -279,7 +347,7 @@ public enum CreationForces {
         for id in ids {
             let c = clusters[id], first = nodes[indices[c.faces[0]]!]
             var land = Set<String>(); for face in c.faces { for x in coast[face] ?? [] { land.insert(x) } }
-            water.push(object([("id", JS(number[id]!)), ("faces", .array(c.faces.sorted().map { JS($0) })), ("neighbors", .array(c.adjacent.entries.map { number[$0.key]! }.sorted().map { JS($0) })),
+            water.push(object([("id", JS(number[id]!)), ("faces", .array(c.faces.sorted().map { JS($0) })), ("neighbors", .array(c.adjacent.keys.map { number[$0]! }.sorted().map { JS($0) })),
                                ("landIds", .array(land.sorted { $0.utf16.lexicographicallyPrecedes($1.utf16) }.map { JS($0) })), ("area", JS(c.area)), ("center", object([("x", JS(c.x)), ("y", JS(c.y))])),
                                ("component", JS(first.component)), ("ocean", JS(first.ocean))]))
         }

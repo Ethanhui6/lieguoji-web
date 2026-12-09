@@ -29,8 +29,11 @@ public final class NativeEngine {
     private var cachedStaticsHash: String?
     /// v25.0.0：LZ4 压缩态静态几何块缓存（云端 LGST v2 / 本机含图 LGST v3，仅 ~4–5MB RAM，将自动存盘耗时直降 80%+ 且零 66MB JSON 峰值！）。
     private var cachedComputeStaticsCompressed: (data: Data, isCompressed: Bool)?
+    private var cachedFullStaticsRaw: Data?
     private var cachedFullStaticsCompressed: (data: Data, isCompressed: Bool)?
     private var cachedFullStaticsFnv64: UInt64?
+    private var cachedStaticsRestJSON: Data?
+    private var cachedStaticsMapJSON: Data?
     /// v13.0.0/v24.0.0/v30.0.0：国家科技/工业/空优/综合国力缓存（附按国内容指纹 `techSig`，供 `armyViewCache` 跨越 5 日周期零误失命中！）。
     var nationTechCache: (key: Int, rows: [String: (milTech: Int, navTech: Int, ic: Int, airPower: Int, doctrine: String, compositePower: Double, quality: Double, techSig: UInt64)])?
     /// v24.0.0/v30.0.0：国家静态展示元数据缓存（附按国内容指纹 `dispSig`，供 `armyViewCache` 跨越 3 日周期零误失命中！）。
@@ -105,8 +108,11 @@ public final class NativeEngine {
         }
         self.cachedStaticsHash = nil
         self.cachedComputeStaticsCompressed = nil
+        self.cachedFullStaticsRaw = nil
         self.cachedFullStaticsCompressed = nil
         self.cachedFullStaticsFnv64 = nil
+        self.cachedStaticsRestJSON = nil
+        self.cachedStaticsMapJSON = nil
     }
     /// v15.0.0：按国家增量缓存国名框与曲线中轴线（疆域易主时仅重算发生边界变化的 1–2 国，消除 60 国全图 BFS 重算！）。
     var nationLabelCache: (fit: Bool, cellsCount: Int, byGroup: [Int: (sig: UInt64, boxes: [JS])])?
@@ -499,28 +505,38 @@ public final class NativeEngine {
         var rawStatics: Data? = nil
         var preComp: (data: Data, isCompressed: Bool, fnv64: UInt64)? = nil
         if needStaticsBytes {
-            if embedStatics, let hit = cachedFullStaticsCompressed {
-                let sum: UInt64
-                if let cachedSum = cachedFullStaticsFnv64 {
-                    sum = cachedSum
+            if embedStatics {
+                if let hit = cachedFullStaticsCompressed {
+                    let sum: UInt64
+                    if let cachedSum = cachedFullStaticsFnv64 {
+                        sum = cachedSum
+                    } else {
+                        let dec = cachedFullStaticsRaw ?? (hit.isCompressed ? WireCodec.decompressIfNeeded(hit.data) : hit.data)
+                        sum = SaveFormatV4.fnv64(dec)
+                        cachedFullStaticsFnv64 = sum
+                    }
+                    preComp = (hit.data, hit.isCompressed, sum)
                 } else {
-                    let dec = hit.isCompressed ? WireCodec.decompressIfNeeded(hit.data) : hit.data
-                    sum = SaveFormatV4.fnv64(dec)
+                    let raw = cachedFullStaticsRaw ?? encodeStaticsBlob(includeMap: true)
+                    let sum = cachedFullStaticsFnv64 ?? SaveFormatV4.fnv64(raw)
+                    let comp = WireCodec.compress(raw)
+                    let isComp = WireCodec.isCompressed(comp)
+                    cachedFullStaticsRaw = raw
+                    cachedFullStaticsCompressed = (comp, isComp)
                     cachedFullStaticsFnv64 = sum
-                }
-                preComp = (hit.data, hit.isCompressed, sum)
-            } else if let hit = cachedFullStaticsCompressed {
-                rawStatics = hit.isCompressed ? WireCodec.decompressIfNeeded(hit.data) : hit.data
-            } else {
-                let raw = encodeStaticsBlob(includeMap: true)
-                let sum = SaveFormatV4.fnv64(raw)
-                let comp = WireCodec.compress(raw)
-                let isComp = WireCodec.isCompressed(comp)
-                cachedFullStaticsCompressed = (comp, isComp)
-                cachedFullStaticsFnv64 = sum
-                if embedStatics {
                     preComp = (comp, isComp, sum)
+                }
+            } else {
+                // v39.1.4 增量自动存盘免预压缩：仅导出外置静态原文并缓存，绝不对 4.2MB 静态块空跑 LZ4 与 FNV64！
+                if let cachedRaw = cachedFullStaticsRaw {
+                    rawStatics = cachedRaw
+                } else if let hit = cachedFullStaticsCompressed {
+                    let dec = hit.isCompressed ? WireCodec.decompressIfNeeded(hit.data) : hit.data
+                    cachedFullStaticsRaw = dec
+                    rawStatics = dec
                 } else {
+                    let raw = encodeStaticsBlob(includeMap: true)
+                    cachedFullStaticsRaw = raw
                     rawStatics = raw
                 }
             }
@@ -653,34 +669,74 @@ public final class NativeEngine {
         } else {
             lgTuple = nil
         }
-        let rest = JS.object()
-        for (k, v) in statics.objectEntries where k != "map" && k != "travel" && k != "labelGrid" {
-            rest[k] = v
+        let restJSON: Data
+        if let hitRest = cachedStaticsRestJSON {
+            restJSON = hitRest
+        } else {
+            let rest = JS.object()
+            for (k, v) in statics.objectEntries where k != "map" && k != "travel" && k != "labelGrid" {
+                rest[k] = v
+            }
+            let built = rest.jsonData(reserveCapacity: 262_144)
+            cachedStaticsRestJSON = built
+            restJSON = built
         }
-        let restJSON = rest.jsonData(reserveCapacity: 262_144)
-        if includeMap { materializeStaticsMapIfNeeded() }
-        let mapData: Data = (includeMap && !statics.map.isNull) ? statics.map.jsonData(reserveCapacity: 1_048_576) : Data()
+        let mapData: Data
+        if includeMap {
+            if let hitMap = cachedStaticsMapJSON {
+                mapData = hitMap
+            } else {
+                materializeStaticsMapIfNeeded()
+                let built = !statics.map.isNull ? statics.map.jsonData(reserveCapacity: 1_048_576) : Data()
+                cachedStaticsMapJSON = built
+                mapData = built
+            }
+        } else {
+            mapData = Data()
+        }
         let lgCap = lgTuple.map { 12 + $0.points.count * 4 + $0.cells.count * 4 } ?? 12
         let mapCap = includeMap ? (4 + mapData.count) : 0
-        var out = Data(capacity: 13 + travelBytes.count + restJSON.count + lgCap + mapCap)
-        out.append(contentsOf: Self.staticsMagic)
-        out.append(includeMap ? 3 : 2) // LGST v2: binary labelGrid tail; v3: + mapJSON tail
-        Self.appendU32LE(&out, UInt32(travelBytes.count))
-        out.append(travelBytes)
-        Self.appendU32LE(&out, UInt32(restJSON.count))
-        out.append(restJSON)
-        if let lg = lgTuple {
-            Self.appendU32LE(&out, UInt32(max(0, lg.cellsX)))
-            Self.appendU32LE(&out, UInt32(lg.points.count))
-            Self.appendU32LE(&out, UInt32(lg.cells.count))
-            for p in lg.points { Self.appendU32LE(&out, Float(p.isFinite ? p : 0).bitPattern) }
-            for c in lg.cells { Self.appendU32LE(&out, UInt32(bitPattern: Int32(clamping: c))) }
-        } else {
-            Self.appendU32LE(&out, 0); Self.appendU32LE(&out, 0); Self.appendU32LE(&out, 0)
-        }
-        if includeMap {
-            Self.appendU32LE(&out, UInt32(mapData.count))
-            if !mapData.isEmpty { out.append(mapData) }
+        let totalLen = 13 + travelBytes.count + restJSON.count + lgCap + mapCap
+        var out = Data(count: totalLen)
+        out.withUnsafeMutableBytes { rawBuf in
+            guard let ptr = rawBuf.baseAddress else { return }
+            var off = 0
+            @inline(__always) func putU32(_ v: UInt32) {
+                ptr.storeBytes(of: v.littleEndian, toByteOffset: off, as: UInt32.self); off &+= 4
+            }
+            @inline(__always) func copyData(_ d: Data) {
+                if !d.isEmpty {
+                    d.withUnsafeBytes { sb in
+                        if let sbBase = sb.baseAddress {
+                            ptr.advanced(by: off).copyMemory(from: sbBase, byteCount: d.count)
+                        }
+                    }
+                    off &+= d.count
+                }
+            }
+            ptr.storeBytes(of: Self.staticsMagic[0], toByteOffset: 0, as: UInt8.self)
+            ptr.storeBytes(of: Self.staticsMagic[1], toByteOffset: 1, as: UInt8.self)
+            ptr.storeBytes(of: Self.staticsMagic[2], toByteOffset: 2, as: UInt8.self)
+            ptr.storeBytes(of: Self.staticsMagic[3], toByteOffset: 3, as: UInt8.self)
+            ptr.storeBytes(of: UInt8(includeMap ? 3 : 2), toByteOffset: 4, as: UInt8.self)
+            off = 5
+            putU32(UInt32(travelBytes.count))
+            copyData(travelBytes)
+            putU32(UInt32(restJSON.count))
+            copyData(restJSON)
+            if let lg = lgTuple {
+                putU32(UInt32(max(0, lg.cellsX)))
+                putU32(UInt32(lg.points.count))
+                putU32(UInt32(lg.cells.count))
+                for p in lg.points { putU32(Float(p.isFinite ? p : 0).bitPattern) }
+                for c in lg.cells { putU32(UInt32(bitPattern: Int32(clamping: c))) }
+            } else {
+                putU32(0); putU32(0); putU32(0)
+            }
+            if includeMap {
+                putU32(UInt32(mapData.count))
+                copyData(mapData)
+            }
         }
         return out
     }

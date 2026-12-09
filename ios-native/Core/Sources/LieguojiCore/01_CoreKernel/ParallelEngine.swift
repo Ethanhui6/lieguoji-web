@@ -77,4 +77,44 @@ public enum ParallelEngine {
         return out
         #endif
     }
+
+    /// 异构任务逐项确定性并行 `map`（如按国分州，大国与小国计算量差异 10–50× 时按逐项动态抢占分发，消除粗粒度分块长尾等待）。
+    public static func deterministicMapPerItem<Input, Output>(
+        _ items: [Input],
+        minItems: Int = 2,
+        transform: (Int, Input) -> Output
+    ) -> [Output] {
+        let count = items.count
+        if count == 0 { return [] }
+        #if canImport(Dispatch)
+        if !enabled || count < minItems || coreCount < 2 {
+            var out = [Output]()
+            out.reserveCapacity(count)
+            for i in 0..<count {
+                out.append(transform(i, items[i]))
+            }
+            return out
+        }
+        let storage = UnsafeMutablePointer<Output>.allocate(capacity: count)
+        defer { storage.deallocate() }
+        withoutActuallyEscaping(transform) { work in
+            DispatchQueue.concurrentPerform(iterations: count) { i in
+                storage.advanced(by: i).initialize(to: work(i, items[i]))
+            }
+        }
+        var result = [Output]()
+        result.reserveCapacity(count)
+        for i in 0..<count {
+            result.append(storage.advanced(by: i).move())
+        }
+        return result
+        #else
+        var out = [Output]()
+        out.reserveCapacity(count)
+        for i in 0..<count {
+            out.append(transform(i, items[i]))
+        }
+        return out
+        #endif
+    }
 }

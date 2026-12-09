@@ -465,7 +465,8 @@ public enum AirForceKernel {
                     let ac = cityProvSet.contains(ap) ? 1 : 0
                     let bc = cityProvSet.contains(bp) ? 1 : 0
                     if ac != bc { return ac > bc }
-                    return (popByProv[ap] ?? 0) > (popByProv[bp] ?? 0)
+                    let pa = popByProv[ap] ?? 0, pb = popByProv[bp] ?? 0
+                    return pa != pb ? pa > pb : ap < bp
                 }
 
                 // 尽量保持机场空间分散（相距至少 0.65 倍航程），避免所有航程圈挤在同一堆！
@@ -513,7 +514,6 @@ public enum AirForceKernel {
 
         let basesObj = r.regimes.airBases
         guard !basesObj.isNull, basesObj.objectCount > 0 else { return }
-        let provById = Dictionary(uniqueKeysWithValues: provs.map { ($0.fieldString("id"), $0) })
 
         // 收集活跃交战/围城/前线热点州
         var hotTargetPids = [String: Int]() // pid -> priority (3=battle, 2=siege, 1=border war front)
@@ -552,7 +552,8 @@ public enum AirForceKernel {
         var baseRecs = [BaseRec]()
         for pid in basesObj.objectKeys.sorted() {
             let b = basesObj[pid]
-            guard let p = provById[pid] else { continue }
+            guard let pi = soa.provIndex[pid], pi >= 0 && pi < provs.count else { continue }
+            let p = provs[pi]
             let ctrl = p.fieldString("controller")
             guard let ni = soa.nationIndex[ctrl] else { continue }
             b.nationId = JS(ctrl)
@@ -560,7 +561,7 @@ public enum AirForceKernel {
             let rad = 1.0 + (b.radar.optionalNumber ?? 0.0) * 0.22
             let rng = max(40.0, b.range.optionalNumber ?? (150.0 * rangeScale))
             let airSpiritMult = max(0.50, 1.0 + NationalSpirits.aggregate(r, nationId: ctrl).airAttackPct / 100.0)
-            baseRecs.append(BaseRec(pid: pid, nationId: ctrl, nationIdx: ni, x: p.center.x.asNumber, y: p.center.y.asNumber, range: rng, power: ac * rad * airSpiritMult))
+            baseRecs.append(BaseRec(pid: pid, nationId: ctrl, nationIdx: ni, x: soa.provCenterX[pi], y: soa.provCenterY[pi], range: rng, power: ac * rad * airSpiritMult))
         }
 
         let sortedTargets = hotTargetPids.keys.sorted { a, b in
@@ -573,10 +574,10 @@ public enum AirForceKernel {
             var hasHotInRange = Set<String>()
             for base in baseRecs where soa.hasAnyWar[base.nationIdx] != 0 {
                 for tPid in sortedTargets {
-                    guard let tp = provById[tPid], let tpi = soa.provIndex[tPid] else { continue }
+                    guard let tpi = soa.provIndex[tPid], tpi >= 0 && tpi < soa.provinceCount else { continue }
                     let tci = Int(soa.provController[tpi])
                     guard tci >= 0 && tci < soa.nationCount && (soa.isAtWar(base.nationIdx, tci) || tci == base.nationIdx) else { continue }
-                    if hypot(tp.center.x.asNumber - base.x, tp.center.y.asNumber - base.y) <= base.range * 0.98 {
+                    if hypot(soa.provCenterX[tpi] - base.x, soa.provCenterY[tpi] - base.y) <= base.range * 0.98 {
                         hasHotInRange.insert(base.pid)
                         break
                     }
@@ -611,13 +612,13 @@ public enum AirForceKernel {
             if sorties.count >= 18 { break }
             var bestTarget: (pid: String, score: Double, kind: Int)? = nil
             for tPid in sortedTargets {
-                guard let tp = provById[tPid], let tpi = soa.provIndex[tPid] else { continue }
+                guard let tpi = soa.provIndex[tPid], tpi >= 0 && tpi < soa.provinceCount else { continue }
                 let tci = Int(soa.provController[tpi])
                 guard tci >= 0 && tci < soa.nationCount else { continue }
                 let isEnemyLand = soa.isAtWar(base.nationIdx, tci)
                 let isOwnFront = (tci == base.nationIdx) && ((hotTargetPids[tPid] ?? 0) >= 2)
                 guard isEnemyLand || isOwnFront else { continue }
-                let dist = hypot(tp.center.x.asNumber - base.x, tp.center.y.asNumber - base.y)
+                let dist = hypot(soa.provCenterX[tpi] - base.x, soa.provCenterY[tpi] - base.y)
                 guard dist > 6.0 && dist <= base.range * 0.98 else { continue }
                 let prio = Double(hotTargetPids[tPid] ?? 1)
                 let sc = prio * 100.0 - dist * 0.15 + (isEnemyLand ? 25.0 : 0.0)
@@ -626,10 +627,10 @@ public enum AirForceKernel {
                     bestTarget = (tPid, sc, kind)
                 }
             }
-            guard let target = bestTarget, let tp = provById[target.pid] else { continue }
+            guard let target = bestTarget, let targetPi = soa.provIndex[target.pid], targetPi >= 0 && targetPi < soa.provinceCount else { continue }
 
             // 计算目标空域局部制空权（我方航程内机场总战力 vs 敌方航程内机场总战力）
-            let tx = tp.center.x.asNumber, ty = tp.center.y.asNumber
+            let tx = soa.provCenterX[targetPi], ty = soa.provCenterY[targetPi]
             var friendlyPow = base.power, enemyPow = 0.0
             for other in baseRecs where other.pid != base.pid {
                 let d = hypot(other.x - tx, other.y - ty)

@@ -143,7 +143,7 @@ final class V383ContentPackAndModularTests: XCTestCase {
         let rpcReply = svc.handle("installContentPack", [:], payload: evLGCP)
         XCTAssertTrue(rpcReply.ok, "installContentPack RPC 应成功载入合法 LGCP 模组包: \(rpcReply.reason)")
         XCTAssertNotNil(HistoricalEvents.eventById["mod_383_custom_treaty"])
-        XCTAssertEqual(HistoricalEvents.allEvents.count, 575)
+        XCTAssertEqual(HistoricalEvents.allEvents.count, 891)
 
         let statsReply = svc.handle("contentPackStats", [:], payload: nil)
         XCTAssertTrue(statsReply.ok)

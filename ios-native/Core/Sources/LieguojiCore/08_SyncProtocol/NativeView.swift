@@ -852,6 +852,7 @@ extension NativeEngine {
         let graphProvinces = bridge?.graph.provinces
         // v15.0.0：惰性构建 SupplyContext（停驻本国领土的 85%+ 部队绝不会陷入合围，直接零开销跳过！）
         var lazySupplyCtx: ArmyTactics.SupplyContext? = nil
+        var frameSupplyMemo = [Int: (state: String, origin: Int?)]()
         func ensureSupplyCtx() -> ArmyTactics.SupplyContext {
             if let existing = lazySupplyCtx { return existing }
             let created = ArmyTactics.SupplyContext(r, soa: stateSoA)
@@ -1043,6 +1044,7 @@ extension NativeEngine {
             var routeNote: String?
             var cachedUnitSp: Double?
             var cachedBaseSp: Double?
+            var cachedRouteSig: UInt64?
             if moving, let bridge, let tr = travel {
                 let g = bridge.graph
                 if let last = tr.nodes.last, g.provinces.indices.contains(last) {
@@ -1060,6 +1062,7 @@ extension NativeEngine {
                 if !slim {
                     let curLeg = max(0, min(max(0, tr.nodes.count - 1), tr.leg))
                     let rSig = Self.travelRouteSig(tr)
+                    cachedRouteSig = rSig
                     let spdBkt = Int((baseSp * unitSp * 10.0).rounded())
                     let isRet = (statusStr == "retreating")
                     if let rnHit = routeNoteCache[id], rnHit.routeSig == rSig, rnHit.legBucket == curLeg, rnHit.spdBucket == spdBkt, rnHit.retreating == isRet {
@@ -1151,7 +1154,7 @@ extension NativeEngine {
                 let tickSpd = ForceMotion.armySpeed(base: baseSp, unitSpeed: unitSp, cell: curCell, graph: g, secondsPerTick: secPerTick)
                 let unitsPerDay = Float((tickSpd * 120.0) / safeScale)
                 if unitsPerDay.isFinite && unitsPerDay > 0.02 {
-                    let routeSig = Self.travelRouteSig(tr)
+                    let routeSig = cachedRouteSig ?? Self.travelRouteSig(tr)
                     let spdBucket = Int((unitsPerDay * 20.0).rounded())
                     if let hit = pathContractCache[id], hit.routeSig == routeSig, hit.leg == curLeg, hit.spdBucket == spdBucket {
                         x.pathHash = hit.hash
@@ -1210,6 +1213,20 @@ extension NativeEngine {
                         // 本国实控领土上的部队恒为 0 跳粮道，零 BFS 直算！
                         x.supplyState = (rawSupply < 22 ? ArmyTactics.SupplyState.strained : ArmyTactics.SupplyState.full).rawValue
                         x.supplyOriginProvince = x.province
+                    } else if x.province >= 0 && nationIdxVal >= 0 && x.seaSupplyCut != true && x.embarked != true {
+                        let sKey = (nationIdxVal << 20) ^ x.province
+                        if let cached = frameSupplyMemo[sKey] {
+                            x.supplyState = (rawSupply < 22 && cached.state == ArmyTactics.SupplyState.full.rawValue) ? ArmyTactics.SupplyState.strained.rawValue : cached.state
+                            x.supplyOriginProvince = cached.origin
+                        } else {
+                            var ctx = ensureSupplyCtx()
+                            let sup = ArmyTactics.supplyStatus(r, army: a, provinceIndex: x.province, ctx: &ctx)
+                            lazySupplyCtx = ctx
+                            let rawSt = sup.state.rawValue
+                            if rawSupply >= 22 { frameSupplyMemo[sKey] = (rawSt, sup.originProvince) }
+                            x.supplyState = rawSt
+                            x.supplyOriginProvince = sup.originProvince
+                        }
                     } else {
                         var ctx = ensureSupplyCtx()
                         let sup = ArmyTactics.supplyStatus(r, army: a, provinceIndex: x.province >= 0 ? x.province : nil, ctx: &ctx)

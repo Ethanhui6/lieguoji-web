@@ -140,10 +140,16 @@ public final class WorldSoA {
         let adjList: ContiguousArray<Int32>
         let provCenterX: ContiguousArray<Double>
         let provCenterY: ContiguousArray<Double>
+        let provMainBiome: ContiguousArray<UInt8>
+        let provIsMountain: ContiguousArray<UInt8>
+        let provIsForest: ContiguousArray<UInt8>
         let strategicMustHold: Set<Int>
     }
     public let provCenterX: ContiguousArray<Double>
     public let provCenterY: ContiguousArray<Double>
+    public let provMainBiome: ContiguousArray<UInt8>
+    public let provIsMountain: ContiguousArray<UInt8>
+    public let provIsForest: ContiguousArray<UInt8>
     public let strategicMustHold: Set<Int>
     private static let topoLock = NSLock()
     private static var cachedTopo: StaticTopology? = nil
@@ -289,16 +295,26 @@ public final class WorldSoA {
             self.adjList = hit.adjList
             self.provCenterX = hit.provCenterX
             self.provCenterY = hit.provCenterY
+            self.provMainBiome = hit.provMainBiome
+            self.provIsMountain = hit.provIsMountain
+            self.provIsForest = hit.provIsForest
             self.strategicMustHold = hit.strategicMustHold
         } else {
             var pIds = ContiguousArray<String>()
             var pNames = ContiguousArray<String>()
             var pCx = ContiguousArray<Double>()
             var pCy = ContiguousArray<Double>()
+            var pMainBiome = ContiguousArray<UInt8>()
+            var pIsMtn = ContiguousArray<UInt8>()
+            var pIsFor = ContiguousArray<UInt8>()
             pIds.reserveCapacity(pCount)
             pNames.reserveCapacity(pCount)
             pCx.reserveCapacity(pCount)
             pCy.reserveCapacity(pCount)
+            pMainBiome.reserveCapacity(pCount)
+            pIsMtn.reserveCapacity(pCount)
+            pIsFor.reserveCapacity(pCount)
+            let terrProvsTopo = r.terrainContext.isNull ? JS.null : r.terrainContext.provinces
             var pIdx = [String: Int](minimumCapacity: pCount)
             let keyCityKeywords = [
                 "上海", "南京", "北平", "武汉", "重庆", "沈阳", "长春", "哈尔滨", "广州",
@@ -322,6 +338,29 @@ public final class WorldSoA {
                 let cx = p.center.x.asNumber, cy = p.center.y.asNumber
                 pCx.append(cx.isFinite ? cx : 0)
                 pCy.append(cy.isFinite ? cy : 0)
+                let land = terrProvsTopo.isNull ? JS.null : terrProvsTopo[pid]
+                if !land.isNull {
+                    pIsMtn.append(land.mountain.isTruthy ? 1 : 0)
+                    if !land.biomes.isNull {
+                        let arr = land.biomes.asArray
+                        var bestI = 4, bestV = -1.0
+                        for bi in 0..<arr.count {
+                            let v = arr[bi].asNumber
+                            if v > bestV { bestV = v; bestI = bi }
+                        }
+                        pMainBiome.append(UInt8(clamping: bestI))
+                        let f5 = arr.count > 5 ? arr[5].asNumber : 0.0
+                        let f6 = arr.count > 6 ? arr[6].asNumber : 0.0
+                        pIsFor.append((f5 + f6) > 0.45 ? 1 : 0)
+                    } else {
+                        pMainBiome.append(4)
+                        pIsFor.append(0)
+                    }
+                } else {
+                    pIsMtn.append(0)
+                    pMainBiome.append(4)
+                    pIsFor.append(0)
+                }
                 if !pname.isEmpty && keyCityKeywords.contains(where: { pname.contains($0) }) {
                     mustHold.insert(i)
                 }
@@ -340,6 +379,9 @@ public final class WorldSoA {
             self.provLegalOwner = pLegal
             self.provCenterX = pCx
             self.provCenterY = pCy
+            self.provMainBiome = pMainBiome
+            self.provIsMountain = pIsMtn
+            self.provIsForest = pIsFor
             self.strategicMustHold = mustHold
             self.provControllerHash = ctrlHash
 
@@ -381,6 +423,9 @@ public final class WorldSoA {
                 adjList: adj,
                 provCenterX: pCx,
                 provCenterY: pCy,
+                provMainBiome: pMainBiome,
+                provIsMountain: pIsMtn,
+                provIsForest: pIsFor,
                 strategicMustHold: mustHold
             )
             Self.topoLock.lock()

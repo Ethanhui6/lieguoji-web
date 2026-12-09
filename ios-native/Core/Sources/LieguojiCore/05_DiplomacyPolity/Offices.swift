@@ -572,8 +572,46 @@ public enum Offices {
         else { list.push(value) }
         revise(ctx.r)
     }
+    /// v39.1.4 零排序单遍 Top-3 选优（与 `candidates(...).prefix(3)` 100% 逐位等价，省去月度填缺全数组构造与 O(N log N) 排序）。
+    private static func topCandidates(_ ctx: inout Ctx, _ office: String, _ scopeId: Int, limit: Int, exclude: Int = -1) -> [(p: JS, score: Double)] {
+        if !ctx.eligibleLoaded {
+            ctx.eligibleLoaded = true
+            ctx.eligiblePersons = cachedEligiblePersons(ctx.r, stateId: ctx.stateId)
+        }
+        var top = [(p: JS, score: Double, id: Int)]()
+        top.reserveCapacity(limit + 1)
+        for p in ctx.eligiblePersons {
+            let pid = p.fieldInt("id")
+            if pid == exclude { continue }
+            guard canHold(&ctx, p, office, scopeId) else { continue }
+            let sc = score(&ctx, p, office, scopeId)
+            if top.count < limit {
+                top.append((p, sc, pid))
+                var i = top.count - 1
+                while i > 0 {
+                    let prev = top[i - 1]
+                    if sc > prev.score || (sc == prev.score && pid < prev.id) {
+                        top.swapAt(i, i - 1); i -= 1
+                    } else { break }
+                }
+            } else {
+                let last = top[limit - 1]
+                if sc > last.score || (sc == last.score && pid < last.id) {
+                    top[limit - 1] = (p, sc, pid)
+                    var i = limit - 1
+                    while i > 0 {
+                        let prev = top[i - 1]
+                        if sc > prev.score || (sc == prev.score && pid < prev.id) {
+                            top.swapAt(i, i - 1); i -= 1
+                        } else { break }
+                    }
+                }
+            }
+        }
+        return top.map { ($0.p, $0.score) }
+    }
     static func tryFill(_ ctx: inout Ctx, _ office: String, _ scopeKind: Int, _ scopeId: Int) -> Bool {
-        let list = candidates(&ctx, office, scopeId)
+        let list = topCandidates(&ctx, office, scopeId, limit: 3)
         guard !list.isEmpty, let chosen = select(ctx, list, office, scopeKind, scopeId) else { return false }
         appoint(ctx, office, scopeKind, scopeId, chosen.p.id.asInt)
         ctx.assignmentsLoaded = false
@@ -605,12 +643,9 @@ public enum Offices {
     public static func month(_ r: JS, _ nation: String) {
         if r.offices47.isNull || r.people.nations[nation].isNull { return }
         let soa = WorldSoA.shared(for: r)
-        guard let ni = soa.nationIndex[nation] else { return }
+        guard let ni = soa.nationIndex[nation], ni < soa.nationProvCount.count, soa.nationProvCount[ni] > 0 else { return }
         let myIdx = Int32(ni)
         let pCtrl = soa.provController
-        var hasLand = false
-        for c in pCtrl { if c == myIdx { hasLand = true; break } }
-        guard hasLand else { return }
         processMonthly(r, nation, soa: soa, myIdx: myIdx, pCtrl: pCtrl)
         if r.life.currentDate.month.asInt == stateId(r, nation) % 12 + 1 { reviewAnnual(r, nation, soa: soa) }
     }
@@ -669,7 +704,7 @@ public enum Offices {
             if months < 48 { continue }
             guard let holder = People.person(r, a.holderId.asInt) else { continue }
             let current = score(&ctx, holder, a.officeId.asString, a.scopeId.asInt)
-            guard let best = candidates(&ctx, a.officeId.asString, a.scopeId.asInt, exclude: holder.id.asInt).first, !(threshold + current > best.score) else { continue }
+            guard let best = topCandidates(&ctx, a.officeId.asString, a.scopeId.asInt, limit: 1, exclude: holder.id.asInt).first, !(threshold + current > best.score) else { continue }
             appoint(ctx, a.officeId.asString, a.scopeKind.asInt, a.scopeId.asInt, best.p.id.asInt); ctx.assignmentsLoaded = false; replaced += 1
         }
     }

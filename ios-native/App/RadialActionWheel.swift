@@ -160,6 +160,24 @@ private struct RadialWedgeShape: Shape {
     }
 }
 
+private struct RadialRimArcShape: Shape {
+    let startAngle: Angle
+    let endAngle: Angle
+    let radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.addArc(
+            center: CGPoint(x: rect.midX, y: rect.midY),
+            radius: radius,
+            startAngle: startAngle,
+            endAngle: endAngle,
+            clockwise: false
+        )
+        return p
+    }
+}
+
 struct RadialActionWheel: View {
     let actions: [RadialWheelAction]
     @Binding var open: Bool
@@ -185,11 +203,23 @@ struct RadialActionWheel: View {
         let stepRad = (Double.pi * 2.0) / Double(total)
         let midRadius = (innerRadius + outerRadius) * 0.52
 
+        let activeItem: RadialWheelAction? = activeIndex.flatMap { items.indices.contains($0) ? items[$0] : nil }
+        let activeAccent: Color = (activeItem?.accent == true) ? Theme.seal : Theme.teal
+        let hasSelection = activeItem != nil
+
         ZStack {
             Circle()
-                .fill(Theme.paper.opacity(0.01))
+                .fill(Theme.paper.opacity(0.008))
                 .frame(width: outerRadius * 2.02, height: outerRadius * 2.02)
-                .shadow(color: Theme.shadowLift, radius: 22, y: 10)
+                .shadow(color: Theme.shadowLift, radius: 20, y: 8)
+                .allowsHitTesting(false)
+
+            // 静态外圈极细淡金发丝基准轨（仅在展开时轻现，呼应金线卷首表盘秩序）
+            Circle()
+                .strokeBorder(Theme.goldRim.opacity(open ? (hasSelection ? 0.24 : 0.48) : 0), lineWidth: 0.75)
+                .frame(width: (outerRadius + 5.5) * 2, height: (outerRadius + 5.5) * 2)
+                .scaleEffect(open ? 1.0 : 0.78)
+                .animation(reduceMotion ? nil : Motion.radialBloom, value: open)
                 .allowsHitTesting(false)
 
             ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
@@ -197,24 +227,38 @@ struct RadialActionWheel: View {
                 let startAng = Angle.radians(centerRad - stepRad * 0.5)
                 let endAng = Angle.radians(centerRad + stepRad * 0.5)
                 let isSelected = (activeIndex == idx)
+                let wedgeAccent: Color = item.accent ? Theme.seal : Theme.teal
                 let wedge = RadialWedgeShape(
                     startAngle: startAng,
                     endAngle: endAng,
                     innerRadius: innerRadius,
                     outerRadius: outerRadius,
-                    gapPoints: 3.2
+                    gapPoints: 3.4
                 )
                 let lift: CGFloat = open ? (isSelected ? liftDistance : 0) : -14
-                let ox = CGFloat(cos(centerRad)) * lift + (isSelected ? pullOffset.width * 0.55 : 0)
-                let oy = CGFloat(sin(centerRad)) * lift + (isSelected ? pullOffset.height * 0.55 : 0)
+                let ox = CGFloat(cos(centerRad)) * lift + (isSelected ? pullOffset.width * 0.52 : 0)
+                let oy = CGFloat(sin(centerRad)) * lift + (isSelected ? pullOffset.height * 0.52 : 0)
                 let lx = CGFloat(cos(centerRad)) * midRadius
                 let ly = CGFloat(sin(centerRad)) * midRadius
-                let fgColor: Color = isSelected ? Theme.onAccent : (item.accent ? Theme.seal : Theme.ink)
-                let iconColor: Color = isSelected ? Theme.onAccent : (item.tint ?? (item.accent ? Theme.seal : Theme.ink))
+                let selectedFill: Color = item.accent ? Theme.seal : Theme.ink
+                let selectedFg: Color = item.accent ? Theme.onAccent : Theme.folioSurface
+                let fgColor: Color = isSelected ? selectedFg : (item.accent ? Theme.seal : Theme.ink)
+                let iconColor: Color = isSelected ? selectedFg : (item.tint ?? (item.accent ? Theme.seal : Theme.ink2))
 
                 ZStack {
                     if isSelected {
-                        wedge.fill(Theme.seal)
+                        wedge.fill(selectedFill)
+                        // 单扇区外缘亮弧（Obsidian Mist × aurora-radial-pie-menu 克制焦点语法）
+                        RadialRimArcShape(
+                            startAngle: Angle.radians(startAng.radians + 0.04),
+                            endAngle: Angle.radians(endAng.radians - 0.04),
+                            radius: outerRadius + 5.0
+                        )
+                        .stroke(
+                            wedgeAccent,
+                            style: StrokeStyle(lineWidth: 2.3, lineCap: .round)
+                        )
+                        .allowsHitTesting(false)
                     } else {
                         ZStack {
                             wedge.fill(.ultraThinMaterial)
@@ -222,14 +266,14 @@ struct RadialActionWheel: View {
                         }
                     }
                     wedge.stroke(
-                        isSelected ? Theme.onAccent.opacity(0.28) : Theme.cloudGlassStroke,
-                        lineWidth: isSelected ? 0.9 : 0.6
+                        isSelected ? wedgeAccent.opacity(0.45) : Theme.cloudGlassStroke,
+                        lineWidth: isSelected ? 0.95 : 0.7
                     )
 
                     VStack(spacing: 4) {
                         PhosphorIcon(
                             glyph: item.glyph,
-                            size: isSelected ? 20 : 18,
+                            size: isSelected ? 20 : 17.5,
                             weight: (isSelected || item.accent) ? .fill : .light
                         )
                         .foregroundStyle(iconColor)
@@ -253,43 +297,59 @@ struct RadialActionWheel: View {
                     }
                 }
                 .offset(x: ox, y: oy)
-                .scaleEffect(open ? (isSelected ? 1.03 : 1.0) : 0.72)
-                .opacity(open ? 1.0 : 0.0)
+                .scaleEffect(open ? (isSelected ? 1.03 : (hasSelection ? 0.985 : 1.0)) : 0.72)
+                .opacity(open ? (isSelected || !hasSelection ? 1.0 : 0.72) : 0.0)
                 .animation(
                     reduceMotion ? nil : (open ? Motion.radialBloom.delay(Double(idx) * 0.010) : Motion.popupClose),
                     value: open
                 )
-                .animation(reduceMotion ? nil : Motion.snappyPress, value: isSelected)
+                .animation(reduceMotion ? nil : Motion.snappyPress, value: activeIndex)
                 .accessibilityLabel(item.title)
+            }
+
+            // 沿指尖连续方位滑移的外弧端头微光点（拖选锁定扇区时即时响应）
+            if open, hasSelection {
+                let dotR = outerRadius + liftDistance + 5.0
+                Circle()
+                    .fill(activeAccent)
+                    .frame(width: 5.2, height: 5.2)
+                    .overlay(Circle().stroke(Theme.folioSurface.opacity(0.85), lineWidth: 1.0))
+                    .offset(
+                        x: CGFloat(cos(pointerAngle)) * dotR + pullOffset.width * 0.52,
+                        y: CGFloat(sin(pointerAngle)) * dotR + pullOffset.height * 0.52
+                    )
+                    .allowsHitTesting(false)
             }
 
             ZStack {
                 Circle()
                     .fill(.ultraThinMaterial)
                 Circle()
-                    .fill(Theme.folioSurface.opacity(0.92))
+                    .fill(Theme.folioSurface.opacity(0.95))
                 Circle()
-                    .strokeBorder(activeIndex != nil ? Theme.seal.opacity(0.45) : Theme.cloudGlassStroke, lineWidth: 0.7)
+                    .strokeBorder(hasSelection ? activeAccent.opacity(0.68) : Theme.cloudGlassStroke, lineWidth: 0.85)
+                Circle()
+                    .strokeBorder(Theme.goldRim.opacity(0.62), lineWidth: 0.75)
+                    .frame(width: 66, height: 66)
 
                 ForEach(0..<total, id: \.self) { idx in
                     let ang = -Double.pi / 2.0 + Double(idx) * stepRad
                     let lit = (activeIndex == idx)
                     Circle()
-                        .fill(lit ? Theme.seal : Theme.inkSoft.opacity(0.32))
-                        .frame(width: lit ? 4.2 : 2.2, height: lit ? 4.2 : 2.2)
-                        .offset(x: CGFloat(cos(ang)) * 31, y: CGFloat(sin(ang)) * 31)
+                        .fill(lit ? activeAccent : Theme.goldRim.opacity(0.55))
+                        .frame(width: lit ? 4.2 : 2.1, height: lit ? 4.2 : 2.1)
+                        .offset(x: CGFloat(cos(ang)) * 29.5, y: CGFloat(sin(ang)) * 29.5)
                 }
 
                 if pointerStrength > 0.20 {
-                    let len: CGFloat = 14 + pointerStrength * 22
+                    let len: CGFloat = 14 + pointerStrength * 21
+                    let tipX = 37 + CGFloat(cos(pointerAngle)) * len
+                    let tipY = 37 + CGFloat(sin(pointerAngle)) * len
                     Path { p in
                         p.move(to: CGPoint(x: 37, y: 37))
-                        p.addLine(to: CGPoint(
-                            x: 37 + CGFloat(cos(pointerAngle)) * len,
-                            y: 37 + CGFloat(sin(pointerAngle)) * len
-                        ))
+                        p.addLine(to: CGPoint(x: tipX, y: tipY))
                     }
-                    .stroke(Theme.seal.opacity(0.85), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                    .stroke(activeAccent.opacity(0.9), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
                     .frame(width: 74, height: 74)
                     .allowsHitTesting(false)
                 }
@@ -459,20 +519,30 @@ struct MapRadialQuickOverlay: View {
                     }
                     .animation(reduceMotion ? nil : Motion.fade, value: open)
 
+                let pillRim: Color = activeAction.map { $0.accent ? Theme.seal.opacity(0.62) : Theme.teal.opacity(0.75) } ?? Theme.goldRim.opacity(0.68)
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(activeAction != nil ? Theme.seal : ownerColor)
-                        .frame(width: 6.5, height: 6.5)
-                    Text(previewTitle)
-                        .font(Theme.label)
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
+                        .fill(activeAction.map { $0.accent ? Theme.seal : Theme.teal } ?? ownerColor)
+                        .frame(width: 6.0, height: 6.0)
+                    if let act = activeAction {
+                        (Text(act.title).foregroundStyle(act.accent ? Theme.seal : Theme.tealInk)
+                         + Text(" · \(act.detail)").foregroundStyle(Theme.ink2))
+                            .font(Theme.label)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                    } else {
+                        Text(previewTitle)
+                            .font(Theme.label)
+                            .foregroundStyle(Theme.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .frame(height: 36)
                 .glass(Capsule(style: .continuous))
-                .position(x: center.x, y: max(68, center.y - 152))
+                .overlay(Capsule(style: .continuous).strokeBorder(pillRim, lineWidth: 0.85).allowsHitTesting(false))
+                .position(x: center.x, y: max(68, center.y - 154))
                 .opacity(open ? 1.0 : 0.0)
                 .scaleEffect(open ? 1.0 : 0.92)
                 .animation(reduceMotion ? nil : Motion.snappyPress, value: tracker.activeIndex)

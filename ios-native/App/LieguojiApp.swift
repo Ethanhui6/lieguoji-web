@@ -42,6 +42,58 @@ import LieguojiCore
             RootView()
                 .font(Theme.body)
                 .preferredColorScheme(mode.colorScheme)
+                .overlay {
+                    AppearanceInkRippleOverlay(triggerKey: appearanceRaw)
+                }
+        }
+    }
+}
+
+/// 轻量化 120Hz 墨滴金环昼夜切换涟漪（零离屏模糊与截图开销，兼容无障碍降动效）。
+private struct AppearanceInkRippleOverlay: View {
+    let triggerKey: String
+    @State private var active = false
+    @State private var progress: CGFloat = 0
+    @State private var rippleGen = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if active {
+                GeometryReader { geo in
+                    let maxDiameter = hypot(geo.size.width, geo.size.height) * 1.35
+                    let d = max(24, maxDiameter * progress)
+                    let fade = max(0, 1.0 - progress)
+                    ZStack {
+                        Theme.paper
+                            .opacity(fade * 0.24)
+                            .ignoresSafeArea()
+                        Circle()
+                            .strokeBorder(Theme.goldRim.opacity(fade * 0.78), lineWidth: 1.4)
+                            .frame(width: d, height: d)
+                        Circle()
+                            .strokeBorder(Theme.teal.opacity(fade * 0.42), lineWidth: 0.9)
+                            .frame(width: d * 0.86, height: d * 0.86)
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            }
+        }
+        .onChange(of: triggerKey) { _, _ in
+            guard !reduceMotion else { return }
+            rippleGen &+= 1
+            let gen = rippleGen
+            progress = 0
+            active = true
+            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.48)) {
+                progress = 1.0
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                if rippleGen == gen { active = false }
+            }
         }
     }
 }
@@ -277,17 +329,34 @@ struct SecondaryLabel: View {
     }
 }
 
-extension View {
-    /// UI 3.0 苹果原生光学磨砂悬浮舱（A 暖宣刊本 / B 青岩御图自适应，单道 0.55pt 细边，零叠框）。
-    func glass<S: InsettableShape>(_ shape: S) -> some View {
-        background {
-            ZStack {
-                shape.fill(.ultraThinMaterial)
-                shape.fill(Theme.cloudGlass)
+private struct ObsidianMistGlassModifier<S: InsettableShape>: ViewModifier {
+    let shape: S
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let rim = LinearGradient(
+            colors: colorScheme == .dark
+                ? [Theme.glassHighlight, Theme.cloudGlassStroke.opacity(0.45), Theme.cloudGlassStroke.opacity(0.8)]
+                : [Theme.glassHighlight, Theme.cloudGlassStroke],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        content
+            .background {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(Theme.cloudGlass)
+                }
+                .shadow(color: Theme.shadowLift, radius: colorScheme == .dark ? 0 : 10, y: colorScheme == .dark ? 0 : 3)
             }
-            .shadow(color: Theme.shadowLift, radius: 10, y: 3)
-        }
-        .overlay(shape.strokeBorder(Theme.cloudGlassStroke, lineWidth: 0.55).allowsHitTesting(false))
+            .overlay(shape.strokeBorder(rim, lineWidth: colorScheme == .dark ? 0.9 : 0.75).allowsHitTesting(false))
+    }
+}
+
+extension View {
+    /// UI 3.1 悬浮光学玻璃舱（浅色 Gilt Frontispiece 素霜微影 / 深色 Obsidian Mist 零脏影 1pt 高光描边）。
+    func glass<S: InsettableShape>(_ shape: S) -> some View {
+        modifier(ObsidianMistGlassModifier(shape: shape))
     }
 }
 
@@ -568,7 +637,7 @@ struct SheetHeader: View {
             .padding(.bottom, 14)
             Rectangle()
                 .fill(Theme.hairline)
-                .frame(height: 0.55)
+                .frame(height: 0.85)
                 .padding(.horizontal, Theme.Layout.sectionInset)
         }
     }
@@ -602,10 +671,10 @@ struct Group2: View {
         }
         .background(Theme.folioSurface, in: shape)
         .overlay(
-            shape.strokeBorder(Theme.folioBorder, lineWidth: 0.55)
+            shape.strokeBorder(Theme.folioBorder, lineWidth: 0.9)
                 .allowsHitTesting(false)
         )
-        .shadow(color: Theme.shadowSoft, radius: 4, y: 1.5)
+        .shadow(color: Theme.shadowSoft, radius: 8, y: 3)
     }
 }
 

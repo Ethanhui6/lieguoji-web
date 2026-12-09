@@ -25,21 +25,177 @@ struct FolioCard<Content: View>: View {
             .clipShape(shape)
             .overlay(
                 shape.strokeBorder(
-                    accent != nil ? accent!.opacity(0.24) : Theme.folioBorder,
-                    lineWidth: 0.6
+                    accent != nil ? accent!.opacity(0.45) : Theme.folioBorder,
+                    lineWidth: 0.9
                 )
                 .allowsHitTesting(false)
             )
-            .shadow(color: Theme.shadowSoft, radius: 5, y: 2)
+            .shadow(color: Theme.shadowSoft, radius: 10, y: 4)
     }
 }
 
-// MARK: - L1 云绢悬浮浮岛（CloudFloatingDeck）
+// MARK: - 金线卷首山河盾徽（FrontispieceShieldEmblem，1pt 纯淡金线描，绝不填色、绝不投影）
+
+struct FrontispieceShieldEmblem: View {
+    var width: CGFloat = 76
+    var height: CGFloat = 104
+    var mini: Bool = false
+
+    private static func shieldPath(in rect: CGRect, inset: CGFloat = 0) -> Path {
+        let r = rect.insetBy(dx: inset, dy: inset)
+        let shoulderY = r.minY + r.height * (112.0 / 150.0)
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: shoulderY))
+        p.addLine(to: CGPoint(x: r.midX, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX, y: shoulderY))
+        p.closeSubpath()
+        return p
+    }
+
+    var body: some View {
+        let strokeW: CGFloat = height <= 68 ? 0.8 : 1.0
+        Canvas { ctx, size in
+            let bounds = CGRect(origin: .zero, size: size).insetBy(dx: strokeW, dy: strokeW)
+            let outer = Self.shieldPath(in: bounds)
+            let gold = GraphicsContext.Shading.color(Theme.goldRim)
+            let goldFine = GraphicsContext.Shading.color(Theme.goldRim.opacity(0.68))
+
+            ctx.drawLayer { layer in
+                layer.clip(to: outer)
+                if mini {
+                    let inner = Self.shieldPath(in: bounds, inset: 3.2)
+                    layer.stroke(inner, with: goldFine, lineWidth: 0.7)
+                    let midY = bounds.minY + bounds.height * 0.56
+                    var peak = Path()
+                    peak.move(to: CGPoint(x: bounds.minX + 4, y: midY))
+                    peak.addLine(to: CGPoint(x: bounds.midX, y: bounds.minY + bounds.height * 0.30))
+                    peak.addLine(to: CGPoint(x: bounds.maxX - 4, y: midY))
+                    layer.stroke(peak, with: gold, lineWidth: 0.8)
+                    return
+                }
+
+                // 13 道卷首隐日细芒（居中略低于中线，向盾顶扇形放射）
+                let sun = CGPoint(x: bounds.midX, y: bounds.minY + bounds.height * 0.54)
+                let rayLen = max(bounds.width, bounds.height) * 0.92
+                var rays = Path()
+                for i in 0..<13 {
+                    let t = Double(i) / 12.0
+                    let ang = -Double.pi * 0.94 + t * Double.pi * 0.88
+                    rays.move(to: sun)
+                    rays.addLine(to: CGPoint(
+                        x: sun.x + CGFloat(cos(ang)) * rayLen,
+                        y: sun.y + CGFloat(sin(ang)) * rayLen
+                    ))
+                }
+                layer.stroke(rays, with: goldFine, style: StrokeStyle(lineWidth: 0.65, lineCap: .round))
+
+                // 远近双叠古舆山脊（以微淡纸面遮去山后放射线，保持纯线雕通透感）
+                let shoreY = bounds.minY + bounds.height * 0.59
+                var farRidge = Path()
+                farRidge.move(to: CGPoint(x: bounds.minX - 2, y: shoreY))
+                farRidge.addLine(to: CGPoint(x: bounds.minX + bounds.width * 0.24, y: bounds.minY + bounds.height * 0.42))
+                farRidge.addLine(to: CGPoint(x: bounds.minX + bounds.width * 0.44, y: bounds.minY + bounds.height * 0.50))
+                farRidge.addLine(to: CGPoint(x: bounds.minX + bounds.width * 0.68, y: bounds.minY + bounds.height * 0.37))
+                farRidge.addLine(to: CGPoint(x: bounds.maxX + 2, y: shoreY))
+                farRidge.closeSubpath()
+                layer.fill(farRidge, with: .color(Theme.paper))
+                layer.stroke(farRidge, with: gold, style: StrokeStyle(lineWidth: strokeW * 0.88, lineJoin: .round))
+
+                var nearPeak = Path()
+                nearPeak.move(to: CGPoint(x: bounds.minX + bounds.width * 0.14, y: shoreY))
+                nearPeak.addLine(to: CGPoint(x: bounds.midX, y: bounds.minY + bounds.height * 0.33))
+                nearPeak.addLine(to: CGPoint(x: bounds.minX + bounds.width * 0.86, y: shoreY))
+                nearPeak.closeSubpath()
+                layer.fill(nearPeak, with: .color(Theme.paper))
+                layer.stroke(nearPeak, with: gold, style: StrokeStyle(lineWidth: strokeW, lineJoin: .round))
+
+                var spine = Path()
+                spine.move(to: CGPoint(x: bounds.midX, y: bounds.minY + bounds.height * 0.33))
+                spine.addLine(to: CGPoint(x: bounds.midX - bounds.width * 0.04, y: shoreY))
+                layer.stroke(spine, with: goldFine, lineWidth: 0.7)
+
+                // 盾底江海错列细波（致敬 Gilt Frontispiece 盾底水纹）
+                var waterFill = Path()
+                waterFill.addRect(CGRect(x: bounds.minX - 2, y: shoreY, width: bounds.width + 4, height: bounds.maxY - shoreY + 2))
+                layer.fill(waterFill, with: .color(Theme.paper))
+
+                var waves = Path()
+                waves.move(to: CGPoint(x: bounds.minX, y: shoreY))
+                waves.addQuadCurve(
+                    to: CGPoint(x: bounds.maxX, y: shoreY),
+                    control: CGPoint(x: bounds.midX, y: shoreY - 2.2)
+                )
+                let rowStep = bounds.height * 0.056
+                let segW = bounds.width / 6.0
+                for row in 1...6 {
+                    let y = shoreY + CGFloat(row) * rowStep
+                    let shift: CGFloat = (row % 2 == 0) ? segW * 0.5 : 0
+                    var x = bounds.minX - segW + shift
+                    waves.move(to: CGPoint(x: x, y: y))
+                    while x < bounds.maxX + segW {
+                        waves.addLine(to: CGPoint(x: x + segW * 0.5, y: y - 1.9))
+                        waves.addLine(to: CGPoint(x: x + segW, y: y))
+                        x += segW
+                    }
+                }
+                layer.stroke(waves, with: goldFine, style: StrokeStyle(lineWidth: 0.72, lineCap: .round, lineJoin: .round))
+            }
+
+            ctx.stroke(outer, with: gold, style: StrokeStyle(lineWidth: strokeW, lineJoin: .miter))
+        }
+        .frame(width: width, height: height)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - 1pt 淡金空心重点卡（GiltOutlinedCard：每屏至多一处，零填充零投影）
+
+struct GiltOutlinedCard<Content: View>: View {
+    var padding: CGFloat = 18
+    private let content: Content
+
+    init(padding: CGFloat = 18, @ViewBuilder content: () -> Content) {
+        self.padding = padding
+        self.content = content()
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(shape.strokeBorder(Theme.goldRim, lineWidth: 1.0).allowsHitTesting(false))
+    }
+}
+
+// MARK: - 刊印刻线进度条（GiltRuledProgress：1pt 轨道 + 2pt 深哑金/青色细线）
+
+struct GiltRuledProgress: View {
+    let progress: Double
+    var tint: Color = Theme.goldDeep
+
+    var body: some View {
+        let clamped = min(1.0, max(0.0, progress))
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Rectangle().fill(Theme.hairline).frame(height: 1.0)
+                Rectangle().fill(tint).frame(width: geo.size.width * clamped, height: 2.0)
+            }
+            .frame(maxHeight: .infinity, alignment: .center)
+        }
+        .frame(height: 4)
+    }
+}
+
+// MARK: - L1 云绢悬浮浮岛（CloudFloatingDeck：浅色清透纸霜 ↔ 深色 Obsidian Mist 零脏影高光描边）
 
 struct CloudFloatingDeck<Content: View>: View {
     var cornerRadius: CGFloat = Theme.Control.cornerDeck
     var padding: CGFloat = 12
     private let content: Content
+    @Environment(\.colorScheme) private var colorScheme
 
     init(cornerRadius: CGFloat = Theme.Control.cornerDeck, padding: CGFloat = 12, @ViewBuilder content: () -> Content) {
         self.cornerRadius = cornerRadius
@@ -49,6 +205,13 @@ struct CloudFloatingDeck<Content: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let rimGradient = LinearGradient(
+            colors: colorScheme == .dark
+                ? [Theme.glassHighlight, Theme.cloudGlassStroke.opacity(0.42), Theme.cloudGlassStroke.opacity(0.75)]
+                : [Theme.glassHighlight, Theme.cloudGlassStroke],
+            startPoint: .top,
+            endPoint: .bottom
+        )
         content
             .padding(padding)
             .background {
@@ -58,10 +221,10 @@ struct CloudFloatingDeck<Content: View>: View {
                 }
             }
             .overlay(
-                shape.strokeBorder(Theme.cloudGlassStroke, lineWidth: 0.6)
+                shape.strokeBorder(rimGradient, lineWidth: colorScheme == .dark ? 0.95 : 0.8)
                     .allowsHitTesting(false)
             )
-            .shadow(color: Theme.shadowLift, radius: 18, y: 8)
+            .shadow(color: Theme.shadowLift, radius: colorScheme == .dark ? 0 : 18, y: colorScheme == .dark ? 0 : 8)
     }
 }
 
@@ -114,18 +277,17 @@ struct AtlasSegmentBar<T: Hashable>: View {
                                     .font(Theme.numeral(10.8))
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1)
-                                    .background(active ? Theme.onAccent.opacity(0.22) : Theme.sealWash, in: Capsule())
+                                    .background(active ? Theme.folioSurface.opacity(0.20) : Theme.mark, in: Capsule())
                             }
                         }
-                        .foregroundStyle(active ? Theme.onAccent : Theme.ink2)
+                        .foregroundStyle(active ? Theme.folioSurface : Theme.ink2)
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: 44)
                         .padding(.horizontal, 8)
                         .background {
                             if active {
                                 RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                                    .fill(Theme.seal)
-                                    .shadow(color: Theme.shadowSoft, radius: 3, y: 1)
+                                    .fill(Theme.ink)
                                     .matchedGeometryEffect(id: "atlas-seg-thumb", in: thumbNS)
                             }
                         }
@@ -135,11 +297,11 @@ struct AtlasSegmentBar<T: Hashable>: View {
                 }
             }
             .padding(4)
-            // 严格同心圆角：内滑块 12pt + 槽内距 4pt = 外槽 16pt
+            // 严格同心圆角：内滑块 6pt + 槽内距 4pt = 外槽 10pt
             .background(Theme.wash, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl + 4, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.Control.cornerControl + 4, style: .continuous)
-                    .strokeBorder(Theme.hairline, lineWidth: 0.55)
+                    .strokeBorder(Theme.hairline, lineWidth: 0.85)
             )
         } else {
             VStack(spacing: 0) {
@@ -165,13 +327,13 @@ struct AtlasSegmentBar<T: Hashable>: View {
                                                 .tracking(0.8)
                                                 .lineLimit(1)
                                         }
-                                        .foregroundStyle(active ? Theme.seal : Theme.ink2)
+                                        .foregroundStyle(active ? Theme.tealInk : Theme.ink2)
                                         ZStack {
-                                            Color.clear.frame(height: 2.2)
+                                            Color.clear.frame(height: 2.0)
                                             if active {
-                                                Capsule()
-                                                    .fill(Theme.cinnabarGradient)
-                                                    .frame(height: 2.2)
+                                                Rectangle()
+                                                    .fill(Theme.teal)
+                                                    .frame(height: 2.0)
                                                     .matchedGeometryEffect(id: "atlas-ribbon-thumb", in: thumbNS)
                                             }
                                         }
@@ -279,11 +441,13 @@ struct FolioActionTile: View {
     let action: () -> Void
 
     var body: some View {
-        let accentColor = destructive ? Theme.seal : (active ? Theme.seal : tint)
+        let accentColor = destructive ? Theme.seal : (active ? Theme.ink : tint)
         let fillColor: Color = destructive
             ? Theme.sealWash
-            : (active ? Theme.sealWash : Theme.folioSurface)
-        let strokeColor: Color = (destructive || active) ? Theme.seal.opacity(0.35) : Theme.folioBorder
+            : (active ? Theme.mark : Theme.folioSurface)
+        let strokeColor: Color = destructive
+            ? Theme.seal.opacity(0.45)
+            : (active ? Theme.goldRim : Theme.folioBorder)
         Button {
             GameFeel.shared.tap()
             action()

@@ -23,9 +23,9 @@ struct MemorialPaper: View {
         format.scale = 1
         format.opaque = true
         return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
-            UIColor(red: 0.961, green: 0.945, blue: 0.910, alpha: 1.0).setFill()
+            UIColor(red: 0.973, green: 0.973, blue: 0.965, alpha: 1.0).setFill()
             ctx.fill(rect)
-            parchment.draw(in: rect, blendMode: .multiply, alpha: 0.11)
+            parchment.draw(in: rect, blendMode: .multiply, alpha: 0.05)
         }
     }()
     var body: some View {
@@ -33,16 +33,16 @@ struct MemorialPaper: View {
             .overlay {
                 if colorScheme == .dark {
                     RadialGradient(
-                        colors: [Theme.glassHighlight.opacity(0.42), Color.clear],
-                        center: .top,
-                        startRadius: 20,
-                        endRadius: 520
+                        colors: [Theme.obsidianMistEdge, Color.clear],
+                        center: UnitPoint(x: 0.5, y: 0.0),
+                        startRadius: 16,
+                        endRadius: 560
                     )
                     .allowsHitTesting(false)
                 } else if let t = Self.grainTexture {
                     Image(uiImage: t)
                         .resizable(resizingMode: .tile)
-                        .opacity(0.55)
+                        .opacity(0.28)
                         .allowsHitTesting(false)
                 }
             }

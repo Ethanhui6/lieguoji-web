@@ -58,7 +58,7 @@ struct SplashView: View {
                         .frame(height: 138)
                         .offset(y: exiting ? 14 : (horizonShown ? 0 : 14))
                     LayeredRidgeShape(phase: 2.1, amp1: 0.20, amp2: 0.09, baseline: 0.44, strokeOnly: true)
-                        .stroke(Theme.ink.opacity(0.10), lineWidth: 0.6)
+                        .stroke(Theme.goldRim.opacity(0.46), lineWidth: 0.75)
                         .frame(height: 138)
                         .offset(y: exiting ? 14 : (horizonShown ? 0 : 14))
                     LayeredRidgeShape(phase: 4.0, amp1: 0.16, amp2: 0.07, baseline: 0.36)
@@ -70,47 +70,54 @@ struct SplashView: View {
             }
             .ignoresSafeArea()
 
-            HStack(alignment: .top, spacing: 20) {
-                VStack(spacing: 6) {
-                    ForEach(0..<3, id: \.self) { i in
-                        let p: CGFloat = reduceMotion ? 1.0 : glyphProgress[i]
-                        Text(Self.title[i])
-                            .font(Theme.kai(66))
-                            .foregroundStyle(Theme.ink)
-                            .modifier(FeatheredInkReveal(progress: p))
-                            .scaleEffect(1.0 + (1.0 - p) * 0.07)
-                            .offset(y: (1.0 - p) * 8.0)
+            VStack(spacing: 26) {
+                FrontispieceShieldEmblem(width: 58, height: 78)
+                    .opacity(horizonShown || reduceMotion ? 1.0 : 0.0)
+                    .scaleEffect(horizonShown || reduceMotion ? 1.0 : 0.94)
+                    .offset(y: horizonShown || reduceMotion ? 0 : 6)
+
+                HStack(alignment: .top, spacing: 20) {
+                    VStack(spacing: 6) {
+                        ForEach(0..<3, id: \.self) { i in
+                            let p: CGFloat = reduceMotion ? 1.0 : glyphProgress[i]
+                            Text(Self.title[i])
+                                .font(Theme.kai(64))
+                                .foregroundStyle(Theme.ink)
+                                .modifier(FeatheredInkReveal(progress: p))
+                                .scaleEffect(1.0 + (1.0 - p) * 0.07)
+                                .offset(y: (1.0 - p) * 8.0)
+                        }
                     }
-                }
 
-                Rectangle()
-                    .fill(Theme.line)
-                    .frame(width: 0.6, height: 192)
-                    .modifier(FeatheredInkReveal(progress: reduceMotion ? 1.0 : ruleProgress))
+                    Rectangle()
+                        .fill(Theme.goldRim)
+                        .frame(width: 0.85, height: 186)
+                        .modifier(FeatheredInkReveal(progress: reduceMotion ? 1.0 : ruleProgress))
+                        .padding(.top, 14)
+
+                    VStack(spacing: 16) {
+                        SealMark(size: 35)
+                            .rotationEffect(.degrees(stamped || reduceMotion ? -3.5 : -9.0))
+                            .scaleEffect(stamped || reduceMotion ? 1.0 : 1.24)
+                            .opacity(stamped || reduceMotion ? 1.0 : 0.0)
+                        VerticalText("山河万象", size: 13.5)
+                            .foregroundStyle(Theme.ink2)
+                            .opacity(mottoShown || reduceMotion ? 1.0 : 0.0)
+                            .offset(y: mottoShown || reduceMotion ? 0 : 5)
+                    }
                     .padding(.top, 14)
-
-                VStack(spacing: 16) {
-                    SealMark(size: 36)
-                        .rotationEffect(.degrees(stamped || reduceMotion ? -3.5 : -9.0))
-                        .scaleEffect(stamped || reduceMotion ? 1.0 : 1.24)
-                        .opacity(stamped || reduceMotion ? 1.0 : 0.0)
-                    VerticalText("山河万象", size: 13.5)
-                        .foregroundStyle(Theme.ink2)
-                        .opacity(mottoShown || reduceMotion ? 1.0 : 0.0)
-                        .offset(y: mottoShown || reduceMotion ? 0 : 5)
                 }
-                .padding(.top, 14)
             }
-            .offset(y: -36)
+            .offset(y: -26)
             .scaleEffect(exiting ? 1.035 : 1.0)
             .opacity(exiting ? 0 : 1)
 
             VStack {
                 Spacer()
-                Text("轻触开卷")
+                Text("轻触开卷 ›")
                     .font(Theme.caption)
-                    .tracking(2.4)
-                    .foregroundStyle(Theme.inkSoft)
+                    .tracking(2.6)
+                    .foregroundStyle(Theme.goldDeep)
                     .opacity(canSkipHint && !exiting ? 1 : 0)
                     .padding(.bottom, 38)
             }
@@ -363,13 +370,13 @@ struct TitleView: View {
                 }
                 .padding(.leading, 22).padding(.top, 14)
                 Spacer()
-                CloudFloatingDeck(cornerRadius: 22, padding: 14) {
+                CloudFloatingDeck(cornerRadius: Theme.Control.cornerDeck, padding: 14) {
                     VStack(spacing: 11) {
                         HotpatchSyncBanner(platform: platform, hotPack: hotPack)
-                        HStack(spacing: 8) {
-                            Rectangle().fill(Theme.goldRim.opacity(0.55)).frame(width: 24, height: 0.75)
-                            Text("山河万象 · 列国兴衰").font(Theme.caption).tracking(5).foregroundStyle(Theme.gold)
-                            Rectangle().fill(Theme.goldRim.opacity(0.55)).frame(width: 24, height: 0.75)
+                        HStack(spacing: 10) {
+                            Rectangle().fill(Theme.goldRim).frame(width: 26, height: 0.85)
+                            Text("山河万象 · 列国兴衰").font(Theme.caption).tracking(4.5).foregroundStyle(Theme.goldDeep)
+                            Rectangle().fill(Theme.goldRim).frame(width: 26, height: 0.85)
                         }
                         .atlasReveal(shown, index: 0)
 
@@ -402,11 +409,11 @@ struct TitleView: View {
                                 initialCreateMode = .historical
                                 creating = true
                             }
-                            FolioActionTile(title: "自建副本", subtitle: "绘界与编辑", glyph: .brush, tint: Theme.gold) {
+                            FolioActionTile(title: "自建副本", subtitle: "绘界与编辑", glyph: .brush, tint: Theme.goldDeep) {
                                 initialCreateMode = .workshop
                                 creating = true
                             }
-                            FolioActionTile(title: "外部舆图", subtitle: "PNG · SVG", glyph: .fileArrowDown, tint: Theme.jade) {
+                            FolioActionTile(title: "外部舆图", subtitle: "PNG · SVG", glyph: .fileArrowDown, tint: Theme.tealInk) {
                                 directMapChartOpen = true
                             }
                         }

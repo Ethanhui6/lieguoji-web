@@ -921,7 +921,7 @@ struct ComputeRouteSheet: View {
                 } label: {
                     Text(isBusy ? "连接中…" : "切换此线")
                         .font(Theme.caption)
-                        .foregroundStyle((switchingId != nil && !isBusy) ? Theme.ink2 : Theme.paperLight)
+                        .foregroundStyle((switchingId != nil && !isBusy) ? Theme.ink2 : Theme.onAccent)
                         .lineLimit(1)
                         .frame(width: 72, height: 34)
                         .background(

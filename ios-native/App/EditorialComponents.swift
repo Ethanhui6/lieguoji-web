@@ -2,18 +2,28 @@ import SwiftUI
 
 /// 新中式极简古籍编辑风核心组件库（全部采用非泛型独立结构体，零卡片套娃、零廉价特效、高留白呼吸感）。
 
-/// 1px 淡墨分割线（rgba(44, 36, 30, 0.12)）。
+/// 1pt 刊印分割线（默认 `#E3E2DD` / `#2C2D2E`，`gilt: true` 使用 `#C8BB93` 淡金细线）。
 struct EditorialDivider: View {
     var inset: CGFloat = 0
+    var gilt: Bool = false
     var body: some View {
         Rectangle()
-            .fill(Theme.hairline)
-            .frame(height: 0.75)
+            .fill(gilt ? Theme.goldRim : Theme.hairline)
+            .frame(height: 0.85)
             .padding(.horizontal, inset)
     }
 }
 
-/// 古典清秀数值混排（回归旧版 TW-Kai 等高数字 + 等宽防抖）：数字清晰端正，汉字单位基线自然齐平。
+extension View {
+    /// Gilt Frontispiece 淡金荧光底晕（`#F3ECD3` / `#3A3524`），用于单字重楷体下的克制关键词强调。
+    func giltMarkHighlight(active: Bool = true) -> some View {
+        padding(.horizontal, active ? 3 : 0)
+            .padding(.vertical, active ? 0.5 : 0)
+            .background(active ? Theme.mark : Color.clear, in: RoundedRectangle(cornerRadius: 2, style: .continuous))
+    }
+}
+
+/// 古典刊印数值混排（v39.2.8）：主数字满字阶端正呈现，单位后缀（万/亿/石/人/日/年/% 等）自动收束至 ~62% 字阶、次墨色同基线对齐，显著提升全楷紧凑 HUD 的扫读效率。
 struct EditorialValueText: View {
     let raw: String
     var size: CGFloat = 20
@@ -27,6 +37,7 @@ struct EditorialValueText: View {
 
     var body: some View {
         let parts = Self.splitSegments(raw)
+        let unitSize = max(10.8, size <= 14 ? size * 0.72 : size * 0.60)
         HStack(alignment: .firstTextBaseline, spacing: 1.5) {
             ForEach(Array(parts.enumerated()), id: \.offset) { _, seg in
                 if seg.isNum {
@@ -34,8 +45,8 @@ struct EditorialValueText: View {
                         .foregroundStyle(color)
                 } else {
                     Text(seg.text)
-                        .font(Theme.sans(max(11.5, size * 0.74), weight: .regular))
-                        .foregroundStyle(color == Theme.seal ? Theme.seal : Theme.ink2)
+                        .font(Theme.sans(unitSize, weight: .regular))
+                        .foregroundStyle(color == Theme.seal ? Theme.seal.opacity(0.84) : Theme.ink2)
                 }
             }
         }
@@ -68,7 +79,7 @@ struct EditorialValueText: View {
         var cur = ""
         var curNum: Bool? = nil
         func isNumChar(_ c: Character) -> Bool {
-            c.isASCII && (c.isNumber || "+-−.%×,/:".contains(c))
+            c.isASCII && (c.isNumber || "+-−.,/:".contains(c))
         }
         for ch in s {
             let num = isNumChar(ch)
@@ -132,8 +143,8 @@ struct EditorialTactileButton: View {
     let action: () -> Void
 
     var body: some View {
-        let fg: Color = solid ? Theme.paperLight : (accent ? Theme.seal : Theme.ink)
-        let stroke: Color = solid ? Color.clear : (accent ? Theme.seal.opacity(0.34) : Theme.line.opacity(0.75))
+        let fg: Color = solid ? Theme.onAccent : (accent ? Theme.seal : Theme.ink)
+        let stroke: Color = solid ? Color.clear : (accent ? Theme.seal.opacity(0.42) : Theme.line)
         Button {
             GameFeel.shared.tap()
             action()

@@ -547,7 +547,7 @@ struct GameTransportPill: View {
                             RoundedRectangle(cornerRadius: 0.8)
                                 .fill(
                                     isUltra
-                                        ? (lit ? Theme.paperLight : Theme.paperLight.opacity(0.30))
+                                        ? (lit ? Theme.onAccent : Theme.onAccent.opacity(0.30))
                                         : (lit ? (clock.playing ? Theme.seal : Theme.ink2.opacity(0.68)) : Theme.ink.opacity(0.16))
                                 )
                                 .frame(width: 4.0, height: 2.0)

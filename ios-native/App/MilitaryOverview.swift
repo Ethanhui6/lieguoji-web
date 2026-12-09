@@ -125,7 +125,7 @@ struct MilitaryOverview: View {
                                             )
                                         Text(MapLayers.stateLabel(meta.name, full: false))
                                             .font(Theme.caption)
-                                            .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                            .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                             .lineLimit(1)
                                     }
                                     .padding(.horizontal, 10)
@@ -600,14 +600,14 @@ private struct MilitaryDoctrineQuickCard: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(sp.shortTag)
                                     .font(Theme.serif(threeCol ? 12.6 : 13))
-                                    .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                    .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.76)
                                 Text(threeCol
                                      ? "×\(String(format: "%.2f", sp.marchSpeedMult)) 攻+\(Int(sp.attackBonusPct))%"
                                      : "速×\(String(format: "%.2f", sp.marchSpeedMult)) · 攻+\(Int(sp.attackBonusPct))%")
                                     .font(Theme.numeral(threeCol ? 10.2 : 10.8))
-                                    .foregroundStyle(on ? Theme.paperLight.opacity(0.90) : Theme.ink2)
+                                    .foregroundStyle(on ? Theme.onAccent.opacity(0.90) : Theme.ink2)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.74)
                             }

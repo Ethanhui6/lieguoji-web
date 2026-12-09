@@ -643,26 +643,27 @@ struct HeroAction: View {
     var primary = true
     var body: some View {
         HStack(spacing: 14) {
-            InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: 21, weight: 1.7, filled: false)
-                .foregroundStyle(primary ? Theme.paperLight : Theme.seal)
-            .frame(width: 40, height: 40)
-            .background(primary ? Theme.paperLight.opacity(0.14) : Theme.seal.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: 20, weight: 1.65, filled: false)
+                .foregroundStyle(primary ? Theme.onAccent : Theme.seal)
+                .frame(width: 40, height: 40)
+                .background(primary ? Theme.onAccent.opacity(0.15) : Theme.sealWash, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(Theme.serif(20)).tracking(1.6).foregroundStyle(primary ? Theme.paperLight : Theme.ink)
-                Text(detail).font(Theme.caption).foregroundStyle(primary ? Theme.paperLight.opacity(0.84) : Theme.ink2).lineLimit(1)
+                Text(title).font(Theme.serif(20)).tracking(1.4).foregroundStyle(primary ? Theme.onAccent : Theme.ink)
+                Text(detail).font(Theme.caption).foregroundStyle(primary ? Theme.onAccent.opacity(0.84) : Theme.ink2).lineLimit(1)
             }
             Spacer(minLength: 6)
             PhosphorIcon(glyph: .chevronRight, size: 14, weight: .light)
-                .foregroundStyle(primary ? Theme.paperLight.opacity(0.85) : Theme.ink2)
+                .foregroundStyle(primary ? Theme.onAccent.opacity(0.82) : Theme.ink2)
         }
-        .padding(.horizontal, 16).frame(height: 66)
-        .background(primary ? Theme.seal : Theme.paperLight.opacity(0.96), in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+        .padding(.horizontal, 14).frame(height: 66)
+        // 严格同心：位于 CloudFloatingDeck(24, padding 12) 内时可平滑嵌套；内部图标盒 r=10 匹配垂直边距 (66-40)/2=13
+        .background(primary ? Theme.seal : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl + 2, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
-                .stroke(primary ? Color.clear : Theme.hairline, lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: Theme.Control.cornerControl + 2, style: .continuous)
+                .strokeBorder(primary ? Color.clear : Theme.folioBorder, lineWidth: 0.55)
         )
-        .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerControl + 2, style: .continuous))
     }
 }
 
@@ -1048,7 +1049,7 @@ struct NewWorldSheet: View {
                         if on {
                             Text(m.seal)
                                 .font(Theme.serif(11))
-                                .foregroundStyle(Theme.paperLight)
+                                .foregroundStyle(Theme.onAccent)
                                 .frame(width: 18, height: 18)
                                 .background(Theme.seal, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                         }
@@ -1222,7 +1223,7 @@ struct NewWorldSheet: View {
                             }
                         } label: {
                             Text(sp.title).font(Theme.sans(12.2)).lineLimit(1).minimumScaleFactor(0.74)
-                                .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                 .frame(maxWidth: .infinity).frame(height: 36)
                                 .background(on ? Theme.seal : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.75))
@@ -1267,7 +1268,7 @@ struct NewWorldSheet: View {
                                     HStack(spacing: 4) {
                                         Text(tier == .standard20K ? "20K 标准" : (tier == .high60K ? "60K 高精" : "120K 史诗"))
                                             .font(Theme.caption)
-                                            .foregroundStyle(on ? Theme.paperLight : (installed ? Theme.ink : Theme.ink2))
+                                            .foregroundStyle(on ? Theme.onAccent : (installed ? Theme.ink : Theme.ink2))
                                         if !installed {
                                             Text("热更").font(Theme.sans(10)).foregroundStyle(Theme.seal)
                                                 .padding(.horizontal, 4).padding(.vertical, 1)
@@ -1379,7 +1380,7 @@ struct NewWorldSheet: View {
                         } label: {
                             Text(g.title)
                                 .font(Theme.label)
-                                .foregroundStyle(active ? Theme.paperLight : Theme.ink)
+                                .foregroundStyle(active ? Theme.onAccent : Theme.ink)
                                 .frame(maxWidth: .infinity).frame(height: 34)
                                 .background(active ? Theme.seal : Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(active ? Color.clear : Theme.hairline, lineWidth: 0.7))
@@ -1396,7 +1397,7 @@ struct NewWorldSheet: View {
                                 if on { if options.cultures.count > 1 { options.cultures.remove(c) } } else { options.cultures.insert(c) }
                             }
                         } label: {
-                            Text(Names.culture[c] ?? c).font(Theme.label).foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                            Text(Names.culture[c] ?? c).font(Theme.label).foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                 .frame(maxWidth: .infinity).frame(height: 36)
                                 .background(on ? Theme.seal : Theme.wash.opacity(0.50), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
@@ -1467,7 +1468,7 @@ struct NewWorldSheet: View {
                             .font(Theme.serif(16.5))
                             .tracking(1.4)
                     }
-                    .foregroundStyle(Theme.paperLight)
+                    .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity)
                     .frame(height: 48)
                     .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
@@ -1521,7 +1522,7 @@ struct NewWorldSheet: View {
                     if renderingTerrain && terrain == nil {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.mini).tint(Theme.paperLight)
-                            Text("铺宣勘绘山河…").font(Theme.sans(11.5)).foregroundStyle(Theme.paperLight)
+                            Text("铺宣勘绘山河…").font(Theme.sans(11.5)).foregroundStyle(Theme.onAccent)
                         }
                         .padding(.horizontal, 11).padding(.vertical, 5)
                         .background(Theme.ink.opacity(0.55), in: Capsule())
@@ -1574,7 +1575,7 @@ struct NewWorldSheet: View {
                             } label: {
                                 Text(tab.rawValue)
                                     .font(Theme.caption)
-                                    .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                    .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                     .padding(.horizontal, 9).frame(height: 26)
                                     .background {
                                         if on {
@@ -1659,7 +1660,7 @@ struct NewWorldSheet: View {
                             .rotationEffect(.degrees(refreshSpin))
                         Text("换一方山河").font(Theme.label)
                     }
-                    .foregroundStyle(Theme.paperLight).padding(.horizontal, 13).frame(height: 34)
+                    .foregroundStyle(Theme.onAccent).padding(.horizontal, 13).frame(height: 34)
                     .background(Theme.seal.opacity(renderingTerrain && terrain == nil ? 0.80 : 0.96), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.paperLight.opacity(0.24), lineWidth: 0.7))
                 }
@@ -1904,7 +1905,7 @@ private struct AtlasFullPreviewSheet: View {
                             }
                         }
                 } else {
-                    Text("尚未生成预览图").font(Theme.body).foregroundStyle(Theme.paperLight)
+                    Text("尚未生成预览图").font(Theme.body).foregroundStyle(Theme.onAccent)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1918,7 +1919,7 @@ private struct AtlasFullPreviewSheet: View {
                             withAnimation(Motion.tap) { previewTab = tab }
                         } label: {
                             Text(tab.rawValue).font(Theme.caption)
-                                .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                 .padding(.horizontal, 10).frame(height: 28)
                                 .background(on ? Theme.seal : Color.clear, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                         }
@@ -1933,7 +1934,7 @@ private struct AtlasFullPreviewSheet: View {
             .overlay(alignment: .bottomLeading) {
                 Text(refiningExact ? "后台精绘 1:1 州郡国界中…" : "双指捏合最高 10× 放大 · 当前 \(String(format: "%.1f×", scale)) · 双击复原")
                     .font(Theme.caption).monospacedDigit()
-                    .foregroundStyle(Theme.paperLight)
+                    .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 10).padding(.vertical, 5)
                     .background(Theme.ink.opacity(0.58), in: Capsule())
                     .padding(14)
@@ -1985,7 +1986,7 @@ private struct AtlasFullPreviewSheet: View {
                         InkIcon(glyph: .refresh, size: 13.5, weight: 1.75)
                         Text("换一方").font(Theme.label)
                     }
-                    .foregroundStyle(Theme.paperLight)
+                    .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 12).frame(height: 38)
                     .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                 }
@@ -2361,14 +2362,14 @@ struct LoadingTopBar: View {
                 HStack(spacing: 4) {
                     if isSkip {
                         InkIcon(glyph: .play, size: 11, weight: 1.8)
-                            .foregroundStyle(Theme.paperLight)
+                            .foregroundStyle(Theme.onAccent)
                     } else {
                         PhosphorIcon(glyph: .chevronLeft, size: 12, weight: .light)
                             .foregroundStyle(Theme.ink2)
                     }
                     Text(isSkip ? "跳过展卷" : "返回标题")
                         .font(Theme.sans(12.5, weight: .medium))
-                        .foregroundStyle(isSkip ? Theme.paperLight : Theme.ink)
+                        .foregroundStyle(isSkip ? Theme.onAccent : Theme.ink)
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 12)
@@ -2431,7 +2432,7 @@ struct LoadingSlowRecoveryBar: View {
                                 } label: {
                                     Text("改用 6 万高精")
                                         .font(Theme.caption)
-                                        .foregroundStyle(Theme.paperLight)
+                                        .foregroundStyle(Theme.onAccent)
                                         .padding(.horizontal, 11)
                                         .frame(height: 32)
                                         .background(Theme.seal, in: Capsule())
@@ -2596,7 +2597,7 @@ struct LaunchingBackdropView: View {
                                         .overlay(alignment: .bottomLeading) {
                                             Text(backdrop.badge)
                                                 .font(Theme.label)
-                                                .foregroundStyle(Theme.paperLight)
+                                                .foregroundStyle(Theme.onAccent)
                                                 .padding(.horizontal, 10)
                                                 .padding(.vertical, 4)
                                                 .background(Theme.ink.opacity(0.68), in: Capsule())
@@ -2630,7 +2631,7 @@ struct LaunchingBackdropView: View {
                                             HStack(spacing: 6) {
                                                 Text("副本脉络")
                                                     .font(Theme.caption)
-                                                    .foregroundStyle(Theme.paperLight)
+                                                    .foregroundStyle(Theme.onAccent)
                                                     .padding(.horizontal, 7)
                                                     .padding(.vertical, 2)
                                                     .background(Theme.gold, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip))
@@ -2699,13 +2700,13 @@ struct LaunchingBackdropView: View {
                                     onEnterMap()
                                 } label: {
                                     HStack(spacing: 8) {
-                                        InkIcon(glyph: .play, size: 14, weight: 2.0).foregroundStyle(Theme.paperLight)
+                                        InkIcon(glyph: .play, size: 14, weight: 2.0).foregroundStyle(Theme.onAccent)
                                         Text(launchStore.autoCountdown > 0 && !launchStore.briefingPinned
                                              ? "启卷展图 · 墨晕入局（\(launchStore.autoCountdown)s）"
                                              : "启卷展图 · 墨晕入局")
                                             .font(Theme.serif(16.5))
                                             .tracking(1.0)
-                                            .foregroundStyle(Theme.paperLight)
+                                            .foregroundStyle(Theme.onAccent)
                                             .monospacedDigit()
                                     }
                                     .frame(maxWidth: cardMaxW)
@@ -3002,7 +3003,7 @@ struct FoundingView: View {
                             } label: {
                                 Text("跳过动画 ›")
                                     .font(Theme.label)
-                                    .foregroundStyle(Theme.paperLight)
+                                    .foregroundStyle(Theme.onAccent)
                                     .padding(.horizontal, 12)
                                     .frame(minHeight: 36)
                                     .background(Theme.seal, in: Capsule())

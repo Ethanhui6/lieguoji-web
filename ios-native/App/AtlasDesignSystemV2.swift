@@ -18,39 +18,30 @@ struct FolioCard<Content: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
-        VStack(alignment: .leading, spacing: 0) {
-            if let accent {
-                Rectangle()
-                    .fill(
-                        LinearGradient(
-                            colors: [accent.opacity(0.85), accent.opacity(0.25), .clear],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(height: 2.2)
-            }
-            content
-                .padding(padding)
-        }
-        .background(Theme.folioSurface, in: shape)
-        .clipShape(shape)
-        .overlay(
-            shape.strokeBorder(Theme.folioBorder, lineWidth: 0.8)
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.folioSurface, in: shape)
+            .clipShape(shape)
+            .overlay(
+                shape.strokeBorder(
+                    accent != nil ? accent!.opacity(0.24) : Theme.folioBorder,
+                    lineWidth: 0.6
+                )
                 .allowsHitTesting(false)
-        )
-        .shadow(color: Theme.shadowSoft, radius: 7, y: 3)
+            )
+            .shadow(color: Theme.shadowSoft, radius: 5, y: 2)
     }
 }
 
 // MARK: - L1 云绢悬浮浮岛（CloudFloatingDeck）
 
 struct CloudFloatingDeck<Content: View>: View {
-    var cornerRadius: CGFloat = 20
-    var padding: CGFloat = 14
+    var cornerRadius: CGFloat = Theme.Control.cornerDeck
+    var padding: CGFloat = 12
     private let content: Content
 
-    init(cornerRadius: CGFloat = 20, padding: CGFloat = 14, @ViewBuilder content: () -> Content) {
+    init(cornerRadius: CGFloat = Theme.Control.cornerDeck, padding: CGFloat = 12, @ViewBuilder content: () -> Content) {
         self.cornerRadius = cornerRadius
         self.padding = padding
         self.content = content()
@@ -60,18 +51,17 @@ struct CloudFloatingDeck<Content: View>: View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content
             .padding(padding)
-            .background(Theme.cloudGlass, in: shape)
+            .background {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(Theme.cloudGlass)
+                }
+            }
             .overlay(
-                shape.strokeBorder(Theme.cloudGlassStroke, lineWidth: 0.85)
+                shape.strokeBorder(Theme.cloudGlassStroke, lineWidth: 0.6)
                     .allowsHitTesting(false)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: max(6, cornerRadius - 3), style: .continuous)
-                    .strokeBorder(Theme.paperLight.opacity(0.65), lineWidth: 0.6)
-                    .padding(2.5)
-                    .allowsHitTesting(false)
-            )
-            .shadow(color: Theme.shadowLift, radius: 14, y: 6)
+            .shadow(color: Theme.shadowLift, radius: 18, y: 8)
     }
 }
 
@@ -124,22 +114,18 @@ struct AtlasSegmentBar<T: Hashable>: View {
                                     .font(Theme.numeral(10.8))
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1)
-                                    .background(active ? Theme.paperLight.opacity(0.22) : Theme.sealWash, in: Capsule())
+                                    .background(active ? Theme.onAccent.opacity(0.22) : Theme.sealWash, in: Capsule())
                             }
                         }
-                        .foregroundStyle(active ? Theme.paperLight : Theme.ink2)
+                        .foregroundStyle(active ? Theme.onAccent : Theme.ink2)
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: 44)
                         .padding(.horizontal, 8)
                         .background {
                             if active {
                                 RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                                    .fill(Theme.cinnabarGradient)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                                            .strokeBorder(Theme.goldRim.opacity(0.45), lineWidth: 0.65)
-                                    )
-                                    .shadow(color: Theme.seal.opacity(0.22), radius: 4, y: 1.5)
+                                    .fill(Theme.seal)
+                                    .shadow(color: Theme.shadowSoft, radius: 3, y: 1)
                                     .matchedGeometryEffect(id: "atlas-seg-thumb", in: thumbNS)
                             }
                         }
@@ -149,10 +135,11 @@ struct AtlasSegmentBar<T: Hashable>: View {
                 }
             }
             .padding(4)
-            .background(Theme.wash.opacity(0.82), in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+            // 严格同心圆角：内滑块 12pt + 槽内距 4pt = 外槽 16pt
+            .background(Theme.wash, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl + 4, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
-                    .strokeBorder(Theme.folioBorder, lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: Theme.Control.cornerControl + 4, style: .continuous)
+                    .strokeBorder(Theme.hairline, lineWidth: 0.55)
             )
         } else {
             VStack(spacing: 0) {
@@ -221,36 +208,28 @@ struct AtlasSectionHeader: View {
     var accent: Color = Theme.seal
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             if let glyph {
-                PhosphorIcon(glyph: glyph, size: 15, weight: .light)
-                    .foregroundStyle(accent)
-            } else {
-                Capsule()
-                    .fill(accent)
-                    .frame(width: 3, height: 14)
+                PhosphorIcon(glyph: glyph, size: 13.5, weight: .light)
+                    .foregroundStyle(Theme.ink2)
+                    .alignmentGuide(.firstTextBaseline) { d in d.height * 0.82 }
             }
             Text(title)
-                .font(Theme.serif(15.5))
-                .tracking(1.3)
-                .foregroundStyle(Theme.ink)
+                .font(Theme.serif(14.5))
+                .tracking(1.1)
+                .foregroundStyle(Theme.ink2)
                 .lineLimit(1)
-            Rectangle()
-                .fill(
-                    LinearGradient(
-                        colors: [Theme.hairline, Theme.hairline.opacity(0)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .frame(height: 0.75)
+            Spacer(minLength: 8)
             if let trailing, !trailing.isEmpty {
                 Text(trailing)
                     .font(Theme.caption)
-                    .foregroundStyle(Theme.ink2)
+                    .foregroundStyle(Theme.inkSoft)
+                    .monospacedDigit()
                     .lineLimit(1)
             }
         }
+        .padding(.horizontal, 2)
+        .padding(.top, 6)
     }
 }
 
@@ -280,10 +259,10 @@ struct FolioMetricPill: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 11)
         .padding(.vertical, 9)
-        .background(Theme.paper.opacity(0.66), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+        .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                .strokeBorder(Theme.hairline, lineWidth: 0.7)
+                .strokeBorder(Theme.hairline, lineWidth: 0.5)
         )
     }
 }

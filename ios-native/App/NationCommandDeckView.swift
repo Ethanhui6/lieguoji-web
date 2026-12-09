@@ -95,7 +95,7 @@ struct NationCommandDeckView: View {
                     .font(Theme.label)
                     .lineLimit(1)
             }
-            .foregroundStyle(active ? Theme.paperLight : Theme.ink)
+            .foregroundStyle(active ? Theme.onAccent : Theme.ink)
             .frame(maxWidth: .infinity, minHeight: 36)
             .background {
                 if active {

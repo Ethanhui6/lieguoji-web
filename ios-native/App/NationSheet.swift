@@ -570,7 +570,7 @@ struct NationSheet: View {
                                     HStack(spacing: 6) {
                                         Text(item.badge)
                                             .font(Theme.serif(10))
-                                            .foregroundStyle(Theme.paperLight)
+                                            .foregroundStyle(Theme.onAccent)
                                             .frame(width: 17, height: 17)
                                             .background(ic.opacity(0.85), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                                         Text(item.sourceName)
@@ -601,7 +601,7 @@ struct NationSheet: View {
                         HStack(spacing: 8) {
                             Text(sp.badge)
                                 .font(Theme.serif(13))
-                                .foregroundStyle(Theme.paperLight)
+                                .foregroundStyle(Theme.onAccent)
                                 .frame(width: 24, height: 24)
                                 .background(accent, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                             Text(sp.name)
@@ -1118,7 +1118,7 @@ struct NationSheet: View {
                                     } label: {
                                         Text(gs.title)
                                             .font(Theme.label)
-                                            .foregroundStyle(active ? Theme.paperLight : Theme.ink)
+                                            .foregroundStyle(active ? Theme.onAccent : Theme.ink)
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.8)
                                             .frame(maxWidth: .infinity)
@@ -2995,7 +2995,7 @@ struct NationSheet: View {
                         .fill(tint == nil ? Theme.paper : tint!.opacity(0.88))
                         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
                     InkIcon(glyph: GameActionLabel.glyph(for: p.symbol) ?? .edict, size: 16, weight: 1.7)
-                        .foregroundStyle(tint == nil ? Theme.ink : Theme.paperLight)
+                        .foregroundStyle(tint == nil ? Theme.ink : Theme.onAccent)
                 }
                 .frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 3) {

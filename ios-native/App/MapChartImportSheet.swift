@@ -113,7 +113,7 @@ struct MapChartImportSheet: View {
                         } label: {
                             Text(st.title)
                                 .font(Theme.sans(13, weight: on ? .semibold : .regular))
-                                .foregroundStyle(on ? Theme.paperLight : (locked ? Theme.ink2.opacity(0.42) : Theme.ink))
+                                .foregroundStyle(on ? Theme.onAccent : (locked ? Theme.ink2.opacity(0.42) : Theme.ink))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 36)
                                 .background(on ? Theme.seal : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
@@ -224,7 +224,7 @@ struct MapChartImportSheet: View {
                                 } label: {
                                     Text(reg.badge)
                                         .font(Theme.caption)
-                                        .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                        .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                         .padding(.horizontal, 12)
                                         .frame(height: 34)
                                         .background(on ? Theme.seal : Theme.wash.opacity(0.68), in: Capsule())
@@ -246,7 +246,7 @@ struct MapChartImportSheet: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
-                    .foregroundStyle(Theme.paperLight)
+                    .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity)
                     .frame(height: 46)
                     .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
@@ -346,7 +346,7 @@ struct MapChartImportSheet: View {
                     } label: {
                         Text("解析并进入时代补全")
                             .font(Theme.serif(14))
-                            .foregroundStyle(Theme.paperLight)
+                            .foregroundStyle(Theme.onAccent)
                             .frame(maxWidth: .infinity)
                             .frame(height: 36)
                             .background(Theme.jade, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
@@ -427,7 +427,7 @@ struct MapChartImportSheet: View {
                         } else {
                             HStack(spacing: 6) {
                                 ProgressView().controlSize(.mini).tint(Theme.paperLight)
-                                Text("铺宣绘制导入版图…").font(Theme.caption).foregroundStyle(Theme.paperLight)
+                                Text("铺宣绘制导入版图…").font(Theme.caption).foregroundStyle(Theme.onAccent)
                             }
                         }
                     }
@@ -478,7 +478,7 @@ struct MapChartImportSheet: View {
                                     InkIcon(glyph: .zoomIn, size: 13, weight: 1.75)
                                     Text("全屏").font(Theme.caption)
                                 }
-                                .foregroundStyle(Theme.paperLight)
+                                .foregroundStyle(Theme.onAccent)
                                 .padding(.horizontal, 10).frame(height: 30)
                                 .background(Theme.seal.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                             }
@@ -578,7 +578,7 @@ struct MapChartImportSheet: View {
                                 } label: {
                                     Text(era.title)
                                         .font(Theme.caption)
-                                        .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                        .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                         .padding(.horizontal, 11)
                                         .frame(height: 34)
                                         .background(on ? Theme.seal : Theme.wash.opacity(0.68), in: Capsule())
@@ -633,7 +633,7 @@ struct MapChartImportSheet: View {
                                     Text("\(cnt)州")
                                         .font(Theme.caption)
                                         .monospacedDigit()
-                                        .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                        .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                         .frame(maxWidth: .infinity)
                                         .frame(height: 32)
                                         .background(on ? Theme.seal : Theme.wash.opacity(0.75), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
@@ -663,7 +663,7 @@ struct MapChartImportSheet: View {
                                     } label: {
                                         Text(lbl)
                                             .font(Theme.caption)
-                                            .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                            .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                             .frame(maxWidth: .infinity)
                                             .frame(height: 32)
                                             .background(on ? Theme.jade : Theme.wash.opacity(0.75), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
@@ -855,7 +855,7 @@ struct MapChartImportSheet: View {
                         InkIcon(glyph: .views, size: 16, weight: 1.75)
                         Text("开卷入画 · 启幕推演").font(Theme.serif(16)).tracking(1.2)
                     }
-                    .foregroundStyle(Theme.paperLight)
+                    .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity)
                     .frame(height: 46)
                     .background(playable ? Theme.seal : Theme.ink2.opacity(0.4), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
@@ -1247,7 +1247,7 @@ private struct ImportedAtlasFullPreviewSheet: View {
                             scale = 1.0; lastScale = 1.0; offset = .zero; lastOffset = .zero
                         }
                     } label: {
-                        Text("复原").font(Theme.caption).foregroundStyle(Theme.paperLight)
+                        Text("复原").font(Theme.caption).foregroundStyle(Theme.onAccent)
                             .padding(.horizontal, 12).frame(height: 38)
                             .background(Theme.seal, in: Capsule())
                     }

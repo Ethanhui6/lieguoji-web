@@ -222,7 +222,7 @@ struct HotUpdateSheet: View {
                                             .overlay {
                                                 if checked {
                                                     PhosphorIcon(glyph: .check, size: 10, weight: .fill)
-                                                        .foregroundStyle(Theme.paperLight)
+                                                        .foregroundStyle(Theme.onAccent)
                                                 }
                                             }
                                         VStack(alignment: .leading, spacing: 2.5) {

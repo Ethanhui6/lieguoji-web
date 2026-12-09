@@ -1,84 +1,49 @@
-# 列国纪 UI / UX 2.0 典藏秩序设计规范（V39.2.0+ 新标准）
+# 列国纪 UI / UX 3.0 典藏秩序设计规范（V39.2.5+ 现行标准）
 
-> **强制适用范围**：本规范正式取代过时的 V17.2 静态平面纸页硬性方案，成为《列国纪》全部新旧页面、标题页、设置中心、剧本典藏馆、自定义副本工坊、长按微操轮盘、抽屉与地图 HUD 的**唯一视觉与交互真相源**。
-
----
-
-## 一、核心升级理念：从「扁平单纸表格」到「宋韵青绿典藏 · 四阶流体秩序」
-
-1. **四阶空间材质景深**：拒绝所有元素平铺在单层米白纸上，用清晰可辨的四阶材质建立呼吸感与主次秩序。
-2. **全站统一组件骨架**：清零 `SheetHeader`/`MemorialHeader` 与 `SectionLabel`/`EditorialSectionHeader` 的双轨分裂，全站所有面板共用一套精装册页卡、弹性滑块分段器与统一页头。
-3. **120Hz 弹性物理动效**：淘汰生硬的 `150ms .opacity` 死切，所有抽屉、分段、展开、按钮与长按轮盘均使用经过调校的欠阻尼物理弹簧与错峰编排。
-4. **强类型双态图标体系**：全面基于 256×256 官方 Phosphor Icons（未选轻线 `.light`，选中实心 `.fill`）+ 地形专绘轮廓，严禁再靠裸 SF Symbol 字符串凑数兜底。
+> **强制适用范围**：本规范取代 V39.2.0 规范，成为《列国纪》全部页面、标题页、设置中心、剧本馆、长按拖拽径向轮盘、抽屉与地图 HUD 的**唯一视觉与交互真相源**。
 
 ---
 
-## 二、四阶材质与色彩 Token 表（定义于 `ios-native/App/AppTheme.swift`）
+## 一、核心升级理念：双外观苹果静雅秩序（A 宣纸刊本 × B 青岩御图）
 
-| 空间层级 / 语义 | Swift Token | 视觉角色与使用场景 | 禁令 |
+1. **双外观语义自适应**：默认提供 **方案 A「宣纸刊本」**（浅色暖宣 `#F5F1E8` + 松烟墨 `#1F1A15`）与 **方案 B「青岩御图」**（深色玄石 `#14181C` + 烟熏玻璃 + 暖象牙 `#ECE7DD`），并支持随系统昼夜自动切换。
+2. **严格苹果同心连续圆角**：全站使用 `.continuous` 超椭圆曲率，嵌套容器遵守 `R_outer = R_inner + padding`（`cornerSheet 32 → cornerDeck 24 → cornerCard 20 → cornerControl 12 → cornerChip 8`；分段器外槽 `16 = 内滑块 12 + 内距 4`）。
+3. **去 AI 味五清零**：
+   - 清零卡片顶部渐变彩条；
+   - 清零悬浮岛金外框 + 白内框双层嵌套描边（改用 `.ultraThinMaterial` + 语义半透润色 + 单道 `0.55pt` 细边）；
+   - 清零高光三段式漆面渐变与大面积鎏金边框，主强调色回归克制哑光单色 `Theme.seal`；
+   - 清零分节标题左侧竖彩条与右侧渐变淡出横线，回归疏朗纯楷与呼吸留白；
+   - 清零多层卡片套娃，优先使用单层卡面 + `0.55pt` `Theme.hairline` 分割线。
+4. **全站纯楷精修（`TW-Kai-98_1`）**：保持唯一离线正楷字族不变，通过抬高小字号光学下限（正文 `15pt`、标签 `13.5pt`、注释 `12.4pt`、下限兜底 `11.6–12.2pt`）、疏朗字距、主副墨阶与 `.monospacedDigit()` 保证清晰耐读。
+5. **120Hz 物理弹簧**：权威 6 枚可打断弹簧（`snappyPress` / `fluidSegment` / `cardExpand` / `sheetPresent` / `radialBloom` / `cameraBreathe`），全量兼容 `accessibilityReduceMotion`。
+
+---
+
+## 二、核心语义 Token（定义于 `ios-native/App/AppTheme.swift`）
+
+| 语义角色 | Swift Token | 方案 A · 宣纸刊本（Light） | 方案 B · 青岩御图（Dark） |
 |---|---|---|---|
-| **L0 · 舆图画布** | `MapPalette.Ocean.warmPaper` / `Theme.seaColor(_:)` | 实时 Metal 宋画舆图与标题黄金山河取景底画 | 严禁标题开屏全屏只拍到一片海 |
-| **L1 · 云绢悬浮舱** | `Theme.cloudGlass` / `Theme.cloudGlassStroke` | 标题主操作浮岛、局内悬浮顶栏/指挥坞、长按提示胶囊 | 严禁刺眼冷白毛玻璃或过暗黑罩 |
-| **L2 · 精装册页卡** | `Theme.folioSurface` / `Theme.folioBorder` / `Theme.shadowSoft` | 全部 `Group2`、`FolioCard`、剧本卡、设置组、家族/国家卡片 | 严禁多层卡片嵌套套娃 |
-| **L3 · 朱砂印匣焦点** | `Theme.cinnabarGradient` / `Theme.seal` / `Theme.goldRim` | 主行动钮、选中分段滑块、篆刻印章、关键战况御卷 | 严禁大面积铺满整屏 |
-| **宣纸主底面** | `Theme.paper`（`#F5F0E6`） | 抽屉与页面基底（配合 `MemorialPaper` 微纤维宣纸肌理） | 严禁纯白 `#FFFFFF` |
-| **次级底衬** | `Theme.wash`（`#EBE4D8`） | 分段器底槽、进度条底槽、次要标签衬底 | 严禁作整页大底 |
-| **松烟墨系** | `Theme.ink`（`#241D17`）/ `Theme.ink2`（`#5E564E`）/ `Theme.hairline` | 标题、正文、注脚与极细 `0.75pt` 淡墨分隔线 | 严禁纯黑 `#000000` 或系统 `.gray` |
-| **典藏语义色** | `Theme.gold`（荣誉/典章）、`Theme.jade`（正面/生态/和平）、`Theme.seal`（战事/焦点/警示） | 语义色条、指标徽记、轻浅底色（`goldWash` / `jadeWash` / `sealWash`） | 严禁高饱和霓虹色或裸 `Color.*` |
+| **抽屉主底面** | `Theme.paper` | `#F5F1E8` 暖宣 | `#14181C` 玄石 |
+| **浅阶衬底** | `Theme.paperLight` | `#FAF7F1` 亮宣 | `#1B2026` 暗岩 |
+| **L2 册页卡面** | `Theme.folioSurface` | `#FCFBF7` 素宣 | `#1F252C` 青岩 |
+| **L2 单道细边** | `Theme.folioBorder` | 暖墨 `10%` | 暖象牙 `11%` |
+| **L1 玻璃润色** | `Theme.cloudGlass` | 暖宣 `78%` + `.ultraThinMaterial` | 玄石 `76%` + `.ultraThinMaterial` |
+| **L1 玻璃细边** | `Theme.cloudGlassStroke` | 暖墨 `12%` | 暖白 `16%` |
+| **次级凹槽底** | `Theme.wash` | `#ECE6DA` 浅绢 | `#262D36` 深槽 |
+| **主 / 副墨字** | `Theme.ink` / `Theme.ink2` | `#1F1A15` / `#5B534B` | `#ECE7DD` / `#A49F96` |
+| **强调底前景色** | `Theme.onAccent` | `#FBF9F4` 暖象牙（恒定高对比） | `#FBF9F4` 暖象牙（恒定高对比） |
+| **哑光语义色** | `Theme.seal` / `Theme.jade` / `Theme.gold` | `#9E2E24` / `#385D4F` / `#7D602F` | `#C95244` / `#6FAD94` / `#CEAC6B` |
+| **环境轻影** | `Theme.shadowSoft` / `Theme.shadowLift` | 暖墨 `5.5%` / `11.5%` | 纯暗 `28%` / `42%` |
 
 ---
 
-## 三、排版六阶标尺（全站纯正楷 `TW-Kai-98_1`）
+## 三、交互与门禁铁律
 
-| 阶梯 | Swift API | 字号 & 字距 | 适用场景 |
-|---|---|---|---|
-| **匾额大字** | `Theme.TypeScale.hero` / `Theme.kai(48–56)` | `28–56pt`，字距 `2.4` | 标题页题名、开篇卷首大标 |
-| **抽屉页头** | `Theme.TypeScale.sheetTitle` / `Theme.serif(25)` | `25pt`（侧栏 `22pt`），字距 `2.0` | `SheetHeader` / `MemorialHeader` |
-| **分节主标** | `Theme.TypeScale.section` / `Theme.serif(16.5)` | `16–16.5pt`，字距 `1.5` | 卡片组头、剧本名、国家名 |
-| **标准正文** | `Theme.body`（`sans(14.8)`） | `14.8pt`，行距 `5pt` | 列表正文、史话长文、事件叙述 |
-| **控件标签** | `Theme.label`（`sans(13.2)`） | `13.2pt`，字距 `0.4` | 分段器、芯片、网格操作钮 |
-| **注释与数值** | `Theme.caption`（`12.2pt`）+ `EditorialValueText` | `≥ 11.5pt`，小数点负字距收紧 | 日期、指标卡、兵力/国库/年份 |
-
----
-
-## 四、空间尺度、圆角与标准组件选型表
-
-| 尺度 / 组件 | 权威定义 | 代码来源 |
-|---|---|---|
-| 边距与间距 | `pageInset = 22pt`，`cardPadding = 16–18pt`，`stackGap = 16pt`，`sectionGap = 24pt`，`iconGutter = 24pt` | `AppTheme.swift` |
-| 同心圆角层级 | `cornerSheet = 28pt` → `cornerCard = 14pt` → `cornerControl = 10pt` → `cornerChip = 7pt` | `AppTheme.swift` |
-| 触控安全红线 | 所有可点击按钮热区 `≥ 44 × 44pt`；弹窗最高 `.fraction(0.89)` 防撞灵动岛 | `check-quality-gates.mjs` |
-| 精装卡片容器 | `FolioCard` / 升级后的 `Group2`（统带亮宣卡面 + 细边 + 轻投影） | `AtlasDesignSystemV2.swift` / `LieguojiApp.swift` |
-| 云绢悬浮岛 | `CloudFloatingDeck`（用于标题页浮岛与悬浮操作舱） | `AtlasDesignSystemV2.swift` |
-| 弹性分段器 | `AtlasSegmentBar` / `ChipPicker`（`matchedGeometryEffect` 流体滑块） | `AtlasDesignSystemV2.swift` / `PaperControls.swift` |
-| 统一页头/节头 | `SheetHeader` / `MemorialHeader` / `AtlasSectionHeader` / `SectionLabel`（视觉完全统一） | `LieguojiApp.swift` / `PaperUI.swift` / `AtlasDesignSystemV2.swift` |
-| 长按双层交互 | `RadialActionWheel`（8 方位上下文弹性轮盘）+ `ProvinceQuickSheet`（6 模块全能天命台） | `RadialActionWheel.swift` / `QuickSheet.swift` |
-
----
-
-## 五、120Hz 弹性物理动效规范（`Motion` V2）
-
-| Token | 物理参数 | 适用场景 | 性能与无障碍红线 |
-|---|---|---|---|
-| `Motion.springSheet` | `.spring(response: 0.42, dampingFraction: 0.84)` | 抽屉滑入、大面板展开、全屏详览 | 全链路响应 `accessibilityReduceMotion` |
-| `Motion.springSegment` | `.spring(response: 0.34, dampingFraction: 0.78)` | 分段器朱砂滑块、分页内容切换 | 可打断，快速连点零抽搐 |
-| `Motion.springCard` | `.spring(response: 0.38, dampingFraction: 0.80)` | 卡片展开折叠、列表重排、详情揭示 | 禁止在 `60fps Canvas` 内 `.blur()` |
-| `Motion.springPress` | `.spring(response: 0.24, dampingFraction: 0.64)` | `PressStyle` 按钮按压下沉与微过冲回弹 | 配合 `GameFeel` 轻触觉反馈 |
-| `Motion.springWheel` | `.spring(response: 0.32, dampingFraction: 0.70)` | 长按 8 方位环形微操盘弹射绽放与磁吸高亮 | 顺时针 14ms 错峰步长 |
-| `Motion.springBreathe` | `.spring(response: 0.52, dampingFraction: 0.86)` | 标题入场、卷首封面景深切换、开局退场 | 仅作用于 GPU 合成属性（`scale`/`offset`/`opacity`） |
-| `Motion.stagger(_:)` | `0.024s × min(idx, 10)` | 卡片列表、推荐势力、功能网格阶梯浮现 | 上限 10 项防长列表末项滞后 |
-
----
-
-## 六、10 条强制防跑偏铁律（V2.0）
-
-1. 【全站纯楷】全站 `App/` 严禁 `.font(.system(...))`，一律使用 `Theme.*` 与 `EditorialValueText`。
-2. 【Token 唯一】非 `AppTheme.swift` 严禁新增裸 `Color.*`、独立系统色或内联 `Color(red:)`。
-3. 【四阶秩序】悬浮岛走 `CloudFloatingDeck`，内容组走 `FolioCard` / `Group2`，严禁裸线表与圆角卡同屏割裂。
-4. 【弹性过渡】严禁对页面切换、分页切换、卡片展开使用呆板瞬切；必须配 `Motion.spring*` 与方向/缩放组合过渡。
-5. 【手势零冲突】列表内图片/缩略图严禁挂载无条件 `DragGesture` 或 `MagnificationGesture`，防吞噬 `ScrollView` 滚动。
-6. 【触控与安全区】交互热区 `≥ 44×44pt`，抽屉最高 `.fraction(0.89)`，`LaunchOverlayHost` 外层禁 `.ignoresSafeArea()`。
-7. 【统一精绘图标】所有功能入口优先使用 `PhosphorIcon` / `InkIcon` 强类型枚举，严禁新增未映射字符串兜底。
-8. 【黄金山河取景】开局与封面图须校验陆地丰度与海岸线熵，绝不允许全屏皆海。
-9. 【确定性隔离】所有 `LieguojiCore` 拟真新规则严守 `UnitKinds.enabled && r.regimes.enabled.isTruthy`，零破坏经典 Golden Tests。
-10. 【门禁闭环】每次提交须通过 `npm run check`、`node scripts/check-quality-gates.mjs` 与 GitHub Actions 全量 Swift 测试及截图验收。
+1. 【全站纯楷】`ios-native/App` 严禁 `.font(.system(...))`，一律使用 `Theme.*`。
+2. 【Token 唯一】非 `AppTheme.swift` 严禁新增裸 `Color.*` 或内联 RGB；彩色/深色底面文字一律使用 `Theme.onAccent`，禁止混用会随暗色反转的 `Theme.paperLight`。
+3. 【同心连续圆角】严禁内层圆角 ≥ 外层圆角 − 内边距；统一 `style: .continuous`。
+4. 【单层光学材质】悬浮舱走 `.glass(_:)` 或 `CloudFloatingDeck`，内容组走 `FolioCard` / `Group2`。
+5. 【长按按住拖选】地图长按采用 6 扇区拇指防遮挡连续拖拽径向轮盘（`began → changed → ended`），松手即发、死区取消、轻按原地松手驻留点选。
+6. 【剧本冻结精修】主剧本馆默认聚焦最初 12 部基础经典，其余 26 部收入折叠归档区，严禁盲目堆砌未打磨新剧本。
+7. 【确定性隔离】`LieguojiCore` 新规则严守 `UnitKinds.enabled && r.regimes.enabled.isTruthy`，零破坏 Golden Tests。
+8. 【门禁闭环】每次提交须通过 `node scripts/check-quality-gates.mjs --strict-colors`、仓库 lint/typecheck 与 GitHub Actions 全量测试验收。

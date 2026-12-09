@@ -39,7 +39,7 @@ struct GameBottomChrome: View {
                     } label: {
                         Text("撤回军令")
                             .font(Theme.kai(13))
-                            .foregroundStyle(Theme.paperLight)
+                            .foregroundStyle(Theme.onAccent)
                             .padding(.horizontal, 11)
                             .frame(minHeight: 32)
                             .background(Theme.seal, in: Capsule())
@@ -577,10 +577,10 @@ struct GameTacticalMicroDock: View {
         } label: {
             HStack(spacing: 4) {
                 InkIcon(glyph: glyph, size: 12.5, weight: accent ? 1.9 : 1.65)
-                    .foregroundStyle(accent ? Theme.paperLight : tint)
+                    .foregroundStyle(accent ? Theme.onAccent : tint)
                 Text(title)
                     .font(Theme.kai(12))
-                    .foregroundStyle(accent ? Theme.paperLight : Theme.ink)
+                    .foregroundStyle(accent ? Theme.onAccent : Theme.ink)
                     .lineLimit(1)
             }
             .padding(.horizontal, 10)

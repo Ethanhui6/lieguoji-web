@@ -947,17 +947,17 @@ private struct HubProfileTabView: View {
                 HStack(spacing: 5) {
                     Text(title)
                         .font(Theme.serif(14))
-                        .foregroundStyle(active ? Theme.paperLight : Theme.ink)
+                        .foregroundStyle(active ? Theme.onAccent : Theme.ink)
                         .lineLimit(1)
                     Spacer(minLength: 2)
                     if active {
                         PhosphorIcon(glyph: .check, size: 11, weight: .fill)
-                            .foregroundStyle(Theme.paperLight)
+                            .foregroundStyle(Theme.onAccent)
                     }
                 }
                 Text(subtitle)
                     .font(Theme.sans(10.5))
-                    .foregroundStyle(active ? Theme.paperLight.opacity(0.84) : Theme.ink2)
+                    .foregroundStyle(active ? Theme.onAccent.opacity(0.84) : Theme.ink2)
                     .lineLimit(1)
             }
             .padding(.horizontal, 11)

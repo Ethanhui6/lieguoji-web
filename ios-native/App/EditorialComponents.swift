@@ -198,7 +198,7 @@ struct EditorialInkButton: View {
                         .monospacedDigit()
                 }
             }
-            .foregroundStyle(disabled ? Theme.ink2 : Theme.paperLight)
+            .foregroundStyle(disabled ? Theme.ink2 : Theme.onAccent)
             .frame(maxWidth: .infinity)
             .frame(minHeight: 44)
             .padding(.horizontal, 16)

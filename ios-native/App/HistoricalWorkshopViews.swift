@@ -299,8 +299,8 @@ private struct HistoricalScenarioThumb: View {
                     .clipped()
             } else {
                 VStack(spacing: 6) {
-                    InkIcon(glyph: .region, size: 20, weight: 1.5).foregroundStyle(Theme.paperLight.opacity(0.75))
-                    Text("铺宣勘舆中……").font(Theme.caption).foregroundStyle(Theme.paperLight)
+                    InkIcon(glyph: .region, size: 20, weight: 1.5).foregroundStyle(Theme.onAccent.opacity(0.75))
+                    Text("铺宣勘舆中……").font(Theme.caption).foregroundStyle(Theme.onAccent)
                 }
             }
         }
@@ -511,7 +511,7 @@ struct HistoricalAtlasBrowserView: View {
                         } label: {
                             Text(item.title)
                                 .font(Theme.label)
-                                .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                 .lineLimit(1)
                                 .padding(.horizontal, 13)
                                 .frame(height: 32)
@@ -566,7 +566,7 @@ struct HistoricalAtlasBrowserView: View {
                                     HStack(spacing: 4) {
                                         Text(tier == .standard20K ? "20K 标准" : (tier == .high60K ? "60K 高精" : "120K 史诗"))
                                             .font(Theme.caption)
-                                            .foregroundStyle(on ? Theme.paperLight : (installed ? Theme.ink : Theme.ink2))
+                                            .foregroundStyle(on ? Theme.onAccent : (installed ? Theme.ink : Theme.ink2))
                                         if !installed {
                                             Text("热更")
                                                 .font(Theme.sans(10))
@@ -615,7 +615,7 @@ struct HistoricalAtlasBrowserView: View {
                                 } label: {
                                     Text(gran.title)
                                         .font(Theme.caption)
-                                        .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                        .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.78)
                                         .frame(maxWidth: .infinity)
@@ -659,7 +659,7 @@ struct HistoricalAtlasBrowserView: View {
                                 } label: {
                                     Text(item.title)
                                         .font(Theme.caption)
-                                        .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                        .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.8)
                                         .frame(maxWidth: .infinity)
@@ -879,13 +879,13 @@ private struct HistoricalScenarioCard: View {
                     Spacer(minLength: 4)
                     if !scenario.openingWars.isEmpty {
                         HStack(spacing: 4) {
-                            InkIcon(glyph: .war, size: 11, weight: 1.7).foregroundStyle(Theme.paperLight)
+                            InkIcon(glyph: .war, size: 11, weight: 1.7).foregroundStyle(Theme.onAccent)
                             Text("开局 \(scenario.openingWars.count) 战")
                                 .font(Theme.caption)
                                 .monospacedDigit()
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
-                                .foregroundStyle(Theme.paperLight)
+                                .foregroundStyle(Theme.onAccent)
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
@@ -1167,10 +1167,10 @@ private struct HistoricalScenarioCard: View {
                 HStack(spacing: 8) {
                     Button(action: onPlay) {
                         HStack(spacing: 6) {
-                            InkIcon(glyph: .play, size: 13, weight: 1.8).foregroundStyle(Theme.paperLight)
+                            InkIcon(glyph: .play, size: 13, weight: 1.8).foregroundStyle(Theme.onAccent)
                             Text("开卷启世")
                                 .font(Theme.serif(15))
-                                .foregroundStyle(Theme.paperLight)
+                                .foregroundStyle(Theme.onAccent)
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: 42)
@@ -1271,15 +1271,15 @@ struct PlayerWorkshopBrowserView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("去自绘历史舆图并上传")
                             .font(Theme.serif(16))
-                            .foregroundStyle(Theme.paperLight)
+                            .foregroundStyle(Theme.onAccent)
                         Text("手绘山川或套用真实底图 · 划定列国与政体 · 分享给全网玩家")
                             .font(Theme.caption)
-                            .foregroundStyle(Theme.paperLight.opacity(0.84))
+                            .foregroundStyle(Theme.onAccent.opacity(0.84))
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
                     PhosphorIcon(glyph: .chevronRight, size: 13, weight: .light)
-                        .foregroundStyle(Theme.paperLight.opacity(0.9))
+                        .foregroundStyle(Theme.onAccent.opacity(0.9))
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
@@ -1377,7 +1377,7 @@ struct PlayerWorkshopBrowserView: View {
                         } label: {
                             Text(pill.title)
                                 .font(Theme.label)
-                                .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                 .padding(.horizontal, 12)
                                 .frame(height: 30)
                                 .background(on ? Theme.seal : Theme.wash.opacity(0.58), in: Capsule())
@@ -1559,7 +1559,7 @@ struct PlayerWorkshopBrowserView: View {
                     Text(sc.yearDisplayText)
                         .font(Theme.caption)
                         .monospacedDigit()
-                        .foregroundStyle(Theme.paperLight)
+                        .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2.5)
                         .background(Theme.seal, in: Capsule())
@@ -1733,11 +1733,11 @@ struct PlayerWorkshopBrowserView: View {
                         if isDownloading {
                             InkBusy()
                         } else {
-                            InkIcon(glyph: .play, size: 12.5, weight: 1.8).foregroundStyle(Theme.paperLight)
+                            InkIcon(glyph: .play, size: 12.5, weight: 1.8).foregroundStyle(Theme.onAccent)
                         }
                         Text(isDownloading ? "正在下载舆图……" : "下载并启世")
                             .font(Theme.label)
-                            .foregroundStyle(Theme.paperLight)
+                            .foregroundStyle(Theme.onAccent)
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 38)
@@ -1756,11 +1756,11 @@ struct PlayerWorkshopBrowserView: View {
                 } label: {
                     HStack(spacing: 4) {
                         InkIcon(glyph: .star, size: 13.5, weight: 1.8, filled: isLiked)
-                            .foregroundStyle(isLiked ? Theme.paperLight : Theme.seal)
+                            .foregroundStyle(isLiked ? Theme.onAccent : Theme.seal)
                         Text("\(item.likes)")
                             .font(Theme.caption)
                             .monospacedDigit()
-                            .foregroundStyle(isLiked ? Theme.paperLight : Theme.ink)
+                            .foregroundStyle(isLiked ? Theme.onAccent : Theme.ink)
                     }
                     .padding(.horizontal, 12)
                     .frame(height: 38)
@@ -1949,7 +1949,7 @@ struct HistoricalScenarioPublishSheet: View {
                                         Text(ep.label)
                                             .font(Theme.caption)
                                             .monospacedDigit()
-                                            .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                            .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                             .padding(.horizontal, 9)
                                             .frame(height: 28)
                                             .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: Capsule())
@@ -1988,8 +1988,8 @@ struct HistoricalScenarioPublishSheet: View {
                             addDraftNation()
                         } label: {
                             HStack(spacing: 4) {
-                                InkIcon(glyph: .plus, size: 12).foregroundStyle(Theme.paperLight)
-                                Text("增设一国").font(Theme.caption).foregroundStyle(Theme.paperLight)
+                                InkIcon(glyph: .plus, size: 12).foregroundStyle(Theme.onAccent)
+                                Text("增设一国").font(Theme.caption).foregroundStyle(Theme.onAccent)
                             }
                             .padding(.horizontal, 10)
                             .frame(height: 28)
@@ -2027,7 +2027,7 @@ struct HistoricalScenarioPublishSheet: View {
                                         Spacer(minLength: 4)
                                         Text(atWar ? "开局交战" : "和平")
                                             .font(Theme.caption)
-                                            .foregroundStyle(atWar ? Theme.paperLight : Theme.ink2)
+                                            .foregroundStyle(atWar ? Theme.onAccent : Theme.ink2)
                                             .padding(.horizontal, 9)
                                             .padding(.vertical, 3)
                                             .background(atWar ? Theme.seal : Theme.wash.opacity(0.6), in: Capsule())
@@ -2598,7 +2598,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
                             }
                         }
                 } else {
-                    Text("铺宣勘舆中……").font(Theme.body).foregroundStyle(Theme.paperLight)
+                    Text("铺宣勘舆中……").font(Theme.body).foregroundStyle(Theme.onAccent)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2606,7 +2606,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
             .overlay(alignment: .bottomLeading) {
                 Text("双指捏合最高 10× · 当前 \(String(format: "%.1f×", scale)) · 双击复原")
                     .font(Theme.caption).monospacedDigit()
-                    .foregroundStyle(Theme.paperLight)
+                    .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 10).padding(.vertical, 5)
                     .background(Theme.ink.opacity(0.62), in: Capsule())
                     .padding(12)
@@ -2666,7 +2666,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
                 } label: {
                     Text("开启推演")
                         .font(Theme.serif(15))
-                        .foregroundStyle(Theme.paperLight)
+                        .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 16).frame(height: 40)
                         .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                 }

@@ -35,7 +35,15 @@ import LieguojiCore
             _ = try? NativeHost.loadCreationInputs(tier: activeTier)
         }
     }
-    var body: some Scene { WindowGroup { RootView().font(Theme.body).preferredColorScheme(.light).environment(\.colorScheme, .light) } }
+    @AppStorage(AppAppearanceMode.storageKey) private var appearanceRaw: String = AppAppearanceMode.vellum.rawValue
+    var body: some Scene {
+        let mode = AppAppearanceMode(rawValue: appearanceRaw) ?? .vellum
+        WindowGroup {
+            RootView()
+                .font(Theme.body)
+                .preferredColorScheme(mode.colorScheme)
+        }
+    }
 }
 
 // MARK: - root
@@ -252,7 +260,7 @@ struct PrimaryLabel: View {
             .font(Theme.serif(16))
             .tracking(1.4)
             .frame(maxWidth: .infinity).frame(minHeight: 46).padding(.horizontal, 16)
-            .foregroundStyle(Theme.paperLight)
+            .foregroundStyle(Theme.onAccent)
             .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
     }
 }
@@ -270,10 +278,16 @@ struct SecondaryLabel: View {
 }
 
 extension View {
-    /// 极简温润宣纸悬浮条（回归 4.3 轻盈单层构型：无多余叠框与重渐变，降低离屏合成负担）。
+    /// UI 3.0 苹果原生光学磨砂悬浮舱（A 暖宣刊本 / B 青岩御图自适应，单道 0.55pt 细边，零叠框）。
     func glass<S: InsettableShape>(_ shape: S) -> some View {
-        background(shape.fill(Theme.paper.opacity(0.96)).shadow(color: Theme.ink.opacity(0.11), radius: 6, y: 2))
-            .overlay(shape.strokeBorder(Theme.ink.opacity(0.15), lineWidth: 0.8).allowsHitTesting(false))
+        background {
+            ZStack {
+                shape.fill(.ultraThinMaterial)
+                shape.fill(Theme.cloudGlass)
+            }
+            .shadow(color: Theme.shadowLift, radius: 10, y: 3)
+        }
+        .overlay(shape.strokeBorder(Theme.cloudGlassStroke, lineWidth: 0.55).allowsHitTesting(false))
     }
 }
 
@@ -552,15 +566,10 @@ struct SheetHeader: View {
             .padding(.horizontal, Theme.Layout.sectionInset)
             .padding(.top, grabberVisible ? 8 : 14)
             .padding(.bottom, 14)
-            HStack(spacing: 0) {
-                Rectangle()
-                    .fill((color ?? Theme.seal).opacity(0.65))
-                    .frame(width: 28, height: 1.5)
-                Rectangle()
-                    .fill(Theme.hairline)
-                    .frame(height: 0.75)
-            }
-            .padding(.horizontal, Theme.Layout.sectionInset)
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(height: 0.55)
+                .padding(.horizontal, Theme.Layout.sectionInset)
         }
     }
 }
@@ -593,10 +602,10 @@ struct Group2: View {
         }
         .background(Theme.folioSurface, in: shape)
         .overlay(
-            shape.strokeBorder(Theme.folioBorder, lineWidth: 0.75)
+            shape.strokeBorder(Theme.folioBorder, lineWidth: 0.55)
                 .allowsHitTesting(false)
         )
-        .shadow(color: Theme.shadowSoft, radius: 6, y: 2.5)
+        .shadow(color: Theme.shadowSoft, radius: 4, y: 1.5)
     }
 }
 

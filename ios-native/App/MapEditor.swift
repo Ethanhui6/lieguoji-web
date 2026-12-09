@@ -1733,10 +1733,10 @@ private struct EditorTopBar: View {
 
                 Button(action: onPublishWorkshop) {
                     HStack(spacing: 5) {
-                        InkIcon(glyph: .export, size: 13, weight: 1.7).foregroundStyle(Theme.paperLight)
+                        InkIcon(glyph: .export, size: 13, weight: 1.7).foregroundStyle(Theme.onAccent)
                         Text("上传工坊")
                             .font(Theme.caption)
-                            .foregroundStyle(Theme.paperLight)
+                            .foregroundStyle(Theme.onAccent)
                             .lineLimit(1)
                     }
                     .padding(.horizontal, 11)
@@ -1920,8 +1920,8 @@ private struct EditorTerrainDeck: View {
                     Spacer(minLength: 4)
                     Button { editor.toProvinces() } label: {
                         HStack(spacing: 5) {
-                            InkIcon(glyph: .region, size: 13.5).foregroundStyle(Theme.paperLight)
-                            Text("分州郡").font(Theme.label).foregroundStyle(Theme.paperLight)
+                            InkIcon(glyph: .region, size: 13.5).foregroundStyle(Theme.onAccent)
+                            Text("分州郡").font(Theme.label).foregroundStyle(Theme.onAccent)
                         }
                         .padding(.horizontal, 14).frame(height: 32)
                         .background(Theme.seal, in: Capsule())
@@ -1949,7 +1949,7 @@ private struct EditorTerrainDeck: View {
                                 } label: {
                                     Text(ft.title)
                                         .font(Theme.caption)
-                                        .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                        .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                         .padding(.horizontal, 10).frame(height: 28)
                                         .background(on ? Theme.seal : Theme.wash.opacity(0.6), in: Capsule())
                                         .overlay(Capsule().stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
@@ -2039,7 +2039,7 @@ private struct EditorTerrainDeck: View {
             withAnimation(Motion.tap) { editor.radius = preset.radius }
         }
         .font(Theme.caption)
-        .foregroundStyle(near ? Theme.paperLight : Theme.ink)
+        .foregroundStyle(near ? Theme.onAccent : Theme.ink)
         .frame(width: 28, height: 28)
         .background(near ? Theme.seal : Theme.paperLight, in: Circle())
         .overlay(Circle().stroke(near ? Color.clear : Theme.line))
@@ -2057,11 +2057,11 @@ private struct EditorTerrainDeck: View {
         } label: {
             VStack(spacing: 3) {
                 InkIcon(glyph: t.glyph, size: 17, weight: 1.55, crisp: t != .fill)
-                    .foregroundStyle(on ? Theme.paperLight : (t == .fill ? Theme.seal : Theme.ink))
+                    .foregroundStyle(on ? Theme.onAccent : (t == .fill ? Theme.seal : Theme.ink))
                     .frame(height: 18)
                 Text(t.title)
                     .font(Theme.caption)
-                    .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                    .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                     .lineLimit(1).minimumScaleFactor(0.82)
             }
             .frame(width: width, height: height)
@@ -2082,8 +2082,8 @@ private struct EditorTerrainDeck: View {
         let solid = active || highlight
         return Button(action: action) {
             HStack(spacing: 4) {
-                InkIcon(glyph: glyph, size: 13).foregroundStyle(solid ? Theme.paperLight : Theme.seal)
-                Text(title).font(Theme.caption).foregroundStyle(solid ? Theme.paperLight : Theme.ink).lineLimit(1)
+                InkIcon(glyph: glyph, size: 13).foregroundStyle(solid ? Theme.onAccent : Theme.seal)
+                Text(title).font(Theme.caption).foregroundStyle(solid ? Theme.onAccent : Theme.ink).lineLimit(1)
             }
             .padding(.horizontal, 10).frame(height: 30)
             .background(solid ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
@@ -2114,7 +2114,7 @@ private struct EditorProvinceDeck: View {
                         Button { editor.setProvinceMode(m) } label: {
                             Text(m.rawValue)
                                 .font(Theme.label)
-                                .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                 .padding(.horizontal, 12).frame(height: 30)
                                 .background(on ? Theme.seal : Color.clear, in: Capsule())
                         }
@@ -2152,8 +2152,8 @@ private struct EditorProvinceDeck: View {
                             editor.recompute()
                         } label: {
                             VStack(spacing: 1) {
-                                Text(p.shortTitle).font(Theme.label).foregroundStyle(active ? Theme.paperLight : Theme.ink)
-                                Text("\(p.provinces)州·\(p.nations)国").font(Theme.caption).foregroundStyle(active ? Theme.paperLight.opacity(0.88) : Theme.ink2).lineLimit(1)
+                                Text(p.shortTitle).font(Theme.label).foregroundStyle(active ? Theme.onAccent : Theme.ink)
+                                Text("\(p.provinces)州·\(p.nations)国").font(Theme.caption).foregroundStyle(active ? Theme.onAccent.opacity(0.88) : Theme.ink2).lineLimit(1)
                             }
                             .frame(maxWidth: .infinity).frame(height: 42)
                             .background(active ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
@@ -2172,8 +2172,8 @@ private struct EditorProvinceDeck: View {
                     HStack(spacing: 6) {
                         Button { editor.addNewManualProvince() } label: {
                             HStack(spacing: 4) {
-                                InkIcon(glyph: .plus, size: 13).foregroundStyle(Theme.paperLight)
-                                Text("新建州").font(Theme.label).foregroundStyle(Theme.paperLight)
+                                InkIcon(glyph: .plus, size: 13).foregroundStyle(Theme.onAccent)
+                                Text("新建州").font(Theme.label).foregroundStyle(Theme.onAccent)
                             }
                             .padding(.horizontal, 10).frame(height: 32)
                             .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
@@ -2209,8 +2209,8 @@ private struct EditorProvinceDeck: View {
                             editor.provinceTool = pt; GameFeel.shared.tap()
                         } label: {
                             HStack(spacing: 4) {
-                                InkIcon(glyph: pt.glyph, size: 14).foregroundStyle(on ? Theme.paperLight : Theme.ink)
-                                Text(pt.rawValue).font(Theme.caption).foregroundStyle(on ? Theme.paperLight : Theme.ink).lineLimit(1)
+                                InkIcon(glyph: pt.glyph, size: 14).foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                Text(pt.rawValue).font(Theme.caption).foregroundStyle(on ? Theme.onAccent : Theme.ink).lineLimit(1)
                             }
                             .frame(maxWidth: .infinity).frame(height: 34)
                             .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
@@ -2246,8 +2246,8 @@ private struct EditorNationDeck: View {
                 HStack(spacing: 7) {
                     Button { editor.quickAddNation() } label: {
                         HStack(spacing: 4) {
-                            InkIcon(glyph: .plus, size: 13).foregroundStyle(Theme.paperLight)
-                            Text("新建国").font(Theme.label).foregroundStyle(Theme.paperLight)
+                            InkIcon(glyph: .plus, size: 13).foregroundStyle(Theme.onAccent)
+                            Text("新建国").font(Theme.label).foregroundStyle(Theme.onAccent)
                         }
                         .padding(.horizontal, 11).frame(height: 34)
                         .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
@@ -2288,8 +2288,8 @@ private struct EditorNationDeck: View {
                     withAnimation(Motion.tap) { editor.paintCluster.toggle() }
                 } label: {
                     HStack(spacing: 4) {
-                        InkIcon(glyph: .region, size: 14).foregroundStyle(editor.paintCluster ? Theme.paperLight : Theme.ink)
-                        Text(editor.paintCluster ? "连片涂抹" : "单州涂抹").font(Theme.caption).foregroundStyle(editor.paintCluster ? Theme.paperLight : Theme.ink)
+                        InkIcon(glyph: .region, size: 14).foregroundStyle(editor.paintCluster ? Theme.onAccent : Theme.ink)
+                        Text(editor.paintCluster ? "连片涂抹" : "单州涂抹").font(Theme.caption).foregroundStyle(editor.paintCluster ? Theme.onAccent : Theme.ink)
                     }
                     .frame(maxWidth: .infinity).frame(height: 32)
                     .background(editor.paintCluster ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
@@ -2339,8 +2339,8 @@ private struct EditorNationDeck: View {
             GameFeel.shared.tap()
         } label: {
             HStack(spacing: 4) {
-                InkIcon(glyph: glyph, size: 14).foregroundStyle(on ? Theme.paperLight : Theme.ink)
-                Text(title).font(Theme.caption).foregroundStyle(on ? Theme.paperLight : Theme.ink).lineLimit(1).minimumScaleFactor(0.85)
+                InkIcon(glyph: glyph, size: 14).foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                Text(title).font(Theme.caption).foregroundStyle(on ? Theme.onAccent : Theme.ink).lineLimit(1).minimumScaleFactor(0.85)
             }
             .padding(.horizontal, 6).frame(maxWidth: .infinity).frame(height: 34)
             .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))

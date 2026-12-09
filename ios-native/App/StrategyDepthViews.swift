@@ -606,7 +606,7 @@ struct FleetShipyardPanel: View {
                         PhosphorIcon(glyph: .anchor, size: 14, weight: .light)
                         Text("立项另建新舰队（主\(newHeavy)/快\(newLight)/炮\(newGun) · \(newCost)金）").font(Theme.label)
                     }
-                    .foregroundStyle(Theme.paperLight)
+                    .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity).padding(.vertical, 10)
                     .background(Theme.seal, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
@@ -638,7 +638,7 @@ struct FleetShipyardPanel: View {
         } label: {
             Text(shortTitle)
                 .font(Theme.caption)
-                .foregroundStyle(isAllOn ? Theme.paperLight : Theme.ink)
+                .foregroundStyle(isAllOn ? Theme.onAccent : Theme.ink)
                 .frame(maxWidth: .infinity).padding(.vertical, 7)
                 .background(isAllOn ? Theme.seal : Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(isAllOn ? Color.clear : Theme.hairline, lineWidth: 0.7))

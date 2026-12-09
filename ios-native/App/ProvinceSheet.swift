@@ -617,7 +617,7 @@ struct ProvinceSheet: View {
                     } label: {
                         Text("实施战略核打击")
                             .font(Theme.caption)
-                            .foregroundStyle(Theme.paperLight)
+                            .foregroundStyle(Theme.onAccent)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                             .padding(.horizontal, 11)
@@ -724,7 +724,7 @@ struct ProvinceSheet: View {
                                 } label: {
                                     Text(pol.label)
                                         .font(Theme.label)
-                                        .foregroundStyle(active ? Theme.paperLight : Theme.ink)
+                                        .foregroundStyle(active ? Theme.onAccent : Theme.ink)
                                         .frame(maxWidth: .infinity)
                                         .frame(height: 36)
                                         .background(active ? Theme.seal : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
@@ -1212,7 +1212,7 @@ struct ProvinceSheet: View {
                                 .font(Theme.label)
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(Theme.paperLight)
+                        .foregroundStyle(Theme.onAccent)
                         .frame(maxWidth: .infinity)
                         .frame(height: 40)
                         .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))

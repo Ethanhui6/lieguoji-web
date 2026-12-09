@@ -487,14 +487,14 @@ struct NationDecreesTab: View {
                                     HStack(spacing: 5) {
                                         Text(sp.title)
                                             .font(Theme.sans(13.5, weight: .regular))
-                                            .foregroundStyle(active ? Theme.paperLight : Theme.ink)
+                                            .foregroundStyle(active ? Theme.onAccent : Theme.ink)
                                         if active {
-                                            Text("奉行中").font(Theme.sans(10.5)).foregroundStyle(Theme.paperLight.opacity(0.88))
+                                            Text("奉行中").font(Theme.sans(10.5)).foregroundStyle(Theme.onAccent.opacity(0.88))
                                         }
                                     }
                                     Text(sp.note)
                                         .font(Theme.sans(11.5))
-                                        .foregroundStyle(active ? Theme.paperLight.opacity(0.82) : Theme.ink2)
+                                        .foregroundStyle(active ? Theme.onAccent.opacity(0.82) : Theme.ink2)
                                         .lineLimit(1)
                                 }
                                 .padding(.horizontal, 13).padding(.vertical, 9)

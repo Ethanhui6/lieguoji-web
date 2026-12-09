@@ -266,7 +266,7 @@ struct GameSquadQuickStrip: View {
                         HStack(spacing: 3) {
                             Text(Self.slotLabel(slot))
                                 .font(Theme.kai(12.2))
-                                .foregroundStyle(Theme.paperLight)
+                                .foregroundStyle(Theme.onAccent)
                                 .frame(width: 18, height: 18)
                                 .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                             Text("\(cnt)军")
@@ -375,7 +375,7 @@ struct GameRtsBanner: View {
                     Text(hasSlot ? "\(Self.slotLabel(slot))·\(liveCnt)" : "\(Self.slotLabel(slot))·空")
                         .font(Theme.caption)
                         .monospacedDigit()
-                        .foregroundStyle(hasSlot ? Theme.paperLight : Theme.ink2)
+                        .foregroundStyle(hasSlot ? Theme.onAccent : Theme.ink2)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3.5)
                         .background(hasSlot ? Theme.seal : Theme.wash.opacity(0.85), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
@@ -536,7 +536,7 @@ struct GameTransportPill: View {
                 VStack(spacing: 1.5) {
                     Text("\(clock.speed)×")
                         .font(landscape ? Theme.kai(12) : Theme.kai(13))
-                        .foregroundStyle(isUltra ? Theme.paperLight : (clock.speed > 1 ? Theme.seal : Theme.ink))
+                        .foregroundStyle(isUltra ? Theme.onAccent : (clock.speed > 1 ? Theme.seal : Theme.ink))
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)

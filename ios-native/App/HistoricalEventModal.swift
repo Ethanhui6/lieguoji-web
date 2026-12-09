@@ -804,7 +804,7 @@ struct HistoricalEventModalOverlay: View {
         return HStack(spacing: 6) {
             Text(isResolvedNotice ? (route == "sandbox" ? "战局号外" : "史实号外") : "历史抉择")
                 .font(Theme.sans(10.5, weight: .bold))
-                .foregroundStyle(Theme.paperLight)
+                .foregroundStyle(Theme.onAccent)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
                 .background(isResolvedNotice ? Theme.ink.opacity(0.84) : Theme.seal, in: Capsule())
@@ -883,7 +883,7 @@ struct HistoricalEventModalOverlay: View {
                 } label: {
                     Text(expressBanner ? "快讯开" : "快讯")
                         .font(Theme.sans(10, weight: .medium))
-                        .foregroundStyle(expressBanner ? Theme.paperLight : Theme.ink2)
+                        .foregroundStyle(expressBanner ? Theme.onAccent : Theme.ink2)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
                         .background(expressBanner ? Theme.seal : Theme.wash, in: Capsule())
@@ -936,7 +936,7 @@ struct HistoricalEventModalOverlay: View {
                 HStack(spacing: 6) {
                     Text(isResolvedNotice ? (route == "sandbox" ? "战局号外" : "史实号外") : "历史抉择")
                         .font(Theme.sans(10.5, weight: .bold))
-                        .foregroundStyle(Theme.paperLight)
+                        .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 8.5)
                         .padding(.vertical, 3.5)
                         .background(isResolvedNotice ? Theme.ink.opacity(0.72) : Theme.seal, in: Capsule())
@@ -944,7 +944,7 @@ struct HistoricalEventModalOverlay: View {
                     Text(modal.dateLabel)
                         .font(Theme.sans(11, weight: .semibold))
                         .monospacedDigit()
-                        .foregroundStyle(Theme.paperLight)
+                        .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(Theme.ink.opacity(0.58), in: Capsule())
@@ -959,10 +959,10 @@ struct HistoricalEventModalOverlay: View {
                         } label: {
                             HStack(spacing: 3.5) {
                                 InkIcon(glyph: modal.focusProvince != nil ? .locate : .eye, size: 10.5)
-                                    .foregroundStyle(Theme.paperLight)
+                                    .foregroundStyle(Theme.onAccent)
                                 Text(modal.focusProvince != nil ? "看战区" : "暂隐")
                                     .font(Theme.sans(10.5, weight: .semibold))
-                                    .foregroundStyle(Theme.paperLight)
+                                    .foregroundStyle(Theme.onAccent)
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
@@ -980,7 +980,7 @@ struct HistoricalEventModalOverlay: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(modal.title)
                     .font(Theme.kai(isLandscape ? 18 : 21))
-                    .foregroundStyle(Theme.paperLight)
+                    .foregroundStyle(Theme.onAccent)
                     .lineLimit(2)
                 if !modal.headline.isEmpty {
                     Text(modal.headline)
@@ -1165,7 +1165,7 @@ struct HistoricalEventModalOverlay: View {
                 HStack(spacing: 5.5) {
                     Text("历史走向")
                         .font(Theme.sans(10, weight: .semibold))
-                        .foregroundStyle(Theme.paperLight)
+                        .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 2)
                         .background(Theme.seal.opacity(0.88), in: Capsule())
@@ -1220,7 +1220,7 @@ struct HistoricalEventModalOverlay: View {
                     HStack(alignment: .top, spacing: 9) {
                         Text(numeral)
                             .font(Theme.kai(13))
-                            .foregroundStyle(Theme.paperLight)
+                            .foregroundStyle(Theme.onAccent)
                             .frame(width: 24, height: 24)
                             .background(accent, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                             .padding(.top, 1)
@@ -1293,10 +1293,10 @@ struct HistoricalEventModalOverlay: View {
             } label: {
                 HStack(spacing: 6) {
                     InkIcon(glyph: .play, size: 12)
-                        .foregroundStyle(Theme.paperLight)
+                        .foregroundStyle(Theme.onAccent)
                     Text(inputGuardReady ? "合卷继续" : "请先阅览…")
                         .font(Theme.serif(14))
-                        .foregroundStyle(Theme.paperLight)
+                        .foregroundStyle(Theme.onAccent)
                 }
                 .frame(maxWidth: .infinity, minHeight: 38)
                 .background(Theme.seal, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -1369,7 +1369,7 @@ struct MinimizedHistoricalEventBanner: View {
             } label: {
                 Text("继续抉择")
                     .font(Theme.sans(11.5, weight: .semibold))
-                    .foregroundStyle(Theme.paperLight)
+                    .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 11)
                     .frame(height: 30)
                     .background(Theme.seal, in: Capsule())

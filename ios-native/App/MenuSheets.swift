@@ -387,6 +387,7 @@ struct MapDisplaySettings: View {
         let armySummary = controller.play.showArmies ? String(format: "%.1f× 军标", controller.play.iconScale) : "已隐藏"
 
         VStack(alignment: .leading, spacing: 14) {
+            AppearanceModeSection()
             SectionLabel("一键画面预设")
             Group2 {
                 VStack(alignment: .leading, spacing: 8) {
@@ -779,6 +780,38 @@ struct FrameSettings: View {
             }
             Divider2()
             DiagnosticsSettingsRow()
+        }
+    }
+}
+
+/// UI 3.0 双外观切换卡：宣纸刊本（浅色 A）/ 青岩御图（深色 B）/ 跟随系统。
+struct AppearanceModeSection: View {
+    @AppStorage(AppAppearanceMode.storageKey) private var modeRaw: String = AppAppearanceMode.vellum.rawValue
+    private var current: AppAppearanceMode { AppAppearanceMode(rawValue: modeRaw) ?? .vellum }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionLabel("界面外观")
+            Group2 {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("昼夜视觉方案").font(Theme.body).foregroundStyle(Theme.ink)
+                        Spacer()
+                        Text(current.subtitle).font(Theme.caption).foregroundStyle(Theme.ink2)
+                    }
+                    ChipPicker(
+                        items: AppAppearanceMode.allCases.map { ($0.rawValue, $0.title) },
+                        selection: Binding(
+                            get: { modeRaw },
+                            set: { next in
+                                withAnimation(Motion.fluidSegment) { modeRaw = next }
+                            }
+                        )
+                    )
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
         }
     }
 }

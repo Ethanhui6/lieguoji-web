@@ -337,7 +337,7 @@ private struct AuthPrimaryCinnabarButton: View {
                     .font(Theme.serif(16))
                     .tracking(1.6)
             }
-            .foregroundStyle(disabled ? Theme.ink2 : Theme.paperLight)
+            .foregroundStyle(disabled ? Theme.ink2 : Theme.onAccent)
             .frame(maxWidth: .infinity)
             .frame(height: 48)
             .background(
@@ -621,7 +621,7 @@ struct SealCustomizerRow: View {
                         } label: {
                             Text(s.name)
                                 .font(Theme.caption)
-                                .foregroundStyle(on ? Theme.paperLight : s.color)
+                                .foregroundStyle(on ? Theme.onAccent : s.color)
                                 .padding(.horizontal, 8).padding(.vertical, 4.5)
                                 .background(on ? s.color : s.color.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                                 .overlay(
@@ -644,7 +644,7 @@ struct SealCustomizerRow: View {
                     } label: {
                         Text(ch)
                             .font(Theme.serif(15.5))
-                            .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                            .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                             .frame(maxWidth: .infinity)
                             .frame(height: 34)
                             .background(on ? tint : Theme.paper, in: RoundedRectangle(cornerRadius: 6, style: .continuous))

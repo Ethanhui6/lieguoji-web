@@ -13,6 +13,7 @@ import LieguojiCore
 struct MemorialPaper: View {
     var rules = true
     var fullBleed = true
+    @Environment(\.colorScheme) private var colorScheme
     static func prewarm() { _ = grainTexture }
     private static let grainTexture: UIImage? = {
         guard let url = Bundle.main.url(forResource: "parchment", withExtension: "jpg", subdirectory: "World"),
@@ -22,18 +23,26 @@ struct MemorialPaper: View {
         format.scale = 1
         format.opaque = true
         return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
-            UIColor(Theme.paper).setFill()
+            UIColor(red: 0.961, green: 0.945, blue: 0.910, alpha: 1.0).setFill()
             ctx.fill(rect)
-            parchment.draw(in: rect, blendMode: .multiply, alpha: 0.14)
+            parchment.draw(in: rect, blendMode: .multiply, alpha: 0.11)
         }
     }()
     var body: some View {
         let paper = Theme.paper
             .overlay {
-                if let t = Self.grainTexture {
+                if colorScheme == .dark {
+                    RadialGradient(
+                        colors: [Theme.glassHighlight.opacity(0.42), Color.clear],
+                        center: .top,
+                        startRadius: 20,
+                        endRadius: 520
+                    )
+                    .allowsHitTesting(false)
+                } else if let t = Self.grainTexture {
                     Image(uiImage: t)
                         .resizable(resizingMode: .tile)
-                        .opacity(0.65)
+                        .opacity(0.55)
                         .allowsHitTesting(false)
                 }
             }
@@ -151,7 +160,7 @@ struct SealFace: View {
     var filled = false
     var body: some View {
         let chars = Array(text.prefix(4)).map(String.init)
-        let ink = filled ? Theme.paper2 : color
+        let ink = filled ? Theme.onAccent : color
         let shape = RoundedRectangle(cornerRadius: max(3, size * 0.12), style: .continuous)
         ZStack {
             if filled { shape.fill(color) } else { shape.fill(Color.clear) }
@@ -255,14 +264,9 @@ struct MemorialHeader: View {
             .padding(.horizontal, Theme.Layout.sectionInset)
             .padding(.top, grabberVisible ? 8 : 14)
             .padding(.bottom, 14)
-            HStack(spacing: 0) {
-                Rectangle()
-                    .fill(Theme.seal.opacity(0.62))
-                    .frame(width: 28, height: 1.5)
-                Rectangle()
-                    .fill(Theme.hairline)
-                    .frame(height: 0.75)
-            }
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(height: 0.55)
             .padding(.horizontal, Theme.Layout.sectionInset)
         }
     }
@@ -619,8 +623,8 @@ struct StatisticsSheet: View {
                                     } label: {
                                         HStack(spacing: 5) {
                                             InkIcon(glyph: GameActionLabel.glyph(for: Self.categoryIcon[c.id] ?? "") ?? .ranking, size: 15, weight: on ? 1.85 : 1.55, filled: on)
-                                                .foregroundStyle(on ? Theme.paperLight : Theme.ink)
-                                            Text(c.title).font(Theme.body).foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                                .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                            Text(c.title).font(Theme.body).foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                         }
                                         .padding(.horizontal, 13).frame(height: 36)
                                         .background {
@@ -954,33 +958,20 @@ struct ScrollRod: View {
     }
 }
 
-/// UI 2.0 典藏分节标题：圆角朱砂锚标 + 正楷疏朗字距 + 右侧渐变延伸淡墨丝线，全站 140+ 处一举统一秩序。
+/// UI 3.0 极简编辑分节标题（去除竖彩条与渐变淡出线，回归疏朗纯楷与呼吸留白）。
 struct SectionLabel: View {
     let title: String; var inset = true
     init(_ title: String, inset: Bool = true) { self.title = title; self.inset = inset }
     var body: some View {
-        HStack(spacing: 8) {
-            Capsule()
-                .fill(Theme.cinnabarGradient)
-                .frame(width: 3, height: 14)
-            Text(title)
-                .font(Theme.serif(15.5))
-                .tracking(1.4)
-                .foregroundStyle(Theme.ink)
-                .lineLimit(1)
-            Rectangle()
-                .fill(
-                    LinearGradient(
-                        colors: [Theme.hairline, Theme.hairline.opacity(0.0)],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                )
-                .frame(height: 0.75)
-        }
-        .frame(maxWidth: inset ? .infinity : nil, alignment: .leading)
-        .padding(.horizontal, inset ? Theme.Layout.sectionInset : 0)
-        .padding(.top, 4)
+        Text(title)
+            .font(Theme.serif(14.2))
+            .tracking(1.1)
+            .foregroundStyle(Theme.ink2)
+            .lineLimit(1)
+            .frame(maxWidth: inset ? .infinity : nil, alignment: .leading)
+            .padding(.horizontal, inset ? Theme.Layout.sectionInset + 4 : 0)
+            .padding(.top, 8)
+            .padding(.bottom, 2)
     }
 }
 
@@ -1192,7 +1183,7 @@ struct SealButton: View {
                 if busy { InkBusy(tint: Theme.paperLight, track: Theme.paperLight.opacity(0.35)).frame(width: 44) }
                 Text(title).font(Theme.serif(15.5)).tracking(1.2)
             }
-            .foregroundStyle(disabled ? Theme.ink2 : Theme.paperLight).frame(maxWidth: .infinity).frame(height: 46)
+            .foregroundStyle(disabled ? Theme.ink2 : Theme.onAccent).frame(maxWidth: .infinity).frame(height: 46)
             .background(disabled ? Theme.wash : Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(disabled ? Theme.line : Color.clear, lineWidth: 0.75))
         }
@@ -1963,7 +1954,7 @@ struct RebelModeSelector: View {
                     } label: {
                         Text(opt.title)
                             .font(Theme.label)
-                            .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                            .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                             .lineLimit(1)
                             .minimumScaleFactor(0.78)
                             .frame(maxWidth: .infinity)
@@ -1994,12 +1985,12 @@ struct RebelModeSelector: View {
                         VStack(spacing: 4) {
                             Text(opt.title)
                                 .font(Theme.serif(14.5))
-                                .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                             Text(opt.shortNote)
                                 .font(Theme.sans(10.5))
-                                .foregroundStyle(on ? Theme.paperLight.opacity(0.84) : Theme.ink2)
+                                .foregroundStyle(on ? Theme.onAccent.opacity(0.84) : Theme.ink2)
                                 .lineLimit(2)
                                 .minimumScaleFactor(0.76)
                                 .multilineTextAlignment(.center)
@@ -2237,7 +2228,7 @@ struct StrategicNuclearCard: View {
                                     } label: {
                                         Text(lv.label)
                                             .font(Theme.sans(11.5))
-                                            .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                            .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.74)
                                             .frame(maxWidth: .infinity)
@@ -2348,7 +2339,7 @@ struct StrategicNuclearCard: View {
                                                 .lineLimit(1)
                                                 .minimumScaleFactor(0.78)
                                         }
-                                        .foregroundStyle(Theme.paperLight)
+                                        .foregroundStyle(Theme.onAccent)
                                         .frame(maxWidth: .infinity)
                                         .frame(height: 38)
                                         .padding(.horizontal, 8)

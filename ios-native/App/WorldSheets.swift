@@ -452,7 +452,7 @@ private struct NavalDoctrineCard: View {
         } label: {
             HStack(spacing: 5) {
                 Circle().fill(Names.color(meta.color)).frame(width: 7, height: 7)
-                Text(label).font(Theme.caption).foregroundStyle(on ? Theme.paperLight : Theme.ink).monospacedDigit().lineLimit(1)
+                Text(label).font(Theme.caption).foregroundStyle(on ? Theme.onAccent : Theme.ink).monospacedDigit().lineLimit(1)
             }
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(on ? Theme.seal : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -480,7 +480,7 @@ private struct NavalDoctrineCard: View {
         } label: {
             Text(shortTitle)
                 .font(Theme.caption)
-                .foregroundStyle(allOn ? Theme.paperLight : Theme.ink)
+                .foregroundStyle(allOn ? Theme.onAccent : Theme.ink)
                 .frame(maxWidth: .infinity).padding(.vertical, 7)
                 .background(allOn ? Theme.seal : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(allOn ? Color.clear : Theme.hairline, lineWidth: 0.65))
@@ -1213,7 +1213,7 @@ struct ChronicleSheet: View {
                             PhosphorIcon(glyph: .replay, size: 13, weight: .light)
                             Text("回放").font(Theme.sans(13, weight: .regular))
                         }
-                        .foregroundStyle(Theme.paperLight)
+                        .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 13).frame(height: 34)
                         .background(Theme.seal, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
@@ -1483,7 +1483,7 @@ struct ChronicleSheet: View {
                             Text(opt.title)
                                 .font(on ? Theme.serif(14.5) : Theme.label)
                                 .tracking(on ? 0.8 : 0.3)
-                                .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                                 .frame(maxWidth: .infinity)
@@ -1525,7 +1525,7 @@ struct ChronicleSheet: View {
                             } label: {
                                 Text(chip.title)
                                     .font(selected ? Theme.serif(13.5) : Theme.caption)
-                                    .foregroundStyle(selected ? Theme.paperLight : Theme.ink2)
+                                    .foregroundStyle(selected ? Theme.onAccent : Theme.ink2)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.8)
                                     .frame(maxWidth: .infinity)

@@ -515,10 +515,10 @@ struct CustomScenarioEditorSheet: View {
                                 Theme.seaColor("warmPaper")
                                 VStack(spacing: 6) {
                                     PhosphorIcon(glyph: .mountains, size: 22, weight: .light)
-                                        .foregroundStyle(Theme.paperLight.opacity(0.85))
+                                        .foregroundStyle(Theme.onAccent.opacity(0.85))
                                     Text("点击下方按钮生成专属山河封面")
                                         .font(Theme.caption)
-                                        .foregroundStyle(Theme.paperLight)
+                                        .foregroundStyle(Theme.onAccent)
                                 }
                             }
                             .aspectRatio(16.0 / 9.0, contentMode: .fit)
@@ -537,7 +537,7 @@ struct CustomScenarioEditorSheet: View {
                     HStack(spacing: 6) {
                         Text(title.isEmpty ? "未命名副本" : title)
                             .font(Theme.serif(14.5))
-                            .foregroundStyle(Theme.paperLight)
+                            .foregroundStyle(Theme.onAccent)
                             .lineLimit(1)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
@@ -546,7 +546,7 @@ struct CustomScenarioEditorSheet: View {
                         if rebuildingCover {
                             Text("重绘封面中…")
                                 .font(Theme.caption)
-                                .foregroundStyle(Theme.paperLight)
+                                .foregroundStyle(Theme.onAccent)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
                                 .background(Theme.seal.opacity(0.88), in: Capsule())

@@ -732,7 +732,7 @@ struct ComputeRouteSheet: View {
                             } label: {
                                 Text("切回本机")
                                     .font(Theme.caption)
-                                    .foregroundStyle(Theme.paperLight)
+                                    .foregroundStyle(Theme.onAccent)
                                     .frame(width: 72, height: 34)
                                     .background(Theme.jade, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                                     .frame(minHeight: 44)

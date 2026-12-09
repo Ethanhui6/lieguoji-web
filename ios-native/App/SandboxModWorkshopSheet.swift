@@ -298,7 +298,7 @@ struct SandboxModWorkshopSheet: View {
                     } label: {
                         Text("槽\(s + 1)")
                             .font(Theme.numeral(11.2))
-                            .foregroundStyle(on ? Theme.paperLight : Theme.ink2)
+                            .foregroundStyle(on ? Theme.onAccent : Theme.ink2)
                             .frame(maxWidth: .infinity, minHeight: 34)
                             .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                             .frame(minHeight: 44)
@@ -431,7 +431,7 @@ struct SandboxModWorkshopSheet: View {
                     } label: {
                         Text(item.label)
                             .font(Theme.sans(10.8))
-                            .foregroundStyle(on ? Theme.paperLight : Theme.ink2)
+                            .foregroundStyle(on ? Theme.onAccent : Theme.ink2)
                             .frame(maxWidth: .infinity, minHeight: 34)
                             .background(on ? Theme.jade : Theme.wash.opacity(0.5), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                             .frame(minHeight: 44)
@@ -803,7 +803,7 @@ struct SandboxModWorkshopSheet: View {
                                     .overlay(Circle().stroke(on ? Theme.paperLight.opacity(0.92) : Color.clear, lineWidth: 1.1))
                                 Text(nationName(idx))
                                     .font(Theme.caption)
-                                    .foregroundStyle(on ? Theme.paperLight : Theme.ink)
+                                    .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                     .lineLimit(1)
                             }
                             .padding(.horizontal, 10)

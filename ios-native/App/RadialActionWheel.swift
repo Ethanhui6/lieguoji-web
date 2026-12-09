@@ -66,7 +66,7 @@ struct RadialActionWheel: View {
                         .foregroundStyle(iconTint)
                         Text(item.title)
                             .font(Theme.sans(10.5))
-                            .foregroundStyle(item.accent ? Theme.paperLight : Theme.ink)
+                            .foregroundStyle(item.accent ? Theme.onAccent : Theme.ink)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                     }
@@ -103,13 +103,13 @@ struct RadialActionWheel: View {
                             .frame(width: 14, height: 2.5)
                         Text(centerTitle)
                             .font(Theme.serif(13))
-                            .foregroundStyle(Theme.paperLight)
+                            .foregroundStyle(Theme.onAccent)
                             .lineLimit(1)
                             .minimumScaleFactor(0.72)
                         if !subtitle.isEmpty {
                             Text(subtitle)
                                 .font(Theme.sans(9.5))
-                                .foregroundStyle(Theme.paperLight.opacity(0.84))
+                                .foregroundStyle(Theme.onAccent.opacity(0.84))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.72)
                         }

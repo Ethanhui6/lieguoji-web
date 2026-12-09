@@ -376,17 +376,21 @@ struct AtlasSegmentBar<T: Hashable>: View {
                                     .font(Theme.numeral(10.8))
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1)
-                                    .background(active ? Theme.folioSurface.opacity(0.20) : Theme.mark, in: Capsule())
+                                    .background(active ? Theme.mark : Theme.wash, in: Capsule())
                             }
                         }
-                        .foregroundStyle(active ? Theme.folioSurface : Theme.ink2)
+                        .foregroundStyle(active ? Theme.tealInk : Theme.ink2)
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: 44)
                         .padding(.horizontal, 8)
                         .background {
                             if active {
                                 RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                                    .fill(Theme.ink)
+                                    .fill(Theme.folioSurface)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                                            .strokeBorder(Theme.goldRim, lineWidth: 0.95)
+                                    )
                                     .matchedGeometryEffect(id: "atlas-seg-thumb", in: thumbNS)
                             }
                         }
@@ -397,7 +401,7 @@ struct AtlasSegmentBar<T: Hashable>: View {
             }
             .padding(4)
             // 严格同心圆角：内滑块 6pt + 槽内距 4pt = 外槽 10pt
-            .background(Theme.wash, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl + 4, style: .continuous))
+            .background(Theme.paper, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl + 4, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.Control.cornerControl + 4, style: .continuous)
                     .strokeBorder(Theme.hairline, lineWidth: 0.85)

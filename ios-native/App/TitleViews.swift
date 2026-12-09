@@ -237,10 +237,10 @@ struct TitleView: View {
                            startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea().allowsHitTesting(false)
             RadialGradient(
-                colors: [Theme.folioSurface.opacity(0.90), Theme.folioSurface.opacity(0.55), Theme.folioSurface.opacity(0)],
+                colors: [Theme.folioSurface.opacity(0.96), Theme.folioSurface.opacity(0.72), Theme.folioSurface.opacity(0)],
                 center: .topLeading,
-                startRadius: 24,
-                endRadius: 310
+                startRadius: 28,
+                endRadius: 340
             )
             .ignoresSafeArea().allowsHitTesting(false)
             VStack(spacing: 0) {
@@ -261,7 +261,7 @@ struct TitleView: View {
                         .animation(Motion.reveal.delay(0.14), value: shown)
                     VStack(alignment: .center, spacing: 10) {
                         FrontispieceShieldEmblem(width: 34, height: 46)
-                        VerticalText(motto, size: 12.5).foregroundStyle(Theme.ink2)
+                        VerticalText(motto, size: 12.5).foregroundStyle(Theme.ink)
                     }
                     .padding(.top, 6)
                     .opacity(shown ? 1 : 0).animation(Motion.reveal.delay(0.22), value: shown)
@@ -953,7 +953,7 @@ struct NewWorldSheet: View {
                 } label: {
                     HStack(spacing: 8) {
                         InkIcon(glyph: .mapImport, size: 15, weight: 1.75)
-                            .foregroundStyle(Theme.seal)
+                            .foregroundStyle(Theme.tealInk)
                         Text("接入 MapChart 舆图")
                             .font(Theme.serif(13.5))
                             .foregroundStyle(Theme.ink)
@@ -964,14 +964,14 @@ struct NewWorldSheet: View {
                             .minimumScaleFactor(0.75)
                         Spacer(minLength: 2)
                         InkIcon(glyph: .chevronRight, size: 12, weight: 1.8)
-                            .foregroundStyle(Theme.seal)
+                            .foregroundStyle(Theme.teal)
                     }
                     .padding(.horizontal, 12)
                     .frame(height: 34)
-                    .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                    .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                            .stroke(Theme.goldRim.opacity(0.65), lineWidth: 0.75)
+                            .stroke(Theme.goldRim.opacity(0.75), lineWidth: 0.85)
                     )
                 }
                 .buttonStyle(PressStyle())
@@ -1122,7 +1122,7 @@ struct NewWorldSheet: View {
         }
     }
 
-    // MARK: - 顶部三段式宋韵切换器（浅绢轨道 + 亮宣滑块 + 朱砂微印）
+    // MARK: - 顶部三段式金线卷首模式切换器（素白滑块 + 1pt 淡金线框 + 交互青焦点）
     private var modeSwitcher: some View {
         HStack(spacing: 4) {
             ForEach(LaunchMode.allCases) { m in
@@ -1135,14 +1135,18 @@ struct NewWorldSheet: View {
                         if on {
                             Text(m.seal)
                                 .font(Theme.serif(11))
-                                .foregroundStyle(Theme.onAccent)
+                                .foregroundStyle(Theme.goldDeep)
                                 .frame(width: 18, height: 18)
-                                .background(Theme.seal, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .background(Theme.mark, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .stroke(Theme.goldRim, lineWidth: 0.8)
+                                )
                         }
                         Text(m.rawValue)
                             .font(Theme.serif(14.5))
                             .tracking(0.8)
-                            .foregroundStyle(on ? Theme.ink : Theme.ink2)
+                            .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                             .lineLimit(1)
                             .minimumScaleFactor(0.84)
                     }
@@ -1151,10 +1155,10 @@ struct NewWorldSheet: View {
                     .background {
                         if on {
                             RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                                .fill(Theme.paperLight)
+                                .fill(Theme.folioSurface)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                                        .stroke(Theme.goldRim.opacity(0.60), lineWidth: 0.75)
+                                        .stroke(Theme.goldRim, lineWidth: 0.95)
                                 )
                                 .matchedGeometryEffect(id: "new-world-mode", in: modePill)
                         }
@@ -1165,7 +1169,7 @@ struct NewWorldSheet: View {
             }
         }
         .padding(3.5)
-        .background(Theme.wash.opacity(0.75), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+        .background(Theme.paper, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
     }
 
@@ -1208,20 +1212,20 @@ struct NewWorldSheet: View {
                             }
                         } label: {
                             HStack(spacing: 10) {
-                                SealFace(text: p.seal, size: 28, color: on ? Theme.seal : Theme.gold, filled: on)
+                                SealFace(text: p.seal, size: 28, color: on ? Theme.goldDeep : Theme.goldRim, filled: false)
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
-                                        Text(p.title).font(Theme.serif(15)).foregroundStyle(Theme.ink)
-                                        EditorialValueText("\(p.nations)国", size: 12.5, color: on ? Theme.seal : Theme.gold)
+                                        Text(p.title).font(Theme.serif(15)).foregroundStyle(on ? Theme.tealInk : Theme.ink)
+                                        EditorialValueText("\(p.nations)国", size: 12.5, color: on ? Theme.tealInk : Theme.goldDeep)
                                     }
                                     Text(p.note).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
                                 }
                             }
                             .padding(.horizontal, 13).padding(.vertical, 10)
-                            .background(on ? Theme.seal.opacity(0.07) : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                            .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
-                                    .stroke(on ? Theme.seal.opacity(0.65) : Theme.hairline, lineWidth: on ? 1.15 : 0.75)
+                                    .stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: on ? 1.0 : 0.75)
                             )
                         }
                         .buttonStyle(PressStyle())
@@ -1254,18 +1258,18 @@ struct NewWorldSheet: View {
                                 HStack(spacing: 4) {
                                     Text(t.name)
                                         .font(Theme.serif(14.8))
-                                        .foregroundStyle(on ? Theme.seal : Theme.ink)
+                                        .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.84)
                                     Spacer(minLength: 0)
                                     if on {
-                                        Circle().fill(Theme.seal).frame(width: 6, height: 6)
+                                        Circle().fill(Theme.teal).frame(width: 5.5, height: 5.5)
                                     }
                                 }
                                 if let tag = art?.tag {
                                     Text(tag)
                                         .font(Theme.caption)
-                                        .foregroundStyle(on ? Theme.gold : Theme.seal)
+                                        .foregroundStyle(on ? Theme.goldDeep : Theme.ink2)
                                         .lineLimit(1)
                                 }
                                 Text(art?.note ?? "")
@@ -1278,10 +1282,10 @@ struct NewWorldSheet: View {
                         }
                         .padding(.horizontal, 10).padding(.vertical, 10)
                         .frame(minHeight: 74)
-                        .background(on ? Theme.seal.opacity(0.065) : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                        .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
-                                .stroke(on ? Theme.seal.opacity(0.68) : Theme.hairline, lineWidth: on ? 1.15 : 0.75)
+                                .stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: on ? 1.0 : 0.75)
                         )
                     }
                     .buttonStyle(PressStyle())
@@ -1309,10 +1313,10 @@ struct NewWorldSheet: View {
                             }
                         } label: {
                             Text(sp.title).font(Theme.sans(12.2)).lineLimit(1).minimumScaleFactor(0.74)
-                                .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                 .frame(maxWidth: .infinity).frame(height: 36)
-                                .background(on ? Theme.seal : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.75))
+                                .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: on ? 1.0 : 0.75))
                         }
                         .buttonStyle(PressStyle())
                     }
@@ -1322,7 +1326,7 @@ struct NewWorldSheet: View {
                     // 地图精度 20K / 60K / 120K
                     VStack(alignment: .leading, spacing: 7) {
                         HStack(spacing: 8) {
-                            InkIcon(glyph: .region, size: 15, weight: 1.7).foregroundStyle(Theme.seal).frame(width: Theme.Layout.iconGutter)
+                            InkIcon(glyph: .region, size: 15, weight: 1.7).foregroundStyle(Theme.ink2).frame(width: Theme.Layout.iconGutter)
                             Text("地图精度").font(Theme.body).foregroundStyle(Theme.ink2)
                             Spacer()
                             Text(selectedTier.subtitle).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.78)
@@ -1354,16 +1358,16 @@ struct NewWorldSheet: View {
                                     HStack(spacing: 4) {
                                         Text(tier == .standard20K ? "20K 标准" : (tier == .high60K ? "60K 高精" : "120K 史诗"))
                                             .font(Theme.caption)
-                                            .foregroundStyle(on ? Theme.onAccent : (installed ? Theme.ink : Theme.ink2))
+                                            .foregroundStyle(on ? Theme.tealInk : (installed ? Theme.ink : Theme.ink2))
                                         if !installed {
-                                            Text("热更").font(Theme.sans(10)).foregroundStyle(Theme.seal)
+                                            Text("热更").font(Theme.sans(10)).foregroundStyle(Theme.tealInk)
                                                 .padding(.horizontal, 4).padding(.vertical, 1)
-                                                .background(Theme.seal.opacity(0.10), in: Capsule())
+                                                .background(Theme.tealWash, in: Capsule())
                                         }
                                     }
                                     .frame(maxWidth: .infinity).frame(height: 32)
-                                    .background(on ? Theme.seal : Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.7))
+                                    .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: on ? 1.0 : 0.7))
                                 }
                                 .buttonStyle(PressStyle())
                             }
@@ -1386,7 +1390,7 @@ struct NewWorldSheet: View {
 
                     // 山河种子输入 + 种子簿入口
                     HStack(spacing: 8) {
-                        InkIcon(glyph: .seedBook, size: 16, weight: 1.7).foregroundStyle(Theme.seal).frame(width: Theme.Layout.iconGutter)
+                        InkIcon(glyph: .seedBook, size: 16, weight: 1.7).foregroundStyle(Theme.ink2).frame(width: Theme.Layout.iconGutter)
                         Text("山河种子").font(Theme.body).foregroundStyle(Theme.ink2)
                         Spacer()
                         TextField("", text: $options.seed, prompt: Text("随机 · \(rolled.prefix(6))").foregroundColor(Theme.ink2.opacity(0.6)))
@@ -1397,7 +1401,7 @@ struct NewWorldSheet: View {
                                     Button("完成") {
                                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                                     }
-                                    .foregroundStyle(Theme.seal)
+                                    .foregroundStyle(Theme.tealInk)
                                 }
                             }
                         if !options.seed.isEmpty {
@@ -1466,10 +1470,10 @@ struct NewWorldSheet: View {
                         } label: {
                             Text(g.title)
                                 .font(Theme.label)
-                                .foregroundStyle(active ? Theme.onAccent : Theme.ink)
+                                .foregroundStyle(active ? Theme.tealInk : Theme.ink)
                                 .frame(maxWidth: .infinity).frame(height: 34)
-                                .background(active ? Theme.seal : Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(active ? Color.clear : Theme.hairline, lineWidth: 0.7))
+                                .background(active ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(active ? Theme.goldRim : Theme.hairline, lineWidth: active ? 1.0 : 0.7))
                         }
                         .buttonStyle(PressStyle())
                     }
@@ -1483,10 +1487,10 @@ struct NewWorldSheet: View {
                                 if on { if options.cultures.count > 1 { options.cultures.remove(c) } } else { options.cultures.insert(c) }
                             }
                         } label: {
-                            Text(Names.culture[c] ?? c).font(Theme.label).foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                            Text(Names.culture[c] ?? c).font(Theme.label).foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                 .frame(maxWidth: .infinity).frame(height: 36)
-                                .background(on ? Theme.seal : Theme.wash.opacity(0.50), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
+                                .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: on ? 0.95 : 0.65))
                         }
                         .buttonStyle(PressStyle())
                     }
@@ -1554,17 +1558,21 @@ struct NewWorldSheet: View {
                             .font(Theme.serif(16.5))
                             .tracking(1.4)
                     }
-                    .foregroundStyle(Theme.onAccent)
+                    .foregroundStyle(Theme.folioSurface)
                     .frame(maxWidth: .infinity)
                     .frame(height: 48)
-                    .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .background(Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                            .stroke(Theme.goldRim.opacity(0.75), lineWidth: 0.9)
+                    )
                 }
                 .buttonStyle(PressStyle())
             }
             .padding(.horizontal, Theme.Layout.pageInset)
             .padding(.top, 10)
             .padding(.bottom, 10)
-            .background(Theme.paper.opacity(0.97))
+            .background(Theme.folioSurface.opacity(0.97))
         }
     }
 
@@ -1640,11 +1648,11 @@ struct NewWorldSheet: View {
                             Text(Names.templates.first(where: { $0.id == options.template })?.name ?? options.template)
                                 .font(Theme.caption).foregroundStyle(Theme.ink)
                             Text(seedCopied ? "· 已复制种子" : "· #\(seed.prefix(6))")
-                                .font(Theme.caption).foregroundStyle(seedCopied ? Theme.seal : Theme.ink2).monospacedDigit()
+                                .font(Theme.caption).foregroundStyle(seedCopied ? Theme.tealInk : Theme.ink2).monospacedDigit()
                         }
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Theme.paperLight.opacity(0.93), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.ink.opacity(0.14), lineWidth: 0.7))
+                        .background(Theme.folioSurface.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
                     }
                     .buttonStyle(PressStyle())
                     .padding(10)
@@ -1661,12 +1669,16 @@ struct NewWorldSheet: View {
                             } label: {
                                 Text(tab.rawValue)
                                     .font(Theme.caption)
-                                    .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                    .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                     .padding(.horizontal, 9).frame(height: 26)
                                     .background {
                                         if on {
                                             RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                                                .fill(Theme.seal)
+                                                .fill(Theme.mark)
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                                                        .stroke(Theme.goldRim, lineWidth: 0.85)
+                                                )
                                                 .matchedGeometryEffect(id: "preview-tab", in: previewTabPill)
                                         }
                                     }
@@ -1675,8 +1687,8 @@ struct NewWorldSheet: View {
                         }
                     }
                     .padding(2.5)
-                    .background(Theme.paperLight.opacity(0.95), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                    .background(Theme.folioSurface.opacity(0.96), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
                     .padding(10)
                 }
                 // 左下：展幅/巨幅切换 + 全屏详览放大按钮 + 缩放倍率
@@ -1720,9 +1732,10 @@ struct NewWorldSheet: View {
                             } label: {
                                 Text(String(format: "%.1f× 复原", inlineZoomScale))
                                     .font(Theme.caption).monospacedDigit()
-                                    .foregroundStyle(Theme.seal)
+                                    .foregroundStyle(Theme.tealInk)
                                     .padding(.horizontal, 8).frame(height: 28)
-                                    .background(Theme.paperLight.opacity(0.94), in: Capsule())
+                                    .background(Theme.folioSurface.opacity(0.95), in: Capsule())
+                                    .overlay(Capsule().stroke(Theme.goldRim, lineWidth: 0.8))
                             }
                             .buttonStyle(PressStyle())
                         } else if refiningExact {
@@ -1737,7 +1750,7 @@ struct NewWorldSheet: View {
                     .padding(10)
                 }
 
-                // 右下：朱砂印钮「换一方山河」（命中预摇队列时 0ms 瞬切）
+                // 右下：金线青字「换一方山河」（命中预摇队列时 0ms 瞬切）
                 Button {
                     rollNextSeed()
                 } label: {
@@ -1746,9 +1759,9 @@ struct NewWorldSheet: View {
                             .rotationEffect(.degrees(refreshSpin))
                         Text("换一方山河").font(Theme.label)
                     }
-                    .foregroundStyle(Theme.onAccent).padding(.horizontal, 13).frame(height: 34)
-                    .background(Theme.seal.opacity(renderingTerrain && terrain == nil ? 0.80 : 0.96), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.paperLight.opacity(0.24), lineWidth: 0.7))
+                    .foregroundStyle(Theme.tealInk).padding(.horizontal, 13).frame(height: 34)
+                    .background(Theme.folioSurface.opacity(renderingTerrain && terrain == nil ? 0.84 : 0.96), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.goldRim, lineWidth: 1.0))
                 }
                 .buttonStyle(PressStyle()).padding(10)
             }
@@ -1768,7 +1781,7 @@ struct NewWorldSheet: View {
                     Spacer(minLength: 4)
                     Text(terrainVerdict(st))
                         .font(Theme.caption)
-                        .foregroundStyle(Theme.seal)
+                        .foregroundStyle(Theme.goldDeep)
                         .lineLimit(1)
                         .minimumScaleFactor(0.72)
                 } else {
@@ -1777,7 +1790,7 @@ struct NewWorldSheet: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(Theme.paperLight)
+            .background(Theme.folioSurface)
         }
         .clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.8))
@@ -1895,7 +1908,7 @@ struct NewWorldSheet: View {
         }
     }
 
-    /// 新中式雅致二选一宣纸选择卡（未选亮宣细墨 / 选中淡朱砂晕底 + 朱砂细框 + 焦点圆印，严遵视觉规范）。
+    /// 金线卷首二选一书页卡（未选素白细线 / 选中淡金荧光晕底 + 1pt 淡金线框 + 交互青重点）。
     private func choice(_ id: String, _ title: String, _ glyph: InkGlyph, _ note: String, selection: Binding<String>) -> some View {
         let on = selection.wrappedValue == id
         return Button {
@@ -1904,21 +1917,21 @@ struct NewWorldSheet: View {
         } label: {
             HStack(spacing: 10) {
                 InkIcon(glyph: glyph, size: 18, weight: 1.7, filled: on)
-                    .foregroundStyle(on ? Theme.seal : Theme.ink2)
+                    .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                     .frame(width: 32, height: 32)
-                    .background(on ? Theme.seal.opacity(0.11) : Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                    .background(on ? Theme.tealWash : Theme.wash.opacity(0.65), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(Theme.serif(14.8)).foregroundStyle(on ? Theme.seal : Theme.ink).lineLimit(1)
+                    Text(title).font(Theme.serif(14.8)).foregroundStyle(on ? Theme.tealInk : Theme.ink).lineLimit(1)
                     Text(note).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.75)
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 11).padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .background(on ? Theme.seal.opacity(0.065) : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+            .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
-                    .stroke(on ? Theme.seal.opacity(0.68) : Theme.hairline, lineWidth: on ? 1.15 : 0.75)
+                    .stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: on ? 1.0 : 0.75)
             )
         }
         .buttonStyle(PressStyle())
@@ -2005,9 +2018,13 @@ private struct AtlasFullPreviewSheet: View {
                             withAnimation(Motion.tap) { previewTab = tab }
                         } label: {
                             Text(tab.rawValue).font(Theme.caption)
-                                .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                 .padding(.horizontal, 10).frame(height: 28)
-                                .background(on ? Theme.seal : Color.clear, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                .background(on ? Theme.mark : Color.clear, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                                        .stroke(on ? Theme.goldRim : Color.clear, lineWidth: 0.85)
+                                )
                         }
                         .buttonStyle(.plain)
                     }
@@ -2072,9 +2089,10 @@ private struct AtlasFullPreviewSheet: View {
                         InkIcon(glyph: .refresh, size: 13.5, weight: 1.75)
                         Text("换一方").font(Theme.label)
                     }
-                    .foregroundStyle(Theme.onAccent)
+                    .foregroundStyle(Theme.folioSurface)
                     .padding(.horizontal, 12).frame(height: 38)
-                    .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .background(Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.goldRim.opacity(0.75), lineWidth: 0.85))
                 }
                 .buttonStyle(PressStyle())
 
@@ -2242,7 +2260,7 @@ private struct TerrainSilhouette: View {
         let coastStroke = active ? Theme.ink.opacity(0.76) : Theme.ink.opacity(0.58)
         let contourStroke = active ? Theme.ink.opacity(0.32) : Theme.ink.opacity(0.24)
         let waveStroke = Color(red: 0.26, green: 0.46, blue: 0.56).opacity(active ? 0.56 : 0.42)
-        let ridgeStroke = Theme.seal.opacity(active ? 0.94 : 0.78)
+        let ridgeStroke = Theme.goldDeep.opacity(active ? 0.90 : 0.72)
 
         ZStack {
             RoundedRectangle(cornerRadius: 9, style: .continuous)

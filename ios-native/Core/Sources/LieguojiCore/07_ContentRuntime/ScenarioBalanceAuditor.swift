@@ -93,9 +93,12 @@ public enum ScenarioBalanceAuditor {
         var names = [String]()
         names.reserveCapacity(provinces.count)
         var ownerById = [String: String](minimumCapacity: provinces.count)
+        var ownerCounts = [String: Int]()
         for p in provinces {
             names.append(p.name.asString)
-            ownerById[p.id.asString] = p.controller.asString
+            let ctrl = p.controller.asString
+            ownerById[p.id.asString] = ctrl
+            ownerCounts[ctrl, default: 0] += 1
         }
         let nameSet = Set(names)
         var preserved = 0
@@ -114,12 +117,16 @@ public enum ScenarioBalanceAuditor {
                 dups.append(nm)
             }
         }
+        let portIds = Set((Naval.sea?.ports ?? []).map(\.provinceId))
         var isolated = 0
         var enclaves = 0
         for p in provinces {
             let nbs = p.neighbors.asArray
             if nbs.isEmpty { isolated += 1; continue }
+            let pid = p.id.asString
             let own = p.controller.asString
+            // 仅统计多州国家的内陆无港飞地，不误伤单州小国与东普鲁士/旅大/台湾等沿海飞地
+            guard (ownerCounts[own] ?? 0) > 1, !portIds.contains(pid) else { continue }
             let sameNb = nbs.filter { ownerById[$0.asString] == own }.count
             if sameNb == 0 && nbs.count >= 2 { enclaves += 1 }
         }

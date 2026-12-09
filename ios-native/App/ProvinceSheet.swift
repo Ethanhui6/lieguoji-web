@@ -445,7 +445,7 @@ struct ProvinceSheet: View {
                     return "守军 \(info.garrison ?? 0) · 巩固\(cd)天"
                 }
                 if let gMax = info.garrisonMax, gMax > 0 {
-                    return "常备守军 \(info.garrison ?? 0)/\(gMax)"
+                    return "守军 \(info.garrison ?? 0)/\(gMax)"
                 }
                 return armiesCount > 0 ? "驻军 \(armiesCount) 支" : "四境安宁"
             }()
@@ -464,7 +464,7 @@ struct ProvinceSheet: View {
                 label: "税赋",
                 value: "\(taxPct)%",
                 sub: info.specialty.map { "特产 · \($0)" } ?? "常产赋税",
-                fraction: nil,
+                fraction: min(1.0, max(0.08, Double(taxPct) / 150.0)),
                 warn: taxPct < 85
             ) {
                 if info.specialty != nil {
@@ -610,7 +610,7 @@ struct ProvinceSheet: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
                 quickTile(title: "国家详情", glyph: .nation, tint: Theme.ink) { openNation(owner) }
                 quickTile(title: "划入他国", glyph: .brush, tint: Theme.ink) { grantTarget = -1; granting = true }
-                quickTile(title: "在此立国", glyph: .fire, tint: Theme.seal) {
+                quickTile(title: "在此立国", glyph: .fire, tint: Theme.tealInk) {
                     pressMenu = PressMenu(title: "在\(p.name)建立新国家", subtitle: "按本地文化生成国号、执政者与氏族", items: [
                         PressMenuItem(title: "和平独立", symbol: "leaf") { Task { report(await model.foundNation(province, war: false), "新国已立"); await reloadNow() } },
                         PressMenuItem(title: "举兵独立（与原主开战）", symbol: "flag.2.crossed", destructive: true) { Task { report(await model.foundNation(province, war: true), "已举兵"); await reloadNow() } },

@@ -547,10 +547,10 @@ struct GameTransportPill: View {
                             Rectangle()
                                 .fill(
                                     isUltra
-                                        ? (lit ? Theme.goldRim : Theme.folioSurface.opacity(0.28))
-                                        : (lit ? (clock.playing ? Theme.teal : Theme.goldDeep) : Theme.hairline)
+                                        ? (lit ? Theme.goldRim : Theme.folioSurface.opacity(0.30))
+                                        : (lit ? (clock.playing ? Theme.teal : Theme.ink2) : Theme.ink.opacity(0.22))
                                 )
-                                .frame(width: 4.0, height: 1.8)
+                                .frame(width: 4.2, height: 2.0)
                         }
                     }
                 }

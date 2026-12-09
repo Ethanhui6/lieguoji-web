@@ -135,13 +135,13 @@ struct MenuSheet: View {
                                     HStack(spacing: 6) {
                                         Text(u.nickname).font(Theme.serif(16)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.78)
                                         Text(u.isAdminAccount ? "司礼监" : "\(u.rank.grade)·\(u.rank.title)")
-                                            .font(Theme.caption).foregroundStyle(Theme.seal).lineLimit(1).fixedSize()
+                                            .font(Theme.caption).foregroundStyle(Theme.goldDeep).lineLimit(1).fixedSize()
                                     }
                                     Text(u.checkedInToday ? "史官行宫 · 热更新 / 史榜 / 驿报" : "今日尚未签到 · 点此落印领功勋")
                                         .font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
                                 }
                             } else {
-                                PlayerSealBadge(char: "龙", style: "cinnabar", size: 36, filled: false)
+                                FrontispieceShieldEmblem(width: 28, height: 38, mini: true)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("登临云端行宫").font(Theme.serif(16)).foregroundStyle(Theme.ink)
                                     Text("登录账号 · 云存档同步与游戏内热更新").font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
@@ -149,7 +149,7 @@ struct MenuSheet: View {
                             }
                             Spacer(minLength: 4)
                             if platform.hasPendingBadge {
-                                Circle().fill(Theme.seal).frame(width: 6, height: 6)
+                                Circle().fill(Theme.teal).frame(width: 6, height: 6)
                             }
                             PhosphorIcon(glyph: .chevronRight, size: 12, weight: .light).foregroundStyle(Theme.ink2)
                         }
@@ -161,12 +161,12 @@ struct MenuSheet: View {
                 .padding(.horizontal, Theme.Layout.pageInset)
 
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    menuTile(title: "保存进度", note: "立存此世卷宗", symbol: "bookmark.fill", tint: Theme.jade) {
+                    menuTile(title: "保存进度", note: "立存此世卷宗", symbol: "bookmark.fill", tint: Theme.tealInk) {
                         Task { let ok = await model.saveNow(); GameFeel.shared.notify(ok ? .success : .error); say(ok ? "已保存" : "保存失败"); close() }
                     }
-                    menuTile(title: "世界卷宗", note: "切换或管理存档", symbol: "books.vertical", tint: Theme.jade) { archive = true }
-                    menuTile(title: "世界编辑", note: "改绘山河与列国", symbol: "paintbrush.pointed.fill", tint: Theme.seal) { openEditor() }
-                    menuTile(title: "开辟新世界", note: "重选地图与剧本", symbol: "globe.asia.australia", tint: Theme.seal) { creating = true }
+                    menuTile(title: "世界卷宗", note: "切换或管理存档", symbol: "books.vertical", tint: Theme.ink) { archive = true }
+                    menuTile(title: "世界编辑", note: "改绘山河与列国", symbol: "paintbrush.pointed.fill", tint: Theme.tealInk) { openEditor() }
+                    menuTile(title: "开辟新世界", note: "重选地图与剧本", symbol: "globe.asia.australia", tint: Theme.goldDeep) { creating = true }
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
 
@@ -318,7 +318,6 @@ struct MenuSheet: View {
     }
 
     private func menuTile(title: String, note: String, symbol: String, tint: Color, action: @escaping () -> Void) -> some View {
-        let accent = (tint == Theme.seal)
         return Button {
             GameFeel.shared.tap()
             action()
@@ -326,9 +325,9 @@ struct MenuSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .settings, size: 18, weight: 1.7)
-                        .foregroundStyle(accent ? Theme.seal : Theme.ink)
+                        .foregroundStyle(tint)
                     Spacer()
-                    PhosphorIcon(glyph: .chevronRight, size: 11, weight: .light).foregroundStyle(Theme.ink2.opacity(0.65))
+                    PhosphorIcon(glyph: .chevronRight, size: 11, weight: .light).foregroundStyle(Theme.teal.opacity(0.75))
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(Theme.serif(15.5)).foregroundStyle(Theme.ink).lineLimit(1)
@@ -337,8 +336,8 @@ struct MenuSheet: View {
             }
             .padding(13)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(accent ? Theme.seal.opacity(0.05) : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(accent ? Theme.seal.opacity(0.28) : Theme.hairline, lineWidth: 0.7))
+            .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
             .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
         }
         .buttonStyle(PressStyle())

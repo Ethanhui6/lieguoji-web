@@ -37,9 +37,9 @@ struct HeraldBanner: View {
 
     private var accent: Color {
         switch herald.kind {
-        case .war, .uprising, .house, .coup, .ultimatum: return Theme.seal
+        case .war, .uprising, .coup, .ultimatum: return Theme.seal
         case .peace, .treaty, .marriage: return Theme.jade
-        case .restoration, .regime, .succession, .harvest, .capital: return Theme.gold
+        case .restoration, .regime, .house, .succession, .harvest, .capital: return Theme.goldDeep
         case .blizzard, .drought, .flood, .plague: return Theme.ink2
         case .capture, .extinction: return Theme.seal
         }

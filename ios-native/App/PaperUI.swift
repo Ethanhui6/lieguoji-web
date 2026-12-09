@@ -724,9 +724,9 @@ struct StatisticsSheet: View {
     @ViewBuilder
     private func podiumStrip(rows: [StatisticsRow], top: Double) -> some View {
         let medals: [(rank: Int, label: String, color: Color, lift: CGFloat, delay: Double)] = [
-            (1, "榜眼", Theme.jade, 0, 0.06),
-            (0, "魁首", Theme.seal, 12, 0.0),
-            (2, "探花", Color(red: 0.64, green: 0.45, blue: 0.16), 0, 0.11),
+            (1, "榜眼", Theme.tealInk, 0, 0.06),
+            (0, "魁首", Theme.goldDeep, 10, 0.0),
+            (2, "探花", Theme.ink2, 0, 0.11),
         ]
         HStack(alignment: .bottom, spacing: 9) {
             ForEach(medals, id: \.rank) { m in
@@ -740,22 +740,22 @@ struct StatisticsSheet: View {
                     }
                 } label: {
                     VStack(spacing: 6) {
-                        SealFace(text: m.label, size: m.rank == 0 ? 32 : 26, color: m.color)
+                        SealFace(text: m.label, size: m.rank == 0 ? 30 : 25, color: m.color)
                             .scaleEffect(entered ? 1 : 0.72)
                             .animation(reduceMotion ? nil : Motion.stamp.delay(m.delay), value: entered)
-                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                            .fill(tint)
-                            .frame(width: m.rank == 0 ? 30 : 22, height: 3.5)
                         let pParts = row.text.components(separatedBy: " · ")
                         let pPrimary = pParts.first ?? row.text
                         let pDetail = pParts.count > 1 ? pParts.dropFirst().joined(separator: " ") : nil
-                        Text(row.name)
-                            .font(m.rank == 0 ? Theme.section : Theme.body)
-                            .foregroundStyle(Theme.ink)
-                            .lineLimit(1).minimumScaleFactor(0.76)
+                        HStack(spacing: 4) {
+                            Circle().fill(tint).frame(width: 6, height: 6)
+                            Text(row.name)
+                                .font(m.rank == 0 ? Theme.section : Theme.body)
+                                .foregroundStyle(Theme.ink)
+                                .lineLimit(1).minimumScaleFactor(0.76)
+                        }
                         Text(pPrimary)
                             .font(Theme.caption)
-                            .foregroundStyle(m.rank == 0 ? Theme.seal : Theme.ink)
+                            .foregroundStyle(m.rank == 0 ? Theme.goldDeep : Theme.ink)
                             .monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
                             .contentTransition(.numericText())
                         if let pDetail {
@@ -764,14 +764,14 @@ struct StatisticsSheet: View {
                                 .foregroundStyle(Theme.ink2)
                                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.68)
                         }
-                        InkBar(fraction: entered ? share : 0, color: tint, height: 3.5, gradient: true)
+                        InkBar(fraction: entered ? share : 0, color: tint, height: 2.0, gradient: false)
                             .padding(.top, 2)
                             .animation(reduceMotion ? nil : Motion.drift.delay(m.delay + 0.06), value: entered)
                             .animation(reduceMotion ? nil : Motion.panel, value: share)
                     }
-                    .padding(.horizontal, 10).padding(.vertical, m.rank == 0 ? 14 : 11)
+                    .padding(.horizontal, 10).padding(.vertical, m.rank == 0 ? 13 : 11)
                     .frame(maxWidth: .infinity)
-                    .paperCard(tint: m.rank == 0 ? Theme.seal : nil)
+                    .paperCard(tint: m.rank == 0 ? Theme.goldRim : nil)
                     .padding(.bottom, m.lift)
                     .opacity(entered ? 1 : 0)
                     .offset(y: entered ? 0 : 18)
@@ -2178,7 +2178,7 @@ struct StrategicNuclearCard: View {
                         VStack(alignment: .leading, spacing: 7) {
                             HStack(spacing: 6) {
                                 InkIcon(glyph: .edict, size: 14, weight: 1.7)
-                                    .foregroundStyle(Theme.seal)
+                                    .foregroundStyle(Theme.ink2)
                                     .frame(width: Theme.Layout.iconGutter, alignment: .center)
                                 Text(isCold ? "征发军制" : "动员法令")
                                     .font(Theme.body)
@@ -2186,7 +2186,7 @@ struct StrategicNuclearCard: View {
                                 Spacer()
                                 Text(eraMobLevels.first(where: { $0.id == data.normalizedMobilization })?.label ?? data.mobilization)
                                     .font(Theme.caption)
-                                    .foregroundStyle(Theme.seal)
+                                    .foregroundStyle(Theme.tealInk)
                                     .lineLimit(1)
                             }
                             HStack(spacing: 4) {
@@ -2212,20 +2212,24 @@ struct StrategicNuclearCard: View {
                                     } label: {
                                         Text(lv.label)
                                             .font(Theme.sans(11.5))
-                                            .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                            .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.74)
                                             .frame(maxWidth: .infinity)
                                             .frame(height: 32)
-                                            .background(on ? Theme.seal : Color.clear, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                            .background(on ? Theme.folioSurface : Color.clear, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                                                    .stroke(on ? Theme.goldRim : Color.clear, lineWidth: 0.95)
+                                            )
                                     }
                                     .buttonStyle(.plain)
                                     .disabled(!alive || busy)
                                 }
                             }
                             .padding(3)
-                            .background(Theme.wash.opacity(0.62), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                            .background(Theme.paper, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
                         }
 
                         // 4. 战略核工程（核时代解锁后呈现）

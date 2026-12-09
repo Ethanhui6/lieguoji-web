@@ -1189,7 +1189,7 @@ struct ChronicleSheet: View {
                     } label: {
                         Text("导出")
                             .font(Theme.sans(12.5, weight: .regular))
-                            .foregroundStyle(Theme.ink2)
+                            .foregroundStyle(Theme.tealInk)
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
@@ -1341,7 +1341,7 @@ struct ChronicleSheet: View {
                     }
                     Spacer(minLength: 6)
                     if isNewest {
-                        PaperTag(text: "新", color: Theme.seal, size: 11)
+                        PaperTag(text: "新", color: Theme.tealInk, size: 11)
                     } else {
                         PhosphorIcon(glyph: .chevronDown, size: 12, weight: .light)
                             .foregroundStyle(Theme.ink2.opacity(0.65))
@@ -1370,9 +1370,9 @@ struct ChronicleSheet: View {
                                 PhosphorIcon(glyph: .locate, size: 13, weight: .light)
                                 Text("定位舆图").font(Theme.sans(12, weight: .medium))
                             }
-                            .foregroundStyle(Theme.seal)
+                            .foregroundStyle(Theme.tealInk)
                             .padding(.horizontal, 12).frame(height: 30)
-                            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.seal.opacity(0.45), lineWidth: 0.75))
+                            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.85))
                         }
                         .buttonStyle(PressStyle())
                     }

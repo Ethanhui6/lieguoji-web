@@ -121,17 +121,17 @@ struct MilitaryOverview: View {
                                             .fill(Names.color(meta.color))
                                             .frame(width: 7.5, height: 7.5)
                                             .overlay(
-                                                Circle().stroke(on ? Theme.paperLight.opacity(0.92) : Color.clear, lineWidth: 1.2)
+                                                Circle().stroke(on ? Theme.folioSurface : Color.clear, lineWidth: 1.0)
                                             )
                                         Text(MapLayers.stateLabel(meta.name, full: false))
                                             .font(Theme.caption)
-                                            .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                            .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                             .lineLimit(1)
                                     }
                                     .padding(.horizontal, 10)
                                     .frame(height: 28)
-                                    .background(on ? Theme.seal : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
+                                    .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: on ? 0.95 : 0.7))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -194,7 +194,7 @@ struct MilitaryOverview: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 5) {
                                     Text("\(name(grp.nation)) · \(grp.name)").font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.8)
-                                    PaperTag(text: "总协同+\(grp.bonus)%", color: Theme.seal, size: 10)
+                                    PaperTag(text: "总协同+\(grp.bonus)%", color: Theme.goldDeep, size: 10)
                                 }
                                 Text("\(grp.count) 支军团\(grp.composition.isEmpty ? "" : "（\(grp.composition)）")\(grp.synergy.isEmpty ? "" : " · \(grp.synergy)")")
                                     .font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit().lineLimit(2)
@@ -565,7 +565,7 @@ private struct MilitaryDoctrineQuickCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                InkIcon(glyph: .military, size: 14, weight: 1.8).foregroundStyle(Theme.seal)
+                InkIcon(glyph: .military, size: 14, weight: 1.8).foregroundStyle(Theme.ink2)
                 Text("军事学说 · 战术切换")
                     .font(Theme.serif(14.5))
                     .foregroundStyle(Theme.ink)
@@ -600,27 +600,27 @@ private struct MilitaryDoctrineQuickCard: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(sp.shortTag)
                                     .font(Theme.serif(threeCol ? 12.6 : 13))
-                                    .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                    .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.76)
                                 Text(threeCol
                                      ? "×\(String(format: "%.2f", sp.marchSpeedMult)) 攻+\(Int(sp.attackBonusPct))%"
                                      : "速×\(String(format: "%.2f", sp.marchSpeedMult)) · 攻+\(Int(sp.attackBonusPct))%")
                                     .font(Theme.numeral(threeCol ? 10.2 : 10.8))
-                                    .foregroundStyle(on ? Theme.onAccent.opacity(0.90) : Theme.ink2)
+                                    .foregroundStyle(on ? Theme.ink : Theme.ink2)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.74)
                             }
                             Spacer(minLength: 0)
                             if on {
-                                Circle().fill(Theme.paperLight).frame(width: 4.5, height: 4.5)
+                                Circle().fill(Theme.teal).frame(width: 4.5, height: 4.5)
                             }
                         }
                         .padding(.horizontal, threeCol ? 8 : 10)
                         .padding(.vertical, 7)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.7))
+                        .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: on ? 1.0 : 0.7))
                     }
                     .buttonStyle(PressStyle())
                 }

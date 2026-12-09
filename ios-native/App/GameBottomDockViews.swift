@@ -664,12 +664,12 @@ struct GameLandscapeRail: View {
                 } label: {
                     VStack(spacing: 1.5) {
                         InkIcon(glyph: item.glyph, size: 15.5, weight: active ? 1.9 : 1.5, filled: active,
-                                accent: active ? Theme.teal.opacity(0.24) : Theme.inkSoft.opacity(0.12))
+                                accent: active ? Theme.teal.opacity(0.24) : Theme.ink2.opacity(0.14))
                         Text(item.title)
                             .font(Theme.kai(9.5))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(active ? Theme.ink : Theme.inkSoft)
+                    .foregroundStyle(active ? Theme.ink : Theme.ink2)
                     .frame(width: 42, height: 39)
                     .overlay(alignment: .leading) {
                         if active {

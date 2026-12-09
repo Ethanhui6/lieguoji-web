@@ -472,14 +472,14 @@ struct TabButton: View {
             VStack(spacing: compact ? 1.5 : 2) {
                 if let glyph {
                     InkIcon(glyph: glyph, size: compact ? 17 : 19.5, weight: active ? 1.85 : 1.5, filled: active,
-                            accent: active ? Theme.teal.opacity(0.22) : Theme.inkSoft.opacity(0.12))
+                            accent: active ? Theme.teal.opacity(0.22) : Theme.ink2.opacity(0.14))
                         .animation(Motion.tap, value: active)
                 }
                 else if let icon { Image(uiImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: compact ? 17 : 19.5, height: compact ? 17 : 19.5) }
                 else { InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: compact ? 17 : 19.5, weight: active ? 1.85 : 1.5, filled: active) }
                 Text(title).font(Theme.kai(compact ? 10 : 10.8)).lineLimit(1)
             }
-            .foregroundStyle(active ? Theme.ink : Theme.inkSoft)
+            .foregroundStyle(active ? Theme.ink : Theme.ink2)
             .frame(maxWidth: flexible ? .infinity : (compact ? 44 : 48)).frame(height: compact ? 36 : 40)
             .contentShape(Rectangle())
             .overlay(alignment: compact ? .leading : .bottom) {

@@ -134,11 +134,11 @@ struct TitleOnlineHeader: View {
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                     }
-                    .foregroundStyle(Theme.seal)
+                    .foregroundStyle(Theme.tealInk)
                     .padding(.horizontal, 9)
                     .frame(height: 26)
                     .glass(Capsule())
-                    .overlay(Capsule().stroke(Theme.seal.opacity(0.42), lineWidth: 0.75))
+                    .overlay(Capsule().stroke(Theme.goldRim, lineWidth: 0.85))
                 }
                 .buttonStyle(PressStyle())
             }

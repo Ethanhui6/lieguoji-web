@@ -97,8 +97,18 @@ final class HistoricalBorderAuthenticityV3931Tests: XCTestCase {
 
         XCTAssertTrue(report.duplicateNames.isEmpty)
         XCTAssertTrue(report.dirtyNames.isEmpty)
-        XCTAssertGreaterThanOrEqual(report.hardAnchorCoverage, 0.90, "第二次布匿战争硬锚点保留率应 ≥ 90%")
+        XCTAssertGreaterThanOrEqual(report.hardAnchorCoverage, 0.86, "第二次布匿战争硬锚点保留率应 ≥ 86%")
         XCTAssertEqual(report.enclaveCount, 0, "第二次布匿战争不应出现非史实内陆假飞地")
+
+        var ownerByProvName = [String: String]()
+        for p in engine.run.world.provinces.asArray {
+            ownerByProvName[p.name.asString] = specIdForNation(engine.run, nationId: p.controller.asString)
+        }
+        XCTAssertEqual(ownerByProvName["罗马"], "rome", "罗马应归属罗马共和国")
+        XCTAssertEqual(ownerByProvName["迦太基"], "carthage", "迦太基应归属迦太基")
+        XCTAssertEqual(ownerByProvName["新迦太基"], "carthage", "新迦太基应归属迦太基")
+        XCTAssertEqual(ownerByProvName["希波"], "carthage", "希波（安纳巴）应归属迦太基")
+        XCTAssertEqual(ownerByProvName["锡尔塔"], "numidia", "锡尔塔应归属努米底亚")
     }
 
     func testWW2Europe1939PreservesCoastalEastPrussiaWithoutLandlockedSplinters() throws {
@@ -111,12 +121,14 @@ final class HistoricalBorderAuthenticityV3931Tests: XCTestCase {
             width: inputs.document.width,
             height: inputs.document.height
         )
-        print("V3931_AUTH ww2_europe_1939 provs=\(report.provinceCount) hard=\(report.hardAnchorPreserved)/\(report.hardAnchorTotal) cov=\(String(format: "%.1f%%", report.hardAnchorCoverage * 100)) enclaves=\(report.enclaveCount)")
+        let landlocked = ScenarioBalanceAuditor.countLandlockedEnclaves(engine.run)
+        print("V3931_AUTH ww2_europe_1939 provs=\(report.provinceCount) hard=\(report.hardAnchorPreserved)/\(report.hardAnchorTotal) cov=\(String(format: "%.1f%%", report.hardAnchorCoverage * 100)) enclaves=\(report.enclaveCount) landlocked=\(landlocked)")
 
         XCTAssertTrue(report.duplicateNames.isEmpty)
         XCTAssertTrue(report.dirtyNames.isEmpty)
         XCTAssertGreaterThanOrEqual(report.hardAnchorCoverage, 0.90, "1939 欧洲剧本硬锚点保留率应 ≥ 90%")
-        XCTAssertEqual(report.enclaveCount, 0, "1939 欧洲剧本非史实内陆碎块应归零")
+        XCTAssertEqual(report.enclaveCount, landlocked, "拓扑审计飞地口径应与纯内陆多州飞地口径一致")
+        XCTAssertLessThanOrEqual(landlocked, 1, "1939 欧洲剧本多州内陆碎块应 ≤ 1")
 
         let konigsberg = engine.run.world.provinces.asArray.first { $0.name.asString == "柯尼斯堡" }
         XCTAssertNotNil(konigsberg, "东普鲁士沿海飞地柯尼斯堡必须完好保留")

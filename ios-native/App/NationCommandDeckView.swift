@@ -68,7 +68,7 @@ struct NationCommandDeckView: View {
             }
         }
         .padding(12)
-        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+        .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous)
                 .strokeBorder(Theme.hairline, lineWidth: 0.75)
@@ -95,16 +95,24 @@ struct NationCommandDeckView: View {
                     .font(Theme.label)
                     .lineLimit(1)
             }
-            .foregroundStyle(active ? Theme.onAccent : Theme.ink)
+            .foregroundStyle(active ? Theme.tealInk : Theme.ink2)
             .frame(maxWidth: .infinity, minHeight: 36)
             .background {
                 if active {
                     RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                        .fill(Theme.seal)
+                        .fill(Theme.mark)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                                .strokeBorder(Theme.goldRim, lineWidth: 0.95)
+                        )
                         .matchedGeometryEffect(id: "deckSel", in: deckNS)
                 } else {
                     RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                        .fill(Theme.wash.opacity(0.62))
+                        .fill(Theme.paper)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
+                                .strokeBorder(Theme.hairline, lineWidth: 0.7)
+                        )
                 }
             }
         }
@@ -146,7 +154,7 @@ struct NationCommandDeckView: View {
                         GameFeel.shared.tap()
                         onSwitchTab("military")
                     } label: {
-                        Text("点兵军务 →").font(Theme.caption).foregroundStyle(Theme.seal)
+                        Text("点兵军务 →").font(Theme.caption).foregroundStyle(Theme.tealInk)
                     }
                     .buttonStyle(.plain)
                 }
@@ -181,7 +189,7 @@ struct NationCommandDeckView: View {
                         GameFeel.shared.tap()
                         onSwitchTab("financeTrade")
                     } label: {
-                        Text("完整明账 →").font(Theme.caption).foregroundStyle(Theme.seal)
+                        Text("完整明账 →").font(Theme.caption).foregroundStyle(Theme.tealInk)
                     }
                     .buttonStyle(.plain)
                 }
@@ -233,7 +241,7 @@ struct NationCommandDeckView: View {
         }
     }
 
-    /// v38.6.4 统一朱砂淡底 + 朱砂细框次级激活态（彻底废除与顶部朱砂主签打架的纯黑实块），配滑动选块反馈。
+    /// 金线卷首淡金浅晕 + 1pt 淡金细框 + 交互青文字次级激活态，配滑动选块反馈。
     private func quickPill(title: String, active: Bool, groupNS: Namespace.ID, matchId: String, action: @escaping () async -> Void) -> some View {
         Button {
             guard !busy && !active else { return }
@@ -246,20 +254,24 @@ struct NationCommandDeckView: View {
         } label: {
             Text(title)
                 .font(Theme.caption)
-                .foregroundStyle(active ? Theme.seal : Theme.ink2)
+                .foregroundStyle(active ? Theme.tealInk : Theme.ink2)
                 .frame(maxWidth: .infinity, minHeight: 31)
                 .background {
                     if active {
                         RoundedRectangle(cornerRadius: Theme.Control.cornerChip + 1, style: .continuous)
-                            .fill(Theme.seal.opacity(0.11))
+                            .fill(Theme.mark)
                             .overlay(
                                 RoundedRectangle(cornerRadius: Theme.Control.cornerChip + 1, style: .continuous)
-                                    .strokeBorder(Theme.seal.opacity(0.52), lineWidth: 0.95)
+                                    .strokeBorder(Theme.goldRim, lineWidth: 0.95)
                             )
                             .matchedGeometryEffect(id: matchId, in: groupNS)
                     } else {
                         RoundedRectangle(cornerRadius: Theme.Control.cornerChip + 1, style: .continuous)
-                            .fill(Theme.wash.opacity(0.50))
+                            .fill(Theme.paper)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: Theme.Control.cornerChip + 1, style: .continuous)
+                                    .strokeBorder(Theme.hairline, lineWidth: 0.65)
+                            )
                     }
                 }
         }

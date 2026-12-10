@@ -663,6 +663,10 @@ private final class LargeStackSimRunner: @unchecked Sendable {
     }
 }
 
+private final class LocalValueBox<T>: @unchecked Sendable {
+    var result: Result<T, Error>?
+}
+
 private final class LocalStepBox: @unchecked Sendable {
     let service: EngineService
     let days: Int
@@ -671,6 +675,27 @@ private final class LocalStepBox: @unchecked Sendable {
     init(service: EngineService, days: Int) {
         self.service = service
         self.days = days
+    }
+}
+
+/// 在一次性 4 MB 独立栈后台线程执行耗时建世，避免 iOS 真机 Swift Concurrency 协作线程池 512 KB 栈溢出与线程池饥饿。
+private func runDetachedLargeStack<T: Sendable>(
+    name: String,
+    stackBytes: Int = 4 * 1024 * 1024,
+    qos: QualityOfService = .userInitiated,
+    _ work: @escaping @Sendable () throws -> T
+) async throws -> T {
+    try await withCheckedThrowingContinuation { continuation in
+        let thread = Thread {
+            let outcome: Result<T, Error> = autoreleasepool {
+                Result { try work() }
+            }
+            continuation.resume(with: outcome)
+        }
+        thread.name = name
+        thread.qualityOfService = qos
+        thread.stackSize = stackBytes
+        thread.start()
     }
 }
 
@@ -1127,7 +1152,7 @@ actor NativeHost {
         if lost {
             return EngineService.Reply(ok: false, reason: "云服重连中，已保留当前进度")
         }
-        let reply = service.handle(name, args, payload: payload)
+        let reply = localHandle(name, args, payload: payload)
         if !isReadOnly { invalidateReadCache() }
         return reply
     }
@@ -1490,7 +1515,7 @@ actor NativeHost {
                 currentKnownDay = service.currentDay
                 lastWorld = local.save()
             } else {
-                _ = service.handle("open", [:], payload: data); service.engine?.enableAppRules()
+                _ = localHandle("open", [:], payload: data); service.engine?.enableAppRules()
                 currentWorldId = service.currentWorldId
                 currentKnownDay = service.currentDay
                 lastWorld = data
@@ -1702,7 +1727,7 @@ actor NativeHost {
         streamBuffer.onFrameConsumed = nil
         streamEpoch &+= 1; streamBuffer.reset(epoch: streamEpoch)
         remote?.cancel(); remote = nil; remoteAddress = nil; remoteTransport = ""
-        if let lastWorld { _ = service.handle("open", [:], payload: lastWorld); service.engine?.enableAppRules() }
+        if let lastWorld { _ = localHandle("open", [:], payload: lastWorld); service.engine?.enableAppRules() }
         invalidateReadCache()
     }
     var isRemote: Bool { remote != nil }
@@ -1793,7 +1818,7 @@ actor NativeHost {
         lastWorld = data
         streamEpoch &+= 1; streamBuffer.reset(epoch: streamEpoch)
         // v8.0.0 零等待瞬开：始终先载入本机权威引擎，彻底根除开局卡连接/连不上导致无法进图的痼疾！
-        let localReply = service.handle("open", [:], payload: data)
+        let localReply = localHandle("open", [:], payload: data)
         service.engine?.enableAppRules()
         guard advances.revision == revision else { throw EngineError.message("世界已经切换，忽略旧的载入结果") }
         guard localReply.ok else { throw EngineError.message(localReply.reason) }
@@ -1968,16 +1993,24 @@ actor NativeHost {
         streamBuffer.resetDay()
         streamEpoch &+= 1; streamBuffer.reset(epoch: streamEpoch)
         // v8.0.0 / v38.9.2：优先复用开局战事期已构造的 `prebuiltEngine`，避免二次全量安装行军图与外交表。
-        let r = try autoreleasepool { () -> EngineService.Reply in
-            let eng: NativeEngine
-            if let reused = built.prebuiltEngine {
-                try reused.reinstallGlobals()
-                eng = reused
-            } else {
-                eng = try NativeEngine(created: built)
+        let adoptBox = LocalValueBox<EngineService.Reply>()
+        let svc = service
+        simRunner.runSync {
+            adoptBox.result = Result {
+                let eng: NativeEngine
+                if let reused = built.prebuiltEngine {
+                    try reused.reinstallGlobals()
+                    eng = reused
+                } else {
+                    eng = try NativeEngine(created: built)
+                }
+                return svc.adopt(eng)
             }
-            return service.adopt(eng)
         }
+        guard let adoptOutcome = adoptBox.result else {
+            throw EngineError.message("本机引擎初始化未返回有效结果")
+        }
+        let r = try adoptOutcome.get()
         guard advances.revision == revision else { throw EngineError.message("世界已经切换，忽略旧的建世界结果") }
         guard r.ok else { throw EngineError.message(r.reason) }
         currentWorldId = runId
@@ -2006,20 +2039,20 @@ actor NativeHost {
         progress: @escaping @Sendable (String) -> Void,
         stageProgress: (@Sendable (CreationProgress) -> Void)?
     ) async throws -> BuiltWorldBox {
-        let task = Task.detached(priority: .userInitiated) { () throws -> BuiltWorldBox in
-            try cancelFlag?.throwIfCancelled()
-            stageProgress?(.loadInputs)
-            let x = try Self.loadCreationInputs(tier: tier)
-            try cancelFlag?.throwIfCancelled()
-            let runId = "fms-" + UUID().uuidString.lowercased()
-            let climate = CreationClimateConfig(
-                north: options.north,
-                south: options.south,
-                precipitationInput: options.precipitation,
-                temperatureOffset: options.temperatureOffset
-            )
-            let built = try autoreleasepool {
-                try NativeCreation.generate(
+        return try await withTaskCancellationHandler {
+            try await runDetachedLargeStack(name: "com.lieguoji.world-gen") {
+                try cancelFlag?.throwIfCancelled()
+                stageProgress?(.loadInputs)
+                let x = try Self.loadCreationInputs(tier: tier)
+                try cancelFlag?.throwIfCancelled()
+                let runId = "fms-" + UUID().uuidString.lowercased()
+                let climate = CreationClimateConfig(
+                    north: options.north,
+                    south: options.south,
+                    precipitationInput: options.precipitation,
+                    temperatureOffset: options.temperatureOffset
+                )
+                let built = try NativeCreation.generate(
                     options,
                     inputs: x,
                     worldId: UUID().uuidString.lowercased(),
@@ -2031,15 +2064,11 @@ actor NativeHost {
                     deferStaticsEncoding: true,
                     stageProgress: stageProgress
                 )
+                try cancelFlag?.throwIfCancelled()
+                return BuiltWorldBox(world: built, runId: runId)
             }
-            try cancelFlag?.throwIfCancelled()
-            return BuiltWorldBox(world: built, runId: runId)
-        }
-        return try await withTaskCancellationHandler {
-            try await task.value
         } onCancel: {
             cancelFlag?.cancel()
-            task.cancel()
         }
     }
 
@@ -2140,7 +2169,7 @@ actor NativeHost {
         if remote != nil {
             _ = try? await remote?.call("close", [:], payload: nil)
         }
-        _ = service.handle("close", [:], payload: nil)
+        _ = localHandle("close", [:], payload: nil)
         invalidateReadCache()
     }
 
@@ -2215,6 +2244,18 @@ actor NativeHost {
     }
 
     var currentRevision: UInt64 { advances.revision }
+
+    private func localHandle(_ name: String, _ args: [String: Any], payload: Data? = nil) -> EngineService.Reply {
+        let box = LocalValueBox<EngineService.Reply>()
+        let svc = service
+        simRunner.runSync {
+            box.result = .success(svc.handle(name, args, payload: payload))
+        }
+        if case .success(let reply) = box.result {
+            return reply
+        }
+        return EngineService.Reply(ok: false, reason: "本机推演服务暂不可用")
+    }
 
     private func runLocalStepState(days: Int) -> GameState? {
         let box = LocalStepBox(service: service, days: days)
@@ -2532,7 +2573,7 @@ actor NativeHost {
         if first.ok { return first }
         // v17.1.0 零超时历史事件守卫：若玩家阅览事件较久导致云端空闲套接字断开，静默续连重送；仍不可达且本机有引擎时直接本机落地，绝不报超时！
         if remote == nil && service.engine != nil {
-            let local = service.handle("resolveHistoricalEvent", ["eventId": eventId, "choiceIndex": choiceIndex], payload: nil)
+            let local = localHandle("resolveHistoricalEvent", ["eventId": eventId, "choiceIndex": choiceIndex], payload: nil)
             invalidateReadCache()
             if local.ok { return (true, local.reason, local.data) }
         }

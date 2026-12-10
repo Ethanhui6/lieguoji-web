@@ -49,28 +49,38 @@ struct SplashView: View {
             VStack(spacing: 0) {
                 Spacer()
 
-                BrassEmblemMark(size: 76, glowing: true)
-                    .scaleEffect(revealed || reduceMotion ? 1.0 : 0.88)
+                BrassEmblemMark(size: 78, glowing: true)
+                    .scaleEffect(revealed || reduceMotion ? 1.0 : 0.78)
+                    .rotationEffect(.degrees(revealed || reduceMotion ? 0 : -14))
                     .opacity(revealed || reduceMotion ? 1.0 : 0.0)
 
                 Spacer().frame(height: 28)
 
-                HStack(spacing: 16) {
+                HStack(spacing: 18) {
                     ForEach(0..<3, id: \.self) { i in
                         Text(Self.title[i])
-                            .font(GiltTokens.Typography.serif(38))
+                            .font(GiltTokens.Typography.serif(40))
                             .foregroundStyle(GiltTokens.Palette.ink)
+                            .giltEntrance(visible: revealed, delay: Double(i) * 0.075, offsetY: 16, scale: 0.92)
                     }
                 }
-                .opacity(revealed || reduceMotion ? 1.0 : 0.0)
-                .offset(y: revealed || reduceMotion ? 0 : 12)
 
-                Spacer().frame(height: 16)
+                Spacer().frame(height: 18)
 
-                Capsule()
-                    .fill(GiltTokens.Palette.amber)
-                    .frame(width: (lineExpanded || reduceMotion) ? 58 : 8, height: 3)
-                    .opacity(lineExpanded || reduceMotion ? 1.0 : 0.0)
+                HStack(spacing: 8) {
+                    Rectangle()
+                        .fill(LinearGradient(colors: [Color.clear, GiltTokens.Palette.goldDeep.opacity(0.85)], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: (lineExpanded || reduceMotion) ? 46 : 4, height: 1.0)
+                    Rectangle()
+                        .fill(GiltTokens.Palette.goldDeep)
+                        .frame(width: 5.5, height: 5.5)
+                        .rotationEffect(.degrees(45))
+                        .scaleEffect(lineExpanded || reduceMotion ? 1.0 : 0.2)
+                    Rectangle()
+                        .fill(LinearGradient(colors: [GiltTokens.Palette.goldDeep.opacity(0.85), Color.clear], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: (lineExpanded || reduceMotion) ? 46 : 4, height: 1.0)
+                }
+                .opacity(lineExpanded || reduceMotion ? 1.0 : 0.0)
 
                 Spacer().frame(height: 14)
 
@@ -249,6 +259,8 @@ struct TitleView: View {
     @State private var importing = false
     @State private var shown = false
     @State private var createDetent: PresentationDetent = .fraction(0.89)
+    @State private var archiveDetent: PresentationDetent = .fraction(0.89)
+    @State private var settingsDetent: PresentationDetent = .fraction(0.89)
     @State private var pendingSheetTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var anySheetOpen: Bool { activeSheet != nil || importing }
@@ -286,13 +298,13 @@ struct TitleView: View {
             // 全幅实时舆图舞台上下暗场柔光过渡（顶部保清晰、中段充分亮出山河、底缘无缝融于曜金玄案 #0B0A08）
             LinearGradient(
                 stops: [
-                    .init(color: GiltTokens.Palette.canvas.opacity(0.84), location: 0.0),
-                    .init(color: GiltTokens.Palette.canvas.opacity(0.32), location: 0.16),
-                    .init(color: Color.clear, location: 0.34),
-                    .init(color: Color.clear, location: 0.42),
-                    .init(color: GiltTokens.Palette.canvas.opacity(0.62), location: 0.56),
-                    .init(color: GiltTokens.Palette.canvas.opacity(0.95), location: 0.65),
-                    .init(color: GiltTokens.Palette.canvas, location: 0.74)
+                    .init(color: GiltTokens.Palette.canvas.opacity(0.76), location: 0.0),
+                    .init(color: GiltTokens.Palette.canvas.opacity(0.24), location: 0.14),
+                    .init(color: Color.clear, location: 0.30),
+                    .init(color: GiltTokens.Palette.canvas.opacity(0.22), location: 0.44),
+                    .init(color: GiltTokens.Palette.canvas.opacity(0.68), location: 0.56),
+                    .init(color: GiltTokens.Palette.canvas.opacity(0.92), location: 0.67),
+                    .init(color: GiltTokens.Palette.canvas, location: 0.79)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -301,25 +313,26 @@ struct TitleView: View {
             .allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                // 顶栏：紧凑横排徽标 + 右上角联机与更新胶囊（顶对齐避免左右视觉错落）
-                HStack(alignment: .top, spacing: 10) {
-                    HStack(spacing: 10) {
-                        BrassEmblemMark(size: 36, glowing: false)
-                        VStack(alignment: .leading, spacing: 1) {
+                // 顶栏：紧凑徽标 + 单行极简联机/状态玻璃胶囊（水平齐平，把整片山河还给主视野）
+                HStack(alignment: .center, spacing: 10) {
+                    HStack(spacing: 9) {
+                        BrassEmblemMark(size: 32, glowing: true)
+                        VStack(alignment: .leading, spacing: 0.5) {
                             Text("列 國 紀")
-                                .font(GiltTokens.Typography.serif(22))
+                                .font(GiltTokens.Typography.serif(20))
                                 .tracking(2.0)
                                 .foregroundStyle(GiltTokens.Palette.ink)
                                 .lineLimit(1)
-                            Text("大战略历史沙盒")
-                                .font(GiltTokens.Typography.sans(10.8))
-                                .tracking(1.6)
-                                .foregroundStyle(GiltTokens.Palette.amber)
+                            Text("大战略沙盒")
+                                .font(GiltTokens.Typography.sans(10.0))
+                                .tracking(1.8)
+                                .foregroundStyle(GiltTokens.Palette.goldDeep)
                                 .lineLimit(1)
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
+                    .padding(.leading, 8)
+                    .padding(.trailing, 13)
+                    .padding(.vertical, 6)
                     .glass(Capsule())
 
                     Spacer(minLength: 8)
@@ -357,170 +370,158 @@ struct TitleView: View {
                 }
                 .padding(.horizontal, GiltTokens.Space.pageMargin)
                 .padding(.top, 10)
-                .opacity(shown || reduceMotion ? 1 : 0)
-                .offset(y: shown || reduceMotion ? 0 : -8)
+                .giltEntrance(visible: shown, delay: 0.0, offsetY: -10, scale: 0.98)
 
                 Spacer()
 
-                // 底部 Brass Fretlight 主舞台指令区（顶缘焊贴标志性 3pt 琥珀金线）
-                VStack(spacing: 0) {
-                    ZStack(alignment: .leading) {
-                        Rectangle()
-                            .fill(GiltTokens.Palette.hairline)
-                            .frame(height: 1.5)
-                        LinearGradient(
-                            colors: [GiltTokens.Palette.amber, GiltTokens.Palette.gold, GiltTokens.Palette.amber.opacity(0.25)],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                        .frame(height: 3)
-                    }
+                // 底部悬浮式主舞台指令区（无生硬实黑横切块，自然融于舆图暮色暗场，按拍错峰弹簧入场）
+                VStack(spacing: 13) {
+                    HotpatchSyncBanner(platform: platform, hotPack: hotPack)
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        HotpatchSyncBanner(platform: platform, hotPack: hotPack)
-
-                        VStack(alignment: .leading, spacing: 4) {
+                    VStack(spacing: 7) {
+                        HStack(spacing: 10) {
+                            Rectangle()
+                                .fill(LinearGradient(colors: [Color.clear, GiltTokens.Palette.gold.opacity(0.72)], startPoint: .leading, endPoint: .trailing))
+                                .frame(height: 0.8)
                             Text("山河万象 · 即刻启幕")
-                                .font(GiltTokens.Typography.sans(11.5))
-                                .tracking(2.0)
-                                .foregroundStyle(GiltTokens.Palette.amber)
-                            Text(motto)
-                                .font(GiltTokens.Typography.serif(21))
-                                .tracking(0.8)
-                                .foregroundStyle(GiltTokens.Palette.ink)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.76)
+                                .font(GiltTokens.Typography.numeral(10.8))
+                                .tracking(2.8)
+                                .foregroundStyle(GiltTokens.Palette.goldDeep)
+                                .fixedSize()
+                            Rectangle()
+                                .fill(LinearGradient(colors: [GiltTokens.Palette.gold.opacity(0.72), Color.clear], startPoint: .leading, endPoint: .trailing))
+                                .frame(height: 0.8)
                         }
-                        .padding(.horizontal, 4)
+                        Text(motto)
+                            .font(GiltTokens.Typography.serif(23))
+                            .tracking(1.4)
+                            .foregroundStyle(GiltTokens.Palette.ink)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.74)
+                            .shadow(color: GiltTokens.Palette.mapScrim.opacity(0.55), radius: 8, y: 2)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 2)
+                    .giltEntrance(visible: shown, delay: 0.06, offsetY: 14, scale: 0.97)
 
-                        // 每屏唯一 52pt 琥珀亮金胶囊主操作钮（深琥珀墨字 + GPU 金属扫光）
+                    // 每屏唯一锻打香槟古金胶囊主按钮（简洁居中，告别双行拥挤与平面香蕉黄）
+                    Group {
                         if model.hasSave {
-                            BrassCapsuleCTA(
-                                title: "继续推演",
-                                subtitle: "无缝续阅上次封存的世界",
-                                glyph: .play,
-                                height: 52,
-                                disabled: model.launchStore.launchInFlight
-                            ) {
-                                Task { await model.continueGame() }
-                            }
-
-                            Button {
-                                activeSheet = .create(.standard)
-                            } label: {
-                                HStack(spacing: 10) {
-                                    PhosphorIcon(glyph: .plus, size: 15, weight: .light)
-                                        .foregroundStyle(GiltTokens.Palette.gold)
-                                    Text("开创新世界")
-                                        .font(GiltTokens.Typography.serif(15.5))
-                                        .tracking(0.8)
-                                        .foregroundStyle(GiltTokens.Palette.ink)
-                                    Text("· 自由生成山河")
-                                        .font(GiltTokens.Typography.meta)
-                                        .foregroundStyle(GiltTokens.Palette.secondary)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    PhosphorIcon(glyph: .chevronRight, size: 12, weight: .light)
-                                        .foregroundStyle(GiltTokens.Palette.gold)
+                            VStack(spacing: 9) {
+                                BrassCapsuleCTA(
+                                    title: "继续推演",
+                                    glyph: .play,
+                                    height: 52,
+                                    disabled: model.launchStore.launchInFlight
+                                ) {
+                                    Task { await model.continueGame() }
                                 }
-                                .padding(.horizontal, 16)
-                                .frame(height: 46)
-                                .background(GiltTokens.Palette.surfaceRaised, in: Capsule())
-                                .overlay(Capsule().strokeBorder(GiltTokens.Palette.hairline, lineWidth: 1.0))
+                                Button {
+                                    activeSheet = .create(.standard)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        PhosphorIcon(glyph: .plus, size: 14.5, weight: .light)
+                                            .foregroundStyle(GiltTokens.Palette.goldDeep)
+                                        Text("开创新世界")
+                                            .font(GiltTokens.Typography.label)
+                                            .tracking(1.0)
+                                            .foregroundStyle(GiltTokens.Palette.ink)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 46)
+                                    .glass(Capsule())
+                                }
+                                .buttonStyle(.giltStandard)
                             }
-                            .buttonStyle(.giltStandard)
                         } else {
                             BrassCapsuleCTA(
                                 title: "开始新世界",
-                                subtitle: "自由生山河 · 列国自兴衰",
                                 glyph: .play,
-                                height: 52,
+                                height: 54,
                                 disabled: model.launchStore.launchInFlight
                             ) {
                                 activeSheet = .create(.standard)
                             }
                         }
-
-                        // 三枚 Brass Fretlight 炭黑圆角快捷入口卡（18pt + 1pt 炭金细线 + 语义彩条标）
-                        HStack(spacing: 10) {
-                            titleModeCard(
-                                badge: "\(HistoricalScenarios.coreScenarios.count) 卷",
-                                badgeColor: GiltTokens.Palette.chipTeal,
-                                title: "历史剧本",
-                                subtitle: "真实疆域演义",
-                                glyph: .chronicle
-                            ) {
-                                activeSheet = .create(.historical)
-                            }
-                            titleModeCard(
-                                badge: "工坊",
-                                badgeColor: GiltTokens.Palette.chipBronze,
-                                title: "自建副本",
-                                subtitle: "绘界与编辑",
-                                glyph: .brush
-                            ) {
-                                activeSheet = .create(.workshop)
-                            }
-                            titleModeCard(
-                                badge: "导入",
-                                badgeColor: GiltTokens.Palette.chipRust,
-                                title: "外部舆图",
-                                subtitle: "PNG · SVG",
-                                glyph: .fileArrowDown
-                            ) {
-                                activeSheet = .mapChart
-                            }
-                        }
-
-                        // 底部紧凑四联工具胶囊坞（触控高度 ≥ 46pt）
-                        HStack(spacing: 0) {
-                            titleUtilityItem(title: "导入存档", glyph: .fileArrowDown) { importing = true }
-                            Rectangle().fill(GiltTokens.Palette.hairline).frame(width: 1).padding(.vertical, 13)
-                            titleUtilityItem(title: "世界卷宗", glyph: .books) { activeSheet = .archive }
-                            Rectangle().fill(GiltTokens.Palette.hairline).frame(width: 1).padding(.vertical, 13)
-                            titleUtilityItem(title: "游戏设置", glyph: .settings) { activeSheet = .settings }
-                            Rectangle().fill(GiltTokens.Palette.hairline).frame(width: 1).padding(.vertical, 13)
-                            titleUtilityItem(
-                                title: platform.updateInfo?.hasAppUpdate == true ? "有新版" : "云更新",
-                                glyph: .lightning,
-                                highlight: platform.updateInfo?.hasAppUpdate == true
-                            ) {
-                                activeSheet = .hub("update")
-                            }
-                        }
-                        .frame(height: 48)
-                        .background(GiltTokens.Palette.bar, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous)
-                                .strokeBorder(GiltTokens.Palette.hairline, lineWidth: 1.0)
-                                .allowsHitTesting(false)
-                        )
-
-                        Button {
-                            activeSheet = .hub("update")
-                        } label: {
-                            let hpVer = max(CloudConfig.shared.version, platform.hotpatchVersion)
-                            let hpPart = hpVer > 0 ? " · 云热更 v\(hpVer)" : ""
-                            let rttPart = platform.apiRTTMs.map { " · \($0)ms" } ?? ""
-                            Text("\(AppVersion.text)\(hpPart)\(rttPart)")
-                                .font(GiltTokens.Typography.sans(11.2))
-                                .foregroundStyle(GiltTokens.Palette.secondary.opacity(0.82))
-                                .monospacedDigit()
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.giltSubtle)
                     }
-                    .padding(.horizontal, GiltTokens.Space.pageMargin)
-                    .padding(.top, 14)
-                    .padding(.bottom, 12)
+                    .giltEntrance(visible: shown, delay: 0.13, offsetY: 16, scale: 0.96)
+
+                    // 三枚统一烟黑玄金玻璃快捷入口卡（告别蓝/棕/粉杂色贴纸标签）
+                    HStack(spacing: 10) {
+                        titleModeCard(
+                            badge: "\(HistoricalScenarios.coreScenarios.count) 卷",
+                            badgeColor: GiltTokens.Palette.goldDeep,
+                            title: "历史剧本",
+                            subtitle: "真实疆域演义",
+                            glyph: .chronicle
+                        ) {
+                            activeSheet = .create(.historical)
+                        }
+                        .giltEntrance(visible: shown, delay: 0.19, offsetY: 16, scale: 0.96)
+
+                        titleModeCard(
+                            badge: "工坊",
+                            badgeColor: GiltTokens.Palette.goldDeep,
+                            title: "自建副本",
+                            subtitle: "绘界与编辑",
+                            glyph: .brush
+                        ) {
+                            activeSheet = .create(.workshop)
+                        }
+                        .giltEntrance(visible: shown, delay: 0.24, offsetY: 16, scale: 0.96)
+
+                        titleModeCard(
+                            badge: "导入",
+                            badgeColor: GiltTokens.Palette.goldDeep,
+                            title: "外部舆图",
+                            subtitle: "PNG · SVG",
+                            glyph: .fileArrowDown
+                        ) {
+                            activeSheet = .mapChart
+                        }
+                        .giltEntrance(visible: shown, delay: 0.29, offsetY: 16, scale: 0.96)
+                    }
+
+                    // 底部轻盈悬浮玻璃四联工具胶囊坞
+                    HStack(spacing: 0) {
+                        titleUtilityItem(title: "导入存档", glyph: .fileArrowDown) { importing = true }
+                        Rectangle().fill(GiltTokens.Palette.hairline.opacity(0.8)).frame(width: 0.8).padding(.vertical, 14)
+                        titleUtilityItem(title: "世界卷宗", glyph: .books) { activeSheet = .archive }
+                        Rectangle().fill(GiltTokens.Palette.hairline.opacity(0.8)).frame(width: 0.8).padding(.vertical, 14)
+                        titleUtilityItem(title: "游戏设置", glyph: .settings) { activeSheet = .settings }
+                        Rectangle().fill(GiltTokens.Palette.hairline.opacity(0.8)).frame(width: 0.8).padding(.vertical, 14)
+                        titleUtilityItem(
+                            title: platform.updateInfo?.hasAppUpdate == true ? "有新版" : "云更新",
+                            glyph: .lightning,
+                            highlight: platform.updateInfo?.hasAppUpdate == true
+                        ) {
+                            activeSheet = .hub("update")
+                        }
+                    }
+                    .frame(height: 46)
+                    .glass(Capsule())
+                    .giltEntrance(visible: shown, delay: 0.34, offsetY: 14, scale: 0.98)
+
+                    Button {
+                        activeSheet = .hub("update")
+                    } label: {
+                        let hpVer = max(CloudConfig.shared.version, platform.hotpatchVersion)
+                        let hpPart = hpVer > 0 ? " · 规则 v\(hpVer)" : ""
+                        let rttPart = platform.apiRTTMs.map { " · \($0)ms" } ?? ""
+                        Text("\(AppVersion.text)\(hpPart)\(rttPart)")
+                            .font(GiltTokens.Typography.sans(10.8))
+                            .foregroundStyle(GiltTokens.Palette.tertiary)
+                            .monospacedDigit()
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.giltSubtle)
+                    .giltEntrance(visible: shown, delay: 0.39, offsetY: 8, scale: 1.0)
                 }
-                .background(
-                    GiltTokens.Palette.canvas.opacity(0.98)
-                        .ignoresSafeArea(edges: .bottom)
-                )
+                .padding(.horizontal, GiltTokens.Space.pageMargin)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
                 .frame(maxWidth: 520)
-                .opacity(shown || reduceMotion ? 1 : 0)
-                .offset(y: shown || reduceMotion ? 0 : 18)
             }
         }
         .statusBarHidden()
@@ -628,12 +629,12 @@ struct TitleView: View {
                     onCloudOpened: { activeSheet = nil }
                 )
             }
-            .presentationDetents([.medium, .fraction(0.89)])
+            .presentationDetents([.medium, .fraction(0.89)], selection: $archiveDetent)
         case .settings:
             ViewBoundary {
                 UnifiedSettingsSheet(model: model, controller: model.controller, inGame: false)
             }
-            .presentationDetents([.medium, .fraction(0.89)])
+            .presentationDetents([.medium, .fraction(0.89)], selection: $settingsDetent)
         case .notes:
             ViewBoundary {
                 ReleaseNotesSheet()
@@ -674,38 +675,49 @@ struct TitleView: View {
 
     @ViewBuilder
     private func titleModeCard(badge: String, badgeColor: Color, title: String, subtitle: String, glyph: PhosphorGlyph, action: @escaping () -> Void) -> some View {
-        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous)
         Button {
             action()
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .center, spacing: 4) {
-                    Text(badge)
-                        .font(GiltTokens.Typography.sans(10))
-                        .foregroundStyle(GiltTokens.Palette.onAccent)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(badgeColor, in: Capsule())
-                        .lineLimit(1)
+                    PhosphorIcon(glyph: glyph, size: 14.5, weight: .light)
+                        .foregroundStyle(badgeColor)
+                        .padding(6.5)
+                        .background(GiltTokens.Palette.mark, in: Circle())
+                        .overlay(Circle().strokeBorder(GiltTokens.Palette.gold.opacity(0.32), lineWidth: 0.7))
                     Spacer(minLength: 2)
-                    PhosphorIcon(glyph: glyph, size: 15, weight: .light)
-                        .foregroundStyle(GiltTokens.Palette.gold)
+                    Text(badge)
+                        .font(GiltTokens.Typography.numeral(10.0))
+                        .foregroundStyle(GiltTokens.Palette.goldDeep)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(GiltTokens.Palette.wash.opacity(0.9), in: Capsule())
+                        .overlay(Capsule().strokeBorder(GiltTokens.Palette.hairline, lineWidth: 0.7))
+                        .lineLimit(1)
                 }
-                Text(title)
-                    .font(GiltTokens.Typography.serif(15))
-                    .foregroundStyle(GiltTokens.Palette.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Text(subtitle)
-                    .font(GiltTokens.Typography.sans(10.8))
-                    .foregroundStyle(GiltTokens.Palette.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(GiltTokens.Typography.label)
+                        .foregroundStyle(GiltTokens.Palette.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                    Text(subtitle)
+                        .font(GiltTokens.Typography.sans(10.5))
+                        .foregroundStyle(GiltTokens.Palette.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
             }
             .padding(11)
-            .frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
-            .background(GiltTokens.Palette.surfaceRaised, in: shape)
-            .overlay(shape.strokeBorder(GiltTokens.Palette.hairline, lineWidth: 1.0).allowsHitTesting(false))
+            .frame(maxWidth: .infinity, minHeight: 82, alignment: .leading)
+            .background {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(GiltTokens.Palette.surfaceRaised.opacity(0.78))
+                }
+            }
+            .overlay(shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 0.95).allowsHitTesting(false))
             .contentShape(shape)
         }
         .buttonStyle(.giltStandard)
@@ -1235,9 +1247,9 @@ struct NewWorldSheet: View {
                     withAnimation(GiltMotion.segmentSlide) { launchMode = m }
                 } label: {
                     Text(m.rawValue)
-                        .font(Theme.serif(14.5))
-                        .tracking(0.8)
-                        .foregroundStyle(on ? GiltTokens.Palette.amberInk : GiltTokens.Palette.secondary)
+                        .font(on ? GiltTokens.Typography.numeral(13.8) : GiltTokens.Typography.sans(13.5))
+                        .tracking(0.6)
+                        .foregroundStyle(on ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.84)
                         .frame(maxWidth: .infinity)
@@ -1245,7 +1257,8 @@ struct NewWorldSheet: View {
                         .background {
                             if on {
                                 Capsule()
-                                    .fill(GiltTokens.Palette.amber)
+                                    .fill(GiltTokens.Palette.mark)
+                                    .overlay(Capsule().strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.95))
                                     .matchedGeometryEffect(id: "new-world-mode", in: modePill)
                             }
                         }
@@ -1626,8 +1639,9 @@ struct NewWorldSheet: View {
                         draw(chosen)
                     } label: {
                         HStack(spacing: 6) {
-                            InkIcon(glyph: .brush, size: 15.5, weight: 1.75)
-                            Text("自绘微调").font(Theme.serif(15)).tracking(0.6)
+                            InkIcon(glyph: .brush, size: 14.5, weight: 1.75)
+                                .foregroundStyle(GiltTokens.Palette.goldDeep)
+                            Text("自绘微调").font(GiltTokens.Typography.label).tracking(0.6)
                         }
                         .foregroundStyle(GiltTokens.Palette.ink)
                         .frame(height: 50)
@@ -1723,13 +1737,13 @@ struct NewWorldSheet: View {
                     } label: {
                         HStack(spacing: 5) {
                             Text(Names.templates.first(where: { $0.id == options.template })?.name ?? options.template)
-                                .font(Theme.caption).foregroundStyle(Theme.ink)
-                            Text(seedCopied ? "· 已复制种子" : "· #\(seed.prefix(6))")
-                                .font(Theme.caption).foregroundStyle(seedCopied ? Theme.tealInk : Theme.ink2).monospacedDigit()
+                                .font(GiltTokens.Typography.meta).foregroundStyle(Theme.onAccent)
+                            Text(seedCopied ? "· 已复制" : "· #\(seed.prefix(6))")
+                                .font(GiltTokens.Typography.meta).foregroundStyle(seedCopied ? GiltTokens.Palette.goldDeep : Theme.onAccent.opacity(0.72)).monospacedDigit()
                         }
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Theme.folioSurface.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+                        .background(GiltTokens.Palette.mapScrim.opacity(0.74), in: Capsule())
+                        .overlay(Capsule().strokeBorder(GiltTokens.Palette.hudHighlight.opacity(0.42), lineWidth: 0.75))
                     }
                     .buttonStyle(PressStyle())
                     .padding(10)
@@ -1745,17 +1759,14 @@ struct NewWorldSheet: View {
                                 withAnimation(Motion.tap) { previewTab = tab }
                             } label: {
                                 Text(tab.rawValue)
-                                    .font(Theme.caption)
-                                    .foregroundStyle(on ? Theme.tealInk : Theme.ink)
+                                    .font(GiltTokens.Typography.meta)
+                                    .foregroundStyle(on ? GiltTokens.Palette.goldDeep : Theme.onAccent.opacity(0.78))
                                     .padding(.horizontal, 9).frame(height: 26)
                                     .background {
                                         if on {
-                                            RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                                                .fill(Theme.mark)
-                                                .overlay(
-                                                    RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                                                        .stroke(Theme.goldRim, lineWidth: 0.85)
-                                                )
+                                            Capsule()
+                                                .fill(GiltTokens.Palette.mark)
+                                                .overlay(Capsule().strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.8))
                                                 .matchedGeometryEffect(id: "preview-tab", in: previewTabPill)
                                         }
                                     }
@@ -1764,8 +1775,8 @@ struct NewWorldSheet: View {
                         }
                     }
                     .padding(2.5)
-                    .background(Theme.folioSurface.opacity(0.96), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+                    .background(GiltTokens.Palette.mapScrim.opacity(0.76), in: Capsule())
+                    .overlay(Capsule().strokeBorder(GiltTokens.Palette.hudHighlight.opacity(0.42), lineWidth: 0.75))
                     .animation(GiltMotion.segmentSlide, value: previewTab)
                     .padding(10)
                 }
@@ -1777,11 +1788,11 @@ struct NewWorldSheet: View {
                             withAnimation(Motion.panel) { terrainFrameTier = (terrainFrameTier + 1) % 3 }
                         } label: {
                             Text(frameLabel)
-                                .font(Theme.caption)
-                                .foregroundStyle(Theme.ink)
-                                .padding(.horizontal, 9).frame(height: 30)
-                                .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                                .font(GiltTokens.Typography.meta)
+                                .foregroundStyle(Theme.onAccent)
+                                .padding(.horizontal, 10).frame(height: 30)
+                                .background(GiltTokens.Palette.mapScrim.opacity(0.74), in: Capsule())
+                                .overlay(Capsule().strokeBorder(GiltTokens.Palette.hudHighlight.opacity(0.42), lineWidth: 0.7))
                         }
                         .buttonStyle(PressStyle())
 
@@ -1790,13 +1801,13 @@ struct NewWorldSheet: View {
                             showFullPreview = true
                         } label: {
                             HStack(spacing: 4) {
-                                InkIcon(glyph: .zoomIn, size: 13.5, weight: 1.75)
-                                Text("详览").font(Theme.caption)
+                                InkIcon(glyph: .zoomIn, size: 12.5, weight: 1.75)
+                                Text("详览").font(GiltTokens.Typography.meta)
                             }
-                            .foregroundStyle(Theme.ink)
-                            .padding(.horizontal, 9).frame(height: 30)
-                            .background(Theme.paperLight.opacity(0.92), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
+                            .foregroundStyle(Theme.onAccent)
+                            .padding(.horizontal, 10).frame(height: 30)
+                            .background(GiltTokens.Palette.mapScrim.opacity(0.74), in: Capsule())
+                            .overlay(Capsule().strokeBorder(GiltTokens.Palette.hudHighlight.opacity(0.42), lineWidth: 0.7))
                         }
                         .buttonStyle(PressStyle())
 
@@ -1837,9 +1848,9 @@ struct NewWorldSheet: View {
                             .rotationEffect(.degrees(refreshSpin))
                         Text("换一方山河").font(Theme.label)
                     }
-                    .foregroundStyle(Theme.tealInk).padding(.horizontal, 13).frame(height: 34)
-                    .background(Theme.folioSurface.opacity(renderingTerrain && terrain == nil ? 0.84 : 0.96), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.goldRim, lineWidth: 1.0))
+                    .foregroundStyle(GiltTokens.Palette.goldDeep).padding(.horizontal, 13).frame(height: 32)
+                    .background(GiltTokens.Palette.mapScrim.opacity(renderingTerrain && terrain == nil ? 0.68 : 0.80), in: Capsule())
+                    .overlay(Capsule().strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.85))
                 }
                 .buttonStyle(PressStyle()).padding(10)
             }
@@ -3064,8 +3075,8 @@ struct FoundingView: View {
                 }
                 return Self.stages[revealStageIdx]
             }()
-            let stepIndex = inPrepPhase ? min(max(0, launchStore.stageTotal - 1), max(0, launchStore.stageIndex)) : revealStageIdx
-            let stepTotal = inPrepPhase ? max(1, launchStore.stageTotal) : Self.stages.count
+            let stepIndex = inPrepPhase ? prepIndex : revealStageIdx
+            let stepTotal = inPrepPhase ? Self.prepStages.count : Self.stages.count
             let prevTitle: String? = (!inPrepPhase && revealStageIdx > 0) ? Self.stages[revealStageIdx - 1].title : nil
 
             VStack {
@@ -3108,7 +3119,7 @@ struct FoundingView: View {
                 VStack(alignment: .leading, spacing: 11) {
                     HStack(alignment: .center, spacing: 10) {
                         if inPrepPhase {
-                            InkDotMatrixLoader(gridSize: 7, side: 34, tint: Theme.ink)
+                            InkDotMatrixLoader(gridSize: 7, side: 32, tint: GiltTokens.Palette.goldDeep)
                         }
                         FoundingCartoucheHeader(
                             meta: headerMeta,
@@ -3228,14 +3239,9 @@ private struct FoundingCartoucheHeader: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Theme.seal.opacity(0.11))
-                        .frame(width: 44, height: 44)
-                    SealFace(text: meta.seal, size: 36)
-                        .id(meta.seal)
-                        .transition(.scale(scale: 0.84).combined(with: .opacity))
-                }
+                SealFace(text: meta.seal, size: 40, color: GiltTokens.Palette.goldDeep)
+                    .id(meta.seal)
+                    .transition(.scale(scale: 0.84).combined(with: .opacity))
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(meta.title)

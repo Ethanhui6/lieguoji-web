@@ -109,35 +109,46 @@ struct InkDotMatrixLoader: View {
     }
 }
 
-/// 印面：兜底朱文细刻方印（与 7 枚真朱砂篆章保持一致的透底红框白文风格，彻底淘汰旧版实心红块）。
+/// 徽章印面：现代暗金圆角斜边徽牌（淘汰旧版锯齿线框方印与杂斑点，全站视觉严丝合缝）。
 struct SealFace: View {
     let text: String
     var size: CGFloat = 40
-    var color: Color = Theme.seal
+    var color: Color = GiltTokens.Palette.goldDeep
     var filled = false
     var body: some View {
+        let isDefaultSeal = (color == Theme.seal && !filled)
+        let tone: Color = isDefaultSeal ? GiltTokens.Palette.goldDeep : color
         let chars = Array(text.prefix(4)).map(String.init)
-        let ink = filled ? Theme.onAccent : color
-        let shape = RoundedRectangle(cornerRadius: max(3, size * 0.12), style: .continuous)
+        let ink = filled ? Theme.onAccent : tone
+        let shape = RoundedRectangle(cornerRadius: max(7, size * 0.27), style: .continuous)
         ZStack {
-            if filled { shape.fill(color) } else { shape.fill(Color.clear) }
-            if filled { SealSpecks(seed: text).fill(Theme.paper2.opacity(0.16)) }
-            shape.strokeBorder(color.opacity(filled ? 0.9 : 0.85), lineWidth: max(1.3, size * 0.055))
+            if filled {
+                shape.fill(LinearGradient(colors: [tone, tone.opacity(0.82)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            } else {
+                shape.fill(LinearGradient(colors: [tone.opacity(0.18), tone.opacity(0.05)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: [tone.opacity(filled ? 0.92 : 0.72), tone.opacity(filled ? 0.45 : 0.22)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                lineWidth: max(0.9, size * 0.03)
+            )
             Group {
                 switch chars.count {
                 case 0: EmptyView()
-                case 1: Text(chars[0]).font(Theme.serif(size * 0.58))
-                case 2: VStack(spacing: -size * 0.04) { ForEach(chars.indices, id: \.self) { Text(chars[$0]).font(Theme.serif(size * 0.36)) } }
+                case 1: Text(chars[0]).font(Theme.serif(size * 0.50))
+                case 2: Text(chars.joined()).font(GiltTokens.Typography.numeral(max(9.5, size * 0.34))).lineLimit(1).minimumScaleFactor(0.68).padding(.horizontal, 2)
                 default:
                     let half = (chars.count + 1) / 2
-                    HStack(spacing: size * 0.02) {
-                        VStack(spacing: -size * 0.03) { ForEach(half..<chars.count, id: \.self) { Text(chars[$0]).font(Theme.serif(size * 0.34)) } }
-                        VStack(spacing: -size * 0.03) { ForEach(0..<half, id: \.self) { Text(chars[$0]).font(Theme.serif(size * 0.34)) } }
+                    VStack(spacing: 0) {
+                        Text(chars[0..<half].joined()).font(GiltTokens.Typography.numeral(max(9, size * 0.28))).lineLimit(1)
+                        Text(chars[half..<chars.count].joined()).font(GiltTokens.Typography.numeral(max(9, size * 0.28))).lineLimit(1)
                     }
                 }
             }
             .foregroundStyle(ink)
-            if !filled { SealSpecks(seed: text).fill(Theme.paper.opacity(0.32)) }
         }
         .frame(width: size, height: size)
     }
@@ -604,11 +615,12 @@ struct StatisticsSheet: View {
                             items: chartRows.enumerated().map { idx, r in
                                 let shortLabel = String(r.name.prefix(3))
                                 let metric = r.text.components(separatedBy: " · ").first ?? r.text
+                                let compactVal = metric.split(separator: " ").last.map(String.init) ?? metric
                                 return GiltBarChartItem(
                                     id: "\(idx)-\(r.nation)",
                                     label: shortLabel,
                                     value: max(0, abs(r.value)),
-                                    displayValue: String(metric.prefix(6)),
+                                    displayValue: String(compactVal.prefix(6)),
                                     highlighted: idx == 0
                                 )
                             },
@@ -726,8 +738,23 @@ struct StatisticsSheet: View {
                     }
                 } label: {
                     VStack(spacing: 6) {
-                        SealFace(text: m.label, size: m.rank == 0 ? 30 : 25, color: m.color)
-                            .scaleEffect(entered ? 1 : 0.72)
+                        Text(m.label)
+                            .font(GiltTokens.Typography.numeral(10.5))
+                            .tracking(1.0)
+                            .foregroundStyle(m.rank == 0 ? GiltTokens.Palette.amberInk : m.color)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3)
+                            .background {
+                                if m.rank == 0 {
+                                    Capsule().fill(GiltTokens.Palette.goldMetallicGradient)
+                                } else {
+                                    Capsule().fill(m.color.opacity(0.14))
+                                }
+                            }
+                            .overlay(
+                                Capsule().strokeBorder(m.rank == 0 ? Color.clear : m.color.opacity(0.38), lineWidth: 0.75)
+                            )
+                            .scaleEffect(entered ? 1 : 0.76)
                             .animation(reduceMotion ? nil : Motion.stamp.delay(m.delay), value: entered)
                         let pParts = row.text.components(separatedBy: " · ")
                         let pPrimary = pParts.first ?? row.text
@@ -1164,18 +1191,31 @@ struct SealButton: View {
     var destructive = false
     let action: () -> Void
     var body: some View {
-        let bg: Color = disabled ? GiltTokens.Palette.wash : (destructive ? Theme.seal : GiltTokens.Palette.amber)
         let fg: Color = disabled ? GiltTokens.Palette.tertiary : (destructive ? Theme.onAccent : GiltTokens.Palette.amberInk)
         Button(action: action) {
             HStack(spacing: 8) {
                 if busy { InkBusy(tint: fg, track: fg.opacity(0.35)).frame(width: 44) }
-                Text(title).font(Theme.serif(16)).tracking(1.2)
+                Text(title).font(GiltTokens.Typography.numeral(15.5)).tracking(1.4)
             }
             .foregroundStyle(fg).frame(maxWidth: .infinity).frame(height: 48)
-            .background(bg, in: Capsule())
+            .background {
+                if disabled {
+                    Capsule().fill(GiltTokens.Palette.wash)
+                } else if destructive {
+                    Capsule().fill(Theme.cinnabarGradient)
+                } else {
+                    Capsule().fill(GiltTokens.Palette.goldMetallicGradient)
+                }
+            }
             .clipShape(Capsule())
             .brassGlareSweep(active: !disabled && !busy && !destructive)
-            .overlay(Capsule().strokeBorder(disabled ? GiltTokens.Palette.hairline : (destructive ? Color.clear : GiltTokens.Palette.onAccent.opacity(0.22)), lineWidth: 0.75))
+            .overlay(
+                Capsule().strokeBorder(
+                    disabled ? GiltTokens.Palette.hairline : (destructive ? GiltTokens.Palette.onAccent.opacity(0.18) : GiltTokens.Palette.onAccent.opacity(0.38)),
+                    lineWidth: 0.85
+                )
+            )
+            .shadow(color: (disabled || destructive) ? Color.clear : GiltTokens.Palette.amber.opacity(0.20), radius: 12, y: 4)
         }
         .buttonStyle(.giltPrimary).disabled(disabled || busy)
     }

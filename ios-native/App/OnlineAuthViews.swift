@@ -49,105 +49,93 @@ struct TitleOnlineHeader: View {
     let onOpenHotUpdate: () -> Void
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            HStack(spacing: 6) {
-                if platform.user?.isAdminAccount == true {
-                    Button {
-                        GameFeel.shared.tap()
-                        onOpenHub("admin")
-                    } label: {
-                        Text("司礼监")
-                            .font(Theme.caption)
-                            .foregroundStyle(Theme.seal)
-                            .padding(.horizontal, 9)
-                            .frame(height: 34)
-                            .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.seal.opacity(0.45), lineWidth: 0.8))
-                    }
-                    .buttonStyle(.giltStandard)
-                }
-
+        HStack(spacing: 6) {
+            if platform.user?.isAdminAccount == true {
                 Button {
-                    if platform.isLoggedIn { onOpenHub("profile") } else { onOpenAuth() }
+                    GameFeel.shared.tap()
+                    onOpenHub("admin")
                 } label: {
-                    HStack(spacing: 7) {
-                        if let u = platform.user, platform.isLoggedIn {
-                            PlayerSealBadge(char: u.sealChar, style: u.sealStyle, size: 22, filled: false)
-                            Text(u.nickname)
-                                .font(Theme.label)
-                                .foregroundStyle(Theme.ink)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(maxWidth: 108, alignment: .leading)
-                            if platform.hasPendingBadge || hotPack.hasPendingUpdate {
-                                Circle().fill(Theme.teal).frame(width: 5.5, height: 5.5)
-                            }
-                        } else {
-                            PhosphorIcon(glyph: .person, size: 14, weight: .light)
-                                .foregroundStyle(Theme.tealInk)
-                            Text("登临云端")
-                                .font(Theme.label)
-                                .foregroundStyle(Theme.tealInk)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                    }
-                    .padding(.horizontal, 11)
-                    .frame(height: 34)
-                    .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+                    Text("司礼")
+                        .font(GiltTokens.Typography.meta)
+                        .foregroundStyle(Theme.seal)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 44)
+                        .glass(Capsule())
                 }
                 .buttonStyle(.giltStandard)
             }
 
+            // 紧凑单行服务/热更胶囊（告别标题页右上角三层调试遥测堆叠）
             Button {
-                onOpenHub("notices")
+                if hotPack.hasPendingUpdate {
+                    onOpenHotUpdate()
+                } else {
+                    onOpenHub("notices")
+                }
             } label: {
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(platform.server?.computeOnline == true ? Theme.jade : Theme.ink2.opacity(0.45))
-                        .frame(width: 5.5, height: 5.5)
-                    Text(statusLabel)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .monospacedDigit()
+                        .fill(platform.server?.computeOnline == true ? Theme.jade : GiltTokens.Palette.tertiary)
+                        .frame(width: 6, height: 6)
+                        .giltBreathingGlow(active: platform.server?.computeOnline == true, minOpacity: 0.45, maxOpacity: 1.0, maxScale: 1.18, duration: 2.2)
+                    Text(compactStatusLabel)
+                        .font(GiltTokens.Typography.meta)
+                        .foregroundStyle(hotPack.hasPendingUpdate ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.secondary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.82)
+                        .fixedSize(horizontal: true, vertical: false)
+                    if hotPack.hasPendingUpdate {
+                        Circle()
+                            .fill(GiltTokens.Palette.amber)
+                            .frame(width: 5, height: 5)
+                    }
                 }
-                .padding(.horizontal, 9)
-                .frame(height: 26)
-                .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
+                .glass(Capsule())
             }
             .buttonStyle(.giltStandard)
 
-            if hotPack.hasPendingUpdate {
-                Button {
-                    onOpenHotUpdate()
-                } label: {
-                    HStack(spacing: 4) {
-                        PhosphorIcon(glyph: .refresh, size: 11, weight: .light)
-                        Text("热更 \(HotPackManager.formatBytes(hotPack.pendingBytes))")
-                            .font(Theme.caption)
-                            .monospacedDigit()
+            Button {
+                if platform.isLoggedIn { onOpenHub("profile") } else { onOpenAuth() }
+            } label: {
+                HStack(spacing: 6) {
+                    if let u = platform.user, platform.isLoggedIn {
+                        PlayerSealBadge(char: u.sealChar, style: u.sealStyle, size: 22, filled: false)
+                        Text(u.nickname)
+                            .font(GiltTokens.Typography.label)
+                            .foregroundStyle(GiltTokens.Palette.ink)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: 88, alignment: .leading)
+                        if platform.hasPendingBadge {
+                            Circle().fill(GiltTokens.Palette.amber).frame(width: 5.5, height: 5.5)
+                        }
+                    } else {
+                        PhosphorIcon(glyph: .person, size: 13.5, weight: .light)
+                            .foregroundStyle(GiltTokens.Palette.goldDeep)
+                        Text("云端")
+                            .font(GiltTokens.Typography.label)
+                            .foregroundStyle(GiltTokens.Palette.ink)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                     }
-                    .foregroundStyle(Theme.tealInk)
-                    .padding(.horizontal, 9)
-                    .frame(height: 26)
-                    .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.85))
                 }
-                .buttonStyle(.giltStandard)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8.5)
+                .glass(Capsule())
             }
+            .buttonStyle(.giltStandard)
         }
     }
 
-    private var statusLabel: String {
-        if let srv = platform.server {
-            let ms = platform.apiRTTMs.map { " \($0)ms" } ?? ""
-            return "\(srv.name)\(ms)"
+    private var compactStatusLabel: String {
+        if hotPack.hasPendingUpdate {
+            return "有热更"
         }
-        return platform.checkingUpdate ? "连服中…" : "离线"
+        if let srv = platform.server {
+            return srv.name
+        }
+        return platform.checkingUpdate ? "连接中" : "离线"
     }
 }
 

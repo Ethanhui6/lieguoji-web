@@ -1633,23 +1633,40 @@ struct PlaySealButton: View {
     var body: some View {
         Button(action: action) {
             ZStack {
+                if playing {
+                    Circle()
+                        .strokeBorder(GiltTokens.Palette.goldDeep.opacity(0.45), lineWidth: 1.2)
+                        .frame(width: size + 5, height: size + 5)
+                        .giltBreathingGlow(active: playing, minOpacity: 0.25, maxOpacity: 0.85, maxScale: 1.10, duration: 1.7)
+                        .allowsHitTesting(false)
+                }
                 Circle()
-                    .strokeBorder(GiltTokens.Palette.amber.opacity(sealPulse ? 0 : 0.52), lineWidth: 1.4)
+                    .strokeBorder(GiltTokens.Palette.goldDeep.opacity(sealPulse ? 0 : 0.62), lineWidth: 1.4)
                     .frame(width: size, height: size)
-                    .scaleEffect(sealPulse ? 1.34 : 0.96)
+                    .scaleEffect(sealPulse ? 1.38 : 0.96)
                     .allowsHitTesting(false)
                 Circle()
-                    .fill(playing ? GiltTokens.Palette.amber : GiltTokens.Palette.gold)
-                    .overlay(
-                        Circle()
-                            .fill(
-                                LinearGradient(
-                                    colors: [GiltTokens.Palette.onAccent.opacity(0.24), Color.clear],
-                                    startPoint: .top,
-                                    endPoint: .center
-                                )
+                    .fill(
+                        playing
+                            ? GiltTokens.Palette.goldMetallicGradient
+                            : LinearGradient(
+                                colors: [GiltTokens.Palette.goldDeep.opacity(0.92), GiltTokens.Palette.gold],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
                             )
                     )
+                    .overlay(
+                        Circle()
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [GiltTokens.Palette.onAccent.opacity(0.48), GiltTokens.Palette.gold.opacity(0.32)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.85
+                            )
+                    )
+                    .shadow(color: GiltTokens.Palette.amber.opacity(playing ? 0.34 : 0.16), radius: playing ? 10 : 5, y: 2)
                     .frame(width: size, height: size)
                 PlayPauseMorphShape(t: playing ? 1 : 0)
                     .fill(GiltTokens.Palette.amberInk)

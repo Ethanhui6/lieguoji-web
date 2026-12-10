@@ -9,7 +9,7 @@ import LieguojiCore
         AppAppearanceMode.migrateDefaultIfNeeded()
         Theme.registerBundledFonts()
         let barFont = UIFont(name: Theme.fontName, size: 17) ?? .systemFont(ofSize: 17, weight: .semibold)
-        let segFont = UIFont(name: Theme.fontName, size: 14.5) ?? .systemFont(ofSize: 14, weight: .medium)
+        let segFont = UIFont(name: GiltTokens.uiMediumFont, size: 13.5) ?? .systemFont(ofSize: 13.5, weight: .medium)
         UISegmentedControl.appearance().setTitleTextAttributes([.font: segFont], for: .normal)
         UINavigationBar.appearance().titleTextAttributes = [.font: barFont]
         // 后台异步预热宣纸 256px 纹理、核心 Phosphor 矢量路径与 1:10m 真实历史地理图集（优先热更新包，回退内置包）。
@@ -131,7 +131,7 @@ struct RootView: View {
                     ViewBoundary {
                         LaunchOverlayHost(model: model)
                     }
-                    .transition(.opacity)
+                    .transition(GiltTransitions.exposureOverlay())
                 }
                 switch model.phase {
                 case .splash:
@@ -140,7 +140,7 @@ struct RootView: View {
                     ViewBoundary {
                         TitleView(model: model)
                     }
-                    .transition(.opacity)
+                    .transition(GiltTransitions.exposureOverlay())
                 case .generating, .founding:
                     EmptyView()
                 case .playing:
@@ -150,7 +150,7 @@ struct RootView: View {
                             .opacity(model.replayActive ? 0 : 1)
                             .allowsHitTesting(!model.replayActive)
                     }
-                    .transition(.opacity)
+                    .transition(GiltTransitions.exposureOverlay())
                 case .editing:
                     if let ed = model.editor {
                         ViewBoundary {
@@ -341,11 +341,12 @@ struct PrimaryLabel: View {
     let title: String; let symbol: String
     var body: some View {
         GameActionLabel(title: title, symbol: symbol)
-            .font(Theme.serif(16))
-            .tracking(1.2)
+            .font(GiltTokens.Typography.numeral(15.5))
+            .tracking(1.4)
             .frame(maxWidth: .infinity).frame(minHeight: 48).padding(.horizontal, 18)
             .foregroundStyle(GiltTokens.Palette.amberInk)
-            .background(GiltTokens.Palette.amber, in: Capsule())
+            .background(GiltTokens.Palette.goldMetallicGradient, in: Capsule())
+            .overlay(Capsule().strokeBorder(GiltTokens.Palette.onAccent.opacity(0.38), lineWidth: 0.85))
     }
 }
 struct SecondaryLabel: View {
@@ -379,7 +380,7 @@ private struct ObsidianMistGlassModifier<S: InsettableShape>: ViewModifier {
                     shape.fill(.ultraThinMaterial)
                     shape.fill(Theme.cloudGlass)
                 }
-                .shadow(color: Theme.shadowLift, radius: colorScheme == .dark ? 0 : 10, y: colorScheme == .dark ? 0 : 3)
+                .shadow(color: colorScheme == .dark ? GiltTokens.Palette.mapScrim.opacity(0.45) : Theme.shadowLift, radius: colorScheme == .dark ? 14 : 10, y: colorScheme == .dark ? 5 : 3)
             }
             .overlay(shape.strokeBorder(rim, lineWidth: colorScheme == .dark ? 0.9 : 0.75).allowsHitTesting(false))
     }
@@ -497,34 +498,29 @@ struct TabButton: View {
         Button(action: action) {
             VStack(spacing: compact ? 1.5 : 2) {
                 if let glyph {
-                    InkIcon(glyph: glyph, size: compact ? 16.5 : 18.5, weight: active ? 2.0 : 1.6, filled: active,
-                            accent: active ? GiltTokens.Palette.amber.opacity(0.28) : GiltTokens.Palette.tertiary.opacity(0.18))
-                        .animation(GiltMotion.segmentSlide, value: active)
+                    InkIcon(glyph: glyph, size: compact ? 16 : 17.5, weight: active ? 2.0 : 1.55, filled: active,
+                            accent: active ? GiltTokens.Palette.goldDeep.opacity(0.28) : GiltTokens.Palette.secondary.opacity(0.14))
+                        .scaleEffect(active ? 1.09 : 1.0)
+                        .offset(y: active ? -1.0 : 0)
+                        .animation(GiltMotion.primarySpring, value: active)
                 }
-                else if let icon { Image(uiImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: compact ? 16.5 : 18.5, height: compact ? 16.5 : 18.5) }
-                else { InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: compact ? 16.5 : 18.5, weight: active ? 2.0 : 1.6, filled: active) }
-                Text(title).font(Theme.kai(compact ? 10 : 10.5)).lineLimit(1)
+                else if let icon { Image(uiImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: compact ? 16 : 17.5, height: compact ? 16 : 17.5) }
+                else { InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: compact ? 16 : 17.5, weight: active ? 2.0 : 1.55, filled: active) }
+                Text(title).font(Theme.kai(compact ? 9.8 : 10.2)).lineLimit(1)
             }
-            .foregroundStyle(active ? GiltTokens.Palette.amber : GiltTokens.Palette.tertiary)
+            .foregroundStyle(active ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.secondary)
             .frame(maxWidth: flexible ? .infinity : (compact ? 44 : 50)).frame(height: compact ? 38 : 42)
             .background {
-                // Liquid Glass Floating Tab Bar 选中玻璃透镜（来源：liquid-glass-floating-tabbar）
+                // Liquid Glass Floating Tab Bar 选中香槟镜片
                 if active, let marker {
                     Capsule()
                         .fill(GiltTokens.Palette.mark)
                         .overlay(
                             Capsule()
-                                .strokeBorder(
-                                    LinearGradient(
-                                        colors: [GiltTokens.Palette.gold.opacity(0.55), GiltTokens.Palette.hairline],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    ),
-                                    lineWidth: 0.9
-                                )
+                                .strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.9)
                         )
                         .padding(.horizontal, compact ? 1 : 2)
-                        .padding(.vertical, 1)
+                        .padding(.vertical, 1.5)
                         .matchedGeometryEffect(id: "tab", in: marker)
                 }
             }
@@ -668,9 +664,10 @@ struct Group2: View {
         .background(GiltTokens.Palette.surfaceRaised, in: shape)
         .clipShape(shape)
         .overlay(
-            shape.strokeBorder(GiltTokens.Palette.hairline, lineWidth: GiltTokens.Space.hairline)
+            shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 0.95)
                 .allowsHitTesting(false)
         )
+        .giltCardAppear(delay: 0.02, offsetY: 8)
     }
 }
 

@@ -10,6 +10,9 @@ import LieguojiCore
 /// - 战棋语义色：朱锈战火（`cinnabar`）、海青通航（`celadon`）、古铜经贸（`chipBronze`）、实用钴蓝（`cobalt`）。
 enum GiltTokens {
     static let fontName = "TW-Kai-98_1"
+    static let uiRegularFont = "PingFangSC-Regular"
+    static let uiMediumFont = "PingFangSC-Medium"
+    static let uiSemiboldFont = "PingFangSC-Semibold"
 
     private static func adaptive(
         light l: (CGFloat, CGFloat, CGFloat, CGFloat),
@@ -38,54 +41,54 @@ enum GiltTokens {
     // MARK: - 1. 色彩体系（Brass Fretlight Color Palette & Roles）
 
     enum Palette {
-        /// 主画布底面 `canvas`：Dark `#0B0A08` ↔ Light `#F6F1E8`
-        static let canvas = adaptive(light: (0.965, 0.945, 0.910, 1.0), dark: (0.043, 0.039, 0.031, 1.0))
-        /// 栏底与导航底面 `bar`：Dark `#12100E` ↔ Light `#FBF8F2`
-        static let bar = adaptive(light: (0.984, 0.973, 0.949, 1.0), dark: (0.071, 0.063, 0.055, 1.0))
-        /// 标准浮卡面 `surfaceRaised`：Dark `#151311` ↔ Light `#FFFFFF`
-        static let surfaceRaised = adaptive(light: (1.0, 1.0, 1.0, 1.0), dark: (0.082, 0.075, 0.067, 1.0))
-        /// 抬升/凹槽控件面 `wash`：Dark `#1F1C18` ↔ Light `#EDE6DA`
-        static let wash = adaptive(light: (0.929, 0.902, 0.855, 1.0), dark: (0.122, 0.110, 0.094, 1.0))
+        /// 主画布底面 `canvas`：Dark 烟墨玄石 `#0D0E10` ↔ Light 暖宣古卷 `#F6F1E8`
+        static let canvas = adaptive(light: (0.965, 0.945, 0.910, 1.0), dark: (0.051, 0.053, 0.061, 1.0))
+        /// 栏底与导航底面 `bar`：Dark `#121315` ↔ Light `#FBF8F2`
+        static let bar = adaptive(light: (0.984, 0.973, 0.949, 1.0), dark: (0.071, 0.074, 0.084, 1.0))
+        /// 标准浮卡面 `surfaceRaised`：Dark `#18191C` ↔ Light `#FFFFFF`
+        static let surfaceRaised = adaptive(light: (1.0, 1.0, 1.0, 1.0), dark: (0.094, 0.098, 0.110, 1.0))
+        /// 抬升/凹槽控件面 `wash`：Dark `#212226` ↔ Light `#EDE6DA`
+        static let wash = adaptive(light: (0.929, 0.902, 0.855, 1.0), dark: (0.129, 0.135, 0.151, 1.0))
 
-        /// 暖象牙主字 `ink`：Dark `#F5F0E7` ↔ Light `#1A1612`
-        static let ink = adaptive(light: (0.102, 0.086, 0.071, 1.0), dark: (0.961, 0.941, 0.906, 1.0))
-        /// 暖石次字 `secondary`：Dark `#A69E91` ↔ Light `#6B6358`
-        static let secondary = adaptive(light: (0.420, 0.388, 0.345, 1.0), dark: (0.651, 0.620, 0.569, 1.0))
-        /// 浅石三级字 `tertiary`：Dark `#6E675D` ↔ Light `#A0978A`
-        static let tertiary = adaptive(light: (0.627, 0.592, 0.541, 1.0), dark: (0.431, 0.404, 0.365, 1.0))
+        /// 暖象牙主字 `ink`：Dark `#F4F2EE` ↔ Light `#1A1612`
+        static let ink = adaptive(light: (0.102, 0.086, 0.071, 1.0), dark: (0.957, 0.949, 0.933, 1.0))
+        /// 中性温灰次字 `secondary`：Dark `#A9A8A6` ↔ Light `#6B6358`
+        static let secondary = adaptive(light: (0.420, 0.388, 0.345, 1.0), dark: (0.663, 0.659, 0.651, 1.0))
+        /// 浅灰三级字 `tertiary`：Dark `#78797C` ↔ Light `#A0978A`
+        static let tertiary = adaptive(light: (0.627, 0.592, 0.541, 1.0), dark: (0.471, 0.475, 0.486, 1.0))
 
-        /// 1pt 炭金细线 `hairline`：Dark `#2D2924` ↔ Light `#DDD5C7`
-        static let hairline = adaptive(light: (0.867, 0.835, 0.780, 1.0), dark: (0.176, 0.161, 0.141, 1.0))
-        /// 控件描边线 `border`：Dark `#3C362E` ↔ Light `#CEC4B2`
-        static let border = adaptive(light: (0.808, 0.769, 0.698, 1.0), dark: (0.235, 0.212, 0.180, 1.0))
+        /// 1pt 烟金细线 `hairline`：Dark `#2F3136` ↔ Light `#DDD5C7`
+        static let hairline = adaptive(light: (0.867, 0.835, 0.780, 1.0), dark: (0.184, 0.192, 0.212, 1.0))
+        /// 控件描边线 `border`：Dark `#3F4148` ↔ Light `#CEC4B2`
+        static let border = adaptive(light: (0.808, 0.769, 0.698, 1.0), dark: (0.247, 0.255, 0.282, 1.0))
 
-        /// 核心琥珀亮金主行动色 `amber`：Dark `#F2B03D` ↔ Light `#E09A1F`
-        static let amber = adaptive(light: (0.878, 0.604, 0.122, 1.0), dark: (0.949, 0.690, 0.239, 1.0))
-        /// 琥珀/黄铜胶囊专用高对比深墨字 `amberInk`：`#1A1205`（永不使用白字压琥珀！）
+        /// 核心香槟锻金主行动色 `amber`：Dark `#DDB45E`（雅致古金，告别刺眼香蕉黄）↔ Light `#C98C22`
+        static let amber = adaptive(light: (0.788, 0.549, 0.133, 1.0), dark: (0.867, 0.706, 0.369, 1.0))
+        /// 锻金/黄铜胶囊专用高对比深墨字 `amberInk`：`#1A1205`（永不使用白字压金色！）
         static let amberInk = SwiftUI.Color(red: 0.102, green: 0.071, blue: 0.020)
 
-        /// 古铜次金 `gold`（黄铜饰边、辅助胶囊、数据增量）：Dark `#C9A24D` ↔ Light `#A9832F`
-        static let gold = adaptive(light: (0.663, 0.514, 0.184, 1.0), dark: (0.788, 0.635, 0.302, 1.0))
-        /// 亮琥珀强调金 `goldDeep`（大号数值、进度线、选中标）：Dark `#F2B03D` ↔ Light `#B6780E`
-        static let goldDeep = adaptive(light: (0.714, 0.471, 0.055, 1.0), dark: (0.949, 0.690, 0.239, 1.0))
+        /// 拉丝古铜 `gold`（黄铜饰边、次强调、金属暗部）：Dark `#BD9852` ↔ Light `#9B772A`
+        static let gold = adaptive(light: (0.608, 0.467, 0.165, 1.0), dark: (0.741, 0.596, 0.322, 1.0))
+        /// 浅香槟高光金 `goldDeep`（大号数值、高亮描边、金属亮部）：Dark `#EDCE89` ↔ Light `#9E6910`
+        static let goldDeep = adaptive(light: (0.620, 0.412, 0.063, 1.0), dark: (0.929, 0.808, 0.537, 1.0))
 
-        /// 交互焦点色 `teal`（选中指示、开关激活、焦点链接 — 统一归口 Brass Fretlight 琥珀金系）：Dark `#F2B03D` ↔ Light `#C78110`
-        static let teal = adaptive(light: (0.780, 0.506, 0.063, 1.0), dark: (0.949, 0.690, 0.239, 1.0))
-        /// 高对比交互文字 `tealInk`：Dark `#F2B03D` ↔ Light `#9B6106`
-        static let tealInk = adaptive(light: (0.608, 0.380, 0.024, 1.0), dark: (0.949, 0.690, 0.239, 1.0))
-        static let tealWash = adaptive(light: (0.878, 0.604, 0.122, 0.13), dark: (0.949, 0.690, 0.239, 0.15))
+        /// 交互焦点色 `teal`（选中指示、开关激活、焦点链接 — 统一收口香槟古金系）
+        static let teal = adaptive(light: (0.722, 0.478, 0.075, 1.0), dark: (0.867, 0.706, 0.369, 1.0))
+        /// 高对比交互文字 `tealInk`
+        static let tealInk = adaptive(light: (0.569, 0.361, 0.035, 1.0), dark: (0.910, 0.776, 0.486, 1.0))
+        static let tealWash = adaptive(light: (0.788, 0.549, 0.133, 0.12), dark: (0.867, 0.706, 0.369, 0.14))
 
-        /// 选中态暖铜底晕 `mark`：Dark `#2A2215` ↔ Light `#FBF0D9`
-        static let mark = adaptive(light: (0.984, 0.941, 0.851, 1.0), dark: (0.165, 0.133, 0.082, 1.0))
-        static let goldWash = adaptive(light: (0.878, 0.604, 0.122, 0.16), dark: (0.788, 0.635, 0.302, 0.18))
+        /// 选中态半透香槟玻璃底晕 `mark`（用于分段滑块与底栏透镜，彻底避免大面积实心黄块抢焦）
+        static let mark = adaptive(light: (0.976, 0.933, 0.847, 1.0), dark: (0.867, 0.706, 0.369, 0.16))
+        static let goldWash = adaptive(light: (0.788, 0.549, 0.133, 0.14), dark: (0.867, 0.706, 0.369, 0.18))
 
-        /// 战棋语义色 1：战火朱锈（宣战、战火预警、高危破坏操作）：Dark `#EA7460`（暖黑玄案上高可读）↔ Light `#9E3629`
+        /// 战棋语义色 1：战火朱锈（宣战、战火预警、高危破坏操作）：Dark `#EA7460` ↔ Light `#9E3629`
         static let cinnabar = adaptive(light: (0.620, 0.212, 0.161, 1.0), dark: (0.918, 0.455, 0.376, 1.0))
-        static let cinnabarWash = adaptive(light: (0.620, 0.212, 0.161, 0.10), dark: (0.918, 0.455, 0.376, 0.18))
+        static let cinnabarWash = adaptive(light: (0.620, 0.212, 0.161, 0.10), dark: (0.918, 0.455, 0.376, 0.16))
 
-        /// 战棋语义色 2：海青（和平、海贸、正向增益 — Brass Fretlight `chip-teal`）：Dark `#4CA3B0` ↔ Light `#2F6976`
-        static let celadon = adaptive(light: (0.184, 0.412, 0.463, 1.0), dark: (0.298, 0.639, 0.690, 1.0))
-        static let celadonWash = adaptive(light: (0.184, 0.412, 0.463, 0.11), dark: (0.298, 0.639, 0.690, 0.17))
+        /// 战棋语义色 2：天青玉（和平、联姻、海贸、正向增益）：Dark `#5DBCB1` ↔ Light `#266664`
+        static let celadon = adaptive(light: (0.149, 0.400, 0.392, 1.0), dark: (0.365, 0.737, 0.694, 1.0))
+        static let celadonWash = adaptive(light: (0.149, 0.400, 0.392, 0.11), dark: (0.365, 0.737, 0.694, 0.16))
 
         /// Brass Fretlight 扩展标签与工具色：海青芯片 / 铜棕芯片 / 锈红芯片 / 实用钴蓝工具钮
         static let chipTeal = SwiftUI.Color(red: 0.243, green: 0.486, blue: 0.541)
@@ -98,11 +101,30 @@ enum GiltTokens {
         /// 地图预览/史画上恒定深暖黑压底幕色 `#1A1205`（双主题恒深，防止深色模式下 `Theme.ink` 反白导致白底白字）
         static let mapScrim = amberInk
 
-        /// 舆图悬浮暖黑玄玻璃舱（叠加 `.ultraThinMaterial`）：深色曜黑半透 + 1pt 炭金细线 / 浅色暖宣霜玻璃
-        static let hudSurface = adaptive(light: (0.984, 0.973, 0.949, 0.90), dark: (0.071, 0.063, 0.055, 0.86))
-        static let hudBorder = adaptive(light: (0.847, 0.812, 0.749, 0.95), dark: (0.235, 0.212, 0.180, 0.92))
-        static let hudHighlight = adaptive(light: (1.0, 1.0, 1.0, 0.90), dark: (0.788, 0.635, 0.302, 0.24))
-        static let obsidianMistEdge = adaptive(light: (0.878, 0.604, 0.122, 0.06), dark: (0.949, 0.690, 0.239, 0.11))
+        /// 舆图悬浮烟黑玄玻璃舱（叠加 `.ultraThinMaterial`）：微透舆图天光 + 顶部香槟拉丝高光边
+        static let hudSurface = adaptive(light: (0.984, 0.973, 0.949, 0.88), dark: (0.075, 0.078, 0.090, 0.78))
+        static let hudBorder = adaptive(light: (0.847, 0.812, 0.749, 0.95), dark: (0.267, 0.275, 0.302, 0.84))
+        static let hudHighlight = adaptive(light: (1.0, 1.0, 1.0, 0.92), dark: (0.929, 0.808, 0.537, 0.30))
+        static let obsidianMistEdge = adaptive(light: (0.788, 0.549, 0.133, 0.06), dark: (0.867, 0.706, 0.369, 0.10))
+
+        /// 锻打香槟古金主操作金属渐变（仅授予每屏唯一核心主按钮，呈现克制立体的金属光泽）
+        static let goldMetallicGradient = LinearGradient(
+            colors: [goldDeep, amber, gold],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+        /// 卡片与胶囊顶部微高光斜边描边（用 1pt 光学折边替代死板纯平灰框）
+        static let cardTopRim = LinearGradient(
+            colors: [hudHighlight.opacity(0.62), hairline, hairline.opacity(0.72)],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        /// 选中态半透香槟镜片描边
+        static let selectedGlassRim = LinearGradient(
+            colors: [goldDeep.opacity(0.72), gold.opacity(0.30)],
+            startPoint: .top,
+            endPoint: .bottom
+        )
 
         /// 阴影纪律：Brass Fretlight 深色严格零脏影（靠 1pt `#2D2924` 发丝线分层），浅色仅极轻微投影
         static let shadowSoft = adaptive(light: (0.102, 0.086, 0.071, 0.05), dark: (0.0, 0.0, 0.0, 0.0))
@@ -122,40 +144,41 @@ enum GiltTokens {
         }
     }
 
-    // MARK: - 2. 字阶（Typography — 全站纯正楷 TW-Kai-98_1）
+    // MARK: - 2. 典雅双字阶（大标题/典章 `TW-Kai-98_1` × 正文/控件/数字 iOS 原生 `PingFang SC`）
 
     enum Typography {
         static func serif(_ size: CGFloat) -> SwiftUI.Font {
-            let boost: CGFloat = size <= 15 ? 1.0 : (size <= 20 ? 0.6 : 0.4)
-            return .custom(fontName, size: max(12.2, size + boost))
+            let boost: CGFloat = size <= 16 ? 0.6 : 0.3
+            return .custom(fontName, size: max(12.5, size + boost))
         }
 
         static func numeral(_ size: CGFloat) -> SwiftUI.Font {
-            let boost: CGFloat = size <= 11.5 ? 1.2 : (size <= 14 ? 0.6 : 0.2)
-            return .custom(fontName, size: max(11.6, size + boost))
+            return .custom(uiSemiboldFont, size: max(10.5, size))
         }
 
         static func sans(_ size: CGFloat) -> SwiftUI.Font {
-            let boost: CGFloat = size <= 11.5 ? 1.5 : (size <= 13.5 ? 1.2 : (size <= 15.5 ? 0.85 : 0.45))
-            return .custom(fontName, size: max(11.8, size + boost))
+            let face = size >= 15.0 ? uiMediumFont : uiRegularFont
+            return .custom(face, size: max(10.5, size))
         }
 
         static func kai(_ size: CGFloat) -> SwiftUI.Font {
-            let boost: CGFloat = size <= 13 ? 1.1 : 0.5
-            return .custom(fontName, size: max(12.0, size + boost))
+            if size >= 17.0 {
+                return .custom(fontName, size: size + 0.3)
+            }
+            return .custom(uiMediumFont, size: max(10.0, size))
         }
 
-        /// 对应 `DESIGN.md` Brass Fretlight 权威字号角色
-        static var dropCap: SwiftUI.Font { numeral(46) }
+        /// 权威字号角色
+        static var dropCap: SwiftUI.Font { numeral(42) }
         static var bookTitle: SwiftUI.Font { serif(28) }
-        static var figure: SwiftUI.Font { numeral(32) }
+        static var figure: SwiftUI.Font { numeral(28) }
         static var section: SwiftUI.Font { serif(20) }
-        static var navTitle: SwiftUI.Font { serif(18) }
-        static var reading: SwiftUI.Font { serif(15.5) }
-        static let body: SwiftUI.Font = sans(15.0)
-        static let label: SwiftUI.Font = sans(13.5)
-        static let meta: SwiftUI.Font = sans(12.5)
-        static let tab: SwiftUI.Font = kai(10.5)
+        static var navTitle: SwiftUI.Font { serif(18.5) }
+        static var reading: SwiftUI.Font { sans(14.5) }
+        static let body: SwiftUI.Font = sans(14.0)
+        static let label: SwiftUI.Font = .custom(uiMediumFont, size: 13.0)
+        static let meta: SwiftUI.Font = sans(11.8)
+        static let tab: SwiftUI.Font = .custom(uiMediumFont, size: 10.2)
     }
 
     // MARK: - 3. 统一几何圆角（Brass Fretlight 18pt 浮卡 + 胶囊主行动钮）

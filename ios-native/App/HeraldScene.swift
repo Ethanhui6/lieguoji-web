@@ -86,6 +86,11 @@ struct HeraldBanner: View {
 
             livingArtStage
                 .frame(width: form == .fieldSlip ? 62 : 76, height: form == .fieldSlip ? 42 : 50)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(GiltTokens.Palette.gold.opacity(0.42), lineWidth: 0.8)
+                )
 
             Rectangle()
                 .fill(Theme.hairline)
@@ -101,8 +106,11 @@ struct HeraldBanner: View {
                         }
                     }
                     Text(title)
-                        .font(Theme.caption)
+                        .font(GiltTokens.Typography.numeral(10.8))
                         .foregroundStyle(accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 1.5)
+                        .background(accent.opacity(0.14), in: Capsule())
                         .lineLimit(1)
                     if !herald.dateText.isEmpty {
                         Text(herald.dateText)
@@ -129,11 +137,12 @@ struct HeraldBanner: View {
         .background {
             let bannerShape = RoundedRectangle(cornerRadius: corner, style: .continuous)
             ZStack {
-                bannerShape.fill(GiltTokens.Palette.bar.opacity(0.96))
+                bannerShape.fill(.ultraThinMaterial)
+                bannerShape.fill(GiltTokens.Palette.hudSurface)
                 LinearGradient(
-                    colors: [accent.opacity(0.16), Color.clear],
+                    colors: [accent.opacity(0.18), Color.clear],
                     startPoint: .leading,
-                    endPoint: UnitPoint(x: 0.55, y: 0.5)
+                    endPoint: UnitPoint(x: 0.58, y: 0.5)
                 )
                 .clipShape(bannerShape)
             }
@@ -142,14 +151,14 @@ struct HeraldBanner: View {
             RoundedRectangle(cornerRadius: corner, style: .continuous)
                 .strokeBorder(
                     LinearGradient(
-                        colors: [form == .warDispatch ? accent.opacity(0.68) : GiltTokens.Palette.gold.opacity(0.45), GiltTokens.Palette.hairline],
+                        colors: [form == .warDispatch ? accent.opacity(0.72) : GiltTokens.Palette.hudHighlight, GiltTokens.Palette.hairline],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: 1.0
+                    lineWidth: 0.95
                 )
         )
-        .shadow(color: Theme.shadowLift, radius: 14, y: 5)
+        .shadow(color: GiltTokens.Palette.mapScrim.opacity(0.42), radius: 16, y: 6)
         .padding(.horizontal, 16)
         .scaleEffect(x: showContent ? 1 : 0.94, y: showContent ? 1 : 0.96, anchor: .top)
         .offset(y: (showContent ? 0 : -10) + min(0, dragY))

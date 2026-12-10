@@ -284,15 +284,24 @@ struct GameTopDateCapsule: View {
                 show(.chronicle)
             } label: {
                 HStack(alignment: .center, spacing: cramped ? 3.5 : 5) {
-                    Circle()
-                        .fill(clock.playing ? Theme.teal : Theme.inkSoft.opacity(0.5))
-                        .frame(width: 5.5, height: 5.5)
-                        .animation(Motion.panel, value: clock.playing)
-                    // v16.1.0：移除贪婪的 maxWidth: 162（消除横屏巨幅空白），并赋予最高排版优先级+适度缩放，彻底根治竖屏日期被挤压成「1…」「4年…」！
+                    ZStack {
+                        if clock.playing {
+                            Circle()
+                                .fill(GiltTokens.Palette.goldDeep.opacity(0.34))
+                                .frame(width: 11, height: 11)
+                                .giltBreathingGlow(active: clock.playing, minOpacity: 0.2, maxOpacity: 0.9, maxScale: 1.35, duration: 1.6)
+                        }
+                        Circle()
+                            .fill(clock.playing ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.tertiary.opacity(0.65))
+                            .frame(width: 5.5, height: 5.5)
+                    }
+                    .animation(Motion.panel, value: clock.playing)
                     Text(dateShown)
-                        .font(cramped ? Theme.sans(12.0) : Theme.sans(13.5))
-                        .foregroundStyle(Theme.ink)
+                        .font(cramped ? GiltTokens.Typography.numeral(11.8) : GiltTokens.Typography.numeral(12.8))
+                        .foregroundStyle(GiltTokens.Palette.ink)
                         .monospacedDigit()
+                        .contentTransition(.numericText())
+                        .animation(GiltMotion.stepperRoll, value: dateShown)
                         .lineLimit(1)
                         .minimumScaleFactor(0.74)
                         .fixedSize(horizontal: true, vertical: false)
@@ -1099,16 +1108,29 @@ struct GameTopToolButton: View {
             GameFeel.shared.tap()
             action()
         } label: {
-            InkIcon(glyph: glyph, size: landscape ? 16 : 17.5, weight: active ? 1.9 : 1.55, filled: active,
-                    accent: active ? Theme.teal.opacity(0.24) : nil)
-                .foregroundStyle(active ? Theme.tealInk : Theme.ink)
-                .frame(width: width, height: height)
-                .overlay(alignment: .bottom) {
-                    if active {
-                        Rectangle().fill(Theme.teal).frame(width: 14, height: 1.8).offset(y: -3)
-                    }
+            ZStack {
+                if active {
+                    Circle()
+                        .fill(GiltTokens.Palette.mark)
+                        .overlay(Circle().strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.8))
+                        .padding(.vertical, 5)
+                        .padding(.horizontal, 2)
+                        .transition(.scale(scale: 0.72).combined(with: .opacity))
                 }
-                .contentShape(Rectangle())
+                InkIcon(glyph: glyph, size: landscape ? 15.5 : 16.5, weight: active ? 2.0 : 1.55, filled: active && glyph != .close,
+                        accent: active ? GiltTokens.Palette.goldDeep.opacity(0.24) : nil)
+                    .foregroundStyle(active ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.ink.opacity(0.92))
+                    .rotationEffect(.degrees(active && glyph == .close ? 90 : 0))
+            }
+            .frame(width: width, height: height)
+            .overlay(alignment: .bottom) {
+                if active {
+                    Capsule().fill(GiltTokens.Palette.goldDeep).frame(width: 10, height: 2).offset(y: -2.5)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .animation(GiltMotion.segmentSlide, value: active)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
     }

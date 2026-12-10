@@ -102,9 +102,6 @@ struct GiltHudStrip<Content: View>: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let strokeColor: Color = giltBorder
-            ? GiltTokens.Palette.gold
-            : GiltTokens.Palette.hudBorder
         content
             .padding(.horizontal, padH)
             .padding(.vertical, padV)
@@ -115,8 +112,11 @@ struct GiltHudStrip<Content: View>: View {
                 }
             }
             .overlay(
-                shape.strokeBorder(strokeColor, lineWidth: GiltTokens.Space.hairline)
-                    .allowsHitTesting(false)
+                shape.strokeBorder(
+                    giltBorder ? GiltTokens.Palette.selectedGlassRim : GiltTokens.Palette.cardTopRim,
+                    lineWidth: GiltTokens.Space.hairline
+                )
+                .allowsHitTesting(false)
             )
             .shadow(
                 color: colorScheme == .dark ? Color.clear : GiltTokens.Palette.shadowLift,
@@ -164,11 +164,14 @@ struct GiltNoteCard<Content: View>: View {
         .background(GiltTokens.Palette.surfaceRaised, in: shape)
         .overlay(
             shape.strokeBorder(
-                urgent ? GiltTokens.Palette.cinnabar.opacity(0.62) : GiltTokens.Palette.hairline,
-                lineWidth: 1.0
+                urgent
+                    ? LinearGradient(colors: [GiltTokens.Palette.cinnabar.opacity(0.75), GiltTokens.Palette.cinnabar.opacity(0.28)], startPoint: .top, endPoint: .bottom)
+                    : GiltTokens.Palette.cardTopRim,
+                lineWidth: 0.95
             )
             .allowsHitTesting(false)
         )
+        .giltCardAppear(delay: 0.02, offsetY: 8)
         .shadow(
             color: colorScheme == .dark ? Color.clear : GiltTokens.Palette.shadowLift,
             radius: colorScheme == .dark ? 0 : 10,
@@ -199,14 +202,11 @@ struct GiltBarChart: View {
     var body: some View {
         let maxVal = max(1e-6, items.map(\.value).max() ?? 1.0)
         VStack(spacing: 0) {
-            HStack(alignment: .bottom, spacing: 0) {
+            HStack(alignment: .bottom, spacing: 5) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
                     let isSelected = (selectedId == item.id) || (selectedId == nil && item.highlighted)
                     let ratio = min(1.0, max(0.0, item.value / maxVal))
                     let barH: CGFloat = ratio <= 0.001 ? 4.0 : max(8.0, CGFloat(ratio) * (chartHeight - 26))
-                    let barFill: Color = ratio <= 0.001
-                        ? GiltTokens.Palette.wash
-                        : (isSelected ? GiltTokens.Palette.amber : GiltTokens.Palette.gold.opacity(0.48))
 
                     Button {
                         withAnimation(reduceMotion ? GiltMotion.fade : GiltMotion.chartUI) {
@@ -216,23 +216,34 @@ struct GiltBarChart: View {
                     } label: {
                         VStack(spacing: 4) {
                             Text(item.displayValue)
-                                .font(GiltTokens.Typography.numeral(11.5))
-                                .foregroundStyle(isSelected ? GiltTokens.Palette.amber : GiltTokens.Palette.secondary)
+                                .font(GiltTokens.Typography.numeral(10.8))
+                                .foregroundStyle(isSelected ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.secondary)
+                                .monospacedDigit()
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.68)
+                                .minimumScaleFactor(0.62)
+                                .padding(.horizontal, 1.5)
                                 .contentTransition(.numericText())
                                 .frame(height: 16)
 
                             Spacer(minLength: 0)
 
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(barFill)
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(
+                                    ratio <= 0.001
+                                        ? LinearGradient(colors: [GiltTokens.Palette.wash, GiltTokens.Palette.wash], startPoint: .top, endPoint: .bottom)
+                                        : (isSelected
+                                           ? LinearGradient(colors: [GiltTokens.Palette.goldDeep, GiltTokens.Palette.amber, GiltTokens.Palette.gold], startPoint: .top, endPoint: .bottom)
+                                           : LinearGradient(colors: [GiltTokens.Palette.gold.opacity(0.56), GiltTokens.Palette.gold.opacity(0.22)], startPoint: .top, endPoint: .bottom))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(isSelected ? GiltTokens.Palette.goldDeep.opacity(0.55) : GiltTokens.Palette.hairline.opacity(0.6), lineWidth: 0.7)
+                                )
                                 .frame(maxWidth: 26)
                                 .frame(height: appeared || reduceMotion ? barH : 4)
-                                .padding(.horizontal, 4)
-                                .scaleEffect(x: isSelected ? 1.04 : 1.0, y: 1.0, anchor: .bottom)
+                                .scaleEffect(x: isSelected ? 1.05 : 1.0, y: 1.0, anchor: .bottom)
                                 .animation(
-                                    reduceMotion ? nil : GiltMotion.chartBar.delay(Double(min(idx, 8)) * 0.025),
+                                    reduceMotion ? nil : GiltMotion.chartBar.delay(Double(min(idx, 8)) * 0.032),
                                     value: appeared
                                 )
                                 .animation(reduceMotion ? GiltMotion.fade : GiltMotion.chartUI, value: isSelected)
@@ -545,13 +556,14 @@ struct BrassEmblemMark: View {
                 Circle()
                     .fill(
                         RadialGradient(
-                            colors: [GiltTokens.Palette.amber.opacity(0.28), Color.clear],
+                            colors: [GiltTokens.Palette.goldDeep.opacity(0.32), GiltTokens.Palette.amber.opacity(0.10), Color.clear],
                             center: .center,
                             startRadius: 2,
-                            endRadius: size * 0.85
+                            endRadius: size * 0.92
                         )
                     )
-                    .frame(width: size * 1.7, height: size * 1.7)
+                    .frame(width: size * 1.9, height: size * 1.9)
+                    .giltBreathingGlow(active: glowing, minOpacity: 0.62, maxOpacity: 1.0, maxScale: 1.12, duration: 2.6)
             }
             Canvas { ctx, sz in
                 let c = CGPoint(x: sz.width * 0.5, y: sz.height * 0.5)
@@ -577,7 +589,14 @@ struct BrassEmblemMark: View {
                 star.addLine(to: CGPoint(x: c.x - tip, y: c.y))
                 star.addLine(to: CGPoint(x: c.x - waist, y: c.y - waist))
                 star.closeSubpath()
-                ctx.fill(star, with: .color(GiltTokens.Palette.amber))
+                ctx.fill(
+                    star,
+                    with: .linearGradient(
+                        Gradient(colors: [GiltTokens.Palette.goldDeep, GiltTokens.Palette.amber, GiltTokens.Palette.gold]),
+                        startPoint: CGPoint(x: c.x - tip * 0.5, y: c.y - tip),
+                        endPoint: CGPoint(x: c.x + tip * 0.5, y: c.y + tip)
+                    )
+                )
 
                 let coreR = max(1.6, r * 0.13)
                 let core = Path(ellipseIn: CGRect(x: c.x - coreR, y: c.y - coreR, width: coreR * 2, height: coreR * 2))
@@ -610,14 +629,14 @@ struct BrassCapsuleCTA: View {
                 }
                 VStack(spacing: subtitle == nil ? 0 : 1) {
                     Text(title)
-                        .font(GiltTokens.Typography.serif(17))
-                        .tracking(1.2)
+                        .font(GiltTokens.Typography.numeral(15.5))
+                        .tracking(1.6)
                         .lineLimit(1)
                         .minimumScaleFactor(0.84)
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(GiltTokens.Typography.sans(11))
-                            .opacity(0.76)
+                            .font(GiltTokens.Typography.sans(10.8))
+                            .opacity(0.74)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
@@ -626,21 +645,27 @@ struct BrassCapsuleCTA: View {
             .foregroundStyle(disabled ? GiltTokens.Palette.tertiary : GiltTokens.Palette.amberInk)
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .padding(.horizontal, 20)
-            .background(
-                disabled ? GiltTokens.Palette.wash : GiltTokens.Palette.amber,
-                in: Capsule()
-            )
+            .padding(.horizontal, 22)
+            .background {
+                if disabled {
+                    Capsule().fill(GiltTokens.Palette.wash)
+                } else {
+                    Capsule().fill(GiltTokens.Palette.goldMetallicGradient)
+                }
+            }
             .clipShape(Capsule())
-            .brassGlareSweep(active: glare && !disabled)
+            .brassGlareSweep(active: glare && !disabled, period: 3.4)
             .overlay(
                 Capsule()
                     .strokeBorder(
-                        disabled ? GiltTokens.Palette.hairline : GiltTokens.Palette.onAccent.opacity(0.24),
-                        lineWidth: 0.75
+                        disabled
+                            ? LinearGradient(colors: [GiltTokens.Palette.hairline, GiltTokens.Palette.hairline], startPoint: .top, endPoint: .bottom)
+                            : LinearGradient(colors: [GiltTokens.Palette.onAccent.opacity(0.45), GiltTokens.Palette.gold.opacity(0.35)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: 0.9
                     )
                     .allowsHitTesting(false)
             )
+            .shadow(color: disabled ? Color.clear : GiltTokens.Palette.amber.opacity(0.22), radius: 14, y: 5)
         }
         .buttonStyle(.giltPrimary)
         .disabled(disabled)

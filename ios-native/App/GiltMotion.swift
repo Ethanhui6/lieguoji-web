@@ -407,8 +407,95 @@ struct BrassGlareSweepModifier: ViewModifier {
     }
 }
 
+/// 阶梯弹性显影入场修饰器（驱动标题舞台、快捷卡与关键操作条的分拍 60/120fps 编排动画）。
+struct GiltEntranceModifier: ViewModifier {
+    let visible: Bool
+    var delay: Double = 0
+    var offsetY: CGFloat = 14
+    var scale: CGFloat = 0.965
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let on = visible || reduceMotion || ShotTour.on
+        content
+            .opacity(on ? 1.0 : 0.0)
+            .offset(y: on ? 0 : offsetY)
+            .scaleEffect(on ? 1.0 : scale, anchor: .center)
+            .animation(
+                (reduceMotion || ShotTour.on) ? nil : GiltMotion.exposureSettle.delay(delay),
+                value: visible
+            )
+    }
+}
+
+/// 抽屉与内页分组卡自动轻盈浮现修饰器（纯 GPU 透明度+微位移，零重排零拖尾）。
+struct GiltCardAppearModifier: ViewModifier {
+    var delay: Double = 0
+    var offsetY: CGFloat = 10
+    @State private var appeared = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let on = appeared || reduceMotion || ShotTour.on
+        content
+            .opacity(on ? 1.0 : 0.0)
+            .offset(y: on ? 0 : offsetY)
+            .scaleEffect(on ? 1.0 : 0.985, anchor: .center)
+            .onAppear {
+                guard !appeared else { return }
+                if reduceMotion || ShotTour.on {
+                    appeared = true
+                } else {
+                    withAnimation(GiltMotion.cardOpen.delay(delay)) {
+                        appeared = true
+                    }
+                }
+            }
+    }
+}
+
+/// 连续柔呼吸辉光环（用于开屏星徽、推演播放态脉动圆环与日期实时指示点，尊重降动效）。
+struct GiltBreathingGlowModifier: ViewModifier {
+    var active: Bool
+    var minOpacity: Double = 0.48
+    var maxOpacity: Double = 1.0
+    var maxScale: CGFloat = 1.08
+    var duration: Double = 2.1
+    @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let animate = active && !reduceMotion && !ShotTour.on
+        content
+            .opacity(animate ? (pulse ? maxOpacity : minOpacity) : maxOpacity)
+            .scaleEffect(animate ? (pulse ? maxScale : 1.0) : 1.0)
+            .task(id: animate) {
+                guard animate else {
+                    pulse = false
+                    return
+                }
+                pulse = false
+                withAnimation(.easeInOut(duration: duration).repeatForever(autoreverses: true)) {
+                    pulse = true
+                }
+            }
+    }
+}
+
 extension View {
     func brassGlareSweep(active: Bool = true, period: Double = 3.8) -> some View {
         modifier(BrassGlareSweepModifier(active: active, period: period))
+    }
+
+    func giltEntrance(visible: Bool, delay: Double = 0, offsetY: CGFloat = 14, scale: CGFloat = 0.965) -> some View {
+        modifier(GiltEntranceModifier(visible: visible, delay: delay, offsetY: offsetY, scale: scale))
+    }
+
+    func giltCardAppear(delay: Double = 0, offsetY: CGFloat = 10) -> some View {
+        modifier(GiltCardAppearModifier(delay: delay, offsetY: offsetY))
+    }
+
+    func giltBreathingGlow(active: Bool = true, minOpacity: Double = 0.48, maxOpacity: Double = 1.0, maxScale: CGFloat = 1.08, duration: Double = 2.1) -> some View {
+        modifier(GiltBreathingGlowModifier(active: active, minOpacity: minOpacity, maxOpacity: maxOpacity, maxScale: maxScale, duration: duration))
     }
 }

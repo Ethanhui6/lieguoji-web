@@ -664,13 +664,15 @@ struct GameLandscapeRail: View {
                     show(item.panel)
                 } label: {
                     VStack(spacing: 1.5) {
-                        InkIcon(glyph: item.glyph, size: 15.5, weight: active ? 1.95 : 1.65, filled: active,
-                                accent: active ? Theme.teal.opacity(0.24) : Theme.ink.opacity(0.12))
+                        InkIcon(glyph: item.glyph, size: 15.5, weight: active ? 1.95 : 1.55, filled: active,
+                                accent: active ? GiltTokens.Palette.goldDeep.opacity(0.24) : GiltTokens.Palette.secondary.opacity(0.12))
+                            .scaleEffect(active ? 1.09 : 1.0)
+                            .animation(GiltMotion.primarySpring, value: active)
                         Text(item.title)
                             .font(Theme.kai(9.5))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(active ? GiltTokens.Palette.amber : GiltTokens.Palette.tertiary)
+                    .foregroundStyle(active ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.secondary)
                     .frame(width: 44, height: 44)
                     .background {
                         if active {
@@ -678,7 +680,7 @@ struct GameLandscapeRail: View {
                                 .fill(GiltTokens.Palette.mark)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder(GiltTokens.Palette.gold.opacity(0.50), lineWidth: 0.9)
+                                        .strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.9)
                                 )
                                 .matchedGeometryEffect(id: "railActive", in: railNS)
                         }

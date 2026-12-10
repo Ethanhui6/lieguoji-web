@@ -58,19 +58,20 @@ struct ChipPicker<T: Hashable>: View {
             withAnimation(GiltMotion.segmentSlide) { selection = item.0 }
         } label: {
             Text(item.1)
-                .font(GiltTokens.Typography.sans(13.2))
-                .tracking(0.4)
-                .foregroundStyle(on ? GiltTokens.Palette.amberInk : GiltTokens.Palette.secondary)
+                .font(on ? GiltTokens.Typography.label : GiltTokens.Typography.sans(13.0))
+                .tracking(0.3)
+                .foregroundStyle(on ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
                 .padding(.vertical, 6)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 36)
                 .background {
                     if on {
                         Capsule()
-                            .fill(GiltTokens.Palette.amber)
+                            .fill(GiltTokens.Palette.mark)
+                            .overlay(Capsule().strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.9))
                             .matchedGeometryEffect(id: "chip-pill", in: pill)
                     }
                 }
@@ -85,17 +86,17 @@ struct ChipPicker<T: Hashable>: View {
         } label: {
             VStack(spacing: 8) {
                 Text(item.1)
-                    .font(GiltTokens.Typography.serif(15))
-                    .tracking(0.8)
-                    .foregroundStyle(on ? GiltTokens.Palette.tealInk : GiltTokens.Palette.secondary)
+                    .font(on ? GiltTokens.Typography.label : GiltTokens.Typography.sans(13.2))
+                    .tracking(0.4)
+                    .foregroundStyle(on ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
                 ZStack {
-                    Color.clear.frame(height: GiltTokens.Space.ruleAccent)
+                    Color.clear.frame(height: 2.5)
                     if on {
-                        Rectangle()
-                            .fill(GiltTokens.Palette.teal)
-                            .frame(height: GiltTokens.Space.ruleAccent)
+                        Capsule()
+                            .fill(GiltTokens.Palette.goldMetallicGradient)
+                            .frame(height: 2.5)
                             .matchedGeometryEffect(id: "chip-underline", in: pill)
                     }
                 }

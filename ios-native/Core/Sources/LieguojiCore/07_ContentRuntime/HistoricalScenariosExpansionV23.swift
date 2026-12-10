@@ -40,7 +40,7 @@ extension HistoricalScenarios {
         provinceCount: 380,
         nations: [
             HistoricalNationSpec(
-                id: "roc", name: "中华民国国民政府", shortName: "国", color: "#2B3E8C",
+                id: "roc", name: "中华民国国民政府", shortName: "国", color: "#463EC4",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "presidential",
                 capitalLon: 118.80, capitalLat: 32.06, capitalName: "南京",
                 anchors: [

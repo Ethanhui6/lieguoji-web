@@ -180,7 +180,7 @@ struct MenuSheet: View {
                         } else {
                             say("当前尚未加载世界地图")
                         }
-                    } label: { MenuRow(symbol: "photo.on.rectangle", title: "收录当前世界为自建副本（含地图封面）") }.buttonStyle(.plain)
+                    } label: { MenuRow(symbol: "photo.on.rectangle", title: "收录当前世界为自建副本") }.buttonStyle(.plain)
                     Divider2()
                     Button { GameFeel.shared.tap(); workshopOpen = true } label: { MenuRow(symbol: "wand.and.stars", title: "天命工坊") }.buttonStyle(.plain)
                     Divider2()

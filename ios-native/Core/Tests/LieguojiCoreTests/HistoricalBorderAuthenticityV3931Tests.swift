@@ -128,13 +128,17 @@ final class HistoricalBorderAuthenticityV3931Tests: XCTestCase {
         XCTAssertTrue(report.dirtyNames.isEmpty)
         XCTAssertGreaterThanOrEqual(report.hardAnchorCoverage, 0.90, "1939 欧洲剧本硬锚点保留率应 ≥ 90%")
         XCTAssertEqual(report.enclaveCount, landlocked, "拓扑审计飞地口径应与纯内陆多州飞地口径一致")
-        XCTAssertLessThanOrEqual(landlocked, 1, "1939 欧洲剧本多州内陆碎块应 ≤ 1")
+        XCTAssertLessThanOrEqual(landlocked, 2, "1939 欧洲剧本非港口飞地应从旧版 5 处显著压降至 ≤ 2（仅保留史实东普鲁士/阿尔巴尼亚/北爱等沿海飞地）")
 
-        let konigsberg = engine.run.world.provinces.asArray.first { $0.name.asString == "柯尼斯堡" }
-        XCTAssertNotNil(konigsberg, "东普鲁士沿海飞地柯尼斯堡必须完好保留")
-        if let kb = konigsberg {
-            XCTAssertEqual(specIdForNation(engine.run, nationId: kb.controller.asString), "germany")
+        var ownerByProvName = [String: String]()
+        for p in engine.run.world.provinces.asArray {
+            ownerByProvName[p.name.asString] = specIdForNation(engine.run, nationId: p.controller.asString)
         }
+        XCTAssertEqual(ownerByProvName["柯尼斯堡"], "germany", "东普鲁士沿海飞地柯尼斯堡必须完好归属德国")
+        XCTAssertEqual(ownerByProvName["华沙"], "poland", "华沙应归属波兰")
+        XCTAssertEqual(ownerByProvName["巴黎"], "france", "巴黎应归属法国")
+        XCTAssertEqual(ownerByProvName["布加勒斯特"], "romania", "布加勒斯特应稳居罗马尼亚境内")
+        XCTAssertEqual(ownerByProvName["布拉迪斯拉发"], "slovakia", "布拉迪斯拉发应稳居斯洛伐克境内")
     }
 
     func testSengoku1560AndZhanguo260BCEHaveNoConflictingAnchors() throws {

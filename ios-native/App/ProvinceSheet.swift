@@ -749,11 +749,11 @@ struct ProvinceSheet: View {
                                 } label: {
                                     Text(pol.label)
                                         .font(Theme.label)
-                                        .foregroundStyle(active ? Theme.onAccent : Theme.ink)
+                                        .foregroundStyle(active ? Theme.tealInk : Theme.ink)
                                         .frame(maxWidth: .infinity)
                                         .frame(height: 36)
-                                        .background(active ? Theme.seal : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(active ? Theme.seal : Theme.line, lineWidth: 0.75))
+                                        .background(active ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(active ? Theme.goldRim : Theme.hairline, lineWidth: active ? 1.0 : 0.75))
                                 }
                                 .buttonStyle(PressStyle())
                             }
@@ -1259,20 +1259,24 @@ struct ProvinceSheet: View {
     }
 
     private func quickTile(title: String, glyph: InkGlyph, tint: Color, disabled: Bool = false, action: @escaping () -> Void) -> some View {
-        let isAccent = (tint == Theme.seal)
+        let isDanger = (tint == Theme.seal)
+        let isInteractive = (tint == Theme.tealInk || tint == Theme.teal)
+        let fg: Color = isDanger ? Theme.seal : (isInteractive ? Theme.tealInk : Theme.ink)
+        let bg: Color = isDanger ? Theme.seal.opacity(0.06) : (isInteractive ? Theme.mark.opacity(0.55) : Theme.folioSurface)
+        let stroke: Color = isDanger ? Theme.seal.opacity(0.32) : (isInteractive ? Theme.goldRim : Theme.hairline)
         return Button {
             GameFeel.shared.tap()
             action()
         } label: {
             VStack(spacing: 5) {
                 InkIcon(glyph: glyph, size: 17, weight: 1.7)
-                    .foregroundStyle(isAccent ? Theme.seal : Theme.ink)
+                    .foregroundStyle(fg)
                     .frame(height: 20)
-                Text(title).font(Theme.caption).foregroundStyle(isAccent ? Theme.seal : Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
+                Text(title).font(Theme.caption).foregroundStyle(fg).lineLimit(1).minimumScaleFactor(0.75)
             }
             .frame(maxWidth: .infinity).frame(height: 56)
-            .background(isAccent ? Theme.seal.opacity(0.06) : Theme.wash.opacity(0.48), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(isAccent ? Theme.seal.opacity(0.28) : Theme.hairline, lineWidth: 0.65))
+            .background(bg, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(stroke, lineWidth: isInteractive ? 0.9 : 0.75))
             .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
         }
         .buttonStyle(PressStyle())

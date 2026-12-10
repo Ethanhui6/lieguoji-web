@@ -599,19 +599,19 @@ struct StatisticsSheet: View {
                 MemorialHeader(title: Self.categories.first { $0.id == category }?.title ?? "", subtitle: model.state.map { "\($0.dateText) · 呈御览" }, seal: "奏折")
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 7) {
+                            HStack(spacing: 6) {
                                 ForEach(Self.categories, id: \.id) { c in
                                     let on = category == c.id
                                     Button {
                                         GameFeel.shared.tap()
                                         withAnimation(Motion.tap) { category = c.id }
                                     } label: {
-                                        HStack(spacing: 5) {
-                                            InkIcon(glyph: GameActionLabel.glyph(for: Self.categoryIcon[c.id] ?? "") ?? .ranking, size: 14.5, weight: on ? 1.85 : 1.5, filled: on)
+                                        HStack(spacing: 4) {
+                                            InkIcon(glyph: GameActionLabel.glyph(for: Self.categoryIcon[c.id] ?? "") ?? .ranking, size: 14, weight: on ? 1.85 : 1.5, filled: on)
                                                 .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
-                                            Text(c.title).font(Theme.body).foregroundStyle(on ? Theme.tealInk : Theme.ink2)
+                                            Text(c.title).font(Theme.body).foregroundStyle(on ? Theme.tealInk : Theme.ink2).lineLimit(1)
                                         }
-                                        .padding(.horizontal, 12).frame(height: 36)
+                                        .padding(.horizontal, 10).frame(height: 36)
                                         .background {
                                             let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
                                             if on {
@@ -628,8 +628,16 @@ struct StatisticsSheet: View {
                                     .id(c.id)
                                 }
                             }
-                            .padding(.horizontal, Theme.Layout.pageInset)
+                            .padding(.leading, Theme.Layout.pageInset)
+                            .padding(.trailing, Theme.Layout.pageInset + 18)
                         }
+                        .mask(
+                            HStack(spacing: 0) {
+                                Theme.ink
+                                LinearGradient(colors: [Theme.ink, Theme.ink.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                                    .frame(width: 24)
+                            }
+                        )
                         .onChange(of: category) { _, next in withAnimation(Motion.tap) { proxy.scrollTo(next, anchor: .center) } }
                     }
                     let top = max(1, rows.map { abs($0.value) }.max() ?? 1)

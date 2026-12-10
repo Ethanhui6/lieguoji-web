@@ -1036,6 +1036,15 @@ private struct GameSidePanelOverlay: View {
                                 ))
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .overlay(alignment: .bottom) {
+                            LinearGradient(
+                                colors: [Theme.paper.opacity(0), Theme.paper.opacity(0.92)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: 18)
+                            .allowsHitTesting(false)
+                        }
                         .clipped()
                     }
                     .onChange(of: panel.id) { _, _ in subPageStore.clear() }
@@ -1044,8 +1053,8 @@ private struct GameSidePanelOverlay: View {
                     .frame(maxHeight: .infinity)
                     .background(MemorialPaper(rules: true, fullBleed: false))
                     .clipShape(shape)
-                    .overlay(shape.stroke(Theme.ink.opacity(dragging ? 0.28 : 0.16), lineWidth: dragging ? 1.0 : 0.8).allowsHitTesting(false))
-                    .shadow(color: Theme.ink.opacity(0.18), radius: 14, x: -2, y: 3)
+                    .overlay(shape.stroke(Theme.goldRim.opacity(dragging ? 0.95 : 0.78), lineWidth: dragging ? 1.2 : 0.95).allowsHitTesting(false))
+                    .shadow(color: Theme.ink.opacity(0.08), radius: 8, x: -1, y: 2)
 
                     // 左缘弹性拉伸把手（平时极淡隐匿，触碰显现并随拖拽同向微弯）
                     ElasticSideHandle(bend: handleBend, active: dragging)
@@ -1091,8 +1100,8 @@ private struct ElasticSideHandle: View {
     var body: some View {
         ElasticHandleCurve(bend: bend)
             .stroke(
-                active ? Theme.seal.opacity(0.75) : Theme.ink.opacity(0.24),
-                style: StrokeStyle(lineWidth: active ? 3.5 : 2.8, lineCap: .round)
+                active ? Theme.teal.opacity(0.85) : Theme.goldRim.opacity(0.75),
+                style: StrokeStyle(lineWidth: active ? 3.2 : 2.5, lineCap: .round)
             )
             .frame(width: 14, height: active ? 46 : 34)
             .animation(Motion.tap, value: active)

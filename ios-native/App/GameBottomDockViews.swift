@@ -663,13 +663,13 @@ struct GameLandscapeRail: View {
                     show(item.panel)
                 } label: {
                     VStack(spacing: 1.5) {
-                        InkIcon(glyph: item.glyph, size: 15.5, weight: active ? 1.9 : 1.5, filled: active,
-                                accent: active ? Theme.teal.opacity(0.24) : Theme.ink2.opacity(0.14))
+                        InkIcon(glyph: item.glyph, size: 15.5, weight: active ? 1.95 : 1.65, filled: active,
+                                accent: active ? Theme.teal.opacity(0.24) : Theme.ink.opacity(0.12))
                         Text(item.title)
                             .font(Theme.kai(9.5))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(active ? Theme.ink : Theme.ink2)
+                    .foregroundStyle(active ? Theme.ink : Theme.ink.opacity(0.78))
                     .frame(width: 42, height: 39)
                     .overlay(alignment: .leading) {
                         if active {

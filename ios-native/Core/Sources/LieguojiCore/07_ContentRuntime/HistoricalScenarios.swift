@@ -967,9 +967,10 @@ public enum HistoricalScenarios {
             let nid = activeSpecs[ni].id.lowercased()
             let idTokens = Set(nid.split(separator: "_").map(String.init))
             let cul = activeSpecs[ni].culture.lowercased()
-            if nid.contains("germany") || nid.contains("prussia") || nid.contains("bavaria") || nid == "hre" { return ["DE", "AT"] }
+            if nid.contains("germany") || nid.contains("prussia") || nid.contains("bavaria") || nid == "hre" { return ["DE", "AT", "CZ"] }
             if nid.contains("austria") { return ["AT", "HU", "CZ", "SK", "HR", "SI"] }
             if nid.contains("czech") { return ["CZ", "SK"] }
+            if nid.contains("slovak") { return ["SK"] }
             if nid == "jerusalem" { return ["IL", "PS", "JO", "LB", "SY"] }
             if nid == "france_1894" { return ["VN", "LA", "KH", "FR"] }
             if nid == "france_crusade" { return ["FR", "SY", "LB", "IL", "PS", "JO", "CY"] }
@@ -985,7 +986,7 @@ public enum HistoricalScenarios {
             if nid.contains("ireland") { return ["IE"] }
             if nid.contains("poland") { return ["PL", "LT", "BY", "UA"] }
             if nid.contains("ussr") || nid.contains("russia") { return ["RU", "UA", "BY", "KZ", "GE", "AZ", "AM"] }
-            if nid.contains("italy") || nid.contains("rome") || nid.contains("venice") { return ["IT", "LY"] }
+            if nid.contains("italy") || nid.contains("rome") || nid.contains("venice") { return ["IT", "LY", "AL"] }
             if nid.contains("spain") { return ["ES"] }
             if nid.contains("portugal") {
                 return (scenario.region == .china || scenario.region == .eastAsiaJapan || scenario.region == .world) ? ["PT", "MO", "TL", "IN"] : ["PT"]
@@ -1004,6 +1005,9 @@ public enum HistoricalScenarios {
             if nid.contains("yugoslav") || nid.contains("serbia") { return ["RS", "HR", "BA", "SI", "ME", "MK"] }
             if nid.contains("greece") || nid.contains("macedon") { return ["GR", "MK", "AL"] }
             if nid.contains("bulgaria") { return ["BG"] }
+            if nid.contains("lithuania") { return ["LT"] }
+            if nid.contains("latvia") { return ["LV"] }
+            if nid.contains("estonia") { return ["EE"] }
             if nid.contains("carthage") { return ["TN", "LY", "DZ", "ES", "MA"] }
             if nid.contains("numidia") { return ["DZ", "MA", "TN"] }
             if nid.contains("ptolemy") || nid.contains("ayyubid") { return ["EG", "LY", "PS", "IL", "JO", "SY", "LB", "CY"] }
@@ -4440,7 +4444,7 @@ public enum HistoricalScenarios {
         provinceCount: 360,
         nations: [
             HistoricalNationSpec(
-                id: "roc", name: "中华民国国民政府", shortName: "国", color: "#2B3E8C",
+                id: "roc", name: "中华民国国民政府", shortName: "国", color: "#463EC4",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "presidential",
                 capitalLon: 118.8, capitalLat: 32.1, capitalName: "南京",
                 anchors: [
@@ -5248,7 +5252,7 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "romania", name: "罗马尼亚王国", shortName: "罗", color: "#C9A227",
                 culture: "roman", religion: "orthodox", polity: "Kingdom", style: "absolute",
-                capitalLon: 26.1, capitalLat: 44.4, capitalName: "布加勒斯特",
+                capitalLon: 26.1, capitalLat: 44.85, capitalName: "布加勒斯特",
                 anchors: [
                     HistoricalAnchor(lon: 23.6, lat: 46.8, provinceName: "克卢日", weight: 1.0),
                     HistoricalAnchor(lon: 28.6, lat: 44.2, provinceName: "康斯坦察", weight: 0.95),
@@ -5391,7 +5395,7 @@ public enum HistoricalScenarios {
             HistoricalNationSpec(
                 id: "slovakia", name: "斯洛伐克共和国", shortName: "斯", color: "#6E88B8",
                 culture: "slavic", religion: "catholic", polity: "Republic", style: "dictatorship",
-                capitalLon: 17.11, capitalLat: 48.15, capitalName: "布拉迪斯拉发",
+                capitalLon: 17.85, capitalLat: 48.45, capitalName: "布拉迪斯拉发",
                 anchors: [
                     HistoricalAnchor(lon: 21.26, lat: 48.72, provinceName: "科希策", weight: 0.72),
                 ],
@@ -5463,7 +5467,7 @@ public enum HistoricalScenarios {
         provinceCount: 320,
         nations: [
             HistoricalNationSpec(
-                id: "roc", name: "中华民国国民政府", shortName: "国", color: "#2B3E8C",
+                id: "roc", name: "中华民国国民政府", shortName: "国", color: "#463EC4",
                 culture: "chinese", religion: "confucian", polity: "Republic", style: "presidential",
                 capitalLon: 106.5, capitalLat: 29.5, capitalName: "重庆",
                 anchors: [

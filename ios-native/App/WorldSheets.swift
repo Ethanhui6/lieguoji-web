@@ -1220,7 +1220,7 @@ struct ChronicleSheet: View {
         // 极简下划线分类条（去胶囊套娃，朱砂红仅落于选中项底线）
         VStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 20) {
+                HStack(spacing: 15) {
                     ForEach(Self.categories, id: \.0) { c in
                         let on = category == c.0
                         Button {
@@ -1232,6 +1232,7 @@ struct ChronicleSheet: View {
                                     .font(on ? Theme.serif(14) : Theme.sans(13.5))
                                     .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                                     .tracking(on ? 0.6 : 0)
+                                    .lineLimit(1)
                                 Rectangle()
                                     .fill(on ? Theme.teal : Color.clear)
                                     .frame(height: 2.0)
@@ -1242,8 +1243,16 @@ struct ChronicleSheet: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, Theme.Layout.pageInset)
+                .padding(.leading, Theme.Layout.pageInset)
+                .padding(.trailing, Theme.Layout.pageInset + 18)
             }
+            .mask(
+                HStack(spacing: 0) {
+                    Theme.ink
+                    LinearGradient(colors: [Theme.ink, Theme.ink.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 24)
+                }
+            )
             EditorialDivider(inset: Theme.Layout.pageInset)
         }
 

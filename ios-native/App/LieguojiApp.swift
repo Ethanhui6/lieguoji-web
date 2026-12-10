@@ -403,10 +403,10 @@ struct CardCloseButton: View {
             action()
         } label: {
             InkIcon(glyph: .close, size: 11.5, weight: 1.85)
-                .foregroundStyle(Theme.ink2)
+                .foregroundStyle(Theme.ink)
                 .frame(width: 28, height: 28)
-                .background(Theme.ink.opacity(0.065), in: Circle())
-                .overlay(Circle().strokeBorder(Theme.ink.opacity(0.14), lineWidth: 0.6))
+                .background(Theme.folioSurface, in: Circle())
+                .overlay(Circle().strokeBorder(Theme.goldRim.opacity(0.85), lineWidth: 0.85))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -422,7 +422,7 @@ struct InkPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.91 : 1)
             .overlay {
-                Circle().fill(Theme.seal.opacity(configuration.isPressed ? 0.12 : 0))
+                Circle().fill(Theme.teal.opacity(configuration.isPressed ? 0.14 : 0))
                     .scaleEffect(configuration.isPressed ? 1.04 : 0.6)
                     .allowsHitTesting(false)
             }
@@ -471,15 +471,15 @@ struct TabButton: View {
         Button(action: action) {
             VStack(spacing: compact ? 1.5 : 2) {
                 if let glyph {
-                    InkIcon(glyph: glyph, size: compact ? 17 : 19.5, weight: active ? 1.85 : 1.5, filled: active,
-                            accent: active ? Theme.teal.opacity(0.22) : Theme.ink2.opacity(0.14))
+                    InkIcon(glyph: glyph, size: compact ? 17 : 19.5, weight: active ? 1.9 : 1.65, filled: active,
+                            accent: active ? Theme.teal.opacity(0.24) : Theme.ink.opacity(0.12))
                         .animation(Motion.tap, value: active)
                 }
                 else if let icon { Image(uiImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: compact ? 17 : 19.5, height: compact ? 17 : 19.5) }
-                else { InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: compact ? 17 : 19.5, weight: active ? 1.85 : 1.5, filled: active) }
+                else { InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: compact ? 17 : 19.5, weight: active ? 1.9 : 1.65, filled: active) }
                 Text(title).font(Theme.kai(compact ? 10 : 10.8)).lineLimit(1)
             }
-            .foregroundStyle(active ? Theme.ink : Theme.ink2)
+            .foregroundStyle(active ? Theme.ink : Theme.ink.opacity(0.78))
             .frame(maxWidth: flexible ? .infinity : (compact ? 44 : 48)).frame(height: compact ? 36 : 40)
             .contentShape(Rectangle())
             .overlay(alignment: compact ? .leading : .bottom) {

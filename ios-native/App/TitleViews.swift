@@ -345,7 +345,7 @@ struct TitleView: View {
                             }
                             .atlasReveal(shown, index: 1)
 
-                            GiltShelfRow(title: "开创新世界", subtitle: "自由生成山河 · 分封列国 · 自观兴衰", trailing: "启卷", showDivider: true) {
+                            GiltShelfRow(title: "开创新世界", subtitle: "自由生山河 · 列国自兴衰", trailing: "启卷", showDivider: true) {
                                 initialCreateMode = .standard
                                 creating = true
                             }
@@ -363,7 +363,7 @@ struct TitleView: View {
                                                 .font(Theme.serif(19))
                                                 .tracking(1.4)
                                                 .foregroundStyle(Theme.ink)
-                                            Text("自由生成山河 · 分封列国 · 自观兴衰")
+                                            Text("自由生山河 · 列国自兴衰")
                                                 .font(Theme.caption)
                                                 .foregroundStyle(Theme.ink2)
                                                 .lineLimit(1)
@@ -957,7 +957,7 @@ struct NewWorldSheet: View {
                         Text("接入 MapChart 舆图")
                             .font(Theme.serif(13.5))
                             .foregroundStyle(Theme.ink)
-                        Text("· 8 套世界/局部模板 · 去水印矢量化 · 分时代补全")
+                        Text("· 8 套图库 · 矢量化 · 分时代补全")
                             .font(Theme.sans(11))
                             .foregroundStyle(Theme.ink2)
                             .lineLimit(1)
@@ -1218,7 +1218,7 @@ struct NewWorldSheet: View {
                                         Text(p.title).font(Theme.serif(15)).foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                         EditorialValueText("\(p.nations)国", size: 12.5, color: on ? Theme.tealInk : Theme.goldDeep)
                                     }
-                                    Text(p.note).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
+                                    Text(p.note).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).fixedSize(horizontal: true, vertical: false)
                                 }
                             }
                             .padding(.horizontal, 13).padding(.vertical, 10)

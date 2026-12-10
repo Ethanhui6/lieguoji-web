@@ -689,43 +689,31 @@ struct MenuRow: View {
     }
 }
 
-/// UI 2.0 物理弹性按压反馈：按下轻缩（0.962）并微沉 1.2pt，松手以欠阻尼弹簧微过冲回正；降动效模式仅保留轻度明暗反馈。
+/// 全站统一物理弹簧按压反馈（代理至 Stringers 动效库 `GiltSpringButtonStyle`，按下即刻触发轻触觉，松手弹性回正）。
 struct PressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var variant: GiltSpringButtonStyle.Variant = .standard
     func makeBody(configuration: Configuration) -> some View {
-        let pressed = configuration.isPressed
-        configuration.label
-            .scaleEffect(pressed && !reduceMotion ? 0.962 : 1.0)
-            .offset(y: pressed && !reduceMotion ? 1.2 : 0)
-            .opacity(pressed ? 0.90 : 1.0)
-            .animation(
-                reduceMotion ? nil : (pressed ? .timingCurve(0.2, 0, 0.2, 1, duration: 0.08) : Motion.springPress),
-                value: pressed
-            )
+        GiltSpringButtonStyle(variant: variant).makeBody(configuration: configuration)
     }
 }
 
-/// 恢复默认设置（统一使用手绘刷新图标）。
+/// 恢复默认设置（激活 GiltHoldConfirmButton 长按蓄力防误触）。
 struct ResetSettingsRow: View {
     @ObservedObject var controller: MapController
     let say: (String) -> Void
-    @State private var asking = false
     var body: some View {
-        Button { asking = true } label: {
-            HStack {
-                Text("恢复默认设置").font(Theme.section).foregroundStyle(Theme.seal)
-                Spacer()
-                InkIcon(glyph: .refresh, size: 15, weight: 1.75).foregroundStyle(Theme.seal)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 12).contentShape(Rectangle())
+        GiltHoldConfirmButton(
+            title: "恢复默认设置",
+            detail: "重置地图显示与画面参数（世界与存档不受影响）",
+            holdSeconds: 0.72,
+            destructive: true
+        ) {
+            controller.play = PlaySettings()
+            controller.display = DisplaySettings()
+            say("已恢复默认设置")
         }
-        .buttonStyle(.plain)
-        .confirmationDialog("恢复地图显示与推演画面的默认设置？", isPresented: $asking, titleVisibility: .visible) {
-            Button("恢复默认", role: .destructive) {
-                controller.play = PlaySettings(); controller.display = DisplaySettings()
-                say("已恢复默认设置")
-            }
-        } message: { Text("世界与存档不受影响。") }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 }
 

@@ -116,11 +116,11 @@ struct DossierDockWorkspace: View {
                 verticalRail
                 if store.isExpandedCard, let tab = store.activeTab {
                     compactCard(tab)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+                        .transition(GiltTransitions.popover(anchor: .leading))
                 }
             }
-            .animation(Motion.panel, value: store.isExpandedCard)
-            .animation(Motion.tap, value: store.activeTabId)
+            .animation(GiltMotion.popoverOpen, value: store.isExpandedCard)
+            .animation(GiltMotion.segmentSlide, value: store.activeTabId)
         }
     }
 
@@ -136,21 +136,21 @@ struct DossierDockWorkspace: View {
                 } label: {
                     VStack(spacing: 3) {
                         PhosphorIcon(glyph: tab.glyph, size: 15, weight: active ? .fill : .light)
-                            .foregroundStyle(active ? Theme.seal : Theme.ink)
+                            .foregroundStyle(active ? Theme.tealInk : Theme.ink)
                         Text(String(tab.title.prefix(2)))
                             .font(Theme.caption)
-                            .foregroundStyle(active ? Theme.seal : Theme.ink2)
+                            .foregroundStyle(active ? Theme.tealInk : Theme.ink2)
                             .lineLimit(1)
                             .minimumScaleFactor(0.72)
                     }
                     .frame(width: 44, height: 48)
-                    .background(active ? Theme.paperLight : Theme.paper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(active ? Theme.mark : Theme.folioSurface.opacity(0.95), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(active ? Theme.seal : Theme.line, lineWidth: active ? 1.0 : 0.75)
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                            .strokeBorder(active ? Theme.goldRim : Theme.hairline, lineWidth: active ? 1.0 : 0.75)
                     )
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(.giltStandard)
                 .accessibilityLabel("\(tab.kind.label)卷宗：\(tab.title)")
             }
         }
@@ -159,7 +159,15 @@ struct DossierDockWorkspace: View {
     private func compactCard(_ tab: DossierTabItem) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 8) {
-                SealFace(text: tab.badgeChar, size: 22)
+                Text(tab.badgeChar)
+                    .font(Theme.serif(12))
+                    .foregroundStyle(Theme.goldDeep)
+                    .frame(width: 24, height: 24)
+                    .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                            .strokeBorder(Theme.goldRim, lineWidth: GiltTokens.Space.hairline)
+                    )
                 VStack(alignment: .leading, spacing: 2) {
                     Text(tab.title)
                         .font(Theme.section)
@@ -258,11 +266,12 @@ struct DossierDockWorkspace: View {
         .frame(width: 248)
         .background(
             MemorialPaper(rules: false, fullBleed: false)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Theme.line, lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous)
+                .strokeBorder(Theme.goldRim, lineWidth: GiltTokens.Space.hairline)
         )
+        .shadow(color: Theme.shadowLift, radius: 14, y: 5)
     }
 }

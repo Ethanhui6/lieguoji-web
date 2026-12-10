@@ -501,7 +501,7 @@ function checkSwiftSources() {
     stats.stringLiterals += literals.length;
 
     const isApp = rp.startsWith('ios-native/App/');
-    const isThemeFile = rp === 'ios-native/App/AppTheme.swift';
+    const isThemeFile = rp === 'ios-native/App/AppTheme.swift' || rp === 'ios-native/App/GiltTokens.swift';
     const isBenchOrServer = rp.includes('/LieguojiBench/') || rp.includes('/LieguojiServer/');
 
     if (!isBenchOrServer) {

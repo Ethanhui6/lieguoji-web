@@ -33,61 +33,37 @@ struct MemorialPaper: View {
     }
 }
 
-/// 全作统一的苹果流体物理动效（v16.0.0 120Hz 疾速跟手调校：零拖尾、零粘滞、落印有质感）：
+/// 全站动效兼容层：全部曲线统一收口至 Stringers 60fps 动效库实采物理弹簧 `GiltMotion`，消除多代曲线割裂。
 enum Motion {
-    /// 点按、开关、滑块与分段控件反馈（苹果原生 snappy 流体弹簧，响应提速 20%）。
-    static let tap = Animation.snappy(duration: 0.20, extraBounce: 0.05)
-    /// 面板切换、展开收起、布局变化（跟手顺滑无拖尾）。
-    static let panel = Animation.snappy(duration: 0.28, extraBounce: 0.03)
-    /// 抽屉高度与页签无缝切换（iOS 经典流体三次贝塞尔曲线 cubic-bezier(0.32, 0.72, 0, 1)，240ms 零硬切零闪烁）。
-    static let sheetSwap = Animation.timingCurve(0.32, 0.72, 0, 1, duration: 0.24)
-    /// 较大的位移（整页滑入、数据条生长、镜头与浮印吸附）。
-    static let drift = Animation.smooth(duration: 0.38)
-    /// 纯透明度与颜色淡入淡出。
-    static let fade = Animation.easeOut(duration: 0.15)
-    /// 墨迹显现、细线展开与图表绘制。
-    static let reveal = Animation.easeOut(duration: 0.36)
-    /// 落印确认（标题印、宣战印、警报跃动）：饱满弹性，如朱印压纸。
-    static let stamp = Animation.bouncy(duration: 0.30, extraBounce: 0.18)
-    /// v38.6.3 非对称浮层轻弹展开（280ms 轻微过冲回稳，配合 scale 0.96→1 / offset ±4pt）。
-    static let popupOpen = Animation.timingCurve(0.34, 1.56, 0.64, 1, duration: 0.28)
-    /// v38.6.3 非对称浮层加速收起（160ms，比展开快 43%，退场干脆利落）。
-    static let popupClose = Animation.timingCurve(0.4, 0, 1, 1, duration: 0.16)
-    /// v38.6.3 折叠栏/分类展开（可打断欠阻尼弹簧，约 5% 轻回弹后停稳）。
-    static let categoryOpen = Animation.interpolatingSpring(mass: 1.0, stiffness: 210, damping: 21)
-    /// v38.6.3 折叠栏/分类收起（平滑收拢不拖尾）。
-    static let categoryClose = Animation.timingCurve(0.45, 0, 0.55, 1, duration: 0.24)
-    /// v38.6.3 元数据标签展开欠阻尼弹簧（ζ ≈ 0.756，单次柔和回稳）。
-    static let metadataSpring = Animation.interpolatingSpring(mass: 1.0, stiffness: 175, damping: 20)
-    /// v38.6.3 竖轨流体提示气泡连续滑移（expo.out，支持快速跨项接续）。
-    static let tooltipGlide = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.34)
-    /// v38.6.3 顶栏状态点气泡展开曲线。
-    static let statusBubble = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.23)
-    /// v38.6.3 环形微操盘顺时针错峰步长（14ms 紧凑灵动）。
+    static let tap = GiltMotion.pressSpring
+    static let panel = GiltMotion.cardOpen
+    static let sheetSwap = GiltMotion.pagePush
+    static let drift = GiltMotion.breathe
+    static let fade = GiltMotion.fade
+    static let reveal = Animation.easeOut(duration: 0.34)
+    static let stamp = GiltMotion.primarySpring
+    static let popupOpen = GiltMotion.popoverOpen
+    static let popupClose = GiltMotion.popoverClose
+    static let categoryOpen = GiltMotion.cardOpen
+    static let categoryClose = GiltMotion.cardClose
+    static let metadataSpring = GiltMotion.stepperSettle
+    static let tooltipGlide = GiltMotion.segmentSlide
+    static let statusBubble = GiltMotion.popoverOpen
     static let radialStaggerStep: Double = 0.014
-    /// v39.2.4 权威 6 枚苹果原生可打断物理弹簧 Token（新旧组件统一对齐同一物理手感）。
-    static let snappyPress = Animation.spring(response: 0.22, dampingFraction: 0.76)
-    static let fluidSegment = Animation.spring(response: 0.30, dampingFraction: 0.84)
-    static let cardExpand = Animation.spring(response: 0.34, dampingFraction: 0.86)
-    static let sheetPresent = Animation.spring(response: 0.40, dampingFraction: 0.88)
-    static let radialBloom = Animation.spring(response: 0.28, dampingFraction: 0.78)
-    static let cameraBreathe = Animation.spring(response: 0.48, dampingFraction: 0.90)
-
-    /// UI 2.0 抽屉与大面板流体弹簧（柔和有分量，如展卷合匣）。
-    static let springSheet = Animation.spring(response: 0.42, dampingFraction: 0.84)
-    /// UI 2.0 分段器与页签滑块欠阻尼弹簧（跟手微弹，快速切换零抽搐）。
-    static let springSegment = Animation.spring(response: 0.34, dampingFraction: 0.78)
-    /// UI 2.0 卡片展开/折叠与列表重排弹性弹簧。
-    static let springCard = Animation.spring(response: 0.38, dampingFraction: 0.80)
-    /// UI 2.0 按钮松手微过冲弹性回正（与触感刻度同步）。
-    static let springPress = Animation.spring(response: 0.24, dampingFraction: 0.64)
-    /// UI 2.0 长按八方位环形微操盘弹射绽放与扇区磁吸弹簧。
-    static let springWheel = Animation.spring(response: 0.32, dampingFraction: 0.70)
-    /// UI 2.0 卷首封面、标题与景深退让呼吸弹簧。
-    static let springBreathe = Animation.spring(response: 0.52, dampingFraction: 0.86)
-    /// UI 2.0 卡片列表与功能格错峰入场延迟（最多 10 项封顶，防末项滞后）。
+    static let snappyPress = GiltMotion.pressSpring
+    static let fluidSegment = GiltMotion.segmentSlide
+    static let cardExpand = GiltMotion.cardOpen
+    static let sheetPresent = GiltMotion.sheetSnap
+    static let radialBloom = GiltMotion.radialBloom
+    static let cameraBreathe = GiltMotion.breathe
+    static let springSheet = GiltMotion.sheetSnap
+    static let springSegment = GiltMotion.segmentSlide
+    static let springCard = GiltMotion.cardOpen
+    static let springPress = GiltMotion.pressSpring
+    static let springWheel = GiltMotion.radialBloom
+    static let springBreathe = GiltMotion.breathe
     static func stagger(_ index: Int, step: Double = 0.024) -> Double {
-        Double(min(max(0, index), 10)) * step
+        GiltMotion.stagger(index, step: step)
     }
 }
 
@@ -207,49 +183,20 @@ struct Seal: View {
     }
 }
 
-/// UI 2.0 统一典藏页头：正楷标题、副标题、朱砂篆印与鎏金细墨双收口线。
+/// Gilt Frontispiece 统一典籍页头（委托 `GiltNavBar`，彻底清除左盾右印双标叠加）。
 struct MemorialHeader: View {
     let title: String
     var subtitle: String?
     var seal: String = "御览"
     var showGrabber = true
-    @Environment(\.inSidePanel) private var inSidePanel
-    @Environment(\.hasBackBar) private var hasBackBar
-    @Environment(\.sidePanelClose) private var sidePanelClose
     var body: some View {
-        let grabberVisible = showGrabber && !inSidePanel && !hasBackBar
-        VStack(spacing: 0) {
-            if grabberVisible { SheetGrabber() }
-            HStack(alignment: .center, spacing: 12) {
-                FrontispieceShieldEmblem(width: 22, height: 30, mini: true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                        .font(Theme.serif(inSidePanel ? 21.5 : 23.5))
-                        .foregroundStyle(Theme.ink)
-                        .tracking(1.6)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(Theme.sans(12.5))
-                            .foregroundStyle(Theme.ink2)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-                    }
-                }
-                Spacer(minLength: 8)
-                SealFace(text: seal, size: inSidePanel ? 28 : 30, color: Theme.goldRim, filled: false)
-                if inSidePanel, !hasBackBar, let close = sidePanelClose {
-                    CardCloseButton(action: close)
-                }
-            }
-            .padding(.horizontal, Theme.Layout.sectionInset)
-            .padding(.top, grabberVisible ? 8 : 14)
-            .padding(.bottom, 13)
-            Rectangle()
-                .fill(Theme.hairline)
-                .frame(height: 0.9)
-        }
+        GiltNavBar(
+            title: title,
+            subtitle: subtitle,
+            accentBar: nil,
+            showEmblem: true,
+            showGrabber: showGrabber
+        )
     }
 }
 
@@ -889,7 +836,7 @@ struct EdictSheet: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 10).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
         .confirmationDialog(confirming?.title ?? "", isPresented: Binding(get: { confirming?.key == key }, set: { if !$0 { confirming = nil } }), titleVisibility: .visible) {
             Button(title, role: .destructive) {
                 confirming = nil
@@ -926,13 +873,23 @@ struct EdictSheet: View {
                 .frame(width: Theme.Layout.iconGutter, alignment: .center)
             Text(title).font(Theme.section).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.8)
             Spacer()
-            Button { apply(key, max(range.lowerBound, value - step)) } label: { InkIcon(glyph: .minus, size: 14, weight: 1.8).frame(width: 36, height: 32) }
-                .buttonStyle(PressStyle()).foregroundStyle(Theme.ink).background(Theme.paper2, in: Capsule()).overlay(Capsule().stroke(Theme.line)).disabled(value <= range.lowerBound)
+            Button { apply(key, max(range.lowerBound, value - step)) } label: {
+                InkIcon(glyph: .minus, size: 14, weight: 1.8)
+                    .frame(width: 44, height: 44)
+                    .background(GiltTokens.Palette.surfaceRaised, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).strokeBorder(GiltTokens.Palette.border, lineWidth: 0.8))
+            }
+            .buttonStyle(.giltStandard).foregroundStyle(GiltTokens.Palette.ink).disabled(value <= range.lowerBound)
             Text(value == 0 && zero != nil ? zero! : "\(value) \(unit)")
-                .font(Theme.section).foregroundStyle(Theme.ink).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                .frame(minWidth: 64).contentTransition(.numericText())
-            Button { apply(key, min(range.upperBound, value + step)) } label: { InkIcon(glyph: .plus, size: 14, weight: 1.8).frame(width: 36, height: 32) }
-                .buttonStyle(PressStyle()).foregroundStyle(Theme.ink).background(Theme.paper2, in: Capsule()).overlay(Capsule().stroke(Theme.line)).disabled(value >= range.upperBound)
+                .font(GiltTokens.Typography.section).foregroundStyle(GiltTokens.Palette.ink).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                .frame(minWidth: 64).contentTransition(.numericText(value: Double(value)))
+            Button { apply(key, min(range.upperBound, value + step)) } label: {
+                InkIcon(glyph: .plus, size: 14, weight: 1.8)
+                    .frame(width: 44, height: 44)
+                    .background(GiltTokens.Palette.surfaceRaised, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).strokeBorder(GiltTokens.Palette.border, lineWidth: 0.8))
+            }
+            .buttonStyle(.giltStandard).foregroundStyle(GiltTokens.Palette.ink).disabled(value >= range.upperBound)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
     }
@@ -1012,7 +969,7 @@ struct PaperMenu<T: Hashable>: View {
             }
             .padding(.horizontal, 4).frame(minHeight: 48).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
         .sheet(isPresented: $open) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
@@ -1032,7 +989,7 @@ struct PaperMenu<T: Hashable>: View {
                                 }
                                 .padding(.horizontal, 16).padding(.vertical, 12).contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltRow)
                             if i < items.count - 1 { Divider2() }
                         }
                     }
@@ -1067,12 +1024,11 @@ struct AlignedMetaRow: View {
     var body: some View {
         if let action {
             Button {
-                GameFeel.shared.tap()
                 action()
             } label: {
                 rowContent(editable: true)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.giltRow)
         } else {
             rowContent(editable: false)
         }
@@ -1124,10 +1080,14 @@ struct PanelPending: View {
             VStack(spacing: 10) {
                 Text(reason).font(Theme.label).foregroundStyle(Theme.ink2).multilineTextAlignment(.center)
                 Button(action: retry) {
-                    Text("重试").font(Theme.body).foregroundStyle(Theme.seal).padding(.horizontal, 16).padding(.vertical, 6)
-                        .overlay(Capsule().stroke(Theme.seal.opacity(0.6), lineWidth: 1))
+                    Text("重试").font(GiltTokens.Typography.body).foregroundStyle(GiltTokens.Palette.tealInk)
+                        .padding(.horizontal, 18).frame(minHeight: GiltTokens.Space.minTouch)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
+                                .strokeBorder(GiltTokens.Palette.gold, lineWidth: 1.0)
+                        )
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(.giltStandard)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 14).padding(.horizontal, 12)
         } else if busy {
@@ -1184,7 +1144,7 @@ struct SealButton: View {
             .background(bg, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(disabled ? Theme.line : (destructive ? Color.clear : Theme.goldRim.opacity(0.7)), lineWidth: 0.9))
         }
-        .buttonStyle(PressStyle()).disabled(disabled || busy)
+        .buttonStyle(.giltPrimary).disabled(disabled || busy)
     }
 }
 

@@ -61,14 +61,13 @@ struct TitleOnlineHeader: View {
                             .foregroundStyle(Theme.seal)
                             .padding(.horizontal, 9)
                             .frame(height: 34)
-                            .glass(Capsule())
-                            .overlay(Capsule().strokeBorder(Theme.seal.opacity(0.45), lineWidth: 0.75))
+                            .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.seal.opacity(0.45), lineWidth: 0.8))
                     }
-                    .buttonStyle(PressStyle())
+                    .buttonStyle(.giltStandard)
                 }
 
                 Button {
-                    GameFeel.shared.tap()
                     if platform.isLoggedIn { onOpenHub("profile") } else { onOpenAuth() }
                 } label: {
                     HStack(spacing: 7) {
@@ -95,13 +94,12 @@ struct TitleOnlineHeader: View {
                     }
                     .padding(.horizontal, 11)
                     .frame(height: 34)
-                    .glass(Capsule())
+                    .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(.giltStandard)
             }
 
             Button {
-                GameFeel.shared.tap()
                 onOpenHub("notices")
             } label: {
                 HStack(spacing: 5) {
@@ -117,13 +115,12 @@ struct TitleOnlineHeader: View {
                 }
                 .padding(.horizontal, 9)
                 .frame(height: 26)
-                .glass(Capsule())
+                .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(.giltStandard)
 
             if hotPack.hasPendingUpdate {
                 Button {
-                    GameFeel.shared.tap()
                     onOpenHotUpdate()
                 } label: {
                     HStack(spacing: 4) {
@@ -137,10 +134,10 @@ struct TitleOnlineHeader: View {
                     .foregroundStyle(Theme.tealInk)
                     .padding(.horizontal, 9)
                     .frame(height: 26)
-                    .glass(Capsule())
-                    .overlay(Capsule().stroke(Theme.goldRim, lineWidth: 0.85))
+                    .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.85))
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(.giltStandard)
             }
         }
     }

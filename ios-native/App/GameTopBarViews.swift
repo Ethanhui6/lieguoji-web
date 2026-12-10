@@ -213,7 +213,7 @@ struct GameTopBar: View {
                 GameTransportPill(model: model, landscape: true)
                     .padding(.horizontal, 4)
                     .frame(height: h)
-                    .glass(Capsule())
+                    .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
                     .layoutPriority(2)
             }
 
@@ -222,7 +222,7 @@ struct GameTopBar: View {
             HStack(spacing: 0) {
                 GameTopToolButton(glyph: viewsOpen ? .close : .views, active: viewsOpen, landscape: landscape, width: toolW, height: h) {
                     let next = !viewsOpen
-                    withAnimation(next ? Motion.popupOpen : Motion.popupClose) {
+                    withAnimation(next ? GiltMotion.popoverOpen : GiltMotion.popoverClose) {
                         viewsOpen = next
                         weatherDrawerOpen = false
                         cloudPickerOpen = false
@@ -252,7 +252,7 @@ struct GameTopBar: View {
             }
             .padding(.horizontal, 4)
             .frame(height: h)
-            .glass(Capsule())
+            .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
             .fixedSize(horizontal: true, vertical: false)
             .layoutPriority(3)
         }
@@ -325,8 +325,8 @@ struct GameTopDateCapsule: View {
         }
         .padding(.horizontal, cramped ? 8 : 11)
         .frame(height: height)
-        .glass(Capsule())
-        .animation(Motion.panel, value: clock.warCount > 0)
+        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+        .animation(GiltMotion.cardOpen, value: clock.warCount > 0)
     }
 }
 
@@ -541,11 +541,11 @@ struct GameEventControlPill: View {
             }
             .padding(.horizontal, 8.5)
             .frame(height: 28)
-            .background(Theme.paperLight.opacity(0.95), in: Capsule())
-            .overlay(Capsule().strokeBorder(dotColor.opacity(0.36), lineWidth: 0.75))
-            .contentShape(Capsule())
+            .background(GiltTokens.Palette.surfaceRaised.opacity(0.95), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(dotColor.opacity(0.42), lineWidth: 0.75))
+            .contentShape(Rectangle())
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(.giltStandard)
     }
 }
 
@@ -612,12 +612,11 @@ struct GameOnlineSignalPill: View {
             }
             .padding(.horizontal, 9)
             .frame(height: 28)
-            .background(Theme.paperLight.opacity(0.95), in: Capsule())
-            .overlay(Capsule().strokeBorder(sig.color.opacity(0.38), lineWidth: 0.75))
-            .overlay(Capsule().inset(by: 2).strokeBorder(Theme.hairline, lineWidth: 0.45))
-            .contentShape(Capsule())
+            .background(GiltTokens.Palette.surfaceRaised.opacity(0.95), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(sig.color.opacity(0.42), lineWidth: 0.75))
+            .contentShape(Rectangle())
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(.giltStandard)
         .sheet(isPresented: $routeSheetOpen) {
             ComputeRouteSheet(model: model, say: say, onClose: { routeSheetOpen = false })
                 .presentationDetents([.medium, .fraction(0.82)])
@@ -690,7 +689,7 @@ struct ComputeRouteSheet: View {
                                 .frame(width: 44, height: 44)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltSubtle)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)

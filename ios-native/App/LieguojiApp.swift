@@ -49,7 +49,7 @@ import LieguojiCore
     }
 }
 
-/// 轻量化 120Hz 墨滴金环昼夜切换涟漪（零离屏模糊与截图开销，兼容无障碍降动效）。
+/// 轻量化 120Hz 墨滴破屏昼夜切换涟漪（激活 `InkSpreadShape` + `ink-drop-circular-theme-flip` 平滑扩张，零离屏模糊）。
 private struct AppearanceInkRippleOverlay: View {
     let triggerKey: String
     @State private var active = false
@@ -61,19 +61,23 @@ private struct AppearanceInkRippleOverlay: View {
         Group {
             if active {
                 GeometryReader { geo in
-                    let maxDiameter = hypot(geo.size.width, geo.size.height) * 1.35
-                    let d = max(24, maxDiameter * progress)
-                    let fade = max(0, 1.0 - progress)
+                    let maxDiameter = hypot(geo.size.width, geo.size.height) * 1.38
+                    let p = min(1.0, max(0.0, progress))
+                    let smooth = p * p * (3.0 - 2.0 * p)
+                    let grow = min(1.0, p * (0.55 + 0.45 * smooth))
+                    let d = max(28, maxDiameter * grow)
+                    let fade = max(0, 1.0 - p)
                     ZStack {
-                        Theme.paper
-                            .opacity(fade * 0.24)
+                        GiltTokens.Palette.bar
+                            .opacity(fade * 0.28)
+                            .clipShape(InkSpreadShape(progress: grow))
                             .ignoresSafeArea()
-                        Circle()
-                            .strokeBorder(Theme.goldRim.opacity(fade * 0.78), lineWidth: 1.4)
+                        InkSpreadShape(progress: grow)
+                            .stroke(GiltTokens.Palette.gold.opacity(fade * 0.85), lineWidth: 1.4)
                             .frame(width: d, height: d)
                         Circle()
-                            .strokeBorder(Theme.teal.opacity(fade * 0.42), lineWidth: 0.9)
-                            .frame(width: d * 0.86, height: d * 0.86)
+                            .strokeBorder(GiltTokens.Palette.teal.opacity(fade * 0.46), lineWidth: 0.9)
+                            .frame(width: d * 0.84, height: d * 0.84)
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
                 }
@@ -82,16 +86,17 @@ private struct AppearanceInkRippleOverlay: View {
             }
         }
         .onChange(of: triggerKey) { _, _ in
+            GiltHaptics.shared.detent()
             guard !reduceMotion else { return }
             rippleGen &+= 1
             let gen = rippleGen
             progress = 0
             active = true
-            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.48)) {
+            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.50)) {
                 progress = 1.0
             }
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 500_000_000)
+                try? await Task.sleep(nanoseconds: 520_000_000)
                 if rippleGen == gen { active = false }
             }
         }
@@ -249,7 +254,7 @@ struct RootView: View {
                                 .frame(maxWidth: .infinity)
                                 .frame(minHeight: 44)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltStandard)
                     } else {
                         SealButton(title: "知道了") {
                             model.failure = nil
@@ -394,39 +399,33 @@ struct CircleIcon: View {
     }
 }
 
-/// 卡片内统一的圆形轻关闭按钮（视觉 28×28pt 正圆、触控区严格满足 Apple HIG 44×44pt）。
+/// 卡片内统一的典籍方润关闭按钮（4pt 细金框、触控区严格满足 Apple HIG 44×44pt，带弹簧回弹与轻触觉）。
 struct CardCloseButton: View {
     let action: () -> Void
     var body: some View {
         Button {
-            GameFeel.shared.tap()
             action()
         } label: {
-            InkIcon(glyph: .close, size: 11.5, weight: 1.85)
-                .foregroundStyle(Theme.ink)
-                .frame(width: 28, height: 28)
-                .background(Theme.folioSurface, in: Circle())
-                .overlay(Circle().strokeBorder(Theme.goldRim.opacity(0.85), lineWidth: 0.85))
-                .frame(width: 44, height: 44)
+            PhosphorIcon(glyph: .close, size: 12.5, weight: .light)
+                .foregroundStyle(GiltTokens.Palette.ink)
+                .frame(width: 30, height: 30)
+                .background(GiltTokens.Palette.canvas, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
+                        .strokeBorder(GiltTokens.Palette.gold.opacity(0.88), lineWidth: GiltTokens.Space.hairline)
+                )
+                .frame(width: GiltTokens.Space.minTouch, height: GiltTokens.Space.minTouch)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(.giltSubtle)
         .accessibilityLabel("关闭")
     }
 }
 
-/// 顶栏圆钮的按下反馈：利落下沉、淡墨晕圈外扩，松手回弹。
+/// 顶栏微钮按压反馈（代理至 `GiltSpringButtonStyle(.subtle)`，统一弹簧与触觉手感）。
 struct InkPressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.91 : 1)
-            .overlay {
-                Circle().fill(Theme.teal.opacity(configuration.isPressed ? 0.14 : 0))
-                    .scaleEffect(configuration.isPressed ? 1.04 : 0.6)
-                    .allowsHitTesting(false)
-            }
-            .animation(reduceMotion ? nil : (configuration.isPressed ? .easeOut(duration: 0.14) : Motion.tap), value: configuration.isPressed)
+        GiltSpringButtonStyle(variant: .subtle).makeBody(configuration: configuration)
     }
 }
 
@@ -583,56 +582,21 @@ struct SheetGrabber: View {
     }
 }
 
-/// UI 2.0 统一典藏页头（与 `MemorialHeader` 100% 视觉对齐，含侧栏关闭钮、朱砂篆印与朱墨双收口底线）。
+/// Gilt Frontispiece 统一典籍页头（委托 `GiltNavBar`，彻底消除旧版左盾右印双标叠压割裂）。
 struct SheetHeader: View {
     let title: String
     var subtitle: String?
     var color: Color?
     var seal: String = "阅"
     var showGrabber = true
-    @Environment(\.inSidePanel) private var inSidePanel
-    @Environment(\.hasBackBar) private var hasBackBar
-    @Environment(\.sidePanelClose) private var sidePanelClose
     var body: some View {
-        let grabberVisible = showGrabber && !inSidePanel && !hasBackBar
-        VStack(spacing: 0) {
-            if grabberVisible { SheetGrabber() }
-            HStack(alignment: .center, spacing: 12) {
-                if let color {
-                    Rectangle()
-                        .fill(color)
-                        .frame(width: 2.5, height: inSidePanel ? 32 : 36)
-                } else {
-                    FrontispieceShieldEmblem(width: 22, height: 30, mini: true)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                        .font(Theme.serif(inSidePanel ? 21.5 : 23.5))
-                        .foregroundStyle(Theme.ink)
-                        .tracking(1.6)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.74)
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(Theme.sans(12.5))
-                            .foregroundStyle(Theme.ink2)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-                    }
-                }
-                Spacer(minLength: 8)
-                SealFace(text: seal, size: inSidePanel ? 28 : 30, color: Theme.goldRim, filled: false)
-                if inSidePanel, !hasBackBar, let close = sidePanelClose {
-                    CardCloseButton(action: close)
-                }
-            }
-            .padding(.horizontal, Theme.Layout.sectionInset)
-            .padding(.top, grabberVisible ? 8 : 14)
-            .padding(.bottom, 13)
-            Rectangle()
-                .fill(Theme.hairline)
-                .frame(height: 0.9)
-        }
+        GiltNavBar(
+            title: title,
+            subtitle: subtitle,
+            accentBar: color,
+            showEmblem: color == nil,
+            showGrabber: showGrabber
+        )
     }
 }
 
@@ -646,7 +610,7 @@ struct ViewBoundary: View {
     var body: some View { build() }
 }
 
-/// UI 2.0 精装宣纸册页容器（全站统一 L2 景深卡片：高纯亮宣面 + 柔润暖墨细框 + 克制环境投影，零双轨割裂）。
+/// Gilt Frontispiece 精装书页分组容器（4pt 典籍方润圆角 + 1pt 发丝边，零嵌套阴影）。
 /// 非泛型设计：同时切断内页向父视图传播的巨型 `ModifiedContent` 泛型类型膨胀。
 struct Group2: View {
     private let showTopRule: Bool
@@ -658,13 +622,13 @@ struct Group2: View {
         self.content = AnyView(content())
     }
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerNote, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
         VStack(spacing: 0) {
             content
         }
-        .background(Theme.folioSurface, in: shape)
+        .background(GiltTokens.Palette.canvas, in: shape)
         .overlay(
-            shape.strokeBorder(Theme.hairline, lineWidth: 0.9)
+            shape.strokeBorder(GiltTokens.Palette.hairline, lineWidth: GiltTokens.Space.hairline)
                 .allowsHitTesting(false)
         )
     }

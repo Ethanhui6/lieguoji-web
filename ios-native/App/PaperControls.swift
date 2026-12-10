@@ -55,49 +55,51 @@ struct ChipPicker<T: Hashable>: View {
     private func pillChip(_ item: (T, String)) -> some View {
         let on = item.0 == selection
         return Button {
-            GameFeel.shared.tap()
-            withAnimation(Motion.tap) { selection = item.0 }
+            withAnimation(GiltMotion.segmentSlide) { selection = item.0 }
         } label: {
             Text(item.1)
-                .font(Theme.sans(13.2))
+                .font(GiltTokens.Typography.sans(13.2))
                 .tracking(0.4)
-                .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
+                .foregroundStyle(on ? GiltTokens.Palette.tealInk : GiltTokens.Palette.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
                 .padding(.vertical, 6)
                 .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity)
+                .frame(minHeight: 36)
                 .background {
                     if on {
-                        RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                            .fill(Theme.folioSurface)
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.85))
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                            .fill(GiltTokens.Palette.canvas)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                    .strokeBorder(GiltTokens.Palette.gold, lineWidth: 0.9)
+                            )
                             .matchedGeometryEffect(id: "chip-pill", in: pill)
                     }
                 }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
     }
     private func chip(_ item: (T, String), segmented: Bool) -> some View {
         let on = item.0 == selection
         return Button {
-            GameFeel.shared.tap()
-            withAnimation(Motion.tap) { selection = item.0 }
+            withAnimation(GiltMotion.segmentSlide) { selection = item.0 }
         } label: {
             VStack(spacing: 8) {
                 Text(item.1)
-                    .font(Theme.serif(15))
+                    .font(GiltTokens.Typography.serif(15))
                     .tracking(0.8)
-                    .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
+                    .foregroundStyle(on ? GiltTokens.Palette.tealInk : GiltTokens.Palette.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
                 ZStack {
-                    Color.clear.frame(height: 2.0)
+                    Color.clear.frame(height: GiltTokens.Space.ruleAccent)
                     if on {
                         Rectangle()
-                            .fill(Theme.teal)
-                            .frame(height: 2.0)
+                            .fill(GiltTokens.Palette.teal)
+                            .frame(height: GiltTokens.Space.ruleAccent)
                             .matchedGeometryEffect(id: "chip-underline", in: pill)
                     }
                 }
@@ -105,9 +107,10 @@ struct ChipPicker<T: Hashable>: View {
             .padding(.top, 8)
             .padding(.horizontal, segmented ? 4 : 2)
             .frame(maxWidth: segmented ? .infinity : nil)
+            .frame(minHeight: GiltTokens.Space.minTouch)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
     }
 }
 
@@ -128,9 +131,10 @@ struct PaperStepper: View {
                 }
                 Spacer()
                 stepButton("minus", -1)
-                EditorialValueText(unit.isEmpty ? "\(value)" : "\(value)\(unit)", size: 17, color: Theme.ink)
+                EditorialValueText(unit.isEmpty ? "\(value)" : "\(value)\(unit)", size: 17, color: GiltTokens.Palette.ink)
                     .frame(minWidth: 64)
-                    .contentTransition(.numericText()).animation(Motion.tap, value: value)
+                    .contentTransition(.numericText(value: Double(value)))
+                    .animation(GiltMotion.stepperRoll, value: value)
                 stepButton("plus", 1)
             }
             // The bare track for big moves: the title and the value are already on the line above.
@@ -162,38 +166,51 @@ struct PaperStepper: View {
     @State private var repeatTask: Task<Void, Never>?
     private func change(_ delta: Int) {
         let next = min(range.upperBound, max(range.lowerBound, value + delta))
-        if next != value { value = next; GameFeel.shared.tap() }
+        if next != value {
+            withAnimation(GiltMotion.stepperRoll) { value = next }
+            GiltHaptics.shared.selection()
+        } else {
+            GiltHaptics.shared.confirmRigid()
+        }
     }
 }
 
-/// A paper switch (replaces the system toggle).
+/// Gilt Frontispiece 典籍方润开关（彻底淘汰老式大圆胶囊与厚阴影，采用 6pt 细槽 + 4pt 素白滑块 + 弹簧回弹与刻度触觉）。
 struct PaperSwitch: View {
     let title: String
     @Binding var on: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         Button {
-            GameFeel.shared.tap()
-            withAnimation(Motion.tap) { on.toggle() }
+            withAnimation(reduceMotion ? GiltMotion.fade : GiltMotion.segmentSlide) { on.toggle() }
         } label: {
             HStack(spacing: 10) {
                 Glyph.icon(title, size: 15, fallback: .settings)
-                Text(title).font(Theme.section).foregroundStyle(Theme.ink)
+                Text(title).font(GiltTokens.Typography.body).foregroundStyle(GiltTokens.Palette.ink)
                 Spacer()
                 ZStack(alignment: on ? .trailing : .leading) {
-                    Capsule()
-                        .fill(on ? Theme.teal : Theme.wash)
-                        .overlay(Capsule().stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.9))
-                        .frame(width: 50, height: 30)
-                    Circle()
-                        .fill(Theme.folioSurface)
-                        .frame(width: 24, height: 24)
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                        .fill(on ? GiltTokens.Palette.teal : GiltTokens.Palette.bar)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                                .strokeBorder(on ? GiltTokens.Palette.teal : GiltTokens.Palette.border, lineWidth: GiltTokens.Space.hairline)
+                        )
+                        .frame(width: 48, height: 28)
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                        .fill(GiltTokens.Palette.canvas)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                .strokeBorder(on ? Color.clear : GiltTokens.Palette.gold.opacity(0.65), lineWidth: 0.7)
+                        )
+                        .frame(width: 22, height: 22)
                         .padding(3)
-                        .shadow(color: Theme.shadowSoft, radius: 2, y: 1)
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())
+            .padding(.horizontal, 16)
+            .frame(minHeight: GiltTokens.Space.minTouch)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
     }
 }
 

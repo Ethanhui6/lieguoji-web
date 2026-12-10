@@ -874,7 +874,7 @@ private struct HistoricalScenarioCard: View {
                             .foregroundStyle(Theme.ink)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
-                            .background(Theme.paperLight.opacity(0.92), in: Capsule())
+                            .background(Theme.paperLight.opacity(0.92), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                     }
                     Spacer(minLength: 4)
                     if !scenario.openingWars.isEmpty {
@@ -889,7 +889,7 @@ private struct HistoricalScenarioCard: View {
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(Theme.ink.opacity(0.76), in: Capsule())
+                        .background(Theme.ink.opacity(0.80), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                         .fixedSize(horizontal: true, vertical: false)
                     }
                 }
@@ -898,17 +898,16 @@ private struct HistoricalScenarioCard: View {
             .overlay(alignment: .topLeading) {
                 HStack(spacing: 5) {
                     Button {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.panel) { frameTier = (frameTier + 1) % 3 }
+                        withAnimation(GiltMotion.cardOpen) { frameTier = (frameTier + 1) % 3 }
                     } label: {
                         Text(frameToggleTitle)
                             .font(Theme.caption)
                             .foregroundStyle(Theme.ink)
                             .padding(.horizontal, 9).frame(height: 28)
-                            .background(Theme.paperLight.opacity(0.94), in: Capsule())
-                            .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.65))
+                            .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
                     }
-                    .buttonStyle(PressStyle())
+                    .buttonStyle(.giltStandard)
 
                     Button {
                         GameFeel.shared.tap()
@@ -944,8 +943,8 @@ private struct HistoricalScenarioCard: View {
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
-                .background(Theme.paperLight.opacity(0.94), in: Capsule())
-                .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.65))
+                .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.65))
                 .padding(10)
             }
             .sheet(isPresented: $showFullMapPreview) {
@@ -992,7 +991,7 @@ private struct HistoricalScenarioCard: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.giltRow)
 
                 // 核心规模与格局标签条（v10.0.0：开放式地理密度细分，不再把真实历史剧本写死为固定州数）
                 HStack(spacing: 6) {
@@ -1007,7 +1006,7 @@ private struct HistoricalScenarioCard: View {
                             .font(Theme.caption)
                             .foregroundStyle(Theme.tealInk)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltSubtle)
                 }
 
                 if !scenario.description.isEmpty {
@@ -1344,7 +1343,7 @@ struct PlayerWorkshopBrowserView: View {
                         } label: {
                             PhosphorIcon(glyph: .close, size: 12, weight: .light).foregroundStyle(Theme.ink2)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltSubtle)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -1378,13 +1377,13 @@ struct PlayerWorkshopBrowserView: View {
                         } label: {
                             Text(pill.title)
                                 .font(Theme.label)
-                                .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                 .padding(.horizontal, 12)
                                 .frame(height: 30)
-                                .background(on ? Theme.seal : Theme.wash.opacity(0.58), in: Capsule())
-                                .overlay(Capsule().stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
+                                .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: on ? 0.95 : 0.7))
                         }
-                        .buttonStyle(PressStyle())
+                        .buttonStyle(.giltStandard)
                     }
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
@@ -1400,7 +1399,7 @@ struct PlayerWorkshopBrowserView: View {
                     Button { statusBanner = nil } label: {
                         PhosphorIcon(glyph: .close, size: 11, weight: .light).foregroundStyle(Theme.ink2)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltSubtle)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
@@ -2031,12 +2030,12 @@ struct HistoricalScenarioPublishSheet: View {
                                             .foregroundStyle(atWar ? Theme.onAccent : Theme.ink2)
                                             .padding(.horizontal, 9)
                                             .padding(.vertical, 3)
-                                            .background(atWar ? Theme.seal : Theme.wash.opacity(0.6), in: Capsule())
+                                            .background(atWar ? Theme.seal : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                                     }
                                     .frame(minHeight: 38)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.giltRow)
                                 if idx < min(pairs.count, 18) - 1 { Divider2() }
                             }
                         }
@@ -2078,11 +2077,11 @@ struct HistoricalScenarioPublishSheet: View {
                     Button(action: onDismiss) {
                         Text("返回继续绘制")
                             .font(Theme.label)
-                            .foregroundStyle(Theme.ink2)
+                            .foregroundStyle(Theme.tealInk)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 36)
+                            .frame(height: 44)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltSubtle)
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
                 .padding(.top, 4)
@@ -2147,7 +2146,7 @@ struct HistoricalScenarioPublishSheet: View {
                 .padding(.vertical, 11)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.giltRow)
 
             if isOpen {
                 Divider2()
@@ -2219,7 +2218,7 @@ struct HistoricalScenarioPublishSheet: View {
                                             .frame(width: 22, height: 22)
                                             .overlay(Circle().stroke(on ? Theme.ink : Color.clear, lineWidth: 2))
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.giltStandard)
                                 }
                             }
                         }
@@ -2236,7 +2235,7 @@ struct HistoricalScenarioPublishSheet: View {
                                 Text("移除此国").font(Theme.caption).foregroundStyle(Theme.seal)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltSubtle)
                     }
                 }
                 .padding(14)

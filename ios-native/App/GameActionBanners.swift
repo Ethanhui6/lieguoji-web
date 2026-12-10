@@ -20,11 +20,11 @@ struct GameWeatherOverflowBar: View {
 
     private func weatherMeta(_ kind: String) -> (label: String, color: Color) {
         switch kind {
-        case "snow": return ("暴雪", Color(red: 0.22, green: 0.44, blue: 0.68))
-        case "drought", "famine": return ("大旱", Color(red: 0.78, green: 0.42, blue: 0.10))
-        case "flood": return ("洪涝", Color(red: 0.16, green: 0.42, blue: 0.58))
-        case "plague": return ("大疫", Color(red: 0.42, green: 0.48, blue: 0.18))
-        default: return ("丰年", Color(red: 0.74, green: 0.54, blue: 0.10))
+        case "snow": return ("暴雪", GiltTokens.Palette.tealInk)
+        case "drought", "famine": return ("大旱", GiltTokens.Palette.cinnabar)
+        case "flood": return ("洪涝", GiltTokens.Palette.tealInk)
+        case "plague": return ("大疫", GiltTokens.Palette.cinnabar)
+        default: return ("丰年", GiltTokens.Palette.goldDeep)
         }
     }
 
@@ -55,12 +55,11 @@ struct GameWeatherOverflowBar: View {
                         }
                     }
                     .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 9).frame(height: 26)
-                    .background(Theme.paper2.opacity(0.92), in: Capsule())
-                    .overlay(Capsule().stroke(meta.color.opacity(0.35), lineWidth: 0.75))
-                    .shadow(color: Theme.ink.opacity(0.10), radius: 4, y: 1.5)
+                    .padding(.horizontal, 9).frame(height: 30)
+                    .background(GiltTokens.Palette.hudSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(meta.color.opacity(0.42), lineWidth: 0.8))
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(.giltStandard)
 
                 if weatherDrawerOpen && sorted.count > 1 {
                     VStack(alignment: .leading, spacing: 4) {
@@ -68,28 +67,28 @@ struct GameWeatherOverflowBar: View {
                             let zm = weatherMeta(z.kind)
                             let pname = model.map.flatMap { $0.meta.provinces.indices.contains(z.province) ? $0.meta.provinces[z.province].name : nil } ?? "州郡"
                             Button {
-                                GameFeel.shared.tap()
-                                withAnimation(Motion.tap) { weatherDrawerOpen = false }
+                                withAnimation(GiltMotion.popoverClose) { weatherDrawerOpen = false }
                                 controller.fly(to: z.province)
                                 say("\(pname)正逢\(zm.label)")
                             } label: {
                                 HStack(spacing: 7) {
-                                    Circle().fill(zm.color).frame(width: 6.5, height: 6.5)
-                                    Text(pname).font(Theme.kai(12.5)).foregroundStyle(Theme.ink)
+                                    Circle().fill(zm.color).frame(width: 6, height: 6)
+                                    Text(pname).font(GiltTokens.Typography.kai(12.5)).foregroundStyle(GiltTokens.Palette.ink)
                                     Spacer(minLength: 10)
-                                    Text(zm.label).font(Theme.kai(11)).foregroundStyle(zm.color)
-                                    InkIcon(glyph: .locate, size: 11, weight: 1.7).foregroundStyle(Theme.ink2)
+                                    Text(zm.label).font(GiltTokens.Typography.kai(11)).foregroundStyle(zm.color)
+                                    PhosphorIcon(glyph: .locate, size: 12, weight: .light).foregroundStyle(GiltTokens.Palette.tealInk)
                                 }
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                .background(zm.color.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(GiltTokens.Palette.canvas.opacity(0.78), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(GiltTokens.Palette.hairline, lineWidth: 0.7))
                             }
-                            .buttonStyle(PressStyle())
+                            .buttonStyle(.giltRow)
                         }
                     }
                     .frame(maxWidth: 214)
                     .padding(7)
-                    .glass(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .transition(.scale(scale: 0.92, anchor: .topLeading).combined(with: .opacity))
+                    .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+                    .transition(GiltTransitions.popover(anchor: .topLeading))
                 }
             }
             .animation(GameView.hudSpring, value: weatherDrawerOpen)
@@ -156,9 +155,10 @@ struct GameMarchBanner: View {
                 controller.marchingArmy = nil
                 model.refreshArmies()
             }
-            .font(Theme.kai(13.5)).foregroundStyle(Theme.tealInk).fixedSize()
+            .font(GiltTokens.Typography.kai(13.5)).foregroundStyle(GiltTokens.Palette.tealInk).fixedSize()
+            .buttonStyle(.giltStandard)
         }
-        .padding(.horizontal, 14).frame(height: barHeight).glass(Capsule())
+        .padding(.horizontal, 14).frame(height: barHeight).glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
     }
 }
 
@@ -168,15 +168,16 @@ struct GameFleetBanner: View {
     let barHeight: CGFloat
     var body: some View {
         HStack(spacing: 8) {
-            InkIcon(glyph: .anchor, size: 15, weight: 1.65).foregroundStyle(Theme.tealInk)
-            Text("舰队：点选目标海港").font(Theme.kai(13.5)).foregroundStyle(Theme.ink).lineLimit(1)
+            InkIcon(glyph: .anchor, size: 15, weight: 1.65).foregroundStyle(GiltTokens.Palette.tealInk)
+            Text("舰队：点选目标海港").font(GiltTokens.Typography.kai(13.5)).foregroundStyle(GiltTokens.Palette.ink).lineLimit(1)
             Button("取消") {
                 controller.marchingFleet = nil
                 model.refreshArmies()
             }
-            .font(Theme.kai(13.5)).foregroundStyle(Theme.tealInk).fixedSize()
+            .font(GiltTokens.Typography.kai(13.5)).foregroundStyle(GiltTokens.Palette.tealInk).fixedSize()
+            .buttonStyle(.giltStandard)
         }
-        .padding(.horizontal, 14).frame(height: barHeight).glass(Capsule())
+        .padding(.horizontal, 14).frame(height: barHeight).glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
     }
 }
 
@@ -216,7 +217,7 @@ struct GamePaintBanner: View {
                 .frame(maxWidth: 260)
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 8).glass(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.horizontal, 14).padding(.vertical, 8).glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
     }
 }
 
@@ -226,8 +227,8 @@ struct GamePickPromptBanner: View {
     let barHeight: CGFloat
     var body: some View {
         HStack(spacing: 10) {
-            InkIcon(glyph: .locate, size: 15, weight: 1.8).foregroundStyle(Theme.seal)
-            Text(prompt).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.72)
+            InkIcon(glyph: .locate, size: 15, weight: 1.8).foregroundStyle(GiltTokens.Palette.tealInk)
+            Text(prompt).font(GiltTokens.Typography.body).foregroundStyle(GiltTokens.Palette.ink).lineLimit(1).minimumScaleFactor(0.72)
             Button("取消") {
                 controller.pickPrompt = nil
                 controller.onPick = nil
@@ -237,9 +238,10 @@ struct GamePickPromptBanner: View {
                     controller.onTerrainStrokeEnd = nil
                 }
             }
-            .font(Theme.body).foregroundStyle(Theme.seal)
+            .font(GiltTokens.Typography.body).foregroundStyle(GiltTokens.Palette.tealInk)
+            .buttonStyle(.giltStandard)
         }
-        .padding(.horizontal, 14).frame(height: barHeight).glass(Capsule())
+        .padding(.horizontal, 14).frame(height: barHeight).glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
     }
 }
 
@@ -276,16 +278,16 @@ struct GameSquadQuickStrip: View {
                         }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 4)
-                        .background(Theme.paperLight, in: Capsule())
-                        .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.7))
+                        .background(GiltTokens.Palette.canvas, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(GiltTokens.Palette.hairline, lineWidth: 0.7))
                     }
-                    .buttonStyle(PressStyle())
+                    .buttonStyle(.giltStandard)
                 }
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .glass(Capsule())
+        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
     }
 }
 
@@ -315,35 +317,44 @@ struct GameRtsBanner: View {
                     if total > 0 { say("已全选本国全部 \(total) 支主力军团，点击州郡即刻协同进军") }
                 }
                 .font(Theme.kai(12.5)).foregroundStyle(Theme.ink).fixedSize()
-                HStack(spacing: 0) {
+                HStack(spacing: 2) {
                     ForEach([false, true], id: \.self) { defend in
-                        Button { withAnimation(Motion.tap) { rtsDefend = defend } } label: {
+                        Button { withAnimation(GiltMotion.segmentSlide) { rtsDefend = defend } } label: {
                             Text(defend ? "防御" : "进攻")
-                                .font(Theme.caption)
-                                .foregroundStyle(rtsDefend == defend ? Theme.paper2 : Theme.ink)
+                                .font(GiltTokens.Typography.meta)
+                                .foregroundStyle(rtsDefend == defend ? (defend ? GiltTokens.Palette.tealInk : GiltTokens.Palette.onAccent) : GiltTokens.Palette.secondary)
                                 .padding(.horizontal, 7).padding(.vertical, 3.5)
-                                .background(rtsDefend == defend ? Theme.seal : Color.clear, in: Capsule())
+                                .background(
+                                    rtsDefend == defend ? (defend ? GiltTokens.Palette.mark : GiltTokens.Palette.cinnabar) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltStandard)
                     }
                 }
-                .background(Theme.wash, in: Capsule())
+                .padding(2)
+                .background(GiltTokens.Palette.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
                 Button {
-                    GameFeel.shared.tap()
-                    withAnimation(Motion.tap) {
+                    withAnimation(GiltMotion.segmentSlide) {
                         controller.rtsChainMode.toggle()
                     }
                     say(controller.rtsChainMode ? "途经链模式已开：连续点选州郡编排多段迂回路线" : "已切回单点直达行军")
                 } label: {
                     Text("途经")
-                        .font(Theme.caption)
-                        .foregroundStyle(controller.rtsChainMode ? Theme.paper2 : Theme.ink)
+                        .font(GiltTokens.Typography.meta)
+                        .foregroundStyle(controller.rtsChainMode ? GiltTokens.Palette.tealInk : GiltTokens.Palette.ink)
                         .padding(.horizontal, 7).padding(.vertical, 3.5)
-                        .background(controller.rtsChainMode ? Theme.gold : Theme.wash, in: Capsule())
+                        .background(
+                            controller.rtsChainMode ? GiltTokens.Palette.mark : GiltTokens.Palette.wash,
+                            in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                .strokeBorder(controller.rtsChainMode ? GiltTokens.Palette.gold : Color.clear, lineWidth: 0.75)
+                        )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.giltStandard)
                 Button("前线") {
-                    GameFeel.shared.tap()
                     let armies = controller.groupArmies, defend = rtsDefend
                     Task {
                         let out = await model.rtsFrontline(armies: armies, defend: defend)
@@ -352,17 +363,19 @@ struct GameRtsBanner: View {
                         model.refreshArmies()
                     }
                 }
-                .font(Theme.kai(12.5)).foregroundStyle(Theme.seal).fixedSize()
+                .font(GiltTokens.Typography.kai(12.5)).foregroundStyle(GiltTokens.Palette.cinnabar).fixedSize()
+                .buttonStyle(.giltStandard)
                 Button("取消") {
                     controller.clearGroupSelection()
                     controller.route = []
                     model.refreshArmies()
                 }
-                .font(Theme.kai(12.5)).foregroundStyle(Theme.seal).fixedSize()
+                .font(GiltTokens.Typography.kai(12.5)).foregroundStyle(GiltTokens.Palette.tealInk).fixedSize()
+                .buttonStyle(.giltStandard)
             }
             .padding(.horizontal, 12)
             .frame(height: barHeight)
-            .glass(Capsule())
+            .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
 
             // v34.0.0 阶段 E2：钢铁雄心级编组与战区辅助条（点空槽建组 · 点已有槽秒切并飞镜 · 长按覆写/清空）
             HStack(spacing: 6) {
@@ -427,7 +440,7 @@ struct GameRtsBanner: View {
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 5)
-            .glass(Capsule())
+            .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
         }
     }
 }
@@ -494,13 +507,13 @@ struct GameCleanMapChip: View {
                         InkIcon(glyph: .eye, size: 13.5, weight: 1.65).foregroundStyle(Theme.tealInk)
                         Text("展开").font(Theme.kai(12)).foregroundStyle(Theme.ink)
                     }
-                    .padding(.horizontal, 11).frame(height: 32)
-                    .glass(Capsule())
+                    .padding(.horizontal, 11).frame(height: 34)
+                    .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(.giltStandard)
                 .padding(.trailing, 12)
                 .padding(.top, landscape ? 4 : 6)
-                .transition(.scale(scale: 0.88, anchor: .topTrailing).combined(with: .opacity))
+                .transition(GiltTransitions.popover(anchor: .topTrailing))
             }
         }
         .animation(GameView.hudSpring, value: visible)
@@ -556,16 +569,17 @@ struct GameTransportPill: View {
                 }
                 .frame(width: landscape ? 38 : 44, height: sealSize)
                 .background(
-                    isUltra ? Theme.ink : (clock.speed > 1 ? Theme.tealWash : Color.clear),
-                    in: Capsule()
+                    isUltra ? GiltTokens.Palette.ink : (clock.speed > 1 ? GiltTokens.Palette.tealWash : Color.clear),
+                    in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
                 )
                 .overlay(
-                    Capsule().strokeBorder(isUltra ? Theme.goldRim.opacity(0.7) : Color.clear, lineWidth: 0.8)
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                        .strokeBorder(isUltra ? GiltTokens.Palette.gold.opacity(0.75) : Color.clear, lineWidth: 0.8)
                 )
-                .contentShape(Capsule())
-                .animation(Motion.tap, value: clock.speed)
+                .contentShape(Rectangle())
+                .animation(GiltMotion.stepperRoll, value: clock.speed)
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(.giltStandard)
             .contextMenu {
                 ForEach(Self.speedSteps, id: \.self) { step in
                     Button {

@@ -594,29 +594,28 @@ struct WorldArchiveSheet: View {
                     let on = (layoutMode == m)
                     Button {
                         guard !on else { return }
-                        GameFeel.shared.tap()
-                        withAnimation(reduceMotion ? nil : Motion.metadataSpring) {
+                        withAnimation(reduceMotion ? nil : GiltMotion.segmentSlide) {
                             layoutMode = m
                         }
                     } label: {
                         Text(m.rawValue)
                             .font(Theme.sans(11))
-                            .foregroundStyle(on ? Theme.seal : Theme.ink2)
+                            .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                             .padding(.horizontal, 9)
                             .frame(height: 26)
                             .background {
                                 if on {
-                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                        .fill(Theme.paperLight)
+                                    RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                        .fill(Theme.mark)
                                         .overlay(
-                                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                                .strokeBorder(Theme.seal.opacity(0.45), lineWidth: 0.7)
+                                            RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                                .strokeBorder(Theme.goldRim, lineWidth: 0.85)
                                         )
                                         .matchedGeometryEffect(id: "archive-layout-pill", in: archiveNS)
                                 }
                             }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltStandard)
                 }
             }
             .padding(2.5)
@@ -628,7 +627,12 @@ struct WorldArchiveSheet: View {
     private func localGridCard(_ w: ArchivedWorld) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                SealFace(text: "卷", size: 20, color: Theme.seal, filled: false)
+                Text("卷")
+                    .font(Theme.serif(11))
+                    .foregroundStyle(Theme.goldDeep)
+                    .frame(width: 20, height: 20)
+                    .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.goldRim, lineWidth: 0.85))
                 Text(w.title)
                     .font(Theme.serif(14.5))
                     .foregroundStyle(Theme.ink)
@@ -695,7 +699,12 @@ struct WorldArchiveSheet: View {
     private func cloudGridCard(_ c: CloudSaveCard) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                SealFace(text: "云", size: 20, color: Theme.jade, filled: false)
+                Text("云")
+                    .font(Theme.serif(11))
+                    .foregroundStyle(Theme.tealInk)
+                    .frame(width: 20, height: 20)
+                    .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.goldRim, lineWidth: 0.85))
                 Text(c.title)
                     .font(Theme.serif(14))
                     .foregroundStyle(Theme.ink)
@@ -789,62 +798,76 @@ struct WorldArchiveSheet: View {
     }
 
     private func localRow(_ w: ArchivedWorld) -> some View {
-        HStack(spacing: 12) {
-            Rectangle().fill(Theme.seal).frame(width: 2.5, height: 36)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(w.title).font(Theme.serif(16)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.74)
-                Text(subtitle(w)).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.74).monospacedDigit()
+        GiltSwipeRow(
+            actionTitle: "焚毁",
+            actionGlyph: .trash,
+            destructive: true,
+            onAction: { burning = w }
+        ) {
+            HStack(spacing: 12) {
+                Rectangle().fill(Theme.goldRim).frame(width: 2.5, height: 36)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(w.title).font(Theme.serif(16)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.74)
+                    Text(subtitle(w)).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.74).monospacedDigit()
+                }
+                Spacer(minLength: 8)
+                Button { burning = w } label: {
+                    PhosphorIcon(glyph: .trash, size: 15, weight: .light)
+                        .foregroundStyle(Theme.ink2)
+                        .frame(width: 34, height: 34)
+                        .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                }
+                .buttonStyle(.giltSubtle)
+                EditorialTactileButton(title: "展卷", solid: true, compact: true) { open(w) }
             }
-            Spacer(minLength: 8)
-            Button { burning = w } label: {
-                PhosphorIcon(glyph: .trash, size: 15, weight: .light)
-                    .foregroundStyle(Theme.ink2)
-                    .frame(width: 34, height: 34)
-                    .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-            .buttonStyle(PressStyle())
-            EditorialTactileButton(title: "展卷", solid: true, compact: true) { open(w) }
+            .padding(.horizontal, 4).padding(.vertical, 12)
         }
-        .padding(.horizontal, 4).padding(.vertical, 12)
     }
 
     private func cloudRow(_ c: CloudSaveCard) -> some View {
-        HStack(spacing: 10) {
-            Rectangle().fill(Theme.jade).frame(width: 2.5, height: 38)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(c.title).font(Theme.serif(15.5)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.74)
-                    Text(c.sizeText).font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
-                }
-                Text(cloudSubtitle(c)).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.72).monospacedDigit()
-            }
-            Spacer(minLength: 6)
-            Button { deletingCloud = c } label: {
-                PhosphorIcon(glyph: .trash, size: 15, weight: .light)
-                    .foregroundStyle(Theme.ink2)
-                    .frame(width: 32, height: 32)
-                    .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-            .buttonStyle(PressStyle())
-            .disabled(cloudBusy)
-
-            EditorialTactileButton(title: "下载展卷", solid: true, compact: true) {
-                guard !cloudBusy else { return }
-                Task {
-                    cloudBusy = true; cloudError = nil
-                    if let err = await model.openCloudSave(c) {
-                        cloudError = err
-                        GameFeel.shared.notify(.error)
-                    } else {
-                        GameFeel.shared.notify(.success)
-                        onCloudOpened?()
+        GiltSwipeRow(
+            actionTitle: "删除",
+            actionGlyph: .trash,
+            destructive: true,
+            onAction: { if !cloudBusy { deletingCloud = c } }
+        ) {
+            HStack(spacing: 10) {
+                Rectangle().fill(Theme.teal).frame(width: 2.5, height: 38)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(c.title).font(Theme.serif(15.5)).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.74)
+                        Text(c.sizeText).font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
                     }
-                    cloudBusy = false
+                    Text(cloudSubtitle(c)).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.72).monospacedDigit()
                 }
+                Spacer(minLength: 6)
+                Button { deletingCloud = c } label: {
+                    PhosphorIcon(glyph: .trash, size: 15, weight: .light)
+                        .foregroundStyle(Theme.ink2)
+                        .frame(width: 32, height: 32)
+                        .background(Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                }
+                .buttonStyle(.giltSubtle)
+                .disabled(cloudBusy)
+
+                EditorialTactileButton(title: "下载展卷", solid: true, compact: true) {
+                    guard !cloudBusy else { return }
+                    Task {
+                        cloudBusy = true; cloudError = nil
+                        if let err = await model.openCloudSave(c) {
+                            cloudError = err
+                            GameFeel.shared.notify(.error)
+                        } else {
+                            GameFeel.shared.notify(.success)
+                            onCloudOpened?()
+                        }
+                        cloudBusy = false
+                    }
+                }
+                .disabled(cloudBusy)
             }
-            .disabled(cloudBusy)
+            .padding(.horizontal, 4).padding(.vertical, 12)
         }
-        .padding(.horizontal, 4).padding(.vertical, 12)
     }
 
     private func subtitle(_ w: ArchivedWorld) -> String {

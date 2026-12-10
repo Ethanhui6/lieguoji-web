@@ -290,10 +290,10 @@ struct TitleView: View {
                                 .foregroundStyle(Theme.tealInk)
                                 .padding(.horizontal, 10)
                                 .frame(height: 30)
-                                .glass(Capsule())
-                                .overlay(Capsule().strokeBorder(Theme.goldRim, lineWidth: 0.85))
+                                .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.goldRim, lineWidth: 0.85))
                             }
-                            .buttonStyle(PressStyle())
+                            .buttonStyle(.giltStandard)
                         }
                     }
                     .frame(maxWidth: 218, alignment: .trailing)
@@ -304,7 +304,10 @@ struct TitleView: View {
                 }
                 .padding(.leading, 22).padding(.top, 14)
                 Spacer()
-                CloudFloatingDeck(cornerRadius: Theme.Control.cornerDeck, padding: 16) {
+                VStack(spacing: 0) {
+                    Rectangle()
+                        .fill(Theme.goldRim)
+                        .frame(height: GiltTokens.Space.hairline)
                     VStack(spacing: 12) {
                         HotpatchSyncBanner(platform: platform, hotPack: hotPack)
                         HStack(spacing: 10) {
@@ -343,6 +346,7 @@ struct TitleView: View {
                                     .contentShape(Rectangle())
                                 }
                             }
+                            .buttonStyle(.giltPrimary)
                             .atlasReveal(shown, index: 1)
 
                             GiltShelfRow(title: "开创新世界", subtitle: "自由生山河 · 列国自兴衰", trailing: "启卷", showDivider: true) {
@@ -381,6 +385,7 @@ struct TitleView: View {
                                     .contentShape(Rectangle())
                                 }
                             }
+                            .buttonStyle(.giltPrimary)
                             .atlasReveal(shown, index: 1)
                         }
 
@@ -416,7 +421,6 @@ struct TitleView: View {
                         .atlasReveal(shown, index: 4)
 
                         Button {
-                            GameFeel.shared.tap()
                             hubTab = "update"
                             hubOpen = true
                         } label: {
@@ -426,13 +430,16 @@ struct TitleView: View {
                             Text("\(AppVersion.text)\(hpPart)\(rttPart)")
                                 .font(Theme.caption).foregroundStyle(Theme.inkSoft).monospacedDigit()
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltSubtle)
                         .padding(.top, 1)
                     }
+                    .padding(.horizontal, GiltTokens.Space.pageMargin)
+                    .padding(.top, 14)
+                    .padding(.bottom, 16)
                 }
-                .buttonStyle(PressStyle())
-                .frame(maxWidth: 448)
-                .padding(.horizontal, Theme.Control.screenInset).padding(.bottom, 20)
+                .background(Theme.folioSurface.opacity(0.97))
+                .buttonStyle(.giltStandard)
+                .frame(maxWidth: 520)
             }
         }
         .statusBarHidden()
@@ -633,7 +640,7 @@ struct TitleView: View {
             .frame(minHeight: 54)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
     }
 }
 
@@ -1165,12 +1172,13 @@ struct NewWorldSheet: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.giltStandard)
             }
         }
         .padding(3.5)
         .background(Theme.paper, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+        .animation(GiltMotion.segmentSlide, value: launchMode)
     }
 
     // MARK: - 标准架空完整竖屏流
@@ -1413,9 +1421,9 @@ struct NewWorldSheet: View {
                                 InkIcon(glyph: .close, size: 12, weight: 1.8)
                                     .foregroundStyle(Theme.ink2)
                                     .frame(width: 30, height: 30)
-                                    .background(Theme.wash.opacity(0.75), in: Circle())
+                                    .background(Theme.wash.opacity(0.75), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltSubtle)
                         }
                         Button {
                             GameFeel.shared.tap()
@@ -1567,7 +1575,7 @@ struct NewWorldSheet: View {
                             .stroke(Theme.goldRim.opacity(0.75), lineWidth: 0.9)
                     )
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(.giltPrimary)
             }
             .padding(.horizontal, Theme.Layout.pageInset)
             .padding(.top, 10)
@@ -1603,7 +1611,7 @@ struct NewWorldSheet: View {
                 ZStack {
                     // 暖宣海洋底色（对齐 MapPalette.Ocean.warmPaper，杜绝闪烁纯白或荧光蓝）
                     // v38.7.3：单层原子 Image 原地换帧（移除双层叠放与 .id 强制重建），彻底根治闪白与重影。
-                    Color(red: 0.32, green: 0.49, blue: 0.53)
+                    Theme.seaColor("warmPaper")
                     if let terrain {
                         Image(uiImage: terrain)
                             .resizable()
@@ -1619,7 +1627,7 @@ struct NewWorldSheet: View {
                             Text("铺宣勘绘山河…").font(Theme.sans(11.5)).foregroundStyle(Theme.onAccent)
                         }
                         .padding(.horizontal, 11).padding(.vertical, 5)
-                        .background(Theme.ink.opacity(0.55), in: Capsule())
+                        .background(Theme.ink.opacity(0.55), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                     }
                 }
                 .modifier(OptionalFrameHeightModifier(height: frameHeight, aspect: mapAspect))
@@ -1683,12 +1691,13 @@ struct NewWorldSheet: View {
                                         }
                                     }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltStandard)
                         }
                     }
                     .padding(2.5)
                     .background(Theme.folioSurface.opacity(0.96), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+                    .animation(GiltMotion.segmentSlide, value: previewTab)
                     .padding(10)
                 }
                 // 左下：展幅/巨幅切换 + 全屏详览放大按钮 + 缩放倍率
@@ -2026,7 +2035,7 @@ private struct AtlasFullPreviewSheet: View {
                                         .stroke(on ? Theme.goldRim : Color.clear, lineWidth: 0.85)
                                 )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltStandard)
                     }
                 }
                 .padding(3)
@@ -2039,37 +2048,37 @@ private struct AtlasFullPreviewSheet: View {
                     .font(Theme.caption).monospacedDigit()
                     .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Theme.ink.opacity(0.58), in: Capsule())
+                    .background(Theme.ink.opacity(0.58), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                     .padding(14)
             }
             .overlay(alignment: .bottomTrailing) {
                 HStack(spacing: 6) {
                     Button {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.tap) {
+                        withAnimation(GiltMotion.pressSpring) {
                             scale = max(1.0, scale / 1.6); lastScale = scale
                             if scale <= 1.03 { offset = .zero; lastOffset = .zero }
                         }
                     } label: {
                         InkIcon(glyph: .minus, size: 13.5, weight: 1.8)
                             .foregroundStyle(Theme.ink)
-                            .frame(width: 36, height: 36)
-                            .background(Theme.paperLight.opacity(0.94), in: Circle())
+                            .frame(width: 44, height: 44)
+                            .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(Theme.hairline, lineWidth: 0.8))
                     }
-                    .buttonStyle(PressStyle())
+                    .buttonStyle(.giltStandard)
 
                     Button {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.tap) {
+                        withAnimation(GiltMotion.pressSpring) {
                             scale = min(10.0, scale * 1.6); lastScale = scale
                         }
                     } label: {
                         InkIcon(glyph: .plus, size: 13.5, weight: 1.8)
                             .foregroundStyle(Theme.ink)
-                            .frame(width: 36, height: 36)
-                            .background(Theme.paperLight.opacity(0.94), in: Circle())
+                            .frame(width: 44, height: 44)
+                            .background(Theme.paperLight.opacity(0.94), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(Theme.hairline, lineWidth: 0.8))
                     }
-                    .buttonStyle(PressStyle())
+                    .buttonStyle(.giltStandard)
                 }
                 .padding(14)
             }
@@ -2166,7 +2175,7 @@ private struct SeedHistoryBookSheet: View {
                                     }
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.giltRow)
 
                                 Button {
                                     GameFeel.shared.tap()
@@ -2555,16 +2564,15 @@ struct LoadingSlowRecoveryBar: View {
                                         .foregroundStyle(Theme.ink)
                                         .padding(.horizontal, 11)
                                         .frame(height: 32)
-                                        .background(Theme.paperLight, in: Capsule())
-                                        .overlay(Capsule().stroke(Theme.line, lineWidth: 0.75))
+                                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.line, lineWidth: 0.75))
                                         .frame(minHeight: 44)
                                         .contentShape(Rectangle())
                                 }
-                                .buttonStyle(PressStyle())
+                                .buttonStyle(.giltStandard)
                             }
                             Spacer(minLength: 0)
                             Button {
-                                GameFeel.shared.tap()
                                 onCancel()
                             } label: {
                                 Text("取消")
@@ -2574,7 +2582,7 @@ struct LoadingSlowRecoveryBar: View {
                                     .frame(minWidth: 44, minHeight: 44)
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltSubtle)
                         }
                     }
                     .padding(.horizontal, 14)
@@ -2704,7 +2712,7 @@ struct LaunchingBackdropView: View {
                                                 .foregroundStyle(Theme.onAccent)
                                                 .padding(.horizontal, 10)
                                                 .padding(.vertical, 4)
-                                                .background(Theme.ink.opacity(0.68), in: Capsule())
+                                                .background(Theme.ink.opacity(0.68), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                                                 .padding(10)
                                         }
                                         .background(Theme.seaColor(ocean))
@@ -2815,28 +2823,26 @@ struct LaunchingBackdropView: View {
                                     }
                                     .frame(maxWidth: cardMaxW)
                                     .frame(height: 48)
-                                    .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                                    .background(Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                                            .stroke(Theme.goldRim.opacity(0.55), lineWidth: 0.9)
+                                            .stroke(Theme.goldRim.opacity(0.85), lineWidth: 0.95)
                                             .allowsHitTesting(false)
                                     )
-                                    .shadow(color: Theme.seal.opacity(0.28), radius: 8, y: 3)
                                 }
-                                .buttonStyle(PressStyle())
+                                .buttonStyle(.giltPrimary)
 
                                 if !launchStore.briefingPinned && launchStore.autoCountdown > 0 {
                                     Button {
-                                        GameFeel.shared.tap()
                                         onPinBriefing()
                                     } label: {
                                         Text("细览卷首介绍（暂停自动展卷）")
                                             .font(Theme.caption)
-                                            .foregroundStyle(Theme.ink2)
+                                            .foregroundStyle(Theme.tealInk)
                                             .frame(minHeight: 44)
                                             .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.giltSubtle)
                                 }
                             } else {
                                 let totalSteps = max(1, launchStore.stageTotal)

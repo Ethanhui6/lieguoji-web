@@ -232,7 +232,7 @@ struct GiltShelfRow: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
     }
 }
 
@@ -288,42 +288,23 @@ struct GiltRuledProgress: View {
     }
 }
 
-// MARK: - L1 云绢悬浮浮岛（CloudFloatingDeck：浅色清透纸霜 ↔ 深色 Obsidian Mist 零脏影高光描边）
+// MARK: - 地图轻薄书页浮岛兼容桥接（CloudFloatingDeck — 收敛至 GiltHudStrip 8pt 利落方润，告别 20pt 大圆角厚影）
 
 struct CloudFloatingDeck<Content: View>: View {
-    var cornerRadius: CGFloat = Theme.Control.cornerDeck
-    var padding: CGFloat = 12
+    var cornerRadius: CGFloat = GiltTokens.Radius.hud
+    var padding: CGFloat = 14
     private let content: Content
-    @Environment(\.colorScheme) private var colorScheme
 
-    init(cornerRadius: CGFloat = Theme.Control.cornerDeck, padding: CGFloat = 12, @ViewBuilder content: () -> Content) {
-        self.cornerRadius = cornerRadius
+    init(cornerRadius: CGFloat = GiltTokens.Radius.hud, padding: CGFloat = 14, @ViewBuilder content: () -> Content) {
+        self.cornerRadius = min(cornerRadius, GiltTokens.Radius.hud + 2)
         self.padding = padding
         self.content = content()
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let rimGradient = LinearGradient(
-            colors: colorScheme == .dark
-                ? [Theme.glassHighlight, Theme.cloudGlassStroke.opacity(0.42), Theme.cloudGlassStroke.opacity(0.75)]
-                : [Theme.glassHighlight, Theme.cloudGlassStroke],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        content
-            .padding(padding)
-            .background {
-                ZStack {
-                    shape.fill(.ultraThinMaterial)
-                    shape.fill(Theme.cloudGlass)
-                }
-            }
-            .overlay(
-                shape.strokeBorder(rimGradient, lineWidth: colorScheme == .dark ? 0.95 : 0.8)
-                    .allowsHitTesting(false)
-            )
-            .shadow(color: Theme.shadowLift, radius: colorScheme == .dark ? 0 : 18, y: colorScheme == .dark ? 0 : 8)
+        GiltHudStrip(radius: cornerRadius, padH: padding, padV: padding) {
+            content
+        }
     }
 }
 
@@ -373,30 +354,33 @@ struct AtlasSegmentBar<T: Hashable>: View {
                                 .minimumScaleFactor(0.78)
                             if let badge = item.badge, !badge.isEmpty {
                                 Text(badge)
-                                    .font(Theme.numeral(10.8))
+                                    .font(GiltTokens.Typography.numeral(10.8))
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1)
-                                    .background(active ? Theme.mark : Theme.wash, in: Capsule())
+                                    .background(
+                                        active ? GiltTokens.Palette.mark : GiltTokens.Palette.wash,
+                                        in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                    )
                             }
                         }
-                        .foregroundStyle(active ? Theme.tealInk : Theme.ink2)
+                        .foregroundStyle(active ? GiltTokens.Palette.tealInk : GiltTokens.Palette.secondary)
                         .frame(maxWidth: .infinity)
-                        .frame(minHeight: 44)
+                        .frame(minHeight: GiltTokens.Space.minTouch)
                         .padding(.horizontal, 8)
                         .background {
                             if active {
-                                RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                                    .fill(Theme.folioSurface)
+                                RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                                    .fill(GiltTokens.Palette.canvas)
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                                            .strokeBorder(Theme.goldRim, lineWidth: 0.95)
+                                        RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                                            .strokeBorder(GiltTokens.Palette.gold, lineWidth: 0.95)
                                     )
                                     .matchedGeometryEffect(id: "atlas-seg-thumb", in: thumbNS)
                             }
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
             }
             .padding(4)
@@ -442,10 +426,10 @@ struct AtlasSegmentBar<T: Hashable>: View {
                                         }
                                     }
                                     .padding(.horizontal, 6)
-                                    .frame(minHeight: 44)
+                                    .frame(minHeight: GiltTokens.Space.minTouch)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.giltRow)
                                 .id(item.value)
                             }
                         }

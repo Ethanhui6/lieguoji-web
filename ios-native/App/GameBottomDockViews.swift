@@ -42,16 +42,16 @@ struct GameBottomChrome: View {
                             .foregroundStyle(Theme.onAccent)
                             .padding(.horizontal, 11)
                             .frame(minHeight: 32)
-                            .background(Theme.seal, in: Capsule())
+                            .background(Theme.seal, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(PressStyle())
+                    .buttonStyle(.giltPrimary)
                 }
                 .padding(.leading, 14)
                 .padding(.trailing, 8)
                 .frame(minHeight: 44)
-                .glass(Capsule())
+                .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if showMicroDock {
@@ -223,24 +223,24 @@ struct GameTacticalMicroDock: View {
                 } label: {
                     Text("详览")
                         .font(Theme.kai(12))
-                        .foregroundStyle(Theme.ink)
+                        .foregroundStyle(Theme.tealInk)
                         .padding(.horizontal, 9)
-                        .frame(height: 28)
-                        .background(Theme.wash, in: Capsule())
-                        .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.7))
+                        .frame(height: 30)
+                        .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(.giltStandard)
 
                 Button {
-                    GameFeel.shared.tap()
                     clearSelection()
                 } label: {
                     InkIcon(glyph: .close, size: 13, weight: 1.9)
                         .foregroundStyle(Theme.ink2)
-                        .frame(width: 28, height: 28)
-                        .background(Theme.wash.opacity(0.8), in: Circle())
+                        .frame(width: 30, height: 30)
+                        .background(Theme.folioSurface.opacity(0.92), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(.giltSubtle)
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -364,7 +364,7 @@ struct GameTacticalMicroDock: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .glass(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
     }
 
     @ViewBuilder
@@ -427,24 +427,24 @@ struct GameTacticalMicroDock: View {
                 } label: {
                     Text("详览")
                         .font(Theme.kai(12))
-                        .foregroundStyle(Theme.ink)
+                        .foregroundStyle(Theme.tealInk)
                         .padding(.horizontal, 9)
-                        .frame(height: 28)
-                        .background(Theme.wash, in: Capsule())
-                        .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.7))
+                        .frame(height: 30)
+                        .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(.giltStandard)
 
                 Button {
-                    GameFeel.shared.tap()
                     clearSelection()
                 } label: {
                     InkIcon(glyph: .close, size: 13, weight: 1.9)
                         .foregroundStyle(Theme.ink2)
-                        .frame(width: 28, height: 28)
-                        .background(Theme.wash.opacity(0.8), in: Circle())
+                        .frame(width: 30, height: 30)
+                        .background(Theme.folioSurface.opacity(0.92), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(.giltSubtle)
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -558,7 +558,7 @@ struct GameTacticalMicroDock: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .glass(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
     }
 
     private func microPill(
@@ -587,10 +587,10 @@ struct GameTacticalMicroDock: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 32)
-            .background(accent ? activeBg : Theme.folioSurface.opacity(0.92), in: Capsule())
-            .overlay(Capsule().stroke(accent ? activeStroke : Theme.hairline, lineWidth: 0.85))
+            .background(accent ? activeBg : Theme.folioSurface.opacity(0.94), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(accent ? activeStroke : Theme.hairline, lineWidth: 0.85))
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(.giltStandard)
         .disabled(disabled)
         .opacity(disabled ? 0.48 : 1)
     }
@@ -612,16 +612,16 @@ struct GamePortraitBottomBar: View {
                     TabButton(symbol: "book", title: "纪事", glyph: .chronicle, active: activeTab == "chronicle", marker: tabMarker, flexible: true, compact: false) { show(.chronicle) }
                     TabButton(symbol: "chart.bar.xaxis", title: "排行", glyph: .ranking, active: activeTab == "statistics", marker: tabMarker, flexible: true, compact: false) { show(.statistics) }
                 }
-                .animation(Motion.tap, value: activeTab)
+                .animation(GiltMotion.segmentSlide, value: activeTab)
                 .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity)
                 .frame(height: Theme.Control.dockHeight)
-                .glass(Capsule())
+                .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
 
                 GameTransportPill(model: model, landscape: false)
                     .padding(.horizontal, 5)
                     .frame(height: Theme.Control.dockHeight)
-                    .glass(Capsule())
+                    .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
             }
         }
         .padding(.horizontal, 12).padding(.bottom, 6)
@@ -686,10 +686,10 @@ struct GameLandscapeRail: View {
             }
         }
         .padding(.vertical, 5).padding(.horizontal, 4)
-        .glass(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
         .padding(.leading, 8)
         .padding(.top, 50)
-        .animation(reduceMotion ? nil : Motion.tap, value: activeTab)
+        .animation(reduceMotion ? nil : GiltMotion.segmentSlide, value: activeTab)
         .offset(x: hudVisible ? 0 : -80)
         .scaleEffect(hudVisible ? 1 : 0.94, anchor: .leading)
         .opacity(hudVisible ? 1 : 0)

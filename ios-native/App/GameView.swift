@@ -127,7 +127,7 @@ struct GameView: View {
     @State private var idleSerial = 0
     /// 天时灾丰折叠清单展开态（绝不与日期栏抢占横向宽度）
     @State private var weatherDrawerOpen = false
-    static let hudSpring = Animation.spring(response: 0.34, dampingFraction: 0.88)
+    static let hudSpring = GiltMotion.sheetSnap
     @State private var shot: GameShotFile?
     @State private var shotTask: Task<Void, Never>?
 
@@ -610,8 +610,8 @@ private struct GameRootStage: View {
                 onDismiss: { toast = nil }
             )
         }
-        .animation(Motion.panel, value: toastSerial)
-        .animation(Motion.fade, value: toast)
+        .animation(GiltMotion.toastExpand, value: toastSerial)
+        .animation(GiltMotion.toastCollapse, value: toast)
     }
 }
 
@@ -886,23 +886,23 @@ private struct GameToastOverlay: View {
     var body: some View {
         if let toast {
             HStack(spacing: 10) {
-                ArtEmblem(image: BundleArt.heraldEdict, size: 20, fallback: .edict)
+                PhosphorIcon(glyph: .edict, size: 15, weight: .light)
+                    .foregroundStyle(Theme.goldDeep)
                 Text(toast)
                     .font(Theme.body)
                     .foregroundStyle(Theme.ink)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.leading, 10).padding(.trailing, 16).padding(.vertical, 9)
-            .glass(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(Theme.folioSurface.opacity(0.97), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous).strokeBorder(Theme.goldRim, lineWidth: GiltTokens.Space.hairline))
+            .shadow(color: Theme.shadowLift, radius: 14, y: 5)
             .padding(.leading, landscape ? 64 : 20)
             .padding(.trailing, landscape && hasPanel ? (panelWidth + 18) : 20)
             .padding(.bottom, landscape ? (hasMicroDock ? 116 : 48) : (hasMicroDock ? 174 : 72))
             .id(toastSerial)
-            .transition(.asymmetric(
-                insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.94, anchor: .bottom)),
-                removal: .opacity.combined(with: .offset(y: -10))
-            ))
+            .transition(GiltTransitions.toastBanner())
             .onTapGesture { onDismiss() }
             .zIndex(120)
         }
@@ -925,16 +925,15 @@ private struct GamePanelBackRow: View {
         let displayTitle = subActive ? (subPage?.title ?? current.title) : current.title
         VStack(spacing: 0) {
             if !isSidePanel {
-                Capsule()
-                    .fill(Theme.ink.opacity(0.22))
-                    .frame(width: 38, height: 4)
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(Theme.goldRim.opacity(0.75))
+                    .frame(width: 36, height: 2.5)
                     .padding(.top, 8).padding(.bottom, 2)
                     .accessibilityHidden(true)
             }
             HStack(spacing: 8) {
                 if let backLabel {
                     Button {
-                        GameFeel.shared.tap()
                         if subActive, let subBack = subPage?.onBack {
                             subBack()
                         } else {
@@ -945,15 +944,14 @@ private struct GamePanelBackRow: View {
                             PhosphorIcon(glyph: .chevronLeft, size: 12, weight: .light)
                             Text(backLabel).font(Theme.sans(13.5)).lineLimit(1)
                         }
-                        .foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 11).frame(height: 32)
-                        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Theme.line, lineWidth: 0.9))
-                        .shadow(color: Theme.ink.opacity(0.06), radius: 0, y: 1)
+                        .foregroundStyle(Theme.tealInk)
+                        .padding(.horizontal, 10).frame(height: 32)
+                        .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.85))
                         .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(PressStyle())
+                    .buttonStyle(.giltStandard)
                 } else if isSidePanel {
                     Text(displayTitle).font(Theme.kai(13.5)).foregroundStyle(Theme.ink2)
                 }
@@ -1016,7 +1014,7 @@ private struct GameSidePanelOverlay: View {
 
     var body: some View {
         if landscape, let panel {
-            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.sheet, style: .continuous)
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
                 ZStack(alignment: .leading) {
@@ -1030,11 +1028,9 @@ private struct GameSidePanelOverlay: View {
                                 .environment(\.hasBackBar, true)
                                 .environment(\.sidePanelClose, nil)
                                 .environment(\.panelSubPage, subPageStore)
-                                .transition(.asymmetric(
-                                    insertion: .move(edge: backward ? .leading : .trailing).combined(with: .opacity),
-                                    removal: .move(edge: backward ? .trailing : .leading).combined(with: .opacity)
-                                ))
+                                .transition(GiltTransitions.pageSlide(backward: backward))
                         }
+                        .animation(reduceMotion ? nil : GiltMotion.pagePush, value: panel.id)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .overlay(alignment: .bottom) {
                             LinearGradient(
@@ -1054,7 +1050,7 @@ private struct GameSidePanelOverlay: View {
                     .background(MemorialPaper(rules: true, fullBleed: false))
                     .clipShape(shape)
                     .overlay(shape.stroke(Theme.goldRim.opacity(dragging ? 0.95 : 0.78), lineWidth: dragging ? 1.2 : 0.95).allowsHitTesting(false))
-                    .shadow(color: Theme.ink.opacity(0.08), radius: 8, x: -1, y: 2)
+                    .shadow(color: Theme.shadowLift, radius: 14, x: -2, y: 4)
 
                     // 左缘弹性拉伸把手（平时极淡隐匿，触碰显现并随拖拽同向微弯）
                     ElasticSideHandle(bend: handleBend, active: dragging)
@@ -1149,16 +1145,13 @@ private struct GamePortraitSheetHost: View {
                     .environment(\.inSidePanel, false)
                     .environment(\.hasBackBar, hasBack)
                     .environment(\.panelSubPage, hasBack ? subPageStore : nil)
-                    .transition(.asymmetric(
-                        insertion: .opacity.combined(with: .offset(x: backward ? -24 : 24)),
-                        removal: .opacity.combined(with: .offset(x: backward ? 24 : -24))
-                    ))
+                    .transition(GiltTransitions.pageSlide(backward: backward))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .clipped()
         }
         .onChange(of: active.id) { _, _ in subPageStore.clear() }
-        .animation(Motion.sheetSwap, value: active.id)
+        .animation(GiltMotion.pagePush, value: active.id)
         .simultaneousGesture(
             DragGesture(minimumDistance: 28)
                 .onEnded { v in
@@ -1389,7 +1382,10 @@ private struct GameLifecycleModifier: ViewModifier {
             .onAppear { installMapHandlers() }
             .onDisappear { teardownMapHandlers() }
             .onChange(of: panel) { _, p in handlePanelChange(p) }
-            .onChange(of: sheetDetent) { _, _ in syncSheetFocusInsets(panel) }
+            .onChange(of: sheetDetent) { _, _ in
+                GiltHaptics.shared.detent()
+                syncSheetFocusInsets(panel)
+            }
             .onChange(of: landscape) { _, _ in syncSheetFocusInsets(panel) }
             .onChange(of: viewsOpen) { _, open in if open { model.dismissHerald() } }
             .onChange(of: weatherDrawerOpen) { _, open in if open { model.dismissHerald() } }
@@ -1646,19 +1642,20 @@ struct PlaySealButton: View {
     let action: () -> Void
     @State private var sealPulse = false
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
         Button(action: action) {
             ZStack {
-                Circle()
+                shape
                     .strokeBorder(Theme.teal.opacity(sealPulse ? 0 : 0.44), lineWidth: 1.1)
                     .frame(width: size, height: size)
-                    .scaleEffect(sealPulse ? 1.36 : 0.96)
+                    .scaleEffect(sealPulse ? 1.26 : 0.96)
                     .allowsHitTesting(false)
-                Circle()
+                shape
                     .fill(playing ? Theme.ink : Theme.folioSurface)
                     .overlay(
-                        Circle()
-                            .strokeBorder(playing ? Theme.goldRim.opacity(0.75) : Theme.teal.opacity(0.82), lineWidth: playing ? 0.95 : 1.2)
-                            .padding(playing ? 2.0 : 0.6)
+                        shape
+                            .strokeBorder(playing ? Theme.goldRim.opacity(0.82) : Theme.teal.opacity(0.82), lineWidth: playing ? 0.95 : 1.15)
+                            .padding(playing ? 2.0 : 0.5)
                     )
                     .frame(width: size, height: size)
                 InkIcon(glyph: playing ? .pause : .play, size: size * 0.38, weight: 1.85,
@@ -1668,12 +1665,12 @@ struct PlaySealButton: View {
             }
             .frame(minWidth: max(size, 44), minHeight: max(size, 38))
             .contentShape(Rectangle())
-            .animation(Motion.tap, value: playing)
+            .animation(GiltMotion.pressSpring, value: playing)
             .onChange(of: playing) { _, _ in
                 sealPulse = false
-                withAnimation(.easeOut(duration: 0.42)) { sealPulse = true }
+                withAnimation(.easeOut(duration: 0.38)) { sealPulse = true }
             }
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(.giltPrimary)
     }
 }

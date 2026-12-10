@@ -293,12 +293,12 @@ struct EditorialActionRow: View {
             .contentShape(Rectangle())
             .opacity(disabled ? 0.45 : 1.0)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
         .disabled(disabled)
     }
 }
 
-/// 古籍线刻页签条：选中与未选中严格共用同一古典正楷字形，仅以朱砂色与底部 1.8pt 朱砂线区分（彻底消除点击换字体割裂感）。
+/// 古籍线刻页签条：严格对齐 Gilt Frontispiece 交互青下划线 + 弹簧触觉反馈。
 struct EditorialTabStrip<Value: Hashable>: View {
     let items: [(Value, String)]
     @Binding var selection: Value
@@ -310,25 +310,25 @@ struct EditorialTabStrip<Value: Hashable>: View {
                     let item = items[i]
                     let active = selection == item.0
                     Button {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.tap) { selection = item.0 }
+                        withAnimation(GiltMotion.segmentSlide) { selection = item.0 }
                     } label: {
                         VStack(spacing: 9) {
                             Text(item.1)
-                                .font(Theme.serif(15))
+                                .font(GiltTokens.Typography.serif(15))
                                 .tracking(0.8)
-                                .foregroundStyle(active ? Theme.tealInk : Theme.ink2)
+                                .foregroundStyle(active ? GiltTokens.Palette.tealInk : GiltTokens.Palette.secondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                             Rectangle()
-                                .fill(active ? Theme.teal : Color.clear)
-                                .frame(height: 2.0)
+                                .fill(active ? GiltTokens.Palette.teal : Color.clear)
+                                .frame(height: GiltTokens.Space.ruleAccent)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.top, 10)
+                        .frame(minHeight: GiltTokens.Space.minTouch)
+                        .padding(.top, 8)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
             }
             EditorialDivider()
@@ -428,11 +428,11 @@ struct EditorialSubMenuRow: View {
             .padding(.vertical, 13)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
     }
 }
 
-/// 二级子页顶部轻盈返回条（零重弹窗卡顿，页内无缝返回主页面）。
+/// 二级子页顶部轻盈返回条（零重弹窗卡顿，遵循 Gilt Frontispiece 交互青返回规范与弹簧触觉反馈）。
 struct EditorialSubPageBar: View {
     let parentTitle: String
     let title: String
@@ -442,31 +442,30 @@ struct EditorialSubPageBar: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Button {
-                    GameFeel.shared.tap()
                     onBack()
                 } label: {
                     HStack(spacing: 4) {
                         PhosphorIcon(glyph: .chevronRight, size: 12, weight: .light)
                             .rotationEffect(.degrees(180))
                         Text("返回\(parentTitle)")
-                            .font(Theme.sans(13.5))
+                            .font(GiltTokens.Typography.label)
                     }
-                    .foregroundStyle(Theme.seal)
+                    .foregroundStyle(GiltTokens.Palette.tealInk)
                     .padding(.vertical, 6)
-                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                    .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.giltStandard)
                 Spacer(minLength: 8)
                 Text(title)
-                    .font(Theme.serif(16))
+                    .font(GiltTokens.Typography.serif(16))
                     .tracking(1.2)
-                    .foregroundStyle(Theme.ink)
+                    .foregroundStyle(GiltTokens.Palette.ink)
                     .lineLimit(1)
             }
-            .padding(.horizontal, Theme.Layout.pageInset)
+            .padding(.horizontal, GiltTokens.Space.pageMargin)
             .padding(.vertical, 2)
-            EditorialDivider(inset: Theme.Layout.pageInset)
+            EditorialDivider(inset: GiltTokens.Space.pageMargin)
         }
     }
 }

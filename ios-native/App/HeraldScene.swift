@@ -77,82 +77,68 @@ struct HeraldBanner: View {
     }
 
     var body: some View {
-        let corner: CGFloat = form == .fieldSlip ? 10 : 7
+        let corner: CGFloat = GiltTokens.Radius.note
         let showContent = appeared || reduceMotion || ShotTour.on
-        HStack(spacing: 0) {
-            if form != .fieldSlip { scrollRoller }
+        HStack(spacing: 11) {
+            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                .fill(participantColors.first ?? accent)
+                .frame(width: 2.5, height: form == .fieldSlip ? 32 : 42)
 
-            HStack(spacing: 11) {
-                if form == .fieldSlip {
-                    Capsule()
-                        .fill(participantColors.first ?? accent)
-                        .frame(width: 3.5, height: 34)
-                }
+            livingArtStage
+                .frame(width: form == .fieldSlip ? 62 : 76, height: form == .fieldSlip ? 42 : 50)
 
-                livingArtStage
-                    .frame(width: form == .fieldSlip ? 62 : 76, height: form == .fieldSlip ? 42 : 50)
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(width: 0.75, height: form == .fieldSlip ? 28 : 38)
 
-                Rectangle()
-                    .fill(Theme.hairline)
-                    .frame(width: 0.75, height: form == .fieldSlip ? 28 : 38)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        if !participantColors.isEmpty {
-                            HStack(spacing: 3) {
-                                ForEach(Array(participantColors.enumerated()), id: \.offset) { _, c in
-                                    Capsule().fill(c).frame(width: 8, height: 3.5)
-                                }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    if !participantColors.isEmpty {
+                        HStack(spacing: 3) {
+                            ForEach(Array(participantColors.enumerated()), id: \.offset) { _, c in
+                                RoundedRectangle(cornerRadius: 1, style: .continuous).fill(c).frame(width: 8, height: 3.5)
                             }
                         }
-                        Text(title)
-                            .font(Theme.caption)
-                            .foregroundStyle(accent)
-                            .lineLimit(1)
-                        if !herald.dateText.isEmpty {
-                            Text(herald.dateText)
-                                .font(Theme.kai(10.5))
-                                .monospacedDigit()
-                                .foregroundStyle(Theme.ink2)
-                                .padding(.horizontal, 6).padding(.vertical, 1)
-                                .background(Theme.wash.opacity(0.75), in: Capsule())
-                                .lineLimit(1)
-                        }
                     }
-                    Text(herald.text)
-                        .font(Theme.body)
-                        .foregroundStyle(Theme.ink)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.82)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(title)
+                        .font(Theme.caption)
+                        .foregroundStyle(accent)
+                        .lineLimit(1)
+                    if !herald.dateText.isEmpty {
+                        Text(herald.dateText)
+                            .font(Theme.kai(10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.ink2)
+                            .padding(.horizontal, 6).padding(.vertical, 1.5)
+                            .background(Theme.wash.opacity(0.75), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .lineLimit(1)
+                    }
                 }
-
-                Spacer(minLength: 0)
+                Text(herald.text)
+                    .font(Theme.body)
+                    .foregroundStyle(Theme.ink)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.82)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, form == .fieldSlip ? 12 : 11)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.paperLight.opacity(0.97), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .strokeBorder(accent.opacity(form == .warDispatch ? 0.45 : 0.24), lineWidth: 0.9)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: max(2, corner - 2.5), style: .continuous)
-                    .strokeBorder(Theme.goldRim.opacity(form == .fieldSlip ? 0.26 : 0.48), lineWidth: 0.65)
-                    .padding(3)
-            )
 
-            if form != .fieldSlip { scrollRoller }
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 12)
         .frame(maxWidth: bannerWidth).frame(height: bannerHeight)
-        .shadow(color: Theme.ink.opacity(0.11), radius: 4, y: 2)
+        .background(Theme.folioSurface.opacity(0.97), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .strokeBorder(form == .warDispatch ? accent.opacity(0.62) : Theme.goldRim, lineWidth: GiltTokens.Space.hairline)
+        )
+        .shadow(color: Theme.shadowLift, radius: 14, y: 5)
         .padding(.horizontal, 16)
-        .scaleEffect(x: showContent ? 1 : 0.84, y: showContent ? 1 : 0.96, anchor: .center)
-        .offset(y: (showContent ? 0 : -8) + min(0, dragY))
+        .scaleEffect(x: showContent ? 1 : 0.94, y: showContent ? 1 : 0.96, anchor: .top)
+        .offset(y: (showContent ? 0 : -10) + min(0, dragY))
         .opacity(showContent ? Double(max(0.25, 1 + min(0, dragY) / 48)) : 0)
         .contentShape(Rectangle())
         .onTapGesture {
-            GameFeel.shared.tap()
+            GiltHaptics.shared.tapLight()
             if let onTap { onTap() } else { onDismiss?() }
         }
         .gesture(
@@ -160,9 +146,9 @@ struct HeraldBanner: View {
                 .onChanged { v in dragY = v.translation.height < 0 ? v.translation.height : 0 }
                 .onEnded { v in
                     if v.translation.height < -18 || v.predictedEndTranslation.height < -32 {
-                        GameFeel.shared.tap(); onDismiss?()
+                        GiltHaptics.shared.tapLight(); onDismiss?()
                     } else {
-                        withAnimation(Motion.tap) { dragY = 0 }
+                        withAnimation(GiltMotion.pressSpring) { dragY = 0 }
                     }
                 }
         )
@@ -170,7 +156,7 @@ struct HeraldBanner: View {
             if reduceMotion || ShotTour.on {
                 appeared = true
             } else {
-                withAnimation(Motion.popupOpen) { appeared = true }
+                withAnimation(GiltMotion.toastExpand) { appeared = true }
             }
         }
         .onChange(of: herald.id) { _, _ in
@@ -179,7 +165,7 @@ struct HeraldBanner: View {
                 appeared = true
             } else {
                 appeared = false
-                withAnimation(Motion.popupOpen) { appeared = true }
+                withAnimation(GiltMotion.toastExpand) { appeared = true }
             }
         }
         .accessibilityElement(children: .ignore)
@@ -425,9 +411,9 @@ struct HeraldTickerBar: View {
     var body: some View {
         let visible = appeared || reduceMotion || ShotTour.on
         HStack(spacing: 8) {
-            Capsule()
+            RoundedRectangle(cornerRadius: 1, style: .continuous)
                 .fill(leadColor)
-                .frame(width: 3, height: 15)
+                .frame(width: 2.5, height: 15)
             InkIcon(glyph: glyph, size: 13.5, weight: 1.75)
                 .foregroundStyle(accent)
             Text(herald.text)
@@ -443,7 +429,7 @@ struct HeraldTickerBar: View {
                     .foregroundStyle(Theme.ink2)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Theme.wash.opacity(0.82), in: Capsule())
+                    .background(Theme.wash.opacity(0.82), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                     .lineLimit(1)
                     .fixedSize()
             }
@@ -480,14 +466,14 @@ struct HeraldTickerBar: View {
         )
         .onAppear {
             if reduceMotion || ShotTour.on { appeared = true }
-            else { withAnimation(Motion.popupOpen) { appeared = true } }
+            else { withAnimation(GiltMotion.toastExpand) { appeared = true } }
         }
         .onChange(of: herald.id) { _, _ in
             dragY = 0
             if reduceMotion || ShotTour.on { appeared = true }
             else {
                 appeared = false
-                withAnimation(Motion.popupOpen) { appeared = true }
+                withAnimation(GiltMotion.toastExpand) { appeared = true }
             }
         }
         .accessibilityElement(children: .ignore)

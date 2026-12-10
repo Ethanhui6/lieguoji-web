@@ -1,39 +1,43 @@
-# 列国纪 UI / UX 3.1「金线卷首」典藏秩序设计规范（V39.2.8+ 现行标准）
+# 列国纪 UI / UX 3.2「金线卷首」统一视觉与 60fps 动效规范（V39.3.5+ 现行标准）
 
-> **强制适用范围**：本规范与仓库根目录 [DESIGN.md](../DESIGN.md)（`Gilt Frontispiece` 含 `## Project overrides`）互为联动，取代 V39.2.5 标准，作为《列国纪》全部页面、标题页、设置中心、剧本馆、长按拖拽径向轮盘、抽屉与地图 HUD 的**唯一视觉与交互真相源**。
-
----
-
-## 一、核心升级理念：金线卷首（Gilt Frontispiece）× 舆图游戏模式
-
-1. **双外观语义自适应**：
-   - **金线宣卷（`vellum` · Light 默认）**：`#FFFFFF` 书页纯卡 / `#F8F8F6` 栏底与宣纸微纹 / `#3A3F42` 印刷柔炭墨 / `#6F7578` 次墨 / `#9C9FA0` 弱墨 / `#E3E2DD` 1pt 分割线 / `#C8BB93` 1pt 淡金纯线徽章与发丝装饰 / `#A8996A` 深哑金刻线 / `#62A5C0` 交互青（小字用高对比 `#2E6A83`）/ `#F3ECD3` 淡金荧光底晕。
-   - **青岩金卷（`obsidian` · Dark 夜间观战）**：`#141516` 纯暗书页 / `#1B1C1D` 暗栏 / `#E6E4DE` 暖象牙墨 / `#2C2D2E` 细线 / `#A99C74` 暗淡金线 / `#7DBAD3` 暗交互青，叠加 **`Obsidian Mist` 地图玻璃 HUD**（顶缘冷雾青灰微晕、零脏黑投影、`0.9pt` 方向高光描边）。
-   - 切换外观时自动触发 120Hz 轻量墨滴金环扩散过渡层（尊重 `accessibilityReduceMotion`）。
-2. **战棋语义克制补充**：保留牛血暗朱砂 `Theme.seal`（`#8A2B26` / `#C45A50`）承载帝印、宣战与危险操作，保留克制青玉 `Theme.jade` 承载和平/通航；**淡金严格只画 1pt 细线与进度刻线，绝不填实为按钮背景或投影**。
-3. **混合同心连续圆角**：内页册页卡、批注卡与行内控件收敛为利落典籍方润圆角（`cornerCard 8 → cornerNote 6 → cornerControl 6 → cornerChip 4`，分段器外槽 `10 = 6 + 4`）；浮于实时 Metal 舆图之上的抽屉与浮岛保持苹果舒适人机圆角（`cornerSheet 28 → cornerDeck 20`）。
-4. **核心游戏化组件精雕**：
-   - `FrontispieceShieldEmblem`：开卷 1pt 纯淡金线描山河盾徽（隐日 13 芒、双叠山脊、错列水波，无填充无投影）；
-   - `RadialActionWheel`：按住拖选六向轮盘叠加静默退隐态、单扇区外缘亮弧与连续方位端头微光点、盘心淡金发丝内环与双色悬浮预览胶囊；
-   - `EditorialValueText`：主数字满字阶配次墨色 ~60% 基线对齐单位后缀（含 `%`）。
+> **强制适用范围**：本规范与仓库根目录 [DESIGN.md](../DESIGN.md)（`Gilt Frontispiece` 含 `## Project overrides`）及 `ios-native/App/{GiltTokens,GiltMotion,GiltComponents}.swift` 互为唯一真相源，全面取代旧版混合宣纸/大胶囊规范，适用于《列国纪》全部页面、开屏、标题页、剧本馆、工坊、抽屉、弹窗与地图浮条。
 
 ---
 
-## 二、核心语义 Token（定义于 `ios-native/App/AppTheme.swift`）
+## 一、核心升级理念：金线卷首（Gilt Frontispiece）唯一视觉与交互秩序
 
-| 语义角色 | Swift Token | 方案 A · 宣纸刊本（Light） | 方案 B · 青岩御图（Dark） |
+1. **双外观语义自适应（统一定义于 `GiltTokens.Palette`，`AppTheme` 仅做兼容转发）**：
+   - **金线宣卷（`vellum` · Light 默认）**：`#FFFFFF` 书页纯卡 / `#F8F8F6` 栏底与抽屉底纸 / `#3A3F42` 印刷柔炭墨 / `#6F7578` 次墨 / `#9C9FA0` 弱墨 / `#E3E2DD` 1pt 分割线 / `#C8BB93` 1pt 淡金纯线徽章与发丝装饰 / `#A8996A` 深哑金刻线 / `#62A5C0` 交互青（小字用高对比 `#2E6A83`）/ `#F3ECD3` 淡金荧光底晕。
+   - **青岩金卷（`obsidian` · Dark 夜间观战）**：`#141516` 纯暗书页 / `#1B1C1D` 暗栏 / `#E6E4DE` 暖象牙墨 / `#2C2D2E` 细线 / `#A99C74` 暗淡金线 / `#7DBAD3` 暗交互青，叠加 **`Obsidian Mist` 地图玻璃浮条**（零脏黑投影、`0.9pt` 方向高光描边）。
+   - 切换外观时自动激活 `InkSpreadShape` 120Hz 墨滴破屏涟漪过渡与轻柔触觉反馈（尊重 `accessibilityReduceMotion`）。
+2. **战棋语义克制补充**：牛血暗朱砂 `Theme.seal`（`#8A2B26` / `#C45A50`）仅承载战事预警、宣战、撤退与高危破坏操作，克制青玉 `Theme.jade`（`#2F5D4E` / `#66A891`）承载和平/通航；**淡金严格只画 1pt 细线、盾徽与 2pt 进度刻线，绝不填实为按钮背景或投影**。
+3. **统一干练建筑圆角（告别满屏大胶囊与 20pt 浮岛）**：
+   - 芯片 / 金线重点卡 / 分段滑块：`4pt`（`GiltTokens.Radius.chip` / `card`）；
+   - 批注便签 / 输入框 / 按钮 / 开关：`6pt`（`GiltTokens.Radius.note` / `control`）；
+   - 地图悬浮顶栏、底栏、微操条、横屏侧轨、图层盘：`8pt`（`GiltTokens.Radius.hud`）；
+   - 底部抽屉与横屏侧栏外缘：`18pt`（`GiltTokens.Radius.sheet`）；严禁卡片嵌套卡片、严禁每页顶部左盾右印双标叠压。
+4. **全站 60fps 物理弹簧与自动触觉（`GiltMotion` + `GiltSpringButtonStyle`）**：
+   - 全站按钮统一使用 `.giltStandard` / `.giltPrimary` / `.giltRow` / `.giltSubtle`（`PressStyle` 已桥接至此），彻底清除无手感的 `.buttonStyle(.plain)`；
+   - 页内前后推进统一采用 `GiltTransitions.pageSlide(backward:)` + `GiltMotion.pagePush`，抽屉切档位自动触发 `GiltHaptics.shared.detent()`；
+   - 高危确认动作优先使用 `GiltHoldConfirmButton`（长按蓄力防误触），档案列表支持 `GiltSwipeRow` 弹性侧滑操作。
+
+---
+
+## 二、核心语义 Token（唯一定义于 `ios-native/App/GiltTokens.swift`）
+
+| 语义角色 | Swift Token | 方案 A · 金线宣卷（Light） | 方案 B · 青岩金卷（Dark） |
 |---|---|---|---|
-| **抽屉主底面** | `Theme.paper` | `#F5F1E8` 暖宣 | `#14181C` 玄石 |
-| **浅阶衬底** | `Theme.paperLight` | `#FAF7F1` 亮宣 | `#1B2026` 暗岩 |
-| **L2 册页卡面** | `Theme.folioSurface` | `#FCFBF7` 素宣 | `#1F252C` 青岩 |
-| **L2 单道细边** | `Theme.folioBorder` | 暖墨 `10%` | 暖象牙 `11%` |
-| **L1 玻璃润色** | `Theme.cloudGlass` | 暖宣 `78%` + `.ultraThinMaterial` | 玄石 `76%` + `.ultraThinMaterial` |
-| **L1 玻璃细边** | `Theme.cloudGlassStroke` | 暖墨 `12%` | 暖白 `16%` |
-| **次级凹槽底** | `Theme.wash` | `#ECE6DA` 浅绢 | `#262D36` 深槽 |
-| **主 / 副墨字** | `Theme.ink` / `Theme.ink2` | `#1F1A15` / `#5B534B` | `#ECE7DD` / `#A49F96` |
-| **强调底前景色** | `Theme.onAccent` | `#FBF9F4` 暖象牙（恒定高对比） | `#FBF9F4` 暖象牙（恒定高对比） |
-| **哑光语义色** | `Theme.seal` / `Theme.jade` / `Theme.gold` | `#9E2E24` / `#385D4F` / `#7D602F` | `#C95244` / `#6FAD94` / `#CEAC6B` |
-| **环境轻影** | `Theme.shadowSoft` / `Theme.shadowLift` | 暖墨 `5.5%` / `11.5%` | 纯暗 `28%` / `42%` |
+| **书页纯卡面** | `GiltTokens.Palette.canvas` (`Theme.folioSurface`) | `#FFFFFF` 素白 | `#141516` 深岩 |
+| **抽屉与栏底** | `GiltTokens.Palette.bar` (`Theme.paper`) | `#F8F8F6` 栏白 | `#1B1C1D` 暗栏 |
+| **浅阶纸衬** | `GiltTokens.Palette.surfaceRaised` (`Theme.paperLight`) | `#FCFCFA` 浅纸 | `#18191B` 暗衬 |
+| **次级凹槽底** | `GiltTokens.Palette.wash` (`Theme.wash`) | `#F2F1EC` 浅绢 | `#222426` 深槽 |
+| **地图悬浮玻璃** | `GiltTokens.Palette.hudSurface` (`Theme.cloudGlass`) | 素白 `88%` + `.ultraThinMaterial` | 深岩 `82%` + `.ultraThinMaterial` |
+| **主 / 副 / 弱墨** | `ink` / `secondary` / `tertiary` | `#3A3F42` / `#6F7578` / `#9C9FA0` | `#E6E4DE` / `#A4A6A4` / `#6E7172` |
+| **1pt 发丝线 / 淡金线** | `hairline` / `gold` / `goldDeep` | `#E3E2DD` / `#C8BB93` / `#A8996A` | `#2C2D2E` / `#A99C74` / `#C8BB93` |
+| **交互青 / 高对比青字** | `teal` / `tealInk` / `mark` | `#62A5C0` / `#2E6A83` / `#F3ECD3` | `#7DBAD3` / `#8AC6DF` / `#3A3524` |
+| **战棋语义色** | `cinnabar` (`Theme.seal`) / `celadon` (`Theme.jade`) | `#8A2B26` / `#2F5D4E` | `#C45A50` / `#66A891` |
+| **强调底前景色** | `onAccent` (`Theme.onAccent`) | `#FBF9F4` 暖象牙（恒定高对比） | `#FBF9F4` 暖象牙（恒定高对比） |
+| **环境轻影** | `shadowSoft` / `shadowLift` | 柔雾黑 `4.5%` / `7.5%` | `0%`（深色严格零脏影） |
 
 ---
 

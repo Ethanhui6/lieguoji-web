@@ -79,9 +79,9 @@ enum GiltTokens {
         static let mark = adaptive(light: (0.984, 0.941, 0.851, 1.0), dark: (0.165, 0.133, 0.082, 1.0))
         static let goldWash = adaptive(light: (0.878, 0.604, 0.122, 0.16), dark: (0.788, 0.635, 0.302, 0.18))
 
-        /// 战棋语义色 1：战火朱锈（宣战、战火预警、高危破坏操作）：Dark `#D46252` ↔ Light `#9E3629`
-        static let cinnabar = adaptive(light: (0.620, 0.212, 0.161, 1.0), dark: (0.831, 0.384, 0.322, 1.0))
-        static let cinnabarWash = adaptive(light: (0.620, 0.212, 0.161, 0.10), dark: (0.831, 0.384, 0.322, 0.18))
+        /// 战棋语义色 1：战火朱锈（宣战、战火预警、高危破坏操作）：Dark `#EA7460`（暖黑玄案上高可读）↔ Light `#9E3629`
+        static let cinnabar = adaptive(light: (0.620, 0.212, 0.161, 1.0), dark: (0.918, 0.455, 0.376, 1.0))
+        static let cinnabarWash = adaptive(light: (0.620, 0.212, 0.161, 0.10), dark: (0.918, 0.455, 0.376, 0.18))
 
         /// 战棋语义色 2：海青（和平、海贸、正向增益 — Brass Fretlight `chip-teal`）：Dark `#4CA3B0` ↔ Light `#2F6976`
         static let celadon = adaptive(light: (0.184, 0.412, 0.463, 1.0), dark: (0.298, 0.639, 0.690, 1.0))
@@ -95,6 +95,8 @@ enum GiltTokens {
 
         /// 深色/红底按钮上的恒定高对比暖象牙前景色 `#FBF8F2`
         static let onAccent = SwiftUI.Color(red: 0.984, green: 0.973, blue: 0.949)
+        /// 地图预览/史画上恒定深暖黑压底幕色 `#1A1205`（双主题恒深，防止深色模式下 `Theme.ink` 反白导致白底白字）
+        static let mapScrim = amberInk
 
         /// 舆图悬浮暖黑玄玻璃舱（叠加 `.ultraThinMaterial`）：深色曜黑半透 + 1pt 炭金细线 / 浅色暖宣霜玻璃
         static let hudSurface = adaptive(light: (0.984, 0.973, 0.949, 0.90), dark: (0.071, 0.063, 0.055, 0.86))

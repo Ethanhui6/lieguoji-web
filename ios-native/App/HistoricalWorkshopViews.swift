@@ -889,7 +889,7 @@ private struct HistoricalScenarioCard: View {
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(Theme.ink.opacity(0.80), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .background(GiltTokens.Palette.mapScrim.opacity(0.84), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                         .fixedSize(horizontal: true, vertical: false)
                     }
                 }
@@ -2608,7 +2608,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
                     .font(Theme.caption).monospacedDigit()
                     .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Theme.ink.opacity(0.62), in: Capsule())
+                    .background(GiltTokens.Palette.mapScrim.opacity(0.78), in: Capsule())
                     .padding(12)
             }
             .overlay(alignment: .bottomTrailing) {

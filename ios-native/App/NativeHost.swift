@@ -572,11 +572,102 @@ enum LANDiscovery {
     }
 }
 
+/// v39.4.0：为本机核心推演提供常驻 4 MB 独立栈工作线程（远高于 iOS Swift Concurrency 协作线程池默认 512 KB 栈上限），
+/// 并在每次推演后立即排空 `autoreleasepool`，避免 Release `-O -wholemodule -flto=thin` 栈溢出与瞬时对象堆积。
+private final class LargeStackSimRunner: @unchecked Sendable {
+    private final class State: @unchecked Sendable {
+        let condition = NSCondition()
+        var busy = false
+        var pendingWork: (() -> Void)?
+        var completed = false
+        var stopped = false
+
+        func nextJob() -> (() -> Void)? {
+            condition.lock()
+            while pendingWork == nil && !stopped {
+                condition.wait()
+            }
+            guard !stopped, let job = pendingWork else {
+                condition.unlock()
+                return nil
+            }
+            pendingWork = nil
+            condition.unlock()
+            return job
+        }
+
+        func finishJob() {
+            condition.lock()
+            completed = true
+            condition.broadcast()
+            condition.unlock()
+        }
+
+        func stop() {
+            condition.lock()
+            stopped = true
+            condition.broadcast()
+            condition.unlock()
+        }
+    }
+
+    private let state = State()
+    private let thread: Thread
+
+    init(stackBytes: Int = 4 * 1024 * 1024) {
+        let sharedState = state
+        let worker = Thread {
+            while let job = sharedState.nextJob() {
+                autoreleasepool { job() }
+                sharedState.finishJob()
+            }
+        }
+        worker.name = "com.lieguoji.sim-worker"
+        worker.qualityOfService = .userInitiated
+        worker.stackSize = stackBytes
+        self.thread = worker
+        worker.start()
+    }
+
+    deinit {
+        state.stop()
+    }
+
+    func runSync(_ work: () -> Void) {
+        if Thread.current === thread {
+            work()
+            return
+        }
+        withoutActuallyEscaping(work) { escapingWork in
+            state.condition.lock()
+            while state.busy && !state.stopped {
+                state.condition.wait()
+            }
+            guard !state.stopped else {
+                state.condition.unlock()
+                work()
+                return
+            }
+            state.busy = true
+            state.completed = false
+            state.pendingWork = escapingWork
+            state.condition.broadcast()
+            while !state.completed && !state.stopped {
+                state.condition.wait()
+            }
+            state.busy = false
+            state.condition.broadcast()
+            state.condition.unlock()
+        }
+    }
+}
+
 /// The engine of the running world on its own serial executor (the engine keeps static tables, so
 /// every call goes through this one actor). Days, commands and saves run in Swift — on the phone, or,
 /// with 远程计算, on a computer / dedicated cloud server running LieguojiServer (the phone then only draws).
 actor NativeHost {
     private let service = EngineService()
+    private let simRunner = LargeStackSimRunner()
     /// v38.5.7：不可变三缓冲渲染快照环（自动折叠 32×/64× 高速推演冗余帧，供 120Hz 渲染层零阻塞读数）。
     nonisolated let snapshotRing = RenderSnapshotRing<CompactWorldSnapshot>()
     private var snapshotOwnersCache: [Int] = []
@@ -2113,6 +2204,15 @@ actor NativeHost {
 
     var currentRevision: UInt64 { advances.revision }
 
+    private func runLocalStepState(days: Int) -> GameState? {
+        let svc = service
+        var stepped: GameState?
+        simRunner.runSync {
+            stepped = svc.stepState(days: days)
+        }
+        return stepped
+    }
+
     func step(days: Int, revision: UInt64, producer: UInt64) async -> Step? {
         guard advances.admit(revision: revision, producer: producer) else { return nil }
         // v18.0.0 核心修复：未连服务器（remote == nil）时无条件走本机 0ms 推演并清除过期 lost/parked 标志；
@@ -2120,7 +2220,7 @@ actor NativeHost {
         if remote == nil {
             lost = false
             parked = false
-            guard let s = service.stepState(days: days) else {
+            guard let s = runLocalStepState(days: days) else {
                 invalidateReadCache()
                 return StepPacket(result: .failure(EngineError.message("推演没有返回有效世界状态")), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil, syncingToRemote: false)
             }
@@ -2130,7 +2230,7 @@ actor NativeHost {
             return StepPacket(result: .success(s), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil, syncingToRemote: false)
         }
         if !worldSyncedToRemote {
-            guard let s = service.stepState(days: days) else {
+            guard let s = runLocalStepState(days: days) else {
                 invalidateReadCache()
                 return StepPacket(result: .failure(EngineError.message("推演没有返回有效世界状态")), lost: false, isRemote: false, serverSupportsLZ4: false, rttMs: nil, syncingToRemote: true)
             }

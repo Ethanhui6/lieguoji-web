@@ -930,7 +930,7 @@ struct HistoricalEventModalOverlay: View {
                         .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 8.5)
                         .padding(.vertical, 3.5)
-                        .background(isResolvedNotice ? Theme.ink.opacity(0.76) : Theme.seal, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .background(isResolvedNotice ? GiltTokens.Palette.mapScrim.opacity(0.84) : Theme.seal, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
 
                     Text(modal.dateLabel)
                         .font(Theme.sans(11, weight: .semibold))
@@ -938,7 +938,7 @@ struct HistoricalEventModalOverlay: View {
                         .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Theme.ink.opacity(0.62), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .background(GiltTokens.Palette.mapScrim.opacity(0.78), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                         .lineLimit(1)
 
                     Spacer(minLength: 4)
@@ -956,7 +956,7 @@ struct HistoricalEventModalOverlay: View {
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
-                            .background(Theme.ink.opacity(0.68), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .background(GiltTokens.Palette.mapScrim.opacity(0.82), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim.opacity(0.72), lineWidth: 0.75))
                         }
                         .buttonStyle(.giltStandard)

@@ -541,7 +541,7 @@ struct CustomScenarioEditorSheet: View {
                             .lineLimit(1)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
-                            .background(Theme.ink.opacity(0.72), in: Capsule())
+                            .background(GiltTokens.Palette.mapScrim.opacity(0.82), in: Capsule())
                         Spacer()
                         if rebuildingCover {
                             Text("重绘封面中…")

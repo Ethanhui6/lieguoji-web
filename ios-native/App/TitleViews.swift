@@ -289,9 +289,10 @@ struct TitleView: View {
                     .init(color: GiltTokens.Palette.canvas.opacity(0.84), location: 0.0),
                     .init(color: GiltTokens.Palette.canvas.opacity(0.32), location: 0.16),
                     .init(color: Color.clear, location: 0.34),
-                    .init(color: Color.clear, location: 0.50),
-                    .init(color: GiltTokens.Palette.canvas.opacity(0.82), location: 0.68),
-                    .init(color: GiltTokens.Palette.canvas, location: 0.78)
+                    .init(color: Color.clear, location: 0.42),
+                    .init(color: GiltTokens.Palette.canvas.opacity(0.62), location: 0.56),
+                    .init(color: GiltTokens.Palette.canvas.opacity(0.95), location: 0.65),
+                    .init(color: GiltTokens.Palette.canvas, location: 0.74)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -300,8 +301,8 @@ struct TitleView: View {
             .allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                // 顶栏：紧凑横排徽标 + 右上角联机与更新胶囊
-                HStack(alignment: .center, spacing: 10) {
+                // 顶栏：紧凑横排徽标 + 右上角联机与更新胶囊（顶对齐避免左右视觉错落）
+                HStack(alignment: .top, spacing: 10) {
                     HStack(spacing: 10) {
                         BrassEmblemMark(size: 36, glowing: false)
                         VStack(alignment: .leading, spacing: 1) {
@@ -503,7 +504,7 @@ struct TitleView: View {
                             let rttPart = platform.apiRTTMs.map { " · \($0)ms" } ?? ""
                             Text("\(AppVersion.text)\(hpPart)\(rttPart)")
                                 .font(GiltTokens.Typography.sans(11.2))
-                                .foregroundStyle(GiltTokens.Palette.tertiary)
+                                .foregroundStyle(GiltTokens.Palette.secondary.opacity(0.82))
                                 .monospacedDigit()
                                 .frame(maxWidth: .infinity)
                         }
@@ -1047,25 +1048,26 @@ struct NewWorldSheet: View {
                 } label: {
                     HStack(spacing: 8) {
                         InkIcon(glyph: .mapImport, size: 15, weight: 1.75)
-                            .foregroundStyle(Theme.tealInk)
+                            .foregroundStyle(GiltTokens.Palette.gold)
                         Text("接入 MapChart 舆图")
                             .font(Theme.serif(13.5))
                             .foregroundStyle(Theme.ink)
-                        Text("· 8 套图库 · 矢量化 · 分时代补全")
+                            .lineLimit(1)
+                        Text("· 8 套图库 · 智能矢量化")
                             .font(Theme.sans(11))
                             .foregroundStyle(Theme.ink2)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.75)
+                            .minimumScaleFactor(0.8)
                         Spacer(minLength: 2)
                         InkIcon(glyph: .chevronRight, size: 12, weight: 1.8)
-                            .foregroundStyle(Theme.teal)
+                            .foregroundStyle(GiltTokens.Palette.gold)
                     }
                     .padding(.horizontal, 12)
-                    .frame(height: 34)
+                    .frame(height: 36)
                     .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                            .stroke(Theme.goldRim.opacity(0.75), lineWidth: 0.85)
+                            .stroke(GiltTokens.Palette.hairline, lineWidth: 1.0)
                     )
                 }
                 .buttonStyle(PressStyle())
@@ -1694,7 +1696,7 @@ struct NewWorldSheet: View {
                             Text("铺宣勘绘山河…").font(Theme.sans(11.5)).foregroundStyle(Theme.onAccent)
                         }
                         .padding(.horizontal, 11).padding(.vertical, 5)
-                        .background(Theme.ink.opacity(0.55), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .background(GiltTokens.Palette.mapScrim.opacity(0.80), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                     }
                 }
                 .modifier(OptionalFrameHeightModifier(height: frameHeight, aspect: mapAspect))
@@ -2115,7 +2117,7 @@ private struct AtlasFullPreviewSheet: View {
                     .font(Theme.caption).monospacedDigit()
                     .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Theme.ink.opacity(0.58), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .background(GiltTokens.Palette.mapScrim.opacity(0.80), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                     .padding(14)
             }
             .overlay(alignment: .bottomTrailing) {
@@ -2756,7 +2758,7 @@ struct LaunchingBackdropView: View {
                                         .aspectRatio(imgAspect, contentMode: .fit)
                                         .overlay {
                                             LinearGradient(
-                                                colors: [.clear, Theme.ink.opacity(0.32)],
+                                                colors: [.clear, GiltTokens.Palette.mapScrim.opacity(0.46)],
                                                 startPoint: .center,
                                                 endPoint: .bottom
                                             )
@@ -2768,7 +2770,12 @@ struct LaunchingBackdropView: View {
                                                 .foregroundStyle(Theme.onAccent)
                                                 .padding(.horizontal, 10)
                                                 .padding(.vertical, 4)
-                                                .background(Theme.ink.opacity(0.68), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                                .background(GiltTokens.Palette.mapScrim.opacity(0.84), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                                        .strokeBorder(GiltTokens.Palette.hudBorder.opacity(0.85), lineWidth: 0.8)
+                                                        .allowsHitTesting(false)
+                                                )
                                                 .padding(10)
                                         }
                                         .background(Theme.seaColor(ocean))
@@ -2799,10 +2806,10 @@ struct LaunchingBackdropView: View {
                                             HStack(spacing: 6) {
                                                 Text("副本脉络")
                                                     .font(Theme.caption)
-                                                    .foregroundStyle(Theme.onAccent)
+                                                    .foregroundStyle(GiltTokens.Palette.amberInk)
                                                     .padding(.horizontal, 7)
                                                     .padding(.vertical, 2)
-                                                    .background(Theme.gold, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip))
+                                                    .background(GiltTokens.Palette.gold, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip))
                                                 Text(backdrop.keyFocus)
                                                     .font(Theme.caption)
                                                     .foregroundStyle(Theme.gold)
@@ -2899,7 +2906,7 @@ struct LaunchingBackdropView: View {
                                         Spacer()
                                         Text("筹算阶段 \(shownStep)/\(totalSteps)")
                                             .font(Theme.caption)
-                                            .foregroundStyle(Theme.seal)
+                                            .foregroundStyle(GiltTokens.Palette.gold)
                                             .monospacedDigit()
                                     }
                                     BrassPlaybackLine(
@@ -3087,7 +3094,7 @@ struct FoundingView: View {
                                 .lineLimit(1)
                         }
                         Spacer(minLength: 8)
-                        EditorialValueText("\(Int((min(1.0, Double(max(0, reveal))) * 100).rounded()))%", size: 13.5, color: Theme.seal)
+                        EditorialValueText("\(Int((min(1.0, Double(max(0, reveal))) * 100).rounded()))%", size: 13.5, color: GiltTokens.Palette.amber)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 9)
@@ -3188,6 +3195,16 @@ struct FoundingView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    colors: [GiltTokens.Palette.mapScrim.opacity(0.45), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 92)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+            }
             .contentShape(Rectangle())
             .onTapGesture {
                 if canSkip {
@@ -3257,7 +3274,7 @@ private struct FoundingCartoucheHeader: View, Equatable {
                 if inPrepPhase {
                     Text("构建地图中")
                         .font(Theme.sans(10.5))
-                        .foregroundStyle(Theme.seal)
+                        .foregroundStyle(GiltTokens.Palette.gold)
                 }
             }
         }

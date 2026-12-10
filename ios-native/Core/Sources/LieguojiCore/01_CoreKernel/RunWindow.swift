@@ -610,6 +610,7 @@ public enum RunWindow {
         provinceIndexCache = (WeakBox(list), items.count, items.last?.id.asString ?? "", index)
         return index
     }
+    @inline(never)
     static func motion(_ r: JS, seconds: Double, soa existingSoA: WorldSoA? = nil) -> ContactMotion.Result {
         guard let bridge = Armies.bridge else { return ContactMotion.Result(contacts: [], held: [], elapsed: 0, unused: seconds, positions: nil) }
         let g = bridge.graph

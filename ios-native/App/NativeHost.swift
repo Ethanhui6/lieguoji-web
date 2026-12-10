@@ -617,9 +617,12 @@ private final class LargeStackSimRunner: @unchecked Sendable {
     init(stackBytes: Int = 4 * 1024 * 1024) {
         let sharedState = state
         let worker = Thread {
-            while let job = sharedState.nextJob() {
+            var next = sharedState.nextJob()
+            while let job = next {
+                next = nil
                 autoreleasepool { job() }
                 sharedState.finishJob()
+                next = sharedState.nextJob()
             }
         }
         worker.name = "com.lieguoji.sim-worker"
@@ -633,32 +636,41 @@ private final class LargeStackSimRunner: @unchecked Sendable {
         state.stop()
     }
 
-    func runSync(_ work: () -> Void) {
+    func runSync(_ work: @escaping () -> Void) {
         if Thread.current === thread {
             work()
             return
         }
-        withoutActuallyEscaping(work) { escapingWork in
-            state.condition.lock()
-            while state.busy && !state.stopped {
-                state.condition.wait()
-            }
-            guard !state.stopped else {
-                state.condition.unlock()
-                work()
-                return
-            }
-            state.busy = true
-            state.completed = false
-            state.pendingWork = escapingWork
-            state.condition.broadcast()
-            while !state.completed && !state.stopped {
-                state.condition.wait()
-            }
-            state.busy = false
-            state.condition.broadcast()
-            state.condition.unlock()
+        state.condition.lock()
+        while state.busy && !state.stopped {
+            state.condition.wait()
         }
+        guard !state.stopped else {
+            state.condition.unlock()
+            work()
+            return
+        }
+        state.busy = true
+        state.completed = false
+        state.pendingWork = work
+        state.condition.broadcast()
+        while !state.completed && !state.stopped {
+            state.condition.wait()
+        }
+        state.busy = false
+        state.condition.broadcast()
+        state.condition.unlock()
+    }
+}
+
+private final class LocalStepBox: @unchecked Sendable {
+    let service: EngineService
+    let days: Int
+    var result: GameState?
+
+    init(service: EngineService, days: Int) {
+        self.service = service
+        self.days = days
     }
 }
 
@@ -2205,12 +2217,11 @@ actor NativeHost {
     var currentRevision: UInt64 { advances.revision }
 
     private func runLocalStepState(days: Int) -> GameState? {
-        let svc = service
-        var stepped: GameState?
+        let box = LocalStepBox(service: service, days: days)
         simRunner.runSync {
-            stepped = svc.stepState(days: days)
+            box.result = box.service.stepState(days: box.days)
         }
-        return stepped
+        return box.result
     }
 
     func step(days: Int, revision: UInt64, producer: UInt64) async -> Step? {

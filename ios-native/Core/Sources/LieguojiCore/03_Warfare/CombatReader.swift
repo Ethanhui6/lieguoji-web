@@ -364,6 +364,16 @@ public enum CombatReader {
                     dmgProv = f(dmgProv / f(max(0.45, 1.0 + enemySpirit.garrisonDefensePct / 100.0)))
                 }
             }
+            if let pObj = p {
+                let reliefMod = SiegeGarrisonEngine.reliefBattleCombatMultiplier(
+                    r,
+                    provinceId: pObj.fieldString("id"),
+                    provinceController: pObj.fieldString("controller"),
+                    armyNation: nation
+                )
+                if reliefMod.attackMult != 1.0 { polAtk = f(polAtk * f(reliefMod.attackMult)) }
+                if reliefMod.defenseMult != 1.0 { polDef = f(polDef * f(reliefMod.defenseMult)) }
+            }
             // 数值安全夹紧：杜绝极端多层 Buff 叠加产生 NaN / Inf 或零战力异常
             polAtk = f(max(0.25, min(6.0, polAtk.isFinite ? polAtk : 1.0)))
             polDef = f(max(0.25, min(6.0, polDef.isFinite ? polDef : 1.0)))

@@ -435,11 +435,25 @@ struct ProvinceSheet: View {
             ) {
                 GameFeel.shared.scrollOpen(); showingBreakdown = true
             }
+            let garrisonSub: String = {
+                if let s = siege {
+                    let pct = Int((s.progress * 100).rounded())
+                    if let g = info.garrison, g > 0 { return "围城 \(pct)% · 守\(g)" }
+                    return "围城 \(pct)%"
+                }
+                if let cd = info.consolidationDays, cd > 0 {
+                    return "守军 \(info.garrison ?? 0) · 巩固\(cd)天"
+                }
+                if let gMax = info.garrisonMax, gMax > 0 {
+                    return "常备守军 \(info.garrison ?? 0)/\(gMax)"
+                }
+                return armiesCount > 0 ? "驻军 \(armiesCount) 支" : "四境安宁"
+            }()
             kpiCard(
                 icon: .fortress,
                 label: "城防",
                 value: "\(defLv) 级",
-                sub: siege.map { "围城 \(Int(($0.progress * 100).rounded()))%" } ?? (armiesCount > 0 ? "驻军 \(armiesCount) 支" : "四境安宁"),
+                sub: garrisonSub,
                 fraction: min(1, Double(defLv) / 10.0),
                 warn: siege != nil
             ) {

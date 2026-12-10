@@ -121,8 +121,7 @@ extension NativeEngine {
                 o.governor = personView(g, role: "").name; o.governorFit = JS(Offices.suitability(r, owner, "Governor", index + 1))
             }
             if !r.nobility.isNull, let fam = Nobility.holder(r.nobility, id) {
-                let surname = r.kin.families[fam].surname.optionalString ?? ""
-                o.house = JS(surname.isEmpty ? "无名氏" : surname + "氏")
+                o.house = JS(NamingCatalog.familyDisplayName(r, familyId: fam, long: false))
             }
             if !r.foundings.isNull, r.foundings.enabled.isTruthy, let chance = Rebellion.provinceChance(r, owner, id) { o.unrest = JS(chance) }
             if let d = Regimes.disasterAt(r, id) { o.disaster = JS(d) }
@@ -138,6 +137,11 @@ extension NativeEngine {
             }
         }
         // 城市防御力 and 占领进度: each siege of this province (resistance left of its maximum).
+        if let gSnap = SiegeGarrisonEngine.snapshot(r, provinceId: id) {
+            o.garrison = JS(Int(gSnap.troops.rounded()))
+            o.garrisonMax = JS(Int(gSnap.maxTroops.rounded()))
+            o.consolidationDays = JS(gSnap.consolidationRemainingDays(day: r.world.day.asInt))
+        }
         let sieges = r.occupation.isNull || r.occupation.sieges.isNull ? [] : r.occupation.sieges.asArray.filter { $0.provinceId.asString == id }
         o.sieges = .array(sieges.map { s in
             let x = JS.object(); x.nation = JS(nation(s.attacker.optionalString)); x.resistance = JS(s.resistance.optionalNumber ?? 0); x.maximum = JS(s.maximum.optionalNumber ?? 0); return x

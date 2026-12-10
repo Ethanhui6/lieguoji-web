@@ -983,7 +983,7 @@ extension View {
     /// UI 2.0 宣纸精装输入框：亮宣卡面、柔润圆角边线与充足触控高度。
     func paperField(width: CGFloat? = nil) -> some View {
         self.font(Theme.body).foregroundStyle(Theme.ink).tint(Theme.seal)
-            .padding(.horizontal, 14).frame(width: width, minHeight: 44)
+            .padding(.horizontal, 14).frame(width: width).frame(minHeight: 44)
             .frame(maxWidth: width == nil ? .infinity : nil)
             .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.folioBorder, lineWidth: 0.85))

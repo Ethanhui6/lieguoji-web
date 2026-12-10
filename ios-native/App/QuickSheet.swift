@@ -354,12 +354,10 @@ struct ProvinceQuickSheet: View {
                             ("hegemony", "称霸天下"),
                         ]
                         choice = Choice(title: "设定大战略", items: items.map { id, label in
-                            (label, {
-                                Task {
-                                    let res = await model.setGrandStrategy(nation: owner, strategy: id)
-                                    report(res.ok ? nil : res.reason, "大战略改为「\(label)」")
-                                }
-                            })
+                            option(label, "大战略改为「\(label)」") {
+                                let res = await model.setGrandStrategy(nation: owner, strategy: id)
+                                return res.ok ? nil : res.reason
+                            }
                         })
                     }
                     FolioActionTile(title: "引爆内战", glyph: .fire, destructive: true) {

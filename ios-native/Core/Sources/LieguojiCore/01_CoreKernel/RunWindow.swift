@@ -164,12 +164,21 @@ public enum RunWindow {
             if attacker == nil && siege == nil { continue }
             let attackers = group.filter { $0.fieldString("nationId") == attacker }
             let defenders = group.filter { if let att = attacker { let n = $0.fieldString("nationId"); return n != att && war(n, att) }; return false }
-            let immediate = unopposedTakeover && !attackers.isEmpty && defenders.isEmpty
+            let appActiveHere = UnitKinds.enabled && !r.regimes.isNull && regimesOn
+            let curDay = r.world.day.asInt
+            let emptyCityAllowed: Bool = {
+                if !appActiveHere { return defenders.isEmpty }
+                return SiegeGarrisonEngine.isTrulyEmptyCity(r, province: p, provinceId: pid, defendersEmpty: defenders.isEmpty, day: curDay, soa: soa)
+            }()
+            let immediate = unopposedTakeover && !attackers.isEmpty && emptyCityAllowed
             if siege == nil, let attacker {
-                let m = capacity(r, p, index: index)
+                let baseCap = capacity(r, p, index: index)
+                let m = appActiveHere
+                    ? max(20.0, baseCap * SiegeGarrisonEngine.initialSiegeCapacityMultiplier(r, province: p, provinceId: pid, attackerNation: attacker, day: curDay, soa: soa))
+                    : baseCap
                 let s = JS.object(); s.provinceId = JS.str(pid); s.controller = p.controller.clone(); s.attacker = JS.str(attacker); s.maximum = JS.num(m); s.resistance = JS.num(m); s.started = JS.num(tick); s.pulse = JS.num(tick)
                 r.occupation.sieges.push(s); siege = s; siegeOf[pid] = s
-                if !immediate { log(r, "battle", "\(p.name.asString)\(w.cities.asArray.contains { $0.provinceId.optionalString == pid } ? "争夺城防" : "争夺地区")", "对军交锋和地区抵抗分别结算；每军独立计时，守军同时回补抵抗。") }
+                if !immediate { log(r, "battle", "\(p.name.asString)\(w.cities.asArray.contains { $0.provinceId.optionalString == pid } ? "争夺城防" : "争夺地区")", "对军交锋与城防守备抵抗分别结算；援军抵达时可里应外合解围，城破后须击溃占领守备军方可光复。") }
             }
             guard let s = siege else { continue }
             if let attacker { s.attacker = JS.str(attacker) }
@@ -193,7 +202,19 @@ public enum RunWindow {
                     } else {
                         unopposedBreakthrough = 1.0
                     }
-                    let assault = UnitKinds.enabled ? damage * Tuning.current.siege * Regimes.siegeOdds(r, n, ctrl) * blockadeCollapse * unopposedBreakthrough : damage
+                    let rawAssault = UnitKinds.enabled ? damage * Tuning.current.siege * Regimes.siegeOdds(r, n, ctrl) * blockadeCollapse * unopposedBreakthrough : damage
+                    let assault: Double
+                    if appActive && n != ctrl && war(n, ctrl) {
+                        let pulse = SiegeGarrisonEngine.applySiegePulse(
+                            r, province: p, provinceId: pid,
+                            attackerArmy: a, attackerNation: n,
+                            rawAssault: rawAssault, defendersPresent: !defenders.isEmpty,
+                            day: curDay, soa: soa
+                        )
+                        assault = rawAssault * pulse.siegeDamageScale
+                    } else {
+                        assault = rawAssault
+                    }
                     if n == ctrl { s.resistance = JS.num(min(s.maximum.asNumber, s.resistance.asNumber + damage)) }
                     else if war(n, ctrl) {
                         s.attacker = JS.str(n)
@@ -223,6 +244,14 @@ public enum RunWindow {
                 }
                 let next = resolution.beneficiary
                 PeaceBridge.transferEconomy(r, pid, old, next); p.controller = JS.str(next)
+                var detachInfo: (detachedTroops: Int, consolidationDays: Int) = (0, 0)
+                if appActiveHere {
+                    detachInfo = SiegeGarrisonEngine.onProvinceCaptured(
+                        r, province: p, provinceId: pid,
+                        oldController: old, newController: next,
+                        capturingArmies: attackers, day: curDay, soa: soa
+                    )
+                }
                 // 领土易主后使共享补给图失效，下一州按需重建，保证 100% 精确一致
                 sharedSupplyCtx = nil
                 if let captor, !r.nobility.isNull { Nobility.conquestMerit(r, captor) }
@@ -241,8 +270,11 @@ public enum RunWindow {
                     }
                     log(r, "occupation", "\(name)接管\(p.name.asString)（\(rawName)协同攻克）", note)
                 } else {
-                    log(r, "occupation", "\(name)\(immediate ? "接管" : "攻下")\(p.name.asString)",
-                        immediate ? "驻军已实际抵达，本地区没有敌军，按空城接管规则立即换旗；只改变本地区实控，不吞并全国。" : "实际军队攻击耗尽地区抵抗；只改变本地区实控，法理归属和其他领土保留。")
+                    let garNote = detachInfo.detachedTroops > 0
+                        ? "已分出 \(detachInfo.detachedTroops) 守备军留驻城防，进入 \(detachInfo.consolidationDays) 天占领巩固期。"
+                        : "实际军队攻击耗尽地区抵抗；只改变本地区实控，法理归属和其他领土保留。"
+                    log(r, "occupation", "\(name)\(immediate ? "接管空城" : "攻下")\(p.name.asString)",
+                        immediate ? "本城已无有效守备军与野战防务，按空城规则立即易帜；\(garNote)" : garNote)
                 }
                 r.occupation.sieges = .array(r.occupation.sieges.asArray.filter { $0 !== s })
                 siegeOf[pid] = r.occupation.sieges.asArray.first { $0.fieldString("provinceId") == pid }

@@ -872,6 +872,22 @@ public enum SovereignAI {
                 if autoGovern { manageNuclearAndIndustry(r, ctx: ctx) }
             }
         }
+        // v39.2.1 经世济民 V2：与「兵法天枢 V2」双向联动的财政/合纵外交/吏治抚绥/五年蓝图月度闭环
+        if autoGovern {
+            _ = StatecraftCoordinatorV2.month(
+                r,
+                nationId: id,
+                monthKey: key,
+                atWar: ctx.atWar,
+                corruption: ctx.corruption,
+                destiny: ctx.destiny,
+                adminSkill: ctx.profile.administrative,
+                militarySkill: ctx.profile.military,
+                diplomaticSkill: ctx.profile.diplomatic,
+                capitalPid: ctx.capitalPid,
+                addDestiny: addDestiny
+            )
+        }
     }
 
     // MARK: - Subsystem (A1): 16 组多阶段因果事件链抉择

@@ -1031,6 +1031,7 @@ public enum Daily {
         dailyOrders?(r)
         Profile.measure("d.muster") { Armies.muster(r, soa: daySoA) }; Profile.measure("d.destiny") { destinyMonth(r) }
         if appFast {
+            Profile.measure("d.garrison") { SiegeGarrisonEngine.dailyTick(r, soa: daySoA) }
             Profile.measure("d.merge") { _ = MotionSmoothingV178.advancePendingMerges(r) }
             Profile.measure("d.encircle") { AuthoritativeWorldKernel.applyDailyEncirclementAttrition(r, soa: daySoA, space: daySpace) }
             // v39.1.9 三层指挥体系：L1 国家战略层 → L2 战区战役层（两栖/空海协同）→ 空军 6 态 FSM → 看门狗防卡死
@@ -1039,6 +1040,8 @@ public enum Daily {
             Profile.measure("d.air") { AirForceKernel.dailyBridgeTick(r, soa: daySoA) }
             Profile.measure("d.trade9") { TradeGoodsCatalog.dailyBridgeTick(r, soa: daySoA) }
             Profile.measure("d.theater") { TheaterCommandAI.dailyBridgeTick(r, soa: daySoA, space: daySpace) }
+            // v39.2.1 兵法天枢 V2：55 模块全栈确定性军事智能中枢（分帧限速，零 Golden 副作用）
+            Profile.measure("d.milV2") { GrandMilitaryCoordinatorV2.dailyTick(r, soa: daySoA, space: daySpace) }
             Profile.measure("d.watchdog") { _ = AIWatchdog.dailyTick(r, soa: daySoA, space: daySpace) }
             Profile.measure("d.dynasty") { DynastyLineageEngine.monthlyBridgeTick(r, soa: daySoA) }
             Profile.measure("d.atlas") { HistoricalChronicleAtlas.dailyBridgeTick(r, soa: daySoA) }

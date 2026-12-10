@@ -373,7 +373,7 @@ struct TitleView: View {
                 }
                 .buttonStyle(PressStyle())
                 .frame(maxWidth: 448)
-                .padding(.horizontal, Theme.Layout.screenInset).padding(.bottom, 22)
+                .padding(.horizontal, Theme.Control.screenInset).padding(.bottom, 22)
             }
         }
         .statusBarHidden()

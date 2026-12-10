@@ -256,6 +256,7 @@ enum CustomScenarioCoverRenderer {
     }
 
     /// 从当前正在推演或刚建好的 `WorldMap` 与 `GameState` 一键生成可编辑的自定义副本 `HistoricalScenario` 并保存高清封面。
+    @MainActor
     static func captureAsCustomScenario(
         world: WorldMap,
         owners: [Int]?,

@@ -894,9 +894,15 @@ struct MapView: UIViewRepresentable {
             let active = !controller.drifting && !controller.sheetOpen && !mapFrozenForSheet && controller.reveal >= 1
             renderer.setGPUWeather(seasonPhase: controller.seasonPhase, zones: controller.weatherZones, active: active, reduceMotion: UIAccessibility.isReduceMotionEnabled, simPaused: simPaused)
             if active && !simPaused && renderer.hasActiveGPUFx { startLink() }
+            // v39.3.7：当纯 Metal GPU 天象着色器启用且无局部灾区图标时，彻底停用 UIKit WeatherOverlayView，消除重复 CoreAnimation 合成开销。
+            if WeatherOverlayView.useMetalWeather && controller.weatherZones.isEmpty && weather.isZonesEmpty {
+                weather.setPaused(true)
+                return
+            }
             if purePan && controller.weatherZones.isEmpty && weather.isZonesEmpty { return }
-            weather.setPaused(!active || simPaused)
-            weather.update(seasonPhase: controller.seasonPhase, zones: controller.weatherZones, camera: renderer.camera, viewport: mtk.bounds.size, active: active && !simPaused, purePan: purePan)
+            let wantUIWeather = active && !simPaused && !(WeatherOverlayView.useMetalWeather && controller.weatherZones.isEmpty)
+            weather.setPaused(!wantUIWeather)
+            weather.update(seasonPhase: controller.seasonPhase, zones: controller.weatherZones, camera: renderer.camera, viewport: mtk.bounds.size, active: wantUIWeather, purePan: purePan)
         }
         private var stats = FrameStatistics()
         private var lastFrame: CFTimeInterval = 0

@@ -1169,8 +1169,31 @@ final class MetalLabelRenderer {
         if !animatingNow {
             if bakedNationDirty || bakedNationBuffer == nil {
                 scratchVerts.removeAll(keepingCapacity: true)
-                for item in nationItems {
+                // v39.3.7 国名空间防叠压优先级排序：大国字号优先占位，紧邻小国自动适度抬高 minPx 显影阈值，全图不撞字、放大丝滑浮现
+                let orderedIndices = nationItems.indices.sorted { a, b in
+                    let ia = nationItems[a], ib = nationItems[b]
+                    let scoreA = ia.targetEm * sqrt(Float(max(1, ia.text.count)))
+                    let scoreB = ib.targetEm * sqrt(Float(max(1, ib.text.count)))
+                    return scoreA != scoreB ? scoreA > scoreB : a < b
+                }
+                var placedBoxes: [(x: Float, y: Float, hw: Float, hh: Float)] = []
+                placedBoxes.reserveCapacity(nationItems.count)
+                for idx in orderedIndices {
+                    let item = nationItems[idx]
                     let baseEm = item.targetEm * nameScale
+                    let estHW = max(baseEm * 0.8, Float(max(1, item.text.count)) * baseEm * 0.44)
+                    let estHH = max(baseEm * 0.56, 3.0)
+                    var collided = false
+                    for box in placedBoxes {
+                        if abs(item.targetX - box.x) < (estHW + box.hw) * 0.72 && abs(item.targetY - box.y) < (estHH + box.hh) * 0.72 {
+                            collided = true
+                            break
+                        }
+                    }
+                    let effectiveMinPx: Float = collided ? min(15.5, max(item.minPoints * 1.45, 11.5)) : item.minPoints
+                    if !collided {
+                        placedBoxes.append((item.targetX, item.targetY, estHW, estHH))
+                    }
                     let lines = MapLODLayout.buildNationLabelLines(
                         text: item.text,
                         centerX: item.targetX, centerY: item.targetY,
@@ -1186,7 +1209,7 @@ final class MetalLabelRenderer {
                             ln.text,
                             spine: Spine2D(x0: ln.x0, y0: ln.y0, x1: ln.x1, y1: ln.y1, x2: ln.x2, y2: ln.y2),
                             worldEm: baseEm * ln.emScale,
-                            minPx: item.minPoints,
+                            minPx: effectiveMinPx,
                             fillR: inkR, fillG: inkG, fillB: inkB,
                             alpha: item.alpha,
                             haloStrength: 0.90

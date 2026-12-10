@@ -105,6 +105,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private let deskPipeline: MTLRenderPipelineState
     private let seaPipeline: MTLRenderPipelineState
     private let reliefTilePipeline: MTLRenderPipelineState
+    private let proceduralReliefPipeline: MTLRenderPipelineState
+    private let terrainCompute: TerrainComputePipeline?
+    private var proceduralReliefTex: MTLTexture?
+    private var proceduralReliefGen: UInt64 = 0
     private let multiplyPipeline: MTLRenderPipelineState
     private let spritePipeline: MTLRenderPipelineState
     /// v16.3.0：纯 Metal GPU Instanced 战火/围城/封锁/登陆特效管线与零缓冲全屏四季大气管线（彻底取代百层 CoreAnimation 离屏合成）
@@ -187,9 +191,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
     /// v14.0.0：纯 Metal 世界空间国名/城名/军牌渲染器（零滑屏飘移、与羊皮纸光照原生融合、120Hz 锁死军队）
     let metalLabels: MetalLabelRenderer?
-    var troopBadgeTexts: [String: String] = [:]
-    var troopBadgeRatios: [String: Float] = [:]
-    var troopBadgeColors: [String: RGB] = [:]
+    private struct DenseBadge {
+        let ratio: Float
+        let text: String
+        let color: RGB?
+    }
+    var troopBadgeTexts: [String: String] = [:] { didSet { badgeCacheDirty = true } }
+    var troopBadgeRatios: [String: Float] = [:] { didSet { badgeCacheDirty = true } }
+    var troopBadgeColors: [String: RGB] = [:] { didSet { badgeCacheDirty = true } }
+    private var badgeCacheDirty = true
+    private var spriteBadgeCache: [DenseBadge?] = []
+    private var scratchTroopBadges: [MetalLabelRenderer.TroopBadgeInput] = []
     var showTroopBadges = true
     private let landDepthState: MTLDepthStencilState?
     private let landOnlyDepthState: MTLDepthStencilState?
@@ -322,6 +334,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let deskPipeline: MTLRenderPipelineState
         let seaPipeline: MTLRenderPipelineState
         let reliefTilePipeline: MTLRenderPipelineState
+        let proceduralReliefPipeline: MTLRenderPipelineState
+        let terrainCompute: TerrainComputePipeline?
         let multiplyPipeline: MTLRenderPipelineState
         let spritePipeline: MTLRenderPipelineState
         let gpuFxPipeline: MTLRenderPipelineState
@@ -567,6 +581,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     deskPipeline: try pipeline("deskVertex", "deskFragment", .none),
                     seaPipeline: try pipeline("seaVertex", "seaFragment", .none),
                     reliefTilePipeline: try pipeline("seaVertex", "reliefTileFragment", .alpha),
+                    proceduralReliefPipeline: try pipeline("seaVertex", "proceduralReliefFragment", .multiply),
+                    terrainCompute: TerrainComputePipeline(device: device),
                     multiplyPipeline: try pipeline("seaVertex", "parchmentFragment", .multiply),
                     spritePipeline: try pipeline("spriteVertex", "spriteFragment", .alpha),
                     gpuFxPipeline: try pipeline("gpuFxVertex", "gpuFxFragment", .alpha),
@@ -629,6 +645,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         deskPipeline = assets.deskPipeline
         seaPipeline = assets.seaPipeline
         reliefTilePipeline = assets.reliefTilePipeline
+        proceduralReliefPipeline = assets.proceduralReliefPipeline
+        terrainCompute = assets.terrainCompute
         multiplyPipeline = assets.multiplyPipeline
         spritePipeline = assets.spritePipeline
         gpuFxPipeline = assets.gpuFxPipeline
@@ -697,6 +715,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             scrollFrameMesh = buffer(MapLayers.scrollFrame(width: map.width, height: map.height).vertices, stride: 6)
         }
         uploadSea()
+        bakeProceduralReliefAsync(for: map)
         if let start = map.meta.economy {
             setArmies(start.armies.filter { $0.troops > 0 }.enumerated().map { ArmySprite(army: $0.offset, x: $0.element.x, y: $0.element.y, unit: $0.element.unit, nation: $0.element.nation, selected: false) }, route: [])
         }
@@ -771,6 +790,51 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         gpuWeatherActive = false
     }
 
+    /// v39.3.7：后台零卡顿烘焙 GPU Compute 3D MDOW 地形晕渲与分层等高线贴图（激活 `TerrainComputePipeline`）。
+    private func bakeProceduralReliefAsync(for targetMap: WorldMap) {
+        guard !released, let compute = terrainCompute else { return }
+        proceduralReliefGen &+= 1
+        let gen = proceduralReliefGen
+        let q = queue
+        let bakeW = Energy.hot ? 512 : 768
+        let mapCopy = targetMap
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let atlas = PixelMapAtlas.rasterize(from: mapCopy, width: bakeW)
+            guard let tex = compute.makeTargetTexture(width: atlas.width, height: atlas.height),
+                  let cb = q.makeCommandBuffer() else { return }
+            var style = PixelHydrology.ReliefStyle()
+            style.exaggeration = 2.65
+            style.ambient = 0.68
+            style.showContours = true
+            style.contourInterval = 12.0
+            style.contourStrength = 0.22
+            compute.encode(atlas: atlas, style: style, tiles: nil, into: tex, commandBuffer: cb)
+            cb.addCompletedHandler { _ in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.released, self.proceduralReliefGen == gen else { return }
+                    self.proceduralReliefTex = tex
+                    self.onOutlines?()
+                }
+            }
+            cb.commit()
+        }
+    }
+
+    private func rebuildBadgeCacheIfNeeded() {
+        guard badgeCacheDirty else { return }
+        badgeCacheDirty = false
+        spriteBadgeCache.removeAll(keepingCapacity: true)
+        spriteBadgeCache.reserveCapacity(armySprites.count)
+        for s in armySprites {
+            let k = s.key
+            if let ratio = troopBadgeRatios[k], ratio.isFinite, ratio > 0 {
+                spriteBadgeCache.append(DenseBadge(ratio: ratio, text: troopBadgeTexts[k] ?? "", color: troopBadgeColors[k]))
+            } else {
+                spriteBadgeCache.append(nil)
+            }
+        }
+    }
+
     /// 切换世界卸载旧地图时主动释放重型顶点与墨场缓冲，防止真机内存叠加触发 Jetsam 闪退。
     func releaseResources() {
         released = true
@@ -789,6 +853,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         rivers = nil
         extraRivers = nil
         relief = nil
+        proceduralReliefTex = nil
+        proceduralReliefGen &+= 1
         coastOutlines = nil
         frontierOutlines = nil
         incrementalFrontierCache = nil
@@ -824,7 +890,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         scratchEvalMoving.removeAll(keepingCapacity: false)
         scratchTargetSpread.removeAll(keepingCapacity: false)
         scratchNextSpread.removeAll(keepingCapacity: false)
-        scratchCluster.removeAll(keepingCapacity: false)
+        scratchClusterHead.removeAll(keepingCapacity: false)
+        scratchClusterNext.removeAll(keepingCapacity: false)
+        scratchClusterScratch.removeAll(keepingCapacity: false)
         scratchFarBest.removeAll(keepingCapacity: false)
         culledWorldRect = .null
         pathMotions.removeAll(keepingCapacity: false)
@@ -846,6 +914,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         troopBadgeTexts.removeAll(keepingCapacity: false)
         troopBadgeRatios.removeAll(keepingCapacity: false)
         troopBadgeColors.removeAll(keepingCapacity: false)
+        spriteBadgeCache.removeAll(keepingCapacity: false)
+        scratchTroopBadges.removeAll(keepingCapacity: false)
+        badgeCacheDirty = true
         stableSeeds.removeAll(keepingCapacity: false)
         armyRoleBuffers.removeAll(keepingCapacity: false)
         for pool in unitBufferPool.values { pool.reset() }
@@ -1164,6 +1235,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
         ink?.terrain = nil
         recolor()
+        bakeProceduralReliefAsync(for: next)
     }
 
     /// v37.0.0 Stage C2：打包全图要塞/军港/圣地/天下奇观/四海古迹到单个 32B/实例 GPU Buffer，单次 Instanced SDF 绘制。
@@ -1757,7 +1829,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var scratchEvalMoving: [Bool] = []
     private var scratchTargetSpread: [String: SIMD2<Float>] = [:]
     private var scratchNextSpread: [String: SIMD2<Float>] = [:]
-    private var scratchCluster: [SIMD2<Int32>: [Int]] = [:]
+    private var scratchClusterHead: [Int64: Int] = [:]
+    private var scratchClusterNext: [Int] = []
+    private var scratchClusterScratch: [Int] = []
     private var scratchFarBest: [Int64: (idx: Int, tier: Int, key: String)] = [:]
     private var pathMotions: [String: PathMotionState] = [:]
     var hasActivePathMotions: Bool {
@@ -1858,7 +1932,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         lastArrivalTime > 0 && (CACurrentMediaTime() - lastArrivalTime) > 0.85 && hasActivePathMotions
     }
     private var activeUntilTime: CFTimeInterval = 0
-    private var lastEvaluatedSprites: [(sprite: ArmySprite, pos: SIMD2<Float>, dir: SIMD2<Float>, moveBlend: Float, spread: SIMD2<Float>, seed: Float, fade: Float)] = []
+    private var lastEvaluatedSprites: [(spriteIdx: Int, sprite: ArmySprite, pos: SIMD2<Float>, dir: SIMD2<Float>, moveBlend: Float, spread: SIMD2<Float>, seed: Float, fade: Float)] = []
 
     private var legFrom: [String: SIMD2<Float>] = [:]
     private var legTo: [String: SIMD2<Float>] = [:]
@@ -2214,6 +2288,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // 动画保活窗口覆盖 Render-Behind 延迟 + 平滑收尾缓冲，CADisplayLink 不再中途误关重开！
             activeUntilTime = snap ? now : (now + renderDelay + max(0.22, newLength))
             armySprites = sprites
+            badgeCacheDirty = true
             armySpritesRevision &+= 1
             cachedPlacedSprites.removeAll(keepingCapacity: true)
             cachedPlacedSpritesTime = -1
@@ -2363,11 +2438,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
         }
 
-        // 2. 平滑阻尼散开偏移 + 稳定锚槽（复用实例级 Scratch 字典消除 120Hz 反复重哈希）
+        // 2. 平滑阻尼散开偏移 + 稳定锚槽（v39.3.7 扁平侵入式链表分桶，彻底消除 120Hz 每帧数百次小数组堆分配）
         scratchTargetSpread.removeAll(keepingCapacity: true)
         do {
             let cell = max(0.001, iconSize * iconScale * 0.6)
-            scratchCluster.removeAll(keepingCapacity: true)
+            scratchClusterHead.removeAll(keepingCapacity: true)
+            if scratchClusterNext.count < sprites.count {
+                scratchClusterNext = [Int](repeating: -1, count: sprites.count)
+            } else {
+                for i in 0..<sprites.count { scratchClusterNext[i] = -1 }
+            }
             for (i, a) in sprites.enumerated() where a.army >= 0 && !ghosts.contains(a.key) {
                 if evaluatedMoving[i] {
                     stationarySince.removeValue(forKey: a.key)
@@ -2378,19 +2458,27 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 guard (frameNow - since) >= 0.22 || simRate <= 0.01 else { continue }
                 let e = evaluatedPos[i]
                 guard e.x.isFinite && e.y.isFinite else { continue }
-                let gx = max(-1_000_000, min(1_000_000, (e.x / cell).rounded()))
-                let gy = max(-1_000_000, min(1_000_000, (e.y / cell).rounded()))
-                scratchCluster[SIMD2(Int32(gx), Int32(gy)), default: []].append(i)
+                let gx = Int32(max(-1_000_000, min(1_000_000, (e.x / cell).rounded())))
+                let gy = Int32(max(-1_000_000, min(1_000_000, (e.y / cell).rounded())))
+                let ck = (Int64(gx) << 32) ^ Int64(UInt32(bitPattern: gy))
+                scratchClusterNext[i] = scratchClusterHead[ck] ?? -1
+                scratchClusterHead[ck] = i
             }
-            for var list in scratchCluster.values {
-                if list.count > 1 {
-                    list.sort { sprites[$0].key < sprites[$1].key }
+            for head in scratchClusterHead.values {
+                scratchClusterScratch.removeAll(keepingCapacity: true)
+                var cur = head
+                while cur >= 0 {
+                    scratchClusterScratch.append(cur)
+                    cur = scratchClusterNext[cur]
+                }
+                if scratchClusterScratch.count > 1 {
+                    scratchClusterScratch.sort { sprites[$0].key < sprites[$1].key }
                     // 固定 8 内槽 + 12 外槽：单位槽位由稳定 key 哈希决定，相邻单位启停不会重排整圈角度！
                     let innerSlots = 8
                     let outerSlots = 12
                     var usedInner = UInt16(0)
                     var usedOuter = UInt32(0)
-                    for i in list {
+                    for i in scratchClusterScratch {
                         let key = sprites[i].key
                         let h = Int(stableSeed(for: key) * 997.0)
                         var placed = false
@@ -2421,7 +2509,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                             scratchTargetSpread[key] = SIMD2(cos(angle) * 1.05, sin(angle) * 1.05)
                         }
                     }
-                } else if let only = list.first, !sprites[only].fighting {
+                } else if let only = scratchClusterScratch.first, !sprites[only].fighting {
                     // 单支陆军驻城时向东南微让 0.24 图标位，让城池徽章完整露出、军队与城名和谐共处
                     scratchTargetSpread[sprites[only].key] = SIMD2(0.24, 0.18)
                 }
@@ -2477,7 +2565,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let seed = stableSeed(for: a.key)
 
             if !isGhost {
-                lastEvaluatedSprites.append((a, at, dir, moveBlend, o, seed, fade))
+                lastEvaluatedSprites.append((idx, a, at, dir, moveBlend, o, seed, fade))
             }
 
             let size = iconSize * iconScale * (a.unit == "Port" ? 0.7 : a.unit == "Merchant" ? 0.75 : 1) * (a.selected ? 1.3 : 1)
@@ -2723,7 +2811,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let vis = currentVisibleWorldRect(paddingMultiplier: 1.0)
                 return !vis.isNull && !culledWorldRect.contains(vis)
             }()
-            if chasing || hasActivePathMotions || !dying.isEmpty || needsFrustumRefill {
+            let simMoving = simDaysPerSecond > 0.001 || smoothedSimDaysPerSecond > 0.001
+            if chasing || (simMoving && hasActivePathMotions) || !dying.isEmpty || needsFrustumRefill {
                 rebuildArmies(at: frameTime)
             }
         }
@@ -2859,6 +2948,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
 
             // 2.5. 8K–16K 真实卫星地貌 GPU 瓦片金字塔叠层（v38.9.5：复用 Early-Z 陆地深度严格裁切于实绘陆面内，绝不溢出海域投出重影）
+            var drewSatelliteRelief = false
             if stage >= 1 && canDrawLand && !activeHistoricalRegion.isEmpty && (display.mapDetail ?? true),
                let landOnlyDepthState {
                 let tiles = MapTileStreamer.shared.visibleTiles(
@@ -2870,6 +2960,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     mapHeight: map.height
                 )
                 if !tiles.isEmpty {
+                    drewSatelliteRelief = true
                     u.alpha = isTerrainMode ? 0.48 : (fills == nil ? 0.20 : 0.12)
                     encoder.setDepthStencilState(landOnlyDepthState)
                     encoder.setRenderPipelineState(reliefTilePipeline)
@@ -2885,6 +2976,26 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     if let noDepthState { encoder.setDepthStencilState(noDepthState) }
                     u.alpha = 1
                 }
+            }
+
+            // 2.6. v39.3.7 激活 GPU Compute 3D MDOW 地形晕渲与分层等高线叠层（全架空/自定义/未配卫星瓦片的历史地图与地形模式通享，硬件 Early-Z 零海域溢出）
+            let reliefDepth = Float(max(0.0, min(1.6, display.hillshadeDepth ?? 1.0)))
+            if stage >= 1 && canDrawLand && (display.lighting ?? true) && (display.mapDetail ?? true) && reliefDepth > 0.05 && (!drewSatelliteRelief || isTerrainMode),
+               let pTex = proceduralReliefTex,
+               let landOnlyDepthState {
+                let baseMix: Float = isTerrainMode ? (drewSatelliteRelief ? 0.34 : 0.68) : (fills == nil ? 0.42 : 0.22)
+                u.alpha = min(0.92, baseMix * reliefDepth)
+                var q = QuadUniforms(origin: SIMD2(0, 0), size: SIMD2(map.width, map.height))
+                encoder.setDepthStencilState(landOnlyDepthState)
+                encoder.setRenderPipelineState(proceduralReliefPipeline)
+                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                encoder.setVertexBytes(&q, length: MemoryLayout<QuadUniforms>.stride, index: 3)
+                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                encoder.setFragmentTexture(pTex, index: 0)
+                encoder.setFragmentSamplerState(sampler, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+                if let noDepthState { encoder.setDepthStencilState(noDepthState) }
+                u.alpha = 1
             }
 
             // 3. 战争晕染与易主扫色（Claude 原版单 Pass 墨场）
@@ -3051,30 +3162,33 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if stage >= 0.99 && showArmies && showTroopBadges && !lastEvaluatedSprites.isEmpty {
                     let iconPx = Float(Self.iconPoints(camera.scale, iconScale: Double(iconScale)))
                     if iconPx >= 14.5 {
-                        var badges: [MetalLabelRenderer.TroopBadgeInput] = []
-                        badges.reserveCapacity(min(lastEvaluatedSprites.count, 160))
+                        rebuildBadgeCacheIfNeeded()
+                        scratchTroopBadges.removeAll(keepingCapacity: true)
+                        if scratchTroopBadges.capacity < min(lastEvaluatedSprites.count, 160) {
+                            scratchTroopBadges.reserveCapacity(min(lastEvaluatedSprites.count, 160))
+                        }
                         let badgeVis = currentVisibleWorldRect(paddingMultiplier: 1.12)
                         let bvMinX = Float(badgeVis.minX), bvMaxX = Float(badgeVis.maxX)
                         let bvMinY = Float(badgeVis.minY), bvMaxY = Float(badgeVis.maxY)
+                        let badgeCount = spriteBadgeCache.count
                         for item in lastEvaluatedSprites where item.sprite.army > -100_000 {
                             if !badgeVis.isNull && (item.pos.x < bvMinX || item.pos.x > bvMaxX || item.pos.y < bvMinY || item.pos.y > bvMaxY) {
                                 continue
                             }
-                            let k = item.sprite.key
-                            guard let ratio = troopBadgeRatios[k], ratio.isFinite, ratio > 0 else { continue }
-                            let txt = troopBadgeTexts[k] ?? ""
+                            guard item.spriteIdx < badgeCount, let b = spriteBadgeCache[item.spriteIdx] else { continue }
+                            let ratio = b.ratio
                             let barC: RGB
                             if ratio < 0.25 { barC = RGB(0.84, 0.24, 0.18) }
                             else if ratio < 0.48 { barC = RGB(0.88, 0.68, 0.22) }
-                            else if let cc = troopBadgeColors[k] { barC = cc }
+                            else if let cc = b.color { barC = cc }
                             else { barC = RGB(0.32, 0.66, 0.36) }
                             let isFl = item.sprite.unit == "Fleet" || item.sprite.embarked
-                            badges.append(MetalLabelRenderer.TroopBadgeInput(
+                            scratchTroopBadges.append(MetalLabelRenderer.TroopBadgeInput(
                                 worldX: item.pos.x,
                                 worldY: item.pos.y,
                                 spreadPxX: item.spread.x * iconPx,
                                 spreadPxY: item.spread.y * iconPx,
-                                text: txt,
+                                text: b.text,
                                 ratio: ratio,
                                 barR: barC.r,
                                 barG: barC.g,
@@ -3082,8 +3196,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                                 isFleet: isFl
                             ))
                         }
-                        if !badges.isEmpty {
-                            ml.drawTroopBadges(badges, encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size, iconPixels: iconPx)
+                        if !scratchTroopBadges.isEmpty {
+                            ml.drawTroopBadges(scratchTroopBadges, encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size, iconPixels: iconPx)
                         }
                     }
                 }

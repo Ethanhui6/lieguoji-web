@@ -99,8 +99,10 @@ extension MapRenderer {
         float shimmer = (flow1 * 0.5 + flow2 * 0.5) * 0.038 * centerDepth * (0.25 + 0.75 * detail) * u.lighting;
         waterRGB = clamp(waterRGB + float3(0.76, 0.90, 0.96) * shimmer, 0.0, 1.0);
         float bankRing = clamp(outerEdge - waterMask, 0.0, 1.0);
-        float3 finalRGB = mix(rp.bankColor.rgb, waterRGB, clamp(waterMask / max(0.001, outerEdge), 0.0, 1.0));
-        float finalAlpha = (waterMask * 0.90 + bankRing * 0.28) * in.alpha;
+        float rimGlow = bankRing * smoothstep(0.55, 1.45, in.scale) * 0.11;
+        float3 bankTint = clamp(rp.bankColor.rgb + float3(0.18, 0.16, 0.12) * rimGlow, 0.0, 1.0);
+        float3 finalRGB = mix(bankTint, waterRGB, clamp(waterMask / max(0.001, outerEdge), 0.0, 1.0));
+        float finalAlpha = (waterMask * 0.94 + bankRing * 0.34) * in.alpha;
         return float4(finalRGB, finalAlpha);
     }
     // 陆地浮雕光影、过饱和暖纸柔化、高倍经纬细线、鲜明四季地域风貌与局部天时着染（v17.7.0 #178 / #179 / #182）
@@ -422,6 +424,14 @@ extension MapRenderer {
             rgb *= studioLight(mapUV, u.lighting * 0.52);
         }
         return float4(clamp(rgb, 0.0, 1.0), a);
+    }
+
+    // v39.3.7 GPU Compute 3D MDOW 地形晕渲与等高线正片叠底着色器（配合 landOnlyDepthState 零海域溢出）
+    fragment float4 proceduralReliefFragment(SeaOut in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Uniforms& u [[buffer(2)]]) {
+        float3 shade = t.sample(s, in.uv).rgb;
+        float3 rel = clamp(shade * (255.0 / 238.0), 0.54, 1.12);
+        float strength = clamp(u.alpha, 0.0, 1.0);
+        return float4(mix(float3(1.0), rel, strength), 1.0);
     }
 
     // 高倍缩放无缝古宣纸肌理正片叠底：远景单纹理保留古卷明暗，近景渐进混入双尺度无缝宣纸纤维（零糊块、零色偏）

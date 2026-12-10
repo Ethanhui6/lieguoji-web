@@ -253,8 +253,10 @@ public enum MilitaryV2 {
             switch spec.role {
             case .cavalry, .horseArcher: return .fastMobile
             case .heavy:                 return spec.speed >= 1.15 ? .fastMobile : .heavyShock
-            case .crossbow:              return .fireSupport
-            case .shield, .polearm:      return .lineInfantry
+            case .elephant:              return .heavyShock
+            case .elite:                 return .eliteGuard
+            case .archer, .crossbow:     return .fireSupport
+            case .shield, .spear:        return .lineInfantry
             case .infantry:              return .lineInfantry
             }
         }

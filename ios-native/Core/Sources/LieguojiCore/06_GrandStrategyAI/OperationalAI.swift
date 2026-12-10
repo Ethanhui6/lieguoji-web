@@ -62,6 +62,7 @@ public enum OperationalAI {
             return
         }
 
+        var dueNations = [(ni: Int, nid: String)]()
         var budget = cap
         for ni in 0..<soa.nationCount {
             guard budget > 0, soa.hasAnyWar[ni] != 0, soa.nationProvCount[ni] > 0 else { continue }
@@ -69,10 +70,96 @@ public enum OperationalAI {
             let prev = r.regimes.taskForces[nid]
             let needsBootstrap = prev.isNull || prev.length == 0
             if needsBootstrap || (ni % mod == day % mod) {
-                planNationOperations(r, nationId: nid, nationIdx: ni, soa: soa, space: space, day: day)
+                dueNations.append((ni, nid))
                 budget -= 1
             }
         }
+        guard !dueNations.isEmpty else { return }
+        let shared = dueNations.count > 1 ? buildDayShared(r, soa: soa, space: space) : nil
+        for item in dueNations {
+            planNationOperationsImpl(r, nationId: item.nid, nationIdx: item.ni, soa: soa, space: space, day: day, shared: shared)
+        }
+    }
+
+    private struct DayShared {
+        struct PortMeta {
+            let port: Naval.Port
+            let comp: Int
+            let ctrlIdx: Int
+            let blockaded: Bool
+        }
+        struct FleetPower {
+            let comp: Int
+            let nationId: String
+            let nationIdx: Int
+            let power: Double
+        }
+        let manualSet: Set<String>
+        let ports: [PortMeta]
+        let fleetPowers: [FleetPower]
+        let landArmiesByNation: [String: [Armies.Located]]
+        let crossingByNationComp: [String: [Int: Int]]
+    }
+
+    private static func buildDayShared(_ r: JS, soa: WorldSoA, space: [Armies.Located]) -> DayShared {
+        let manualSet = r.voyages.manualArmies.length == 0 ? Set<String>() : Set(r.voyages.manualArmies.asArray.map(\.asString))
+        let sea = Naval.sea
+        let bridge = Armies.bridge
+
+        var landArmiesByNation = [String: [Armies.Located]]()
+        var crossingByNationComp = [String: [Int: Int]]()
+        let g = bridge?.graph
+        for v in space where v.army.fieldNumber("troops") > 0 && v.army.fieldString("status") != "destroyed" {
+            let nid = v.army.fieldString("nationId")
+            if v.province != nil {
+                let aid = v.army.fieldString("id")
+                let st = v.army.fieldString("status")
+                if st != "fighting" && st != "retreating" && !manualSet.contains(aid) {
+                    landArmiesByNation[nid, default: []].append(v)
+                }
+            } else if let sea, let g {
+                let face = g.faces.indices.contains(v.cell) ? Int(g.faces[v.cell]) : -1
+                let comp = sea.component(face)
+                if comp >= 0 {
+                    crossingByNationComp[nid, default: [:]][comp, default: 0] += 1
+                }
+            }
+        }
+
+        var ports = [DayShared.PortMeta]()
+        var fleetPowers = [DayShared.FleetPower]()
+        if let sea, let bridge {
+            ports.reserveCapacity(sea.ports.count)
+            for pt in sea.ports {
+                let comp = sea.component(pt.node)
+                guard comp >= 0, let pi = soa.provIndex[pt.provinceId] else { continue }
+                let ci = Int(soa.provController[pi])
+                guard ci >= 0 && ci < soa.nationCount else { continue }
+                let ctrlId = soa.nationIds[ci]
+                let blockaded = MaritimeWarfare.isPortBlockaded(r, provinceId: pt.provinceId, landOwner: ctrlId)
+                ports.append(DayShared.PortMeta(port: pt, comp: comp, ctrlIdx: ci, blockaded: blockaded))
+            }
+            for fl in Naval.fleets(r) where fl.status.asString != "lost" && fl.ships.asInt > 0 {
+                let fid = fl.id.asString
+                let rec = r.fleetPositions.records[fid]
+                guard !rec.isNull else { continue }
+                let loc = bridge.graph.location(bridge.travel(rec))
+                let face = bridge.graph.faces.indices.contains(loc.cell) ? Int(bridge.graph.faces[loc.cell]) : -1
+                let comp = sea.component(face)
+                guard comp >= 0 else { continue }
+                let fn = fl.nationId.asString
+                let ships = max(1.0, fl.ships.asNumber)
+                let hull = min(1.0, max(0.15, (r.maritime.hulls[fid].optionalNumber ?? ships * 100.0) / (ships * 100.0)))
+                fleetPowers.append(DayShared.FleetPower(comp: comp, nationId: fn, nationIdx: soa.nationIndex[fn] ?? -1, power: ships * hull))
+            }
+        }
+        return DayShared(
+            manualSet: manualSet,
+            ports: ports,
+            fleetPowers: fleetPowers,
+            landArmiesByNation: landArmiesByNation,
+            crossingByNationComp: crossingByNationComp
+        )
     }
 
     /// 为指定交战国创建/推进联合任务包（供测试与看门狗直接调用）。
@@ -84,6 +171,18 @@ public enum OperationalAI {
         space: [Armies.Located],
         day: Int
     ) {
+        planNationOperationsImpl(r, nationId: nationId, nationIdx: nationIdx, soa: soa, space: space, day: day, shared: nil)
+    }
+
+    private static func planNationOperationsImpl(
+        _ r: JS,
+        nationId: String,
+        nationIdx: Int,
+        soa: WorldSoA,
+        space: [Armies.Located],
+        day: Int,
+        shared: DayShared?
+    ) {
         let prof = AIProfile.evaluate(r, nationId: nationId, soa: soa)
         let plan = StrategicAI.currentPlan(r, nationId: nationId)
             ?? StrategicAI.evaluateNation(r, nationId: nationId, nationIdx: nationIdx, soa: soa, day: day)
@@ -92,19 +191,29 @@ public enum OperationalAI {
         let sea = Naval.sea
         let bridge = Armies.bridge
         let geo = bridge.map { ArmyOrders.geography(r, $0) }
-        let manualSet = r.voyages.manualArmies.length == 0 ? Set<String>() : Set(r.voyages.manualArmies.asArray.map(\.asString))
+        let manualSet = shared?.manualSet ?? (r.voyages.manualArmies.length == 0 ? Set<String>() : Set(r.voyages.manualArmies.asArray.map(\.asString)))
 
         // 收集该国在陆地待命的陆军与所在陆块
-        var myLandArmies = [Armies.Located]()
+        var myLandArmies: [Armies.Located]
         var myFeatures = Set<Int>()
-        for v in space where v.army.fieldString("nationId") == nationId && v.army.troops.asNumber > 0 && v.army.status.asString != "destroyed" {
-            guard v.province != nil else { continue }
-            let aid = v.army.fieldString("id")
-            let st = v.army.fieldString("status")
-            if st == "fighting" || st == "retreating" || manualSet.contains(aid) { continue }
-            myLandArmies.append(v)
-            if let geo, geo.cellFeature.indices.contains(v.cell) {
-                myFeatures.insert(geo.cellFeature[v.cell])
+        if let shared {
+            myLandArmies = shared.landArmiesByNation[nationId] ?? []
+            if let geo {
+                for v in myLandArmies where geo.cellFeature.indices.contains(v.cell) {
+                    myFeatures.insert(geo.cellFeature[v.cell])
+                }
+            }
+        } else {
+            myLandArmies = []
+            for v in space where v.army.fieldString("nationId") == nationId && v.army.troops.asNumber > 0 && v.army.status.asString != "destroyed" {
+                guard v.province != nil else { continue }
+                let aid = v.army.fieldString("id")
+                let st = v.army.fieldString("status")
+                if st == "fighting" || st == "retreating" || manualSet.contains(aid) { continue }
+                myLandArmies.append(v)
+                if let geo, geo.cellFeature.indices.contains(v.cell) {
+                    myFeatures.insert(geo.cellFeature[v.cell])
+                }
             }
         }
         myLandArmies.sort { a, b in
@@ -117,7 +226,20 @@ public enum OperationalAI {
         var embarkByComp = [Int: [Naval.Port]]()
         var mySeaPowByComp = [Int: Double]()
         var enemySeaPowByComp = [Int: Double]()
-        if let sea, let bridge {
+        if let shared {
+            for pm in shared.ports where !pm.blockaded {
+                if pm.ctrlIdx == nationIdx || soa.hasAccess(nationIdx, pm.ctrlIdx) {
+                    embarkByComp[pm.comp, default: []].append(pm.port)
+                }
+            }
+            for fp in shared.fleetPowers {
+                if fp.nationId == nationId {
+                    mySeaPowByComp[fp.comp, default: 0] += fp.power
+                } else if fp.nationIdx >= 0 && soa.isAtWar(nationIdx, fp.nationIdx) {
+                    enemySeaPowByComp[fp.comp, default: 0] += fp.power
+                }
+            }
+        } else if let sea, let bridge {
             for pt in sea.ports {
                 let comp = sea.component(pt.node)
                 guard comp >= 0, let pi = soa.provIndex[pt.provinceId] else { continue }
@@ -160,14 +282,20 @@ public enum OperationalAI {
             }
         }
         // 检测该国已在各海域渡海中的远征军团数量（保证渡海全程不断护航请求）
-        var crossingByComp = [Int: Int]()
-        if let sea, let bridge {
-            let g = bridge.graph
-            for v in space where v.province == nil && v.army.fieldString("nationId") == nationId && v.army.fieldNumber("troops") > 0 && v.army.fieldString("status") != "destroyed" {
-                let face = g.faces.indices.contains(v.cell) ? Int(g.faces[v.cell]) : -1
-                let comp = sea.component(face)
-                if comp >= 0 { crossingByComp[comp, default: 0] += 1 }
+        let crossingByComp: [Int: Int]
+        if let shared {
+            crossingByComp = shared.crossingByNationComp[nationId] ?? [:]
+        } else {
+            var builtCrossing = [Int: Int]()
+            if let sea, let bridge {
+                let g = bridge.graph
+                for v in space where v.province == nil && v.army.fieldString("nationId") == nationId && v.army.fieldNumber("troops") > 0 && v.army.fieldString("status") != "destroyed" {
+                    let face = g.faces.indices.contains(v.cell) ? Int(g.faces[v.cell]) : -1
+                    let comp = sea.component(face)
+                    if comp >= 0 { builtCrossing[comp, default: 0] += 1 }
+                }
             }
+            crossingByComp = builtCrossing
         }
 
         let tfArray = JS.array()

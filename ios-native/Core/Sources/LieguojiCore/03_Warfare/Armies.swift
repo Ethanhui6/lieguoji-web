@@ -447,6 +447,7 @@ public enum Armies {
         var seaSmallByNation = [String: [Located]]()
         let bridge = Armies.bridge
         let g = bridge?.graph
+        let portProvIds: Set<String> = Set((Naval.sea?.ports ?? []).map(\.provinceId))
 
         for v in sp {
             let a = v.army
@@ -461,7 +462,7 @@ public enum Armies {
             if let prov = v.province {
                 guard st != "retreating" else { continue }
                 let trStatus = v.travel.status.asString
-                let isSmallAtPort = troops < smallLandThreshold && Naval.sea?.ports.contains(where: { $0.provinceId == prov.id.asString }) == true
+                let isSmallAtPort = troops < smallLandThreshold && portProvIds.contains(prov.id.asString)
                 // 大图常规整编 + 任意尺寸地图港口/同州碎小部队整编（彻底解决岛屿 8 港口陆军扎堆与小图不合编问题）
                 guard force || provCount >= 100 || isSmallAtPort || troops < smallLandThreshold else { continue }
                 guard trStatus == "arrived" || trStatus == "halted" || isSmallAtPort || (force && st == "idle") else { continue }
@@ -475,25 +476,26 @@ public enum Armies {
         }
 
         var mergedCount = 0
-        // 1) 陆地与港口合编（按排序键遍历保证 100% 确定性）
+        // 1) 陆地与港口合编（按排序键遍历保证 100% 确定性；v39.3.8 预提取将领标记，消除排序比较器内 O(k log k) JS 查表）
         for bucketKey in buckets.keys.sorted() {
             guard let group = buckets[bucketKey], group.count >= 2 else { continue }
-            let sorted = group.sorted { lhs, rhs in
-                let lc = MilitaryDoctrines.commander(r, armyId: lhs.army.id.asString) != nil
-                let rc = MilitaryDoctrines.commander(r, armyId: rhs.army.id.asString) != nil
-                if lc != rc { return lc }
-                let lt = lhs.army.troops.asNumber, rt = rhs.army.troops.asNumber
-                if lt != rt { return lt > rt }
-                return lhs.army.id.asString < rhs.army.id.asString
+            let sorted = group.map { item -> (item: Located, hasCmd: Bool, troops: Double, id: String) in
+                let id = item.army.id.asString
+                return (item, MilitaryDoctrines.commander(r, armyId: id) != nil, item.army.troops.asNumber, id)
+            }.sorted { lhs, rhs in
+                if lhs.hasCmd != rhs.hasCmd { return lhs.hasCmd }
+                if lhs.troops != rhs.troops { return lhs.troops > rhs.troops }
+                return lhs.id < rhs.id
             }
 
             var anchors = [Located]()
             anchors.reserveCapacity(sorted.count)
-            for item in sorted {
+            for entry in sorted {
+                let item = entry.item
                 let donor = item.army
-                let donorId = donor.id.asString
-                let donorTroops = donor.troops.asNumber
-                let donorHasCmd = MilitaryDoctrines.commander(r, armyId: donorId) != nil
+                let donorId = entry.id
+                let donorTroops = entry.troops
+                let donorHasCmd = entry.hasCmd
 
                 var targetIdx: Int? = nil
                 if !donorHasCmd {

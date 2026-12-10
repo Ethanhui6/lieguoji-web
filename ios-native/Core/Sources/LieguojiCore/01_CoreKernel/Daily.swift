@@ -1069,9 +1069,9 @@ public enum Daily {
                 UnifiedMilitaryDirector.pruneExpiredLocks(r, day: dayNow)
             }
             let cadence = provsCount >= 400
-                ? max(4, mergeCfg.mergeCadenceDays)
-                : min(5, max(1, mergeCfg.mergeCadenceDays))
-            let threshold = provsCount >= 600 ? 180 : 260
+                ? max(3, mergeCfg.mergeCadenceDays)
+                : min(4, max(1, mergeCfg.mergeCadenceDays))
+            let threshold = provsCount >= 600 ? 150 : 210
             if dayNow % cadence == 0 {
                 var liveCount = 0
                 var fragmentedCount = 0
@@ -1082,7 +1082,8 @@ public enum Daily {
                     }
                 }
                 if liveCount > threshold || fragmentedCount >= 2 {
-                    Profile.measure("d.corps") { _ = Armies.consolidateCorps(r, force: false, existingSpace: daySpace) }
+                    let reusableSpace: [Armies.Located]? = (r.armyPositions.revision.asNumber == aRevBefore && r.world.armies.length == armiesBefore) ? daySpace : nil
+                    Profile.measure("d.corps") { _ = Armies.consolidateCorps(r, force: false, existingSpace: reusableSpace) }
                 }
                 Profile.measure("d.fleetMerge") { _ = Naval.consolidateFleets(r) }
             }

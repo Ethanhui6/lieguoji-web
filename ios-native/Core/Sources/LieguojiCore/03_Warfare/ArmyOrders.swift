@@ -16,6 +16,7 @@ public enum ArmyOrders {
         engagedCache = nil
         embarkPortCache = nil
         traverseTableCache = nil
+        seaCompPowerCache = nil
         cityProvIdxCache = nil
         embarkCache = nil
         portCache = nil
@@ -209,6 +210,33 @@ public enum ArmyOrders {
     /// v13.0.0/v16.6.0：WeakRun 防 ARC 地址复用 + 附带 64 位策略指纹供 TravelGraph 战区共享流场与路线 LRU 直接复用！
     private static var embarkPortCache: (weakRun: WeakRun, tick: Double, rev: Double, byNation: [String: (ports: Set<Int>, hash: UInt64)])?
     private static var traverseTableCache: (weakRun: WeakRun, tick: Double, provCount: Int, relCount: Int, tables: [String: (table: [UInt8], hash: UInt64)])?
+    /// v39.3.8：同 tick / 同舰队版本各连通海域制海战力缓存，消灭每支陆军跨海验路时重复全量扫描与解析所有舰队轨迹。
+    private static var seaCompPowerCache: (weakRun: WeakRun, tick: Double, fleetRev: Double, byComp: [Int: [(nation: String, power: Double)]])?
+    private static func cachedSeaCompPower(_ r: JS, bridge: ForceBridge) -> [Int: [(nation: String, power: Double)]] {
+        guard let sea = Naval.sea else { return [:] }
+        let tick = r.clock.tick.asNumber
+        let fRev = r.fleetPositions.revision.asNumber
+        if let hit = seaCompPowerCache, hit.weakRun.ref === r, hit.tick == tick, hit.fleetRev == fRev {
+            return hit.byComp
+        }
+        let g = bridge.graph
+        var byComp = [Int: [(nation: String, power: Double)]]()
+        for fl in Naval.fleets(r) where fl.status.asString != "lost" && fl.ships.asNumber > 0 {
+            let fid = fl.id.asString
+            let fNat = fl.nationId.asString
+            let rec = r.fleetPositions.records[fid]
+            guard !rec.isNull else { continue }
+            let fLoc = g.location(bridge.travel(rec))
+            let fFace = g.faces.indices.contains(fLoc.cell) ? Int(g.faces[fLoc.cell]) : -1
+            let comp = fFace >= 0 ? sea.component(fFace) : -1
+            guard comp >= 0 else { continue }
+            let ships = max(1.0, fl.ships.asNumber)
+            let hull = min(1.0, max(0.15, (r.maritime.hulls[fid].optionalNumber ?? ships * 100.0) / (ships * 100.0)))
+            byComp[comp, default: []].append((fNat, ships * hull))
+        }
+        seaCompPowerCache = (WeakRun(r), tick, fRev, byComp)
+        return byComp
+    }
     private static func hashBytes(_ table: [UInt8]) -> UInt64 {
         var h: UInt64 = 14695981039346656037
         for b in table { h = (h ^ UInt64(b)) &* 1099511628211 }
@@ -482,21 +510,12 @@ public enum ArmyOrders {
                         if seaComp >= 0 {
                             var friendlyPower = 0.0
                             var enemyPower = 0.0
-                            for fl in Naval.fleets(r) where fl.status.asString != "lost" && fl.ships.asNumber > 0 {
-                                let fid = fl.id.asString
-                                let fNat = fl.nationId.asString
-                                let rec = r.fleetPositions.records[fid]
-                                guard !rec.isNull else { continue }
-                                let fLoc = g.location(bridge.travel(rec))
-                                let fFace = g.faces.indices.contains(fLoc.cell) ? Int(g.faces[fLoc.cell]) : -1
-                                guard fFace >= 0, sea.component(fFace) == seaComp else { continue }
-                                let ships = max(1.0, fl.ships.asNumber)
-                                let hull = min(1.0, max(0.15, (r.maritime.hulls[fid].optionalNumber ?? ships * 100.0) / (ships * 100.0)))
-                                let power = ships * hull
-                                if fNat == nation {
-                                    friendlyPower += power
-                                } else if soa?.isAtWar(nation, fNat) ?? RunWindow.atWar(r, nation, fNat) {
-                                    enemyPower += power
+                            let seaPowers = cachedSeaCompPower(r, bridge: bridge)
+                            for entry in seaPowers[seaComp] ?? [] {
+                                if entry.nation == nation {
+                                    friendlyPower += entry.power
+                                } else if soa?.isAtWar(nation, entry.nation) ?? RunWindow.atWar(r, nation, entry.nation) {
+                                    enemyPower += entry.power
                                 }
                             }
                             let provs = r.world.provinces.asArray
@@ -1159,14 +1178,30 @@ public enum ArmyOrders {
         }
         // 协助盟友 (app worlds): allied land where an enemy of ours stands or that an enemy holds.
         var alliedOf = [String: [Int]]()
-        // v5.2.0 君主与名将军事智商缓存（每批只算一次，决定撤退止损、伏击规避与军令响应频率）
+        // v5.2.0 / v39.3.8 君主与名将军事智商 + AIProfile + L1 战略目标集合 + 跨海目标池单批按国缓存
         var iqOf = [String: Regimes.TacticalIQ]()
+        var aiProfOf = [String: AIProfile.Profile]()
+        var stratTargetsOf = [String: Set<String>]()
+        var overseasPoolOf = [String: [Int]]()
         func tacticalIQ(_ nation: String) -> Regimes.TacticalIQ? {
             guard UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy else { return nil }
             if let v = iqOf[nation] { return v }
             let v = Regimes.tacticalIQ(r, nation: nation)
             iqOf[nation] = v
             return v
+        }
+        func aiProfile(_ nation: String) -> AIProfile.Profile? {
+            guard appRegimesEnabled else { return nil }
+            if let v = aiProfOf[nation] { return v }
+            let v = AIProfile.evaluate(r, nationId: nation, soa: batchSoA)
+            aiProfOf[nation] = v
+            return v
+        }
+        func strategicTargets(_ nation: String) -> Set<String> {
+            if let v = stratTargetsOf[nation] { return v }
+            let s = StrategicAI.currentPlan(r, nationId: nation).map { Set($0.primaryTargets) } ?? []
+            stratTargetsOf[nation] = s
+            return s
         }
         func alliedFront(_ nation: String, _ enemySet: Set<String>) -> [Int] {
             if let v = alliedOf[nation] { return v }
@@ -1348,7 +1383,7 @@ public enum ArmyOrders {
             let target = targetIdx.map { provinceList[$0] }
             let originalTargets = !r.regimes.isNull && r.regimes.enabled.isTruthy
             let aiCfg = originalTargets ? AIConfig.current : AIConfig.defaultConfig
-            let aiProf: AIProfile.Profile? = originalTargets ? AIProfile.evaluate(r, nationId: nation, soa: batchSoA) : nil
+            let aiProf: AIProfile.Profile? = originalTargets ? aiProfile(nation) : nil
             let isHeld = !held.isEmpty && held.contains(Daily.key("army", id))
             let aStatus = a.fieldString("status")
             let minStateLockUntil = originalTargets ? (row.stateLockUntilTick.safeOptionalInt ?? 0) : 0
@@ -1643,10 +1678,22 @@ public enum ArmyOrders {
                             let fallbackIdx = owned.first ?? 0
                             let cx = at?.x ?? (fallbackIdx >= 0 && fallbackIdx < pCount ? soaCenterX[fallbackIdx] : 0)
                             let cy = at?.y ?? (fallbackIdx >= 0 && fallbackIdx < pCount ? soaCenterY[fallbackIdx] : 0)
-                            let far = (0..<pCount).filter { pi in
-                                let ci = Int(soaProvCtrl[pi])
-                                return ci >= 0 && ci < nCount && targetFoes.contains(soaNationIds[ci])
-                            }.sorted { a, b in
+                            let poolKey = overseasEnemies.isEmpty ? (nation + "|all") : (nation + "|sea")
+                            let pool: [Int]
+                            if let cachedPool = overseasPoolOf[poolKey] {
+                                pool = cachedPool
+                            } else {
+                                var built = [Int]()
+                                for pi in 0..<pCount {
+                                    let ci = Int(soaProvCtrl[pi])
+                                    if ci >= 0 && ci < nCount && targetFoes.contains(soaNationIds[ci]) {
+                                        built.append(pi)
+                                    }
+                                }
+                                overseasPoolOf[poolKey] = built
+                                pool = built
+                            }
+                            let far = pool.sorted { a, b in
                                 let pa = ports.contains(soaProvIds[a]) ? 0 : (geo.coasts.contains(a) ? 1 : 2)
                                 let pb = ports.contains(soaProvIds[b]) ? 0 : (geo.coasts.contains(b) ? 1 : 2)
                                 if pa != pb { return pa < pb }
@@ -1714,11 +1761,13 @@ public enum ArmyOrders {
                 }
                 if !viable.isEmpty { candidates = viable }
                 // 优先响应 L1 国家战略层锁定的核心战略目标（若处于可行候选集且本土无紧急受侵）
-                if invadedSet.isEmpty, let sPlan = StrategicAI.currentPlan(r, nationId: nation), !sPlan.primaryTargets.isEmpty {
-                    let sSet = Set(sPlan.primaryTargets)
-                    let stratMatches = candidates.filter { sSet.contains(soaProvIds[$0.id]) }
-                    if !stratMatches.isEmpty && (aiProf?.militaryTalent ?? 50.0) >= 45.0 {
-                        candidates = stratMatches
+                if invadedSet.isEmpty {
+                    let sSet = strategicTargets(nation)
+                    if !sSet.isEmpty {
+                        let stratMatches = candidates.filter { sSet.contains(soaProvIds[$0.id]) }
+                        if !stratMatches.isEmpty && (aiProf?.militaryTalent ?? 50.0) >= 45.0 {
+                            candidates = stratMatches
+                        }
                     }
                 }
                 func dist(_ t: ArmyAutonomy.Context.Target) -> Double { ((t.x - location.point.x) * (t.x - location.point.x) + (t.y - location.point.y) * (t.y - location.point.y)).squareRoot() }

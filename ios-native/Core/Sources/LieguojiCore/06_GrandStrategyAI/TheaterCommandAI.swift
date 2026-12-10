@@ -143,6 +143,14 @@ public enum TheaterCommandAI {
         HistoricalCampaignObjective(id: "napoleon_central_axis", attackerTokens: ["france", "napoleon"], targetKeywords: ["维也纳", "柏林", "米兰", "华沙", "莫斯科"], priorityBoost: 40.0, maxActiveDays: 900),
     ]
 
+    @inline(__always)
+    private static func isDenseContiguous(_ provinces: [ProvinceSnapshot]) -> Bool {
+        for i in 0..<provinces.count {
+            if provinces[i].index != i { return false }
+        }
+        return true
+    }
+
     /// 评估当前参战国的有效史实战役目标权重；若本国都城受敌逼近（玩家破局反推）或超出窗口，立即自动退回通用防线 AI。
     public static func evaluateHistoricalCampaignObjectives(
         nationId: String,
@@ -151,6 +159,24 @@ public enum TheaterCommandAI {
         provinces: [ProvinceSnapshot],
         provinceNames: [Int: String]
     ) -> [Int: Double] {
+        evaluateHistoricalCampaignObjectivesFast(
+            nationId: nationId,
+            day: day,
+            enemyNations: enemyNations,
+            provinces: provinces,
+            provinceNames: provinceNames,
+            prematchedProvs: nil
+        )
+    }
+
+    internal static func evaluateHistoricalCampaignObjectivesFast(
+        nationId: String,
+        day: Int,
+        enemyNations: Set<String>,
+        provinces: [ProvinceSnapshot],
+        provinceNames: [Int: String],
+        prematchedProvs: [String: [Int]]?
+    ) -> [Int: Double] {
         guard !enemyNations.isEmpty, day >= 0 else { return [:] }
         let nid = nationId.lowercased()
         let matching = historicalCampaignCatalog.filter { obj in
@@ -158,20 +184,42 @@ public enum TheaterCommandAI {
         }
         guard !matching.isEmpty else { return [:] }
 
-        var byIndex = [Int: ProvinceSnapshot](minimumCapacity: provinces.count)
-        for p in provinces { byIndex[p.index] = p }
+        let dense = isDenseContiguous(provinces)
+        var sparseByIndex: [Int: ProvinceSnapshot]? = nil
+        if !dense {
+            var map = [Int: ProvinceSnapshot](minimumCapacity: provinces.count)
+            for p in provinces { map[p.index] = p }
+            sparseByIndex = map
+        }
 
         // 玩家破局自动回退条件：若本国都城正遭敌军压境或紧邻敌控州，立刻放弃脚本进攻偏好，全力回防本土！
         for p in provinces where p.ownerNationId == nationId && p.isCapital {
             if p.enemyTroops > 0 { return [:] }
             for nbIdx in p.neighbors {
-                if let nb = byIndex[nbIdx], enemyNations.contains(nb.ownerNationId) {
+                let nb: ProvinceSnapshot? = dense
+                    ? ((nbIdx >= 0 && nbIdx < provinces.count) ? provinces[nbIdx] : nil)
+                    : sparseByIndex?[nbIdx]
+                if let nb, enemyNations.contains(nb.ownerNationId) {
                     return [:]
                 }
             }
         }
 
         var boosts = [Int: Double]()
+        if let prematchedProvs, dense {
+            for obj in matching {
+                guard let idxs = prematchedProvs[obj.id], !idxs.isEmpty else { continue }
+                let decay = day <= obj.maxActiveDays / 2 ? 1.0 : max(0.55, 1.0 - 0.45 * Double(day - obj.maxActiveDays / 2) / Double(max(1, obj.maxActiveDays / 2)))
+                let val = obj.priorityBoost * decay
+                for pi in idxs where pi >= 0 && pi < provinces.count {
+                    if enemyNations.contains(provinces[pi].ownerNationId), val > (boosts[pi] ?? 0) {
+                        boosts[pi] = val
+                    }
+                }
+            }
+            return boosts
+        }
+
         for p in provinces where enemyNations.contains(p.ownerNationId) {
             guard let name = provinceNames[p.index], !name.isEmpty else { continue }
             for obj in matching {
@@ -269,6 +317,44 @@ public enum TheaterCommandAI {
         return exit.index
     }
 
+    private static func detectPocketRetreatTargetDense(
+        army: ArmySnapshot,
+        nationId: String,
+        enemyNations: Set<String>,
+        provinces: [ProvinceSnapshot]
+    ) -> Int? {
+        let idx = army.provinceIndex
+        guard idx >= 0 && idx < provinces.count else { return nil }
+        let cur = provinces[idx]
+        if cur.isCapital { return nil }
+        var friendlyExitIdx = -1
+        var friendlyExitCount = 0
+        var surroundingEnemyTroops = 0.0
+        var enemyNeighbors = 0
+        for nbIdx in cur.neighbors {
+            guard nbIdx >= 0 && nbIdx < provinces.count else { continue }
+            let nb = provinces[nbIdx]
+            if nb.ownerNationId == nationId {
+                friendlyExitIdx = nbIdx
+                friendlyExitCount += 1
+            } else if enemyNations.contains(nb.ownerNationId) {
+                enemyNeighbors += 1
+                surroundingEnemyTroops += nb.enemyTroops
+            }
+        }
+        guard enemyNeighbors >= 2, friendlyExitCount == 1, friendlyExitIdx >= 0 else { return nil }
+        let lowSupply = !cur.supplied || army.supplies < 32.0
+        let outnumbered = surroundingEnemyTroops >= max(army.troops, cur.friendlyTroops) * 1.25
+        guard lowSupply || outnumbered else { return nil }
+        let exit = provinces[friendlyExitIdx]
+        var exitFriendlyLinks = 0
+        for nb2 in exit.neighbors where nb2 >= 0 && nb2 < provinces.count {
+            if provinces[nb2].ownerNationId == nationId { exitFriendlyLinks += 1 }
+        }
+        guard exit.supplied || exitFriendlyLinks >= 2 else { return nil }
+        return exit.index
+    }
+
     // MARK: - 3. Full 3-Tier Theater Plan (Pin Super-Forts + Schwerpunkt Flank + Pincer)
 
     public static func buildTheaterPlan(
@@ -278,8 +364,20 @@ public enum TheaterCommandAI {
         armies: [ArmySnapshot],
         campaignPriorityProvinces: [Int: Double] = [:]
     ) -> TheaterPlan {
-        var byIndex = [Int: ProvinceSnapshot](minimumCapacity: provinces.count)
-        for p in provinces { byIndex[p.index] = p }
+        let dense = isDenseContiguous(provinces)
+        var sparseByIndex: [Int: ProvinceSnapshot]? = nil
+        if !dense {
+            var map = [Int: ProvinceSnapshot](minimumCapacity: provinces.count)
+            for p in provinces { map[p.index] = p }
+            sparseByIndex = map
+        }
+        @inline(__always)
+        func provAt(_ idx: Int) -> ProvinceSnapshot? {
+            if dense {
+                return (idx >= 0 && idx < provinces.count) ? provinces[idx] : nil
+            }
+            return sparseByIndex?[idx]
+        }
 
         var enemyFrontier = [ProvinceSnapshot]()
         var myFrontierFacingSuperFort = [Int]()
@@ -289,7 +387,7 @@ public enum TheaterCommandAI {
         for p in provinces where p.ownerNationId == nationId {
             var facesSuper = false
             for nbIdx in p.neighbors {
-                guard let nb = byIndex[nbIdx], enemyNations.contains(nb.ownerNationId) else { continue }
+                guard let nb = provAt(nbIdx), enemyNations.contains(nb.ownerNationId) else { continue }
                 let cls = classifyBorderProvince(nb)
                 borderClasses[nbIdx] = cls
                 if cls == .superFortress { facesSuper = true }
@@ -308,11 +406,13 @@ public enum TheaterCommandAI {
             if cls == .superFortress { continue }
             var createsPocket = false
             for adjIdx in ep.neighbors {
-                guard let adj = byIndex[adjIdx], enemyNations.contains(adj.ownerNationId), adj.enemyTroops > 0 else { continue }
-                let remainEnemyLinks = adj.neighbors.reduce(0) { sum, rIdx in
-                    if rIdx == ep.index { return sum }
-                    guard let rp = byIndex[rIdx] else { return sum }
-                    return sum + (enemyNations.contains(rp.ownerNationId) ? 1 : 0)
+                guard let adj = provAt(adjIdx), enemyNations.contains(adj.ownerNationId), adj.enemyTroops > 0 else { continue }
+                var remainEnemyLinks = 0
+                for rIdx in adj.neighbors {
+                    if rIdx == ep.index { continue }
+                    if let rp = provAt(rIdx), enemyNations.contains(rp.ownerNationId) {
+                        remainEnemyLinks += 1
+                    }
                 }
                 if remainEnemyLinks <= 1 {
                     createsPocket = true
@@ -358,7 +458,10 @@ public enum TheaterCommandAI {
 
         // 第一优先级（战术保命）：突出部濒危军团立即有序撤往后方补给州
         for a in armies.sorted(by: { $0.id < $1.id }) {
-            if let retreatTo = detectPocketRetreatTarget(army: a, nationId: nationId, enemyNations: enemyNations, byIndex: byIndex) {
+            let retreatTo: Int? = dense
+                ? detectPocketRetreatTargetDense(army: a, nationId: nationId, enemyNations: enemyNations, provinces: provinces)
+                : detectPocketRetreatTarget(army: a, nationId: nationId, enemyNations: enemyNations, byIndex: sparseByIndex!)
+            if let retreatTo {
                 orders.append(TheaterOrder(
                     armyId: a.id,
                     kind: .retreatToSupply,
@@ -377,11 +480,11 @@ public enum TheaterCommandAI {
             var pinnedIds = Set<String>()
             for k in 0..<pinQuota {
                 let guardProv = myFrontierFacingSuperFort[k % myFrontierFacingSuperFort.count]
-                let gp = byIndex[guardProv]
+                let gp = provAt(guardProv)
                 let pick = infantryCandidates
                     .filter { !pinnedIds.contains($0.id) }
                     .min { x, y in
-                        let px = byIndex[x.provinceIndex], py = byIndex[y.provinceIndex]
+                        let px = provAt(x.provinceIndex), py = provAt(y.provinceIndex)
                         let dx = dist(px, gp), dy = dist(py, gp)
                         if abs(dx - dy) > 1e-6 { return dx < dy }
                         return x.id < y.id
@@ -545,8 +648,8 @@ public enum TheaterCommandAI {
         var spaceById = [String: Armies.Located](minimumCapacity: space.count)
         for loc in space { spaceById[loc.army.fieldString("id")] = loc }
 
-        // 按州汇总各国现役兵力
-        var troopsByProvNation = [Int: [String: Double]]()
+        // 按州汇总各国现役兵力（v39.3.8：稠密下标数组取代外层 Int 字典哈希）
+        var troopsByProv = [[String: Double]](repeating: [:], count: pCount)
         var armiesByNation = [String: [ArmySnapshot]]()
         var armyJSById = [String: JS]()
         for a in r.world.armies.asArray where a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" {
@@ -555,7 +658,7 @@ public enum TheaterCommandAI {
             let pid = a.fieldString("provinceId")
             guard let pi = soa.provIndex[pid], pi >= 0 && pi < pCount else { continue }
             let tr = a.fieldNumber("troops")
-            troopsByProvNation[pi, default: [:]][nid, default: 0] += tr
+            troopsByProv[pi][nid, default: 0] += tr
             let uKey = r.units.isNull ? "Infantry" : (r.units[aid].optionalString ?? "Infantry")
             let kind = UnitKinds.byKey[uKey]
             let isFast = (kind?.role == .cavalry || kind?.role == .heavy || kind?.role == .horseArcher || (kind?.speed ?? 1.0) >= 1.25)
@@ -581,7 +684,7 @@ public enum TheaterCommandAI {
             let isMountain: Bool
             let hasRiver: Bool
             let isCapital: Bool
-            let isPort: Bool
+            let portUnblocked: Bool
             let x: Double
             let y: Double
             let neighbors: [Int]
@@ -598,6 +701,8 @@ public enum TheaterCommandAI {
             let elev = p.elevation.optionalNumber ?? 35.0
             let isMtn = elev >= 70.0 || p.terrain.optionalString == "mountain"
             let hasRiv = p.hasRiver.isTruthy || (p.riverBonus.optionalNumber ?? 0) > 0
+            let isPort = portProvs.contains(pid)
+            let portUnblocked = isPort && !soa.isPortBlockaded(r, provIdx: pi)
             let start = Int(soa.adjOffsets[pi]), end = Int(soa.adjOffsets[pi + 1])
             var nbs = [Int]()
             nbs.reserveCapacity(max(0, end - start))
@@ -613,7 +718,7 @@ public enum TheaterCommandAI {
                 isMountain: isMtn,
                 hasRiver: hasRiv,
                 isCapital: capitalProvs.contains(pid),
-                isPort: portProvs.contains(pid),
+                portUnblocked: portUnblocked,
                 x: p.center.x.asNumber,
                 y: p.center.y.asNumber,
                 neighbors: nbs
@@ -637,6 +742,29 @@ public enum TheaterCommandAI {
             provNameByIdx[pi] = pi < soa.provNames.count ? soa.provNames[pi] : provs[pi].fieldString("name")
         }
 
+        // v39.3.8：单次预索引本帧活跃史实战役的目标州下标，消灭每交战国重复全图 `String.contains` 扫描
+        var prematchedCampaignProvs = [String: [Int]]()
+        do {
+            let dueLowerNids = dueNationPairs.map { $0.1.lowercased() }
+            let activeObjs = historicalCampaignCatalog.filter { obj in
+                day <= obj.maxActiveDays && dueLowerNids.contains { nid in obj.attackerTokens.contains { nid.contains($0) } }
+            }
+            if !activeObjs.isEmpty {
+                for pi in 0..<pCount {
+                    guard let name = provNameByIdx[pi], !name.isEmpty else { continue }
+                    for obj in activeObjs {
+                        if obj.targetKeywords.contains(where: { name.contains($0) }) {
+                            prematchedCampaignProvs[obj.id, default: []].append(pi)
+                        }
+                    }
+                }
+            }
+        }
+
+        var provSnaps = [ProvinceSnapshot]()
+        provSnaps.reserveCapacity(pCount)
+        var friendlyOccupiedMask = ContiguousArray<UInt8>(repeating: 0, count: pCount)
+
         for (ni, nid) in dueNationPairs {
             guard soa.hasAnyWar[ni] != 0 else { continue }
             var enemySet = Set<String>()
@@ -648,26 +776,24 @@ public enum TheaterCommandAI {
             guard !myArmies.isEmpty else { continue }
 
             // Wave 3（v38.9.6）：接入真实多跳 CSR BFS `WorldSoA.supplyField` 与港口封锁状态，取代原有 1 跳邻格粗判！
-            var friendlyOccupiedMask = ContiguousArray<UInt8>(repeating: 0, count: pCount)
+            for idx in 0..<pCount { friendlyOccupiedMask[idx] = 0 }
             for a in myArmies where a.provinceIndex >= 0 && a.provinceIndex < pCount {
                 friendlyOccupiedMask[a.provinceIndex] = 1
             }
             let sField = soa.supplyField(r, nationIdx: ni, friendlyOccupiedMask: friendlyOccupiedMask)
 
-            var provSnaps = [ProvinceSnapshot]()
-            provSnaps.reserveCapacity(pCount)
+            provSnaps.removeAll(keepingCapacity: true)
             for bp in baseProvs {
-                let tally = troopsByProvNation[bp.index]
-                let fTr = tally?[nid] ?? 0.0
+                let tally = troopsByProv[bp.index]
+                let fTr = tally[nid] ?? 0.0
                 var eTr = 0.0
-                if let tally {
+                if !tally.isEmpty {
                     for (tn, tv) in tally where enemySet.contains(tn) { eTr += tv }
                 }
-                let portUnblocked = bp.isPort && !soa.isPortBlockaded(r, provIdx: bp.index)
                 let fieldSupplied = bp.index < sField.hops.count && sField.hops[bp.index] < Int16.max
                 let supplied: Bool
                 if bp.owner == nid {
-                    supplied = fieldSupplied && (bp.isCapital || portUnblocked || bp.neighbors.contains { baseProvs[$0].owner == nid })
+                    supplied = fieldSupplied && (bp.isCapital || bp.portUnblocked || bp.neighbors.contains { baseProvs[$0].owner == nid })
                 } else {
                     supplied = fieldSupplied
                 }
@@ -678,7 +804,7 @@ public enum TheaterCommandAI {
                     isMountain: bp.isMountain,
                     hasMajorRiver: bp.hasRiver,
                     isCapital: bp.isCapital,
-                    isPort: portUnblocked,
+                    isPort: bp.portUnblocked,
                     supplied: supplied,
                     x: bp.x,
                     y: bp.y,
@@ -688,12 +814,13 @@ public enum TheaterCommandAI {
                 ))
             }
 
-            let campBoosts = evaluateHistoricalCampaignObjectives(
+            let campBoosts = evaluateHistoricalCampaignObjectivesFast(
                 nationId: nid,
                 day: day,
                 enemyNations: enemySet,
                 provinces: provSnaps,
-                provinceNames: provNameByIdx
+                provinceNames: provNameByIdx,
+                prematchedProvs: prematchedCampaignProvs
             )
 
             let plan = buildTheaterPlan(

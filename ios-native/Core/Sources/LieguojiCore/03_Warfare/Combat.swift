@@ -427,11 +427,23 @@ public struct ContactMotion {
         var movingSeaAreasBuf = Set<Int>()
         var seaNationTagBuf = [Int: Int]()
         var meetGroupsBuf = [Int: [Int]]()
+        // v39.3.8：全部子步热循环工作区提升至外层零分配复用（与逐次分配 100% 数学逐位等价）
+        let zeroPoint = TravelPoint(x: 0, y: 0)
+        var movers = [Mover]()
+        movers.reserveCapacity(active.count)
+        var hotGroups = [[Int]]()
+        var hotFlagStamp = ContiguousArray<Int32>(repeating: 0, count: forces.count)
+        var hotStamp: Int32 = 0
+        var velBuf = ContiguousArray<TravelPoint>(repeating: zeroPoint, count: forces.count)
+        var requests = [Mover]()
+        var admitted = [Mover]()
+        var stopped = Set<String>()
+        var meetings = [(a: String, b: String, area: String)]()
         while remaining > 0 {
             events += 1; if events > 100_000 { break }
             Profile.measure("a.event") {}
             book = current.contacts
-            var movers = [Mover]()
+            movers.removeAll(keepingCapacity: true)
             let t0 = Profile.enabled ? Date.timeIntervalSinceReferenceDate : 0
             // 零闭包原位紧缩活跃索引（替代 `active.removeAll { forces[$0]... }`，杜绝 `_halfStablePartition` 闭包特化并加速）
             var activeWrite = 0
@@ -531,7 +543,7 @@ public struct ContactMotion {
                         }
                     }
                 }
-                var hotGroups = [[Int]]()
+                hotGroups.removeAll(keepingCapacity: true)
                 if hasMultiNationArea {
                     meetGroupsBuf.removeAll(keepingCapacity: true)
                     for i in 0..<forces.count {
@@ -558,26 +570,33 @@ public struct ContactMotion {
                     }
                 }
                 if !hotGroups.isEmpty {
-                    var hotFlags = [Bool](repeating: false, count: forces.count)
-                    for list in hotGroups {
-                        for idx in list { hotFlags[idx] = true }
+                    hotStamp &+= 1
+                    if hotStamp == Int32.max {
+                        for k in 0..<hotFlagStamp.count { hotFlagStamp[k] = 0 }
+                        hotStamp = 1
                     }
-                    var vel = [TravelPoint](repeating: zero, count: forces.count)
-                    for m in movers where m.time > 0 && m.time.isFinite && hotFlags[m.f] {
+                    let curHotStamp = hotStamp
+                    for list in hotGroups {
+                        for idx in list {
+                            hotFlagStamp[idx] = curHotStamp
+                            velBuf[idx] = zero
+                        }
+                    }
+                    for m in movers where m.time > 0 && m.time.isFinite && hotFlagStamp[m.f] == curHotStamp {
                         let p = posArr[m.f].point
                         let end = m.seg.local || forces[m.f].travel.crossed ? m.seg.end : m.seg.gate
-                        vel[m.f] = TravelPoint(x: (end.x - p.x) / m.time, y: (end.y - p.y) / m.time)
+                        velBuf[m.f] = TravelPoint(x: (end.x - p.x) / m.time, y: (end.y - p.y) / m.time)
                     }
                     for group in hotGroups {
                         let gc = group.count
                         for k in 0..<(gc - 1) {
                             let ai = group[k]
                             if forces[ai].withdrawing || heldMask[ai] != 0 { continue }
-                            let na = forces[ai].nation, pa = posArr[ai].point, va = vel[ai]
+                            let na = forces[ai].nation, pa = posArr[ai].point, va = velBuf[ai]
                             for l in (k + 1)..<gc {
                                 let bi = group[l]
                                 if forces[bi].withdrawing || heldMask[bi] != 0 || !rules.enemy(na, forces[bi].nation) { continue }
-                                if let t = EncounterGeometry.meetingTime(pa, va, posArr[bi].point, vel[bi], limit: dt, reach: rules.reach) {
+                                if let t = EncounterGeometry.meetingTime(pa, va, posArr[bi].point, velBuf[bi], limit: dt, reach: rules.reach) {
                                     dt = min(dt, t); meetingHit = true
                                 }
                             }
@@ -623,16 +642,17 @@ public struct ContactMotion {
                 }
             }
             let tReach = Profile.mark()
-            var requests = [Mover]()
+            requests.removeAll(keepingCapacity: true)
             for m in movers {
                 let s = forces[m.f].travel
                 if !m.seg.local && m.time <= dt && s.status != .arrived && !s.crossed && s.nodes[s.leg] == m.seg.a && s.offset == m.seg.toGate {
                     requests.append(m)
                 }
             }
-            var admitted = [Mover]()
+            admitted.removeAll(keepingCapacity: true)
             for m in requests { if rules.canEnter(forces[m.f], m.seg.b) { admitted.append(m) } else { forces[m.f].travel.status = .blocked } }
-            var stopped = Set<String>(), meetings = [(a: String, b: String, area: String)]()
+            stopped.removeAll(keepingCapacity: true)
+            meetings.removeAll(keepingCapacity: true)
             if rules.hasAnyWar && admitted.count >= 2 {
                 for i in admitted.indices { for j in (i + 1)..<max(i + 1, admitted.count) {
                     let a = admitted[i], b = admitted[j], fa = forces[a.f], fb = forces[b.f]

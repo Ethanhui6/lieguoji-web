@@ -607,7 +607,8 @@ public struct TravelGraph: Sendable {
         Profile.measure("p.path") {
             guard start >= 0 && start < count && end >= 0 && end < count else { return nil }
             let policy = allowHash ^ (embarkHash &* 1099511628211)
-            let flags: UInt8 = (allowSea ? 2 : 0) | (terrainCost ? 1 : 0) | (aStar ? 4 : 0) | (seaRate < 0.75 ? 8 : 0)
+            let seaFlag: UInt8 = seaRate < 0.4 ? 16 : (seaRate < 0.75 ? 8 : 0)
+            let flags: UInt8 = (allowSea ? 2 : 0) | (terrainCost ? 1 : 0) | (aStar ? 4 : 0) | seaFlag
             let routeKey = FlowFieldStore.RouteKey(start: start, end: end, policyHash: policy, flags: flags)
             if let hit = flowStore.lookupRoute(routeKey) {
                 return hit.value

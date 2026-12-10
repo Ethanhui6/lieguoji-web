@@ -430,7 +430,7 @@ struct MapViewLegend: View {
                     } label: {
                         Text("还原").font(Theme.caption).foregroundStyle(Theme.seal)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 } else {
                     Text("\(legend.count)").font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
                 }
@@ -460,7 +460,7 @@ struct MapViewLegend: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                     if e.members != nil, let open {
                         Button {
                             GameFeel.shared.tap()
@@ -471,7 +471,7 @@ struct MapViewLegend: View {
                                 .frame(width: 20, height: 20)
                                 .background(Theme.seal.opacity(0.10), in: Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                     }
                 }
                 .padding(.horizontal, 5).padding(.vertical, 2)
@@ -588,7 +588,38 @@ struct StatisticsSheet: View {
                         .onChange(of: category) { _, next in withAnimation(Motion.tap) { proxy.scrollTo(next, anchor: .center) } }
                     }
                     let top = max(1, rows.map { abs($0.value) }.max() ?? 1)
+                    if let st = model.state {
+                        let aliveNations = st.nations.filter(\.alive).count
+                        GiltStatTrio(items: [
+                            .init(id: "alive", value: "\(aliveNations)国", caption: "存世列国"),
+                            .init(id: "wars", value: "\(st.wars.count)战", caption: "当世战火", warn: !st.wars.isEmpty),
+                            .init(id: "armies", value: "\(st.armies.count)军", caption: "在编军团")
+                        ])
+                        .padding(.horizontal, Theme.Layout.pageInset)
+                    }
                     let showPodium = rows.count >= 3 && category != "wars" && category != "campaigns"
+                    if showPodium {
+                        let chartRows = Array(rows.prefix(7))
+                        GiltBarChart(
+                            items: chartRows.enumerated().map { idx, r in
+                                let shortLabel = String(r.name.prefix(3))
+                                let metric = r.text.components(separatedBy: " · ").first ?? r.text
+                                return GiltBarChartItem(
+                                    id: "\(idx)-\(r.nation)",
+                                    label: shortLabel,
+                                    value: max(0, abs(r.value)),
+                                    displayValue: String(metric.prefix(6)),
+                                    highlighted: idx == 0
+                                )
+                            },
+                            chartHeight: 84
+                        ) { picked in
+                            if let last = picked.id.split(separator: "-").last, let nid = Int(last), nid >= 0 {
+                                openNation(nid)
+                            }
+                        }
+                        .padding(.horizontal, Theme.Layout.pageInset)
+                    }
                     // 天下前三甲颁台（魁首 / 榜眼 / 探花）：三阶递升弹簧入场，切换榜单丝滑过渡零闪白
                     if showPodium {
                         podiumStrip(rows: Array(rows.prefix(3)), top: top)
@@ -1607,7 +1638,7 @@ struct FloatingTacticalPill: View {
             }
             .frame(width: 30, height: 30)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
     }
 
     @ViewBuilder
@@ -1780,7 +1811,7 @@ struct ScrollPowerPlacard: View {
                         .padding(.horizontal, 7).padding(.vertical, 2.5)
                         .background(model.controller.play.directorCruise ? Theme.jade : Theme.jade.opacity(0.12), in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
 
                     CardCloseButton(action: onHide)
                 }
@@ -1823,7 +1854,7 @@ struct ScrollPowerPlacard: View {
                                     .font(Theme.caption).foregroundStyle(Theme.ink).monospacedDigit().lineLimit(1)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                     }
                     Spacer(minLength: 0)
                 }
@@ -1913,7 +1944,7 @@ struct RebelModeSelector: View {
                             .frame(height: 32)
                             .background(on ? Theme.seal : Color.clear, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                     .disabled(disabled)
                 }
             }
@@ -2191,7 +2222,7 @@ struct StrategicNuclearCard: View {
                                                     .stroke(on ? Theme.goldRim : Color.clear, lineWidth: 0.95)
                                             )
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.giltRow)
                                     .disabled(!alive || busy)
                                 }
                             }
@@ -2425,7 +2456,7 @@ struct StrategicNuclearCard: View {
                                 .padding(.vertical, 10)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltRow)
                             if idx < candidates.count - 1 { Divider2() }
                         }
                     }

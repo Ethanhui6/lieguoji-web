@@ -136,9 +136,10 @@ struct DiplomacyBoard: View {
                                             Text("切换").font(Theme.caption)
                                             InkIcon(glyph: .chevronDown, size: 11, weight: 1.8)
                                         }
-                                        .foregroundStyle(Theme.seal)
+                                        .foregroundStyle(Theme.tealInk)
                                         .padding(.horizontal, 8).frame(height: 22)
-                                        .background(Theme.seal.opacity(0.10), in: Capsule())
+                                        .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.7))
                                     }
                                     .buttonStyle(PressStyle())
                                 }
@@ -184,7 +185,7 @@ struct DiplomacyBoard: View {
                                 Text("结包围网").font(Theme.label).foregroundStyle(Theme.paper2)
                                     .lineLimit(1).fixedSize()
                                     .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background(Theme.seal, in: Capsule())
+                                    .background(Theme.seal, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                             }
                             .buttonStyle(PressStyle()).disabled(busy)
                         }
@@ -217,8 +218,8 @@ struct DiplomacyBoard: View {
                                 Text("出面调停").font(Theme.label).foregroundStyle(Theme.jade)
                                     .lineLimit(1).fixedSize()
                                     .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(Theme.jade.opacity(0.1), in: Capsule())
-                                    .overlay(Capsule().stroke(Theme.jade.opacity(0.35), lineWidth: 0.8))
+                                    .background(Theme.jadeWash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.jade.opacity(0.38), lineWidth: 0.8))
                             }
                             .buttonStyle(PressStyle()).disabled(busy)
                         }
@@ -241,10 +242,10 @@ struct DiplomacyBoard: View {
                             withAnimation(Motion.tap) { filter = f }
                         } label: {
                             Text(f.rawValue).font(Theme.kai(11))
-                                .foregroundStyle(on ? Theme.paper2 : Theme.ink2)
+                                .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                                 .padding(.horizontal, 8).frame(height: 24)
-                                .background(on ? Theme.seal : Theme.paper2.opacity(0.88), in: Capsule())
-                                .overlay(Capsule().stroke(on ? Color.clear : Theme.ink.opacity(0.14), lineWidth: 0.75))
+                                .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: 0.8))
                         }
                         .buttonStyle(PressStyle())
                     }
@@ -404,7 +405,7 @@ private struct RelationRow: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.giltRow)
                 if relation.atWar { LinkSeal(mark: "战", color: Theme.seal, action: openWars) }
                 LinkSeal(mark: "都", color: Theme.ink2, action: fly)
                 LinkSeal(mark: "国", color: Theme.jade, action: openNation)
@@ -462,10 +463,10 @@ private struct RelationRow: View {
     private func quickDipBtn(_ title: String, color: Color, filled: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(Theme.label)
-                .foregroundStyle(filled ? Theme.paper2 : color)
+                .foregroundStyle(filled ? Theme.onAccent : color)
                 .frame(maxWidth: .infinity).frame(height: 30)
-                .background(filled ? color : color.opacity(0.09), in: Capsule())
-                .overlay(Capsule().stroke(filled ? Color.clear : color.opacity(0.32), lineWidth: 0.8))
+                .background(filled ? color : color.opacity(0.09), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(filled ? Color.clear : color.opacity(0.34), lineWidth: 0.8))
         }
         .buttonStyle(PressStyle()).disabled(busy)
     }

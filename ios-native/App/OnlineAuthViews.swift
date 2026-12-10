@@ -279,7 +279,7 @@ private struct FloatingPaperInputCard<Field: Hashable>: View {
                             .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
             }
             .padding(.horizontal, 12)
@@ -626,7 +626,7 @@ struct SealCustomizerRow: View {
                                         .strokeBorder(on ? Color.clear : s.color.opacity(0.28), lineWidth: 0.65)
                                 )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                     }
                 }
             }
@@ -647,7 +647,7 @@ struct SealCustomizerRow: View {
                             .background(on ? tint : Theme.paper, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(on ? tint : Theme.hairline, lineWidth: 0.7))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
             }
         }

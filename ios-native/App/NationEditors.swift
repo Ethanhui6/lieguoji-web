@@ -169,7 +169,7 @@ struct AppointSheet: View {
                             }
                             .padding(.horizontal, 16).padding(.vertical, 9).contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                         if i < people.count - 1 { Divider2() }
                     }
                 }
@@ -216,7 +216,7 @@ struct EditRow: View {
             }
             .padding(.horizontal, 4).padding(.vertical, 10).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
     }
 }
 

@@ -205,17 +205,16 @@ struct ArmySheet: View {
                         }
                         Spacer(minLength: 4)
                         Button {
-                            GameFeel.shared.tap()
                             locate()
                         } label: {
-                            InkIcon(glyph: .locate, size: 18, weight: 1.8, accent: Theme.seal.opacity(0.24))
-                                .foregroundStyle(Theme.seal)
+                            InkIcon(glyph: .locate, size: 17, weight: 1.75, accent: Theme.teal.opacity(0.22))
+                                .foregroundStyle(Theme.tealInk)
                                 .frame(width: 44, height: 44)
-                                .background(Theme.paper2.opacity(0.92), in: Circle())
-                                .overlay(Circle().stroke(Theme.seal.opacity(0.32), lineWidth: 0.9))
-                                .contentShape(Circle())
+                                .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.9))
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(PressStyle()).accessibilityLabel("定位")
+                        .buttonStyle(.giltStandard).accessibilityLabel("定位")
                         if inSidePanel, !hasBackBar, let close = sidePanelClose {
                             CardCloseButton(action: close)
                         }
@@ -269,7 +268,7 @@ struct ArmySheet: View {
                                 }
                                 .padding(.horizontal, 16).padding(.vertical, 11).contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltRow)
                             if p.element.id != peers.last?.element.id { Divider2() }
                         }
                     }
@@ -432,7 +431,7 @@ struct ArmySheet: View {
                     .transition(.scale.combined(with: .opacity))
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltStandard)
         .padding(.horizontal, Theme.Layout.pageInset)
         .animation(Motion.tap, value: a.travel)
 
@@ -489,10 +488,10 @@ struct ArmySheet: View {
                         }
                         .padding(.horizontal, 12).padding(.vertical, 9)
                         .background(active ? Theme.seal.opacity(0.08) : Theme.paper2.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(active ? Theme.seal.opacity(0.42) : Theme.ink.opacity(0.10), lineWidth: 0.85))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(active ? Theme.goldRim : Theme.hairline, lineWidth: active ? 1.0 : 0.8))
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
                 Divider2().padding(.horizontal, -14)
                 PaperSwitch(title: "改编时同步换授本文化对应番号", on: $autoRenameBranch)
@@ -525,11 +524,12 @@ struct ArmySheet: View {
                             troopsText = String(val)
                         } label: {
                             Text(title).font(Theme.caption)
-                                .foregroundStyle(active ? Theme.paper2 : Theme.ink)
+                                .foregroundStyle(active ? Theme.tealInk : Theme.ink)
                                 .frame(maxWidth: .infinity).frame(height: 28)
-                                .background(active ? Theme.seal : Theme.wash.opacity(0.75), in: Capsule())
+                                .background(active ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(active ? Theme.goldRim : Theme.hairline, lineWidth: 0.8))
                         }
-                        .buttonStyle(PressStyle())
+                        .buttonStyle(.giltStandard)
                     }
                 }
             }
@@ -561,6 +561,17 @@ struct ArmySheet: View {
             }
         }
         .padding(.horizontal, Theme.Layout.pageInset)
+
+        if a.status != "fighting" {
+            GiltHoldConfirmButton(
+                title: "解散 \(a.name)",
+                detail: "\(Names.wan(a.troops)) 名将士复员回乡，番号撤裁",
+                destructive: true
+            ) {
+                act("disbandArmy", a)
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+        }
     }
 
     // MARK: - 页签三：履历战绩
@@ -569,7 +580,12 @@ struct ArmySheet: View {
     private func serviceSection(a: GameState.Army) -> some View {
         if let k = UnitKinds.byKey[a.unit] {
             HStack(spacing: 10) {
-                SealFace(text: String(k.name.prefix(1)), size: 28, color: Theme.jade)
+                Text(String(k.name.prefix(1)))
+                    .font(Theme.serif(14))
+                    .foregroundStyle(Theme.goldDeep)
+                    .frame(width: 28, height: 28)
+                    .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.goldRim, lineWidth: 0.9))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("兵种特性 · \(k.name)").font(Theme.body).foregroundStyle(Theme.ink)
                     Text(k.note).font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
@@ -925,12 +941,12 @@ struct FleetSheet: View {
                         GameFeel.shared.notify(out.ok ? .success : .error)
                     }
                 } label: {
-                    Text(f.admiral == nil ? "委任提督" : "易帅").font(Theme.caption).foregroundStyle(Theme.seal)
+                    Text(f.admiral == nil ? "委任提督" : "易帅").font(Theme.caption).foregroundStyle(Theme.tealInk)
                         .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Theme.seal.opacity(0.10), in: Capsule())
-                        .overlay(Capsule().stroke(Theme.seal.opacity(0.35), lineWidth: 0.8))
+                        .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.85))
                 }
-                .buttonStyle(PressStyle()).disabled(f.status == "lost")
+                .buttonStyle(.giltStandard).disabled(f.status == "lost")
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
         }
@@ -1019,7 +1035,7 @@ struct FleetSheet: View {
                 }
             }
         }
-        .buttonStyle(.plain).padding(.horizontal, Theme.Layout.pageInset)
+        .buttonStyle(.giltStandard).padding(.horizontal, Theme.Layout.pageInset)
 
         if enemyPortsCount > 0 {
             HStack {
@@ -1037,9 +1053,9 @@ struct FleetSheet: View {
                     Divider2()
                     Button { withAnimation(Motion.panel) { allEnemyPorts.toggle() } } label: {
                         Text(allEnemyPorts ? "收起敌方海港" : "展开全部 \(enemyPortsCount) 处交战海港")
-                            .font(Theme.body).foregroundStyle(Theme.seal).frame(maxWidth: .infinity).padding(.vertical, 10)
+                            .font(Theme.body).foregroundStyle(Theme.tealInk).frame(maxWidth: .infinity).padding(.vertical, 10)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
             }
             .padding(.horizontal, Theme.Layout.pageInset)
@@ -1066,9 +1082,9 @@ struct FleetSheet: View {
                 Divider2()
                 Button { withAnimation(Motion.panel) { allFriendlyPorts.toggle() } } label: {
                     Text(allFriendlyPorts ? "收起" : "展开全部 \(friendlyPortsCount) 港")
-                        .font(Theme.body).foregroundStyle(Theme.seal).frame(maxWidth: .infinity).padding(.vertical, 10)
+                        .font(Theme.body).foregroundStyle(Theme.tealInk).frame(maxWidth: .infinity).padding(.vertical, 10)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.giltRow)
             }
         }
         .padding(.horizontal, Theme.Layout.pageInset)
@@ -1095,7 +1111,7 @@ struct FleetSheet: View {
             } label: { SecondaryLabel(title: "下锚待命", symbol: "stop.fill") }
             .disabled(sending || busy).opacity(busy ? 0.5 : 1)
         }
-        .buttonStyle(.plain).padding(.horizontal, Theme.Layout.pageInset)
+        .buttonStyle(.giltStandard).padding(.horizontal, Theme.Layout.pageInset)
         .animation(Motion.fade, value: target)
     }
 
@@ -1125,10 +1141,10 @@ struct FleetSheet: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
             .background(active ? Theme.seal.opacity(0.08) : Theme.paper2.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(active ? Theme.seal.opacity(0.42) : Theme.ink.opacity(0.10), lineWidth: 0.85))
+            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(active ? Theme.goldRim : Theme.hairline, lineWidth: active ? 1.0 : 0.8))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(busy)
+        .buttonStyle(.giltRow).disabled(busy)
     }
 
     @ViewBuilder
@@ -1158,9 +1174,9 @@ struct FleetSheet: View {
                 PortSelectDot(on: on, color: Theme.danger)
             }
             .padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())
-            .background(on ? Theme.danger.opacity(0.08) : .clear)
+            .background(on ? Theme.sealWash : .clear)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
     }
 
     @ViewBuilder
@@ -1185,9 +1201,9 @@ struct FleetSheet: View {
                 PortSelectDot(on: on, color: Theme.seal)
             }
             .padding(.horizontal, 16).padding(.vertical, 11).contentShape(Rectangle())
-            .background(on ? Theme.seal.opacity(0.07) : .clear)
+            .background(on ? Theme.mark : .clear)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
     }
 
     @ViewBuilder
@@ -1381,11 +1397,12 @@ struct FleetSheet: View {
                 GameFeel.shared.tap()
                 model.controller.fly(x: Double(p.x), y: Double(p.y))
             } label: {
-                Text("查看").font(Theme.caption).foregroundStyle(Theme.seal)
+                Text("查看").font(Theme.caption).foregroundStyle(Theme.tealInk)
                     .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(Theme.seal.opacity(0.1), in: Capsule())
+                    .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.75))
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(.giltStandard)
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
     }

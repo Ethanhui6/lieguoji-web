@@ -156,7 +156,7 @@ struct NationCommandDeckView: View {
                     } label: {
                         Text("点兵军务 →").font(Theme.caption).foregroundStyle(Theme.tealInk)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltSubtle)
                 }
             }
         }
@@ -191,7 +191,7 @@ struct NationCommandDeckView: View {
                     } label: {
                         Text("完整明账 →").font(Theme.caption).foregroundStyle(Theme.tealInk)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltSubtle)
                 }
                 if let straits = f.controlledStraits, !straits.isEmpty {
                     Text("实控海峡：\(straits.joined(separator: "、"))")

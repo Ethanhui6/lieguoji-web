@@ -1402,14 +1402,14 @@ struct EditorView: View {
                                 .font(Theme.caption)
                                 .foregroundStyle(Theme.seal)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltStandard)
                         Button {
                             GameFeel.shared.tap()
                             editor.referenceImage = nil
                         } label: {
                             InkIcon(glyph: .close, size: 11, weight: 1.8).foregroundStyle(Theme.ink2)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltStandard)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
@@ -1755,7 +1755,7 @@ private struct EditorTopBar: View {
                 .foregroundStyle(active ? Theme.seal : Theme.ink2)
                 .lineLimit(1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltStandard)
     }
 }
 
@@ -1776,7 +1776,7 @@ private struct EditorBasePickerSheet: View {
                             editor.resetToBlank(c)
                         } label: {
                             MenuRow(symbol: c == .blankOcean ? "water.waves" : (c == .blankPlain ? "square.grid.3x3" : "paintbrush.pointed"), title: c.rawValue)
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.giltStandard)
                         if idx < MapEditor.BaseCanvas.allCases.count - 1 { Divider2() }
                     }
                 }
@@ -1788,7 +1788,7 @@ private struct EditorBasePickerSheet: View {
                         Button {
                             isPresented = false
                             editor.reset(template: Names.templates[i].id, seed: String(UInt32.random(in: 0...UInt32.max)))
-                        } label: { MenuRow(symbol: "square.stack.3d.up", title: "随机" + Names.templates[i].name) }.buttonStyle(.plain)
+                        } label: { MenuRow(symbol: "square.stack.3d.up", title: "随机" + Names.templates[i].name) }.buttonStyle(.giltStandard)
                         if i < Names.templates.count - 1 { Divider2() }
                     }
                 }
@@ -2006,7 +2006,7 @@ private struct EditorTerrainDeck: View {
                             }
                             .frame(height: 28).contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltStandard)
 
                         if showBrushDetail {
                             VStack(spacing: 8) {
@@ -2118,7 +2118,7 @@ private struct EditorProvinceDeck: View {
                                 .padding(.horizontal, 12).frame(height: 30)
                                 .background(on ? Theme.seal : Color.clear, in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltStandard)
                     }
                 }
                 .padding(3)

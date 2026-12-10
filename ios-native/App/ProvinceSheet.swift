@@ -155,7 +155,8 @@ struct ProvinceSheet: View {
                         if let siege {
                             Group2 {
                                 HStack(spacing: 8) {
-                                    ArtEmblem(image: BundleArt.fxSiegeFlame, size: 24, fallback: .war)
+                                    PhosphorIcon(glyph: .fire, size: 17, weight: .fill)
+                                        .foregroundStyle(Theme.seal)
                                     Text("敌军围城中").font(Theme.body).foregroundStyle(Theme.seal)
                                     Spacer()
                                     NationChip(map: map, nation: siege.nation)
@@ -163,7 +164,7 @@ struct ProvinceSheet: View {
                                     Text("\(pct)%").font(Theme.label).foregroundStyle(Theme.seal).monospacedDigit()
                                 }
                                 .padding(.horizontal, 14).padding(.top, 11)
-                                InkBar(fraction: min(1.0, max(0.0, siege.progress)), color: Theme.seal, track: Theme.ink.opacity(0.08), height: 6)
+                                GiltRuledProgress(progress: min(1.0, max(0.0, siege.progress)), tint: Theme.seal)
                                     .padding(.horizontal, 14).padding(.top, 7).padding(.bottom, 12)
                             }
                             .padding(.horizontal, Theme.Layout.pageInset)
@@ -355,7 +356,7 @@ struct ProvinceSheet: View {
                                         .frame(maxWidth: .infinity).padding(.vertical, 13)
                                         .foregroundStyle(grantTarget < 0 ? Theme.ink2 : Theme.seal)
                                 }
-                                .buttonStyle(.plain).disabled(grantTarget < 0)
+                                .buttonStyle(.giltPrimary).disabled(grantTarget < 0)
                             }
                             .padding(.horizontal, Theme.Layout.pageInset)
                         }
@@ -392,7 +393,7 @@ struct ProvinceSheet: View {
                                     .frame(maxWidth: .infinity).padding(.vertical, 13)
                                     .foregroundStyle(transferOccTarget < 0 ? Theme.ink2 : Theme.seal)
                                 }
-                                .buttonStyle(.plain).disabled(transferOccTarget < 0)
+                                .buttonStyle(.giltPrimary).disabled(transferOccTarget < 0)
                             }
                             .padding(.horizontal, Theme.Layout.pageInset)
                         }
@@ -562,7 +563,7 @@ struct ProvinceSheet: View {
                     .contentShape(Rectangle())
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.giltStandard)
             if let info, info.owner != info.controller {
                 HStack(spacing: 8) {
                     Text("战时占领")
@@ -595,7 +596,7 @@ struct ProvinceSheet: View {
                             PhosphorIcon(glyph: .chevronRight, size: 11, weight: .light).foregroundStyle(Theme.teal)
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltStandard)
                 }
             }
         }
@@ -667,7 +668,7 @@ struct ProvinceSheet: View {
                     } label: {
                         ArmyRow(map: map, army: pair.element)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                     if pair.element.id != armies.last?.element.id { Divider2() }
                 }
             }
@@ -905,7 +906,7 @@ struct ProvinceSheet: View {
                     if let sName = info.seasonName, let sNote = info.seasonNote, !sNote.isEmpty {
                         Divider2()
                         HStack(alignment: .top, spacing: 6) {
-                            PaperTag(text: sName, color: sName.contains("冬") ? Color(red: 0.24, green: 0.44, blue: 0.62) : sName.contains("秋") ? Color(red: 0.74, green: 0.42, blue: 0.12) : Theme.jade, size: 11)
+                            PaperTag(text: sName, color: sName.contains("冬") ? Theme.tealInk : sName.contains("秋") ? Theme.goldDeep : Theme.jade, size: 11)
                             Text(sNote).font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 0)
                         }

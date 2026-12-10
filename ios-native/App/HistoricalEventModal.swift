@@ -276,12 +276,12 @@ private struct EventEffectChip: Identifiable {
     static func parse(_ code: String) -> [EventEffectChip] {
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != "ack" else { return [] }
-        let positiveColor = Color(red: 0.14, green: 0.48, blue: 0.32)
-        let negativeColor = Color(red: 0.72, green: 0.18, blue: 0.15)
-        let warnColor = Color(red: 0.74, green: 0.42, blue: 0.08)
-        let blueColor = Color(red: 0.20, green: 0.42, blue: 0.62)
-        let indigoColor = Color(red: 0.30, green: 0.32, blue: 0.62)
-        let purpleColor = Color(red: 0.48, green: 0.26, blue: 0.56)
+        let positiveColor = GiltTokens.Palette.celadon
+        let negativeColor = GiltTokens.Palette.cinnabar
+        let warnColor = GiltTokens.Palette.goldDeep
+        let blueColor = GiltTokens.Palette.tealInk
+        let indigoColor = GiltTokens.Palette.ink
+        let purpleColor = GiltTokens.Palette.secondary
 
         var out: [EventEffectChip] = []
         let tokens = trimmed.split(whereSeparator: { $0 == "|" || $0 == ";" })
@@ -616,22 +616,16 @@ struct HistoricalEventModalOverlay: View {
                 }
                 .frame(width: cardWidth)
                 .frame(maxHeight: cardMaxHeight)
-                .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(Theme.goldRim.opacity(0.75), lineWidth: 1.2)
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous)
+                        .stroke(Theme.goldRim, lineWidth: 1.0)
                         .allowsHitTesting(false)
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 13.5, style: .continuous)
-                        .stroke(Theme.seal.opacity(0.28), lineWidth: 0.7)
-                        .padding(2.5)
-                        .allowsHitTesting(false)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
                 .compositingGroup()
-                .shadow(color: Theme.ink.opacity(0.20), radius: 10, y: 4)
-                .scaleEffect(appeared ? 1.0 : 0.96)
+                .shadow(color: Theme.shadowLift, radius: 18, y: 8)
+                .scaleEffect(appeared ? 1.0 : 0.93)
                 .opacity(appeared ? 1.0 : 0.0)
             }
             .frame(width: safeW, height: safeH)
@@ -642,7 +636,7 @@ struct HistoricalEventModalOverlay: View {
             if decodedImage == nil {
                 decodedImage = EventScrollImageCache.cached(modal.illustration)
             }
-            withAnimation(Motion.panel) {
+            withAnimation(GiltMotion.modalPresent) {
                 appeared = true
             }
         }
@@ -706,13 +700,13 @@ struct HistoricalEventModalOverlay: View {
                         } label: {
                             Text(isDecide ? "亲手抉择" : "史实自动")
                                 .font(Theme.sans(10, weight: .semibold))
-                                .foregroundStyle(isDecide ? Theme.seal : Theme.ink2)
+                                .foregroundStyle(isDecide ? Theme.tealInk : Theme.ink2)
                                 .padding(.horizontal, 7.5)
                                 .padding(.vertical, 2.5)
-                                .background(Theme.paperLight, in: Capsule())
-                                .overlay(Capsule().stroke(Theme.seal.opacity(0.28), lineWidth: 0.6))
+                                .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(isDecide ? Theme.goldRim : Theme.hairline, lineWidth: 0.75))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltStandard)
                     }
                 }
                 .padding(.horizontal, 13)
@@ -807,7 +801,7 @@ struct HistoricalEventModalOverlay: View {
                 .foregroundStyle(Theme.onAccent)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(isResolvedNotice ? Theme.ink.opacity(0.84) : Theme.seal, in: Capsule())
+                .background(isResolvedNotice ? Theme.ink.opacity(0.86) : Theme.seal, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
 
             Text(modal.dateLabel)
                 .font(Theme.sans(11, weight: .medium))
@@ -819,78 +813,76 @@ struct HistoricalEventModalOverlay: View {
 
             if let onSwitchEventControl {
                 Button {
-                    GameFeel.shared.tap()
                     onSwitchEventControl(isDecide ? "historical" : "decide")
                 } label: {
                     HStack(spacing: 3) {
                         Circle()
-                            .fill(isDecide ? Color(red: 0.16, green: 0.56, blue: 0.36) : Theme.ink2.opacity(0.55))
+                            .fill(isDecide ? Theme.jade : Theme.ink2.opacity(0.55))
                             .frame(width: 5.5, height: 5.5)
                         Text(isDecide ? "亲手抉择" : "史实自动")
                             .font(Theme.sans(10.5, weight: .semibold))
-                            .foregroundStyle(isDecide ? Theme.ink : Theme.ink2)
+                            .foregroundStyle(isDecide ? Theme.tealInk : Theme.ink2)
                     }
                     .padding(.horizontal, 7.5)
                     .padding(.vertical, 4)
-                    .background(Theme.wash.opacity(0.85), in: Capsule())
-                    .overlay(Capsule().stroke(Theme.hairline, lineWidth: 0.6))
+                    .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
                     .frame(minHeight: 30)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.giltStandard)
             }
 
             if let onMinimize {
                 Button {
-                    GameFeel.shared.tap()
                     onMinimize(modal.focusProvince)
                 } label: {
                     HStack(spacing: 3) {
                         InkIcon(glyph: modal.focusProvince != nil ? .locate : .eye, size: 10.5)
-                            .foregroundStyle(Theme.seal)
+                            .foregroundStyle(Theme.tealInk)
                         Text(modal.focusProvince != nil ? "看战区" : "暂隐")
                             .font(Theme.sans(10.5, weight: .semibold))
-                            .foregroundStyle(Theme.seal)
+                            .foregroundStyle(Theme.tealInk)
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(Theme.seal.opacity(0.11), in: Capsule())
-                    .overlay(Capsule().stroke(Theme.seal.opacity(0.28), lineWidth: 0.6))
+                    .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.75))
                     .frame(minHeight: 30)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.giltStandard)
             } else if let pIdx = modal.focusProvince, let onLocate {
                 Button {
-                    GameFeel.shared.tap()
                     onLocate(pIdx)
                 } label: {
                     HStack(spacing: 3) {
-                        InkIcon(glyph: .locate, size: 10.5).foregroundStyle(Theme.seal)
-                        Text("战区").font(Theme.sans(10.5, weight: .semibold)).foregroundStyle(Theme.seal)
+                        InkIcon(glyph: .locate, size: 10.5).foregroundStyle(Theme.tealInk)
+                        Text("战区").font(Theme.sans(10.5, weight: .semibold)).foregroundStyle(Theme.tealInk)
                     }
                     .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(Theme.seal.opacity(0.11), in: Capsule())
+                    .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.75))
                     .frame(minHeight: 30).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.giltStandard)
             }
 
             if isResolvedNotice {
                 Button {
-                    GameFeel.shared.tap()
                     expressBanner.toggle()
                 } label: {
                     Text(expressBanner ? "快讯开" : "快讯")
                         .font(Theme.sans(10, weight: .medium))
-                        .foregroundStyle(expressBanner ? Theme.onAccent : Theme.ink2)
+                        .foregroundStyle(expressBanner ? Theme.tealInk : Theme.ink2)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
-                        .background(expressBanner ? Theme.seal : Theme.wash, in: Capsule())
+                        .background(expressBanner ? Theme.mark : Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(expressBanner ? Theme.goldRim : Theme.hairline, lineWidth: 0.7))
                         .frame(minHeight: 30)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.giltStandard)
             }
         }
         .padding(.horizontal, 11)
@@ -939,7 +931,7 @@ struct HistoricalEventModalOverlay: View {
                         .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 8.5)
                         .padding(.vertical, 3.5)
-                        .background(isResolvedNotice ? Theme.ink.opacity(0.72) : Theme.seal, in: Capsule())
+                        .background(isResolvedNotice ? Theme.ink.opacity(0.76) : Theme.seal, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
 
                     Text(modal.dateLabel)
                         .font(Theme.sans(11, weight: .semibold))
@@ -947,14 +939,13 @@ struct HistoricalEventModalOverlay: View {
                         .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Theme.ink.opacity(0.58), in: Capsule())
+                        .background(Theme.ink.opacity(0.62), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                         .lineLimit(1)
 
                     Spacer(minLength: 4)
 
                     if let onMinimize {
                         Button {
-                            GameFeel.shared.tap()
                             onMinimize(modal.focusProvince)
                         } label: {
                             HStack(spacing: 3.5) {
@@ -966,10 +957,10 @@ struct HistoricalEventModalOverlay: View {
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
-                            .background(Theme.ink.opacity(0.64), in: Capsule())
-                            .overlay(Capsule().stroke(Theme.goldRim.opacity(0.55), lineWidth: 0.65))
+                            .background(Theme.ink.opacity(0.68), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim.opacity(0.72), lineWidth: 0.75))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltStandard)
                     }
                 }
                 .padding(.horizontal, 11)
@@ -1003,9 +994,9 @@ struct HistoricalEventModalOverlay: View {
         return ZStack {
             LinearGradient(
                 colors: [
-                    Color(red: 0.24, green: 0.20, blue: 0.16),
-                    Color(red: 0.30, green: 0.24, blue: 0.19),
-                    Color(red: 0.17, green: 0.14, blue: 0.12)
+                    GiltTokens.Palette.ink.opacity(0.92),
+                    GiltTokens.Palette.ink.opacity(0.84),
+                    GiltTokens.Palette.ink
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -1019,27 +1010,27 @@ struct HistoricalEventModalOverlay: View {
 
             ZStack {
                 Circle()
-                    .stroke(Color(red: 0.95, green: 0.89, blue: 0.76).opacity(0.16), lineWidth: 1)
+                    .stroke(GiltTokens.Palette.gold.opacity(0.22), lineWidth: 1)
                     .frame(width: height * 1.15, height: height * 1.15)
                 Circle()
-                    .stroke(Color(red: 0.95, green: 0.89, blue: 0.76).opacity(0.11), style: StrokeStyle(lineWidth: 0.8, dash: [4, 4]))
+                    .stroke(GiltTokens.Palette.gold.opacity(0.15), style: StrokeStyle(lineWidth: 0.8, dash: [4, 4]))
                     .frame(width: height * 0.76, height: height * 0.76)
                 Rectangle()
-                    .fill(Color(red: 0.95, green: 0.89, blue: 0.76).opacity(0.08))
+                    .fill(GiltTokens.Palette.gold.opacity(0.12))
                     .frame(height: 0.75)
                 Rectangle()
-                    .fill(Color(red: 0.95, green: 0.89, blue: 0.76).opacity(0.08))
+                    .fill(GiltTokens.Palette.gold.opacity(0.12))
                     .frame(width: 0.75)
             }
             .offset(x: 72, y: -12)
 
             HStack(spacing: 6) {
                 InkIcon(glyph: .chronicle, size: 14)
-                    .foregroundStyle(Color(red: 0.95, green: 0.89, blue: 0.76).opacity(0.55))
+                    .foregroundStyle(GiltTokens.Palette.onAccent.opacity(0.65))
                 if loadingImage {
                     Text("拉取战史画卷…")
                         .font(Theme.sans(10.5))
-                        .foregroundStyle(Color(red: 0.95, green: 0.89, blue: 0.76).opacity(0.68))
+                        .foregroundStyle(GiltTokens.Palette.onAccent.opacity(0.78))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -1095,7 +1086,7 @@ struct HistoricalEventModalOverlay: View {
                         .foregroundStyle(Theme.seal.opacity(0.85))
                         .padding(.horizontal, 4.5)
                         .padding(.vertical, 1.5)
-                        .background(Theme.seal.opacity(0.09), in: Capsule())
+                        .background(Theme.seal.opacity(0.09), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
 
                     Spacer(minLength: 4)
 
@@ -1168,7 +1159,7 @@ struct HistoricalEventModalOverlay: View {
                         .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 6.5)
                         .padding(.vertical, 2)
-                        .background(Theme.seal.opacity(0.88), in: Capsule())
+                        .background(Theme.seal.opacity(0.88), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                     Text(chosen)
                         .font(Theme.serif(12.5))
                         .foregroundStyle(Theme.ink)
@@ -1212,7 +1203,7 @@ struct HistoricalEventModalOverlay: View {
         VStack(spacing: 8) {
             ForEach(Array(modal.choices.enumerated()), id: \.offset) { idx, ch in
                 let chips = EventEffectChip.parse(ch.effectCode)
-                let accent: Color = ch.isHistorical ? Theme.seal : Color(red: 0.17, green: 0.41, blue: 0.57)
+                let accent: Color = ch.isHistorical ? Theme.seal : Theme.tealInk
                 let numeral = idx < Self.choiceNumerals.count ? Self.choiceNumerals[idx] : "\(idx + 1)"
                 Button {
                     triggerChoice(idx)
@@ -1222,7 +1213,7 @@ struct HistoricalEventModalOverlay: View {
                             .font(Theme.kai(13))
                             .foregroundStyle(Theme.onAccent)
                             .frame(width: 24, height: 24)
-                            .background(accent, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .background(accent, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                             .padding(.top, 1)
 
                         VStack(alignment: .leading, spacing: 4) {
@@ -1238,7 +1229,7 @@ struct HistoricalEventModalOverlay: View {
                                     .foregroundStyle(accent)
                                     .padding(.horizontal, 6.5)
                                     .padding(.vertical, 2)
-                                    .background(accent.opacity(0.11), in: Capsule())
+                                    .background(ch.isHistorical ? Theme.sealWash : Theme.tealWash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                                     .fixedSize()
                             }
                             if !ch.subtitle.isEmpty {
@@ -1256,15 +1247,14 @@ struct HistoricalEventModalOverlay: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 9)
                     .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                    .background(Theme.vellumGradient, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .stroke(accent.opacity(0.42), lineWidth: 0.95)
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                            .stroke(ch.isHistorical ? Theme.goldRim : Theme.hairline, lineWidth: 0.9)
                     )
-                    .shadow(color: Theme.ink.opacity(0.06), radius: 4, y: 1.5)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(.giltRow)
                 .disabled(choosing || !inputGuardReady)
                 .opacity((choosing || !inputGuardReady) ? 0.58 : 1.0)
             }
@@ -1320,8 +1310,8 @@ struct HistoricalEventModalOverlay: View {
                     .foregroundStyle(chip.color)
                     .padding(.horizontal, 6.5)
                     .padding(.vertical, 2.5)
-                    .background(chip.color.opacity(0.11), in: Capsule())
-                    .overlay(Capsule().stroke(chip.color.opacity(0.24), lineWidth: 0.5))
+                    .background(chip.color.opacity(0.11), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(chip.color.opacity(0.24), lineWidth: 0.5))
                     .lineLimit(1)
             }
         }
@@ -1372,16 +1362,17 @@ struct MinimizedHistoricalEventBanner: View {
                     .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 11)
                     .frame(height: 30)
-                    .background(Theme.seal, in: Capsule())
+                    .background(Theme.ink, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim.opacity(0.8), lineWidth: 0.8))
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(.giltPrimary)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .frame(maxWidth: 460)
-        .background(Theme.paperLight.opacity(0.97), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.seal.opacity(0.45), lineWidth: 0.95))
-        .shadow(color: Theme.ink.opacity(0.14), radius: 5, y: 2)
+        .background(Theme.folioSurface.opacity(0.97), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous).stroke(Theme.goldRim, lineWidth: 1.0))
+        .shadow(color: Theme.shadowLift, radius: 14, y: 5)
     }
 }
 
@@ -1415,15 +1406,15 @@ struct HistoricalExpressBanner: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.giltSubtle)
             .accessibilityLabel("关闭历史号外")
         }
         .padding(.leading, 12)
         .padding(.trailing, 2)
         .padding(.vertical, 2)
-        .background(Theme.paperLight.opacity(0.97), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.seal.opacity(0.40), lineWidth: 0.9))
-        .shadow(color: Theme.ink.opacity(0.12), radius: 4, y: 2)
+        .background(Theme.folioSurface.opacity(0.97), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.95))
+        .shadow(color: Theme.shadowLift, radius: 12, y: 4)
         .contentShape(Rectangle())
         .onTapGesture { onTapOpen() }
     }

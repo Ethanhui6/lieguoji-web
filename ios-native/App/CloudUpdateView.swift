@@ -244,7 +244,7 @@ struct HotUpdateSheet: View {
                                     .padding(.vertical, 10)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.giltRow)
                                 .disabled(hotPack.updating)
                             }
                         }
@@ -304,7 +304,7 @@ struct HotUpdateSheet: View {
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 8)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltRow)
                         }
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
@@ -349,7 +349,7 @@ struct HotUpdateSheet: View {
                             .padding(.horizontal, 9).padding(.vertical, 3.5)
                             .background(Theme.seal.opacity(0.08), in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
             }
 
@@ -440,7 +440,7 @@ struct HotUpdateSheet: View {
                                             .frame(minHeight: 44)
                                             .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.giltRow)
                                 }
                             }
                             Text(item.detail)
@@ -589,7 +589,7 @@ struct CloudUpdateSheet: View {
                                             .background(Theme.paperLight.opacity(0.75), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                                             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.7))
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(.giltRow)
                                     }
                                 }
                             }
@@ -639,7 +639,7 @@ struct CloudUpdateSheet: View {
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 8)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.giltRow)
                             }
                         }
                         .padding(.horizontal, Theme.Layout.pageInset)
@@ -807,7 +807,7 @@ struct CloudUpdateSheet: View {
                             .padding(.horizontal, 9).padding(.vertical, 3.5)
                             .background(Theme.seal.opacity(0.08), in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
             }
 
@@ -945,7 +945,7 @@ struct CloudUpdateSheet: View {
             )
             .opacity(mirror.ok ? 1.0 : 0.55)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
         .disabled(!mirror.ok || platform.downloadingIPA)
     }
 

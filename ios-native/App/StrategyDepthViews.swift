@@ -351,7 +351,7 @@ struct WarCompareSheet: View {
                             PrimaryLabel(title: d.breaksTreaty ? "毁约强宣" : "正式宣战", symbol: "flame.fill")
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltStandard)
                     .padding(.horizontal, Theme.Layout.pageInset)
                 } else {
                     PanelPending(failed: false, busy: true) { Task { data = await model.warCompare(attacker: attacker, defender: defender) } }
@@ -559,10 +559,10 @@ struct FleetShipyardPanel: View {
                             }
                         } label: {
                             Text("升\(lvl + 1)级·\(upgradeCost)金")
-                                .font(Theme.caption).foregroundStyle(Theme.seal)
+                                .font(Theme.caption).foregroundStyle(Theme.tealInk)
                                 .padding(.horizontal, 9).padding(.vertical, 5)
-                                .background(Theme.seal.opacity(0.08), in: Capsule())
-                                .overlay(Capsule().stroke(Theme.seal.opacity(0.32), lineWidth: 0.7))
+                                .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
                         }
                         .buttonStyle(PressStyle()).disabled(busy)
                     } else {
@@ -658,7 +658,7 @@ struct FleetShipyardPanel: View {
                     .frame(width: 22, height: 22)
                     .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
-            }.buttonStyle(.plain)
+            }.buttonStyle(.giltStandard)
             Text("\(count.wrappedValue)").font(Theme.label).foregroundStyle(Theme.ink).monospacedDigit().frame(minWidth: 14)
             Button {
                 GameFeel.shared.tap()
@@ -668,7 +668,7 @@ struct FleetShipyardPanel: View {
                     .frame(width: 22, height: 22)
                     .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(Theme.hairline, lineWidth: 0.7))
-            }.buttonStyle(.plain)
+            }.buttonStyle(.giltStandard)
         }
         .padding(.horizontal, 7).padding(.vertical, 6)
         .frame(maxWidth: .infinity)
@@ -757,10 +757,10 @@ struct ProvinceInfraSection: View {
                                     }
                                 } label: {
                                     Text("建\(row.level + 1)级 · \(row.cost)金")
-                                        .font(Theme.caption).foregroundStyle(Theme.seal)
+                                        .font(Theme.caption).foregroundStyle(Theme.tealInk)
                                         .padding(.horizontal, 9).padding(.vertical, 5)
-                                        .background(Theme.seal.opacity(0.09), in: Capsule())
-                                        .overlay(Capsule().stroke(Theme.seal.opacity(0.32), lineWidth: 0.75))
+                                        .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
                                 }
                                 .buttonStyle(PressStyle()).disabled(busy)
                             } else {
@@ -869,10 +869,10 @@ struct NationDepthSection: View {
                                             }
                                         } label: {
                                             Text("资助 · \(row.investCost)金")
-                                                .font(Theme.caption).foregroundStyle(Theme.seal)
+                                                .font(Theme.caption).foregroundStyle(Theme.tealInk)
                                                 .padding(.horizontal, 8).padding(.vertical, 4)
-                                                .background(Theme.seal.opacity(0.09), in: Capsule())
-                                                .overlay(Capsule().stroke(Theme.seal.opacity(0.30), lineWidth: 0.75))
+                                                .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
                                         }
                                         .buttonStyle(PressStyle()).disabled(busy)
                                     } else if row.level >= 6 {

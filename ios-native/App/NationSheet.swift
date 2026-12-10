@@ -923,7 +923,7 @@ struct NationSheet: View {
                                 }
                                 .foregroundStyle(Theme.ink2)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltRow)
                         }
                         GeometryReader { g in
                             HStack(spacing: 1.5) {
@@ -1325,7 +1325,7 @@ struct NationSheet: View {
                         }
                         .padding(.horizontal, 12).padding(.vertical, 10).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                     if !history.isEmpty { Divider2() }
                     if history.isEmpty { Row(label: "国史", value: "尚无记载") }
                     ForEach(Array(history.prefix(20).enumerated()), id: \.offset) { i, e in
@@ -1469,7 +1469,7 @@ struct NationSheet: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltRow)
 
                             if let h = info.heads {
                                 Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 52)
@@ -1495,7 +1495,7 @@ struct NationSheet: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.giltRow)
                             }
                         }
 
@@ -1611,7 +1611,7 @@ struct NationSheet: View {
                                             .padding(.horizontal, 14).padding(.vertical, 10)
                                             .contentShape(Rectangle())
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(.giltRow)
                                         if idx < pd.transitions.count - 1 { Divider2() }
                                     }
                                 }
@@ -1669,7 +1669,7 @@ struct NationSheet: View {
                                     }
                                     .padding(.horizontal, 14).padding(.vertical, 8).contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.giltRow)
                                 if i < list.count - 1 { Divider2() }
                             }
                             Text("称职的\(lex.governorTitle)每月为本\(lex.adminUnit)增税至多 12%，并压低地方动荡。轻点即可改任。").font(Theme.caption).foregroundStyle(Theme.ink2).padding(.horizontal, 14).padding(.vertical, 8)
@@ -1721,9 +1721,9 @@ struct NationSheet: View {
                                     }
                                     .padding(.horizontal, 14).padding(.vertical, 8).contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.giltRow)
                                 if let person = p.holder, person.key >= 0 {
-                                    Button { editing = person } label: { Row(label: "修改" + person.name + "的属性", value: "能力与天赋 ›") }.buttonStyle(.plain)
+                                    Button { editing = person } label: { Row(label: "修改" + person.name + "的属性", value: "能力与天赋 ›") }.buttonStyle(.giltRow)
                                 }
                                 if i < postList.count - 1 { Divider2() }
                             }
@@ -1982,7 +1982,7 @@ struct NationSheet: View {
                     let sorted = Array(mine.sorted { state.armies[$0].troops > state.armies[$1].troops }.prefix(30))
                     ForEach(Array(sorted.enumerated()), id: \.offset) { k, i in
                         let a = state.armies[i]
-                        let status: (String, Color) = a.status == "fighting" ? ("交战", Theme.seal) : a.status == "retreating" ? ("撤退", Color(red: 0.72, green: 0.45, blue: 0.15)) : a.travel == "moving" ? ("行军", Theme.jade) : ("驻守", Theme.ink2)
+                        let status: (String, Color) = a.status == "fighting" ? ("交战", Theme.seal) : a.status == "retreating" ? ("撤退", Theme.goldDeep) : a.travel == "moving" ? ("行军", Theme.jade) : ("驻守", Theme.ink2)
                         Button { openArmy(i) } label: {
                             HStack(spacing: 10) {
                                 UnitMark(unit: a.unit, color: tint).frame(width: 30, height: 30)
@@ -2020,7 +2020,7 @@ struct NationSheet: View {
                             }
                             .padding(.horizontal, 14).padding(.vertical, 9).contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                         if k < sorted.count - 1 { Divider2() }
                     }
                     if mine.count > 30 { Text("另有 \(mine.count - 30) 支较小的军队").font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit().padding(.horizontal, 14).padding(.vertical, 8) }
@@ -2039,7 +2039,7 @@ struct NationSheet: View {
                                 PaperTag(text: "制海 \(sc)% · \(st.controlLabel ?? "")", color: sc >= 65 ? Theme.jade : sc < 40 ? Theme.seal : Theme.gold, size: 10)
                             }
                             Spacer()
-                            PaperTag(text: "运力 \(st.used)/\(st.capacity) 船队", color: st.capacity == 0 ? Theme.seal : (st.used >= st.capacity ? Color(red: 0.72, green: 0.48, blue: 0.16) : Theme.jade), size: 11)
+                            PaperTag(text: "运力 \(st.used)/\(st.capacity) 船队", color: st.capacity == 0 ? Theme.seal : (st.used >= st.capacity ? Theme.goldDeep : Theme.jade), size: 11)
                         }
                         HStack(spacing: 8) {
                             Text("可用海港 \(st.unblockedPorts)/\(st.totalPorts)").font(Theme.caption).foregroundStyle(st.blockadedPorts > 0 ? Theme.seal : Theme.ink2).monospacedDigit()
@@ -2096,7 +2096,7 @@ struct NationSheet: View {
                                 }
                                 .padding(.horizontal, 14).padding(.vertical, 10).contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltRow)
                             if k < fleets.count - 1 { Divider2() }
                         }
                     }
@@ -2121,12 +2121,12 @@ struct NationSheet: View {
         // treaties, then the state's own acts.
         let groups: [(title: String, glyph: InkGlyph, color: Color, nations: [Int], note: (Int) -> String?)] = [
             ("交战", .war, Theme.seal, info.enemies, { _ in nil }),
-            ("同盟" + (info.alliance.map { "·" + $0.name } ?? ""), .alliance, Color(red: 0.2, green: 0.4, blue: 0.65), (info.alliance?.members ?? []).filter { $0 != nation }, { _ in nil }),
-            ("宗主", .crown, Color(red: 0.6, green: 0.3, blue: 0.6), info.overlord >= 0 ? [info.overlord] : [], { _ in nil }),
+            ("同盟" + (info.alliance.map { "·" + $0.name } ?? ""), .alliance, Theme.tealInk, (info.alliance?.members ?? []).filter { $0 != nation }, { _ in nil }),
+            ("宗主", .crown, Theme.ink, info.overlord >= 0 ? [info.overlord] : [], { _ in nil }),
             ("附庸", .fortress, Theme.jade, info.vassals, { _ in nil }),
             ("停战", .peace, Theme.ink2, (info.truces ?? []).map(\.nation), { n in (info.truces ?? []).first { $0.nation == n }.map { "余\($0.years)年" } }),
-            ("条约", .diplomacy, Color(red: 0.72, green: 0.52, blue: 0.14), (info.treaties ?? []).map(\.nation), { n in (info.treaties ?? []).first { $0.nation == n }.map { DiplomacyOverview.treatyLabel($0.kind) + " · 余\(max(1, $0.years))年" } }),
-            ("王位宣称", .crown, Color(red: 0.68, green: 0.44, blue: 0.12), (info.claims ?? []).map(\.nation), { n in (info.claims ?? []).first { $0.nation == n }.map { "宣称 · 余\($0.years)年" } }),
+            ("条约", .diplomacy, Theme.goldDeep, (info.treaties ?? []).map(\.nation), { n in (info.treaties ?? []).first { $0.nation == n }.map { DiplomacyOverview.treatyLabel($0.kind) + " · 余\(max(1, $0.years))年" } }),
+            ("王位宣称", .crown, Theme.goldDeep, (info.claims ?? []).map(\.nation), { n in (info.claims ?? []).first { $0.nation == n }.map { "宣称 · 余\($0.years)年" } }),
         ]
         let shown = groups.filter { !$0.nations.isEmpty }
         LazyVStack(alignment: .leading, spacing: 14) {
@@ -2254,7 +2254,7 @@ struct NationSheet: View {
                                 }
                                 .padding(.horizontal, 14).padding(.vertical, 9).contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltRow)
                             if idx < rivals.count - 1 { Divider2() }
                         }
                     }
@@ -2444,7 +2444,7 @@ struct NationSheet: View {
                         }
                         .padding(.horizontal, 14).padding(.vertical, 9).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                     .pressMenu({
                         var items = [PressMenuItem(title: "改任他人", symbol: "person.crop.circle.badge.plus") { appointing = AppointTarget(office: o.office) }]
                         if let person, person.key >= 0 { items.append(PressMenuItem(title: "修改能力与天赋", symbol: "slider.horizontal.3") { editing = person }) }
@@ -2492,7 +2492,7 @@ struct NationSheet: View {
                             }
                             .padding(.horizontal, 16).padding(.vertical, 8).contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                         .pressMenu({
                             guard let person, person.key >= 0 else { return nil }
                             return PressMenu(title: "征讨主将", subtitle: w.name, items: [PressMenuItem(title: "修改能力与天赋", symbol: "slider.horizontal.3") { editing = person }])
@@ -2556,7 +2556,7 @@ struct NationSheet: View {
                             .padding(.horizontal, 16).padding(.vertical, 9)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                         .pressMenu({
                             guard let id = h.id else { return nil }
                             var items = [PressMenuItem(title: "查看谱系、往来与改名", symbol: "person.3") { tree = TreePick(id: id, name: h.name) }]
@@ -2693,7 +2693,7 @@ struct NationSheet: View {
                         }
                         .padding(.horizontal, 16).padding(.top, 7).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                     if let policies = p.policies { Text(policies.joined(separator: " · ")).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.8).padding(.leading, 34).padding(.trailing, 16).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 6) }
                 }
                 if let top = topParty, let effect = top.effect {
@@ -2771,7 +2771,7 @@ struct NationSheet: View {
                 if war.side >= 0, war.sides.indices.contains(oppSide), let enemy = war.sides[oppSide].nations.first(where: { $0 >= 0 }) {
                     Button("停战") { Task { await run { await model.makePeace(nation, enemy) } } }
                         .font(Theme.body).padding(.horizontal, 12).padding(.vertical, 5)
-                        .background(Theme.jade.opacity(0.12), in: Capsule()).foregroundStyle(Theme.jade).buttonStyle(.plain)
+                        .background(Theme.jade.opacity(0.12), in: Capsule()).foregroundStyle(Theme.jade).buttonStyle(.giltRow)
                 }
             }
         }
@@ -2813,7 +2813,7 @@ struct NationSheet: View {
                 .padding(.horizontal, 16).padding(.vertical, 9)
                 .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.giltRow)
                 if i < list.count - 1 { Divider2() }
             }
         }
@@ -3019,7 +3019,7 @@ struct NationSheet: View {
                 HStack(spacing: 3) { InkIcon(glyph: .chevronRight, size: 13, weight: 1.8).rotationEffect(.degrees(180)); Text("总览").font(Theme.body) }
                     .foregroundStyle(Theme.seal).frame(height: 32).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.giltRow)
             Rectangle().fill(Theme.line).frame(width: 0.8, height: 18)
             ScrollViewReader { reader in
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -3061,7 +3061,7 @@ struct NationSheet: View {
                         Task { await run(success: "国号改为\(t)") { await model.editIdentity(nation, name: t, color: nil) } }
                         nameText = ""
                     } label: { Text("更名").font(Theme.body).foregroundStyle(nameText.isEmpty ? Theme.ink2 : Theme.seal).frame(width: 52, height: 40) }
-                    .buttonStyle(.plain).disabled(nameText.isEmpty)
+                    .buttonStyle(.giltRow).disabled(nameText.isEmpty)
                 }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 8) {
                     ForEach(Self.palette, id: \.self) { hex in
@@ -3413,7 +3413,7 @@ struct NationSheet: View {
                         GameActionLabel(title: "确认\(pick.rawValue)", symbol: pick.icon).font(Theme.section).frame(maxWidth: .infinity).padding(.vertical, 13)
                             .foregroundStyle(target < 0 ? Theme.ink2 : pick.hostile ? Theme.seal : Theme.jade)
                     }
-                    .buttonStyle(.plain).disabled(target < 0)
+                    .buttonStyle(.giltRow).disabled(target < 0)
                 }
                 .padding(.horizontal, 16)
             }
@@ -3435,7 +3435,12 @@ struct NationSheet: View {
                     if let profile {
                         // 1. 最高决策者抬头 + 朱砂印章性格徽标
                         HStack(alignment: .center, spacing: 10) {
-                            SealFace(text: String(profile.archetype.prefix(2)), size: 34, color: Theme.seal)
+                            Text(String(profile.archetype.prefix(2)))
+                                .font(Theme.serif(13))
+                                .foregroundStyle(Theme.goldDeep)
+                                .frame(width: 34, height: 34)
+                                .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(Theme.goldRim, lineWidth: 0.9))
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
                                     Text(profile.rulerTitle)
@@ -3550,7 +3555,7 @@ struct NationSheet: View {
                                 .font(Theme.caption)
                                 .foregroundStyle(Theme.seal)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                     }
                 }
                 .padding(.horizontal, Theme.Layout.sectionInset)

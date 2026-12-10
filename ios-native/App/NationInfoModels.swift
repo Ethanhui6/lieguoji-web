@@ -240,7 +240,7 @@ struct FoldSection: View {
                 }
                 .padding(.horizontal, Theme.Layout.sectionInset).frame(minHeight: 44).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.giltRow)
             .accessibilityValue(expanded ? "已展开" : "已收起")
             if expanded { content().transition(.opacity.combined(with: .move(edge: .top))) }
         }

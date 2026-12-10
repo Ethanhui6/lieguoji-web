@@ -93,7 +93,7 @@ struct WorldEditorSheet: View {
                             Button { choice = nil; item.1() } label: {
                                 HStack { Text(item.0).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1); Spacer() }.padding(.horizontal, 14).frame(minHeight: 42).contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltRow)
                         }
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
@@ -366,7 +366,7 @@ struct NationExtrasView: View {
                     Button { titleEdit = Edit(id: p.id, label: p.title, text: p.title) } label: {
                         HStack { Text(p.title).font(Theme.body).foregroundStyle(Theme.ink); Spacer(); InkIcon(glyph: .brush, size: 12, weight: 1.7).foregroundStyle(Theme.seal) }.contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
                 ForEach(["Chancellor", "Steward", "Marshal"], id: \.self) { o in
                     Button { titleEdit = Edit(id: o, label: NationSheet.title(o, who), text: NationSheet.title(o, who)) } label: {
@@ -377,7 +377,7 @@ struct NationExtrasView: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
             }
             case .units:
@@ -392,7 +392,7 @@ struct NationExtrasView: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
             }
             quickSection("新增兵种") {
@@ -474,7 +474,7 @@ struct NationExtrasView: View {
                 } label: {
                     Text("定基名").font(Theme.body).foregroundStyle(trimmedBase.isEmpty ? Theme.ink2 : Theme.seal).frame(width: 58, height: 40)
                 }
-                .buttonStyle(.plain).disabled(trimmedBase.isEmpty)
+                .buttonStyle(.giltRow).disabled(trimmedBase.isEmpty)
             }
             let houseNote = info.rulingSurname.flatMap { $0.isEmpty ? nil : " · 宗室：\(NamingCatalog.houseLabel($0))" } ?? ""
             Text("只改基名，自动保留政体与国名模板。现基名：\(curBase)\(houseNote)")

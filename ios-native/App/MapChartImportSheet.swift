@@ -227,7 +227,8 @@ struct MapChartImportSheet: View {
                                         .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                         .padding(.horizontal, 12)
                                         .frame(height: 34)
-                                        .background(on ? Theme.seal : Theme.wash.opacity(0.68), in: Capsule())
+                                        .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: 0.8))
                                 }
                                 .buttonStyle(PressStyle())
                             }
@@ -379,7 +380,7 @@ struct MapChartImportSheet: View {
 
                 VStack(spacing: 0) {
                     ZStack {
-                        Color(red: 0.32, green: 0.49, blue: 0.53)
+                        Theme.seaColor("warmPaper")
                         if let img = previewImage {
                             Image(uiImage: img)
                                 .resizable()
@@ -581,7 +582,8 @@ struct MapChartImportSheet: View {
                                         .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                         .padding(.horizontal, 11)
                                         .frame(height: 34)
-                                        .background(on ? Theme.seal : Theme.wash.opacity(0.68), in: Capsule())
+                                        .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: 0.8))
                                 }
                                 .buttonStyle(PressStyle())
                             }

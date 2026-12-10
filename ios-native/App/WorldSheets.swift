@@ -110,7 +110,7 @@ struct NationsSheet: View {
                                 }
                                 .padding(.horizontal, 14).padding(.vertical, 11).contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltRow)
                             if i != order.last { Divider2() }
                         }
                     }
@@ -173,9 +173,9 @@ struct MilitarySheet: View {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 8) {
                     let atkCulture = map.meta.nations.indices.contains(war.attacker) ? map.meta.nations[war.attacker].culture : nil
-                    Button { GameFeel.shared.tap(); openNation(war.attacker) } label: { NationChip(map: map, nation: war.attacker) }.buttonStyle(.plain)
+                    Button { GameFeel.shared.tap(); openNation(war.attacker) } label: { NationChip(map: map, nation: war.attacker) }.buttonStyle(.giltRow)
                     ArtEmblem(image: BundleArt.warCrest(for: atkCulture), size: 22, fallback: .war)
-                    Button { GameFeel.shared.tap(); openNation(war.defender) } label: { NationChip(map: map, nation: war.defender) }.buttonStyle(.plain)
+                    Button { GameFeel.shared.tap(); openNation(war.defender) } label: { NationChip(map: map, nation: war.defender) }.buttonStyle(.giltRow)
                     Spacer(minLength: 4)
                     EditorialTactileButton(title: "前线", icon: .locate, accent: true, compact: true) {
                         showFront(map, state, war)
@@ -233,7 +233,7 @@ struct MilitarySheet: View {
                             Spacer()
                             Button {
                                 Task { let out = await model.releaseToAI(armies: []); released = out.reason }
-                            } label: { SecondaryLabel(title: "全部交还 AI", symbol: "cpu") }.buttonStyle(.plain)
+                            } label: { SecondaryLabel(title: "全部交还 AI", symbol: "cpu") }.buttonStyle(.giltRow)
                         }
                         .padding(.horizontal, Theme.Layout.sectionInset)
                     }
@@ -284,7 +284,7 @@ struct MilitarySheet: View {
                             if !summary.isEmpty { Text(summary).font(Theme.caption).foregroundStyle(Theme.seal).padding(.horizontal, Theme.Layout.sectionInset).padding(.top, -8) }
                             Group2 {
                                 ForEach(rows, id: \.self) { i in
-                                    Button { select(i) } label: { ArmyRow(map: map, army: state.armies[i]) }.buttonStyle(.plain)
+                                    Button { select(i) } label: { ArmyRow(map: map, army: state.armies[i]) }.buttonStyle(.giltRow)
                                     if i != rows.last { Divider2() }
                                 }
                             }
@@ -341,7 +341,7 @@ struct MilitarySheet: View {
                                         }
                                         .padding(.horizontal, 12).padding(.vertical, 10).contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.giltRow)
                                     if idx < sbs.count - 1 { Divider2() }
                                 }
                             }
@@ -352,7 +352,7 @@ struct MilitarySheet: View {
                         SectionLabel("水师舰队（轻点可检视舰种编制与下令起航）")
                         Group2 {
                             ForEach(fleets.indices, id: \.self) { i in
-                                Button { selectFleet(i) } label: { FleetRow(map: map, fleet: fleets[i]) }.buttonStyle(.plain)
+                                Button { selectFleet(i) } label: { FleetRow(map: map, fleet: fleets[i]) }.buttonStyle(.giltRow)
                                 if i != fleets.indices.last { Divider2() }
                             }
                         }
@@ -458,7 +458,7 @@ private struct NavalDoctrineCard: View {
             .background(on ? Theme.seal : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
     }
 
     private func missionChip(_ m: MaritimeWarfare.FleetMission, chosen: Int, fleets: [GameState.Fleet]) -> some View {
@@ -886,8 +886,8 @@ struct DiplomacySheet: View {
                             } label: {
                                 Text("议和").font(Theme.label).foregroundStyle(Theme.jade)
                                     .padding(.horizontal, 11).frame(height: 28)
-                                    .background(Theme.jade.opacity(0.11), in: Capsule())
-                                    .overlay(Capsule().stroke(Theme.jade.opacity(0.35), lineWidth: 0.8))
+                                    .background(Theme.jadeWash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.jade.opacity(0.38), lineWidth: 0.8))
                             }
                             .buttonStyle(PressStyle())
                         }
@@ -941,7 +941,7 @@ struct DiplomacySheet: View {
                             .background(on ? Theme.seal.opacity(0.06) : Color.clear)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                         if idx < list.count - 1 { Divider2() }
                     }
                 }
@@ -969,18 +969,18 @@ struct WorldSummary: View {
                     Text("\(state.nations.filter(\.alive).count) 国 · \(state.wars.count) 场战争").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
                 }
                 // The land in one band, each great power its colour.
-                GeometryReader { g in
-                    HStack(spacing: 1) {
-                        ForEach(Array(powers), id: \.self) { n in
-                            let safeTotal = max(1, total)
-                            Rectangle().fill(Names.color(map.meta.nations[n].color))
-                                .frame(width: max(2, g.size.width * CGFloat(state.nations[n].provinces) / CGFloat(safeTotal)))
-                        }
-                        Rectangle().fill(Theme.ink.opacity(0.1))
-                    }
-                    .clipShape(Capsule())
+                let summaryBars: [GiltBarChartItem] = Array(powers).enumerated().map { idx, n in
+                    GiltBarChartItem(
+                        id: "\(n)",
+                        label: String(MapLayers.stateLabel(map.meta.nations[n].name, full: false).prefix(3)),
+                        value: Double(state.nations[n].provinces),
+                        displayValue: "\(state.nations[n].provinces)州",
+                        highlighted: idx == 0
+                    )
                 }
-                .frame(height: 8)
+                if !summaryBars.isEmpty {
+                    GiltBarChart(items: summaryBars, chartHeight: 74)
+                }
                 ForEach(Array(powers.enumerated()), id: \.element) { i, n in
                     HStack(spacing: 8) {
                         Text(ChineseNumeral.of(i + 1)).font(Theme.label).foregroundStyle(Theme.seal).frame(width: 22)
@@ -1193,7 +1193,7 @@ struct ChronicleSheet: View {
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
 
                     Button {
                         GameFeel.shared.tap()
@@ -1207,7 +1207,7 @@ struct ChronicleSheet: View {
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
             }
         }
@@ -1240,7 +1240,7 @@ struct ChronicleSheet: View {
                             .padding(.top, 4)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                     }
                 }
                 .padding(.leading, Theme.Layout.pageInset)
@@ -1360,7 +1360,7 @@ struct ChronicleSheet: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.giltRow)
 
             ChronicleEntryMeta(entry: e, map: model.map, today: model.state?.day ?? e.day) { n in
                 GameFeel.shared.tap()
@@ -1650,7 +1650,7 @@ struct ChronicleSheet: View {
                                 .foregroundStyle(Theme.ink2)
                                 .frame(minWidth: 44, minHeight: 44)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                     }
                 }
                 .padding(.horizontal, 12)

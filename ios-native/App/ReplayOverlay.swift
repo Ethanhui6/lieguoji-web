@@ -796,7 +796,7 @@ struct ReplayOverlay: View {
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
-                        .glass(Capsule())
+                        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous))
                         .padding(.top, max(Theme.Control.topHeight, 44) + 10)
                         .padding(.horizontal, 24)
                         .allowsHitTesting(false)
@@ -828,7 +828,7 @@ struct ReplayOverlay: View {
                 .overlay {
                     if let cp = confirmRollback {
                         ViewBoundary { rollbackConfirmCard(cp) }
-                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                            .transition(GiltTransitions.modalScale())
                             .zIndex(30)
                     }
                 }
@@ -919,13 +919,12 @@ struct ReplayOverlay: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 44)
-            .glass(Capsule())
+            .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
 
             Spacer(minLength: 6)
 
             Button {
-                GameFeel.shared.tap()
-                withAnimation(Motion.panel) { cinematicMode = false }
+                withAnimation(GiltMotion.sheetSnap) { cinematicMode = false }
             } label: {
                 HStack(spacing: 5) {
                     PhosphorIcon(glyph: .filmSlate, size: 15, weight: .fill)
@@ -934,10 +933,10 @@ struct ReplayOverlay: View {
                 .foregroundStyle(Theme.ink)
                 .padding(.horizontal, 12)
                 .frame(minWidth: 44, minHeight: 44)
-                .glass(Capsule())
-                .contentShape(Capsule())
+                .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+                .contentShape(Rectangle())
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(.giltStandard)
             .accessibilityLabel("退出纯净观影")
         }
         .padding(.horizontal, 12).padding(.top, landscape ? 3 : 4)
@@ -993,10 +992,10 @@ struct ReplayOverlay: View {
                 }
                 .padding(.horizontal, landscape ? 12 : 10)
                 .frame(height: barH)
-                .glass(Capsule())
-                .contentShape(Capsule())
+                .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+                .contentShape(Rectangle())
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(.giltStandard)
 
             Spacer(minLength: 6)
 
@@ -1055,7 +1054,7 @@ struct ReplayOverlay: View {
             }
             .padding(.horizontal, 4)
             .frame(height: barH)
-            .glass(Capsule())
+            .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
         }
         .padding(.horizontal, 12).padding(.top, landscape ? 3 : 4)
     }
@@ -1072,8 +1071,8 @@ struct ReplayOverlay: View {
                     Text("· \(frame.headline)").font(Theme.caption).foregroundStyle(Theme.ink).lineLimit(1)
                 }
                 .padding(.horizontal, 12).frame(height: 30)
-                .glass(Capsule())
-                .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
+                .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous))
+                .transition(GiltTransitions.toastBanner())
             }
 
             // 快捷史变与回溯浮条（独立于大事横幅，确保竖屏大事文字始终完整清晰不挤压错乱）
@@ -1090,9 +1089,9 @@ struct ReplayOverlay: View {
                                 }
                                 .foregroundStyle(hasPrevMajor ? Theme.ink : Theme.ink2.opacity(0.36))
                                 .padding(.horizontal, 10).frame(minHeight: 44)
-                                .contentShape(Capsule())
+                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(PressStyle()).disabled(!hasPrevMajor)
+                            .buttonStyle(.giltStandard).disabled(!hasPrevMajor)
 
                             Rectangle().fill(Theme.ink.opacity(0.14)).frame(width: 0.8, height: 13)
 
@@ -1103,18 +1102,17 @@ struct ReplayOverlay: View {
                                 }
                                 .foregroundStyle(hasNextMajor ? Theme.ink : Theme.ink2.opacity(0.36))
                                 .padding(.horizontal, 10).frame(minHeight: 44)
-                                .contentShape(Capsule())
+                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(PressStyle()).disabled(!hasNextMajor)
+                            .buttonStyle(.giltStandard).disabled(!hasNextMajor)
                         }
-                        .glass(Capsule())
+                        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
                     }
 
                     Spacer(minLength: 4)
 
                     if let nearCP {
                         Button {
-                            GameFeel.shared.tap()
                             model.pauseReplay()
                             confirmRollback = nearCP
                         } label: {
@@ -1124,10 +1122,10 @@ struct ReplayOverlay: View {
                             }
                             .foregroundStyle(Theme.jade)
                             .padding(.horizontal, 12).frame(minHeight: 44)
-                            .glass(Capsule())
-                            .overlay(Capsule().strokeBorder(Theme.jade.opacity(0.35), lineWidth: 0.8))
+                            .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous).strokeBorder(Theme.jade.opacity(0.38), lineWidth: 0.85))
                         }
-                        .buttonStyle(PressStyle())
+                        .buttonStyle(.giltStandard)
                     }
                 }
                 .frame(maxWidth: landscape ? 560 : .infinity)
@@ -1185,7 +1183,7 @@ struct ReplayOverlay: View {
             }
             .padding(.leading, 8).padding(.trailing, 7).frame(height: 34)
             .frame(maxWidth: landscape ? 560 : .infinity)
-            .glass(Capsule())
+            .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
 
             // 第二层：与 GameView.bottomBar 完全同构的左右双 54pt 胶囊坞
             HStack(spacing: Theme.Control.gap) {
@@ -1228,9 +1226,10 @@ struct ReplayOverlay: View {
                             .foregroundStyle(Theme.seal)
                             .frame(maxWidth: .infinity)
                             .frame(height: 36)
-                            .background(Theme.seal.opacity(0.1), in: Capsule())
+                            .background(Theme.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.goldRim, lineWidth: 0.8))
                         }
-                        .buttonStyle(PressStyle())
+                        .buttonStyle(.giltStandard)
                     }
 
                     dockButton(active: false, enabled: multiFrame && idx < timeline.frames.count - 1) {
@@ -1251,13 +1250,13 @@ struct ReplayOverlay: View {
                 .padding(.horizontal, 10)
                 .frame(maxWidth: landscape ? 440 : .infinity)
                 .frame(height: Theme.Control.dockHeight)
-                .glass(Capsule())
+                .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
 
                 // 右侧 54pt 倍速与朱印播放坞（与 GameView.transport 100% 同构同尺寸）
                 replayTransport(multiFrame: multiFrame)
                     .padding(.horizontal, 5)
                     .frame(height: Theme.Control.dockHeight)
-                    .glass(Capsule())
+                    .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
             }
         }
         .padding(.horizontal, Theme.Control.screenInset).padding(.bottom, 6)
@@ -1275,12 +1274,12 @@ struct ReplayOverlay: View {
                     .monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.8)
                     .frame(minWidth: 44, maxWidth: 48, minHeight: sealSize, maxHeight: sealSize)
-                    .background(model.replaySpeed != 1 ? Theme.seal.opacity(0.1) : Color.clear, in: Capsule())
-                    .contentShape(Capsule())
+                    .background(model.replaySpeed != 1 ? Theme.mark : Color.clear, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                    .contentShape(Rectangle())
                     .contentTransition(.numericText())
-                    .animation(Motion.tap, value: model.replaySpeed)
+                    .animation(GiltMotion.stepperRoll, value: model.replaySpeed)
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(.giltStandard)
 
             PlaySealButton(playing: model.replayPlaying && !model.replayReversing, size: sealSize) {
                 GameFeel.shared.tap()
@@ -1326,15 +1325,15 @@ struct ReplayOverlay: View {
             }
 
             // 统一同心圆角三等分工具槽（与全站 ChipPicker 同款外槽与 10pt 内圆角，严格齐平）
-            let barOuter = RoundedRectangle(cornerRadius: 12, style: .continuous)
-            let barInner = RoundedRectangle(cornerRadius: 9, style: .continuous)
+            let barOuter = RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+            let barInner = RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
             HStack(spacing: 4) {
                 Text(model.replayComparingOpening ? "还原当帧" : "按住比初年")
                     .font(Theme.caption)
-                    .foregroundStyle(model.replayComparingOpening ? Theme.paper2 : Theme.jade)
+                    .foregroundStyle(model.replayComparingOpening ? Theme.onAccent : Theme.jade)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(model.replayComparingOpening ? Theme.jade : Theme.paper2.opacity(0.72), in: barInner)
+                    .background(model.replayComparingOpening ? Theme.jade : Theme.folioSurface, in: barInner)
                     .contentShape(barInner)
                     .gesture(
                         DragGesture(minimumDistance: 0)
@@ -1343,37 +1342,36 @@ struct ReplayOverlay: View {
                     )
 
                 Button {
-                    GameFeel.shared.tap()
                     model.replayAutoFocus.toggle()
                 } label: {
                     HStack(spacing: 3) {
                         InkIcon(glyph: .locate, size: 11, weight: 1.8)
                         Text("追焦").font(Theme.caption).lineLimit(1)
                     }
-                    .foregroundStyle(model.replayAutoFocus ? Theme.paper2 : Theme.ink)
+                    .foregroundStyle(model.replayAutoFocus ? Theme.tealInk : Theme.ink)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(model.replayAutoFocus ? Theme.seal : Theme.paper2.opacity(0.72), in: barInner)
+                    .background(model.replayAutoFocus ? Theme.mark : Theme.folioSurface, in: barInner)
+                    .overlay(barInner.stroke(model.replayAutoFocus ? Theme.goldRim : Color.clear, lineWidth: 0.8))
                     .contentShape(barInner)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.giltStandard)
 
                 Button {
-                    GameFeel.shared.tap()
                     model.replayLoop.toggle()
                 } label: {
                     HStack(spacing: 3) {
                         InkIcon(glyph: .refresh, size: 11, weight: 1.8)
                         Text("循环").font(Theme.caption).lineLimit(1)
                     }
-                    .foregroundStyle(model.replayLoop ? Theme.paper2 : Theme.ink)
+                    .foregroundStyle(model.replayLoop ? Theme.tealInk : Theme.ink)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(model.replayLoop ? Theme.seal : Theme.paper2.opacity(0.72), in: barInner)
+                    .background(model.replayLoop ? Theme.mark : Theme.folioSurface, in: barInner)
+                    .overlay(barInner.stroke(model.replayLoop ? Theme.goldRim : Color.clear, lineWidth: 0.8))
                     .contentShape(barInner)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.giltStandard)
 
                 Button {
-                    GameFeel.shared.tap()
                     replayFXOn.toggle()
                     model.controller.replayShowFX = replayFXOn
                 } label: {
@@ -1381,37 +1379,40 @@ struct ReplayOverlay: View {
                         PhosphorIcon(glyph: .war, size: 11, weight: replayFXOn ? .fill : .light)
                         Text("战火").font(Theme.caption).lineLimit(1)
                     }
-                    .foregroundStyle(replayFXOn ? Theme.paper2 : Theme.ink)
+                    .foregroundStyle(replayFXOn ? Theme.tealInk : Theme.ink)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(replayFXOn ? Theme.seal : Theme.paper2.opacity(0.72), in: barInner)
+                    .background(replayFXOn ? Theme.mark : Theme.folioSurface, in: barInner)
+                    .overlay(barInner.stroke(replayFXOn ? Theme.goldRim : Color.clear, lineWidth: 0.8))
                     .contentShape(barInner)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.giltStandard)
             }
             .padding(3)
             .background(Theme.wash.opacity(0.72), in: barOuter)
-            .overlay(barOuter.stroke(Theme.ink.opacity(0.11), lineWidth: 0.8))
+            .overlay(barOuter.stroke(Theme.hairline, lineWidth: 0.8))
 
-            // 列强版图全局占比演变色带（置于卡内与内容严格齐平，不干扰顶栏对称）
+            // 8pt 方头刊印列强州郡柱图（DESIGN.md §6 + GiltBarChart 弹性生长）
             if !powers.isEmpty {
-                GeometryReader { g in
-                    let w = max(1, g.size.width)
-                    HStack(spacing: 1) {
-                        ForEach(powers, id: \.nation) { item in
-                            let share = CGFloat(min(totalProvinces, item.count)) / CGFloat(totalProvinces)
-                            let c: Color = {
-                                if nations.indices.contains(item.nation) { return Names.color(nations[item.nation].color) }
-                                if timeline.nations.indices.contains(item.nation) { return Names.color(timeline.nations[item.nation].color) }
-                                return Theme.seal
-                            }()
-                            Rectangle().fill(c).frame(width: max(3, w * share))
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .background(Theme.ink.opacity(0.09))
-                    .clipShape(Capsule())
+                let chartItems: [GiltBarChartItem] = powers.prefix(6).enumerated().map { rank, item in
+                    let n = item.nation
+                    let rawName: String = {
+                        if nations.indices.contains(n), !nations[n].name.isEmpty { return nations[n].name }
+                        if timeline.nations.indices.contains(n), !timeline.nations[n].name.isEmpty { return timeline.nations[n].name }
+                        return "国\(n + 1)"
+                    }()
+                    return GiltBarChartItem(
+                        id: "\(n)",
+                        label: String(MapLayers.stateLabel(rawName, full: false).prefix(3)),
+                        value: Double(item.count),
+                        displayValue: "\(item.count)",
+                        highlighted: rank == 0
+                    )
                 }
-                .frame(height: 5)
+                GiltBarChart(items: chartItems, chartHeight: 72) { picked in
+                    if let nationIdx = Int(picked.id) {
+                        model.focusReplayNation(nationIdx)
+                    }
+                }
             }
 
             Divider2()
@@ -1466,30 +1467,29 @@ struct ReplayOverlay: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
             }
             .animation(.easeOut(duration: 0.26), value: idx)
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(width: min(324, max(240, DisplayScreenMetrics.bounds.width - Theme.Control.screenInset * 2)))
-        .glass(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
     }
 
     private func dockButton(active: Bool, tint: Color = Theme.seal, enabled: Bool = true, action: @escaping () -> Void, @ViewBuilder content: () -> some View) -> some View {
         Button {
-            GameFeel.shared.tap()
             action()
         } label: {
             content()
-                .foregroundStyle(active ? Theme.paper2 : Theme.ink)
+                .foregroundStyle(active ? Theme.onAccent : Theme.ink)
                 .frame(width: 36, height: 36)
-                .background(active ? tint : Theme.paper2.opacity(0.85), in: Circle())
-                .overlay(Circle().strokeBorder(active ? Color.clear : Theme.ink.opacity(0.14), lineWidth: 0.8))
+                .background(active ? tint : Theme.folioSurface.opacity(0.92), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).strokeBorder(active ? Color.clear : Theme.hairline, lineWidth: 0.8))
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(.giltStandard)
         .opacity(enabled ? 1 : 0.42)
     }
 
@@ -1498,7 +1498,7 @@ struct ReplayOverlay: View {
     private func landscapeNodesPage(timeline: ReplayTimelineData) -> some View {
         GeometryReader { geo in
             let panelW = min(430, max(320, geo.size.width * 0.44))
-            let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.sheet, style: .continuous)
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
                 ReplayNodesSheet(model: model, timeline: timeline, onPickFrame: { i in
@@ -1555,23 +1555,21 @@ struct ReplayOverlay: View {
                     .font(Theme.body).foregroundStyle(Theme.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Theme.Layout.sectionInset)
-                HStack(spacing: 10) {
+                VStack(spacing: 10) {
+                    GiltHoldConfirmButton(
+                        title: "长按回溯至 \(cp.dateText)",
+                        detail: "此后的推演进度将被该历史节点覆盖",
+                        destructive: false
+                    ) {
+                        confirmRollback = nil
+                        Task { await model.rollbackToCheckpoint(cp) }
+                    }
                     Button {
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.panel) { confirmRollback = nil }
+                        withAnimation(GiltMotion.modalDismiss) { confirmRollback = nil }
                     } label: {
                         SecondaryLabel(title: "取消", symbol: "xmark")
                     }
-                    .buttonStyle(PressStyle())
-
-                    Button {
-                        GameFeel.shared.tap()
-                        confirmRollback = nil
-                        Task { await model.rollbackToCheckpoint(cp) }
-                    } label: {
-                        PrimaryLabel(title: "确定回溯", symbol: "clock.arrow.circlepath")
-                    }
-                    .buttonStyle(PressStyle())
+                    .buttonStyle(.giltStandard)
                 }
                 .padding(.horizontal, Theme.Layout.sectionInset)
                 .padding(.bottom, 18)
@@ -1716,7 +1714,7 @@ private struct ReplayNodesSheet: View {
                                 }
                                 .padding(.horizontal, 16).padding(.vertical, 11).contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltRow)
                             if i < model.checkpoints.count - 1 { Divider2() }
                         }
                     }
@@ -1757,10 +1755,10 @@ private struct ReplayNodesSheet: View {
                                     InkIcon(glyph: .chevronRight, size: 13, weight: 1.65).foregroundStyle(Theme.ink2)
                                 }
                                 .padding(.horizontal, 14).padding(.vertical, 10)
-                                .background(active ? Theme.seal.opacity(0.06) : Color.clear)
+                                .background(active ? Theme.mark : Color.clear)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltRow)
                             if pos < list.count - 1 { Divider2() }
                         }
                     }

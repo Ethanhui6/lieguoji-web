@@ -228,7 +228,7 @@ struct ChronicleFilterBar: View {
                             .frame(width: 24, height: 24)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
             }
             .padding(.horizontal, 12).frame(height: 40)
@@ -275,7 +275,7 @@ struct ChronicleEntryMeta: View {
                 .foregroundStyle(Theme.ink2)
                 .fixedSize()
             ForEach(involved, id: \.self) { n in
-                Button { pick(n) } label: { NationTag(map: map, nation: n) }.buttonStyle(.plain)
+                Button { pick(n) } label: { NationTag(map: map, nation: n) }.buttonStyle(.giltRow)
             }
             Spacer(minLength: 0)
         }

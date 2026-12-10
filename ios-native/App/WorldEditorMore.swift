@@ -136,7 +136,7 @@ struct EditorChoiceList: View {
                         Button { dismiss(); item.1() } label: {
                             HStack { Text(item.0).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1); Spacer() }.padding(.horizontal, 14).frame(minHeight: 42).contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                     }
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
@@ -196,7 +196,7 @@ struct EditorAllianceTab: View {
                             .frame(minHeight: 36)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                     }
                 }
             }
@@ -332,7 +332,7 @@ struct EditorMapTab: View {
                         } label: {
                             HStack { Text(m.name).font(Theme.body).foregroundStyle(imageId == m.id ? Theme.seal : Theme.ink).lineLimit(1); Spacer(); InkIcon(glyph: .chevronRight, size: 12, weight: 1.7).foregroundStyle(Theme.ink2) }.contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                     }
                 }
             }

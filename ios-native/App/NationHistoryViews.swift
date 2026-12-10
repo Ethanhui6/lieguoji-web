@@ -84,7 +84,7 @@ struct NationHistoryTab: View {
         case "盖世雄主": return Theme.seal
         case "一代明君", "中兴之主": return Theme.jade
         case "守成之君": return Theme.ink
-        case "丧土之君", "失政之君": return Color(red: 0.62, green: 0.16, blue: 0.12)
+        case "丧土之君", "失政之君": return Theme.seal
         default: return Theme.ink2
         }
     }
@@ -277,7 +277,7 @@ struct NationHistoryTab: View {
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
             }
             .frame(height: 92)
@@ -307,7 +307,13 @@ struct NationHistoryTab: View {
             } label: {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .top, spacing: 10) {
-                        SealFace(text: max(1, reign.order) <= 99 ? String(ChineseNumeral.of(max(1, reign.order)).prefix(2)) : "\(max(1, reign.order))", size: 28, color: reign.active ? Theme.seal : Theme.ink.opacity(0.75))
+                        let ordText = max(1, reign.order) <= 99 ? String(ChineseNumeral.of(max(1, reign.order)).prefix(2)) : "\(max(1, reign.order))"
+                        Text(ordText)
+                            .font(Theme.serif(12.5))
+                            .foregroundStyle(reign.active ? Theme.tealInk : Theme.ink2)
+                            .frame(width: 28, height: 28)
+                            .background(reign.active ? Theme.mark : Theme.wash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).strokeBorder(reign.active ? Theme.goldRim : Theme.hairline, lineWidth: 0.85))
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Text(reign.styledName ?? "\(reign.title) · \(reign.name)").font(Theme.section).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
@@ -356,7 +362,7 @@ struct NationHistoryTab: View {
                 .padding(13)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.giltRow)
 
             if isOpen {
                 Divider2()

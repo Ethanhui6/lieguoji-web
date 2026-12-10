@@ -899,7 +899,7 @@ struct UnifiedSettingsSheet: View {
                     Button { openEdicts() } label: {
                         MenuRow(symbol: "scroll.fill", title: "天下诏令、外交、同盟与战争期限")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
             }

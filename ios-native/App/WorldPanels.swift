@@ -176,7 +176,7 @@ struct BattleBoard: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).disabled(openArmy == nil)
+                .buttonStyle(.giltRow).disabled(openArmy == nil)
             }
             if list.count > 6 { Text("另有 \(list.count - 6) 军").font(Theme.caption).foregroundStyle(Theme.ink2) }
         }
@@ -378,15 +378,15 @@ struct FaithCard: View {
                     GeometryReader { g in
                         HStack(spacing: 1.5) {
                             ForEach(Array(shares.enumerated()), id: \.offset) { i, s in
-                                Rectangle().fill(s.heresy ? Color(red: 0.45, green: 0.08, blue: 0.08) : Theme.seal.opacity(max(0.25, 0.85 - Double(i) * 0.17))).frame(width: max(3, g.size.width * CGFloat(s.provinces) / CGFloat(total)))
+                                Rectangle().fill(s.heresy ? Theme.seal : Theme.goldDeep.opacity(max(0.28, 0.90 - Double(i) * 0.16))).frame(width: max(3, g.size.width * CGFloat(s.provinces) / CGFloat(total)))
                             }
                         }
-                        .clipShape(Capsule())
+                        .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
                     }
-                    .frame(height: 7)
+                    .frame(height: 6)
                     WrapLayout(spacing: 6) {
                         ForEach(Array(shares.enumerated()), id: \.offset) { _, s in
-                            Text("\(s.name) \(s.provinces)州").font(Theme.caption).foregroundStyle(s.heresy ? Color(red: 0.45, green: 0.08, blue: 0.08) : Theme.ink2)
+                            Text("\(s.name) \(s.provinces)州").font(Theme.caption).foregroundStyle(s.heresy ? Theme.seal : Theme.ink2)
                         }
                     }
                 }

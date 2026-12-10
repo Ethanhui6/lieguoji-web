@@ -528,7 +528,7 @@ struct NationDecreesTab: View {
                                     .frame(height: 1.5)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                     }
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
@@ -662,25 +662,29 @@ struct NationDecreesTab: View {
                     Text("槽满")
                         .font(Theme.sans(11.5)).foregroundStyle(Theme.ink2)
                         .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(Theme.wash.opacity(0.7), in: Capsule())
+                        .background(Theme.wash.opacity(0.7), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                 } else {
                     ZStack(alignment: r.on ? .trailing : .leading) {
-                        Capsule()
-                            .fill(r.on ? Theme.seal : Theme.ink.opacity(0.15))
-                            .frame(width: 42, height: 24)
-                        Circle()
-                            .fill(Theme.paperLight)
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                            .fill(r.on ? Theme.teal : Theme.wash)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                                    .strokeBorder(r.on ? Theme.teal : Theme.line, lineWidth: 0.85)
+                            )
+                            .frame(width: 44, height: 26)
+                        RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                            .fill(Theme.folioSurface)
                             .frame(width: 20, height: 20)
-                            .padding(2)
+                            .padding(3)
                     }
-                    .animation(Motion.tap, value: r.on)
+                    .animation(GiltMotion.segmentSlide, value: r.on)
                 }
             }
             .padding(.horizontal, 4).padding(.vertical, 13)
             .opacity(blocked ? 0.56 : 1.0)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
         .disabled(busy)
     }
 
@@ -923,7 +927,7 @@ struct NationTerritoryTab: View {
                         TextField("", text: $query, prompt: Text("搜\(lex.adminUnit)名、特产、\(lex.governorTitle)或\(lex.houseUnitLabel)").foregroundColor(Theme.ink2.opacity(0.6)))
                         if !query.isEmpty {
                             Button { query = "" } label: { InkIcon(glyph: .close, size: 12, weight: 1.8).foregroundStyle(Theme.ink2) }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.giltRow)
                         }
                     }
                     .paperField()
@@ -947,7 +951,7 @@ struct NationTerritoryTab: View {
                                 Button { openMenu(for: row) } label: {
                                     provinceRow(row)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.giltRow)
                                 if idx < shown.count - 1 { Divider2() }
                             }
                         }
@@ -1173,7 +1177,7 @@ struct EnthroneSheet: View {
                                 }
                                 .padding(.horizontal, 14).padding(.vertical, 9).contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltRow)
                             if idx < candidates.count - 1 { Divider2() }
                         }
                     }

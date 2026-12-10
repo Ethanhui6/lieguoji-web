@@ -288,7 +288,7 @@ struct TradeSection: View {
     @State private var attempt = 0
     private func tierColor(_ tier: String?) -> Color {
         switch tier {
-        case "珍品": return Color(red: 0.72, green: 0.5, blue: 0.14)
+        case "珍品": return Theme.goldDeep
         case "战略": return Theme.seal
         default: return Theme.jade
         }
@@ -762,7 +762,7 @@ struct FamilyTreeSheet: View {
                     .padding(.horizontal, 16).padding(.vertical, 9)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.giltRow)
                 if idx < tree.relations.count - 1 { Divider2() }
             }
         }
@@ -810,7 +810,7 @@ struct FamilyTreeSheet: View {
             .background(Theme.paper.opacity(0.45))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
     }
     private func row(_ m: FamilyTree.Member, _ tree: FamilyTree, showParent: Bool) -> some View {
         Button {
@@ -846,7 +846,7 @@ struct FamilyTreeSheet: View {
             .padding(.horizontal, 16).padding(.vertical, 8)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.giltRow)
     }
     /// 重新读取族谱；只有最后一次请求的结果会被采用。
     private func reload() async {

@@ -133,7 +133,7 @@ struct MilitaryOverview: View {
                                     .background(on ? Theme.mark : Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Theme.goldRim : Theme.hairline, lineWidth: on ? 0.95 : 0.7))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.giltRow)
                             }
                         }
                         .padding(.horizontal, Theme.Layout.pageInset)
@@ -161,7 +161,26 @@ struct MilitaryOverview: View {
             if !powers.isEmpty {
                 let totalPowerTroops = max(1, powers.reduce(0) { $0 + $1.troops })
                 SectionLabel("列国兵势")
-                VStack(spacing: 9) {
+                VStack(spacing: 10) {
+                    GiltBarChart(
+                        items: powers.enumerated().map { idx, p in
+                            GiltBarChartItem(
+                                id: "\(p.id)",
+                                label: String(name(p.id).prefix(3)),
+                                value: Double(p.troops),
+                                displayValue: Names.wan(p.troops),
+                                highlighted: idx == 0
+                            )
+                        },
+                        chartHeight: 78
+                    ) { picked in
+                        if let pid = Int(picked.id) {
+                            withAnimation(GiltMotion.chartUI) {
+                                expandedPowerId = (expandedPowerId == pid) ? nil : pid
+                            }
+                        }
+                    }
+                    Divider2()
                     ForEach(powers) { p in
                         let pct = Int((Double(p.troops) * 100.0 / Double(totalPowerTroops)).rounded())
                         let avg = p.armies > 0 ? p.troops / p.armies : 0
@@ -215,7 +234,7 @@ struct MilitaryOverview: View {
                     let shown = Array(state.sieges.prefix(6).enumerated())
                     ForEach(shown, id: \.offset) { i, s in
                         Button { go(province: s.province) } label: { SiegeRow(place: place(s.province), by: name(s.nation), color: color(s.nation), progress: s.progress) }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltRow)
                         if i != shown.count - 1 { Divider2() }
                     }
                 }
@@ -234,7 +253,7 @@ struct MilitaryOverview: View {
                                 place: place(a.province)
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                         if c.id != clashes.last?.id { Divider2() }
                     }
                 }
@@ -333,7 +352,7 @@ struct MilitaryOverview: View {
     private func armyList(_ rows: [Int]) -> some View {
         Group2 {
             ForEach(rows, id: \.self) { i in
-                Button { select(i) } label: { ArmyRow(map: map, army: state.armies[i]) }.buttonStyle(.plain)
+                Button { select(i) } label: { ArmyRow(map: map, army: state.armies[i]) }.buttonStyle(.giltRow)
                 if i != rows.last { Divider2() }
             }
         }

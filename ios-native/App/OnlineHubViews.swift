@@ -532,7 +532,7 @@ private struct HubProfileTabView: View {
                                 accent: false
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                     }
                     .padding(.vertical, 10)
                     Rectangle().fill(Theme.hairline).frame(height: 0.75)
@@ -1691,7 +1691,7 @@ private struct HubUpdateTabView: View {
                         .font(Theme.sans(11))
                         .foregroundStyle(isBest ? Theme.seal : Theme.ink2)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.giltRow)
                 .disabled(platform.downloadingIPA)
             }
         }
@@ -1864,7 +1864,7 @@ private struct HubNoticesTabView: View {
                                 .padding(.horizontal, 4).padding(.vertical, 11)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltRow)
                         }
                     }
                 }

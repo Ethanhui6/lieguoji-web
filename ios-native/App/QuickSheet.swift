@@ -158,7 +158,7 @@ struct ProvinceQuickSheet: View {
                                 Button { choice = nil; item.1() } label: {
                                     HStack { Text(item.0).font(Theme.section).foregroundStyle(Theme.ink); Spacer() }.padding(.horizontal, 16).padding(.vertical, 13).contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.giltRow)
                             }
                         }
                         .padding(.horizontal, Theme.Layout.pageInset)

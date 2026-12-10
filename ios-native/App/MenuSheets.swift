@@ -49,7 +49,7 @@ struct MenuSheet: View {
                 WarRuleSettings(model: model)
                 Group2 {
                     Button { openEdicts() } label: { MenuRow(symbol: "scroll.fill", title: "外交、同盟、战争期限与停战") }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltRow)
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
             case "map":
@@ -156,7 +156,7 @@ struct MenuSheet: View {
                         .padding(.horizontal, 4).padding(.vertical, 10)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
 
@@ -180,25 +180,25 @@ struct MenuSheet: View {
                         } else {
                             say("当前尚未加载世界地图")
                         }
-                    } label: { MenuRow(symbol: "photo.on.rectangle", title: "收录当前世界为自建副本") }.buttonStyle(.plain)
+                    } label: { MenuRow(symbol: "photo.on.rectangle", title: "收录当前世界为自建副本") }.buttonStyle(.giltRow)
                     Divider2()
-                    Button { GameFeel.shared.tap(); workshopOpen = true } label: { MenuRow(symbol: "wand.and.stars", title: "天命工坊") }.buttonStyle(.plain)
+                    Button { GameFeel.shared.tap(); workshopOpen = true } label: { MenuRow(symbol: "wand.and.stars", title: "天命工坊") }.buttonStyle(.giltRow)
                     Divider2()
                     Button {
                         GameFeel.shared.tap()
                         routeSheetOpen = true
                         Task { await model.probeAllRoutes() }
-                    } label: { MenuRow(symbol: "antenna.radiowaves.left.and.right", title: "算力引擎与云服线路") }.buttonStyle(.plain)
+                    } label: { MenuRow(symbol: "antenna.radiowaves.left.and.right", title: "算力引擎与云服线路") }.buttonStyle(.giltRow)
                     Divider2()
-                    Button { openEdicts() } label: { MenuRow(symbol: "scroll.fill", title: "天下诏令与规则") }.buttonStyle(.plain)
+                    Button { openEdicts() } label: { MenuRow(symbol: "scroll.fill", title: "天下诏令与规则") }.buttonStyle(.giltRow)
                     Divider2()
                     Button {
                         eraText = model.state?.era ?? ""
                         yearText = "\(model.state?.displayYear ?? 1)"
                         calendar = true
-                    } label: { MenuRow(symbol: "calendar", title: "纪年与日期") }.buttonStyle(.plain)
+                    } label: { MenuRow(symbol: "calendar", title: "纪年与日期") }.buttonStyle(.giltRow)
                     Divider2()
-                    Button { wallpaper() } label: { MenuRow(symbol: "photo.on.rectangle", title: "壁纸观景模式") }.buttonStyle(.plain)
+                    Button { wallpaper() } label: { MenuRow(symbol: "photo.on.rectangle", title: "壁纸观景模式") }.buttonStyle(.giltRow)
                     Divider2()
                     Button {
                         guard !uploadingCloud else { return }
@@ -218,20 +218,20 @@ struct MenuSheet: View {
                     } label: {
                         MenuRow(symbol: "icloud.and.arrow.up", title: uploadingCloud ? "正在上传云端存档…" : "上传当前世界至云端存档")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltRow)
                     .disabled(uploadingCloud)
                     .opacity(uploadingCloud ? 0.6 : 1)
                     Divider2()
-                    Button { Task { exported = await model.exportCopy().map(ExportFile.init) } } label: { MenuRow(symbol: "square.and.arrow.up", title: "导出存档备份") }.buttonStyle(.plain)
+                    Button { Task { exported = await model.exportCopy().map(ExportFile.init) } } label: { MenuRow(symbol: "square.and.arrow.up", title: "导出存档备份") }.buttonStyle(.giltRow)
                     Divider2()
-                    Button { importing = true } label: { MenuRow(symbol: "tray.and.arrow.down", title: "导入外部存档") }.buttonStyle(.plain)
+                    Button { importing = true } label: { MenuRow(symbol: "tray.and.arrow.down", title: "导入外部存档") }.buttonStyle(.giltRow)
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
 
                 Group2 {
-                    Button { notes = true } label: { MenuRow(symbol: "sparkles", title: "本版新增与更新内容") }.buttonStyle(.plain)
+                    Button { notes = true } label: { MenuRow(symbol: "sparkles", title: "本版新增与更新内容") }.buttonStyle(.giltRow)
                     Divider2()
-                    Button { close(); model.backToTitle() } label: { MenuRow(symbol: "house", title: "返回标题画面") }.buttonStyle(.plain)
+                    Button { close(); model.backToTitle() } label: { MenuRow(symbol: "house", title: "返回标题画面") }.buttonStyle(.giltRow)
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
@@ -752,7 +752,7 @@ struct FrameSettings: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 11).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.giltRow)
             if showAdvanced {
                 Divider2()
                 row("拖动地图帧率", "拖拽缩放时", [(30, "30"), (60, "60"), (120, "120")], $controller.play.mapFPS)

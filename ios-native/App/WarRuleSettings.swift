@@ -59,7 +59,7 @@ struct WarRuleSettings: View {
                             NewWorldWarRules.reset()
                             self.rates = [:]
                         } label: { MenuRow(symbol: "arrow.counterclockwise", title: "恢复新世界默认规则") }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.giltStandard)
                     }
                 }
                 .disabled(writing)
@@ -71,7 +71,7 @@ struct WarRuleSettings: View {
                 InkBusy(text: "读取战争规则……").frame(maxWidth: .infinity)
             } else {
                 Button("重新读取") { Task { await load() } }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltStandard)
                     .padding(.horizontal, Theme.Layout.pageInset)
             }
             if let issue {

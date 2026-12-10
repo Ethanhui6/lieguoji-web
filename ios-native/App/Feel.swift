@@ -384,7 +384,7 @@ struct RemoteSettings: View {
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.giltStandard)
                 } else {
                     HStack(spacing: 8) {
                         Button {
@@ -402,7 +402,7 @@ struct RemoteSettings: View {
                                 .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltStandard)
                         Button {
                             GameFeel.shared.tap()
                             busy = true
@@ -413,7 +413,7 @@ struct RemoteSettings: View {
                                 .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltStandard)
                     }
                 }
             }
@@ -477,7 +477,7 @@ struct RemoteSettings: View {
                                 .frame(minWidth: 44, minHeight: 44)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.giltStandard)
                     }
                 }
                 Text("填写自建服务器或同局域网电脑地址（例 120.55.x.x:8765），留空则使用官方默认节点。").font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
@@ -540,7 +540,7 @@ struct RemoteSettings: View {
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.giltStandard)
             if advanced {
                 VStack(alignment: .leading, spacing: 10) {
                     VStack(alignment: .leading, spacing: 5) {
@@ -558,7 +558,7 @@ struct RemoteSettings: View {
                                     Text("恢复默认").font(Theme.caption).foregroundStyle(Theme.ink2)
                                         .frame(minWidth: 44, minHeight: 36).contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.giltStandard)
                             }
                         }
                         HStack {

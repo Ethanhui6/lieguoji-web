@@ -570,9 +570,9 @@ struct GameTacticalMicroDock: View {
         action: @escaping () -> Void
     ) -> some View {
         let isDanger = (tint == Theme.seal)
-        let activeBg: Color = isDanger ? Theme.seal : Theme.mark
-        let activeFg: Color = isDanger ? Theme.onAccent : Theme.tealInk
-        let activeStroke: Color = isDanger ? Theme.seal.opacity(0.6) : Theme.goldRim
+        let activeBg: Color = isDanger ? Theme.seal : GiltTokens.Palette.amber
+        let activeFg: Color = isDanger ? Theme.onAccent : GiltTokens.Palette.amberInk
+        let activeStroke: Color = isDanger ? Theme.seal.opacity(0.6) : Color.clear
         return Button {
             GameFeel.shared.tap()
             action()
@@ -582,13 +582,13 @@ struct GameTacticalMicroDock: View {
                     .foregroundStyle(accent ? activeFg : tint)
                 Text(title)
                     .font(Theme.kai(12))
-                    .foregroundStyle(accent ? activeFg : Theme.ink)
+                    .foregroundStyle(accent ? activeFg : GiltTokens.Palette.ink)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 11)
             .frame(height: 32)
-            .background(accent ? activeBg : Theme.folioSurface.opacity(0.94), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(accent ? activeStroke : Theme.hairline, lineWidth: 0.85))
+            .background(accent ? activeBg : GiltTokens.Palette.wash, in: Capsule())
+            .overlay(Capsule().strokeBorder(accent ? activeStroke : GiltTokens.Palette.hairline, lineWidth: 0.9))
         }
         .buttonStyle(.giltStandard)
         .disabled(disabled)
@@ -613,15 +613,16 @@ struct GamePortraitBottomBar: View {
                     TabButton(symbol: "chart.bar.xaxis", title: "排行", glyph: .ranking, active: activeTab == "statistics", marker: tabMarker, flexible: true, compact: false) { show(.statistics) }
                 }
                 .animation(GiltMotion.segmentSlide, value: activeTab)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 5)
                 .frame(maxWidth: .infinity)
                 .frame(height: Theme.Control.dockHeight)
-                .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+                .glass(Capsule())
 
                 GameTransportPill(model: model, landscape: false)
-                    .padding(.horizontal, 5)
+                    .padding(.leading, 6)
+                    .padding(.trailing, 4)
                     .frame(height: Theme.Control.dockHeight)
-                    .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+                    .glass(Capsule())
             }
         }
         .padding(.horizontal, 12).padding(.bottom, 6)
@@ -669,13 +670,16 @@ struct GameLandscapeRail: View {
                             .font(Theme.kai(9.5))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(active ? Theme.ink : Theme.ink.opacity(0.78))
-                    .frame(width: 42, height: 39)
-                    .overlay(alignment: .leading) {
+                    .foregroundStyle(active ? GiltTokens.Palette.amber : GiltTokens.Palette.tertiary)
+                    .frame(width: 44, height: 44)
+                    .background {
                         if active {
-                            Rectangle()
-                                .fill(Theme.teal)
-                                .frame(width: 2.0, height: 18)
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(GiltTokens.Palette.mark)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(GiltTokens.Palette.gold.opacity(0.50), lineWidth: 0.9)
+                                )
                                 .matchedGeometryEffect(id: "railActive", in: railNS)
                         }
                     }

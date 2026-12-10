@@ -6,6 +6,7 @@ import LieguojiCore
 @main struct LieguojiApp: App {
     init() {
         CrashBreadcrumb.install()
+        AppAppearanceMode.migrateDefaultIfNeeded()
         Theme.registerBundledFonts()
         let barFont = UIFont(name: Theme.fontName, size: 17) ?? .systemFont(ofSize: 17, weight: .semibold)
         let segFont = UIFont(name: Theme.fontName, size: 14.5) ?? .systemFont(ofSize: 14, weight: .medium)
@@ -35,9 +36,9 @@ import LieguojiCore
             _ = try? NativeHost.loadCreationInputs(tier: activeTier)
         }
     }
-    @AppStorage(AppAppearanceMode.storageKey) private var appearanceRaw: String = AppAppearanceMode.vellum.rawValue
+    @AppStorage(AppAppearanceMode.storageKey) private var appearanceRaw: String = AppAppearanceMode.obsidian.rawValue
     var body: some Scene {
-        let mode = AppAppearanceMode(rawValue: appearanceRaw) ?? .vellum
+        let mode = AppAppearanceMode(rawValue: appearanceRaw) ?? .obsidian
         WindowGroup {
             RootView()
                 .font(Theme.body)
@@ -113,7 +114,7 @@ struct RootView: View {
     @Environment(\.verticalSizeClass) private var sysVerticalClass
     var body: some View {
         ZStack {
-            Theme.seaColor(model.controller.display.ocean).ignoresSafeArea()
+            GiltTokens.Palette.canvas.ignoresSafeArea()
             if let legacy = model.legacyEngine {
                 EngineView(host: legacy).frame(width: 1, height: 1).opacity(0.01).allowsHitTesting(false)
             }
@@ -124,39 +125,60 @@ struct RootView: View {
                     .allowsHitTesting(model.phase == .playing || model.phase == .editing)
                     .ignoresSafeArea()
             }
-            if model.phase == .founding || model.phase == .generating {
-                LaunchOverlayHost(model: model)
+            // v39.3.9：将所有 UI 覆盖层独立于 Metal MTKView 之外做 GPU 显影转场，并插入 ViewBoundary 切断深层泛型栈防真机 1MB 栈溢出。
+            ZStack {
+                if model.phase == .founding || model.phase == .generating {
+                    ViewBoundary {
+                        LaunchOverlayHost(model: model)
+                    }
                     .transition(.opacity)
-            }
-            switch model.phase {
-            case .splash: EmptyView()
-            case .title:
-                TitleView(model: model)
-                    .transition(.opacity.combined(with: .scale(scale: 0.985)))
-            case .generating, .founding: EmptyView()
-            case .playing:
-                GameView(model: model)
-                    .environment(\.verticalSizeClass, model.tourLandscape ? .compact : sysVerticalClass)
-                    .opacity(model.replayActive ? 0 : 1)
-                    .allowsHitTesting(!model.replayActive)
-                    .transition(.opacity.combined(with: .scale(scale: 0.99)))
-            case .editing:
-                if let ed = model.editor {
-                    EditorView(model: model, editor: ed)
+                }
+                switch model.phase {
+                case .splash:
+                    EmptyView()
+                case .title:
+                    ViewBoundary {
+                        TitleView(model: model)
+                    }
+                    .transition(.opacity)
+                case .generating, .founding:
+                    EmptyView()
+                case .playing:
+                    ViewBoundary {
+                        GameView(model: model)
+                            .environment(\.verticalSizeClass, model.tourLandscape ? .compact : sysVerticalClass)
+                            .opacity(model.replayActive ? 0 : 1)
+                            .allowsHitTesting(!model.replayActive)
+                    }
+                    .transition(.opacity)
+                case .editing:
+                    if let ed = model.editor {
+                        ViewBoundary {
+                            EditorView(model: model, editor: ed)
+                        }
                         .transition(.asymmetric(
                             insertion: .move(edge: .bottom).combined(with: .opacity),
-                            removal: .opacity.combined(with: .scale(scale: 0.985))
+                            removal: .opacity
                         ))
+                    }
+                }
+                if model.phase == .playing && model.replayActive {
+                    ViewBoundary {
+                        ReplayOverlay(model: model)
+                    }
+                    .transition(.opacity)
+                    .zIndex(50)
+                }
+                if model.phase == .splash {
+                    SplashView(isReady: model.map != nil) {
+                        finishSplash()
+                    }
+                    .transition(GiltTransitions.exposureOverlay())
+                    .zIndex(10)
                 }
             }
-            if model.phase == .playing && model.replayActive {
-                ReplayOverlay(model: model)
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                    .zIndex(50)
-            }
-            if model.phase == .splash { SplashView { finishSplash() }.transition(.opacity).zIndex(10) }
+            .animation(GiltMotion.exposureLift, value: model.phase)
         }
-        .animation(Motion.springBreathe, value: model.phase)
         // 退入后台时优雅暂驻服务器并落盘本地；切回前台自动秒级无感续连并恢复推演（同时监听 scenePhase 与 UIApplication 全套生命周期通知，防 iOS 挂起漏触发）。
         .onChange(of: scenePhase) { _, phase in
             if phase == .background, model.phase == .playing { Task { await model.handleAppBackground() } }
@@ -271,19 +293,24 @@ struct RootView: View {
     }
 
     private func finishSplash() {
-        guard model.map != nil else {
-            // The device-built backdrop is still being generated: wait for it.
-            Task { @MainActor in while model.map == nil { try? await Task.sleep(nanoseconds: 50_000_000) }; finishSplash() }
-            return
-        }
+        guard model.phase == .splash else { return }
         model.controller.interactive = false
         model.controller.drifting = false
-        model.controller.reveal = 0
+        // v39.3.9：开屏背景地图直接就绪显影（reveal = 1），彻底淘汰 7 秒白纸噪声展卷卡顿与过渡黑/白闪屏。
+        model.controller.reveal = 1
+        model.controller.endReveal()
         CrashBreadcrumb.mark("title")
-        model.phase = .title
-        if ShotTour.on { Task { @MainActor in await ShotTour.start(model) } }
-        // The title backdrop generates itself behind the title as a classic 7s ink-on-paper unroll.
-        Task { @MainActor in await model.playReveal(duration: 7.0, while: { model.phase == .title }) }
+        withAnimation(GiltMotion.exposureLift) {
+            model.phase = .title
+        }
+        if ShotTour.on {
+            Task { @MainActor in
+                while model.map == nil {
+                    try? await Task.sleep(nanoseconds: 40_000_000)
+                }
+                await ShotTour.start(model)
+            }
+        }
     }
 }
 
@@ -315,10 +342,10 @@ struct PrimaryLabel: View {
     var body: some View {
         GameActionLabel(title: title, symbol: symbol)
             .font(Theme.serif(16))
-            .tracking(1.4)
-            .frame(maxWidth: .infinity).frame(minHeight: 46).padding(.horizontal, 16)
-            .foregroundStyle(Theme.onAccent)
-            .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+            .tracking(1.2)
+            .frame(maxWidth: .infinity).frame(minHeight: 48).padding(.horizontal, 18)
+            .foregroundStyle(GiltTokens.Palette.amberInk)
+            .background(GiltTokens.Palette.amber, in: Capsule())
     }
 }
 struct SecondaryLabel: View {
@@ -328,9 +355,9 @@ struct SecondaryLabel: View {
             .font(Theme.sans(14.5, weight: .regular))
             .tracking(0.6)
             .frame(maxWidth: .infinity).frame(minHeight: 44).padding(.horizontal, 16)
-            .foregroundStyle(Theme.ink)
-            .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.line, lineWidth: 0.7))
+            .foregroundStyle(GiltTokens.Palette.ink)
+            .background(GiltTokens.Palette.surfaceRaised, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(GiltTokens.Palette.hairline, lineWidth: 1.0))
     }
 }
 
@@ -408,11 +435,11 @@ struct CardCloseButton: View {
         } label: {
             PhosphorIcon(glyph: .close, size: 12.5, weight: .light)
                 .foregroundStyle(GiltTokens.Palette.ink)
-                .frame(width: 30, height: 30)
-                .background(GiltTokens.Palette.canvas, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous))
+                .frame(width: 32, height: 32)
+                .background(GiltTokens.Palette.wash, in: Circle())
                 .overlay(
-                    RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
-                        .strokeBorder(GiltTokens.Palette.gold.opacity(0.88), lineWidth: GiltTokens.Space.hairline)
+                    Circle()
+                        .strokeBorder(GiltTokens.Palette.hairline, lineWidth: 1.0)
                 )
                 .frame(width: GiltTokens.Space.minTouch, height: GiltTokens.Space.minTouch)
                 .contentShape(Rectangle())
@@ -470,27 +497,38 @@ struct TabButton: View {
         Button(action: action) {
             VStack(spacing: compact ? 1.5 : 2) {
                 if let glyph {
-                    InkIcon(glyph: glyph, size: compact ? 17 : 19.5, weight: active ? 1.9 : 1.65, filled: active,
-                            accent: active ? Theme.teal.opacity(0.24) : Theme.ink.opacity(0.12))
-                        .animation(Motion.tap, value: active)
+                    InkIcon(glyph: glyph, size: compact ? 16.5 : 18.5, weight: active ? 2.0 : 1.6, filled: active,
+                            accent: active ? GiltTokens.Palette.amber.opacity(0.28) : GiltTokens.Palette.tertiary.opacity(0.18))
+                        .animation(GiltMotion.segmentSlide, value: active)
                 }
-                else if let icon { Image(uiImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: compact ? 17 : 19.5, height: compact ? 17 : 19.5) }
-                else { InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: compact ? 17 : 19.5, weight: active ? 1.9 : 1.65, filled: active) }
-                Text(title).font(Theme.kai(compact ? 10 : 10.8)).lineLimit(1)
+                else if let icon { Image(uiImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: compact ? 16.5 : 18.5, height: compact ? 16.5 : 18.5) }
+                else { InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: compact ? 16.5 : 18.5, weight: active ? 2.0 : 1.6, filled: active) }
+                Text(title).font(Theme.kai(compact ? 10 : 10.5)).lineLimit(1)
             }
-            .foregroundStyle(active ? Theme.ink : Theme.ink.opacity(0.78))
-            .frame(maxWidth: flexible ? .infinity : (compact ? 44 : 48)).frame(height: compact ? 36 : 40)
-            .contentShape(Rectangle())
-            .overlay(alignment: compact ? .leading : .bottom) {
-                // Gilt Frontispiece 选中刻度：极简 2pt 交互青细线（无彩底药丸、无红斑）
+            .foregroundStyle(active ? GiltTokens.Palette.amber : GiltTokens.Palette.tertiary)
+            .frame(maxWidth: flexible ? .infinity : (compact ? 44 : 50)).frame(height: compact ? 38 : 42)
+            .background {
+                // Liquid Glass Floating Tab Bar 选中玻璃透镜（来源：liquid-glass-floating-tabbar）
                 if active, let marker {
-                    if compact {
-                        Rectangle().fill(Theme.teal).frame(width: 2.0, height: 16).offset(x: 1).matchedGeometryEffect(id: "tab", in: marker)
-                    } else {
-                        Rectangle().fill(Theme.teal).frame(width: 18, height: 2.0).offset(y: 1).matchedGeometryEffect(id: "tab", in: marker)
-                    }
+                    Capsule()
+                        .fill(GiltTokens.Palette.mark)
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [GiltTokens.Palette.gold.opacity(0.55), GiltTokens.Palette.hairline],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 0.9
+                                )
+                        )
+                        .padding(.horizontal, compact ? 1 : 2)
+                        .padding(.vertical, 1)
+                        .matchedGeometryEffect(id: "tab", in: marker)
                 }
             }
+            .contentShape(Capsule())
         }
         .buttonStyle(PressStyle())
     }
@@ -570,13 +608,14 @@ private struct LaunchOverlayHost: View {
 struct SheetGrabber: View {
     @Environment(\.inSidePanel) private var inSidePanel
     @Environment(\.hasBackBar) private var hasBackBar
+    var bend: CGFloat = 0
     var body: some View {
         if !inSidePanel && !hasBackBar {
-            Capsule()
-                .fill(Theme.ink.opacity(0.22))
-                .frame(width: 38, height: 4)
+            BrassGrabberShape(bend: bend)
+                .stroke(GiltTokens.Palette.border, style: StrokeStyle(lineWidth: 4.2, lineCap: .round, lineJoin: .round))
+                .frame(width: 38, height: 7)
                 .frame(maxWidth: .infinity)
-                .padding(.top, 9).padding(.bottom, 2)
+                .padding(.top, 10).padding(.bottom, 3)
                 .accessibilityHidden(true)
         }
     }
@@ -626,7 +665,8 @@ struct Group2: View {
         VStack(spacing: 0) {
             content
         }
-        .background(GiltTokens.Palette.canvas, in: shape)
+        .background(GiltTokens.Palette.surfaceRaised, in: shape)
+        .clipShape(shape)
         .overlay(
             shape.strokeBorder(GiltTokens.Palette.hairline, lineWidth: GiltTokens.Space.hairline)
                 .allowsHitTesting(false)

@@ -24,11 +24,11 @@ struct GiltNavBar: View {
             if grabberVisible { SheetGrabber() }
             HStack(alignment: .center, spacing: 12) {
                 if let accentBar {
-                    Rectangle()
+                    Capsule()
                         .fill(accentBar)
-                        .frame(width: 2.5, height: inSidePanel ? 28 : 32)
+                        .frame(width: 3.5, height: inSidePanel ? 26 : 30)
                 } else if showEmblem {
-                    FrontispieceShieldEmblem(width: 20, height: 28, mini: true)
+                    BrassEmblemMark(size: inSidePanel ? 24 : 28)
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -153,7 +153,7 @@ struct GiltNoteCard<Content: View>: View {
             if let marker, !marker.isEmpty {
                 Text(marker)
                     .font(GiltTokens.Typography.meta)
-                    .foregroundStyle(urgent ? GiltTokens.Palette.cinnabar : GiltTokens.Palette.tealInk)
+                    .foregroundStyle(urgent ? GiltTokens.Palette.cinnabar : GiltTokens.Palette.amber)
                     .padding(.top, 2)
                     .fixedSize()
             }
@@ -161,18 +161,18 @@ struct GiltNoteCard<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(padding)
-        .background(GiltTokens.Palette.canvas, in: shape)
+        .background(GiltTokens.Palette.surfaceRaised, in: shape)
         .overlay(
             shape.strokeBorder(
-                urgent ? GiltTokens.Palette.cinnabar.opacity(0.65) : GiltTokens.Palette.gold,
+                urgent ? GiltTokens.Palette.cinnabar.opacity(0.62) : GiltTokens.Palette.hairline,
                 lineWidth: 1.0
             )
             .allowsHitTesting(false)
         )
         .shadow(
             color: colorScheme == .dark ? Color.clear : GiltTokens.Palette.shadowLift,
-            radius: colorScheme == .dark ? 0 : 12,
-            y: colorScheme == .dark ? 0 : 4
+            radius: colorScheme == .dark ? 0 : 10,
+            y: colorScheme == .dark ? 0 : 3
         )
     }
 }
@@ -203,10 +203,10 @@ struct GiltBarChart: View {
                 ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
                     let isSelected = (selectedId == item.id) || (selectedId == nil && item.highlighted)
                     let ratio = min(1.0, max(0.0, item.value / maxVal))
-                    let barH: CGFloat = ratio <= 0.001 ? 3.0 : max(6.0, CGFloat(ratio) * (chartHeight - 26))
+                    let barH: CGFloat = ratio <= 0.001 ? 4.0 : max(8.0, CGFloat(ratio) * (chartHeight - 26))
                     let barFill: Color = ratio <= 0.001
-                        ? GiltTokens.Palette.hairline
-                        : (isSelected ? GiltTokens.Palette.teal : GiltTokens.Palette.gold)
+                        ? GiltTokens.Palette.wash
+                        : (isSelected ? GiltTokens.Palette.amber : GiltTokens.Palette.gold.opacity(0.48))
 
                     Button {
                         withAnimation(reduceMotion ? GiltMotion.fade : GiltMotion.chartUI) {
@@ -217,7 +217,7 @@ struct GiltBarChart: View {
                         VStack(spacing: 4) {
                             Text(item.displayValue)
                                 .font(GiltTokens.Typography.numeral(11.5))
-                                .foregroundStyle(isSelected ? GiltTokens.Palette.tealInk : GiltTokens.Palette.secondary)
+                                .foregroundStyle(isSelected ? GiltTokens.Palette.amber : GiltTokens.Palette.secondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.68)
                                 .contentTransition(.numericText())
@@ -225,10 +225,12 @@ struct GiltBarChart: View {
 
                             Spacer(minLength: 0)
 
-                            Rectangle()
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .fill(barFill)
-                                .frame(width: isSelected ? 10 : 8, height: appeared || reduceMotion ? barH : 3)
-                                .scaleEffect(x: isSelected ? 1.08 : 1.0, y: 1.0, anchor: .bottom)
+                                .frame(maxWidth: 26)
+                                .frame(height: appeared || reduceMotion ? barH : 4)
+                                .padding(.horizontal, 4)
+                                .scaleEffect(x: isSelected ? 1.04 : 1.0, y: 1.0, anchor: .bottom)
                                 .animation(
                                     reduceMotion ? nil : GiltMotion.chartBar.delay(Double(min(idx, 8)) * 0.025),
                                     value: appeared
@@ -458,7 +460,7 @@ struct GiltSwipeRow<Content: View>: View {
             }
 
             content
-                .background(GiltTokens.Palette.canvas)
+                .background(GiltTokens.Palette.surfaceRaised)
                 .offset(x: offsetX)
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 16)
@@ -526,6 +528,260 @@ struct GiltDropCapFigure: View {
                 }
             }
             Spacer(minLength: 0)
+        }
+    }
+}
+
+// MARK: - 8. Brass Fretlight 专属组件（曜金玄案罗盘徽、50pt 琥珀主胶囊、3pt 景底进尺线与灵动药丸通知）
+
+/// 极简几何曜金罗盘星徽（替代旧版白底线描小屋盾徽，纯矢量 Canvas 零锯齿）。
+struct BrassEmblemMark: View {
+    var size: CGFloat = 32
+    var glowing: Bool = false
+
+    var body: some View {
+        ZStack {
+            if glowing {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [GiltTokens.Palette.amber.opacity(0.28), Color.clear],
+                            center: .center,
+                            startRadius: 2,
+                            endRadius: size * 0.85
+                        )
+                    )
+                    .frame(width: size * 1.7, height: size * 1.7)
+            }
+            Canvas { ctx, sz in
+                let c = CGPoint(x: sz.width * 0.5, y: sz.height * 0.5)
+                let r = min(sz.width, sz.height) * 0.45
+                let outer = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+                ctx.fill(outer, with: .color(GiltTokens.Palette.surfaceRaised))
+                ctx.stroke(outer, with: .color(GiltTokens.Palette.gold.opacity(0.88)), lineWidth: max(1.0, size * 0.036))
+
+                let innerR = r * 0.76
+                let inner = Path(ellipseIn: CGRect(x: c.x - innerR, y: c.y - innerR, width: innerR * 2, height: innerR * 2))
+                ctx.stroke(inner, with: .color(GiltTokens.Palette.gold.opacity(0.32)), lineWidth: max(0.65, size * 0.018))
+
+                // 四芒鎏金经纬星针
+                let tip = r * 0.68
+                let waist = r * 0.17
+                var star = Path()
+                star.move(to: CGPoint(x: c.x, y: c.y - tip))
+                star.addLine(to: CGPoint(x: c.x + waist, y: c.y - waist))
+                star.addLine(to: CGPoint(x: c.x + tip, y: c.y))
+                star.addLine(to: CGPoint(x: c.x + waist, y: c.y + waist))
+                star.addLine(to: CGPoint(x: c.x, y: c.y + tip))
+                star.addLine(to: CGPoint(x: c.x - waist, y: c.y + waist))
+                star.addLine(to: CGPoint(x: c.x - tip, y: c.y))
+                star.addLine(to: CGPoint(x: c.x - waist, y: c.y - waist))
+                star.closeSubpath()
+                ctx.fill(star, with: .color(GiltTokens.Palette.amber))
+
+                let coreR = max(1.6, r * 0.13)
+                let core = Path(ellipseIn: CGRect(x: c.x - coreR, y: c.y - coreR, width: coreR * 2, height: coreR * 2))
+                ctx.fill(core, with: .color(GiltTokens.Palette.amberInk))
+            }
+            .frame(width: size, height: size)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Brass Fretlight 每屏唯一核心琥珀亮金胶囊主按钮（`#F2B03D` + 恒定 `#1A1205` 深墨字 + 柔和斜向金属扫光）。
+struct BrassCapsuleCTA: View {
+    let title: String
+    var subtitle: String? = nil
+    var glyph: InkGlyph? = nil
+    var height: CGFloat = GiltTokens.Space.pillHeight
+    var glare: Bool = true
+    var disabled: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            action()
+        } label: {
+            HStack(spacing: 9) {
+                if let glyph {
+                    InkIcon(glyph: glyph, size: 16, weight: 2.1, filled: true)
+                }
+                VStack(spacing: subtitle == nil ? 0 : 1) {
+                    Text(title)
+                        .font(GiltTokens.Typography.serif(17))
+                        .tracking(1.2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(GiltTokens.Typography.sans(11))
+                            .opacity(0.76)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                }
+            }
+            .foregroundStyle(disabled ? GiltTokens.Palette.tertiary : GiltTokens.Palette.amberInk)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .padding(.horizontal, 20)
+            .background(
+                disabled ? GiltTokens.Palette.wash : GiltTokens.Palette.amber,
+                in: Capsule()
+            )
+            .clipShape(Capsule())
+            .brassGlareSweep(active: glare && !disabled)
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        disabled ? GiltTokens.Palette.hairline : GiltTokens.Palette.onAccent.opacity(0.24),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
+            )
+        }
+        .buttonStyle(.giltPrimary)
+        .disabled(disabled)
+    }
+}
+
+/// Brass Fretlight 标志性 3pt 琥珀进尺线（紧贴地图画框/场景底缘）。
+struct BrassPlaybackLine: View {
+    var progress: CGFloat = 1.0
+    var indeterminate: Bool = false
+    @State private var phase: CGFloat = -0.35
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = max(1, geo.size.width)
+            ZStack(alignment: .leading) {
+                Capsule().fill(GiltTokens.Palette.hairline)
+                if indeterminate && !reduceMotion && !ShotTour.on {
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [GiltTokens.Palette.gold.opacity(0.2), GiltTokens.Palette.amber, GiltTokens.Palette.gold.opacity(0.2)],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: w * 0.34)
+                        .offset(x: phase * w)
+                        .onAppear {
+                            withAnimation(.easeInOut(duration: 1.25).repeatForever(autoreverses: true)) {
+                                phase = 0.72
+                            }
+                        }
+                } else {
+                    Capsule()
+                        .fill(GiltTokens.Palette.amber)
+                        .frame(width: max(0, min(w, w * progress)))
+                }
+            }
+        }
+        .frame(height: 3)
+        .clipped()
+    }
+}
+
+/// 灵动药丸轻提示条（移植自 Stringers `dynamic-pill-toast-notification.swift`：弹性微倾入场 + 进度驻留线 + 上/下橡皮筋滑消）。
+struct BrassDynamicPillToast: View {
+    let message: String
+    var accent: Color = GiltTokens.Palette.amber
+    var dwellSeconds: Double = 2.4
+    let onDismiss: () -> Void
+
+    @State private var shown = false
+    @State private var progress: CGFloat = 0
+    @State private var dragOffset: CGSize = .zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func rubber(_ v: CGFloat) -> CGFloat {
+        let limit: CGFloat = 84
+        return v / (1 + abs(v) / limit) * 0.55
+    }
+
+    var body: some View {
+        let shape = Capsule()
+        HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(accent.opacity(0.18))
+                    .frame(width: 14, height: 14)
+                Circle()
+                    .fill(accent)
+                    .frame(width: 7, height: 7)
+            }
+            Text(message)
+                .font(GiltTokens.Typography.label)
+                .foregroundStyle(GiltTokens.Palette.ink)
+                .lineLimit(2)
+                .minimumScaleFactor(0.84)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(GiltTokens.Palette.hairline)
+                    .frame(width: 44, height: 3)
+                Capsule()
+                    .fill(accent)
+                    .frame(width: max(3, 44 * progress), height: 3)
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 15)
+        .padding(.vertical, 10)
+        .background {
+            ZStack {
+                shape.fill(GiltTokens.Palette.bar.opacity(0.96))
+                LinearGradient(
+                    colors: [accent.opacity(0.16), Color.clear],
+                    startPoint: .leading,
+                    endPoint: UnitPoint(x: 0.52, y: 0.5)
+                )
+                .clipShape(shape)
+            }
+        }
+        .overlay(
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: [GiltTokens.Palette.gold.opacity(0.45), GiltTokens.Palette.hairline],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 1.0
+            )
+            .allowsHitTesting(false)
+        )
+        .scaleEffect(shown || reduceMotion ? 1.0 : 0.90)
+        .opacity(shown || reduceMotion ? 1.0 : 0.0)
+        .offset(dragOffset)
+        .contentShape(shape)
+        .onTapGesture { onDismiss() }
+        .gesture(
+            DragGesture(minimumDistance: 6)
+                .onChanged { v in
+                    dragOffset = CGSize(width: rubber(v.translation.width), height: rubber(v.translation.height))
+                }
+                .onEnded { v in
+                    if abs(v.translation.height) > 22 || abs(v.predictedEndTranslation.height) > 48 {
+                        onDismiss()
+                    } else {
+                        withAnimation(GiltMotion.toastExpand) { dragOffset = .zero }
+                    }
+                }
+        )
+        .onAppear {
+            if reduceMotion || ShotTour.on {
+                shown = true
+                progress = 1
+                return
+            }
+            withAnimation(GiltMotion.toastExpand) { shown = true }
+            withAnimation(.linear(duration: max(0.8, dwellSeconds))) { progress = 1 }
         }
     }
 }

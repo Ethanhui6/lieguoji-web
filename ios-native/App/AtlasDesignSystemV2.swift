@@ -17,16 +17,16 @@ struct FolioCard<Content: View>: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerNote, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.folioSurface, in: shape)
+            .background(GiltTokens.Palette.surfaceRaised, in: shape)
             .clipShape(shape)
             .overlay(
                 shape.strokeBorder(
-                    accent != nil ? accent!.opacity(0.62) : Theme.folioBorder,
-                    lineWidth: 0.9
+                    accent != nil ? accent!.opacity(0.62) : GiltTokens.Palette.hairline,
+                    lineWidth: 1.0
                 )
                 .allowsHitTesting(false)
             )
@@ -174,11 +174,12 @@ struct GiltOutlinedCard<Content: View>: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(shape.strokeBorder(Theme.goldRim, lineWidth: 1.0).allowsHitTesting(false))
+            .background(GiltTokens.Palette.surfaceRaised, in: shape)
+            .overlay(shape.strokeBorder(GiltTokens.Palette.gold.opacity(0.68), lineWidth: 1.0).allowsHitTesting(false))
     }
 }
 

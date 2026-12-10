@@ -150,9 +150,10 @@ final class TerrainComputePipeline {
         into targetTexture: MTLTexture,
         commandBuffer: MTLCommandBuffer
     ) {
-        guard targetTexture.width == atlas.width, targetTexture.height == atlas.height else { return }
+        guard atlas.width > 0, atlas.height > 0,
+              targetTexture.width == atlas.width, targetTexture.height == atlas.height else { return }
         let elevLen = atlas.elevations.count
-        guard elevLen > 0,
+        guard elevLen >= atlas.width * atlas.height,
               let elevBuf = atlas.elevations.withUnsafeBytes({ raw -> MTLBuffer? in
                   guard let base = raw.baseAddress else { return nil }
                   return device.makeBuffer(bytes: base, length: elevLen, options: .storageModeShared)
@@ -164,7 +165,11 @@ final class TerrainComputePipeline {
         enc.setBuffer(elevBuf, offset: 0, index: 0)
         enc.setTexture(targetTexture, index: 0)
 
-        let tg = MTLSize(width: 16, height: 16, depth: 1)
+        let maxThreads = max(1, pipeline.maxTotalThreadsPerThreadgroup)
+        let execW = max(1, pipeline.threadExecutionWidth)
+        let tgW = min(16, min(execW, maxThreads))
+        let tgH = max(1, min(16, maxThreads / max(1, tgW)))
+        let tg = MTLSize(width: tgW, height: tgH, depth: 1)
         let regions: [(x: Int, y: Int, w: Int, h: Int)]
         if let tiles {
             guard !tiles.isEmpty else { enc.endEncoding(); return }

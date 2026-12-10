@@ -494,7 +494,7 @@ public enum AuthoredProvinceTopology {
     ) -> [AuthoredProvinceAnchor] {
         var out = [AuthoredProvinceAnchor]()
         var seenNames = Set<String>()
-        let specIndexById = Dictionary(uniqueKeysWithValues: scenario.nations.enumerated().map { ($0.element.id, $0.offset) })
+        let specIndexById = Dictionary(scenario.nations.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
         let minDim = max(1.0, min(width, height))
         let effTarget = max(scenario.provinceCount, targetProvinceCount ?? scenario.provinceCount)
         // v24.0.0：按目标州密度动态收紧最小锚点间距，支撑文明时代/钢铁雄心级密布城邦与要隘，不再硬截断于 320 州！
@@ -764,7 +764,7 @@ public enum AuthoredProvinceTopology {
         }
         // 同时将 supplementalStrategicHubs 中的显式归属要城纳入种子，确保大剧本历史边界精确贴合名城！
         if let extra = supplementalStrategicHubs[scenario.id] {
-            let specIdx = Dictionary(uniqueKeysWithValues: scenario.nations.enumerated().map { ($0.element.id, Int8($0.offset)) })
+            let specIdx = Dictionary(scenario.nations.enumerated().map { ($0.element.id, Int8(clamping: $0.offset)) }, uniquingKeysWith: { first, _ in first })
             for item in extra {
                 guard let owner = specIdx[item.specId] else { continue }
                 let ap = HistoricalBasemaps.project(lon: item.lon, lat: item.lat, region: scenario.region, width: width, height: height)

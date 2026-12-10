@@ -715,21 +715,27 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             scrollFrameMesh = buffer(MapLayers.scrollFrame(width: map.width, height: map.height).vertices, stride: 6)
         }
         uploadSea()
-        bakeProceduralReliefAsync(for: map)
         if let start = map.meta.economy {
             setArmies(start.armies.filter { $0.troops > 0 }.enumerated().map { ArmySprite(army: $0.offset, x: $0.element.x, y: $0.element.y, unit: $0.element.unit, nation: $0.element.nation, selected: false) }, route: [])
         }
-        // v38.5.7：开局后台预热州格索引与增量国界缓存，120K 史诗图首次领土易主直接命中 O(脏州) 极速通道
+        // v39.3.9：错峰延后后台州格索引、增量国界缓存与 3D 地形晕渲烘焙，削平开局切世界瞬间真机 Jetsam 内存尖峰并保 60/120fps 转场零卡顿。
         let warmMap = map
         let warmWork = workRevision.replaceMap()
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            let idx = CellMesh.provinceCellsIndex(map: warmMap)
-            let fc = MapLayers.IncrementalFrontierCache(map: warmMap)
-            DispatchQueue.main.async { [weak self] in
-                guard let self, !self.released, self.workRevision.acceptsGeometry(warmWork) else { return }
-                if self.cellsByProvince.isEmpty { self.cellsByProvince = idx }
-                if self.incrementalFrontierCache == nil { self.incrementalFrontierCache = fc }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            guard let self, !self.released, self.workRevision.acceptsGeometry(warmWork) else { return }
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let idx = CellMesh.provinceCellsIndex(map: warmMap)
+                let fc = MapLayers.IncrementalFrontierCache(map: warmMap)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.released, self.workRevision.acceptsGeometry(warmWork) else { return }
+                    if self.cellsByProvince.isEmpty { self.cellsByProvince = idx }
+                    if self.incrementalFrontierCache == nil { self.incrementalFrontierCache = fc }
+                }
             }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in
+            guard let self, !self.released, self.workRevision.acceptsGeometry(warmWork) else { return }
+            self.bakeProceduralReliefAsync(for: warmMap)
         }
     }
 
@@ -793,30 +799,33 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     /// v39.3.7：后台零卡顿烘焙 GPU Compute 3D MDOW 地形晕渲与分层等高线贴图（激活 `TerrainComputePipeline`）。
     private func bakeProceduralReliefAsync(for targetMap: WorldMap) {
         guard !released, let compute = terrainCompute else { return }
+        if Energy.hot && targetMap.cellCount >= 90_000 { return }
         proceduralReliefGen &+= 1
         let gen = proceduralReliefGen
         let q = queue
-        let bakeW = Energy.hot ? 512 : 768
+        let bakeW = (Energy.hot || targetMap.cellCount >= 90_000) ? 512 : 640
         let mapCopy = targetMap
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let atlas = PixelMapAtlas.rasterize(from: mapCopy, width: bakeW)
-            guard let tex = compute.makeTargetTexture(width: atlas.width, height: atlas.height),
-                  let cb = q.makeCommandBuffer() else { return }
-            var style = PixelHydrology.ReliefStyle()
-            style.exaggeration = 2.65
-            style.ambient = 0.68
-            style.showContours = true
-            style.contourInterval = 12.0
-            style.contourStrength = 0.22
-            compute.encode(atlas: atlas, style: style, tiles: nil, into: tex, commandBuffer: cb)
-            cb.addCompletedHandler { _ in
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, !self.released, self.proceduralReliefGen == gen else { return }
-                    self.proceduralReliefTex = tex
-                    self.onOutlines?()
+            autoreleasepool {
+                let atlas = PixelMapAtlas.rasterize(from: mapCopy, width: bakeW)
+                guard let tex = compute.makeTargetTexture(width: atlas.width, height: atlas.height),
+                      let cb = q.makeCommandBuffer() else { return }
+                var style = PixelHydrology.ReliefStyle()
+                style.exaggeration = 2.65
+                style.ambient = 0.68
+                style.showContours = true
+                style.contourInterval = 12.0
+                style.contourStrength = 0.22
+                compute.encode(atlas: atlas, style: style, tiles: nil, into: tex, commandBuffer: cb)
+                cb.addCompletedHandler { _ in
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, !self.released, self.proceduralReliefGen == gen else { return }
+                        self.proceduralReliefTex = tex
+                        self.onOutlines?()
+                    }
                 }
+                cb.commit()
             }
-            cb.commit()
         }
     }
 
@@ -2359,7 +2368,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 sizePad: SIMD4(size, 0, 0, 0)
             )
             if armyRoleBuffers[role] != nil {
-                armyRoleBuffers[role]!.append(inst)
+                armyRoleBuffers[role]?.append(inst)
             } else {
                 var arr = ContiguousArray<SpriteInstance>()
                 arr.reserveCapacity(reserveHint)
@@ -3175,7 +3184,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                             if !badgeVis.isNull && (item.pos.x < bvMinX || item.pos.x > bvMaxX || item.pos.y < bvMinY || item.pos.y > bvMaxY) {
                                 continue
                             }
-                            guard item.spriteIdx < badgeCount, let b = spriteBadgeCache[item.spriteIdx] else { continue }
+                            guard item.spriteIdx >= 0, item.spriteIdx < badgeCount, let b = spriteBadgeCache[item.spriteIdx] else { continue }
                             let ratio = b.ratio
                             let barC: RGB
                             if ratio < 0.25 { barC = RGB(0.84, 0.24, 0.18) }

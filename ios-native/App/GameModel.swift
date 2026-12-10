@@ -1404,6 +1404,45 @@ import LieguojiCore
     func checkWorld(_ epoch: Int) throws {
         guard epoch == worldEpoch else { throw CancellationError() }
     }
+    /// v39.3.9：从已呈现的模态抽屉触发开局时，先让 UIKit 完成抽屉退场再切换 `phase`，杜绝弹窗未退尽便销毁宿主视图引发的真机闪退。
+    func launchNewWorldAfterSheetDismiss(_ options: NewWorld) {
+        guard !launchStore.launchInFlight else { return }
+        launchTask?.cancel()
+        launchTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 240_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.launchNewWorld(options)
+        }
+    }
+
+    func launchHistoricalScenarioAfterSheetDismiss(_ scenario: HistoricalScenario, preview: UIImage? = nil) {
+        guard !launchStore.launchInFlight else { return }
+        launchTask?.cancel()
+        launchTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 240_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.launchHistoricalScenario(scenario, preview: preview)
+        }
+    }
+
+    func openArchivedAfterSheetDismiss(_ world: ArchivedWorld) {
+        guard !launchStore.launchInFlight else { return }
+        launchTask?.cancel()
+        launchTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 240_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.prepareLaunch(
+                title: world.title,
+                subtitle: "\(world.date) · \(world.nations) 国",
+                seal: "续",
+                badge: "世界卷宗",
+                preview: nil,
+                phase: .generating
+            )
+            await self.openArchived(world)
+        }
+    }
+
     /// v16.2.0 / v38.9.2 由 GameModel 统一托管开局协程，绑定单调 `launchToken`，杜绝旧任务退出误清新一轮 `launchInFlight`。
     func launchNewWorld(_ options: NewWorld) {
         guard !launchStore.launchInFlight else { return }
@@ -1559,14 +1598,13 @@ import LieguojiCore
             let base = try WorldMap.load(directory: url)
             let inputs = PreviewWorld.Inputs(base: base, grid: try TerrainGraph(data: Data(contentsOf: url.appendingPathComponent("grid20k.bin"))),
                                              document: try TerrainDocument(data: Data(contentsOf: url.appendingPathComponent("doc20k.bin"))))
-            let scenicTemplates = ["pangea", "continents", "tectonic"]
+            let scenicTemplates = ["pangea", "continents"]
             var bestWorld: WorldMap? = nil
             var bestScore: Double = -1.0
-            for attempt in 0..<6 {
+            for attempt in 0..<2 {
                 let tpl = scenicTemplates[(Int.random(in: 0..<scenicTemplates.count) + attempt) % scenicTemplates.count]
                 let cand = PreviewWorld.build(inputs, seed: String(UInt32.random(in: 0...UInt32.max)), template: tpl, nations: 10, cities: 96)
                 let eval = CustomScenarioCoverRenderer.landscapeScore(of: cand)
-                // 全局陆地 46%–76% 且中央主视口陆地 ≥ 48%，确保开屏铺满锦绣山河与列国疆域
                 let distGlobal = abs(eval.landRatio - 0.58)
                 let distCenter = abs(eval.centerLandRatio - 0.64)
                 let score = max(0, 1.0 - distGlobal * 2.2) + max(0, 1.2 - distCenter * 2.4) + (eval.centerLandRatio >= 0.48 ? 0.8 : 0.0)
@@ -1574,7 +1612,7 @@ import LieguojiCore
                     bestScore = score
                     bestWorld = cand
                 }
-                if eval.landRatio >= 0.45 && eval.landRatio <= 0.78 && eval.centerLandRatio >= 0.50 { break }
+                if eval.landRatio >= 0.42 && eval.landRatio <= 0.80 && eval.centerLandRatio >= 0.44 { break }
             }
             let chosen = bestWorld ?? PreviewWorld.build(inputs, seed: String(UInt32.random(in: 0...UInt32.max)), template: "pangea", nations: 10, cities: 96)
             return (inputs, chosen)
@@ -1752,7 +1790,7 @@ import LieguojiCore
                 paragraphs.append(sc.description)
             }
         }
-        let nationNameById = Dictionary(uniqueKeysWithValues: sc.nations.map { ($0.id, $0.name) })
+        let nationNameById = Dictionary(sc.nations.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         if !sc.openingWars.isEmpty {
             let warPairs = sc.openingWars.prefix(4).map { w -> String in
                 let a = nationNameById[w.attackerId] ?? w.attackerId
@@ -2209,6 +2247,16 @@ import LieguojiCore
     }
 
     func continueGame() async {
+        guard !launchStore.launchInFlight else { return }
+        nextLaunchToken &+= 1
+        let token = nextLaunchToken
+        launchStore.activeToken = token
+        launchStore.launchInFlight = true
+        defer {
+            if launchStore.activeToken == token {
+                launchStore.launchInFlight = false
+            }
+        }
         CrashBreadcrumb.mark("cont.start")
         pause(saving: false, fetchFullState: false)
         pendingHistoricalModal = nil
@@ -2980,7 +3028,7 @@ import LieguojiCore
             if next.events.isEmpty && !previous.events.isEmpty { next.events = previous.events }
             if next.armyDeltaMode == true {
                 var order = previous.armies.map(\.id)
-                var merged = Dictionary(uniqueKeysWithValues: previous.armies.map { ($0.id, $0) })
+                var merged = Dictionary(previous.armies.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
                 for var a in next.armies {
                     if let prev = merged[a.id] {
                         if let ph = a.pathHash, ph != 0, a.pathPoints == nil, prev.pathHash == ph {
@@ -3012,7 +3060,7 @@ import LieguojiCore
             }
             if next.fleetDeltaMode == true, let prevFleets = previous.fleets {
                 var order = prevFleets.map(\.id)
-                var merged = Dictionary(uniqueKeysWithValues: prevFleets.map { ($0.id, $0) })
+                var merged = Dictionary(prevFleets.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
                 for var f in next.fleets ?? [] {
                     if let prev = merged[f.id] {
                         if let ph = f.pathHash, ph != 0, f.pathPoints == nil, prev.pathHash == ph {

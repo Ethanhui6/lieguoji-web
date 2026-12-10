@@ -144,9 +144,9 @@ struct EditorialTactileButton: View {
 
     var body: some View {
         let isDangerSolid = solid && accent
-        let fg: Color = isDangerSolid ? Theme.onAccent : (solid ? Theme.folioSurface : (accent ? Theme.tealInk : Theme.ink))
-        let bg: Color = isDangerSolid ? Theme.seal : (solid ? Theme.ink : (accent ? Theme.mark : Theme.folioSurface))
-        let stroke: Color = isDangerSolid ? Color.clear : (solid ? Theme.goldRim.opacity(0.55) : (accent ? Theme.goldRim : Theme.hairline))
+        let fg: Color = isDangerSolid ? Theme.onAccent : (solid ? GiltTokens.Palette.amberInk : (accent ? GiltTokens.Palette.amber : GiltTokens.Palette.ink))
+        let bg: Color = isDangerSolid ? Theme.seal : (solid ? GiltTokens.Palette.amber : (accent ? GiltTokens.Palette.mark : GiltTokens.Palette.wash))
+        let stroke: Color = isDangerSolid || solid ? Color.clear : (accent ? GiltTokens.Palette.gold.opacity(0.55) : GiltTokens.Palette.hairline)
         Button {
             GameFeel.shared.tap()
             action()
@@ -211,17 +211,17 @@ struct EditorialInkButton: View {
                         .monospacedDigit()
                 }
             }
-            .foregroundStyle(disabled ? Theme.ink2 : (emphasized ? Theme.onAccent : Theme.folioSurface))
+            .foregroundStyle(disabled ? GiltTokens.Palette.tertiary : (emphasized ? Theme.onAccent : GiltTokens.Palette.amberInk))
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 44)
-            .padding(.horizontal, 16)
+            .frame(minHeight: 46)
+            .padding(.horizontal, 18)
             .background(
-                disabled ? Theme.wash : (emphasized ? Theme.seal : Theme.ink),
-                in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
+                disabled ? GiltTokens.Palette.wash : (emphasized ? Theme.seal : GiltTokens.Palette.amber),
+                in: Capsule()
             )
             .overlay(
-                RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                    .stroke(disabled ? Theme.line : (emphasized ? Color.clear : Theme.goldRim.opacity(0.65)), lineWidth: 0.9)
+                Capsule()
+                    .strokeBorder(disabled ? GiltTokens.Palette.hairline : Color.clear, lineWidth: 1.0)
             )
         }
         .buttonStyle(PressStyle())

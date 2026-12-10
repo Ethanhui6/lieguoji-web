@@ -126,10 +126,28 @@ struct HeraldBanner: View {
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: bannerWidth).frame(height: bannerHeight)
-        .background(Theme.folioSurface.opacity(0.97), in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .background {
+            let bannerShape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+            ZStack {
+                bannerShape.fill(GiltTokens.Palette.bar.opacity(0.96))
+                LinearGradient(
+                    colors: [accent.opacity(0.16), Color.clear],
+                    startPoint: .leading,
+                    endPoint: UnitPoint(x: 0.55, y: 0.5)
+                )
+                .clipShape(bannerShape)
+            }
+        }
         .overlay(
             RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .strokeBorder(form == .warDispatch ? accent.opacity(0.62) : Theme.goldRim, lineWidth: GiltTokens.Space.hairline)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [form == .warDispatch ? accent.opacity(0.68) : GiltTokens.Palette.gold.opacity(0.45), GiltTokens.Palette.hairline],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1.0
+                )
         )
         .shadow(color: Theme.shadowLift, radius: 14, y: 5)
         .padding(.horizontal, 16)

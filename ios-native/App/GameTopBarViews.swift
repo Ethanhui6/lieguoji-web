@@ -211,9 +211,10 @@ struct GameTopBar: View {
 
             if landscape {
                 GameTransportPill(model: model, landscape: true)
-                    .padding(.horizontal, 4)
+                    .padding(.leading, 5)
+                    .padding(.trailing, 3)
                     .frame(height: h)
-                    .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+                    .glass(Capsule())
                     .layoutPriority(2)
             }
 
@@ -250,9 +251,9 @@ struct GameTopBar: View {
                     show(.menu)
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 6)
             .frame(height: h)
-            .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+            .glass(Capsule())
             .fixedSize(horizontal: true, vertical: false)
             .layoutPriority(3)
         }
@@ -323,9 +324,9 @@ struct GameTopDateCapsule: View {
                 .transition(.scale(scale: 0.86).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, cramped ? 8 : 11)
+        .padding(.horizontal, cramped ? 10 : 13)
         .frame(height: height)
-        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+        .glass(Capsule())
         .animation(GiltMotion.cardOpen, value: clock.warCount > 0)
     }
 }

@@ -287,7 +287,9 @@ public struct PixelMapAtlas: Sendable {
         )
         let sx = Float(safeW) / max(1e-3, map.width)
         let sy = Float(safeH) / max(1e-3, map.height)
-        let cellCount = map.cellCount
+        guard sx.isFinite && sy.isFinite && sx > 0 && sy > 0 else { return atlas }
+        let cellCount = min(map.cellCount, min(map.elevation.count, max(0, map.offsets.count - 1)))
+        let vertexPairCount = map.vertices.count / 2
         var intersections = [Float]()
         intersections.reserveCapacity(16)
 
@@ -295,7 +297,7 @@ public struct PixelMapAtlas: Sendable {
             let start = Int(map.offsets[c])
             let end = Int(map.offsets[c + 1])
             let vCount = end - start
-            guard vCount >= 3 else { continue }
+            guard start >= 0, vCount >= 3, end <= vertexPairCount else { continue }
 
             let rawElev = map.elevation[c]
             let elev = UInt8(max(0, min(100, Int(rawElev))))
@@ -314,11 +316,15 @@ public struct PixelMapAtlas: Sendable {
             var maxY = -Float.greatestFiniteMagnitude
             for i in start..<end {
                 let vy = map.vertices[i * 2 + 1] * sy
+                guard vy.isFinite else { continue }
                 if vy < minY { minY = vy }
                 if vy > maxY { maxY = vy }
             }
-            let y0 = max(0, Int(minY.rounded(.down)))
-            let y1 = min(safeH - 1, Int(maxY.rounded(.up)))
+            guard minY.isFinite, maxY.isFinite, minY <= maxY else { continue }
+            let clampedMinY = max(-1.0, min(Float(safeH), minY))
+            let clampedMaxY = max(-1.0, min(Float(safeH), maxY))
+            let y0 = max(0, Int(clampedMinY.rounded(.down)))
+            let y1 = min(safeH - 1, Int(clampedMaxY.rounded(.up)))
             var wroteAny = false
             if y0 <= y1 {
                 for py in y0...y1 {
@@ -330,9 +336,14 @@ public struct PixelMapAtlas: Sendable {
                         let ay = map.vertices[j * 2 + 1] * sy
                         let bx = map.vertices[i * 2] * sx
                         let by = map.vertices[i * 2 + 1] * sy
-                        if (ay <= scanY && by > scanY) || (by <= scanY && ay > scanY) {
-                            let t = (scanY - ay) / (by - ay)
-                            intersections.append(ax + t * (bx - ax))
+                        if ax.isFinite && ay.isFinite && bx.isFinite && by.isFinite,
+                           (ay <= scanY && by > scanY) || (by <= scanY && ay > scanY) {
+                            let denom = by - ay
+                            if abs(denom) > 1e-6 {
+                                let t = (scanY - ay) / denom
+                                let ix = ax + t * (bx - ax)
+                                if ix.isFinite { intersections.append(ix) }
+                            }
                         }
                         j = i
                     }
@@ -345,8 +356,10 @@ public struct PixelMapAtlas: Sendable {
                     let row = py * safeW
                     var k = 0
                     while k + 1 < intersections.count {
-                        let x0 = max(0, Int((intersections[k] - 0.5).rounded(.up)))
-                        let x1 = min(safeW - 1, Int((intersections[k + 1] - 0.5).rounded(.down)))
+                        let leftF = max(-1.0, min(Float(safeW), intersections[k] - 0.5))
+                        let rightF = max(-1.0, min(Float(safeW), intersections[k + 1] - 0.5))
+                        let x0 = max(0, Int(leftF.rounded(.up)))
+                        let x1 = min(safeW - 1, Int(rightF.rounded(.down)))
                         if x0 <= x1 {
                             for px in x0...x1 {
                                 let idx = row + px
@@ -362,12 +375,16 @@ public struct PixelMapAtlas: Sendable {
             }
             // 微岛保底：陆地单元若窄于 1 像素，仍在站点坐标保留 1 像素避免海峡礁岛丢失
             if !wroteAny && rawElev >= WorldMap.seaLevel && c * 2 + 1 < map.sites.count {
-                let px = max(0, min(safeW - 1, Int((map.sites[c * 2] * sx).rounded(.down))))
-                let py = max(0, min(safeH - 1, Int((map.sites[c * 2 + 1] * sy).rounded(.down))))
-                let idx = py * safeW + px
-                atlas.provinceIds[idx] = pid
-                atlas.elevations[idx] = elev
-                atlas.biomes[idx] = bio
+                let sxf = map.sites[c * 2] * sx
+                let syf = map.sites[c * 2 + 1] * sy
+                if sxf.isFinite && syf.isFinite {
+                    let px = max(0, min(safeW - 1, Int(max(-1.0, min(Float(safeW), sxf)).rounded(.down))))
+                    let py = max(0, min(safeH - 1, Int(max(-1.0, min(Float(safeH), syf)).rounded(.down))))
+                    let idx = py * safeW + px
+                    atlas.provinceIds[idx] = pid
+                    atlas.elevations[idx] = elev
+                    atlas.biomes[idx] = bio
+                }
             }
         }
         atlas.markAllDirty()
@@ -379,8 +396,12 @@ public struct PixelMapAtlas: Sendable {
 
     @inline(__always)
     public func sampleProvince(worldX: Float, worldY: Float) -> UInt16 {
-        let px = Int((worldX / max(1e-3, worldWidth) * Float(width)).rounded(.down))
-        let py = Int((worldY / max(1e-3, worldHeight) * Float(height)).rounded(.down))
+        guard worldX.isFinite && worldY.isFinite else { return Self.seaProvince }
+        let nx = worldX / max(1e-3, worldWidth) * Float(width)
+        let ny = worldY / max(1e-3, worldHeight) * Float(height)
+        guard nx.isFinite && ny.isFinite else { return Self.seaProvince }
+        let px = Int(max(-1.0, min(Float(width), nx)).rounded(.down))
+        let py = Int(max(-1.0, min(Float(height), ny)).rounded(.down))
         guard inBounds(x: px, y: py) else { return Self.seaProvince }
         return provinceIds[py * width + px]
     }

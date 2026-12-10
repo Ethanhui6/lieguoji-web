@@ -19,9 +19,9 @@ struct ChipPicker<T: Hashable>: View {
                     pillChip(items[i])
                 }
             }
-            .padding(3)
-            .background(Theme.wash.opacity(0.72), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
+            .padding(3.5)
+            .background(GiltTokens.Palette.bar, in: Capsule())
+            .overlay(Capsule().strokeBorder(GiltTokens.Palette.hairline, lineWidth: 1.0))
         } else {
             let useScroll = items.count > 5 || (items.count == 5 && items.contains { $0.1.count > 4 })
             VStack(spacing: 0) {
@@ -60,25 +60,21 @@ struct ChipPicker<T: Hashable>: View {
             Text(item.1)
                 .font(GiltTokens.Typography.sans(13.2))
                 .tracking(0.4)
-                .foregroundStyle(on ? GiltTokens.Palette.tealInk : GiltTokens.Palette.secondary)
+                .foregroundStyle(on ? GiltTokens.Palette.amberInk : GiltTokens.Palette.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
                 .padding(.vertical, 6)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 8)
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: 36)
                 .background {
                     if on {
-                        RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
-                            .fill(GiltTokens.Palette.canvas)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
-                                    .strokeBorder(GiltTokens.Palette.gold, lineWidth: 0.9)
-                            )
+                        Capsule()
+                            .fill(GiltTokens.Palette.amber)
                             .matchedGeometryEffect(id: "chip-pill", in: pill)
                     }
                 }
-                .contentShape(Rectangle())
+                .contentShape(Capsule())
         }
         .buttonStyle(.giltRow)
     }
@@ -189,19 +185,15 @@ struct PaperSwitch: View {
                 Text(title).font(GiltTokens.Typography.body).foregroundStyle(GiltTokens.Palette.ink)
                 Spacer()
                 ZStack(alignment: on ? .trailing : .leading) {
-                    RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
-                        .fill(on ? GiltTokens.Palette.teal : GiltTokens.Palette.bar)
+                    Capsule()
+                        .fill(on ? GiltTokens.Palette.amber : GiltTokens.Palette.wash)
                         .overlay(
-                            RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
-                                .strokeBorder(on ? GiltTokens.Palette.teal : GiltTokens.Palette.border, lineWidth: GiltTokens.Space.hairline)
+                            Capsule()
+                                .strokeBorder(on ? Color.clear : GiltTokens.Palette.border, lineWidth: 1.0)
                         )
                         .frame(width: 48, height: 28)
-                    RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
-                        .fill(GiltTokens.Palette.canvas)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
-                                .strokeBorder(on ? Color.clear : GiltTokens.Palette.gold.opacity(0.65), lineWidth: 0.7)
-                        )
+                    Circle()
+                        .fill(on ? GiltTokens.Palette.amberInk : GiltTokens.Palette.ink)
                         .frame(width: 22, height: 22)
                         .padding(3)
                 }

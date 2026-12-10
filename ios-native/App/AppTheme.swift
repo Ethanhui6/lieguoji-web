@@ -3,39 +3,48 @@ import UIKit
 import CoreText
 import LieguojiCore
 
-/// UI 3.2「金线卷首 · Gilt Frontispiece」全站外观方案（严格基于根目录 `DESIGN.md` 与 `GiltTokens` 唯一真相源）：
-/// - `vellum`：「金线宣卷」（默认日间，纯白 `#FFFFFF` / 栏底 `#F8F8F6` / 柔炭墨 `#3A3F42` / 1pt 淡金线 `#C8BB93` / 交互青 `#62A5C0`）；
-/// - `obsidian`：「青岩金卷」（护眼暗夜，深岩 `#141516` / 暗栏 `#1B1C1D` / 暖象牙 `#E6E4DE` / 暗淡金线 `#A99C74` / 暗交互青 `#7DBAD3`，零脏影）；
+/// Brass Fretlight「曜金玄案」全站外观方案（严格基于根目录 `DESIGN.md` 与 `GiltTokens` 唯一真相源）：
+/// - `obsidian`：「曜金玄案」（默认暗夜，暖黑 `#0B0A08` / 炭卡 `#151311` / 炭金细线 `#2D2924` / 琥珀亮金 `#F2B03D` / 暖象牙字 `#F5F0E7`）；
+/// - `vellum`：「暖宣古卷」（柔和浅色，暖羊皮 `#F6F1E8` / 素白卡 `#FFFFFF` / 暖灰细线 `#DDD5C7` / 鎏金 `#E09A1F`）；
 /// - `system`：随系统浅色/深色自动切换。
 /// 注：保留 `vellum` / `obsidian` / `system` 原始键值，兼容既有玩家偏好存档。
 enum AppAppearanceMode: String, CaseIterable, Identifiable {
     static let storageKey = "ui.appearance.mode"
-    case vellum = "vellum"
+    private static let brassMigrationKey = "ui.appearance.brass_v1_migrated"
     case obsidian = "obsidian"
+    case vellum = "vellum"
     case system = "system"
+
+    /// 首次升级到 Brass Fretlight 时，将旧版默认素白外观一次性平滑迁移至全新深色曜金玄案（玩家之后仍可在设置里随时切回暖宣浅色）。
+    static func migrateDefaultIfNeeded() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: brassMigrationKey) else { return }
+        defaults.set(true, forKey: brassMigrationKey)
+        defaults.set(AppAppearanceMode.obsidian.rawValue, forKey: storageKey)
+    }
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .vellum: return "金线宣卷"
-        case .obsidian: return "青岩金卷"
+        case .obsidian: return "曜金玄案"
+        case .vellum: return "暖宣古卷"
         case .system: return "跟随系统"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .vellum: return "素白炭墨 · 金线卷首"
-        case .obsidian: return "深岩金线 · 护眼暗调"
+        case .obsidian: return "暖黑琥珀 · 曜金主调"
+        case .vellum: return "暖宣羊皮 · 日间明调"
         case .system: return "自动适配系统昼夜"
         }
     }
 
     var colorScheme: ColorScheme? {
         switch self {
-        case .vellum: return .light
         case .obsidian: return .dark
+        case .vellum: return .light
         case .system: return nil
         }
     }
@@ -62,6 +71,13 @@ enum Theme {
     }
 
     // MARK: - 色彩（全部代理至 GiltTokens.Palette）
+
+    static let amber = GiltTokens.Palette.amber
+    static let amberInk = GiltTokens.Palette.amberInk
+    static let cobalt = GiltTokens.Palette.cobalt
+    static let chipTeal = GiltTokens.Palette.chipTeal
+    static let chipBronze = GiltTokens.Palette.chipBronze
+    static let chipRust = GiltTokens.Palette.chipRust
 
     static let onAccent = GiltTokens.Palette.onAccent
     static let paper = GiltTokens.Palette.bar

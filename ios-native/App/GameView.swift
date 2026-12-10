@@ -787,16 +787,16 @@ private struct GameInkVignette: View {
     var body: some View {
         VStack(spacing: 0) {
             LinearGradient(
-                colors: [Theme.ink.opacity(landscape ? 0.08 : 0.13), Theme.ink.opacity(0.02), .clear],
+                colors: [GiltTokens.Palette.canvas.opacity(landscape ? 0.30 : 0.42), GiltTokens.Palette.canvas.opacity(0.08), Color.clear],
                 startPoint: .top, endPoint: .bottom
             )
             .frame(height: landscape ? 56 : 108)
             Spacer()
             LinearGradient(
-                colors: [.clear, Theme.ink.opacity(0.02), Theme.ink.opacity(landscape ? 0.07 : 0.11)],
+                colors: [Color.clear, GiltTokens.Palette.canvas.opacity(0.08), GiltTokens.Palette.canvas.opacity(landscape ? 0.24 : 0.38)],
                 startPoint: .top, endPoint: .bottom
             )
-            .frame(height: landscape ? 38 : 118)
+            .frame(height: landscape ? 40 : 122)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
@@ -885,26 +885,14 @@ private struct GameToastOverlay: View {
 
     var body: some View {
         if let toast {
-            HStack(spacing: 10) {
-                PhosphorIcon(glyph: .edict, size: 15, weight: .light)
-                    .foregroundStyle(Theme.goldDeep)
-                Text(toast)
-                    .font(Theme.body)
-                    .foregroundStyle(Theme.ink)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(Theme.folioSurface.opacity(0.97), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous).strokeBorder(Theme.goldRim, lineWidth: GiltTokens.Space.hairline))
-            .shadow(color: Theme.shadowLift, radius: 14, y: 5)
-            .padding(.leading, landscape ? 64 : 20)
-            .padding(.trailing, landscape && hasPanel ? (panelWidth + 18) : 20)
-            .padding(.bottom, landscape ? (hasMicroDock ? 116 : 48) : (hasMicroDock ? 174 : 72))
-            .id(toastSerial)
-            .transition(GiltTransitions.toastBanner())
-            .onTapGesture { onDismiss() }
-            .zIndex(120)
+            BrassDynamicPillToast(message: toast, accent: GiltTokens.Palette.amber, onDismiss: onDismiss)
+                .frame(maxWidth: 360)
+                .padding(.leading, landscape ? 64 : 20)
+                .padding(.trailing, landscape && hasPanel ? (panelWidth + 18) : 20)
+                .padding(.bottom, landscape ? (hasMicroDock ? 116 : 48) : (hasMicroDock ? 174 : 76))
+                .id(toastSerial)
+                .transition(GiltTransitions.toastBanner())
+                .zIndex(120)
         }
     }
 }
@@ -925,10 +913,10 @@ private struct GamePanelBackRow: View {
         let displayTitle = subActive ? (subPage?.title ?? current.title) : current.title
         VStack(spacing: 0) {
             if !isSidePanel {
-                RoundedRectangle(cornerRadius: 1, style: .continuous)
-                    .fill(Theme.goldRim.opacity(0.75))
-                    .frame(width: 36, height: 2.5)
-                    .padding(.top, 8).padding(.bottom, 2)
+                BrassGrabberShape(bend: 0)
+                    .stroke(GiltTokens.Palette.border, style: StrokeStyle(lineWidth: 4.0, lineCap: .round, lineJoin: .round))
+                    .frame(width: 36, height: 6)
+                    .padding(.top, 9).padding(.bottom, 2)
                     .accessibilityHidden(true)
             }
             HStack(spacing: 8) {
@@ -944,10 +932,10 @@ private struct GamePanelBackRow: View {
                             PhosphorIcon(glyph: .chevronLeft, size: 12, weight: .light)
                             Text(backLabel).font(Theme.sans(13.5)).lineLimit(1)
                         }
-                        .foregroundStyle(Theme.tealInk)
-                        .padding(.horizontal, 10).frame(height: 32)
-                        .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous).stroke(Theme.hairline, lineWidth: 0.85))
+                        .foregroundStyle(GiltTokens.Palette.amber)
+                        .padding(.horizontal, 12).frame(height: 32)
+                        .background(GiltTokens.Palette.wash, in: Capsule())
+                        .overlay(Capsule().strokeBorder(GiltTokens.Palette.hairline, lineWidth: 1.0))
                         .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                     }
@@ -1635,42 +1623,53 @@ private struct GameSelectionModifier: ViewModifier {
     }
 }
 
-/// 推演启停朱印钮：保证 ≥44pt 命中区且移除内部 `.id(playing)` 防止快速点击丢事件。
+/// Brass Fretlight 推演启停琥珀圆钮（内置 Stringers `PlayPauseMorphShape` 60/120fps 三角 ↔ 双竖平滑矢量形变）。
 struct PlaySealButton: View {
     let playing: Bool
     var size: CGFloat = Theme.Control.sealButtonSize
     let action: () -> Void
     @State private var sealPulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
         Button(action: action) {
             ZStack {
-                shape
-                    .strokeBorder(Theme.teal.opacity(sealPulse ? 0 : 0.44), lineWidth: 1.1)
+                Circle()
+                    .strokeBorder(GiltTokens.Palette.amber.opacity(sealPulse ? 0 : 0.52), lineWidth: 1.4)
                     .frame(width: size, height: size)
-                    .scaleEffect(sealPulse ? 1.26 : 0.96)
+                    .scaleEffect(sealPulse ? 1.34 : 0.96)
                     .allowsHitTesting(false)
-                shape
-                    .fill(playing ? Theme.ink : Theme.folioSurface)
+                Circle()
+                    .fill(playing ? GiltTokens.Palette.amber : GiltTokens.Palette.gold)
                     .overlay(
-                        shape
-                            .strokeBorder(playing ? Theme.goldRim.opacity(0.82) : Theme.teal.opacity(0.82), lineWidth: playing ? 0.95 : 1.15)
-                            .padding(playing ? 2.0 : 0.5)
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [GiltTokens.Palette.onAccent.opacity(0.24), Color.clear],
+                                    startPoint: .top,
+                                    endPoint: .center
+                                )
+                            )
                     )
                     .frame(width: size, height: size)
-                InkIcon(glyph: playing ? .pause : .play, size: size * 0.38, weight: 1.85,
-                        accent: (playing ? Theme.folioSurface : Theme.tealInk).opacity(0.85))
-                    .foregroundStyle(playing ? Theme.folioSurface : Theme.tealInk)
-                    .offset(x: playing ? 0 : 1)
+                PlayPauseMorphShape(t: playing ? 1 : 0)
+                    .fill(GiltTokens.Palette.amberInk)
+                    .overlay(
+                        PlayPauseMorphShape(t: playing ? 1 : 0)
+                            .stroke(GiltTokens.Palette.amberInk, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+                    )
+                    .frame(width: size * 0.34, height: size * 0.36)
+                    .offset(x: playing ? 0 : 1.3)
             }
-            .frame(minWidth: max(size, 44), minHeight: max(size, 38))
-            .contentShape(Rectangle())
-            .animation(GiltMotion.pressSpring, value: playing)
+            .frame(minWidth: max(size, 44), minHeight: max(size, 40))
+            .contentShape(Circle())
+            .animation(reduceMotion ? GiltMotion.fade : GiltMotion.transportCrisp, value: playing)
             .onChange(of: playing) { _, _ in
+                guard !reduceMotion else { return }
                 sealPulse = false
-                withAnimation(.easeOut(duration: 0.38)) { sealPulse = true }
+                withAnimation(.easeOut(duration: 0.42)) { sealPulse = true }
             }
         }
         .buttonStyle(.giltPrimary)
+        .accessibilityLabel(playing ? "暂停推演" : "开始推演")
     }
 }

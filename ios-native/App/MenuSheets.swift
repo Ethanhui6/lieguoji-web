@@ -771,10 +771,10 @@ struct FrameSettings: View {
     }
 }
 
-/// UI 3.0 双外观切换卡：宣纸刊本（浅色 A）/ 青岩御图（深色 B）/ 跟随系统。
+/// 外观切换卡：曜金玄案（深色默认）/ 暖宣古卷（浅色）/ 跟随系统。
 struct AppearanceModeSection: View {
-    @AppStorage(AppAppearanceMode.storageKey) private var modeRaw: String = AppAppearanceMode.vellum.rawValue
-    private var current: AppAppearanceMode { AppAppearanceMode(rawValue: modeRaw) ?? .vellum }
+    @AppStorage(AppAppearanceMode.storageKey) private var modeRaw: String = AppAppearanceMode.obsidian.rawValue
+    private var current: AppAppearanceMode { AppAppearanceMode(rawValue: modeRaw) ?? .obsidian }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionLabel("界面外观")

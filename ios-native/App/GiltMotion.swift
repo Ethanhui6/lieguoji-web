@@ -35,8 +35,17 @@ enum GiltMotion {
     static let modalDismiss = Animation.smooth(duration: 0.36)
 
     /// 悬浮通知与史事灵动横幅（来源：`dynamic-pill-toast-notification`）
-    static let toastExpand = Animation.spring(response: 0.42, dampingFraction: 0.62)
-    static let toastCollapse = Animation.spring(response: 0.30, dampingFraction: 0.70)
+    static let toastExpand = Animation.spring(response: 0.50, dampingFraction: 0.66)
+    static let toastCollapse = Animation.spring(response: 0.44, dampingFraction: 0.78)
+    static let toastTiltSettle = Animation.spring(response: 0.55, dampingFraction: 0.46)
+
+    /// 胶片显影开屏入场曲线（来源：`film-exposure-transition` 软 S 暗房显影）
+    static let exposureLift = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.58)
+    static let exposureSettle = Animation.spring(response: 0.48, dampingFraction: 0.86)
+
+    /// 播放 / 暂停双形变与音控微交互（来源：`music-player-micro-controls`）
+    static let transportCrisp = Animation.spring(response: 0.36, dampingFraction: 0.84)
+    static let transportOpen = Animation.spring(response: 0.42, dampingFraction: 0.86)
 
     /// 地图浮层 / 图层盘 / 微操指挥条（来源：`contextual-quick-action-popover`）
     static let popoverOpen = Animation.spring(response: 0.36, dampingFraction: 0.80)
@@ -287,10 +296,119 @@ enum GiltTransitions {
         return .asymmetric(
             insertion: .move(edge: edge)
                 .combined(with: .opacity)
-                .combined(with: .scale(scale: 0.94, anchor: anchor)),
+                .combined(with: .scale(scale: 0.92, anchor: anchor)),
             removal: .opacity
-                .combined(with: .offset(y: fromTop ? -10 : 10))
-                .combined(with: .scale(scale: 0.96, anchor: anchor))
+                .combined(with: .offset(y: fromTop ? -12 : 12))
+                .combined(with: .scale(scale: 0.95, anchor: anchor))
         )
+    }
+
+    /// 无缝显影覆盖转场（来源：`film-exposure-transition`：微抬比例 + 平滑退场，零闪白、零重排 MTKView）
+    static func exposureOverlay(reduceMotion: Bool = false) -> AnyTransition {
+        if reduceMotion { return .opacity }
+        return .asymmetric(
+            insertion: .opacity.combined(with: .scale(scale: 0.985, anchor: .center)),
+            removal: .opacity.combined(with: .scale(scale: 1.025, anchor: .center))
+        )
+    }
+}
+
+// MARK: - 5. 实采 Stringers 60fps 矢量形变与 GPU 扫光修饰器
+
+/// 播放 ↔ 暂停双四边矢量平滑形变（直采自 `music-player-micro-controls.swift`）。
+struct PlayPauseMorphShape: Shape {
+    /// 0 = 播放三角，1 = 双竖暂停条
+    var t: CGFloat
+    var animatableData: CGFloat {
+        get { t }
+        set { t = newValue }
+    }
+
+    func path(in r: CGRect) -> Path {
+        let playL: [(CGFloat, CGFloat)] = [(0.04, 0.0), (0.52, 0.25), (0.52, 0.75), (0.04, 1.0)]
+        let playR: [(CGFloat, CGFloat)] = [(0.52, 0.25), (1.0, 0.5), (1.0, 0.5), (0.52, 0.75)]
+        let pauseL: [(CGFloat, CGFloat)] = [(0.08, 0.03), (0.34, 0.03), (0.34, 0.97), (0.08, 0.97)]
+        let pauseR: [(CGFloat, CGFloat)] = [(0.66, 0.03), (0.92, 0.03), (0.92, 0.97), (0.66, 0.97)]
+        var p = Path()
+        for (a, b) in [(playL, pauseL), (playR, pauseR)] {
+            for i in 0..<4 {
+                let x = a[i].0 + (b[i].0 - a[i].0) * t
+                let y = a[i].1 + (b[i].1 - a[i].1) * t
+                let pt = CGPoint(x: r.minX + x * r.width, y: r.minY + y * r.height)
+                if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+            }
+            p.closeSubpath()
+        }
+        return p
+    }
+}
+
+/// 抽屉顶部可变弯折抓手（直采自 `multi-detent-spring-sheet.swift`：静止为细胶囊，高档位微折为向下提示折线）。
+struct BrassGrabberShape: Shape {
+    var bend: CGFloat
+    var animatableData: CGFloat {
+        get { bend }
+        set { bend = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let y = rect.midY - bend / 2
+        p.move(to: CGPoint(x: rect.minX + 2.5, y: y))
+        p.addLine(to: CGPoint(x: rect.midX, y: y + bend))
+        p.addLine(to: CGPoint(x: rect.maxX - 2.5, y: y))
+        return p
+    }
+}
+
+/// 金属斜向条光扫掠修饰器（基于 `metallic-glare-sweep.swift` 主核 + 柔晕 + 细尾韵轮廓，纯 GPU 合成零离屏开销）。
+struct BrassGlareSweepModifier: ViewModifier {
+    var active: Bool = true
+    var period: Double = 3.8
+    @State private var sweep: CGFloat = -1.25
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if active && !reduceMotion && !ShotTour.on {
+                GeometryReader { geo in
+                    let w = max(1, geo.size.width)
+                    let bandW = max(56, w * 0.42)
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.clear, location: 0.0),
+                            .init(color: GiltTokens.Palette.onAccent.opacity(0.08), location: 0.22),
+                            .init(color: GiltTokens.Palette.onAccent.opacity(0.34), location: 0.50),
+                            .init(color: GiltTokens.Palette.onAccent.opacity(0.10), location: 0.72),
+                            .init(color: GiltTokens.Palette.onAccent.opacity(0.16), location: 0.84),
+                            .init(color: Color.clear, location: 1.0)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .frame(width: bandW, height: geo.size.height * 2.2)
+                    .rotationEffect(.degrees(18))
+                    .offset(x: sweep * (w + bandW))
+                }
+                .allowsHitTesting(false)
+                .task(id: active) {
+                    guard active && !reduceMotion && !ShotTour.on else { return }
+                    while !Task.isCancelled {
+                        sweep = -0.65
+                        withAnimation(.timingCurve(0.32, 0.0, 0.22, 1.0, duration: 1.15)) {
+                            sweep = 1.25
+                        }
+                        let wait = max(1.6, period - 1.15)
+                        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                    }
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    func brassGlareSweep(active: Bool = true, period: Double = 3.8) -> some View {
+        modifier(BrassGlareSweepModifier(active: active, period: period))
     }
 }

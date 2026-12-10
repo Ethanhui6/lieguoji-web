@@ -583,22 +583,14 @@ struct HistoricalEventModalOverlay: View {
 
             ZStack {
                 // v38.0.1：彻底移除半透明背景遮罩误触关窗，玩家必须看清并明确点击选项或「合卷继续」按钮！
-                Theme.ink.opacity(appeared ? 0.50 : 0.0)
+                GiltTokens.Palette.canvas.opacity(appeared ? 0.68 : 0.0)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
 
                 VStack(alignment: .leading, spacing: 0) {
                     if !inputGuardReady {
-                        GeometryReader { barGeo in
-                            ZStack(alignment: .leading) {
-                                Rectangle().fill(Theme.wash)
-                                Rectangle()
-                                    .fill(Theme.goldRim)
-                                    .frame(width: max(0, barGeo.size.width * guardProgress))
-                            }
-                        }
-                        .frame(height: 2.5)
-                        .accessibilityHidden(true)
+                        BrassPlaybackLine(progress: guardProgress)
+                            .accessibilityHidden(true)
                     }
                     if isLandscape {
                         editorialMasthead(isLandscape: true)
@@ -616,16 +608,23 @@ struct HistoricalEventModalOverlay: View {
                 }
                 .frame(width: cardWidth)
                 .frame(maxHeight: cardMaxHeight)
-                .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+                .background(GiltTokens.Palette.surfaceRaised, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.sheet, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous)
-                        .stroke(Theme.goldRim, lineWidth: 1.0)
+                    RoundedRectangle(cornerRadius: GiltTokens.Radius.sheet, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [GiltTokens.Palette.gold.opacity(0.55), GiltTokens.Palette.hairline],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 1.0
+                        )
                         .allowsHitTesting(false)
                 )
-                .clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.sheet, style: .continuous))
                 .compositingGroup()
-                .shadow(color: Theme.shadowLift, radius: 18, y: 8)
-                .scaleEffect(appeared ? 1.0 : 0.93)
+                .blur(radius: appeared ? 0 : 2.5)
+                .scaleEffect(appeared ? 1.0 : 0.92)
                 .opacity(appeared ? 1.0 : 0.0)
             }
             .frame(width: safeW, height: safeH)

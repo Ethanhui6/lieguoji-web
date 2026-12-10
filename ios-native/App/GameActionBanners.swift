@@ -158,7 +158,7 @@ struct GameMarchBanner: View {
             .font(GiltTokens.Typography.kai(13.5)).foregroundStyle(GiltTokens.Palette.tealInk).fixedSize()
             .buttonStyle(.giltStandard)
         }
-        .padding(.horizontal, 14).frame(height: barHeight).glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+        .padding(.horizontal, 14).frame(height: barHeight).glass(Capsule())
     }
 }
 
@@ -168,16 +168,16 @@ struct GameFleetBanner: View {
     let barHeight: CGFloat
     var body: some View {
         HStack(spacing: 8) {
-            InkIcon(glyph: .anchor, size: 15, weight: 1.65).foregroundStyle(GiltTokens.Palette.tealInk)
+            InkIcon(glyph: .anchor, size: 15, weight: 1.65).foregroundStyle(GiltTokens.Palette.amber)
             Text("舰队：点选目标海港").font(GiltTokens.Typography.kai(13.5)).foregroundStyle(GiltTokens.Palette.ink).lineLimit(1)
             Button("取消") {
                 controller.marchingFleet = nil
                 model.refreshArmies()
             }
-            .font(GiltTokens.Typography.kai(13.5)).foregroundStyle(GiltTokens.Palette.tealInk).fixedSize()
+            .font(GiltTokens.Typography.kai(13.5)).foregroundStyle(GiltTokens.Palette.amber).fixedSize()
             .buttonStyle(.giltStandard)
         }
-        .padding(.horizontal, 14).frame(height: barHeight).glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+        .padding(.horizontal, 14).frame(height: barHeight).glass(Capsule())
     }
 }
 
@@ -241,7 +241,7 @@ struct GamePickPromptBanner: View {
             .font(GiltTokens.Typography.body).foregroundStyle(GiltTokens.Palette.tealInk)
             .buttonStyle(.giltStandard)
         }
-        .padding(.horizontal, 14).frame(height: barHeight).glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+        .padding(.horizontal, 14).frame(height: barHeight).glass(Capsule())
     }
 }
 
@@ -549,34 +549,34 @@ struct GameTransportPill: View {
                 VStack(spacing: 1.5) {
                     Text("\(clock.speed)×")
                         .font(landscape ? Theme.kai(12) : Theme.kai(13))
-                        .foregroundStyle(isUltra ? Theme.folioSurface : (clock.speed > 1 ? Theme.tealInk : Theme.ink))
+                        .foregroundStyle(isUltra ? GiltTokens.Palette.amberInk : (clock.speed > 1 ? GiltTokens.Palette.amber : GiltTokens.Palette.ink))
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .contentTransition(.numericText())
-                    HStack(spacing: 1.8) {
+                    HStack(spacing: 2.0) {
                         ForEach(0..<5, id: \.self) { i in
                             let lit = i < pips
-                            Rectangle()
+                            Capsule()
                                 .fill(
                                     isUltra
-                                        ? (lit ? Theme.goldRim : Theme.folioSurface.opacity(0.30))
-                                        : (lit ? (clock.playing ? Theme.teal : Theme.ink2) : Theme.ink.opacity(0.22))
+                                        ? (lit ? GiltTokens.Palette.amberInk : GiltTokens.Palette.amberInk.opacity(0.28))
+                                        : (lit ? GiltTokens.Palette.amber : GiltTokens.Palette.hairline)
                                 )
-                                .frame(width: 4.2, height: 2.0)
+                                .frame(width: 4.2, height: 2.2)
                         }
                     }
                 }
-                .frame(width: landscape ? 38 : 44, height: sealSize)
+                .frame(width: landscape ? 40 : 46, height: sealSize)
                 .background(
-                    isUltra ? GiltTokens.Palette.ink : (clock.speed > 1 ? GiltTokens.Palette.tealWash : Color.clear),
-                    in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                    isUltra ? GiltTokens.Palette.amber : (clock.speed > 1 ? GiltTokens.Palette.mark : Color.clear),
+                    in: Capsule()
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
-                        .strokeBorder(isUltra ? GiltTokens.Palette.gold.opacity(0.75) : Color.clear, lineWidth: 0.8)
+                    Capsule()
+                        .strokeBorder(isUltra ? Color.clear : (clock.speed > 1 ? GiltTokens.Palette.gold.opacity(0.45) : Color.clear), lineWidth: 0.8)
                 )
-                .contentShape(Rectangle())
+                .contentShape(Capsule())
                 .animation(GiltMotion.stepperRoll, value: clock.speed)
             }
             .buttonStyle(.giltStandard)

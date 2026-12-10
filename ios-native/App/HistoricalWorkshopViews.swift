@@ -1125,7 +1125,7 @@ private struct HistoricalScenarioCard: View {
                         }
 
                         if !scenario.openingWars.isEmpty {
-                            let nameById = Dictionary(uniqueKeysWithValues: scenario.nations.map { ($0.id, $0.shortName.isEmpty ? $0.name : $0.shortName) })
+                            let nameById = Dictionary(scenario.nations.map { ($0.id, $0.shortName.isEmpty ? $0.name : $0.shortName) }, uniquingKeysWith: { first, _ in first })
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("开局既定战火")
                                     .font(Theme.caption)
@@ -1144,7 +1144,7 @@ private struct HistoricalScenarioCard: View {
                         }
 
                         if !scenario.openingAlliances.isEmpty {
-                            let nameById = Dictionary(uniqueKeysWithValues: scenario.nations.map { ($0.id, $0.shortName.isEmpty ? $0.name : $0.shortName) })
+                            let nameById = Dictionary(scenario.nations.map { ($0.id, $0.shortName.isEmpty ? $0.name : $0.shortName) }, uniquingKeysWith: { first, _ in first })
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("开局阵营同盟")
                                     .font(Theme.caption)

@@ -1156,7 +1156,7 @@ struct InkBusy: View {
     }
 }
 
-/// 核心主确认钮（Gilt Frontispiece 炭墨印章风：10.6:1 高对比度炭墨底 + 1pt 淡金线边，告别全屏刺眼红块）。
+/// 核心主确认钮（Brass Fretlight 琥珀亮金胶囊：`#F2B03D` + 恒定 `#1A1205` 深琥珀墨字；破坏性动作保持战火朱锈 + 暖象牙字）。
 struct SealButton: View {
     let title: String
     var busy = false
@@ -1164,16 +1164,18 @@ struct SealButton: View {
     var destructive = false
     let action: () -> Void
     var body: some View {
-        let bg: Color = disabled ? Theme.wash : (destructive ? Theme.seal : Theme.ink)
-        let fg: Color = disabled ? Theme.ink2 : (destructive ? Theme.onAccent : Theme.folioSurface)
+        let bg: Color = disabled ? GiltTokens.Palette.wash : (destructive ? Theme.seal : GiltTokens.Palette.amber)
+        let fg: Color = disabled ? GiltTokens.Palette.tertiary : (destructive ? Theme.onAccent : GiltTokens.Palette.amberInk)
         Button(action: action) {
             HStack(spacing: 8) {
                 if busy { InkBusy(tint: fg, track: fg.opacity(0.35)).frame(width: 44) }
-                Text(title).font(Theme.serif(15.5)).tracking(1.4)
+                Text(title).font(Theme.serif(16)).tracking(1.2)
             }
-            .foregroundStyle(fg).frame(maxWidth: .infinity).frame(height: 46)
-            .background(bg, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(disabled ? Theme.line : (destructive ? Color.clear : Theme.goldRim.opacity(0.7)), lineWidth: 0.9))
+            .foregroundStyle(fg).frame(maxWidth: .infinity).frame(height: 48)
+            .background(bg, in: Capsule())
+            .clipShape(Capsule())
+            .brassGlareSweep(active: !disabled && !busy && !destructive)
+            .overlay(Capsule().strokeBorder(disabled ? GiltTokens.Palette.hairline : (destructive ? Color.clear : GiltTokens.Palette.onAccent.opacity(0.22)), lineWidth: 0.75))
         }
         .buttonStyle(.giltPrimary).disabled(disabled || busy)
     }

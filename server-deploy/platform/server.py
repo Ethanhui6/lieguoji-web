@@ -103,8 +103,8 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "39.4.4"
-DEFAULT_LATEST_BUILD = 343
+DEFAULT_LATEST_VERSION = "39.4.5"
+DEFAULT_LATEST_BUILD = 344
 DEFAULT_RELEASE_NOTES: list[str] = [
     "【新玩法与大改动 · 金线卷首终版精修与抗战/二战欧洲舆图校准】民国势力升级群青靛蓝彻底区分海岸线，校准布加勒斯特与布拉迪斯拉发落位并补全中东欧地名归属。",
     "【操作更顺手 · 收口州郡治边、底栏清晰度与横滑标签渐隐】统一州郡治边方略淡金交互青、加深底栏与横屏侧栏墨色、补齐排行榜与史记右缘柔滑渐隐并消除窄屏截断。",
@@ -676,8 +676,10 @@ DEFAULT_RELEASE: dict[str, Any] = {
     "maintenance": False,
     "maintenanceMessage": "九州云服正在例行修缮，稍候片刻即可重登。",
     "releaseDate": "2026-12-08",
-    "ipaSizeMB": 50.55,
-    "ipaSha256": "d9d0920d7bfa2caf9b2be28c6b589846f23e852346d5332b7bb1f4cd6b2308fb",
+    # Never carry a previous release's checksum into an as-yet unsigned build.
+    "ipaSizeMB": 0.0,
+    "ipaSizeBytes": None,
+    "ipaSha256": "",
     "downloadUrl": f"https://github.com/Ethanhui6/lieguoji-web/releases/tag/v{DEFAULT_LATEST_VERSION}",
     "directIpaUrl": build_default_ipa_mirrors(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD)[0],
     "ipaMirrors": build_default_ipa_mirrors(DEFAULT_LATEST_VERSION, DEFAULT_LATEST_BUILD),
@@ -1068,12 +1070,14 @@ def init_db() -> None:
                     stored = json.loads(json.dumps(DEFAULT_RELEASE))
                 changed = False
                 stored_build = int(stored.get("latestBuild") or 0)
-                if stored_build <= DEFAULT_LATEST_BUILD:
+                if stored_build < DEFAULT_LATEST_BUILD:
                     stored["latestVersion"] = DEFAULT_LATEST_VERSION
                     stored["latestBuild"] = DEFAULT_LATEST_BUILD
                     stored["releaseDate"] = DEFAULT_RELEASE["releaseDate"]
                     stored["ipaSizeMB"] = DEFAULT_RELEASE["ipaSizeMB"]
                     stored["ipaSha256"] = DEFAULT_RELEASE["ipaSha256"]
+                    stored["ipaSizeBytes"] = None
+                    stored.pop("ipaChunkSha256", None)
                     stored["downloadUrl"] = DEFAULT_RELEASE["downloadUrl"]
                     stored["ipaMirrors"] = list(DEFAULT_RELEASE["ipaMirrors"])
                     stored["directIpaUrl"] = DEFAULT_RELEASE["directIpaUrl"]
@@ -1174,35 +1178,33 @@ def _normalize_release_notes(raw: Any) -> list[str]:
 
 
 _ipa_sha_lock = threading.Lock()
-_ipa_sha_cache: tuple[int, int, str] = (0, 0, "")
+_ipa_sha_cache: tuple[int, int, str, tuple[str, ...]] = (0, 0, "", ())
 
 
-def get_latest_ipa_sha256() -> str:
+def local_ipa_metadata() -> tuple[int, str, tuple[str, ...]]:
+    """Hash the package and its 2 MiB blocks in one pass. Reject a changing source."""
     global _ipa_sha_cache
-    latest_ipa = DOWNLOADS_DIR / "lieguoji-latest.ipa"
+    path = DOWNLOADS_DIR / "lieguoji-latest.ipa"
     try:
-        st = latest_ipa.stat()
+        st = path.stat()
+        if st.st_size < 1_000_000:
+            return 0, "", ()
+        with _ipa_sha_lock:
+            if _ipa_sha_cache[:2] == (st.st_mtime_ns, st.st_size):
+                return _ipa_sha_cache[1:]
+            digest = hashlib.sha256()
+            chunks = []
+            with path.open("rb") as source:
+                while block := source.read(2_097_152):
+                    digest.update(block)
+                    chunks.append(hashlib.sha256(block).hexdigest())
+            after = path.stat()
+            if (st.st_size, st.st_mtime_ns, st.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
+                return 0, "", ()
+            _ipa_sha_cache = (st.st_mtime_ns, st.st_size, digest.hexdigest(), tuple(chunks))
+            return _ipa_sha_cache[1:]
     except OSError:
-        return ""
-    if st.st_size < 1_000_000:
-        return ""
-    with _ipa_sha_lock:
-        if _ipa_sha_cache[0] == st.st_mtime_ns and _ipa_sha_cache[1] == st.st_size and _ipa_sha_cache[2]:
-            return _ipa_sha_cache[2]
-    h = hashlib.sha256()
-    try:
-        with latest_ipa.open("rb") as f:
-            while True:
-                chunk = f.read(262_144)
-                if not chunk:
-                    break
-                h.update(chunk)
-        digest = h.hexdigest()
-    except OSError:
-        return ""
-    with _ipa_sha_lock:
-        _ipa_sha_cache = (st.st_mtime_ns, st.st_size, digest)
-    return digest
+        return 0, "", ()
 
 
 def get_release_config() -> dict[str, Any]:
@@ -1236,12 +1238,18 @@ def get_release_config() -> dict[str, Any]:
         if not mirrors:
             mirrors = build_default_ipa_mirrors(ver, build)
     local_ipa_url = f"http://{PUBLIC_HOST}/downloads/lieguoji-latest.ipa"
-    latest_ipa = DOWNLOADS_DIR / "lieguoji-latest.ipa"
-    if latest_ipa.exists() and latest_ipa.stat().st_size > 1_000_000:
-        if local_ipa_url not in mirrors:
-            mirrors.append(local_ipa_url)
-        if not cfg.get("ipaSizeMB"):
-            cfg["ipaSizeMB"] = round(latest_ipa.stat().st_size / (1024 * 1024), 1)
+    size, digest, chunks = local_ipa_metadata()
+    cfg.pop("ipaChunkSha256", None)
+    # The optional local mirror may still contain the previous version. It must
+    # never become the source of truth for a newly advertised build.
+    mirrors = [m for m in mirrors if m != local_ipa_url]
+    if digest and digest == str(cfg.get("ipaSha256") or "").strip().lower():
+        mirrors.append(local_ipa_url)
+        cfg["ipaSizeBytes"] = size
+        cfg["ipaSizeMB"] = round(size / 1_048_576, 2)
+        cfg["ipaChunkSha256"] = list(chunks)
+    if not mirrors:
+        mirrors = build_default_ipa_mirrors(ver, build)
     cfg["ipaMirrors"] = mirrors
     cur_direct = str(cfg.get("directIpaUrl") or "").strip()
     if not cur_direct or cur_direct == local_ipa_url or any(bh in cur_direct.lower() for bh in bad_hosts):
@@ -1249,10 +1257,6 @@ def get_release_config() -> dict[str, Any]:
         cfg["directIpaUrl"] = mirrors[0] if mirrors else local_ipa_url
     if not cfg.get("webDownloadUrl"):
         cfg["webDownloadUrl"] = f"http://{PUBLIC_HOST}/download"
-    if not str(cfg.get("ipaSha256") or "").strip():
-        sha = get_latest_ipa_sha256()
-        if sha:
-            cfg["ipaSha256"] = sha
     return cfg
 
 
@@ -2865,6 +2869,8 @@ class PlatformHandler(BaseHTTPRequestHandler):
                     "latestBuild": latest_build,
                     "releaseDate": rel.get("releaseDate", ""),
                     "ipaSizeMB": rel.get("ipaSizeMB", 44.5),
+                    "ipaSizeBytes": rel.get("ipaSizeBytes"),
+                    "ipaChunkSha256": rel.get("ipaChunkSha256"),
                     "downloadUrl": rel.get("downloadUrl", ""),
                     "directIpaUrl": rel.get("directIpaUrl", ""),
                     "ipaMirrors": rel.get("ipaMirrors", []),
@@ -3808,7 +3814,7 @@ class PlatformHandler(BaseHTTPRequestHandler):
         cur = get_release_config()
         prev_ver = str(cur.get("latestVersion") or DEFAULT_RELEASE["latestVersion"])
         prev_build = int(cur.get("latestBuild") or DEFAULT_RELEASE["latestBuild"])
-        for k in ("latestVersion", "latestBuild", "minSupportedBuild", "forceUpdate", "maintenance", "maintenanceMessage", "releaseDate", "ipaSizeMB", "ipaSha256", "downloadUrl", "directIpaUrl", "ipaMirrors", "webDownloadUrl", "releaseNotes"):
+        for k in ("latestVersion", "latestBuild", "minSupportedBuild", "forceUpdate", "maintenance", "maintenanceMessage", "releaseDate", "ipaSizeMB", "ipaSizeBytes", "ipaSha256", "downloadUrl", "directIpaUrl", "ipaMirrors", "webDownloadUrl", "releaseNotes"):
             if k in body:
                 if k == "ipaMirrors":
                     if isinstance(body[k], list):
@@ -3827,6 +3833,8 @@ class PlatformHandler(BaseHTTPRequestHandler):
                 cur["directIpaUrl"] = cur["ipaMirrors"][0]
         if (new_ver != prev_ver or new_build != prev_build) and "ipaSha256" not in body:
             cur["ipaSha256"] = ""
+        if (new_ver != prev_ver or new_build != prev_build or "ipaSha256" in body) and "ipaSizeBytes" not in body:
+            cur["ipaSizeBytes"] = None
         if "hotpatch" in body and isinstance(body["hotpatch"], dict):
             hp = cur.get("hotpatch", {})
             hp.update(body["hotpatch"])
@@ -3958,7 +3966,9 @@ def sync_github_release_once() -> None:
         cur_sha = str(cur.get("ipaSha256") or "").strip()
         if gh_build < cur_build:
             return
-        if gh_build == cur_build and (not sha256 or sha256 == cur_sha):
+        if not re.fullmatch(r"[a-fA-F0-9]{64}", sha256):
+            return
+        if gh_build == cur_build and sha256 == cur_sha and cur.get("ipaSizeBytes") == asset.get("size"):
             ensure_version_announcement(gh_ver, gh_build, cur.get("releaseNotes") or [])
             return
         size_bytes = int(asset.get("size") or 0)
@@ -3977,6 +3987,8 @@ def sync_github_release_once() -> None:
         cur["latestVersion"] = gh_ver
         cur["latestBuild"] = gh_build
         cur["releaseDate"] = published
+        cur["ipaSizeBytes"] = size_bytes if size_bytes > 1_000_000 else None
+        cur.pop("ipaChunkSha256", None)
         if size_bytes > 1_000_000:
             cur["ipaSizeMB"] = round(size_bytes / (1024 * 1024), 2)
         cur["ipaSha256"] = sha256

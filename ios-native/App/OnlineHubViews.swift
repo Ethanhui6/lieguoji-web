@@ -258,6 +258,9 @@ private struct HubAppUpdateSheetContainer: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
+                        if platform.ipaStatus.file != nil || platform.downloadingIPA {
+                            IPATransferCard(platform: platform).padding(.horizontal, Theme.Layout.pageInset)
+                        }
                         SheetHeader(
                             title: "客户端版本检测",
                             subtitle: AppVersion.text,
@@ -1394,35 +1397,16 @@ private struct HubUpdateTabView: View {
                     )
                 }
 
-                if platform.downloadingIPA || !platform.downloadDetail.isEmpty {
+                if platform.downloadingIPA || !platform.downloadDetail.isEmpty || platform.ipaStatus.file != nil {
                     Divider2()
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            let detail = platform.downloadDetail
-                            let nodePrefix = (!platform.activeDownloadNode.isEmpty && !detail.contains(platform.activeDownloadNode)) ? "[\(platform.activeDownloadNode)] " : ""
-                            let speedSuffix = (platform.downloadSpeedMBs > 0.01 && !detail.contains("MB/s")) ? String(format: " · %.1f MB/s", platform.downloadSpeedMBs) : ""
-                            Text("\(nodePrefix)\(detail)\(speedSuffix)")
-                                .font(Theme.caption)
-                                .foregroundStyle(Theme.ink)
-                                .monospacedDigit()
-                            Spacer()
-                            if platform.downloadingIPA {
-                                Button("取消") { platform.cancelIPADownload() }
-                                    .font(Theme.caption)
-                                    .foregroundStyle(Theme.seal)
-                            }
-                        }
-                        InkBar(fraction: platform.downloadProgress, color: platform.downloadProgress >= 1 ? Theme.jade : Theme.seal, height: 3.5)
-                    }
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 10)
+                    IPATransferCard(platform: platform, onOpenDetails: onOpenAppUpdate)
                 }
             }
             .padding(.horizontal, Theme.Layout.pageInset)
 
             VStack(spacing: 9) {
                 if let info = platform.updateInfo, info.hasAppUpdate {
-                    SealButton(title: "立即满速更新至 v\(info.latestVersion)") {
+                    SealButton(title: "查看更新与安装包 · v\(info.latestVersion)") {
                         onOpenAppUpdate()
                     }
                 } else {
@@ -1592,7 +1576,7 @@ private struct HubUpdateTabView: View {
                             .font(Theme.body)
                             .foregroundStyle(Theme.ink)
                     }
-                    Text("实时探测各节点真实吞吐（MB/s）与首包延迟（ms），下载安装包时多源并发择优满速直下。")
+                    Text("测速数值与实际下载进度分开统计。暂停后可更换兼容节点继续。")
                         .font(Theme.caption)
                         .foregroundStyle(Theme.ink2)
                         .fixedSize(horizontal: false, vertical: true)

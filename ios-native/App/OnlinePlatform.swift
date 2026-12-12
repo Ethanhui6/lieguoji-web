@@ -55,6 +55,7 @@ struct MirrorProbeResult: Identifiable, Equatable, Sendable {
     let ok: Bool
     let supportsRange: Bool
     let contentLength: Int64
+    let strongETag: String?
 
     init(
         id: String,
@@ -64,7 +65,8 @@ struct MirrorProbeResult: Identifiable, Equatable, Sendable {
         speedMBs: Double?,
         ok: Bool,
         supportsRange: Bool = false,
-        contentLength: Int64 = 0
+        contentLength: Int64 = 0,
+        strongETag: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -74,6 +76,7 @@ struct MirrorProbeResult: Identifiable, Equatable, Sendable {
         self.ok = ok
         self.supportsRange = supportsRange
         self.contentLength = contentLength
+        self.strongETag = strongETag
     }
 
     var label: String { name }
@@ -115,6 +118,7 @@ struct AppUpdateInfo: Codable, Equatable, Sendable {
     let releaseNotes: [String]
     let ipaMirrors: [String]?
     let ipaSha256: String?
+    let ipaChunkSha256: [String]?
 
     var preferredExternalURL: URL? {
         if !webDownloadUrl.isEmpty, let u = URL(string: webDownloadUrl) { return u }
@@ -344,257 +348,10 @@ private struct IPAMirrorCandidate: Sendable {
     let url: String
 }
 
-private struct ByteChunk: Sendable {
-    let index: Int
-    let start: Int64
-    let end: Int64
-    var length: Int64 { end - start + 1 }
-}
-
-private struct ChunkResult: Sendable {
-    let chunk: ByteChunk
-    let bytes: Int64
-    let nodeName: String
-    let ok: Bool
-}
-
-private final class ProbeMetricsDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    private let lock = NSLock()
-    private var _bodyDuration: Double?
-    private var _ttfbMs: Int?
-
-    var bodyDuration: Double? {
-        lock.lock()
-        defer { lock.unlock() }
-        return _bodyDuration
-    }
-
-    var ttfbMs: Int? {
-        lock.lock()
-        defer { lock.unlock() }
-        return _ttfbMs
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
-        guard let tx = metrics.transactionMetrics.last(where: { $0.responseStartDate != nil && $0.responseEndDate != nil }) else {
-            return
-        }
-        lock.lock()
-        defer { lock.unlock() }
-        if let rs = tx.responseStartDate, let re = tx.responseEndDate {
-            let body = re.timeIntervalSince(rs)
-            if body > 0 {
-                _bodyDuration = body
-            }
-            if let start = tx.fetchStartDate ?? tx.requestStartDate {
-                let ttfb = rs.timeIntervalSince(start)
-                if ttfb >= 0 {
-                    _ttfbMs = max(1, Int((ttfb * 1000.0).rounded()))
-                }
-            }
-        }
-    }
-}
-
-private final class ChunkFileWriter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var handle: FileHandle?
-    private var isClosed = false
-
-    init(fileURL: URL, totalSize: Int64) throws {
-        let fm = FileManager.default
-        try fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if fm.fileExists(atPath: fileURL.path) {
-            try fm.removeItem(at: fileURL)
-        }
-        guard fm.createFile(atPath: fileURL.path, contents: nil) else {
-            throw NSError(domain: "OnlinePlatform.ChunkWriter", code: 1, userInfo: [NSLocalizedDescriptionKey: "无法创建本地缓存文件"])
-        }
-        let fh = try FileHandle(forWritingTo: fileURL)
-        do {
-            try fh.truncate(atOffset: UInt64(max(0, totalSize)))
-        } catch {
-            try? fh.close()
-            try? fm.removeItem(at: fileURL)
-            throw error
-        }
-        self.handle = fh
-    }
-
-    deinit {
-        close()
-    }
-
-    func write(_ data: Data, at offset: Int64) throws {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !isClosed, let fh = handle else {
-            throw NSError(domain: "OnlinePlatform.ChunkWriter", code: 2, userInfo: [NSLocalizedDescriptionKey: "下载文件句柄已关闭"])
-        }
-        try fh.seek(toOffset: UInt64(offset))
-        try fh.write(contentsOf: data)
-    }
-
-    func close() {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !isClosed else { return }
-        isClosed = true
-        if let fh = handle {
-            try? fh.synchronize()
-            try? fh.close()
-            handle = nil
-        }
-    }
-}
-
-private final class ChunkWorkQueue: @unchecked Sendable {
-    private let lock = NSLock()
-    private var chunks: [ByteChunk]
-    private var cursor = 0
-
-    init(_ chunks: [ByteChunk]) {
-        self.chunks = chunks
-    }
-
-    func popNext() -> ByteChunk? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard cursor < chunks.count else { return nil }
-        let next = chunks[cursor]
-        cursor += 1
-        return next
-    }
-
-    func requeue(_ chunk: ByteChunk) {
-        lock.lock()
-        defer { lock.unlock() }
-        chunks.append(chunk)
-    }
-}
-
-private final class WeightedMirrorPool: @unchecked Sendable {
-    struct Entry: Sendable {
-        let candidate: IPAMirrorCandidate
-        let speedMBps: Double
-        let isBackup: Bool
-    }
-
-    private let lock = NSLock()
-    private let primaryEntries: [Entry]
-    private let backupEntries: [Entry]
-    private let schedule: [Int]
-    private var rrCursor = 0
-    private var failCounts: [String: Int] = [:]
-    private var cooldownUntil: [String: CFAbsoluteTime] = [:]
-
-    var primaryCount: Int { primaryEntries.count }
-    var totalCount: Int { primaryEntries.count + backupEntries.count }
-
-    init(primary: [(IPAMirrorCandidate, Double)], backups: [(IPAMirrorCandidate, Double)], pinnedFirst: Bool) {
-        self.primaryEntries = primary.map { Entry(candidate: $0.0, speedMBps: max(0.05, $0.1), isBackup: false) }
-        self.backupEntries = backups.map { Entry(candidate: $0.0, speedMBps: max(0.05, $0.1), isBackup: true) }
-
-        // 按实测吞吐加权生成交错轮询表，让高带宽节点拉取更多分块，同时多节点并发打满总带宽
-        if primaryEntries.isEmpty {
-            self.schedule = []
-        } else {
-            let minSpd = max(0.2, primaryEntries.map(\.speedMBps).min() ?? 1.0)
-            let weights: [Int] = primaryEntries.enumerated().map { idx, item in
-                var w = max(1, min(5, Int((item.speedMBps / minSpd).rounded())))
-                if pinnedFirst && idx == 0 {
-                    w = max(w, 3)
-                }
-                return w
-            }
-            var built: [Int] = []
-            let maxW = weights.max() ?? 1
-            for round in 0..<maxW {
-                for idx in weights.indices where weights[idx] > round {
-                    built.append(idx)
-                }
-            }
-            self.schedule = built.isEmpty ? Array(primaryEntries.indices) : built
-        }
-    }
-
-    func nextMirror(excluding tried: Set<String>) -> Entry? {
-        lock.lock()
-        defer { lock.unlock() }
-        let now = CFAbsoluteTimeGetCurrent()
-
-        if !schedule.isEmpty {
-            for offset in 0..<schedule.count {
-                let slot = (rrCursor + offset) % schedule.count
-                let entryIdx = schedule[slot]
-                let entry = primaryEntries[entryIdx]
-                if tried.contains(entry.candidate.url) { continue }
-                if (cooldownUntil[entry.candidate.url] ?? 0) > now { continue }
-                rrCursor = (slot + 1) % schedule.count
-                return entry
-            }
-            // 若主池全部处于冷却，仍优先尝试未在本次分块失败过的节点
-            for offset in 0..<schedule.count {
-                let slot = (rrCursor + offset) % schedule.count
-                let entryIdx = schedule[slot]
-                let entry = primaryEntries[entryIdx]
-                if !tried.contains(entry.candidate.url) {
-                    rrCursor = (slot + 1) % schedule.count
-                    return entry
-                }
-            }
-        }
-
-        for entry in backupEntries {
-            if tried.contains(entry.candidate.url) { continue }
-            if (cooldownUntil[entry.candidate.url] ?? 0) > now { continue }
-            return entry
-        }
-        for entry in backupEntries where !tried.contains(entry.candidate.url) {
-            return entry
-        }
-        return primaryEntries.first ?? backupEntries.first
-    }
-
-    func reportSuccess(url: String) {
-        lock.lock()
-        failCounts[url] = 0
-        cooldownUntil.removeValue(forKey: url)
-        lock.unlock()
-    }
-
-    func reportFailure(url: String) {
-        lock.lock()
-        let fails = (failCounts[url] ?? 0) + 1
-        failCounts[url] = fails
-        let backoff: Double = fails >= 2 ? 30.0 : 8.0
-        cooldownUntil[url] = CFAbsoluteTimeGetCurrent() + backoff
-        lock.unlock()
-    }
-
-    func routeSummaryLabel() -> String {
-        lock.lock()
-        defer { lock.unlock() }
-        let now = CFAbsoluteTimeGetCurrent()
-        let healthyPrimary = primaryEntries.filter { (cooldownUntil[$0.candidate.url] ?? 0) <= now }
-        let activeCount = max(1, healthyPrimary.isEmpty ? primaryEntries.count : healthyPrimary.count)
-        if primaryEntries.count >= 2 && activeCount >= 2 {
-            return "多路满速并发 · \(activeCount) 节点"
-        }
-        if let first = healthyPrimary.first ?? primaryEntries.first ?? backupEntries.first {
-            return "\(first.candidate.name) · 8 路分块"
-        }
-        return "多路满速并发"
-    }
-}
-
 private final class SessionLifecycleBox: @unchecked Sendable {
     private let lock = NSLock()
     private var heartbeatTask: Task<Void, Never>?
     private var ipaDownloadTask: Task<Void, Never>?
-    private var ipaDownloadSession: URLSession?
-    private var singleDownloadSession: URLSession?
-    private var singleDownloadTask: URLSessionDownloadTask?
     private var pathMonitor: NWPathMonitor?
 
     func startPathMonitor(onSatisfied: @escaping @Sendable () -> Void) {
@@ -634,151 +391,15 @@ private final class SessionLifecycleBox: @unchecked Sendable {
         old?.cancel()
     }
 
-    func replaceIPASession(_ session: URLSession?) {
-        lock.lock()
-        let old = ipaDownloadSession
-        ipaDownloadSession = session
-        lock.unlock()
-        old?.invalidateAndCancel()
-    }
-
-    func clearIPASession(ifMatches session: URLSession) {
-        lock.lock()
-        let matched = (ipaDownloadSession === session)
-        if matched { ipaDownloadSession = nil }
-        lock.unlock()
-        session.invalidateAndCancel()
-    }
-
-    func replaceSingleDownload(session: URLSession?, task: URLSessionDownloadTask?) {
-        lock.lock()
-        let oldTask = singleDownloadTask
-        let oldSession = singleDownloadSession
-        singleDownloadTask = task
-        singleDownloadSession = session
-        lock.unlock()
-        oldTask?.cancel()
-        oldSession?.invalidateAndCancel()
-    }
-
-    func clearSingleDownload(ifMatches session: URLSession?) {
-        lock.lock()
-        let oldTask = singleDownloadTask
-        let oldSession = singleDownloadSession
-        if session == nil || oldSession === session {
-            singleDownloadTask = nil
-            singleDownloadSession = nil
-        }
-        lock.unlock()
-        if session == nil || oldSession === session {
-            oldTask?.cancel()
-            oldSession?.invalidateAndCancel()
-        }
-    }
-
-    func cancelDownloads() {
-        lock.lock()
-        let t1 = ipaDownloadTask; ipaDownloadTask = nil
-        let s1 = ipaDownloadSession; ipaDownloadSession = nil
-        let t2 = singleDownloadTask; singleDownloadTask = nil
-        let s2 = singleDownloadSession; singleDownloadSession = nil
-        lock.unlock()
-        t1?.cancel()
-        s1?.invalidateAndCancel()
-        t2?.cancel()
-        s2?.invalidateAndCancel()
-    }
-
     func invalidateAll() {
         lock.lock()
         let hb = heartbeatTask; heartbeatTask = nil
         let t1 = ipaDownloadTask; ipaDownloadTask = nil
-        let s1 = ipaDownloadSession; ipaDownloadSession = nil
-        let t2 = singleDownloadTask; singleDownloadTask = nil
-        let s2 = singleDownloadSession; singleDownloadSession = nil
         let mon = pathMonitor; pathMonitor = nil
         lock.unlock()
         hb?.cancel()
         t1?.cancel()
-        s1?.invalidateAndCancel()
-        t2?.cancel()
-        s2?.invalidateAndCancel()
         mon?.cancel()
-    }
-}
-
-private final class IPADownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    let onProgress: @Sendable (Double, Int64, Int64, Double) -> Void
-    let onFinish: @Sendable (Result<URL, Error>) -> Void
-    private let destination: URL
-    private let expectedSha256: String?
-    private let startTime = CFAbsoluteTimeGetCurrent()
-    private let finishLock = NSLock()
-    private var finished = false
-
-    init(destination: URL,
-         expectedSha256: String? = nil,
-         onProgress: @escaping @Sendable (Double, Int64, Int64, Double) -> Void,
-         onFinish: @escaping @Sendable (Result<URL, Error>) -> Void) {
-        self.destination = destination
-        self.expectedSha256 = expectedSha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        self.onProgress = onProgress
-        self.onFinish = onFinish
-    }
-
-    private func deliverFinishOnce(_ result: Result<URL, Error>) {
-        finishLock.lock()
-        let shouldSend = !finished
-        finished = true
-        finishLock.unlock()
-        if shouldSend {
-            onFinish(result)
-        }
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
-                    totalBytesExpectedToWrite: Int64) {
-        let frac = totalBytesExpectedToWrite > 0
-            ? min(1.0, max(0.0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
-            : 0.0
-        let elapsed = max(0.15, CFAbsoluteTimeGetCurrent() - startTime)
-        let speedMBs = (Double(totalBytesWritten) / 1_048_576.0) / elapsed
-        onProgress(frac, totalBytesWritten, totalBytesExpectedToWrite, speedMBs)
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        do {
-            if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                throw NSError(domain: "OnlinePlatform.Download", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "镜像返回 HTTP \(http.statusCode)"])
-            }
-            if let fh = try? FileHandle(forReadingFrom: location) {
-                let hdr = (try? fh.read(upToCount: 4)) ?? Data()
-                try? fh.close()
-                guard hdr.count >= 2, hdr[hdr.startIndex] == 0x50, hdr[hdr.index(after: hdr.startIndex)] == 0x4B else {
-                    throw NSError(domain: "OnlinePlatform.Download", code: 4, userInfo: [NSLocalizedDescriptionKey: "下载文件非有效 IPA 压缩包"])
-                }
-            }
-            if let expected = expectedSha256, !expected.isEmpty {
-                let actual = OnlinePlatform.sha256OfFile(at: location)
-                guard actual == expected else {
-                    throw NSError(domain: "OnlinePlatform.Download", code: 5, userInfo: [NSLocalizedDescriptionKey: "安装包 SHA256 校验未通过"])
-                }
-            }
-            let fm = FileManager.default
-            try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
-            try fm.moveItem(at: location, to: destination)
-            deliverFinishOnce(.success(destination))
-        } catch {
-            deliverFinishOnce(.failure(error))
-        }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error {
-            deliverFinishOnce(.failure(error))
-        }
     }
 }
 
@@ -848,7 +469,7 @@ private final class TokenBox: @unchecked Sendable {
     @Published var workshopLoading = false
     @Published var workshopError: String? = nil
 
-    // IPA 站内 8 路多源并发分块下载与真实吞吐测速状态
+    // IPA 站内 可续传分块下载与真实吞吐测速状态
     @Published private(set) var downloadingIPA = false
     @Published private(set) var downloadProgress: Double = 0
     @Published private(set) var downloadDetail: String = ""
@@ -865,7 +486,10 @@ private final class TokenBox: @unchecked Sendable {
 
     private var token: String?
     private nonisolated let lifecycleBox = SessionLifecycleBox()
-    private var lastMirrorProbeAt: CFAbsoluteTime = 0
+    @Published private(set) var ipaStatus = IPATransfer.Status()
+    @Published private(set) var pausingIPA = false
+    private var ipaID: UUID?
+    private var ipaScanID: UUID?
     private var bootstrappedOnce = false
 
     private nonisolated let session: URLSession = {
@@ -905,6 +529,7 @@ private final class TokenBox: @unchecked Sendable {
            let decoded = try? JSONDecoder().decode(OnlineUser.self, from: rawUser) {
             self.user = decoded
         }
+        observeIPA()
         // 离线冷启动恢复联网后自动触发一次云端引导与更新检测（仅在尚未成功引导时执行）
         lifecycleBox.startPathMonitor { [weak self] in
             Task { @MainActor [weak self] in
@@ -1052,7 +677,10 @@ private final class TokenBox: @unchecked Sendable {
             if let updObj = root["update"],
                let updData = try? JSONSerialization.data(withJSONObject: updObj),
                let upd = try? dec.decode(AppUpdateInfo.self, from: updData) {
-                self.updateInfo = upd
+                if self.updateInfo != upd {
+                    self.updateInfo = upd
+                    self.refreshIPAStorage()
+                }
                 let dismissedBuild = UserDefaults.standard.integer(forKey: "online.dismissedUpdateBuild")
                 if autoPrompt && upd.hasAppUpdate && (manual || upd.forceUpdate || dismissedBuild < upd.latestBuild) {
                     if !ShotTour.on {
@@ -1342,7 +970,7 @@ private final class TokenBox: @unchecked Sendable {
         }
     }
 
-    // MARK: - 256 KB 吞吐测速择优 + 多源 8 路工作窃取并发分块下载 IPA（下完即刻呼出安装/自签共享窗）
+    // MARK: - 256 KB 吞吐测速择优 + 多源并发与断点续传 IPA（下完即刻呼出安装/自签共享窗）
 
     nonisolated static func mirrorLabel(for urlString: String) -> String {
         let lower = urlString.lowercased()
@@ -1461,6 +1089,7 @@ private final class TokenBox: @unchecked Sendable {
         defer { try? fh.close() }
         var hasher = SHA256()
         while true {
+            if Task.isCancelled { return nil }
             do {
                 guard let chunk = try fh.read(upToCount: 262_144), !chunk.isEmpty else { break }
                 hasher.update(data: chunk)
@@ -1469,87 +1098,6 @@ private final class TokenBox: @unchecked Sendable {
             }
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
-    nonisolated private static func isLikelyZipHeader(_ data: Data) -> Bool {
-        if data.count >= 2 {
-            let i0 = data.startIndex
-            let i1 = data.index(after: i0)
-            return data[i0] == 0x50 && data[i1] == 0x4B
-        }
-        if data.count == 1 {
-            return data[data.startIndex] == 0x50
-        }
-        return false
-    }
-
-    /// 256 KB 真实持续吞吐探针（HTTP 206 + Content-Range 校验，严禁 1 字节 Ping 误判）。
-    nonisolated private static func probeSingleMirror256K(_ candidate: IPAMirrorCandidate, session: URLSession) async -> MirrorProbeResult {
-        guard let url = URL(string: candidate.url) else {
-            return MirrorProbeResult(id: candidate.id, name: candidate.name, url: candidate.url, latencyMs: nil, speedMBs: nil, ok: false)
-        }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6.0)
-        req.httpMethod = "GET"
-        req.setValue("bytes=0-262143", forHTTPHeaderField: "Range")
-        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        let metrics = ProbeMetricsDelegate()
-        let t0 = CFAbsoluteTimeGetCurrent()
-        do {
-            let (data, resp) = try await session.data(for: req, delegate: metrics)
-            let wallDt = max(0.02, CFAbsoluteTimeGetCurrent() - t0)
-            guard let http = resp as? HTTPURLResponse,
-                  data.count >= 4096,
-                  Self.isLikelyZipHeader(data) else {
-                return MirrorProbeResult(id: candidate.id, name: candidate.name, url: candidate.url, latencyMs: nil, speedMBs: nil, ok: false)
-            }
-            let ct = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
-            if ct.contains("text/html") {
-                return MirrorProbeResult(id: candidate.id, name: candidate.name, url: candidate.url, latencyMs: nil, speedMBs: nil, ok: false)
-            }
-
-            let supportsRange: Bool
-            let contentLength: Int64
-            if http.statusCode == 206 {
-                guard let total = Self.parseTotalBytes(fromContentRange: http.value(forHTTPHeaderField: "Content-Range")),
-                      total > 100_000 else {
-                    return MirrorProbeResult(id: candidate.id, name: candidate.name, url: candidate.url, latencyMs: nil, speedMBs: nil, ok: false)
-                }
-                supportsRange = true
-                contentLength = total
-            } else if http.statusCode == 200 {
-                let clHeader = http.value(forHTTPHeaderField: "Content-Length").flatMap { Int64($0) }
-                let total = clHeader ?? Int64(data.count)
-                guard total > 100_000 else {
-                    return MirrorProbeResult(id: candidate.id, name: candidate.name, url: candidate.url, latencyMs: nil, speedMBs: nil, ok: false)
-                }
-                supportsRange = false
-                contentLength = total
-            } else {
-                return MirrorProbeResult(id: candidate.id, name: candidate.name, url: candidate.url, latencyMs: nil, speedMBs: nil, ok: false)
-            }
-
-            let rawBody = metrics.bodyDuration
-            let bodyDuration: Double
-            if let rawBody, rawBody >= 0.005 {
-                bodyDuration = max(0.02, rawBody)
-            } else {
-                bodyDuration = wallDt
-            }
-            let speedMBps = (Double(data.count) / 1_048_576.0) / max(0.02, bodyDuration)
-            let ttfbMs = metrics.ttfbMs ?? max(1, Int((wallDt * 1000.0).rounded()))
-            return MirrorProbeResult(
-                id: candidate.id,
-                name: candidate.name,
-                url: candidate.url,
-                latencyMs: ttfbMs,
-                speedMBs: speedMBps,
-                ok: true,
-                supportsRange: supportsRange,
-                contentLength: contentLength
-            )
-        } catch {
-            return MirrorProbeResult(id: candidate.id, name: candidate.name, url: candidate.url, latencyMs: nil, speedMBs: nil, ok: false)
-        }
     }
 
     /// 严格吞吐排序：高速外部镜像（非 111.230.153.235 且 ≥ 0.15 MB/s）严格优先于源站，再按实测 MB/s 降序排列。
@@ -1568,546 +1116,213 @@ private final class TokenBox: @unchecked Sendable {
         }
     }
 
-    nonisolated private static func runConcurrent256KProbe(candidates: [IPAMirrorCandidate]) async -> [MirrorProbeResult] {
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 6.0
-        cfg.timeoutIntervalForResource = 7.0
-        cfg.waitsForConnectivity = false
-        cfg.httpMaximumConnectionsPerHost = 6
-        let probeSession = URLSession(configuration: cfg)
-        defer { probeSession.invalidateAndCancel() }
+    nonisolated static func ipaDigest(_ bytes: Data) -> String {
+        SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    }
 
-        var results: [MirrorProbeResult] = []
+    nonisolated private static func probeSingleMirror256K(_ candidate: IPAMirrorCandidate, network: IPAHTTP) async -> MirrorProbeResult {
+        let failed = MirrorProbeResult(id: candidate.id, name: candidate.name, url: candidate.url, latencyMs: nil, speedMBs: nil, ok: false)
+        let piece = IPAPiece(index: 0, start: 0, end: 262_143)
+        guard let url = URL(string: candidate.url),
+              let reply = try? await network.read(url: url, piece: piece, probe: true),
+              reply.data.starts(with: [0x50, 0x4b, 0x03, 0x04]) else { return failed }
+        let http = reply.response
+        let range = http.value(forHTTPHeaderField: "Content-Range")
+        let length = http.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init)
+        let supports = http.statusCode == 206
+        guard let total = supports ? parseTotalBytes(fromContentRange: range) : length, total > 0 else { return failed }
+        let actual = IPAPiece(index: 0, start: 0, end: min(total - 1, piece.end))
+        guard reply.data.count == actual.length else { return failed }
+        if supports && !IPARangeResponse.validate(status: http.statusCode, header: range, type: nil, encoding: nil,
+                                                 piece: actual, total: total, length: length) { return failed }
+        return MirrorProbeResult(id: candidate.id, name: candidate.name, url: candidate.url,
+                                 latencyMs: max(1, Int(reply.latency * 1_000)),
+                                 speedMBs: Double(reply.data.count) / 1_048_576 / reply.duration,
+                                 ok: true, supportsRange: supports, contentLength: total, strongETag: reply.strongETag)
+    }
+
+    nonisolated private static func runConcurrent256KProbe(candidates: [IPAMirrorCandidate], cellular: Bool) async -> [MirrorProbeResult] {
+        let network = IPAHTTP(cellular: cellular)
+        defer { network.finish() }
+        var results = [MirrorProbeResult]()
         await withTaskGroup(of: MirrorProbeResult.self) { group in
-            for c in candidates {
-                group.addTask {
-                    await Self.probeSingleMirror256K(c, session: probeSession)
-                }
+            for candidate in candidates.prefix(16) {
+                guard !Task.isCancelled else { break }
+                group.addTask { await probeSingleMirror256K(candidate, network: network) }
             }
-            for await res in group {
-                results.append(res)
-            }
+            for await result in group { results.append(result) }
         }
-        Self.sortProbeResults(&results)
+        sortProbeResults(&results)
         return results
     }
 
-    nonisolated private static func downloadSingleChunkFromPool(
-        _ chunk: ByteChunk,
-        pool: WeightedMirrorPool,
-        writer: ChunkFileWriter,
-        session: URLSession
-    ) async -> ChunkResult {
-        let maxAttempts = max(4, pool.totalCount * 2)
-        var tried = Set<String>()
-        for _ in 0..<maxAttempts {
-            if Task.isCancelled { return ChunkResult(chunk: chunk, bytes: 0, nodeName: "", ok: false) }
-            if tried.count >= pool.totalCount {
-                tried.removeAll()
-            }
-            guard let entry = pool.nextMirror(excluding: tried) else {
-                return ChunkResult(chunk: chunk, bytes: 0, nodeName: "", ok: false)
-            }
-            let mirror = entry.candidate
-            tried.insert(mirror.url)
-            guard let url = URL(string: mirror.url) else {
-                pool.reportFailure(url: mirror.url)
-                continue
-            }
-            let chunkTimeout: TimeInterval = (entry.isBackup || Self.isOriginFallbackURL(mirror.url)) ? 24.0 : 14.0
-            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: chunkTimeout)
-            req.httpMethod = "GET"
-            req.setValue("bytes=\(chunk.start)-\(chunk.end)", forHTTPHeaderField: "Range")
-            req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-            do {
-                let (data, resp) = try await session.data(for: req)
-                guard let http = resp as? HTTPURLResponse,
-                      http.statusCode == 206,
-                      Int64(data.count) == chunk.length else {
-                    pool.reportFailure(url: mirror.url)
-                    continue
-                }
-                let ct = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
-                if ct.contains("text/html") {
-                    pool.reportFailure(url: mirror.url)
-                    continue
-                }
-                if chunk.index == 0 && !Self.isLikelyZipHeader(data) {
-                    pool.reportFailure(url: mirror.url)
-                    continue
-                }
-                try writer.write(data, at: chunk.start)
-                pool.reportSuccess(url: mirror.url)
-                return ChunkResult(chunk: chunk, bytes: chunk.length, nodeName: mirror.name, ok: true)
-            } catch {
-                if Task.isCancelled { return ChunkResult(chunk: chunk, bytes: 0, nodeName: mirror.name, ok: false) }
-                pool.reportFailure(url: mirror.url)
-                try? await Task.sleep(nanoseconds: 120_000_000)
-            }
-        }
-        return ChunkResult(chunk: chunk, bytes: 0, nodeName: "", ok: false)
+    var allowCellularIPA: Bool {
+        get { UserDefaults.standard.object(forKey: "updates.ipa.cellular") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "updates.ipa.cellular") }
     }
 
-    func probeMirrors() async {
-        await probeDownloadMirrors()
+    // Store the user's release channel, never a transient endpoint chosen by failover.
+    private var ipaChannel: String {
+        let custom = (UserDefaults.standard.string(forKey: "platform.baseURL") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return custom.isEmpty ? "lieguoji-public" : custom
     }
+
+    func probeMirrors() async { await probeDownloadMirrors() }
 
     func probeDownloadMirrors() async {
-        guard !probingMirrors else { return }
+        guard !probingMirrors, !downloadingIPA else { return }
         probingMirrors = true
         defer { probingMirrors = false }
+        let current = updateInfo
+        let candidates = Self.buildMirrorCandidates(info: current, preferredURL: nil, priorResults: [], includeLatestFallback: false)
+        let found = await Self.runConcurrent256KProbe(candidates: candidates, cellular: allowCellularIPA)
+        guard !Task.isCancelled, current == updateInfo, !downloadingIPA else { return }
+        mirrorResults = found
+    }
 
-        let candidates = Self.buildMirrorCandidates(
-            info: updateInfo,
-            preferredURL: nil,
-            priorResults: [],
-            includeLatestFallback: false
-        )
-        let results = await Self.runConcurrent256KProbe(candidates: candidates)
-        self.mirrorResults = results
-        self.lastMirrorProbeAt = CFAbsoluteTimeGetCurrent()
+    private func applyIPA(_ value: IPATransfer.Status) {
+        ipaStatus = value
+        downloadDetail = value.message
+        downloadSpeedMBs = value.speed
+        activeDownloadNode = value.source
+        downloadProgress = value.total > 0 ? min(1, max(0, Double(value.committed) / Double(value.total))) : 0
+    }
+
+    private func observeIPA() {
+        for name in [Notification.Name.ipaStorageChanged, UIApplication.didBecomeActiveNotification,
+                     UIApplication.didEnterBackgroundNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(ipaNotification(_:)), name: name, object: nil)
+        }
+        refreshIPAStorage()
+    }
+
+    @objc private func ipaNotification(_ notification: Notification) {
+        if notification.name == UIApplication.didEnterBackgroundNotification {
+            pauseIPADownload(background: true)
+        } else {
+            refreshIPAStorage()
+        }
+    }
+
+    @objc func refreshIPAStorage() {
+        guard !downloadingIPA else { return }
+        let scan = UUID()
+        ipaScanID = scan
+        let info = updateInfo
+        Task { [weak self] in
+            let restored = await Task.detached(priority: .utility) {
+                let entries = IPAStore.list().sorted { $0.modified > $1.modified }
+                let selected = entries.first(where: { $0.build == info?.latestBuild && $0.version == info?.latestVersion })
+                    ?? entries.first(where: { $0.partial }) ?? entries.first
+                if let selected { return IPATransfer.restore(selected) }
+                return IPATransfer.Status(total: info?.ipaSizeBytes ?? 0, available: IPATransfer.space(IPAStore.directory))
+            }.value
+            guard let self, self.ipaScanID == scan, !self.downloadingIPA else { return }
+            self.applyIPA(restored)
+        }
+    }
+
+    private func receiveIPA(_ stage: IPATransfer.Status, id: UUID) {
+        guard ipaID == id, downloadingIPA, !pausingIPA, !ipaStatus.verifying || stage.verifying else { return }
+        applyIPA(stage)
+    }
+
+    private func probeForTransfer(_ candidates: [IPAMirrorCandidate], pinnedURL: String?, cellular: Bool, id: UUID) async throws -> [MirrorProbeResult] {
+        let results = await Self.runConcurrent256KProbe(candidates: candidates, cellular: cellular)
+        try Task.checkCancellation()
+        guard ipaID == id, !pausingIPA else { throw CancellationError() }
+        mirrorResults = results
+        guard let pinnedURL, let pinned = results.first(where: { $0.url == pinnedURL && $0.ok }) else { return results }
+        return [pinned] + results.filter { $0.url != pinnedURL }
     }
 
     func startIPADownload(preferredMirrorURL: String? = nil) {
-        guard !downloadingIPA else { return }
+        guard !downloadingIPA, downloadedIPAURL == nil, IPAStore.sharedURL == nil else { return }
+        guard let info = updateInfo, let digest = info.ipaSha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              IPAIdentity.validDigest(digest) else {
+            downloadDetail = IPATransferError.noManifest.localizedDescription
+            return
+        }
+        let version = info.latestVersion.hasPrefix("v") ? String(info.latestVersion.dropFirst()) : info.latestVersion
+        let filename = "lieguoji-\(version)-b\(info.latestBuild).ipa"
+        guard IPAStore.validName(filename) else {
+            downloadDetail = "无效的发布版本，请重新检查更新。"
+            return
+        }
+        let pinned = preferredMirrorURL ?? preferredMirrorIndex.flatMap { mirrorResults.indices.contains($0) ? mirrorResults[$0].url : nil }
+        let candidates = Self.buildMirrorCandidates(info: info, preferredURL: pinned, priorResults: [], includeLatestFallback: true)
+        let plan = IPATransfer.Plan(channel: ipaChannel, version: version, build: info.latestBuild,
+                                    size: info.ipaSizeBytes, sha256: digest, hashes: info.ipaChunkSha256?.map { $0.lowercased() },
+                                    destination: IPAStore.directory.appendingPathComponent(filename), cellular: allowCellularIPA)
+        let id = UUID()
+        ipaID = id
+        ipaScanID = nil
+        pausingIPA = false
         downloadingIPA = true
-        downloadProgress = 0
         downloadSpeedMBs = 0
-        activeDownloadNode = "正在 256KB 实测吞吐择优…"
-        downloadDetail = "正在并发探测各高速镜像真实吞吐（MB/s）与分块能力…"
-        downloadedIPAURL = nil
-
-        let explicitPinned = preferredMirrorURL?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let indexPinned: String? = {
-            guard let idx = preferredMirrorIndex,
-                  mirrorResults.indices.contains(idx),
-                  mirrorResults[idx].ok else { return nil }
-            return mirrorResults[idx].url
-        }()
-        let pinnedURL: String? = (explicitPinned?.isEmpty == false) ? explicitPinned : indexPinned
-
-        let infoSnapshot = updateInfo
-        let priorSnapshot = mirrorResults
-        let priorAge = CFAbsoluteTimeGetCurrent() - lastMirrorProbeAt
-        let candidates = Self.buildMirrorCandidates(
-            info: infoSnapshot,
-            preferredURL: pinnedURL,
-            priorResults: priorSnapshot,
-            includeLatestFallback: true
-        )
-        let ver = infoSnapshot?.latestVersion ?? Self.currentVersionString
-        let build = infoSnapshot?.latestBuild ?? Self.currentBuildNumber
-        let fallbackSizeMB = infoSnapshot?.ipaSizeMB ?? 44.5
-        let expectedSha256 = infoSnapshot?.ipaSha256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filename = "lieguoji-\(ver)-b\(build).ipa"
-        let updatesDir = IPAStore.directory
-        guard IPAStore.validName(filename), IPAStore.sharedURL == nil else {
-            downloadingIPA = false
-            downloadDetail = IPAStore.sharedURL == nil ? "更新版本信息无效，请重新检查更新。" : "请先完成当前分享。"
-            return
-        }
-        let dest = updatesDir.appendingPathComponent(filename)
-        let partDest = dest.appendingPathExtension("part")
-        do {
-            try FileManager.default.createDirectory(at: updatesDir, withIntermediateDirectories: true)
-            let capacity = try updatesDir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            let reported = infoSnapshot?.ipaSizeBytes.map(Double.init) ?? (fallbackSizeMB * 1_048_576)
-            guard reported > 0, reported.isFinite,
-                  let available = capacity.volumeAvailableCapacityForImportantUsage,
-                  Double(available) >= reported + 1_048_576 else {
-                downloadingIPA = false
-                downloadDetail = "请检查可用空间，或前往储存管理清理旧安装包后重试。"
-                return
-            }
-        } catch {
-            downloadingIPA = false
-            downloadDetail = "无法准备更新目录，请检查可用空间后重试。"
-            return
-        }
-
-        let dlTask = Task { [weak self] in
+        downloadDetail = "正在核对本地安装包和可用空间…"
+        let task = Task { [weak self] in
             guard let self else { return }
-
-            // 若 45 秒内已有完整的 256 KB 吞吐测速结果且包含目标节点，直接复用免等待；否则立即并发实测 256 KB 吞吐
-            let hasFreshProbes: Bool = {
-                guard priorAge < 45.0,
-                      priorSnapshot.contains(where: { $0.ok && $0.supportsRange && $0.contentLength > 100_000 }) else {
-                    return false
-                }
-                if let pinnedURL, !priorSnapshot.contains(where: { $0.url == pinnedURL && $0.ok && $0.contentLength > 100_000 }) {
-                    return false
-                }
-                return true
-            }()
-
-            let probedResults: [MirrorProbeResult]
-            if hasFreshProbes {
-                var sorted = priorSnapshot
-                Self.sortProbeResults(&sorted)
-                probedResults = sorted
-            } else {
-                let fresh = await Self.runConcurrent256KProbe(candidates: candidates)
-                if !Task.isCancelled {
-                    self.mirrorResults = fresh
-                    self.lastMirrorProbeAt = CFAbsoluteTimeGetCurrent()
-                }
-                probedResults = fresh
+            do {
+                let url = try await IPATransfer.run(plan, probe: { [weak self] in
+                    guard let self else { throw CancellationError() }
+                    return try await self.probeForTransfer(candidates, pinnedURL: pinned, cellular: plan.cellular, id: id)
+                }, notify: { [weak self] stage in await self?.receiveIPA(stage, id: id) })
+                guard self.ipaID == id else { return }
+                let size = IPADownloadJournal.regularSize(url) ?? plan.size ?? 0
+                var ready = IPATransfer.Status(file: url, total: size, committed: size, ready: true)
+                ready.message = "已通过校验。请分享到签名工具完成安装，可随时再次分享。"
+                self.applyIPA(ready)
+                if self.updateInfo?.ipaSha256?.lowercased() == plan.sha256,
+                   self.updateInfo?.latestBuild == plan.build, self.ipaChannel == plan.channel, !self.pausingIPA {
+                    self.downloadedIPAURL = url
+                    GameFeel.shared.notify(.success)
+                } else { self.downloadDetail = IPATransferError.changed.localizedDescription }
+            } catch {
+                guard self.ipaID == id else { return }
+                // No overlapping writer while the latest on-disk bitmap is being rechecked.
+                let restored = await Task.detached(priority: .utility) {
+                    let entries = IPAStore.list()
+                    return entries.first(where: { $0.url == plan.destination.appendingPathExtension("part") || $0.url == plan.destination })
+                        .map(IPATransfer.restore)
+                }.value
+                var status = restored ?? IPATransfer.Status(total: plan.size ?? 0, available: self.ipaStatus.available)
+                if self.pausingIPA || Task.isCancelled {
+                    status.message = restored == nil ? "已停止，尚无可保留的分片。" : "已暂停，点继续恢复下载。"
+                } else if let transfer = error as? IPATransferError {
+                    status.message = transfer.localizedDescription
+                    if transfer == .corrupt || transfer == .incompatible { status.ready = false }
+                } else if (error as NSError).domain == NSCocoaErrorDomain {
+                    status.message = IPATransferError.disk.localizedDescription
+                } else { status.message = IPATransferError.noSource.localizedDescription }
+                self.applyIPA(status)
             }
-
-            if Task.isCancelled {
-                self.downloadingIPA = false
-                self.downloadSpeedMBs = 0
-                return
-            }
-
-            var healthy = probedResults.filter(\.ok)
-            if let pinnedURL, let pinIdx = healthy.firstIndex(where: { $0.url == pinnedURL }), pinIdx > 0 {
-                let pinnedItem = healthy.remove(at: pinIdx)
-                healthy.insert(pinnedItem, at: 0)
-            }
-
-            guard let winner = healthy.first(where: { $0.supportsRange && $0.contentLength > 2 * 1024 * 1024 }) ?? healthy.first else {
-                self.downloadingIPA = false
-                self.activeDownloadNode = ""
-                self.downloadSpeedMBs = 0
-                self.downloadDetail = "未找到可用的满速直链，请点击「浏览器下载」或稍后重试"
-                GameFeel.shared.notify(.error)
-                return
-            }
-
-            let chunkBytes: Int64 = 2 * 1024 * 1024
-            if winner.supportsRange && winner.contentLength > chunkBytes {
-                let totalBytes = winner.contentLength
-                let compatible = healthy.filter { $0.supportsRange && $0.contentLength == totalBytes }
-
-                // 精选 Top 3 最快高速外部镜像并行拉取；其余可用镜像与源站作为热备故障切换池
-                let fastExternal = compatible.filter { !Self.isOriginFallbackURL($0.url) && $0.speedMBps >= 0.15 }
-                let slowOrOrigin = compatible.filter { Self.isOriginFallbackURL($0.url) || $0.speedMBps < 0.15 }
-
-                var primaryProbes: [MirrorProbeResult] = []
-                var backupProbes: [MirrorProbeResult] = []
-
-                if !fastExternal.isEmpty {
-                    if let pinnedURL,
-                       let pinnedSlow = slowOrOrigin.first(where: { $0.url == pinnedURL }) {
-                        primaryProbes.append(pinnedSlow)
-                        primaryProbes.append(contentsOf: fastExternal.prefix(2))
-                        backupProbes.append(contentsOf: fastExternal.dropFirst(2))
-                        backupProbes.append(contentsOf: slowOrOrigin.filter { $0.url != pinnedURL })
-                    } else {
-                        primaryProbes = Array(fastExternal.prefix(3))
-                        backupProbes.append(contentsOf: fastExternal.dropFirst(3))
-                        backupProbes.append(contentsOf: slowOrOrigin)
-                    }
-                } else {
-                    primaryProbes = Array(compatible.prefix(3))
-                    backupProbes = Array(compatible.dropFirst(3))
-                }
-                if primaryProbes.isEmpty {
-                    primaryProbes = [winner]
-                }
-
-                let primaryTuples: [(IPAMirrorCandidate, Double)] = primaryProbes.map {
-                    (IPAMirrorCandidate(id: $0.id, name: $0.name, url: $0.url), $0.speedMBps)
-                }
-                let backupTuples: [(IPAMirrorCandidate, Double)] = backupProbes.map {
-                    (IPAMirrorCandidate(id: $0.id, name: $0.name, url: $0.url), $0.speedMBps)
-                }
-                let pool = WeightedMirrorPool(primary: primaryTuples, backups: backupTuples, pinnedFirst: pinnedURL != nil)
-
-                let dlCfg = URLSessionConfiguration.ephemeral
-                dlCfg.httpMaximumConnectionsPerHost = 12
-                // v17.1.1：收紧单分片超时（12s 无字节 / 28s 单块上限，原 300s 会导致末块被慢节点拖住卡死在 99% 长达 5 分钟！）
-                dlCfg.timeoutIntervalForRequest = 12
-                dlCfg.timeoutIntervalForResource = 28
-                dlCfg.waitsForConnectivity = false
-                let dlSession = URLSession(configuration: dlCfg)
-                self.lifecycleBox.replaceIPASession(dlSession)
-                defer {
-                    self.lifecycleBox.clearIPASession(ifMatches: dlSession)
-                }
-
-                let fallbackList = healthy.map { IPAMirrorCandidate(id: $0.id, name: $0.name, url: $0.url) }
-                let writer: ChunkFileWriter
-                do {
-                    writer = try ChunkFileWriter(fileURL: partDest, totalSize: totalBytes)
-                } catch {
-                    self.startSingleStreamIPADownload(
-                        candidates: fallbackList,
-                        index: 0,
-                        dest: dest,
-                        fallbackSizeMB: fallbackSizeMB,
-                        expectedSha256: expectedSha256
-                    )
-                    return
-                }
-                defer { writer.close() }
-
-                var chunks: [ByteChunk] = []
-                var offset: Int64 = 0
-                var idx = 0
-                while offset < totalBytes {
-                    let end = min(totalBytes - 1, offset + chunkBytes - 1)
-                    chunks.append(ByteChunk(index: idx, start: offset, end: end))
-                    offset = end + 1
-                    idx += 1
-                }
-
-                let workQueue = ChunkWorkQueue(chunks)
-                let totalMB = Double(totalBytes) / 1_048_576.0
-                let initialLabel = pool.routeSummaryLabel()
-                self.activeDownloadNode = initialLabel
-                self.downloadDetail = String(format: "%@ · 0.0 / %.1f MB", initialLabel, totalMB)
-
-                let startTime = CFAbsoluteTimeGetCurrent()
-                var bytesDone: Int64 = 0
-                var failedChunks = 0
-                var chunkRetries: [Int: Int] = [:]
-                let workerCount = min(8, chunks.count)
-                var samples: [(Double, Int64)] = [(startTime, 0)]
-
-                await withTaskGroup(of: ChunkResult.self) { group in
-                    for _ in 0..<workerCount {
-                        if let ch = workQueue.popNext() {
-                            group.addTask {
-                                await Self.downloadSingleChunkFromPool(ch, pool: pool, writer: writer, session: dlSession)
-                            }
-                        }
-                    }
-                    for await res in group {
-                        if res.ok {
-                            bytesDone += res.bytes
-                            let now = CFAbsoluteTimeGetCurrent()
-                            samples.append((now, bytesDone))
-                            while samples.count > 2 && (now - samples[0].0) > 3.0 {
-                                samples.removeFirst()
-                            }
-                            let avgMBs = (Double(bytesDone) / 1_048_576.0) / max(0.12, now - startTime)
-                            let windowDt = now - samples[0].0
-                            let instMBs = windowDt >= 0.30
-                                ? (Double(bytesDone - samples[0].1) / 1_048_576.0) / windowDt
-                                : avgMBs
-                            let smoothMBs = self.downloadSpeedMBs > 0.01
-                                ? (self.downloadSpeedMBs * 0.4 + instMBs * 0.6)
-                                : instMBs
-
-                            let routeLabel = pool.routeSummaryLabel()
-                            self.activeDownloadNode = routeLabel
-                            let safeTotalBytes = max(1, totalBytes)
-                            let safeProgress = Double(bytesDone) / Double(safeTotalBytes)
-                            self.downloadSpeedMBs = smoothMBs.isFinite ? max(0, smoothMBs) : 0
-                            self.downloadProgress = safeProgress.isFinite ? min(0.99, max(0, safeProgress)) : 0
-                            if bytesDone >= totalBytes {
-                                self.downloadDetail = "分片已全部拉齐，正在校验安装包完整性…"
-                            } else if safeProgress >= 0.96 {
-                                self.downloadDetail = String(
-                                    format: "%@ · 正在收尾最后分片（%.1f / %.1f MB）",
-                                    routeLabel,
-                                    Double(bytesDone) / 1_048_576.0,
-                                    totalMB
-                                )
-                            } else {
-                                self.downloadDetail = String(
-                                    format: "%@ · %.1f / %.1f MB · %.1f MB/s",
-                                    routeLabel,
-                                    Double(bytesDone) / 1_048_576.0,
-                                    totalMB,
-                                    smoothMBs
-                                )
-                            }
-                        } else {
-                            // v10.1.0 单块失败自动回队列跨镜像重试（最多 2 轮额外机会），绝不因单块网络抖动直接废弃已下完的 90% 数据！
-                            let used = chunkRetries[res.chunk.index] ?? 0
-                            if used < 2 && !Task.isCancelled {
-                                chunkRetries[res.chunk.index] = used + 1
-                                workQueue.requeue(res.chunk)
-                            } else {
-                                failedChunks += 1
-                                group.cancelAll()
-                            }
-                        }
-                        if failedChunks == 0 && !Task.isCancelled, let nextChunk = workQueue.popNext() {
-                            group.addTask {
-                                await Self.downloadSingleChunkFromPool(nextChunk, pool: pool, writer: writer, session: dlSession)
-                            }
-                        }
-                    }
-                }
-
-                writer.close()
-
-                if Task.isCancelled {
-                    try? FileManager.default.removeItem(at: partDest)
-                    self.downloadingIPA = false
-                    self.downloadSpeedMBs = 0
-                    return
-                }
-
-                if failedChunks == 0 && bytesDone == totalBytes {
-                    do {
-                        let fm = FileManager.default
-                        let attrs = try fm.attributesOfItem(atPath: partDest.path)
-                        let diskSize = (attrs[.size] as? NSNumber)?.int64Value ?? 0
-                        guard diskSize == totalBytes else {
-                            throw NSError(domain: "OnlinePlatform.Download", code: 3, userInfo: [NSLocalizedDescriptionKey: "安装包校验体积不一致"])
-                        }
-                        if let expectedSha256, !expectedSha256.isEmpty {
-                            self.downloadDetail = "正在校验安装包 SHA256 完整性…"
-                            let actualSha = await Task.detached(priority: .userInitiated) {
-                                Self.sha256OfFile(at: partDest)
-                            }.value
-                            if actualSha != expectedSha256 {
-                                // 若加速镜像存在旧缓存导致哈希不一致，自动转单流直连 GitHub 官方源重下，绝不卡死在 99%！
-                                try? fm.removeItem(at: partDest)
-                                let directFirst = fallbackList.sorted { a, b in
-                                    let ga = a.url.contains("github.com/") && !a.url.contains("gh-proxy") && !a.url.contains("ghfast")
-                                    let gb = b.url.contains("github.com/") && !b.url.contains("gh-proxy") && !b.url.contains("ghfast")
-                                    return ga && !gb
-                                }
-                                self.downloadProgress = 0
-                                self.downloadDetail = "镜像校验不一致，正自动切换官方直链重下…"
-                                self.startSingleStreamIPADownload(
-                                    candidates: directFirst,
-                                    index: 0,
-                                    dest: dest,
-                                    fallbackSizeMB: fallbackSizeMB,
-                                    expectedSha256: expectedSha256
-                                )
-                                return
-                            }
-                        }
-                        if fm.fileExists(atPath: dest.path) {
-                            try fm.removeItem(at: dest)
-                        }
-                        try fm.moveItem(at: partDest, to: dest)
-                        self.downloadingIPA = false
-                        self.downloadProgress = 1.0
-                        self.downloadDetail = String(format: "安装包已就绪（%.1f MB），请选择巨魔 / AltStore / SideStore 安装", totalMB)
-                        IPAStore.register(dest, sha256: expectedSha256)
-                        self.downloadedIPAURL = dest
-                        GameFeel.shared.notify(.success)
-                        return
-                    } catch {
-                        try? FileManager.default.removeItem(at: partDest)
-                        self.downloadingIPA = false
-                        self.downloadSpeedMBs = 0
-                        self.downloadDetail = "保存安装包失败：\(error.localizedDescription)"
-                        GameFeel.shared.notify(.error)
-                        return
-                    }
-                }
-
-                try? FileManager.default.removeItem(at: partDest)
-                self.startSingleStreamIPADownload(
-                    candidates: fallbackList,
-                    index: 0,
-                    dest: dest,
-                    fallbackSizeMB: fallbackSizeMB,
-                    expectedSha256: expectedSha256
-                )
-            } else {
-                let fallbackList = healthy.map { IPAMirrorCandidate(id: $0.id, name: $0.name, url: $0.url) }
-                self.startSingleStreamIPADownload(
-                    candidates: fallbackList,
-                    index: 0,
-                    dest: dest,
-                    fallbackSizeMB: fallbackSizeMB,
-                    expectedSha256: expectedSha256
-                )
-            }
+            self.ipaID = nil
+            self.pausingIPA = false
+            self.downloadingIPA = false
         }
-        lifecycleBox.replaceIPATask(dlTask)
+        lifecycleBox.replaceIPATask(task)
     }
 
-    private func startSingleStreamIPADownload(
-        candidates: [IPAMirrorCandidate],
-        index: Int,
-        dest: URL,
-        fallbackSizeMB: Double,
-        expectedSha256: String?
-    ) {
-        lifecycleBox.clearSingleDownload(ifMatches: nil)
-
-        guard candidates.indices.contains(index) else {
-            downloadingIPA = false
-            downloadSpeedMBs = 0
-            downloadDetail = "全部镜像下载均失败，请点击「浏览器下载」或稍后重试"
-            GameFeel.shared.notify(.error)
-            return
-        }
-        let candidate = candidates[index]
-        guard let url = URL(string: candidate.url) else {
-            startSingleStreamIPADownload(candidates: candidates, index: index + 1, dest: dest, fallbackSizeMB: fallbackSizeMB, expectedSha256: expectedSha256)
-            return
-        }
-        activeDownloadNode = candidate.name
-        downloadDetail = "正在从「\(candidate.name)」高速下载…"
-        let nodeName = candidate.name
-
-        let delegate = IPADownloadDelegate(
-            destination: dest,
-            expectedSha256: expectedSha256,
-            onProgress: { [weak self] frac, got, total, speedMBs in
-                Task { @MainActor in
-                    guard let self else { return }
-                    self.downloadProgress = frac
-                    self.downloadSpeedMBs = speedMBs
-                    let gotMB = Double(got) / 1_048_576.0
-                    let totMB = total > 0 ? Double(total) / 1_048_576.0 : fallbackSizeMB
-                    self.downloadDetail = String(format: "%@ · %.1f / %.1f MB · %.1f MB/s", nodeName, gotMB, totMB, speedMBs)
-                }
-            },
-            onFinish: { [weak self] result in
-                Task { @MainActor in
-                    guard let self else { return }
-                    self.lifecycleBox.clearSingleDownload(ifMatches: nil)
-                    switch result {
-                    case .success(let fileURL):
-                        self.downloadingIPA = false
-                        self.downloadProgress = 1.0
-                        self.downloadDetail = "安装包已就绪，请选择巨魔 / AltStore / SideStore 安装"
-                        IPAStore.register(fileURL, sha256: expectedSha256)
-                        self.downloadedIPAURL = fileURL
-                        GameFeel.shared.notify(.success)
-                    case .failure(let err):
-                        self.downloadSpeedMBs = 0
-                        if (err as? URLError)?.code == .cancelled {
-                            self.downloadingIPA = false
-                            self.downloadDetail = "已取消下载"
-                        } else if index + 1 < candidates.count {
-                            self.downloadDetail = "「\(nodeName)」失败，自动切换下一加速节点…"
-                            self.startSingleStreamIPADownload(
-                                candidates: candidates,
-                                index: index + 1,
-                                dest: dest,
-                                fallbackSizeMB: fallbackSizeMB,
-                                expectedSha256: expectedSha256
-                            )
-                        } else {
-                            self.downloadingIPA = false
-                            self.downloadDetail = "下载中止：\(err.localizedDescription)"
-                            GameFeel.shared.notify(.error)
-                        }
-                    }
-                }
-            }
-        )
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 25
-        cfg.timeoutIntervalForResource = 300
-        cfg.waitsForConnectivity = false
-        let s = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
-        let task = s.downloadTask(with: url)
-        lifecycleBox.replaceSingleDownload(session: s, task: task)
-        task.resume()
-    }
-
-    func cancelIPADownload() {
-        lifecycleBox.cancelDownloads()
-        downloadingIPA = false
+    func pauseIPADownload(background: Bool = false) {
+        guard downloadingIPA, !pausingIPA, !ipaStatus.verifying else { return }
+        pausingIPA = true
         downloadSpeedMBs = 0
-        downloadDetail = "已取消下载"
+        downloadDetail = background ? "进入后台，正在保存进度…" : "正在暂停，等待分片写入完成…"
+        lifecycleBox.replaceIPATask(nil)
     }
+
+    func discardIPA(_ selected: IPAStore.Entry) {
+        guard !downloadingIPA else { return }
+        do {
+            guard let item = IPAStore.list().first(where: { $0.id == selected.id }),
+                  item.modified == selected.modified, item.bytes == selected.bytes else { throw IPATransferError.changed }
+            try IPAStore.discard(item.url)
+            applyIPA(IPATransfer.Status(message: "已删除本次下载，存档和作品均保留。"))
+        } catch { downloadDetail = "文件已变化或正在分享，无法删除。请稍后再试。" }
+    }
+
 
     // MARK: - 御前司礼监 · 管理员中枢接口（服务端严格校验 ethanhui 管理员令牌）
 

@@ -501,11 +501,8 @@ struct CloudUpdateSheet: View {
                         versionHeroCard(info)
                             .padding(.horizontal, Theme.Layout.pageInset)
 
-                        // 实时多源并发下载仪表卡
-                        if platform.downloadingIPA || !platform.downloadDetail.isEmpty {
-                            downloadTelemetryCard(info)
-                                .padding(.horizontal, Theme.Layout.pageInset)
-                        }
+                        IPATransferCard(platform: platform, preferredMirrorURL: selectedMirrorURL)
+                            .padding(.horizontal, Theme.Layout.pageInset)
 
                         // 多节点实时测速与一键切换矩阵
                         VStack(alignment: .leading, spacing: 10) {
@@ -597,18 +594,6 @@ struct CloudUpdateSheet: View {
                         }
 
                         VStack(spacing: 10) {
-                            SealButton(
-                                title: platform.downloadingIPA
-                                    ? (platform.downloadSpeedMBs > 0.05
-                                       ? String(format: "满速下载中（%d%% · %.1f MB/s）", Int(platform.downloadProgress * 100), platform.downloadSpeedMBs)
-                                       : "正在连接极速节点…")
-                                    : "立即满速下载新版安装包",
-                                busy: platform.downloadingIPA,
-                                disabled: platform.downloadingIPA
-                            ) {
-                                platform.startIPADownload(preferredMirrorURL: selectedMirrorURL)
-                            }
-
                             HStack(spacing: 10) {
                                 if let web = info.preferredExternalURL {
                                     EditorialTactileButton(title: "浏览器下载", icon: .globe, compact: true, fullWidth: true) { openURL(web) }
@@ -649,9 +634,6 @@ struct CloudUpdateSheet: View {
                 .scrollIndicators(.hidden)
                 .background(MemorialPaper().ignoresSafeArea())
                 .task {
-                    if platform.mirrorResults.isEmpty && !platform.probingMirrors {
-                        await platform.probeDownloadMirrors()
-                    }
                     syncDefaultSelectedMirror()
                 }
                 .task(id: copySerial) {
@@ -676,6 +658,9 @@ struct CloudUpdateSheet: View {
                         subtitle: "v\(OnlinePlatform.currentVersionString)（构建 \(OnlinePlatform.currentBuildNumber)）",
                         seal: "更"
                     )
+                    if platform.ipaStatus.file != nil || platform.downloadingIPA {
+                        IPATransferCard(platform: platform).padding(.horizontal, Theme.Layout.pageInset)
+                    }
                     Text(platform.checkingUpdate ? "正在连接云端行宫同步版本信息…" : "尚未获取到最新版本信息，点击下方按钮立即检测并测速。")
                         .font(Theme.body)
                         .foregroundStyle(Theme.ink2)
@@ -772,67 +757,6 @@ struct CloudUpdateSheet: View {
                 .strokeBorder(Theme.seal.opacity(0.18), lineWidth: 0.5)
                 .padding(2.5)
                 .allowsHitTesting(false)
-        )
-    }
-
-    private func downloadTelemetryCard(_ info: AppUpdateInfo) -> some View {
-        let downloadedMB = max(0.0, min(info.ipaSizeMB, info.ipaSizeMB * platform.downloadProgress))
-        let pct = Int((min(1.0, max(0.0, platform.downloadProgress)) * 100.0).rounded())
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if platform.downloadingIPA && platform.downloadSpeedMBs > 0.01 {
-                    Text(String(format: "%.1f MB/s", platform.downloadSpeedMBs))
-                        .font(Theme.serif(20))
-                        .foregroundStyle(Theme.seal)
-                        .monospacedDigit()
-                } else {
-                    Text(platform.downloadProgress >= 1 ? "下载就绪" : "\(pct)%")
-                        .font(Theme.serif(18))
-                        .foregroundStyle(platform.downloadProgress >= 1 ? Theme.jade : Theme.ink)
-                        .monospacedDigit()
-                }
-                Text(String(format: "%.1f / %.1f MB · %d%%", downloadedMB, info.ipaSizeMB, pct))
-                    .font(Theme.caption)
-                    .foregroundStyle(Theme.ink2)
-                    .monospacedDigit()
-                Spacer(minLength: 4)
-                if platform.downloadingIPA {
-                    Button {
-                        GameFeel.shared.tap()
-                        platform.cancelIPADownload()
-                    } label: {
-                        Text("取消")
-                            .font(Theme.caption)
-                            .foregroundStyle(Theme.seal)
-                            .padding(.horizontal, 9).padding(.vertical, 3.5)
-                            .background(Theme.seal.opacity(0.08), in: Capsule())
-                    }
-                    .buttonStyle(.giltRow)
-                }
-            }
-
-            SongProgressRibbon(progress: platform.downloadProgress)
-
-            HStack(spacing: 6) {
-                if !platform.activeDownloadNode.isEmpty {
-                    Text(platform.activeDownloadNode)
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.jade)
-                        .padding(.horizontal, 7).padding(.vertical, 2)
-                        .background(Theme.jade.opacity(0.09), in: Capsule())
-                }
-                Text(platform.downloadDetail)
-                    .font(Theme.caption)
-                    .foregroundStyle(Theme.ink2)
-                    .monospacedDigit()
-                    .lineLimit(2)
-            }
-        }
-        .padding(13)
-        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                .strokeBorder(platform.downloadingIPA ? Theme.seal.opacity(0.35) : Theme.hairline, lineWidth: 0.75)
         )
     }
 
@@ -969,5 +893,125 @@ struct CloudUpdateSheet: View {
     private struct DownloadedIPAItem: Identifiable {
         let url: URL
         var id: URL { url }
+    }
+}
+
+/// Both entry points observe one download, including when the other sheet is closed.
+struct IPATransferCard: View {
+    @ObservedObject var platform: OnlinePlatform
+    var preferredMirrorURL: String? = nil
+    var onOpenDetails: (() -> Void)? = nil
+    @AppStorage("updates.ipa.cellular") private var cellular = true
+    @State private var deleting: IPAStore.Entry?
+    @State private var storage = false
+
+    private var status: IPATransfer.Status { platform.ipaStatus }
+    private var local: (String, Int, Bool)? {
+        status.file.flatMap { IPAStore.identity($0.lastPathComponent) }
+    }
+    private var sameBuild: Bool {
+        guard let local, let update = platform.updateInfo else { return false }
+        return local.1 == update.latestBuild && (local.0 == update.latestVersion || "v\(local.0)" == update.latestVersion)
+    }
+    private var label: String {
+        if platform.updateInfo == nil { return "联网检查更新" }
+        if !sameBuild { return local == nil ? "下载安装包" : "获取新版，保留旧包" }
+        if status.ready { return "校验并重新分享" }
+        return status.canResume ? "继续下载" : "重新核对安装包"
+    }
+    private func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
+    private var counter: String {
+        let remaining = max(0, status.total - status.committed)
+        var summary = "已核对 \(size(status.committed)) / \(size(status.total))"
+        if platform.downloadingIPA && platform.downloadSpeedMBs >= 0.05 {
+            summary += String(format: " · %.1f MB/s", platform.downloadSpeedMBs)
+            let seconds = Int(Double(remaining) / 1_048_576 / platform.downloadSpeedMBs)
+            if seconds > 0 { summary += seconds < 60 ? " · 约 \(seconds) 秒" : " · 约 \((seconds + 59) / 60) 分钟" }
+        } else if remaining > 0 { summary += " · 剩余 \(size(remaining))" }
+        return summary
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let local {
+                Text("v\(local.0) · 构建 \(local.1) · \(local.2 ? "下载分片" : "安装包")")
+                    .font(Theme.body).foregroundStyle(Theme.ink)
+            }
+            if status.total > 0 {
+                if !status.ready {
+                    SongProgressRibbon(progress: platform.downloadProgress)
+                    Text(counter).font(Theme.caption).monospacedDigit()
+                } else {
+                    Text("本地安装包 · \(size(status.total))").font(Theme.caption)
+                }
+            }
+            if let free = status.available {
+                Text("可用空间 \(size(free))").font(Theme.caption).foregroundStyle(Theme.ink2)
+            }
+            if !platform.downloadDetail.isEmpty {
+                Text(platform.downloadDetail)
+                    .font(Theme.caption).foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !platform.downloadingIPA, let expiry = status.expiry {
+                Text("保留至 \(expiry.formatted(date: .abbreviated, time: .shortened))，系统可能提前回收。")
+                    .font(Theme.caption).foregroundStyle(Theme.ink2)
+            }
+            if platform.downloadingIPA {
+                if !status.verifying {
+                    Button(platform.pausingIPA ? "正在暂停…" : "暂停下载") { platform.pauseIPADownload() }
+                        .buttonStyle(.giltStandard).disabled(platform.pausingIPA)
+                }
+                if !platform.activeDownloadNode.isEmpty {
+                    Text(platform.activeDownloadNode).font(Theme.caption).foregroundStyle(Theme.ink2)
+                }
+            } else {
+                Toggle("允许用蜂窝网络下载", isOn: $cellular)
+                    .font(Theme.caption).tint(Theme.jade).disabled(platform.probingMirrors)
+                SealButton(title: label, disabled: platform.probingMirrors) {
+                    if platform.updateInfo == nil {
+                        Task { _ = await platform.bootstrap(manual: true, autoPrompt: false) }
+                    } else {
+                        platform.startIPADownload(preferredMirrorURL: preferredMirrorURL)
+                        onOpenDetails?()
+                    }
+                }
+                if let info = platform.updateInfo,
+                   !IPAIdentity.validDigest(info.ipaSha256?.lowercased() ?? "") {
+                    Text("缺少可校验的摘要。可重新检查版本或用浏览器下载。")
+                        .font(Theme.caption).foregroundStyle(Theme.seal)
+                    Button("重新检查版本") {
+                        Task { _ = await platform.bootstrap(manual: true, autoPrompt: false) }
+                    }.buttonStyle(.giltSubtle).disabled(platform.checkingUpdate)
+                }
+            }
+            HStack {
+                Button("安装包管理") { storage = true }.buttonStyle(.giltSubtle)
+                Spacer()
+                if let file = status.file, !platform.downloadingIPA {
+                    Button(local?.2 == true ? "放弃下载" : "删除安装包") {
+                        deleting = IPAStore.list().first { $0.url == file }
+                        if deleting == nil { platform.refreshIPAStorage() }
+                    }.buttonStyle(.giltSubtle).foregroundStyle(Theme.seal)
+                }
+            }
+        }
+        .padding(14)
+        .background(Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl).strokeBorder(Theme.hairline, lineWidth: 0.75))
+        .sheet(isPresented: $storage) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Button("返回更新") { storage = false }.buttonStyle(.giltSubtle)
+                    IPAStorageControls { platform.refreshIPAStorage() }
+                }.padding(Theme.Layout.pageInset)
+            }.background(MemorialPaper().ignoresSafeArea())
+        }
+        .alert("确认删除这份下载？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { entry in
+            Button("保留", role: .cancel) {}
+            Button("确认删除", role: .destructive) { platform.discardIPA(entry) }
+        } message: { entry in
+            Text("v\(entry.version) · 构建 \(entry.build) · \(entry.partial ? "下载分片" : "安装包") · 可释放 \(size(entry.allocated))。删除后需重新下载，存档和作品会保留。")
+        }
     }
 }

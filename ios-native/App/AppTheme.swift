@@ -3,32 +3,32 @@ import UIKit
 import CoreText
 import LieguojiCore
 
-/// Brass Fretlight「曜金玄案」全站外观方案（严格基于根目录 `DESIGN.md` 与 `GiltTokens` 唯一真相源）：
-/// - `obsidian`：「曜金玄案」（默认暗夜，暖黑 `#0B0A08` / 炭卡 `#151311` / 炭金细线 `#2D2924` / 琥珀亮金 `#F2B03D` / 暖象牙字 `#F5F0E7`）；
-/// - `vellum`：「暖宣古卷」（柔和浅色，暖羊皮 `#F6F1E8` / 素白卡 `#FFFFFF` / 暖灰细线 `#DDD5C7` / 鎏金 `#E09A1F`）；
-/// - `system`：随系统浅色/深色自动切换。
-/// 注：保留 `vellum` / `obsidian` / `system` 原始键值，兼容既有玩家偏好存档。
+/// Saved appearance keys are stable across upgrades. The map style and simulation remain independent.
 enum AppAppearanceMode: String, CaseIterable, Identifiable {
     static let storageKey = "ui.appearance.mode"
     private static let brassMigrationKey = "ui.appearance.brass_v1_migrated"
     case obsidian = "obsidian"
     case vellum = "vellum"
+    case atlas = "atlas"
     case system = "system"
 
-    /// 首次升级到 Brass Fretlight 时，将旧版默认素白外观一次性平滑迁移至全新深色曜金玄案（玩家之后仍可在设置里随时切回暖宣浅色）。
+    /// 保留玩家已经选过的外观。只有全新安装才默认使用烟墨金。
     static func migrateDefaultIfNeeded() {
         let defaults = UserDefaults.standard
         guard !defaults.bool(forKey: brassMigrationKey) else { return }
         defaults.set(true, forKey: brassMigrationKey)
-        defaults.set(AppAppearanceMode.obsidian.rawValue, forKey: storageKey)
+        if defaults.object(forKey: storageKey) == nil {
+            defaults.set(AppAppearanceMode.obsidian.rawValue, forKey: storageKey)
+        }
     }
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .obsidian: return "曜金玄案"
-        case .vellum: return "暖宣古卷"
+        case .obsidian: return "烟墨金"
+        case .vellum: return "白纸金线"
+        case .atlas: return "青碧舆图"
         case .system: return "跟随系统"
         }
     }
@@ -37,6 +37,7 @@ enum AppAppearanceMode: String, CaseIterable, Identifiable {
         switch self {
         case .obsidian: return "暖黑琥珀 · 曜金主调"
         case .vellum: return "暖宣羊皮 · 日间明调"
+        case .atlas: return "淡青纸面 · 碧色标记"
         case .system: return "自动适配系统昼夜"
         }
     }
@@ -44,7 +45,7 @@ enum AppAppearanceMode: String, CaseIterable, Identifiable {
     var colorScheme: ColorScheme? {
         switch self {
         case .obsidian: return .dark
-        case .vellum: return .light
+        case .vellum, .atlas: return .light
         case .system: return nil
         }
     }
@@ -218,5 +219,20 @@ enum Names {
         if n >= 100_000_000 { return String(format: "%.2f亿", Double(n) / 100_000_000) }
         if n >= 10_000 { return String(format: "%.1f万", Double(n) / 10_000) }
         return "\(n)"
+    }
+}
+
+extension AppAppearanceMode {
+    var swatches: [Color] {
+        let values: [UInt32]
+        switch self {
+        case .obsidian, .system: values = [0x18191C, 0xDDB45E, 0xF4F2EE]
+        case .vellum: values = [0xF6F1E8, 0xC98C22, 0x382D20]
+        case .atlas: values = [0xE8F3F0, 0x7ADAC1, 0x09675C]
+        }
+        return values.map { rgb in
+            Color(UIColor(red: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                          blue: CGFloat(rgb & 255) / 255, alpha: 1))
+        }
     }
 }

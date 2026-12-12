@@ -3134,12 +3134,14 @@ struct FoundingView: View {
                     }
                 }
                 Spacer()
-                if inPrepPhase, let preview = launchStore.backdrop?.image {
+                if let preview = launchStore.backdrop?.image {
                     Image(uiImage: preview)
                         .resizable()
                         .scaledToFit()
                         .frame(maxWidth: 520, maxHeight: 300)
                         .padding(.horizontal, 22)
+                        // 同一张开局舆图衔接实时地形，避免准备结束后先闪一帧空白。
+                        .opacity(inPrepPhase ? 1 : min(1, max(0, (0.94 - progress) / 0.62)))
                         .accessibilityHidden(true)
                         .allowsHitTesting(false)
                     Spacer()

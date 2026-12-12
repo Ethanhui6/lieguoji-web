@@ -2226,6 +2226,7 @@ import LieguojiCore
         controller.interactive = false
         controller.reveal = 0
         if !ShotTour.on {
+            if UIAccessibility.isReduceMotionEnabled { controller.reveal = 1; return }
             let revealDuration = GameFeel.shared.showLaunchBriefing ? 1.4 : 0.6
             await playReveal(from: 0.01, duration: revealDuration, push: true, publishProgress: false, while: { self.worldEpoch == epoch })
             return

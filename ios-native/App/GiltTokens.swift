@@ -2,12 +2,12 @@ import SwiftUI
 import UIKit
 import LieguojiCore
 
-/// 《列国纪》唯一视觉 Token 真相源（1:1 映射根目录 `DESIGN.md` · Brass Fretlight 曜金玄案）。
-/// - 深色默认（`obsidian` · 曜金玄案）：暖黑玄案 `#0B0A08`、炭黑浮卡 `#151311`、抬升面 `#1F1C18`、1pt 炭金细线 `#2D2924`、
-///   琥珀亮金主操作 `#F2B03D`（恒配 `#1A1205` 深琥珀墨字）、古铜次强调 `#C9A24D`、暖象牙正文 `#F5F0E7`、温石次文 `#A69E91`。
-/// - 浅色伴生（`vellum` · 暖宣古卷）：暖羊皮底 `#F6F1E8`、素白浮卡 `#FFFFFF`、暖米抬升 `#EDE6DA`、1pt 暖灰细线 `#DDD5C7`、
-///   鎏金主操作 `#E09A1F`（恒配 `#1A1205` 深墨字）、古铜 `#A9832F`、玄炭正文 `#1A1612`。
-/// - 战棋语义色：朱锈战火（`cinnabar`）、海青通航（`celadon`）、古铜经贸（`chipBronze`）、实用钴蓝（`cobalt`）。
+/// Registered at the window so presented drawers and UIKit controls resolve the same palette.
+struct AtlasPaletteTrait: UITraitDefinition {
+    static let defaultValue = false
+    static let affectsColorAppearance = true
+}
+
 enum GiltTokens {
     static let fontName = "TW-Kai-98_1"
     static let uiRegularFont = "PingFangSC-Regular"
@@ -16,9 +16,13 @@ enum GiltTokens {
 
     private static func adaptive(
         light l: (CGFloat, CGFloat, CGFloat, CGFloat),
-        dark d: (CGFloat, CGFloat, CGFloat, CGFloat)
+        dark d: (CGFloat, CGFloat, CGFloat, CGFloat),
+        atlas: (CGFloat, CGFloat, CGFloat)? = nil
     ) -> SwiftUI.Color {
         SwiftUI.Color(uiColor: UIColor { traits in
+            if traits[AtlasPaletteTrait.self], let a = atlas {
+                return UIColor(red: a.0, green: a.1, blue: a.2, alpha: l.3)
+            }
             if traits.userInterfaceStyle == .dark {
                 return UIColor(red: d.0, green: d.1, blue: d.2, alpha: d.3)
             }
@@ -42,52 +46,52 @@ enum GiltTokens {
 
     enum Palette {
         /// 主画布底面 `canvas`：Dark 烟墨玄石 `#0D0E10` ↔ Light 暖宣古卷 `#F6F1E8`
-        static let canvas = adaptive(light: (0.965, 0.945, 0.910, 1.0), dark: (0.051, 0.053, 0.061, 1.0))
+        static let canvas = adaptive(light: (0.965, 0.945, 0.910, 1.0), dark: (0.051, 0.053, 0.061, 1.0), atlas: (0.9686, 0.9843, 0.9804))
         /// 栏底与导航底面 `bar`：Dark `#121315` ↔ Light `#FBF8F2`
-        static let bar = adaptive(light: (0.984, 0.973, 0.949, 1.0), dark: (0.071, 0.074, 0.084, 1.0))
+        static let bar = adaptive(light: (0.984, 0.973, 0.949, 1.0), dark: (0.071, 0.074, 0.084, 1.0), atlas: (0.9098, 0.9529, 0.9412))
         /// 标准浮卡面 `surfaceRaised`：Dark `#18191C` ↔ Light `#FFFFFF`
-        static let surfaceRaised = adaptive(light: (1.0, 1.0, 1.0, 1.0), dark: (0.094, 0.098, 0.110, 1.0))
+        static let surfaceRaised = adaptive(light: (1.0, 1.0, 1.0, 1.0), dark: (0.094, 0.098, 0.110, 1.0), atlas: (1.0, 1.0, 1.0))
         /// 抬升/凹槽控件面 `wash`：Dark `#212226` ↔ Light `#EDE6DA`
-        static let wash = adaptive(light: (0.929, 0.902, 0.855, 1.0), dark: (0.129, 0.135, 0.151, 1.0))
+        static let wash = adaptive(light: (0.929, 0.902, 0.855, 1.0), dark: (0.129, 0.135, 0.151, 1.0), atlas: (0.851, 0.9333, 0.9098))
 
         /// 暖象牙主字 `ink`：Dark `#F4F2EE` ↔ Light `#1A1612`
-        static let ink = adaptive(light: (0.102, 0.086, 0.071, 1.0), dark: (0.957, 0.949, 0.933, 1.0))
+        static let ink = adaptive(light: (0.102, 0.086, 0.071, 1.0), dark: (0.957, 0.949, 0.933, 1.0), atlas: (0.0824, 0.2157, 0.2078))
         /// 中性温灰次字 `secondary`：Dark `#A9A8A6` ↔ Light `#6B6358`
-        static let secondary = adaptive(light: (0.420, 0.388, 0.345, 1.0), dark: (0.663, 0.659, 0.651, 1.0))
+        static let secondary = adaptive(light: (0.420, 0.388, 0.345, 1.0), dark: (0.663, 0.659, 0.651, 1.0), atlas: (0.2471, 0.3804, 0.3608))
         /// 浅灰三级字 `tertiary`：Dark `#78797C` ↔ Light `#A0978A`
-        static let tertiary = adaptive(light: (0.627, 0.592, 0.541, 1.0), dark: (0.471, 0.475, 0.486, 1.0))
+        static let tertiary = adaptive(light: (0.627, 0.592, 0.541, 1.0), dark: (0.471, 0.475, 0.486, 1.0), atlas: (0.3451, 0.4784, 0.4627))
 
         /// 1pt 烟金细线 `hairline`：Dark `#2F3136` ↔ Light `#DDD5C7`
-        static let hairline = adaptive(light: (0.867, 0.835, 0.780, 1.0), dark: (0.184, 0.192, 0.212, 1.0))
+        static let hairline = adaptive(light: (0.867, 0.835, 0.780, 1.0), dark: (0.184, 0.192, 0.212, 1.0), atlas: (0.7333, 0.8314, 0.8078))
         /// 控件描边线 `border`：Dark `#3F4148` ↔ Light `#CEC4B2`
-        static let border = adaptive(light: (0.808, 0.769, 0.698, 1.0), dark: (0.247, 0.255, 0.282, 1.0))
+        static let border = adaptive(light: (0.808, 0.769, 0.698, 1.0), dark: (0.247, 0.255, 0.282, 1.0), atlas: (0.5765, 0.7059, 0.6784))
 
         /// 核心香槟锻金主行动色 `amber`：Dark `#DDB45E`（雅致古金，告别刺眼香蕉黄）↔ Light `#C98C22`
-        static let amber = adaptive(light: (0.788, 0.549, 0.133, 1.0), dark: (0.867, 0.706, 0.369, 1.0))
+        static let amber = adaptive(light: (0.788, 0.549, 0.133, 1.0), dark: (0.867, 0.706, 0.369, 1.0), atlas: (0.4784, 0.8549, 0.7569))
         /// 锻金/黄铜胶囊专用高对比深墨字 `amberInk`：`#1A1205`（永不使用白字压金色！）
         static let amberInk = SwiftUI.Color(red: 0.102, green: 0.071, blue: 0.020)
 
         /// 拉丝古铜 `gold`（黄铜饰边、次强调、金属暗部）：Dark `#BD9852` ↔ Light `#9B772A`
-        static let gold = adaptive(light: (0.608, 0.467, 0.165, 1.0), dark: (0.741, 0.596, 0.322, 1.0))
+        static let gold = adaptive(light: (0.608, 0.467, 0.165, 1.0), dark: (0.741, 0.596, 0.322, 1.0), atlas: (0.2078, 0.498, 0.451))
         /// 浅香槟高光金 `goldDeep`（大号数值、高亮描边、金属亮部）：Dark `#EDCE89` ↔ Light `#9E6910`
-        static let goldDeep = adaptive(light: (0.620, 0.412, 0.063, 1.0), dark: (0.929, 0.808, 0.537, 1.0))
+        static let goldDeep = adaptive(light: (0.620, 0.412, 0.063, 1.0), dark: (0.929, 0.808, 0.537, 1.0), atlas: (0.5098, 0.8, 0.702))
 
         /// 交互焦点色 `teal`（选中指示、开关激活、焦点链接 — 统一收口香槟古金系）
-        static let teal = adaptive(light: (0.722, 0.478, 0.075, 1.0), dark: (0.867, 0.706, 0.369, 1.0))
+        static let teal = adaptive(light: (0.722, 0.478, 0.075, 1.0), dark: (0.867, 0.706, 0.369, 1.0), atlas: (0.0353, 0.4039, 0.3608))
         /// 高对比交互文字 `tealInk`
-        static let tealInk = adaptive(light: (0.569, 0.361, 0.035, 1.0), dark: (0.910, 0.776, 0.486, 1.0))
-        static let tealWash = adaptive(light: (0.788, 0.549, 0.133, 0.12), dark: (0.867, 0.706, 0.369, 0.14))
+        static let tealInk = adaptive(light: (0.569, 0.361, 0.035, 1.0), dark: (0.910, 0.776, 0.486, 1.0), atlas: (0.0275, 0.3529, 0.3137))
+        static let tealWash = adaptive(light: (0.788, 0.549, 0.133, 0.12), dark: (0.867, 0.706, 0.369, 0.14), atlas: (0.098, 0.4627, 0.4039))
 
         /// 选中态半透香槟玻璃底晕 `mark`（用于分段滑块与底栏透镜，彻底避免大面积实心黄块抢焦）
-        static let mark = adaptive(light: (0.976, 0.933, 0.847, 1.0), dark: (0.867, 0.706, 0.369, 0.16))
-        static let goldWash = adaptive(light: (0.788, 0.549, 0.133, 0.14), dark: (0.867, 0.706, 0.369, 0.18))
+        static let mark = adaptive(light: (0.976, 0.933, 0.847, 1.0), dark: (0.867, 0.706, 0.369, 0.16), atlas: (0.7529, 0.9255, 0.8784))
+        static let goldWash = adaptive(light: (0.788, 0.549, 0.133, 0.14), dark: (0.867, 0.706, 0.369, 0.18), atlas: (0.0863, 0.4706, 0.4078))
 
         /// 战棋语义色 1：战火朱锈（宣战、战火预警、高危破坏操作）：Dark `#EA7460` ↔ Light `#9E3629`
         static let cinnabar = adaptive(light: (0.620, 0.212, 0.161, 1.0), dark: (0.918, 0.455, 0.376, 1.0))
         static let cinnabarWash = adaptive(light: (0.620, 0.212, 0.161, 0.10), dark: (0.918, 0.455, 0.376, 0.16))
 
         /// 战棋语义色 2：天青玉（和平、联姻、海贸、正向增益）：Dark `#5DBCB1` ↔ Light `#266664`
-        static let celadon = adaptive(light: (0.149, 0.400, 0.392, 1.0), dark: (0.365, 0.737, 0.694, 1.0))
+        static let celadon = adaptive(light: (0.149, 0.400, 0.392, 1.0), dark: (0.365, 0.737, 0.694, 1.0), atlas: (0.1137, 0.3922, 0.3647))
         static let celadonWash = adaptive(light: (0.149, 0.400, 0.392, 0.11), dark: (0.365, 0.737, 0.694, 0.16))
 
         /// Brass Fretlight 扩展标签与工具色：海青芯片 / 铜棕芯片 / 锈红芯片 / 实用钴蓝工具钮
@@ -102,10 +106,10 @@ enum GiltTokens {
         static let mapScrim = amberInk
 
         /// 舆图悬浮烟黑玄玻璃舱（叠加 `.ultraThinMaterial`）：微透舆图天光 + 顶部香槟拉丝高光边
-        static let hudSurface = adaptive(light: (0.984, 0.973, 0.949, 0.88), dark: (0.075, 0.078, 0.090, 0.78))
-        static let hudBorder = adaptive(light: (0.847, 0.812, 0.749, 0.95), dark: (0.267, 0.275, 0.302, 0.84))
-        static let hudHighlight = adaptive(light: (1.0, 1.0, 1.0, 0.92), dark: (0.929, 0.808, 0.537, 0.30))
-        static let obsidianMistEdge = adaptive(light: (0.788, 0.549, 0.133, 0.06), dark: (0.867, 0.706, 0.369, 0.10))
+        static let hudSurface = adaptive(light: (0.984, 0.973, 0.949, 0.88), dark: (0.075, 0.078, 0.090, 0.78), atlas: (0.9529, 0.9843, 0.9765))
+        static let hudBorder = adaptive(light: (0.847, 0.812, 0.749, 0.95), dark: (0.267, 0.275, 0.302, 0.84), atlas: (0.5529, 0.749, 0.7059))
+        static let hudHighlight = adaptive(light: (1.0, 1.0, 1.0, 0.92), dark: (0.929, 0.808, 0.537, 0.30), atlas: (1.0, 1.0, 1.0))
+        static let obsidianMistEdge = adaptive(light: (0.788, 0.549, 0.133, 0.06), dark: (0.867, 0.706, 0.369, 0.10), atlas: (0.098, 0.4118, 0.3333))
 
         /// 锻打香槟古金主操作金属渐变（仅授予每屏唯一核心主按钮，呈现克制立体的金属光泽）
         static let goldMetallicGradient = LinearGradient(

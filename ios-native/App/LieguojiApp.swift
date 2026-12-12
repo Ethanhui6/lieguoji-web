@@ -43,63 +43,7 @@ import LieguojiCore
             RootView()
                 .font(Theme.body)
                 .preferredColorScheme(mode.colorScheme)
-                .overlay {
-                    AppearanceInkRippleOverlay(triggerKey: appearanceRaw)
-                }
-        }
-    }
-}
-
-/// 轻量化 120Hz 墨滴破屏昼夜切换涟漪（激活 `InkSpreadShape` + `ink-drop-circular-theme-flip` 平滑扩张，零离屏模糊）。
-private struct AppearanceInkRippleOverlay: View {
-    let triggerKey: String
-    @State private var active = false
-    @State private var progress: CGFloat = 0
-    @State private var rippleGen = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Group {
-            if active {
-                GeometryReader { geo in
-                    let maxDiameter = hypot(geo.size.width, geo.size.height) * 1.38
-                    let p = min(1.0, max(0.0, progress))
-                    let smooth = p * p * (3.0 - 2.0 * p)
-                    let grow = min(1.0, p * (0.55 + 0.45 * smooth))
-                    let d = max(28, maxDiameter * grow)
-                    let fade = max(0, 1.0 - p)
-                    ZStack {
-                        GiltTokens.Palette.bar
-                            .opacity(fade * 0.28)
-                            .clipShape(InkSpreadShape(progress: grow))
-                            .ignoresSafeArea()
-                        InkSpreadShape(progress: grow)
-                            .stroke(GiltTokens.Palette.gold.opacity(fade * 0.85), lineWidth: 1.4)
-                            .frame(width: d, height: d)
-                        Circle()
-                            .strokeBorder(GiltTokens.Palette.teal.opacity(fade * 0.46), lineWidth: 0.9)
-                            .frame(width: d * 0.84, height: d * 0.84)
-                    }
-                    .frame(width: geo.size.width, height: geo.size.height)
-                }
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-            }
-        }
-        .onChange(of: triggerKey) { _, _ in
-            GiltHaptics.shared.detent()
-            guard !reduceMotion else { return }
-            rippleGen &+= 1
-            let gen = rippleGen
-            progress = 0
-            active = true
-            withAnimation(.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.50)) {
-                progress = 1.0
-            }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 520_000_000)
-                if rippleGen == gen { active = false }
-            }
+                .background(AppearanceWindowBridge(mode: mode))
         }
     }
 }
@@ -722,4 +666,3 @@ enum AppVersion {
         return "版本 \(info?["CFBundleShortVersionString"] as? String ?? "?")（构建 \(info?["CFBundleVersion"] as? String ?? "?")）"
     }
 }
-

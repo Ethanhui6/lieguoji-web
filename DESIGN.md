@@ -117,3 +117,12 @@ Cards are sculpted from `#151311` charcoal surfaces framed by a crisp **1pt `#2D
 - **Floating Obsidian HUD**: Translucent `#12100E` @ 88% over `.ultraThinMaterial`, 1pt `#2D2924` border + delicate top brass sheen, `22pt` / `Capsule` corners.
 - **Cards & Sections**: `18pt` continuous radius, `#151311` fill, 1pt `#2D2924` stroke, `16pt` padding, `12pt` card gap, `22pt` section gap.
 - **Touch Targets**: Every interactive button enforces `>= 44×44pt` hit area with spring physics and haptics.
+
+## 39.5 版原生界面与动效约定
+
+沿用卷首、舆图、原字库、章印、军标与面板中的操作。网页动效样例仅用于比较手势，视觉验收请对照同一设备、场景和缩放下的 iOS 实机或模拟器画面。不要用网页样例替换原生视图。
+
+- 界面设烟墨金、白纸金线、青碧舆图与跟随系统。切换保留原有深浅色选择、当前世界与页面位置。采用 [Stringers 墨滴展开](https://stringers.io/motion/?m=ink-drop-circular-theme-flip) 的局部扩散思路，约 420 毫秒，连续选择以最后一次为准。开启减弱动态效果时短淡化。地图可独立切换彩色势力和青绿山水，保持镜头不动。
+- 保留原有可调大小的军标。同国近邻可以在远景聚合显示，放大后展开，渲染层不可修改兵力或部队归属。
+- 国家、军务、外交使用底部抽屉。参考 [多档拖动](https://stringers.io/motion/?m=multi-detent-spring-sheet) 和 [弹性接续](https://stringers.io/motion/?m=split-screen-elastic-sheet)，检查分档、下钻、返回、旋转和连续点击。不得牺牲查看地图、国家详情、外交关系和调度部队的能力。
+- 储存管理应能列出存档、地图档位和剧本用量。清理时要说明受保护内容。真实历史和架空演义从剧本开局选择，是否亲自抉择单独设置。

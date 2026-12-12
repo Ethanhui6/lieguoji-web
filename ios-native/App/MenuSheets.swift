@@ -790,34 +790,65 @@ struct FrameSettings: View {
     }
 }
 
-/// 外观切换卡：曜金玄案（深色默认）/ 暖宣古卷（浅色）/ 跟随系统。
+/// 三套配色均由同一窗口切换，不重建地图或当前世界。
 struct AppearanceModeSection: View {
     @AppStorage(AppAppearanceMode.storageKey) private var modeRaw: String = AppAppearanceMode.obsidian.rawValue
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var source = AppearanceAnchor()
     private var current: AppAppearanceMode { AppAppearanceMode(rawValue: modeRaw) ?? .obsidian }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionLabel("界面外观")
             Group2 {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("昼夜视觉方案").font(Theme.body).foregroundStyle(Theme.ink)
+                    HStack {
+                        Text(current.title).font(Theme.body).foregroundStyle(Theme.ink)
                         Spacer()
                         Text(current.subtitle).font(Theme.caption).foregroundStyle(Theme.ink2)
                     }
-                    ChipPicker(
-                        items: AppAppearanceMode.allCases.map { ($0.rawValue, $0.title) },
-                        selection: Binding(
-                            get: { modeRaw },
-                            set: { next in
-                                withAnimation(Motion.fluidSegment) { modeRaw = next }
+                    HStack(spacing: 5) {
+                        ForEach([AppAppearanceMode.obsidian, .vellum, .atlas]) { item in
+                            Button {
+                                select(item)
+                            } label: {
+                                VStack(spacing: 5) {
+                                    HStack(spacing: 0) {
+                                        ForEach(0..<3, id: \.self) { i in
+                                            Rectangle().fill(item.swatches[i])
+                                        }
+                                    }
+                                    .frame(height: 11)
+                                    .clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                    Text(item.title).font(Theme.label).lineLimit(1).minimumScaleFactor(0.82)
+                                }
+                                .foregroundStyle(current == item ? GiltTokens.Palette.tealInk : Theme.ink)
+                                .padding(.horizontal, 6)
+                                .frame(maxWidth: .infinity, minHeight: 56)
+                                .background(current == item ? GiltTokens.Palette.mark : Theme.wash,
+                                    in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                                .background(AppearanceButtonBridge(anchor: source, key: item.rawValue))
                             }
-                        )
-                    )
+                            .buttonStyle(.giltStandard)
+                            .accessibilityAddTraits(current == item ? .isSelected : [])
+                        }
+                    }
+                    Toggle("跟随系统昼夜", isOn: Binding(
+                        get: { current == .system },
+                        set: { select($0 ? .system : .obsidian) }
+                    )).font(Theme.label).tint(Theme.jade)
+                    Text("只切换界面外观，地图配色和推演进度保持不变。")
+                        .font(Theme.caption).foregroundStyle(Theme.ink2)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
             .padding(.horizontal, Theme.Layout.pageInset)
         }
+    }
+
+    private func select(_ choice: AppAppearanceMode) {
+        guard choice != current else { return }
+        GiltHaptics.shared.detent()
+        source.reveal(choice, reduced: reduceMotion) { modeRaw = choice.rawValue }
     }
 }

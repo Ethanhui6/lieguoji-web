@@ -368,6 +368,8 @@ struct DisplaySettings: Codable, Equatable {
     var vegetation = true
     /// State colours over the terrain: high political clarity while preserving rivers, coasts and hillshade relief.
     var colorDensity = 0.86
+    /// 政区底图与界面主题、海色及专题图分开保存。旧设置缺省保持彩色势力。
+    var landscapeBase: Bool? = nil
     /// Sea routes between harbours. Default on.
     var seaRoutes = true
     /// Scroll-edge darkening. Default on (IsEnableDarkBorder).
@@ -823,6 +825,10 @@ struct MapView: UIViewRepresentable {
         private var lastBorderWide: Set<Int> = []
         private var scrollEdgeMargin: Double { (controller.display.scrollMount ?? controller.display.darkEdges) ? 78 : 12 }
         private var panning = false
+        private weak var mapPan: UIPanGestureRecognizer?
+        private var rebasePan = false
+        private var allowFlingAfter: CFTimeInterval = 0
+        private var firstGestureSample: CFTimeInterval?
         private var sheetThrottled = false
         private var mapFrozenForSheet = false
         private var pendingFlushAfterSheet = false
@@ -1376,7 +1382,9 @@ struct MapView: UIViewRepresentable {
         private func installGestures() {
             guard let mtk else { return }
             let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
-            pan.maximumNumberOfTouches = 1
+            // 保持同一识别器，双指结束后剩余的一指可以接着拖。绘图、框选仍严格单指。
+            mapPan = pan
+            pan.maximumNumberOfTouches = specialDragMode ? 1 : 2
             let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
             let double = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
             double.numberOfTapsRequired = 2
@@ -1757,6 +1765,16 @@ struct MapView: UIViewRepresentable {
             brushRing.isHidden = false; brushRing.path = UIBezierPath(ovalIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)).cgPath
             CATransaction.commit()
         }
+        private var specialDragMode: Bool {
+            controller.terrainBrush || controller.paintNation != nil || controller.boxSelecting
+        }
+        private func sampleGesture() {
+            if firstGestureSample == nil { firstGestureSample = CACurrentMediaTime() }
+        }
+        private func commitGestureSample() {
+            if let sample = firstGestureSample { renderer?.recordGesture(sample) }
+            firstGestureSample = nil
+        }
         @objc private func handlePan(_ g: UIPanGestureRecognizer) {
             guard controller.interactive, let mtk else {
                 panning = false
@@ -1785,7 +1803,28 @@ struct MapView: UIViewRepresentable {
             }
             // While two fingers pinch, the pinch alone moves the map (no double drag), and the
             // finger left after a pinch does not fling.
-            if pinching { panning = false; g.setTranslation(.zero, in: mtk); return }
+            if pinching {
+                panning = false
+                rebasePan = true
+                g.setTranslation(.zero, in: mtk)
+                return
+            }
+            // UIKit 的中心在增减手指时会突变。两指平移先交给 pan，pinch 识别后只由 pinch 处理。
+            if g.state == .began {
+                rebasePan = false
+                allowFlingAfter = 0
+            } else if rebasePan {
+                rebasePan = false
+                g.setTranslation(.zero, in: mtk)
+                allowFlingAfter = CACurrentMediaTime() + 0.12
+                if g.state == .changed {
+                    panning = true
+                    controller.isInteracting = true
+                    controller.onMapBrowsing?(true)
+                    return
+                }
+            }
+            if g.numberOfTouches > 1 { allowFlingAfter = CACurrentMediaTime() + 0.12 }
             switch g.state {
             case .began:
                 panning = true
@@ -1794,6 +1833,7 @@ struct MapView: UIViewRepresentable {
                 controller.onMapBrowsing?(true)
                 let t = g.translation(in: mtk)
                 if t.x.isFinite && t.y.isFinite {
+                    sampleGesture()
                     pendingCamera = gestureCamera.panned(dx: Double(t.x), dy: Double(t.y)).clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
                     pendingPurePan = true
                 }
@@ -1805,6 +1845,7 @@ struct MapView: UIViewRepresentable {
                 if !controller.isInteracting { controller.isInteracting = true }
                 let t = g.translation(in: mtk)
                 if t.x.isFinite && t.y.isFinite {
+                    sampleGesture()
                     pendingCamera = gestureCamera.panned(dx: Double(t.x), dy: Double(t.y)).clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
                     pendingPurePan = true
                 }
@@ -1824,11 +1865,12 @@ struct MapView: UIViewRepresentable {
                 }
                 pendingCamera = nil
                 pendingPurePan = false
+                commitGestureSample()
                 let rawVel = g.velocity(in: mtk)
                 let safeVel = (rawVel.x.isFinite && rawVel.y.isFinite) ? rawVel : .zero
                 let speed = hypot(safeVel.x, safeVel.y)
                 // v10.1.0 稳固拖拽手感：普通拖动松手即稳稳停在当前位置不乱滑；仅明确快速甩屏（>220 pt/s）保留极短克制惯性
-                if speed > 220 {
+                if speed > 220 && CACurrentMediaTime() >= allowFlingAfter {
                     let cap: CGFloat = 1100
                     let scaleDown = speed > cap ? (cap / speed) : 1.0
                     velocity = CGPoint(x: safeVel.x * scaleDown * 0.65, y: safeVel.y * scaleDown * 0.65)
@@ -1848,6 +1890,7 @@ struct MapView: UIViewRepresentable {
                 let pending = pendingCamera
                 pendingCamera = nil
                 pendingPurePan = false
+                commitGestureSample()
                 settleLabels(cameraOverride: pending)
             }
         }
@@ -1859,9 +1902,14 @@ struct MapView: UIViewRepresentable {
                 return
             }
             let p = g.location(in: mtk)
-            guard p.x.isFinite && p.y.isFinite else { return }
+            if (g.state == .began || g.state == .changed) && (!p.x.isFinite || !p.y.isFinite) { return }
             switch g.state {
             case .began:
+                stopMotion()
+                if !specialDragMode {
+                    rebasePan = true
+                    mapPan?.setTranslation(.zero, in: mtk)
+                }
                 lastPinch = p; pinching = true; panning = false
                 pinchTouches = g.numberOfTouches
                 g.scale = 1
@@ -1883,6 +1931,7 @@ struct MapView: UIViewRepresentable {
                     selection.selectionChanged()
                 }
                 atUnrollFloor = hitFloor
+                sampleGesture()
                 pendingCamera = nextCam.clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
                 pendingPurePan = false
                 g.scale = 1; lastPinch = p
@@ -1890,6 +1939,12 @@ struct MapView: UIViewRepresentable {
                 if let l = link { pace(l, to: .full) }
             default:
                 pinching = false; pinchTouches = 2
+                if !specialDragMode {
+                    mapPan?.setTranslation(.zero, in: mtk)
+                    rebasePan = true
+                    allowFlingAfter = CACurrentMediaTime() + 0.12
+                }
+                commitGestureSample()
                 controller.onMapBrowsing?(false)
                 let finalCam = pendingCamera
                 pendingCamera = nil
@@ -2228,6 +2283,7 @@ struct MapView: UIViewRepresentable {
                 pendingCamera = nil
                 pendingPurePan = false
                 pace(l, to: .full)
+                commitGestureSample()
                 set(pending, fastPan: purePan)
                 return
             }
@@ -2462,6 +2518,8 @@ struct MapView: UIViewRepresentable {
                 if !mapFrozenForSheet { syncTroopVisibility(reveal: controller.reveal) }
             }
             mtk?.isUserInteractionEnabled = controller.interactive
+            let maxPanTouches = specialDragMode ? 1 : 2
+            if mapPan?.maximumNumberOfTouches != maxPanTouches { mapPan?.maximumNumberOfTouches = maxPanTouches }
             effects.gapBadgeStyle = controller.display.gapBadgeStyle ?? "zoom"
             effects.showWarSmoke = controller.display.showWarSmoke ?? true
             effects.showSiegeBurn = controller.display.showSiegeBurn ?? true
@@ -2470,6 +2528,10 @@ struct MapView: UIViewRepresentable {
             if !controller.interactive {
                 panning = false
                 pinching = false
+                pendingCamera = nil
+                pendingPurePan = false
+                firstGestureSample = nil
+                rebasePan = false
                 controller.isInteracting = false
             }
             if controller.drifting && !controller.sheetOpen && !mapFrozenForSheet { startDrift() }
@@ -2784,10 +2846,10 @@ struct MapView: UIViewRepresentable {
             }
             if let pa = controller.panAboveSheet, pa.id != panAboveSheetID {
                 panAboveSheetID = pa.id
-                if map.meta.provinces.indices.contains(pa.province), viewport.width > 0, viewport.height > 0 {
+                if !interactiveGestureActive, map.meta.provinces.indices.contains(pa.province), viewport.width > 0, viewport.height > 0 {
                     let p = map.meta.provinces[pa.province]
                     if p.x.isFinite && p.y.isFinite {
-                        let bottomFrac = max(effBottom, effTrailing > 0.05 ? 0 : 0.50)
+                        let bottomFrac = min(0.90, max(0, effBottom))
                         let sc = camera.toScreen(x: Double(p.x), y: Double(p.y), viewport: viewport)
                         let coveredPortrait = bottomFrac > 0.05 && (sc.y > viewport.height * (1.0 - bottomFrac) - 52 || sc.y < 86)
                         let coveredLandscape = effTrailing > 0.05 && (sc.x > viewport.width * (1.0 - effTrailing) - 48 || sc.x < 68)

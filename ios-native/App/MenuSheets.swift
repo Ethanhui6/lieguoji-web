@@ -444,6 +444,17 @@ struct MapDisplaySettings: View {
             FoldSection("地形与海图", expanded: true, summary: "\(oceanSummary) · 浮雕 \(hillDepth)%") {
                 Group2 {
                     VStack(alignment: .leading, spacing: 8) {
+                        Text("政区底图").font(Theme.body).foregroundStyle(Theme.ink)
+                        ChipPicker(items: [(false, "彩色势力"), (true, "青绿山水")], selection: Binding(
+                            get: { controller.display.landscapeBase ?? false },
+                            set: { controller.display.landscapeBase = $0 }
+                        ), style: .pill)
+                        Text("保留军团、疆界和当前视角。专题图仍按数据着色。")
+                            .font(Theme.caption).foregroundStyle(Theme.ink2)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    Divider2()
+                    VStack(alignment: .leading, spacing: 8) {
                         Text("海面色调").font(Theme.body).foregroundStyle(Theme.ink)
                         ChipPicker(items: [
                             ("warm", "宋韵暖海"),

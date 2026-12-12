@@ -12,6 +12,9 @@ final class FrameStageProfiler: @unchecked Sendable {
         case armies = "armies"
         case caCommit = "ca_commit"
         case gpuWait = "gpu_wait"
+        case gestureToSubmit = "gesture_submit"
+        case gestureToPresent = "gesture_present"
+        case landscapeBake = "landscape_bake"
         case draw = "draw"
         case simStep = "sim_step"
     }
@@ -42,6 +45,12 @@ final class FrameStageProfiler: @unchecked Sendable {
     private let lock = NSLock()
     private var dynamicBufferAllocs: Int = 0
     private var mapUpdateUIViewCount: Int = 0
+    private var gpuBackpressure: Int = 0
+    func recordGPUBackpressure() {
+        lock.lock()
+        gpuBackpressure &+= 1
+        lock.unlock()
+    }
     private var rings: [Stage: Ring] = {
         var m = [Stage: Ring]()
         for s in Stage.allCases { m[s] = Ring() }
@@ -70,6 +79,7 @@ final class FrameStageProfiler: @unchecked Sendable {
         lock.lock()
         dynamicBufferAllocs = 0
         mapUpdateUIViewCount = 0
+        gpuBackpressure = 0
         lock.unlock()
     }
 
@@ -77,8 +87,9 @@ final class FrameStageProfiler: @unchecked Sendable {
         lock.lock()
         let b = dynamicBufferAllocs
         let u = mapUpdateUIViewCount
+        let skips = gpuBackpressure
         lock.unlock()
-        return "bufAlloc=\(b) mapUIView=\(u)"
+        return "bufAlloc=\(b) mapUIView=\(u) gpuBusy=\(skips)"
     }
 
     func summaryLine() -> String {
@@ -99,6 +110,7 @@ final class FrameStageProfiler: @unchecked Sendable {
         let snap = rings
         let b = dynamicBufferAllocs
         let u = mapUpdateUIViewCount
+        let skips = gpuBackpressure
         lock.unlock()
         var rows = ["# 分段耗时统计(ms)\tP50\tP95\tP99"]
         for s in Stage.allCases {
@@ -106,7 +118,7 @@ final class FrameStageProfiler: @unchecked Sendable {
                 rows.append(String(format: "%@\t%.2f\t%.2f\t%.2f", s.rawValue, p.p50, p.p95, p.p99))
             }
         }
-        rows.append("# 关键零分配计数器\tdynamicBufferAllocs=\(b)\tmapUpdateUIViewCount=\(u)")
+        rows.append("# 关键零分配计数器\tdynamicBufferAllocs=\(b)\tmapUpdateUIViewCount=\(u)\tgpuBusy=\(skips)")
         return rows.joined(separator: "\n")
     }
 }

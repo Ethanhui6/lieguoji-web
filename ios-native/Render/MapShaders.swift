@@ -61,10 +61,21 @@ extension MapRenderer {
         return mix(float3(1.0), mix(seDepth, nwSun, diag), strength);
     }
 
+    // 政区与山水共用顶点和相机。在顶点阶段混合，不再栅格化一遍地图。
+    static float4 landscapeColor(float4 political, const device uchar4* terrain, uint id, float weight) {
+        if (weight <= 0.0) return political;
+        float3 natural = float3(terrain[id].rgb) / 255.0;
+        float light = dot(natural, float3(0.299, 0.587, 0.114));
+        float3 wash = mix(float3(0.09, 0.27, 0.25), float3(0.88, 0.87, 0.69), smoothstep(0.12, 0.96, light));
+        float3 jade = mix(natural * float3(0.87, 1.02, 1.04), wash, 0.40);
+        // 保留少量国色以便辨认归属、高亮与外交关系。
+        return float4(mix(political.rgb, jade, 0.84 * weight), political.a);
+    }
     vertex LandOut cellVertex(uint id [[vertex_id]], const device float2* positions [[buffer(0)]],
-                              const device float4* colors [[buffer(1)]], constant Uniforms& u [[buffer(2)]]) {
+                              const device float4* colors [[buffer(1)]], constant Uniforms& u [[buffer(2)]],
+                              const device uchar4* terrain [[buffer(5)]]) {
         LandOut o; float2 w = positions[id];
-        o.position = clip(w, u, float2(0.0)); o.color = colors[id]; o.world = w; o.scale = u.scale; return o;
+        o.position = clip(w, u, float2(0.0)); o.color = landscapeColor(colors[id], terrain, id, u.pad3); o.world = w; o.scale = u.scale; return o;
     }
     struct ColoredVertex { packed_float2 position; packed_float4 color; };
     vertex ColorOut coloredVertex(uint id [[vertex_id]], const device ColoredVertex* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
@@ -110,11 +121,11 @@ extension MapRenderer {
         float3 rgb = in.color.rgb * u.landTint.rgb;
         float lum = dot(rgb, float3(0.299, 0.587, 0.114));
         // v39.2.7 政区色矿物颜料柔化：降低刺眼饱和度，使国色如印染于棉宣舆图之上，地形图保持原貌
-        if (u.pad2 < 0.5) {
+        if (u.pad2 < 1.0) {
             float sat = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
             float soften = smoothstep(0.30, 0.82, sat) * 0.24;
             float3 warmGray = float3(lum * 1.022, lum * 0.996, lum * 0.944);
-            rgb = mix(rgb, warmGray, soften);
+            rgb = mix(rgb, warmGray, soften * (1.0 - u.pad2));
         }
         if (u.lighting > 0.01) {
             float k = u.lighting;
@@ -136,12 +147,12 @@ extension MapRenderer {
             // 3) 移除过密 16u 战术方格，放宽并减淡主经纬参考线（96u）。
             float tactZoom = smoothstep(1.45, 3.35, in.scale);
             if (tactZoom > 0.01) {
-                if (u.pad2 >= 0.5) {
+                if (u.pad2 > 0.0) {
                     float contourCoord = lum * 13.0;
                     float contourDist = abs(fract(contourCoord - 0.5) - 0.5);
                     float contourFW = max(0.005, fwidth(contourCoord));
                     float contourLine = 1.0 - smoothstep(0.0, contourFW * 1.65, contourDist);
-                    float contourAlpha = 0.095 * tactZoom * smoothstep(0.22, 0.76, lum);
+                    float contourAlpha = 0.095 * u.pad2 * tactZoom * smoothstep(0.22, 0.76, lum);
                     rgb = mix(rgb, rgb * 0.79, contourLine * contourAlpha);
                 }
 
@@ -232,12 +243,13 @@ extension MapRenderer {
     }
 
     vertex LandOut fadeVertex(uint id [[vertex_id]], const device float2* positions [[buffer(0)]], const device float4* colors [[buffer(1)]],
-                              constant Uniforms& u [[buffer(2)]], const device float4* previous [[buffer(3)]], constant float2& clock [[buffer(4)]]) {
+                              constant Uniforms& u [[buffer(2)]], const device float4* previous [[buffer(3)]], constant float2& clock [[buffer(4)]],
+                              const device uchar4* terrain [[buffer(5)]]) {
         float4 p = previous[id];
         float x = clamp((clock.x - p.a) / clock.y, 0.0, 1.0);
         x = x * x * (3.0 - 2.0 * x);
         float2 w = positions[id];
-        LandOut o; o.position = clip(w, u, float2(0.0)); o.color = float4(mix(p.rgb, colors[id].rgb, x), colors[id].a); o.world = w; o.scale = u.scale; return o;
+        LandOut o; o.position = clip(w, u, float2(0.0)); o.color = landscapeColor(float4(mix(p.rgb, colors[id].rgb, x), colors[id].a), terrain, id, u.pad3); o.world = w; o.scale = u.scale; return o;
     }
 
     struct RevealOut { float4 position [[position]]; float4 color; float4 terrain; float2 world; float2 field; };

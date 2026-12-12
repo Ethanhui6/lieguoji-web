@@ -52,6 +52,28 @@ final class MapBufferPool {
     }
 }
 
+/// 只管理视觉权重。切换从当前帧衔接，暂停推演时底图仍能独立完成过渡。
+struct MapArtworkBlend {
+    private(set) var weight: Float = 0
+    private(set) var target: Float = 0
+    private var start = 0.0
+    private var from: Float = 0
+    var animating: Bool { weight != target }
+    mutating func advance(enabled: Bool, now: Double, reducedMotion: Bool) -> Float {
+        let next: Float = enabled ? 1 : 0
+        if next != target {
+            from = weight
+            target = next
+            start = now
+        }
+        guard animating else { return weight }
+        let duration = reducedMotion ? 0.12 : 0.36
+        let t = Float(min(1, max(0, (now - start) / duration)))
+        weight = t >= 1 ? target : from + (target - from) * t * t * (3 - 2 * t)
+        return weight
+    }
+}
+
 /// Hardcore single-pass Metal map renderer (Claude lean architecture):
 /// sea texture → land cells (1-multiply seasonal tint) → war ink wash & flip sweep →
 /// province lines → rivers → ornaments / relief → state borders → city/fort/port icons →
@@ -236,6 +258,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var incrementalFrontierCache: MapLayers.IncrementalFrontierCache?
     /// v38.0.7 / v38.1.4 真实海上领土、战略商路/补给线与 GPU 战箭三缓冲持久化显存池（帧内 0 次 device.makeBuffer）。
     private let inFlightSemaphore = DispatchSemaphore(value: 3)
+    private var redrawPending = false
+    private var sampledGesture: CFTimeInterval?
+    func recordGesture(_ time: CFTimeInterval) {
+        if sampledGesture == nil { sampledGesture = time }
+    }
     private let maritimeFillPool = MapBufferPool()
     private let maritimeBorderPool = MapBufferPool()
     private let strategicFlowPool = MapBufferPool()
@@ -784,6 +811,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         revealFields = nil
         revealFieldData = nil
         revealTerrain = nil
+        invalidateLandscape()
         seaSource.removeAll(keepingCapacity: false)
         seaMask.removeAll(keepingCapacity: false)
         coastInk = nil
@@ -1613,6 +1641,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let recolour = d.colorDensity != display.colorDensity
         let seaChanged = d.ocean != display.ocean, detailChanged = d.mapDetail != display.mapDetail
         display = d
+        prepareLandscapeIfNeeded()
         if seaChanged || detailChanged { uploadSea() }
         if recolour { rebuildAppearance() }
     }
@@ -1639,6 +1668,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             baseCleanPoliticalDensity = (mode == .political && highlight == nil && tint.isEmpty && fills == nil) ? Float(display.colorDensity) : nil
         }
         guard let base else { return }
+        prepareLandscapeIfNeeded()
         let c = base.land
         guard c.count == vertexCount * 4 else { return }
         let colourBytes = c.count * MemoryLayout<Float>.stride
@@ -1677,7 +1707,56 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private let colorBufferPool = MapBufferPool()
     private let prevColorBufferPool = MapBufferPool()
     private(set) var shade: [Float] = []
-    private(set) var terrainBase: [Float]?
+    private(set) var terrainBase: [Float]? { didSet { invalidateLandscape() } }
+    private var landscape: MTLBuffer?
+    private var landscapeRevision: UInt64 = 0
+    private var bakingLandscape = false
+    private var baseBlend = MapArtworkBlend()
+    private var wantsLandscape: Bool {
+        display.landscapeBase == true && mode == .political && fills == nil && viewKey.isEmpty
+    }
+    private func invalidateLandscape() {
+        landscapeRevision &+= 1
+        landscape = nil
+        bakingLandscape = false
+        baseBlend = MapArtworkBlend()
+    }
+
+    /// 复用原有地形与坡向，只在选择山水底图时后台打包一次。每顶点 4 字节，
+    /// 不保留第二张全屏图，也不因版图易主、主题切换、拖动或缩放重新计算。
+    private func prepareLandscapeIfNeeded() {
+        guard !released, wantsLandscape, landscape == nil, !bakingLandscape,
+              let terrainBase, vertexCount > 0, terrainBase.count == vertexCount * 4,
+              shade.count == vertexCount else { return }
+        let revision = landscapeRevision, device = self.device, shade = self.shade
+        bakingLandscape = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard self != nil else { return }
+            let start = CACurrentMediaTime()
+            let result = device.makeBuffer(length: max(16, shade.count * 4), options: .storageModeShared)
+            if let result {
+                let pixels = result.contents().bindMemory(to: SIMD4<UInt8>.self, capacity: shade.count)
+                @inline(__always) func channel(_ value: Float) -> UInt8 {
+                    value.isFinite ? UInt8(min(255, max(0, value * 255 + 0.5))) : 0
+                }
+                for index in shade.indices {
+                    let off = index * 4
+                    let k = shade[index]
+                    pixels[index] = SIMD4(channel(terrainBase[off] * k),
+                                          channel(terrainBase[off + 1] * k),
+                                          channel(terrainBase[off + 2] * k), 255)
+                }
+            }
+            PerfLog.stages.record(.landscapeBake, ms: (CACurrentMediaTime() - start) * 1000)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.released, revision == self.landscapeRevision else { return }
+                self.bakingLandscape = false
+                guard let result, self.wantsLandscape else { return }
+                self.landscape = result
+                self.onOutlines?()
+            }
+        }
+    }
 
     static func texture(_ device: MTLDevice, _ image: CGImage) -> MTLTexture? {
         let w = image.width, h = image.height
@@ -1953,7 +2032,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var tweenEase = true
     /// v16.10.0：将高频运动动画（行军/漂移/淡隐/晕染/标签）与低频氛围着色器（天气/战场火花）分离，
     /// 使仅剩纯大气特效时自动降至 15–30Hz，暂停且画面静止时彻底归零 0% GPU 休眠！
-    var isMotionAnimating: Bool { chasing || hasActivePathMotions || fading || washesAnimating || (metalLabels?.isAnimating == true) }
+    var isMotionAnimating: Bool { baseBlend.animating || ((wantsLandscape && landscape != nil) != (baseBlend.target == 1)) || chasing || hasActivePathMotions || fading || washesAnimating || (metalLabels?.isAnimating == true) }
     var isAnimating: Bool { isMotionAnimating || hasActiveGPUFx }
 
     private var cachedPlacedSprites: [(sprite: ArmySprite, x: Float, y: Float)] = []
@@ -2734,17 +2813,25 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
         lastViewportSize = size
         let tWait = CACurrentMediaTime()
-        let acquiredInFlight = (inFlightSemaphore.wait(timeout: .now() + 0.032) == .success)
-        PerfLog.stages.record(.gpuWait, ms: (CACurrentMediaTime() - tWait) * 1000)
-        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable, let buffer = queue.makeCommandBuffer() else {
-            if acquiredInFlight { inFlightSemaphore.signal() }
+        // 三帧均未完成时只保留最新的镜头与部队状态。不要阻塞主线程 32 ms 后继续提交第四帧。
+        guard inFlightSemaphore.wait(timeout: .now()) == .success else {
+            PerfLog.stages.recordGPUBackpressure()
+            if !redrawPending {
+                redrawPending = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) { [weak self, weak view] in
+                    guard let self, self.redrawPending else { return }
+                    self.redrawPending = false
+                    if !self.released, view?.window != nil { view?.setNeedsDisplay() }
+                }
+            }
             return
         }
-        if acquiredInFlight {
-            buffer.addCompletedHandler { [weak self] _ in
-                self?.inFlightSemaphore.signal()
-            }
-        }
+        redrawPending = false
+        var submitted = false
+        defer { if !submitted { inFlightSemaphore.signal() } }
+        guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable, let buffer = queue.makeCommandBuffer() else { return }
+        PerfLog.stages.record(.gpuWait, ms: (CACurrentMediaTime() - tWait) * 1000)
+        buffer.addCompletedHandler { [semaphore = inFlightSemaphore] _ in semaphore.signal() }
         let now = CACurrentMediaTime()
         if let pinned = pinnedFrameTime, pinned.isFinite, abs(now - pinned) < 0.05 {
             frameTime = pinned
@@ -2763,6 +2850,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
         let lightStrength: Float = (display.lighting ?? true) ? (Energy.hot ? 0.55 : 1.0) : 0.0
         let isTerrainMode = (mode == .terrain)
+        let ready = landscape.map { $0.length >= vertexCount * 4 } ?? false
+        let weight = baseBlend.advance(enabled: ready && wantsLandscape, now: frameTime,
+                                        reducedMotion: UIAccessibility.isReduceMotionEnabled)
+        // 外交、经济等专题填色必须可辨，地形专题仍沿用自己的材质。
+        let landscapeWeight: Float = ready && mode == .political && fills == nil && viewKey.isEmpty ? weight : 0
         let tints = Self.seasonalTints(phase: seasonPhase, lighting: lightStrength, terrainMode: isTerrainMode)
         var u = Uniforms(
             viewport: SIMD2(Float(size.width), Float(size.height)),
@@ -2776,8 +2868,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             mapHeight: max(1, map.height),
             pad: seasonPhase,
             iconZoom: Float(Self.iconZoom(camera.scale)),
-            pad2: isTerrainMode ? 1.0 : 0.0,
-            pad3: 0,
+            pad2: isTerrainMode ? 1.0 : landscapeWeight,
+            pad3: landscapeWeight,
             pad4: 0,
             landTint: tints.land,
             seaTint: tints.sea,
@@ -2908,6 +3000,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
                     encoder.setFragmentBytes(&weatherUniforms, length: weatherUniforms.count * MemoryLayout<SIMD4<Float>>.stride, index: 3)
                 }
+                // 未启用底图时绑定已存在的缓冲作为合法占位，着色器不会读取。
+                encoder.setVertexBuffer(landscape ?? colors, offset: 0, index: 5)
                 encoder.setVertexBuffer(positions, offset: 0, index: 0)
                 encoder.setVertexBuffer(colors, offset: 0, index: 1)
                 colorBufferPool.recordRead(in: buffer)
@@ -3262,6 +3356,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
             #endif
         }
+        if let sample = sampledGesture {
+            sampledGesture = nil
+            PerfLog.stages.record(.gestureToSubmit, ms: (CACurrentMediaTime() - sample) * 1000)
+            #if !targetEnvironment(simulator)
+            drawable.addPresentedHandler { presented in
+                let time = presented.presentedTime
+                if time > 0 { PerfLog.stages.record(.gestureToPresent, ms: (time - sample) * 1000) }
+            }
+            #endif
+        }
+        submitted = true
         if view.presentsWithTransaction {
             buffer.commit()
             buffer.waitUntilScheduled()

@@ -80,6 +80,18 @@ public struct GameState: Codable, Equatable, Sendable {
         public var aiTalent: Int? = nil
     }
     /// A fleet at its actual sea point (open-sea worlds) and its naval command.
+    /// Actual fleet stores consumed at day settlement. Old senders omit the slip.
+    public struct RationSlip: Codable, Equatable, Sendable {
+        public let day: Int
+        public let portID: String?
+        public let portGrain: Double
+        public let crewUsed: Double
+        public let crewDue: Int
+        public let passageID: String?
+        public let passengerDue: Int
+        public let passengerPaid: Int
+    }
+
     public struct Fleet: Codable, Equatable, Identifiable, Sendable {
         public let id: String; public let name: String; public let nation: Int; public let ships: Int; public let crew: Int; public let food: Int; public let hull: Double
         public let status: String; public let travel: String; public let x: Float; public let y: Float; public let decision: String; public let reason: String; public let port: Int; public let manual: Bool; public let patrol: Bool
@@ -96,6 +108,7 @@ public struct GameState: Codable, Equatable, Sendable {
         public var admiralSkillLabel: String? = nil
         public var admiralSkillNote: String? = nil
         public var experience: Int? = nil
+        public var rations: RationSlip? = nil
         public var repairActive: Bool? = nil
         public var dockLevel: Int? = nil
         /// v16.4.0 舰队航路参数化同步字段（与陆军完全一致，实现 120Hz 海上自主航行预测）。

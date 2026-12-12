@@ -163,6 +163,13 @@ import LieguojiCore
             if expanded {
                 let itinerary = route
                 if !itinerary.isEmpty { note(itinerary) }
+                if let slip = fleet?.rations, slip.day == state.day, slip.passengerDue > 0,
+                   let id = trip.id, id == slip.passageID {
+                    note("本日乘员口粮　应领 \(slip.passengerDue) 份，实领 \(slip.passengerPaid) 份")
+                    if slip.passengerPaid < slip.passengerDue {
+                        note("舰粮不足一日，乘员改用随军存粮。")
+                    }
+                }
                 if let army, let openArmy {
                     link("军团", name: army.name) {
                         guard current, let live = model.resolveArmy(id: trip.armyId, fallback: nil),
@@ -236,5 +243,35 @@ import LieguojiCore
                 note(phase(item.stage) + (item.reason.map { " · " + $0 } ?? ""))
             }
         }
+    }
+}
+
+/// Only today's settlement is shown. The current inventory lives in the fleet header.
+@MainActor struct FleetRationLine: View {
+    let slip: GameState.RationSlip
+
+    var body: some View {
+        Group2 {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 8) {
+                    InkIcon(glyph: .goods, size: 16, weight: 1.7).foregroundStyle(Theme.tealInk)
+                    Text("本日粮账").font(Theme.section).foregroundStyle(Theme.ink)
+                }
+                if slip.portID != nil {
+                    Text("港仓实领 \(slip.portGrain.formatted(.number.precision(.fractionLength(0...2)))) 份")
+                }
+                Text("舰员实领 \(slip.crewUsed.formatted(.number.precision(.fractionLength(0...2)))) 份，定额 \(slip.crewDue) 份")
+                if slip.passengerDue > 0 {
+                    Text("乘员实领 \(slip.passengerPaid) 份，定额 \(slip.passengerDue) 份")
+                }
+            }
+            .font(Theme.body).foregroundStyle(Theme.ink2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("fleet.rations")
     }
 }

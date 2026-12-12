@@ -556,7 +556,10 @@ public enum Daily {
                         }
                     } else {
                         // 渡海航行：隆冬风浪更大、随船口粮消耗略增
-                        supplies = max(20, supplies - (season == .winter ? 2.1 : 1.5))
+                        let trip = r.regimes.passages[id]
+                        let served = trip.loaded.isTruthy && trip.provisionDay.safeOptionalInt == r.world.day.asInt &&
+                            trip.fieldNumber("provisionPaid") > 0 && trip.provisionPaid.optionalNumber == trip.provisionDemand.optionalNumber
+                        if !served { supplies = max(20, supplies - (season == .winter ? 2.1 : 1.5)) }
                     }
                 } else {
                     supplies = min(100, supplies + 12 * season.friendlyRecoveryMultiplier)
@@ -1033,12 +1036,14 @@ public enum Daily {
     public static func settle(_ r: JS) {
         r.world.day = JS.num(r.world.day.asNumber + 1)
         if Profile.measure("d.people", { People.month(r) }) || r.world.day.asInt % 30 == 0 { Government.refreshLeaderCombat(r) }
-        Profile.measure("d.fleets") { Naval.settleFleetFood(r) }
+        // App fleets draw from today's open berths after the blockade check.
+        let dockService = UnitKinds.enabled && r.regimes.enabled.isTruthy && Armies.bridge != nil
+        if !dockService { Profile.measure("d.fleets") { Naval.settleFleetFood(r) } }
         let daySoA = WorldSoA.shared(for: r)
         var daySpace = Armies.space(r)
         let spaceRevision = r.armyPositions.revision.asNumber
         let spaceCount = r.world.armies.length
-        Profile.measure("d.maritime") { MaritimeWarfare.dailyTick(r, soa: daySoA, space: daySpace) }
+        Profile.measure("d.maritime") { MaritimeWarfare.dailyTick(r, soa: daySoA, space: daySpace, settleFood: dockService) }
         Profile.measure("d.tactics") { ArmyTactics.dailyTick(r, soa: daySoA, space: daySpace) }
         Profile.measure("d.economy") { economy(r, soa: daySoA, space: daySpace) }
         _ = Profile.measure("d.armyDay") { originalArmyDay(r, soa: daySoA, space: daySpace) }

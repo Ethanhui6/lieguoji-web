@@ -859,7 +859,7 @@ public enum Naval {
     /// v15.0.0：纯静态海洋航道缓存（公海网格永恒不变，两海格间最优海路首次 A* 后直接 0.0001ms 命中，weak 引用防 ARC 地址复用！）
     private final class WeakBridge { weak var ref: ForceBridge?; init(_ b: ForceBridge) { self.ref = b } }
     private static var seaPathCache: (weakBridge: WeakBridge, map: [UInt64: [Int]])?
-    private static func cachedSeaPath(_ bridge: ForceBridge, from start: Int, to end: Int) -> [Int]? {
+    static func cachedSeaPath(_ bridge: ForceBridge, from start: Int, to end: Int) -> [Int]? {
         if seaPathCache?.weakBridge.ref !== bridge { seaPathCache = (WeakBridge(bridge), [:]) }
         let key = (UInt64(UInt32(bitPattern: Int32(start))) << 32) | UInt64(UInt32(bitPattern: Int32(end)))
         if let hit = seaPathCache!.map[key] { return hit.isEmpty ? nil : hit }
@@ -867,6 +867,18 @@ public enum Naval {
         if seaPathCache!.map.count >= 4096 { seaPathCache!.map.removeAll(keepingCapacity: true) }
         seaPathCache!.map[key] = found
         return found.isEmpty ? nil : found
+    }
+    /// Use the same gated A* route and tick speed as sailCell. A straight
+    /// line across land is not a safe estimate for either leg of a passage.
+    static func passageDays(_ r: JS, _ b: ForceBridge, from: (point: TravelPoint, cell: Int),
+                            to: (point: TravelPoint, cell: Int)) -> Double? {
+        let daily = speed(r) * 120
+        guard daily.isFinite, daily > 0, b.graph.faces.indices.contains(from.cell), b.graph.isSea(from.cell),
+              b.graph.faces.indices.contains(to.cell), b.graph.isSea(to.cell),
+              let nodes = cachedSeaPath(b,from:from.cell,to:to.cell) else { return nil }
+        let d = pathDistance(b.graph,startPoint:from.point,destination:to.point,nodes:nodes)
+        let days = (d / daily).rounded(.up)
+        return days.isFinite && days >= 0 ? days : nil
     }
     /// issueFleetOrderOwned47.
     @discardableResult
@@ -1802,14 +1814,23 @@ public enum Naval {
         for fl in all where fl.status.asString != "lost" {
             let id = fl.id.asString, nation = fl.nationId.asString, travel = r.fleetPositions.records[id]
             guard let at = presentById[id] else { continue }
+            // Persist the consumed day on each fleet. Reloading, servicing again
+            // or changing berths on the same game day cannot duplicate it.
+            if appMode && fl.lastRationDay.safeOptionalInt == r.world.day.asInt { continue }
             var port: Port?
             let st = travel.status.asString
             if (st == "arrived" || st == "halted") && !view.held.contains(fleetKey(id)) && !((r.maritime.retreating[id].optionalNumber ?? -.infinity) > nowTick) {
                 let candidatePorts: [Port] = appMode ? sea.ports : (portsByNode[at.face] ?? [])
                 port = candidatePorts.first { p in
                     guard let land = landById[p.provinceId] else { return false }
-                    guard land.controller.asString == nation && land.legalOwner.asString == nation
-                        && r.portControl.ports[p.provinceId].occupierId.optionalString == nation else { return false }
+                    let pc = r.portControl.ports[p.provinceId]
+                    let owner = land.fieldString("controller")
+                    guard pc.occupierId.optionalString == nation else { return false }
+                    let home = owner == nation && land.legalOwner.asString == nation
+                    let forward = appMode && owner != nation && pc.landOwnerId.optionalString == owner &&
+                        pc.fieldNumber("value") >= 15 && RunWindow.atWar(r, nation, owner)
+                    guard home || forward else { return false }
+                    if appMode && r.regimes.blockadedPorts[p.provinceId].isTruthy { return false }
                     let docked: Bool
                     if appMode, let bridge = Armies.bridge {
                         docked = PortSlotSystem.isWithinBerthTolerance(
@@ -1829,12 +1850,16 @@ public enum Naval {
                     return true
                 }
             }
+            var received = 0.0
             if let port, let stock = stockById[port.provinceId] {
                 let crewNum = fl.crew.asNumber, foodNum = fl.food.asNumber
                 let grainNum = stock.grain.asNumber, popNum = stock.population.asNumber
                 if crewNum.isFinite && foodNum.isFinite && grainNum.isFinite && popNum.isFinite {
-                    let amount = max(0, min(crewNum * 60 - foodNum, grainNum - popNum * 10))
+                    let forward = landById[port.provinceId]?.controller.optionalString != nation
+                    let request = forward ? min(crewNum * 4, crewNum * 32 - foodNum) : crewNum * 60 - foodNum
+                    let amount = max(0, min(request, grainNum - popNum * 10))
                     if amount.isFinite && amount > 0 {
+                        received = amount
                         stock.grain = JS(grainNum - amount); fl.food = JS(foodNum + amount)
                     }
                 }
@@ -1842,12 +1867,43 @@ public enum Naval {
             let crewRaw = max(0, fl.crew.asInt)
             let rr = Double(ration(crewRaw))
             let curFood = fl.food.asNumber.isFinite ? fl.food.asNumber : 0
+            if appMode {
+                fl.lastRationDay = r.world.day.clone()
+                fl.lastRationCrewDemand = JS(rr)
+                if !fl.rationPassage.isNull {
+                    fl.delete("rationPassage")
+                    fl.delete("rationPassengersDue")
+                    fl.delete("rationPassengersPaid")
+                }
+                fl.lastRationReceived = JS(received)
+                fl.lastRationConsumed = JS(max(0,min(curFood,rr)))
+                fl.lastRationPort = port.map { JS($0.id) } ?? .null
+            }
             let starving = curFood < rr
-            fl.food = JS(max(0, curFood - rr)); if !starving { continue }
+            fl.food = JS(max(0, curFood - rr))
+            // Never turn a stock of crew food into free provisions. A bound
+            // column draws one day's ration after the crew or uses its own pack.
+            if appMode, let aid = fl.passageArmyId.optionalString,
+               CarrierTransit.owns(r,fl), r.regimes.passages[aid].loaded.isTruthy,
+               let passenger = space.first(where: { $0.army.id.optionalString == aid }),
+               passenger.army.nationId.optionalString == nation,
+               passenger.cell == at.cell, passenger.army.fieldInt("troops") > 0 {
+                let claim = r.regimes.passages[aid]
+                let demand = Double(ration(passenger.army.fieldInt("troops")))
+                let delivered = !starving && fl.food.asNumber >= demand ? demand : 0
+                fl.rationPassage = claim.id.clone()
+                fl.rationPassengersDue = JS(demand)
+                fl.rationPassengersPaid = JS(delivered)
+                claim.provisionDay = r.world.day.clone()
+                claim.provisionDemand = JS(demand)
+                claim.provisionPaid = JS(delivered)
+                if delivered > 0 { fl.food = JS(fl.food.asNumber - delivered) }
+            }
+            if !starving { continue }
             let lost = crewRaw > 0 ? min(crewRaw, max(1, Int((Double(crewRaw) * 0.05).rounded(.down)))) : 0
             fl.crew = JS(max(0, crewRaw - lost)); if lost > 0 { Wars.recordLoss(r, nation, "crew", lost) }
             if lost > 0 {
-                Daily.event(r, "supply", "\(fl.name.asString)断粮损失\(lost)名船员", "只有实际停在安全本国港口锚点才能补粮；不足一日粮按当前船员5%向下取整、至少1人减员。")
+                Daily.event(r, "supply", "\(fl.name.asString)断粮损失\(lost)名船员", "在安全母港或可用前进港靠泊，港仓有余粮才能补给。不足一日粮按当前船员 5% 向下取整、至少减员 1 人。")
             }
             if fl.crew.asInt > 0 { continue }
             Wars.recordLoss(r, nation, "hull", value: r.maritime.hulls[id].asNumber); Wars.recordLoss(r, nation, "ships", fl.ships.asInt); r.maritime.hulls[id] = JS(0)

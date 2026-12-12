@@ -1421,6 +1421,16 @@ extension NativeEngine {
                                             status: fStatusStr, travel: recStatusStr, x: Float(fx), y: Float(fy),
                                             decision: decision, reason: slim ? "" : (row.isNull ? "" : row.optFieldString("reason") ?? ""),
                                             port: port.flatMap { pi[$0.provinceId] } ?? -1, manual: manualFleets.contains(id), patrol: fl.patrol.optionalBool ?? false)
+                if let day = fl.lastRationDay.safeOptionalInt, day == w.day.asInt,
+                   let crewDue = fl.lastRationCrewDemand.safeOptionalInt,
+                   let used = fl.lastRationConsumed.optionalNumber, used.isFinite,
+                   let grain = fl.lastRationReceived.optionalNumber, grain.isFinite {
+                    flRow.rations = .init(day: day, portID: fl.lastRationPort.optionalString,
+                                          portGrain: grain, crewUsed: used, crewDue: crewDue,
+                                          passageID: fl.rationPassage.optionalString,
+                                          passengerDue: fl.rationPassengersDue.safeOptionalInt ?? 0,
+                                          passengerPaid: fl.rationPassengersPaid.safeOptionalInt ?? 0)
+                }
                 if fl.fieldBool("watchedByPlayer") { flRow.watched = true }
                 if recStatusStr == "moving" && fleetClash == nil {
                     if fTravelParsed.nodes.count > 1 {
@@ -1589,7 +1599,9 @@ extension NativeEngine {
                     item.traffic = Naval.traffic(r, for: port, bridge: bridge, sea: sea, index: trafficIndex)
                 }
                 if item.occupier >= 0, item.occupier != item.owner, let nation = c.occupierId.optionalString {
-                    if item.value < 15 {
+                    if blockadedObj[port.provinceId].isTruthy {
+                        item.landingStatus = "实控方港外受封锁，海上接应中断"
+                    } else if c.fieldNumber("value") < 15 {
                         item.landingStatus = "港口控制尚未稳定"
                     } else if r.regimes.playerNationId.optionalString == nation {
                         item.landingStatus = "等待玩家指令"

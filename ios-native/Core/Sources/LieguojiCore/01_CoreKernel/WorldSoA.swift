@@ -568,6 +568,10 @@ public final class WorldSoA {
         if ctrlChanged {
             protrudingCache = nil
         }
+        invalidateSeaSupply()
+    }
+
+    func invalidateSeaSupply() {
         if !supplyFields.isEmpty { supplyFields.removeAll(keepingCapacity: true) }
         if !unblockedPortsCache.isEmpty { unblockedPortsCache.removeAll(keepingCapacity: true) }
         if !blockadedPortCache.isEmpty { blockadedPortCache.removeAll(keepingCapacity: true) }
@@ -736,10 +740,52 @@ public final class WorldSoA {
         return res
     }
 
+    /// The army needs a usable pier on both coasts. A held port need not
+    /// belong to the army's country on land. Retreat never creates rations.
+    func retreatHub(_ r: JS, nationIdx ni: Int, province pi: Int) -> Int? {
+        guard nationIds.indices.contains(ni), provIds.indices.contains(pi), provIsPort[pi] != 0 else { return nil }
+        if !UnitKinds.enabled || !r.regimes.enabled.isTruthy {
+            return isPortBlockaded(r, provIdx: pi) ? nil : unblockedPorts(r, nationIdx: ni).min()
+        }
+        guard !r.portControl.ports.isNull,
+              let sea = Naval.sea, let bridge = Armies.bridge else { return nil }
+        let nation = nationIds[ni], pid = provIds[pi]
+        let ci = Int(provController[pi])
+        guard ci >= 0 && isAtWar(ni, ci) else { return nil }
+        let pc = r.portControl.ports[pid]
+        guard nationIds.indices.contains(ci),
+              let occupier = pc.occupierId.optionalString, hasAccess(nation, occupier),
+              pc.landOwnerId.optionalString == nationIds[ci],
+              OperationalAI.heldHarbour(r, pid, by: occupier, soa: self),
+              !r.regimes.blockadedPorts[pid].isTruthy else { return nil }
+        let hubs = unblockedPorts(r, nationIdx: ni)
+        guard !hubs.isEmpty else { return nil }
+        for front in sea.ports where front.provinceId == pid {
+            let comp = sea.component(front.node)
+            guard comp >= 0 else { continue }
+            let starts = CarrierTransit.piers(front, bridge, sea, self)
+            guard !starts.isEmpty else { continue }
+            for home in sea.ports where home.provinceId != pid && sea.component(home.node) == comp {
+                guard let j = provIndex[home.provinceId], hubs.contains(j),
+                      OperationalAI.canEmbark(r, from: home.provinceId, by: nation, component: comp,
+                                              soa: self, sea: sea, bridge: bridge) else { continue }
+                let ends = CarrierTransit.piers(home, bridge, sea, self)
+                for a in starts {
+                    for b in ends where Naval.cachedSeaPath(bridge, from: a.wet, to: b.wet) != nil
+                        && Naval.cachedSeaPath(bridge, from: b.wet, to: a.wet) != nil {
+                        return j
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+
     /// 惰性多源 CSR BFS 计算指定国家的全图真实多跳陆海补给场：
     /// - 0 跳：己方或通行友邦实控州；
     /// - 1...5 跳：经由非敌对过渡走廊或己军压境走廊（深度递减，最大 5 跳）延伸的陆路粮道；
-    /// - 海路中继：若本国有未封锁海港，任何沿海非被封锁港口可经海路获得 2 跳等效海上补给（并向内陆再辐射 1 跳滩头）；
+    /// - 海路中继：若本国有未封锁海港，已控制且与友方港口双向连通的前进港可经海路获得 2 跳等效海上补给（并向内陆再辐射 1 跳滩头）；
     /// - 其余：`hops == Int16.max`，判定为深入敌后且彻底切断陆海粮道的孤悬包围圈！
     public func supplyField(_ r: JS, nationIdx: Int, friendlyOccupiedMask: ContiguousArray<UInt8>? = nil) -> SupplyField {
         if let cached = supplyFields[nationIdx], cached.relays == friendlyOccupiedMask { return cached.field }
@@ -767,10 +813,9 @@ public final class WorldSoA {
         }
 
         // 2. 海路中继种子：若本国拥有至少 1 座未遭封锁的己方母港，沿海且未被封锁的前线港口获得 2 跳海路补给
-        let unblocked = unblockedPorts(r, nationIdx: nationIdx)
-        if let seaHub = unblocked.min() {
+        if !unblockedPorts(r, nationIdx: nationIdx).isEmpty {
             for p in 0..<provinceCount where hops[p] == Int16.max && provIsPort[p] != 0 {
-                if !isPortBlockaded(r, provIdx: p) {
+                if let seaHub = retreatHub(r, nationIdx: nationIdx, province: p) {
                     hops[p] = 2
                     origin[p] = Int32(seaHub)
                     viaSea[p] = 1
@@ -825,10 +870,6 @@ public final class WorldSoA {
             let nbCtrl = Int(provController[nb])
             if nbCtrl >= 0 && hasAccess(nationIdx, nbCtrl) { return false }
         }
-        if provIsPort[provIdx] != 0 {
-            let unblocked = unblockedPorts(r, nationIdx: nationIdx)
-            if !unblocked.isEmpty && !isPortBlockaded(r, provIdx: provIdx) { return false }
-        }
-        return true
+        return retreatHub(r, nationIdx: nationIdx, province: provIdx) == nil
     }
 }

@@ -1248,6 +1248,9 @@ struct FleetSheet: View {
         .padding(.horizontal, Theme.Layout.pageInset)
 
         if f.status != "lost", f.ships > 0 {
+            if let slip = f.rations, slip.day == model.state?.day {
+                FleetRationLine(slip: slip)
+            }
             PassageLedger(model: model, scope: .fleet(f.id), openArmy: openPassenger)
             UnitWatchControl(name: f.name, watched: f.watched == true) { [epoch = model.worldEpoch] selected in
                 guard model.worldEpoch == epoch else { return (false, "世界已切换。") }
@@ -1314,6 +1317,11 @@ struct FleetSheet: View {
             feedback = msg
         }
 
+        Text("本国安全港每日可抢修一次，实际修补或补给后扣 100 金。港外下令会先安排返航。")
+            .font(Theme.caption).foregroundStyle(Theme.ink2)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, Theme.Layout.pageInset)
+
         HStack(spacing: 10) {
             Button {
                 GameFeel.shared.tap()
@@ -1323,7 +1331,7 @@ struct FleetSheet: View {
                     GameFeel.shared.notify(out.ok ? .success : .error)
                 }
             } label: {
-                SecondaryLabel(title: f.hull < 0.96 || f.food < f.crew * 40 ? "船坞紧急抢修补给" : "满编战备巡航", symbol: "wrench.and.screwdriver")
+                SecondaryLabel(title: "申请抢修", symbol: "wrench.and.screwdriver")
             }
             .disabled(busy)
 
@@ -1513,7 +1521,8 @@ struct FleetSheet: View {
 
     @ViewBuilder
     private func fleetReorganizeSection(f: GameState.Fleet, cls: (h: Int, l: Int, g: Int)) -> some View {
-        let draftTotal = max(1, draftHeavy + draftLight + draftGunboats)
+        let draftCount = draftHeavy + draftLight + draftGunboats
+        let draftTotal = max(1, draftCount)
         let hShare = Int((Double(draftHeavy) / Double(draftTotal) * 100).rounded())
         let lShare = Int((Double(draftLight) / Double(draftTotal) * 100).rounded())
         let gShare = max(0, 100 - hShare - lShare)
@@ -1521,29 +1530,37 @@ struct FleetSheet: View {
         SectionLabel("三舰种协同编制（\(shipProf.heavyShort) / \(shipProf.lightShort) / \(shipProf.supportShort)）")
         Group2 {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("总编制：\(draftTotal) 艘战舰 · \(draftTotal * 200) 官兵").font(Theme.section).foregroundStyle(Theme.ink)
-                    Spacer()
-                    PaperTag(text: "\(shipProf.heavyShort)\(hShare)% · \(shipProf.lightShort)\(lShare)% · \(shipProf.supportShort)\(gShare)%", color: Theme.tealInk, size: 10)
-                }
-                GeometryReader { geo in
-                    let w = max(10, geo.size.width)
-                    HStack(spacing: 2) {
-                        if draftHeavy > 0 {
-                            RoundedRectangle(cornerRadius: 3).fill(Theme.tealInk)
-                                .frame(width: max(6, w * CGFloat(draftHeavy) / CGFloat(draftTotal)))
+                let title = Text(draftCount > 0 ? "编制 \(draftCount) 艘 · 满员 \(draftCount * 200) 人" : "至少保留一艘船")
+                    .font(Theme.section).foregroundStyle(Theme.ink)
+                if draftCount > 0 {
+                    let share = Text("\(shipProf.heavyShort) \(hShare)% · \(shipProf.lightShort) \(lShare)% · \(shipProf.supportShort) \(gShare)%")
+                        .font(Theme.caption).foregroundStyle(Theme.tealInk)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            title.fixedSize()
+                            Spacer(minLength: 0)
+                            share.fixedSize()
                         }
-                        if draftLight > 0 {
-                            RoundedRectangle(cornerRadius: 3).fill(Theme.jade)
-                                .frame(width: max(6, w * CGFloat(draftLight) / CGFloat(draftTotal)))
-                        }
-                        if draftGunboats > 0 {
-                            RoundedRectangle(cornerRadius: 3).fill(Theme.gold)
-                                .frame(width: max(6, w * CGFloat(draftGunboats) / CGFloat(draftTotal)))
+                        VStack(alignment: .leading, spacing: 5) {
+                            title
+                            share
                         }
                     }
+                    GeometryReader { geo in
+                        let kinds = [draftHeavy, draftLight, draftGunboats].filter { $0 > 0 }.count
+                        let unit = max(0, geo.size.width - CGFloat(max(0, kinds - 1)) * 2) / CGFloat(draftTotal)
+                        HStack(spacing: 2) {
+                            if draftHeavy > 0 { Rectangle().fill(Theme.tealInk).frame(width: unit * CGFloat(draftHeavy)) }
+                            if draftLight > 0 { Rectangle().fill(Theme.jade).frame(width: unit * CGFloat(draftLight)) }
+                            if draftGunboats > 0 { Rectangle().fill(Theme.gold).frame(width: unit * CGFloat(draftGunboats)) }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
+                    .frame(height: 8)
+                    .accessibilityHidden(true)
+                } else {
+                    title
                 }
-                .frame(height: 8)
 
                 shipClassStepper(
                     title: shipProf.heavyName,
@@ -1569,9 +1586,17 @@ struct FleetSheet: View {
                     otherSum: draftHeavy + draftLight
                 )
 
+                Text(draftTotal > f.ships
+                     ? "增编须停靠本国安全港，按新增舰种收取造舰费。新船沿用现有人员与海粮。"
+                     : draftTotal < f.ships
+                     ? "缩编须停靠本国安全港。超出定额的水兵与海粮将交回本港。"
+                     : "舰数不变时可免费调配舰种。现有船伤、人员与海粮保留。")
+                    .font(Theme.caption).foregroundStyle(Theme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 SealButton(
-                    title: "颁行三舰种整编（共 \(draftTotal) 艘）",
-                    disabled: f.status == "lost" || (draftHeavy == cls.h && draftLight == cls.l && draftGunboats == cls.g && draftTotal == f.ships)
+                    title: "确认整编（共 \(draftCount) 艘）",
+                    disabled: f.status == "lost" || draftCount == 0 || (draftHeavy == cls.h && draftLight == cls.l && draftGunboats == cls.g && draftTotal == f.ships)
                 ) {
                     let spec = "\(draftHeavy),\(draftLight),\(draftGunboats)"
                     Task {

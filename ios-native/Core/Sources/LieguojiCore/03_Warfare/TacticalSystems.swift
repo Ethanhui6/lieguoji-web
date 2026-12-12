@@ -225,9 +225,16 @@ public enum ArmyTactics {
         let soa = ctx.soa
 
         if !r.regimes.isNull, !r.regimes.seaSupplyCut.isNull, r.regimes.seaSupplyCut[id].isTruthy {
-            return (.cut, nil, "本国海港全遭封锁，海外补给中断（攻防 −16%）")
+            return (.cut, nil, "前线港口或后方通道失效，海外补给中断（攻防 −16%）")
         }
         guard let q = provinceIndex, q >= 0, q < soa.provinceCount else {
+            // A paid meal covers today even with depleted packs. It does not restore
+            // the army reserve or override an explicit disruption of sea supply.
+            let trip = r.regimes.passages[id]
+            if trip.loaded.isTruthy, trip.provisionDay.safeOptionalInt == r.world.day.asInt,
+               trip.fieldNumber("provisionPaid") > 0, trip.provisionPaid.optionalNumber == trip.provisionDemand.optionalNumber {
+                return (supplies < 55 ? .strained : .full, nil, "今日口粮已从承运舰队支取，随军储备另计。")
+            }
             return (supplies < 25 ? .cut : supplies < 55 ? .strained : .full, nil, "渡海航行中，依赖随船口粮")
         }
         guard let field = ctx.supplyField(r, nation: nation), q < field.hops.count else {
@@ -243,7 +250,7 @@ public enum ArmyTactics {
         }
         if viaSea && hops <= 3 {
             let hubName = origOpt.map { soa.provNames[$0] } ?? "母港"
-            return (supplies < 22 ? .cut : (hops <= 2 && supplies >= 50 ? .full : .strained), origOpt, includeReason ? "经\(hubName)海上补给线接济前线" : "")
+            return (supplies < 22 ? .cut : (hops <= 2 && supplies >= 50 ? .full : .strained), origOpt, includeReason ? (supplies < 22 ? "通往\(hubName)的海路可用，随军存粮已不足" : "经\(hubName)海路接应，消耗随军存粮") : "")
         }
         if hops == 1 {
             let hubName = origOpt.map { soa.provNames[$0] } ?? "邻州"
@@ -289,7 +296,7 @@ public enum ArmyTactics {
                 return false
             }
         }
-        if ctx.soa.provIsPort[q] != 0 {
+        if (!UnitKinds.enabled || !r.regimes.enabled.isTruthy) && ctx.soa.provIsPort[q] != 0 {
             let unblocked = MaritimeWarfare.unblockedFriendlyPortIndices(r, nation: nation)
             if !unblocked.isEmpty && !ctx.soa.isPortBlockaded(r, provIdx: q) { return false }
         }

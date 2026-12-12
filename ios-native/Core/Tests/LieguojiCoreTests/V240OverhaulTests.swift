@@ -186,6 +186,95 @@ final class V240OverhaulTests: XCTestCase {
         XCTAssertNil(legacy.id)
     }
 
+    func testForwardPortRetreatChecksRealPiersControlAndBlockade() throws {
+        defer { cleanup() }
+        let (engine, aid) = try passageWorld()
+        let r = engine.run, soa = WorldSoA.shared(for: engine.run)
+        let nation = try XCTUnwrap(soa.nationIndex["n-1"])
+        let province = try XCTUnwrap(soa.provIndex["p-1"])
+        let army = try XCTUnwrap(r.world.armies.asArray.first { $0.id.optionalString == aid })
+        let port = r.portControl.ports["p-1"]
+        let land = port.landOwnerId.optionalString
+        let reserve = army.supplies.asNumber
+        r.regimes.blockadedPorts = .object()
+        port.value = JS(15)
+        let hub = try XCTUnwrap(soa.retreatHub(r, nationIdx: nation, province: province))
+        XCTAssertNotEqual(hub, province)
+        XCTAssertFalse(soa.isProvinceEncircled(r, nationIdx: nation, provIdx: province))
+        XCTAssertEqual(soa.supplyField(r, nationIdx: nation).viaSea[province], 1)
+        XCTAssertEqual(port.landOwnerId.optionalString, land)
+        XCTAssertNotEqual(land, port.occupierId.optionalString)
+        XCTAssertEqual(army.supplies.asNumber, reserve)
+        army.supplies = JS(12)
+        XCTAssertTrue(ArmyTactics.supplyStatus(r, army: army, provinceIndex: province).state == .cut)
+        r.regimes.blockadedPorts["p-1"] = JS(true)
+        XCTAssertNil(soa.retreatHub(r, nationIdx: nation, province: province))
+        r.regimes.blockadedPorts.delete("p-1")
+        port.value = JS(14)
+        XCTAssertNil(soa.retreatHub(r, nationIdx: nation, province: province))
+        port.value = JS(100)
+        port.occupierId = port.landOwnerId.clone()
+        XCTAssertNil(soa.retreatHub(r, nationIdx: nation, province: province))
+    }
+
+    func testActualCrewAndPassengersDrawOncePerDayAcrossReload() throws {
+        defer { cleanup() }
+        let (e, aid) = try passageWorld()
+        let r = e.run, p = r.regimes.passages[aid]
+        let ship = try XCTUnwrap(Naval.fleets(r).first { $0.nationId.optionalString == "n-1" })
+        let fid = ship.id.asString
+        let b = try XCTUnwrap(Armies.bridge)
+        let fleetRecord = r.fleetPositions.records[fid]
+        let loc = b.graph.location(b.travel(fleetRecord))
+        XCTAssertTrue(b.graph.isSea(loc.cell))
+        let rec = JS.object()
+        rec.armyId = JS(aid)
+        rec.version = JS(1)
+        b.write(.stationed(at: loc.point, cell: loc.cell), to: rec)
+        r.armyPositions.records[aid] = rec
+        Vassals.bump(r.armyPositions)
+        RunWindow.noteTravelRecordMutation()
+        Armies.spaceCache.removeValue(forKey: aid)
+        b.invalidateForcesCache()
+        p.loaded = JS(true)
+        p.stage = JS("sailing")
+        p.carrierFleetId = JS(fid)
+        ship.passageArmyId = JS(aid)
+        ship.passageId = p.id.clone()
+        ship.ships = JS(4)
+        ship.crew = JS(800)
+        ship.food = JS(147)
+        ship.delete("lastRationDay")
+        for stock in r.world.statecraft.provinces.asArray { stock.grain = JS(0) }
+        Naval.settleFleetFood(r)
+        XCTAssertEqual(ship.lastRationConsumed.asInt, 27)
+        XCTAssertEqual(p.provisionPaid.asInt, 120)
+        XCTAssertEqual(ship.food.asInt, 0)
+        let saved = try e.saveV4(title: "海上日结", embedStatics: true)
+        let back = try NativeEngine(world: saved.archive)
+        back.enableAppRules()
+        Naval.settleFleetFood(back.run)
+        let restored = try XCTUnwrap(Naval.fleets(back.run).first { $0.id.optionalString == fid })
+        XCTAssertEqual(restored.crew.asInt, 800)
+        XCTAssertEqual(restored.food.asInt, 0)
+        XCTAssertEqual(back.run.regimes.passages[aid].provisionPaid.asInt, 120)
+    }
+
+    func testDockRecruitsUseOnlySurplusAndKeepFractionalCrew() {
+        let ship = JS.object(), stock = JS.object()
+        ship.ships = JS(4)
+        ship.crew = JS(780)
+        ship.food = JS(1000)
+        stock.population = JS(1000)
+        stock.grain = JS(10005)
+        let paid = MaritimeWarfare.dockStores(ship, stock: stock, crewLimit: 10, load: true)
+        XCTAssertEqual(paid.crew, 5)
+        XCTAssertEqual(paid.food, 0)
+        XCTAssertEqual(stock.grain.asInt, 10000)
+        XCTAssertEqual(ship.crew.asInt + stock.population.asInt * 10 + stock.spareSailors.asInt, 10780)
+    }
+
+
     func testCarrierHasOnePassengerFormationAndAThousandSeatsPerShip() throws {
         defer { cleanup() }
         let (e,aid)=try passageWorld()

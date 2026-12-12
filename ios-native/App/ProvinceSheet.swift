@@ -909,6 +909,18 @@ struct ProvinceSheet: View {
                     AlignedMetaRow(label: "海港状态", value: stateLabel, icon: .anchor, valueColor: stateColor)
                     Divider2()
                 }
+                if let state = model.state, let id = port.id {
+                    let slips = (state.fleets ?? []).compactMap(\.rations).filter { $0.day == state.day && $0.portID == id }
+                    if !slips.isEmpty {
+                        let grain = slips.reduce(0.0) { $0 + $1.portGrain }
+                        AlignedMetaRow(
+                            label: "今日例补",
+                            value: "\(slips.count) 支舰队实领 \(grain.formatted(.number.precision(.fractionLength(0...2)))) 份",
+                            icon: .goods, valueColor: Theme.ink2
+                        )
+                        Divider2()
+                    }
+                }
                 if port.occupier >= 0, port.occupier < map.meta.nations.count {
                     AlignedMetaRow(label: "港口实控", value: "\(map.meta.nations[port.occupier].name) · 控制度 \(Int(port.value))%", icon: .nation)
                     Divider2()

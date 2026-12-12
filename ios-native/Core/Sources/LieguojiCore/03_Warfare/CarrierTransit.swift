@@ -116,6 +116,12 @@ enum CarrierTransit {
             f.delete("passageArmyId")
             let row = r.navalAutonomy.fleets[fid]
             if row.fieldString("activeGoalKind") == "passage" {
+                if !isManualFleet(r,fid), let port = row.assignedPortId.optionalString, f.targetId.optionalString == port {
+                    if r.fleetPositions.records[fid].status.optionalString == "moving" { Naval.issue(r,fid,.halt) }
+                    f.targetId = .null
+                }
+                row.activeScore = JS(0)
+                row.stateLockUntilTick = r.clock.tick.clone()
                 row.assignedPortId = .null
                 row.assignedCell = .null
                 row.activeGoalKind = .null
@@ -256,13 +262,16 @@ enum CarrierTransit {
                 let loc = b.graph.location(crossing)
                 if !b.graph.isSea(loc.cell) {
                     p.landedPortId = p.destinationPort.clone()
+                    let released = f.flatMap { owns(r,$0) ? $0 : nil }
                     finish(r,p,"已由真实岸线登岸，交还陆军调度。")
+                    if let released { recoverHome(r,released,b,sea,soa) }
                     continue
                 }
                 let valid = sea.ports.first { $0.id == p.destinationPort.optionalString }.map {
                     p.returning.isTruthy
                       ? OperationalAI.canEmbark(r,from:$0.provinceId,by:p.fieldString("nation"),component:p.fieldInt("seaComp"),soa:soa,sea:sea,bridge:b)
-                      : OperationalAI.heldHarbour(r,$0.provinceId,by:p.fieldString("nation"),soa:soa)
+                      : !r.regimes.blockadedPorts[$0.provinceId].isTruthy
+                        && OperationalAI.heldHarbour(r,$0.provinceId,by:p.fieldString("nation"),soa:soa)
                 } ?? false
                 if valid, crossing.status == .moving, !isManual, let f, owns(r,f),
                    f.fieldString("status") != "lost", let fid, !isManualFleet(r,fid),
@@ -329,6 +338,13 @@ enum CarrierTransit {
                 let ship = b.graph.location(b.travel(r.fleetPositions.records[f.fieldString("id")]))
                 if ship.cell == pos.cell && ship.point == pos.point && b.graph.isSea(pos.cell),
                    capacity(f) >= army.fieldInt("troops"), !isManualFleet(r,f.fieldString("id")) {
+                    // The gangway can span several days. Check actual stock again
+                    // before sailing, without charging the daily ledger here.
+                    guard let food = departureFood(r,p,f,ship,army.fieldInt("troops"),b,sea,soa),
+                          f.fieldNumber("food") >= food else {
+                        abandon(r,p,b,"离港前航路或返程余粮不足，沿接驳口退回岸边。")
+                        continue
+                    }
                     p.loaded = JS(true)
                     p.embarkPortId = p.originPort.clone()
                     p.boardedTick = r.clock.tick.clone()
@@ -376,6 +392,76 @@ enum CarrierTransit {
         finish(r,p,why)
     }
 
+    /// Budget for an unsuccessful landing as well: the column may still be
+    /// aboard on the way back. Include the existing three-day full-berth wait.
+    /// Credit neither an expected delivery nor stock in the destination city.
+    static func departureFood(_ r: JS, _ p: JS, _ f: JS, _ ship: (point: TravelPoint,cell: Int),
+                              _ troops: Int, _ b: ForceBridge, _ sea: Naval.Sea, _ soa: WorldSoA) -> Double? {
+        let comp = p.fieldInt("seaComp"), target = p.fieldString("targetProvId")
+        guard troops > 0, f.fieldInt("crew") > 0, !r.regimes.blockadedPorts[target].isTruthy,
+              OperationalAI.heldHarbour(r,target,by:p.fieldString("nation"),soa:soa),
+              OperationalAI.canEmbark(r,from:p.fieldString("embarkProvId"),by:p.fieldString("nation"),
+                                       component:comp,soa:soa,sea:sea,bridge:b) else { return nil }
+        let ports = sea.ports.filter { $0.provinceId == target && sea.component($0.node) == comp }.sorted {
+            let x = jsHypot($0.center.x-ship.point.x,$0.center.y-ship.point.y)
+            let y = jsHypot($1.center.x-ship.point.x,$1.center.y-ship.point.y)
+            return x == y ? $0.id < $1.id : x < y
+        }
+        for port in ports {
+            for pier in piers(port,b,sea,soa) where !blocked(r,pier,f.fieldString("id"),b) {
+                let there = (point:pier.point,cell:pier.wet)
+                guard Naval.maySail(r,fleet:f,portID:port.id,cell:pier.wet,bridge:b,landById:nil),
+                      let outward = Naval.passageDays(r,b,from:ship,to:there),
+                      let back = Naval.passageDays(r,b,from:there,to:ship) else { continue }
+                return (outward + back + 3) * Double(Naval.ration(f.fieldInt("crew")) + Naval.ration(troops))
+            }
+        }
+        return nil
+    }
+
+    /// A foreign transit permit does not make an allied dock a home port.
+    /// Do not overwrite an intact base, a manual command or a newer assignment.
+    private static func recoverHome(_ r: JS, _ f: JS, _ b: ForceBridge, _ sea: Naval.Sea, _ soa: WorldSoA) {
+        let fid = f.fieldString("id"), nation = f.fieldString("nationId")
+        let row = r.navalAutonomy.fleets[fid]
+        let tr = b.travel(r.fleetPositions.records[fid])
+        guard !row.isNull, !isManualFleet(r,fid), f.patrol.isTruthy, !tr.nodes.isEmpty,
+              tr.status != .moving, row.assignedPortId.isNull, row.activeGoalKind.isNull else { return }
+        let at = b.graph.location(tr)
+        guard b.graph.faces.indices.contains(at.cell), b.graph.isSea(at.cell) else { return }
+        let comp = sea.component(Int(b.graph.faces[at.cell]))
+        func usable(_ port: Naval.Port) -> Bool {
+            guard sea.component(port.node) == comp, let pi = soa.provIndex[port.provinceId],
+                  r.world.provinces[pi].legalOwner.optionalString == nation,
+                  r.world.provinces[pi].controller.optionalString == nation,
+                  r.portControl.ports[port.provinceId].occupierId.optionalString == nation else { return false }
+            return OperationalAI.canEmbark(r,from:port.provinceId,by:nation,component:comp,soa:soa,sea:sea,bridge:b)
+        }
+        if let old = row.homePortId.optionalString, let port = sea.ports.first(where:{ $0.id == old }), usable(port) { return }
+        row.homePortId = .null
+        let nearest = sea.ports.filter(usable).sorted {
+            let x = jsHypot($0.center.x-at.point.x,$0.center.y-at.point.y)
+            let y = jsHypot($1.center.x-at.point.x,$1.center.y-at.point.y)
+            return x == y ? $0.id < $1.id : x < y
+        }
+        for port in nearest {
+            for pier in piers(port,b,sea,soa) where !blocked(r,pier,fid,b) {
+                guard let days = Naval.passageDays(r,b,from:at,to:(pier.point,pier.wet)),
+                      f.fieldNumber("food") >= days * Double(Naval.ration(f.fieldInt("crew"))) else { continue }
+                if at.cell != pier.wet {
+                    guard Naval.issue(r,fid,.sailCell(cell:pier.wet,point:pier.point,portId:port.id,label:"替代母港")) else { continue }
+                    row.assignedPortId = JS(port.id)
+                    row.assignedCell = JS(pier.wet)
+                    row.activeGoalKind = JS("patrol_ring")
+                }
+                row.homePortId = JS(port.id)
+                row.reason = JS("原母港不可用，改以同一海域可达的本国港口为基地。")
+                return
+            }
+        }
+        row.reason = JS("原母港不可用，等待重新评估可达港口。")
+    }
+
     private static func stage(_ r: JS, _ p: JS, _ army: JS, _ b: ForceBridge, _ sea: Naval.Sea,
                               _ soa: WorldSoA, _ pi: Int, _ pos: (point: TravelPoint,cell: Int)) {
         let nation = p.fieldString("nation"), aid = p.fieldString("armyId")
@@ -398,6 +484,7 @@ enum CarrierTransit {
         }
         let origins = sea.ports.filter { $0.provinceId == p.embarkProvId.optionalString && sea.component($0.node) == component }
         let berths = origins.flatMap { piers($0,b,sea,soa) }
+        var waitReason = "港内无可用接驳位，等候复查。"
         for v in candidates {
             let fid = v.fleet.fieldString("id")
             let ranked = berths.sorted { x,y in
@@ -408,8 +495,39 @@ enum CarrierTransit {
                 if let wet = p.originWet.safeOptionalInt, p.carrierFleetId.optionalString != nil, wet != pier.wet { continue }
                 guard !blocked(r,pier,fid,b),
                       let path = b.graph.path(from:pos.cell,to:pier.dry,allowSea:false,
-                                              canEnterProvince:{ $0 == pi },aStar:true,terrainCost:true),
-                      dispatch(r,pier,fid,b) else { continue }
+                                              canEnterProvince:{ $0 == pi },aStar:true,terrainCost:true) else { continue }
+                let ship = (point:v.point,cell:v.cell)
+                let atPier = v.cell == pier.wet && b.travel(r.fleetPositions.records[fid]).status != .moving
+                if atPier && pos.cell == pier.dry {
+                    guard let required = departureFood(r,p,v.fleet,ship,army.fieldInt("troops"),b,sea,soa) else {
+                        waitReason = "目标港或返程航路暂不可用，留岸复查。"
+                        break
+                    }
+                    guard v.fleet.fieldNumber("food") >= required else {
+                        waitReason = "舰粮不足以载军往返及候泊，留岸等候补粮。"
+                        break
+                    }
+                } else if !atPier && p.carrierFleetId.isNull {
+                    guard let days = Naval.passageDays(r,b,from:ship,to:(pier.point,pier.wet)),
+                          v.fleet.fieldNumber("food") >= (days+3) * Double(Naval.ration(v.fleet.fieldInt("crew"))) else {
+                        waitReason = "接驳舰队余粮不足以抵达，留岸等候。"
+                        continue
+                    }
+                }
+                guard dispatch(r,pier,fid,b) else { continue }
+                // The return to collect the next column may itself exceed the
+                // campaign timeout. Renew only a matching, progressing approach.
+                let trip = r.fleetPositions.records[fid]
+                if !atPier, p.carrierFleetId.optionalString == fid, trip.status.optionalString == "moving" {
+                    let leg = trip.fieldInt("leg"), offset = trip.fieldNumber("offset")
+                    let last = p.fieldInt("approachLeg")
+                    if leg > last || (leg == last && offset > p.fieldNumber("approachOffset")) {
+                        let order = r.regimes.campaignOrders[aid]
+                        order.untilDay = JS(max(order.fieldInt("untilDay"),r.world.day.asInt+24))
+                    }
+                    p.approachLeg = JS(leg)
+                    p.approachOffset = JS(offset)
+                }
                 p.carrierFleetId = JS(fid)
                 p.originWet = JS(pier.wet)
                 p.originDry = JS(pier.dry)
@@ -419,7 +537,7 @@ enum CarrierTransit {
                 r.regimes.campaignOrders[aid].passage.carrierFleetId = JS(fid)
                 if pos.cell != pier.dry {
                     write(r,b,aid,ArmyTravel(origin:pos.point,nodes:path.nodes))
-                } else if v.cell == pier.wet && b.travel(r.fleetPositions.records[fid]).status != .moving {
+                } else if atPier {
                     var crossing = ArmyTravel(origin:pos.point,nodes:[pos.cell,pier.wet])
                     crossing.destination = v.point
                     write(r,b,aid,crossing)
@@ -434,7 +552,7 @@ enum CarrierTransit {
             releaseShip(r,p)
             r.regimes.campaignOrders[aid].passage.delete("carrierFleetId")
         }
-        note(r,p,"waiting",candidates.isEmpty ? "暂无足额可调船位，原军团留岸等候。" : "港内无可用接驳位，等候复查。")
+        note(r,p,"waiting",candidates.isEmpty ? "暂无足额可调船位，原军团留岸等候。" : waitReason)
         p.retryTick = JS(r.clock.tick.asInt+120)
     }
 
@@ -461,7 +579,15 @@ enum CarrierTransit {
         let home = p.returning.isTruthy
         func eligible(_ port: Naval.Port) -> Bool {
             if sea.component(port.node) != comp { return false }
-            if !home { return port.provinceId == target && controlled }
+            if !home {
+                guard port.provinceId == target && controlled else { return false }
+                if !r.regimes.blockadedPorts[target].isTruthy { return true }
+                // A temporary blockade at the distant port is not a full berth
+                // here. Keep an existing sea leg, but never enter or unload
+                // at a blockaded berth. A lost port still diverts immediately.
+                return tr.status == .moving && p.destinationPort.optionalString == port.id
+                    && p.destinationWet.safeOptionalInt == tr.nodes.last && pos.cell != tr.nodes.last
+            }
             return OperationalAI.canEmbark(r,from:port.provinceId,by:nation,component:comp,soa:soa,sea:sea,bridge:b)
         }
         if let pid = p.destinationPort.optionalString, let port = sea.ports.first(where: { $0.id == pid }),

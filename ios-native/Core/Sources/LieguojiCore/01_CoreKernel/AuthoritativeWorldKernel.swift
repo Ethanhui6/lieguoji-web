@@ -375,7 +375,8 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
                     if friendlySupplied(provinces[Int(adjTo[ei])]) { return false }
                 }
             }
-            return true
+            guard UnitKinds.enabled, r.regimes.enabled.isTruthy else { return true }
+            return soa.retreatHub(r, nationIdx: ni, province: Int(pIdx)) == nil
         }
 
         if let space = existingSpace, let gp = graphProvs {
@@ -497,7 +498,10 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
         let hasTracked = !r.regimes.encircledDays.isNull && r.regimes.encircledDays.objectCount > 0
         if soa.warCount == 0 && !hasTracked { return }
         let kernel = shared(for: r, soa: soa, space: existingSpace)
-        let encircled = kernel.supplyReport().encircledArmyIds
+        kernel.lock.lock()
+        let encircled = kernel.cachedSupplyReport?.encircledArmyIds ?? []
+        let positions = kernel.armies
+        kernel.lock.unlock()
         if r.regimes.encircledDays.isNull { r.regimes.encircledDays = .object() }
         let encDays = r.regimes.encircledDays
 
@@ -517,7 +521,11 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
             }
             for pid in r.regimes.airBases.objectKeys {
                 let b = r.regimes.airBases[pid]
-                guard let nid = b.nationId.optionalString,
+                // Bases refresh periodically. A stale entry in a lost province
+                // cannot support yesterday's owner until the next refresh.
+                guard let nid = b.nationId.optionalString, let pi = soa.provIndex[pid],
+                      let ni = soa.nationIndex[nid], soa.provController.indices.contains(pi),
+                      Int(soa.provController[pi]) == ni,
                       (b.aircraft.optionalNumber ?? 0) >= 12,
                       (b.superiority.optionalNumber ?? 0) >= 0.55,
                       let ctr = provCenterById[pid] else { continue }
@@ -526,6 +534,17 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
             }
         }
 
+        // The persisted province can lag behind a landing. Use the same
+        // province snapshot that determined encirclement, including on reload.
+        var affectedCenters: [String: (Double, Double)] = [:]
+        if !airliftBases.isEmpty {
+            affectedCenters.reserveCapacity(encircled.count)
+            for row in positions where row.encircled {
+                let idx = Int(row.provinceIndex)
+                guard soa.provIds.indices.contains(idx) else { continue }
+                affectedCenters[row.id] = provCenterById[soa.provIds[idx]]
+            }
+        }
         let day = r.world.day.asInt
         for a in r.world.armies.asArray {
             let aid = a.fieldString("id")
@@ -536,9 +555,8 @@ public final class AuthoritativeWorldKernel: @unchecked Sendable {
                 continue
             }
             let nid = a.fieldString("nationId")
-            let pid = a.fieldString("provinceId")
             var hasAirlift = false
-            if !airliftBases.isEmpty, let ctr = provCenterById[pid] {
+            if let ctr = affectedCenters[aid] {
                 for ab in airliftBases where ab.nationId == nid {
                     let dx = ctr.0 - ab.x, dy = ctr.1 - ab.y
                     let dist = (dx * dx + dy * dy).squareRoot()

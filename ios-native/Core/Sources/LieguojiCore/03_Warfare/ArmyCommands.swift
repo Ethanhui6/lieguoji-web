@@ -304,59 +304,110 @@ extension NativeEngine {
         return (true, "\(nations[nationIndex].name.asString)共 \(sent) 支舰队奉行「\(m.label)」。\(kept)")
     }
 
-    /// 三舰种编制重编（格式 "主力,轻舰,炮舰"，总艘数 1…12，同步更新水兵、船体与海粮）。
+    /// 以实际航迹、规范泊位和港口归属为准。目标港或靠港途中不能当作已靠泊。
+    private func refitHome(_ fl: JS) -> (port: Naval.Port, stock: JS)? {
+        let r = run, id = fl.id.asString, nation = fl.nationId.asString
+        let state = r.fleetPositions.records[id].status.optionalString
+        guard state == "arrived" || state == "halted",
+              (r.maritime.retreating[id].optionalNumber ?? -.infinity) <= r.clock.tick.asNumber,
+              let bridge = Armies.bridge, let sea = Naval.sea else { return nil }
+        let view = Naval.presence(r)
+        guard !view.held.contains(Naval.fleetKey(id)),
+              let at = view.fleets.first(where: { $0.fleet.id.optionalString == id }) else { return nil }
+        let space = Armies.space(r)
+        for p in sea.ports {
+            let pid = p.provinceId, pc = r.portControl.ports[pid]
+            guard pc.landOwnerId.optionalString == nation, pc.occupierId.optionalString == nation,
+                  !MaritimeWarfare.isPortBlockaded(r, provinceId: pid, landOwner: nation),
+                  PortSlotSystem.isWithinBerthTolerance(point: at.point, cell: at.cell, port: p,
+                      scale: r.scale.optionalNumber ?? 1, harborCells: view.cells[p.id], bridge: bridge, sea: sea),
+                  let land = r.world.provinces.asArray.first(where: { $0.id.optionalString == pid }),
+                  land.controller.optionalString == nation, land.legalOwner.optionalString == nation,
+                  !Naval.landHolders(space, pid).contains(where: { Naval.atWar(r, nation, $0.nationId.asString) }),
+                  let stock = r.world.statecraft.provinces.asArray.first(where: { $0.provinceId.optionalString == pid }),
+                  let pop = stock.population.optionalNumber, pop.isFinite, pop >= 0,
+                  let grain = stock.grain.optionalNumber, grain.isFinite, grain >= 0 else { continue }
+            return (p, stock)
+        }
+        return nil
+    }
+
+    /// 调整舰种不影响原有船伤、人员或存粮。改变总数须在本国船坞结算。
     public func setFleetComposition(_ id: String, spec: String) -> (ok: Bool, reason: String) {
         let r = run
-        guard let fl = Naval.fleets(r).first(where: { $0.id.asString == id && $0.status.asString != "lost" }) else { return (false, "这支舰队不存在或已沉没。") }
+        guard let fl = Naval.fleets(r).first(where: { $0.id.asString == id && $0.status.asString != "lost" && $0.ships.asInt > 0 }) else { return (false, "这支舰队不存在或已沉没。") }
         guard !CarrierTransit.owns(r,fl) else { return (false, "本队正在接驳军团，请先完成本次靠岸。可接管航向或在海上停航。") }
-        let parts = spec.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-        guard parts.count == 3 else { return (false, "舰种编制参数无效。") }
-        let h = max(0, parts[0]), l = max(0, parts[1]), g = max(0, parts[2])
+        let fields = spec.split(separator: ",", omittingEmptySubsequences: false)
+        let parts = fields.compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        guard fields.count == 3, parts.count == 3, parts.allSatisfy({ (0...12).contains($0) }) else { return (false, "舰种编制参数无效。") }
+        let h = parts[0], l = parts[1], g = parts[2]
         let total = h + l + g
         guard (1...12).contains(total) else { return (false, "舰队总战船须为 1 至 12 艘。") }
-        let oldShips = max(1, fl.ships.asInt)
-        let oldHullRatio = min(1.0, max(0.25, (r.maritime.hulls[id].optionalNumber ?? Double(oldShips * 100)) / Double(oldShips * 100)))
-        fl.ships = JS(total)
-        fl.crew = JS(total * 200)
-        fl.food = JS(max(fl.food.asInt, total * 200 * 45))
-        r.maritime.hulls[id] = JS(Double(total) * 100.0 * max(oldHullRatio, 0.85))
+        let oldShips = fl.ships.asInt
+        var note = ""
+        if total != oldShips {
+            guard let dock = refitHome(fl) else { return (false, "增减战船须先停靠本国未受封锁的安全港。") }
+            let oldHull = r.maritime.hulls[id].optionalNumber ?? Double(oldShips) * 100
+            if total > oldShips {
+                let nation = fl.nationId.asString
+                let old = MaritimeWarfare.fleetMeta(r, fleet: fl)
+                // 改编与增编同时发生时，按新增舰种中单价较高者优先计算。
+                let extra = total - oldShips
+                let heavy = min(extra, max(0, h - old.heavy))
+                let guns = min(extra - heavy, max(0, g - old.gunboats))
+                let light = extra - heavy - guns
+                let discount = Trade.holdings(r, nation)[1, default: 0] > 0 ? 0.85 : 1.0
+                let cost = (Double(heavy * 110 + light * 85 + guns * 100) * discount).rounded()
+                let fin = r.finance.nations[nation]
+                guard let gold = fin.gold.optionalNumber, gold.isFinite, gold >= cost else { return (false, "增编需 \(Int(cost)) 金，国库不足。") }
+                fin.gold = JS(gold - cost)
+                r.maritime.hulls[id] = JS(oldHull + Double(extra) * 100)
+                note = "增编耗金 \(Int(cost))，船员与海粮按现有数量保留。"
+            } else {
+                let excess = max(0, fl.crew.asInt - total * SeaDominion.crewPerShip)
+                let returned = max(0, fl.food.asNumber - Double(total * SeaDominion.foodPerShip))
+                let stock = dock.stock
+                let sailors = excess + MaritimeWarfare.spareCrew(stock)
+                stock.population = JS(stock.population.asNumber + Double(sailors / 10))
+                stock.spareSailors = JS(sailors % 10)
+                stock.grain = JS(stock.grain.asNumber + returned)
+                fl.crew = JS(fl.crew.asInt - excess)
+                fl.food = JS(fl.food.asNumber - returned)
+                r.maritime.hulls[id] = JS(oldHull * Double(total) / Double(oldShips))
+                note = "余员 \(excess) 人、余粮 \(jsNumber(returned)) 已交回本港。"
+            }
+            fl.ships = JS(total)
+        }
         _ = MaritimeWarfare.fleetMeta(r, fleet: fl)
         if !r.regimes.isNull {
             r.regimes.fleetMeta[id].heavy = JS(h)
             r.regimes.fleetMeta[id].light = JS(l)
             r.regimes.fleetMeta[id].gunboats = JS(g)
         }
-        return (true, "\(fl.name.asString)已整编：主力 \(h) · 巡弋 \(l) · 炮舰 \(g)（共 \(total) 艘）。")
+        return (true, "\(fl.name.asString)已整编：主力 \(h) · 巡弋 \(l) · 炮舰 \(g)（共 \(total) 艘）。\(note)")
     }
 
-    /// 舰队紧急船坞抢修与补给（在安全本国港立即修复；在外海则改命归港修整并立即返航）。
+    /// 紧急修缮按实际收支反馈。同一日只受理一次，不能靠存读重复抢修。
     public func refitFleetNow(_ id: String) -> (ok: Bool, reason: String) {
         let r = run
-        guard let fl = Naval.fleets(r).first(where: { $0.id.asString == id && $0.status.asString != "lost" }) else { return (false, "这支舰队不存在或已沉没。") }
+        guard let fl = Naval.fleets(r).first(where: { $0.id.asString == id && $0.status.asString != "lost" && $0.ships.asInt > 0 }) else { return (false, "这支舰队不存在或已沉没。") }
         guard !CarrierTransit.owns(r,fl) else { return (false, "本队正在接驳军团，请先完成本次靠岸。可接管航向或在海上停航。") }
-        let nation = fl.nationId.asString
-        let ships = max(1, fl.ships.asInt)
-        let maxHull = Double(ships) * 100.0
+        guard fl.lastRefitDay.safeOptionalInt != r.world.day.asInt else { return (false, "今日已紧急抢修，明日可再下令。") }
+        guard let dock = refitHome(fl) else { return setFleetMission(id, mission: "refit") }
+        let fin = r.finance.nations[fl.nationId.asString]
+        guard let gold = fin.gold.optionalNumber, gold.isFinite, gold >= 100 else { return (false, "船坞抢修需 100 金，国库不足。") }
+        let maxHull = Double(fl.ships.asInt) * 100
         let curHull = r.maritime.hulls[id].optionalNumber ?? maxHull
-        let maxCrew = ships * 200
-        let rec = r.fleetPositions.records[id]
-        let atFriendlyPort: Bool = {
-            guard let bridge = Armies.bridge, let sea = Naval.sea, !rec.isNull else { return false }
-            let pt = bridge.graph.location(bridge.travel(rec)).point
-            guard let p = sea.ports.first(where: { jsHypot(pt.x - $0.center.x, pt.y - $0.center.y) <= 28 }) else { return false }
-            return r.portControl.ports[p.provinceId].landOwnerId.optionalString == nation && !MaritimeWarfare.isPortBlockaded(r, provinceId: p.provinceId, landOwner: nation)
-        }()
-        if atFriendlyPort {
-            r.maritime.hulls[id] = JS(min(maxHull, curHull + maxHull * 0.45))
-            fl.crew = JS(maxCrew)
-            fl.food = JS(max(fl.food.asInt, maxCrew * 55))
-            if let nat = r.world.nations.asArray.first(where: { $0.id.asString == nation }) {
-                nat.gold = JS(max(0, nat.gold.asNumber - 100))
-            }
-            return (true, "\(fl.name.asString)完成紧急船坞抢修与海粮满载（耗资 100 金）。")
-        } else {
-            return setFleetMission(id, mission: "refit")
-        }
+        let nextHull = min(maxHull, curHull + maxHull * 0.45)
+        let service = MaritimeWarfare.dockStores(fl, stock: dock.stock, crewLimit: fl.ships.asInt * SeaDominion.crewPerShip, load: true)
+        guard nextHull > curHull || service.crew > 0 || service.food > 0 else { return (false, "舰体无需抢修，本港暂无可补人员或海粮。未扣金。") }
+        r.maritime.hulls[id] = JS(nextHull)
+        fin.gold = JS(gold - 100)
+        fl.lastRefitDay = r.world.day.clone()
+        fl.lastRefitPort = JS(dock.port.id)
+        fl.lastRefitCrew = JS(service.crew)
+        fl.lastRefitFood = JS(service.food)
+        return (true, "\(fl.name.asString)修整耗金 100，实补船员 \(service.crew) 人、海粮 \(jsNumber(service.food))。")
     }
 
     /// 为舰队委任本国水师提督（择取本国在世武略最高将才，实装海战火力与指挥加成）。

@@ -524,7 +524,7 @@ struct GameTacticalMicroDock: View {
                     }
 
                     microPill(
-                        title: "抢修",
+                        title: "抢修 100 金",
                         glyph: .refresh,
                         accent: f.repairActive == true,
                         tint: Theme.jade,

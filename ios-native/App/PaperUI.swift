@@ -521,7 +521,66 @@ struct GroupLabel: Decodable, Equatable {
 
 // MARK: - Rankings (StatisticsInfoUI)
 
+/// 搜索框始终保留同一个输入控件。收起键盘后仍能查看命中数，不丢掉输入法的组合文字。
+struct LedgerSearch: View {
+    let prompt: String
+    @Binding var query: String
+    let count: Int
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 8) {
+                PhosphorIcon(glyph: .search, size: 15, weight: .light)
+                    .foregroundStyle(focused ? Theme.tealInk : Theme.ink2)
+                TextField(prompt, text: $query)
+                    .font(Theme.body).foregroundStyle(Theme.ink).tint(Theme.tealInk)
+                    .focused($focused).submitLabel(.search)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .onSubmit { focused = false }
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        PhosphorIcon(glyph: .close, size: 13, weight: .light)
+                            .foregroundStyle(Theme.ink2)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltSubtle)
+                    .accessibilityLabel("清空搜索")
+                }
+            }
+            .padding(.leading, 14).padding(.trailing, query.isEmpty ? 12 : 0)
+            .frame(minHeight: 44)
+            .background(Theme.folioSurface, in: Capsule())
+            .overlay(Capsule().strokeBorder(focused ? Theme.tealInk : Theme.hairline, lineWidth: focused ? 1 : 0.75))
+            if focused {
+                Button { focused = false } label: {
+                    Text("完成").font(Theme.body).foregroundStyle(Theme.tealInk)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .buttonStyle(.giltSubtle)
+                .transition(reduced ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+            } else {
+                Text("\(count) 条").font(Theme.label).foregroundStyle(Theme.ink2)
+                    .lineLimit(1).fixedSize().padding(.horizontal, 6)
+                    .contentTransition(reduced ? .identity : .numericText())
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduced ? nil : GiltMotion.segmentSlide, value: focused)
+        .padding(.horizontal, Theme.Layout.pageInset)
+    }
+}
+
 struct StatisticsRow: Decodable, Identifiable {
+    /// 保留总榜下标，搜出同名战役时也不会合并、重排名次或跳错国。
+    static func matches(_ rows: [StatisticsRow], query: String) -> [Int]? {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return nil }
+        return rows.indices.filter { i in
+            rows[i].name.localizedCaseInsensitiveContains(needle) || rows[i].text.localizedCaseInsensitiveContains(needle)
+        }
+    }
     var id: String { name }
     let name: String; let nation: Int; let value: Double; let text: String; let color: String?
 }
@@ -546,9 +605,12 @@ struct StatisticsSheet: View {
         .sorted { $0.value > $1.value }
     }
     @State private var category = "power"
+    @State private var search = ""
     private struct Result {
         let category: String
         let world: UUID
+        let positions: [Int]
+        let chart: [GiltBarChartItem]
         let rows: [StatisticsRow]
         let top: Double
     }
@@ -559,6 +621,8 @@ struct StatisticsSheet: View {
     var body: some View {
         let rows = entered ? (result?.rows ?? []) : []
         let top = result?.top ?? 1
+        let matches = StatisticsRow.matches(rows, query: search)
+        let positions = matches ?? (entered ? (result?.positions ?? []) : [])
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
                 MemorialHeader(title: Self.categories.first { $0.id == category }?.title ?? "", subtitle: model.state.map { "\($0.dateText) · 呈御览" }, seal: "奏折")
@@ -569,7 +633,7 @@ struct StatisticsSheet: View {
                                     let on = category == c.id
                                     Button {
                                         GameFeel.shared.tap()
-                                        withAnimation(Motion.tap) { category = c.id }
+                                        withAnimation(reduceMotion ? nil : Motion.tap) { category = c.id }
                                     } label: {
                                         HStack(spacing: 4) {
                                             InkIcon(glyph: GameActionLabel.glyph(for: Self.categoryIcon[c.id] ?? "") ?? .ranking, size: 14, weight: on ? 1.85 : 1.5, filled: on)
@@ -603,7 +667,7 @@ struct StatisticsSheet: View {
                                     .frame(width: 24)
                             }
                         )
-                        .onChange(of: category) { _, next in withAnimation(Motion.tap) { proxy.scrollTo(next, anchor: .center) } }
+                        .onChange(of: category) { _, next in withAnimation(reduceMotion ? nil : Motion.tap) { proxy.scrollTo(next, anchor: .center) } }
                     }
                     if let st = model.state {
                         let aliveNations = st.nations.lazy.filter(\.alive).count
@@ -619,27 +683,12 @@ struct StatisticsSheet: View {
                             .frame(maxWidth: .infinity, minHeight: 52)
                             .accessibilityLabel("正在读取排行")
                     }
-                    let showPodium = rows.count >= 3 && category != "wars" && category != "campaigns"
+                    LedgerSearch(prompt: "搜国名、战役或条目", query: $search, count: positions.count)
+                    let showPodium = matches == nil && rows.count >= 3 && category != "wars" && category != "campaigns"
                     if showPodium {
-                        let chartRows = Array(rows.prefix(7))
-                        GiltBarChart(
-                            items: chartRows.enumerated().map { idx, r in
-                                let shortLabel = String(r.name.prefix(3))
-                                let metric = r.text.components(separatedBy: " · ").first ?? r.text
-                                let compactVal = metric.split(separator: " ").last.map(String.init) ?? metric
-                                return GiltBarChartItem(
-                                    id: "\(idx)-\(r.nation)",
-                                    label: shortLabel,
-                                    value: max(0, abs(r.value)),
-                                    displayValue: String(compactVal.prefix(6)),
-                                    highlighted: idx == 0
-                                )
-                            },
-                            chartHeight: 84
-                        ) { picked in
-                            // 宗教、战争统计的 nation 为 -1，不能把负号当作分隔符跳转到第 2 国。
-                            guard let rank = Int(picked.id.prefix { $0 != "-" }), chartRows.indices.contains(rank) else { return }
-                            let nation = chartRows[rank].nation
+                        GiltBarChart(items: result?.chart ?? [], chartHeight: 84) { picked in
+                            guard let rank = Int(picked.id.prefix { $0 != "-" }), rows.indices.contains(rank) else { return }
+                            let nation = rows[rank].nation
                             if nation >= 0 { openNation(nation) }
                         }
                         .padding(.horizontal, Theme.Layout.pageInset)
@@ -652,11 +701,11 @@ struct StatisticsSheet: View {
                     }
                     let restOffset = showPodium ? 3 : 0
                     // 以名次定位槽位，战役重名也能独立显示。切片保留原下标，无需再复制或枚举整榜。
-                    let shownRows = rows.dropFirst(restOffset)
+                    let shownRows = positions.dropFirst(restOffset)
                     Group2 {
                         LazyVStack(spacing: 0) {
-                            ForEach(shownRows.indices, id: \.self) { i in
-                                let row = shownRows[i]
+                            ForEach(shownRows, id: \.self) { i in
+                                let row = rows[i]
                                 let frac = entered ? abs(row.value) / top : 0
                                 Button {
                                     if row.nation >= 0 {
@@ -668,7 +717,7 @@ struct StatisticsSheet: View {
                                         Text(ChineseNumeral.of(i + 1))
                                             .font(Theme.kai(i < 3 ? 20 : 16))
                                             .foregroundStyle(i < 3 ? Theme.goldDeep : Theme.ink2)
-                                            .frame(width: 34)
+                                            .lineLimit(1).minimumScaleFactor(0.7).frame(width: 42)
                                         let parts = row.text.components(separatedBy: " · ")
                                         let primaryMetric = parts.first ?? row.text
                                         let subMetric = parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : nil
@@ -703,13 +752,14 @@ struct StatisticsSheet: View {
                                 }
                                 .buttonStyle(PressStyle())
                                 // 每个排名只交给 LazyVStack 一个子视图，避免为统计子项数量展开整榜。
-                                .padding(.bottom, i + 1 < shownRows.endIndex ? 0.75 : 0)
+                                .padding(.bottom, i != shownRows.last ? 0.75 : 0)
                                 .overlay(alignment: .bottom) {
-                                    if i + 1 < shownRows.endIndex { Divider2() }
+                                    if i != shownRows.last { Divider2() }
                                 }
                             }
-                            if entered && rows.isEmpty {
-                                Text(category == "war" || category == "wars" || category == "campaigns" ? "天下无战事" : "暂无记录")
+                            if entered && positions.isEmpty {
+                                let empty = category == "war" || category == "wars" || category == "campaigns" ? "天下无战事" : "暂无记录"
+                                Text(matches == nil ? empty : "未找到相关条目，试试更短的关键词")
                                     .font(Theme.section).foregroundStyle(Theme.ink2)
                                     .frame(maxWidth: .infinity).padding(30)
                             }
@@ -719,12 +769,20 @@ struct StatisticsSheet: View {
                 }
                 .padding(.bottom, 28)
             }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: model.worldID) { _, _ in search = "" }
             .task(id: "\(model.worldID)-\(category)-\((model.state?.day ?? 0) / 30)") {
                 let requested = category
                 let world = model.worldID
                 let next = requested == "wars" ? Self.currentWars(model.state, model.map) : await model.statistics(requested)
                 guard !Task.isCancelled, category == requested, model.worldID == world else { return }
-                let snapshot = Result(category: requested, world: world, rows: next,
+                let chart = next.prefix(7).enumerated().map { idx, row in
+                    let metric = row.text.components(separatedBy: " · ").first ?? row.text
+                    let compact = metric.split(separator: " ").last.map(String.init) ?? metric
+                    return GiltBarChartItem(id: "\(idx)-\(row.nation)", label: String(row.name.prefix(3)),
+                                            value: abs(row.value), displayValue: String(compact.prefix(6)), highlighted: idx == 0)
+                }
+                let snapshot = Result(category: requested, world: world, positions: Array(next.indices), chart: chart, rows: next,
                                       top: max(1, next.lazy.map { abs($0.value) }.max() ?? 1))
                 // 一次发布标题对应的整批数据。大表更新时不为每一行排队播放动画。
                 if !entered && !reduceMotion {

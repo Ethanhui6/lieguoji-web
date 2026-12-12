@@ -140,6 +140,7 @@ struct MilitarySheet: View {
     /// The page opens on 军情, the war room at a glance (MilitaryOverview).
     @State private var filter = "overview"
     @State private var landScope = "all"
+    @State private var landSearch = ""
     /// 名将谱, reread each month of the game.
     @State private var generals: [GeneralEntry] = []
     @State private var released: String?
@@ -149,6 +150,30 @@ struct MilitarySheet: View {
     var selectFleet: (Int) -> Void = { _ in }
     var flyTo: (Double, Double) -> Void = { _, _ in }
     var openNation: (Int) -> Void = { _ in }
+    /// 只在陆军页建立分组。顺带计数玩家军令，其他三页不再创建空分组或复制手动军团。
+    private static func roster(_ map: WorldMap, _ state: GameState, includeLand: Bool, scope: String,
+                               search: String) -> (manual: Int, hits: Int, nations: [Int: [Int]]) {
+        let needle = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        var manual = 0, hits = 0
+        var nations = [Int: [Int]]()
+        for (i, army) in state.armies.enumerated() {
+            if army.manual { manual += 1 }
+            guard includeLand, state.nations.indices.contains(army.nation) else { continue }
+            if scope == "manual" && !army.manual { continue }
+            if scope == "battle" && army.status != "fighting" && army.status != "sieging" { continue }
+            if !needle.isEmpty {
+                let nation = map.meta.nations.indices.contains(army.nation) ? map.meta.nations[army.nation].name : ""
+                let province = map.meta.provinces.indices.contains(army.province) ? map.meta.provinces[army.province].name : ""
+                guard army.name.localizedCaseInsensitiveContains(needle) || nation.localizedCaseInsensitiveContains(needle)
+                        || province.localizedCaseInsensitiveContains(needle) || (army.commander ?? "").localizedCaseInsensitiveContains(needle)
+                else { continue }
+            }
+            nations[army.nation, default: []].append(i)
+            hits += 1
+        }
+        return (manual, hits, nations)
+    }
+
     /// 一国的军机: how many of its armies attack, relieve and guard.
     private func dutySummary(_ state: GameState, _ rows: [Int]) -> String {
         var counts = [String: Int]()
@@ -197,18 +222,8 @@ struct MilitarySheet: View {
     }
     var body: some View {
         if let map = model.map, let state = model.state {
-            // 四主签整宽对齐（军情 / 战局 / 陆军 / 水师），彻底消除 6 标签横滑截断与「舰队」被藏在屏外的问题！
-            let byNation = Dictionary(
-                grouping: state.armies.indices.filter { idx in
-                    guard filter == "land" else { return false }
-                    switch landScope {
-                    case "manual": return state.armies[idx].manual
-                    case "battle": return state.armies[idx].status == "fighting" || state.armies[idx].status == "sieging"
-                    default: return true
-                    }
-                },
-                by: { state.armies[$0].nation }
-            )
+            let roster = Self.roster(map, state, includeLand: filter == "land", scope: landScope, search: landSearch)
+            let byNation = roster.nations
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     SheetHeader(title: "军事", subtitle: "\(state.armies.count) 支陆军" + ((state.fleets ?? []).isEmpty ? "" : " · \(state.fleets!.count) 支水师舰队"), seal: "军")
@@ -224,9 +239,10 @@ struct MilitarySheet: View {
                             }
                         }
                         .padding(.horizontal, Theme.Layout.pageInset)
+                        LedgerSearch(prompt: "搜军名、将领、国家或驻地", query: $landSearch, count: roster.hits)
                     }
                     // 全军交 AI: every army and fleet the player commands goes back to the war council.
-                    let manualCount = state.armies.filter(\.manual).count
+                    let manualCount = roster.manual
                     if manualCount > 0 {
                         HStack(spacing: 10) {
                             Text("亲自指挥 \(manualCount) 支").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
@@ -270,7 +286,7 @@ struct MilitarySheet: View {
                         ForEach(state.wars) { war in warCard(map, state, war) }
                     }
                     if byNation.isEmpty && filter == "land" { Text("暂无符合条件的陆军").font(Theme.body).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.Layout.sectionInset) }
-                    ForEach(state.nations.indices, id: \.self) { n in
+                    ForEach(byNation.keys.sorted(), id: \.self) { n in
                         let rows = (byNation[n] ?? []).sorted { state.armies[$0].troops > state.armies[$1].troops }
                         if !rows.isEmpty {
                             HStack {
@@ -283,9 +299,15 @@ struct MilitarySheet: View {
                             let summary = dutySummary(state, rows)
                             if !summary.isEmpty { Text(summary).font(Theme.caption).foregroundStyle(Theme.seal).padding(.horizontal, Theme.Layout.sectionInset).padding(.top, -8) }
                             Group2 {
-                                ForEach(rows, id: \.self) { i in
-                                    Button { select(i) } label: { ArmyRow(map: map, army: state.armies[i]) }.buttonStyle(.giltRow)
-                                    if i != rows.last { Divider2() }
+                                LazyVStack(spacing: 0) {
+                                    ForEach(rows, id: \.self) { i in
+                                        Button { select(i) } label: { ArmyRow(map: map, army: state.armies[i]) }
+                                            .buttonStyle(.giltRow)
+                                            .padding(.bottom, i != rows.last ? 0.75 : 0)
+                                            .overlay(alignment: .bottom) {
+                                                if i != rows.last { Divider2() }
+                                            }
+                                    }
                                 }
                             }
                             .padding(.horizontal, 16)

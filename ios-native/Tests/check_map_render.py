@@ -40,6 +40,7 @@ def source(root):
         symbol(read("App/Engine.swift"), "struct ChronicleEntry:"),
         symbol(read("App/RadialActionWheel.swift"), "enum WheelSelection {"),
         symbol(read("App/PaperUI.swift"), "enum PaperScale {"),
+        symbol(read("App/PaperUI.swift"), "struct StatisticsRow:"),
         symbol(read("Render/MapView.swift"), "struct MapPressAnchor {"),
         camera, "\n#if !canImport(Darwin)\ntypealias CFTimeInterval = Double\n#else\nimport CoreFoundation\n#endif\n",
         symbol(renderer, "struct MapArtworkBlend {"),
@@ -303,6 +304,19 @@ func testRoleBatches() {
     precondition(store.ordered.isEmpty)
     print("PASS sprite batches 45 frames, layer order and reset")
 }
+func testRanks() {
+    let rows = (0..<99).map { index in
+        StatisticsRow(name: index == 3 || index == 76 ? "长安" : "第\(index)国", nation: index,
+                      value: Double(100 - index), text: index == 2 ? "营商 · 42 IC" : "国力", color: nil)
+    }
+    precondition(StatisticsRow.matches(rows, query: "  ") == nil)
+    precondition(StatisticsRow.matches(rows, query: " 长安 ") == [3,76])
+    precondition(StatisticsRow.matches(rows, query: "ic") == [2])
+    precondition(StatisticsRow.matches(rows, query: "未命中") == [])
+    precondition(StatisticsRow.matches([], query: "长安") == [])
+    print("PASS rank filter keeps full table positions, supports duplicate names and metrics")
+}
+testRanks()
 testRoleBatches()
 testScale()
 testEventReader()

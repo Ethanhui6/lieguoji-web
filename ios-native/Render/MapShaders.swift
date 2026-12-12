@@ -346,7 +346,10 @@ extension MapRenderer {
         float driftA = fbm2(w * float2(0.036, 0.068) + float2(-tm * 0.045, tm * 0.028));
         float driftB = fbm2(w * float2(0.082, 0.145) + float2(tm * 0.032, -tm * 0.040));
         float swell = (driftA * 0.62 + driftB * 0.38) - 0.5;
-        float fineSatin = (fbm2(w * float2(0.18, 0.34) + float2(-tm * 0.06, 0.02)) - 0.5) * closeZoom;
+        float fineSatin = 0.0;
+        if (closeZoom > 0.0) {
+            fineSatin = (fbm2(w * float2(0.18, 0.34) + float2(-tm * 0.06, 0.02)) - 0.5) * closeZoom;
+        }
         float shimmerMask = smoothstep(0.12, 0.42, driftA * 0.55 + driftB * 0.45 - 0.25);
         float softGlint = shimmerMask * (0.018 + 0.024 * detail) * u.lighting;
         float surfPulse = (sin(w.x * 0.09 + w.y * 0.11 - tm * 0.82) * 0.5 + 0.5) * smoothstep(0.55, 0.98, shallowMask) * 0.020 * u.lighting;

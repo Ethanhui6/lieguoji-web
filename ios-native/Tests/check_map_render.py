@@ -43,6 +43,7 @@ def source(root):
         symbol(read("Render/MapView.swift"), "struct MapPressAnchor {"),
         camera, "\n#if !canImport(Darwin)\ntypealias CFTimeInterval = Double\n#else\nimport CoreFoundation\n#endif\n",
         symbol(renderer, "struct MapArtworkBlend {"),
+        symbol(renderer, "final class SpriteBatchStore<Element> {"),
         symbol(renderer, "struct ArmyMapLOD {"),
         symbol(profiler, "final class FrameStageProfiler:"),
         "enum MotionSmoothingV178 {", symbol(motion, "public enum WeakNetMotion {"), "}",
@@ -284,6 +285,25 @@ func testScale() {
     precondition(PaperScale.value(x:.nan, width:0, thumb:15, range:0...1, step:nil) == nil)
     print("PASS scale roundtrip 4004, uneven steps and endpoints")
 }
+func testRoleBatches() {
+    let store = SpriteBatchStore<Int>()
+    let roles = ["Horse", "0plate", "banner", "0fleetwake", "Archer", "Port"]
+    for frame in 0..<45 {
+        store.begin()
+        var reference = [String: [Int]]()
+        for i in 0..<(frame * 73) {
+            let key = roles[(i + frame) % max(1, frame % 7)]
+            reference[key, default: []].append(i)
+            store.append(i, role: key)
+        }
+        for b in store.ordered { precondition(Array(b.data) == (reference[b.role] ?? [])) }
+    }
+    precondition(store.ordered.map(\.role) == ["0fleetwake","banner","0plate","Archer","Horse","Port"])
+    store.reset()
+    precondition(store.ordered.isEmpty)
+    print("PASS sprite batches 45 frames, layer order and reset")
+}
+testRoleBatches()
 testScale()
 testEventReader()
 testWheel()

@@ -992,15 +992,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         scratchTroopBadges.removeAll(keepingCapacity: false)
         badgeCacheDirty = true
         stableSeeds.removeAll(keepingCapacity: false)
-        armyRoleBuffers.removeAll(keepingCapacity: false)
+        armyRoleBuffers.reset()
         for pool in unitBufferPool.values { pool.reset() }
         unitBufferPool.removeAll(keepingCapacity: false)
         cachedPlacedSprites.removeAll(keepingCapacity: false)
         cachedPlacedSpritesTime = -1
         armySpritesRevision &+= 1
         units.removeAll(keepingCapacity: false)
-        armyRoleBuffers.removeAll(keepingCapacity: false)
-        unitBufferPool.removeAll(keepingCapacity: false)
         colorBufferPool.reset()
         prevColorBufferPool.reset()
         sweepVertexPool.reset()
@@ -2515,7 +2513,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var sizePad: SIMD4<Float>     // x = base icon size, yzw = reserved
     }
 
-    private var armyRoleBuffers: [String: ContiguousArray<SpriteInstance>] = [:]
+    private let armyRoleBuffers = SpriteBatchStore<SpriteInstance>()
 
     private func rebuildArmies(at frameNow: CFTimeInterval = CACurrentMediaTime()) {
         let tArmies = CACurrentMediaTime()
@@ -2556,12 +2554,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
         let simRate = smoothedSimDaysPerSecond
 
-        for key in armyRoleBuffers.keys {
-            armyRoleBuffers[key]?.removeAll(keepingCapacity: true)
-        }
-        let reserveHint = max(16, sprites.count / 2)
-        // v20.0.0/v38.0.2 GPU Instancing：原位下标写入连续缓冲，消除每军一次字典 removeValue + insert 哈希重排！
-        @inline(__always)
+        armyRoleBuffers.begin()
         func quad(_ role: String, _ at: SIMD2<Float>, _ c: RGB, _ fade: Float, _ size: Float, _ dir: SIMD2<Float>, _ sx: Float, _ sy: Float, _ moveBlend: Float, _ seed: Float) {
             let inst = SpriteInstance(
                 centerShift: SIMD4(at.x, at.y, sx, sy),
@@ -2569,14 +2562,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 dirAnim: SIMD4(dir.x, dir.y, moveBlend, seed),
                 sizePad: SIMD4(size, 0, 0, 0)
             )
-            if armyRoleBuffers[role] != nil {
-                armyRoleBuffers[role]?.append(inst)
-            } else {
-                var arr = ContiguousArray<SpriteInstance>()
-                arr.reserveCapacity(reserveHint)
-                arr.append(inst)
-                armyRoleBuffers[role] = arr
-            }
+            armyRoleBuffers.append(inst, role: role)
         }
 
         // 1. 逐军评估（复用实例级 Scratch 数组，120Hz 零每帧堆分配）
@@ -2809,29 +2795,22 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 quad(resolvedRole, at, RGB(piece.r * shade, piece.g * shade, piece.b * shade), fade, size * k, dir, (dx + o.x) / k, (dy + o.y) / k, moveBlend, seed)
             }
         }
-        func roleLayerOrder(_ key: String) -> Int {
-            switch key {
-            case "0fleetwake": return 0
-            case "banner": return 1
-            case "0plate": return 2
-            default: return 3
-            }
-        }
-        units = armyRoleBuffers.keys.sorted {
-            let oa = roleLayerOrder($0), ob = roleLayerOrder($1)
-            return oa != ob ? oa < ob : $0 < $1
-        }.compactMap { role -> (texture: MTLTexture, buffer: MTLBuffer, count: Int, pool: MapBufferPool)? in
-            guard let data = armyRoleBuffers[role], !data.isEmpty, let texture = unitTextures[role] else { return nil }
+        units.removeAll(keepingCapacity: true)
+        for batch in armyRoleBuffers.ordered {
+            let role = batch.role
+            guard !batch.data.isEmpty, let texture = unitTextures[role] else { continue }
+            let data = batch.data
             let byteLen = data.count * MemoryLayout<SpriteInstance>.stride
-            let pool = unitBufferPool[role] ?? MapBufferPool()
-            unitBufferPool[role] = pool
+            let pool: MapBufferPool
+            if let current = unitBufferPool[role] { pool = current }
+            else { pool = MapBufferPool(); unitBufferPool[role] = pool }
             let uploaded = pool.write(device: device, length: byteLen, capacity: max(256, byteLen * 3 / 2)) { buffer in
                 data.withUnsafeBytes { raw in
                     if let base = raw.baseAddress { memcpy(buffer.contents(), base, byteLen) }
                 }
             }
-            guard let buffer = uploaded else { return nil }
-            return (texture: texture, buffer: buffer, count: data.count, pool: pool)
+            guard let buffer = uploaded else { continue }
+            units.append((texture: texture, buffer: buffer, count: data.count, pool: pool))
         }
     }
     private var unitBufferPool: [String: MapBufferPool] = [:]
@@ -3538,4 +3517,44 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         onDraw?(CACurrentMediaTime())
     }
 
+}
+
+/// Per-role persistent CPU buffers. While panning, only an unseen role changes layer order.
+final class SpriteBatchStore<Element> {
+    final class Batch {
+        let role: String
+        let layer: Int
+        var data = ContiguousArray<Element>()
+        init(role: String) {
+            self.role = role
+            switch role {
+            case "0fleetwake": layer = 0
+            case "banner": layer = 1
+            case "0plate": layer = 2
+            default: layer = 3
+            }
+        }
+    }
+    private var byRole = [String: Batch]()
+    private(set) var ordered = [Batch]()
+    func begin() {
+        for batch in ordered { batch.data.removeAll(keepingCapacity: true) }
+    }
+    func append(_ item: Element, role: String) {
+        if let batch = byRole[role] {
+            batch.data.append(item)
+            return
+        }
+        let batch = Batch(role: role)
+        byRole[role] = batch
+        batch.data.append(item)
+        let index = ordered.firstIndex {
+            $0.layer != batch.layer ? $0.layer > batch.layer : $0.role > role
+        } ?? ordered.endIndex
+        ordered.insert(batch, at: index)
+    }
+    func reset() {
+        ordered.removeAll(keepingCapacity: false)
+        byRole.removeAll(keepingCapacity: false)
+    }
 }

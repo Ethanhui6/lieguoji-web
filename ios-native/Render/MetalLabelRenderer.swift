@@ -275,6 +275,8 @@ final class MetalLabelRenderer {
     }
 
     private var nationItems: [NationItem] = []
+    private var nationalMotionEnds: CFTimeInterval = 0
+    private var bakedPlacementOrder: [Int]?
     private var cityItems: [CityItem] = []
     private var mapWidth: Float = 1600
     private var mapHeight: Float = 900
@@ -324,7 +326,7 @@ final class MetalLabelRenderer {
 
     var isAnimating: Bool {
         let now = CACurrentMediaTime()
-        return cityNeedsFrame || nationItems.contains { $0.animDuration > 0 && (now - $0.animStart) < $0.animDuration }
+        return cityNeedsFrame || now < nationalMotionEnds
     }
 
     // MARK: - Init
@@ -641,6 +643,10 @@ final class MetalLabelRenderer {
             }
         }
         nationItems = next
+        nationalMotionEnds = next.reduce(0.0) { end, item in
+            item.animDuration > 0 ? max(end, item.animStart + item.animDuration) : end
+        }
+        bakedPlacementOrder = nil
         cityFrame = nil
         bakedNationDirty = true
     }
@@ -1187,16 +1193,19 @@ final class MetalLabelRenderer {
         }
         guard !nationItems.isEmpty else { return }
 
-        let animatingNow = nationItems.contains { $0.animDuration > 0 && (now - $0.animStart) < $0.animDuration }
+        let animatingNow = now < nationalMotionEnds
         if !animatingNow {
             if bakedNationDirty || bakedNationBuffer == nil {
                 scratchVerts.removeAll(keepingCapacity: true)
                 // v39.3.7 国名空间防叠压优先级排序：大国字号优先占位，紧邻小国自动适度抬高 minPx 显影阈值，全图不撞字、放大丝滑浮现
-                let orderedIndices = nationItems.indices.sorted { a, b in
-                    let ia = nationItems[a], ib = nationItems[b]
-                    let scoreA = ia.targetEm * sqrt(Float(max(1, ia.text.count)))
-                    let scoreB = ib.targetEm * sqrt(Float(max(1, ib.text.count)))
-                    return scoreA != scoreB ? scoreA > scoreB : a < b
+                let orderedIndices: [Int]
+                if let existing = bakedPlacementOrder { orderedIndices = existing }
+                else {
+                    let scores = nationItems.map { $0.targetEm * sqrt(Float(max(1, $0.text.count))) }
+                    orderedIndices = scores.indices.sorted {
+                        scores[$0] != scores[$1] ? scores[$0] > scores[$1] : $0 < $1
+                    }
+                    bakedPlacementOrder = orderedIndices
                 }
                 var placedBoxes: [(x: Float, y: Float, hw: Float, hh: Float)] = []
                 placedBoxes.reserveCapacity(nationItems.count)

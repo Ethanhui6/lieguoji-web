@@ -495,7 +495,7 @@ struct MapDisplaySettings: View {
                     Divider2()
                     PaperSwitch(title: "地貌与植被", on: $controller.display.vegetation)
                     Divider2()
-                    PaperSwitch(title: "舆图细节（水线、罗盘与田亩）", on: Binding(get: { controller.display.mapDetail ?? true }, set: { controller.display.mapDetail = $0 }))
+                    PaperSwitch(title: "舆图细节（海纹、罗盘与驿道）", on: Binding(get: { controller.display.mapDetail ?? true }, set: { controller.display.mapDetail = $0 }))
                     Divider2()
                     PaperSwitch(title: "海上航线", on: $controller.display.seaRoutes)
                     Divider2()
@@ -562,6 +562,10 @@ struct MapDisplaySettings: View {
                     .padding(.horizontal, 16).padding(.vertical, 10)
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
+            }
+
+            FoldSection("如何读图", expanded: false, summary: "城池 · 地标 · 行军") {
+                MapReadingKey().padding(.horizontal, Theme.Layout.pageInset)
             }
 
             FoldSection("战场与天象特效", expanded: false, summary: fxSummary) {
@@ -852,5 +856,32 @@ struct AppearanceModeSection: View {
         guard choice != current else { return }
         GiltHaptics.shared.detent()
         source.reveal(choice, reduced: reduceMotion) { modeRaw = choice.rawValue }
+    }
+}
+
+private struct MapReadingKey: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            key(.compass, "城池", "双环金针标出都城，带芯圆环是州治，较小的墨点是郡县。")
+            key(.fortress, "城旁地标", "左上长明灯表示圣地，右上城垣是要塞。水边的锚标记港口。")
+            key(.frontier, "边界与驿道", "带阵营色的边线为国界，细线为省界。棕色短虚线示意城际驿道，不决定部队能否通行。")
+            key(.march, "军团", "箭头表示行军方向。缩远时，乘号后的数字是聚在一起的军团数，轻点可查看。")
+        }
+        .padding(GiltTokens.Space.cardPadding)
+        .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous))
+    }
+
+    private func key(_ icon: InkGlyph, _ title: String, _ note: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            InkIcon(glyph: icon, size: 18, weight: 1.7)
+                .foregroundStyle(Theme.goldDeep).frame(width: Theme.Layout.iconGutter)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(Theme.body).foregroundStyle(Theme.ink)
+                Text(note).font(Theme.kai(14)).foregroundStyle(Theme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }

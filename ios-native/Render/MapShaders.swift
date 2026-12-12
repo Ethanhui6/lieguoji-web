@@ -1093,7 +1093,8 @@ extension MapRenderer {
         float2 worldPos;
         float radius;
         float kind;   // 0=fort, 1=port, 2=holy, 3=wonder, 4=ruin
-        float4 color; // 可选染色/透明度系数
+        float2 offset;
+        float2 reserved;
     };
     struct GPULandmarkOut {
         float4 position [[position]];
@@ -1140,12 +1141,15 @@ extension MapRenderer {
         };
         GPULandmarkInstance inst = insts[iid];
         float2 corner = kLmQuad[vid % 6];
-        float2 wPos = inst.worldPos + corner * inst.radius;
+        // 在屏幕上渐近收束地标大小。随镜头移动的锚点始终是原始世界坐标。
+        float extra = max(0.0, u.scale - 2.4);
+        float k = min(2.4, u.scale) + extra * rsqrt(1.0 + extra * extra / 3.24);
+        float2 delta = (inst.offset + corner * inst.radius) * k;
         GPULandmarkOut o;
-        o.position = clip(wPos, u, float2(0.0));
+        o.position = clip(inst.worldPos, u, delta);
         o.uv = corner;
         o.kind = inst.kind;
-        o.color = float4(inst.color.rgb, inst.color.a * u.alpha);
+        o.color = float4(1.0, 1.0, 1.0, u.alpha);
         return o;
     }
     fragment float4 gpuLandmarkFragment(GPULandmarkOut in [[stage_in]]) {
@@ -1205,23 +1209,19 @@ extension MapRenderer {
             float dAnchor = min(dStem, min(dBar, dArc));
             col = lmOver(col, navy, (1.0 - smoothstep(-aa, aa, dAnchor)) * 0.96);
         } else if (kind == 2) {
-            // 圣地八芒金星：柔金光晕 + 墨边八芒星 + 珍珠星芯
-            float3 pearl = float3(0.99, 0.97, 0.91);
-            float dSh = length(p - float2(0.14, 0.16)) - 0.68;
-            col = lmOver(col, shadowC, (1.0 - smoothstep(-aa, aa * 1.5, dSh)) * 0.22);
-            float dHalo = length(p) - 0.88;
-            col = lmOver(col, goldHi, (1.0 - smoothstep(-0.35, 0.05, dHalo)) * 0.28);
-            float2 q = abs(p);
-            float dStarA = min(lmSdBox(q, float2(0.72, 0.16)), lmSdBox(q, float2(0.16, 0.72)));
-            float2 r45 = abs(float2(p.x + p.y, p.x - p.y) * 0.70710678);
-            float dStarB = min(lmSdBox(r45, float2(0.60, 0.13)), lmSdBox(r45, float2(0.13, 0.60)));
-            float dOuter = min(dStarA, dStarB) - 0.06;
-            col = lmOver(col, inkC, 1.0 - smoothstep(-aa, aa, dOuter));
-            float dGoldA = min(lmSdBox(q, float2(0.58, 0.11)), lmSdBox(q, float2(0.11, 0.58)));
-            float dGoldB = min(lmSdBox(r45, float2(0.47, 0.09)), lmSdBox(r45, float2(0.09, 0.47)));
-            col = lmOver(col, goldC, 1.0 - smoothstep(-aa, aa, min(dGoldA, dGoldB)));
-            float dCore = length(p) - 0.18;
-            col = lmOver(col, pearl, (1.0 - smoothstep(-aa, aa, dCore)) * 0.98);
+            // 圣地以长明灯识别。圆形墨底、窄金口、灯盏与偏向一侧的火焰共用城标笔色。
+            float disc = length(p);
+            col = lmOver(col, shadowC, (1.0 - smoothstep(0.54, 0.83, length(p - float2(0.06,0.09)))) * 0.30);
+            col = lmOver(col, inkC, 1.0 - smoothstep(0.74 - aa, 0.74 + aa, disc));
+            float rim = abs(disc - 0.60) - 0.036;
+            col = lmOver(col, goldC, (1.0 - smoothstep(-aa, aa, rim)) * 0.91);
+            float bowl = max(length((p - float2(0.0,0.05)) * float2(1.0,1.52)) - 0.36, 0.07 - p.y);
+            float foot = lmSdSeg(p, float2(-0.17,0.34), float2(0.17,0.34)) - 0.042;
+            col = lmOver(col, goldC, 1.0 - smoothstep(-aa, aa, min(bowl,foot)));
+            float fy = clamp((-p.y - 0.01) / 0.48, 0.0, 1.0);
+            float fx = p.x - (fy * fy - 0.25) * 0.12;
+            float flame = length(float2(fx * (1.0 + fy * 1.5), (p.y + 0.22) * 0.83)) - 0.196;
+            col = lmOver(col, goldHi, 1.0 - smoothstep(-aa, aa, flame));
         } else if (kind == 3) {
             // 天下奇观重檐金顶朱柱古阁
             float dSh = length(p - float2(0.12, 0.14)) - 0.76;

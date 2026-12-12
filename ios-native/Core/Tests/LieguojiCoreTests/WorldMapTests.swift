@@ -69,7 +69,27 @@ final class WorldMapTests: XCTestCase {
         let map = Self.map
         let relief = MapLayers.relief(map), outlines = MapLayers.outlines(map), icons = MapLayers.cityIcons(map)
         XCTAssertGreaterThan(relief.vertexCount, 1000); XCTAssertEqual(relief.vertexCount % 3, 0)
-        XCTAssertGreaterThan(outlines.vertexCount, 11108 * 6 - 1)
+        // Every raw land/water edge must be covered, including islets. The legacy
+        // count assumed four spline samples per raw edge, unrelated to coverage.
+        let coast = MapLayers.sdfCoastOutlines(map).vertices
+        let frontier = MapLayers.sdfFrontierOutlines(map).vertices
+        XCTAssertEqual(outlines.vertexCount, (coast.count + frontier.count) / 8)
+        typealias Point = SIMD2<Float>
+        var slices: [Int: [(Point, Point)]] = [:]
+        for i in stride(from: 0, to: coast.count, by: 48) {
+            let a = (Point(coast[i], coast[i+1]) + Point(coast[i+8], coast[i+9])) * 0.5
+            let b = (Point(coast[i+16], coast[i+17]) + Point(coast[i+40], coast[i+41])) * 0.5
+            slices[Int(min(a.x, b.x)), default: []].append((a,b))
+        }
+        func near(_ p: Point, _ q: Point) -> Bool { abs(p.x - q.x) < 0.001 && abs(p.y - q.y) < 0.001 }
+        for e in map.edges where e.a >= 0 && e.b >= 0 && map.isLand(Int(e.a)) != map.isLand(Int(e.b)) {
+            let a = Point(e.x1, e.y1), b = Point(e.x2, e.y2)
+            let k = Int(min(a.x, b.x))
+            let found = ((k - 1)...(k + 1)).contains { bin in
+                (slices[bin] ?? []).contains { p, q in (near(a,p) && near(b,q)) || (near(a,q) && near(b,p)) }
+            }
+            if !found { return XCTFail("Missing coast edge \(a) to \(b)") }
+        }
         let wide = MapLayers.outlines(map, wide: [0])
         XCTAssertGreaterThan(wide.vertexCount, outlines.vertexCount)
         XCTAssertNotEqual(wide.vertices, outlines.vertices)

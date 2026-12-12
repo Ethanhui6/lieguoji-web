@@ -323,7 +323,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var worldPos: SIMD2<Float>
         var radius: Float
         var kind: Float // 0=fort, 1=port, 2=holy, 3=wonder, 4=ruin
-        var color: SIMD4<Float>
+        var offset: SIMD2<Float>
+        var reserved = SIMD2<Float>.zero
     }
     struct GPUFxInstance {
         var worldPos: SIMD2<Float>
@@ -1447,24 +1448,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             return
         }
         let u = MapLayers.cityUnit
-        let white = SIMD4<Float>(1, 1, 1, 1)
         var instances: [GPULandmarkInstance] = []
         instances.reserveCapacity(total)
-        for p in fortKey {
-            instances.append(GPULandmarkInstance(worldPos: SIMD2(p.x + 2.55 * u, p.y - 2.35 * u), radius: 2.30 * u, kind: 0, color: white))
+        func add(_ points: [SIMD2<Float>], _ kind: Float, radius: Float, offset: SIMD2<Float>) {
+            for point in points {
+                instances.append(GPULandmarkInstance(worldPos: point, radius: radius * u, kind: kind, offset: offset * u))
+            }
         }
-        for p in seaLaneKey {
-            instances.append(GPULandmarkInstance(worldPos: SIMD2(p.x, p.y), radius: 2.15 * u, kind: 1, color: white))
-        }
-        for p in holyKey {
-            instances.append(GPULandmarkInstance(worldPos: SIMD2(p.x - 2.55 * u, p.y - 2.35 * u), radius: 2.35 * u, kind: 2, color: white))
-        }
-        for p in wonderKey {
-            instances.append(GPULandmarkInstance(worldPos: SIMD2(p.x, p.y - 3.05 * u), radius: 2.50 * u, kind: 3, color: white))
-        }
-        for p in ruinKey {
-            instances.append(GPULandmarkInstance(worldPos: SIMD2(p.x + 2.35 * u, p.y + 2.25 * u), radius: 2.00 * u, kind: 4, color: white))
-        }
+        // 各类地标共用城心。缩放只改变注记间距，不改变城市、港口或点击位置。
+        add(fortKey, 0, radius: 2.30, offset: SIMD2(2.75, -2.55))
+        add(seaLaneKey, 1, radius: 2.15, offset: .zero)
+        add(holyKey, 2, radius: 2.35, offset: SIMD2(-2.75, -2.55))
+        add(wonderKey, 3, radius: 2.50, offset: SIMD2(0, -5.30))
+        add(ruinKey, 4, radius: 2.00, offset: SIMD2(2.55, 2.45))
         let bytes = instances.count * MemoryLayout<GPULandmarkInstance>.stride
         if let buf = infraLandmarkPool.write(device: device, length: bytes, capacity: max(bytes, 32 * 64), { dst in
             instances.withUnsafeBytes { raw in
@@ -3569,7 +3565,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                                 barR: barC.r,
                                 barG: barC.g,
                                 barB: barC.b,
-                                isFleet: isFl
+                                isFleet: isFl,
+                                priority: item.sprite.selected ? 2 : (item.sprite.fighting ? 1 : 0)
                             ))
                         }
                         if !scratchTroopBadges.isEmpty {

@@ -171,27 +171,14 @@ extension MapLayers {
         }
         // 远洋古典手绘海图细浪簇（稀疏点缀于开阔深海，赋予宋画海图清雅手工气息）
         let shore = shoreCells(map)
-        let waveInk = RGB(hex: 0x1E4554)
-        let waveHighlight = RGB(hex: 0xCBE2E6)
-        for c in 0..<map.cellCount where !map.isLand(c) && !lakes[c] && !shore[c] && (hash(c &* 73 &+ 19) % 29 == 0) {
+        let cellSize = (map.width * map.height / Float(max(map.cellCount, 1))).squareRoot()
+        let sampling = UInt32(max(29, map.cellCount / 680))
+        for c in 0..<map.cellCount where !map.isLand(c) && !lakes[c] && !shore[c] && hash(c &* 73 &+ 19) % sampling == 0 {
             let x = map.sites[c * 2], y = map.sites[c * 2 + 1]
             guard x > 45 && x < map.width - 45 && y > 45 && y < map.height - 45 else { continue }
-            let wSpan: Float = 5.4
-            let hLift: Float = 1.65
-            let crest: [Float] = [
-                x - wSpan, y + 0.6,
-                x - wSpan * 0.5, y - hLift * 0.55,
-                x, y + 0.45,
-                x + wSpan * 0.5, y - hLift * 0.65,
-                x + wSpan, y + 0.55
-            ]
-            m.smoothPolyline(crest, width: 0.72, waveInk, alpha: 0.24)
-            let echo: [Float] = [
-                x - wSpan * 0.65, y + 2.4,
-                x, y + 1.55,
-                x + wSpan * 0.65, y + 2.4
-            ]
-            m.smoothPolyline(echo, width: 0.55, waveHighlight, alpha: 0.20)
+            let key = hash(c &* 139 &+ 127)
+            let width = min(cellSize * 0.76, 3.8 + Float(key % 64) * 0.04)
+            if width > 0.5 { MapEngraving.ripple(&m, center: .init(x, y), key: key, size: width) }
         }
 
         // 古舆图十六方位鎏金航海罗盘与淡墨方位射线（自动择取最开阔海域内缩置放，绝不被卷轴边框裁切）
@@ -269,7 +256,7 @@ extension MapLayers {
     public static func fineDetail(_ map: WorldMap) -> ColoredMesh {
         var m = ColoredMesh()
         let road = RGB(hex: 0x5A4223)
-        let milestone = RGB(hex: 0xA83226)
+        let coastIndex = MapEngraving.CoastIndex(map)
         let ridgeInk = RGB(hex: 0x4E3E2E)
         let ridgeSun = RGB(hex: 0xDFD0B2)
         let forestInk = RGB(hex: 0x35543B)
@@ -361,14 +348,18 @@ extension MapLayers {
                     let y: Float = p0 * pa.1 + p1 * my + p2 * pb.1
                     return (x, y)
                 }
+                var previous = SIMD2<Float>(pa.0, pa.1)
+                var crossesWater = false
+                for k in 1...steps {
+                    let p = at(Float(k) / Float(steps)), current = SIMD2<Float>(p.0, p.1)
+                    if coastIndex.crosses(previous, current) { crossesWater = true; break }
+                    previous = current
+                }
+                if crossesWater { continue }
+                // 不再用实心红点标示模型里并不存在的中转站，端部留出城标空间。
                 for k in stride(from: 1, to: steps - 1, by: 2) {
                     let p = at(Float(k) / Float(steps)), q = at(Float(k + 1) / Float(steps))
-                    m.segment(p.0, p.1, q.0, q.1, width: 0.80, road, alpha: 0.62)
-                }
-                // 驿道中途朱点驿站标记（长驿道设驿）
-                if steps >= 10 {
-                    let mid = at(0.5)
-                    m.disc(mid.0, mid.1, radius: 0.95, milestone, alpha: 0.72, sides: 8)
+                    m.segment(p.0, p.1, q.0, q.1, width: 0.31, road, alpha: 0.48)
                 }
             }
         }

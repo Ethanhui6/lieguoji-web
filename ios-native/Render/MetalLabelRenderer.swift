@@ -1584,6 +1584,7 @@ final class MetalLabelRenderer {
         let barB: Float
         let isFleet: Bool
         var groupIndex: Int? = nil
+        var priority: Int = 0
     }
     private var armyGroupHits: [(rect: CGRect, index: Int)] = []
     func resetArmyGroupHits() {
@@ -1624,81 +1625,85 @@ final class MetalLabelRenderer {
         // 缩远时只拉开聚合数字的预留间距，不变更领队、聚合人数或点选坐标。
         let extra: Float = legendDensity == .detailed ? 2 : (legendDensity == .minimal ? 18 : 10)
 
-        for it in items {
-            if abs(it.worldX - cx) > halfW || abs(it.worldY - cy) > halfH { continue }
-            guard !it.text.isEmpty else { continue }
-            let sx = vpHalfW + (it.worldX - cx) * scale + it.spreadPxX
-            let sy = vpHalfH + (it.worldY - cy) * scale + it.spreadPxY
-            guard sx.isFinite && sy.isFinite else { continue }
-            let fontPx: Float = 10.5
-            let cached: (entries: [GlyphEntry], widthEm: Float)
-            if let hit = troopGlyphCache[it.text] {
-                cached = hit
-            } else {
-                var entries: [GlyphEntry] = []
-                entries.reserveCapacity(it.text.count)
-                var wEm: Float = 0
-                var allReady = true
-                for ch in it.text {
-                    if let g = glyphs[ch] {
-                        entries.append(g)
-                        wEm += g.advanceEm
-                    } else if !isInteracting, let g = ensureGlyph(ch) {
-                        entries.append(g)
-                        wEm += g.advanceEm
-                    } else {
-                        allReady = false
-                        wEm += 0.55
+        // 最多三遍顺序读取，不为每帧排序或拷贝。保留原聚合索引以便点选。
+        let top = items.reduce(0) { max($0, $1.priority) }
+        for priority in stride(from: top, through: 0, by: -1) {
+            for it in items where it.priority == priority {
+                if abs(it.worldX - cx) > halfW || abs(it.worldY - cy) > halfH { continue }
+                guard !it.text.isEmpty else { continue }
+                let sx = vpHalfW + (it.worldX - cx) * scale + it.spreadPxX
+                let sy = vpHalfH + (it.worldY - cy) * scale + it.spreadPxY
+                guard sx.isFinite && sy.isFinite else { continue }
+                let fontPx: Float = 10.5
+                let cached: (entries: [GlyphEntry], widthEm: Float)
+                if let hit = troopGlyphCache[it.text] {
+                    cached = hit
+                } else {
+                    var entries: [GlyphEntry] = []
+                    entries.reserveCapacity(it.text.count)
+                    var wEm: Float = 0
+                    var allReady = true
+                    for ch in it.text {
+                        if let g = glyphs[ch] {
+                            entries.append(g)
+                            wEm += g.advanceEm
+                        } else if !isInteracting, let g = ensureGlyph(ch) {
+                            entries.append(g)
+                            wEm += g.advanceEm
+                        } else {
+                            allReady = false
+                            wEm += 0.55
+                        }
                     }
+                    if allReady && !entries.isEmpty {
+                        if troopGlyphCache.count > 512 { troopGlyphCache.removeAll(keepingCapacity: true) }
+                        troopGlyphCache[it.text] = (entries, max(0.5, wEm))
+                    }
+                    guard allReady, !entries.isEmpty else { continue }
+                    cached = (entries, max(0.5, wEm))
                 }
-                if allReady && !entries.isEmpty {
-                    if troopGlyphCache.count > 512 { troopGlyphCache.removeAll(keepingCapacity: true) }
-                    troopGlyphCache[it.text] = (entries, max(0.5, wEm))
-                }
-                guard allReady, !entries.isEmpty else { continue }
-                cached = (entries, max(0.5, wEm))
-            }
-            let textW = cached.widthEm * fontPx
-            let isGroup = it.groupIndex != nil
-            let pillW = max(isGroup ? 18.0 : 28.0, textW + (isGroup ? 6.0 : 9.0))
-            let pillH: Float = isGroup ? 13 : 16
-            guard let dy = MapLODLayout.placeTroopBadge(
-                x: sx, y: sy, lift: baseLiftY,
-                width: pillW + (isGroup ? extra : 0), height: pillH + (isGroup ? extra * 0.5 : 0),
-                viewportWidth: vpHalfW * 2, viewportHeight: vpHalfH * 2,
-                cities: cityTextGrid, badges: &occupied
-            ) else { continue }
-            let pxX = it.spreadPxX
-            let pxY = it.spreadPxY + dy
+                let textW = cached.widthEm * fontPx
+                let isGroup = it.groupIndex != nil
+                let pillW = max(isGroup ? 18.0 : 28.0, textW + (isGroup ? 6.0 : 9.0))
+                let pillH: Float = isGroup ? 13 : 16
+                guard let dy = MapLODLayout.placeTroopBadge(
+                    x: sx, y: sy, lift: baseLiftY,
+                    width: pillW + (isGroup ? extra : 0), height: pillH + (isGroup ? extra * 0.5 : 0),
+                    viewportWidth: vpHalfW * 2, viewportHeight: vpHalfH * 2,
+                    cities: cityTextGrid, badges: &occupied
+                ) else { continue }
+                let pxX = it.spreadPxX
+                let pxY = it.spreadPxY + dy
 
-            // 上方留给兵力数字，下方为独立的兵力刻度。底轨始终保留，便于比较残部。
-            emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: pxY, wPx: pillW, hPx: pillH, r: 0.095, g: 0.089, b: 0.083, a: 0.91 * revealAlpha)
-            if let index = it.groupIndex {
-                // 数量不是兵力，单独绘制紧凑标签，命中框使用避让城名后的真实位置。
-                let rect = CGRect(x: CGFloat(sx - pillW / 2), y: CGFloat(sy + dy - pillH / 2),
-                                  width: CGFloat(pillW), height: CGFloat(pillH))
-                armyGroupHits.append((rect.insetBy(dx: -5, dy: -5), index))
-            } else {
-                let trackW = pillW - 6
-                let trackY = pxY + 5.5
-                let barW = max(0.6, trackW * min(1, it.ratio))
-                let barX = pxX - (trackW - barW) * 0.5
-                emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: trackY, wPx: trackW, hPx: 1.8, r: 0.36, g: 0.33, b: 0.27, a: 0.88 * revealAlpha)
-                emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: barX, cyPx: trackY, wPx: barW, hPx: 1.8, r: it.barR, g: it.barG, b: it.barB, a: revealAlpha)
-            }
-            // 清晰宣白兵力数字（直接复用缓存字形数组，零重复字符串遍历！）
-            if !cached.entries.isEmpty {
-                emitGlyphEntries(
-                    cached.entries,
-                    totalAdv: cached.widthEm,
-                    worldX: it.worldX, worldY: it.worldY,
-                    pxOffsetX: pxX, pxOffsetY: isGroup ? pxY : pxY - 1.35,
-                    fontSizePx: fontPx,
-                    letterSpacingEm: 0.0,
-                    fillR: 0.97, fillG: 0.95, fillB: 0.90,
-                    alpha: 0.96 * revealAlpha,
-                    haloStrength: 0.0
-                )
+                // 上方留给兵力数字，下方为独立的兵力刻度。底轨始终保留，便于比较残部。
+                emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: pxY, wPx: pillW, hPx: pillH, r: 0.095, g: 0.089, b: 0.083, a: 0.91 * revealAlpha)
+                if let index = it.groupIndex {
+                    // 数量不是兵力，单独绘制紧凑标签，命中框使用避让城名后的真实位置。
+                    let rect = CGRect(x: CGFloat(sx - pillW / 2), y: CGFloat(sy + dy - pillH / 2),
+                                      width: CGFloat(pillW), height: CGFloat(pillH))
+                    armyGroupHits.append((rect.insetBy(dx: -5, dy: -5), index))
+                } else {
+                    let trackW = pillW - 6
+                    let trackY = pxY + 5.5
+                    let barW = max(0.6, trackW * min(1, it.ratio))
+                    let barX = pxX - (trackW - barW) * 0.5
+                    emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: trackY, wPx: trackW, hPx: 1.8, r: 0.36, g: 0.33, b: 0.27, a: 0.88 * revealAlpha)
+                    emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: barX, cyPx: trackY, wPx: barW, hPx: 1.8, r: it.barR, g: it.barG, b: it.barB, a: revealAlpha)
+                }
+                // 清晰宣白兵力数字（直接复用缓存字形数组，零重复字符串遍历！）
+                if !cached.entries.isEmpty {
+                    emitGlyphEntries(
+                        cached.entries,
+                        totalAdv: cached.widthEm,
+                        worldX: it.worldX, worldY: it.worldY,
+                        pxOffsetX: pxX, pxOffsetY: isGroup ? pxY : pxY - 1.35,
+                        fontSizePx: fontPx,
+                        letterSpacingEm: 0.0,
+                        fillR: 0.97, fillG: 0.95, fillB: 0.90,
+                        alpha: 0.96 * revealAlpha,
+                        haloStrength: 0.0
+                    )
+                }
             }
         }
         var params = PassParams(revealAlpha: revealAlpha, nameScale: 1.0)

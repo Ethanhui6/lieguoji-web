@@ -2277,7 +2277,7 @@ struct MapView: UIViewRepresentable {
             if controller.sheetOpen && animation == nil && controller.revealClock == nil {
                 return Self.halfSheetRange
             }
-            let active = cameraInteractive
+            let active = cameraInteractive || controller.revealClock != nil
             let pref = active ? controller.play.mapFPS : controller.play.marchFPS
             let fps = Energy.adaptiveGlideFPS(
                 preferred: pref,
@@ -2320,7 +2320,7 @@ struct MapView: UIViewRepresentable {
                 }
             }
         }
-        /// A reveal clock began: the map follows it frame by frame; with `push` the camera eases out gently from 1.18×.
+        /// 首帧已在加载图下，轻推镜头只动地图，避免缩放整个界面。
         private func revealStarted() {
             guard placed else { return }
             appliedRevealSerial = controller.revealClockSerial
@@ -2330,7 +2330,7 @@ struct MapView: UIViewRepresentable {
                 syncTroopVisibility(reveal: startReveal)
                 if c.push {
                     let target = camera
-                    var from = target; from.scale = target.scale * 1.045
+                    var from = target; from.scale = target.scale * 1.024
                     set(from)
                     animate(to: target, duration: c.duration)
                 }

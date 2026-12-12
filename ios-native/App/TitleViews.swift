@@ -3009,13 +3009,8 @@ struct GeneratingView: View {
     var onCancel: (() -> Void)? = nil
     var body: some View {
         let note = launchStore.note
-        let hasBackdrop = launchStore.backdrop?.image != nil
         ZStack {
-            if hasBackdrop {
-                Theme.paper.opacity(0.64).ignoresSafeArea()
-            } else {
-                MemorialPaper(rules: false).ignoresSafeArea()
-            }
+            GiltTokens.Palette.canvas.ignoresSafeArea()
             VStack(spacing: 18) {
                 VStack(spacing: 16) {
                     BrassEmblemMark(size: 50, glowing: true)
@@ -3025,7 +3020,7 @@ struct GeneratingView: View {
                             .foregroundStyle(GiltTokens.Palette.ink)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
-                        Text("山川海陆、江河州郡与列国邦交依次成形")
+                        Text(launchStore.backdrop?.title ?? "山川海陆、江河州郡与列国邦交依次成形")
                             .font(Theme.caption)
                             .foregroundStyle(GiltTokens.Palette.secondary)
                             .lineLimit(1)
@@ -3104,7 +3099,7 @@ struct FoundingView: View {
             let reveal = liveReveal
             let elapsed = max(0, context.date.timeIntervalSince(started))
             let inPrepPhase = !launchStore.revealStarted && controller.revealClock == nil && reveal < 0.05
-            let canSkip = !inPrepPhase && controller.revealClock != nil && reveal > 0.06 && !ShotTour.on
+            let canSkip = !inPrepPhase && controller.revealClock != nil && reveal > 0.06 && reveal < 0.97 && !ShotTour.on
 
             let prepIndex = min(Self.prepStages.count - 1, max(0, launchStore.stageIndex))
             let base = Self.prepStages[prepIndex]
@@ -3176,9 +3171,15 @@ struct FoundingView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                if inPrepPhase && launchStore.backdrop == nil {
+                    GiltTokens.Palette.canvas.ignoresSafeArea().transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.20), value: inPrepPhase)
             .overlay(alignment: .top) {
                 LinearGradient(
-                    colors: [GiltTokens.Palette.mapScrim.opacity(0.45), .clear],
+                    colors: [GiltTokens.Palette.mapScrim.opacity(0.32), .clear],
                     startPoint: .top,
                     endPoint: .bottom
                 )

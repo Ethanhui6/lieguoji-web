@@ -1733,6 +1733,7 @@ import LieguojiCore
         keyFocus: String = "",
         highlights: [String] = []
     ) {
+        launchStore.revealStarted = false
         launchingBackdrop = LaunchingBackdrop(
             image: preview,
             title: title,
@@ -1903,21 +1904,35 @@ import LieguojiCore
         await generate(nw)
     }
 
-    /// Real devices wait for presentation. Never block the render thread or wait indefinitely
-    /// when the scene has been backgrounded and the drawable is discarded.
-    private func waitForMapMount(after token: Int) async {
-        let expected = controller.activeWorldID
-        let deadline = CACurrentMediaTime() + 1.25
-        let reusingPreview = controller.mapMountToken == token && controller.submittedWorldID == expected
-        while controller.activeWorldID == expected && !Task.isCancelled {
+    /// 新建与读档共享交接条件。仅算前台等待时间，迟到的上一幅地图不能解锁。
+    private func waitForMapMount(after token: Int) async throws {
+        let expected = worldID
+        var elapsed = 0.0
+        var last = CACurrentMediaTime()
+        while controller.activeWorldID == expected && worldID == expected {
+            try Task.checkCancellation()
             let now = CACurrentMediaTime()
-            if now >= deadline { return }
-            if reusingPreview || controller.mapMountToken != token {
-                if controller.openingFrame?.id == expected { return }
-                if controller.submittedWorldID == expected, let t = controller.firstSubmitAt, now - t >= 0.22 { return }
+            if UIApplication.shared.applicationState != .background {
+                let submitted = controller.submittedWorldID == expected
+                if (controller.mapMountToken != token || submitted),
+                   controller.openingFrame?.id == expected { return }
+                elapsed += min(0.1, max(0, now - last))
+                // 窗口恢复时系统可能丢弃已提交的 drawable。先尝试重新触发同步。
+                if elapsed >= 1.25, submitted {
+                    controller.scheduleSync()
+                    CrashBreadcrumb.mark("map.open.submittedFallback")
+                    return
+                }
+                if elapsed >= 6 {
+                    throw NSError(domain: "Lieguoji.Map", code: 1, userInfo: [
+                        NSLocalizedDescriptionKey: "舆图尚未完成首帧绘制，请重新进入。"
+                    ])
+                }
             }
-            try? await Task.sleep(nanoseconds: 8_000_000)
+            last = now
+            try await Task.sleep(nanoseconds: 12_000_000)
         }
+        throw CancellationError()
     }
 
     /// 新世界由 Swift 本机一次性建成，并在开卷动画前就启用本作规则（名号多样与国色分明），
@@ -2127,7 +2142,7 @@ import LieguojiCore
                 }
             }
             // `founded`（含约 10MB 建世 JSON 中间体）已在内层作用域释放，再挂载新 MapView 并进入副本导览 → 生宣墨晕展开。
-            await waitForMapMount(after: mountBefore)
+            try await waitForMapMount(after: mountBefore)
             guard epoch == worldEpoch else { return }
             CrashBreadcrumb.mark("gen.mounted")
             // v38.7.2：趁卷首导览/墨晕展卷期间（此时仍在开局首日且未推演）在后台静默落盘纯净首日剧本快照，
@@ -2189,7 +2204,7 @@ import LieguojiCore
             generationNote = ""
             launchingBackdrop = nil
             launchStore.readyToEnter = false
-            launchStore.revealStarted = false
+            // 离场的 SwiftUI 视图仍可能读取它，下一次开局才重置遮罩。
             launchStore.briefingPinned = false
             launchStore.autoCountdown = 0
             merchantClock = 0
@@ -2297,6 +2312,7 @@ import LieguojiCore
         controller.activeHistoricalRegion = ""
         worldEpoch &+= 1
         let epoch = worldEpoch
+        launchStore.revealStarted = false
         phase = .generating; failure = nil; generationNote = "正在读取存档"
         launchStore.mode = .generating
         launchStore.startedAt = Date()
@@ -2373,10 +2389,10 @@ import LieguojiCore
                 try await handOver()
             }
             try checkWorld(epoch)
+            try await reveal(world, mountBefore: mountBefore)
+            try checkWorld(epoch)
             generationNote = ""
             launchingBackdrop = nil
-            await reveal(world, mountBefore: mountBefore)
-            try checkWorld(epoch)
             merchantClock = 0
             lastMerchantWallTime = CACurrentMediaTime()
             pageOpen = false
@@ -2521,18 +2537,21 @@ import LieguojiCore
     }
 
     /// 继续存档也沿用新地图的首帧门槛和辅助功能设置。
-    private func reveal(_ world: WorldMap, mountBefore: Int? = nil) async {
+    private func reveal(_ world: WorldMap, mountBefore: Int) async throws {
         let epoch = worldEpoch
         controller.interactive = false
         controller.reveal = UIAccessibility.isReduceMotionEnabled ? 1 : 0
-        if let token = mountBefore { await waitForMapMount(after: token) }
-        else { try? await Task.sleep(nanoseconds: 32_000_000) }
-        guard epoch == worldEpoch, !Task.isCancelled else { return }
-        phase = .playing
+        try await waitForMapMount(after: mountBefore)
+        try checkWorld(epoch)
+        try Task.checkCancellation()
+        launchStore.revealStarted = true
         if !UIAccessibility.isReduceMotionEnabled {
-            await playReveal(duration: 0.58, push: controller.play.introCamera, while: { self.worldEpoch == epoch })
+            await playReveal(from: 0.01, duration: 0.62, push: controller.play.introCamera, while: { self.worldEpoch == epoch })
         }
-        if epoch == worldEpoch && phase == .playing { controller.interactive = true }
+        try checkWorld(epoch)
+        try Task.checkCancellation()
+        phase = .playing
+        controller.interactive = true
     }
 
     /// Plays a reveal on the map's display link, smooth at the screen's rate.

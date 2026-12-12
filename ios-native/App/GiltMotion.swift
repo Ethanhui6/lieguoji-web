@@ -303,13 +303,10 @@ enum GiltTransitions {
         )
     }
 
-    /// 无缝显影覆盖转场（来源：`film-exposure-transition`：微抬比例 + 平滑退场，零闪白、零重排 MTKView）
+    /// 全屏图层只交接透明度，避免缩放整个安全区。镜头运动由同一条地图时钟驱动。
     static func exposureOverlay(reduceMotion: Bool = false) -> AnyTransition {
-        if reduceMotion { return .opacity }
-        return .asymmetric(
-            insertion: .opacity.combined(with: .scale(scale: 0.985, anchor: .center)),
-            removal: .opacity.combined(with: .scale(scale: 1.025, anchor: .center))
-        )
+        .opacity.animation(reduceMotion ? .easeOut(duration: 0.12)
+                           : .timingCurve(0.3, 0, 0.2, 1, duration: 0.28))
     }
 }
 

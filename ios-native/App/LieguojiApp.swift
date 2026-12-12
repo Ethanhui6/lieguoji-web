@@ -523,7 +523,7 @@ private struct LaunchOverlayHost: View {
 
     var body: some View {
         ZStack {
-            if model.launchStore.backdrop != nil {
+            if model.phase == .founding && model.launchStore.backdrop != nil {
                 LaunchingBackdropView(
                     launchStore: model.launchStore,
                     controller: model.controller,
@@ -536,13 +536,13 @@ private struct LaunchOverlayHost: View {
                 .allowsHitTesting(model.phase == .founding && !model.launchStore.revealStarted)
                 .transition(.opacity)
             }
-            if model.phase == .generating {
+            if model.phase == .generating && !model.launchStore.revealStarted {
                 GeneratingView(
                     launchStore: model.launchStore,
                     onCancel: { model.cancelGeneration() }
                 )
                 .transition(.opacity)
-            } else if model.phase == .founding,
+            } else if (model.phase == .founding || model.phase == .generating),
                       !(ShotTour.showLoadingChrome && model.launchStore.backdrop != nil),
                       model.launchStore.revealStarted || model.launchStore.backdrop == nil || ShotTour.on {
                 FoundingView(

@@ -1330,7 +1330,8 @@ extension MapRenderer {
         float4 color;
         float4 params;
         float4 extra;
-        float4 arcMeta; // kind=1: x=L(world), y=archRatio, z=scale, w=speed
+        float4 arcMeta; // kind=1: x=L(world), y=archRatio, z=scale, w=cycle
+        float2 heading;
     };
     static float airPlaneSDF(float2 q, int era, bool isBomber) {
         if (era == 0) {
@@ -1380,6 +1381,7 @@ extension MapRenderer {
         o.params = float4(air.params);
         o.extra = float4(air.extra);
         o.arcMeta = float4(0.0);
+        o.heading = float2(1.0, 0.0);
 
         if (kind == 0) {
             // 世界空间航程范围圈 + 雷达扫频
@@ -1400,14 +1402,43 @@ extension MapRenderer {
                 ? ((perp.y < 0.0) ? perp : -perp)
                 : ((perp.x >= 0.0) ? perp : -perp);
             float archW = min(74.0, max(1.8, L * 0.22));
-            float padW = max(36.0 / max(u.scale, 0.06), archW * 0.26);
-            float along = mix(-padW, L + padW, corner.x * 0.5 + 0.5);
-            float across = mix(-padW, archW + padW, corner.y * 0.5 + 0.5);
+            float spd = (air.params.y < 0.5) ? 0.16 : ((air.params.y < 1.5) ? 0.13 : 0.105);
+            float cyc = fract(u.time * spd + air.params.z * 0.15915);
+            bool returning = (cyc >= 0.54);
+            float tFly = returning ? 1.0 - (cyc - 0.54) / 0.46 : min(1.0, cyc / 0.50);
+            // 转向在顶点阶段算一次，调头时不把机身淡到透明。
+            float slope = archW / L * 4.0 * (1.0 - 2.0 * tFly);
+            float outAngle = atan(slope);
+            float backAngle = atan(slope * 0.46) + 3.14159265;
+            float angle = mix(outAngle, backAngle, smoothstep(0.494, 0.546, cyc));
+            if (cyc < 0.025 || cyc > 0.975) {
+                float atBase = (cyc < 0.025) ? cyc + 1.0 : cyc;
+                angle = mix(backAngle, outAngle + 6.2831853, smoothstep(0.975, 1.025, atBase));
+            }
+            o.heading = float2(cos(angle), sin(angle));
+            float padW = 35.0 / max(u.scale, 0.001);
+            float beginT = 0.0, endT = 1.0;
+            float low = 0.0, high = archW;
+            if (air.extra.z < 0.5) {
+                // 只画机体和尾迹所在的弧段。长航线近景不再着色一整张包围矩形。
+                beginT = max(0.0, tFly - (returning ? 0.0 : 0.26));
+                endT = min(1.0, tFly + (returning ? 0.16 : 0.0));
+                float a = archW * (returning ? 0.46 : 1.0);
+                float h0 = 4.0 * a * beginT * (1.0 - beginT);
+                float h1 = 4.0 * a * endT * (1.0 - endT);
+                low = min(h0, h1);
+                high = (beginT <= 0.5 && endT >= 0.5) ? a : max(h0, h1);
+            }
+            float along = mix(beginT * L - padW, endT * L + padW, corner.x * 0.5 + 0.5);
+            float across = mix(low - padW, high + padW, corner.y * 0.5 + 0.5);
             float2 wPos = p0 + fwd * along + up * across;
             o.position = clip(wPos, u, float2(0.0));
             o.uv = float2(along / L, across / L);
-            float spd = (air.params.y < 0.5) ? 0.16 : ((air.params.y < 1.5) ? 0.13 : 0.105);
-            o.arcMeta = float4(L, archW / L, u.scale, spd);
+            o.arcMeta = float4(L, archW / L, u.scale, cyc);
+            if (air.extra.x >= 0.0) {
+                o.params.w *= smoothstep(0.0, 0.55, air.extra.x - u.time);
+                if (air.extra.x <= u.time) { o.position = float4(2.0, 2.0, 0.0, 1.0); }
+            }
         } else {
             // 目标战区防空高炮烟团与曳光爆闪（屏幕空间定尺）
             float radPx = 28.0 * max(0.75, min(1.35, u.iconZoom));
@@ -1480,7 +1511,7 @@ extension MapRenderer {
             float archR = in.arcMeta.y;
             float retR = archR * 0.46;
             float sc = max(0.05, in.arcMeta.z);
-            float spd = in.arcMeta.w;
+            float cyc = in.arcMeta.w;
             float sClamped = clamp(s, 0.0, 1.0);
 
             float yOut = archR * 4.0 * sClamped * (1.0 - sClamped);
@@ -1499,14 +1530,13 @@ extension MapRenderer {
 
             // 1) v39.0.0 航线去噪：常规「仅尾迹」模式隐去双层常驻虚线网，仅在「完整航圈」或空战图层显示极细单轨航向虚线
             if (in.extra.z > 0.5 && s >= 0.02 && s <= 0.98) {
-                float fadeEnds = smoothstep(0.02, 0.12, s) * smoothstep(0.98, 0.88, s);
+                float fadeEnds = smoothstep(0.02, 0.12, s) * (1.0 - smoothstep(0.88, 0.98, s));
                 float lineOut = 1.0 - smoothstep(0.35, 0.95, dOutPx);
                 float dashOut = smoothstep(0.04, 0.34, sin(s * L * sc * 0.42 - tm * 2.0));
                 outCol = lmOver(outCol, float3(0.96, 0.94, 0.88), lineOut * dashOut * fadeEnds * 0.28);
             }
 
             // 2) 完整往返周期：0..0.50 去程突击 → 0.50..0.55 目标上空盘旋转向 → 0.55..1.00 低弧返航归巢
-            float cyc = fract(tm * spd + phase * 0.15915);
             bool returning = (cyc >= 0.54);
             float tFly = returning
                 ? (1.0 - clamp((cyc - 0.54) / 0.46, 0.0, 1.0))
@@ -1535,24 +1565,18 @@ extension MapRenderer {
             }
 
             float2 posFly = float2(tFly, yFly);
-            float slopeFly = curArchR * 4.0 * (1.0 - 2.0 * tFly);
-            float2 tanRaw = returning ? float2(-1.0, -slopeFly) : float2(1.0, slopeFly);
-            float2 fwd2 = normalize(tanRaw);
+            float2 fwd2 = in.heading;
             float2 perp2 = float2(-fwd2.y, fwd2.x);
             float2 dpPx = (in.uv - posFly) * L * sc;
 
             float planeRad = (in.params.y >= 1.5) ? 8.2 : 6.8;
-            float bankFade = (cyc > 0.49 && cyc < 0.55) ? (0.45 + 0.55 * abs(cyc - 0.52) / 0.03) : 1.0;
-            float flyFade = smoothstep(0.0, 0.06, tFly) * smoothstep(1.0, 0.94, tFly) * bankFade;
-            if (cyc > 0.46 && cyc < 0.58) {
-                flyFade = max(flyFade, 0.55 * bankFade);
-            }
+            float flyFade = 0.85 + 0.15 * smoothstep(0.0, 0.05, tFly);
 
             // 真实地面投影：沿机场—目标地面直线弦（h=0 方向）垂直投落，起降汇合、高空分离（上限 22pt 防特写脱节）
             float altPx = min(22.0, yFly * L * sc);
             float2 shPx = (in.uv - float2(tFly, yFly - altPx / max(1.0, L * sc))) * L * sc;
-            float2 shFwd = float2(returning ? -1.0 : 1.0, 0.0);
-            float2 shPerp = float2(0.0, 1.0);
+            float2 shFwd = fwd2;
+            float2 shPerp = perp2;
             float shScale = max(0.68, 0.94 - altPx * 0.008);
             float2 qSh = float2(dot(shPx, shFwd), dot(shPx, shPerp)) / (planeRad * shScale);
             int airEra = int(in.extra.y + 0.5);

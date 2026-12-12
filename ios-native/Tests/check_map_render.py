@@ -50,6 +50,8 @@ def source(root):
         camera, "\n#if !canImport(Darwin)\ntypealias CFTimeInterval = Double\n#else\nimport CoreFoundation\n#endif\n",
         symbol(renderer, "struct MapArtworkBlend {"),
         symbol(renderer, "struct ScrollMountLayout {"),
+        symbol(renderer, "struct AirSortieRenderItem:"),
+        symbol(renderer, "struct AirContinuity {"),
         symbol(renderer, "final class SpriteBatchStore<Element> {"),
         symbol(renderer, "struct ArmyMapLOD {"),
         symbol(profiler, "final class FrameStageProfiler:"),
@@ -354,6 +356,31 @@ func testUpdates() {
     precondition(ReleaseLedger.visibleCount(all, installed: "39.7.3") == 11 && all[10].version == "39.6.4")
     print("PASS published-only update, exact asset, digest, refresh windows, ten entries and cloud merge")
 }
+func testFlightContinuity() {
+    let live = (0..<18).map { i in
+        AirSortieRenderItem(nation: i, from: .zero, to: SIMD2(Float(i + 2), 4),
+                            color: .zero, kind: 1, intensity: 1, phase: Float(i))
+    }
+    var clock = AirContinuity()
+    clock.update(live + live)
+    clock.tick(2, playing: true)
+    clock.tick(2.05, playing: true)
+    let t = clock.time
+    for i in 1...100 { clock.tick(3 + Double(i), playing: false) }
+    precondition(clock.time == t && clock.tracks.count == 18)
+    clock.update(Array(live.reversed()))
+    precondition(clock.tracks.count == 18 && clock.tracks.allSatisfy { $0.expires == nil })
+    clock.update(Array(live.dropFirst()))
+    precondition(clock.tracks.count == 18 && clock.tracks.last?.expires != nil)
+    clock.update(live)
+    precondition(clock.tracks.count == 18 && clock.tracks.last?.expires == nil)
+    clock.update([])
+    precondition(clock.active && clock.tracks.count <= 12)
+    for i in 1...11 { clock.tick(103 + Double(i) * 0.1, playing: true); clock.update([]) }
+    precondition(!clock.active && clock.tracks.isEmpty)
+    print("PASS 18 air routes, reorder, duplicates, pause, disappearance, resumption and expiry")
+}
+testFlightContinuity()
 func testRollers() {
     for shape: (Float, Float) in [(1600,900),(2048,1024),(320,320),(650,1300)] {
         for step in 1...1600 {

@@ -247,12 +247,64 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var superiority: Float
     }
     struct AirSortieRenderItem: Equatable {
+        var nation: Int
         var from: SIMD2<Float>
         var to: SIMD2<Float>
         var color: SIMD4<Float>
         var kind: Int
         var intensity: Float
         var phase: Float
+    }
+    /// 只对地图上的图形作短暂交接，绝不向推演或战报回写旧任务。
+    struct AirContinuity {
+        struct Route: Hashable {
+            let from: SIMD2<Float>
+            let to: SIMD2<Float>
+            let kind: Int
+            let nation: Int
+        }
+        struct Track {
+            let route: Route
+            let item: AirSortieRenderItem
+            let expires: Float?
+        }
+        private(set) var tracks: [Track] = []
+        private(set) var time: Float = 0
+        private var last: Double?
+        var active: Bool { tracks.contains { ($0.expires ?? .infinity) > time } }
+
+        mutating func tick(_ now: Double, playing: Bool) {
+            guard now.isFinite else { return }
+            defer { last = now }
+            guard playing, let last else { return }
+            time += Float(min(0.1, max(0, now - last)))
+        }
+
+        mutating func update(_ incoming: [AirSortieRenderItem]) {
+            var seen = Set<Route>()
+            var next = [Track]()
+            next.reserveCapacity(36)
+            // 本机每次最多 18 条。额外余量留给跨版本数据，旧图形另设上限。
+            for item in incoming {
+                let delta = item.to - item.from
+                guard delta.x.isFinite, delta.y.isFinite,
+                      delta.x * delta.x + delta.y * delta.y >= 1,
+                      item.phase.isFinite, item.intensity.isFinite else { continue }
+                let key = Route(from: item.from, to: item.to, kind: item.kind, nation: item.nation)
+                guard seen.insert(key).inserted else { continue }
+                next.append(Track(route: key, item: item, expires: nil))
+                if next.count == 24 { break }
+            }
+            var remaining = 12
+            for old in tracks where !seen.contains(old.route) {
+                let end = old.expires ?? time + 0.78
+                guard end > time else { continue }
+                next.append(Track(route: old.route, item: old.item, expires: end))
+                remaining -= 1
+                if remaining == 0 { break }
+            }
+            tracks = next
+        }
     }
     struct GPULandmarkInstance {
         var worldPos: SIMD2<Float>
@@ -280,13 +332,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private let gpuAirPool = MapBufferPool()
     private var gpuAirBuffer: MTLBuffer?
     private var gpuAirCount: Int = 0
+    private var flights = AirContinuity()
+    private var hasAirbaseRings = false
     private var gpuWeatherMode: Float = 0
     private var gpuWeatherIntensity: Float = 0
     private var gpuWeatherActive: Bool = false
     /// 当前剧本/推演历史时代（用于区分一战双翼机 / 二战活塞与轰炸机 / 现代喷气机剪影）。
     var activeEra: String = ""
     var hasActiveGPUAir: Bool {
-        gpuAirCount > 0 || (gpuArrows?.count ?? 0) > 0
+        (gpuAirCount > 0 && (hasAirbaseRings || flights.active)) || (gpuArrows?.count ?? 0) > 0
     }
     var hasActiveGPUFx: Bool {
         if hasActiveGPUAir { return true }
@@ -909,6 +963,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         gpuFxPool.reset()
         gpuAirBuffer = nil
         gpuAirCount = 0
+        flights = AirContinuity()
+        hasAirbaseRings = false
         gpuAirPool.reset()
         gpuWeatherActive = false
     }
@@ -1062,6 +1118,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         gpuAirPool.reset()
         gpuAirBuffer = nil
         gpuAirCount = 0
+        flights = AirContinuity()
+        hasAirbaseRings = false
         gpuWeatherActive = false
         gpuWeatherMode = 0
         gpuWeatherIntensity = 0
@@ -1240,7 +1298,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     /// v38.5.5：将实体空军机场航程范围圈、旋转预警雷达扫频、活跃出击战机编队曲线掠飞与目标高炮爆闪提交至纯 GPU Instanced 缓冲。
     func setAirOverlay(bases: [AirbaseRenderItem], sorties: [AirSortieRenderItem], selectedProvince: Int?, emphasizeAir: Bool, mode: String = "contrail") {
-        guard mode != "off", !bases.isEmpty || !sorties.isEmpty else {
+        hasAirbaseRings = false
+        guard mode != "off" else {
+            flights = AirContinuity()
             gpuAirBuffer = nil
             gpuAirCount = 0
             return
@@ -1274,18 +1334,20 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             return 1 // 默认二战螺旋桨战机 / 轰炸机
         }()
         let showStaticRoute: Float = (mode == "full" || emphasizeAir) ? 1.0 : 0.0
-        var seenFlak = Set<Int>()
-        for s in sorties.prefix(16) {
-            guard s.from.x.isFinite, s.from.y.isFinite, s.to.x.isFinite, s.to.y.isFinite else { continue }
+        hasAirbaseRings = !items.isEmpty
+        flights.update(sorties)
+        var seenFlak = Set<SIMD2<Float>>()
+        for track in flights.tracks {
+            let s = track.item
             items.append(GPUAirInstance(
                 p0: s.from,
                 p1: s.to,
                 color: s.color,
                 params: SIMD4(1, Float(s.kind), s.phase, max(0.55, s.intensity)),
-                extra: SIMD4(1, airEraCode, showStaticRoute, 0)
+                extra: SIMD4(track.expires ?? -1, airEraCode, track.expires == nil ? showStaticRoute : 0, 0)
             ))
-            if s.kind >= 1 {
-                let key = Int(s.to.x.rounded()) &* 73856093 ^ Int(s.to.y.rounded()) &* 19349663
+            if s.kind >= 1 && track.expires == nil {
+                let key = s.to
                 if seenFlak.insert(key).inserted && seenFlak.count <= 12 {
                     items.append(GPUAirInstance(
                         p0: s.from,
@@ -2997,6 +3059,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             frameTime = now
         }
         pinnedFrameTime = nil
+        if gpuAirCount > 0 { flights.tick(frameTime, playing: simDaysPerSecond > 0.001) }
         let probe = Self.frameProbe
         var spriteProgress: Float = advanceChase(at: frameTime)
         if !camera.isValid {
@@ -3378,10 +3441,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
             // 5.3. v38.5.5 / v38.9.8 纯 Metal GPU Instanced 立体空军（受 airRouteMode 开关控制）
             if (display.airRouteMode ?? "contrail") != "off", stage >= 0.96, let airBuf = gpuAirBuffer, gpuAirCount > 0 {
+                var airUniforms = u
+                airUniforms.time = flights.time
                 encoder.setRenderPipelineState(gpuAirPipeline)
                 encoder.setVertexBuffer(airBuf, offset: 0, index: 0)
-                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
-                encoder.setFragmentBytes(&u, length: uniformLength, index: 2)
+                encoder.setVertexBytes(&airUniforms, length: uniformLength, index: 2)
+                encoder.setFragmentBytes(&airUniforms, length: uniformLength, index: 2)
                 encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gpuAirCount)
                 gpuAirPool.recordRead(in: buffer)
             }

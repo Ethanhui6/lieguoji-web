@@ -3362,6 +3362,7 @@ import LieguojiCore
                     guard let p0 = airPin(s.from), let p1 = airPin(s.to) else { continue }
                     let phase = Float((s.from &* 31 &+ s.to &* 17 &+ s.nation &* 7) & 0x3FF) / 160.0
                     airSortieItems.append(MapRenderer.AirSortieRenderItem(
+                        nation: s.nation,
                         from: p0,
                         to: p1,
                         color: airRGB(s.nation),

@@ -127,6 +127,7 @@ import LieguojiCore
     /// A tapped fleet (index in the state's fleets); fleet sprites carry army −(index + 1).
     @Published var selectedFleet: Int? { didSet { if oldValue != selectedFleet { scheduleSync() } } }
     @Published var selectedFleetId: String?
+    @Published var nearbyUnits: NearbyUnits?
     /// While set, the next tap on land is the march destination of this army.
     @Published var marchingArmy: Int? { didSet { if oldValue != marchingArmy { scheduleSync() } } }
     var onMarchTarget: ((Int) -> Void)?
@@ -401,8 +402,6 @@ struct DisplaySettings: Codable, Equatable {
     var colorDensity = 0.86
     /// 政区底图与界面主题、海色及专题图分开保存。旧设置缺省保持彩色势力。
     var landscapeBase: Bool? = nil
-    /// 只影响地图上的标记与点选，不合编、不变更军团身份。
-    var groupDistantArmies: Bool? = nil
     /// Sea routes between harbours. Default on.
     var seaRoutes = true
     /// Scroll-edge darkening. Default on (IsEnableDarkBorder).
@@ -2095,26 +2094,26 @@ struct MapView: UIViewRepresentable {
             if pressing || controller.replayLocked { return }
             let p = g.location(in: mtk), w = camera.toWorld(x: Double(p.x), y: Double(p.y), viewport: viewport)
             if controller.terrainBrush { controller.onTerrainStroke?(w.x, w.y); controller.onTerrainStrokeEnd?(); return }
-            // 先检查实际绘出的军标和数量标签。选目标、涂绘与框选保留原优先级。
+            // 先检查实际绘出的独立军标。选目标、涂绘与框选保留原优先级。
             if controller.armies != nil, controller.pickPrompt == nil,
                controller.marchingArmy == nil, controller.marchingFleet == nil,
                controller.groupArmies.isEmpty, !specialDragMode,
-               let renderer, let hit = renderer.renderedArmy(at: p) {
-                selection.selectionChanged()
-                showTapFeedback(worldX: w.x, worldY: w.y, isUnit: true)
-                if hit.count > 1 {
-                    let scale = min(bounds.upperBound, max(camera.scale * 2.4, renderer.armyExpansionScale))
-                    let target = MapCamera.focused(worldX: Double(hit.position.x), worldY: Double(hit.position.y),
-                                                   scale: scale, viewport: viewport)
-                    animate(to: target, duration: UIAccessibility.isReduceMotionEnabled ? 0.12 : 0.36)
-                } else if hit.sprite.army < 0 {
-                    controller.selectedFleetId = hit.sprite.key.isEmpty ? nil : hit.sprite.key
-                    controller.selectedFleet = -hit.sprite.army - 1
-                } else {
-                    controller.selectedArmyId = hit.sprite.key.isEmpty ? nil : hit.sprite.key
-                    controller.selectedArmy = hit.sprite.army
+               let renderer {
+                let hits = renderer.renderedArmies(at: p)
+                if let hit = hits.first {
+                    selection.selectionChanged()
+                    showTapFeedback(worldX: w.x, worldY: w.y, isUnit: true)
+                    if hits.count > 1 {
+                        controller.nearbyUnits = NearbyUnits(world: controller.activeWorldID, sprites: hits)
+                    } else if hit.army < 0 {
+                        controller.selectedFleetId = hit.key.isEmpty ? nil : hit.key
+                        controller.selectedFleet = -hit.army - 1
+                    } else {
+                        controller.selectedArmyId = hit.key.isEmpty ? nil : hit.key
+                        controller.selectedArmy = hit.army
+                    }
+                    return
                 }
-                return
             }
             var province: Int?
             var tappedWasteland = false

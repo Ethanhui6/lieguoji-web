@@ -667,11 +667,7 @@ struct MapDisplaySettings: View {
                         set: { controller.display.aiDebugOverlay = $0 }
                     ))
                     Divider2()
-                    PaperSwitch(title: "远景合并同国军标", on: Binding(
-                        get: { controller.display.groupDistantArmies ?? true },
-                        set: { controller.display.groupDistantArmies = $0 }
-                    ))
-                    Text("点军标或旁边的 × 数量即可放大展开。选中、交战和海上部队始终单列。")
+                    Text("远景保留每支军队的军标。点按密集处可逐一查看军团与舰队。")
                         .font(Theme.caption).foregroundStyle(Theme.ink2)
                         .padding(.horizontal, 16).padding(.bottom, 10)
                     Divider2()
@@ -866,7 +862,7 @@ private struct MapReadingKey: View {
             key(.compass, "城池", "双环金针标出都城，带芯圆环是州治，较小的墨点是郡县。")
             key(.fortress, "城旁地标", "左上长明灯表示圣地，右上城垣是要塞。水边的锚标记港口。")
             key(.frontier, "边界与驿道", "带阵营色的边线为国界，细线为省界。棕色短虚线示意城际驿道，不决定部队能否通行。")
-            key(.march, "军团", "箭头表示行军方向。缩远时，乘号后的数字是聚在一起的军团数，轻点可查看。")
+            key(.march, "军团", "箭头表示行军方向。缩远时仍逐队显示。轻点密集处可按所属与军令选取一支。")
         }
         .padding(GiltTokens.Space.cardPadding)
         .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous))

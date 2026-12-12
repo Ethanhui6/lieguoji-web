@@ -84,29 +84,18 @@ def source(root):
         "enum MotionSmoothingV178 {", symbol(motion, "public enum WeakNetMotion {"), "}",
         symbol(renderer, "struct ArmySprite:"),
         symbol(renderer, "private struct PathMotionState {").replace("private struct PathMotionState", "struct PathMotionState", 1),
-        "final class LabelFixture {",
-        symbol(labels, "struct TroopBadgeInput {"),
-        "    var armyGroupHits: [(rect: CGRect, index: Int)] = []",
-        symbol(labels, "func resetArmyGroupHits()"),
-        symbol(labels, "func armyGroup(at point:"),
-        "}",
-        # 只为几何点选提供存储，不模拟 GPU。命中规则、尺寸和分组筛选直接取自渲染器。
+        # 只替代几何点选所需的输入，抽取实际投影、偏移和命中算法。
         """final class HitFixture {
             var showArmies = true
             var reveal: Float = 1
             var camera = MapCamera(centerX: 0, centerY: 0, scale: 1)
             var iconScale: Float = 1
             var lastViewportSize = CGSize(width: 428, height: 926)
-            var metalLabels: LabelFixture? = LabelFixture()
-            var hasArmyGroups = true
-            var ghosts = Set<String>()
-            let groupStep: Float = 15
-            var lastEvaluatedSprites: [(spriteIdx: Int, sprite: ArmySprite, pos: SIMD2<Float>, spread: SIMD2<Float>, count: Int)] = []
+            var lastEvaluatedSprites: [(spriteIdx: Int, sprite: ArmySprite, pos: SIMD2<Float>, spread: SIMD2<Float>)] = []
         """,
-        symbol(renderer, "func bucket(_ army: ArmySprite,"),
         symbol(renderer, "static func iconZoom("),
         symbol(renderer, "static func iconPoints("),
-        symbol(renderer, "func renderedArmy(at point:"),
+        symbol(renderer, "func renderedArmies(at point:"),
         "}", TESTS,
     ]
     return "\n".join(parts)
@@ -183,58 +172,48 @@ func testProfiler() {
 
 func testLOD() {
     let lod = ArmyMapLOD(fit: 0.2)
-    precondition(lod.shouldGroup(scale: lod.entry - 0.001, wasGrouped: false, enabled: true))
-    precondition(!lod.shouldGroup(scale: lod.entry + 0.001, wasGrouped: false, enabled: true))
-    precondition(lod.shouldGroup(scale: lod.entry + 0.001, wasGrouped: true, enabled: true))
-    precondition(!lod.shouldGroup(scale: lod.exit + 0.001, wasGrouped: true, enabled: true))
-    precondition(!lod.shouldGroup(scale: 0.18, wasGrouped: true, enabled: false))
-    let point = SIMD2<Float>(-123.2, 54.3)
-    let a = ArmyMapLOD.Bucket(nation: 70, position: point, step: 15)
-    let b = ArmyMapLOD.Bucket(nation: 65_606, position: point, step: 15)
-    let c = ArmyMapLOD.Bucket(nation: 70, position: point + SIMD2(30, 0), step: 15)
-    precondition(a != b && a != c)
-    var group = ArmyMapLOD.Group(lead: 3, rank: 1, key: "3")
-    group.include(index: 2, rank: 3, key: "2")
-    group.include(index: 4, rank: 1, key: "4")
-    group.include(index: 1, rank: 3, key: "1")
-    precondition(group.lead == 1 && group.count == 4)
-    print("PASS grouping threshold, hysteresis, opt-out, identity, lead and count")
+    precondition(lod.compact(scale: lod.entry - 0.001, wasCompact: false))
+    precondition(!lod.compact(scale: lod.entry + 0.001, wasCompact: false))
+    precondition(lod.compact(scale: lod.entry + 0.001, wasCompact: true))
+    precondition(!lod.compact(scale: lod.exit + 0.001, wasCompact: true))
+    for n in [1,12,60] {
+        let offsets = (0..<n).map(ArmyMapLOD.offset)
+        precondition(Set(offsets).count == n && offsets.first == .zero)
+        precondition(offsets.allSatisfy { hypot($0.x, $0.y) < 1.251 })
+    }
+    print("PASS independent markers, bounded offsets and detail hysteresis")
 }
 
 func testHit() {
     let probe = HitFixture()
     let a = ArmySprite(army: 10, x: 0, y: 0, unit: "Infantry", nation: 1, selected: false, key: "A")
     let b = ArmySprite(army: 11, x: 100, y: 0, unit: "Infantry", nation: 1, selected: false, key: "B")
-    precondition(probe.bucket(a, .zero) != nil)
-    for flag in [\ArmySprite.selected, \.fighting, \.retreating, \.embarked, \.reorganizing] {
-        var changed = a
-        changed[keyPath: flag] = true
-        precondition(probe.bucket(changed, .zero) == nil)
+    probe.lastEvaluatedSprites = [(0, a, SIMD2(100, 0), SIMD2(1, 0)), (1, b, .zero, .zero)]
+    precondition(probe.renderedArmies(at: CGPoint(x: 215, y: 463)).first?.key == "B")
+    precondition(probe.renderedArmies(at: CGPoint(x: 322, y: 463)).first?.key == "A")
+    precondition(probe.renderedArmies(at: CGPoint(x: 58, y: 80)).isEmpty)
+    probe.lastEvaluatedSprites.removeAll()
+    for i in 0..<60 {
+        var s = a
+        s.key = "test-\(i)"
+        s.army = i == 4 ? -1 : i
+        s.nation = i % 7
+        s.selected = i == 11
+        s.fighting = i == 2
+        s.embarked = i == 5
+        probe.lastEvaluatedSprites.append((i, s, .zero, ArmyMapLOD.offset(i)))
     }
-    for unit in ["Fleet", "Transport", "Port", "Merchant"] {
-        var changed = a
-        changed.unit = unit
-        precondition(probe.bucket(changed, .zero) == nil)
+    var port = b
+    port.army = -100_000
+    probe.lastEvaluatedSprites.append((60, port, .zero, .zero))
+    for zoom in [0.2, 0.5, 1, 4, 13, 23] {
+        probe.camera.scale = zoom
+        let hits = probe.renderedArmies(at: CGPoint(x: 214, y: 463))
+        precondition(hits.count == 60 && hits.first?.key == "test-0" && Set(hits.map(\.key)).count == 60)
     }
-    probe.ghosts.insert(a.key)
-    precondition(probe.bucket(a, .zero) == nil)
-    probe.ghosts.removeAll()
-    probe.lastEvaluatedSprites = [(0, a, SIMD2(100, 0), SIMD2(1, 0), 4), (1, b, SIMD2(0, 0), SIMD2(0, 0), 1)]
-    let badge = LabelFixture.TroopBadgeInput(worldX: 0, worldY: 1, spreadPxX: 0, spreadPxY: 0,
-                                             text: "11", ratio: 1, barR: 0, barG: 0, barB: 0, isFleet: false)
-    precondition(badge.groupIndex == nil)
-    probe.metalLabels?.armyGroupHits.append((CGRect(x: 55, y: 70, width: 20, height: 20), 0))
-    precondition(probe.renderedArmy(at: CGPoint(x: 215, y: 463))?.sprite.key == "B")
-    precondition(probe.renderedArmy(at: CGPoint(x: 322, y: 463))?.count == 4)
-    precondition(probe.renderedArmy(at: CGPoint(x: 58, y: 80))?.count == 4)
-    probe.metalLabels?.armyGroupHits.append((CGRect(x: 68, y: 70, width: 20, height: 20), 1))
-    precondition(probe.metalLabels?.armyGroup(at: CGPoint(x: 70, y: 80)) == 0)
-    precondition(probe.metalLabels?.armyGroup(at: CGPoint(x: 73, y: 80)) == 1)
-    probe.metalLabels?.resetArmyGroupHits()
-    precondition(probe.renderedArmy(at: CGPoint(x: 58, y: 80)) == nil)
     probe.showArmies = false
-    precondition(probe.renderedArmy(at: CGPoint(x: 215, y: 463)) == nil)
-    print("PASS exemptions, current drawn position, offset, cluster, badge, clear and hidden")
+    precondition(probe.renderedArmies(at: CGPoint(x: 215, y: 463)).isEmpty)
+    print("PASS current interpolated tap positions, 60 mixed units, six zooms, ports and hidden")
 }
 
 func testPath() {

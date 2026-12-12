@@ -1594,26 +1594,8 @@ final class MetalLabelRenderer {
         let barG: Float
         let barB: Float
         let isFleet: Bool
-        var groupIndex: Int? = nil
         var priority: Int = 0
     }
-    private var armyGroupHits: [(rect: CGRect, index: Int)] = []
-    func resetArmyGroupHits() {
-        armyGroupHits.removeAll(keepingCapacity: true)
-    }
-    func armyGroup(at point: CGPoint) -> Int? {
-        // 相邻小牌的触摸扩展区可能相交，取离手指最近的中心，避免绘制次序抢走点按。
-        var best: Int?
-        var nearest = CGFloat.infinity
-        for hit in armyGroupHits where hit.rect.contains(point) {
-            let dx = hit.rect.midX - point.x
-            let dy = hit.rect.midY - point.y
-            let distance = dx * dx + dy * dy
-            if distance < nearest { nearest = distance; best = hit.index }
-        }
-        return best
-    }
-
     func drawTroopBadges(
         _ items: [TroopBadgeInput],
         encoder: MTLRenderCommandEncoder,
@@ -1633,10 +1615,7 @@ final class MetalLabelRenderer {
         let vpHalfW = Float(viewport.width) * 0.5
         let vpHalfH = Float(viewport.height) * 0.5
         var occupied = MapLODLayout.SpatialGrid(cellSize: 36)
-        // 缩远时只拉开聚合数字的预留间距，不变更领队、聚合人数或点选坐标。
-        let extra: Float = legendDensity == .detailed ? 2 : (legendDensity == .minimal ? 18 : 10)
-
-        // 最多三遍顺序读取，不为每帧排序或拷贝。保留原聚合索引以便点选。
+        // 选中、交战、常规最多三遍顺序读取，不为每帧排序或拷贝。
         let top = items.reduce(0) { max($0, $1.priority) }
         for priority in stride(from: top, through: 0, by: -1) {
             for it in items where it.priority == priority {
@@ -1674,12 +1653,11 @@ final class MetalLabelRenderer {
                     cached = (entries, max(0.5, wEm))
                 }
                 let textW = cached.widthEm * fontPx
-                let isGroup = it.groupIndex != nil
-                let pillW = max(isGroup ? 18.0 : 28.0, textW + (isGroup ? 6.0 : 9.0))
-                let pillH: Float = isGroup ? 13 : 16
+                let pillW = max(28, textW + 9)
+                let pillH: Float = 16
                 guard let dy = MapLODLayout.placeTroopBadge(
                     x: sx, y: sy, lift: baseLiftY,
-                    width: pillW + (isGroup ? extra : 0), height: pillH + (isGroup ? extra * 0.5 : 0),
+                    width: pillW, height: pillH,
                     viewportWidth: vpHalfW * 2, viewportHeight: vpHalfH * 2,
                     cities: cityTextGrid, badges: &occupied
                 ) else { continue }
@@ -1688,12 +1666,7 @@ final class MetalLabelRenderer {
 
                 // 上方留给兵力数字，下方为独立的兵力刻度。底轨始终保留，便于比较残部。
                 emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: pxY, wPx: pillW, hPx: pillH, r: 0.095, g: 0.089, b: 0.083, a: 0.91 * revealAlpha)
-                if let index = it.groupIndex {
-                    // 数量不是兵力，单独绘制紧凑标签，命中框使用避让城名后的真实位置。
-                    let rect = CGRect(x: CGFloat(sx - pillW / 2), y: CGFloat(sy + dy - pillH / 2),
-                                      width: CGFloat(pillW), height: CGFloat(pillH))
-                    armyGroupHits.append((rect.insetBy(dx: -5, dy: -5), index))
-                } else {
+                do {
                     let trackW = pillW - 6
                     let trackY = pxY + 5.5
                     let barW = max(0.6, trackW * min(1, it.ratio))
@@ -1707,7 +1680,7 @@ final class MetalLabelRenderer {
                         cached.entries,
                         totalAdv: cached.widthEm,
                         worldX: it.worldX, worldY: it.worldY,
-                        pxOffsetX: pxX, pxOffsetY: isGroup ? pxY : pxY - 1.35,
+                        pxOffsetX: pxX, pxOffsetY: pxY - 1.35,
                         fontSizePx: fontPx,
                         letterSpacingEm: 0.0,
                         fillR: 0.97, fillG: 0.95, fillB: 0.90,

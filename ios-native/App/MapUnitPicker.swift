@@ -1,0 +1,117 @@
+import SwiftUI
+import LieguojiCore
+
+/// 只保留点击当帧看到的身份与顺序。不要把整条路线或可变化的数组下标带进抽屉。
+struct NearbyUnits: Identifiable {
+    struct Member: Identifiable {
+        let key: String
+        let fleet: Bool
+        var id: String { (fleet ? "sea/" : "land/") + key }
+    }
+    let id = UUID()
+    let world: UUID
+    let members: [Member]
+
+    init(world: UUID, sprites: [MapRenderer.ArmySprite]) {
+        self.world = world
+        members = sprites.map { Member(key: $0.key, fleet: $0.army < 0) }
+    }
+}
+
+struct MapUnitPicker: View {
+    @ObservedObject var model: GameModel
+    let controller: MapController
+    let group: NearbyUnits
+    @Environment(\.dismiss) private var dismiss
+    @State private var unavailable = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("此处军旅").font(Theme.serif(22)).foregroundStyle(Theme.ink)
+                Text("\(group.members.count) 支").font(Theme.body).foregroundStyle(Theme.ink2)
+                Spacer()
+                Button("收起") { dismiss() }.font(Theme.body).foregroundStyle(Theme.tealInk)
+                    .frame(minWidth: 44, minHeight: 44).buttonStyle(.giltSubtle)
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
+            Text(unavailable ? "该部队已离开，请另选一支。" : "按与落指处的距离排列，点选仅查看，不发军令。")
+                .font(Theme.caption).foregroundStyle(Theme.ink2)
+                .padding(.horizontal, 18).padding(.bottom, 12)
+            Divider2()
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(group.members) { member in
+                        row(member)
+                        Divider2()
+                    }
+                }
+                .padding(.horizontal, 18)
+            }
+        }
+        .background(Theme.paper)
+    }
+
+    /// 展示和选择都按身份重新找回。已整编或消失的队伍绝不回退到同下标的新队。
+    @ViewBuilder private func row(_ member: NearbyUnits.Member) -> some View {
+        if model.worldID == group.world, let map = model.map {
+            if member.fleet, let f = model.resolveFleet(id: member.key, fallback: nil)?.fleet, f.status != "lost" {
+                let location = f.status == "docked" && map.meta.provinces.indices.contains(f.port)
+                    ? map.meta.provinces[f.port].name + "港" : FleetText.status(f.status)
+                choice(member, map: map, nation: f.nation, unit: "Fleet", name: f.name,
+                       info: "\(f.ships) 艘 · \(location) · \(FleetText.decision(f.decision))")
+            } else if !member.fleet, let a = model.resolveArmy(id: member.key, fallback: nil)?.army,
+                      a.troops > 0, a.status != "destroyed" {
+                let location = a.embarked == true ? "随船" :
+                    (map.meta.provinces.indices.contains(a.province) ? map.meta.provinces[a.province].name : "途中")
+                choice(member, map: map, nation: a.nation, unit: a.embarked == true ? "Transport" : a.unit,
+                       name: a.name, info: "\(a.troops) 人 · \(location) · \(Names.status(a.status))\(ArmyRow.dest(map, a)) · \(ArmyRow.command(a))")
+            } else {
+                Text("已离开编制").font(Theme.body).foregroundStyle(Theme.ink2)
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            }
+        }
+    }
+
+    private func choice(_ member: NearbyUnits.Member, map: WorldMap, nation: Int, unit: String,
+                        name: String, info: String) -> some View {
+        let country = map.meta.nations.indices.contains(nation) ? map.meta.nations[nation] : nil
+        let label = country?.name ?? "归属未明"
+        let tint = country.map { Names.color($0.color) } ?? Theme.ink2
+        return Button {
+            select(member)
+        } label: {
+            HStack(spacing: 12) {
+                UnitMark(unit: unit, color: tint).frame(width: 38, height: 38)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(label) · \(name)").font(Theme.serif(17)).foregroundStyle(Theme.ink)
+                    Text(info).font(Theme.caption).foregroundStyle(Theme.ink2)
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow)
+    }
+
+    private func select(_ member: NearbyUnits.Member) {
+        guard group.world == model.worldID, !model.replayActive else { dismiss(); return }
+        if member.fleet {
+            guard let live = model.resolveFleet(id: member.key, fallback: nil),
+                  live.fleet.status != "lost" else { unavailable = true; return }
+            controller.selectedFleetId = member.key
+            controller.selectedFleet = live.index
+        } else {
+            guard let live = model.resolveArmy(id: member.key, fallback: nil),
+                  live.army.troops > 0, live.army.status != "destroyed" else { unavailable = true; return }
+            controller.selectedArmyId = member.key
+            controller.selectedArmy = live.index
+        }
+        model.refreshArmies()
+        dismiss()
+    }
+}

@@ -1559,6 +1559,12 @@ private struct GameSelectionModifier: ViewModifier {
                 panProvinceTask?.cancel()
                 panProvinceTask = nil
             }
+            .sheet(item: $controller.nearbyUnits) { group in
+                MapUnitPicker(model: model, controller: controller, group: group)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+            .onChange(of: model.worldID) { _, _ in controller.nearbyUnits = nil }
             .onChange(of: controller.groupArmies) { _, _ in model.refreshArmies() }
             .onChange(of: model.notice) { _, n in if let n { say(n); model.notice = nil } }
             .onChange(of: controller.marchingFleet) { _, _ in model.refreshArmies() }

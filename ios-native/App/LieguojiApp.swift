@@ -9,8 +9,9 @@ import LieguojiCore
         AppAppearanceMode.migrateDefaultIfNeeded()
         Theme.registerBundledFonts()
         let barFont = UIFont(name: Theme.fontName, size: 17) ?? .systemFont(ofSize: 17, weight: .semibold)
-        let segFont = UIFont(name: GiltTokens.uiMediumFont, size: 13.5) ?? .systemFont(ofSize: 13.5, weight: .medium)
+        let segFont = UIFont(name: Theme.fontName, size: 14) ?? .systemFont(ofSize: 13.5, weight: .medium)
         UISegmentedControl.appearance().setTitleTextAttributes([.font: segFont], for: .normal)
+        UISegmentedControl.appearance().setTitleTextAttributes([.font: segFont], for: .selected)
         UINavigationBar.appearance().titleTextAttributes = [.font: barFont]
         // 后台异步预热宣纸 256px 纹理、核心 Phosphor 矢量路径与 1:10m 真实历史地理图集（优先热更新包，回退内置包）。
         // v12.0.0：同步先登记图集目录，保证玩家启动 0.2 秒内点进剧本时 ensureAtlasLoaded() 100% 命中真实 GIS 底图！

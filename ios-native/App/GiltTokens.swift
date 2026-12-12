@@ -10,9 +10,6 @@ struct GameAppearanceTrait: UITraitDefinition {
 
 enum GiltTokens {
     static let fontName = "TW-Kai-98_1"
-    static let uiRegularFont = "PingFangSC-Regular"
-    static let uiMediumFont = "PingFangSC-Medium"
-    static let uiSemiboldFont = "PingFangSC-Semibold"
 
     private static func adaptive(
         light l: (CGFloat, CGFloat, CGFloat, CGFloat),
@@ -148,28 +145,22 @@ enum GiltTokens {
         }
     }
 
-    // MARK: - 2. 典雅双字阶（大标题/典章 `TW-Kai-98_1` × 正文/控件/数字 iOS 原生 `PingFang SC`）
+    // MARK: - 2. 台湾楷体。数字与标点共用原字库的半角字宽，不跨字形压缩。
 
     enum Typography {
         static func serif(_ size: CGFloat) -> SwiftUI.Font {
-            let boost: CGFloat = size <= 16 ? 0.6 : 0.3
-            return .custom(fontName, size: max(12.5, size + boost))
+            .custom(fontName, size: max(12.5, size + (size <= 16 ? 0.6 : 0.3)))
         }
 
         static func numeral(_ size: CGFloat) -> SwiftUI.Font {
-            return .custom(uiSemiboldFont, size: max(10.5, size))
+            .custom(fontName, size: max(11.5, size + 0.5))
         }
 
-        static func sans(_ size: CGFloat) -> SwiftUI.Font {
-            let face = size >= 15.0 ? uiMediumFont : uiRegularFont
-            return .custom(face, size: max(10.5, size))
-        }
+        /// Retain the old call-site name so the same face applies throughout older pages.
+        static func sans(_ size: CGFloat) -> SwiftUI.Font { kai(size) }
 
         static func kai(_ size: CGFloat) -> SwiftUI.Font {
-            if size >= 17.0 {
-                return .custom(fontName, size: size + 0.3)
-            }
-            return .custom(uiMediumFont, size: max(10.0, size))
+            .custom(fontName, size: max(11.5, size + (size < 15 ? 0.8 : 0.3)))
         }
 
         /// 权威字号角色
@@ -180,9 +171,9 @@ enum GiltTokens {
         static var navTitle: SwiftUI.Font { serif(18.5) }
         static var reading: SwiftUI.Font { sans(14.5) }
         static let body: SwiftUI.Font = sans(14.0)
-        static let label: SwiftUI.Font = .custom(uiMediumFont, size: 13.0)
+        static let label: SwiftUI.Font = kai(13.0)
         static let meta: SwiftUI.Font = sans(11.8)
-        static let tab: SwiftUI.Font = .custom(uiMediumFont, size: 10.2)
+        static let tab: SwiftUI.Font = kai(11.2)
     }
 
     // MARK: - 3. 统一几何圆角（Brass Fretlight 18pt 浮卡 + 胶囊主行动钮）

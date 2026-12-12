@@ -64,8 +64,6 @@ enum AppAppearanceMode: String, CaseIterable, Identifiable, Sendable {
 /// 全站语义外观兼容桥接层：全部色彩、字阶、圆角与间距统一由 `GiltTokens` 单一真相源驱动，消除多代 Token 漂移。
 enum Theme {
     static let fontName = GiltTokens.fontName
-    static private(set) var serifFontName = "NotoSerifSC-ExtraLight"
-    static private(set) var numeralFontName = "CormorantGaramond-Light"
 
     private static func registerFont(resource: String) -> String? {
         guard let url = Bundle.main.url(forResource: resource, withExtension: "ttf", subdirectory: "Fonts")

@@ -53,7 +53,9 @@ struct EditorialValueText: View {
         }
         .lineLimit(1)
         .minimumScaleFactor(0.74)
-        .fixedSize(horizontal: true, vertical: false)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: raw))
     }
 
     private struct Seg { let text: String; let isNum: Bool }

@@ -2301,7 +2301,7 @@ import LieguojiCore
         saveURL.deletingLastPathComponent().appendingPathComponent("current.lgj.bak")
     }
 
-    func continueGame() async {
+    func continueGame(expectedFingerprint: String? = nil) async {
         guard !launchStore.launchInFlight else { return }
         nextLaunchToken &+= 1
         let token = nextLaunchToken
@@ -2338,10 +2338,16 @@ import LieguojiCore
             let loadedSlot = try await Task.detached(priority: .userInitiated) { () throws -> (Data, ArchivedWorld?, Bool) in
                 try WorldSaveStore.serialized {
                     if let primary = try? WorldSaveStore.data(saveURL), (try? WorldSaveCodec.validate(primary)) != nil {
+                        if let expectedFingerprint, WorldSaveStore.fingerprint(primary) != expectedFingerprint {
+                            throw WorldSaveStore.Failure.outdated
+                        }
                         return (primary, LocalWorldArchive.readCard(at: cardURL, matching: primary), false)
                     }
                     let backup = try WorldSaveStore.data(backupURL)
                     try WorldSaveCodec.validate(backup)
+                    if let expectedFingerprint, WorldSaveStore.fingerprint(backup) != expectedFingerprint {
+                        throw WorldSaveStore.Failure.outdated
+                    }
                     return (backup, nil, true)
                 }
             }.value
@@ -4124,7 +4130,8 @@ import LieguojiCore
         guard let st = state, let info = currentCard(), !replayActive else { return false }
         let epoch = worldEpoch, ticket = WorldSaveStore.nextTicket()
         guard let data = await native.save(isAutosave: isAutosave, embedStatics: embedStatics,
-                                           title: info.title, dateText: st.dateText), worldEpoch == epoch else {
+                                           title: info.title, dateText: st.dateText,
+                                           thumbnailMap: map), worldEpoch == epoch else {
             if epoch == worldEpoch { notice = "世界未能保存，已保留上一份存档。" }
             return false
         }

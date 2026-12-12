@@ -255,6 +255,8 @@ private struct HubAppUpdateSheetContainer: View {
         Group {
             if platform.updateInfo != nil {
                 CloudUpdateSheet(platform: platform)
+                    .onAppear { platform.didShowUpdateSheet() }
+                    .onChange(of: platform.updateInfo) { _, _ in platform.didShowUpdateSheet() }
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
@@ -291,7 +293,7 @@ private struct HubAppUpdateSheetContainer: View {
                             SealButton(title: fetching ? "检测中…" : "重新检测云端版本", busy: fetching, disabled: fetching) {
                                 Task {
                                     fetching = true
-                                    _ = await platform.bootstrap(manual: true, autoPrompt: false)
+                                    _ = await platform.checkClientRelease()
                                     fetching = false
                                 }
                             }
@@ -304,13 +306,14 @@ private struct HubAppUpdateSheetContainer: View {
                     .padding(.bottom, 26)
                 }
                 .background(MemorialPaper().ignoresSafeArea())
-                .task {
-                    guard platform.updateInfo == nil else { return }
-                    fetching = true
-                    _ = await platform.bootstrap(manual: true, autoPrompt: false)
-                    fetching = false
-                }
             }
+        }
+        .task {
+            // 临时清单返回会切换内容，保持官方发布查询仍在原容器上完成。
+            guard platform.updateInfo == nil else { return }
+            fetching = true
+            _ = await platform.checkClientRelease()
+            fetching = false
         }
         .onReceive(platform.$showUpdateSheet.dropFirst()) { shown in
             if !shown { dismiss() }
@@ -444,7 +447,8 @@ private struct HubProfileTabView: View {
                                 .font(Theme.serif(20))
                                 .tracking(0.8)
                                 .foregroundStyle(Theme.ink)
-                                .lineLimit(1)
+                                .lineLimit(nil)
+                                .fixedSize(horizontal: false, vertical: true)
                             PaperTag(
                                 text: user.isAdminAccount ? "御前司礼" : (user.isGuest ? "游方史官" : user.id),
                                 color: (user.isAdminAccount || user.isGuest) ? Theme.seal : Theme.ink2,

@@ -337,8 +337,8 @@ struct TitleView: View {
         case notes
         case auth
         case hub(String)
-        case update
-        case hotUpdate
+        case worlds
+        case region
 
         var id: String {
             switch self {
@@ -349,14 +349,15 @@ struct TitleView: View {
             case .notes: return "notes"
             case .auth: return "auth"
             case .hub(let tab): return "hub-\(tab)"
-            case .update: return "update"
-            case .hotUpdate: return "hotUpdate"
+            case .worlds: return "worlds"
+            case .region: return "region"
             }
         }
     }
 
     @ObservedObject var model: GameModel
     @State private var activeSheet: ActiveSheet?
+    @State private var pendingContinue: String?
     @State private var importing = false
     @State private var createDetent: PresentationDetent = .fraction(0.89)
     @State private var archiveDetent: PresentationDetent = .fraction(0.89)
@@ -458,6 +459,8 @@ struct TitleView: View {
             case "settings": activeSheet = .settings
             case "new-world": activeSheet = .create(.standard)
             case "archive": activeSheet = .archive
+            case "worlds": activeSheet = .worlds
+            case "region": activeSheet = .region
             default: activeSheet = nil
             }
         }
@@ -466,7 +469,11 @@ struct TitleView: View {
         }
         // v39.3.9：合并旧版 10 连链 `.sheet(isPresented:)` 为单一 `.sheet(item:)` + `ViewBoundary`，
         // 并在触发开局时先关闭弹窗等待 UIKit 退场完成再切换 `RootView.phase`，根治点击开始游戏闪退。
-        .sheet(item: $activeSheet) { sheet in
+        .sheet(item: $activeSheet, onDismiss: {
+            guard let fingerprint = pendingContinue else { return }
+            pendingContinue = nil
+            Task { await model.continueGame(expectedFingerprint: fingerprint) }
+        }) { sheet in
             titleSheetContent(for: sheet)
                 .presentationCornerRadius(Theme.Control.cornerSheet)
                 .presentationBackground { MemorialPaper() }
@@ -480,40 +487,16 @@ struct TitleView: View {
         let splitTools = titleTypeSize.isAccessibilitySize || (width < 370 && titleTypeSize >= .xLarge)
         let toolColumns = Array(repeating: GridItem(.flexible(minimum: 44), spacing: 0), count: splitTools ? 2 : 4)
         return VStack(spacing: 0) {
-            // 新包独立成行，出现或消失时不移动四件的共用中线。
-            VStack(alignment: .trailing, spacing: 4) {
-                TitleOnlineHeader(
-                    platform: platform,
-                    hotPack: hotPack,
-                    onOpenHub: { tab in activeSheet = .hub(tab) },
-                    onOpenAuth: { activeSheet = .auth },
-                    onOpenHotUpdate: { activeSheet = .hotUpdate },
-                    compact: width < 370
-                )
-                if let upd = platform.updateInfo, upd.hasAppUpdate {
-                    Button {
-                        GameFeel.shared.tap()
-                        activeSheet = .update
-                    } label: {
-                        HStack(spacing: 6) {
-                            PhosphorIcon(glyph: .lightning, size: 11, weight: .fill)
-                            Text("新版 v\(upd.latestVersion)")
-                                .font(GiltTokens.Typography.label)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(GiltTokens.Palette.amberInk)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(GiltTokens.Palette.gold, in: Capsule())
-                        .frame(minHeight: GiltTokens.Space.minTouch)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.giltStandard)
-                }
-            }
+            TitleOnlineHeader(
+                platform: platform, hotPack: hotPack,
+                onOpenHub: { tab in activeSheet = .hub(tab) },
+                onOpenAuth: { activeSheet = .auth },
+                onOpenCompass: { activeSheet = .worlds },
+                onOpenRegion: { activeSheet = .region },
+                compact: width < 370
+            )
             .frame(maxWidth: 520)
-            .padding(.horizontal, GiltTokens.Space.pageMargin)
+            .padding(.horizontal, width < 370 ? 12 : GiltTokens.Space.pageMargin)
             .padding(.top, 10)
 
             Spacer(minLength: 12)
@@ -598,11 +581,10 @@ struct TitleView: View {
                     titleUtilityItem(title: "世界卷宗", glyph: .books) { activeSheet = .archive }
                     titleUtilityItem(title: "游戏设置", glyph: .settings) { activeSheet = .settings }
                     titleUtilityItem(
-                        title: platform.updateInfo?.hasAppUpdate == true ? "有新版" : "云更新",
-                        glyph: .lightning,
-                        highlight: platform.updateInfo?.hasAppUpdate == true
+                        title: "史官行宫", glyph: .house,
+                        highlight: platform.hasPendingBadge || hotPack.hasPendingUpdate
                     ) {
-                        activeSheet = .hub("update")
+                        activeSheet = .hub("profile")
                     }
                 }
                 .padding(.vertical, 4)
@@ -611,10 +593,9 @@ struct TitleView: View {
                 Button {
                     activeSheet = .hub("update")
                 } label: {
-                    let hpVer = max(CloudConfig.shared.version, platform.hotpatchVersion)
-                    let hpPart = hpVer > 0 ? " · 规则 v\(hpVer)" : ""
-                    let rttPart = platform.apiRTTMs.map { " · \($0)ms" } ?? ""
-                    Text("\(AppVersion.text)\(hpPart)\(rttPart)")
+                    let badge = platform.updateInfo?.hasAppUpdate == true ? " · 有新版" :
+                        (hotPack.hasPendingUpdate ? " · 有新内容" : "")
+                    Text("\(AppVersion.text)\(badge)")
                         .font(GiltTokens.Typography.meta)
                         .foregroundStyle(GiltTokens.Palette.secondary)
                         .monospacedDigit()
@@ -719,25 +700,28 @@ struct TitleView: View {
                 })
             }
             .presentationDetents([.fraction(0.89)])
-        case .update:
+        case .worlds:
             ViewBoundary {
-                CloudUpdateSheet(platform: platform)
-                    .onChange(of: platform.updateInfo, initial: true) { _, _ in
-                        if case .update? = activeSheet { platform.didShowUpdateSheet() }
-                    }
-                    .onReceive(platform.$showUpdateSheet.dropFirst()) { visible in
-                        if !visible { activeSheet = nil }
-                    }
-                    .interactiveDismissDisabled(platform.updateInfo?.forceUpdate == true)
+                TitleWorldsSheet(
+                    onResume: { fingerprint in
+                        pendingContinue = fingerprint
+                        activeSheet = nil
+                    },
+                    onOpen: { world in
+                        activeSheet = nil
+                        model.openArchivedAfterSheetDismiss(world)
+                    },
+                    onArchive: { switchSheet(to: .archive) },
+                    onCreate: { switchSheet(to: .create(.standard)) },
+                    onMap: { switchSheet(to: .mapChart) }
+                )
             }
-            .presentationDetents([.fraction(0.88)])
-        case .hotUpdate:
+            .presentationDetents([.medium, .fraction(0.89)])
+        case .region:
             ViewBoundary {
-                HotUpdateSheet(hotPack: hotPack) {
-                    await model.applyCloud()
-                }
+                TitleConnectionsSheet(model: model, platform: platform)
             }
-            .presentationDetents([.fraction(0.86)])
+            .presentationDetents([.medium, .fraction(0.89)])
         }
     }
 

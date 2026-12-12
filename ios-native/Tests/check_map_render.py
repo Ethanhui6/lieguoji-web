@@ -35,7 +35,23 @@ def source(root):
     title = read("App/TitleViews.swift")
     if ".task { await model.loadBackdrop() }" not in root_view or ".task(id: mayCheckRelease)" not in title:
         raise ValueError("缺少独立的开屏底图任务或标题更新复查")
-    if any("platform.didShowUpdateSheet()" not in code for code in (root_view, title)):
+    # 手动检查迁入行宫。标题页只负责空闲时复查，实际显示更新详情后才能给该版本记一次提醒。
+    hub = read("App/OnlineHubViews.swift")
+    platform = read("App/OnlinePlatform.swift")
+    observe = symbol(title, "@MainActor private func observeTitleRelease()")
+    refresh = symbol(platform, "func refreshTitleVersion(returned: Bool)")
+    if ("await observeTitleRelease()" not in title or "await platform.refreshTitleVersion(" not in observe
+            or "presentAvailableUpdate(manual: false)" not in refresh):
+        raise ValueError("标题复查必须沿自动提醒路径检查可用版本")
+    if ("OnlineHubSheet(platform: platform" not in title
+            or "onOpenAppUpdate: { showAppUpdate = true }" not in hub
+            or ".sheet(isPresented: $showAppUpdate)" not in hub
+            or "HubAppUpdateSheetContainer(platform: platform)" not in hub):
+        raise ValueError("标题到行宫的手动版本入口未接通")
+    manual = symbol(hub, "private struct HubAppUpdateSheetContainer:")
+    record = r"CloudUpdateSheet\(platform: platform\)\s*\.onAppear\s*\{\s*platform\.didShowUpdateSheet\(\)\s*\}"
+    if ".sheet(isPresented: $platform.showUpdateSheet)" not in root_view or any(
+            not re.search(record, code) for code in (root_view, manual)):
         raise ValueError("自动与手动入口都应在实际展示后记录提醒")
     renderer = read("Render/MapRenderer.swift")
     labels = read("Render/MetalLabelRenderer.swift")

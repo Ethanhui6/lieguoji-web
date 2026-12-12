@@ -28,6 +28,7 @@ struct ComputeRouteInfo: Identifiable, Equatable, Sendable {
         ]
     }
 
+    static let preferredRouteKey = "remote.titlePreferredRoute"
     static var directCloudAddresses: [String] {
         EndpointDirectory.directComputeHosts
     }
@@ -1773,6 +1774,15 @@ actor NativeHost {
             return nil
         }
         guard remote == nil, service.engine != nil else { return nil }
+        // 题签只记下次连接的偏好。电脑自定地址、既有连接及断线重连仍按原规则处理。
+        let pinned = Self.savedDirectAddress
+        if (pinned.isEmpty || ComputeRouteInfo.directCloudAddresses.contains(pinned)),
+           let id = UserDefaults.standard.string(forKey: ComputeRouteInfo.preferredRouteKey),
+           let choice = ComputeRouteInfo.builtInRoutes.first(where: { $0.id == id && $0.id != "lan-udp" }),
+           await Self.probeDirectTCP(choice.address, timeout: 1.2) != nil,
+           let label = try? await connect(choice.address, timeout: 4.5) {
+            return (label, remoteTransport, liveRTTMs ?? lastRTTMs)
+        }
         let room = Self.activeRoomCode
         let directCandidates = directRaceCandidates()
         var ordered: [String] = []
@@ -2439,7 +2449,8 @@ actor NativeHost {
         isAutosave: Bool = false,
         embedStatics: Bool = true,
         title: String = "",
-        dateText: String = ""
+        dateText: String = "",
+        thumbnailMap: WorldMap? = nil
     ) async -> Data? {
         ensureLocalStaticsHooksInstalled()
         // v38.5.7：`SaveFormatV4`（`LGC4`）增量异步秒存（FNV-64 完整性校验 + 静态地形按 `staticsHash` 仅落盘一次，
@@ -2459,7 +2470,9 @@ actor NativeHost {
             ) {
                 let packed = await Task.detached(priority: .utility) { () -> Data? in
                     do {
-                        let result = try NativeEngine.finalizeV4Save(v4Snap)
+                        let result = try NativeEngine.finalizeV4Save(
+                            v4Snap, thumbnail: thumbnailMap.flatMap(TitleMapMiniature.encode)
+                        )
                         if let raw = result.externalStaticsBlob {
                             try WorldSaveCodec.ensureStatic(raw, hash: result.staticsHash)
                         } else if !embedStatics && !onDisk { return nil }

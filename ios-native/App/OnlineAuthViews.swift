@@ -39,58 +39,42 @@ struct PlayerSealBadge: View {
     }
 }
 
-// MARK: - 卷首名帖
-
-/// 同一块纸面与命中范围，避免访问区域与用户名时点中相邻入口。
-private extension View {
-    func titlePlaque() -> some View {
-        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
-        return self
-            .font(GiltTokens.Typography.body)
-            .foregroundStyle(Theme.ink)
-            .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
-            .background(GiltTokens.Palette.surfaceRaised.opacity(0.96), in: shape)
-            .overlay(shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: GiltTokens.Space.hairline)
-                .allowsHitTesting(false))
-            .contentShape(shape)
-    }
-}
+// MARK: - 卷首题签与名帖
 
 struct TitleOnlineHeader: View {
     @ObservedObject var platform: OnlinePlatform
     @ObservedObject var hotPack: HotPackManager
     let onOpenHub: (String) -> Void
     let onOpenAuth: () -> Void
-    let onOpenHotUpdate: () -> Void
+    let onOpenCompass: () -> Void
+    let onOpenRegion: () -> Void
     let compact: Bool
 
     var body: some View {
         TitlePlaqueRow(
-            showsOffice: platform.user?.isAdminAccount == true,
+            showsOffice: platform.isLoggedIn && platform.user?.isAdminAccount == true,
             compact: compact, signedIn: platform.isLoggedIn,
             online: platform.server?.computeOnline == true,
             pending: hotPack.hasPendingUpdate, hasBadge: platform.hasPendingBadge,
-            compactStatusLabel: compactStatusLabel,
-            playerName: platform.isLoggedIn ? (platform.user?.nickname ?? "账户") : "云端",
+            compactStatusLabel: regionName,
+            playerName: platform.isLoggedIn ? (platform.user?.nickname ?? "账户") : "登录",
             seal: platform.user.map { (char: $0.sealChar, style: $0.sealStyle) },
             office: { onOpenHub("admin") },
-            region: { if hotPack.hasPendingUpdate { onOpenHotUpdate() } else { onOpenHub("notices") } },
-            account: { if platform.isLoggedIn { onOpenHub("profile") } else { onOpenAuth() } }
+            region: onOpenRegion,
+            account: { if platform.isLoggedIn { onOpenHub("profile") } else { onOpenAuth() } },
+            compass: onOpenCompass
         )
     }
 
-    private var compactStatusLabel: String {
-        if hotPack.hasPendingUpdate {
-            return "有热更"
-        }
-        if let srv = platform.server {
-            return srv.name
+    private var regionName: String {
+        if let server = platform.server {
+            return server.region.isEmpty ? server.name : server.region
         }
         return platform.checkingUpdate ? "连接中" : "离线"
     }
 }
 
-/// 与平台数据解耦，同一行控件可在截图巡览中检查长名字和大字号，不改动账号或权限。
+/// 拍摄离屏多尺寸样本时不依赖实际账号。只有一条纸衬，中间的垂直分隔线不参与命中。
 struct TitlePlaqueRow: View {
     let showsOffice: Bool
     let compact: Bool
@@ -104,85 +88,123 @@ struct TitlePlaqueRow: View {
     let office: () -> Void
     let region: () -> Void
     let account: () -> Void
+    var compass: () -> Void = {}
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let stacked = typeSize >= .xxLarge || (showsOffice && compact)
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                BrassEmblemMark(size: 28)
-                    .titlePlaque()
-                    .accessibilityHidden(true)
-                if showsOffice {
-                    Button {
-                        GameFeel.shared.tap()
-                        office()
-                    } label: {
-                        Text("司礼").padding(.horizontal, 10).titlePlaque()
-                    }
-                    .buttonStyle(.giltStandard)
-                    .accessibilityLabel("打开司礼监")
-                    .fixedSize(horizontal: true, vertical: false)
+        let stack = typeSize >= .xxLarge || (compact && typeSize >= .xLarge)
+        VStack(spacing: 0) {
+            if stack {
+                HStack(spacing: 4) {
+                    heading
+                    Spacer(minLength: 4)
+                    if showsOffice { officeControl }
                 }
-                if !stacked { serverControl }
-                playerControl
+                Rectangle().fill(Theme.hairline).frame(height: GiltTokens.Space.hairline)
+                controls(expanded: true)
+            } else {
+                HStack(spacing: compact ? 2 : 5) {
+                    heading
+                    if showsOffice { officeControl }
+                    Spacer(minLength: compact ? 2 : 8)
+                    controls(expanded: false)
+                }
             }
-            if stacked { serverControl }
         }
+        .padding(.horizontal, compact ? 6 : 10)
+        .padding(.vertical, 2)
         .frame(maxWidth: 520)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous)
+            shape.fill(GiltTokens.Palette.bar.opacity(0.94))
+                .overlay(shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: GiltTokens.Space.hairline))
+                .allowsHitTesting(false)
+        }
     }
 
-    private var serverControl: some View {
-        Button {
-            GameFeel.shared.tap()
-            region()
-        } label: {
+    private var heading: some View {
+        Button(action: compass) {
             HStack(spacing: 5) {
-                Circle()
-                    .fill(pending ? GiltTokens.Palette.amber :
-                            (online ? Theme.jade : GiltTokens.Palette.tertiary))
-                    .frame(width: 6, height: 6)
-                Text(compactStatusLabel)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                BrassEmblemMark(size: 26)
+                Text("舆图").font(Theme.section).tracking(1.3)
             }
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity)
-            .titlePlaque()
+            .foregroundStyle(Theme.ink)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.giltStandard)
-        .accessibilityLabel(Text(pending ? "查看资源更新" : "\(compactStatusLabel)，\(online ? "在线" : "未连接")，查看驿报"))
-        .accessibilityIdentifier("title.region")
+        .accessibilityLabel("罗盘，最近世界与地图")
+        .accessibilityIdentifier("title.compass")
     }
 
-    private var playerControl: some View {
-        Button {
-            GameFeel.shared.tap()
-            account()
-        } label: {
-            HStack(spacing: 6) {
-                if let seal, signedIn {
-                    PlayerSealBadge(char: seal.char, style: seal.style, size: 20)
-                } else {
-                    PhosphorIcon(glyph: .person, size: 17, weight: .light)
-                        .foregroundStyle(Theme.goldDeep)
-                }
-                Text(playerName).lineLimit(1).truncationMode(.tail)
-            }
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity)
-            .titlePlaque()
-            .overlay(alignment: .topTrailing) {
-                if signedIn && hasBadge {
-                    Circle().fill(GiltTokens.Palette.amber).frame(width: 6, height: 6)
-                        .padding(6).allowsHitTesting(false)
-                }
-            }
+    private var officeControl: some View {
+        Button(action: office) {
+            Text("司礼")
+                .font(Theme.label)
+                .foregroundStyle(Theme.tealInk)
+                .tracking(0.6)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Theme.goldRim, lineWidth: GiltTokens.Space.hairline))
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.giltStandard)
-        .accessibilityLabel(Text(signedIn ? "账户 \(playerName)" : "登录云端"))
-        .accessibilityHint(Text(hasBadge ? "有未读消息" : ""))
-        .accessibilityIdentifier("title.account")
+        .accessibilityLabel("打开司礼监")
+        .accessibilityIdentifier("title.office")
+    }
+
+    @ViewBuilder private func controls(expanded: Bool) -> some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 0)) :
+            AnyLayout(HStackLayout(spacing: compact ? 5 : 10))
+        layout {
+            Button(action: region) {
+                HStack(spacing: 4) {
+                    Circle().fill(online ? Theme.jade : Theme.inkSoft)
+                        .frame(width: 6, height: 6)
+                    Text(compactStatusLabel).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                    PhosphorIcon(glyph: .chevronDown, size: 12, weight: .light)
+                        .foregroundStyle(Theme.ink2)
+                }
+                .frame(minWidth: GiltTokens.Space.minTouch, maxWidth: expanded ? .infinity : nil,
+                       minHeight: GiltTokens.Space.minTouch)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(Text("\(compactStatusLabel)，\(online ? "算力在线" : "算力未就绪")，查看连接状态和可用线路"))
+            .accessibilityIdentifier("title.region")
+
+            if !typeSize.isAccessibilitySize {
+                Rectangle().fill(Theme.line).frame(width: GiltTokens.Space.hairline, height: 18)
+                    .allowsHitTesting(false)
+            }
+
+            Button(action: account) {
+                HStack(spacing: 5) {
+                    if let seal, signedIn {
+                        PlayerSealBadge(char: seal.char, style: seal.style, size: 19)
+                    } else {
+                        PhosphorIcon(glyph: .person, size: 18, weight: .light)
+                            .foregroundStyle(Theme.goldDeep)
+                    }
+                    Text(playerName).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                    if signedIn && (hasBadge || pending) {
+                        Circle().fill(Theme.tealInk).frame(width: 5, height: 5)
+                    }
+                }
+                .frame(minWidth: GiltTokens.Space.minTouch, maxWidth: expanded ? .infinity : nil,
+                       minHeight: GiltTokens.Space.minTouch)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(Text(signedIn ? "名帖 \(playerName)" : "登录云端"))
+            .accessibilityHint(Text(signedIn && (hasBadge || pending) ? "行宫有新消息" : ""))
+            .accessibilityIdentifier("title.account")
+        }
+        .buttonStyle(.giltStandard)
+        .font(Theme.body)
+        .foregroundStyle(Theme.ink)
     }
 }
 

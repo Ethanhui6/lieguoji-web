@@ -718,10 +718,10 @@ public enum MapLayers {
         let mainlandInk = RGB(hex: 0x3B2F22)
         let coasts = cachedCoasts(map)
         for loop in coasts.main {
-            m.smoothPolyline(loop, width: lineWidth * 1.12, coastShadow, alpha: 0.22)
+            m.smoothPolyline(loop, width: lineWidth * 1.03, coastShadow, alpha: 0.16)
         }
         for loop in coasts.main {
-            m.smoothPolyline(loop, width: lineWidth * 0.64, mainlandInk, alpha: 0.74)
+            m.smoothPolyline(loop, width: lineWidth * 0.59, mainlandInk, alpha: 0.68)
         }
         for loop in coasts.islets {
             m.smoothPolyline(loop, width: lineWidth * 0.42, isletInk, alpha: 0.46)
@@ -768,8 +768,8 @@ public enum MapLayers {
             if let na = oa, na < lineColors.count {
                 if wide.contains(na) && !isInternalLake { emphasisLines.append((pair.lines, lineColors[na])) }
                 let rc = ribbonColor(na)
-                let wRim = isLandBorder ? lineWidth * 2.05 : (isInternalLake ? lineWidth * 0.55 : lineWidth * 1.15)
-                let alphaRim: Float = isLandBorder ? 0.46 : (isInternalLake ? 0.10 : 0.24)
+                let wRim = isLandBorder ? lineWidth * 1.45 : (isInternalLake ? lineWidth * 0.55 : lineWidth * 1.15)
+                let alphaRim: Float = isLandBorder ? 0.32 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
                     let sgn = sideSign(line, toward: pair.a)
                     if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim, innerAlpha: 0.0) }
@@ -778,8 +778,8 @@ public enum MapLayers {
             if let nb = ob, nb < lineColors.count {
                 if wide.contains(nb) && !isInternalLake { emphasisLines.append((pair.lines, lineColors[nb])) }
                 let rc = ribbonColor(nb)
-                let wRim = isLandBorder ? lineWidth * 2.05 : (isInternalLake ? lineWidth * 0.55 : lineWidth * 1.15)
-                let alphaRim: Float = isLandBorder ? 0.46 : (isInternalLake ? 0.10 : 0.24)
+                let wRim = isLandBorder ? lineWidth * 1.45 : (isInternalLake ? lineWidth * 0.55 : lineWidth * 1.15)
+                let alphaRim: Float = isLandBorder ? 0.32 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
                     let sgn = sideSign(line, toward: pair.b)
                     if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim, innerAlpha: 0.0) }
@@ -802,13 +802,13 @@ public enum MapLayers {
         // 4. 选中国家国界置于最顶层：宣金亮边 + 深朱红实线，轮廓清晰聚焦
         if !emphasisLines.isEmpty {
             let halo = RGB(0.99, 0.94, 0.72)
-            let seal = RGB(0.76, 0.17, 0.12)
+            let focusInk = RGB(hex: 0x175451)
             for item in emphasisLines {
-                for line in item.lines { m.smoothPolyline(line, width: lineWidth * 4.5, halo, alpha: 0.80) }
+                for line in item.lines { m.smoothPolyline(line, width: lineWidth * 2.75, halo, alpha: 0.54) }
             }
             for item in emphasisLines {
-                let c = RGB(item.color.r * 0.35 + seal.r * 0.65, item.color.g * 0.35 + seal.g * 0.65, item.color.b * 0.35 + seal.b * 0.65)
-                for line in item.lines { m.smoothPolyline(line, width: lineWidth * 2.35, c, alpha: 1) }
+                let c = RGB(item.color.r * 0.35 + focusInk.r * 0.65, item.color.g * 0.35 + focusInk.g * 0.65, item.color.b * 0.35 + focusInk.b * 0.65)
+                for line in item.lines { m.smoothPolyline(line, width: lineWidth * 1.35, c, alpha: 1) }
             }
         }
         return m
@@ -848,7 +848,8 @@ public enum MapLayers {
                 let len = max(1e-5, (d.x * d.x + d.y * d.y).squareRoot())
                 normals[i] = SIMD2(-d.y / len, d.x / len)
             }
-            let half = width * 0.52
+            // 预留抗锯齿外沿，片元按 0.52 / 0.92 还原标准轮廓。
+            let half = width * 0.92
             var miters = [SIMD2<Float>](repeating: .zero, count: m)
             for i in 0..<m {
                 let nPrev: SIMD2<Float>
@@ -874,7 +875,7 @@ public enum MapLayers {
                     miters[i] = u * scale
                 }
             }
-            vertices.reserveCapacity(vertices.count + segCount * 48)
+            if vertices.isEmpty { vertices.reserveCapacity(segCount * 48) }
             for i in 0..<segCount {
                 let p0 = pts[i], p1 = pts[i + 1]
                 let m0 = miters[i], m1 = miters[i + 1]
@@ -936,7 +937,7 @@ public enum MapLayers {
                     miters[i] = u * scale
                 }
             }
-            vertices.reserveCapacity(vertices.count + segCount * 48)
+            if vertices.isEmpty { vertices.reserveCapacity(segCount * 48) }
             for i in 0..<segCount {
                 let p0 = pts[i], p1 = pts[i + 1]
                 let q0 = p0 + miters[i], q1 = p1 + miters[i + 1]
@@ -958,10 +959,10 @@ public enum MapLayers {
         var m = BorderRibbonMesh()
         let coasts = cachedCoasts(map)
         for loop in coasts.main {
-            m.strokePolyline(loop, width: lineWidth * 1.12, coastShadow, alpha: 0.22)
+            m.strokePolyline(loop, width: lineWidth * 1.03, coastShadow, alpha: 0.16)
         }
         for loop in coasts.main {
-            m.strokePolyline(loop, width: lineWidth * 0.64, mainlandInk, alpha: 0.74)
+            m.strokePolyline(loop, width: lineWidth * 0.59, mainlandInk, alpha: 0.68)
         }
         for loop in coasts.islets {
             m.strokePolyline(loop, width: lineWidth * 0.42, isletInk, alpha: 0.46)
@@ -1016,8 +1017,8 @@ public enum MapLayers {
             if let na = oa, na < lineColors.count {
                 if wide.contains(na) && !isInternalLake { emphasisLines.append((pair.lines, lineColors[na])) }
                 let rc = ribbonColor(na)
-                let wRim = isLandBorder ? lineWidth * 2.05 : (isInternalLake ? lineWidth * 0.55 : lineWidth * 1.15)
-                let alphaRim: Float = isLandBorder ? 0.46 : (isInternalLake ? 0.10 : 0.24)
+                let wRim = isLandBorder ? lineWidth * 1.45 : (isInternalLake ? lineWidth * 0.55 : lineWidth * 1.15)
+                let alphaRim: Float = isLandBorder ? 0.32 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
                     let sgn = sideSign(line, toward: pair.a)
                     if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim) }
@@ -1026,8 +1027,8 @@ public enum MapLayers {
             if let nb = ob, nb < lineColors.count {
                 if wide.contains(nb) && !isInternalLake { emphasisLines.append((pair.lines, lineColors[nb])) }
                 let rc = ribbonColor(nb)
-                let wRim = isLandBorder ? lineWidth * 2.05 : (isInternalLake ? lineWidth * 0.55 : lineWidth * 1.15)
-                let alphaRim: Float = isLandBorder ? 0.46 : (isInternalLake ? 0.10 : 0.24)
+                let wRim = isLandBorder ? lineWidth * 1.45 : (isInternalLake ? lineWidth * 0.55 : lineWidth * 1.15)
+                let alphaRim: Float = isLandBorder ? 0.32 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
                     let sgn = sideSign(line, toward: pair.b)
                     if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim) }
@@ -1048,13 +1049,13 @@ public enum MapLayers {
 
         if !emphasisLines.isEmpty {
             let halo = RGB(0.99, 0.94, 0.72)
-            let seal = RGB(0.76, 0.17, 0.12)
+            let focusInk = RGB(hex: 0x175451)
             for item in emphasisLines {
-                for line in item.lines { m.strokePolyline(line, width: lineWidth * 4.5, halo, alpha: 0.80) }
+                for line in item.lines { m.strokePolyline(line, width: lineWidth * 2.75, halo, alpha: 0.54) }
             }
             for item in emphasisLines {
-                let c = RGB(item.color.r * 0.35 + seal.r * 0.65, item.color.g * 0.35 + seal.g * 0.65, item.color.b * 0.35 + seal.b * 0.65)
-                for line in item.lines { m.strokePolyline(line, width: lineWidth * 2.35, c, alpha: 1) }
+                let c = RGB(item.color.r * 0.35 + focusInk.r * 0.65, item.color.g * 0.35 + focusInk.g * 0.65, item.color.b * 0.35 + focusInk.b * 0.65)
+                for line in item.lines { m.strokePolyline(line, width: lineWidth * 1.35, c, alpha: 1) }
             }
         }
         return m
@@ -1147,35 +1148,35 @@ public enum MapLayers {
             var rib = BorderRibbonMesh()
             var emp = BorderRibbonMesh()
             let halo = RGB(0.99, 0.94, 0.72)
-            let seal = RGB(0.76, 0.17, 0.12)
+            let focusInk = RGB(hex: 0x175451)
             if let na = oa, na < lineColors.count {
                 let rc = ribbonColor(na)
-                let wRim = isLandBorder ? MapLayers.lineWidth * 2.05 : (isInternalLake ? MapLayers.lineWidth * 0.55 : MapLayers.lineWidth * 1.15)
-                let alphaRim: Float = isLandBorder ? 0.46 : (isInternalLake ? 0.10 : 0.24)
+                let wRim = isLandBorder ? MapLayers.lineWidth * 1.45 : (isInternalLake ? MapLayers.lineWidth * 0.55 : MapLayers.lineWidth * 1.15)
+                let alphaRim: Float = isLandBorder ? 0.32 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
                     let sgn = sideSign(line, toward: pair.a)
                     if sgn != 0 { rib.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim) }
                 }
                 if wide.contains(na) && !isInternalLake {
                     let col = lineColors[na]
-                    let c = RGB(col.r * 0.35 + seal.r * 0.65, col.g * 0.35 + seal.g * 0.65, col.b * 0.35 + seal.b * 0.65)
-                    for line in pair.lines { emp.strokePolyline(line, width: MapLayers.lineWidth * 4.5, halo, alpha: 0.80) }
-                    for line in pair.lines { emp.strokePolyline(line, width: MapLayers.lineWidth * 2.35, c, alpha: 1) }
+                    let c = RGB(col.r * 0.35 + focusInk.r * 0.65, col.g * 0.35 + focusInk.g * 0.65, col.b * 0.35 + focusInk.b * 0.65)
+                    for line in pair.lines { emp.strokePolyline(line, width: MapLayers.lineWidth * 2.75, halo, alpha: 0.54) }
+                    for line in pair.lines { emp.strokePolyline(line, width: MapLayers.lineWidth * 1.35, c, alpha: 1) }
                 }
             }
             if let nb = ob, nb < lineColors.count {
                 let rc = ribbonColor(nb)
-                let wRim = isLandBorder ? MapLayers.lineWidth * 2.05 : (isInternalLake ? MapLayers.lineWidth * 0.55 : MapLayers.lineWidth * 1.15)
-                let alphaRim: Float = isLandBorder ? 0.46 : (isInternalLake ? 0.10 : 0.24)
+                let wRim = isLandBorder ? MapLayers.lineWidth * 1.45 : (isInternalLake ? MapLayers.lineWidth * 0.55 : MapLayers.lineWidth * 1.15)
+                let alphaRim: Float = isLandBorder ? 0.32 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
                     let sgn = sideSign(line, toward: pair.b)
                     if sgn != 0 { rib.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim) }
                 }
                 if wide.contains(nb) && !isInternalLake {
                     let col = lineColors[nb]
-                    let c = RGB(col.r * 0.35 + seal.r * 0.65, col.g * 0.35 + seal.g * 0.65, col.b * 0.35 + seal.b * 0.65)
-                    for line in pair.lines { emp.strokePolyline(line, width: MapLayers.lineWidth * 4.5, halo, alpha: 0.80) }
-                    for line in pair.lines { emp.strokePolyline(line, width: MapLayers.lineWidth * 2.35, c, alpha: 1) }
+                    let c = RGB(col.r * 0.35 + focusInk.r * 0.65, col.g * 0.35 + focusInk.g * 0.65, col.b * 0.35 + focusInk.b * 0.65)
+                    for line in pair.lines { emp.strokePolyline(line, width: MapLayers.lineWidth * 2.75, halo, alpha: 0.54) }
+                    for line in pair.lines { emp.strokePolyline(line, width: MapLayers.lineWidth * 1.35, c, alpha: 1) }
                 }
             }
             var land = BorderRibbonMesh()
@@ -1298,11 +1299,7 @@ public enum MapLayers {
     /// Every boundary between two provinces (or a province and open sea `−1`, or an enclosed inland lake `<= −2`),
     /// joined and smoothed once with the original's curve, by the pair it separates. Cached purely per geometry.
     public static func boundaries(_ map: WorldMap) -> [(a: Int, b: Int, lines: [[Float]])] {
-        var h: UInt64 = 1469598103934665603
-        for (i, p) in map.province.enumerated() {
-            h = (h ^ UInt64(UInt32(bitPattern: p)) ^ (map.isLand(i) ? 1 << 40 : 0)) &* 1099511628211
-        }
-        let key = "\(map.cellCount)|\(map.edges.count)|\(map.meta.provinces.count)|\(h)"
+        let key = GeometryKey(map, includeProvinces: true)
         boundaryLock.lock()
         if let c = boundaryCache, c.key == key { boundaryLock.unlock(); return c.value }
         boundaryLock.unlock()
@@ -1376,8 +1373,25 @@ public enum MapLayers {
         boundaryLock.lock(); boundaryCache = (key, value); boundaryLock.unlock()
         return value
     }
-    private static var boundaryCache: (key: String, value: [(a: Int, b: Int, lines: [[Float]])])?
-    private static var coastCache: (key: String, value: (main: [[Float]], islets: [[Float]]))?
+    /// 保留一份写时复制快照。同一世界可直接复用数组存储，重载或编辑后逐值核对。
+    /// 省份易主不改变几何。换图即使格数相同，边的坐标或任意一格海拔不同也会失效。
+    private struct GeometryKey: Equatable {
+        let width: Float, height: Float
+        let edges: [WorldMap.Edge]
+        let elevation: [Int16]
+        let province: [Int32]
+        let provinceCount: Int
+        init(_ map: WorldMap, includeProvinces: Bool) {
+            width = map.width
+            height = map.height
+            edges = map.edges
+            elevation = map.elevation
+            province = includeProvinces ? map.province : []
+            provinceCount = includeProvinces ? map.meta.provinces.count : 0
+        }
+    }
+    private static var boundaryCache: (key: GeometryKey, value: [(a: Int, b: Int, lines: [[Float]])])?
+    private static var coastCache: (key: GeometryKey, value: (main: [[Float]], islets: [[Float]]))?
     private static let boundaryLock = NSLock()
 
     /// 显式清空静态边界与海岸线几何缓存（切世界/取消建图/进入 120K 冷建图前调用，压低峰值内存）。
@@ -1390,11 +1404,7 @@ public enum MapLayers {
 
     /// 按地形拓扑缓存大陆与海岛海岸线曲线（仅在海陆网格变化时重建，领土变动/选中列国时 O(1) 命中）。
     private static func cachedCoasts(_ map: WorldMap) -> (main: [[Float]], islets: [[Float]]) {
-        var h: UInt64 = 1469598103934665603
-        for i in stride(from: 0, to: map.cellCount, by: 7) {
-            h = (h ^ (map.isLand(i) ? UInt64(i + 1) : 0)) &* 1099511628211
-        }
-        let key = "coast|\(map.cellCount)|\(map.edges.count)|\(h)"
+        let key = GeometryKey(map, includeProvinces: false)
         boundaryLock.lock()
         if let c = coastCache, c.key == key { boundaryLock.unlock(); return c.value }
         boundaryLock.unlock()
@@ -1632,343 +1642,28 @@ public enum MapLayers {
         return m
     }
 
-    /// 100 分博物馆级「御览万里手卷」装裱画框（彻底根治四角重叠暗斑与轴杆光照矛盾 Bug）：
-    /// 1. 严格 45° 斜接羽化落影（与全局西北日照一致，向东南柔和投射，零重叠、零矩形硬边）；
-    /// 2. 24 段连续高洛德圆柱光照紫檀卷轴（双轴统一西北受光，附柔和木纹、镜面高光、卷纸多层断面、鎏金雕花轴箍、雕刻青碧玉葫芦轴头与朱锦金穗流苏）；
-    /// 3. 御制多层云锦绫裱（立体斜切外包边 → 朱锦边 → 暖金云锦菱格如意花纹 → 隔水牙白内衬 → 四角双层鎏金回纹包角 → 上下带影嵌玉朱锦玉别子）；
-    /// 4. 画心内缘 45° 无缝斜接宣纸卷曲微影（左深右浅贴合西北来光）。
+    /// 画心外的墨线、浅纸、细金边和柔影。各边在斜角处相接，四角不叠色。
     public static func scrollFrame(width w: Float, height h: Float) -> ColoredMesh {
         var m = ColoredMesh()
-        let deskShadow = RGB(hex: 0x201309)
-        let paperCurl = RGB(hex: 0x4E361E)
-        let silkIvory = RGB(hex: 0xE5D8B8)
-        let silkGoldLight = RGB(hex: 0xD8B467)
-        let silkGold = RGB(hex: 0xC29648)
-        let silkDeep = RGB(hex: 0x825A20)
-        let brocadeLit = RGB(hex: 0x8F2D21)
-        let brocadeRed = RGB(hex: 0x762118)
-        let brocadeDark = RGB(hex: 0x47120C)
-        let woodDark = RGB(hex: 0x25130A)
-        let woodMid = RGB(hex: 0x5C351C)
-        let woodHi = RGB(hex: 0xB88552)
-        let jadeDark = RGB(hex: 0x24473B)
-        let jadeMid = RGB(hex: 0x497D6A)
-        let jadeHi = RGB(hex: 0x9AD0BB)
-        let goldDark = RGB(hex: 0x6D4D1B)
-        let goldMid = RGB(hex: 0xC89C47)
-        let goldBright = RGB(hex: 0xF5DD99)
-        let paperEdge = RGB(hex: 0xEFE4CA)
-        let paperEdgeShade = RGB(hex: 0xC5B28D)
-        let ink = RGB(hex: 0x281D12)
-
-        func lerpRGB(_ a: RGB, _ b: RGB, _ t: Float) -> RGB {
-            let k = max(0, min(1, t))
-            return RGB(a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k)
+        guard w.isFinite, h.isFinite, w > 0, h > 0 else { return m }
+        let scale = min(1.5, max(0.45, min(w, h) / 960))
+        func corners(_ offset: Float) -> [SIMD2<Float>] {
+            let d = offset * scale
+            return [SIMD2(-d, -d), SIMD2(w + d, -d), SIMD2(w + d, h + d), SIMD2(-d, h + d)]
         }
-        func rect(_ x0: Float, _ y0: Float, _ x1: Float, _ y1: Float, _ c: RGB, alpha: Float = 1) {
-            m.fill([x0, y0, x1, y0, x1, y1, x0, y1], c, alpha: alpha)
-        }
-        /// 严格 45° 斜接羽化外阴影环：四边在转角严丝合缝，绝不重叠产生黑方块！
-        func miterShadowRing(x0: Float, y0: Float, x1: Float, y1: Float, spreadL: Float, spreadT: Float, spreadR: Float, spreadB: Float, color: RGB, innerA: Float, outerA: Float = 0) {
-            let iTL = SIMD2<Float>(x0, y0), iTR = SIMD2<Float>(x1, y0), iBR = SIMD2<Float>(x1, y1), iBL = SIMD2<Float>(x0, y1)
-            let oTL = SIMD2<Float>(x0 - spreadL, y0 - spreadT), oTR = SIMD2<Float>(x1 + spreadR, y0 - spreadT)
-            let oBR = SIMD2<Float>(x1 + spreadR, y1 + spreadB), oBL = SIMD2<Float>(x0 - spreadL, y1 + spreadB)
-            m.band(oTL, oTR, iTR, iTL, color, outer: outerA, inner: innerA * 0.72)
-            m.band(oTR, oBR, iBR, iTR, color, outer: outerA, inner: innerA)
-            m.band(oBR, oBL, iBL, iBR, color, outer: outerA, inner: innerA * 1.08)
-            m.band(oBL, oTL, iTL, iBL, color, outer: outerA, inner: innerA * 0.78)
-        }
-        /// 连续 24 段圆柱 Phong 光照（统一西北来光 lx = -0.62, lz = 0.78，镜面与漫反射自然平滑过渡）。
-        func cylinder(_ x0: Float, _ x1: Float, _ y0: Float, _ y1: Float, dark: RGB, mid: RGB, hi: RGB, spec: RGB, specPow: Float = 18, specAmt: Float = 0.42, steps: Int = 20) {
-            let dx = (x1 - x0) / Float(steps)
-            func shadeAt(_ u: Float) -> RGB {
-                // u in 0...1 -> theta in -pi/2 ... +pi/2
-                let theta = (u - 0.5) * .pi
-                let nx = sin(theta), nz = max(0.05, cos(theta))
-                let diff = max(0, nx * (-0.62) + nz * 0.78)
-                let bounce = max(0, nx * 0.45 + nz * 0.25) * 0.16
-                let lum = min(1, diff * 0.88 + bounce + 0.08)
-                // 半程向量（西北主光 + 正视视角）产生丝缎高光带
-                let hx: Float = -0.35, hz: Float = 0.936
-                let sp = powf(max(0, nx * hx + nz * hz), specPow) * specAmt
-                var base = lum < 0.5 ? lerpRGB(dark, mid, lum * 2) : lerpRGB(mid, hi, (lum - 0.5) * 2)
-                base = lerpRGB(base, spec, min(0.85, sp))
-                return base
-            }
-            for s in 0..<steps {
-                let u0 = Float(s) / Float(steps), u1 = Float(s + 1) / Float(steps)
-                let xa = x0 + dx * Float(s), xb = x0 + dx * Float(s + 1)
-                let c0 = shadeAt(u0), c1 = shadeAt(u1)
-                m.gradientQuad(SIMD2(xa, y0), SIMD2(xb, y0), SIMD2(xb, y1), SIMD2(xa, y1), c0, c1, c1, c0, alpha: 1)
+        func ring(_ lo: Float, _ hi: Float, _ c: RGB, _ inside: Float, _ outside: Float) {
+            let a = corners(hi), b = corners(lo)
+            for i in 0..<4 {
+                let j = (i + 1) % 4
+                m.band(a[i], a[j], b[j], b[i], c, outer: outside, inner: inside)
             }
         }
-        /// 柔和椭圆形定向落影（用于轴头与锦扣底部）。
-        func softEllipseShadow(cx: Float, cy: Float, rx: Float, ry: Float, alpha: Float) {
-            for layer in 0..<3 {
-                let s: Float = 1.0 + Float(layer) * 0.34
-                let a = alpha * (layer == 0 ? 0.52 : layer == 1 ? 0.28 : 0.14)
-                var pts = [Float]()
-                for k in 0..<18 {
-                    let ang = Float(k) / 18 * 2 * .pi
-                    pts.append(cx + cos(ang) * rx * s)
-                    pts.append(cy + sin(ang) * ry * s)
-                }
-                m.fill(pts, deskShadow, alpha: a)
-            }
-        }
-
-        let unit = min(w, h)
-        let trimH = unit * 0.032
-        let rollerW = unit * 0.038
-        let capOut = unit * 0.024
-        let leftX0 = -rollerW * 0.86, leftX1 = rollerW * 0.18
-        let rightX0 = w - rollerW * 0.18, rightX1 = w + rollerW * 0.86
-        let rollTop = -trimH - capOut * 0.16, rollBot = h + trimH + capOut * 0.16
-
-        // 0. 无缝 45° 斜接御案定向落影（西北主光 → 东南柔影，零重叠黑块！）
-        miterShadowRing(
-            x0: leftX0, y0: -trimH, x1: rightX1, y1: h + trimH,
-            spreadL: unit * 0.022, spreadT: unit * 0.020, spreadR: unit * 0.052, spreadB: unit * 0.058,
-            color: deskShadow, innerA: 0.34, outerA: 0
-        )
-        // 第二层远距柔和环境光遮蔽（让整卷稳稳贴合在锦案上）
-        miterShadowRing(
-            x0: leftX0 - unit * 0.008, y0: -trimH - unit * 0.006, x1: rightX1 + unit * 0.018, y1: h + trimH + unit * 0.020,
-            spreadL: unit * 0.036, spreadT: unit * 0.032, spreadR: unit * 0.078, spreadB: unit * 0.084,
-            color: deskShadow, innerA: 0.15, outerA: 0
-        )
-
-        // 1. 画心内缘 45° 无缝斜接宣纸卷曲投影（左卷轴投下暖影，上下微阴，零转角重影！）
-        let cL = unit * 0.052, cR = unit * 0.036, cT = unit * 0.026, cB = unit * 0.020
-        let oTL = SIMD2<Float>(0, 0), oTR = SIMD2<Float>(w, 0), oBR = SIMD2<Float>(w, h), oBL = SIMD2<Float>(0, h)
-        let iTL = SIMD2<Float>(cL, cT), iTR = SIMD2<Float>(w - cR, cT), iBR = SIMD2<Float>(w - cR, h - cB), iBL = SIMD2<Float>(cL, h - cB)
-        // 外近轴深影 + 内缓释羽化
-        let mTL = SIMD2<Float>(cL * 0.28, cT * 0.28), mTR = SIMD2<Float>(w - cR * 0.28, cT * 0.28)
-        let mBR = SIMD2<Float>(w - cR * 0.28, h - cB * 0.28), mBL = SIMD2<Float>(cL * 0.28, h - cB * 0.28)
-        m.band(oBL, oTL, mTL, mBL, deskShadow, outer: 0.30, inner: 0.13)
-        m.band(mBL, mTL, iTL, iBL, paperCurl, outer: 0.13, inner: 0)
-        m.band(oTR, oBR, mBR, mTR, deskShadow, outer: 0.22, inner: 0.09)
-        m.band(mTR, mBR, iBR, iTR, paperCurl, outer: 0.09, inner: 0)
-        m.band(oTL, oTR, mTR, mTL, deskShadow, outer: 0.20, inner: 0.08)
-        m.band(mTL, mTR, iTR, iTL, paperCurl, outer: 0.08, inner: 0)
-        m.band(oBR, oBL, mBL, mBR, paperCurl, outer: 0.13, inner: 0)
-
-        // 2. 上下御制多层云锦装裱边（带丝绸斜向光泽渐变与立体包边）
-        let outerRim = trimH * 0.13
-        let redBand = trimH * 0.34
-        let innerSlip = trimH * 0.14
-        let frameX0 = leftX1 - rollerW * 0.25, frameX1 = rightX0 + rollerW * 0.25
-        // 顶边（向阳微亮）
-        m.gradientQuad(SIMD2(frameX0, -trimH), SIMD2(frameX1, -trimH), SIMD2(frameX1, 0), SIMD2(frameX0, 0), silkGoldLight, silkGold, silkGold, silkGoldLight, alpha: 0.99)
-        rect(frameX0, -innerSlip, frameX1, 0, silkIvory, alpha: 0.98)
-        m.gradientQuad(SIMD2(frameX0, -trimH + outerRim), SIMD2(frameX1, -trimH + outerRim), SIMD2(frameX1, -trimH + outerRim + redBand), SIMD2(frameX0, -trimH + outerRim + redBand), brocadeLit, brocadeRed, brocadeRed, brocadeLit, alpha: 0.99)
-        rect(frameX0, -trimH, frameX1, -trimH + outerRim, brocadeDark, alpha: 0.99)
-        // 顶边最外缘受光金线
-        let threadW = max(0.85, unit * 0.0014)
-        m.segment(frameX0, -trimH + outerRim * 0.45, frameX1, -trimH + outerRim * 0.45, width: threadW * 0.7, goldBright, alpha: 0.45)
-
-        // 底边（略沉背阴）
-        m.gradientQuad(SIMD2(frameX0, h), SIMD2(frameX1, h), SIMD2(frameX1, h + trimH), SIMD2(frameX0, h + trimH), silkGold, silkDeep, silkDeep, silkGold, alpha: 0.99)
-        rect(frameX0, h, frameX1, h + innerSlip, silkIvory, alpha: 0.97)
-        m.gradientQuad(SIMD2(frameX0, h + trimH - outerRim - redBand), SIMD2(frameX1, h + trimH - outerRim - redBand), SIMD2(frameX1, h + trimH - outerRim), SIMD2(frameX0, h + trimH - outerRim), brocadeRed, brocadeDark, brocadeDark, brocadeRed, alpha: 0.99)
-        rect(frameX0, h + trimH - outerRim, frameX1, h + trimH, brocadeDark, alpha: 0.99)
-
-        // 六道贯通全幅的鎏金丝线（左右严丝合缝衔入卷轴）
-        for gy in [-trimH + outerRim, -trimH + outerRim + redBand, -innerSlip, h + innerSlip, h + trimH - outerRim - redBand, h + trimH - outerRim] {
-            m.segment(frameX0, gy, frameX1, gy, width: threadW, goldBright, alpha: 0.88)
-        }
-        // 云锦绫面细密菱格如意暗花（交错重菱＋中心金蕊）
-        let brocadeStep = max(24, unit * 0.034)
-        let diamondR = trimH * 0.21
-        let topMidY = -innerSlip - (trimH - outerRim - redBand - innerSlip) * 0.5
-        let botMidY = h + innerSlip + (trimH - outerRim - redBand - innerSlip) * 0.5
-        var bx: Float = brocadeStep * 0.5
-        while bx < w - brocadeStep * 0.3 {
-            for by in [topMidY, botMidY] {
-                m.polyline([bx - diamondR, by, bx, by - diamondR * 0.65, bx + diamondR, by, bx, by + diamondR * 0.65, bx - diamondR, by], width: threadW * 0.78, silkDeep, alpha: 0.52)
-                m.polyline([bx - diamondR * 0.56, by, bx, by - diamondR * 0.36, bx + diamondR * 0.56, by, bx, by + diamondR * 0.36, bx - diamondR * 0.56, by], width: threadW * 0.55, goldBright, alpha: 0.48)
-                m.disc(bx, by, radius: diamondR * 0.14, goldBright, alpha: 0.68, sides: 6)
-            }
-            bx += brocadeStep
-        }
-
-        // 上下正中「嵌玉朱锦玉别子」锦带扣饰（带柔和东南落影与玉面高光）
-        let midX = w * 0.5
-        for (y0, y1) in [(-trimH * 1.05, -innerSlip * 0.65), (h + innerSlip * 0.65, h + trimH * 1.05)] {
-            let cy = (y0 + y1) * 0.5, cw = trimH * 1.85
-            // 锦扣东南投影
-            rect(midX - cw + 2.5, y0 + 2.5, midX + cw + 3.2, y1 + 3.2, deskShadow, alpha: 0.28)
-            rect(midX - cw, y0, midX + cw, y1, brocadeRed, alpha: 0.99)
-            m.gradientQuad(SIMD2(midX - cw, y0), SIMD2(midX + cw, y0), SIMD2(midX + cw, cy), SIMD2(midX - cw, cy), brocadeLit, brocadeRed, brocadeRed, brocadeRed, alpha: 0.85)
-            m.polyline([midX - cw + 1.5, y0 + 1.5, midX + cw - 1.5, y0 + 1.5, midX + cw - 1.5, y1 - 1.5, midX - cw + 1.5, y1 - 1.5, midX - cw + 1.5, y0 + 1.5], width: threadW * 1.05, goldBright, alpha: 0.94)
-            // 中心嵌青碧玉（暗底 → 玉身 → 西北晶润高光）
-            m.disc(midX + 0.8, cy + 1.0, radius: trimH * 0.29, deskShadow, alpha: 0.32, sides: 16)
-            m.disc(midX, cy, radius: trimH * 0.28, goldMid, alpha: 0.98, sides: 16)
-            m.disc(midX, cy, radius: trimH * 0.23, jadeDark, alpha: 0.98, sides: 16)
-            m.disc(midX - 0.5, cy - 0.5, radius: trimH * 0.19, jadeMid, alpha: 0.96, sides: 14)
-            m.disc(midX - trimH * 0.06, cy - trimH * 0.06, radius: trimH * 0.09, jadeHi, alpha: 0.92, sides: 10)
-            // 左右鎏金双铆钉
-            for sx in [Float(-1), 1] {
-                let rx = midX + sx * cw * 0.62
-                m.disc(rx + 0.5, cy + 0.6, radius: trimH * 0.12, deskShadow, alpha: 0.28, sides: 10)
-                m.disc(rx, cy, radius: trimH * 0.11, goldMid, alpha: 0.96, sides: 10)
-                m.disc(rx - 0.4, cy - 0.4, radius: trimH * 0.055, goldBright, alpha: 0.95, sides: 8)
-            }
-        }
-
-        // 画心内缘古舆图「经纬分度刻度边栏」：内外双层金墨细框之间交错嵌印古铜墨与象牙金分度格，四角交由 GPU 贴合手绘鎏金碧玉云纹包角（scroll-corner.png）。
-        let ruleIn = unit * 0.0125, ruleOut = unit * 0.0030
-        let bandW = ruleIn - ruleOut
-        // 柔和纸白底带承托分度格
-        rect(ruleOut, ruleOut, w - ruleOut, ruleIn, paperEdge, alpha: 0.56)
-        rect(ruleOut, h - ruleIn, w - ruleOut, h - ruleOut, paperEdge, alpha: 0.56)
-        rect(ruleOut, ruleIn, ruleIn, h - ruleIn, paperEdge, alpha: 0.56)
-        rect(w - ruleIn, ruleIn, w - ruleOut, h - ruleIn, paperEdge, alpha: 0.56)
-
-        // 上下经度分度交错刻格（避让四角鎏金云纹包角区）
-        let cornerSkip = unit * 0.055
-        let hSegs = 24
-        let hSpan = max(1, (w - cornerSkip * 2) / Float(hSegs))
-        for i in 0..<hSegs {
-            let x0 = cornerSkip + Float(i) * hSpan
-            let x1 = x0 + hSpan
-            let dark = (i % 2 == 0)
-            let c = dark ? ink : goldMid
-            let a: Float = dark ? 0.42 : 0.34
-            rect(x0, ruleOut + bandW * 0.22, x1, ruleIn - bandW * 0.22, c, alpha: a)
-            rect(x0, h - ruleIn + bandW * 0.22, x1, h - ruleOut - bandW * 0.22, c, alpha: a)
-        }
-        // 左右纬度分度交错刻格
-        let vSegs = 16
-        let vSpan = max(1, (h - cornerSkip * 2) / Float(vSegs))
-        for j in 0..<vSegs {
-            let y0 = cornerSkip + Float(j) * vSpan
-            let y1 = y0 + vSpan
-            let dark = (j % 2 == 0)
-            let c = dark ? ink : goldMid
-            let a: Float = dark ? 0.42 : 0.34
-            rect(ruleOut + bandW * 0.22, y0, ruleIn - bandW * 0.22, y1, c, alpha: a)
-            rect(w - ruleIn + bandW * 0.22, y0, w - ruleOut - bandW * 0.22, y1, c, alpha: a)
-        }
-
-        // 内外双层精描金墨舆图框线
-        m.polyline([ruleIn, ruleIn, w - ruleIn, ruleIn, w - ruleIn, h - ruleIn, ruleIn, h - ruleIn, ruleIn, ruleIn], width: max(1.0, unit * 0.0017), silkDeep, alpha: 0.74)
-        m.polyline([ruleOut, ruleOut, w - ruleOut, ruleOut, w - ruleOut, h - ruleOut, ruleOut, h - ruleOut, ruleOut, ruleOut], width: max(0.85, unit * 0.0013), ink, alpha: 0.62)
-
-        // 四角御制「鎏金碧玉回纹包角」（严密契合上下云锦裱边与画心经纬刻度，全分辨率矢量零锯齿）
-        let cSpan = unit * 0.052
-        let cArm = unit * 0.015
-        for (cx, cy, sx, sy) in [
-            (ruleOut, ruleOut, Float(1), Float(1)),
-            (w - ruleOut, ruleOut, Float(-1), Float(1)),
-            (ruleOut, h - ruleOut, Float(1), Float(-1)),
-            (w - ruleOut, h - ruleOut, Float(-1), Float(-1)),
-        ] {
-            // 朱锦鎏金 L 型包角底板
-            let xA = min(cx, cx + sx * cSpan), xB = max(cx, cx + sx * cSpan)
-            let yA = min(cy, cy + sy * cArm), yB = max(cy, cy + sy * cArm)
-            rect(xA, yA, xB, yB, brocadeRed, alpha: 0.96)
-            let xC = min(cx, cx + sx * cArm), xD = max(cx, cx + sx * cArm)
-            let yC = min(cy, cy + sy * cSpan), yD = max(cy, cy + sy * cSpan)
-            rect(xC, yC, xD, yD, brocadeRed, alpha: 0.96)
-            // 双道鎏金回纹镶线
-            m.polyline([
-                cx + sx * cSpan, cy + sy * 1.6,
-                cx + sx * 1.6, cy + sy * 1.6,
-                cx + sx * 1.6, cy + sy * cSpan
-            ], width: threadW * 1.15, goldBright, alpha: 0.95)
-            m.polyline([
-                cx + sx * (cSpan - 3), cy + sy * (cArm - 1.6),
-                cx + sx * (cArm - 1.6), cy + sy * (cArm - 1.6),
-                cx + sx * (cArm - 1.6), cy + sy * (cSpan - 3)
-            ], width: threadW * 0.9, goldMid, alpha: 0.92)
-            // 回纹卷云几何拐角
-            let kx = cx + sx * (cArm * 0.56), ky = cy + sy * (cArm * 0.56)
-            m.disc(kx, ky, radius: cArm * 0.34, goldMid, alpha: 0.98, sides: 12)
-            m.disc(kx, ky, radius: cArm * 0.22, jadeMid, alpha: 0.96, sides: 10)
-            m.disc(kx - sx * 0.8, ky - sy * 0.8, radius: cArm * 0.09, jadeHi, alpha: 0.92, sides: 8)
-            // 翼端金钉
-            m.disc(cx + sx * (cSpan * 0.78), cy + sy * (cArm * 0.5), radius: cArm * 0.14, goldBright, alpha: 0.92, sides: 8)
-            m.disc(cx + sx * (cArm * 0.5), cy + sy * (cSpan * 0.78), radius: cArm * 0.14, goldBright, alpha: 0.92, sides: 8)
-        }
-
-        // 3. 左右 24 段光滑圆柱立体紫檀卷轴 + 卷纸侧叠断面 + 鎏金雕花轴箍 + 雕刻青碧玉葫芦轴头 + 朱锦丝绦
-        func drawRoller(x0: Float, x1: Float, inwardRight: Bool, addTassel: Bool) {
-            let rw = x1 - x0, cx = (x0 + x1) * 0.5
-            let capW = rw * 0.82
-
-            // 轴头下方独立椭圆柔影（投向东南方，严密吻合西北日照）
-            softEllipseShadow(cx: cx + rw * 0.16, cy: rollTop - capOut * 0.5 + rw * 0.18, rx: capW * 0.62, ry: capOut * 0.72, alpha: 0.34)
-            softEllipseShadow(cx: cx + rw * 0.16, cy: rollBot + capOut * 0.5 + rw * 0.22, rx: capW * 0.66, ry: capOut * 0.78, alpha: 0.38)
-
-            // 圆柱木轴主体（平滑连续 20 段 Phong 漫反射＋丝缎镜面高光）
-            cylinder(x0, x1, rollTop, rollBot, dark: woodDark, mid: woodMid, hi: woodHi, spec: goldBright, specPow: 22, specAmt: 0.34, steps: 20)
-
-            // 细腻紫檀木纹直丝（极低透明度增加手工打磨实木触感）
-            for g in [Float(0.22), 0.38, 0.56, 0.74] {
-                let gx = x0 + rw * g
-                m.segment(gx, rollTop + 2, gx, rollBot - 2, width: max(0.55, rw * 0.025), woodDark, alpha: 0.22)
-            }
-
-            // 卷入木轴的多叠宣纸高光卷边与上下卷纸断面（立显真实圣旨卷筒层次）
-            let curl1 = inwardRight ? x1 - rw * 0.05 : x0 + rw * 0.05
-            let curl2 = inwardRight ? x1 - rw * 0.12 : x0 + rw * 0.12
-            let curl3 = inwardRight ? x1 - rw * 0.18 : x0 + rw * 0.18
-            m.segment(curl1, 0, curl1, h, width: max(1.6, rw * 0.11), paperEdge, alpha: 0.95)
-            m.segment(curl2, 0, curl2, h, width: max(0.95, rw * 0.065), paperEdgeShade, alpha: 0.85)
-            m.segment(curl3, 0, curl3, h, width: max(0.7, rw * 0.045), deskShadow, alpha: 0.45)
-
-            // 上下鎏金雕花圆柱箍环（与木轴同一西北光照）
-            let ringH = trimH * 0.78
-            for ry in [-trimH, h + trimH - ringH] {
-                let rx0 = x0 - rw * 0.075, rx1 = x1 + rw * 0.075
-                cylinder(rx0, rx1, ry, ry + ringH, dark: goldDark, mid: goldMid, hi: goldBright, spec: RGB(1, 0.97, 0.86), specPow: 16, specAmt: 0.52, steps: 14)
-                // 上下凸棱与中腰雕刻细线
-                m.segment(rx0, ry, rx1, ry, width: max(1.0, unit * 0.0016), ink, alpha: 0.65)
-                m.segment(rx0, ry + ringH, rx1, ry + ringH, width: max(1.0, unit * 0.0016), ink, alpha: 0.65)
-                m.segment(rx0 + 1, ry + ringH * 0.22, rx1 - 1, ry + ringH * 0.22, width: threadW * 0.75, goldDark, alpha: 0.55)
-                m.segment(rx0 + 1, ry + ringH * 0.78, rx1 - 1, ry + ringH * 0.78, width: threadW * 0.75, goldDark, alpha: 0.55)
-            }
-
-            // 上下两端雕刻青碧玉葫芦轴头 + 鎏金领环 + 圆润玉顶金珠
-            for (yA, yB, isTop) in [(rollTop - capOut, rollTop, true), (rollBot, rollBot + capOut, false)] {
-                let neckY = isTop ? yB - capOut * 0.22 : yA + capOut * 0.22
-                let bodyA = isTop ? yA + capOut * 0.12 : neckY
-                let bodyB = isTop ? neckY : yB - capOut * 0.12
-                // 鎏金颈环
-                cylinder(cx - capW * 0.54, cx + capW * 0.54, min(neckY, isTop ? yB : yA), max(neckY, isTop ? yB : yA), dark: goldDark, mid: goldMid, hi: goldBright, spec: RGB(1, 0.97, 0.88), specPow: 14, specAmt: 0.5, steps: 10)
-                // 碧玉主体（20 段柔和温润玉光）
-                cylinder(cx - capW * 0.48, cx + capW * 0.48, bodyA, bodyB, dark: jadeDark, mid: jadeMid, hi: jadeHi, spec: RGB(0.92, 0.99, 0.96), specPow: 24, specAmt: 0.48, steps: 14)
-                // 玉顶圆帽与鎏金宝珠
-                let tipY = isTop ? yA : yB
-                m.disc(cx, tipY, radius: capW * 0.42, jadeDark, alpha: 0.98, sides: 16)
-                m.disc(cx - capW * 0.05, tipY, radius: capW * 0.36, jadeMid, alpha: 0.96, sides: 14)
-                m.disc(cx - capW * 0.14, tipY + (isTop ? -capW * 0.06 : capW * 0.06), radius: capW * 0.15, jadeHi, alpha: 0.88, sides: 10)
-                let beadY = isTop ? tipY - capW * 0.30 : tipY + capW * 0.30
-                m.disc(cx, beadY, radius: capW * 0.20, goldMid, alpha: 0.99, sides: 12)
-                m.disc(cx - capW * 0.06, beadY - capW * 0.05, radius: capW * 0.09, goldBright, alpha: 0.96, sides: 8)
-            }
-
-            // 右上轴头垂挂一缕典雅「朱锦金穗丝绦」，点睛皇家御卷细节
-            if addTassel {
-                let tx = x1 + rw * 0.06, ty0 = rollTop + trimH * 0.45
-                // 丝绦投向案面的淡影
-                m.polyline([tx + 2.4, ty0 + 2.5, tx + rw * 0.44, ty0 + trimH * 1.45, tx + rw * 0.32, ty0 + trimH * 3.15], width: max(1.8, rw * 0.08), deskShadow, alpha: 0.22)
-                // 朱红编织丝带 + 如意玉结 + 鎏金流苏穗
-                m.polyline([tx, ty0, tx + rw * 0.38, ty0 + trimH * 1.35, tx + rw * 0.26, ty0 + trimH * 2.95], width: max(1.7, rw * 0.075), brocadeRed, alpha: 0.96)
-                m.polyline([tx - 0.5, ty0, tx + rw * 0.35, ty0 + trimH * 1.35], width: max(0.7, rw * 0.03), goldBright, alpha: 0.72)
-                let knotX = tx + rw * 0.26, knotY = ty0 + trimH * 2.95
-                m.disc(knotX, knotY, radius: rw * 0.13, brocadeLit, alpha: 0.98, sides: 10)
-                m.disc(knotX, knotY, radius: rw * 0.065, goldBright, alpha: 0.96, sides: 8)
-                for s in -2...2 {
-                    let fx = knotX + Float(s) * rw * 0.048
-                    m.segment(knotX, knotY + rw * 0.08, fx, knotY + trimH * 1.15, width: max(0.65, rw * 0.032), s % 2 == 0 ? goldBright : brocadeRed, alpha: 0.90)
-                }
-            }
-        }
-        drawRoller(x0: leftX0, x1: leftX1, inwardRight: true, addTassel: false)
-        drawRoller(x0: rightX0, x1: rightX1, inwardRight: false, addTassel: true)
-
+        ring(0, 1.6, RGB(hex: 0x243B38), 0.96, 0.86)
+        ring(1.6, 6.8, RGB(hex: 0xE8DFC7), 0.98, 0.89)
+        ring(6.8, 7.9, RGB(hex: 0xB49B62), 0.94, 0.90)
+        ring(7.9, 9.4, RGB(hex: 0x203533), 0.98, 0.94)
+        ring(9.4, 14, RGB(hex: 0x081514), 0.54, 0.23)
+        ring(14, 25, RGB(hex: 0x081514), 0.23, 0)
         return m
     }
 

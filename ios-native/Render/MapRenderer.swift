@@ -334,7 +334,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var seaSource: [UInt8] = []
     private var seaMask: [UInt8] = []
     private var coastRefined = false
-    /// 博物馆级御览手卷矢量装裱画框（24 段 Phong 紫檀滚轴 + 碧玉葫芦轴头 + 鎏金回纹包角 + 云锦菱格 + 45° 斜接柔影，任意倍缩放纤毫毕现）。
+    /// 画心之外的薄纸镶边。
     private var scrollFrameMesh: (buffer: MTLBuffer, count: Int)?
     private var sea: MTLTexture?
     private let parchment: MTLTexture?
@@ -3036,7 +3036,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         if let noDepthState { encoder.setDepthStencilState(noDepthState) }
 
-        // 0. 仅当缩远露出书案时绘制「御案织锦」背景（近景满屏看图时完全跳过，0 像素开销）
+        // 只有露出画心外缘时才绘制背景。
         if deskVisible {
             encoder.setScissorRect(fullScissor)
             encoder.setRenderPipelineState(deskPipeline)
@@ -3444,9 +3444,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
         }
 
-        // 7. 博物馆级「御览万里手卷」矢量装裱画框（24 段 Phong 紫檀滚轴、碧玉葫芦轴头、鎏金云锦绫边、回纹包角与 45° 斜接落影，全分辨率零拉伸失真）
+        // 7. 边框全部位于画心之外，画心铺满时跳过。
         encoder.setScissorRect(fullScissor)
-        if display.scrollMount ?? display.darkEdges {
+        if deskVisible && (display.scrollMount ?? display.darkEdges) {
             colored(scrollFrameMesh, alpha: 1)
         }
 

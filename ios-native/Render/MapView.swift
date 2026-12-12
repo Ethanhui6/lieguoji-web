@@ -391,7 +391,7 @@ struct DisplaySettings: Codable, Equatable {
     var seaRoutes = true
     /// Scroll-edge darkening. Default on (IsEnableDarkBorder).
     var darkEdges = true
-    /// 皇帝诏书卷轴装裱（左右檀木滚轴、鎏金碧玉轴头与四角回纹，nil 沿用 darkEdges 默认开启）。
+    /// 舆图细边。保留旧偏好字段，未设置时沿用 darkEdges。
     var scrollMount: Bool? = nil
     /// 舆图细节 (nil in older settings: on).
     var mapDetail: Bool? = nil
@@ -840,7 +840,7 @@ struct MapView: UIViewRepresentable {
         }
         private var lastAppearanceKey: (mode: MapMode, highlight: Int?, relations: [Int: UInt32], fills: [RGB]?, view: String)?
         private var lastBorderWide: Set<Int> = []
-        private var scrollEdgeMargin: Double { (controller.display.scrollMount ?? controller.display.darkEdges) ? 78 : 12 }
+        private var scrollEdgeMargin: Double { (controller.display.scrollMount ?? controller.display.darkEdges) ? 26 : 12 }
         private var panning = false
         private weak var mapPan: UIPanGestureRecognizer?
         private var rebasePan = false

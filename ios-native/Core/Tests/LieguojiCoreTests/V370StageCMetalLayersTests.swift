@@ -124,6 +124,49 @@ final class V370StageCMetalLayersTests: XCTestCase {
         XCTAssertLessThan(Double(frontiers0.vertices.count) / Double(combined), 0.72)
     }
 
+    func testChangedCoastalCellAndSameSizeWorldInvalidateGeometry() throws {
+        let map = Self.baseMap
+        defer { MapLayers.clearStaticCaches() }
+        let edgeID = try XCTUnwrap(map.edges.firstIndex { e in
+            e.a >= 0 && e.b >= 0 && e.a % 7 != 0 &&
+            map.isLand(Int(e.a)) && map.province[Int(e.a)] >= 0 && !map.isLand(Int(e.b))
+        })
+        let old = MapLayers.sdfCoastOutlines(map).vertices
+        var edited = map
+        edited.elevation[Int(map.edges[edgeID].a)] = WorldMap.seaLevel - 1
+        let warm = MapLayers.sdfCoastOutlines(edited).vertices
+        XCTAssertFalse(old == warm)
+        MapLayers.clearStaticCaches()
+        XCTAssertTrue(warm == MapLayers.sdfCoastOutlines(edited).vertices)
+
+        // 两张图的格数、边数和归属均相同，只平移同一条边的起点。
+        var data = try Data(contentsOf: v370WorldDirectory().appendingPathComponent("world.bin"))
+        func aligned(_ n: Int) -> Int { (n + 3) & ~3 }
+        let attrs = 28 + map.offsets.count * 4 + map.vertices.count * 4
+        let firstEdge = aligned(aligned(attrs + map.cellCount * 3) + map.cellCount * 7)
+        let offset = firstEdge + edgeID * 24 + 8
+        var x = (map.edges[edgeID].x1 + 0.375).bitPattern.littleEndian
+        withUnsafeBytes(of: &x) { data.replaceSubrange(offset..<(offset + 4), with: $0) }
+        let moved = try WorldMap(binary: data, meta: map.meta)
+        XCTAssertNotEqual(moved.edges[edgeID].x1, map.edges[edgeID].x1)
+        let first = MapLayers.boundaries(map).map(\.lines)
+        let next = MapLayers.boundaries(moved).map(\.lines)
+        XCTAssertFalse(first == next)
+        MapLayers.clearStaticCaches()
+        XCTAssertTrue(next == MapLayers.boundaries(moved).map(\.lines))
+    }
+
+    func testFineFrameStaysOutsideMap() {
+        let frame = MapLayers.scrollFrame(width: 1500, height: 900)
+        XCTAssertEqual(frame.vertexCount, 144)
+        for i in stride(from: 0, to: frame.vertices.count, by: 6) {
+            let x = frame.vertices[i], y = frame.vertices[i+1]
+            XCTAssertTrue(x <= 0 || x >= 1500 || y <= 0 || y >= 900)
+            XCTAssertTrue((0...1).contains(frame.vertices[i + 5]))
+        }
+        XCTAssertTrue(MapLayers.scrollFrame(width: 0, height: 1).vertices.isEmpty)
+    }
+
     func testBorderRibbonMeshLayoutAndInvariants() {
         let map = Self.baseMap
         for verts in [MapLayers.sdfCoastOutlines(map).vertices, MapLayers.sdfFrontierOutlines(map, wide: [0]).vertices] {

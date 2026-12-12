@@ -317,7 +317,7 @@ extension MapRenderer {
         QuadOut o; float2 c = corners[id]; o.position = clip(q.origin + c * q.size, u, float2(0.0)); o.uv = c; return o;
     }
 
-    // 御案织锦书案背景（纯解析零噪声，仅在缩远露出卷轴外书案时渲染）：西北柔光聚光 + 经纬云锦暗纹
+    // 画心外缘的青墨背景。
     vertex DeskOut deskVertex(uint id [[vertex_id]], constant Uniforms& u [[buffer(2)]]) {
         const float2 ndc[6] = { float2(-1, -1), float2(1, -1), float2(-1, 1), float2(-1, 1), float2(1, -1), float2(1, 1) };
         float2 p = ndc[id];
@@ -328,22 +328,10 @@ extension MapRenderer {
         return o;
     }
     fragment float4 deskFragment(DeskOut in [[stage_in]], constant Uniforms& u [[buffer(2)]]) {
-        float2 p = in.screenPx;
-        float warp = sin(p.x * 1.55) * 0.5 + 0.5;
-        float weft = sin(p.y * 1.55) * 0.5 + 0.5;
-        float weave = (warp * 0.5 + weft * 0.5 - 0.5) * 0.014;
-        float2 dCell = fract(p / 36.0) - 0.5;
-        float diamond = abs(dCell.x) + abs(dCell.y);
-        float outerLatt = smoothstep(0.45, 0.49, diamond) * (1.0 - smoothstep(0.49, 0.53, diamond));
-        float innerMed = smoothstep(0.20, 0.23, diamond) * (1.0 - smoothstep(0.23, 0.26, diamond));
-        float damask = outerLatt * 0.020 + innerMed * 0.013;
-        float2 lightCenter = float2(0.44, 0.56);
-        float2 c = (in.uv - lightCenter) * float2(1.36, 1.30);
-        float r2 = clamp(dot(c, c), 0.0, 1.35);
-        float3 centerTone = float3(0.896, 0.854, 0.774);
-        float3 outerTone = float3(0.736, 0.672, 0.566);
-        float3 rgb = mix(centerTone, outerTone, smoothstep(0.06, 1.05, r2));
-        rgb = clamp(rgb + weave + damask, 0.0, 1.0);
+        // 只在画心外露出青墨底。与屏幕相对静止，拖动时没有细纹爬动。
+        float2 c = (in.uv - float2(0.46, 0.42)) * float2(1.14, 1.0);
+        float3 rgb = mix(float3(0.185, 0.249, 0.238), float3(0.095, 0.144, 0.145),
+                         smoothstep(0.02, 0.70, dot(c, c)));
         return float4(rgb, 1.0);
     }
 
@@ -1092,9 +1080,10 @@ extension MapRenderer {
         float alpha = in.color.a;
         if (in.param.y < 0.5) {
             float wScale = clamp(u.fxParams.w, 0.6, 1.6);
-            float d = abs(in.param.x) / wScale;
-            float fw = max(fwidth(d) * 1.15, 0.025);
-            float cov = 1.0 - smoothstep(1.0 - fw, 1.0 + fw * 0.25, d);
+            // 先对带符号距离求导，避免细线两边落在同一像素组时导数抵消。
+            float across = in.param.x * (0.92 / 0.52);
+            float fw = max(fwidth(across), 0.025);
+            float cov = min(clamp((wScale - abs(across)) / fw + 0.5, 0.0, 1.0), 2.0 * wScale / fw);
             alpha *= cov * clamp(0.72 + 0.28 * wScale, 0.72, 1.22);
         } else {
             float haloK = clamp(u.fxParams2.x, 0.0, 1.6);

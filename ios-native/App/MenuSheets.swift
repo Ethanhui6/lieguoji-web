@@ -414,6 +414,17 @@ struct MapDisplaySettings: View {
             }
             .padding(.horizontal, Theme.Layout.pageInset)
 
+            SectionLabel("近景沙盘")
+            Group2 {
+                PaperSwitch(title: "放大时倾斜，双指旋转", on: Binding(
+                    get: { controller.display.tabletop ?? true },
+                    set: { enabled in
+                        controller.display.tabletop = enabled
+                        controller.face(0)
+                    }
+                ))
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
             SectionLabel("界面与顶部事件")
             Group2 {
                 VStack(alignment: .leading, spacing: 8) {

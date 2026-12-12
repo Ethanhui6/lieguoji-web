@@ -281,6 +281,7 @@ final class MetalLabelRenderer {
     private var troopGlyphCache: [String: (entries: [GlyphEntry], widthEm: Float)] = [:]
     // 城市图层仅依赖镜头、选区、地名和显示设置。军团、天气与时间推进不改变它。
     private struct CityFrame: Equatable {
+        let basis: SIMD4<Float>
         let cx, cy, scale, width, height, iconScale, nameScale, reveal: Float
         let selection: Int?
         let names, icons: Bool
@@ -1343,14 +1344,19 @@ final class MetalLabelRenderer {
         let vpH = Float(viewport.height)
         let halfScreenW = vpW * 0.5
         let halfScreenH = vpH * 0.5
-        let halfW = halfScreenW / max(0.001, scale) + 64
-        let halfH = halfScreenH / max(0.001, scale) + 64
+        let e = camera.halfExtents(width: Double(vpW), height: Double(vpH))
+        let halfW = Float(e.x) + 64
+        let halfH = Float(e.y) + 64
+        let b = SIMD4<Float>(camera.basis)
+        func project(_ x: Float, _ y: Float) -> SIMD2<Float> {
+            SIMD2(halfScreenW + (b.x*x - b.y*y)*scale, halfScreenH + (b.y*x + b.x*y)*scale*b.z)
+        }
         let cx = Float(camera.centerX), cy = Float(camera.centerY)
 
         // 1) 4 级缩放 LOD（内置滞回带防边界闪烁）
         let lod = MapLODLayout.ZoomLOD.resolve(scale: scale, previous: currentLOD)
         currentLOD = lod
-        let frame = CityFrame(cx: cx, cy: cy, scale: scale, width: vpW, height: vpH,
+        let frame = CityFrame(basis: b, cx: cx, cy: cy, scale: scale, width: vpW, height: vpH,
                               iconScale: iconScale, nameScale: nameScale, reveal: revealAlpha,
                               selection: selectedProvince, names: showCities, icons: showIcons,
                               layout: labelLayout, density: legendDensity, lod: lod)
@@ -1396,8 +1402,8 @@ final class MetalLabelRenderer {
                     let u = 1.0 - t
                     let wx = u * u * ln.x0 + 2 * u * t * ln.x1 + t * t * ln.x2
                     let wy = u * u * ln.y0 + 2 * u * t * ln.y1 + t * t * ln.y2
-                    let sx = (wx - cx) * scale + halfScreenW
-                    let sy = (wy - cy) * scale + halfScreenH
+                    let projected = project(wx - cx, wy - cy)
+                    let sx = projected.x, sy = projected.y
                     if sx + glyphR < -16 || sx - glyphR > vpW + 16 || sy + glyphR < -16 || sy - glyphR > vpH + 16 { continue }
                     preoccupied.append(MapLODLayout.ScreenRect(minX: sx - glyphR, maxX: sx + glyphR, minY: sy - glyphR, maxY: sy + glyphR))
                 }
@@ -1407,11 +1413,10 @@ final class MetalLabelRenderer {
         if showIcons && !landmarkInstances.isEmpty && HarbourDetail.opacity(at: camera.scale) > 0.02 {
             let k = HarbourDetail.landmarkScale(scale)
             let center = SIMD2(cx, cy)
-            let halfSize = SIMD2(halfScreenW, halfScreenH)
             for feature in landmarkInstances {
                 let delta = feature.worldPos - center
                 if abs(delta.x) > halfW || abs(delta.y) > halfH { continue }
-                let box = HarbourDetail.footprint(anchor: delta * scale + halfSize, offset: feature.offset,
+                let box = HarbourDetail.footprint(anchor: project(delta.x, delta.y), offset: feature.offset,
                                                   radius: feature.radius, magnification: k)
                 if box.maxX < 0 || box.minX > vpW || box.maxY < 0 || box.minY > vpH { continue }
                 cityTextGrid.insert(box)
@@ -1433,8 +1438,8 @@ final class MetalLabelRenderer {
             let c = cityItems[idx]
             let isSel = (selectedProvince != nil && c.province == selectedProvince)
             if abs(c.x - cx) > halfW || abs(c.y - cy) > halfH { continue }
-            let sx = (c.x - cx) * scale + halfScreenW
-            let sy = (c.y - cy) * scale + halfScreenH
+            let projected = project(c.x - cx, c.y - cy)
+            let sx = projected.x, sy = projected.y
             if !isSel && (sx < -24 || sx > vpW + 24 || sy < -24 || sy > vpH + 24) { continue }
 
             let emFade = MapLODLayout.cityEmblemAlpha(tier: c.tier, scale: scale, selected: isSel)
@@ -1607,9 +1612,9 @@ final class MetalLabelRenderer {
     ) {
         guard revealAlpha > 0.95, !items.isEmpty else { return }
         scratchVerts.removeAll(keepingCapacity: true)
-        let scale = Float(camera.scale)
-        let halfW = Float(viewport.width) * 0.5 / max(0.001, scale) + 60
-        let halfH = Float(viewport.height) * 0.5 / max(0.001, scale) + 60
+        let e = camera.halfExtents(width: Double(viewport.width), height: Double(viewport.height))
+        let halfW = Float(e.x) + 60
+        let halfH = Float(e.y) + 60
         let cx = Float(camera.centerX), cy = Float(camera.centerY)
         let baseLiftY = iconPixels * 0.56 + 8.5
         let vpHalfW = Float(viewport.width) * 0.5
@@ -1621,8 +1626,9 @@ final class MetalLabelRenderer {
             for it in items where it.priority == priority {
                 if abs(it.worldX - cx) > halfW || abs(it.worldY - cy) > halfH { continue }
                 guard !it.text.isEmpty else { continue }
-                let sx = vpHalfW + (it.worldX - cx) * scale + it.spreadPxX
-                let sy = vpHalfH + (it.worldY - cy) * scale + it.spreadPxY
+                let projected = camera.screenDelta(Double(it.worldX - cx), Double(it.worldY - cy))
+                let sx = vpHalfW + Float(projected.x) + it.spreadPxX
+                let sy = vpHalfH + Float(projected.y) + it.spreadPxY
                 guard sx.isFinite && sy.isFinite else { continue }
                 let fontPx: Float = 10.5
                 let cached: (entries: [GlyphEntry], widthEm: Float)

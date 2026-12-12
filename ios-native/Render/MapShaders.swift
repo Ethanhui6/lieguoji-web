@@ -25,6 +25,7 @@ extension MapRenderer {
         float4 seasonWeights;
         float4 fxParams;
         float4 fxParams2;
+        float4 cameraBasis;
     };
     struct QuadUniforms { float2 origin; float2 size; };
     struct ColorOut { float4 position [[position]]; float4 color; };
@@ -35,8 +36,12 @@ extension MapRenderer {
     struct DeskOut { float4 position [[position]]; float2 uv; float2 screenPx; };
     struct ScrollRingOut { float4 position [[position]]; float2 world; };
 
+    static float2 groundDelta(float2 d, constant Uniforms& u) {
+        float4 b = u.cameraBasis;
+        return float2(b.x*d.x - b.y*d.y, (b.y*d.x + b.x*d.y)*b.z);
+    }
     static float4 clip(float2 world, constant Uniforms& u, float2 offset) {
-        float2 s = (world - u.center) * u.scale + u.viewport * 0.5 + offset;
+        float2 s = groundDelta(world - u.center, u) * u.scale + u.viewport * 0.5 + offset;
         return float4(s.x / u.viewport.x * 2.0 - 1.0, 1.0 - s.y / u.viewport.y * 2.0, 0.0, 1.0);
     }
     static float hash21(float2 p) { p = fract(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -306,9 +311,9 @@ extension MapRenderer {
                          smoothstep(0.02, 0.70, dot(c, c)));
         // Screen-space penumbra remains thin when zooming. The map is drawn over this backdrop.
         float2 p = float2(in.screenPx.x, u.viewport.y - in.screenPx.y);
-        float2 origin = u.viewport * 0.5 - u.center * u.scale;
-        float2 farSide = origin + float2(u.mapWidth, u.mapHeight) * u.scale;
-        float2 edge = max(max(origin - p, p - farSide), 0.0);
+        float2 local = (p - u.viewport * 0.5) / float2(1.0, u.cameraBasis.z);
+        float2 w = u.center * u.scale + float2(dot(u.cameraBasis.xy, local), u.cameraBasis.x*local.y - u.cameraBasis.y*local.x);
+        float2 edge = max(max(-w, w - float2(u.mapWidth, u.mapHeight) * u.scale), 0.0);
         float separation = smoothstep(0.0, 1.0, dot(edge, edge) / 324.0);
         rgb *= mix(0.78, 1.0, separation);
         return float4(rgb, 1.0);
@@ -866,7 +871,9 @@ extension MapRenderer {
         float2 vp = max(float2(64.0), w.viewport);
         float2 px = in.uv * vp;
         float sc = max(0.05, w.scale);
-        float2 worldPos = u.center + (px - vp * 0.5) / sc;
+        float4 basis = u.cameraBasis;
+        float2 delta = (px - vp * 0.5) / (sc * float2(1.0, max(0.5, basis.z)));
+        float2 worldPos = u.center + float2(dot(basis.xy, delta), basis.x * delta.y - basis.y * delta.x);
         float2 mapUV = clamp(worldPos / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight)), 0.0, 1.0);
         float tm = w.time;
 
@@ -1069,7 +1076,7 @@ extension MapRenderer {
             }
             float extra = u.scale - 1.0;
             float widthScale = 1.0 + extra * rsqrt(1.0 + extra * extra / 2.56);
-            o.position = clip(anchor, u, (pos - anchor) * widthScale);
+            o.position = clip(anchor, u, groundDelta(pos - anchor, u) * widthScale);
         } else {
             o.position = clip(pos, u, float2(0.0));
         }

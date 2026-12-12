@@ -720,6 +720,12 @@ private struct GameHudCanvas: View {
                     .zIndex(130)
                 }
             }
+            .overlay(alignment: .trailing) {
+                if chromeIn && hudVisible && !hiddenByMode && panel == nil && !viewsOpen && !wallpaper {
+                    MapLensTools(lens: controller.lens, controller: controller)
+                        .padding(.trailing, trailSafe + 10)
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 GameCleanMapChip(
                     visible: chromeIn && !hudVisible && !hiddenByMode,

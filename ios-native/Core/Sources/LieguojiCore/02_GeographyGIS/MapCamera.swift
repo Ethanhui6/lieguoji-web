@@ -1,12 +1,51 @@
 import Foundation
 
-/// Map camera in points: screen = (world − center) × scale + viewport / 2.
+/// Orthographic tabletop. Positive headings turn clockwise in screen coordinates.
 /// The same transform drives drawing, labels and picking, so a tap always lands on the cell drawn under it.
 public struct MapCamera: Equatable, Sendable {
     public var centerX: Double
     public var centerY: Double
     /// Screen points per map unit.
     public var scale: Double
+    public private(set) var heading: Double = 0
+    public private(set) var pitch: Double = 0
+    /// Cos/sin pairs shared with the Metal vertex shader. Never recompute trig per label.
+    public private(set) var basis = SIMD4<Double>(1, 0, 1, 0)
+
+    public static func tabletopPitch(at scale: Double) -> Double {
+        let t = max(0, min(1, (scale - 6) / 16))
+        return (38.0 * Double.pi / 180) * t * t * (3 - 2 * t)
+    }
+
+    public func oriented(heading: Double, pitch: Double) -> Self {
+        guard heading.isFinite, pitch.isFinite else { return self }
+        var next = self
+        next.heading = atan2(sin(heading), cos(heading))
+        next.pitch = min(Double.pi / 4, max(0, pitch))
+        next.basis = SIMD4(cos(next.heading), sin(next.heading), cos(next.pitch), sin(next.pitch))
+        return next
+    }
+
+    public func screenDelta(_ x: Double, _ y: Double) -> (x: Double, y: Double) {
+        ((basis.x * x - basis.y * y) * scale, (basis.y * x + basis.x * y) * basis.z * scale)
+    }
+
+    public func worldDelta(_ x: Double, _ y: Double) -> (x: Double, y: Double) {
+        let v = y / basis.z
+        return ((basis.x * x + basis.y * v) / scale, (basis.x * v - basis.y * x) / scale)
+    }
+
+    public func halfExtents(width: Double, height: Double) -> (x: Double, y: Double) {
+        let w = width * 0.5 / scale, h = height * 0.5 / (basis.z * scale)
+        return (abs(basis.x) * w + abs(basis.y) * h, abs(basis.y) * w + abs(basis.x) * h)
+    }
+
+    public func screenBounds(map: (Double, Double), viewport: (Double, Double)) -> (minX: Double, minY: Double, maxX: Double, maxY: Double) {
+        let mid = toScreen(x: map.0 * 0.5, y: map.1 * 0.5, viewport: viewport)
+        let dx = (abs(basis.x) * map.0 + abs(basis.y) * map.1) * scale * 0.5
+        let dy = (abs(basis.y) * map.0 + abs(basis.x) * map.1) * scale * basis.z * 0.5
+        return (mid.x - dx, mid.y - dy, mid.x + dx, mid.y + dy)
+    }
 
     public init(centerX: Double, centerY: Double, scale: Double) {
         self.centerX = centerX.isFinite ? centerX : 0
@@ -18,11 +57,13 @@ public struct MapCamera: Equatable, Sendable {
 
     public func toScreen(x: Double, y: Double, viewport: (width: Double, height: Double)) -> (x: Double, y: Double) {
         guard x.isFinite, y.isFinite, isValid else { return (viewport.width / 2, viewport.height / 2) }
-        return ((x - centerX) * scale + viewport.width / 2, (y - centerY) * scale + viewport.height / 2)
+        let p = screenDelta(x - centerX, y - centerY)
+        return (p.x + viewport.width / 2, p.y + viewport.height / 2)
     }
     public func toWorld(x: Double, y: Double, viewport: (width: Double, height: Double)) -> (x: Double, y: Double) {
         guard x.isFinite, y.isFinite, isValid else { return (centerX, centerY) }
-        return ((x - viewport.width / 2) / scale + centerX, (y - viewport.height / 2) / scale + centerY)
+        let p = worldDelta(x - viewport.width / 2, y - viewport.height / 2)
+        return (p.x + centerX, p.y + centerY)
     }
 
     /// Whole map visible ("aspect fit" with graceful margin for the scroll rollers & finials) and the closest zoom allowed (about 8 cells across a phone).
@@ -48,15 +89,31 @@ public struct MapCamera: Equatable, Sendable {
     /// Moves by a screen delta (finger motion): the map follows the finger.
     public func panned(dx: Double, dy: Double) -> MapCamera {
         guard dx.isFinite, dy.isFinite, isValid else { return self }
-        return MapCamera(centerX: centerX - dx / scale, centerY: centerY - dy / scale, scale: scale)
+        var c = self
+        let delta = worldDelta(dx, dy)
+        c.centerX -= delta.x
+        c.centerY -= delta.y
+        return c
     }
     /// Zooms by a factor while the map point under the screen anchor stays under it.
-    public func zoomed(by factor: Double, anchorX: Double, anchorY: Double, viewport: (width: Double, height: Double), bounds: ClosedRange<Double>) -> MapCamera {
+    public func zoomed(by factor: Double, anchorX: Double, anchorY: Double, viewport: (width: Double, height: Double), bounds: ClosedRange<Double>, tabletop: Bool = false, turn: Double = 0) -> MapCamera {
         guard factor.isFinite, factor > 0, anchorX.isFinite, anchorY.isFinite, isValid else { return self }
         let anchor = toWorld(x: anchorX, y: anchorY, viewport: viewport)
         let next = max(1e-4, min(bounds.upperBound, max(bounds.lowerBound, scale * factor)))
-        return MapCamera(centerX: anchor.x - (anchorX - viewport.width / 2) / next,
-                         centerY: anchor.y - (anchorY - viewport.height / 2) / next, scale: next)
+        var c = self
+        c.scale = next
+        if tabletop {
+            // Unwind through the transition band so the entire scroll is always north up.
+            let newPitch = Self.tabletopPitch(at: next)
+            let x = max(0, min(1, (next - 3) / 3))
+            let y = max(0, min(1, (scale - 3) / 3))
+            let yaw = (heading + (next >= 6 ? turn : 0)) * (x < y ? x / max(y, 1e-8) : 1)
+            c = c.oriented(heading: next <= 3 ? 0 : yaw, pitch: newPitch)
+        }
+        let d = c.worldDelta(anchorX - viewport.width / 2, anchorY - viewport.height / 2)
+        c.centerX = anchor.x - d.x
+        c.centerY = anchor.y - d.y
+        return c
     }
     /// Keeps the map on screen: the centre may not leave the map, and a map smaller than the
     /// viewport stays centred on that axis. Also guards against NaN/Inf so the renderer never blanks out.
@@ -65,18 +122,24 @@ public struct MapCamera: Equatable, Sendable {
         let vw = max(1, viewport.width.isFinite ? viewport.width : 390), vh = max(1, viewport.height.isFinite ? viewport.height : 844)
         let b = Self.scaleBounds(map: (mw, mh), viewport: (vw, vh))
         let safeScale = (scale.isFinite && scale > 1e-6) ? min(b.upperBound, max(b.lowerBound, scale)) : b.lowerBound
-        func axis(_ c: Double, _ size: Double, _ view: Double) -> Double {
-            let safeC = c.isFinite ? c : size / 2
-            let half = view / 2 / safeScale
-            return size + 2 * margin <= half * 2 ? size / 2 : min(size + margin - half, max(half - margin, safeC))
+        var c = self
+        c.scale = safeScale
+        let ext = c.halfExtents(width: vw, height: vh)
+        let inset = margin * max(0, 1 - abs(c.heading) * 9)
+        func axis(_ value: Double, _ size: Double, _ half: Double) -> Double {
+            let v = value.isFinite ? value : size / 2
+            return size + 2 * inset <= half * 2 ? size / 2 : min(size + inset - half, max(half - inset, v))
         }
-        return MapCamera(centerX: axis(centerX, mw, vw), centerY: axis(centerY, mh, vh), scale: safeScale)
+        c.centerX = axis(centerX, mw, ext.x)
+        c.centerY = axis(centerY, mh, ext.y)
+        return c
     }
     /// 计算在底部抽屉（竖屏）或右侧边栏（横屏）覆盖下，将目标世界坐标精准置于“上方/左侧可视安全区正中央”所需的镜头位置。
     public static func focused(worldX: Double, worldY: Double, scale: Double,
                                viewport: (width: Double, height: Double),
                                bottomFraction: Double = 0, trailingFraction: Double = 0,
-                               topInset: Double = 96, leadInset: Double = 58) -> MapCamera {
+                               topInset: Double = 96, leadInset: Double = 58,
+                               heading: Double = 0, pitch: Double = 0) -> MapCamera {
         let safeScale = max(1e-4, scale.isFinite ? scale : 1)
         let vw = max(1, viewport.width.isFinite ? viewport.width : 390)
         let vh = max(1, viewport.height.isFinite ? viewport.height : 844)
@@ -94,11 +157,12 @@ public struct MapCamera: Equatable, Sendable {
         } else {
             targetY = vh * 0.5
         }
-        return MapCamera(
-            centerX: worldX + (vw * 0.5 - targetX) / safeScale,
-            centerY: worldY + (vh * 0.5 - targetY) / safeScale,
-            scale: safeScale
-        )
+        var c = MapCamera(centerX: worldX, centerY: worldY, scale: safeScale)
+            .oriented(heading: heading, pitch: pitch)
+        let delta = c.worldDelta(vw * 0.5 - targetX, vh * 0.5 - targetY)
+        c.centerX += delta.x
+        c.centerY += delta.y
+        return c
     }
 
     /// 查看都城: the camera that shows a place close up, the place `lift` of the screen's height above
@@ -117,7 +181,10 @@ public struct MapCamera: Equatable, Sendable {
         guard a.isValid, b.isValid else { return b.isValid ? b : a }
         // Zoom interpolates in log space so a zoom animation feels uniform.
         let s = a.scale > 0 && b.scale > 0 ? exp(log(a.scale) + (log(b.scale) - log(a.scale)) * k) : b.scale
+        if k == 0 { return a }; if k == 1 { return b }
+        let delta = atan2(sin(b.heading - a.heading), cos(b.heading - a.heading))
         return MapCamera(centerX: a.centerX + (b.centerX - a.centerX) * k, centerY: a.centerY + (b.centerY - a.centerY) * k, scale: s)
+            .oriented(heading: a.heading + delta * k, pitch: a.pitch + (b.pitch - a.pitch) * k)
     }
 
     /// 抛物线鹰眼飞跃（Parabolic Eagle-Eye Arc）：长距离跳转时先微微拉高视野（展卷），越过山海后再俯冲落定，避免贴地瞬移眩晕。

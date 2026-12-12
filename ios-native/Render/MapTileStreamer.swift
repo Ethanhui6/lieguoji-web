@@ -209,8 +209,9 @@ final class MapTileStreamer: @unchecked Sendable {
         let mw = Double(mapWidth), mh = Double(mapHeight)
         let vw = Double(viewport.width), vh = Double(viewport.height)
         guard camera.scale.isFinite, camera.scale > 1e-4, mw.isFinite, mh.isFinite, vw.isFinite, vh.isFinite else { return [] }
-        let tl = camera.toWorld(x: 0, y: 0, viewport: (vw, vh))
-        let br = camera.toWorld(x: vw, y: vh, viewport: (vw, vh))
+        let ext = camera.halfExtents(width: vw, height: vh)
+        let tl = (x: camera.centerX - ext.x, y: camera.centerY - ext.y)
+        let br = (x: camera.centerX + ext.x, y: camera.centerY + ext.y)
         guard tl.x.isFinite, tl.y.isFinite, br.x.isFinite, br.y.isFinite else { return [] }
         let minX = max(0, min(mw, tl.x))
         let maxX = max(0, min(mw, br.x))

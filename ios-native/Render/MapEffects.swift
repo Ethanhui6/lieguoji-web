@@ -1458,9 +1458,10 @@ final class EffectsView: UIView {
            reduceMotion == prevReduceMotion,
            let refCam = pathLayoutCamera,
            pathLayoutViewport == viewport,
-           abs(camera.scale - refCam.scale) < 1e-6 {
-            let panDx = CGFloat((refCam.centerX - camera.centerX) * camera.scale)
-            let panDy = CGFloat((refCam.centerY - camera.centerY) * camera.scale)
+           camera.basis == refCam.basis, abs(camera.scale - refCam.scale) < 1e-6 {
+            let motion = camera.screenDelta(refCam.centerX - camera.centerX, refCam.centerY - camera.centerY)
+            let panDx = CGFloat(motion.x)
+            let panDy = CGFloat(motion.y)
             guard panDx.isFinite, panDy.isFinite else { return }
             let panOffset = CGPoint(x: panDx, y: panDy)
             let k = CGFloat(max(0.8, min(1.2, camera.scale / 2)))

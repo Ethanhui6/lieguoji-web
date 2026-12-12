@@ -482,6 +482,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var fxParams: SIMD4<Float> = SIMD4(1, 1, 1, 1)
         /// v38.9.8 画面微调参数 2：`(borderHaloStrength, weatherIntensity, 0, 0)`。
         var fxParams2: SIMD4<Float> = SIMD4(1, 1, 0, 0)
+        var cameraBasis = SIMD4<Float>(1, 0, 1, 0)
     }
 
     /// 跨世界复用的 11 条精简单 Pass Metal 管线、Early-Z 深度状态与共享贴图（启动编译一次，后续切换世界零编译耗时）。
@@ -2331,8 +2332,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         guard lastViewportSize.width > 1, lastViewportSize.height > 1, camera.scale.isFinite, camera.scale > 0.001 else {
             return .null
         }
-        let halfW = (Double(lastViewportSize.width) * 0.5 / camera.scale) * paddingMultiplier
-        let halfH = (Double(lastViewportSize.height) * 0.5 / camera.scale) * paddingMultiplier
+        let e = camera.halfExtents(width: Double(lastViewportSize.width), height: Double(lastViewportSize.height))
+        let halfW = e.x * paddingMultiplier
+        let halfH = e.y * paddingMultiplier
         let minPad = max(48.0, 140.0 / camera.scale)
         return CGRect(
             x: camera.centerX - halfW - minPad,
@@ -3320,12 +3322,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 0
             )
         )
+        u.cameraBasis = SIMD4<Float>(camera.basis)
         let uniformLength = MemoryLayout<Uniforms>.stride
         let fullScissor = MTLScissorRect(x: 0, y: 0, width: dw, height: dh)
 
         let vpW = Double(size.width), vpH = Double(size.height)
-        let mapTL = camera.toScreen(x: 0, y: 0, viewport: (vpW, vpH))
-        let mapBR = camera.toScreen(x: Double(map.width), y: Double(map.height), viewport: (vpW, vpH))
+        let box = camera.screenBounds(map: (Double(map.width), Double(map.height)), viewport: (vpW, vpH))
+        let mapTL = (x: box.minX, y: box.minY), mapBR = (x: box.maxX, y: box.maxY)
         let pxScaleX = Double(dw) / max(1, vpW), pxScaleY = Double(dh) / max(1, vpH)
         let rawX0 = (mapTL.x * pxScaleX).isFinite ? mapTL.x * pxScaleX : 0
         let rawY0 = (mapTL.y * pxScaleY).isFinite ? mapTL.y * pxScaleY : 0

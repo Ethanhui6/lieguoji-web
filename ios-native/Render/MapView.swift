@@ -18,6 +18,8 @@ import LieguojiCore
 
     func prepareForWorldSwitch(to nextWorldID: UUID) {
         activeWorldID = nextWorldID
+        lens.update(visible: false)
+        orientationRequest = nil
         submittedWorldID = nil
         firstSubmitAt = nil
         openingFrame = nil
@@ -114,6 +116,9 @@ import LieguojiCore
     /// CI 测量：当前的地图渲染器。
     var renderer: (() -> MapRenderer?)?
     /// Zoom by a factor around the screen centre (the + / − buttons).
+    let lens = MapLensState()
+    var orientationRequest: (angle: Double, id: UUID)? { didSet { scheduleSync() } }
+    func face(_ angle: Double) { orientationRequest = (angle, UUID()) }
     var zoomRequest: (factor: Double, id: UUID)? { didSet { scheduleSync() } }
     /// Army icons and the selected army's remaining route, from the simulation (nil keeps the opening icons).
     var armies: [MapRenderer.ArmySprite]? { didSet { armiesRevision &+= 1; troopsRevision &+= 1; scheduleSync() } }
@@ -402,6 +407,7 @@ struct DisplaySettings: Codable, Equatable {
     var colorDensity = 0.86
     /// 政区底图与界面主题、海色及专题图分开保存。旧设置缺省保持彩色势力。
     var landscapeBase: Bool? = nil
+    var tabletop: Bool? = nil
     /// Sea routes between harbours. Default on.
     var seaRoutes = true
     /// Scroll-edge darkening. Default on (IsEnableDarkBorder).
@@ -887,17 +893,17 @@ struct MapView: UIViewRepresentable {
         private var gestureCamera: MapCamera { pendingCamera ?? camera }
         private var fingerDragging: Bool { pinching || panning }
         private var isFlinging: Bool { velocity.x.isFinite && velocity.y.isFinite && hypot(velocity.x, velocity.y) > 24 }
-        private var interactiveGestureActive: Bool { pinching || panning || pendingCamera != nil || isFlinging }
+        private var interactiveGestureActive: Bool { rotating || pinching || panning || pendingCamera != nil || isFlinging }
         private var cameraInteractive: Bool { interactiveGestureActive || animation != nil }
-        private var cameraMoving: Bool { pinching || panning || pendingCamera != nil || isFlinging || animation != nil || controller.drifting }
+        private var cameraMoving: Bool { rotating || pinching || panning || pendingCamera != nil || isFlinging || animation != nil || controller.drifting }
         /// 仅在主动动效/行军/墨晕/拖拽/飞行时驱动显示链路；地图静止时彻底休眠 0% GPU 占用，彻底解决真机持续发烫与卡顿。
         private var ambientActive: Bool { false }
         /// 地图画心 [0, map.width] × [0, map.height] 在屏幕坐标系里的精确裁剪框，确保国名、箭头与特效严守卷轴画框内缘。
         private func mapScreenRect(camera: MapCamera, viewport: CGSize) -> CGRect {
             guard viewport.width.isFinite, viewport.height.isFinite, viewport.width > 0, viewport.height > 0 else { return .zero }
             let vp = (width: Double(viewport.width), height: Double(viewport.height))
-            let tl = camera.toScreen(x: 0, y: 0, viewport: vp)
-            let br = camera.toScreen(x: Double(map.width), y: Double(map.height), viewport: vp)
+            let box = camera.screenBounds(map: (Double(map.width), Double(map.height)), viewport: vp)
+            let tl = (x: box.minX, y: box.minY), br = (x: box.maxX, y: box.maxY)
             guard tl.x.isFinite, tl.y.isFinite, br.x.isFinite, br.y.isFinite else { return CGRect(origin: .zero, size: viewport) }
             let raw = CGRect(x: tl.x, y: tl.y, width: max(0, br.x - tl.x), height: max(0, br.y - tl.y))
             let clipped = raw.intersection(CGRect(origin: .zero, size: viewport))
@@ -971,6 +977,10 @@ struct MapView: UIViewRepresentable {
         private var focusPointID: UUID?
         private var resetID: UUID?
         private var zoomID: UUID?
+        private var orientationID: UUID?
+        private var rotating = false
+        private var turned = false
+        private var usesTabletop: Bool { controller.display.tabletop != false && !specialDragMode }
         private var unrollID: UUID?
         private var spotlightID: UUID?
         private var nukeFlashID: UUID?
@@ -1457,6 +1467,7 @@ struct MapView: UIViewRepresentable {
             // 保持同一识别器，双指结束后剩余的一指可以接着拖。绘图、框选仍严格单指。
             mapPan = pan
             pan.maximumNumberOfTouches = specialDragMode ? 1 : 2
+            let turn = UIRotationGestureRecognizer(target: self, action: #selector(handleTurn(_:)))
             let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
             let double = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
             double.numberOfTapsRequired = 2
@@ -1467,11 +1478,15 @@ struct MapView: UIViewRepresentable {
             let press = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
             press.minimumPressDuration = 0.30
             press.allowableMovement = 12
-            for g in [pan, pinch, double, twoFinger, tap, press] as [UIGestureRecognizer] { g.delegate = self; mtk.addGestureRecognizer(g) }
+            twoFinger.require(toFail: turn)
+            for g in [pan, pinch, turn, double, twoFinger, tap, press] as [UIGestureRecognizer] { g.delegate = self; mtk.addGestureRecognizer(g) }
         }
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            (g is UIPinchGestureRecognizer || g is UIPanGestureRecognizer) && (other is UIPinchGestureRecognizer || other is UIPanGestureRecognizer)
+            func cameraGesture(_ r: UIGestureRecognizer) -> Bool {
+                r is UIPinchGestureRecognizer || r is UIPanGestureRecognizer || r is UIRotationGestureRecognizer
+            }
+            return cameraGesture(g) && cameraGesture(other)
         }
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             if g is UILongPressGestureRecognizer, g.state == .possible, let mtk {
@@ -1606,15 +1621,15 @@ struct MapView: UIViewRepresentable {
 
             // v10.0.0 O(1) GPU 手势变换快路径：拖拽/双指缩放/惯性滑行期间零 CPU 遍历地名、特效与兵力条，
             // 直接以固定中心支点的 GPU 仿射矩阵跟手同步（支点不动，绝不抖动、绝不闪动）！
-            if fastGesture && !skipLabels {
+            if fastGesture && !skipLabels && clamped.basis == (overlayAnchorCamera ?? lastOverlayCamera)?.basis {
                 if overlayAnchorCamera == nil, let prev = lastOverlayCamera {
                     overlayAnchorCamera = prev
                 }
                 if let anchor = overlayAnchorCamera, anchor.scale > 1e-6 {
                     let ratio = clamped.scale / anchor.scale
                     if ratio >= 0.52 && ratio <= 1.92 && ratio.isFinite {
-                        let tx = (anchor.centerX - clamped.centerX) * clamped.scale
-                        let ty = (anchor.centerY - clamped.centerY) * clamped.scale
+                        let shift = clamped.screenDelta(anchor.centerX - clamped.centerX, anchor.centerY - clamped.centerY)
+                        let tx = shift.x, ty = shift.y
                         if tx.isFinite && ty.isFinite {
                             overlayCanvas.transform = CGAffineTransform(translationX: CGFloat(tx), y: CGFloat(ty))
                                 .scaledBy(x: CGFloat(ratio), y: CGFloat(ratio))
@@ -1743,6 +1758,7 @@ struct MapView: UIViewRepresentable {
             c.scale = min(b.upperBound, max(b.lowerBound, c.scale))
             let clamped = c.clamped(map: mapSize, viewport: vp, margin: scrollEdgeMargin)
             renderer.camera = clamped
+            controller.lens.update(visible: clamped.pitch > 0.005 || abs(clamped.heading) > 0.001)
             if mapFrozenForSheet {
                 pendingFlushAfterSheet = true
                 return
@@ -1750,7 +1766,7 @@ struct MapView: UIViewRepresentable {
             if mtk.window != nil {
                 renderer.pinnedFrameTime = CACurrentMediaTime()
             }
-            let purePan = (fastPan || panning) && abs(prevCam.scale - clamped.scale) < 1e-6
+            let purePan = (fastPan || panning) && prevCam.basis == clamped.basis && abs(prevCam.scale - clamped.scale) < 1e-6
             syncPresentCameraFrame(skipLabels: skipLabels, purePan: purePan, forceSync: sync, fromLayout: fromLayout)
         }
         private func updateTroops(fastPan: Bool = false) {
@@ -1974,6 +1990,40 @@ struct MapView: UIViewRepresentable {
             }
         }
         private var atUnrollFloor = false
+        @objc private func handleTurn(_ g: UIRotationGestureRecognizer) {
+            guard let mtk else { return }
+            if g.state == .ended || g.state == .cancelled || g.state == .failed {
+                guard rotating else { return }
+                rotating = false
+                if !pinching && !panning {
+                    controller.onMapBrowsing?(false)
+                    let final = pendingCamera
+                    pendingCamera = nil
+                    settleLabels(cameraOverride: final)
+                }
+                return
+            }
+            guard controller.interactive, usesTabletop, !pressing, gestureCamera.scale >= 6, g.numberOfTouches == 2 else { return }
+            if !rotating {
+                rotating = true
+                turned = false
+                stopMotion()
+                controller.isInteracting = true
+                controller.onMapBrowsing?(true)
+            }
+            let rotation = Double(g.rotation)
+            guard rotation.isFinite, turned || abs(rotation) > 0.055 else { return }
+            let delta = turned ? rotation : rotation - (rotation < 0 ? -0.055 : 0.055)
+            turned = true
+            g.rotation = 0
+            let p = g.location(in: mtk)
+            pendingCamera = gestureCamera.zoomed(by: 1, anchorX: Double(p.x), anchorY: Double(p.y),
+                viewport: viewport, bounds: bounds, tabletop: true, turn: delta)
+                .clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
+            pendingPurePan = false
+            startLink()
+            if let l = link { pace(l, to: .full) }
+        }
         @objc private func handlePinch(_ g: UIPinchGestureRecognizer) {
             guard controller.interactive, let mtk else {
                 pinching = false
@@ -2004,7 +2054,7 @@ struct MapView: UIViewRepresentable {
                 guard scaleFactor.isFinite, scaleFactor > 0, viewport.width > 0, viewport.height > 0 else { g.scale = 1; lastPinch = p; return }
                 // The fingers both zoom and drag the map — coalesce into VSync display link (max 1 GPU draw per frame).
                 let moved = gestureCamera.panned(dx: Double(p.x - lastPinch.x), dy: Double(p.y - lastPinch.y))
-                let nextCam = moved.zoomed(by: scaleFactor, anchorX: Double(p.x), anchorY: Double(p.y), viewport: viewport, bounds: bounds)
+                let nextCam = moved.zoomed(by: scaleFactor, anchorX: Double(p.x), anchorY: Double(p.y), viewport: viewport, bounds: bounds, tabletop: usesTabletop)
                 let hitFloor = nextCam.scale <= bounds.lowerBound * 1.012
                 if hitFloor && !atUnrollFloor && g.scale < 1 {
                     selection.selectionChanged()
@@ -2036,13 +2086,13 @@ struct MapView: UIViewRepresentable {
             let p = g.location(in: mtk)
             guard p.x.isFinite && p.y.isFinite else { return }
             impact.impactOccurred()
-            animate(to: camera.zoomed(by: 2, anchorX: Double(p.x), anchorY: Double(p.y), viewport: viewport, bounds: bounds))
+            animate(to: camera.zoomed(by: 2, anchorX: Double(p.x), anchorY: Double(p.y), viewport: viewport, bounds: bounds, tabletop: usesTabletop))
         }
         @objc private func handleTwoFingerTap(_ g: UITapGestureRecognizer) {
             guard controller.interactive, let mtk else { return }
             let p = g.location(in: mtk)
             guard p.x.isFinite && p.y.isFinite else { return }
-            animate(to: camera.zoomed(by: 0.5, anchorX: Double(p.x), anchorY: Double(p.y), viewport: viewport, bounds: bounds))
+            animate(to: camera.zoomed(by: 0.5, anchorX: Double(p.x), anchorY: Double(p.y), viewport: viewport, bounds: bounds, tabletop: usesTabletop))
         }
         /// A long press ends as a tap too: that tap is not a selection.
         private var pressing = false
@@ -2876,6 +2926,7 @@ struct MapView: UIViewRepresentable {
                     || controller.focusPoint?.id != focusPointID
                     || controller.spotlight?.id != spotlightID
                     || controller.nukeFlash?.id != nukeFlashID
+                    || controller.orientationRequest?.id != orientationID
                     || controller.zoomRequest?.id != zoomID
                     || controller.unrollRequest != unrollID
                     || controller.resetRequest != resetID
@@ -2894,7 +2945,7 @@ struct MapView: UIViewRepresentable {
                     let p = map.meta.provinces[f.province]
                     if p.x.isFinite && p.y.isFinite {
                         let targetScale = max(camera.scale, bounds.lowerBound * 4)
-                        animate(to: MapCamera.focused(worldX: Double(p.x), worldY: Double(p.y), scale: targetScale, viewport: viewport, bottomFraction: effBottom, trailingFraction: effTrailing), duration: 0.48)
+                        animate(to: MapCamera.focused(worldX: Double(p.x), worldY: Double(p.y), scale: targetScale, viewport: viewport, bottomFraction: effBottom, trailingFraction: effTrailing, heading: usesTabletop && targetScale > 3 ? camera.heading : 0, pitch: usesTabletop ? MapCamera.tabletopPitch(at: targetScale) : 0), duration: 0.48)
                     }
                 }
             }
@@ -2923,7 +2974,7 @@ struct MapView: UIViewRepresentable {
                         let minScale = bounds.lowerBound * 2.4
                         let maxScale = bounds.lowerBound * 5.2
                         let targetScale = min(maxScale, max(minScale, camera.scale))
-                        let targetCam = MapCamera.focused(worldX: tx, worldY: ty, scale: targetScale, viewport: viewport, bottomFraction: max(effBottom, effTrailing > 0.05 ? 0 : 0.50), trailingFraction: effTrailing)
+                        let targetCam = MapCamera.focused(worldX: tx, worldY: ty, scale: targetScale, viewport: viewport, bottomFraction: max(effBottom, effTrailing > 0.05 ? 0 : 0.50), trailingFraction: effTrailing, heading: usesTabletop && targetScale > 3 ? camera.heading : 0, pitch: usesTabletop ? MapCamera.tabletopPitch(at: targetScale) : 0)
                         let clampedTarget = targetCam.clamped(map: mapSize, viewport: viewport, margin: scrollEdgeMargin)
                         let deltaPos = hypot(clampedTarget.centerX - camera.centerX, clampedTarget.centerY - camera.centerY)
                         let deltaScale = abs(clampedTarget.scale - camera.scale) / max(1e-4, camera.scale)
@@ -2944,7 +2995,7 @@ struct MapView: UIViewRepresentable {
                         let coveredPortrait = bottomFrac > 0.05 && (sc.y > viewport.height * (1.0 - bottomFrac) - 52 || sc.y < 86)
                         let coveredLandscape = effTrailing > 0.05 && (sc.x > viewport.width * (1.0 - effTrailing) - 48 || sc.x < 68)
                         if coveredPortrait || coveredLandscape {
-                            animate(to: MapCamera.focused(worldX: Double(p.x), worldY: Double(p.y), scale: camera.scale, viewport: viewport, bottomFraction: bottomFrac, trailingFraction: effTrailing), duration: 0.36)
+                            animate(to: MapCamera.focused(worldX: Double(p.x), worldY: Double(p.y), scale: camera.scale, viewport: viewport, bottomFraction: bottomFrac, trailingFraction: effTrailing, heading: usesTabletop && camera.scale > 3 ? camera.heading : 0, pitch: usesTabletop ? MapCamera.tabletopPitch(at: camera.scale) : 0), duration: 0.36)
                         }
                     }
                 }
@@ -2953,7 +3004,7 @@ struct MapView: UIViewRepresentable {
                 focusPointID = f.id
                 if f.x.isFinite && f.y.isFinite && viewport.width > 0 && viewport.height > 0 {
                     let scale = max(0.05, max(camera.scale, bounds.lowerBound * 7))
-                    animate(to: MapCamera.focused(worldX: f.x, worldY: f.y, scale: scale, viewport: viewport, bottomFraction: effBottom, trailingFraction: effTrailing), duration: 0.52)
+                    animate(to: MapCamera.focused(worldX: f.x, worldY: f.y, scale: scale, viewport: viewport, bottomFraction: effBottom, trailingFraction: effTrailing, heading: usesTabletop && scale > 3 ? camera.heading : 0, pitch: usesTabletop ? MapCamera.tabletopPitch(at: scale) : 0), duration: 0.52)
                 }
             }
             if let s = controller.spotlight, s.id != spotlightID {
@@ -2962,7 +3013,7 @@ struct MapView: UIViewRepresentable {
                     let b = MapCamera.scaleBounds(map: mapSize, viewport: viewport)
                     let scale = max(1e-4, min(b.upperBound, max(camera.scale, b.lowerBound * 10)))
                     let spotBottom = effTrailing > 0.05 ? 0.0 : max(effBottom, controller.sheetOpen ? 0.38 : 0.0)
-                    animate(to: MapCamera.focused(worldX: s.x, worldY: s.y, scale: scale, viewport: viewport, bottomFraction: spotBottom, trailingFraction: effTrailing), duration: 0.72)
+                    animate(to: MapCamera.focused(worldX: s.x, worldY: s.y, scale: scale, viewport: viewport, bottomFraction: spotBottom, trailingFraction: effTrailing, heading: usesTabletop && scale > 3 ? camera.heading : 0, pitch: usesTabletop ? MapCamera.tabletopPitch(at: scale) : 0), duration: 0.72)
                     showSpot(x: s.x, y: s.y)
                 }
             }
@@ -2975,9 +3026,16 @@ struct MapView: UIViewRepresentable {
                     }
                 }
             }
+            if let orientation = controller.orientationRequest, orientation.id != orientationID {
+                orientationID = orientation.id
+                let target = camera.oriented(heading: usesTabletop ? orientation.angle : 0,
+                    pitch: usesTabletop ? MapCamera.tabletopPitch(at: camera.scale) : 0)
+                if UIAccessibility.isReduceMotionEnabled { stopMotion(); set(target) }
+                else { animate(to: target, duration: 0.32) }
+            }
             if let z = controller.zoomRequest, z.id != zoomID {
                 zoomID = z.id
-                animate(to: camera.zoomed(by: z.factor, anchorX: viewport.width / 2, anchorY: viewport.height / 2, viewport: viewport, bounds: bounds), duration: 0.3)
+                animate(to: camera.zoomed(by: z.factor, anchorX: viewport.width / 2, anchorY: viewport.height / 2, viewport: viewport, bounds: bounds, tabletop: usesTabletop), duration: 0.3)
             }
             applyFramingRequests()
             let nowPaused = controller.simDaysPerSecond <= 0.001

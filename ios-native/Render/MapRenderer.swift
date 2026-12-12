@@ -74,6 +74,44 @@ struct MapArtworkBlend {
     }
 }
 
+/// 聚散范围以整图缩放为参照。进入和退出使用不同阈值，缩放边界来回一两像素不会闪烁。
+struct ArmyMapLOD {
+    struct Bucket: Hashable {
+        let nation, column, row: Int
+        init(nation: Int, position: SIMD2<Float>, step: Float) {
+            self.nation = nation
+            column = Int(max(-1_000_000, min(1_000_000, (position.x / step).rounded())))
+            row = Int(max(-1_000_000, min(1_000_000, (position.y / step).rounded())))
+        }
+    }
+    struct Group {
+        var lead: Int
+        var rank: Int
+        var key: String
+        var count = 1
+        mutating func include(index: Int, rank: Int, key: String) {
+            count += 1
+            if rank > self.rank || (rank == self.rank && key < self.key) {
+                lead = index
+                self.rank = rank
+                self.key = key
+            }
+        }
+    }
+    let entry: Double
+    var exit: Double { entry * 1.26 }
+    init(fit: Double) {
+        entry = min(1.15, max(0.32, fit * 1.95))
+    }
+    func shouldGroup(scale: Double, wasGrouped: Bool, enabled: Bool) -> Bool {
+        enabled && scale > 0 && scale < (wasGrouped ? exit : entry)
+    }
+    func step(iconScale: Float) -> Float {
+        // 固定世界坐标网格，不随拖动、轻微缩放或改朝换代重新分组。
+        max(1, 10.5 * iconScale / Float(entry))
+    }
+}
+
 /// Hardcore single-pass Metal map renderer (Claude lean architecture):
 /// sea texture → land cells (1-multiply seasonal tint) → war ink wash & flip sweep →
 /// province lines → rivers → ornaments / relief → state borders → city/fort/port icons →
@@ -1864,10 +1902,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let tan = len > 1e-4 ? (delta / len) : SIMD2(1, 0)
                 return (b, tan, true)
             }
-            var seg = 0
-            while seg + 1 < n - 1 && cumDist[seg + 1] < clamped {
-                seg += 1
+            // 对累计弧长做 lowerBound，长途路线无需每军每帧从第一段扫起。
+            var lo = 1, hi = n - 1
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                if cumDist[mid] < clamped { lo = mid + 1 } else { hi = mid }
             }
+            let seg = lo - 1
             let d0 = cumDist[seg], d1 = cumDist[seg + 1]
             let span = max(1e-4, d1 - d0)
             let t = min(1, max(0, (clamped - d0) / span))
@@ -1920,13 +1961,33 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var scratchClusterHead: [Int64: Int] = [:]
     private var scratchClusterNext: [Int] = []
     private var scratchClusterScratch: [Int] = []
-    private var scratchFarBest: [Int64: (idx: Int, tier: Int, key: String)] = [:]
+    private var scratchFarBest: [ArmyMapLOD.Bucket: ArmyMapLOD.Group] = [:]
+    private var groupedArmies = false
+    private var groupStep: Float = 0
+    private var hasArmyGroups = false
+    private var armyLOD: ArmyMapLOD {
+        let fit = min(Double(lastViewportSize.width) / max(1, Double(map.width)),
+                      Double(lastViewportSize.height) / max(1, Double(map.height)))
+        return ArmyMapLOD(fit: fit)
+    }
+    var armyExpansionScale: Double { armyLOD.exit * 1.6 }
+    private var shouldGroupArmies: Bool {
+        let enabled = display.groupDistantArmies != false && metalLabels != nil &&
+                      lastViewportSize.width > 1 && lastViewportSize.height > 1 && armySprites.count > 1
+        return armyLOD.shouldGroup(scale: camera.scale, wasGrouped: groupedArmies, enabled: enabled)
+    }
+    private var groupLayoutChanged: Bool {
+        shouldGroupArmies != groupedArmies || (groupedArmies && groupStep != armyLOD.step(iconScale: iconScale))
+    }
     private var pathMotions: [String: PathMotionState] = [:]
     var hasActivePathMotions: Bool {
         guard simDaysPerSecond > 0.001, !pathMotions.isEmpty else { return false }
         let now = pinnedFrameTime ?? CACurrentMediaTime()
+        // 核心在 0.35 s 后停止外推。只额外保留短暂收步时间，不让停驻的军团持续唤醒六秒。
+        let horizon = MotionSmoothingV178.WeakNetMotion.maxExtrapolationSec + 0.22
+        guard now - lastArrivalTime <= horizon else { return false }
         for pm in pathMotions.values {
-            if pm.localDist < pm.totalDist - 0.1 && (now - pm.lastServerTime) < 6.0 { return true }
+            if pm.localDist < pm.totalDist - 0.1 && now - pm.lastServerTime <= horizon { return true }
         }
         return false
     }
@@ -2017,10 +2078,42 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private var lastArrivalTime: CFTimeInterval = 0
     /// v17.8.0（#220）：远程弱网静默超过 0.85s 标记，供 HUD 轻提示同步中。
     var isWeakNetworkSyncing: Bool {
-        lastArrivalTime > 0 && (CACurrentMediaTime() - lastArrivalTime) > 0.85 && hasActivePathMotions
+        guard lastArrivalTime > 0, simDaysPerSecond > 0.001 else { return false }
+        let silence = CACurrentMediaTime() - lastArrivalTime
+        return silence > 0.85 && silence < 6 && pathMotions.values.contains { $0.localDist < $0.totalDist - 0.1 }
     }
     private var activeUntilTime: CFTimeInterval = 0
-    private var lastEvaluatedSprites: [(spriteIdx: Int, sprite: ArmySprite, pos: SIMD2<Float>, dir: SIMD2<Float>, moveBlend: Float, spread: SIMD2<Float>, seed: Float, fade: Float)] = []
+    private var lastEvaluatedSprites: [(spriteIdx: Int, sprite: ArmySprite, pos: SIMD2<Float>, spread: SIMD2<Float>, count: Int)] = []
+
+    /// 只在已绘制的标记上命中。隐藏的成员不会抢走代表牌的点击，也不重新外推移动坐标。
+    func renderedArmy(at point: CGPoint) -> (sprite: ArmySprite, position: SIMD2<Float>, count: Int)? {
+        guard showArmies, reveal >= 0.99, point.x.isFinite, point.y.isFinite,
+              lastViewportSize.width > 1, lastViewportSize.height > 1 else { return nil }
+        if hasArmyGroups, let index = metalLabels?.armyGroup(at: point),
+           lastEvaluatedSprites.indices.contains(index), lastEvaluatedSprites[index].count > 1 {
+            let stack = lastEvaluatedSprites[index]
+            return (stack.sprite, stack.pos, stack.count)
+        }
+        let vp = (width: Double(lastViewportSize.width), height: Double(lastViewportSize.height))
+        let icon = Self.iconPoints(camera.scale, iconScale: Double(iconScale))
+        var best: (sprite: ArmySprite, position: SIMD2<Float>, count: Int)?
+        var distance = Double.infinity
+        for item in lastEvaluatedSprites where item.sprite.army > -100_000 {
+            guard item.pos.x.isFinite, item.pos.y.isFinite else { continue }
+            let screen = camera.toScreen(x: Double(item.pos.x), y: Double(item.pos.y), viewport: vp)
+            let size = item.sprite.selected ? icon * 1.3 : icon
+            let x = screen.x + Double(item.spread.x) * size
+            let y = screen.y + Double(item.spread.y) * size
+            let dx = x - Double(point.x), dy = y - Double(point.y)
+            let squared = dx * dx + dy * dy
+            let limit = max(22, size * 0.78)
+            if squared < limit * limit && squared < distance {
+                distance = squared
+                best = (item.sprite, item.pos, item.count)
+            }
+        }
+        return best
+    }
 
     private var legFrom: [String: SIMD2<Float>] = [:]
     private var legTo: [String: SIMD2<Float>] = [:]
@@ -2368,6 +2461,26 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     from[g.key] = p; to[g.key] = p; gone.append(g)
                 }
             }
+            // 退场军团从逐键渲染缓存同步退出，整编/战争运行多年也不会保留全部历史军标。
+            if snap {
+                smoothHeading.removeAll(keepingCapacity: true)
+                smoothMoveBlend.removeAll(keepingCapacity: true)
+                stationarySince.removeAll(keepingCapacity: true)
+                smoothSpread.removeAll(keepingCapacity: true)
+                stableSeeds.removeAll(keepingCapacity: true)
+            } else {
+                for previous in armySprites where nextTraj[previous.key] == nil {
+                    smoothHeading.removeValue(forKey: previous.key)
+                    smoothMoveBlend.removeValue(forKey: previous.key)
+                    stationarySince.removeValue(forKey: previous.key)
+                    stableSeeds.removeValue(forKey: previous.key)
+                }
+                for ghost in dying {
+                    smoothHeading.removeValue(forKey: ghost.key)
+                    smoothMoveBlend.removeValue(forKey: ghost.key)
+                    stableSeeds.removeValue(forKey: ghost.key)
+                }
+            }
             pathMotions = snap ? [:] : nextPaths
             trajectories = nextTraj
             dying = gone
@@ -2470,8 +2583,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 pm.advance(to: frameNow, simDaysPerSec: simRate)
                 pathMotions[a.key] = pm
                 let sampled = pm.sample(atDist: pm.localDist)
-                let baseVel = pm.speedPerSimDay * Float(max(0, simRate))
-                let moving = simRate > 0.001 && !sampled.reachedEnd && baseVel > 0.01 && (frameNow - pm.lastServerTime) < 6.0
+                let phase = MotionSmoothingV178.WeakNetMotion.deadReckonVelocityScale(silenceSec: max(0, frameNow - pm.lastServerTime))
+                let baseVel = pm.speedPerSimDay * Float(max(0, simRate) * phase)
+                let moving = simRate > 0.001 && !sampled.reachedEnd && baseVel > 0.01
                 scratchEvalPos.append(sampled.pos)
                 scratchEvalVel.append(moving ? sampled.tangent * baseVel : .zero)
                 scratchEvalMoving.append(moving)
@@ -2496,32 +2610,31 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let cullMinX = Float(cullRect.minX), cullMaxX = Float(cullRect.maxX)
         let cullMinY = Float(cullRect.minY), cullMaxY = Float(cullRect.maxY)
 
-        // v39.2.4：洲际极远视角自动聚合重叠的同国非交战零碎陆军（仅保留主力代表牌，既清爽美观又降低远景过绘）。
-        let aggregateFar = camera.scale < 0.38 && sprites.count > 120
-        let farBucketStep = max(Float(12.0), iconSize * iconScale * 1.45)
-        @inline(__always)
-        func farBucketKey(nation: Int, pos: SIMD2<Float>) -> Int64 {
-            let rx = max(-500_000.0, min(500_000.0, (pos.x / farBucketStep).rounded()))
-            let ry = max(-500_000.0, min(500_000.0, (pos.y / farBucketStep).rounded()))
-            let bx = Int64(Int32(rx)) & 0xFFFFF
-            let by = Int64(Int32(ry)) & 0xFFFFF
-            let bn = Int64(max(0, nation) & 0xFFFF)
-            return (bn << 40) | (bx << 20) | by
-        }
+        // 远景仅合并同国、同一小片区域内的普通陆军。战斗、撤退、海运、选中与整编不遮盖。
+        groupedArmies = shouldGroupArmies
+        groupStep = armyLOD.step(iconScale: iconScale)
+        hasArmyGroups = false
+        metalLabels?.resetArmyGroupHits()
         scratchFarBest.removeAll(keepingCapacity: true)
-        if aggregateFar {
-            for (i, a) in sprites.enumerated() where a.army >= 0 && !a.selected && !a.fighting && !a.embarked && !ghosts.contains(a.key) {
-                let u = a.unit
-                if u == "Fleet" || u == "Transport" || u == "Port" || u == "Merchant" { continue }
-                let e = evaluatedPos[i]
-                guard e.x.isFinite && e.y.isFinite else { continue }
-                let bk = farBucketKey(nation: a.nation, pos: e)
-                if let cur = scratchFarBest[bk] {
-                    if a.tier > cur.tier || (a.tier == cur.tier && a.key < cur.key) {
-                        scratchFarBest[bk] = (i, a.tier, a.key)
-                    }
+        @inline(__always)
+        func bucket(_ army: ArmySprite, _ pos: SIMD2<Float>) -> ArmyMapLOD.Bucket? {
+            guard army.army >= 0, army.nation >= 0, !army.key.isEmpty, !army.selected, !army.fighting,
+                  !army.embarked, !army.retreating, !army.reorganizing, !ghosts.contains(army.key),
+                  army.unit != "Fleet", army.unit != "Transport", army.unit != "Port", army.unit != "Merchant",
+                  pos.x.isFinite, pos.y.isFinite else { return nil }
+            return ArmyMapLOD.Bucket(nation: army.nation, position: pos, step: groupStep)
+        }
+        if groupedArmies {
+            for (i, army) in sprites.enumerated() {
+                let pos = evaluatedPos[i]
+                if !cullRect.isNull && (pos.x < cullMinX || pos.x > cullMaxX || pos.y < cullMinY || pos.y > cullMaxY) { continue }
+                guard let key = bucket(army, pos) else { continue }
+                if var existing = scratchFarBest[key] {
+                    existing.include(index: i, rank: army.tier, key: army.key)
+                    scratchFarBest[key] = existing
+                    hasArmyGroups = true
                 } else {
-                    scratchFarBest[bk] = (i, a.tier, a.key)
+                    scratchFarBest[key] = ArmyMapLOD.Group(lead: i, rank: army.tier, key: army.key)
                 }
             }
         }
@@ -2629,12 +2742,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             if !cullRect.isNull && !a.selected {
                 if at.x < cullMinX || at.x > cullMaxX || at.y < cullMinY || at.y > cullMaxY { continue }
             }
-            if aggregateFar && a.army >= 0 && !a.selected && !a.fighting && !a.embarked && !isGhost && at.x.isFinite && at.y.isFinite {
-                let u = a.unit
-                if u != "Fleet" && u != "Transport" && u != "Port" && u != "Merchant" {
-                    let bk = farBucketKey(nation: a.nation, pos: at)
-                    if let winner = scratchFarBest[bk], winner.idx != idx { continue }
-                }
+            var represented = 1
+            if hasArmyGroups, let key = bucket(a, at), let group = scratchFarBest[key] {
+                guard group.lead == idx else { continue }
+                represented = group.count
             }
             let vel = evaluatedVel[idx]
             let speed = (vel.x * vel.x + vel.y * vel.y).squareRoot()
@@ -2653,7 +2764,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let seed = stableSeed(for: a.key)
 
             if !isGhost {
-                lastEvaluatedSprites.append((idx, a, at, dir, moveBlend, o, seed, fade))
+                lastEvaluatedSprites.append((idx, a, at, o, represented))
             }
 
             let size = iconSize * iconScale * (a.unit == "Port" ? 0.7 : a.unit == "Merchant" ? 0.75 : 1) * (a.selected ? 1.3 : 1)
@@ -2912,8 +3023,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 let vis = currentVisibleWorldRect(paddingMultiplier: 1.0)
                 return !vis.isNull && !culledWorldRect.contains(vis)
             }()
-            let simMoving = simDaysPerSecond > 0.001 || smoothedSimDaysPerSecond > 0.001
-            if chasing || (simMoving && hasActivePathMotions) || !dying.isEmpty || needsFrustumRefill {
+            // advanceChase 已按当前帧统一计算路径是否仍在推进，无需再次扫描 pathMotions。
+            if chasing || !dying.isEmpty || needsFrustumRefill || groupLayoutChanged {
                 rebuildArmies(at: frameTime)
             }
         }
@@ -3262,10 +3373,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // 6.5. v14.0.0/v20.0.0 纯 Metal 都城/城名 + 120Hz 零延迟军牌兵力条（移除已弃用的每帧 160 军团 armyObstacles 投影空循环）
             if let ml = metalLabels {
                 ml.drawCities(encoder: encoder, commandBuffer: buffer, uniforms: &u, camera: camera, viewport: size)
-                if stage >= 0.99 && showArmies && showTroopBadges && !lastEvaluatedSprites.isEmpty {
+                ml.resetArmyGroupHits()
+                if stage >= 0.99 && showArmies && (showTroopBadges || hasArmyGroups) && !lastEvaluatedSprites.isEmpty {
                     let iconPx = Float(Self.iconPoints(camera.scale, iconScale: Double(iconScale)))
-                    if iconPx >= 14.5 {
-                        rebuildBadgeCacheIfNeeded()
+                    let regularBadges = showTroopBadges && iconPx >= 14.5 && camera.scale >= 0.36
+                    if regularBadges || hasArmyGroups {
+                        if regularBadges { rebuildBadgeCacheIfNeeded() }
                         scratchTroopBadges.removeAll(keepingCapacity: true)
                         if scratchTroopBadges.capacity < min(lastEvaluatedSprites.count, 160) {
                             scratchTroopBadges.reserveCapacity(min(lastEvaluatedSprites.count, 160))
@@ -3274,11 +3387,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         let bvMinX = Float(badgeVis.minX), bvMaxX = Float(badgeVis.maxX)
                         let bvMinY = Float(badgeVis.minY), bvMaxY = Float(badgeVis.maxY)
                         let badgeCount = spriteBadgeCache.count
-                        for item in lastEvaluatedSprites where item.sprite.army > -100_000 {
+                        for (offset, item) in lastEvaluatedSprites.enumerated() where item.sprite.army > -100_000 {
                             if !badgeVis.isNull && (item.pos.x < bvMinX || item.pos.x > bvMaxX || item.pos.y < bvMinY || item.pos.y > bvMaxY) {
                                 continue
                             }
-                            guard item.spriteIdx >= 0, item.spriteIdx < badgeCount, let b = spriteBadgeCache[item.spriteIdx] else { continue }
+                            if item.count > 1 {
+                                scratchTroopBadges.append(MetalLabelRenderer.TroopBadgeInput(
+                                    worldX: item.pos.x, worldY: item.pos.y, spreadPxX: item.spread.x * iconPx,
+                                    spreadPxY: item.spread.y * iconPx, text: "×\(item.count)", ratio: 0,
+                                    barR: 0, barG: 0, barB: 0, isFleet: false, groupIndex: offset
+                                ))
+                                continue
+                            }
+                            guard regularBadges, item.spriteIdx >= 0, item.spriteIdx < badgeCount, let b = spriteBadgeCache[item.spriteIdx] else { continue }
                             let ratio = b.ratio
                             let barC: RGB
                             if ratio < 0.25 { barC = RGB(0.84, 0.24, 0.18) }

@@ -370,6 +370,8 @@ struct DisplaySettings: Codable, Equatable {
     var colorDensity = 0.86
     /// 政区底图与界面主题、海色及专题图分开保存。旧设置缺省保持彩色势力。
     var landscapeBase: Bool? = nil
+    /// 只影响地图上的标记与点选，不合编、不变更军团身份。
+    var groupDistantArmies: Bool? = nil
     /// Sea routes between harbours. Default on.
     var seaRoutes = true
     /// Scroll-edge darkening. Default on (IsEnableDarkBorder).
@@ -2003,6 +2005,27 @@ struct MapView: UIViewRepresentable {
             if pressing || controller.replayLocked { return }
             let p = g.location(in: mtk), w = camera.toWorld(x: Double(p.x), y: Double(p.y), viewport: viewport)
             if controller.terrainBrush { controller.onTerrainStroke?(w.x, w.y); controller.onTerrainStrokeEnd?(); return }
+            // 先检查实际绘出的军标和数量标签。选目标、涂绘与框选保留原优先级。
+            if controller.armies != nil, controller.pickPrompt == nil,
+               controller.marchingArmy == nil, controller.marchingFleet == nil,
+               controller.groupArmies.isEmpty, !specialDragMode,
+               let renderer, let hit = renderer.renderedArmy(at: p) {
+                selection.selectionChanged()
+                showTapFeedback(worldX: w.x, worldY: w.y, isUnit: true)
+                if hit.count > 1 {
+                    let scale = min(bounds.upperBound, max(camera.scale * 2.4, renderer.armyExpansionScale))
+                    let target = MapCamera.focused(worldX: Double(hit.position.x), worldY: Double(hit.position.y),
+                                                   scale: scale, viewport: viewport)
+                    animate(to: target, duration: UIAccessibility.isReduceMotionEnabled ? 0.12 : 0.36)
+                } else if hit.sprite.army < 0 {
+                    controller.selectedFleetId = hit.sprite.key.isEmpty ? nil : hit.sprite.key
+                    controller.selectedFleet = -hit.sprite.army - 1
+                } else {
+                    controller.selectedArmyId = hit.sprite.key.isEmpty ? nil : hit.sprite.key
+                    controller.selectedArmy = hit.sprite.army
+                }
+                return
+            }
             var province: Int?
             var tappedWasteland = false
             if let cell = picker.cell(atX: Float(w.x), y: Float(w.y)), map.province.indices.contains(cell) {
@@ -2060,32 +2083,6 @@ struct MapView: UIViewRepresentable {
             if !controller.groupArmies.isEmpty {
                 if let province { impact.impactOccurred(); controller.onGroupTarget?(province) }
                 return
-            }
-            // An army icon under the finger takes the tap before the province. 命中检测与绘制同一位置：
-            // 同处多军排成小圆环时按各自的座位偏移（以前用未偏移的中心，密集时点到的不是看到的那支）；
-            // 半径随图标屏幕尺寸，至少 16 点。
-            if controller.armies != nil, let renderer {
-                let placed = renderer.placedSprites()
-                let icon = MapRenderer.iconPoints(camera.scale, iconScale: controller.play.iconScale), reach = max(22, icon * 0.78)
-                var best: (army: Int, key: String, d: Double)?
-                for a in placed where a.sprite.army > -100_000 && a.x.isFinite && a.y.isFinite {
-                    let s = camera.toScreen(x: Double(a.x), y: Double(a.y), viewport: viewport), o = renderer.spread[a.sprite.key] ?? .zero
-                    guard s.x.isFinite && s.y.isFinite else { continue }
-                    let d = hypot(s.x + Double(o.x) * icon - Double(p.x), s.y + Double(o.y) * icon - Double(p.y))
-                    if d < reach, best.map({ d < $0.d }) ?? true { best = (a.sprite.army, a.sprite.key, d) }
-                }
-                if let best {
-                    selection.selectionChanged()
-                    showTapFeedback(worldX: w.x, worldY: w.y, isUnit: true)
-                    if best.army < 0 {
-                        controller.selectedFleetId = best.key.isEmpty ? nil : best.key
-                        controller.selectedFleet = -best.army - 1
-                    } else {
-                        controller.selectedArmyId = best.key.isEmpty ? nil : best.key
-                        controller.selectedArmy = best.army
-                    }
-                    return
-                }
             }
             if province != nil { showTapFeedback(worldX: w.x, worldY: w.y, isUnit: false) }
             else if tappedWasteland { selection.selectionChanged(); controller.onWastelandTap?() }

@@ -661,6 +661,14 @@ struct MapDisplaySettings: View {
                         set: { controller.display.aiDebugOverlay = $0 }
                     ))
                     Divider2()
+                    PaperSwitch(title: "远景合并同国军标", on: Binding(
+                        get: { controller.display.groupDistantArmies ?? true },
+                        set: { controller.display.groupDistantArmies = $0 }
+                    ))
+                    Text("点军标或旁边的 × 数量即可放大展开。选中、交战和海上部队始终单列。")
+                        .font(Theme.caption).foregroundStyle(Theme.ink2)
+                        .padding(.horizontal, 16).padding(.bottom, 10)
+                    Divider2()
                     PaperSlider(title: "图标大小", value: $controller.play.iconScale, range: 0.7...1.5, step: 0.1) { String(format: "%.1f×", $0) }
                         .padding(.horizontal, 16).padding(.vertical, 10)
                 }

@@ -381,7 +381,7 @@ final class MetalLabelRenderer {
         scratchHalo.reserveCapacity(144 * 144)
         scratchRG.reserveCapacity(144 * 144 * 2)
         // v16.0.0/v39.1.9：预热数字、兵力/舰队军情前缀及 AI 战术调试视图字形，运行中零 CoreText 阻塞与零图集重建
-        for ch in "0123456789.万千亿+-·[]T: 艘战退集守援征行海夺补巡航粮港★护中结待撤维修复封锁炮击正面进攻跨陆外环警戒驰防泊抢滩运在打" { _ = ensureGlyph(ch) }
+        for ch in "0123456789.×万千亿+-·[]T: 艘战退集守援征行海夺补巡航粮港★护中结待撤维修复封锁炮击正面进攻跨陆外环警戒驰防泊抢滩运在打" { _ = ensureGlyph(ch) }
     }
 
     // MARK: - World Setup (Viewport-Independent!)
@@ -1573,6 +1573,14 @@ final class MetalLabelRenderer {
         let barG: Float
         let barB: Float
         let isFleet: Bool
+        var groupIndex: Int? = nil
+    }
+    private var armyGroupHits: [(rect: CGRect, index: Int)] = []
+    func resetArmyGroupHits() {
+        armyGroupHits.removeAll(keepingCapacity: true)
+    }
+    func armyGroup(at point: CGPoint) -> Int? {
+        armyGroupHits.first(where: { $0.rect.contains(point) })?.index
     }
 
     func drawTroopBadges(
@@ -1584,7 +1592,7 @@ final class MetalLabelRenderer {
         viewport: CGSize,
         iconPixels: Float
     ) {
-        guard revealAlpha > 0.95, !items.isEmpty, camera.scale >= 0.36 else { return }
+        guard revealAlpha > 0.95, !items.isEmpty else { return }
         scratchVerts.removeAll(keepingCapacity: true)
         let scale = Float(camera.scale)
         let halfW = Float(viewport.width) * 0.5 / max(0.001, scale) + 60
@@ -1630,8 +1638,9 @@ final class MetalLabelRenderer {
                 cached = (entries, max(0.5, wEm))
             }
             let textW = cached.widthEm * fontPx
-            let pillW = max(28.0, textW + 9.0)
-            let pillH: Float = 16
+            let isGroup = it.groupIndex != nil
+            let pillW = max(isGroup ? 18.0 : 28.0, textW + (isGroup ? 6.0 : 9.0))
+            let pillH: Float = isGroup ? 13 : 16
             guard let dy = MapLODLayout.placeTroopBadge(
                 x: sx, y: sy, lift: baseLiftY, width: pillW, height: pillH,
                 viewportWidth: vpHalfW * 2, viewportHeight: vpHalfH * 2,
@@ -1642,19 +1651,26 @@ final class MetalLabelRenderer {
 
             // 上方留给兵力数字，下方为独立的兵力刻度。底轨始终保留，便于比较残部。
             emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: pxY, wPx: pillW, hPx: pillH, r: 0.095, g: 0.089, b: 0.083, a: 0.91 * revealAlpha)
-            let trackW = pillW - 6
-            let trackY = pxY + 5.5
-            let barW = max(0.6, trackW * min(1, it.ratio))
-            let barX = pxX - (trackW - barW) * 0.5
-            emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: trackY, wPx: trackW, hPx: 1.8, r: 0.36, g: 0.33, b: 0.27, a: 0.88 * revealAlpha)
-            emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: barX, cyPx: trackY, wPx: barW, hPx: 1.8, r: it.barR, g: it.barG, b: it.barB, a: revealAlpha)
+            if let index = it.groupIndex {
+                // 数量不是兵力，单独绘制紧凑标签，命中框使用避让城名后的真实位置。
+                let rect = CGRect(x: CGFloat(sx - pillW / 2), y: CGFloat(sy + dy - pillH / 2),
+                                  width: CGFloat(pillW), height: CGFloat(pillH))
+                armyGroupHits.append((rect.insetBy(dx: -3, dy: -3), index))
+            } else {
+                let trackW = pillW - 6
+                let trackY = pxY + 5.5
+                let barW = max(0.6, trackW * min(1, it.ratio))
+                let barX = pxX - (trackW - barW) * 0.5
+                emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: pxX, cyPx: trackY, wPx: trackW, hPx: 1.8, r: 0.36, g: 0.33, b: 0.27, a: 0.88 * revealAlpha)
+                emitPill(worldX: it.worldX, worldY: it.worldY, cxPx: barX, cyPx: trackY, wPx: barW, hPx: 1.8, r: it.barR, g: it.barG, b: it.barB, a: revealAlpha)
+            }
             // 清晰宣白兵力数字（直接复用缓存字形数组，零重复字符串遍历！）
             if !cached.entries.isEmpty {
                 emitGlyphEntries(
                     cached.entries,
                     totalAdv: cached.widthEm,
                     worldX: it.worldX, worldY: it.worldY,
-                    pxOffsetX: pxX, pxOffsetY: pxY - 1.35,
+                    pxOffsetX: pxX, pxOffsetY: isGroup ? pxY : pxY - 1.35,
                     fontSizePx: fontPx,
                     letterSpacingEm: 0.0,
                     fillR: 0.97, fillG: 0.95, fillB: 0.90,

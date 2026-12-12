@@ -840,8 +840,9 @@ struct AppearanceModeSection: View {
                     }
                     Toggle("跟随系统昼夜", isOn: Binding(
                         get: { current == .system },
-                        set: { select($0 ? .system : .obsidian) }
+                        set: { select($0 ? .system : .obsidian, trigger: .system) }
                     )).font(Theme.label).tint(Theme.jade)
+                      .background(AppearanceButtonBridge(anchor: source, key: AppAppearanceMode.system.rawValue))
                     Text("只切换界面外观，地图配色和推演进度保持不变。")
                         .font(Theme.caption).foregroundStyle(Theme.ink2)
                 }
@@ -852,10 +853,10 @@ struct AppearanceModeSection: View {
         }
     }
 
-    private func select(_ choice: AppAppearanceMode) {
+    private func select(_ choice: AppAppearanceMode, trigger: AppAppearanceMode? = nil) {
         guard choice != current else { return }
         GiltHaptics.shared.detent()
-        source.reveal(choice, reduced: reduceMotion) { modeRaw = choice.rawValue }
+        source.reveal(choice, trigger: trigger, reduced: reduceMotion) { modeRaw = choice.rawValue }
     }
 }
 

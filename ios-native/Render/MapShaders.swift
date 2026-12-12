@@ -44,6 +44,27 @@ extension MapRenderer {
         float2 s = groundDelta(world - u.center, u) * u.scale + u.viewport * 0.5 + offset;
         return float4(s.x / u.viewport.x * 2.0 - 1.0, 1.0 - s.y / u.viewport.y * 2.0, 0.0, 1.0);
     }
+    struct PalaceIn { float4 site; float4 paint; };
+    vertex ColorOut palaceVertex(uint id [[vertex_id]], const device PalaceIn* v [[buffer(0)]],
+                              constant Uniforms& u [[buffer(2)]], constant float4& scene [[buffer(3)]]) {
+        ColorOut o;
+        float4 a = v[id].site;
+        float4 b = u.cameraBasis;
+        float3 point = a.xyz * scene.w;
+        float toward = (point.x*b.y + point.y*b.x)*b.w + point.z*b.z;
+        o.position = clip(scene.xy + point.xy, u, float2(0.0, -point.z * b.w * u.scale));
+        o.position.z = 0.45 + toward * 0.055;
+        // Dusk starts on the avenue, then reaches the market and palace windows.
+        float shift = 0.18 + 0.06 * abs(a.x) + 0.05 * (3.6 - a.y);
+        float lights = smoothstep(shift, shift + 0.17, scene.z);
+        float3 day = v[id].paint.xyz;
+        float3 evening = day * float3(0.32,0.46,0.66) + float3(0.012,0.022,0.039);
+        float3 glow = lights * a.w * float3(1.02,0.61,0.22);
+        float3 bounce = float3(0.14,0.065,0.02) * lights * v[id].paint.w * max(0.0, 1.0 - abs(a.x)*0.5);
+        o.color = float4(mix(day, evening, scene.z) + glow + bounce, 1.0);
+        return o;
+    }
+    fragment float4 palaceFragment(ColorOut in [[stage_in]]) { return in.color; }
     static float hash21(float2 p) { p = fract(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
     static float vnoise(float2 p) {
         float2 i = floor(p), f = fract(p), w = f * f * (3.0 - 2.0 * f);

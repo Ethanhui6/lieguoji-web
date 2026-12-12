@@ -207,6 +207,63 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private let coloredPipeline: MTLRenderPipelineState
     private let borderSdfPipeline: MTLRenderPipelineState
     private let gpuLandmarkPipeline: MTLRenderPipelineState
+    private let palaceAssets: PalaceAssets?
+    private var lampFrom: Float = 0
+    private var lampTo: Float = 0
+    private var lampStart: CFTimeInterval = -10
+    private var lampLevel: Float {
+        let x = min(1, max(0, Float(CACurrentMediaTime() - lampStart) / 0.86))
+        return lampFrom + (lampTo - lampFrom) * x * x * (3 - 2 * x)
+    }
+
+    /// Static buffers are shared by the title, game and restored worlds on this device.
+    private struct PalaceAssets {
+        let pipeline: MTLRenderPipelineState
+        let depth: MTLDepthStencilState
+        let far: MTLBuffer
+        let near: MTLBuffer
+
+        init?(device: MTLDevice, pipeline: MTLRenderPipelineState) {
+            let ds = MTLDepthStencilDescriptor()
+            // Land wrote 0. Sea is still clear (1). The closest solid surface wins.
+            ds.depthCompareFunction = .greaterEqual
+            ds.isDepthWriteEnabled = true
+            func mesh(_ detail: Bool) -> MTLBuffer? {
+                let vertices = PalaceMesh.make(detail: detail)
+                return vertices.withUnsafeBytes { bytes -> MTLBuffer? in
+                    guard let p = bytes.baseAddress else { return nil }
+                    return device.makeBuffer(bytes: p, length: bytes.count, options: .storageModeShared)
+                }
+            }
+            guard let depth = device.makeDepthStencilState(descriptor: ds),
+                  let far = mesh(false), let near = mesh(true) else { return nil }
+            self.depth = depth
+            self.pipeline = pipeline
+            self.far = far
+            self.near = near
+        }
+    }
+
+    /// A single sample city. Keep other cultures and modern scenarios on their own emblems.
+    func palaceSite(camera lens: MapCamera, viewport vp: (width: Double, height: Double)) -> SIMD2<Float>? {
+        guard palaceAssets != nil, display.cityIcons, display.tabletop != false,
+              metalLabels?.isModernEra == false, lens.pitch > 0.02, lens.scale > 8 else { return nil }
+        var site: SIMD2<Float>?
+        var best = Double.infinity
+        for n in map.meta.nations where n.culture == "chinese" && map.meta.cities.indices.contains(n.capital) {
+            let city = map.meta.cities[n.capital]
+            let p = lens.toScreen(x: Double(city.x), y: Double(city.y), viewport: vp)
+            let dx = abs(p.x - vp.width * 0.5), dy = abs(p.y - vp.height * 0.5)
+            let pad = 5.8 * lens.scale
+            guard dx < vp.width * 0.5 + pad, dy < vp.height * 0.5 + pad else { continue }
+            let distance = dx*dx + dy*dy
+            if distance < best {
+                site = SIMD2(city.x, city.y)
+                best = distance
+            }
+        }
+        return site
+    }
     private let deskPipeline: MTLRenderPipelineState
     private let mountPipeline: MTLRenderPipelineState
     private let mountTextures: ScrollTextures
@@ -500,6 +557,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let coloredPipeline: MTLRenderPipelineState
         let borderSdfPipeline: MTLRenderPipelineState
         let gpuLandmarkPipeline: MTLRenderPipelineState
+        let palaceAssets: PalaceAssets?
         let deskPipeline: MTLRenderPipelineState
         let mountPipeline: MTLRenderPipelineState
         let mountTextures: ScrollTextures
@@ -748,6 +806,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     coloredPipeline: try pipeline("coloredVertex", "colorFragment", .alpha),
                     borderSdfPipeline: try pipeline("borderSdfVertex", "borderSdfFragment", .alpha),
                     gpuLandmarkPipeline: try pipeline("gpuLandmarkVertex", "gpuLandmarkFragment", .alpha),
+                    palaceAssets: PalaceAssets(device: device, pipeline: try pipeline("palaceVertex", "palaceFragment", .alpha)),
                     deskPipeline: try pipeline("deskVertex", "deskFragment", .none),
                     mountPipeline: try pipeline("mountVertex", "mountFragment", .alpha),
                     mountTextures: ScrollTextures(device: device),
@@ -813,6 +872,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         coloredPipeline = assets.coloredPipeline
         borderSdfPipeline = assets.borderSdfPipeline
         gpuLandmarkPipeline = assets.gpuLandmarkPipeline
+        palaceAssets = assets.palaceAssets
         deskPipeline = assets.deskPipeline
         mountPipeline = assets.mountPipeline
         mountTextures = assets.mountTextures
@@ -1789,6 +1849,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     private(set) var display = DisplaySettings()
     func setDisplay(_ d: DisplaySettings) {
+        if (d.palaceNight ?? false) != (display.palaceNight ?? false) {
+            lampFrom = lampLevel
+            lampTo = d.palaceNight == true ? 1 : 0
+            lampStart = CACurrentMediaTime()
+        }
         let recolour = d.colorDensity != display.colorDensity
         let seaChanged = d.ocean != display.ocean, detailChanged = d.mapDetail != display.mapDetail
         display = d
@@ -2456,7 +2521,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var tweenEase = true
     /// v16.10.0：将高频运动动画（行军/漂移/淡隐/晕染/标签）与低频氛围着色器（天气/战场火花）分离，
     /// 使仅剩纯大气特效时自动降至 15–30Hz，暂停且画面静止时彻底归零 0% GPU 休眠！
-    var isMotionAnimating: Bool { baseBlend.animating || ((wantsLandscape && landscape != nil) != (baseBlend.target == 1)) || chasing || hasActivePathMotions || fading || marchInk.active || washesAnimating || (metalLabels?.isAnimating == true) }
+    var isMotionAnimating: Bool { CACurrentMediaTime() < lampStart + 0.88 || baseBlend.animating || ((wantsLandscape && landscape != nil) != (baseBlend.target == 1)) || chasing || hasActivePathMotions || fading || marchInk.active || washesAnimating || (metalLabels?.isAnimating == true) }
     var isAnimating: Bool { isMotionAnimating || hasActiveGPUFx }
 
     private var cachedPlacedSprites: [(sprite: ArmySprite, x: Float, y: Float)] = []
@@ -3619,6 +3684,22 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // 开卷和常驻地图沿用同一条岸线，不再逐段绘制重叠的方形端帽。
             borderSdf(coastOutlines, alpha: display.borders ? 1 : 1 - ramp(0.68))
             if display.borders { borderSdf(frontierOutlines, alpha: ramp(0.75)) }
+            let palace = stage >= 1 && canDrawLand
+                ? palaceSite(camera: camera, viewport: (vpW, vpH)) : nil
+            metalLabels?.palaceCenter = palace
+            if let site = palace, let assets = palaceAssets {
+                let mesh = camera.scale >= 18 ? assets.near : assets.far
+                let t = min(1, max(0, Float(camera.scale - 8) / 5))
+                var place = SIMD4<Float>(site.x, site.y, lampLevel, 0.26 + 0.74*t*t*(3 - 2*t))
+                encoder.setDepthStencilState(assets.depth)
+                encoder.setRenderPipelineState(assets.pipeline)
+                encoder.setVertexBuffer(mesh, offset: 0, index: 0)
+                encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                encoder.setVertexBytes(&place, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0,
+                                       vertexCount: mesh.length / MemoryLayout<PalaceMesh.Vertex>.stride)
+                if let noDepthState { encoder.setDepthStencilState(noDepthState) }
+            }
             if display.cityIcons {
                 // v19.0.0 统一由 MetalLabelRenderer 高倍缩放绘制精致圆形城标；要塞/港口/圣地/奇观/古迹（v37.0.0 GPU Instanced SDF 单 DrawCall）收紧至战区近景渐现
                 if metalLabels == nil {

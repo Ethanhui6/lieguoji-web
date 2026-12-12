@@ -3,20 +3,24 @@ import SwiftUI
 /// Camera motion itself must not invalidate the main HUD on every frame.
 @MainActor final class MapLensState: ObservableObject {
     @Published private(set) var visible = false
+    @Published private(set) var palace = false
     private var target = false
-    func update(visible: Bool) {
-        guard visible != target else { return }
+    private var showPalace = false
+    func update(visible: Bool, palace: Bool = false) {
+        guard visible != target || palace != showPalace else { return }
         target = visible
+        showPalace = palace
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.visible != self.target else { return }
-            self.visible = self.target
+            guard let self else { return }
+            if self.visible != self.target { self.visible = self.target }
+            if self.palace != self.showPalace { self.palace = self.showPalace }
         }
     }
 }
 
 struct MapLensTools: View {
     @ObservedObject var lens: MapLensState
-    let controller: MapController
+    @ObservedObject var controller: MapController
     var body: some View {
         if lens.visible {
             VStack(spacing: 0) {
@@ -30,6 +34,21 @@ struct MapLensTools: View {
                 }
                 .buttonStyle(.giltSubtle)
                 .accessibilityLabel("地图朝北，保留倍率")
+                if lens.palace && controller.display.cityIcons {
+                    let night = controller.display.palaceNight ?? false
+                    Button {
+                        controller.display.palaceNight = !night
+                    } label: {
+                        VStack(spacing: 2) {
+                            Text(night ? "日景" : "夜景").font(Theme.caption)
+                            Text("预览").font(Theme.caption).foregroundStyle(Theme.gold)
+                        }
+                        .frame(minWidth: 44, minHeight: 48)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltSubtle)
+                    .accessibilityLabel(night ? "都城日景预览" : "都城夜景预览")
+                }
             }
             .foregroundStyle(Theme.ink)
             .background(Theme.cloudGlass, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))

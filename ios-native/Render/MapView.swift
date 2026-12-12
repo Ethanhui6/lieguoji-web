@@ -408,6 +408,7 @@ struct DisplaySettings: Codable, Equatable {
     /// 政区底图与界面主题、海色及专题图分开保存。旧设置缺省保持彩色势力。
     var landscapeBase: Bool? = nil
     var tabletop: Bool? = nil
+    var palaceNight: Bool? = nil
     /// Sea routes between harbours. Default on.
     var seaRoutes = true
     /// Scroll-edge darkening. Default on (IsEnableDarkBorder).
@@ -1758,7 +1759,8 @@ struct MapView: UIViewRepresentable {
             c.scale = min(b.upperBound, max(b.lowerBound, c.scale))
             let clamped = c.clamped(map: mapSize, viewport: vp, margin: scrollEdgeMargin)
             renderer.camera = clamped
-            controller.lens.update(visible: clamped.pitch > 0.005 || abs(clamped.heading) > 0.001)
+            controller.lens.update(visible: clamped.pitch > 0.005 || abs(clamped.heading) > 0.001,
+                                   palace: renderer.palaceSite(camera: clamped, viewport: vp) != nil)
             if mapFrozenForSheet {
                 pendingFlushAfterSheet = true
                 return

@@ -289,6 +289,9 @@ final class MetalLabelRenderer {
         let density: MapLODLayout.LegendDensity
         let lod: MapLODLayout.ZoomLOD
     }
+    var palaceCenter: SIMD2<Float>? {
+        didSet { if oldValue != palaceCenter { cityFrame = nil } }
+    }
     private var cityFrame: CityFrame?
     private var cityVertexCount = 0
     private var cityNeedsFrame = false
@@ -1443,8 +1446,9 @@ final class MetalLabelRenderer {
             if !isSel && (sx < -24 || sx > vpW + 24 || sy < -24 || sy > vpH + 24) { continue }
 
             let emFade = MapLODLayout.cityEmblemAlpha(tier: c.tier, scale: scale, selected: isSel)
-            let emblemR = MapLODLayout.adaptiveEmblemRadiusPx(tier: c.tier, scale: scale, iconScale: iconScale)
-            if showIcons && emFade > 0.02 {
+            let hasPalace = palaceCenter == SIMD2(c.x, c.y)
+            let emblemR = hasPalace ? scale * 4.6 : MapLODLayout.adaptiveEmblemRadiusPx(tier: c.tier, scale: scale, iconScale: iconScale)
+            if showIcons && emFade > 0.02 && !hasPalace {
                 // 全剧本统一圆点微章（6=统一都城星环, 7=统一州治双环圆点, 5=郡县微点）
                 let emMode: Float = (c.tier == .capital) ? 6.0 : (c.tier == .provinceSeat ? 7.0 : 5.0)
                 emitCityEmblem(worldX: c.x, worldY: c.y, radiusPx: emblemR, mode: emMode, alpha: emFade * revealAlpha)

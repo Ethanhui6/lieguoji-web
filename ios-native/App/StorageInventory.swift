@@ -61,14 +61,58 @@ enum StorageInventory {
         var reclaimable: Int64 { removable ? exclusive : 0 }
     }
 
+    /// 只记录上次完整扫描的七类空间和时间，不保存文件名、路径或用户内容。
+    struct Footprint: Codable, Sendable {
+        let date: Date
+        let bytes: [String: Int64]
+
+        func changes(since old: Footprint) -> [Change] {
+            guard date >= old.date, Section.allCases.allSatisfy({ section in
+                (old.bytes[section.rawValue] ?? -1) >= 0 && (bytes[section.rawValue] ?? -1) >= 0
+            }) else { return [] }
+            return Section.allCases.compactMap { section -> Change? in
+                guard let value = bytes[section.rawValue], let previous = old.bytes[section.rawValue],
+                      value != previous else { return nil }
+                return Change(section: section, delta: value - previous)
+            }.sorted { a, b in
+                abs(a.delta) == abs(b.delta) ? a.id < b.id : abs(a.delta) > abs(b.delta)
+            }
+        }
+    }
+
+    struct Change: Identifiable, Sendable {
+        let section: Section
+        let delta: Int64
+        var id: String { section.id }
+    }
+
     struct Snapshot: Sendable {
-        var entries: [Entry] = []
+        private(set) var entries: [Entry] = []
+        private(set) var total: Int64 = 0
+        private(set) var removable: Int64 = 0
+        private var allocated = [Section: Int64]()
         var warnings: [String] = []
         var available: Int64?
-        var total: Int64 { entries.reduce(0) { $0 + $1.bytes } }
-        var removable: Int64 { entries.reduce(0) { $0 + $1.reclaimable } }
-        func size(_ section: Section) -> Int64 {
-            entries.reduce(0) { $0 + ($1.section == section ? $1.bytes : 0) }
+
+        init(available: Int64? = nil) { self.available = available }
+
+        fileprivate mutating func index(_ sorted: [Entry]) {
+            entries = sorted
+            total = 0
+            removable = 0
+            allocated.removeAll(keepingCapacity: true)
+            for item in sorted {
+                total += item.bytes
+                removable += item.reclaimable
+                allocated[item.section, default: 0] += item.bytes
+            }
+        }
+
+        func size(_ section: Section) -> Int64 { allocated[section] ?? 0 }
+
+        func footprint(at date: Date = Date()) -> Footprint? {
+            guard warnings.isEmpty else { return nil }
+            return Footprint(date: date, bytes: Dictionary(uniqueKeysWithValues: Section.allCases.map { ($0.rawValue, size($0)) }))
         }
     }
 
@@ -207,7 +251,8 @@ enum StorageInventory {
         var staticIDs: [String: String] = [:]
         let saves = "文档/列国纪/"
         let workshop = saves + "工坊舆图/"
-        let linked = Dictionary(grouping: all, by: \.identity)
+        var links = [String: Int]()
+        for file in all { links[file.identity, default: 0] += 1 }
         var visited = Set<String>()
         var groupedLinks = Set<String>()
         for file in all.sorted(by: { $0.path < $1.path }) {
@@ -255,7 +300,7 @@ enum StorageInventory {
             } else if path.hasPrefix("缓存/") {
                 let kind = file.url.deletingLastPathComponent().lastPathComponent
                 let label = kind == "ScenarioSnapshots" ? "剧本快照" : (kind == "ScenarioThumbs" ? "剧本缩略图" : "事件插图")
-                let canRemove = (linked[file.identity]?.count == 1) && validCache(file, root: roots.caches)
+                let canRemove = (links[file.identity] == 1) && validCache(file, root: roots.caches)
                 entry = Entry(id: path, section: .cache, name: label + " " + stem,
                               note: canRemove ? "可重建，允许单独移除" : "文件状态或来源未确认，已保护")
                 entry.removable = canRemove
@@ -277,7 +322,8 @@ enum StorageInventory {
                     entry = Entry(id: "hot:" + folder, section: .hot, name: folder, note: "已下载资源或管理记录，保留原件")
                 }
             }
-            if var previous = items[entry.id] {
+            // 先取走分组，避免大资源包每加入一个文件都复制已积累的整个数组。
+            if var previous = items.removeValue(forKey: entry.id) {
                 if name.hasSuffix(".lgj") || (path.hasPrefix(workshop) && name.hasSuffix(".json")) {
                     if entry.name != stem { previous.name = entry.name }
                     previous.note = entry.note
@@ -285,7 +331,7 @@ enum StorageInventory {
                 }
                 entry = previous
             }
-            if file.links > 1 || (linked[file.identity]?.count ?? 0) > 1 {
+            if file.links > 1 || (links[file.identity] ?? 0) > 1 {
                 if groupedLinks.insert(entry.id + "\u{0}" + file.identity).inserted { entry.shared += file.allocated }
                 entry.removable = false
             }
@@ -307,9 +353,9 @@ enum StorageInventory {
         for (key, refs) in staticRefs where !knownStaticIDs.contains(key) {
             snapshot.warnings.append("\(refs.joined(separator: "、")) 依赖的地形 \(key.prefix(10)) 未找到")
         }
-        snapshot.entries = items.values.sorted { a, b in
+        snapshot.index(items.values.sorted { a, b in
             a.bytes == b.bytes ? a.id < b.id : a.bytes > b.bytes
-        }
+        })
         return snapshot
     }
 

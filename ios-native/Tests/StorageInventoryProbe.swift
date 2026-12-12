@@ -50,9 +50,32 @@ import Foundation
         let clean=StorageInventory.removeCache(test,roots:roots)
         precondition(!fm.fileExists(atPath:test.files[0].url.path))
         precondition(fm.fileExists(atPath:geo.path))
+        let at=Date(timeIntervalSince1970: 1_000_000)
+        let before=log.footprint(at: at)!
+        let encoded=try JSONEncoder().encode(before)
+        let decoded=try JSONDecoder().decode(StorageInventory.Footprint.self,from:encoded)
+        precondition(decoded.bytes.count == 7 && encoded.count < 1024 && !String(decoding: encoded, as: UTF8.self).contains("春秋"))
+        precondition(log.total == log.entries.reduce(0) { $0 + $1.bytes })
+        precondition(log.removable == log.entries.reduce(0) { $0 + $1.reclaimable })
+        for section in StorageInventory.Section.allCases {
+            precondition(log.size(section) == log.entries.filter { $0.section == section }.reduce(0) { $0 + $1.bytes })
+        }
+        try put(cache,"Updates/lieguoji-39.7.2-b371.ipa.part",Data(repeating:44,count:262144))
+        for i in 0..<128 { try put(hot,"Audio/track\(i).dat",Data(repeating:1,count:512)) }
+        let expanded = StorageInventory.scan(roots)
+        precondition(expanded.entries.first { $0.id == "hot:Audio" }?.files.count == 128)
+        let next=expanded.footprint(at:at.addingTimeInterval(2))!
+        let changes=next.changes(since:decoded)
+        precondition(changes.contains { $0.section == .updates && $0.delta > 0 })
+        precondition(changes.contains { $0.section == .cache && $0.delta < 0 })
+        precondition(changes.contains { $0.section == .hot && $0.delta > 0 })
+        precondition(changes.reduce(0) { $0 + $1.delta } == expanded.total - log.total)
+        precondition(before.changes(since: next).isEmpty && next.changes(since: next).isEmpty)
+        print("PASS 7 categories, bounded footprint, 128 shared assets, growth, shrink, clock rollback")
         let missing=try put(docs,"列国纪/卷宗/aa.lgj",hdr)
         try fm.removeItem(at:geo)
         precondition(!StorageInventory.scan(roots).warnings.isEmpty)
+        precondition(StorageInventory.scan(roots).footprint() == nil)
         precondition(fm.fileExists(atPath:missing.path))
         print("PASS")
     }

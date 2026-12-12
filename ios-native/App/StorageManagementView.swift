@@ -8,6 +8,10 @@ struct StorageManagementView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var section: StorageInventory.Section = .saves
     @State private var snapshot = StorageInventory.Snapshot()
+    @AppStorage("storage.lastCompleteScan.v1") private var lastScan = Data()
+    @State private var comparisonDate: Date?
+    @State private var changes = [StorageInventory.Change]()
+    @State private var showAllChanges = false
     @State private var selected: StorageInventory.Entry?
     @State private var confirming = false
     @State private var busy = true
@@ -51,6 +55,7 @@ struct StorageManagementView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 overview
+                if !busy { growth }
                 categories
                 if !notice.isEmpty {
                     Text(notice).font(Theme.label).foregroundStyle(Theme.jade)
@@ -147,28 +152,80 @@ struct StorageManagementView: View {
         }
     }
 
-    private var categories: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(StorageInventory.Section.allCases) { option in
+    @ViewBuilder private var growth: some View {
+        if !snapshot.warnings.isEmpty {
+            Text("本次有项目需复核，未覆盖上次完整记录。").font(Theme.caption).foregroundStyle(Theme.ink2)
+        } else if let comparisonDate {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("对比 \(comparisonDate.formatted(date: .abbreviated, time: .shortened))")
+                    .font(Theme.caption).foregroundStyle(Theme.ink2)
+                if changes.isEmpty {
+                    Text("各类占用没有变化").font(Theme.label).foregroundStyle(Theme.ink2)
+                }
+                let peak = Double(abs(changes.first?.delta ?? 1))
+                ForEach(changes.prefix(showAllChanges ? changes.count : 2)) { change in
+                    let added = change.delta > 0
+                    let tint = added ? Theme.goldDeep : Theme.tealInk
+                    let delta = StorageInventory.format(abs(change.delta))
                     Button {
-                        section = option
+                        section = change.section
                         query = ""
                     } label: {
-                        VStack(spacing: 3) {
-                            Text(option.rawValue).font(Theme.label)
-                            Text(busy ? "…" : StorageInventory.format(snapshot.size(option)))
-                                .font(Theme.caption).monospacedDigit()
+                        HStack(spacing: 12) {
+                            Text(change.section.rawValue).font(Theme.body).foregroundStyle(Theme.ink)
+                            InkBar(fraction: Double(abs(change.delta)) / peak, color: tint, height: 4)
+                            Text((added ? "+" : "−") + delta).font(Theme.label).foregroundStyle(tint)
+                                .lineLimit(1).fixedSize()
+                            PhosphorIcon(glyph: .chevronRight, size: 12, weight: .light).foregroundStyle(Theme.ink2)
                         }
-                        .foregroundStyle(option == section ? GiltTokens.Palette.tealInk : Theme.ink2)
-                        .frame(minWidth: 66, minHeight: 48)
-                        .padding(.horizontal, 5)
-                        .background(option == section ? GiltTokens.Palette.tealWash : Theme.paperLight,
-                                    in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                        .frame(minHeight: 44).contentShape(Rectangle())
                     }
-                    .buttonStyle(.giltStandard)
-                    .accessibilityAddTraits(option == section ? .isSelected : [])
+                    .buttonStyle(.giltRow)
+                    .accessibilityLabel("\(change.section.rawValue)占用\(added ? "增加" : "减少")\(delta)，查看文件")
                 }
+                if changes.count > 2 {
+                    Button {
+                        withAnimation(reduceMotion ? nil : GiltMotion.segmentSlide) { showAllChanges.toggle() }
+                    } label: {
+                        Text(showAllChanges ? "收起" : "查看全部 \(changes.count) 项变化")
+                            .font(Theme.label).foregroundStyle(Theme.tealInk).frame(minHeight: 44)
+                    }.buttonStyle(.giltSubtle)
+                }
+            }
+        } else {
+            Text("本次已记录各类占用，下次完整扫描时可查看增减。")
+                .font(Theme.caption).foregroundStyle(Theme.ink2)
+        }
+    }
+
+    private var categories: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(StorageInventory.Section.allCases) { option in
+                        Button {
+                            section = option
+                            query = ""
+                        } label: {
+                            VStack(spacing: 3) {
+                                Text(option.rawValue).font(Theme.label)
+                                Text(busy ? "…" : StorageInventory.format(snapshot.size(option)))
+                                    .font(Theme.caption).monospacedDigit()
+                            }
+                            .foregroundStyle(option == section ? GiltTokens.Palette.tealInk : Theme.ink2)
+                            .frame(minWidth: 66, minHeight: 48)
+                            .padding(.horizontal, 5)
+                            .background(option == section ? GiltTokens.Palette.tealWash : Theme.paperLight,
+                                        in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                        }
+                        .buttonStyle(.giltStandard)
+                        .accessibilityAddTraits(option == section ? .isSelected : [])
+                        .id(option)
+                    }
+                }
+            }
+            .onChange(of: section) { _, next in
+                withAnimation(reduceMotion ? nil : GiltMotion.segmentSlide) { proxy.scrollTo(next, anchor: .center) }
             }
         }
     }
@@ -329,8 +386,22 @@ struct StorageManagementView: View {
         let job = Task.detached(priority: .utility) { StorageInventory.scan(roots) }
         let next = await withTaskCancellationHandler(operation: { await job.value }, onCancel: { job.cancel() })
         guard !Task.isCancelled else { return }
-        snapshot = next
+        apply(next)
         busy = false
+    }
+
+    private func apply(_ next: StorageInventory.Snapshot) {
+        snapshot = next
+        changes = []
+        comparisonDate = nil
+        showAllChanges = false
+        guard let current = next.footprint() else { return }
+        if let previous = try? JSONDecoder().decode(StorageInventory.Footprint.self, from: lastScan),
+           previous.date <= current.date, StorageInventory.Section.allCases.allSatisfy({ (previous.bytes[$0.rawValue] ?? -1) >= 0 }) {
+            comparisonDate = previous.date
+            changes = current.changes(since: previous)
+        }
+        if let encoded = try? JSONEncoder().encode(current) { lastScan = encoded }
     }
 
     private func remove(_ item: StorageInventory.Entry) {
@@ -338,7 +409,7 @@ struct StorageManagementView: View {
         removing = true
         Task {
             let result = await Task.detached(priority: .utility) { StorageInventory.removeCache(item, roots: roots) }.value
-            snapshot = result.snapshot
+            apply(result.snapshot)
             notice = result.message
             removing = false
             select(nil)

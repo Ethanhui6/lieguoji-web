@@ -69,13 +69,16 @@ struct IPAStorageControls: View {
             if !Task.isCancelled { entries = rows }
         }
         .onReceive(NotificationCenter.default.publisher(for: .ipaStorageChanged)) { _ in revision &+= 1 }
-        .onChange(of: platform.downloadingIPA) { _, _ in revision &+= 1 }
+        .onChange(of: platform.downloadingIPA) { _, active in
+            revision &+= 1
+            if !active { onChanged() }
+        }
         .sheet(item: $sharing) { item in IPAActivitySheet(url: item.url) }
         .alert("删除这份下载？", isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } }), presenting: selection) { item in
             Button("保留", role: .cancel) {}
             Button("确认删除", role: .destructive) {
                 do {
-                    guard !inUse, let current = IPAStore.list().first(where: { $0.id == item.id }),
+                    guard !inUse, let current = IPAStore.entry(at: item.url),
                           current.modified == item.modified, current.bytes == item.bytes else { throw CocoaError(.fileWriteNoPermission) }
                     try IPAStore.discard(item.url)
                     notice = "已删除 \(size(item))，存档和作品均保留。"
@@ -103,7 +106,7 @@ struct IPAStorageControls: View {
         Task {
             let actual = await Task.detached(priority: .userInitiated) { OnlinePlatform.sha256OfFile(at: e.url) }.value
             checking = false
-            guard !inUse, actual == expected, let current = IPAStore.list().first(where: { $0.id == e.id }),
+            guard !inUse, actual == expected, let current = IPAStore.entry(at: e.url),
                   current.bytes == e.bytes, current.modified == e.modified else {
                 notice = "安装包已变动、正在使用或校验不通过，请回更新中心复核。"
                 return

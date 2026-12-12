@@ -71,23 +71,29 @@ enum IPAStore {
         item.share = completed ? "已交给分享菜单，尚未确认安装" : "分享未完成，可重试"
         try? JSONEncoder().encode(item).write(to: url.appendingPathExtension("receipt"), options: .atomic)
     }
+    /// 确认和回收时只复核目标与它的附属文件，避免每个候选都把目录重扫一遍。
+    static func entry(at url: URL, in root: URL = directory) -> Entry? {
+        guard safe(root), url.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path else { return nil }
+        return inspectEntry(url)
+    }
+    private static func inspectEntry(_ url: URL) -> Entry? {
+        guard let (version, build, partial) = identity(url.lastPathComponent),
+              let attributes = regular(url), let size = attributes[.size] as? NSNumber,
+              var date = attributes[.modificationDate] as? Date else { return nil }
+        let group = [url] + sidecars(url, partial: partial)
+        var allocated: Int64 = 0
+        for file in group {
+            guard let a = regular(file) else { continue }
+            let actual = try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey])
+            allocated += Int64(actual?.totalFileAllocatedSize ?? actual?.fileAllocatedSize ?? (a[.size] as? NSNumber)?.intValue ?? 0)
+            if partial, let t = a[.modificationDate] as? Date { date = max(date, t) }
+        }
+        return Entry(url: url, build: build, version: version, partial: partial, bytes: size.int64Value,
+                     allocated: allocated, modified: date, receipt: partial ? nil : readReceipt(url))
+    }
     static func list(in root: URL = directory) -> [Entry] {
         guard safe(root), let files = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return [] }
-        return files.compactMap { url -> Entry? in
-            guard let (version, build, partial) = identity(url.lastPathComponent),
-                  let attributes = regular(url), let size = attributes[.size] as? NSNumber,
-                  var date = attributes[.modificationDate] as? Date else { return nil }
-            let group = [url] + sidecars(url, partial: partial)
-            var allocated: Int64 = 0
-            for file in group {
-                guard let a = regular(file) else { continue }
-                let actual = try? file.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey])
-                allocated += Int64(actual?.totalFileAllocatedSize ?? actual?.fileAllocatedSize ?? (a[.size] as? NSNumber)?.intValue ?? 0)
-                if partial, let t = a[.modificationDate] as? Date { date = max(date, t) }
-            }
-            return Entry(url: url, build: build, version: version, partial: partial, bytes: size.int64Value,
-                         allocated: allocated, modified: date, receipt: partial ? nil : readReceipt(url))
-        }.sorted { $0.id < $1.id }
+        return files.compactMap(inspectEntry).sorted { $0.id < $1.id }
     }
     static func eligible(_ e: Entry, build: Int, now: Date, busy: Bool, sharing: URL?) -> Bool {
         guard build > 0, !busy, sharing == nil else { return false }
@@ -98,7 +104,7 @@ enum IPAStore {
         let url = entry.url
         guard safe(root), identity(url.lastPathComponent) != nil,
               url.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path,
-              let current = list(in: root).first(where: { $0.id == entry.id }),
+              let current = inspectEntry(url), current.partial == entry.partial, current.id == entry.id,
               current.modified == entry.modified, current.bytes == entry.bytes else { throw CocoaError(.fileWriteNoPermission) }
         let sides = sidecars(url, partial: entry.partial)
         let fm = FileManager.default
@@ -113,7 +119,7 @@ enum IPAStore {
     @MainActor static func discard(_ url: URL) throws {
         let p = OnlinePlatform.shared
         guard !p.downloadingIPA, sharedURL == nil, p.downloadedIPAURL == nil,
-              let e = list().first(where: { $0.url == url }) else { throw CocoaError(.fileWriteNoPermission) }
+              let e = entry(at: url) else { throw CocoaError(.fileWriteNoPermission) }
         try remove(e, in: directory)
         NotificationCenter.default.post(name: .ipaStorageChanged, object: nil)
     }

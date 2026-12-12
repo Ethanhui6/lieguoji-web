@@ -1903,15 +1903,20 @@ import LieguojiCore
         await generate(nw)
     }
 
-    /// 布局完成后还需等本世界首帧提交。无 drawable 或切到后台时允许超时退出。
+    /// Real devices wait for presentation. Never block the render thread or wait indefinitely
+    /// when the scene has been backgrounded and the drawable is discarded.
     private func waitForMapMount(after token: Int) async {
         let expected = controller.activeWorldID
-        // 同一世界沿用已显示的建图预览时无需等待第二次挂载。
-        if controller.mapMountToken == token, controller.submittedWorldID == expected { return }
         let deadline = CACurrentMediaTime() + 1.25
-        while controller.activeWorldID == expected, !Task.isCancelled, CACurrentMediaTime() < deadline {
-            if controller.mapMountToken != token && controller.submittedWorldID == expected { return }
-            try? await Task.sleep(nanoseconds: 16_000_000)
+        let reusingPreview = controller.mapMountToken == token && controller.submittedWorldID == expected
+        while controller.activeWorldID == expected && !Task.isCancelled {
+            let now = CACurrentMediaTime()
+            if now >= deadline { return }
+            if reusingPreview || controller.mapMountToken != token {
+                if controller.openingFrame?.id == expected { return }
+                if controller.submittedWorldID == expected, let t = controller.firstSubmitAt, now - t >= 0.22 { return }
+            }
+            try? await Task.sleep(nanoseconds: 8_000_000)
         }
     }
 

@@ -212,7 +212,11 @@ enum ShotTour {
             await wait(0.10)
             reached = model.controller.cameraScale?() ?? (scale: 0, fit: 0)
         }
+        let frame = model.controller.openingFrame
+        let arrival = frame.map { $0.presented ? "presented" : "gpu-completed" } ?? "timeout"
+        let latency = max(0, ((frame?.timestamp ?? 0) - (model.controller.firstSubmitAt ?? 0)) * 1000)
         let unrolled: [String: Any] = ["version": 1, "scale": reached.scale, "fit": reached.fit,
+                                       "openingEvidence": arrival, "submitToCallbackMs": latency,
                                        "seconds": -unrollStart.timeIntervalSinceNow,
                                        "passed": reached.fit > 0 && reached.scale <= reached.fit * 1.02]
         if let data = try? JSONSerialization.data(withJSONObject: unrolled, options: .sortedKeys) {

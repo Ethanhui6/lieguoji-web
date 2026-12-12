@@ -349,6 +349,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private(set) var viewKey = ""
     var camera: MapCamera
     var onDraw: ((CFTimeInterval) -> Void)?
+    // The simulator reports command completion. A device confirms actual drawable presentation.
+    var onOpeningFrame: ((CFTimeInterval, Bool) -> Void)?
     private(set) var mode: MapMode = .political
     private(set) var highlight: Int?
     /// 四时节气相位（0..1，负数表示未启用）；在 CPU 预算出 RGB 系数传入 Uniform，片元零三角函数运算。
@@ -911,6 +913,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         released = true
         _ = workRevision.replaceMap()
         onDraw = nil
+        onOpeningFrame = nil
         onOutlines = nil
         releaseHeavyTransientResources()
         base = nil
@@ -2922,6 +2925,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         return (SIMD4(lt.x, lt.y, lt.z, 1), SIMD4(st.x, st.y, st.z, 1), SIMD4(nW, nSp, nSu, nA))
     }
 
+    private func finishOpening(at time: CFTimeInterval, presented: Bool) {
+        guard let ready = onOpeningFrame else { return }
+        onOpeningFrame = nil
+        ready(time, presented)
+    }
+
     func draw(in view: MTKView) {
         let tDrawStart = CACurrentMediaTime()
         defer { PerfLog.stages.record(.draw, ms: (CACurrentMediaTime() - tDrawStart) * 1000) }
@@ -3444,7 +3453,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         // 7. 边框全部位于画心之外，画心铺满时跳过。
         encoder.setScissorRect(fullScissor)
         if deskVisible && (display.scrollMount ?? display.darkEdges) {
-            colored(scrollFrameMesh, alpha: 1)
+            // A fixed world-width trim becomes a heavy band at close zoom. Thin it optically
+            // without rebuilding geometry or ever covering the map itself.
+            let strength = min(1, max(0.42, 1.25 / max(0.1, Float(camera.scale))))
+            colored(scrollFrameMesh, alpha: strength)
         }
 
         encoder.endEncoding()
@@ -3480,6 +3492,21 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             drawable.addPresentedHandler { presented in
                 let time = presented.presentedTime
                 if time > 0 { PerfLog.stages.record(.gestureToPresent, ms: (time - sample) * 1000) }
+            }
+            #endif
+        }
+        if onOpeningFrame != nil {
+            #if targetEnvironment(simulator)
+            buffer.addCompletedHandler { [weak self] command in
+                guard command.status == .completed else { return }
+                let time = CACurrentMediaTime()
+                DispatchQueue.main.async { [weak self] in self?.finishOpening(at: time, presented: false) }
+            }
+            #else
+            drawable.addPresentedHandler { [weak self] target in
+                let time = target.presentedTime
+                guard time.isFinite, time > 0 else { return }
+                DispatchQueue.main.async { [weak self] in self?.finishOpening(at: time, presented: true) }
             }
             #endif
         }

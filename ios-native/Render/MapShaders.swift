@@ -293,6 +293,13 @@ extension MapRenderer {
         float2 c = (in.uv - float2(0.46, 0.42)) * float2(1.14, 1.0);
         float3 rgb = mix(float3(0.185, 0.249, 0.238), float3(0.095, 0.144, 0.145),
                          smoothstep(0.02, 0.70, dot(c, c)));
+        // Screen-space penumbra remains thin when zooming. The map is drawn over this backdrop.
+        float2 p = float2(in.screenPx.x, u.viewport.y - in.screenPx.y);
+        float2 origin = u.viewport * 0.5 - u.center * u.scale;
+        float2 farSide = origin + float2(u.mapWidth, u.mapHeight) * u.scale;
+        float2 edge = max(max(origin - p, p - farSide), 0.0);
+        float separation = smoothstep(0.0, 1.0, dot(edge, edge) / 324.0);
+        rgb *= mix(0.78, 1.0, separation);
         return float4(rgb, 1.0);
     }
 

@@ -19,6 +19,8 @@ import LieguojiCore
     func prepareForWorldSwitch(to nextWorldID: UUID) {
         activeWorldID = nextWorldID
         submittedWorldID = nil
+        firstSubmitAt = nil
+        openingFrame = nil
         endReveal()
         syncScheduled = false
         onReleaseMap?()
@@ -325,6 +327,8 @@ import LieguojiCore
     private(set) var revealClockSerial = 0
     var mapMountToken = 0
     var submittedWorldID: UUID?
+    var firstSubmitAt: CFTimeInterval?
+    var openingFrame: (id: UUID, timestamp: CFTimeInterval, presented: Bool)?
     var onMapMounted: (() -> Void)?
     var onRevealClock: (() -> Void)?
     var onSkipReveal: (() -> Void)?
@@ -1191,6 +1195,11 @@ struct MapView: UIViewRepresentable {
             renderer?.setReveal(initialReveal)
             mtkView.delegate = renderer
             renderer?.onDraw = { [weak self] t in self?.frameDrawn(t) }
+            renderer?.onOpeningFrame = { [weak self] timestamp, presented in
+                guard let self, self.controller.activeWorldID == self.worldID,
+                      self.controller.openingFrame == nil else { return }
+                self.controller.openingFrame = (self.worldID, timestamp, presented)
+            }
             renderer?.onOutlines = { [weak self] in
                 guard let self, self.worldID == self.controller.activeWorldID else { return }
                 if self.mapFrozenForSheet {
@@ -3004,7 +3013,10 @@ struct MapView: UIViewRepresentable {
         private func frameDrawn(_ t: CFTimeInterval) {
             // onDraw 在提交 Metal 命令后回调。旧地图延迟回调不得解锁新地图。
             guard worldID == controller.activeWorldID else { return }
-            if controller.submittedWorldID != worldID { controller.submittedWorldID = worldID }
+            if controller.submittedWorldID != worldID {
+                controller.submittedWorldID = worldID
+                controller.firstSubmitAt = t
+            }
             if lastFrame > 0, t - lastFrame < 0.25 { stats.record(seconds: t - lastFrame) }
             lastFrame = t
             if !metrics.isHidden, t - lastReport > 0.5 {

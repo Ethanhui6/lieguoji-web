@@ -1162,6 +1162,15 @@ extension NativeEngine {
             } else if hasDoctrinesOrScenario {
                 x.tacticTag = doctrineTagByNation[nid] ?? MilitaryDoctrines.doctrine(r, nationId: nid).shortTag
             }
+            if !slim && !moving && !isManual && statusStr != "fighting" && statusStr != "retreating",
+               ["no-route", "waiting", "staging", "guarding"].contains(orderDec),
+               let next = autoRow.nextTick.safeOptionalInt, next > r.clock.tick.asInt {
+                let reason = routeNote ?? autoRow.optFieldString("reason") ?? ""
+                if !reason.isEmpty {
+                    let days = (next - r.clock.tick.asInt + 119) / 120
+                    routeNote = reason + (days <= 1 ? " · 一日内复查" : " · \(days) 日内复查")
+                }
+            }
             x.routeNote = routeNote
             // ETA is not the reason for an order. Never propagate stale "no route"
             // while a live convergence or a new target is taking the unit elsewhere.

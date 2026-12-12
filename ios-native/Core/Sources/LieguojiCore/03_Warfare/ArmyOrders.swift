@@ -617,6 +617,15 @@ public enum ArmyOrders {
             case .halt:
                 UnifiedMilitaryDirector.clearCommitment(r, armyId: id)
             case .move(let targetIdx, let isRetreat):
+                if r.regimes.enabled.isTruthy {
+                    let row = r.armyAutonomy.armies[id]
+                    if isRetreat {
+                        MarchProgress.forgetOrders(row)
+                    } else if !row.isNull, let soa, let ni = soa.nationIndex[a.fieldString("nationId")], soa.hasAnyWar[ni] != 0,
+                              MarchProgress.observe(row, key: "orderTrail", value: targetIdx, day: dayNow) {
+                        row.loopUntil = .int(dayNow + 4)
+                    }
+                }
                 if status == "moving" {
                     UnifiedMilitaryDirector.recordCommitment(
                         r,
@@ -651,6 +660,8 @@ public enum ArmyOrders {
     /// playerTakeover: the army leaves autonomy; an expedition it carried is released.
     static func takeover(_ r: JS, _ id: String) {
         cancelHomeWait(r, id)
+        MarchProgress.forgetOrders(r.armyAutonomy.armies[id])
+        if !r.regimes.watchdog.units.isNull { r.regimes.watchdog.units.delete("a:" + id) }
         MotionSmoothingV178.cancelConvergence(r, donorId: id)
         UnifiedMilitaryDirector.clearCommitment(r, armyId: id)
         let s = r.voyages
@@ -1330,7 +1341,7 @@ public enum ArmyOrders {
                 }
             }
         }
-        for id in ids {
+        dispatch: for id in ids {
             guard let a = armyById[id] else { continue }
             let row = state.armies[id], nation = a.fieldString("nationId")
             let nationIdx = soaNationIdx[nation] ?? -1
@@ -1355,8 +1366,14 @@ public enum ArmyOrders {
             
             guard let here = spaceById[id] else { row.garrisonId = .null; note("lost", "部队已失去战斗力，保留既有军令历史。", clear: true); continue }
             let hereProvIdx: Int = (here.cell >= 0 && here.cell < gProvs.count) ? Int(gProvs[here.cell]) : -1
-            func halt() { if reason(r, id, .halt, space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) == nil { issue(r, id, .halt, space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) } }
+            // A refused order must not change the displayed goal, troop budget or campaign.
+            func halt() -> Bool {
+                let accepted = issue(r, id, .halt, space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx)
+                if !accepted { row.nextTick = JS(tick + nationRetry) }
+                return accepted
+            }
             if manual.contains(id) { row.garrisonId = .null; note("manual", "玩家已接管，自主指挥保留其军令。", clear: true); continue }
+            if en.isEmpty && r.regimes.enabled.isTruthy { MarchProgress.forgetOrders(row) }
             // v39.1.9：保护正在执行「行军汇合合编」的小部队，绝不被常规 AI 60 tick 后覆盖目标导致港口反复折返抽动！
             if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy && !r.regimes.mergingInto.isNull,
                let anchorId = r.regimes.mergingInto[id].optionalString, !anchorId.isEmpty {
@@ -1487,7 +1504,7 @@ public enum ArmyOrders {
                         var fled = false
                         for q in homes {
                             if reason(r, id, .move(province: q, retreat: true), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) != nil { continue }
-                            issue(r, id, .move(province: q, retreat: true), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx)
+                            guard issue(r, id, .move(province: q, retreat: true), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) else { row.nextTick = JS(tick + nationRetry); continue dispatch }
                             row.targetId = provinceList[q].id.clone(); row.campaignId = .null; row.issuedTick = JS(tick)
                             row.pledge = .null; row.pledgeTick = .null
                             note("returning", outmatched ? "敌众我寡，退回本国整顿后再战。" : "兵疲粮尽，退回本国休整补给。")
@@ -1498,31 +1515,43 @@ public enum ArmyOrders {
                     }
                 }
             }
-            // Army.Attacking, app-rule worlds. SIMPLIFIED_: a land battle is a living enemy army in
-            // this province. Halt is refused by the shared command check while that enemy stands here,
-            // so the stop is written on the travel record.
-            if originalTargets, aStatus != "retreating", hereProvIdx >= 0 && hereProvIdx < pCount,
-               hereProvIdx != targetIdx, let foe = enemyAtIdx(hereProvIdx) {
-                // Close on the battle: march on this province's city, where the enemy is met within the
-                // engagement distance (a halt in place left two armies facing each other across a
-                // large province without ever fighting).
-                if !isHeld, aStatus != "fighting", reason(r, id, .move(province: hereProvIdx, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) == nil {
-                    issue(r, id, .move(province: hereProvIdx, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx)
-                }
-                row.targetId = provinceList[hereProvIdx].id.clone()
-                row.campaignId = JS(en.first { $0.nation == foe }?.campaign ?? -1)
-                row.issuedTick = JS(tick)
-                note("attacking", "当前省有敌军，向本省城池进军迎敌。")
+            if isHeld || aStatus == "fighting" || !r.reorganization.active[id].isNull {
+                if originalTargets { MarchProgress.forgetOrders(row) }
+                note("busy", "正在实际交锋或整编，保留当前任务。"); continue
+            }
+            let ongoing = here.travel.fieldString("status") == "moving"
+            // A short loop retains only a real, still contested route. Movement continues.
+            // Disengagement, lost access, the capital and an actual encounter take precedence.
+            if originalTargets, ongoing, aStatus != "retreating", let until = row.loopUntil.safeOptionalInt,
+               until > r.world.day.asInt, let destination = targetIdx, let city = g.targetCell(province: destination),
+               bridge.travel(here.travel).nodes.last == city,
+               let owner = controller(soaProvIds[destination]),
+               enemySet.contains(owner) || (batchSoA.hasAccess(nation, owner) && enemyAtIdx(destination) != nil),
+               nationCapProvIdx[nation].map({ enemyAtIdx($0) == nil }) ?? true {
+                row.reason = JS("两地反复调动，先沿原路继续行军。")
+                row.nextTick = JS(tick + nationRetry)
                 continue
             }
-            if isHeld || aStatus == "fighting" || !r.reorganization.active[id].isNull { note("busy", "正在实际交锋或整编，保留当前任务。"); continue }
+            if originalTargets, aStatus != "retreating", hereProvIdx >= 0 && hereProvIdx < pCount,
+               hereProvIdx != targetIdx, let foe = enemyAtIdx(hereProvIdx) {
+                // Already at the meeting point: do not install a one-node "move" every scan.
+                let atPost = !ongoing && RunWindow.atCity(r, here, bridge: bridge)
+                if atPost || issue(r, id, .move(province: hereProvIdx, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) {
+                    row.targetId = provinceList[hereProvIdx].id.clone()
+                    row.campaignId = JS(en.first { $0.nation == foe }?.campaign ?? -1)
+                    if !atPost { row.issuedTick = JS(tick) }
+                    note("attacking", atPost ? "敌军已入本省，留在城旁接应。" : "当前省有敌军，向本省城池进军迎敌。")
+                } else {
+                    row.nextTick = JS(tick + nationRetry)
+                }
+                continue
+            }
             if tick < row.nextTick.asInt { continue }
             let targetEnemy: String? = targetIdx.flatMap { tIdx in
                 let tc = Int(soaProvCtrl[tIdx])
                 let ctrl = (tc >= 0 && tc < nCount) ? soaNationIds[tc] : provinceList[tIdx].fieldString("controller")
                 return enemySet.contains(ctrl) ? ctrl : batchSoA.hasAccess(nation, ctrl) ? enemyAtIdx(tIdx) : nil
             }
-            let ongoing = here.travel.fieldString("status") == "moving"
             let targetOwned = targetIdx.map { Int(soaProvCtrl[$0]) == nationIdx && nationIdx >= 0 } ?? false
             let garrisonIsTarget = !row.garrisonId.isNull && row.garrisonId.asString == target?.fieldString("id")
             let duty: WarCouncil.Duty? = originalTargets && !en.isEmpty && aStatus != "retreating" ? plan(nation, enemySet)[id] : nil
@@ -1597,14 +1626,14 @@ public enum ArmyOrders {
                     let guardingSet = batchGuardingTarget[capKey] ?? []
                     let mineComing = guardingSet.contains { $0 != id }
                     if hereProvIdx == ci && !mineHere {
-                        if ongoing && targetEnemy == nil { halt() }
+                        if ongoing && (targetEnemy != nil || !halt()) { continue }
                         row.targetId = JS(cap); row.campaignId = .null; row.issuedTick = JS(tick)
                         batchGuardingTarget[capKey, default: []].insert(id)
                         note("guarding", "都城告急，留守都城。"); continue
                     }
                     if !mineHere && !mineComing, hereProvIdx >= 0 && hereProvIdx < pCount && Int(soaProvCtrl[hereProvIdx]) == nationIdx,
                        reason(r, id, .move(province: ci, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) == nil {
-                        issue(r, id, .move(province: ci, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx)
+                        guard issue(r, id, .move(province: ci, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) else { row.nextTick = JS(tick + nationRetry); continue dispatch }
                         row.targetId = JS(cap); row.campaignId = .null; row.issuedTick = JS(tick)
                         batchGuardingTarget[capKey, default: []].insert(id)
                         note("guarding", "都城告急，回师留守都城。"); continue
@@ -1631,13 +1660,13 @@ public enum ArmyOrders {
                     row.pledge = provinces[goal].id.clone()
                     if row.pledgeTick.isNull { row.pledgeTick = JS(tick) }
                     if hereProvIdx == at {
-                        if ongoing { halt() }
+                        if ongoing && !halt() { continue }
                         row.targetId = JS(rallyId); row.campaignId = .null; row.issuedTick = JS(tick)
                         note("staging", "军机调度：在边境集结，兵力齐备后一同出击。"); continue
                     }
                     if ongoing && row.optFieldString("targetId") == rallyId { row.nextTick = JS(tick + retry); continue }
                     if checkPost(at) == nil {
-                        issue(r, id, .move(province: at, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx)
+                        guard issue(r, id, .move(province: at, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) else { row.nextTick = JS(tick + nationRetry); continue dispatch }
                         row.targetId = JS(rallyId); row.campaignId = .null; row.issuedTick = JS(tick)
                         note("staging", "军机调度：前往边境集结。"); continue
                     }
@@ -1654,13 +1683,13 @@ public enum ArmyOrders {
                 case .attack, .stage: break
                 }
                 if ours && hereProvIdx == p && enemyAtIdx(p) == nil {
-                    if ongoing { halt() }
+                    if ongoing && !halt() { continue }
                     row.targetId = post.id.clone(); row.campaignId = .null; row.issuedTick = JS(tick)
                     note("guarding", why); continue
                 }
                 if ongoing && row.optFieldString("targetId") == pid { row.nextTick = JS(tick + retry); continue }
                 if checkPost(p) == nil {
-                    issue(r, id, .move(province: p, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx)
+                    guard issue(r, id, .move(province: p, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) else { row.nextTick = JS(tick + nationRetry); continue dispatch }
                     let pc = Int(soaProvCtrl[p])
                     let postCtrl = (pc >= 0 && pc < nCount) ? soaNationIds[pc] : ""
                     let enemy = enemySet.contains(postCtrl) ? postCtrl : enemyAtIdx(p)
@@ -1894,7 +1923,8 @@ public enum ArmyOrders {
                     }
                     continue
                 }
-                issue(r, id, .move(province: p.id, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx); chosen = p.id
+                guard issue(r, id, .move(province: p.id, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) else { row.nextTick = JS(tick + nationRetry); continue dispatch }
+                chosen = p.id
                 if originalTargets { headingOf[nation, default: [:]][soaProvIds[p.id], default: 0] += a.fieldNumber("troops") }
                 break
             }
@@ -1987,13 +2017,13 @@ public enum ArmyOrders {
                     }
                     row.garrisonId = JS(pid)
                     if hereProvIdx == gid {
-                        if ongoing { halt() }
+                        if ongoing && !halt() { continue }
                         row.targetId = JS(pid); row.campaignId = .null; if row.issuedTick.isNull { row.issuedTick = JS(tick) }
                         note("garrison", originalTargets ? "驻守已分配的本国地区，按周期巡边换防。" : "驻守已分配的本国地区，保留驻地，不每天重抽。"); continue
                     }
                     if let refused = reason(r, id, .move(province: gid, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) { why = refused }
                     else {
-                        issue(r, id, .move(province: gid, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx)
+                        guard issue(r, id, .move(province: gid, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) else { row.nextTick = JS(tick + nationRetry); continue dispatch }
                         row.targetId = JS(pid); row.campaignId = .null; row.issuedTick = JS(tick); note("garrison", originalTargets ? "按首都圈与边境海港权重巡边移驻。" : "按原作首都圈与边境驻防权重部署，沿真实路线前往驻地。"); continue
                     }
                 }
@@ -2030,7 +2060,7 @@ public enum ArmyOrders {
                         }
                     }
                 }
-                if ongoing { halt() }
+                if ongoing && !halt() { continue }
                 let dec = attack.isEmpty ? "waiting" : "no-route"
                 if originalTargets, dec == "no-route", !en.isEmpty, aStatus == "idle",
                    ["arrived", "halted"].contains(r.armyPositions.records[id].fieldString("status")) {
@@ -2052,12 +2082,12 @@ public enum ArmyOrders {
             var returning = false
             for p in homes {
                 if let refused = reason(r, id, .move(province: p, retreat: true), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) { why = refused; continue }
-                issue(r, id, .move(province: p, retreat: true), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx)
+                guard issue(r, id, .move(province: p, retreat: true), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) else { row.nextTick = JS(tick + nationRetry); continue dispatch }
                 row.targetId = provinces[p].id.clone(); row.campaignId = .null; row.issuedTick = JS(tick); row.strandedTick = .null
                 note("returning", "原目标已结束，从实际位置撤回本国。"); returning = true; break
             }
             if !returning {
-                if ongoing && (here.province.map { !RunWindow.atWar(r, nation, $0.controller.asString) } ?? true) { halt() }
+                if ongoing && (here.province.map { !RunWindow.atWar(r, nation, $0.controller.asString) } ?? true) && !halt() { continue }
                 if row.optFieldNumber("homeBlockedAt") != nil {
                     row.delete("homeBlockedAt")
                     row.delete("homeBlockedProvince")

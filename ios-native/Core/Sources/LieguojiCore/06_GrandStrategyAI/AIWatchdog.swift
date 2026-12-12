@@ -55,12 +55,15 @@ public enum AIWatchdog {
                 liveUnitKeys.insert(key)
 
                 let st = a.fieldString("status")
+                let row = r.armyAutonomy.armies[id]
                 if st == "fighting" {
+                    MarchProgress.forgetOrders(row)
                     unitsBook.delete(key)
                     if let rec = nationProgressRecord(nationsBook, nid: nid, defaultDay: day) { rec.lastProgressDay = JS(day) }
                     continue
                 }
-                let pt = g.location(bridge.travel(v.travel)).point
+                let travel = bridge.travel(v.travel)
+                let pt = g.location(travel).point
                 let prev = unitsBook[key]
                 let isAtSea = (v.province == nil)
                 var stuckDays = 0
@@ -75,11 +78,21 @@ public enum AIWatchdog {
                     seaRetreatDays = (isAtSea && st == "retreating") ? ((prev.seaRetreatDays.safeOptionalInt ?? 0) + delta) : 0
                 }
                 let rec = prev.isNull ? JS.object() : prev
+                let progress = MarchProgress.sample(rec, travel: travel, cell: v.cell, day: day)
+                // A garrison at its post and an active reorganisation do not need a new route.
+                let standing = !isAtSea && st == "idle" && (travel.status == .arrived || travel.status == .halted)
+                let atPost = standing && (row.fieldString("decision") == "guarding" || row.fieldString("decision") == "staging")
+                    && row.optFieldString("targetId") == v.province?.fieldString("id")
+                    && v.province?.fieldString("controller") == nid
+                if progress.advancing || atPost || !r.reorganization.active[id].isNull {
+                    stuckDays = 0
+                }
                 rec.x = JS.num(pt.x); rec.y = JS.num(pt.y); rec.day = JS.int(day)
                 rec.stuckDays = JS.int(stuckDays); rec.seaRetreatDays = JS.int(seaRetreatDays)
                 if prev.isNull { unitsBook[key] = rec }
 
                 let triggerArmyReset = (stuckDays >= cfg.unitStuckDaysThreshold)
+                    || (!isAtSea && st != "retreating" && r.reorganization.active[id].isNull && (progress.overdue || progress.cycling))
                     || (seaRetreatDays >= cfg.seaRetreatMaxDays)
                     || (isAtSea && a.troops.asNumber < AIConfig.current.autoMerge.seaTinyTransportTroops && stuckDays >= 4)
 
@@ -95,6 +108,8 @@ public enum AIWatchdog {
                         aRow.stateLockUntilTick = JS(nowTick)
                         aRow.targetId = .null
                     }
+                    // Restart the observation period after intervention, never trigger every scan.
+                    rec.delete("routeEnd")
                     rec.stuckDays = JS(0); rec.seaRetreatDays = JS(0)
                     needArmyMerge = true
                     report.unstuckArmies += 1

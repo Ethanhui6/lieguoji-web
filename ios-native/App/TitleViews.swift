@@ -475,42 +475,38 @@ struct TitleView: View {
 
     private var titleContent: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 10) {
-                BrassEmblemMark(size: 36)
-                    .accessibilityHidden(true)
-                Spacer(minLength: 8)
-
-                VStack(alignment: .trailing, spacing: 6) {
-                    TitleOnlineHeader(
-                        platform: platform,
-                        hotPack: hotPack,
-                        onOpenHub: { tab in activeSheet = .hub(tab) },
-                        onOpenAuth: { activeSheet = .auth },
-                        onOpenHotUpdate: { activeSheet = .hotUpdate }
-                    )
-                    if let upd = platform.updateInfo, upd.hasAppUpdate {
-                        Button {
-                            GameFeel.shared.tap()
-                            activeSheet = .update
-                        } label: {
-                            HStack(spacing: 4) {
-                                PhosphorIcon(glyph: .lightning, size: 11, weight: .fill)
-                                Text("新版 v\(upd.latestVersion)")
-                                    .font(GiltTokens.Typography.meta)
-                                    .monospacedDigit()
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(GiltTokens.Palette.amberInk)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(GiltTokens.Palette.gold, in: Capsule())
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+            // 新包独立成行，出现或消失时不移动四件的共用中线。
+            VStack(alignment: .trailing, spacing: 4) {
+                TitleOnlineHeader(
+                    platform: platform,
+                    hotPack: hotPack,
+                    onOpenHub: { tab in activeSheet = .hub(tab) },
+                    onOpenAuth: { activeSheet = .auth },
+                    onOpenHotUpdate: { activeSheet = .hotUpdate }
+                )
+                if let upd = platform.updateInfo, upd.hasAppUpdate {
+                    Button {
+                        GameFeel.shared.tap()
+                        activeSheet = .update
+                    } label: {
+                        HStack(spacing: 6) {
+                            PhosphorIcon(glyph: .lightning, size: 11, weight: .fill)
+                            Text("新版 v\(upd.latestVersion)")
+                                .font(GiltTokens.Typography.label)
+                                .monospacedDigit()
+                                .lineLimit(1)
                         }
-                        .buttonStyle(.giltStandard)
+                        .foregroundStyle(GiltTokens.Palette.amberInk)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(GiltTokens.Palette.gold, in: Capsule())
+                        .frame(minHeight: GiltTokens.Space.minTouch)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.giltStandard)
                 }
             }
+            .frame(maxWidth: 520)
             .padding(.horizontal, GiltTokens.Space.pageMargin)
             .padding(.top, 10)
 

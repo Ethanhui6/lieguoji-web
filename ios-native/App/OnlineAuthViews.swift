@@ -39,7 +39,22 @@ struct PlayerSealBadge: View {
     }
 }
 
-// MARK: - 标题页右上角极简宣纸名帖胶囊（与游戏内顶栏 `.glass(Capsule())` 100% 同源）
+// MARK: - 卷首名帖
+
+/// 同一块纸面与命中范围，避免访问区域与用户名时点中相邻入口。
+private extension View {
+    func titlePlaque() -> some View {
+        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+        return self
+            .font(GiltTokens.Typography.body)
+            .foregroundStyle(Theme.ink)
+            .frame(minWidth: GiltTokens.Space.minTouch, minHeight: GiltTokens.Space.minTouch)
+            .background(GiltTokens.Palette.surfaceRaised.opacity(0.96), in: shape)
+            .overlay(shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: GiltTokens.Space.hairline)
+                .allowsHitTesting(false))
+            .contentShape(shape)
+    }
+}
 
 struct TitleOnlineHeader: View {
     @ObservedObject var platform: OnlinePlatform
@@ -47,85 +62,89 @@ struct TitleOnlineHeader: View {
     let onOpenHub: (String) -> Void
     let onOpenAuth: () -> Void
     let onOpenHotUpdate: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var showsOffice: Bool { platform.user?.isAdminAccount == true }
+    private var online: Bool { platform.server?.computeOnline == true }
+    private var playerName: String { platform.isLoggedIn ? (platform.user?.nickname ?? "账户") : "云端" }
 
     var body: some View {
-        HStack(spacing: 6) {
-            if platform.user?.isAdminAccount == true {
-                Button {
-                    GameFeel.shared.tap()
-                    onOpenHub("admin")
-                } label: {
-                    Text("司礼")
-                        .font(GiltTokens.Typography.meta)
-                        .foregroundStyle(Theme.seal)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 44)
-                        .glass(Capsule())
-                }
-                .buttonStyle(.giltStandard)
-            }
-
-            // 紧凑单行服务/热更胶囊（告别标题页右上角三层调试遥测堆叠）
-            Button {
-                if hotPack.hasPendingUpdate {
-                    onOpenHotUpdate()
-                } else {
-                    onOpenHub("notices")
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(platform.server?.computeOnline == true ? Theme.jade : GiltTokens.Palette.tertiary)
-                        .frame(width: 6, height: 6)
-                        .giltBreathingGlow(active: platform.server?.computeOnline == true, minOpacity: 0.45, maxOpacity: 1.0, maxScale: 1.18, duration: 2.2)
-                    Text(compactStatusLabel)
-                        .font(GiltTokens.Typography.meta)
-                        .foregroundStyle(hotPack.hasPendingUpdate ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.secondary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                    if hotPack.hasPendingUpdate {
-                        Circle()
-                            .fill(GiltTokens.Palette.amber)
-                            .frame(width: 5, height: 5)
+        let stacked = typeSize >= .xxLarge
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                BrassEmblemMark(size: 28)
+                    .titlePlaque()
+                    .accessibilityHidden(true)
+                if showsOffice {
+                    Button {
+                        GameFeel.shared.tap()
+                        onOpenHub("admin")
+                    } label: {
+                        Text("司礼").padding(.horizontal, 10).titlePlaque()
                     }
+                    .buttonStyle(.giltStandard)
+                    .accessibilityLabel("打开司礼监")
+                    .fixedSize(horizontal: true, vertical: false)
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 9)
-                .glass(Capsule())
+                if !stacked { serverControl }
+                playerControl
             }
-            .buttonStyle(.giltStandard)
-
-            Button {
-                if platform.isLoggedIn { onOpenHub("profile") } else { onOpenAuth() }
-            } label: {
-                HStack(spacing: 6) {
-                    if let u = platform.user, platform.isLoggedIn {
-                        PlayerSealBadge(char: u.sealChar, style: u.sealStyle, size: 22, filled: false)
-                        Text(u.nickname)
-                            .font(GiltTokens.Typography.label)
-                            .foregroundStyle(GiltTokens.Palette.ink)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .frame(maxWidth: 88, alignment: .leading)
-                        if platform.hasPendingBadge {
-                            Circle().fill(GiltTokens.Palette.amber).frame(width: 5.5, height: 5.5)
-                        }
-                    } else {
-                        PhosphorIcon(glyph: .person, size: 13.5, weight: .light)
-                            .foregroundStyle(GiltTokens.Palette.goldDeep)
-                        Text("云端")
-                            .font(GiltTokens.Typography.label)
-                            .foregroundStyle(GiltTokens.Palette.ink)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8.5)
-                .glass(Capsule())
-            }
-            .buttonStyle(.giltStandard)
+            if stacked { serverControl }
         }
+        .frame(maxWidth: 520)
+    }
+
+    private var serverControl: some View {
+        Button {
+            GameFeel.shared.tap()
+            if hotPack.hasPendingUpdate { onOpenHotUpdate() } else { onOpenHub("notices") }
+        } label: {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(hotPack.hasPendingUpdate ? GiltTokens.Palette.amber :
+                            (online ? Theme.jade : GiltTokens.Palette.tertiary))
+                    .frame(width: 6, height: 6)
+                Text(compactStatusLabel)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
+            .titlePlaque()
+        }
+        .buttonStyle(.giltStandard)
+        .accessibilityLabel(Text(hotPack.hasPendingUpdate ? "查看资源更新" : "\(compactStatusLabel)，\(online ? "在线" : "未连接")，查看驿报"))
+        .accessibilityIdentifier("title.region")
+    }
+
+    private var playerControl: some View {
+        Button {
+            GameFeel.shared.tap()
+            if platform.isLoggedIn { onOpenHub("profile") } else { onOpenAuth() }
+        } label: {
+            HStack(spacing: 6) {
+                if let user = platform.user, platform.isLoggedIn {
+                    PlayerSealBadge(char: user.sealChar, style: user.sealStyle, size: 20)
+                } else {
+                    PhosphorIcon(glyph: .person, size: 17, weight: .light)
+                        .foregroundStyle(Theme.goldDeep)
+                }
+                Text(playerName).lineLimit(1).truncationMode(.tail)
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
+            .titlePlaque()
+            .overlay(alignment: .topTrailing) {
+                if platform.isLoggedIn && platform.hasPendingBadge {
+                    Circle().fill(GiltTokens.Palette.amber).frame(width: 6, height: 6)
+                        .padding(6).allowsHitTesting(false)
+                }
+            }
+        }
+        .buttonStyle(.giltStandard)
+        .accessibilityLabel(Text(platform.isLoggedIn ? "账户 \(playerName)" : "登录云端"))
+        .accessibilityHint(Text(platform.hasPendingBadge ? "有未读消息" : ""))
+        .accessibilityIdentifier("title.account")
     }
 
     private var compactStatusLabel: String {

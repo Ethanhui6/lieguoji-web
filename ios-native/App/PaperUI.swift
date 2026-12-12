@@ -1243,34 +1243,77 @@ struct PaperSlider: View {
     var step: Double? = nil
     var onEditingChanged: ((Bool) -> Void)? = nil
     let format: (Double) -> String
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    private var caption: some View {
+        HStack(spacing: 6) {
+            Glyph.icon(title, size: 13).frame(width: 16, alignment: .center)
+            Text(title).font(Theme.body).foregroundStyle(Theme.ink2)
+        }
+    }
+    private var readout: some View {
+        ZStack(alignment: .trailing) {
+            // Reserve both endpoint widths. A new digit should never push the track under the finger.
+            Text(verbatim: format(range.lowerBound)).hidden().accessibilityHidden(true)
+            Text(verbatim: format(range.upperBound)).hidden().accessibilityHidden(true)
+            Text(verbatim: format(value)).contentTransition(reduced ? .identity : .numericText(value: value))
+        }
+        .font(Theme.numeral(16)).foregroundStyle(Theme.ink)
+        .lineLimit(1).minimumScaleFactor(0.78).fixedSize(horizontal: true, vertical: true)
+    }
+    private var track: some View {
+        PaperTrack(value: $value, range: range, step: step, onEditingChanged: onEditingChanged)
+    }
     var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Glyph.icon(title, size: 13)
-                    .frame(width: 16, alignment: .center)
-                Text(title).font(Theme.body).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.8)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                caption.fixedSize(horizontal: true, vertical: false)
+                track.frame(minWidth: 96)
+                readout
             }
-            .frame(minWidth: 70, alignment: .leading)
-            PaperTrack(value: $value, range: range, step: step, onEditingChanged: onEditingChanged)
-            Text(format(value)).font(Theme.body).foregroundStyle(Theme.ink).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8).frame(width: 52, alignment: .trailing)
-                .contentTransition(.numericText())
+            VStack(spacing: 0) {
+                HStack(spacing: 8) { caption; Spacer(minLength: 2); readout }
+                track
+            }
         }
         .accessibilityElement(children: .combine)
         .accessibilityAdjustableAction { direction in
             let delta = step ?? max((range.upperBound - range.lowerBound) / 20, 0.0001)
             let next = value + (direction == .increment ? delta : -delta)
-            value = min(range.upperBound, max(range.lowerBound, next))
+            let bounded = min(range.upperBound, max(range.lowerBound, next))
+            guard bounded != value else { return }
+            onEditingChanged?(true)
+            value = bounded
+            onEditingChanged?(false)
         }
     }
 }
 
-/// 墨轨与朱砂滑珠：拖动时滑珠如苹果控制中心般柔润放大并亮起微晕，松手弹性回位。
+enum PaperScale {
+    static func value(x: Double, width: Double, thumb: Double, range: ClosedRange<Double>, step: Double?) -> Double? {
+        let span = range.upperBound - range.lowerBound
+        guard x.isFinite, width.isFinite, thumb.isFinite, thumb >= 0, width > thumb, span > 0, span.isFinite else { return nil }
+        let fraction = (x - thumb * 0.5) / (width - thumb)
+        if fraction <= 0 { return range.lowerBound }
+        if fraction >= 1 { return range.upperBound }
+        let delta = fraction * span
+        guard let step, step > 0, step.isFinite, (delta / step).isFinite else { return range.lowerBound + delta }
+        let aligned = (delta / step).rounded() * step
+        // An uneven final step still needs to reach the true upper bound.
+        if span - delta < abs(aligned - delta) { return range.upperBound }
+        return max(range.lowerBound, min(range.upperBound, range.lowerBound + aligned))
+    }
+}
+
+/// A graduated scale shares the same endpoint geometry with the touch recognizer.
 struct PaperTrack: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
     var step: Double?
     var onEditingChanged: ((Bool) -> Void)?
     @State private var dragging = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private let thumb: CGFloat = 15
     private var fraction: Double {
         let span = range.upperBound - range.lowerBound
         guard span > 0 else { return 0 }
@@ -1279,9 +1322,28 @@ struct PaperTrack: View {
     var body: some View {
         GeometryReader { g in
             let width = max(g.size.width, 1)
-            let thumb: CGFloat = 15
-            let x = (width - thumb) * CGFloat(fraction)
+            let x = max(0, width - thumb) * CGFloat(fraction)
             ZStack(alignment: .leading) {
+                Canvas { context, size in
+                    let length = max(0, size.width - thumb)
+                    guard length > 30 else { return }
+                    let span = range.upperBound - range.lowerBound
+                    let count: Int
+                    if let step, step > 0, (2...20).contains(span / step),
+                       abs((span / step).rounded() - span / step) < 0.0001,
+                       Double(length) / (span / step) >= 6 {
+                        count = Int((span / step).rounded())
+                    } else { count = length > 132 ? 10 : 4 }
+                    for index in 0...count {
+                        let px = thumb / 2 + length * CGFloat(index) / CGFloat(count)
+                        let distance = abs(px - x - thumb / 2)
+                        let focus = dragging && !reduced ? max(0, 1 - distance / 24) : 0
+                        let height: CGFloat = (index == 0 || index == count || index * 2 == count ? 8 : 4) + 5 * focus
+                        context.fill(Path(CGRect(x: px - 0.5, y: size.height/2 - height/2, width: 1, height: height)),
+                                     with: .color(Theme.ink2.opacity(dragging ? 0.52 : 0.30)))
+                    }
+                }
+                .allowsHitTesting(false)
                 Rectangle().fill(Theme.hairline).frame(height: dragging ? 2.5 : 1.5)
                 Rectangle().fill(Theme.teal).frame(width: x + thumb / 2, height: dragging ? 3.5 : 2.5)
                 ZStack {
@@ -1292,13 +1354,13 @@ struct PaperTrack: View {
                         .fill(Theme.teal)
                         .frame(width: thumb, height: thumb)
                         .overlay(Circle().stroke(Theme.folioSurface, lineWidth: 2))
-                        .scaleEffect(dragging ? 1.15 : 1.0)
+                        .scaleEffect(dragging && !reduced ? 1.15 : 1.0)
                 }
                 .frame(width: thumb, height: thumb)
                 .offset(x: x)
             }
             .frame(maxHeight: .infinity)
-            .animation(Motion.tap, value: dragging)
+            .animation(reduced ? nil : .spring(response: 0.28, dampingFraction: 0.84), value: dragging)
             .overlay {
                 PaperTrackTouchOverlay(
                     onTap: { x in
@@ -1311,24 +1373,18 @@ struct PaperTrack: View {
                         write(x, width: width)
                     },
                     onDragEnded: { x in
-                        write(x, width: width)
+                        if let x { write(x, width: width) }
                         dragging = false
                         onEditingChanged?(false)
                     }
                 )
             }
         }
-        .frame(height: 28)
+        .frame(height: 44)
     }
     private func write(_ location: CGFloat, width: CGFloat) {
-        let span = range.upperBound - range.lowerBound
-        guard width > 0, span > 0 else { return }
-        let t = min(1, max(0, Double(location / width)))
-        var next = range.lowerBound + t * span
-        if let step, step > 0 {
-            let n = ((next - range.lowerBound) / step).rounded()
-            next = min(range.upperBound, max(range.lowerBound, range.lowerBound + n * step))
-        }
+        guard let next = PaperScale.value(x: Double(location), width: Double(width), thumb: Double(thumb),
+                                          range: range, step: step), next != value else { return }
         value = next
     }
 }
@@ -1337,7 +1393,7 @@ struct PaperTrack: View {
 private struct PaperTrackTouchOverlay: UIViewRepresentable {
     let onTap: (CGFloat) -> Void
     let onDragChanged: (CGFloat) -> Void
-    let onDragEnded: (CGFloat) -> Void
+    let onDragEnded: (CGFloat?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
     func makeUIView(context: Context) -> UIView {
@@ -1349,6 +1405,7 @@ private struct PaperTrackTouchOverlay: UIViewRepresentable {
         v.addGestureRecognizer(pan)
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
         tap.cancelsTouchesInView = false
+        tap.require(toFail: pan)
         v.addGestureRecognizer(tap)
         return v
     }
@@ -1372,8 +1429,11 @@ private struct PaperTrackTouchOverlay: UIViewRepresentable {
             switch g.state {
             case .began, .changed:
                 parent.onDragChanged(x)
-            default:
+            case .ended:
                 parent.onDragEnded(x)
+            case .cancelled, .failed:
+                parent.onDragEnded(nil)
+            default: break
             }
         }
 

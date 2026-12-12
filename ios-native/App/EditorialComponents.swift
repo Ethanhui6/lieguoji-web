@@ -65,7 +65,7 @@ struct EditorialValueText: View {
         var cur = ""
         var curNum: Bool? = nil
         func isNumChar(_ c: Character) -> Bool {
-            c.isASCII && (c.isNumber || "+-−.,/:".contains(c))
+            (c.isASCII && c.isNumber) || "+-−.,/:％%．，".contains(c)
         }
         for ch in s {
             let num = isNumChar(ch)

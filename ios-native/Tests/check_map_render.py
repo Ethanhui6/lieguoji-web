@@ -39,6 +39,7 @@ def source(root):
         symbol(read("App/GameModel+FoundingAndEvents.swift"), "struct EventReadingState {"),
         symbol(read("App/Engine.swift"), "struct ChronicleEntry:"),
         symbol(read("App/RadialActionWheel.swift"), "enum WheelSelection {"),
+        symbol(read("App/PaperUI.swift"), "enum PaperScale {"),
         symbol(read("Render/MapView.swift"), "struct MapPressAnchor {"),
         camera, "\n#if !canImport(Darwin)\ntypealias CFTimeInterval = Double\n#else\nimport CoreFoundation\n#endif\n",
         symbol(renderer, "struct MapArtworkBlend {"),
@@ -270,6 +271,20 @@ func testEventReader() {
     print("PASS event reading, duplicate submission, retry, stale response and 420 chronicle identities")
 }
 
+func testScale() {
+    for width in [60.0, 150, 307, 480] {
+        for i in 0...1000 {
+            let x = 7.5 + Double(i) / 1000 * (width - 15)
+            let v = PaperScale.value(x:x,width:width,thumb:15,range:-2...3,step:nil)!
+            precondition(abs(v - (-2 + Double(i)*0.005)) < 0.000001)
+        }
+        precondition(PaperScale.value(x:width, width:width, thumb:15, range:1...30, step:4) == 30)
+        precondition(PaperScale.value(x:-4, width:width, thumb:15, range:1...30, step:1) == 1)
+    }
+    precondition(PaperScale.value(x:.nan, width:0, thumb:15, range:0...1, step:nil) == nil)
+    print("PASS scale roundtrip 4004, uneven steps and endpoints")
+}
+testScale()
 testEventReader()
 testWheel()
 testBlend()

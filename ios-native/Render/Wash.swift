@@ -52,6 +52,7 @@ extension MapRenderer {
     func setWashes(_ frame: WashFrame, epoch: Int) {
         if epoch != washEpoch {
             washEpoch = epoch
+            clearMarchInk()
             sweep?.clear(); sweepMeshCache = nil
             ink?.reset(self)
             washCaptures = [:]; washRegimes = [:]

@@ -4318,7 +4318,7 @@ import LieguojiCore
                                           embarked: a.embarked ?? false,
                                           pathHash: a.pathHash ?? 0,
                                           pathSpeed: a.pathSpeed ?? 0,
-                                          pathPoints: armyRoutes.points(id: a.id, flat: a.pathPoints))
+                                          pathPoints: armyRoutes.points(id: a.id, flat: a.pathPoints), manual: a.manual)
         }
         // Harbour anchors in the occupier's colour (not tappable; the province panel lists them), then fleets.
         // v39.1.0：若海港锚点距本州城池圆点过近（< 10 图格），柔和向港湾外侧错开，彻底避免港口图标与沿海城徽重叠！
@@ -4356,7 +4356,7 @@ import LieguojiCore
                                                   culture: cult,
                                                   pathHash: f.pathHash ?? 0,
                                                   pathSpeed: f.pathSpeed ?? 0,
-                                                  pathPoints: fleetRoutes.points(id: f.id, flat: f.pathPoints)))
+                                                  pathPoints: fleetRoutes.points(id: f.id, flat: f.pathPoints), manual: f.manual))
         }
         // v17.1.1 商船航速与零闪烁终极修复：
         // 1) 真实缓慢远洋航速（2.8 图格/秒，完全独立于 64× 倍速）；

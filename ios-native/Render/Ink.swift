@@ -75,14 +75,10 @@ struct InkPipelines {
         float intensity = clamp(k.pad.x > 0.01 ? k.pad.x : 1.0, 0.25, 1.45);
         float outAlpha = clamp((reached * (0.86 + 0.14 * show) * (0.24 + 0.76 * fade) + waterRim * 0.12) * intensity, 0.0, 1.0);
         if (outAlpha < 0.004) discard_fragment();
-        float3 e = colours[in.nation].rgb;
-        float3 lin = float3(inkToLinear(e.r), inkToLinear(e.g), inkToLinear(e.b));
-        lin = in.gray + (lin - in.gray) * min(0.94, k.stateAlpha * 1.10);
-        float3 col = float3(inkToSrgb(lin.r), inkToSrgb(lin.g), inkToSrgb(lin.b));
-        float luma = dot(col, float3(0.299, 0.587, 0.114));
-        col = clamp(mix(float3(luma), col, 1.14), 0.0, 1.0);
-        col = in.terrain + (col - in.terrain) * max(0.76, k.density);
-        col = min(float3(1.0), col * in.shade);
+        // 争夺与行军不借用进攻方的国色。中性水墨只提示压力，真实换色仅由归属缓冲触发。
+        const float3 pigment = float3(0.16, 0.145, 0.125);
+        float3 col = mix(in.terrain, pigment, 0.68) * in.shade;
+        outAlpha *= 0.24;
         // 与 revealFragment 一致的初湿墨沉 + 湿锋蓄墨深环（front = reached * (1 - reached) * 4.0）
         float fresh = clamp(1.0 - max(0.0, level - thresh) * 4.2, 0.0, 1.0) * reached * (1.0 - show * 0.45) * fade;
         float front = reached * (1.0 - reached) * 4.0;

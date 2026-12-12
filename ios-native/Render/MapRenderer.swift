@@ -1082,6 +1082,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         culledWorldRect = .null
         pathMotions.removeAll(keepingCapacity: false)
         arriving.removeAll(keepingCapacity: false)
+        clearMarchInk()
         armySprites.removeAll(keepingCapacity: false)
         dying.removeAll(keepingCapacity: false)
         deathDelays.removeAll(keepingCapacity: false)
@@ -1920,6 +1921,144 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         return t
     }
 
+    /// 不写回战局。采样、命中、足迹及接战共用本帧提交的世界位置。
+    struct MarchInk {
+        struct Mark {
+            var point: SIMD2<Float>
+            var time: Double
+        }
+        struct Trail {
+            var marks: [Mark] = []
+
+            mutating func append(_ value: Mark, scale: Float) {
+                if let last = marks.last {
+                    let gap = value.time - last.time
+                    let step = hypot(value.point.x - last.point.x, value.point.y - last.point.y) * scale
+                    if gap < 0 || gap > 0.18 || step > 96 {
+                        // 失联重定位、离屏返回或者拖动回放时不补画一条跨海直线。
+                        marks.removeAll(keepingCapacity: true)
+                    } else if step < 0.02 {
+                        return
+                    } else if marks.count >= 2 {
+                        let anchor = marks[marks.count - 2]
+                        let spacing = hypot(value.point.x - anchor.point.x, value.point.y - anchor.point.y) * scale
+                        if spacing < 3 && value.time - anchor.time < 0.045 {
+                            // 最后一滴始终贴着旗位，低速时只合并中间样本。
+                            marks[marks.count - 1] = value
+                            return
+                        }
+                    }
+                }
+                if marks.count >= 24 { marks.removeFirst() }
+                marks.append(value)
+            }
+        }
+        private(set) var trails = [String: Trail]()
+        private(set) var blooms = [Mark]()
+        private(set) var vertices = [Float]()
+        var active: Bool { !trails.isEmpty || !blooms.isEmpty }
+
+        mutating func sample(_ key: String, point: SIMD2<Float>, now: Double, scale: Float,
+                             moving: Bool, controlled: Bool, contact: Bool) {
+            guard !key.isEmpty, point.x.isFinite, point.y.isFinite, now.isFinite,
+                  scale.isFinite, scale > 0 else { return }
+            let value = Mark(point: point, time: now)
+            if controlled && (moving || trails[key] != nil) && (trails.count < 24 || trails[key] != nil) {
+                trails[key, default: Trail()].append(value, scale: scale)
+            }
+            guard contact, blooms.count < 24 else { return }
+            // 多支部队在同一处交锋，扩散只触发一次，不叠成一团黑斑。
+            if !blooms.contains(where: {
+                now - $0.time < 0.6 && hypot($0.point.x - point.x, $0.point.y - point.y) * scale < 21
+            }) { blooms.append(value) }
+        }
+
+        private mutating func vertex(_ p: SIMD2<Float>, _ rgb: SIMD3<Float>, _ a: Float) {
+            vertices.append(p.x)
+            vertices.append(p.y)
+            vertices.append(rgb.x)
+            vertices.append(rgb.y)
+            vertices.append(rgb.z)
+            vertices.append(a)
+        }
+
+        mutating func compose(now: Double, scale: Float, atlas: Bool, dark: Bool) {
+            vertices.removeAll(keepingCapacity: true)
+            guard now.isFinite, scale.isFinite && scale > 0 else { return }
+            for (key, trail) in trails where (trail.marks.last?.time ?? 0) + 0.92 <= now {
+                trails.removeValue(forKey: key)
+            }
+            blooms.removeAll { now - $0.time >= 0.86 }
+            let pigment = atlas ? SIMD3<Float>(0.04, 0.15, 0.16) : SIMD3<Float>(0.15, 0.12, 0.09)
+            let rim = atlas ? SIMD3<Float>(0.71, 0.89, 0.81) : SIMD3<Float>(0.96, 0.79, 0.52)
+            for trail in trails.values where trail.marks.count >= 2 {
+                var distance: Float = 0
+                for i in (1..<trail.marks.count).reversed() {
+                    let a = trail.marks[i-1], b = trail.marks[i]
+                    let age = Float(max(0, now - b.time)) / 0.92
+                    if age >= 1 || distance >= 64 { break }
+                    let delta = b.point - a.point
+                    let length = hypot(delta.x, delta.y)
+                    if length < 0.00001 { continue }
+                    let strength = (1 - age) * (1 - distance / 64)
+                    let width = (1.5 + 2.2 * strength) / scale
+                    let normal = SIMD2(-delta.y, delta.x) / length * width
+                    let alpha = strength * (dark ? 0.38 : 0.32)
+                    for side: Float in [-1, 1] {
+                        let offset = normal * side
+                        vertex(a.point, pigment, alpha)
+                        vertex(b.point, pigment, alpha)
+                        vertex(b.point + offset, pigment, 0)
+                        vertex(a.point, pigment, alpha)
+                        vertex(b.point + offset, pigment, 0)
+                        vertex(a.point + offset, pigment, 0)
+                    }
+                    distance += length * scale
+                }
+            }
+            for bloom in blooms {
+                let t = min(Float(1), max(0, Float(now - bloom.time) / 0.86))
+                let radius = (7 + 27 * (1 - (1 - t) * (1 - t))) / scale
+                let fade = (1 - t) * (1 - t)
+                let seed = bloom.point.x * 0.13 + bloom.point.y * 0.07
+                var last = SIMD2<Float>.zero
+                for i in 0...24 {
+                    let a = Float(i % 24) * (Float.pi / 12)
+                    let f = 1 + 0.10 * sin(5 * a + seed) + 0.045 * sin(9 * a - seed)
+                    let p = SIMD2(cos(a), sin(a) * 0.86) * radius * f
+                    if i > 0 {
+                        let center = bloom.point
+                        vertex(center, pigment, fade * 0.5)
+                        vertex(center + last, pigment, 0)
+                        vertex(center + p, pigment, 0)
+                        // 淡润外缘先于墨心展开，接触后自行淡出，无持续频闪。
+                        vertex(center + last * 0.60, rim, 0)
+                        vertex(center + last, rim, fade * 0.32)
+                        vertex(center + p, rim, fade * 0.32)
+                        vertex(center + p, rim, fade * 0.32)
+                        vertex(center + p * 0.60, rim, 0)
+                        vertex(center + last * 0.60, rim, 0)
+                    }
+                    last = p
+                }
+            }
+        }
+    }
+
+
+    private var marchInk = MarchInk()
+    private var awaitingContact = Set<String>()
+    private let marchInkPool = MapBufferPool()
+    private var allowsMarchInk: Bool {
+        showArmies && (display.battleGround ?? true) && !(display.reducedMapFX ?? false) &&
+            fills == nil && reveal >= 1 && !UIAccessibility.isReduceMotionEnabled
+    }
+    func clearMarchInk() {
+        marchInk = MarchInk()
+        awaitingContact.removeAll(keepingCapacity: true)
+        marchInkPool.reset()
+    }
+
     struct ArmySprite: Equatable {
         var army: Int; var x: Float; var y: Float; var unit: String; var nation: Int; var selected: Bool; var key = ""; var tier = 1; var banner = 0; var reorganizing = false
         var fighting = false
@@ -1932,6 +2071,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var pathHash: UInt32 = 0
         var pathSpeed: Float = 0
         var pathPoints: [SIMD2<Float>] = []
+        var manual = false
     }
 
     /// v16.4.0：客户端 120Hz 路径参数化航位推演器（Path-Parametric Dead Reckoner）
@@ -2314,7 +2454,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var tweenEase = true
     /// v16.10.0：将高频运动动画（行军/漂移/淡隐/晕染/标签）与低频氛围着色器（天气/战场火花）分离，
     /// 使仅剩纯大气特效时自动降至 15–30Hz，暂停且画面静止时彻底归零 0% GPU 休眠！
-    var isMotionAnimating: Bool { baseBlend.animating || ((wantsLandscape && landscape != nil) != (baseBlend.target == 1)) || chasing || hasActivePathMotions || fading || washesAnimating || (metalLabels?.isAnimating == true) }
+    var isMotionAnimating: Bool { baseBlend.animating || ((wantsLandscape && landscape != nil) != (baseBlend.target == 1)) || chasing || hasActivePathMotions || fading || marchInk.active || washesAnimating || (metalLabels?.isAnimating == true) }
     var isAnimating: Bool { isMotionAnimating || hasActiveGPUFx }
 
     private var cachedPlacedSprites: [(sprite: ArmySprite, x: Float, y: Float)] = []
@@ -2519,6 +2659,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
             var nextArrivals: [String: PathMotionState.Arrival] = [:]
             nextArrivals.reserveCapacity(arriving.count)
+            if snap { clearMarchInk() }
+            let canBloom = !snap && !armySprites.isEmpty && allowsMarchInk
+            var contacts = Set<String>()
             let safeTween = tweenDuration.isFinite ? tweenDuration : 0.3
             let newLength = snap ? 0 : max(0.045, safeTween)
             var nextTraj = [String: [TrajectorySample]]()
@@ -2602,6 +2745,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
                 let justReformed = s.reorganizing && !previousReorg.contains(s.key)
                 let contact = s.fighting && !previousFighting.contains(s.key)
+                if canBloom && s.fighting && (contact || awaitingContact.contains(s.key)) && contacts.count < 96 {
+                    contacts.insert(s.key)
+                }
                 if nextPaths[s.key] == nil && (contact || justReformed || pathMotions[s.key] != nil || arriving[s.key] != nil) {
                     let oldPath = pathMotions[s.key]
                     let previousTail = arriving[s.key]
@@ -2703,6 +2849,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     stableSeeds.removeValue(forKey: ghost.key)
                 }
             }
+            awaitingContact = contacts
             arriving = snap ? [:] : nextArrivals
             pathMotions = snap ? [:] : nextPaths
             trajectories = nextTraj
@@ -2900,10 +3047,15 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
         lastEvaluatedSprites.removeAll(keepingCapacity: true)
         lastEvaluatedSprites.reserveCapacity(sprites.count)
+        let drawingInk = allowsMarchInk
+        let inkScale = Float(max(0.001, camera.scale))
 
         for (idx, a) in sprites.enumerated() {
             let isGhost = ghosts.contains(a.key)
-            let fade: Float = isGhost ? -2 - Float(min(0.85, max(0, (deathDelays[String(a.key.dropFirst())] ?? 0) / max(0.05, legLength)))) : fresh.contains(a.key) ? -1 : a.fighting ? 2 : a.retreating ? 0.55 : a.army <= -100_000 ? 0.99 : 1
+            let engaged = a.fighting && arriving[a.key] == nil
+            // 离屏接触也要消费，避免数日后镜头移回重放旧相遇。
+            let bloom = engaged && !isGhost && awaitingContact.remove(a.key) != nil
+            let fade: Float = isGhost ? -2 - Float(min(0.85, max(0, (deathDelays[String(a.key.dropFirst())] ?? 0) / max(0.05, legLength)))) : fresh.contains(a.key) ? -1 : engaged ? 2 : a.retreating ? 0.55 : a.army <= -100_000 ? 0.99 : 1
             let c = a.selected ? RGB(1, 0.93, 0.55) : nationColors.indices.contains(a.nation) ? nationColors[a.nation] : RGB(1, 1, 1)
             let role = UnitArt.role(a.unit)
             let at = evaluatedPos[idx]
@@ -2929,6 +3081,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
             if !isGhost {
                 lastEvaluatedSprites.append((idx, a, at, o))
+                if drawingInk && a.army > -100_000 && (a.selected || a.manual || bloom || arriving[a.key] != nil) {
+                    let tail = arriving[a.key] != nil && marchInk.trails[a.key] != nil
+                    marchInk.sample(a.key, point: at, now: frameNow, scale: inkScale,
+                                    moving: evaluatedMoving[idx], controlled: a.selected || a.manual || tail,
+                                    contact: bloom)
+                }
             }
 
             let size = iconSize * iconScale * (a.unit == "Port" ? 0.7 : a.unit == "Merchant" ? 0.75 : 1) * (a.selected ? 1.3 : 1)
@@ -3366,10 +3524,28 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 u.alpha = 1
             }
 
-            // 3. 战争晕染与易主扫色（Claude 原版单 Pass 墨场）
+            // 3. 经过与接战只留下瞬时墨痕。真实易主仍由 washHandover 驱动。
+            if !allowsMarchInk && (marchInk.active || !awaitingContact.isEmpty) { clearMarchInk() }
             if stage >= 1 && (display.battleGround ?? true) && fills == nil {
                 let t0 = CACurrentMediaTime()
                 drawWashes(encoder, &u, command: buffer)
+                if marchInk.active {
+                    let traits = view.traitCollection
+                    let appearance = traits[GameAppearanceTrait.self]
+                    marchInk.compose(now: frameTime, scale: Float(max(0.001, camera.scale)),
+                                     atlas: appearance == .atlas,
+                                     dark: appearance.resolvesDark(systemIsDark: traits.userInterfaceStyle == .dark))
+                    let length = marchInk.vertices.count * MemoryLayout<Float>.stride
+                    if length > 0, let marks = marchInkPool.write(device: device, length: length, capacity: max(8192, length + length / 4), { target in
+                        marchInk.vertices.withUnsafeBytes { data in
+                            if let base = data.baseAddress { target.contents().copyMemory(from: base, byteCount: length) }
+                        }
+                    }) {
+                        let intensity = Float(max(0.3, min(1.4, display.inkWashIntensity ?? 1.0)))
+                        colored((marks, marchInk.vertices.count / 6), alpha: intensity)
+                        marchInkPool.recordRead(in: buffer)
+                    }
+                }
                 probe?.wash.append((CACurrentMediaTime() - t0) * 1000)
             }
 

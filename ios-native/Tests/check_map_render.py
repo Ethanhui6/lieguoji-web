@@ -83,6 +83,7 @@ def source(root):
         symbol(profiler, "final class FrameStageProfiler:"),
         "enum MotionSmoothingV178 {", symbol(motion, "public enum WeakNetMotion {"), "}",
         symbol(renderer, "struct ArmySprite:"),
+        symbol(renderer, "struct MarchInk {"),
         symbol(renderer, "private struct PathMotionState {").replace("private struct PathMotionState", "struct PathMotionState", 1),
         # 只替代几何点选所需的输入，抽取实际投影、偏移和命中算法。
         """final class HitFixture {
@@ -416,6 +417,40 @@ func testRouteHandoff() {
     print("PASS delayed 300-unit route, turns, pause, stale progress, arrival and reroute")
 }
 testRouteHandoff()
+func testMarchInk() {
+    var ink = MarchInk()
+    ink.sample("ai", point: .zero, now: 0, scale: 4, moving: true, controlled: false, contact: false)
+    precondition(!ink.active)
+    for i in 0...120 {
+        let now = Double(i) / 120
+        let point = SIMD2<Float>(Float(i) * 0.07, Float(i) * 0.04)
+        ink.sample("manual", point: point, now: now, scale: 4, moving: true, controlled: true, contact: i == 120)
+        precondition(ink.trails["manual"]!.marks.last!.point == point)
+    }
+    ink.sample("other", point: SIMD2(8,5), now: 1, scale: 4, moving: false, controlled: false, contact: true)
+    precondition(ink.blooms.count == 1)
+    ink.compose(now: 1, scale: 4, atlas: false, dark: true)
+    precondition(!ink.vertices.isEmpty && ink.vertices.count % 18 == 0)
+    ink.compose(now: 2.01, scale: 4, atlas: true, dark: false)
+    precondition(!ink.active && ink.vertices.isEmpty)
+    for i in 0...120 {
+        for id in 0..<128 {
+            ink.sample("u\(id)", point: SIMD2(Float(i), Float(id * 32)), now: 3 + Double(i)/120,
+                       scale: 2, moving: true, controlled: true, contact: i == 0)
+        }
+    }
+    precondition(ink.blooms.count == 24 && ink.trails.count == 24)
+    precondition(ink.trails.values.allSatisfy { $0.marks.count <= 24 })
+    ink.compose(now: 4, scale: 2, atlas: true, dark: false)
+    precondition(ink.vertices.allSatisfy(\.isFinite) && ink.vertices.count <= 24 * (23 * 12 + 24 * 9) * 6)
+    ink.sample("u0", point: SIMD2(5000,900), now: 4.001, scale: 2, moving: true, controlled: true, contact: false)
+    precondition(ink.trails["u0"]!.marks.count == 1)
+    ink.compose(now: 6, scale: 2, atlas: false, dark: false)
+    precondition(!ink.active && ink.vertices.isEmpty)
+    print("PASS 120 Hz linked trail, grouped contact, bounded marks, discontinuity and fade")
+}
+testMarchInk()
+
 func testFlightContinuity() {
     let live = (0..<18).map { i in
         AirSortieRenderItem(nation: i, from: .zero, to: SIMD2(Float(i + 2), 4),

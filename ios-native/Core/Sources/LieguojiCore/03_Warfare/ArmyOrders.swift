@@ -5,6 +5,7 @@ import Foundation
 /// rests, attacks the best regular target, garrisons, or returns home, and every order goes through the
 /// same checks as a player command (army-commands47), with its event and position revision.
 public enum ArmyOrders {
+    private static let invalidEmbarkReason = "陆军无法从无港海岸直接踏海，需经己方海港登船。"
     /// 仅供最多试探四州的调用。前两种返程按州编号破同距，遣返沿用领地原顺序。
     static func nearestHomes(_ owned: [Int], preserveOrder: Bool = false, distance: (Int) -> Double) -> [Int] {
         var best = [(province: Int, distance: Double)]()
@@ -512,7 +513,7 @@ public enum ArmyOrders {
                     let embarkLandCell = firstWaterIdx > 0 ? path.nodes[firstWaterIdx - 1] : here.cell
                     let embarkProv = g.provinces.indices.contains(embarkLandCell) ? Int(g.provinces[embarkLandCell]) : -1
                     if embarkProv < 0 || !allowedEmbarkPorts.contains(embarkProv) {
-                        return .failure(Refused(reason: "陆军无法从无港海岸直接踏海，需经己方海港登船。"))
+                        return .failure(Refused(reason: invalidEmbarkReason))
                     }
                     let inUse = MaritimeWarfare.activeSeaTransports(r, nation: nation, excludingArmyId: id)
                     if inUse >= seaCap {
@@ -634,8 +635,22 @@ public enum ArmyOrders {
         Vassals.bump(r.armyPositions)
         return true
     }
+    static func cancelHomeWait(_ r: JS, _ id: String) {
+        let row = r.armyAutonomy.armies[id]
+        if row.optFieldNumber("homeBlockedAt") != nil {
+            row.delete("homeBlockedAt")
+            row.delete("homeBlockedProvince")
+        }
+    }
+    // 同一时钟内玩家改变通行关系，下一条手令必须按新权限验路。
+    static func invalidatePassage() {
+        lastResolve = nil
+        embarkPortCache = nil
+        traverseTableCache = nil
+    }
     /// playerTakeover: the army leaves autonomy; an expedition it carried is released.
     static func takeover(_ r: JS, _ id: String) {
+        cancelHomeWait(r, id)
         MotionSmoothingV178.cancelConvergence(r, donorId: id)
         UnifiedMilitaryDirector.clearCommitment(r, armyId: id)
         let s = r.voyages
@@ -1323,6 +1338,10 @@ public enum ArmyOrders {
             let iq = tacticalIQ(nation)
             let nationRetry = iq?.retryTicks ?? retry
             func note(_ d: String, _ reason: String, clear: Bool = false) {
+                if d != "no-route" && row.optFieldNumber("homeBlockedAt") != nil {
+                    row.delete("homeBlockedAt")
+                    row.delete("homeBlockedProvince")
+                }
                 row.decision = JS(d); row.reason = JS(reason); row.nextTick = JS(tick + nationRetry)
                 if clear { row.targetId = .null; row.campaignId = .null; row.issuedTick = .null }
             }
@@ -1592,6 +1611,17 @@ public enum ArmyOrders {
                     }
                 }
             }
+            // 本轮同军、同地、同目的地仅复用已明确拒绝的非许可登船点。
+            // 不缓存有效路线、动态运力或护航结果，换军、换帧即销毁。
+            var refusedEmbarkPosts: Set<Int> = []
+            func checkPost(_ index: Int) -> String? {
+                if refusedEmbarkPosts.contains(index) {
+                    return invalidEmbarkReason
+                }
+                let denial = reason(r, id, .move(province: index, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx)
+                if denial == invalidEmbarkReason { refusedEmbarkPosts.insert(index) }
+                return denial
+            }
             if let duty {
                 var p = duty.province
                 if case .stage(let at, let goal) = duty {
@@ -1606,7 +1636,7 @@ public enum ArmyOrders {
                         note("staging", "军机调度：在边境集结，兵力齐备后一同出击。"); continue
                     }
                     if ongoing && row.optFieldString("targetId") == rallyId { row.nextTick = JS(tick + retry); continue }
-                    if reason(r, id, .move(province: at, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) == nil {
+                    if checkPost(at) == nil {
                         issue(r, id, .move(province: at, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx)
                         row.targetId = JS(rallyId); row.campaignId = .null; row.issuedTick = JS(tick)
                         note("staging", "军机调度：前往边境集结。"); continue
@@ -1629,7 +1659,7 @@ public enum ArmyOrders {
                     note("guarding", why); continue
                 }
                 if ongoing && row.optFieldString("targetId") == pid { row.nextTick = JS(tick + retry); continue }
-                if reason(r, id, .move(province: p, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) == nil {
+                if checkPost(p) == nil {
                     issue(r, id, .move(province: p, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx)
                     let pc = Int(soaProvCtrl[p])
                     let postCtrl = (pc >= 0 && pc < nCount) ? soaNationIds[pc] : ""
@@ -1850,7 +1880,7 @@ public enum ArmyOrders {
                     candidates.removeAll { $0.feature != myFeature }
                     continue
                 }
-                if let refused = reason(r, id, .move(province: p.id, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) {
+                if let refused = checkPost(p.id) {
                     why = refused
                     candidates.removeAll { $0.id == p.id }
                     if originalTargets {
@@ -1969,9 +1999,17 @@ public enum ArmyOrders {
                 }
             }
             if hereProvIdx >= 0 && hereProvIdx < pCount && Int(soaProvCtrl[hereProvIdx]) == nationIdx {
+                // 仅累计同一己方驻地的自主寻路失败时间。正常调令、手动接管或移动清除旧等待。
+                let tracksHomeWait = originalTargets && !en.isEmpty && aStatus == "idle" && !ongoing
+                let homeWaitStart: Int? = {
+                    guard tracksHomeWait, row.fieldString("decision") == "no-route",
+                          row.optFieldString("homeBlockedProvince") == soaProvIds[hereProvIdx],
+                          let start = row.homeBlockedAt.safeOptionalInt, start >= 0, start <= tick else { return nil }
+                    return start
+                }()
                 // v17.4.0 战时后方闲置军团 15 日强制轮换上前线（#083）：防止军团在安全后方无限挂机不动
                 if originalTargets && !en.isEmpty && !ongoing {
-                    let since = row.issuedTick.safeOptionalInt ?? tick
+                    let since = homeWaitStart ?? row.issuedTick.safeOptionalInt ?? tick
                     if tick - since >= 15 * 120 {
                         let frontTargets = owned.filter { p in
                             for e in Int(soaAdjOffsets[p])..<Int(soaAdjOffsets[p + 1]) {
@@ -1981,9 +2019,10 @@ public enum ArmyOrders {
                             }
                             return false
                         }
-                        if let frontIdx = frontTargets.first(where: { $0 != hereProvIdx }),
-                           reason(r, id, .move(province: frontIdx, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) == nil {
-                            issue(r, id, .move(province: frontIdx, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx)
+                        // 不重复校验刚刚被拒的同一集结地，仍须通过完整移动权限与承诺锁。
+                        if let frontIdx = frontTargets.first(where: { $0 != hereProvIdx && (homeWaitStart == nil || $0 != duty?.province) }),
+                           checkPost(frontIdx) == nil,
+                           issue(r, id, .move(province: frontIdx, retreat: false), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) {
                             row.targetId = provinces[frontIdx].id.clone()
                             row.issuedTick = JS(tick)
                             note("supporting", "后方休整满十五日，奉令开赴前线防区。")
@@ -1993,6 +2032,11 @@ public enum ArmyOrders {
                 }
                 if ongoing { halt() }
                 let dec = attack.isEmpty ? "waiting" : "no-route"
+                if originalTargets, dec == "no-route", !en.isEmpty, aStatus == "idle",
+                   ["arrived", "halted"].contains(r.armyPositions.records[id].fieldString("status")) {
+                    row.homeBlockedAt = JS(homeWaitStart ?? tick)
+                    row.homeBlockedProvince = JS(soaProvIds[hereProvIdx])
+                }
                 note(dec, why.isEmpty ? "当前没有可执行的常规战争目标，留在本国驻地。" : why, clear: true)
                 if originalTargets && dec == "no-route" { row.nextTick = JS(tick + max(nationRetry, 360)) }
                 continue
@@ -2014,6 +2058,10 @@ public enum ArmyOrders {
             }
             if !returning {
                 if ongoing && (here.province.map { !RunWindow.atWar(r, nation, $0.controller.asString) } ?? true) { halt() }
+                if row.optFieldNumber("homeBlockedAt") != nil {
+                    row.delete("homeBlockedAt")
+                    row.delete("homeBlockedProvince")
+                }
                 note("no-route", why.isEmpty ? "暂时没有符合当前通行权的返乡路线，保留实际位置。" : why, clear: true)
                 if originalTargets { row.nextTick = JS(tick + max(nationRetry, 360)) }
                 // 遣返 (app worlds): an army with no road home for sixty days (an enclave, a closed sea) is

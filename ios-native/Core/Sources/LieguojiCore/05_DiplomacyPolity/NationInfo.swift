@@ -793,6 +793,7 @@ extension NativeEngine {
     /// Global order follow-up (applyGlobalOrder47): vassals, alliances, continuity, diplomacy and
     /// attack clocks are reconciled after every state-level action.
     func afterGlobalOrder() {
+        ArmyOrders.invalidatePassage()
         let r = run
         Vassals.reconcileVassals(r); Vassals.reconcileAlliances(r); Government.reconcileContinuity(r); DiplomacyBridge.reconcile(r)
         Daily.reconcileMilitaryClock(r)

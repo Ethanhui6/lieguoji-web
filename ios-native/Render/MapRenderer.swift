@@ -2000,11 +2000,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if let last = marks.last {
                     let gap = value.time - last.time
                     let step = hypot(value.point.x - last.point.x, value.point.y - last.point.y) * scale
+                    // Repeated samples of a stopped unit must not erase or refresh its last footprint.
+                    if gap >= 0 && step < 0.02 { return }
                     if gap < 0 || gap > 0.18 || step > 96 {
                         // 失联重定位、离屏返回或者拖动回放时不补画一条跨海直线。
                         marks.removeAll(keepingCapacity: true)
-                    } else if step < 0.02 {
-                        return
                     } else if marks.count >= 2 {
                         let anchor = marks[marks.count - 2]
                         let spacing = hypot(value.point.x - anchor.point.x, value.point.y - anchor.point.y) * scale
@@ -3404,7 +3404,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let sx1 = Int(max(Double(sx0), min(Double(dw), ceil(rawX1))))
         let sy1 = Int(max(Double(sy0), min(Double(dh), ceil(rawY1))))
         let mapScissor = MTLScissorRect(x: sx0, y: sy0, width: sx1 - sx0, height: sy1 - sy0)
-        let deskVisible = sx0 > 0 || sy0 > 0 || sx1 < dw || sy1 < dh
+        let deskVisible = camera.exposesDesk(map: (Double(map.width), Double(map.height)), viewport: (vpW, vpH))
 
         // v14.0.0/v16.4.0：每帧动画态按 VSync 实时推进 120Hz 路径航位推演/单调三次 Hermite；若平移动态移出视锥裁剪安全区亦立即补齐可见军团！
         if showArmies && !armySprites.isEmpty {

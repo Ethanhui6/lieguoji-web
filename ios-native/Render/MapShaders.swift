@@ -893,8 +893,10 @@ extension MapRenderer {
         float2 px = in.uv * vp;
         float sc = max(0.05, w.scale);
         float4 basis = u.cameraBasis;
-        float2 delta = (px - vp * 0.5) / (sc * float2(1.0, max(0.5, basis.z)));
+        // The rotated map scissor is conservative. Clip against the actual paper before weather noise.
+        float2 delta = (in.uv - 0.5) * u.viewport / (u.scale * float2(1.0, basis.z));
         float2 worldPos = u.center + float2(dot(basis.xy, delta), basis.x * delta.y - basis.y * delta.x);
+        if (any(worldPos < float2(0.0)) || any(worldPos > float2(u.mapWidth, u.mapHeight))) discard_fragment();
         float2 mapUV = clamp(worldPos / float2(max(1.0, u.mapWidth), max(1.0, u.mapHeight)), 0.0, 1.0);
         float tm = w.time;
 

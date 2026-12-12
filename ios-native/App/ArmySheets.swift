@@ -50,7 +50,7 @@ struct HarbourActivity {
 
 struct ArmyRow: View {
     let map: WorldMap; let army: GameState.Army
-    static let duties = ["attacking": "主攻", "supporting": "回援", "guarding": "把守", "staging": "集结"]
+    static let duties = ["attacking": "主攻", "supporting": "回援", "guarding": "把守", "staging": "集结", "converging": "汇合"]
     static func dest(_ map: WorldMap, _ a: GameState.Army) -> String {
         guard let d = a.destination, d >= 0, d < map.meta.provinces.count else { return "" }
         return " → " + map.meta.provinces[d].name
@@ -112,6 +112,105 @@ struct ArmyRow: View {
                 .foregroundStyle(Theme.ink2.opacity(0.68))
         }
         .padding(.horizontal, 4).padding(.vertical, 12).contentShape(Rectangle())
+    }
+}
+
+/// 收起时显示调度说明，展开后读本局时间线。详情之外不订阅推演或查询整编名册。
+@MainActor private struct OrderExplanation: View {
+    private struct Observation: Equatable {
+        let session: UnitOrderLedger.Session
+        let reading: UnitOrderReading
+        let active: Bool
+    }
+    let model: GameModel
+    private let observed: Observation
+    private let receiveDay: Int
+    private let receiveDate: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
+    @State private var rows: [UnitOrderLedger.Change] = []
+
+    init(model: GameModel, reading: UnitOrderReading) {
+        self.model = model
+        receiveDay = model.state?.day ?? 0
+        receiveDate = model.state?.pureDateText ?? ""
+        observed = Observation(
+            session: .init(world: model.worldID, epoch: model.worldEpoch),
+            reading: reading, active: model.phase == .playing && !model.replayActive
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(reduceMotion ? nil : Motion.fade) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    PhosphorIcon(glyph: .chronicle, size: 17, weight: .light).foregroundStyle(Theme.tealInk)
+                    Text(observed.reading.headline)
+                        .font(Theme.body).foregroundStyle(Theme.ink)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(expanded ? nil : 2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    PhosphorIcon(glyph: .chevronDown, size: 15, weight: .light)
+                        .rotationEffect(.degrees(expanded ? 180 : 0)).foregroundStyle(Theme.ink2)
+                }
+                .frame(minHeight: GiltTokens.Space.minTouch).contentShape(Rectangle())
+            }
+            .buttonStyle(.giltStandard)
+            .accessibilityLabel(Text("调度说明，" + observed.reading.headline))
+            .accessibilityValue(Text(expanded ? "已展开" : "已收起"))
+            .accessibilityHint(Text(expanded ? "收起本局变化" : "展开本局变化"))
+            .accessibilityIdentifier(observed.reading.key.kind == .army ? "army.orderChanges" : "fleet.orderChanges")
+            if expanded { details.transition(.opacity) }
+        }
+        .onChange(of: observed, initial: true) { old, now in
+            if old.session != now.session || old.reading.key != now.reading.key { expanded = false }
+            guard now.active, model.phase == .playing, !model.replayActive,
+                  model.worldID == now.session.world, model.worldEpoch == now.session.epoch,
+                  model.state != nil else {
+                rows = []
+                return
+            }
+            rows = model.unitOrderLedger.receive(now.reading, session: now.session, day: receiveDay,
+                                                 date: receiveDate, province: province)
+        }
+    }
+
+    private func province(_ index: Int) -> String? {
+        guard let map = model.map, map.meta.provinces.indices.contains(index) else { return nil }
+        return map.meta.provinces[index].name
+    }
+
+    private var details: some View {
+        let reading = observed.reading
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(reading.targetTitle + "　" + reading.targetName(province))
+                .font(Theme.body).foregroundStyle(Theme.ink)
+            if !observed.active {
+                Text("只读回看，不计入本局调度变化。")
+            } else {
+                Text("本局变化").font(Theme.section).foregroundStyle(Theme.ink)
+                if rows.isEmpty {
+                    Text("暂未观察到变化。")
+                }
+                ForEach(rows) { row in
+                    Divider2()
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(row.date).font(Theme.label).foregroundStyle(Theme.tealInk)
+                        Text(row.differences.joined(separator: "\n")).font(Theme.body).foregroundStyle(Theme.ink)
+                        Text(row.note.map { "当时说明　" + $0 } ?? "当时缘由未记录。")
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                Text("仅记录查看详情时实际收到的变化。日期是观察日，中间过程可能缺失。最多保留三十二队，每队最近六次。重开或读档清空。")
+                    .font(Theme.caption)
+            }
+        }
+        .font(Theme.label).foregroundStyle(Theme.ink2)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -497,7 +596,9 @@ struct ArmySheet: View {
                     Spacer(minLength: 4)
                     Text(ArmyRow.command(a)).font(Theme.caption).foregroundStyle(Theme.ink2)
                 }
-                if let note = a.routeNote, !note.isEmpty {
+                OrderExplanation(model: model, reading: UnitOrderReading(army: a))
+                    .id(a.id).id(model.worldID)
+                if a.travel == "moving", let note = a.routeNote, !note.isEmpty {
                     HStack(spacing: 5) {
                         InkIcon(glyph: .march, size: 12, weight: 1.7).foregroundStyle(Theme.jade)
                         Text(note).font(Theme.caption).foregroundStyle(Theme.ink2)
@@ -875,20 +976,6 @@ enum FleetText {
         let g = max(0, total - h - l)
         return (h, l, g)
     }
-    /// 净化引擎内部调度说明，统一转换为地道水师军机奏报用语，杜绝底层技术词外露。
-    static func cleanReason(_ f: GameState.Fleet) -> String {
-        if f.blockading == true { return "封锁敌港航道，截夺海贸商税" }
-        if f.escorting == true { return "掩护跨海运兵船队安全渡海" }
-        if f.repairActive == true { return "驻泊本国船坞整修舰体与海粮" }
-        if f.decision == "busy" { return "正与敌国水师激战争夺制海权" }
-        if f.decision == "attacking" { return "扬帆奔袭敌方海港，准备夺港封锁" }
-        if f.decision == "resupply" { return "返航母港补充淡水海粮与水兵" }
-        let raw = f.reason.trimmingCharacters(in: .whitespacesAndNewlines)
-        if raw.isEmpty || raw.contains("原作") || raw.contains("权重") || raw.contains("AI") {
-            return f.status == "sailing" ? "奉命巡弋近海航道，护卫海疆" : "锚泊母港整备，待机出航镇海"
-        }
-        return raw
-    }
 }
 
 struct FleetRow: View {
@@ -1129,7 +1216,7 @@ struct FleetSheet: View {
                             PaperTag(text: "船坞抢修中", color: Theme.jade, size: 10)
                         }
                     }
-                    Text(([f.admiralSkillNote, "战功 \(f.experience ?? 0)", FleetText.cleanReason(f)]
+                    Text(([f.admiralSkillNote, "战功 \(f.experience ?? 0)"]
                         .compactMap { $0 }.filter { !$0.isEmpty }).joined(separator: " · "))
                         .font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(2)
                 }
@@ -1150,6 +1237,10 @@ struct FleetSheet: View {
                 .buttonStyle(.giltStandard).disabled(f.status == "lost")
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
+            Divider2()
+            OrderExplanation(model: model, reading: UnitOrderReading(fleet: f))
+                .id(f.id).id(model.worldID)
+                .padding(.horizontal, 14).padding(.vertical, 6)
         }
         .padding(.horizontal, Theme.Layout.pageInset)
 

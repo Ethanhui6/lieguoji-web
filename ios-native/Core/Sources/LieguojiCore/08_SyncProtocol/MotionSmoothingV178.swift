@@ -94,6 +94,8 @@ public enum MotionSmoothingV178 {
         Regimes.enable(r)
         if r.regimes.mergingInto.isNull { r.regimes.mergingInto = .object() }
         r.regimes.mergingInto[donorId] = JS(anchorId)
+        // The donor has a real route. Discard its previous wait, never issue a second move.
+        ArmyOrders.cancelHomeWait(r, donorId)
         if requested {
             if r.regimes.requestedMerges.isNull { r.regimes.requestedMerges = .object() }
             r.regimes.requestedMerges[donorId] = JS(anchorId)

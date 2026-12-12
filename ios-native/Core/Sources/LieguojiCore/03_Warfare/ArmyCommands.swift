@@ -9,6 +9,7 @@ extension NativeEngine {
     }
     private func isManual(_ id: String) -> Bool { run.voyages.manualArmies.asArray.contains { $0.asString == id } }
     private func setManual(_ id: String, _ on: Bool) {
+        ArmyOrders.cancelHomeWait(run, id)
         let r = run
         if on {
             MotionSmoothingV178.cancelConvergence(r, donorId: id)

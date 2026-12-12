@@ -3755,11 +3755,10 @@ final class MapLabelsView: UIView {
         let capitalNames = showCities ? capitalCityLabels : []
         let otherCities = showCities ? otherCityLabels : []
         // 大图性能优化：预计算世界坐标可视视锥，屏外标签零投影直接 O(1) 隐藏；且免除每帧合并 4 个大数组的内存分配。
-        let invScale = 1.0 / max(0.001, camera.scale)
-        let padX = 320.0 * invScale, padY = 140.0 * invScale
-        // 外扩 1.45× 视口边距预排国名/城名，拖拽移入新区域时不留空白、松手不突兀跳字
-        let halfW = (vp.width * 0.72) * invScale + padX
-        let halfH = (vp.height * 0.72) * invScale + padY
+        // Expand in screen space before projecting. A rotated or pitched
+        // corner can lie outside the unrotated half-height even while visible.
+        let visibleHalf = camera.halfExtents(width: vp.width * 1.44 + 640, height: vp.height * 1.44 + 280)
+        let halfW = visibleHalf.x, halfH = visibleHalf.y
         let visMinX = camera.centerX - halfW, visMaxX = camera.centerX + halfW
         let visMinY = camera.centerY - halfH, visMaxY = camera.centerY + halfH
         var placedNationTexts = Set<String>()

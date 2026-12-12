@@ -40,6 +40,13 @@ public struct MapCamera: Equatable, Sendable {
         return (abs(basis.x) * w + abs(basis.y) * h, abs(basis.y) * w + abs(basis.x) * h)
     }
 
+    /// A map rotated relative to the viewport can expose the desk even when its screen bounds cover it.
+    public func exposesDesk(map: (width: Double, height: Double), viewport: (width: Double, height: Double)) -> Bool {
+        let half = halfExtents(width: viewport.width, height: viewport.height)
+        return centerX - half.x < 0 || centerY - half.y < 0
+            || centerX + half.x > map.width || centerY + half.y > map.height
+    }
+
     public func screenBounds(map: (Double, Double), viewport: (Double, Double)) -> (minX: Double, minY: Double, maxX: Double, maxY: Double) {
         let mid = toScreen(x: map.0 * 0.5, y: map.1 * 0.5, viewport: viewport)
         let dx = (abs(basis.x) * map.0 + abs(basis.y) * map.1) * scale * 0.5

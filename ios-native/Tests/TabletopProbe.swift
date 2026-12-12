@@ -37,6 +37,15 @@ struct TabletopProbe {
                 }
             }
         }
+        // A small tilt near the western edge exposes both left corners despite a full scissor.
+        let phone = (390.0, 844.0)
+        let edge = MapCamera(centerX: 0, centerY: 450, scale: 12)
+            .oriented(heading: 0.05, pitch: MapCamera.tabletopPitch(at: 12))
+            .clamped(map: map, viewport: phone, margin: 26)
+        let box = edge.screenBounds(map: map, viewport: phone)
+        precondition(box.minX < 0 && box.minY < 0 && box.maxX > phone.0 && box.maxY > phone.1)
+        precondition(edge.toWorld(x: 0, y: 0, viewport: phone).x < 0 && edge.exposesDesk(map: map, viewport: phone))
+        precondition(!edge.clamped(map: map, viewport: phone).exposesDesk(map: map, viewport: phone))
         precondition(worst < 0.01)
         print("PASS \(count) projection, inverse, pan and zoom samples, 360 headings, 4 viewports, worst projected error \(worst) pt")
     }

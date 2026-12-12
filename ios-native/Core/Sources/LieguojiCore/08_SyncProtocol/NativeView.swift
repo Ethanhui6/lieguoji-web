@@ -839,6 +839,7 @@ extension NativeEngine {
         let armyTacticsObj = regimesObj.isNull ? JS.null : regimesObj.armyTactics
         let armyBranchesObj = regimesObj.isNull ? JS.null : regimesObj.armyBranches
         let armyCommandersObj = regimesObj.isNull ? JS.null : regimesObj.armyCommanders
+        let convergence = regimesObj.isNull ? JS.null : regimesObj.mergingInto
         let recordObj = regimesObj.isNull ? JS.null : regimesObj.record
         let hasLandingDays = !landingDaysObj.isNull && landingDaysObj.objectCount > 0
         let hasSeaSupplyCut = !seaSupplyCutObj.isNull && seaSupplyCutObj.objectCount > 0
@@ -1162,6 +1163,19 @@ extension NativeEngine {
                 x.tacticTag = doctrineTagByNation[nid] ?? MilitaryDoctrines.doctrine(r, nationId: nid).shortTag
             }
             x.routeNote = routeNote
+            // ETA is not the reason for an order. Never propagate stale "no route"
+            // while a live convergence or a new target is taking the unit elsewhere.
+            if moving, let tr = travel, tr.leg + 1 < tr.nodes.count, statusStr != "fighting", statusStr != "retreating" {
+                if !convergence.isNull, let anchor = convergence[id].optionalString, !anchor.isEmpty,
+                   anchor != id, !r.armyPositions.records[anchor].isNull {
+                    x.duty = "converging"
+                    if !slim { x.dispatchNote = "正在向友军靠拢，抵达后再检查能否合编。" }
+                } else if !slim && !isManual, x.duty != nil, dest >= 0, dest < provinces.count,
+                          autoRow.optFieldString("targetId") == provinces[dest].fieldString("id"),
+                          let reason = autoRow.optFieldString("reason"), !reason.isEmpty {
+                    x.dispatchNote = reason
+                }
+            }
             x.full = fullVal
             // v16.4.0 航路参数化同步合同：行军且未交锋时提取前方固定折点、真实速度（地图单位/模拟日）与稳定路线指纹，供客户端 120Hz 自主沿路丝滑推演！
             if moving, statusStr != "fighting", let bridge, let tr = travel, tr.nodes.count > 1 {

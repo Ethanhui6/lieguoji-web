@@ -8,7 +8,7 @@ import LieguojiCore
 /// the device keeps up, 2 / 4 倍速 proportionally faster.
 @MainActor final class GameModel: ObservableObject {
     enum Phase: Equatable { case splash, title, generating, founding, playing, editing }
-    @Published var phase: Phase = .splash
+    @Published var phase: Phase = .splash { didSet { if phase == .title { unitOrderLedger.reset() } } }
     /// CI tour only. "settings" or "new-world" holds that title sheet open.
     @Published var tourTitle: String?
     /// CI tour only. Forces `.compact` verticalSizeClass in headless simctl mode so landscape layout (`landscapeRail` + `sidePage`) is rendered and verified.
@@ -32,6 +32,7 @@ import LieguojiCore
     /// v16.2.0 / v38.1.2 iOS 17 @Observable 细粒度隔离状态域（高频遥测/时钟/选区/横幅/专题层不再触发 GameModel 全屏 86 视图广播）
     let cloudLink = CloudLinkStore()
     let hudClock = HUDClockStore()
+    let unitOrderLedger = UnitOrderLedger()
     let launchStore = LaunchStore()
     let bookmarks = TheaterBookmarkStore()
     let selectionRTS = SelectionRTSStore()
@@ -997,6 +998,7 @@ import LieguojiCore
     /// Bumped whenever a different world is opened, so the map view rebuilds.
     @Published private(set) var worldID = UUID() {
         didSet {
+            unitOrderLedger.reset()
             dismissHerald()
             routeTask?.cancel()
             routeTask = nil
@@ -1443,7 +1445,7 @@ import LieguojiCore
     /// Longest the engine may take to found a world before it is replaced (a phone needs well under a minute).
     static let foundingLimit: Double = 180
     /// Bumped when another world is begun: whatever the last one still had under way is dropped.
-    var worldEpoch = 0
+    var worldEpoch = 0 { didSet { unitOrderLedger.reset() } }
     func checkWorld(_ epoch: Int) throws {
         guard epoch == worldEpoch else { throw CancellationError() }
     }

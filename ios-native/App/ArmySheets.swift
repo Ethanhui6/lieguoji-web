@@ -115,6 +115,61 @@ struct ArmyRow: View {
     }
 }
 
+/// 关注只保护本队建制。状态来自当前世界的命令回执，不在本地推断是否已整编。
+private struct UnitWatchControl: View {
+    let name: String
+    let watched: Bool
+    let send: @MainActor (Bool) async -> (ok: Bool, message: String)
+    @State private var sending = false
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                guard !sending else { return }
+                sending = true
+                failure = nil
+                GameFeel.shared.tap()
+                Task { @MainActor in
+                    defer { sending = false }
+                    let result = await send(!watched)
+                    if !result.ok {
+                        failure = result.message.isEmpty ? "未能更改关注，请重试。" : result.message
+                    }
+                    GameFeel.shared.notify(result.ok ? .success : .error)
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    PhosphorIcon(glyph: .star, size: 18, weight: watched ? .fill : .light)
+                        .foregroundStyle(watched ? Theme.tealInk : Theme.ink2)
+                    Text(sending ? "提交中" : (watched ? "已关注" : "关注本队"))
+                        .font(Theme.body).foregroundStyle(Theme.ink)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    Text("保留建制，不参与自动整编")
+                        .font(Theme.label).foregroundStyle(Theme.ink2)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .frame(minHeight: GiltTokens.Space.minTouch)
+                .background(watched ? Theme.mark : Theme.wash,
+                            in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.giltStandard)
+            .disabled(sending)
+            .accessibilityLabel(Text((watched ? "取消关注" : "关注") + name))
+            .accessibilityValue(Text(watched ? "已关注" : "未关注"))
+            .accessibilityHint("关注可避免自动整编，不改变指挥权。")
+            if let failure {
+                Text(failure).font(Theme.label).foregroundStyle(Theme.ink)
+            }
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
+    }
+}
+
 /// 军团详情（重做版）：军牌 + 四格核心指标 + 三页签（军令调度 / 整编队伍 / 履历战绩），整编队伍一触即达不再深埋底部。
 struct ArmySheet: View {
     @ObservedObject var model: GameModel
@@ -148,6 +203,25 @@ struct ArmySheet: View {
     @State private var autoRenameBranch = true
 
     static let units = UnitKinds.kinds.map { ($0.key, $0.name) }
+
+    private struct RosterKey: Equatable {
+        let world: UUID
+        let index: Int
+        let culture: String
+        let armies: [GameState.Army]
+    }
+
+    @State private var designation = PanelReading<RosterKey, String>()
+    @State private var mergeAvailable = PanelReading<RosterKey, Bool>()
+
+    /// 同一军团通常仍在原下标。重排时按稳定 ID 查找，已离场时不能继承旧下标的新部队。
+    private func resolve(in armies: [GameState.Army]) -> Int? {
+        if let armyId, !armyId.isEmpty {
+            if armies.indices.contains(army), armies[army].id == armyId { return army }
+            return armies.firstIndex { $0.id == armyId }
+        }
+        return armies.indices.contains(army) ? army : nil
+    }
 
     private static func canMerge(_ other: GameState.Army, into army: GameState.Army) -> Bool {
         other.province == army.province && other.province >= 0 && other.nation == army.nation
@@ -224,16 +298,17 @@ struct ArmySheet: View {
     }
 
     var body: some View {
-        if let map = model.map, let resolved = model.resolveArmy(id: armyId, fallback: army) {
-            let armyIndex = resolved.index
-            let a = resolved.army
+        if let map = model.map, let state = model.state, let armyIndex = resolve(in: state.armies) {
+            let armies = state.armies
+            let a = armies[armyIndex]
             let nation = a.nation >= 0 && a.nation < map.meta.nations.count ? map.meta.nations[a.nation] : nil
             let tint = nation.map { Names.color($0.color) } ?? Theme.ink2
             let fighting = a.status == "fighting"
             // 首屏只判断是否有合兵对象，实际打开合兵页时再生成名单。
-            let armies = model.state?.armies ?? []
+            let roster = RosterKey(world: model.worldID, index: armyIndex, culture: nation?.culture ?? "", armies: armies)
+            let unitNumber = designation.read(roster) { Echelon.designation(state, map, army: armyIndex) }
             let canMerge = tab == .orders && !fighting && a.province >= 0
-                && armies.contains { Self.canMerge($0, into: a) }
+                && mergeAvailable.read(roster) { armies.contains { Self.canMerge($0, into: a) } }
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
@@ -252,7 +327,7 @@ struct ArmySheet: View {
                             }
                             HStack(spacing: 6) {
                                 RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(tint).frame(width: 9, height: 9)
-                                Text("\(nation?.name ?? "") · \(model.state.map { Echelon.designation($0, map, army: armyIndex) } ?? "") · \(Names.unit[a.unit] ?? a.unit)")
+                                Text("\(nation?.name ?? "") · \(unitNumber) · \(Names.unit[a.unit] ?? a.unit)")
                                     .font(Theme.label).foregroundStyle(Theme.ink2).lineLimit(1)
                             }
                             if let c = a.commander {
@@ -302,6 +377,15 @@ struct ArmySheet: View {
                         StatTile(label: "士气", value: "\(moraleClamped)", fraction: Double(moraleClamped) / 100.0, warn: moraleClamped < 30),
                         StatTile(label: isModernEra ? "补给" : "粮草", value: "\(supplyClamped)", fraction: Double(supplyClamped) / 100.0, warn: supplyClamped <= 10),
                     ], showBottomRule: false)
+
+                    if a.troops > 0 {
+                        UnitWatchControl(name: a.name, watched: a.watched == true) { [epoch = model.worldEpoch] selected in
+                            guard model.worldEpoch == epoch else { return (false, "世界已切换。") }
+                            return await model.armyAction("watchArmy", armyId: a.id, flag: selected)
+                        }
+                        .id(a.id)
+                        .accessibilityIdentifier("army.watch")
+                    }
 
                     // 3. 顶置三页签：军令调度 / 整编队伍（一触直达！） / 履历战绩
                     ChipPicker(items: Tab.allCases.map { ($0, $0.rawValue) }, selection: Binding(
@@ -902,7 +986,7 @@ struct FleetSheet: View {
     @Environment(\.sidePanelClose) private var sidePanelClose
 
     var body: some View {
-        if let map = model.map, let resolved = model.resolveFleet(id: fleetId, fallback: fleet) {
+        if let map = model.map, let resolved = model.resolveFleet(id: fleetId, fallback: fleetId?.isEmpty == false ? nil : fleet) {
             let f = resolved.fleet
             let nation = f.nation >= 0 && f.nation < map.meta.nations.count ? map.meta.nations[f.nation] : nil
             let tint = nation.map { Names.color($0.color) } ?? Theme.ink2
@@ -1068,6 +1152,15 @@ struct FleetSheet: View {
             .padding(.horizontal, 14).padding(.vertical, 10)
         }
         .padding(.horizontal, Theme.Layout.pageInset)
+
+        if f.status != "lost", f.ships > 0 {
+            UnitWatchControl(name: f.name, watched: f.watched == true) { [epoch = model.worldEpoch] selected in
+                guard model.worldEpoch == epoch else { return (false, "世界已切换。") }
+                return await model.armyAction("watchFleet", armyId: f.id, flag: selected)
+            }
+            .id(f.id)
+            .accessibilityIdentifier("fleet.watch")
+        }
 
         ChipPicker(items: Tab.allCases.map { ($0, $0.rawValue) }, selection: $tab)
             .padding(.horizontal, Theme.Layout.pageInset)

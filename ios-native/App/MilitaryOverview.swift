@@ -22,8 +22,8 @@ struct MilitaryOverview: View {
     @State private var visibleSieges = 6
     @State private var visibleContacts = 5
 
-    struct Power: Identifiable { let id: Int; let troops: Int; let armies: Int }
-    struct Share: Identifiable { let id: String; let troops: Int }
+    @State private var highlights = PanelReading<[GameState.Army], ArmyHighlights>()
+    @State private var groupsByArmy = PanelReading<[GameState.Army], [ArmyGroupRow]>()
     struct Clash: Identifiable { let id: Int; let first: Int; let second: Int }
     struct ArmyGroupRow: Identifiable { let id: String; let nation: Int; let name: String; let count: Int; let troops: Int; let bonus: Int; let composition: String; let synergy: String }
 
@@ -46,28 +46,6 @@ struct MilitaryOverview: View {
     private func color(_ n: Int) -> Color { map.meta.nations.indices.contains(n) ? Names.color(map.meta.nations[n].color) : Theme.ink2 }
     private func place(_ p: Int) -> String { map.meta.provinces.indices.contains(p) ? map.meta.provinces[p].name : "途中" }
 
-    private var counts: [(title: String, value: Int, hot: Bool)] {
-        var moving = 0, fighting = 0, sieging = 0, resting = 0
-        for a in state.armies {
-            if a.status == "fighting" { fighting += 1 }
-            else if a.status == "sieging" { sieging += 1 }
-            else if a.travel == "moving" { moving += 1 }
-            else { resting += 1 }
-        }
-        return [("交战", fighting, fighting > 0), ("围城", sieging, sieging > 0), ("行军", moving, false), ("驻守", resting, false)]
-    }
-    private var powers: [Power] {
-        var troops = [Int: Int](), armies = [Int: Int]()
-        for a in state.armies { troops[a.nation, default: 0] += a.troops; armies[a.nation, default: 0] += 1 }
-        let all = troops.map { Power(id: $0.key, troops: $0.value, armies: armies[$0.key] ?? 0) }
-        return Array(all.sorted { $0.troops != $1.troops ? $0.troops > $1.troops : $0.id < $1.id }.prefix(6))
-    }
-    private var kinds: [Share] {
-        var byKind = [String: Int]()
-        for a in state.armies { byKind[Names.unit[a.unit] ?? a.unit, default: 0] += a.troops }
-        let all = byKind.map { Share(id: $0.key, troops: $0.value) }
-        return Array(all.sorted { $0.troops != $1.troops ? $0.troops > $1.troops : $0.id < $1.id }.prefix(6))
-    }
     private var clashes: [Clash] {
         var out = [Clash]()
         for (i, pair) in (state.contacts ?? []).enumerated() where pair.count >= 2 && state.armies.indices.contains(pair[0]) && state.armies.indices.contains(pair[1]) {
@@ -77,15 +55,6 @@ struct MilitaryOverview: View {
         }
         return out
     }
-    private var strongest: [Int] {
-        let order = state.armies.indices.sorted { state.armies[$0].troops != state.armies[$1].troops ? state.armies[$0].troops > state.armies[$1].troops : $0 < $1 }
-        return Array(order.prefix(5))
-    }
-    private var troubled: [Int] {
-        let bad = state.armies.indices.filter { state.armies[$0].encircled == true || state.armies[$0].supplies <= 0 || state.armies[$0].status == "retreating" }
-        return Array(bad.sorted { state.armies[$0].troops > state.armies[$1].troops }.prefix(4))
-    }
-
     private var strategicPowers: [Int] {
         state.nations.indices
             .filter { state.nations[$0].alive && $0 < map.meta.nations.count }
@@ -99,7 +68,9 @@ struct MilitaryOverview: View {
     }
 
     var body: some View {
-        let powers = self.powers, kinds = self.kinds, clashes = self.clashes, troubled = self.troubled
+        let board = highlights.read(state.armies) { ArmyHighlights(state.armies, labels: Names.unit) }
+        let powers = board.powers, kinds = board.kinds, clashes = self.clashes
+        let strongest = board.strongest, troubled = board.troubled, counts = board.counts
         let stratList = strategicPowers
         LazyVStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 8) {
@@ -206,7 +177,7 @@ struct MilitaryOverview: View {
                 .padding(12).paperCard().padding(.horizontal, Theme.Layout.pageInset)
             }
 
-            let groups = activeGroups
+            let groups = groupsByArmy.read(state.armies) { activeGroups }
             if !groups.isEmpty {
                 SectionLabel("天下集团军群（同战区协同作战）")
                 Group2 {

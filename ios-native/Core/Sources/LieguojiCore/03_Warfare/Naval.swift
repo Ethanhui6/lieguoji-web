@@ -601,6 +601,7 @@ public enum Naval {
                 r.maritime.hulls[fid] = JS(Double(finalShips * 100))
                 if fleetCursor < customNames.count {
                     fl.name = JS(customNames[fleetCursor])
+                    if !customNames[fleetCursor].isEmpty { fl.namedFormation = JS(true) }
                 }
                 applyAdmiralAndMeta(fleetId: fid, index: fleetCursor, totalShips: finalShips)
                 fleetCursor += 1
@@ -1837,6 +1838,7 @@ public enum Naval {
     public static func consolidateFleets(_ r: JS) -> Int {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy,
               let sea, Armies.bridge != nil else { return 0 }
+        guard Regimes.rule(r, "autoConsolidate") >= 0.5 else { return 0 }
         let all = fleets(r)
         guard all.count >= 2 else { return 0 }
         let cfg = AIConfig.current.autoMerge
@@ -1863,7 +1865,9 @@ public enum Naval {
         var groups = [String: [FleetCand]]()
         for fl in all where fl.status.asString != "lost" && fl.ships.asInt > 0 && fl.crew.asInt > 0 {
             let id = fl.id.asString
-            guard !manual.contains(id),
+            // 玩家下达护航、封锁等战略任务会主动交回航行控制，不能仅查 manualFleets。
+            guard !MotionSmoothingV178.protectedFormation(fl, manual: manual),
+                  !r.regimes.fleetMeta[id].fieldBool("playerMission"),
                   fl.patrol.asBool,
                   !view.held.contains(fleetKey(id)),
                   !((r.maritime.retreating[id].optionalNumber ?? -.infinity) > nowTick),
@@ -1927,6 +1931,9 @@ public enum Naval {
                         r.regimes.fleetMeta.delete(donor.id)
                     }
 
+                    Daily.recordArmyRemoval(r, army: donor.fl, reason: "merged",
+                                            targetName: anchor.fl.name.optionalString ?? anchor.id,
+                                            targetId: anchor.id, fleet: true)
                     r.maritime.hulls[donor.id] = JS(0)
                     donor.fl.ships = JS(0); donor.fl.crew = JS(0); donor.fl.food = JS(0)
                     donor.fl.status = JS("lost"); donor.fl.patrol = JS(false)

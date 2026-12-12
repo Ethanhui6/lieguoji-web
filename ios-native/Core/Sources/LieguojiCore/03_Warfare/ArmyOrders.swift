@@ -636,6 +636,7 @@ public enum ArmyOrders {
     }
     /// playerTakeover: the army leaves autonomy; an expedition it carried is released.
     static func takeover(_ r: JS, _ id: String) {
+        MotionSmoothingV178.cancelConvergence(r, donorId: id)
         UnifiedMilitaryDirector.clearCommitment(r, armyId: id)
         let s = r.voyages
         if !s.manualArmies.asArray.contains(where: { $0.asString == id }) { s.manualArmies.push(JS(id)) }

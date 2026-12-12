@@ -111,6 +111,7 @@ struct NationSheet: View {
     @State private var bodyReadyTask: Task<Void, Never>? = nil
     @State private var showingBreakdown = false
     @State private var refreshNonce = 0
+    @State private var nationReadSerial: UInt64 = 0
     @State private var showAllCourtLogs = false
     @State private var historyLoadedNation: Int = -1
     @State private var appearWorkTask: Task<Void, Never>? = nil
@@ -147,7 +148,7 @@ struct NationSheet: View {
         if let map = model.map, let state = model.state, state.nations.indices.contains(nation) {
             let meta = nation < map.meta.nations.count ? map.meta.nations[nation] : nil
             let s = state.nations[nation]
-            let shownInfo = info ?? model.cachedNationInfo(nation)
+            let shownInfo = info ?? model.cachedNationInfo(nation, maxAgeDays: 0)
             ScrollViewReader { scrollProxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
@@ -188,11 +189,11 @@ struct NationSheet: View {
             .ignoresSafeArea(.container, edges: .bottom)
             .pressMenuHost($pressMenu)
             .paperToast($flash)
-            .task(id: "\(nation)-\(state.day / 30)-\(refreshNonce)") {
+            .task(id: "\(model.worldID)-\(nation)-\(state.day)-\(refreshNonce)") {
                 let exactCachedInfo = (refreshNonce == 0) ? model.cachedNationInfo(nation, maxAgeDays: 0) : nil
                 let exactCachedSpirits = (refreshNonce == 0) ? model.cachedNationalSpirits(nation, maxAgeDays: 0) : nil
-                if let exactCachedInfo, info == nil { info = exactCachedInfo }
-                if let exactCachedSpirits, spiritsSnapshot == nil { spiritsSnapshot = exactCachedSpirits }
+                if let exactCachedInfo { info = exactCachedInfo }
+                if let exactCachedSpirits { spiritsSnapshot = exactCachedSpirits }
                 if exactCachedInfo != nil && exactCachedSpirits != nil {
                     failed = false
                     if overviewSub == .profile || (tab == .govern && governSub == "history") {
@@ -200,7 +201,7 @@ struct NationSheet: View {
                     }
                     if tab == .court, postList.isEmpty { postList = await model.posts(nation) }
                 } else {
-                    await reload()
+                    await reload(cachedInfo: exactCachedInfo, cachedSpirits: exactCachedSpirits)
                 }
                 guard !Task.isCancelled else { return }
                 if Self.tourFamily, tree == nil, let h = info?.court?.houses.first(where: { $0.id != nil }), let id = h.id { tree = TreePick(id: id, name: h.name) }
@@ -228,12 +229,6 @@ struct NationSheet: View {
             .onAppear {
                 Self.pendingRelationClearTask?.cancel()
                 Self.pendingRelationClearTask = nil
-                if info == nil, let cached = model.cachedNationInfo(nation) {
-                    info = cached
-                }
-                if spiritsSnapshot == nil, let cachedSp = model.cachedNationalSpirits(nation) {
-                    spiritsSnapshot = cachedSp
-                }
                 if let t = Self.tourTab {
                     tab = t
                     if let sub = Self.tourGovernSub { governSub = sub }
@@ -403,7 +398,6 @@ struct NationSheet: View {
                                 flash = "战略核打击已命中「\(pName)」！"
                                 GameFeel.shared.notify(.warning)
                                 refreshNonce &+= 1
-                                await reload()
                             }
                         }
                     }
@@ -1802,7 +1796,6 @@ struct NationSheet: View {
                 onToast: { flash = $0 },
                 onDidMutate: {
                     refreshNonce &+= 1
-                    await reload()
                 }
             )
             // 前线战局简报（合围/断粮警报 + 正在进行的围城与近海封锁）
@@ -2715,18 +2708,21 @@ struct NationSheet: View {
         historyLoadedNation = nation
     }
 
-    private func reload() async {
-        // v16.1.0/v18.1.0：并发拉取核心 NationInfo 与十二维国家精神快照，零串行等待
+    // 由 .task 统一响应日期或编辑序号变化。预取只命中一项时不重复解码该项。
+    private func reload(cachedInfo: NationInfo? = nil,
+                        cachedSpirits: NationalSpirits.NationSpiritsSnapshot? = nil) async {
+        nationReadSerial &+= 1
+        let request = nationReadSerial
         let requestedWorld = model.worldID
         let requestedNation = nation
-        async let loadedInfoTask = model.nationInfo(nation)
-        async let loadedSpiritsTask = model.nationalSpirits(nation)
+        async let loadedInfoTask: NationInfo? = cachedInfo == nil ? model.nationInfo(nation) : cachedInfo
+        async let loadedSpiritsTask: NationalSpirits.NationSpiritsSnapshot? = cachedSpirits == nil ? model.nationalSpirits(nation) : cachedSpirits
         let loadedInfo = await loadedInfoTask
-        guard !Task.isCancelled, requestedWorld == model.worldID, requestedNation == nation else { return }
+        guard !Task.isCancelled, request == nationReadSerial, requestedWorld == model.worldID, requestedNation == nation else { return }
         if let loadedInfo { info = loadedInfo }
         failed = info == nil
         let loadedSpirits = await loadedSpiritsTask
-        guard !Task.isCancelled, requestedWorld == model.worldID, requestedNation == nation else { return }
+        guard !Task.isCancelled, request == nationReadSerial, requestedWorld == model.worldID, requestedNation == nation else { return }
         spiritsSnapshot = loadedSpirits
         let nextRel = relationColors()
         if model.controller.relationsNation == nation && model.controller.relations != nextRel {
@@ -3640,7 +3636,6 @@ struct NationSheet: View {
         if let reason = await command() { flash = reason; GameFeel.shared.notify(.error) }
         else { flash = success ?? model.state?.events.last?.text ?? "已执行"; GameFeel.shared.notify(.success) }
         refreshNonce &+= 1
-        await reload()
     }
 }
 

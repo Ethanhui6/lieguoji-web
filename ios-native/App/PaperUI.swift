@@ -573,7 +573,12 @@ struct LedgerSearch: View {
     }
 }
 
-struct StatisticsRow: Decodable, Identifiable {
+struct StatisticsRow: Decodable, Identifiable, Equatable {
+    var metrics: (primary: String, detail: String?) {
+        guard let split = text.range(of: " · ") else { return (text, nil) }
+        return (String(text[..<split.lowerBound]), String(text[split.upperBound...]))
+    }
+
     /// 保留总榜下标，搜出同名战役时也不会合并、重排名次或跳错国。
     static func matches(_ rows: [StatisticsRow], query: String) -> [Int]? {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -607,9 +612,18 @@ struct StatisticsSheet: View {
     }
     @State private var category = "power"
     @State private var search = ""
+    private struct RankSearch: Equatable {
+        let query: String
+        let rows: [StatisticsRow]
+    }
+    @State private var filtered = PanelReading<RankSearch, [Int]?>()
     private struct Result {
         let category: String
         let world: UUID
+        let date: String?
+        let alive: Int
+        let wars: Int
+        let armies: Int
         let positions: [Int]
         let chart: [GiltBarChartItem]
         let rows: [StatisticsRow]
@@ -622,11 +636,13 @@ struct StatisticsSheet: View {
     var body: some View {
         let rows = entered ? (result?.rows ?? []) : []
         let top = result?.top ?? 1
-        let matches = StatisticsRow.matches(rows, query: search)
+        let matches = search.isEmpty ? nil : filtered.read(RankSearch(query: search, rows: rows)) {
+            StatisticsRow.matches(rows, query: search)
+        }
         let positions = matches ?? (entered ? (result?.positions ?? []) : [])
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 14) {
-                MemorialHeader(title: Self.categories.first { $0.id == category }?.title ?? "", subtitle: model.state.map { "\($0.dateText) · 呈御览" }, seal: "奏折")
+                MemorialHeader(title: Self.categories.first { $0.id == category }?.title ?? "", subtitle: entered ? result?.date : model.state?.dateText, seal: "奏折")
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 6) {
@@ -671,11 +687,14 @@ struct StatisticsSheet: View {
                         .onChange(of: category) { _, next in withAnimation(reduceMotion ? nil : Motion.tap) { proxy.scrollTo(next, anchor: .center) } }
                     }
                     if let st = model.state {
-                        let aliveNations = st.nations.lazy.filter(\.alive).count
+                        let current = entered ? result : nil
+                        let aliveNations = current?.alive ?? st.nations.lazy.filter(\.alive).count
+                        let wars = current?.wars ?? st.wars.count
+                        let armies = current?.armies ?? st.armies.count
                         GiltStatTrio(items: [
                             .init(id: "alive", value: "\(aliveNations)国", caption: "存世列国"),
-                            .init(id: "wars", value: "\(st.wars.count)战", caption: "当世战火", warn: !st.wars.isEmpty),
-                            .init(id: "armies", value: "\(st.armies.count)军", caption: "在编军团")
+                            .init(id: "wars", value: "\(wars)战", caption: "当世战火", warn: wars > 0),
+                            .init(id: "armies", value: "\(armies)军", caption: "在编军团")
                         ])
                         .padding(.horizontal, Theme.Layout.pageInset)
                     }
@@ -719,9 +738,9 @@ struct StatisticsSheet: View {
                                             .font(Theme.kai(i < 3 ? 20 : 16))
                                             .foregroundStyle(i < 3 ? Theme.goldDeep : Theme.ink2)
                                             .lineLimit(1).minimumScaleFactor(0.7).frame(width: 42)
-                                        let parts = row.text.components(separatedBy: " · ")
-                                        let primaryMetric = parts.first ?? row.text
-                                        let subMetric = parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : nil
+                                        let metrics = row.metrics
+                                        let primaryMetric = metrics.primary
+                                        let subMetric = metrics.detail
                                         VStack(alignment: .leading, spacing: 4) {
                                             HStack(spacing: 6) {
                                                 if let c = row.color {
@@ -772,25 +791,25 @@ struct StatisticsSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: model.worldID) { _, _ in search = "" }
-            .task(id: "\(model.worldID)-\(category)-\((model.state?.day ?? 0) / 30)") {
+            .task(id: "\(model.worldID)-\(category)-\(model.state?.day ?? 0)") {
                 let requested = category
                 let world = model.worldID
-                let next = requested == "wars" ? Self.currentWars(model.state, model.map) : await model.statistics(requested)
+                let state = model.state
+                let next = requested == "wars" ? Self.currentWars(state, model.map) : await model.statistics(requested)
                 guard !Task.isCancelled, category == requested, model.worldID == world else { return }
                 let chart = next.prefix(7).enumerated().map { idx, row in
-                    let metric = row.text.components(separatedBy: " · ").first ?? row.text
+                    let metric = row.metrics.primary
                     let compact = metric.split(separator: " ").last.map(String.init) ?? metric
                     return GiltBarChartItem(id: "\(idx)-\(row.nation)", label: String(row.name.prefix(3)),
                                             value: abs(row.value), displayValue: String(compact.prefix(6)), highlighted: idx == 0)
                 }
-                let snapshot = Result(category: requested, world: world, positions: Array(next.indices), chart: chart, rows: next,
-                                      top: max(1, next.lazy.map { abs($0.value) }.max() ?? 1))
-                // 一次发布标题对应的整批数据。大表更新时不为每一行排队播放动画。
-                if !entered && !reduceMotion {
-                    withAnimation(.easeOut(duration: 0.16)) { result = snapshot }
-                } else {
-                    result = snapshot
-                }
+                // 首次发布时不要让每一条榜单记录参与同一次 SwiftUI 布局动画。
+                // 名次、页头日期和摘要同时切换，避免把上月的榜单套上今天的日期。
+                result = Result(category: requested, world: world, date: state?.dateText,
+                                alive: state?.nations.lazy.filter(\.alive).count ?? 0,
+                                wars: state?.wars.count ?? 0, armies: state?.armies.count ?? 0,
+                                positions: Array(next.indices), chart: chart, rows: next,
+                                top: max(1, next.lazy.map { abs($0.value) }.max() ?? 1))
             }
     }
 
@@ -829,9 +848,9 @@ struct StatisticsSheet: View {
                             .overlay(
                                 Capsule().strokeBorder(m.rank == 0 ? Color.clear : m.color.opacity(0.38), lineWidth: 0.75)
                             )
-                        let pParts = row.text.components(separatedBy: " · ")
-                        let pPrimary = pParts.first ?? row.text
-                        let pDetail = pParts.count > 1 ? pParts.dropFirst().joined(separator: " ") : nil
+                        let metrics = row.metrics
+                        let pPrimary = metrics.primary
+                        let pDetail = metrics.detail?.replacingOccurrences(of: " · ", with: " ")
                         HStack(spacing: 4) {
                             Circle().fill(tint).frame(width: 6, height: 6)
                             Text(row.name)

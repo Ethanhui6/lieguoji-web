@@ -456,7 +456,8 @@ public enum Armies {
             let troops = a.troops.asNumber
             guard troops > 0,
                   st != "destroyed", st != "fighting",
-                  !manual.contains(id),
+                  !MotionSmoothingV178.protectedFormation(a, manual: manual),
+                  r.regimes.mergingInto[id].isNull,
                   r.reorganization.active[id].isNull else { continue }
 
             if let prov = v.province {
@@ -543,6 +544,7 @@ public enum Armies {
                     let pt = g.location(bridge.travel(item.travel)).point
                     let face = g.faces.indices.contains(item.cell) ? Int(g.faces[item.cell]) : -1
                     let comp = sea?.component(face) ?? -1
+                    guard comp >= 0 else { continue }
                     let donorHasCmd = MilitaryDoctrines.commander(r, armyId: donorId) != nil
 
                     var matchedAnchor: JS? = nil

@@ -10,7 +10,10 @@ extension NativeEngine {
     private func isManual(_ id: String) -> Bool { run.voyages.manualArmies.asArray.contains { $0.asString == id } }
     private func setManual(_ id: String, _ on: Bool) {
         let r = run
-        if on { if !isManual(id) { r.voyages.manualArmies.push(JS(id)) } }
+        if on {
+            MotionSmoothingV178.cancelConvergence(r, donorId: id)
+            if !isManual(id) { r.voyages.manualArmies.push(JS(id)) }
+        }
         else {
             r.voyages.manualArmies = .array(r.voyages.manualArmies.asArray.filter { $0.asString != id })
             let row = r.armyAutonomy.armies[id]
@@ -18,6 +21,18 @@ extension NativeEngine {
             Vassals.bump(r.armyAutonomy)
         }
         Vassals.bump(r.voyages)
+    }
+
+    /// 关注只保留这支部队的编制，不改变由谁指挥。标记随实体存档，退役不留孤立索引。
+    public func watchUnit(_ id: String, fleet: Bool, enabled: Bool) -> (ok: Bool, reason: String) {
+        let unit = fleet ? Naval.fleets(run).first {
+            $0.id.asString == id && $0.status.asString != "lost" && $0.ships.asInt > 0
+        } : liveArmy(id)
+        guard let unit else { return (false, "这支部队已离开编制。") }
+        if enabled { unit.watchedByPlayer = JS(true) }
+        else { unit.delete("watchedByPlayer") }
+        let name = unit.name.optionalString ?? id
+        return (true, enabled ? "已关注\(name)，自动整编将保留本队。" : "已取消关注\(name)。")
     }
 
     /// 亲自指挥 / 交还 AI.
@@ -103,6 +118,8 @@ extension NativeEngine {
         repeat { nid = "force-\(t.nextArmyId.asInt)"; t.nextArmyId = JS(t.nextArmyId.asNumber + 1) } while t.forces.has(nid)
         let half = a.troops.asInt / 2
         let b = a.clone()
+        b.delete("watchedByPlayer")
+        b.delete("namedFormation")
         b.id = JS(nid); b.name = JS(a.name.asString + "分部"); b.troops = JS(half)
         a.troops = JS(a.troops.asInt - half)
         r.world.armies.push(b)
@@ -130,9 +147,10 @@ extension NativeEngine {
         let ta = max(0, a.troops.asNumber), tb = max(0, b.troops.asNumber)
         if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy && Armies.bridge != nil {
             if !MotionSmoothingV178.canMergePhysically(r, donorId: id, anchorId: target) {
-                if MotionSmoothingV178.startConvergenceMarch(r, donorId: id, anchorId: target) {
+                if MotionSmoothingV178.startConvergenceMarch(r, donorId: id, anchorId: target, requested: true) {
                     return (true, "\(a.name.asString)正向\(b.name.asString)行军靠拢，物理接触后自动合编。")
                 }
+                return (false, "当前无法找到两军汇合的陆路。")
             }
             if MotionSmoothingV178.executePhysicalMerge(r, donor: a, anchor: b) {
                 Daily.retire(r)
@@ -152,6 +170,7 @@ extension NativeEngine {
             let newFull = max(Double(mergedTroops), (fb.fullStrength.optionalNumber ?? tb) + (fa.fullStrength.optionalNumber ?? ta))
             fb.fullStrength = JS(newFull)
         }
+        Daily.recordArmyRemoval(r, army: a, reason: "merged", targetName: b.name.optionalString ?? target, targetId: target)
         retire(a)
         return (true, "\(a.name.asString)并入\(b.name.asString)，合兵 \(Int(ta + tb)) 人。")
     }
@@ -371,6 +390,7 @@ extension NativeEngine {
         let t = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...12).contains(t.count) else { return (false, "军名须为 1 到 12 个字。") }
         a.name = JS(t)
+        a.namedFormation = JS(true)
         return (true, "已更名为\(t)。")
     }
 
@@ -379,6 +399,7 @@ extension NativeEngine {
         guard let a = liveArmy(id) else { return (false, "这支军队不存在或已覆灭。") }
         guard let br = Regimes.ArmyBranch(rawValue: raw) else { return (false, "未知的军队职能分部。") }
         let newTitle = Regimes.reorganizeArmyBranch(run, army: a, branch: br, rename: rename)
+        if rename { a.namedFormation = JS(true) }
         return (true, "已整编为\(br.label)「\(newTitle)」，\(br.roleNote)")
     }
 

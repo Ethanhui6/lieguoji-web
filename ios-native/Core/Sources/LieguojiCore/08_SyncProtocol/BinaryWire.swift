@@ -195,6 +195,18 @@ public enum BinaryStateWire {
         if let hr = gs.historicalRoute, !hr.isEmpty { hdrFlags |= 1 << 10 }
         if gs.pendingHistoricalEvent != nil { hdrFlags |= 1 << 11 }
         if isFleetDelta { hdrFlags |= 1 << 12 }
+        // bit 14 为末尾的有界离场记录。旧读端忽略尾部，新读端仍能读无此位的旧帧。
+        // 差量推流仅附当前离场部队的原因，不反复发送十天内所有历史名册。
+        let departures: [GameState.ArmyRemoval]
+        if let recent = gs.removedArmies, !recent.isEmpty {
+            if isArmyDelta || isFleetDelta {
+                let gone = Set((gs.removedArmyIds ?? []) + (gs.removedFleetIds ?? []))
+                departures = recent.suffix(36).filter {
+                    gone.contains($0.id) || ($0.unit == "Fleet" && !isFleetDelta && $0.day == gs.day)
+                }
+            } else { departures = Array(recent.suffix(36)) }
+        } else { departures = [] }
+        if !departures.isEmpty { hdrFlags |= 1 << 14 }
         w.u16(hdrFlags)
 
         // Core header scalars
@@ -322,6 +334,7 @@ public enum BinaryStateWire {
             if hasCmd { extFlags |= 1 }
             if hasEquip { extFlags |= 2 }
             if hasPath { extFlags |= 4 }
+            if a.watched == true { extFlags |= 8 }
             w.u8(extFlags)
             if hasCmd {
                 w.str8(a.commander ?? "")
@@ -379,6 +392,7 @@ public enum BinaryStateWire {
                 if f.repairActive == true { ff |= 1 << 4 }
                 let hasFlPath = (f.pathHash != nil && (f.pathHash ?? 0) != 0)
                 if hasFlPath { ff |= 1 << 5 }
+                if f.watched == true { ff |= 1 << 6 }
                 w.u8(ff)
                 if hasFlPath {
                     w.u32(f.pathHash ?? 0)
@@ -585,6 +599,20 @@ public enum BinaryStateWire {
             w.u32(UInt32(peData.count))
             w.buf.append(contentsOf: peData)
         }
+        if !departures.isEmpty {
+            w.u8(UInt8(departures.count))
+            for item in departures {
+                w.str8(item.id)
+                w.str8(item.name)
+                w.i16(w.clampI16(item.nation))
+                w.str8(item.unit)
+                w.i16(w.clampI16(item.province))
+                w.i32(w.clampI32(item.day))
+                w.str8(item.reason)
+                w.str8(item.targetName ?? "")
+                w.str8(item.targetId ?? "")
+            }
+        }
 
         return Data(w.buf)
     }
@@ -762,6 +790,7 @@ public enum BinaryStateWire {
             army.banner = banner
             if version >= 2 {
                 guard let extFlags = r.u8() else { return nil }
+                if (extFlags & 8) != 0 { army.watched = true }
                 if (extFlags & 1) != 0 {
                     guard let cmd = r.str8(), let tag = r.str8() else { return nil }
                     if !cmd.isEmpty { army.commander = cmd }
@@ -842,6 +871,7 @@ public enum BinaryStateWire {
                 if (ff & (1 << 2)) != 0 { fleet.escorting = true }
                 if (ff & (1 << 3)) != 0 { fleet.blockading = true }
                 if (ff & (1 << 4)) != 0 { fleet.repairActive = true }
+                if (ff & (1 << 6)) != 0 { fleet.watched = true }
                 if version >= 2 && (ff & (1 << 5)) != 0 {
                     guard let ph = r.u32(), let ps = r.f32(), let pCnt = r.u8() else { return nil }
                     fleet.pathHash = ph
@@ -1123,6 +1153,19 @@ public enum BinaryStateWire {
         )
         outState.historicalRoute = historicalRoute
         outState.pendingHistoricalEvent = pendingHistoricalEvent
+        if version >= 3 && (hdrFlags & (1 << 14)) != 0 {
+            guard let count = r.u8(), count <= 36 else { return nil }
+            var departures: [GameState.ArmyRemoval] = []
+            for _ in 0..<Int(count) {
+                guard let id = r.str8(), let name = r.str8(), let nation = r.i16(),
+                      let unit = r.str8(), let province = r.i16(), let day = r.i32(),
+                      let reason = r.str8(), let target = r.str8(), let targetId = r.str8() else { return nil }
+                departures.append(.init(id: id, name: name, nation: Int(nation), unit: unit,
+                                        province: Int(province), day: Int(day), reason: reason,
+                                        targetName: target.isEmpty ? nil : target, targetId: targetId.isEmpty ? nil : targetId))
+            }
+            outState.removedArmies = departures
+        }
         if isArmyDelta {
             outState.armyDeltaMode = true
             outState.removedArmyIds = removedArmyIds
@@ -1141,6 +1184,7 @@ public enum BinaryStateWire {
         var date: GameState.Date
         var ownerDiffs: [Int]? // flat [provIdx, newOwner, ...]
         var nationPatches: [NationPatch]?
+        var departures: [GameState.ArmyRemoval]?
         var changedArmies: [GameState.Army]?
         var removedArmyIds: [String]?
         var changedFleets: [GameState.Fleet]?
@@ -1161,7 +1205,7 @@ public enum BinaryStateWire {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case day, date, ownerDiffs, nationPatches, changedArmies, removedArmyIds
+            case day, date, ownerDiffs, nationPatches, departures, changedArmies, removedArmyIds
             case changedFleets, removedFleetIds, wars, sieges, contacts, arrows
             case seaBattles, events, worldTension, pendingHistoricalEvent, flags
         }
@@ -1242,11 +1286,13 @@ public enum BinaryStateWire {
         let evtModalDiff: HistoricalEvents.PendingModal? = (previous.pendingHistoricalEvent != current.pendingHistoricalEvent) ? current.pendingHistoricalEvent : nil
         if evtModalDiff != nil { flags |= (1 << 13) }
 
+        if current.removedArmies != previous.removedArmies { flags |= (1 << 14) }
         let patch = LGB4PatchPayload(
             day: current.day,
             date: current.date,
             ownerDiffs: ownerDiffs,
             nationPatches: nationPatches,
+            departures: (flags & (1 << 14)) != 0 ? current.removedArmies : nil,
             changedArmies: changedArmies.isEmpty ? nil : changedArmies,
             removedArmyIds: removedArmies.isEmpty ? nil : removedArmies,
             changedFleets: changedFleets.isEmpty ? nil : changedFleets,
@@ -1358,6 +1404,7 @@ public enum BinaryStateWire {
             lastNukeDay: base.lastNukeDay
         )
         next.historicalRoute = base.historicalRoute
+        next.removedArmies = (patch.flags & (1 << 14)) != 0 ? patch.departures : base.removedArmies
         next.pendingHistoricalEvent = (patch.flags & (1 << 13)) != 0 ? patch.pendingHistoricalEvent : base.pendingHistoricalEvent
         return next
     }

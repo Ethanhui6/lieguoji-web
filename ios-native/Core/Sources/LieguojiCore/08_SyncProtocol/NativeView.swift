@@ -871,7 +871,9 @@ extension NativeEngine {
             let a = v.army, id = a.fieldString("id"), nid = a.fieldString("nationId")
             let travelStatus = v.travel.fieldString("status")
             let prevHit: ArmyViewCacheEntry?
-            if let cached = armyViewCache[id], cached.travelRecord === v.travel, cached.key.travelStatus == travelStatus {
+            let watched = a.fieldBool("watchedByPlayer")
+            if let cached = armyViewCache[id], (cached.row.watched == true) == watched,
+               cached.travelRecord === v.travel, cached.key.travelStatus == travelStatus {
                 prevHit = cached
             } else {
                 prevHit = nil
@@ -1146,6 +1148,7 @@ extension NativeEngine {
                                    status: statusStr, travel: travelStatus, province: provIdx,
                                    supplies: safeSupplies, morale: safeMorale, x: Float(rx), y: Float(ry),
                                    manual: isManual, destination: dest, mission: missionStr)
+            if watched { x.watched = true }
             x.reorganizing = isReorg
             if orderDec == "attacking" || orderDec == "supporting" || orderDec == "guarding" || orderDec == "staging" { x.duty = orderDec }
             if hasBanners, let b = banners[id] { x.banner = b.kind; x.bannerMark = b.mark; x.commander = b.name }
@@ -1375,6 +1378,7 @@ extension NativeEngine {
                                             status: fStatusStr, travel: recStatusStr, x: Float(fx), y: Float(fy),
                                             decision: decision, reason: slim ? "" : (row.isNull ? "" : row.optFieldString("reason") ?? ""),
                                             port: port.flatMap { pi[$0.provinceId] } ?? -1, manual: manualFleets.contains(id), patrol: fl.patrol.optionalBool ?? false)
+                if fl.fieldBool("watchedByPlayer") { flRow.watched = true }
                 if recStatusStr == "moving" && fleetClash == nil {
                     if fTravelParsed.nodes.count > 1 {
                         // v17.1.0 修复：舰队航路契约速度与 RunWindow.swift:491 真实物理速度精确对齐（2.2 × mapUnitsPerNativeUnit × secPerTick × 120 / scale），
@@ -1679,7 +1683,8 @@ extension NativeEngine {
                         province: pi[pid] ?? -1,
                         day: d,
                         reason: item.reason.optionalString ?? "combat",
-                        targetName: item.targetName.optionalString
+                        targetName: item.targetName.optionalString,
+                        targetId: item.targetId.optionalString
                     ))
                 }
                 if !rows.isEmpty { out.removedArmies = Array(rows.suffix(36)) }

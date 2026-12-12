@@ -1677,7 +1677,7 @@ struct MapView: UIViewRepresentable {
             let clamped = renderer.camera
             let clipRect = mapScreenRect(camera: clamped, viewport: vpSize)
             let fullBounds = CGRect(origin: .zero, size: vpSize)
-            let activelyMoving = panning || pinching || isFlinging || animation != nil
+            let activelyMoving = panning || pinching || rotating || isFlinging || animation != nil
             let fastGesture = activelyMoving && !fromLayout && !forceSync
             let pureMetalLabels = (renderer.metalLabels != nil)
             let wantsAtomicDraw = !pureMetalLabels && !mapFrozenForSheet && (activelyMoving || forceSync) && !fromLayout && mtk.window != nil && !isDrawingInline
@@ -1707,6 +1707,12 @@ struct MapView: UIViewRepresentable {
             }
         }
         /// 手势、惯性滑行或飞行动画收尾：单次原子 CATransaction 归零 GPU 变换矩阵并补齐全部延迟刷新（零双算、零回跳）。
+        private func updateLens(for renderer: MapRenderer, viewport vp: (width: Double, height: Double)) {
+            let lens = renderer.camera
+            controller.lens.update(visible: lens.pitch > 0.005 || abs(lens.heading) > 0.001,
+                                   palace: renderer.palaceSite(camera: lens, viewport: vp) != nil)
+        }
+
         private func settleLabels(cameraOverride: MapCamera? = nil) {
             controller.isInteracting = false
             renderer?.metalLabels?.isInteracting = false
@@ -1728,6 +1734,7 @@ struct MapView: UIViewRepresentable {
                         var c = override.isValid ? override : camera
                         c.scale = min(b.upperBound, max(b.lowerBound, c.scale))
                         renderer.camera = c.clamped(map: mapSize, viewport: vp, margin: scrollEdgeMargin)
+                        updateLens(for: renderer, viewport: vp)
                     }
                 }
             }
@@ -1759,8 +1766,7 @@ struct MapView: UIViewRepresentable {
             c.scale = min(b.upperBound, max(b.lowerBound, c.scale))
             let clamped = c.clamped(map: mapSize, viewport: vp, margin: scrollEdgeMargin)
             renderer.camera = clamped
-            controller.lens.update(visible: clamped.pitch > 0.005 || abs(clamped.heading) > 0.001,
-                                   palace: renderer.palaceSite(camera: clamped, viewport: vp) != nil)
+            updateLens(for: renderer, viewport: vp)
             if mapFrozenForSheet {
                 pendingFlushAfterSheet = true
                 return
@@ -2076,6 +2082,7 @@ struct MapView: UIViewRepresentable {
                     allowFlingAfter = CACurrentMediaTime() + 0.12
                 }
                 commitGestureSample()
+                if rotating { return }
                 controller.onMapBrowsing?(false)
                 let finalCam = pendingCamera
                 pendingCamera = nil
@@ -2149,7 +2156,7 @@ struct MapView: UIViewRepresentable {
             // 先检查实际绘出的独立军标。选目标、涂绘与框选保留原优先级。
             if controller.armies != nil, controller.pickPrompt == nil,
                controller.marchingArmy == nil, controller.marchingFleet == nil,
-               controller.groupArmies.isEmpty, !specialDragMode,
+               controller.groupArmies.isEmpty, !controller.placingArmy, !specialDragMode,
                let renderer {
                 let hits = renderer.renderedArmies(at: p)
                 if let hit = hits.first {
@@ -2172,6 +2179,20 @@ struct MapView: UIViewRepresentable {
             if let cell = picker.cell(atX: Float(w.x), y: Float(w.y)), map.province.indices.contains(cell) {
                 if map.province[cell] >= 0 { province = Int(map.province[cell]) }
                 else if map.isLand(cell) { tappedWasteland = true }
+            }
+            // Tap the visible city to inspect it. Commands and terrain editing always keep
+            // their original ground coordinate, even under the eaves of the gatehouse.
+            if controller.pickPrompt == nil, !controller.placingArmy, !specialDragMode,
+               controller.marchingArmy == nil, controller.marchingFleet == nil, controller.groupArmies.isEmpty,
+               let site = renderer?.metalLabels?.palaceCenter {
+                let k = min(1, max(0, (camera.scale - 8) / 5))
+                let size = 0.26 + 0.74*k*k*(3 - 2*k)
+                if abs(w.x - Double(site.x)) <= 4.23*size, abs(w.y - Double(site.y)) <= 3.73*size,
+                   let city = map.meta.cities.first(where: { $0.x == site.x && $0.y == site.y }),
+                   map.meta.provinces.indices.contains(city.province) {
+                    province = city.province
+                    tappedWasteland = false
+                }
             }
             // Wave 2（v38.9.6）：小飞地（香港、澳门、新加坡、直布罗陀、马耳他等）与微小海岛触屏点选兜底：
             // 1) 若点击落入近岸水域（province == nil 且非无人之地），在 20pt 屏幕半径内吸附至最近实控州郡；
@@ -2236,12 +2257,10 @@ struct MapView: UIViewRepresentable {
             controller.selectedProvince = province
         }
 
-        /// 零延迟 GPU/CoreAnimation 朱墨落指水晕：锚定世界坐标，点选军团、战船或州郡即刻绽开并严密贴地随动。
+        /// 随主题取色的落指水晕：锚定世界坐标，点选军团、战船或州郡即刻绽开并严密贴地随动。
         private func showTapFeedback(worldX: Double, worldY: Double, isUnit: Bool) {
             guard mtk != nil, let renderer, worldX.isFinite, worldY.isFinite else { return }
-            let accent = isUnit
-                ? UIColor(red: 0.76, green: 0.24, blue: 0.16, alpha: 0.88)
-                : UIColor(red: 0.58, green: 0.42, blue: 0.18, alpha: 0.72)
+            let accent = UIColor(isUnit ? Theme.tealInk : Theme.gold).withAlphaComponent(isUnit ? 0.83 : 0.72)
             let radius: CGFloat = isUnit ? 22 : 18
             let s = renderer.camera.toScreen(x: worldX, y: worldY, viewport: viewport)
             guard s.x.isFinite && s.y.isFinite else { return }
@@ -2858,6 +2877,7 @@ struct MapView: UIViewRepresentable {
             }
             if let renderer, renderer.display != controller.display {
                 renderer.setDisplay(controller.display)
+                updateLens(for: renderer, viewport: viewport)
                 renderer.metalLabels?.showIcons = controller.display.cityIcons
                 renderer.metalLabels?.legendDensity = MapLODLayout.LegendDensity(rawValue: controller.display.legendDensity ?? "standard") ?? .standard
                 let red = controller.display.reducedMapFX ?? false

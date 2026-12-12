@@ -28,6 +28,17 @@ public enum MotionSmoothingV178 {
         return (dx * dx + dy * dy).squareRoot()
     }
 
+    /// 自动整编既不得吃掉受保护的部队，也不得把它当作吸收其他部队的主军。
+    static func protectedFormation(_ unit: JS, manual: Set<String>) -> Bool {
+        unit.fieldBool("watchedByPlayer") || unit.fieldBool("namedFormation") ||
+            (!manual.isEmpty && manual.contains(unit.fieldString("id")))
+    }
+
+    static func cancelConvergence(_ r: JS, donorId: String) {
+        if !r.regimes.mergingInto.isNull { r.regimes.mergingInto.delete(donorId) }
+        if !r.regimes.requestedMerges.isNull { r.regimes.requestedMerges.delete(donorId) }
+    }
+
     /// 判定两军当前是否已物理贴近可直接并编；若尚未贴近则返回 false（应转入行军汇合态）。
     public static func canMergePhysically(_ r: JS, donorId: String, anchorId: String) -> Bool {
         guard let pa = worldPoint(r, armyId: donorId), let pb = worldPoint(r, armyId: anchorId) else {
@@ -39,7 +50,7 @@ public enum MotionSmoothingV178 {
 
     /// 为 `donor` 下达指向 `anchor` 实时坐标的真实行军路线并登记 `mergingInto` 状态（彻底告别瞬移吸合）。
     @discardableResult
-    public static func startConvergenceMarch(_ r: JS, donorId: String, anchorId: String) -> Bool {
+    public static func startConvergenceMarch(_ r: JS, donorId: String, anchorId: String, requested: Bool = false) -> Bool {
         guard donorId != anchorId, let bridge = Armies.bridge else { return false }
         let g = bridge.graph
         let donorRec = r.armyPositions.records[donorId]
@@ -61,8 +72,8 @@ public enum MotionSmoothingV178 {
         }, embark: nil, aStar: true, seaRate: 1.0, terrainCost: true), !found.nodes.isEmpty {
             pathNodes = found.nodes
         } else {
-            // 若同省内跨地形微障，至少构造直达同省锚点格的平滑连续路径，绝不瞬移
-            pathNodes = [donorLoc.cell, anchorLoc.cell]
+            // 无合法陆路时不能虚构一条跨海或穿越禁行区的直线。
+            return false
         }
 
         let t = JS.object()
@@ -83,6 +94,10 @@ public enum MotionSmoothingV178 {
         Regimes.enable(r)
         if r.regimes.mergingInto.isNull { r.regimes.mergingInto = .object() }
         r.regimes.mergingInto[donorId] = JS(anchorId)
+        if requested {
+            if r.regimes.requestedMerges.isNull { r.regimes.requestedMerges = .object() }
+            r.regimes.requestedMerges[donorId] = JS(anchorId)
+        } else if !r.regimes.requestedMerges.isNull { r.regimes.requestedMerges.delete(donorId) }
         Vassals.bump(r.armyPositions)
         return true
     }
@@ -127,10 +142,10 @@ public enum MotionSmoothingV178 {
         if !r.regimes.isNull {
             if r.regimes.mergePulseDay.isNull { r.regimes.mergePulseDay = .object() }
             r.regimes.mergePulseDay[anchorId] = r.world.day.clone()
-            if !r.regimes.mergingInto.isNull { r.regimes.mergingInto.delete(donorId) }
+            cancelConvergence(r, donorId: donorId)
         }
 
-        Daily.recordArmyRemoval(r, army: donor, reason: "merged", targetName: anchor.name.optionalString ?? anchorId)
+        Daily.recordArmyRemoval(r, army: donor, reason: "merged", targetName: anchor.name.optionalString ?? anchorId, targetId: anchorId)
         donor.troops = JS(0)
         donor.status = JS("destroyed")
         donor.morale = JS(0)
@@ -164,10 +179,22 @@ public enum MotionSmoothingV178 {
         let contactR = mergeContactRadius(scale: scale)
         var completed = 0
         var toDelete = [String]()
+        let manual = Set(r.voyages.manualArmies.asArray.map(\.asString))
+        let autoEnabled = Regimes.rule(r, "autoConsolidate") >= 0.5
+        let count = r.world.provinces.length
+        let limit: Double = count >= 600 ? 65_000 : (count >= 300 ? 45_000 : 32_000)
 
         for (donorId, anchorVal) in entries {
             guard let anchorId = anchorVal.optionalString, !anchorId.isEmpty,
                   let donor = byId[donorId], let anchor = byId[anchorId] else {
+                toDelete.append(donorId)
+                continue
+            }
+            let requested = r.regimes.requestedMerges[donorId].optionalString == anchorId
+            if !requested && (!autoEnabled || protectedFormation(donor, manual: manual) ||
+                              protectedFormation(anchor, manual: manual) ||
+                              !r.reorganization.active[donorId].isNull || !r.reorganization.active[anchorId].isNull ||
+                              donor.troops.asNumber + anchor.troops.asNumber > limit) {
                 toDelete.append(donorId)
                 continue
             }
@@ -181,7 +208,7 @@ public enum MotionSmoothingV178 {
             }
 
             if canMergePhysically(r, donorId: donorId, anchorId: anchorId) {
-                if executePhysicalMerge(r, donor: donor, anchor: anchor) {
+                if executePhysicalMerge(r, donor: donor, anchor: anchor, maxCorpsTroops: requested ? 999_999 : limit) {
                     completed += 1
                 }
                 toDelete.append(donorId)
@@ -196,12 +223,12 @@ public enum MotionSmoothingV178 {
                         needReaim = true
                     }
                 }
-                if needReaim {
-                    _ = startConvergenceMarch(r, donorId: donorId, anchorId: anchorId)
+                if needReaim && !startConvergenceMarch(r, donorId: donorId, anchorId: anchorId, requested: requested) {
+                    toDelete.append(donorId)
                 }
             }
         }
-        for k in toDelete { r.regimes.mergingInto.delete(k) }
+        for k in toDelete { cancelConvergence(r, donorId: k) }
         if completed > 0 {
             Daily.retire(r)
         }

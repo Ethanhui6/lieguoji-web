@@ -571,23 +571,26 @@ public enum Daily {
         return true
     }
     /// v38.9.9 记录军团离场真实原因（仅 App 模式启用，保持网页 Golden Tests 零差异）。
-    static func recordArmyRemoval(_ r: JS, army: JS, reason: String, targetName: String? = nil) {
+    static func recordArmyRemoval(_ r: JS, army: JS, reason: String, targetName: String? = nil,
+                                  targetId: String? = nil, fleet: Bool = false) {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
         let id = army.id.asString
         guard !id.isEmpty else { return }
         if r.regimes.armyRemovalTags.isNull { r.regimes.armyRemovalTags = .object() }
-        if !r.regimes.armyRemovalTags[id].isNull { return }
+        if !fleet && !r.regimes.armyRemovalTags[id].isNull { return }
         let day = r.world.day.asInt
         let entry = JS.object()
         entry.id = JS(id)
         entry.name = JS(army.name.optionalString ?? id)
         entry.nationId = JS(army.nationId.optionalString ?? "")
-        entry.unit = JS(r.units[id].optionalString ?? "Infantry")
+        entry.unit = JS(fleet ? "Fleet" : (r.units[id].optionalString ?? "Infantry"))
         entry.provinceId = JS(army.provinceId.optionalString ?? "")
         entry.day = JS(day)
         entry.reason = JS(reason)
         if let targetName, !targetName.isEmpty { entry.targetName = JS(targetName) }
-        r.regimes.armyRemovalTags[id] = JS(reason)
+        if let targetId, !targetId.isEmpty { entry.targetId = JS(targetId) }
+        // 舰队从海军名册直接退役，不进入陆军 retire 的二次死亡去重表。
+        if !fleet { r.regimes.armyRemovalTags[id] = JS(reason) }
         if r.regimes.armyRemovals.isNull { r.regimes.armyRemovals = .array() }
         var list = r.regimes.armyRemovals.asArray
         list.append(entry)

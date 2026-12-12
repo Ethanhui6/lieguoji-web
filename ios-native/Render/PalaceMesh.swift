@@ -75,6 +75,10 @@ enum PalaceMesh {
         func hall(_ x: Float, _ y: Float, _ w: Float, _ d: Float, _ z: Float, _ h: Float, _ paint: V, grand: Bool = false) {
             let body = grand ? timber : clay
             let cap = h*0.59
+            if z < 0.10 {
+                floor(x+h*0.16,y+h*0.16,w*0.99,d*1.09,z+0.002,stone*0.80)
+                floor(x+h*0.09,y+h*0.09,w*0.93,d*0.97,z+0.004,stone*0.53)
+            }
             block(x,y,w*0.88,d*0.82,z,h,body)
             if detail || grand {
                 let bays = grand ? 7 : 3
@@ -125,21 +129,70 @@ enum PalaceMesh {
                     let x = sign*(col == 0 ? 1.28 : 3.11)
                     floor(x,y,1.52,1.20,0.041,stone*0.86)
                     floor(x,y,1.46,1.14,0.054,clay)
-                    let house = tile * (0.87+Float((row*5+col)%4)*0.08)
-                    let market = row == 2
-                    hall(x,y-0.26,1.18,0.45,0.055,market ? 0.39 : 0.30,house)
-                    for flank in [-1 as Float,1] {
-                        let xx = x + flank*0.38
-                        hall(xx,y+0.29,0.56,0.35,0.055,0.24,house*1.16)
-                        if market && detail {
-                            let fabric = flank > 0 ? ochre : V(0.26,0.46,0.47)
-                            block(xx,y-0.01,0.54,0.17,0.195,0.052,fabric)
+                    let code = row * 5 + col + (sign > 0 ? 7 : 0)
+                    let house = tile * (0.82+Float(code%4)*0.105)
+                    if row == 0 && sign < 0 {
+                        // Stepped temple precinct, tapering five-storey tower and bronze finial.
+                        floor(x+0.12,y+0.09,1.06,1.02,0.059,stone*0.67)
+                        block(x,y,0.98,0.94,0.06,0.13,stone*1.15)
+                        for level in 0..<5 {
+                            let k = Float(level)
+                            let width = 0.96 - k*0.095, z = 0.19 + k*0.298
+                            block(x,y,width*0.57,width*0.57,z,0.208,timber)
+                            roof(x,y,width,width,z+0.174,0.184,tile*1.24,ornate:true)
+                            if detail {
+                                for side in [-1 as Float,1] {
+                                    block(x+side*width*0.155,y+width*0.29,0.053,0.021,z+0.045,0.092,ochre,lamp:0.94)
+                                }
+                            }
                         }
+                        block(x,y,0.04,0.04,1.714,0.21,ochre)
+                        tree(x-0.58,y+0.28,0.61)
+                        tree(x+0.62,y-0.29,0.41)
+                        continue
                     }
-                    tree(x-0.61,y+0.04,market ? 0.38 : 0.52)
+                    if (row == 1 && sign > 0) || (row == 3 && sign < 0 && col == 1) {
+                        // Walled garden, staggered banks and a narrow bridge to the pavilion.
+                        floor(x,y,1.40,1.09,0.057,V(0.35,0.44,0.26))
+                        for i in -3...3 {
+                            let j = Float(i)
+                            let bank = 0.49 - j*j*0.029
+                            floor(x+j*0.145,y+0.07+0.035*j,0.15,bank,0.065,stone*0.88)
+                            floor(x+j*0.145,y+0.07+0.035*j,0.15,bank-0.06,0.071,V(0.18,0.43,0.45))
+                        }
+                        block(x+0.08,y+0.18,0.113,0.64,0.072,0.043,clay*1.24)
+                        hall(x-0.13,y-0.32,0.56,0.32,0.062,0.28,tile*1.16)
+                        for j in 0..<5 {
+                            let a = Float(j)
+                            tree(x+(j%2==0 ? -0.54 : 0.54),y-0.39+a*0.197,0.34+a*0.06)
+                        }
+                        continue
+                    }
+                    if row == 2 && col == 0 {
+                        hall(x,y-0.32,1.15,0.37,0.055,0.32,house)
+                        for j in -1...1 {
+                            let xx = x + Float(j)*0.42
+                            let fabric = j == 0 ? ochre : (sign == 1 ? V(0.33,0.53,0.53) : V(0.65,0.28,0.16))
+                            floor(xx+0.05,y+0.28,0.375,0.43,0.061,stone*0.65)
+                            block(xx,y+0.23,0.323,0.26,0.06,0.13,timber)
+                            for end in [-1 as Float,1] {
+                                block(xx+end*0.14,y+0.25,0.025,0.035,0.187,0.18,timber)
+                            }
+                            roof(xx,y+0.23,0.39,0.42,0.35,0.123,fabric,ornate:false)
+                            block(xx+0.15,y+0.427,0.071,0.07,0.22,0.116,ochre,lamp:1.16)
+                        }
+                        continue
+                    }
+                    let offset: Float = code.isMultiple(of: 2) ? 0.12 : -0.09
+                    hall(x+offset,y-0.26,1.03,0.45,0.055,0.29+Float(code%3)*0.062,house)
+                    for flank in [-1 as Float,1] {
+                        let xx = x + flank*0.34
+                        hall(xx,y+0.29,0.48+0.06*flank*sign,0.34,0.055,0.217+flank*0.035,house*1.16)
+                    }
+                    tree(x-0.61,y+0.04,row == 2 ? 0.38 : 0.52)
                 }
             }
-            // Broken wall spans leave real, gate openings.
+            // Broken wall spans leave open gates.
             for offset in [-1 as Float,1] {
                 block(sign*2.23,offset*3.52,3.55,0.24,0.02,0.43,stone)
                 let near = 0.41 + offset*0.28, far = offset*3.52

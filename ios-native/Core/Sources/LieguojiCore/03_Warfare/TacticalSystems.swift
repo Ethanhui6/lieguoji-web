@@ -703,6 +703,7 @@ public enum SeaDominion {
 
         let fl = JS.object()
         fl.id = JS(fid); fl.name = JS(fname); fl.nationId = JS(nation)
+        if customName?.isEmpty == false { fl.namedFormation = JS(true) }
         fl.ships = JS(total); fl.crew = JS(crew); fl.food = JS(food)
         fl.node = JS(port.node); fl.route = .array(); fl.progress = JS(0)
         fl.dockId = JS(port.id); fl.targetId = .null; fl.patrol = JS(true); fl.status = JS("docked")

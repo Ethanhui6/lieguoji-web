@@ -38,6 +38,7 @@ public final class EngineService {
         let dest: Int?
         let commander: String?
         let tacticTag: String?
+        let manual, watched: Bool
     }
     private struct FleetDeltaSig: Equatable {
         let nation: Int
@@ -125,7 +126,7 @@ public final class EngineService {
         return ArmyDeltaSig(
             nation: a.nation, troops: a.troops, status: a.status, province: a.province,
             suppliesBucket: a.supplies / 5, moraleBucket: a.morale / 3, xQ: xQ, yQ: yQ, dest: a.destination,
-            commander: a.commander, tacticTag: a.tacticTag
+            commander: a.commander, tacticTag: a.tacticTag, manual: a.manual, watched: a.watched == true
         )
     }
 
@@ -144,6 +145,7 @@ public final class EngineService {
         if f.escorting == true { fl |= 1 << 2 }
         if f.blockading == true { fl |= 1 << 3 }
         if f.repairActive == true { fl |= 1 << 4 }
+        if f.watched == true { fl |= 1 << 6 }
         return FleetDeltaSig(
             nation: f.nation, ships: f.ships, crew: f.crew, foodBucket: f.food / 5,
             hullQ: hullQ, status: f.status, travel: f.travel, xQ: xQ, yQ: yQ, port: f.port, flags: fl
@@ -395,6 +397,7 @@ public final class EngineService {
                             prev.nation != sig.nation || prev.troops != sig.troops || prev.status != sig.status ||
                             prev.province != sig.province || prev.suppliesBucket != sig.suppliesBucket ||
                             prev.moraleBucket != sig.moraleBucket || prev.dest != sig.dest ||
+                            prev.manual != sig.manual || prev.watched != sig.watched ||
                             prev.commander != sig.commander || prev.tacticTag != sig.tacticTag
                         )
                         let daysSinceAnchor = curDay - (lastSentArmyPathDay[a.id] ?? -100)
@@ -923,6 +926,8 @@ public final class EngineService {
             return command(engine?.addArmy(int("n"), province: int("province"), count: optInt("count") ?? 1, at: SIMD2(x, y)))
         case "addArmy": return command(engine?.addArmy(int("n"), province: int("province"), count: optInt("count") ?? 1))
         case "editArmy": return command(engine?.editArmy(str("armyId"), troops: optInt("troops"), unit: optStr("unit"), morale: dbl("morale")))
+        case "watchArmy", "watchFleet":
+            return command(engine?.watchUnit(str("armyId"), fleet: call == "watchFleet", enabled: bool("manual")))
         case "armyManual": return command(engine?.setArmyManual(str("armyId"), manual: bool("manual")))
         case "releaseToAI": return command(engine?.releaseToAI(armyIds: strs("armyIds")))
         case "holdArmy": return command(engine?.holdArmy(str("armyId")))

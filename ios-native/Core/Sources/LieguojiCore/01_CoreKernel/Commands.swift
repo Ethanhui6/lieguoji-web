@@ -402,6 +402,7 @@ extension NativeEngine {
                 if queue.count < 8 && queue.last != province {
                     queue.append(province)
                 }
+                MotionSmoothingV178.cancelConvergence(r, donorId: id)
                 r.regimes.armyWaypoints[id] = .array(queue.map { JS($0) })
                 r.regimes.armyWaypointDefend[id] = JS(defend)
                 if !r.voyages.manualArmies.asArray.contains(where: { $0.asString == id }) {

@@ -22,6 +22,8 @@ public struct GameState: Codable, Equatable, Sendable {
         public let id: String; public let name: String; public let nation: Int; public var troops: Int; public let unit: String; public let status: String; public let travel: String
         public let province: Int; public var supplies: Int; public var morale: Int; public let x: Float; public let y: Float; public let manual: Bool
         public let destination: Int?; public let mission: String?
+        /// 玩家关注保留编制，和手动接管相互独立。旧存档缺省视为未关注。
+        public var watched: Bool? = nil
         public var reorganizing: Bool? = nil
         /// 军机调度: attacking, supporting (relieving home) or guarding; nil when the army has no war post.
         public var duty: String? = nil
@@ -79,6 +81,7 @@ public struct GameState: Codable, Equatable, Sendable {
     public struct Fleet: Codable, Equatable, Identifiable, Sendable {
         public let id: String; public let name: String; public let nation: Int; public let ships: Int; public let crew: Int; public let food: Int; public let hull: Double
         public let status: String; public let travel: String; public let x: Float; public let y: Float; public let decision: String; public let reason: String; public let port: Int; public let manual: Bool; public let patrol: Bool
+        public var watched: Bool? = nil
         public var escorting: Bool? = nil
         public var blockading: Bool? = nil
         public var mission: String? = nil
@@ -214,9 +217,10 @@ public struct GameState: Codable, Equatable, Sendable {
         public let day: Int
         public let reason: String
         public var targetName: String? = nil
-        public init(id: String, name: String, nation: Int, unit: String, province: Int, day: Int, reason: String, targetName: String? = nil) {
+        public var targetId: String? = nil
+        public init(id: String, name: String, nation: Int, unit: String, province: Int, day: Int, reason: String, targetName: String? = nil, targetId: String? = nil) {
             self.id = id; self.name = name; self.nation = nation; self.unit = unit
-            self.province = province; self.day = day; self.reason = reason; self.targetName = targetName
+            self.province = province; self.day = day; self.reason = reason; self.targetName = targetName; self.targetId = targetId
         }
     }
     public var removedArmies: [ArmyRemoval]? = nil

@@ -3944,9 +3944,6 @@ import LieguojiCore
                 guard let old = prior[a.id], a.reorganizing == true, old.reorganizing != true else { continue }
                 fallen.append((old, "d\(a.id)-\(state.day)", placed[a.id] ?? SIMD2(old.x, old.y), "combat"))
             }
-            if !noticeFloats.isEmpty && controller.play.showBattleFloats && !controller.highSpeed {
-                controller.onHits?(noticeFloats)
-            }
             fallen.sort { $0.army.troops != $1.army.troops ? $0.army.troops < $1.army.troops : $0.id < $1.id }
             var groups = [(key: SIMD2<Int32>, members: [Int])]()
             for (i, f) in fallen.enumerated() {
@@ -3972,9 +3969,21 @@ import LieguojiCore
             let aliveFleets = Set((state.fleets ?? []).filter { $0.status != "lost" }.map(\.id))
             for f in (previous.fleets ?? []) where f.status != "lost" && !aliveFleets.contains(f.id) {
                 let c = rgb(f.nation)
+                if let transfer = removalById[f.id], transfer.unit == "Fleet", transfer.reason == "merged",
+                   transfer.day >= previous.day, transfer.day <= state.day {
+                    let position = placed[f.id] ?? SIMD2(f.x, f.y)
+                    e.bursts.append(.init(id: "fm\(f.id)-\(transfer.day)", x: Double(position.x), y: Double(position.y),
+                                          kind: .merged, r: c.0, g: c.1, b: c.2, unit: "Fleet", culture: cultureOf(f.nation)))
+                    let target = (transfer.targetName ?? transfer.targetId ?? "主力舰队").prefix(8)
+                    appendNotice(x: position.x, y: position.y, text: "并入\(target)", naval: true, cap: 4)
+                    continue
+                }
                 var burst = MapEffects.Burst(id: "df-\(f.id)-\(state.day)", x: Double(f.x), y: Double(f.y), kind: .destroyed, r: c.0, g: c.1, b: c.2, unit: "Fleet", culture: cultureOf(f.nation))
                 burst.count = max(1, f.ships / 2)
                 e.bursts.append(burst)
+            }
+            if !noticeFloats.isEmpty && controller.play.showBattleFloats && !controller.highSpeed {
+                controller.onHits?(noticeFloats)
             }
             for n in previous.nations.count..<max(previous.nations.count, state.nations.count) where n < map.meta.nations.count {
                 let c = rgb(n), cap = map.meta.nations[n].capital

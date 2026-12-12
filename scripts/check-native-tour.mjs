@@ -12,7 +12,9 @@ export const requiredShots = [
   '16-statistics','17-edicts','18-menu','18b-war-rules','19-province',
   '20a-ridge-far','20b-ridge-mid','20c-ridge-near','20d-shore','20d-shore-political','20e-city',
   '21a-battle','21b-roster','30-landscape','31-landscape-nation',
-  '41e-herald-house','41f-herald-marriage',
+  '41e-herald-house','41f-herald-marriage','01g-worlds','01g-region',
+  '55a-capital-gates','55b-capital-south','55b-capital-west','55b-capital-north',
+  '55b-capital-east','55b-capital-day','55c-capital-night',
 ];
 
 /** A screenshot job must finish its actual in-app tour; a title shot after a timeout is not a pass. */

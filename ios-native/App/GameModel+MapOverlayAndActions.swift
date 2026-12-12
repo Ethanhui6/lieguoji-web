@@ -322,8 +322,13 @@ extension GameModel {
     func editArmy(_ id: String, troops: Int?, unit: String?, morale: Double?) async -> String? { await finish(native.editArmy(id, troops: troops, unit: unit, morale: morale)) }
     /// One army order: whether it took, and the engine's message either way.
     func armyAction(_ action: String, armyId: String, text: String = "", flag: Bool = false) async -> (ok: Bool, message: String) {
+        let epoch = worldEpoch
         let out = await native.armyAction(action, armyId: armyId, text: text, flag: flag)
-        if let data = out.state, let next = await Self.decode(GameState.self, from: data) { apply(next) }
+        guard epoch == worldEpoch else { return (false, "世界已切换，忽略旧军令回执。") }
+        if let data = out.state, let next = await Self.decode(GameState.self, from: data) {
+            guard epoch == worldEpoch else { return (false, "世界已切换，忽略旧军令回执。") }
+            apply(next)
+        }
         return (out.ok, out.reason)
     }
     /// 即时战略模式: the box-selected armies of one state to a province; nil reason on success (v16.10.0 带 0ms 乐观多军路线回显).

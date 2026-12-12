@@ -238,6 +238,13 @@ enum ShotTour {
         await wait(4)
         await shoot("01-title")
         captureHeaderLayouts()
+        for name in ["worlds", "region"] {
+            model.tourTitle = name
+            await wait(0.85)
+            await shoot("01g-" + name)
+            model.tourTitle = nil
+            await wait(0.52)
+        }
         model.tourTitle = "settings"
         await wait(0.8)
         await shoot("01b-settings")
@@ -316,6 +323,10 @@ enum ShotTour {
     private static var scenarioWatchdog: Task<Void, Never>? = nil
 
     @MainActor static func play(_ model: GameModel, show: @escaping (Panel?) -> Void, views: @escaping (Bool) -> Void) async {
+        if scenarioStage == -1 {
+            await runCapitalTour(model)
+            return
+        }
         if scenarioStage == 1 {
             await runScenario918Tour(model, show: show)
             return
@@ -436,18 +447,18 @@ enum ShotTour {
         }
         await wait(1.0)
         show(nil); await wait(1)
-        if let sc918 = HistoricalScenarios.scenario(id: "china_1931") {
+        if let tang = HistoricalScenarios.scenario(id: "sui_tang_618") {
             capturingScenario = true
-            scenarioStage = 1
+            scenarioStage = -1
             scenarioWatchdog?.cancel()
             scenarioWatchdog = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 180_000_000_000)
+                try? await Task.sleep(nanoseconds: 260_000_000_000)
                 guard !Task.isCancelled, scenarioStage < 3 else { return }
                 scenarioStage = 3
                 capturingScenario = false
                 await shoot("done")
             }
-            model.launchHistoricalScenario(sc918)
+            model.launchHistoricalScenario(tang)
             return
         }
         await shoot("done")
@@ -473,6 +484,55 @@ enum ShotTour {
             await wait(0.15)
         }
         await wait(1.6)
+    }
+
+    /// Visit an actual historical world. Only acknowledge a viewpoint when the renderer
+    /// submitted the palace mesh at the requested capital, never a fallback city icon.
+    @MainActor private static func runCapitalTour(_ model: GameModel) async {
+        await waitReveal(model)
+        model.pause(saving: false)
+        let c = model.controller
+        let old = c.display
+        if let map = model.map,
+           let nation = map.meta.nations.first(where: {
+               $0.culture == "chinese" && map.meta.cities.indices.contains($0.capital)
+           }) {
+            let city = map.meta.cities[nation.capital]
+            c.display.tabletop = true
+            c.display.cityIcons = true
+            c.display.palaceNight = false
+            c.fly(x: Double(city.x), y: Double(city.y))
+            await wait(1.25)
+            if let current = c.cameraScale?(), current.scale > 0 { c.zoom(12 / current.scale) }
+            await wait(1.1)
+            await shoot("55a-capital-gates")
+            if let current = c.cameraScale?(), current.scale > 0 { c.zoom(34 / current.scale) }
+            await wait(1.1)
+            let angles: [(String, Double)] = [("south", 0), ("west", -.pi/2), ("north", .pi), ("east", .pi/2), ("day", -0.43)]
+            for (side, heading) in angles {
+                c.face(heading)
+                await wait(0.85)
+                if let renderer = c.renderer?(), let point = renderer.metalLabels?.palaceCenter,
+                   point == SIMD2<Float>(city.x, city.y), renderer.camera.pitch > 0.02,
+                   abs(sin((renderer.camera.heading - heading) / 2)) < 0.016 {
+                    await shoot("55b-capital-" + side)
+                }
+            }
+            c.display.palaceNight = true
+            await wait(1.35)
+            await shoot("55c-capital-night")
+            c.display = old
+        }
+        guard scenarioStage == -1 else { return }
+        if let sc918 = HistoricalScenarios.scenario(id: "china_1931") {
+            scenarioStage = 1
+            model.launchHistoricalScenario(sc918)
+        } else {
+            scenarioStage = 3
+            capturingScenario = false
+            scenarioWatchdog?.cancel()
+            await shoot("done")
+        }
     }
 
     @MainActor private static func runScenario918Tour(_ model: GameModel, show: @escaping (Panel?) -> Void) async {

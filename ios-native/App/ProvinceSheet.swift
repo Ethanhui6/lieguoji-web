@@ -46,6 +46,7 @@ struct ProvinceSheet: View {
     @State private var nukeAttackers: [(nation: Int, nukes: Int)] = []
     @State private var confirmingNuke = false
     @State private var bodyReady = false
+    @State private var battleReading = PanelReading<ProvinceReadingKey, ProvinceBattleSnapshot>()
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private func report(_ e: String?, _ ok: String) {
@@ -125,7 +126,11 @@ struct ProvinceSheet: View {
             let owner = model.state.flatMap { $0.owners.indices.contains(province) ? $0.owners[province] : nil } ?? p.nation
             let nation = owner >= 0 && owner < map.meta.nations.count ? map.meta.nations[owner] : nil
             let world = model.worldID
-            let reading = bodyReady ? model.state.map { ProvinceBattleSnapshot(state: $0, province: province) } : nil
+            let reading = bodyReady ? model.state.map { state in
+                battleReading.read(ProvinceReadingKey(world: world, province: province, state: state)) {
+                    ProvinceBattleSnapshot(state: state, province: province)
+                }
+            } : nil
             let armies = reading?.local ?? []
             let siege = reading?.siege
             let port = model.state?.ports?.first(where: { $0.province == province })

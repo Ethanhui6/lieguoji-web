@@ -104,6 +104,11 @@ struct ArmySheet: View {
 
     static let units = UnitKinds.kinds.map { ($0.key, $0.name) }
 
+    private static func canMerge(_ other: GameState.Army, into army: GameState.Army) -> Bool {
+        other.province == army.province && other.province >= 0 && other.nation == army.nation
+            && other.id != army.id && other.status != "fighting"
+    }
+
     /// 按将领姓名从 HotPack v7 `GeneralPortraits/` 加载高清名将肖像徽章（无则自然回落至兵徽）。
     private static let portraitKeys: [(match: String, file: String)] = [
         ("古德里安", "guderian"), ("曼施坦因", "manstein"), ("隆美尔", "rommel"), ("邓尼茨", "donitz"),
@@ -147,9 +152,10 @@ struct ArmySheet: View {
             let nation = a.nation >= 0 && a.nation < map.meta.nations.count ? map.meta.nations[a.nation] : nil
             let tint = nation.map { Names.color($0.color) } ?? Theme.ink2
             let fighting = a.status == "fighting"
-            let peers = (model.state?.armies ?? []).enumerated().filter {
-                $0.element.id != a.id && $0.element.nation == a.nation && $0.element.province == a.province && $0.element.province >= 0 && $0.element.status != "fighting"
-            }
+            // 首屏只判断是否有合兵对象，实际打开合兵页时再生成名单。
+            let armies = model.state?.armies ?? []
+            let canMerge = tab == .orders && !fighting && a.province >= 0
+                && armies.contains { Self.canMerge($0, into: a) }
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
@@ -233,12 +239,19 @@ struct ArmySheet: View {
                     ], showBottomRule: false)
 
                     // 3. 顶置三页签：军令调度 / 整编队伍（一触直达！） / 履历战绩
-                    ChipPicker(items: Tab.allCases.map { ($0, $0.rawValue) }, selection: $tab)
+                    ChipPicker(items: Tab.allCases.map { ($0, $0.rawValue) }, selection: Binding(
+                        get: { tab },
+                        set: { next in
+                            guard next != tab else { return }
+                            if next == .reorganize { syncEditor(for: a) }
+                            tab = next
+                        }
+                    ))
                         .padding(.horizontal, Theme.Layout.pageInset)
 
                     switch tab {
                     case .orders:
-                        ViewBoundary { ordersSection(map: map, a: a, fighting: fighting, peers: peers) }
+                        ViewBoundary { ordersSection(map: map, a: a, fighting: fighting, canMerge: canMerge) }
                     case .reorganize:
                         ViewBoundary { reorganizeSection(a: a) }
                     case .service:
@@ -249,27 +262,26 @@ struct ArmySheet: View {
             }
             .scrollContentBackground(.hidden)
             .ignoresSafeArea(.container, edges: .bottom)
-            .onAppear { syncEditor(for: a) }
-            .onChange(of: a.id) { _, _ in syncEditor(for: a) }
-            .onChange(of: tab) { _, next in if next == .reorganize { syncEditor(for: a) } }
+            .onChange(of: a.id) { _, _ in if tab == .reorganize { syncEditor(for: a) } }
             .confirmationDialog("解散\(a.name)？", isPresented: $disbanding, titleVisibility: .visible) {
                 Button("解散（\(Names.wan(a.troops)) 人复员回乡）", role: .destructive) { act("disbandArmy", a) }
             }
             .sheet(isPresented: $merging) {
+                let peers = armies.filter { Self.canMerge($0, into: a) }
                 VStack(alignment: .leading, spacing: 12) {
                     SheetHeader(title: "合兵", subtitle: "\(a.name)并入同州郡的本国军队", seal: "合")
                     Group2 {
-                        ForEach(peers, id: \.element.id) { p in
-                            Button { merging = false; act("mergeArmy", a, text: p.element.id) } label: {
+                        ForEach(peers, id: \.id) { p in
+                            Button { merging = false; act("mergeArmy", a, text: p.id) } label: {
                                 HStack {
-                                    Text(p.element.name).font(Theme.section).foregroundStyle(Theme.ink)
+                                    Text(p.name).font(Theme.section).foregroundStyle(Theme.ink)
                                     Spacer()
-                                    Text("\(Names.wan(p.element.troops)) 兵").font(Theme.label).foregroundStyle(Theme.ink2)
+                                    Text("\(Names.wan(p.troops)) 兵").font(Theme.label).foregroundStyle(Theme.ink2)
                                 }
                                 .padding(.horizontal, 16).padding(.vertical, 11).contentShape(Rectangle())
                             }
                             .buttonStyle(.giltRow)
-                            if p.element.id != peers.last?.element.id { Divider2() }
+                            if p.id != peers.last?.id { Divider2() }
                         }
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
@@ -307,7 +319,7 @@ struct ArmySheet: View {
     // MARK: - 页签一：军令调度
 
     @ViewBuilder
-    private func ordersSection(map: WorldMap, a: GameState.Army, fighting: Bool, peers: [(offset: Int, element: GameState.Army)]) -> some View {
+    private func ordersSection(map: WorldMap, a: GameState.Army, fighting: Bool, canMerge: Bool) -> some View {
         // 状态、行军路线、补给粮道与当令节气综合战备卡
         let curSeason = WorldSeason.of(month: model.state?.date.month ?? 4)
         let supplyState: (text: String, color: Color) = a.supplies <= 15 ? ("断粮危殆（非战斗减员）", Theme.seal)
@@ -444,7 +456,7 @@ struct ArmySheet: View {
             ArmyChip(title: "急补粮", symbol: "shippingbox.fill") { act("fieldResupply", a) }
             ArmyChip(title: "演武", symbol: "bolt.shield", disabled: fighting) { act("fieldDrill", a) }
             ArmyChip(title: "分兵", symbol: "arrow.triangle.branch", disabled: fighting || a.troops < 400) { act("splitArmy", a) }
-            ArmyChip(title: "合兵", symbol: "arrow.triangle.merge", disabled: fighting || peers.isEmpty) { merging = true }
+            ArmyChip(title: "合兵", symbol: "arrow.triangle.merge", disabled: !canMerge) { merging = true }
             ArmyChip(title: "改名", symbol: "pencil") { newName = a.name; renaming = true }
             ArmyChip(title: "解散", symbol: "xmark.circle", disabled: fighting, danger: true) { disbanding = true }
         }

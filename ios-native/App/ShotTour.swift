@@ -483,8 +483,21 @@ enum ShotTour {
         for (name, panel) in scenes {
             if name == "army", model.state?.armies.isEmpty ?? true { continue }
             meter.start()
-            for _ in 0..<3 { show(panel); await wait(0.8); show(nil); await wait(0.5) }
-            var row = meter.measure().mapValues { $0 as Any }
+            // Prime the display link before the first open so its first callback cannot
+            // swallow the entire cold hitch. Measure the same link across all cycles.
+            await wait(0.15)
+            var starts = [Int]()
+            for _ in 0..<3 {
+                starts.append(meter.count)
+                show(panel)
+                await wait(0.8)
+                show(nil)
+                await wait(0.5)
+            }
+            meter.finish()
+            let ends = Array(starts.dropFirst()) + [meter.count]
+            var row = meter.summary(from: starts[0], to: meter.count).mapValues { $0 as Any }
+            row["perCycle"] = zip(starts, ends).map { meter.summary(from: $0.0, to: $0.1) }
             row["scene"] = name
             row["cycles"] = 3
             rows.append(row)
@@ -658,9 +671,14 @@ enum ShotTour {
             let l = CADisplayLink(target: self, selector: #selector(tick(_:))); l.add(to: .main, forMode: .common); link = l
         }
         @objc private func tick(_ l: CADisplayLink) { if last > 0 { gaps.append((l.timestamp - last) * 1000) }; last = l.timestamp }
+        var count: Int { gaps.count }
+        func finish() { link?.invalidate(); link = nil }
         func measure() -> [String: Double] {
-            link?.invalidate(); link = nil
-            let s = gaps.sorted()
+            finish()
+            return summary(from: 0, to: count)
+        }
+        func summary(from start: Int, to end: Int) -> [String: Double] {
+            let s = gaps[start..<end].sorted()
             guard let worst = s.last else { return ["samples": 0] }
             let p95 = s[min(s.count - 1, s.count * 95 / 100)], avg = s.reduce(0, +) / Double(s.count)
             return ["samples": Double(s.count), "averageMs": avg, "p95Ms": p95, "maxMs": worst,

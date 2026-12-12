@@ -2,20 +2,31 @@ import SwiftUI
 import UIKit
 
 /// Bridge the palette independently of light/dark so two light appearances can differ.
-private struct AtlasThemeKey: EnvironmentKey, UITraitBridgedEnvironmentKey {
-    static let defaultValue = false
-    static func read(from traitCollection: UITraitCollection) -> Bool {
-        traitCollection[AtlasPaletteTrait.self]
+private struct GameAppearanceKey: EnvironmentKey, UITraitBridgedEnvironmentKey {
+    static let defaultValue = AppAppearanceMode.system
+    static func read(from traitCollection: UITraitCollection) -> AppAppearanceMode {
+        traitCollection[GameAppearanceTrait.self]
     }
-    static func write(to mutableTraits: inout UIMutableTraits, value: Bool) {
-        mutableTraits[AtlasPaletteTrait.self] = value
+    static func write(to mutableTraits: inout UIMutableTraits, value: AppAppearanceMode) {
+        mutableTraits[GameAppearanceTrait.self] = value
     }
 }
 
 extension EnvironmentValues {
-    var usesAtlasPalette: Bool {
-        get { self[AtlasThemeKey.self] }
-        set { self[AtlasThemeKey.self] = newValue }
+    var gameAppearance: AppAppearanceMode {
+        get { self[GameAppearanceKey.self] }
+        set { self[GameAppearanceKey.self] = newValue }
+    }
+}
+
+/// Reassert the preference at the presentation boundary without resetting the drawer.
+struct SheetAppearance: ViewModifier {
+    @AppStorage(AppAppearanceMode.storageKey) private var value = AppAppearanceMode.obsidian.rawValue
+    func body(content: Content) -> some View {
+        let mode = AppAppearanceMode(rawValue: value) ?? .obsidian
+        return content
+            .environment(\.gameAppearance, mode)
+            .preferredColorScheme(mode.colorScheme)
     }
 }
 
@@ -23,10 +34,10 @@ struct AppearanceWindowBridge: UIViewRepresentable {
     let mode: AppAppearanceMode
 
     final class WindowTrackingView: UIView {
-        var atlas = false
+        var appearance = AppAppearanceMode.system
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            window?.traitOverrides[AtlasPaletteTrait.self] = atlas
+            window?.traitOverrides[GameAppearanceTrait.self] = appearance
         }
     }
     func makeUIView(context: Context) -> WindowTrackingView {
@@ -35,8 +46,8 @@ struct AppearanceWindowBridge: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: WindowTrackingView, context: Context) {
-        view.atlas = mode == .atlas
-        view.window?.traitOverrides[AtlasPaletteTrait.self] = view.atlas
+        view.appearance = mode
+        view.window?.traitOverrides[GameAppearanceTrait.self] = view.appearance
     }
 }
 
@@ -80,7 +91,7 @@ struct AppearanceButtonBridge: UIViewRepresentable {
             source.addSubview(snapshot)
             previous = snapshot
         }
-        window.traitOverrides[AtlasPaletteTrait.self] = next == .atlas
+        window.traitOverrides[GameAppearanceTrait.self] = next
         apply()
         guard let snapshot else { return }
         let radius = hypot(max(origin.x, frame.width - origin.x), max(origin.y, frame.height - origin.y)) + 4

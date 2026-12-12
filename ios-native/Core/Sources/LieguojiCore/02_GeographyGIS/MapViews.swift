@@ -172,10 +172,19 @@ extension NativeEngine {
     /// statistics47: 国力排行, 人口排名, 经济排行, 战争统计, 宗教信息.
     public func statistics(_ category: String) -> Data {
         let r = run, w = r.world, nations = w.nations.asArray
-        var population = [String: Double](); var total = 0.0
-        var stock = [String: Double](); for s in w.statecraft.provinces.asArray { let v = s.population.optionalNumber ?? 0; stock[s.provinceId.asString] = v; total += v }
-        for p in w.provinces.asArray { population[p.controller.asString, default: 0] += stock[p.id.asString] ?? 0 }
-        let living = nations.enumerated().filter { Vassals.alive(r, $0.element.id.asString) }
+        // 人口与宗教才需要逐省汇总。战役、战争统计也不需要逐国判断存亡。
+        func census() -> (population: [String: Double], total: Double) {
+            var population = [String: Double](), stock = [String: Double]()
+            var total = 0.0
+            for s in w.statecraft.provinces.asArray {
+                let v = s.population.optionalNumber ?? 0
+                stock[s.provinceId.asString] = v
+                total += v
+            }
+            for p in w.provinces.asArray { population[p.controller.asString, default: 0] += stock[p.id.asString] ?? 0 }
+            return (population, total)
+        }
+        let living = nations.enumerated().lazy.filter { Vassals.alive(r, $0.element.id.asString) }
         func fmt(_ v: Double) -> String {
             // Thousands separators (Linux Foundation has no formatted()).
             let n = Int(v.rounded()), digits = Array(String(abs(n)))
@@ -186,8 +195,10 @@ extension NativeEngine {
         switch category {
         case "power":
             if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy {
+                // 与引擎快照共用批算，军队、舰队与州郡只按原顺序汇总一次。
+                let powers = War26.compositePowerBatch(r)
                 for (i, n) in living {
-                    let cp = War26.compositePower(r, n.id.asString)
+                    let cp = powers[n.id.asString] ?? War26.compositePower(r, n.id.asString)
                     let text = "综合 \(Int(cp.total.rounded())) · 工\(Int(cp.industry.rounded())) 军\(Int(cp.military.rounded())) 科\(Int(cp.tech.rounded()))"
                     rows.append((n.name.asString, i, cp.total, text, n.color.optionalString))
                 }
@@ -195,6 +206,7 @@ extension NativeEngine {
                 for (i, n) in living { let v = War26.strength(r, n.id.asString); rows.append((n.name.asString, i, v, String(format: "%.1f", v), n.color.optionalString)) }
             }
         case "population":
+            let population = census().population
             for (i, n) in living { let v = population[n.id.asString] ?? 0; rows.append((n.name.asString, i, v, fmt(v), n.color.optionalString)) }
         case "economy":
             for (i, n) in living { let v = r.finance.nations[n.id.asString].gold.optionalNumber ?? 0; rows.append((n.name.asString, i, v, v < 0 ? "赤字 \(fmt(-v))" : fmt(v), n.color.optionalString)) }
@@ -213,6 +225,7 @@ extension NativeEngine {
                 rows.append(("\(Vassals.name(r, rel.a.asString)) — \(Vassals.name(r, rel.b.asString))", -1, days, "第 \(Int(days)) 天", nil))
             }
         default:
+            let (population, total) = census()
             var followers = [String: Double]()
             for (_, n) in living { if let id = r.civilization.nations[n.id.asString].religionId.optionalString { followers[id, default: 0] += population[n.id.asString] ?? 0 } }
             let all = max(1, total)

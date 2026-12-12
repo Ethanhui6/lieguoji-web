@@ -23,7 +23,7 @@ extension View {
     }
 }
 
-/// 古典刊印数值混排（v39.2.8）：主数字满字阶端正呈现，单位后缀（万/亿/石/人/日/年/% 等）自动收束至 ~62% 字阶、次墨色同基线对齐，显著提升全楷紧凑 HUD 的扫读效率。
+/// 古典刊印数值混排（v39.2.8）：主数字满字阶端正呈现，单位后缀（万/亿/石/人/日/年/% 等）自动收束至 ~62% 字阶、次墨色同基线对齐，便于扫读紧凑 HUD。
 struct EditorialValueText: View {
     let raw: String
     var size: CGFloat = 20
@@ -41,7 +41,8 @@ struct EditorialValueText: View {
         HStack(alignment: .firstTextBaseline, spacing: 1.5) {
             ForEach(Array(parts.enumerated()), id: \.offset) { _, seg in
                 if seg.isNum {
-                    Self.tightNumText(seg.text, size: size)
+                    // 数字按字体原生字距整段绘制，避免小数点与下一位数字重叠。
+                    Text(verbatim: seg.text).font(Theme.numeral(size))
                         .foregroundStyle(color)
                 } else {
                     Text(seg.text)
@@ -53,23 +54,6 @@ struct EditorialValueText: View {
         .lineLimit(1)
         .minimumScaleFactor(0.74)
         .fixedSize(horizontal: true, vertical: false)
-    }
-
-    /// 收紧 `TW-Kai.ttf` ASCII 小数点 `.`（`adv = 0.500em, lsb = 0.038em`）右侧多余空白，保持 100% 纯正楷体零混搭。
-    private static func tightNumText(_ s: String, size: CGFloat) -> Text {
-        let f = Theme.numeral(size)
-        guard s.contains(".") else { return Text(s).font(f) }
-        let pieces = s.split(separator: ".", omittingEmptySubsequences: false)
-        var acc = Text("")
-        for (i, piece) in pieces.enumerated() {
-            if i > 0 {
-                acc = acc + Text(".").font(f).kerning(-size * 0.25)
-            }
-            if !piece.isEmpty {
-                acc = acc + Text(String(piece)).font(f)
-            }
-        }
-        return acc
     }
 
     private struct Seg { let text: String; let isNum: Bool }

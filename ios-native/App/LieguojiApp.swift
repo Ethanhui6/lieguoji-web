@@ -42,7 +42,7 @@ import LieguojiCore
         WindowGroup {
             RootView()
                 .font(Theme.body)
-                .environment(\.usesAtlasPalette, mode == .atlas)
+                .environment(\.gameAppearance, mode)
                 .preferredColorScheme(mode.colorScheme)
                 .background(AppearanceWindowBridge(mode: mode))
         }

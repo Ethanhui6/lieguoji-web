@@ -548,7 +548,6 @@ struct StatisticsSheet: View {
     @State private var category = "power"
     @State private var rows: [StatisticsRow] = []
     @State private var entered = false
-    @State private var switchTick = 0
     @Namespace private var catPill
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
@@ -598,9 +597,9 @@ struct StatisticsSheet: View {
                         )
                         .onChange(of: category) { _, next in withAnimation(Motion.tap) { proxy.scrollTo(next, anchor: .center) } }
                     }
-                    let top = max(1, rows.map { abs($0.value) }.max() ?? 1)
+                    let top = max(1, rows.lazy.map { abs($0.value) }.max() ?? 1)
                     if let st = model.state {
-                        let aliveNations = st.nations.filter(\.alive).count
+                        let aliveNations = st.nations.lazy.filter(\.alive).count
                         GiltStatTrio(items: [
                             .init(id: "alive", value: "\(aliveNations)国", caption: "存世列国"),
                             .init(id: "wars", value: "\(st.wars.count)战", caption: "当世战火", warn: !st.wars.isEmpty),
@@ -626,9 +625,10 @@ struct StatisticsSheet: View {
                             },
                             chartHeight: 84
                         ) { picked in
-                            if let last = picked.id.split(separator: "-").last, let nid = Int(last), nid >= 0 {
-                                openNation(nid)
-                            }
+                            // 宗教、战争统计的 nation 为 -1，不能把负号当作分隔符跳转到第 2 国。
+                            guard let rank = Int(picked.id.prefix { $0 != "-" }), chartRows.indices.contains(rank) else { return }
+                            let nation = chartRows[rank].nation
+                            if nation >= 0 { openNation(nation) }
                         }
                         .padding(.horizontal, Theme.Layout.pageInset)
                     }
@@ -639,11 +639,12 @@ struct StatisticsSheet: View {
                             .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                     }
                     let restOffset = showPodium ? 3 : 0
-                    let shownRows = Array(rows.dropFirst(restOffset))
+                    // 以名次定位槽位，战役重名也能独立显示。切片保留原下标，无需再复制或枚举整榜。
+                    let shownRows = rows.dropFirst(restOffset)
                     Group2 {
                         LazyVStack(spacing: 0) {
-                            ForEach(Array(shownRows.enumerated()), id: \.element.id) { offset, row in
-                                let i = offset + restOffset
+                            ForEach(shownRows.indices, id: \.self) { i in
+                                let row = shownRows[i]
                                 let frac = entered ? abs(row.value) / top : 0
                                 Button {
                                     if row.nation >= 0 {
@@ -689,11 +690,13 @@ struct StatisticsSheet: View {
                                     .padding(.horizontal, 14).padding(.vertical, 11).contentShape(Rectangle())
                                 }
                                 .buttonStyle(PressStyle())
-                                if offset < shownRows.count - 1 {
-                                    Divider2()
+                                // 每个排名只交给 LazyVStack 一个子视图，避免为统计子项数量展开整榜。
+                                .padding(.bottom, i + 1 < shownRows.endIndex ? 0.75 : 0)
+                                .overlay(alignment: .bottom) {
+                                    if i + 1 < shownRows.endIndex { Divider2() }
                                 }
                             }
-                            if rows.isEmpty {
+                            if entered && rows.isEmpty {
                                 Text(category == "war" || category == "wars" || category == "campaigns" ? "天下无战事" : "暂无记录")
                                     .font(Theme.section).foregroundStyle(Theme.ink2)
                                     .frame(maxWidth: .infinity).padding(30)
@@ -705,16 +708,14 @@ struct StatisticsSheet: View {
                 .padding(.bottom, 28)
             }
             .task(id: "\(category)-\((model.state?.day ?? 0) / 30)") {
-            let next = category == "wars" ? Self.currentWars(model.state, model.map) : await model.statistics(category)
+            let requested = category
+            let next = requested == "wars" ? Self.currentWars(model.state, model.map) : await model.statistics(requested)
+            guard !Task.isCancelled, category == requested else { return }
             if reduceMotion || !entered {
                 rows = next
                 entered = true
-                switchTick &+= 1
             } else {
-                withAnimation(Motion.panel) {
-                    rows = next
-                    switchTick &+= 1
-                }
+                withAnimation(Motion.panel) { rows = next }
             }
         }
     }

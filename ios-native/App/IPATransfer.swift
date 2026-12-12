@@ -26,6 +26,7 @@ enum IPATransfer {
         let hashes: [String]?
         let destination: URL
         let cellular: Bool
+        var publishedMiB: Double? = nil
 
         func identify(size bytes: Int64) throws -> IPAIdentity {
             let target = IPAIdentity(channel: channel, version: version, build: build, total: bytes, sha256: sha256)
@@ -119,8 +120,9 @@ enum IPATransfer {
                 await notify(state)
                 let results = try await probe()
                 try Task.checkCancellation()
-                let total = state.total > 0 ? state.total : results.first(where: { $0.ok })?.contentLength ?? 0
-                guard total > 0 else { throw IPATransferError.noSource }
+                let total = try IPAIdentity.transferTotal(exact: plan.size, saved: journal?.index.target.total,
+                                                          publishedMiB: plan.publishedMiB, sha256: plan.sha256,
+                                                          observed: results.filter(\.ok).map(\.contentLength))
                 let target = try plan.identify(size: total)
                 let valid = results.filter { $0.ok && $0.contentLength == total }
                 guard !valid.isEmpty else { throw IPATransferError.noSource }

@@ -240,6 +240,7 @@ struct MenuSheet: View {
         }
         .padding(.bottom, 24)
         }
+        .modifier(SheetAppearance())
         .sheet(isPresented: $creating) {
             NewWorldSheet(
                 start: { options in creating = false; close(); model.launchNewWorld(options) },

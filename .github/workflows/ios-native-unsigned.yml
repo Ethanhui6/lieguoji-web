@@ -46,7 +46,7 @@ jobs:
         with:
           node-version: '24'
       - run: node scripts/check-quality-gates.mjs --strict-colors
-      - run: node --test scripts/check-native-tour.test.mjs
+      - run: node --test scripts/check-native-tour.test.mjs scripts/check-native-appearance.test.mjs
       - run: node --test asset-pipeline/*.test.mjs
       - run: node scripts/secret-scan.mjs
   fetch-120k-meshes:
@@ -326,7 +326,7 @@ jobs:
           for name in founding-time.json loading-chrome.json wash-demo.json name-stability.json name-placement.json color-contrast.json map-unrolled.json advance-ownership.json ci-control-world.lgj ci-control-tuning.json panel-profile.json ci-panel-world.lgj war-rule-settings.json; do
             [ ! -f "$DATA/Documents/$name" ] || cp "$DATA/Documents/$name" shots/
           done
-          node scripts/check-native-tour.mjs shots || {
+          node scripts/check-native-tour.mjs shots && node scripts/check-native-appearance.mjs shots || {
             xcrun simctl spawn "$UDID" log show --last 30m --predicate 'eventMessage CONTAINS "Lieguoji Metal:"' --style compact | tail -12 || true
             xcrun simctl shutdown "$UDID" || true
             exit 1

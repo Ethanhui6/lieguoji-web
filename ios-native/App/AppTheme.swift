@@ -4,7 +4,7 @@ import CoreText
 import LieguojiCore
 
 /// Saved appearance keys are stable across upgrades. The map style and simulation remain independent.
-enum AppAppearanceMode: String, CaseIterable, Identifiable {
+enum AppAppearanceMode: String, CaseIterable, Identifiable, Sendable {
     static let storageKey = "ui.appearance.mode"
     private static let brassMigrationKey = "ui.appearance.brass_v1_migrated"
     case obsidian = "obsidian"
@@ -39,6 +39,16 @@ enum AppAppearanceMode: String, CaseIterable, Identifiable {
         case .vellum: return "暖宣羊皮 · 日间明调"
         case .atlas: return "淡青纸面 · 碧色标记"
         case .system: return "自动适配系统昼夜"
+        }
+    }
+
+    /// A presented sheet can keep the old UIKit style until it is dismissed.
+    /// Only a system selection follows that style. Explicit choices are authoritative.
+    func resolvesDark(systemIsDark: Bool) -> Bool {
+        switch self {
+        case .obsidian: return true
+        case .vellum, .atlas: return false
+        case .system: return systemIsDark
         }
     }
 

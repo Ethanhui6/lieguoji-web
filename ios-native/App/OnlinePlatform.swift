@@ -1254,7 +1254,8 @@ private final class TokenBox: @unchecked Sendable {
         let candidates = Self.buildMirrorCandidates(info: info, preferredURL: pinned, priorResults: [], includeLatestFallback: true)
         let plan = IPATransfer.Plan(channel: ipaChannel, version: version, build: info.latestBuild,
                                     size: info.ipaSizeBytes, sha256: digest, hashes: info.ipaChunkSha256?.map { $0.lowercased() },
-                                    destination: IPAStore.directory.appendingPathComponent(filename), cellular: allowCellularIPA)
+                                    destination: IPAStore.directory.appendingPathComponent(filename), cellular: allowCellularIPA,
+                                    publishedMiB: info.ipaSizeMB)
         let id = UUID()
         ipaID = id
         ipaScanID = nil

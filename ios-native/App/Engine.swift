@@ -257,9 +257,18 @@ enum Echelon {
         guard state.armies.indices.contains(i) else { return "" }
         let a = state.armies[i], culture = map.meta.nations.indices.contains(a.nation) ? map.meta.nations[a.nation].culture : ""
         let lvl = level(a.troops)
-        let peers = state.armies.indices.filter { state.armies[$0].nation == a.nation && level(state.armies[$0].troops) == lvl }
-            .sorted { state.armies[$0].troops != state.armies[$1].troops ? state.armies[$0].troops > state.armies[$1].troops : state.armies[$0].id < state.armies[$1].id }
-        let n = (peers.firstIndex(of: i) ?? 0) + 1
-        return "第" + ChineseNumeral.of(min(99, n)) + names(culture)[lvl]
+        // 只需求这一军的名次，不为军牌重排所有友军。等兵力、等 ID 按原数组顺序。
+        var n = 1
+        for j in state.armies.indices where state.armies[j].nation == a.nation {
+            let troops = state.armies[j].troops
+            guard troops >= a.troops, level(troops) == lvl else { continue }
+            if troops == a.troops {
+                let id = state.armies[j].id
+                guard id < a.id || (id == a.id && j < i) else { continue }
+            }
+            n += 1
+            if n == 99 { break } // 军牌原有上限。
+        }
+        return "第" + ChineseNumeral.of(n) + names(culture)[lvl]
     }
 }

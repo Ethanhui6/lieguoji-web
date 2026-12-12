@@ -884,6 +884,7 @@ struct UnifiedSettingsSheet: View {
             }
             .scrollIndicators(.hidden)
         }
+        .modifier(SheetAppearance())
     }
 
     private var visualTab: some View {

@@ -28,6 +28,26 @@ import CryptoKit
         let tail = Data([0x07, 0x08, 0x09])
         let target = IPAIdentity(channel: "test", version: "39.4.5", build: 344,
                                  total: Int64(first.count + tail.count), sha256: digest(first + tail))
+        // A pinned origin serving the previous build must never seed a new journal.
+        let old: Int64 = 53_009_429, release: Int64 = 59_508_666
+        func choose(_ lengths: [Int64], _ mb: Double? = 56.75, saved: Int64? = nil, exact: Int64? = nil) throws -> Int64 {
+            try IPAIdentity.transferTotal(exact: exact, saved: saved, publishedMiB: mb, sha256: target.sha256, observed: lengths)
+        }
+        let selected = try choose([old, release])
+        let resumedSize = try choose([old, release], saved: release)
+        let exact = try choose([release, old], exact: old)
+        let noEstimate = try choose([old, release], nil)
+        let noEstimateOnResume = try choose([old, release], 0, saved: release)
+        precondition(selected == release && resumedSize == release && exact == old)
+        precondition(noEstimate == old && noEstimateOnResume == release)
+        for pair: (Double, Int64) in [(56.75, 59_501_446), (56.75, 59_511_930), (56.8, 59_508_666), (57, 59_508_666)] {
+            let length = try choose([old, pair.1], pair.0)
+            precondition(length == pair.1)
+        }
+        rejects { _ = try choose([old]) }
+        rejects { _ = try choose([old, release], saved: old) }
+        rejects { _ = try choose([]) }
+        print("IPA legacy size PASS: stale source first/only, stale journal, resume, exact size, no estimate and rounded MiB")
         let hashes = [digest(first), digest(tail)]
         let p0 = target.piece(0)!, p1 = target.piece(1)!
         precondition(p1.length == 3 && target.piece(2) == nil && target.piece(-1) == nil)

@@ -13,6 +13,28 @@ struct IPAIdentity: Codable, Equatable, Sendable {
         text.utf8.count == 64 && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
+    /// Legacy release metadata rounds binary MiB, sometimes dropping trailing decimal places.
+    /// Never fabricate an exact size from it. Choose a measured length, then enforce the full SHA.
+    static func transferTotal(exact: Int64?, saved: Int64?, publishedMiB: Double?, sha256: String,
+                              observed: [Int64]) throws -> Int64 {
+        guard let first = observed.first(where: { $0 > 0 }) else { throw IPATransferError.noSource }
+        if let exact { return exact }
+        guard let mb = publishedMiB, mb.isFinite, mb > 0, mb <= 32_768, validDigest(sha256) else {
+            return saved ?? first
+        }
+        let units = mb.rounded() == mb ? 1.0 : ((mb * 10).rounded() == mb * 10 ? 10.0 : 100.0)
+        let tolerance = 0.5 / units * 1_048_576 + 1
+        func matches(_ bytes: Int64) -> Bool {
+            bytes > 0 && abs(Double(bytes) - mb * 1_048_576) <= tolerance
+        }
+        if let saved {
+            guard matches(saved) else { throw IPATransferError.incompatible }
+            return saved
+        }
+        guard let total = observed.first(where: matches) else { throw IPATransferError.staleSource }
+        return total
+    }
+
     var valid: Bool {
         !channel.isEmpty && !version.isEmpty && build > 0 && total > 0 && total <= 32 * 1_024 * 1_024 * 1_024
             && Self.validDigest(sha256)

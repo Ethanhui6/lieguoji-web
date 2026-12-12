@@ -3,8 +3,8 @@ import UIKit
 import LieguojiCore
 
 /// Registered at the window so presented drawers and UIKit controls resolve the same palette.
-struct AtlasPaletteTrait: UITraitDefinition {
-    static let defaultValue = false
+struct GameAppearanceTrait: UITraitDefinition {
+    static let defaultValue = AppAppearanceMode.system
     static let affectsColorAppearance = true
 }
 
@@ -20,10 +20,10 @@ enum GiltTokens {
         atlas: (CGFloat, CGFloat, CGFloat)? = nil
     ) -> SwiftUI.Color {
         SwiftUI.Color(uiColor: UIColor { traits in
-            if traits[AtlasPaletteTrait.self], let a = atlas {
+            if traits[GameAppearanceTrait.self] == .atlas, let a = atlas {
                 return UIColor(red: a.0, green: a.1, blue: a.2, alpha: l.3)
             }
-            if traits.userInterfaceStyle == .dark {
+            if traits[GameAppearanceTrait.self].resolvesDark(systemIsDark: traits.userInterfaceStyle == .dark) {
                 return UIColor(red: d.0, green: d.1, blue: d.2, alpha: d.3)
             }
             return UIColor(red: l.0, green: l.1, blue: l.2, alpha: l.3)
@@ -35,7 +35,7 @@ enum GiltTokens {
         dark d: (CGFloat, CGFloat, CGFloat, CGFloat)
     ) -> UIColor {
         UIColor { traits in
-            if traits.userInterfaceStyle == .dark {
+            if traits[GameAppearanceTrait.self].resolvesDark(systemIsDark: traits.userInterfaceStyle == .dark) {
                 return UIColor(red: d.0, green: d.1, blue: d.2, alpha: d.3)
             }
             return UIColor(red: l.0, green: l.1, blue: l.2, alpha: l.3)

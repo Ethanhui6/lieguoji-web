@@ -103,7 +103,6 @@ final class MetalLabelRenderer {
             float3 colIvory = float3(0.980, 0.969, 0.941); // #FAF7F0 亮宣纸面
             float3 colGold  = float3(0.820, 0.690, 0.431); // #D1B06E 浅鎏金丝
             float3 colBronze= float3(0.459, 0.357, 0.180); // #755B2E 沉古金
-            float3 colSeal  = float3(0.659, 0.196, 0.149); // #A83226 朱砂印红
             float3 colHi    = float3(0.968, 0.894, 0.651); // 鎏金高光
 
             float shDist = length(p - float2(0.08, 0.10));
@@ -112,17 +111,16 @@ final class MetalLabelRenderer {
             float alpha = shA;
 
             if (emMode == 3 || emMode == 6) {
-                // 统一都城微章：纤细松烟墨环 + 鎏金细圈 + 朱砂城心 + 精致亮金星芒
-                float outer   = 1.0 - smoothstep(0.84 - aa, 0.84 + aa, dCirc);
-                float goldRim = 1.0 - smoothstep(0.72 - aa, 0.72 + aa, dCirc);
-                float redDisk = 1.0 - smoothstep(0.58 - aa, 0.58 + aa, dCirc);
-                float ang = atan2(p.y, p.x) + 1.5707963;
-                float starRad = 0.28 + 0.15 * cos(ang * 5.0);
-                float star = 1.0 - smoothstep(starRad - aa, starRad + aa, dCirc);
-                rgb = mix(rgb, colInk, outer);
-                rgb = mix(rgb, colGold, goldRim);
-                rgb = mix(rgb, colSeal, redDisk);
-                rgb = mix(rgb, colHi, star);
+                // 都城沿用双环，中心用一枚四芒金针，与普通州治的实心圆区分。
+                float outer   = 1.0 - smoothstep(0.92 - aa, 0.92 + aa, dCirc);
+                float goldRim = 1.0 - smoothstep(0.76 - aa, 0.76 + aa, dCirc);
+                float center  = 1.0 - smoothstep(0.60 - aa, 0.60 + aa, dCirc);
+                float2 q = abs(p);
+                float tip = max(q.x, q.y) + 2.05 * min(q.x, q.y);
+                float needle = 1.0 - smoothstep(0.46 - aa, 0.46 + aa, tip);
+                rgb = mix(colInk, colGold, goldRim);
+                rgb = mix(rgb, colInk, center);
+                rgb = mix(rgb, colHi, needle);
                 alpha = max(alpha, outer);
             } else if (emMode == 4 || emMode == 7) {
                 // 统一州治/都会圆点：纤细墨圈 + 温润亮宣纸芯 + 沉古金小轴心（全剧本一致，绝不再现方圆割裂）
@@ -1435,6 +1433,9 @@ final class MetalLabelRenderer {
                 // 全剧本统一圆点微章（6=统一都城星环, 7=统一州治双环圆点, 5=郡县微点）
                 let emMode: Float = (c.tier == .capital) ? 6.0 : (c.tier == .provinceSeat ? 7.0 : 5.0)
                 emitCityEmblem(worldX: c.x, worldY: c.y, radiusPx: emblemR, mode: emMode, alpha: emFade * revealAlpha)
+                // 兵力与军团数的避让对象包含城标本身，即使城名被关闭也保留命中空间。
+                let pad = emblemR + 1.5
+                cityTextGrid.insert(.init(minX: sx - pad, maxX: sx + pad, minY: sy - pad, maxY: sy + pad))
             }
 
             if showCities {
@@ -1531,9 +1532,9 @@ final class MetalLabelRenderer {
                 guard smoothA > 0.02 else { continue }
                 cityTextGrid.insert(pl.rect)
 
-                let r: Float = c.isCapital ? 0.659 : 0.141
-                let g: Float = c.isCapital ? 0.196 : 0.114
-                let b: Float = c.isCapital ? 0.149 : 0.090
+                let r: Float = c.isCapital ? 0.305 : 0.141
+                let g: Float = c.isCapital ? 0.208 : 0.114
+                let b: Float = c.isCapital ? 0.082 : 0.090
                 emitGlyphEntries(
                     entries,
                     totalAdv: cityItems[idx].cachedTotalAdv,
@@ -1589,7 +1590,16 @@ final class MetalLabelRenderer {
         armyGroupHits.removeAll(keepingCapacity: true)
     }
     func armyGroup(at point: CGPoint) -> Int? {
-        armyGroupHits.first(where: { $0.rect.contains(point) })?.index
+        // 相邻小牌的触摸扩展区可能相交，取离手指最近的中心，避免绘制次序抢走点按。
+        var best: Int?
+        var nearest = CGFloat.infinity
+        for hit in armyGroupHits where hit.rect.contains(point) {
+            let dx = hit.rect.midX - point.x
+            let dy = hit.rect.midY - point.y
+            let distance = dx * dx + dy * dy
+            if distance < nearest { nearest = distance; best = hit.index }
+        }
+        return best
     }
 
     func drawTroopBadges(
@@ -1611,6 +1621,8 @@ final class MetalLabelRenderer {
         let vpHalfW = Float(viewport.width) * 0.5
         let vpHalfH = Float(viewport.height) * 0.5
         var occupied = MapLODLayout.SpatialGrid(cellSize: 36)
+        // 缩远时只拉开聚合数字的预留间距，不变更领队、聚合人数或点选坐标。
+        let extra: Float = legendDensity == .detailed ? 2 : (legendDensity == .minimal ? 18 : 10)
 
         for it in items {
             if abs(it.worldX - cx) > halfW || abs(it.worldY - cy) > halfH { continue }
@@ -1651,7 +1663,8 @@ final class MetalLabelRenderer {
             let pillW = max(isGroup ? 18.0 : 28.0, textW + (isGroup ? 6.0 : 9.0))
             let pillH: Float = isGroup ? 13 : 16
             guard let dy = MapLODLayout.placeTroopBadge(
-                x: sx, y: sy, lift: baseLiftY, width: pillW, height: pillH,
+                x: sx, y: sy, lift: baseLiftY,
+                width: pillW + (isGroup ? extra : 0), height: pillH + (isGroup ? extra * 0.5 : 0),
                 viewportWidth: vpHalfW * 2, viewportHeight: vpHalfH * 2,
                 cities: cityTextGrid, badges: &occupied
             ) else { continue }
@@ -1664,7 +1677,7 @@ final class MetalLabelRenderer {
                 // 数量不是兵力，单独绘制紧凑标签，命中框使用避让城名后的真实位置。
                 let rect = CGRect(x: CGFloat(sx - pillW / 2), y: CGFloat(sy + dy - pillH / 2),
                                   width: CGFloat(pillW), height: CGFloat(pillH))
-                armyGroupHits.append((rect.insetBy(dx: -3, dy: -3), index))
+                armyGroupHits.append((rect.insetBy(dx: -5, dy: -5), index))
             } else {
                 let trackW = pillW - 6
                 let trackY = pxY + 5.5

@@ -209,6 +209,9 @@ func testHit() {
     precondition(probe.renderedArmy(at: CGPoint(x: 215, y: 463))?.sprite.key == "B")
     precondition(probe.renderedArmy(at: CGPoint(x: 322, y: 463))?.count == 4)
     precondition(probe.renderedArmy(at: CGPoint(x: 58, y: 80))?.count == 4)
+    probe.metalLabels?.armyGroupHits.append((CGRect(x: 68, y: 70, width: 20, height: 20), 1))
+    precondition(probe.metalLabels?.armyGroup(at: CGPoint(x: 70, y: 80)) == 0)
+    precondition(probe.metalLabels?.armyGroup(at: CGPoint(x: 73, y: 80)) == 1)
     probe.metalLabels?.resetArmyGroupHits()
     precondition(probe.renderedArmy(at: CGPoint(x: 58, y: 80)) == nil)
     probe.showArmies = false

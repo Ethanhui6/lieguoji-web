@@ -50,6 +50,7 @@ def source(root):
         camera, "\n#if !canImport(Darwin)\ntypealias CFTimeInterval = Double\n#else\nimport CoreFoundation\n#endif\n",
         symbol(renderer, "struct MapArtworkBlend {"),
         symbol(renderer, "struct ScrollMountLayout {"),
+        symbol(renderer, "enum HarbourDetail {"),
         symbol(renderer, "struct AirSortieRenderItem:"),
         symbol(renderer, "struct AirContinuity {"),
         symbol(renderer, "final class SpriteBatchStore<Element> {"),
@@ -405,6 +406,18 @@ func testFlightContinuity() {
     print("PASS 18 air routes, reorder, duplicates, pause, disappearance, resumption and expiry")
 }
 testFlightContinuity()
+func testHarbours() {
+    var prev: Float = 0
+    for i in 0...1600 {
+        let level = HarbourDetail.opacity(at: Double(i) / 100)
+        precondition(level >= prev && level <= 1 && level - prev < 0.024)
+        prev = level
+    }
+    precondition(prev == 1 && HarbourDetail.opacity(at: .nan) == 0)
+    precondition(HarbourDetail.labelPadding(at: 10, iconScale: 1, unit: 1.53) > 25)
+    print("PASS harbour zoom curve and city label clearance")
+}
+testHarbours()
 func testRollers() {
     for shape: (Float, Float) in [(1600,900),(2048,1024),(320,320),(650,1300)] {
         for step in 1...1600 {

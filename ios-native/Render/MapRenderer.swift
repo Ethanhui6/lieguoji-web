@@ -112,6 +112,19 @@ struct ArmyMapLOD {
     }
 }
 
+/// 港口静态标记、近景栈桥与文字布局共享缩放尺度。
+enum HarbourDetail {
+    static func opacity(at scale: Double) -> Float {
+        guard scale.isFinite else { return 0 }
+        let t = Float(min(1.0, max(0.0, (scale - 2.05) / 0.65)))
+        return t * t * (3 - 2 * t)
+    }
+    static func labelPadding(at scale: Float, iconScale: Float, unit: Float) -> Float {
+        let marker = max(7, 6.8 * iconScale)
+        return max(marker, min(30, scale * 2.15 * unit * 0.8)) + 2
+    }
+}
+
 /// 装裱位于画心外。短边决定远景的卷径，近景限制到 23 点，避免放大成一堵墙。
 struct ScrollMountLayout {
     static func bands(width: Float, height: Float, scale: Float) -> SIMD4<Float> {
@@ -2716,7 +2729,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let inst = SpriteInstance(
                 centerShift: SIMD4(at.x, at.y, sx, sy),
                 tint: SIMD4(c.r, c.g, c.b, fade),
-                dirAnim: SIMD4(dir.x, dir.y, moveBlend, seed),
+                dirAnim: SIMD4(dir.x, dir.y, role == "Port" ? -1 : moveBlend, seed),
                 sizePad: SIMD4(size, 0, 0, 0)
             )
             armyRoleBuffers.append(inst, role: role)
@@ -3439,7 +3452,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if metalLabels == nil {
                     colored(icons, alpha: ramp(0.85))
                 }
-                let infraFade = Float(min(1.0, max(0.0, (camera.scale - 2.10) / 0.45)))
+                let infraFade = HarbourDetail.opacity(at: camera.scale)
                 if infraFade > 0.02, let lm = infraLandmarks, lm.count > 0 {
                     u.alpha = ramp(0.85) * infraFade
                     encoder.setRenderPipelineState(gpuLandmarkPipeline)
@@ -3458,7 +3471,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if showArmies && !units.isEmpty {
                     var clock = Float(frameTime.truncatingRemainder(dividingBy: 600))
                     encoder.setRenderPipelineState(spritePipeline)
-                    encoder.setVertexBytes(&u, length: uniformLength, index: 2)
+                    var spriteUniforms = u
+                    // 和近景栈桥徽共享同一条曲线，避免两个锚标在同位置同时满亮。
+                    spriteUniforms.halfWidth = display.cityIcons && infraLandmarks != nil ? HarbourDetail.opacity(at: camera.scale) : 0
+                    encoder.setVertexBytes(&spriteUniforms, length: uniformLength, index: 2)
                     encoder.setVertexBytes(&spriteProgress, length: MemoryLayout<Float>.stride, index: 4)
                     encoder.setVertexBytes(&clock, length: MemoryLayout<Float>.stride, index: 5)
                     encoder.setFragmentSamplerState(sampler, index: 0)

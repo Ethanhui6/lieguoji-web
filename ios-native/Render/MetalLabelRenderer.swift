@@ -1406,7 +1406,7 @@ final class MetalLabelRenderer {
             }
         }
         if showCities && showIcons && !seaPorts.isEmpty {
-            let portPad: Float = max(7.0, min(11.0, 6.0 * iconScale + scale * 1.4))
+            let portPad = HarbourDetail.labelPadding(at: scale, iconScale: iconScale, unit: MapLayers.cityUnit)
             for pt in seaPorts {
                 if abs(pt.x - cx) > halfW || abs(pt.y - cy) > halfH { continue }
                 let sx = (pt.x - cx) * scale + halfScreenW

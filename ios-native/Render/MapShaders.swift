@@ -560,6 +560,10 @@ extension MapRenderer {
             float ang = clamp(thrustDir.x * lunge * 0.11, -0.16, 0.16);
             float ca = cos(ang), sa = sin(ang);
             corner = float2(corner.x * ca - corner.y * sa, corner.x * sa + corner.y * ca);
+        } else if (s.dirAnim.z < -0.5) {
+            // 港口是静态图钉，不参与军团呼吸、踏步或倾斜动效。
+            tint.a *= 1.0 - clamp(u.halfWidth, 0.0, 1.0);
+            shift = float2(0.0);
         } else if (!dying) {
             // 连续平滑过渡：静止呼吸 ↔ 行军稳步踏步倾身，0 跳变、0 抽搐！
             float breath = sin(time * 2.4 + seed) * 0.014 * (1.0 - moveBlend);

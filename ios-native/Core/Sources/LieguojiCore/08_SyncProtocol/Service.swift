@@ -94,6 +94,8 @@ public final class EngineService {
 
     /// 重置精简推流帧的静态数组与疆域/军队/舰队/事件增量缓存（开新流、读档或前台恢复后确保首帧发送完整基线）。
     public func resetSlimStaticCache() {
+        localFacilities = nil
+        localStaticStepCount = 0
         slimStaticInitialized = false
         slimFramesSinceFullStatic = 0
         lastSlimOwners = []
@@ -546,6 +548,36 @@ public final class EngineService {
         }
         return Profile.measure("s.bin") { BinaryStateWire.encode(gs) }
     }
+    /// 本机 StepPacket 直接交给画面层，不经过网络差量合并。仅保存六组数组的共享存储。
+    private struct LocalFacilities {
+        let revision: Double
+        let ports: [GameState.Port]?
+        let forts: [Int]?
+        let holy: [GameState.Holy]?
+        let wonders: [Int]?
+        let ruins: [Int]?
+        let yards: [GameState.Yard]?
+
+        init(_ frame: GameState, revision: Double) {
+            self.revision = revision
+            ports = frame.ports
+            forts = frame.forts
+            holy = frame.holy
+            wonders = frame.wonders
+            ruins = frame.ruins
+            yards = frame.yards
+        }
+
+        func restore(into frame: inout GameState) {
+            frame.ports = ports
+            frame.forts = forts
+            frame.holy = holy
+            frame.wonders = wonders
+            frame.ruins = ruins
+            frame.yards = yards
+        }
+    }
+    private var localFacilities: LocalFacilities?
     private var localStaticStepCount = 0
     /// 这一步是否要带国名框（领土易主、新国立国、或国名改称均触发刷新；v39.2.9 复用 WorldSoA.provController 零字典/零全图字符串扫描）。
     private func labelsDue(_ e: NativeEngine, stepping: Bool) -> Bool {
@@ -572,15 +604,24 @@ public final class EngineService {
     public func stepState(days: Int) -> GameState? {
         guard let e = engine else { return nil }
         e.advance(days: max(1, days))
-        let omitStaticNow = localStaticStepCount > 0 && (localStaticStepCount % 8 != 0)
+        let revision = e.run.portControl.isNull ? 0 : e.run.portControl.revision.asNumber
+        let reuse = localStaticStepCount % 8 != 0 && localFacilities?.revision == revision
         localStaticStepCount &+= 1
-        return e.gameState(includeLabels: labelsDue(e, stepping: true), slim: true, omitStatic: omitStaticNow)
+        var frame = e.gameState(includeLabels: labelsDue(e, stepping: true), slim: true, omitStatic: reuse)
+        if reuse, let cached = localFacilities {
+            cached.restore(into: &frame)
+        } else {
+            // 完整帧中的 nil/空数组代表设施已消失。不得从更早的世界续用。
+            localFacilities = LocalFacilities(frame, revision: revision)
+        }
+        return frame
     }
 
     /// 本机执行操作后直接返回结构体状态（零 JSONEncoder / JSONDecoder 往返）。
     public func currentGameState(includeLabels: Bool = true, slim: Bool = false) -> GameState? {
         guard let e = engine else { return nil }
         localStaticStepCount = 0
+        localFacilities = nil
         if includeLabels { lastOwners = []; lastNationSig = [] }
         return e.gameState(includeLabels: labelsDue(e, stepping: false), slim: slim)
     }

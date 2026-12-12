@@ -110,6 +110,31 @@ final class V240OverhaulTests: XCTestCase {
         }
     }
 
+    func testLocalStepKeepsPortsBetweenStaticFrames() throws {
+        defer { cleanup() }
+        let inputs = try loadInputsAndAtlas()
+        let sc = try XCTUnwrap(HistoricalScenarios.scenario(id: "jiawu_1894"))
+        var opt = NativeCreation.Options(seed: "audit372-jiawu_1894", template: "continents", count: sc.nations.count,
+            cityCount: sc.provinceCount, relations: "historical", naming: "historical-names", cultures: [])
+        opt.historicalScenario = sc
+        let engine = try NativeEngine(created: NativeCreation.generate(opt, inputs: inputs, worldId: "ports", runId: "ports"))
+        engine.enableAppRules()
+        let service = EngineService()
+        _ = service.adopt(engine)
+        for i in 1...17 {
+            if i == 12 { service.resetSlimStaticCache() }
+            let frame = try XCTUnwrap(service.stepState(days: 1))
+            let full = engine.gameState(includeLabels: false)
+            XCTAssertFalse(full.ports?.isEmpty ?? true)
+            XCTAssertEqual(frame.ports?.map(\.province), full.ports?.map(\.province), "local day \(i)")
+            XCTAssertEqual(frame.ports?.map(\.occupier), full.ports?.map(\.occupier), "port holder on day \(i)")
+            if full.forts?.isEmpty == false { XCTAssertNotNil(frame.forts) }
+            if i == 1 || i == 9 || i == 12 { XCTAssertEqual(frame.forts, full.forts) }
+        }
+        service.releaseEngine()
+        XCTAssertNil(service.stepState(days: 1))
+    }
+
     func testNavalBlockadeBreakingAndIslandStrandedArmyRescue() throws {
         defer { cleanup() }
         let inputs = try loadInputsAndAtlas()

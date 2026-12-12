@@ -257,42 +257,34 @@ extension MapLayers {
         var m = ColoredMesh()
         let road = RGB(hex: 0x5A4223)
         let coastIndex = MapEngraving.CoastIndex(map)
-        let ridgeInk = RGB(hex: 0x4E3E2E)
-        let ridgeSun = RGB(hex: 0xDFD0B2)
-        let forestInk = RGB(hex: 0x35543B)
-        let forestLit = RGB(hex: 0x52734E)
+        let spacing = (map.width * map.height / Float(max(1, map.cellCount))).squareRoot()
+        let shore = shoreCells(map)
+        let cities = map.meta.cities
+        let exclusion = UniformGrid2D(points: cities.map { (Double($0.x), Double($0.y)) },
+                                      minX: 0, minY: 0, maxX: Double(map.width), maxY: Double(map.height))
         let duneInk = RGB(hex: 0x9E7A4A)
         let grassInk = RGB(hex: 0x5A6F42)
         let deltaWater = RGB(hex: 0x5E9FAE)
 
-        // 1. 山脊铜版双笔刻纹、林野点苔、大漠新月沙丘与草原微纹
+        // 1. 林缘、沙丘与草原。山脊只在高程层绘制，避免叠上无关的折线符号。
         for c in 0..<map.cellCount where map.isLand(c) {
             let h = map.elevation[c]
             let x = map.sites[c * 2], y = map.sites[c * 2 + 1]
             let bio = c < map.biome.count ? Int(map.biome[c]) : 0
             let hsh = hash(c &* 17 &+ 3)
 
-            if h >= 52 && (hsh % 2 == 0) {
-                let tilt = Float(hash(c &* 29) % 100) / 100 * 0.55 - 0.27
-                let span: Float = h >= 72 ? 4.8 : h >= 62 ? 3.8 : 2.9
-                let lift: Float = h >= 72 ? 1.95 : h >= 62 ? 1.45 : 1.05
-                let ridge: [Float] = [
-                    x - span, y + lift * 0.55 + tilt,
-                    x - span * 0.34, y - lift * 0.52,
-                    x + span * 0.28, y - lift * 0.58,
-                    x + span, y + lift * 0.62 - tilt
-                ]
-                m.smoothPolyline(ridge, width: h >= 72 ? 0.66 : 0.54, ridgeInk, alpha: h >= 72 ? 0.34 : 0.24)
-                // 西北受光面淡金雪脊细笔
-                if h >= 66 {
-                    let sunArc: [Float] = [x - span * 0.72, y + lift * 0.15, x - span * 0.18, y - lift * 0.45, x + span * 0.22, y - lift * 0.32]
-                    m.smoothPolyline(sunArc, width: 0.44, ridgeSun, alpha: 0.28)
+            if h >= 22 && h <= 43 && (5...9).contains(bio) && !shore[c] && hsh % 4 == 0 {
+                // 近景疏林只在真实林地内出现，城心与海岸留白。
+                let px = Double(x), py = Double(y)
+                var blocked = false
+                exclusion.forEachInBox(minX: px-6, minY: py-6, maxX: px+6, maxY: py+6) { index in
+                    let dx = cities[index].x - x, dy = cities[index].y - y
+                    if dx * dx + dy * dy < 36 { blocked = true }
                 }
-            } else if h >= 22 && h <= 50 && (bio == 5 || bio == 6 || bio == 7 || bio == 8 || bio == 9) && (hsh % 4 == 0) {
-                // 林野点苔（双色水墨聚落树冠，清透不抢国界）
-                m.disc(x, y, radius: 1.25, forestInk, alpha: 0.22, sides: 7)
-                m.disc(x + 2.1, y + 0.75, radius: 1.02, forestLit, alpha: 0.20, sides: 7)
-                m.disc(x - 1.5, y + 1.15, radius: 0.88, forestInk, alpha: 0.17, sides: 6)
+                if !blocked {
+                    MapEngraving.crown(&m, at: .init(x,y), radius: min(spacing * 0.4, 1.3 + Float(hsh % 11) * 0.11),
+                                       key: c, pine: bio == 9)
+                }
             } else if h >= 21 && h <= 46 && (bio == 1 || bio == 2) && (hsh % 5 == 0) {
                 // 大漠流沙新月纹
                 let dSpan: Float = 3.6
@@ -305,14 +297,13 @@ extension MapLayers {
         }
 
         // 2. 近岸低洼河口浅滩点纹（沿平缓入海口自然点缀清碧浅沙纹理）
-        let shore = shoreCells(map)
         for c in 0..<map.cellCount where shore[c] && map.isLand(c) && map.elevation[c] <= 24 && (hash(c &* 53 &+ 11) % 4 == 0) {
             let x = map.sites[c * 2], y = map.sites[c * 2 + 1]
             m.disc(x, y, radius: 1.55, deltaWater, alpha: 0.22, sides: 8)
             m.disc(x + 2.2, y - 0.9, radius: 1.05, deltaWater, alpha: 0.18, sides: 6)
         }
 
-        // 3. 官道驿路与中途驿站
+        // 3. 城际驿道示意
         var firstCity = [Int: (Float, Float)]()
         for c in map.meta.cities where firstCity[c.province] == nil { firstCity[c.province] = (c.x, c.y) }
         var near = [Int: Set<Int>]()

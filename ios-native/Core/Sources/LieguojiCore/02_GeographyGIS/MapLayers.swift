@@ -21,6 +21,23 @@ public struct ColoredMesh: Sendable {
         vertices.append(c.b)
         vertices.append(max(0, min(1, a)))
     }
+    /// 三点颜色与透明度由 GPU 插值，起伏、叶缘无需为柔边另叠实心多边形。
+    mutating func slope(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>, _ d: SIMD2<Float>,
+                        _ color: RGB, _ first: Float, _ last: Float) {
+        vertex(a.x, a.y, color, first)
+        vertex(b.x, b.y, color, last)
+        vertex(c.x, c.y, color, 0)
+        vertex(a.x, a.y, color, first)
+        vertex(c.x, c.y, color, 0)
+        vertex(d.x, d.y, color, 0)
+    }
+
+    mutating func washTriangle(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>,
+                               _ core: RGB, _ edge: RGB, strength: Float, rim: Float) {
+        vertex(a.x, a.y, core, strength)
+        vertex(b.x, b.y, edge, rim)
+        vertex(c.x, c.y, edge, rim)
+    }
     /// A filled simple polygon (flat x, y pairs), triangulated by ear clipping.
     public mutating func fill(_ points: [Float], _ color: RGB, alpha: Float) {
         let count = points.count / 2
@@ -457,15 +474,10 @@ public enum MapLayers {
         return stamps
     }
 
-    /// 轻盈淡墨 / 极简水彩融纸地貌层（与当前宣纸底图完全同精度，彻底去除厚重贴图感与生硬 T 字伞树）：
-    /// 全部采用半透明矿物淡彩晕色 + 温润细墨勾线，自然融入各国国色与宣纸肌理，绝不遮挡国界、城池与军队。
+    /// 依照实际高程、邻接和生态绘制固定在地表的笔触。坡面与 GPU 连续晕渲叠加。
     public static func relief(_ map: WorldMap) -> ColoredMesh {
-        var touchesSea = [Bool](repeating: false, count: map.cellCount)
-        for e in map.edges where e.a >= 0 && e.b >= 0 {
-            let a = Int(e.a), b = Int(e.b)
-            if map.elevation[b] < WorldMap.seaLevel { touchesSea[a] = true }
-            if map.elevation[a] < WorldMap.seaLevel { touchesSea[b] = true }
-        }
+        // 收集真实相邻高点及朝向低地的支脉，只算一次，不随镜头重排。
+        let field = MapEngraving.ReliefField(map)
         let cityPts: [(Float, Float)] = map.meta.cities.map { ($0.x, $0.y) }
         let cityGrid = UniformGrid2D(
             points: cityPts.map { (Double($0.0), Double($0.1)) },
@@ -494,18 +506,8 @@ public enum MapLayers {
         }
 
         // 宣纸矿物淡彩色板（低饱和、半透明、与国色和谐融纸）
-        let ink = RGB(hex: 0x4A3F32)
-        let mtnSun = RGB(hex: 0xF3EBDA)
-        let mtnShade = RGB(hex: 0x6A5E4E)
-        let snowSun = RGB(hex: 0xFDFBF6)
-        let snowShade = RGB(hex: 0xCBD9E3)
-        let hillWash = RGB(hex: 0xA89678)
-        let hillLine = RGB(hex: 0x6A5C49)
         let forestWash = RGB(hex: 0x4E7454)
         let forestLit = RGB(hex: 0x739669)
-        let forestInk = RGB(hex: 0x3A5840)
-        let pineWash = RGB(hex: 0x3D6252)
-        let pineInk = RGB(hex: 0x2F4C40)
         let duneWash = RGB(hex: 0xDFC796)
         let duneLine = RGB(hex: 0x9C7F52)
         let oasisWater = RGB(hex: 0x68A7B3)
@@ -516,105 +518,32 @@ public enum MapLayers {
         let frostWash = RGB(hex: 0xD4E3EC)
         let frostLine = RGB(hex: 0x89A5B8)
 
-        var mtnGrid = Set<Int64>()
         var woodGrid = Set<Int64>()
-        var hillGrid = Set<Int64>()
         var fineGrid = Set<Int64>()
         var m = ColoredMesh()
 
-        let order = (0..<map.cellCount).sorted { map.sites[$0 * 2 + 1] < map.sites[$1 * 2 + 1] }
+        // 只排序会参加绘制的陆格。以格号打破同纬度的平手。
+        let order = (0..<map.cellCount).filter { map.isLand($0) && !field.coastal[$0] }.sorted {
+            let y0 = map.sites[$0 * 2 + 1], y1 = map.sites[$1 * 2 + 1]
+            return y0 != y1 ? y0 < y1 : $0 < $1
+        }
         for i in order {
-            guard !touchesSea[i] else { continue }
             let h = Float(map.elevation[i]), biome = map.biome[i]
             let sx = map.sites[i * 2], sy = map.sites[i * 2 + 1]
             let pick = UInt32(truncatingIfNeeded: i &* 2654435761) >> 16 % 100
             let v1 = Float(i * 37 % 101) / 100
-            let v2 = Float(i * 73 % 97) / 97
             let jx = (Float(i * 7919 % 11) - 5) * 0.48
             let jy = (Float(i * 104_729 % 9) - 4) * 0.42
             let x = sx + jx, y = sy + jy
 
-            if h >= 61 {
-                // 1. 宋元轻墨层峦山脉（摒弃尖锐几何金字塔，改用多曲点青黛柔峰 + 淡宣向阳坡 + 轻岚山麓，高倍放大亦温润如画）
-                if h < 69 && pick < 40 { continue }
-                if h >= 69 && pick < 16 { continue }
-                guard mtnGrid.insert(gridKey(sx, sy, 34)).inserted else { continue }
-                if nearCity(x, y, 165) { continue }
-                let scale = (0.78 + v1 * 0.28) * (1.0 + min(0.36, (h - 61) * 0.018))
-                let w = 11.8 * scale, ph = 6.8 * scale
-                let ridgeOff = (v2 - 0.5) * 2.4 * scale
-                let px = x + ridgeOff, py = y - ph
-                // 柔润山麓淡岚底晕
-                m.disc(x + 0.4, y + 1.0, radius: w * 0.62, ink, alpha: 0.045, sides: 10)
-                // 9 点流线型柔和弧坡轮廓（山肩圆润自然，绝无尖锐直边棱锥）
-                let lx0 = x - w, ly0 = y + 1.1
-                let lx1 = x - w * 0.72, ly1 = y - ph * 0.16
-                let lx2 = x - w * 0.44 + ridgeOff * 0.25, ly2 = y - ph * 0.54
-                let lx3 = x - w * 0.18 + ridgeOff * 0.65, ly3 = y - ph * 0.88
-                let rx1 = x + w * 0.20 + ridgeOff * 0.60, ry1 = y - ph * 0.86
-                let rx2 = x + w * 0.46 + ridgeOff * 0.25, ry2 = y - ph * 0.50
-                let rx3 = x + w * 0.74, ry3 = y - ph * 0.14
-                let rx0 = x + w, ry0 = y + 1.1
-                let midBaseX = x + ridgeOff * 0.22
-                // 左向阳淡宣坡 + 右背阴轻黛坡（克制低透明，自然融于各国国色与山体光影）
-                m.fill([lx0, ly0, lx1, ly1, lx2, ly2, lx3, ly3, px, py, midBaseX, y + 1.2], mtnSun, alpha: 0.28)
-                m.fill([px, py, rx1, ry1, rx2, ry2, rx3, ry3, rx0, ry0, midBaseX, y + 1.2], mtnShade, alpha: 0.22)
-                // 伴生次峰成脉（连绵起伏感）
-                if pick % 2 == 0 {
-                    let dir: Float = v1 > 0.5 ? -1 : 1
-                    let sx2 = x + dir * w * 0.66, sy2 = y + 1.4
-                    let w2 = w * 0.62, ph2 = ph * 0.58
-                    m.fill([sx2 - w2, sy2, sx2 - w2 * 0.54, sy2 - ph2 * 0.36, sx2 - w2 * 0.18, sy2 - ph2 * 0.86, sx2, sy2 - ph2, sx2, sy2 + 0.3], mtnSun, alpha: 0.20)
-                    m.fill([sx2, sy2 - ph2, sx2 + w2 * 0.20, sy2 - ph2 * 0.84, sx2 + w2 * 0.56, sy2 - ph2 * 0.34, sx2 + w2, sy2, sx2, sy2 + 0.3], mtnShade, alpha: 0.17)
-                    m.smoothPolyline([sx2 - w2 * 0.92, sy2 - 0.1, sx2 - w2 * 0.52, sy2 - ph2 * 0.38, sx2 - w2 * 0.18, sy2 - ph2 * 0.86, sx2, sy2 - ph2, sx2 + w2 * 0.20, sy2 - ph2 * 0.84, sx2 + w2 * 0.56, sy2 - ph2 * 0.34, sx2 + w2 * 0.92, sy2 - 0.1], width: 0.42, ink, alpha: 0.28)
-                }
-                // 高山雪峰轻敷润白雪冠
-                if h >= 72 {
-                    let sY = y - ph * 0.52
-                    m.fill([px - w * 0.32, sY, lx3, ly3, px, py, px, sY + 0.8], snowSun, alpha: 0.54)
-                    m.fill([px, py, rx1, ry1, px + w * 0.32, sY, px, sY + 0.8], snowShade, alpha: 0.40)
-                }
-                // 纤细圆润山脊游丝勾线 + 一笔淡墨山骨皴纹
-                m.smoothPolyline([lx0 + 0.4, ly0 - 0.1, lx1, ly1, lx2, ly2, lx3, ly3, px, py, rx1, ry1, rx2, ry2, rx3, ry3, rx0 - 0.4, ry0 - 0.1], width: 0.54, ink, alpha: 0.36)
-                m.smoothPolyline([px, py + 0.3, midBaseX + ridgeOff * 0.14, y - ph * 0.42, midBaseX - 0.4, y + 0.4], width: 0.34, ink, alpha: 0.20)
+            if h >= 48 {
+                guard field.high[i] >= 0, !nearCity(sx, sy, 54) else { continue }
+                field.draw(&m, map: map, cell: i, variant: v1)
             } else if h >= 22 && biome >= 5 && biome <= 9 {
-                // 2. 柔润水彩林海云团（纯半透明叠色林冠，彻底移除生硬尖三角松与生硬折线帽）
-                if grove(sx, sy) < -0.26 || pick < 24 { continue }
-                guard woodGrid.insert(gridKey(sx, sy, 26)).inserted else { continue }
-                if nearCity(x, y, 130) { continue }
-                let isPine = (biome == 9) || (sy < map.height * 0.26 && pick < 55)
-                if isPine {
-                    // 北方苍松：错落柔墨松团叠影（温润有层，毫无机械等腰三角形）
-                    for k in 0..<3 {
-                        let ox = Float(k - 1) * 3.8 + (v1 - 0.5) * 1.4
-                        let oy = Float(k % 2) * 1.2 - 0.5
-                        let rBase: Float = (k == 1 ? 3.2 : 2.5) * (0.88 + v2 * 0.22)
-                        m.disc(x + ox + 0.4, y + oy + 0.9, radius: rBase * 1.04, pineInk, alpha: 0.12, sides: 9)
-                        m.disc(x + ox, y + oy + 0.3, radius: rBase, pineWash, alpha: 0.30, sides: 10)
-                        m.disc(x + ox - 0.3, y + oy - rBase * 0.55, radius: rBase * 0.68, pineWash, alpha: 0.28, sides: 9)
-                        m.disc(x + ox - 0.5, y + oy - rBase * 0.98, radius: rBase * 0.38, forestLit, alpha: 0.24, sides: 8)
-                    }
-                } else {
-                    // 温带/江南阔叶林：柔润双色水彩云冠（西北受光嫩青 + 东南林荫苍翠，零僵硬黑框）
-                    let r0: Float = 3.6 + v1 * 1.6
-                    let shift: Float = (v2 - 0.5) * 1.5
-                    m.disc(x + 0.6, y + 1.2, radius: r0 * 1.15, forestInk, alpha: 0.08, sides: 10)
-                    m.disc(x - r0 * 0.72 + shift * 0.4, y + 0.6, radius: r0 * 0.78, forestWash, alpha: 0.25, sides: 10)
-                    m.disc(x + r0 * 0.74 - shift * 0.3, y + 0.7, radius: r0 * 0.74, forestWash, alpha: 0.23, sides: 10)
-                    m.disc(x + shift * 0.2 - 0.3, y - r0 * 0.32, radius: r0 * 0.88, forestLit, alpha: 0.28, sides: 11)
-                    if pick % 3 == 0 {
-                        m.disc(x + (v1 > 0.5 ? r0 * 1.18 : -r0 * 1.18), y + 1.0, radius: r0 * 0.52, forestWash, alpha: 0.21, sides: 8)
-                    }
-                }
-            } else if h >= 46 {
-                // 3. 温润柔和丘陵起伏（低饱和淡晕 + 柔滑单弧轮廓）
-                if pick < 52 { continue }
-                if mtnGrid.contains(gridKey(sx, sy, 34)) || !hillGrid.insert(gridKey(sx, sy, 31)).inserted { continue }
-                if nearCity(x, y, 145) { continue }
-                let w: Float = 7.8 + v1 * 2.6, hh: Float = 2.6 + v2 * 1.1
-                let pts: [Float] = [x - w, y + 1.0, x - w * 0.68, y - hh * 0.46, x - w * 0.34, y - hh * 0.88, x, y - hh, x + w * 0.34, y - hh * 0.88, x + w * 0.68, y - hh * 0.46, x + w, y + 1.0]
-                m.fill(pts, hillWash, alpha: 0.16)
-                m.smoothPolyline(pts, width: 0.44, hillLine, alpha: 0.24)
+                guard grove(sx, sy) > -0.48, pick >= 18, !field.steep[i],
+                      !nearCity(sx, sy, 110), woodGrid.insert(gridKey(sx,sy,19)).inserted else { continue }
+                MapEngraving.grove(&m, at: .init(sx,sy), radius: min(4.5, field.step * 0.64),
+                                   key: i, pine: biome == 9 || (sy < map.height * 0.26 && pick < 55))
             } else if h >= Float(WorldMap.seaLevel) + 2 && (biome == 1 || biome == 2) {
                 // 4. 大漠流沙：柔金月牙沙丘波纹 + 极稀碧水微绿洲
                 if pick < 52 { continue }

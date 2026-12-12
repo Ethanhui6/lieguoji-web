@@ -109,4 +109,41 @@ final class CoastGeometryTests: XCTestCase {
         XCTAssertFalse(prepared.matches(draft))
         XCTAssertFalse(mask == MapLayers.waterlines(draft))
     }
+
+    func testEngravingIsDeterministicAndRoadsRespectWater() throws {
+        let map = try world()
+        let coast = MapEngraving.CoastIndex(map)
+        var checked = 0
+        for e in map.edges where e.a >= 0 && e.b >= 0 && map.isLand(Int(e.a)) != map.isLand(Int(e.b)) {
+            let a = SIMD2(e.x1, e.y1), b = SIMD2(e.x2, e.y2)
+            let mid = (a + b) * 0.5
+            let normal = SIMD2(e.y1 - e.y2, e.x2 - e.x1)
+            if abs(normal.x) + abs(normal.y) < 0.25 { continue }
+            XCTAssertTrue(coast.crosses(mid - normal, mid + normal))
+            checked += 1
+            if checked == 32 { break }
+        }
+        XCTAssertGreaterThan(checked, 0)
+        XCTAssertFalse(coast.crosses(.init(-5, -7), .init(-2, -2)))
+        for build in [MapLayers.relief, MapLayers.ornaments, MapLayers.fineDetail] {
+            let first = build(map).vertices
+            XCTAssertFalse(first.isEmpty)
+            XCTAssertTrue(first.allSatisfy(\.isFinite))
+            XCTAssertEqual(first.count % 18, 0)
+            XCTAssertTrue(first == build(map).vertices)
+        }
+        var wave = ColoredMesh()
+        MapEngraving.ripple(&wave, center: .zero, key: 0x72ac, size: 4)
+        let w = wave.vertices
+        // Both triangles in a crest must wind the same way, even as the wave thins.
+        func area(_ i: Int) -> Float {
+            let a = w[i+6] - w[i], b = w[i+7] - w[i+1]
+            let c = w[i+12] - w[i], d = w[i+13] - w[i+1]
+            return a*d - b*c
+        }
+        XCTAssertFalse(w.isEmpty)
+        for i in stride(from: 0, to: w.count, by: 36) {
+            XCTAssertGreaterThan(area(i) * area(i+18), 0)
+        }
+    }
 }

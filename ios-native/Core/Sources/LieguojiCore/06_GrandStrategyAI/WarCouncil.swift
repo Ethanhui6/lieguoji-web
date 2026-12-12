@@ -89,6 +89,18 @@ public enum WarCouncil {
         return out
     }
 
+    /// Orders are intent. Only a matching live route or the unit's actual post can fill a slot.
+    static func activePost(_ proposed: Int?, travel: ArmyTravel, province: Int?, targetCell: (Int) -> Int?) -> Int? {
+        guard let proposed else { return nil }
+        switch travel.status {
+        case .moving:
+            guard let end = travel.nodes.last, targetCell(proposed) == end else { return nil }
+            return proposed
+        case .arrived, .halted: return province == proposed ? proposed : nil
+        case .blocked: return nil
+        }
+    }
+
     static func distance(_ f: Force, _ p: Post) -> Double {
         let dx = f.x - p.x, dy = f.y - p.y
         guard dx.isFinite && dy.isFinite else { return 1e9 }
@@ -101,7 +113,9 @@ public enum WarCouncil {
     /// then the nearest free armies. Whatever is left joins the nearest attack.
     public static func assign(forces: [Force], defend: [Post], hold: [Post], holdBudget: Double, attack: [Post]) -> [String: Duty] {
         var duties = [String: Duty]()
-        var free = forces.sorted { $0.id < $1.id }
+        // Do not spend a free reserve before a formation already in contact is counted.
+        var free = forces.sorted { $0.movable != $1.movable ? !$0.movable : $0.id < $1.id }
+        let contested = Set(defend.map(\.province))
 
         func fill(_ post: Post, budget: inout Double, make: (Int) -> Duty) {
             // Decide whether this post can be relieved before committing any marching armies.
@@ -128,7 +142,10 @@ public enum WarCouncil {
                 var best = -1, bestDistance = Double.infinity
                 for (i, f) in free.enumerated() where f.movable {
                     let d = distance(f, post)
-                    if d < bestDistance { bestDistance = d; best = i }
+                    // A nearby unassigned reserve can fill a gap without exposing a second front.
+                    let committedElsewhere = !post.mustHold && f.target.map { $0 != post.province && contested.contains($0) } == true
+                    let cost = d * (committedElsewhere ? UnifiedMilitaryDirector.hysteresisRatio : 1)
+                    if cost < bestDistance { bestDistance = cost; best = i }
                 }
                 if best < 0 { return }
                 let f = free.remove(at: best)
@@ -368,10 +385,12 @@ extension ArmyOrders {
                 // v28.0.0：warPlanPure 仅读取待规划国的 forcesOf[nation]；和平国/已命中缓存国跳过 bridge.travel 与 14 次 JS 查表！
                 if let targets = targetNations, !targets.contains(nid) { continue }
                 let id = a.fieldString("id")
-                let at = g.location(bridge.travel(v.travel)).point
+                let travel = bridge.travel(v.travel)
+                let at = g.location(travel).point
                 let row = autoArmies[id]
                 let pledge = row.pledge.optionalString.flatMap { provinceAt[$0] }
-                let ordered = row.targetId.optionalString.flatMap { provinceAt[$0] }
+                let proposed = row.targetId.optionalString.flatMap { provinceAt[$0] }
+                let ordered = WarCouncil.activePost(proposed, travel: travel, province: pIdx, targetCell: { g.targetCell(province: $0) })
                 let rawWaited = row.pledgeTick.optionalNumber.map { (nowTick - $0) / 120.0 } ?? 0.0
                 let rawMorale = a.morale.optionalNumber ?? 80.0
                 let rawSup = a.supplies.optionalNumber ?? 100.0
@@ -592,7 +611,7 @@ extension ArmyOrders {
                 }
             }
             let feat = c.geo.cellFeature.indices.contains(v.cell) ? c.geo.cellFeature[v.cell] : -1
-            forces.append(WarCouncil.Force(id: v.id, troops: v.troops, x: v.x, y: v.y, feature: feat, target: v.pledge ?? v.ordered,
+            forces.append(WarCouncil.Force(id: v.id, troops: v.troops, x: v.x, y: v.y, feature: feat, target: v.fighting ? v.provinceIndex : (v.pledge ?? v.ordered),
                                            movable: (!inEnemyLand || homeCrisis) && !v.fighting && !siegeCommitted,
                                            province: v.provinceIndex, still: v.still, pledged: v.pledge != nil, waited: v.waited))
         }
@@ -608,12 +627,22 @@ extension ArmyOrders {
         // 守土: land an enemy stands on or has taken from us (都城 > 危城围困 > 重兵来犯).
         let invaded = owned.filter { foes($0) > 0 }
         let invadedSet = Set(invaded)
+        // Apply the existing 1.25 switching threshold to ranking only, never inflate required
+        // or present troop counts. Capital and siege emergencies still sort first.
+        let incomingDefenders = Set(forces.compactMap { f -> Int? in
+            guard f.movable && !f.pledged && !f.still, let p = f.target, invadedSet.contains(p) else { return nil }
+            return p
+        })
+        func pressure(_ p: Int, _ troops: Double) -> Double {
+            troops * (incomingDefenders.contains(p) ? UnifiedMilitaryDirector.hysteresisRatio : 1)
+        }
         let ranked = invaded.map { (p: $0, foes: foes($0), siege: enemySiegeOnUs[c.provIds[$0]] ?? 0) }.sorted { x, y in
             if (x.p == capital) != (y.p == capital) { return x.p == capital }
             let xUrgent = x.siege >= 0.35, yUrgent = y.siege >= 0.35
             if xUrgent != yUrgent { return xUrgent }
             if xUrgent && abs(x.siege - y.siege) > 0.1 { return x.siege > y.siege }
-            return x.foes != y.foes ? x.foes > y.foes : x.p < y.p
+            let a = pressure(x.p, x.foes), b = pressure(y.p, y.foes)
+            return a != b ? a > b : x.p < y.p
         }
         var defend = ranked.map { item -> WarCouncil.Post in
             let mult = item.siege >= 0.6 ? 1.38 : 1.25

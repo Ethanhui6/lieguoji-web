@@ -110,7 +110,12 @@ public enum UnifiedMilitaryDirector {
            let soa, let ni = nationIdx,
            lockedTarget >= 0 && lockedTarget < soa.provinceCount,
            Int(soa.provController[lockedTarget]) == ni {
-            return true
+            // A relief order is friendly from day one. A captured attack target is different.
+            let row = r.armyAutonomy.armies[armyId]
+            let decision = row.optFieldString("decision")
+            let relief = (decision == "supporting" || decision == "guarding")
+                && row.optFieldString("targetId") == soa.provIds[lockedTarget]
+            if !relief { return true }
         }
 
         // 高级权限（如战区跨海战役）可覆盖低级日常巡逻/随机接敌。

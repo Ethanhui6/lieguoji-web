@@ -284,7 +284,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         mutating func update(_ incoming: [AirSortieRenderItem]) {
             var seen = Set<Route>()
             var next = [Track]()
-            next.reserveCapacity(36)
+            next.reserveCapacity(48)
             // 本机每次最多 18 条。额外余量留给跨版本数据，旧图形另设上限。
             for item in incoming {
                 let delta = item.to - item.from
@@ -296,7 +296,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 next.append(Track(route: key, item: item, expires: nil))
                 if next.count == 24 { break }
             }
-            var remaining = 12
+            // 留足一整批的收尾名额。之前 18 队同时结束只淡出 12 队，其余在同帧消失。
+            var remaining = 24
             for old in tracks where !seen.contains(old.route) {
                 let end = old.expires ?? time + 0.78
                 guard end > time else { continue }
@@ -1080,6 +1081,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         scratchClusterScratch.removeAll(keepingCapacity: false)
         culledWorldRect = .null
         pathMotions.removeAll(keepingCapacity: false)
+        arriving.removeAll(keepingCapacity: false)
         armySprites.removeAll(keepingCapacity: false)
         dying.removeAll(keepingCapacity: false)
         deathDelays.removeAll(keepingCapacity: false)
@@ -1995,14 +1997,60 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             return next
         }
 
-        /// 最后一段保留沿途转角。只为同一军团刚刚停止的帧采样，最多产生四个点。
-        func arrival(_ target: SIMD2<Float>) -> [SIMD2<Float>] {
-            let start = sample(atDist: localDist).pos
-            let end = project(point: target)
-            let span = end.dist - localDist
-            guard end.perpErr < 3, span > 6 else { return [start, target] }
-            return [start, sample(atDist: localDist + span / 3).pos,
-                    sample(atDist: localDist + span * (2.0 / 3.0)).pos, target]
+        /// 保留原弧长和转折点，不把途中的折线抽成四个点后再切一条跨海的弦。
+        /// 独立的收步时间不受自适应网络延迟变化或后续同坐标状态帧挤压。
+        struct Arrival {
+            let path: PathMotionState?
+            let origin, join, target: SIMD2<Float>
+            let arc, length: Float
+            let duration: Double
+            let manualStep: Bool
+            private(set) var elapsed: Double = 0
+            var lastFrame: Double
+
+            init?(path: PathMotionState?, visible: SIMD2<Float>, target: SIMD2<Float>,
+                  scale: Double, now: Double, manualStep: Bool) {
+                var end = visible
+                var along: Float = 0
+                if let path {
+                    let projection = path.project(point: target)
+                    if projection.perpErr <= 3 && projection.dist > path.localDist {
+                        end = path.sample(atDist: projection.dist).pos
+                        along = projection.dist - path.localDist
+                    }
+                }
+                let distance = along + hypot(target.x - end.x, target.y - end.y)
+                guard distance.isFinite, distance > 0.001 else { return nil }
+                self.path = path
+                self.origin = visible
+                self.join = end
+                self.target = target
+                self.arc = along
+                self.length = distance
+                self.duration = min(0.85, 0.115 + Double(distance) * max(0.1, scale) / 630)
+                self.lastFrame = now
+                self.manualStep = manualStep
+            }
+
+            var done: Bool { elapsed >= duration }
+            var position: SIMD2<Float> {
+                if done { return target }
+                if elapsed <= 0 { return origin }
+                let t = Float(elapsed / duration)
+                let d = length * (t + t * t * (1 - t))
+                if let path, d < arc {
+                    return path.sample(atDist: path.localDist + d).pos
+                }
+                guard length > arc else { return target }
+                return join + (target - join) * min(1, max(0, (d - arc) / (length - arc)))
+            }
+
+            mutating func advance(to now: Double, playing: Bool) {
+                let dt = now - lastFrame
+                guard dt > 0 && dt.isFinite else { return }
+                lastFrame = now
+                if playing || manualStep { elapsed = min(duration, elapsed + min(1.0 / 30, dt)) }
+            }
         }
 
         mutating func advance(to now: CFTimeInterval, simDaysPerSec: Double) {
@@ -2088,7 +2136,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
     }
 
-    var simDaysPerSecond: Double = 0
+    private var arriving: [String: PathMotionState.Arrival] = [:]
+    var simDaysPerSecond: Double = 0 {
+        didSet {
+            guard (simDaysPerSecond > 0.001) != (oldValue > 0.001) else { return }
+            // 暂停期间即使没有绘制帧，恢复时也不能补走这段墙钟时间。
+            let instant = CACurrentMediaTime()
+            for key in Array(arriving.keys) { arriving[key]?.lastFrame = instant }
+            for key in Array(pathMotions.keys) { pathMotions[key]?.lastUpdateTime = instant }
+            if simDaysPerSecond <= 0.001 { smoothedSimDaysPerSecond = 0 }
+        }
+    }
     /// v39.2.4 双向限斜率阻尼流速：抑制单日推演抖动导致的军队集体顿挫/急窜。
     private var smoothedSimDaysPerSecond: Double = 0
     private var scratchSprites: [ArmySprite] = []
@@ -2113,6 +2171,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
     private var pathMotions: [String: PathMotionState] = [:]
     var hasActivePathMotions: Bool {
+        if !arriving.isEmpty &&
+            (simDaysPerSecond > 0.001 || arriving.values.contains(where: { $0.manualStep })) { return true }
         guard simDaysPerSecond > 0.001, !pathMotions.isEmpty else { return false }
         let now = pinnedFrameTime ?? CACurrentMediaTime()
         // 核心在 0.35 s 后停止外推。只额外保留短暂收步时间，不让停驻的军团持续唤醒六秒。
@@ -2366,6 +2426,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
     func displayedPoint(_ s: ArmySprite) -> SIMD2<Float> { displayed(s) }
     private func displayed(_ s: ArmySprite) -> SIMD2<Float> {
+        if let tail = arriving[s.key] { return tail.position }
         let now = pinnedFrameTime ?? CACurrentMediaTime()
         if !s.key.isEmpty, var pm = pathMotions[s.key] {
             pm.advance(to: now, simDaysPerSec: simDaysPerSecond)
@@ -2412,6 +2473,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         }
         let evalT = now - renderDelay
         let result = armySprites.map { s -> (sprite: ArmySprite, x: Float, y: Float) in
+            if let tail = arriving[s.key] {
+                let p = tail.position
+                return (s, p.x, p.y)
+            }
             if !s.key.isEmpty, var pm = pathMotions[s.key] {
                 pm.advance(to: now, simDaysPerSec: simDaysPerSecond)
                 let p = pm.sample(atDist: pm.localDist).pos
@@ -2447,7 +2512,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             _ = adaptiveJitter.observeArrival(at: now)
             lastArrivalTime = now
             var previousReorg = Set<String>()
-            for s in armySprites where s.reorganizing { previousReorg.insert(s.key) }
+            var previousFighting = Set<String>()
+            for s in armySprites {
+                if s.reorganizing { previousReorg.insert(s.key) }
+                if s.fighting { previousFighting.insert(s.key) }
+            }
+            var nextArrivals: [String: PathMotionState.Arrival] = [:]
+            nextArrivals.reserveCapacity(arriving.count)
             let safeTween = tweenDuration.isFinite ? tweenDuration : 0.3
             let newLength = snap ? 0 : max(0.045, safeTween)
             var nextTraj = [String: [TrajectorySample]]()
@@ -2502,7 +2573,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     } else {
                         // 新起步或改道：从当前视觉位置无缝接轨新路径（零瞬移、零停顿）
                         var startPt = target
-                        if var oldPath = pathMotions[s.key] {
+                        if let tail = arriving[s.key] {
+                            startPt = tail.position
+                        } else if var oldPath = pathMotions[s.key] {
                             oldPath.advance(to: now, simDaysPerSec: simDaysPerSecond)
                             let curVis = oldPath.sample(atDist: oldPath.localDist).pos
                             startPt = curVis
@@ -2527,23 +2600,27 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     from[s.key] = origin; to[s.key] = target
                     continue
                 }
-                if s.reorganizing && !previousReorg.contains(s.key) {
-                    nextTraj[s.key] = [TrajectorySample(t: now, pos: target)]
-                    from[s.key] = target; to[s.key] = target
-                    fading.insert(s.key)
-                    continue
-                }
-                // 若刚才正沿路径滑行而现在停下/开战，把当前路径视觉点作为 Hermite 起点，平稳接住最后一小步！
-                if nextPaths[s.key] == nil, var endedPath = pathMotions[s.key] {
-                    endedPath.advance(to: now, simDaysPerSec: simDaysPerSecond)
-                    let tail = endedPath.arrival(target)
-                    let span = max(0.001, now - evalTNow)
-                    let step = span / Double(tail.count - 1)
-                    nextTraj[s.key] = tail.enumerated().map { i, pos in
-                        TrajectorySample(t: evalTNow + Double(i) * step, pos: pos)
+                let justReformed = s.reorganizing && !previousReorg.contains(s.key)
+                let contact = s.fighting && !previousFighting.contains(s.key)
+                if nextPaths[s.key] == nil && (contact || justReformed || pathMotions[s.key] != nil || arriving[s.key] != nil) {
+                    let oldPath = pathMotions[s.key]
+                    let previousTail = arriving[s.key]
+                    // 从已提交给 GPU 的最后里程接续，不因新一帧到达就先跳过尚未画出的那一步。
+                    let visible: SIMD2<Float>
+                    if let tail = previousTail { visible = tail.position }
+                    else if let oldPath { visible = oldPath.sample(atDist: oldPath.localDist).pos }
+                    else if let ring = trajectories[s.key] { visible = sampleTrajectory(ring, at: evalTNow).pos }
+                    else { visible = target }
+                    if let previousTail, previousTail.target == target {
+                        nextArrivals[s.key] = previousTail
+                    } else {
+                        nextArrivals[s.key] = PathMotionState.Arrival(path: oldPath, visible: visible, target: target,
+                                                                      scale: camera.scale, now: now,
+                                                                      manualStep: simDaysPerSecond <= 0.001)
                     }
-                    from[s.key] = tail[0]
-                    to[s.key] = target
+                    nextTraj[s.key] = [TrajectorySample(t: now, pos: target)]
+                    from[s.key] = visible; to[s.key] = target
+                    if justReformed && previousTail == nil && oldPath == nil && visible == target { fading.insert(s.key) }
                     continue
                 }
                 if var ring = trajectories[s.key], let last = ring.last {
@@ -2593,7 +2670,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 for s in armySprites where !s.key.isEmpty && !keys.contains(s.key) && s.fighting && s.army >= 0 && s.unit != "Merchant" && s.unit != "Port" && gone.count < 12 {
                     var g = s
                     let p: SIMD2<Float>
-                    if var oldPm = pathMotions[s.key] {
+                    if let tail = arriving[s.key] {
+                        p = tail.position
+                    } else if var oldPm = pathMotions[s.key] {
                         oldPm.advance(to: now, simDaysPerSec: simDaysPerSecond)
                         p = oldPm.sample(atDist: oldPm.localDist).pos
                     } else {
@@ -2624,6 +2703,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     stableSeeds.removeValue(forKey: ghost.key)
                 }
             }
+            arriving = snap ? [:] : nextArrivals
             pathMotions = snap ? [:] : nextPaths
             trajectories = nextTraj
             dying = gone
@@ -2718,7 +2798,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             scratchEvalMoving.reserveCapacity(sprites.count)
         }
         for a in sprites {
-            if !a.key.isEmpty, var pm = pathMotions[a.key] {
+            if var tail = arriving[a.key] {
+                let previous = tail.position
+                let interval = max(0.001, min(1.0 / 30, frameNow - tail.lastFrame))
+                tail.advance(to: frameNow, playing: rawRate > 0.001)
+                let point = tail.position
+                let delta = point - previous
+                scratchEvalPos.append(point)
+                scratchEvalVel.append(delta / Float(interval))
+                scratchEvalMoving.append(delta.x * delta.x + delta.y * delta.y > 1e-8)
+                if tail.done { arriving.removeValue(forKey: a.key) }
+                else { arriving[a.key] = tail }
+            } else if !a.key.isEmpty, var pm = pathMotions[a.key] {
                 pm.advance(to: frameNow, simDaysPerSec: simRate)
                 pathMotions[a.key] = pm
                 let sampled = pm.sample(atDist: pm.localDist)

@@ -369,8 +369,36 @@ func testRouteHandoff() {
     let end = SIMD2<Float>(301, 180)
     var p = PathMotionState.joined(hash: 2, visible: start, anchor: anchor, waypoints: [end], speed: 1, now: 0)!
     precondition(p.sample(atDist: 0).pos == start && p.confirmedDist == 300)
-    let tail = p.arrival(end)
-    precondition(tail.first == start && tail.last == end && tail[1].y == 0 && tail[2].x == 301)
+    var tail = PathMotionState.Arrival(path: p, visible: start, target: end, scale: 8, now: 0, manualStep: false)!
+    precondition(tail.position == start)
+    var visited = Set<Int>()
+    for i in 1...120 {
+        let before = tail.position
+        tail.advance(to: Double(i)/120, playing: true)
+        let after = tail.position
+        precondition(after.x >= before.x && after.y >= before.y)
+        precondition(after.y < 0.0001 || abs(after.x - 301) < 0.0001)
+        precondition(hypot(after.x-before.x, after.y-before.y) < 7)
+        visited.insert(after.y == 0 ? 1 : 2)
+    }
+    precondition(tail.done && tail.position == end && visited.count == 2)
+    let knots: [SIMD2<Float>] = [SIMD2(8,0),SIMD2(8,5),SIMD2(13,5),SIMD2(13,10),SIMD2(18,10)]
+    let path = PathMotionState(hash: 12, start: .zero, waypoints: knots, speedPerSimDay: 3, anchor: .zero, now: 1)!
+    var contact = PathMotionState.Arrival(path: path, visible: .zero, target: SIMD2(18,11), scale: 23, now: 1, manualStep: false)!
+    contact.advance(to: 1.12, playing: true)
+    let stop = contact.position
+    contact.advance(to: 20, playing: false)
+    precondition(contact.position == stop && contact.arc == 28 && contact.length == 29)
+    for j in 1...110 {
+        contact.advance(to: 20 + Double(j)/120, playing: true)
+        let pt = contact.position
+        precondition(pt.y == 0 || pt.x == 8 || pt.y == 5 || pt.x == 13 || pt.y == 10 || pt.x == 18)
+    }
+    precondition(contact.position == SIMD2(18,11))
+    var single = PathMotionState.Arrival(path: nil, visible: stop, target: end, scale: 8, now: 1, manualStep: true)!
+    single.advance(to: 1.01, playing: false)
+    precondition(single.position != stop && single.position != end)
+    print("PASS projected contact, complete bends, pause, manual step, no cross-corner shortcuts")
     p.advance(to: 0.01, simDaysPerSec: 0)
     precondition(p.localDist == 0)
     for i in 2...31 {
@@ -407,7 +435,14 @@ func testFlightContinuity() {
     clock.update(live)
     precondition(clock.tracks.count == 18 && clock.tracks.last?.expires == nil)
     clock.update([])
-    precondition(clock.active && clock.tracks.count <= 12)
+    precondition(clock.active && clock.tracks.count == 18)
+    precondition(clock.tracks.allSatisfy { $0.expires != nil })
+    let more = live.map { i -> AirSortieRenderItem in
+        var v = i; v.nation += 23; return v
+    }
+    clock.update(more)
+    precondition(clock.tracks.count == 36 && clock.tracks.filter { $0.expires == nil }.count == 18)
+    clock.update([])
     for i in 1...11 { clock.tick(103 + Double(i) * 0.1, playing: true); clock.update([]) }
     precondition(!clock.active && clock.tracks.isEmpty)
     print("PASS 18 air routes, reorder, duplicates, pause, disappearance, resumption and expiry")

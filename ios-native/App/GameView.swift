@@ -1213,6 +1213,24 @@ private struct GameEntityPanelRouter: View {
     let panel: Panel
     let actions: GamePanelActions
 
+    private func revealArmy(_ index: Int) {
+        guard let army = model.army(index) else { return }
+        controller.selectedArmyId = army.id
+        controller.selectedArmy = index
+        actions.open(.army(index))
+        actions.locateArmy(index)
+    }
+
+    private func revealFleet(_ id: String) {
+        guard let live = model.resolveFleet(id: id, fallback: nil), live.fleet.status != "lost" else { return }
+        controller.selectedFleetId = id
+        controller.selectedFleet = live.index
+        actions.open(.fleet(live.index))
+        if live.fleet.x.isFinite, live.fleet.y.isFinite {
+            controller.fly(x: Double(live.fleet.x), y: Double(live.fleet.y))
+        }
+    }
+
     var body: some View {
         switch panel {
         case .quick(let p, let world):
@@ -1230,21 +1248,8 @@ private struct GameEntityPanelRouter: View {
                 model: model,
                 province: p,
                 openNation: { n in actions.open(.nation(n)) },
-                openArmy: { a in
-                    controller.selectedArmyId = model.army(a)?.id
-                    controller.selectedArmy = a
-                    actions.open(.army(a))
-                    actions.locateArmy(a)
-                },
-                openFleet: { id in
-                    guard let live = model.resolveFleet(id: id, fallback: nil), live.fleet.status != "lost" else { return }
-                    controller.selectedFleetId = id
-                    controller.selectedFleet = live.index
-                    actions.open(.fleet(live.index))
-                    if live.fleet.x.isFinite, live.fleet.y.isFinite {
-                        controller.fly(x: Double(live.fleet.x), y: Double(live.fleet.y))
-                    }
-                },
+                openArmy: revealArmy,
+                openFleet: revealFleet,
                 lower: actions.lowerSheet
             )
             .id("\(model.worldID)/\(p)")
@@ -1253,6 +1258,7 @@ private struct GameEntityPanelRouter: View {
                 model: model,
                 army: a,
                 armyId: controller.selectedArmyId,
+                openCarrier: revealFleet,
                 say: actions.say,
                 locate: { actions.locateArmy(a) },
                 onMarch: { actions.orderMarch(a, false) },
@@ -1268,6 +1274,7 @@ private struct GameEntityPanelRouter: View {
                 model: model,
                 fleet: f,
                 fleetId: controller.selectedFleetId,
+                openPassenger: revealArmy,
                 pickOnMap: { actions.orderFleet(f) },
                 onClose: actions.closePage
             )

@@ -50,7 +50,8 @@ extension NativeEngine {
         let r = run
         let action: ArmyOrders.Action = provinceIndex < 0 ? .halt : .move(province: provinceIndex, retreat: retreat)
         if provinceIndex >= r.world.provinces.length { return (false, "目标不在当前地图的实际海陆网格中。") }
-        switch ArmyOrders.resolve(r, armyId, action) {
+        if provinceIndex < 0 && r.regimes.passages[armyId].loaded.isTruthy { return holdArmy(armyId) }
+        switch ArmyOrders.resolve(r, armyId, action, player: true) {
         case .failure(let e): return (false, e.reason)
         case .success(let value):
             let reason = provinceIndex < 0 ? "在当前位置停止行军，保留这支军队和随身物资。" : "从当前位置前往\(value.name)；途中遇敌、失去通行权或断粮会改变进程。"
@@ -348,7 +349,7 @@ extension NativeEngine {
             guard let a = r.world.armies.asArray.first(where: { $0.id.asString == id }), a.nationId.asString == state,
                   a.troops.asNumber > 0, a.status.asString != "destroyed" else { continue }
             let action = ArmyOrders.Action.move(province: province, retreat: defend)
-            guard case .success = ArmyOrders.resolve(r, id, action) else { continue }
+            guard case .success = ArmyOrders.resolve(r, id, action, player: true) else { continue }
             ArmyOrders.issue(r, id, action, player: true)
             clearArmyWaypoints(id)
             let row = r.armyAutonomy.armies[id]
@@ -388,7 +389,7 @@ extension NativeEngine {
             let trStatus = tr.status.optionalString ?? "arrived"
             if trStatus == "arrived" || trStatus == "halted" {
                 let action = ArmyOrders.Action.move(province: province, retreat: defend)
-                guard case .success = ArmyOrders.resolve(r, id, action) else { continue }
+                guard case .success = ArmyOrders.resolve(r, id, action, player: true) else { continue }
                 ArmyOrders.issue(r, id, action, player: true)
                 clearArmyWaypoints(id)
                 let row = r.armyAutonomy.armies[id]
@@ -541,7 +542,7 @@ extension NativeEngine {
             }
             for cand in ordered.prefix(10) {
                 let action = ArmyOrders.Action.move(province: cand.idx, retreat: defend)
-                guard case .success = ArmyOrders.resolve(r, sel.id, action) else { continue }
+                guard case .success = ArmyOrders.resolve(r, sel.id, action, player: true) else { continue }
                 ArmyOrders.issue(r, sel.id, action, player: true)
                 clearArmyWaypoints(sel.id)
                 let row = r.armyAutonomy.armies[sel.id]
@@ -571,7 +572,9 @@ extension NativeEngine {
         for id in armyIds {
             guard let a = r.world.armies.asArray.first(where: { $0.id.asString == id }), a.nationId.asString == state,
                   a.troops.asNumber > 0, a.status.asString != "destroyed" else { continue }
-            ArmyOrders.issue(r, id, .halt, player: true)
+            if CarrierTransit.inService(r,id) {
+                guard holdArmy(id).ok else { continue }
+            } else if !ArmyOrders.issue(r, id, .halt, player: true) { continue }
             clearArmyWaypoints(id)
             let row = r.armyAutonomy.armies[id]
             if !row.isNull {

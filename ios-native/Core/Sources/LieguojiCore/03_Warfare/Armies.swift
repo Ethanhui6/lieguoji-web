@@ -456,6 +456,7 @@ public enum Armies {
             let troops = a.troops.asNumber
             guard troops > 0,
                   st != "destroyed", st != "fighting",
+                  !CarrierTransit.inService(r,id),
                   !MotionSmoothingV178.protectedFormation(a, manual: manual),
                   r.regimes.mergingInto[id].isNull,
                   r.reorganization.active[id].isNull else { continue }

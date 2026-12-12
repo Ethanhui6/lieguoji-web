@@ -124,6 +124,7 @@ public enum OperationalAI {
 
     /// 只撤销自己创建的后续任务，绝不删除随后由玩家、事件或另一任务接管的指令。
     static func releaseInvalidPortOrders(_ r: JS, soa: WorldSoA, space: [Armies.Located]) {
+        defer { reconcilePassages(r) }
         let orders = r.regimes.campaignOrders
         guard !orders.isNull, orders.objectCount > 0 else { return }
         let tracked = orders.objectEntries.filter { $0.1.capturedHarbour.isTruthy }
@@ -164,6 +165,48 @@ public enum OperationalAI {
                lock.a.safeOptionalInt == UnifiedMilitaryDirector.OrderAuthority.operational.rawValue {
                 UnifiedMilitaryDirector.clearCommitment(r, armyId: aid)
             }
+        }
+    }
+
+    // A manual order can remove the campaign record before this tick.
+    // Revoke only links signed with the obsolete passage identifier.
+    static func validPassage(_ r: JS, _ nation: String, _ aid: String, _ passage: String, _ target: String) -> Bool {
+        let co = r.regimes.campaignOrders[aid]
+        return co.capturedHarbour.isTruthy && co.issuedBy.optionalString == nation
+            && co.targetId.optionalString == target && co.passage.id.optionalString == passage
+            && co.passage.armyId.optionalString == aid && co.passage.targetProvId.optionalString == target
+    }
+
+    /// The player now owns the column. Remove only its signed automatic order,
+    /// never the current travel record, a replacement escort or the unit itself.
+    static func releasePassageOnTakeover(_ r: JS, armyID: String, replacedTravel: Bool = false) {
+        CarrierTransit.takeOver(r, armyID, replacedTravel: replacedTravel)
+        let order = r.regimes.campaignOrders[armyID]
+        guard order.capturedHarbour.isTruthy, order.passage.id.optionalString != nil,
+              order.passage.armyId.optionalString == armyID else { return }
+        r.regimes.campaignOrders.delete(armyID)
+        reconcilePassages(r)
+    }
+
+    private static func reconcilePassages(_ r: JS) {
+        guard (r.regimes.passageSerial.safeOptionalInt ?? 0) > 0 else { return }
+        for (nation, tasks) in r.regimes.taskForces.objectEntries {
+            for tf in tasks.asArray where tf.capturedHarbour.isTruthy {
+                guard let old = tf.passageId.optionalString,
+                      !validPassage(r, nation, tf.fieldString("armyId"), old, tf.fieldString("targetProvId")) else { continue }
+                tf.delete("passageId")
+                tf.delete("armyId")
+                tf.phase = JS(AmphibiousPhase.staging.rawValue)
+                tf.waiting = JS("原航次已终止，等待复查")
+            }
+        }
+        for (nation, queue) in r.regimes.navalEscortRequests.objectEntries {
+            guard let items = queue.optionalArray else { continue }
+            let remaining = items.filter { request in
+                guard request.capturedHarbour.isTruthy, let old = request.passageId.optionalString else { return true }
+                return validPassage(r, nation, request.fieldString("passageArmyId"), old, request.fieldString("targetProvId"))
+            }
+            if remaining.count != items.count { r.regimes.navalEscortRequests[nation] = .array(remaining) }
         }
     }
 
@@ -409,14 +452,14 @@ public enum OperationalAI {
                 guard !manualSet.contains(aid), order.amphibious.isTruthy,
                       let target = order.targetId.optionalString, (order.untilDay.safeOptionalInt ?? -1) >= day,
                       v.army.fieldNumber("troops") > 0, v.army.fieldString("status") != "destroyed" else { continue }
-                if v.travel.fieldString("status") == "moving" || v.province == nil ||
+                if CarrierTransit.inService(r,aid) || v.travel.fieldString("status") == "moving" || v.province == nil ||
                     v.province?.fieldString("id") == target { pending[target] = v }
             }
         }
         myLandArmies.removeAll { v in
             let aid = v.army.fieldString("id")
             let order = orders[aid]
-            return (!order.isNull && (order.untilDay.safeOptionalInt ?? -1) >= day)
+            return CarrierTransit.inService(r,aid) || (!order.isNull && (order.untilDay.safeOptionalInt ?? -1) >= day)
                 || UnifiedMilitaryDirector.isMovingUnderOperationalLock(r, armyId: aid, day: day)
                 || r.reorganization.active[aid].isTruthy
         }
@@ -575,6 +618,10 @@ public enum OperationalAI {
                             here: strong,
                             soa: soa
                         ) {
+                            if heldComp != nil {
+                                recordPassage(r, order: co, army: aid, embark: embarkPort, target: targetPid,
+                                              component: matchedComp, bridge: bridge, sea: sea, soa: soa)
+                            }
                             assignedArmyIds.insert(aid)
                             inUseSea += 1
                             assignedID = aid
@@ -642,7 +689,19 @@ public enum OperationalAI {
                 tf.seaComp = JS(matchedComp)
                 tf.phase = JS(phase.rawValue)
                 if heldComp != nil { tf.capturedHarbour = JS(true) }
-                if let assignedID { tf.armyId = JS(assignedID) }
+                if let assignedID {
+                    tf.armyId = JS(assignedID)
+                    if let passage = r.regimes.campaignOrders[assignedID].passage.id.optionalString {
+                        tf.passageId = JS(passage)
+                        if heldComp != nil, let request = r.regimes.navalEscortRequests[nationId].asArray.first(where: {
+                            $0.capturedHarbour.isTruthy && $0.seaComp.safeOptionalInt == matchedComp &&
+                            $0.targetProvId.optionalString == targetPid && $0.embarkProvId.optionalString == embarkPort.provinceId
+                        }) {
+                            request.passageId = JS(passage)
+                            request.passageArmyId = JS(assignedID)
+                        }
+                    }
+                }
                 if let waiting { tf.waiting = JS(waiting) }
                 tf.requiresAir = JS(wantsAir)
                 tf.createdDay = JS(prevStart)
@@ -676,6 +735,43 @@ public enum OperationalAI {
 
         r.regimes.taskForces[nationId] = tfArray
         r.regimes.airRequests[nationId] = airReqArr
+    }
+
+    /// Bind the accepted crossing to its order, without copying a unit into cargo
+    /// or inventing a carrier. Retrying a live order or restoring a save keeps the ID.
+    static func recordPassage(_ r: JS, order: JS, army: String, embark: Naval.Port, target: String,
+                              component: Int, bridge: ForceBridge, sea: Naval.Sea, soa: WorldSoA) {
+        guard order.passage.isNull, let targetIdx = soa.provIndex[target] else { return }
+        let path = bridge.travel(r.armyPositions.records[army]).nodes
+        let g = bridge.graph
+        guard let last = path.last, g.provinces.indices.contains(last), Int(g.provinces[last]) == targetIdx,
+              let first = path.firstIndex(where: g.isSea), first > 0,
+              g.faces.indices.contains(path[first]), sea.component(Int(g.faces[path[first]])) == component,
+              g.provinces.indices.contains(path[first - 1]) else { return }
+        let pi = Int(g.provinces[path[first - 1]])
+        guard soa.provIds.indices.contains(pi) else { return }
+        let origin = soa.provIds[pi]
+        let seq = max(0, r.regimes.passageSerial.safeOptionalInt ?? 0)
+        guard seq < Int.max else { return }
+        r.regimes.passageSerial = JS(seq + 1)
+        let claim = JS.object()
+        claim.id = JS("passage-\(seq + 1)")
+        claim.armyId = JS(army)
+        claim.createdTick = r.clock.tick.clone()
+        claim.seaComp = JS(component)
+        claim.plannedPortId = JS(embark.id)
+        claim.embarkProvId = JS(origin)
+        claim.targetProvId = JS(target)
+        // Multiple ports can share a province. Never label a particular berth
+        // as used unless the route actually passed through its water cell.
+        let end = path.last(where: g.isSea)
+        for port in sea.ports where port.provinceId == origin || port.provinceId == target {
+            guard let cell = g.cell(id: port.node * 2 + 1) else { continue }
+            if cell == path[first], port.provinceId == origin { claim.embarkPortId = JS(port.id) }
+            if cell == end, port.provinceId == target { claim.targetPortId = JS(port.id) }
+        }
+        order.passage = claim
+        CarrierTransit.register(r,claim,nation:order.fieldString("issuedBy"))
     }
 
     /// 读取指定国家当前活跃联合任务包。

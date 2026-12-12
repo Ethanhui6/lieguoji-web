@@ -265,6 +265,9 @@ public enum Naval {
             if let sc = seaComp, row.seaComp.safeOptionalInt != sc { return false }
             if row.capturedHarbour.isTruthy {
                 guard let pid = row.targetProvId.optionalString, nation != r.regimes.playerNationId.optionalString else { return false }
+                if let claim = row.passageId.optionalString, !OperationalAI.validPassage(r, nation, row.fieldString("passageArmyId"), claim, pid) {
+                    return false
+                }
                 guard let origin = row.embarkProvId.optionalString, let component = row.seaComp.safeOptionalInt,
                       let sea, let bridge = Armies.bridge else { return false }
                 let soa = WorldSoA.shared(for: r)
@@ -1087,6 +1090,7 @@ public enum Naval {
         }
         let dispatchOrder = appNavalGlobal ? orderedForBerths(all, rows: s.fleets) : all
         for fl in dispatchOrder {
+            if CarrierTransit.owns(r,fl) { continue }
             let id = fl.id.asString, nation = fl.nationId.asString, row = s.fleets[id], order = r.portControl.fleets[id]
             let enemy = { (x: String) in atWar(r, nation, x) }, atWarNow = war(nation), actual = actualById[id]
             func note(_ d: String, _ reason: String) { row.decision = JS(d); row.reason = JS(reason) }
@@ -1901,7 +1905,7 @@ public enum Naval {
         for fl in all where fl.status.asString != "lost" && fl.ships.asInt > 0 && fl.crew.asInt > 0 {
             let id = fl.id.asString
             // 玩家下达护航、封锁等战略任务会主动交回航行控制，不能仅查 manualFleets。
-            guard !MotionSmoothingV178.protectedFormation(fl, manual: manual),
+            guard !CarrierTransit.owns(r,fl), !MotionSmoothingV178.protectedFormation(fl, manual: manual),
                   !r.regimes.fleetMeta[id].fieldBool("playerMission"),
                   fl.patrol.asBool,
                   !view.held.contains(fleetKey(id)),

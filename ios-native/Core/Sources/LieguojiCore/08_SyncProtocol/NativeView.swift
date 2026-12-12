@@ -868,6 +868,10 @@ extension NativeEngine {
         let soaProvController: ContiguousArray<Int32>? = stateSoA?.provController
         // v38.1.7/v38.3.7：复用 AuthoritativeWorldKernel 预解的陆海连通补给孤军集合（透传已构建 `space`，O(1) 零重复解析）
         let kernelEncircled: Set<String> = appTechActive ? AuthoritativeWorldKernel.shared(for: r, soa: stateSoA, space: space).supplyReport().encircledArmyIds : []
+        let requests = appTechActive ? regimesObj.passages : JS.null
+        let hasRequests = requests.objectCount > 0
+        var journeys = [GameState.Passage]()
+        var carrierRows = [String: Int]()
         let armyRows = space.map { v -> GameState.Army in
             let a = v.army, id = a.fieldString("id"), nid = a.fieldString("nationId")
             let travelStatus = v.travel.fieldString("status")
@@ -896,6 +900,22 @@ extension NativeEngine {
             let safeSupplies = rawSupply.isFinite ? Int(min(100, max(0, rawSupply.rounded()))) : 100
             let safeMorale = morale.isFinite ? Int(min(100, max(0, morale.rounded()))) : 80
             let autoRow = armyAutoArmies[id]
+            // Project before any cached Army return: waiting, take-over and
+            // reassignment can leave the army and its travel record untouched.
+            if appTechActive {
+                let p = hasRequests ? requests[id] : JS.null
+                if !p.isNull {
+                    if let trip = PassageProjection.current(p, army: id, nation: nid, provinces: pi) {
+                        if trip.stage != "missing", let fid = p.optFieldString("carrierFleetId"), !fid.isEmpty {
+                            carrierRows[fid] = journeys.count
+                        }
+                        journeys.append(trip)
+                    }
+                } else if !autoRow.isNull, !autoRow.lastPassage.isNull,
+                          let trip = PassageProjection.previous(autoRow, army: id) {
+                    journeys.append(trip)
+                }
+            }
             let orderDec = autoRow.isNull ? "" : (autoRow.optFieldString("decision") ?? "")
             let needAutoReason = !moving && !slim && !autoRow.isNull && (travelStatus == "blocked" || orderDec == "no-route" || orderDec == "guarding")
             let autoReason = needAutoReason ? (autoRow.optFieldString("reason") ?? "") : ""
@@ -1452,6 +1472,14 @@ extension NativeEngine {
                     }
                 }
                 fleetRows.append(flRow)
+                if !carrierRows.isEmpty, let index = carrierRows[id],
+                   fl.optFieldString("passageArmyId") == journeys[index].armyId,
+                   fl.optFieldString("passageId") == journeys[index].id,
+                   requests[journeys[index].armyId].optFieldString("nation") == fnid,
+                   CarrierTransit.owns(r, fl) {
+                    journeys[index].fleetId = id
+                    journeys[index].capacity = CarrierTransit.capacity(fl)
+                }
             }
         }
         Profile.since("s.fleets", tFleets)
@@ -1666,6 +1694,7 @@ extension NativeEngine {
         }
         var out = GameState(day: w.day.asInt, date: date, owners: owners, labels: labelBoxes, nations: nationRows, armies: armyRows, wars: wars, sieges: sieges, events: events)
         out.fleets = fleetRows; out.yards = yards; out.ports = ports; out.forts = forts; out.holy = holy
+        if !journeys.isEmpty { out.passages = journeys }
         out.wonders = wonderProvs
         out.ruins = ruinProvs
         // 汇总当前持续中的天时与灾异州郡（暴雪/大旱/洪涝/瘟疫/丰年），供地图 GPU 着色与天气粒子实时呈现
@@ -1820,5 +1849,51 @@ struct RouteGeometryCache {
             records[key] = nil
         }
         return (h, speed, finalPts)
+    }
+}
+
+/// Only actual bindings go into the port index. A planned province or route
+/// cell is not evidence that a particular berth was assigned.
+private enum PassageProjection {
+    private static func field(_ value: JS, _ name: String) -> String? {
+        guard let text = value.optFieldString(name), !text.isEmpty else { return nil }
+        return text
+    }
+
+    private static func entries(_ raw: JS) -> [GameState.Passage.Entry] {
+        (raw.optionalArray ?? []).suffix(8).compactMap { item in
+            guard let stage = field(item, "stage") else { return nil }
+            return GameState.Passage.Entry(stage: stage, reason: field(item, "reason"))
+        }
+    }
+
+    static func current(_ p: JS, army: String, nation: String, provinces: [String: Int]) -> GameState.Passage? {
+        guard !army.isEmpty, !nation.isEmpty, field(p, "armyId") == army, field(p, "nation") == nation,
+              let id = field(p, "id"), let stage = field(p, "stage"), stage != "closed" else { return nil }
+        var history = entries(p.history)
+        if p.createdTick.safeOptionalInt != nil && history.first?.stage != "requested" {
+            history.insert(.init(stage: "requested", reason: nil), at: 0)
+        }
+        var trip = GameState.Passage(id: id, armyId: army, stage: stage, reason: field(p, "reason"), history: history)
+        trip.originPortId = field(p, "originPort")
+        trip.destinationPortId = field(p, "landedPortId") ?? field(p, "destinationPort")
+        trip.originProvince = field(p, "embarkProvId").flatMap { provinces[$0] }
+        if !p.returning.isTruthy {
+            trip.plannedProvince = field(p, "targetProvId").flatMap { provinces[$0] }
+        }
+        trip.loaded = p.loaded.isTruthy
+        return trip
+    }
+
+    static func previous(_ row: JS, army: String) -> GameState.Passage? {
+        let history = entries(row.lastPassage)
+        guard !army.isEmpty, let last = history.last, last.stage == "closed" else { return nil }
+        var trip = GameState.Passage(id: field(row, "lastPassageId"), armyId: army,
+                                     stage: last.stage, reason: last.reason, history: history)
+        if trip.id != nil {
+            trip.originPortId = field(row, "lastPassageOrigin")
+            trip.destinationPortId = field(row, "lastPassageDestination")
+        }
+        return trip
     }
 }

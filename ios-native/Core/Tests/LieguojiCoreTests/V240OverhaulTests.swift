@@ -186,6 +186,107 @@ final class V240OverhaulTests: XCTestCase {
         XCTAssertNil(legacy.id)
     }
 
+    func testCarrierHasOnePassengerFormationAndAThousandSeatsPerShip() throws {
+        defer { cleanup() }
+        let (e,aid)=try passageWorld()
+        let r=e.run
+        let order=r.regimes.campaignOrders[aid]
+        let id=try XCTUnwrap(order.passage.id.optionalString)
+        let p=r.regimes.passages[aid]
+        XCTAssertEqual(p.id.optionalString,id)
+        XCTAssertEqual(p.armyId.optionalString,aid)
+        XCTAssertFalse(p.loaded.isTruthy)
+        let boat=JS.object()
+        boat.status=JS("anchored")
+        boat.ships=JS(4)
+        boat.crew=JS(100)
+        XCTAssertEqual(CarrierTransit.capacity(boat),4000)
+        boat.ships=JS(3)
+        XCTAssertLessThan(CarrierTransit.capacity(boat),3600)
+        boat.status=JS("lost")
+        XCTAssertEqual(CarrierTransit.capacity(boat),0)
+        let data=e.save()
+        let reloaded=try NativeEngine(world:data)
+        reloaded.enableAppRules()
+        let restored=reloaded.run
+        XCTAssertEqual(restored.regimes.passages[aid].id.optionalString,id)
+        let before=restored.world.armies.asArray.first { $0.id.optionalString == aid }?.troops.asInt
+        XCTAssertTrue(reloaded.holdArmy(aid).ok)
+        XCTAssertTrue(restored.regimes.passages[aid].isNull)
+        XCTAssertTrue(restored.regimes.campaignOrders[aid].isNull)
+        XCTAssertFalse(Naval.activeEscortRequests(restored,nation:"n-1").contains { $0.passageId.optionalString == id })
+        XCTAssertEqual(before,restored.world.armies.asArray.first { $0.id.optionalString == aid }?.troops.asInt)
+    }
+
+    func testPortReservationDoesNotCancelOrdinaryCoastalWaypoint() throws {
+        defer { cleanup() }
+        let (e,_)=try passageWorld()
+        let r=e.run
+        let bridge=try XCTUnwrap(Armies.bridge)
+        let sea=try XCTUnwrap(Naval.sea)
+        let g=bridge.graph
+        let port=try XCTUnwrap(sea.ports.first {
+            $0.provinceId == "p-80" && PortSlotSystem.slots(for:$0.id,bridge:bridge,sea:sea).count>1
+        })
+        let slots=PortSlotSystem.slots(for:port.id,bridge:bridge,sea:sea)
+        let ship=try XCTUnwrap(Naval.fleets(r).first { $0.nationId.optionalString=="n-1" })
+        let other=try XCTUnwrap(Naval.fleets(r).first { $0.id.optionalString != ship.id.optionalString })
+        let id=ship.fieldString("id")
+        let start=slots[0],end=slots[1]
+        let edge=try XCTUnwrap(g.path(from:start.cell,to:end.cell,allowSea:true,canEnterProvince:{ _ in false }))
+        let travel=JS.object()
+        travel.armyId=JS(id)
+        travel.version=JS(1)
+        bridge.write(ArmyTravel(origin:start.point,nodes:edge.nodes),to:travel)
+        r.fleetPositions.records[id]=travel
+        let row=JS.object()
+        row.assignedCell=JS(end.cell)
+        row.activeGoalKind=JS("coastal_strike")
+        r.navalAutonomy.fleets[id]=row
+        ship.patrol=JS(true)
+        let here=Naval.Present(fleet:ship,point:start.point,cell:start.cell,face:Int(g.faces[start.cell]))
+        let passing=Naval.Present(fleet:other,point:end.point,cell:end.cell,face:Int(g.faces[end.cell]))
+        let view=Naval.Presence(fleets:[here,passing],held:[],cells:[:])
+        func locks()->Set<String> {
+            Naval.prepareBerths(r,view:view,bridge:bridge,sea:sea,byID:[port.id:port],manual:[],
+                                 soa:WorldSoA.shared(for:r),now:r.clock.tick.asNumber).invalid
+        }
+        XCTAssertFalse(locks().contains(id))
+        XCTAssertEqual(row.assignedCell.safeOptionalInt,end.cell)
+        row.assignedPortId=JS(port.id)
+        XCTAssertTrue(locks().contains(id))
+        XCTAssertTrue(row.assignedCell.isNull)
+    }
+
+    private func passageWorld() throws -> (NativeEngine,String) {
+        let inputs=try loadInputsAndAtlas()
+        let sc=try XCTUnwrap(HistoricalScenarios.scenario(id:"jiawu_1894"))
+        var options=NativeCreation.Options(seed:"audit372-jiawu_1894",template:"continents",count:sc.nations.count,
+                                          cityCount:sc.provinceCount,relations:"historical",naming:"historical-names",cultures:[])
+        options.historicalScenario=sc
+        options.historicalRoute="historical"
+        let e=try NativeEngine(created:NativeCreation.generate(options,inputs:inputs,worldId:"audit-jiawu_1894",runId:"run-jiawu_1894"))
+        e.enableAppRules()
+        let r=e.run,n="n-1",pid="p-1"
+        let pc=r.portControl.ports[pid]
+        let owner=try XCTUnwrap(pc.landOwnerId.optionalString)
+        XCTAssertTrue(Naval.portAttack(pc,n,1,6,{ $0==owner }))
+        Naval.revise(r)
+        let plan=JS.object()
+        plan.posture=JS("focused_breakthrough")
+        plan.primaryTargets=JS.array()
+        if r.regimes.strategicPlans.isNull { r.regimes.strategicPlans=JS.object() }
+        r.regimes.strategicPlans[n]=plan
+        if r.regimes.taskForces.isNull { r.regimes.taskForces=JS.object() }
+        let old=JS.object()
+        old.createdDay=JS(r.world.day.asInt-7)
+        old.targetProvId=JS(pid)
+        r.regimes.taskForces[n] = .array([old])
+        OperationalAI.dailyTick(r,soa:WorldSoA.shared(for:r),space:Armies.space(r),forceNation:n)
+        let order=try XCTUnwrap(r.regimes.campaignOrders.objectEntries.first { $0.1.capturedHarbour.isTruthy && $0.1.targetId.optionalString==pid })
+        return (e,order.0)
+    }
+
     func testCapturedHarbourSchedulesOnceAndDropsLostTarget() throws {
         defer { cleanup() }
         let inputs = try loadInputsAndAtlas()

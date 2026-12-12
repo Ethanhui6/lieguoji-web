@@ -223,6 +223,14 @@ public enum ArmyOrders {
     static func resolve(_ r: JS, _ id: String, _ action: Action, player: Bool = false, space: [Armies.Located]? = nil, here: Armies.Located? = nil, soa: WorldSoA? = nil, presentAtIdx: [[JS]]? = nil) -> Result<(travel: JS, name: String), Refused> {
         // 先 reason() 检查、紧接着 issue() 下达同一道军令时，第二次直接用第一次的寻路结果（只给紧随其后的一次调用用）。
         let memo = lastResolve; lastResolve = nil
+        if CarrierTransit.inService(r,id) {
+            if !player { return .failure(Refused(reason: "军团正在接驳，保留原航次。")) }
+            let passage = r.regimes.passages[id]
+            if case .move = action, passage.loaded.isTruthy || passage.stage.optionalString == "landing" ||
+                (passage.stage.optionalString == "boarding" && Armies.bridge.map { $0.graph.isSea($0.graph.location($0.travel(r.armyPositions.records[id])).cell) } == true) {
+                return .failure(Refused(reason: "军团已登船，请指挥承运舰队靠岸后再行军。"))
+            }
+        }
         if let memo, memo.weakRun.ref === r, memo.id == id, memo.action == action, memo.revision == r.armyPositions.revision.asNumber, memo.tick == r.clock.tick.asNumber { return memo.value }
         return Profile.measure("o.resolve") { resolve0(r, id, action, player: player, space: space, here: here, soa: soa, presentAtIdx: presentAtIdx) }
     }
@@ -393,6 +401,25 @@ public enum ArmyOrders {
         embarkPortCache?.byNation[cacheKey] = entry
         return entry
     }
+    /// A port in the same geographic component can still be unreachable
+    /// because borders are closed. The key invalidates only a short wait.
+    private static func isolatedAccess(_ r: JS, nation: String, cell: Int, graph: TravelGraph,
+                                       geo: Geography, soa: WorldSoA) -> String? {
+        guard UnitKinds.enabled, Naval.sea?.ports.isEmpty == false,
+              geo.cellFeature.indices.contains(cell), !graph.isSea(cell) else { return nil }
+        let feature = geo.cellFeature[cell]
+        let embark = cachedEmbarkPorts(r, nation: nation, landFeature: feature, geo: geo, graph: graph)
+        let access = cachedTraverseTable(r, nation: nation, anchor: nation, retreat: false, soa: soa)
+        return "\(nation)/\(feature)/\(access.hash)/\(embark.hash)"
+    }
+
+    private static func clearHomeReview(_ row: JS) {
+        if row.optFieldNumber("homeReviewAt") != nil {
+            row.delete("homeReviewAt")
+            row.delete("homeReviewKey")
+        }
+    }
+
     static func resolve0(_ r: JS, _ id: String, _ action: Action, player: Bool = false, space preSpace: [Armies.Located]? = nil, here preHere: Armies.Located? = nil, soa: WorldSoA? = nil, presentAtIdx: [[JS]]? = nil) -> Result<(travel: JS, name: String), Refused> {
         guard let bridge = Armies.bridge else { return .failure(Refused(reason: "地图路网尚未就绪。")) }
         let g = bridge.graph, space = preSpace ?? Armies.space(r)
@@ -646,6 +673,7 @@ public enum ArmyOrders {
     }
     static func cancelHomeWait(_ r: JS, _ id: String) {
         let row = r.armyAutonomy.armies[id]
+        clearHomeReview(row)
         if row.optFieldNumber("homeBlockedAt") != nil {
             row.delete("homeBlockedAt")
             row.delete("homeBlockedProvince")
@@ -661,6 +689,7 @@ public enum ArmyOrders {
     static func takeover(_ r: JS, _ id: String) {
         cancelHomeWait(r, id)
         MarchProgress.forgetOrders(r.armyAutonomy.armies[id])
+        OperationalAI.releasePassageOnTakeover(r, armyID: id, replacedTravel: true)
         if !r.regimes.watchdog.units.isNull { r.regimes.watchdog.units.delete("a:" + id) }
         MotionSmoothingV178.cancelConvergence(r, donorId: id)
         UnifiedMilitaryDirector.clearCommitment(r, armyId: id)
@@ -1374,6 +1403,7 @@ public enum ArmyOrders {
             }
         }
         dispatch: for id in ids {
+            if CarrierTransit.inService(r,id) { continue }
             guard let a = armyById[id] else { continue }
             let row = state.armies[id], nation = a.fieldString("nationId")
             let nationIdx = soaNationIdx[nation] ?? -1
@@ -1381,6 +1411,7 @@ public enum ArmyOrders {
             let iq = tacticalIQ(nation)
             let nationRetry = iq?.retryTicks ?? retry
             func note(_ d: String, _ reason: String, clear: Bool = false) {
+                clearHomeReview(row)
                 if d != "no-route" && row.optFieldNumber("homeBlockedAt") != nil {
                     row.delete("homeBlockedAt")
                     row.delete("homeBlockedProvince")
@@ -1607,6 +1638,66 @@ public enum ArmyOrders {
                     row.nextTick = JS(tick + nationRetry)
                 }
                 continue
+            }
+            // Only a previously failed, idle home army enters this review. The small
+            // signal check uses the same permits as resolve0 and never issues a command.
+            func homeReview() -> (key: String, relief: [Int], landings: [Int])? {
+                guard originalTargets, !en.isEmpty, nationIdx >= 0, aStatus == "idle", !ongoing,
+                      hereProvIdx >= 0, hereProvIdx < pCount, Int(soaProvCtrl[hereProvIdx]) == nationIdx,
+                      r.regimes.campaignOrders[id].isNull, r.regimes.manualOrders[id].isNull,
+                      ["arrived", "halted"].contains(here.travel.fieldString("status")),
+                      let access = isolatedAccess(r, nation: nation, cell: here.cell, graph: g, geo: geo, soa: batchSoA)
+                else { return nil }
+                let feature = geo.cellFeature[here.cell]
+                func local(_ q: Int) -> Bool {
+                    guard q >= 0, q < pCount, Int(soaProvCtrl[q]) == nationIdx,
+                          let c = g.targetCell(province: q), geo.cellFeature.indices.contains(c) else { return false }
+                    return geo.cellFeature[c] == feature
+                }
+                // Relief only for an actual shortfall. Count each inbound formation once.
+                var need = [Int]()
+                for q in threats[nation] ?? [] where local(q) {
+                    var defenders = headingOf[nation]?[soaProvIds[q]] ?? 0
+                    var attackers = 0.0
+                    for unit in presentAtIdx[q] where unit.fieldString("status") != "retreating" {
+                        let side = unit.fieldString("nationId")
+                        if side == nation { defenders += unit.fieldNumber("troops") }
+                        else if enemySet.contains(side) { attackers += unit.fieldNumber("troops") }
+                    }
+                    if attackers > defenders { need.append(q) }
+                }
+                need.sort {
+                    let x = urgentSieges.contains($0), y = urgentSieges.contains($1)
+                    return x == y ? $0 < $1 : x
+                }
+                // An accepted voyage with troops still at sea, not just a proposed landing.
+                var meet = Set<Int>()
+                for (other, destination) in inbound {
+                    guard let q = provinceAt[destination], local(q), geo.coasts.contains(q),
+                          let v = spaceById[other], v.army.fieldString("nationId") == nation,
+                          geo.cellFeature.indices.contains(v.cell), g.isSea(v.cell),
+                          !presentAtIdx[q].contains(where: { $0.fieldString("nationId") == nation && $0.fieldString("status") != "retreating" })
+                    else { continue }
+                    meet.insert(q)
+                }
+                let landings = meet.sorted()
+                let localDuty = duty.flatMap { local($0.province) ? encodeDuty($0) : nil } ?? ""
+                let front = need.map { (urgentSieges.contains($0) ? "!" : "") + String($0) }.joined(separator: ",")
+                let disembark = landings.map { String($0) }.joined(separator: ",")
+                let key = [access, soaProvIds[hereProvIdx], enemySet.sorted().joined(separator: ","),
+                           localDuty, front, disembark].joined(separator: "|")
+                return (key, need, landings)
+            }
+            if let until = row.homeReviewAt.safeOptionalInt {
+                if row.fieldString("decision") == "no-route", until > tick, until - tick <= 8 * 120,
+                   let live = homeReview(), row.optFieldString("homeReviewKey") == live.key {
+                    if tick >= row.nextTick.asInt { row.nextTick = JS(min(until, tick + 120)) }
+                    continue
+                }
+                // A new local task, route, permit, war or location invalidates the wait
+                // even if this unit is selected before its ordinary polling deadline.
+                clearHomeReview(row)
+                if row.fieldString("decision") == "no-route" { row.nextTick = JS(tick) }
             }
             if tick < row.nextTick.asInt && !urgentRelief { continue }
             let targetEnemy: String? = targetIdx.flatMap { tIdx in
@@ -2135,6 +2226,46 @@ public enum ArmyOrders {
                           let start = row.homeBlockedAt.safeOptionalInt, start >= 0, start <= tick else { return nil }
                     return start
                 }()
+                // Do the actual command preflight only on entering or renewing
+                // a wait. A land component by itself says nothing about access.
+                func hasLocalEmbarkation() -> Bool {
+                    let feature = geo.cellFeature[here.cell]
+                    let choices = cachedEmbarkPorts(r, nation:nation, landFeature:feature, geo:geo, graph:g).ports
+                    for q in choices.sorted() {
+                        guard let c = g.targetCell(province:q), geo.cellFeature.indices.contains(c),
+                              geo.cellFeature[c] == feature else { continue }
+                        if q == hereProvIdx || checkPost(q) == nil { return true }
+                    }
+                    return false
+                }
+                if tracksHomeWait, !attack.isEmpty, why == invalidEmbarkReason || !refusedEmbarkPosts.isEmpty,
+                   let review = homeReview(), !hasLocalEmbarkation() {
+                    // A shared feature is only a shortlist. Every move still passes the
+                    // ordinary route checker and the tactical commitment gate.
+                    let candidates = review.relief + review.landings.filter { !review.relief.contains($0) }
+                    for q in candidates.prefix(4) where q != hereProvIdx && checkPost(q) == nil {
+                        guard issue(r, id, .move(province: q, retreat: false), space: space, here: here,
+                                    soa: batchSoA, presentAtIdx: presentAtIdx) else {
+                            row.nextTick = JS(tick + nationRetry)
+                            continue dispatch
+                        }
+                        row.targetId = JS(soaProvIds[q]); row.campaignId = .null; row.issuedTick = JS(tick)
+                        row.pledge = .null; row.pledgeTick = .null
+                        let job = review.relief.contains(q) ? "驰援守军不足的本地防区" : "前往沿岸接应正在返航的友军"
+                        note("supporting", "原渡海路线受阻，\(job)。")
+                        continue dispatch
+                    }
+                    // This is still a failed route. Never book a fictional garrison,
+                    // clear a real journey, or turn a failed crossing into an arrival.
+                    let days = 6 + Int(CreationForces.fnv(id) % 3)
+                    row.homeBlockedAt = JS(homeWaitStart ?? tick)
+                    row.homeBlockedProvince = JS(soaProvIds[hereProvIdx])
+                    note("no-route", invalidEmbarkReason + " 当前无法经本地港口出海，就地待援，\(days) 日内复核。", clear: true)
+                    row.homeReviewKey = JS(review.key)
+                    row.homeReviewAt = JS(tick + days * 120)
+                    row.nextTick = JS(tick + 120)
+                    continue
+                }
                 // v17.4.0 战时后方闲置军团 15 日强制轮换上前线（#083）：防止军团在安全后方无限挂机不动
                 if originalTargets && !en.isEmpty && !ongoing {
                     let since = homeWaitStart ?? row.issuedTick.safeOptionalInt ?? tick

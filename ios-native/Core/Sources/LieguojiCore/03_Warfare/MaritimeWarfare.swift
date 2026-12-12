@@ -366,8 +366,14 @@ public enum MaritimeWarfare {
             let loc = g.location(tr)
             if g.provinces.indices.contains(loc.cell) && g.provinces[loc.cell] < 0 {
                 count += 1
-            } else if tr.status == .moving, tr.nodes.contains(where: { g.provinces.indices.contains($0) && g.provinces[$0] < 0 }) {
-                count += 1
+            } else if tr.status == .moving {
+                // A column has released its last sea passage as soon as it
+                // crosses the shore gate. Future passages still reserve a place.
+                let start = appMode ? min(tr.nodes.count - 1, max(0, tr.leg)) : 0
+                let tail = start + (appMode && tr.crossed ? 1 : 0)
+                if tr.nodes.dropFirst(tail).contains(where: { g.provinces.indices.contains($0) && g.provinces[$0] < 0 }) {
+                    count += 1
+                }
             }
         }
         return count
@@ -688,6 +694,12 @@ public enum MaritimeWarfare {
             }
 
             if atSea {
+                // The carrier already participates in ship combat. Do not also
+                // resolve a second virtual convoy at the same location.
+                if r.regimes.passages[aid].loaded.isTruthy {
+                    wasAtSeaObj[aid] = JS(true)
+                    continue
+                }
                 let loc = g.location(bridge.travel(v.travel))
                 let ax = loc.point.x, ay = loc.point.y
                 wasAtSeaObj[aid] = JS(true)

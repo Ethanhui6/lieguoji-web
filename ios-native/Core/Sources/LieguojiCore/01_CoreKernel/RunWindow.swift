@@ -718,7 +718,10 @@ public enum RunWindow {
                     if m.kind == .army { Armies.spaceCache[m.id] = (t, g.location(m.travel).cell) }
                 }
             }
-            if wroteAnyTravel { noteTravelRecordMutation() }
+            if wroteAnyTravel {
+                noteTravelRecordMutation()
+                CarrierTransit.project(r,bridge)
+            }
         }
         if !out.contacts.isEmpty || r.forceContacts.pairs.length != 0 {
             r.forceContacts.pairs = .array(out.contacts.map(ForceBridge.json))
@@ -814,6 +817,7 @@ public enum RunWindow {
         let F = Daily.frameTicks(r), start = r.clock.tick.asInt, end = start + ticks, untilDay = (r.world.day.asInt + 1) * 120
         var now = Double(F.map { start / $0 * $0 } ?? start), volleys = [Salvo](), events = 0, stalled = 0
         if ticks < 1 || end > untilDay { return ([], false) }
+        if F == nil || start % (F ?? 1) == 0 { CarrierTransit.review(r) }
         var tick = start + 1
         while tick <= end {
             // v20.0.0：当 frameLoop.ticks > 1 时，非帧界且非日界且非终点的中间 tick 仅重复覆盖 gameTime/lastTick，
@@ -901,6 +905,7 @@ public enum RunWindow {
                 for id in expired { r.maritime.retreating.delete(id) }
             }
             r.clock.tick = JS.num(Double(tick)); r.forceClock.now = JS.num(Double(tick))
+            if boundary { CarrierTransit.review(r) }
             Profile.measure("w.afterTick") { afterTick?(r, tick == untilDay, boundary) }
             if !boundary { tick += 1; continue }
             // v24.0.0：App 规则下若已到达日界（tick == untilDay），紧接着进入 Daily.settle -> finishForces，跳过此处冗余的整帧重算！

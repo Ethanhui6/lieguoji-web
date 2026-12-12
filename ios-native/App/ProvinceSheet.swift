@@ -175,6 +175,9 @@ struct ProvinceSheet: View {
                             HarbourTrafficView(port: port, traffic: traffic, state: state, map: map) { id in
                                 revealFleet(id, world: world, port: port)
                             }
+                            if let id = port.id, !id.isEmpty, traffic.day == state.day {
+                                PassageLedger(model: model, scope: .port(id), openArmy: openArmy, openFleet: openFleet)
+                            }
                         }
                         if tab != .military, let info {
                             provinceKpiGrid(info: info, armiesCount: armies.count, siege: siege)

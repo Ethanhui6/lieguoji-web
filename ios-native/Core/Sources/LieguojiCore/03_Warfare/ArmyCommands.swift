@@ -13,6 +13,7 @@ extension NativeEngine {
         let r = run
         if on {
             MotionSmoothingV178.cancelConvergence(r, donorId: id)
+            OperationalAI.releasePassageOnTakeover(r, armyID: id)
             if !isManual(id) { r.voyages.manualArmies.push(JS(id)) }
         }
         else {
@@ -69,7 +70,9 @@ extension NativeEngine {
     /// 驻守: stop where it stands and stay (the AI no longer moves it).
     public func holdArmy(_ id: String) -> (ok: Bool, reason: String) {
         guard let a = liveArmy(id) else { return (false, "这支军队不存在或已覆灭。") }
-        if run.armyPositions.records[id].status.asString == "moving" { _ = order(armyId: id, provinceIndex: -1) }
+        if !CarrierTransit.inService(run,id) && run.armyPositions.records[id].status.asString == "moving" {
+            _ = order(armyId: id, provinceIndex: -1)
+        }
         clearArmyWaypoints(id)
         setManual(id, true)
         return (true, "\(a.name.asString)就地驻守。")
@@ -87,6 +90,7 @@ extension NativeEngine {
     /// 补充兵员: refill to full strength from the treasury (half a coin a soldier) and the home
     /// province's people.
     public func reinforceArmy(_ id: String) -> (ok: Bool, reason: String) {
+        guard !CarrierTransit.inService(run,id) else { return (false, "接驳期间保留原编制，请先靠岸或取消候船。") }
         let r = run
         guard let a = liveArmy(id) else { return (false, "这支军队不存在或已覆灭。") }
         guard a.status.asString != "fighting" else { return (false, "交战中无法补员。") }
@@ -111,6 +115,7 @@ extension NativeEngine {
 
     /// 分兵: half the troops form a new army at the same spot, with the same arm, orders and records.
     public func splitArmy(_ id: String) -> (ok: Bool, reason: String) {
+        guard !CarrierTransit.inService(run,id) else { return (false, "接驳期间保留原编制，请先靠岸或取消候船。") }
         let r = run, t = r.tactics
         guard let a = liveArmy(id) else { return (false, "这支军队不存在或已覆灭。") }
         guard a.status.asString != "fighting", r.reorganization.active[id].isNull else { return (false, "交战或整编中无法分兵。") }
@@ -142,6 +147,7 @@ extension NativeEngine {
 
     /// 合兵（v17.8.0 #210–#212）：若两支友军已物理接触则直接并编；若相隔较远则发起真实行军靠拢，接触瞬间平滑合编，彻底告别上帝视角瞬移吸合！
     public func mergeArmy(_ id: String, into target: String) -> (ok: Bool, reason: String) {
+        guard !CarrierTransit.inService(run,id) && !CarrierTransit.inService(run,target) else { return (false, "接驳期间保留原编制，请先靠岸或取消候船。") }
         let r = run
         guard id != target, let a = liveArmy(id), let b = liveArmy(target), a.nationId.asString == b.nationId.asString else { return (false, "只能并入本国的另一支军队。") }
         guard a.status.asString != "fighting", b.status.asString != "fighting" else { return (false, "交战中无法合兵。") }
@@ -178,6 +184,7 @@ extension NativeEngine {
 
     /// 解散: the soldiers go home (to the home province's people); the army is removed.
     public func disbandArmy(_ id: String) -> (ok: Bool, reason: String) {
+        guard !CarrierTransit.inService(run,id) else { return (false, "接驳期间保留原编制，请先靠岸或取消候船。") }
         let r = run
         guard let a = liveArmy(id) else { return (false, "这支军队不存在或已覆灭。") }
         guard a.status.asString != "fighting" else { return (false, "交战中无法解散。") }
@@ -198,6 +205,7 @@ extension NativeEngine {
             if !r.voyages.manualFleets.asArray.contains(where: { $0.asString == id }) { r.voyages.manualFleets.push(JS(id)) }
         } else {
             r.voyages.manualFleets = .array(r.voyages.manualFleets.asArray.filter { $0.asString != id })
+            if CarrierTransit.owns(r,fl) { r.regimes.fleetMeta[id].delete("playerMission") }
             fl.patrol = JS(true)
             if !r.navalAutonomy.isNull { let row = r.navalAutonomy.fleets[id]; if !row.isNull { row.nextTick = JS(0) } }
         }
@@ -209,6 +217,7 @@ extension NativeEngine {
     public func setFleetMission(_ id: String, mission raw: String) -> (ok: Bool, reason: String) {
         let r = run
         guard let fl = Naval.fleets(r).first(where: { $0.id.asString == id && $0.status.asString != "lost" }) else { return (false, "这支舰队不存在或已沉没。") }
+        guard !CarrierTransit.owns(r,fl) else { return (false, "本队正在接驳军团，请先完成本次靠岸。可接管航向或在海上停航。") }
         guard let m = MaritimeWarfare.FleetMission(rawValue: raw) else { return (false, "未知的水师战略指令。") }
         _ = MaritimeWarfare.fleetMeta(r, fleet: fl)
         if !r.regimes.isNull {
@@ -230,6 +239,7 @@ extension NativeEngine {
         guard let fl = Naval.fleets(r).first(where: { $0.id.asString == id && $0.status.asString != "lost" }) else {
             return (false, "这支舰队不存在或已沉没。")
         }
+        guard !CarrierTransit.owns(r,fl) else { return (false, "本队正在接驳军团，请先完成本次靠岸。可接管航向或在海上停航。") }
         let nation = fl.nationId.asString
         let view = Naval.presence(r)
         guard let actual = view.fleets.first(where: { $0.fleet.id.asString == id }) else {
@@ -288,16 +298,17 @@ extension NativeEngine {
         let nid = nations[nationIndex].id.asString
         let myFleets = Naval.fleets(r).filter { $0.nationId.asString == nid && $0.status.asString != "lost" && $0.ships.asInt > 0 }
         guard !myFleets.isEmpty else { return (false, "该国当前尚无现役水师舰队。") }
-        for fl in myFleets {
-            _ = setFleetMission(fl.id.asString, mission: m.rawValue)
-        }
-        return (true, "\(nations[nationIndex].name.asString)全水师（共 \(myFleets.count) 支舰队）已统一奉行「\(m.label)」。")
+        let sent = myFleets.filter { setFleetMission($0.id.asString, mission: m.rawValue).ok }.count
+        guard sent > 0 else { return (false, "现役舰队均在接驳，保留原航次。") }
+        let kept = sent < myFleets.count ? "另有 \(myFleets.count - sent) 支继续接驳。" : ""
+        return (true, "\(nations[nationIndex].name.asString)共 \(sent) 支舰队奉行「\(m.label)」。\(kept)")
     }
 
     /// 三舰种编制重编（格式 "主力,轻舰,炮舰"，总艘数 1…12，同步更新水兵、船体与海粮）。
     public func setFleetComposition(_ id: String, spec: String) -> (ok: Bool, reason: String) {
         let r = run
         guard let fl = Naval.fleets(r).first(where: { $0.id.asString == id && $0.status.asString != "lost" }) else { return (false, "这支舰队不存在或已沉没。") }
+        guard !CarrierTransit.owns(r,fl) else { return (false, "本队正在接驳军团，请先完成本次靠岸。可接管航向或在海上停航。") }
         let parts = spec.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
         guard parts.count == 3 else { return (false, "舰种编制参数无效。") }
         let h = max(0, parts[0]), l = max(0, parts[1]), g = max(0, parts[2])
@@ -322,6 +333,7 @@ extension NativeEngine {
     public func refitFleetNow(_ id: String) -> (ok: Bool, reason: String) {
         let r = run
         guard let fl = Naval.fleets(r).first(where: { $0.id.asString == id && $0.status.asString != "lost" }) else { return (false, "这支舰队不存在或已沉没。") }
+        guard !CarrierTransit.owns(r,fl) else { return (false, "本队正在接驳军团，请先完成本次靠岸。可接管航向或在海上停航。") }
         let nation = fl.nationId.asString
         let ships = max(1, fl.ships.asInt)
         let maxHull = Double(ships) * 100.0

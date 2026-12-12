@@ -185,7 +185,9 @@ extension Naval {
                     valid = valid && PortSlotSystem.slots(for: placed, bridge: bridge, sea: sea).contains(where: { $0.cell == cell })
                 }
                 if v.cell != cell {
-                    valid = valid && travel.status == .moving && travel.nodes.last == cell && cells.insert(cell).inserted
+                    valid = valid && travel.status == .moving && travel.nodes.last == cell
+                    // A coastal waypoint has no port reservation. Passing ships do not evict its owner.
+                    if valid, placed != nil { valid = cells.insert(cell).inserted }
                 }
             }
             guard !valid else { continue }

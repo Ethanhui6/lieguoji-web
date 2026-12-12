@@ -274,6 +274,7 @@ struct ArmySheet: View {
     @ObservedObject var model: GameModel
     let army: Int
     var armyId: String? = nil
+    var openCarrier: ((String) -> Void)? = nil
     var say: (String) -> Void = { _ in }
     var locate: () -> Void = {}
     let onMarch: () -> Void
@@ -478,6 +479,7 @@ struct ArmySheet: View {
                     ], showBottomRule: false)
 
                     if a.troops > 0 {
+                        PassageLedger(model: model, scope: .army(a.id), openFleet: openCarrier)
                         UnitWatchControl(name: a.name, watched: a.watched == true) { [epoch = model.worldEpoch] selected in
                             guard model.worldEpoch == epoch else { return (false, "世界已切换。") }
                             return await model.armyAction("watchArmy", armyId: a.id, flag: selected)
@@ -1065,6 +1067,7 @@ struct FleetSheet: View {
     @ObservedObject var model: GameModel
     let fleet: Int
     var fleetId: String? = nil
+    var openPassenger: ((Int) -> Void)? = nil
     /// Pick the port on the map instead of the list.
     var pickOnMap: () -> Void = {}
     var onClose: () -> Void = {}
@@ -1245,6 +1248,7 @@ struct FleetSheet: View {
         .padding(.horizontal, Theme.Layout.pageInset)
 
         if f.status != "lost", f.ships > 0 {
+            PassageLedger(model: model, scope: .fleet(f.id), openArmy: openPassenger)
             UnitWatchControl(name: f.name, watched: f.watched == true) { [epoch = model.worldEpoch] selected in
                 guard model.worldEpoch == epoch else { return (false, "世界已切换。") }
                 return await model.armyAction("watchFleet", armyId: f.id, flag: selected)

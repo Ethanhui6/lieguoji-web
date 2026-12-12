@@ -153,6 +153,27 @@ public struct GameState: Codable, Equatable, Sendable {
     public var nations: [Nation]
     public var armies: [Army]
     public var fleets: [Fleet]? = nil
+    /// Fresh per frame, separate from roster caches and static port snapshots.
+    /// Absent on old senders and binary streams without a passage extension.
+    public struct Passage: Codable, Equatable, Sendable {
+        public struct Entry: Codable, Equatable, Sendable {
+            public let stage: String
+            public let reason: String?
+        }
+        public let id: String?
+        public let armyId: String
+        public let stage: String
+        public let reason: String?
+        public let history: [Entry]
+        public var originPortId: String?
+        public var destinationPortId: String?
+        public var originProvince: Int?
+        public var plannedProvince: Int?
+        public var fleetId: String?
+        public var capacity: Int?
+        public var loaded: Bool? = nil
+    }
+    public var passages: [Passage]? = nil
     /// Sunk fleets being rebuilt at their docks (造舰), with the months left.
     public struct Yard: Codable, Equatable, Sendable { public let name: String; public let nation: Int; public let months: Double }
     public var yards: [Yard]? = nil

@@ -129,6 +129,7 @@ public final class ForceBridge {
             h = (h ^ UInt64(bitPattern: Int64(ObjectIdentifier(a).hashValue))) &* 1099511628211
             if isRet { h ^= 0x9e3779b97f4a7c15 }
             let aid = a.fieldString("id")
+            if r.regimes.passages[aid].loaded.isTruthy { continue }
             out.append(MovingForce(kind: .army, id: aid, nation: ni, withdrawing: isRet, travel: travelLocked(armyRecs[aid])))
         }
         if !fleetsArr.isEmpty {

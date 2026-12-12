@@ -1237,12 +1237,13 @@ struct MapView: UIViewRepresentable {
             effects.seaSpots = spots
             syncWaves()
             bindController()
-            metrics.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            metrics.font = UIFont(name: "TW-Kai-98_1", size: 13) ?? .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
             metrics.textColor = .white; metrics.backgroundColor = UIColor.black.withAlphaComponent(0.6)
             metrics.numberOfLines = 0; metrics.layer.cornerRadius = 8; metrics.layer.masksToBounds = true
             metrics.isHidden = true; metrics.translatesAutoresizingMaskIntoConstraints = false
             containerView.addSubview(metrics)
-            NSLayoutConstraint.activate([metrics.leadingAnchor.constraint(equalTo: containerView.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            NSLayoutConstraint.activate([metrics.trailingAnchor.constraint(lessThanOrEqualTo: containerView.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+                                         metrics.leadingAnchor.constraint(equalTo: containerView.safeAreaLayoutGuide.leadingAnchor, constant: 16),
                                          metrics.topAnchor.constraint(equalTo: containerView.safeAreaLayoutGuide.topAnchor, constant: 64)])
             containerView.onLayout = { [weak self] in self?.layoutChanged() }
             containerView.onWindowChange = { [weak self] attached in self?.windowAttachmentChanged(attached) }
@@ -3008,9 +3009,11 @@ struct MapView: UIViewRepresentable {
             lastFrame = t
             if !metrics.isHidden, t - lastReport > 0.5 {
                 lastReport = t
-                metrics.text = String(format: "  平均 %.2f ms · 1%% low %.0f fps  \n  绘制间隔（按需重绘，非 GPU 耗时）  ", stats.averageMilliseconds, stats.onePercentLow)
+                let report = stats.summary()
+                metrics.text = String(format: "  均值 %.1f · P95 %.1f · P99 %.1f ms  \n  峰值 %.1f ms · 超 50 ms 共 %d 次  \n  1%% low %.0f fps · 连续绘制间隔  ",
+                                      report.meanMS, report.p95MS, report.p99MS, report.peakMS, report.over50, report.lowFPS)
                     + (controller.simText.isEmpty ? "" : "\n" + controller.simText)
-                PerfLog.record(frameMs: stats.averageMilliseconds, lowFPS: stats.onePercentLow, sim: controller.simText)
+                PerfLog.record(frameMs: report.meanMS, lowFPS: report.lowFPS, sim: controller.simText)
             }
         }
 

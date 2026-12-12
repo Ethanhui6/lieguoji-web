@@ -501,11 +501,12 @@ enum ShotTour {
             // Prime the display link before the first open so its first callback cannot
             // swallow the entire cold hitch. Measure the same link across all cycles.
             await wait(0.15)
-            var starts = [Int]()
+            var starts = [Int](), closes = [Int]()
             for _ in 0..<3 {
                 starts.append(meter.count)
                 show(panel)
                 await wait(0.8)
+                closes.append(meter.count)
                 show(nil)
                 await wait(0.5)
             }
@@ -513,6 +514,8 @@ enum ShotTour {
             let ends = Array(starts.dropFirst()) + [meter.count]
             var row = meter.summary(from: starts[0], to: meter.count).mapValues { $0 as Any }
             row["perCycle"] = zip(starts, ends).map { meter.summary(from: $0.0, to: $0.1) }
+            row["open"] = zip(starts, closes).map { meter.summary(from: $0.0, to: $0.1) }
+            row["close"] = zip(closes, ends).map { meter.summary(from: $0.0, to: $0.1) }
             row["scene"] = name
             row["cycles"] = 3
             rows.append(row)
@@ -535,7 +538,16 @@ enum ShotTour {
         }()
         let frozen = stable >= 3 && !model.playing && day == engineDay && model.state?.day == day && sameWorld
         let digest = before.map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() } ?? ""
-        let report: [String: Any] = ["version": 1, "frozen": frozen, "day": day, "endDay": engineDay,
+        // The archive digest includes the save time. Compare gameplay content separately.
+        let stateDigest: String = {
+            guard let before, SaveFormatV4.isLGC4(before), let db = try? SaveFormatV4.decode(before) else { return digest }
+            var hash = SHA256()
+            hash.update(data: Data(db.header.staticsHash.utf8))
+            hash.update(data: db.dynamicPayload)
+            return hash.finalize().map { String(format: "%02x", $0) }.joined()
+        }()
+        let report: [String: Any] = ["version": 2, "frozen": frozen, "day": day, "endDay": engineDay,
+                                     "contentSHA256": stateDigest, "armies": model.state?.armies.count ?? 0,
                                      "worldSHA256": digest, "panels": rows]
         if let data = try? JSONSerialization.data(withJSONObject: report, options: .sortedKeys) {
             try? data.write(to: dir.appendingPathComponent("panel-profile.json"), options: .atomic)
@@ -695,8 +707,8 @@ enum ShotTour {
         func summary(from start: Int, to end: Int) -> [String: Double] {
             let s = gaps[start..<end].sorted()
             guard let worst = s.last else { return ["samples": 0] }
-            let p95 = s[min(s.count - 1, s.count * 95 / 100)], avg = s.reduce(0, +) / Double(s.count)
-            return ["samples": Double(s.count), "averageMs": avg, "p95Ms": p95, "maxMs": worst,
+            let p95 = s[(s.count * 95 - 1) / 100], p99 = s[(s.count * 99 - 1) / 100], avg = s.reduce(0, +) / Double(s.count)
+            return ["samples": Double(s.count), "averageMs": avg, "p95Ms": p95, "p99Ms": p99, "maxMs": worst,
                     "hitches": Double(s.filter { $0 > 50 }.count)]
         }
         func stop() -> String {

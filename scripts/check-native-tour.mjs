@@ -42,7 +42,17 @@ export function checkNativeTour(directory) {
     throw Error('暂停恢复回归失败：时间回退、单步尾批次丢失、推演未前进或暂停后的显示与引擎不一致。');
   }
   const profile = JSON.parse(readFileSync(join(directory,'panel-profile.json'),'utf8'));
-  if(profile.version !== 1 || profile.frozen !== true || profile.day < 0 || profile.day !== profile.endDay
+  const metricsOK = m => m && [m.samples,m.averageMs,m.p95Ms,m.p99Ms,m.maxMs,m.hitches].every(n => Number.isFinite(n) && n >= 0)
+    && m.samples > 0 && m.p95Ms <= m.p99Ms && m.p99Ms <= m.maxMs && m.hitches <= m.samples;
+  if (profile.version === 2 && (!/^[a-f0-9]{64}$/.test(profile.contentSHA256) || !Array.isArray(profile.panels)
+      || (profile.armies > 0 && !profile.panels.some(row => row.scene === 'army'))
+      || profile.panels.some(row => !metricsOK(row) || !['open','close','perCycle'].every(phase =>
+        Array.isArray(row[phase]) && row[phase].length === 3 && row[phase].every(metricsOK))
+        || row.perCycle.some((cycle,i) => cycle.samples !== row.open[i].samples + row.close[i].samples)
+        || row.perCycle.reduce((n,cycle) => n + cycle.samples,0) !== row.samples))) {
+    throw Error('面板性能记录缺少内容摘要、首开或关闭采样，或分位数有误。');
+  }
+  if(![1,2].includes(profile.version) || profile.frozen !== true || profile.day < 0 || profile.day !== profile.endDay
     || !/^[a-f0-9]{64}$/.test(profile.worldSHA256) || !Array.isArray(profile.panels)
     || !['nation','province','ranking'].every(scene => profile.panels.some(row => row.scene === scene))
     || profile.panels.some(row => !(row.samples > 0) || row.cycles !== 3

@@ -131,3 +131,19 @@ test('loading return button below 44pt hit height fails the tour',t => {
   writeFileSync(join(d,'loading-chrome.json'),JSON.stringify({version:1,passed:true,buttonMinY:70,safeAreaTop:59,hitWidth:80,hitHeight:34,deviceName:'iPhone 16 Pro'}));
   assert.throws(() => checkNativeTour(d),/安全区|热区/);
 });
+
+test('v2 measures open and close separately and requires the army panel when populated', t => {
+  const d=fixture(t);
+  const sample=samples=>({samples,averageMs:12,p95Ms:18,p99Ms:28,maxMs:32,hitches:0});
+  const panel=scene=>({scene,cycles:3,...sample(36),open:[8,8,8].map(sample),close:[4,4,4].map(sample),perCycle:[12,12,12].map(sample)});
+  const report={version:2,frozen:true,day:10,endDay:10,worldSHA256:'b'.repeat(64),contentSHA256:'c'.repeat(64),
+    armies:4,panels:['nation','province','ranking'].map(panel)};
+  const check=()=>{writeFileSync(join(d,'panel-profile.json'),JSON.stringify(report));return checkNativeTour(d);};
+  assert.throws(check,/面板性能/);
+  report.panels.push(panel('army'));
+  assert.equal(check(),requiredShots.length);
+  report.panels[0].open[0].p99Ms=45;
+  assert.throws(check,/面板性能/);
+  report.panels[0].open[0]=sample(9);
+  assert.throws(check,/面板性能/);
+});

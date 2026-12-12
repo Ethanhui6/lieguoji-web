@@ -30,6 +30,13 @@ def source(root):
     def read(path):
         return (root / path).read_text(encoding="utf-8-sig")
 
+    # 根视图必须在联网响应之前独立发起底图加载，标题页仍负责从其它抽屉恢复检查。
+    root_view = read("App/LieguojiApp.swift")
+    title = read("App/TitleViews.swift")
+    if ".task { await model.loadBackdrop() }" not in root_view or ".task(id: mayCheckRelease)" not in title:
+        raise ValueError("缺少独立的开屏底图任务或标题更新复查")
+    if any("platform.didShowUpdateSheet()" not in code for code in (root_view, title)):
+        raise ValueError("自动与手动入口都应在实际展示后记录提醒")
     renderer = read("Render/MapRenderer.swift")
     labels = read("Render/MetalLabelRenderer.swift")
     profiler = read("Render/PerfLog.swift")

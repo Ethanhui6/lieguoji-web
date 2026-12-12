@@ -135,6 +135,74 @@ final class V240OverhaulTests: XCTestCase {
         XCTAssertNil(service.stepState(days: 1))
     }
 
+    func testCapturedHarbourSchedulesOnceAndDropsLostTarget() throws {
+        defer { cleanup() }
+        let inputs = try loadInputsAndAtlas()
+        let sc = try XCTUnwrap(HistoricalScenarios.scenario(id: "jiawu_1894"))
+        var options = NativeCreation.Options(seed: "audit372-jiawu_1894", template: "continents", count: sc.nations.count,
+            cityCount: sc.provinceCount, relations: "historical", naming: "historical-names", cultures: [])
+        options.historicalScenario = sc
+        options.historicalRoute = "historical"
+        let engine = try NativeEngine(created: NativeCreation.generate(options, inputs: inputs,
+            worldId: "audit-jiawu_1894", runId: "run-jiawu_1894"))
+        engine.enableAppRules()
+        let r = engine.run
+        let soa = WorldSoA.shared(for: r)
+        let nation = "n-1", pid = "p-1"
+        let port = r.portControl.ports[pid]
+        let owner = try XCTUnwrap(port.landOwnerId.optionalString)
+        XCTAssertNotEqual(owner, nation)
+        // 使用同一港口易主规则。即使旧战略表没有这个目标，也应安排后续行动。
+        XCTAssertTrue(Naval.portAttack(port, nation, 1, 6, { $0 == owner }))
+        Naval.revise(r)
+        XCTAssertTrue(OperationalAI.heldHarbour(r, pid, by: nation, soa: soa))
+        if r.regimes.strategicPlans.isNull { r.regimes.strategicPlans = .object() }
+        let plan = JS.object()
+        plan.posture = JS("focused_breakthrough")
+        plan.primaryTargets = .array()
+        r.regimes.strategicPlans[nation] = plan
+        if r.regimes.taskForces.isNull { r.regimes.taskForces = .object() }
+        let old = JS.object()
+        old.createdDay = JS(r.world.day.asInt - 7)
+        old.targetProvId = JS(pid)
+        r.regimes.taskForces[nation] = .array([old])
+        func tick() {
+            OperationalAI.dailyTick(r, soa: soa, space: Armies.space(r), forceNation: nation)
+        }
+        func assignments() -> [String] {
+            r.regimes.campaignOrders.objectEntries.filter {
+                $0.1.capturedHarbour.isTruthy && $0.1.targetId.optionalString == pid
+            }.map { $0.0 }
+        }
+        let player = r.regimes.playerNationId
+        r.regimes.playerNationId = JS(nation)
+        tick()
+        XCTAssertTrue(assignments().isEmpty)
+        XCTAssertFalse(r.regimes.taskForces[nation].asArray.contains { $0.capturedHarbour.isTruthy })
+        r.regimes.playerNationId = player
+        let manual = r.voyages.manualArmies
+        r.voyages.manualArmies = .array(Armies.space(r).map { $0.army.id })
+        tick()
+        XCTAssertTrue(assignments().isEmpty)
+        XCTAssertEqual(r.regimes.taskForces[nation].asArray.first { $0.targetProvId.optionalString == pid }?.waiting.optionalString, "等待可派军团")
+        r.voyages.manualArmies = manual
+        tick()
+        XCTAssertEqual(assignments().count, 1)
+        let aid = try XCTUnwrap(assignments().first)
+        tick()
+        XCTAssertEqual(assignments(), [aid])
+        XCTAssertEqual(Naval.activeEscortRequests(r, nation: nation).filter { $0.targetProvId.optionalString == pid }.count, 1)
+        let restored = try NativeEngine(world: engine.save())
+        let rr = restored.run
+        XCTAssertEqual(rr.regimes.campaignOrders[aid].targetId.optionalString, pid)
+        rr.portControl.ports[pid].occupierId = JS(owner)
+        Naval.revise(rr)
+        OperationalAI.releaseInvalidPortOrders(rr, soa: WorldSoA.shared(for: rr), space: Armies.space(rr))
+        XCTAssertTrue(rr.regimes.campaignOrders[aid].isNull)
+        XCTAssertFalse(OperationalAI.activeTaskForces(rr, nationId: nation).contains { $0.targetProvinceId == pid })
+        XCTAssertFalse(Naval.activeEscortRequests(rr, nation: nation).contains { $0.targetProvId.optionalString == pid })
+    }
+
     func testNavalBlockadeBreakingAndIslandStrandedArmyRescue() throws {
         defer { cleanup() }
         let inputs = try loadInputsAndAtlas()

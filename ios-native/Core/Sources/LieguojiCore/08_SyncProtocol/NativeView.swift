@@ -1517,9 +1517,24 @@ extension NativeEngine {
                 let dLvl = UnitKinds.enabled ? SeaDominion.shipyardLevel(r, provinceId: port.provinceId) : 1
                 let px = (port.center.x / safeScale).isFinite ? Float(port.center.x / safeScale) : 0
                 let py = (port.center.y / safeScale).isFinite ? Float(port.center.y / safeScale) : 0
-                return GameState.Port(province: q, x: px, y: py, owner: c.isNull ? -1 : ni[c.landOwnerId.asString] ?? -1,
+                var item = GameState.Port(province: q, x: px, y: py, owner: c.isNull ? -1 : ni[c.landOwnerId.asString] ?? -1,
                                       occupier: c.isNull ? -1 : ni[c.occupierId.asString] ?? -1, value: c.isNull ? 100 : c.value.asNumber.rounded(),
                                       blockaded: blk ? true : nil, shipyardLevel: dLvl)
+                if item.occupier >= 0, item.occupier != item.owner, let nation = c.occupierId.optionalString {
+                    if item.value < 15 {
+                        item.landingStatus = "港口控制尚未稳定"
+                    } else if r.regimes.playerNationId.optionalString == nation {
+                        item.landingStatus = "等待玩家指令"
+                    } else if let plan = r.regimes.taskForces[nation].asArray.first(where: {
+                        $0.capturedHarbour.isTruthy && $0.targetProvId.optionalString == port.provinceId &&
+                        ($0.expiresDay.safeOptionalInt ?? -1) >= w.day.asInt
+                    }) {
+                        if let reason = plan.waiting.optionalString { item.landingStatus = reason }
+                        else if plan.phase.optionalString == "securing_sea" { item.landingStatus = "等待航路畅通" }
+                        else { item.landingStatus = "正在集结" }
+                    }
+                }
+                return item
             }
         }
         Profile.since("s.static", tStatic)

@@ -214,7 +214,8 @@ public enum Naval {
         embarkProvId: String?,
         targetProvId: String,
         seaComp: Int,
-        priority: Int = 1
+        priority: Int = 1,
+        capturedHarbour: Bool = false
     ) {
         guard !r.regimes.isNull, !nation.isEmpty, !targetProvId.isEmpty else { return }
         if r.regimes.navalEscortRequests.isNull { r.regimes.navalEscortRequests = JS.object() }
@@ -229,6 +230,7 @@ public enum Naval {
         req.seaComp = JS(seaComp)
         req.day = JS(nowDay)
         req.priority = JS(priority)
+        if capturedHarbour { req.capturedHarbour = JS(true) }
         existing.append(req)
         existing.sort { a, b in
             let pa = a.priority.safeOptionalInt ?? 1, pb = b.priority.safeOptionalInt ?? 1
@@ -261,6 +263,12 @@ public enum Naval {
             let age = nowDay - (row.day.safeOptionalInt ?? -999)
             guard age >= -1 && age <= escortRequestTTL else { return false }
             if let sc = seaComp, row.seaComp.safeOptionalInt != sc { return false }
+            if row.capturedHarbour.isTruthy {
+                guard let pid = row.targetProvId.optionalString, nation != r.regimes.playerNationId.optionalString else { return false }
+                let pc = r.portControl.ports[pid]
+                guard pc.occupierId.optionalString == nation, (pc.value.optionalNumber ?? 0) >= 15,
+                      let owner = pc.landOwnerId.optionalString, owner != nation, RunWindow.atWar(r, nation, owner) else { return false }
+            }
             return true
         }
     }

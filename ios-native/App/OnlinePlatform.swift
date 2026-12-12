@@ -788,7 +788,7 @@ private final class TokenBox: @unchecked Sendable {
 
     // 系统实际呈现更新页才记一次，避免资源更新或标题抽屉占用展示位置时吞掉提示。
     func didShowUpdateSheet() {
-        guard showUpdateSheet, let info = updateInfo, info.hasAppUpdate else { return }
+        guard let info = updateInfo, info.hasAppUpdate else { return }
         promptedBuild = info.latestBuild
     }
 

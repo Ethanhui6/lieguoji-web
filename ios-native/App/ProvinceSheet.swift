@@ -143,8 +143,10 @@ struct ProvinceSheet: View {
                                 HStack(spacing: 8) {
                                     InkIcon(glyph: .anchor, size: 16, weight: 1.85).foregroundStyle(Theme.seal)
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text("海港遭敌舰封锁 · 禁止登船渡海").font(Theme.body).foregroundStyle(Theme.seal)
-                                        Text("敌军战舰控制港外航道，跨海贸易受阻且陆军无法从此港登船，需派水师驱逐封锁舰队。").font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                                        Text(port.occupier == port.owner ? "海港遭封锁" : "港口与陆地分属两方")
+                                            .font(Theme.body).foregroundStyle(Theme.goldDeep)
+                                        Text(HarbourActivity(model.state).status(port) ?? "本地船运受阻，暂时无法从此港登船。")
+                                            .font(Theme.caption).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
                                     }
                                     Spacer(minLength: 4)
                                 }
@@ -829,9 +831,9 @@ struct ProvinceSheet: View {
         if let port {
             let isEnemyOccupied = port.occupier != port.owner
             let isBlocked = port.blockaded == true
-            let stateLabel = isEnemyOccupied ? "被敌夺占" : (isBlocked ? "海上封锁" : "畅通完好")
-            let stateColor = isEnemyOccupied ? Theme.seal : (isBlocked ? Theme.gold : Theme.jade)
-            SectionLabel("海港控制与五大战略效能")
+            let stateLabel = isEnemyOccupied ? "港陆分治" : (isBlocked ? "海上封锁" : "畅通完好")
+            let stateColor = isEnemyOccupied ? Theme.goldDeep : (isBlocked ? Theme.gold : Theme.jade)
+            SectionLabel("海港与船运")
             Group2 {
                 AlignedMetaRow(label: "海港状态", value: stateLabel, icon: .anchor, valueColor: stateColor)
                 Divider2()
@@ -840,36 +842,36 @@ struct ProvinceSheet: View {
                     Divider2()
                 }
                 AlignedMetaRow(
-                    label: "① 两栖桥头堡",
-                    value: isEnemyOccupied ? "占领方免抢滩罚值登岸" : "敌军强登承受 −45% 罚值",
+                    label: "登陆进度",
+                    value: HarbourActivity(model.state).status(port) ?? "港口与陆地归属一致",
                     icon: .command,
-                    valueColor: isEnemyOccupied ? Theme.seal : Theme.ink2
+                    valueColor: isEnemyOccupied ? Theme.tealInk : Theme.ink2
                 )
                 Divider2()
                 AlignedMetaRow(
-                    label: "② 海外补给线",
+                    label: "原属方补给",
                     value: (isEnemyOccupied || isBlocked) ? "中断（孤军攻防 −16%）" : "畅通（维系跨海粮道）",
                     icon: .goods,
                     valueColor: (isEnemyOccupied || isBlocked) ? Theme.seal : Theme.jade
                 )
                 Divider2()
                 AlignedMetaRow(
-                    label: "③ 海贸与税赋",
+                    label: "海贸与税赋",
                     value: (isEnemyOccupied || isBlocked) ? "关税 −80% · 沿岸产出 −35%" : "全额征缴海贸关税",
                     icon: .economy,
                     valueColor: (isEnemyOccupied || isBlocked) ? Theme.seal : Theme.ink2
                 )
                 Divider2()
                 AlignedMetaRow(
-                    label: "④ 前沿修整港",
+                    label: "舰队修整",
                     value: isEnemyOccupied ? (port.value >= 15 ? "供占领舰队抢修补粮（守备慢衰）" : "守备薄弱，亟待稳固") : (isBlocked ? "封锁中无法安全修整" : "可停泊修舰与补员"),
                     icon: .fortress,
                     valueColor: isEnemyOccupied ? Theme.gold : Theme.ink2
                 )
                 Divider2()
                 AlignedMetaRow(
-                    label: "⑤ 造舰与登船",
-                    value: (isEnemyOccupied || isBlocked) ? "已冻结（禁造舰与陆军登船）" : "正常造舰、扩编与启航",
+                    label: "本地造舰与登船",
+                    value: (isEnemyOccupied || isBlocked) ? "原属方暂不可用" : "正常造舰、扩编与启航",
                     icon: .anchor,
                     valueColor: (isEnemyOccupied || isBlocked) ? Theme.seal : Theme.jade
                 )

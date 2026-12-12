@@ -4,6 +4,50 @@ import ImageIO
 import UniformTypeIdentifiers
 import LieguojiCore
 
+/// 由同一帧的军团位置与目的地判断进度。接到任务、渡海中与实际到岸分开显示。
+struct HarbourActivity {
+    private struct Key: Hashable {
+        let nation: Int
+        let province: Int
+    }
+    private var movement: [Key: Int] = [:]
+    private var crews = Set<Int>()
+    private var openPorts = Set<Int>()
+
+    init(_ state: GameState?) {
+        guard let state, let ports = state.ports, ports.contains(where: { $0.owner != $0.occupier }) else { return }
+        for port in ports where port.owner == port.occupier && port.blockaded != true {
+            openPorts.insert(port.owner)
+        }
+        for a in state.armies where a.troops > 0 && a.status != "destroyed" {
+            if a.province >= 0 && a.embarked != true {
+                movement[Key(nation: a.nation, province: a.province)] = 3
+            }
+            if let dst = a.destination, dst >= 0, a.travel == "moving" {
+                let k = Key(nation: a.nation, province: dst)
+                movement[k] = max(movement[k] ?? 0, a.embarked == true ? 2 : 1)
+            } else if !a.manual && a.status == "idle" && a.embarked != true {
+                crews.insert(a.nation)
+            }
+        }
+    }
+
+    func status(_ port: GameState.Port) -> String? {
+        guard port.occupier >= 0, port.owner != port.occupier else { return nil }
+        switch movement[Key(nation: port.occupier, province: port.province)] {
+        case 3: return "已有军团在岸"
+        case 2: return "军团正在渡海"
+        case 1: return "军团正在前往"
+        default: break
+        }
+        if port.value < 15 { return "港口控制尚未稳定" }
+        if let status = port.landingStatus { return status }
+        if !openPorts.contains(port.occupier) { return "暂无本国出发港" }
+        if !crews.contains(port.occupier) { return "等待可派军团" }
+        return "尚未收到登陆指令"
+    }
+}
+
 struct ArmyRow: View {
     let map: WorldMap; let army: GameState.Army
     static let duties = ["attacking": "主攻", "supporting": "回援", "guarding": "把守", "staging": "集结"]
@@ -1346,7 +1390,9 @@ struct FleetSheet: View {
         let myShips = allFleets.filter { $0.nation == f.nation }.reduce(0) { $0 + $1.ships }
         let enemyShips = allFleets.filter { enemies.contains($0.nation) }.reduce(0) { $0 + $1.ships }
         let myPorts = allMapPorts.filter { $0.owner == f.nation || $0.occupier == f.nation }
-        let blockedMyPorts = myPorts.filter { $0.blockaded == true || ($0.owner == f.nation && $0.occupier != f.nation) }.count
+        let blockedMyPorts = myPorts.filter { $0.owner == f.nation && ($0.blockaded == true || $0.occupier != f.nation) }.count
+        let heldCount = myPorts.filter { $0.occupier == f.nation }.count
+        let activity = HarbourActivity(model.state)
 
         SectionLabel("制海权与海运对比")
         Group2 {
@@ -1358,7 +1404,7 @@ struct FleetSheet: View {
                 }
                 let totalS = max(1, myShips + enemyShips)
                 InkBar(fraction: Double(myShips) / Double(totalS), color: tint, height: 6)
-                Text("控制海港 \(myPorts.count) 处（受封锁 \(blockedMyPorts) 处）· 跨海运力取决于未封锁海港与现役战船规模")
+                Text("实控海港 \(heldCount) 处 · 本土受阻 \(blockedMyPorts) 处")
                     .font(Theme.caption).foregroundStyle(Theme.ink2)
             }
             .padding(14)
@@ -1371,7 +1417,7 @@ struct FleetSheet: View {
                 Text("本国当前无沿海港口").font(Theme.body).foregroundStyle(Theme.ink2).frame(maxWidth: .infinity).padding(.vertical, 16)
             }
             ForEach(Array(myPorts.enumerated()), id: \.element.province) { idx, p in
-                myPortStatusRow(map: map, f: f, tint: tint, p: p)
+                myPortStatusRow(map: map, f: f, tint: tint, p: p, activity: activity)
                 if idx < myPorts.count - 1 { Divider2() }
             }
         }
@@ -1397,10 +1443,10 @@ struct FleetSheet: View {
     }
 
     @ViewBuilder
-    private func myPortStatusRow(map: WorldMap, f: GameState.Fleet, tint: Color, p: GameState.Port) -> some View {
-        let pName = map.meta.provinces[p.province].name + "港"
-        let blockaded = p.blockaded == true || (p.owner == f.nation && p.occupier != f.nation)
+    private func myPortStatusRow(map: WorldMap, f: GameState.Fleet, tint: Color, p: GameState.Port, activity: HarbourActivity) -> some View {
+        let pName = map.meta.provinces.indices.contains(p.province) ? map.meta.provinces[p.province].name + "港" : "海港"
         let occupiedEnemy = p.owner != f.nation && p.occupier == f.nation
+        let blockaded = !occupiedEnemy && (p.blockaded == true || (p.owner == f.nation && p.occupier != f.nation))
         let contested = p.value < 99.5
         HStack(spacing: 10) {
             InkIcon(glyph: .anchor, size: 15, weight: 1.7)
@@ -1413,15 +1459,19 @@ struct FleetSheet: View {
                         let occName = map.meta.nations.indices.contains(p.occupier) && p.occupier != f.nation ? map.meta.nations[p.occupier].name : "敌舰"
                         PaperTag(text: "遭\(occName)封锁", color: Theme.danger, size: 10)
                     } else if occupiedEnemy {
-                        PaperTag(text: "跨海占领", color: Theme.gold, size: 10)
+                        PaperTag(text: "实控敌港", color: Theme.goldDeep, size: 10)
                     } else if contested {
                         PaperTag(text: "港湾交锋", color: Theme.seal, size: 10)
                     } else {
                         PaperTag(text: "海路畅通", color: Theme.jade, size: 10)
                     }
                 }
+                if occupiedEnemy, let status = activity.status(p) {
+                    Text(status).font(Theme.kai(13)).foregroundStyle(Theme.tealInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 8) {
-                    Text("港控度 \(Int(p.value.rounded()))%").font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
+                    Text("港控度 \(Int(p.value.rounded()))%").font(Theme.kai(12)).foregroundStyle(Theme.ink2)
                     InkBar(fraction: p.value / 100.0, color: blockaded ? Theme.danger : tint, height: 4).frame(width: 68)
                 }
             }

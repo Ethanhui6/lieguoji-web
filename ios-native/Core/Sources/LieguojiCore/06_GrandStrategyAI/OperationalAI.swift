@@ -40,6 +40,7 @@ public enum OperationalAI {
     /// 每日分帧调度战区战役层（交战国 `nationIdx % operationalSliceMod == day % operationalSliceMod`，上限 `operationalMaxPerDay` 国/日）。
     public static func dailyTick(_ r: JS, soa: WorldSoA, space: [Armies.Located], forceNation: String? = nil) {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
+        releaseInvalidPortOrders(r, soa: soa, space: space)
         guard soa.warCount > 0 else {
             if !r.regimes.taskForces.isNull && r.regimes.taskForces.objectCount > 0 {
                 r.regimes.taskForces = .object()
@@ -64,11 +65,19 @@ public enum OperationalAI {
 
         var dueNations = [(ni: Int, nid: String)]()
         var budget = cap
-        for ni in 0..<soa.nationCount {
-            guard budget > 0, soa.hasAnyWar[ni] != 0, soa.nationProvCount[ni] > 0 else { continue }
+        // 同一轮片内轮换起始国家。已评估但暂无目标的空表不能每天占用首次调度名额。
+        let count = max(1, soa.nationCount)
+        let cycle = (max(0, day) / mod) % count
+        let stride = ((cap % count) * (mod % count)) % count
+        let start = cycle * stride % count
+        for offset in 0..<soa.nationCount {
+            if budget == 0 { break }
+            let ni = (start + offset) % count
+            guard soa.hasAnyWar[ni] != 0, soa.nationProvCount[ni] > 0 else { continue }
             let nid = soa.nationIds[ni]
+            guard nid != r.regimes.playerNationId.optionalString else { continue }
             let prev = r.regimes.taskForces[nid]
-            let needsBootstrap = prev.isNull || prev.length == 0
+            let needsBootstrap = prev.isNull
             if needsBootstrap || (ni % mod == day % mod) {
                 dueNations.append((ni, nid))
                 budget -= 1
@@ -78,6 +87,67 @@ public enum OperationalAI {
         let shared = dueNations.count > 1 ? buildDayShared(r, soa: soa, space: space) : nil
         for item in dueNations {
             planNationOperationsImpl(r, nationId: item.nid, nationIdx: item.ni, soa: soa, space: space, day: day, shared: shared)
+        }
+    }
+
+    private static func manualIDs(_ r: JS) -> Set<String> {
+        var ids = Set(r.voyages.manualArmies.asArray.map(\.asString))
+        if !r.regimes.manualArmies.isNull { ids.formUnion(r.regimes.manualArmies.objectKeys) }
+        return ids
+    }
+
+    /// 仅识别已经易主而陆地尚未易主的港口。与原有前进港判定使用同一控制度下限。
+    static func heldHarbour(_ r: JS, _ pid: String, by nation: String, soa: WorldSoA) -> Bool {
+        guard let pi = soa.provIndex[pid], let ni = soa.nationIndex[nation],
+              !r.portControl.isNull, !r.portControl.ports.isNull else { return false }
+        let owner = Int(soa.provController[pi])
+        let pc = r.portControl.ports[pid]
+        return owner >= 0 && owner != ni && soa.isAtWar(ni, owner)
+            && pc.occupierId.optionalString == nation && (pc.value.optionalNumber ?? 0) >= 15
+    }
+
+    /// 只撤销自己创建的后续任务，绝不删除随后由玩家、事件或另一任务接管的指令。
+    static func releaseInvalidPortOrders(_ r: JS, soa: WorldSoA, space: [Armies.Located]) {
+        let orders = r.regimes.campaignOrders
+        guard !orders.isNull, orders.objectCount > 0 else { return }
+        let tracked = orders.objectEntries.filter { $0.1.capturedHarbour.isTruthy }
+        guard !tracked.isEmpty else { return }
+        let manual = manualIDs(r)
+        let player = r.regimes.playerNationId.optionalString
+        let live = Set(space.lazy.filter { $0.army.fieldNumber("troops") > 0 && $0.army.fieldString("status") != "destroyed" }
+            .map { $0.army.fieldString("id") })
+        for (aid, order) in tracked {
+            let nation = order.issuedBy.optionalString ?? ""
+            let pid = order.targetId.optionalString ?? ""
+            let lock = r.regimes.cmdLock[aid]
+            let day = r.world.day.asInt
+            if live.contains(aid), !manual.contains(aid), nation != player,
+               (order.untilDay.safeOptionalInt ?? -1) >= day,
+               heldHarbour(r, pid, by: nation, soa: soa) {
+                // 长途航程可能远超原来的 14 日。仅当原承诺仍有效且同一条路确有进展时顺延。
+                let record = r.armyPositions.records[aid]
+                if record.fieldString("status") == "moving", let pi = soa.provIndex[pid],
+                   lock.t.safeOptionalInt == pi, lock.a.safeOptionalInt == UnifiedMilitaryDirector.OrderAuthority.operational.rawValue,
+                   (lock.u.safeOptionalInt ?? -1) >= day, let bridge = Armies.bridge,
+                   let end = bridge.travel(record).nodes.last, bridge.graph.provinces.indices.contains(end),
+                   Int(bridge.graph.provinces[end]) == pi {
+                    let leg = record.fieldInt("leg"), offset = record.fieldNumber("offset")
+                    let oldLeg = order.portLeg.safeOptionalInt ?? 0
+                    if leg > oldLeg || (leg == oldLeg && offset > (order.portOffset.optionalNumber ?? 0)) {
+                        order.portLeg = JS(leg)
+                        order.portOffset = JS(offset)
+                        lock.u = JS(day + 14)
+                        order.untilDay = JS(day + 24)
+                    }
+                }
+                continue
+            }
+            orders.delete(aid)
+            if !manual.contains(aid), nation != player,
+               let pi = soa.provIndex[pid], lock.t.safeOptionalInt == pi,
+               lock.a.safeOptionalInt == UnifiedMilitaryDirector.OrderAuthority.operational.rawValue {
+                UnifiedMilitaryDirector.clearCommitment(r, armyId: aid)
+            }
         }
     }
 
@@ -102,7 +172,7 @@ public enum OperationalAI {
     }
 
     private static func buildDayShared(_ r: JS, soa: WorldSoA, space: [Armies.Located]) -> DayShared {
-        let manualSet = r.voyages.manualArmies.length == 0 ? Set<String>() : Set(r.voyages.manualArmies.asArray.map(\.asString))
+        let manualSet = manualIDs(r)
         let sea = Naval.sea
         let bridge = Armies.bridge
 
@@ -183,6 +253,7 @@ public enum OperationalAI {
         day: Int,
         shared: DayShared?
     ) {
+        guard nationId != r.regimes.playerNationId.optionalString else { return }
         let prof = AIProfile.evaluate(r, nationId: nationId, soa: soa)
         let plan = StrategicAI.currentPlan(r, nationId: nationId)
             ?? StrategicAI.evaluateNation(r, nationId: nationId, nationIdx: nationIdx, soa: soa, day: day)
@@ -191,7 +262,7 @@ public enum OperationalAI {
         let sea = Naval.sea
         let bridge = Armies.bridge
         let geo = bridge.map { ArmyOrders.geography(r, $0) }
-        let manualSet = shared?.manualSet ?? (r.voyages.manualArmies.length == 0 ? Set<String>() : Set(r.voyages.manualArmies.asArray.map(\.asString)))
+        let manualSet = shared?.manualSet ?? manualIDs(r)
 
         // 收集该国在陆地待命的陆军与所在陆块
         var myLandArmies: [Armies.Located]
@@ -298,6 +369,41 @@ public enum OperationalAI {
             crossingByComp = builtCrossing
         }
 
+        // 战略计划可能早于夺港。直接读本日控制权，按稳定编号去重，复用同一条调度链。
+        var held = [String: Int]()
+        if let sea, !r.portControl.isNull {
+            for port in sea.ports {
+                let pid = port.provinceId
+                guard r.portControl.ports[pid].occupierId.optionalString == nationId,
+                      heldHarbour(r, pid, by: nationId, soa: soa) else { continue }
+                let comp = sea.component(port.node)
+                if comp >= 0 { held[pid] = comp }
+            }
+        }
+        let tasks = held.keys.sorted() + plan.primaryTargets.filter { held[$0] == nil }
+        let previousPorts: Set<String> = Set(prevTF.asArray.compactMap { item in
+            item.capturedHarbour.isTruthy ? item.targetProvId.optionalString : nil
+        })
+        let orders = r.regimes.campaignOrders
+        var pending = [String: Armies.Located]()
+        if !orders.isNull {
+            for v in space where v.army.fieldString("nationId") == nationId {
+                let aid = v.army.fieldString("id")
+                let order = orders[aid]
+                guard !manualSet.contains(aid), order.amphibious.isTruthy,
+                      let target = order.targetId.optionalString, (order.untilDay.safeOptionalInt ?? -1) >= day,
+                      v.army.fieldNumber("troops") > 0, v.army.fieldString("status") != "destroyed" else { continue }
+                if v.travel.fieldString("status") == "moving" || v.province == nil ||
+                    v.province?.fieldString("id") == target { pending[target] = v }
+            }
+        }
+        myLandArmies.removeAll { v in
+            let aid = v.army.fieldString("id")
+            let order = orders[aid]
+            return (!order.isNull && (order.untilDay.safeOptionalInt ?? -1) >= day)
+                || UnifiedMilitaryDirector.isMovingUnderOperationalLock(r, armyId: aid, day: day)
+                || r.reorganization.active[aid].isTruthy
+        }
         let tfArray = JS.array()
         let airReqArr = JS.array()
         let minExpTroops = AIConfig.current.autoMerge.minExpeditionaryArmyTroops
@@ -305,12 +411,14 @@ public enum OperationalAI {
         var inUseSea = MaritimeWarfare.activeSeaTransports(r, nation: nationId)
         var assignedArmyIds = Set<String>()
 
-        for (idx, targetPid) in plan.primaryTargets.enumerated() {
+        for (idx, targetPid) in tasks.enumerated() {
             guard let tIdx = soa.provIndex[targetPid] else { continue }
             let tCtrlIdx = Int(soa.provController[tIdx])
             guard tCtrlIdx >= 0 && soa.isAtWar(nationIdx, tCtrlIdx) else { continue }
             let targetFeat = geo?.provinceFeature[targetPid] ?? -1
-            let isCrossSea = (targetFeat >= 0 && !myFeatures.isEmpty && !myFeatures.contains(targetFeat))
+            let heldComp = held[targetPid]
+            if heldComp == nil && previousPorts.contains(targetPid) { continue }
+            let isCrossSea = heldComp != nil || (targetFeat >= 0 && !myFeatures.isEmpty && !myFeatures.contains(targetFeat))
 
             if isCrossSea, let sea, let bridge {
                 // 查找连通该敌岛（含无港敌岛！）的海域分量与最近安全出发港
@@ -318,8 +426,17 @@ public enum OperationalAI {
                 var bestEmbark: Naval.Port? = nil
                 let tx = soa.provCenterX[tIdx], ty = soa.provCenterY[tIdx]
                 for comp in embarkByComp.keys.sorted() {
-                    guard PortSlotSystem.isProvinceCoastal(provinceIndex: tIdx, seaComponent: comp, bridge: bridge, sea: sea) else { continue }
-                    guard let ports = embarkByComp[comp], !ports.isEmpty else { continue }
+                    if let heldComp {
+                        guard comp == heldComp else { continue }
+                    } else if !PortSlotSystem.isProvinceCoastal(provinceIndex: tIdx, seaComponent: comp, bridge: bridge, sea: sea) {
+                        continue
+                    }
+                    guard let choices = embarkByComp[comp] else { continue }
+                    let ports = heldComp == nil ? choices : choices.filter { p in
+                        guard let origin = geo?.provinceFeature[p.provinceId], origin >= 0 else { return false }
+                        return origin != targetFeat && (myFeatures.isEmpty || myFeatures.contains(origin) || pending[targetPid] != nil)
+                    }
+                    guard !ports.isEmpty else { continue }
                     matchedComp = comp
                     bestEmbark = ports.min { a, b in
                         let da = jsHypot(a.center.x - tx, a.center.y - ty)
@@ -328,7 +445,22 @@ public enum OperationalAI {
                     }
                     break
                 }
-                guard matchedComp >= 0, let embarkPort = bestEmbark else { continue }
+                guard matchedComp >= 0, let embarkPort = bestEmbark else {
+                    if let heldComp {
+                        let tf = JS.object()
+                        tf.id = JS("tf_\(nationId)_\(targetPid)")
+                        tf.kind = JS(TaskForceKind.amphibiousAssault.rawValue)
+                        tf.targetProvId = JS(targetPid)
+                        tf.seaComp = JS(heldComp)
+                        tf.phase = JS(AmphibiousPhase.staging.rawValue)
+                        tf.createdDay = JS(prevCreatedByTarget[targetPid] ?? day)
+                        tf.expiresDay = JS(day + 24)
+                        tf.waiting = JS("暂无可用出发港")
+                        tf.capturedHarbour = JS(true)
+                        tfArray.push(tf)
+                    }
+                    continue
+                }
 
                 // 向海军队列写入高优先护航/清剿请求（不论目标岛是否有港！）
                 Naval.enqueueEscortRequest(
@@ -337,7 +469,8 @@ public enum OperationalAI {
                     embarkProvId: embarkPort.provinceId,
                     targetProvId: targetPid,
                     seaComp: matchedComp,
-                    priority: idx == 0 ? 5 : 4
+                    priority: idx == 0 ? 5 : 4,
+                    capturedHarbour: heldComp != nil
                 )
 
                 // 近现代航空时代：呼叫空军争夺登陆点制空权并执行对海/对地支援
@@ -360,21 +493,36 @@ public enum OperationalAI {
                 let waitedDays = max(0, day - prevStart)
                 let timedOutBreakout = waitedDays >= 18 && foeSea <= max(2.0, mySea * 1.8)
                 let seaReady = (mySea > 0 && seaRatio >= requiredSeaRatio) || foeSea < 1.2 || timedOutBreakout
-                let hasCrossingConvoy = (crossingByComp[matchedComp] ?? 0) > 0
+                let underway = pending[targetPid]
+                let hasCrossingConvoy = heldComp == nil ? (crossingByComp[matchedComp] ?? 0) > 0 : (underway != nil && underway?.province == nil)
+                let originFeature = geo?.provinceFeature[embarkPort.provinceId]
+                let eligible = heldComp == nil ? myLandArmies : myLandArmies.filter { v in
+                    guard let geo, geo.cellFeature.indices.contains(v.cell), let originFeature else { return false }
+                    return geo.cellFeature[v.cell] == originFeature && v.army.fieldString("status") == "idle"
+                }
 
                 // 寻找足够兵力（>= minExpeditionaryArmyTroops）的待命陆军；优先挑已在出发港就位的整编军团
                 let embarkIdx = soa.provIndex[embarkPort.provinceId] ?? -1
                 var phase: AmphibiousPhase = hasCrossingConvoy ? .crossing : (seaReady ? .embarking : .securingSea)
-                let strongArmy = myLandArmies.first { v in
+                let strongArmy = eligible.first { v in
                     let aid = v.army.fieldString("id")
                     return !assignedArmyIds.contains(aid)
                         && v.army.fieldNumber("troops") >= minExpTroops
                         && v.province?.fieldString("id") == embarkPort.provinceId
-                } ?? myLandArmies.first { v in
+                } ?? eligible.first { v in
                     let aid = v.army.fieldString("id")
                     return !assignedArmyIds.contains(aid) && v.army.fieldNumber("troops") >= minExpTroops
                 }
-                if let strong = strongArmy {
+                var assignedID: String?
+                var waiting: String?
+                if let underway {
+                    assignedID = underway.army.fieldString("id")
+                    phase = underway.province == nil ? .crossing :
+                        (underway.province?.fieldString("id") == targetPid ? .landing : .embarking)
+                } else if heldComp != nil && (inUseSea >= seaCap || Regimes.rule(r, "seaTransport") <= 0) {
+                    waiting = "等待可用运力"
+                    phase = .staging
+                } else if let strong = strongArmy {
                     let aid = strong.army.fieldString("id")
                     let atEmbarkPort = strong.province?.fieldString("id") == embarkPort.provinceId
                     if seaReady && inUseSea < seaCap && (atEmbarkPort || waitedDays >= 6) {
@@ -386,6 +534,11 @@ public enum OperationalAI {
                         co.role = JS("assault")
                         co.amphibious = JS(true)
                         co.day = JS(day)
+                        if heldComp != nil {
+                            co.capturedHarbour = JS(true)
+                            co.issuedBy = JS(nationId)
+                        }
+                        let previousOrder = r.regimes.campaignOrders[aid]
                         r.regimes.campaignOrders[aid] = co
                         if UnifiedMilitaryDirector.issueCoordinated(
                             r,
@@ -402,14 +555,17 @@ public enum OperationalAI {
                         ) {
                             assignedArmyIds.insert(aid)
                             inUseSea += 1
-                            phase = atEmbarkPort ? .embarking : .landing
+                            assignedID = aid
+                            phase = .embarking
                         } else {
-                            r.regimes.campaignOrders.delete(aid)
+                            if previousOrder.isNull { r.regimes.campaignOrders.delete(aid) }
+                            else { r.regimes.campaignOrders[aid] = previousOrder }
+                            waiting = "航程尚未获准"
                             phase = hasCrossingConvoy ? .crossing : .staging
                         }
                     } else if embarkIdx >= 0 && !atEmbarkPort {
                         // 先集结到出发港编组并同步等护航清剿航道，杜绝散兵绕远下海裸奔。
-                        _ = UnifiedMilitaryDirector.issueCoordinated(
+                        let accepted = UnifiedMilitaryDirector.issueCoordinated(
                             r,
                             armyId: aid,
                             nationIdx: nationIdx,
@@ -422,7 +578,8 @@ public enum OperationalAI {
                             here: strong,
                             soa: soa
                         )
-                        assignedArmyIds.insert(aid)
+                        if accepted { assignedArmyIds.insert(aid) }
+                        else { waiting = "等待可用路线" }
                         phase = hasCrossingConvoy ? .crossing : .staging
                     } else if !seaReady && !hasCrossingConvoy {
                         phase = .securingSea
@@ -430,12 +587,13 @@ public enum OperationalAI {
                 } else if embarkIdx >= 0 {
                     // 只有碎小陆军：先召集至少 2 支到出发港合编成整编师团再登船！
                     phase = hasCrossingConvoy ? .crossing : .staging
+                    waiting = eligible.isEmpty ? "等待可派军团" : "等待军团整编"
                     var rallied = 0
-                    for v in myLandArmies where rallied < 3 {
+                    for v in eligible where rallied < 3 {
                         let aid = v.army.fieldString("id")
                         guard !assignedArmyIds.contains(aid) else { continue }
                         if v.province?.fieldString("id") != embarkPort.provinceId {
-                            _ = UnifiedMilitaryDirector.issueCoordinated(
+                            guard UnifiedMilitaryDirector.issueCoordinated(
                                 r,
                                 armyId: aid,
                                 nationIdx: nationIdx,
@@ -447,7 +605,7 @@ public enum OperationalAI {
                                 space: space,
                                 here: v,
                                 soa: soa
-                            )
+                            ) else { continue }
                         }
                         assignedArmyIds.insert(aid)
                         rallied += 1
@@ -461,6 +619,9 @@ public enum OperationalAI {
                 tf.embarkProvId = JS(embarkPort.provinceId)
                 tf.seaComp = JS(matchedComp)
                 tf.phase = JS(phase.rawValue)
+                if heldComp != nil { tf.capturedHarbour = JS(true) }
+                if let assignedID { tf.armyId = JS(assignedID) }
+                if let waiting { tf.waiting = JS(waiting) }
                 tf.requiresAir = JS(wantsAir)
                 tf.createdDay = JS(prevStart)
                 tf.expiresDay = JS(day + 24)
@@ -507,6 +668,10 @@ public enum OperationalAI {
                   let rawKind = o.kind.optionalString, let kind = TaskForceKind(rawValue: rawKind),
                   let targetPid = o.targetProvId.optionalString,
                   let rawPhase = o.phase.optionalString, let phase = AmphibiousPhase(rawValue: rawPhase) else { continue }
+            if o.capturedHarbour.isTruthy {
+                guard nationId != r.regimes.playerNationId.optionalString,
+                      heldHarbour(r, targetPid, by: nationId, soa: WorldSoA.shared(for: r)) else { continue }
+            }
             let exp = o.expiresDay.safeOptionalInt ?? (day + 1)
             if exp < day { continue }
             out.append(JointTaskForce(

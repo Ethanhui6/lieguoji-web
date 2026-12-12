@@ -1355,7 +1355,9 @@ public enum ArmyOrders {
                     let cTargetIdx = provinceAt[cTargetPid]
                     let aStatNow = a.fieldString("status")
                     let isHeldNow = !held.isEmpty && held.contains(Daily.key("army", id))
-                    if curDayNow > untilDay || cTargetIdx == nil || (cRole == "assault" && en.isEmpty) {
+                    let portLost = camp.capturedHarbour.isTruthy &&
+                        !OperationalAI.heldHarbour(r, cTargetPid, by: nation, soa: batchSoA)
+                    if portLost || curDayNow > untilDay || cTargetIdx == nil || (cRole == "assault" && en.isEmpty) {
                         r.regimes.campaignOrders.delete(id)
                     } else if let cIdx = cTargetIdx {
                         let ctrlStr = controller(cTargetPid) ?? ""

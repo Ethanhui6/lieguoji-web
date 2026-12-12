@@ -1649,6 +1649,8 @@ import LieguojiCore
             let chosen = bestWorld ?? PreviewWorld.build(inputs, seed: String(UInt32.random(in: 0...UInt32.max)), template: "pangea", nations: 10, cities: 96)
             return (inputs, chosen)
         }.value
+        // 低速设备上，用户可能已越过开屏并选择了另一幅地图。
+        guard !Task.isCancelled, map == nil, phase == .splash || phase == .title else { return }
         if let built {
             previewInputs = built.0
             previewInputsTier = .standard20K

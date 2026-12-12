@@ -127,6 +127,7 @@ struct PhosphorIcon: View {
         case .polity: return .polity
         case .edict: return .edict
         case .views: return .views
+        case .anchor: return .anchor
         default: return nil
         }
     }

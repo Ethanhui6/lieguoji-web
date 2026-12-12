@@ -721,6 +721,9 @@ struct TitleView: View {
         case .update:
             ViewBoundary {
                 CloudUpdateSheet(platform: platform)
+                    .onChange(of: platform.updateInfo, initial: true) { _, _ in
+                        if case .update? = activeSheet { platform.didShowUpdateSheet() }
+                    }
                     .onReceive(platform.$showUpdateSheet.dropFirst()) { visible in
                         if !visible { activeSheet = nil }
                     }

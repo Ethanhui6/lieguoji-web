@@ -165,6 +165,8 @@ struct RootView: View {
             }
             _ = await hotPack.checkManifest(autoPrompt: platform.updateInfo?.hasAppUpdate != true && !platform.showUpdateSheet)
         }
+        // 标题底图与联网检查互相独立，离线及云端超时也能尽早准备首帧。
+        .task { await model.loadBackdrop() }
         .sheet(isPresented: $hotPack.showHotUpdateSheet) {
             HotUpdateSheet(hotPack: hotPack) {
                 await model.applyCloud()

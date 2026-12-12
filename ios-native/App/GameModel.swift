@@ -1189,6 +1189,9 @@ import LieguojiCore
                 self?.nationInfoCache.removeAll(keepingCapacity: false)
                 self?.nationalSpiritsCache.removeAll(keepingCapacity: false)
                 self?.financeInfoCache.removeAll(keepingCapacity: false)
+                self?.armyRoutes = VisibleRouteCache()
+                self?.fleetRoutes = VisibleRouteCache()
+                MapLayers.clearStaticCaches()
                 EventScrollImageCache.releaseMemory()
                 // MapTileStreamer has its own observer. Never dispose its new requests twice.
                 UnitArt.clearCache()
@@ -1277,6 +1280,8 @@ import LieguojiCore
     private func switchWorld(to nextMap: WorldMap) -> UUID {
         let nextID = UUID()
         controller.prepareForWorldSwitch(to: nextID)
+        armyRoutes = VisibleRouteCache()
+        fleetRoutes = VisibleRouteCache()
         map = nextMap
         worldID = nextID
         return nextID
@@ -2986,11 +2991,24 @@ import LieguojiCore
     /// 战况飘字: each province's battle losses this step (and fleets' hull lost at sea) float up over the
     /// map, so a fight reads at a glance. Ten at most a step, the biggest first.
     private func battleHits(_ a: GameState, _ b: GameState) {
-        guard controller.onHits != nil, controller.reveal >= 1, controller.play.showArmies else { return }
-        var before = [String: Int](); for x in a.armies { before[x.id] = x.troops }
+        guard controller.onHits != nil, controller.reveal >= 1, controller.play.showArmies,
+              controller.play.showBattleFloats, !controller.sheetOpen else { return }
+        var before: [String: Int]?
         var byProvince = [Int: (x: Float, y: Float, n: Int, loss: Int)]()
-        for x in b.armies where x.province >= 0 && x.x.isFinite && x.y.isFinite {
-            guard let t = before[x.id], t > x.troops, x.status == "fighting" || x.status == "retreating" else { continue }
+        for (i, x) in b.armies.enumerated() where x.province >= 0 && x.x.isFinite && x.y.isFinite {
+            guard x.status == "fighting" || x.status == "retreating" else { continue }
+            let prior: Int?
+            if i < a.armies.count && a.armies[i].id == x.id {
+                prior = a.armies[i].troops
+            } else {
+                if before == nil {
+                    var lookup = [String: Int](minimumCapacity: a.armies.count)
+                    for old in a.armies { lookup[old.id] = old.troops }
+                    before = lookup
+                }
+                prior = before?[x.id]
+            }
+            guard let t = prior, t > x.troops else { continue }
             var e = byProvince[x.province] ?? (0, 0, 0, 0)
             e.x += x.x; e.y += x.y; e.n += 1; e.loss += t - x.troops
             byProvince[x.province] = e
@@ -3037,7 +3055,7 @@ import LieguojiCore
                 }
             }
             if next.nations.isEmpty && !previous.nations.isEmpty { next.nations = previous.nations }
-            if next.fleets == nil { next.fleets = previous.fleets }
+            if next.fleets == nil && next.fleetDeltaMode != true { next.fleets = previous.fleets }
             if next.ports == nil { next.ports = previous.ports }
             if next.forts == nil { next.forts = previous.forts }
             if next.holy == nil { next.holy = previous.holy }
@@ -3045,73 +3063,7 @@ import LieguojiCore
             if next.ruins == nil { next.ruins = previous.ruins }
             if next.yards == nil { next.yards = previous.yards }
             if next.events.isEmpty && !previous.events.isEmpty { next.events = previous.events }
-            if next.armyDeltaMode == true {
-                var order = previous.armies.map(\.id)
-                var merged = Dictionary(previous.armies.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
-                for var a in next.armies {
-                    if let prev = merged[a.id] {
-                        if let ph = a.pathHash, ph != 0, a.pathPoints == nil, prev.pathHash == ph {
-                            a.pathPoints = prev.pathPoints
-                            if a.pathSpeed == nil { a.pathSpeed = prev.pathSpeed }
-                        }
-                    } else {
-                        order.append(a.id)
-                    }
-                    merged[a.id] = a
-                }
-                if let rem = next.removedArmyIds, !rem.isEmpty {
-                    let remSet = Set(rem)
-                    for rid in rem { merged.removeValue(forKey: rid) }
-                    order.removeAll { remSet.contains($0) }
-                }
-                next.armies = order.compactMap { merged[$0] }
-                next.armyDeltaMode = false
-                next.removedArmyIds = nil
-            } else if !previous.armies.isEmpty, next.armies.contains(where: { ($0.pathHash ?? 0) != 0 && $0.pathPoints == nil }) {
-                let prevById = Dictionary(previous.armies.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-                for i in next.armies.indices {
-                    if let ph = next.armies[i].pathHash, ph != 0, next.armies[i].pathPoints == nil,
-                       let prev = prevById[next.armies[i].id], prev.pathHash == ph {
-                        next.armies[i].pathPoints = prev.pathPoints
-                        if next.armies[i].pathSpeed == nil { next.armies[i].pathSpeed = prev.pathSpeed }
-                    }
-                }
-            }
-            if next.fleetDeltaMode == true, let prevFleets = previous.fleets {
-                var order = prevFleets.map(\.id)
-                var merged = Dictionary(prevFleets.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
-                for var f in next.fleets ?? [] {
-                    if let prev = merged[f.id] {
-                        if let ph = f.pathHash, ph != 0, f.pathPoints == nil, prev.pathHash == ph {
-                            f.pathPoints = prev.pathPoints
-                            if f.pathSpeed == nil { f.pathSpeed = prev.pathSpeed }
-                        }
-                    } else {
-                        order.append(f.id)
-                    }
-                    merged[f.id] = f
-                }
-                if let rem = next.removedFleetIds, !rem.isEmpty {
-                    let remSet = Set(rem)
-                    for rid in rem { merged.removeValue(forKey: rid) }
-                    order.removeAll { remSet.contains($0) }
-                }
-                next.fleets = order.compactMap { merged[$0] }
-                next.fleetDeltaMode = false
-                next.removedFleetIds = nil
-            } else if var fl = next.fleets, let prevFleets = previous.fleets, !prevFleets.isEmpty, fl.contains(where: { ($0.pathHash ?? 0) != 0 && $0.pathPoints == nil }) {
-                let prevById = Dictionary(prevFleets.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-                var patched = false
-                for i in fl.indices {
-                    if let ph = fl[i].pathHash, ph != 0, fl[i].pathPoints == nil,
-                       let prev = prevById[fl[i].id], prev.pathHash == ph {
-                        fl[i].pathPoints = prev.pathPoints
-                        if fl[i].pathSpeed == nil { fl[i].pathSpeed = prev.pathSpeed }
-                        patched = true
-                    }
-                }
-                if patched { next.fleets = fl }
-            }
+            next.resolveUnitUpdates(from: previous)
         }
         // v11.0.0：本机推演完全跳过 streamBuffer 基线拷贝；远程主动推流时严禁反向覆写后台解码队列基线！
         if remoteAddress != nil && !fromSlimStream && !remotePushActive {
@@ -3229,13 +3181,7 @@ import LieguojiCore
         }
         var newEvents: [GameState.Event] = []
         if let previous {
-            let eventsQuickSame = previous.events.count == next.events.count
-                && previous.events.last?.day == next.events.last?.day
-                && previous.events.last?.text == next.events.last?.text
-            if !eventsQuickSame && previous.events != next.events {
-                let seen = Set(previous.events.map(\.text))
-                newEvents = next.events.filter { !seen.contains($0.text) }
-            }
+            newEvents = GameState.Event.additions(previous: previous.events, current: next.events)
             announce(previous, next, newEvents: newEvents)
             if let cur = herald, !ShotTour.on, !Self.isHeraldTimely(cur, state: next) {
                 herald = nil
@@ -4230,21 +4176,22 @@ import LieguojiCore
         controller.washes = frame
     }
 
-    private static func unpackPathPoints(_ flat: [Float]?) -> [SIMD2<Float>] {
-        guard let flat, flat.count >= 2 else { return [] }
-        var out = [SIMD2<Float>]()
-        out.reserveCapacity(flat.count / 2)
-        var i = 0
-        while i + 1 < flat.count {
-            let x = flat[i], y = flat[i + 1]
-            if x.isFinite && y.isFinite { out.append(SIMD2(x, y)) }
-            i += 2
-        }
-        return out
-    }
+    private var armyRoutes = VisibleRouteCache()
+    private var fleetRoutes = VisibleRouteCache()
 
     func refreshArmies() {
-        guard let state else { controller.armies = []; return }
+        guard let state else {
+            controller.armies = []
+            armyRoutes = VisibleRouteCache()
+            fleetRoutes = VisibleRouteCache()
+            return
+        }
+        armyRoutes.beginFrame()
+        fleetRoutes.beginFrame()
+        defer {
+            armyRoutes.endFrame()
+            fleetRoutes.endFrame()
+        }
         // v16.10.0：按稳定军团 ID 自动重映射 RTS 多选下标，彻底修复军队阵亡/新募后误调他军的错位 Bug！
         if !controller.groupArmyIds.isEmpty {
             let idSet = Set(controller.groupArmyIds)
@@ -4277,7 +4224,7 @@ import LieguojiCore
                                           embarked: a.embarked ?? false,
                                           pathHash: a.pathHash ?? 0,
                                           pathSpeed: a.pathSpeed ?? 0,
-                                          pathPoints: Self.unpackPathPoints(a.pathPoints))
+                                          pathPoints: armyRoutes.points(id: a.id, flat: a.pathPoints))
         }
         // Harbour anchors in the occupier's colour (not tappable; the province panel lists them), then fleets.
         // v39.1.0：若海港锚点距本州城池圆点过近（< 10 图格），柔和向港湾外侧错开，彻底避免港口图标与沿海城徽重叠！
@@ -4315,7 +4262,7 @@ import LieguojiCore
                                                   culture: cult,
                                                   pathHash: f.pathHash ?? 0,
                                                   pathSpeed: f.pathSpeed ?? 0,
-                                                  pathPoints: Self.unpackPathPoints(f.pathPoints)))
+                                                  pathPoints: fleetRoutes.points(id: f.id, flat: f.pathPoints)))
         }
         // v17.1.1 商船航速与零闪烁终极修复：
         // 1) 真实缓慢远洋航速（2.8 图格/秒，完全独立于 64× 倍速）；
@@ -4350,9 +4297,10 @@ import LieguojiCore
         // Land stacks are spread once by MapRenderer in screen space. Keep their world positions exact.
         Self.offsetFleets(&sprites)
         // 兵力条与兵力字（预建国色查表，避免每步重复解析 200+ 次 CSS 十六进制字符串）。
-        var counts = [String: String]()
-        var ratios = [String: Float]()
-        var barColors = [String: RGB]()
+        let badgeCount = state.armies.count + (state.fleets?.count ?? 0)
+        var counts = [String: String](minimumCapacity: badgeCount)
+        var ratios = [String: Float](minimumCapacity: badgeCount)
+        var barColors = [String: RGB](minimumCapacity: badgeCount)
         let fallbackRGB = RGB(0.32, 0.56, 0.36)
         let nationPalette: [RGB] = map?.meta.nations.map { RGB(css: $0.color) ?? fallbackRGB } ?? []
         func nationRGB(_ n: Int) -> RGB {
@@ -4419,12 +4367,12 @@ import LieguojiCore
             // v16.4.0：选中行军单位时立即用本地路径契约 0ms 绘制路线，不等远程 RPC 往返！
             if targetChanged || controller.route.isEmpty {
                 if let selected, state.armies.indices.contains(selected), state.armies[selected].id == id {
-                    let pts = Self.unpackPathPoints(state.armies[selected].pathPoints)
+                    let pts = armyRoutes.points(id: id, flat: state.armies[selected].pathPoints)
                     if !pts.isEmpty {
                         controller.route = [SIMD2(state.armies[selected].x, state.armies[selected].y)] + pts
                     }
                 } else if let choosing, let fleets = state.fleets, fleets.indices.contains(choosing), fleets[choosing].id == id {
-                    let pts = Self.unpackPathPoints(fleets[choosing].pathPoints)
+                    let pts = fleetRoutes.points(id: id, flat: fleets[choosing].pathPoints)
                     if !pts.isEmpty {
                         controller.route = [SIMD2(fleets[choosing].x, fleets[choosing].y)] + pts
                     }

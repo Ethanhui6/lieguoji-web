@@ -23,8 +23,7 @@ public final class EngineService {
     private var slimStaticInitialized = false
     private var slimFramesSinceFullStatic = 0
     private var lastSlimOwners: [Int] = []
-    private var lastSlimEventDay: Int = -1
-    private var lastSlimEventText: String = ""
+    private var lastSlimEvents: [GameState.Event] = []
     /// v38.8.0：复用单实例 `JSONEncoder`，消除高频推流帧与 RPC 回包的编码器重复构造开销。
     private let jsonEncoder = JSONEncoder()
     private struct ArmyDeltaSig: Equatable {
@@ -106,8 +105,7 @@ public final class EngineService {
         lastSlimNations = []
         lastSlimFleets = []
         lastSlimFleetsById.removeAll(keepingCapacity: true)
-        lastSlimEventDay = -1
-        lastSlimEventText = ""
+        lastSlimEvents = []
     }
 
     @inline(__always)
@@ -175,13 +173,7 @@ public final class EngineService {
                 lastSentFleetPathDay[f.id] = gs.day
             }
         }
-        if let lastEv = gs.events.last {
-            lastSlimEventDay = lastEv.day
-            lastSlimEventText = lastEv.text
-        } else {
-            lastSlimEventDay = -1
-            lastSlimEventText = ""
-        }
+        lastSlimEvents = gs.events
         lastSlimPorts = gs.ports ?? []
         lastSlimForts = gs.forts ?? []
         lastSlimHoly = gs.holy ?? []
@@ -309,17 +301,9 @@ public final class EngineService {
                 gs.ownersDelta = nil
             }
 
-            if let lastEv = gs.events.last {
-                if lastEv.day == lastSlimEventDay && lastEv.text == lastSlimEventText && lastSlimEventDay >= 0 {
-                    gs.events = []
-                } else {
-                    lastSlimEventDay = lastEv.day
-                    lastSlimEventText = lastEv.text
-                }
-            } else {
-                lastSlimEventDay = -1
-                lastSlimEventText = ""
-            }
+            // 同日同名、地点不同的事件也必须发给客户端。
+            if gs.events == lastSlimEvents { gs.events = [] }
+            else { lastSlimEvents = gs.events }
 
             let curPorts = gs.ports ?? []
             if curPorts == lastSlimPorts { gs.ports = nil } else { lastSlimPorts = curPorts; gs.ports = curPorts }
@@ -542,17 +526,9 @@ public final class EngineService {
                 gs.fleets = curFleets
             }
 
-            if let lastEv = gs.events.last {
-                if lastEv.day == lastSlimEventDay && lastEv.text == lastSlimEventText && lastSlimEventDay >= 0 {
-                    gs.events = []
-                } else {
-                    lastSlimEventDay = lastEv.day
-                    lastSlimEventText = lastEv.text
-                }
-            } else {
-                lastSlimEventDay = -1
-                lastSlimEventText = ""
-            }
+            // 同日同名、地点不同的事件也必须发给客户端。
+            if gs.events == lastSlimEvents { gs.events = [] }
+            else { lastSlimEvents = gs.events }
             if !omitStaticNow {
                 let curPorts = gs.ports ?? []
                 if curPorts == lastSlimPorts { gs.ports = nil } else { lastSlimPorts = curPorts; gs.ports = curPorts }

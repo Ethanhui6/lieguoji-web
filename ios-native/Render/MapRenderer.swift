@@ -2297,8 +2297,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     }
 
     func setArmies(_ rawSprites: [ArmySprite], route rawPoints: [SIMD2<Float>], snap: Bool = false) {
-        let sprites = rawSprites.filter { $0.x.isFinite && $0.y.isFinite }
-        let points = rawPoints.filter { $0.x.isFinite && $0.y.isFinite }
+        let sprites = rawSprites.allSatisfy { $0.x.isFinite && $0.y.isFinite }
+            ? rawSprites : rawSprites.filter { $0.x.isFinite && $0.y.isFinite }
+        let points = rawPoints.allSatisfy { $0.x.isFinite && $0.y.isFinite }
+            ? rawPoints : rawPoints.filter { $0.x.isFinite && $0.y.isFinite }
         if snap || sprites != armySprites {
             let now = CACurrentMediaTime()
             if !snap && lastArrivalTime > 0 {
@@ -2311,7 +2313,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
             _ = adaptiveJitter.observeArrival(at: now)
             lastArrivalTime = now
-            let previousReorg = Dictionary(armySprites.map { ($0.key, $0.reorganizing) }, uniquingKeysWith: { a, _ in a })
+            var previousReorg = Set<String>()
+            for s in armySprites where s.reorganizing { previousReorg.insert(s.key) }
             let safeTween = tweenDuration.isFinite ? tweenDuration : 0.3
             let newLength = snap ? 0 : max(0.045, safeTween)
             var nextTraj = [String: [TrajectorySample]]()
@@ -2391,7 +2394,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     from[s.key] = origin; to[s.key] = target
                     continue
                 }
-                if s.reorganizing && previousReorg[s.key] != true {
+                if s.reorganizing && !previousReorg.contains(s.key) {
                     nextTraj[s.key] = [TrajectorySample(t: now, pos: target)]
                     from[s.key] = target; to[s.key] = target
                     fading.insert(s.key)
@@ -2441,7 +2444,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             // 仅低倍速下真正战殁（fighting）部队才留短促 0.18s 消散（最多 12 个）！
             var gone = [ArmySprite]()
             if !snap && simDaysPerSecond <= 20.0 {
-                let keys = Set(sprites.map(\.key))
+                let keys = Set(sprites.lazy.map(\.key))
                 let evalT = now - renderDelay
                 for s in armySprites where !s.key.isEmpty && !keys.contains(s.key) && s.fighting && s.army >= 0 && s.unit != "Merchant" && s.unit != "Port" && gone.count < 12 {
                     var g = s
@@ -2514,11 +2517,19 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private func rebuildArmies(at frameNow: CFTimeInterval = CACurrentMediaTime()) {
         let tArmies = CACurrentMediaTime()
         defer { PerfLog.stages.record(.armies, ms: (CACurrentMediaTime() - tArmies) * 1000) }
-        scratchSprites.removeAll(keepingCapacity: true)
-        scratchSprites.append(contentsOf: armySprites)
-        scratchSprites.append(contentsOf: dying)
-        let sprites = scratchSprites
-        scratchGhosts.removeAll(keepingCapacity: true)
+        // 没有退场动画时直接读取当前精灵数组，不在每一帧逐个复制。
+        let sprites: [ArmySprite]
+        if dying.isEmpty {
+            sprites = armySprites
+            if !scratchSprites.isEmpty { scratchSprites.removeAll(keepingCapacity: true) }
+        } else {
+            scratchSprites.removeAll(keepingCapacity: true)
+            scratchSprites.reserveCapacity(armySprites.count + dying.count)
+            scratchSprites.append(contentsOf: armySprites)
+            scratchSprites.append(contentsOf: dying)
+            sprites = scratchSprites
+        }
+        if !scratchGhosts.isEmpty { scratchGhosts.removeAll(keepingCapacity: true) }
         for g in dying { scratchGhosts.insert(g.key) }
         let ghosts = scratchGhosts
         let iconSize = Float(2.56 * 0.84 * 0.35 * (1600.0 / 240.0) * 0.6)

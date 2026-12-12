@@ -121,7 +121,7 @@ public struct GameState: Codable, Equatable, Sendable {
         public var claims: [Claim]? = nil
     }
     public struct Siege: Codable, Equatable, Sendable { public let province: Int; public let nation: Int; public let progress: Double }
-    public struct Event: Codable, Equatable, Sendable { public let day: Int; public let text: String; public let kind: String; public var province: Int? = nil }
+    public struct Event: Codable, Equatable, Hashable, Sendable { public let day: Int; public let text: String; public let kind: String; public var province: Int? = nil }
     public let day: Int
     public let date: Date
     public var owners: [Int]

@@ -172,6 +172,8 @@ public struct HistoricalScenario: Codable, Equatable, Sendable, Identifiable {
     public var historicalRoute: String?
     /// v16.0.0 历史事件主导权：`"decide"`（亲手抉择全部历史分支）/ `"historical"`（史实自动推演）/ `"random"`（AI 自由演义）。
     public var eventControl: String?
+    /// Opt-in only for worlds created from the new two-mode picker. Old saves keep legacy timing.
+    public var chronologyVersion: Int? = nil
     /// v34.0.0 阶段 D2 州郡细分粒度：`"standard"`（标准）/ `"fine"`（精细，默认）/ `"ultraFine"`（极细州郡）。
     public var provinceGranularity: String?
     /// v39.2.0 剧本卷首长篇背景导读（供开局详览与自定义副本文字编辑使用）。

@@ -441,18 +441,35 @@ struct HistoricalAtlasBrowserView: View {
         HistoricalScenarios.archivedScenarios.filter { filter.matches($0.region) }
     }
 
-    private struct RoutePreset: Identifiable {
-        let id: String
-        let title: String
-        let route: String
-        let ctrl: String
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceRouteMotion
 
-    private static let routePresets: [RoutePreset] = [
-        RoutePreset(id: "decide", title: "亲手抉择 · 御批", route: "historical", ctrl: "decide"),
-        RoutePreset(id: "historical", title: "史实自动 · 锁盟", route: "historical", ctrl: "historical"),
-        RoutePreset(id: "sandbox", title: "架空自由 · 演义", route: "sandbox", ctrl: "decide"),
-    ]
+    private var historySelection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("历史走向").font(Theme.section).foregroundStyle(Theme.ink)
+            Picker("历史走向", selection: $historicalRoute) {
+                Text("真实历史").tag("historical")
+                Text("架空演义").tag("sandbox")
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: historicalRoute) { _, choice in
+                if eventControl != "decide" { eventControl = choice == "historical" ? "historical" : "random" }
+                GameFeel.shared.tap()
+            }
+            Text(historicalRoute == "historical"
+                 ? "按史实年月核对局势。若你改写了前提，编年史会说明原定事件为何没有如期发生。"
+                 : "从同一片疆域起步，按局势和选择推演。单靠日期不会强制重演史实。")
+                .font(Theme.caption).foregroundStyle(Theme.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity)
+                .animation(.easeInOut(duration: reduceRouteMotion ? 0.09 : 0.18), value: historicalRoute)
+            Toggle("亲手决定事件分支", isOn: Binding(
+                get: { eventControl == "decide" },
+                set: { eventControl = $0 ? "decide" : (historicalRoute == "historical" ? "historical" : "random") }
+            ))
+            .font(Theme.label).tint(Theme.jade)
+        }
+        .padding(.horizontal, Theme.Layout.pageInset)
+    }
 
     private struct ScenarioEraBucket: Identifiable {
         let id: String
@@ -482,9 +499,7 @@ struct HistoricalAtlasBrowserView: View {
     private var ruleSummary: String {
         let tierText = selectedTier == .standard20K ? "20K" : (selectedTier == .high60K ? "60K" : "120K")
         let granText = selectedGranularity.shortTitle
-        let routeText = eventControl == "decide"
-            ? (historicalRoute == "sandbox" ? "架空演义" : "亲手抉择")
-            : "史实自动"
+        let routeText = (historicalRoute == "sandbox" ? "架空演义" : "真实历史") + (eventControl == "decide" ? " · 亲选" : "")
         let rebelText = rebelMode == "off" ? "无叛乱" : (rebelMode == "historical" ? "拟真叛乱" : "经典乱世")
         return "\(tierText) · \(granText) · \(routeText) · \(rebelText)"
     }
@@ -493,6 +508,7 @@ struct HistoricalAtlasBrowserView: View {
         var copy = sc
         copy.rebelMode = rebelMode
         copy.historicalRoute = historicalRoute
+        copy.chronologyVersion = 1
         copy.eventControl = eventControl
         copy.provinceGranularity = selectedGranularity.rawValue
         // v11.0.0/v34.0.0 统一由 NativeCreation.swift 按网格精度、自选州郡粒度与真实陆地格数自适应划分州郡
@@ -524,7 +540,8 @@ struct HistoricalAtlasBrowserView: View {
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
 
-            // v17.3.0 渐进披露：将精图档位、历史走向与叛乱规则折叠进带实时摘要的古籍折栏，首屏直达 12 部时代剧本
+            historySelection
+
             FoldSection("推演规则与精图档位", expanded: false, summary: ruleSummary) {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 7) {
@@ -618,50 +635,6 @@ struct HistoricalAtlasBrowserView: View {
                                         .foregroundStyle(on ? Theme.onAccent : Theme.ink)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.78)
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: 32)
-                                        .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
-                                }
-                                .buttonStyle(PressStyle())
-                            }
-                        }
-                    }
-
-                    EditorialDivider(inset: 0)
-
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack(spacing: 6) {
-                            InkIcon(glyph: .chronicle, size: 13.5, weight: 1.7)
-                                .foregroundStyle(Theme.seal)
-                                .frame(width: Theme.Layout.iconGutter, alignment: .center)
-                            Text("历史走向与抉择")
-                                .font(Theme.label)
-                                .foregroundStyle(Theme.ink)
-                            Spacer(minLength: 4)
-                            Text(eventControl == "decide"
-                                 ? "全部 \(HistoricalEvents.allEvents.count) 场史实/架空事件亲手御批"
-                                 : (historicalRoute == "historical" ? "按史实自动推进事件与阵营锁盟" : "架空自由演化 · 列国依实力自行分支"))
-                                .font(Theme.caption)
-                                .foregroundStyle(Theme.ink2)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.72)
-                        }
-                        HStack(spacing: 6) {
-                            ForEach(Self.routePresets) { item in
-                                let on = (item.id == "decide" && historicalRoute == "historical" && eventControl == "decide")
-                                    || (item.id == "historical" && historicalRoute == "historical" && eventControl == "historical")
-                                    || (item.id == "sandbox" && historicalRoute == "sandbox")
-                                Button {
-                                    GameFeel.shared.tap()
-                                    historicalRoute = item.route
-                                    eventControl = item.ctrl
-                                } label: {
-                                    Text(item.title)
-                                        .font(Theme.caption)
-                                        .foregroundStyle(on ? Theme.onAccent : Theme.ink)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.8)
                                         .frame(maxWidth: .infinity)
                                         .frame(height: 32)
                                         .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))

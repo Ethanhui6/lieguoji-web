@@ -66,6 +66,55 @@ final class V174OverhaulTests: XCTestCase {
         r.world.day = JS(day)
     }
 
+    func testOptInTimelineRespectsDateAndKeepsPlayerChanges() throws {
+        defer { cleanup() }
+        let engine = try launchScenario("china_1931", seed: "chronology-opt-in")
+        let r = engine.run
+        r.regimes["chronologyVersion"] = JS(1)
+        r.regimes["historyDivergence"] = JS.object()
+        let ev = try XCTUnwrap(HistoricalEvents.eventById["manchukuo_1932"])
+        XCTAssertFalse(HistoricalEvents.followsCalendar(r, ev, year: ev.triggerYear - 1, month: 12, day: 365))
+        XCTAssertTrue(HistoricalEvents.followsCalendar(r, ev, year: ev.triggerYear, month: ev.triggerMonth, day: 365))
+        setScenarioDate(r, year: ev.triggerYear, month: ev.triggerMonth, day: 365)
+        r.regimes.pendingEvent = .null
+        r.regimes.eventQueue = .array([])
+        r.regimes.firedEvents = .object()
+        r.regimes.obsoleteEvents = .object()
+        for other in HistoricalEvents.allEvents where other.id != ev.id {
+            r.regimes.firedEvents[other.id] = JS(10)
+        }
+        HistoricalEvents.tickDay(r)
+        XCTAssertTrue(r.regimes.firedEvents[ev.id].isNull)
+        let record = r.regimes["historyDivergence"][ev.id]
+        XCTAssertFalse(record.reason.asString.isEmpty)
+        let oldDay = record.day.asInt
+        r.world.day = JS(366)
+        HistoricalEvents.tickDay(r)
+        XCTAssertEqual(r.regimes["historyDivergence"][ev.id].day.asInt, oldDay)
+        let original = try XCTUnwrap(HistoricalEvents.allEvents.first { $0.inferredTriggerKind == .chronicle })
+        _ = HistoricalEvents.setHistoricalRoute(r, route: "sandbox")
+        XCTAssertFalse(HistoricalEvents.followsCalendar(r, original, year: original.triggerYear + 1, month: 12, day: 10_000))
+        XCTAssertTrue(HistoricalEvents.followsCalendar(r, ev, year: ev.triggerYear, month: 12, day: 10_000))
+        r.regimes["chronologyVersion"] = .null
+        XCTAssertTrue(HistoricalEvents.followsCalendar(r, original, year: original.triggerYear + 1, month: 12, day: 10_000))
+    }
+
+    func testOccupationCountsOnlyNamedController() {
+        let r = JS.object()
+        r.world = JS.object()
+        r.world.provinces = .array(["third", "owner", "third", "first"].enumerated().map { i, control in
+            let p = JS.object()
+            p.id = JS("p\(i)")
+            p.legalOwner = JS("owner")
+            p.controller = JS(control)
+            return p
+        })
+        var ctx = HistoricalEvents.ConditionEvalContext(r: r, curYear: 1932, curMonth: 3)
+        XCTAssertEqual(ctx.occupied(by: "first", from: "owner"), 1)
+        XCTAssertEqual(ctx.occupied(by: "third", from: "owner"), 2)
+        XCTAssertEqual(ctx.occupied(by: "owner", from: "owner"), 0)
+    }
+
     // MARK: - 1. 1931 开局上海前线必须有驻防部队（#077）
 
     func testChina1931OpeningStationsArmyAtShanghai() throws {

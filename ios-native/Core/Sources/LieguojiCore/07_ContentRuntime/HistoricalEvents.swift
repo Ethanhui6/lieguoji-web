@@ -432,6 +432,10 @@ public enum HistoricalEvents {
         Regimes.enable(r)
         let cleanRoute = (route == "sandbox") ? "sandbox" : "historical"
         r.regimes.historicalRoute = JS(cleanRoute)
+        if scenario.chronologyVersion == 1 {
+            r.regimes["chronologyVersion"] = JS(1)
+            r.regimes["historyDivergence"] = JS.object()
+        }
         r.regimes.firedEvents = .object()
         r.regimes.pendingEvent = .null
         let mapObj = JS.object()
@@ -493,6 +497,31 @@ public enum HistoricalEvents {
 
     // MARK: - 每日低开销检查（按剧本预索引扫描，零拖慢模拟帧）
 
+    static func followsCalendar(_ r: JS, _ ev: EventSpec, year: Int, month: Int, day: Int) -> Bool {
+        guard day >= ev.minDay else { return false }
+        let calendarReached = year > ev.triggerYear || (year == ev.triggerYear && month >= ev.triggerMonth)
+        if r.regimes["chronologyVersion"].safeOptionalInt == 1 {
+            if isHistoricalRoute(r) { return calendarReached }
+            // Free play has no date-only intervention. Events based on the situation
+            // or a prior choice can still fire and use deterministic AI weights.
+            return ev.inferredTriggerKind != .chronicle && year >= ev.triggerYear - 1
+        }
+        if !ev.conditions.isEmpty && historicalFreedom(r) != "strict" { return year >= ev.triggerYear - 1 }
+        return calendarReached
+    }
+
+    private static func noteDivergence(_ r: JS, event: EventSpec, day: Int, reason: String) {
+        guard r.regimes["chronologyVersion"].safeOptionalInt == 1, isHistoricalRoute(r),
+              r.regimes["historyDivergence"][event.id].isNull else { return }
+        if r.regimes["historyDivergence"].isNull { r.regimes["historyDivergence"] = JS.object() }
+        let record = JS.object()
+        record.day = JS(day)
+        record.reason = JS(reason)
+        r.regimes["historyDivergence"][event.id] = record
+        _ = People.announce(r, kind: "event", text: "史实偏离 · \(event.title)未按期发生。\(reason)",
+                            reason: "历史走向", nations: [], province: nil)
+    }
+
     public static func tickDay(_ r: JS) {
         guard UnitKinds.enabled, !r.regimes.isNull, r.regimes.enabled.isTruthy else { return }
         guard let scId = r.regimes.historicalScenarioId.optionalString, !scId.isEmpty else { return }
@@ -528,7 +557,7 @@ public enum HistoricalEvents {
             return max(1, min(12, (curDay % 365) / 30 + 1))
         }()
         let historical = isHistoricalRoute(r)
-        let freedom = historicalFreedom(r)
+        let timeline = r.regimes["chronologyVersion"].safeOptionalInt == 1
         if r.regimes.firedEvents.isNull { r.regimes.firedEvents = .object() }
         if r.regimes.obsoleteEvents.isNull { r.regimes.obsoleteEvents = .object() }
 
@@ -563,28 +592,20 @@ public enum HistoricalEvents {
             guard r.regimes.firedEvents[ev.id].isNull else { continue }
             guard r.regimes.obsoleteEvents[ev.id].isNull else { continue }
 
-            // v17.4.0 架空过期淘汰检查（#070）：超过 maxYear 或 obsoleteIf 成立时永久淘汰，防偏离史实后荒谬弹窗
+            let hasSituationGate = !ev.conditions.isEmpty
+            let due = followsCalendar(r, ev, year: curYear, month: curMonth, day: curDay)
+            if timeline && !due { continue }
             if let maxY = ev.maxYear, curYear > maxY {
                 r.regimes.obsoleteEvents[ev.id] = JS(curDay)
+                noteDivergence(r, event: ev, day: curDay, reason: "已超过事件适用年份 \(maxY) 年。")
                 continue
             }
-            if !ev.obsoleteIf.isEmpty && ev.obsoleteIf.contains(where: { evaluateCondition($0, ctx: &evalCtx).met }) {
+            if let obsolete = ev.obsoleteIf.lazy.map({ evaluateCondition($0, ctx: &evalCtx) }).first(where: { $0.met }) {
                 r.regimes.obsoleteEvents[ev.id] = JS(curDay)
+                noteDivergence(r, event: ev, day: curDay, reason: "\(obsolete.label) · \(obsolete.detail)")
                 continue
             }
-
-            // v38.7.9 精确史实年月门控（废除旧版 minDay <= 45 跳过月份的权宜逻辑；剧本时钟已于真实开局月日启程）：
-            // - 带 `conditions` 的形势驱动事件：满足 minDay 且位于合理年代窗口（非严格史实下最早提前 1 年），战局达成即发；
-            // - 编年事件：严格校验 `(curYear, curMonth) >= (triggerYear, triggerMonth)` 且 `curDay >= minDay`。
-            let hasSituationGate = !ev.conditions.isEmpty
-            let dateReached: Bool
-            if hasSituationGate && freedom != "strict" {
-                dateReached = curYear >= (ev.triggerYear - 1) && curDay >= ev.minDay
-            } else {
-                let calendarReached = (curYear > ev.triggerYear) || (curYear == ev.triggerYear && curMonth >= ev.triggerMonth)
-                dateReached = calendarReached && curDay >= ev.minDay
-            }
-            guard dateReached else { continue }
+            guard due else { continue }
 
             // 月度节流：交互弹窗模式（decide）严格按月封顶并每日至多 1 条，避免连环弹窗刷屏；
             // 自动推演模式（顶部非阻塞快报）保留单日最多 2 条平滑节奏，且不阻断跨月跳转后的逾期史实事件补发。
@@ -597,37 +618,39 @@ public enum HistoricalEvents {
                 break
             }
 
-            guard let actorNid = nationId(r, specId: ev.actorSpecId), Vassals.alive(r, actorNid) else { continue }
+            guard let actorNid = nationId(r, specId: ev.actorSpecId), Vassals.alive(r, actorNid) else { noteDivergence(r, event: ev, day: curDay, reason: "发起方已经退出当前局势。"); continue }
             let targetNid = ev.targetSpecId.flatMap { nationId(r, specId: $0) }
             if ev.targetSpecId != nil && !ev.allowDeadTarget {
-                guard let tNid = targetNid, Vassals.alive(r, tNid) else { continue }
+                guard let tNid = targetNid, Vassals.alive(r, tNid) else { noteDivergence(r, event: ev, day: curDay, reason: "目标势力已不在场。"); continue }
             }
 
             // v14.0.0 传统局势/国力/因果链前置校验
-            if let reqEv = ev.requiresEvent, r.regimes.firedEvents[reqEv].isNull { continue }
-            if let forbEv = ev.forbidsEvent, !r.regimes.firedEvents[forbEv].isNull { continue }
+            if let reqEv = ev.requiresEvent, r.regimes.firedEvents[reqEv].isNull { noteDivergence(r, event: ev, day: curDay, reason: "前置事件「\(eventById[reqEv]?.title ?? reqEv)」尚未发生。"); continue }
+            if let forbEv = ev.forbidsEvent, !r.regimes.firedEvents[forbEv].isNull { noteDivergence(r, event: ev, day: curDay, reason: "已经走向另一条历史分支。"); continue }
             if let (wa, wb) = ev.requireAtWar {
                 guard let na = nationId(r, specId: wa), let nb = nationId(r, specId: wb),
-                      Wars.relation(r, na, nb)?.status.asString == "war" else { continue }
+                      Wars.relation(r, na, nb)?.status.asString == "war" else { noteDivergence(r, event: ev, day: curDay, reason: "所需的交战关系不成立。"); continue }
             }
             if let (pa, pb) = ev.requireAtPeace {
                 guard let na = nationId(r, specId: pa), let nb = nationId(r, specId: pb),
-                      Wars.relation(r, na, nb)?.status.asString != "war" else { continue }
+                      Wars.relation(r, na, nb)?.status.asString != "war" else { noteDivergence(r, event: ev, day: curDay, reason: "尚未满足和平条件。"); continue }
             }
             if let minRatio = ev.minPowerRatio, let tNid = targetNid, Vassals.alive(r, tNid) {
                 let ap = max(1.0, War26.compositePower(r, actorNid).total)
                 let tp = max(1.0, War26.compositePower(r, tNid).total)
-                guard ap / tp >= minRatio else { continue }
+                guard ap / tp >= minRatio else { noteDivergence(r, event: ev, day: curDay, reason: "双方国力对比尚未达到条件。"); continue }
             }
             if let maxCtrl = ev.maxTargetControlRatio, let tNid = targetNid {
-                guard evalCtx.controlRatio(tNid) <= maxCtrl else { continue }
+                guard evalCtx.controlRatio(tNid) <= maxCtrl else { noteDivergence(r, event: ev, day: curDay, reason: "实控疆域仍高于事件门槛。"); continue }
             }
 
             // v17.4.0 实时地图形势条件全面核验（#069 / #072 / #076 / #078）
             if hasSituationGate {
                 var allMet = true
                 for cond in ev.conditions {
-                    if !evaluateCondition(cond, ctx: &evalCtx).met {
+                    let test = evaluateCondition(cond, ctx: &evalCtx)
+                    if !test.met {
+                        noteDivergence(r, event: ev, day: curDay, reason: "\(test.label) · \(test.detail)")
                         allMet = false
                         break
                     }
@@ -831,6 +854,20 @@ public enum HistoricalEvents {
         let curYear: Int
         let curMonth: Int
         private var provCounts: [String: Int]? = nil
+        private var occupiedCounts: [String: [String: Int]]? = nil
+
+        mutating func occupied(by attacker: String, from victim: String) -> Int {
+            if occupiedCounts == nil {
+                var counts = [String: [String: Int]]()
+                for p in r.world.provinces.asArray {
+                    if let owner = p.legalOwner.optionalString, let control = p.controller.optionalString, owner != control {
+                        counts[control, default: [:]][owner, default: 0] += 1
+                    }
+                }
+                occupiedCounts = counts
+            }
+            return occupiedCounts?[attacker]?[victim] ?? 0
+        }
         private var provById: [String: JS]? = nil
         private var cityNamesByProv: [String: [String]]? = nil
         private var armyProvsByNation: [String: Set<String>]? = nil
@@ -931,12 +968,10 @@ public enum HistoricalEvents {
             let initVic = (!r.regimes.initialProvCounts.isNull ? r.regimes.initialProvCounts[vic].optionalNumber : nil).map { max(1.0, $0) } ?? Double(max(1, ctx.controlCount(vic)))
             let curVic = Double(ctx.controlCount(vic))
             let lossRatio = max(0.0, min(1.0, (initVic - curVic) / initVic))
-            // 同时统计进攻方实控但原法理属防守方的州比例
-            var occupiedFromVic = 0
-            for p in r.world.provinces.asArray where p.controller.optionalString == atk && p.legalOwner.optionalString == vic {
-                occupiedFromVic += 1
-            }
-            let occRatio = max(lossRatio, Double(occupiedFromVic) / initVic)
+            let held = min(1.0, Double(ctx.occupied(by: atk, from: vic)) / initVic)
+            // A third party's gains are not this country's gains. Existing worlds
+            // without the new chronology policy retain their recorded rules.
+            let occRatio = r.regimes["chronologyVersion"].safeOptionalInt == 1 ? held : max(lossRatio, held)
             let pct = Int((occRatio * 100).rounded())
             let reqPct = Int((minRatio * 100).rounded())
             let prog = min(1.0, max(0.0, occRatio / max(0.01, minRatio)))
@@ -1124,6 +1159,16 @@ public enum HistoricalEvents {
                 prereqTitles.append(byId[pid]?.title ?? pid)
             }
 
+            let currentPolicy = r.regimes["chronologyVersion"].safeOptionalInt == 1
+            let freeChronicle = currentPolicy && !isHistoricalRoute(r) && ev.inferredTriggerKind == .chronicle
+            if currentPolicy && !fired && !obs {
+                if freeChronicle { continue }
+                if !followsCalendar(r, ev, year: curYear, month: curMonth, day: curDay) {
+                    progs.append(EventConditionProgress(label: "时间条件", met: false, detail: "尚未到达事件窗口"))
+                } else if let reason = r.regimes["historyDivergence"][ev.id].reason.optionalString {
+                    progs.append(EventConditionProgress(label: "史实偏离", met: false, detail: reason))
+                }
+            }
             let status: String
             if fired { status = "fired" }
             else if obs { status = "obsolete" }

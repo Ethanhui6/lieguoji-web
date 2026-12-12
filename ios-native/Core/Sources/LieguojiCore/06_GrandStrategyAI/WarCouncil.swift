@@ -204,6 +204,7 @@ extension ArmyOrders {
         let provIds: [String]
         let provControllers: [String]
         let provLegalOwners: [String?]
+        let contestedByOwner: [String: [Int]]
         let provCenters: [(x: Double, y: Double)]
         let provNeighbors: [[Int]]
         let protrudingFlags: [Bool]
@@ -275,6 +276,7 @@ extension ArmyOrders {
             var provIds = [String]()
             var provControllers = [String]()
             var provLegalOwners = [String?]()
+            var contestedByOwner = [String: [Int]]()
             var provCenters = [(x: Double, y: Double)]()
             var provNeighbors = [[Int]]()
             var protrudingFlags = [Bool]()
@@ -304,7 +306,9 @@ extension ArmyOrders {
                 } else {
                     provControllers.append(p.fieldString("controller"))
                 }
-                provLegalOwners.append(p.legalOwner.optionalString)
+                let legal = p.legalOwner.optionalString
+                provLegalOwners.append(legal)
+                if let legal, legal != provControllers[i] { contestedByOwner[legal, default: []].append(i) }
                 if hasSoACsr {
                     provCenters.append((soa.provCenterX[i], soa.provCenterY[i]))
                     let lo = Int(soa.adjOffsets[i]), hi = Int(soa.adjOffsets[i + 1])
@@ -496,6 +500,7 @@ extension ArmyOrders {
                 provIds: provIds,
                 provControllers: provControllers,
                 provLegalOwners: provLegalOwners,
+                contestedByOwner: contestedByOwner,
                 provCenters: provCenters,
                 provNeighbors: provNeighbors,
                 protrudingFlags: protrudingFlags,
@@ -619,7 +624,7 @@ extension ArmyOrders {
         for f in forces { hostX += f.x * f.troops; hostY += f.y * f.troops }
         hostX /= max(1, mine); hostY /= max(1, mine)
         func away(_ p: Int) -> Double { let at = center(p); return jsHypot(at.x - hostX, at.y - hostY) }
-        let lost = (0..<pCount).filter { c.provLegalOwners[$0] == nation && enemySet.contains(c.provControllers[$0]) && !invadedSet.contains($0) }
+        let lost = (c.contestedByOwner[nation] ?? []).filter { enemySet.contains(c.provControllers[$0]) && !invadedSet.contains($0) }
         for p in lost.sorted(by: { away($0) != away($1) ? away($0) < away($1) : $0 < $1 }).prefix(columns) { defend.append(post(p, need: max(foes(p) * 1.5, siege))) }
 
         // Who touches us, and the provinces where they touch.

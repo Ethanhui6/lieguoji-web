@@ -1010,10 +1010,6 @@ struct NewWorldSheet: View {
     @State private var launchMode: LaunchMode = .standard
     @State private var didApplyInitialMode = false
     @State private var terrainFrameTier: Int = 0 // 0=标准, 1=展幅330pt, 2=巨幅480pt
-    @State private var inlineZoomScale: CGFloat = 1.0
-    @State private var inlineLastZoomScale: CGFloat = 1.0
-    @State private var inlinePanOffset: CGSize = .zero
-    @State private var inlineLastPanOffset: CGSize = .zero
     @State private var options = GameModel.NewWorld()
     @State private var selectedTier: MapResolutionTier = NativeHost.selectedResolutionTier
     /// The seed used while the field is left blank, so the land shown is the land founded.
@@ -1757,170 +1753,19 @@ struct NewWorldSheet: View {
             return 1.66
         }()
         return VStack(spacing: 0) {
-            ZStack(alignment: .bottomTrailing) {
-                ZStack {
-                    // 暖宣海洋底色（对齐 MapPalette.Ocean.warmPaper，杜绝闪烁纯白或荧光蓝）
-                    // v38.7.3：单层原子 Image 原地换帧（移除双层叠放与 .id 强制重建），彻底根治闪白与重影。
-                    Theme.seaColor("warmPaper")
-                    if let terrain {
-                        Image(uiImage: terrain)
-                            .resizable()
-                            .interpolation(.high)
-                            .scaledToFit()
-                            .scaleEffect(inlineZoomScale)
-                            .offset(inlinePanOffset)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    if renderingTerrain && terrain == nil {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.mini).tint(Theme.paperLight)
-                            Text("铺宣勘绘山河…").font(Theme.sans(11.5)).foregroundStyle(Theme.onAccent)
-                        }
-                        .padding(.horizontal, 11).padding(.vertical, 5)
-                        .background(GiltTokens.Palette.mapScrim.opacity(0.80), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                    }
-                }
-                .modifier(OptionalFrameHeightModifier(height: frameHeight, aspect: mapAspect))
-                .frame(maxWidth: .infinity)
-                .clipped()
-                .overlay(
-                    Rectangle()
-                        .stroke(Theme.goldRim.opacity(0.45), lineWidth: 0.85)
-                        .padding(4)
-                        .allowsHitTesting(false)
-                )
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    GameFeel.shared.tap()
-                    showFullPreview = true
-                }
-                // 左上：格局与种子复制铭牌
-                .overlay(alignment: .topLeading) {
-                    Button {
-                        UIPasteboard.general.string = seed
-                        GameFeel.shared.tap()
-                        withAnimation(Motion.tap) { seedCopied = true }
-                        seedCopySerial &+= 1
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(Names.templates.first(where: { $0.id == options.template })?.name ?? options.template)
-                                .font(GiltTokens.Typography.meta).foregroundStyle(Theme.onAccent)
-                            Text(seedCopied ? "· 已复制" : "· #\(seed.prefix(6))")
-                                .font(GiltTokens.Typography.meta).foregroundStyle(seedCopied ? GiltTokens.Palette.goldDeep : Theme.onAccent.opacity(0.72)).monospacedDigit()
-                        }
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(GiltTokens.Palette.mapScrim.opacity(0.74), in: Capsule())
-                        .overlay(Capsule().strokeBorder(GiltTokens.Palette.hudHighlight.opacity(0.42), lineWidth: 0.75))
-                    }
-                    .buttonStyle(PressStyle())
-                    .padding(10)
-                }
-                // 右上：地貌 / 势力 / 水系 三态切换胶囊
-                .overlay(alignment: .topTrailing) {
-                    HStack(spacing: 2) {
-                        ForEach(PreviewTab.allCases) { tab in
-                            let on = previewTab == tab
-                            Button {
-                                GameFeel.shared.tap()
-                                immediateRoll = true
-                                withAnimation(Motion.tap) { previewTab = tab }
-                            } label: {
-                                Text(tab.rawValue)
-                                    .font(GiltTokens.Typography.meta)
-                                    .foregroundStyle(on ? GiltTokens.Palette.goldDeep : Theme.onAccent.opacity(0.78))
-                                    .padding(.horizontal, 9).frame(height: 26)
-                                    .background {
-                                        if on {
-                                            Capsule()
-                                                .fill(GiltTokens.Palette.mark)
-                                                .overlay(Capsule().strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.8))
-                                                .matchedGeometryEffect(id: "preview-tab", in: previewTabPill)
-                                        }
-                                    }
-                            }
-                            .buttonStyle(.giltStandard)
-                        }
-                    }
-                    .padding(2.5)
-                    .background(GiltTokens.Palette.mapScrim.opacity(0.76), in: Capsule())
-                    .overlay(Capsule().strokeBorder(GiltTokens.Palette.hudHighlight.opacity(0.42), lineWidth: 0.75))
-                    .animation(GiltMotion.segmentSlide, value: previewTab)
-                    .padding(10)
-                }
-                // 左下：展幅/巨幅切换 + 全屏详览放大按钮 + 缩放倍率
-                .overlay(alignment: .bottomLeading) {
-                    HStack(spacing: 6) {
-                        Button {
-                            GameFeel.shared.tap()
-                            withAnimation(Motion.panel) { terrainFrameTier = (terrainFrameTier + 1) % 3 }
-                        } label: {
-                            Text(frameLabel)
-                                .font(GiltTokens.Typography.meta)
-                                .foregroundStyle(Theme.onAccent)
-                                .padding(.horizontal, 10).frame(height: 30)
-                                .background(GiltTokens.Palette.mapScrim.opacity(0.74), in: Capsule())
-                                .overlay(Capsule().strokeBorder(GiltTokens.Palette.hudHighlight.opacity(0.42), lineWidth: 0.7))
-                        }
-                        .buttonStyle(PressStyle())
-
-                        Button {
-                            GameFeel.shared.tap()
-                            showFullPreview = true
-                        } label: {
-                            HStack(spacing: 4) {
-                                InkIcon(glyph: .zoomIn, size: 12.5, weight: 1.75)
-                                Text("详览").font(GiltTokens.Typography.meta)
-                            }
-                            .foregroundStyle(Theme.onAccent)
-                            .padding(.horizontal, 10).frame(height: 30)
-                            .background(GiltTokens.Palette.mapScrim.opacity(0.74), in: Capsule())
-                            .overlay(Capsule().strokeBorder(GiltTokens.Palette.hudHighlight.opacity(0.42), lineWidth: 0.7))
-                        }
-                        .buttonStyle(PressStyle())
-
-                        if inlineZoomScale > 1.04 {
-                            Button {
-                                GameFeel.shared.tap()
-                                withAnimation(Motion.tap) {
-                                    inlineZoomScale = 1.0; inlineLastZoomScale = 1.0
-                                    inlinePanOffset = .zero; inlineLastPanOffset = .zero
-                                }
-                            } label: {
-                                Text(String(format: "%.1f× 复原", inlineZoomScale))
-                                    .font(Theme.caption).monospacedDigit()
-                                    .foregroundStyle(Theme.tealInk)
-                                    .padding(.horizontal, 8).frame(height: 28)
-                                    .background(Theme.folioSurface.opacity(0.95), in: Capsule())
-                                    .overlay(Capsule().stroke(Theme.goldRim, lineWidth: 0.8))
-                            }
-                            .buttonStyle(PressStyle())
-                        } else if refiningExact {
-                            HStack(spacing: 4) {
-                                ProgressView().controlSize(.mini).tint(Theme.gold)
-                                Text("精绘国界").font(Theme.sans(10.5)).foregroundStyle(Theme.ink2)
-                            }
-                            .padding(.horizontal, 8).frame(height: 26)
-                            .background(Theme.paperLight.opacity(0.90), in: Capsule())
-                        }
-                    }
-                    .padding(10)
-                }
-
-                // 右下：金线青字「换一方山河」（命中预摇队列时 0ms 瞬切）
-                Button {
-                    rollNextSeed()
-                } label: {
-                    HStack(spacing: 5) {
-                        InkIcon(glyph: .refresh, size: 13.5, weight: 1.75)
-                            .rotationEffect(.degrees(refreshSpin))
-                        Text("换一方山河").font(Theme.label)
-                    }
-                    .foregroundStyle(GiltTokens.Palette.goldDeep).padding(.horizontal, 13).frame(height: 32)
-                    .background(GiltTokens.Palette.mapScrim.opacity(renderingTerrain && terrain == nil ? 0.68 : 0.80), in: Capsule())
-                    .overlay(Capsule().strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.85))
-                }
-                .buttonStyle(PressStyle()).padding(10)
+            atlasLegend
+            InlineAtlasViewport(image: terrain, busy: renderingTerrain, seed: seed) {
+                GameFeel.shared.tap()
+                showFullPreview = true
             }
+            .modifier(OptionalFrameHeightModifier(height: frameHeight, aspect: mapAspect))
+            .frame(maxWidth: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                .strokeBorder(Theme.hairline, lineWidth: 0.75))
+            .padding(.horizontal, 6)
+            atlasActions(frameLabel)
+            Rectangle().fill(Theme.hairline).frame(height: 0.5).padding(.horizontal, 14)
 
             // 底部极简地理勘测条（等宽数字 + 河流脉数 + 右侧战略评语）
             HStack(spacing: 7) {
@@ -1946,10 +1791,106 @@ struct NewWorldSheet: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(Theme.folioSurface)
         }
-        .clipShape(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(Theme.hairline, lineWidth: 0.8))
+        .background(Theme.folioSurface)
+        .clipShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
+    }
+
+    private var atlasLegend: some View {
+        HStack(spacing: 6) {
+            Button {
+                UIPasteboard.general.string = seed
+                GameFeel.shared.tap()
+                withAnimation(Motion.tap) { seedCopied = true }
+                seedCopySerial &+= 1
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Names.templates.first(where: { $0.id == options.template })?.name ?? options.template)
+                        .font(Theme.kai(15)).foregroundStyle(Theme.ink)
+                    Text(seedCopied ? "已复制种子" : "#\(seed.prefix(8))")
+                        .font(Theme.kai(12)).foregroundStyle(seedCopied ? Theme.tealInk : Theme.ink2)
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.giltStandard)
+            .accessibilityHint("复制完整地图种子")
+            if refiningExact {
+                ProgressView().controlSize(.mini).tint(Theme.tealInk).accessibilityLabel("精绘国界")
+            }
+            HStack(spacing: 0) {
+                ForEach(PreviewTab.allCases) { tab in
+                    let on = tab == previewTab
+                    Button {
+                        guard !on else { return }
+                        GameFeel.shared.tap()
+                        immediateRoll = true
+                        withAnimation(GiltMotion.segmentSlide) { previewTab = tab }
+                    } label: {
+                        Text(tab.rawValue).font(Theme.kai(14)).lineLimit(1)
+                            .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
+                            .frame(width: 46, height: 32)
+                            .background {
+                                if on {
+                                    RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                                        .fill(GiltTokens.Palette.mark)
+                                        .matchedGeometryEffect(id: "preview-tab", in: previewTabPill)
+                                }
+                            }
+                            .frame(height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltStandard)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 3)
+            .background {
+                RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                    .fill(Theme.ink.opacity(0.045)).frame(height: 38)
+            }
+        }
+        .padding(.leading, 14).padding(.trailing, 9).padding(.vertical, 5)
+    }
+
+    private func atlasActions(_ frameLabel: String) -> some View {
+        HStack(spacing: 3) {
+            Button {
+                GameFeel.shared.tap()
+                withAnimation(Motion.panel) { terrainFrameTier = (terrainFrameTier + 1) % 3 }
+            } label: {
+                Text(frameLabel).font(Theme.kai(14)).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.giltStandard)
+            Rectangle().fill(Theme.hairline).frame(width: 0.75, height: 14)
+            Button {
+                GameFeel.shared.tap()
+                showFullPreview = true
+            } label: {
+                HStack(spacing: 6) {
+                    InkIcon(glyph: .zoomIn, size: 15, weight: 1.65)
+                    Text("详览").font(Theme.kai(14))
+                }
+                .padding(.horizontal, 6).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.giltStandard)
+            Spacer(minLength: 1)
+            Button(action: rollNextSeed) {
+                HStack(spacing: 7) {
+                    InkIcon(glyph: .refresh, size: 15, weight: 1.65).rotationEffect(.degrees(refreshSpin))
+                    Text("换一方山河").font(Theme.kai(15))
+                }
+                .foregroundStyle(Theme.tealInk)
+                .padding(.horizontal, 11).frame(height: 36)
+                .background(GiltTokens.Palette.mark, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                .frame(height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.giltStandard)
+        }
+        .lineLimit(1).minimumScaleFactor(0.85)
+        .foregroundStyle(Theme.ink)
+        .padding(.horizontal, 9).padding(.vertical, 3)
     }
 
     private func rollNextSeed() {
@@ -2094,6 +2035,86 @@ struct NewWorldSheet: View {
     }
 }
 
+/// 将每次缩放的刷新限制在图像所在的视图。原倍率不注册单指拖动，交还给外层滚动页。
+private struct InlineAtlasViewport: View {
+    let image: UIImage?
+    let busy: Bool
+    let seed: String
+    let open: () -> Void
+    @State private var scale: CGFloat = 1
+    @State private var anchorScale: CGFloat = 1
+    @State private var pan: CGSize = .zero
+    @State private var anchorPan: CGSize = .zero
+
+    private func bounded(_ offset: CGSize, in box: CGSize) -> CGSize {
+        guard let size = image?.size, size.width > 0, size.height > 0 else { return .zero }
+        let fit = min(box.width / size.width, box.height / size.height)
+        let x = max(0, (size.width * fit * scale - box.width) / 2)
+        let y = max(0, (size.height * fit * scale - box.height) / 2)
+        return CGSize(width: min(x, max(-x, offset.width)), height: min(y, max(-y, offset.height)))
+    }
+
+    private func reset() {
+        scale = 1
+        anchorScale = 1
+        pan = .zero
+        anchorPan = .zero
+    }
+
+    var body: some View {
+        GeometryReader { reader in
+            let box = reader.size
+            ZStack {
+                Theme.seaColor("warmPaper")
+                if let image {
+                    Image(uiImage: image).resizable().interpolation(.high).scaledToFit()
+                        .scaleEffect(scale).offset(pan)
+                } else if busy {
+                    ProgressView("勘绘中").tint(Theme.tealInk).font(Theme.kai(13))
+                        .padding(10).background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                }
+            }
+            .frame(width: box.width, height: box.height)
+            .clipped().contentShape(Rectangle())
+            .gesture(MagnificationGesture()
+                .onChanged { value in
+                    scale = min(6, max(1, anchorScale * value))
+                    pan = bounded(pan, in: box)
+                }
+                .onEnded { _ in
+                    if scale < 1.04 { reset() }
+                    anchorScale = scale
+                    anchorPan = pan
+                })
+            .simultaneousGesture(scale > 1.01 ? DragGesture(minimumDistance: 5)
+                .onChanged { g in
+                    pan = bounded(CGSize(width: anchorPan.width + g.translation.width,
+                                         height: anchorPan.height + g.translation.height), in: box)
+                }
+                .onEnded { _ in anchorPan = pan } : nil)
+            .onTapGesture(perform: open)
+            .onChange(of: box) { _, size in
+                pan = bounded(pan, in: size)
+                anchorPan = pan
+            }
+            .onChange(of: seed) { _, _ in reset() }
+            .overlay(alignment: .bottomLeading) {
+                if scale > 1.03 {
+                    Button {
+                        withAnimation(Motion.tap) { reset() }
+                    } label: {
+                        Text(String(format: "%.1f× 复原", scale)).font(Theme.kai(13)).foregroundStyle(Theme.tealInk)
+                            .padding(.horizontal, 10).frame(height: 32)
+                            .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .frame(height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltStandard).padding(.leading, 8)
+                }
+            }
+        }
+    }
+}
+
 /// v17.3.0 全屏舆图捏合详览页（1×–4× 双指缩放与拖拽查河道关隘 + 实时切换地貌/势力/水系）。
 private struct AtlasFullPreviewSheet: View {
     let image: UIImage?
@@ -2119,7 +2140,7 @@ private struct AtlasFullPreviewSheet: View {
                 .padding(.top, 8)
 
             ZStack {
-                Color(red: 0.32, green: 0.49, blue: 0.53)
+                Theme.seaColor("warmPaper")
                 if let image {
                     Image(uiImage: image)
                         .resizable()
@@ -2190,15 +2211,16 @@ private struct AtlasFullPreviewSheet: View {
                 .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.hairline, lineWidth: 0.75))
                 .padding(14)
             }
-            .overlay(alignment: .bottomLeading) {
-                Text(refiningExact ? "后台精绘 1:1 州郡国界中…" : "双指捏合最高 10× 放大 · 当前 \(String(format: "%.1f×", scale)) · 双击复原")
-                    .font(Theme.caption).monospacedDigit()
-                    .foregroundStyle(Theme.onAccent)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(GiltTokens.Palette.mapScrim.opacity(0.80), in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
-                    .padding(14)
+            .onChange(of: seed) { _, _ in
+                scale = 1
+                lastScale = 1
+                offset = .zero
+                lastOffset = .zero
             }
-            .overlay(alignment: .bottomTrailing) {
+            HStack(spacing: 6) {
+                Text(refiningExact ? "精绘国界中…" : "\(String(format: "%.1f×", scale))  ·  双指缩放，双击复原")
+                    .font(Theme.kai(13)).foregroundStyle(Theme.ink2).lineLimit(2)
+                Spacer(minLength: 0)
                 HStack(spacing: 6) {
                     Button {
                         withAnimation(GiltMotion.pressSpring) {
@@ -2227,8 +2249,9 @@ private struct AtlasFullPreviewSheet: View {
                     }
                     .buttonStyle(.giltStandard)
                 }
-                .padding(14)
             }
+            .padding(.horizontal, Theme.Layout.pageInset).padding(.vertical, 5)
+            .background(Theme.folioSurface)
 
             EditorialDivider(inset: 0)
             HStack(spacing: 10) {
@@ -2245,9 +2268,9 @@ private struct AtlasFullPreviewSheet: View {
                         InkIcon(glyph: .refresh, size: 13.5, weight: 1.75)
                         Text("换一方").font(Theme.label)
                     }
-                    .foregroundStyle(Theme.folioSurface)
-                    .padding(.horizontal, 12).frame(height: 38)
-                    .background(Theme.ink, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .foregroundStyle(Theme.tealInk)
+                    .padding(.horizontal, 12).frame(height: 44)
+                    .background(GiltTokens.Palette.mark, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.goldRim.opacity(0.75), lineWidth: 0.85))
                 }
                 .buttonStyle(PressStyle())

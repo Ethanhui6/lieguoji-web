@@ -1533,8 +1533,8 @@ private struct HubUpdateTabView: View {
 
                 if hotPack.installedTotalBytes > 0 {
                     EditorialTactileButton(title: "清理缓存", icon: .trash, compact: true) {
-                        hotPack.clearCache()
-                        onToast("已清理本地热更资源缓存")
+                        if hotPack.clearCache() { onToast("已清理本地热更资源缓存") }
+                        else { onToast(hotPack.errorMessage ?? "暂时不能清理") }
                     }
                 }
             }

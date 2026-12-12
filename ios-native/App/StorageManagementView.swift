@@ -15,6 +15,7 @@ struct StorageManagementView: View {
     @State private var generation = 0
     @State private var notice = ""
     @State private var query = ""
+    @ObservedObject private var hotPack = HotPackManager.shared
 
     private static func roots() -> StorageInventory.Roots? {
         let fm = FileManager.default
@@ -38,6 +39,12 @@ struct StorageManagementView: View {
         .foregroundStyle(Theme.ink)
         .interactiveDismissDisabled(removing)
         .task(id: generation) { await reload() }
+        .onChange(of: hotPack.updating) { wasUpdating, isUpdating in
+            if wasUpdating && !isUpdating && !removing {
+                select(nil)
+                refresh()
+            }
+        }
     }
 
     private var catalogue: some View {
@@ -61,6 +68,9 @@ struct StorageManagementView: View {
                 if section == .updates {
                     IPAStorageControls(onChanged: { refresh() })
                 }
+                if section == .hot || section == .maps {
+                    resourceControls
+                }
                 if !busy || !snapshot.entries.isEmpty {
                     catalogueRows
                 }
@@ -70,6 +80,46 @@ struct StorageManagementView: View {
             .padding(.bottom, 28)
         }
         .scrollDismissesKeyboard(.immediately)
+    }
+
+    @ViewBuilder private var resourceControls: some View {
+        if let problem = hotPack.errorMessage {
+            Text(problem).font(Theme.label).foregroundStyle(Theme.seal)
+        } else if !hotPack.statusMessage.isEmpty {
+            Text(hotPack.statusMessage).font(Theme.caption).foregroundStyle(Theme.ink2)
+        }
+        if hotPack.updating && !removing {
+            ProgressView(value: hotPack.progress)
+            Button("暂停资源下载") { hotPack.cancelHotUpdate() }
+                .font(Theme.label).frame(minHeight: 44).buttonStyle(.giltSubtle)
+        } else if section == .maps && !busy && !inGame {
+            ForEach(["60K", "120K"], id: \.self) { tier in
+                if !snapshot.entries.contains(where: { $0.id == "mesh:" + tier }) {
+                    Button {
+                        Task {
+                            _ = await hotPack.checkManifest()
+                            guard hotPack.errorMessage == nil else { return }
+                            hotPack.startHotUpdate(modules: ["hd-meshes"], tier: tier)
+                        }
+                    } label: {
+                        Text(hotPack.checking ? "正在检查资源…" : "下载 \(tier) 高清地图")
+                            .font(Theme.label).frame(maxWidth: .infinity, minHeight: 44)
+                    }.buttonStyle(.giltSubtle).disabled(hotPack.checking || removing)
+                }
+            }
+        } else if section == .hot && hotPack.canRollbackHotUpdate && !inGame {
+            Text("回退将恢复上一批资源和安装记录，撤回该批新增项。不会改动存档与工坊作品。")
+                .font(Theme.caption).foregroundStyle(Theme.ink2)
+            GiltHoldConfirmButton(title: "长按恢复上一批资源", disabled: removing || busy || hotPack.checking) {
+                guard !removing else { return }
+                removing = true
+                Task {
+                    _ = await hotPack.rollbackLastHotUpdate(inGame: inGame)
+                    removing = false
+                    refresh()
+                }
+            }
+        }
     }
 
     private var overview: some View {
@@ -183,6 +233,7 @@ struct StorageManagementView: View {
                     Text(item.references[i]).font(Theme.label).foregroundStyle(Theme.ink2)
                 }
                 if item.removable { removalButtons(item) }
+                if item.id.hasPrefix("mesh:") { tierControls(item) }
                 Text("文件明细（\(item.files.count)）").font(Theme.section)
                 ForEach(item.files, id: \.path) { file in
                     VStack(alignment: .leading, spacing: 5) {
@@ -197,6 +248,38 @@ struct StorageManagementView: View {
             }
             .padding(.horizontal, Theme.Layout.pageInset)
             .padding(.bottom, 28)
+        }
+    }
+
+    @ViewBuilder private func tierControls(_ item: StorageInventory.Entry) -> some View {
+        Text("此精度的地形、边界和剧本投影共用一组文件。20K 基础地图、存档地形和工坊作品均保留。")
+            .font(Theme.caption).foregroundStyle(Theme.ink2)
+        if let reason = hotPack.tierProtection(item, inGame: inGame) {
+            Text(reason).font(Theme.label).foregroundStyle(Theme.seal)
+        } else if confirming {
+            Text("将移除 \(StorageInventory.format(item.exclusive))。卸载后可重新下载，本次操作也会清除上一次资源回退副本。")
+                .font(Theme.label).foregroundStyle(Theme.ink2)
+            GiltHoldConfirmButton(title: "长按确认卸载此精度", disabled: removing) {
+                guard !removing else { return }
+                removing = true
+                Task {
+                    let removed = await hotPack.removeTier(item, inGame: inGame)
+                    let before = snapshot.total
+                    await reload()
+                    if removed {
+                        notice = "重扫后已用空间减少 \(StorageInventory.format(max(0, before - snapshot.total)))。"
+                    }
+                    removing = false
+                    select(nil)
+                }
+            }
+            Button("取消") { confirming = false }
+                .font(Theme.body).frame(minHeight: 44).buttonStyle(.giltRow).disabled(removing)
+        } else {
+            Button { confirming = true } label: {
+                Text("卸载此精度 · \(StorageInventory.format(item.exclusive))")
+                    .font(Theme.label).foregroundStyle(Theme.seal).frame(maxWidth: .infinity, minHeight: 44)
+            }.buttonStyle(.giltStandard)
         }
     }
 

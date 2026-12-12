@@ -13,6 +13,8 @@ enum CrashBreadcrumb {
     private static let lock = NSLock()
     private static var installed = false
     private static var currentTrail: [String] = []
+    private static var observedPeak = 0
+    private static var peakStage = ""
     private(set) static var previousStage: String = ""
     private(set) static var previousTrail: String = ""
     private(set) static var previousException: String = ""
@@ -61,6 +63,11 @@ enum CrashBreadcrumb {
     }
 
     private static func recordLocked(_ stage: String) {
+        let footprint = currentMemoryMB
+        if footprint > observedPeak {
+            observedPeak = footprint
+            peakStage = stage
+        }
         currentTrail.append(stage)
         if currentTrail.count > 14 { currentTrail.removeFirst(currentTrail.count - 14) }
         let joined = currentTrail.joined(separator: " → ")
@@ -69,7 +76,7 @@ enum CrashBreadcrumb {
         d.set(joined, forKey: trailKey)
         if let url = breadcrumbFileURL {
             let safeStage = String(stage.prefix(72)).replacingOccurrences(of: "|", with: "_")
-            let line = "\(safeStage)|\(currentMemoryMB)|\(Int(Date().timeIntervalSince1970))"
+            let line = "\(safeStage)|\(footprint)|\(Int(Date().timeIntervalSince1970))"
             try? Data(line.utf8).write(to: url, options: .atomic)
         }
     }
@@ -93,6 +100,7 @@ enum CrashBreadcrumb {
     static func summary(version: String) -> String {
         lock.lock()
         let cur = currentTrail.joined(separator: " → ")
+        let peak = observedPeak, stage = peakStage
         lock.unlock()
         let thermal: String = {
             switch ProcessInfo.processInfo.thermalState {
@@ -106,6 +114,7 @@ enum CrashBreadcrumb {
         var lines = [
             "版本：\(version)",
             "当前内存：\(currentMemoryMB) MB / 机身 \(totalMemoryMB) MB · 温控：\(thermal)",
+            "已采样阶段最高占用：\(peak) MiB · \(stage)",
             "本次轨迹：\(cur.isEmpty ? "无" : cur)"
         ]
         if !previousStage.isEmpty {

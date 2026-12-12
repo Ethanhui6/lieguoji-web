@@ -23,6 +23,10 @@ struct HotPackFile: Codable, Equatable, Sendable {
     let cdnUrls: [String]?
 }
 
+private struct HotPackValidationFailure: Error {
+    let file: HotPackFile
+}
+
 struct HotPackManifest: Codable, Equatable, Sendable {
     let ok: Bool
     let packVersion: Int
@@ -232,66 +236,127 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         }
     }
 
-    /// Wave 2（v38.9.6）：1 步热更回滚暂存目录（覆盖前备份关键 GIS/网格/目录文件，异常时可一键原子回退）。
-    nonisolated static var rollbackRootURL: URL {
-        rootURL.appendingPathComponent(".rollback", isDirectory: true)
+    // 安装记录随完整的资源树一起切换，UserDefaults 仅保留给既有资源加载器读取的镜像。
+    private var currentMount: HotPackTransaction.Mount {
+        let defaults = UserDefaults.standard
+        let prefix = "hotpack.moduleVersion."
+        var modules: [String: Int] = [:]
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+            modules[String(key.dropFirst(prefix.count))] = defaults.integer(forKey: key)
+        }
+        return .init(version: installedVersion, tag: installedTag, total: installedTotalBytes,
+                     schema: defaults.integer(forKey: "hotpack.installedSchemaVersion"), modules: modules)
     }
 
-    nonisolated private static func backupForRollbackIfNeeded(_ dst: URL) {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: dst.path) else { return }
-        let rootPath = rootURL.standardizedFileURL.path
-        let dstPath = dst.standardizedFileURL.path
-        guard dstPath.hasPrefix(rootPath + "/") else { return }
-        let rel = String(dstPath.dropFirst(rootPath.count + 1))
-        guard !rel.hasPrefix(".rollback/") else { return }
-        if let attrs = try? fm.attributesOfItem(atPath: dstPath),
-           let sz = (attrs[.size] as? NSNumber)?.int64Value,
-           sz > 120_000_000 {
-            return
+    private func loadMount() {
+        guard let state = HotPackTransaction.mounted(Self.rootURL) else { return }
+        installedVersion = state.version
+        installedTag = state.tag
+        installedTotalBytes = state.total
+        let defaults = UserDefaults.standard
+        defaults.set(state.version, forKey: "hotpack.installedVersion")
+        defaults.set(state.tag, forKey: "hotpack.installedTag")
+        defaults.set(state.total, forKey: "hotpack.installedBytes")
+        defaults.set(state.schema, forKey: "hotpack.installedSchemaVersion")
+        let prefix = "hotpack.moduleVersion."
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+            if state.modules[String(key.dropFirst(prefix.count))] == nil { defaults.removeObject(forKey: key) }
         }
-        let backupURL = rollbackRootURL.appendingPathComponent(rel)
-        try? fm.createDirectory(at: backupURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if fm.fileExists(atPath: backupURL.path) { try? fm.removeItem(at: backupURL) }
-        if (try? fm.linkItem(at: dst, to: backupURL)) == nil {
-            try? fm.copyItem(at: dst, to: backupURL)
+        for (id, version) in state.modules { defaults.set(version, forKey: prefix + id) }
+    }
+
+    private func reloadInstallation() {
+        loadMount()
+        loadInstalledIndex()
+        if let manifest {
+            pendingFiles = manifest.files.filter { file in
+                installedHashes[file.path] != file.sha256 ||
+                HotPackTransaction.length(Self.rootURL.appendingPathComponent(file.path)) != file.size
+            }
+            pendingBytes = pendingFiles.reduce(0) { $0 + $1.size }
+        }
+        reloadHotContent()
+    }
+
+    private func persistMount() {
+        if let data = try? JSONEncoder().encode(currentMount) {
+            try? data.write(to: Self.rootURL.appendingPathComponent(HotPackTransaction.metadata), options: .atomic)
         }
     }
 
-    var canRollbackHotUpdate: Bool {
-        let fm = FileManager.default
-        guard let items = try? fm.contentsOfDirectory(atPath: Self.rollbackRootURL.path) else { return false }
-        return !items.isEmpty
-    }
+    var canRollbackHotUpdate: Bool { HotPackTransaction.hasBackup(Self.rootURL) }
 
     @discardableResult
-    func rollbackLastHotUpdate() -> Bool {
-        guard !updating else { return false }
-        let fm = FileManager.default
-        let rbRoot = Self.rollbackRootURL
-        guard let enumerator = fm.enumerator(at: rbRoot, includingPropertiesForKeys: [.isRegularFileKey]) else { return false }
-        var restored = 0
-        let rbPrefix = rbRoot.standardizedFileURL.path + "/"
-        for case let fileURL as URL in enumerator {
-            guard (try? fileURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
-            let full = fileURL.standardizedFileURL.path
-            guard full.hasPrefix(rbPrefix) else { continue }
-            let rel = String(full.dropFirst(rbPrefix.count))
-            let target = Self.rootURL.appendingPathComponent(rel)
-            do {
-                try Self.atomicMoveTemp(fileURL, to: target)
-                restored += 1
-            } catch {
-                continue
-            }
-        }
-        try? fm.removeItem(at: rbRoot)
-        if restored > 0 {
-            reloadHotContent()
-            statusMessage = "已回滚上次热更覆盖的 \(restored) 项资源并重新挂载"
+    func rollbackLastHotUpdate(inGame: Bool) async -> Bool {
+        guard !inGame, !checking, !updating, canRollbackHotUpdate else { return false }
+        updating = true
+        defer { updating = false }
+        errorMessage = nil
+        do {
+            try await Task.detached(priority: .utility) {
+                try HotPackTransaction.restore(root: Self.rootURL, protectedTier: NativeHost.selectedResolutionTier.rawValue) { url, expected in
+                    Self.sha256OfFile(at: url) == expected
+                }
+            }.value
+            reloadInstallation()
+            statusMessage = "已恢复上一批资源与安装记录，新增资源已撤回。"
             return true
+        } catch HotPackTransaction.Failure.interrupted {
+            errorMessage = "这批资源包含当前地图。请先把地图精度切到 20K，再恢复。"
+            return false
+        } catch {
+            errorMessage = "回退副本不完整或暂时无法切换，已保留当前资源。"
+            return false
         }
-        return false
+    }
+
+    func tierProtection(_ item: StorageInventory.Entry, inGame: Bool) -> String? {
+        if inGame { return "对局中保护所有精度，请退回标题页后操作。" }
+        if updating || checking { return "正在检查或安装资源，请稍后再试。" }
+        let tier = String(item.id.dropFirst("mesh:".count))
+        let paths = HotPackTransaction.tierPaths(tier)
+        if NativeHost.selectedResolutionTier.rawValue.lowercased() == tier.lowercased() {
+            return "当前精度正在使用。请先在新世界选择其他地图精度。"
+        }
+        if paths.isEmpty || item.section != .maps || item.shared > 0 || !item.references.isEmpty ||
+            Set(item.files.map { String($0.path.dropFirst("资源/".count)) }) != paths ||
+            !paths.allSatisfy({ installedHashes[$0] != nil }) {
+            return "有共享文件、未知内容或安装记录不完整，已保护。"
+        }
+        return nil
+    }
+
+    func removeTier(_ item: StorageInventory.Entry, inGame: Bool) async -> Bool {
+        guard tierProtection(item, inGame: inGame) == nil else { return false }
+        let tier = String(item.id.dropFirst("mesh:".count))
+        let hashes = installedHashes
+        var reduced = currentMount
+        reduced.modules.removeValue(forKey: "hd-meshes")
+        reduced.total = max(0, reduced.total - item.files.reduce(0) { $0 + $1.size })
+        let mount = reduced
+        updating = true
+        defer { updating = false }
+        errorMessage = nil
+        do {
+            try await Task.detached(priority: .utility) {
+                let root = Self.rootURL
+                for file in item.files {
+                    let path = String(file.path.dropFirst("资源/".count))
+                    guard let digest = hashes[path], file.url.standardizedFileURL == root.appendingPathComponent(path).standardizedFileURL,
+                          Self.sha256OfFile(at: file.url) == digest else { throw HotPackTransaction.Failure.invalidResource }
+                }
+                try HotPackTransaction.removeTier(root: root, tier: tier, hashes: hashes, mount: mount) {
+                    NativeHost.selectedResolutionTier.rawValue.lowercased() != tier.lowercased() &&
+                    item.files.allSatisfy { StorageInventory.inspect($0.url, path: $0.path) == $0 }
+                }
+            }.value
+            reloadInstallation()
+            statusMessage = "\(tier) 高清地图已卸载，需要时可以重新获取。"
+            return true
+        } catch {
+            errorMessage = "地图文件或使用状态发生变化，未卸载。请重新扫描。"
+            return false
+        }
     }
 
     nonisolated private static func atomicMoveTemp(_ tmp: URL, to dst: URL) throws {
@@ -299,7 +364,6 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         let dir = dst.deletingLastPathComponent()
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         if fm.fileExists(atPath: dst.path) {
-            backupForRollbackIfNeeded(dst)
             _ = try fm.replaceItemAt(dst, withItemAt: tmp)
         } else {
             try fm.moveItem(at: tmp, to: dst)
@@ -641,6 +705,8 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
     }
 
     private init() {
+        HotPackTransaction.discardCandidate(Self.rootURL)
+        loadMount()
         loadInstalledIndex()
         reloadHotContent()
     }
@@ -660,6 +726,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
     private static var indexURL: URL { rootURL.appendingPathComponent("installed-index.json") }
 
     private func loadInstalledIndex() {
+        installedHashes = [:]
         if let raw = try? Data(contentsOf: Self.indexURL),
            let map = try? JSONDecoder().decode([String: String].self, from: raw) {
             installedHashes = map
@@ -745,6 +812,18 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             return false
         }
 
+        var totalSize: Int64 = 0
+        guard Set(m.files.map { $0.path.lowercased() }).count == m.files.count,
+              Set(m.modules.map(\.id)).count == m.modules.count,
+              m.files.allSatisfy({ file in
+                  guard HotPackTransaction.valid(file.path), file.size >= 0,
+                        file.size <= 16_000_000_000, totalSize <= Int64.max - file.size - 200_000_000 else { return false }
+                  totalSize += file.size
+                  return true
+              }) else {
+            errorMessage = "资源清单路径或大小异常，请稍后再试。"
+            return false
+        }
         manifest = m
         if selectedModuleIds.isEmpty {
             selectedModuleIds = Set(m.modules.map(\.id))
@@ -755,13 +834,12 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             }
         }
 
-        // 计算差分：只下载缺失或 SHA256 已更新的文件
-        let fm = FileManager.default
+        // 计算差分：同时核对文件长度，避免将截断文件计为已安装。
         var diff: [HotPackFile] = []
         var diffBytes: Int64 = 0
         for f in m.files {
             let dst = Self.rootURL.appendingPathComponent(f.path)
-            if installedHashes[f.path] == f.sha256, fm.fileExists(atPath: dst.path) {
+            if installedHashes[f.path] == f.sha256, HotPackTransaction.length(dst) == f.size {
                 continue
             }
             diff.append(f)
@@ -777,6 +855,8 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             UserDefaults.standard.set(m.packVersion, forKey: "hotpack.installedVersion")
             UserDefaults.standard.set(m.releaseTag, forKey: "hotpack.installedTag")
             UserDefaults.standard.set(Int(min(Int64(Int.max), m.totalBytes)), forKey: "hotpack.installedBytes")
+            UserDefaults.standard.set(m.schemaVersion ?? 1, forKey: "hotpack.installedSchemaVersion")
+            persistMount()
             statusMessage = "全部游戏资源与内容已是最新（\(m.releaseTag)）"
             return false
         } else {
@@ -1377,7 +1457,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             return nil
         }
         do {
-            try Self.atomicMoveTemp(partURL, to: dst)
+            try Self.atomicMoveTemp(partURL, to: HotPackTransaction.staged(rootURL, file.path))
             try? fm.removeItem(at: metaURL)
             return usedNodeName
         } catch {
@@ -1399,7 +1479,11 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         let isLargeFile = file.size >= 1_048_576
         let nodes = pool.orderedNodes(forSlot: slot)
         let candidates = Self.candidateURLs(for: file, nodes: nodes, originBase: originBase)
-        let dst = rootURL.appendingPathComponent(file.path)
+        let dst = HotPackTransaction.staged(rootURL, file.path)
+        if HotPackTransaction.length(dst) == file.size, Self.sha256OfFile(at: dst) == file.sha256 {
+            onBytes(file.size)
+            return (file, true, nil)
+        }
 
         // 中大文件（≥ 1 MB）优先走多镜像 4 路并发 HTTP Range 真实断点续传 + 流式 SHA256 校验
         if isLargeFile {
@@ -1481,22 +1565,22 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
     }
 
     /// 启动多镜像流式热更新（支持 228MB+ Hotpack v5 按模块勾选下载、大文件流式写盘与实时 MB 进度更新 + 严格 SHA256 校验）。
-    func startHotUpdate(modules: Set<String>? = nil, onApplied: (() async -> Void)? = nil) {
+    func startHotUpdate(modules: Set<String>? = nil, tier: String? = nil, onApplied: (() async -> Void)? = nil) {
         let targetFilter = modules ?? (selectedModuleIds.isEmpty ? nil : selectedModuleIds)
-        let targetFiles: [HotPackFile] = {
-            guard let filter = targetFilter, !filter.isEmpty else { return pendingFiles }
-            return pendingFiles.filter { filter.contains($0.module) }
-        }()
-        guard !updating, let m = manifest, !targetFiles.isEmpty else { return }
+        let paths = tier.map(HotPackTransaction.tierPaths)
+        let targetFiles = pendingFiles.filter { file in
+            if let paths { return file.module == "hd-meshes" && paths.contains(file.path) }
+            guard let filter = targetFilter, !filter.isEmpty else { return true }
+            return filter.contains(file.module)
+        }
+        guard !updating, !checking, let m = manifest, !targetFiles.isEmpty else { return }
+        if let paths, paths.isEmpty || !paths.isSubset(of: Set(m.files.filter { $0.module == "hd-meshes" }.map(\.path))) {
+            errorMessage = "清单中没有这一档完整地图，请先刷新资源清单。"
+            return
+        }
         let targetBytes = targetFiles.reduce(Int64(0)) { $0 + $1.size }
         let total = max(1, targetBytes)
         Self.excludeRootFromBackup()
-        if let freeBytes = Self.availableDiskSpaceBytes(), freeBytes < total + 200_000_000 {
-            errorMessage = "设备可用存储空间不足（剩余 \(Self.formatBytes(freeBytes))，本次同步需预留约 \(Self.formatBytes(total + 200_000_000))），请清理空间后重试"
-            statusMessage = "存储空间不足，已取消下载"
-            GameFeel.shared.notify(.warning)
-            return
-        }
         updating = true
         errorMessage = nil
         progress = 0
@@ -1529,7 +1613,21 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         let newTask = Task { [weak self] in
             guard let self else { return }
             let dlSession = self.session
-            Self.cleanupOrphanTempFiles()
+            let needed = await Task.detached(priority: .utility) {
+                Self.cleanupOrphanTempFiles()
+                return queue.reduce(Int64(0)) { sum, file in
+                    let staged = HotPackTransaction.staged(Self.rootURL, file.path)
+                    return sum + (HotPackTransaction.length(staged) == file.size ? 0 : file.size)
+                }
+            }.value
+            guard self.updateGeneration == runGen else { return }
+            if let freeBytes = Self.availableDiskSpaceBytes(), freeBytes < needed + 200_000_000 {
+                self.errorMessage = "空间不足，剩余 \(Self.formatBytes(freeBytes))，还需预留 \(Self.formatBytes(needed + 200_000_000))。"
+                self.statusMessage = "暂存和原有资源均已保留。"
+                self.updating = false
+                GameFeel.shared.notify(.warning)
+                return
+            }
 
             let (fastNodes, backupNodes) = await Self.raceHotCDNs(base: base)
             let mirrorPool = HotMirrorPool(fastNodes: fastNodes, backupNodes: backupNodes)
@@ -1539,7 +1637,6 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                     self.updating = false
                     self.statusMessage = "已暂停热更新（已完成部分已自动保存，随时可续传）"
                 }
-                Self.cleanupOrphanTempFiles()
                 return
             }
 
@@ -1615,14 +1712,12 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                         await Self.downloadOne(f, slot: slot, pool: mirrorPool, originBase: base, session: dlSession, onBytes: onBytesDelta)
                     }
                 }
-                var lastPersistCount = 0
                 for await (file, ok, usedNode) in group {
                     if Task.isCancelled || self.updateGeneration != runGen {
                         group.cancelAll()
                         continue
                     }
                     if ok {
-                        self.installedHashes[file.path] = file.sha256
                         completedCount += 1
                         self.currentModuleName = moduleNames[file.module] ?? file.module
                         if fastNodes.count < 2, let usedNode, !usedNode.isEmpty {
@@ -1630,10 +1725,6 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                         }
                     } else {
                         failed += 1
-                    }
-                    if completedCount - lastPersistCount >= 4 || nextIdx >= queue.count {
-                        self.saveInstalledIndex()
-                        lastPersistCount = completedCount
                     }
                     publishProgress(liveAcc.current())
                     if nextIdx < queue.count && !Task.isCancelled && self.updateGeneration == runGen {
@@ -1646,66 +1737,76 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                     }
                 }
             }
-            Self.cleanupOrphanTempFiles()
-
             guard self.updateGeneration == runGen else { return }
-
+            defer { self.updating = false }
             if Task.isCancelled {
-                self.saveInstalledIndex()
-                self.updating = false
-                self.statusMessage = "已暂停热更新（已完成部分已自动保存，随时可续传）"
-                _ = await self.checkManifest(autoPrompt: false)
+                self.statusMessage = "已暂停，已校验 \(completedCount) 项。分片和暂存文件会在下次继续使用。"
                 return
             }
-
-            self.saveInstalledIndex()
-            self.updating = false
-
-            // 重新计算剩余待同步文件（支持玩家仅勾选部分模块下载）
-            let fm = FileManager.default
-            var remain: [HotPackFile] = []
-            var remainBytes: Int64 = 0
-            for f in m.files {
-                let dst = Self.rootURL.appendingPathComponent(f.path)
-                if self.installedHashes[f.path] == f.sha256, fm.fileExists(atPath: dst.path) { continue }
-                remain.append(f)
-                remainBytes += f.size
+            guard failed == 0, completedCount == queue.count else {
+                self.errorMessage = "有 \(failed) 项未完成。已暂存 \(completedCount) 项，原有资源仍可用。"
+                self.statusMessage = "请继续下载未完成的资源。"
+                GameFeel.shared.notify(.warning)
+                return
             }
-            self.pendingFiles = remain
-            self.pendingBytes = remainBytes
-
-            // 按模块记录已完整同步的包版本，解决「仅勾选部分模块下载后 installedVersion 不升级导致瓦片/百科无法挂载」的陷阱！
-            for mod in m.modules {
-                let modFiles = m.files.filter { $0.module == mod.id }
-                if !modFiles.isEmpty && modFiles.allSatisfy({ f in
-                    let dst = Self.rootURL.appendingPathComponent(f.path)
-                    return self.installedHashes[f.path] == f.sha256 && fm.fileExists(atPath: dst.path)
-                }) {
-                    UserDefaults.standard.set(m.packVersion, forKey: "hotpack.moduleVersion.\(mod.id)")
+            self.statusMessage = "已暂存 \(completedCount) 项，正在复核并切换整批资源…"
+            let changes = Dictionary(uniqueKeysWithValues: queue.map { ($0.path, $0.sha256) })
+            let oldIndex = self.installedHashes
+            let previous = self.currentMount
+            let job = Task.detached(priority: .utility) {
+                let root = Self.rootURL
+                let merged = oldIndex.merging(changes) { _, new in new }
+                let selected = Set(queue.map(\.module))
+                var incomplete = Set<String>()
+                // 复核同一模块中沿用的旧文件。某一档地图可独立安装，不强制安装另一档。
+                for file in m.files where changes[file.path] == nil {
+                    try Task.checkCancellation()
+                    let url = root.appendingPathComponent(file.path)
+                    if merged[file.path] != file.sha256 || HotPackTransaction.length(url) != file.size {
+                        incomplete.insert(file.module)
+                        if selected.contains(file.module) && (paths?.contains(file.path) ?? true) {
+                            throw HotPackTransaction.Failure.invalidResource
+                        }
+                    } else if selected.contains(file.module) && (paths?.contains(file.path) ?? true) &&
+                              Self.sha256OfFile(at: url) != file.sha256 {
+                        throw HotPackValidationFailure(file: file)
+                    }
+                }
+                var mount = previous
+                for module in m.modules where !incomplete.contains(module.id) {
+                    mount.modules[module.id] = m.packVersion
+                }
+                if incomplete.isEmpty {
+                    mount.version = m.packVersion
+                    mount.tag = m.releaseTag
+                    mount.total = m.totalBytes
+                    mount.schema = m.schemaVersion ?? 1
+                }
+                try HotPackTransaction.install(root: root, changes: changes, oldIndex: oldIndex,
+                                               previous: previous, mount: mount) { url, expected in
+                    Self.sha256OfFile(at: url) == expected
                 }
             }
-
-            if failed == 0 {
-                self.progress = 1.0
-                if remain.isEmpty {
-                    self.installedVersion = m.packVersion
-                    self.installedTag = m.releaseTag
-                    self.installedTotalBytes = m.totalBytes
-                    UserDefaults.standard.set(m.packVersion, forKey: "hotpack.installedVersion")
-                    UserDefaults.standard.set(m.schemaVersion ?? 1, forKey: "hotpack.installedSchemaVersion")
-                    UserDefaults.standard.set(m.releaseTag, forKey: "hotpack.installedTag")
-                    UserDefaults.standard.set(Int(min(Int64(Int.max), m.totalBytes)), forKey: "hotpack.installedBytes")
-                    self.statusMessage = "热更新已完成（\(m.releaseTag) · \(Self.formatBytes(m.totalBytes))），高精网格、25.6K 卫星地貌瓦片、纯净中文城市大典与时代音画已全部实时挂载生效"
-                } else {
-                    self.statusMessage = "所选模块已同步完成并实时挂载生效（尚余 \(remain.count) 项未选模块 · \(Self.formatBytes(remainBytes))）"
-                }
-                self.reloadHotContent()
+            do {
+                try await withTaskCancellationHandler(operation: { try await job.value }, onCancel: { job.cancel() })
+                self.reloadInstallation()
+                self.progress = 1
+                self.statusMessage = self.pendingFiles.isEmpty
+                    ? "全部资源已更新至 \(m.releaseTag)，可在储存管理回退。"
+                    : "已完成所选资源，另有 \(self.pendingFiles.count) 项可下载。"
                 await onApplied?()
                 GameFeel.shared.notify(.success)
-            } else {
-                self.errorMessage = "有 \(failed) 项资源校验未通过，可点击继续补全（已完成分片已自动保留，随时续传）"
-                _ = await self.checkManifest(autoPrompt: false)
-                GameFeel.shared.notify(.warning)
+            } catch {
+                if let failed = error as? HotPackValidationFailure {
+                    self.installedHashes.removeValue(forKey: failed.file.path)
+                    self.saveInstalledIndex()
+                    self.reloadInstallation()
+                }
+                self.statusMessage = "本次未切换资源，原有版本与暂存文件已保留。"
+                if !Task.isCancelled {
+                    self.errorMessage = "校验或安装失败，请检查可用空间后继续。"
+                    GameFeel.shared.notify(.warning)
+                }
             }
         }
         taskBox.replace(newTask)
@@ -1713,16 +1814,16 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
 
     func cancelHotUpdate() {
         taskBox.cancel()
-        DispatchQueue.global(qos: .utility).async {
-            Self.cleanupOrphanTempFiles()
-        }
     }
 
     /// v22.0.0（Stage M3）：按单个模块精准卸载本地磁盘缓存以释放手机空间，不影响其余已同步模块。
     func removeModule(_ moduleId: String) {
-        guard !updating else { return }
+        guard !updating, !checking else { return }
+        guard moduleId != "hd-meshes" else {
+            errorMessage = "请到系统设置 → 储存管理 → 地图，分别管理 60K 和 120K 资源。"
+            return
+        }
         let dirMap: [String: String] = [
-            "hd-meshes": "HDMeshes",
             "relief-tiles": "ReliefTiles",
             "encyclopedia": "Encyclopedia",
             "era-units": "EraUnits",
@@ -1737,6 +1838,8 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         installedHashes = installedHashes.filter { !$0.key.hasPrefix(prefix) }
         saveInstalledIndex()
         UserDefaults.standard.removeObject(forKey: "hotpack.moduleVersion.\(moduleId)")
+        persistMount()
+        try? FileManager.default.removeItem(at: Self.rootURL.appendingPathComponent(".rollback"))
         if let m = manifest {
             let fm = FileManager.default
             var remain: [HotPackFile] = []
@@ -1755,11 +1858,27 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
     }
 
     /// 清除本地热更缓存（排错或释放空间用）
-    func clearCache() {
+    @discardableResult
+    func clearCache() -> Bool {
+        guard !updating, !checking else {
+            errorMessage = "请先暂停热更新并等待下载停止。"
+            return false
+        }
+        let fm = FileManager.default
+        let hd = Self.rootURL.appendingPathComponent("HDMeshes")
+        if fm.enumerator(atPath: hd.path)?.allObjects.contains(where: { ($0 as? String)?.hasSuffix(".bin") == true }) == true {
+            errorMessage = "保留高清地图。请先到系统设置 → 储存管理，分别卸载不再使用的精度。"
+            return false
+        }
         updateGeneration &+= 1
         taskBox.cancel()
         updating = false
-        try? FileManager.default.removeItem(at: Self.rootURL)
+        do {
+            if fm.fileExists(atPath: Self.rootURL.path) { try fm.removeItem(at: Self.rootURL) }
+        } catch {
+            errorMessage = "无法完整清理，请稍后重新扫描。"
+            return false
+        }
         installedHashes = [:]
         installedVersion = 0
         installedTag = ""
@@ -1771,13 +1890,21 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         UserDefaults.standard.removeObject(forKey: "hotpack.installedVersion")
         UserDefaults.standard.removeObject(forKey: "hotpack.installedTag")
         UserDefaults.standard.removeObject(forKey: "hotpack.installedBytes")
-        UserDefaults.standard.removeObject(forKey: "hotpack.moduleVersion.relief-tiles")
-        UserDefaults.standard.removeObject(forKey: "hotpack.moduleVersion.encyclopedia")
+        UserDefaults.standard.removeObject(forKey: "hotpack.installedSchemaVersion")
+        for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("hotpack.moduleVersion.") {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+        pendingFiles = manifest?.files ?? []
+        pendingBytes = pendingFiles.reduce(0) { $0 + $1.size }
         statusMessage = "已清理本地热更资源缓存"
+        return true
     }
 
     /// 立即热加载本地已安装的 1 GB+ 全量模块（高精 60K/120K 网格、8K–16K 卫星瓦片、45 纪元剧本、50K 城市百科、6 时代兵模与高清交响音画，免换包免重启立即生效）。
     func reloadHotContent() {
+        extraScenarios = []
+        extraMottos = []
+        loreEntries = []
         let dec = JSONDecoder()
         let fm = FileManager.default
 

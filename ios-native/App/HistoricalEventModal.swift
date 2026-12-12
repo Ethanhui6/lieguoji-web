@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import ImageIO
+import Darwin
 import LieguojiCore
 
 /// v16.0.0 零主线程卡顿 + 内置 52 幅真实高清历史照片/名画 0ms 瞬显画卷加载器：
@@ -14,6 +15,36 @@ enum EventScrollImageCache {
         c.totalCostLimit = 36 * 1024 * 1024
         return c
     }()
+
+    // NSCache only counts decoded pixels if insertions specify a cost.
+    private static func retainImage(_ image: UIImage, forKey key: NSString) {
+        guard let cg = image.cgImage else { return }
+        cache.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
+    }
+
+    static func releaseMemory() {
+        cache.removeAllObjects()
+    }
+
+    private static let artIO = DispatchQueue(label: "lgj.event-art.trim", qos: .utility)
+    private static func trimArt() {
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isSymbolicLinkKey, .isRegularFileKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: hdDiskDir, includingPropertiesForKeys: Array(keys))) ?? []
+        var rows = [(URL, Int, Date)]()
+        var size = 0
+        for url in files where url.lastPathComponent.range(of: #"^[A-Za-z0-9_-]+\.jpg$"#, options: .regularExpression) != nil {
+            guard let v = try? url.resourceValues(forKeys: keys), v.isRegularFile == true,
+                  v.isSymbolicLink != true, let n = v.fileSize, let date = v.contentModificationDate else { continue }
+            rows.append((url, n, date))
+            size += n
+        }
+        let limit = 64 * 1_048_576
+        if size <= limit { return }
+        for (file, n, _) in rows.sorted(by: { $0.2 < $1.2 }) where size > limit {
+            // Never recursively remove a directory if the path changed during the scan.
+            if unlink(file.path) == 0 { size -= n }
+        }
+    }
 
     static func cached(_ key: String) -> UIImage? {
         cache.object(forKey: key as NSString)
@@ -46,7 +77,7 @@ enum EventScrollImageCache {
         let lookup = key.isEmpty ? "scroll_silkroad_peace" : key
         if let hit = cache.object(forKey: lookup as NSString) { return hit }
         if let url = bundledURL(for: lookup), let img = decodeDownsampled(url: url, maxPixel: 960) {
-            cache.setObject(img, forKey: lookup as NSString)
+            retainImage(img, forKey: lookup as NSString)
             return img
         }
         // 兜底匹配同题材内置真实历史高清图（绝不回退空洞占位图）
@@ -64,7 +95,7 @@ enum EventScrollImageCache {
         if fallbackKey != lookup {
             if let hit = cache.object(forKey: fallbackKey as NSString) { return hit }
             if let url = bundledURL(for: fallbackKey), let img = decodeDownsampled(url: url, maxPixel: 960) {
-                cache.setObject(img, forKey: fallbackKey as NSString)
+                retainImage(img, forKey: fallbackKey as NSString)
                 return img
             }
         }
@@ -88,7 +119,7 @@ enum EventScrollImageCache {
             return nil
         }.value
         if let localHit {
-            cache.setObject(localHit, forKey: key as NSString)
+            retainImage(localHit, forKey: key as NSString)
             return localHit
         }
 
@@ -101,7 +132,7 @@ enum EventScrollImageCache {
                 decodeDownsampled(url: fetchedURL)
             }.value
             if let decoded {
-                cache.setObject(decoded, forKey: key as NSString)
+                retainImage(decoded, forKey: key as NSString)
                 return decoded
             }
         }
@@ -120,7 +151,8 @@ enum EventScrollImageCache {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 8
         cfg.timeoutIntervalForResource = 12
-        cfg.requestCachePolicy = .returnCacheDataElseLoad
+        cfg.urlCache = nil
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: cfg)
     }()
 
@@ -133,7 +165,9 @@ enum EventScrollImageCache {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         var seen = Set<String>()
-        let uniqueKeys = candidates.filter { seen.insert($0).inserted }
+        let uniqueKeys = candidates.filter {
+            $0.utf8.count < 180 && $0.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil && seen.insert($0).inserted
+        }
         for key in uniqueKeys {
             let memKey = "hd:\(key)" as NSString
             if let hit = cache.object(forKey: memKey) { return hit }
@@ -143,7 +177,7 @@ enum EventScrollImageCache {
                     decodeDownsampled(url: diskURL, maxPixel: 1440)
                 }.value
                 if let decoded {
-                    cache.setObject(decoded, forKey: memKey)
+                    retainImage(decoded, forKey: memKey)
                     return decoded
                 }
             }
@@ -157,14 +191,17 @@ enum EventScrollImageCache {
             guard let (data, resp) = try? await hdSession.data(for: req),
                   let http = resp as? HTTPURLResponse,
                   http.statusCode == 200,
-                  data.count >= 4096 else { continue }
+                  !Task.isCancelled, (4096...12_582_912).contains(data.count),
+                  CGImageSourceCreateWithData(data as CFData, nil) != nil else { continue }
             let diskURL = hdDiskDir.appendingPathComponent("\(key).jpg")
             let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
-                try? data.write(to: diskURL, options: .atomic)
-                return decodeDownsampled(url: diskURL, maxPixel: 1440)
+                do { try data.write(to: diskURL, options: .atomic) } catch { return nil }
+                let image = decodeDownsampled(url: diskURL, maxPixel: 1440)
+                artIO.async { trimArt() }
+                return image
             }.value
             if let decoded {
-                cache.setObject(decoded, forKey: "hd:\(key)" as NSString)
+                retainImage(decoded, forKey: "hd:\(key)" as NSString)
                 return decoded
             }
         }
@@ -173,7 +210,8 @@ enum EventScrollImageCache {
 
     /// 进入历史剧本时在后台低优静默预解码即将触发的前若干幅内置高清画卷，确保 120Hz 零掉帧。
     static func prewarm(keys: [String]) {
-        let unique = Array(Set(keys.filter { !$0.isEmpty })).prefix(10)
+        var seen = Set<String>()
+        let unique = keys.filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(4)
         guard !unique.isEmpty else { return }
         Task.detached(priority: .utility) {
             for key in unique {

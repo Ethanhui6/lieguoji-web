@@ -1093,6 +1093,15 @@ import LieguojiCore
         private var routeProbeTask: Task<Void, Never>?
         private var replayTimer: Task<Void, Never>?
         private var pathWatcher: NetworkPathWatcher?
+        private var pressureObserver: NSObjectProtocol?
+
+        func monitorPressure(_ token: NSObjectProtocol) {
+            lock.lock()
+            let old = pressureObserver
+            pressureObserver = token
+            lock.unlock()
+            if let old { NotificationCenter.default.removeObserver(old) }
+        }
 
         func setAutoTask(_ t: Task<Void, Never>?) { lock.lock(); autoTask = t; lock.unlock() }
         func setReconnectTask(_ t: Task<Void, Never>?) { lock.lock(); reconnectTask = t; lock.unlock() }
@@ -1107,9 +1116,12 @@ import LieguojiCore
             lock.lock()
             let tasks = [autoTask, reconnectTask, loop, heraldTask, routeTask, routeProbeTask, replayTimer]
             let watcher = pathWatcher
+            let observer = pressureObserver
+            pressureObserver = nil
             autoTask = nil; reconnectTask = nil; loop = nil; heraldTask = nil; routeTask = nil; routeProbeTask = nil; replayTimer = nil
             pathWatcher = nil
             lock.unlock()
+            if let observer { NotificationCenter.default.removeObserver(observer) }
             for t in tasks { t?.cancel() }
             watcher?.stop()
         }
@@ -1162,18 +1174,20 @@ import LieguojiCore
         remoteOfflineManual = UserDefaults.standard.object(forKey: "remote.offlineManual") as? Bool ?? false
         remoteConnectionDetail = remoteOfflineManual ? "本机 Apple Silicon 0ms" : "准备接入九州云服 v20"
         // v16.9.0：全局统一内存预警清理中枢（一键释放非必需详情缓存、瓦片纹理、字图与兵模缓存，防 4GB/6GB 机 Jetsam 闪退）
-        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+        let pressureObserver = NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.nationInfoCache.removeAll(keepingCapacity: false)
                 self?.nationalSpiritsCache.removeAll(keepingCapacity: false)
                 self?.financeInfoCache.removeAll(keepingCapacity: false)
-                MapTileStreamer.shared.clearGPUCache()
+                EventScrollImageCache.releaseMemory()
+                // MapTileStreamer has its own observer. Never dispose its new requests twice.
                 UnitArt.clearCache()
                 MapLabelsView.clearImages()
                 BundleArt.clearCache()
                 InkPlayerHostView.clearCache()
             }
         }
+        lifecycle.monitorPressure(pressureObserver)
         controller.onInteractionEnded = { [weak self] in
             self?.flushDeferredGesturePublish()
         }

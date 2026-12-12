@@ -25,15 +25,14 @@ enum ScenarioSnapshotCache {
         for b in data { h = (h ^ UInt64(b)) &* 1099591628211 }
         return String(h, radix: 16)
     }()
-    private static let maxEntries = 12
+    private static let writes = DispatchQueue(label: "app.lieguoji.snapshot-writes", qos: .utility)
+    // 仅允许一个后台压缩任务持有大块原始存档。缓存繁忙时由下次开局重建。
+    private static let writerSlot = DispatchSemaphore(value: 1)
     private static let magic: [UInt8] = [0x4C, 0x47, 0x53, 0x31] // "LGS1"
     private static let purgeOnce: Void = {
-        guard let dir = directoryURL else { return }
-        let fm = FileManager.default
-        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else { return }
-        let prefix = "\(schemaVersion)_"
-        for u in urls where !u.lastPathComponent.hasPrefix(prefix) {
-            try? fm.removeItem(at: u)
+        writes.async {
+            guard let dir = directoryURL else { return }
+            SnapshotDiskBudget.trim(dir, schema: schemaVersion)
         }
     }()
 
@@ -78,6 +77,10 @@ enum ScenarioSnapshotCache {
     }
 
     static func load(key: String) -> Data? {
+        SnapshotDiskBudget.exclusive { loadExclusive(key: key) }
+    }
+
+    private static func loadExclusive(key: String) -> Data? {
         guard let dir = directoryURL else { return nil }
         let url = dir.appendingPathComponent(key)
         guard FileManager.default.fileExists(atPath: url.path),
@@ -87,7 +90,7 @@ enum ScenarioSnapshotCache {
             try? FileManager.default.removeItem(at: url)
             return nil
         }
-        let expectedLen = packed.subdata(in: 4..<8).withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
+        let expectedLen = packed.subdata(in: 4..<8).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).bigEndian }
         let rawSize = Int(expectedLen)
         guard rawSize > 64, rawSize < 128 * 1024 * 1024 else {
             try? FileManager.default.removeItem(at: url)
@@ -105,7 +108,9 @@ enum ScenarioSnapshotCache {
 
     static func storeAsync(key: String, rawSaveData: Data) {
         guard rawSaveData.count > 64, rawSaveData.count < 128 * 1024 * 1024 else { return }
-        DispatchQueue.global(qos: .utility).async {
+        guard writerSlot.wait(timeout: .now()) == .success else { return }
+        writes.async {
+            defer { writerSlot.signal() }
             guard let dir = directoryURL else { return }
             guard let compressed = compressLZFSE(rawSaveData) else { return }
             var out = Data(capacity: 8 + compressed.count)
@@ -114,37 +119,17 @@ enum ScenarioSnapshotCache {
             withUnsafeBytes(of: &lenBE) { out.append(contentsOf: $0) }
             out.append(compressed)
             let url = dir.appendingPathComponent(key)
-            let tmp = dir.appendingPathComponent(key + ".tmp")
-            do {
-                try out.write(to: tmp, options: .atomic)
-                if FileManager.default.fileExists(atPath: url.path) {
-                    try? FileManager.default.removeItem(at: url)
-                }
-                try FileManager.default.moveItem(at: tmp, to: url)
-                pruneLRU(in: dir)
-            } catch {
-                try? FileManager.default.removeItem(at: tmp)
+            guard Int64(out.count) <= SnapshotDiskBudget.maximumBytes else { return }
+            SnapshotDiskBudget.exclusive {
+                guard (try? out.write(to: url, options: .atomic)) != nil else { return }
+                SnapshotDiskBudget.trim(dir, schema: schemaVersion)
             }
         }
     }
 
     static func clearAll() {
         guard let dir = directoryURL else { return }
-        try? FileManager.default.removeItem(at: dir)
-    }
-
-    private static func pruneLRU(in dir: URL) {
-        let fm = FileManager.default
-        guard let urls = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles),
-              urls.count > maxEntries else { return }
-        let sorted = urls.sorted { a, b in
-            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            return da > db
-        }
-        for old in sorted.dropFirst(maxEntries) {
-            try? fm.removeItem(at: old)
-        }
+        SnapshotDiskBudget.trim(dir, schema: schemaVersion, bytes: 0, count: 0)
     }
 
     private static func compressLZFSE(_ src: Data) -> Data? {

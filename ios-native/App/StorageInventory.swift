@@ -82,7 +82,7 @@ enum StorageInventory {
     }
 
     // st_blocks 记录分配的 512 字节块。预分配逻辑长度不是已下载量，更不是可释放量。
-    private static func inspect(_ url: URL, path: String) -> File? {
+    static func inspect(_ url: URL, path: String) -> File? {
         #if canImport(Darwin)
         var st = stat()
         guard lstat(url.path, &st) == 0, (Int32(st.st_mode) & Int32(S_IFMT)) == Int32(S_IFREG) else { return nil }
@@ -125,7 +125,7 @@ enum StorageInventory {
         return try? JSONDecoder().decode(Metadata.self, from: data)
     }
 
-    private static func validCache(_ file: File, root: URL) -> Bool {
+    static func validCache(_ file: File, root: URL) -> Bool {
         guard file.links == 1, file.allocated > 0, !file.name.hasPrefix(".") else { return false }
         let dir = file.url.deletingLastPathComponent()
         let category = dir.lastPathComponent
@@ -262,13 +262,15 @@ enum StorageInventory {
             } else if path.hasPrefix("资源/") {
                 let rel = String(path.dropFirst("资源/".count))
                 let folder = rel.split(separator: "/").first.map(String.init) ?? name
-                if rel.hasPrefix(".rollback/") {
+                if rel.hasPrefix(".staging/") {
+                    entry = Entry(id: "hot:verified", section: .hot, name: "已校验的暂存资源", note: "下一次继续时会先复核文件，整批通过后再生效")
+                } else if rel.hasPrefix(".rollback/") {
                     entry = Entry(id: "hot:rollback", section: .hot, name: "热更回滚副本", note: "恢复上次资源时使用")
                 } else if name.hasSuffix(".part") || name.hasSuffix(".meta") || name.contains(".tmp.") {
                     entry = Entry(id: "hot:staging", section: .hot, name: "热更下载中的文件", note: "暂停与断点信息，禁止当作缓存清理")
                 } else if folder == "HDMeshes" {
                     let tier = rel.contains("120k") ? "120K" : (rel.contains("60k") ? "60K" : "其他")
-                    entry = Entry(id: "mesh:" + tier, section: .maps, name: tier + " 高清地图", note: "多剧本共享的地图资源，受保护")
+                    entry = Entry(id: "mesh:" + tier, section: .maps, name: tier + " 高清地图", note: "多个剧本共用，详情中可检查当前依赖")
                 } else if rel == "Content/scenarios.json" || rel.hasPrefix("Content/historical-scenarios-") {
                     entry = Entry(id: path, section: .scenarios, name: "共享剧本包 " + stem, note: "多剧本共用的下载资源，不能拆除单个条目")
                 } else {
@@ -320,16 +322,55 @@ enum StorageInventory {
               validCache(file, root: roots.caches), inspect(file.url, path: file.path) == file else {
             return failure("文件已变化、正在使用或未核实来源，未移除。")
         }
-        #if canImport(Darwin)
-        guard unlink(file.url.path) == 0 else { return failure("未能移除「\(file.name)」，请稍后重新检查。") }
-        #else
-        do { try FileManager.default.removeItem(at: file.url) }
-        catch { return failure(error.localizedDescription) }
-        #endif
+        let removed = SnapshotDiskBudget.exclusive {
+            guard inspect(file.url, path: file.path) == file, validCache(file, root: roots.caches) else { return false }
+            #if canImport(Darwin)
+            return unlink(file.url.path) == 0
+            #else
+            return (try? FileManager.default.removeItem(at: file.url)) != nil
+            #endif
+        }
+        guard removed else { return failure("未能移除「\(file.name)」，请重新扫描。") }
         let after = scan(roots)
         let remaining = after.entries.contains { $0.id == item.id }
         let delta = min(item.bytes, max(0, before.total - after.total))
         let message = remaining ? "文件已被重新生成，未计入释放量。" : "重扫后已用空间减少 \(format(delta))。"
         return Result(snapshot: after, message: message)
+    }
+}
+
+/// 只管理本应用生成、签名正确的 LGS1 快照。压缩在锁外进行，读取、换入和回收不交叉。
+enum SnapshotDiskBudget {
+    private static let lock = NSRecursiveLock()
+    static let maximumBytes: Int64 = 96 * 1_048_576
+    static let maximumCount = 12
+
+    static func exclusive<T>(_ body: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
+    }
+
+    static func trim(_ folder: URL, schema: String, bytes: Int64 = maximumBytes, count: Int = maximumCount) {
+        exclusive {
+            let fm = FileManager.default
+            guard folder.lastPathComponent == "ScenarioSnapshots",
+                  let list = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+            else { return }
+            let root = folder.deletingLastPathComponent()
+            let snapshots = list.compactMap { StorageInventory.inspect($0, path: $0.lastPathComponent) }
+                .filter { StorageInventory.validCache($0, root: root) }
+                .sorted { $0.modified == $1.modified ? $0.path < $1.path : $0.modified > $1.modified }
+            var slots = max(0, count)
+            var space = max(0, bytes)
+            for file in snapshots {
+                if slots > 0, file.name.hasPrefix(schema + "_"), file.allocated <= space {
+                    slots -= 1
+                    space -= file.allocated
+                } else if StorageInventory.inspect(file.url, path: file.path) == file {
+                    try? fm.removeItem(at: file.url)
+                }
+            }
+        }
     }
 }

@@ -1910,15 +1910,7 @@ struct ChronicleDynastyScroll: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                if let stamp = BundleArt.sealStampHistory {
-                    Image(uiImage: stamp)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFit()
-                        .frame(width: 24, height: 24)
-                } else {
-                    Seal(text: "史", size: 22)
-                }
+                CourtBadge(mark: .history, size: 28)
                 Text("列国兴衰长卷").font(Theme.serif(16)).foregroundStyle(Theme.ink).tracking(1.6)
                 Spacer(minLength: 4)
                 EditorialValueText("共 \(timeline.frames.count) 帧", size: 12.5, color: Theme.ink2)

@@ -33,6 +33,86 @@ enum InkGlyph: String, CaseIterable {
     case broadcast, cloudUpload, sparkle, pulse, mercenary, medal, cinema, weather, globe
 }
 
+/// 国事印记共用 24 格画幅。小尺寸下只画折面、印钮和台阶，避免复杂的印文糊成一团。
+enum CourtMark: String {
+    case council = "议", authority = "权", history = "史", policy = "政", alliance = "盟"
+    case army = "军", fleet = "舟", state = "国", chart = "舆", treaty = "交", appointment = "任"
+    case party = "党", chronicle = "纪", capital = "都"
+
+    var outline: InkGlyph? {
+        switch self {
+        case .council, .authority: return nil
+        case .history, .chronicle: return .chronicle
+        case .policy, .party: return .polity
+        case .alliance: return .alliance
+        case .army: return .military
+        case .fleet: return .anchor
+        case .state, .capital: return .nation
+        case .chart: return .views
+        case .treaty: return .diplomacy
+        case .appointment: return .edict
+        }
+    }
+}
+
+private struct CourtOutline: Shape {
+    let mark: CourtMark
+    func path(in rect: CGRect) -> Path {
+        if let glyph = mark.outline { return InkPath(glyph: glyph).path(in: rect) }
+        let unit = min(rect.width, rect.height) / 24
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.midX + (x - 12) * unit, y: rect.midY + (y - 12) * unit)
+        }
+        var p = Path()
+        if mark == .council {
+            p.move(to: pt(2.5, 5))
+            p.addLine(to: pt(9, 3.2))
+            p.addLine(to: pt(15, 5))
+            p.addLine(to: pt(21.5, 3.2))
+            p.addLine(to: pt(21.5, 19))
+            p.addLine(to: pt(15, 20.8))
+            p.addLine(to: pt(9, 19))
+            p.addLine(to: pt(2.5, 20.8))
+            p.closeSubpath()
+            p.move(to: pt(9, 3.2))
+            p.addLine(to: pt(9, 19))
+            p.move(to: pt(15, 5))
+            p.addLine(to: pt(15, 20.8))
+            p.move(to: pt(5.8, 8))
+            p.addLine(to: pt(5.8, 14))
+            p.move(to: pt(18.2, 7.7))
+            p.addLine(to: pt(18.2, 11.2))
+        } else {
+            p.move(to: pt(8.7, 12.8))
+            p.addCurve(to: pt(7.9, 6.8), control1: pt(10.5, 10.2), control2: pt(7.9, 9.2))
+            p.addCurve(to: pt(16.1, 6.8), control1: pt(7.9, 1.4), control2: pt(16.1, 1.4))
+            p.addCurve(to: pt(15.3, 12.8), control1: pt(16.1, 9.2), control2: pt(13.5, 10.2))
+            p.addEllipse(in: CGRect(origin: pt(10.9, 5.7), size: CGSize(width: 2.2 * unit, height: 2.2 * unit)))
+            p.addRoundedRect(in: CGRect(origin: pt(3, 12.8), size: CGSize(width: 18 * unit, height: 5 * unit)),
+                             cornerSize: CGSize(width: 1.5 * unit, height: 1.5 * unit))
+            p.move(to: pt(5, 20.8))
+            p.addLine(to: pt(19, 20.8))
+        }
+        return p
+    }
+}
+
+struct CourtBadge: View {
+    let mark: CourtMark
+    var size: CGFloat = 30
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.31, style: .continuous)
+        let ink = mark == .authority ? Theme.goldDeep : Theme.tealInk
+        CourtOutline(mark: mark)
+            .stroke(ink, style: StrokeStyle(lineWidth: max(1.1, size * 0.047), lineCap: .round, lineJoin: .round))
+            .frame(width: size * 0.74, height: size * 0.74)
+            .frame(width: size, height: size)
+            .background(ink.opacity(0.085), in: shape)
+            .overlay(shape.strokeBorder(ink.opacity(0.18), lineWidth: 0.65))
+            .accessibilityHidden(true)
+    }
+}
+
 struct InkIcon: View {
     let glyph: InkGlyph
     var size: CGFloat = 20

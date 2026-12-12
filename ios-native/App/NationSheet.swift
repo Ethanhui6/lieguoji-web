@@ -1370,14 +1370,13 @@ struct NationSheet: View {
                     if let ag = info.agenda {
                         let cd = ag.cooldownDays ?? 0
                         VStack(alignment: .leading, spacing: 11) {
-                            HStack(alignment: .center, spacing: 11) {
-                                Seal(text: "议", size: 28)
+                            HStack(alignment: .center, spacing: 10) {
+                                CourtBadge(mark: .council)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(cd > 0 ? "休会 · 余 \(cd) 日" : (ag.tag ?? lex.agendaTag))
                                         .font(Theme.caption)
                                         .tracking(1.0)
-                                        .foregroundStyle(cd > 0 ? Theme.ink2 : Theme.seal)
-                                        .monospacedDigit()
+                                        .foregroundStyle(cd > 0 ? Theme.ink2 : Theme.tealInk)
                                     Text(cd > 0 ? (ag.resolvedTitle ?? ag.title) : ag.title)
                                         .font(Theme.serif(17.5))
                                         .tracking(1.0)
@@ -1514,16 +1513,17 @@ struct NationSheet: View {
                         parliamentSection(info: info, parties: parties)
                     }
 
-                    // 4. 动态四方权力天平（三色极简：朱砂红标主导方 + 三阶松烟暖墨 + 真实「权」印 + Cormorant Garamond 数字）
+                    // 4. 四方权力与主导方
                     if let cp = info.courtPower {
                         let pillars = (cp.pillars?.count == 4 ? cp.pillars! : lex.pillarShort)
                         VStack(alignment: .leading, spacing: 14) {
                             HStack(alignment: .center, spacing: 10) {
-                                Seal(text: "权", size: 26)
+                                CourtBadge(mark: .authority)
                                 Text(cp.title ?? lex.powerBalanceTitle)
-                                    .font(Theme.serif(16)).tracking(1.4).foregroundStyle(Theme.ink)
-                                Spacer()
-                                PaperTag(text: "主导 · \(cp.dominant)", color: Theme.seal, size: 11)
+                                    .font(Theme.kai(17)).foregroundStyle(Theme.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 2)
+                                PaperTag(text: "主导 · \(cp.dominant)", color: Theme.goldDeep, size: 11)
                             }
                             if let reg = cp.regency, !reg.isEmpty {
                                 HStack(spacing: 8) {

@@ -11,6 +11,7 @@ struct GiltNavBar: View {
     var subtitle: String? = nil
     var accentBar: Color? = nil
     var showEmblem: Bool = true
+    var courtMark: CourtMark? = nil
     var showGrabber: Bool = true
     var trailingText: String? = nil
     var onTrailing: (() -> Void)? = nil
@@ -27,6 +28,8 @@ struct GiltNavBar: View {
                     Capsule()
                         .fill(accentBar)
                         .frame(width: 3.5, height: inSidePanel ? 26 : 30)
+                } else if showEmblem, let courtMark {
+                    CourtBadge(mark: courtMark, size: inSidePanel ? 26 : 30)
                 } else if showEmblem {
                     BrassEmblemMark(size: inSidePanel ? 24 : 28)
                 }

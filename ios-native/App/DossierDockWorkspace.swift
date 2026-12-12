@@ -135,7 +135,7 @@ struct DossierDockWorkspace: View {
                     }
                 } label: {
                     VStack(spacing: 3) {
-                        PhosphorIcon(glyph: tab.glyph, size: 15, weight: active ? .fill : .light)
+                        PhosphorIcon(glyph: tab.glyph, size: 18, weight: active ? .fill : .light)
                             .foregroundStyle(active ? Theme.tealInk : Theme.ink)
                         Text(String(tab.title.prefix(2)))
                             .font(Theme.caption)

@@ -206,6 +206,7 @@ struct MemorialHeader: View {
             subtitle: subtitle,
             accentBar: nil,
             showEmblem: true,
+            courtMark: CourtMark(rawValue: seal),
             showGrabber: showGrabber
         )
     }

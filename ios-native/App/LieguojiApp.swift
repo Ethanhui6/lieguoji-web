@@ -588,6 +588,7 @@ struct SheetHeader: View {
             subtitle: subtitle,
             accentBar: color,
             showEmblem: color == nil,
+            courtMark: CourtMark(rawValue: seal),
             showGrabber: showGrabber
         )
     }

@@ -663,23 +663,23 @@ struct GameLandscapeRail: View {
                     GameFeel.shared.tap()
                     show(item.panel)
                 } label: {
-                    VStack(spacing: 1.5) {
-                        InkIcon(glyph: item.glyph, size: 15.5, weight: active ? 1.95 : 1.55, filled: active,
+                    VStack(spacing: 3) {
+                        InkIcon(glyph: item.glyph, size: 18, weight: active ? 1.95 : 1.55, filled: active,
                                 accent: active ? GiltTokens.Palette.goldDeep.opacity(0.24) : GiltTokens.Palette.secondary.opacity(0.12))
-                            .scaleEffect(active ? 1.09 : 1.0)
+                            .scaleEffect(active && !reduceMotion ? 1.035 : 1.0)
                             .animation(GiltMotion.primarySpring, value: active)
                         Text(item.title)
-                            .font(Theme.kai(9.5))
+                            .font(Theme.kai(10.5))
                             .lineLimit(1)
                     }
                     .foregroundStyle(active ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.secondary)
                     .frame(width: 44, height: 44)
                     .background {
                         if active {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
                                 .fill(GiltTokens.Palette.mark)
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
                                         .strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.9)
                                 )
                                 .matchedGeometryEffect(id: "railActive", in: railNS)

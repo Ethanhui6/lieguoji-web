@@ -114,10 +114,34 @@ struct PhosphorIcon: View {
     var size: CGFloat = 18
     var weight: PhosphorWeight = .light
 
+    // 同一含义在底栏、卷宗和面板里使用同一幅原画。通用操作仍由系统图形库提供。
+    private var gameGlyph: InkGlyph? {
+        switch glyph {
+        case .nation: return .nation
+        case .military: return .military
+        case .diplomacy: return .diplomacy
+        case .chronicle: return .chronicle
+        case .ranking: return .ranking
+        case .command: return .command
+        case .alliance: return .alliance
+        case .polity: return .polity
+        case .edict: return .edict
+        case .views: return .views
+        default: return nil
+        }
+    }
+
     var body: some View {
-        PhosphorShape(glyph: glyph, weight: weight)
-            .fill(.foreground)
-            .frame(width: size, height: size)
+        if let icon = gameGlyph {
+            InkPath(glyph: icon)
+                .stroke(.foreground, style: StrokeStyle(lineWidth: max(1, size * (weight == .fill ? 0.084 : 0.066)),
+                                                        lineCap: .round, lineJoin: .round))
+                .frame(width: size, height: size)
+        } else {
+            PhosphorShape(glyph: glyph, weight: weight)
+                .fill(.foreground)
+                .frame(width: size, height: size)
+        }
     }
 }
 
@@ -145,9 +169,9 @@ enum PhosphorPathCache {
     /// 启动后台预编译高频 Phosphor 图标路径（<100KB 内存），消除首次弹出国家/史记页的主线程卡顿。
     static func prewarmCore() {
         let glyphs: [PhosphorGlyph] = [
-            .nation, .military, .diplomacy, .chronicle, .ranking, .views, .command, .menu,
-            .close, .eye, .chevronDown, .chevronRight, .search, .war, .crown, .polity,
-            .economy, .house, .culture, .religion, .edict, .locate, .replay, .brush, .info, .sliders, .check,
+            .menu,
+            .close, .eye, .chevronDown, .chevronRight, .search, .war, .crown,
+            .economy, .house, .culture, .religion, .locate, .replay, .brush, .info, .sliders, .check,
             .magicWand, .broadcast, .cloudArrowUp, .compass, .star, .sparkle, .pulse, .shieldStar, .medal, .filmSlate
         ]
         for g in glyphs {

@@ -1515,7 +1515,7 @@ struct EditorView: View {
         ZStack {
             if !editor.ready {
                 HStack(spacing: 8) {
-                    ProgressView().controlSize(.small).tint(Theme.seal)
+                    ProgressView().controlSize(.small).tint(Theme.tealInk)
                     Text("正在勘绘山河画布…").font(Theme.label).foregroundStyle(Theme.ink)
                 }
                 .padding(.horizontal, 16)
@@ -1559,7 +1559,7 @@ struct EditorView: View {
                         InkIcon(glyph: .wallpaper, size: 13, weight: 1.7).foregroundStyle(Theme.jade)
                         Text("临摹").font(Theme.caption).foregroundStyle(Theme.ink)
                         Slider(value: $editor.referenceOpacity, in: 0.12...0.82)
-                            .tint(Theme.seal)
+                            .tint(Theme.tealInk)
                             .frame(maxWidth: 132)
                         Text("\(Int((editor.referenceOpacity * 100).rounded()))%")
                             .font(Theme.numeral(11))

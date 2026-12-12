@@ -2290,7 +2290,7 @@ private struct SeedHistoryBookSheet: View {
                                             .frame(width: 42, height: 42)
                                         VStack(alignment: .leading, spacing: 3) {
                                             HStack(spacing: 6) {
-                                                Text(tplName).font(Theme.serif(15)).foregroundStyle(isCur ? Theme.seal : Theme.ink)
+                                                Text(tplName).font(Theme.serif(15)).foregroundStyle(isCur ? Theme.tealInk : Theme.ink)
                                                 Text("#\(entry.seed)")
                                                     .font(Theme.numeral(12.5))
                                                     .foregroundStyle(Theme.ink2)
@@ -2330,8 +2330,8 @@ private struct SeedHistoryBookSheet: View {
                                 .buttonStyle(PressStyle())
                             }
                             .padding(11)
-                            .background(isCur ? Theme.seal.opacity(0.06) : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(isCur ? Theme.seal.opacity(0.6) : Theme.hairline, lineWidth: isCur ? 1.1 : 0.75))
+                            .background(isCur ? Theme.tealInk.opacity(0.06) : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous).stroke(isCur ? Theme.tealInk.opacity(0.6) : Theme.hairline, lineWidth: isCur ? 1.1 : 0.75))
                         }
                     }
                     .padding(Theme.Layout.pageInset)
@@ -2615,7 +2615,7 @@ struct LoadingTopBar: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 36)
-                .background(isSkip ? Theme.seal : Theme.paperLight.opacity(0.95), in: Capsule())
+                .background(isSkip ? Theme.commandSurface : Theme.paperLight.opacity(0.95), in: Capsule())
                 .overlay(Capsule().stroke(isSkip ? Theme.goldRim.opacity(0.45) : Theme.hairline, lineWidth: 0.75))
                 .shadow(color: Theme.ink.opacity(0.10), radius: 5, y: 2)
                 .frame(minWidth: 44, minHeight: 44)
@@ -2842,7 +2842,7 @@ struct LaunchingBackdropView: View {
                                         Rectangle().fill(Theme.goldRim.opacity(0.7)).frame(width: 22, height: 0.75)
                                         Text(backdrop.badge)
                                             .font(Theme.label)
-                                            .foregroundStyle(Theme.seal)
+                                            .foregroundStyle(Theme.tealInk)
                                             .lineLimit(1)
                                         Rectangle().fill(Theme.goldRim.opacity(0.7)).frame(maxWidth: .infinity, maxHeight: 0.75)
                                     }
@@ -2875,12 +2875,12 @@ struct LaunchingBackdropView: View {
                                             EditorialDivider()
                                             Text("推荐入局势力")
                                                 .font(Theme.label)
-                                                .foregroundStyle(Theme.seal)
+                                                .foregroundStyle(Theme.tealInk)
                                             VStack(alignment: .leading, spacing: 6) {
                                                 ForEach(backdrop.highlights.indices, id: \.self) { idx in
                                                     HStack(alignment: .top, spacing: 7) {
                                                         Circle()
-                                                            .fill(Theme.seal.opacity(0.85))
+                                                            .fill(Theme.tealInk.opacity(0.85))
                                                             .frame(width: 5, height: 5)
                                                             .padding(.top, 6)
                                                         Text(backdrop.highlights[idx])

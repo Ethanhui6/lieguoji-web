@@ -3023,7 +3023,7 @@ struct NationSheet: View {
         HStack(spacing: 10) {
             Button { GameFeel.shared.tap(); withAnimation(Motion.fade) { customPane = nil } } label: {
                 HStack(spacing: 3) { InkIcon(glyph: .chevronRight, size: 13, weight: 1.8).rotationEffect(.degrees(180)); Text("总览").font(Theme.body) }
-                    .foregroundStyle(Theme.seal).frame(height: 32).contentShape(Rectangle())
+                    .foregroundStyle(Theme.tealInk).frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.giltRow)
             Rectangle().fill(Theme.line).frame(width: 0.8, height: 18)
@@ -3032,10 +3032,11 @@ struct NationSheet: View {
                     HStack(spacing: 6) {
                         ForEach(CustomPane.allCases) { p in
                             Button { GameFeel.shared.tap(); withAnimation(Motion.fade) { customPane = p } } label: {
-                                Text(p.rawValue).font(Theme.label).foregroundStyle(p == pane ? Theme.paper2 : Theme.ink)
+                                Text(p.rawValue).font(Theme.label).foregroundStyle(p == pane ? Theme.onAccent : Theme.ink)
                                     .padding(.horizontal, 10).frame(height: 30)
-                                    .background(p == pane ? Theme.seal : Theme.paper2.opacity(0.75), in: Capsule())
-                                    .overlay(Capsule().stroke(p == pane ? Theme.seal : Theme.line))
+                                    .background(p == pane ? Theme.commandSurface : Theme.paper2.opacity(0.75), in: Capsule())
+                                    .overlay(Capsule().stroke(p == pane ? Theme.commandSurface : Theme.line))
+                                    .frame(minHeight: 44).contentShape(Rectangle())
                             }
                             .buttonStyle(PressStyle()).id(p)
                         }

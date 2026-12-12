@@ -14,6 +14,9 @@ struct ChipPicker<T: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var pill
     var body: some View {
+        strip.animation(reduceMotion ? nil : GiltMotion.segmentSlide, value: selection)
+    }
+    @ViewBuilder private var strip: some View {
         if style == .pill {
             HStack(spacing: 3) {
                 ForEach(items.indices, id: \.self) { i in
@@ -39,7 +42,7 @@ struct ChipPicker<T: Hashable>: View {
                         }
                         .onAppear { proxy.scrollTo(selection, anchor: .center) }
                         .onChange(of: selection) { _, next in
-                            withAnimation(Motion.tap) { proxy.scrollTo(next, anchor: .center) }
+                            withAnimation(reduceMotion ? nil : Motion.tap) { proxy.scrollTo(next, anchor: .center) }
                         }
                     }
                 } else {
@@ -57,12 +60,12 @@ struct ChipPicker<T: Hashable>: View {
         let on = item.0 == selection
         return Button {
             guard selection != item.0 else { return }
-            withAnimation(reduceMotion ? nil : GiltMotion.segmentSlide) { selection = item.0 }
+            selection = item.0
         } label: {
             Text(item.1)
-                .font(on ? GiltTokens.Typography.label : GiltTokens.Typography.sans(13.0))
+                .font(Theme.kai(14))
                 .tracking(0.3)
-                .foregroundStyle(on ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.secondary)
+                .foregroundStyle(on ? Theme.tealInk : GiltTokens.Palette.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
                 .padding(.vertical, 6)
@@ -86,20 +89,20 @@ struct ChipPicker<T: Hashable>: View {
         let on = item.0 == selection
         return Button {
             guard selection != item.0 else { return }
-            withAnimation(reduceMotion ? nil : GiltMotion.segmentSlide) { selection = item.0 }
+            selection = item.0
         } label: {
             VStack(spacing: 8) {
                 Text(item.1)
                     .font(GiltTokens.Typography.label)
                     .tracking(0.4)
-                    .foregroundStyle(on ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.secondary)
+                    .foregroundStyle(on ? Theme.tealInk : GiltTokens.Palette.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
                 ZStack {
                     Color.clear.frame(height: 2.5)
                     if on {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Theme.goldDeep)
+                            .fill(Theme.tealInk)
                             .frame(height: 2.5)
                             .matchedGeometryEffect(id: "chip-underline", in: pill)
                     }
@@ -185,42 +188,60 @@ struct PaperStepper: View {
 }
 
 /// Gilt Frontispiece 典籍方润开关（彻底淘汰老式大圆胶囊与厚阴影，采用 6pt 细槽 + 4pt 素白滑块 + 弹簧回弹与刻度触觉）。
+/// Only the brass slider moves. A settings change must not animate the entire parent sheet.
 struct PaperSwitch: View {
     let title: String
     @Binding var on: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         Button {
-            withAnimation(reduceMotion ? GiltMotion.fade : GiltMotion.segmentSlide) { on.toggle() }
+            on.toggle()
+            if GameFeel.shared.haptics { GiltHaptics.shared.tapLight() }
         } label: {
             HStack(spacing: 10) {
                 Glyph.icon(title, size: 15, fallback: .settings)
                 Text(title).font(GiltTokens.Typography.body).foregroundStyle(GiltTokens.Palette.ink)
-                Spacer()
-                ZStack(alignment: on ? .trailing : .leading) {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(on ? Theme.mark : Theme.wash)
-                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(on ? Theme.goldRim : Theme.hairline, lineWidth: 0.8))
-                        .frame(width: 45, height: 25)
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(on ? Theme.tealInk : Theme.ink2.opacity(0.65))
-                        .frame(width: 18, height: 19)
-                        .overlay {
-                            if on {
-                                RoundedRectangle(cornerRadius: 1).fill(Theme.folioSurface).frame(width: 1.5, height: 8)
-                            }
-                        }
-                        .padding(3)
-                }
-                .accessibilityHidden(true)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 16)
-            .frame(minHeight: GiltTokens.Space.minTouch)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.giltRow)
+        .buttonStyle(PaperLeverStyle(on: on))
+        .accessibilityLabel(title)
         .accessibilityValue(on ? "已开启" : "已关闭")
+    }
+}
+
+private struct PaperLeverStyle: ButtonStyle {
+    let on: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let held = configuration.isPressed && !reduced
+        let sign: CGFloat = (on == (direction == .leftToRight)) ? 1 : -1
+        return HStack(spacing: 12) {
+            configuration.label
+            Spacer(minLength: 0)
+            ZStack {
+                Capsule().fill(on ? Theme.mark : Theme.wash)
+                    .overlay(Capsule().strokeBorder(on ? Theme.goldRim : Theme.hairline, lineWidth: 0.8))
+                Capsule().fill(on ? Theme.commandSurface : Theme.ink2.opacity(0.73))
+                    .frame(width: held ? 25 : 20, height: 20)
+                    .overlay {
+                        PhosphorIcon(glyph: .check, size: 12, weight: .fill)
+                            .foregroundStyle(Theme.onAccent).opacity(on ? 1 : 0)
+                    }
+                    .offset(x: sign * (held ? 8 : 10.5))
+            }
+            .frame(width: 47, height: 26)
+            .animation(reduced ? nil : GiltMotion.pressDown, value: held)
+            .animation(reduced ? nil : GiltMotion.segmentSlide, value: on)
+            .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 3)
+        .frame(minHeight: GiltTokens.Space.minTouch)
+        .contentShape(Rectangle())
+        .opacity(enabled ? 1 : 0.55)
     }
 }
 

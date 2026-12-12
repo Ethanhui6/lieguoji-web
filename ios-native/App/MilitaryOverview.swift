@@ -410,11 +410,11 @@ private struct ShareBar: View {
                     ForEach(Array(tags.enumerated()), id: \.offset) { idx, tag in
                         Text(tag)
                             .font(Theme.numeral(10.8))
-                            .foregroundStyle(idx == 0 ? Theme.seal : Theme.ink2)
+                            .foregroundStyle(idx == 0 ? Theme.tealInk : Theme.ink2)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2.5)
                             .background(
-                                idx == 0 ? Theme.seal.opacity(0.09) : Theme.wash.opacity(0.65),
+                                idx == 0 ? Theme.tealInk.opacity(0.09) : Theme.wash.opacity(0.65),
                                 in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                             )
                     }

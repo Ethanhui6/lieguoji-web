@@ -784,7 +784,7 @@ private struct HubProfileTabView: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     PhosphorIcon(glyph: icon, size: 17, weight: highlight ? .fill : .light)
-                        .foregroundStyle(highlight ? Theme.seal : Theme.ink)
+                        .foregroundStyle(highlight ? Theme.tealInk : Theme.ink)
                     Spacer()
                     if highlight {
                         Circle().fill(Theme.seal).frame(width: 6, height: 6)
@@ -796,7 +796,7 @@ private struct HubProfileTabView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(Theme.serif(15))
-                        .foregroundStyle(highlight ? Theme.seal : Theme.ink)
+                        .foregroundStyle(highlight ? Theme.tealInk : Theme.ink)
                         .lineLimit(1)
                         .minimumScaleFactor(0.84)
                     Text(detail)
@@ -809,10 +809,10 @@ private struct HubProfileTabView: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(highlight ? Theme.seal.opacity(0.055) : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+            .background(highlight ? Theme.tealInk.opacity(0.055) : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                    .stroke(highlight ? Theme.seal.opacity(0.32) : Theme.hairline, lineWidth: 0.75)
+                    .stroke(highlight ? Theme.tealInk.opacity(0.32) : Theme.hairline, lineWidth: 0.75)
             )
             .opacity(disabled ? 0.5 : 1.0)
             .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
@@ -1903,12 +1903,12 @@ private struct HubLeaderboardTabView: View {
                             HStack(spacing: 10) {
                                 if isTop3 {
                                     Rectangle()
-                                        .fill(e.rank == 1 ? Theme.seal : Theme.seal.opacity(0.55))
+                                        .fill(e.rank == 1 ? Theme.tealInk : Theme.tealInk.opacity(0.55))
                                         .frame(width: 2.5, height: 32)
                                 }
                                 Text(e.rank == 1 ? "甲" : e.rank == 2 ? "乙" : e.rank == 3 ? "丙" : "\(e.rank)")
                                     .font(Theme.serif(isTop3 ? 16 : 14))
-                                    .foregroundStyle(isTop3 ? Theme.seal : Theme.ink2)
+                                    .foregroundStyle(isTop3 ? Theme.tealInk : Theme.ink2)
                                     .frame(width: 24)
                                 PlayerSealBadge(char: e.sealChar, style: e.sealStyle, size: isTop3 ? 32 : 28, filled: e.rank == 1)
                                 VStack(alignment: .leading, spacing: 2) {
@@ -1919,7 +1919,7 @@ private struct HubLeaderboardTabView: View {
                                             .lineLimit(1)
                                         Text(e.rankTitle)
                                             .font(Theme.caption)
-                                            .foregroundStyle(isTop3 ? Theme.seal : Theme.ink2)
+                                            .foregroundStyle(isTop3 ? Theme.tealInk : Theme.ink2)
                                     }
                                     if !e.worldTitle.isEmpty {
                                         Text("\(e.worldTitle) · \(e.topNation)")
@@ -1932,7 +1932,7 @@ private struct HubLeaderboardTabView: View {
                                 EditorialValueText(
                                     category == "years" ? "\(e.yearsElapsed) 载" : (category == "exp" ? "\(e.exp) 功勋" : "\(e.provincesHeld) 州"),
                                     size: isTop3 ? 17 : 15.5,
-                                    color: isTop3 ? Theme.seal : Theme.ink
+                                    color: isTop3 ? Theme.tealInk : Theme.ink
                                 )
                             }
                             .padding(.horizontal, 6)

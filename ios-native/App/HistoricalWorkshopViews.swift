@@ -1405,7 +1405,7 @@ struct PlayerWorkshopBrowserView: View {
                     TextField("", text: $searchText, prompt: Text("搜寻舆图名称、时代或作者……").foregroundColor(Theme.ink2.opacity(0.6)))
                         .font(Theme.body)
                         .foregroundStyle(Theme.ink)
-                        .tint(Theme.seal)
+                        .tint(Theme.tealInk)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     if !searchText.isEmpty {
@@ -2046,7 +2046,7 @@ struct HistoricalScenarioPublishSheet: View {
                             TextField("", text: $descriptionText, prompt: Text("描述本图的世界背景、强权博弈或特色玩法……").foregroundColor(Theme.ink2.opacity(0.6)), axis: .vertical)
                                 .font(Theme.body)
                                 .foregroundStyle(Theme.ink)
-                                .tint(Theme.seal)
+                                .tint(Theme.tealInk)
                                 .lineLimit(2...5)
                                 .padding(10)
                                 .background(Theme.paper2.opacity(0.65), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -2184,7 +2184,7 @@ struct HistoricalScenarioPublishSheet: View {
             TextField("", text: text, prompt: Text(placeholder).foregroundColor(Theme.ink2.opacity(0.55)))
                 .font(Theme.body)
                 .foregroundStyle(Theme.ink)
-                .tint(Theme.seal)
+                .tint(Theme.tealInk)
                 .multilineTextAlignment(.trailing)
         }
     }

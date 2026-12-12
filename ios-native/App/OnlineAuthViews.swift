@@ -62,14 +62,52 @@ struct TitleOnlineHeader: View {
     let onOpenHub: (String) -> Void
     let onOpenAuth: () -> Void
     let onOpenHotUpdate: () -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    private var showsOffice: Bool { platform.user?.isAdminAccount == true }
-    private var online: Bool { platform.server?.computeOnline == true }
-    private var playerName: String { platform.isLoggedIn ? (platform.user?.nickname ?? "账户") : "云端" }
+    let compact: Bool
 
     var body: some View {
-        let stacked = typeSize >= .xxLarge
+        TitlePlaqueRow(
+            showsOffice: platform.user?.isAdminAccount == true,
+            compact: compact, signedIn: platform.isLoggedIn,
+            online: platform.server?.computeOnline == true,
+            pending: hotPack.hasPendingUpdate, hasBadge: platform.hasPendingBadge,
+            compactStatusLabel: compactStatusLabel,
+            playerName: platform.isLoggedIn ? (platform.user?.nickname ?? "账户") : "云端",
+            seal: platform.user.map { (char: $0.sealChar, style: $0.sealStyle) },
+            office: { onOpenHub("admin") },
+            region: { if hotPack.hasPendingUpdate { onOpenHotUpdate() } else { onOpenHub("notices") } },
+            account: { if platform.isLoggedIn { onOpenHub("profile") } else { onOpenAuth() } }
+        )
+    }
+
+    private var compactStatusLabel: String {
+        if hotPack.hasPendingUpdate {
+            return "有热更"
+        }
+        if let srv = platform.server {
+            return srv.name
+        }
+        return platform.checkingUpdate ? "连接中" : "离线"
+    }
+}
+
+/// 与平台数据解耦，同一行控件可在截图巡览中检查长名字和大字号，不改动账号或权限。
+struct TitlePlaqueRow: View {
+    let showsOffice: Bool
+    let compact: Bool
+    let signedIn: Bool
+    let online: Bool
+    let pending: Bool
+    let hasBadge: Bool
+    let compactStatusLabel: String
+    let playerName: String
+    let seal: (char: String, style: String)?
+    let office: () -> Void
+    let region: () -> Void
+    let account: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let stacked = typeSize >= .xxLarge || (showsOffice && compact)
         VStack(spacing: 8) {
             HStack(spacing: 8) {
                 BrassEmblemMark(size: 28)
@@ -78,7 +116,7 @@ struct TitleOnlineHeader: View {
                 if showsOffice {
                     Button {
                         GameFeel.shared.tap()
-                        onOpenHub("admin")
+                        office()
                     } label: {
                         Text("司礼").padding(.horizontal, 10).titlePlaque()
                     }
@@ -97,11 +135,11 @@ struct TitleOnlineHeader: View {
     private var serverControl: some View {
         Button {
             GameFeel.shared.tap()
-            if hotPack.hasPendingUpdate { onOpenHotUpdate() } else { onOpenHub("notices") }
+            region()
         } label: {
             HStack(spacing: 5) {
                 Circle()
-                    .fill(hotPack.hasPendingUpdate ? GiltTokens.Palette.amber :
+                    .fill(pending ? GiltTokens.Palette.amber :
                             (online ? Theme.jade : GiltTokens.Palette.tertiary))
                     .frame(width: 6, height: 6)
                 Text(compactStatusLabel)
@@ -113,18 +151,18 @@ struct TitleOnlineHeader: View {
             .titlePlaque()
         }
         .buttonStyle(.giltStandard)
-        .accessibilityLabel(Text(hotPack.hasPendingUpdate ? "查看资源更新" : "\(compactStatusLabel)，\(online ? "在线" : "未连接")，查看驿报"))
+        .accessibilityLabel(Text(pending ? "查看资源更新" : "\(compactStatusLabel)，\(online ? "在线" : "未连接")，查看驿报"))
         .accessibilityIdentifier("title.region")
     }
 
     private var playerControl: some View {
         Button {
             GameFeel.shared.tap()
-            if platform.isLoggedIn { onOpenHub("profile") } else { onOpenAuth() }
+            account()
         } label: {
             HStack(spacing: 6) {
-                if let user = platform.user, platform.isLoggedIn {
-                    PlayerSealBadge(char: user.sealChar, style: user.sealStyle, size: 20)
+                if let seal, signedIn {
+                    PlayerSealBadge(char: seal.char, style: seal.style, size: 20)
                 } else {
                     PhosphorIcon(glyph: .person, size: 17, weight: .light)
                         .foregroundStyle(Theme.goldDeep)
@@ -135,26 +173,16 @@ struct TitleOnlineHeader: View {
             .frame(maxWidth: .infinity)
             .titlePlaque()
             .overlay(alignment: .topTrailing) {
-                if platform.isLoggedIn && platform.hasPendingBadge {
+                if signedIn && hasBadge {
                     Circle().fill(GiltTokens.Palette.amber).frame(width: 6, height: 6)
                         .padding(6).allowsHitTesting(false)
                 }
             }
         }
         .buttonStyle(.giltStandard)
-        .accessibilityLabel(Text(platform.isLoggedIn ? "账户 \(playerName)" : "登录云端"))
-        .accessibilityHint(Text(platform.hasPendingBadge ? "有未读消息" : ""))
+        .accessibilityLabel(Text(signedIn ? "账户 \(playerName)" : "登录云端"))
+        .accessibilityHint(Text(hasBadge ? "有未读消息" : ""))
         .accessibilityIdentifier("title.account")
-    }
-
-    private var compactStatusLabel: String {
-        if hotPack.hasPendingUpdate {
-            return "有热更"
-        }
-        if let srv = platform.server {
-            return srv.name
-        }
-        return platform.checkingUpdate ? "连接中" : "离线"
     }
 }
 

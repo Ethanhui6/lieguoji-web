@@ -487,7 +487,8 @@ struct TitleView: View {
                     hotPack: hotPack,
                     onOpenHub: { tab in activeSheet = .hub(tab) },
                     onOpenAuth: { activeSheet = .auth },
-                    onOpenHotUpdate: { activeSheet = .hotUpdate }
+                    onOpenHotUpdate: { activeSheet = .hotUpdate },
+                    compact: width < 370
                 )
                 if let upd = platform.updateInfo, upd.hasAppUpdate {
                     Button {
@@ -1228,6 +1229,7 @@ struct NewWorldSheet: View {
         .onAppear {
             if !didApplyInitialMode {
                 launchMode = initialLaunchMode
+                if ShotTour.on { options = ShotTour.foundingOptions() }
                 didApplyInitialMode = true
             }
             syncTier()
@@ -1298,11 +1300,28 @@ struct NewWorldSheet: View {
                     }
                 }
                 .atlasTabTransition(id: launchMode)
+                if ShotTour.on { Color.clear.frame(height: 1).id("setup.end") }
             }
             .padding(.top, 12)
             .padding(.bottom, 24)
         }
         .scrollDismissesKeyboard(.interactively)
+        .modifier(SetupShotPosition())
+    }
+
+    private struct SetupShotPosition: ViewModifier {
+        @ViewBuilder func body(content: Content) -> some View {
+            if ShotTour.on {
+                ScrollViewReader { reader in
+                    content.onAppear {
+                        ShotTour.scrollSetup = { key in
+                            reader.scrollTo(key, anchor: key == "setup.scale" ? .top : .bottom)
+                        }
+                    }
+                    .onDisappear { ShotTour.scrollSetup = nil }
+                }
+            } else { content }
+        }
     }
 
     private var importEntry: some View {
@@ -1437,6 +1456,7 @@ struct NewWorldSheet: View {
         setupScale
             .padding(.horizontal, Theme.Layout.pageInset)
             .accessibilityIdentifier("setup.scale")
+            .id("setup.scale")
 
         // 3. 外交态势与命名体系（图文并排雅致宣纸卡）
         VStack(alignment: .leading, spacing: 10) {

@@ -244,7 +244,7 @@ jobs:
     # Pushes to main must complete the same tour as a manual screenshot run.
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_screenshots)
     runs-on: macos-26
-    timeout-minutes: 55
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - name: Generate project
@@ -273,7 +273,7 @@ jobs:
           launched=$(SIMCTL_CHILD_LGJ_SHOT=1 xcrun simctl launch --stdout=/tmp/sim.out --stderr=/tmp/sim.err "$UDID" com.lieguoji.native)
           echo "$launched"
           pid=${launched##*: }
-          mkdir -p shots; end=$((SECONDS+1500)); finished=0
+          mkdir -p shots; end=$((SECONDS+2200)); finished=0
           while [ $SECONDS -lt $end ] && [ $finished = 0 ]; do
             if [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null; then
               echo "::error::列国纪在模拟器巡览期间退出"
@@ -324,7 +324,7 @@ jobs:
           done
           xcrun simctl io "$UDID" screenshot shots/zz-last.png || true
           [ "$finished" = 1 ] && printf '{"finished":true}\n' > shots/tour-status.json || printf '{"finished":false}\n' > shots/tour-status.json
-          for name in founding-time.json loading-chrome.json wash-demo.json name-stability.json name-placement.json color-contrast.json map-unrolled.json advance-ownership.json ci-control-world.lgj ci-control-tuning.json panel-profile.json ci-panel-world.lgj war-rule-settings.json; do
+          for name in 01a-header-320.png 01a-header-360.png 01a-header-390.png 01a-header-430.png founding-time.json visual-review.json loading-chrome.json wash-demo.json name-stability.json name-placement.json color-contrast.json map-unrolled.json advance-ownership.json ci-control-world.lgj ci-control-tuning.json panel-profile.json ci-panel-world.lgj war-rule-settings.json; do
             [ ! -f "$DATA/Documents/$name" ] || cp "$DATA/Documents/$name" shots/
           done
           node scripts/check-native-tour.mjs shots && node scripts/check-native-appearance.mjs shots || {

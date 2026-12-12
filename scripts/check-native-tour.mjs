@@ -3,12 +3,15 @@ import {resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 export const requiredShots = [
-  '01-title','01b-settings','01b-vellum','01b-atlas','01c-new-world','01d-archive',
+  '01-title','01a-header-320','01a-header-360','01a-header-390','01a-header-430',
+  '01b-settings','01b-vellum','01b-atlas','01c-new-world','01d-archive','01e-scale','01f-last',
   '02-loading-chrome',
   '02-founding','02a-sea','02b-rise','02c-ink','02d-states','02e-borders',
   '03-world','03a-landscape-base','03b-colors-dense','03c-season-winter','04-war-0','04-war-1','04-war-2','04c-capital-spotlight','04d-map-unrolled','04e-quick-wheel','07-views',
   '10-nations','11-nation','11e-nation-military','11f-nation-diplomacy','12-military','14-diplomacy','15-chronicle',
-  '16-statistics','17-edicts','18-menu','18b-war-rules','19-province','30-landscape','31-landscape-nation',
+  '16-statistics','17-edicts','18-menu','18b-war-rules','19-province',
+  '20a-ridge-far','20b-ridge-mid','20c-ridge-near','20d-shore','20d-shore-political','20e-city',
+  '21a-battle','21b-roster','30-landscape','31-landscape-nation',
   '41e-herald-house','41f-herald-marriage',
 ];
 
@@ -17,6 +20,21 @@ export function checkNativeTour(directory) {
   const status = JSON.parse(readFileSync(join(directory,'tour-status.json'),'utf8'));
   if(status.finished !== true) throw Error('原生试玩巡览未到达 done；可能在创建世界、推演或面板中卡住。');
   // 原生建世界：CI 世界须由 Swift 建成（不退回网页引擎，v38.9.4 起不再运行 WKWebView 对照）。
+  const visual = JSON.parse(readFileSync(join(directory,'visual-review.json'),'utf8'));
+  const cams = visual.cameras ?? [];
+  const levels = ['20a-ridge-far','20b-ridge-mid','20c-ridge-near'].map(name => cams.find(x => x.name === name));
+  if(visual.version !== 1 || !visual.seed || !(visual.cells > 0) || !Number.isInteger(visual.day) ||
+     visual.day !== visual.endDay || !levels.every(x => x && Number.isFinite(x.scale) && x.scale > 0) ||
+     !(levels[0].scale < levels[1].scale && levels[1].scale < levels[2].scale)) {
+    throw Error('地图巡览缺少同日有效世界或三档不同缩放。');
+  }
+  if(visual.fronts > 0) {
+    for(const side of ['left','right']) {
+      const rows=visual[side];
+      if(!Array.isArray(rows) || rows.some(x => !Number.isInteger(x) || x < 0) ||
+         rows.reduce((a,b) => a+b,0) !== visual[side+'Total']) throw Error('对阵摘要与在场名单不一致。');
+    }
+  }
   const founding = JSON.parse(readFileSync(join(directory,'founding-time.json'),'utf8'));
   if(!founding.swift || founding.swift.error || !(founding.swift.seconds > 0) || founding.web) throw Error('新世界没有由 Swift 建成：' + JSON.stringify(founding));
   // v38.9.4：校验加载页右上角「返回标题」安全区与 44×44pt 触控热区几何探针。

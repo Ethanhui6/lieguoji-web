@@ -154,7 +154,7 @@ struct ProvinceSheet: View {
 
                     // v39.1.0：将重型 KPI 宫格、战况面板与页签正文统一延后 1 帧无感挂载，消除初开州郡抽屉主线程卡顿
                     if bodyReady {
-                        if let info {
+                        if tab != .military, let info {
                             provinceKpiGrid(info: info, armiesCount: armies.count, siege: siege)
                                 .padding(.horizontal, Theme.Layout.pageInset)
                         }
@@ -168,6 +168,11 @@ struct ProvinceSheet: View {
                                 ProvinceBattleRecords(reading: reading, records: info?.recentCampaigns ?? [],
                                                       locate: { revealProvince(map) })
                             }
+                        }
+                        // 地利战况先呈现攻守双方。人口和税率在同一页继续向下可查。
+                        if tab == .military, let info {
+                            provinceKpiGrid(info: info, armiesCount: armies.count, siege: siege)
+                                .padding(.horizontal, Theme.Layout.pageInset)
                         }
                         if let port, port.blockaded == true {
                             Group2 {
@@ -1363,6 +1368,11 @@ private struct ProvinceBattleTour: ViewModifier {
                     guard ready else { return }
                     do { try await Task.sleep(nanoseconds: 170_000_000) } catch { return }
                     reader.scrollTo("province-battle", anchor: .top)
+                    if ProvinceSheet.tourBattle == true {
+                        // Mount the lazy battle card before seeking its nested roster.
+                        do { try await Task.sleep(nanoseconds: 360_000_000) } catch { return }
+                        reader.scrollTo("province-roster", anchor: .top)
+                    }
                 }
             }
         } else {

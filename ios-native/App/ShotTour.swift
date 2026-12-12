@@ -77,11 +77,167 @@ enum ShotTour {
         }
     }
 
+    /// Fixed input for both the real setup sheet and the world opened by the capture tour.
+    @MainActor static func foundingOptions() -> GameModel.NewWorld {
+        var options = GameModel.NewWorld()
+        options.seed = "20261101"
+        options.nations = 12
+        options.provinces = "140"
+        options.relations = "war"
+        return options
+    }
+    @MainActor static var scrollSetup: ((String) -> Void)?
+
+    /// Inspect the same ridge at three scales. The only inputs are actual generated map cells
+    /// and paused army positions. A town with no active front must stay an empty state.
+    @MainActor private static func inspectAtlas(_ model: GameModel, show: (Panel?) -> Void) async {
+        guard let map = model.map, let state = model.state, map.cellCount > 0,
+              !state.owners.isEmpty, !map.meta.provinces.isEmpty else { return }
+        let c = model.controller
+        let oldMode = model.mapView
+        var report: [String: Any] = ["version": 1, "seed": map.meta.seed, "day": state.day,
+                                     "cells": map.cellCount, "nations": map.meta.nations.count,
+                                     "provinces": map.meta.provinces.count]
+        var positions: [[String: Any]] = []
+        func interior(_ x: Float, _ y: Float) -> Bool {
+            x > 0.13 * map.width && x < 0.87 * map.width && y > 0.18 * map.height && y < 0.82 * map.height
+        }
+        var peak = 0, best = -1
+        for i in 0..<map.cellCount where map.isLand(i) {
+            let value = Int(map.elevation[i]) + (interior(map.sites[2*i], map.sites[2*i+1]) ? 512 : 0)
+            if value > best { peak = i; best = value }
+        }
+        let summit = SIMD2(map.sites[peak*2], map.sites[peak*2+1])
+        report["peak"] = [summit.x, summit.y, Float(map.elevation[peak])]
+        @MainActor func move(_ p: SIMD2<Float>) async {
+            c.fly(x: Double(p.x), y: Double(p.y))
+            await wait(1.15)
+        }
+        @MainActor func frame(_ name: String, _ scale: Double) async {
+            let meter = HitchMeter()
+            meter.start()
+            if let current = c.cameraScale?(), current.scale > 0 {
+                c.zoom(scale / current.scale)
+            }
+            await wait(1.15)
+            let timing = meter.measure()
+            if let camera = c.renderer?()?.camera {
+                positions.append(["name": name, "x": camera.centerX, "y": camera.centerY,
+                                  "scale": camera.scale, "link": timing])
+            }
+            await shoot(name)
+        }
+
+        show(nil)
+        await wait(0.9)
+        model.mapView = .terrain
+        await wait(0.8)
+        await move(summit)
+        await frame("20a-ridge-far", 1.6)
+        await frame("20b-ridge-mid", 4.8)
+        await frame("20c-ridge-near", 13.0)
+        // Find a real bend, preferring a short edge in the focal region.
+        var shore = summit
+        var nearest = Float.greatestFiniteMagnitude
+        for e in map.edges where e.a >= 0 && e.b >= 0 && map.isLand(Int(e.a)) != map.isLand(Int(e.b)) {
+            let mid = SIMD2((e.x1 + e.x2) * 0.5, (e.y1 + e.y2) * 0.5)
+            let dx = mid.x - map.width * 0.5, dy = mid.y - map.height * 0.5
+            let length = abs(e.x2 - e.x1) + abs(e.y2 - e.y1)
+            let weight = dx*dx + dy*dy + length * 250
+            if weight < nearest { shore = mid; nearest = weight }
+        }
+        await move(shore)
+        await frame("20d-shore", 23)
+        model.mapView = .state
+        await wait(0.8)
+        await frame("20d-shore-political", 23)
+
+        var groups = [Int: Int]()
+        for army in state.armies where state.owners.indices.contains(army.province) &&
+            map.meta.provinces.indices.contains(army.province) && army.troops > 0 {
+            groups[army.province, default: 0] += 1
+        }
+        let ordered = groups.keys.sorted { a, b in
+            let x = groups[a] ?? 0, y = groups[b] ?? 0
+            return x == y ? a < b : x > y
+        }
+        var province = ordered.first ?? 0, score = -1
+        for i in ordered {
+            let s = ProvinceBattleSnapshot(state: state, province: i)
+            guard let f = s.fronts.first else { continue }
+            let twoSides = !f.left.present.isEmpty && !f.right.present.isEmpty
+            let rank = s.local.count + (twoSides ? 10000 : 0) + (f.contactCount > 0 ? 500 : 0)
+            if rank > score { score = rank; province = i }
+        }
+        let battle = ProvinceBattleSnapshot(state: state, province: province)
+        report["province"] = province
+        report["fronts"] = battle.fronts.count
+        if let f = battle.fronts.first {
+            report["left"] = f.left.present.map(\.troops)
+            report["right"] = f.right.present.map(\.troops)
+            report["leftTotal"] = f.left.troops
+            report["rightTotal"] = f.right.troops
+            report["phase"] = String(describing: f.phase)
+        }
+        if let holy = state.holy?.first,
+           let city = map.meta.cities.first(where: { $0.province == holy.province }) {
+            await move(SIMD2(city.x, city.y))
+            await frame("20f-holy", 8)
+        }
+        let p = map.meta.provinces[province]
+        await move(SIMD2(Float(p.x), Float(p.y)))
+        await frame("20e-city", 5.5)
+        report["cameras"] = positions
+        for expanded in [false, true] {
+            ProvinceSheet.tourBattle = expanded
+            show(.province(province))
+            await wait(2.2)
+            await shoot(expanded ? "21b-roster" : "21a-battle")
+            show(nil)
+            await wait(0.9)
+        }
+        ProvinceSheet.tourBattle = nil
+        report["endDay"] = model.state?.day ?? -1
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys, .prettyPrinted]) {
+            try? data.write(to: dir.appendingPathComponent("visual-review.json"), options: .atomic)
+        }
+        model.mapView = oldMode
+        c.resetRequest = UUID()
+        await wait(0.9)
+    }
+
+
+    /// Isolated layout probes supplement the real signed-out title shot. No profile is loaded.
+    @MainActor private static func captureHeaderLayouts() {
+        let cases: [(Int, DynamicTypeSize, CGFloat)] = [
+            (320, .large, 2), (360, .large, 3), (390, .large, 3), (430, .accessibility2, 3)
+        ]
+        for (width, type, density) in cases {
+            let row = TitlePlaqueRow(
+                showsOffice: true, compact: width < 370, signedIn: true,
+                online: true, pending: false, hasBadge: true, compactStatusLabel: "江南东道 · 苏州",
+                playerName: "山川远行客 Voyageur 2026", seal: (char: "岳", style: "gold"),
+                office: {}, region: {}, account: {}
+            )
+            .padding(.horizontal, GiltTokens.Space.pageMargin)
+            .padding(.vertical, 12)
+            .frame(width: CGFloat(width))
+            .background(Theme.paper)
+            .environment(\.dynamicTypeSize, type)
+            let renderer = ImageRenderer(content: row)
+            renderer.scale = density
+            if let data = renderer.uiImage?.pngData() {
+                try? data.write(to: dir.appendingPathComponent("01a-header-\(width).png"), options: .atomic)
+            }
+        }
+    }
+
     /// Title, then a new world; the founding is shot while it rises.
     @MainActor static func start(_ model: GameModel) async {
         installCrashTrace()
         await wait(4)
         await shoot("01-title")
+        captureHeaderLayouts()
         model.tourTitle = "settings"
         await wait(0.8)
         await shoot("01b-settings")
@@ -98,13 +254,18 @@ enum ShotTour {
         await wait(0.8)
         await wait(1.2)
         await shoot("01c-new-world")
+        scrollSetup?("setup.scale")
+        await wait(0.9)
+        await shoot("01e-scale")
+        scrollSetup?("setup.end")
+        await wait(0.9)
+        await shoot("01f-last")
         model.tourTitle = "archive"
         await wait(0.8)
         await shoot("01d-archive")
         model.tourTitle = nil
         await wait(0.4)
-        var options = GameModel.NewWorld()
-        options.seed = "20261101"; options.nations = 12; options.provinces = "140"; options.relations = "war"
+        let options = foundingOptions()
         // v38.9.4：拍摄真实加载页右上角「返回标题」安全区与 44×44pt 触控热区几何探针（并移除 WKWebView 对照建图）
         showLoadingChrome = true
         lastLoadingButtonFrame = .zero
@@ -240,6 +401,7 @@ enum ShotTour {
             if case .army = panel, model.state?.armies.isEmpty ?? true { continue }
             show(panel); await wait(1.4); await shoot(name)
         }
+        await inspectAtlas(model, show: show)
         MilitarySheet.tourFilter = "navy"
         show(nil); await wait(0.5); show(.military); await wait(1.4); await shoot("12b-navy")
         MilitarySheet.tourFilter = nil

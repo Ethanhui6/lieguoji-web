@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Buffer} from 'node:buffer';
-import {mkdtempSync,writeFileSync,rmdirSync,unlinkSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,readFileSync,rmdirSync,unlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {checkNativeTour,requiredShots} from './check-native-tour.mjs';
@@ -9,7 +9,7 @@ import {checkNativeTour,requiredShots} from './check-native-tour.mjs';
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(),'lieguoji-tour-'));
   t.after(() => {
-    for(const name of ['tour-status.json','founding-time.json','loading-chrome.json','advance-ownership.json','panel-profile.json','name-stability.json','name-placement.json','color-contrast.json','map-unrolled.json','wash-demo.json','war-rule-settings.json',...requiredShots.map(name => `${name}.png`)]) {
+    for(const name of ['tour-status.json','visual-review.json','founding-time.json','loading-chrome.json','advance-ownership.json','panel-profile.json','name-stability.json','name-placement.json','color-contrast.json','map-unrolled.json','wash-demo.json','war-rule-settings.json',...requiredShots.map(name => `${name}.png`)]) {
       try { unlinkSync(join(directory,name)); } catch(error) { if(error.code !== 'ENOENT') throw error; }
     }
     rmdirSync(directory);
@@ -18,6 +18,9 @@ function fixture(t) {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jVf8AAAAASUVORK5CYII=','base64');
   for(const name of requiredShots) writeFileSync(join(directory,`${name}.png`),png);
   writeFileSync(join(directory,'tour-status.json'),JSON.stringify({finished:true}));
+  writeFileSync(join(directory,'visual-review.json'),JSON.stringify({version:1,seed:'20261101',cells:19928,day:24,endDay:24,
+    cameras:[{name:'20a-ridge-far',scale:1.6},{name:'20b-ridge-mid',scale:4.8},{name:'20c-ridge-near',scale:13}],
+    fronts:1,left:[3000,994,1500,1900],right:[1196,2200,2200,3084],leftTotal:7394,rightTotal:8680}));
   writeFileSync(join(directory,'founding-time.json'),JSON.stringify({swift:{seconds:2.1,cityCount:140,error:null}}));
   writeFileSync(join(directory,'loading-chrome.json'),JSON.stringify({version:1,passed:true,buttonMinY:67,safeAreaTop:59,hitWidth:88,hitHeight:44,deviceName:'iPhone 16 Pro'}));
   writeFileSync(join(directory,'war-rule-settings.json'),JSON.stringify({newWorld:175,live:125,restored:100}));
@@ -146,4 +149,16 @@ test('v2 measures open and close separately and requires the army panel when pop
   assert.throws(check,/面板性能/);
   report.panels[0].open[0]=sample(9);
   assert.throws(check,/面板性能/);
+});
+
+test('the atlas tour rejects a repeated scale or changed battle total',t => {
+  const d=fixture(t), path=join(d,'visual-review.json');
+  const sample=JSON.parse(readFileSync(path,'utf8'));
+  sample.leftTotal++;
+  writeFileSync(path,JSON.stringify(sample));
+  assert.throws(()=>checkNativeTour(d),/对阵摘要/);
+  sample.leftTotal--;
+  sample.cameras[2].scale=sample.cameras[1].scale;
+  writeFileSync(path,JSON.stringify(sample));
+  assert.throws(()=>checkNativeTour(d),/三档不同缩放/);
 });

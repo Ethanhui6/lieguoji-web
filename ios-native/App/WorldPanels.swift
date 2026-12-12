@@ -215,6 +215,7 @@ private struct ProvinceFrontDetail: View {
             .accessibilityValue(expanded ? "已展开" : "已收起")
             if expanded {
                 ChipPicker(items: [(0, "全部"), (1, leftTitle), (2, rightTitle)], selection: $filter, style: .pill)
+                    .id("province-roster")
                 if let war = front.war {
                     Text("战争始于第 \(war.startDay) 日 · \(name(war.attacker)) 对 \(name(war.defender))")
                         .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)

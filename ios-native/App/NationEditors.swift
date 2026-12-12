@@ -110,7 +110,7 @@ struct PersonEditor: View {
                             } label: {
                                 Text(t).font(Theme.body).foregroundStyle(on ? Theme.paper2 : Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
                                     .frame(maxWidth: .infinity).frame(height: 32)
-                                    .background(on ? Theme.seal : Theme.paper2, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                    .background(on ? Theme.commandSurface : Theme.paper2, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(on ? Color.clear : Theme.line))
                             }
                             .buttonStyle(PressStyle())

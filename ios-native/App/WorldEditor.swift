@@ -347,14 +347,14 @@ struct NationExtrasView: View {
                         Button { GameFeel.shared.tap(); run(t.on ? "已关闭\(t.name)" : "已开启\(t.name)") { await model.setStateTrait(nation, trait: t.key, on: !t.on) } } label: {
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 5) {
-                                    InkIcon(glyph: .edict, size: 13, weight: t.on ? 1.9 : 1.5, filled: t.on).foregroundStyle(t.on ? Theme.seal : Theme.ink2)
-                                    Text(t.name).font(Theme.body).foregroundStyle(t.on ? Theme.seal : Theme.ink).lineLimit(1)
+                                    InkIcon(glyph: .edict, size: 13, weight: t.on ? 1.9 : 1.5, filled: t.on).foregroundStyle(t.on ? Theme.tealInk : Theme.ink2)
+                                    Text(t.name).font(Theme.body).foregroundStyle(t.on ? Theme.tealInk : Theme.ink).lineLimit(1)
                                 }
                                 Text(t.text).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(2).minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .padding(9).frame(maxWidth: .infinity, minHeight: 62, alignment: .topLeading)
-                            .background(t.on ? Theme.seal.opacity(0.08) : Theme.paper2, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(t.on ? Theme.seal.opacity(0.4) : Theme.line))
+                            .background(t.on ? Theme.tealInk.opacity(0.08) : Theme.paper2, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(t.on ? Theme.tealInk.opacity(0.4) : Theme.line))
                         }
                         .buttonStyle(PressStyle())
                     }
@@ -496,8 +496,8 @@ struct NationExtrasView: View {
                     } label: {
                         Text(preset.label).font(Theme.caption).foregroundStyle(on ? Theme.paper2 : Theme.ink).lineLimit(1).minimumScaleFactor(0.75)
                             .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 30)
-                            .background(on ? Theme.seal : Theme.paper2, in: Capsule())
-                            .overlay(Capsule().stroke(on ? Theme.seal : Theme.line))
+                            .background(on ? Theme.commandSurface : Theme.paper2, in: Capsule())
+                            .overlay(Capsule().stroke(on ? Theme.tealInk : Theme.line))
                     }
                     .buttonStyle(PressStyle())
                 }

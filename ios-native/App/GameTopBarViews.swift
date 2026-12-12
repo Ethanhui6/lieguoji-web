@@ -426,7 +426,7 @@ struct GameCloudStatusPopover: View {
                 say("已切为本机 0ms 原生推演")
                 withAnimation(Motion.popupClose) { open = false }
             }
-            optionRow(id: "cloud", title: "接入最快云服", badge: model.cloudLink.rttMs.map { "\($0)ms" } ?? "自动", tint: Theme.seal, selected: activeId == "cloud") {
+            optionRow(id: "cloud", title: "接入最快云服", badge: model.cloudLink.rttMs.map { "\($0)ms" } ?? "自动", tint: Theme.tealInk, selected: activeId == "cloud") {
                 withAnimation(Motion.popupClose) { open = false }
                 Task {
                     await model.probeAllRoutes()
@@ -518,7 +518,7 @@ struct GameEventControlPill: View {
 
     private var dotColor: Color {
         switch model.activeEventControl {
-        case "decide": return Theme.seal
+        case "decide": return Theme.tealInk
         case "random": return Theme.gold
         default: return Theme.ink2
         }
@@ -884,11 +884,11 @@ struct ComputeRouteSheet: View {
                 HStack(spacing: 6) {
                     Text(route.name)
                         .font(Theme.serif(14.5))
-                        .foregroundStyle(isCurrent ? Theme.seal : Theme.ink)
+                        .foregroundStyle(isCurrent ? Theme.tealInk : Theme.ink)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     if !route.tag.isEmpty {
-                        PaperTag(text: route.tag, color: isCurrent ? Theme.seal : Theme.ink2, size: 10)
+                        PaperTag(text: route.tag, color: isCurrent ? Theme.tealInk : Theme.ink2, size: 10)
                     }
                 }
                 Text(route.id == "lan-udp" && route.rttMs == nil ? "同 Wi-Fi 下运行电脑端服务器时自动发现" : route.address)

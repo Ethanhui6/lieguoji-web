@@ -117,7 +117,7 @@ struct EditorialSectionHeader: View {
     }
 }
 
-/// 极简古籍交互按钮（完整回归 4.3 轻盈无影美学：扁平朱砂主态 / 纯宣纸细墨边次态，零渐变零阴影零 GPU 卡顿）。
+/// 普通强调、选中和危险操作各自取色。强调与实底叠加不代表危险。
 struct EditorialTactileButton: View {
     let title: String
     var icon: PhosphorGlyph? = nil
@@ -129,12 +129,10 @@ struct EditorialTactileButton: View {
     let action: () -> Void
 
     var body: some View {
-        let isDangerSolid = solid && accent
-        let fg: Color = isDangerSolid ? Theme.onAccent : (solid ? GiltTokens.Palette.amberInk : (accent ? GiltTokens.Palette.amber : GiltTokens.Palette.ink))
-        let bg: Color = isDangerSolid ? Theme.seal : (solid ? GiltTokens.Palette.amber : (accent ? GiltTokens.Palette.mark : GiltTokens.Palette.wash))
-        let stroke: Color = isDangerSolid || solid ? Color.clear : (accent ? GiltTokens.Palette.gold.opacity(0.55) : GiltTokens.Palette.hairline)
+        let fg: Color = solid ? Theme.ink : (accent ? Theme.tealInk : Theme.ink)
+        let bg: Color = solid ? Theme.mark : (accent ? Theme.teal.opacity(0.07) : Theme.wash)
+        let stroke: Color = solid ? Theme.goldRim : (accent ? Theme.goldRim.opacity(0.55) : Theme.hairline)
         Button {
-            GameFeel.shared.tap()
             action()
         } label: {
             HStack(spacing: compact ? 5 : 7) {
@@ -166,7 +164,7 @@ struct EditorialTactileButton: View {
     }
 }
 
-/// 古籍无框主操作按钮（4.3 纯净朱砂实底 + 宣纸白字，直标核心后果，零阴影零廉价渐变）。
+/// 显示主行动和直接后果。
 struct EditorialInkButton: View {
     let title: String
     var consequence: String? = nil
@@ -177,7 +175,6 @@ struct EditorialInkButton: View {
 
     var body: some View {
         Button {
-            GameFeel.shared.tap()
             action()
         } label: {
             HStack(spacing: 8) {
@@ -197,17 +194,17 @@ struct EditorialInkButton: View {
                         .monospacedDigit()
                 }
             }
-            .foregroundStyle(disabled ? GiltTokens.Palette.tertiary : (emphasized ? Theme.onAccent : GiltTokens.Palette.amberInk))
+            .foregroundStyle(disabled ? GiltTokens.Palette.tertiary : (emphasized ? Theme.tealInk : Theme.ink))
             .frame(maxWidth: .infinity)
             .frame(minHeight: 46)
             .padding(.horizontal, 18)
             .background(
-                disabled ? GiltTokens.Palette.wash : (emphasized ? Theme.seal : GiltTokens.Palette.amber),
-                in: Capsule()
+                disabled ? Theme.wash : Theme.mark,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
             )
             .overlay(
-                Capsule()
-                    .strokeBorder(disabled ? GiltTokens.Palette.hairline : Color.clear, lineWidth: 1.0)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(disabled ? Theme.hairline : Theme.goldRim, lineWidth: 0.8)
             )
         }
         .buttonStyle(PressStyle())
@@ -387,7 +384,7 @@ struct EditorialSubMenuRow: View {
         } label: {
             HStack(spacing: 12) {
                 PhosphorIcon(glyph: icon, size: 17, weight: accentBadge ? .fill : .light)
-                    .foregroundStyle(accentBadge ? Theme.seal : Theme.ink)
+                    .foregroundStyle(accentBadge ? Theme.tealInk : Theme.ink)
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
@@ -405,7 +402,7 @@ struct EditorialSubMenuRow: View {
                 }
                 Spacer(minLength: 6)
                 if let badge, !badge.isEmpty {
-                    PaperTag(text: badge, color: accentBadge ? Theme.seal : Theme.ink2, size: 10.5)
+                    PaperTag(text: badge, color: accentBadge ? Theme.tealInk : Theme.ink2, size: 10.5)
                 }
                 PhosphorIcon(glyph: .chevronRight, size: 12, weight: .light)
                     .foregroundStyle(Theme.ink2.opacity(0.65))

@@ -270,7 +270,7 @@ struct GameSquadQuickStrip: View {
                                 .font(Theme.kai(12.2))
                                 .foregroundStyle(Theme.onAccent)
                                 .frame(width: 18, height: 18)
-                                .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                             Text("\(cnt)军")
                                 .font(Theme.caption)
                                 .monospacedDigit()

@@ -160,9 +160,9 @@ struct GiltSpringButtonStyle: ButtonStyle {
         case standard
         /// 主操作 / 落印按钮：scale 0.942 + 中触觉 + 饱满回弹（0.34 / 0.64）
         case primary
-        /// 书架行 / 列表项：按下背景轻染 `bar` + 微缩 0.988 + 刻度触觉（0.30 / 0.82）
+        /// 书架行 / 列表项：按下背景轻染 `bar` + 保持原位 + 刻度触觉（0.30 / 0.82）
         case row
-        /// 顶栏/关闭/图标微钮：scale 0.91 + 轻触觉 + 利落回弹（0.24 / 0.72）
+        /// 顶栏/关闭/图标微钮：scale 0.967 + 轻触觉 + 利落回弹（0.24 / 0.72）
         case subtle
     }
 
@@ -188,8 +188,8 @@ private struct GiltSpringButtonBody: View {
         switch variant {
         case .standard: return 0.965
         case .primary:  return 0.942
-        case .row:      return 0.988
-        case .subtle:   return 0.910
+        case .row:      return 1.0
+        case .subtle:   return 0.967
         }
     }
 
@@ -197,8 +197,8 @@ private struct GiltSpringButtonBody: View {
         switch variant {
         case .standard: return 0.88
         case .primary:  return 0.92
-        case .row:      return 0.94
-        case .subtle:   return 0.78
+        case .row:      return 1.0
+        case .subtle:   return 0.95
         }
     }
 
@@ -216,7 +216,7 @@ private struct GiltSpringButtonBody: View {
             .background {
                 if variant == .row {
                     RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
-                        .fill(pressed ? GiltTokens.Palette.bar : Color.clear)
+                        .fill(pressed ? GiltTokens.Palette.tealWash : Color.clear)
                 }
             }
             .scaleEffect(pressed && !reduceMotion ? pressedScale : 1.0)

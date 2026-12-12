@@ -723,7 +723,7 @@ struct HistoricalEventModalOverlay: View {
             bannerSection(height: isResolvedNotice ? 176 : 168, isLandscape: false)
             if !isResolvedNotice {
                 HStack(spacing: 6) {
-                    Circle().fill(inputGuardReady ? Theme.seal : Theme.gold).frame(width: 5.5, height: 5.5)
+                    Circle().fill(inputGuardReady ? Theme.tealInk : Theme.gold).frame(width: 5.5, height: 5.5)
                     Text(inputGuardReady ? "推演已暂停 · 绝不超时 · 待您批阅后继续" : "防误触保护中 · 请先看清事件内容…")
                         .font(Theme.sans(10.5, weight: .medium))
                         .foregroundStyle(inputGuardReady ? Theme.ink2 : Theme.gold)
@@ -1240,7 +1240,7 @@ struct HistoricalEventModalOverlay: View {
         VStack(spacing: 8) {
             ForEach(Array(modal.choices.enumerated()), id: \.offset) { idx, ch in
                 let chips = EventEffectChip.parse(ch.effectCode)
-                let accent: Color = ch.isHistorical ? Theme.seal : Theme.tealInk
+                let accent: Color = ch.isHistorical ? Theme.tealInk : Theme.tealInk
                 let numeral = idx < Self.choiceNumerals.count ? Self.choiceNumerals[idx] : "\(idx + 1)"
                 Button {
                     triggerChoice(idx)
@@ -1266,7 +1266,7 @@ struct HistoricalEventModalOverlay: View {
                                     .foregroundStyle(accent)
                                     .padding(.horizontal, 6.5)
                                     .padding(.vertical, 2)
-                                    .background(ch.isHistorical ? Theme.sealWash : Theme.tealWash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                                    .background(ch.isHistorical ? Theme.mark : Theme.tealWash, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                                     .fixedSize()
                             }
                             if !ch.subtitle.isEmpty {
@@ -1326,7 +1326,7 @@ struct HistoricalEventModalOverlay: View {
                         .foregroundStyle(Theme.onAccent)
                 }
                 .frame(maxWidth: .infinity, minHeight: 38)
-                .background(Theme.seal, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
@@ -1365,7 +1365,7 @@ struct MinimizedHistoricalEventBanner: View {
     var body: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(Theme.seal)
+                .fill(Theme.tealInk)
                 .frame(width: 7, height: 7)
             VStack(alignment: .leading, spacing: 1.5) {
                 Text("待批阅：\(modal.title)")

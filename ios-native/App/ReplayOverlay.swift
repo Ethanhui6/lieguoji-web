@@ -1822,7 +1822,7 @@ private struct ReplayNodesSheet: View {
                                     KindSeal(kind: .of(f.kind), size: 20).padding(.top, 2)
                                     VStack(alignment: .leading, spacing: 3) {
                                         HStack(spacing: 6) {
-                                            Text(f.dateText).font(Theme.label).foregroundStyle(active ? Theme.seal : Theme.ink2).monospacedDigit()
+                                            Text(f.dateText).font(Theme.label).foregroundStyle(active ? Theme.tealInk : Theme.ink2).monospacedDigit()
                                             Text("· \(f.aliveCount) 国").font(Theme.caption).foregroundStyle(Theme.ink2)
                                             if !f.topName.isEmpty {
                                                 Text("· 首强 \(MapLayers.stateLabel(f.topName, full: false)) \(f.topProvinces)州")

@@ -11,6 +11,7 @@ struct ChipPicker<T: Hashable>: View {
     let items: [(T, String)]
     @Binding var selection: T
     var style: Style = .underline
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var pill
     var body: some View {
         if style == .pill {
@@ -19,9 +20,9 @@ struct ChipPicker<T: Hashable>: View {
                     pillChip(items[i])
                 }
             }
-            .padding(3.5)
-            .background(GiltTokens.Palette.bar, in: Capsule())
-            .overlay(Capsule().strokeBorder(GiltTokens.Palette.hairline, lineWidth: 1.0))
+            .padding(3)
+            .background(GiltTokens.Palette.bar, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.75))
         } else {
             let useScroll = items.count > 5 || (items.count == 5 && items.contains { $0.1.count > 4 })
             VStack(spacing: 0) {
@@ -55,7 +56,8 @@ struct ChipPicker<T: Hashable>: View {
     private func pillChip(_ item: (T, String)) -> some View {
         let on = item.0 == selection
         return Button {
-            withAnimation(GiltMotion.segmentSlide) { selection = item.0 }
+            guard selection != item.0 else { return }
+            withAnimation(reduceMotion ? nil : GiltMotion.segmentSlide) { selection = item.0 }
         } label: {
             Text(item.1)
                 .font(on ? GiltTokens.Typography.label : GiltTokens.Typography.sans(13.0))
@@ -64,29 +66,31 @@ struct ChipPicker<T: Hashable>: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
                 .padding(.vertical, 6)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 7)
                 .frame(maxWidth: .infinity)
-                .frame(minHeight: 36)
+                .frame(minHeight: 44)
                 .background {
                     if on {
-                        Capsule()
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(GiltTokens.Palette.mark)
-                            .overlay(Capsule().strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.9))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.9))
                             .matchedGeometryEffect(id: "chip-pill", in: pill)
                     }
                 }
-                .contentShape(Capsule())
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        .buttonStyle(.giltRow)
+        .buttonStyle(.giltSubtle)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
     private func chip(_ item: (T, String), segmented: Bool) -> some View {
         let on = item.0 == selection
         return Button {
-            withAnimation(GiltMotion.segmentSlide) { selection = item.0 }
+            guard selection != item.0 else { return }
+            withAnimation(reduceMotion ? nil : GiltMotion.segmentSlide) { selection = item.0 }
         } label: {
             VStack(spacing: 8) {
                 Text(item.1)
-                    .font(on ? GiltTokens.Typography.label : GiltTokens.Typography.sans(13.2))
+                    .font(GiltTokens.Typography.label)
                     .tracking(0.4)
                     .foregroundStyle(on ? GiltTokens.Palette.goldDeep : GiltTokens.Palette.secondary)
                     .lineLimit(1)
@@ -94,8 +98,8 @@ struct ChipPicker<T: Hashable>: View {
                 ZStack {
                     Color.clear.frame(height: 2.5)
                     if on {
-                        Capsule()
-                            .fill(GiltTokens.Palette.goldMetallicGradient)
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Theme.goldDeep)
                             .frame(height: 2.5)
                             .matchedGeometryEffect(id: "chip-underline", in: pill)
                     }
@@ -107,7 +111,8 @@ struct ChipPicker<T: Hashable>: View {
             .frame(minHeight: GiltTokens.Space.minTouch)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.giltRow)
+        .buttonStyle(.giltSubtle)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -150,18 +155,25 @@ struct PaperStepper: View {
                 .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(Theme.line, lineWidth: 0.75))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(GiltSpringButtonStyle(variant: .subtle, hapticEnabled: false))
+        .disabled(!enabled)
+        .accessibilityLabel(delta < 0 ? "减少" + title : "增加" + title)
+        .onDisappear { repeatTask?.cancel(); repeatTask = nil }
         .onLongPressGesture(minimumDuration: 0.38, maximumDistance: 8, pressing: { pressing in
             repeatTask?.cancel()
-            guard pressing else { return }
+            guard pressing, enabled else { return }
             repeatTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 380_000_000)
-                while !Task.isCancelled { change(delta); try? await Task.sleep(nanoseconds: 90_000_000) }
+                while !Task.isCancelled && (delta < 0 ? value > range.lowerBound : value < range.upperBound) {
+                    change(delta)
+                    try? await Task.sleep(nanoseconds: 90_000_000)
+                }
             }
         }, perform: {})
     }
     @State private var repeatTask: Task<Void, Never>?
     private func change(_ delta: Int) {
+        guard delta < 0 ? value > range.lowerBound : value < range.upperBound else { return }
         let next = min(range.upperBound, max(range.lowerBound, value + delta))
         if next != value {
             withAnimation(GiltMotion.stepperRoll) { value = next }
@@ -186,24 +198,29 @@ struct PaperSwitch: View {
                 Text(title).font(GiltTokens.Typography.body).foregroundStyle(GiltTokens.Palette.ink)
                 Spacer()
                 ZStack(alignment: on ? .trailing : .leading) {
-                    Capsule()
-                        .fill(on ? GiltTokens.Palette.amber : GiltTokens.Palette.wash)
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(on ? Color.clear : GiltTokens.Palette.border, lineWidth: 1.0)
-                        )
-                        .frame(width: 48, height: 28)
-                    Circle()
-                        .fill(on ? GiltTokens.Palette.amberInk : GiltTokens.Palette.ink)
-                        .frame(width: 22, height: 22)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(on ? Theme.mark : Theme.wash)
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(on ? Theme.goldRim : Theme.hairline, lineWidth: 0.8))
+                        .frame(width: 45, height: 25)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(on ? Theme.tealInk : Theme.ink2.opacity(0.65))
+                        .frame(width: 18, height: 19)
+                        .overlay {
+                            if on {
+                                RoundedRectangle(cornerRadius: 1).fill(Theme.folioSurface).frame(width: 1.5, height: 8)
+                            }
+                        }
                         .padding(3)
                 }
+                .accessibilityHidden(true)
             }
             .padding(.horizontal, 16)
             .frame(minHeight: GiltTokens.Space.minTouch)
             .contentShape(Rectangle())
         }
         .buttonStyle(.giltRow)
+        .accessibilityValue(on ? "已开启" : "已关闭")
     }
 }
 

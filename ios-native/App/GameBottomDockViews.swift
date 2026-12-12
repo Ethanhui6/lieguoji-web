@@ -42,7 +42,7 @@ struct GameBottomChrome: View {
                             .foregroundStyle(Theme.onAccent)
                             .padding(.horizontal, 11)
                             .frame(minHeight: 32)
-                            .background(Theme.seal, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
+                            .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous))
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }

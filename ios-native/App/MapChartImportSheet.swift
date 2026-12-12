@@ -116,10 +116,10 @@ struct MapChartImportSheet: View {
                         } label: {
                             Text(st.title)
                                 .font(Theme.sans(13, weight: on ? .semibold : .regular))
-                                .foregroundStyle(on ? Theme.onAccent : (locked ? Theme.ink2.opacity(0.42) : Theme.ink))
+                                .foregroundStyle(on ? Theme.tealInk : (locked ? Theme.ink2.opacity(0.42) : Theme.ink))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 36)
-                                .background(on ? Theme.seal : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                                .background(on ? Theme.mark : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
                                         .stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.75)
@@ -254,7 +254,7 @@ struct MapChartImportSheet: View {
                     .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity)
                     .frame(height: 46)
-                    .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                    .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
             }
@@ -639,10 +639,10 @@ struct MapChartImportSheet: View {
                                     Text("\(cnt)州")
                                         .font(Theme.caption)
                                         .monospacedDigit()
-                                        .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                        .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                         .frame(maxWidth: .infinity)
                                         .frame(height: 32)
-                                        .background(on ? Theme.seal : Theme.wash.opacity(0.75), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                        .background(on ? Theme.mark : Theme.wash.opacity(0.75), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                                 }
                                 .buttonStyle(PressStyle())
                             }
@@ -1305,7 +1305,7 @@ private struct ImportedAtlasFullPreviewSheet: View {
                     } label: {
                         Text("复原").font(Theme.caption).foregroundStyle(Theme.onAccent)
                             .padding(.horizontal, 12).frame(height: 38)
-                            .background(Theme.seal, in: Capsule())
+                            .background(Theme.commandSurface, in: Capsule())
                     }
                     .buttonStyle(PressStyle())
                 }

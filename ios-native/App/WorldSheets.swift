@@ -452,10 +452,10 @@ private struct NavalDoctrineCard: View {
         } label: {
             HStack(spacing: 5) {
                 Circle().fill(Names.color(meta.color)).frame(width: 7, height: 7)
-                Text(label).font(Theme.caption).foregroundStyle(on ? Theme.onAccent : Theme.ink).monospacedDigit().lineLimit(1)
+                Text(label).font(Theme.caption).foregroundStyle(on ? Theme.tealInk : Theme.ink).monospacedDigit().lineLimit(1)
             }
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(on ? Theme.seal : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(on ? Theme.mark : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
         }
         .buttonStyle(.giltRow)
@@ -929,7 +929,7 @@ struct DiplomacySheet: View {
                             HStack(spacing: 10) {
                                 RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(Names.color(map.meta.nations[n].color)).frame(width: 8, height: 30)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(map.meta.nations[n].name).font(Theme.section).foregroundStyle(on ? Theme.seal : Theme.ink)
+                                    Text(map.meta.nations[n].name).font(Theme.section).foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                     Text("\(state.nations[n].provinces) 州 · \(Names.wan(troops)) 兵").font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
                                 }
                                 Spacer()
@@ -938,7 +938,7 @@ struct DiplomacySheet: View {
                                 }
                             }
                             .padding(.horizontal, 14).padding(.vertical, 10)
-                            .background(on ? Theme.seal.opacity(0.06) : Color.clear)
+                            .background(on ? Theme.tealInk.opacity(0.06) : Color.clear)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.giltRow)
@@ -1480,18 +1480,18 @@ struct ChronicleSheet: View {
                             Text(opt.title)
                                 .font(on ? Theme.serif(14.5) : Theme.label)
                                 .tracking(on ? 0.8 : 0.3)
-                                .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                                 .frame(maxWidth: .infinity)
                                 .frame(minHeight: 44)
                                 .background(
                                     RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                                        .fill(on ? Theme.seal : Theme.paperLight)
+                                        .fill(on ? Theme.mark : Theme.paperLight)
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                                        .strokeBorder(on ? Theme.seal : Theme.line, lineWidth: 0.75)
+                                        .strokeBorder(on ? Theme.goldRim : Theme.line, lineWidth: 0.75)
                                 )
                         }
                         .buttonStyle(PressStyle())
@@ -1522,18 +1522,18 @@ struct ChronicleSheet: View {
                             } label: {
                                 Text(chip.title)
                                     .font(selected ? Theme.serif(13.5) : Theme.caption)
-                                    .foregroundStyle(selected ? Theme.onAccent : Theme.ink2)
+                                    .foregroundStyle(selected ? Theme.tealInk : Theme.ink2)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.8)
                                     .frame(maxWidth: .infinity)
                                     .frame(minHeight: 44)
                                     .background(
                                         RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                                            .fill(selected ? Theme.seal : Theme.paperLight)
+                                            .fill(selected ? Theme.mark : Theme.paperLight)
                                     )
                                     .overlay(
                                         RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                                            .strokeBorder(selected ? Theme.seal : Theme.hairline, lineWidth: 0.75)
+                                            .strokeBorder(selected ? Theme.goldRim : Theme.hairline, lineWidth: 0.75)
                                     )
                             }
                             .buttonStyle(PressStyle())

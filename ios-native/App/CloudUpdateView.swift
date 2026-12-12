@@ -822,7 +822,7 @@ struct CloudUpdateSheet: View {
                         .frame(width: 5.5, height: 5.5)
                     Text(mirror.name)
                         .font(Theme.caption)
-                        .foregroundStyle(mirror.ok ? (isSelected ? Theme.seal : Theme.ink) : Theme.ink2)
+                        .foregroundStyle(mirror.ok ? (isSelected ? Theme.tealInk : Theme.ink) : Theme.ink2)
                         .lineLimit(1)
                         .minimumScaleFactor(0.78)
                     Spacer(minLength: 2)

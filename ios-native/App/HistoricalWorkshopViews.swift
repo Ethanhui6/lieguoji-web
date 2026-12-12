@@ -527,11 +527,11 @@ struct HistoricalAtlasBrowserView: View {
                         } label: {
                             Text(item.title)
                                 .font(Theme.label)
-                                .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                 .lineLimit(1)
                                 .padding(.horizontal, 13)
                                 .frame(height: 32)
-                                .background(on ? Theme.seal : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                .background(on ? Theme.mark : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.7))
                         }
                         .buttonStyle(PressStyle())
@@ -583,7 +583,7 @@ struct HistoricalAtlasBrowserView: View {
                                     HStack(spacing: 4) {
                                         Text(tier == .standard20K ? "20K 标准" : (tier == .high60K ? "60K 高精" : "120K 史诗"))
                                             .font(Theme.caption)
-                                            .foregroundStyle(on ? Theme.onAccent : (installed ? Theme.ink : Theme.ink2))
+                                            .foregroundStyle(on ? Theme.tealInk : (installed ? Theme.ink : Theme.ink2))
                                         if !installed {
                                             Text("热更")
                                                 .font(Theme.sans(10))
@@ -595,7 +595,7 @@ struct HistoricalAtlasBrowserView: View {
                                     }
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 32)
-                                    .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                                    .background(on ? Theme.mark : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                                     .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
                                 }
                                 .buttonStyle(PressStyle())
@@ -632,12 +632,12 @@ struct HistoricalAtlasBrowserView: View {
                                 } label: {
                                     Text(gran.title)
                                         .font(Theme.caption)
-                                        .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                        .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.78)
                                         .frame(maxWidth: .infinity)
                                         .frame(height: 32)
-                                        .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                                        .background(on ? Theme.mark : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                                         .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
                                 }
                                 .buttonStyle(PressStyle())
@@ -1147,7 +1147,7 @@ private struct HistoricalScenarioCard: View {
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: 42)
-                        .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                        .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                     }
                     .buttonStyle(PressStyle())
 
@@ -1355,7 +1355,7 @@ struct PlayerWorkshopBrowserView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
-                .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
+                .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerCard, style: .continuous))
             }
             .buttonStyle(PressStyle())
             .padding(.horizontal, Theme.Layout.pageInset)
@@ -1638,7 +1638,7 @@ struct PlayerWorkshopBrowserView: View {
                         .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2.5)
-                        .background(Theme.seal, in: Capsule())
+                        .background(Theme.commandSurface, in: Capsule())
                     Text(sc.title)
                         .font(Theme.serif(16))
                         .foregroundStyle(Theme.ink)
@@ -2028,10 +2028,10 @@ struct HistoricalScenarioPublishSheet: View {
                                         Text(ep.label)
                                             .font(Theme.caption)
                                             .monospacedDigit()
-                                            .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                            .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                             .padding(.horizontal, 9)
                                             .frame(height: 28)
-                                            .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: Capsule())
+                                            .background(on ? Theme.mark : Theme.wash.opacity(0.55), in: Capsule())
                                             .overlay(Capsule().stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
                                     }
                                     .buttonStyle(PressStyle())
@@ -2072,7 +2072,7 @@ struct HistoricalScenarioPublishSheet: View {
                             }
                             .padding(.horizontal, 10)
                             .frame(height: 28)
-                            .background(Theme.seal, in: Capsule())
+                            .background(Theme.commandSurface, in: Capsule())
                         }
                         .buttonStyle(PressStyle())
                     }
@@ -2747,7 +2747,7 @@ struct HistoricalScenarioFullPreviewSheet: View {
                         .font(Theme.serif(15))
                         .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 16).frame(height: 40)
-                        .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                        .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
             }

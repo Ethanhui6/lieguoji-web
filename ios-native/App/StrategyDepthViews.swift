@@ -451,8 +451,8 @@ struct ArmyTacticsPanel: View {
                                 Text(f.short).font(Theme.kai(10)).foregroundStyle(on ? Theme.paper2.opacity(0.92) : Theme.ink2).lineLimit(1)
                             }
                             .frame(maxWidth: .infinity).padding(.vertical, 7).padding(.horizontal, 4)
-                            .background(on ? Theme.seal : Theme.paper.opacity(0.65), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(on ? Theme.seal : Theme.ink.opacity(0.12), lineWidth: 0.8))
+                            .background(on ? Theme.commandSurface : Theme.paper.opacity(0.65), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(on ? Theme.tealInk : Theme.ink.opacity(0.12), lineWidth: 0.8))
                         }
                         .buttonStyle(PressStyle()).disabled(busy)
                     }
@@ -608,7 +608,7 @@ struct FleetShipyardPanel: View {
                     }
                     .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity).padding(.vertical, 10)
-                    .background(Theme.seal, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(PressStyle()).disabled(busy || portProvince < 0)
             }

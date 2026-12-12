@@ -2,7 +2,7 @@ import SwiftUI
 import LieguojiCore
 
 /// UI 2.0 州郡天命台 V2（长按快捷面板全面重构）：
-/// 精装州郡状态微仪卡 + 弹性朱砂分段器 + 6 大专业模块 + 全强类型 Phosphor 双态图标，零字符串兜底。
+/// 精装州郡状态微仪卡 + 分段选择 + 6 大专业模块 + 全强类型 Phosphor 双态图标，零字符串兜底。
 struct ProvinceQuickSheet: View {
     @ObservedObject var model: GameModel
     let province: Int
@@ -89,7 +89,7 @@ struct ProvinceQuickSheet: View {
                     SheetHeader(
                         title: p.name,
                         subtitle: [nation?.name ?? "无主之地", isCapital ? "都城" : nil, Names.terrain[p.terrain] ?? p.terrain].compactMap { $0 }.joined(separator: " · "),
-                        color: nation.map { Names.color($0.color) } ?? Theme.seal,
+                        color: nation.map { Names.color($0.color) } ?? Theme.tealInk,
                         seal: "令"
                     )
 
@@ -97,7 +97,7 @@ struct ProvinceQuickSheet: View {
                     FolioCard(accent: nation.map { Names.color($0.color) } ?? Theme.gold, padding: 12) {
                         VStack(spacing: 10) {
                             HStack(spacing: 8) {
-                                FolioMetricPill(label: "本州驻军", value: here.isEmpty ? "空城" : "\(here.count)军·\(Names.wan(totalTroops))", glyph: .military, tint: here.isEmpty ? Theme.ink2 : Theme.seal)
+                                FolioMetricPill(label: "本州驻军", value: here.isEmpty ? "空城" : "\(here.count)军·\(Names.wan(totalTroops))", glyph: .military, tint: here.isEmpty ? Theme.ink2 : Theme.tealInk)
                                 FolioMetricPill(label: "城防等级", value: "Lv.\(defense)", glyph: .fortress, tint: Theme.gold)
                             }
                             HStack(spacing: 8) {
@@ -221,7 +221,7 @@ struct ProvinceQuickSheet: View {
             FolioCard(padding: 13) {
                 VStack(spacing: 10) {
                     HStack(spacing: 10) {
-                        PhosphorIcon(glyph: .flag, size: 15, weight: .light).foregroundStyle(Theme.seal)
+                        PhosphorIcon(glyph: .flag, size: 15, weight: .light).foregroundStyle(Theme.tealInk)
                         Text(armyNation >= 0 && map.meta.nations.indices.contains(armyNation) ? map.meta.nations[armyNation].name : nation?.name ?? "—")
                             .font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
                         Spacer()
@@ -231,7 +231,7 @@ struct ProvinceQuickSheet: View {
                 }
             }
             quickGrid {
-                FolioActionTile(title: "放下军队", glyph: .military, tint: Theme.seal) {
+                FolioActionTile(title: "放下军队", glyph: .military, tint: Theme.tealInk) {
                     let n = armyNation >= 0 ? armyNation : owner, c = count
                     Task {
                         let e = await model.addArmy(n, province: province, count: c, at: world)
@@ -248,7 +248,7 @@ struct ProvinceQuickSheet: View {
                 FolioActionTile(title: "遣散本州", glyph: .trash, destructive: true) {
                     confirm = Confirm(title: "遣散\(p.name)的全部军队？", verb: "遣散") { act("本州军队已遣散") { await model.clearArmies(province) } }
                 }
-                FolioActionTile(title: "全军来援", glyph: .march, tint: Theme.seal) {
+                FolioActionTile(title: "全军来援", glyph: .march, tint: Theme.tealInk) {
                     Task { let out = await model.rts(armies: own, to: province, defend: false); report(out.ok ? nil : out.reason, "\(own.count) 支军队开赴\(p.name)"); if out.ok { close() } }
                 }
                 FolioActionTile(title: "全军固守", glyph: .fortress, tint: Theme.jade) {
@@ -269,7 +269,7 @@ struct ProvinceQuickSheet: View {
                             return option("\(def.name)（\(def.shortTag)）", "学说切换为\(def.name)") { await model.setMilitaryDoctrine(nation: owner, doctrineId: doc.rawValue) }
                         })
                     }
-                    FolioActionTile(title: "强兵+150%", glyph: .lightning, tint: Theme.seal) {
+                    FolioActionTile(title: "强兵+150%", glyph: .lightning, tint: Theme.tealInk) {
                         act("该国攻守均 +150%") {
                             if let e = await model.setBonus(owner, key: "attack", value: 150) { return e }
                             return await model.setBonus(owner, key: "defense", value: 150)
@@ -366,7 +366,7 @@ struct ProvinceQuickSheet: View {
                     }
                     FolioActionTile(title: "转趋和平", glyph: .peace, tint: Theme.jade) { act("该国转趋和平") { await model.setTemper(owner, 0.6) } }
                     FolioActionTile(title: "穷兵黩武", glyph: .lightning, destructive: true) { act("该国转趋好战") { await model.setTemper(owner, 1.6) } }
-                    FolioActionTile(title: "进入国政", glyph: .nation, tint: Theme.seal) { openNation(owner) }
+                    FolioActionTile(title: "进入国政", glyph: .nation, tint: Theme.tealInk) { openNation(owner) }
                 }
             }
         } else {
@@ -533,14 +533,14 @@ struct ReformCard: View {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 5) {
                                 PhosphorIcon(glyph: .edict, size: 13, weight: f.on ? .fill : .light)
-                                    .foregroundStyle(f.on ? Theme.seal : Theme.ink)
-                                Text(f.name).font(Theme.serif(14.5)).foregroundStyle(f.on ? Theme.seal : Theme.ink).lineLimit(1)
+                                    .foregroundStyle(f.on ? Theme.tealInk : Theme.ink)
+                                Text(f.name).font(Theme.serif(14.5)).foregroundStyle(f.on ? Theme.tealInk : Theme.ink).lineLimit(1)
                             }
                             Text(f.text).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(2).minimumScaleFactor(0.8).frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .padding(11).frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
-                        .background(f.on ? Theme.seal.opacity(0.06) : Theme.wash.opacity(0.48), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(f.on ? Theme.seal.opacity(0.32) : Theme.hairline, lineWidth: 0.65))
+                        .background(f.on ? Theme.tealInk.opacity(0.06) : Theme.wash.opacity(0.48), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(f.on ? Theme.tealInk.opacity(0.32) : Theme.hairline, lineWidth: 0.65))
                     }
                     .buttonStyle(PressStyle())
                 }
@@ -550,26 +550,18 @@ struct ReformCard: View {
     }
 }
 
-/// 长按地图时指下晕开的双重水墨朱砂涟漪：外圈朱印波纹、内圈淡墨晕开与朱砂落点。
+/// 直接打开天命台时只标出触点，不卡住后续手势。
 struct PressRipple: View {
     @State private var grown = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
-        ZStack {
-            Circle().fill(RadialGradient(colors: [Theme.ink.opacity(0.18), Theme.seal.opacity(0.06), .clear], center: .center, startRadius: 0, endRadius: 48))
-                .frame(width: 96, height: 96)
-                .scaleEffect(grown ? 1.15 : 0.25).opacity(grown ? 0 : 0.9)
-            Circle().stroke(Theme.seal, lineWidth: 2.6).frame(width: 96, height: 96)
-                .scaleEffect(grown ? 1.05 : 0.22).opacity(grown ? 0 : 0.92)
-            Circle().stroke(Theme.ink.opacity(0.45), lineWidth: 1.2).frame(width: 68, height: 68)
-                .scaleEffect(grown ? 1.25 : 0.18).opacity(grown ? 0 : 0.75)
-            Circle().fill(Theme.seal).frame(width: 8, height: 8)
-                .scaleEffect(grown ? 0.3 : 1.15).opacity(grown ? 0 : 0.95)
-        }
-        .onAppear { withAnimation(Motion.panel) { grown = true } }
-        .allowsHitTesting(false)
+        Circle().strokeBorder(Theme.goldDeep, lineWidth: 1.2).frame(width: 32, height: 32)
+            .scaleEffect(reduced || grown ? 1 : 0.72)
+            .opacity(grown ? 0 : 0.86)
+            .onAppear { withAnimation(.easeOut(duration: 0.16)) { grown = true } }
+            .allowsHitTesting(false)
     }
 }
-
 
 func quickSection<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
     VStack(alignment: .leading, spacing: 10) {

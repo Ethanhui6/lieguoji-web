@@ -483,7 +483,7 @@ struct ArmySheet: View {
                         act("setArmyBranch", a, text: br.rawValue, flag: autoRenameBranch)
                     } label: {
                         HStack(alignment: .top, spacing: 10) {
-                            PaperTag(text: br.label, color: active ? Theme.seal : Theme.jade, size: 11)
+                            PaperTag(text: br.label, color: active ? Theme.tealInk : Theme.jade, size: 11)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(br.roleNote)
                                     .font(Theme.caption)
@@ -499,7 +499,7 @@ struct ArmySheet: View {
                             }
                         }
                         .padding(.horizontal, 12).padding(.vertical, 9)
-                        .background(active ? Theme.seal.opacity(0.08) : Theme.paper2.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(active ? Theme.tealInk.opacity(0.08) : Theme.paper2.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(active ? Theme.goldRim : Theme.hairline, lineWidth: active ? 1.0 : 0.8))
                         .contentShape(Rectangle())
                     }
@@ -1138,7 +1138,7 @@ struct FleetSheet: View {
             }
         } label: {
             HStack(spacing: 10) {
-                PaperTag(text: mission.label, color: active ? Theme.seal : Theme.jade, size: 11)
+                PaperTag(text: mission.label, color: active ? Theme.tealInk : Theme.jade, size: 11)
                 Text(mission.note)
                     .font(Theme.caption)
                     .foregroundStyle(active ? Theme.ink : Theme.ink2)
@@ -1152,7 +1152,7 @@ struct FleetSheet: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(active ? Theme.seal.opacity(0.08) : Theme.paper2.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(active ? Theme.tealInk.opacity(0.08) : Theme.paper2.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).stroke(active ? Theme.goldRim : Theme.hairline, lineWidth: active ? 1.0 : 0.8))
             .contentShape(Rectangle())
         }
@@ -1186,7 +1186,7 @@ struct FleetSheet: View {
                 PortSelectDot(on: on, color: Theme.danger)
             }
             .padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())
-            .background(on ? Theme.sealWash : .clear)
+            .background(on ? Theme.mark : .clear)
         }
         .buttonStyle(.giltRow)
     }
@@ -1199,7 +1199,7 @@ struct FleetSheet: View {
         } label: {
             HStack(spacing: 10) {
                 InkIcon(glyph: .anchor, size: 15, weight: 1.7)
-                    .foregroundStyle(on ? Theme.seal : Theme.ink2)
+                    .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                     .frame(width: Theme.Layout.iconGutter)
                 Text(map.meta.provinces[item.port.province].name + "港").font(Theme.section).foregroundStyle(Theme.ink)
                 if item.port.province == f.port {
@@ -1513,9 +1513,9 @@ struct UnitGrid: View {
                         GameFeel.shared.tap()
                         withAnimation(Motion.tap) { selection = k.key }
                     } label: {
-                        Text(k.name).font(Theme.label).foregroundStyle(on ? Theme.paper2 : Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
+                        Text(k.name).font(Theme.label).foregroundStyle(on ? Theme.tealInk : Theme.ink).lineLimit(1).minimumScaleFactor(0.7)
                             .frame(maxWidth: .infinity).frame(height: 36)
-                            .background(on ? Theme.seal : Theme.paper2, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                            .background(on ? Theme.mark : Theme.paper2, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Color.clear : Theme.ink.opacity(0.15), lineWidth: 0.85))
                     }
                     .buttonStyle(PressStyle())

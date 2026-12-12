@@ -241,7 +241,7 @@ struct NationHistoryTab: View {
                     }
                     .foregroundStyle(Theme.paper2)
                     .padding(.horizontal, 12).frame(height: 36)
-                    .background(Theme.seal, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
             }
@@ -273,7 +273,7 @@ struct NationHistoryTab: View {
                             RoundedRectangle(cornerRadius: 3, style: .continuous)
                                 .fill(r.active ? Theme.seal : isStrong ? Theme.jade : Theme.ink.opacity(0.45))
                                 .frame(maxWidth: 20).frame(height: h)
-                            Text("第\(r.order)世").font(Theme.caption).foregroundStyle(r.active ? Theme.seal : Theme.ink2).lineLimit(1).minimumScaleFactor(0.62)
+                            Text("第\(r.order)世").font(Theme.caption).foregroundStyle(r.active ? Theme.tealInk : Theme.ink2).lineLimit(1).minimumScaleFactor(0.62)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     }

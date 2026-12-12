@@ -12,8 +12,8 @@ struct NationQuickBar: View {
     var body: some View {
         HStack(spacing: 7) {
             quickButton(title: "划疆", glyph: .views, tint: Theme.ink, action: onPaint)
-            quickButton(title: "放兵", glyph: .military, tint: Theme.seal, action: onPlaceArmy)
-            quickButton(title: decreeTitle, glyph: .edict, tint: Theme.seal, action: onDecrees)
+            quickButton(title: "放兵", glyph: .military, tint: Theme.tealInk, action: onPlaceArmy)
+            quickButton(title: decreeTitle, glyph: .edict, tint: Theme.tealInk, action: onDecrees)
             quickButton(title: "疆土", glyph: .region, tint: Theme.jade, action: onTerritory)
             quickButton(title: "都城", glyph: .crown, tint: Theme.ink, action: onCapital)
         }
@@ -72,19 +72,19 @@ struct NationDecreesTab: View {
     }
 
     static let strategies: [StrategyPreset] = [
-        StrategyPreset(id: "warMobilize",  title: "战时动员", note: "义务兵役 · 军功授爵 · 御史", glyph: .war, tone: Theme.seal),
-        StrategyPreset(id: "prosperTrade", title: "富国兴商", note: "开海通商 · 两税 · 行会 · 币制", glyph: .economy, tone: Theme.seal),
-        StrategyPreset(id: "stabilize",    title: "固本维稳", note: "科举均田 · 御史 · 大宪章", glyph: .polity, tone: Theme.seal),
-        StrategyPreset(id: "expand",       title: "经略扩张", note: "募兵开海 · 军功 · 航海条例", glyph: .military, tone: Theme.seal),
-        StrategyPreset(id: "techFocus",    title: "格物兴科", note: "科举政教分离 · 议会 · 御史", glyph: .chronicle, tone: Theme.seal),
+        StrategyPreset(id: "warMobilize",  title: "战时动员", note: "义务兵役 · 军功授爵 · 御史", glyph: .war, tone: Theme.tealInk),
+        StrategyPreset(id: "prosperTrade", title: "富国兴商", note: "开海通商 · 两税 · 行会 · 币制", glyph: .economy, tone: Theme.tealInk),
+        StrategyPreset(id: "stabilize",    title: "固本维稳", note: "科举均田 · 御史 · 大宪章", glyph: .polity, tone: Theme.tealInk),
+        StrategyPreset(id: "expand",       title: "经略扩张", note: "募兵开海 · 军功 · 航海条例", glyph: .military, tone: Theme.tealInk),
+        StrategyPreset(id: "techFocus",    title: "格物兴科", note: "科举政教分离 · 议会 · 御史", glyph: .chronicle, tone: Theme.tealInk),
     ]
 
     static let modernStrategies: [StrategyPreset] = [
-        StrategyPreset(id: "warMobilize",  title: "战时总动员", note: "战时经济 · 广泛征兵 · 四年军备", glyph: .war, tone: Theme.seal),
-        StrategyPreset(id: "prosperTrade", title: "工业与贸易", note: "民用经济 · 自由贸易 · 租借法案", glyph: .economy, tone: Theme.seal),
-        StrategyPreset(id: "stabilize",    title: "纵深国防",   note: "部分动员 · 防空雷达 · 持久战", glyph: .polity, tone: Theme.seal),
-        StrategyPreset(id: "expand",       title: "闪击扩张",   note: "战时经济 · 装甲闪击 · 航母舰队", glyph: .military, tone: Theme.seal),
-        StrategyPreset(id: "techFocus",    title: "重工科研",   note: "计划统筹 · 五年重工 · 战略科研", glyph: .chronicle, tone: Theme.seal),
+        StrategyPreset(id: "warMobilize",  title: "战时总动员", note: "战时经济 · 广泛征兵 · 四年军备", glyph: .war, tone: Theme.tealInk),
+        StrategyPreset(id: "prosperTrade", title: "工业与贸易", note: "民用经济 · 自由贸易 · 租借法案", glyph: .economy, tone: Theme.tealInk),
+        StrategyPreset(id: "stabilize",    title: "纵深国防",   note: "部分动员 · 防空雷达 · 持久战", glyph: .polity, tone: Theme.tealInk),
+        StrategyPreset(id: "expand",       title: "闪击扩张",   note: "战时经济 · 装甲闪击 · 航母舰队", glyph: .military, tone: Theme.tealInk),
+        StrategyPreset(id: "techFocus",    title: "重工科研",   note: "计划统筹 · 五年重工 · 战略科研", glyph: .chronicle, tone: Theme.tealInk),
     ]
 
     enum ReformDomain: String, CaseIterable {
@@ -494,11 +494,11 @@ struct NationDecreesTab: View {
                                     }
                                     Text(sp.note)
                                         .font(Theme.sans(11.5))
-                                        .foregroundStyle(active ? Theme.onAccent.opacity(0.82) : Theme.ink2)
+                                        .foregroundStyle(active ? Theme.tealInk.opacity(0.82) : Theme.ink2)
                                         .lineLimit(1)
                                 }
                                 .padding(.horizontal, 13).padding(.vertical, 9)
-                                .background(active ? Theme.seal : Theme.paperLight.opacity(0.88), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                                .background(active ? Theme.mark : Theme.paperLight.opacity(0.88), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(active ? Color.clear : Theme.hairline, lineWidth: 0.7))
                                 .opacity(!active && stratCD > 0 ? 0.50 : 1.0)
                             }
@@ -522,7 +522,7 @@ struct NationDecreesTab: View {
                             VStack(spacing: 5) {
                                 Text(dom.label(modern: mod))
                                     .font(Theme.sans(13.5, weight: on ? .semibold : .regular))
-                                    .foregroundStyle(on ? Theme.seal : Theme.ink2)
+                                    .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                                 Rectangle()
                                     .fill(on ? Theme.seal : Color.clear)
                                     .frame(height: 1.5)
@@ -601,7 +601,7 @@ struct NationDecreesTab: View {
                             HStack(spacing: 4) {
                                 Text(r.name)
                                     .font(Theme.sans(14, weight: r.on ? .semibold : .medium))
-                                    .foregroundStyle(r.on ? Theme.seal : Theme.ink)
+                                    .foregroundStyle(r.on ? Theme.tealInk : Theme.ink)
                                     .lineLimit(1).minimumScaleFactor(0.8)
                                 Spacer(minLength: 2)
                                 if r.on {
@@ -621,10 +621,10 @@ struct NationDecreesTab: View {
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
-                        .background(r.on ? Theme.seal.opacity(0.065) : Theme.paperLight.opacity(0.84), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                        .background(r.on ? Theme.tealInk.opacity(0.065) : Theme.paperLight.opacity(0.84), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous)
-                                .stroke(r.on ? Theme.seal.opacity(0.75) : Theme.hairline, lineWidth: r.on ? 1.0 : 0.65)
+                                .stroke(r.on ? Theme.tealInk.opacity(0.75) : Theme.hairline, lineWidth: r.on ? 1.0 : 0.65)
                         )
                         .contentShape(Rectangle())
                     }
@@ -649,7 +649,7 @@ struct NationDecreesTab: View {
         } label: {
             HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(r.name).font(Theme.sans(14.5, weight: .regular)).foregroundStyle(r.on ? Theme.seal : (blocked ? Theme.ink2 : Theme.ink))
+                    Text(r.name).font(Theme.sans(14.5, weight: .regular)).foregroundStyle(r.on ? Theme.tealInk : (blocked ? Theme.ink2 : Theme.ink))
                     if !chips.isEmpty {
                         Text(chips.prefix(3).map(\.text).joined(separator: "  ·  "))
                             .font(Theme.sans(12)).foregroundStyle(Theme.ink2).monospacedDigit().lineLimit(1)

@@ -111,6 +111,7 @@ enum Theme {
     static let tealWash = GiltTokens.Palette.tealWash
     static let mark = GiltTokens.Palette.mark
 
+    static let commandSurface = GiltTokens.Palette.commandSurface
     static let seal = GiltTokens.Palette.cinnabar
     static let jade = GiltTokens.Palette.celadon
     static let goldDeep = GiltTokens.Palette.goldDeep

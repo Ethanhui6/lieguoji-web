@@ -187,7 +187,7 @@ struct SandboxModWorkshopSheet: View {
                         } label: {
                             Text(kind.label)
                                 .font(Theme.caption)
-                                .foregroundStyle(on ? Theme.seal : Theme.ink2)
+                                .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                                 .frame(maxWidth: .infinity, minHeight: 36)
                                 .background(
                                     on ? Theme.seal.opacity(0.11) : Theme.wash.opacity(0.55),
@@ -195,7 +195,7 @@ struct SandboxModWorkshopSheet: View {
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                                        .strokeBorder(on ? Theme.seal.opacity(0.52) : Theme.hairline, lineWidth: 0.75)
+                                        .strokeBorder(on ? Theme.tealInk.opacity(0.52) : Theme.hairline, lineWidth: 0.75)
                                 )
                                 .frame(minHeight: 44)
                                 .contentShape(Rectangle())
@@ -298,9 +298,9 @@ struct SandboxModWorkshopSheet: View {
                     } label: {
                         Text("槽\(s + 1)")
                             .font(Theme.numeral(11.2))
-                            .foregroundStyle(on ? Theme.onAccent : Theme.ink2)
+                            .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                             .frame(maxWidth: .infinity, minHeight: 34)
-                            .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .background(on ? Theme.mark : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
@@ -328,10 +328,10 @@ struct SandboxModWorkshopSheet: View {
                     } label: {
                         Text(item.label)
                             .font(Theme.sans(10.8))
-                            .foregroundStyle(on ? Theme.seal : Theme.ink2)
+                            .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                             .frame(maxWidth: .infinity, minHeight: 34)
-                            .background(on ? Theme.seal.opacity(0.11) : Theme.wash.opacity(0.45), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(on ? Theme.seal.opacity(0.48) : Theme.hairline, lineWidth: 0.65))
+                            .background(on ? Theme.tealInk.opacity(0.11) : Theme.wash.opacity(0.45), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(on ? Theme.tealInk.opacity(0.48) : Theme.hairline, lineWidth: 0.65))
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
@@ -405,10 +405,10 @@ struct SandboxModWorkshopSheet: View {
                     } label: {
                         Text(item.label)
                             .font(Theme.sans(10.8))
-                            .foregroundStyle(on ? Theme.seal : Theme.ink2)
+                            .foregroundStyle(on ? Theme.tealInk : Theme.ink2)
                             .frame(maxWidth: .infinity, minHeight: 34)
-                            .background(on ? Theme.seal.opacity(0.11) : Theme.wash.opacity(0.45), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(on ? Theme.seal.opacity(0.48) : Theme.hairline, lineWidth: 0.65))
+                            .background(on ? Theme.tealInk.opacity(0.11) : Theme.wash.opacity(0.45), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(on ? Theme.tealInk.opacity(0.48) : Theme.hairline, lineWidth: 0.65))
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
@@ -489,7 +489,7 @@ struct SandboxModWorkshopSheet: View {
                                 .frame(width: 6, height: 6)
                             Text(ideo.label)
                                 .font(Theme.sans(11))
-                                .foregroundStyle(on ? Theme.seal : Theme.ink)
+                                .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
                         }
@@ -501,7 +501,7 @@ struct SandboxModWorkshopSheet: View {
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                                .strokeBorder(on ? Theme.seal.opacity(0.52) : Theme.hairline, lineWidth: 0.7)
+                                .strokeBorder(on ? Theme.tealInk.opacity(0.52) : Theme.hairline, lineWidth: 0.7)
                         )
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
@@ -633,7 +633,7 @@ struct SandboxModWorkshopSheet: View {
                     VStack(alignment: .leading, spacing: 7) {
                         HStack(spacing: 6) {
                             Text(recipe.title).font(Theme.serif(15.2)).foregroundStyle(Theme.ink)
-                            PaperTag(text: "\(recipe.erosionIterations)轮冲刷", color: isActive ? Theme.seal : Theme.jade, size: 9.5)
+                            PaperTag(text: "\(recipe.erosionIterations)轮冲刷", color: isActive ? Theme.tealInk : Theme.jade, size: 9.5)
                             Spacer()
                             EditorialTactileButton(title: isActive ? "已启用" : "启用配方", icon: isActive ? .check : .mountains, accent: !isActive, compact: true, disabled: busy) {
                                 if isActive {
@@ -803,12 +803,12 @@ struct SandboxModWorkshopSheet: View {
                                     .overlay(Circle().stroke(on ? Theme.paperLight.opacity(0.92) : Color.clear, lineWidth: 1.1))
                                 Text(nationName(idx))
                                     .font(Theme.caption)
-                                    .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                    .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                     .lineLimit(1)
                             }
                             .padding(.horizontal, 10)
                             .frame(height: 32)
-                            .background(on ? Theme.seal : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .background(on ? Theme.mark : Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                         }

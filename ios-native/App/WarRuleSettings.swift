@@ -164,29 +164,32 @@ struct WarRateRows: View {
                 Glyph.icon(rate.title, size: 15, fallback: .settings)
                 Text(rate.title).font(Theme.body).foregroundStyle(Theme.ink)
                 Spacer(minLength: 6)
-                Button { GameFeel.shared.tap(); change(rate.id, max(lo, value - 25)) } label: {
-                    InkIcon(glyph: .minus, size: 13, weight: 1.8)
-                        .frame(width: 38, height: 32)
-                        .background(Theme.paper2, in: Capsule())
-                        .overlay(Capsule().stroke(Theme.line))
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
+                HStack(spacing: 0) {
+                    Button { change(rate.id, max(lo, value - 25)) } label: {
+                        InkIcon(glyph: .minus, size: 14, weight: 1.6)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltSubtle).disabled(value <= lo)
+                    .accessibilityLabel("降低" + rate.title)
+                    EditorialValueText(value == 0 ? "关闭" : "\(value)%", size: 16,
+                                       color: value == 100 ? Theme.ink : Theme.tealInk)
+                        .frame(width: 50)
+                        .contentTransition(.numericText(value: Double(value)))
+                        .animation(GiltMotion.stepperRoll, value: value)
+                    Button { change(rate.id, min(hi, value + 25)) } label: {
+                        InkIcon(glyph: .plus, size: 14, weight: 1.6)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltSubtle).disabled(value >= hi)
+                    .accessibilityLabel("提高" + rate.title)
                 }
-                .buttonStyle(PressStyle()).foregroundStyle(Theme.ink)
-                .disabled(value <= lo)
-                Text(value == 0 ? "关闭" : "\(value)%").font(Theme.body).monospacedDigit()
-                    .foregroundStyle(value == 100 ? Theme.ink : Theme.seal)
-                    .frame(minWidth: 50).contentTransition(.numericText())
-                Button { GameFeel.shared.tap(); change(rate.id, min(hi, value + 25)) } label: {
-                    InkIcon(glyph: .plus, size: 13, weight: 1.8)
-                        .frame(width: 38, height: 32)
-                        .background(Theme.paper2, in: Capsule())
-                        .overlay(Capsule().stroke(Theme.line))
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
+                .foregroundStyle(Theme.tealInk)
+                .background {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Theme.wash)
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.65))
+                        .frame(height: 34)
                 }
-                .buttonStyle(PressStyle()).foregroundStyle(Theme.ink)
-                .disabled(value >= hi)
             }
             .padding(.horizontal, 16).padding(.vertical, 3)
             if rate.id != Self.rates.last?.id { Divider2() }

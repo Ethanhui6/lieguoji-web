@@ -431,7 +431,7 @@ struct MapViewLegend: View {
             HStack(spacing: 6) {
                 Text(mode.title + "图").font(Theme.body).foregroundStyle(Theme.ink)
                 if spotlightColor != nil {
-                    Text("· 聚光中").font(Theme.caption).foregroundStyle(Theme.seal)
+                    Text("· 聚光中").font(Theme.caption).foregroundStyle(Theme.tealInk)
                 }
                 Spacer(minLength: 4)
                 if spotlightColor != nil {
@@ -439,7 +439,7 @@ struct MapViewLegend: View {
                         GameFeel.shared.tap()
                         if let c = spotlightColor { onSpotlight?(c) }
                     } label: {
-                        Text("还原").font(Theme.caption).foregroundStyle(Theme.seal)
+                        Text("还原").font(Theme.caption).foregroundStyle(Theme.tealInk)
                     }
                     .buttonStyle(.giltRow)
                 } else {
@@ -461,10 +461,10 @@ struct MapViewLegend: View {
                     } label: {
                         HStack(spacing: 7) {
                             RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Names.color(e.color)).frame(width: 12, height: 12)
-                                .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).stroke(active ? Theme.seal : Theme.ink.opacity(0.22), lineWidth: active ? 1.5 : 0.5))
+                                .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).stroke(active ? Theme.tealInk : Theme.ink.opacity(0.22), lineWidth: active ? 1.5 : 0.5))
                             Text(e.name.isEmpty ? "—" : e.name)
                                 .font(Theme.label)
-                                .foregroundStyle(active ? Theme.seal : Theme.ink.opacity(dimmed ? 0.5 : 1))
+                                .foregroundStyle(active ? Theme.tealInk : Theme.ink.opacity(dimmed ? 0.5 : 1))
                                 .lineLimit(1).minimumScaleFactor(0.82)
                             Spacer(minLength: 4)
                             Text("\(e.count)州").font(Theme.caption).foregroundStyle(Theme.ink2.opacity(dimmed ? 0.5 : 1)).monospacedDigit().lineLimit(1).fixedSize()
@@ -478,15 +478,15 @@ struct MapViewLegend: View {
                             open(e)
                         } label: {
                             InkIcon(glyph: .chevronRight, size: 11, weight: 1.8)
-                                .foregroundStyle(Theme.seal)
+                                .foregroundStyle(Theme.tealInk)
                                 .frame(width: 20, height: 20)
-                                .background(Theme.seal.opacity(0.10), in: Circle())
+                                .background(Theme.tealInk.opacity(0.10), in: Circle())
                         }
                         .buttonStyle(.giltRow)
                     }
                 }
                 .padding(.horizontal, 5).padding(.vertical, 2)
-                .background(active ? Theme.seal.opacity(0.09) : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .background(active ? Theme.tealInk.opacity(0.09) : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .frame(minHeight: 22)
                 .transition(.opacity.combined(with: .move(edge: .leading)))
             }
@@ -684,7 +684,7 @@ struct StatisticsSheet: View {
                                                     .lineLimit(1)
                                                     .minimumScaleFactor(0.8)
                                             }
-                                            InkBar(fraction: frac, color: row.color.map { Names.color($0) } ?? Theme.seal, height: 5, gradient: true)
+                                            InkBar(fraction: frac, color: row.color.map { Names.color($0) } ?? Theme.tealInk, height: 5, gradient: true)
                                         }
                                     }
                                     .padding(.horizontal, 14).padding(.vertical, 11).contentShape(Rectangle())
@@ -991,7 +991,7 @@ struct SectionLabel: View {
 extension View {
     /// UI 2.0 宣纸精装输入框：亮宣卡面、柔润圆角边线与充足触控高度。
     func paperField(width: CGFloat? = nil) -> some View {
-        self.font(Theme.body).foregroundStyle(Theme.ink).tint(Theme.seal)
+        self.font(Theme.body).foregroundStyle(Theme.ink).tint(Theme.tealInk)
             .padding(.horizontal, 14).frame(width: width).frame(minHeight: 44)
             .frame(maxWidth: width == nil ? .infinity : nil)
             .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
@@ -1042,9 +1042,9 @@ struct PaperMenu<T: Hashable>: View {
                                 open = false
                             } label: {
                                 HStack(spacing: 10) {
-                                    Text(items[i].1).font(Theme.section).foregroundStyle(items[i].0 == selection ? Theme.seal : Theme.ink).lineLimit(1)
+                                    Text(items[i].1).font(Theme.section).foregroundStyle(items[i].0 == selection ? Theme.tealInk : Theme.ink).lineLimit(1)
                                     Spacer()
-                                    if items[i].0 == selection { InkIcon(glyph: .peace, size: 13, weight: 1.8).foregroundStyle(Theme.seal) }
+                                    if items[i].0 == selection { InkIcon(glyph: .peace, size: 13, weight: 1.8).foregroundStyle(Theme.tealInk) }
                                 }
                                 .padding(.horizontal, 16).padding(.vertical, 12).contentShape(Rectangle())
                             }
@@ -1096,7 +1096,7 @@ struct AlignedMetaRow: View {
     private func rowContent(editable: Bool) -> some View {
         HStack(alignment: .center, spacing: 10) {
             InkIcon(glyph: resolvedGlyph, size: 15, weight: 1.65)
-                .foregroundStyle(editable ? Theme.seal.opacity(0.82) : Theme.ink.opacity(0.72))
+                .foregroundStyle(editable ? Theme.tealInk.opacity(0.82) : Theme.ink.opacity(0.72))
                 .frame(width: 22, height: 22, alignment: .center)
             Text(label)
                 .font(Theme.body)
@@ -1114,7 +1114,7 @@ struct AlignedMetaRow: View {
             Group {
                 if editable {
                     InkIcon(glyph: trailingGlyph, size: 12, weight: 1.75)
-                        .foregroundStyle(Theme.seal.opacity(0.78))
+                        .foregroundStyle(Theme.tealInk.opacity(0.78))
                 } else {
                     Color.clear
                 }
@@ -1160,7 +1160,7 @@ struct PanelPending: View {
 /// The founding progress bar when the fraction is not known yet: an ink track and a vermilion segment.
 struct InkBusy: View {
     var text: String? = nil
-    var tint: Color = Theme.seal
+    var tint: Color = Theme.tealInk
     var track: Color = Theme.ink.opacity(0.1)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var slide = false
@@ -1410,11 +1410,11 @@ extension View {
 /// 极简三色古籍角标（完整回归 4.3 细线留白风格）：零彩底零阴影，仅关键警示点缀朱砂红。
 struct PaperTag: View {
     let text: String
-    var color: Color = Theme.seal
+    var color: Color = Theme.tealInk
     var size: CGFloat = 11.5
     var body: some View {
         let isAccent = (color == Theme.seal || color == Theme.danger)
-        let fg = isAccent ? Theme.seal : Theme.ink2
+        let fg = isAccent ? Theme.seal : (color == Theme.tealInk ? Theme.tealInk : Theme.ink2)
         Text(text)
             .font(Theme.sans(size, weight: isAccent ? .medium : .regular))
             .foregroundStyle(fg)
@@ -1674,7 +1674,7 @@ struct FloatingTacticalPill: View {
                     Text(badgeText)
                         .font(Theme.kai(9)).foregroundStyle(Theme.paper2).monospacedDigit()
                         .padding(.horizontal, 4).frame(minWidth: 15).frame(height: 14)
-                        .background(Theme.seal, in: Capsule())
+                        .background(Theme.commandSurface, in: Capsule())
                         .overlay(Capsule().stroke(Theme.paper2, lineWidth: 1))
                         .offset(x: 5, y: -4)
                 }
@@ -1980,12 +1980,12 @@ struct RebelModeSelector: View {
                     } label: {
                         Text(opt.title)
                             .font(Theme.label)
-                            .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                            .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                             .lineLimit(1)
                             .minimumScaleFactor(0.78)
                             .frame(maxWidth: .infinity)
                             .frame(height: 32)
-                            .background(on ? Theme.seal : Color.clear, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                            .background(on ? Theme.mark : Color.clear, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                     }
                     .buttonStyle(.giltRow)
                     .disabled(disabled)
@@ -2016,7 +2016,7 @@ struct RebelModeSelector: View {
                                 .minimumScaleFactor(0.8)
                             Text(opt.shortNote)
                                 .font(Theme.sans(10.5))
-                                .foregroundStyle(on ? Theme.onAccent.opacity(0.84) : Theme.ink2)
+                                .foregroundStyle(on ? Theme.tealInk.opacity(0.84) : Theme.ink2)
                                 .lineLimit(2)
                                 .minimumScaleFactor(0.76)
                                 .multilineTextAlignment(.center)
@@ -2025,7 +2025,7 @@ struct RebelModeSelector: View {
                         .frame(minHeight: 62)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 8)
-                        .background(on ? Theme.seal : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                        .background(on ? Theme.mark : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.7))
                     }
                     .buttonStyle(PressStyle())

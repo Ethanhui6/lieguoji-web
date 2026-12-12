@@ -2575,7 +2575,7 @@ private struct TerrainSilhouette: View {
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .stroke(active ? Theme.seal.opacity(0.78) : Theme.ink.opacity(0.20), lineWidth: active ? 1.1 : 0.85)
+                    .stroke(active ? Theme.tealInk.opacity(0.78) : Theme.ink.opacity(0.20), lineWidth: active ? 1.1 : 0.85)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7.5, style: .continuous)
@@ -2676,7 +2676,7 @@ struct LoadingSlowRecoveryBar: View {
                                         .foregroundStyle(Theme.onAccent)
                                         .padding(.horizontal, 11)
                                         .frame(height: 32)
-                                        .background(Theme.seal, in: Capsule())
+                                        .background(Theme.commandSurface, in: Capsule())
                                         .frame(minHeight: 44)
                                         .contentShape(Rectangle())
                                 }

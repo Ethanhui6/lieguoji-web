@@ -101,6 +101,8 @@ enum GiltTokens {
         static let onAccent = SwiftUI.Color(red: 0.984, green: 0.973, blue: 0.949)
         /// 地图预览/史画上恒定深暖黑压底幕色 `#1A1205`（双主题恒深，防止深色模式下 `Theme.ink` 反白导致白底白字）
         static let mapScrim = amberInk
+        /// Solid actions need a dark ground in all themes for the fixed light ink.
+        static let commandSurface = adaptive(light: (0.145, 0.314, 0.282, 1.0), dark: (0.205, 0.365, 0.325, 1.0), atlas: (0.055, 0.325, 0.290))
 
         /// 舆图悬浮烟黑玄玻璃舱（叠加 `.ultraThinMaterial`）：微透舆图天光 + 顶部香槟拉丝高光边
         static let hudSurface = adaptive(light: (0.984, 0.973, 0.949, 0.88), dark: (0.075, 0.078, 0.090, 0.78), atlas: (0.9529, 0.9843, 0.9765))

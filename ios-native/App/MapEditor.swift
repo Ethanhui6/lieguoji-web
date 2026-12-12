@@ -1921,7 +1921,7 @@ private struct EditorTopBar: View {
                     }
                     .padding(.horizontal, 11)
                     .frame(height: 30)
-                    .background(Theme.seal, in: Capsule())
+                    .background(Theme.commandSurface, in: Capsule())
                 }
                 .buttonStyle(PressStyle())
             }
@@ -1932,7 +1932,7 @@ private struct EditorTopBar: View {
         Button(action: action) {
             Text(title)
                 .font(Theme.label)
-                .foregroundStyle(active ? Theme.seal : Theme.ink2)
+                .foregroundStyle(active ? Theme.tealInk : Theme.ink2)
                 .lineLimit(1)
         }
         .buttonStyle(.giltStandard)
@@ -2104,7 +2104,7 @@ private struct EditorTerrainDeck: View {
                             Text("分州郡").font(Theme.label).foregroundStyle(Theme.onAccent)
                         }
                         .padding(.horizontal, 14).frame(height: 32)
-                        .background(Theme.seal, in: Capsule())
+                        .background(Theme.commandSurface, in: Capsule())
                     }
                     .buttonStyle(PressStyle())
                     .disabled(editor.landShare < 0.03).opacity(editor.landShare < 0.03 ? 0.5 : 1)
@@ -2129,9 +2129,9 @@ private struct EditorTerrainDeck: View {
                                 } label: {
                                     Text(ft.title)
                                         .font(Theme.caption)
-                                        .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                        .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                         .padding(.horizontal, 10).frame(height: 28)
-                                        .background(on ? Theme.seal : Theme.wash.opacity(0.6), in: Capsule())
+                                        .background(on ? Theme.mark : Theme.wash.opacity(0.6), in: Capsule())
                                         .overlay(Capsule().stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
                                 }
                                 .buttonStyle(PressStyle())
@@ -2241,11 +2241,11 @@ private struct EditorTerrainDeck: View {
                     .frame(height: 18)
                 Text(t.title)
                     .font(Theme.caption)
-                    .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                    .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                     .lineLimit(1).minimumScaleFactor(0.82)
             }
             .frame(width: width, height: height)
-            .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+            .background(on ? Theme.mark : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
             .overlay(alignment: .topTrailing) {
                 if t.target != nil || t == .island || t == .river || t == .ridge || t == .coast {
                     Circle().fill(on ? Theme.paperLight.opacity(0.85) : t.swatch)
@@ -2294,9 +2294,9 @@ private struct EditorProvinceDeck: View {
                         Button { editor.setProvinceMode(m) } label: {
                             Text(m.rawValue)
                                 .font(Theme.label)
-                                .foregroundStyle(on ? Theme.onAccent : Theme.ink)
+                                .foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                 .padding(.horizontal, 12).frame(height: 30)
-                                .background(on ? Theme.seal : Color.clear, in: Capsule())
+                                .background(on ? Theme.mark : Color.clear, in: Capsule())
                         }
                         .buttonStyle(.giltStandard)
                     }
@@ -2333,10 +2333,10 @@ private struct EditorProvinceDeck: View {
                         } label: {
                             VStack(spacing: 1) {
                                 Text(p.shortTitle).font(Theme.label).foregroundStyle(active ? Theme.onAccent : Theme.ink)
-                                Text("\(p.provinces)州·\(p.nations)国").font(Theme.caption).foregroundStyle(active ? Theme.onAccent.opacity(0.88) : Theme.ink2).lineLimit(1)
+                                Text("\(p.provinces)州·\(p.nations)国").font(Theme.caption).foregroundStyle(active ? Theme.tealInk.opacity(0.88) : Theme.ink2).lineLimit(1)
                             }
                             .frame(maxWidth: .infinity).frame(height: 42)
-                            .background(active ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                            .background(active ? Theme.mark : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(active ? Color.clear : Theme.hairline, lineWidth: 0.65))
                         }
                         .buttonStyle(PressStyle())
@@ -2356,7 +2356,7 @@ private struct EditorProvinceDeck: View {
                                 Text("新建州").font(Theme.label).foregroundStyle(Theme.onAccent)
                             }
                             .padding(.horizontal, 10).frame(height: 32)
-                            .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                            .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                         }
                         .buttonStyle(PressStyle())
 
@@ -2371,11 +2371,11 @@ private struct EditorProvinceDeck: View {
                                 HStack(spacing: 5) {
                                     Circle().fill(Names.color(hex)).frame(width: 10, height: 10)
                                         .overlay(Circle().stroke(Theme.ink.opacity(0.22), lineWidth: 0.5))
-                                    Text("州\(pid + 1)").font(Theme.caption).foregroundStyle(on ? Theme.seal : Theme.ink)
+                                    Text("州\(pid + 1)").font(Theme.caption).foregroundStyle(on ? Theme.tealInk : Theme.ink)
                                 }
                                 .padding(.horizontal, 9).frame(height: 32)
-                                .background(on ? Theme.seal.opacity(0.10) : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Theme.seal.opacity(0.65) : Theme.hairline, lineWidth: on ? 1.1 : 0.65))
+                                .background(on ? Theme.tealInk.opacity(0.10) : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(on ? Theme.tealInk.opacity(0.65) : Theme.hairline, lineWidth: on ? 1.1 : 0.65))
                             }
                             .buttonStyle(PressStyle())
                         }
@@ -2390,10 +2390,10 @@ private struct EditorProvinceDeck: View {
                         } label: {
                             HStack(spacing: 4) {
                                 InkIcon(glyph: pt.glyph, size: 14).foregroundStyle(on ? Theme.onAccent : Theme.ink)
-                                Text(pt.rawValue).font(Theme.caption).foregroundStyle(on ? Theme.onAccent : Theme.ink).lineLimit(1)
+                                Text(pt.rawValue).font(Theme.caption).foregroundStyle(on ? Theme.tealInk : Theme.ink).lineLimit(1)
                             }
                             .frame(maxWidth: .infinity).frame(height: 34)
-                            .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+                            .background(on ? Theme.mark : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
                         }
                         .buttonStyle(PressStyle())
@@ -2430,7 +2430,7 @@ private struct EditorNationDeck: View {
                             Text("新建国").font(Theme.label).foregroundStyle(Theme.onAccent)
                         }
                         .padding(.horizontal, 11).frame(height: 34)
-                        .background(Theme.seal, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                        .background(Theme.commandSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
                     }
                     .buttonStyle(PressStyle())
                     .disabled(editor.seeds.count >= editor.maxNations).opacity(editor.seeds.count >= editor.maxNations ? 0.45 : 1)
@@ -2442,11 +2442,11 @@ private struct EditorNationDeck: View {
                             HStack(spacing: 6) {
                                 Circle().fill(Names.color(editor.nationHex(at: i))).frame(width: 11, height: 11)
                                     .overlay(Circle().stroke(Theme.ink.opacity(0.22), lineWidth: 0.6))
-                                Text("\(i + 1)号 · \(count)州").font(Theme.label).foregroundStyle(active ? Theme.seal : Theme.ink)
+                                Text("\(i + 1)号 · \(count)州").font(Theme.label).foregroundStyle(active ? Theme.tealInk : Theme.ink)
                             }
                             .padding(.horizontal, 10).frame(height: 34)
-                            .background(active ? Theme.seal.opacity(0.10) : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(active ? Theme.seal.opacity(0.65) : Theme.hairline, lineWidth: active ? 1.1 : 0.65))
+                            .background(active ? Theme.tealInk.opacity(0.10) : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(active ? Theme.tealInk.opacity(0.65) : Theme.hairline, lineWidth: active ? 1.1 : 0.65))
                         }
                         .buttonStyle(PressStyle())
                     }
@@ -2520,10 +2520,10 @@ private struct EditorNationDeck: View {
         } label: {
             HStack(spacing: 4) {
                 InkIcon(glyph: glyph, size: 14).foregroundStyle(on ? Theme.onAccent : Theme.ink)
-                Text(title).font(Theme.caption).foregroundStyle(on ? Theme.onAccent : Theme.ink).lineLimit(1).minimumScaleFactor(0.85)
+                Text(title).font(Theme.caption).foregroundStyle(on ? Theme.tealInk : Theme.ink).lineLimit(1).minimumScaleFactor(0.85)
             }
             .padding(.horizontal, 6).frame(maxWidth: .infinity).frame(height: 34)
-            .background(on ? Theme.seal : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
+            .background(on ? Theme.mark : Theme.wash.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 0.65))
         }
         .buttonStyle(PressStyle())

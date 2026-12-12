@@ -1119,13 +1119,13 @@ struct NationSheet: View {
                                     } label: {
                                         Text(gs.title)
                                             .font(Theme.label)
-                                            .foregroundStyle(active ? Theme.onAccent : Theme.ink)
+                                            .foregroundStyle(active ? Theme.tealInk : Theme.ink)
                                             .lineLimit(1)
                                             .minimumScaleFactor(0.8)
                                             .frame(maxWidth: .infinity)
                                             .frame(minHeight: 44)
-                                            .background(active ? Theme.seal : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
-                                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(active ? Theme.seal : Theme.line, lineWidth: 0.75))
+                                            .background(active ? Theme.mark : Theme.paperLight, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+                                            .overlay(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous).stroke(active ? Theme.tealInk : Theme.line, lineWidth: 0.75))
                                     }
                                     .buttonStyle(PressStyle())
                                 }
@@ -3099,9 +3099,9 @@ struct NationSheet: View {
                                 GameFeel.shared.tap()
                                 Task { await run(success: "旌旗纹章已改为「\(sym)」") { await model.nationDecree(nation, kind: "emblem:\(sym)") } }
                             } label: {
-                                SealFace(text: sym, size: 30, color: on ? Theme.seal : Theme.ink2.opacity(0.65))
+                                SealFace(text: sym, size: 30, color: on ? Theme.tealInk : Theme.ink2.opacity(0.65))
                                     .padding(3)
-                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(on ? Theme.seal : Color.clear, lineWidth: 1.5))
+                                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(on ? Theme.tealInk : Color.clear, lineWidth: 1.5))
                             }
                             .buttonStyle(PressStyle())
                         }
@@ -3189,8 +3189,8 @@ struct NationSheet: View {
                                 Text(s.note).font(Theme.caption).foregroundStyle(on ? Theme.paper2.opacity(0.85) : Theme.ink2).lineLimit(1).minimumScaleFactor(0.6)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 8)
-                            .background(on ? Theme.seal : Theme.paper2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(on ? Theme.seal : Theme.line))
+                            .background(on ? Theme.commandSurface : Theme.paper2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(on ? Theme.tealInk : Theme.line))
                         }
                         .buttonStyle(PressStyle())
                     }

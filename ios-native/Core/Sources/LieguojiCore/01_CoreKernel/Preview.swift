@@ -296,10 +296,11 @@ public enum PreviewWorld {
         let effHeights: [UInt8]
         let cleanedInt: [Int]
         let hydrology: Climate.Hydrology
-        let riverCount: Int
+        let climate: CreationClimateConfig
+        let cacheKey: String
     }
 
-    private struct CachedPolitical {
+    struct CachedPolitical {
         let ownerMask: [Int]
         let nationColors: [String]
         let capitals: [(x: Float, y: Float)]
@@ -465,10 +466,13 @@ public enum PreviewWorld {
         cachedTerrainEntry(input, seed: seed, template: template, citiesHint: citiesHint).rawHeights
     }
 
-    private static func cachedTerrainEntry(_ input: Inputs, seed: String, template: String, citiesHint: Int) -> CachedTerrain {
+    private static func cachedTerrainEntry(_ input: Inputs, seed: String, template: String, citiesHint: Int,
+                                           climate: CreationClimateConfig = .currentLegacy) -> CachedTerrain {
         let targetCities = max(2, citiesHint)
-        let baseKey = "\(input.grid.points.count)|\(seed)|\(template)"
-        let key = "\(baseKey)|\(targetCities)"
+        let baseKey = "\(input.grid.points.count)|\(seed.utf8.count):\(seed)|\(template)"
+        let settings = [climate.precipitationInput, climate.temperatureOffset, climate.north, climate.south]
+            .map { String($0.bitPattern, radix: 16) }.joined(separator: "-")
+        let key = "\(baseKey)|\(targetCities)|\(settings)"
         if let hit = PreviewCacheStore.shared.terrain(key: key) {
             return hit
         }
@@ -477,11 +481,12 @@ public enum PreviewWorld {
         let rawHeights = prevBase?.rawHeights ?? TerrainGenerator.generateRealistic(graph: input.grid, seed: seed, template: template)
         let cleaned = Regions.cleanTinyIslets(input.document, elevations: rawHeights.map(Int.init), cities: targetCities)
         let entry: CachedTerrain
-        if let prev = prevBase, prev.cleanedInt == cleaned {
-            entry = prev
+        if let prev = prevBase, prev.climate == climate, prev.cleanedInt == cleaned {
+            entry = CachedTerrain(rawHeights: rawHeights, effHeights: prev.effHeights, cleanedInt: prev.cleanedInt,
+                                  hydrology: prev.hydrology, climate: climate, cacheKey: key)
         } else {
             let effHeights = cleaned.map { UInt8(max(0, min(100, $0))) }
-            let gridClim = Climate.grid(effHeights, input.grid.cellsX, input.grid.cellsY)
+            let gridClim = Climate.grid(effHeights, input.grid.cellsX, input.grid.cellsY, config: climate)
             let hydro = Climate.realisticHydrology(
                 points: input.grid.points,
                 neighbors: input.grid.neighbors,
@@ -495,7 +500,7 @@ public enum PreviewWorld {
                 effHeights: effHeights,
                 cleanedInt: cleaned,
                 hydrology: hydro,
-                riverCount: hydro.branches.count
+                climate: climate, cacheKey: key
             )
             PreviewCacheStore.shared.storeBaseTerrain(entry, key: baseKey)
         }
@@ -824,14 +829,12 @@ public enum PreviewWorld {
         cities: Int
     ) -> CachedPolitical? {
         guard nations > 0 else { return nil }
-        let key = "\(input.grid.points.count)|\(seed)|\(template)|\(nations)|\(cities)"
+        let key = "\(terrain.cacheKey)|\(nations)"
         if let hit = PreviewCacheStore.shared.political(key: key) {
             return hit
         }
-        let nCells = min(input.base.cellCount, terrain.effHeights.count)
-        let surfKey = "\(input.grid.points.count)|\(seed)|\(template)|\(cities)"
-        let surface = PreviewCacheStore.shared.surface(key: surfKey) {
-            Climate.surface(input.document, elevations: terrain.cleanedInt)
+        let surface = PreviewCacheStore.shared.surface(key: terrain.cacheKey) {
+            Climate.surface(input.document, elevations: terrain.cleanedInt, config: terrain.climate)
         }
         let provCap = NativeCreation.maxProvinces(for: input.document.points.count)
         var target = max(nations, min(provCap, cities))
@@ -840,10 +843,12 @@ public enum PreviewWorld {
             target = NativeCreation.raised(target, cap: provCap)
             found = Regions.partition(input.document, elevations: terrain.cleanedInt, cities: target, surface: surface, balanceAreas: true)
         }
-        guard let part = found, !part.regions.isEmpty else { return nil }
+        guard let part = found, part.regions.count >= 2 else { return nil }
         let count = max(2, min(nations, part.regions.count))
-        let layout = Opening.layout(part.regions, count: count)
-        var ownerMask = [Int](repeating: -1, count: nCells)
+        // 与标准架空开局一致。共享边按相邻三角重心投票，不以最先走访的州或第一个国家补色。
+        let layout = Opening.organicLayout(part.regions, count: count, seed: seed)
+        let province = CreationStatics.cellProvinces(input.document, elevations: terrain.cleanedInt, regions: part.regions)
+        let ownerMask = province.map { layout.owners.indices.contains($0) ? layout.owners[$0] : -1 }
         var adjacency = [Set<Int>](repeating: [], count: count)
         for (rIdx, region) in part.regions.enumerated() {
             let owner = rIdx < layout.owners.count ? layout.owners[rIdx] : 0
@@ -856,14 +861,6 @@ public enum PreviewWorld {
                     }
                 }
             }
-            for f in region.members {
-                for s in part.faces[f].source where s < nCells && terrain.effHeights[s] >= 20 && ownerMask[s] < 0 {
-                    ownerMask[s] = owner
-                }
-            }
-        }
-        for c in 0..<nCells where terrain.effHeights[c] >= 20 && ownerMask[c] < 0 {
-            ownerMask[c] = 0
         }
         let capsDouble = layout.seeds.map { (x: part.regions[$0].center.0, y: part.regions[$0].center.1) }
         let colors = NationColors.assignGraph(adjacency: adjacency, capitals: capsDouble)
@@ -882,9 +879,10 @@ public enum PreviewWorld {
         nations: Int,
         cities: Int,
         mode: PreviewMode,
-        width: Int = 480
+        width: Int = 480,
+        climate: CreationClimateConfig = .currentLegacy
     ) -> (rgba: [UInt8], width: Int, height: Int, stats: ThumbnailStats, isExactPolitical: Bool) {
-        let terrain = cachedTerrainEntry(input, seed: seed, template: template, citiesHint: cities)
+        let terrain = cachedTerrainEntry(input, seed: seed, template: template, citiesHint: cities, climate: climate)
         switch mode {
         case .relief:
             let res = thumbnail(
@@ -911,7 +909,7 @@ public enum PreviewWorld {
             return (res.rgba, res.width, res.height, res.stats, true)
 
         case .nations:
-            let polKey = "\(input.grid.points.count)|\(seed)|\(template)|\(nations)|\(cities)"
+            let polKey = "\(terrain.cacheKey)|\(nations)"
             if let hit = PreviewCacheStore.shared.political(key: polKey) {
                 let res = thumbnail(
                     input,
@@ -941,39 +939,37 @@ public enum PreviewWorld {
         }
     }
 
-    /// v17.3.0 两阶段预览管线 · 第二阶段（后台精确 1:1 `Regions.partition` + `Opening.layout` 政区合图，复用地貌与水系缓存）。
-    public static func exactPoliticalStage2(
-        _ input: Inputs,
-        seed: String,
-        template: String,
-        nations: Int,
-        cities: Int,
-        width: Int = 480
-    ) -> (rgba: [UInt8], width: Int, height: Int, stats: ThumbnailStats) {
-        let terrain = cachedTerrainEntry(input, seed: seed, template: template, citiesHint: cities)
-        if let pol = cachedPoliticalEntry(input, terrain: terrain, seed: seed, template: template, nations: nations, cities: cities) {
-            return thumbnail(
-                input,
-                heights: terrain.effHeights,
-                width: width,
-                nations: 0,
-                seed: seed,
-                ownerMask: pol.ownerMask,
-                nationColors: pol.nationColors,
-                capitals: pol.capitals,
-                precomputedHydrology: terrain.hydrology,
-                hydrologyEmphasis: false
-            )
-        }
+    /// 仅向标准架空返回真实分区。若当前参数无法分区，由界面解释和重试。
+    static func standardPoliticalLayout(_ input: Inputs, seed: String, template: String, nations: Int,
+                                        cities: Int, climate: CreationClimateConfig) -> CachedPolitical? {
+        let terrain = cachedTerrainEntry(input, seed: seed, template: template, citiesHint: cities, climate: climate)
+        return cachedPoliticalEntry(input, terrain: terrain, seed: seed, template: template, nations: nations, cities: cities)
+    }
+
+    public static func standardPoliticalPreview(
+        _ input: Inputs, seed: String, template: String, nations: Int, cities: Int,
+        width: Int = 480, climate: CreationClimateConfig
+    ) -> (rgba: [UInt8], width: Int, height: Int, stats: ThumbnailStats)? {
+        let terrain = cachedTerrainEntry(input, seed: seed, template: template, citiesHint: cities, climate: climate)
+        guard let pol = cachedPoliticalEntry(input, terrain: terrain, seed: seed, template: template,
+                                             nations: nations, cities: cities) else { return nil }
         return thumbnail(
-            input,
-            heights: terrain.effHeights,
-            width: width,
-            nations: nations,
-            seed: seed,
-            precomputedHydrology: terrain.hydrology,
-            hydrologyEmphasis: false
+            input, heights: terrain.effHeights, width: width, nations: 0, seed: seed,
+            ownerMask: pol.ownerMask, nationColors: pol.nationColors, capitals: pol.capitals,
+            precomputedHydrology: terrain.hydrology, hydrologyEmphasis: false
         )
+    }
+
+    /// 兼容只接收非空图像的旧调用方。分区失败时保留地貌，不臆造一份随机国界。
+    public static func exactPoliticalStage2(
+        _ input: Inputs, seed: String, template: String, nations: Int, cities: Int,
+        width: Int = 480, climate: CreationClimateConfig = .currentLegacy
+    ) -> (rgba: [UInt8], width: Int, height: Int, stats: ThumbnailStats) {
+        if let exact = standardPoliticalPreview(input, seed: seed, template: template, nations: nations,
+                                                cities: cities, width: width, climate: climate) { return exact }
+        let relief = fastPreviewStage1(input, seed: seed, template: template, nations: 0, cities: cities,
+                                       mode: .relief, width: width, climate: climate)
+        return (relief.rgba, relief.width, relief.height, relief.stats)
     }
 
     /// v17.3.0 标准架空 1:1 真实开局预览图（自动复用地形/水系/政区/像素索引四级缓存）。
@@ -984,12 +980,13 @@ public enum PreviewWorld {
         nations: Int,
         cities: Int,
         showNations: Bool,
-        width: Int = 480
+        width: Int = 480,
+        climate: CreationClimateConfig = .currentLegacy
     ) -> (rgba: [UInt8], width: Int, height: Int, stats: ThumbnailStats) {
         if showNations && nations > 0 {
-            return exactPoliticalStage2(input, seed: seed, template: template, nations: nations, cities: cities, width: width)
+            return exactPoliticalStage2(input, seed: seed, template: template, nations: nations, cities: cities, width: width, climate: climate)
         }
-        let s1 = fastPreviewStage1(input, seed: seed, template: template, nations: 0, cities: cities, mode: .relief, width: width)
+        let s1 = fastPreviewStage1(input, seed: seed, template: template, nations: 0, cities: cities, mode: .relief, width: width, climate: climate)
         return (s1.rgba, s1.width, s1.height, s1.stats)
     }
 

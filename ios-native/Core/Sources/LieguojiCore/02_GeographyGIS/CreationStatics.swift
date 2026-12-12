@@ -6,15 +6,33 @@ public enum CreationStatics {
     /// originalCellProvinces：每个 Voronoi 格所属辖区（按其周围三角重心投票，海与无人之地为 −1）。
     /// v39.0.7：预计算每个州郡包围盒 AABB + 16 单元细桶，跳过 ~90% 无关射线判定，100% 逐位等价。
     public static func cellProvinces(_ d: TerrainDocument, elevations: [Int], provinces: [JS], scale: Double, wastelandCells: [Bool]? = nil, precomputedTravel: CreationGeography.Graph? = nil) -> [Int] {
-        struct RingBox { let ring: [TravelPoint]; let minX: Double, minY: Double, maxX: Double, maxY: Double }
         let invScale = 1.0 / scale
+        return cellProvinces(d, elevations: elevations, count: provinces.count, wastelandCells: wastelandCells,
+                             precomputedTravel: precomputedTravel) { index in
+            provinces[index].polygon.asArray.map { TravelPoint(x: $0.x.asNumber * invScale, y: $0.y.asNumber * invScale) }
+        }
+    }
+
+    /// 舆图预览直接使用分区环，避免为几千州的每个节点组装 JS 对象。保持与 Creation.base 相同的换算顺序。
+    static func cellProvinces(_ d: TerrainDocument, elevations: [Int], regions: [Regions.Region]) -> [Int] {
+        let scale = 1000 / max(d.width, d.height)
+        let invScale = 1.0 / scale
+        return cellProvinces(d, elevations: elevations, count: regions.count, wastelandCells: nil,
+                             precomputedTravel: nil) { index in
+            regions[index].ring.map { TravelPoint(x: $0.x * scale * invScale, y: $0.y * scale * invScale) }
+        }
+    }
+
+    private static func cellProvinces(_ d: TerrainDocument, elevations: [Int], count: Int, wastelandCells: [Bool]?,
+                                      precomputedTravel: CreationGeography.Graph?, ringAt: (Int) -> [TravelPoint]) -> [Int] {
+        struct RingBox { let ring: [TravelPoint]; let minX: Double, minY: Double, maxX: Double, maxY: Double }
         var ringBoxes = [RingBox]()
-        ringBoxes.reserveCapacity(provinces.count)
+        ringBoxes.reserveCapacity(count)
         let size = 16.0, columns = max(1, Int((d.width / size).rounded(.up))), rows = max(1, Int((d.height / size).rounded(.up)))
         var buckets = [[Int]](repeating: [], count: columns * rows)
         @inline(__always) func floorInt(_ v: Double) -> Int { Int(v.rounded(.down)) }
-        for (index, p) in provinces.enumerated() {
-            let ring = p.polygon.asArray.map { TravelPoint(x: $0.x.asNumber * invScale, y: $0.y.asNumber * invScale) }
+        for index in 0..<count {
+            let ring = ringAt(index)
             var minX = Double.infinity, minY = Double.infinity, maxX = -Double.infinity, maxY = -Double.infinity
             for v in ring {
                 if v.x < minX { minX = v.x }; if v.x > maxX { maxX = v.x }

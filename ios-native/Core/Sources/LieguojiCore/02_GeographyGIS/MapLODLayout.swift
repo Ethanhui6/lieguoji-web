@@ -267,6 +267,8 @@ public enum MapLODLayout {
         public let tier: CityTier
         public let priority: Float
         public let forceShow: Bool
+        /// 只在同一城心有地标时供第二圈排字使用，城徽、点击坐标均保持原值。
+        public let landmarkBounds: ScreenRect?
 
         public init(
             id: Int,
@@ -277,7 +279,8 @@ public enum MapLODLayout {
             emblemRadiusPx: Float,
             tier: CityTier,
             priority: Float,
-            forceShow: Bool = false
+            forceShow: Bool = false,
+            landmarkBounds: ScreenRect? = nil
         ) {
             self.id = id
             self.screenX = screenX
@@ -288,6 +291,7 @@ public enum MapLODLayout {
             self.tier = tier
             self.priority = priority
             self.forceShow = forceShow
+            self.landmarkBounds = landmarkBounds
         }
     }
 
@@ -469,9 +473,10 @@ public enum MapLODLayout {
 
             // 先试上帧锚点，再按固定方向补齐，不为每个候选分配偏移表和顺序数组。
             let preferred = preferredAnchors[c.id] ?? 0
-            let first = (0..<8).contains(preferred) ? preferred : 0
+            let count = c.landmarkBounds == nil ? 8 : 12
+            let first = (0..<count).contains(preferred) ? preferred : 0
             var chosen: PlacedLabel?
-            for attempt in 0..<8 {
+            for attempt in 0..<count {
                 let idx = attempt == 0 ? first : (attempt <= first ? attempt - 1 : attempt)
                 let off: (Float, Float)
                 switch idx {
@@ -479,6 +484,15 @@ public enum MapLODLayout {
                 case 1: off = (0, gap + halfH)
                 case 2: off = (gap + halfW, 0)
                 case 3: off = (-(gap + halfW), 0)
+                case 8...11:
+                    // 港口或多处地标环绕同一座城时，仅向实际外沿多让出 1.5 点。
+                    guard let b = c.landmarkBounds else { continue }
+                    switch idx {
+                    case 8: off = (0, max(gap, b.maxY - c.screenY + padY + 1.5) + halfH)
+                    case 9: off = (0, -(max(gap, c.screenY - b.minY + padY + 1.5) + halfH))
+                    case 10: off = (max(gap, b.maxX - c.screenX + padX + 1.5) + halfW, 0)
+                    default: off = (-(max(gap, c.screenX - b.minX + padX + 1.5) + halfW), 0)
+                    }
                 default:
                     let dx = diagGap + halfW * 0.72
                     let dy = diagGap + halfH

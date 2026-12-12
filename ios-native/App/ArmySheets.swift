@@ -712,13 +712,53 @@ struct ArmySheet: View {
     }
 }
 
-/// The original's unit mark (World/unit-*.png) in a state's colour.
+/// 只调整兵种图案的明度，描边和地图仍使用原国色。
+enum UnitMarkInk {
+    static func adjusted(_ color: SIMD3<Double>, on paper: SIMD3<Double>) -> SIMD3<Double> {
+        func luminance(_ rgb: SIMD3<Double>) -> Double {
+            func linear(_ n: Double) -> Double {
+                n <= 0.04045 ? n / 12.92 : pow((n + 0.055) / 1.055, 2.4)
+            }
+            return linear(rgb.x) * 0.2126 + linear(rgb.y) * 0.7152 + linear(rgb.z) * 0.0722
+        }
+        let background = luminance(paper)
+        let toward = SIMD3<Double>(repeating: background < 0.18 ? 1 : 0)
+        for fraction in [0.0, 0.25, 0.45, 0.65, 0.85] {
+            let candidate = color + (toward - color) * fraction
+            let value = luminance(candidate)
+            if max(value, background) + 0.05 >= 4.5 * (min(value, background) + 0.05) { return candidate }
+        }
+        return toward
+    }
+}
+
 struct UnitMark: View {
-    let unit: String; let color: Color
+    let unit: String
+    let color: Color
+
+    private var ink: Color {
+        let original = UIColor(color)
+        let surface = UIColor(Theme.paper2)
+        return Color(uiColor: UIColor { traits in
+            func components(_ paint: UIColor) -> SIMD3<Double> {
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+                paint.resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a)
+                return SIMD3(Double(r), Double(g), Double(b))
+            }
+            let rgb = UnitMarkInk.adjusted(components(original), on: components(surface))
+            return UIColor(red: CGFloat(rgb.x), green: CGFloat(rgb.y), blue: CGFloat(rgb.z),
+                           alpha: original.resolvedColor(with: traits).cgColor.alpha)
+        })
+    }
+
     var body: some View {
         Group {
-            if let img = UnitArt.tinted(unit, UIColor(color), side: 96) { Image(uiImage: img).resizable().scaledToFit() }
-            else { InkIcon(glyph: .military).foregroundStyle(color) }
+            if let cg = UnitArt.image(unit) {
+                // 复用时代图集的底图。列表重排时无需逐行再建一张 96 点位图。
+                Image(decorative: cg, scale: 1).resizable().scaledToFit().colorMultiply(ink)
+            } else {
+                InkIcon(glyph: .military).foregroundStyle(ink)
+            }
         }
         .padding(6)
         .background(Theme.paper2, in: RoundedRectangle(cornerRadius: Theme.Control.cornerControl, style: .continuous))

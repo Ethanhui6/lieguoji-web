@@ -218,8 +218,8 @@ final class MetalLabelRenderer {
     private var bakedGeoVertexCount: Int = 0
     private var bakedGeoRegionKey: String = ""
     private var bakedGeoDirty: Bool = false
-    /// 活跃海港坐标（供城名 8 方位避让检测，防止城名压住海港锚标）
-    var seaPorts: [SIMD2<Float>] = [] { didSet { cityFrame = nil } }
+    /// 仅在地标批次重建后接收已上传的实例。平移和缩放不回读 Metal 缓冲区。
+    var landmarkInstances: [MapRenderer.GPULandmarkInstance] = [] { didSet { cityFrame = nil } }
 
     // MARK: - World-Space Label Models
 
@@ -1368,9 +1368,9 @@ final class MetalLabelRenderer {
         scratchVerts.removeAll(keepingCapacity: true)
         var needsLayout = false
 
-        // 2) 收集屏内高清晰国名预占盒（沿真实二次贝塞尔国名脊线分段采点，覆盖弧形/双行/高倍率未淡出大字）+ 沿海港口微标避让盒
+        // 2) 收集屏内高清晰国名预占盒（沿真实二次贝塞尔国名脊线分段采点，覆盖弧形/双行/高倍率未淡出大字）+ 地标投影范围
         var preoccupied = [MapLODLayout.ScreenRect]()
-        preoccupied.reserveCapacity(min(192, nationItems.count * 4 + seaPorts.count))
+        preoccupied.reserveCapacity(min(192, nationItems.count * 4 + landmarkInstances.count))
         for n in nationItems where showCities && n.alpha > 0.05 {
             let baseEm = n.targetEm * nameScale
             let rawPx = baseEm * scale
@@ -1403,14 +1403,24 @@ final class MetalLabelRenderer {
                 }
             }
         }
-        if showCities && showIcons && !seaPorts.isEmpty {
-            let portPad = HarbourDetail.labelPadding(at: scale, iconScale: iconScale, unit: MapLayers.cityUnit)
-            for pt in seaPorts {
-                if abs(pt.x - cx) > halfW || abs(pt.y - cy) > halfH { continue }
-                let sx = (pt.x - cx) * scale + halfScreenW
-                let sy = (pt.y - cy) * scale + halfScreenH
-                if sx < -16 || sx > vpW + 16 || sy < -16 || sy > vpH + 16 { continue }
-                preoccupied.append(MapLODLayout.ScreenRect(minX: sx - portPad, maxX: sx + portPad, minY: sy - portPad, maxY: sy + portPad))
+        var boundsByCity: [SIMD2<Float>: MapLODLayout.ScreenRect] = [:]
+        if showIcons && !landmarkInstances.isEmpty && HarbourDetail.opacity(at: camera.scale) > 0.02 {
+            let k = HarbourDetail.landmarkScale(scale)
+            let center = SIMD2(cx, cy)
+            let halfSize = SIMD2(halfScreenW, halfScreenH)
+            for feature in landmarkInstances {
+                let delta = feature.worldPos - center
+                if abs(delta.x) > halfW || abs(delta.y) > halfH { continue }
+                let box = HarbourDetail.footprint(anchor: delta * scale + halfSize, offset: feature.offset,
+                                                  radius: feature.radius, magnification: k)
+                if box.maxX < 0 || box.minX > vpW || box.maxY < 0 || box.minY > vpH { continue }
+                cityTextGrid.insert(box)
+                if showCities {
+                    preoccupied.append(box)
+                    let prior = boundsByCity[feature.worldPos] ?? box
+                    boundsByCity[feature.worldPos] = .init(minX: min(box.minX, prior.minX), maxX: max(box.maxX, prior.maxX),
+                                                          minY: min(box.minY, prior.minY), maxY: max(box.maxY, prior.maxY))
+                }
             }
         }
 
@@ -1458,7 +1468,8 @@ final class MetalLabelRenderer {
                     emblemRadiusPx: showIcons ? emblemR : 2.0,
                     tier: c.tier,
                     priority: Float(c.priority),
-                    forceShow: isSel
+                    forceShow: isSel,
+                    landmarkBounds: boundsByCity[SIMD2(c.x, c.y)]
                 ))
             }
         }

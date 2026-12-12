@@ -103,8 +103,8 @@ RANKS = [
     (1200, "一代史圣", "正一品"),
 ]
 
-DEFAULT_LATEST_VERSION = "39.9.3"
-DEFAULT_LATEST_BUILD = 392
+DEFAULT_LATEST_VERSION = "39.9.4"
+DEFAULT_LATEST_BUILD = 393
 DEFAULT_RELEASE_NOTES: list[str] = [
     "【新玩法与大改动 · 金线卷首终版精修与抗战/二战欧洲舆图校准】民国势力升级群青靛蓝彻底区分海岸线，校准布加勒斯特与布拉迪斯拉发落位并补全中东欧地名归属。",
     "【操作更顺手 · 收口州郡治边、底栏清晰度与横滑标签渐隐】统一州郡治边方略淡金交互青、加深底栏与横屏侧栏墨色、补齐排行榜与史记右缘柔滑渐隐并消除窄屏截断。",

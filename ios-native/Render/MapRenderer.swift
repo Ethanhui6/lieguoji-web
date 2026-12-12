@@ -119,9 +119,17 @@ enum HarbourDetail {
         let t = Float(min(1.0, max(0.0, (scale - 2.05) / 0.65)))
         return t * t * (3 - 2 * t)
     }
-    static func labelPadding(at scale: Float, iconScale: Float, unit: Float) -> Float {
-        let marker = max(7, 6.8 * iconScale)
-        return max(marker, min(30, scale * 2.15 * unit * 0.8)) + 2
+    /// 与 gpuLandmarkVertex 共用同一曲线。delta 在投影后以点为单位加入，不能再乘屏幕倍率。
+    static func landmarkScale(_ scale: Float) -> Float {
+        let extra = max(0, scale - 2.4)
+        return min(2.4, scale) + extra / (1 + extra * extra / 3.24).squareRoot()
+    }
+
+    static func footprint(anchor: SIMD2<Float>, offset: SIMD2<Float>, radius: Float,
+                          magnification: Float) -> MapLODLayout.ScreenRect {
+        let center = anchor + offset * magnification
+        let r = radius * magnification + 1.5
+        return .init(minX: center.x - r, maxX: center.x + r, minY: center.y - r, maxY: center.y + r)
     }
 }
 
@@ -1069,6 +1077,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         fineDetail = nil
         seaLanes = nil
         infraLandmarks = nil
+        metalLabels?.landmarkInstances = []
         infraLandmarkPool.reset()
         seaLaneKey.removeAll(keepingCapacity: false)
         fortKey.removeAll(keepingCapacity: false)
@@ -1444,6 +1453,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private func rebuildInfraLandmarks() {
         let total = fortKey.count + seaLaneKey.count + holyKey.count + wonderKey.count + ruinKey.count
         guard total > 0 else {
+            metalLabels?.landmarkInstances = []
             infraLandmarks = nil
             return
         }
@@ -1468,7 +1478,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
         }) {
             infraLandmarks = (buf, instances.count)
+            metalLabels?.landmarkInstances = instances
         } else {
+            metalLabels?.landmarkInstances = []
             infraLandmarks = nil
         }
     }
@@ -1476,7 +1488,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     @discardableResult func setSeaPorts(_ ports: [SIMD2<Float>]) -> Bool {
         guard ports != seaLaneKey else { return false }
         seaLaneKey = ports
-        metalLabels?.seaPorts = ports
         seaLanes = buffer(MapLayers.seaLanes(map, ports: ports.map { (x: $0.x, y: $0.y) }).vertices, stride: 6)
         rebuildInfraLandmarks()
         return true

@@ -217,7 +217,9 @@ private struct ProvinceFrontDetail: View {
                 ChipPicker(items: [(0, "全部"), (1, leftTitle), (2, rightTitle)], selection: $filter, style: .pill)
                     .id("province-roster")
                 if let war = front.war {
-                    Text("战争始于第 \(war.startDay) 日 · \(name(war.attacker)) 对 \(name(war.defender))")
+                    let elapsed = max(0, state.day - war.startDay)
+                    let since = elapsed == 0 ? "今日开战" : "开战已过 \(elapsed) 日"
+                    Text("\(since) · \(name(war.attacker)) 对 \(name(war.defender))")
                         .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
                 }
                 if filter != 0 {
@@ -348,11 +350,34 @@ private struct ProvinceFrontDetail: View {
         HStack(alignment: .top, spacing: 10) {
             UnitMark(unit: a.unit, color: tint(a.nation)).frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 4) {
-                Text(a.name).font(Theme.body).foregroundStyle(Theme.ink)
+                let people = Text("\(a.troops.formatted()) 人").font(Theme.body).monospacedDigit()
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(a.name).font(Theme.body).fixedSize()
+                        Spacer(minLength: 0)
+                        people.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(a.name).font(Theme.body)
+                        people
+                    }
+                }
+                .foregroundStyle(Theme.ink)
                 Text("\(name(a.nation)) · \(Names.unit[a.unit] ?? a.unit) · \(action)")
                     .font(Theme.label).foregroundStyle(Theme.ink2)
-                Text("\(a.troops.formatted()) 人 · 士气 \(a.morale)/100 · 补给 \(a.supplies)/100")
-                    .font(Theme.label).foregroundStyle(Theme.ink).monospacedDigit()
+                let morale = Text("士气 \(a.morale)/100")
+                let supply = Text("补给 \(a.supplies)/100")
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        morale.fixedSize()
+                        supply.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        morale
+                        supply
+                    }
+                }
+                .font(Theme.label).foregroundStyle(Theme.ink).monospacedDigit()
             }
             .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)

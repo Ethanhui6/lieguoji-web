@@ -57,7 +57,9 @@ def source(root):
         camera, "\n#if !canImport(Darwin)\ntypealias CFTimeInterval = Double\n#else\nimport CoreFoundation\n#endif\n",
         symbol(renderer, "struct MapArtworkBlend {"),
         symbol(renderer, "struct ScrollMountLayout {"),
+        read("Core/Sources/LieguojiCore/02_GeographyGIS/MapLODLayout.swift"),
         symbol(renderer, "enum HarbourDetail {"),
+        symbol(read("App/ArmySheets.swift"), "enum UnitMarkInk {"),
         symbol(renderer, "struct AirSortieRenderItem:"),
         symbol(renderer, "struct AirContinuity {"),
         symbol(renderer, "final class SpriteBatchStore<Element> {"),
@@ -424,8 +426,77 @@ func testHarbours() {
         prev = level
     }
     precondition(prev == 1 && HarbourDetail.opacity(at: .nan) == 0)
-    precondition(HarbourDetail.labelPadding(at: 10, iconScale: 1, unit: 1.53) > 25)
-    print("PASS harbour zoom curve and city label clearance")
+    typealias L = MapLODLayout
+    let unit: Float = 0.23 / (240.0 / 1600.0)
+    let anchor = SIMD2<Float>(200, 420)
+    var samples = 0
+    for zoom: Float in [2.7, 4.8, 5.5, 8, 13, 23] {
+        let k = HarbourDetail.landmarkScale(zoom)
+        precondition(k >= 2.6 && k <= 4.2)
+        func feature(_ x: Float, _ y: Float, _ radius: Float) -> L.ScreenRect {
+            HarbourDetail.footprint(anchor: anchor, offset: SIMD2(x, y) * unit, radius: radius * unit, magnification: k)
+        }
+        let fort = feature(2.75, -2.55, 2.30), holy = feature(-2.75, -2.55, 2.35)
+        let port = feature(0, 0, 2.15), wonder = feature(0, -5.30, 2.50), ruin = feature(2.55, 2.45, 2)
+        precondition(holy.minX < 200 && holy.maxX < 200 && fort.minX > 200)
+        for features in [[holy, fort], [port], [fort, holy, port, wonder, ruin]] {
+            let bounds = L.ScreenRect(minX: features.map { $0.minX }.min()!, maxX: features.map { $0.maxX }.max()!,
+                                      minY: features.map { $0.minY }.min()!, maxY: features.map { $0.maxY }.max()!)
+            for width: Float in [21, 88] {
+                for selected in [false, true] {
+                    func layout(_ active: Bool, _ preferred: Int) -> [L.PlacedLabel] {
+                        let city = L.CityCandidate(id: 7, screenX: 200, screenY: 420, textWidthPx: width, textHeightPx: 13,
+                            emblemRadiusPx: L.adaptiveEmblemRadiusPx(tier: .provinceSeat, scale: zoom), tier: .provinceSeat,
+                            priority: 10, forceShow: selected, landmarkBounds: active ? bounds : nil)
+                        return L.placeLabels(candidates: [city], preoccupied: active ? features : [], viewportWidth: 390,
+                            viewportHeight: 844, lod: .l4Tactical, clearancePx: 6.5, preferredAnchors: [7: preferred], stickyIds: [7])
+                    }
+                    let baseline = layout(false, 0)[0]
+                    precondition(features.contains { baseline.rect.intersects($0) })
+                    let result = layout(true, 0)
+                    precondition(result.count == 1 && !features.contains { result[0].rect.intersects($0) })
+                    precondition(layout(true, result[0].anchorIndex) == result)
+                    samples += 1
+                }
+            }
+        }
+    }
+    // 固定同一城心连续推近、退回，中间有小幅平移。比较相邻帧的实际排字方位。
+    var lastAnchor = 0
+    for frame in 0...4060 {
+        let zoom = 2.7 + Float(min(frame, 4060 - frame)) / 100
+        let k = HarbourDetail.landmarkScale(zoom)
+        let current = anchor + SIMD2<Float>(Float(frame % 100) / 10, -Float(frame % 100) / 20)
+        let east = HarbourDetail.footprint(anchor: current, offset: SIMD2(2.75, -2.55) * unit, radius: 2.30 * unit, magnification: k)
+        let west = HarbourDetail.footprint(anchor: current, offset: SIMD2(-2.75, -2.55) * unit, radius: 2.35 * unit, magnification: k)
+        let occupied = L.ScreenRect(minX: west.minX, maxX: east.maxX, minY: west.minY, maxY: west.maxY)
+        let city = L.CityCandidate(id: 7, screenX: current.x, screenY: current.y, textWidthPx: 25, textHeightPx: 13,
+            emblemRadiusPx: L.adaptiveEmblemRadiusPx(tier: .provinceSeat, scale: zoom), tier: .provinceSeat,
+            priority: 10, landmarkBounds: occupied)
+        let positions = L.placeLabels(candidates: [city], preoccupied: [east, west], viewportWidth: 390,
+                                      viewportHeight: 844, lod: .l4Tactical, clearancePx: 6.5,
+                                      preferredAnchors: [7: lastAnchor], stickyIds: [7])
+        precondition(positions.count == 1 && !positions[0].rect.intersects(east) && !positions[0].rect.intersects(west))
+        precondition(frame == 0 || lastAnchor == positions[0].anchorIndex)
+        lastAnchor = positions[0].anchorIndex
+    }
+    for light in [false, true] {
+        let field = light ? SIMD3<Double>(repeating: 1) : SIMD3<Double>(0.094, 0.098, 0.110)
+        func lightness(_ v: SIMD3<Double>) -> Double {
+            func transform(_ x: Double) -> Double { x > 0.04045 ? pow((x + 0.055) / 1.055, 2.4) : x / 12.92 }
+            return 0.05 + 0.2126 * transform(v.x) + 0.7152 * transform(v.y) + 0.0722 * transform(v.z)
+        }
+        let l = lightness(field)
+        for i in 0..<512 {
+            let original = SIMD3<Double>(Double(i % 8), Double(i / 8 % 8), Double(i / 64)) / 7
+            let adjusted = UnitMarkInk.adjusted(original, on: field)
+            let m = lightness(adjusted)
+            precondition(max(l, m) / min(l, m) >= 4.5)
+            let before = lightness(original)
+            if max(l, before) / min(l, before) >= 4.5 { precondition(original == adjusted) }
+        }
+    }
+    print("PASS harbour fade and landmark clearance, retained labels and stable anchors", samples, "plus 4061 zoom steps and 1024 unit tints")
 }
 testHarbours()
 func testRollers() {

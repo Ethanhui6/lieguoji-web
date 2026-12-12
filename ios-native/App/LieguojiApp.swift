@@ -88,7 +88,7 @@ struct RootView: View {
                     ViewBoundary {
                         TitleView(model: model)
                     }
-                    .transition(GiltTransitions.exposureOverlay(reduceMotion: reducePhaseMotion))
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
                 case .generating, .founding:
                     EmptyView()
                 case .playing:
@@ -118,14 +118,15 @@ struct RootView: View {
                     .zIndex(50)
                 }
                 if model.phase == .splash {
-                    SplashView(isReady: model.map != nil) {
-                        finishSplash()
-                    }
-                    .transition(GiltTransitions.exposureOverlay(reduceMotion: reducePhaseMotion))
+                    SplashView(world: model.map == nil ? nil : model.worldID, frameIsVisible: { id in
+                        model.controller.openingFrame?.id == id && model.worldID == id
+                    }) { finishSplash() }
+                    .transition(.opacity)
                     .zIndex(10)
                 }
             }
-            .animation(reducePhaseMotion ? .easeOut(duration: 0.12) : GiltMotion.exposureLift, value: model.phase)
+            .animation(reducePhaseMotion ? .easeOut(duration: 0.12)
+                       : .timingCurve(0.32, 0, 0.18, 1, duration: 0.32), value: model.phase)
         }
         // 退入后台时优雅暂驻服务器并落盘本地；切回前台自动秒级无感续连并恢复推演（同时监听 scenePhase 与 UIApplication 全套生命周期通知，防 iOS 挂起漏触发）。
         .onChange(of: scenePhase) { _, phase in
@@ -258,9 +259,7 @@ struct RootView: View {
         model.controller.reveal = 1
         model.controller.endReveal()
         CrashBreadcrumb.mark("title")
-        withAnimation(reducePhaseMotion ? .easeOut(duration: 0.12) : GiltMotion.exposureLift) {
-            model.phase = .title
-        }
+        model.phase = .title
         if ShotTour.on {
             Task { @MainActor in
                 while model.map == nil {

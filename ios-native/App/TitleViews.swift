@@ -6,7 +6,8 @@ import LieguojiCore
 
 /// Brass Fretlight 胶片显影冷启动开屏（v39.3.9 重铸：暖黑玄案 + 钨丝柔光 + 等待底图就绪后零闪屏丝滑揭幕，彻底淘汰白屏与 7 秒卡顿展卷）。
 struct SplashView: View {
-    var isReady: Bool = true
+    let world: UUID?
+    let frameIsVisible: (UUID) -> Bool
     let done: () -> Void
     @State private var revealed = false
     @State private var lineExpanded = false
@@ -17,14 +18,10 @@ struct SplashView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     static let title = ["列", "國", "紀"]
 
-    private func triggerFinishIfReady() {
+    private func finishOnce() {
         guard !finished else { return }
-        if isReady {
-            finished = true
-            done()
-        } else {
-            withAnimation(GiltMotion.fade) { waitingForMap = true }
-        }
+        finished = true
+        done()
     }
 
     var body: some View {
@@ -50,8 +47,7 @@ struct SplashView: View {
                 Spacer()
 
                 BrassEmblemMark(size: 78, glowing: true)
-                    .scaleEffect(revealed || reduceMotion ? 1.0 : 0.78)
-                    .rotationEffect(.degrees(revealed || reduceMotion ? 0 : -14))
+                    .scaleEffect(revealed || reduceMotion ? 1.0 : 0.96)
                     .opacity(revealed || reduceMotion ? 1.0 : 0.0)
 
                 Spacer().frame(height: 28)
@@ -61,7 +57,7 @@ struct SplashView: View {
                         Text(Self.title[i])
                             .font(GiltTokens.Typography.serif(40))
                             .foregroundStyle(GiltTokens.Palette.ink)
-                            .giltEntrance(visible: revealed, delay: Double(i) * 0.075, offsetY: 16, scale: 0.92)
+                            .giltEntrance(visible: revealed, delay: Double(i) * 0.035, offsetY: 5, scale: 1)
                     }
                 }
 
@@ -70,7 +66,8 @@ struct SplashView: View {
                 HStack(spacing: 8) {
                     Rectangle()
                         .fill(LinearGradient(colors: [Color.clear, GiltTokens.Palette.goldDeep.opacity(0.85)], startPoint: .leading, endPoint: .trailing))
-                        .frame(width: (lineExpanded || reduceMotion) ? 46 : 4, height: 1.0)
+                        .frame(width: 46, height: 1.0)
+                        .scaleEffect(x: lineExpanded || reduceMotion ? 1 : 0.12, y: 1, anchor: .center)
                     Rectangle()
                         .fill(GiltTokens.Palette.goldDeep)
                         .frame(width: 5.5, height: 5.5)
@@ -78,7 +75,8 @@ struct SplashView: View {
                         .scaleEffect(lineExpanded || reduceMotion ? 1.0 : 0.2)
                     Rectangle()
                         .fill(LinearGradient(colors: [GiltTokens.Palette.goldDeep.opacity(0.85), Color.clear], startPoint: .leading, endPoint: .trailing))
-                        .frame(width: (lineExpanded || reduceMotion) ? 46 : 4, height: 1.0)
+                        .frame(width: 46, height: 1.0)
+                        .scaleEffect(x: lineExpanded || reduceMotion ? 1 : 0.12, y: 1, anchor: .center)
                 }
                 .opacity(lineExpanded || reduceMotion ? 1.0 : 0.0)
 
@@ -119,44 +117,40 @@ struct SplashView: View {
         .onTapGesture {
             GameFeel.shared.tap()
             minBeatDone = true
-            triggerFinishIfReady()
         }
-        .onChange(of: isReady) { _, ready in
-            if ready && minBeatDone {
-                triggerFinishIfReady()
+        // 等待开屏节拍和实际到屏的地图。地图先到或后到都只交接一次。
+        .task(id: minBeatDone ? world : nil) {
+            guard minBeatDone, let world else { return }
+            while !finished && !Task.isCancelled {
+                if frameIsVisible(world) {
+                    finishOnce()
+                    return
+                }
+                do { try await Task.sleep(nanoseconds: 24_000_000) } catch { return }
             }
+        }
+        .task(id: minBeatDone) {
+            guard minBeatDone else { return }
+            do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
+            guard !finished, !Task.isCancelled else { return }
+            withAnimation(GiltMotion.fade) { waitingForMap = true }
+            do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+            guard !Task.isCancelled else { return }
+            finishOnce()
         }
         .task {
             if reduceMotion || ShotTour.on {
                 revealed = true
                 lineExpanded = true
                 subtitleShown = true
-                try? await Task.sleep(nanoseconds: 280_000_000)
-                guard !Task.isCancelled else { return }
-                minBeatDone = true
-                triggerFinishIfReady()
+                do { try await Task.sleep(nanoseconds: 240_000_000) } catch { return }
             } else {
-                withAnimation(GiltMotion.exposureLift) {
-                    revealed = true
-                }
-                withAnimation(.spring(response: 0.46, dampingFraction: 0.80).delay(0.14)) {
-                    lineExpanded = true
-                }
-                withAnimation(.easeOut(duration: 0.34).delay(0.26)) {
-                    subtitleShown = true
-                }
-                try? await Task.sleep(nanoseconds: 760_000_000)
-                guard !Task.isCancelled else { return }
-                minBeatDone = true
-                triggerFinishIfReady()
+                withAnimation(.easeOut(duration: 0.36)) { revealed = true }
+                withAnimation(.easeOut(duration: 0.27).delay(0.10)) { lineExpanded = true }
+                withAnimation(.easeOut(duration: 0.26).delay(0.19)) { subtitleShown = true }
+                do { try await Task.sleep(nanoseconds: 620_000_000) } catch { return }
             }
-            // 硬超时保底：即便极端低端机底图尚未回包也绝不永久停留在启动页。
-            if !finished {
-                try? await Task.sleep(nanoseconds: 2_200_000_000)
-                guard !Task.isCancelled, !finished else { return }
-                finished = true
-                done()
-            }
+            if !Task.isCancelled { minBeatDone = true }
         }
     }
 }
@@ -363,12 +357,10 @@ struct TitleView: View {
     @ObservedObject var model: GameModel
     @State private var activeSheet: ActiveSheet?
     @State private var importing = false
-    @State private var shown = false
     @State private var createDetent: PresentationDetent = .fraction(0.89)
     @State private var archiveDetent: PresentationDetent = .fraction(0.89)
     @State private var settingsDetent: PresentationDetent = .fraction(0.89)
     @State private var pendingSheetTask: Task<Void, Never>?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var titleScenePhase
     private var anySheetOpen: Bool { activeSheet != nil || importing }
     private var mayCheckRelease: Bool {
@@ -448,12 +440,6 @@ struct TitleView: View {
         .onAppear {
             model.controller.sheetOpen = anySheetOpen
             model.controller.sheetBottomFraction = anySheetOpen ? 0.89 : 0
-            if reduceMotion || ShotTour.on {
-                shown = true
-            } else {
-                shown = false
-                withAnimation(GiltMotion.exposureSettle) { shown = true }
-            }
         }
         .onDisappear {
             model.controller.sheetOpen = false
@@ -527,7 +513,6 @@ struct TitleView: View {
             }
             .padding(.horizontal, GiltTokens.Space.pageMargin)
             .padding(.top, 10)
-            .giltEntrance(visible: shown, delay: 0.0, offsetY: -10, scale: 0.98)
 
             Spacer(minLength: 12)
 
@@ -536,7 +521,6 @@ struct TitleView: View {
                 HotpatchSyncBanner(platform: platform, hotPack: hotPack)
 
                 AtlasFrontispiece(motto: motto)
-                    .giltEntrance(visible: shown, delay: 0.06, offsetY: 14, scale: 0.97)
 
                 // 每屏唯一锻打香槟古金胶囊主按钮（简洁居中，告别双行拥挤与平面香蕉黄）
                 Group {
@@ -578,7 +562,6 @@ struct TitleView: View {
                         }
                     }
                 }
-                .giltEntrance(visible: shown, delay: 0.13, offsetY: 16, scale: 0.96)
 
                 // 入口的线稿随外观调整墨色，标题与说明保持相同基线。
                 HStack(spacing: 10) {
@@ -589,7 +572,6 @@ struct TitleView: View {
                     ) {
                         activeSheet = .create(.historical)
                     }
-                    .giltEntrance(visible: shown, delay: 0.19, offsetY: 16, scale: 0.96)
 
                     titleModeCard(
                         plate: .hills,
@@ -598,7 +580,6 @@ struct TitleView: View {
                     ) {
                         activeSheet = .create(.workshop)
                     }
-                    .giltEntrance(visible: shown, delay: 0.24, offsetY: 16, scale: 0.96)
 
                     titleModeCard(
                         plate: .meridian,
@@ -607,7 +588,6 @@ struct TitleView: View {
                     ) {
                         activeSheet = .mapChart
                     }
-                    .giltEntrance(visible: shown, delay: 0.29, offsetY: 16, scale: 0.96)
                 }
 
                 // 底部轻盈悬浮玻璃四联工具胶囊坞
@@ -628,7 +608,6 @@ struct TitleView: View {
                 }
                 .frame(height: 46)
                 .glass(Capsule())
-                .giltEntrance(visible: shown, delay: 0.34, offsetY: 14, scale: 0.98)
 
                 Button {
                     activeSheet = .hub("update")
@@ -643,7 +622,6 @@ struct TitleView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.giltSubtle)
-                .giltEntrance(visible: shown, delay: 0.39, offsetY: 8, scale: 1.0)
             }
             .padding(.horizontal, GiltTokens.Space.pageMargin)
             .padding(.top, 12)

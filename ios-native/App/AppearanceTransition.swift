@@ -38,6 +38,8 @@ struct AppearanceWindowBridge: UIViewRepresentable {
         override func didMoveToWindow() {
             super.didMoveToWindow()
             window?.traitOverrides[GameAppearanceTrait.self] = appearance
+            // SwiftUI 宿主切入与旋转期间也让窗口底色接住完整安全区。
+            window?.backgroundColor = UIColor(GiltTokens.Palette.canvas)
         }
     }
     func makeUIView(context: Context) -> WindowTrackingView {

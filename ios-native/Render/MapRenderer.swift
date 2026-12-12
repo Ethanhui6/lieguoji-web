@@ -455,8 +455,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     private let sampler: MTLSamplerState?
     private let repeatSampler: MTLSamplerState?
     private let mirrorSampler: MTLSamplerState?
-    private(set) var map: WorldMap { didSet { revealFields = nil; revealFieldData = nil; coastInk = nil } }
-    private var coastInk: (buffer: MTLBuffer, count: Int)?
+    private(set) var map: WorldMap { didSet { revealFields = nil; revealFieldData = nil } }
     private(set) var nationColors: [RGB]
     private(set) var tint: [Int: RGB] = [:]
     private(set) var fills: [RGB]?
@@ -875,10 +874,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         seaSource = map.seaRGBA
         super.init()
 
-        let ready = Self.prepared.flatMap { $0.key == MapLayers.key(map) ? $0 : nil }
+        let ready = Self.prepared.flatMap { $0.matches(map) ? $0 : nil }
         Self.prepared = nil
         revealFieldData = ready?.reveal
-        provinceLines = buffer(ready?.provinceLines ?? MapLayers.provinceLines(map).vertices, stride: 6)
+        provinceLines = buffer(ready?.provinceLines ?? MapLayers.sdfProvinceLines(map).vertices, stride: 8)
         if let readyRivers = ready?.rivers, !readyRivers.isEmpty {
             rivers = buffer(readyRivers, stride: 4)
         } else if !map.rivers.isEmpty {
@@ -891,6 +890,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         icons = buffer(ready?.icons ?? MapLayers.cityIcons(map).vertices, stride: 6)
         ornaments = buffer(ready?.ornaments ?? MapLayers.ornaments(map).vertices, stride: 6)
         fineDetail = buffer(ready?.fine ?? MapLayers.fineDetail(map).vertices, stride: 6)
+        coastRefined = !map.coast.isEmpty
         seaMask = ready?.sea ?? MapLayers.waterlines(map)
         if let readyFrame = ready?.scrollFrame, !readyFrame.isEmpty {
             scrollFrameMesh = buffer(readyFrame, stride: 6)
@@ -970,7 +970,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         invalidateLandscape()
         seaSource.removeAll(keepingCapacity: false)
         seaMask.removeAll(keepingCapacity: false)
-        coastInk = nil
         gpuFxBuffer = nil
         gpuFxCount = 0
         gpuFxPool.reset()
@@ -1421,14 +1420,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let mesh = CellMesh(map: next)
         if !mesh.indices.isEmpty, let i = device.makeBuffer(bytes: mesh.indices, length: mesh.indices.count * 4, options: .storageModeShared) { indices = i; indexCount = mesh.indices.count }
         else if mesh.indices.isEmpty { indexCount = 0 }
-        provinceLines = buffer(MapLayers.provinceLines(next).vertices, stride: 6)
+        provinceLines = buffer(MapLayers.sdfProvinceLines(next).vertices, stride: 8)
         rivers = next.rivers.isEmpty ? nil : buffer(MapLayers.stylizedRiverMesh(from: next.rivers), stride: 4)
         relief = buffer(MapLayers.relief(next).vertices, stride: 6)
         coastOutlines = buffer(MapLayers.sdfCoastOutlines(next).vertices, stride: 8)
         frontierOutlines = buffer(MapLayers.sdfFrontierOutlines(next, wide: borderWide).vertices, stride: 8)
         lastFrontierLineKey = next.meta.nations.map(\.line)
         icons = buffer(MapLayers.cityIcons(next).vertices, stride: 6)
+        incrementalFrontierCache = nil
         if refreshSea {
+            coastRefined = !next.coast.isEmpty
             seaSource = next.seaRGBA; seaMask = MapLayers.waterlines(next); uploadSea(); seaLaneKey = []; seaLanes = nil
             rebuildInfraLandmarks()
             ornaments = buffer(MapLayers.ornaments(next).vertices, stride: 6); fineDetail = buffer(MapLayers.fineDetail(next).vertices, stride: 6)
@@ -1512,9 +1513,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         guard bytes.count == map.seaWidth * map.seaHeight * 4 else { return }
         if display.mapDetail ?? true {
             MapLayers.applySeaWash(width: map.seaWidth, height: map.seaHeight, to: &bytes)
-            if seaMask.count == map.seaWidth * map.seaHeight {
-                MapLayers.applyWaterlines(seaMask, to: &bytes)
-            }
+            // 每个像素有白沫和浅水两字节，统一由合成函数核验长度。
+            MapLayers.applyWaterlines(seaMask, to: &bytes)
         }
         bytes.withUnsafeBytes { raw in
             if let base = raw.baseAddress {
@@ -1530,18 +1530,16 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         let noStatic = replayFast || skipStatic
         let doFade = animateColors ?? !replayFast
         ink?.scrubbingReplay = skipOutlines
+        map = next
         if !coastRefined && !next.coast.isEmpty {
+            // 同一格网由预览切到完整世界。浅滩与湖色均来自原边，
+            // 无须异步重做，更不能让旧任务覆盖编辑过的地形。
             coastRefined = true
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                guard self != nil else { return }
-                let mask = MapLayers.waterlines(next), marks = MapLayers.ornaments(next).vertices
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, !self.released, self.sea != nil, self.map.vertices.count == next.vertices.count else { return }
-                    self.seaSource = next.seaRGBA; self.seaMask = mask; self.ornaments = self.buffer(marks, stride: 6); self.uploadSea(); self.onOutlines?()
-                }
+            if seaSource != next.seaRGBA {
+                seaSource = next.seaRGBA
+                uploadSea()
             }
         }
-        map = next
         nationColors = next.meta.nations.map { RGB(css: $0.color) ?? RGB(0.6, 0.6, 0.6) }
         let capitals = next.meta.nations.map(\.capital)
         let rebuildIcons = !noStatic && (icons == nil || capitals != lastCapitalKey)
@@ -3232,7 +3230,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             u.alpha = 1
         }
         func borderSdf(_ layer: (buffer: MTLBuffer, count: Int)?, alpha: Float = 1) {
-            guard let layer, layer.count > 0, alpha > 0 else { return }
+            guard let layer, layer.count > 0, layer.count.isMultiple(of: 6), alpha > 0 else { return }
             u.alpha = alpha
             encoder.setRenderPipelineState(borderSdfPipeline)
             encoder.setVertexBuffer(layer.buffer, offset: 0, index: 0)
@@ -3375,11 +3373,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             }
 
             // 4. 矢量图层（1 指令 colorFragment / flatFragment）
-            if stage < 0.82 {
-                if coastInk == nil { coastInk = self.buffer(MapLayers.coastInk(map).vertices, stride: 6) }
-                colored(coastInk, alpha: 1 - ramp(0.68))
-            } else if coastInk != nil { coastInk = nil }
-            if display.provinceLines { colored(provinceLines, alpha: ramp(0.5)) }
+            if display.provinceLines { borderSdf(provinceLines, alpha: ramp(0.5)) }
             if let rivers, rivers.count > 0, stage > 0.42 {
                 // v16.0.0 解析古舆图真水文着色器：随当前海面色调动态联动深心/浅岸水色 + 下凹暖褐河岸柔影 + fwidth 抗锯齿 + 活水微澜！
                 struct RiverParams {
@@ -3442,11 +3436,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let fineFade = Float(min(1, max(0, (camera.scale - 0.46) / 0.44)))
             if chart && fineFade > 0.01 { colored(fineDetail, alpha: ramp(0.44) * fineFade) }
             if display.vegetation { colored(relief, alpha: ramp(0.44) * 0.94) }
-            if display.borders {
-                let borderAlpha = ramp(0.75)
-                borderSdf(coastOutlines, alpha: borderAlpha)
-                borderSdf(frontierOutlines, alpha: borderAlpha)
-            }
+            // 开卷和常驻地图沿用同一条岸线，不再逐段绘制重叠的方形端帽。
+            borderSdf(coastOutlines, alpha: display.borders ? 1 : 1 - ramp(0.68))
+            if display.borders { borderSdf(frontierOutlines, alpha: ramp(0.75)) }
             if display.cityIcons {
                 // v19.0.0 统一由 MetalLabelRenderer 高倍缩放绘制精致圆形城标；要塞/港口/圣地/奇观/古迹（v37.0.0 GPU Instanced SDF 单 DrawCall）收紧至战区近景渐现
                 if metalLabels == nil {

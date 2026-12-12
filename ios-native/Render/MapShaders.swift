@@ -1043,8 +1043,25 @@ extension MapRenderer {
     vertex BorderSdfOut borderSdfVertex(uint id [[vertex_id]], const device BorderSdfVertex* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
         BorderSdfVertex bv = v[id];
         BorderSdfOut o;
-        o.position = clip(float2(bv.position), u, float2(0.0));
+        // 六顶点依次为 A左、A右、B左、B左、A右、B右。对称描边绕中心限宽；
+        // 单侧内晕绕原边限宽。远景保持原大小，放大后平滑趋于 2.6 倍笔宽。
+        float2 pos = float2(bv.position);
         o.param = float2(bv.param);
+        if (u.scale > 1.0) {
+            uint slot = id % 6u;
+            uint base = id - slot;
+            bool atA = slot == 0u || slot == 1u || slot == 4u;
+            float2 anchor = float2(v[base + (atA ? 0u : 2u)].position);
+            if (o.param.y < 0.5) {
+                float2 opposite = float2(v[base + (atA ? 1u : 5u)].position);
+                anchor = 0.5 * (anchor + opposite);
+            }
+            float extra = u.scale - 1.0;
+            float widthScale = 1.0 + extra * rsqrt(1.0 + extra * extra / 2.56);
+            o.position = clip(anchor, u, (pos - anchor) * widthScale);
+        } else {
+            o.position = clip(pos, u, float2(0.0));
+        }
         o.color = float4(bv.color);
         o.color.a *= u.alpha;
         return o;

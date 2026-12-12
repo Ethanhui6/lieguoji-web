@@ -32,60 +32,49 @@ extension MapLayers {
         return shore
     }
 
-    /// Old-chart waterlines: for each sea pixel, how strongly a line and the paler shallows lie on it (two bytes).
+    /// 海面纹理每个像素只着色一次。以落在真实海陆分界上的最近点为准，
+    /// 两岸靠近的海峡不会把两条不同的描边叠出亮楔。两通道分别存白沫、浅水。
     public static func waterlines(_ map: WorldMap) -> [UInt8] {
         let w = map.seaWidth, h = map.seaHeight
-        let coast = coastLines(map)
-        guard w > 1, h > 1, map.seaRGBA.count == w * h * 4, coast.count >= 4 else { return [] }
-        let sx = Float(w) / map.width, sy = Float(h) / map.height, reach = Int((42 * max(sx, sy)).rounded(.up))
-        var distance = [Int16](repeating: -1, count: w * h)
-        var frontier = [Int32]()
-        for i in stride(from: 0, to: coast.count - 3, by: 4) {
-            let x1 = coast[i] * sx, y1 = coast[i + 1] * sy, x2 = coast[i + 2] * sx, y2 = coast[i + 3] * sy
-            let steps = max(1, Int(max(abs(x2 - x1), abs(y2 - y1)).rounded(.up)))
-            for s in 0...steps {
-                let t = Float(s) / Float(steps), x = Int(x1 + (x2 - x1) * t), y = Int(y1 + (y2 - y1) * t)
-                guard x >= 0, y >= 0, x < w, y < h, distance[y * w + x] < 0 else { continue }
-                distance[y * w + x] = 0; frontier.append(Int32(y * w + x))
+        guard w > 1, h > 1, map.width > 0, map.height > 0, map.width.isFinite, map.height.isFinite,
+              map.seaRGBA.count == w * h * 4 else { return [] }
+        let unitX = map.width / Float(w), unitY = map.height / Float(h)
+        let reach: Float = 7.6
+        let reach2 = reach * reach
+        var nearest = [Float](repeating: reach2, count: w * h)
+        var found = false
+        for e in map.edges where e.a >= 0 && e.b >= 0 && e.a < map.cellCount && e.b < map.cellCount {
+            guard map.isLand(Int(e.a)) != map.isLand(Int(e.b)) else { continue }
+            let dx = e.x2 - e.x1, dy = e.y2 - e.y1
+            let length2 = dx * dx + dy * dy
+            guard length2.isFinite, length2 > 0, abs(e.x1) < map.width + reach, abs(e.y1) < map.height + reach else { continue }
+            let x0 = Int(max(0, (min(e.x1, e.x2) - reach) / unitX))
+            let y0 = Int(max(0, (min(e.y1, e.y2) - reach) / unitY))
+            let x1 = Int(min(Float(w - 1), (max(e.x1, e.x2) + reach) / unitX))
+            let y1 = Int(min(Float(h - 1), (max(e.y1, e.y2) + reach) / unitY))
+            guard x0 <= x1, y0 <= y1 else { continue }
+            found = true
+            let inv = 1 / length2
+            for y in y0...y1 {
+                let vy = (Float(y) + 0.5) * unitY - e.y1
+                for x in x0...x1 {
+                    let vx = (Float(x) + 0.5) * unitX - e.x1
+                    let f = max(0, min(1, (vx * dx + vy * dy) * inv))
+                    let ux = vx - f * dx, uy = vy - f * dy
+                    let index = y * w + x
+                    nearest[index] = min(nearest[index], ux * ux + uy * uy)
+                }
             }
         }
-        var level: Int16 = 0
-        while !frontier.isEmpty, Int(level) < reach {
-            level += 1
-            var next = [Int32]()
-            // Four neighbours and eight in turn keep the rings round rather than square.
-            let diagonal = level % 2 == 0
-            for c in frontier {
-                let x = Int(c) % w, y = Int(c) / w
-                for dy in -1...1 { for dx in -1...1 where dx != 0 || dy != 0 {
-                    if !diagonal && dx != 0 && dy != 0 { continue }
-                    let nx = x + dx, ny = y + dy
-                    guard nx >= 0, ny >= 0, nx < w, ny < h, distance[ny * w + nx] < 0 else { continue }
-                    distance[ny * w + nx] = level; next.append(Int32(ny * w + nx))
-                } }
-            }
-            frontier = next
-        }
-        // 五道清锐由浓渐淡的宋画等深水线 + 澄澈碧青浅海陆棚过渡（彻底告别灰白浑浊宽边，近岸水色清亮通透）
-        let rings: [(at: Float, strength: Float)] = [(2.6, 0.72), (6.8, 0.52), (12.4, 0.35), (19.6, 0.21), (28.8, 0.11)]
-        let unit = 1 / max(sx, sy)
+        guard found else { return [] }
         var mask = [UInt8](repeating: 0, count: w * h * 2)
-        for p in 0..<(w * h) where distance[p] > 0 {
-            let d = Float(distance[p]) * unit
-            var light: Float = 0
-            for r in rings { light = max(light, max(0, 1 - abs(d - r.at) / max(0.85, unit * 0.92)) * r.strength) }
-            let shelf = pow(max(0, 1 - d / 26), 1.35) * 0.44
-            mask[p * 2] = UInt8(min(255, light * 255)); mask[p * 2 + 1] = UInt8(min(255, shelf * 255))
+        for p in nearest.indices where nearest[p] < reach2 {
+            let distance = nearest[p].squareRoot()
+            let surf = max(0, 1 - distance / 3.4)
+            let shoal = 1 - distance / reach
+            mask[p * 2] = UInt8(96 * surf * surf)
+            mask[p * 2 + 1] = UInt8(76 * shoal * shoal * (3 - 2 * shoal))
         }
-        // 单遍柔滑抗锯齿，既消除锯齿阶梯又保留宋代海图等深线的清锐笔锋。
-        var next = mask
-        for y in 1..<(h - 1) { for x in 1..<(w - 1) where distance[y * w + x] >= 0 {
-            let center = Int(mask[(y * w + x) * 2]) * 4
-            let cross = Int(mask[((y - 1) * w + x) * 2]) + Int(mask[((y + 1) * w + x) * 2])
-                + Int(mask[(y * w + x - 1) * 2]) + Int(mask[(y * w + x + 1) * 2])
-            next[(y * w + x) * 2] = UInt8((center + cross) / 8)
-        } }
-        mask = next
         return mask
     }
     /// Lays the waterlines on the sea once it has its colours (a preset's recolouring keeps only depth).
@@ -164,33 +153,12 @@ extension MapLayers {
         return lakes
     }
 
-    /// Always on the map: smooth mitered watercolor coastal shoal/surf/beach transition & inland freshwater lakes.
-    /// 全部海岸浅滩采用 BorderCurve.chain + BorderCurve.smooth 连续斜接平滑带（零折角重叠珠点与锯齿缺口）。
+    /// 浅水和浪沫已写入海面纹理，岸线用同一格网边单独勾墨。
+    /// 此层只保留内陆湖水色和图面细节，不再二次平滑海岸或叠多条透明带。
     public static func ornaments(_ map: WorldMap) -> ColoredMesh {
         var m = ColoredMesh()
-        let shoalOuter = RGB(hex: 0x4EA3B3)
-        let surfMist = RGB(hex: 0xE6F2EC)
-        let shoalInner = RGB(hex: 0xDFD2B0)
         let lakeShallow = RGB(hex: 0x7EB9B6)
-        let lakeRim = RGB(hex: 0x4F7D87)
-        let coast = coastLines(map)
-        var coastSegs = [BorderCurve.Segment]()
-        coastSegs.reserveCapacity(coast.count / 4)
-        for i in stride(from: 0, to: max(0, coast.count - 3), by: 4) {
-            coastSegs.append(.init(coast[i], coast[i + 1], coast[i + 2], coast[i + 3]))
-        }
-        let smoothCoasts = BorderCurve.smooth(BorderCurve.chain(coastSegs))
-        // 三层无缝斜接海岸晕带：外层碧青浅海陆棚 → 中层薄雾浪沫 → 内层暖沙岸线
-        for loop in smoothCoasts {
-            m.smoothPolyline(loop, width: 8.8, shoalOuter, alpha: 0.17)
-        }
-        for loop in smoothCoasts {
-            m.smoothPolyline(loop, width: 4.0, surfMist, alpha: 0.26)
-        }
-        for loop in smoothCoasts {
-            m.smoothPolyline(loop, width: 2.1, shoalInner, alpha: 0.34)
-        }
-        // 内陆湖泊柔润碧青水色与连续平滑湖岸线
+        // 湖岸由同一套轮廓处理，湖区另外保留淡水色。
         let lakes = inlandLakeCells(map)
         for c in 0..<map.cellCount where lakes[c] {
             let s0 = Int(map.offsets[c]), s1 = Int(map.offsets[c + 1])
@@ -201,17 +169,6 @@ extension MapLayers {
                 m.fill(poly, lakeShallow, alpha: 0.42)
             }
         }
-        var lakeSegs = [BorderCurve.Segment]()
-        for e in map.edges where e.a >= 0 && e.b >= 0 {
-            let a = Int(e.a), b = Int(e.b)
-            if (lakes[a] && map.isLand(b)) || (lakes[b] && map.isLand(a)) {
-                lakeSegs.append(.init(e.x1, e.y1, e.x2, e.y2))
-            }
-        }
-        for loop in BorderCurve.smooth(BorderCurve.chain(lakeSegs)) {
-            m.smoothPolyline(loop, width: 1.15, lakeRim, alpha: 0.55)
-        }
-
         // 远洋古典手绘海图细浪簇（稀疏点缀于开阔深海，赋予宋画海图清雅手工气息）
         let shore = shoreCells(map)
         let waveInk = RGB(hex: 0x1E4554)

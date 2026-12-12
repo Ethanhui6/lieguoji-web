@@ -1,0 +1,112 @@
+import Foundation
+import XCTest
+@testable import LieguojiCore
+
+final class CoastGeometryTests: XCTestCase {
+    private func world() throws -> WorldMap {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        return try WorldMap.load(directory: root.appendingPathComponent("Resources/World"))
+    }
+
+    /// Opposite winding within a pair is the telltale fold of a ribbon quad.
+    /// Never accept a fix which simply drops the layer.
+    private func check(_ values: [Float], file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(values.isEmpty, file: file, line: line)
+        XCTAssertEqual(values.count % 48, 0, file: file, line: line)
+        guard values.count.isMultiple(of: 48) else { return }
+        XCTAssertTrue(values.allSatisfy(\.isFinite), file: file, line: line)
+        func area(_ i: Int) -> Double {
+            let ax = Double(values[i + 8]) - Double(values[i])
+            let ay = Double(values[i + 9]) - Double(values[i + 1])
+            let bx = Double(values[i + 16]) - Double(values[i])
+            let by = Double(values[i + 17]) - Double(values[i + 1])
+            return ax * by - ay * bx
+        }
+        for i in stride(from: 0, to: values.count, by: 48) {
+            if area(i) * area(i + 24) < 0 {
+                XCTFail("Folded strip at \(values[i]),\(values[i + 1])", file: file, line: line)
+                return
+            }
+            // Metal reconstructs A and B using this exact six-vertex order.
+            for j in 0..<2 {
+                if values[i + 16 + j] != values[i + 24 + j] || values[i + 8 + j] != values[i + 32 + j] {
+                    XCTFail("Broken shared diagonal in quad \(i / 48)", file: file, line: line)
+                    return
+                }
+            }
+        }
+    }
+
+    func testShortInsideTurnsAndBadInput() {
+        let path: [Float] = [0,0, 4,0, 4,0, 4,0.00001, 4,0.2, 0,0.2, -1,0.5, 0,0, 0.01,0.2, -0.1,0.2, 0,0]
+        let ink = RGB(hex: 0x3B2F22)
+        for width: Float in [0.2, 1.8, 8.8, 180] {
+            var m = MapLayers.BorderRibbonMesh()
+            m.strokePolyline(path, width: width, ink, alpha: 0.75)
+            XCTAssertEqual(m.vertices.count, 8 * 48)
+            check(m.vertices)
+            for side: Float in [-1, 1] {
+                var rim = MapLayers.BorderRibbonMesh()
+                rim.innerGradientRibbon(path, width: width, side: side, ink, edgeAlpha: 0.3)
+                check(rim.vertices)
+            }
+        }
+        for invalid: [Float] in [[1,1,1,1], [1,1,.nan,2,3,4], [0,0,1,1,.infinity], [0,0,1,-.infinity]] {
+            var m = MapLayers.BorderRibbonMesh()
+            m.strokePolyline(invalid, width: 2, ink, alpha: 0.7)
+            m.innerGradientRibbon(invalid, width: 3, side: 1, ink, edgeAlpha: 0.7)
+            XCTAssertTrue(m.vertices.isEmpty)
+        }
+    }
+
+    func testChannelIslandHoleAndBranchStaySeparate() {
+        typealias S = BorderCurve.Segment
+        func ring(_ lo: Float, _ hi: Float) -> [S] {
+            [S(lo, lo, hi, lo), S(hi, hi, lo, hi), S(lo, hi, lo, lo), S(hi, lo, hi, hi)]
+        }
+        let channel: [S] = [S(7, 1, 7, 8), S(7.01, 8, 7.01, 1)]
+        let branch: [S] = [S(10, 1, 11, 1), S(11, 1, 11, 2), S(11, 1, 12, 1)]
+        let land = ring(0, 6) + ring(1, 5) + ring(2, 3)
+        let lines = BorderCurve.anchored(land + channel + branch + [S(3,3,3,3)])
+        XCTAssertEqual(lines.filter { $0.count == 10 }.count, 3)
+        XCTAssertEqual(lines.filter { $0.count == 4 }.count, 5)
+        XCTAssertEqual(lines.reduce(0) { $0 + $1.count / 2 - 1 }, 17)
+    }
+
+    func testActualGridBoundariesAndWaterlineChannels() throws {
+        let map = try world()
+        let land = CellMesh(map: map).indices
+        let coasts = MapLayers.sdfCoastOutlines(map).vertices
+        let frontier = MapLayers.sdfFrontierOutlines(map, wide: [0]).vertices
+        let provinces = MapLayers.sdfProvinceLines(map).vertices
+        let mask = MapLayers.waterlines(map)
+        check(coasts)
+        check(frontier)
+        check(provinces)
+        XCTAssertEqual(mask.count, 2 * map.seaWidth * map.seaHeight)
+        XCTAssertTrue(mask.contains { $0 > 0 })
+        var sea = map.seaRGBA
+        MapLayers.applyWaterlines(mask, to: &sea)
+        XCTAssertNotEqual(sea, map.seaRGBA)
+        XCTAssertEqual(land, CellMesh(map: map).indices)
+        // Every point of an administrative contour must still be an actual cell vertex.
+        let raw = Set(map.edges.flatMap { [SIMD2($0.x1, $0.y1), SIMD2($0.x2, $0.y2)] })
+        let lines = MapLayers.boundaries(map).flatMap(\.lines)
+        XCTAssertTrue(lines.allSatisfy { line in
+            stride(from: 0, to: line.count, by: 2).allSatisfy { raw.contains(SIMD2(line[$0], line[$0 + 1])) }
+        })
+        var draft = map
+        draft.coast = []
+        XCTAssertTrue(mask == MapLayers.waterlines(draft))
+        let prepared = MapLayers.prepare(map)
+        XCTAssertTrue(prepared.matches(map))
+        let cell = try XCTUnwrap(map.edges.first { e in
+            e.a >= 0 && e.b >= 0 && map.isLand(Int(e.a)) != map.isLand(Int(e.b))
+        }).a
+        draft.elevation[Int(cell)] = map.isLand(Int(cell)) ? WorldMap.seaLevel - 1 : WorldMap.seaLevel
+        XCTAssertFalse(prepared.matches(draft))
+        XCTAssertFalse(mask == MapLayers.waterlines(draft))
+    }
+}

@@ -707,7 +707,6 @@ public enum MapLayers {
     public static func outlines(_ map: WorldMap, wide: Set<Int> = []) -> ColoredMesh {
         let lineColors = map.meta.nations.map { RGB(css: $0.line) ?? RGB(0.24, 0.20, 0.16) }
         let fillColors = map.meta.nations.map { RGB(css: $0.color) ?? RGB(0.55, 0.50, 0.45) }
-        let provs = map.meta.provinces
         let frontierInk = RGB(hex: 0x241B13)
         let frontierIvory = RGB(hex: 0xF7EFE0)
         let isletInk = RGB(hex: 0x6D5F4C)
@@ -740,19 +739,6 @@ public enum MapLayers {
                        max(0, min(1, f.g * 0.48 + l.g * 0.52)),
                        max(0, min(1, f.b * 0.48 + l.b * 0.52)))
         }
-        /// 判定该段折线的左法线 (-dy, dx) 是否指向参考州中心：用于把每个国家的内晕边严密偏移到各自疆域内侧。
-        func sideSign(_ line: [Float], toward provIndex: Int) -> Float {
-            guard provs.indices.contains(provIndex), line.count >= 4 else { return 0 }
-            let px = provs[provIndex].x, py = provs[provIndex].y
-            let mid = (line.count / 4) * 2
-            let i0 = max(0, min(line.count - 4, mid))
-            let x1 = line[i0], y1 = line[i0 + 1], x2 = line[i0 + 2], y2 = line[i0 + 3]
-            let dx = x2 - x1, dy = y2 - y1
-            let mx = (x1 + x2) * 0.5, my = (y1 + y2) * 0.5
-            let dot = (-dy) * (px - mx) + dx * (py - my)
-            return dot >= 0 ? 1 : -1
-        }
-
         // 2. 各国疆域内侧水彩渐隐晕边（外缘紧贴国界主线、向内平滑渐隐至 0 透明度，零双硬边、零拐角断裂）
         for pair in allPairs {
             let oa = owner(map, pair.a), ob = owner(map, pair.b)
@@ -771,8 +757,7 @@ public enum MapLayers {
                 let wRim = isLandBorder ? lineWidth * 1.45 : (isInternalLake ? lineWidth * 0.55 : lineWidth * 1.15)
                 let alphaRim: Float = isLandBorder ? 0.32 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
-                    let sgn = sideSign(line, toward: pair.a)
-                    if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim, innerAlpha: 0.0) }
+                    m.innerGradientRibbon(line, width: wRim, side: 1, rc, edgeAlpha: alphaRim, innerAlpha: 0.0)
                 }
             }
             if let nb = ob, nb < lineColors.count {
@@ -781,8 +766,7 @@ public enum MapLayers {
                 let wRim = isLandBorder ? lineWidth * 1.45 : (isInternalLake ? lineWidth * 0.55 : lineWidth * 1.15)
                 let alphaRim: Float = isLandBorder ? 0.32 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
-                    let sgn = sideSign(line, toward: pair.b)
-                    if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim, innerAlpha: 0.0) }
+                    m.innerGradientRibbon(line, width: wRim, side: -1, rc, edgeAlpha: alphaRim, innerAlpha: 0.0)
                 }
             }
         }
@@ -827,60 +811,68 @@ public enum MapLayers {
             vertices.append(color.r); vertices.append(color.g); vertices.append(color.b); vertices.append(alpha)
         }
 
-        /// 连续斜接解析描边带（`mode = 0`，`across ∈ [-1, +1]`）。
-        public mutating func strokePolyline(_ points: [Float], width: Float, _ color: RGB, alpha: Float) {
-            let count = points.count / 2
-            guard count >= 2, width > 0 else { return }
+        /// 每个结点共用一次外扩。只限制斜接的长度仍会在短边内侧折返，
+        /// 因此还需让两条端点法线的交点落在整条色带以外。
+        private static func strip(_ points: [Float], radius: Float) -> (pts: [SIMD2<Float>], offsets: [SIMD2<Float>])? {
+            guard points.count >= 4, points.count.isMultiple(of: 2), radius.isFinite, radius > 0 else { return nil }
             var pts = [SIMD2<Float>]()
-            pts.reserveCapacity(count)
-            for i in 0..<count {
-                let p = SIMD2(points[i * 2], points[i * 2 + 1])
-                if let last = pts.last, hypot(p.x - last.x, p.y - last.y) < 1e-4 { continue }
+            pts.reserveCapacity(points.count / 2)
+            for i in stride(from: 0, to: points.count, by: 2) {
+                let p = SIMD2(points[i], points[i + 1])
+                guard p.x.isFinite, p.y.isFinite else { return nil }
+                if let last = pts.last, abs(p.x - last.x) < 0.0001, abs(p.y - last.y) < 0.0001 { continue }
                 pts.append(p)
             }
-            let m = pts.count
-            guard m >= 2 else { return }
-            let closed = m >= 3 && hypot(pts[0].x - pts[m - 1].x, pts[0].y - pts[m - 1].y) < 1e-3
-            let segCount = m - 1
-            var normals = [SIMD2<Float>](repeating: .zero, count: segCount)
-            for i in 0..<segCount {
+            let last = pts.count - 1
+            guard last >= 1 else { return nil }
+            let closed = last >= 2 && pts[0] == pts[last]
+            var normals = [SIMD2<Float>]()
+            normals.reserveCapacity(last)
+            for i in 0..<last {
                 let d = pts[i + 1] - pts[i]
-                let len = max(1e-5, (d.x * d.x + d.y * d.y).squareRoot())
-                normals[i] = SIMD2(-d.y / len, d.x / len)
+                let length = (d.x * d.x + d.y * d.y).squareRoot()
+                guard length.isFinite, length > 0 else { return nil }
+                normals.append(SIMD2(-d.y, d.x) / length)
             }
-            // 预留抗锯齿外沿，片元按 0.52 / 0.92 还原标准轮廓。
-            let half = width * 0.92
-            var miters = [SIMD2<Float>](repeating: .zero, count: m)
-            for i in 0..<m {
-                let nPrev: SIMD2<Float>
-                let nNext: SIMD2<Float>
-                if i == 0 {
-                    nPrev = closed ? normals[segCount - 1] : normals[0]
-                    nNext = normals[0]
-                } else if i == m - 1 {
-                    nPrev = normals[segCount - 1]
-                    nNext = closed ? normals[0] : normals[segCount - 1]
-                } else {
-                    nPrev = normals[i - 1]
-                    nNext = normals[i]
-                }
-                let sum = nPrev + nNext
-                let sLen = (sum.x * sum.x + sum.y * sum.y).squareRoot()
-                if sLen < 1e-4 {
-                    miters[i] = nNext * half
-                } else {
-                    let u = sum / sLen
-                    let dot = max(0.42, abs(u.x * nNext.x + u.y * nNext.y))
-                    let scale = min(1.55, 1.0 / dot) * half
-                    miters[i] = u * scale
+            var offsets = [SIMD2<Float>]()
+            offsets.reserveCapacity(pts.count)
+            for i in 0...last {
+                let prev = normals[i > 0 ? i - 1 : (closed ? last - 1 : 0)]
+                let next = normals[i < last ? i : (closed ? 0 : last - 1)]
+                let sum = prev + next
+                let length = (sum.x * sum.x + sum.y * sum.y).squareRoot()
+                // 回头线收束到原锚点，避免选择任一侧法线造成反向突刺。
+                if length < 0.001 { offsets.append(.zero); continue }
+                let unit = sum / length
+                offsets.append(unit * (radius * min(1.45, 2 / length)))
+            }
+            @inline(__always)
+            func cross(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float { a.x * b.y - a.y * b.x }
+            for i in 0..<last {
+                let d = pts[i + 1] - pts[i], a = offsets[i], b = offsets[i + 1]
+                let turn = abs(cross(a, b))
+                let room = max(0, min(cross(d, a), cross(d, b))) * 0.90
+                if turn > room {
+                    // 端点共用。后续相邻段只会进一步缩短它，不能重新引入翻面。
+                    let factor = room / turn
+                    offsets[i] *= factor
+                    offsets[i + 1] *= factor
+                    if closed {
+                        if i == 0 { offsets[last] = offsets[0] }
+                        if i + 1 == last { offsets[0] = offsets[last] }
+                    }
                 }
             }
-            if vertices.isEmpty { vertices.reserveCapacity(segCount * 48) }
-            for i in 0..<segCount {
-                let p0 = pts[i], p1 = pts[i + 1]
-                let m0 = miters[i], m1 = miters[i + 1]
-                let l0 = p0 + m0, r0 = p0 - m0
-                let l1 = p1 + m1, r1 = p1 - m1
+            return (pts, offsets)
+        }
+
+        /// 两个方法均按 A左、A右、B左、B左、A右、B右写入。Metal 依此恢复锚点，限宽时不偏移中心线。
+        public mutating func strokePolyline(_ points: [Float], width: Float, _ color: RGB, alpha: Float) {
+            guard alpha.isFinite, let (pts, offsets) = Self.strip(points, radius: width * 0.92) else { return }
+            if vertices.isEmpty { vertices.reserveCapacity((pts.count - 1) * 48) }
+            for i in 0..<(pts.count - 1) {
+                let l0 = pts[i] + offsets[i], r0 = pts[i] - offsets[i]
+                let l1 = pts[i + 1] + offsets[i + 1], r1 = pts[i + 1] - offsets[i + 1]
                 vertex(l0.x, l0.y, -1, 0, color, alpha)
                 vertex(r0.x, r0.y,  1, 0, color, alpha)
                 vertex(l1.x, l1.y, -1, 0, color, alpha)
@@ -890,57 +882,13 @@ public enum MapLayers {
             }
         }
 
-        /// 连续斜接单侧水彩渐隐内晕带（`mode = 1`，`across = 0` 贴紧国界外缘、`across = 1` 向疆域内侧二次曲线渐隐）。
         public mutating func innerGradientRibbon(_ points: [Float], width: Float, side: Float, _ color: RGB, edgeAlpha: Float) {
-            let count = points.count / 2
-            guard count >= 2, width > 0, side != 0 else { return }
-            var pts = [SIMD2<Float>]()
-            pts.reserveCapacity(count)
-            for i in 0..<count {
-                let p = SIMD2(points[i * 2], points[i * 2 + 1])
-                if let last = pts.last, hypot(p.x - last.x, p.y - last.y) < 1e-4 { continue }
-                pts.append(p)
-            }
-            let m = pts.count
-            guard m >= 2 else { return }
-            let closed = m >= 3 && hypot(pts[0].x - pts[m - 1].x, pts[0].y - pts[m - 1].y) < 1e-3
-            let segCount = m - 1
-            let sgn: Float = side >= 0 ? 1 : -1
-            var normals = [SIMD2<Float>](repeating: .zero, count: segCount)
-            for i in 0..<segCount {
-                let d = pts[i + 1] - pts[i]
-                let len = max(1e-5, (d.x * d.x + d.y * d.y).squareRoot())
-                normals[i] = SIMD2(-d.y / len * sgn, d.x / len * sgn)
-            }
-            var miters = [SIMD2<Float>](repeating: .zero, count: m)
-            for i in 0..<m {
-                let nPrev: SIMD2<Float>
-                let nNext: SIMD2<Float>
-                if i == 0 {
-                    nPrev = closed ? normals[segCount - 1] : normals[0]
-                    nNext = normals[0]
-                } else if i == m - 1 {
-                    nPrev = normals[segCount - 1]
-                    nNext = closed ? normals[0] : normals[segCount - 1]
-                } else {
-                    nPrev = normals[i - 1]
-                    nNext = normals[i]
-                }
-                let sum = nPrev + nNext
-                let sLen = (sum.x * sum.x + sum.y * sum.y).squareRoot()
-                if sLen < 1e-4 {
-                    miters[i] = nNext * width
-                } else {
-                    let u = sum / sLen
-                    let dot = max(0.45, abs(u.x * nNext.x + u.y * nNext.y))
-                    let scale = min(1.45, 1.0 / dot) * width
-                    miters[i] = u * scale
-                }
-            }
-            if vertices.isEmpty { vertices.reserveCapacity(segCount * 48) }
-            for i in 0..<segCount {
+            guard side.isFinite, side != 0, edgeAlpha.isFinite, let (pts, offsets) = Self.strip(points, radius: width) else { return }
+            if vertices.isEmpty { vertices.reserveCapacity((pts.count - 1) * 48) }
+            let sign: Float = side > 0 ? 1 : -1
+            for i in 0..<(pts.count - 1) {
                 let p0 = pts[i], p1 = pts[i + 1]
-                let q0 = p0 + miters[i], q1 = p1 + miters[i + 1]
+                let q0 = p0 + offsets[i] * sign, q1 = p1 + offsets[i + 1] * sign
                 vertex(p0.x, p0.y, 0, 1, color, edgeAlpha)
                 vertex(q0.x, q0.y, 1, 1, color, edgeAlpha)
                 vertex(p1.x, p1.y, 0, 1, color, edgeAlpha)
@@ -949,6 +897,7 @@ public enum MapLayers {
                 vertex(q1.x, q1.y, 1, 1, color, edgeAlpha)
             }
         }
+
     }
 
     /// v37.0.0 Stage C1：纯地形静态海岸线解析 SDF 缓冲（全对局仅建一次，领土易手/选中列国 0 成本永不重建）。
@@ -974,7 +923,6 @@ public enum MapLayers {
     public static func sdfFrontierOutlines(_ map: WorldMap, wide: Set<Int> = []) -> BorderRibbonMesh {
         let lineColors = map.meta.nations.map { RGB(css: $0.line) ?? RGB(0.24, 0.20, 0.16) }
         let fillColors = map.meta.nations.map { RGB(css: $0.color) ?? RGB(0.55, 0.50, 0.45) }
-        let provs = map.meta.provinces
         let frontierInk = RGB(hex: 0x241B13)
         let frontierIvory = RGB(hex: 0xF7EFE0)
         var m = BorderRibbonMesh()
@@ -991,18 +939,6 @@ public enum MapLayers {
                        max(0, min(1, f.g * 0.48 + l.g * 0.52)),
                        max(0, min(1, f.b * 0.48 + l.b * 0.52)))
         }
-        func sideSign(_ line: [Float], toward provIndex: Int) -> Float {
-            guard provs.indices.contains(provIndex), line.count >= 4 else { return 0 }
-            let px = provs[provIndex].x, py = provs[provIndex].y
-            let mid = (line.count / 4) * 2
-            let i0 = max(0, min(line.count - 4, mid))
-            let x1 = line[i0], y1 = line[i0 + 1], x2 = line[i0 + 2], y2 = line[i0 + 3]
-            let dx = x2 - x1, dy = y2 - y1
-            let mx = (x1 + x2) * 0.5, my = (y1 + y2) * 0.5
-            let dot = (-dy) * (px - mx) + dx * (py - my)
-            return dot >= 0 ? 1 : -1
-        }
-
         for pair in allPairs {
             let oa = owner(map, pair.a), ob = owner(map, pair.b)
             guard oa != ob else { continue }
@@ -1020,8 +956,7 @@ public enum MapLayers {
                 let wRim = isLandBorder ? lineWidth * 1.45 : (isInternalLake ? lineWidth * 0.55 : lineWidth * 1.15)
                 let alphaRim: Float = isLandBorder ? 0.32 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
-                    let sgn = sideSign(line, toward: pair.a)
-                    if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim) }
+                    m.innerGradientRibbon(line, width: wRim, side: 1, rc, edgeAlpha: alphaRim)
                 }
             }
             if let nb = ob, nb < lineColors.count {
@@ -1030,8 +965,7 @@ public enum MapLayers {
                 let wRim = isLandBorder ? lineWidth * 1.45 : (isInternalLake ? lineWidth * 0.55 : lineWidth * 1.15)
                 let alphaRim: Float = isLandBorder ? 0.32 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
-                    let sgn = sideSign(line, toward: pair.b)
-                    if sgn != 0 { m.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim) }
+                    m.innerGradientRibbon(line, width: wRim, side: -1, rc, edgeAlpha: alphaRim)
                 }
             }
         }
@@ -1064,6 +998,8 @@ public enum MapLayers {
     /// v38.0.2 增量局部国界缓存：按省界对缓存顶点片段并建 `province -> [pairIndices]` 倒排索引。
     /// 交战期间 1–48 个州易主时仅重算与脏州相邻的少量边界段（通常 6–60 对），不再每次扫描全图 1,500–4,000 对省界！
     public final class IncrementalFrontierCache: @unchecked Sendable {
+        // 领土易主和手选边界可同时在不同后台队列提交，同一份增量缓存串行写入。
+        private let updateLock = NSLock()
         private let pairs: [(a: Int, b: Int, lines: [[Float]])]
         private let pairsByProvince: [[Int]]
         private let pairsByLake: [Int: [Int]]
@@ -1118,7 +1054,6 @@ public enum MapLayers {
                 emphSegments[idx] = []
                 return
             }
-            let provs = map.meta.provinces
             let frontierInk = RGB(hex: 0x241B13)
             let frontierIvory = RGB(hex: 0xF7EFE0)
             let isLandBorder = oa != nil && ob != nil
@@ -1132,19 +1067,6 @@ public enum MapLayers {
                            max(0, min(1, f.g * 0.48 + l.g * 0.52)),
                            max(0, min(1, f.b * 0.48 + l.b * 0.52)))
             }
-            @inline(__always)
-            func sideSign(_ line: [Float], toward provIndex: Int) -> Float {
-                guard provs.indices.contains(provIndex), line.count >= 4 else { return 0 }
-                let px = provs[provIndex].x, py = provs[provIndex].y
-                let mid = (line.count / 4) * 2
-                let i0 = max(0, min(line.count - 4, mid))
-                let x1 = line[i0], y1 = line[i0 + 1], x2 = line[i0 + 2], y2 = line[i0 + 3]
-                let dx = x2 - x1, dy = y2 - y1
-                let mx = (x1 + x2) * 0.5, my = (y1 + y2) * 0.5
-                let dot = (-dy) * (px - mx) + dx * (py - my)
-                return dot >= 0 ? 1 : -1
-            }
-
             var rib = BorderRibbonMesh()
             var emp = BorderRibbonMesh()
             let halo = RGB(0.99, 0.94, 0.72)
@@ -1154,8 +1076,7 @@ public enum MapLayers {
                 let wRim = isLandBorder ? MapLayers.lineWidth * 1.45 : (isInternalLake ? MapLayers.lineWidth * 0.55 : MapLayers.lineWidth * 1.15)
                 let alphaRim: Float = isLandBorder ? 0.32 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
-                    let sgn = sideSign(line, toward: pair.a)
-                    if sgn != 0 { rib.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim) }
+                    rib.innerGradientRibbon(line, width: wRim, side: 1, rc, edgeAlpha: alphaRim)
                 }
                 if wide.contains(na) && !isInternalLake {
                     let col = lineColors[na]
@@ -1169,8 +1090,7 @@ public enum MapLayers {
                 let wRim = isLandBorder ? MapLayers.lineWidth * 1.45 : (isInternalLake ? MapLayers.lineWidth * 0.55 : MapLayers.lineWidth * 1.15)
                 let alphaRim: Float = isLandBorder ? 0.32 : (isInternalLake ? 0.10 : 0.24)
                 for line in pair.lines {
-                    let sgn = sideSign(line, toward: pair.b)
-                    if sgn != 0 { rib.innerGradientRibbon(line, width: wRim, side: sgn, rc, edgeAlpha: alphaRim) }
+                    rib.innerGradientRibbon(line, width: wRim, side: -1, rc, edgeAlpha: alphaRim)
                 }
                 if wide.contains(nb) && !isInternalLake {
                     let col = lineColors[nb]
@@ -1198,6 +1118,8 @@ public enum MapLayers {
 
         /// 按变更州增量修补受影响边界段并拼出紧凑顶点流（变更州为空且色板未变时直接复用）。
         public func update(map: WorldMap, changedProvinces: [Int]?, wide nextWide: Set<Int>) -> [Float] {
+            updateLock.lock()
+            defer { updateLock.unlock() }
             let lineColors = map.meta.nations.map { RGB(css: $0.line) ?? RGB(0.24, 0.20, 0.16) }
             let fillColors = map.meta.nations.map { RGB(css: $0.color) ?? RGB(0.55, 0.50, 0.45) }
             let nextLineKey = map.meta.nations.map { "\($0.line)|\($0.color)" }
@@ -1217,8 +1139,12 @@ public enum MapLayers {
                     buildPair(idx, map: map, lineColors: lineColors, fillColors: fillColors, wide: nextWide, internalLakes: nextInternalLakes)
                 }
                 initialized = true
-            } else if let dirty = changedProvinces, !dirty.isEmpty {
+            } else if let dirty = changedProvinces, !dirty.isEmpty || owners != nextOwners {
                 var touched = Set<Int>()
+                // 可见画面已丢弃的较早计算仍可能写过此缓存，核对实际持有者再做增量。
+                for p in owners.indices where owners[p] != nextOwners[p] {
+                    for pidx in pairsByProvince[p] { touched.insert(pidx) }
+                }
                 touched.reserveCapacity(dirty.count * 6)
                 for p in dirty where p >= 0 && p < pairsByProvince.count {
                     for pidx in pairsByProvince[p] { touched.insert(pidx) }
@@ -1297,7 +1223,7 @@ public enum MapLayers {
     }
 
     /// Every boundary between two provinces (or a province and open sea `−1`, or an enclosed inland lake `<= −2`),
-    /// joined and smoothed once with the original's curve, by the pair it separates. Cached purely per geometry.
+    /// Each path runs with side a at its positive normal. Cell fill, selection and the line share the same edges.
     public static func boundaries(_ map: WorldMap) -> [(a: Int, b: Int, lines: [[Float]])] {
         let key = GeometryKey(map, includeProvinces: true)
         boundaryLock.lock()
@@ -1365,19 +1291,20 @@ public enum MapLayers {
             guard a != b, a >= 0 || b >= 0 else { continue }
             let lo = min(a, b), hi = max(a, b)
             let packed = (Int64(Int32(lo)) << 32) | Int64(UInt32(bitPattern: Int32(hi)))
-            groups[packed, default: []].append(.init(edge.x1, edge.y1, edge.x2, edge.y2))
+            groups[packed, default: []].append(BorderCurve.facing(edge, firstIsA: a == lo, map: map))
         }
         let value = groups.keys.sorted().map { k -> (a: Int, b: Int, lines: [[Float]]) in
-            (Int(Int32(truncatingIfNeeded: k >> 32)), Int(Int32(truncatingIfNeeded: k & 0xFFFF_FFFF)), BorderCurve.smooth(BorderCurve.chain(groups[k] ?? [])))
+            (Int(Int32(truncatingIfNeeded: k >> 32)), Int(Int32(truncatingIfNeeded: k & 0xFFFF_FFFF)), BorderCurve.anchored(groups[k] ?? []))
         }
         boundaryLock.lock(); boundaryCache = (key, value); boundaryLock.unlock()
         return value
     }
     /// 保留一份写时复制快照。同一世界可直接复用数组存储，重载或编辑后逐值核对。
     /// 省份易主不改变几何。换图即使格数相同，边的坐标或任意一格海拔不同也会失效。
-    private struct GeometryKey: Equatable {
+    fileprivate struct GeometryKey: Equatable, Sendable {
         let width: Float, height: Float
         let edges: [WorldMap.Edge]
+        let sites: [Float]
         let elevation: [Int16]
         let province: [Int32]
         let provinceCount: Int
@@ -1385,6 +1312,7 @@ public enum MapLayers {
             width = map.width
             height = map.height
             edges = map.edges
+            sites = map.sites
             elevation = map.elevation
             province = includeProvinces ? map.province : []
             provinceCount = includeProvinces ? map.meta.provinces.count : 0
@@ -1435,13 +1363,13 @@ public enum MapLayers {
             let landCell = la ? a : b
             let isIslet = landComp[landCell] >= 0 && compSizes[landComp[landCell]] <= 14
             if isIslet {
-                isletCoastSegs.append(.init(e.x1, e.y1, e.x2, e.y2))
+                isletCoastSegs.append(BorderCurve.facing(e, firstIsA: la, map: map))
             } else {
-                mainCoastSegs.append(.init(e.x1, e.y1, e.x2, e.y2))
+                mainCoastSegs.append(BorderCurve.facing(e, firstIsA: la, map: map))
             }
         }
-        let value = (main: BorderCurve.smooth(BorderCurve.chain(mainCoastSegs)),
-                     islets: BorderCurve.smooth(BorderCurve.chain(isletCoastSegs)))
+        let value = (main: BorderCurve.anchored(mainCoastSegs),
+                     islets: BorderCurve.anchored(isletCoastSegs))
         boundaryLock.lock(); coastCache = (key, value); boundaryLock.unlock()
         return value
     }
@@ -1452,6 +1380,10 @@ public enum MapLayers {
     /// v16.3.0：新增预建 `rivers` 与 `scrollFrame`，并将 10 项重型矢量图层改为全核并发构建（耗时直降 65%+）。
     public struct Prepared: Sendable {
         public let key: String
+        fileprivate let geometry: GeometryKey
+        public func matches(_ map: WorldMap) -> Bool {
+            key == MapLayers.key(map) && geometry == GeometryKey(map, includeProvinces: true)
+        }
         public let provinceLines: [Float], relief: [Float], outlines: [Float], icons: [Float]
         public let sdfCoasts: [Float], sdfFrontiers: [Float]
         public let ornaments: [Float], fine: [Float], sea: [UInt8]
@@ -1494,7 +1426,7 @@ public enum MapLayers {
             if cancelFlag?.isCancelled == true { return }
             switch idx {
             case 0:
-                let v = provinceLines(map).vertices
+                let v = sdfProvinceLines(map).vertices
                 lock.lock(); pLines = v; lock.unlock()
             case 1:
                 let v = relief(map).vertices
@@ -1529,9 +1461,9 @@ public enum MapLayers {
             }
         }
         try cancelFlag?.throwIfCancelled()
-        return Prepared(key: k, provinceLines: pLines, relief: rel, outlines: [], icons: ico, sdfCoasts: coastsSdf, sdfFrontiers: frontiersSdf, ornaments: orn, fine: fin, sea: seaMask, reveal: rev, rivers: riv, scrollFrame: frame)
+        return Prepared(key: k, geometry: GeometryKey(map, includeProvinces: true), provinceLines: pLines, relief: rel, outlines: [], icons: ico, sdfCoasts: coastsSdf, sdfFrontiers: frontiersSdf, ornaments: orn, fine: fin, sea: seaMask, reveal: rev, rivers: riv, scrollFrame: frame)
         #else
-        let pLines = provinceLines(map).vertices; try cancelFlag?.throwIfCancelled()
+        let pLines = sdfProvinceLines(map).vertices; try cancelFlag?.throwIfCancelled()
         let rel = relief(map).vertices; try cancelFlag?.throwIfCancelled()
         let ico = cityIcons(map).vertices; try cancelFlag?.throwIfCancelled()
         let coastsSdf = sdfCoastOutlines(map).vertices; try cancelFlag?.throwIfCancelled()
@@ -1543,7 +1475,7 @@ public enum MapLayers {
         let riv = map.rivers.isEmpty ? [] : stylizedRiverMesh(from: map.rivers); try cancelFlag?.throwIfCancelled()
         let frame = scrollFrame(width: map.width, height: map.height).vertices
         return Prepared(
-            key: k,
+            key: k, geometry: GeometryKey(map, includeProvinces: true),
             provinceLines: pLines,
             relief: rel,
             outlines: [],
@@ -1560,9 +1492,17 @@ public enum MapLayers {
         #endif
     }
 
-    /// Province borders inside the land: every edge between two land provinces, joined and smoothed
-    /// with the state lines' curve, in a thin translucent ink — clear at every zoom, as the original's
-    /// are, and never the cells' stair steps.
+    /// 省界按固定行政区划铺设，国界在其上独立变动，避免易主后留下空缺。
+    public static func sdfProvinceLines(_ map: WorldMap) -> BorderRibbonMesh {
+        var mesh = BorderRibbonMesh()
+        for pair in boundaries(map) where pair.a >= 0 && pair.b >= 0 {
+            for line in pair.lines {
+                mesh.strokePolyline(line, width: lineWidth * 0.22, provinceInk, alpha: 0.18)
+            }
+        }
+        return mesh
+    }
+
     public static let provinceInk = RGB(hex: 0x4A4036)
     public static func provinceLines(_ map: WorldMap) -> ColoredMesh {
         var m = ColoredMesh()
@@ -1838,6 +1778,54 @@ public enum MapLayers {
 /// BorderCalculationHelper.SmoothBorderLines, as recovered in the web's coast-curve.ts).
 public enum BorderCurve {
     public struct Segment: Sendable { let x1, y1, x2, y2: Float; init(_ a: Float, _ b: Float, _ c: Float, _ d: Float) { x1 = a; y1 = b; x2 = c; y2 = d } }
+    /// 沿格网原边定向。正法线朝向第一侧，不能用整州的中心猜测凹岸或湖心岛在哪一侧。
+    static func facing(_ edge: WorldMap.Edge, firstIsA: Bool, map: WorldMap) -> Segment {
+        let first = Int(firstIsA ? edge.a : edge.b)
+        let second = Int(firstIsA ? edge.b : edge.a)
+        let mid = SIMD2((edge.x1 + edge.x2) * 0.5, (edge.y1 + edge.y2) * 0.5)
+        func site(_ i: Int) -> SIMD2<Float> {
+            guard i >= 0, i < map.cellCount else { return mid }
+            return SIMD2(map.sites[2 * i], map.sites[2 * i + 1])
+        }
+        let toward = site(first) - site(second)
+        let sign = (edge.x2 - edge.x1) * toward.y - (edge.y2 - edge.y1) * toward.x
+        return sign >= 0 ? .init(edge.x1, edge.y1, edge.x2, edge.y2) : .init(edge.x2, edge.y2, edge.x1, edge.y1)
+    }
+
+    /// 原生填色和点击使用格网原边。这里只连接同向且唯一相邻的段，三岔点停笔，闭环不跨洞。
+    static func anchored(_ segments: [Segment]) -> [[Float]] {
+        typealias Point = SIMD2<Float>
+        var starts = [Point: Int]()
+        var ends = [Point: Int]()
+        var used = [Bool](repeating: false, count: segments.count)
+        for (i, s) in segments.enumerated() {
+            let a = Point(s.x1, s.y1), b = Point(s.x2, s.y2)
+            guard a.x.isFinite, a.y.isFinite, b.x.isFinite, b.y.isFinite, a != b else { used[i] = true; continue }
+            starts[a] = starts[a] == nil ? i : -1
+            ends[b] = ends[b] == nil ? i : -1
+        }
+        func next(_ p: Point) -> Int? {
+            guard let i = starts[p], i >= 0, let j = ends[p], j >= 0 else { return nil }
+            return i
+        }
+        var lines = [[Float]]()
+        func walk(_ start: Int) {
+            var line = [segments[start].x1, segments[start].y1]
+            var i = start
+            while !used[i] {
+                used[i] = true
+                let s = segments[i]
+                line.append(s.x2); line.append(s.y2)
+                guard let j = next(Point(s.x2, s.y2)) else { break }
+                i = j
+            }
+            lines.append(line)
+        }
+        for (i, s) in segments.enumerated() where !used[i] && next(Point(s.x1, s.y1)) == nil { walk(i) }
+        for i in segments.indices where !used[i] { walk(i) }
+        return lines
+    }
+
     static func basis(_ t: Float) -> (Float, Float, Float, Float) {
         let t2 = t * t, t3 = t2 * t
         return ((1 - t * 3 + t2 * 3 - t3) / 6, (4 - t2 * 6 + t3 * 3) / 6, (t * 3 + 1 + t2 * 3 - t3 * 3) / 6, t3 / 6)

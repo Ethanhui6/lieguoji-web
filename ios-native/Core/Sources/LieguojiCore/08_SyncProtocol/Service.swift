@@ -901,6 +901,9 @@ public final class EngineService {
         case "setProvinceFaith": return command(engine?.setProvinceFaith(int("province"), religion: str("religion")))
         case "setProvinceGrain": return command(engine?.setProvinceGrain(int("province"), grain: Double(int("grain"))))
         case "setReform": return command(engine?.setReform(int("n"), reform: str("reform"), on: int("on") == 1))
+        case "addArmyAt":
+            guard let x = dbl("x"), let y = dbl("y") else { return Reply(ok: false, reason: "缺少放兵位置。") }
+            return command(engine?.addArmy(int("n"), province: int("province"), count: optInt("count") ?? 1, at: SIMD2(x, y)))
         case "addArmy": return command(engine?.addArmy(int("n"), province: int("province"), count: optInt("count") ?? 1))
         case "editArmy": return command(engine?.editArmy(str("armyId"), troops: optInt("troops"), unit: optStr("unit"), morale: dbl("morale")))
         case "armyManual": return command(engine?.setArmyManual(str("armyId"), manual: bool("manual")))

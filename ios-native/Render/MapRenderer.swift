@@ -2674,12 +2674,14 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
                 if scratchClusterScratch.count > 1 {
                     scratchClusterScratch.sort { sprites[$0].key < sprites[$1].key }
+                    // Keep one marker at the actual coordinate. Other members can fan out.
+                    let anchor = scratchClusterScratch.first
                     // 固定 8 内槽 + 12 外槽：单位槽位由稳定 key 哈希决定，相邻单位启停不会重排整圈角度！
                     let innerSlots = 8
                     let outerSlots = 12
                     var usedInner = UInt16(0)
                     var usedOuter = UInt32(0)
-                    for i in scratchClusterScratch {
+                    for i in scratchClusterScratch where i != anchor {
                         let key = sprites[i].key
                         let h = Int(stableSeed(for: key) * 997.0)
                         var placed = false
@@ -2710,9 +2712,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                             scratchTargetSpread[key] = SIMD2(cos(angle) * 1.05, sin(angle) * 1.05)
                         }
                     }
-                } else if let only = scratchClusterScratch.first, !sprites[only].fighting {
-                    // 单支陆军驻城时向东南微让 0.24 图标位，让城池徽章完整露出、军队与城名和谐共处
-                    scratchTargetSpread[sprites[only].key] = SIMD2(0.24, 0.18)
                 }
             }
         }
@@ -2735,7 +2734,6 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         for (idx, a) in sprites.enumerated() {
             let isGhost = ghosts.contains(a.key)
             let fade: Float = isGhost ? -2 - Float(min(0.85, max(0, (deathDelays[String(a.key.dropFirst())] ?? 0) / max(0.05, legLength)))) : fresh.contains(a.key) ? -1 : a.fighting ? 2 : a.retreating ? 0.55 : a.army <= -100_000 ? 0.99 : 1
-            let o = nextSpread[a.key] ?? .zero
             let c = a.selected ? RGB(1, 0.93, 0.55) : nationColors.indices.contains(a.nation) ? nationColors[a.nation] : RGB(1, 1, 1)
             let role = UnitArt.role(a.unit)
             let at = evaluatedPos[idx]
@@ -2747,6 +2745,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 guard group.lead == idx else { continue }
                 represented = group.count
             }
+            let o: SIMD2<Float> = represented > 1 ? .zero : (nextSpread[a.key] ?? .zero)
             let vel = evaluatedVel[idx]
             let speed = (vel.x * vel.x + vel.y * vel.y).squareRoot()
             var dir = smoothHeading[a.key] ?? SIMD2(1, 0)

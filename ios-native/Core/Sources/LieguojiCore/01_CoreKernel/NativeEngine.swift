@@ -22,6 +22,8 @@ public final class NativeEngine {
     }
     /// v13.0.0：直接持有的二进制行军图（避免 LGC2 编解码再绕道 48 MB Base64 JSON）。
     var travelGraph: TravelGraph?
+    /// Built on the first manual deployment. Travel indices differ from the visible map's cell IDs.
+    var deploymentCells: [[Int32]]?
     /// v38.7.5：进程内直传的已解码地图对象（跳过 `adopt` 阶段 8–24MB JSON/Base64 往返）。
     public var directMap: WorldMap?
     /// v38.8.0：复用单实例 `JSONEncoder`，消除每帧 `state()` 重复构造编码器开销。
@@ -290,6 +292,7 @@ public final class NativeEngine {
             graph = try TravelGraph(data: bytes)
             self.travelGraph = graph
         }
+        deploymentCells = nil
         Armies.bridge = ForceBridge(graph: graph)
         Armies.homeCells = [:]; for (k, v) in statics.homeCells.objectEntries { Armies.homeCells[k] = v.asInt }
         CombatReader.borders = statics.borders.asArray.map { $0.asArray.map(\.asInt) }

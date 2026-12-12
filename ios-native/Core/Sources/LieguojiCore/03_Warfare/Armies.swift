@@ -203,7 +203,7 @@ public enum Armies {
         return max(500, Int((Double(base) * mult / 100.0).rounded() * 100.0))
     }
     @discardableResult
-    public static func create(_ r: JS, nation: String, home: String, kind: String, preProv: JS? = nil, preStrength: Int? = nil, preCityName: String? = nil) -> Int {
+    public static func create(_ r: JS, nation: String, home: String, kind: String, preProv: JS? = nil, preStrength: Int? = nil, preCityName: String? = nil, deployment: (point: TravelPoint, id: Int)? = nil) -> Int {
         let t = r.tactics
         var id: String
         repeat { id = "force-\(t.nextArmyId.asInt)"; t.nextArmyId = JS(t.nextArmyId.asNumber + 1) } while t.forces.has(id)
@@ -242,7 +242,7 @@ public enum Armies {
         r.units[id] = JS(unit.key)
         let force = JS.object(); force.homeId = JS(home); force.kind = JS(kind); force.fullStrength = JS(troops); t.forces[id] = force
         let travel = JS.object()
-        travel.version = JS(1); travel.armyId = JS(id); travel.origin = p.center.clone(); travel.nodes = .array([JS(cell)]); travel.leg = JS(0); travel.offset = JS(0); travel.crossed = JS(false); travel.status = JS("arrived")
+        travel.version = JS(1); travel.armyId = JS(id); travel.origin = deployment.map { ForceBridge.json($0.point) } ?? p.center.clone(); travel.nodes = .array([JS(deployment?.id ?? cell)]); travel.leg = JS(0); travel.offset = JS(0); travel.crossed = JS(false); travel.status = JS("arrived")
         r.armyPositions.records[id] = travel
         RunWindow.noteTravelRecordMutation()
         let tick = r.clock.tick.asInt, cavalry = stateTraits(r, nation).contains("CavalryTradition")

@@ -393,6 +393,7 @@ struct MapRadialQuickOverlay: View {
     @ObservedObject var controller: MapController
     let province: Int
     let anchor: CGPoint
+    let world: SIMD2<Double>
     let canvasSize: CGSize
     let onOpenQuickSheet: (Int) -> Void
     let onOpenProvince: (Int) -> Void
@@ -483,8 +484,8 @@ struct MapRadialQuickOverlay: View {
                     },
                     RadialWheelAction(id: "muster", title: "速募三军", detail: "在\(p.name)立即整编 3 支新军", glyph: .military, tint: Theme.seal) {
                         Task {
-                            let e = await model.addArmy(owner, province: province, count: 3)
-                            if e == nil { model.playMuster(nation: owner, province: province, count: 3) }
+                            let e = await model.addArmy(owner, province: province, count: 3, at: world)
+                            if e == nil { model.playMuster(nation: owner, province: province, count: 3, at: world) }
                             say(e ?? "已在\(p.name)集结 3 支新军")
                         }
                     },

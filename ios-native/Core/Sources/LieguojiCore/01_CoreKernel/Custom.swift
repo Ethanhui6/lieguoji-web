@@ -1517,14 +1517,53 @@ extension NativeEngine {
         return (true, "人物已修改。")
     }
 
+    /// Keep the exact point for display and movement. The nearest travel node *in this
+    /// province* supplies path connectivity. The display mesh and travel mesh differ.
+    private func deployment(_ point: SIMD2<Double>, in province: Int) -> (point: TravelPoint, id: Int)? {
+        let scale = run.scale.asNumber
+        guard let g = travelGraph, scale > 0, scale.isFinite,
+              point.x >= 0, point.y >= 0, point.x.isFinite, point.y.isFinite else { return nil }
+        let x = point.x * scale, y = point.y * scale
+        guard x <= 1000.001, y <= 1000.001 else { return nil }
+        if deploymentCells == nil {
+            var buckets = [[Int32]](repeating: [], count: run.world.provinces.length)
+            for i in g.provinces.indices {
+                let p = Int(g.provinces[i])
+                if buckets.indices.contains(p) { buckets[p].append(Int32(i)) }
+            }
+            deploymentCells = buckets
+        }
+        guard let cells = deploymentCells, cells.indices.contains(province) else { return nil }
+        var best = -1, distance = Double.infinity
+        for raw in cells[province] {
+            let i = Int(raw), c = g.centers[i], dx = c.x - x, dy = c.y - y
+            let d = dx * dx + dy * dy
+            if d < distance { best = i; distance = d }
+        }
+        guard best >= 0 else { return nil }
+        // A coastal display cell may meet an adjacent travel face. Reject unrelated
+        // coordinates (including stale map commands), never teleport to the capital.
+        var reach = 2.0
+        for j in g.linkStart[best]..<g.linkStart[best + 1] { reach = max(reach, g.linkDistance[j]) }
+        guard distance <= 4 * reach * reach else { return nil }
+        return (TravelPoint(x: x, y: y), Int(g.ids[best]))
+    }
+
     /// 添加军队: a new legion of the state raised in one of its provinces.
-    public func addArmy(_ index: Int, province: Int, count: Int = 1) -> (ok: Bool, reason: String) {
+    public func addArmy(_ index: Int, province: Int, count: Int = 1, at point: SIMD2<Double>? = nil) -> (ok: Bool, reason: String) {
         let r = run, nations = r.world.nations.asArray, provinces = r.world.provinces.asArray
         guard nations.indices.contains(index), provinces.indices.contains(province) else { return (false, "国家或州郡不存在。") }
         let id = nations[index].id.asString, p = provinces[province]
         guard p.controller.optionalString == id else { return (false, "只能在本国实控的州郡征兵。") }
         guard Armies.homeCells[p.id.asString] != nil else { return (false, "该州郡无法驻军。") }
-        for _ in 0..<min(30, max(1, count)) { Armies.create(r, nation: id, home: p.id.asString, kind: "emergency") }
+        let spawn = point.flatMap { deployment($0, in: province) }
+        guard point == nil || spawn != nil else { return (false, "此处无法驻军，请点选州郡内的陆地。") }
+        let home = p.id.asString
+        let strength = Armies.strength(r, home)
+        let city = r.world.cities.asArray.first { $0.provinceId.asString == home }?.name.asString ?? p.name.asString
+        for _ in 0..<min(30, max(1, count)) {
+            Armies.create(r, nation: id, home: home, kind: "emergency", preProv: p, preStrength: strength, preCityName: city, deployment: spawn)
+        }
         Daily.reconcileMilitaryClock(r)
         return (true, "\(p.name.asString)征募新军 \(min(30, max(1, count))) 支。")
     }

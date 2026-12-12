@@ -2553,7 +2553,15 @@ actor NativeHost {
     func setProvinceFaith(_ province: Int, religion: String) async -> (ok: Bool, reason: String, state: Data?) { await command("setProvinceFaith", ["province": province, "religion": religion]) }
     func setProvinceGrain(_ province: Int, grain: Int) async -> (ok: Bool, reason: String, state: Data?) { await command("setProvinceGrain", ["province": province, "grain": grain]) }
     func setReform(_ n: Int, reform: String, on: Bool) async -> (ok: Bool, reason: String, state: Data?) { await command("setReform", ["n": n, "reform": reform, "on": on ? 1 : 0]) }
-    func addArmy(_ n: Int, province: Int, count: Int = 1) async -> (ok: Bool, reason: String, state: Data?) { await command("addArmy", ["n": n, "province": province, "count": count]) }
+    func addArmy(_ n: Int, province: Int, count: Int = 1, at point: SIMD2<Double>? = nil) async -> (ok: Bool, reason: String, state: Data?) {
+        guard let point else { return await command("addArmy", ["n": n, "province": province, "count": count]) }
+        // A legacy server would silently ignore x/y on addArmy, placing the army elsewhere.
+        let result = await command("addArmyAt", ["n": n, "province": province, "count": count, "x": point.x, "y": point.y])
+        if !result.ok && result.reason.contains("addArmyAt") {
+            return (false, "云端暂不支持定点布兵，请切回本地推演。", nil)
+        }
+        return result
+    }
     func editArmy(_ armyId: String, troops: Int?, unit: String?, morale: Double?) async -> (ok: Bool, reason: String, state: Data?) {
         await command("editArmy", ["armyId": armyId, "troops": Self.opt(troops), "unit": Self.opt(unit), "morale": Self.opt(morale)])
     }

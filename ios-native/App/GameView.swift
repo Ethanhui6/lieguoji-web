@@ -11,11 +11,11 @@ enum Panel: Identifiable, Equatable {
         default: return false
         }
     }
-    case editor, quick(Int), province(Int), army(Int), fleet(Int), nation(Int), people(Int), nationWars(Int), nationTalks(Int), nations, military, diplomacy, chronicle, menu, statistics, edicts
+    case editor, quick(Int, SIMD2<Double>), province(Int), army(Int), fleet(Int), nation(Int), people(Int), nationWars(Int), nationTalks(Int), nations, military, diplomacy, chronicle, menu, statistics, edicts
     var id: String {
         switch self {
         case .editor: return "editor"
-        case .quick(let p): return "q\(p)"
+        case .quick(let p, _): return "q\(p)"
         case .province(let p): return "p\(p)"
         case .army(let a): return "a\(a)"
         case .fleet(let f): return "f\(f)"
@@ -123,7 +123,7 @@ struct GameView: View {
     /// 横屏 on a phone: its own layout (a rail down the left, pages beside the map).
     private var landscape: Bool { verticalClass == .compact }
     @State private var ripple: CGPoint?
-    @State private var radialWheel: (province: Int, point: CGPoint)?
+    @State private var radialWheel: (province: Int, point: CGPoint, world: SIMD2<Double>)?
     @AppStorage("quick.radialFirst") private var radialWheelFirst: Bool = true
     /// 入场: the controls settle in a moment after the map is whole.
     @State private var entered = false
@@ -533,7 +533,7 @@ private struct GameRootStage: View {
     @Binding var rtsDefend: Bool
     @Binding var legendMenu: PressMenu?
     let ripple: CGPoint?
-    @Binding var radialWheel: (province: Int, point: CGPoint)?
+    @Binding var radialWheel: (province: Int, point: CGPoint, world: SIMD2<Double>)?
     @Binding var toast: String?
     let toastSerial: Int
     let tabMarker: Namespace.ID
@@ -611,8 +611,9 @@ private struct GameRootStage: View {
                     controller: controller,
                     province: rw.province,
                     anchor: rw.point,
+                    world: rw.world,
                     canvasSize: size,
-                    onOpenQuickSheet: { p in show(.quick(p)) },
+                    onOpenQuickSheet: { p in show(.quick(p, rw.world)) },
                     onOpenProvince: { p in show(.province(p)) },
                     onOpenNation: { n in show(.nation(n)) },
                     say: actions.say,
@@ -1207,10 +1208,11 @@ private struct GameEntityPanelRouter: View {
 
     var body: some View {
         switch panel {
-        case .quick(let p):
+        case .quick(let p, let world):
             ProvinceQuickSheet(
                 model: model,
                 province: p,
+                world: world,
                 openProvince: { actions.open(.province(p)) },
                 openNation: { n in actions.open(.nation(n)) },
                 openArmy: { a in actions.open(.army(a)) },
@@ -1378,7 +1380,7 @@ private struct GameLifecycleModifier: ViewModifier {
     @Binding var sheetDetent: PresentationDetent
     @Binding var pausedByPanel: Bool
     @Binding var ripple: CGPoint?
-    @Binding var radialWheel: (province: Int, point: CGPoint)?
+    @Binding var radialWheel: (province: Int, point: CGPoint, world: SIMD2<Double>)?
     let radialWheelFirst: Bool
     @Binding var marchRetreat: Bool
     @Binding var rtsDefend: Bool
@@ -1475,31 +1477,31 @@ private struct GameLifecycleModifier: ViewModifier {
                 model.refreshArmies()
             }
         }
-        controller.onLongPress = { province, point in
+        controller.onLongPress = { province, point, world in
             rippleTask?.cancel()
             let useRadial = (UserDefaults.standard.object(forKey: "quick.radialFirst") as? Bool) ?? radialWheelFirst
             if useRadial {
                 // v39.2.6：零额外延迟即时绽放，手指按住不松即可立刻向四周拖动扫选。
                 ripple = nil
-                radialWheel = (province, point)
+                radialWheel = (province, point, world)
             } else {
                 ripple = point
                 rippleTask = Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 160_000_000)
                     guard !Task.isCancelled else { return }
                     ripple = nil
-                    show(.quick(province))
+                    show(.quick(province, world))
                 }
             }
         }
-        controller.onPaint = { province in
+        controller.onPaint = { province, world in
             if let brush = controller.brushAction { brush(province); return }
             guard let n = controller.paintNation, model.state?.owners.indices.contains(province) == true else { return }
             if controller.placingArmy {
                 let count = controller.placeCount
                 Task {
-                    if let error = await model.addArmy(n, province: province, count: count) { say(error); GameFeel.shared.notify(.error) }
-                    else { GameFeel.shared.tap(); model.playMuster(nation: n, province: province, count: count) }
+                    if let error = await model.addArmy(n, province: province, count: count, at: world) { say(error); GameFeel.shared.notify(.error) }
+                    else { GameFeel.shared.tap(); model.playMuster(nation: n, province: province, count: count, at: world) }
                 }
                 return
             }

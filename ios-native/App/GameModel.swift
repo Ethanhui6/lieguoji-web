@@ -3704,8 +3704,12 @@ import LieguojiCore
     }
 
     /// 放置军队的动效: a burst of the state's colour where they land and how many rose there.
-    func playMuster(nation n: Int, province p: Int, count: Int) {
-        guard let map, let at = map.meta.cities.first(where: { $0.province == p }) else { return }
+    func playMuster(nation n: Int, province p: Int, count: Int, at point: SIMD2<Double>? = nil) {
+        guard let map else { return }
+        let at: SIMD2<Float>
+        if let point { at = SIMD2(Float(point.x), Float(point.y)) }
+        else if let city = map.meta.cities.first(where: { $0.province == p }) { at = SIMD2(city.x, city.y) }
+        else { return }
         let c = n >= 0 && n < map.meta.nations.count ? (RGB(css: map.meta.nations[n].color) ?? RGB(0.6, 0.6, 0.6)) : RGB(0.6, 0.6, 0.6)
         let cul = n >= 0 && n < map.meta.nations.count ? map.meta.nations[n].culture : ""
         var e = controller.effects
@@ -4336,9 +4340,8 @@ import LieguojiCore
                 sprites.append(MapRenderer.ArmySprite(army: -300_000 - i, x: at.x, y: at.y, unit: "Merchant", nation: a, selected: false, key: stableKey))
             }
         }
-        // Icons never sit on one another: armies (and fleets) closer than an icon are eased apart, the
-        // later one moving, a few passes. Display only; an army in battle keeps its spot facing the foe.
-        Self.offset(&sprites)
+        // Land stacks are spread once by MapRenderer in screen space. Keep their world positions exact.
+        Self.offsetFleets(&sprites)
         // 兵力条与兵力字（预建国色查表，避免每步重复解析 200+ 次 CSS 十六进制字符串）。
         var counts = [String: String]()
         var ratios = [String: Float]()
@@ -4461,9 +4464,8 @@ import LieguojiCore
         default: return a.travel == "moving" ? "行" : nil
         }
     }
-    static func offset(_ sprites: inout [MapRenderer.ArmySprite]) {
-        // Always applied (an offset switched on only when crowded made icons hop as columns passed).
-        for i in sprites.indices where sprites[i].army > -100_000 {
+    static func offsetFleets(_ sprites: inout [MapRenderer.ArmySprite]) {
+        for i in sprites.indices where sprites[i].army < 0 && sprites[i].army > -100_000 {
             var h: UInt32 = 2166136261
             for u in sprites[i].key.utf8 { h = (h ^ UInt32(u)) &* 16777619 }
             let angle = Float(h % 360) * .pi / 180, r = Float(1.6 + Double(h >> 9 % 100) / 100 * 1.6)

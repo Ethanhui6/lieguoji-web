@@ -6,6 +6,7 @@ import LieguojiCore
 struct ProvinceQuickSheet: View {
     @ObservedObject var model: GameModel
     let province: Int
+    let world: SIMD2<Double>
     var openProvince: () -> Void = {}
     var openNation: (Int) -> Void = { _ in }
     var openArmy: (Int) -> Void = { _ in }
@@ -233,8 +234,8 @@ struct ProvinceQuickSheet: View {
                 FolioActionTile(title: "放下军队", glyph: .military, tint: Theme.seal) {
                     let n = armyNation >= 0 ? armyNation : owner, c = count
                     Task {
-                        let e = await model.addArmy(n, province: province, count: c)
-                        if e == nil { model.playMuster(nation: n, province: province, count: c) }
+                        let e = await model.addArmy(n, province: province, count: c, at: world)
+                        if e == nil { model.playMuster(nation: n, province: province, count: c, at: world) }
                         report(e, "\(c) 支军队已集结")
                     }
                 }

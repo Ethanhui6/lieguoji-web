@@ -235,7 +235,7 @@ import LieguojiCore
     var editorRevision = 0 { didSet { scheduleSync() } }
     /// The brush circle under the finger (map units), drawn while painting.
     var brushRadius: Double = 30
-    var onPaint: ((Int) -> Void)?
+    var onPaint: ((Int, SIMD2<Double>) -> Void)?
     /// 世界编辑的笔刷: its name on the banner and what it does to a province.
     @Published var brushName: String? { didSet { if oldValue != brushName { scheduleSync() } } }
     var brushAction: ((Int) -> Void)?
@@ -248,7 +248,7 @@ import LieguojiCore
         case began, changed, ended, cancelled
     }
     /// 长按地图: the province and the finger's place in the view.
-    var onLongPress: ((Int, CGPoint) -> Void)?
+    var onLongPress: ((Int, CGPoint, SIMD2<Double>) -> Void)?
     /// 长按不松手连续拖动轨迹回调。
     var onLongPressDrag: ((LongPressPhase, CGPoint) -> Void)?
     /// 地图点选: a page asked for a province (a new capital…): the prompt on the banner and what the tap does.
@@ -1803,7 +1803,7 @@ struct MapView: UIViewRepresentable {
                 let p = g.location(in: mtk), w = camera.toWorld(x: Double(p.x), y: Double(p.y), viewport: viewport)
                 if let cell = picker.cell(atX: Float(w.x), y: Float(w.y)), map.province.indices.contains(cell), map.province[cell] >= 0 {
                     let province = Int(map.province[cell])
-                    if province != lastPainted { lastPainted = province; selection.selectionChanged(); controller.onPaint?(province) }
+                    if province != lastPainted { lastPainted = province; selection.selectionChanged(); controller.onPaint?(province, SIMD2(w.x, w.y)) }
                 }
                 return
             }
@@ -1985,7 +1985,7 @@ struct MapView: UIViewRepresentable {
                 guard let cell = picker.cell(atX: Float(w.x), y: Float(w.y)), map.province.indices.contains(cell), map.province[cell] >= 0 else { return }
                 pressing = true
                 impact.impactOccurred(intensity: 0.85)
-                controller.onLongPress?(Int(map.province[cell]), p)
+                controller.onLongPress?(Int(map.province[cell]), p, SIMD2(w.x, w.y))
                 controller.onLongPressDrag?(.began, p)
             case .changed:
                 guard pressing, p.x.isFinite && p.y.isFinite else { return }
@@ -2039,7 +2039,7 @@ struct MapView: UIViewRepresentable {
             // Wave 2（v38.9.6）：小飞地（香港、澳门、新加坡、直布罗陀、马耳他等）与微小海岛触屏点选兜底：
             // 1) 若点击落入近岸水域（province == nil 且非无人之地），在 20pt 屏幕半径内吸附至最近实控州郡；
             // 2) 若在缩远视图点中大型邻国，但距袖珍飞地（全国 ≤ 2 州）州心不足 11pt，则优先命中该袖珍飞地。
-            if !tappedWasteland && !map.meta.provinces.isEmpty {
+            if !controller.placingArmy && !tappedWasteland && !map.meta.provinces.isEmpty {
                 if province == nil {
                     var bestP: Int? = nil
                     var bestDist = 20.0
@@ -2079,7 +2079,7 @@ struct MapView: UIViewRepresentable {
             if controller.paintNation != nil {
                 if let province {
                     impact.impactOccurred()
-                    controller.onPaint?(province)
+                    controller.onPaint?(province, SIMD2(w.x, w.y))
                     if controller.editorMap != nil { controller.onTerrainStrokeEnd?() }
                 }
                 return

@@ -318,7 +318,7 @@ extension GameModel {
         return await finish(native.setProvinceGrain(province, grain: clamped))
     }
     func setReform(_ n: Int, reform: String, on: Bool) async -> String? { await finish(native.setReform(n, reform: reform, on: on)) }
-    func addArmy(_ n: Int, province: Int, count: Int = 1) async -> String? { await finish(native.addArmy(n, province: province, count: count)) }
+    func addArmy(_ n: Int, province: Int, count: Int = 1, at point: SIMD2<Double>? = nil) async -> String? { await finish(native.addArmy(n, province: province, count: count, at: point)) }
     func editArmy(_ id: String, troops: Int?, unit: String?, morale: Double?) async -> String? { await finish(native.editArmy(id, troops: troops, unit: unit, morale: morale)) }
     /// One army order: whether it took, and the engine's message either way.
     func armyAction(_ action: String, armyId: String, text: String = "", flag: Bool = false) async -> (ok: Bool, message: String) {

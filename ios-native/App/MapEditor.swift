@@ -1224,7 +1224,7 @@ import LieguojiCore
     private var nationUndo: [EditorNationPatch] = []
     private var nationRedo: [EditorNationPatch] = []
     private var nationStart: (owners: [Int], seeds: [Int], selected: Int)?
-    private var savedPaint: ((Int) -> Void)?
+    private var savedPaint: ((Int, SIMD2<Double>) -> Void)?
 
     func releasePaint() {
         finishNationStroke()
@@ -1255,7 +1255,7 @@ import LieguojiCore
         selected = 0; nationTool = .paint; message = ""
         controller.paintNation = 0
         if savedPaint == nil { savedPaint = controller.onPaint }
-        controller.onPaint = { [weak self] p in self?.tap(p) }
+        controller.onPaint = { [weak self] p, _ in self?.tap(p) }
         applyLayout()
     }
 

@@ -151,6 +151,14 @@ final class IPASingleStream: NSObject, URLSessionDownloadDelegate, @unchecked Se
         self.progress = progress
     }
 
+    static func resumeRecord(_ url: URL) -> Data? {
+        guard let count = IPADownloadJournal.regularSize(url), count > 0, count <= 4_194_304,
+              let data = try? Data(contentsOf: url),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil),
+              let record = plist as? [String: Any], !record.isEmpty else { return nil }
+        return data
+    }
+
     func run(url: URL, cellular: Bool) async throws {
         try Task.checkCancellation()
         let config = URLSessionConfiguration.ephemeral
@@ -161,10 +169,7 @@ final class IPASingleStream: NSObject, URLSessionDownloadDelegate, @unchecked Se
         defer { session.invalidateAndCancel() }
         let task: URLSessionDownloadTask
         if resumed {
-            guard let count = IPADownloadJournal.regularSize(journal.credential), count > 0, count <= 4_194_304,
-                  let data = try? Data(contentsOf: journal.credential),
-                  (try? PropertyListSerialization.propertyList(from: data, format: nil)) != nil
-            else { throw IPATransferError.singleExpired }
+            guard let data = Self.resumeRecord(journal.credential) else { throw IPATransferError.singleExpired }
             task = session.downloadTask(withResumeData: data)
         } else {
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)

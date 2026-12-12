@@ -1289,7 +1289,7 @@ private final class TokenBox: @unchecked Sendable {
                 }.value
                 var status = restored ?? IPATransfer.Status(total: plan.size ?? 0, available: self.ipaStatus.available)
                 if self.pausingIPA || Task.isCancelled {
-                    status.message = restored == nil ? "已停止，尚无可保留的分片。" : "已暂停，点继续恢复下载。"
+                    if restored == nil { status.message = "已停止，尚无可保留的分片。" }
                 } else if let transfer = error as? IPATransferError {
                     status.message = transfer.localizedDescription
                     if transfer == .corrupt || transfer == .incompatible { status.ready = false }

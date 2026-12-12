@@ -94,18 +94,18 @@ struct StorageManagementView: View {
                 .font(Theme.label).frame(minHeight: 44).buttonStyle(.giltSubtle)
         } else if section == .maps && !busy && !inGame {
             ForEach(["60K", "120K"], id: \.self) { tier in
-                if !snapshot.entries.contains(where: { $0.id == "mesh:" + tier }) {
-                    Button {
-                        Task {
-                            _ = await hotPack.checkManifest()
-                            guard hotPack.errorMessage == nil else { return }
-                            hotPack.startHotUpdate(modules: ["hd-meshes"], tier: tier)
-                        }
-                    } label: {
-                        Text(hotPack.checking ? "正在检查资源…" : "下载 \(tier) 高清地图")
-                            .font(Theme.label).frame(maxWidth: .infinity, minHeight: 44)
-                    }.buttonStyle(.giltSubtle).disabled(hotPack.checking || removing)
-                }
+                let present = snapshot.entries.contains(where: { $0.id == "mesh:" + tier })
+                let label = present ? "检查并补齐 \(tier) 地图" : "下载 \(tier) 高清地图"
+                Button {
+                    Task {
+                        guard await hotPack.checkManifest(verifyingTier: tier),
+                              !Task.isCancelled, hotPack.errorMessage == nil else { return }
+                        hotPack.startHotUpdate(modules: ["hd-meshes"], tier: tier)
+                    }
+                } label: {
+                    Text(hotPack.checking ? "正在检查资源…" : label)
+                        .font(Theme.label).frame(maxWidth: .infinity, minHeight: 44)
+                }.buttonStyle(.giltSubtle).disabled(hotPack.checking || removing)
             }
         } else if section == .hot && hotPack.canRollbackHotUpdate && !inGame {
             Text("回退将恢复上一批资源和安装记录，撤回该批新增项。不会改动存档与工坊作品。")

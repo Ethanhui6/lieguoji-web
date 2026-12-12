@@ -85,6 +85,15 @@ enum ShotTour {
         model.tourTitle = "settings"
         await wait(0.8)
         await shoot("01b-settings")
+        let key = AppAppearanceMode.storageKey
+        let saved = UserDefaults.standard.string(forKey: key)
+        for style in [AppAppearanceMode.vellum, .atlas] {
+            UserDefaults.standard.set(style.rawValue, forKey: key)
+            await wait(0.85)
+            await shoot("01b-" + style.rawValue)
+        }
+        UserDefaults.standard.set(saved, forKey: key)
+        await wait(0.6)
         model.tourTitle = "new-world"
         await wait(0.8)
         await wait(1.2)
@@ -157,6 +166,12 @@ enum ShotTour {
         if scenarioStage >= 3 { return }
         await wait(3)
         await shoot("03-world")
+        let savedBase = model.controller.display.landscapeBase
+        model.controller.display.landscapeBase = true
+        await wait(0.85)
+        await shoot("03a-landscape-base")
+        model.controller.display.landscapeBase = savedBase
+        await wait(0.85)
         await checkWarRules(model)
         await checkColors(model)
         await checkNamePlacement(model)

@@ -59,12 +59,13 @@ enum IPATransfer {
                 status.total = target.total
                 status.committed = journal.index.completed
                 status.message = journal.index.paused ? "已暂停，点继续恢复下载。" : "上次下载中断，联网后点继续。"
-                if journal.index.singleStream, known.bytes == 0 {
-                    status.message = IPADownloadJournal.regularSize(journal.credential) != nil
-                        ? "单流已暂停，继续时尝试系统续传。"
-                        : "单流中断，节点未提供续传凭据。可保留或放弃下载。"
-                }
                 status.canResume = true
+                if journal.index.singleStream, known.bytes == 0 {
+                    status.canResume = IPASingleStream.resumeRecord(journal.credential) != nil
+                    status.message = status.canResume
+                        ? "单流已暂停，继续时尝试系统续传。"
+                        : "此节点未留下可用的续传记录。可保留文件，或点放弃下载后换节点重下。"
+                }
             } catch {
                 status.message = IPATransferError.incompatible.localizedDescription
             }

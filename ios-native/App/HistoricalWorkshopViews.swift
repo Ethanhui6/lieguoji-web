@@ -1793,7 +1793,7 @@ struct PlayerWorkshopBrowserView: View {
                     statusBanner = nil
                     Task {
                         do {
-                            let downloaded = try await platform.downloadWorkshopScenario(id: item.id)
+                            let downloaded = WorkshopArchive.normalized(try await platform.downloadWorkshopScenario(id: item.id))
                             let count = inputs?.grid.points.count
                             let inspection = await Task.detached(priority: .userInitiated) {
                                 WorkshopInspection(downloaded, meshCount: count)

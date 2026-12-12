@@ -35,7 +35,7 @@ on:
       - 'asset-pipeline/**'
       - '.github/workflows/ios-native-unsigned.yml'
 permissions:
-  contents: write
+  contents: read
 jobs:
   quality-gates:
     runs-on: ubuntu-latest
@@ -148,6 +148,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   archive:
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      build: ${{ steps.meta.outputs.build }}
+      ipa_name: ${{ steps.meta.outputs.ipa_name }}
+      artifact_name: ${{ steps.meta.outputs.artifact_name }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -187,6 +192,16 @@ jobs:
           Path('/tmp/lieguoji-map.metal').write_text(shader, encoding='utf-8')
           PY
           xcrun -sdk iphoneos metal -c /tmp/lieguoji-map.metal -o /tmp/lieguoji-map.air
+      - name: Test IPA recovery and resource transactions on Apple filesystems
+        working-directory: ios-native
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library App/IPAStore.swift Tests/IPAStoreProbe.swift -o /tmp/ipa-store
+          /tmp/ipa-store
+          swiftc -parse-as-library App/IPADownloadJournal.swift Tests/IPADownloadJournalProbe.swift -o /tmp/ipa-journal
+          /tmp/ipa-journal
+          swiftc -parse-as-library App/HotPackTransaction.swift App/StorageInventory.swift Tests/HotPackTransactionProbe.swift -o /tmp/hotpack-probe
+          /tmp/hotpack-probe
       - name: Archive unsigned application
         run: |
           xcodebuild -project ios-native/LieguojiNative.xcodeproj -scheme LieguojiNative -configuration Release -destination 'generic/platform=iOS' -derivedDataPath ios-native/build/DerivedData -archivePath ios-native/build/LieguojiNative.xcarchive CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO COMPILER_INDEX_STORE_ENABLE=NO archive
@@ -205,22 +220,8 @@ jobs:
           ipa_name = f"lieguoji-{version}-build{build}-unsigned.ipa"
           artifact_name = f"lieguoji-{version}-build{build}-unsigned"
 
-          changelog = Path('CHANGELOG.md').read_text(encoding='utf-8')
-          sections = re.split(r'(?m)^(?=## )', changelog)
-          notes = ''
-          for sec in sections:
-              if sec.startswith(f'## {version}'):
-                  notes = sec.strip()
-                  break
-          if not notes:
-              for sec in sections:
-                  if sec.startswith('## '):
-                      notes = sec.strip()
-                      break
-          if not notes:
-              notes = f"## {version} / build {build}\n\n- 列国纪 iOS 原生未签名构建包。"
-
-          Path('/tmp/release-notes.md').write_text(notes + '\n', encoding='utf-8')
+          if not re.fullmatch(r'\d+\.\d+\.\d+', version) or int(build) <= 0:
+              raise SystemExit("Missing version/build")
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
               out.write(f"version={version}\n")
               out.write(f"build={build}\n")
@@ -238,36 +239,9 @@ jobs:
           path: ios-native/build/${{ steps.meta.outputs.ipa_name }}
           if-no-files-found: error
           retention-days: 14
-      - name: Write Chinese summary and publish GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          VERSION="${{ steps.meta.outputs.version }}"
-          BUILD="${{ steps.meta.outputs.build }}"
-          IPA_NAME="${{ steps.meta.outputs.ipa_name }}"
-          IPA_PATH="ios-native/build/${IPA_NAME}"
-          {
-            echo "# 列国纪 iOS 原生版 v${VERSION}（构建 ${BUILD}）"
-            echo ""
-            echo "- 安装包：\`${IPA_NAME}\`"
-            echo "- 提交：\`${GITHUB_SHA::8}\`"
-            echo ""
-            cat /tmp/release-notes.md
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
-            TAG="v${VERSION}"
-            TITLE="列国纪 v${VERSION}（构建 ${BUILD}）"
-            if gh release view "${TAG}" >/dev/null 2>&1; then
-              gh release edit "${TAG}" --title "${TITLE}" --notes-file /tmp/release-notes.md --latest
-              gh release upload "${TAG}" "${IPA_PATH}" --clobber
-            else
-              gh release create "${TAG}" "${IPA_PATH}" --title "${TITLE}" --notes-file /tmp/release-notes.md --latest --target "${GITHUB_SHA}"
-            fi
-          fi
   screenshots:
-    # The app tours itself in the simulator (LGJ_SHOT=1); manual dispatch only so pushes ship IPA fast.
-    if: github.event_name == 'workflow_dispatch' && inputs.run_screenshots
+    # Pushes to main must complete the same tour as a manual screenshot run.
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.run_screenshots)
     runs-on: macos-26
     timeout-minutes: 55
     steps:
@@ -364,3 +338,63 @@ jobs:
           name: lieguoji-screenshots
           path: shots
           retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    needs: [quality-gates, core-linux, archive, screenshots]
+    if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.archive.outputs.version }}
+      BUILD: ${{ needs.archive.outputs.build }}
+      IPA_NAME: ${{ needs.archive.outputs.ipa_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.archive.outputs.artifact_name }}
+          path: release
+      - name: Verify version, payload and player notes
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, plistlib, re, zipfile
+          from pathlib import Path
+          version, build, filename = [os.environ[key] for key in ('VERSION', 'BUILD', 'IPA_NAME')]
+          ipa = Path('release') / filename
+          assert filename == f'lieguoji-{version}-build{build}-unsigned.ipa'
+          with zipfile.ZipFile(ipa) as z:
+              assert z.testzip() is None
+              plist, = [p for p in z.namelist() if re.fullmatch(r'Payload/[^/]+\.app/Info\.plist', p)]
+              info = plistlib.loads(z.read(plist))
+              assert info['CFBundleIdentifier'] == 'com.lieguoji.native'
+              assert info['CFBundleShortVersionString'] == version and str(info['CFBundleVersion']) == build
+              assert z.getinfo(plist.rsplit('/', 1)[0] + '/' + info['CFBundleExecutable']).file_size > 0
+          catalogs = [json.loads(Path(p).read_text(encoding='utf-8')) for p in
+                      ['ios-native/Resources/Catalog/release_notes.json', 'server-deploy/platform/release_notes.json']]
+          assert catalogs[0] == catalogs[1] and catalogs[0][0]['version'] == version
+          section = re.split(r'(?m)^(?=## )', Path('CHANGELOG.md').read_text(encoding='utf-8'))[1].strip()
+          assert section.splitlines()[0] == f'## {version} / build {build}'
+          with ipa.open('rb') as f:
+              digest = hashlib.file_digest(f, 'sha256').hexdigest()
+          summary = f"{section}\n\n未签名 IPA · {ipa.stat().st_size:,} 字节\n\nSHA-256 `{digest}`\n"
+          Path('release/notes.md').write_text(summary, encoding='utf-8')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as log:
+              log.write(summary)
+          PY
+      - name: Publish this exact commit without replacing an existing asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "::error::main has advanced; refusing to publish a superseded build"
+            exit 1
+          fi
+          gh release create "v${VERSION}" "release/${IPA_NAME}" --target "$GITHUB_SHA" \
+            --title "列国纪 v${VERSION}（构建 ${BUILD}）" --notes-file release/notes.md --latest

@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""编译并运行原生地图的纯 Swift 探针。
+
+在仓库任意目录运行 python3 ios-native/Tests/check_map_render.py，或传入 --root 仓库路径。
+依赖 PATH 中的 swiftc。只在系统临时目录生成可执行文件，无须安装 UIKit 或 Metal。
+检查实际 Swift 符号，不复制旧版算法。真机渲染、触控与 Metal 编译仍需 iOS 验证。
+"""
+from argparse import ArgumentParser
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+
+def symbol(text, declaration):
+    """取同一缩进范围的 Swift 声明。若符号消失或重复，不会静默改用旧夹具。"""
+    start = re.compile(r"^(?P<indent>[ \t]*)" + re.escape(declaration), re.MULTILINE)
+    matches = list(start.finditer(text))
+    if len(matches) != 1:
+        raise ValueError(f"预期一个 Swift 符号，实际为 {len(matches)} 个。{declaration}")
+    match = matches[0]
+    end = re.compile("^" + re.escape(match["indent"]) + r"\}[ \t]*$", re.MULTILINE).search(text, match.end())
+    if end is None:
+        raise ValueError(f"未找到 Swift 声明结束位置。{declaration}")
+    return text[match.start():end.end()] + "\n"
+
+
+def source(root):
+    def read(path):
+        return (root / path).read_text(encoding="utf-8-sig")
+
+    renderer = read("Render/MapRenderer.swift")
+    labels = read("Render/MetalLabelRenderer.swift")
+    profiler = read("Render/PerfLog.swift")
+    motion = read("Core/Sources/LieguojiCore/08_SyncProtocol/MotionSmoothingV178.swift")
+    camera = read("Core/Sources/LieguojiCore/02_GeographyGIS/MapCamera.swift")
+    parts = [
+        camera, "\n#if !canImport(Darwin)\ntypealias CFTimeInterval = Double\n#else\nimport CoreFoundation\n#endif\n",
+        symbol(renderer, "struct MapArtworkBlend {"),
+        symbol(renderer, "struct ArmyMapLOD {"),
+        symbol(profiler, "final class FrameStageProfiler:"),
+        "enum MotionSmoothingV178 {", symbol(motion, "public enum WeakNetMotion {"), "}",
+        symbol(renderer, "struct ArmySprite:"),
+        symbol(renderer, "private struct PathMotionState {").replace("private struct PathMotionState", "struct PathMotionState", 1),
+        "final class LabelFixture {",
+        symbol(labels, "struct TroopBadgeInput {"),
+        "    var armyGroupHits: [(rect: CGRect, index: Int)] = []",
+        symbol(labels, "func resetArmyGroupHits()"),
+        symbol(labels, "func armyGroup(at point:"),
+        "}",
+        # 只为几何点选提供存储，不模拟 GPU。命中规则、尺寸和分组筛选直接取自渲染器。
+        """final class HitFixture {
+            var showArmies = true
+            var reveal: Float = 1
+            var camera = MapCamera(centerX: 0, centerY: 0, scale: 1)
+            var iconScale: Float = 1
+            var lastViewportSize = CGSize(width: 428, height: 926)
+            var metalLabels: LabelFixture? = LabelFixture()
+            var hasArmyGroups = true
+            var ghosts = Set<String>()
+            let groupStep: Float = 15
+            var lastEvaluatedSprites: [(spriteIdx: Int, sprite: ArmySprite, pos: SIMD2<Float>, spread: SIMD2<Float>, count: Int)] = []
+        """,
+        symbol(renderer, "func bucket(_ army: ArmySprite,"),
+        symbol(renderer, "static func iconZoom("),
+        symbol(renderer, "static func iconPoints("),
+        symbol(renderer, "func renderedArmy(at point:"),
+        "}", TESTS,
+    ]
+    return "\n".join(parts)
+
+
+TESTS = r'''
+func testBlend() {
+    var blend = MapArtworkBlend()
+    var t = 0.0
+    for i in 0...4000 {
+        let on = (i / 8) % 2 == 0
+        let previous = blend.weight
+        let oldTarget = blend.target
+        let next = blend.advance(enabled: on, now: t, reducedMotion: false)
+        precondition(next >= 0 && next <= 1)
+        if oldTarget != blend.target { precondition(next == previous) }
+        else { precondition(on ? next >= previous : next <= previous) }
+        t += 1.0 / 120
+    }
+    _ = blend.advance(enabled: true, now: t, reducedMotion: true)
+    precondition(blend.advance(enabled: true, now: t + 0.121, reducedMotion: true) == 1)
+    _ = blend.advance(enabled: false, now: t + 1, reducedMotion: false)
+    precondition(blend.advance(enabled: false, now: t + 1.361, reducedMotion: false) == 0)
+    precondition(!blend.animating)
+    print("PASS 4001-step map blend, reversal, reduced motion and idle")
+}
+
+func testCamera() {
+    var checks = 0
+    for (w, h) in [(428.0, 926.0), (926, 428), (320, 568), (1112, 834)] {
+        let vp = (w, h)
+        for size in [(1600.0, 900.0), (6800, 2800), (400, 600)] {
+            var cam = MapCamera.cover(map: size, viewport: vp)
+            let bounds = MapCamera.scaleBounds(map: size, viewport: vp)
+            for n in 0...2000 {
+                let a = Double(n) * 0.1
+                let x = w / 2 + 20 * sin(a), y = h / 2 + 30 * cos(a)
+                let dx = sin(a), dy = cos(a)
+                let before = cam.toWorld(x: x, y: y, viewport: vp)
+                let moved = cam.panned(dx: dx, dy: dy)
+                cam = moved.zoomed(by: 1 + 0.01 * sin(a), anchorX: x + dx, anchorY: y + dy, viewport: vp, bounds: bounds)
+                let after = cam.toWorld(x: x + dx, y: y + dy, viewport: vp)
+                precondition(abs(before.x - after.x) + abs(before.y - after.y) < 1e-7)
+                cam = cam.clamped(map: size, viewport: vp, margin: 78)
+                precondition(cam.isValid && bounds.contains(cam.scale))
+                checks += 1
+            }
+        }
+    }
+    print("PASS camera anchor and map bounds", checks)
+}
+
+func testProfiler() {
+    let profiler = FrameStageProfiler()
+    for i in 1...600 {
+        profiler.record(.gestureToSubmit, ms: Double(i))
+        profiler.record(.gestureToPresent, ms: Double(i + 1))
+    }
+    profiler.record(.landscapeBake, ms: 2.1)
+    profiler.recordGPUBackpressure()
+    let table = profiler.reportTable()
+    precondition(table.contains(String(format: "gesture_submit\t%.2f\t%.2f\t%.2f", 541.0, 594.0, 599.0)))
+    precondition(table.contains(String(format: "gesture_present\t%.2f\t%.2f\t%.2f", 542.0, 595.0, 600.0)))
+    precondition(table.contains("gpuBusy=1"))
+    print("PASS gesture metrics ring and percentiles")
+}
+
+func testLOD() {
+    let lod = ArmyMapLOD(fit: 0.2)
+    precondition(lod.shouldGroup(scale: lod.entry - 0.001, wasGrouped: false, enabled: true))
+    precondition(!lod.shouldGroup(scale: lod.entry + 0.001, wasGrouped: false, enabled: true))
+    precondition(lod.shouldGroup(scale: lod.entry + 0.001, wasGrouped: true, enabled: true))
+    precondition(!lod.shouldGroup(scale: lod.exit + 0.001, wasGrouped: true, enabled: true))
+    precondition(!lod.shouldGroup(scale: 0.18, wasGrouped: true, enabled: false))
+    let point = SIMD2<Float>(-123.2, 54.3)
+    let a = ArmyMapLOD.Bucket(nation: 70, position: point, step: 15)
+    let b = ArmyMapLOD.Bucket(nation: 65_606, position: point, step: 15)
+    let c = ArmyMapLOD.Bucket(nation: 70, position: point + SIMD2(30, 0), step: 15)
+    precondition(a != b && a != c)
+    var group = ArmyMapLOD.Group(lead: 3, rank: 1, key: "3")
+    group.include(index: 2, rank: 3, key: "2")
+    group.include(index: 4, rank: 1, key: "4")
+    group.include(index: 1, rank: 3, key: "1")
+    precondition(group.lead == 1 && group.count == 4)
+    print("PASS grouping threshold, hysteresis, opt-out, identity, lead and count")
+}
+
+func testHit() {
+    let probe = HitFixture()
+    let a = ArmySprite(army: 10, x: 0, y: 0, unit: "Infantry", nation: 1, selected: false, key: "A")
+    let b = ArmySprite(army: 11, x: 100, y: 0, unit: "Infantry", nation: 1, selected: false, key: "B")
+    precondition(probe.bucket(a, .zero) != nil)
+    for flag in [\ArmySprite.selected, \.fighting, \.retreating, \.embarked, \.reorganizing] {
+        var changed = a
+        changed[keyPath: flag] = true
+        precondition(probe.bucket(changed, .zero) == nil)
+    }
+    for unit in ["Fleet", "Transport", "Port", "Merchant"] {
+        var changed = a
+        changed.unit = unit
+        precondition(probe.bucket(changed, .zero) == nil)
+    }
+    probe.ghosts.insert(a.key)
+    precondition(probe.bucket(a, .zero) == nil)
+    probe.ghosts.removeAll()
+    probe.lastEvaluatedSprites = [(0, a, SIMD2(100, 0), SIMD2(1, 0), 4), (1, b, SIMD2(0, 0), SIMD2(0, 0), 1)]
+    let badge = LabelFixture.TroopBadgeInput(worldX: 0, worldY: 1, spreadPxX: 0, spreadPxY: 0,
+                                             text: "11", ratio: 1, barR: 0, barG: 0, barB: 0, isFleet: false)
+    precondition(badge.groupIndex == nil)
+    probe.metalLabels?.armyGroupHits.append((CGRect(x: 55, y: 70, width: 20, height: 20), 0))
+    precondition(probe.renderedArmy(at: CGPoint(x: 215, y: 463))?.sprite.key == "B")
+    precondition(probe.renderedArmy(at: CGPoint(x: 322, y: 463))?.count == 4)
+    precondition(probe.renderedArmy(at: CGPoint(x: 58, y: 80))?.count == 4)
+    probe.metalLabels?.resetArmyGroupHits()
+    precondition(probe.renderedArmy(at: CGPoint(x: 58, y: 80)) == nil)
+    probe.showArmies = false
+    precondition(probe.renderedArmy(at: CGPoint(x: 215, y: 463)) == nil)
+    print("PASS exemptions, current drawn position, offset, cluster, badge, clear and hidden")
+}
+
+func testPath() {
+    // 每段固定长度 5，交替向右、向下。用已知端点与切线检查整条路线，无需旧版实现。
+    var point = SIMD2<Float>.zero
+    var points = [SIMD2<Float>]()
+    var deltas = [SIMD2<Float>]()
+    for i in 0..<4096 {
+        let delta = i.isMultiple(of: 2) ? SIMD2<Float>(5, 0) : SIMD2<Float>(0, 5)
+        point += delta
+        points.append(point)
+        deltas.append(delta)
+    }
+    guard var path = PathMotionState(hash: 1, start: .zero, waypoints: points, speedPerSimDay: 7,
+                                     anchor: .zero, now: 0) else { fatalError("path") }
+    var checks = 0
+    for i in points.indices {
+        for offset in 1...5 {
+            let result = path.sample(atDist: Float(i * 5 + offset))
+            precondition(result.pos == points[i] - deltas[i] / 5 * Float(5 - offset))
+            precondition(result.tangent == deltas[i] / 5)
+            precondition(result.reachedEnd == (i == 4095 && offset == 5))
+            checks += 1
+        }
+    }
+    precondition(path.sample(atDist: -10).pos == .zero)
+    precondition(path.sample(atDist: 21_000).pos == points.last)
+    path.advance(to: 0.08, simDaysPerSec: 8)
+    let first = path.localDist
+    path.advance(to: 0.4, simDaysPerSec: 8)
+    precondition(first > 0 && first == path.localDist)
+    print("PASS 4096-turn path, exact vertices, tangent, endpoint and lag guard", checks)
+}
+
+testBlend()
+testCamera()
+testProfiler()
+testLOD()
+testHit()
+testPath()
+'''
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--swiftc", default=os.environ.get("SWIFTC", "swiftc"))
+    options = parser.parse_args()
+    if options.root:
+        base = options.root.resolve()
+        root = base if (base / "Render").is_dir() else base / "ios-native"
+    else:
+        candidates = list(Path(__file__).resolve().parents) + [Path.cwd(), *Path.cwd().parents]
+        root = next((d for p in candidates for d in (p, p / "ios-native") if (d / "Render/MapRenderer.swift").exists()), None)
+    if not root or not (root / "Render/MapRenderer.swift").exists():
+        parser.error("请用 --root 指定仓库目录")
+    with tempfile.TemporaryDirectory(prefix="lgj-map-check-") as temp:
+        file = Path(temp) / "main.swift"
+        binary = Path(temp) / ("map-probe.exe" if os.name == "nt" else "map-probe")
+        file.write_text(source(root), encoding="utf-8")
+        subprocess.run([options.swiftc, "-swift-version", "5", "-O", str(file), "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
+
+
+if __name__ == "__main__":
+    main()

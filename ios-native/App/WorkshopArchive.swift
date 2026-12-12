@@ -74,7 +74,18 @@ final class WorkshopArchive: @unchecked Sendable {
         else { throw CocoaError(.fileReadCorruptFile) }
         let scenario = try JSONDecoder().decode(HistoricalScenario.self, from: Data(contentsOf: file, options: .mappedIfSafe))
         guard !scenario.id.isEmpty, scenario.year != Int.min else { throw CocoaError(.fileReadCorruptFile) }
-        return scenario
+        return Self.normalized(scenario)
+    }
+
+    // Older player copies stored raw UInt8 heights, while the engine expects a bounded LGH1 stream.
+    // Convert only plausible data in memory, leaving original bytes and backups untouched.
+    static func normalized(_ scenario: HistoricalScenario) -> HistoricalScenario {
+        guard scenario.region == .custom, let encoded = scenario.customHeightsBase64,
+              let raw = Data(base64Encoded: encoded), (1_024...250_000).contains(raw.count),
+              !raw.starts(with: [0x4c, 0x47, 0x48, 0x31]), raw.allSatisfy({ $0 <= 100 }) else { return scenario }
+        var result = scenario
+        result.customHeightsBase64 = HistoricalScenario.encodeHeights(Array(raw))
+        return result
     }
 
     // Preserve original JSON (including unrecognized fields) before switching filenames.

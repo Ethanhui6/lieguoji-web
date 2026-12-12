@@ -74,7 +74,7 @@ enum GiltTokens {
         /// 拉丝古铜 `gold`（黄铜饰边、次强调、金属暗部）：Dark `#BD9852` ↔ Light `#9B772A`
         static let gold = adaptive(light: (0.608, 0.467, 0.165, 1.0), dark: (0.741, 0.596, 0.322, 1.0), atlas: (0.2078, 0.498, 0.451))
         /// 浅香槟高光金 `goldDeep`（大号数值、高亮描边、金属亮部）：Dark `#EDCE89` ↔ Light `#9E6910`
-        static let goldDeep = adaptive(light: (0.620, 0.412, 0.063, 1.0), dark: (0.929, 0.808, 0.537, 1.0), atlas: (0.5098, 0.8, 0.702))
+        static let goldDeep = adaptive(light: (0.620, 0.412, 0.063, 1.0), dark: (0.929, 0.808, 0.537, 1.0), atlas: (0.0353, 0.4039, 0.3608))
 
         /// 交互焦点色 `teal`（选中指示、开关激活、焦点链接 — 统一收口香槟古金系）
         static let teal = adaptive(light: (0.722, 0.478, 0.075, 1.0), dark: (0.867, 0.706, 0.369, 1.0), atlas: (0.0353, 0.4039, 0.3608))

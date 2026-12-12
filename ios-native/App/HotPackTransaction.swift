@@ -50,6 +50,44 @@ enum HotPackTransaction {
         return paths
     }
 
+    /// 旧版只装了一部分、索引丢失、磁盘文件等长损坏都可单档修复。
+    /// 校验不改活动目录或安装记录，只有整批通过后才由 install 切换。
+    static func repairPaths(root: URL, tier: String, index: [String: String],
+                            expected: [String: (size: Int64, hash: String)],
+                            verify: (URL, String) -> Bool) throws -> Set<String> {
+        let required = tierPaths(tier)
+        guard !required.isEmpty, required.isSubset(of: Set(expected.keys)) else { throw Failure.invalidResource }
+        var needs = Set<String>()
+        for path in required {
+            try Task.checkCancellation()
+            guard let file = expected[path], file.size > 0, !file.hash.isEmpty else { throw Failure.invalidResource }
+            let url = root.appendingPathComponent(path)
+            if index[path] != file.hash || length(url) != file.size || !verify(url, file.hash) {
+                needs.insert(path)
+            }
+        }
+        return needs
+    }
+
+    /// 较早发出的按需请求可能在整批热更切换后才返回。只允许原子创建缺失项，
+    /// 不覆盖已挂载的新资源。临时文件放在活动目录之外，避免候选树带入下载过程。
+    static func fillIfAbsent(_ data: Data, root: URL, path: String) throws -> URL {
+        guard valid(path), !data.isEmpty else { throw Failure.invalidResource }
+        let destination = root.appendingPathComponent(path)
+        if let size = length(destination), size > 0 { return destination }
+        let temp = fm.temporaryDirectory.appendingPathComponent("lgj-ondemand-" + UUID().uuidString)
+        try data.write(to: temp, options: .withoutOverwriting)
+        defer { try? fm.removeItem(at: temp) }
+        try Task.checkCancellation()
+        do {
+            // link 在文件已存在时直接失败，避免 exists 后 replace 的竞态窗口。
+            try link(temp, destination)
+        } catch {
+            guard let size = length(destination), size > 0 else { throw error }
+        }
+        return destination
+    }
+
     static func length(_ url: URL) -> Int64? {
         guard let attrs = try? fm.attributesOfItem(atPath: url.path),
               attrs[.type] as? FileAttributeType == .typeRegular else { return nil }

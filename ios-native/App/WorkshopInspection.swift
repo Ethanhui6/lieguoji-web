@@ -19,6 +19,8 @@ struct WorkshopInspection: Sendable {
         else { block("开局日期超出支持范围，请检查年、月、日。"); return }
         guard (1...127).contains(sc.nations.count), (1...250_000).contains(sc.provinceCount)
         else { block("国家或州郡数量超出可用范围，请调整后再导入。"); return }
+        // Existing custom exports use either 0...100 canvas units or signed geographic coordinates.
+        let allowedLatitude: ClosedRange<Double> = sc.region == .custom ? -90...100 : -90...90
         var ids = Set<String>()
         var rulers = [String: String]()
         var capitals = [String: String]()
@@ -32,14 +34,14 @@ struct WorkshopInspection: Sendable {
                 warn("\(item) 与「\(other)」君主同名「\(ruler)」，请确认是否为同一角色。")
             }
             let lon = nation.capitalLon, lat = nation.capitalLat
-            guard lon.isFinite, lat.isFinite, (-180...360).contains(lon), (-90...90).contains(lat) else {
+            guard lon.isFinite, lat.isFinite, (-180...360).contains(lon), allowedLatitude.contains(lat) else {
                 block("\(item) 都城坐标无效，请重新定位。"); continue
             }
             if let owner = capitals.updateValue(nation.name, forKey: "\(lon),\(lat)") {
                 warn("\(item) 与「\(owner)」共用都城坐标，请确认归属。")
             }
             if nation.capitalName.isEmpty { warn("\(item) 都城缺少名称，可在校准页补填。") }
-            for a in nation.anchors where !a.lon.isFinite || !a.lat.isFinite || !(-180...360).contains(a.lon) || !(-90...90).contains(a.lat) {
+            for a in nation.anchors where !a.lon.isFinite || !a.lat.isFinite || !(-180...360).contains(a.lon) || !allowedLatitude.contains(a.lat) {
                 block("\(item) 的「\(a.provinceName)」坐标无效，请调整地理锚点。")
             }
         }

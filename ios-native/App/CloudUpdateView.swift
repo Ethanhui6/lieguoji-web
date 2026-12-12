@@ -917,6 +917,7 @@ struct IPATransferCard: View {
         if platform.updateInfo == nil { return "联网检查更新" }
         if !sameBuild { return local == nil ? "下载安装包" : "获取新版，保留旧包" }
         if status.ready { return "校验并重新分享" }
+        if local?.2 == true && !status.canResume { return "查看无法续传的文件" }
         return status.canResume ? "继续下载" : "重新核对安装包"
     }
     private func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
@@ -971,6 +972,8 @@ struct IPATransferCard: View {
                 SealButton(title: label, disabled: platform.probingMirrors) {
                     if platform.updateInfo == nil {
                         Task { _ = await platform.bootstrap(manual: true, autoPrompt: false) }
+                    } else if sameBuild, local?.2 == true, !status.canResume {
+                        storage = true
                     } else {
                         platform.startIPADownload(preferredMirrorURL: preferredMirrorURL)
                         onOpenDetails?()

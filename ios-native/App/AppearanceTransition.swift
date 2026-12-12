@@ -1,6 +1,24 @@
 import SwiftUI
 import UIKit
 
+/// Bridge the palette independently of light/dark so two light appearances can differ.
+private struct AtlasThemeKey: EnvironmentKey, UITraitBridgedEnvironmentKey {
+    static let defaultValue = false
+    static func read(from traitCollection: UITraitCollection) -> Bool {
+        traitCollection[AtlasPaletteTrait.self]
+    }
+    static func write(to mutableTraits: inout UIMutableTraits, value: Bool) {
+        mutableTraits[AtlasPaletteTrait.self] = value
+    }
+}
+
+extension EnvironmentValues {
+    var usesAtlasPalette: Bool {
+        get { self[AtlasThemeKey.self] }
+        set { self[AtlasThemeKey.self] = newValue }
+    }
+}
+
 struct AppearanceWindowBridge: UIViewRepresentable {
     let mode: AppAppearanceMode
 

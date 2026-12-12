@@ -37,6 +37,12 @@ import Foundation
         precondition(read("a/file") == "b" && read("b/added") == "new" && read("keep/a") == "unchanged")
         precondition(read(".staging/a/file") == nil && read("other/.file.part") == "partial" && TX.hasBackup(root))
         precondition(TX.mounted(root) == next)
+        let incoming = try TX.fillIfAbsent(Data("obsolete".utf8), root: root, path: "a/file")
+        precondition(incoming == root.appendingPathComponent("a/file") && read("a/file") == "b")
+        _ = try TX.fillIfAbsent(Data("cover".utf8), root: root, path: "Art/a.jpg")
+        _ = try TX.fillIfAbsent(Data("stale".utf8), root: root, path: "Art/a.jpg")
+        precondition(read("Art/a.jpg") == "cover")
+        print("PASS late on-demand reply preserves installed and concurrent files")
         try write(".rollback/a/file","!")
         do { try TX.restore(root:root, verify:verify); fatalError("broken backup") } catch {}
         precondition(read("a/file") == "b" && TX.hasBackup(root))
@@ -47,6 +53,27 @@ import Foundation
         let tiers = TX.tierPaths("60k").union(TX.tierPaths("120k"))
         var hashes = [String: String]()
         for path in tiers { try write(path, path); hashes[path] = path }
+        let expected = hashes.mapValues { (size: Int64($0.utf8.count), hash: $0) }
+        let missing = "HDMeshes/60k/doc60k.bin"
+        let damaged = "HDMeshes/60k/grid60k.bin"
+        let unindexed = "HDMeshes/60k/edges60k.bin"
+        try fm.removeItem(at: root.appendingPathComponent(missing))
+        try write(damaged, String(repeating: "x", count: damaged.utf8.count))
+        let brokenIndex = hashes.filter { $0.key != unindexed }
+        let needs = try TX.repairPaths(root: root, tier: "60K", index: brokenIndex, expected: expected, verify: verify)
+        let other = try TX.repairPaths(root: root, tier: "120K", index: brokenIndex, expected: expected, verify: verify)
+        precondition(needs == [missing, damaged, unindexed] && other.isEmpty)
+        do {
+            _ = try TX.repairPaths(root: root, tier: "60K", index: hashes,
+                                   expected: expected.filter { $0.key != damaged }, verify: verify)
+            fatalError("accepted incomplete tier manifest")
+        } catch {}
+        for path in needs { try write(".staging/" + path, path) }
+        try TX.install(root: root, changes: hashes.filter { needs.contains($0.key) }, oldIndex: brokenIndex,
+                       previous: previous, mount: next, verify: verify)
+        let after = try TX.repairPaths(root: root, tier: "60k", index: hashes, expected: expected, verify: verify)
+        precondition(after.isEmpty && read("Art/a.jpg") == "cover")
+        print("PASS missing, equal-size corruption, lost index, sibling tier and selective recovery")
         var passes = 0
         do { try TX.removeTier(root:root, tier:"60k", hashes:hashes, mount:previous) { passes += 1; return passes < 2 }
             fatalError("live change") } catch {}

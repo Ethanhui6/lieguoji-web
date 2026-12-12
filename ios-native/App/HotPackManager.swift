@@ -477,8 +477,9 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         }
 
         func fetch(path: String) async -> URL? {
+            guard HotPackTransaction.valid(path) else { return nil }
             let dst = HotPackManager.rootURL.appendingPathComponent(path)
-            if FileManager.default.fileExists(atPath: dst.path) { return dst }
+            if let size = HotPackTransaction.length(dst), size > 0 { return dst }
 
             let task: Task<URL?, Never> = {
                 lock.lock()
@@ -557,8 +558,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
                             if ct.contains("text/html") { continue }
                             if Task.isCancelled { return nil }
                             do {
-                                try HotPackManager.atomicWrite(data, to: dst)
-                                return dst
+                                return try HotPackTransaction.fillIfAbsent(data, root: HotPackManager.rootURL, path: path)
                             } catch {
                                 return nil
                             }
@@ -743,7 +743,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
     /// 检查服务器与多路国内 CDN 热更资源清单，自动择优取最高 `packVersion` 并计算 SHA256 精确增量；
     /// 彻底修复 3Mbps 源站下发 444KB 未压缩清单偶发 10 秒超时导致「显示没有热更新」的问题！
     @discardableResult
-    func checkManifest(autoPrompt: Bool = false) async -> Bool {
+    func checkManifest(autoPrompt: Bool = false, verifyingTier: String? = nil) async -> Bool {
         guard !checking && !updating else { return false }
         checking = true
         errorMessage = nil
@@ -824,6 +824,25 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
             errorMessage = "资源清单路径或大小异常，请稍后再试。"
             return false
         }
+        var repairs = Set<String>()
+        if let tier = verifyingTier {
+            let index = installedHashes
+            let records = m.files.filter { $0.module == "hd-meshes" }
+            let expected = Dictionary(uniqueKeysWithValues: records.map { ($0.path, (size: $0.size, hash: $0.sha256)) })
+            let job = Task.detached(priority: .utility) {
+                try HotPackTransaction.repairPaths(root: Self.rootURL, tier: tier, index: index, expected: expected) {
+                    Self.sha256OfFile(at: $0) == $1
+                }
+            }
+            do {
+                repairs = try await withTaskCancellationHandler(operation: { try await job.value },
+                                                                onCancel: { job.cancel() })
+                try Task.checkCancellation()
+            } catch {
+                if !Task.isCancelled { errorMessage = "清单缺少完整的 \(tier) 地图或无法核对，原有资源已保留。" }
+                return false
+            }
+        }
         manifest = m
         if selectedModuleIds.isEmpty {
             selectedModuleIds = Set(m.modules.map(\.id))
@@ -839,7 +858,7 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         var diffBytes: Int64 = 0
         for f in m.files {
             let dst = Self.rootURL.appendingPathComponent(f.path)
-            if installedHashes[f.path] == f.sha256, HotPackTransaction.length(dst) == f.size {
+            if !repairs.contains(f.path), installedHashes[f.path] == f.sha256, HotPackTransaction.length(dst) == f.size {
                 continue
             }
             diff.append(f)
@@ -848,6 +867,10 @@ struct HotLoreEntry: Codable, Identifiable, Equatable, Sendable {
         pendingFiles = diff
         pendingBytes = diffBytes
 
+        if let tier = verifyingTier, repairs.isEmpty {
+            statusMessage = "\(tier) 地图与安装记录已核对完整，无需下载。"
+            return false
+        }
         if diff.isEmpty {
             installedVersion = m.packVersion
             installedTag = m.releaseTag

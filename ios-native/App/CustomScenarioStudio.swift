@@ -322,7 +322,7 @@ enum CustomScenarioCoverRenderer {
             factionNotes[nid] = "领有 \(ownedProvs.count) 州之地，定都\(capCity?.name ?? capProv.name)，可于副本编辑台自由撰写本国列传与战略定位。"
         }
 
-        let cleanHeightsB64 = heights.map { Data($0).base64EncodedString() }
+        let cleanHeightsB64 = heights.map { HistoricalScenario.encodeHeights($0) }
         let sc = HistoricalScenario(
             id: scenarioId,
             title: title,

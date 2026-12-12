@@ -67,12 +67,22 @@ private final class Meter: @unchecked Sendable {
         invalid.customHeightsBase64 = "invalid"
         let failed = WorkshopInspection(invalid)
         precondition(failed.errors.count >= 3 && !failed.warnings.isEmpty)
+        var custom = after
+        custom.region = .custom
+        custom.nations[0].capitalLat = 98
+        precondition(WorkshopInspection(custom).errors.isEmpty)
+        custom.nations[0].capitalLat = -42
+        let oldHeights = [UInt8](repeating: 44, count: 20_000)
+        custom.customHeightsBase64 = Data(oldHeights).base64EncodedString()
+        let normalized = WorkshopArchive.normalized(custom)
+        precondition(WorkshopInspection(normalized).errors.isEmpty)
+        precondition(HistoricalScenario.decodeHeights(normalized.customHeightsBase64 ?? "", expectedCount: oldHeights.count) == oldHeights)
         var chart = after
         chart.customOwnerGridW = 8
         chart.customOwnerGridH = 8
         var grid = [Int16](repeating: 0, count: 64)
         for i in 0..<8 { grid[i * 8 + 1] = -1 }
-        chart.nations[0].anchors = [HistoricalAnchor(lon: 0, lat: 0, provinceName: "内陆港")]
+        chart.nations[0].anchors = [HistoricalAnchor(lon: 100, lat: 0, provinceName: "内陆港")]
         chart.customOwnerGridBase64 = HistoricalScenario.encodeOwnerGrid(grid)
         let checked = WorkshopInspection(chart)
         precondition(checked.errors.isEmpty && checked.warnings.count >= 2)

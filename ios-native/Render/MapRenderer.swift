@@ -1944,6 +1944,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         var localDist: Float
         var speedPerSimDay: Float
         var correctionVel: Float
+        private(set) var confirmedDist: Float = 0
         var lastAnchor: SIMD2<Float>
         var lastUpdateTime: CFTimeInterval
         var lastServerTime: CFTimeInterval
@@ -1979,6 +1980,34 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             self.lastServerTime = now
         }
 
+        /// 同一路线上落后的里程可以补走，但不能从屏幕位置直接跳到新的进度。
+        mutating func acknowledge(_ distance: Float) {
+            guard distance.isFinite else { return }
+            confirmedDist = min(totalDist, max(confirmedDist, distance))
+        }
+
+        /// 换路从屏幕位置接入。落后大段距离时先经过最新锚点，再跟随剩余路线。
+        static func joined(hash: UInt32, visible: SIMD2<Float>, anchor: SIMD2<Float>, waypoints: [SIMD2<Float>],
+                           speed: Float, now: CFTimeInterval) -> Self? {
+            let gap = hypot(visible.x - anchor.x, visible.y - anchor.y)
+            let needsBridge = gap > 28 && gap.isFinite
+            let path = needsBridge ? [anchor] + waypoints : waypoints
+            guard var next = Self(hash: hash, start: visible, waypoints: path,
+                                  speedPerSimDay: speed, anchor: anchor, now: now) else { return nil }
+            if needsBridge { next.acknowledge(gap) }
+            return next
+        }
+
+        /// 最后一段保留沿途转角。只为同一军团刚刚停止的帧采样，最多产生四个点。
+        func arrival(_ target: SIMD2<Float>) -> [SIMD2<Float>] {
+            let start = sample(atDist: localDist).pos
+            let end = project(point: target)
+            let span = end.dist - localDist
+            guard end.perpErr < 3, span > 6 else { return [start, target] }
+            return [start, sample(atDist: localDist + span / 3).pos,
+                    sample(atDist: localDist + span * (2.0 / 3.0)).pos, target]
+        }
+
         mutating func advance(to now: CFTimeInterval, simDaysPerSec: Double) {
             let dt = now - lastUpdateTime
             guard dt.isFinite, dt > 0 else { return }
@@ -1998,7 +2027,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 silenceSec: silence,
                 dt: clampedDt
             )
-            localDist = Float(nextDist)
+            // 已确认的进度与向未来的预测分开。停顿后第一帧也只补一小段。
+            let catchUp = max(0, confirmedDist - localDist) * (1 - exp(-Float(min(clampedDt, 1.0 / 30.0)) * 13))
+            localDist = min(totalDist, max(Float(nextDist), localDist + catchUp))
             correctionVel *= exp(-Float(clampedDt) * 3.8)
             if abs(correctionVel) < 0.01 { correctionVel = 0 }
         }
@@ -2459,23 +2490,22 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         existing.lastServerTime = now
                         if tailExtended {
                             let curPos = existing.sample(atDist: existing.localDist).pos
-                            if let rebuilt = PathMotionState(hash: s.pathHash, start: curPos, waypoints: s.pathPoints, speedPerSimDay: clampedSpeed, anchor: target, now: now) {
+                            if let rebuilt = PathMotionState.joined(hash: s.pathHash, visible: curPos, anchor: target,
+                                                                    waypoints: s.pathPoints, speed: clampedSpeed, now: now) {
                                 existing = rebuilt
                             }
                         } else if anchorMoved {
                             let proj = existing.project(point: target)
                             let phaseErr = proj.dist - existing.localDist
                             let perpTol: Float = isFleet ? 48 : 28
-                            // v17.8.0（#217 根治弱网被拉回）：
-                            // 同路径上若客户端因轻微超前导致 `phaseErr < 0`，严禁瞬间拉回 `target`！
-                            // 仅在真正偏离航路（`perpErr > perpTol`）或严重掉队（`phaseErr > 60`）时平滑重接，且始终从当前视觉点 `curPos` 连续出发。
-                            if proj.perpErr > perpTol || phaseErr > (isFleet ? 96 : 64) {
+                            if proj.perpErr > perpTol {
                                 let curPos = existing.sample(atDist: existing.localDist).pos
-                                let startPt = hypot(curPos.x - target.x, curPos.y - target.y) < (isFleet ? 96 : 56) ? curPos : target
-                                if let rebuilt = PathMotionState(hash: s.pathHash, start: startPt, waypoints: s.pathPoints, speedPerSimDay: clampedSpeed, anchor: target, now: now) {
+                                if let rebuilt = PathMotionState.joined(hash: s.pathHash, visible: curPos, anchor: target,
+                                                                        waypoints: s.pathPoints, speed: clampedSpeed, now: now) {
                                     existing = rebuilt
                                 }
                             } else {
+                                existing.acknowledge(proj.dist)
                                 let baseVel = Double(existing.speedPerSimDay) * max(0.5, simDaysPerSecond)
                                 let mult = MotionSmoothingV178.WeakNetMotion.phaseRateMultiplier(phaseErr: Double(phaseErr), baseVel: baseVel)
                                 existing.correctionVel = Float((mult - 1.0) * baseVel)
@@ -2489,12 +2519,13 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         if var oldPath = pathMotions[s.key] {
                             oldPath.advance(to: now, simDaysPerSec: simDaysPerSecond)
                             let curVis = oldPath.sample(atDist: oldPath.localDist).pos
-                            if hypot(curVis.x - target.x, curVis.y - target.y) < 28 { startPt = curVis }
+                            startPt = curVis
                         } else if let ring = trajectories[s.key] {
                             let curVis = sampleTrajectory(ring, at: evalTNow).pos
-                            if hypot(curVis.x - target.x, curVis.y - target.y) < 28 { startPt = curVis }
+                            startPt = curVis
                         }
-                        if let pm = PathMotionState(hash: s.pathHash, start: startPt, waypoints: s.pathPoints, speedPerSimDay: clampedSpeed, anchor: target, now: now) {
+                        if let pm = PathMotionState.joined(hash: s.pathHash, visible: startPt, anchor: target,
+                                                           waypoints: s.pathPoints, speed: clampedSpeed, now: now) {
                             nextPaths[s.key] = pm
                         }
                     }
@@ -2519,22 +2550,33 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 // 若刚才正沿路径滑行而现在停下/开战，把当前路径视觉点作为 Hermite 起点，平稳接住最后一小步！
                 if nextPaths[s.key] == nil, var endedPath = pathMotions[s.key] {
                     endedPath.advance(to: now, simDaysPerSec: simDaysPerSecond)
-                    let curVis = endedPath.sample(atDist: endedPath.localDist).pos
-                    if hypot(curVis.x - target.x, curVis.y - target.y) < 36 {
-                        nextTraj[s.key] = [TrajectorySample(t: now - max(0.05, emaStepInterval), pos: curVis), TrajectorySample(t: now, pos: target)]
-                        from[s.key] = curVis; to[s.key] = target
-                        continue
+                    let tail = endedPath.arrival(target)
+                    let span = max(0.001, now - evalTNow)
+                    let step = span / Double(tail.count - 1)
+                    nextTraj[s.key] = tail.enumerated().map { i, pos in
+                        TrajectorySample(t: evalTNow + Double(i) * step, pos: pos)
                     }
+                    from[s.key] = tail[0]
+                    to[s.key] = target
+                    continue
                 }
                 if var ring = trajectories[s.key], let last = ring.last {
                     let d = target - last.pos
                     let dist = (d.x * d.x + d.y * d.y).squareRoot()
-                    if !dist.isFinite || dist > 120 {
+                    if !dist.isFinite {
                         ring = [TrajectorySample(t: now, pos: target)]
+                    } else if dist > 120 && s.unit != "Merchant" && s.unit != "Port" {
+                        let visible = sampleTrajectory(ring, at: evalTNow).pos
+                        ring = [TrajectorySample(t: evalTNow, pos: visible), TrajectorySample(t: now, pos: target)]
+                    } else if dist > 120 {
+                        ring = [TrajectorySample(t: now, pos: target)]
+                    } else if dist < 0.0001 && s.unit != "Merchant" {
+                        // 重复发布静止坐标不能把尚未播放的最后一段挤出环形缓冲。
+                        if evalTNow >= last.t { ring = [last] }
                     } else {
                         // 仅追加时间严格递增的新样本；若停驻超长后突然起步，插入起跑锚点消除瞬移
                         if dist > 0.002 && (now - last.t) > max(0.28, renderDelay * 2.2) {
-                            ring = [TrajectorySample(t: now - max(0.05, emaStepInterval), pos: last.pos), TrajectorySample(t: now, pos: target)]
+                            ring = [TrajectorySample(t: evalTNow, pos: last.pos), TrajectorySample(t: now, pos: target)]
                         } else {
                             if now <= last.t {
                                 ring[ring.count - 1] = TrajectorySample(t: last.t + 0.001, pos: target)

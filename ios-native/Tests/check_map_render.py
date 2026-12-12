@@ -356,6 +356,30 @@ func testUpdates() {
     precondition(ReleaseLedger.visibleCount(all, installed: "39.7.3") == 11 && all[10].version == "39.6.4")
     print("PASS published-only update, exact asset, digest, refresh windows, ten entries and cloud merge")
 }
+func testRouteHandoff() {
+    let start = SIMD2<Float>(1, 0), anchor = SIMD2<Float>(301, 0)
+    let end = SIMD2<Float>(301, 180)
+    var p = PathMotionState.joined(hash: 2, visible: start, anchor: anchor, waypoints: [end], speed: 1, now: 0)!
+    precondition(p.sample(atDist: 0).pos == start && p.confirmedDist == 300)
+    let tail = p.arrival(end)
+    precondition(tail.first == start && tail.last == end && tail[1].y == 0 && tail[2].x == 301)
+    p.advance(to: 0.01, simDaysPerSec: 0)
+    precondition(p.localDist == 0)
+    for i in 2...31 {
+        let before = p.localDist
+        p.advance(to: Double(i) / 100, simDaysPerSec: 2)
+        precondition(p.localDist >= before && p.localDist - before < 40)
+    }
+    precondition(p.localDist > 290 && p.localDist <= p.confirmedDist)
+    p.acknowledge(120)
+    p.acknowledge(.nan)
+    precondition(p.confirmedDist == 300)
+    let old = p.sample(atDist: p.localDist).pos
+    let changed = PathMotionState.joined(hash: 3, visible: old, anchor: end, waypoints: [start], speed: 2, now: 2)!
+    precondition(changed.sample(atDist: 0).pos == old)
+    print("PASS delayed 300-unit route, turns, pause, stale progress, arrival and reroute")
+}
+testRouteHandoff()
 func testFlightContinuity() {
     let live = (0..<18).map { i in
         AirSortieRenderItem(nation: i, from: .zero, to: SIMD2(Float(i + 2), 4),

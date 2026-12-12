@@ -1198,14 +1198,14 @@ struct PlayerWorkshopBrowserView: View {
     var onEditScenario: ((HistoricalScenario) -> Void)? = nil
 
     @ObservedObject private var platform = OnlinePlatform.shared
-    @State private var localScenarios: [HistoricalScenario] = []
+    @State private var localScenarios: [WorkshopRow] = []
     @State private var searchText = ""
     @State private var selectedRegion = "all"
     @State private var downloadingId: String? = nil
     @State private var likedIds: Set<String> = []
     @State private var statusBanner: String? = nil
     @State private var refreshNonce = 0
-    @State private var deletingLocal: HistoricalScenario? = nil
+    @State private var deletingLocal: WorkshopRow? = nil
     @State private var editingLocalScenario: HistoricalScenario? = nil
 
     private static let regionPills: [(id: String, title: String)] = [
@@ -1220,7 +1220,106 @@ struct PlayerWorkshopBrowserView: View {
         (HistoricalRegion.custom.rawValue, "自绘"),
     ]
 
-    private var filteredLocal: [HistoricalScenario] {
+    @State private var localRevision = 0
+    @State private var localRequest: UUID?
+    @State private var review: WorkshopReview?
+    @State private var localBusy = false
+
+    private func readLocalRows() async {
+        let archive = LocalWorkshopStore.archive
+        do {
+            let files = try await Task.detached(priority: .utility) { try archive.files() }.value
+            let oldOrder = Dictionary(uniqueKeysWithValues: localScenarios.enumerated().map { ($0.element.id, $0.offset) })
+            var rows = [WorkshopRow](), seen = Set<String>(), skipped = 0
+            for start in stride(from: 0, to: files.count, by: 16) {
+                try Task.checkCancellation()
+                let batch = Array(files[start..<min(files.count, start + 16)])
+                let partial = await Task.detached(priority: .utility) {
+                    batch.compactMap { try? archive.metadata($0) }
+                }.value
+                try Task.checkCancellation()
+                skipped += batch.count - partial.count
+                for row in partial where seen.insert(row.id).inserted { rows.append(row) }
+                if oldOrder.isEmpty { localScenarios = rows }
+                await Task.yield()
+            }
+            try Task.checkCancellation()
+            if !oldOrder.isEmpty {
+                rows.sort { (oldOrder[$0.id] ?? Int.max) < (oldOrder[$1.id] ?? Int.max) }
+            }
+            localScenarios = rows
+            if skipped > 0 { statusBanner = "有 \(skipped) 个文件未能安全索引，已保留原件，请检查剧本内容及储存空间。" }
+        } catch is CancellationError {
+            return
+        } catch {
+            statusBanner = "无法读取本地工坊，请检查可用空间。"
+        }
+    }
+
+    private func selectLocal(_ row: WorkshopRow, action: @escaping (HistoricalScenario) -> Void) {
+        let ticket = UUID()
+        localRequest = ticket
+        localBusy = true
+        let count = inputs?.grid.points.count
+        Task {
+            defer { if localRequest == ticket { localBusy = false } }
+            do {
+                let (scenario, report) = try await Task.detached(priority: .userInitiated) {
+                    let value = try LocalWorkshopStore.archive.load(row)
+                    return (value, WorkshopInspection(value, meshCount: count))
+                }.value
+                guard localRequest == ticket else { return }
+                if report.details.isEmpty { action(scenario) }
+                else { review = WorkshopReview(report) { action(scenario) } }
+            } catch {
+                guard localRequest == ticket else { return }
+                statusBanner = "「\(row.title)」已变化或无法解码，已保留原文件并刷新列表。"
+                localRevision &+= 1
+            }
+        }
+    }
+
+    private func saveAndPlay(_ downloaded: HistoricalScenario) {
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) { try LocalWorkshopStore.save(downloaded) }.value
+                localRevision &+= 1
+                onPlayScenario(downloaded)
+            } catch { statusBanner = "储存失败，未切换当前世界。请检查可用空间后重试。" }
+        }
+    }
+
+    private struct LocalThumbnail: View {
+        let row: WorkshopRow
+        @State private var thumbnail: UIImage?
+        var body: some View {
+            ZStack {
+                Theme.seaColor("warmPaper")
+                if let thumbnail {
+                    Image(uiImage: thumbnail).resizable().scaledToFill()
+                } else {
+                    VStack(spacing: 6) {
+                        InkIcon(glyph: .region, size: 22, weight: 1.5).foregroundStyle(Theme.onAccent)
+                        Text(row.region.title).font(Theme.caption).foregroundStyle(Theme.onAccent)
+                    }
+                }
+            }
+            .aspectRatio(16.0 / 9.0, contentMode: .fit).clipped()
+            .task(id: row.modified) {
+                thumbnail = nil
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                guard !Task.isCancelled else { return }
+                let worker = Task.detached(priority: .utility) { LocalWorkshopStore.thumbnail(row) }
+                let image = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+                guard !Task.isCancelled else { return }
+                thumbnail = image ?? HistoricalThumbnailCache.shared.image(for: row.key)
+            }
+            .onDisappear { thumbnail = nil }
+        }
+    }
+
+
+    private var filteredLocal: [WorkshopRow] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return localScenarios.filter { sc in
             if selectedRegion != "all" && sc.region.rawValue != selectedRegion { return false }
@@ -1382,7 +1481,7 @@ struct PlayerWorkshopBrowserView: View {
             }
 
             // 一、本机自绘
-            SectionLabel("本机自绘（\(filteredLocal.count)）")
+            SectionLabel(localBusy ? "正在核对所选剧本…" : "本机自绘（\(filteredLocal.count)）")
             if filteredLocal.isEmpty {
                 Group2 {
                     VStack(alignment: .leading, spacing: 8) {
@@ -1467,8 +1566,10 @@ struct PlayerWorkshopBrowserView: View {
                 }
             }
         }
+        .workshopReview($review)
+        .task(id: "\(refreshNonce)|\(localRevision)") { await readLocalRows() }
+        .onDisappear { localRequest = nil; localBusy = false }
         .task(id: "\(selectedRegion)|\(refreshNonce)") {
-            localScenarios = LocalWorkshopStore.list()
             let _ = await platform.fetchWorkshopMaps(region: selectedRegion, query: searchText)
         }
         .task(id: searchText) {
@@ -1484,9 +1585,13 @@ struct PlayerWorkshopBrowserView: View {
             Button("确认删除", role: .destructive) {
                 guard let target = deletingLocal else { return }
                 deletingLocal = nil
-                LocalWorkshopStore.delete(id: target.id)
-                localScenarios = LocalWorkshopStore.list()
-                statusBanner = "已从本机移除「\(target.title)」"
+                Task {
+                    do {
+                        try await Task.detached(priority: .userInitiated) { try LocalWorkshopStore.archive.delete(target) }.value
+                        statusBanner = "已从本机移除「\(target.title)」"
+                    } catch { statusBanner = "作品已变化或无法删除，请重新确认。" }
+                    localRevision &+= 1
+                }
             }
             Button("取消", role: .cancel) { deletingLocal = nil }
         }
@@ -1495,7 +1600,7 @@ struct PlayerWorkshopBrowserView: View {
                 scenario: sc,
                 inputs: inputs,
                 onSaved: { updated in
-                    localScenarios = LocalWorkshopStore.list()
+                    localRevision &+= 1
                     statusBanner = "已更新自定义副本「\(updated.title)」的文字与封面"
                 },
                 onPlay: { updated in
@@ -1517,16 +1622,14 @@ struct PlayerWorkshopBrowserView: View {
         }
     }
 
-    private func localScenarioCard(_ sc: HistoricalScenario) -> some View {
+    private func localScenarioCard(_ sc: WorkshopRow) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if inputs != nil || LocalWorkshopStore.loadCoverImage(for: sc) != nil {
-                HistoricalScenarioThumb(scenario: sc, inputs: inputs, height: 0)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        GameFeel.shared.tap()
-                        editingLocalScenario = sc
-                    }
-            }
+            LocalThumbnail(row: sc)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    GameFeel.shared.tap()
+                    selectLocal(sc) { editingLocalScenario = $0 }
+                }
             VStack(alignment: .leading, spacing: 9) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(sc.yearDisplayText)
@@ -1558,7 +1661,7 @@ struct PlayerWorkshopBrowserView: View {
                         .lineLimit(1)
                 }
                 HStack(spacing: 8) {
-                    Text("\(sc.nations.count) 国 · 真实生成封面")
+                    Text("\(sc.nationCount) 国 · 本机作品")
                         .font(Theme.caption)
                         .monospacedDigit()
                         .foregroundStyle(Theme.ink2)
@@ -1572,14 +1675,14 @@ struct PlayerWorkshopBrowserView: View {
                 }
                 HStack(spacing: 8) {
                     EditorialTactileButton(title: "开卷启世", icon: .play, solid: true, compact: false, fullWidth: true) {
-                        onPlayScenario(sc)
+                        selectLocal(sc, action: onPlayScenario)
                     }
                     EditorialTactileButton(title: "编辑副本", icon: .edit, accent: true, compact: false) {
-                        editingLocalScenario = sc
+                        selectLocal(sc) { editingLocalScenario = $0 }
                     }
                     if let onEditScenario {
                         EditorialTactileButton(title: "改绘", icon: .brush, compact: false) {
-                            onEditScenario(sc)
+                            selectLocal(sc, action: onEditScenario)
                         }
                     }
                     Button {
@@ -1691,10 +1794,13 @@ struct PlayerWorkshopBrowserView: View {
                     Task {
                         do {
                             let downloaded = try await platform.downloadWorkshopScenario(id: item.id)
-                            try? LocalWorkshopStore.save(downloaded)
-                            localScenarios = LocalWorkshopStore.list()
+                            let count = inputs?.grid.points.count
+                            let inspection = await Task.detached(priority: .userInitiated) {
+                                WorkshopInspection(downloaded, meshCount: count)
+                            }.value
                             downloadingId = nil
-                            onPlayScenario(downloaded)
+                            if inspection.details.isEmpty { saveAndPlay(downloaded) }
+                            else { review = WorkshopReview(inspection) { saveAndPlay(downloaded) } }
                         } catch {
                             downloadingId = nil
                             statusBanner = "下载失败：\(error.localizedDescription)"

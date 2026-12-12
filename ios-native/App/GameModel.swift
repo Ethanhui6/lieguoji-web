@@ -1045,6 +1045,12 @@ import LieguojiCore
     var replayAutoFocus: Bool { get { replayHUD.autoFocus } set { replayHUD.autoFocus = newValue } }
     var replayComparingOpening: Bool { get { replayHUD.comparingOpening } set { replayHUD.comparingOpening = newValue } }
     @Published var checkpoints: [WorldCheckpoint] = []
+    @Published var legacyCheckpoints: [WorldCheckpoint] = []
+    var checkpointBranch = UUID()
+    var branchParent: UUID?
+    var branchSourceDay: Int?
+    var replayPreviewTask: Task<Void, Never>?
+    var pendingPreviewIndex: Int?
     var lastCheckpointDay = -9999
     var checkpointBusy = false
     var savedLiveWorld: WorldMap?
@@ -1319,6 +1325,8 @@ import LieguojiCore
         failure = nil
         worldEpoch &+= 1
         let epoch = worldEpoch
+        guard await archiveCurrent(), worldEpoch == epoch else { return }
+        beginCheckpointBranch()
         launchStore.foundingStage = 0
         launchStore.stageIndex = 0
         launchStore.mode = .founding
@@ -1402,7 +1410,6 @@ import LieguojiCore
                     customProvinceCells: provCellsSnap,
                     existingId: o.historicalScenario?.isOfficial == false ? o.historicalScenario?.id : nil
                 )
-                await self.archiveCurrent()
                 guard self.worldEpoch == epoch, self.phase == .playing else { return }
                 self.save()
             }
@@ -1927,6 +1934,9 @@ import LieguojiCore
         if launchStore.startedAt == nil { launchStore.startedAt = Date() }
         worldEpoch &+= 1
         let epoch = worldEpoch
+        guard await archiveCurrent() else { if worldEpoch == epoch { toTitle() }; return }
+        guard worldEpoch == epoch else { return }
+        beginCheckpointBranch()
         launchStore.mode = .founding
         launchStore.foundingStage = 0
         generationNote = CreationProgress.loadInputs.note
@@ -2181,7 +2191,6 @@ import LieguojiCore
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 6_000_000_000)
                 guard let self, self.worldEpoch == epoch, self.phase == .playing else { return }
-                await self.archiveCurrent()
                 guard self.worldEpoch == epoch, self.phase == .playing, self.remoteAddress == nil else { return }
                 guard !self.playing else { return }
                 if let snapData = await self.native.save() {
@@ -2191,14 +2200,9 @@ import LieguojiCore
                        !ScenarioSnapshotCache.exists(key: key) {
                         ScenarioSnapshotCache.storeAsync(key: key, rawSaveData: snapData)
                     }
-                    let url = Self.saveURL, card = Self.currentCardURL, info = self.currentCard()
                     let dayNow = self.state?.day ?? 0
-                    await Task.detached(priority: .utility) {
-                        if (try? snapData.write(to: url, options: .atomic)) != nil,
-                           let info, let raw = try? JSONEncoder().encode(info) {
-                            try? raw.write(to: card, options: .atomic)
-                        }
-                    }.value
+                    guard let info = self.currentCard(),
+                          await self.commitCurrent(snapData, card: info, ticket: WorldSaveStore.nextTicket()) else { return }
                     self.lastSavedDay = dayNow
                     self.lastSaveTime = Date()
                 }
@@ -2250,7 +2254,7 @@ import LieguojiCore
         return data.starts(with: Array(("{" + quote + "format" + quote + ":" + quote + NativeEngine.saveFormat + quote).utf8))
     }
 
-    private static var backupSaveURL: URL {
+    static var backupSaveURL: URL {
         saveURL.deletingLastPathComponent().appendingPathComponent("current.lgj.bak")
     }
 
@@ -2286,18 +2290,21 @@ import LieguojiCore
         do {
             let saveURL = Self.saveURL
             let backupURL = Self.backupSaveURL
-            let data = try await Task.detached(priority: .userInitiated) { () throws -> Data in
-                if let primary = try? Data(contentsOf: saveURL), !primary.isEmpty {
-                    // 若主档为 LGC4，先快速校验完整性，防止意外掉电导致坏档无法进入
-                    if !SaveFormatV4.isLGC4(primary) || (try? SaveFormatV4.decode(primary)) != nil {
-                        return primary
+            let cardURL = Self.currentCardURL
+            let loadedSlot = try await Task.detached(priority: .userInitiated) { () throws -> (Data, ArchivedWorld?, Bool) in
+                try WorldSaveStore.serialized {
+                    if let primary = try? WorldSaveStore.data(saveURL), (try? WorldSaveCodec.validate(primary)) != nil {
+                        return (primary, LocalWorldArchive.readCard(at: cardURL, matching: primary), false)
                     }
+                    let backup = try WorldSaveStore.data(backupURL)
+                    try WorldSaveCodec.validate(backup)
+                    return (backup, nil, true)
                 }
-                if let bak = try? Data(contentsOf: backupURL), !bak.isEmpty {
-                    return bak
-                }
-                return try Data(contentsOf: saveURL)
             }.value
+            try checkWorld(epoch)
+            let data = loadedSlot.0
+            beginCheckpointBranch(card: loadedSlot.1)
+            if loadedSlot.2 { notice = "主档或配套地形异常，已从上一次可读备份恢复。" }
             let world: WorldMap
             if Self.isNativeSwiftSave(data) {
                 // A Swift save: the full run and its geometry, no replay.
@@ -4116,32 +4123,42 @@ import LieguojiCore
     }
     /// Saves and waits for the file (export needs a self-contained single-file archive on disk).
     @discardableResult func saveNow(isAutosave: Bool = false, embedStatics: Bool = false) async -> Bool {
-        guard let st = state else { return false }
-        let info = currentCard()
-        let title = info?.title ?? ""
-        let dateText = st.dateText
-        guard let data = await native.save(isAutosave: isAutosave, embedStatics: embedStatics, title: title, dateText: dateText) else { return false }
-        let url = Self.saveURL, backup = Self.backupSaveURL, card = Self.currentCardURL
-        return await Task.detached(priority: .utility) { () -> Bool in
-            // v38.5.7 双槽原子热备：写入新档前将已存在的旧档备份至 `current.lgj.bak`，意外杀进程或断电绝不丢档
-            if FileManager.default.fileExists(atPath: url.path) {
-                try? FileManager.default.removeItem(at: backup)
-                try? FileManager.default.copyItem(at: url, to: backup)
-            }
-            guard (try? data.write(to: url, options: .atomic)) != nil else { return false }
-            if let info, let raw = try? JSONEncoder().encode(info) { try? raw.write(to: card, options: .atomic) }
+        guard let st = state, let info = currentCard(), !replayActive else { return false }
+        let epoch = worldEpoch, ticket = WorldSaveStore.nextTicket()
+        guard let data = await native.save(isAutosave: isAutosave, embedStatics: embedStatics,
+                                           title: info.title, dateText: st.dateText), worldEpoch == epoch else {
+            if epoch == worldEpoch { notice = "世界未能保存，已保留上一份存档。" }
+            return false
+        }
+        return await commitCurrent(data, card: info, ticket: ticket)
+    }
+
+    private func commitCurrent(_ data: Data, card: ArchivedWorld, ticket: UInt64) async -> Bool {
+        let url = Self.saveURL, backup = Self.backupSaveURL
+        do {
+            try await Task.detached(priority: .utility) {
+                try LocalWorldArchive.write(data, to: url, card: card, backup: backup, ticket: ticket)
+            }.value
             return true
-        }.value
+        } catch WorldSaveStore.Failure.outdated { return false }
+        catch { notice = "存档写入失败，保留了旧档。\(error.localizedDescription)"; return false }
     }
     /// 导出存档: a dated copy of the current save for the share sheet (Files, AirDrop…), a backup
     /// against the 7-day expiry of a self-signed install.
     func exportCopy() async -> URL? {
-        if state != nil { await saveNow(isAutosave: false, embedStatics: true) }
+        if state != nil { guard await saveNow(isAutosave: false, embedStatics: true) else { return nil } }
         guard hasSave else { return nil }
         let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmm"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("列国纪存档-\(f.string(from: Date())).lgj")
         try? FileManager.default.removeItem(at: url)
-        do { try FileManager.default.copyItem(at: Self.saveURL, to: url); return url } catch { return nil }
+        let original = Self.saveURL
+        return await Task.detached(priority: .utility) { () -> URL? in
+            do {
+                let full = try WorldSaveCodec.portable(WorldSaveStore.data(original))
+                try WorldSaveStore.write(full, to: url)
+                return url
+            } catch { return nil }
+        }.value
     }
     /// 导入存档: a chosen .lgj replaces the current save (the old one is kept as 导入前备份.lgj), then loads.
     func importSave(from url: URL) async {
@@ -4149,9 +4166,14 @@ import LieguojiCore
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: url), (data.first == UInt8(ascii: "{") || Self.isNativeSwiftSave(data)) else { failure = "这不是列国纪存档。"; return }
         let backup = Self.saveURL.deletingLastPathComponent().appendingPathComponent("导入前备份.lgj")
-        if hasSave { try? FileManager.default.removeItem(at: backup); try? FileManager.default.copyItem(at: Self.saveURL, to: backup) }
-        do { try data.write(to: Self.saveURL, options: .atomic) } catch { failure = "存档无法写入：\(error.localizedDescription)"; return }
-        try? FileManager.default.removeItem(at: Self.currentCardURL)
+        let target = Self.saveURL, ticket = WorldSaveStore.nextTicket()
+        do {
+            try await Task.detached(priority: .utility) {
+                try WorldSaveCodec.validate(data)
+                let info = ArchivedWorld(id: UUID().uuidString, title: "导入的世界", date: "", nations: 0, day: 0, saved: Date(), branchID: UUID())
+                try LocalWorldArchive.write(data, to: target, card: info, backup: backup, ticket: ticket)
+            }.value
+        } catch { failure = "存档无法写入：\(error.localizedDescription)"; return }
         await continueGame()
     }
 

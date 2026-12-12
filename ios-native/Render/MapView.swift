@@ -1795,7 +1795,11 @@ struct MapView: UIViewRepresentable {
             }
             // Painting: one finger drags the brush over provinces (two fingers still move the map).
             if controller.paintNation != nil && !pinching && g.numberOfTouches <= 1 {
-                if g.state == .ended || g.state == .cancelled { lastPainted = nil; return }
+                if g.state == .ended || g.state == .cancelled || g.state == .failed {
+                    lastPainted = nil
+                    if controller.editorMap != nil { controller.onTerrainStrokeEnd?() }
+                    return
+                }
                 let p = g.location(in: mtk), w = camera.toWorld(x: Double(p.x), y: Double(p.y), viewport: viewport)
                 if let cell = picker.cell(atX: Float(w.x), y: Float(w.y)), map.province.indices.contains(cell), map.province[cell] >= 0 {
                     let province = Int(map.province[cell])
@@ -2073,7 +2077,11 @@ struct MapView: UIViewRepresentable {
                 return
             }
             if controller.paintNation != nil {
-                if let province { impact.impactOccurred(); controller.onPaint?(province) }
+                if let province {
+                    impact.impactOccurred()
+                    controller.onPaint?(province)
+                    if controller.editorMap != nil { controller.onTerrainStrokeEnd?() }
+                }
                 return
             }
             if controller.marchingFleet != nil {

@@ -468,12 +468,12 @@ struct CustomScenarioEditorSheet: View {
                 EditorialDivider(inset: 0)
                 HStack(spacing: 10) {
                     EditorialTactileButton(title: "保存修改", icon: .save, accent: true, fullWidth: true) {
-                        let updated = persistChanges()
+                        guard let updated = persistChanges() else { return }
                         toast = "副本「\(updated.title)」文字与封面已保存"
                         GameFeel.shared.notify(.success)
                     }
                     EditorialTactileButton(title: "进入此副本", icon: .play, solid: true, fullWidth: true) {
-                        let updated = persistChanges()
+                        guard let updated = persistChanges() else { return }
                         onPlay(updated)
                     }
                 }
@@ -489,7 +489,7 @@ struct CustomScenarioEditorSheet: View {
                 image: coverImage,
                 onPlay: {
                     showFullCover = false
-                    let updated = persistChanges()
+                    guard let updated = persistChanges() else { return }
                     onPlay(updated)
                 }
             )
@@ -561,7 +561,7 @@ struct CustomScenarioEditorSheet: View {
                     }
                     if let onEditTerrain {
                         EditorialTactileButton(title: "改绘山河版图", icon: .brush, compact: true, fullWidth: true) {
-                            let updated = persistChanges()
+                            guard let updated = persistChanges() else { return }
                             onEditTerrain(updated)
                         }
                     }
@@ -781,13 +781,18 @@ struct CustomScenarioEditorSheet: View {
     }
 
     @discardableResult
-    private func persistChanges() -> HistoricalScenario {
+    private func persistChanges() -> HistoricalScenario? {
         var updated = buildUpdatedScenario()
         if let coverImage, let fname = LocalWorkshopStore.saveCoverImage(coverImage, for: updated.id) {
             updated.customCoverFilename = fname
             HistoricalThumbnailCache.shared.store(coverImage, for: HistoricalThumbnailCache.cacheKey(for: updated), writeToDisk: true)
         }
-        try? LocalWorkshopStore.save(updated)
+        do {
+            try LocalWorkshopStore.save(updated)
+        } catch {
+            toast = "副本未能写入，当前编辑仍保留。请检查可用空间后重试。"
+            return nil
+        }
         onSaved(updated)
         return updated
     }

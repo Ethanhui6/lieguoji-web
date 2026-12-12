@@ -47,7 +47,26 @@ struct WorldCheckpoint: Codable, Identifiable, Equatable {
     let aliveCount: Int
     let fileName: String
     let savedAt: Date
+    var branch: UUID? = nil
+    var bytes: Int64? = nil
+    var legacy: Bool? = nil
     var id: Int { day }
+
+    static func list(in directory: URL, branch: UUID?) -> [WorldCheckpoint] {
+        guard let raw = try? WorldSaveStore.data(directory.appendingPathComponent("index.json")),
+              let rows = try? JSONDecoder().decode([WorldCheckpoint].self, from: raw) else { return [] }
+        var days = Set<Int>()
+        return rows.compactMap { row -> WorldCheckpoint? in
+            guard (0...100_000_000).contains(row.day), WorldSaveStore.checkpointName(row.fileName),
+                  row.branch == branch, days.insert(row.day).inserted else { return nil }
+            let url = directory.appendingPathComponent(row.fileName)
+            guard let file = StorageInventory.inspect(url, path: row.fileName) else { return nil }
+            var checked = row
+            checked.bytes = file.allocated
+            checked.legacy = branch == nil
+            return checked
+        }.sorted { $0.day < $1.day }
+    }
 }
 
 // MARK: - GameModel 扩展：史册查询、山河回放与历史节点回溯
@@ -61,92 +80,104 @@ extension GameModel {
         await query(ReplayTimelineData.self) { await native.replayTimeline() }
     }
 
-    /// 回溯节点存放目录（按当前世界种子与日期区分，互不干扰）。
+    func beginCheckpointBranch(card: ArchivedWorld? = nil) {
+        WorldSaveStore.nextTicket()
+        if replayActive { exitReplay(restoreLive: false) }
+        native.replayGate.locked = false
+        checkpointBranch = card?.branchID ?? UUID()
+        branchParent = card?.sourceBranch
+        branchSourceDay = card?.sourceDay
+        checkpointBusy = false
+        checkpoints = []
+        legacyCheckpoints = []
+        lastCheckpointDay = -9999
+        loadCheckpoints()
+    }
+
     private var checkpointDirectory: URL? {
-        guard let map else { return nil }
-        let safeSeed = map.meta.seed.filter { $0.isLetter || $0.isNumber || $0 == "-" }
-        let folder = safeSeed.isEmpty ? "world-\(map.meta.provinces.count)" : "world-\(safeSeed)-\(map.meta.provinces.count)"
-        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("列国纪/回溯节点/\(folder)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return nil }
+        return WorldSaveStore.branchDirectory(in: documents, id: checkpointBranch)
+    }
+
+    /// 旧版用种子和州数分目录，无法判断是否为同一局。只允许明确确认后以独立副本打开。
+    private var legacyCheckpointDirectory: URL? {
+        guard let map, let directory = checkpointDirectory else { return nil }
+        let seed = map.meta.seed.filter { $0.isLetter || $0.isNumber || $0 == "-" }
+        let folder = seed.isEmpty ? "world-\(map.meta.provinces.count)" : "world-\(seed)-\(map.meta.provinces.count)"
+        return directory.deletingLastPathComponent().appendingPathComponent(folder, isDirectory: true)
     }
 
     func loadCheckpoints() {
-        guard let dir = checkpointDirectory else { checkpoints = []; return }
-        let indexURL = dir.appendingPathComponent("index.json")
-        if let raw = try? Data(contentsOf: indexURL), let list = try? JSONDecoder().decode([WorldCheckpoint].self, from: raw) {
-            let valid = list.filter { FileManager.default.fileExists(atPath: dir.appendingPathComponent($0.fileName).path) }
-                .sorted { $0.day < $1.day }
-            checkpoints = valid
-            lastCheckpointDay = valid.last?.day ?? -9999
-        } else {
-            checkpoints = []
-            lastCheckpointDay = -9999
-        }
-    }
-
-    /// 推演每跨过约 2 游戏年（或开局首日）静默留存一份可继续推演的回溯节点，最多保留 14 份（始终保留最早节点）。
-    func maybeRecordCheckpoint(_ next: GameState) {
-        guard !replayActive, !checkpointBusy, let dir = checkpointDirectory else { return }
-        let gap = next.day - lastCheckpointDay
-        guard checkpoints.isEmpty || gap >= 730 else { return }
-        lastCheckpointDay = next.day
-        checkpointBusy = true
-        let day = next.day, dateText = next.dateText, alive = next.nations.filter(\.alive).count
-        let fileName = "day-\(day).lgj"
-        Task { [weak self] in
-            defer { Task { @MainActor in self?.checkpointBusy = false } }
-            guard let self, let data = await self.native.save() else { return }
-            var current = self.checkpoints.filter { $0.day != day }
-            let cp = WorldCheckpoint(day: day, dateText: dateText, aliveCount: alive, fileName: fileName, savedAt: Date())
-            current.append(cp)
-            current.sort { $0.day < $1.day }
-            var removed = [String]()
-            while current.count > 14 {
-                let drop = current.remove(at: 1)
-                removed.append(drop.fileName)
-            }
-            let updated = current
-            let ok = await Task.detached(priority: .utility) { () -> Bool in
-                let fileURL = dir.appendingPathComponent(fileName)
-                guard (try? data.write(to: fileURL, options: .atomic)) != nil else { return false }
-                for r in removed { try? FileManager.default.removeItem(at: dir.appendingPathComponent(r)) }
-                if let raw = try? JSONEncoder().encode(updated) {
-                    try? raw.write(to: dir.appendingPathComponent("index.json"), options: .atomic)
-                }
-                return true
-            }.value
-            if ok { self.checkpoints = updated }
-        }
-    }
-
-    /// 回到某个已保存的历史回溯节点，直接从该节点继续推演！
-    func rollbackToCheckpoint(_ cp: WorldCheckpoint) async {
         guard let dir = checkpointDirectory else { return }
-        let fileURL = dir.appendingPathComponent(cp.fileName)
-        guard let data = try? Data(contentsOf: fileURL) else {
-            notice = "该历史节点文件已丢失"
-            return
-        }
-        exitReplay(restoreLive: false)
-        pause(saving: false)
-        worldEpoch &+= 1
-        let epoch = worldEpoch
-        do {
-            let opened = try await native.open(data, world: epoch)
-            guard epoch == worldEpoch else { return }
-            nativeRevision = opened.revision
-            advanceOwnership = AdvanceOwnership()
-            if let next = await Self.decode(GameState.self, from: opened.state) {
-                controller.snapArmies = true
-                apply(next)
-                notice = "已回到 \(cp.dateText)，可从此处重新改写历史"
-                GameFeel.shared.notify(.success)
+        checkpoints = WorldCheckpoint.list(in: dir, branch: checkpointBranch)
+        lastCheckpointDay = checkpoints.last?.day ?? -9999
+        legacyCheckpoints = legacyCheckpointDirectory.map { WorldCheckpoint.list(in: $0, branch: nil) } ?? []
+    }
+
+    /// 本分支保留开局与最近 13 个节点。只有新主体与索引都写完，才可淘汰该分支的旧节点。
+    func maybeRecordCheckpoint(_ next: GameState) {
+        guard !replayActive, !checkpointBusy, let dir = checkpointDirectory,
+              next.day - lastCheckpointDay >= 730 else { return }
+        checkpointBusy = true
+        let branch = checkpointBranch, epoch = worldEpoch
+        let day = next.day, dateText = next.dateText, alive = next.nations.filter(\.alive).count
+        let fileName = "day-\(day)-\(UUID().uuidString).lgj"
+        Task { [weak self] in
+            guard let self else { return }
+            defer { if self.checkpointBranch == branch { self.checkpointBusy = false } }
+            guard let data = await self.native.save(embedStatics: false, dateText: dateText),
+                  self.worldEpoch == epoch, self.checkpointBranch == branch else { return }
+            let cp = WorldCheckpoint(day: day, dateText: dateText, aliveCount: alive, fileName: fileName,
+                                     savedAt: Date(), branch: branch)
+            let updated = await Task.detached(priority: .utility) { () -> [WorldCheckpoint]? in
+                try? WorldSaveStore.serialized {
+                    var current = WorldCheckpoint.list(in: dir, branch: branch)
+                    let index = dir.appendingPathComponent("index.json")
+                    if current.isEmpty && FileManager.default.fileExists(atPath: index.path) {
+                        throw WorldSaveStore.Failure.invalid
+                    }
+                    if current.contains(where: { $0.day == day }) { return current }
+                    current.append(cp)
+                    current.sort { $0.day < $1.day }
+                    var expired = [WorldCheckpoint]()
+                    while current.count > 14 { expired.append(current.remove(at: 1)) }
+                    let raw = try JSONEncoder().encode(current)
+                    try WorldSaveStore.commit(data, to: dir.appendingPathComponent(fileName), index: (index, raw),
+                                              validate: WorldSaveCodec.validate)
+                    for row in expired where row.branch == branch && WorldSaveStore.checkpointName(row.fileName) {
+                        let old = dir.appendingPathComponent(row.fileName)
+                        if WorldSaveStore.regular(old) { try? FileManager.default.removeItem(at: old) }
+                    }
+                    return WorldCheckpoint.list(in: dir, branch: branch)
+                }
+            }.value
+            guard self.worldEpoch == epoch, self.checkpointBranch == branch else { return }
+            if let updated {
+                self.checkpoints = updated
+                self.lastCheckpointDay = updated.last?.day ?? day
+            } else {
+                self.lastCheckpointDay = day - 700
+                self.notice = "本次回溯节点未能保存，早前节点已保留。"
             }
-        } catch {
-            notice = "回溯节点载入失败：\(error.localizedDescription)"
+        }
+    }
+
+    func rollbackToCheckpoint(_ cp: WorldCheckpoint) async {
+        let legacy = cp.legacy == true
+        guard let dir = legacy ? legacyCheckpointDirectory : checkpointDirectory,
+              legacy ? legacyCheckpoints.contains(cp) : (cp.branch == checkpointBranch && checkpoints.contains(cp)),
+              WorldSaveStore.checkpointName(cp.fileName) else { notice = "节点来源发生变化，请重新选择。"; return }
+        let url = dir.appendingPathComponent(cp.fileName)
+        guard let data = try? WorldSaveStore.data(url) else { notice = "找不到该回溯节点。"; return }
+        let info = ArchivedWorld(id: UUID().uuidString, title: "分支 · " + cp.dateText, date: cp.dateText,
+                                 nations: cp.aliveCount, day: cp.day, saved: Date(), branchID: UUID(),
+                                 sourceDay: cp.day, sourceBranch: cp.branch)
+        if let problem = await activateLocalCopy(data, card: info) {
+            notice = "分支未能打开。\(problem)"
             GameFeel.shared.notify(.error)
+        } else {
+            notice = "已从 \(cp.dateText) 另开分支，原进度保存在卷宗中。"
+            GameFeel.shared.notify(.success)
         }
     }
 
@@ -214,9 +245,17 @@ extension GameModel {
         controller.interactive = true
         controller.sheetOpen = false
         controller.replayLocked = true
+        native.replayGate.locked = true
+        let requestedEpoch = worldEpoch
         controller.replayScrubbing = false
         loadCheckpoints()
-        guard let timeline = await replayTimeline(), !timeline.frames.isEmpty else {
+        let playback = await replayTimeline()
+        guard requestedEpoch == worldEpoch, controller.replayLocked else {
+            if !replayActive { native.replayGate.locked = false }
+            return
+        }
+        guard let timeline = playback, !timeline.frames.isEmpty else {
+            native.replayGate.locked = false
             controller.replayLocked = false
             notice = "尚未积累足够的历史记录，推演片刻后再试"
             return
@@ -261,6 +300,10 @@ extension GameModel {
     }
 
     func exitReplay(restoreLive: Bool = true) {
+        native.replayGate.locked = false
+        replayPreviewTask?.cancel()
+        replayPreviewTask = nil
+        pendingPreviewIndex = nil
         replayTimer?.cancel()
         replayTimer = nil
         replayPlaying = false
@@ -308,12 +351,35 @@ extension GameModel {
         let now = CACurrentMediaTime()
         if scrubbing {
             // 拖拽滑轨期间以 35Hz 节流舆图填色并跳过重型国界/国名重算，滑珠本身保持 120Hz 零延迟跟手；松手时完整提交。
-            guard now - lastReplayScrubTime >= 0.026 else { return }
+            pendingPreviewIndex = clamped
+            if now - lastReplayScrubTime < 0.026 {
+                if replayPreviewTask == nil {
+                    let delay = max(0, 0.026 - (now - lastReplayScrubTime))
+                    replayPreviewTask = Task { @MainActor [weak self] in
+                        try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                        guard let self, !Task.isCancelled else { return }
+                        self.replayPreviewTask = nil
+                        guard self.replayActive, let last = self.pendingPreviewIndex,
+                              let current = self.replayTimelineData, current.frames.indices.contains(last) else { return }
+                        self.pendingPreviewIndex = nil
+                        self.lastReplayScrubTime = CACurrentMediaTime()
+                        self.controller.replayScrubbing = true
+                        self.applyReplayFrame(at: last, in: current, animated: false, scrubbing: true)
+                    }
+                }
+                return
+            }
+            replayPreviewTask?.cancel()
+            replayPreviewTask = nil
+            pendingPreviewIndex = nil
             lastReplayScrubTime = now
             controller.replayScrubbing = true
             applyReplayFrame(at: clamped, in: timeline, animated: false, scrubbing: true)
             return
         }
+        replayPreviewTask?.cancel()
+        replayPreviewTask = nil
+        pendingPreviewIndex = nil
         lastReplayScrubTime = now
         controller.replayScrubbing = false
         applyReplayFrame(at: clamped, in: timeline, animated: animated, scrubbing: false)
@@ -1551,14 +1617,15 @@ struct ReplayOverlay: View {
                     seal: "溯",
                     showGrabber: false
                 )
-                Text("将把当前世界状态恢复至该历史节点，之后的战局与王朝走向均可重新演绎。")
+                Text((cp.legacy == true ? "旧版节点仅能核对种子与州数，请确认来源。 " : "") +
+                     "从第 \(cp.day) 日另存分支。节点占用 \(StorageInventory.format(cp.bytes ?? 0))，另需保存当前进度。原世界收入卷宗，节点保留。")
                     .font(Theme.body).foregroundStyle(Theme.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Theme.Layout.sectionInset)
                 VStack(spacing: 10) {
                     GiltHoldConfirmButton(
-                        title: "长按回溯至 \(cp.dateText)",
-                        detail: "此后的推演进度将被该历史节点覆盖",
+                        title: "长按另存分支",
+                        detail: "从 \(cp.dateText) 开始推演，原进度保留",
                         destructive: false
                     ) {
                         confirmRollback = nil
@@ -1698,6 +1765,20 @@ private struct ReplayNodesSheet: View {
 
                 if tab == "checkpoints" {
                     Group2 {
+                        Row(label: "分支 \(model.checkpointBranch.uuidString.prefix(6))",
+                            value: StorageInventory.format(model.checkpoints.reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }))
+                        Text("约每两年保留一次，最多 14 个节点，始终保留开局。")
+                            .font(Theme.caption).foregroundStyle(Theme.ink2).padding(.horizontal, 16)
+                        if !model.legacyCheckpoints.isEmpty {
+                            DisclosureGroup("旧版同种子节点 · 需核对来源") {
+                                ForEach(model.legacyCheckpoints) { old in
+                                    Button { onRollback(old) } label: {
+                                        Text("旧版 · " + old.dateText + " · " + StorageInventory.format(old.bytes ?? 0))
+                                            .font(Theme.label).frame(maxWidth: .infinity, minHeight: 44)
+                                    }.buttonStyle(.giltSubtle)
+                                }
+                            }.font(Theme.label).padding(.horizontal, 16)
+                        }
                         if model.checkpoints.isEmpty {
                             Row(label: "回溯节点", value: "推演满两年或开局后自动留存可续推节点")
                         }

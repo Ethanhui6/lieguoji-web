@@ -183,8 +183,8 @@ import LieguojiCore
     @Published var referenceVisible: Bool = true
 
     let inputs: PreviewWorld.Inputs
-    let seed: String
-    let template: String
+    private(set) var seed: String
+    private(set) var template: String
     /// 根据当前加载的 Voronoi 网格分辨率动态决定州郡上限（20K→480、60K→1600、120K→3200）与国家上限（80 国）。
     var maxProvinces: Int {
         let cells = inputs.grid.points.count
@@ -204,9 +204,11 @@ import LieguojiCore
     /// 玩家在 Step 2 手绘模式下定制的逐格州郡编号（-1 表示海洋/未涂）；自动划州模式时为 nil。
     private(set) var customProvinceCells: [Int]?
     private let controller: MapController
-    private var undo: [[UInt8]] = [], redo: [[UInt8]] = []
+    private var undo: [TerrainEdit] = [], redo: [TerrainEdit] = []
     private var strokeStart: [UInt8]?
-    private var provinceUndo: [[Int]] = [], provinceRedo: [[Int]] = []
+    private var provinceUndo: [EditorPatch<Int>] = [], provinceRedo: [EditorPatch<Int>] = []
+    private var provinceDirty = Set<Int>()
+    private var previewPaletteValid = false
     private var provinceStrokeStart: [Int]?
     private var lastFlush = Date.distantPast
     private var dirty = Set<Int>()
@@ -578,6 +580,7 @@ import LieguojiCore
     }
 
     func endStroke() {
+        if step == .nations { finishNationStroke(); return }
         if step == .provinces && provinceMode == .manual {
             endProvinceStroke()
             return
@@ -586,23 +589,148 @@ import LieguojiCore
         strokeStart = nil
         flushQuick()
         if start != heights {
-            pushTerrainUndo(start)
+            pushTerrainUndo(start, stroke: true)
             customProvinceCells = nil
+            writeDraft()
         }
         measureLand()
         recompute()
     }
 
-    private func pushTerrainUndo(_ snapshot: [UInt8]) {
-        undo.append(snapshot)
-        if undo.count > 40 { undo.removeFirst() }
-        redo.removeAll()
-        canUndo = !undo.isEmpty; canRedo = false
-        controller.activeHistoricalRegion = ""
+    private var draftMesh = ""
+    private var editRevision = 0
+    private var pendingLayout: EditorDraft?
+    @Published var previousDraft: EditorDraft?
+
+    func checkForDraft() async {
+        guard ready, draftMesh.isEmpty else { return }
+        let sites = inputs.base.sites, count = heights.count
+        let revision = editRevision
+        let mesh = await Task.detached(priority: .utility) { EditorDraft.meshID(sites, count: count) }.value
+        draftMesh = mesh
+        if revision != 0 { writeDraft(); return }
+        let saved = await EditorDraftStore.shared.read(mesh: mesh, count: count)
+        guard !Task.isCancelled, revision == editRevision,
+              saved?.scenario?.id == activeHistoricalScenario?.id || activeHistoricalScenario == nil else { return }
+        previousDraft = saved
     }
 
-    func undoStroke() { guard let prev = undo.popLast() else { return }; redo.append(heights); heights = prev; customProvinceCells = nil; controller.activeHistoricalRegion = ""; canUndo = !undo.isEmpty; canRedo = true; GameFeel.shared.tap(); measureLand(); recompute() }
-    func redoStroke() { guard let next = redo.popLast() else { return }; undo.append(heights); heights = next; customProvinceCells = nil; controller.activeHistoricalRegion = ""; canUndo = true; canRedo = !redo.isEmpty; GameFeel.shared.tap(); measureLand(); recompute() }
+    private func writeDraft() {
+        guard ready, pendingLayout == nil else { return }
+        editRevision &+= 1
+        guard !draftMesh.isEmpty else { return }
+        let draft = EditorDraft(schema: 1, date: Date(), mesh: draftMesh, seed: seed, template: template,
+                                heights: Data(heights), provinces: provinces, nations: nations, provinceCells: customProvinceCells,
+                                owners: step == .nations ? owners : [], capitals: step == .nations ? seeds : [],
+                                selected: selected, stage: step == .terrain ? 0 : (step == .provinces ? 1 : 2),
+                                region: historicalRegion, scenario: activeHistoricalScenario)
+        EditorDraftStore.shared.enqueue(draft) { [weak self] in
+            Task { @MainActor [weak self] in self?.message = "草稿未能写入，请检查可用空间。" }
+        }
+    }
+
+    func restoreDraft(_ draft: EditorDraft) {
+        guard draft.valid(id: draftMesh, count: heights.count) else { message = "草稿网格已变化，保留当前画布。"; return }
+        releasePaint()
+        computing &+= 1
+        seed = draft.seed; template = draft.template
+        heights = Array(draft.heights)
+        nations = draft.nations; provinces = min(maxProvinces, draft.provinces)
+        customProvinceCells = draft.provinceCells
+        historicalRegion = draft.region
+        activeHistoricalScenario = draft.scenario
+        controller.activeHistoricalRegion = draft.region == .custom ? "" : draft.region.rawValue
+        strokeStart = nil; provinceStrokeStart = nil; nationStart = nil
+        dirty.removeAll(); provinceDirty.removeAll()
+        undo.removeAll(); redo.removeAll()
+        provinceUndo.removeAll(); provinceRedo.removeAll()
+        nationUndo.removeAll(); nationRedo.removeAll()
+        canUndo = false; canRedo = false; canUndoProvince = false; canRedoProvince = false
+        canUndoNation = false; canRedoNation = false
+        step = draft.stage == 0 ? .terrain : .provinces
+        provinceMode = customProvinceCells == nil ? .auto : .manual
+        controller.mode = step == .terrain ? .terrain : .political
+        controller.terrainBrush = step == .terrain || provinceMode == .manual
+        if provinceMode == .manual { refreshProvincePalette() }
+        pendingLayout = draft.stage == 2 ? draft : nil
+        measureLand()
+        recompute()
+    }
+
+    private func finishDraftLayout() {
+        guard let draft = pendingLayout else { return }
+        pendingLayout = nil
+        guard draft.owners.count == map.meta.provinces.count else {
+            message = "已恢复山川与州界。州郡数量已变化，请重新校对都城和归属。"
+            return
+        }
+        toNations()
+        guard step == .nations else { return }
+        owners = draft.owners; seeds = draft.capitals; selected = draft.selected
+        controller.paintNation = selected
+        applyLayout()
+        message = "已恢复上次编辑的地形、州界、列国与都城。"
+    }
+
+    private struct TerrainEdit {
+        let patch: EditorPatch<UInt8>
+        let provinceCells: [Int]?
+        let region: HistoricalRegion
+        let scenario: HistoricalScenario?
+        let activeRegion: String
+        let nations: Int
+        let provinces: Int
+    }
+
+    private func terrainEdit(_ patch: EditorPatch<UInt8>) -> TerrainEdit {
+        TerrainEdit(patch: patch, provinceCells: customProvinceCells, region: historicalRegion, scenario: activeHistoricalScenario,
+                    activeRegion: controller.activeHistoricalRegion, nations: nations, provinces: provinces)
+    }
+
+    private func restoreTerrain(_ edit: TerrainEdit) -> TerrainEdit {
+        let inverse = terrainEdit(edit.patch.restore(&heights))
+        customProvinceCells = edit.provinceCells
+        historicalRegion = edit.region; activeHistoricalScenario = edit.scenario
+        controller.activeHistoricalRegion = edit.activeRegion
+        nations = edit.nations; provinces = edit.provinces
+        resetProvinceHistory()
+        GameFeel.shared.tap()
+        measureLand()
+        recompute()
+        writeDraft()
+        return inverse
+    }
+
+    private func resetProvinceHistory() {
+        provinceUndo.removeAll(); provinceRedo.removeAll()
+        provinceStrokeStart = nil; provinceDirty.removeAll()
+        canUndoProvince = false; canRedoProvince = false
+    }
+
+    private func pushTerrainUndo(_ snapshot: [UInt8], stroke: Bool = false) {
+        guard ready else { return }
+        let patch: EditorPatch<UInt8> = stroke ? .init(from: snapshot, to: heights) : .replace(snapshot)
+        undo.append(terrainEdit(patch))
+        if undo.count > 40 { undo.removeFirst() }
+        redo.removeAll()
+        canUndo = true; canRedo = false
+        controller.activeHistoricalRegion = ""
+        resetProvinceHistory()
+        if !stroke { Task { @MainActor [weak self] in self?.writeDraft() } }
+    }
+
+    func undoStroke() {
+        guard let edit = undo.popLast() else { return }
+        redo.append(restoreTerrain(edit))
+        canUndo = !undo.isEmpty; canRedo = true
+    }
+
+    func redoStroke() {
+        guard let edit = redo.popLast() else { return }
+        undo.append(restoreTerrain(edit))
+        canUndo = true; canRedo = !redo.isEmpty
+    }
+
 
     // MARK: 一键地形与空白底图
 
@@ -673,7 +801,6 @@ import LieguojiCore
     func applyHydrologicErosion() {
         guard ready && !busy else { return }
         let snap = heights
-        pushTerrainUndo(snap)
         let cols = inputs.grid.cellsX, rows = inputs.grid.cellsY
         busy = true
         computing += 1
@@ -689,6 +816,7 @@ import LieguojiCore
             let built = PreviewWorld.terrain(input, heights: eroded).map
             await MainActor.run {
                 guard let self, ticket == self.computing else { return }
+                self.pushTerrainUndo(snap)
                 self.heights = eroded
                 self.customProvinceCells = nil
                 self.map = built
@@ -823,6 +951,7 @@ import LieguojiCore
                 customProvinceCells = cells
             }
             refreshProvincePalette()
+            previewPaletteValid = false
             controller.terrainBrush = true
             controller.mode = .political
             applyManualProvinceColors()
@@ -856,7 +985,9 @@ import LieguojiCore
     }
 
     private func pushProvinceUndo(_ snap: [Int]) {
-        provinceUndo.append(snap)
+        guard let current = customProvinceCells else { return }
+        provinceUndo.append(.init(from: snap, to: current))
+        writeDraft()
         if provinceUndo.count > 40 { provinceUndo.removeFirst() }
         provinceRedo.removeAll()
         canUndoProvince = !provinceUndo.isEmpty; canRedoProvince = false
@@ -864,8 +995,10 @@ import LieguojiCore
 
     func undoProvince() {
         guard let prev = provinceUndo.popLast(), let cur = customProvinceCells else { return }
-        provinceRedo.append(cur)
-        customProvinceCells = prev
+        var cells = cur
+        provinceRedo.append(prev.restore(&cells))
+        customProvinceCells = cells
+        writeDraft()
         canUndoProvince = !provinceUndo.isEmpty; canRedoProvince = true
         refreshProvincePalette()
         rebuildManualProvinces()
@@ -874,8 +1007,10 @@ import LieguojiCore
 
     func redoProvince() {
         guard let next = provinceRedo.popLast(), let cur = customProvinceCells else { return }
-        provinceUndo.append(cur)
-        customProvinceCells = next
+        var cells = cur
+        provinceUndo.append(next.restore(&cells))
+        customProvinceCells = cells
+        writeDraft()
         canUndoProvince = true; canRedoProvince = !provinceRedo.isEmpty
         refreshProvincePalette()
         rebuildManualProvinces()
@@ -906,6 +1041,7 @@ import LieguojiCore
             while head < q.count {
                 let cur = q[head]; head += 1
                 cells[cur] = activeProvinceId
+                provinceDirty.insert(cur)
                 guard cur < neighbors.count else { continue }
                 for nb in neighbors[cur] where nb < cells.count && !visited[nb] && heights[nb] >= 20 && cells[nb] == orig {
                     visited[nb] = true; q.append(nb)
@@ -926,6 +1062,7 @@ import LieguojiCore
                     let dx = map.sites[c * 2] - px, dy = map.sites[c * 2 + 1] - py
                     if dx * dx + dy * dy <= r * r && cells[c] != activeProvinceId {
                         cells[c] = activeProvinceId; changed = true
+                        provinceDirty.insert(c)
                     }
                 }
             } }
@@ -950,6 +1087,17 @@ import LieguojiCore
         guard let cells = customProvinceCells else { return }
         let limit = min(map.cellCount, cells.count)
         let palette = PreviewWorld.palette
+        // During a drag only repaint affected cells; rebuild adjacency and polygons once on lift.
+        if previewPaletteValid, !provinceDirty.isEmpty, map.meta.provinces.indices.contains(activeProvinceId) {
+            for c in provinceDirty where c < limit {
+                map.province[c] = heights[c] >= 20 ? Int32(max(0, cells[c])) : -1
+            }
+            provinceDirty.removeAll(keepingCapacity: true)
+            show(map, sea: false)
+            return
+        }
+        previewPaletteValid = true
+        provinceDirty.removeAll(keepingCapacity: true)
         var maxPid = 0
         for c in 0..<limit {
             let pid = heights[c] >= 20 ? max(0, cells[c]) : -1
@@ -969,6 +1117,7 @@ import LieguojiCore
 
     /// 将手绘州郡格网后台规整为合法闭合多边形州郡，确保可无缝进入 Step 3「列国」与实机开局。
     func rebuildManualProvinces() {
+        previewPaletteValid = false
         guard let cells = customProvinceCells else { return }
         computing += 1
         let ticket = computing, input = inputs, h = heights, n = nations
@@ -983,7 +1132,9 @@ import LieguojiCore
                     self.provinces = built.meta.provinces.count
                     self.message = ""
                     self.show(built, sea: false)
+                    self.finishDraftLayout()
                 } else {
+                    self.pendingLayout = nil
                     self.message = "至少需手绘 2 个互异州郡区域"
                 }
             }
@@ -1029,6 +1180,7 @@ import LieguojiCore
                 self.map = finalBuilt; self.busy = false; self.ready = true
                 if step == .provinces && finalBuilt.meta.provinces.isEmpty { self.message = "陆地太少，无法划分州郡" } else if self.message == "陆地太少，无法划分州郡" { self.message = "" }
                 self.show(finalBuilt, sea: true)
+                self.finishDraftLayout()
             }
         }
     }
@@ -1069,11 +1221,13 @@ import LieguojiCore
     private var regionNeighbors: [[Int]] = []
     private var regionHeights: [Float] = []
     private var rebalanceSalt = 1
-    private var nationUndo: [(owners: [Int], seeds: [Int], selected: Int)] = []
-    private var nationRedo: [(owners: [Int], seeds: [Int], selected: Int)] = []
+    private var nationUndo: [EditorNationPatch] = []
+    private var nationRedo: [EditorNationPatch] = []
+    private var nationStart: (owners: [Int], seeds: [Int], selected: Int)?
     private var savedPaint: ((Int) -> Void)?
 
     func releasePaint() {
+        finishNationStroke()
         controller.paintNation = nil
         if let s = savedPaint { controller.onPaint = s; savedPaint = nil }
     }
@@ -1112,34 +1266,47 @@ import LieguojiCore
         recompute()
     }
 
-    private func pushNationUndo() {
-        nationUndo.append((owners, seeds, selected))
+    private func beginNationStroke() {
+        if nationStart == nil { nationStart = (owners, seeds, selected) }
+    }
+
+    private func finishNationStroke() {
+        guard let old = nationStart else { return }
+        nationStart = nil
+        guard old.owners != owners || old.seeds != seeds else { return }
+        nationUndo.append(.init(owners: .init(from: old.owners, to: owners),
+                                seeds: .init(from: old.seeds, to: seeds), selected: old.selected))
         if nationUndo.count > 40 { nationUndo.removeFirst() }
         nationRedo.removeAll()
-        canUndoNation = !nationUndo.isEmpty; canRedoNation = false
+        canUndoNation = true; canRedoNation = false
+        writeDraft()
+    }
+
+    private func restoreNation(_ patch: EditorNationPatch) -> EditorNationPatch {
+        var current = owners, cities = seeds, choice = selected
+        let inverse = patch.restore(owners: &current, seeds: &cities, selected: &choice)
+        owners = current; seeds = cities; selected = choice
+        controller.paintNation = choice
+        GameFeel.shared.tap()
+        applyLayout()
+        writeDraft()
+        return inverse
     }
 
     func undoNation() {
-        guard let prev = nationUndo.popLast() else { return }
-        nationRedo.append((owners, seeds, selected))
-        owners = prev.owners; seeds = prev.seeds
-        selected = min(prev.selected, max(0, seeds.count - 1))
-        controller.paintNation = selected
+        finishNationStroke()
+        guard let edit = nationUndo.popLast() else { return }
+        nationRedo.append(restoreNation(edit))
         canUndoNation = !nationUndo.isEmpty; canRedoNation = true
-        GameFeel.shared.tap()
-        applyLayout()
     }
 
     func redoNation() {
-        guard let next = nationRedo.popLast() else { return }
-        nationUndo.append((owners, seeds, selected))
-        owners = next.owners; seeds = next.seeds
-        selected = min(next.selected, max(0, seeds.count - 1))
-        controller.paintNation = selected
+        finishNationStroke()
+        guard let edit = nationRedo.popLast() else { return }
+        nationUndo.append(restoreNation(edit))
         canUndoNation = true; canRedoNation = !nationRedo.isEmpty
-        GameFeel.shared.tap()
-        applyLayout()
     }
+
 
     func tap(_ p: Int) {
         guard step == .nations, owners.indices.contains(p) else { return }
@@ -1158,7 +1325,7 @@ import LieguojiCore
             }
             let changing = targets.filter { owners[$0] != selected }
             guard !changing.isEmpty else { return }
-            pushNationUndo()
+            beginNationStroke()
             for t in changing { owners[t] = selected }
         case .fill:
             // 区域填国 BFS：点击某国一片连续领土，一键将相连同属非都城州全部划归所选国！
@@ -1177,20 +1344,21 @@ import LieguojiCore
                 }
             }
             guard !targets.isEmpty else { message = "此处仅为敌国都城，请改用「移都」或「删国」"; return }
-            pushNationUndo()
+            beginNationStroke()
             for t in targets { owners[t] = selected }
             GameFeel.shared.notify(.success)
             applyLayout()
             return
         case .capital:
+            guard seeds.indices.contains(selected) else { return }
             if let c = capitalOf { select(c); GameFeel.shared.tap(); return }
-            pushNationUndo()
+            beginNationStroke()
             owners[p] = selected; seeds[selected] = p
             nationTool = .paint
         case .found:
             guard capitalOf == nil else { message = "此处已是都城，请改点其他州郡"; return }
             guard seeds.count < maxNations else { message = "最多设立 \(maxNations) 个国家"; return }
-            pushNationUndo()
+            beginNationStroke()
             seeds.append(p)
             let newIdx = seeds.count - 1
             owners[p] = newIdx
@@ -1213,7 +1381,8 @@ import LieguojiCore
             if d > bestDist { bestDist = d; best = i }
         }
         guard best >= 0 else { message = "已无空闲州郡可供建国"; return }
-        pushNationUndo()
+        beginNationStroke()
+        defer { finishNationStroke() }
         seeds.append(best)
         let newIdx = seeds.count - 1
         owners[best] = newIdx
@@ -1227,7 +1396,8 @@ import LieguojiCore
 
     func rebalanceOrganically() {
         guard step == .nations, !seeds.isEmpty, !owners.isEmpty else { return }
-        pushNationUndo()
+        beginNationStroke()
+        defer { finishNationStroke() }
         rebalanceSalt &+= 1
         let centers = map.meta.provinces.map { ($0.x, $0.y) }
         owners = Opening.organicAssign(centers: centers, heights: regionHeights, neighbors: regionNeighbors, seeds: seeds, salt: rebalanceSalt)
@@ -1238,7 +1408,8 @@ import LieguojiCore
 
     func removeSelected() {
         guard seeds.count > 2, seeds.indices.contains(selected) else { message = "至少保留两国"; return }
-        pushNationUndo()
+        beginNationStroke()
+        defer { finishNationStroke() }
         let gone = selected
         seeds.remove(at: gone)
         var next = owners.map { $0 == gone ? -1 : $0 > gone ? $0 - 1 : $0 }
@@ -1495,6 +1666,15 @@ struct EditorView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        }
+        .task(id: editor.ready) { await editor.checkForDraft() }
+        .alert("恢复上次的地图草稿？",
+               isPresented: Binding(get: { editor.previousDraft != nil }, set: { if !$0 { editor.previousDraft = nil } }),
+               presenting: editor.previousDraft) { draft in
+            Button("恢复草稿") { editor.restoreDraft(draft) }
+            Button("使用当前画布", role: .cancel) {}
+        } message: { draft in
+            Text("\(draft.date.formatted(date: .abbreviated, time: .shortened)) · \(draft.provinces) 州 · \(draft.nations) 国。恢复会替换当前画布。选择当前画布后，下一次编辑会更新草稿。")
         }
         .animation(Motion.sheetSwap, value: editor.step)
         .animation(Motion.sheetSwap, value: deckDetent)

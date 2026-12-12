@@ -34,6 +34,8 @@ struct MapChartImportSheet: View {
     @State private var pasteBuffer: String = ""
     @State private var showFileImporter: Bool = false
     @State private var statusBanner: String? = nil
+    @State private var review: WorkshopReview?
+    @State private var checkingPackage = false
     @State private var errorBanner: String? = nil
     // v18.0.0 可大幅展开 + 自由捏合缩放的导入舆图预览态
     @State private var previewImage: UIImage? = nil
@@ -72,6 +74,7 @@ struct MapChartImportSheet: View {
 
     private var importContentTypes: [UTType] {
         var list: [UTType] = [.plainText, .json, .png, .jpeg, .image]
+        if let game = UTType(filenameExtension: "lieguoji") { list.append(game) }
         if let svg = UTType(filenameExtension: "svg") { list.append(svg) }
         if let geojson = UTType(filenameExtension: "geojson") { list.append(geojson) }
         return list
@@ -84,7 +87,7 @@ struct MapChartImportSheet: View {
                 HStack(alignment: .top) {
                     SheetHeader(
                         title: "MapChart 舆图接入工坊",
-                        subtitle: "支持 .txt / PNG 去水印矢量化 / GeoJSON / SVG 与分时代自动补全",
+                        subtitle: "支持 .lieguoji 剧本、.txt、PNG、GeoJSON 和 SVG",
                         seal: "图"
                     )
                     Spacer(minLength: 0)
@@ -171,6 +174,7 @@ struct MapChartImportSheet: View {
                 bottomActionDock(draft: currentDraft)
             }
         }
+        .workshopReview($review)
         .fileImporter(
             isPresented: $showFileImporter,
             allowedContentTypes: importContentTypes,
@@ -698,7 +702,7 @@ struct MapChartImportSheet: View {
                             if let data = EraAutoCompleter.exportLieguojiScenarioPack(curDraft),
                                let json = String(data: data, encoding: .utf8) {
                                 UIPasteboard.general.string = json
-                                statusBanner = "已复制 `.lieguoji` 剧本分享包（含哈希校验）至剪贴板。"
+                                statusBanner = "已复制 .lieguoji 剧本包，可在另一台设备的导入栏粘贴。"
                             }
                         } label: {
                             HStack(spacing: 5) {
@@ -824,15 +828,14 @@ struct MapChartImportSheet: View {
     // MARK: - 底部操作坞（入画微调 + 开卷推演）
 
     private func bottomActionDock(draft currentDraft: EraAutoCompleter.CompletedScenarioDraft) -> some View {
-        let playable = currentDraft.nations.contains { !$0.isWasteland }
+        let playable = !checkingPackage && currentDraft.nations.contains { !$0.isWasteland }
         return VStack(spacing: 0) {
             EditorialDivider(inset: 0)
             HStack(spacing: 10) {
                 if let onEditScenario {
                     Button {
                         GameFeel.shared.tap()
-                        let sc = EraAutoCompleter.buildExecutableScenario(from: currentDraft)
-                        onEditScenario(sc)
+                        inspect(currentDraft, perform: onEditScenario)
                     } label: {
                         HStack(spacing: 6) {
                             InkIcon(glyph: .brush, size: 15, weight: 1.7)
@@ -850,8 +853,7 @@ struct MapChartImportSheet: View {
 
                 Button {
                     GameFeel.shared.scrollOpen()
-                    let sc = EraAutoCompleter.buildExecutableScenario(from: currentDraft)
-                    onStartScenario(sc)
+                    inspect(currentDraft, perform: onStartScenario)
                 } label: {
                     HStack(spacing: 7) {
                         InkIcon(glyph: .views, size: 16, weight: 1.75)
@@ -1019,10 +1021,60 @@ struct MapChartImportSheet: View {
         }
     }
 
+    private func inspect(_ draft: EraAutoCompleter.CompletedScenarioDraft, perform: @escaping (HistoricalScenario) -> Void) {
+        guard !checkingPackage else { return }
+        checkingPackage = true
+        Task {
+            defer { checkingPackage = false }
+            let (candidate, result) = await Task.detached(priority: .userInitiated) {
+                let sc = EraAutoCompleter.buildExecutableScenario(from: draft)
+                return (sc, WorkshopInspection(sc))
+            }.value
+            guard self.draft == draft else { return }
+            if result.details.isEmpty { perform(candidate) }
+            else { review = WorkshopReview(result) { perform(candidate) } }
+        }
+    }
+
+    private func restorePackage(_ text: String) {
+        guard let pack = try? JSONDecoder().decode(EraAutoCompleter.CompletedScenarioDraft.self, from: Data(text.utf8)),
+              (1...127).contains(pack.nations.count), Set(pack.nations.map(\.id)).count == pack.nations.count,
+              pack.nations.allSatisfy({ !$0.id.isEmpty && (0...1).contains($0.normX) && (0...1).contains($0.normY) }),
+              pack.targetProvinceCount.map({ (1...250_000).contains($0) }) ?? true,
+              (pack.ownerGrid.isEmpty && pack.gridWidth == 0 && pack.gridHeight == 0) ||
+                (WorkshopInspection.validShape(pack.gridWidth, pack.gridHeight) &&
+                 pack.gridWidth * pack.gridHeight == pack.ownerGrid.count &&
+                 pack.ownerGrid.allSatisfy({ $0 >= -2 && Int($0) < pack.nations.count })) else {
+            errorBanner = "剧本包缺少资源、国家编号重复或归属栅格异常，请重新导出。"
+            return
+        }
+        let regions = pack.nations.map { n in
+            MapChartImporter.ImportedRegion(id: n.id, code: n.sourceCode, label: n.name, colorHex: n.colorHex,
+                                             paths: n.sourcePaths ?? [], normX: n.normX, normY: n.normY,
+                                             areaWeight: n.areaWeight, isWasteland: n.isWasteland)
+        }
+        let restored = MapChartImporter.ImportedMapBlueprint(title: pack.title, format: .mapChartJSON,
+                                                             mapType: "lieguoji", region: pack.region, regions: regions,
+                                                             gridWidth: pack.gridWidth, gridHeight: pack.gridHeight,
+                                                             ownerGrid: pack.ownerGrid, overlayRealDEM: pack.overlayRealDEM,
+                                                             overlayRealRivers: pack.overlayRealRivers)
+        blueprint = restored
+        draft = pack
+        selectedEra = pack.eraPreset
+        targetProvinceCount = pack.targetProvinceCount ?? max(96, min(320, regions.count * 16))
+        refreshBlueprintPreview(bp: restored, draft: pack)
+        statusBanner = "已恢复「\(pack.title)」的校准设置，确认开局前会检查剧本。"
+        errorBanner = nil
+        withAnimation(Motion.tap) { step = .calibrate }
+    }
+
+
     private func parsePastedText() {
         let trimmed = pasteBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if trimmed.contains("\"features\"") {
+        if trimmed.contains("\"eraPreset\"") && trimmed.contains("\"nations\"") {
+            restorePackage(trimmed)
+        } else if trimmed.contains("\"features\"") {
             switch MapChartImporter.parseGeoJSON(trimmed) {
             case .success(let bp):
                 applyBlueprint(bp, note: "成功解析 GeoJSON，共识别 \(bp.regions.count) 个政区。")
@@ -1063,7 +1115,9 @@ struct MapChartImportSheet: View {
             if ["png", "jpg", "jpeg", "webp", "heic"].contains(ext) {
                 importRasterImage(data: data, title: baseTitle)
             } else if let text = String(data: data, encoding: .utf8) {
-                if ext == "svg" || text.lowercased().contains("<svg") {
+                if ext == "lieguoji" || (text.contains("\"eraPreset\"") && text.contains("\"nations\"")) {
+                    restorePackage(text)
+                } else if ext == "svg" || text.lowercased().contains("<svg") {
                     switch MapChartImporter.parseSVGPaths(text, title: baseTitle, region: imageRegion) {
                     case .success(let bp): applyBlueprint(bp, note: "已从 SVG 导入「\(baseTitle)」，共 \(bp.regions.count) 个政区。")
                     case .failure(let e): errorBanner = e.localizedDescription

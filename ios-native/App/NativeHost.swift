@@ -710,34 +710,28 @@ actor NativeHost {
     private var snapshotOwnersCache: [Int] = []
     private var remote: EngineLink?
 
-    private static var worldStaticsDirectory: URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let dir = docs.appendingPathComponent("WorldStatics", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
+    private weak var verifiedStaticEngine: NativeEngine?
+    private var verifiedStaticFile: StorageInventory.File?
 
-    private static func worldStaticURL(hash: String) -> URL {
-        let safe = hash.filter { $0.isHexDigit || $0 == "_" || $0 == "-" }
-        return worldStaticsDirectory.appendingPathComponent("static_\(safe.isEmpty ? "default" : safe).lgc4")
+    // 预览锁与界面在同一次主线程事件中切换。不能用异步解锁覆盖下一次回放的锁。
+    final class ReplayGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var active = false
+        var locked: Bool {
+            get { lock.lock(); defer { lock.unlock() }; return active }
+            set { lock.lock(); active = newValue; lock.unlock() }
+        }
     }
+    nonisolated let replayGate = ReplayGate()
 
     private func ensureLocalStaticsHooksInstalled() {
         if service.staticsResolver == nil {
-            service.staticsResolver = { hash in
-                let url = Self.worldStaticURL(hash: hash)
-                return try? Data(contentsOf: url)
-            }
+            service.staticsResolver = { hash in try? WorldSaveCodec.external(hash) }
         }
         if service.onStaticsDecoded == nil {
             service.onStaticsDecoded = { hash, rawBlob in
                 guard !hash.isEmpty, !rawBlob.isEmpty else { return }
-                let url = Self.worldStaticURL(hash: hash)
-                if !FileManager.default.fileExists(atPath: url.path) {
-                    let comp = WireCodec.compress(rawBlob)
-                    try? comp.write(to: url, options: .atomic)
-                }
+                try? WorldSaveCodec.ensureStatic(rawBlob, hash: hash)
             }
         }
     }
@@ -2266,7 +2260,7 @@ actor NativeHost {
     }
 
     func step(days: Int, revision: UInt64, producer: UInt64) async -> Step? {
-        guard advances.admit(revision: revision, producer: producer) else { return nil }
+        guard !replayGate.locked, advances.admit(revision: revision, producer: producer) else { return nil }
         // v18.0.0 核心修复：未连服务器（remote == nil）时无条件走本机 0ms 推演并清除过期 lost/parked 标志；
         // 新世界后台同步云服期间（!worldSyncedToRemote）也无缝走本机推进并标明 syncingToRemote=true，不再误杀 remoteAddress！
         if remote == nil {
@@ -2348,6 +2342,7 @@ actor NativeHost {
         return engine.run.world.day.asInt
     }
     private func command(_ name: String, _ args: [String: Any]) async -> (ok: Bool, reason: String, state: Data?) {
+        guard !replayGate.locked else { return (false, "已进入历史预览，请先退出回放。", nil) }
         var reqArgs = args
         if remote != nil && serverSupportsLZ4 && reqArgs["slim"] == nil && reqArgs["withoutState"] == nil {
             reqArgs["slim"] = true
@@ -2451,8 +2446,10 @@ actor NativeHost {
         // 自动存盘仅写压缩动态运行态，离 Actor 在 `.utility` 线程压缩，彻底消灭史诗图自动存盘冻结）。
         if isLocalAuthoritative,
            let engine = service.engine {
-            let staticURL = Self.worldStaticURL(hash: engine.computeStaticsHash)
-            let onDisk = FileManager.default.fileExists(atPath: staticURL.path)
+            let hash = engine.computeStaticsHash
+            let staticURL = WorldSaveCodec.staticURL(hash)
+            let stamp = staticURL.flatMap { StorageInventory.inspect($0, path: hash) }
+            let onDisk = engine === verifiedStaticEngine && stamp != nil && stamp == verifiedStaticFile
             if let v4Snap = engine.captureV4SaveSnapshot(
                 title: title,
                 dateText: dateText,
@@ -2460,20 +2457,25 @@ actor NativeHost {
                 embedStatics: embedStatics,
                 staticsAlreadyOnDisk: onDisk
             ) {
-                let packed = await Task.detached(priority: .utility) { () -> (archive: Data, hash: String, extStatics: Data?)? in
-                    guard let res = try? NativeEngine.finalizeV4Save(v4Snap) else { return nil }
-                    if let ext = res.externalStaticsBlob, !ext.isEmpty {
-                        let url = Self.worldStaticURL(hash: res.staticsHash)
-                        if !FileManager.default.fileExists(atPath: url.path) {
-                            let comp = WireCodec.compress(ext)
-                            try? comp.write(to: url, options: .atomic)
-                        }
+                let packed = await Task.detached(priority: .utility) { () -> Data? in
+                    do {
+                        let result = try NativeEngine.finalizeV4Save(v4Snap)
+                        if let raw = result.externalStaticsBlob {
+                            try WorldSaveCodec.ensureStatic(raw, hash: result.staticsHash)
+                        } else if !embedStatics && !onDisk { return nil }
+                        return result.archive
+                    } catch {
+                        return nil
                     }
-                    return (res.archive, res.staticsHash, res.externalStaticsBlob)
                 }.value
                 if let packed {
-                    return packed.archive
+                    if !embedStatics, let staticURL, let current = service.engine, current === engine {
+                        verifiedStaticEngine = engine
+                        verifiedStaticFile = StorageInventory.inspect(staticURL, path: hash)
+                    }
+                    return packed
                 }
+                // 外置地形不可靠时，不提交无法打开的增量档。继续尝试包含完整地图的 LGC2。
             }
             if let snap = engine.captureCompactSaveSnapshot() {
                 let packed = await Task.detached(priority: .utility) {
@@ -2636,28 +2638,28 @@ actor NativeHost {
     }
 
     func upsertCustomUnitTemplate(scope: String, template: CustomUnitTemplates.SlotTemplate) -> Bool {
-        guard let engine = service.engine else { return false }
+        guard !replayGate.locked, let engine = service.engine else { return false }
         let ok = CustomUnitTemplates.upsert(engine.run, scope: scope, template: template)
         if ok { invalidateReadCache() }
         return ok
     }
 
     func applyCustomUnitPreset(scope: String, presetId: String) -> Bool {
-        guard let engine = service.engine else { return false }
+        guard !replayGate.locked, let engine = service.engine else { return false }
         let ok = CustomUnitTemplates.applyPreset(engine.run, scope: scope, presetId: presetId)
         if ok { invalidateReadCache() }
         return ok
     }
 
     func upsertDistrict(_ district: DistrictTopology.District) -> Bool {
-        guard let engine = service.engine else { return false }
+        guard !replayGate.locked, let engine = service.engine else { return false }
         let ok = DistrictTopology.upsert(engine.run, district: district)
         if ok { invalidateReadCache() }
         return ok
     }
 
     func autoPartitionDistricts(nationId: String, maxDistricts: Int = 4) -> [DistrictTopology.District] {
-        guard let engine = service.engine else { return [] }
+        guard !replayGate.locked, let engine = service.engine else { return [] }
         let created = DistrictTopology.autoPartitionNation(engine.run, nationId: nationId, maxDistricts: maxDistricts)
         if !created.isEmpty { invalidateReadCache() }
         return created
@@ -2669,14 +2671,14 @@ actor NativeHost {
     }
 
     func setNationIdeology(nationId: String, ideology: IdeologySystem.Ideology) -> Bool {
-        guard let engine = service.engine else { return false }
+        guard !replayGate.locked, let engine = service.engine else { return false }
         IdeologySystem.set(engine.run, nationId: nationId, ideology: ideology)
         invalidateReadCache()
         return true
     }
 
     func registerAndGrantCustomSpirit(nationId: String, spec: NationalSpirits.Spec, durationDays: Int = 0) -> Bool {
-        guard let engine = service.engine else { return false }
+        guard !replayGate.locked, let engine = service.engine else { return false }
         NationalSpirits.registerCustomSpec(engine.run, spec: spec)
         NationalSpirits.grant(engine.run, nationId: nationId, spiritId: spec.id, durationDays: durationDays)
         invalidateReadCache()
@@ -2684,56 +2686,56 @@ actor NativeHost {
     }
 
     func applyCultureModPack(_ pack: CultureModPack, seed: String = "mod") -> (renamedNations: Int, renamedCities: Int, installedSpirits: Int)? {
-        guard let engine = service.engine else { return nil }
+        guard !replayGate.locked, let engine = service.engine else { return nil }
         let out = CultureModPack.applyToWorld(engine.run, pack: pack, seed: seed)
         invalidateReadCache()
         return out
     }
 
     func godForceWar(attacker: String, defender: String) -> GodPowersEngine.ActionResult? {
-        guard let engine = service.engine else { return nil }
+        guard !replayGate.locked, let engine = service.engine else { return nil }
         let res = GodPowersEngine.forceDeclareWar(engine.run, attacker: attacker, defender: defender)
         if res.ok { invalidateReadCache() }
         return res
     }
 
     func godForcePeace(nationA: String, nationB: String, keepOccupied: Bool = true) -> GodPowersEngine.ActionResult? {
-        guard let engine = service.engine else { return nil }
+        guard !replayGate.locked, let engine = service.engine else { return nil }
         let res = GodPowersEngine.forcePeace(engine.run, nationA: nationA, nationB: nationB, keepOccupied: keepOccupied)
         if res.ok { invalidateReadCache() }
         return res
     }
 
     func godForceAlliance(nationA: String, nationB: String) -> GodPowersEngine.ActionResult? {
-        guard let engine = service.engine else { return nil }
+        guard !replayGate.locked, let engine = service.engine else { return nil }
         let res = GodPowersEngine.forceAlliance(engine.run, nationA: nationA, nationB: nationB)
         if res.ok { invalidateReadCache() }
         return res
     }
 
     func godTransferProvinces(_ provinceIds: [String], to nationId: String) -> GodPowersEngine.ActionResult? {
-        guard let engine = service.engine else { return nil }
+        guard !replayGate.locked, let engine = service.engine else { return nil }
         let res = GodPowersEngine.transferProvinces(engine.run, provinceIds: provinceIds, to: nationId)
         if res.ok { invalidateReadCache() }
         return res
     }
 
     func godAnnexNation(annexer: String, victim: String) -> GodPowersEngine.ActionResult? {
-        guard let engine = service.engine else { return nil }
+        guard !replayGate.locked, let engine = service.engine else { return nil }
         let res = GodPowersEngine.annexNation(engine.run, annexer: annexer, victim: victim)
         if res.ok { invalidateReadCache() }
         return res
     }
 
     func godInstallPuppet(overlord: String, vassal: String, tributeRate: Double = 0.18) -> GodPowersEngine.ActionResult? {
-        guard let engine = service.engine else { return nil }
+        guard !replayGate.locked, let engine = service.engine else { return nil }
         let res = GodPowersEngine.installPuppet(engine.run, overlord: overlord, vassal: vassal, tributeRate: tributeRate)
         if res.ok { invalidateReadCache() }
         return res
     }
 
     func godTriggerDisaster(_ kind: GodPowersEngine.DisasterKind, centerProvinceId: String?, radius: Int = 1, months: Int = 6) -> GodPowersEngine.ActionResult? {
-        guard let engine = service.engine else { return nil }
+        guard !replayGate.locked, let engine = service.engine else { return nil }
         let res = GodPowersEngine.triggerDisaster(engine.run, kind: kind, centerProvinceId: centerProvinceId, radius: radius, months: months)
         if res.ok { invalidateReadCache() }
         return res

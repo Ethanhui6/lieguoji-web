@@ -89,20 +89,26 @@ public enum ReplayEngine {
 
         // 先轻量检查是否触发周期采样、重大史册事件或版图变动，无事则避免构造字典与 RLE 编码。
         let entries = r.chronicle.entries.asArray
-        let prevEntryCount = box.lastEntryCount.safeOptionalInt ?? 0
-        let majorKinds: Set<String> = ["extinction", "restoration", "uprising", "politics", "war", "peace", "capital"]
-        var majorEvent: JS?
-        if prevEntryCount < entries.count {
-            for idx in stride(from: entries.count - 1, through: prevEntryCount, by: -1) {
-                if majorKinds.contains(entries[idx].kind.optionalString ?? "") {
-                    majorEvent = entries[idx]
-                    break
-                }
+        // 编年史可由 480 条压到 420 条。使用 nextEntryId 分配的单调序号定位增量，
+        // 旧档只在没有水位时沿用总数，并以记录日期兜底覆盖已缩卷的区间。
+        let previousID = box.lastEntryID.safeOptionalInt
+        let oldCount = max(0, box.lastEntryCount.safeOptionalInt ?? 0)
+        var start = entries.endIndex
+        while start > 0 {
+            let candidate = entries[start - 1]
+            if let previousID, let id = candidate.id.safeOptionalInt {
+                if id <= previousID { break }
+            } else if start <= oldCount && (candidate.day.safeOptionalInt ?? lastDay) <= lastDay {
+                break
             }
+            start -= 1
         }
+        let newEntries = entries[start...]
+        let majorKinds: Set<String> = ["extinction", "restoration", "uprising", "politics", "war", "peace", "capital"]
+        let majorEvent = newEntries.last { majorKinds.contains($0.kind.optionalString ?? "") }
 
         var shouldRecord = force || frames.isEmpty || elapsed >= periodicIntervalDays
-        var isMajor = force || frames.isEmpty
+        var isMajor = force || frames.isEmpty || majorEvent != nil
         var ni = [String: Int]()
         ni.reserveCapacity(nations.count)
         for (i, n) in nations.enumerated() where ni[n.id.asString] == nil { ni[n.id.asString] = i }
@@ -126,7 +132,6 @@ public enum ReplayEngine {
         var pi = [String: Int]()
         pi.reserveCapacity(provinces.count)
         for (i, p) in provinces.enumerated() where pi[p.id.asString] == nil { pi[p.id.asString] = i }
-        let newEntries = prevEntryCount < entries.count ? Array(entries[prevEntryCount..<entries.count]) : []
 
         // 统计存国数与大国疆域分布（前 4 强国用于回放大势占比条）
         var counts = [Int: Int]()
@@ -209,6 +214,11 @@ public enum ReplayEngine {
         frame.topPowers = topPowers
         if !nameUpdates.isEmpty { frame.updates = .array(nameUpdates) }
 
+        let eventIDs = newEntries.compactMap { $0.id.safeOptionalInt }
+        if !eventIDs.isEmpty { frame.eventIDs = .array(eventIDs.map { JS($0) }) }
+        if let latest = entries.last?.id.safeOptionalInt {
+            box.lastEntryID = JS(max(previousID ?? latest, latest))
+        }
         box.frames.push(frame)
         box.lastDay = JS(day)
         box.lastEntryCount = JS(entries.count)

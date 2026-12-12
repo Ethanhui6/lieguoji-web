@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import LieguojiCore
 
 /// 世界卷宗: the card kept beside a saved world, so a list of them needs no reading of the saves.
 struct ArchivedWorld: Codable, Identifiable, Equatable {
@@ -9,6 +10,57 @@ struct ArchivedWorld: Codable, Identifiable, Equatable {
     var nations: Int
     var day: Int
     var saved: Date
+    var branchID: UUID? = nil
+    var payloadID: String? = nil
+    var recovered: Bool? = nil
+    var sourceDay: Int? = nil
+    var sourceBranch: UUID? = nil
+}
+
+enum LocalWorldArchive {
+    static func readCard(at url: URL, matching bytes: Data) -> ArchivedWorld? {
+        guard let raw = try? WorldSaveStore.data(url), var card = try? JSONDecoder().decode(ArchivedWorld.self, from: raw)
+        else { return nil }
+        if let expected = card.payloadID {
+            guard WorldSaveStore.fingerprint(bytes) == expected else { return nil }
+        } else { card.branchID = nil }
+        return card
+    }
+
+    static func recoveredCard(at url: URL) -> ArchivedWorld {
+        let id = url.deletingPathExtension().lastPathComponent
+        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
+        var card = ArchivedWorld(id: id, title: "待恢复 · \(id.prefix(8))", date: "", nations: 0, day: 0, saved: modified)
+        if let raw = try? WorldSaveStore.data(url), let h = try? SaveFormatV4.readHeaderOnly(raw, includeThumbnail: false).header {
+            card.title = "待恢复 · " + h.title
+            card.date = h.dateText
+            card.day = h.day
+            card.nations = h.nationCount
+        }
+        card.recovered = true
+        return card
+    }
+
+    static func write(_ data: Data, to url: URL, card: ArchivedWorld, backup: URL? = nil, ticket: UInt64? = nil) throws {
+        var metadata = card
+        metadata.payloadID = WorldSaveStore.fingerprint(data)
+        metadata.recovered = nil
+        let sidecar = url.deletingPathExtension().appendingPathExtension("json")
+        try WorldSaveStore.commit(data, to: url, index: (sidecar, try JSONEncoder().encode(metadata)),
+                                  backup: backup, ticket: ticket, validate: WorldSaveCodec.validate)
+    }
+
+    static func cards(_ folder: URL) -> [ArchivedWorld] {
+        WorldSaveStore.serialized {
+            let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+            return urls.filter { $0.pathExtension == "lgj" && WorldSaveStore.regular($0) }.map { url in
+                let cardURL = url.deletingPathExtension().appendingPathExtension("json")
+                if let raw = try? WorldSaveStore.data(cardURL), let card = try? JSONDecoder().decode(ArchivedWorld.self, from: raw),
+                   card.id == url.deletingPathExtension().lastPathComponent { return card }
+                return recoveredCard(at: url)
+            }.sorted { $0.saved > $1.saved }
+        }
+    }
 }
 
 /// 云端存档卡片（存于 Cloudflare Durable Object SQLite，跨设备随时上传/下载，无需电脑开机）。
@@ -228,7 +280,7 @@ extension GameModel {
         for o in s.owners where o >= 0 { held[o, default: 0] += 1 }
         let top = held.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key
         let name = top.flatMap { meta.nations.indices.contains($0) ? meta.nations[$0].name : nil } ?? ""
-        return ArchivedWorld(id: UUID().uuidString, title: name.isEmpty ? "无名之世" : "\(name)之世", date: s.dateText, nations: held.count, day: s.day, saved: Date())
+        return ArchivedWorld(id: UUID().uuidString, title: name.isEmpty ? "无名之世" : "\(name)之世", date: s.dateText, nations: held.count, day: s.day, saved: Date(), branchID: checkpointBranch, sourceDay: branchSourceDay, sourceBranch: branchParent)
     }
 
     /// 上传当前世界（或磁盘最新主存档）至云端卷宗。
@@ -240,7 +292,9 @@ extension GameModel {
             title = card.title; date = card.date; nations = card.nations
             provinces = map?.meta.provinces.count ?? state?.owners.count ?? 0; day = card.day
         } else if hasSave, let disk = try? Data(contentsOf: Self.saveURL) {
-            saveData = disk
+            guard let full = await Task.detached(priority: .utility, operation: { try? WorldSaveCodec.portable(disk) }).value
+            else { return .failure(EngineError.message("该存档的地形不完整，无法上传。")) }
+            saveData = full
             let known = (try? Data(contentsOf: Self.currentCardURL)).flatMap { try? JSONDecoder().decode(ArchivedWorld.self, from: $0) }
             title = known?.title ?? "当前世界"; date = known?.date ?? ""
             nations = known?.nations ?? 0; provinces = 0; day = known?.day ?? 0
@@ -267,71 +321,93 @@ extension GameModel {
         } catch {
             return error.localizedDescription
         }
-        guard !data.isEmpty, data.first == UInt8(ascii: "{") else { return "云端存档格式损坏" }
-
-        pause()
-        if state != nil { await saveNow() }
-        await archiveCurrent()
-        do {
-            try data.write(to: Self.saveURL, options: .atomic)
-            let localCard = ArchivedWorld(id: card.id, title: card.title, date: card.date, nations: card.nations, day: card.day, saved: card.savedDate)
-            if let raw = try? JSONEncoder().encode(localCard) { try? raw.write(to: Self.currentCardURL, options: .atomic) }
-            await continueGame()
-            return nil
-        } catch {
-            return error.localizedDescription
-        }
+        let info = ArchivedWorld(id: UUID().uuidString, title: card.title, date: card.date, nations: card.nations,
+                                 day: card.day, saved: card.savedDate, branchID: UUID())
+        return await activateLocalCopy(data, card: info)
     }
 
-    /// Before another world takes the save, the one played so far is put away (a world barely begun is not kept).
-    func archiveCurrent() async {
+    /// 先把原世界和索引完整归档。归档失败时禁止继续覆盖当前槽位。
+    @discardableResult func archiveCurrent() async -> Bool {
         let save = Self.saveURL, card = Self.currentCardURL, folder = Self.archiveFolder
-        await Task.detached(priority: .utility) {
-            let files = FileManager.default
-            guard files.fileExists(atPath: save.path) else { return }
-            let known = (try? Data(contentsOf: card)).flatMap { try? JSONDecoder().decode(ArchivedWorld.self, from: $0) }
-            if let known, known.day < 30 { return }
-            let id = UUID().uuidString
-            let modified = (try? files.attributesOfItem(atPath: save.path)[.modificationDate] as? Date) ?? Date()
-            var info = known ?? ArchivedWorld(id: id, title: "旧日世界", date: "", nations: 0, day: 30, saved: modified)
-            info.id = id
-            let target = folder.appendingPathComponent(id).appendingPathExtension("lgj")
-            guard (try? files.copyItem(at: save, to: target)) != nil, let raw = try? JSONEncoder().encode(info) else { return }
-            try? raw.write(to: target.deletingPathExtension().appendingPathExtension("json"), options: .atomic)
-        }.value
+        do {
+            try await Task.detached(priority: .utility) {
+                try WorldSaveStore.serialized {
+                    guard FileManager.default.fileExists(atPath: save.path) else { return }
+                    let bytes = try WorldSaveStore.data(save)
+                    let fingerprint = WorldSaveStore.fingerprint(bytes)
+                    if let prior = LocalWorldArchive.cards(folder).first(where: { $0.payloadID == fingerprint }),
+                       let duplicate = try? WorldSaveStore.data(folder.appendingPathComponent(prior.id + ".lgj")),
+                       duplicate == bytes { return }
+                    var info = LocalWorldArchive.readCard(at: card, matching: bytes) ?? LocalWorldArchive.recoveredCard(at: save)
+                    info.id = UUID().uuidString
+                    if info.recovered == true { info.title = "旧日世界 · " + info.date }
+                    try LocalWorldArchive.write(bytes, to: folder.appendingPathComponent(info.id + ".lgj"), card: info)
+                }
+            }.value
+            return true
+        } catch {
+            failure = "旧世界未能归档，已停止替换。\(error.localizedDescription)"
+            return false
+        }
     }
 
     func archivedWorlds() async -> [ArchivedWorld] {
         let folder = Self.archiveFolder
-        return await Task.detached(priority: .userInitiated) { () -> [ArchivedWorld] in
-            let names = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-            return names.filter { $0.pathExtension == "json" }
-                .compactMap { url in (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(ArchivedWorld.self, from: $0) } }
-                .sorted { $0.saved > $1.saved }
-        }.value
+        return await Task.detached(priority: .userInitiated) { LocalWorldArchive.cards(folder) }.value
     }
 
-    /// Takes a world out of the archive to play; the one that was being played goes in its place.
-    func openArchived(_ world: ArchivedWorld) async {
-        pause()
-        if state != nil { await saveNow() }
-        await archiveCurrent()
-        let chosen = Self.archiveFolder.appendingPathComponent(world.id).appendingPathExtension("lgj")
-        let save = Self.saveURL, card = Self.currentCardURL
+    func activateLocalCopy(_ data: Data, card: ArchivedWorld) async -> String? {
         do {
-            let files = FileManager.default
-            guard files.fileExists(atPath: chosen.path) else { throw EngineError.message("这卷世界的存档已不在了。") }
-            if files.fileExists(atPath: save.path) { _ = try files.replaceItemAt(save, withItemAt: chosen) } else { try files.moveItem(at: chosen, to: save) }
-            try? files.removeItem(at: chosen.deletingPathExtension().appendingPathExtension("json"))
-            if let raw = try? JSONEncoder().encode(world) { try? raw.write(to: card, options: .atomic) }
-        } catch { failure = "卷宗无法读取：\(error.localizedDescription)"; return }
-        await continueGame()
+            try await Task.detached(priority: .utility) { try WorldSaveCodec.validate(data) }.value
+            if replayActive { exitReplay() }
+            pause(saving: false, fetchFullState: false)
+            if state != nil && phase == .playing {
+                guard await saveNow() else { return "保存当前进度失败，已取消切换。" }
+            }
+            guard await archiveCurrent() else { return failure ?? "当前世界无法归档。" }
+            let save = Self.saveURL, backup = Self.backupSaveURL, ticket = WorldSaveStore.nextTicket()
+            try await Task.detached(priority: .utility) {
+                try LocalWorldArchive.write(data, to: save, card: card, backup: backup, ticket: ticket)
+            }.value
+            await continueGame()
+            return failure
+        } catch { return error.localizedDescription }
     }
 
-    func deleteArchived(_ world: ArchivedWorld) {
+    /// 始终以副本展卷，原卷宗与待恢复的孤档都保留。
+    func openArchived(_ world: ArchivedWorld) async {
+        let url = Self.archiveFolder.appendingPathComponent(world.id + ".lgj")
+        guard url.deletingLastPathComponent().standardizedFileURL.path == Self.archiveFolder.standardizedFileURL.path,
+              let data = try? WorldSaveStore.data(url) else { failure = "该卷宗主体已丢失。"; return }
+        if let expected = world.payloadID {
+            let fingerprint = await Task.detached(priority: .utility) { WorldSaveStore.fingerprint(data) }.value
+            guard fingerprint == expected else { failure = "卷宗主体与索引不一致，已保留原件。"; return }
+        }
+        var copy = world
+        copy.id = UUID().uuidString
+        copy.sourceBranch = world.branchID
+        copy.sourceDay = world.day
+        copy.branchID = UUID()
+        if let error = await activateLocalCopy(data, card: copy) { failure = "卷宗无法读取：\(error)" }
+    }
+
+    func deleteArchived(_ world: ArchivedWorld) -> Bool {
+        guard world.recovered != true, UUID(uuidString: world.id) != nil else {
+            notice = "这份卷宗缺少可靠索引，请先展卷检查或导出。"
+            return false
+        }
         let base = Self.archiveFolder.appendingPathComponent(world.id)
-        try? FileManager.default.removeItem(at: base.appendingPathExtension("lgj"))
-        try? FileManager.default.removeItem(at: base.appendingPathExtension("json"))
+        return WorldSaveStore.serialized {
+            let body = base.appendingPathExtension("lgj"), index = base.appendingPathExtension("json")
+            guard let raw = try? WorldSaveStore.data(index), let saved = try? JSONDecoder().decode(ArchivedWorld.self, from: raw),
+                  saved == world, WorldSaveStore.regular(body) else { return false }
+            // 删卷绝不回收共享静态块或导入前备份，其他世界仍可能引用。
+            do {
+                try FileManager.default.removeItem(at: body)
+                try? FileManager.default.removeItem(at: index)
+                return true
+            } catch { notice = "删除卷宗失败，请重新扫描。"; return false }
+        }
     }
 }
 
@@ -400,8 +476,9 @@ struct WorldArchiveSheet: View {
         .confirmationDialog("焚毁「\(burning?.title ?? "")」？存档将永久删除，无法恢复。", isPresented: Binding(get: { burning != nil }, set: { if !$0 { burning = nil } }), titleVisibility: .visible) {
             Button("焚毁这卷", role: .destructive) {
                 guard let w = burning else { return }
-                model.deleteArchived(w)
-                withAnimation(Motion.fade) { worlds.removeAll { $0.id == w.id } }
+                if model.deleteArchived(w) {
+                    withAnimation(Motion.fade) { worlds.removeAll { $0.id == w.id } }
+                }
                 burning = nil
             }
             Button("留着", role: .cancel) { burning = nil }
@@ -443,9 +520,16 @@ struct WorldArchiveSheet: View {
             }
             .padding(.horizontal, Theme.Layout.pageInset).padding(.vertical, 12)
         } else if worlds.isEmpty {
-            Text("架上尚空。推演满一个月的世界，会在开创新世界时收进这里；也可切换到「云端存档」拉取或上传备份。")
+            Text("架上尚空。开创新世界时，会将当前存档保存在这里；也可切换到「云端存档」拉取或上传备份。")
                 .font(Theme.body).foregroundStyle(Theme.ink2).padding(.horizontal, 22).padding(.top, 8)
         } else {
+            ForEach(worlds.filter { $0.recovered == true }) { world in
+                let url = GameModel.archiveFolder.appendingPathComponent(world.id + ".lgj")
+                ShareLink(item: url) {
+                    Text("导出原件 · " + world.title).font(Theme.label).foregroundStyle(Theme.jade)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+            }
             archiveModeBar(count: worlds.count)
                 .padding(.horizontal, Theme.Layout.pageInset)
 

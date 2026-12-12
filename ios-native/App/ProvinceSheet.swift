@@ -5,10 +5,13 @@ import LieguojiCore
 
 /// 州郡详情（重置版）：顶部置顶所属国家主权大卡（一点直达国家详情）、四格核心数值与三页签清爽分区。
 struct ProvinceSheet: View {
+    /// Optional only for the in-app screenshot tour. It never creates combatants.
+    @MainActor static var tourBattle: Bool?
     @ObservedObject var model: GameModel
     let province: Int
     var openNation: (Int) -> Void = { _ in }
     var openArmy: (Int) -> Void = { _ in }
+    var lower: () -> Void = {}
 
     private enum Tab: String, CaseIterable {
         case overview = "概览"
@@ -43,6 +46,7 @@ struct ProvinceSheet: View {
     @State private var nukeAttackers: [(nation: Int, nukes: Int)] = []
     @State private var confirmingNuke = false
     @State private var bodyReady = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private func report(_ e: String?, _ ok: String) {
         flash = e ?? ok
@@ -50,10 +54,28 @@ struct ProvinceSheet: View {
     }
 
     private func reloadNow() async {
+        // A single .task owns the reads. Previous versions also issued them here,
+        // allowing a slower old response to restore a superseded controller.
+        region = nil
         refreshNonce &+= 1
-        info = await model.provinceInfo(province)
-        region = await model.regionInfo(province)
-        await refreshNuclearAttackers()
+    }
+
+    private func revealProvince(_ map: WorldMap) {
+        guard map.meta.provinces.indices.contains(province) else { return }
+        let place = map.meta.provinces[province]
+        lower()
+        model.controller.showPlace(x: Double(place.x), y: Double(place.y))
+        model.controller.fly(to: province)
+    }
+
+    private func revealArmy(_ army: GameState.Army, in world: UUID) {
+        // Stable ID only. A unit may have left since this row was drawn.
+        guard world == model.worldID, let live = model.resolveArmy(id: army.id, fallback: nil),
+              live.army.troops > 0, live.army.status != "destroyed" else {
+            flash = "这支军团已离场，战况已更新"
+            return
+        }
+        openArmy(live.index)
     }
 
     /// 核时代查询可向当前州郡实施核打击的敌国/有核大国（v16.0.0：古典/中世纪/火药/一战时代零 RPC 直接返回！）。
@@ -102,8 +124,10 @@ struct ProvinceSheet: View {
             let p = map.meta.provinces[province]
             let owner = model.state.flatMap { $0.owners.indices.contains(province) ? $0.owners[province] : nil } ?? p.nation
             let nation = owner >= 0 && owner < map.meta.nations.count ? map.meta.nations[owner] : nil
-            let armies = model.state?.armies.enumerated().filter { $0.element.province == province } ?? []
-            let siege = model.state?.sieges.first(where: { $0.province == province })
+            let world = model.worldID
+            let reading = bodyReady ? model.state.map { ProvinceBattleSnapshot(state: $0, province: province) } : nil
+            let armies = reading?.local ?? []
+            let siege = reading?.siege
             let port = model.state?.ports?.first(where: { $0.province == province })
             let holyOf = model.state?.holy?.first(where: { $0.province == province })
             let isCapital = nation.map { map.meta.cities.indices.contains($0.capital) && map.meta.cities[$0.capital].province == province } ?? false
@@ -135,8 +159,15 @@ struct ProvinceSheet: View {
                                 .padding(.horizontal, Theme.Layout.pageInset)
                         }
 
-                        if let s = model.state {
-                            BattleBoard(province: province, state: s, map: map, openArmy: openArmy)
+                        if let s = model.state, let reading {
+                            BattleBoard(province: province, state: s, map: map,
+                                        openArmy: { revealArmy($0, in: world) }, reading: reading,
+                                        locate: { revealProvince(map) }, showEmpty: tab == .military)
+                                .id("province-battle")
+                            if tab == .military || !reading.fronts.isEmpty {
+                                ProvinceBattleRecords(reading: reading, records: info?.recentCampaigns ?? [],
+                                                      locate: { revealProvince(map) })
+                            }
                         }
                         if let port, port.blockaded == true {
                             Group2 {
@@ -159,9 +190,9 @@ struct ProvinceSheet: View {
                                 HStack(spacing: 8) {
                                     PhosphorIcon(glyph: .fire, size: 17, weight: .fill)
                                         .foregroundStyle(Theme.seal)
-                                    Text("敌军围城中").font(Theme.body).foregroundStyle(Theme.seal)
+                                    Text("城防剩余").font(Theme.body).foregroundStyle(Theme.ink)
                                     Spacer()
-                                    NationChip(map: map, nation: siege.nation)
+                                    if owner >= 0 { NationChip(map: map, nation: owner) }
                                     let pct = Int((min(1.0, max(0.0, siege.progress)) * 100).rounded())
                                     Text("\(pct)%").font(Theme.label).foregroundStyle(Theme.seal).monospacedDigit()
                                 }
@@ -174,7 +205,7 @@ struct ProvinceSheet: View {
 
                         switch tab {
                         case .overview:
-                            ViewBoundary { overviewSection(map: map, p: p, owner: owner, nation: nation, lex: lex, armies: armies, port: port, holyOf: holyOf) }
+                            ViewBoundary { overviewSection(map: map, p: p, owner: owner, nation: nation, lex: lex, armies: armies, world: world, port: port, holyOf: holyOf) }
                         case .military:
                             ViewBoundary { militarySection(map: map, owner: owner) }
                         case .admin:
@@ -185,6 +216,8 @@ struct ProvinceSheet: View {
                 .padding(.bottom, 36)
             }
             .scrollContentBackground(.hidden)
+            .modifier(ProvinceBattleTour(enabled: ShotTour.on && Self.tourBattle != nil,
+                                         ready: bodyReady, reportDay: info?.reportDay))
             .ignoresSafeArea(.container, edges: .bottom)
             .pressMenuHost($pressMenu)
             .paperToast($flash)
@@ -193,6 +226,7 @@ struct ProvinceSheet: View {
                     .presentationDetents([.medium, .fraction(0.89)]).presentationCornerRadius(Theme.Control.cornerSheet).presentationBackground { MemorialPaper() }.presentationDragIndicator(.hidden).font(Theme.section)
             }
             .onAppear {
+                if ShotTour.on, Self.tourBattle != nil { tab = .military }
                 if !bodyReady {
                     Task { @MainActor in
                         await Task.yield()
@@ -200,10 +234,17 @@ struct ProvinceSheet: View {
                     }
                 }
             }
-            .task(id: "\(province)-\((model.state?.day ?? 0) / 30)-\(refreshNonce)") {
+            .task(id: "\(world)-\(province)-\(owner)-\((model.state?.day ?? 0) / 30)-\(refreshNonce)") {
                 if owner >= 0 { model.prefetchNationInfo(owner) }
-                info = await model.provinceInfo(province)
-                if region == nil { region = await model.regionInfo(province) }
+                if info?.controller != owner { info = nil }
+                let next = await model.provinceInfo(province)
+                guard !Task.isCancelled, world == model.worldID else { return }
+                if let next, next.controller == owner { info = next }
+                if region == nil {
+                    let nextRegion = await model.regionInfo(province)
+                    guard !Task.isCancelled, world == model.worldID else { return }
+                    region = nextRegion
+                }
                 await refreshNuclearAttackers()
             }
             .confirmationDialog("更改本\(lex.adminUnit)特产", isPresented: $pickingGood, titleVisibility: .visible) {
@@ -415,7 +456,8 @@ struct ProvinceSheet: View {
         let defLv = Int((info.defense ?? 1).rounded())
         let taxMul = (info.income ?? 1.0) * (info.terrainTax ?? 1.0)
         let taxPct = Int((taxMul * 100).rounded())
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 9),
+                                 count: typeSize >= .xxLarge ? 1 : 2), spacing: 9) {
             kpiCard(
                 icon: .person,
                 label: "人口",
@@ -440,17 +482,16 @@ struct ProvinceSheet: View {
             }
             let garrisonSub: String = {
                 if let s = siege {
-                    let pct = Int((s.progress * 100).rounded())
-                    if let g = info.garrison, g > 0 { return "围城 \(pct)% · 守\(g)" }
-                    return "围城 \(pct)%"
+                    let pct = Int((min(1, max(0, s.progress)) * 100).rounded())
+                    return "余 \(pct)%"
                 }
                 if let cd = info.consolidationDays, cd > 0 {
-                    return "守军 \(info.garrison ?? 0) · 巩固\(cd)天"
+                    return "巩固 \(cd) 天"
                 }
-                if let gMax = info.garrisonMax, gMax > 0 {
-                    return "守军 \(info.garrison ?? 0)/\(gMax)"
+                if let g = info.garrison, let gMax = info.garrisonMax, gMax > 0 {
+                    return "守军 \(g)/\(gMax)"
                 }
-                return armiesCount > 0 ? "驻军 \(armiesCount) 支" : "四境安宁"
+                return armiesCount > 0 ? "境内 \(armiesCount) 军" : "未见野战军"
             }()
             kpiCard(
                 icon: .fortress,
@@ -489,16 +530,13 @@ struct ProvinceSheet: View {
                     Text(label)
                         .font(Theme.caption)
                         .foregroundStyle(Theme.ink2)
-                    Spacer(minLength: 4)
-                    Text(sub)
-                        .font(Theme.sans(11))
-                        .foregroundStyle(warn ? Theme.seal : Theme.ink2.opacity(0.85))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                    Spacer(minLength: 0)
                 }
-                EditorialValueText(value, size: 19, color: warn ? Theme.seal : Theme.ink)
+                EditorialValueText(value, size: 19, color: Theme.ink)
                     .contentTransition(.numericText())
+                Text(sub)
+                    .font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
+                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 if let fraction {
                     GiltRuledProgress(progress: fraction, tint: warn ? Theme.seal : Theme.goldDeep)
                 } else {
@@ -507,7 +545,7 @@ struct ProvinceSheet: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 76)
+            .frame(minHeight: 92)
             .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
@@ -607,7 +645,7 @@ struct ProvinceSheet: View {
     // MARK: - 概览与驻军
 
     @ViewBuilder
-    private func overviewSection(map: WorldMap, p: WorldMeta.Province, owner: Int, nation: WorldMeta.Nation?, lex: LocalizationEngine.Lexicon, armies: [(offset: Int, element: GameState.Army)], port: GameState.Port?, holyOf: GameState.Holy?) -> some View {
+    private func overviewSection(map: WorldMap, p: WorldMeta.Province, owner: Int, nation: WorldMeta.Nation?, lex: LocalizationEngine.Lexicon, armies: [GameState.Army], world: UUID, port: GameState.Port?, holyOf: GameState.Holy?) -> some View {
         // 一屏直达的 4 项触感快捷按钮
         if let n = nation {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
@@ -659,22 +697,24 @@ struct ProvinceSheet: View {
             .padding(.horizontal, Theme.Layout.pageInset)
         }
 
-        // 本境驻军（前置展示，点击直接进入军团详情）
+        // Includes neutral and withdrawing units. This is a roll of local
+        // formations, not the controller's total or a second city garrison.
         if !armies.isEmpty {
-            SectionLabel("本\(lex.adminUnit)驻军（\(armies.count) 军）")
-            Group2 {
-                ForEach(armies, id: \.element.id) { pair in
-                    Button {
-                        GameFeel.shared.tap()
-                        openArmy(pair.offset)
-                    } label: {
-                        ArmyRow(map: map, army: pair.element)
+            FoldSection("境内军团（\(armies.count) 军）", expanded: false) {
+                Text("包括交战各方、过境和撤离的军团。城防守军另计。")
+                    .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Theme.Layout.pageInset)
+                Group2 {
+                    ForEach(armies) { army in
+                        Button { revealArmy(army, in: world) } label: {
+                            ArmyRow(map: map, army: army)
+                        }
+                        .buttonStyle(.giltRow)
+                        if army.id != armies.last?.id { Divider2() }
                     }
-                    .buttonStyle(.giltRow)
-                    if pair.element.id != armies.last?.element.id { Divider2() }
                 }
+                .padding(.horizontal, Theme.Layout.pageInset)
             }
-            .padding(.horizontal, Theme.Layout.pageInset)
         }
 
         // 五槽州郡基建（水利 / 商埠 / 关隘 / 船坞 / 学院）与特产战略实效
@@ -942,7 +982,7 @@ struct ProvinceSheet: View {
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
             }
-            ProvinceWarView(info: info, owner: owner, state: model.state, map: map)
+            ProvinceWarView(info: info, owner: owner, state: model.state, map: map, province: province)
         } else {
             Text("正在勘察地利战况……").font(Theme.body).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.Layout.sectionInset)
         }
@@ -1306,5 +1346,27 @@ extension ProvinceSheet {
         let p = Int(((v - 1) * 100).rounded())
         return Text(p == 0 ? "—" : (p > 0 ? "+\(p)%" : "\(p)%")).font(Theme.body).monospacedDigit()
             .foregroundStyle(p > 0 ? Theme.jade : p < 0 ? Theme.seal : Theme.ink2)
+    }
+}
+
+/// Scroll the real page only in LGJ_SHOT mode, after both the deferred content
+/// and any later province report have been laid out.
+private struct ProvinceBattleTour: ViewModifier {
+    let enabled: Bool
+    let ready: Bool
+    let reportDay: Int?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled {
+            ScrollViewReader { reader in
+                content.task(id: "\(ready)/\(reportDay ?? -1)") {
+                    guard ready else { return }
+                    do { try await Task.sleep(nanoseconds: 170_000_000) } catch { return }
+                    reader.scrollTo("province-battle", anchor: .top)
+                }
+            }
+        } else {
+            content
+        }
     }
 }

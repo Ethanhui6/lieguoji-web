@@ -19,6 +19,8 @@ struct MilitaryOverview: View {
 
     @State private var strategicNation: Int = -1
     @State private var expandedPowerId: Int? = nil
+    @State private var visibleSieges = 6
+    @State private var visibleContacts = 5
 
     struct Power: Identifiable { let id: Int; let troops: Int; let armies: Int }
     struct Share: Identifiable { let id: String; let troops: Int }
@@ -70,7 +72,8 @@ struct MilitaryOverview: View {
         var out = [Clash]()
         for (i, pair) in (state.contacts ?? []).enumerated() where pair.count >= 2 && state.armies.indices.contains(pair[0]) && state.armies.indices.contains(pair[1]) {
             out.append(Clash(id: i, first: pair[0], second: pair[1]))
-            if out.count == 5 { break }
+            // Read one beyond the visible page to decide whether to offer more.
+            if out.count > visibleContacts { break }
         }
         return out
     }
@@ -231,33 +234,47 @@ struct MilitaryOverview: View {
             if !state.sieges.isEmpty {
                 SectionLabel("围城 \(state.sieges.count) 处")
                 Group2 {
-                    let shown = Array(state.sieges.prefix(6).enumerated())
+                    let shown = Array(state.sieges.prefix(visibleSieges).enumerated())
                     ForEach(shown, id: \.offset) { i, s in
-                        Button { go(province: s.province) } label: { SiegeRow(place: place(s.province), by: name(s.nation), color: color(s.nation), progress: s.progress) }
+                        let owner = state.owners.indices.contains(s.province) ? state.owners[s.province] : s.nation
+                        Button { go(province: s.province) } label: {
+                            SiegeRow(place: place(s.province), holder: country(owner), color: color(owner), progress: s.progress)
+                        }
                             .buttonStyle(.giltRow)
                         if i != shown.count - 1 { Divider2() }
                     }
+                    if state.sieges.count > 6 {
+                        let more = visibleSieges < state.sieges.count
+                        listControl(more ? "再看围城 · 已列 \(shown.count) / \(state.sieges.count) 处" : "收起围城名单") {
+                            visibleSieges = more ? visibleSieges + 6 : 6
+                        }
+                    }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, Theme.Layout.pageInset)
             }
 
             if !clashes.isEmpty {
                 SectionLabel("两军交锋")
                 Group2 {
-                    ForEach(clashes) { c in
+                    let shown = clashes.prefix(visibleContacts)
+                    ForEach(shown) { c in
                         let a = state.armies[c.first], b = state.armies[c.second]
                         Button { flyTo(Double(a.x), Double(a.y)) } label: {
-                            ClashRow(
-                                left: a.name, leftColor: color(a.nation), leftTroops: a.troops, leftTier: a.equipTier, leftPower: a.effectivePower,
-                                right: b.name, rightColor: color(b.nation), rightTroops: b.troops, rightTier: b.equipTier, rightPower: b.effectivePower,
-                                place: place(a.province)
-                            )
+                            ClashRow(left: a, leftNation: country(a.nation), leftColor: color(a.nation),
+                                     right: b, rightNation: country(b.nation), rightColor: color(b.nation),
+                                     place: a.province == b.province ? place(a.province) : "\(place(a.province)) · \(place(b.province))")
                         }
                         .buttonStyle(.giltRow)
-                        if c.id != clashes.last?.id { Divider2() }
+                        if c.id != shown.last?.id { Divider2() }
+                    }
+                    if clashes.count > 5 {
+                        let more = clashes.count > visibleContacts
+                        listControl(more ? "再看交锋 · 已列 \(shown.count) 组" : "收起交锋名单") {
+                            visibleContacts = more ? visibleContacts + 5 : 5
+                        }
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, Theme.Layout.pageInset)
             }
 
             if !kinds.isEmpty {
@@ -345,6 +362,17 @@ struct MilitaryOverview: View {
         }
     }
 
+    private func country(_ n: Int) -> String {
+        if state.nations.indices.contains(n), let label = state.nations[n].name, !label.isEmpty { return label }
+        return map.meta.nations.indices.contains(n) ? map.meta.nations[n].name : "归属未明"
+    }
+    private func listControl(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(Theme.body).foregroundStyle(Theme.tealInk)
+                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.giltRow)
+    }
     private func go(province: Int) {
         guard map.meta.provinces.indices.contains(province) else { return }
         flyTo(Double(map.meta.provinces[province].x), Double(map.meta.provinces[province].y))
@@ -431,24 +459,23 @@ private struct ShareBar: View {
 
 private struct SiegeRow: View {
     let place: String
-    let by: String
+    let holder: String
     let color: Color
     let progress: Double
-    /// The engine reports a share (0…1) or a percentage; both read as a share here.
+    /// NativeView sends the province controller and the fraction of resistance left.
     private var share: Double { min(1, max(0, progress > 1 ? progress / 100 : progress)) }
     var body: some View {
         HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 3).fill(color).frame(width: 10, height: 30)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(place).font(Theme.section).foregroundStyle(Theme.ink).lineLimit(1).minimumScaleFactor(0.8)
-                    Text(by + "围攻").font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1).minimumScaleFactor(0.8)
-                    Spacer(minLength: 4)
-                    Text("\(Int((share * 100).rounded()))%").font(Theme.label).foregroundStyle(Theme.seal).monospacedDigit().frame(minWidth: 38, alignment: .trailing)
-                }
-                InkBar(fraction: share, color: Theme.seal.opacity(0.85), track: Theme.ink.opacity(0.08), height: 5)
+            RoundedRectangle(cornerRadius: 3, style: .continuous).fill(color).frame(width: 8, height: 34)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(place).font(Theme.section).foregroundStyle(Theme.ink)
+                Text("\(holder)守城 · 城防剩余 \(Int((share * 100).rounded()))%")
+                    .font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+                InkBar(fraction: share, color: Theme.tealInk, track: Theme.hairline, height: 4)
             }
-            InkIcon(glyph: .locate, size: 14, weight: 1.75).foregroundStyle(Theme.seal)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            InkIcon(glyph: .locate, size: 16, weight: 1.75).foregroundStyle(Theme.tealInk)
         }
         .padding(.horizontal, 14).padding(.vertical, 10).contentShape(Rectangle())
     }
@@ -488,56 +515,48 @@ private struct GeneralRow: View {
 }
 
 private struct ClashRow: View {
-    let left: String
+    let left: GameState.Army
+    let leftNation: String
     let leftColor: Color
-    let leftTroops: Int
-    var leftTier: Int? = nil
-    var leftPower: Double? = nil
-    let right: String
+    let right: GameState.Army
+    let rightNation: String
     let rightColor: Color
-    let rightTroops: Int
-    var rightTier: Int? = nil
-    var rightPower: Double? = nil
     let place: String
 
-    private var gapTag: String? {
-        if let lt = leftTier, let rt = rightTier, abs(lt - rt) >= 2 {
-            return lt > rt ? "左T\(lt)代差压制" : "右T\(rt)代差压制"
-        }
-        if let lp = leftPower, let rp = rightPower, lp > 0, rp > 0 {
-            let lMult = lp / max(1, Double(leftTroops))
-            let rMult = rp / max(1, Double(rightTroops))
-            if max(lMult, rMult) / max(0.1, min(lMult, rMult)) >= 1.55 {
-                return lMult > rMult ? "左火力占优" : "右火力占优"
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                InkIcon(glyph: .war, size: 16).foregroundStyle(Theme.goldDeep)
+                Text(place).font(Theme.section).foregroundStyle(Theme.ink)
+                Spacer(minLength: 0)
+                InkIcon(glyph: .locate, size: 16, weight: 1.75).foregroundStyle(Theme.tealInk)
             }
+            participant(left, nation: leftNation, color: leftColor)
+            participant(right, nation: rightNation, color: rightColor)
         }
-        return nil
+        .multilineTextAlignment(.leading)
+        .padding(.horizontal, 14).padding(.vertical, 12).contentShape(Rectangle())
     }
 
-    var body: some View {
-        HStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 2).fill(leftColor).frame(width: 8, height: 24)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(left).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
-                Text(Names.wan(leftTroops) + (leftTier.map { " · T\($0)" } ?? "")).font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
+    private func participant(_ army: GameState.Army, nation: String, color: Color) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous).fill(color).frame(width: 5, height: 34)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(nation) · \(army.name)").font(Theme.body).foregroundStyle(Theme.ink)
+                Text(measures(army)).font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
             }
-            Spacer(minLength: 4)
-            VStack(spacing: 2) {
-                if let tag = gapTag {
-                    PaperTag(text: tag, color: Theme.seal, size: 9.5)
-                } else {
-                    Text("战").font(Theme.body).foregroundStyle(Theme.seal)
-                }
-                Text(place).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            VStack(alignment: .trailing, spacing: 1) {
-                Text(right).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
-                Text(Names.wan(rightTroops) + (rightTier.map { " · T\($0)" } ?? "")).font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
-            }
-            RoundedRectangle(cornerRadius: 2).fill(rightColor).frame(width: 8, height: 24)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 16).padding(.vertical, 9).contentShape(Rectangle())
+    }
+
+    private func measures(_ army: GameState.Army) -> String {
+        var parts = ["\(army.troops.formatted()) 人"]
+        if let tier = army.equipTier { parts.append("装备 \(tier) 阶") }
+        if let power = army.effectivePower, power.isFinite, let value = Int(exactly: power.rounded()) {
+            parts.append("战力 \(value.formatted())")
+        }
+        return parts.joined(separator: " · ")
     }
 }
 

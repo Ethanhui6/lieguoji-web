@@ -61,126 +61,383 @@ struct ArmyServiceView: View {
     }
 }
 
-/// 对阵图: the two sides of a province's battle or siege — their states, armies, troops and morale, and
-/// the balance of strength as one bar. Shown on the province and on an army in the fight.
+/// The province page supplies its existing reading. Army details can also open
+/// the board without holding a second mutable source of military data.
 struct BattleBoard: View {
     let province: Int
     let state: GameState
     let map: WorldMap
-    var openArmy: ((Int) -> Void)? = nil
-    private func name(_ n: Int) -> String { n >= 0 && n < map.meta.nations.count ? map.meta.nations[n].name : "?" }
-    private func tint(_ n: Int) -> Color { n >= 0 && n < map.meta.nations.count ? Names.color(map.meta.nations[n].color) : Theme.ink2 }
-    /// The army whose page shows this board: its own clash comes first.
+    var openArmy: ((GameState.Army) -> Void)? = nil
     var focusNation: Int = -1
-    typealias Entry = EnumeratedSequence<[GameState.Army]>.Element
-    /// One clash in the province: an anchor state (the owner when it is attacked) with its allies here,
-    /// against the states here at war with it. Armies of several wars in one province give several
-    /// clashes; armies at peace with everyone here stand aside.
-    struct Clash { let anchor: Int; let owner: Bool; let defend: [Entry]; let attack: [Entry] }
-    static func clashes(_ here: [Entry], owner: Int, state: GameState, focus: Int) -> [Clash] {
-        func enemies(_ n: Int) -> Set<Int> { state.nations.indices.contains(n) ? Set(state.nations[n].enemies) : [] }
-        var troops = [Int: Int]()
-        for e in here { troops[e.element.nation, default: 0] += e.element.troops }
-        var left = Set(troops.keys), out = [Clash](), ownerUsed = false
-        while true {
-            var anchor: Int?
-            if !ownerUsed, owner >= 0, !left.intersection(enemies(owner)).isEmpty { anchor = owner; ownerUsed = true }
-            else {
-                let hot = left.filter { !left.intersection(enemies($0)).isEmpty }
-                if hot.isEmpty { break }
-                anchor = hot.contains(focus) ? focus : hot.max { (troops[$0] ?? 0, -$0) < (troops[$1] ?? 0, -$1) }
-            }
-            guard let a = anchor else { break }
-            let foes = left.intersection(enemies(a))
-            if foes.isEmpty { left.remove(a); continue }
-            let friends = left.filter { $0 == a || (!foes.contains($0) && !enemies($0).isDisjoint(with: foes) && !enemies(a).contains($0)) }
-            left.subtract(foes); left.subtract(friends)
-            out.append(Clash(anchor: a, owner: a == owner, defend: here.filter { friends.contains($0.element.nation) }, attack: here.filter { foes.contains($0.element.nation) }))
-        }
-        if focus >= 0, let i = out.firstIndex(where: { c in (c.defend + c.attack).contains { $0.element.nation == focus } }), i > 0 { out.insert(out.remove(at: i), at: 0) }
-        return out
+    var reading: ProvinceBattleSnapshot? = nil
+    var locate: (() -> Void)? = nil
+    var showEmpty = false
+    @State private var selectedID: String?
+
+    private func name(_ nation: Int) -> String {
+        if state.nations.indices.contains(nation), let n = state.nations[nation].name, !n.isEmpty { return n }
+        return map.meta.nations.indices.contains(nation) ? map.meta.nations[nation].name : "归属未明"
     }
+
+    private func tint(_ nation: Int) -> Color {
+        if state.nations.indices.contains(nation), let css = state.nations[nation].color { return Names.color(css) }
+        return map.meta.nations.indices.contains(nation) ? Names.color(map.meta.nations[nation].color) : Theme.ink2
+    }
+
+    private func heading(_ front: ProvinceBattleSnapshot.Front) -> String {
+        let left = front.left.nations.first ?? -1, right = front.right.nations.first ?? -1
+        return "\(name(left)) 与 \(name(right))"
+    }
+
+    private var place: String {
+        map.meta.provinces.indices.contains(province) ? map.meta.provinces[province].name : "本地"
+    }
+
     var body: some View {
-        let here = state.armies.enumerated().filter { $0.element.province == province && $0.element.troops > 0 }
-        let owner = state.owners.indices.contains(province) ? state.owners[province] : -1
-        let list = Self.clashes(Array(here), owner: owner, state: state, focus: focusNation)
-        VStack(spacing: 10) {
-            ForEach(Array(list.enumerated()), id: \.offset) { _, c in card(c) }
-        }
-    }
-    @ViewBuilder private func card(_ c: Clash) -> some View {
-        let attackers = c.attack, defenders = c.defend
-        if let topAttacker = attackers.max(by: { $0.element.troops < $1.element.troops }) {
-        let a = attackers.reduce(0) { $0 + $1.element.troops }, d = defenders.reduce(0) { $0 + $1.element.troops }
-        let fighting = (attackers + defenders).contains { $0.element.status == "fighting" }
-        let attackerNation = topAttacker.element.nation
-        let allies = Set(defenders.map(\.element.nation)).subtracting([c.anchor]).count
-        VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                InkIcon(glyph: .war, size: 15, weight: 1.8).foregroundStyle(Theme.seal)
-                Text(c.owner ? "对阵" : "遭遇").font(Theme.section).foregroundStyle(Theme.ink)
-                Spacer()
-                PaperTag(text: fighting ? "交战中" : c.owner && defenders.isEmpty ? "围城中" : "对峙中", color: fighting ? Theme.seal : Theme.ink2, size: 13)
-            }
-            // Each side's name and strength, and the balance between them.
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text((c.owner ? "守 · " : "") + name(c.anchor) + (allies > 0 ? "与盟军" : "")).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
-                    Text(defenders.isEmpty ? "仅余城防" : "\(Names.wan(d)) 兵").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text((c.owner ? "攻 · " : "") + name(attackerNation) + (Set(attackers.map(\.element.nation)).count > 1 ? "等" : "")).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(1)
-                    Text("\(Names.wan(a)) 兵").font(Theme.label).foregroundStyle(Theme.ink2).monospacedDigit()
-                }
-            }
-            GeometryReader { g in
-                let total = max(1, a + d), left = g.size.width * CGFloat(d) / CGFloat(total)
-                HStack(spacing: 2) {
-                    Rectangle().fill(tint(c.anchor)).frame(width: max(d > 0 ? 6 : 0, left - 1))
-                    Rectangle().fill(tint(attackerNation))
-                }
-                .clipShape(Capsule())
-                .animation(Motion.drift, value: d)
-                .animation(Motion.drift, value: a)
-            }
-            .frame(height: 8)
-            HStack(alignment: .top, spacing: 10) {
-                column(defenders, empty: c.owner ? "无野战守军" : "")
-                Rectangle().fill(Theme.ink.opacity(0.1)).frame(width: 0.8)
-                column(attackers, empty: "")
-            }
-        }
-        .padding(14)
-        .paperCard(tint: Theme.seal)
-        .padding(.horizontal, 16)
-        .transition(.scale(scale: 0.96).combined(with: .opacity))
-        }
-    }
-    private func column(_ list: [EnumeratedSequence<[GameState.Army]>.Element], empty: String) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            if list.isEmpty { Text(empty).font(Theme.label).foregroundStyle(Theme.ink2) }
-            ForEach(list.prefix(6), id: \.element.id) { item in
-                let x = item.element
-                Button { openArmy?(item.offset) } label: {
-                    HStack(spacing: 7) {
-                        UnitMark(unit: x.unit, color: tint(x.nation)).frame(width: 24, height: 24)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(x.name).font(Theme.label).foregroundStyle(Theme.ink).lineLimit(1)
-                            HStack(spacing: 4) {
-                                Text(Names.wan(x.troops)).font(Theme.caption).foregroundStyle(Theme.ink2).monospacedDigit()
-                                Capsule().fill(Theme.ink.opacity(0.12)).frame(width: 34, height: 3)
-                                    .overlay(alignment: .leading) { Capsule().fill(x.morale < 30 ? Theme.seal : Theme.jade).frame(width: 34 * CGFloat(min(100, max(0, x.morale))) / 100, height: 3) }
+        let snapshot = reading ?? ProvinceBattleSnapshot(state: state, province: province, focusNation: focusNation)
+        let fronts = snapshot.fronts
+        if let front = fronts.first(where: { $0.id == selectedID }) ?? fronts.first {
+            GiltOutlinedCard(padding: 14) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        InkIcon(glyph: .war, size: 18, weight: 1.75).foregroundStyle(Theme.goldDeep)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("\(place) · \(phase(front))").font(Theme.kai(18)).foregroundStyle(Theme.ink)
+                            Text(state.pureDateText).font(Theme.label).foregroundStyle(Theme.ink2)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        if let locate {
+                            Button(action: locate) {
+                                HStack(spacing: 5) {
+                                    InkIcon(glyph: .locate, size: 16, weight: 1.75)
+                                    Text("定位").font(Theme.body)
+                                }
+                                .foregroundStyle(Theme.tealInk).frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.giltSubtle)
+                            .accessibilityLabel("在地图查看\(place)")
                         }
                     }
-                    .contentShape(Rectangle())
+                    if fronts.count > 1 {
+                        conflictPicker(fronts, current: front)
+                    }
+                    ProvinceFrontDetail(front: front, name: name, tint: tint, openArmy: openArmy)
+                        .id(front.id)
                 }
-                .buttonStyle(.giltRow).disabled(openArmy == nil)
             }
-            if list.count > 6 { Text("另有 \(list.count - 6) 军").font(Theme.caption).foregroundStyle(Theme.ink2) }
+            .padding(.horizontal, Theme.Layout.pageInset)
+        } else if showEmpty {
+            Text(snapshot.siege == nil ? "本地目前没有敌对军团对阵。" : "此地仍有围城记录，当前没有在场的敌对军团。")
+                .font(Theme.body).foregroundStyle(Theme.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, Theme.Layout.pageInset)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func phase(_ front: ProvinceBattleSnapshot.Front) -> String {
+        switch front.phase {
+        case .engaged: return "交战中"
+        case .besieged: return "城防受压"
+        case .standoff:
+            let engaged: (GameState.Army) -> Bool = { $0.status == "fighting" }
+            return front.left.present.contains(where: engaged) || front.right.present.contains(where: engaged)
+                ? "有部队交战" : "对峙中"
+        case .withdrawal: return "撤离中"
+        case .incursion: return "敌军在境"
+        }
+    }
+
+    private func conflictPicker(_ fronts: [ProvinceBattleSnapshot.Front], current: ProvinceBattleSnapshot.Front) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Menu {
+                ForEach(Array(fronts.enumerated()), id: \.element.id) { index, f in
+                    Button("\(index + 1) · \(heading(f)) · \(phase(f))") { selectedID = f.id }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text("本地 \(fronts.count) 组对阵 · \(heading(current))").font(Theme.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    InkIcon(glyph: .chevronDown, size: 14, weight: 1.8)
+                }
+                .foregroundStyle(Theme.tealInk).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.giltRow)
+            Text("按战争分列，跨场部队可能重复，人数不可相加。")
+                .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct ProvinceFrontDetail: View {
+    typealias Side = ProvinceBattleSnapshot.Side
+    let front: ProvinceBattleSnapshot.Front
+    let name: (Int) -> String
+    let tint: (Int) -> Color
+    let openArmy: ((GameState.Army) -> Void)?
+    @State private var expanded = false
+    @State private var filter = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    private var leftTitle: String { front.defendsProvince ? "守方" : "甲方" }
+    private var rightTitle: String { front.defendsProvince ? "攻方" : "乙方" }
+    private var count: Int { front.left.present.count + front.right.present.count }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            summary(front.left, title: leftTitle)
+            summary(front.right, title: rightTitle)
+            comparison
+            if front.contactCount > 0 {
+                Text("已接战 · \(leftTitle) \(front.left.engagedTroops.formatted()) 人，\(rightTitle) \(front.right.engagedTroops.formatted()) 人")
+                    .font(Theme.label).foregroundStyle(Theme.ink).monospacedDigit()
+            }
+            Text("仅计在场野战军，城防守军、在途和撤离部队另列。")
+                .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            Button {
+                withAnimation(reduced ? nil : GiltMotion.segmentSlide) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Text(expanded ? "收起部队与归属" : "部队与归属").font(Theme.body)
+                    Spacer(minLength: 0)
+                    Text("在场 \(count) 军").font(Theme.label).monospacedDigit()
+                    InkIcon(glyph: .chevronDown, size: 14, weight: 1.8)
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                }
+                .foregroundStyle(Theme.tealInk).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.giltRow)
+            .accessibilityValue(expanded ? "已展开" : "已收起")
+            if expanded {
+                ChipPicker(items: [(0, "全部"), (1, leftTitle), (2, rightTitle)], selection: $filter, style: .pill)
+                if let war = front.war {
+                    Text("战争始于第 \(war.startDay) 日 · \(name(war.attacker)) 对 \(name(war.defender))")
+                        .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+                if filter != 0 {
+                    let shown = filter == 1 ? front.left.present.count : front.right.present.count
+                    Text("在场军团 · 显示 \(shown) / \(count) 军").font(Theme.label).foregroundStyle(Theme.ink2)
+                }
+                if filter != 2 { roster(front.left, title: leftTitle) }
+                if filter != 1 { roster(front.right, title: rightTitle) }
+            }
+        }
+        .onAppear {
+            if ShotTour.on, let initial = ProvinceSheet.tourBattle { expanded = initial }
+        }
+    }
+
+    private func summary(_ side: Side, title: String) -> some View {
+        let lead = side.nations.first ?? -1
+        let more = max(0, side.nations.count - 1)
+        let stack = typeSize >= .xxLarge
+        let arrangement = stack ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                                : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        return HStack(alignment: .top, spacing: 10) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(tint(lead)).frame(width: 5, height: 36).accessibilityHidden(true)
+            arrangement {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title + (more > 0 ? " · 另 \(more) 国" : ""))
+                        .font(Theme.label).foregroundStyle(Theme.ink2)
+                    Text(name(lead)).font(Theme.body).foregroundStyle(Theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: stack ? .leading : .trailing, spacing: 4) {
+                    Text("\(side.troops.formatted()) 人")
+                        .font(Theme.numeral(21)).foregroundStyle(Theme.ink).monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(movements(side)).font(Theme.label).foregroundStyle(Theme.ink2)
+                        .multilineTextAlignment(stack ? .leading : .trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func movements(_ side: Side) -> String {
+        var parts = ["\(side.present.count) 军在场"]
+        if !side.incoming.isEmpty { parts.append("\(side.incoming.count) 军在途") }
+        if !side.withdrawing.isEmpty { parts.append("\(side.withdrawing.count) 军撤离") }
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder private var comparison: some View {
+        if let share = front.leftShare {
+            let percent = Int((share * 100).rounded())
+            VStack(alignment: .leading, spacing: 6) {
+                Text("在场兵力占比 · \(leftTitle) \(percent)% / \(rightTitle) \(100 - percent)%")
+                    .font(Theme.label).foregroundStyle(Theme.ink).monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+                GeometryReader { geo in
+                    let width = geo.size.width * CGFloat(share)
+                    HStack(spacing: 0) {
+                        Rectangle().fill(tint(front.left.nations.first ?? -1)).frame(width: width)
+                        Rectangle().fill(tint(front.right.nations.first ?? -1)).frame(width: max(0, geo.size.width - width))
+                    }
+                    .overlay(alignment: .leading) {
+                        if share > 0, share < 1 {
+                            Rectangle().fill(Theme.paper).frame(width: 1).offset(x: max(0, width - 0.5))
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                }
+                .frame(height: 6).accessibilityHidden(true)
+            }
+        } else {
+            Text("双方均无在场野战军。").font(Theme.label).foregroundStyle(Theme.ink2)
+        }
+    }
+
+    private func coalition(_ side: Side) -> String? {
+        guard let war = front.war, let lead = side.nations.first,
+              let role = war.participants.first(where: { $0.nation == lead })?.side else { return nil }
+        let others = Set(war.participants.lazy.filter { $0.side == role && $0.nation >= 0 }.map(\.nation))
+            .subtracting(side.nations)
+        guard !others.isEmpty else { return nil }
+        return "同方其他参战国 · " + others.sorted().map(name).joined(separator: "、")
+    }
+
+    private func roster(_ side: Side, title: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("\(title) · \(side.nations.map(name).joined(separator: "、"))")
+                .font(Theme.section).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+            if let others = coalition(side) {
+                Text(others).font(Theme.label).foregroundStyle(Theme.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if side.present.isEmpty {
+                Text("无在场野战军").font(Theme.label).foregroundStyle(Theme.ink2)
+            }
+            ForEach(side.present) { a in
+                armyRow(a, action: side.engagedIDs.contains(a.id) ? "接战" : activity(a))
+            }
+            ForEach(side.incoming) { a in armyRow(a, action: "在途 · 未计入") }
+            ForEach(side.withdrawing) { a in armyRow(a, action: "撤离 · 未计入") }
+        }
+    }
+
+    private func activity(_ a: GameState.Army) -> String {
+        if a.status == "fighting" { return "交战" }
+        if a.status == "sieging" { return "围城" }
+        if a.reorganizing == true { return "整编" }
+        if a.travel == "blocked" { return "受阻" }
+        return a.travel == "moving" ? "行军" : "驻扎"
+    }
+
+    @ViewBuilder private func armyRow(_ army: GameState.Army, action: String) -> some View {
+        Rectangle().fill(Theme.hairline).frame(height: 1)
+        if let openArmy {
+            Button { openArmy(army) } label: { armyLabel(army, action: action) }
+                .buttonStyle(.giltRow)
+                .accessibilityHint("在地图定位并查看军团详情")
+        } else {
+            armyLabel(army, action: action)
+        }
+    }
+
+    private func armyLabel(_ a: GameState.Army, action: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            UnitMark(unit: a.unit, color: tint(a.nation)).frame(width: 32, height: 32)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(a.name).font(Theme.body).foregroundStyle(Theme.ink)
+                Text("\(name(a.nation)) · \(Names.unit[a.unit] ?? a.unit) · \(action)")
+                    .font(Theme.label).foregroundStyle(Theme.ink2)
+                Text("\(a.troops.formatted()) 人 · 士气 \(a.morale)/100 · 补给 \(a.supplies)/100")
+                    .font(Theme.label).foregroundStyle(Theme.ink).monospacedDigit()
+            }
+            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if openArmy != nil {
+                InkIcon(glyph: .chevronRight, size: 14, weight: 1.75).foregroundStyle(Theme.tealInk)
+                    .frame(minHeight: 44)
+            }
+        }
+        .padding(.vertical, 4).frame(minHeight: 56).contentShape(Rectangle())
+    }
+}
+
+/// Province events lack a war identifier. Keep them outside any particular
+/// side's roster. Closed campaigns only use archived figures, never today's army.
+struct ProvinceBattleRecords: View {
+    let reading: ProvinceBattleSnapshot
+    let records: [ProvinceInfo.CampaignRecord]
+    let locate: () -> Void
+    @State private var expanded = false
+
+    private var recent: [(day: Int, text: String)] {
+        let events = reading.events.map { (day: $0.day, text: $0.text) }
+        let exits = reading.removals.map { (day: $0.day, text: "\($0.name)在交战中覆灭") }
+        return (events + exits).sorted { $0.day > $1.day }
+    }
+
+    var body: some View {
+        let news = recent
+        if !news.isEmpty || !records.isEmpty {
+            Group2 {
+                VStack(alignment: .leading, spacing: 8) {
+                    Button { expanded.toggle() } label: {
+                        HStack(spacing: 8) {
+                            InkIcon(glyph: .chronicle, size: 17).foregroundStyle(Theme.goldDeep)
+                            Text("本地战报").font(Theme.section).foregroundStyle(Theme.ink)
+                            Spacer(minLength: 0)
+                            Text(expanded ? "收起" : "展开").font(Theme.label).foregroundStyle(Theme.tealInk)
+                            InkIcon(glyph: .chevronDown, size: 14).foregroundStyle(Theme.tealInk)
+                                .rotationEffect(.degrees(expanded ? 180 : 0))
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.giltRow)
+                    .accessibilityValue(expanded ? "已展开" : "已收起")
+                    if let latest = news.first, !expanded {
+                        newsLine(latest.day, latest.text)
+                    } else if !expanded, let last = records.first {
+                        newsLine(last.end, "\(last.title)结束")
+                    }
+                    if expanded {
+                        ForEach(news.indices, id: \.self) { i in
+                            newsLine(news[i].day, news[i].text)
+                        }
+                        ForEach(records.indices, id: \.self) { i in
+                            let r = records[i]
+                            Rectangle().fill(Theme.hairline).frame(height: 1)
+                            Text("\(r.title) · 已结束").font(Theme.body).foregroundStyle(Theme.ink)
+                            Text("第 \(r.start) 至 \(r.end) 日 · 曾参战 \(r.armies) 军")
+                                .font(Theme.label).foregroundStyle(Theme.ink2)
+                            Text("各军交战人数峰值 \(r.peak.formatted()) 人")
+                                .font(Theme.body).foregroundStyle(Theme.ink).monospacedDigit()
+                        }
+                        Button(action: locate) {
+                            HStack(spacing: 6) {
+                                InkIcon(glyph: .locate, size: 16)
+                                Text("回看战场位置").font(Theme.body)
+                            }
+                            .foregroundStyle(Theme.tealInk).frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.giltRow)
+                        Text("按所在地汇集近期军情与战役节录。战役峰值按同时交战的各军合计。")
+                            .font(Theme.label).foregroundStyle(Theme.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14).padding(.top, 4).padding(.bottom, 14)
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+        }
+    }
+
+    private func newsLine(_ day: Int, _ text: String) -> some View {
+        Text("第 \(day) 日 · \(text)").font(Theme.body).foregroundStyle(Theme.ink)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -190,13 +447,30 @@ struct ProvinceWarView: View {
     let owner: Int
     let state: GameState?
     let map: WorldMap
+    let province: Int
+    private var currentSieges: [ProvinceInfo.SiegeInfo] {
+        guard let state, state.sieges.contains(where: { $0.province == province }),
+              info.controller == owner, info.reportDay == state.day else { return [] }
+        return info.sieges ?? []
+    }
     static let biomeNames = ["海滨", "炎热荒漠", "寒冷荒漠", "稀树草原", "草原", "热带季雨林", "温带森林", "热带雨林", "温带雨林", "针叶林", "苔原", "冰川", "沼泽"]
     var body: some View {
         let enemies = state.flatMap { $0.nations.indices.contains(owner) ? $0.nations[owner].enemies : nil } ?? []
         Group2 {
             Row(label: "战争状态", value: enemies.isEmpty ? "和平中" : "与\(enemies.count)国交战"); Divider2()
             Row(label: "城市防御力", value: "\(Int(info.defense ?? 1)) 级")
-            ForEach(Array((info.sieges ?? []).enumerated()), id: \.offset) { _, s in
+            if info.controller == owner, let troops = info.garrison, let cap = info.garrisonMax, cap > 0 {
+                Divider2()
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("城防守军 \(troops.formatted()) / \(cap.formatted()) 人")
+                        .font(Theme.body).foregroundStyle(Theme.ink).monospacedDigit()
+                    let when = info.reportDay.map { "第 \($0) 日 · " } ?? ""
+                    Text(when + "常备守军独立驻城，不计入在场野战军。")
+                        .font(Theme.label).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+            }
+            ForEach(Array(currentSieges.enumerated()), id: \.offset) { _, s in
                 Divider2()
                 let who = s.nation >= 0 && s.nation < map.meta.nations.count ? map.meta.nations[s.nation].name : "敌军"
                 let done = s.maximum > 0 ? max(0, min(1, 1 - s.resistance / s.maximum)) : 0

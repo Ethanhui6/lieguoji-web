@@ -1,0 +1,130 @@
+import Foundation
+import XCTest
+@testable import LieguojiCore
+
+final class ProvinceBattleSnapshotTests: XCTestCase {
+    private func army(_ id: String, _ nation: Int, _ troops: Int, at: Int = 0,
+                      status: String = "idle", destination: Int? = nil) -> GameState.Army {
+        GameState.Army(id: id, name: "第\(id)军", nation: nation, troops: troops, unit: "Infantry",
+                       status: status, travel: destination == nil ? "arrived" : "moving", province: at,
+                       supplies: 71, morale: 63, x: 4, y: 5, manual: false, destination: destination, mission: nil)
+    }
+
+    private func fixture(_ armies: [GameState.Army], owner: Int = 0, wars: [GameState.War] = [],
+                         sieges: [GameState.Siege] = [], contacts: [[Int]] = []) -> GameState {
+        let nations = [[1], [0, 2], [1], [4], [3]].map {
+            GameState.Nation(provinces: 1, cities: 1, population: 8, grain: 6, troops: 1,
+                             gold: 1, destiny: 1, enemies: $0, alive: true)
+        }
+        return GameState(day: 239, date: .init(year: 1, month: 8, day: 30), owners: [owner, 2],
+                         labels: nil, nations: nations, armies: armies, wars: wars, sieges: sieges, contacts: contacts, events: [])
+    }
+
+    private var war: GameState.War {
+        .init(id: 2, attacker: 1, defender: 0, casusBelli: "", goal: "", startDay: 12,
+              participants: [.init(nation: 1, side: 0), .init(nation: 0, side: 1), .init(nation: 2, side: 1)])
+    }
+
+    func testMarkedProvinceCountsArePeopleNotPredictions() throws {
+        let left = [3000, 994, 1500, 1900].enumerated().map { army("d\($0.offset)", 0, $0.element) }
+        let right = [1196, 2200, 2200, 3084].enumerated().map { army("a\($0.offset)", 1, $0.element) }
+        let frame = fixture(left + right + [left[0], army("neutral", 3, 500)], wars: [war])
+        let view = ProvinceBattleSnapshot(state: frame, province: 0)
+        XCTAssertEqual(view.local.count, 9)
+        XCTAssertEqual(view.fronts.count, 1)
+        let front = try XCTUnwrap(view.fronts.first)
+        XCTAssertEqual(front.left.troops, 7394)
+        XCTAssertEqual(front.right.troops, 8680)
+        XCTAssertEqual((try XCTUnwrap(front.leftShare) * 100).rounded(), 46)
+        XCTAssertEqual(front.phase, .standoff)
+        XCTAssertEqual(front.left.engagedTroops, 0)
+    }
+
+    func testOnlyPresentUnitsCountAndOnlyConfirmedContactPairsEngage() throws {
+        let armies = [army("a", 0, 170), army("b", 1, 260), army("c", 2, 490),
+                      army("d", 0, 320, status: "retreating"), army("e", 1, 99, at: 1, destination: 0),
+                      army("f", 1, 400, status: "destroyed"), army("g", 1, 0)]
+        var frame = fixture(armies, wars: [war], contacts: [[0, 1], [1, 0], [0, 2], [-1, 7], [2], [0, 4], [1, 3]])
+        let first = try XCTUnwrap(ProvinceBattleSnapshot(state: frame, province: 0).fronts.first)
+        XCTAssertEqual(first.phase, .engaged)
+        XCTAssertEqual(first.contactCount, 1)
+        XCTAssertEqual(first.left.troops, 660)
+        XCTAssertEqual(first.left.engagedTroops, 170)
+        XCTAssertEqual(first.right.troops, 260)
+        XCTAssertEqual(first.right.incoming.map(\.id), ["e"])
+        XCTAssertEqual(first.left.withdrawing.map(\.id), ["d"])
+        frame.armies[4] = army("e", 1, 99)
+        frame.armies[0].troops -= 41
+        let next = try XCTUnwrap(ProvinceBattleSnapshot(state: frame, province: 0).fronts.first)
+        XCTAssertEqual(next.right.troops, 359)
+        XCTAssertTrue(next.right.incoming.isEmpty)
+        XCTAssertEqual(next.left.troops, 619)
+        XCTAssertEqual(first.left.troops, 660)
+    }
+
+    func testNoInventedAlliancesReversedRolesAndIndependentWars() throws {
+        let armies = (0...4).map { army("legion-\($0)", $0, 100 + $0) }
+        let fallback = ProvinceBattleSnapshot(state: fixture(armies), province: 0, focusNation: 4)
+        XCTAssertEqual(fallback.fronts.count, 3)
+        XCTAssertEqual(fallback.fronts.first?.right.nations, [4])
+        XCTAssertTrue(fallback.fronts.allSatisfy { $0.left.nations.count == 1 && $0.right.nations.count == 1 })
+        let reversed = ProvinceBattleSnapshot(state: fixture(armies, owner: 1, wars: [war]), province: 0)
+        XCTAssertEqual(reversed.fronts.count, 2)
+        let first = try XCTUnwrap(reversed.fronts.first)
+        XCTAssertEqual(first.left.nations, [1])
+        XCTAssertEqual(first.right.nations, [0, 2])
+        XCTAssertEqual(first.right.troops, 202)
+    }
+
+    func testSiegeRetreatNoBattleAndRecordScoping() throws {
+        let onlyEnemy = [army("a", 1, 12)]
+        let siege = GameState.Siege(province: 0, nation: 0, progress: 0.81)
+        XCTAssertEqual(ProvinceBattleSnapshot(state: fixture(onlyEnemy), province: 0).fronts.first?.phase, .incursion)
+        let besieged = ProvinceBattleSnapshot(state: fixture(onlyEnemy, sieges: [siege]), province: 0)
+        XCTAssertEqual(besieged.fronts.first?.phase, .besieged)
+        XCTAssertEqual(besieged.fronts.first?.leftShare, 0)
+        let leaving = fixture([army("a", 1, 12, status: "retreating")])
+        let quiet = try XCTUnwrap(ProvinceBattleSnapshot(state: leaving, province: 0).fronts.first)
+        XCTAssertEqual(quiet.phase, .withdrawal)
+        XCTAssertNil(quiet.leftShare)
+        var frame = fixture([])
+        frame.events = [.init(day: 90, text: "占领", kind: "occupation", province: 0),
+                        .init(day: 99, text: "他处", kind: "battle", province: 1),
+                        .init(day: 1000, text: "未来", kind: "battle", province: 0)]
+        frame.removedArmies = [.init(id: "z", name: "战殁军", nation: 1, unit: "Infantry", province: 0, day: 230, reason: "combat"),
+                               .init(id: "x", name: "合编军", nation: 1, unit: "Infantry", province: 0, day: 231, reason: "merged")]
+        let history = ProvinceBattleSnapshot(state: frame, province: 0)
+        XCTAssertTrue(history.fronts.isEmpty)
+        XCTAssertEqual(history.events.map(\.text), ["占领"])
+        XCTAssertEqual(history.removals.map(\.id), ["z"])
+        XCTAssertTrue(ProvinceBattleSnapshot(state: fixture([]), province: 0).events.isEmpty)
+        XCTAssertTrue(ProvinceBattleSnapshot(state: frame, province: -1).fronts.isEmpty)
+    }
+
+    func testArchivedCampaignComesFromSaveNotLivingUnits() throws {
+        let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let resources = tests.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
+        try NativeEngine.loadCatalogs(traits: Data(contentsOf: resources.appendingPathComponent("Catalog/traits.json")),
+                                      nobleCultures: Data(contentsOf: resources.appendingPathComponent("Catalog/noble-cultures.json")),
+                                      cultures: Data(contentsOf: resources.appendingPathComponent("World/cultures.json")))
+        defer { Session.uninstall() }
+        let engine = try NativeEngine(world: Data(contentsOf: tests.appendingPathComponent("Golden/bridge-world.json")))
+        let world = engine.run.world, place = world.provinces[0].id
+        let baseline = try JS.parse(XCTUnwrap(engine.province(0)))
+        XCTAssertTrue(baseline.recentCampaigns.isNull)
+        if engine.run.regimes.isNull { engine.run.regimes = .object() }
+        let book = JS.object(), ended = JS.object()
+        ended.province = place.clone(); ended.name = JS("已结束的会战"); ended.peak = JS(16074)
+        ended.start = JS(0); ended.end = JS(world.day.asInt); ended.armies = .array([JS("A"), JS("B")])
+        let active = ended.clone(); active.end = .null
+        book.list = .array([ended, active]); book.count = .object(); book.active = .object()
+        engine.run.regimes.campaigns = book
+        let restored = try NativeEngine(world: engine.save())
+        let report = try JS.parse(XCTUnwrap(restored.province(0)))
+        XCTAssertEqual(report.recentCampaigns.length, 1)
+        XCTAssertEqual(report.recentCampaigns[0].peak.asInt, 16074)
+        XCTAssertEqual(report.recentCampaigns[0].armies.asInt, 2)
+        XCTAssertEqual(report.reportDay.asInt, world.day.asInt)
+        XCTAssertTrue(try JS.parse(XCTUnwrap(restored.province(1))).recentCampaigns.isNull)
+    }
+}

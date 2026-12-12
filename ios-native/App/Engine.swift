@@ -196,6 +196,12 @@ struct ProvinceInfo: Decodable {
     /// 围城: who besieges this province and the city defence left of its full.
     struct SiegeInfo: Decodable { let nation: Int; let resistance: Double; let maximum: Double }
     var sieges: [SiegeInfo]? = nil
+    struct CampaignRecord: Decodable {
+        let title: String
+        let start, end, peak, armies: Int
+    }
+    var recentCampaigns: [CampaignRecord]? = nil
+    var reportDay: Int? = nil
     /// 常备城防守备军与新占巩固期剩余天数。
     var garrison: Int? = nil; var garrisonMax: Int? = nil; var consolidationDays: Int? = nil
     /// 总督 and how well he suits the post, the noble house holding it as a fief, and 民心: the chance it rises at a rebellion check.

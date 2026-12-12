@@ -142,6 +142,24 @@ extension NativeEngine {
             o.garrisonMax = JS(Int(gSnap.maxTroops.rounded()))
             o.consolidationDays = JS(gSnap.consolidationRemainingDays(day: r.world.day.asInt))
         }
+        // The campaign book already survives saves. Read only a bounded tail on
+        // demand, never scan the whole world every frame or consult live survivors.
+        o.reportDay = JS(w.day.asInt)
+        let book = r.regimes.campaigns
+        if !book.list.isNull {
+            var reports = [JS]()
+            for c in book.list.asArray.suffix(128).reversed() where c.province.optionalString == id {
+                guard let end = c.end.safeOptionalInt, let start = c.start.safeOptionalInt,
+                      start <= end, end <= w.day.asInt, let title = c.name.optionalString,
+                      let peak = c.peak.safeOptionalInt, peak >= 0, !c.armies.isNull else { continue }
+                let report = JS.object()
+                report.title = JS(title); report.start = JS(start); report.end = JS(end)
+                report.peak = JS(peak); report.armies = JS(c.armies.length)
+                reports.append(report)
+                if reports.count == 3 { break }
+            }
+            if !reports.isEmpty { o.recentCampaigns = .array(reports) }
+        }
         let sieges = r.occupation.isNull || r.occupation.sieges.isNull ? [] : r.occupation.sieges.asArray.filter { $0.provinceId.asString == id }
         o.sieges = .array(sieges.map { s in
             let x = JS.object(); x.nation = JS(nation(s.attacker.optionalString)); x.resistance = JS(s.resistance.optionalNumber ?? 0); x.maximum = JS(s.maximum.optionalNumber ?? 0); return x

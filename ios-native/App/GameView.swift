@@ -417,6 +417,7 @@ struct GameView: View {
         let wantHigh: Bool = {
             if Self.isModalFullTab(next) { return true }
             if case .nation = next, NationSheet.tourTab != nil { return true }
+            if case .province = next, ShotTour.on, ProvinceSheet.tourBattle != nil { return true }
             if case .menu = next, MenuSheet.tourWarRules { return true }
             if case .people = next, ShotTour.on { return true }
             return false
@@ -1228,8 +1229,10 @@ private struct GameEntityPanelRouter: View {
                     controller.selectedArmy = a
                     actions.open(.army(a))
                     actions.locateArmy(a)
-                }
+                },
+                lower: actions.lowerSheet
             )
+            .id("\(model.worldID)/\(p)")
         case .army(let a):
             ArmySheet(
                 model: model,
